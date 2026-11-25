@@ -17,6 +17,7 @@ documentation is not part of the PyPI package.
 | [pencil-validation.md](pencil-validation.md) | student laboratory: a directed photon, independent Monte Carlo, RTE, analytic limits, convergence and time diagnostics |
 | [halfspace.md](halfspace.md) | half-space volume reference: normal pencil beam, tissue-air Fresnel optics, external aperture, reciprocal ports, frequency/time readout, absorption sensitivity and independent validation |
 | `shower-route.md` | `lighthit.shower.ShowerTransport`, end to end |
+| `direct-ring.md` | shower route (default since 2026-11-25): order 0 as central ray times the OM's solid angle (`direct_ring`), orders 1 and >=2 from emission cells; formulas and measurements |
 | `muon-route.md` | `lighthit.muon.MuonTransport`, end to end, and `muon-data.json` |
 | `event-and-laser.md` | `lighthit.event.EventTransport`: several sources on one clock, completion, fallbacks, the laser kernel |
 | `sources-and-models.md` | source objects, Geant4 input, the BGVD model loaders and model file, manifests and the data bundle |

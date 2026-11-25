@@ -1,0 +1,26 @@
+id = "emission-cells"
+title = "Steps merged into emission cells for orders 1 and >=2 (lighthit.emission_cells)"
+area = "routes"
+question = "Does merging the steps of a shower into a bounded number of cells keep orders 1 and >=2 while their cost stops growing with the steps?"
+kind = "route"
+status = "default"
+verdict = "Default for orders 1 and >=2 of ShowerTransport since 2026-11-25. With direct='ring' and EmissionCells() (min_fraction 1e-5, direction stencil) against the first-entry route on the same steps (the route before): e 1 TeV / pi+ 1 TeV / e 10 TeV in 31.9 / 125.2 / 136.1 s against 137.0 / 232.9 / 1527.4 s (Mac, 1 thread, glass tables), 87,528 / 127,191 / 108,022 elements from 420,169 / 338,177 / 4,214,556 steps; order 1 bias -0.41 / -0.09 / +0.02%, OM L1 0.55 / 0.37 / 0.41%, bin L1 1.9 / 5.8 / 2.2%; order >=2 OM L1 <= 0.02%, bin L1 0.27-0.58%; totals OM L1 0.13-0.19%, bin L1 0.68-2.0%. Below about 1 TeV the cells do not halve the elements and are not used. Order 0 from cells failed (OM L1 4-6% at 1e-5): it stays on the steps (direct-ring)."
+cases = []
+how-to-run = """
+LIGHTHIT_DATA=<glass bundle> NUMBA_NUM_THREADS=1 PYTHONPATH=src python scripts/direct_ring/compare_route.py electron-10TeV --variants ring+cells --calls 1
+"""
+inputs = [
+  "glass bundle of the 0.3.0a6 kit (kernel_settings.scattered_receiver = first-entry)",
+  "regenerated: electron-1TeV, electron-10TeV, pion-1TeV (experiments/regenerate_inputs.py)",
+]
+notes = [
+  "The pi+ order-1 bin difference sits in the late tail (after 50 ns: 4% of the order-1 light, 60% of the L1 at 100 GeV) and changed little with finer 1/beta, angle or delay cells; no exact order-1 reference was computed for it.",
+  "Merging is NumPy: 1.1 s at 420,169 steps, 16 s at 4.2 million steps.",
+]
+
+[code]
+modules = ["lighthit.emission_cells"]
+functions = ["merge"]
+options = ["ShowerConfig(direct='ring', cells=EmissionCells())"]
+scripts = ["scripts/direct_ring/compare_route.py"]
+tests = ["tests/test_direct_ring.py"]

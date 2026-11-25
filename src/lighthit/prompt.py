@@ -7,6 +7,9 @@
   as :meth:`TransportKernel.transport`; with ``"interval"`` (the shower
   route) the continuous-spectrum integral
   :func:`lighthit.ballistic_interval.ballistic_interval` on the original steps;
+  ``"external"`` leaves order 0 at zero for a caller that computes it itself
+  and adds it to ``selection_extra_charge`` (the shower route with
+  :mod:`lighthit.direct_ring`);
 * order 1 -- light scattered **exactly once**, with the full Henyey--Greenstein
   phase function, extinction ``mu_a + mu_s`` on both free flights, one factor
   of ``mu_s``, the wavelength-dependent group velocity, and the module
@@ -201,8 +204,8 @@ class PromptConfig:
                 or not isinstance(self.grouped_scratch_bytes, (int, np.integer))
                 or self.grouped_scratch_bytes <= 0):
             raise ValueError('grouped_scratch_bytes must be a positive integer or None')
-        if self.ballistic_method not in ("quadrature", "interval", "first-entry"):
-            raise ValueError("ballistic_method must be quadrature, interval or first-entry")
+        if self.ballistic_method not in ("quadrature", "interval", "first-entry", "external"):
+            raise ValueError("ballistic_method must be quadrature, interval, first-entry or external")
         if not isinstance(self.fuse_bands, (bool, np.bool_)):
             raise ValueError("fuse_bands must be a boolean")
         positive = ("path_step", "path_step_tail", "tail_exponent", "grade_ratio",
@@ -932,7 +935,8 @@ def transport_prompt(kernel, source, config: PromptConfig | None = None, *,
                         else "earliest straight-track emission and group flight"
                         if isinstance(source, CherenkovTrack) else
                         "earliest element start and fastest group flight"),
-        "ballistic": ("first-entry-control-variate" if config.ballistic_method == "first-entry" else
+        "ballistic": ("not computed: order 0 supplied by the caller" if config.ballistic_method == "external" else
+                      "first-entry-control-variate" if config.ballistic_method == "first-entry" else
                       "continuous-spectrum-intervals" if config.ballistic_method == "interval" else
                       "identical to TransportKernel.transport: " + ballistic.__module__ + "." + ballistic.__name__),
         "ballistic_interval": interval_metadata,

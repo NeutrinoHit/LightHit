@@ -1,0 +1,27 @@
+id = "direct-ring"
+title = "Order 0 as central ray times the solid angle of the OM sphere (lighthit.direct_ring)"
+area = "routes"
+question = "Can direct light of shower steps be computed per step-OM pair in closed form, at the accuracy of first_entry_ballistic and at a cost that does not dominate the route?"
+kind = "route"
+status = "default"
+verdict = "Default order 0 of ShowerTransport since 2026-11-25. Against the first-entry order 0 (the route before) on the same steps and clock (Mac, 1 thread, glass tables): charge per OM L1 0.004-0.009%, bias <= +0.003%, bin L1 0.09-0.40% on e 100 GeV, e 1 TeV, pi+ 1 TeV, e 10 TeV (0.99% pi+ 100 GeV, 0.59% nu_e CC); 0.22 s, 2.1 s and 21.7 s for e 100 GeV, 1 TeV and 10 TeV against 7.2 s, 86 s and 1249 s; the shower route with direct='ring' and cells=None takes 9.4/52.6/158.2/291.0 s against 17.8/137.0/232.9/1527.4 s with orders 1 and >=2 identical. A single step on OM 89 agrees with first_entry_ballistic within 0.01% of the scan-summed charge at r >= 20 m, 0.25% (facing) and 1.1% (sideways) at 2-10 m."
+cases = []
+how-to-run = """
+LIGHTHIT_DATA=<glass bundle> NUMBA_NUM_THREADS=1 PYTHONPATH=src python scripts/direct_ring/point_scan.py
+LIGHTHIT_DATA=<glass bundle> NUMBA_NUM_THREADS=1 PYTHONPATH=src python scripts/direct_ring/compare_route.py electron-1TeV --variants ring
+"""
+inputs = [
+  "glass bundle of the 0.3.0a6 kit (kernel_settings.scattered_receiver = first-entry)",
+  "regenerated: electron-100GeV, electron-1TeV, electron-10TeV, pion-100GeV, pion-1TeV, nue-cc (experiments/regenerate_inputs.py)",
+]
+notes = [
+  "Formulas, numerics and the full table: docs/direct-ring.md.",
+  "Not measured: muon routes (long steps), photon-MC matrix, other machines, several threads for the whole route (the ring alone: e 1 TeV 0.33 s at 14 threads, bitwise equal to 1 thread).",
+]
+
+[code]
+modules = ["lighthit.direct_ring", "lighthit._direct_ring_numba"]
+functions = ["direct_ring"]
+options = ["ShowerConfig() = ShowerConfig(direct='ring', ring=RingConfig(), cells=EmissionCells())", "PromptConfig(ballistic_method='external')"]
+scripts = ["scripts/direct_ring/point_scan.py", "scripts/direct_ring/compare_route.py"]
+tests = ["tests/test_direct_ring.py"]

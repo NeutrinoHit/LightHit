@@ -46,7 +46,7 @@ modules = [
 functions = ["ShowerTransport.__call__", "transport_shower"]
 options = [
   """
-ShowerConfig() defaults: ShowerBasis(), PromptConfig(ballistic_method='interval', fuse_bands=True, fused_pixel_face=96, fused_ring_nodes=192), frequency_nodes=65, band_rank=3
+ShowerConfig() defaults: ShowerBasis(), PromptConfig(ballistic_method='first-entry', fuse_bands=True, fused_pixel_face=96, fused_ring_nodes=192), frequency_nodes=65, band_rank=3, direct='ring', ring=RingConfig(), cells=EmissionCells() (the last three since 2026-11-25: ideas direct-ring, emission-cells; the [result] blocks below were measured before)
 """,
 ]
 scripts = []

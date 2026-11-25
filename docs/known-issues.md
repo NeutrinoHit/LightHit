@@ -13,6 +13,12 @@ stated. Fixed items are removed from this list.
   multipole table, but `_transport_elements` takes the directional path for
   spectral cones; with `cache_policy="require"` the transport then fails.
 * `build(source=...)` silently overrides an explicit `method`.
+* `_receiver_screen.screen_batch` is compiled again in every new process
+  (two new `.nbc` files in the Numba cache per run, 77 after a few weeks);
+  once its cache index could no longer be saved
+  (`ReferenceError: underlying object has vanished` while pickling it), every
+  shower call reaching it failed until the files
+  `_receiver_screen.screen_batch-*` were removed from `__pycache__`.
 * The centre flash path contracts the acceptance up to `source_degree` without
   the bandwidth check that element routes apply (the first-entry flash uses the
   measured bandwidth). Its order 1 with a directional OM, and order 1 of the

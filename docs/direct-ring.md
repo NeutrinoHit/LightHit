@@ -1,0 +1,113 @@
+# Direct ring and emission cells
+
+Two settings of the shower route (`ShowerConfig`, `shower-route.md`), both on
+by default since 2026-11-25:
+
+* `direct="ring"`: order 0 by `lighthit.direct_ring` (central ray times the
+  solid angle of the OM sphere) instead of `first_entry_ballistic`;
+* `cells=EmissionCells()` (needs `direct="ring"`): orders 1 and >=2 from
+  `lighthit.emission_cells` (steps merged into cells) instead of the steps.
+
+The route before is `ShowerConfig(direct="first-entry", cells=None)`; it is
+also used automatically for OMs that are not spheres of one radius and for
+non-uniform time bins.
+
+## Order 0: central ray times the solid angle
+
+A step shorter than the window `R/sin(theta)` is a point emitter whose light
+lies on the cone `cos theta(lambda) = 1/(beta n(lambda))`. In the angle
+`alpha` between the step direction and the line to the OM centre the light of
+the step is smooth on the band `[theta(600 nm), theta(350 nm)]` (0.80 degree
+wide at beta = 1 in the BGVD water model):
+
+    dN/dOmega(alpha) = S(lambda*) / (2 pi |d cos(theta) / d lambda|),   theta(lambda*) = alpha,
+    S = (c0 + c2/n^2) / lambda^2.
+
+The central ray gives `Q = dN/dOmega A acc eps exp(-mu_t r) / r^2`. The sphere
+(radius `R`, angular radius `rho = asin(R/r)`) replaces the central value by its
+cap average, written directly in wavelength so that `dn/dlambda` does not
+appear:
+
+    Q = A acc / (pi R^2) * Omega / (pi^2 rho^2)
+        * int dlambda S eps exp(-mu_t r) g(mu_t R) sqrt(rho^2 - (theta(lambda) - alpha)^2) / sin(theta),
+    Omega = 2 pi (1 - sqrt(1 - R^2/r^2)),   g(x) = 2/x^2 ((x - 1) e^x + 1).
+
+`g` is the mean of `exp(mu_t sqrt(R^2 - b^2))` over the disk of impact
+parameters: the light is counted at its first entry into the glass. `acc` is
+the kernel's Legendre acceptance (`TransportKernel.acceptance`) at the central
+ray, as in the other order-0 paths. The arrival time is
+`t_emit + (r - s) n_g / c`, the entry depth `s` distributed as `2 s / R^2` on
+`[0, R]`; its light is split between the two bins it can reach.
+
+Numerics (`RingConfig`): steps are divided into points every `piece_m = 0.02`
+m; the wavelength integral is split at the knots of the medium and of the OM
+efficiency tables; the two end pieces use six Gauss-Legendre nodes after
+`lambda = l0 + (l1 - l0)(1 - cos(pi s))/2` (smooth square-root ends), the inner
+pieces two. Tables are tabulated every 0.25 nm.
+
+OMs are found through their strings (`DetectorArray.identifiers`
+`cluster_id`, `string_id`), as in NTSim's `SmartRayTracer`: a string is a
+vertical line through the mean position of its OMs; the cone band is widened
+by `(R + d)/(h - d)` (`d` the largest horizontal offset of an OM from the line,
+`h` the horizontal distance); the cone-line intersection is a quadratic in
+height; only OMs inside the resulting height intervals are evaluated. Without
+string identifiers every OM is its own line. A pair is skipped when an upper
+bound of its charge is below `pair_tolerance_pe = 1e-9`; the skipped bounds
+are summed per OM (`metadata["direct"]["skipped_bound_max_pe"]`). The step
+range is split in `chunks = 16` fixed parts summed in order, so the result does
+not depend on the number of threads.
+
+## Emission cells
+
+A cell is (axial slice, transverse square, polar and azimuthal bin of the step
+direction about the shower axis, 1/beta bin, emission-delay bin) in the frame
+of the photon-weighted centroid and principal axis. It keeps `sum c0` and
+`sum c2` (so the spectrum and `1/beta^2 = -sum c2 / sum c0` of its steps) and
+the photon-weighted position, time, length and duration. Four levels from fine
+to coarse (`EmissionCells.levels`: 0.25/0.5/1/2 m axial, 0.1/0.25/0.5/1 m
+transverse, 2/5/10/20 degrees, 1/beta 0.005/0.02/0.05/0.1, delay
+0.1/0.5/2/10 ns); a cell with less than `min_fraction = 1e-5` of the shower
+light passes its steps to the next level, the last keeps everything. With
+`stencil` a cell becomes four elements that keep the mean and the covariance
+of its step directions. The cells replace the steps for orders 1 and >=2 only
+when they have at most half as many elements (`min_reduction = 2`); order 0
+and the time origins always use the steps. Order 0 is not computed from cells:
+at one OM it depends on the step directions on the scale of the OM's angular
+size (0.17-0.31 degree at 40-75 m).
+
+## Measured (2026-11-25, Mac M4 Pro, one thread, glass tables of the kit)
+
+Single step against `first_entry_ballistic` on OM 89, the angle scanned across
+the band in 0.05 degree steps (`scripts/direct_ring/point_scan.py`): the summed
+charge over the scan agrees within 0.01% at r >= 20 m and within 0.25% (OM
+facing the step) or 1.1% (OM turned sideways) at 2-10 m; the charge-weighted
+L1 of the scan is 0.1-0.55% at r >= 20 m and up to 1.3% at 2 m.
+
+Whole events against the first-entry route on the same steps and clock
+(`scripts/direct_ring/compare_route.py`; the first-entry time is a first call):
+
+| Event | Steps | First-entry | `direct="ring"`, `cells=None` | ring + cells (default) |
+|---|---:|---:|---:|---:|
+| e 100 GeV | 42,194 | 17.8 s | 9.4 s | 9.5 s (cells not used) |
+| e 1 TeV | 420,169 | 137.0 s | 52.6 s | 31.9 s |
+| pi+ 1 TeV | 338,177 | 232.9 s | 158.2 s | 125.2 s |
+| e 10 TeV | 4,214,556 | 1527.4 s | 291.0 s | 136.1 s |
+
+Order 0 of the ring against the first-entry order 0: charge per OM (OMs above
+1e-3 pe) L1 0.004-0.009%, bias at most +0.003%; bins on the active OMs L1
+0.09-0.40% (e 100 GeV 0.40%, e 1 TeV 0.17%, pi+ 1 TeV 0.22%, e 10 TeV 0.09%;
+pi+ 100 GeV 0.99%, nu_e CC 0.59%). Direct-ring time: 0.22 s (e 100 GeV), 2.1 s
+(e 1 TeV), 21.7 s (e 10 TeV); the first-entry order 0 of the e 10 TeV event takes
+425 s (charge) and 824 s (bins). With `direct="ring"` and `cells=None` orders 1
+and >=2 are identical to the first-entry route and the active sets agree.
+
+With cells, order 1 against the first-entry route: charge bias -0.41/-0.09/+0.02%, OM
+L1 0.55/0.37/0.41%, bin L1 1.9/5.8/2.2% (e 1 TeV, pi+ 1 TeV, e 10 TeV); order
+>=2 OM L1 at most 0.02%, bin L1 0.27-0.58%; totals OM L1 0.13-0.19%, bin L1
+0.68-2.0%. The cells hold 87,528 / 127,191 / 108,022 elements. The pi+ order-1
+bin difference sits in the late tail (bins after 50 ns, 4% of its order-1
+light, carry 60% of the L1 at 100 GeV) and changes little with finer cells;
+it has not been compared with an exact order-1 reference.
+
+Not measured: muon routes (long steps), photon-MC matrix, other machines,
+threads for the whole route.

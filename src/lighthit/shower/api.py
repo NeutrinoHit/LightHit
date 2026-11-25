@@ -3,8 +3,10 @@
 This is the route used by default for electromagnetic and hadronic showers
 (any compact G4 source without a dominant muon):
 
-* direct light (order 0): first glass entry on the original steps over the
-  continuous spectrum (:func:`lighthit.ballistic_interval.first_entry_ballistic`);
+* direct light (order 0): central ray times the solid angle of the OM sphere
+  on the original steps (:mod:`lighthit.direct_ring`, docs/direct-ring.md);
+* emission cells: for orders 1 and >=2 the steps are merged into cells
+  (:mod:`lighthit.emission_cells`) when this at least halves their number;
 * first scattering (order 1): the grouped physical-time prompt solver with
   the spectral bands fused into one pencil set (``PromptConfig.fuse_bands``);
 * multiple scattering (order >=2): the axial shower basis compiled in three
@@ -25,6 +27,8 @@ from time import perf_counter, process_time
 
 import numpy as np
 
+from ..direct_ring import RingConfig
+from ..emission_cells import EmissionCells
 from ..prompt import PromptConfig
 from ..shower_basis import ShowerBasis, screen_radial_tail
 from .data import ShowerData
@@ -67,6 +71,18 @@ class ShowerConfig:
     read out on correspondingly shifted bin edges (an identity), and steps
     whose light cannot reach the window at all add only to the charge (see
     :func:`lighthit.shower.ge2.delay_groups`).
+
+    ``direct``: order 0 by ``"ring"`` (default: :mod:`lighthit.direct_ring`
+    with ``ring`` on the original steps; the prompt then computes order 1
+    only) or ``"first-entry"`` (the prompt's ``ballistic_method``, the route
+    before 2026-11-25). Detectors whose OMs are not spheres of one radius, or
+    non-uniform time bins, fall back to ``"first-entry"`` without cells
+    (``metadata["direct"]["ring_not_used"]``).
+    ``cells``: with an :class:`lighthit.emission_cells.EmissionCells`
+    (default), orders 1 and >=2 use the merged cells when they reduce the
+    elements at least ``cells.min_reduction`` times; order 0 and the time
+    origins stay on the original steps. ``cells=None`` keeps the steps; it is
+    required with ``direct="first-entry"``.
     """
     basis: ShowerBasis = field(default_factory=ShowerBasis)
     prompt: PromptConfig = field(default_factory=_default_prompt)
@@ -77,6 +93,9 @@ class ShowerConfig:
     predictor_safety: float = 2.0
     prompt_delay_ns: float = 20.0
     delayed_cell_ns: float = 20.0
+    direct: str = "ring"
+    ring: RingConfig = field(default_factory=RingConfig)
+    cells: EmissionCells | None = field(default_factory=EmissionCells)
 
     def __post_init__(self):
         """Check the route-specific settings."""
@@ -87,6 +106,11 @@ class ShowerConfig:
         if (not self.predictor_safety >= 1 or not self.predictor_cell_m > 0
                 or not self.prompt_delay_ns >= 0 or not self.delayed_cell_ns > 0):
             raise ValueError("predictor_safety >= 1 and positive predictor/delay cells required")
+        if self.direct not in ("first-entry", "ring"):
+            raise ValueError("direct must be 'first-entry' or 'ring'")
+        if self.cells is not None and self.direct != "ring":
+            raise ValueError("emission cells need direct='ring' (order 0 stays on the steps); "
+                             "use cells=None with direct='first-entry'")
 
 
 def shower_kernel(kernel, data):
@@ -267,6 +291,22 @@ def transport_shower(kernel, source, *, config=None, store=None, fold=None, fold
     original_coefficient = float(elements.coefficient0.sum())
     if not np.all(valid):
         elements = elements.subset(valid)
+    # Order 0 and the clocks use the steps; orders 1 and >=2 may use cells.
+    # Point OMs or non-uniform bins: the first-entry order 0 and no cells.
+    from ..direct_ring import ring_unavailable
+    ring_reason = ring_unavailable(kernel) if config.direct == "ring" else None
+    use_ring = config.direct == "ring" and ring_reason is None
+    steps = elements
+    prompt_source = source
+    cell_info = None
+    if config.cells is not None and use_ring:
+        from ..emission_cells import merge
+        stage_cells = perf_counter()
+        merged, cell_info = merge(steps, config.cells)
+        cell_info["used"] = bool(len(merged) * float(config.cells.min_reduction) <= len(steps))
+        if cell_info["used"]:
+            elements = prompt_source = merged
+        timings["cells_seconds"] = perf_counter() - stage_cells
     efficiency = np.asarray(kernel.detector.spectral_weight(wavelengths), float)
     positions = np.asarray(kernel.detector.positions_m, float)
     looks = np.ascontiguousarray(-kernel.detector.orientations, float)
@@ -355,8 +395,8 @@ def transport_shower(kernel, source, *, config=None, store=None, fold=None, fold
     # ---- prompt orders 0 and 1 with the predicted >=2 in the selection
     fastest = float(np.min(sample["group_index"]))
     time_width = float(np.ptp(kernel.config.relative_time_edges_ns))
-    source_time_span = float(np.max(elements.end_ns) - np.min(elements.start_ns))
-    source_extent = float(np.linalg.norm(np.ptp(elements.midpoints_m, axis=0)))
+    source_time_span = float(np.max(steps.end_ns) - np.min(steps.start_ns))
+    source_extent = float(np.linalg.norm(np.ptp(steps.midpoints_m, axis=0)))
     local_origin = source_extent > high or source_time_span > 0.5 * time_width
     if time_origin_ns is not None:
         origins = np.asarray(time_origin_ns, float)
@@ -365,20 +405,32 @@ def transport_shower(kernel, source, *, config=None, store=None, fold=None, fold
         local_origin = True
     elif local_origin:
         origins = earliest_element_arrival(
-            np.ascontiguousarray(positions), np.ascontiguousarray(elements.start_m),
-            np.ascontiguousarray(elements.direction), np.ascontiguousarray(elements.length_m),
-            np.ascontiguousarray(elements.start_ns), fastest)
+            np.ascontiguousarray(positions), np.ascontiguousarray(steps.start_m),
+            np.ascontiguousarray(steps.direction), np.ascontiguousarray(steps.length_m),
+            np.ascontiguousarray(steps.start_ns), fastest)
     else:
-        first = int(np.argmin(elements.start_ns))
-        origins = (float(elements.start_ns[first])
-                   + np.linalg.norm(positions - elements.start_m[first], axis=1)
+        first = int(np.argmin(steps.start_ns))
+        origins = (float(steps.start_ns[first])
+                   + np.linalg.norm(positions - steps.start_m[first], axis=1)
                    / (0.299792458 / fastest))
+    # With cells the prompt must read the steps' clock, not its own.
+    pass_origins = local_origin or prompt_source is not source
     safety = float(config.predictor_safety)
+    prompt_config = config.prompt
+    direct_charge = direct_bins = direct_meta = None
+    if use_ring:
+        from ..direct_ring import direct_ring
+        stage = perf_counter()
+        direct_charge, direct_bins, direct_meta = direct_ring(kernel, steps, origins, edges,
+                                                              config=config.ring)
+        timings["direct_ring_seconds"] = perf_counter() - stage
+        prompt_config = replace(prompt_config, ballistic_method="external")
     stage = perf_counter()
     prompt = kernel.transport_prompt(
-        source, config.prompt,
-        selection_extra_charge=safety * np.abs(predicted) + np.abs(late_charge) + extra,
-        time_origin_ns=origins if local_origin else None)
+        prompt_source, prompt_config,
+        selection_extra_charge=(safety * np.abs(predicted) + np.abs(late_charge) + extra
+                                + (direct_charge if direct_charge is not None else 0.0)),
+        time_origin_ns=origins if pass_origins else None)
     timings["prompt_seconds"] = perf_counter() - stage
     if not np.array_equal(prompt.relative_time_edges_ns, kernel.config.relative_time_edges_ns):
         raise ValueError("prompt and RTE time-bin edges differ")
@@ -389,8 +441,10 @@ def transport_shower(kernel, source, *, config=None, store=None, fold=None, fold
     stage = perf_counter()
     charge = np.zeros((len(positions), 3))
     charge[:, :2] = prompt.charge_orders_pe
+    if direct_charge is not None:
+        charge[:, 0] = direct_charge
     prompt_charge = charge[:, :2].sum(axis=1)
-    computable = (used > 0) | (prompt.charge_pe > 0)
+    computable = (used > 0) | (prompt.charge_pe > 0) | (charge[:, 0] > 0)
     candidate = (used > 0) & (prompt_charge + safety * np.abs(predicted) + late_charge + extra
                               >= threshold)
     if threshold == 0:
@@ -452,12 +506,14 @@ def transport_shower(kernel, source, *, config=None, store=None, fold=None, fold
     if np.any(active):
         if not np.all(prompt.active[active]):
             # Bins of these OMs were not requested from the prompt (fallback).
-            redo = kernel.transport_prompt(source, replace(config.prompt, screen=False),
+            redo = kernel.transport_prompt(prompt_source, replace(prompt_config, screen=False),
                                            compute_bins_for_all=True,
-                                           time_origin_ns=origins if local_origin else None)
+                                           time_origin_ns=origins if pass_origins else None)
             components[active, :, :2] = redo.bins_orders_pe[active]
         else:
             components[active, :, :2] = prompt.bins_orders_pe[active]
+        if direct_bins is not None:
+            components[active, :, 0] = direct_bins[active]
         relative = spectrum[:, active] * np.exp(-1j * omega[:, None] * origins[None, active])
         if len(omega) != len(output_omega):
             from scipy.interpolate import CubicSpline
@@ -480,6 +536,10 @@ def transport_shower(kernel, source, *, config=None, store=None, fold=None, fold
     timings.update(elapsed_seconds=elapsed, cpu_seconds=process_time() - cpu)
     metadata = {
         "route": "lighthit.shower", "timings": timings,
+        "direct": (dict(method="first-entry (prompt)",
+                        **({"ring_not_used": ring_reason} if ring_reason else {}))
+                   if direct_meta is None else dict(direct_meta, ring=asdict(config.ring))),
+        "emission_cells": cell_info,
         "prompt_timings": prompt.metadata.get("timings"),
         "elapsed_seconds": elapsed, "prompt_elapsed_seconds": timings["prompt_seconds"],
         "rte_elapsed_seconds": elapsed - timings["prompt_seconds"],
@@ -524,7 +584,7 @@ def transport_shower(kernel, source, *, config=None, store=None, fold=None, fold
         "prompt_order1_level": prompt.metadata.get("order1_level"),
         "prompt_ballistic": prompt.metadata.get("ballistic"),
         "receiver_reference_by_order": {
-            "0": ("first-entry" if config.prompt.ballistic_method == "first-entry"
+            "0": ("first-entry" if (use_ring or config.prompt.ballistic_method == "first-entry")
                   and kernel.detector.receiver_surface is not None else "centre-ray"),
             "1": kernel.config.scattered_receiver, ">=2": kernel.config.scattered_receiver},
         "inactive_order1_charge_may_be_coarse": bool(np.any(

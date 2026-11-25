@@ -56,7 +56,9 @@ VARIANTS = {
     # orders 0 and 1 (PromptConfig inside ShowerConfig)
     "shower-order1-band-fusion": {"per-band": _route(prompt=dict(fuse_bands=False)),
                                   "fused-64": _route(prompt=dict(fused_pixel_face=64))},
-    "shower-order0-continuous-spectrum": {"quadrature": _route(prompt=dict(ballistic_method="quadrature"))},
+    # the prompt's order 0 is used only with direct="first-entry" (and then without cells)
+    "shower-order0-continuous-spectrum": {"quadrature": _route(direct="first-entry", cells=None,
+                                                               prompt=dict(ballistic_method="quadrature"))},
     "shower-order1-batch-tolerance": {"1e-3": _route(prompt=dict(batch_charge_tolerance_pe=1e-3))},
     "shower-order1-element-method": {"ring": _route(prompt=dict(element_method="ring", fuse_bands=False))},
     # order >=2 source basis

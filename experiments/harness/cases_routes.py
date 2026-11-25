@@ -128,7 +128,8 @@ def _finer_basis_reference(default_case, source_of):
         from lighthit.shower import ShowerConfig, ShowerTransport
         indices, origins, _ = R.om_subset(default_case)
         base = ShowerConfig()
-        config = replace(base, basis=replace(base.basis, cell_m=0.125, time_step_ns=0.01), band_rank=9)
+        config = replace(base, basis=replace(base.basis, cell_m=0.125, time_step_ns=0.01), band_rank=9,
+                         cells=None)
         route = ShowerTransport(ctx.kernel(), config=config)
         response = route(source_of(ctx), receivers=indices, time_origin_ns=origins[indices])
         return R.embed([(response, (2,))], indices, len(origins), origins,
