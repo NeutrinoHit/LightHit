@@ -513,6 +513,16 @@ estimates and selects two more OMs for detailed evaluation. The detailed
 compression of 42,194 steps into 1,039,989 fused-resolution pencils was also
 bitwise identical to the preceding fast version in every stored field.
 
+### Width cubature of the detailed first-entry order 1 (2026-11-26)
+
+The detailed first-entry order 1 integrated the angular width of a pencil
+group only above `1/36` of `theta^2 + (R/r)^2`. Against the converged value
+(tolerance 1e-4) that left the order 1 of every shower checked 0.31-0.40% low
+(e 100 GeV, 1 TeV and 10 TeV, pi+ 100 GeV and 1 TeV, nu_e CC; glass tables of
+the kit), and the order 1 of the 1 TeV muon (primary and secondaries) 0.24% low. Order-1
+results of the glass route before 2026-11-26 contain this deficit. The
+tolerance is now 1e-3 (`route-speed.md`).
+
 ### Default event routes: four particle checks
 
 The default shower and muon routes now use first-entry order 0 and keep the

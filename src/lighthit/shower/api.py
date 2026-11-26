@@ -44,9 +44,18 @@ def _default_prompt():
     96/192 was more accurate than the muon route's 64/192 against original
     steps on all three controls (worst bin L1 3.3/2.2/3.1% and bias <= 0.6%)
     at about 1.4 times its order-1 cost.
+
+    First-entry order 1 (since 2026-11-26): the width cubature of a pencil
+    group is used from 1e-3 of ``theta^2 + (R/r)^2`` (the former 1/36 left
+    order 1 0.31-0.40% low); pencils are also summed into parent pixels of
+    face 12, used for an OM beyond 25 times their angular spread from its
+    cone when their children's emission times spread by at most 1 ns
+    (docs/shower-route.md, Order 1 on the glass route).
     """
     return PromptConfig(ballistic_method="first-entry", fuse_bands=True,
-                        fused_pixel_face=96, fused_ring_nodes=192)
+                        fused_pixel_face=96, fused_ring_nodes=192,
+                        fine_covariance_tolerance=1e-3, fine_parent_pixel_face=12,
+                        fine_parent_smoothing=25.0, fine_parent_time_spread_ns=1.0)
 
 
 @dataclass(frozen=True)

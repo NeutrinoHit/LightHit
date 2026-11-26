@@ -1,0 +1,26 @@
+id = "order1-parent-pixels"
+title = "First-entry order 1: parent pixels stand for their children far from an OM's cone"
+area = "core"
+question = "Can the detailed first-entry order 1 group coarser pixels for the directions far from each OM's cone, without changing charge and bins?"
+kind = "alternative-option"
+status = "default"
+verdict = "Yes, when the parent also requires its children's emission times to agree (rms <= 1 ns): against the converged order 1 the parents of face 12 (smoothing 25) change charge by <= 0.004% and bins by <= 0.05% (electrons) and 0.004% (pi+ 1 TeV); without the time condition the pi+ bins differed by 0.32-0.38%. Default of the shower route (face 12) and MuonTransport (face 16) since 2026-11-26."
+cases = []
+how-to-run = """
+LIGHTHIT_DATA=<glass bundle> NUMBA_NUM_THREADS=1 PYTHONPATH=src python scripts/route_speed/order1_settings.py pion-1TeV
+"""
+inputs = [
+  "glass bundle of the 0.3.0a6 kit (kernel_settings.scattered_receiver = first-entry)",
+  "regenerated: electron-100GeV, electron-1TeV, electron-10TeV, pion-100GeV, pion-1TeV, nue-cc (experiments/regenerate_inputs.py)",
+]
+notes = [
+  "A tree of several parent levels (faces 6-12-24-48) was not faster than one level and lost bin accuracy; it was removed.",
+  "Measurements: docs/route-speed.md.",
+]
+
+[code]
+modules = ["lighthit.prompt", "lighthit._prompt_screen", "lighthit._receiver_first_groups", "lighthit.receiver_prompt"]
+functions = ["compress", "pack_pencils", "prepare"]
+options = ["PromptConfig(fine_parent_pixel_face=12, fine_parent_smoothing=25, fine_parent_time_spread_ns=1)"]
+scripts = ["scripts/route_speed/order1_settings.py"]
+tests = ["tests/test_route_speedups.py"]

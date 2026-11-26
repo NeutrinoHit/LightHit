@@ -478,7 +478,9 @@ def compile_axial_slices(fields, degree, omega_per_ns, *, azimuthal_degree=4,
     deposit = np.zeros((len(unique), nf * moments, nch))
     vectors = np.ascontiguousarray(frame.rotate(elements.direction))
     cones = np.ascontiguousarray(elements.cone_cosine, dtype=float)
-    blocks = max(1, int(get_num_threads()))
+    # Each block loops over every element: keep at least 16 channels per block
+    # (more blocks only repeat that loop; the sums do not depend on blocks).
+    blocks = max(1, min(int(get_num_threads()), nch // 16))
     nk = nf * moments
     for n in range(len(nodes)):
         span = slice(n * links, (n + 1) * links)

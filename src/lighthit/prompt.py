@@ -192,6 +192,18 @@ class PromptConfig:
     fuse_bands: bool = False
     fused_pixel_face: int = 64
     fused_ring_nodes: int = 192
+    # First-entry fine order 1: pencils also summed into parent pixels of this
+    # face (0: none); a parent stands for its children for an OM when its
+    # direction is farther from the OM cone than fine_parent_smoothing times
+    # its angular spread.
+    fine_parent_pixel_face: int = 0
+    fine_parent_smoothing: float = 6.0
+    # ... and when the emission times of its children spread (rms) by at most this
+    fine_parent_time_spread_ns: float = 1.0
+    # First-entry fine order 1: Gaussian width cubature of a pencil group when
+    # its angular variance exceeds this fraction of theta^2 + (R/r)^2 (None:
+    # 1/smoothing_factor^2).
+    fine_covariance_tolerance: float | None = None
     # Private scratch of the grouped order-1 blocks running at once; with many
     # pencils (TeV showers) it caps the parallel blocks (one thread runs one
     # block whatever the budget). None uses the needed and currently available
@@ -231,6 +243,13 @@ class PromptConfig:
             if (isinstance(value, (bool, np.bool_))
                     or not isinstance(value, (int, np.integer)) or value < minimum):
                 raise ValueError(f"{name} must be an integer >= {minimum}")
+        if self.fine_covariance_tolerance is not None and not float(self.fine_covariance_tolerance) > 0:
+            raise ValueError("fine_covariance_tolerance must be positive or None")
+        face = int(self.fine_parent_pixel_face)
+        if (face < 0 or not float(self.fine_parent_smoothing) > 0
+                or not float(self.fine_parent_time_spread_ns) >= 0):
+            raise ValueError("fine_parent_pixel_face >= 0, fine_parent_smoothing > 0 and "
+                             "fine_parent_time_spread_ns >= 0 required")
         if self.element_method not in ("auto", "segment", "grouped", "ring"):
             raise ValueError("element_method must be auto, segment, grouped or ring")
         if not np.isfinite(self.screen_margin) or self.screen_margin < 1:

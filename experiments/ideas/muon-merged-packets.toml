@@ -1,0 +1,20 @@
+id = "muon-merged-packets"
+title = "Muon secondaries: prompt packets joined into 100 m pieces along the muon for order 1"
+area = "muon"
+question = "Does joining the muon's prompt secondary packets into long pieces (one grouped order-1 solve per piece, optionally emission cells) speed up the secondary order 1 at the same accuracy?"
+kind = "alternative-option"
+status = "rejected"
+verdict = "Faster but less accurate. Against the exact secondary order 1 (packets without omission, width tolerance 1e-4) of the 1 TeV muon (VM80, 16 threads): packets 0.0023% bias, 0.0025% OM L1, 0.0031% bin L1 in 321 s of order-1 CPU; joined pieces +0.037%, 0.17%, 0.32% in 181 s. Emission cells do not reduce the secondaries of a muon (218,065 elements -> 221,812 cells: about one step per cell). Removed from the code on 2026-11-26."
+cases = []
+how-to-run = """
+not runnable: the option was removed (JointMuonConfig.first_merge, secondary_first.merged_prompt_packets)
+"""
+inputs = ["glass bundle of the 0.3.0a6 kit", "regenerated: muon-1TeV-check (experiments/regenerate_inputs.py)"]
+notes = ["Measurements: docs/route-speed.md."]
+
+[code]
+modules = []
+functions = []
+options = []
+scripts = []
+tests = []

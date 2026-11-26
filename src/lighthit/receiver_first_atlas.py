@@ -366,7 +366,9 @@ class FirstEntryAtlas:
                 float(config.merge_tau_ns),float(config.merge_theta_min),float(config.merge_theta_ratio),
                 self.config.hit_nodes,self.config.miss_nodes,float(np.max(self.tables['speed'])),
                 nodes,weights,float(covariance_tolerance),selected_indices,bool(radial_only),
-                hierarchy,next_node,float(config.smoothing_factor),thresholds,theta_lut,theta_first,geometry_ids,geometry_count)
+                hierarchy,next_node,float(pencils.get('_hierarchy_smoothing',config.smoothing_factor)),thresholds,theta_lut,theta_first,geometry_ids,geometry_count,
+                (pencils.get('hierarchy_time_var') if '_hierarchy_time_spread_ns' in pencils else None),
+                float(pencils.get('_hierarchy_time_spread_ns',0.))**2)
         except ValueError as error:
             if not radial_only or not str(error).startswith('finite radial quadrature'):raise
             groups,metadata=self.pencil_groups(pencils,receiver,look,polynomial,config,origin_ns=origin_ns,

@@ -84,6 +84,11 @@ def pack_pencils(parts, face, parent_face):
     next_node[roots] = np.r_[roots[1:], len(order)] if len(roots) else []
     result["hierarchy_parent"] = parent
     result["next_node"] = next_node
+    # emission-time variance of each parent about its mean over its children
+    spread = np.bincount(parents, weights=fine["w0"] * (fine["time"] - coarse["time"][parents]) ** 2,
+                         minlength=n) / np.maximum(coarse["w0"], 1e-300)
+    result["hierarchy_time_var"] = np.ascontiguousarray(
+        np.concatenate([spread, np.zeros(len(parents))])[order])
     return result
 
 

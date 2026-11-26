@@ -1,0 +1,20 @@
+id = "muon-order0-ring"
+title = "Muon route: order 0 of every OM from the direct ring (JointMuonConfig(ballistic_method='ring'))"
+area = "muon"
+question = "Does the shower route's direct ring give the muon's direct light (long primary steps included) at the accuracy of the prepared first-entry order 0?"
+kind = "alternative-option"
+status = "default"
+verdict = "Yes. On the 1 TeV muon (293,729 steps, Mac, one thread) the ring gives charge and bins of every OM in 0.87 s against 9.6 s for the first-entry charges alone; charge L1 0.022% (OMs above 1e-3 pe, largest deviation 0.075%), bins L1 0.36% on the 9 OMs above 0.05 pe; on VM80 (one thread) 2.5 s instead of 33.9 s (1 TeV) and 0.6 s instead of 6.9 s (100 GeV). Default of MuonTransport since 2026-11-26."
+cases = []
+how-to-run = """
+LIGHTHIT_DATA=<glass bundle> NUMBA_NUM_THREADS=1 PYTHONPATH=src python scripts/route_speed/muon_settings.py muon-1TeV-check
+"""
+inputs = ["glass bundle of the 0.3.0a6 kit", "regenerated: muon-1TeV-check (experiments/regenerate_inputs.py)"]
+notes = ["Measurements: docs/route-speed.md."]
+
+[code]
+modules = ["lighthit.muon.joint_muon", "lighthit.direct_ring"]
+functions = ["transport_joint_muon", "direct_ring"]
+options = ["JointMuonConfig(ballistic_method='ring')", "lighthit.muon.api.route_config()"]
+scripts = ["scripts/route_speed/muon_settings.py"]
+tests = ["tests/test_route_speedups.py"]

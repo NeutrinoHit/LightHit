@@ -55,11 +55,22 @@ reproduces the interpolated values only to the last bits. The beta tables
 check their base atlas, the preview atlas its optical tables within relative
 1e-9 (`muon/preview.py: check_atlas_optics`).
 
+## Settings
+
+`MuonTransport` uses `muon.api.route_config()` (since 2026-11-26): order 0
+from the direct ring, the secondary >=2 of foldable elements in the band fold and the
+first-entry Q1 settings of the shower route with parent pixels of face 16
+(`route-speed.md`).
+`JointMuonConfig()` keeps the former choices; the steps below describe both,
+with the differences noted.
+
 ## One event (`muon/joint_muon.py: transport_joint_muon`)
 
 1. **Time origin** per OM: `earliest_element_arrival` over all steps at the
    fastest group speed, or the caller's `time_origin_ns`.
-2. **Order 0 for all OMs**: prepared first-entry charge on all original
+2. **Order 0 for all OMs**: with `ballistic_method="ring"` (`MuonTransport`)
+   charge and bins of every OM from `direct_ring` on the original steps
+   (`direct-ring.md`); otherwise prepared first-entry charge on all original
    steps with the supplied OM sphere at every distance. Extinction and the
    optical clock end at the actual entry. Bins are deferred until selection
    and evaluated once per requested batch. A detector without surface
@@ -110,7 +121,8 @@ check their base atlas, the preview atlas its optical tables within relative
      packets; e+-/gamma above 0.1 GeV (not nuclear) into showers; softer EM into
      5 m x 20 ns packets; other particles separately.
      * Order 1 (`muon/secondary_first.py`): the grouped physical-time solver
-       with fused bands; packets are skipped while a certified upper bound
+       with fused bands (`first_prompt`: the grouped solver settings);
+       packets are skipped while a certified upper bound
        (`muon/packet_skip.py`) stays below 1e-3 of the seed packets' charge.
        Rings are compressed into pencils by ranges of whole position cells,
        so a large shower packet needs about the memory of its final pencil
@@ -121,7 +133,9 @@ check their base atlas, the preview atlas its optical tables within relative
      * Order >=2: each packet becomes sparse joint source cells
        (`muon/joint_source.py`) applied to the pack with BLAS in float32
        batches (`muon/point_ge2_blas.py`); weak packet-OM pairs are predicted
-       and omitted (prediction, not a bound).
+       and omitted (prediction, not a bound). With `ge2_fold` the elements
+       whose beta the band fold represents within `ge2_fold_tolerance` are
+       compiled in its three node bands and applied with the folded kernels.
 6. Readout from 65 to 321 frequencies and inversion to bins.
 
 The response has `metadata["route"] = "lighthit.muon"` and

@@ -29,6 +29,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 import numpy as np
+from numba import njit
 
 C_M_PER_NS = 0.299792458
 
@@ -96,6 +97,56 @@ def _keys(z, u, v, theta, phi, inverse_beta, delay, level):
                      np.floor(delay / level.delay_ns).astype(np.int64)], axis=1)
 
 
+def _cell_index(key):
+    """Index of each row's distinct key, distinct keys in lexicographic order
+    (the order of ``np.unique(key, axis=0)``)."""
+    key = np.ascontiguousarray(key, np.int64)
+    ids, first = _first_seen(key)
+    distinct = key[first]
+    order = np.lexsort(distinct.T[::-1])
+    rank = np.empty(len(first), np.int64)
+    rank[order] = np.arange(len(first))
+    return rank[ids]
+
+
+@njit(cache=True)
+def _first_seen(key):
+    """Hash-table ids of the rows of ``key`` in order of first appearance."""
+    rows, columns = key.shape
+    size = 1
+    while size < 2 * rows + 2:
+        size *= 2
+    table = np.full(size, -1, np.int64)
+    first = np.empty(rows, np.int64)
+    ids = np.empty(rows, np.int64)
+    used = 0
+    for i in range(rows):
+        code = np.uint64(0x9E3779B97F4A7C15)
+        for c in range(columns):
+            code = (code ^ np.uint64(key[i, c])) * np.uint64(0xBF58476D1CE4E5B9)
+            code ^= code >> np.uint64(31)
+        slot = np.int64(code & np.uint64(size - 1))
+        while True:
+            j = table[slot]
+            if j < 0:
+                table[slot] = used
+                first[used] = i
+                ids[i] = used
+                used += 1
+                break
+            same = True
+            row = first[j]
+            for c in range(columns):
+                if key[row, c] != key[i, c]:
+                    same = False
+                    break
+            if same:
+                ids[i] = j
+                break
+            slot = (slot + 1) & (size - 1)
+    return ids, first[:used]
+
+
 def merge(elements, cells: EmissionCells | None = None):
     """``SpectralLightElements`` -> (merged elements, information dict)."""
     import lighthit as lh
@@ -125,8 +176,7 @@ def merge(elements, cells: EmissionCells | None = None):
             continue
         key = _keys(z[pending], u[pending], v[pending], theta[pending], phi[pending],
                     inverse_beta[pending], delay[pending], level)
-        _, inverse = np.unique(key, axis=0, return_inverse=True)
-        inverse = inverse.ravel()
+        inverse = _cell_index(key)
         light = np.bincount(inverse, weights=weight[pending])
         keep = (np.ones(len(light), bool) if index == len(cells.levels) - 1 else light >= w_min)
         accepted = keep[inverse]

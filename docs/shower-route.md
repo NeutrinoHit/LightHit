@@ -61,7 +61,10 @@ frozen, so use `replace(elements, cone_model="spectral")`. Steps with
    every reachable OM.
 5. **Orders 0 and 1.** `kernel.transport_prompt` with the route's
    `PromptConfig(ballistic_method="first-entry", fuse_bands=True,
-   fused_pixel_face=96, fused_ring_nodes=192)`:
+   fused_pixel_face=96, fused_ring_nodes=192, fine_covariance_tolerance=1e-3,
+   fine_parent_pixel_face=12, fine_parent_smoothing=25,
+   fine_parent_time_spread_ns=1)` (the last four since 2026-11-26:
+   `route-speed.md`):
    * order 0: `lighthit.direct_ring` on the original steps, computed for every
      OM before this step: central ray times the solid angle of the OM sphere,
      continuous spectrum, light counted at the first glass entry
@@ -83,6 +86,9 @@ frozen, so use `replace(elements, cone_model="spectral")`. Steps with
      Charge-only batches merge by distance, independently of emission time.
      Unselected charges are kept without event-dependent rescaling. The
      detailed grid and bins are unchanged (`accuracy.md`, Coarse order 1).
+     On the glass route the detailed groups integrate their angular width
+     from 1e-3 of `theta^2 + (R/r)^2` and far from an OM's cone use parent
+     pixels of face 12 (`route-speed.md`).
 6. **Exact zero-frequency order >=2** for OMs whose threshold decision depends
    on it. If any exact value exceeds twice the prediction, all reachable OMs
    are computed exactly (`ge2_predictor.fallback_to_exact`). A predicted value
@@ -144,8 +150,9 @@ to the prompt). `metadata["direct"]` and `metadata["emission_cells"]` record
 what was done. Detectors whose OMs are not spheres of one radius, and
 non-uniform time bins, fall back to the first-entry order 0 without cells
 (`metadata["direct"]["ring_not_used"]`). The route before 2026-11-25 is
-`ShowerConfig(direct="first-entry", cells=None)`. Formulas, numerics and
-measurements: `direct-ring.md`.
+`ShowerConfig(direct="first-entry", cells=None)` with the prompt settings
+of that date (`fine_covariance_tolerance=None, fine_parent_pixel_face=0`).
+Formulas, numerics and measurements: `direct-ring.md`.
 
 ## Band fold (`band_fold.py`)
 

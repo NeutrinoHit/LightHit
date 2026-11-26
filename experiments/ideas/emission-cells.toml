@@ -15,7 +15,7 @@ inputs = [
 ]
 notes = [
   "The pi+ order-1 bin difference sits in the late tail (after 50 ns: 4% of the order-1 light, 60% of the L1 at 100 GeV) and changed little with finer 1/beta, angle or delay cells; no exact order-1 reference was computed for it.",
-  "Merging is NumPy: 1.1 s at 420,169 steps, 16 s at 4.2 million steps.",
+  "Merging (hashed cell keys since 2026-11-26): 0.5 s at 338,177 steps, 3.6 s at 4.2 million steps (Mac, one thread; np.unique took 0.9 and 14.6 s).",
 ]
 
 [code]

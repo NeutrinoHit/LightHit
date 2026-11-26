@@ -90,6 +90,26 @@ def _rotate_weights(raw,rotation,polynomial):
     return result
 
 
+@njit(cache=True)
+def _rotate_weights_into(out,raw,rotation,polynomial,weight):
+    """``out = weight * _rotate_weights(raw, rotation, polynomial)`` without allocation."""
+    a0,a1,a2,a3=polynomial
+    x=rotation[:,0];y=rotation[:,1];z=rotation[:,2]
+    for field in range(2):
+        r=raw[field];vx=x[0]*r[1]+x[1]*r[2]+x[2]*r[3]
+        vz=z[0]*r[1]+z[1]*r[2]+z[2]*r[3]
+        yy=_second(r,y,y);xx=_second(r,x,x);xz=_second(r,x,z);zz=_second(r,z,z)
+        xyy=0.;zyy=0.;xxx=0.;xxz=0.;xzz=0.;zzz=0.
+        if a3!=0.:
+            xyy=_third(r,x,y,y);zyy=_third(r,z,y,y);xxx=_third(r,x,x,x)
+            xxz=_third(r,x,x,z);xzz=_third(r,x,z,z);zzz=_third(r,z,z,z)
+        out[field,0]=weight*(a0*r[0]+a2*yy)
+        out[field,1]=weight*(a1*vx+3*a3*xyy);out[field,2]=weight*(a1*vz+3*a3*zyy)
+        out[field,3]=weight*(a2*(xx-yy));out[field,4]=weight*(2*a2*xz);out[field,5]=weight*(a2*(zz-yy))
+        out[field,6]=weight*(a3*(xxx-3*xyy));out[field,7]=weight*(3*a3*(xxz-zyy))
+        out[field,8]=weight*(3*a3*(xzz-xyy));out[field,9]=weight*(a3*(zzz-3*zyy))
+
+
 @njit(cache=True,inline='always')
 def _second(r,a,b):
     return (r[4]*a[0]*b[0]+r[7]*a[1]*b[1]+r[9]*a[2]*b[2]
@@ -174,7 +194,8 @@ def prepare(receiver,look,origin,position,direction,w0,w2,clocks,major,var_major
             var_minor,prepared,polynomial,R,radial_log_step,clock_step,theta_min,
             theta_ratio,hit_nodes,miss_nodes,speed_ref,gauss_x,gauss_w,covariance_tolerance,selected=None,radial_only=False,
             hierarchy_parent=None,next_node=None,hierarchy_smoothing=6.,
-            theta_thresholds=None,theta_lut=None,theta_first=0,geometry_ids=None,geometry_count=0):
+            theta_thresholds=None,theta_lut=None,theta_first=0,geometry_ids=None,geometry_count=0,
+            hierarchy_time_var=None,hierarchy_time_var_max=0.):
     """Group first, then integrate each group's unresolved Gaussian width.
 
     Each group retains both fields' full cubic look tensors, the mean
@@ -221,6 +242,7 @@ def prepare(receiver,look,origin,position,direction,w0,w2,clocks,major,var_major
             extent=var_major[p]+prepared[p,6]/(r*r)
             gap=max(0.,parent_theta-cap)
             if parent_theta<.5*math.pi and gap*gap<hierarchy_smoothing*hierarchy_smoothing*extent:continue
+            if hierarchy_time_var is not None and hierarchy_time_var[p]>hierarchy_time_var_max:continue
             cursor=next_node[p]
         px=hx-cosine*sx;py=hy-cosine*sy;pz=hz-cosine*sz
         sine=math.sqrt(px*px+py*py+pz*pz);theta=math.atan2(sine,cosine)
@@ -281,6 +303,7 @@ def prepare(receiver,look,origin,position,direction,w0,w2,clocks,major,var_major
     maximum=used*(2 if radial_only else len(gauss_x)**2)
     radii=np.empty(maximum);angles=np.empty(maximum);time=np.empty(maximum);spread=np.empty(maximum)
     moments=np.empty((maximum,2,10));masses=np.empty(maximum);emitted=0
+    raw=np.empty((2,20));rotation=np.empty((3,3))
     for j in range(used):
         row=values[j];mass=row[40];r=row[41]/mass;coordinate=row[42]/mass;cap=math.asin(R/r)
         group_time=row[43]/mass;group_spread=math.sqrt(12*max(0.,row[45]/mass))
@@ -303,28 +326,36 @@ def prepare(receiver,look,origin,position,direction,w0,w2,clocks,major,var_major
                 emitted+=1;shape_samples+=1
             continue
         l11=math.sqrt(cxx);l21=cxy/l11 if l11>0 else 0.;l22=math.sqrt(max(0.,cyy-l21*l21))
-        count=len(gauss_x) if cubature else 1
-        raw=np.empty((2,20));raw[0]=row[:20];raw[1]=row[20:40]
-        h=np.array([math.sin(theta),0.,math.cos(theta)])
+        if not cubature:
+            radii[emitted]=r;angles[emitted]=theta;time[emitted]=group_time
+            spread[emitted]=group_spread
+            for m in range(10):
+                moments[emitted,0,m]=row[m];moments[emitted,1,m]=row[20+m]
+            masses[emitted]=mass;emitted+=1
+            continue
+        count=len(gauss_x)
+        for m in range(20):
+            raw[0,m]=row[m];raw[1,m]=row[20+m]
+        h0=math.sin(theta);h2=math.cos(theta)
         for first in range(count):
             for second in range(count):
-                weight=gauss_w[first]*gauss_w[second] if cubature else 1.
-                rotation=np.eye(3);sample_theta=theta
-                if cubature:
-                    z=np.array([l11*gauss_x[first],l21*gauss_x[first]+l22*gauss_x[second],1.])
-                    z/=math.sqrt(np.dot(z,z));cosine=min(1.,max(-1.,np.dot(h,z)))
-                    x=h-cosine*z;sine=math.sqrt(np.dot(x,x));sample_theta=math.atan2(sine,cosine)
-                    if sine>1e-300:x/=sine
-                    else:
-                        x=np.array([1.,0.,0.])-z[0]*z
-                        x/=math.sqrt(np.dot(x,x))
-                    y=np.cross(z,x)
-                    rotation[:,0]=x;rotation[:,1]=y;rotation[:,2]=z;shape_samples+=1
+                weight=gauss_w[first]*gauss_w[second]
+                z0=l11*gauss_x[first];z1=l21*gauss_x[first]+l22*gauss_x[second];z2=1.
+                norm=math.sqrt(z0*z0+z1*z1+z2*z2);z0/=norm;z1/=norm;z2/=norm
+                cosine=min(1.,max(-1.,h0*z0+h2*z2))
+                x0=h0-cosine*z0;x1=-cosine*z1;x2=h2-cosine*z2
+                sine=math.sqrt(x0*x0+x1*x1+x2*x2);sample_theta=math.atan2(sine,cosine)
+                if sine>1e-300:
+                    x0/=sine;x1/=sine;x2/=sine
+                else:
+                    x0=1.-z0*z0;x1=-z0*z1;x2=-z0*z2
+                    norm=math.sqrt(x0*x0+x1*x1+x2*x2);x0/=norm;x1/=norm;x2/=norm
+                rotation[0,0]=x0;rotation[1,0]=x1;rotation[2,0]=x2
+                rotation[0,1]=z1*x2-z2*x1;rotation[1,1]=z2*x0-z0*x2;rotation[2,1]=z0*x1-z1*x0
+                rotation[0,2]=z0;rotation[1,2]=z1;rotation[2,2]=z2;shape_samples+=1
                 radii[emitted]=r;angles[emitted]=sample_theta;time[emitted]=group_time
                 spread[emitted]=group_spread
-                if cubature:moments[emitted]=weight*_rotate_weights(raw,rotation,polynomial)
-                else:
-                    moments[emitted,0]=row[:10];moments[emitted,1]=row[20:30]
+                _rotate_weights_into(moments[emitted],raw,rotation,polynomial,weight)
                 masses[emitted]=weight*mass;emitted+=1
     result=_regroup(radii[:emitted],angles[:emitted],time[:emitted],spread[:emitted],moments[:emitted],masses[:emitted],
         R,radial_log_step,clock_step,theta_min,theta_ratio,hit_nodes,miss_nodes,speed_ref,radial_only,

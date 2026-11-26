@@ -1,0 +1,23 @@
+id = "muon-secondary-fold"
+title = "Muon secondaries: order >=2 in the band fold's three node bands (JointMuonConfig(ge2_fold=True))"
+area = "muon"
+question = "Can the muon secondaries' >=2 point sources use the shower route's band fold instead of every wavelength node?"
+kind = "alternative-option"
+status = "default"
+verdict = "Yes. Elements whose beta the fold represents within 1e-2 (all above beta = 0.76) are compiled in the node bands 10, 16, 21 and applied with the folded kernels: on the 1 TeV muon (Mac, one thread) the secondary >=2 apply takes 13.9 s instead of 43.1 s and differs by 0.0001% in OM charge and 0.0007% in bins (tolerance 1e-3: 21.4 s, 0.0003% and 0.0016%); on VM80 (one thread) 42.8 s instead of 146.0 s (1 TeV) and 8.1 s instead of 23.3 s (100 GeV). With the order-1 settings and the ring the 1 TeV muon takes 263.8 s instead of 400.9 s (VM80, one thread). Default of MuonTransport since 2026-11-26."
+cases = []
+how-to-run = """
+LIGHTHIT_DATA=<glass bundle> NUMBA_NUM_THREADS=1 PYTHONPATH=src python scripts/route_speed/muon_settings.py muon-1TeV-check
+"""
+inputs = ["glass bundle of the 0.3.0a6 kit (tables/ge2-band-fold)", "regenerated: muon-1TeV-check (experiments/regenerate_inputs.py)"]
+notes = [
+  "Joining the packets into 100 m pieces for the >=2 sources (one point grid per piece) made the apply slower (32 s instead of 21 s); it was removed.",
+  "Measurements: docs/route-speed.md.",
+]
+
+[code]
+modules = ["lighthit.muon.joint_muon", "lighthit.band_fold"]
+functions = ["secondary_joint_transport", "secondary_fold"]
+options = ["JointMuonConfig(ge2_fold=True, ge2_fold_tolerance=1e-2)"]
+scripts = ["scripts/route_speed/muon_settings.py"]
+tests = ["tests/test_route_speedups.py"]

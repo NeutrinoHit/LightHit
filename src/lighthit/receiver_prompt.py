@@ -97,7 +97,7 @@ class FirstEntryPrompt:
         merge=replace(config,merge_tau_ns=1e300,merge_theta_ratio=.3) if coarse else config
         stage=perf_counter()
         groups,metadata=self.fine.pencil_groups(pencils,receiver,look,polynomial,merge,origin_ns=origin,
-            covariance_tolerance=1/(float(config.smoothing_factor)**2),radial_only=coarse)
+            covariance_tolerance=pencils.get('_covariance_tolerance',1/(float(config.smoothing_factor)**2)),radial_only=coarse)
         metadata['group_seconds']=perf_counter()-stage;stage=perf_counter()
         common,prepared=self.optical_unit(tables) if _unit is None else _unit
         if common:
@@ -173,7 +173,14 @@ def grouped_order1(kernel,elements,segments,positions,looks,areas,origins,work,t
             fine=work[(order0_charge[work]+extra[work]+config.screen_margin*np.maximum(charge[work],0.))>=kernel.config.threshold_pe]
     coarse_charge=charge.copy()
     if not coarse_only and len(fine):
-        stage=perf_counter();pencils=compress(elements,segments,config)
+        stage=perf_counter();face=int(getattr(config,'fine_parent_pixel_face',0))
+        if face and int(config.pixel_face)%face==0 and face<int(config.pixel_face):
+            pencils=compress(elements,segments,config,_parent_pixel_face=face)
+            pencils['_hierarchy_smoothing']=float(config.fine_parent_smoothing)
+            pencils['_hierarchy_time_spread_ns']=float(config.fine_parent_time_spread_ns)
+        else:pencils=compress(elements,segments,config)
+        if getattr(config,'fine_covariance_tolerance',None) is not None:
+            pencils['_covariance_tolerance']=float(config.fine_covariance_tolerance)
         timings['order1_compress_seconds']=perf_counter()-stage;stage=perf_counter()
         for index,q,b,meta in apply(pencils,fine,False):
             charge[index]=q;bins[index]=b;level[index]=2;statistics[str(index)]=meta;groups_total+=meta['groups']

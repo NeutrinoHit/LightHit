@@ -42,6 +42,19 @@ def node_sources(kernel, elements, basis, fold, omega, frame, geometry=None):
     (kept for call compatibility).
     """
     from .._shower_basis import compile_axial_slices
+    import numba
+    # Small parts (delayed groups) do not pay for waking every thread; the
+    # compiled sources do not depend on the thread count.
+    previous = numba.get_num_threads()
+    numba.set_num_threads(max(1, min(previous, len(elements) // 20000)))
+    try:
+        return _node_sources(kernel, elements, basis, fold, omega, frame, compile_axial_slices)
+    finally:
+        numba.set_num_threads(previous)
+
+
+def _node_sources(kernel, elements, basis, fold, omega, frame, compile_axial_slices):
+    """:func:`node_sources` with the current thread setting."""
     wavelength = np.asarray(kernel.wavelength.wavelength_nm, float)
     phase = fold.phase_index
     compiled = {}

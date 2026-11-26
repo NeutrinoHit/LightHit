@@ -1,0 +1,26 @@
+id = "order1-width-tolerance"
+title = "First-entry order 1: width cubature of pencil groups from 1e-3 of theta^2 + (R/r)^2"
+area = "core"
+question = "Is the detailed first-entry order 1 converged in the tolerance that switches on the Gaussian width cubature of a pencil group?"
+kind = "alternative-option"
+status = "default"
+verdict = "No: with the former tolerance 1/smoothing_factor^2 = 1/36 the order 1 of every shower checked is 0.31-0.40% low against the converged value (tolerance 1e-4); 1e-3 agrees with 1e-4 within 0.003% in charge and 0.004% in bins (e 1 TeV) at about 6% more order-1 time. Default of the shower route and of MuonTransport since 2026-11-26 (PromptConfig.fine_covariance_tolerance=1e-3)."
+cases = []
+how-to-run = """
+LIGHTHIT_DATA=<glass bundle> NUMBA_NUM_THREADS=1 PYTHONPATH=src python scripts/route_speed/order1_settings.py electron-1TeV
+"""
+inputs = [
+  "glass bundle of the 0.3.0a6 kit (kernel_settings.scattered_receiver = first-entry)",
+  "regenerated: electron-100GeV, electron-1TeV, electron-10TeV, pion-100GeV, pion-1TeV, nue-cc (experiments/regenerate_inputs.py)",
+]
+notes = [
+  "The order-1 kernel is convex in the angle to the OM direction: a group evaluated at its mean angle without the cubature underestimates the mean over its members.",
+  "Measurements: docs/route-speed.md.",
+]
+
+[code]
+modules = ["lighthit.receiver_prompt", "lighthit._receiver_first_groups"]
+functions = ["grouped_order1", "prepare"]
+options = ["PromptConfig(fine_covariance_tolerance=1e-3)"]
+scripts = ["scripts/route_speed/order1_settings.py"]
+tests = ["tests/test_route_speedups.py"]

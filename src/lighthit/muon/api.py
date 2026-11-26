@@ -45,6 +45,22 @@ def muon_kernel(kernel, data):
                                    cache_directory=data.rte_cache, cache_policy='require'))
 
 
+def route_config():
+    """Settings of :class:`MuonTransport` (since 2026-11-26).
+
+    ``JointMuonConfig`` with order 0 from the direct ring, the secondary >=2
+    of foldable elements in the prepared band fold and the shower route's
+    first-entry Q1 settings (width cubature tolerance 1e-3, parent pixels of
+    face 16) on the original packets (docs/route-speed.md).
+    """
+    from ..prompt import PromptConfig
+    return JointMuonConfig(
+        ballistic_method='ring', ge2_fold=True,
+        first_prompt=PromptConfig(screen=False, batch_charge_tolerance_pe=1e-6,
+                                  fine_covariance_tolerance=1e-3, fine_parent_pixel_face=16,
+                                  fine_parent_smoothing=25.0, fine_parent_time_spread_ns=1.0))
+
+
 class MuonTransport:
     """Transport for muon events on one detector.
 
@@ -67,7 +83,7 @@ class MuonTransport:
             data = MuonData.load(data)
         self.data = data
         self.kernel = muon_kernel(kernel, data)
-        self.config = config or JointMuonConfig()
+        self.config = config or route_config()
         self.screen = screen or AdaptiveScreenConfig(scatter_margin=2.)
         self.threads = threads
         self._tables = None
@@ -152,7 +168,7 @@ class MuonTransport:
             time_origin_ns=time_origin_ns, selection_extra_charge=selection_extra_charge,
             primary_first_store=tables['first'], primary_ge2_store=tables['ge2'],
             ge2_store=tables['ge2_store'], config=config, screen_config=self.screen,
-            progress=progress,
+            progress=progress, ge2_fold_directory=self.data.ge2_band_fold,
             primary_options=dict(ge2_beta_atlas=tables['ge2_beta'],
                                  first_beta_atlas=tables['first_beta'],
                                  first_time_beta_atlas=tables.get('first_time_beta'),

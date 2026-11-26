@@ -10,7 +10,8 @@ by default since 2026-11-25:
 
 The route before is `ShowerConfig(direct="first-entry", cells=None)`; it is
 also used automatically for OMs that are not spheres of one radius and for
-non-uniform time bins.
+non-uniform time bins. `MuonTransport` computes its order 0 with the ring as
+well (`JointMuonConfig(ballistic_method="ring")`, `route-speed.md`).
 
 ## Order 0: central ray times the solid angle
 
@@ -69,7 +70,10 @@ transverse, 2/5/10/20 degrees, 1/beta 0.005/0.02/0.05/0.1, delay
 0.1/0.5/2/10 ns); a cell with less than `min_fraction = 1e-5` of the shower
 light passes its steps to the next level, the last keeps everything. With
 `stencil` a cell becomes four elements that keep the mean and the covariance
-of its step directions. The cells replace the steps for orders 1 and >=2 only
+of its step directions. Cells are found by hashing their integer keys
+(`emission_cells._cell_index`, the order of `np.unique(axis=0)`): 3.6 s for
+the 4.2 million steps of e 10 TeV (Mac, one thread; 14.6 s with
+`np.unique`). The cells replace the steps for orders 1 and >=2 only
 when they have at most half as many elements (`min_reduction = 2`); order 0
 and the time origins always use the steps. Order 0 is not computed from cells:
 at one OM it depends on the step directions on the scale of the OM's angular

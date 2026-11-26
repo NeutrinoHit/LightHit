@@ -25,6 +25,9 @@ class JointMuonConfig:
     ``ballistic_method='first-entry'`` integrates direct light to the supplied
     glass boundary and defers bins until receiver selection. ``'interval'``
     retains the leading finite-cone comparison with a centre-ray clock.
+    ``'ring'`` computes charge and bins of every OM with
+    :func:`lighthit.direct_ring.direct_ring` (falls back to ``'first-entry'``
+    where the ring does not apply).
     """
     z_step_m: float = .5
     photon_mu_step: float = .03
@@ -51,11 +54,18 @@ class JointMuonConfig:
     ge2_skip_safety: float = 3.
     ge2_skip_near_factor: float = 3.
     ballistic_method: str = 'first-entry'
+    # first_prompt replaces the grouped solver settings of the secondary Q1.
+    first_prompt: object = None
+    # Secondary >=2 of elements whose beta the prepared band fold represents
+    # within ge2_fold_tolerance: compiled in the fold's node bands and applied
+    # with the folded kernels (the shower route's fold) instead of every node.
+    ge2_fold: bool = False
+    ge2_fold_tolerance: float = 1e-2
 
     def __post_init__(self):
         """Reject grids, budgets and combinations that the route does not support."""
-        if self.ballistic_method not in ('first-entry', 'interval'):
-            raise ValueError('ballistic_method must be first-entry or interval')
+        if self.ballistic_method not in ('first-entry', 'interval', 'ring'):
+            raise ValueError('ballistic_method must be first-entry, interval or ring')
         numeric=[self.z_step_m,self.photon_mu_step,self.photon_phi_step_rad,
             self.tau_step_ns,self.transverse_step_m,self.ge2_z_step_m,
             self.ge2_tau_step_ns,self.ge2_transverse_step_m,self.prompt_radius_m]
@@ -97,11 +107,48 @@ class JointMuonConfig:
             raise ValueError('ge2_skip_safety must be finite and >= 1')
         if not (np.isfinite(self.ge2_skip_near_factor) and self.ge2_skip_near_factor>=1):
             raise ValueError('ge2_skip_near_factor must be finite and >= 1')
+        if not (np.isfinite(self.ge2_fold_tolerance) and self.ge2_fold_tolerance>0):
+            raise ValueError('ge2_fold_tolerance must be finite and positive')
+
+
+def secondary_fold(kernel, directory, bundle):
+    """``(folded bundle, BandFold)`` of a prepared fold that fits ``kernel`` and
+    ``bundle``, or ``(None, reason)`` (the checks of the primary's fold)."""
+    from ..band_fold import BandFold, load_folded
+    if directory is None:
+        return None, 'no prepared band fold'
+    key = (str(directory), id(kernel))
+    if key in _FOLDS:
+        return _FOLDS[key]
+    prepared = load_folded(directory)
+    bands = [int(b) for b in prepared['band_fold']['bands']]
+    reason = None
+    if not kernel._bundle_matches(prepared):
+        reason = 'folded for another receiver boundary'
+    elif (prepared['omega'].shape != bundle['omega'].shape
+            or not np.allclose(prepared['omega'], bundle['omega'], rtol=0, atol=1e-12)
+            or int(prepared['degree']) != int(bundle['degree'])
+            or int(prepared.get('subdivide', 1)) != 1):
+        reason = 'folded for other frequencies, degree or subdivision'
+    elif max(bands) >= len(kernel.wavelength.wavelength_nm):
+        reason = 'folded for other wavelength nodes'
+    else:
+        fold = BandFold.of(kernel, rank=len(bands), bands=bands)
+        if not np.isclose(fold.metadata()['worst_residual_design'],
+                          prepared['band_fold']['worst_residual_design'], rtol=1e-9, atol=0):
+            reason = 'folded for another medium or detector'
+    result = (None, reason) if reason else (prepared, fold)
+    _FOLDS.clear()
+    _FOLDS[key] = result
+    return result
+
+
+_FOLDS = {}
 
 
 def secondary_joint_transport(kernel, source, ancestry, receiver_indices, *,
                               time_origin_ns, ge2_store, config=None,
-                              first_operator=None, progress=None):
+                              first_operator=None, progress=None, ge2_fold_directory=None):
     """Stream every secondary packet, without a per-family charge threshold.
 
     ``first_operator`` has the direct_photon_histogram signature. Source
@@ -134,6 +181,13 @@ def secondary_joint_transport(kernel, source, ancestry, receiver_indices, *,
     wave=kernel.wavelength;sample=kernel.medium.sample(wave.wavelength_nm)
     omega=kernel.config.omega_per_ns
     bundle=ge2_store.bundle(kernel,np.arange(len(omega)))
+    folded=fold=None;fold_note=None
+    if config.ge2_fold and config.ge2_backend=='joint' and config.ge2_batch_points:
+        folded,fold=secondary_fold(kernel,ge2_fold_directory,bundle)
+        if folded is None:fold_note=fold;fold=None
+        elif config.ge2_blas_precision=='float32' and np.asarray(folded['coefficients']).dtype!=np.complex64:
+            folded=fold=None;fold_note='folded coefficients are not complex64'
+    fold_points=0
     scale=wave.weight_nm[:,None]*np.asarray(kernel.detector.spectral_weight(wave.wavelength_nm))[:,None]*area[None,:]
     edges=np.asarray(kernel.config.relative_time_edges_ns)
     q1=np.zeros(len(ids));b1=np.zeros((len(ids),len(edges)-1));s2=np.zeros((len(omega),len(ids)),complex)
@@ -146,13 +200,14 @@ def secondary_joint_transport(kernel, source, ancestry, receiver_indices, *,
         q1,b1,first_metadata=evaluate_secondary_first(kernel,source,packets,ids,
             time_origin_ns=origins,radius_m=config.prompt_radius_m,progress=progress,
             skip_epsilon=config.first_skip_epsilon,skip_seed_fraction=config.first_skip_seed_fraction,
-            fuse_bands=config.first_fuse_bands)
+            fuse_bands=config.first_fuse_bands,config=config.first_prompt)
         first_rows={row['packet']:row for row in first_metadata['packets']}
     ge2_keep,ge2_skip=None,None
     if config.ge2_skip_epsilon>0:
         ge2_keep,ge2_skip=_ge2_skip_plan(kernel,source,packets,positions,looks,alpha,scale,
             ge2_store,bundle,sample,wave,config)
     ge2_batch,ge2_batch_count,ge2_batch_cpu=[],0,0.
+    fold_batch,fold_batch_count=[],0
     def flush_ge2():
         """Apply the collected packets to all OMs in one batched call."""
         nonlocal ge2_batch,ge2_batch_count,ge2_batch_cpu
@@ -164,6 +219,18 @@ def secondary_joint_transport(kernel, source, ancestry, receiver_indices, *,
                 radial_window_m=kernel.config.radial_range_m,precision=config.ge2_blas_precision)
             ge2_batch_cpu+=process_time()-t
         ge2_batch,ge2_batch_count=[],0
+    def flush_fold():
+        """The folded node-band sources, applied with the folded kernels."""
+        nonlocal fold_batch,fold_batch_count,ge2_batch_cpu
+        if fold_batch:
+            from .point_ge2_blas import apply_point_spectral_blas_multi
+            t=process_time()
+            s2[:]+=apply_point_spectral_blas_multi(folded,fold_batch,positions,looks,alpha,
+                np.ascontiguousarray(scale[list(fold.bands)]),
+                azimuthal_degree=kernel.config.azimuthal_degree,
+                radial_window_m=kernel.config.radial_range_m,precision=config.ge2_blas_precision)
+            ge2_batch_cpu+=process_time()-t
+        fold_batch,fold_batch_count=[],0
     for number,packet in enumerate(packets):
         if packet.kind=='primary':continue
         part=packet.source(source)
@@ -207,7 +274,32 @@ def secondary_joint_transport(kernel, source, ancestry, receiver_indices, *,
         if ge2_keep is not None and number in ge2_keep:
             row['ge2_skipped_receivers']=int(np.count_nonzero(~ge2_keep[number][target]))
             target=target[ge2_keep[number][target]]
-        if len(target) and np.any(part.beta*sample['phase_index'].max()>1):
+        if len(target) and fold is not None and np.any(part.beta*sample['phase_index'].max()>1):
+            # foldable elements go to the node bands; the rest stays below
+            order=np.argsort(fold.residual_beta)
+            good=np.interp(part.beta,fold.residual_beta[order],fold.residual[order])<=config.ge2_fold_tolerance
+            if np.any(good):
+                t=process_time()
+                frame=AxisFrame.of(part.field(0,phase_index=float(sample['phase_index'].max())))
+                sub=part if good.all() else part.subset(good)
+                bands=list(fold.bands)
+                try:
+                    joint=compile_joint_source(sub,np.asarray(wave.wavelength_nm)[bands],
+                        np.asarray(sample['phase_index'])[bands],
+                        z_step_m=config.ge2_z_step_m,mu_step=2.01,tau_step_ns=config.ge2_tau_step_ns,
+                        transverse_step_m=config.ge2_transverse_step_m,degree=int(bundle['degree']),
+                        azimuthal_degree=kernel.config.azimuthal_degree,frame=frame)
+                except ValueError as error:
+                    if 'max_payload_bytes' not in str(error):raise
+                    joint=None          # this packet keeps every node below
+                row['ge2_compile_cpu_s']+=process_time()-t
+                if joint is not None:
+                    row['ge2_folded_elements']=int(good.sum())
+                    fold_batch.append((frame,joint.points_m,joint.angular,joint.times_ns,target))
+                    fold_batch_count+=len(joint.times_ns);fold_points+=len(joint.times_ns)
+                    if fold_batch_count>=config.ge2_batch_points:flush_fold()
+                    part=None if good.all() else part.subset(~good)
+        if part is not None and len(target) and np.any(part.beta*sample['phase_index'].max()>1):
             t=process_time()
             frame=AxisFrame.of(part.field(0,phase_index=float(sample['phase_index'].max())))
             try:
@@ -255,6 +347,7 @@ def secondary_joint_transport(kernel, source, ancestry, receiver_indices, *,
         details.append(row)
         if progress:progress('secondary packet',row)
     flush_ge2()
+    flush_fold()
     outomega=kernel.config.readout_omega_per_ns
     outomega=omega if outomega is None else np.asarray(outomega)
     relative=s2*np.exp(-1j*omega[:,None]*origins[None,:])
@@ -266,6 +359,8 @@ def secondary_joint_transport(kernel, source, ancestry, receiver_indices, *,
         prompt_radius_m=config.prompt_radius_m,first_backend=config.first_backend,
         first_metadata=first_metadata,ge2_batched_apply_cpu_s=ge2_batch_cpu,
         ge2_batch_points=config.ge2_batch_points,ge2_blas_precision=config.ge2_blas_precision,
+        ge2_fold=(dict(bands=list(fold.bands),points=int(fold_points),tolerance=config.ge2_fold_tolerance)
+                  if fold is not None else dict(unused=fold_note)),
         **({'ge2_skip':ge2_skip} if ge2_skip is not None else {})),s2
 
 
@@ -350,7 +445,7 @@ def _ge2_skip_plan(kernel,source,packets,positions,looks,alpha,scale,ge2_store,b
 def transport_joint_muon(kernel,source,ancestry,*,preview,primary_first_store,
                          primary_ge2_store,ge2_store,joint_first_atlas=None,
                          config=None,primary_options=None,screen_config=None,progress=None,
-                         time_origin_ns=None,selection_extra_charge=None):
+                         time_origin_ns=None,selection_extra_charge=None,ge2_fold_directory=None):
     """Compose all orders and all source families on independently selected OMs.
 
     The empirical preview/sentinels/reopening controller is shared with the
@@ -399,10 +494,18 @@ def transport_joint_muon(kernel,source,ancestry,*,preview,primary_first_store,
         raise ValueError('selection_extra_charge must hold one finite value per OM')
     began,cpu=perf_counter(),process_time();stage=perf_counter()
     prepared=None
-    if config.ballistic_method=='first-entry' and isinstance(kernel.detector.receiver_surface,SphereSurface):
+    ring=None
+    if config.ballistic_method=='ring':
+        from ..direct_ring import direct_ring,ring_unavailable
+        if ring_unavailable(kernel) is None:
+            from types import SimpleNamespace
+            q,bins,ring=direct_ring(kernel,elements,origins,kernel.config.relative_time_edges_ns)
+            ballistic=SimpleNamespace(charge_pe=q,bins_pe=bins,metadata=ring)
+    if ring is None and config.ballistic_method in ('first-entry','ring') and isinstance(
+            kernel.detector.receiver_surface,SphereSurface):
         prepared=_prepare_ballistic_interval(kernel,elements)
         ballistic=prepared.charge()
-    else:
+    elif ring is None:
         ballistic=ballistic_interval(kernel,elements,time_origin_ns=origins,
             relative_edges_ns=kernel.config.relative_time_edges_ns)
     q0_seconds=perf_counter()-stage
@@ -441,7 +544,7 @@ def transport_joint_muon(kernel,source,ancestry,*,preview,primary_first_store,
             elapsed_seconds=primary.metadata['elapsed_seconds']))
         q1,b1,q2,b2,meta,secondary_spectrum=secondary_joint_transport(kernel,elements,ancestry,ids,
             time_origin_ns=origins[ids],ge2_store=ge2_store,config=config,
-            first_operator=first_operator,progress=progress)
+            first_operator=first_operator,progress=progress,ge2_fold_directory=ge2_fold_directory)
         charge=np.column_stack((ballistic.charge_pe[ids],primary.charge_orders_pe[:,1]+q1,
                                primary.charge_orders_pe[:,2]+q2))
         components[ids,:,1]=primary.bins_orders_pe[:,:,1]+b1
@@ -469,7 +572,7 @@ def transport_joint_muon(kernel,source,ancestry,*,preview,primary_first_store,
     metadata=dict(elapsed_seconds=perf_counter()-began,cpu_seconds=process_time()-cpu,
         ballistic_seconds=q0_seconds,config=asdict(config),batches=batches,smart_screen=audit,
         ballistic=ballistic_metadata,
-        receiver_reference_by_order={'0': ('first-entry' if prepared is not None else 'centre-ray'),
+        receiver_reference_by_order={'0': ('first-entry' if prepared is not None or ring is not None else 'centre-ray'),
                                      '1': kernel.config.scattered_receiver, '>=2': kernel.config.scattered_receiver},
         fine_charge_mask=evaluated.tolist(),active_modules=int(active.sum()),
         inactive_order1_charge_may_be_coarse=bool((~evaluated).any()),
