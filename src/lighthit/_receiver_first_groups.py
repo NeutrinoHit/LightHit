@@ -208,32 +208,42 @@ def prepare(receiver,look,origin,position,direction,w0,w2,clocks,major,var_major
     values=np.zeros((capacity//2,49));used=0;shape_samples=0
     log_theta=math.log1p(theta_ratio);powers=np.empty((3,4))
     raw_count=10 if polynomial[3]==0. else 20
-    geometry=np.empty((geometry_count,10));geometry_keys=np.empty((geometry_count,2),np.int64)
-    geometry_ready=np.zeros(geometry_count,np.bool_)
+    # per shared emission geometry a slot in a compact store of the geometries this OM uses
+    geometry_slot=np.full(geometry_count,-1,np.int32);slots_used=0
+    geometry=np.empty((min(geometry_count,1024),10));geometry_keys=np.empty((len(geometry),2),np.int64)
     count=len(w0) if selected is None else len(selected)
-    cursor=0
+    cursor=0;inside=0
     while cursor<count:
         index=cursor;cursor+=1
         p=index if selected is None else selected[index]
         if w0[p]==0. and w2[p]==0.:continue
         gid=-1 if geometry_ids is None else geometry_ids[p]
-        if gid>=0 and geometry_ready[gid]:
-            dx=geometry[gid,0];dy=geometry[gid,1];dz=geometry[gid,2];r=geometry[gid,3]
-            hx=geometry[gid,4];hy=geometry[gid,5];hz=geometry[gid,6]
-            cap=geometry[gid,7];t_emit=geometry[gid,8];tau=geometry[gid,9]
-            k0=geometry_keys[gid,0];k1=geometry_keys[gid,1]
+        g=geometry_slot[gid] if gid>=0 else -1
+        if g>=0:
+            dx=geometry[g,0];dy=geometry[g,1];dz=geometry[g,2];r=geometry[g,3]
+            hx=geometry[g,4];hy=geometry[g,5];hz=geometry[g,6]
+            cap=geometry[g,7];t_emit=geometry[g,8];tau=geometry[g,9]
+            k0=geometry_keys[g,0];k1=geometry_keys[g,1]
         else:
             dx=receiver[0]-position[p,0];dy=receiver[1]-position[p,1];dz=receiver[2]-position[p,2]
             r=math.sqrt(dx*dx+dy*dy+dz*dz)
-            if r<=R:raise ValueError('compressed source lies inside the glass')
+            if r<=R:
+                # a source inside this OM's glass (a particle crossing the OM):
+                # not this OM's scattered light; a parent descends to its children
+                inside+=1;continue
             hx=dx/r;hy=dy/r;hz=dz/r;cap=math.asin(R/r)
             t_emit=clocks[p]-origin;tau=t_emit+r/speed_ref
             k0=int(math.floor(math.log(r)/radial_log_step));k1=int(math.floor(tau/clock_step))
             if gid>=0:
-                geometry[gid,0]=dx;geometry[gid,1]=dy;geometry[gid,2]=dz;geometry[gid,3]=r
-                geometry[gid,4]=hx;geometry[gid,5]=hy;geometry[gid,6]=hz
-                geometry[gid,7]=cap;geometry[gid,8]=t_emit;geometry[gid,9]=tau
-                geometry_keys[gid,0]=k0;geometry_keys[gid,1]=k1;geometry_ready[gid]=True
+                if slots_used==len(geometry):
+                    larger=np.empty((2*len(geometry),10));larger[:slots_used]=geometry[:slots_used]
+                    larger_keys=np.empty((2*len(geometry),2),np.int64);larger_keys[:slots_used]=geometry_keys[:slots_used]
+                    geometry=larger;geometry_keys=larger_keys
+                g=slots_used;slots_used+=1;geometry_slot[gid]=g
+                geometry[g,0]=dx;geometry[g,1]=dy;geometry[g,2]=dz;geometry[g,3]=r
+                geometry[g,4]=hx;geometry[g,5]=hy;geometry[g,6]=hz
+                geometry[g,7]=cap;geometry[g,8]=t_emit;geometry[g,9]=tau
+                geometry_keys[g,0]=k0;geometry_keys[g,1]=k1
         sx=direction[p,0];sy=direction[p,1];sz=direction[p,2]
         cosine=min(1.,max(-1.,hx*sx+hy*sy+hz*sz))
         if hierarchy_parent is not None and hierarchy_parent[p]==-2:
@@ -300,7 +310,11 @@ def prepare(receiver,look,origin,position,direction,w0,w2,clocks,major,var_major
         row[45]+=mass*difference*(tau-row[44]);row[40]=new_mass
         row[41]+=mass*r;row[42]+=mass*coordinate;row[43]+=mass*t_emit
         row[46]+=mass*cxx;row[47]+=mass*cxy;row[48]+=mass*cyy
-    maximum=used*(2 if radial_only else len(gauss_x)**2)
+    # rows: one per narrow group, the cubature nodes per wide group
+    wide=0
+    for j in range(used):
+        if keys[j,5]!=0:wide+=1
+    maximum=used+wide*((2 if radial_only else len(gauss_x)**2)-1)
     radii=np.empty(maximum);angles=np.empty(maximum);time=np.empty(maximum);spread=np.empty(maximum)
     moments=np.empty((maximum,2,10));masses=np.empty(maximum);emitted=0
     raw=np.empty((2,20));rotation=np.empty((3,3))
@@ -360,7 +374,7 @@ def prepare(receiver,look,origin,position,direction,w0,w2,clocks,major,var_major
     result=_regroup(radii[:emitted],angles[:emitted],time[:emitted],spread[:emitted],moments[:emitted],masses[:emitted],
         R,radial_log_step,clock_step,theta_min,theta_ratio,hit_nodes,miss_nodes,speed_ref,radial_only,
         theta_thresholds,theta_lut,theta_first)
-    return result[0],result[1],result[2],result[3],result[4],shape_samples
+    return result[0],result[1],result[2],result[3],result[4],shape_samples,inside
 
 
 @njit(cache=True,nogil=True)
@@ -372,7 +386,7 @@ def select_screen(receiver,position,direction,var_major,shape,parent,next_node,R
         if parent[p]==-2:
             dx=receiver[0]-position[p,0];dy=receiver[1]-position[p,1];dz=receiver[2]-position[p,2]
             r=math.sqrt(dx*dx+dy*dy+dz*dz)
-            if r<=R:raise ValueError('compressed source lies inside the glass')
+            if r<=R:continue                  # inside the glass: the children decide
             cosine=(dx*direction[p,0]+dy*direction[p,1]+dz*direction[p,2])/r
             theta=math.acos(min(1.,max(-1.,cosine)))
             extent=var_major[p]+shape[p,6]/(r*r)

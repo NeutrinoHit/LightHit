@@ -196,5 +196,6 @@ def grouped_order1(kernel,elements,segments,positions,looks,areas,origins,work,t
                 timings['order1_eval_seconds']+=perf_counter()-stage
     return charge,bins,dict(timings=timings,order1_level=level,order1_batch_omission=np.zeros((n,2)),
         order1_groups_total=groups_total,order1_receiver_reference='first-entry',order1_surface_numerics=statistics,
+        order1_oms_with_sources_inside_glass=sorted(int(k) for k,m in statistics.items() if m.get('pencils_inside_glass',0)),
         order1_screen=dict(enabled=screen,fine_modules=int(np.sum(level==2)),coarse_only_modules=int(np.sum(level==1))),
         order1_backward_profile='finite sphere CDF with full arrival moments')

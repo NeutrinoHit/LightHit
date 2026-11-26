@@ -20,7 +20,11 @@ the source must be `SpectralLightElements` with `cone_model="spectral"`.
 
 1. **One clock.** `common_time_origins`: per OM the earliest possible arrival
    over all steps of all components (fastest group speed). Every route is
-   called with these origins and must reproduce them.
+   called with these origins and must reproduce them. Streamed showers
+   (`streamed-showers.md`) bring their own clock; it is kept and moved earlier
+   by whole bins where a stored source arrives earlier.
+   `EventTransport(...)(components, time_origin_ns=...)` uses the caller's clock
+   instead (also for one component).
 2. **First pass**, showers first, then muons: each route gets the summed
    charge of the components already computed as `selection_extra_charge`, so
    its threshold test sees the other sources' light. An OM counts as detailed

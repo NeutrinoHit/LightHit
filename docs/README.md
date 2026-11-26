@@ -18,6 +18,7 @@ documentation is not part of the PyPI package.
 | [halfspace.md](halfspace.md) | half-space volume reference: normal pencil beam, tissue-air Fresnel optics, external aperture, reciprocal ports, frequency/time readout, absorption sensitivity and independent validation |
 | `shower-route.md` | `lighthit.shower.ShowerTransport`, end to end |
 | `direct-ring.md` | shower route (default since 2026-11-25): order 0 as central ray times the OM's solid angle (`direct_ring`), orders 1 and >=2 from emission cells; formulas and measurements |
+| `streamed-showers.md` | showers whose steps are not kept (`lighthit.streamed`): order 0, clock and emission cells filled step by step, the lighthit-g4 light sink, measurements |
 | `muon-route.md` | `lighthit.muon.MuonTransport`, end to end, and `muon-data.json` |
 | `route-speed.md` | first-entry order 1 (width cubature tolerance, parent pixels) and the `MuonTransport` settings of 2026-11-26, with measurements |
 | `event-and-laser.md` | `lighthit.event.EventTransport`: several sources on one clock, completion, fallbacks, the laser kernel |

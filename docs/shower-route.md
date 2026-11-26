@@ -34,6 +34,11 @@ with explicit tables. Modules: `shower/api.py`, `shower/ge2.py`,
 frozen, so use `replace(elements, cone_model="spectral")`. Steps with
 `beta * n_max <= 1` are dropped.
 
+A `lighthit.streamed.StreamedShower` (steps not kept: order 0, cells and clock
+filled while the steps were made, `streamed-showers.md`) is taken in place of
+steps: its order 0 and its cells are used as they are, on its own clock or on
+a supplied one that differs from it by whole bins.
+
 ## Steps of one event
 
 1. **Delayed emission (order >=2 only).** Relative to the earliest step, a
@@ -50,8 +55,11 @@ frozen, so use `replace(elements, cone_model="spectral")`. Steps with
    0.02 ns lattice), scaled by the band's `w * eta`.
 3. **Radial window.** Basis points closer than the table's `r_min` are left
    out of order >=2 and the near-field clamp adds the light of the steps closer
-   than `r_min` (`near_field.py`, `transport-kernel.md`; reported in
-   `metadata["near_field"]` and by a `RuntimeWarning`); the light beyond
+   than `r_min` (`near_field.py`, `transport-kernel.md`; all near portions in
+   one parallel pass; reported in `metadata["near_field"]` and by a
+   `RuntimeWarning`). A source point inside an OM's glass (a particle crossing
+   the OM) gives that OM no order 1 (as order 0, which skips `r <= R`); the OMs
+   are listed in the prompt metadata `order1_oms_with_sources_inside_glass`. The light beyond
    `r_max` is not computed: it is estimated per OM, and OMs above 1e-4 pe
    (`ShowerBasis.radial_tail_tolerance_pe`) get a `RuntimeWarning` and are
    listed with their estimates in `metadata["radial_tail"]`

@@ -1,0 +1,25 @@
+id = "streamed-showers"
+title = "Streamed showers: order 0, clock and emission cells filled while Geant4 runs (lighthit.streamed, lighthit_g4.LightSink)"
+area = "shower"
+question = "Can the shower route run from what a light sink keeps during Geant4 (direct ring, earliest arrival, sums of the finest emission cells) instead of the stored steps, at the accuracy of the stored-step route and with less time and memory?"
+kind = "alternative-option"
+status = "tool"
+verdict = "Yes. The C++ sink equals lighthit.streamed.stream_elements to 1e-14 on the same steps (stored and from Geant4). On the pseudo nu_tau CC 200 TeV event (95 million steps, VM80, 64 threads): Geant4 387 s with peak 17 GB and no steps (509 s with the 17.8 GB step file), EventTransport 724 s against 81 s reading and 1130 s for the stored steps, peak 83 GB against 90 GB; the same 170 active OMs, order 0 equal (1e-14), order 1 OM L1 0.11 % (bins 1.5 %), order >=2 OM L1 0.20 % between the two cell cascades. On e 1 TeV, e 10 TeV and pi+ 1 TeV the cascade over finest cells is as close to the steps as the step cascade (order 1 OM L1 0.35-0.50 % against 0.38-0.57 %)."
+cases = []
+how-to-run = """
+LIGHTHIT_DATA=<glass bundle> LIGHTHIT_G4_DATA=<Geant4 data> PYTHONPATH=src:<lighthit-g4>/src:<pythia8mc> \\
+    python scripts/route_speed/nutau_stream.py stream WORK 64
+    python scripts/route_speed/nutau_stream.py steps WORK 64
+"""
+inputs = ["glass bundle of the 0.3.0a6 kit", "lighthit-g4 with Pythia 8 (pseudo nu_tau CC event of 2026-11-25, seed 589)"]
+notes = [
+  "Measurements and the clock: docs/streamed-showers.md.",
+  "Memory of the LightHit process: about 25 GB plus about 0.8 GB per order-1 thread on this event (the groups of one OM in _receiver_first_groups.prepare).",
+]
+
+[code]
+modules = ["lighthit.streamed", "lighthit.emission_cells", "lighthit.event"]
+functions = ["StreamPlan.of", "stream_elements", "streamed_showers", "merge_sums", "cell_sums", "common_time_origins"]
+options = ["EventTransport(...)(components, time_origin_ns=...)"]
+scripts = ["scripts/route_speed/nutau_stream.py"]
+tests = ["tests/test_streamed.py"]

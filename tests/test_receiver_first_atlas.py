@@ -300,3 +300,17 @@ def test_adaptive_time_error_bounds_actual_bin_changes(atlas,tmp_path):
     np.testing.assert_array_equal(exact,reference)
     a.save(tmp_path/'time-level');loaded=AdaptiveFirstEntry.load(tmp_path/'time-level',fine=atlas)
     np.testing.assert_array_equal(loaded.hit_error,a.hit_error)
+
+
+def test_a_source_inside_the_glass_is_left_out_for_that_om_only(atlas):
+    """A particle crossing an OM: its pencil inside the glass gives that OM no order 1."""
+    from lighthit.prompt import PromptConfig
+    p=_pencils([0.,.3])
+    p['position']=np.array([[0.,0.,3.08-.1],[0.,0.,0.]])     # the first 0.1 m from the centre
+    receiver=np.array([0.,0.,3.08]);look=np.array([0.,0.,1.]);edges=np.arange(10.,70.,.5)
+    q,b,meta=atlas.evaluate_pencils(p,receiver,look,[1.,.2,.1],PromptConfig(),time_edges_ns=edges)
+    alone={k:v[1:] for k,v in p.items()}
+    q1,b1,meta1=atlas.evaluate_pencils(alone,receiver,look,[1.,.2,.1],PromptConfig(),time_edges_ns=edges)
+    assert meta['pencils_inside_glass']==1 and meta1['pencils_inside_glass']==0
+    assert q==pytest.approx(q1,rel=1e-12)
+    np.testing.assert_allclose(b,b1,rtol=1e-12,atol=1e-15)

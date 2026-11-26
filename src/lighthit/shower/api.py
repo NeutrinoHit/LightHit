@@ -242,6 +242,9 @@ class ShowerTransport:
             from ..muon.universal_primary import subset_kernel
             kernel = subset_kernel(kernel, receivers)
             kernel.config = replace(kernel.config, threshold_pe=0.)
+            from ..streamed import StreamedShower
+            if isinstance(source, StreamedShower):
+                source = source.restricted(receivers)
         response = transport_shower(kernel, source, config=self.config,
                                     store=tables["store"], fold=tables["fold"],
                                     folded=tables["folded"], time_origin_ns=time_origin_ns,
@@ -287,7 +290,9 @@ def transport_shower(kernel, source, *, config=None, store=None, fold=None, fold
         raise ValueError("the shower route needs omega = 0 in its frequency set")
     output_omega = (kernel.config.readout_omega_per_ns
                     if kernel.config.readout_omega_per_ns is not None else omega)
-    elements = kernel._source_elements(source)
+    from ..streamed import StreamedShower
+    streamed = isinstance(source, StreamedShower)
+    elements = source.elements if streamed else kernel._source_elements(source)
     if elements.cone_model != "spectral":
         raise ValueError("the shower route requires spectral cones (cone_model='spectral')")
     wavelengths = np.asarray(kernel.wavelength.wavelength_nm, float)
@@ -297,7 +302,8 @@ def transport_shower(kernel, source, *, config=None, store=None, fold=None, fold
     valid = elements.beta * max_phase > 1
     if not np.any(valid):
         raise ValueError("source is below Cherenkov threshold over the wavelength range")
-    original_coefficient = float(elements.coefficient0.sum())
+    original_coefficient = (source.original_coefficient if streamed
+                            else float(elements.coefficient0.sum()))
     if not np.all(valid):
         elements = elements.subset(valid)
     # Order 0 and the clocks use the steps; orders 1 and >=2 may use cells.
@@ -308,7 +314,13 @@ def transport_shower(kernel, source, *, config=None, store=None, fold=None, fold
     steps = elements
     prompt_source = source
     cell_info = None
-    if config.cells is not None and use_ring:
+    if streamed:
+        # order 0 and the cells were filled while the steps were made
+        if not use_ring:
+            raise ValueError(f"a streamed shower needs the direct ring ({ring_reason or 'direct'})")
+        prompt_source = elements
+        cell_info = dict(source.info, used=True)
+    elif config.cells is not None and use_ring:
         from ..emission_cells import merge
         stage_cells = perf_counter()
         merged, cell_info = merge(steps, config.cells)
@@ -404,20 +416,26 @@ def transport_shower(kernel, source, *, config=None, store=None, fold=None, fold
     # ---- prompt orders 0 and 1 with the predicted >=2 in the selection
     fastest = float(np.min(sample["group_index"]))
     time_width = float(np.ptp(kernel.config.relative_time_edges_ns))
-    source_time_span = float(np.max(steps.end_ns) - np.min(steps.start_ns))
-    source_extent = float(np.linalg.norm(np.ptp(steps.midpoints_m, axis=0)))
-    local_origin = source_extent > high or source_time_span > 0.5 * time_width
-    if time_origin_ns is not None:
+    if streamed:
+        # the event clock of the sink, or a common one shifted by whole bins
+        local_origin = True
+        origins = np.asarray(source.time_origin_ns if time_origin_ns is None else time_origin_ns,
+                             float)
+    else:
+        source_time_span = float(np.max(steps.end_ns) - np.min(steps.start_ns))
+        source_extent = float(np.linalg.norm(np.ptp(steps.midpoints_m, axis=0)))
+        local_origin = source_extent > high or source_time_span > 0.5 * time_width
+    if not streamed and time_origin_ns is not None:
         origins = np.asarray(time_origin_ns, float)
         if origins.shape != (len(positions),) or not np.isfinite(origins).all():
             raise ValueError("time_origin_ns must hold one finite origin per OM")
         local_origin = True
-    elif local_origin:
+    elif not streamed and local_origin:
         origins = earliest_element_arrival(
             np.ascontiguousarray(positions), np.ascontiguousarray(steps.start_m),
             np.ascontiguousarray(steps.direction), np.ascontiguousarray(steps.length_m),
             np.ascontiguousarray(steps.start_ns), fastest)
-    else:
+    elif not streamed:
         first = int(np.argmin(steps.start_ns))
         origins = (float(steps.start_ns[first])
                    + np.linalg.norm(positions - steps.start_m[first], axis=1)
@@ -427,7 +445,17 @@ def transport_shower(kernel, source, *, config=None, store=None, fold=None, fold
     safety = float(config.predictor_safety)
     prompt_config = config.prompt
     direct_charge = direct_bins = direct_meta = None
-    if use_ring:
+    if streamed:
+        direct_charge, direct_bins = source.direct(origins)
+        direct_meta = dict(method="direct ring: central ray times the cap of the OM sphere "
+                                  "(filled while the steps were made)",
+                           elements=source.info["ring_steps"], pairs=source.info["pairs"],
+                           om_tests=source.info["om_tests"],
+                           pair_tolerance_pe=float(config.ring.pair_tolerance_pe),
+                           skipped_bound_max_pe=source.info["skipped_bound_max_pe"],
+                           skipped_bound_sum_pe=source.info["skipped_bound_sum_pe"])
+        prompt_config = replace(prompt_config, ballistic_method="external")
+    elif use_ring:
         from ..direct_ring import direct_ring
         stage = perf_counter()
         direct_charge, direct_bins, direct_meta = direct_ring(kernel, steps, origins, edges,
@@ -578,6 +606,8 @@ def transport_shower(kernel, source, *, config=None, store=None, fold=None, fold
         "radial_windowed_modules": int(np.count_nonzero(far)),
         "radial_tail_estimate_max_pe": float(tail.max(initial=0.0)),
         "time_origin": ("supplied event clock" if time_origin_ns is not None else
+                        "streamed event clock (earliest arrival on the provisional bin grid)"
+                        if streamed else
                         "earliest local segment and fastest group flight"
                         if local_origin else "earliest element start and fastest group flight"),
         "selection_extra_charge_pe": float(extra.sum()),

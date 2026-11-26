@@ -378,6 +378,7 @@ class FirstEntryAtlas:
         return groups,dict(groups=len(groups[0]),source_pencils=len(pencils['w0']),
                        cached_emission_geometries=geometry_count,
                        covariance_samples=int(groups[5]),covariance_order=int(covariance_order),
+                       pencils_inside_glass=int(groups[6]),
                        receiver_reference='first-entry',covariance_rule='finite radial two-node' if radial_only else 'positive tangent cubature')
 
     def evaluate_pencils(self,pencils,receiver,look,polynomial,config,*,origin_ns=0.,

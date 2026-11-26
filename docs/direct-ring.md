@@ -8,7 +8,9 @@ by default since 2026-11-25:
 * `cells=EmissionCells()` (needs `direct="ring"`): orders 1 and >=2 from
   `lighthit.emission_cells` (steps merged into cells) instead of the steps.
 
-The route before is `ShowerConfig(direct="first-entry", cells=None)`; it is
+Both can be filled while the steps are made, without keeping them
+(`streamed-showers.md`). The route before is
+`ShowerConfig(direct="first-entry", cells=None)`; it is
 also used automatically for OMs that are not spheres of one radius and for
 non-uniform time bins. `MuonTransport` computes its order 0 with the ring as
 well (`JointMuonConfig(ballistic_method="ring")`, `route-speed.md`).

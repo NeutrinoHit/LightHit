@@ -68,16 +68,34 @@ def common_time_origins(kernel, sources):
     The emission time of a step is at least its start time and the path at
     least the distance to the step, travelled at the fastest group speed of the
     kernel's wavelength quadrature (as each route does for one source).
+
+    Streamed showers (:mod:`lighthit.streamed`, steps not kept) bring their
+    event clock; all of them must share it. It is moved earlier by whole bins
+    where a stored source arrives earlier, so that their direct light stays exact.
     """
     from ._shower_basis import earliest_element_arrival
+    from .streamed import StreamedShower
     group = float(np.min(kernel.medium.sample(kernel.wavelength.wavelength_nm)["group_index"]))
     positions = np.ascontiguousarray(kernel.detector.positions_m, float)
     origins = np.full(len(positions), np.inf)
+    streamed = [source for source in sources if isinstance(source, StreamedShower)]
     for source in sources:
+        if isinstance(source, StreamedShower):
+            continue
         origins = np.minimum(origins, earliest_element_arrival(
             positions, np.ascontiguousarray(source.start_m), np.ascontiguousarray(source.direction),
             np.ascontiguousarray(source.length_m), np.ascontiguousarray(source.start_ns), group))
-    return origins
+    if not streamed:
+        return origins
+    clock, width = np.asarray(streamed[0].time_origin_ns, float), streamed[0].bin_width_ns
+    for other in streamed[1:]:
+        if not (np.array_equal(other.time_origin_ns, clock) and other.bin_width_ns == width):
+            raise ValueError("streamed showers of one event must share their clock")
+    gap = np.where(np.isfinite(origins), clock - origins, 0.0)
+    clock = clock - np.maximum(0, np.ceil(gap / width - 1e-12)) * width
+    for source in streamed:
+        source.shifts(clock)            # within every margin
+    return clock
 
 
 @dataclass
@@ -150,11 +168,13 @@ class EventTransport:
                                              route="lighthit.shower")
             return self.shower_route()(component.source, **options)
 
-    def __call__(self, components, *, progress=None):
+    def __call__(self, components, *, progress=None, time_origin_ns=None):
         """Response (``HybridTransportResponse``) of the event's sources.
 
         ``components`` is a list of :class:`SourceComponent`, or a single
         :class:`lighthit.IsotropicFlash` (transported by ``laser_kernel``).
+        ``time_origin_ns`` replaces the event clock (:func:`common_time_origins`)
+        by the caller's, one origin per OM.
         """
         from .sources import IsotropicFlash
         from .transport import detail_threshold
@@ -162,9 +182,10 @@ class EventTransport:
             return self.flash(components)
         # each source route lowers its own kernel's threshold to the detail
         # threshold; the event's ``active`` is set at ``threshold_pe`` here
-        return detail_threshold(self.kernel).report(self._components(components, progress))
+        return detail_threshold(self.kernel).report(
+            self._components(components, progress, time_origin_ns))
 
-    def _components(self, components, progress):
+    def _components(self, components, progress, time_origin_ns=None):
         """The event response of a list of source components."""
         from .sources import IsotropicFlash
         components = list(components)
@@ -174,11 +195,12 @@ class EventTransport:
             raise ValueError("a calibration flash is transported alone (different kernel)")
         self.route_fallbacks = {}
         if len(components) == 1:
-            response = self._run(components[0])
+            response = self._run(components[0], **({} if time_origin_ns is None
+                                                    else dict(time_origin_ns=time_origin_ns)))
             response.metadata["event_components"] = [self._describe(components[0])]
             response.metadata["route_fallbacks"] = list(self.route_fallbacks.values())
             return response
-        return self._compose(components, progress)
+        return self._compose(components, progress, time_origin_ns)
 
     def flash(self, flash):
         """Isotropic calibration flash through the monochromatic laser kernel."""
@@ -194,7 +216,7 @@ class EventTransport:
         return dict(kind=component.kind, label=component.label, elements=len(component.source),
                     primary_uid=component.primary_uid)
 
-    def _compose(self, components, progress):
+    def _compose(self, components, progress, time_origin_ns=None):
         """Several sources on one clock with one OM selection (module docstring)."""
         from .transport import HybridTransportResponse
         began, cpu = perf_counter(), process_time()
@@ -206,7 +228,10 @@ class EventTransport:
         if kernel.config.detail_threshold_pe is not None:
             # completion rounds decide which OMs get every source in detail
             threshold = min(threshold, float(kernel.config.detail_threshold_pe))
-        origins = common_time_origins(kernel, [c.source for c in components])
+        origins = (common_time_origins(kernel, [c.source for c in components])
+                   if time_origin_ns is None else np.asarray(time_origin_ns, float).copy())
+        if origins.shape != (n,) or not np.isfinite(origins).all():
+            raise ValueError("time_origin_ns must hold one finite origin per OM")
         order = sorted(range(len(components)), key=lambda i: components[i].kind != "shower")
         parts = [None] * len(components)
         known = np.zeros(n)
@@ -281,7 +306,8 @@ class EventTransport:
         metadata = dict(
             route="lighthit.event", elapsed_seconds=perf_counter() - began,
             cpu_seconds=process_time() - cpu, threshold_pe=threshold,
-            time_origin="earliest arrival from any step of the event, fastest group speed",
+            time_origin=("earliest arrival from any step of the event, fastest group speed"
+                         if time_origin_ns is None else "supplied event clock"),
             selection="summed charge of all sources; OMs completed in every source while "
                       "q0 + safety*(|q1|+|q2|) of estimated sources can reach the threshold",
             safety=self.safety, completion_rounds=rounds, active_modules=int(active.sum()),

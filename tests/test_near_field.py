@@ -141,3 +141,54 @@ def test_near_field_is_additive_over_element_splits_and_follows_the_clock():
     np.testing.assert_allclose(shifted.spectrum_pe,
                                whole.spectrum_pe * np.exp(-1j * bundle["omega"][:, None] * 7.),
                                rtol=1e-12)
+
+
+def test_batched_portions_equal_one_evaluator_per_element():
+    from lighthit.muon.track_ge2_primitive import cone_point_evaluator
+    kernel, bundle = _kernel_and_bundle()
+    rng = np.random.default_rng(3)
+    count = 7
+    direction = rng.normal(size=(count, 3))
+    direction /= np.linalg.norm(direction, axis=1)[:, None]
+    length = rng.uniform(.05, 1.5, count)
+    start = np.array([1., 0., 0.]) + rng.uniform(-1.5, 1.5, (count, 3)) - .5 * length[:, None] * direction
+    beta = rng.uniform(.8, 1., count)
+    source = lh.SpectralLightElements(start, direction, length, 1e4 * length, -1e4 * length / beta ** 2,
+                                      beta, np.zeros(count), length / (beta * .299792458),
+                                      np.zeros(count, int), np.zeros(count, int), cone_model="spectral")
+    got = near_field.near_field_ge2(kernel, source, bundle, time_origin_ns=np.array([-3.]))
+    # the former loop: one evaluator per element portion
+    wave = kernel.wavelength
+    sample = kernel.medium.sample(wave.wavelength_nm)
+    nodes, weights = np.polynomial.legendre.leggauss(6)
+    omega = np.asarray(bundle["omega"], float)
+    expected = np.zeros(len(omega), complex)
+    position, normal = kernel.detector.positions_m[0], kernel.detector.orientations[0]
+    for _, index, s0, s1 in [(0, *p) for p in near_field.near_portions(kernel.detector.positions_m, source, 3.).get(0, [])]:
+        axis = source.direction[index]
+        delta = position - source.start_m[index]
+        z = float(delta @ axis)
+        radial = delta - z * axis
+        rho = float(np.linalg.norm(radial))
+        ex = radial / rho
+        ey = np.cross(axis, ex)
+        look = -np.array([normal @ ex, normal @ ey, normal @ axis])
+        harmonics = near_field._harmonics(source, index, wave.wavelength_nm, sample["phase_index"],
+                                          int(bundle["degree"]))[0]
+        n = max(1, int(np.ceil((s1 - s0) / .05)))
+        edges = np.linspace(z - s1, z - s0, n + 1)
+        half = np.diff(edges) / 2
+        u = (edges[:-1, None] + half[:, None] * (nodes + 1)).ravel()
+        w = (half[:, None] * weights).ravel()
+        values = cone_point_evaluator(
+            bundle, impact_m=rho, look=look, beta=float(beta[index]), alpha=kernel.acceptance()["alpha"],
+            wavelength_nm=wave.wavelength_nm, wavelength_weight_nm=wave.weight_nm,
+            phase_index=sample["phase_index"], efficiency=kernel.detector.spectral_weight(wave.wavelength_nm),
+            effective_area_m2=float(kernel.detector.effective_area_m2[0]), backend="fused-looks",
+            source_harmonics=harmonics, near_field=True)(u)
+        clock = float(source.end_ns[index] - source.start_ns[index]) / length[index]
+        closest = z * clock + 3.
+        expected += source.coefficient0[index] / length[index] * np.exp(1j * omega * closest) * (
+            (w[:, None] * values * np.exp(-1j * u[:, None] * clock * omega)).sum(0))
+    assert got.metadata["elements"] >= 3
+    np.testing.assert_allclose(got.spectrum_pe[:, 0], expected, rtol=1e-11, atol=1e-14 * np.abs(expected).max())

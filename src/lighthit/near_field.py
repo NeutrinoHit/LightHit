@@ -25,6 +25,9 @@ from dataclasses import dataclass, field
 import warnings
 
 import numpy as np
+from numba import njit, prange
+
+from .muon.track_ge2_primitive import _cone_many_looks
 
 
 @dataclass
@@ -70,22 +73,35 @@ def near_portions(positions_m, source, radius_m):
 
 
 def _harmonics(source, index, wavelength_nm, phase_index, degree):
-    """Spectral cone harmonics of one element per unit coefficient0."""
+    """Spectral cone harmonics per unit coefficient0 of the elements ``index`` (k, band, l)."""
     from scipy.special import eval_legendre
+    index = np.atleast_1d(np.asarray(index, np.int64))
     ell = np.arange(degree + 1)
     norm = np.sqrt((2 * ell + 1) / (4 * np.pi))
-    beta = float(source.beta[index])
-    ratio = float(source.coefficient2[index] / source.coefficient0[index]) \
-        if source.coefficient0[index] > 0 else 0.
+    beta = np.asarray(source.beta, float)[index]
+    c0 = np.asarray(source.coefficient0, float)[index]
+    ratio = np.where(c0 > 0, np.asarray(source.coefficient2, float)[index] / np.where(c0 > 0, c0, 1.), 0.)
     frozen = source.cone_model == "frozen"
-    out = np.zeros((len(wavelength_nm), degree + 1))
+    out = np.zeros((len(index), len(wavelength_nm), degree + 1))
     for band, (wavelength, phase) in enumerate(zip(wavelength_nm, phase_index)):
         cone_phase = source.reference_phase_index if frozen else phase
         yield_ = (1 + ratio / cone_phase ** 2) / wavelength ** 2
-        if beta * cone_phase <= 1 or yield_ <= 0:
-            continue
-        out[band] = norm * eval_legendre(ell, 1 / (beta * cone_phase)) * yield_
+        ok = (beta * cone_phase > 1) & (yield_ > 0)
+        if np.any(ok):
+            out[ok, band] = norm[None, :] * eval_legendre(
+                ell[None, :], 1 / (beta[ok, None] * cone_phase)) * yield_[ok, None]
     return out
+
+
+def _portion_spectra(impact, looks, harmonics, area, u, w, first, clock, closest, density,
+                     weights, alpha, bundle, norm, omega, low, high):
+    """Clamped order >=2 spectrum of every near portion (numba, parallel over portions)."""
+    return _portions_numba(impact, looks, harmonics, area, u, w, first, clock, closest, density,
+                           weights, np.asarray(alpha, float), bundle["pair_lambda"],
+                           bundle["pair_mu"], bundle["log_r"], bundle["coefficients"],
+                           bundle["absorption"], bundle["speed"], omega,
+                           bundle["phase"] == "flight", norm, int(bundle["acceptance_degree"]),
+                           float(low), float(high))
 
 
 def near_field_ge2(kernel, source, bundle, *, time_origin_ns, radius_m=None,
@@ -95,10 +111,12 @@ def near_field_ge2(kernel, source, bundle, *, time_origin_ns, radius_m=None,
     ``bundle`` is the order >=2 spline of the route (``Ge2KernelStore.bundle``
     on the kernel's frequencies, flight-referenced); ``radius_m`` defaults to
     its radial minimum. ``time_origin_ns`` is the per-OM clock of the
-    response the result is added to.
+    response the result is added to. All portions are evaluated in one
+    parallel pass (``_cone_many_looks`` of the muon primitive per portion).
     """
-    from .muon.track_ge2_primitive import cone_point_evaluator
+    from ._directional_numba import _start_norm_table
     low = float(np.exp(bundle["log_r"][0]))
+    high = float(np.exp(bundle["log_r"][-1]))
     radius = low if radius_m is None else float(radius_m)
     omega = np.asarray(bundle["omega"], float)
     detector = kernel.detector
@@ -110,59 +128,67 @@ def near_field_ge2(kernel, source, bundle, *, time_origin_ns, radius_m=None,
     wave = kernel.wavelength
     sample = kernel.medium.sample(wave.wavelength_nm)
     efficiency = kernel.detector.spectral_weight(wave.wavelength_nm)
+    weights = np.asarray(wave.weight_nm, float) * np.asarray(efficiency, float)
+    if len(weights) != len(bundle["absorption"]):
+        raise ValueError("spectral arrays do not match cache")
     alpha = kernel.acceptance()["alpha"]
     area = np.broadcast_to(np.asarray(detector.effective_area_m2, float), (n,))
-    nodes, weights = np.polynomial.legendre.leggauss(int(gauss_order))
+    nodes, gauss = np.polynomial.legendre.leggauss(int(gauss_order))
     charge = np.zeros(n)
     spectrum = np.zeros((len(omega), n), complex)
     portions = near_portions(positions, source, radius)
-    harmonics = {}
+    rows = [(om, index, s0, s1) for om, parts in portions.items() for index, s0, s1 in parts]
     elements = 0
-    for om, parts in portions.items():
-        position = positions[om]
-        normal = np.asarray(detector.orientations[om], float)
-        for index, s0, s1 in parts:
-            axis = source.direction[index]
-            delta = position - source.start_m[index]
-            z = float(delta @ axis)
-            radial = delta - z * axis
-            rho = float(np.linalg.norm(radial))
-            if rho < 1e-9:
-                # The line goes through the OM centre: any transverse axis.
-                trial = np.array([1., 0., 0.]) if abs(axis[0]) < .9 else np.array([0., 1., 0.])
-                radial = trial - (trial @ axis) * axis
-                rho = 1e-9
-            ex = radial / np.linalg.norm(radial)
-            ey = np.cross(axis, ex)
-            look = -np.array([normal @ ex, normal @ ey, normal @ axis])
-            if index not in harmonics:
-                harmonics[index] = _harmonics(source, index, wave.wavelength_nm,
-                                              sample["phase_index"], int(bundle["degree"]))
-            if not np.any(harmonics[index]):
-                continue
-            # Points as u = z - s (OM minus source along the axis).
-            count = max(1, int(np.ceil((s1 - s0) / panel_m)))
-            edges = np.linspace(z - s1, z - s0, count + 1)
+    if rows:
+        om = np.array([r[0] for r in rows], np.int64)
+        index = np.array([r[1] for r in rows], np.int64)
+        s0 = np.array([r[2] for r in rows], float)
+        s1 = np.array([r[3] for r in rows], float)
+        harmonics = _harmonics(source, index, wave.wavelength_nm, sample["phase_index"],
+                               int(bundle["degree"]))
+        keep = np.any(harmonics.reshape(len(rows), -1) != 0, axis=1)
+        om, index, s0, s1, harmonics = om[keep], index[keep], s0[keep], s1[keep], harmonics[keep]
+        elements = int(len(om))
+    if elements:
+        axis = np.asarray(source.direction, float)[index]
+        delta = positions[om] - np.asarray(source.start_m, float)[index]
+        z = np.einsum("ij,ij->i", delta, axis)
+        radial = delta - z[:, None] * axis
+        rho = np.linalg.norm(radial, axis=1)
+        through = rho < 1e-9
+        if np.any(through):
+            # The line goes through the OM centre: any transverse axis.
+            trial = np.where(np.abs(axis[through, :1]) < .9, [[1., 0., 0.]], [[0., 1., 0.]])
+            radial[through] = trial - np.einsum("ij,ij->i", trial, axis[through])[:, None] * axis[through]
+            rho[through] = 1e-9
+        ex = radial / np.linalg.norm(radial, axis=1)[:, None]
+        ey = np.cross(axis, ex)
+        normal = np.asarray(detector.orientations, float)[om]
+        looks = -np.stack([np.einsum("ij,ij->i", normal, ex), np.einsum("ij,ij->i", normal, ey),
+                           np.einsum("ij,ij->i", normal, axis)], axis=1)
+        if not np.allclose(np.linalg.norm(looks, axis=1), 1.):
+            raise ValueError("looks must be unit vectors")
+        # Points as u = z - s (OM minus source along the axis), panels of panel_m.
+        count = np.maximum(1, np.ceil((s1 - s0) / panel_m).astype(np.int64))
+        first = np.r_[0, np.cumsum(count * len(nodes))].astype(np.int64)
+        u = np.empty(first[-1])
+        w = np.empty(first[-1])
+        for k in range(elements):
+            edges = np.linspace(z[k] - s1[k], z[k] - s0[k], count[k] + 1)
             half = np.diff(edges) / 2
-            u = (edges[:-1, None] + half[:, None] * (nodes + 1)).ravel()
-            w = (half[:, None] * weights).ravel()
-            evaluate = cone_point_evaluator(
-                bundle, impact_m=rho, look=look, beta=float(source.beta[index]), alpha=alpha,
-                wavelength_nm=wave.wavelength_nm, wavelength_weight_nm=wave.weight_nm,
-                phase_index=sample["phase_index"], efficiency=efficiency,
-                effective_area_m2=float(area[om]), backend="fused-looks",
-                source_harmonics=harmonics[index], near_field=True)
-            values = evaluate(u)
-            length = float(source.length_m[index])
-            clock = float(source.end_ns[index] - source.start_ns[index]) / length
-            density = float(source.coefficient0[index]) / length
-            # Emission at s = z - u, time start + s * clock.
-            closest = float(source.start_ns[index]) + z * clock - origins[om]
-            part = density * np.exp(1j * omega * closest) * (
-                (w[:, None] * values * np.exp(-1j * u[:, None] * clock * omega)).sum(0))
-            spectrum[:, om] += part
-            charge[om] += part[0].real
-            elements += 1
+            u[first[k]:first[k + 1]] = (edges[:-1, None] + half[:, None] * (nodes + 1)).ravel()
+            w[first[k]:first[k + 1]] = (half[:, None] * gauss).ravel()
+        length = np.asarray(source.length_m, float)[index]
+        clock = (np.asarray(source.end_ns, float)[index] - np.asarray(source.start_ns, float)[index]) / length
+        density = np.asarray(source.coefficient0, float)[index] / length
+        # Emission at s = z - u, time start + s * clock.
+        closest = np.asarray(source.start_ns, float)[index] + z * clock - origins[om]
+        parts = _portion_spectra(rho, looks, np.ascontiguousarray(harmonics), area[om].copy(), u, w,
+                                 first, clock, closest, density, weights, alpha, bundle,
+                                 _start_norm_table(int(bundle["acceptance_degree"])), omega, low, high)
+        for k in range(elements):          # in portion order, as before
+            spectrum[:, om[k]] += parts[k]
+            charge[om[k]] += parts[k, 0].real
     oms = np.array(sorted(portions), int)
     metadata = dict(
         radius_m=radius, table_radial_minimum_m=low, oms=oms.tolist(),
@@ -215,3 +241,24 @@ def add_near_field(response, kernel, source, bundle, *, label=None):
         f"({sum(near.metadata['charge_pe']):.3g} pe), see metadata['near_field']",
         RuntimeWarning, stacklevel=2)
     return response
+
+
+@njit(cache=True, parallel=True)
+def _portions_numba(impact, looks, harmonics, area, u, w, first, clock, closest, density, weights,
+                    alpha, pair_lambda, pair_mu, log_r, coefficients, absorption, velocity, omega,
+                    flight, start_norm, max_out, low, high):
+    count = len(impact)
+    out = np.zeros((count, len(omega)), np.complex128)
+    for k in prange(count):
+        points = u[first[k]:first[k + 1]]
+        values = _cone_many_looks(impact[k], points, looks[k:k + 1], harmonics[k], weights * area[k],
+                                  alpha, pair_lambda, pair_mu, log_r, coefficients, absorption,
+                                  velocity, omega, flight, start_norm, max_out, low, high, 0.)
+        for f in range(len(omega)):
+            total = 0j
+            for q in range(len(points)):
+                angle = -points[q] * clock[k] * omega[f]
+                total += w[first[k] + q] * values[0, q, f] * (np.cos(angle) + 1j * np.sin(angle))
+            angle = omega[f] * closest[k]
+            out[k, f] = density[k] * (np.cos(angle) + 1j * np.sin(angle)) * total
+    return out
