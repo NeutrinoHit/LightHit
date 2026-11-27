@@ -56,6 +56,15 @@ class JointMuonConfig:
     ballistic_method: str = 'first-entry'
     # first_prompt replaces the grouped solver settings of the secondary Q1.
     first_prompt: object = None
+    # Secondary Q1 per packet ('packets': one grouped call per packet, weak
+    # packet-OM pairs omitted under first_skip_epsilon) or 'axial': shower and
+    # hadronic packets whose family root has first_axial_family_GeV keep their
+    # own grouped call, all other secondary steps are one source cut along the
+    # muon into pieces of first_axial_m, one grouped call per piece; no packet
+    # omission.
+    first_source: str = 'packets'
+    first_axial_m: float = 100.
+    first_axial_family_GeV: float = 1.
     # Secondary >=2 of elements whose beta the prepared band fold represents
     # within ge2_fold_tolerance: compiled in the fold's node bands and applied
     # with the folded kernels (the shower route's fold) instead of every node.
@@ -91,6 +100,14 @@ class JointMuonConfig:
             raise ValueError('first_skip_seed_fraction must be in (0, 1]')
         if not (np.isfinite(self.ge2_skip_epsilon) and 0<=self.ge2_skip_epsilon<1):
             raise ValueError('ge2_skip_epsilon must be finite and in [0, 1)')
+        if self.first_source not in ('packets','axial'):
+            raise ValueError("first_source must be 'packets' or 'axial'")
+        if self.first_source=='axial' and self.first_backend!='grouped':
+            raise ValueError("first_source='axial' requires first_backend=grouped")
+        if not (np.isfinite(self.first_axial_m) and self.first_axial_m>0):
+            raise ValueError('first_axial_m must be finite and positive')
+        if not self.first_axial_family_GeV>0:
+            raise ValueError('first_axial_family_GeV must be positive (inf: no shower packets)')
         if self.first_fuse_bands and self.first_backend!='grouped':
             raise ValueError('first_fuse_bands requires first_backend=grouped')
         if (not isinstance(self.ge2_batch_points,(int,np.integer)) or isinstance(self.ge2_batch_points,bool)
@@ -197,11 +214,20 @@ def secondary_joint_transport(kernel, source, ancestry, receiver_indices, *,
     first_metadata=None;first_rows={}
     if config.first_backend=='grouped':
         from .secondary_first import evaluate_secondary_first
-        q1,b1,first_metadata=evaluate_secondary_first(kernel,source,packets,ids,
+        from .muon_packets import axial_packets
+        one=config.first_source=='axial'
+        first_packets=packets
+        if one:
+            first_packets=axial_packets(source,packets,config.primary_uid,config.first_axial_m,
+                                        config.first_axial_family_GeV)
+        q1,b1,first_metadata=evaluate_secondary_first(kernel,source,first_packets,ids,
             time_origin_ns=origins,radius_m=config.prompt_radius_m,progress=progress,
-            skip_epsilon=config.first_skip_epsilon,skip_seed_fraction=config.first_skip_seed_fraction,
+            skip_epsilon=0. if one else config.first_skip_epsilon,
+            skip_seed_fraction=config.first_skip_seed_fraction,
             fuse_bands=config.first_fuse_bands,config=config.first_prompt)
-        first_rows={row['packet']:row for row in first_metadata['packets']}
+        first_metadata['first_source']=config.first_source
+        if not one:
+            first_rows={row['packet']:row for row in first_metadata['packets']}
     ge2_keep,ge2_skip=None,None
     if config.ge2_skip_epsilon>0:
         ge2_keep,ge2_skip=_ge2_skip_plan(kernel,source,packets,positions,looks,alpha,scale,

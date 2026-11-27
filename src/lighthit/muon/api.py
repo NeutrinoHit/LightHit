@@ -46,16 +46,18 @@ def muon_kernel(kernel, data):
 
 
 def route_config():
-    """Settings of :class:`MuonTransport` (since 2026-11-26).
+    """Settings of :class:`MuonTransport` (since 2026-11-27).
 
     ``JointMuonConfig`` with order 0 from the direct ring, the secondary >=2
     of foldable elements in the prepared band fold and the shower route's
     first-entry Q1 settings (width cubature tolerance 1e-3, parent pixels of
-    face 16) on the original packets (docs/route-speed.md).
+    face 16); the secondary Q1 of the shower and hadronic families from 1 GeV
+    per packet and of all other secondary steps in 100 m pieces along the
+    muon (``first_source='axial'``; docs/route-speed.md).
     """
     from ..prompt import PromptConfig
     return JointMuonConfig(
-        ballistic_method='ring', ge2_fold=True,
+        ballistic_method='ring', ge2_fold=True, first_source='axial',
         first_prompt=PromptConfig(screen=False, batch_charge_tolerance_pe=1e-6,
                                   fine_covariance_tolerance=1e-3, fine_parent_pixel_face=16,
                                   fine_parent_smoothing=25.0, fine_parent_time_spread_ns=1.0))

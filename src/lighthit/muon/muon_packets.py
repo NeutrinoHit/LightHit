@@ -112,6 +112,49 @@ def partition_muon(elements, ancestry, *, primary_uid=0, shower_energy_GeV=.1,
     return packets
 
 
+def axial_pieces(elements, primary_uid, length_m, indices=None):
+    """Steps cut along the muon into pieces of ``length_m``.
+
+    ``indices`` are the steps to cut (default: all steps except the
+    primary's). The axis is the light-weighted mean direction of the primary,
+    the origin its first step; a step belongs to the piece of its midpoint.
+    Pieces are in axial order, each with its steps in source order (kind
+    ``"axial"``).
+    """
+    if not np.isfinite(length_m) or length_m <= 0:
+        raise ValueError("length_m must be finite and positive")
+    uid = np.asarray(elements.uid)
+    primary = uid == primary_uid
+    if not np.any(primary):
+        raise ValueError("the selected primary does not emit in this source")
+    secondary = (np.flatnonzero(~primary) if indices is None
+                 else np.sort(np.asarray(indices, np.int64)))
+    if np.any(primary[secondary]):
+        raise ValueError("axial pieces hold no primary steps")
+    if not len(secondary):
+        return []
+    axis = np.average(elements.direction[primary], axis=0, weights=elements.coefficient0[primary])
+    axis /= np.linalg.norm(axis)
+    first = int(np.flatnonzero(primary)[0])
+    z = (elements.midpoints_m[secondary] - elements.start_m[first]) @ axis
+    key = np.floor(z / float(length_m)).astype(np.int64)
+    return [SourcePacket("axial", secondary[key == k]) for k in np.unique(key)]
+
+
+def axial_packets(elements, packets, primary_uid, length_m, family_GeV):
+    """The primary and the shower and general (hadronic) packets whose family
+    root has at least ``family_GeV`` as they are, every other secondary step in
+    :func:`axial_pieces` of ``length_m``."""
+    kept = [p for p in packets if p.kind == "primary"
+            or (p.kind in ("shower", "general") and p.root_energy_GeV is not None
+                and p.root_energy_GeV >= family_GeV)]
+    taken = np.zeros(len(elements), bool)
+    for packet in kept:
+        taken[packet.indices] = True
+    rest = np.flatnonzero(~taken)
+    return kept + axial_pieces(elements, primary_uid, length_m, rest)
+
+
 def order1_packets(kernel, elements, packets, *, time_origin_ns, radius_m=400., config=None):
     """Sum local detailed packet responses on a common clock, without OM cuts.
 

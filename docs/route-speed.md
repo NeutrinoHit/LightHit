@@ -48,9 +48,16 @@ The shower route uses face 12 (fused pencils: face 96), the muon route face
 * Joining the prompt secondary packets into 100 m pieces along the muon for
   the secondary order 1 was tried and dropped: 44% less order-1 time, but
   0.17% OM L1 and 0.32% bin L1 against the exact secondary order 1, against
-  0.003% for the packets (Measured, below). Emission cells do not reduce the
+  0.003% for the packets (Measured, below). That reference shares the
+  packets' grouping; against an order 1 converged in the grouping itself
+  the packets and the pieces have errors of the same size (Secondaries of
+  a muon in axial pieces, below). Emission cells do not reduce the
   secondaries of a muon either (about one step per cell).
 * `first_prompt`: the order-1 settings above, face 16.
+* `first_source='axial'` (since 2026-11-27): the secondary order 1 of the
+  shower and hadronic families from 1 GeV per packet, all other secondary
+  steps in 100 m pieces along the muon (Secondaries of a muon in axial
+  pieces, below).
 
 `JointMuonConfig()` itself keeps the former choices.
 
@@ -122,3 +129,55 @@ L1 0.36% on the 9 OMs above 0.05 pe. Variants one at a time (1 TeV, VM80, one
 thread, fold tolerance 1e-3): ring 374.7 s, fold 324.4 s (secondary >=2
 67.1 s), packets joined into 100 m pieces 382.5 s (secondary Q1 135.0 s;
 rejected for its accuracy, above).
+
+## Secondaries of a muon in axial pieces
+
+`JointMuonConfig(first_source='axial')` (`docs/muon-route.md`, Order 1 of
+the secondaries), in `route_config()` since 2026-11-27;
+`scripts/route_speed/muon_split.py`, Mac (14 cores, other load present),
+2026-11-27. Both routes in one process, warm, one after another. Orders 0 and
+>=2 are the same in both (bit for bit); the table gives the order 1 of all
+sources against the packets (`first_source='packets'`, the setting before),
+on the OMs active in both (the same OMs).
+
+| Muon | Threads | Current | Axial pieces | Secondary Q1 (CPU) | Order 1: bias, OM L1, bin L1 |
+|---|---:|---:|---:|---:|---|
+| 100 GeV (32,883 steps) | 1 | 64.0 s | 39.7 s | 34.4 -> 12.1 s | +0.22%, 0.40%, 0.45% |
+| 1 TeV (293,729 steps) | 1 | 187.2 s | 116.7 s | 135.6 -> 77.3 s | +0.03%, 0.09%, 0.14% |
+| 1 TeV | 8 | 209.8 s | 80.3 s | 218.1 -> 98.4 s | the same values as on 1 thread |
+| nu_mu CC, its muon (178,376 steps) | 1 | 105.7 s | 74.2 s | 72.4 -> 44.7 s | +0.01%, 0.08%, 0.13% |
+| 10 TeV (3,027,984 steps) | 1 | 1143.6 s | 958.4 s | 683.0 -> 498.8 s | -0.004%, 0.008%, 0.07% |
+
+The packets of the current route do not run in parallel (8 threads: slower
+than 1). The secondary >=2 (10 TeV: 304 s) is unchanged. Peak memory of the
+process is the same within 0.5 GB. Photon Monte Carlo on `muon-100GeV-run0`
+(1.55 pe in all, MC standard error 0.14 pe): LightHit/MC 1.0050 (current) and
+1.0057 (axial pieces), pull rms 1.50 and 1.51 on 6 OMs.
+
+Order 1 converged in the grouping itself: the secondaries per packet and in
+25 m pieces with position cells of 0.1 m, 6 x 192^2 pixels, 384 ring nodes,
+no parent pixels, width tolerance 1e-4, merge widths 0.02 / 0.1 ns / 0.005
+and omission budget 1e-8 pe (`secondary_first.evaluate_secondary_first` on the OMs the route evaluates;
+Mac, 14 threads). The two agree to 0.10% / 0.20% / 0.32% (bias, OM L1, bin L1;
+100 GeV) and 0.06% / 0.10% / 0.18% (1 TeV). Against them, with the route's
+settings (secondary order 1 only, all secondaries in 100 m pieces, no
+families kept): current -0.51% / 1.72% / 2.37% and pieces -0.59% / 1.91% /
+2.70% (100 GeV); current -0.30% / 0.51% / 0.83% and pieces -0.26% / 0.49% /
+0.78% (1 TeV). On 14 threads the secondary order 1 took 241 s per packet and
+19 s in pieces (1 TeV). The large families stay packets
+(`first_axial_family_GeV` = 1 GeV): on the six OMs nearest a 10 TeV muon
+(up to 27.7 pe of order 1), pieces holding the families from 1 to 10 GeV
+gave bin L1 0.3-1.6% per OM against the packets, the 1 GeV cut 0.1%; the
+largest scratch of one grouped call was 3.4 GB in both (a 100 m piece
+holding all families: 7.0 GB).
+
+All secondaries as one shower component of `EventTransport` (the muon's own
+steps on the muon route) were measured on the 100 GeV muon (one thread):
+99.9 s against 68.4 s, peak 10.9 GB against 3.7 GB; order 1 +0.21%, OM L1
+0.48%, bin L1 0.59%, order >=2 +0.03%, 0.11%, 0.73%. The shower route took
+54.5 s for the secondaries (18,822 steps over 385 m, 17,892 emission cells,
+not used: less than half the steps) and 23.4 s more on 5 OMs completed later:
+its >=2 basis has 7,716 points along the 385 m (0.25 m slices, transverse
+stencil) with 277 angular channels at 65 frequencies, 26.3 s for 8 OMs. The
+basis grows with the length of the source and the number of OMs; the muon
+route applies the secondary >=2 per packet with weak pairs omitted.

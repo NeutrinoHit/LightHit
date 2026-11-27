@@ -121,8 +121,9 @@ with the differences noted.
      packets; e+-/gamma above 0.1 GeV (not nuclear) into showers; softer EM into
      5 m x 20 ns packets; other particles separately.
      * Order 1 (`muon/secondary_first.py`): the grouped physical-time solver
-       with fused bands (`first_prompt`: the grouped solver settings);
-       packets are skipped while a certified upper bound
+       with fused bands (`first_prompt`: the grouped solver settings).
+       With `first_source='packets'` (before 2026-11-27) one call per
+       packet; packets are skipped while a certified upper bound
        (`muon/packet_skip.py`) stays below 1e-3 of the seed packets' charge.
        Rings are compressed into pencils by ranges of whole position cells,
        so a large shower packet needs about the memory of its final pencil
@@ -130,6 +131,20 @@ with the differences noted.
        pencils are many (`prompt._grouped_blocks`; scratch budget
        `PromptConfig.grouped_scratch_bytes`, by default the needed storage
        limited by available memory, `prompt._scratch_budget`).
+       With `first_source='axial'` (`route_config()` since 2026-11-27) order 1 keeps a
+       packet only for the shower and hadronic (general) families whose root
+       has at least `first_axial_family_GeV` = 1 GeV; every other secondary
+       step (soft EM, smaller showers and hadrons, delayed and unknown
+       packets) is one source cut along the muon into pieces of
+       `first_axial_m` = 100 m (`muon_packets.axial_packets`,
+       `axial_pieces`: by the midpoint of a step on the primary's
+       light-weighted axis), one grouped call per piece, no packet omission.
+       The pieces bound the pencil table of one call: all secondaries of a
+       1 TeV muon in one call would need 15.5 GB of scratch per OM block, a
+       100 m piece of a 10 TeV muon that also holds its large families 7 GB.
+       Large families inside a piece also coarsen the time bins of nearby OMs
+       (10 TeV, families from 10 GeV kept: bin L1 up to 1.6% on the nearest
+       OMs, 0.1% with the 1 GeV cut). Measured in `route-speed.md`.
      * Order >=2: each packet becomes sparse joint source cells
        (`muon/joint_source.py`) applied to the pack with BLAS in float32
        batches (`muon/point_ge2_blas.py`); weak packet-OM pairs are predicted
