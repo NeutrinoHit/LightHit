@@ -59,7 +59,14 @@ a supplied one that differs from it by whole bins.
    one parallel pass; reported in `metadata["near_field"]` and by a
    `RuntimeWarning`). A source point inside an OM's glass (a particle crossing
    the OM) gives that OM no order 1 (as order 0, which skips `r <= R`); the OMs
-   are listed in the prompt metadata `order1_oms_with_sources_inside_glass`. The light beyond
+   are listed in the prompt metadata `order1_oms_with_sources_inside_glass`.
+   Order 1 skips in the same way the source points outside the radial range
+   of the first-entry Q1 atlases (0.2162-1000 m in the Baikal-GVD bundle; the
+   common range of the reference, adaptive, band and geometry atlases,
+   `FirstEntryPrompt.radius_range`): beyond 1000 m the light is below
+   `exp(-mu_a * 1000 m)`. Such points occur, e.g., along a muon from a hadron
+   decay; the count per OM is `pencils_outside_atlas` in the order-1 numerics.
+   The order >=2 light beyond
    `r_max` is not computed: it is estimated per OM, and OMs above 1e-4 pe
    (`ShowerBasis.radial_tail_tolerance_pe`) get a `RuntimeWarning` and are
    listed with their estimates in `metadata["radial_tail"]`

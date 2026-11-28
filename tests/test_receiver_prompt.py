@@ -210,3 +210,14 @@ def test_secondary_packets_keep_independent_time_error_budgets(kernel):
             own_charge=meta['wavelengths'][0]['charge_pe_per_om'][int(j)]
             assert numerics['bin_l1_budget_pe']==pytest.approx(.003*own_charge,rel=1e-12)
     assert np.all(q>0) and np.isfinite(bins).all()
+
+
+def test_order1_reach_is_the_atlas_range_on_the_first_entry_grouped_path():
+    from types import SimpleNamespace
+    from lighthit.prompt import _order1_reach_m
+    backend=SimpleNamespace(radius_range=(.216216,1000.))
+    first=SimpleNamespace(config=SimpleNamespace(scattered_receiver='first-entry'),_first_entry_prompt=backend)
+    assert _order1_reach_m(first,'grouped',300.)==1000.
+    assert _order1_reach_m(first,'segment',300.)==300.
+    other=SimpleNamespace(config=SimpleNamespace(scattered_receiver='centre'))
+    assert _order1_reach_m(other,'grouped',300.)==300.

@@ -35,6 +35,11 @@ class FirstEntryPrompt:
             self.spectral._geometry_id=id(self.geometry)
         if not np.isclose(self.geometry.g,kernel.medium.g,rtol=0,atol=1e-12):
             raise ValueError('geometry CDF belongs to another phase function')
+        # the radial range every atlas below covers; pencils outside it are skipped when grouping
+        R=float(self.fine.radius_m)
+        ranges=[self.fine.radii_m,self.adaptive.coarse.radii_m,np.asarray(self.geometry.radii_unit,float)*R]
+        if self.spectral is not None:ranges.append(self.spectral.radii_m)
+        self.radius_range=(max(float(r[0]) for r in ranges),min(float(r[-1]) for r in ranges))
 
     def screen(self,pencils,positions,looks,origins,targets,polynomial,config,tables):
         """Same charge as individual coarse queries, evaluated in OM batches."""
@@ -59,7 +64,7 @@ class FirstEntryPrompt:
             self.fine.config.hit_nodes,self.fine.config.miss_nodes,float(np.max(self.fine.tables['speed'])),
             nodes,weights,1/float(config.smoothing_factor)**2,None,True,
             pencils.get('hierarchy_parent'),pencils.get('next_node'),float(config.smoothing_factor),
-            thresholds,theta_lut,theta_first)
+            thresholds,theta_lut,theta_first,None,0,None,0.,*self.radius_range)
         if common:
             from ._receiver_first_lookup import charge_groups
             a=self.adaptive.coarse;t=a.tables;evaluate=charge_groups
@@ -97,7 +102,8 @@ class FirstEntryPrompt:
         merge=replace(config,merge_tau_ns=1e300,merge_theta_ratio=.3) if coarse else config
         stage=perf_counter()
         groups,metadata=self.fine.pencil_groups(pencils,receiver,look,polynomial,merge,origin_ns=origin,
-            covariance_tolerance=pencils.get('_covariance_tolerance',1/(float(config.smoothing_factor)**2)),radial_only=coarse)
+            covariance_tolerance=pencils.get('_covariance_tolerance',1/(float(config.smoothing_factor)**2)),radial_only=coarse,
+            radius_range=self.radius_range)
         metadata['group_seconds']=perf_counter()-stage;stage=perf_counter()
         common,prepared=self.optical_unit(tables) if _unit is None else _unit
         if common:
@@ -115,14 +121,20 @@ class FirstEntryPrompt:
         return q,b,metadata
 
 
+def first_entry_backend(kernel):
+    """The kernel's FirstEntryPrompt, loaded once and kept on the kernel."""
+    backend=getattr(kernel,'_first_entry_prompt',None)
+    if backend is None:backend=FirstEntryPrompt(kernel);kernel._first_entry_prompt=backend
+    return backend
+
+
 def grouped_order1(kernel,elements,segments,positions,looks,areas,origins,work,tables,
                    polynomial,edges,config,order0_charge,*,coarse_only=False,selection_extra_charge=None,reuse_geometry=False):
     """Finite-kernel coarse/fine passes; no event normalization is fitted."""
     from .prompt import compress,_thread_count
     from ._prompt_screen import compress_screen
     from concurrent.futures import ThreadPoolExecutor
-    backend=getattr(kernel,'_first_entry_prompt',None)
-    if backend is None:backend=FirstEntryPrompt(kernel);kernel._first_entry_prompt=backend
+    backend=first_entry_backend(kernel)
     optical_unit=None if coarse_only else backend.optical_unit(tables)
     n=len(positions);charge=np.zeros(n);bins=np.zeros((n,len(edges)-1));level=np.zeros(n,np.int8)
     common_charge=getattr(kernel,'_first_entry_common_charge',None)

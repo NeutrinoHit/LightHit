@@ -195,7 +195,7 @@ def prepare(receiver,look,origin,position,direction,w0,w2,clocks,major,var_major
             theta_ratio,hit_nodes,miss_nodes,speed_ref,gauss_x,gauss_w,covariance_tolerance,selected=None,radial_only=False,
             hierarchy_parent=None,next_node=None,hierarchy_smoothing=6.,
             theta_thresholds=None,theta_lut=None,theta_first=0,geometry_ids=None,geometry_count=0,
-            hierarchy_time_var=None,hierarchy_time_var_max=0.):
+            hierarchy_time_var=None,hierarchy_time_var_max=0.,r_min=0.,r_max=np.inf):
     """Group first, then integrate each group's unresolved Gaussian width.
 
     Each group retains both fields' full cubic look tensors, the mean
@@ -212,7 +212,7 @@ def prepare(receiver,look,origin,position,direction,w0,w2,clocks,major,var_major
     geometry_slot=np.full(geometry_count,-1,np.int32);slots_used=0
     geometry=np.empty((min(geometry_count,1024),10));geometry_keys=np.empty((len(geometry),2),np.int64)
     count=len(w0) if selected is None else len(selected)
-    cursor=0;inside=0
+    cursor=0;inside=0;outside=0
     while cursor<count:
         index=cursor;cursor+=1
         p=index if selected is None else selected[index]
@@ -231,6 +231,12 @@ def prepare(receiver,look,origin,position,direction,w0,w2,clocks,major,var_major
                 # a source inside this OM's glass (a particle crossing the OM):
                 # not this OM's scattered light; a parent descends to its children
                 inside+=1;continue
+            if r<r_min or r>r_max:
+                # outside the radial range of the atlases (counted, no light): far
+                # pencils carry less than exp(-mu_a r_max) of their light, near ones
+                # lie within the thin shell between the glass and the first atlas
+                # radius; a parent descends to its children
+                outside+=1;continue
             hx=dx/r;hy=dy/r;hz=dz/r;cap=math.asin(R/r)
             t_emit=clocks[p]-origin;tau=t_emit+r/speed_ref
             k0=int(math.floor(math.log(r)/radial_log_step));k1=int(math.floor(tau/clock_step))
@@ -374,7 +380,9 @@ def prepare(receiver,look,origin,position,direction,w0,w2,clocks,major,var_major
     result=_regroup(radii[:emitted],angles[:emitted],time[:emitted],spread[:emitted],moments[:emitted],masses[:emitted],
         R,radial_log_step,clock_step,theta_min,theta_ratio,hit_nodes,miss_nodes,speed_ref,radial_only,
         theta_thresholds,theta_lut,theta_first)
-    return result[0],result[1],result[2],result[3],result[4],shape_samples,inside
+    radii=result[0]
+    for k in range(len(radii)):radii[k]=min(r_max,max(r_min,radii[k]))
+    return radii,result[1],result[2],result[3],result[4],shape_samples,inside,outside
 
 
 @njit(cache=True,nogil=True)

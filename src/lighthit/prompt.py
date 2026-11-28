@@ -150,8 +150,11 @@ class PromptConfig:
 
     ``max_distance_m`` defaults to the kernel's ``radial_range_m[1]``;
     modules farther from every part of the source are omitted with the same
-    conservative bound as the full path (an error is raised when that bound
-    exceeds the threshold). ``min_distance_m`` rejects modules closer than
+    conservative bound as the full path. With the default, on the first-entry
+    grouped path, modules whose bound reaches the threshold are computed up to
+    the reach of the order-1 atlases (``computed_beyond_max_distance`` in the
+    metadata); an error is raised when such a module lies beyond that reach, or
+    beyond an explicit ``max_distance_m``. ``min_distance_m`` rejects modules closer than
     this to a straight segment (the point-module model has no meaning there).
     """
     path_step: float = 0.1
@@ -635,6 +638,17 @@ def transport_prompt(kernel, source, config: PromptConfig | None = None, *,
              * float(np.max(tables["efficiency"]))
              * np.exp(-float(np.min(tables["mua"])) * far) / (4 * np.pi * far ** 2))
     unsafe = (~inside) & (upper >= threshold)
+    extended = np.zeros(len(positions), bool)
+    if np.any(unsafe) and config.max_distance_m is None:
+        # The default limit is the radial range of the RTE tables, which orders
+        # 0 and 1 do not read on the first-entry grouped path: there order 1
+        # reaches as far as its atlases. Modules whose bound is above threshold
+        # are computed up to that reach (e.g. near a muon from a hadron decay
+        # far from the vertex); the others stay omitted by the bound.
+        reach = _order1_reach_m(kernel, mode, max_distance)
+        extended = unsafe & (distance <= reach)
+        inside = inside | extended
+        unsafe = unsafe & ~extended
     if np.any(unsafe):
         raise ValueError(
             f"{int(unsafe.sum())} OMs beyond max_distance_m={max_distance:g} have a "
@@ -943,6 +957,7 @@ def transport_prompt(kernel, source, config: PromptConfig | None = None, *,
         "bins_for_all_computed_modules": bool(compute_bins_for_all),
         "selection_extra_charge_used": selection_extra_charge is not None,
         "omitted_beyond_max_distance": int((~inside).sum()),
+        "computed_beyond_max_distance": int(extended.sum()),
         "omitted_conservative_bound_max_pe": float(upper[~inside].max()) if np.any(~inside) else 0.0,
         "tail_bound_relative": float(np.exp(-config.tail_exponent)),
         "total_charge_pe": {"order0": float(charge[:, 0].sum()),
@@ -1027,6 +1042,14 @@ def _ballistic_fields(source, elements, tables):
         return (replace(field0, photons=np.ascontiguousarray(
             s0 * field0.photons - s2 * field2.photons)), field0.cone_cosine)
     return shower
+
+
+def _order1_reach_m(kernel, mode, max_distance):
+    """Largest OM distance at which order 1 can be computed by this path."""
+    if kernel.config.scattered_receiver == 'first-entry' and mode == 'grouped':
+        from .receiver_prompt import first_entry_backend
+        return max(max_distance, float(first_entry_backend(kernel).radius_range[1]))
+    return max_distance
 
 
 def _min_distance_to_segments(positions, segments):

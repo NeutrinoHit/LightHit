@@ -225,6 +225,27 @@ def test_source_width_uses_cubature_without_changing_emitted_photon_mass(atlas):
     assert out[4][:,1,0].sum()==pytest.approx(-1.,rel=1e-14)
 
 
+def test_pencils_outside_the_atlas_radii_are_skipped_and_counted(atlas):
+    # an event's light can reach beyond the last atlas radius (a muon from a
+    # hadron decay hundreds of metres away): such pencils give no order-1
+    # light to this OM instead of stopping the event
+    from lighthit.prompt import PromptConfig
+    receiver=np.array([0.,0.,3.08]);look=np.array([.3,.4,np.sqrt(.75)])
+    edges=np.arange(10.,70.,.5);poly=[1.,.2,.1];cfg=PromptConfig()
+    both=_pencils([.2,.2,.2])
+    both['position'][1]=[0.,0.,3.08-5.]           # 5 m: beyond the last radius
+    both['position'][2]=[0.,0.,3.08-1.]           # 1 m: before the first radius
+    q,b,meta=atlas.evaluate_pencils(both,receiver,look,poly,cfg,time_edges_ns=edges)
+    assert meta['pencils_outside_atlas']==2
+    one=_pencils([.2])
+    q1,b1,_=atlas.evaluate_pencils(one,receiver,look,poly,cfg,time_edges_ns=edges)
+    assert q==pytest.approx(q1/3,rel=1e-12)
+    np.testing.assert_allclose(b,b1/3,rtol=1e-9,atol=1e-14)
+    far=_pencils([.2]);far['position'][0]=[0.,0.,3.08-5.]
+    q,b,meta=atlas.evaluate_pencils(far,receiver,look,poly,cfg,time_edges_ns=edges)
+    assert q==0. and not b.any() and meta['groups']==0
+
+
 def test_coarse_hierarchy_uses_parent_or_children_once(atlas):
     from lighthit._receiver_first_groups import select_screen
     from lighthit._prompt_numba import _prepare_pencil_shape

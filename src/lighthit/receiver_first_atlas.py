@@ -322,7 +322,8 @@ class FirstEntryAtlas:
         return q,b
 
     def pencil_groups(self,pencils,receiver,look,polynomial,config,*,origin_ns=0.,
-                         covariance_order=3,covariance_tolerance=1e-4,selected=None,radial_only=False):
+                         covariance_order=3,covariance_tolerance=1e-4,selected=None,radial_only=False,
+                         radius_range=None):
         """Retain prompt source compression and group on the finite kernel.
 
         The source Gaussian model is integrated by positive cubature where
@@ -359,6 +360,8 @@ class FirstEntryAtlas:
         if radial_only:
             from ._prompt_numba import _prepare_gauss_inverse,_GAUSS_TAU,_GAUSS_W
             nodes,weights=_prepare_gauss_inverse(_GAUSS_TAU,_GAUSS_W)
+        # pencils outside the radial range of the atlases that will read the groups are skipped
+        r_min,r_max=(float(self.radii_m[0]),float(self.radii_m[-1])) if radius_range is None else map(float,radius_range)
         try:
             groups=prepare(receiver,look,float(origin_ns),pencils['position'],pencils['direction'],
                 pencils['w0'],pencils['w2'],pencils['time'],pencils['major'],pencils['var_major'],
@@ -368,17 +371,18 @@ class FirstEntryAtlas:
                 nodes,weights,float(covariance_tolerance),selected_indices,bool(radial_only),
                 hierarchy,next_node,float(pencils.get('_hierarchy_smoothing',config.smoothing_factor)),thresholds,theta_lut,theta_first,geometry_ids,geometry_count,
                 (pencils.get('hierarchy_time_var') if '_hierarchy_time_spread_ns' in pencils else None),
-                float(pencils.get('_hierarchy_time_spread_ns',0.))**2)
+                float(pencils.get('_hierarchy_time_spread_ns',0.))**2,r_min,r_max)
         except ValueError as error:
             if not radial_only or not str(error).startswith('finite radial quadrature'):raise
             groups,metadata=self.pencil_groups(pencils,receiver,look,polynomial,config,origin_ns=origin_ns,
-                covariance_order=covariance_order,covariance_tolerance=covariance_tolerance,selected=selected)
+                covariance_order=covariance_order,covariance_tolerance=covariance_tolerance,selected=selected,
+                radius_range=radius_range)
             metadata['radial_refined']=True
             return groups,metadata
         return groups,dict(groups=len(groups[0]),source_pencils=len(pencils['w0']),
                        cached_emission_geometries=geometry_count,
                        covariance_samples=int(groups[5]),covariance_order=int(covariance_order),
-                       pencils_inside_glass=int(groups[6]),
+                       pencils_inside_glass=int(groups[6]),pencils_outside_atlas=int(groups[7]),
                        receiver_reference='first-entry',covariance_rule='finite radial two-node' if radial_only else 'positive tangent cubature')
 
     def evaluate_pencils(self,pencils,receiver,look,polynomial,config,*,origin_ns=0.,
