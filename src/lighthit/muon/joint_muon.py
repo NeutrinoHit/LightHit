@@ -471,7 +471,8 @@ def _ge2_skip_plan(kernel,source,packets,positions,looks,alpha,scale,ge2_store,b
 def transport_joint_muon(kernel,source,ancestry,*,preview,primary_first_store,
                          primary_ge2_store,ge2_store,joint_first_atlas=None,
                          config=None,primary_options=None,screen_config=None,progress=None,
-                         time_origin_ns=None,selection_extra_charge=None,ge2_fold_directory=None):
+                         time_origin_ns=None,selection_extra_charge=None,ge2_fold_directory=None,
+                         direct=None):
     """Compose all orders and all source families on independently selected OMs.
 
     The empirical preview/sentinels/reopening controller is shared with the
@@ -484,6 +485,8 @@ def transport_joint_muon(kernel,source,ancestry,*,preview,primary_first_store,
     of other sources of the event to every threshold decision (see
     :func:`lighthit.muon.adaptive_screen.adaptive_candidates`). The returned
     ``active`` then refers to the event sum; bins exist for every evaluated OM.
+    ``direct`` (charge, bins) on ``time_origin_ns`` replaces order 0 (a
+    streamed muon: the direct ring filled while the steps were made).
     """
     from copy import copy
     from dataclasses import asdict
@@ -521,7 +524,16 @@ def transport_joint_muon(kernel,source,ancestry,*,preview,primary_first_store,
     began,cpu=perf_counter(),process_time();stage=perf_counter()
     prepared=None
     ring=None
-    if config.ballistic_method=='ring':
+    if direct is not None:
+        from types import SimpleNamespace
+        if time_origin_ns is None:
+            raise ValueError('a supplied order 0 needs its clock (time_origin_ns)')
+        q,bins=np.asarray(direct[0],float),np.asarray(direct[1],float)
+        if q.shape!=(n,) or bins.shape!=(n,len(kernel.config.relative_time_edges_ns)-1):
+            raise ValueError('the supplied order 0 needs one charge and one bin row per OM')
+        ring=dict(method='direct ring filled while the steps were made (streamed)')
+        ballistic=SimpleNamespace(charge_pe=q,bins_pe=bins,metadata=ring)
+    elif config.ballistic_method=='ring':
         from ..direct_ring import direct_ring,ring_unavailable
         if ring_unavailable(kernel) is None:
             from types import SimpleNamespace

@@ -126,6 +126,10 @@ class MuonTransport:
         family roots (uid, pdgid, energy_GeV, start_m, start_ns, creator).
         ``primary_uid`` is the source UID of the muon itself.
 
+        A :class:`lighthit.streamed.StreamedMuon` (steps not kept) brings its
+        elements, ancestry, primary uid, event clock and direct light;
+        ``ancestry`` and ``primary_uid`` are then taken from it (pass None).
+
         For events with several sources (:mod:`lighthit.event`):
         ``time_origin_ns`` is a common per-OM clock, ``selection_extra_charge``
         the light of the other sources added to every threshold decision, and
@@ -135,6 +139,11 @@ class MuonTransport:
         to them. All three default to the single-source behaviour.
         """
         from ..transport import detail_threshold
+        from ..streamed import StreamedMuon
+        if isinstance(source, StreamedMuon):
+            if ancestry is not None and ancestry is not source.ancestry:
+                raise ValueError("a streamed muon brings its own ancestry")
+            ancestry, primary_uid = source.ancestry, source.primary_uid
         options = dict(time_origin_ns=time_origin_ns, selection_extra_charge=selection_extra_charge,
                        receivers=receivers)
         with detail_threshold(self.kernel) as detail:
@@ -158,10 +167,22 @@ class MuonTransport:
         """One event with the current thread setting."""
         tables = self.tables()
         kernel = self.kernel
+        from ..streamed import StreamedMuon
+        streamed = source if isinstance(source, StreamedMuon) else None
         if receivers is not None:
             from .universal_primary import subset_kernel
             kernel = subset_kernel(kernel, receivers)
             kernel.config = replace(kernel.config, threshold_pe=0.)
+            if streamed is not None:
+                streamed = streamed.restricted(receivers)
+        direct = None
+        if streamed is not None:
+            # order 0 and the clock were filled while the steps were made
+            if time_origin_ns is None:
+                time_origin_ns = streamed.time_origin_ns
+            direct = streamed.direct(np.asarray(time_origin_ns, float),
+                                     kernel.config.relative_time_edges_ns)
+            source = streamed.elements
         preview = independent_preview(kernel, source, tables['preview'], primary_uid=primary_uid,
             proposal=tables.get('preview_proposal'))
         config = replace(self.config, primary_uid=int(primary_uid))
@@ -170,7 +191,7 @@ class MuonTransport:
             time_origin_ns=time_origin_ns, selection_extra_charge=selection_extra_charge,
             primary_first_store=tables['first'], primary_ge2_store=tables['ge2'],
             ge2_store=tables['ge2_store'], config=config, screen_config=self.screen,
-            progress=progress, ge2_fold_directory=self.data.ge2_band_fold,
+            progress=progress, ge2_fold_directory=self.data.ge2_band_fold, direct=direct,
             primary_options=dict(ge2_beta_atlas=tables['ge2_beta'],
                                  first_beta_atlas=tables['first_beta'],
                                  first_time_beta_atlas=tables.get('first_time_beta'),
@@ -179,6 +200,8 @@ class MuonTransport:
                                  fallback_pack=self.data.ge2_pack,
                                  fallback_fold=self.data.ge2_band_fold))
         response.metadata['muon_data'] = str(self.data.manifest)
+        if streamed is not None:
+            response.metadata['streamed'] = dict(streamed.info)
         response.metadata['route'] = 'lighthit.muon'
         # Source points closer than the radial minimum of the >=2 tables were
         # left out of the route's >=2 sums; add them with the near-field clamp.

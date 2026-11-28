@@ -19,8 +19,14 @@ returns the response of one muon with all its descendants:
 * `ancestry`: a dict with `element_family` (one entry per step: the index of
   the first-generation secondary it descends from, or the primary) and the
   family roots: `uid`, `pdgid`, `energy_GeV`, `start_m`, `start_ns`, optional
-  `creator`. NTSim builds it with `ntsim.LightTransport.LightHitTransport.muon_ancestry`.
+  `creator`. `lighthit.streamed.particle_ancestry` builds it from the full
+  particle table of lighthit-g4.
 * `primary_uid`: the UID of the muon's own steps.
+* Or a `lighthit.streamed.StreamedMuon` (steps not kept, `streamed-showers.md`,
+  Muons) in place of `steps`, with `ancestry=None`: its elements are the
+  muon's own steps and the emission cells of its families, it brings the
+  family table, the primary uid, the event clock and order 0 (the sink's
+  direct ring), which replace steps 1 and 2 below.
 
 ## Tables: `muon-data.json`
 

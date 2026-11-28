@@ -363,6 +363,15 @@ class G4Shower:
                   max_elements=None):
         path = Path(path)
         rows = read_dataset(path, f"event_{int(event)}/tracks")
+        elements = cls.from_rows(rows, reference_phase_index=reference_phase_index,
+                                 max_elements=max_elements,
+                                 provenance={"file": str(path), "event": int(event)}).elements
+        return cls(elements, str(path), int(event))
+
+    @classmethod
+    def from_rows(cls, rows, *, reference_phase_index=1.35, max_elements=None, provenance=None):
+        """The steps of track rows in memory (``Event.tracks`` of lighthit-g4),
+        as :meth:`from_hdf5` makes them from a file."""
         names = set(rows.dtype.names or ())
         required = {"uid", "x_m", "y_m", "z_m", "t_ns", "beta", "step_length_m"}
         if not required.issubset(names):
@@ -388,9 +397,9 @@ class G4Shower:
             np.asarray(rows["t_ns"], float)[before][kept],
             np.asarray(rows["t_ns"], float)[after][kept],
             index[kept].astype(np.int64), uid[after][kept], reference_phase_index,
-            {"file": str(path), "event": int(event), "rows": int(len(rows)),
+            {**(provenance or {}), "rows": int(len(rows)),
              "spectral_model": "two fields S0=lambda^-2, S2=lambda^-2*n_phase^-2"})
-        return cls(elements, str(path), int(event))
+        return cls(elements, "", -1)
 
 
 @dataclass(frozen=True)

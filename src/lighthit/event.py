@@ -43,7 +43,8 @@ class SourceComponent:
 
     ``source`` are its charged steps (``SpectralLightElements`` with spectral
     cones). A muon needs its family table ``ancestry`` (``element_family``
-    aligned with ``source``) and the muon's ``primary_uid``. ``label`` is free
+    aligned with ``source``) and the muon's ``primary_uid``; a
+    :class:`lighthit.streamed.StreamedMuon` brings both. ``label`` is free
     text recorded in the metadata.
     """
     kind: str
@@ -56,6 +57,10 @@ class SourceComponent:
         """Check the kind and the muon inputs."""
         if self.kind not in ("shower", "muon"):
             raise ValueError("component kind must be 'shower' or 'muon'")
+        from .streamed import StreamedMuon
+        if self.kind == "muon" and isinstance(self.source, StreamedMuon):
+            object.__setattr__(self, "ancestry", self.source.ancestry)
+            object.__setattr__(self, "primary_uid", self.source.primary_uid)
         if self.kind == "muon" and (self.ancestry is None or self.primary_uid is None):
             raise ValueError("a muon component needs ancestry and primary_uid")
         if getattr(self.source, "cone_model", None) != "spectral":

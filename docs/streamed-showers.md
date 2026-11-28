@@ -77,6 +77,46 @@ direction, emission delay and `1/beta`. `merge` passes the steps of such a cell
 on one by one; with every finest cell kept both give the same cells (test).
 A streamed shower always uses its cells (`min_reduction` needs the steps).
 
+## Muons
+
+A muon goes through the muon route (`muon-route.md`) with its steps not kept
+either. Every step carries a *family*: 0 for showers; for a muon, -1 for the
+muon's own steps and, for every other step, the uid of the daughter of the
+muon it descends from, or `SOFT_FAMILY` (2^62) when that daughter is an
+electron, positron or gamma of total energy below `StreamPlan.of(soft_family_GeV=0.1)`
+not made in a nuclear process or a decay (the soft halo, one family, so its
+cells merge; the muon route puts these steps into its soft packets in any
+case). The sink keeps the steps of family -1 as they are
+(`kept_steps`, columns `KEPT_COLUMNS`: the primary of the muon route, its
+polyline and atlases), leaves them out of the cells and adds the family as the
+last (eighth) column of the cell key; `merge_sums` keeps the family at every
+level, so a cell never holds steps of two families, and its elements carry the
+family as `uid`. Family 0 everywhere leaves the cells of a shower as they were.
+
+`streamed_sources(plan, result, muons={k: (particles, primary_uid)})` makes
+component `k` a `StreamedMuon` (a `StreamedShower` with `ancestry` and
+`primary_uid`): elements are the muon's steps (`uid = primary_uid`) followed by
+the cells of its families; the family table of the muon route has
+`element_family` equal to `uid` and the roots (the daughters of the muon:
+`uid`, `pdgid`, total energy, start, time, creator) from the particle table of
+lighthit-g4 (`family_roots`; `particles="primaries"` lists them). The muon
+route partitions these elements as it partitions steps (late, shower, soft,
+general packets; the 100 m axial pieces of order 1); order 0 and the event
+clock come from the sink (`MuonTransport` passes them to
+`transport_joint_muon(direct=...)`). `SourceComponent("muon", muon)` takes
+ancestry and primary uid from it. `particle_ancestry(particles, uids,
+primary_uid)` is the same family table for stored steps from a full particle
+table (the reference of the check below).
+
+```python
+plan = StreamPlan.of(transport.muon_route().kernel, vertex, axis=direction)
+sink = LightSink(plan)
+event = sim.run([Primary(13, 10000.0, vertex, direction)], light=sink, families=[True],
+                tracks=False, particles="primaries")
+(muon,) = streamed_sources(plan, event.light, muons={0: (event.particles, 1)})
+response = transport([SourceComponent("muon", muon)])
+```
+
 ## lighthit-g4 sink
 
 `lighthit_g4.LightSink(plan, threads=None, block=None)`; `Simulation.run(...,
@@ -85,7 +125,11 @@ fills it (C++ backend). Light components: `components[k]` for primary `k`,
 `decay_components[k]` for the decay products of primary `k` (`None`: as the
 primary); every other particle has its parent's. `tracks=False` keeps no steps,
 `particles="primaries"` keeps only the primaries and their daughters
-(`decay_vertex` still works). Steps are collected in blocks of 2^18; a full
+(`decay_vertex` still works). `families[k]` true labels the steps of primary
+`k` and its descendants as above (Muons); a decay product moved to another
+component by `decay_components` has family 0. A primary with its family
+flag needs a light component of its own: no other primary and no
+`decay_components` entry may use it (the run refuses before Geant4 starts). Steps are collected in blocks of 2^18; a full
 block is processed by worker threads while Geant4 fills the next one. The ring
 of a block is summed in `RingConfig.chunks` chunks in a fixed order and the
 cells are filled in step order, so the result does not depend on the threads.
@@ -134,3 +178,33 @@ pass (`near_field._portions_numba`; before, a Python loop over portions took
 2065 s of a 2807 s run for 0.0013 pe), and the cubature rows of a pencil
 group are allocated for the groups that need them (`prepare`); the hadronic
 cascade alone took 185-198 s instead of 300 s on 64 threads.
+
+## Measured: muons through the sink
+
+`scripts/route_speed/muon_stream.py`, VM182 (Xeon Gold 5218, cores 0-15 of
+32 shared with other jobs, so the times are only comparable within one row),
+glass tables of the kit, 2026-11-28. An upward muon (direction (0.3, -0.2,
+0.93)) starts 400 m before cluster 0 and passes 15 m from its centre; seed
+41. The same Geant4 event through the sink with families and with its steps
+and full particle table (reference: `particle_ancestry` and the muon route on
+the steps), both on the clock of the streamed event; numba compiled before.
+
+| event | threads | Geant4 steps | streamed elements | order 1: bias, OM L1 | order >=2: bias, OM L1 | total: bias, worst OM | LightHit streamed / stored | peak streamed / stored |
+|---|---:|---:|---:|---|---|---|---:|---:|
+| mu 1 TeV | 16 | 284,555 | 286,717 | -0.13 %, 0.54 % | -0.002 %, 0.03 % | -0.04 %, 0.7 % | 477 / 682 s | 7.6 / 8.2 GB |
+| mu 7 TeV | 8 | 1,168,150 | 546,616 | -0.18 %, 0.73 % | -0.03 %, 0.09 % | -0.05 %, 1.2 % | 1254 / 1424 s | 8.3 / 10.2 GB |
+| mu 10 TeV | 16 | 5,791,102 | 466,650 | -0.23 %, 0.80 % | -0.02 %, 0.14 % | -0.08 %, 2.6 % | 1890 / 3370 s | 9.0 / 15.0 GB |
+| nu_mu CC: mu 7 TeV + pi+ 3 TeV | 16 | 2,500,149 + 1,934,596 | 507,191 + 180,424 | -0.53 %, 0.84 % | -0.03 %, 0.16 % | -0.17 %, 2.1 % | 2493 / 2371 s | 19.2 / 20.7 GB |
+
+Order 0 is equal in every event (OM L1 below 5e-15). The streamed elements of
+a muon are its own steps (44,648-45,680) and the cells of its families
+(236-452 families; the soft halo, 73,000-79,000 finest cells, is one of them).
+At 1 TeV the cells do not reduce the elements: the halo and the small showers
+leave about one finest cell per step. The pi+ of the nu_mu event showers 400 m
+before the cluster: alone (`pi3`, the shower route) it gives 0.013 pe on one
+OM, so the order-1 difference of that event is the muon's. Geant4 takes the
+same time with the sink and with the steps within 2 s (1.3-30.6 s). In the
+mu 7 TeV run one OM is active in the stored event only (expected charge at
+the threshold). The mu 7 TeV and pi+ runs are on this release; the other
+three ran before decay electrons were taken out of the soft family, which
+changes nothing here (no muon stops in the water).

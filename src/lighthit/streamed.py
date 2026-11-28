@@ -32,6 +32,19 @@ two consecutive vertices of one particle, ``beta`` is the mean of their betas,
 true path, or ``beta * reference_phase_index <= 1``, are dropped. ``E`` uses
 these steps; order 0 and the cells use those with ``beta * n_max > 1`` (``n_max``
 the largest phase index of the kernel's wavelength nodes), as the shower route.
+
+Muons (:class:`StreamedMuon`, :func:`streamed_sources`). Every step carries a
+family: 0 for showers; for a muon (lighthit-g4 ``families``) -1 for the
+muon's own steps, which the sink keeps as they are (``kept_steps``, the
+primary of the muon route), and for every other step the uid of the daughter
+of the muon it descends from, or :data:`SOFT_FAMILY` when that daughter is an
+electron, positron or gamma (not from a nuclear process or a decay) of total energy below
+``StreamPlan.of(soft_family_GeV=0.1)``: the soft halo, which the muon route
+groups along the muon in any case (its ``shower_energy_GeV``), shares one
+family and so its cells merge. The family is the last column of the cell key,
+so the cells of a muon never mix families, and the muon route partitions them
+with its family table (:func:`particle_ancestry`, roots from the particle
+table) as it partitions steps.
 """
 from __future__ import annotations
 
@@ -44,7 +57,15 @@ from .emission_cells import CellFrame, CellSums, EmissionCells, SUM_COLUMNS, mer
 from .g4_source import FINE_STRUCTURE
 
 C_M_PER_NS = 0.299792458
-__all__ = ["StreamPlan", "StreamedShower", "stream_elements", "streamed_showers", "streamed_clock"]
+__all__ = ["StreamPlan", "StreamedShower", "StreamedMuon", "stream_elements", "streamed_showers",
+           "streamed_sources", "streamed_clock", "particle_ancestry", "family_roots", "stream_families",
+           "KEPT_COLUMNS", "SOFT_FAMILY"]
+
+#: Family of the soft electromagnetic daughters of a muon (lighthit-g4 ``SOFT_FAMILY``).
+SOFT_FAMILY = 1 << 62
+
+#: Columns of a sink's ``kept_steps`` (the steps of family -1).
+KEPT_COLUMNS = ("x", "y", "z", "dx", "dy", "dz", "length", "c0", "c2", "beta", "t0", "t1")
 
 
 @dataclass(frozen=True)
@@ -66,18 +87,22 @@ class StreamPlan:
 
     @classmethod
     def of(cls, kernel, vertices_m, *, times_ns=0.0, axis=None, components=1, ring=None, cells=None,
-           reference_phase_index=1.35, early_margin_ns=0.0):
+           reference_phase_index=1.35, early_margin_ns=0.0, soft_family_GeV=0.1):
         """Plan for ``kernel`` and primaries starting at ``vertices_m`` (one or more points).
 
         ``axis`` (default +z) and the first vertex give the cell frame, the
         earliest vertex time its delay origin. ``early_margin_ns`` adds bins
         before the window, room for an earlier common clock of other sources.
+        ``soft_family_GeV``: muon daughters (e+-, gamma) below it share
+        :data:`SOFT_FAMILY` (0: every daughter its own family).
         """
         ring = ring or RingConfig()
         cells = cells or EmissionCells()
         reason = ring_unavailable(kernel)
         if reason is not None:
             raise ValueError(f"streamed showers need the direct ring: {reason}")
+        if not np.isfinite(soft_family_GeV) or soft_family_GeV < 0:
+            raise ValueError("soft_family_GeV must be finite and nonnegative")
         if int(components) < 1 or not np.isfinite(early_margin_ns) or early_margin_ns < 0:
             raise ValueError("at least one component and a nonnegative early margin required")
         vertices = np.atleast_2d(np.asarray(vertices_m, float))
@@ -104,6 +129,7 @@ class StreamPlan:
         c = np.ascontiguousarray
         arrays = dict(
             components=int(components), reference_phase_index=float(reference_phase_index),
+            soft_family_GeV=float(soft_family_GeV),
             max_phase=max_phase, light_per_m=float(2 * np.pi * FINE_STRUCTURE * 1e9),
             flight_ns_per_m=group / C_M_PER_NS,
             pos=c(t.pos), ori=c(t.ori), area=c(t.area), R=float(t.R), n=c(t.n), ng=c(t.ng),
@@ -131,16 +157,17 @@ class StreamPlan:
                     earliest_ns=np.full((k, n), np.inf), pairs=np.zeros(k, np.int64),
                     tested=np.zeros(k, np.int64), steps=np.zeros(k, np.int64),
                     ring_steps=np.zeros(k, np.int64), light=np.zeros(k), ring_light=np.zeros(k),
-                    cell_key=[np.zeros((0, 7), np.int64)] * k,
-                    cell_sums=[np.zeros((0, len(SUM_COLUMNS)))] * k)
+                    cell_key=[np.zeros((0, 8), np.int64)] * k,
+                    cell_sums=[np.zeros((0, len(SUM_COLUMNS)))] * k,
+                    kept_steps=[np.zeros((0, len(KEPT_COLUMNS)))] * k)
 
 
-def stream_elements(plan: StreamPlan, elements, component=None):
+def stream_elements(plan: StreamPlan, elements, component=None, family=None):
     """The light sink on stored steps: the result dictionary of lighthit-g4's sink.
 
     ``elements`` are steps as :meth:`lighthit.sources.G4Shower.from_hdf5` gives
     them (its threshold already applied); ``component`` the component of every
-    step (default 0).
+    step (default 0); ``family`` its family (default 0; -1: kept as a step).
     """
     from ._direct_ring_numba import order0
     from ._shower_basis import earliest_element_arrival
@@ -153,11 +180,25 @@ def stream_elements(plan: StreamPlan, elements, component=None):
     if component.shape != (len(elements.length_m),) or np.any(component < 0) \
             or np.any(component >= plan.components):
         raise ValueError("one component in [0, components) per step required")
+    family = (np.zeros(len(elements.length_m), np.int64) if family is None
+              else np.asarray(family, np.int64))
+    if family.shape != component.shape:
+        raise ValueError("one family per step required")
+    out["cell_key"], out["cell_sums"], out["kept_steps"] = (list(out["cell_key"]),
+                                                            list(out["cell_sums"]),
+                                                            list(out["kept_steps"]))
     for k in range(plan.components):
         mask = component == k
         if not np.any(mask):
             continue
         part = elements if np.all(mask) else elements.subset(mask)
+        part_family = family[mask]
+        kept = part_family < 0
+        if np.any(kept):
+            e = part.subset(kept)
+            out["kept_steps"][k] = np.column_stack((e.start_m, e.direction, e.length_m,
+                                                    e.coefficient0, e.coefficient2, e.beta,
+                                                    e.start_ns, e.end_ns))
         out["steps"][k] = len(part.length_m)
         out["light"][k] = float(part.coefficient0.sum())
         out["earliest_ns"][k] = earliest_element_arrival(
@@ -167,6 +208,7 @@ def stream_elements(plan: StreamPlan, elements, component=None):
         valid = part.beta * a["max_phase"] > 1
         if not np.any(valid):
             continue
+        part_family = part_family[valid]
         part = part if np.all(valid) else part.subset(valid)
         out["ring_steps"][k] = len(part.length_m)
         out["ring_light"][k] = float(part.coefficient0.sum())
@@ -182,8 +224,11 @@ def stream_elements(plan: StreamPlan, elements, component=None):
             a["s_dev"], a["s_start"], a["s_count"], a["om_order"], a["om_z"], a["chunks"])
         out["charge"][k], out["bins"][k], out["skipped"][k] = q, b, s
         out["pairs"][k], out["tested"][k] = pairs, tested
-        sums = cell_sums(part, plan.frame, plan.cells.levels[0])
-        out["cell_key"][k], out["cell_sums"][k] = sums.key, sums.sums
+        celled = part_family >= 0
+        if np.any(celled):
+            sums = cell_sums(part if np.all(celled) else part.subset(celled), plan.frame,
+                             plan.cells.levels[0], part_family[celled])
+            out["cell_key"][k], out["cell_sums"][k] = sums.key, sums.sums
     return out
 
 
@@ -236,8 +281,17 @@ class StreamedShower:
             raise ValueError("a streamed shower is read only on origins P - k w within its margin")
         return shift
 
-    def direct(self, origins):
-        """Order-0 charge and bins on ``origins``."""
+    def direct(self, origins, edges_ns=None):
+        """Order-0 charge and bins on ``origins``; ``edges_ns``, the relative
+        time edges of the kernel that reads them, must be those of the plan."""
+        if edges_ns is not None:
+            edges = np.asarray(edges_ns, float)
+            first = self.info.get("first_edge_ns")
+            if (len(edges) - 1 != self.n_bins
+                    or not np.allclose(np.diff(edges), self.bin_width_ns, rtol=0, atol=1e-9)
+                    or (first is not None and abs(float(edges[0]) - first) > 1e-9)):
+                raise ValueError("the streamed direct light was filled on other time bins "
+                                 "than those of this kernel")
         shift = self.shifts(origins)
         start = self.margin_bins - shift
         index = start[:, None] + np.arange(self.n_bins)[None, :]
@@ -253,28 +307,175 @@ class StreamedShower:
                        time_origin_ns=self.time_origin_ns[receivers], receivers=receivers)
 
 
+@dataclass(frozen=True)
+class StreamedMuon(StreamedShower):
+    """A muon of a streamed event: its own steps, the cells of its families, the direct light.
+
+    ``elements`` are the muon's steps (``uid = primary_uid``) followed by the
+    emission cells of its descendants (``uid`` the family root);
+    ``ancestry`` is the family table of the muon route (``element_family``
+    aligned with ``elements``).
+    """
+    ancestry: dict = field(default_factory=dict)
+    primary_uid: int = 0
+
+
 def streamed_showers(plan: StreamPlan, result, *, labels=None):
     """One :class:`StreamedShower` per component of a sink result (one event clock)."""
+    return streamed_sources(plan, result, labels=labels)
+
+
+def streamed_sources(plan: StreamPlan, result, *, labels=None, muons=None):
+    """One source per component of a sink result, all on one event clock.
+
+    ``muons`` maps a component to ``(particles, primary_uid)``: the particle
+    table of the event (lighthit-g4, at least the primary and its daughters)
+    and the uid of the muon whose families the sink kept; that component
+    becomes a :class:`StreamedMuon`, every other a :class:`StreamedShower`
+    (None for a component without light).
+    """
+    from .sources import SpectralLightElements
     a = plan.arrays
+    muons = dict(muons or {})
     earliest = np.min(np.asarray(result["earliest_ns"], float), axis=0)
     origins, shift = streamed_clock(plan, earliest)
     showers = []
     for k in range(plan.components):
         sums = CellSums(result["cell_key"][k], result["cell_sums"][k], plan.frame, plan.cells.levels[0])
-        if not len(sums):
+        kept = np.asarray(result.get("kept_steps", [np.zeros((0, 12))] * plan.components)[k], float)
+        if k in muons and not len(kept):
+            raise ValueError(f"component {k}: the sink kept no muon steps (run with families)")
+        if not len(sums) and not len(kept):
             showers.append(None)
             continue
-        elements, cell_info = merge_sums(sums, plan.cells, reference_phase_index=plan.reference_phase_index,
-                                         provenance={"streamed": True, "component": k})
+        if len(sums):
+            elements, cell_info = merge_sums(sums, plan.cells,
+                                             reference_phase_index=plan.reference_phase_index,
+                                             provenance={"streamed": True, "component": k})
+        else:
+            elements, cell_info = None, dict(finest_cells=0, cells=0, elements=0)
+        muon = None
+        if k in muons:
+            particles, primary_uid = muons[k]
+            m = len(kept)
+            own = SpectralLightElements(
+                kept[:, 0:3], kept[:, 3:6], kept[:, 6], kept[:, 7], kept[:, 8], kept[:, 9],
+                kept[:, 10], kept[:, 11], np.arange(m, dtype=np.int64),
+                np.full(m, int(primary_uid), np.int64), plan.reference_phase_index,
+                {"streamed": True, "component": k, "kept_steps": m}, "spectral")
+            elements = own if elements is None else _joined(own, elements)
+            roots = family_roots(particles, primary_uid)
+            if np.any(elements.uid == SOFT_FAMILY):
+                # one root for the soft halo: the start of the muon, so that the
+                # muon route measures its delays from the muon's light front
+                roots = dict(uid=np.r_[roots["uid"], SOFT_FAMILY],
+                             family_uid=np.r_[roots["family_uid"], SOFT_FAMILY],
+                             pdgid=np.r_[roots["pdgid"], 11],
+                             energy_GeV=np.r_[roots["energy_GeV"], 0.0],
+                             start_m=np.vstack((roots["start_m"], kept[:1, 0:3])),
+                             start_ns=np.r_[roots["start_ns"], kept[0, 10]],
+                             creator=np.append(roots["creator"], "soft halo"))
+            family = np.where(elements.uid == int(primary_uid), int(primary_uid), elements.uid)
+            missing = np.setdiff1d(np.unique(family[m:]), roots["uid"])
+            if len(missing):
+                raise ValueError(f"component {k}: families {missing[:5].tolist()} are not daughters "
+                                 f"of uid {primary_uid} in the particle table")
+            muon = dict(roots, element_family=family), int(primary_uid)
+            cell_info = dict(cell_info, kept_steps=m)
+        elif len(kept):
+            raise ValueError(f"component {k} kept steps but is not a muon of ``muons``")
         info = dict(cell_info, steps=int(result["steps"][k]), ring_steps=int(result["ring_steps"][k]),
                     pairs=int(result["pairs"][k]), om_tests=int(result["tested"][k]),
                     skipped_bound_max_pe=float(np.max(result["skipped"][k], initial=0.0)),
                     skipped_bound_sum_pe=float(np.sum(result["skipped"][k])),
                     clock_shift_bins_max=int(shift.max(initial=0)),
+                    first_edge_ns=float(plan.relative_edges_ns[0]),
                     label=None if labels is None else labels[k])
-        showers.append(StreamedShower(
-            elements, np.asarray(result["charge"][k], float).copy(),
-            np.asarray(result["bins"][k], float), np.asarray(a["origins"], float).copy(),
-            float(a["bin_w"]), int(plan.margin_bins), int(len(plan.relative_edges_ns) - 1),
-            origins.copy(), float(result["light"][k]), info))
+        fields = (elements, np.asarray(result["charge"][k], float).copy(),
+                  np.asarray(result["bins"][k], float), np.asarray(a["origins"], float).copy(),
+                  float(a["bin_w"]), int(plan.margin_bins), int(len(plan.relative_edges_ns) - 1),
+                  origins.copy(), float(result["light"][k]), info)
+        showers.append(StreamedShower(*fields) if muon is None
+                       else StreamedMuon(*fields, ancestry=muon[0], primary_uid=muon[1]))
     return showers
+
+
+def _joined(a, b):
+    """Two ``SpectralLightElements`` as one (``row_index`` renumbered)."""
+    from .sources import SpectralLightElements
+    names = ("start_m", "direction", "length_m", "coefficient0", "coefficient2", "beta",
+             "start_ns", "end_ns")
+    columns = [np.concatenate((getattr(a, n), getattr(b, n))) for n in names]
+    size = len(a) + len(b)
+    return SpectralLightElements(*columns, np.arange(size, dtype=np.int64),
+                                 np.concatenate((a.uid, b.uid)), a.reference_phase_index,
+                                 {**(b.provenance or {}), **(a.provenance or {})}, "spectral")
+
+
+def family_roots(particles, primary_uid):
+    """The family roots of the muon route: the daughters of ``primary_uid``.
+
+    ``particles`` is a particle table of lighthit-g4 (``uid``, ``parent_uid``,
+    ``pdgid``, ``mass_GeV``, ``creator``, ``x_m``, ``y_m``, ``z_m``, ``t_ns``,
+    ``e_kin_GeV``). Columns of the muon route's ancestry: ``uid``,
+    ``family_uid`` (the same), ``pdgid``, ``energy_GeV`` (total energy),
+    ``start_m``, ``start_ns``, ``creator``.
+    """
+    p = np.asarray(particles)
+    rows = p[np.asarray(p["parent_uid"], np.int64) == int(primary_uid)]
+    creator = np.array([c.decode() if isinstance(c, bytes) else str(c) for c in rows["creator"]])
+    return dict(uid=np.asarray(rows["uid"], np.int64).copy(),
+                family_uid=np.asarray(rows["uid"], np.int64).copy(),
+                pdgid=np.asarray(rows["pdgid"], np.int64).copy(),
+                energy_GeV=np.asarray(rows["e_kin_GeV"], float) + np.asarray(rows["mass_GeV"], float),
+                start_m=np.column_stack((rows["x_m"], rows["y_m"], rows["z_m"])).astype(float),
+                start_ns=np.asarray(rows["t_ns"], float).copy(), creator=creator)
+
+
+def stream_families(particles, element_uid, primary_uid, soft_family_GeV=0.1):
+    """The family of every stored step as the sink of lighthit-g4 gives it:
+    -1 for the muon ``primary_uid``, :data:`SOFT_FAMILY` below a soft root,
+    the root's uid below the others, 0 for particles not from the muon
+    (the reference of the sink on stored steps). One family primary, run
+    without ``decay_components`` (the sink gives moved decay products 0)."""
+    a = particle_ancestry(particles, element_uid, primary_uid)
+    family = np.where(a["element_family"] < 0, 0, a["element_family"]).astype(np.int64)
+    pdg = np.abs(a["pdgid"])
+    excluded = np.array(["nucl" in c.lower() or c == "Decay" for c in a["creator"]], bool)
+    soft = a["uid"][((pdg == 11) | (pdg == 22)) & ~excluded & (a["energy_GeV"] < soft_family_GeV)]
+    family[np.isin(family, soft)] = SOFT_FAMILY
+    family[np.asarray(element_uid, np.int64) == int(primary_uid)] = -1
+    return family
+
+
+def particle_ancestry(particles, element_uid, primary_uid):
+    """The muon route's ancestry of stored steps from a full particle table.
+
+    Every step's family is the daughter of ``primary_uid`` its particle
+    descends from (``primary_uid`` for the muon's own steps, -1 for a particle
+    that does not descend from it). ``particles`` must list every particle
+    (lighthit-g4 ``particles="all"``).
+    """
+    p = np.asarray(particles)
+    uid = np.asarray(p["uid"], np.int64)
+    parent = np.asarray(p["parent_uid"], np.int64)
+    order = np.argsort(uid)
+    uid, parent = uid[order], parent[order]
+    primary = int(primary_uid)
+    root = uid.copy()
+    family = np.where(uid == primary, primary, -1)
+    open_ = (uid != primary) & (parent != 0)
+    while np.any(open_):
+        up = parent[np.searchsorted(uid, root[open_])]
+        at = np.flatnonzero(open_)
+        done = up == primary
+        family[at[done]] = root[at[done]]
+        position = np.searchsorted(uid, up)
+        known = (position < len(uid)) & (uid[np.minimum(position, len(uid) - 1)] == up) & (up != 0)
+        root[at] = np.where(done | ~known, root[at], up)
+        open_[at[done | ~known]] = False
+    element_uid = np.asarray(element_uid, np.int64)
+    where = np.searchsorted(uid, element_uid)
+    if np.any(where >= len(uid)) or np.any(uid[np.minimum(where, len(uid) - 1)] != element_uid):
+        raise ValueError("a step's particle is missing from the particle table")
+    return dict(family_roots(particles, primary_uid), element_family=family[where])

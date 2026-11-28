@@ -446,7 +446,7 @@ def transport_shower(kernel, source, *, config=None, store=None, fold=None, fold
     prompt_config = config.prompt
     direct_charge = direct_bins = direct_meta = None
     if streamed:
-        direct_charge, direct_bins = source.direct(origins)
+        direct_charge, direct_bins = source.direct(origins, kernel.config.relative_time_edges_ns)
         direct_meta = dict(method="direct ring: central ray times the cap of the OM sphere "
                                   "(filled while the steps were made)",
                            elements=source.info["ring_steps"], pairs=source.info["pairs"],

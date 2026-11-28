@@ -20,6 +20,12 @@ second moments of the step directions about the cell mean ``m`` in its tangent
 plane), each with a quarter of the cell's light: the mean direction and the
 direction covariance are kept.
 
+Families (:func:`cell_sums`, :func:`merge_sums`, the streamed muons of
+:mod:`lighthit.streamed`): a family number per step is a last key column at
+every level, so a cell never holds steps of two families; the elements of the
+cells then carry their family as ``uid``. Family 0 everywhere is the shower
+case and leaves the cells as they were.
+
 Direct light (order 0) is not computed from cells: its value at one OM depends
 on the step directions on the scale of the OM's angular size; the shower route
 uses :mod:`lighthit.direct_ring` on the original steps.
@@ -297,10 +303,11 @@ SUM_COLUMNS = ("c0", "c2", "x", "y", "z", "dx", "dy", "dz", "t", "length", "dura
 class CellSums:
     """Sums of the steps of every finest-level cell (one row per cell).
 
-    ``key`` are the cell keys of the finest level in ``frame`` (``_keys``),
-    ``sums`` the columns :data:`SUM_COLUMNS`. A step generator can fill them
-    step by step without keeping the steps (lighthit-g4); :func:`cell_sums` is
-    the same from stored steps.
+    ``key`` are the cell keys of the finest level in ``frame`` (``_keys``)
+    and the family of the cell's steps (last column; a key of seven columns
+    is family 0), ``sums`` the columns :data:`SUM_COLUMNS`. A step generator
+    can fill them step by step without keeping the steps (lighthit-g4);
+    :func:`cell_sums` is the same from stored steps.
     """
     key: np.ndarray
     sums: np.ndarray
@@ -310,13 +317,20 @@ class CellSums:
     def __post_init__(self):
         key = np.ascontiguousarray(self.key, np.int64)
         sums = np.ascontiguousarray(self.sums, float)
-        if key.ndim != 2 or key.shape[1] != 7 or sums.shape != (len(key), len(SUM_COLUMNS)):
-            raise ValueError(f"key (n, 7) and sums (n, {len(SUM_COLUMNS)}) required")
+        if key.ndim == 2 and key.shape[1] == 7:
+            key = np.ascontiguousarray(np.column_stack((key, np.zeros(len(key), np.int64))))
+        if key.ndim != 2 or key.shape[1] != 8 or sums.shape != (len(key), len(SUM_COLUMNS)):
+            raise ValueError(f"key (n, 8) and sums (n, {len(SUM_COLUMNS)}) required")
         object.__setattr__(self, "key", key)
         object.__setattr__(self, "sums", sums)
 
     def __len__(self):
         return len(self.key)
+
+    @property
+    def family(self):
+        """The family of every cell (0: none)."""
+        return self.key[:, 7]
 
 
 def _step_quantities(elements, frame):
@@ -331,12 +345,17 @@ def _step_quantities(elements, frame):
     return z, rel @ ua, rel @ va, theta, phi, 1.0 / elements.beta, delay
 
 
-def cell_sums(elements, frame: CellFrame | None = None, level: CellLevel | None = None):
-    """:class:`CellSums` of stored ``SpectralLightElements`` (finest level by default)."""
+def cell_sums(elements, frame: CellFrame | None = None, level: CellLevel | None = None,
+              family=None):
+    """:class:`CellSums` of stored ``SpectralLightElements`` (finest level by
+    default); ``family`` per step (default 0)."""
     frame = frame or CellFrame.of(elements)
     level = level or _default_levels()[0]
     e = elements
-    key = _keys(*_step_quantities(e, frame), level)
+    family = np.zeros(len(e), np.int64) if family is None else np.asarray(family, np.int64)
+    if family.shape != (len(e),):
+        raise ValueError("one family per step required")
+    key = np.column_stack((_keys(*_step_quantities(e, frame), level), family))
     ids, first = _first_seen(np.ascontiguousarray(key, np.int64))
     w = e.coefficient0
     mid, d = e.midpoints_m, e.direction
@@ -357,7 +376,9 @@ def merge_sums(sums: CellSums, cells: EmissionCells | None = None, *, reference_
     place of the steps: a cell of the finest level (``sums.level``, which must be
     ``cells.levels[0]``) is kept when it holds at least ``min_fraction`` of the
     light; the others pass on whole, keyed at the next level by their light-
-    weighted position, direction, emission delay and ``1/beta = sqrt(-c2/c0)``.
+    weighted position, direction, emission delay and ``1/beta = sqrt(-c2/c0)``,
+    and always by their family. With families (any nonzero) the elements carry
+    the family of their cell as ``uid``, otherwise ``uid`` numbers the elements.
     """
     import lighthit as lh
 
@@ -385,9 +406,9 @@ def merge_sums(sums: CellSums, cells: EmissionCells | None = None, *, reference_
         if not len(pending):
             per_level.append(0)
             continue
-        key = sums.key[pending] if index == 0 else _keys(
+        key = sums.key[pending] if index == 0 else np.column_stack((_keys(
             z[pending], u[pending], v[pending], theta[pending], phi[pending],
-            inverse_beta[pending], delay[pending], level)
+            inverse_beta[pending], delay[pending], level), sums.family[pending]))
         inverse = _first_seen(np.ascontiguousarray(key, np.int64))[0]   # cells in order of appearance
         light = np.bincount(inverse, weights=W[pending])
         keep = (np.ones(len(light), bool) if index == len(cells.levels) - 1 else light >= w_min)
@@ -400,6 +421,8 @@ def merge_sums(sums: CellSums, cells: EmissionCells | None = None, *, reference_
 
     T = np.stack([np.bincount(group, weights=s[:, k], minlength=count)
                   for k in range(s.shape[1])], axis=1)
+    family = np.zeros(count, np.int64)
+    family[group] = sums.family
     W, C2 = T[:, 0], T[:, 1]
     midpoint = T[:, 2:5] / W[:, None]
     direction = T[:, 5:8] / np.linalg.norm(T[:, 5:8], axis=1)[:, None]
@@ -439,11 +462,13 @@ def merge_sums(sums: CellSums, cells: EmissionCells | None = None, *, reference_
         midpoint, length, duration, time, beta = (midpoint[take], length[take], duration[take],
                                                   time[take], beta[take])
         W, C2 = W[take] * share, C2[take] * share
+        family = family[take]
     size = len(W)
     merged = lh.SpectralLightElements(
         midpoint - 0.5 * length[:, None] * direction, direction, length, W, C2, beta,
         time - 0.5 * duration, time + 0.5 * duration,
-        np.arange(size, dtype=np.int64), np.arange(size, dtype=np.int64),
+        np.arange(size, dtype=np.int64),
+        family if np.any(family != 0) else np.arange(size, dtype=np.int64),
         reference_phase_index, {**(provenance or {}), "emission_cells": cells.min_fraction},
         "spectral")
     info = dict(finest_cells=len(sums), cells=count, elements=size, per_level=per_level,
