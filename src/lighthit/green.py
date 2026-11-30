@@ -14,7 +14,7 @@ from .single import single_spectrum, single_quadrature_backend
 
 @dataclass(frozen=True)
 class SolverSettings:
-    scattering_degree: int = 32
+    scattering_degree: int = 96
     spatial_degree: int = 160
     k_max_per_m: float = 6.0
     k_panel_per_m: float = 0.04

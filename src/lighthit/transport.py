@@ -41,7 +41,7 @@ class KernelConfig:
     # spectral integral within 1 % to 200 m.
     wavelength_nodes: int = 32
     wavelength_range_nm: tuple[float, float] | None = None
-    scattering_degree: int = 24
+    scattering_degree: int = 96
     source_degree: int = 32
     azimuthal_degree: int = 4
     cell_m: float = 0.12

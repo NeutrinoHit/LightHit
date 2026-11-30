@@ -246,7 +246,7 @@ selection batches. `direct-first-entry.md` describes the controls and timing.
   `medium` = the band at the node wavelength without its provenance label
   (`wavelength_nm`, `absorption_per_m`, `scattering_per_m`, `g`,
   `group_index`; `model.py: SpectralMedium.band`), `settings` =
-  `SolverSettings` (`scattering_degree` 24, `spatial_degree` =
+  `SolverSettings` (`scattering_degree` 96, `spatial_degree` =
   `source_degree` 32, `k_max_per_m` 8, `k_panel_per_m` 0.04, `k_order` 10,
   `taper`), the omega list, `radial_range_m`, `radial_nodes`, `"flight"`; the
   directional key adds `acceptance_degree` (3 for BGVD) and
