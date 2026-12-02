@@ -33,14 +33,21 @@ def _identifier(detector, *names, default):
 LIGHT_SPEED_M_PER_NS = 0.299792458
 
 
+def _weighted_median(values, weights):
+    order = np.argsort(values)
+    cumulative = np.cumsum(weights[order])
+    return float(values[order][np.searchsorted(cumulative, 0.5 * cumulative[-1])])
+
+
 def source_timing(elements, centre_m, axis, half_m, bins=48):
     """Axial emission timing of light elements, for the viewer animation.
 
     Returns ``s_m`` (bin centres along ``axis`` from ``centre_m``), ``t_ns``
     (emission time on the detector clock) and ``weight`` (relative photon
-    yield, maximum 1).  The time is a weighted straight-line fit of the element
-    emission times against ``s``: a relativistic source is a front moving along
-    its axis, and the fit keeps that front monotonic. Spectral ``coefficient0``
+    yield, maximum 1).  The time is a weighted straight-line fit of the
+    light-weighted median emission time of each bin against ``s``: a
+    relativistic source is a front moving along its axis, and the fit keeps
+    that front monotonic. Spectral ``coefficient0``
     is already integrated over each step and is used without another length
     factor. Display data only.
     """
@@ -58,8 +65,12 @@ def source_timing(elements, centre_m, axis, half_m, bins=48):
     centres = 0.5 * (edges[1:] + edges[:-1])
     filled = weight > 0
     mean_s = np.bincount(index, photons * s, bins)[filled] / weight[filled]
-    mean_time = np.bincount(index, photons * time, bins)[filled] / weight[filled]
-    slope, offset = np.polyfit(mean_s, mean_time, 1, w=np.sqrt(weight[filled]))
+    # The median keeps the front on the prompt light: a percent of light emitted
+    # microseconds later (decays, slow hadrons, captures) moves a mean by far
+    # more than the front itself and can turn the fitted slope around.
+    median_time = np.array([_weighted_median(time[index == b], photons[index == b])
+                            for b in np.flatnonzero(filled)])
+    slope, offset = np.polyfit(mean_s, median_time, 1, w=np.sqrt(weight[filled]))
     if abs(slope) < 1e-6:  # all light in one instant: fall back to a beta = 1 front
         slope = 1.0 / LIGHT_SPEED_M_PER_NS
     return {"s_m": centres.tolist(), "t_ns": (offset + slope * centres).tolist(),
@@ -234,15 +245,100 @@ def _display_item(source):
     return _display_source(source)
 
 
-def _display_sources(source, metadata):
+def _header_roots(header, count):
+    """Primary-particle indices of each of ``count`` components, or None."""
+    if not isinstance(header, dict):
+        return None
+    parts, particles = header.get("parts"), header.get("particles")
+    if (not isinstance(parts, list) or len(parts) != count or not isinstance(particles, list)
+            or header.get("vertex_m") is None):
+        return None
+    roots = [part.get("roots") if isinstance(part, dict) else None for part in parts]
+    if not all(isinstance(r, list) and r and all(isinstance(i, int) and 0 <= i < len(particles)
+                                                 for i in r) for r in roots):
+        return None
+    return roots
+
+
+def _display_from_header(component, roots, header, bins=48):
+    """Display axis of an event component from the event header, without a fit.
+
+    The axis starts at the vertex and points along the summed momentum of the
+    component's primary particles (energy times direction: they are
+    relativistic); its front leaves the vertex at ``vertex_ns`` (default 0,
+    the start of the stored steps) and moves at the speed of light.  The
+    extent and the light profile along the axis come from the component's own
+    steps: a muon track spans the steps of its primary only, a shower the
+    central 99 % of its light.  Display data only.
+    """
+    particles = header["particles"]
+    vertex = np.asarray(header["vertex_m"], float)
+    start_ns = float(header.get("vertex_ns", 0.0))
+    axis = np.sum([float(particles[i]["energy_GeV"]) * np.asarray(particles[i]["direction"], float)
+                   for i in roots], axis=0)
+    norm = np.linalg.norm(axis)
+    if not np.isfinite(norm) or norm == 0:
+        return None
+    axis = axis / norm
+    elements = getattr(component.source, "elements", component.source)
+    if component.kind == "muon":
+        selected = np.asarray(elements.uid) == int(component.primary_uid)
+        if not np.any(selected):
+            return None
+        starts = np.asarray(elements.start_m, float)[selected]
+        ends = starts + (np.asarray(elements.length_m, float)[selected][:, None]
+                         * np.asarray(elements.direction, float)[selected])
+        along = (0.5 * (starts + ends) - vertex) @ axis
+        weights = np.asarray(elements.coefficient0, float)[selected]
+        low = 0.0
+        high = float(np.max((np.concatenate((starts, ends)) - vertex) @ axis))
+    else:
+        along = (np.asarray(elements.midpoints_m, float) - vertex) @ axis
+        weights = np.asarray(elements.coefficient0, float)
+        if weights.sum() <= 0:
+            return None
+        low, high = _weighted_quantiles(along, weights, (0.005, 0.995))
+        low = max(float(low), 0.0)
+    half = max(0.5 * (float(high) - low), 1.0)
+    middle = low + half
+    edges = np.linspace(-half, half, bins + 1)
+    centres = 0.5 * (edges[1:] + edges[:-1])
+    index = np.clip(np.digitize(along - middle, edges) - 1, 0, bins - 1)
+    weight = np.bincount(index, weights, bins)
+    display = {"type": "axis", "shape": "track" if component.kind == "muon" else "spindle",
+               "label": str(component.label or component.kind),
+               "position_m": (vertex + middle * axis).tolist(),
+               "direction": axis.tolist(), "extent_m": half,
+               "timing": {"s_m": centres.tolist(),
+                          "t_ns": (start_ns + (middle + centres) / LIGHT_SPEED_M_PER_NS).tolist(),
+                          "weight": (weight / weight.max()).tolist()}}
+    if component.kind == "muon":
+        display["track_uid"] = int(component.primary_uid)
+    return display
+
+
+def _display_sources(source, metadata, header=None):
     """Display markers of the sources, and a selected primary muon on its own.
 
     ``source`` is one object or a list.  Event components (and a list) are
     shown as given: a muon component as its own straight track, a shower as a
-    spindle.  For a single other object a primary muon named in the response
-    metadata is shown as a track independently of its secondary light.
+    spindle.  With an event ``header`` (vertex and primary particles, one
+    ``parts`` record per component) their axes and clocks come from the
+    primaries; otherwise they are fitted to the steps.  For a single other
+    object a primary muon named in the response metadata is shown as a track
+    independently of its secondary light.
     """
     from .event import SourceComponent
+    items = list(source) if isinstance(source, (list, tuple)) else [source]
+    components = [item for item in items if isinstance(item, SourceComponent)]
+    roots = _header_roots(header, len(components)) if components else None
+    if roots is not None:
+        shown, which = [], iter(roots)
+        for item in items:
+            display = (_display_from_header(item, next(which), header)
+                       if isinstance(item, SourceComponent) else None)
+            shown.extend([display] if display is not None else _display_item(item))
+        return shown
     if isinstance(source, (list, tuple)):
         return [display for item in source for display in _display_item(item)]
     if isinstance(source, SourceComponent):
@@ -263,14 +359,19 @@ def _display_sources(source, metadata):
 
 
 def viewer_payload(response, *, source=None, event_id="event", label=None,
-                   detector_label="detector"):
+                   detector_label="detector", header=None):
     """Convert one :class:`TransportResponse` into portable viewer data.
 
     ``source`` is one source or a list of them, as transported: a
     :class:`lighthit.event.SourceComponent` (a muon becomes a straight track
     fitted to its own steps, a shower a spindle), ``SpectralLightElements``
     (a spindle), ``CherenkovTrack``, ``G4Shower``, ``SyntheticShower`` or
-    ``IsotropicFlash``.  Unknown source types remain fully viewable as
+    ``IsotropicFlash``.  ``header`` is the event header of stored steps
+    (``vertex_m``, optional ``vertex_ns``, ``particles`` with ``direction``
+    and ``energy_GeV``, and one ``parts`` record with ``roots`` per
+    component, in order): the components are then drawn from their primary
+    particles, starting at the vertex, instead of axes fitted to the steps.
+    Unknown source types remain fully viewable as
     detector responses; only the optional source marker is omitted. Additional events can be appended to the
     returned ``events`` list before passing it to :func:`write_event_viewer`.
     """
@@ -301,16 +402,26 @@ def viewer_payload(response, *, source=None, event_id="event", label=None,
         "events": [{
             "event_id": str(event_id),
             "label": str(label if label is not None else event_id),
-            "sources": _display_sources(source, response.metadata),
+            "sources": _display_sources(source, response.metadata, header),
             "time_origin_ns": response.time_origin_ns.tolist(),
             "active": response.active.tolist(),
             "components": np.asarray(components).tolist(),
             "charge_components": np.asarray(charge_components).tolist(),
             "computed_orders": computed_orders,
-            "diagnostics": dict(response.metadata),
+            "diagnostics": _viewer_diagnostics(response.metadata),
         }],
     }
     return validate_event_viewer(payload)
+
+
+#: Route records the page never reads; the per-batch audit of the muon route
+#: alone is tens of MB for a TeV muon.
+BULKY_DIAGNOSTICS = ("batches",)
+
+
+def _viewer_diagnostics(metadata):
+    """The response metadata of the page without the per-batch audit records."""
+    return {key: value for key, value in dict(metadata).items() if key not in BULKY_DIAGNOSTICS}
 
 
 def validate_event_viewer(result):

@@ -148,7 +148,8 @@ def save_event(name: str, event, out: Path, *, stem: str, generated_seconds: flo
                 arrays[f"ancestry_{index}_{key}"] = np.asarray(value)
             record["ancestry_summary"] = summary
         records.append(record)
-    metadata = dict(name=name, vertex_m=vertex, particles=[dict(pdg=p[0], energy_GeV=p[1],
+    # the primaries start at the vertex at t = 0 on the steps' clock (event header of the viewer)
+    metadata = dict(name=name, vertex_m=vertex, vertex_ns=0.0, particles=[dict(pdg=p[0], energy_GeV=p[1],
                     direction=_unit(p[2])) for p in particles], seed=seed, clusters=list(CLUSTERS),
                     ntsim_version=getattr(ntsim, "__version__", "unknown"),
                     lighthit_version=lh.__version__, elements=int(len(elements.length_m)),

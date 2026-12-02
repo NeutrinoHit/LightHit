@@ -71,6 +71,21 @@ def test_transport_response_converts_to_a_viewer_payload():
     assert value["events"][0]["label"] == "test flash"
 
 
+def test_viewer_payload_drops_the_per_batch_audit_of_the_route():
+    detector = DetectorArray([[0., 0., -1.], [1., 0., 1.]], [[0., 0., 1.], [0., 0., 1.]], .05,
+                             lambda x: np.ones_like(np.asarray(x, float)),
+                             lambda w: np.ones_like(np.asarray(w, float)))
+    components = np.ones((2, 3, 3))
+    response = SimpleNamespace(
+        detector=detector, relative_time_edges_ns=np.array([-1., 0., 1., 2.]),
+        time_origin_ns=np.array([10., 11.]), active=np.array([True, True]),
+        components_pe=components, charge_components_pe=components.sum(axis=1),
+        metadata={"elapsed_seconds": 2.5, "batches": [{"receivers": 2}] * 1000})
+    source = IsotropicFlash.monochromatic([0., 0., 0.], 1e5, 450.)
+    diagnostics = viewer_payload(response, source=source)["events"][0]["diagnostics"]
+    assert diagnostics == {"elapsed_seconds": 2.5}
+
+
 def test_self_contained_viewer_and_safe_json(tmp_path):
     value = payload()
     value["events"][0]["label"] = "</script><script>bad()</script>"
@@ -441,3 +456,76 @@ def test_viewer_payload_takes_a_list_of_sources():
     assert [s["type"] for s in sources] == ["axis", "point"]
     assert sources[1]["time_ns"] == 0.0  # a flash keeps its emission time
     assert sources[0]["label"] == "shower"
+
+
+def _late_light_shower(vertex, direction, late_share=0.02):
+    """A forward shower whose prompt light moves at c, plus a few percent of
+    light emitted microseconds later near its start (decays, captures)."""
+    from lighthit import SpectralLightElements
+    direction = np.asarray(direction, float) / np.linalg.norm(direction)
+    s = np.linspace(0., 8., 200)
+    late = np.linspace(0., 2., 20)
+    along = np.r_[s, late]
+    starts = np.asarray(vertex, float) + along[:, None] * direction
+    times = np.r_[10. + s / .299792458, np.full(len(late), 1e4)]
+    prompt = np.exp(-0.5 * ((s - 3.) / 1.5) ** 2)
+    weights = np.r_[prompt, np.full(len(late), late_share * prompt.sum() / len(late))]
+    count = len(along)
+    elements = SpectralLightElements(
+        starts, np.tile(direction, (count, 1)), np.full(count, .04), weights, -weights,
+        np.ones(count), times, times + .1, np.arange(count), np.full(count, 7, np.int64))
+    return _spectral(elements)
+
+
+def test_fitted_front_follows_the_prompt_light_despite_late_emission():
+    from lighthit.event import SourceComponent
+    from lighthit.viewer import _display_sources
+    shower = SourceComponent("shower", _late_light_shower([2., -4., 0.], [0.6, 0., 0.8]))
+    spindle = _display_sources(shower, {})[0]
+    t = np.asarray(spindle["timing"]["t_ns"])
+    assert np.all(np.diff(t) > 0)                         # forwards along the axis
+    np.testing.assert_allclose(spindle["direction"], [0.6, 0., 0.8], atol=1e-6)
+    assert t.min() < 50.                                  # on the prompt clock, not at 10 us
+
+
+def _header_event():
+    from lighthit.event import SourceComponent
+    muon = _spectral(_mixed_muon_source().elements)
+    pion = [0.6, 0., 0.8]
+    components = [SourceComponent("muon", muon, {"element_family": np.zeros(len(muon), int)},
+                                  primary_uid=0, label="muon"),
+                  SourceComponent("shower", _late_light_shower([2., -4., 0.], pion),
+                                  label="hadronic shower")]
+    header = {"vertex_m": [2., -4., 0.], "vertex_ns": 10.,
+              "particles": [{"pdg": 13, "energy_GeV": 800., "direction": [0., 0., 1.]},
+                            {"pdg": 211, "energy_GeV": 150., "direction": pion}],
+              "parts": [{"roots": [0]}, {"roots": [1]}]}
+    return components, header
+
+
+def test_header_draws_components_from_the_vertex_with_their_primaries():
+    from lighthit.viewer import _display_sources
+    components, header = _header_event()
+    track, spindle = _display_sources(components, {}, header)
+    vertex = np.array(header["vertex_m"])
+    for display, direction in ((track, [0., 0., 1.]), (spindle, [0.6, 0., 0.8])):
+        np.testing.assert_allclose(display["direction"], direction, atol=1e-12)
+        timing = display["timing"]
+        start = np.asarray(display["position_m"]) - display["extent_m"] * np.asarray(direction)
+        assert (start - vertex) @ np.asarray(direction) >= -1e-9          # starts at the vertex or after
+        # the front leaves the vertex at vertex_ns and moves at c
+        distance = (np.asarray(display["position_m"]) - vertex) @ np.asarray(direction) + np.asarray(timing["s_m"])
+        np.testing.assert_allclose(timing["t_ns"], 10. + distance / .299792458, rtol=1e-12)
+    assert track["shape"] == "track" and track["track_uid"] == 0
+    np.testing.assert_allclose(track["position_m"], [2., -4., 50.], atol=1e-9)
+    assert track["extent_m"] == pytest.approx(50.)
+    assert spindle["shape"] == "spindle" and spindle["label"] == "hadronic shower"
+
+
+def test_a_header_that_does_not_match_the_components_is_ignored():
+    from lighthit.viewer import _display_sources
+    components, header = _header_event()
+    fitted = _display_sources(components, {})
+    assert _display_sources(components, {}, dict(header, parts=[{"roots": [0]}])) == fitted
+    assert _display_sources(components, {}, dict(header, parts=[{"roots": [0]}, {"roots": [5]}])) == fitted
+    assert _display_sources(components, {}, None) == fitted
