@@ -1,19 +1,19 @@
 # Direct ring and emission cells
 
-Two settings of the shower route (`ShowerConfig`, `shower-route.md`), both on
-by default since 2026-11-25:
+Two parts of the shower route (`ShowerConfig`, `shower-route.md`), default
+since 2026-11-25:
 
-* `direct="ring"`: order 0 by `lighthit.direct_ring` (central ray times the
-  solid angle of the OM sphere) instead of `first_entry_ballistic`;
-* `cells=EmissionCells()` (needs `direct="ring"`): orders 1 and >=2 from
-  `lighthit.emission_cells` (steps merged into cells) instead of the steps.
+* order 0 by `lighthit.direct_ring`: the central ray times the solid angle of
+  the OM sphere. It is the only order 0 of the shower, muon and event routes;
+  the former first-entry integrator `first_entry_ballistic` is removed;
+* `cells=EmissionCells()`: orders 1 and >=2 from `lighthit.emission_cells`
+  (steps merged into cells) instead of the steps; `cells=None` keeps the steps.
 
 Both can be filled while the steps are made, without keeping them
-(`streamed-showers.md`). The route before is
-`ShowerConfig(direct="first-entry", cells=None)`; it is
-also used automatically for OMs that are not spheres of one radius and for
-non-uniform time bins. `MuonTransport` computes its order 0 with the ring as
-well (`JointMuonConfig(ballistic_method="ring")`, `route-speed.md`).
+(`streamed-showers.md`). The ring needs every OM to be a sphere of one radius
+(`DetectorArray.receiver_surface`) and uniform time bins; any other kernel is
+refused with a `ValueError` (`direct_ring.require_ring`). `MuonTransport`
+computes its order 0 with the ring as well (`route-speed.md`).
 
 ## Order 0: central ray times the solid angle
 
@@ -137,16 +137,17 @@ size (0.17-0.31 degree at 40-75 m).
 
 ## Measured (2026-11-25, Mac M4 Pro, one thread, glass tables of the kit)
 
-Single step against `first_entry_ballistic` on OM 89, the angle scanned across
-the band in 0.05 degree steps (`scripts/direct_ring/point_scan.py`): the summed
+Single step against the former first-entry integrator `first_entry_ballistic`
+(removed since, with the two comparison scripts) on OM 89, the angle scanned
+across the band in 0.05 degree steps: the summed
 charge over the scan agrees within 0.01% at r >= 20 m and within 0.25% (OM
 facing the step) or 1.1% (OM turned sideways) at 2-10 m; the charge-weighted
 L1 of the scan is 0.1-0.55% at r >= 20 m and up to 1.3% at 2 m.
 
-Whole events against the first-entry route on the same steps and clock
-(`scripts/direct_ring/compare_route.py`; the first-entry time is a first call):
+Whole events against the former first-entry route on the same steps and clock
+(the first-entry time is a first call):
 
-| Event | Steps | First-entry | `direct="ring"`, `cells=None` | ring + cells (default) |
+| Event | Steps | First-entry | ring, `cells=None` | ring + cells (default) |
 |---|---:|---:|---:|---:|
 | e 100 GeV | 42,194 | 17.8 s | 9.4 s | 9.5 s (cells not used) |
 | e 1 TeV | 420,169 | 137.0 s | 52.6 s | 31.9 s |
@@ -158,7 +159,7 @@ Order 0 of the ring against the first-entry order 0: charge per OM (OMs above
 0.09-0.40% (e 100 GeV 0.40%, e 1 TeV 0.17%, pi+ 1 TeV 0.22%, e 10 TeV 0.09%;
 pi+ 100 GeV 0.99%, nu_e CC 0.59%). Direct-ring time: 0.22 s (e 100 GeV), 2.1 s
 (e 1 TeV), 21.7 s (e 10 TeV); the first-entry order 0 of the e 10 TeV event takes
-425 s (charge) and 824 s (bins). With `direct="ring"` and `cells=None` orders 1
+425 s (charge) and 824 s (bins). With the ring and `cells=None` orders 1
 and >=2 are identical to the first-entry route and the active sets agree.
 
 With cells, order 1 against the first-entry route: charge bias -0.41/-0.09/+0.02%, OM

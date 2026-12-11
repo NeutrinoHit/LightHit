@@ -22,6 +22,7 @@ notes = [
 ]
 
 [code]
+removed = ["scripts/run_scattering_orders_example.py"]
 modules = [
   "lighthit.angular",
   "lighthit._angular_numba",
@@ -34,7 +35,6 @@ options = []
 scripts = [
   "scripts/run_angular_system_example.py",
   "scripts/run_fourier_adjoint_example.py",
-  "scripts/run_scattering_orders_example.py",
   "scripts/run_spectral_rte_example.py",
 ]
 tests = [

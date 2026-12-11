@@ -14,7 +14,11 @@ Monte-Carlo propagation; the charged particles themselves come from Geant4
 | shower (e, gamma, hadrons; nu_e CC, NC) | `lighthit.shower.ShowerTransport` | exact direct light on the G4 steps over the continuous spectrum; once-scattered light from grouped "pencils", all wavelength bands fused | axial shower basis on band-folded RTE kernels |
 | muon with its secondaries | `lighthit.muon.MuonTransport` | exact direct light; primary from finite-track atlases, secondaries grouped | atlases (primary) and point RTE sources (secondaries) |
 | several sources (nu_mu CC, bundles, lists) | `lighthit.event.EventTransport` | each source by its route | each source by its route |
-| isotropic calibration flash | `kernel.transport(IsotropicFlash)` | exact direct light; order 1 exact for a constant acceptance, else from the multipole table | multipole RTE table at the flash wavelength |
+| isotropic calibration flash | `kernel.transport(IsotropicFlash)` | exact direct light into the OM sphere; order 1 from the first-entry directional table | first-entry directional table at the flash wavelength |
+
+Every order is counted where the light first enters the glass sphere of an
+OM, so the detector needs `DetectorArray.receiver_surface` with one common
+radius.
 
 All routes return the same response: `charge_pe` per OM (all arrival times),
 `bins_pe` per OM and bin, `components_pe` split by order, `active` (OMs above
@@ -25,7 +29,7 @@ threshold) and `time_origin_ns` (the per-OM clock the bins refer to).
 Python 3.11 or newer.
 
 ```bash
-python -m pip install 'lighthit[accelerate]'   # numerical routes need Numba
+python -m pip install 'lighthit[accelerate]'   # every route needs Numba
 lighthit-selftest                               # quick installed-package check
 ```
 
@@ -41,7 +45,7 @@ per installation; the compiled code is cached on disk).
 
 Quick-start notebook with stored output: `notebooks/lighthit-standalone.ipynb`
 (the example of section 1, then Baikal-GVD with the internal data bundle
-`lighthit-bgvd-data`). For NTSim see `examples/LightHit/lighthit-in-ntsim.ipynb`
+`lighthit-glass-data`). For NTSim see `examples/LightHit/lighthit-in-ntsim.ipynb`
 in the NTSim repository.
 
 ## Documentation
@@ -59,20 +63,20 @@ for every wavelength band); the source classes default to `"frozen"`, hence the
 ## 1. A complete example with public inputs
 
 Everything below is artificial (a Baikal-like water and an 8-string, 48-OM
-array shipped with the package), runs in seconds and needs no private data.
-It prepares the tables, then transports one shower, two showers in one event
-and a calibration flash.
+array of glass spheres shipped with the package) and needs no private data.
+It prepares the first-entry table of a calibration flash (about 20 s) and
+transports the flash. Showers and muons need the prepared glass tables of a
+data bundle (section 2).
 
 ```python
-from dataclasses import replace
 import numpy as np
 import lighthit as lh
 from lighthit.examples.synthetic import synthetic_medium_model, baikal_like_detector
-from lighthit.shower import ShowerData, ShowerTransport
-from lighthit.event import EventTransport, SourceComponent
+from lighthit.event import EventTransport
+from lighthit.receiver_vertex import ReceiverVertexConfig
 
 medium = synthetic_medium_model()            # artificial Baikal-like water
-detector = baikal_like_detector(clusters=1)  # 8 strings x 6 OMs, artificial
+detector = baikal_like_detector(clusters=1)  # 8 strings x 6 OMs, glass spheres of 0.20 m
 config = lh.KernelConfig(
     omega_per_ns=np.linspace(0.0, 1.2, 65),               # RTE frequencies
     readout_omega_per_ns=np.linspace(0.0, 1.2, 321),      # readout grid
@@ -80,60 +84,34 @@ config = lh.KernelConfig(
     wavelength_nodes=3, scattering_degree=8, source_degree=8, azimuthal_degree=2,
     radial_range_m=(2.0, 150.0), radial_nodes=48,
     k_max_per_m=4.0, k_panel_per_m=0.1, k_order=6,
-    threshold_pe=0.01, cache_directory="demo-cache", cache_policy="build")
+    threshold_pe=0.01, cache_directory="demo-cache", cache_policy="build",
+    receiver_vertex=ReceiverVertexConfig(angular_pairs=16, radial_nodes=64,   # coarse glass
+                                         return_angle_nodes=16, return_path_nodes=32))
 kernel = lh.TransportKernel(medium, detector, config)
 
+# An isotropic calibration flash (its own monochromatic table, built once).
 centre = lh.describe_geometry(detector).centroid_m
-def shower_at(offset, direction, seed):
-    pose = lh.SourcePose(centre + np.asarray(offset, float), direction)
-    shower = lh.SyntheticShower.gaussian(pose, charged_track_length_m=300.0,
-                                         elements=2000, seed=seed)
-    return replace(shower.elements, cone_model="spectral")   # per-wavelength cone
-first = shower_at([-12.0, 8.0, 0.0], [0.35, -0.15, 0.925], seed=7)
-second = shower_at([20.0, -15.0, 30.0], [-0.30, 0.20, 0.93], seed=8)
-
-# Once: the RTE tables and the >=2 kernel pack (reused by every later event).
-kernel.build(source=first)                   # builds the pack too (cache_directory is set)
-kernel.ge2_kernel_store().save("demo-cache/ge2-pack")
-data = ShowerData.of("demo-cache", "demo-cache/ge2-pack")
-
-# 1. One shower.
-response = ShowerTransport(kernel, data)(first)
-print("shower", int(response.active.sum()), "active OMs,",
-      response.charge_components_pe.sum(axis=0).round(2), "pe in orders 0, 1, >=2")
-
-# 2. Two showers in one event: one clock, OMs selected on the summed charge.
-event = EventTransport(kernel, shower_data=data)
-both = event([SourceComponent("shower", first, label="A"),
-              SourceComponent("shower", second, label="B")])
-print("event", int(both.active.sum()), "active OMs; completed per source:",
-      both.metadata["completion_rounds"][0]["recomputed"])
-
-# 3. An isotropic calibration flash (its own monochromatic table, built once).
 flash = lh.IsotropicFlash.monochromatic(centre + [0.0, 0.0, 30.0], 1e10, 450.0)
 kernel.build(source=flash)
+response = kernel.transport(flash)
+print("flash", int(response.active.sum()), "active OMs,",
+      response.charge_components_pe.sum(axis=0).round(1), "pe in orders 0, 1, >=2")
+
+# The same flash through the event route.
 laser = EventTransport(kernel, laser_kernel=kernel)(flash)
 print("laser", int(laser.active.sum()), "active OMs,", round(float(laser.charge_pe.sum()), 1), "pe")
 
-# 4. Orders 0 and 1 only, without any RTE table. The default PromptConfig sums
-#    direct light over the wavelength nodes and groups each band separately;
-#    the shower route uses the continuous spectrum and fused bands instead.
-prompt = kernel.transport_prompt(first)
-print("prompt", prompt.charge_orders_pe.sum(axis=0).round(2))
-
 # Keep a response and look at it in the browser.
-response.save("shower-response.npz")
-lh.write_event_viewer(lh.viewer_payload(response, source=first, event_id="shower"),
+response.save("flash-response.npz")
+lh.write_event_viewer(lh.viewer_payload(response, source=flash, event_id="flash"),
                       "viewer.html")
 ```
 
 Expected output (the last digits may differ between platforms):
 
 ```text
-shower 34 active OMs, [63.74 50.68 22.5 ] pe in orders 0, 1, >=2
-event 33 active OMs; completed per source: {'A': 14, 'B': 15}
-laser 48 active OMs, 153762.2 pe
-prompt [67.96 50.31]
+flash 48 active OMs, [81459.6 50240.  22524.4] pe in orders 0, 1, >=2
+laser 48 active OMs, 154224.0 pe
 ```
 
 `lighthit-demo` (geometry, cache, run) is the same synthetic array as a
@@ -175,14 +153,12 @@ The complete numerical recipe and fixed-event checks are described in the
 validation scope below; use the supplied version and checksums for a delivery.
 See [build the receiver cache](docs/build-receiver-bundle.md) for planning,
 resources, validation scope and transferring the result to another machine.
-The existing bundle remains usable with first-entry Q0 and centre-reference
-Q1 / >=2 when these new manifests are not selected.
 
 ### Inputs
 
 * **Medium and detector.** `lh.load_model("bgvd-model.npz")` reads a stored
   model: water, OM response and geometry. The internal data bundle
-  `lighthit-bgvd-data` ships the five-cluster model NTSim uses
+  `lighthit-glass-data` ships the five-cluster model NTSim uses
   (`model/bgvd-model.npz`). `lh.load_bgvd_model(path, dataset="2021")` reads
   the private `bgvd-model` package directly; `model.save(path)` stores a loaded
   model. Inside NTSim the same objects come from
@@ -190,9 +166,11 @@ Q1 / >=2 when these new manifests are not selected.
 * **Charged steps.** `lh.SpectralLightElements` (start, direction, chord and
   true length, beta, times, UID per step) or `lh.G4Shower.from_hdf5`.
 * **Prepared tables**, built once per medium and OM response and reused: the
-  RTE tables (65 frequencies to 1.2 rad/ns, 32 wavelengths), the >=2 kernel pack
-  and, for muons, five atlases of the primary track. A manifest next to the
-  cache lists them (`shower-data.json`: `rte_cache`, `ge2_pack`;
+  first-entry RTE tables (65 frequencies to 1.2 rad/ns, 32 wavelengths), the
+  order-1 glass tables, the >=2 kernel pack and, for muons, five atlases of the
+  primary track. A manifest next to the cache lists them and the kernel
+  settings of the glass (`shower-data.json`: `rte_cache`, `ge2_pack`,
+  `first_entry_tables`;
   `muon-data.json`: those plus the atlases), so the routes find them from the
   kernel alone. The atlases come with the data bundle; their build functions
   are in `lighthit.muon` (see `docs/muon-route.md`).
@@ -207,7 +185,7 @@ from pathlib import Path
 import numpy as np
 import lighthit as lh
 
-DATA = Path(os.environ["LIGHTHIT_DATA"])          # the unpacked lighthit-bgvd-data
+DATA = Path(os.environ["LIGHTHIT_DATA"])          # the unpacked lighthit-glass-data
 model = lh.load_model(DATA / "model" / "bgvd-model.npz")
 config = lh.KernelConfig(
     omega_per_ns=np.linspace(0.0, 1.2, 65),
@@ -279,25 +257,21 @@ for part in response.metadata["event_components"]:  # per-source summary
 ### Calibration laser
 
 An isotropic monochromatic point flash, here between clusters 1, 2 and 4.
-It uses a multipole table at its own wavelength on a kernel whose radial range
-covers the detector (`laser_kernel`); the bundle has the 532 nm table, another
-wavelength needs `laser.build(source=flash)` once (about a minute):
+All three orders are counted at the first entry into the glass, like the
+shower and muon routes. The flash needs a laser table directory at its own
+wavelength with `laser-data.json`, written by `tools/tables/build_glass_laser.py`
+(70 min for one line with three processes), on a kernel whose radial range
+covers the detector (`laser_kernel`, which reads the settings from that file):
 
 ```python
 from lighthit.event import laser_kernel
 
 laser = laser_kernel(model.medium, model.detector,
-                     cache_directory=DATA / "tables" / "laser-cache", bin_ns=5.0,
+                     cache_directory=Path("laser-glass-532"), bin_ns=5.0,
                      omega_per_ns=np.linspace(0.0, 1.2, 321), cache_policy="require")
 flash = lh.IsotropicFlash.monochromatic([-62.0, -385.0, 361.0], 1e15, 532.0)
 response = EventTransport(kernel, laser_kernel=laser)(flash)
 ```
-
-That table reads the flash at the OM centre. A laser table directory with
-`laser-data.json` (written by `tools/tables/build_glass_laser.py`, 70 min
-for one line with three processes) counts all three orders at the first
-entry into the glass, like the shower and muon routes; `laser_kernel` picks
-the receiver from that file, so the code above is unchanged.
 
 ## 3. Inside NTSim
 
@@ -516,17 +490,18 @@ This is the NTSim event of the kit's `check.py` and of the photon-MC matrix:
 221,504 finer steps (median 0.55 mm) and takes 47.5-48.1 s. The time grows
 about linearly with the number of steps (orders 0 and 1 follow the steps,
 order >=2 does not): about 8 s + 0.18 ms per step from these two events.
-Order 0 integrates the original Geant4 steps and continuous spectrum to
-first entry on the supplied OM glass. Grouped order 1 and the source basis,
-band folding and prepared atlases for order >=2 retain their acceleration;
-the scattered orders still use a centre-reference receiver.
+Order 0 is the direct ring of the original Geant4 steps over the continuous
+spectrum; grouped order 1 and the source basis, band folding and prepared
+atlases for order >=2 give the scattered orders. The times above and the
+totals below were measured when the scattered orders were still counted at
+the OM centre; all three orders now use the first entry into the glass.
 On this exact event, the total is 6.273 pe against 6.341 pe in 16 saved
 photon-Monte-Carlo runs, a ratio of 0.9893 ± 0.0099. Accuracy by distance,
 other particles, numerical controls and limitations: `docs/accuracy.md`.
 
 ## Limitations
 
-* Point OMs in a homogeneous medium with an HG phase function: no
+* Spherical OMs of one radius in a homogeneous medium with an HG phase function: no
   boundaries, shadowing, electronics, noise or trigger.
 * Order >=2 tables start at 3 m from an OM. Closer source points are added by
   an explicit near-field clamp (their order >=2 contribution taken as at 3 m),
@@ -535,13 +510,13 @@ other particles, numerical controls and limitations: `docs/accuracy.md`.
   A primary muon line through the very centre of an OM still raises in
   `MuonTransport`; `EventTransport` then uses the shower route
   (`route_fallbacks`).
-* Order 0 integrates to first entry on the supplied OM sphere. The scattered
-  orders still use centre-reference tables; their transfer to the glass is
-  unfinished. Geometry, error budgets and measured cost are described in
-  `docs/direct-first-entry.md`.
+* All orders are counted at the first entry into the OM sphere. Order 0 is
+  the direct ring (`docs/direct-ring.md`), orders 1 and >=2 the glass tables
+  (`docs/receiver-first-entry.md`).
+* Every route needs Numba: the glass tables are evaluated by compiled kernels.
 * The laser is an isotropic flash; a collimated beam or a measured diffuser
   pattern is not represented.
-* Tables (RTE cache, >=2 pack, muon atlases) belong to one medium and OM
+* Tables (glass tables, >=2 pack, muon atlases) belong to one medium and OM
   response; a change of either requires new tables.
 
 ## Directed-photon laboratory

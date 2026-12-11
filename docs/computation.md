@@ -91,7 +91,7 @@ heads means computed at the detail threshold):
 
 | Order | OM farther than 300 m from every step | inactive OM within 300 m | active OM |
 |---|---|---|---|
-| 0, charge | 0 (route raises if a conservative bound reaches the threshold) | exact (`ballistic_interval`) | exact |
+| 0, charge | 0 (route raises if a conservative bound reaches the threshold) | direct ring (`direct_ring.py`) | direct ring |
 | 1, charge | 0 | coarse charge (level 1) or detailed charge and bins (level 2), `prompt_order1_level` | full |
 | >=2, charge | 0 if no basis point lies in [3, 300] m (`ge2_charge_level` 0) | predicted from collapsed points (level 1) or exact basis charge (level 2); exact delayed light added | exact |
 | bins, all orders | 0 | 0 | full |
@@ -178,7 +178,7 @@ The `RuntimeWarning`s of the routes are still emitted.
 
 | Quantity | Wavelength treatment | Code |
 |---|---|---|
-| Order 0, shower and muon event routes | continuous spectrum: panels at the water-table knots, the OM efficiency knots and a 20 nm grid; efficiency as checked cubics; Gauss order 8, doubled up to 64 per OM until charge and bins change by <= `1e-10 + 2e-6 |q|` pe; panels split at the support limits of each step-OM pair and at arrival-time stationary points and bin edges | `ballistic_interval.py: prepare_optics, first_entry_ballistic`; `_surface_ballistic.py` |
+| Order 0, shower and muon event routes | continuous spectrum over the interval where the cone crosses the cap of the OM sphere (`|theta - alpha| < rho`), split at the knots of the medium and of the OM efficiency tables; Gauss-Legendre, the two end pieces in a cosine variable for the square-root ends | `direct_ring.py`, `_direct_ring_numba.py` |
 | Order 1, shower and muon secondaries | `KernelConfig.wavelength_nodes` (32) Gauss-Legendre nodes on the water range (350-600 nm); weights `s0w = w eta / lambda^2`, `s2w = w eta / (lambda^2 n^2)`; steps above threshold in every band form one fused unit with a frozen cone at the `s0w`-weighted mean phase index, each band keeping its own optics, yield and clock; the other steps per band | `prompt.py: _spectral_tables`; `muon/secondary_first.py: _evaluation_units` |
 | Order >=2, shower | source compiled in 3 node bands (nodes 10, 16, 21 of 32: 411.6, 481.0, 538.4 nm in the bundle), each with its own threshold, cone and yield, scaled by `w eta`; the other 29 nodes enter through folded kernels `sum_lambda L_l[lambda, j] K_lambda` | `band_fold.py: BandFold.of, fold_bundle`; `shower/ge2.py: node_sources` |
 | Order >=2, muon (primary atlas, beta < 1 tail, secondaries, near field) | all 32 nodes | `muon/track_ge2_primitive.py`, `muon/point_ge2_blas.py`, `near_field.py` |
@@ -192,34 +192,15 @@ The runtime learned cubature of the primary's order 1
 (`transport_universal_primary(first_cubature=...)`) is not used by
 `MuonTransport` (it passes none).
 
-**The supplied OM surface in order 0.** `DetectorArray.receiver_surface`
-contains explicit geometry, independent of `effective_area_m2`. The BGVD
-adapter supplies `SphereSurface` from the detector radius; NTSim supplies the
-radii in `telescope.detector_array`. Model schema 2 stores these radii. Legacy
-model files lack surface geometry and must be refreshed or supplied with it
-before explicit surface-mode direct light is calculated. Without geometry,
-`receiver_mode="auto"` is a point model; collection area supplies no radius.
-
-`BallisticIntervalConfig(receiver_mode="surface")` uses that geometry at every
-distance and source size; `receiver_mode="point"` is a convergence control.
-The standalone `ballistic_interval` retains a leading-order cone window
-with centre-ray attenuation, acceptance and time. The event routes use the
-first-entry integral described below. Moving scattered orders and the flash
-path to the actual boundary remains open.
-The default `receiver_mode="auto"` uses supplied geometry at every distance
-and source size. Conservative limiting-cone tests reject impossible pairs
-before expensive support calculations; tabulated OM efficiency and
-transmission use their exact linear-times-exponential law rather than many
-verified cubic subdivisions. Geometry support alone does not complete the
-glass-reference change.
-
-`ballistic_interval.first_entry_ballistic` provides the explicit direct-light
-entry integral. `PromptConfig(ballistic_method="first-entry")` computes its
-charge for all working OMs and defers its bins until receiver selection.
-It retains the existing scattered-light grouping and tables. The complete
-entry calculation is more expensive and is now the default order 0 of the
-shower and muon event routes. The muon route also defers bins until its
-selection batches. `direct-first-entry.md` describes the controls and timing.
+**The OM sphere.** `DetectorArray.receiver_surface` holds explicit geometry,
+independent of `effective_area_m2`. The BGVD adapter supplies `SphereSurface`
+from the detector radius; NTSim supplies the radii in
+`telescope.detector_array`. Model schema 2 stores these radii; legacy model
+files lack them and must be refreshed. Every order is counted at the first
+entry into that sphere, and the routes need one common radius: order 0 is
+the direct ring (`direct-ring.md`), orders 1 and >=2 the first-entry tables
+(`receiver-first-entry.md`). A detector without a sphere, or with several
+radii, is refused (`direct_ring.require_ring`, `TransportKernel._receiver_contract`).
 
 ## 4. Tables
 
@@ -227,7 +208,7 @@ selection batches. `direct-first-entry.md` describes the controls and timing.
 
 | File | Content | Used by |
 |---|---|---|
-| `rte-cache/directional-<key>.npz` | one per wavelength node (32): RTE response `t_(l lambda |mu|)(r, omega)` of both scattered orders, cubic splines in log r on 220 radii from 3 to 300 m, 65 frequencies, flight phase removed (`directional.py: DirectionalCache`) | source of the >=2 pack; muon kernel (`cache_policy="require"`) |
+| `rte-cache/directional-<key>.npz` | one per wavelength node (32): RTE response `t_(l lambda |mu|)(r, omega)` of both scattered orders at the first entry into the glass, cubic splines in log r on 220 radii from 3 to 300 m, 65 frequencies, flight phase removed (`directional.py: DirectionalCache`) | source of the >=2 pack; muon kernel (`cache_policy="require"`) |
 | `rte-cache/cache-manifest.json` | what `build()` wrote (method, kinds, wavelengths, config) | not read by the routes |
 | `ge2-pack/pack.json`, `full-0.npy`, `charge-0.npy` | `Ge2KernelStore`: only the order >=2 spline coefficients, stacked (wavelength 32, radial interval 219, degree 33, pair 10, cubic power 4, frequency), `complex64`; `charge-0` is the exact omega = 0 slice | shower (folded), muon secondaries, muon direct fallback, near field |
 | `ge2-band-fold/folded.json`, `folded.npy` | the pack folded onto 3 node bands (rank 3, no subdivision, 65 frequencies) | shower; direct >=2 Filon batch of the muon primary (optional) |
@@ -237,7 +218,7 @@ selection batches. `direct-first-entry.md` describes the controls and timing.
 | `muon/ge2-beta-charge.npz` | two quadratic modes in `1/beta - 1` of the >=2 charge for `beta >= 0.99` (legacy Taylor files remain readable) | muon primary order >=2 |
 | `muon/preview-atlas.npz` | Monte-Carlo positive fluence and ten arrival-direction moments of orders 1 and >=2 (6e6 samples per order, seed 81), `rho` up to 479 m, `z` in +-500 m, 7 beta nodes | scalar OM selection and angular charge estimates for unselected OMs |
 | `muon-data.json` | manifest of relative paths (`rte_cache`, `ge2_pack`, five muon tables, `ge2_band_fold`) | `MuonData`, `ShowerData` |
-| `laser-cache/transport-<key>.npz` | multipole table (`cache.py: ResponseCache`) at 532 nm, 321 frequencies, radial range 3-488.4 m (from the bundle detector) | laser |
+| `first-entry/` | order-1 glass tables: `q1-reference`, `q1-adaptive`, `geometry`, `q1-bands` (`receiver-first-entry.md`) | order 1 of the shower route and the muon secondaries |
 
 ### Names and keys
 
@@ -506,12 +487,7 @@ are 0-28; light needing more scatterings is not in the Monte Carlo.
 
 **Reference point of an OM**: the Monte Carlo records a hit where the photon
 enters the OM sphere (time and attenuation up to the glass); LightHit
-computes event order 0 to that same first entry with the supplied geometry.
-The scattered orders still use centre-reference tables. The retained
-leading interval comparison has direct light about
-(2/3) R n_g / c = 0.66 ns later (R = 0.216 m) and about 1 % weaker
-(attenuation over 2/3 R); those historical differences are measured in
-`accuracy.md`, Photon Monte Carlo over energies.
+counts every order at that same first entry with the supplied geometry.
 
 **Single runs** (`experiments/harness/cases_mc.py`, cases
 `photon-mc-comparison/<event>-run<N>`): totals with the MC error

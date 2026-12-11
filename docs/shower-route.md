@@ -5,7 +5,7 @@ response of one shower (any set of charged steps without a dominant muon: e,
 gamma, hadrons, the vertex of a nu_e CC or NC event) in all three orders.
 `transport_shower(kernel, source, ...)` is the same calculation as a function
 with explicit tables. Modules: `shower/api.py`, `shower/ge2.py`,
-`shower/data.py`, plus `prompt.py`, `ballistic_interval.py`, `_shower_basis.py`,
+`shower/data.py`, plus `prompt.py`, `direct_ring.py`, `_shower_basis.py`,
 `shower_basis.py`, `band_fold.py`.
 
 ## Tables
@@ -75,7 +75,7 @@ a supplied one that differs from it by whole bins.
    (`predictor_cell_m`) and the zero-frequency order >=2 charge is predicted for
    every reachable OM.
 5. **Orders 0 and 1.** `kernel.transport_prompt` with the route's
-   `PromptConfig(ballistic_method="first-entry", fuse_bands=True,
+   `PromptConfig(ballistic_method="external", fuse_bands=True,
    fused_pixel_face=96, fused_ring_nodes=192, fine_covariance_tolerance=1e-3,
    fine_parent_pixel_face=12, fine_parent_smoothing=25,
    fine_parent_time_spread_ns=1)` (the last four since 2026-11-26:
@@ -84,12 +84,7 @@ a supplied one that differs from it by whole bins.
      OM before this step: central ray times the solid angle of the OM sphere,
      continuous spectrum, light counted at the first glass entry
      (`direct-ring.md`); its charge enters every threshold decision and the
-     prompt runs with `ballistic_method="external"`. With `direct="first-entry"`
-     (the route before 2026-11-25) order 0 is `first_entry_ballistic` inside
-     the prompt (wavelength support per step-OM pair from geometry, split at
-     arrival-time stationary points and bin edges, Gauss order doubled from 8
-     to at most 64 until the charge changes by <= 1e-10 + 2e-6 |q|;
-     `transport-kernel.md`, Direct light on the OM sphere);
+     prompt computes order 1 only;
    * order 1: the exact single-scattering integral (full HG, extinction on both
      legs, group velocity, acceptance at the true arrival direction) evaluated
      by grouped pencils; steps above threshold in every band form one fused
@@ -133,8 +128,8 @@ and bins with `active` false. None (default) or a value at or above
 * Order 0 uses the original steps and continuous spectrum. The receiver is
   the supplied OM sphere at every distance. The ring replaces the sphere's
   rays by the cap average around the central ray and the acceptance at the
-  central ray; against `first_entry_ballistic` it differs by 0.004-0.009% in
-  OM charge and 0.09-0.4% in bins (`direct-ring.md`).
+  central ray; against the former first-entry integral over the sphere it
+  differed by 0.004-0.009% in OM charge and 0.09-0.4% in bins (`direct-ring.md`).
 * Approximated: emission cells for orders 1 and >=2 (from about 1 TeV);
   order 1 grouping and band fusion; the order >=2 source basis
   (axial interpolation, transverse stencil, time lattice); node-band
@@ -147,13 +142,13 @@ and bins with `active` false. None (default) or a value at or above
 `basis=ShowerBasis()`, `prompt` as above, `frequency_nodes=65`,
 `band_rank=3`, `fold_subdivide=1`, `predictor_cell_m=2.0`,
 `predictor_safety=2.0`, `prompt_delay_ns=20`, `delayed_cell_ns=20`,
-`direct="ring"`, `ring=RingConfig()`, `cells=EmissionCells()` (the last three
-since 2026-11-25), `nodes=None`. A `ShowerBasis` with `track_uid` or `apply_tolerance_pe`
+`ring=RingConfig()`, `cells=EmissionCells()` (both since 2026-11-25),
+`nodes=None`. A `ShowerBasis` with `track_uid` or `apply_tolerance_pe`
 is refused.
 
 ## Direct ring and emission cells
 
-`direct="ring"` computes order 0 with `lighthit.direct_ring` on the original
+Order 0 is `lighthit.direct_ring` on the original
 steps for every OM before step 5; its charge enters every threshold decision
 (the prompt's `selection_extra_charge`), the prompt runs with
 `ballistic_method="external"` (order 1 only) and the ring's charge and bins
@@ -163,10 +158,7 @@ reduce the elements at least `cells.min_reduction` times (in practice from
 about 1 TeV); the time origins are those of the steps (and are then passed
 to the prompt). `metadata["direct"]` and `metadata["emission_cells"]` record
 what was done. Detectors whose OMs are not spheres of one radius, and
-non-uniform time bins, fall back to the first-entry order 0 without cells
-(`metadata["direct"]["ring_not_used"]`). The route before 2026-11-25 is
-`ShowerConfig(direct="first-entry", cells=None)` with the prompt settings
-of that date (`fine_covariance_tolerance=None, fine_parent_pixel_face=0`).
+non-uniform time bins, are refused (`direct_ring.require_ring`).
 Formulas, numerics and measurements: `direct-ring.md`.
 
 `nodes=NodeConfig()` (off by default) gives the direct ring the axial nodes of

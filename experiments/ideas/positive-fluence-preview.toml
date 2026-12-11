@@ -23,6 +23,7 @@ regenerated 300 and 3000 GeV muons (same generator and seed as benchmark_long_mu
 notes = ["Since 2026-10-23 the preview also stores ten arrival-direction moments for the cubic OM acceptance. Scalar selection arrays and the random stream are unchanged; unselected charges use the actual orientation. The earlier measured results below precede this extension; see docs/accuracy.md for the addressed 100 GeV check and its cost."]
 
 [code]
+removed = ["scripts/shower_basis/run_positive_map_fine.py"]
 modules = ["lighthit.muon.positive_fluence", "lighthit.muon.preview", "lighthit.muon.angular_preview"]
 functions = ["PositiveFluenceAtlas", "independent_preview", "query_angular_groups"]
 options = []
@@ -30,7 +31,6 @@ scripts = [
   "tools/tables/build_positive_fluence.py",
   "scripts/shower_basis/check_positive_segment.py",
   "scripts/shower_basis/probe_positive_map_screen.py",
-  "scripts/shower_basis/run_positive_map_fine.py",
 ]
 tests = ["tests/test_positive_fluence.py", "tests/test_angular_preview.py"]
 

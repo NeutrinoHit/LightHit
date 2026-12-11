@@ -35,9 +35,9 @@ The shower route uses face 12 (fused pencils: face 96), the muon route face
 
 ## Muon route (`MuonTransport`, `muon.api.route_config`)
 
-* `ballistic_method="ring"`: order 0 of every OM, charge and bins, from
-  `direct_ring` on the original steps; detectors where the ring does not
-  apply use the first-entry order 0.
+* Order 0 of every OM, charge and bins, from `direct_ring` on the original
+  steps (the only order 0 since the first-entry integrator was removed);
+  detectors where the ring does not apply are refused.
 * `ge2_fold=True`: the secondary >=2 of elements whose beta the prepared band
   fold (`ge2_band_fold` of `muon-data.json`, the shower route's fold)
   represents within `ge2_fold_tolerance = 1e-2` (relative column residual,
@@ -124,7 +124,7 @@ OM charge and 0.0007-0.0014% in bins. Against the exact secondary order 1
 (packets without omission, width tolerance 1e-4; VM80, 16 threads, 1 TeV) the
 former order 1 is -0.24% (OM L1 0.24%, bin L1 0.24%) and the current one
 -0.0004% (OM L1 0.0013%, bin L1 0.0028%). The ring order 0 against the
-first-entry order 0 (1 TeV, Mac): charge L1 0.022% (OMs above 1e-3 pe), bin
+former first-entry order 0 (1 TeV, Mac): charge L1 0.022% (OMs above 1e-3 pe), bin
 L1 0.36% on the 9 OMs above 0.05 pe. Variants one at a time (1 TeV, VM80, one
 thread, fold tolerance 1e-3): ring 374.7 s, fold 324.4 s (secondary >=2
 67.1 s), packets joined into 100 m pieces 382.5 s (secondary Q1 135.0 s;

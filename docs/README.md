@@ -14,13 +14,13 @@ documentation is not part of the PyPI package.
 | `diagrams/` | classes and calls of every layer, drawn from the code by `scripts/diagrams.py` |
 | `figures/` | figures of the steps of every method, rendered from `notebooks/` by `scripts/figures.py` |
 | `computation.md` | what each number of a response means and how it is computed: orders, inactive OMs, wavelengths, tables and their checks, radial range, OM selection, the photon Monte-Carlo comparison |
-| `transport-kernel.md` | `TransportKernel` and `KernelConfig`: tables, cache keys, `build()`, the order >=2 pack, `transport` / `transport_prompt` / `transport_hybrid`, responses, readout |
-| `receiver-first-entry.md` | geometry-only first-scattering profiles at the glass, for building finite-receiver tables; not yet used by default transport |
-| `direct-first-entry.md` | default direct-light integration to the first glass entry, its error budgets and measured event cost |
+| `transport-kernel.md` | `TransportKernel` and `KernelConfig`: the glass receiver, tables, cache keys, `build()`, the order >=2 pack, `transport` (flash) and `transport_prompt`, responses, readout |
+| `receiver-first-entry.md` | geometry-only first-scattering profiles at the glass, from which the order-1 glass tables are built |
+| `receiver-surface.md` | scattered light at the glass surface: orders, preparation, data contracts and event measurements |
 | [pencil-validation.md](pencil-validation.md) | student laboratory: a directed photon, independent Monte Carlo, RTE, analytic limits, convergence and time diagnostics |
 | [halfspace.md](halfspace.md) | half-space volume reference: normal pencil beam, tissue-air Fresnel optics, external aperture, reciprocal ports, frequency/time readout, absorption sensitivity and independent validation |
 | `shower-route.md` | `lighthit.shower.ShowerTransport`, end to end |
-| `direct-ring.md` | shower route (default since 2026-11-25): order 0 as central ray times the OM's solid angle (`direct_ring`), orders 1 and >=2 from emission cells; formulas and measurements |
+| `direct-ring.md` | order 0 of every route: central ray times the OM's solid angle (`direct_ring`); orders 1 and >=2 of the shower route from emission cells; formulas and measurements |
 | `shower-nodes.md` | option of the shower route: order 0 of an electromagnetic shower on axial vMF nodes instead of its steps; basis, projection, measurements |
 | `streamed-showers.md` | showers whose steps are not kept (`lighthit.streamed`): order 0, clock and emission cells filled step by step, the lighthit-g4 light sink, measurements |
 | `muon-route.md` | `lighthit.muon.MuonTransport`, end to end, and `muon-data.json` |
@@ -30,7 +30,7 @@ documentation is not part of the PyPI package.
 | `viewer.md` | the HTML event viewer and its payload |
 | `experimental.md` | every module of `lighthit.experimental` with its status |
 | `accuracy.md` | measured accuracy and speed, and what the tests check |
-| `usage-map.md` | measured: which functions each default route executes |
+| `usage-map.md` | measured before the deletions of 2026-12: which functions each default route executed |
 | `known-issues.md` | defects and inconsistencies found in the code, to fix |
 
 Every idea tried in LightHit (routes, options, research modules and scripts),
@@ -45,9 +45,13 @@ tried ideas; these pages describe the code.
 sources.py, g4_source.py, hdf5_minimal.py      charged steps -> radiating elements
 model.py, medium.py, bgvd.py, geometry.py      medium, detector, BGVD adapter
 angular.py, cache.py, directional.py, green.py RTE in k-space -> cached tables
-transport.py (+ _directional_numba, axial_*,  TransportKernel: tables, transport,
-  _track_transport, _spectral_fold, readout)    prompt, hybrid
+transport.py (+ _flash_receiver, readout)      TransportKernel: glass receiver, tables,
+                                               flash, prompt
+receiver*.py, _receiver_*.py                   first-entry (glass) tables of order 1
+direct_ring.py, _direct_ring_numba.py          order 0 at the OM sphere
 prompt.py, _prompt_numba.py, ballistic*.py     orders 0 and 1 in physical time
+emission_cells.py                              steps merged into cells
+axial_source.py, axial_fast.py                 axial source of the order >=2 basis
 shower_basis.py, _shower_basis.py, band_fold   order >=2 source basis and packs
 shower/                                        shower route
 muon/                                          muon route
@@ -63,9 +67,8 @@ a module of `lighthit.experimental` with default settings.
 ## Requirements in practice
 
 * Python >= 3.11, numpy, scipy.
-* Numba (`lighthit[accelerate]`) is required by every route for charged
-  sources: the default element path imports `_spectral_fold`, which imports
-  `_directional_numba`, which needs Numba; `_transport_axial` raises without
-  it. Without Numba only an isotropic flash and the single-band point solver
-  (`PointGreenSolver`, the `lighthit` CLI) run.
+* Numba (`lighthit[accelerate]`) is required by every route, the flash
+  included: the first-entry glass tables are built and read by compiled
+  kernels. Without Numba only the single-band point solver
+  (`PointGreenSolver`, the `lighthit` CLI) runs.
 * `h5py` is optional; without it `hdf5_minimal` reads the Geant4 HDF5 layout.

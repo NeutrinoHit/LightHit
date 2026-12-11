@@ -17,7 +17,7 @@ notes = [
   """
 Its segment-method run writes the original-step order-1 reference that check_few_muon_segments.py and benchmark_primary_polyline.py read (integral/exact1000).
 """,
-  "fit_track_integrals is used only by lighthit.experimental.muon_components.",
+  "fit_track_integrals was used only by lighthit.experimental.muon_components, deleted on 2026-12-11.",
 ]
 
 [code]

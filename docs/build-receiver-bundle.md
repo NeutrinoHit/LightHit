@@ -175,26 +175,20 @@ workspace is not required by event calculations.
 
 ## Use the completed cache
 
-To use glass-referenced Q1 and >=2 while retaining the existing bundle's
-saved demonstration events:
-
 ```sh
-export LIGHTHIT_DATA="$PWD/data/lighthit-bgvd-data"
+export LIGHTHIT_DATA="$PWD/data/lighthit-glass-data"
 export LIGHTHIT_SHOWER_DATA="$PWD/data/lighthit-glass-data/tables/shower-data.json"
 export LIGHTHIT_MUON_DATA="$PWD/data/lighthit-glass-data/tables/muon-data.json"
 ```
 
 `ShowerTransport`, `MuonTransport` and `EventTransport` then find these route
 manifests. Explicit `data=`, `shower_data=` and `muon_data=` arguments remain
-available. For calculations using your own charged steps, `LIGHTHIT_DATA`
-may instead name `data/lighthit-glass-data`; the builder deliberately does
-not generate or copy demonstration events. The Python environment still
-needs the matching LightHit code.
+available. The builder deliberately does not generate or copy demonstration
+events. The Python environment still needs the matching LightHit code.
 
-Without the new route manifests, the existing 32-band bundle continues to
-use its centre-reference scattered kernels and first-entry direct light.
-Setting `scattered_receiver="first-entry"` alone cannot convert old tables;
-receiver conventions and fingerprints must agree.
+Tables of an older centre-reference bundle are not read: every route needs
+the glass receiver contract, and receiver conventions and fingerprints must
+agree.
 
 ## What the recipe builds and checks
 

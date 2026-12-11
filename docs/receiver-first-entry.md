@@ -2,9 +2,9 @@
 
 `lighthit.receiver_first.first_entry_profile` builds one row of the
 first-scattering Green function for the glass boundary supplied by
-`SphereSurface`. This is a table-building primitive. The default transport
-routes still use their existing centre-reference tables and prompt kernels;
-this primitive alone does not change their optical path or arrival times.
+`SphereSurface`. This is a table-building primitive: the order-1 glass
+tables of the routes (`receiver_first_atlas.FirstEntryAtlas`,
+`receiver_geometry.ReceiverGeometry`) are built from its rows.
 
 The input is an outside point source emitting a pencil along the local z
 axis. The receiver centre is in the xz plane at distance r and angle theta.

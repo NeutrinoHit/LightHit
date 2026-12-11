@@ -1,5 +1,5 @@
 id = "muon-order0-ring"
-title = "Muon route: order 0 of every OM from the direct ring (JointMuonConfig(ballistic_method='ring'))"
+title = "Muon route: order 0 of every OM from the direct ring"
 area = "muon"
 question = "Does the shower route's direct ring give the muon's direct light (long primary steps included) at the accuracy of the prepared first-entry order 0?"
 kind = "alternative-option"
@@ -15,6 +15,6 @@ notes = ["Measurements: docs/route-speed.md."]
 [code]
 modules = ["lighthit.muon.joint_muon", "lighthit.direct_ring"]
 functions = ["transport_joint_muon", "direct_ring"]
-options = ["JointMuonConfig(ballistic_method='ring')", "lighthit.muon.api.route_config()"]
+options = ["transport_joint_muon: order 0 always from direct_ring (the JointMuonConfig.ballistic_method option was removed on 2026-12-11)", "lighthit.muon.api.route_config()"]
 scripts = ["scripts/route_speed/muon_settings.py"]
 tests = ["tests/test_route_speedups.py"]

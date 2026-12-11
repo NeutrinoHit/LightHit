@@ -42,11 +42,8 @@ Its outputs replace the deleted ntsim<E>-corrected, ntsim<E>-all and ntsim1000-a
 ]
 
 [code]
-modules = [
-  "lighthit.shower_basis",
-  "lighthit.experimental.muon_components",
-  "lighthit.prompt",
-]
+removed = ["lighthit.experimental.muon_components"]
+modules = ["lighthit.shower_basis", "lighthit.prompt"]
 functions = []
 options = [
   """

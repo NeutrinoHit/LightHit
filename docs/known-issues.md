@@ -5,45 +5,28 @@ stated. Fixed items are removed from this list.
 
 ## Behaviour
 
-* Numba is effectively required for charged sources: the default element path
-  imports `_spectral_fold`, which needs Numba, so the numpy fallbacks in
-  `transport.py` (`ballistic.py`, `AxialSource.of`, `directional_response`) are
-  unreachable with the default `spectral_folded_cache="auto"`.
-* `kernel.build(source=spectral_elements)` with an isotropic OM builds the
-  multipole table, but `_transport_elements` takes the directional path for
-  spectral cones; with `cache_policy="require"` the transport then fails.
-* `build(source=...)` silently overrides an explicit `method`.
+* Numba is required by every route, the flash included: the first-entry glass
+  tables are built and read by compiled kernels (`_receiver_first_numba` and
+  its siblings). Without Numba only the single-band point solver
+  (`PointGreenSolver`, the `lighthit` CLI) runs; the numpy twins of the
+  compiled kernels serve the tests.
 * `_receiver_screen.screen_batch` is compiled again in every new process
   (two new `.nbc` files in the Numba cache per run, 77 after a few weeks);
   once its cache index could no longer be saved
   (`ReferenceError: underlying object has vanished` while pickling it), every
   shower call reaching it failed until the files
   `_receiver_screen.screen_batch-*` were removed from `__pycache__`.
-* The centre flash path contracts the acceptance up to `source_degree` without
-  the bandwidth check that element routes apply (the first-entry flash uses the
-  measured bandwidth). Its order 1 with a directional OM, and order 1 of the
-  first-entry flash, is the finite-L table first order, not the exact
-  physical-time integral.
-* With `cache_directory=None`, hybrid runs and `Ge2KernelStore.bundle` drop
-  directional tables from memory, so later events rebuild them.
+* Order 1 of the flash is the finite-L first order of the first-entry table,
+  not the exact physical-time integral.
+* With `cache_directory=None`, `Ge2KernelStore.bundle` drops the directional
+  tables from memory, so later events rebuild them.
 * `EventTransport` completion: with `max_rounds=4` at most three recomputing
   rounds succeed (a recomputation in the last round raises "did not converge").
 * Source points closer than 3 m to an OM (muon and shower routes): order >=2
   of these points uses the near-field clamp (`transport-kernel.md`, Near
   passes), checked against the photon Monte Carlo on one event only (6 GeV
-  muon at 1.76 m: 0.167 pe vs 0.145 +- 0.024 pe). `TransportKernel.transport`
-  and `transport_hybrid_basis` (default `near_points="raise"`) still refuse them.
-* The shower and muon event routes integrate order 0 to first entry on the
-  supplied receiver surface at every distance and source size. The complete
-  event cost is higher than the retained interval comparison
-  (`direct-first-entry.md`). A detector without surface geometry is a point
-  model. Orders 1 and >=2, the standalone leading `ballistic_interval` and the
-  frozen-cone order 0 still use the OM centre; so does the flash on a laser
-  table without `laser-data.json` (the first-entry laser table counts all
-  three orders at the glass, `event-and-laser.md`). The first-entry row builder in
-  `receiver-first-entry.md` is tested separately and is not yet connected to
-  these routes or their prepared tables.
-
+  muon at 1.76 m: 0.167 pe vs 0.145 +- 0.024 pe). `transport_hybrid_basis`
+  (default `near_points="raise"`) still refuses them.
 * Muon route: order >=2 charge and time profile of the same pair can come from
   different methods (atlas or batch charge, direct Filon profile), so a bin sum
   need not equal the charge column; near-field errors other than "unvalidated
@@ -74,16 +57,8 @@ stated. Fixed items are removed from this list.
   an addressed check before attributing its deficit to a systematic error.
   The distance breakdown and statistical scope are in `accuracy.md`.
 
-Remaining model differences and historical centre-reference effects (`accuracy.md`,
-Order 0 near emitters and Photon Monte Carlo over energies):
+Remaining model differences (`accuracy.md`, Photon Monte Carlo over energies):
 
-* In the retained leading interval comparison, the Monte Carlo attenuates
-  to the glass while LightHit attenuates to the OM centre plane: about 1-1.5 % more light in the
-  Monte Carlo at every distance, below the statistical error of most
-  comparisons.
-* With the former event order 0, the Monte Carlo timed hits at the glass
-  and LightHit at the centre: the latter was about 0.6-0.7 ns later (measured 0.56 and
-  0.69 ns on 1 TeV showers, expected (2/3) R n_g / c = 0.66 ns).
 * NTSim's Monte Carlo emits the Frank-Tamm light of charge 1 for every charged
   track; LightHit uses the charge squared (differs only for nuclear fragments).
 
@@ -134,8 +109,7 @@ model, and the routes do not find their tables (cache keys follow the water).
   kernel when they reuse it.
 * `transport_muon` opens all tables on every call.
 * Dead parameters: `ShowerTransport.__call__(progress=)`,
-  `node_sources(geometry=)`, the `first_backend="atlas"` parameters of
-  `JointMuonConfig`, `selection_margin` of `transport_universal_primary` on the
+  `node_sources(geometry=)`, `selection_margin` of `transport_universal_primary` on the
   route; unused functions: `MuonData.paths`, `muon_packets.order1_packets`,
   `ge2_beta_response.primary_tail_mask`, `filon_ge2.warm_direct_rte`.
 * The `lighthit` CLI runs only the single-band point solver, has no tests, and
@@ -147,8 +121,6 @@ model, and the routes do not find their tables (cache keys follow the water).
   are decoded.
 * `g4_source.load_event`: says zero-length rows start a particle; the code
   splits on uid changes.
-* `build_folded_directional`: says opting in never changes the default path;
-  with `"auto"` a built folded cache is used.
 * `event.laser_config` / `laser_kernel`: called "monochromatic"; the wavelength
   comes from the flash.
 * `ShowerBasis.time_deposit`: also accepts `"nearest"`.

@@ -1,15 +1,14 @@
 # Scattered light at the glass surface
 
-`KernelConfig(scattered_receiver="first-entry")` selects a finite spherical
-receiver for orders 1 and >=2. The radius comes from the detector's
-`SphereSurface`, independently of effective collection area. The present
-prepared kernels require one common radius. They stop a photon at its first
-entry into the sphere; subsequent exits and returns are not additional hits.
+Every order is counted at a finite spherical receiver, the only receiver of
+LightHit. The radius comes from the detector's `SphereSurface`, independently
+of effective collection area. The prepared kernels require one common radius.
+They stop a photon at its first entry into the sphere; subsequent exits and
+returns are not additional hits.
 
-This option requires separately prepared data. The default centre-reference
-tables remain available. A surface kernel rejects centre-reference caches,
-packs and folded kernels rather than silently mixing receiver conventions.
-The route manifests record the boundary and solver settings in
+The kernels need separately prepared data (the glass bundle). A kernel
+rejects caches, packs and folded kernels of another receiver contract rather
+than silently mixing receiver conventions. The route manifests record the boundary and solver settings in
 `kernel_settings`; response metadata records `receiver_reference_by_order`.
 
 For one-command preparation from a serialized model, start with
@@ -19,7 +18,7 @@ For one-command preparation from a serialized model, start with
 
 | Order | Surface calculation | Fast event calculation |
 |---|---|---|
-| 0 | Existing first-entry cone/sphere integration | Original steps, charge before OM selection; bins on selected OMs |
+| 0 | Direct ring: central ray times the solid angle of the sphere (`direct-ring.md`) | Original steps, charge and bins of every OM before OM selection |
 | 1 | Geometric pencil profiles with full HG scattering and ten arrival-direction moments for cubic acceptance | Existing source compression and parent/child selection, finite-kernel interpolation, shared spectra and single-band remainder units |
 | >=2 | A receiver boundary vertex with an exact free-space tail | The existing source degree, harmonic layout, kernel packs and band-folded application |
 

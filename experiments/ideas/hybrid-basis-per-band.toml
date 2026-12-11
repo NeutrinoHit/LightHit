@@ -23,9 +23,9 @@ NTSim's LightHitTransport calls exactly this for a shower when the event route i
 ]
 
 [code]
+removed = ["scripts/shower_basis_benchmark.py"]
 modules = ["lighthit.shower_basis", "lighthit._shower_basis"]
 functions = [
-  "TransportKernel.transport_hybrid",
   "shower_basis.transport_hybrid_basis",
   "shower_basis._transport_hybrid_spectral_basis",
 ]
@@ -36,7 +36,6 @@ transport_hybrid_basis(representation='basis'|'cells', track_stencil_center='axi
 """,
 ]
 scripts = [
-  "scripts/shower_basis_benchmark.py",
   "scripts/shower_basis/run_basis.py",
   "scripts/shower_basis/summarize_benchmark.py",
   "scripts/shower_basis/rows_markdown.py",

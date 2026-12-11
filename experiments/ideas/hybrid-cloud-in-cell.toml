@@ -7,8 +7,8 @@ question = """
 The per-band order >=2 of the original elements on the directional tables: cost, and use as the order >=2 reference.
 """
 kind = "reference"
-status = "tool"
-verdict = "The per-band cloud-in-cell run on the 100 GeV electron takes 151.9 s wall (679.5 s CPU) at default threads and is itself the order >=2 reference (L1 0); on the 100 GeV pion it fails with 'prompt and RTE time origins differ'."
+status = "removed"
+verdict = "Code deleted on 2026-12-11 (TransportKernel.transport_hybrid and the hybrid modes of NTSim); this record is kept as history. The per-band cloud-in-cell run on the 100 GeV electron takes 151.9 s wall (679.5 s CPU) at default threads and is itself the order >=2 reference (L1 0); on the 100 GeV pion it fails with 'prompt and RTE time origins differ'."
 cases = [
   "hybrid-cloud-in-cell/electron-100GeV",
   "hybrid-cloud-in-cell/pion-100GeV",

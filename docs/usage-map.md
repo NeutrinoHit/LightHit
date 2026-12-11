@@ -1,5 +1,12 @@
 # Usage map: what the default routes execute
 
+Measured on the code before the deletions of 2026-12 (the centre-reference
+tables, the element transport of `TransportKernel`, `transport_hybrid`, the
+first-entry order-0 integrator and the unreachable experimental modules).
+Modules and functions listed below that no longer exist in `src/lighthit`
+were deleted then; the `hybrid` scenario no longer exists. Regenerate the map
+to measure the current code.
+
 Measured, not read from the code: each scenario below ran in its own process on the
 standard inputs (`experiments/harness/inputs.py`, data bundle `$LIGHTHIT_DATA` and the
 regenerated NTSim events) under `experiments/usage/usage_trace.py`, which records every

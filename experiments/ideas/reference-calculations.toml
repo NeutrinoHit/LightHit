@@ -40,10 +40,10 @@ notes = [
 Computed on the OMs active in the default route plus those with at least half the threshold, with threshold 0 and the default route's per-OM clock; metrics against a reference therefore cover only those OMs.
 """,
   """
-Order 0 of the reference is the same continuous-spectrum ballistic_interval as the routes (exact on the original steps).
+Order 0 of the reference is the direct ring of the routes on the original steps (harness.references.with_ring_order0); the recorded results were measured with the former continuous-spectrum ballistic_interval.
 """,
   """
-transport_hybrid refuses the pion and the nu_e CC showers ('prompt and RTE time origins differ'); their order >=2 reference is the shower basis refined to cell 0.125 m, time step 0.01 ns and band-fold rank 9 (reference-finer-basis-ge2), which is also run for the electron to compare the two order >=2 references.
+The former transport_hybrid refused the pion and the nu_e CC showers ('prompt and RTE time origins differ'); their order >=2 reference is the shower basis refined to cell 0.125 m, time step 0.01 ns and band-fold rank 9 (reference-finer-basis-ge2), which is also run for the electron to compare the two order >=2 references.
 """,
   """
 The per-band order >=2 reference of the 1 TeV muon was killed for memory on the 24 GB machine (all 41 OMs at once and in chunks of 8 OMs); reference-muon/muon-1TeV holds orders 0 and 1 only and order >=2 of the muon variants is compared on the 300 GeV muon (and, for the default route, the 100 GeV muon).
@@ -58,15 +58,15 @@ not_reproducible_parts = [
 
 [code]
 modules = ["lighthit.prompt", "lighthit.transport"]
-functions = ["TransportKernel.transport_prompt", "TransportKernel.transport_hybrid"]
+functions = ["TransportKernel.transport_prompt", "shower_basis.transport_hybrid_basis", "references.with_ring_order0"]
 options = [
   """
-showers: PromptConfig(element_method='segment', ballistic_method='interval', screen=False, fuse_bands=False)
+showers: PromptConfig(element_method='segment', ballistic_method='external', screen=False, fuse_bands=False), order 0 from the direct ring
 """,
   """
-muons: PromptConfig(element_method='grouped', ballistic_method='interval', screen=False, fuse_bands=False)
+muons: PromptConfig(element_method='grouped', ballistic_method='external', screen=False, fuse_bands=False), order 0 from the direct ring
 """,
-  "order >=2: transport_hybrid(ge2_basis=None), 65 frequencies",
+  "order >=2: transport_hybrid_basis(ShowerBasis(), representation='cells'), 65 frequencies",
   "muons, order >=2: transport_hybrid_basis(ShowerBasis(), representation='cells')",
   "pion, nu_e CC, order >=2: ShowerTransport with cell 0.125 m, time step 0.01 ns, band-fold rank 9",
 ]

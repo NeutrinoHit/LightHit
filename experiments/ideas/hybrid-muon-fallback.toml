@@ -7,8 +7,8 @@ question = """
 What NTSim computes for a muon when the muon route is off or unavailable: accuracy and cost against the muon reference.
 """
 kind = "alternative-option"
-status = "superseded-by:default-muon-route"
-verdict = "Against reference-muon, NTSim's muon fallback on the 1 TeV muon has order-0 L1 35.4% (worst OM 208%), order-1 bias -0.09%, total L1 21.7%, at 1067 s (23.8x default); on the 300 GeV muon order >=2 L1 3.18%, total L1 16.0%, at 490 s (8.5x)."
+status = "removed"
+verdict = "Code deleted on 2026-12-11 (TransportKernel.transport_hybrid and the hybrid modes of NTSim); this record is kept as history. Against reference-muon, NTSim's muon fallback on the 1 TeV muon has order-0 L1 35.4% (worst OM 208%), order-1 bias -0.09%, total L1 21.7%, at 1067 s (23.8x default); on the 300 GeV muon order >=2 L1 3.18%, total L1 16.0%, at 490 s (8.5x)."
 cases = ["hybrid-muon-fallback/muon-1TeV", "hybrid-muon-fallback/muon-300GeV"]
 how-to-run = "PYTHONPATH=src python experiments/run.py run 'hybrid-muon-fallback/*'"
 inputs = ["bundle 1 TeV muon; regenerated 300 GeV muon"]

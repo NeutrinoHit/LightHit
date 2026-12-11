@@ -750,15 +750,15 @@ class TransportKernel:
 
     def transport_prompt(self, source, config=None, *, compute_bins_for_all=False,
                          selection_extra_charge=None, time_origin_ns=None):
-        """Prompt signal: scattering orders 0 and exactly 1, without any RTE cache.
+        """Prompt signal: scattering orders 0 and exactly 1.
 
         Returns a :class:`lighthit.prompt.PromptTransportResponse` whose
         ``computed_orders`` is ``(0, 1)``; order >= 2 is *not computed* and
-        cannot be selected from it.  Order 0 uses the same ballistic kernel
-        as :meth:`transport`; order 1 is the direct single-scattering
-        integral with the full HG phase function and the module acceptance
-        at the true arrival direction.  :meth:`transport` is unchanged.
-        See :mod:`lighthit.prompt`.
+        cannot be selected from it.  Order 0 is the point-module quadrature
+        (none with ``ballistic_method="external"``); order 1 is the direct
+        single-scattering integral with the full HG phase function, counted
+        at the first entry into the glass from the prepared
+        ``first_entry_tables``.  See :mod:`lighthit.prompt`.
         """
         from .prompt import transport_prompt
         return transport_prompt(self, source, config,

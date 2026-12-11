@@ -393,10 +393,10 @@ change by the same 2-3 % against their references (registry, 2026-10-19).
 ### Order 0 near emitters: the OM sphere
 
 The direct light of a short step is a thin conical shell; a point receiver at
-the OM centre samples it, the OM sphere (radius 0.216 m) averages it. Order 0
-uses the supplied surface for every pair. The historical measurements below
-used distance and source-size switches, which have now been removed
-(`transport-kernel.md`, Direct light on the OM sphere). On the 6 GeV muon
+the OM centre samples it, the OM sphere (radius 0.216 m) averages it. The
+measurements of this section were made with the former interval integrator
+of order 0 and its distance and source-size switches, both removed; order 0
+is now the direct ring on the OM sphere (`direct-ring.md`). On the 6 GeV muon
 passing OM 267 at 1.76 m, against the NTSim photon Monte Carlo of the same
 Geant4 event (31 runs, hits without scattering), registry case
 `finite-receiver-order0/muon-near-om-mc`:
@@ -418,7 +418,7 @@ removed about 7 % of the light of showers (e+- below 5 MeV, whose true path is
 muons; at OM 267 it gave 58.10 +- 0.49 pe. One difference remains open:
 
 * **Attenuation reference.** The Monte Carlo attenuates each photon to its
-  entry point on the glass sphere, LightHit to the centre plane (the reference
+  entry point on the glass sphere, the former interval integrator to the centre plane (the reference
   of the effective area). The sphere integral with entry-point attenuation is
   1.5 % higher at OM 267 (60.54 against 59.65 pe); for a plane wave the factor
   is about `exp(mu_ext 2R/3)`, 1.0-1.4 % at any distance. It is within the
@@ -465,9 +465,8 @@ size, with no 50 m or 8000-element switches. This became the default on
 one thread, 2026-10-22), order 0 took 70.49 s instead of 3.69 s with the
 former switches (19.08 times); summed charge changed by a factor 0.9917.
 This historical leading-window measurement retained centre-ray attenuation
-and timing. The event routes now use first-entry order 0; scattered orders
-retain their centre reference, so the complete glass-reference change
-remains unfinished.
+and timing. The event routes now count every order at the first entry into
+the glass, order 0 by the direct ring.
 
 ### Coarse order 1
 
@@ -690,9 +689,10 @@ to its saved arrays; differences from the preceding entry solution use at
 most 0.047 of the numerical charge tolerance and 0.038 of the bin-L1
 tolerance. Complete warm times on the same Mac, one thread, are 10.05 s for
 the current fast route and 14.93 s for entry order 0, compared with the
-previous entry measurement of 19.30 s. The entry evaluator is now the
-default event order 0. Scattered orders still use their existing
-centre-reference tables (`direct-first-entry.md`).
+previous entry measurement of 19.30 s. The entry evaluator was then the
+default event order 0 and the scattered orders used centre-reference tables;
+both are removed, and every order is now counted at the glass (order 0 by the
+direct ring, `direct-ring.md`).
 
 | Distance, m | Order 0 | Order >=2 | Total | Share of MC total |
 |---|---|---|---|---:|
@@ -864,7 +864,7 @@ the separately prepared scattered surface kernels; they do not validate
 every high-energy case on the new receiver convention.
 
 What the 10 TeV order-0 deficit is not (checks of 2026-10-22, order 0 of the
-OMs within 50 m computed directly on the steps, `ballistic_interval`):
+OMs within 50 m computed directly on the steps, `ballistic_interval`, removed since):
 
 * the distance/source-size switching policy: point, the leading-order sphere
   window within 20 or 50 m, and that window everywhere give the same

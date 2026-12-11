@@ -48,10 +48,12 @@ decoded, the checksum not verified).
 group_index, g=0.9, provenance=...)` interpolates its tables linearly;
 `band(lambda)` returns a single-band `Medium`. `DetectorArray(positions_m,
 orientations, effective_area_m2, angular_acceptance, spectral_efficiency,
-identifiers={}, provenance=...)`: point OMs with one angular shape (a callable
-of the head-on cosine) and one spectral efficiency (a callable of wavelength;
-an optional `wavelength_knots_nm` attribute is used by the continuous-spectrum
-quadratures).
+identifiers={}, provenance=..., receiver_surface=None)`: OMs with one angular
+shape (a callable of the head-on cosine) and one spectral efficiency (a
+callable of wavelength; an optional `wavelength_knots_nm` attribute is used by
+the continuous-spectrum quadratures). Every route counts light at the first
+entry into the OM sphere and needs `receiver_surface=SphereSurface(R)` with
+one common radius; the BGVD loaders supply it.
 
 ## Baikal-GVD (`bgvd.py`)
 
@@ -84,21 +86,24 @@ Tables follow the physics, not labels (`transport-kernel.md`, cache keys), so
 one table set serves `load_model`, `load_bgvd_model` and NTSim's model alike.
 The laser table also depends on the detector extent (its radial range).
 
-## The internal data bundle `lighthit-bgvd-data`
+## The internal data bundle `lighthit-glass-data`
 
-Not distributed publicly. Layout:
+Not distributed publicly. Every order is referenced to the first entry into
+the glass. Layout:
 
 ```text
 model/bgvd-model.npz        clusters 1-5 (1440 OMs), the model NTSim builds
-tables/rte-cache/           RTE tables, 65 frequencies, 32 wavelengths
+tables/rte-cache/           first-entry RTE tables, 65 frequencies, 32 wavelengths
+tables/first-entry/         order-1 glass tables (q1-reference, q1-adaptive, q1-bands, geometry)
 tables/ge2-pack/            order >=2 pack
 tables/ge2-band-fold/       the pack folded onto 3 node bands (folded.json, folded.npy)
 tables/muon/                the five muon atlases
-tables/laser-cache/         532 nm laser table (5 ns bins)
-tables/muon-data.json       manifest (relative paths)
-events/                     Geant4 100 GeV electron (HDF5); 1 TeV muon steps and family table (npz)
-bgvd-model/                 the bgvd_model package needed by NTSim
+tables/shower-data.json     shower manifest with the kernel settings of the glass
+tables/muon-data.json       muon manifest (relative paths)
+validation/                 fixed events and their references for check.py
+check.py, bundle.json       recomputation check and file list
 ```
 
 Point `LIGHTHIT_DATA` to it; the notebooks and the NTSim command line use
-`$LIGHTHIT_DATA/tables/rte-cache` as the cache.
+`$LIGHTHIT_DATA/tables/rte-cache` as the cache. The laser needs its own
+table directory (`tools/tables/build_glass_laser.py`).

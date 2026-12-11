@@ -23,6 +23,11 @@ notes = [
 ]
 
 [code]
+removed = [
+  "scripts/benchmark_directional.py",
+  "scripts/verify_directionality.py",
+  "scripts/smoke_bgvd_directional.py",
+]
 modules = [
   "lighthit.directional",
   "lighthit._directional_numba",
@@ -38,12 +43,7 @@ functions = [
   "khat_quadrature_response",
 ]
 options = []
-scripts = [
-  "scripts/probe_bipolar_identity.py",
-  "scripts/benchmark_directional.py",
-  "scripts/verify_directionality.py",
-  "scripts/smoke_bgvd_directional.py",
-]
+scripts = ["scripts/probe_bipolar_identity.py"]
 tests = [
   "tests/test_directional.py",
   "tests/test_directional_numba.py",

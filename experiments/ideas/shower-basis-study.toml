@@ -47,6 +47,11 @@ The default shower route uses this basis (ShowerBasis defaults) on band-folded k
 ]
 
 [code]
+removed = [
+  "scripts/shower_basis/run_hybrid.py",
+  "scripts/shower_basis/build_cache.py",
+  "scripts/shower_basis_benchmark.py",
+]
 modules = ["lighthit.shower_basis", "lighthit._shower_basis", "lighthit.axial_fast"]
 functions = ["transport_hybrid_basis", "compile_axial_slices", "apply_multi_spectral"]
 options = [
@@ -62,15 +67,12 @@ scripts = [
   "scripts/shower_basis/exp4.py",
   "scripts/shower_basis/exp5.py",
   "scripts/shower_basis/exp6.py",
-  "scripts/shower_basis/run_hybrid.py",
   "scripts/shower_basis/run_basis.py",
   "scripts/shower_basis/run_pose.py",
   "scripts/shower_basis/compare.py",
   "scripts/shower_basis/study_angular.py",
   "scripts/shower_basis/summarize_angular.py",
   "scripts/shower_basis/study_frequency.py",
-  "scripts/shower_basis/build_cache.py",
-  "scripts/shower_basis_benchmark.py",
 ]
 tests = ["tests/test_shower_route.py"]
 

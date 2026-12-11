@@ -6,9 +6,9 @@ area = "routes"
 question = """
 What the four routes of NTSim's former spectral-hybrid check give on its own events (100 GeV electron and muon in cluster 1), and how far the shower basis, the track channel and the fast track are from the legacy per-band order >=2.
 """
-verdict = "On the electron of check_lighthit.sh (cluster 1, 29 active OMs) the shower basis reproduces the legacy per-band order >=2 to charge bias -7e-6 and bin L1 0.43% in 72.9 s against 1147.8 s, with identical orders 0 and 1; the legacy route refuses the cluster-1 muon (253 OMs outside the validated directional radial range). On that muon the track channel and the fused 33-frequency fast track change order >=2 against the shower basis by -0.028% in charge and 1.3% and 2.1% in bins, at 1308.9 s and 695.0 s against 1756.2 s."
+verdict = "Code deleted on 2026-12-11 (TransportKernel.transport_hybrid and the hybrid modes of NTSim); this record is kept as history. On the electron of check_lighthit.sh (cluster 1, 29 active OMs) the shower basis reproduces the legacy per-band order >=2 to charge bias -7e-6 and bin L1 0.43% in 72.9 s against 1147.8 s, with identical orders 0 and 1; the legacy route refuses the cluster-1 muon (253 OMs outside the validated directional radial range). On that muon the track channel and the fused 33-frequency fast track change order >=2 against the shower basis by -0.028% in charge and 1.3% and 2.1% in bins, at 1308.9 s and 695.0 s against 1756.2 s."
 kind = "alternative-option"
-status = "superseded-by:default-shower-route"
+status = "removed"
 baseline = "ntsim-spectral-basis/electron-100GeV-reference"
 cases = [
   "ntsim-spectral-basis/electron-100GeV-reference",

@@ -92,13 +92,10 @@ the steps (cProfile of the route before the batched atlas queries) 2051 s and 19
 
 1. **Time origin** per OM: `earliest_element_arrival` over all steps at the
    fastest group speed, or the caller's `time_origin_ns`.
-2. **Order 0 for all OMs**: with `ballistic_method="ring"` (`MuonTransport`)
-   charge and bins of every OM from `direct_ring` on the original steps
-   (`direct-ring.md`); otherwise prepared first-entry charge on all original
-   steps with the supplied OM sphere at every distance. Extinction and the
-   optical clock end at the actual entry. Bins are deferred until selection
-   and evaluated once per requested batch. A detector without surface
-   geometry retains the mathematical point model.
+2. **Order 0 for all OMs**: charge and bins of every OM from `direct_ring`
+   on the original steps (`direct-ring.md`), light counted at the first entry
+   into the OM sphere. A detector whose OMs are not spheres of one radius, or
+   non-uniform time bins, is refused (`direct_ring.require_ring`).
 3. **Preview** (`muon/preview.py`): steps are grouped (4 m cells, direction and
    beta classes) and the positive fluence atlas gives a cheap order 1 and >=2
    estimate per OM. It is an estimate, not a bound.

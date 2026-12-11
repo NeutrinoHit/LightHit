@@ -2,8 +2,11 @@
 
 `lighthit.TransportKernel(medium, detector, config)` (`transport.py`) holds a
 `SpectralMedium`, a `DetectorArray` and a `KernelConfig`, owns the radiative
-transfer tables, and transports sources. The shower and muon routes build
-sibling kernels from it (same medium and detector, their own frequency grids).
+transfer tables and transports an isotropic flash. The shower and muon routes
+build sibling kernels from it (same medium and detector, their own frequency
+grids). Scattered light is counted where it first enters the glass sphere of
+an OM: the detector needs `receiver_surface=SphereSurface(R)` with one common
+radius (`_receiver_contract`), otherwise the kernel raises.
 
 ## KernelConfig (`transport.py`, frozen dataclass)
 
@@ -13,7 +16,7 @@ sibling kernels from it (same medium and detector, their own frequency grids).
 | `relative_time_edges_ns` | `arange(-60, 745, 5)` | 5 ns bins relative to each OM's time origin |
 | `wavelength_nodes` | 32 | Gauss-Legendre wavelength nodes of orders 1 and >=2 and of the tables (nine until 0.3.0a4: `accuracy.md`, Wavelength quadrature) |
 | `wavelength_range_nm` | None | None: the medium's full range |
-| `scattering_degree` | 24 | Henyey-Greenstein (HG) truncation L |
+| `scattering_degree` | 96 | Henyey-Greenstein (HG) truncation L |
 | `source_degree` | 32 | source/output multipole degree (`SolverSettings.spatial_degree`) |
 | `azimuthal_degree` | 4 | largest \|m\| kept when compiling an axial source |
 | `cell_m` | 0.12 | axial compile cell; tracks are split at `max(cell_m, 0.25)` |
@@ -28,9 +31,9 @@ sibling kernels from it (same medium and detector, their own frequency grids).
 | `detail_threshold_pe` | None | event routes compute in detail every OM whose estimate reaches this; None: `threshold_pe`; must be finite and >= 0; no effect at or above `threshold_pe` (below) |
 | `cache_directory` | None | None: tables only in memory |
 | `cache_policy` | "build" | "build" builds missing tables during transport; "require" raises `FileNotFoundError` |
-| `spectral_folded_cache` | "auto" | use a folded cache found on disk; True requires one; False disables |
-| `allow_experimental` | False | needed for methods flagged experimental |
-| `readout_omega_per_ns` | None | denser readout grid of every route (`transport`, hybrid, shower, muon); must end at the table cutoff |
+| `readout_omega_per_ns` | None | denser readout grid of every route (`transport`, shower, muon); must end at the table cutoff |
+| `receiver_vertex` | None | `ReceiverVertexConfig` of the first-entry tables; None: its defaults |
+| `first_entry_tables` | None | directory of the order-1 glass tables (q1-reference, q1-adaptive, geometry, q1-bands); the manifests set it |
 
 `kernel.acceptance()` measures the Legendre coefficients of the OM acceptance up
 to `max(2*scattering_degree, 64)`. It raises if the response is not band-limited
@@ -58,22 +61,21 @@ completion rounds and applies `report` to its result (`event-and-laser.md`).
 The RTE is solved in k-space for each wavelength band (`angular.py`: free
 Legendre moments with a Miller backward recurrence, tridiagonal solve with an
 exact free-streaming tail; HG eigenvalues `mu_s g^l` up to L) and inverted to
-radius. Two table kinds exist, both stored per wavelength as cubic splines in
-log r of coefficients divided by `exp(-mu_a r)/(4 pi r^2)`, with the flight
-phase `exp(-i omega r / v)` removed:
-
-* **multipole** (`cache.ResponseCache`, file `transport-<key>.npz`): moments
-  `M_l(r, omega)` for isotropic OMs and the flash path;
-* **directional** (`directional.DirectionalCache`, file
-  `directional-<key>.npz`): `t_(l lambda |mu|)(r, omega)` for OMs with a
-  measured angular acceptance (rows `lambda <= L_A` of the m-block resolvent),
-  both scattered orders (exactly 1 at finite L, and >=2).
+radius. The table is stored per wavelength as cubic splines in log r of
+coefficients divided by `exp(-mu_a r)/(4 pi r^2)`, with the flight phase
+`exp(-i omega r / v)` removed: the first-entry directional table
+(`directional.DirectionalCache`, file `directional-<key>.npz`),
+`t_(l lambda |mu|)(r, omega)` counted at the first entry into the glass sphere
+(rows `lambda <= L_A` of the m-block resolvent), both scattered orders (exactly
+1 at finite L, and >=2). Order 1 of the event routes reads the glass tables of
+`first_entry_tables` instead (`receiver-first-entry.md`).
 
 **Cache keys** (`_cache_key`, `_directional_cache_key`). `sha256` (first 20
 hex digits) of: the band's medium constants without the provenance label
 (`_band_key`: the node wavelength, absorption, scattering, g, group index),
 the solver settings, the omega list, radial range and node count,
-`phase="flight"`; directional keys add the acceptance degree. Each table
+`phase="flight"`; directional keys add the acceptance degree and the receiver
+contract (radius, vertex numerics, scattering degree). Each table
 belongs to one wavelength node, and the >=2 pack key lists the directional
 keys of all nodes, so changing `wavelength_nodes` or `wavelength_range_nm`
 moves the nodes and changes every key. Not in any key: the angular backend,
@@ -96,13 +98,12 @@ contract_matches`, `muon-route.md`).
 
 ## build()
 
-`kernel.build(wavelengths_nm=None, *, method="auto", source=None, force=False,
+`kernel.build(wavelengths_nm=None, *, source=None, force=False,
 progress=None, ge2=True)` builds the tables a transport will read, regardless of
 `cache_policy`, writes them atomically and writes `cache-manifest.json`.
 
-* `source=` decides the method and wavelengths exactly (a monochromatic flash
-  needs its own line and the multipole table; element sources the directional
-  table when the OM acceptance has degree >= 1).
+* `source=` decides the wavelengths exactly (a monochromatic flash needs its
+  own line; other sources the kernel's wavelength quadrature).
 * When the directional tables of every kernel wavelength were built, the kernel
   has a `cache_directory` and `ge2` is true, `build()` also prepares the order
   >=2 pack over all frequencies (below). The directional tables then leave
@@ -129,33 +130,21 @@ the kernel; without a path it returns the kernel's store.
 
 ## Transport paths
 
-* `kernel.transport(source)`:
-  * `IsotropicFlash` -> `_transport_isotropic`: multipole table at the flash
-    wavelength(s). Order 0 exact ballistic with the callable acceptance; order 1
-    the exact full-HG physical-time integral (`single.single_bins`) when the
-    acceptance is constant, otherwise the finite-L multipole first order;
-    order >=2 from the table. The acceptance is contracted up to
-    `source_degree` without the bandwidth check. With
-    `scattered_receiver="first-entry"` the flash is counted at the first entry
-    into the glass instead: first-entry directional table at source degree 0
-    for orders 1 and >=2, direct flux into the sphere for order 0
-    (`event-and-laser.md`, Receiver of the flash).
-  * a straight `CherenkovTrack` with a frozen cone (Numba) -> `_track_transport`.
-  * element sources -> `_transport_directional` when the cone is spectral or the
-    acceptance degree is >= 1 (zero-frequency pass for every OM, full frequencies
-    for active OMs), else `_transport_axial` on the multipole table. A folded
-    cache (`build_folded_directional`) found on disk is used automatically for
-    frozen cones (`spectral_folded_cache="auto"`).
+* `kernel.transport(flash)`: an `IsotropicFlash` only (`_flash_receiver.py`),
+  counted at the first entry into the glass: direct flux into the sphere for
+  order 0, the first-entry directional table at source degree 0 for orders 1
+  and >=2 (`event-and-laser.md`, Receiver of the flash). Any other source
+  raises `TypeError`: showers, muons and events go through `ShowerTransport`,
+  `MuonTransport` and `EventTransport`.
 * `kernel.transport_prompt(source, config=PromptConfig())` -> `prompt.py`:
-  orders 0 and 1 in physical time, no tables (see `shower-route.md`).
-* `kernel.transport_hybrid(source, frequency_nodes=65, ...)`: orders 0 and 1 from
-  the prompt solver, order >=2 per band from the directional tables, or with
-  `ge2_basis=ShowerBasis()` from `shower_basis.transport_hybrid_basis` (the
-  per-band route that the shower route replaces).
+  orders 0 and 1 in physical time (see `shower-route.md`). Its order 0 is the
+  point-module quadrature, or none with `ballistic_method="external"` (the
+  routes add the direct ring).
 
 ## Responses and readout
 
-`TransportResponse`, `HybridTransportResponse` and `PromptTransportResponse`
+`TransportResponse`, `HybridTransportResponse` (shower, muon and event routes)
+and `PromptTransportResponse`
 share the reading interface (`README.md`, Reading a response):
 `charge_pe`, `charge_components_pe` (OM, 3), `bins_pe`, `components_pe`
 (OM, bin, 3), `active`, `time_origin_ns`, `relative_time_edges_ns`,
@@ -172,54 +161,19 @@ A sum over frequencies spaced by `d_omega` repeats in time every
 than the default 805 ns window. `readout.readout_bins`, used by
 `kernel.transport` for the Fourier-derived orders, therefore interpolates the
 demodulated spectrum onto `readout_omega_per_ns` (cubic spline of the real and
-imaginary parts, as the hybrid routes do for order >=2) and warns
+imaginary parts, as the shower and muon routes do for order >=2) and warns
 (`RuntimeWarning`) when the window is longer than the period of the grid it
 reads out on. The spline resolves waveforms much shorter than the table period
 (a 20 ns exponential keeps its charge to 0.5 %); a tail comparable to half the
 period is attenuated (an 80 ns exponential loses 10 %).
 
-## Direct light on the OM sphere (`ballistic_interval`)
+## Direct light on the OM sphere
 
-Order 0 of spectral elements (`ballistic_interval`, used by the shower, muon
-and event routes) uses `DetectorArray.receiver_surface` for every element-OM
-pair. The BGVD sphere radius is read from geometry, separately from the
-collection area. Distance and source-size switches have been removed.
-`BallisticIntervalConfig(receiver_mode="point")` explicitly requests a point
-receiver for comparisons. Surface mode refuses a detector without geometry.
-
-A short step lights a thin conical shell. At one wavelength the rays through
-the OM centre leave the step from one point, so a point receiver counts the
-whole shell when it passes the centre and nothing when it misses it. The rays
-crossing the sphere leave the step from a window of half-width `R/sin(theta)`
-around that point, weighted by the semicircle law of the sphere's chords
-across the cone surface; the charge of an element is the part of this window
-inside the element (the hard window `[0, L)` of the point receiver). This is
-the leading order in `R/rho`: attenuation, acceptance and arrival time stay
-those of the centre ray, attenuation is taken to the centre (the reference
-plane of the effective area), and a step whose line passes through the sphere
-(`rho < R`) is not described. Collinear pieces of a straight track tile their
-windows, so splitting a track does not change its charge. The support in
-phase index widens by the angular radius of the sphere, and the two inner
-indices where the window starts to leave the element at either end split the
-spectral panels.
-
-Measured against an independent integration of the rays from every emission
-point and wavelength that cross the sphere, on the 6 GeV muon passing OM 267
-at 1.76 m: OM 267 59.70 pe against 59.65 pe, OMs 266 and 268 within 1.2 %;
-farther OMs of showers agree within 0.1 % (`finite-receiver-order0` in the
-registry; numbers and the photon Monte-Carlo comparison in `accuracy.md`).
-The former 50 m and 8000-element switches are historical. Every pair now
-uses the supplied surface. The standalone leading integral described above
-retains its centre-ray approximation. The shower and muon event routes use
-`first_entry_ballistic` instead (`direct-first-entry.md`).
-The earlier sphere-everywhere measurements cost 10-14 times the point-receiver
-order-0 time because a far short step reaches the sphere over a wider spectrum.
-The current implementation rejects impossible pairs with conservative signed
-distances to the limiting cone lines before the trigonometric support test.
-For a tabulated OM response it evaluates linear QE times exponential linear
-transmission exactly; opaque response callables retain verified cubic panels.
-This reduces the saved 100 GeV electron's all-sphere charge calculation from
-8.93 to 2.79 s on Mac, one thread (`accuracy.md`).
+Order 0 of the shower, muon and event routes is the direct ring
+(`direct_ring.py`, `direct-ring.md`): the central ray of each element-OM pair
+times the solid angle of the OM sphere. It needs one common glass radius and
+uniform time bins; `direct_ring.require_ring` raises a `ValueError` naming
+the reason otherwise.
 
 ## Near passes (`near_field.py`)
 
@@ -255,10 +209,10 @@ to within one basis cell (0.12-0.25 m) for shower basis points.
 | Module | Role | Status |
 |---|---|---|
 | `angular.py`, `_angular_numba.py` | k-space angular solve (table building) | internal |
-| `cache.py` | multipole tables, acceptance coefficients | core |
+| `cache.py` | acceptance coefficients, radial and frequency grid | core |
 | `directional.py`, `_directional_numba.py` | directional tables and their fused Numba apply | core |
 | `green.py` | `SolverSettings` (hashed into keys), `PointGreenSolver` single-band point Green spectra | settings core; solver optional |
-| `single.py`, `single_fast.py` | exact full-HG single scattering for point flashes | internal (flash path) |
+| `single.py`, `single_fast.py` | exact full-HG single scattering of a point source | references, readout |
 | `readout.py` | spectra to bins | core |
 | `near_field.py` | order >=2 of source points closer than the radial minimum (clamp) | core |
 | `medium.py`, `model.py` | `Medium`, `SpectralMedium`, `WavelengthQuadrature`, `DetectorArray` | core |

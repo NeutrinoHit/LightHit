@@ -24,8 +24,8 @@ atlases and checks. It consumes the serialized model without private optical
 provider imports. Repeat the same command to resume, use `--plan` to inspect
 it, or `--output ... --check` to verify a finished bundle. The final manifests
 use relative paths. See [the complete recipe and validation scope](../../docs/build-receiver-bundle.md).
-The individual builders below remain useful for centre-reference bundles
-and addressed component preparation.
+The individual builders below remain useful for addressed component
+preparation.
 
 ## Build order
 

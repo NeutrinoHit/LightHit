@@ -40,7 +40,7 @@ notes = [
 The default routes keep a coarse order-1 charge for inactive OMs. point-order1-screening reruns the 100-250 m point-source OMs with screen=False and threshold_pe=0 at the shower route's fine angular resolution, to distinguish this numerical approximation from a transport deficit. On the corrected 350-600 nm water (2026-10-20), LH/MC in order 1 changes from 0.734 to 0.878 at 130-170 m (fine -1.25 MC sigma), and from 0.857 to 1.059 at 170-250 m (+0.51 sigma). Ratio errors measured from 2026-10-20 include the LH/MC factor; the fractional MC errors are recorded separately.
 """,
   """
-Order 0 is integrated over the continuous spectrum (ballistic_interval) and is the same with either quadrature; the references of the registry (original-step orders 0 and 1, per-band order >=2) use the kernel's own nodes, so they could not see this error.
+Order 0 was integrated over the continuous spectrum (ballistic_interval, since replaced by the direct ring, also on the continuous spectrum) and is the same with either quadrature; the references of the registry (original-step orders 0 and 1, per-band order >=2) use the kernel's own nodes, so they could not see this error.
 """,
   """
 The muon's primary order 1 comes from the q1 atlas built over 82 nodes (primary_spectral_quadrature) and never had the error; its event moves only from 0.925 to 0.939. 15.5 % of the muon's light is emitted outside NTSim's world cylinder with the 100 m margin, where the Monte Carlo creates no photons; the case drops those steps on the LightHit side as well (no visible change).

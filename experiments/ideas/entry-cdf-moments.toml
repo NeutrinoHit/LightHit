@@ -20,7 +20,8 @@ notes = [
 ]
 
 [code]
-modules = ["lighthit._surface_ballistic_time", "lighthit._surface_ballistic_bins"]
+removed = ["lighthit._surface_ballistic_time", "lighthit._surface_ballistic_bins"]
+modules = []
 functions = ["angular_integral", "deposit_h", "make_basis"]
 options = ["experimental bounded cubic-acceptance arc CDF; exact-quadrature fallback; production route unchanged"]
 scripts = ["experiments/harness/entry_cdf.py", "experiments/harness/cases_entry_cdf.py"]

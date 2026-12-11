@@ -20,8 +20,9 @@ notes = [
 ]
 
 [code]
+removed = ["scripts/direct_ring/point_scan.py", "scripts/direct_ring/compare_route.py"]
 modules = ["lighthit.direct_ring", "lighthit._direct_ring_numba"]
 functions = ["direct_ring"]
-options = ["ShowerConfig() = ShowerConfig(direct='ring', ring=RingConfig(), cells=EmissionCells())", "PromptConfig(ballistic_method='external')"]
-scripts = ["scripts/direct_ring/point_scan.py", "scripts/direct_ring/compare_route.py"]
+options = ["ShowerConfig() = ShowerConfig(ring=RingConfig(), cells=EmissionCells())", "PromptConfig(ballistic_method='external')", "the only order 0 of the routes since 2026-12-11 (direct_ring.require_ring refuses other kernels)"]
+scripts = []
 tests = ["tests/test_direct_ring.py"]
