@@ -12,6 +12,20 @@ classDiagram
     rho : np.ndarray
     eta : np.ndarray
   }
+  class FreeRecurrence {
+    moments : np.ndarray
+    ratios : np.ndarray
+    positive : np.ndarray
+    k_per_m : np.ndarray
+    z : np.ndarray
+    rho : np.ndarray
+    eta : np.ndarray
+    f0 : np.ndarray
+  }
+  class LegendreNorms {
+    moment : np.ndarray
+    ratio : np.ndarray
+  }
   class FreeMoments {
     moments : np.ndarray
     ratios : np.ndarray
@@ -28,6 +42,11 @@ classDiagram
   class RaisedRatios {
     ratios : np.ndarray
     singular : np.ndarray
+  }
+  class LowOrders {
+    ballistic : np.ndarray
+    first : np.ndarray
+    first_error : list
   }
   class KQuadrature {
     k_per_m : np.ndarray
@@ -110,6 +129,9 @@ flowchart LR
     angular_legendre_coupling[legendre_coupling]
     angular_coupling_coefficients[coupling_coefficients]
     angular_minimal_solution_decay[minimal_solution_decay]
+    angular_miller_start_degree[miller_start_degree]
+    angular_legendre_norms[legendre_norms]
+    angular_free_recurrence[free_recurrence]
     angular_free_moments_and_ratios[free_moments_and_ratios]
     angular_free_moments_numpy[free_moments_numpy]
     angular_forward_recurrence[forward_recurrence]
@@ -151,6 +173,7 @@ flowchart LR
   end
   subgraph single [single]
     single_hg_phase[hg_phase]
+    single_unscattered_fluence[unscattered_fluence]
     single_spheroid_rule[spheroid_rule]
     single_path_rate_numpy[path_rate_numpy]
     single__path_rate_numpy_scalar[_path_rate_numpy_scalar]
@@ -182,7 +205,9 @@ flowchart LR
   angular_FreeMoments([angular.FreeMoments])
   _angular_numba_free_moments_numba --> _angular_numba__nodewise
   _angular_numba_free_moments_numba --> angular_FreeMoments
-  _angular_numba_free_moments_numba --> angular_minimal_solution_decay
+  _angular_numba_free_moments_numba --> angular_free_recurrence
+  _angular_numba_free_moments_numba --> angular_legendre_norms
+  _angular_numba_free_moments_numba --> angular_miller_start_degree
   angular_angular_components --> angular_check_degree
   angular_angular_components --> angular_complex_extinction
   angular_angular_components --> angular_extend_above_truncation
@@ -191,6 +216,7 @@ flowchart LR
   angular_angular_components --> angular_solve_tail_system
   angular_coupling_coefficients --> angular_check_degree
   angular_dense_finite_rank_reference --> angular_check_degree
+  angular_dense_finite_rank_reference --> angular_complex_extinction
   angular_dense_finite_rank_reference --> angular_scattering_eigenvalues
   angular_free_moments_and_ratios --> angular__checked_wavenumbers
   angular_free_moments_and_ratios --> angular_check_angular_backend
@@ -199,13 +225,16 @@ flowchart LR
   angular_free_moments_numpy --> angular__checked_wavenumbers
   angular_free_moments_numpy --> angular_check_degree
   angular_free_moments_numpy --> angular_forward_recurrence
+  angular_free_moments_numpy --> angular_free_recurrence
+  angular_free_moments_numpy --> angular_legendre_norms
   angular_free_moments_numpy --> angular_miller_ratios
-  angular_free_moments_numpy --> angular_minimal_solution_decay
+  angular_free_recurrence --> angular_minimal_solution_decay
   angular_free_tail_ratios_m --> angular__checked_wavenumbers
   angular_free_tail_ratios_m --> angular_check_degree
   angular_free_tail_ratios_m --> angular_free_moments_and_ratios
   angular_free_tail_ratios_m --> angular_raise_azimuthal_order
   angular_free_tail_ratios_m --> angular_tail_ratios_continued_fraction
+  angular_miller_ratios --> angular_miller_start_degree
   angular_resolvent_rows --> angular_check_degree
   angular_resolvent_rows --> angular_complex_extinction
   angular_resolvent_rows --> angular_extend_above_truncation
@@ -220,6 +249,7 @@ flowchart LR
   angular_tail_ratios_continued_fraction --> angular__checked_wavenumbers
   angular_tail_ratios_continued_fraction --> angular_check_degree
   angular_tail_ratios_continued_fraction --> angular_coupling_coefficients
+  angular_tail_ratios_continued_fraction --> angular_miller_start_degree
   angular_tail_ratios_continued_fraction --> angular_minimal_solution_decay
   green_PointGreenSolver_solve --> green_SolverSettings_quadrature
   green_PointGreenSolver_solve --> green__checked_geometry
@@ -227,6 +257,7 @@ flowchart LR
   green_PointGreenSolver_solve --> green_multiple_scattering_spectrum
   green_PointGreenSolver_solve --> green_spatial_weights
   green_SolverSettings_quadrature --> green_taper
+  green_ballistic_spectrum --> single_unscattered_fluence
   green_exact_low_orders --> green_ballistic_spectrum
   green_exact_low_orders --> single_single_spectrum
   green_multiple_scattering_spectrum --> angular_angular_components
@@ -237,6 +268,7 @@ flowchart LR
   readout_time_bins --> readout_inverse_bins
   readout_time_bins --> readout_readout_diagnostics
   readout_time_bins --> single_single_bins
+  readout_time_bins --> single_unscattered_fluence
   single__path_rate_backend --> single__check_single_backend
   single__path_rate_numpy_scalar --> single_path_rate_numpy
   single_fast_single_scattering_path_rate --> single_fast__hg_phase_scalar
@@ -245,10 +277,12 @@ flowchart LR
   single_single_bins --> single__path_rate_backend
   single_single_bins --> single__quadrature_geometry
   single_single_bins --> single_spheroid_rule
+  single_single_bins --> single_unscattered_fluence
   single_single_quadrature_backend --> single__path_rate_backend
   single_single_scattering_rate --> single_path_rate_numpy
   single_single_scattering_rate --> single_spheroid_rule
   single_single_spectrum --> single__path_rate_backend
   single_single_spectrum --> single__quadrature_geometry
   single_single_spectrum --> single_spheroid_rule
+  single_single_spectrum --> single_unscattered_fluence
 ```

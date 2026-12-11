@@ -14,7 +14,7 @@ Gaussian of width :math:`\sigma`, the exact cumulative light
 ==============================  ================================================
 step                            figure
 ==============================  ================================================
-3-4. quadrature, resolution     :func:`frequency_weights`: :math:`w_i` and
+3-4. quadrature, resolution     :func:`resolution_weights`: :math:`w_i` and
                                 :math:`w_i e^{-\sigma^2\omega_i^2/2}`
 1-4. bins of a known pulse      :func:`known_pulse`: :func:`~lighthit.readout.inverse_bins`
                                 against the exact bins, with and without
@@ -92,9 +92,9 @@ def pulse_cumulative(time_ns: np.ndarray, tau_ns: float, sigma_ns: float = 0.0) 
             * ndtr(time_ns / sigma_ns - sigma_ns / tau_ns))
 
 
-def frequency_weights(omega_per_ns: np.ndarray, *,
-                      sigma_ns: tuple[float, ...] = (0.0, 1.0, 3.0),
-                      ax: "Axes | None" = None) -> "Figure":
+def resolution_weights(omega_per_ns: np.ndarray, *,
+                       sigma_ns: tuple[float, ...] = (0.0, 1.0, 3.0),
+                       ax: "Axes | None" = None) -> "Figure":
     r"""Steps 3-4: trapezoid weights :math:`w_i` times the resolution factor :math:`e^{-\sigma^2\omega^2/2}`.
 
     Parameters
@@ -111,7 +111,7 @@ def frequency_weights(omega_per_ns: np.ndarray, *,
 
     Example
     -------
-    >>> len(frequency_weights(np.linspace(0.0, 1.2, 65)).axes)
+    >>> len(resolution_weights(np.linspace(0.0, 1.2, 65)).axes)
     1
     """
     figure, ax = new_axes(ax)
@@ -211,7 +211,7 @@ def grid_period(omega_per_ns: np.ndarray, readout_omega_per_ns: np.ndarray,
         warnings.simplefilter("ignore", RuntimeWarning)
         table = readout.readout_bins(omega_per_ns, spectrum, edges_ns)[0]
     spline = readout.readout_bins(omega_per_ns, spectrum, edges_ns,
-                                  readout_omega=readout_omega_per_ns)[0]
+                                  readout_omega_per_ns=readout_omega_per_ns)[0]
     exact = np.diff(pulse_cumulative(edges_ns, tau_ns))
     ax.step(centres_ns, table / width_ns, where="mid",
             label=f"table grid, {len(omega_per_ns)} frequencies, period {period_ns:.0f} ns")

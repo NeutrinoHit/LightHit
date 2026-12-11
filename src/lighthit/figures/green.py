@@ -13,9 +13,11 @@ green 2-3. inverse transform        :func:`k_integrand`: contribution of each
                                     :math:`k` to :math:`G_{\ge2}`
 green 4. order 1 (single)           :func:`first_order_rate`:
                                     :math:`d\Phi_1/dt`
-green 5. spectra                    :func:`spectrum`: :math:`|G_n(\omega)|` by
+green 3-5. spectra                  :func:`spectrum`: :math:`|G_n(\omega)|` by
                                     order and distance
 readout 6. time bins                :func:`time_response`: the orders in time
+readout 6. two media                :func:`media_comparison`: all orders in
+                                    time, one line style per medium
 ==================================  ==============================================
 """
 from __future__ import annotations
@@ -259,7 +261,7 @@ def first_order_rate(medium: "Medium", radius_m: float, *,
 
 
 def spectrum(result: "GreenResult", *, ax: "Axes | None" = None) -> "Figure":
-    r"""Green step 5: :math:`|G_n(\omega)|` of the three orders at every detector of a solve.
+    r"""Green steps 3-5: :math:`|G_n(\omega)|` of the three orders at every detector of a solve.
 
     Colours are the detectors, line styles the orders; order 0 is absent for
     a directed photon.
@@ -340,5 +342,53 @@ def time_response(profile: "TimeProfile", radius_m: np.ndarray, *,
     ax.set_xlabel("time after the emission, ns")
     ax.set_ylabel(r"light per ns, m$^{-2}$ ns$^{-1}$")
     ax.set_title(f"Green function in time, readout $\\sigma$ = {profile.sigma_ns:g} ns")
+    ax.legend(fontsize="small")
+    return figure
+
+
+def media_comparison(profiles: dict[str, "TimeProfile"], radius_m: np.ndarray, *,
+                     ax: "Axes | None" = None) -> "Figure":
+    r"""Readout step 6 in several media: the sum of the orders per ns against time.
+
+    Colours are the detectors, line styles the media.
+
+    Parameters
+    ----------
+    profiles : dict of str to lighthit.readout.TimeProfile
+        Bins of the same detectors and edges, by the name of the medium.
+    radius_m : (D,) array
+        Distances of the detectors, m (for the labels).
+    ax : matplotlib axes, optional
+
+    Returns
+    -------
+    matplotlib.figure.Figure
+
+    Example
+    -------
+    >>> from dataclasses import replace
+    >>> from lighthit.green import PointGreenSolver, SolverSettings
+    >>> from lighthit.medium import synthetic_medium
+    >>> edges_ns = np.arange(0.0, 400.0, 5.0)
+    >>> profiles = {}
+    >>> for name, medium in (("g = 0.9", synthetic_medium()),
+    ...                      ("g = 0.5", replace(synthetic_medium(), g=0.5))):
+    ...     result = PointGreenSolver(medium, SolverSettings.quick()).solve(
+    ...         np.linspace(0.0, 0.3, 7), [10.0, 0, 0], direction=None)
+    ...     profiles[name] = result.readout(edges_ns, 2.0)
+    >>> len(media_comparison(profiles, result.radii_m).axes)
+    1
+    """
+    figure, ax = new_axes(ax)
+    styles = ("-", "--", ":", "-.")
+    for (name, profile), style in zip(profiles.items(), styles):
+        for d, radius in enumerate(radius_m):
+            ax.step(profile.centers_ns, profile.rate_per_m2_ns[d], where="mid", linestyle=style,
+                    color=f"C{d}", label=f"{name}, r = {radius:g} m")
+    # bins with signed ringing below zero are left out of the logarithmic axis
+    ax.set_yscale("log", nonpositive="mask")
+    ax.set_xlabel("time after the emission, ns")
+    ax.set_ylabel(r"light per ns, m$^{-2}$ ns$^{-1}$")
+    ax.set_title("Green function in time, all orders")
     ax.legend(fontsize="small")
     return figure

@@ -150,7 +150,8 @@ off its ray.
 
 A real signal has `U(-omega) = conj U(omega)`, so
 `u(t) = (1/pi) Re int_0^inf U e^{-i omega t} d omega`. Per bin the time
-integral is exact, `Delta_j sinc(omega Delta_j / 2 pi) e^{-i omega t_j}`; a
+integral is exact, `Delta_j sinc(omega Delta_j / 2 pi) e^{-i omega tbar_j}`,
+with `tbar_j` the bin centre; a
 Gaussian resolution multiplies U by `e^{-sigma^2 omega^2/2}`; the integral over
 omega is the trapezoid rule on the grid (`inverse_bins`). A grid spaced by
 `d omega` repeats the waveform every `2 pi / d omega`: `readout_bins`
@@ -161,28 +162,46 @@ is inverted.
 
 ## Settings and their accuracy
 
-`scripts/green_settings.py` (2026-12-12) compares order >= 2 of the presets
-with a converged solution (L = 160, J = 640, k_max = 20 /m, panels 0.015 /m
-of 12 nodes) in the synthetic medium, omega = 0, 0.1, 0.3 rad/ns. Relative
-difference of the charge (omega = 0) / largest over the three frequencies:
+`scripts/green_settings.py` (2026-12-12) compares order >= 2 with a
+converged reference (L = 160, J = 640, k_max = 20 /m, panels 0.015 /m of 12
+nodes) in the synthetic medium, omega = 0, 0.1, 0.3 rad/ns, at 7 detectors.
+The reference itself differs from a finer one (L = 192, J = 768,
+k_max = 24 /m, panels 0.0125 /m) by at most 4e-5 in the charge and 1.1e-5
+in the spectra of a directed photon (1e-10 for an isotropic flash), so the
+entries below are all meaningful. Each entry is the signed relative
+difference of the charge (omega = 0), (G - G_ref)/G_ref, then the largest
+|G - G_ref|/|G_ref| over the three frequencies:
 
 | detector | quick | defaults | refined |
 |---|---|---|---|
-| directed, 9.5 m, 18 deg | 0.46 / 1.0 | 0.034 / 0.16 | 0.039 / 0.041 |
-| directed, 14.1 m, 45 deg | 0.14 / 0.20 | 7.7e-4 / 2.9e-3 | 2.1e-3 / 2.7e-3 |
-| directed, 10.4 m, 55 deg | 0.31 / 0.68 | 4.4e-4 / 0.016 | 7.8e-4 / 0.019 |
-| directed, 20 m, 90 deg | 0.14 / 4.4 | 8.2e-5 / 8.0e-4 | 4.1e-3 / 0.10 |
-| directed, 14.1 m, 135 deg | 0.041 / 6.5 | 1.4e-5 / 1.4e-3 | 8.4e-4 / 0.67 |
-| directed, 30.4 m, 171 deg | 5.8 / 10 | 0.18 / 1.7 | 0.053 / 2.9 |
-| directed, 10 m, 180 deg | 13 / 13 | 6.4e-4 / 2.1e-3 | 1.4 / 2.0 |
-| isotropic, all 7 detectors | <= 1.0e-4 / 8.3e-3 | <= 1.8e-7 / 1.9e-6 | <= 5.8e-8 / 2.6e-4 |
-| solve time, 7 detectors, directed / isotropic | 0.29 / 0.18 s | 1.50 / 0.32 s | 5.69 / 0.44 s |
+| directed, 9.5 m, 18 deg | -0.46 / 1.0 | -0.034 / 0.16 | -0.039 / 0.041 |
+| directed, 14.1 m, 45 deg | +0.14 / 0.20 | -7.7e-4 / 2.9e-3 | +2.1e-3 / 2.7e-3 |
+| directed, 10.4 m, 55 deg | -0.31 / 0.68 | -4.4e-4 / 0.016 | -7.8e-4 / 0.019 |
+| directed, 20 m, 90 deg | +0.14 / 4.4 | -8.2e-5 / 8.0e-4 | +4.1e-3 / 0.10 |
+| directed, 14.1 m, 135 deg | +0.041 / 6.5 | +1.4e-5 / 1.4e-3 | +8.4e-4 / 0.67 |
+| directed, 30.4 m, 171 deg | -5.8 / 10 | +0.18 / 1.7 | +0.053 / 2.9 |
+| directed, 10 m, 180 deg | +13 / 13 | +6.4e-4 / 2.1e-3 | +1.4 / 2.0 |
+| isotropic, all 7 detectors, largest | 1.0e-4 / 8.3e-3 | 1.8e-7 / 1.9e-6 | 5.8e-8 / 2.6e-4 |
+| solve time, 7 detectors, directed / isotropic | 0.26 / 0.10 s | 1.21 / 0.25 s | 4.44 / 0.29 s |
 
-(times on a loaded Mac). The defaults resolve a directed photon from
-45 to 180 degrees at 10-20 m; near the forward ray and far backward
-J = 160 is not enough, and a warning is given above `c = 0.98`. `refined`
-has L = 48 and is not more accurate than the defaults. `quick` is meant for
-an isotropic flash.
+(times on a loaded Mac). The same script changes one setting of the
+defaults at a time (directed photon, charge / largest):
+
+| detector | defaults | L = 160 | J = 320 | finer k grid |
+|---|---|---|---|---|
+| 9.5 m, 18 deg | -0.034 / 0.16 | -0.034 / 0.16 | -0.034 / 0.16 | +1.9e-3 / 2.3e-3 |
+| 30.4 m, 171 deg | +0.18 / 1.7 | +0.18 / 1.7 | +1.4e-4 / 2.4e-3 | +4.8 / 103 |
+| 10 m, 180 deg | +6.4e-4 / 2.1e-3 | +3.5e-5 / 2.1e-3 | +6.4e-4 / 2.1e-3 | +4.4 / 70 |
+
+(finer k grid: k_max = 20 /m, panels 0.015 /m of 12 nodes; J = 640 gives
+the same as J = 320). So three different settings limit the defaults: near
+the forward ray the grid in k (a warning is given above `c = 0.98`); far
+from the source J, which must exceed about k_max r, the largest argument of
+`j_l(kr)` that the k integral reaches (160 against 182 at 30.4 m); straight
+backward L. For the same reason a larger k_max alone needs a larger J: with
+k_max = 20 /m and J = 160 the backward points are several times off.
+`refined` (L = 48) is less accurate than the defaults at most of these
+points. `quick` is meant for an isotropic flash.
 
 ## Analytic checks
 
@@ -198,6 +217,12 @@ an isotropic flash.
   the solver agrees to 5e-5 at 12-15 m (mu_a = 0.05, mu_s = 1 /m), and kappa
   is within 2 % of the diffusion value `sqrt(3 mu_a mu_t)`
   (`test_far_field_is_the_diffusion_mode`);
+* the transform with l > 0: order 1 of a directed photon (g = 0.5, r = 5 m,
+  30 to 180 degrees), as h^(1)_l(k) of the angular system through the
+  spatial weights, against the coordinate-space integral of `single_spectrum`:
+  within 1.3e-3 at 30 degrees and 1.4e-4 beyond, the difference falling
+  ninefold from k_max = 12 to 20 /m
+  (`test_directed_order_one_through_the_k_transform`);
 * the isotropic real-space Green function of g = 0 against an independent
   sine-transform quadrature (`test_isotropic_real_space_against_infinite_sine_integral`);
 * the angular system against a dense quadrature in mu
@@ -212,9 +237,9 @@ an isotropic flash.
 ## Step by step
 
 `notebooks/green_function.ipynb` goes through the steps in the synthetic
-medium and then in the Baikal water at 450 nm. Its figures
-(`scripts/figures.py green_function`; those of the Baikal water are not in
-the repository):
+medium and ends with the time response in the Baikal water at 450 nm next
+to it. Its figures (`scripts/figures.py green_function`; the last one, with
+the Baikal water, is not in the repository):
 
 | Step | Figure |
 |---|---|
@@ -223,9 +248,9 @@ the repository):
 | green 1. quadrature in k | ![](figures/green_function/03-k-quadrature.png) |
 | green 2-3. integrand in k | ![](figures/green_function/04-k-integrand.png) |
 | green 4. order 1 | ![](figures/green_function/05-first-order-rate.png) |
-| green 5. spectra, isotropic flash | ![](figures/green_function/06-spectrum.png) |
-| green 5. spectra, directed photon at 55 deg | ![](figures/green_function/07-spectrum.png) |
-| readout 3-4. weights | ![](figures/green_function/08-frequency-weights.png) |
+| green 3-5. spectra, isotropic flash | ![](figures/green_function/06-spectrum.png) |
+| green 3-5. spectra, directed photon at 55 deg | ![](figures/green_function/07-spectrum.png) |
+| readout 3-4. weights | ![](figures/green_function/08-resolution-weights.png) |
 | readout 1-4. a known pulse | ![](figures/green_function/09-known-pulse.png) |
 | readout 5. period of the grid | ![](figures/green_function/10-grid-period.png) |
 | readout 6. time response, isotropic flash | ![](figures/green_function/11-time-response.png) |

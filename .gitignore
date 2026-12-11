@@ -52,5 +52,4 @@ notebooks/lighthit-demo-output/
 /docs/figures/water_and_om/*spectral-efficiency.png
 
 # Figures of the Green function in the private Baikal-GVD water (rendered locally by scripts/figures.py)
-/docs/figures/green_function/13-spectrum.png
-/docs/figures/green_function/14-time-response.png
+/docs/figures/green_function/*media-comparison.png

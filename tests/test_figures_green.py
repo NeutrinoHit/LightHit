@@ -39,7 +39,7 @@ def test_every_green_figure_draws():
 def test_every_readout_figure_draws_and_the_pulse_is_exact():
     omega = np.linspace(0.0, 1.2, 65)
     drawn = [
-        readout_figures.frequency_weights(omega),
+        readout_figures.resolution_weights(omega),
         readout_figures.known_pulse(np.linspace(0.0, 1.2, 321), np.arange(-20.0, 80.0, 2.0)),
         readout_figures.grid_period(omega, np.linspace(0.0, 1.2, 321),
                                     np.arange(-60.0, 745.0, 5.0)),
@@ -52,3 +52,16 @@ def test_every_readout_figure_draws_and_the_pulse_is_exact():
     direct = quad(lambda s: np.exp(-s / tau) / tau * norm.cdf((t - s) / sigma), 0, np.inf)[0]
     np.testing.assert_allclose(readout_figures.pulse_cumulative(np.array([t]), tau, sigma),
                                direct, rtol=1e-10)
+
+
+def test_media_comparison_draws_two_media():
+    from dataclasses import replace
+    edges_ns = np.arange(0.0, 400.0, 5.0)
+    profiles = {}
+    for name, medium in (("g = 0.9", synthetic_medium()),
+                         ("g = 0.5", replace(synthetic_medium(), g=0.5))):
+        result = PointGreenSolver(medium, SolverSettings.quick()).solve(
+            np.linspace(0.0, 0.3, 7), [[10.0, 0, 0], [20.0, 0, 0]], direction=None)
+        profiles[name] = result.readout(edges_ns, 2.0)
+    figure = green_figures.media_comparison(profiles, result.radii_m)
+    assert len(figure.axes[0].lines) == 4
