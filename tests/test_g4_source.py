@@ -121,7 +121,8 @@ def test_step_light_integrates_frank_tamm_along_the_step():
 
 
 def test_rows_give_the_integrated_light_of_their_steps():
-    from lighthit.g4_source import FINE_STRUCTURE, step_light
+    from lighthit.constants import FINE_STRUCTURE
+    from lighthit.g4_source import step_light
     from lighthit.sources import G4Shower
     rows = np.zeros(4, dtype=[("uid", "<i8"), ("x_m", "<f8"), ("y_m", "<f8"), ("z_m", "<f8"),
                               ("t_ns", "<f8"), ("beta", "<f8"), ("step_length_m", "<f8")])

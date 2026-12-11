@@ -23,8 +23,8 @@ from __future__ import annotations
 
 import numpy as np
 
+from ..constants import C_VACUUM_M_PER_NS
 from .. import vmf
-from ..medium import C_VACUUM_M_PER_NS
 from . import new_axes
 
 

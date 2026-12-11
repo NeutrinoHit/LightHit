@@ -9,7 +9,8 @@ from dataclasses import dataclass, field
 import numpy as np
 from time import perf_counter,process_time
 from numpy.polynomial.legendre import leggauss, legvander, legint, legval
-from ..medium import C_VACUUM_M_PER_NS
+
+from ..constants import C_VACUUM_M_PER_NS
 
 
 @dataclass
@@ -652,7 +653,6 @@ def _charge_pairs(rho,looks,a,b,density,nodes,edge_offsets,panel_offsets,edges,c
             value+=weight*difference;scale_log+=weight*lognorm[row]
         output[pair]=value*np.exp(scale_log)*density[pair]
     return output
-
 
 
 from .._directional_numba import _wigner_into as _ge2_wigner, _harmonics_into as _ge2_detector_harmonics

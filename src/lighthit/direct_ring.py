@@ -49,10 +49,9 @@ from time import perf_counter
 
 import numpy as np
 
+from .constants import C_VACUUM_M_PER_NS
 from . import vmf
 from ._direct_ring_numba import Clock, Numerics, Steps, Tables, order0
-
-C_M_PER_NS = 0.299792458
 
 
 @dataclass(frozen=True)
@@ -222,7 +221,7 @@ class RingTables:
             eg = np.interp(nodes, lam, self.eg)
             base = weights * eg / nodes ** 2
             n_sub.append(float((base * n).sum() / base.sum()))
-            vg.append(C_M_PER_NS / float((base * ng).sum() / base.sum()))
+            vg.append(C_VACUUM_M_PER_NS / float((base * ng).sum() / base.sum()))
             att = np.exp(-mu[None, :] * r[:, None])
             t0 = (base[None, :] * att).sum(axis=1)
             t2 = (base[None, :] / n[None, :] ** 2 * att).sum(axis=1)

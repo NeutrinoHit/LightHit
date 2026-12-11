@@ -41,9 +41,8 @@ import numpy as np
 
 from numba import njit
 
+from .constants import C_VACUUM_M_PER_NS
 from . import vmf
-
-C_M_PER_NS = 0.299792458
 
 
 @dataclass(frozen=True)
@@ -130,7 +129,7 @@ class CellFrame:
         """The frame :func:`merge` uses for ``elements``."""
         centre, axis, _, _ = _frame(elements)
         z = (elements.midpoints_m - centre) @ axis
-        delay = 0.5 * (elements.start_ns + elements.end_ns) - z / C_M_PER_NS
+        delay = 0.5 * (elements.start_ns + elements.end_ns) - z / C_VACUUM_M_PER_NS
         return cls(tuple(centre), tuple(axis), float(delay.min()))
 
     def vectors(self):
@@ -229,7 +228,7 @@ def merge(elements, cells: EmissionCells | None = None):
     z, u, v = rel @ axis, rel @ ua, rel @ va
     theta = np.arccos(np.clip(e.direction @ axis, -1, 1))
     phi = np.arctan2(e.direction @ va, e.direction @ ua)
-    delay = t_mid - z / C_M_PER_NS
+    delay = t_mid - z / C_VACUUM_M_PER_NS
     delay = delay - delay.min()
     inverse_beta = 1.0 / e.beta
     w_min = float(cells.min_fraction) * float(weight.sum())
@@ -362,7 +361,7 @@ def _step_quantities(elements, frame):
     z = rel @ axis
     theta = np.arccos(np.clip(elements.direction @ axis, -1, 1))
     phi = np.arctan2(elements.direction @ va, elements.direction @ ua)
-    delay = 0.5 * (elements.start_ns + elements.end_ns) - z / C_M_PER_NS - frame.delay_origin_ns
+    delay = 0.5 * (elements.start_ns + elements.end_ns) - z / C_VACUUM_M_PER_NS - frame.delay_origin_ns
     return z, rel @ ua, rel @ va, theta, phi, 1.0 / elements.beta, delay
 
 
@@ -418,7 +417,7 @@ def merge_sums(sums: CellSums, cells: EmissionCells | None = None, *, reference_
     theta = np.arccos(np.clip(mean_dir @ axis, -1, 1))
     phi = np.arctan2(mean_dir @ va, mean_dir @ ua)
     inverse_beta = np.sqrt(-s[:, 1] / W)
-    delay = s[:, 8] / W - z / C_M_PER_NS - sums.frame.delay_origin_ns
+    delay = s[:, 8] / W - z / C_VACUUM_M_PER_NS - sums.frame.delay_origin_ns
     w_min = float(cells.min_fraction) * float(W.sum())
 
     group = np.full(len(W), -1, np.int64)

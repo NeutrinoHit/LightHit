@@ -38,7 +38,8 @@ def main():
         parser.error('resolution requires positive z,tau,transverse,mu')
     import lighthit as lh, ntsim, numba
     from ntsim.LightTransport import bgvd_model_from_ntsim
-    from lighthit.axial_source import AxisFrame, VACUUM_M_PER_NS
+    from lighthit.axial_source import AxisFrame
+    from lighthit.constants import C_VACUUM_M_PER_NS
     from lighthit.axial_fast import _layout
     from lighthit.muon.muon_packets import partition_muon
     from lighthit.muon.joint_source import compile_joint_source
@@ -158,7 +159,7 @@ def main():
         options = dict(degree=32, azimuthal_degree=4, cell_m=.5, axial_order=3, transverse='stencil',
                        stencil_m=.2, stencil_threshold_m=.03, frame=frame, time_step_ns=.1, time_deposit='cubic',
                        channel_dtype=np.complex64, stencil_center='centroid', geometry_reference=geometry,
-                       axial_clock_ns_per_m=1/VACUUM_M_PER_NS)
+                       axial_clock_ns_per_m=1/C_VACUUM_M_PER_NS)
         warm = compile_axial_slices(geometry, omega_per_ns=omega, **options)
         apply_multi(band(0), warm, warm, positions[:1], looks[:1], alpha, np.ones(1), np.zeros(1), scales[:1, :1], radial_window_m=(3., 300.))
         del warm, tiny; gc.collect()

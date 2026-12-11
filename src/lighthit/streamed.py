@@ -53,13 +53,13 @@ from dataclasses import dataclass, field, replace
 
 import numpy as np
 
+from .constants import C_VACUUM_M_PER_NS, FINE_STRUCTURE
 from ._direct_ring_numba import Clock, Steps, Tables, order0
 from .direct_ring import RingConfig, ring_numerics, ring_tables, ring_unavailable, step_spread_angles
 from .emission_cells import CellFrame, CellSums, EmissionCells, SUM_COLUMNS, cell_sums, merge_sums
-from .g4_source import FINE_STRUCTURE, STEP_SPREAD
+from .g4_source import STEP_SPREAD
 from .sources import SpectralLightElements
 
-C_M_PER_NS = 0.299792458
 __all__ = ["StreamPlan", "StreamedShower", "StreamedMuon", "stream_elements", "streamed_showers",
            "streamed_sources", "streamed_clock", "particle_ancestry", "family_roots",
            "KEPT_COLUMNS", "SOFT_FAMILY", "muon_cells"]
@@ -120,10 +120,10 @@ class StreamPlan:
         max_phase = float(np.max(sample["phase_index"]))
         positions = np.ascontiguousarray(t.pos)
         distance = np.linalg.norm(positions[:, None, :] - vertices[None, :, :], axis=2)
-        provisional = np.min(times[None, :] + distance * group / C_M_PER_NS, axis=1)
+        provisional = np.min(times[None, :] + distance * group / C_VACUUM_M_PER_NS, axis=1)
         edges = np.asarray(kernel.config.relative_time_edges_ns, float)
         width = float(edges[1] - edges[0])
-        reach = float(np.max(np.min(distance, axis=1))) * max(group - 1.0, 0.0) / C_M_PER_NS
+        reach = float(np.max(np.min(distance, axis=1))) * max(group - 1.0, 0.0) / C_VACUUM_M_PER_NS
         margin = int(np.ceil((reach + float(early_margin_ns)) / width)) + 1
         num = ring_numerics(ring)
         centre, ax, u, v = frame.vectors()
@@ -133,7 +133,7 @@ class StreamPlan:
             components=int(components), reference_phase_index=float(reference_phase_index),
             soft_family_GeV=float(soft_family_GeV),
             max_phase=max_phase, light_per_m=float(2 * np.pi * FINE_STRUCTURE * 1e9),
-            flight_ns_per_m=group / C_M_PER_NS,
+            flight_ns_per_m=group / C_VACUUM_M_PER_NS,
             pos=c(t.pos), ori=c(t.ori), area=c(t.area), R=float(t.R), n=c(t.n), ng=c(t.ng),
             mu=c(t.mu), eg=c(t.eg), lam0=float(t.lam0), dlam=float(t.dlam), knots=c(t.knots),
             acc=c(t.acc), n_max=float(t.n_max), n_min=float(t.n_min), spec_max=float(t.spec_max),
@@ -222,7 +222,7 @@ def stream_elements(plan: StreamPlan, elements, component=None, family=None):
         out["earliest_ns"][k] = earliest_element_arrival(
             a["pos"], np.ascontiguousarray(part.start_m), np.ascontiguousarray(part.direction),
             np.ascontiguousarray(part.length_m), np.ascontiguousarray(part.start_ns),
-            a["flight_ns_per_m"] * C_M_PER_NS)
+            a["flight_ns_per_m"] * C_VACUUM_M_PER_NS)
         valid = part.beta * a["max_phase"] > 1
         if not np.any(valid):
             continue

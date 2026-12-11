@@ -2,9 +2,9 @@
 from pathlib import Path
 import json,hashlib
 import numpy as np
-from .track_first_primitive import TrackFirstAtlasStore
 
-C_M_PER_NS=.299792458
+from ..constants import C_VACUUM_M_PER_NS
+from .track_first_primitive import TrackFirstAtlasStore
 
 
 class FirstTimeBetaAtlas:
@@ -20,7 +20,7 @@ class FirstTimeBetaAtlas:
             if hashlib.sha256(data.read_bytes()).hexdigest()!=node['manifest_sha256']:raise ValueError('beta-time anchor changed')
             store=TrackFirstAtlasStore(root)
             if store.metadata['beta']!=node['beta']:raise ValueError('beta-time anchor parameter differs')
-            if not np.isclose(store.metadata['speed_m_per_ns'],node['beta']*C_M_PER_NS,rtol=64*np.finfo(float).eps,atol=0):
+            if not np.isclose(store.metadata['speed_m_per_ns'],node['beta']*C_VACUUM_M_PER_NS,rtol=64*np.finfo(float).eps,atol=0):
                 raise ValueError('beta-time anchor has another emission clock')
             self.stores.append(store)
         self.radii_m=self.stores[0].radii_m
@@ -94,7 +94,7 @@ def supported_time_part(kernel,part,position,normal,origin,edges,atlas):
     radial=delta-z[:,None]*axis;rho=np.linalg.norm(radial,axis=1);length=part.length_m;beta=part.beta
     lo=np.maximum(z-length,max(s.x_edges[0] for s in atlas.stores)*rho)
     hi=np.minimum(z,min(s.x_edges[-1] for s in atlas.stores)*rho)
-    clock=(part.end_ns-part.start_ns)/length;ideal=1/(beta*C_M_PER_NS)
+    clock=(part.end_ns-part.start_ns)/length;ideal=1/(beta*C_VACUUM_M_PER_NS)
     physical=np.isclose(-part.coefficient2*beta**2,part.coefficient0,rtol=1e-10,atol=0)
     usable=(rho>0)&physical&(abs(ideal-clock)*(hi-lo)/2<=1e-3)
     usable[usable]=atlas.supports_many(rho[usable],beta[usable],lo[usable],hi[usable])

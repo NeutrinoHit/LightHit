@@ -42,3 +42,11 @@ notebooks/lighthit-demo-output/
 # Experiment inputs and raw results (regenerate, do not commit)
 /experiments/inputs/
 /experiments/results/
+
+# Figures of the private Baikal-GVD calibration (rendered locally by scripts/figures.py)
+/docs/figures/water_and_om/*attenuation-lengths.png
+/docs/figures/water_and_om/*phase-function.png
+/docs/figures/water_and_om/*refractive-indices.png
+/docs/figures/water_and_om/*quadrature-nodes.png
+/docs/figures/water_and_om/*angular-acceptance.png
+/docs/figures/water_and_om/*spectral-efficiency.png

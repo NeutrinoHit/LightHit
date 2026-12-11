@@ -36,6 +36,8 @@ from dataclasses import replace
 
 import numpy as np
 
+from .constants import C_VACUUM_M_PER_NS
+
 try:
     from numba import get_num_threads, njit, prange
 except ImportError as exc:  # pragma: no cover
@@ -58,7 +60,7 @@ def earliest_element_arrival(receivers, starts, directions, lengths, start_ns,
     to the first element of the entire event.
     """
     result = np.empty(len(receivers), np.float64)
-    flight = float(group_index) / 0.299792458
+    flight = float(group_index) / C_VACUUM_M_PER_NS
     for receiver in prange(len(receivers)):
         earliest = np.inf
         for element in range(len(lengths)):
@@ -890,7 +892,6 @@ def _apply_multi(points, receivers, looks, channels0, channels2, scale0, scale2,
                     for w in range(nfreq):
                         result[index, w] += response[lam, w] * scale_phase[lam, w]
     return result
-
 
 
 @njit(cache=True, nogil=True, parallel=True)

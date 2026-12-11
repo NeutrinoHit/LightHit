@@ -14,7 +14,8 @@ from dataclasses import dataclass
 import numpy as np
 from numba import njit, prange
 
-from ..axial_source import AxisFrame, VACUUM_M_PER_NS
+from ..constants import C_VACUUM_M_PER_NS
+from ..axial_source import AxisFrame
 from ..axial_fast import _layout, _harmonics_into
 
 
@@ -164,7 +165,7 @@ def _compile_photon_histogram_streaming(source, wavelength_nm, phase_index, *, f
         return frame.centre_m+local_anchor @ basis
     def clock_anchor(keys):
         """Cell anchor clock from integer keys."""
-        return reference+keys[:, 0]*z_step/VACUUM_M_PER_NS+keys[:, 5]*tau_step
+        return reference+keys[:, 0]*z_step/C_VACUUM_M_PER_NS+keys[:, 5]*tau_step
     # Each accumulated value is mass, weighted position, direction, time,
     # squared radius and squared time. These track centroid moves explicitly.
     for lo in range(0, len(rows), chunk):
@@ -183,7 +184,7 @@ def _compile_photon_histogram_streaming(source, wavelength_nm, phase_index, *, f
             point = source.start_m[take]+(fraction*source.length_m[take])[:, None]*u
             local = frame.rotate(point-frame.centre_m)
             time = source.start_ns[take]+fraction*(source.end_ns[take]-source.start_ns[take])
-            tau = time-reference-local[:, 2]/VACUUM_M_PER_NS
+            tau = time-reference-local[:, 2]/C_VACUUM_M_PER_NS
             key = np.empty((len(take), ring_nodes, 6), np.int64)
             key[:, :, 0] = np.floor(local[:, 2]/z_step+.5).astype(np.int64)[:, None]
             key[:, :, 1] = np.floor(local_dirs[:, :, 2]/mu_step+.5).astype(np.int64)
@@ -311,7 +312,7 @@ def compile_photon_histogram(source, wavelength_nm, phase_index, *, frame=None,
             point = source.start_m[take]+(fraction*source.length_m[take])[:, None]*u
             local = frame.rotate(point-frame.centre_m)
             time = source.start_ns[take]+fraction*(source.end_ns[take]-source.start_ns[take])
-            tau = time-reference-local[:, 2]/VACUUM_M_PER_NS
+            tau = time-reference-local[:, 2]/C_VACUUM_M_PER_NS
             label = keys[offset:stop].reshape(len(take), ring_nodes, 6)
             label[:, :, 0] = np.floor(local[:, 2]/z_step+.5).astype(np.int64)[:, None]
             label[:, :, 1] = np.floor(local_dirs[:, :, 2]/mu_step+.5).astype(np.int64)
@@ -342,7 +343,7 @@ def compile_photon_histogram(source, wavelength_nm, phase_index, *, frame=None,
     position = anchor+position_mean; norm = np.linalg.norm(raw_mean, axis=1)
     if np.any(norm < 1e-12): raise ValueError('angular bins cancel; refine mu/phi bins')
     direction = raw_mean/norm[:, None]
-    clock_anchor = reference+clock_keys[:, 0]*z_step/VACUUM_M_PER_NS+clock_keys[:, 5]*tau_step
+    clock_anchor = reference+clock_keys[:, 0]*z_step/C_VACUUM_M_PER_NS+clock_keys[:, 5]*tau_step
     relative_clock = original_time-clock_anchor[clock_inverse]
     clock_mean = np.bincount(clock_inverse, weights=original_mass*relative_clock, minlength=nc)/clock_mass
     clocks = clock_anchor+clock_mean
@@ -468,7 +469,7 @@ def compile_joint_source(source, wavelength_nm, phase_index, *, z_step_m=0.5,
     local = frame.rotate(points-frame.centre_m)
     clocks = (source.start_ns[node_rows] + fractions
               * (source.end_ns[node_rows]-source.start_ns[node_rows]))
-    tau = clocks-reference-local[:, 2]/VACUUM_M_PER_NS
+    tau = clocks-reference-local[:, 2]/C_VACUUM_M_PER_NS
     directions = np.ascontiguousarray(frame.rotate(source.direction[node_rows]))
     labels = np.stack((local[:, 2], directions[:, 2], tau, local[:, 0], local[:, 1]), axis=1)
     quotient = labels/steps

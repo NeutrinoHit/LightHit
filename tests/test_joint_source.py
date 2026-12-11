@@ -5,7 +5,8 @@ import pytest
 from scipy.special import eval_legendre
 
 from lighthit.sources import SpectralLightElements
-from lighthit.axial_source import AxisFrame, VACUUM_M_PER_NS
+from lighthit.axial_source import AxisFrame
+from lighthit.constants import C_VACUUM_M_PER_NS
 from lighthit.axial_fast import _layout
 from lighthit.axial_source import real_spherical_harmonics
 from lighthit.muon.joint_source import compile_joint_source, compile_photon_histogram
@@ -68,14 +69,14 @@ def test_global_clock_shift_and_pose_invariance():
 def test_front_zero_residual_and_joint_correlation():
     s = source(); beta = np.ones(4); length = np.full(4, .01)
     position = np.array([[0., 0., z] for z in [0., 1., 2., 3.]])
-    start = position[:, 2]/VACUUM_M_PER_NS
+    start = position[:, 2]/C_VACUUM_M_PER_NS
     s = replace(s, start_m=position, direction=np.tile([0., 0., 1.], (4, 1)), length_m=length,
                 beta=beta, coefficient2=-s.coefficient0, start_ns=start,
-                end_ns=start+length/VACUUM_M_PER_NS)
+                end_ns=start+length/C_VACUUM_M_PER_NS)
     result = compile_joint_source(s, [450.], [1.35], frame=frame(), z_step_m=.5, tau_step_ns=.05)
     assert np.all(result.keys[:, 2] == 0)
     assert np.max(result.residual_variance_ns2) < 1e-28
-    np.testing.assert_allclose(result.times_ns, result.points_m[:, 2]/VACUUM_M_PER_NS, atol=2e-15)
+    np.testing.assert_allclose(result.times_ns, result.points_m[:, 2]/C_VACUUM_M_PER_NS, atol=2e-15)
     # Equal z but opposite mu/time remain distinct cells, not product marginals.
     paired = replace(s, start_m=np.zeros((4, 3)), direction=np.array([[0., 0., 1.], [0., 0., -1.]]*2),
                      start_ns=np.array([0., 2., 0., 2.]), end_ns=np.array([.03, 2.03, .03, 2.03]))

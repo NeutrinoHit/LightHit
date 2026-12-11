@@ -3,7 +3,8 @@ from types import SimpleNamespace
 from dataclasses import replace
 import numpy as np
 import lighthit as lh
-from lighthit.muon.first_time_beta import FirstTimeBetaAtlas,supported_time_part,C_M_PER_NS
+from lighthit.muon.first_time_beta import FirstTimeBetaAtlas,supported_time_part
+from lighthit.constants import C_VACUUM_M_PER_NS
 
 
 class UniformResponse:
@@ -37,7 +38,7 @@ def test_beta_parameter_preserves_physical_spectral_yield_and_time_mass():
 
 
 def test_beta_time_uses_actual_source_origin_and_keeps_residual_clock_guard():
-    beta=.9995;length=4.;clock=1/(beta*C_M_PER_NS)
+    beta=.9995;length=4.;clock=1/(beta*C_VACUUM_M_PER_NS)
     source=lh.SpectralLightElements(np.zeros((1,3)),np.array([[0.,0.,1.]]),np.array([length]),
         np.array([length]),np.array([-length/beta**2]),np.array([beta]),np.array([2.]),
         np.array([2.+length*clock]),np.array([0]),np.array([0]),cone_model='spectral')

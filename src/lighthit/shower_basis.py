@@ -18,6 +18,7 @@ from time import perf_counter
 
 import numpy as np
 
+from .constants import C_VACUUM_M_PER_NS
 from .sources import CherenkovTrack, G4Shower, SpectralLightElements, SyntheticShower
 
 __all__ = ["ShowerBasis", "Ge2KernelStore"]
@@ -584,7 +585,7 @@ def transport_hybrid_basis(kernel, source, basis, *, frequency_nodes=65,
     else:
         origins = (float(elements.start_ns[first])
                    + np.linalg.norm(positions - elements.start_m[first], axis=1)
-                   / (0.299792458 / fastest))
+                   / (C_VACUUM_M_PER_NS / fastest))
 
     charge = np.zeros((len(positions), 3))
     wavelengths = kernel.wavelength.wavelength_nm
@@ -1037,7 +1038,7 @@ def _transport_hybrid_spectral_basis(kernel, source, basis, *, frequency_nodes,
         first = int(np.argmin(elements.start_ns))
         origins = (float(elements.start_ns[first])
                    + np.linalg.norm(positions - elements.start_m[first], axis=1)
-                   / (0.299792458 / fastest))
+                   / (C_VACUUM_M_PER_NS / fastest))
     stage = perf_counter()
     prompt = kernel.transport_prompt(
         source, prompt_config, selection_extra_charge=charge[:, 2] + basis.apply_tolerance_pe,

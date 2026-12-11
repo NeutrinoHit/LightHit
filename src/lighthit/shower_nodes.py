@@ -86,9 +86,9 @@ import numpy as np
 from scipy.optimize import nnls
 from scipy.spatial import cKDTree
 
+from .constants import C_VACUUM_M_PER_NS
 from . import vmf
 from .band_fold import legendre_table
-from .medium import C_VACUUM_M_PER_NS
 from .sources import SpectralLightElements, light_axis
 
 #: File of the packaged basis in ``lighthit/assets``.

@@ -5,7 +5,8 @@ from typing import Callable
 
 import numpy as np
 
-from .g4_source import FINE_STRUCTURE, STEP_SPREAD, LightElements, SourceContract, step_light
+from .constants import C_VACUUM_M_PER_NS, FINE_STRUCTURE
+from .g4_source import STEP_SPREAD, LightElements, SourceContract, step_light
 from .hdf5_minimal import read_dataset
 
 
@@ -370,8 +371,8 @@ class CherenkovTrack:
             stationary = along - impact * ratio / np.sqrt(1.0 - ratio ** 2)
             emission_distance = np.clip(stationary, 0.0, float(self.length_m))
         distance = np.sqrt(impact ** 2 + (along - emission_distance) ** 2)
-        return (self.time_ns + emission_distance / (self.beta * 0.299792458)
-                + distance * float(group_index) / 0.299792458)
+        return (self.time_ns + emission_distance / (self.beta * C_VACUUM_M_PER_NS)
+                + distance * float(group_index) / C_VACUUM_M_PER_NS)
 
     def to_elements(self, *, step_m=0.5):
         start = np.asarray(self.start_m, float)
@@ -383,11 +384,11 @@ class CherenkovTrack:
         points = start[None, :] + offset[:, None] * direction[None, :]
         beta = np.full(count, self.beta)
         common = 2 * np.pi * FINE_STRUCTURE * 1e9 * length
-        times = self.time_ns + offset / (self.beta * 0.299792458)
+        times = self.time_ns + offset / (self.beta * C_VACUUM_M_PER_NS)
         return SpectralLightElements(
             points, np.broadcast_to(direction, (count, 3)), np.full(count, length),
             np.full(count, common), -np.full(count, common) / beta ** 2, beta,
-            times, times + length / (self.beta * 0.299792458),
+            times, times + length / (self.beta * C_VACUUM_M_PER_NS),
             np.arange(count), np.zeros(count, np.int64), self.reference_phase_index,
             {"source": "CherenkovTrack", "step_m": length}, self.cone_model)
 
@@ -496,10 +497,10 @@ class SyntheticShower:
         segment_length = max(0.01, 6 * longitudinal_sigma_m / len(z))
         length = np.full(len(z), segment_length)
         common = 2 * np.pi * FINE_STRUCTURE * 1e9 * charged_track_length_m * share
-        time = (z - z.min()) / (beta * 0.299792458)
+        time = (z - z.min()) / (beta * C_VACUUM_M_PER_NS)
         raw = SpectralLightElements(
             start, direction, length, common, -common / beta ** 2,
-            np.full(len(z), beta), time, time + length / (beta * 0.299792458),
+            np.full(len(z), beta), time, time + length / (beta * C_VACUUM_M_PER_NS),
             np.arange(len(z)), np.zeros(len(z), np.int64), reference_phase_index,
             {"source": "SyntheticShower", "seed": int(seed),
              "charged_track_length_m": float(charged_track_length_m),

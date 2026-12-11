@@ -10,6 +10,7 @@ from time import perf_counter, process_time
 from functools import lru_cache
 import numpy as np
 
+from ..constants import C_VACUUM_M_PER_NS
 from ..direct_ring import direct_ring, require_ring
 from ..prompt import PromptConfig
 from .primary_polyline import fit_primary_polyline, primary_spectral_quadrature
@@ -543,7 +544,7 @@ def transport_universal_primary(kernel, source, first_store, ge2_store, *, prima
     S=q1_pairs.take(compute[q1_pairs.om])
     time_fallbacks=0
     if len(S):
-        clock=clocks[S.i];beta=pieces.beta[S.i];ideal=1/(beta*.299792458)
+        clock=clocks[S.i];beta=pieces.beta[S.i];ideal=1/(beta*C_VACUUM_M_PER_NS)
         reference_clock=ideal if first_time_beta_atlas is not None else alpha0
         u=np.flatnonzero(abs(clock-reference_clock)*(S.hi-S.lo)/2<=1e-3)
         ok=np.zeros(len(S),bool);profiles=np.zeros((len(S),nb))

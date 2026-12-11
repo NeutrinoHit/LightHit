@@ -48,12 +48,12 @@ import json
 import numpy as np
 from numpy.polynomial import legendre as _legendre
 
+from .constants import C_VACUUM_M_PER_NS, FINE_STRUCTURE
 from .ballistic import ballistic_directional
 from .model import DetectorArray
 from .sources import (CherenkovTrack, G4Shower, SpectralLightElements,
                       SyntheticShower)
 
-C_M_PER_NS = 0.299792458
 #: Ring nodes deposited per compression range (bounds its hash table).
 _COMPRESS_RANGE_NODES = 1 << 18
 __all__ = ["PromptConfig", "PromptTransportResponse", "PromptComponent",
@@ -398,7 +398,7 @@ def _spectral_tables(kernel):
                            for w in wavelengths])
     mus = np.asarray(sample["scattering_per_m"], float)
     mua = np.asarray(sample["absorption_per_m"], float)
-    speed = C_M_PER_NS / np.asarray(sample["group_index"], float)
+    speed = C_VACUUM_M_PER_NS / np.asarray(sample["group_index"], float)
     phase = np.asarray(sample["phase_index"], float)
     s0w = weights * efficiency / wavelengths ** 2
     s2w = weights * efficiency / (wavelengths ** 2 * phase ** 2)
@@ -432,7 +432,7 @@ class _Segments:
 def _track_segments(track):
     direction = np.asarray(track.direction, float)
     direction = direction / np.linalg.norm(direction)
-    common = 2 * np.pi * 7.2973525693e-3 * 1e9  # photons / m / (nm^-1 lambda^-2)
+    common = 2 * np.pi * FINE_STRUCTURE * 1e9  # photons / m / (nm^-1 lambda^-2)
     beta = float(track.beta)
     return _Segments(
         np.asarray(track.start_m, float)[None, :], direction[None, :],
@@ -440,7 +440,7 @@ def _track_segments(track):
         np.array([-common / beta ** 2]),
         np.array([1.0 / (beta * track.reference_phase_index)]),
         np.array([float(track.time_ns)]),
-        np.array([1.0 / (beta * C_M_PER_NS)]))
+        np.array([1.0 / (beta * C_VACUUM_M_PER_NS)]))
 
 
 def _element_segments(elements):
@@ -537,7 +537,7 @@ def transport_prompt(kernel, source, config: PromptConfig | None = None, *,
         first = int(np.argmin(elements.start_ns))
         origins = (float(elements.start_ns[first])
                    + np.linalg.norm(positions - elements.start_m[first], axis=1)
-                   / (C_M_PER_NS / fastest_group))
+                   / (C_VACUUM_M_PER_NS / fastest_group))
         segments = _element_segments(elements)
         mode = config.element_method
         if mode == "auto":

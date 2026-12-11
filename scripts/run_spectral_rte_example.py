@@ -19,7 +19,7 @@ from numpy.polynomial.legendre import leggauss
 from scipy.special import eval_legendre
 
 import lighthit as lh
-from lighthit.medium import C_VACUUM_M_PER_NS
+from lighthit.constants import C_VACUUM_M_PER_NS
 from lighthit.single import hg_phase
 
 # The same public synthetic table the overview chapter uses, so that the two

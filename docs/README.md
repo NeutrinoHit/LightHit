@@ -42,6 +42,7 @@ tried ideas; these pages describe the code.
 ## Layers
 
 ```text
+constants.py, vmf.py, receiver.py            constants, direction spread, glass sphere
 sources.py, g4_source.py, hdf5_minimal.py      charged steps -> radiating elements
 model.py, medium.py, bgvd.py, geometry.py      medium, detector, BGVD adapter
 angular.py, cache.py, directional.py, green.py RTE in k-space -> cached tables

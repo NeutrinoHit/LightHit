@@ -6,7 +6,8 @@ import numpy as np
 import pytest
 
 import lighthit as lh
-from lighthit.g4_source import FINE_STRUCTURE, cherenkov_yield_per_m
+from lighthit.constants import FINE_STRUCTURE
+from lighthit.g4_source import cherenkov_yield_per_m
 from lighthit.receiver_vertex import ReceiverVertexConfig
 
 GLASS = lh.SphereSurface(.216)

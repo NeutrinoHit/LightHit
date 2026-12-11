@@ -15,6 +15,8 @@ from dataclasses import replace
 
 import numpy as np
 
+from ..constants import C_VACUUM_M_PER_NS
+
 __all__ = ["node_sources", "collapse", "apply_folded"]
 
 
@@ -144,7 +146,7 @@ def delay_groups(elements, *, prompt_delay_ns, cell_ns, window_end_ns, group_ind
     ``delay - (n_g,max - 1) |x - x0| / c``, so such steps (``beyond``) only add
     to the all-time charge. Returns ``(prompt_mask, [(mask, shift_ns)], beyond_mask)``.
     """
-    c = 0.299792458
+    c = C_VACUUM_M_PER_NS
     first = int(np.argmin(elements.start_ns))
     distance = np.linalg.norm(elements.start_m - elements.start_m[first], axis=1)
     delay = elements.start_ns - elements.start_ns[first] - distance / c

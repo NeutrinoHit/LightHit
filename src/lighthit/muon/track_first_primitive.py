@@ -14,6 +14,8 @@ separate analytic q1 bound controls omitted tails.
 from dataclasses import dataclass
 import numpy as np
 
+from ..constants import C_VACUUM_M_PER_NS
+
 
 def _checked_source_bounds(bounds, edges):
     """Accept only coordinate-scaled roundoff from (edge*rho)/rho."""
@@ -155,7 +157,7 @@ def build_track_first_rows(kernel, *, rho_m, orientations, beta, speed_m_per_ns,
         raise ValueError('builder needs tau start <=0 to anchor its arrival CDF')
     # Guarantee no arrival precedes zero in the canonical clock. Slower moving
     # sources require a different CDF anchor and are intentionally unsupported.
-    fastest_photon = .299792458 / kernel.medium.group_index.min()
+    fastest_photon = C_VACUUM_M_PER_NS / kernel.medium.group_index.min()
     if v <= fastest_photon:
         raise ValueError('emission speed must exceed every photon group velocity')
     count = len(directions)

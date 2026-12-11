@@ -38,6 +38,8 @@ from time import perf_counter
 import numpy as np
 from scipy.special import eval_legendre
 
+from .constants import C_VACUUM_M_PER_NS
+
 #: quadrature of the direct flux on the sphere
 DIRECT_POLAR_NODES = 24
 DIRECT_AZIMUTH_NODES = 16
@@ -152,7 +154,7 @@ def transport_flash_first_entry(kernel, source, *, method):
             "estimate above threshold; prepare a laser table covering the source-to-OM "
             f"distances (up to {float(np.max(radii[unsafe])):g} m)")
     fastest = min(kernel.medium.band(float(w)).group_index for w in wavelengths)
-    origins = source.time_ns + radii / (0.299792458 / fastest)
+    origins = source.time_ns + radii / (C_VACUUM_M_PER_NS / fastest)
     relative = spectrum * np.exp(-1j * omega[:, None] * origins[None, :])[:, :, None]
     edges = config.relative_time_edges_ns
     components = np.zeros((len(positions), len(edges) - 1, 3))

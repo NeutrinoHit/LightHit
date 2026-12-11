@@ -30,13 +30,12 @@ installed. Nothing here writes to the input file.
 from dataclasses import dataclass
 import numpy as np
 
+from .constants import C_VACUUM_M_PER_NS, FINE_STRUCTURE
 from .hdf5_minimal import read_dataset
 from .vmf import kappa_of_spread
 
 __all__ = ["LightElements", "SourceContract", "load_event", "cherenkov_yield_per_m", "step_light",
            "StepSpread", "STEP_SPREAD"]
-
-FINE_STRUCTURE = 7.2973525693e-3
 
 
 def cherenkov_yield_per_m(beta, phase_index, wavelength_low_nm, wavelength_high_nm,
@@ -132,7 +131,7 @@ class SourceContract:
     phase_index: float = 1.35
     wavelength_low_nm: float = 400.0
     wavelength_high_nm: float = 500.0
-    speed_of_light_m_per_ns: float = 0.299792458
+    speed_of_light_m_per_ns: float = C_VACUUM_M_PER_NS
 
     def as_dict(self):
         """Contract as a JSON-ready dictionary."""

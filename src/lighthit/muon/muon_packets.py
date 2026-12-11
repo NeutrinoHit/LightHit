@@ -13,7 +13,7 @@ from time import perf_counter
 
 import numpy as np
 
-C_M_PER_NS = .299792458
+from ..constants import C_VACUUM_M_PER_NS
 
 
 @dataclass(frozen=True)
@@ -81,7 +81,7 @@ def partition_muon(elements, ancestry, *, primary_uid=0, shower_energy_GeV=.1,
         pdg = int(ancestry["pdgid"][row])
         creator = str(creators[row])
         distance = np.linalg.norm(midpoints[indices] - ancestry["start_m"][row], axis=1)
-        delay = mid_time[indices] - float(ancestry["start_ns"][row]) - distance / C_M_PER_NS
+        delay = mid_time[indices] - float(ancestry["start_ns"][row]) - distance / C_VACUUM_M_PER_NS
         late = delay > prompt_delay_ns
         for tick in np.unique(np.floor(delay[late] / late_cell_ns).astype(np.int64)):
             take = indices[late][np.floor(delay[late] / late_cell_ns).astype(np.int64) == tick]
@@ -102,7 +102,7 @@ def partition_muon(elements, ancestry, *, primary_uid=0, shower_energy_GeV=.1,
     if len(soft):
         # Keep time-position correlation: delayed primary decays must not
         # merge into the front of the moving ionisation halo.
-        front_time = elements.start_ns[first] + z[soft] / C_M_PER_NS
+        front_time = elements.start_ns[first] + z[soft] / C_VACUUM_M_PER_NS
         keys = np.stack((np.floor(z[soft] / soft_cell_m),
                          np.floor((mid_time[soft] - front_time) / late_cell_ns)), axis=1).astype(np.int64)
         _, inverse = np.unique(keys, axis=0, return_inverse=True)

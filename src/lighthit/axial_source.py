@@ -52,10 +52,10 @@ import numpy as np
 from scipy.sparse import coo_matrix
 from scipy.special import eval_legendre, sph_harm_y_all
 
-__all__ = ["VACUUM_M_PER_NS", "AxisFrame", "AxialSource", "channel_index",
-           "real_spherical_harmonics"]
+from .constants import C_VACUUM_M_PER_NS
 
-VACUUM_M_PER_NS = 0.299792458
+__all__ = ["AxisFrame", "AxialSource", "channel_index",
+           "real_spherical_harmonics"]
 
 
 def real_spherical_harmonics(degree, vectors, azimuthal_degree=None):
@@ -362,7 +362,7 @@ class AxialSource:
         radius = np.linalg.norm(transverse, axis=1)
         # Reported for what it says about the event, never used as a bound.
         tau = (np.asarray(elements.start_ns, float) - reference
-               - (z - z.min()) / VACUUM_M_PER_NS)
+               - (z - z.min()) / C_VACUUM_M_PER_NS)
         summary = {
             "elements": len(elements), "photons": float(photons.sum()),
             "degree": int(degree), "cells": int(len(centres)),

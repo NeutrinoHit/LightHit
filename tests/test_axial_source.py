@@ -10,7 +10,8 @@ import numpy as np
 import pytest
 from scipy.special import eval_legendre
 
-from lighthit.axial_source import (VACUUM_M_PER_NS, AxialSource, AxisFrame,
+from lighthit.constants import C_VACUUM_M_PER_NS
+from lighthit.axial_source import (AxialSource, AxisFrame,
                                    channel_index, real_spherical_harmonics)
 from lighthit.g4_source import LightElements, SourceContract
 
@@ -26,7 +27,7 @@ def make_event(count=400, spread=1.2, transverse=0.08, seed=5, omega_span=2.0):
     direction[:, 2] += 1.0
     direction /= np.linalg.norm(direction, axis=1)[:, None]
     length = rng.uniform(0.002, 0.01, count)
-    times = (start[:, 2] - start[:, 2].min()) / VACUUM_M_PER_NS + rng.uniform(0, omega_span, count)
+    times = (start[:, 2] - start[:, 2].min()) / C_VACUUM_M_PER_NS + rng.uniform(0, omega_span, count)
     return LightElements(start, direction, length, rng.uniform(1.0, 4.0, count),
                          np.full(count, 1 / 1.35), times, times + length / 0.22,
                          np.arange(count), np.zeros(count, np.int64),

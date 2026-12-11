@@ -11,6 +11,8 @@ from time import perf_counter,process_time
 import numpy as np
 from scipy.special import eval_legendre,eval_jacobi
 
+from ..constants import C_VACUUM_M_PER_NS
+
 
 @dataclass
 class Ge2TailBatch:
@@ -78,7 +80,7 @@ def primary_tail_mask(pieces,*,beta_tolerance=1e-5,clock_tolerance_ns=1e-3):
     """Conservative source-wide split; independent of which OM sees a piece."""
     clock=(pieces.end_ns-pieces.start_ns)/pieces.length_m
     return ((abs(pieces.beta-1)>beta_tolerance)
-            | (abs(clock-1/.299792458)*pieces.length_m/2>clock_tolerance_ns))
+            | (abs(clock-1/C_VACUUM_M_PER_NS)*pieces.length_m/2>clock_tolerance_ns))
 
 
 def subdivide_tail_elements(source,max_length_m):
@@ -126,7 +128,7 @@ def transport_ge2_tail_batch(kernel,source,store,*,full=False,cell_m=.25,
         origins=kwargs.get('time_origin_ns')
         if origins is None:
             first=int(np.argmin(filtered.start_ns));fastest=float(np.min(local.medium.sample(local.wavelength.wavelength_nm)['group_index']))
-            origins=(filtered.start_ns[first]+np.linalg.norm(local.detector.positions_m-filtered.start_m[first],axis=1)*fastest/.299792458)
+            origins=(filtered.start_ns[first]+np.linalg.norm(local.detector.positions_m-filtered.start_m[first],axis=1)*fastest/C_VACUUM_M_PER_NS)
         return SimpleNamespace(relative_time_edges_ns=edges,time_origin_ns=np.asarray(origins),
             charge_orders_pe=np.zeros((count,2)),charge_pe=np.zeros(count),computed=np.ones(count,bool),
             bins_orders_pe=np.zeros((count,len(edges)-1,2)),

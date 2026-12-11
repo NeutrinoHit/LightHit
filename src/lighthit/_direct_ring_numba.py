@@ -6,7 +6,8 @@ from collections import namedtuple
 import numpy as np
 from numba import njit, prange
 
-C_M_PER_NS = 0.299792458
+from .constants import C_VACUUM_M_PER_NS
+
 
 # The arguments of :func:`order0`, grouped by origin.
 #: radiating elements (``sigma``, ``kappa``: their direction spread, 0 for sharp ones)
@@ -396,7 +397,7 @@ def _smeared_pair(j, r, alpha, rho, pref, b, sg, kap, w0, w2, te, p_max, t, cloc
             eg = eg_t[ii] + tt * (eg_t[ii + 1] - eg_t[ii])
             val = (w0 + w2 / (n * n)) / (lam * lam) * eg * np.exp(-mu * r) * shape * jac * pref
             total += val
-            vg = C_M_PER_NS / (ng_t[ii] + tt * (ng_t[ii + 1] - ng_t[ii]))
+            vg = C_VACUUM_M_PER_NS / (ng_t[ii] + tt * (ng_t[ii + 1] - ng_t[ii]))
             t_c = te + r / vg - origins[j] - edge0
             ib = int(np.floor(t_c / bin_w))
             early = 0.0
@@ -569,7 +570,7 @@ def _steps(lo, hi, s, t, clock, num, q, bins, skipped):
                         val = ((w0 + w2 / (n * n)) / (lam * lam) * eg * np.exp(-mu * r)
                                * np.sqrt(semi2 / (1.0 - cth * cth))) * jac * pref
                         total += val
-                        vg = C_M_PER_NS / (ng_t[ii] + tt * (ng_t[ii + 1] - ng_t[ii]))
+                        vg = C_VACUUM_M_PER_NS / (ng_t[ii] + tt * (ng_t[ii + 1] - ng_t[ii]))
                         t_c = te + r / vg - origins[j] - edge0
                         ib = int(np.floor(t_c / bin_w))
                         early = 0.0

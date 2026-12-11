@@ -1,34 +1,66 @@
-"""Available allocation headroom reported by the operating system."""
+"""Memory that the operating system can give to this process now.
+
+Why
+---
+Some tables are loaded into memory only when they fit
+(:mod:`lighthit.receiver_first_atlas`). The free memory is a snapshot and
+reserves nothing. When it cannot be read, :func:`available_bytes` raises, so a
+caller chooses a fixed budget and never guesses the machine size.
+
+Method
+------
+1. **macOS**: the pages that ``vm_stat`` reports as free, inactive and
+   speculative, times its page size.
+2. **Linux**: ``MemAvailable`` of ``/proc/meminfo``, lowered to
+   ``memory.max - memory.current`` of the process's cgroup (version 2) and of
+   each cgroup above it, since a parent may set the tighter limit.
+3. **Other systems**: ``SC_AVPHYS_PAGES`` times ``SC_PAGE_SIZE`` of
+   ``os.sysconf``.
+"""
+from __future__ import annotations
+
 import os
-from pathlib import Path
 import re
 import subprocess
 import sys
+from pathlib import Path
+
+#: Pages that macOS can hand out at once (step 1).
+MACOS_AVAILABLE_PAGES = ('Pages free', 'Pages inactive', 'Pages speculative')
 
 
-def available_bytes():
-    """Reclaimable/free RAM, respecting a Linux cgroup's memory limit.
+def available_bytes() -> int:
+    """Memory available to this process now, bytes (steps 1-3 of the module docstring).
 
-    This is a snapshot, not a reservation. Failure is explicit so a caller
-    can request a fixed budget instead of silently assuming a machine size.
+    Returns
+    -------
+    int
+        Bytes.
+
+    Raises
+    ------
+    RuntimeError
+        If the system does not report it.
     """
+    # 1. macOS: vm_stat
     if sys.platform == 'darwin':
         report = subprocess.check_output(['vm_stat'], text=True)
-        size = re.search(r'page size of (\d+) bytes', report)
+        page_size = re.search(r'page size of (\d+) bytes', report)
         pages = dict((name, int(count)) for name, count in
                      re.findall(r'^([^:\n]+):\s+(\d+)\.', report, re.M))
-        names = ('Pages free', 'Pages inactive', 'Pages speculative')
-        if size is None or any(name not in pages for name in names):
+        if page_size is None or any(name not in pages for name in MACOS_AVAILABLE_PAGES):
             raise RuntimeError('cannot read available memory')
-        return int(size[1]) * sum(pages[name] for name in names)
+        return int(page_size[1]) * sum(pages[name] for name in MACOS_AVAILABLE_PAGES)
+
+    # 2. Linux: MemAvailable, bounded by the cgroup limits
     if sys.platform.startswith('linux'):
         values = {}
         for line in Path('/proc/meminfo').read_text().splitlines():
             name, value = line.split(':', 1)
             values[name] = int(value.split()[0]) * 1024
         available = values['MemAvailable']
-        # cgroup paths are relative to the current cgroup namespace. Read
-        # ancestors too: a parent may impose the tighter allocation limit.
+        # cgroup paths are relative to the current cgroup namespace; the
+        # unified hierarchy (version 2) is the line "0::<path>"
         for line in Path('/proc/self/cgroup').read_text().splitlines():
             hierarchy, controllers, relative = line.split(':', 2)
             if hierarchy != '0' or controllers:
@@ -47,6 +79,8 @@ def available_bytes():
                     break
                 directory = directory.parent
         return available
+
+    # 3. other systems
     try:
         return os.sysconf('SC_AVPHYS_PAGES') * os.sysconf('SC_PAGE_SIZE')
     except (AttributeError, ValueError, OSError) as error:

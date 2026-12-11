@@ -33,7 +33,8 @@ import numpy as np
 from scipy.integrate import quad_vec
 from scipy.special import eval_legendre, roots_legendre
 
-from ..medium import Medium, C_VACUUM_M_PER_NS
+from ..constants import C_VACUUM_M_PER_NS
+from ..medium import Medium
 
 __all__ = ["phase_function", "directed_first_order", "segment_first_order",
            "segment_first_order_mc", "segment_ballistic_field",

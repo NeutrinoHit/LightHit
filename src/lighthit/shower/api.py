@@ -26,6 +26,7 @@ from time import perf_counter, process_time
 
 import numpy as np
 
+from ..constants import C_VACUUM_M_PER_NS
 from ..direct_ring import RingConfig
 from ..emission_cells import EmissionCells
 from ..prompt import PromptConfig
@@ -441,7 +442,7 @@ def transport_shower(kernel, source, *, config=None, store=None, fold=None, fold
         first = int(np.argmin(steps.start_ns))
         origins = (float(steps.start_ns[first])
                    + np.linalg.norm(positions - steps.start_m[first], axis=1)
-                   / (0.299792458 / fastest))
+                   / (C_VACUUM_M_PER_NS / fastest))
     # With cells the prompt must read the steps' clock, not its own.
     pass_origins = local_origin or prompt_source is not source
     safety = float(config.predictor_safety)

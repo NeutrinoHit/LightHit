@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 
 import lighthit as lh
-from lighthit.medium import C_VACUUM_M_PER_NS as C
+from lighthit.constants import C_VACUUM_M_PER_NS as C
 from lighthit.shower_nodes import (NodeBasis, NodeConfig, component_light, shower_nodes,
                                    time_at_node)
 from lighthit.vmf import legendre as vmf_legendre

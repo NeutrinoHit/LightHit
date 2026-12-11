@@ -31,6 +31,8 @@ OUT = ROOT / "docs" / "diagrams"
 
 # Layers of the package, bottom-up; a module belongs to one layer.
 LAYERS: dict[str, list[str]] = {
+    "base": ["constants", "_version", "_memory", "_portable", "medium", "model", "receiver",
+             "geometry", "vmf", "hdf5_minimal"],
     "shower-nodes": ["shower_nodes"],
 }
 

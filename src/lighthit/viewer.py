@@ -19,6 +19,8 @@ import json
 
 import numpy as np
 
+from .constants import C_VACUUM_M_PER_NS
+
 
 SCHEMA = "lighthit/event-viewer/1"
 
@@ -28,9 +30,6 @@ def _identifier(detector, *names, default):
         if name in detector.identifiers:
             return np.asarray(detector.identifiers[name]).tolist()
     return np.asarray(default, int).tolist()
-
-
-LIGHT_SPEED_M_PER_NS = 0.299792458
 
 
 def _weighted_median(values, weights):
@@ -72,7 +71,7 @@ def source_timing(elements, centre_m, axis, half_m, bins=48):
                             for b in np.flatnonzero(filled)])
     slope, offset = np.polyfit(mean_s, median_time, 1, w=np.sqrt(weight[filled]))
     if abs(slope) < 1e-6:  # all light in one instant: fall back to a beta = 1 front
-        slope = 1.0 / LIGHT_SPEED_M_PER_NS
+        slope = 1.0 / C_VACUUM_M_PER_NS
     return {"s_m": centres.tolist(), "t_ns": (offset + slope * centres).tolist(),
             "weight": (weight / weight.max()).tolist()}
 
@@ -98,7 +97,7 @@ def _display_source(source):
                  "label": "Cherenkov track",
                  "timing": {"s_m": along.tolist(),
                             "t_ns": (source.time_ns + (along + half)
-                                     / (source.beta * LIGHT_SPEED_M_PER_NS)).tolist(),
+                                     / (source.beta * C_VACUUM_M_PER_NS)).tolist(),
                             "weight": [1.0] * len(along)}}]
     if isinstance(source, (G4Shower, SyntheticShower)):
         display = {"type": "axis", "shape": "spindle",
@@ -307,7 +306,7 @@ def _display_from_header(component, roots, header, bins=48):
                "position_m": (vertex + middle * axis).tolist(),
                "direction": axis.tolist(), "extent_m": half,
                "timing": {"s_m": centres.tolist(),
-                          "t_ns": (start_ns + (middle + centres) / LIGHT_SPEED_M_PER_NS).tolist(),
+                          "t_ns": (start_ns + (middle + centres) / C_VACUUM_M_PER_NS).tolist(),
                           "weight": (weight / weight.max()).tolist()}}
     if component.kind == "muon":
         display["track_uid"] = int(component.primary_uid)
