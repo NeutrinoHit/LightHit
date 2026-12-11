@@ -15,19 +15,6 @@ _MATRIX_CACHE_BYTES = 0
 _MATRIX_CACHE_LIMIT = 64 * 2**20
 
 
-def clear_matrix_cache():
-    """Drop the bounded cache, useful for reproducible cold measurements."""
-    global _MATRIX_CACHE_BYTES
-    _MATRIX_CACHE.clear()
-    _MATRIX_CACHE_BYTES = 0
-
-
-def matrix_cache_info():
-    """Entries and bytes of the persistent coefficient-matrix cache."""
-    return dict(entries=len(_MATRIX_CACHE), bytes=_MATRIX_CACHE_BYTES,
-                limit_bytes=_MATRIX_CACHE_LIMIT)
-
-
 def _immutable(array):
     # A readonly view of a writable base is still mutable through that base.
     """True when the array and all its bases are read-only."""

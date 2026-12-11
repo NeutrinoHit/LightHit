@@ -45,36 +45,6 @@ def _mix(data,i,j,k,field,moment,fr,fa):
             +fr*((1-fa)*data[i+1,j,k,field,moment]+fa*data[i+1,j+1,k,field,moment]))
 
 
-@njit(cache=True)
-def _edge_value(edge,clock,spread,front,width,maximum,i,j,fr,fa,scale,moments,cdf,integral):
-    total=0.;time=edge-clock;nodes=cdf.shape[2]
-    if spread==0.:
-        k,f,_,_,_=_cdf_indices(time,front,width,maximum,nodes)
-        for field in range(2):
-            for m in range(10):
-                coefficient=moments[field,m]*scale[field]
-                if coefficient!=0.:
-                    value=(1-f)*_mix(cdf,i,j,k,field,m,fr,fa)+f*_mix(cdf,i,j,k+1,field,m,fr,fa)
-                    total+=coefficient*value
-        return total
-    lo=_cdf_indices(time-spread/2,front,width,maximum,nodes)
-    hi=_cdf_indices(time+spread/2,front,width,maximum,nodes)
-    for field in range(2):
-        for m in range(10):
-            coefficient=moments[field,m]*scale[field]
-            if coefficient!=0.:
-                k,_,a,b,tail=hi
-                value=_mix(integral,i,j,k,field,m,fr,fa)
-                value+=a*_mix(cdf,i,j,k,field,m,fr,fa)+b*_mix(cdf,i,j,k+1,field,m,fr,fa)
-                value+=tail*_mix(cdf,i,j,nodes-1,field,m,fr,fa)
-                k,_,a,b,tail=lo
-                value-=_mix(integral,i,j,k,field,m,fr,fa)
-                value-=a*_mix(cdf,i,j,k,field,m,fr,fa)+b*_mix(cdf,i,j,k+1,field,m,fr,fa)
-                value-=tail*_mix(cdf,i,j,nodes-1,field,m,fr,fa)
-                total+=coefficient*width/spread*value
-    return total
-
-
 @njit(cache=True,inline='always')
 def _local_cdf_average(lo,hi,front,width,maximum,cdf):
     """Positive local integral of a CDF linear in asinh time.

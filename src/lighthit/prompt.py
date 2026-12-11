@@ -243,11 +243,6 @@ class PromptComponent:
     active: np.ndarray
     orders: tuple
 
-    @property
-    def rate_pe_per_ns(self):
-        return self.bins_pe / np.diff(self.relative_time_edges_ns)[None, :]
-
-
 @dataclass
 class PromptTransportResponse:
     """Orders 0 and exactly 1; order >= 2 is *not computed*.
@@ -255,8 +250,7 @@ class PromptTransportResponse:
     ``charge_orders_pe[:, k]`` is the total integrated charge of order ``k``
     (all arrival times); ``bins_orders_pe[:, :, k]`` the charge inside each
     bin of ``relative_time_edges_ns`` measured from ``time_origin_ns``. Their
-    difference is the charge outside the window, reported per order by
-    :meth:`outside_window_pe`. Bins are filled for ``active`` modules by
+    difference is the charge outside the window. Bins are filled for ``active`` modules by
     default; ``compute_bins_for_all`` also fills inactive computed modules.
     """
     detector: DetectorArray
@@ -280,16 +274,6 @@ class PromptTransportResponse:
     @property
     def bins_pe(self):
         return self.bins_orders_pe.sum(axis=2)
-
-    @property
-    def window_charge_orders_pe(self):
-        return self.bins_orders_pe.sum(axis=1)
-
-    def outside_window_pe(self):
-        """Charge of each order not contained in the time window (active OMs)."""
-        out = self.charge_orders_pe - self.window_charge_orders_pe
-        out[~self.active] = 0.0
-        return out
 
     def select(self, component="0+1"):
         """Select ``0``, ``1`` or ``0+1``; ``>=2`` and ``all`` are refused."""

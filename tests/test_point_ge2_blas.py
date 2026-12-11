@@ -5,12 +5,16 @@ from scipy.interpolate import CubicSpline
 from lighthit.axial_source import AxisFrame
 from lighthit.axial_fast import _layout
 from lighthit.muon.point_ge2 import apply_point_spectral
-from lighthit.muon.point_ge2_blas import (
-    apply_point_spectral_blas, clear_matrix_cache, matrix_cache_info,
-    _coefficient_matrix,
-)
+import lighthit.muon.point_ge2_blas as blas
+from lighthit.muon.point_ge2_blas import apply_point_spectral_blas, _coefficient_matrix
 from lighthit.readout import inverse_bins
 from collections import OrderedDict
+
+
+def clear_matrix_cache():
+    """Empty the persistent coefficient-matrix cache."""
+    blas._MATRIX_CACHE.clear()
+    blas._MATRIX_CACHE_BYTES = 0
 
 
 def _case(degree=6, m=4, detector_degree=3, strided=False):
@@ -78,7 +82,7 @@ def test_mutable_pack_and_readonly_view_observe_mutation():
     clear_matrix_cache()
     args = _case()
     first = apply_point_spectral_blas(*args, block_size=11)
-    assert matrix_cache_info()['entries'] == 0
+    assert len(blas._MATRIX_CACHE) == 0
     args[0]['coefficients'] *= 1.3
     second = apply_point_spectral_blas(*args, block_size=11)
     _check(apply_point_spectral(*args), second)
@@ -87,7 +91,7 @@ def test_mutable_pack_and_readonly_view_observe_mutation():
     view.flags.writeable = False
     args[0]['coefficients'] = view
     third = apply_point_spectral_blas(*args, block_size=11)
-    assert matrix_cache_info()['entries'] == 0
+    assert len(blas._MATRIX_CACHE) == 0
     view.base[...] *= 2.
     fourth = apply_point_spectral_blas(*args, block_size=11)
     _check(third*2., fourth)
@@ -105,7 +109,7 @@ def test_readonly_cache_bounded_and_distinguishes_pack_layouts(monkeypatch):
     monkeypatch.setattr(module, '_MATRIX_CACHE_LIMIT', limit)
     for band in range(3):
         _coefficient_matrix(co, band, 1, OrderedDict())
-    assert matrix_cache_info()['bytes'] <= limit
+    assert blas._MATRIX_CACHE_BYTES <= limit
     other = np.array(co*3)
     other.flags.writeable = False
     three = _coefficient_matrix(other, 0, 0, OrderedDict())

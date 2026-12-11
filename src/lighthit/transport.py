@@ -14,7 +14,6 @@ from .cache import CacheGrid
 from .directional import DirectionalCache, acceptance_bandwidth
 from .green import SolverSettings
 from .model import DetectorArray, SpectralMedium, WavelengthQuadrature
-from .readout import inverse_bins
 from .receiver_vertex import ReceiverVertexConfig
 from .receiver import SphereSurface
 from .sources import (CherenkovTrack, G4Shower, IsotropicFlash,
@@ -191,11 +190,6 @@ class TransportComponent:
     relative_time_edges_ns: np.ndarray
     active: np.ndarray
 
-    @property
-    def rate_pe_per_ns(self):
-        return self.bins_pe / np.diff(self.relative_time_edges_ns)[None, :]
-
-
 class detail_threshold:
     """Run an event route with ``threshold_pe`` lowered to ``detail_threshold_pe``.
 
@@ -279,31 +273,6 @@ class TransportResponse:
         bins = self.components_pe[:, :, selected].sum(axis=2)
         return TransportComponent(charge, bins, self.time_origin_ns,
                                   self.relative_time_edges_ns, self.active)
-
-    def components_at_frequency_cutoff(self, omega_max_per_ns):
-        """Re-bin Fourier-derived orders using a prefix of the stored spectrum.
-
-        Exact physical-time orders are copied unchanged.  This makes cutoff
-        convergence checks cheap: build the widest frequency grid once, then
-        compare nested cutoffs without rebuilding any transport cache.
-        """
-        cutoff = float(omega_max_per_ns)
-        if not np.isfinite(cutoff) or cutoff <= 0:
-            raise ValueError("omega_max_per_ns must be finite and positive")
-        mask = self.omega_per_ns <= cutoff + 1e-12
-        if np.count_nonzero(mask) < 2:
-            raise ValueError("frequency cutoff must retain at least two nodes")
-        omega = self.omega_per_ns[mask]
-        phase = np.exp(-1j * omega[:, None] * self.time_origin_ns[None, :])
-        relative = self.spectrum_pe[mask] * phase[:, :, None]
-        components = self.components_pe.copy()
-        orders = self.metadata.get("fourier_inverted_orders", (1, 2))
-        for order in orders:
-            if order not in (1, 2):
-                raise ValueError("fourier_inverted_orders may contain only 1 and 2")
-            components[:, :, order] = inverse_bins(
-                omega, relative[:, :, order], self.relative_time_edges_ns)
-        return components
 
     def save(self, path):
         path = Path(path); path.parent.mkdir(parents=True, exist_ok=True)

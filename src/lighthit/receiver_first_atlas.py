@@ -385,13 +385,6 @@ class FirstEntryAtlas:
                        pencils_inside_glass=int(groups[6]),pencils_outside_atlas=int(groups[7]),
                        receiver_reference='first-entry',covariance_rule='finite radial two-node' if radial_only else 'positive tangent cubature')
 
-    def evaluate_pencils(self,pencils,receiver,look,polynomial,config,*,origin_ns=0.,
-                         time_edges_ns=(),covariance_order=3,covariance_tolerance=1e-4):
-        groups,metadata=self.pencil_groups(pencils,receiver,look,polynomial,config,origin_ns=origin_ns,
-            covariance_order=covariance_order,covariance_tolerance=covariance_tolerance)
-        q,b=self.sum_groups(*groups[:5],time_edges_ns)
-        return q,b,metadata
-
     def validate(self,*,tables,surface,g,receiver=0):
         """Reject another optical spectrum or physical glass radius."""
         from ._portable import same_values

@@ -58,21 +58,6 @@ def isotropic_acceptance(x):
     return np.ones_like(np.asarray(x, dtype=float))
 
 
-def cosine_acceptance(x):
-    """A one-sided cosine response: ``max(x, 0)``, as a bare flat sensor."""
-    return np.clip(np.asarray(x, dtype=float), 0.0, None)
-
-
-def hemispherical_acceptance(x):
-    """A smooth forward-weighted response, ``(1+x)/2``, nonzero over the sphere.
-
-    This is a stand-in shape for a hemispherical photomultiplier behind a
-    transparent sphere, chosen because it is smooth and has an elementary
-    Legendre expansion. It is not a measured curve for any real module.
-    """
-    return (1.0 + np.asarray(x, dtype=float)) / 2.0
-
-
 @dataclass(frozen=True)
 class CacheGrid:
     """Distances and frequencies at which the numerical moments are stored.

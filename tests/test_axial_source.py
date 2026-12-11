@@ -121,26 +121,6 @@ def test_keeping_m_zero_is_the_azimuthal_average():
         assert source.channels[:, index, 0].real.sum() == pytest.approx(expected, rel=1e-10)
 
 
-def test_truncating_afterwards_matches_projecting_with_fewer_orders():
-    event = make_event(count=120)
-    frame = AxisFrame.of(event)
-    whole = AxialSource.of(event, 6, [0.0, 0.2], azimuthal_degree=6, cell_m=0.5,
-                           frame=frame)
-    for azimuthal in (0, 2):
-        apart = AxialSource.of(event, 6, [0.0, 0.2], azimuthal_degree=azimuthal,
-                               cell_m=0.5, frame=frame)
-        np.testing.assert_allclose(whole.truncated(azimuthal).channels,
-                                   apart.channels, rtol=1e-12,
-                                   atol=1e-12 * np.abs(apart.channels).max())
-
-
-def test_adding_orders_after_the_projection_is_refused():
-    source = AxialSource.of(make_event(count=20), 4, [0.0], azimuthal_degree=1,
-                            cell_m=1.0)
-    with pytest.raises(ValueError):
-        source.truncated(3)
-
-
 def test_an_unknown_deposit_is_refused():
     with pytest.raises(ValueError):
         AxialSource.of(make_event(count=20), 2, [0.0], deposit="spline")

@@ -17,18 +17,6 @@ def test_cell_index_orders_cells_as_numpy_unique():
     np.testing.assert_array_equal(_cell_index(key), expected)
 
 
-def test_rotation_moments_without_allocation_are_the_same():
-    from lighthit._receiver_first_groups import _rotate_weights, _rotate_weights_into
-    rng = np.random.default_rng(5)
-    raw = rng.normal(size=(2, 20))
-    q, _ = np.linalg.qr(rng.normal(size=(3, 3)))
-    for polynomial in (np.array([0.3, 0.2, 0.1, 0.05]), np.array([0.3, 0.2, 0.1, 0.0])):
-        out = np.empty((2, 10))
-        _rotate_weights_into(out, raw, q, polynomial, 0.37)
-        np.testing.assert_allclose(out, 0.37 * _rotate_weights(raw, q, polynomial),
-                                   rtol=1e-14, atol=1e-15)
-
-
 def test_deposit_does_not_depend_on_the_channel_blocks():
     from lighthit._shower_basis import _deposit_elements
     rng = np.random.default_rng(7)

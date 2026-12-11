@@ -21,7 +21,7 @@ layout messages.
 from dataclasses import dataclass
 import numpy as np
 
-__all__ = ["File", "read_dataset", "list_datasets"]
+__all__ = ["File", "read_dataset"]
 
 SIGNATURE = b"\x89HDF\r\n\x1a\n"
 _CLASS_FIXED, _CLASS_FLOAT, _CLASS_STRING, _CLASS_COMPOUND = 0, 1, 3, 6
@@ -409,14 +409,3 @@ def read_dataset(path, dataset):
         return File(path).dataset(dataset)
     with h5py.File(path, "r") as handle:
         return handle[dataset][...]
-
-
-def list_datasets(path, group=""):
-    """Names directly under one group."""
-    try:
-        import h5py
-    except ImportError:
-        return File(path).groups(group)
-    with h5py.File(path, "r") as handle:
-        node = handle[group] if group else handle
-        return sorted(node.keys())

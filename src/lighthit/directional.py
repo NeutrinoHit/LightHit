@@ -350,9 +350,6 @@ class DirectionalCache:
     def acceptance_degree(self):
         return self.table.acceptance_degree
 
-    def clear_interpolation_cache(self):
-        self._spline_cache.clear()
-
     # -- construction ----------------------------------------------------
 
     @classmethod

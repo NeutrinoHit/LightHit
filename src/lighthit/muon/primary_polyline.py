@@ -132,18 +132,6 @@ def fit_primary_polyline(source, *, config=None, phase_indices=()):
     return PrimaryPolylineFit(elements, ranges, diagnostics)
 
 
-def order1_primary_polyline(kernel, source, *, time_origin_ns, fit_config=None, prompt_config=None):
-    """Explicit primary-only order-one route; no q0 or >=2 mutation."""
-    from .muon_integral import order1_integrals
-    if prompt_config is not None and prompt_config.element_method != 'segment':
-        raise ValueError('primary polyline requires physical-time segment integration')
-    phases = kernel.medium.sample(kernel.wavelength.wavelength_nm)['phase_index']
-    fit = fit_primary_polyline(source, config=fit_config, phase_indices=phases)
-    charge, bins, diagnostics = order1_integrals(kernel, fit.elements,
-        time_origin_ns=time_origin_ns, config=prompt_config)
-    return charge, bins, {'polyline': fit.diagnostics, 'transport': diagnostics}
-
-
 def primary_spectral_quadrature(medium, detector, *, order=2, efficiency_knots_nm=None, wavelength_range_nm=None):
     """Positive composite Gauss rule over known optical-table breakpoints.
 

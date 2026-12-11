@@ -3,7 +3,7 @@ import numpy as np
 import pytest
 
 from lighthit.angular import (angular_components, coupling_coefficients,
-                              dense_block_reference, free_tail_ratios_m,
+                              free_tail_ratios_m,
                               resolvent_rows, solve_tail_system_m,
                               tail_ratios_continued_fraction,
                               _free_moments_and_ratios)
@@ -150,12 +150,6 @@ def test_solve_tail_system_m_rejects_inconsistent_shapes():
     with pytest.raises(ValueError, match="Incompatible"):
         solve_tail_system_m(k, 1.0 + 0j, np.zeros(2), np.zeros(4),
                             np.zeros((2, 3), complex), 1)
-
-
-def test_dense_block_reference_is_symmetric():
-    k = np.array([0.4])
-    block = dense_block_reference(k, 0.0, medium(), 6, 10, 2)[0]
-    np.testing.assert_allclose(block, block.T, rtol=1e-12, atol=0)
 
 
 def test_the_block_depends_on_m_only_through_its_square():

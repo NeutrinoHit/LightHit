@@ -209,9 +209,25 @@ def test_a_streamed_muon_keeps_its_own_steps_and_labels_the_cells_by_family():
         streamed_sources(plan, result, muons={0: (table[:2], 1)})
 
 
+def stream_families(particles, element_uid, primary_uid, soft_family_GeV=0.1):
+    """The family of every stored step as the sink of lighthit-g4 gives it:
+    -1 for the muon ``primary_uid``, :data:`SOFT_FAMILY` below a soft root,
+    the root's uid below the others, 0 for particles not from the muon
+    (the reference of the sink on stored steps). One family primary, run
+    without ``decay_components`` (the sink gives moved decay products 0)."""
+    from lighthit.streamed import SOFT_FAMILY, particle_ancestry
+    a = particle_ancestry(particles, element_uid, primary_uid)
+    family = np.where(a["element_family"] < 0, 0, a["element_family"]).astype(np.int64)
+    pdg = np.abs(a["pdgid"])
+    excluded = np.array(["nucl" in c.lower() or c == "Decay" for c in a["creator"]], bool)
+    soft = a["uid"][((pdg == 11) | (pdg == 22)) & ~excluded & (a["energy_GeV"] < soft_family_GeV)]
+    family[np.isin(family, soft)] = SOFT_FAMILY
+    family[np.asarray(element_uid, np.int64) == int(primary_uid)] = -1
+    return family
+
+
 def test_stored_muon_cells_equal_those_of_the_sink():
-    from lighthit.streamed import (SOFT_FAMILY, muon_cells, particle_ancestry, stream_families,
-                                   streamed_sources)
+    from lighthit.streamed import SOFT_FAMILY, muon_cells, particle_ancestry, streamed_sources
     k = kernel()
     muon = lh.CherenkovTrack(np.array([-5., 4., 60.]), np.array([0.1, 0., -0.99]), 120.,
                              beta=0.9999).to_elements(step_m=0.5)

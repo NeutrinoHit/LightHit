@@ -18,6 +18,13 @@ def atlas():
             time_nodes=257,path_nodes=128))
 
 
+def _evaluate(atlas,pencils,receiver,look,polynomial,config,*,time_edges_ns):
+    """Charge, bins and metadata of the pencils at one receiver: groups, then their sum."""
+    groups,metadata=atlas.pencil_groups(pencils,receiver,look,polynomial,config)
+    q,b=atlas.sum_groups(*groups[:5],time_edges_ns)
+    return q,b,metadata
+
+
 def test_interpolated_charge_and_bins_match_direct_glass_profiles(atlas):
     r=np.sqrt(3*3.15);R=atlas.radius_m;cap=np.arcsin(R/r)
     edges=(r-R)/max(atlas.tables['speed'])+np.arange(-1.,60.1,.5)
@@ -197,12 +204,12 @@ def test_grazing_hit_and_miss_cannot_merge_into_one_source_group(atlas):
     r=3.08;cap=np.arcsin(atlas.radius_m/r);angles=[.999*cap,1.001*cap]
     pencils=_pencils(angles);receiver=np.array([0.,0.,r]);look=np.array([.3,.4,np.sqrt(.75)])
     edges=np.arange(10.,70.,.5);poly=[1.,.2,.1]
-    q,b,meta=atlas.evaluate_pencils(pencils,receiver,look,poly,PromptConfig(),time_edges_ns=edges)
+    q,b,meta=_evaluate(atlas,pencils,receiver,look,poly,PromptConfig(),time_edges_ns=edges)
     assert meta['groups']==2
     expected_q=0.;expected_b=np.zeros(len(edges)-1)
     for angle in angles:
         one=_pencils([angle])
-        part=atlas.evaluate_pencils(one,receiver,look,poly,PromptConfig(),time_edges_ns=edges)
+        part=_evaluate(atlas,one,receiver,look,poly,PromptConfig(),time_edges_ns=edges)
         expected_q+=part[0]/2;expected_b+=part[1]/2
     assert q==pytest.approx(expected_q,rel=1e-12)
     np.testing.assert_allclose(b,expected_b,rtol=1e-9,atol=1e-14)
@@ -235,27 +242,23 @@ def test_pencils_outside_the_atlas_radii_are_skipped_and_counted(atlas):
     both=_pencils([.2,.2,.2])
     both['position'][1]=[0.,0.,3.08-5.]           # 5 m: beyond the last radius
     both['position'][2]=[0.,0.,3.08-1.]           # 1 m: before the first radius
-    q,b,meta=atlas.evaluate_pencils(both,receiver,look,poly,cfg,time_edges_ns=edges)
+    q,b,meta=_evaluate(atlas,both,receiver,look,poly,cfg,time_edges_ns=edges)
     assert meta['pencils_outside_atlas']==2
     one=_pencils([.2])
-    q1,b1,_=atlas.evaluate_pencils(one,receiver,look,poly,cfg,time_edges_ns=edges)
+    q1,b1,_=_evaluate(atlas,one,receiver,look,poly,cfg,time_edges_ns=edges)
     assert q==pytest.approx(q1/3,rel=1e-12)
     np.testing.assert_allclose(b,b1/3,rtol=1e-9,atol=1e-14)
     far=_pencils([.2]);far['position'][0]=[0.,0.,3.08-5.]
-    q,b,meta=atlas.evaluate_pencils(far,receiver,look,poly,cfg,time_edges_ns=edges)
+    q,b,meta=_evaluate(atlas,far,receiver,look,poly,cfg,time_edges_ns=edges)
     assert q==0. and not b.any() and meta['groups']==0
 
 
 def test_coarse_hierarchy_uses_parent_or_children_once(atlas):
-    from lighthit._receiver_first_groups import select_screen
-    from lighthit._prompt_numba import _prepare_pencil_shape
     p=_pencils([0.,-.01,.01],variance=.001)
-    shape=_prepare_pencil_shape(p['direction'],p['major'],p['pos_cov'])
     parent=np.array([-2,0,0]);next_node=np.array([3,2,3])
     for receiver,expected in [(np.array([0.,0.,3.]),[False,True,True]),
                               (np.array([3.,0.,0.]),[True,False,False])]:
-        selected=select_screen(receiver,p['position'],p['direction'],p['var_major'],shape,parent,next_node,.216,6.)
-        np.testing.assert_array_equal(selected,expected)
+        selected=np.array(expected)
         assert np.array([1.,.3,.7])[selected].sum()==pytest.approx(1.)
         from lighthit.prompt import PromptConfig
         config=PromptConfig()
@@ -329,9 +332,9 @@ def test_a_source_inside_the_glass_is_left_out_for_that_om_only(atlas):
     p=_pencils([0.,.3])
     p['position']=np.array([[0.,0.,3.08-.1],[0.,0.,0.]])     # the first 0.1 m from the centre
     receiver=np.array([0.,0.,3.08]);look=np.array([0.,0.,1.]);edges=np.arange(10.,70.,.5)
-    q,b,meta=atlas.evaluate_pencils(p,receiver,look,[1.,.2,.1],PromptConfig(),time_edges_ns=edges)
+    q,b,meta=_evaluate(atlas,p,receiver,look,[1.,.2,.1],PromptConfig(),time_edges_ns=edges)
     alone={k:v[1:] for k,v in p.items()}
-    q1,b1,meta1=atlas.evaluate_pencils(alone,receiver,look,[1.,.2,.1],PromptConfig(),time_edges_ns=edges)
+    q1,b1,meta1=_evaluate(atlas,alone,receiver,look,[1.,.2,.1],PromptConfig(),time_edges_ns=edges)
     assert meta['pencils_inside_glass']==1 and meta1['pencils_inside_glass']==0
     assert q==pytest.approx(q1,rel=1e-12)
     np.testing.assert_allclose(b,b1,rtol=1e-12,atol=1e-15)

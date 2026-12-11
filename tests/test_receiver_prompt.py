@@ -243,10 +243,6 @@ def test_prompt_response_semantics_and_round_trip(kernel,tmp_path):
     prompt=response.select('0+1')
     np.testing.assert_allclose(prompt.charge_pe,response.charge_orders_pe.sum(axis=1))
     np.testing.assert_allclose(prompt.bins_pe,response.bins_pe)
-    window=response.window_charge_orders_pe
-    outside=response.outside_window_pe()
-    np.testing.assert_allclose(window+outside,np.where(response.active[:,None],response.charge_orders_pe,0.),
-                               rtol=1e-12,atol=1e-15)
     assert response.charge_orders_pe[:,1].sum()>0
     path=response.save(tmp_path/'prompt.npz')
     loaded=PromptTransportResponse.load(path,kernel.detector)

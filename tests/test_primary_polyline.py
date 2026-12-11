@@ -100,14 +100,6 @@ def test_multiple_uids_and_bad_chronology_are_rejected():
         fit_primary_polyline(replace(source,end_ns=source.start_ns-1))
 
 
-def test_polyline_route_rejects_point_or_automatic_quadrature():
-    from types import SimpleNamespace
-    from lighthit.muon.primary_polyline import order1_primary_polyline
-    with pytest.raises(ValueError,match='segment integration'):
-        order1_primary_polyline(None,trajectory(),time_origin_ns=[],
-            prompt_config=SimpleNamespace(element_method='grouped'))
-
-
 def test_composite_spectrum_integrates_known_piecewise_quadratic_exactly():
     from types import SimpleNamespace
     from lighthit.muon.primary_polyline import primary_spectral_quadrature

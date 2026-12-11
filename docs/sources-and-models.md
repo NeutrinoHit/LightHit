@@ -5,7 +5,7 @@
 | Object | Content |
 |---|---|
 | `SourcePose(position_m, direction, time_ns=0)` | where to place a source |
-| `IsotropicFlash.monochromatic(position_m, photons, wavelength_nm, *, time_ns=0)`, `.broadband(position_m, photons, spectral_shape, ...)` | isotropic point flash (laser) |
+| `IsotropicFlash.monochromatic(position_m, photons, wavelength_nm, *, time_ns=0)`, `IsotropicFlash(position_m, photons, spectral_shape=...)` | isotropic point flash (laser) |
 | `SpectralLightElements` | charged steps: start, direction, chord and true length, beta, start/end times, `coefficient0`, `coefficient2 <= 0`, `uid`, `row_index`, `cone_model` |
 | `CherenkovTrack.centered(position_m, direction, length_m, *, beta=1.0, time_ns=0, reference_phase_index=1.35, cone_model="frozen")` | one straight track; `to_elements(step_m=0.5)` |
 | `G4Shower.from_hdf5(path, event=0, *, reference_phase_index=1.35, max_elements=None)` | Geant4 steps of a stored event |

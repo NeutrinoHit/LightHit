@@ -473,29 +473,3 @@ def resolvent_rows(k, omega_per_ns, medium, scattering_degree, output_degree,
                     full[:, L + 1:] = low[:, -1:] * extension
                 (first if name == "first" else multiple)[(m, lam)] = full
     return first, multiple
-
-
-def dense_block_reference(k, omega_per_ns, medium, scattering_degree,
-                          output_degree, m):
-    """Dense inverse of one azimuthal block, hard truncation, no tail closure.
-
-    Independent of the Thomas sweep and of the tail machinery, for small cases.
-    Returns ``G^(m)`` of shape ``(K, n, n)`` over ``l = |m| .. output_degree``.
-    """
-    L = _degree(scattering_degree, "scattering_degree")
-    J = _degree(output_degree, "output_degree")
-    m = abs(int(m))
-    k = np.asarray(k, dtype=float)
-    d0 = medium.extinction_per_m - 1j * omega_per_ns / medium.speed_m_per_ns
-    ell = np.arange(m, J + 1)
-    a = coupling_coefficients(J + 1, m)
-    gamma = np.where(ell <= L, medium.scattering_per_m * medium.g ** ell, 0.0)
-    n = len(ell)
-    out = np.empty((len(k), n, n), dtype=complex)
-    for index, value in enumerate(k):
-        matrix = np.diag(d0 - gamma).astype(complex)
-        for i in range(1, n):
-            matrix[i, i - 1] = 1j * value * a[ell[i]]
-            matrix[i - 1, i] = 1j * value * a[ell[i]]
-        out[index] = np.linalg.inv(matrix)
-    return out

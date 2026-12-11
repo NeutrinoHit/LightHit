@@ -1,7 +1,7 @@
 """Receiver-frame moments reproduce direct cubic acceptance mixtures."""
 import numpy as np
 
-from lighthit._receiver_first_groups import _EXPONENTS,_rotate_weights
+from lighthit._receiver_first_groups import _EXPONENTS,_rotate_weights_into
 from lighthit.receiver_first_fold import acceptance_moment_weights
 
 
@@ -15,5 +15,6 @@ def test_rotated_mixture_matches_direct_cubic_weights():
         rotation=np.linalg.qr(rng.normal(size=(3,3)))[0]
         reference=masses@np.stack([acceptance_moment_weights(look@rotation,polynomial)
                                    for look in looks])
-        np.testing.assert_allclose(_rotate_weights(raw,rotation,polynomial),reference,
+        out=np.empty((2,10));_rotate_weights_into(out,raw,rotation,polynomial,1.)
+        np.testing.assert_allclose(out,reference,
                                    rtol=2e-13,atol=4e-15)

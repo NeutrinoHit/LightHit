@@ -31,15 +31,6 @@ def _theta_cell(theta,minimum,step,thresholds,lut,first):
 
 
 @njit(cache=True,inline='always')
-def _weights(c1,c3,polynomial):
-    x=c3;z=c1;y2=max(0.,1-x*x-z*z)
-    a0,a1,a2,a3=polynomial
-    return np.array([a0+a2*y2,a1*x+3*a3*x*y2,a1*z+3*a3*z*y2,
-        a2*(x*x-y2),2*a2*x*z,a2*(z*z-y2),a3*(x*x*x-3*x*y2),
-        3*a3*z*(x*x-y2),3*a3*x*(z*z-y2),a3*(z*z*z-3*z*y2)])
-
-
-@njit(cache=True,inline='always')
 def _slot6(slots,keys,a,b,c,d,e,f):
     # Full keys are compared after hashing; no bounded packing or aliasing.
     code=_geometry_bit_hash(np.uint64(a)^np.uint64(b)*np.uint64(0x9e3779b97f4a7c15)
@@ -70,29 +61,9 @@ def _add_narrow(row,w0,w2,x,z,polynomial):
 _EXPONENTS=np.array([(i,j,n-i-j) for n in range(4) for i in range(n,-1,-1)
                      for j in range(n-i,-1,-1)],np.int64)
 @njit(cache=True)
-def _rotate_weights(raw,rotation,polynomial):
-    """Cubic look tensors -> ten finite-kernel moments in a sampled frame."""
-    result=np.zeros((2,10));a0,a1,a2,a3=polynomial
-    x=rotation[:,0];y=rotation[:,1];z=rotation[:,2]
-    for field in range(2):
-        r=raw[field];vx=x[0]*r[1]+x[1]*r[2]+x[2]*r[3]
-        vz=z[0]*r[1]+z[1]*r[2]+z[2]*r[3]
-        yy=_second(r,y,y);xx=_second(r,x,x);xz=_second(r,x,z);zz=_second(r,z,z)
-        xyy=0.;zyy=0.;xxx=0.;xxz=0.;xzz=0.;zzz=0.
-        if a3!=0.:
-            xyy=_third(r,x,y,y);zyy=_third(r,z,y,y);xxx=_third(r,x,x,x)
-            xxz=_third(r,x,x,z);xzz=_third(r,x,z,z);zzz=_third(r,z,z,z)
-        result[field,0]=a0*r[0]+a2*yy
-        result[field,1]=a1*vx+3*a3*xyy;result[field,2]=a1*vz+3*a3*zyy
-        result[field,3]=a2*(xx-yy);result[field,4]=2*a2*xz;result[field,5]=a2*(zz-yy)
-        result[field,6]=a3*(xxx-3*xyy);result[field,7]=3*a3*(xxz-zyy)
-        result[field,8]=3*a3*(xzz-xyy);result[field,9]=a3*(zzz-3*zyy)
-    return result
-
-
-@njit(cache=True)
 def _rotate_weights_into(out,raw,rotation,polynomial,weight):
-    """``out = weight * _rotate_weights(raw, rotation, polynomial)`` without allocation."""
+    """``out = weight *`` the ten finite-kernel moments of the cubic look tensors ``raw``
+    in the frame ``rotation``, without allocation."""
     a0,a1,a2,a3=polynomial
     x=rotation[:,0];y=rotation[:,1];z=rotation[:,2]
     for field in range(2):
@@ -383,23 +354,3 @@ def prepare(receiver,look,origin,position,direction,w0,w2,clocks,major,var_major
     radii=result[0]
     for k in range(len(radii)):radii[k]=min(r_max,max(r_min,radii[k]))
     return radii,result[1],result[2],result[3],result[4],shape_samples,inside,outside
-
-
-@njit(cache=True,nogil=True)
-def select_screen(receiver,position,direction,var_major,shape,parent,next_node,R,smoothing_factor):
-    """Select each parent or its children, including the finite glass cone."""
-    selected=np.zeros(len(parent),np.bool_);cursor=0
-    while cursor<len(parent):
-        p=cursor;cursor+=1
-        if parent[p]==-2:
-            dx=receiver[0]-position[p,0];dy=receiver[1]-position[p,1];dz=receiver[2]-position[p,2]
-            r=math.sqrt(dx*dx+dy*dy+dz*dz)
-            if r<=R:continue                  # inside the glass: the children decide
-            cosine=(dx*direction[p,0]+dy*direction[p,1]+dz*direction[p,2])/r
-            theta=math.acos(min(1.,max(-1.,cosine)))
-            extent=var_major[p]+shape[p,6]/(r*r)
-            gap=max(0.,theta-math.asin(R/r))
-            if theta<.5*math.pi and gap*gap<smoothing_factor*smoothing_factor*extent:continue
-            cursor=next_node[p]
-        selected[p]=True
-    return selected

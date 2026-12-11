@@ -383,21 +383,6 @@ class AxialSource:
         return cls(frame, centres, cell_offset, table, kept, channel_degree,
                    int(degree), int(azimuthal_degree), reference, summary)
 
-    def truncated(self, azimuthal_degree):
-        """The same source with fewer azimuthal channels, without reprojecting."""
-        if azimuthal_degree > self.azimuthal_degree:
-            raise ValueError("cannot add azimuthal channels after the projection")
-        kept, channel_degree = channel_index(self.degree, azimuthal_degree)
-        select = np.searchsorted(self.kept, kept)
-        return AxialSource(self.frame, self.z_m, self.transverse_m,
-                           self.channels[:, select, :], kept,
-                           channel_degree, self.degree, int(azimuthal_degree),
-                           self.reference_ns,
-                           {**self.summary, "azimuthal_degree": int(azimuthal_degree),
-                            "channels": len(kept),
-                            "coefficients": int(self.channels[:, select, :].size)})
-
-
 def _weighted_quantile(values, share, quantile):
     """Quantile of ``values`` with weights ``share``."""
     order = np.argsort(values)
