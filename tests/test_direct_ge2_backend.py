@@ -2,7 +2,7 @@
 import numpy as np
 import pytest
 pytest.importorskip('numba')
-from lighthit.experimental.track_ge2_primitive import cone_point_evaluator
+from lighthit.muon.track_ge2_primitive import cone_point_evaluator
 
 
 @pytest.mark.parametrize('flight',[False,True])
@@ -36,8 +36,8 @@ def test_fused_matches_generic_for_spectral_cones_and_signed_modes(flight):
 @pytest.mark.parametrize('quadrature',['fixed12','fixed24','adaptive'])
 def test_direct_preserves_density_clock_and_partition(monkeypatch,quadrature):
     from types import SimpleNamespace
-    from lighthit.experimental.universal_primary import DirectGe2
-    import lighthit.experimental.track_ge2_primitive as primitive
+    from lighthit.muon.universal_primary import DirectGe2
+    import lighthit.muon.track_ge2_primitive as primitive
     omega=np.array([0.,.13,.77]);clock=3.7
     def evaluator(bundle,**kw):
         return lambda u:np.exp(1j*u[:,None]*clock*omega)

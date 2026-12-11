@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 
 from lighthit import KernelConfig
-from lighthit.experimental import joint_muon
+from lighthit.muon import joint_muon
 from lighthit.model import DetectorArray, SpectralMedium
 from lighthit.transport import TransportKernel
 
@@ -53,7 +53,7 @@ def composed_case(monkeypatch):
         spectrum = .002*np.exp(1j*omega[:, None]*origins[ids][None, :])
         return SimpleNamespace(charge_orders_pe=charge, bins_orders_pe=bins,
             spectrum_ge2_pe=spectrum, metadata={'primary_only': True})
-    monkeypatch.setattr('lighthit.experimental.universal_primary.transport_universal_primary', primary)
+    monkeypatch.setattr('lighthit.muon.universal_primary.transport_universal_primary', primary)
     def secondary(original_kernel, elements, ancestry, ids, **options):
         assert original_kernel is kernel
         assert elements is source
@@ -160,7 +160,7 @@ def test_threshold_is_applied_after_primary_and_all_secondary_charges(composed_c
 
 
 def test_primary_cannot_skip_ballistic_during_its_own_receiver_selection():
-    from lighthit.experimental.universal_primary import transport_universal_primary
+    from lighthit.muon.universal_primary import transport_universal_primary
     kernel = SimpleNamespace(config=SimpleNamespace(threshold_pe=.01))
     with pytest.raises(ValueError, match='externally selected'):
         transport_universal_primary(kernel, None, None, None, skip_ballistic=True)

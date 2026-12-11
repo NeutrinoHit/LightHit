@@ -7,7 +7,7 @@ from time import perf_counter, process_time
 
 import numpy as np
 
-from lighthit.experimental.positive_fluence import (
+from lighthit.muon.positive_fluence import (
     PositiveFluenceAtlas, universal_endpoints, endpoint_histogram)
 
 

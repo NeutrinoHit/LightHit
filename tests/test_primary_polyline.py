@@ -3,7 +3,7 @@ from dataclasses import replace
 import numpy as np
 import pytest
 from lighthit import SpectralLightElements
-from lighthit.experimental.primary_polyline import PrimaryPolylineConfig, fit_primary_polyline
+from lighthit.muon.primary_polyline import PrimaryPolylineConfig, fit_primary_polyline
 
 
 def trajectory(turns=None, beta=None, count=64):
@@ -102,7 +102,7 @@ def test_multiple_uids_and_bad_chronology_are_rejected():
 
 def test_polyline_route_rejects_point_or_automatic_quadrature():
     from types import SimpleNamespace
-    from lighthit.experimental.primary_polyline import order1_primary_polyline
+    from lighthit.muon.primary_polyline import order1_primary_polyline
     with pytest.raises(ValueError,match='segment integration'):
         order1_primary_polyline(None,trajectory(),time_origin_ns=[],
             prompt_config=SimpleNamespace(element_method='grouped'))
@@ -110,7 +110,7 @@ def test_polyline_route_rejects_point_or_automatic_quadrature():
 
 def test_composite_spectrum_integrates_known_piecewise_quadratic_exactly():
     from types import SimpleNamespace
-    from lighthit.experimental.primary_polyline import primary_spectral_quadrature
+    from lighthit.muon.primary_polyline import primary_spectral_quadrature
     medium=SimpleNamespace(wavelength_range_nm=(350.,610.),wavelength_nm=np.array([350.,400.,610.]))
     def efficiency(w):
         return np.maximum(w-450.,0.)**2
@@ -125,7 +125,7 @@ def test_composite_spectrum_integrates_known_piecewise_quadratic_exactly():
 
 def test_composite_spectrum_requires_known_callable_structure():
     from types import SimpleNamespace
-    from lighthit.experimental.primary_polyline import primary_spectral_quadrature
+    from lighthit.muon.primary_polyline import primary_spectral_quadrature
     medium=SimpleNamespace(wavelength_range_nm=(350.,610.),wavelength_nm=np.array([350.,610.]))
     detector=SimpleNamespace(spectral_efficiency=lambda x:np.ones_like(x))
     with pytest.raises(ValueError,match='known efficiency'):

@@ -180,7 +180,7 @@ def test_spectral_cone_sums_independent_wavelength_contributions(tmp_path):
 
 def test_full_spectral_cone_matches_frozen_at_one_wavelength(tmp_path, monkeypatch):
     from lighthit.model import WavelengthQuadrature
-    from lighthit.experimental import axial_fast
+    from lighthit import axial_fast
 
     kernel = lh.TransportKernel(spectral_medium(), detector(count=1),
                                 config(tmp_path))

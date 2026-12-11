@@ -25,9 +25,9 @@ def main():
     import numba,ntsim,lighthit as lh
     from ntsim.LightTransport import bgvd_model_from_ntsim
     from lighthit.shower_basis import Ge2KernelStore
-    from lighthit.experimental.primary_polyline import fit_primary_polyline
-    from lighthit.experimental.ge2_beta_response import transport_ge2_tail_batch,primary_tail_mask
-    from lighthit.experimental.track_ge2_primitive import cone_point_evaluator
+    from lighthit.muon.primary_polyline import fit_primary_polyline
+    from lighthit.muon.ge2_beta_response import transport_ge2_tail_batch,primary_tail_mask
+    from lighthit.muon.track_ge2_primitive import cone_point_evaluator
     from lighthit.readout import inverse_bins
     from scipy.interpolate import CubicSpline
     from probe_positive_map_screen import read_source

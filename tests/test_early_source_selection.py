@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 import lighthit as lh
 from lighthit._shower_basis import compile_axial_slices
-from lighthit.experimental.axial_source import AxisFrame
+from lighthit.axial_source import AxisFrame
 
 
 @pytest.mark.parametrize('method',['gemm','loop'])

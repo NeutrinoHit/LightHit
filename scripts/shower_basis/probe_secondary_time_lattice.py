@@ -26,8 +26,8 @@ def main():
     if a.output.exists():p.error('fresh output required')
     import lighthit as lh, ntsim, numba
     from ntsim.LightTransport import bgvd_model_from_ntsim
-    from lighthit.experimental.axial_source import AxisFrame
-    from lighthit.experimental.muon_packets import partition_muon
+    from lighthit.axial_source import AxisFrame
+    from lighthit.muon.muon_packets import partition_muon
     from lighthit._shower_basis import compile_axial_slices,apply_multi,earliest_element_arrival
     from lighthit.shower_basis import Ge2KernelStore
     from lighthit.readout import inverse_bins

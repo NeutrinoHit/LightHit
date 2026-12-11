@@ -1,6 +1,6 @@
 from types import SimpleNamespace
 import numpy as np
-from lighthit.experimental.adaptive_screen import adaptive_candidates, AdaptiveScreenConfig
+from lighthit.muon.adaptive_screen import adaptive_candidates, AdaptiveScreenConfig
 
 
 def case(q, clusters=None, strings=None, unsafe=None):

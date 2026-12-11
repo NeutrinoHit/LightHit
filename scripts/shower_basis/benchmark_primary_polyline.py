@@ -25,8 +25,8 @@ def main():
     import lighthit as lh
     import ntsim, numba
     from ntsim.LightTransport import bgvd_model_from_ntsim
-    from lighthit.experimental.muon_integral import order1_integrals, fit_track_integrals
-    from lighthit.experimental.primary_polyline import fit_primary_polyline
+    from lighthit.muon.muon_integral import order1_integrals, fit_track_integrals
+    from lighthit.muon.primary_polyline import fit_primary_polyline
     if numba.get_num_threads() != 1:
         parser.error('set NUMBA_NUM_THREADS=1')
     source_path = paths.muon_source(args.energy)
@@ -64,7 +64,7 @@ def main():
             cache_directory=str(paths.RTE_CACHE.path()),cache_policy='require'))
         if args.composite_orders:
             from bgvd_model import OpticalModule
-            from lighthit.experimental.primary_polyline import primary_spectral_quadrature
+            from lighthit.muon.primary_polyline import primary_spectral_quadrature
             kernel.wavelength=primary_spectral_quadrature(model.medium,model.detector,order=nodes,
                 efficiency_knots_nm=np.r_[OpticalModule.eff_wavelengths, OpticalModule.transmission_wavelengths])
         config=lh.PromptConfig(element_method='segment',screen=False)

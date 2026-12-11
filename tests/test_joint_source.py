@@ -5,10 +5,10 @@ import pytest
 from scipy.special import eval_legendre
 
 from lighthit.sources import SpectralLightElements
-from lighthit.experimental.axial_source import AxisFrame, VACUUM_M_PER_NS
-from lighthit.experimental.axial_fast import _layout
-from lighthit.experimental.event_moments import real_spherical_harmonics
-from lighthit.experimental.joint_source import compile_joint_source, compile_photon_histogram
+from lighthit.axial_source import AxisFrame, VACUUM_M_PER_NS
+from lighthit.axial_fast import _layout
+from lighthit.event_moments import real_spherical_harmonics
+from lighthit.muon.joint_source import compile_joint_source, compile_photon_histogram
 
 
 def source():
@@ -163,7 +163,7 @@ def test_payload_budget_prevents_dense_source_allocation():
 
 @pytest.mark.parametrize('degree,m', [(5, 0), (11, 4), (11, 11)])
 def test_once_charged_harmonics_ordered_accumulator_matches_original_scatter(degree, m):
-    from lighthit.experimental.joint_source import _charged_harmonics, _accumulate_spectral_cones
+    from lighthit.muon.joint_source import _charged_harmonics, _accumulate_spectral_cones
     from lighthit._shower_basis import _cone_harmonics
     rng = np.random.default_rng(8)
     vectors = rng.normal(size=(257, 3)); vectors /= np.linalg.norm(vectors, axis=1)[:, None]
@@ -185,7 +185,7 @@ def test_once_charged_harmonics_ordered_accumulator_matches_original_scatter(deg
 
 
 def test_vectorised_positive_histogram_matches_streaming_source():
-    from lighthit.experimental.joint_source import _compile_photon_histogram_streaming
+    from lighthit.muon.joint_source import _compile_photon_histogram_streaming
     options = dict(frame=frame(), ring_nodes=24, chord_order=2, retain_samples=True, chunk=2)
     a = compile_photon_histogram(source(), 480., 1.4, **options)
     b = _compile_photon_histogram_streaming(source(), 480., 1.4, **options)
@@ -198,7 +198,7 @@ def test_vectorised_positive_histogram_matches_streaming_source():
 
 @pytest.mark.parametrize('scale', [20, 2**40])
 def test_scalar_key_sort_matches_sparse_tuple_sort_including_overflow_fallback(scale):
-    from lighthit.experimental.joint_source import _unique_integer_rows
+    from lighthit.muon.joint_source import _unique_integer_rows
     rng = np.random.default_rng(4); keys = rng.integers(-scale, scale, (130, 6), dtype=np.int64)
     keys[100:] = keys[:30]
     expected, inverse = np.unique(keys, axis=0, return_inverse=True)

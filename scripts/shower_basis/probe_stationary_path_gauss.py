@@ -16,8 +16,8 @@ def main():
     if args.output.exists():p.error('fresh output required')
     import numba,lighthit as lh,ntsim
     from ntsim.LightTransport import bgvd_model_from_ntsim
-    from lighthit.experimental.first_charge_only import first_scattering_charge_only
-    from lighthit.experimental.primary_polyline import primary_spectral_quadrature
+    from lighthit.muon.first_charge_only import first_scattering_charge_only
+    from lighthit.muon.primary_polyline import primary_spectral_quadrature
     from lighthit.experimental.spectral_response_basis import ResponseCubature
     from lighthit.prompt import PromptConfig
     if numba.get_num_threads()!=1:p.error('one core required')

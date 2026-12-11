@@ -78,7 +78,7 @@ def khat_quadrature_response(medium, settings, omega_per_ns, source_moments,
 
     ``source_moments`` are the real lab-frame moments ``S_lm`` of the emission
     distribution, flat in the ``l*l + l + m`` order of
-    :func:`~lighthit.experimental.event_moments.real_spherical_harmonics`.
+    :func:`~lighthit.event_moments.real_spherical_harmonics`.
     Returns the two scattered orders of :data:`~lighthit.cache.MOMENT_ORDERS`.
     """
     moments = np.asarray(source_moments, float)

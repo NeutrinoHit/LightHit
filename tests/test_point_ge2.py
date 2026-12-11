@@ -1,9 +1,9 @@
 """Separable real angular sources agree with ordinary complex-field transport."""
 import numpy as np
 import pytest
-from lighthit.experimental.point_ge2 import apply_point_spectral
-from lighthit.experimental.axial_source import AxisFrame,AxialSource
-from lighthit.experimental.axial_fast import _layout
+from lighthit.muon.point_ge2 import apply_point_spectral
+from lighthit.axial_source import AxisFrame,AxialSource
+from lighthit.axial_fast import _layout
 from lighthit._shower_basis import apply_multi_spectral
 
 

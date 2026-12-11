@@ -44,7 +44,7 @@ def optical_kernel(model_path=None,first_entry_tables=None):
 
 
 def contract(kernel,cells,time_step_ns,reference_rho,min_radius,max_time_ns,beta=1.):
-    from lighthit.experimental.primary_polyline import primary_spectral_quadrature
+    from lighthit.muon.primary_polyline import primary_spectral_quadrature
     from lighthit.prompt import _spectral_tables
     local=copy(kernel);local.wavelength=primary_spectral_quadrature(kernel.medium,kernel.detector,order=2,
         wavelength_range_nm=kernel.config.wavelength_range_nm)
@@ -82,7 +82,7 @@ def contract(kernel,cells,time_step_ns,reference_rho,min_radius,max_time_ns,beta
         reference_rho_m=reference_rho,near_front_time_step_at_reference_ns=time_step_ns,
         max_time_at_min_radius_ns=max_time_ns)
     digest=hashlib.sha256(json.dumps(settings,sort_keys=True,separators=(',',':')).encode()).hexdigest()
-    from lighthit.experimental.track_first_primitive import track_first_optical_contract
+    from lighthit.muon.track_first_primitive import track_first_optical_contract
     _,optical_hash=track_first_optical_contract(kernel)
     settings['physics'].update(optical_fingerprint=optical_hash,causal_zero_before_tau0=True)
     return settings,digest
@@ -94,7 +94,7 @@ def atomic_json(path,data):
 
 
 def build_row(kernel,radius,x,t,physics,progress=None,workers=1):
-    from lighthit.experimental.track_first_primitive import build_track_first_rows,orientation_nodes
+    from lighthit.muon.track_first_primitive import build_track_first_rows,orientation_nodes
     nodes,powers,matrix=orientation_nodes();inverse=np.linalg.inv(matrix)
     rows=build_track_first_rows(kernel,rho_m=radius,orientations=nodes,beta=physics['beta'],
         speed_m_per_ns=physics['speed_m_per_ns'],u_edges_m=radius*x,tau_edges_ns=radius*t,progress=progress,workers=workers)
@@ -106,7 +106,7 @@ def build_row(kernel,radius,x,t,physics,progress=None,workers=1):
 
 
 def row_query(row,radius,x,t,powers,look,lo,hi,edges,*,radial_time_origin_ns=0.):
-    from lighthit.experimental.track_first_primitive import TrackFirstAtlas
+    from lighthit.muon.track_first_primitive import TrackFirstAtlas
     # Zero radial weight at this stored node isolates u/time/angular accuracy.
     view=SimpleNamespace(radii_m=np.array([radius,radius*(1+1e-9)]),x_edges=x,
         time_over_rho_edges=t,powers=powers,metadata={'causal_zero_before_tau0':True},
@@ -115,7 +115,7 @@ def row_query(row,radius,x,t,powers,look,lo,hi,edges,*,radial_time_origin_ns=0.)
 
 
 def check_geometry(kernel,query,radius,root,*,full=True,beta=1.):
-    from lighthit.experimental.track_first_primitive import build_track_first_primitive
+    from lighthit.muon.track_first_primitive import build_track_first_primitive
     look=np.array([.23,.61,np.sqrt(1-.23**2-.61**2)])
     intervals=[(-1.,4.),(root-.25,root+.2),(root+.6,root+3.)]
     result=[]
@@ -224,7 +224,7 @@ def main():
     args=p.parse_args()
     if args.workers<1 or args.radius_workers<1:p.error('positive worker counts required')
     import numba
-    from lighthit.experimental.track_first_primitive import orientation_nodes,TrackFirstAtlasStore
+    from lighthit.muon.track_first_primitive import orientation_nodes,TrackFirstAtlasStore
     if numba.get_num_threads()!=1:p.error('NUMBA_NUM_THREADS=1 required')
     radii=np.asarray(args.radii,float)
     if not np.isfinite(radii).all() or len(radii)<2 or np.any(np.diff(radii)<=0) or radii[0]<3:

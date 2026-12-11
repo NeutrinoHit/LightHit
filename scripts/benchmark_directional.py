@@ -205,9 +205,9 @@ def main():
                           if not k.endswith("timings")}, indent=2))
 
     if "compile" in arguments.stages or "apply" in arguments.stages:
-        from lighthit.experimental.axial_source import AxisFrame, AxialSource
+        from lighthit.axial_source import AxisFrame, AxialSource
         try:
-            from lighthit.experimental.axial_fast import compile_axial_source_fast
+            from lighthit.axial_fast import compile_axial_source_fast
             compiler, compiler_name = compile_axial_source_fast, "numba"
         except ImportError:
             compiler, compiler_name = AxialSource.of, "numpy"
@@ -245,7 +245,7 @@ def main():
         # the *numpy* m = 0 route once made the new method look faster than the
         # old one, which it is not: it measured numba against numpy and called
         # the difference physics. Each pair below names both of its backends.
-        from lighthit.experimental.axial_source import axial_response
+        from lighthit.axial_source import axial_response
 
         class _Adapter:
             degree = settings.spatial_degree
@@ -270,7 +270,7 @@ def main():
             numpy_directional / numpy_m0 if numpy_m0 else None)
         try:
             from lighthit._directional_numba import PreparedDirectionalKernel
-            from lighthit.experimental.axial_fast import PreparedAxialKernel
+            from lighthit.axial_fast import PreparedAxialKernel
         except ImportError:
             summary["numba"] = "unavailable: only the numpy pair was measured"
         else:

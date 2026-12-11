@@ -28,7 +28,7 @@ def test_invalid_shape_rank_and_nan_rejected():
 def test_optical_contract_is_independent_of_geometry_but_rejects_changed_water():
     from dataclasses import replace
     import lighthit as lh
-    from lighthit.experimental.track_first_primitive import track_first_optical_contract
+    from lighthit.muon.track_first_primitive import track_first_optical_contract
     medium=lh.SpectralMedium([350.,610.],[.05,.04],[.015,.014],[1.36,1.34],[1.38,1.36])
     def efficiency(w):return np.ones_like(w)*.2
     efficiency.wavelength_knots_nm=np.array([350.,610.])

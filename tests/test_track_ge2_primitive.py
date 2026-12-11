@@ -1,7 +1,7 @@
 """Physical invariants of the finite moving-source Fourier primitive."""
 import numpy as np
 import pytest
-from lighthit.experimental.track_ge2_primitive import SegmentPrimitive
+from lighthit.muon.track_ge2_primitive import SegmentPrimitive
 
 
 def test_moving_phase_and_charge_analytic():
@@ -42,7 +42,7 @@ def test_signed_response_is_preserved():
 
 
 def test_orientation_basis_and_impact_reuse_at_heldout_geometry():
-    from lighthit.experimental.track_ge2_primitive import TrackGe2MiniAtlas,look_polynomials
+    from lighthit.muon.track_ge2_primitive import TrackGe2MiniAtlas,look_polynomials
     omega=np.array([0.,.3]);clock=3.5
     coefficients=np.arange(1,11)/10
     def factory(rho,looks):
@@ -59,7 +59,7 @@ def test_orientation_basis_and_impact_reuse_at_heldout_geometry():
 
 
 def test_saved_atlas_reuses_arbitrary_orientation(tmp_path):
-    from lighthit.experimental.track_ge2_primitive import TrackGe2MiniAtlas,look_polynomials
+    from lighthit.muon.track_ge2_primitive import TrackGe2MiniAtlas,look_polynomials
     omega=np.array([0.,.2]);clock=3.3
     def factory(rho,looks):
         return lambda u:(1+.1*rho)*np.broadcast_to((look_polynomials(looks)@np.arange(10))[:,None,None],(len(looks),len(u),len(omega)))

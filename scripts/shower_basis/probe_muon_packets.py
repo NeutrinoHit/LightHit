@@ -21,8 +21,8 @@ def main():
     import lighthit as lh
     import ntsim
     from ntsim.LightTransport import bgvd_model_from_ntsim
-    from lighthit.experimental.muon_packets import partition_muon, order1_packets
-    from lighthit.experimental.muon_integral import order1_integrals
+    from lighthit.muon.muon_packets import partition_muon, order1_packets
+    from lighthit.muon.muon_integral import order1_integrals
     base = paths.work("muon-five-cluster-20261008")
     with np.load(paths.muon_source(args.energy), allow_pickle=False) as z:
         source = lh.SpectralLightElements(**{k: z[k] for k in z.files if k != "metadata"}, cone_model="spectral")

@@ -102,7 +102,7 @@ def main():
     args = parser.parse_args()
     k = model().kernel(config())
     degree = k.config.source_degree
-    from lighthit.experimental.axial_fast import _layout
+    from lighthit.axial_fast import _layout
     _, _, _, kept, channel_degree = _layout(degree, k.config.azimuthal_degree)
     kept = np.asarray(kept)
     m_of = kept - channel_degree * channel_degree - channel_degree

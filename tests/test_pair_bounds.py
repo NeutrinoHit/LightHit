@@ -7,7 +7,7 @@ import pytest
 pytest.importorskip("numba")
 from lighthit._shower_basis import (  # noqa: E402
     _radial_norm_bound, _source_norm_bound, apply_multi, apply_multi_spectral)
-from lighthit.experimental.axial_source import (  # noqa: E402
+from lighthit.axial_source import (  # noqa: E402
     AxisFrame, AxialSource, channel_index)
 
 

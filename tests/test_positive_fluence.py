@@ -3,7 +3,7 @@ import numpy as np
 import pytest
 
 pytest.importorskip("numba")
-from lighthit.experimental.positive_fluence import PositiveFluenceAtlas, endpoint_histogram
+from lighthit.muon.positive_fluence import PositiveFluenceAtlas, endpoint_histogram
 
 
 def atlas(z_edges=None, profile=None):

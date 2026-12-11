@@ -27,7 +27,7 @@ def main():
     import lighthit as lh
     import ntsim, numba
     from ntsim.LightTransport import bgvd_model_from_ntsim
-    from lighthit.experimental.muon_integral import order1_integrals
+    from lighthit.muon.muon_integral import order1_integrals
     from probe_muon_wiggle import fit_pieces
     source_path = paths.muon_source(args.energy)
     ref_path = paths.work(f'muon-segments-20261009/integral/exact{args.energy}/reference.npz')
@@ -66,7 +66,7 @@ def main():
         if n:
             candidate, geom = fit_pieces(source, n)
         else:
-            from lighthit.experimental.muon_integral import fit_track_integrals
+            from lighthit.muon.muon_integral import fit_track_integrals
             fitted = fit_track_integrals(source, max_length_m=1.,
                 phase_indices=model.medium.sample(kernel.wavelength.wavelength_nm)['phase_index'])
             candidate, geom = fitted.elements, []

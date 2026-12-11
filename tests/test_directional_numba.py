@@ -1,7 +1,7 @@
 """The fused directional kernels against their numpy twins.
 
 Every routine in ``lighthit._directional_numba`` and the directional part of
-``lighthit.experimental.ballistic_fast`` has a numpy twin that the rest of the
+``lighthit.ballistic_fast`` has a numpy twin that the rest of the
 suite already checks against references. What is left to check is that the
 fused version computes the same numbers, and that is what this module does.
 It is skipped where numba is absent.
@@ -19,11 +19,11 @@ from lighthit.directional import DirectionalCache, directional_response  # noqa:
 from lighthit.green import SolverSettings                           # noqa: E402
 from lighthit.medium import Medium                                  # noqa: E402
 from lighthit._directional_numba import PreparedDirectionalKernel   # noqa: E402
-from lighthit.experimental.ballistic_fast import (                  # noqa: E402
+from lighthit.ballistic_fast import (                  # noqa: E402
     ballistic_directional_fast, vectorised_ballistic_fast)
-from lighthit.experimental.axial_source import (AxialSource, AxisFrame,  # noqa: E402
+from lighthit.axial_source import (AxialSource, AxisFrame,  # noqa: E402
                                                 channel_index)
-from lighthit.experimental.event_moments import real_spherical_harmonics  # noqa: E402
+from lighthit.event_moments import real_spherical_harmonics  # noqa: E402
 import lighthit as lh                                               # noqa: E402
 
 DEGREE = 6

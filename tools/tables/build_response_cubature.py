@@ -42,8 +42,8 @@ def source_for(kernel,rho,beta,cut):
 
 
 def snapshots(kernel,reference,states,looks,directory):
-    from lighthit.experimental.first_charge_only import first_scattering_charge_only
-    from lighthit.experimental.track_first_primitive import track_first_optical_contract
+    from lighthit.muon.first_charge_only import first_scattering_charge_only
+    from lighthit.muon.track_first_primitive import track_first_optical_contract
     from lighthit.model import WavelengthQuadrature
     values=[];directory.mkdir(parents=True,exist_ok=True)
     _,fingerprint=track_first_optical_contract(kernel)
@@ -82,11 +82,11 @@ def main():
     args=parser.parse_args();args.output.mkdir(parents=True,exist_ok=True)
     import numba
     from build_track_first_atlas import optical_kernel
-    from lighthit.experimental.primary_polyline import primary_spectral_quadrature
-    from lighthit.experimental.track_first_primitive import track_first_optical_contract
+    from lighthit.muon.primary_polyline import primary_spectral_quadrature
+    from lighthit.muon.track_first_primitive import track_first_optical_contract
     from lighthit.experimental.spectral_response_basis import fit_response_cubature,evaluate_cubature
-    from lighthit.experimental.first_charge_only import first_scattering_charge_only
-    from lighthit.experimental.muon_integral import order1_integrals
+    from lighthit.muon.first_charge_only import first_scattering_charge_only
+    from lighthit.muon.muon_integral import order1_integrals
     from lighthit.prompt import PromptConfig
     if numba.get_num_threads()!=1:parser.error('one Numba thread required')
     kernel=optical_kernel(args.model);reference=primary_spectral_quadrature(kernel.medium,kernel.detector,order=2)

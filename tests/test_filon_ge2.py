@@ -3,7 +3,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 from scipy.integrate import quad
-from lighthit.experimental.filon_ge2 import retarded_inverse,wavelength_plane,backward_ge2_filon_many
+from lighthit.muon.filon_ge2 import retarded_inverse,wavelength_plane,backward_ge2_filon_many
 
 
 @pytest.mark.parametrize('clock',[3.33564095198152,1/.22,6.])
@@ -32,7 +32,7 @@ def test_one_plane_mapping_is_exact_readonly_and_closed(tmp_path):
 
 @pytest.mark.parametrize('mixed',[False,True])
 def test_filon_exact_for_polynomial_amplitude_with_real_spectral_flight_clocks(monkeypatch,mixed):
-    import lighthit.experimental.track_ge2_primitive as primitive
+    import lighthit.muon.track_ge2_primitive as primitive
     omega=np.array([0.,.1,.4]);speed=np.array([.21,.225]);clock=3.4;rho=4.2
     waves=np.array([400.,500.]);absorption=np.array([.03,.04])
     kernel=SimpleNamespace(wavelength=SimpleNamespace(wavelength_nm=waves,weight_nm=np.ones(2)),

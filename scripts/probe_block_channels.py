@@ -34,10 +34,10 @@ import numpy as np
 
 from lighthit import SolverSettings, synthetic_medium
 from lighthit.cache import CacheGrid, ResponseCache
-from lighthit.experimental.event_moments import (BlockPartition, KernelChannels,
+from lighthit.event_moments import (BlockPartition, KernelChannels,
                                                  compile_joint_moments,
                                                  direct_response, evaluate_moments)
-from lighthit.experimental.g4_source import LightElements, SourceContract, load_event
+from lighthit.g4_source import LightElements, SourceContract, load_event
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from run_shower_moments import array_positions, serial  # noqa: E402

@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 import lighthit as lh
-from lighthit.experimental.g4_source import FINE_STRUCTURE, cherenkov_yield_per_m
+from lighthit.g4_source import FINE_STRUCTURE, cherenkov_yield_per_m
 
 
 def spectral_medium():

@@ -11,7 +11,7 @@ from lighthit._flash_receiver import direct_nodes, first_entry_contraction
 from lighthit.cache import CacheGrid, ResponseCache
 from lighthit.directional import DirectionalCache, directional_response
 from lighthit.event import LASER_DATA, laser_config, laser_settings
-from lighthit.experimental.axial_source import AxialSource, AxisFrame
+from lighthit.axial_source import AxialSource, AxisFrame
 from lighthit.green import SolverSettings
 from lighthit.medium import Medium
 from lighthit.receiver import SphereSurface

@@ -11,8 +11,8 @@ import lighthit as lh
 
 pytest.importorskip("numba")
 from lighthit._shower_basis import compile_axial_slices  # noqa: E402
-from lighthit.experimental.axial_fast import compile_axial_source_fast  # noqa: E402
-from lighthit.experimental.axial_source import AxisFrame  # noqa: E402
+from lighthit.axial_fast import compile_axial_source_fast  # noqa: E402
+from lighthit.axial_source import AxisFrame  # noqa: E402
 
 from test_prompt import config, detector, spectral_medium  # noqa: E402
 

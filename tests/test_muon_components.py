@@ -4,7 +4,7 @@ import pytest
 import lighthit as lh
 
 pytest.importorskip("numba")
-from lighthit.experimental.muon_packets import partition_muon
+from lighthit.muon.muon_packets import partition_muon
 from lighthit.experimental.muon_components import MuonFineStrategy, transport_muon_components
 from lighthit.shower_basis import _window_report_from_photons
 from test_prompt import config, detector, spectral_medium, shower
@@ -44,7 +44,7 @@ def test_family_packets_cover_source_and_preserve_fields_and_delays():
 
 
 def test_point_packet_uses_emission_axis():
-    from lighthit.experimental.axial_source import AxisFrame
+    from lighthit.axial_source import AxisFrame
     source,_=source_and_ancestry()
     single=source.subset(np.arange(len(source))==0).field(0)
     frame=AxisFrame.of(single)

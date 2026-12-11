@@ -16,9 +16,9 @@ import numpy as np
 def whole_primary_check(kernel,elements,detector,om,energy,atlas_path,tail_budget=0.,audit_omitted=False):
     """Complete primary: cached local interiors plus explicit direct tails."""
     from copy import copy
-    from lighthit.experimental.track_first_primitive import TrackFirstAtlas,first_scattering_segment_bounds
-    from lighthit.experimental.primary_polyline import primary_spectral_quadrature
-    from lighthit.experimental.muon_integral import order1_integrals
+    from lighthit.muon.track_first_primitive import TrackFirstAtlas,first_scattering_segment_bounds
+    from lighthit.muon.primary_polyline import primary_spectral_quadrature
+    from lighthit.muon.muon_integral import order1_integrals
     from lighthit.sources import SpectralLightElements
     from lighthit.prompt import PromptConfig
     from lighthit._shower_basis import earliest_element_arrival
@@ -152,8 +152,8 @@ def main():
         p.error('tail budget must be finite and nonnegative')
     import ntsim,numba,lighthit as lh
     from ntsim.LightTransport import bgvd_model_from_ntsim
-    from lighthit.experimental.primary_polyline import fit_primary_polyline
-    from lighthit.experimental.track_first_primitive import build_track_first_primitive
+    from lighthit.muon.primary_polyline import fit_primary_polyline
+    from lighthit.muon.track_first_primitive import build_track_first_primitive
     from probe_positive_map_screen import read_source
     if numba.get_num_threads()!=1: p.error('NUMBA_NUM_THREADS=1 required')
     if (args.output/'report.json').exists(): p.error('choose a new output folder')
@@ -263,7 +263,7 @@ def main():
             amplitude_note='global row amplitude; same factor for every source interval/time bin; source additivity preserved')
     atlas=None
     if args.orientation_atlas:
-        from lighthit.experimental.track_first_primitive import build_track_first_atlas
+        from lighthit.muon.track_first_primitive import build_track_first_atlas
         xgrid=np.unique(np.r_[-8.5,(u/rho)[(u/rho>-8.5)&(u/rho<8.5)],8.5])
         atlas=build_track_first_atlas(kernel,radii_m=[25.,30.,35.],x_edges=xgrid,
             time_over_rho_edges=t/rho,beta=beta,speed_m_per_ns=speed,

@@ -38,11 +38,11 @@ def main():
         parser.error('resolution requires positive z,tau,transverse,mu')
     import lighthit as lh, ntsim, numba
     from ntsim.LightTransport import bgvd_model_from_ntsim
-    from lighthit.experimental.axial_source import AxisFrame, VACUUM_M_PER_NS
-    from lighthit.experimental.axial_fast import _layout
-    from lighthit.experimental.muon_packets import partition_muon
-    from lighthit.experimental.joint_source import compile_joint_source
-    from lighthit.experimental.point_ge2 import apply_point_spectral
+    from lighthit.axial_source import AxisFrame, VACUUM_M_PER_NS
+    from lighthit.axial_fast import _layout
+    from lighthit.muon.muon_packets import partition_muon
+    from lighthit.muon.joint_source import compile_joint_source
+    from lighthit.muon.point_ge2 import apply_point_spectral
     from lighthit._shower_basis import _cone_harmonics, compile_axial_slices, apply_multi, earliest_element_arrival
     from lighthit.shower_basis import Ge2KernelStore
     from lighthit.readout import inverse_bins

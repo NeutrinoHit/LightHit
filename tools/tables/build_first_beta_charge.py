@@ -25,11 +25,11 @@ def main():
     import numba
     from build_track_first_atlas import optical_kernel
     from lighthit import SpectralLightElements
-    from lighthit.experimental.track_first_primitive import TrackFirstAtlasStore,orientation_nodes
-    from lighthit.experimental.first_charge_only import first_scattering_charge_only
-    from lighthit.experimental.first_charge_beta_atlas import FirstChargeBetaAtlas
+    from lighthit.muon.track_first_primitive import TrackFirstAtlasStore,orientation_nodes
+    from lighthit.muon.first_charge_only import first_scattering_charge_only
+    from lighthit.muon.first_charge_beta_atlas import FirstChargeBetaAtlas
     from lighthit.experimental.spectral_response_basis import ResponseCubature
-    from lighthit.experimental.primary_polyline import primary_spectral_quadrature
+    from lighthit.muon.primary_polyline import primary_spectral_quadrature
     from lighthit.prompt import _spectral_tables
     if numba.get_num_threads()!=1:p.error('one thread required')
     kernel=optical_kernel(args.model,args.first_entry_tables);base=TrackFirstAtlasStore(args.base);base.validate_kernel(kernel)

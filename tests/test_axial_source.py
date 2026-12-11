@@ -13,12 +13,12 @@ from scipy.special import eval_legendre, roots_legendre
 
 from lighthit import Medium, SolverSettings
 from lighthit.cache import CacheGrid, ResponseCache
-from lighthit.experimental.axial_source import (VACUUM_M_PER_NS, AxialSource,
+from lighthit.axial_source import (VACUUM_M_PER_NS, AxialSource,
                                                 AxisFrame, axial_response,
                                                 channel_index)
-from lighthit.experimental.event_moments import (KernelChannels, direct_response,
+from lighthit.event_moments import (KernelChannels, direct_response,
                                                  real_spherical_harmonics)
-from lighthit.experimental.g4_source import LightElements, SourceContract
+from lighthit.g4_source import LightElements, SourceContract
 
 MEDIUM = Medium(0.04, 0.05, 0.7, 1.35)
 RECEIVERS = np.array([[26.0, 3.0, 6.0], [-18.0, 14.0, -9.0], [5.0, -31.0, 12.0]])

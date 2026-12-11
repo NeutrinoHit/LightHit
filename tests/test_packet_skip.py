@@ -5,10 +5,10 @@ import numpy as np
 import pytest
 
 from lighthit import prompt
-from lighthit.experimental.packet_skip import (bound_constants, packet_first_bounds,
+from lighthit.muon.packet_skip import (bound_constants, packet_first_bounds,
                                                seed_packets, select_skips)
-from lighthit.experimental.secondary_first import evaluate_secondary_first
-from lighthit.experimental.track_first_bounds import combined_first_scattering_segment_bounds
+from lighthit.muon.secondary_first import evaluate_secondary_first
+from lighthit.muon.track_first_bounds import combined_first_scattering_segment_bounds
 from lighthit.sources import SpectralLightElements
 from test_secondary_first import case as secondary_case
 from test_track_first_bounds import case as bound_case
@@ -84,7 +84,7 @@ def test_skipping_route_is_certified_against_full_secondary_q1(tmp_path, epsilon
     source = SpectralLightElements(**{name: np.concatenate([getattr(source, name), getattr(far, name)])
         for name in ('start_m', 'direction', 'length_m', 'coefficient0', 'coefficient2', 'beta',
                      'start_ns', 'end_ns', 'row_index', 'uid')}, cone_model='spectral')
-    from lighthit.experimental.muon_packets import SourcePacket
+    from lighthit.muon.muon_packets import SourcePacket
     packets = packets + [SourcePacket('general', np.array([6]), 4)]
     ids = np.array([1, 0, 2]); origins = np.array([.7, -.3, 0.])
     import lighthit as lh
@@ -218,7 +218,7 @@ def test_azimuth_bound_exceeds_independent_single_scattering_integral(receiver,f
 
 
 def test_joint_config_skip_options_are_validated():
-    from lighthit.experimental.joint_muon import JointMuonConfig
+    from lighthit.muon.joint_muon import JointMuonConfig
     JointMuonConfig(first_backend='grouped', first_skip_epsilon=1e-3,
                     ge2_backend='joint', ge2_skip_epsilon=1e-3, ge2_skip_safety=3.)
     assert JointMuonConfig().first_backend == 'grouped' and JointMuonConfig().ge2_blas_precision == 'float32'
@@ -251,7 +251,7 @@ def test_band_fusion_route_runs_and_reports_units(tmp_path, epsilon):
 
 
 def test_ge2_batch_options_are_validated():
-    from lighthit.experimental.joint_muon import JointMuonConfig
+    from lighthit.muon.joint_muon import JointMuonConfig
     JointMuonConfig(ge2_backend='joint', ge2_operator='blas', ge2_batch_points=2000, ge2_blas_precision='float32')
     for options in [dict(ge2_backend='joint', ge2_operator='scalar', ge2_batch_points=100),
                     dict(ge2_backend='joint', ge2_operator='blas', ge2_batch_points=-1),
@@ -262,7 +262,7 @@ def test_ge2_batch_options_are_validated():
 
 def test_multi_source_blas_equals_sum_of_single_calls():
     # Synthetic pack: random coefficients on a log-radius grid; two frames.
-    from lighthit.experimental.point_ge2_blas import apply_point_spectral_blas, apply_point_spectral_blas_multi
+    from lighthit.muon.point_ge2_blas import apply_point_spectral_blas, apply_point_spectral_blas_multi
     rng = np.random.default_rng(7)
     degree, nlam, nfreq = 3, 2, 5
     pair_lambda = np.array([0, 1, 1, 2, 2, 2, 3, 3, 3, 3]); pair_mu = np.array([0, 0, 1, 0, 1, 2, 0, 1, 2, 3])

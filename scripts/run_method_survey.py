@@ -38,12 +38,12 @@ import numpy as np
 
 from lighthit import SolverSettings, synthetic_medium
 from lighthit.cache import CacheGrid, ResponseCache
-from lighthit.experimental.axial_source import AxisFrame, AxialSource, axial_response
+from lighthit.axial_source import AxisFrame, AxialSource, axial_response
 from lighthit.experimental.effective_segments import fit_effective_segments, full_response
-from lighthit.experimental.event_moments import (BlockPartition, KernelChannels,
+from lighthit.event_moments import (BlockPartition, KernelChannels,
                                                  compile_joint_moments,
                                                  direct_response, evaluate_moments)
-from lighthit.experimental.g4_source import SourceContract, load_event
+from lighthit.g4_source import SourceContract, load_event
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from run_shower_moments import array_positions, serial, vectorised_ballistic  # noqa: E402
@@ -56,14 +56,14 @@ except ImportError:
     SPLINE_BACKEND = "scipy (ResponseCache.moments_at)"
 
 try:
-    from lighthit.experimental.ballistic_fast import vectorised_ballistic_fast as _fast_ballistic
+    from lighthit.ballistic_fast import vectorised_ballistic_fast as _fast_ballistic
     BALLISTIC_BACKEND = "numba (ballistic_fast.vectorised_ballistic_fast)"
 except ImportError:
     _fast_ballistic = vectorised_ballistic
     BALLISTIC_BACKEND = "numpy (vectorised_ballistic)"
 
 try:
-    from lighthit.experimental.axial_fast import (PreparedAxialKernel,
+    from lighthit.axial_fast import (PreparedAxialKernel,
                                                    compile_axial_source_fast)
     AXIAL_BACKEND = "numba (axial_fast; both orders in one pass)"
 except ImportError:

@@ -38,8 +38,8 @@ def main():
     import lighthit as lh
     import ntsim
     from ntsim.LightTransport import bgvd_model_from_ntsim
-    from lighthit.experimental.positive_fluence import PositiveFluenceAtlas
-    from lighthit.experimental.adaptive_screen import transport_smart_muon, AdaptiveScreenConfig
+    from lighthit.muon.positive_fluence import PositiveFluenceAtlas
+    from lighthit.muon.adaptive_screen import transport_smart_muon, AdaptiveScreenConfig
     from probe_positive_map_screen import (read_source, group_elements, preview_ballistic, query_groups)
     if numba.get_num_threads() != 1:
         p.error('NUMBA_NUM_THREADS=1 required')

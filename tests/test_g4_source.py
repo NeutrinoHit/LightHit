@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation
 
-from lighthit.experimental.g4_source import (LightElements, SourceContract,
+from lighthit.g4_source import (LightElements, SourceContract,
                                              cherenkov_yield_per_m, load_event)
 
 def make_elements(count=50, seed=3):

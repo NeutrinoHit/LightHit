@@ -11,8 +11,8 @@ import pytest
 
 from lighthit import SolverSettings, synthetic_medium
 from lighthit.cache import CacheGrid, ResponseCache
-from lighthit.experimental.g4_source import LightElements, SourceContract
-from lighthit.experimental.event_moments import KernelChannels, direct_response
+from lighthit.g4_source import LightElements, SourceContract
+from lighthit.event_moments import KernelChannels, direct_response
 from lighthit.experimental.effective_segments import (fit_effective_segments,
                                                        effective_segment_response,
                                                        full_response)

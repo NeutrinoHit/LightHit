@@ -18,9 +18,9 @@ def main():
     if a.output.exists():p.error('fresh output directory required')
     import lighthit as lh, ntsim, numba
     from ntsim.LightTransport import bgvd_model_from_ntsim
-    from lighthit.experimental.universal_primary import subset_kernel
+    from lighthit.muon.universal_primary import subset_kernel
     from lighthit.experimental.stationary_pencils import stationary_pencils_charge
-    from lighthit.experimental.first_charge_only import first_scattering_charge_only
+    from lighthit.muon.first_charge_only import first_scattering_charge_only
     if numba.get_num_threads()!=1:p.error('one Numba thread required')
     path=paths.muon_source(a.energy)
     with np.load(path) as z:

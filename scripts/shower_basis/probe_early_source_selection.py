@@ -27,7 +27,7 @@ def main():
     import lighthit as lh,ntsim,numba
     from ntsim.LightTransport import bgvd_model_from_ntsim
     from lighthit._shower_basis import compile_axial_slices,apply_multi,earliest_element_arrival
-    from lighthit.experimental.axial_source import AxisFrame
+    from lighthit.axial_source import AxisFrame
     from lighthit.shower_basis import Ge2KernelStore
     from lighthit.readout import inverse_bins
     from scipy.interpolate import CubicSpline

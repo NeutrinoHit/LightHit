@@ -36,11 +36,11 @@ def main():
     import lighthit as lh,ntsim,numba
     from ntsim.LightTransport import bgvd_model_from_ntsim
     from lighthit._shower_basis import compile_axial_slices,_cone_harmonics,apply_multi,apply_multi_spectral,earliest_element_arrival
-    from lighthit.experimental.axial_source import AxisFrame,AxialSource
-    from lighthit.experimental.axial_fast import _layout
+    from lighthit.axial_source import AxisFrame,AxialSource
+    from lighthit.axial_fast import _layout
     from lighthit.shower_basis import Ge2KernelStore
     from lighthit.readout import inverse_bins
-    from lighthit.experimental.point_ge2 import apply_point_spectral
+    from lighthit.muon.point_ge2 import apply_point_spectral
     from scipy.interpolate import CubicSpline
     if numba.get_num_threads()!=1:p.error('one Numba thread required')
     path=paths.muon_source(a.energy)

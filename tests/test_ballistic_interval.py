@@ -95,7 +95,7 @@ def test_prompt_keeps_emission_between_endpoint_and_first_global_node():
 
 def test_primary_component_excludes_other_uids_and_respects_spectral_range():
     from lighthit.experimental.primary_prompt import transport_primary_prompt
-    from lighthit.experimental.primary_polyline import primary_spectral_quadrature
+    from lighthit.muon.primary_polyline import primary_spectral_quadrature
     kernel, primary = setup()
     kernel = lh.TransportKernel(kernel.medium, kernel.detector,
                                  replace(kernel.config, wavelength_range_nm=(400.,500.)))

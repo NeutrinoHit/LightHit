@@ -34,7 +34,7 @@ Three changes, all of them exact:
    interpolated moments is never built.
 
 Nothing about the physics, the grids or the truncations changes: this returns
-the same numbers as :func:`~lighthit.experimental.axial_source.axial_response`
+the same numbers as :func:`~lighthit.axial_source.axial_response`
 to rounding.
 """
 from dataclasses import dataclass

@@ -30,7 +30,7 @@ def main():
     import numba
     import ntsim
     from ntsim.LightTransport import bgvd_model_from_ntsim
-    from lighthit.experimental.axial_source import AxisFrame
+    from lighthit.axial_source import AxisFrame
     from lighthit._shower_basis import compile_axial_slices, apply_multi, apply_multi_spectral
     from lighthit.shower_basis import Ge2KernelStore
     if numba.get_num_threads() != 1:

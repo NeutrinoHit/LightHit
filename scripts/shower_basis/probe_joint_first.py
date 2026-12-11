@@ -30,7 +30,7 @@ def main():
     if args.output.exists():p.error('fresh output directory required')
     import numba,ntsim,lighthit as lh
     from ntsim.LightTransport import bgvd_model_from_ntsim
-    from lighthit.experimental.joint_source import compile_photon_histogram
+    from lighthit.muon.joint_source import compile_photon_histogram
     from lighthit.experimental.joint_first import PencilFirstCDF,contract_joint_pencils
     from lighthit.prompt import _spectral_tables,acceptance_polynomial,acceptance_monomials
     from lighthit._prompt_numba import pencils_order1,interval_table

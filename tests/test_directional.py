@@ -15,9 +15,9 @@ from lighthit.directional import (CouplingTable, DirectionalCache,
 from lighthit.green import SolverSettings
 from lighthit.medium import Medium
 from lighthit.experimental import directional_reference as ref
-from lighthit.experimental.axial_source import (AxialSource, AxisFrame,
+from lighthit.axial_source import (AxialSource, AxisFrame,
                                                 channel_index)
-from lighthit.experimental.event_moments import real_spherical_harmonics
+from lighthit.event_moments import real_spherical_harmonics
 
 DEGREE = 6
 ACCEPTANCE_DEGREE = 3

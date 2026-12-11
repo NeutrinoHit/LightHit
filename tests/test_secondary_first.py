@@ -8,8 +8,8 @@ import pytest
 import lighthit as lh
 from lighthit import prompt
 from lighthit.experimental.muon_components import MuonFineStrategy
-from lighthit.experimental.muon_packets import SourcePacket
-from lighthit.experimental.secondary_first import evaluate_secondary_first
+from lighthit.muon.muon_packets import SourcePacket
+from lighthit.muon.secondary_first import evaluate_secondary_first
 from test_prompt import config, spectral_medium
 
 

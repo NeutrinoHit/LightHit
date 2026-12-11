@@ -6,12 +6,12 @@ from scipy.special import eval_legendre, roots_legendre
 
 from lighthit import Medium, SolverSettings
 from lighthit.cache import CacheGrid, ResponseCache
-from lighthit.experimental.event_moments import (BlockPartition, KernelChannels,
+from lighthit.event_moments import (BlockPartition, KernelChannels,
                                                  compile_joint_moments,
                                                  direct_response, evaluate_moments,
                                                  monomial_powers,
                                                  real_spherical_harmonics)
-from lighthit.experimental.g4_source import (LightElements, SourceContract,
+from lighthit.g4_source import (LightElements, SourceContract,
                                              cherenkov_yield_per_m)
 
 MEDIUM = Medium(0.04, 0.05, 0.7, 1.35)

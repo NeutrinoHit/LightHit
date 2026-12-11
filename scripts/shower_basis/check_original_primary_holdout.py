@@ -38,9 +38,9 @@ def main():
     resource.setrlimit(resource.RLIMIT_CPU,(a.cpu_limit,a.cpu_limit+2))
     import lighthit as lh,ntsim,numba
     from ntsim.LightTransport import bgvd_model_from_ntsim
-    from lighthit.experimental.universal_primary import subset_kernel
-    from lighthit.experimental.primary_polyline import fit_primary_polyline,primary_spectral_quadrature
-    from lighthit.experimental.muon_integral import order1_integrals
+    from lighthit.muon.universal_primary import subset_kernel
+    from lighthit.muon.primary_polyline import fit_primary_polyline,primary_spectral_quadrature
+    from lighthit.muon.muon_integral import order1_integrals
     from lighthit.prompt import PromptConfig
     if numba.get_num_threads()!=1:p.error('single Numba thread required')
     with np.load(a.source,allow_pickle=False) as z:

@@ -30,7 +30,7 @@ def main():
     import ntsim,numba
     from ntsim.LightTransport import bgvd_model_from_ntsim
     from lighthit._shower_basis import compile_axial_slices,apply_multi,apply_multi_spectral
-    from lighthit.experimental.axial_source import AxisFrame
+    from lighthit.axial_source import AxisFrame
     from lighthit.shower_basis import Ge2KernelStore
     if numba.get_num_threads()!=1:p.error('one thread required')
     name='lighthit._shower_basis_phase_baseline'

@@ -3,7 +3,7 @@ from pathlib import Path
 import json,hashlib
 import numpy as np
 import pytest
-from lighthit.experimental.track_first_primitive import TrackFirstAtlasStore,orientation_nodes
+from lighthit.muon.track_first_primitive import TrackFirstAtlasStore,orientation_nodes
 
 
 def store_files(folder):
@@ -74,7 +74,7 @@ def test_causal_zero_extension_precedes_stored_time_axis_without_late_extrapolat
 def test_optical_hash_ignores_geometry_but_detects_qe_and_area_changes():
     from types import SimpleNamespace
     from copy import copy
-    from lighthit.experimental.track_first_primitive import track_first_optical_contract
+    from lighthit.muon.track_first_primitive import track_first_optical_contract
     def sample(w):
         return {key:np.full_like(w,value) for key,value in dict(absorption_per_m=.05,
             scattering_per_m=.015,phase_index=1.34,group_index=1.37).items()}

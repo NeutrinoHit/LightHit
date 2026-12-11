@@ -17,10 +17,10 @@ def main():
     if args.output.exists():p.error('fresh output required')
     import lighthit as lh,ntsim,numba
     from ntsim.LightTransport import bgvd_model_from_ntsim
-    from lighthit.experimental.primary_polyline import fit_primary_polyline
-    from lighthit.experimental.track_ge2_primitive import DiskTrackGe2Atlas
-    from lighthit.experimental.universal_primary import DirectGe2
-    from lighthit.experimental.filon_ge2 import backward_ge2_filon_many
+    from lighthit.muon.primary_polyline import fit_primary_polyline
+    from lighthit.muon.track_ge2_primitive import DiskTrackGe2Atlas
+    from lighthit.muon.universal_primary import DirectGe2
+    from lighthit.muon.filon_ge2 import backward_ge2_filon_many
     from lighthit.readout import inverse_bins
     from scipy.interpolate import CubicSpline
     if numba.get_num_threads()!=1:p.error('one core required')

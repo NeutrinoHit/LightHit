@@ -38,14 +38,14 @@ import numpy as np
 
 from lighthit import SolverSettings, synthetic_medium
 from lighthit.cache import CacheGrid, ResponseCache
-from lighthit.experimental.event_moments import KernelChannels, direct_response
+from lighthit.event_moments import KernelChannels, direct_response
 from lighthit.experimental.effective_segments import (fit_effective_segments,
                                                        effective_segment_response,
                                                        full_response)
-from lighthit.experimental.g4_source import SourceContract, load_event
+from lighthit.g4_source import SourceContract, load_event
 
 try:
-    from lighthit.experimental.ballistic_fast import vectorised_ballistic_fast as vectorised_ballistic
+    from lighthit.ballistic_fast import vectorised_ballistic_fast as vectorised_ballistic
     BALLISTIC_BACKEND = "numba (ballistic_fast)"
 except ImportError:
     from run_shower_moments import vectorised_ballistic

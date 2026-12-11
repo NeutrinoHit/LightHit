@@ -11,8 +11,8 @@ pytest.importorskip("numba")
 from lighthit import SolverSettings, synthetic_medium
 from lighthit.cache import CacheGrid, ResponseCache
 from lighthit.experimental.spline_fast import PreparedMultipoles
-from lighthit.experimental.event_moments import KernelChannels, direct_response
-from lighthit.experimental.g4_source import LightElements
+from lighthit.event_moments import KernelChannels, direct_response
+from lighthit.g4_source import LightElements
 from lighthit.experimental import cone_segment as cs
 
 

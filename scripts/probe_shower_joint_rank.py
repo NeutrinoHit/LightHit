@@ -13,8 +13,8 @@ from pathlib import Path
 
 import numpy as np
 
-from lighthit.experimental.axial_source import AxisFrame
-from lighthit.experimental.g4_source import SourceContract, load_event
+from lighthit.axial_source import AxisFrame
+from lighthit.g4_source import SourceContract, load_event
 
 C_M_PER_NS = 0.299792458
 

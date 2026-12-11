@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 
 import lighthit as lh
-from lighthit.experimental.muon_integral import fit_track_integrals, order1_integrals
+from lighthit.muon.muon_integral import fit_track_integrals, order1_integrals
 
 
 def primary():

@@ -18,11 +18,11 @@ def main():
     if args.output.exists():p.error('choose fresh output')
     import lighthit as lh,ntsim,numba
     from ntsim.LightTransport import bgvd_model_from_ntsim
-    from lighthit.experimental.primary_polyline import fit_primary_polyline,primary_spectral_quadrature
-    from lighthit.experimental.universal_primary import subset_kernel
+    from lighthit.muon.primary_polyline import fit_primary_polyline,primary_spectral_quadrature
+    from lighthit.muon.universal_primary import subset_kernel
     from lighthit.experimental.spectral_response_basis import ResponseCubature
-    from lighthit.experimental.first_charge_only import first_scattering_charge_only
-    from lighthit.experimental.muon_integral import order1_integrals
+    from lighthit.muon.first_charge_only import first_scattering_charge_only
+    from lighthit.muon.muon_integral import order1_integrals
     from lighthit.prompt import PromptConfig
     if numba.get_num_threads()!=1:p.error('one thread required')
     model=bgvd_model_from_ntsim(ntsim.bgvd.Telescope(n_clusters=(1,2,3,4,5)),ntsim.bgvd.Water())

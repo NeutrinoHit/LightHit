@@ -2,10 +2,10 @@
 import numpy as np
 import pytest
 from scipy.interpolate import CubicSpline
-from lighthit.experimental.axial_source import AxisFrame
-from lighthit.experimental.axial_fast import _layout
-from lighthit.experimental.point_ge2 import apply_point_spectral
-from lighthit.experimental.point_ge2_blas import (
+from lighthit.axial_source import AxisFrame
+from lighthit.axial_fast import _layout
+from lighthit.muon.point_ge2 import apply_point_spectral
+from lighthit.muon.point_ge2_blas import (
     apply_point_spectral_blas, clear_matrix_cache, matrix_cache_info,
     _coefficient_matrix,
 )
@@ -94,7 +94,7 @@ def test_mutable_pack_and_readonly_view_observe_mutation():
 
 
 def test_readonly_cache_bounded_and_distinguishes_pack_layouts(monkeypatch):
-    import lighthit.experimental.point_ge2_blas as module
+    import lighthit.muon.point_ge2_blas as module
     clear_matrix_cache()
     args = _case()
     co = args[0]['coefficients']
@@ -168,7 +168,7 @@ def test_exact_knots_and_adjacent_floats_discontinuous_coefficients():
 
 
 def test_multi_per_item_matches_single_calls():
-    from lighthit.experimental.point_ge2_blas import apply_point_spectral_blas_multi
+    from lighthit.muon.point_ge2_blas import apply_point_spectral_blas_multi
     bundle, frame, points, angular, times, receivers, looks, alpha, scales = _case(6, 3, 3)
     items = [(frame, points[:10], angular[:, :10], times[:10], np.array([0, 2])),
              (frame, points[10:25], angular[:, 10:25], times[10:25], np.array([1])),

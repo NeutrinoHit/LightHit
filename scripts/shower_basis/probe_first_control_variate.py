@@ -24,10 +24,10 @@ def main():
     if args.output.exists():p.error('choose unused output')
     import numba,lighthit as lh,ntsim
     from ntsim.LightTransport import bgvd_model_from_ntsim
-    from lighthit.experimental.primary_polyline import fit_primary_polyline,primary_spectral_quadrature
-    from lighthit.experimental.universal_primary import subset_kernel
+    from lighthit.muon.primary_polyline import fit_primary_polyline,primary_spectral_quadrature
+    from lighthit.muon.universal_primary import subset_kernel
     from lighthit.experimental import prompt_backward as backward
-    from lighthit.experimental.muon_integral import order1_integrals
+    from lighthit.muon.muon_integral import order1_integrals
     from lighthit.prompt import _element_segments,_spectral_tables,acceptance_polynomial,acceptance_monomials,PromptConfig
     from lighthit.model import WavelengthQuadrature
     if numba.get_num_threads()!=1:p.error('one thread required')

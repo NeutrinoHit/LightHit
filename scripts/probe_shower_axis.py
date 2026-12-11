@@ -29,7 +29,7 @@ import json
 
 import numpy as np
 
-from lighthit.experimental.g4_source import SourceContract, load_event
+from lighthit.g4_source import SourceContract, load_event
 
 VACUUM_M_PER_NS = 0.299792458
 

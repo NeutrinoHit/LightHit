@@ -23,11 +23,11 @@ from lighthit import SolverSettings, __version__, synthetic_medium
 from lighthit.cache import CacheGrid, ResponseCache
 from lighthit.readout import inverse_bins
 from lighthit.viewer import SCHEMA, source_timing, write_event_viewer
-from lighthit.experimental.axial_source import AxisFrame
-from lighthit.experimental.axial_fast import PreparedAxialKernel, compile_axial_source_fast
-from lighthit.experimental.ballistic_fast import (vectorised_ballistic_fast,
+from lighthit.axial_source import AxisFrame
+from lighthit.axial_fast import PreparedAxialKernel, compile_axial_source_fast
+from lighthit.ballistic_fast import (vectorised_ballistic_fast,
                                                    vectorised_ballistic_bins_fast)
-from lighthit.experimental.g4_source import SourceContract, load_event
+from lighthit.g4_source import SourceContract, load_event
 from lighthit.experimental.signal_screen import (isotropic_axial_proxy,
                                                   screening_candidates)
 

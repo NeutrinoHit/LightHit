@@ -7,7 +7,7 @@ from lighthit.model import SpectralMedium,DetectorArray
 from lighthit.transport import TransportKernel
 from lighthit.prompt import PromptConfig
 from lighthit.experimental.stationary_pencils import stationary_pencils_charge
-from lighthit.experimental.first_charge_only import first_scattering_charge_only
+from lighthit.muon.first_charge_only import first_scattering_charge_only
 
 
 def case():

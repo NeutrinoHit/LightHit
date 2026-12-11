@@ -5,8 +5,8 @@ import pytest
 pytest.importorskip("numba")
 
 from lighthit.medium import Medium
-from lighthit.experimental.g4_source import LightElements
-from lighthit.experimental.ballistic_fast import (vectorised_ballistic_fast,
+from lighthit.g4_source import LightElements
+from lighthit.ballistic_fast import (vectorised_ballistic_fast,
                                                    vectorised_ballistic_bins_fast)
 
 

@@ -6,8 +6,8 @@ from lighthit.model import SpectralMedium,DetectorArray
 from lighthit import SpectralLightElements,KernelConfig
 from lighthit.transport import TransportKernel
 from lighthit.prompt import PromptConfig
-from lighthit.experimental.first_charge_only import first_scattering_charge_only
-from lighthit.experimental.muon_integral import order1_integrals
+from lighthit.muon.first_charge_only import first_scattering_charge_only
+from lighthit.muon.muon_integral import order1_integrals
 
 
 def case():

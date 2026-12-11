@@ -38,7 +38,7 @@ def main():
     import numba
     import ntsim
     from ntsim.LightTransport import bgvd_model_from_ntsim
-    from lighthit.experimental.muon_integral import fit_track_integrals, order1_integrals
+    from lighthit.muon.muon_integral import fit_track_integrals, order1_integrals
     if numba.get_num_threads() != 1:
         p.error("requires NUMBA_NUM_THREADS=1")
     path = args.source or paths.muon_source(args.energy)

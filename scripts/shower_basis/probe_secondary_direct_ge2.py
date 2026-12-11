@@ -23,8 +23,8 @@ def main():
     import lighthit as lh,ntsim,numba
     from ntsim.LightTransport import bgvd_model_from_ntsim
     from lighthit._shower_basis import _cone_harmonics,apply_multi
-    from lighthit.experimental.axial_fast import _layout
-    from lighthit.experimental.axial_source import AxisFrame,AxialSource
+    from lighthit.axial_fast import _layout
+    from lighthit.axial_source import AxisFrame,AxialSource
     from lighthit.shower_basis import Ge2KernelStore
     from lighthit.readout import inverse_bins
     from scipy.interpolate import CubicSpline

@@ -43,9 +43,9 @@ from scipy.spatial.transform import Rotation
 from lighthit import SolverSettings, synthetic_medium
 from lighthit.cache import CacheGrid, ResponseCache
 from lighthit.readout import inverse_bins
-from lighthit.experimental.axial_source import AxisFrame, AxialSource, axial_response
-from lighthit.experimental.event_moments import KernelChannels, direct_response
-from lighthit.experimental.g4_source import SourceContract, load_event
+from lighthit.axial_source import AxisFrame, AxialSource, axial_response
+from lighthit.event_moments import KernelChannels, direct_response
+from lighthit.g4_source import SourceContract, load_event
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from run_shower_moments import array_positions, serial, vectorised_ballistic  # noqa: E402
@@ -58,7 +58,7 @@ except ImportError:
     SPLINE_BACKEND = "scipy (ResponseCache.moments_at)"
 
 try:
-    from lighthit.experimental.ballistic_fast import vectorised_ballistic_fast as _fast_ballistic
+    from lighthit.ballistic_fast import vectorised_ballistic_fast as _fast_ballistic
     BALLISTIC_BACKEND = "numba (ballistic_fast.vectorised_ballistic_fast)"
 except ImportError:
     _fast_ballistic = vectorised_ballistic

@@ -13,8 +13,8 @@ from dataclasses import replace
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import numpy as np
 from common import *
-from lighthit.experimental.axial_source import AxisFrame
-from lighthit.experimental.axial_fast import compile_axial_source_fast
+from lighthit.axial_source import AxisFrame
+from lighthit.axial_fast import compile_axial_source_fast
 from lighthit._directional_numba import PreparedDirectionalKernel
 from lighthit.readout import inverse_bins
 from scipy.interpolate import CubicSpline

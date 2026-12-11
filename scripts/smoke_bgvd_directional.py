@@ -44,8 +44,8 @@ from lighthit.directional import (DirectionalCache,                # noqa: E402
                                   acceptance_bandwidth,
                                   directional_response)
 from lighthit.green import SolverSettings                          # noqa: E402
-from lighthit.experimental.axial_source import AxisFrame           # noqa: E402
-from lighthit.experimental.event_moments import real_spherical_harmonics  # noqa: E402
+from lighthit.axial_source import AxisFrame           # noqa: E402
+from lighthit.event_moments import real_spherical_harmonics  # noqa: E402
 
 
 def peak_rss_mib():

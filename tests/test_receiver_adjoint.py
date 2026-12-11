@@ -76,8 +76,8 @@ def test_zero_scattering_and_persistence_keep_the_receiver_contract(tmp_path):
 def test_new_multipoles_use_the_existing_fused_apply_without_a_geometry_loop():
     pytest.importorskip('numba')
     from lighthit._directional_numba import PreparedDirectionalKernel
-    from lighthit.experimental.axial_source import AxialSource,AxisFrame,channel_index
-    from lighthit.experimental.event_moments import real_spherical_harmonics
+    from lighthit.axial_source import AxialSource,AxisFrame,channel_index
+    from lighthit.event_moments import real_spherical_harmonics
     degree=4;omega=np.array([0.,.03]);medium=replace(synthetic_medium(),g=0.)
     cache=first_entry_cache(medium,SolverSettings(4,degree,2.,.1,4),
         CacheGrid(np.array([3.,5.,8.]),omega),SphereSurface(.216),2,

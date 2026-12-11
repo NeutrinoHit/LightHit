@@ -103,7 +103,7 @@ def screen_points(atlas, points, directions, coefficient0, beta, receivers):
 
 
 from numba import njit
-from lighthit.experimental.positive_fluence import _bracket
+from lighthit.muon.positive_fluence import _bracket
 
 
 @njit(cache=True)
@@ -156,8 +156,8 @@ def query_groups(atlas, groups, receivers):
 
 
 def screen_primary_segments(atlas, source, receivers):
-    from lighthit.experimental.muon_integral import fit_track_integrals
-    from lighthit.experimental.positive_fluence import segment_queries, prefixes
+    from lighthit.muon.muon_integral import fit_track_integrals
+    from lighthit.muon.positive_fluence import segment_queries, prefixes
     fitted = fit_track_integrals(source, max_length_m=10., position_tolerance_m=.01,
                                  direction_tolerance_rad=.001)
     elements = fitted.elements
@@ -210,7 +210,7 @@ def self_check():
     assert np.isclose(np.sum(-grouped.coefficient0/grouped.beta**2), source.coefficient2.sum())
     assert np.allclose(np.linalg.norm(grouped.directions, axis=1), 1.)
     assert grouped.counts.sum() == 3
-    from lighthit.experimental.positive_fluence import PositiveFluenceAtlas
+    from lighthit.muon.positive_fluence import PositiveFluenceAtlas
     rho_edges = np.array([0., 1., 2., 4.])
     z_edges = np.array([-5., 0., 5.])
     beta_nodes = np.array([.76, .9, 1.])
@@ -247,7 +247,7 @@ def main():
     import ntsim
     import lighthit as lh
     from ntsim.LightTransport import bgvd_model_from_ntsim
-    from lighthit.experimental.positive_fluence import PositiveFluenceAtlas
+    from lighthit.muon.positive_fluence import PositiveFluenceAtlas
     if numba.get_num_threads() != 1:
         parser.error('requires NUMBA_NUM_THREADS=1')
     source, provenance, sourcepath = read_source(args.energy)

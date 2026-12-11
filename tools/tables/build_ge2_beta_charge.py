@@ -26,10 +26,10 @@ def main():
     args=p.parse_args();args.output.mkdir(parents=True,exist_ok=True)
     import numba
     from build_track_ge2_atlas import load_optics
-    from lighthit.experimental.ge2_beta_response import cone_beta_quadratic
-    from lighthit.experimental.track_ge2_primitive import (DiskTrackGe2Atlas,cone_point_evaluator,
+    from lighthit.muon.ge2_beta_response import cone_beta_quadratic
+    from lighthit.muon.track_ge2_primitive import (DiskTrackGe2Atlas,cone_point_evaluator,
         orientation_basis_looks,build_track_ge2_orientation_row)
-    from lighthit.experimental.ge2_charge_beta_atlas import Ge2ChargeBetaAtlas
+    from lighthit.muon.ge2_charge_beta_atlas import Ge2ChargeBetaAtlas
     if numba.get_num_threads()!=1:p.error('one Numba thread required')
     kernel,bundle,optics=load_optics(args.pack,args.cache,args.model)
     if not np.isfinite(args.beta_min) or not 0<args.beta_min<=1 or args.beta_min*np.min(optics['phase_index'])<=1:

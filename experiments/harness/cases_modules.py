@@ -44,9 +44,9 @@ def _(ctx):
     from lighthit import Medium, SolverSettings
     from lighthit.cache import CacheGrid, ResponseCache
     from lighthit.experimental.axial_blocked import BlockedAxialKernel
-    from lighthit.experimental.axial_source import VACUUM_M_PER_NS, AxialSource, axial_response
-    from lighthit.experimental.event_moments import KernelChannels
-    from lighthit.experimental.g4_source import LightElements, SourceContract
+    from lighthit.axial_source import VACUUM_M_PER_NS, AxialSource, axial_response
+    from lighthit.event_moments import KernelChannels
+    from lighthit.g4_source import LightElements, SourceContract
     medium = Medium(0.04, 0.05, 0.7, 1.35)
     omega = np.linspace(0.0, 0.4, 21)
     cache = ctx.cached("cache", lambda: ResponseCache.build(

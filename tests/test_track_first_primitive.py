@@ -1,7 +1,7 @@
 """Exact conservative query identities and explicit finite-window failures."""
 import numpy as np
 import pytest
-from lighthit.experimental.track_first_primitive import TrackFirstPrimitive
+from lighthit.muon.track_first_primitive import TrackFirstPrimitive
 
 
 def row():
@@ -66,7 +66,7 @@ def test_nonphysical_cells_are_rejected():
 
 
 def toy_atlas():
-    from lighthit.experimental.track_first_primitive import TrackFirstAtlas,orientation_nodes
+    from lighthit.muon.track_first_primitive import TrackFirstAtlas,orientation_nodes
     _,powers,_=orientation_nodes()
     radius=np.array([2.,4.]);x=np.array([-2.,-1.,0.,2.]);t=np.array([-1.,0.,1.,3.])
     amplitude=np.array([1.,.1,.2,0.,.1,0.,0.,0.,0.,0.])
@@ -79,7 +79,7 @@ def toy_atlas():
 
 
 def test_orientation_basis_is_complete_well_conditioned_cubic():
-    from lighthit.experimental.track_first_primitive import orientation_nodes
+    from lighthit.muon.track_first_primitive import orientation_nodes
     nodes,powers,matrix=orientation_nodes()
     assert np.linalg.cond(matrix)<32
     np.testing.assert_allclose(np.linalg.norm(nodes,axis=1),1.)
@@ -91,7 +91,7 @@ def test_orientation_basis_is_complete_well_conditioned_cubic():
 
 
 def test_atlas_joint_rho_orientation_time_interpolation_and_additivity(tmp_path):
-    from lighthit.experimental.track_first_primitive import TrackFirstAtlas
+    from lighthit.muon.track_first_primitive import TrackFirstAtlas
     atlas=toy_atlas();rho=3.;look=np.array([.3,.4,np.sqrt(.75)])
     time=np.array([-.8,.2,1.8])*rho
     q,b=atlas.query(rho,look,-1.7*rho,1.1*rho,time)
@@ -143,7 +143,7 @@ def bound_case(start_z=-400.,length=100.):
 
 
 def test_far_segment_charge_bound_exceeds_independent_positive_ray_integral():
-    from lighthit.experimental.track_first_primitive import first_scattering_segment_bounds
+    from lighthit.muon.track_first_primitive import first_scattering_segment_bounds
     kernel,source=bound_case();receiver=np.array([30.,0.,0.])
     bound,meta=first_scattering_segment_bounds(kernel,source,receiver)
     # Independent Gauss quadrature of source position, cone azimuth and complete
@@ -167,7 +167,7 @@ def test_far_segment_charge_bound_exceeds_independent_positive_ray_integral():
 
 
 def test_cone_intersection_is_unsupported_by_far_bound_instead_of_pruned():
-    from lighthit.experimental.track_first_primitive import first_scattering_segment_bounds
+    from lighthit.muon.track_first_primitive import first_scattering_segment_bounds
     kernel,source=bound_case(-40.,20.)
     bound,meta=first_scattering_segment_bounds(kernel,source,np.array([30.,0.,0.]))
     assert np.isinf(bound[0])

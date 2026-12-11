@@ -15,7 +15,7 @@ from time import process_time
 import numpy as np
 from numpy.polynomial.legendre import leggauss
 
-from lighthit.experimental.positive_fluence import (
+from lighthit.muon.positive_fluence import (
     PositiveFluenceAtlas, endpoint_histogram, universal_endpoints)
 
 

@@ -84,7 +84,7 @@ def fit_effective_segments(elements, segments, *, frame=None, minimum_length_m=1
 
     ``segments`` controls the axial partition only. It does not resolve a
     broad mixture of directions inside one slab; use a harmonic source such
-    as :class:`~lighthit.experimental.axial_source.AxialSource` when that
+    as :class:`~lighthit.axial_source.AxialSource` when that
     angular content must be retained.
     """
     if not isinstance(segments, (int, np.integer)) or segments < 1:

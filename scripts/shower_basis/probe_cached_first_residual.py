@@ -24,11 +24,11 @@ def main():
     if args.output.exists():p.error('fresh output required')
     import numba,lighthit as lh,ntsim
     from ntsim.LightTransport import bgvd_model_from_ntsim
-    from lighthit.experimental.primary_polyline import fit_primary_polyline,PrimaryPolylineConfig,primary_spectral_quadrature
-    from lighthit.experimental.track_first_primitive import TrackFirstAtlasStore
-    from lighthit.experimental.first_charge_beta_atlas import FirstChargeBetaAtlas
-    from lighthit.experimental.first_charge_only import first_scattering_charge_only
-    from lighthit.experimental.universal_primary import subset_kernel,split_source
+    from lighthit.muon.primary_polyline import fit_primary_polyline,PrimaryPolylineConfig,primary_spectral_quadrature
+    from lighthit.muon.track_first_primitive import TrackFirstAtlasStore
+    from lighthit.muon.first_charge_beta_atlas import FirstChargeBetaAtlas
+    from lighthit.muon.first_charge_only import first_scattering_charge_only
+    from lighthit.muon.universal_primary import subset_kernel,split_source
     from lighthit.experimental import prompt_backward as backward
     from lighthit.prompt import _element_segments,_spectral_tables,acceptance_polynomial,acceptance_monomials
     if numba.get_num_threads()!=1:p.error('one thread required')

@@ -29,9 +29,9 @@ def main():
     import ntsim
     from ntsim.LightTransport import bgvd_model_from_ntsim
     from lighthit._shower_basis import _cone_harmonics
-    from lighthit.experimental.axial_fast import _layout
-    from lighthit.experimental.axial_source import AxisFrame
-    from lighthit.experimental.point_ge2 import apply_point_spectral
+    from lighthit.axial_fast import _layout
+    from lighthit.axial_source import AxisFrame
+    from lighthit.muon.point_ge2 import apply_point_spectral
     from lighthit.shower_basis import Ge2KernelStore
 
     if numba.get_num_threads() != 1:

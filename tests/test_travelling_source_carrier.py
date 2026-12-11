@@ -3,7 +3,7 @@ from dataclasses import replace
 import numpy as np
 import lighthit as lh
 from lighthit._shower_basis import compile_axial_slices
-from lighthit.experimental.axial_source import AxisFrame
+from lighthit.axial_source import AxisFrame
 
 
 def source():

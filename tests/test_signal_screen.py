@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 
 from lighthit import synthetic_medium
-from lighthit.experimental.g4_source import LightElements, SourceContract
+from lighthit.g4_source import LightElements, SourceContract
 from lighthit.experimental.signal_screen import (isotropic_axial_proxy,
                                                   screening_candidates)
 

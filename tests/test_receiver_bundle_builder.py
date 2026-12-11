@@ -155,7 +155,7 @@ def test_publication_failure_leaves_no_final_runtime_manifests(tmp_path,model_pa
 
 def test_zero_support_row_check_is_finite_without_relaxing_nonzero_checks(monkeypatch):
     import build_track_first_atlas
-    import lighthit.experimental.track_first_primitive as primitive
+    import lighthit.muon.track_first_primitive as primitive
     monkeypatch.setattr(primitive,'build_track_first_primitive',lambda *a,**k:SimpleNamespace(charge_cells=np.array([0.]),bins_cells=np.zeros((1,162)),metadata={'build_cpu_s':0.}))
     result=build_track_first_atlas.check_geometry(None,lambda *args:(0.,np.zeros(162)),300.,1.)
     assert all(r['bins_l1_relative']==0 and r['charge_relative_error']==0 for r in result)

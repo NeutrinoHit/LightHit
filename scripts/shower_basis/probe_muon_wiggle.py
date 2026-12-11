@@ -12,7 +12,7 @@ from time import perf_counter
 import numpy as np
 from numba import njit
 from scipy.stats import wasserstein_distance
-from lighthit.experimental.ballistic_fast import _acceptance
+from lighthit.ballistic_fast import _acceptance
 from lighthit.experimental.ballistic_spectral import _cone_bounds
 
 @njit(cache=True)

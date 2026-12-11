@@ -13,7 +13,7 @@ from numpy.polynomial.legendre import leggauss
 
 
 def probe_mini_atlas(args,factory,omega,clock,real_look,a,b,coefficient,sample,optics_metadata):
-    from lighthit.experimental.track_ge2_primitive import TrackGe2MiniAtlas,SegmentPrimitive
+    from lighthit.muon.track_ge2_primitive import TrackGe2MiniAtlas,SegmentPrimitive
     from lighthit.readout import inverse_bins
     from scipy.interpolate import CubicSpline
     impacts=np.asarray(args.impact_nodes,float)
@@ -32,7 +32,7 @@ def probe_mini_atlas(args,factory,omega,clock,real_look,a,b,coefficient,sample,o
             atlas=TrackGe2MiniAtlas.build(factory,new_nodes,edges,omega,order=args.order,clock_ns_per_m=clock,front_ns_per_m=front)
             rows=dict(zip(new_nodes,atlas.rows))
         else:
-            from lighthit.experimental.track_ge2_primitive import look_polynomials
+            from lighthit.muon.track_ge2_primitive import look_polynomials
             atlas=TrackGe2MiniAtlas(impacts,[],zz['basis_looks'],np.linalg.inv(look_polynomials(zz['basis_looks'])),omega,front)
             rows={}
         for i,rho in enumerate(old_nodes):
@@ -86,7 +86,7 @@ def probe_mini_atlas(args,factory,omega,clock,real_look,a,b,coefficient,sample,o
 
 
 def probe_primary_atlas(args,bundle,model,pieces,lam,w,sample):
-    from lighthit.experimental.track_ge2_primitive import TrackGe2MiniAtlas,cone_point_evaluator
+    from lighthit.muon.track_ge2_primitive import TrackGe2MiniAtlas,cone_point_evaluator
     from lighthit.readout import inverse_bins
     from scipy.interpolate import CubicSpline
     atlas=TrackGe2MiniAtlas.load(args.primary_atlas)
@@ -170,8 +170,8 @@ def main():
     import numba,ntsim,lighthit as lh
     from ntsim.LightTransport import bgvd_model_from_ntsim
     from lighthit.shower_basis import Ge2KernelStore
-    from lighthit.experimental.primary_polyline import fit_primary_polyline
-    from lighthit.experimental.track_ge2_primitive import SegmentPrimitive,cone_point_evaluator
+    from lighthit.muon.primary_polyline import fit_primary_polyline
+    from lighthit.muon.track_ge2_primitive import SegmentPrimitive,cone_point_evaluator
     from lighthit.readout import inverse_bins
     from probe_positive_map_screen import read_source
     if numba.get_num_threads()!=1:p.error('requires one Numba thread')

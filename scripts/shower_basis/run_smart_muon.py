@@ -19,7 +19,7 @@ def main():
     args=p.parse_args()
     import lighthit as lh,ntsim,numba
     from ntsim.LightTransport import bgvd_model_from_ntsim
-    from lighthit.experimental.adaptive_screen import transport_smart_muon,AdaptiveScreenConfig
+    from lighthit.muon.adaptive_screen import transport_smart_muon,AdaptiveScreenConfig
     if numba.get_num_threads()!=1:p.error('use NUMBA_NUM_THREADS=1')
     if (args.output/'response.npz').exists():p.error('preserve old output; choose another directory')
     base=paths.work('muon-five-cluster-20261008')

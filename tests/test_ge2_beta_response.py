@@ -3,7 +3,7 @@ import numpy as np
 import pytest
 from scipy.special import eval_legendre
 from lighthit import SpectralLightElements
-from lighthit.experimental.ge2_beta_response import subdivide_tail_elements, cone_beta_taylor, cone_beta_quadratic
+from lighthit.muon.ge2_beta_response import subdivide_tail_elements, cone_beta_taylor, cone_beta_quadratic
 
 
 def test_subdivision_preserves_spectral_weight_and_clock():

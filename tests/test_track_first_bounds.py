@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 from scipy.integrate import quad
 from scipy.special import k0,i0e,k0e
-from lighthit.experimental.track_first_bounds import (
+from lighthit.muon.track_first_bounds import (
     yukawa_convolution_upper,yukawa_convolution_elementary_upper,
     infinite_track_first_scattering_bounds,combined_first_scattering_segment_bounds,
     hg_angle_integral_over_sine_upper)
@@ -29,7 +29,7 @@ def test_analytic_hg_angular_bound_against_independent_quadrature(g):
 
 
 def test_new_finite_ray_bound_exceeds_independent_first_flight_integral():
-    from lighthit.experimental.track_first_primitive import first_scattering_segment_bounds
+    from lighthit.muon.track_first_primitive import first_scattering_segment_bounds
     from dataclasses import replace
     kernel,source=case()
     source=replace(source,start_m=np.zeros((1,3)),length_m=np.array([.2]),
@@ -80,7 +80,7 @@ def case():
 
 
 def test_cone_crossing_is_finite_and_exceeds_independent_direct_segment_integral():
-    from lighthit.experimental.track_first_primitive import first_scattering_segment_bounds
+    from lighthit.muon.track_first_primitive import first_scattering_segment_bounds
     kernel,source=case();receiver=np.array([30.,0.,0.])
     old,_=first_scattering_segment_bounds(kernel,source,receiver)
     assert np.isinf(old[0])

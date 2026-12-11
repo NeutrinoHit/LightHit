@@ -16,7 +16,7 @@ from numpy.polynomial.legendre import leggauss
 def load_optics(pack,cache,model_path=None,*,frequency_nodes=65):
     import lighthit as lh
     from lighthit.shower_basis import Ge2KernelStore
-    from lighthit.experimental.track_ge2_primitive import track_ge2_optics_metadata
+    from lighthit.muon.track_ge2_primitive import track_ge2_optics_metadata
     config=lh.KernelConfig(omega_per_ns=np.linspace(0,1.2,frequency_nodes),cache_policy='require')
     if model_path is not None:
         kernel=lh.load_model(model_path).kernel(config)
@@ -93,7 +93,7 @@ def main():
     args=p.parse_args()
     if args.workers<1:p.error('positive worker count required')
     import numba
-    from lighthit.experimental.track_ge2_primitive import (DiskTrackGe2Atlas,SegmentPrimitive,
+    from lighthit.muon.track_ge2_primitive import (DiskTrackGe2Atlas,SegmentPrimitive,
         cone_point_evaluator,orientation_basis_looks,build_track_ge2_orientation_row,track_ge2_axial_edges)
     from lighthit.readout import inverse_bins
     from scipy.interpolate import CubicSpline

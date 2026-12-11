@@ -6,8 +6,8 @@ import pytest
 
 pytest.importorskip('numba')
 import lighthit as lh
-import lighthit.experimental.universal_primary as transport
-from lighthit.experimental.track_ge2_primitive import track_ge2_optics_metadata
+import lighthit.muon.universal_primary as transport
+from lighthit.muon.track_ge2_primitive import track_ge2_optics_metadata
 
 
 def setup():
@@ -108,7 +108,7 @@ def test_batched_geometry_preserves_independent_track_receiver_frames(monkeypatc
 
 
 def test_weak_beta_tail_has_one_charge_pass_and_no_time_pass(monkeypatch):
-    import lighthit.experimental.ge2_beta_response as beta_response
+    import lighthit.muon.ge2_beta_response as beta_response
     k,s=setup();s=replace(s,beta=np.array([.99]),coefficient2=-s.coefficient0/.99**2)
     calls=[]
     def zero(k,s,**kw):return SimpleNamespace(charge_pe=np.zeros(1),bins_pe=np.zeros((1,len(k.config.relative_time_edges_ns)-1)))
@@ -327,7 +327,7 @@ def test_part_of_a_piece_inside_the_inner_radius_is_left_to_the_near_field(monke
 
 
 def test_cone_evaluator_accepts_small_impact_only_outside_the_radial_minimum():
-    from lighthit.experimental.track_ge2_primitive import cone_point_evaluator
+    from lighthit.muon.track_ge2_primitive import cone_point_evaluator
     coefficients=np.zeros((1,2,3,3,4,3),np.complex64)
     bundle=dict(degree=2,acceptance_degree=1,omega=np.array([0.,.3,.6]),
         pair_lambda=np.array([0,1,1]),pair_mu=np.array([0,0,1]),

@@ -3,7 +3,7 @@ import json
 import hashlib
 import numpy as np
 import pytest
-from lighthit.experimental.track_ge2_primitive import (DiskTrackGe2Atlas,
+from lighthit.muon.track_ge2_primitive import (DiskTrackGe2Atlas,
     build_track_ge2_orientation_row,orientation_basis_looks,look_polynomials,track_ge2_axial_edges)
 
 
@@ -76,7 +76,7 @@ def test_incomplete_manifest_and_corrupted_row_rejected(tmp_path):
 
 
 def test_fused_orientation_contraction_matches_generic_spectral_apply():
-    from lighthit.experimental.track_ge2_primitive import cone_point_evaluator
+    from lighthit.muon.track_ge2_primitive import cone_point_evaluator
     rng=np.random.default_rng(123)
     pairs=[(l,m) for l in range(4) for m in range(l+1)]
     shape=(2,3,4,10,4,3)

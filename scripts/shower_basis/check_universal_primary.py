@@ -38,9 +38,9 @@ def main():
     if (args.output/'response.npz').exists() and not args.controls_only:p.error('choose a fresh output path')
     import lighthit as lh,ntsim,numba
     from ntsim.LightTransport import bgvd_model_from_ntsim
-    from lighthit.experimental.track_first_primitive import TrackFirstAtlasStore
-    from lighthit.experimental.track_ge2_primitive import DiskTrackGe2Atlas
-    from lighthit.experimental.universal_primary import transport_universal_primary,subset_kernel,DirectGe2
+    from lighthit.muon.track_first_primitive import TrackFirstAtlasStore
+    from lighthit.muon.track_ge2_primitive import DiskTrackGe2Atlas
+    from lighthit.muon.universal_primary import transport_universal_primary,subset_kernel,DirectGe2
     if numba.get_num_threads()!=1:p.error('NUMBA_NUM_THREADS=1 required')
     source_path=args.source or paths.muon_source(args.energy)
     with np.load(source_path) as z:
@@ -75,10 +75,10 @@ def main():
         warm_start=perf_counter()
         ballistic_interval(subset_kernel(kernel,[0]),source.subset(np.arange(len(source))==0),
             time_origin_ns=[0.],relative_edges_ns=kernel.config.relative_time_edges_ns)
-        from lighthit.experimental.first_charge_only import first_scattering_charge_only
+        from lighthit.muon.first_charge_only import first_scattering_charge_only
         first_scattering_charge_only(subset_kernel(kernel,[0]),source.subset(np.arange(len(source))==0),
             gauss_order=args.q1_charge_gauss_order,panel_width=1.5)
-        from lighthit.experimental.filon_ge2 import warm_direct_rte
+        from lighthit.muon.filon_ge2 import warm_direct_rte
         warm_direct_rte()
         rho=float(first.radii_m[len(first.radii_m)//2]);orientation=np.array([[0.,0.,1.]])
         first.query_charge_many([rho],orientation,[0.],[rho],coefficient0_per_m=[1.])
@@ -93,11 +93,11 @@ def main():
             cubature=ResponseCubature.load(args.q1_response_cubature)
         beta_atlas=None
         if args.ge2_beta_charge:
-            from lighthit.experimental.ge2_charge_beta_atlas import Ge2ChargeBetaAtlas
+            from lighthit.muon.ge2_charge_beta_atlas import Ge2ChargeBetaAtlas
             beta_atlas=Ge2ChargeBetaAtlas(args.ge2_beta_charge,ge2)
         first_beta=None
         if args.q1_beta_charge:
-            from lighthit.experimental.first_charge_beta_atlas import FirstChargeBetaAtlas
+            from lighthit.muon.first_charge_beta_atlas import FirstChargeBetaAtlas
             first_beta=FirstChargeBetaAtlas(args.q1_beta_charge,first)
         result=transport_universal_primary(kernel,source,first,ge2,progress=progress,
             batch_beta_charge=not args.no_batch_beta_charge,beta_cell_m=args.beta_cell_m,first_cubature=cubature,
@@ -120,8 +120,8 @@ def main():
         print('COMPLETE',json.dumps({k:result.metadata[k] for k in ['elapsed_seconds','cpu_seconds','active','timings',
             'q1_fallback_oms','ge2_fallback_pairs','q1_time_fallback_pairs','ge2_time_fallback_pairs']}),flush=True)
     if args.controls or args.control_indices or args.all_active_controls:
-        from lighthit.experimental.primary_polyline import fit_primary_polyline,primary_spectral_quadrature
-        from lighthit.experimental.muon_integral import order1_integrals
+        from lighthit.muon.primary_polyline import fit_primary_polyline,primary_spectral_quadrature
+        from lighthit.muon.muon_integral import order1_integrals
         from lighthit.prompt import PromptConfig
         from lighthit.readout import inverse_bins
         from scipy.interpolate import CubicSpline

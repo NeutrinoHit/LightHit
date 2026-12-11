@@ -3,7 +3,7 @@ import hashlib,json
 import numpy as np
 import pytest
 from test_track_ge2_disk_atlas import make_atlas
-from lighthit.experimental.ge2_charge_beta_atlas import Ge2ChargeBetaAtlas
+from lighthit.muon.ge2_charge_beta_atlas import Ge2ChargeBetaAtlas
 
 
 def model_file(tmp_path,base):

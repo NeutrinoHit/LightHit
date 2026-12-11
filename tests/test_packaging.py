@@ -58,7 +58,7 @@ def run_build(root, build_lib):
 def test_is_shipped_only_filters_the_experimental_subpackage():
     assert is_shipped(PACKAGE, "transport")
     assert is_shipped(PACKAGE, "directional")
-    assert is_shipped(FILTERED_SUBPACKAGE, "axial_fast")
+    assert is_shipped(FILTERED_SUBPACKAGE, "spectral_response_basis")
     assert not is_shipped(FILTERED_SUBPACKAGE, "directional_reference")
     assert not is_shipped(FILTERED_SUBPACKAGE, "signal_screen")
 

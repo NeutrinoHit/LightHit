@@ -121,16 +121,16 @@ def main():
     import lighthit as lh
     import ntsim
     from ntsim.LightTransport import bgvd_model_from_ntsim
-    from lighthit.experimental.positive_fluence import PositiveFluenceAtlas
-    from lighthit.experimental.adaptive_screen import AdaptiveScreenConfig, transport_smart_muon
-    from lighthit.experimental.joint_muon import JointMuonConfig, transport_joint_muon
+    from lighthit.muon.positive_fluence import PositiveFluenceAtlas
+    from lighthit.muon.adaptive_screen import AdaptiveScreenConfig, transport_smart_muon
+    from lighthit.muon.joint_muon import JointMuonConfig, transport_joint_muon
     from lighthit.experimental.joint_first_atlas import UniversalFirstCDFAtlas, evaluate_photon_histogram_atlas
-    from lighthit.experimental.joint_source import compile_photon_histogram
-    from lighthit.experimental.track_first_primitive import TrackFirstAtlasStore
-    from lighthit.experimental.track_ge2_primitive import DiskTrackGe2Atlas
-    from lighthit.experimental.first_charge_beta_atlas import FirstChargeBetaAtlas
-    from lighthit.experimental.ge2_charge_beta_atlas import Ge2ChargeBetaAtlas
-    from lighthit.experimental.universal_primary import subset_kernel
+    from lighthit.muon.joint_source import compile_photon_histogram
+    from lighthit.muon.track_first_primitive import TrackFirstAtlasStore
+    from lighthit.muon.track_ge2_primitive import DiskTrackGe2Atlas
+    from lighthit.muon.first_charge_beta_atlas import FirstChargeBetaAtlas
+    from lighthit.muon.ge2_charge_beta_atlas import Ge2ChargeBetaAtlas
+    from lighthit.muon.universal_primary import subset_kernel
     from lighthit.ballistic_interval import ballistic_interval
     from probe_positive_map_screen import group_elements, query_groups, preview_ballistic
     from run_positive_map_fine import acceptance_maximum
@@ -187,10 +187,10 @@ def main():
     histogram = compile_photon_histogram(tiny, 480., phase, ring_nodes=args.ring_nodes, retain_samples=True)
     evaluate_photon_histogram_atlas(first_cdf, local, histogram, np.array([0]),
         kernel.config.relative_time_edges_ns, np.array([0.]))
-    from lighthit.experimental.filon_ge2 import warm_direct_rte
+    from lighthit.muon.filon_ge2 import warm_direct_rte
     warm_direct_rte()
-    from lighthit.experimental.first_charge_only import first_scattering_charge_only
-    from lighthit.experimental.muon_integral import order1_integrals
+    from lighthit.muon.first_charge_only import first_scattering_charge_only
+    from lighthit.muon.muon_integral import order1_integrals
     warm_prompt_kernel=subset_kernel(kernel,[0])
     warm_prompt_kernel.detector=replace(warm_prompt_kernel.detector,
         positions_m=tiny.start_m[:1]+np.array([[20.,0.,30.]]))
@@ -198,8 +198,8 @@ def main():
     order1_integrals(warm_prompt_kernel,tiny,time_origin_ns=np.array([0.]),
         config=lh.PromptConfig(element_method='segment',screen=False))
     if args.mode=='joint' and args.first_backend=='grouped':
-        from lighthit.experimental.secondary_first import evaluate_secondary_first
-        from lighthit.experimental.muon_packets import SourcePacket
+        from lighthit.muon.secondary_first import evaluate_secondary_first
+        from lighthit.muon.muon_packets import SourcePacket
         warm_source=replace(tiny,uid=np.ones(len(tiny),np.int64))
         warm_kernel=subset_kernel(kernel,[0])
         warm_kernel.detector=replace(warm_kernel.detector,
@@ -214,8 +214,8 @@ def main():
                 skip_seed_fraction=args.first_skip_seed_fraction,
                 fuse_bands=args.first_fuse_bands)
     if args.mode=='joint' and args.ge2_backend=='joint':
-        from lighthit.experimental.joint_source import compile_joint_source
-        from lighthit.experimental.point_ge2 import apply_point_spectral
+        from lighthit.muon.joint_source import compile_joint_source
+        from lighthit.muon.point_ge2 import apply_point_spectral
         sample=kernel.medium.sample(kernel.wavelength.wavelength_nm)
         bundle=ge2_store.bundle(kernel,np.arange(len(kernel.config.omega_per_ns)))
         joint=compile_joint_source(tiny,kernel.wavelength.wavelength_nm,sample['phase_index'],

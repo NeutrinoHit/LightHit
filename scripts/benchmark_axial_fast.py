@@ -12,10 +12,10 @@ import numpy as np
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'src'))
 from lighthit import synthetic_medium, SolverSettings
 from lighthit.cache import ResponseCache, CacheGrid
-from lighthit.experimental.g4_source import load_event, SourceContract
-from lighthit.experimental.axial_source import AxialSource, AxisFrame, axial_response
-from lighthit.experimental.event_moments import KernelChannels
-from lighthit.experimental.axial_fast import (PreparedAxialKernel,
+from lighthit.g4_source import load_event, SourceContract
+from lighthit.axial_source import AxialSource, AxisFrame, axial_response
+from lighthit.event_moments import KernelChannels
+from lighthit.axial_fast import (PreparedAxialKernel,
     compile_axial_source_fast, rigidly_moved_source)
 from lighthit.readout import inverse_bins
 

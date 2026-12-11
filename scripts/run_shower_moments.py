@@ -33,11 +33,11 @@ import numpy as np
 
 from lighthit import SolverSettings, synthetic_medium
 from lighthit.cache import CacheGrid, ResponseCache
-from lighthit.experimental.event_moments import (BlockPartition, KernelChannels,
+from lighthit.event_moments import (BlockPartition, KernelChannels,
                                                  compile_joint_moments,
                                                  direct_response, evaluate_moments,
                                                  monomial_powers)
-from lighthit.experimental.g4_source import SourceContract, load_event
+from lighthit.g4_source import SourceContract, load_event
 
 try:
     from lighthit.experimental.spline_fast import PreparedMultipoles
@@ -93,7 +93,7 @@ def vectorised_ballistic(elements, receivers, medium, cone_cosine):
 
 
 try:
-    from lighthit.experimental.ballistic_fast import vectorised_ballistic_fast as _fast_ballistic
+    from lighthit.ballistic_fast import vectorised_ballistic_fast as _fast_ballistic
     BALLISTIC_BACKEND = "numba (ballistic_fast.vectorised_ballistic_fast)"
 except ImportError:
     _fast_ballistic = vectorised_ballistic
