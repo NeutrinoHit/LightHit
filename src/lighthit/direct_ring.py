@@ -1177,7 +1177,7 @@ EXAMPLE_OM = dict(area_m2=0.15, efficiency=0.25, radius_m=0.2159)
 
 
 def example_kernel(positions_m: ArrayLike, orientations: ArrayLike | None = None,
-                   edges_ns: ArrayLike | None = None) -> TransportKernel:
+                   edges_ns: ArrayLike | None = None, identifiers: dict | None = None) -> TransportKernel:
     """A kernel of synthetic water (``EXAMPLE_WATER``) and OMs (``EXAMPLE_OM``)
     that accept every direction.
 
@@ -1190,6 +1190,9 @@ def example_kernel(positions_m: ArrayLike, orientations: ArrayLike | None = None
     edges_ns : (B + 1,) array, optional
         Uniform time bins relative to the OM origin; 0 to 99 ns by 1 ns if
         omitted, which hold the direct light of steps up to 20 m away.
+    identifiers : dict, optional
+        ``cluster_id``, ``string_id`` and other numbers of every OM
+        (:func:`string_lines` groups the OMs by string with them).
 
     Returns
     -------
@@ -1216,7 +1219,7 @@ def example_kernel(positions_m: ArrayLike, orientations: ArrayLike | None = None
     oms = DetectorArray(positions, np.asarray(orientations, float), EXAMPLE_OM["area_m2"],
                         lambda cosine: np.ones_like(np.asarray(cosine, float)),
                         lambda wavelength: np.full(len(wavelength), EXAMPLE_OM["efficiency"]),
-                        receiver_surface=SphereSurface(EXAMPLE_OM["radius_m"]))
+                        identifiers=identifiers or {}, receiver_surface=SphereSurface(EXAMPLE_OM["radius_m"]))
     return TransportKernel(water, oms, KernelConfig(omega_per_ns=np.array([0.0]), acceptance_degree=6,
                                                     relative_time_edges_ns=np.asarray(edges_ns, float)))
 

@@ -20,8 +20,9 @@ computes its order 0 with the ring as well (`route-speed.md`).
 A step shorter than the window `R/sin(theta)` is a point emitter whose light
 lies on the cone `cos theta(lambda) = 1/(beta n(lambda))`. In the angle
 `alpha` between the step direction and the line to the OM centre the light of
-the step is smooth on the band `[theta(600 nm), theta(350 nm)]` (0.80 degree
-wide at beta = 1 in the BGVD water model):
+the step is smooth on the band `[theta(lambda_max), theta(lambda_min)]` of the
+wavelength range (0.96 degree wide at beta = 1 for n from 1.35 to 1.33, the
+synthetic water of `direct_ring.example_kernel`):
 
     dN/dOmega(alpha) = S(lambda*) / (2 pi |d cos(theta) / d lambda|),   theta(lambda*) = alpha,
     S = (c0 + c2/n^2) / lambda^2.
@@ -42,6 +43,12 @@ ray, as in the other order-0 paths. The arrival time is
 `t_emit + (r - s) n_g / c`, the entry depth `s` distributed as `2 s / R^2` on
 `[0, R]`; its light is split between the two bins it can reach.
 
+Far from the step (`rho` much smaller than the cone band) the cap average is
+the central ray: `test_far_step_is_the_central_ray` checks it at 400 m to 0.1 %.
+Near the step the cap is wider than the band and takes in the whole ring across
+it; the chord integral is then about `2 rho` times the band and `Q` falls as
+`1/r` (figure 3 below).
+
 Numerics (`RingConfig`): steps are divided into points every `piece_m = 0.02`
 m; the wavelength integral is split at the knots of the medium and of the OM
 efficiency tables; the two end pieces use six Gauss-Legendre nodes after
@@ -59,6 +66,36 @@ bound of its charge is below `pair_tolerance_pe = 1e-9`; the skipped bounds
 are summed per OM (`metadata["direct"]["skipped_bound_max_pe"]`). The step
 range is split in `chunks = 16` fixed parts summed in order, so the result does
 not depend on the number of threads.
+
+The functions of each step (module docstring of `lighthit.direct_ring`):
+
+| Step | Python (`direct_ring.py`) | Numba kernel (`_direct_ring_numba.py`) |
+|---|---|---|
+| 1. pieces | `ring_steps` | `ring_of_steps` |
+| 2. candidate OMs | `string_lines` | `candidate_oms`, `add_oms_in_heights` |
+| 3. central ray and cap | `acceptance_table` | `pair_prefactor`, `cap_solid_angle`, `acceptance_at` |
+| 4. crossing interval | `medium_on_grid` | `wavelength_of_phase_index` |
+| 5. spectral integral | `entry_factor`, `ring_spectrum` | `sharp_pair`, `sharp_ring_light`, `end_piece_node`, `inner_piece_node` |
+| 6. arrival time | | `add_to_bins` |
+| 7. direction spread | `step_spread_angles`, `band_table`, `sub_band_tables` | `spread_pair`, `spread_cone_density`, `smeared_chord`, `spread_cone_cap_mean` |
+| 8. bounds | | `sharp_pair`, `spread_peak_density`, `reach_of_spread_step` |
+| 9. chunks | `direct_ring` | `order0` |
+
+The kernel has a plain numpy version of each formula in
+`tests/test_direct_ring.py`: `test_sharp_ring_against_numpy` (the sharp ring
+against an adaptive integral over the wavelength, to 0.1 %),
+`test_spread_ring_against_numpy` (the spread ring against the cap mean of the
+exact density, within 2e-3 for kappa = 1e5 and 1e-2 for kappa = 400 and 40
+at beta = 1 and 0.751), `test_bessel_i0_scaled`,
+`test_spread_cone_density_against_numpy`,
+`test_spread_cone_cap_mean_against_a_dense_cap`,
+`test_smeared_chord_against_the_integral` and
+`test_bins_split_by_the_entry_depth`. Limits: `test_far_step_is_the_central_ray`,
+`test_large_kappa_is_the_sharp_ring` (kappa = 1e14 gives the sharp ring to
+1e-6), `test_split_step_keeps_the_charge` (two halves of a step give its charge
+to 1e-10). The C++ sink of lighthit-g4 (`cpp/light_sink.cpp`) follows the kernel
+line by line; `tests/test_light.py::test_sink_equals_lighthit_and_does_not_depend_on_threads_or_blocks`
+in lighthit-g4 checks it against `lighthit.streamed.stream_elements` to 1e-11.
 
 ## Order 0 of elements with a spread direction
 
@@ -104,6 +141,28 @@ cap of the sharp ring has the same 1.25 %). Six sub-bands against 48: OM charges
 within 0.05 %. Cost on e- showers (VM, one thread): order 0 of e- 10 GeV 0.15 ->
 1.65 s, e- 1 TeV 12 -> 108 s; the spread changes the direct light of the OMs of
 the 1 TeV shower by +3.0 % in total, up to 0.77 Poisson sigma.
+
+## Step by step
+
+`notebooks/direct_ring.ipynb` runs the method step by step on one step and one
+OM, then on a Geant4 electron of 10 GeV at the OMs of the first cluster of
+Baikal-GVD (their positions; synthetic water and OM response,
+`direct_ring.example_kernel`), and draws every step with
+`lighthit.figures.direct_ring`. Its figures (`scripts/figures.py direct_ring`):
+
+| Step | Figure |
+|---|---|
+| 3-4. the cap and the cones of the crossing interval | ![](figures/direct_ring/01-ring-on-cap.png) |
+| 5. spectral integrand | ![](figures/direct_ring/02-spectral-integrand.png) |
+| 5. charge against distance, the far limit | ![](figures/direct_ring/03-charge-against-distance.png) |
+| 6. arrival time | ![](figures/direct_ring/04-arrival-times.png) |
+| 7. density of a cone with a spread direction | ![](figures/direct_ring/05-spread-density.png) |
+| 7. smeared chord of the cap | ![](figures/direct_ring/06-chord-table.png) |
+| 5, 7. charge across the cone, sharp and spread | ![](figures/direct_ring/07-charge-against-angle.png) |
+| 1-9. a 10 GeV electron at a cluster | ![](figures/direct_ring/08-cluster-charge.png) |
+| 6. arrival time at its brightest OM | ![](figures/direct_ring/09-arrival-times.png) |
+
+Classes and calls of the modules: [diagrams/order0.md](diagrams/order0.md).
 
 ## Emission cells
 

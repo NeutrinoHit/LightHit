@@ -34,6 +34,7 @@ LAYERS: dict[str, list[str]] = {
     "base": ["constants", "_version", "_memory", "_portable", "medium", "model", "receiver",
              "geometry", "vmf", "hdf5_minimal"],
     "shower-nodes": ["shower_nodes"],
+    "order0": ["direct_ring", "_direct_ring_numba"],
 }
 
 
