@@ -5,9 +5,10 @@ Why
 :func:`lighthit.single.single_spectrum` and :func:`lighthit.single.single_bins`
 evaluate the rate of order 1 at thousands of single paths chosen by
 :mod:`scipy.integrate`. A NumPy call per path is dominated by its overhead;
-compiled scalar kernels remove it (the ``single-scattering`` golden case of
-the rewrite takes 0.05 s with them). The quadratures, their tolerances and
-the 48-point spheroid rule are unchanged; only the integrand is compiled.
+compiled scalar kernels remove it: one call of the integrand with 17
+frequencies takes about 1 microsecond (``PYTHONPATH=src python
+scripts/time_green_kernels.py``). The quadratures, their tolerances and the
+48-point spheroid rule are unchanged; only the integrand is compiled.
 
 The formulas are those of :func:`lighthit.single.path_rate_numpy` (steps 1-2 of
 :mod:`lighthit.single`); ``tests/test_single_fast.py`` checks the kernels
@@ -98,7 +99,7 @@ def single_scattering_path_rate(path_m: float, radius_m: float, cosine: float,
                 / (b * (path_m - radius_m * cosine)))
 
     # isotropic flash: mean of p over the spheroid, cos(theta_s) = 1 - 2 delta cosh^2 y
-    y_max = 0.5 * np.log1p(2.0 * radius_m / (path_m - radius_m))
+    Y = 0.5 * np.log1p(2.0 * radius_m / (path_m - radius_m))
     if g == 0.0:
         average = 1.0 / (4.0 * np.pi)
     else:
@@ -106,16 +107,16 @@ def single_scattering_path_rate(path_m: float, radius_m: float, cosine: float,
                  / (path_m * path_m))
         average = 0.0
         for i in range(len(nodes)):
-            value = np.cosh(y_max * nodes[i])
+            value = np.cosh(Y * nodes[i])
             angle = 1.0 - 2.0 * delta * value * value
             average += _hg_phase_scalar(angle, g) * weights[i]
     return (2.0 * speed_m_per_ns * scattering_per_m * attenuation
-            * y_max * average / (radius_m * path_m))
+            * Y * average / (radius_m * path_m))
 
 
 # Hot loop of single_spectrum: 0.7 (directed) to 1.2 (isotropic) microseconds per call
-# with 17 frequencies
-# (timeit on a loaded 14-core Mac, 2026-12-12).
+# with 17 frequencies (PYTHONPATH=src python scripts/time_green_kernels.py, on a
+# loaded 14-core Mac, 2026-12-12).
 @njit(cache=True, fastmath=False)
 def single_spectrum_integrand(path_m: float, radius_m: float, cosine: float,
                               speed_m_per_ns: float, scattering_per_m: float,

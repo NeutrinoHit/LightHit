@@ -5,7 +5,15 @@ Why
 The free moments :math:`b_\ell` and ratios :math:`R_\ell` of
 :func:`lighthit.angular.free_moments_and_ratios` are a recurrence over the
 degree for every wave number. Compiled, each node runs its own scalar
-recurrence without the batch bookkeeping of the NumPy version. The formulas,
+recurrence without the batch bookkeeping of the NumPy version. The gain is
+modest: at the settings of the table builds of the routes
+(:class:`lighthit.transport.KernelConfig`, whose ``angular_backend="auto"``
+selects this module: 2000 nodes in :math:`k`, :math:`N = 96`) one call takes
+4.9 ms against 6.2 ms with NumPy at :math:`\omega = 0` and 3.9 against 5.9 ms
+at 1.2 rad/ns; at the defaults of the point solver (1200 nodes,
+:math:`N = 160`) the two are equal at :math:`\omega = 0`
+(``PYTHONPATH=src python scripts/time_green_kernels.py``, on a loaded 14-core
+Mac, 2026-12-12). The formulas,
 branch rule and start depths are those of :mod:`lighthit.angular` (steps 4 of
 its docstring); ``tests/test_angular_numba.py`` checks this kernel against
 the NumPy version (:func:`lighthit.angular.free_moments_numpy`).
@@ -22,7 +30,8 @@ For every node with :math:`k > 0`:
    from :math:`F_0` and :math:`F_1 = z F_0 + 2/(ik)`.
 2. Otherwise: backward recurrence of the ratio
    :math:`F_\ell/F_{\ell-1} = \ell/((2\ell+1) z - (\ell+1) F_{\ell+1}/F_\ell)`
-   from :math:`N + 1 + \max(32, \lceil 28/\eta\rceil)`, then
+   from :math:`N + 1 + \max(32, \lceil 28/\eta\rceil)`
+   (:func:`lighthit.angular.miller_start_degree`), then
    :math:`F_\ell = F_0 \prod R`.
 3. Normalisation :math:`b_\ell = \sqrt{(2\ell+1)/2}\,F_\ell`,
    :math:`R_\ell = \sqrt{(2\ell+3)/(2\ell+1)}\,F_{\ell+1}/F_\ell`.
@@ -32,15 +41,15 @@ from __future__ import annotations
 import numpy as np
 from numba import njit
 
-from .angular import (FORWARD_DECAY_LIMIT, MILLER_DAMPING, MILLER_MIN_EXTRA, FreeMoments,
-                      minimal_solution_decay)
+from .angular import (FORWARD_DECAY_LIMIT, FreeMoments, free_recurrence, legendre_norms,
+                      miller_start_degree)
 
 
-# Hot loop: 1200 nodes of the default point solver at N = 160 take about 10 ms,
-# as long as free_moments_numpy
-# (timeit of free_moments_numba on a loaded 14-core Mac, 2026-12-12).
+# Hot loop: 2000 nodes at N = 96 (table builds) take 3.9-4.9 ms, 1.3-1.5 times
+# less than free_moments_numpy (PYTHONPATH=src python scripts/time_green_kernels.py,
+# on a loaded 14-core Mac, 2026-12-12).
 @njit(cache=True, fastmath=False)
-def _nodewise(k_per_m, z, rho, eta, f0, norm, ratio_norm, N):
+def _nodewise(k_per_m, z, rho, eta, f0, start_degree, norm, ratio_norm, N):
     """Steps 1-3 for every node; arrays of shape (K, N + 1). No thread pool."""
     count = len(k_per_m)
     moments = np.empty((count, N + 1), np.complex128)
@@ -59,7 +68,7 @@ def _nodewise(k_per_m, z, rho, eta, f0, norm, ratio_norm, N):
                 previous, current = current, following
         else:
             # 2. backward recurrence of the ratios from the node's own start
-            top = N + 1 + max(MILLER_MIN_EXTRA, int(np.ceil(MILLER_DAMPING / eta[i])))
+            top = start_degree[i]
             ratio = rho[i] * (1 - 0.5 / (top + 1))
             for ell in range(top, 0, -1):
                 ratio = ell / ((2 * ell + 1) * z[i] - (ell + 1) * ratio)
@@ -104,20 +113,16 @@ def free_moments_numba(k_per_m: np.ndarray, d0_per_m: complex, N: int) -> FreeMo
     >>> float(2 ** 0.5 * np.arctan(5.0) / 0.5)
     3.884563982374504
     """
-    moments = np.zeros((len(k_per_m), N + 1), dtype=complex, order="F")
-    ratios = np.zeros_like(moments, order="F")
-    positive = k_per_m > 0
-    moments[~positive, 0] = np.sqrt(2) / d0_per_m
+    start = free_recurrence(k_per_m, d0_per_m, N)
+    moments, ratios, positive = start.moments, start.ratios, start.positive
     if not np.any(positive):
         return FreeMoments(moments, ratios)
-    k_positive_per_m = k_per_m[positive]
-    z = 1j * d0_per_m / k_positive_per_m
-    rho, eta = minimal_solution_decay(z)
-    f0 = 2 * np.arctan(k_positive_per_m / d0_per_m) / k_positive_per_m
-    ell = np.arange(N + 1)
-    norm = np.sqrt((2 * ell + 1) / 2)
-    ratio_norm = np.sqrt((2 * ell + 3) / (2 * ell + 1))
+    backward = start.eta * (N + 3) >= FORWARD_DECAY_LIMIT
+    start_degree = np.zeros(len(start.eta), dtype=np.int64)
+    start_degree[backward] = miller_start_degree(start.eta[backward], N).astype(np.int64)
+    norms = legendre_norms(N)
     # the compiled kernel takes positional arguments (its fastest dispatch)
-    moments[positive], ratios[positive] = _nodewise(k_positive_per_m, z, rho, eta, f0,
-                                                    norm, ratio_norm, N)
+    moments[positive], ratios[positive] = _nodewise(start.k_per_m, start.z, start.rho, start.eta,
+                                                    start.f0, start_degree, norms.moment,
+                                                    norms.ratio, N)
     return FreeMoments(moments, ratios)

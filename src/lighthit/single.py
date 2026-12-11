@@ -184,6 +184,32 @@ def hg_phase(cosine: ArrayLike, g: float) -> np.ndarray:
 
 
 @lru_cache(maxsize=4)
+def unscattered_fluence(radius_m: ArrayLike, medium: Medium) -> np.ndarray:
+    r"""Fluence of the light that is not scattered, :math:`e^{-\mu_t r}/(4\pi r^2)`, m\ :sup:`-2`.
+
+    Order 0 of an isotropic flash per photon; it is also the scale of the
+    absolute tolerances of order 1.
+
+    Parameters
+    ----------
+    radius_m : float or array
+        :math:`r > 0`, m.
+    medium : lighthit.medium.Medium
+
+    Returns
+    -------
+    float or array
+
+    Example
+    -------
+    >>> from lighthit.medium import synthetic_medium
+    >>> fluence = unscattered_fluence(1.0, synthetic_medium())
+    >>> bool(np.isclose(fluence, np.exp(-0.092) / (4 * np.pi)))
+    True
+    """
+    return np.exp(-medium.extinction_per_m * radius_m) / (4 * np.pi * radius_m * radius_m)
+
+
 def spheroid_rule(order: int = SPHEROID_NODES) -> tuple[np.ndarray, np.ndarray]:
     r"""Gauss-Legendre nodes and weights on :math:`[0, 1]` for the spheroid mean of step 2.
 
@@ -411,7 +437,8 @@ def single_scattering_rate(time_ns: ArrayLike, radius_m: float, cosine: float | 
     return rate
 
 
-def single_spectrum(omega: ArrayLike, radius_m: float, cosine: float | None, medium: Medium, *,
+def single_spectrum(omega_per_ns: ArrayLike, radius_m: float, cosine: float | None,
+                    medium: Medium, *,
                     backend: str = "auto") -> SingleSpectrum:
     r"""Spectrum of order 1, :math:`\Phi_1(\omega) = \int \frac{d\Phi_1}{dt} e^{i\omega t} dt` in m\ :sup:`-2` (step 3).
 
@@ -427,7 +454,7 @@ def single_spectrum(omega: ArrayLike, radius_m: float, cosine: float | None, med
 
     Parameters
     ----------
-    omega : (W,) array
+    omega_per_ns : (W,) array
         :math:`\omega`, rad/ns.
     radius_m : float
         :math:`r > 0`, m.
@@ -449,16 +476,16 @@ def single_spectrum(omega: ArrayLike, radius_m: float, cosine: float | None, med
     >>> float(spectrum[0].real) > 0, error < 1e-12
     (True, True)
     """
-    omega = np.asarray(omega, float)
-    if omega.ndim != 1 or not len(omega) or not np.isfinite(omega).all():
-        raise ValueError("omega must be a finite nonempty 1-D array")
+    omega_per_ns = np.asarray(omega_per_ns, float)
+    if omega_per_ns.ndim != 1 or not len(omega_per_ns) or not np.isfinite(omega_per_ns).all():
+        raise ValueError("omega_per_ns must be a finite nonempty 1-D array")
     path_rate, resolved_backend = _path_rate_backend(backend)
     if medium.scattering_per_m == 0:
-        return SingleSpectrum(np.zeros_like(omega, complex), 0.0)
+        return SingleSpectrum(np.zeros_like(omega_per_ns, complex), 0.0)
     v = medium.speed_m_per_ns
     r, cosine_value = _quadrature_geometry(radius_m, cosine)
     cutoff_m = EXCESS_PATH_EXTINCTIONS / medium.extinction_per_m
-    scale = np.exp(-medium.extinction_per_m * r) / (4 * np.pi * r * r)
+    scale = unscattered_fluence(r, medium)
     nodes, weights = spheroid_rule()
 
     # the integrand in the excess path; the kernels are called with positional
@@ -469,19 +496,19 @@ def single_spectrum(omega: ArrayLike, radius_m: float, cosine: float | None, med
         def integrand(excess_m):
             return single_spectrum_integrand(
                 r + excess_m, r, cosine_value, v, medium.scattering_per_m,
-                medium.extinction_per_m, medium.g, nodes, weights, omega)
+                medium.extinction_per_m, medium.g, nodes, weights, omega_per_ns)
     else:
         def integrand(excess_m):
             path = r + excess_m
             # the quadrature may evaluate the front, where the isotropic rate
             # is +inf; one point has zero measure
             if path <= r:
-                return np.zeros_like(omega, dtype=complex)
+                return np.zeros_like(omega_per_ns, dtype=complex)
             t = path / v
             value = path_rate(path, r, cosine_value, v,
                               medium.scattering_per_m, medium.extinction_per_m,
                               medium.g, nodes, weights) / v
-            return value * np.exp(1j * omega * t)
+            return value * np.exp(1j * omega_per_ns * t)
 
     result, error = quad_vec(integrand, 0, cutoff_m,
                              epsabs=max(scale * SPECTRUM_ABSOLUTE, TINY),
@@ -489,7 +516,7 @@ def single_spectrum(omega: ArrayLike, radius_m: float, cosine: float | None, med
     return SingleSpectrum(result, float(error))
 
 
-def single_bins(edges: ArrayLike, radius_m: float, cosine: float | None, medium: Medium,
+def single_bins(edges_ns: ArrayLike, radius_m: float, cosine: float | None, medium: Medium,
                 sigma_ns: float = 0.0, *, backend: str = "auto") -> np.ndarray:
     r"""Order 1 integrated over time bins, with no frequency cutoff (step 4).
 
@@ -506,7 +533,7 @@ def single_bins(edges: ArrayLike, radius_m: float, cosine: float | None, medium:
 
     Parameters
     ----------
-    edges : (B + 1,) array
+    edges_ns : (B + 1,) array
         Bin edges after the emission, increasing, ns.
     radius_m : float
         :math:`r > 0`, m.
@@ -532,19 +559,19 @@ def single_bins(edges: ArrayLike, radius_m: float, cosine: float | None, medium:
     >>> float(bins[0]), bool(bins[1] > 0)
     (0.0, True)
     """
-    edges = np.asarray(edges, float)
-    if (edges.ndim != 1 or len(edges) < 2 or not np.isfinite(edges).all()
-            or np.any(np.diff(edges) <= 0)):
-        raise ValueError("edges must be finite and strictly increasing")
+    edges_ns = np.asarray(edges_ns, float)
+    if (edges_ns.ndim != 1 or len(edges_ns) < 2 or not np.isfinite(edges_ns).all()
+            or np.any(np.diff(edges_ns) <= 0)):
+        raise ValueError("edges_ns must be finite and strictly increasing")
     if not np.isfinite(sigma_ns) or sigma_ns < 0:
         raise ValueError("sigma_ns must be nonnegative")
     path_rate, _ = _path_rate_backend(backend)
     if medium.scattering_per_m == 0:
-        return np.zeros(len(edges) - 1)
+        return np.zeros(len(edges_ns) - 1)
     radius_m, cosine_value = _quadrature_geometry(radius_m, cosine)
     speed = medium.speed_m_per_ns
     front = radius_m / speed
-    scale = np.exp(-medium.extinction_per_m * radius_m) / (4 * np.pi * radius_m**2)
+    scale = unscattered_fluence(radius_m, medium)
     epsabs = max(scale * BINS_ABSOLUTE, TINY)
     nodes, weights = spheroid_rule()
 
@@ -556,8 +583,8 @@ def single_bins(edges: ArrayLike, radius_m: float, cosine: float | None, medium:
 
     # without smearing: each bin from the front on
     if sigma_ns == 0:
-        result = np.zeros(len(edges) - 1)
-        for j, (lo, hi) in enumerate(zip(edges[:-1], edges[1:], strict=True)):
+        result = np.zeros(len(edges_ns) - 1)
+        for j, (lo, hi) in enumerate(zip(edges_ns[:-1], edges_ns[1:], strict=True)):
             if hi > front:
                 result[j] = quad(rate, max(lo, front), hi, epsabs=epsabs,
                                  epsrel=BINS_RELATIVE, limit=BIN_SUBINTERVALS)[0]
@@ -565,12 +592,12 @@ def single_bins(edges: ArrayLike, radius_m: float, cosine: float | None, medium:
 
     # Gaussian readout: all bins in one quadrature over the arrival time
     upper = min(front + EXCESS_PATH_EXTINCTIONS / (medium.extinction_per_m * speed),
-                edges[-1] + SMEARING_SIGMAS * sigma_ns)
+                edges_ns[-1] + SMEARING_SIGMAS * sigma_ns)
     if upper <= front:
-        return np.zeros(len(edges) - 1)
+        return np.zeros(len(edges_ns) - 1)
 
     def integrand(t):
-        weight = ndtr((edges[1:] - t) / sigma_ns) - ndtr((edges[:-1] - t) / sigma_ns)
+        weight = ndtr((edges_ns[1:] - t) / sigma_ns) - ndtr((edges_ns[:-1] - t) / sigma_ns)
         return rate(t) * weight
 
     result, _ = quad_vec(integrand, front, upper, epsabs=epsabs, epsrel=BINS_RELATIVE,

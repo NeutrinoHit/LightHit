@@ -10,8 +10,8 @@ caches or private data: the light that arrives without scattering (order 0),
 after exactly one scattering (order 1) and after two and more (order
 :math:`\ge 2`), as spectra in :math:`\omega`. One solve with the default
 settings at 7 frequencies and 3 points takes 0.5 s for a directed photon and
-0.1 s for an isotropic flash (``timeit``, best of 5, on a loaded 14-core Mac,
-2026-12-12; the inputs of the ``green-point`` golden case).
+0.1 s for an isotropic flash (``PYTHONPATH=src python
+scripts/time_green_kernels.py``, on a loaded 14-core Mac, 2026-12-12).
 
 Notation
 --------
@@ -26,7 +26,8 @@ symbol                   name in the code             unit
 :math:`c`                ``cosines``,                 1
                          :math:`\hat r\cdot\hat s_0`
 :math:`\omega`           ``omega_per_ns``             rad/ns
-:math:`k,\ w_k`          ``k_per_m``, ``weight_per_m``  1/m
+:math:`k,\ w_k`          ``k_per_m``,                 1/m
+                         ``weight_per_m``
 :math:`L,\ J`            ``scattering_degree``,       1
                          ``spatial_degree``
 :math:`h_\ell(k)`        Legendre coefficients of     m
@@ -102,7 +103,7 @@ from numpy.typing import ArrayLike
 from scipy.special import eval_legendre, roots_legendre, spherical_jn
 
 from .angular import angular_components, check_angular_backend, check_degree
-from .single import single_quadrature_backend, single_spectrum
+from .single import single_quadrature_backend, single_spectrum, unscattered_fluence
 
 if TYPE_CHECKING:
     from .medium import Medium
@@ -114,13 +115,31 @@ if TYPE_CHECKING:
 FORWARD_COSINE_LIMIT = 1 - 1e-12
 
 #: Above this cosine (:math:`11.5^\circ` from the ray) a directed photon gets a
-#: warning: order :math:`\ge 2` varies there on angles that the default
-#: :math:`J` does not resolve. At :math:`18^\circ` and 9.5 m the default
-#: settings are 3.4 % low (``scripts/green_settings.py``).
+#: warning: near the ray order :math:`\ge 2` has structure that the default
+#: grid in :math:`k` does not resolve. At :math:`18^\circ` and 9.5 m the charge
+#: with the defaults is 3.4 % low, with a finer :math:`k` grid 0.2 % high, and
+#: unchanged with a larger :math:`J` (``scripts/green_settings.py``).
 NEAR_FORWARD_COSINE = 0.98
 
 #: Tolerance of :math:`|\hat s_0| = 1`.
 UNIT_TOLERANCE = 1e-12
+
+
+class LowOrders(NamedTuple):
+    r"""Orders 0 and 1 of :func:`exact_low_orders`, per photon emitted at :math:`t = 0`.
+
+    Attributes
+    ----------
+    ballistic : (W, D) complex array
+        :math:`G_0`, m\ :sup:`-2`; zero for a directed photon.
+    first : (W, D) complex array
+        :math:`G_1`, m\ :sup:`-2`.
+    first_error : list of float
+        Quadrature error estimate of :math:`G_1` per detector, m\ :sup:`-2`.
+    """
+    ballistic: np.ndarray
+    first: np.ndarray
+    first_error: list
 
 
 class KQuadrature(NamedTuple):
@@ -141,18 +160,22 @@ class KQuadrature(NamedTuple):
 class SolverSettings:
     r"""Resolution of the point solver.
 
-    The defaults and the presets are measured against a converged solution
-    (:math:`L = 160`, :math:`J = 640`, :math:`k_{max} = 20` /m) by
-    ``scripts/green_settings.py``: order :math:`\ge 2` in the synthetic medium
-    at 7 points from 9.5 to 30 m and 18 to 180 degrees from the photon,
-    :math:`\omega` = 0, 0.1, 0.3 rad/ns; the table is in
-    ``docs/green-function.md``. With the defaults the charge
-    (:math:`\omega = 0`) of a directed photon is within 0.08 % from
-    :math:`45^\circ` to :math:`180^\circ` at 10-20 m, 3.4 % low at
-    :math:`18^\circ` and 18 % off at :math:`171^\circ` and 30 m (2900 times
-    weaker than at :math:`18^\circ`); the spectra up to 0.3 rad/ns are within
-    0.3 % at :math:`45^\circ`-:math:`180^\circ` and 10-20 m. An isotropic
-    flash is within :math:`2\times10^{-6}`.
+    The defaults and the presets are measured against a converged reference
+    (:math:`L = 160`, :math:`J = 640`, :math:`k_{max} = 20` /m, itself within
+    :math:`4\times10^{-5}` of a finer one) by ``scripts/green_settings.py``:
+    order :math:`\ge 2` in the synthetic medium at 7 points from 9.5 to 30 m
+    and 18 to 180 degrees from the photon, :math:`\omega` = 0, 0.1, 0.3
+    rad/ns; the tables are in ``docs/green-function.md``. With the defaults
+    the charge (:math:`\omega = 0`) of a directed photon is within 0.08 %
+    from :math:`45^\circ` to :math:`180^\circ` at 10-20 m, 3.4 % low at
+    :math:`18^\circ` and 18 % high at :math:`171^\circ` and 30 m (2900 times
+    weaker than at :math:`18^\circ`). The spectra up to 0.3 rad/ns at
+    :math:`45^\circ`-:math:`180^\circ` and 10-20 m are within 0.3 %, except
+    1.6 % at :math:`55^\circ` and 10.4 m. An isotropic flash is within
+    :math:`2\times10^{-6}`. Changing one setting at a time shows what limits
+    the defaults: near the ray the grid in :math:`k`, far from the source
+    :math:`J` (it must exceed about :math:`k_{max} r`, the largest argument
+    of :math:`j_\ell(kr)`), straight backward :math:`L`.
 
     Attributes
     ----------
@@ -164,9 +187,11 @@ class SolverSettings:
         :math:`3\times10^{-4}` with 48.
     spatial_degree : int
         :math:`J`, highest Legendre degree in the angle between
-        :math:`\hat k` and :math:`\hat s_0` (directed photon only). It sets
-        the angular resolution about the photon direction; the errors of
-        the charge above are those of 160.
+        :math:`\hat k` and :math:`\hat s_0` (directed photon only). The
+        terms :math:`j_\ell(kr)` are small for :math:`\ell > kr`, so :math:`J`
+        must exceed about :math:`k_{max} r`: 160 suffices to 20 m with
+        :math:`k_{max} = 6` /m. At :math:`171^\circ` and 30.4 m the charge is
+        18 % high with 160 and within :math:`1.4\times10^{-4}` with 320.
     k_max_per_m : float
         Cut of the integral over :math:`k`, 1/m; it resolves spatial
         structure of about :math:`\pi/k_{max} = 0.5` m.
@@ -229,12 +254,16 @@ class SolverSettings:
         -------
         SolverSettings
             :math:`L = 48`, :math:`J = 208`, :math:`k_{max} = 8` /m, panels of
-            0.025 /m with 10 nodes. Against the converged solution
-            (``scripts/green_settings.py``) it is not better than the
-            defaults: the charge of a directed photon is 3.9 % low at
-            :math:`18^\\circ`, 5 % off at :math:`171^\\circ` and 30 m, but
-            139 % off straight backward at 10 m; an isotropic flash is
-            :math:`3\\times10^{-4}` off.
+            0.025 /m with 10 nodes. Against the converged reference
+            (``scripts/green_settings.py``) the charge of a directed photon
+            is 3.9 % low at :math:`18^\\circ`, 0.08-0.4 % off from
+            :math:`45^\\circ` to :math:`135^\\circ`, 5 % high at
+            :math:`171^\\circ` and 30 m and 139 % high straight backward at
+            10 m (defaults: 0.06 %); its spectra up to 0.3 rad/ns are 67 %
+            off at :math:`135^\\circ` and 290 % at :math:`171^\\circ`. An
+            isotropic flash is within :math:`3\\times10^{-4}` (defaults:
+            :math:`2\\times10^{-6}`). It is less accurate than the defaults at
+            most of these points.
 
         Example
         -------
@@ -548,9 +577,11 @@ class PointGreenSolver:
 
         # 4. orders 0 and 1 in coordinate space
         before = perf_counter()
-        errors = exact_low_orders(values, omega_per_ns=omega, radius_m=radius, cosine=cosine,
-                                  medium=self.medium, photons=photons,
-                                  backend=self.single_backend)
+        low = exact_low_orders(omega_per_ns=omega, radius_m=radius, cosine=cosine,
+                               medium=self.medium, photons=photons,
+                               backend=self.single_backend)
+        values[:, :, 0] = low.ballistic
+        values[:, :, 1] = low.first
         first_time = perf_counter() - before
 
         # 5. the source: N photons emitted at t_e
@@ -563,7 +594,7 @@ class PointGreenSolver:
             omega_per_ns=omega.copy(), displacement_m=displacement.copy(),
             direction=None if direction is None else direction.copy(),
             medium=self.medium, settings=settings, components=values, timings_s=timings,
-            first_quadrature_error=errors, photons=float(photons),
+            first_quadrature_error=low.first_error, photons=float(photons),
             emission_time_ns=float(emission_time_ns), angular_backend=self.angular_backend,
             single_backend=self.single_backend)
 
@@ -761,14 +792,14 @@ def ballistic_spectrum(omega_per_ns: np.ndarray, radius_m: float, medium: Medium
     >>> bool(np.isclose(g0[0], np.exp(-0.092) / (4 * np.pi)))
     True
     """
-    q0 = np.exp(-medium.extinction_per_m * radius_m) / (4 * np.pi * radius_m * radius_m)
+    q0 = unscattered_fluence(radius_m, medium)
     return q0 * np.exp(1j * omega_per_ns * radius_m / medium.speed_m_per_ns)
 
 
-def exact_low_orders(values: np.ndarray, *, omega_per_ns: np.ndarray, radius_m: np.ndarray,
+def exact_low_orders(*, omega_per_ns: np.ndarray, radius_m: np.ndarray,
                      cosine: np.ndarray | None, medium: Medium, photons: float,
-                     backend: str = "auto") -> list:
-    r"""Write orders 0 and 1 into ``values[..., 0]`` and ``values[..., 1]`` (step 4).
+                     backend: str = "auto") -> LowOrders:
+    r"""Orders 0 and 1 of every detector, per photon (step 4).
 
     Order 1 is :func:`lighthit.single.single_spectrum` (full HG, coordinate
     space); order 0 is :func:`ballistic_spectrum` for an isotropic flash and
@@ -777,8 +808,6 @@ def exact_low_orders(values: np.ndarray, *, omega_per_ns: np.ndarray, radius_m: 
 
     Parameters
     ----------
-    values : (W, D, 3) complex array
-        Spectra of the solve, changed in place.
     omega_per_ns : (W,) array
         :math:`\omega`, rad/ns.
     radius_m : (D,) array
@@ -793,28 +822,27 @@ def exact_low_orders(values: np.ndarray, *, omega_per_ns: np.ndarray, radius_m: 
 
     Returns
     -------
-    list of float
-        Quadrature error estimate of order 1 per detector, m\ :sup:`-2`.
+    LowOrders
 
     Example
     -------
     >>> from lighthit.medium import synthetic_medium
-    >>> values = np.zeros((1, 1, 3), complex)
-    >>> errors = exact_low_orders(values, omega_per_ns=np.array([0.0]), radius_m=np.array([10.0]),
-    ...                           cosine=None, medium=synthetic_medium(), photons=1.0)
-    >>> bool(values[0, 0, 0].real > values[0, 0, 1].real > 0)
+    >>> low = exact_low_orders(omega_per_ns=np.array([0.0]), radius_m=np.array([10.0]),
+    ...                        cosine=None, medium=synthetic_medium(), photons=1.0)
+    >>> bool(low.ballistic[0, 0].real > low.first[0, 0].real > 0)
     True
     """
+    ballistic = np.zeros((len(omega_per_ns), len(radius_m)), complex)
+    first = np.zeros((len(omega_per_ns), len(radius_m)), complex)
     errors = []
     for d, radius in enumerate(radius_m):
         if photons == 0:
             errors.append(0.0)
             continue
-        first, error = single_spectrum(omega_per_ns, radius_m=radius,
-                                       cosine=None if cosine is None else cosine[d],
-                                       medium=medium, backend=backend)
-        values[:, d, 1] = first
+        first[:, d], error = single_spectrum(omega_per_ns, radius_m=radius,
+                                             cosine=None if cosine is None else cosine[d],
+                                             medium=medium, backend=backend)
         errors.append(error)
         if cosine is None:
-            values[:, d, 0] = ballistic_spectrum(omega_per_ns, radius, medium)
-    return errors
+            ballistic[:, d] = ballistic_spectrum(omega_per_ns, radius, medium)
+    return LowOrders(ballistic, first, errors)

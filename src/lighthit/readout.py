@@ -12,17 +12,18 @@ physical time instead (:func:`time_bins`), so their sharp front is exact.
 
 Notation
 --------
-=======================  ==========================  =========================
-symbol                   name in the code            unit
-=======================  ==========================  =========================
-:math:`\omega_i`         ``omega``                   rad/ns, from 0
-:math:`w_i`              ``frequency_weights``       rad/ns
-:math:`U(\omega)`        ``spectrum``                light per unit
-                                                     (photons, m\ :sup:`-2`, pe)
-:math:`t_j,\ t_{j+1}`    ``edges_ns``                ns
-:math:`\Delta_j,\ \bar t_j`  bin width, bin centre   ns
-:math:`\sigma`           ``sigma_ns``                ns
-=======================  ==========================  =========================
+=============================  =============================  =========================
+symbol                         name in the code               unit
+=============================  =============================  =========================
+:math:`\omega_i`               ``omega_per_ns``               rad/ns, from 0
+:math:`w_i`                    ``weight_per_ns``              rad/ns
+                               (:func:`frequency_weights`)
+:math:`U(\omega)`              ``spectrum``                   light per unit
+                                                              (photons, m\ :sup:`-2`, pe)
+:math:`t_j,\ t_{j+1}`          ``edges_ns``                   ns
+:math:`\Delta_j,\ \bar t_j`    ``width_ns``, ``centre_ns``    ns
+:math:`\sigma`                 ``sigma_ns``                   ns
+=============================  =============================  =========================
 
 Method
 ------
@@ -79,7 +80,7 @@ from numpy.typing import ArrayLike
 from scipy.interpolate import CubicSpline
 from scipy.special import ndtr
 
-from .single import single_bins
+from .single import single_bins, unscattered_fluence
 
 if TYPE_CHECKING:
     from .green import GreenResult
@@ -92,7 +93,7 @@ PERIOD_SLACK = 1e-9
 CUT_TOLERANCE = 1e-12
 
 
-def frequency_weights(omega: ArrayLike) -> np.ndarray:
+def frequency_weights(omega_per_ns: ArrayLike) -> np.ndarray:
     r"""Trapezoid weights :math:`w_i` of :math:`\int_0^{\omega_{max}} d\omega` on a grid from 0 (step 4).
 
     .. math::
@@ -101,7 +102,7 @@ def frequency_weights(omega: ArrayLike) -> np.ndarray:
 
     Parameters
     ----------
-    omega : (W,) array
+    omega_per_ns : (W,) array
         :math:`\omega_0 = 0 < \omega_1 < \dots`, rad/ns; at least two.
 
     Returns
@@ -114,15 +115,15 @@ def frequency_weights(omega: ArrayLike) -> np.ndarray:
     >>> frequency_weights([0.0, 0.1, 0.3])
     array([0.05, 0.15, 0.1 ])
     """
-    omega = np.asarray(omega, float)
-    if (omega.ndim != 1 or len(omega) < 2 or not np.isfinite(omega).all()
-            or omega[0] != 0 or np.any(np.diff(omega) <= 0)):
+    omega_per_ns = np.asarray(omega_per_ns, float)
+    if (omega_per_ns.ndim != 1 or len(omega_per_ns) < 2 or not np.isfinite(omega_per_ns).all()
+            or omega_per_ns[0] != 0 or np.any(np.diff(omega_per_ns) <= 0)):
         raise ValueError("Time inversion requires at least two increasing frequencies starting at zero")
-    step = np.diff(omega)
+    step = np.diff(omega_per_ns)
     return np.r_[step[0] / 2, (step[:-1] + step[1:]) / 2, step[-1] / 2]
 
 
-def bin_kernel(omega: ArrayLike, edges_ns: ArrayLike, sigma_ns: float = 0.0) -> np.ndarray:
+def bin_kernel(omega_per_ns: ArrayLike, edges_ns: ArrayLike, sigma_ns: float = 0.0) -> np.ndarray:
     r"""Matrix from a half-axis spectrum to time bins (steps 1-4).
 
     .. math::
@@ -132,7 +133,7 @@ def bin_kernel(omega: ArrayLike, edges_ns: ArrayLike, sigma_ns: float = 0.0) -> 
 
     Parameters
     ----------
-    omega : (W,) array
+    omega_per_ns : (W,) array
         Grid from 0, rad/ns.
     edges_ns : (B + 1,) array
         Increasing bin edges, ns.
@@ -154,17 +155,17 @@ def bin_kernel(omega: ArrayLike, edges_ns: ArrayLike, sigma_ns: float = 0.0) -> 
     >>> np.round((kernel @ np.ones(4001)).real, 4)
     array([0.9876, 0.0062])
     """
-    omega = np.asarray(omega, float)
+    omega_per_ns = np.asarray(omega_per_ns, float)
     edges = np.asarray(edges_ns, float)
-    w = frequency_weights(omega)
-    width = np.diff(edges)
-    center = (edges[:-1] + edges[1:]) / 2
-    return (width[:, None] * np.sinc(width[:, None] * omega / (2 * np.pi))
-            * np.exp(-1j * center[:, None] * omega)
-            * (w * np.exp(-0.5 * (omega * sigma_ns)**2) / np.pi))
+    weight_per_ns = frequency_weights(omega_per_ns)
+    width_ns = np.diff(edges)
+    centre_ns = (edges[:-1] + edges[1:]) / 2
+    return (width_ns[:, None] * np.sinc(width_ns[:, None] * omega_per_ns / (2 * np.pi))
+            * np.exp(-1j * centre_ns[:, None] * omega_per_ns)
+            * (weight_per_ns * np.exp(-0.5 * (omega_per_ns * sigma_ns)**2) / np.pi))
 
 
-def inverse_bins(omega: ArrayLike, spectrum: ArrayLike, edges_ns: ArrayLike,
+def inverse_bins(omega_per_ns: ArrayLike, spectrum: ArrayLike, edges_ns: ArrayLike,
                  sigma_ns: float = 0.0) -> np.ndarray:
     r"""Light per time bin from spectra on a frequency grid from 0 (steps 1-4).
 
@@ -173,7 +174,7 @@ def inverse_bins(omega: ArrayLike, spectrum: ArrayLike, edges_ns: ArrayLike,
 
     Parameters
     ----------
-    omega : (W,) array
+    omega_per_ns : (W,) array
         Grid from 0, rad/ns.
     spectrum : (W, D) complex array
         :math:`U(\omega)` of ``D`` observations.
@@ -197,7 +198,7 @@ def inverse_bins(omega: ArrayLike, spectrum: ArrayLike, edges_ns: ArrayLike,
     >>> np.round(bins, 4)
     array([[0.4772, 0.4772]])
     """
-    omega = np.asarray(omega, float)
+    omega_per_ns = np.asarray(omega_per_ns, float)
     edges = np.asarray(edges_ns, float)
     spectrum = np.asarray(spectrum, complex)
     if (edges.ndim != 1 or len(edges) < 2 or not np.isfinite(edges).all()
@@ -205,17 +206,18 @@ def inverse_bins(omega: ArrayLike, spectrum: ArrayLike, edges_ns: ArrayLike,
         raise ValueError("Time edges must be finite and strictly increasing")
     if not np.isfinite(sigma_ns) or sigma_ns < 0:
         raise ValueError("sigma_ns must be finite and nonnegative")
-    if spectrum.ndim != 2 or spectrum.shape[0] != len(omega) or not np.isfinite(spectrum).all():
+    if (spectrum.ndim != 2 or spectrum.shape[0] != len(omega_per_ns)
+            or not np.isfinite(spectrum).all()):
         raise ValueError("spectrum must have shape (frequency, observation)")
-    return (bin_kernel(omega, edges, sigma_ns) @ spectrum).real.T
+    return (bin_kernel(omega_per_ns, edges, sigma_ns) @ spectrum).real.T
 
 
-def readout_bins(omega: ArrayLike, spectrum: ArrayLike, edges_ns: ArrayLike,
-                 readout_omega: ArrayLike | None = None) -> np.ndarray:
+def readout_bins(omega_per_ns: ArrayLike, spectrum: ArrayLike, edges_ns: ArrayLike,
+                 readout_omega_per_ns: ArrayLike | None = None) -> np.ndarray:
     r"""Light per time bin from spectra on a table grid, through a finer readout grid (step 5).
 
     A sum over frequencies spaced by :math:`\delta\omega` repeats in time every
-    :math:`2\pi/\delta\omega`. When ``readout_omega`` is given (a finer grid
+    :math:`2\pi/\delta\omega`. When ``readout_omega_per_ns`` is given (a finer grid
     with the same cut :math:`\omega_{max}`), :math:`U` is first interpolated
     onto it by cubic splines of its real and imaginary parts, as the routes do
     for order :math:`\ge 2`. A time window longer than the period of the grid
@@ -224,13 +226,13 @@ def readout_bins(omega: ArrayLike, spectrum: ArrayLike, edges_ns: ArrayLike,
 
     Parameters
     ----------
-    omega : (W,) array
+    omega_per_ns : (W,) array
         Table grid from 0, rad/ns.
     spectrum : (W, D) complex array
         :math:`U` on the table grid, relative to the time origin of the bins.
     edges_ns : (B + 1,) array
         Bin edges, ns.
-    readout_omega : (W',) array, optional
+    readout_omega_per_ns : (W',) array, optional
         Readout grid from 0 with the same cut; ignored if it is the table grid
         or ends elsewhere.
 
@@ -246,21 +248,21 @@ def readout_bins(omega: ArrayLike, spectrum: ArrayLike, edges_ns: ArrayLike,
 
     >>> omega = np.linspace(0.0, 1.2, 65)
     >>> bins = readout_bins(omega, (1 / (1 - 20j * omega))[:, None], np.arange(-20.0, 281.0, 20.0),
-    ...                     np.linspace(0.0, 1.2, 321))
+    ...                     readout_omega_per_ns=np.linspace(0.0, 1.2, 321))
     >>> round(float(bins.sum()), 2)
     1.0
     """
-    omega = np.asarray(omega, float)
+    omega_per_ns = np.asarray(omega_per_ns, float)
     spectrum = np.asarray(spectrum, complex)
-    grid = omega
+    grid = omega_per_ns
 
     # 1. the spline of the table onto the readout grid
-    if readout_omega is not None and len(omega) > 1:
-        readout = np.asarray(readout_omega, float)
-        same = len(readout) == len(omega) and np.allclose(readout, omega)
-        if not same and np.isclose(readout[-1], omega[-1], rtol=0, atol=CUT_TOLERANCE):
-            spectrum = (CubicSpline(omega, spectrum.real, axis=0)(readout)
-                        + 1j * CubicSpline(omega, spectrum.imag, axis=0)(readout))
+    if readout_omega_per_ns is not None and len(omega_per_ns) > 1:
+        readout = np.asarray(readout_omega_per_ns, float)
+        same = len(readout) == len(omega_per_ns) and np.allclose(readout, omega_per_ns)
+        if not same and np.isclose(readout[-1], omega_per_ns[-1], rtol=0, atol=CUT_TOLERANCE):
+            spectrum = (CubicSpline(omega_per_ns, spectrum.real, axis=0)(readout)
+                        + 1j * CubicSpline(omega_per_ns, spectrum.imag, axis=0)(readout))
             grid = readout
 
     # 2. the window against the period 2 pi / d omega of the grid used
@@ -417,8 +419,7 @@ def time_bins(result: GreenResult, edges_ns: ArrayLike, sigma_ns: float = 0.0) -
                 edges - result.emission_time_ns, radius_m=radius, cosine=cosine,
                 medium=result.medium, sigma_ns=sigma_ns, backend=result.single_backend)
         if result.direction is None:
-            light = (result.photons * np.exp(-result.medium.extinction_per_m * radius)
-                     / (4 * np.pi * radius * radius))
+            light = result.photons * unscattered_fluence(radius, result.medium)
             parts[d, :, 0] = ballistic_bins(edges, front_ns=result.front_time_ns[d],
                                             light=light, sigma_ns=sigma_ns)
 

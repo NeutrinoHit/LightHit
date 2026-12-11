@@ -152,3 +152,52 @@ def test_presets_and_quadrature():
     assert len(quadrature.k_per_m) == 12
     assert SolverSettings.quick().scattering_degree == 24
     assert SolverSettings.refined().spatial_degree == 208
+
+
+def test_directed_order_one_through_the_k_transform():
+    """Order 1 of a directed photon two ways, both with l > 0 everywhere.
+
+    h^(1)_l(k) of the angular system, taken through the spatial weights
+    j_l(kr) P_l(c) of a directed photon, against the coordinate-space integral
+    of lighthit.single.single_spectrum, at r = 5 m from 30 to 180 degrees.
+    g = 0.5 makes the truncation at L = 48 negligible (g^48 = 4e-15), and
+    J = 160 exceeds k_max r = 100. What is left is the cut of the k integral,
+    largest near the forward ray. Measured with these inputs at omega = 0,
+    0.1, 0.3 rad/ns: at 30 degrees |G/G_ref - 1| is 6.5e-3 to 1.1e-2 with
+    k_max = 12 /m and 6.8e-4 to 1.3e-3 with 20 /m; from 60 degrees on it is
+    below 1.4e-4 with 20 /m. Tolerances: 2e-3 at 30 degrees and 3e-4 elsewhere
+    (about twice the measured), and the error at 30 degrees falls at least
+    fivefold from 12 to 20 /m (measured 8.8 to 9.6).
+    """
+    from lighthit.angular import angular_components
+    from lighthit.green import spatial_weights
+    from lighthit.single import single_spectrum
+
+    medium = replace(synthetic_medium(), g=0.5)
+    radius_m = 5.0
+    cosine = np.cos(np.radians([30.0, 60.0, 90.0, 120.0, 150.0, 180.0]))
+    omega_per_ns = (0.0, 0.1, 0.3)
+    reference = np.array([[single_spectrum([omega], radius_m=radius_m, cosine=c,
+                                           medium=medium).spectrum[0] for c in cosine]
+                          for omega in omega_per_ns])
+
+    def transformed(k_max_per_m):
+        settings = SolverSettings(scattering_degree=48, spatial_degree=160,
+                                  k_max_per_m=k_max_per_m, k_panel_per_m=0.04, k_order=8)
+        nodes = settings.quadrature()
+        weights = spatial_weights(nodes, radius_m=np.full(len(cosine), radius_m), cosine=cosine,
+                                  output_degree=settings.spatial_degree)
+        values = []
+        for omega in omega_per_ns:
+            first = angular_components(nodes.k_per_m, omega, medium, scattering_degree=48,
+                                       output_degree=160).first
+            values.append(np.einsum("dkj,kj->d", weights, first[:, :161]))
+        return np.array(values)
+
+    error = np.abs(transformed(20.0) / reference - 1)
+    coarse = np.abs(transformed(12.0) / reference - 1)
+    assert np.all(error[:, 0] < 2e-3)
+    assert np.all(error[:, 1:] < 3e-4)
+    assert np.all(error[:, 0] < coarse[:, 0] / 5)
+    # forward to backward: the reference falls with the angle, and so does the transform
+    assert np.all(np.diff(np.abs(reference[0])) < 0)

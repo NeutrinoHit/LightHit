@@ -45,7 +45,7 @@ def test_readout_grid_removes_the_copies_and_keeps_the_charge():
     spectrum, exact = _exponential_pulse(20., omega, edges)
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        bins = readout_bins(omega, spectrum, edges, readout_omega=readout)[0]
+        bins = readout_bins(omega, spectrum, edges, readout_omega_per_ns=readout)[0]
     assert bins.sum() == pytest.approx(1., abs=1e-2)
     direct = inverse_bins(readout, _exponential_pulse(20., readout, edges)[0], edges)[0]
     assert np.abs(bins - direct).sum() < 1e-2
@@ -84,7 +84,7 @@ def test_kernel_transport_reads_out_on_the_readout_grid(tmp_path):
     for order in (1, 2):
         np.testing.assert_allclose(
             response.components_pe[:, :, order],
-            readout_bins(omega, relative[:, :, order], edges, readout_omega=readout), rtol=1e-12, atol=1e-15)
+            readout_bins(omega, relative[:, :, order], edges, readout_omega_per_ns=readout), rtol=1e-12, atol=1e-15)
         ratio = (aliased.components_pe[:, :, order].sum(1)
                  / response.components_pe[:, :, order].sum(1))
         assert np.all(ratio > 2.5)

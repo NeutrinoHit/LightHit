@@ -9,39 +9,42 @@ becomes, for every :math:`(\omega, k)`, a tridiagonal linear system in the
 Legendre degree :math:`\ell` of the photon direction. This module builds and
 solves that system. One frequency of the default point solver
 (:class:`lighthit.green.SolverSettings`: 1200 nodes in :math:`k`,
-:math:`L = 96`, :math:`J = 160`) takes about 16 ms with the NumPy backend
-(``timeit`` of :func:`angular_components` on a loaded 14-core Mac, 2026-12-12).
+:math:`L = 96`, :math:`J = 160`) takes about 13 ms with the NumPy backend
+(``PYTHONPATH=src python scripts/time_green_kernels.py``, on a loaded 14-core
+Mac, 2026-12-12).
 The point solver (:mod:`lighthit.green`) and the tables of the routes
 (:mod:`lighthit.directional`, :mod:`lighthit.receiver_vertex`) are built on it.
 
 Notation
 --------
-=======================  ==========================  =========================
-symbol                   name in the code            unit
-=======================  ==========================  =========================
-:math:`\omega`           ``omega_per_ns``            rad/ns
-:math:`k`                ``k_per_m``                 1/m
-:math:`\mu_a,\mu_s,\mu_t` absorption, scattering,    1/m
-                         extinction of ``medium``
-:math:`g`                ``medium.g``                1
-:math:`v`                ``medium.speed_m_per_ns``   m/ns
-:math:`d_0`              ``d0_per_m``                1/m (complex)
-:math:`\mu`              cosine between photon       1
-                         and :math:`\hat k`
-:math:`p_\ell(\mu)`      normalised Legendre         1
-                         polynomial
-:math:`b_\ell`           ``free.moments``            m (complex)
-:math:`R_\ell`           ``free.ratios``             1 (complex)
-:math:`z`                ``z``                       1 (complex)
-:math:`\rho,\ \eta`      ``rho``, ``eta``            1
-:math:`\gamma_\ell`      ``gamma``                   1/m
-:math:`a_{\ell m}`       ``coupling``                1
-:math:`L`                ``scattering_degree``       truncation of
-                                                     :math:`\gamma_\ell`
-:math:`J`                ``output_degree``           highest returned
-                                                     :math:`\ell`
-:math:`h_\ell`           ``AngularOrders`` fields    m (complex)
-=======================  ==========================  =========================
+===========================  ==========================  =========================
+symbol                       name in the code            unit
+===========================  ==========================  =========================
+:math:`\omega`               ``omega_per_ns``            rad/ns
+:math:`k`                    ``k_per_m``                 1/m
+:math:`\mu_a,\mu_s,\mu_t`    absorption, scattering,     1/m
+                             extinction of ``medium``
+:math:`g`                    ``medium.g``                1
+:math:`v`                    ``medium.speed_m_per_ns``   m/ns
+:math:`d_0`                  ``d0_per_m``                1/m (complex)
+:math:`\mu`                  cosine between photon       1
+                             and :math:`\hat k`
+:math:`p_\ell(\mu)`          normalised Legendre         1
+                             polynomial
+:math:`b_\ell`               ``free.moments``            m (complex)
+:math:`R_\ell`               ``free.ratios``             1 (complex)
+:math:`z`                    ``z``                       1 (complex)
+:math:`\rho,\ \eta`          ``rho``, ``eta``            1
+:math:`\gamma_\ell`          ``gamma``                   1/m
+:math:`a_{\ell m}`           ``coupling``                1
+:math:`L`                    ``scattering_degree``       truncation of
+                                                         :math:`\gamma_\ell`
+:math:`J`                    ``output_degree``           highest returned
+                                                         :math:`\ell`
+:math:`N`                    ``degree``, the largest     highest computed
+                             of :math:`L` and :math:`J`  :math:`\ell`
+:math:`h_\ell`               ``AngularOrders`` fields    m (complex)
+===========================  ==========================  =========================
 
 Method
 ------
@@ -183,6 +186,50 @@ class MinimalSolution(NamedTuple):
     """
     rho: np.ndarray
     eta: np.ndarray
+
+
+class FreeRecurrence(NamedTuple):
+    r"""Start of the free recurrences of step 4 (:func:`free_recurrence`).
+
+    Attributes
+    ----------
+    moments, ratios : (K, N + 1) complex arrays
+        Fortran-ordered and zero, except :math:`b_0 = \sqrt2/d_0` at
+        :math:`k = 0`.
+    positive : (K,) bool array
+        The nodes with :math:`k > 0`, which need the recurrences.
+    k_per_m : (K',) array
+        Their wave numbers, 1/m.
+    z, rho : (K',) complex arrays
+        :math:`z = i d_0/k` and :math:`\rho` of :func:`minimal_solution_decay`.
+    eta : (K',) array
+        :math:`\eta = -\ln|\rho|`.
+    f0 : (K',) complex array
+        :math:`F_0 = 2\arctan(k/d_0)/k`, m.
+    """
+    moments: np.ndarray
+    ratios: np.ndarray
+    positive: np.ndarray
+    k_per_m: np.ndarray
+    z: np.ndarray
+    rho: np.ndarray
+    eta: np.ndarray
+    f0: np.ndarray
+
+
+class LegendreNorms(NamedTuple):
+    r"""Factors from :math:`F_\ell` to the orthonormal moments (:func:`legendre_norms`).
+
+    Attributes
+    ----------
+    moment : (N + 1,) array
+        :math:`\sqrt{(2\ell+1)/2}`, so that :math:`b_\ell = \sqrt{(2\ell+1)/2}\,F_\ell`.
+    ratio : (N + 1,) array
+        :math:`\sqrt{(2\ell+3)/(2\ell+1)}`, so that
+        :math:`R_\ell = \sqrt{(2\ell+3)/(2\ell+1)}\,F_{\ell+1}/F_\ell`.
+    """
+    moment: np.ndarray
+    ratio: np.ndarray
 
 
 class FreeMoments(NamedTuple):
@@ -474,6 +521,95 @@ def minimal_solution_decay(z: np.ndarray) -> MinimalSolution:
     return MinimalSolution(rho, -np.log(np.abs(rho)))
 
 
+def miller_start_degree(eta: np.ndarray, degree: int) -> np.ndarray:
+    r"""Start degree of the backward recurrence, :math:`N + 1 + \max(32, \lceil 28/\eta\rceil)`.
+
+    The error of the start value is damped as :math:`|\rho|^{2(\text{start} - \ell)}
+    = e^{-2\eta(\text{start} - \ell)}`, so :math:`\lceil 28/\eta\rceil` extra
+    degrees damp it by :math:`e^{-56}` at :math:`\ell = N + 1`
+    (:data:`MILLER_DAMPING`); at least :data:`MILLER_MIN_EXTRA` extra degrees.
+
+    Parameters
+    ----------
+    eta : array
+        :math:`\eta > 0`.
+    degree : int
+        :math:`N`.
+
+    Returns
+    -------
+    float array
+        Integer-valued start degrees.
+
+    Example
+    -------
+    >>> miller_start_degree(np.array([0.1, 2.0]), 10).tolist()
+    [291.0, 43.0]
+    """
+    return degree + 1 + np.maximum(MILLER_MIN_EXTRA, np.ceil(MILLER_DAMPING / eta))
+
+
+def legendre_norms(degree: int) -> LegendreNorms:
+    r"""Normalisation of :math:`F_\ell` and of its ratios to the orthonormal :math:`p_\ell`, :math:`\ell = 0..N`.
+
+    Parameters
+    ----------
+    degree : int
+        :math:`N`.
+
+    Returns
+    -------
+    LegendreNorms
+
+    Example
+    -------
+    >>> norms = legendre_norms(1)
+    >>> norms.moment ** 2, norms.ratio ** 2
+    (array([0.5, 1.5]), array([3.        , 1.66666667]))
+    """
+    ell = np.arange(degree + 1)
+    return LegendreNorms(np.sqrt((2 * ell + 1) / 2), np.sqrt((2 * ell + 3) / (2 * ell + 1)))
+
+
+def free_recurrence(k_per_m: np.ndarray, d0_per_m: complex, degree: int) -> FreeRecurrence:
+    r"""Arrays and starting values of the free recurrences of step 4.
+
+    At :math:`k = 0` the free solution :math:`w = 1/d_0 = (\sqrt2/d_0)\,p_0`
+    has only :math:`b_0`; the other nodes get :math:`z = i d_0/k`, the decay
+    :math:`\rho, \eta` of the minimal solution and
+    :math:`F_0 = \int_{-1}^{1} d\mu/(d_0 + ik\mu) = 2\arctan(k/d_0)/k`.
+
+    Parameters
+    ----------
+    k_per_m : (K,) array
+        Checked wave numbers :math:`k \ge 0`, 1/m.
+    d0_per_m : complex
+        :math:`d_0`, 1/m.
+    degree : int
+        :math:`N`.
+
+    Returns
+    -------
+    FreeRecurrence
+
+    Example
+    -------
+    >>> start = free_recurrence(np.array([0.0, 1.0]), 1.0 + 0j, 2)
+    >>> complex(start.moments[0, 0]), start.positive.tolist(), np.round(start.f0, 6)
+    ((1.4142135623730951+0j), [False, True], array([1.570796+0.j]))
+    """
+    N = degree
+    moments = np.zeros((len(k_per_m), N + 1), dtype=complex, order="F")
+    ratios = np.zeros((len(k_per_m), N + 1), dtype=complex, order="F")
+    positive = k_per_m > 0
+    moments[~positive, 0] = np.sqrt(2) / d0_per_m
+    k_positive_per_m = k_per_m[positive]
+    z = 1j * d0_per_m / k_positive_per_m
+    rho, eta = minimal_solution_decay(z)
+    f0 = 2 * np.arctan(k_positive_per_m / d0_per_m) / k_positive_per_m
+    return FreeRecurrence(moments, ratios, positive, k_positive_per_m, z, rho, eta, f0)
+
+
 def free_moments_and_ratios(k_per_m: ArrayLike, d0_per_m: complex, degree: int, *,
                             backend: str = "numpy") -> FreeMoments:
     r"""Free moments :math:`b_\ell` and ratios :math:`R_\ell` for :math:`\ell = 0..N` (step 4).
@@ -561,19 +697,11 @@ def free_moments_numpy(k_per_m: ArrayLike, d0_per_m: complex, degree: int) -> Fr
     """
     N = check_degree(degree, "degree")
     k_per_m, d0_per_m = _checked_wavenumbers(k_per_m, d0_per_m)
-    moments = np.zeros((len(k_per_m), N + 1), dtype=complex, order="F")
-    ratios = np.zeros((len(k_per_m), N + 1), dtype=complex, order="F")
-
-    # k = 0: w = 1/d0 is the constant sqrt(2)/d0 * p_0
-    positive = k_per_m > 0
-    moments[~positive, 0] = np.sqrt(2) / d0_per_m
+    start = free_recurrence(k_per_m, d0_per_m, N)
+    moments, ratios, positive = start.moments, start.ratios, start.positive
     if not np.any(positive):
         return FreeMoments(moments, ratios)
-
-    k_positive_per_m = k_per_m[positive]
-    z = 1j * d0_per_m / k_positive_per_m
-    rho, eta = minimal_solution_decay(z)
-    f0 = 2 * np.arctan(k_positive_per_m / d0_per_m) / k_positive_per_m
+    k_positive_per_m, z, rho, eta, f0 = start.k_per_m, start.z, start.rho, start.eta, start.f0
 
     # F_l and F_(l+1)/F_l by the branch of each node
     legendre_f = np.zeros((len(k_positive_per_m), N + 2), dtype=complex, order="F")
@@ -591,9 +719,9 @@ def free_moments_numpy(k_per_m: ArrayLike, d0_per_m: complex, degree: int) -> Fr
         f_ratio[backward] = ratio
 
     # normalise: b_l = sqrt((2l+1)/2) F_l, R_l = sqrt((2l+3)/(2l+1)) F_(l+1)/F_l
-    moments[positive] = legendre_f[:, :N + 1] * np.sqrt((2 * np.arange(N + 1) + 1) / 2)
-    ell = np.arange(N + 1)
-    ratios[positive] = np.sqrt((2 * ell + 3) / (2 * ell + 1)) * f_ratio
+    norms = legendre_norms(N)
+    moments[positive] = legendre_f[:, :N + 1] * norms.moment
+    ratios[positive] = norms.ratio * f_ratio
     return FreeMoments(moments, ratios)
 
 
@@ -696,8 +824,7 @@ def miller_ratios(*, z: np.ndarray, rho: np.ndarray, eta: np.ndarray,
     array([[0.1795, 0.2148, 0.2299, 0.2384]])
     """
     N = degree
-    depth = N + 1 + np.maximum(MILLER_MIN_EXTRA,
-                               np.ceil(MILLER_DAMPING / eta).astype(np.int64))
+    depth = miller_start_degree(eta, N).astype(np.int64)
     order = np.argsort(-depth, kind="stable")
     depth_sorted = depth[order]
     top = int(depth_sorted[0])
@@ -882,7 +1009,7 @@ def solve_tail_system_m(k_per_m: ArrayLike, d0_per_m: complex, tail: ArrayLike,
 
 
 def extend_above_truncation(low: np.ndarray, ratios: np.ndarray, *, scattering_degree: int,
-                            output_degree: int) -> np.ndarray:
+                            highest_degree: int) -> np.ndarray:
     r"""Degrees :math:`L < \ell \le N` of a solution from its value at :math:`L` and the free ratios.
 
     Above :math:`L` the right-hand sides vanish and the solution is the free
@@ -896,8 +1023,8 @@ def extend_above_truncation(low: np.ndarray, ratios: np.ndarray, *, scattering_d
         :math:`R_j` of the block.
     scattering_degree : int
         :math:`L`.
-    output_degree : int
-        :math:`N`.
+    highest_degree : int
+        :math:`N = \max(L, J)`, the last degree computed.
 
     Returns
     -------
@@ -906,10 +1033,10 @@ def extend_above_truncation(low: np.ndarray, ratios: np.ndarray, *, scattering_d
     Example
     -------
     >>> extend_above_truncation(np.array([[1.0, 2.0]]), np.full((1, 4), 0.5),
-    ...                         scattering_degree=1, output_degree=3)
+    ...                         scattering_degree=1, highest_degree=3)
     array([[1. , 0.5]])
     """
-    extension = np.cumprod(ratios[:, scattering_degree:output_degree], axis=1)
+    extension = np.cumprod(ratios[:, scattering_degree:highest_degree], axis=1)
     return low[:, -1:] * extension
 
 
@@ -968,14 +1095,14 @@ def angular_components(k_per_m: ArrayLike, omega_per_ns: float, medium: Medium, 
         raise ValueError("Frequency must be finite")
     N = max(L, J)
 
-    # 1. d0 and the free moments b_l, R_l up to N
+    # 4. d0 and the free moments b_l, R_l up to N
     d0_per_m = complex_extinction(medium, omega_per_ns)
     free = free_moments_and_ratios(k_per_m, d0_per_m, N, backend=backend)
     b, ratios = free.moments, free.ratios
     gamma = scattering_eigenvalues(medium, L)
 
-    # 2. one scattering, A0 h1 = gamma b, and two and more, A h2 = gamma h1, up to L;
-    #    the free tail is closed right above L, whatever the output degree J
+    # 6. one scattering, A0 h1 = gamma b, and two and more, A h2 = gamma h1, up to L,
+    #    each closed by the free tail of step 5 right above L, whatever J
     tail = ratios[:, L]
     first_low = solve_tail_system(k_per_m=k_per_m, d0_per_m=d0_per_m, tail=tail,
                                   gamma=np.zeros(L + 1), rhs=b[:, :L + 1] * gamma)
@@ -984,15 +1111,15 @@ def angular_components(k_per_m: ArrayLike, omega_per_ns: float, medium: Medium, 
     if N == L:
         return AngularOrders(b, first_low, multiple_low)
 
-    # 3. degrees L < l <= N from the free ratios
+    # 5. degrees L < l <= N from the free ratios
     first = np.empty_like(b, order="F")
     multiple = np.empty_like(b, order="F")
     first[:, :L + 1] = first_low
     multiple[:, :L + 1] = multiple_low
     first[:, L + 1:] = extend_above_truncation(first_low, ratios, scattering_degree=L,
-                                               output_degree=N)
+                                               highest_degree=N)
     multiple[:, L + 1:] = extend_above_truncation(multiple_low, ratios, scattering_degree=L,
-                                                  output_degree=N)
+                                                  highest_degree=N)
     return AngularOrders(b, first, multiple)
 
 
@@ -1050,7 +1177,7 @@ def dense_finite_rank_reference(k_per_m: float, omega_per_ns: float, medium: Med
     mu, weight = roots_legendre(quadrature_order)
     degrees = np.arange(max(L, J) + 1)
     p = eval_legendre(degrees[:, None], mu) * np.sqrt((2 * degrees + 1) / 2)[:, None]
-    D = medium.extinction_per_m - 1j * omega_per_ns / medium.speed_m_per_ns + 1j * k_per_m * mu
+    D = complex_extinction(medium, omega_per_ns) + 1j * k_per_m * mu
     b = p[:L + 1] @ (weight / D)
     B = (p[:L + 1] * (weight / D)) @ p[:L + 1].T
     gamma = scattering_eigenvalues(medium, L)
@@ -1122,8 +1249,7 @@ def tail_ratios_continued_fraction(k_per_m: ArrayLike, d0_per_m: complex, degree
     z = 1j * d0_per_m / k_per_m[positive]
     _, eta = minimal_solution_decay(z)
     if depth is None:
-        need = N + 1 + np.maximum(MILLER_MIN_EXTRA,
-                                  np.ceil(MILLER_DAMPING / np.maximum(eta, TINY)))
+        need = miller_start_degree(np.maximum(eta, TINY), N)
         top = int(min(depth_cap, np.max(need)))
     else:
         top = int(depth)
@@ -1148,15 +1274,38 @@ def raise_azimuthal_order(previous: np.ndarray, z: np.ndarray, m: int,
     ratios only:
 
     .. math::
-        v^{(m)}_\ell = (\ell - m)\, z - \frac{(\ell + m)\, b_\ell}{R^{(m)}_{\ell-1}},
-        \qquad b_\ell = \sqrt{\frac{(2\ell+1)(\ell-m)}{(2\ell-1)(\ell+m)}},
+        v^{(m)}_\ell = (\ell - m)\, z - \frac{(\ell + m)\, s_\ell}{R^{(m)}_{\ell-1}},
+        \qquad s_\ell = \sqrt{\frac{(2\ell+1)(\ell-m)}{(2\ell-1)(\ell+m)}},
 
     .. math::
         R^{(m+1)}_\ell = \sqrt{\frac{(\ell-m)(\ell+m+1)}{(\ell+1-m)(\ell+m+2)}}\;
         \frac{v^{(m)}_{\ell+1}}{v^{(m)}_\ell}\; R^{(m)}_\ell .
 
-    Ratios go in, ratios come out: no two underflowing moments are divided,
-    and the factor :math:`(z^2-1)^{-1/2}` of the textbook relation cancels.
+    Derivation. The free solution of block :math:`m` is
+    :math:`y_\ell = c^m_\ell\, Q^m_\ell(z)`, with Hobson's function of the
+    second kind (the minimal solution in :math:`\ell`) and the orthonormal
+    factor :math:`c^m_\ell = \sqrt{\tfrac{2\ell+1}{2}\tfrac{(\ell-m)!}{(\ell+m)!}}`:
+    the recurrence :math:`(\ell-m+1)Q^m_{\ell+1} = (2\ell+1)zQ^m_\ell - (\ell+m)Q^m_{\ell-1}`
+    (DLMF 14.10.3) becomes the free equation
+    :math:`z y_\ell = a_{\ell m} y_{\ell-1} + a_{\ell+1,m} y_{\ell+1}`.
+    DLMF 14.10.7,
+    :math:`(z^2-1)^{1/2} Q^{m+1}_\ell = (\ell-m+1)Q^m_{\ell+1} - (\ell+m+1)zQ^m_\ell`,
+    with 14.10.3 eliminating :math:`Q^m_{\ell+1}`, gives the raising relation
+
+    .. math::
+        (z^2-1)^{1/2}\, Q^{m+1}_\ell = (\ell-m)\, z Q^m_\ell - (\ell+m)\, Q^m_{\ell-1}
+
+    (DLMF states both for :math:`Q^\mu_\nu`; ``tests/test_angular_m_blocks.py``
+    checks the result against the continued fraction). Since
+    :math:`s_\ell = c^m_\ell/c^m_{\ell-1}`,
+    :math:`s_\ell/R^{(m)}_{\ell-1} = Q^m_{\ell-1}/Q^m_\ell`, so
+    :math:`v^{(m)}_\ell = (z^2-1)^{1/2} Q^{m+1}_\ell/Q^m_\ell`. Then
+    :math:`R^{(m+1)}_\ell = (c^{m+1}_{\ell+1}/c^{m+1}_\ell)\,
+    Q^{m+1}_{\ell+1}/Q^{m+1}_\ell` is the formula above: the square root is
+    :math:`c^{m+1}_{\ell+1} c^m_\ell / (c^{m+1}_\ell c^m_{\ell+1})`, and
+    :math:`(z^2-1)^{1/2}` cancels in :math:`v_{\ell+1}/v_\ell`.
+
+    Ratios go in, ratios come out: no two underflowing moments are divided.
     The step is singular at a zero of :math:`v`; such nodes are flagged
     where :math:`|v|` is below ``guard`` times the larger of its two terms.
 
@@ -1186,15 +1335,15 @@ def raise_azimuthal_order(previous: np.ndarray, z: np.ndarray, m: int,
     extended = previous.shape[1] - 1
     ell = np.arange(extended + 1)
     usable = ell >= m + 1
-    b = np.zeros(extended + 1)
-    b[usable] = np.sqrt((2 * ell[usable] + 1) * (ell[usable] - m)
+    s = np.zeros(extended + 1)
+    s[usable] = np.sqrt((2 * ell[usable] + 1) * (ell[usable] - m)
                         / ((2 * ell[usable] - 1) * (ell[usable] + m)))
 
-    # v_l = (l - m) z - (l + m) b_l / R_(l-1)
+    # v_l = (l - m) z - (l + m) s_l / R_(l-1)
     first = (ell[None, :] - m) * z
     second = np.zeros_like(first)
     with np.errstate(divide="ignore", invalid="ignore"):
-        second[:, usable] = ((ell[usable] + m) * b[usable])[None, :] \
+        second[:, usable] = ((ell[usable] + m) * s[usable])[None, :] \
             / previous[:, np.asarray(usable).nonzero()[0] - 1]
     v = first - second
     reference = np.maximum(np.abs(first), np.abs(second))
@@ -1334,25 +1483,25 @@ def resolvent_rows(k_per_m: ArrayLike, omega_per_ns: float, medium: Medium, scat
     """
     L = check_degree(scattering_degree, "scattering_degree")
     J = check_degree(output_degree, "output_degree")
-    A = check_degree(acceptance_degree, "acceptance_degree")
-    if A > L:
+    L_A = check_degree(acceptance_degree, "acceptance_degree")
+    if L_A > L:
         raise ValueError("acceptance_degree must not exceed scattering_degree")
     if not np.isfinite(omega_per_ns):
         raise ValueError("Frequency must be finite")
     N = max(L, J)
     k_per_m = np.asarray(k_per_m, dtype=float)
     d0_per_m = complex_extinction(medium, omega_per_ns)
-    ratios = free_tail_ratios_m(k_per_m=k_per_m, d0_per_m=d0_per_m, degree=N, max_m=A,
+    ratios = free_tail_ratios_m(k_per_m=k_per_m, d0_per_m=d0_per_m, degree=N, max_m=L_A,
                                 backend=backend, report=report)
     gamma_all = scattering_eigenvalues(medium, L)
     first, multiple = {}, {}
-    for m in range(A + 1):
+    for m in range(L_A + 1):
         size = L + 1 - m
         gamma = gamma_all[m:]
         tail = ratios[:, m, L]
         no_scattering = np.zeros(size)
         unit = np.zeros((len(k_per_m), size), dtype=complex)
-        for lam in range(m, A + 1):
+        for lam in range(m, L_A + 1):
             # the three solves of the row lam
             unit[:] = 0.0
             unit[:, lam - m] = 1.0
@@ -1369,6 +1518,6 @@ def resolvent_rows(k_per_m: ArrayLike, omega_per_ns: float, medium: Medium, scat
                 full[:, m:L + 1] = low
                 if N > L:
                     full[:, L + 1:] = extend_above_truncation(
-                        low, ratios[:, m], scattering_degree=L, output_degree=N)
+                        low, ratios[:, m], scattering_degree=L, highest_degree=N)
                 rows[(m, lam)] = full
     return ResolventRows(first, multiple)
