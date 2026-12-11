@@ -24,7 +24,7 @@ PACKAGE = ROOT / "src" / "lighthit"
 OUT_JSON = Path(__file__).resolve().parent / "usage-map.json"
 OUT_MD = ROOT / "docs" / "usage-map.md"
 
-ORDER = ["shower", "muon", "event", "event-stopping-muon", "event-muon-near-om", "laser", "prompt", "hybrid",
+ORDER = ["shower", "muon", "event", "event-stopping-muon", "event-muon-near-om", "laser", "prompt",
          "ntsim-electron", "ntsim-muon", "ntsim-nue-cc", "ntsim-numu-cc", "ntsim-laser"]
 DESCRIPTION = {
     "shower": "ShowerTransport, bundle Geant4 100 GeV electron (event 5)",
@@ -36,7 +36,6 @@ DESCRIPTION = {
                           "(muon route with the near-field clamp)",
     "laser": "EventTransport with laser_kernel, 532 nm flash (bundle laser table)",
     "prompt": "TransportKernel.transport_prompt, 100 GeV electron (orders 0 and 1)",
-    "hybrid": "TransportKernel.transport_hybrid, 100 GeV electron (per-band order >=2)",
     "ntsim-electron": "NTSim run_lighthit.py, e- 100 GeV",
     "ntsim-muon": "NTSim run_lighthit.py, mu- 1 TeV",
     "ntsim-nue-cc": "NTSim run_lighthit.py, e- 70 + pi+ 25 + p 5 GeV",

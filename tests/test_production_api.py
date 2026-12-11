@@ -81,7 +81,7 @@ def test_isotropic_public_api_and_cache_reuse(tmp_path):
                                 config(tmp_path)).build(source=source)
     built = sorted(path.name for path in tmp_path.glob("*.npz"))
     first = kernel.transport(source)
-    second = kernel.transport(source, method="isotropic")
+    second = kernel.transport(source)
     moved = lh.IsotropicFlash.monochromatic([2., 0., 0.], 1e5, 450.)
     independent_kernel = lh.TransportKernel(
         spectral_medium(), detector(),
@@ -216,19 +216,6 @@ def test_bright_laser_uses_geometry_covered_cache(tmp_path):
     assert response.metadata["omitted_outside_range"] == 0
 
 
-def test_experimental_method_requires_opt_in(tmp_path):
-    kernel = lh.TransportKernel(spectral_medium(), detector(), config(tmp_path))
-    source = lh.CherenkovTrack([0, 0, 0], [0, 0, 1], 1.)
-    with pytest.raises(ValueError, match="experimental"):
-        kernel.transport(source, method="axial_full")
-
-    kernel.register_method("probe", lambda value, method: (method, value),
-                           experimental=True, description="test hook")
-    with pytest.raises(ValueError, match="experimental"):
-        kernel.transport(source, method="probe")
-    assert kernel.transport(source, method="probe", allow_experimental=True) == ("probe", source)
-
-
 def test_bgvd_adapter_without_importing_heavy_private_package(tmp_path):
     package = tmp_path / "bgvd_model"; data = package / "data"; data.mkdir(parents=True)
     (package / "BaikalWater.py").write_text('''
@@ -256,17 +243,3 @@ def transmission_gel_glass(wavelength): return np.ones_like(np.asarray(wavelengt
     assert isinstance(value.kernel(config(tmp_path / "cache")), lh.TransportKernel)
     # Head-on +1 maps to the private polynomial's -1 convention.
     assert value.detector.angular_acceptance(np.array([1.]))[0] == pytest.approx(1.0)
-
-
-@pytest.mark.filterwarnings("ignore:.*experimental.*")
-def test_small_spectral_track_axial(tmp_path):
-    pytest.importorskip("numba")
-    cfg = config(tmp_path, omega=(0., .04), threshold=0)
-    kernel = lh.TransportKernel(spectral_medium(), detector(), cfg)
-    response = kernel.transport(
-        lh.CherenkovTrack([0, 0, -1], [0, 0, 1], 1., beta=.99), method="track")
-    assert response.spectrum_pe.shape == (2, 2, 3)
-    assert response.components_pe.shape == (2, 6, 3)
-    assert np.isfinite(response.charge_components_pe).all()
-    assert response.metadata["source_fields"] == 1
-    assert response.metadata["track_fast_path"] is True

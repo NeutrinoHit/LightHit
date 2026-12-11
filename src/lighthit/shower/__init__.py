@@ -5,8 +5,7 @@ every OM for a G4 shower (no dominant muon): exact continuous-spectrum direct
 light, band-fused grouped first scattering, and the axial shower basis on
 band-folded RTE kernels for multiple scattering. Prepared tables are found
 through ``shower-data.json`` (or the muon manifest) next to the RTE cache;
-see :mod:`lighthit.shower.data`. The previous per-band route remains
-``TransportKernel.transport_hybrid(..., ge2_basis=ShowerBasis())``.
+see :mod:`lighthit.shower.data`.
 """
 from .api import (FREQUENCIES_PER_NS, READOUT_PER_NS, ShowerConfig, ShowerTransport,
                   shower_kernel, transport_shower)

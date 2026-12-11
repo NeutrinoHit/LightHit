@@ -1,4 +1,4 @@
-"""Axial-slice shower basis for order >=2 (``transport_hybrid(ge2_basis=...)``).
+"""Axial-slice shower basis for order >=2 (``shower_basis.transport_hybrid_basis``).
 
 Lightweight synthetic checks; measured G4/BGVD accuracy is in docs/accuracy.md.
 """
@@ -15,6 +15,16 @@ from lighthit.axial_fast import compile_axial_source_fast  # noqa: E402
 from lighthit.axial_source import AxisFrame  # noqa: E402
 
 from test_prompt import config, detector, spectral_medium  # noqa: E402
+
+
+def hybrid(kernel, source, *, frequency_nodes, ge2_basis=None, prompt_config=None):
+    """Prompt orders 0+1 and RTE order >=2: on ``ge2_basis``, or on the
+    reference cloud-in-cell lattice when it is None."""
+    from lighthit.shower_basis import transport_hybrid_basis
+    return transport_hybrid_basis(
+        kernel, source, ge2_basis or lh.ShowerBasis(), frequency_nodes=frequency_nodes,
+        prompt_config=prompt_config, store=kernel.ge2_kernel_store(),
+        representation="basis" if ge2_basis is not None else "cells")
 
 
 def shower(elements=400, length=20.0, seed=3):
@@ -158,11 +168,10 @@ def small_kernel(tmp_path_factory):
 
 def test_basis_route_keeps_prompt_orders_and_converges_to_the_hybrid(small_kernel, tmp_path):
     source = shower()
-    reference = small_kernel.transport_hybrid(source, frequency_nodes=17)
+    reference = hybrid(small_kernel, source, frequency_nodes=17)
     errors = []
     for cell in (0.5, 0.25):
-        basis = small_kernel.transport_hybrid(
-            source, frequency_nodes=17, ge2_basis=lh.ShowerBasis(cell_m=cell))
+        basis = hybrid(small_kernel, source, frequency_nodes=17, ge2_basis=lh.ShowerBasis(cell_m=cell))
         assert isinstance(basis, lh.HybridTransportResponse)
         np.testing.assert_array_equal(basis.charge_components_pe[:, :2],
                                       reference.charge_components_pe[:, :2])
@@ -190,10 +199,10 @@ def test_basis_route_keeps_prompt_orders_and_converges_to_the_hybrid(small_kerne
     assert np.shares_memory(sparse["coefficients"], dense["coefficients"])
     assert loaded.ge2_kernel_store().nbytes == dense["coefficients"].nbytes
     np.testing.assert_array_equal(sparse["omega"], dense["omega"][::2])
-    again = loaded.transport_hybrid(source, frequency_nodes=17,
+    again = hybrid(loaded, source, frequency_nodes=17,
                                     ge2_basis=lh.ShowerBasis(cell_m=0.25))
     np.testing.assert_allclose(again.components_pe, basis.components_pe, rtol=0, atol=0)
-    cubic = loaded.transport_hybrid(source, frequency_nodes=17,
+    cubic = hybrid(loaded, source, frequency_nodes=17,
         ge2_basis=lh.ShowerBasis(cell_m=.25, time_deposit="cubic", time_step_ns=.5))
     # Exercise the public transport route, including its absolute-time carrier.
     np.testing.assert_array_equal(cubic.components_pe[:, :, :2], again.components_pe[:, :, :2])
@@ -222,10 +231,8 @@ def test_explicit_track_component_keeps_prompt_and_sums_the_rte(small_kernel):
     uid = np.zeros(len(elements), np.int64)
     uid[len(uid) // 2:] = 1
     source = lh.G4Shower(replace(elements, uid=uid), "unit-test", 0)
-    baseline = small_kernel.transport_hybrid(
-        source, frequency_nodes=17, ge2_basis=lh.ShowerBasis())
-    split = small_kernel.transport_hybrid(
-        source, frequency_nodes=17, ge2_basis=lh.ShowerBasis(track_uid=0))
+    baseline = hybrid(small_kernel, source, frequency_nodes=17, ge2_basis=lh.ShowerBasis())
+    split = hybrid(small_kernel, source, frequency_nodes=17, ge2_basis=lh.ShowerBasis(track_uid=0))
     np.testing.assert_array_equal(split.charge_components_pe[:, :2],
                                   baseline.charge_components_pe[:, :2])
     np.testing.assert_array_equal(split.components_pe[:, :, :2],
@@ -236,8 +243,7 @@ def test_explicit_track_component_keeps_prompt_and_sums_the_rte(small_kernel):
                                baseline.charge_components_pe[:, 2], rtol=0.03,
                                atol=1e-9)
     with pytest.raises(ValueError, match="absent"):
-        small_kernel.transport_hybrid(
-            source, frequency_nodes=17, ge2_basis=lh.ShowerBasis(track_uid=42))
+        hybrid(small_kernel, source, frequency_nodes=17, ge2_basis=lh.ShowerBasis(track_uid=42))
 
 
 @pytest.mark.parametrize("source_m", [0, 2])
@@ -337,13 +343,11 @@ def test_local_time_origin_uses_nearest_segment_instead_of_event_start():
 
 def test_radial_tail_screen_warns_and_lists_or_refuses_unchecked_truncation(small_kernel):
     with pytest.raises(ValueError, match="estimated light beyond"):
-        small_kernel.transport_hybrid(
-            shower(elements=80), frequency_nodes=17,
+        hybrid(small_kernel, shower(elements=80), frequency_nodes=17,
             ge2_basis=lh.ShowerBasis(radial_high_m=30., radial_tail_tolerance_pe=0.,
                                      radial_tail_policy="raise"))
     with pytest.warns(RuntimeWarning, match="estimated light beyond"):
-        response = small_kernel.transport_hybrid(
-            shower(elements=80), frequency_nodes=17,
+        response = hybrid(small_kernel, shower(elements=80), frequency_nodes=17,
             ge2_basis=lh.ShowerBasis(radial_high_m=30., radial_tail_tolerance_pe=0.))
     tail = response.metadata["radial_tail"]
     assert tail["policy"] == "warn" and tail["radial_high_m"] == 30.
@@ -361,9 +365,8 @@ def test_spectral_cone_basis_matches_two_band_hybrid(tmp_path):
                radial_nodes=16, threshold_pe=0.0))
     source = replace(shower(elements=80, length=10.).elements,
                      cone_model="spectral")
-    reference = kernel.transport_hybrid(source, frequency_nodes=9)
-    basis = kernel.transport_hybrid(
-        source, frequency_nodes=9, ge2_basis=lh.ShowerBasis(cell_m=0.25))
+    reference = hybrid(kernel, source, frequency_nodes=9)
+    basis = hybrid(kernel, source, frequency_nodes=9, ge2_basis=lh.ShowerBasis(cell_m=0.25))
     np.testing.assert_array_equal(basis.charge_components_pe[:, :2],
                                   reference.charge_components_pe[:, :2])
     np.testing.assert_array_equal(basis.components_pe[:, :, :2],
@@ -376,8 +379,7 @@ def test_spectral_cone_basis_matches_two_band_hybrid(tmp_path):
                    - reference.components_pe[:, :, 2]).sum()
             <= 0.05 * np.abs(reference.components_pe[:, :, 2]).sum())
     assert basis.metadata["cone_model"] == "spectral"
-    fused = kernel.transport_hybrid(
-        source, frequency_nodes=9,
+    fused = hybrid(kernel, source, frequency_nodes=9,
         ge2_basis=lh.ShowerBasis(cell_m=0.25, spectral_fusion=True))
     np.testing.assert_array_equal(fused.charge_components_pe[:, :2],
                                   basis.charge_components_pe[:, :2])
@@ -403,8 +405,8 @@ def test_spectral_fusion_keeps_wavelength_dependent_point_exceptions(tmp_path, m
                radial_nodes=16, threshold_pe=0.0))
     source = replace(shower(elements=60).elements, cone_model="spectral")
     basis = lh.ShowerBasis(stencil_threshold_m=0.)
-    independent = kernel.transport_hybrid(source, frequency_nodes=9, ge2_basis=basis)
-    fused = kernel.transport_hybrid(source, frequency_nodes=9,
+    independent = hybrid(kernel, source, frequency_nodes=9, ge2_basis=basis)
+    fused = hybrid(kernel, source, frequency_nodes=9,
                                     ge2_basis=replace(basis, spectral_fusion=True))
     assert fused.metadata["spectral_geometry_shared_points"] > 0
     assert fused.metadata["spectral_geometry_separate_points"] > 0
@@ -483,8 +485,7 @@ def test_a_rigid_motion_of_the_whole_scene_leaves_the_basis_result_unchanged(
                                                  kernel.wavelength.weight_nm[:1].copy())
         # exact per-element prompt rule: the grouped prompt compression bins
         # directions on a world-frame pixel grid (0.13 % change here)
-        results.append(kernel.transport_hybrid(
-            source, frequency_nodes=17, ge2_basis=lh.ShowerBasis(),
+        results.append(hybrid(kernel, source, frequency_nodes=17, ge2_basis=lh.ShowerBasis(),
             prompt_config=lh.PromptConfig(element_method="segment")))
     a, b = results
     np.testing.assert_allclose(b.charge_components_pe[:, :2], a.charge_components_pe[:, :2],

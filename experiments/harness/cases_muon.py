@@ -72,64 +72,6 @@ def _receivers(name):
     return run
 
 
-def _hybrid_fallback(name):
-    """NTSim's fallback for a muon event: ShowerBasis(track_uid=primary, spectral_fusion=True),
-    33 frequencies, default PromptConfig."""
-    def run(ctx):
-        import lighthit as lh
-        steps, _, uid = ctx.muon_source(name)
-        return ctx.kernel().transport_hybrid(
-            steps, frequency_nodes=33, ge2_basis=lh.ShowerBasis(track_uid=uid, spectral_fusion=True))
-    return run
-
-
-def _ntsim_fast(components="off", stencil="axis", polyline=False):
-    """NTSim's expert hybrid muon run (ntsim/run/check_muon_fast.sh): muon-fast prompt
-    screen, prompt batch and >=2 apply tolerances 1e-6, 33 frequencies, the axial
-    track channel with spectral fusion, the prepared >=2 pack; MUON_COMPONENTS
-    selects lighthit.experimental.muon_components ("prompt" or "all")."""
-    def make(name):
-        def run(ctx):
-            import lighthit as lh
-            kernel = ctx.cached("kernel-with-pack", lambda: _with_pack(ctx))
-            steps, ancestry, uid = ctx.muon_source(name)
-            prompt = lh.PromptConfig(screen=True, screen_cell_m=5.0, screen_pixel_face=4,
-                                     screen_ring_nodes=12, screen_margin=6.0,
-                                     batch_charge_tolerance_pe=1e-6)
-            basis = lh.ShowerBasis(track_uid=uid, spectral_fusion=True, apply_tolerance_pe=1e-6)
-            if components == "off":
-                return kernel.transport_hybrid(steps, frequency_nodes=33, prompt_config=prompt,
-                                               ge2_basis=basis)
-            from lighthit.experimental.muon_components import transport_muon_components
-            return transport_muon_components(
-                kernel, steps, ancestry, primary_uid=uid, frequency_nodes=33, basis=basis,
-                prompt_config=prompt, partition_ge2=components == "all",
-                track_stencil_center=stencil, **({"primary_polyline": True} if polyline else {}))
-        return run
-    return make
-
-
-def _with_pack(ctx):
-    from .inputs import bundle_path
-    kernel = ctx.kernel()
-    kernel.ge2_kernel_store(str(bundle_path("tables", "ge2-pack")))
-    return kernel
-
-
-def _smart(name):
-    def run(ctx):
-        from lighthit.muon.adaptive_screen import transport_smart_muon
-        from .record import RESULTS
-        pack = RESULTS / "work" / "muon-segments-20261009" / "first-cache" / "pack65"
-        if not (pack / "pack.json").is_file() and not any(pack.glob("*")):
-            raise FileNotFoundError(f"{pack} missing: run scripts/shower_basis/probe_shower_first_cache.py")
-        steps, ancestry, uid = ctx.muon_source(name)
-        kernel = ctx.cached("kernel-with-pack", lambda: _with_pack(ctx))
-        return transport_smart_muon(kernel, steps, ancestry, primary_uid=uid,
-                                    first_pack_directory=str(pack))
-    return run
-
-
 VARIANTS = {
     "muon-first-band-fusion": {"per-band": _route(config=dict(first_fuse_bands=False))},
     "muon-first-packet-skip": {"no-skip": _route(config=dict(first_skip_epsilon=0.0))},
@@ -159,20 +101,6 @@ for _name in INPUTS:
          baseline=f"default-muon-route/{_name}",
          notes="MuonTransport(receivers=OMs of the default run): no preview or OM selection")(
         _receivers(_name))
-    case("hybrid-muon-fallback", _name, reference=f"reference-muon/{_name}",
-         baseline=f"default-muon-route/{_name}")(_hybrid_fallback(_name))
-    for _variant, _options in {"off": {}, "prompt": dict(components="prompt"),
-                               "all": dict(components="all"),
-                               "all-centroid": dict(components="all", stencil="centroid"),
-                               "all-polyline": dict(components="all", polyline=True)}.items():
-        case("ntsim-hybrid-muon-fast", f"{_name}-{_variant}", reference=f"reference-muon/{_name}",
-             baseline=f"default-muon-route/{_name}",
-             notes=f"check_muon_fast.sh MUON_COMPONENTS/stencil/polyline = {_variant}")(
-            _ntsim_fast(**_options)(_name))
-    case("smart-muon", _name, reference=f"reference-muon/{_name}",
-         baseline=f"default-muon-route/{_name}",
-         notes="lighthit.muon.adaptive_screen.transport_smart_muon (experimental.smart_muon)")(
-        _smart(_name))
 
 
 # ---------------------------------------------------------------- reference
@@ -192,8 +120,7 @@ def _muon_prompt_reference(name, **prompt):
 
 
 def _muon_ge2_reference(name):
-    """transport_hybrid rejects a long muon at its radial check (centroid distance +- extent);
-    the cloud-in-cell lattice of the per-band route is run through the basis driver instead
+    """The cloud-in-cell lattice of the per-band route run through the basis driver
     (transport_hybrid_basis(representation='cells'), whose radial check is per point)."""
     def run(ctx):
         import lighthit as lh

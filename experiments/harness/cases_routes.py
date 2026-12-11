@@ -85,17 +85,19 @@ def _prompt_reference(default_case, source_of, **prompt):
 
 
 def _ge2_per_band_reference(default_case, source_of):
-    """Order >=2 of transport_hybrid's per-band route (elements compiled per band on the
-    directional tables, no shower basis) on the default route's OMs; orders 0 and 1 from
-    the segment prompt reference of the same input."""
+    """Order >=2 per band on the cloud-in-cell lattice (``KernelConfig.cell_m``, no
+    shower basis) on the directional tables, on the default route's OMs; orders 0 and 1
+    from the segment prompt reference of the same input."""
     def run(ctx):
-        from .record import RESULTS, load_response
+        import lighthit as lh
+        from lighthit.shower_basis import transport_hybrid_basis
         kernel = ctx.kernel()
         indices, origins, _ = R.om_subset(default_case)
         sub = R.subset_kernel(kernel, indices, threshold_pe=0.0)
-        response = sub.transport_hybrid(source_of(ctx))
+        response = transport_hybrid_basis(sub, source_of(ctx), lh.ShowerBasis(),
+                                          representation="cells")
         return R.embed([(response, (2,))], indices, len(origins), response_origin(response, indices, origins),
-                       metadata=dict(reference="transport_hybrid per-band >=2"))
+                       metadata=dict(reference="cloud-in-cell >=2 per band (transport_hybrid_basis cells)"))
     return run
 
 
@@ -114,8 +116,8 @@ for _name in SHOWERS:
          warmup=False)(_prompt_reference(f"default-shower-route/{_name}",
                                          lambda ctx, n=_name: ctx.shower_source(n)))
     case("reference-per-band-ge2", _name, heavy=True, warmup=False,
-         notes="order >=2: TransportKernel.transport_hybrid (per-band, elements on directional "
-               "tables, 65 frequencies) on the OMs of the default shower route")(
+         notes="order >=2: transport_hybrid_basis(representation='cells') (per band, cloud-in-cell "
+               "lattice on directional tables, 65 frequencies) on the OMs of the default shower route")(
         _ge2_per_band_reference(f"default-shower-route/{_name}",
                                 lambda ctx, n=_name: ctx.shower_source(n)))
 
@@ -190,43 +192,3 @@ for _name in SHOWERS:
     case("reference-shower", _name, warmup=False,
          notes="combined reference: reference-original-steps + the order >=2 reference of GE2_REFERENCE")(
         _combined_reference(_name))
-
-
-# ---------------------------------------------------------------- kernel.transport (full tables)
-def _linked_cache(name):
-    """A cache directory of symbolic links to the bundle's RTE tables, so that a
-    folded cache built by build_folded_directional() lands here, not in the bundle."""
-    from .inputs import bundle_path
-    from .record import RESULTS
-    target = RESULTS / "work" / name
-    target.mkdir(parents=True, exist_ok=True)
-    for path in bundle_path("tables", "rte-cache").glob("directional-*.npz"):
-        link = target / path.name
-        if link.is_symlink() and link.readlink() != path:
-            link.unlink()           # points to a moved bundle
-        if not link.exists():
-            link.symlink_to(path)
-    return target
-
-
-def _full(cone, folded):
-    def run(ctx):
-        from dataclasses import replace
-        import lighthit as lh
-        directory = _linked_cache("rte-cache-linked-folded" if folded else "rte-cache-linked")
-        kernel = ctx.cached("kernel-full", lambda: ctx.kernel(cache_directory=directory,
-                                                               spectral_folded_cache=bool(folded)))
-        if folded:
-            ctx.cached("fold", lambda: kernel.build_folded_directional(progress=False))
-        source = ctx.electron()
-        if cone == "frozen":
-            source = replace(source, cone_model="frozen")
-        return kernel.transport(source)
-    return run
-
-
-for _cone, _folded in (("frozen", False), ("frozen", True), ("spectral", False)):
-    case("kernel-transport-full", f"electron-100GeV-{_cone}" + ("-folded" if _folded else ""),
-         reference="reference-shower/electron-100GeV", baseline="default-shower-route/electron-100GeV",
-         notes=f"TransportKernel.transport on the bundle's 65-frequency directional tables, {_cone} cones"
-               + (", wavelength-folded kernels (build_folded_directional)" if _folded else ""))(_full(_cone, _folded))

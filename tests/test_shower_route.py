@@ -15,6 +15,7 @@ from lighthit.shower import ShowerConfig, transport_shower  # noqa: E402
 from lighthit.shower.ge2 import apply_folded, node_sources  # noqa: E402
 
 from test_prompt import config, detector, spectral_medium  # noqa: E402
+from test_shower_basis import hybrid  # noqa: E402
 
 
 def shower(elements=80, length=10.0, seed=3):
@@ -141,7 +142,7 @@ def test_full_rank_fold_converges_to_the_per_band_apply(kernel4, tmp_path):
 def test_shower_route_matches_the_per_band_basis_route(kernel4):
     elements = shower()
     prompt = lh.PromptConfig(screen=False)
-    reference = kernel4.transport_hybrid(elements, frequency_nodes=9,
+    reference = hybrid(kernel4, elements, frequency_nodes=9,
                                          ge2_basis=lh.ShowerBasis(cell_m=0.5),
                                          prompt_config=prompt)
     route = transport_shower(kernel4, elements, config=ShowerConfig(

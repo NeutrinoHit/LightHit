@@ -1,16 +1,11 @@
-"""Integration tests to run against the user's full 1bb11dc checkout."""
+"""The Numba axial-source compiler against its numpy reference AxialSource.of."""
 import numpy as np
 import pytest
 pytest.importorskip('numba')
-from scipy.spatial.transform import Rotation
 import lighthit as lh
-from lighthit import Medium,SolverSettings
-from lighthit.cache import ResponseCache,CacheGrid
 from lighthit.g4_source import LightElements,SourceContract
-from lighthit.axial_source import AxialSource,AxisFrame,axial_response
-from lighthit.event_moments import KernelChannels
-from lighthit.axial_fast import (PreparedAxialKernel,
-    compile_axial_source_fast,rigidly_moved_source)
+from lighthit.axial_source import AxialSource,AxisFrame
+from lighthit.axial_fast import compile_axial_source_fast
 
 
 def event():
@@ -21,12 +16,6 @@ def event():
     return LightElements(x,u,h,rng.uniform(.1,3,n),rng.uniform(.75,.8,n),t,t+h/.27,
         np.arange(n),np.arange(n),SourceContract(),{'synthetic':True})
 
-@pytest.fixture(scope='module')
-def cache():
-    med=Medium(.04,.05,.7,1.35,450,'synthetic-fast-tests')
-    return ResponseCache.build(med,SolverSettings(12,16,3,.06,8),
-        CacheGrid.geometric(8,70,18,[0,.12,.45]))
-
 @pytest.mark.parametrize('deposit',['linear','nearest'])
 @pytest.mark.parametrize('order',[1,2,4])
 def test_compiler_matches_original(deposit,order):
@@ -36,39 +25,6 @@ def test_compiler_matches_original(deposit,order):
     fast=compile_axial_source_fast(e,8,w,chunk=13,**kw)
     assert np.array_equal(old.points_m(),fast.points_m())
     np.testing.assert_allclose(old.channels,fast.channels,rtol=1e-10,atol=1e-11*np.max(np.abs(old.channels)))
-
-@pytest.mark.parametrize('phase',['none','flight'])
-@pytest.mark.parametrize('m',[0,2,4])
-def test_query_matches_original(cache,phase,m):
-    cache.radial_phase=phase;cache.clear_interpolation_cache()
-    w=cache.grid.omega_per_ns
-    source=AxialSource.of(event(),16,w,azimuthal_degree=m,cell_m=.3)
-    receivers=np.array([[18,2,6],[-12,18,3],[5,-25,4.]])
-    fast=PreparedAxialKernel.from_cache(cache).apply(source,receivers,source_omega_per_ns=w)
-    old=np.stack([axial_response(KernelChannels.of(cache,o,16),source,receivers) for o in range(2)],-1)
-    scale=np.max(np.abs(old),axis=(0,2))
-    assert np.max(np.abs(fast-old)/scale[None,:,None])<1e-9
-
-
-def test_rigid_pose_reuses_the_source(cache):
-    w=cache.grid.omega_per_ns
-    source=compile_axial_source_fast(event(),16,w,azimuthal_degree=4,cell_m=.3)
-    matrix=Rotation.from_rotvec([.21,-.37,.5]).as_matrix();shift=np.array([5.,2.,-1.])
-    moved=rigidly_moved_source(source,matrix,shift,7.)
-    assert moved.channels is source.channels
-    rec=np.array([[18.,3,6],[-12,18,3]])
-    kernel=PreparedAxialKernel.from_cache(cache)
-    a=kernel.apply(source,rec,source_omega_per_ns=w)
-    b=kernel.apply(moved,rec@matrix.T+shift,source_omega_per_ns=w)
-    np.testing.assert_allclose(b,a*np.exp(1j*w*7)[:,None,None],rtol=1e-9,atol=1e-12*np.abs(a).max())
-
-
-def test_frequency_mismatch_is_refused(cache):
-    w=cache.grid.omega_per_ns
-    source=compile_axial_source_fast(event(),16,w,azimuthal_degree=2,cell_m=.3)
-    with pytest.raises(ValueError,match='frequency'):
-        PreparedAxialKernel.from_cache(cache).apply(source,[[18,0,0]],source_omega_per_ns=w+.001)
-
 
 def test_axial_only_drops_transverse_zero_cells_without_changing_the_source():
     track=lh.CherenkovTrack([0,0,-2],[0,0,1],4.,beta=.99)

@@ -14,6 +14,7 @@ from types import SimpleNamespace
 from time import perf_counter
 
 import numpy as np
+from lighthit.shower_basis import transport_hybrid_basis
 
 
 def main():
@@ -75,8 +76,8 @@ def main():
                 metadata={**prompt_meta, "order1_level": np.asarray(prompt_meta["order1_level"])[added].tolist()})
         kernel.transport_prompt = supplied_prompt
         start = perf_counter()
-        extra = kernel.transport_hybrid(elements, frequency_nodes=len(ref["omega"]),
-                     ge2_basis=lh.ShowerBasis(track_uid=0, spectral_fusion=True, apply_tolerance_pe=1e-6))
+        extra = transport_hybrid_basis(kernel, elements, frequency_nodes=len(ref["omega"]),
+                     basis=lh.ShowerBasis(track_uid=0, spectral_fusion=True, apply_tolerance_pe=1e-6))
         extra_seconds = perf_counter() - start
         charge[added, 2] = extra.charge_components_pe[:, 2]
         bins[added, :, 2] = extra.components_pe[:, :, 2]

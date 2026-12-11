@@ -4,16 +4,14 @@ from hashlib import sha256
 from importlib.util import find_spec
 from pathlib import Path
 from time import perf_counter
-from typing import Callable
 import json
 import os
 
 import numpy as np
 
-from .ballistic import ballistic_directional
 from ._version import VERSION
 from .cache import CacheGrid, ResponseCache, acceptance_coefficients
-from .directional import DirectionalCache, acceptance_bandwidth, directional_response
+from .directional import DirectionalCache, acceptance_bandwidth
 from .green import SolverSettings
 from .model import DetectorArray, SpectralMedium, WavelengthQuadrature
 from .readout import inverse_bins, readout_bins
@@ -62,8 +60,6 @@ class KernelConfig:
     detail_threshold_pe: float | None = None
     cache_directory: str | Path | None = None
     cache_policy: str = "build"
-    spectral_folded_cache: bool | str = "auto"
-    allow_experimental: bool = False
     readout_omega_per_ns: np.ndarray | None = None
     scattered_receiver: str = 'centre'
     receiver_vertex: ReceiverVertexConfig | None = None
@@ -100,9 +96,6 @@ class KernelConfig:
             raise ValueError("scattered_receiver must be 'centre' or 'first-entry'")
         if self.receiver_vertex is not None and not isinstance(self.receiver_vertex,ReceiverVertexConfig):
             raise ValueError('receiver_vertex must be ReceiverVertexConfig or None')
-        if (self.spectral_folded_cache != "auto"
-                and not isinstance(self.spectral_folded_cache, (bool, np.bool_))):
-            raise ValueError("spectral_folded_cache must be 'auto', True or False")
         object.__setattr__(self, "omega_per_ns", omega)
         object.__setattr__(self, "readout_omega_per_ns", readout_omega)
         object.__setattr__(self, "relative_time_edges_ns", edges)
@@ -383,13 +376,6 @@ class HybridTransportResponse:
         return path
 
 
-@dataclass(frozen=True)
-class _Method:
-    function: Callable
-    experimental: bool
-    description: str
-
-
 class TransportKernel:
     """One medium and detector, many sources and selectable engines.
 
@@ -406,45 +392,12 @@ class TransportKernel:
         self.wavelength = WavelengthQuadrature.gauss_legendre(
             low, high, self.config.wavelength_nodes)
         self._caches = {}
-        # A method names how the SOURCE is handled. How the module is handled
-        # is a property of the module, resolved from its measured acceptance
-        # bandwidth and reported in metadata["detector_angular_model"]. The two
-        # used to be conflated; they are not any more.
-        self._methods = {
-            "isotropic": _Method(self._transport_isotropic, False,
-                                  "isotropic point flash; exact OM acceptance contraction "
-                                  "(centre multipole or first-entry directional table)"),
-            "track": _Method(self._transport_elements, False,
-                              "Cherenkov track split into axial source elements"),
-            "axial": _Method(self._transport_elements, False,
-                              "two-field axial G4/shower engine"),
-            "directional": _Method(self._transport_directional, False,
-                                   "axial source, exact directional OM, forced"),
-            "axial_centroid": _Method(self._transport_axial, True,
-                                       "superseded: OM acceptance at the source-centroid "
-                                       "direction; kept for regression only"),
-            "track_centroid": _Method(self._transport_axial, True,
-                                       "superseded: track source with the centroid OM model"),
-            "axial_full": _Method(self._transport_axial_full, True,
-                                   "axial engine retaining all |m| <= source_degree"),
-            "generic": _Method(self._transport_axial_full, True,
-                               "slower full-m axial control for arbitrary element sources"),
-        }
         self._acceptance = None
         self._directional_caches = {}
         self._table_files = {}
         self._table_index = {}
         self._ge2_store = None
         self.last_build_report = CacheBuildReport()
-
-    def register_method(self, name, function, *, experimental=True, description="user method"):
-        if not name or name in self._methods:
-            raise ValueError("method name must be nonempty and new")
-        self._methods[name] = _Method(function, bool(experimental), str(description))
-
-    def available_methods(self):
-        return {name: {"experimental": item.experimental,
-                       "description": item.description} for name, item in self._methods.items()}
 
     def _solver_settings(self):
         c = self.config
@@ -850,15 +803,14 @@ class TransportKernel:
         if method == "isotropic" and self.config.scattered_receiver != "centre":
             # the flash on the glass: the first-entry directional table (l = 0)
             return ("directional",)
-        if method in ("isotropic", "axial_centroid", "track_centroid"):
+        if method == "isotropic":
             return ("multipole",)
-        if method in ("auto", "axial", "track", "directional", "axial_full",
-                      "generic"):
+        if method in ("auto", "directional"):
             if method == "directional" or self.acceptance()["degree"] >= 1:
                 return ("directional",)
             return ("multipole",)
         raise ValueError(f"unknown method {method!r}; available: "
-                         f"{sorted(self._methods) + ['auto', 'all']}")
+                         "'auto', 'isotropic', 'directional', 'all'")
 
     def source_wavelengths(self, source):
         """The wavelengths a transport of ``source`` will actually ask for.
@@ -896,7 +848,7 @@ class TransportKernel:
         the quadrature for a source that only ever asks for one line.
         """
         if source is not None:
-            method = self._auto_method(source)
+            method = "isotropic" if isinstance(source, IsotropicFlash) else "auto"
         if wavelengths_nm is not None:
             wavelengths = np.atleast_1d(np.asarray(wavelengths_nm, float))
         elif source is not None:
@@ -936,36 +888,18 @@ class TransportKernel:
             reporter.complete(self.last_build_report)
         return self
 
-    def build_folded_directional(self, *, progress=True):
-        """Prepare reusable wavelength-integrated Cherenkov kernels on disk.
+    def transport(self, source):
+        """Expected photoelectrons of an isotropic point flash (the laser route).
 
-        Requires the ordinary directional wavelength caches. Compare the
-        resulting radial interpolant against the original path for
-        representative events; opting in never changes the original cache
-        or the default transport path.
+        Showers, muons and whole events go through
+        :class:`lighthit.shower.ShowerTransport`,
+        :class:`lighthit.muon.MuonTransport` and
+        :class:`lighthit.event.EventTransport`.
         """
-        from ._spectral_fold import build_folded_cache
-        return build_folded_cache(self, progress=progress)
-
-    def _auto_method(self, source):
-        if isinstance(source, IsotropicFlash):
-            return "isotropic"
-        if isinstance(source, CherenkovTrack):
-            return "track"
-        if isinstance(source, (G4Shower, SyntheticShower, SpectralLightElements)):
-            return "axial"
-        raise TypeError("No automatic method for this source type")
-
-    def transport(self, source, *, method="auto", allow_experimental=None):
-        if method == "auto":
-            method = self._auto_method(source)
-        if method not in self._methods:
-            raise ValueError(f"unknown method {method!r}; available: {sorted(self._methods)}")
-        selected = self._methods[method]
-        allowed = self.config.allow_experimental if allow_experimental is None else allow_experimental
-        if selected.experimental and not allowed:
-            raise ValueError(f"method {method!r} is experimental; pass allow_experimental=True")
-        return selected.function(source, method=method)
+        if not isinstance(source, IsotropicFlash):
+            raise TypeError("kernel.transport takes an IsotropicFlash; showers, muons and "
+                            "events go through ShowerTransport, MuonTransport and EventTransport")
+        return self._transport_isotropic(source, method="isotropic")
 
     def transport_prompt(self, source, config=None, *, compute_bins_for_all=False,
                          selection_extra_charge=None, time_origin_ns=None):
@@ -985,48 +919,8 @@ class TransportKernel:
                                 selection_extra_charge=selection_extra_charge,
                                 time_origin_ns=time_origin_ns)
 
-    def transport_hybrid(self, source, *, frequency_nodes=65, prompt_config=None,
-                         ge2_basis=None):
-        """Prompt orders 0+1 and sparse-frequency RTE order >=2 for a shower.
-
-        The existing directional cache may retain a denser frequency grid;
-        only ``frequency_nodes`` entries are compiled and applied here.
-        The physical-time prompt result is never replaced by an RTE spectrum.
-
-        ``ge2_basis=None`` keeps the reference cloud-in-cell source for order
-        >=2.  A :class:`lighthit.ShowerBasis` instead represents that source
-        on the axial-slice shower basis (:mod:`lighthit.shower_basis`); the
-        prompt orders, the RTE cache, the active-OM rule and the readout are
-        unchanged.
-        """
-        if ge2_basis is not None:
-            from .shower_basis import transport_hybrid_basis
-            return transport_hybrid_basis(self, source, ge2_basis,
-                                          frequency_nodes=frequency_nodes,
-                                          prompt_config=prompt_config,
-                                          store=self.ge2_kernel_store())
-        if not isinstance(source, (G4Shower, SyntheticShower, SpectralLightElements)):
-            raise TypeError("transport_hybrid currently requires a shower source")
-        if not isinstance(frequency_nodes, int) or isinstance(frequency_nodes, bool):
-            raise TypeError("frequency_nodes must be an integer")
-        if not 4 <= frequency_nodes <= len(self.config.omega_per_ns):
-            raise ValueError("frequency_nodes must lie between 4 and the cache grid size")
-        indices = np.unique(np.rint(np.linspace(
-            0, len(self.config.omega_per_ns) - 1, frequency_nodes)).astype(int))
-        if len(indices) != frequency_nodes:
-            raise ValueError("frequency_nodes exceed distinct cache frequencies")
-        began = perf_counter()
-        response = self._transport_directional(
-            source, method="hybrid", hybrid=True, prompt_config=prompt_config,
-            frequency_indices=indices)
-        response.metadata["rte_elapsed_seconds"] = (
-            response.metadata["elapsed_seconds"]
-            - response.metadata["prompt_elapsed_seconds"])
-        response.metadata["elapsed_seconds"] = perf_counter() - began
-        return response
-
     def ge2_kernel_store(self, path=None):
-        """The prepared order >=2 kernels used by ``transport_hybrid(ge2_basis=...)``.
+        """The prepared order >=2 kernels of the shower and muon routes.
 
         With ``path`` naming a directory written by
         :meth:`lighthit.shower_basis.Ge2KernelStore.save`, the pack is memory
@@ -1172,690 +1066,6 @@ class TransportKernel:
             return source.to_elements(step_m=max(self.config.cell_m, 0.25))
         raise TypeError("axial/track methods require G4Shower, SyntheticShower, "
                         "SpectralLightElements or CherenkovTrack")
-
-    def _transport_elements(self, source, *, method, azimuthal_degree=None):
-        """Route an element source to the module model its detector needs.
-
-        A directional module gets the exact ``m``-block kernel; an isotropic one
-        keeps the older engine, for which the centroid cosine is not an
-        approximation at all --- a constant acceptance is a constant. Nothing
-        that does not need the directional kernel pays for it.
-        """
-        elements = self._source_elements(source)
-        if elements.cone_model == "spectral" or self.acceptance()["degree"] >= 1:
-            return self._transport_directional(source, method=method,
-                                                azimuthal_degree=azimuthal_degree)
-        return self._transport_axial(source, method=method,
-                                     azimuthal_degree=azimuthal_degree)
-
-    def _transport_axial_full(self, source, *, method):
-        return self._transport_elements(source, method=method,
-                                        azimuthal_degree=self.config.source_degree)
-
-    def _transport_axial(self, source, *, method, azimuthal_degree=None):
-        from .axial_source import AxisFrame, AxialSource
-        try:
-            from .axial_fast import PreparedAxialKernel, compile_axial_source_fast
-            compiler = compile_axial_source_fast
-            backend = "numba axial"
-        except ImportError:  # pragma: no cover - no-numba installation
-            PreparedAxialKernel = None
-            compiler = AxialSource.of
-            backend = "numpy axial"
-        from .ballistic_fast import (vectorised_ballistic_bins_fast,
-                                                   vectorised_ballistic_fast)
-
-        began = perf_counter()
-        elements = self._source_elements(source)
-        sample = self.medium.sample(self.wavelength.wavelength_nm)
-        original_elements = len(elements)
-        original_coefficient = float(elements.coefficient0.sum())
-        valid = elements.beta * float(np.min(sample["phase_index"])) > 1
-        if not np.any(valid):
-            raise ValueError("source is below Cherenkov threshold over the wavelength range")
-        if not np.all(valid):
-            elements = elements.subset(valid)
-        dropped_fraction = 1 - float(elements.coefficient0.sum()) / original_coefficient
-        field0, field2 = elements.field(0), elements.field(2)
-        frame = AxisFrame.of(field0)
-        degree = self.config.source_degree
-        max_m = self.config.azimuthal_degree if azimuthal_degree is None else azimuthal_degree
-        kwargs = dict(azimuthal_degree=max_m, cell_m=self.config.cell_m,
-                      element_order=2, frame=frame)
-        source0 = compiler(field0, degree, self.config.omega_per_ns, **kwargs)
-        source2 = compiler(field2, degree, self.config.omega_per_ns, **kwargs)
-        compile_seconds = perf_counter() - began
-        omega = self.config.omega_per_ns
-        positions = self.detector.positions_m
-        angular = self.detector.angular_weight(elements.centroid_m)
-        scale_area = self.detector.effective_area_m2 * angular
-        low, high = self.config.radial_range_m
-        centre_distance = np.linalg.norm(positions - elements.centroid_m, axis=1)
-        source_extent = float(np.max(np.linalg.norm(
-            source0.points_m() - elements.centroid_m[None, :], axis=1)))
-        # PreparedAxialKernel presently requires every retained source cell for
-        # one OM to lie inside one cache. The bounding sphere is conservative.
-        inside = ((centre_distance - source_extent >= low)
-                  & (centre_distance + source_extent <= high))
-        source0_factor = float(np.sum(
-            self.wavelength.weight_nm / self.wavelength.wavelength_nm ** 2))
-        source2_factor = float(np.sum(
-            self.wavelength.weight_nm
-            / (self.wavelength.wavelength_nm ** 2 * sample["phase_index"] ** 2)))
-        emitted = float(elements.coefficient0.sum() * source0_factor
-                        + elements.coefficient2.sum() * source2_factor)
-        lower_distance = np.maximum(centre_distance - source_extent, low)
-        upper = (10 * max(emitted, 0.0) * scale_area
-                 * float(np.max(self.detector.spectral_weight(self.wavelength.wavelength_nm)))
-                 * np.exp(-float(np.min(sample["absorption_per_m"])) * lower_distance)
-                 / (4 * np.pi * lower_distance ** 2))
-        unsafe = (~inside) & (upper >= self.config.threshold_pe)
-        if np.any(unsafe):
-            raise ValueError(
-                f"{int(unsafe.sum())} OMs outside the validated axial radial range "
-                "have a conservative estimate above threshold")
-        work = np.flatnonzero(inside)
-        # A common time origin; wavelength-dependent group delays remain inside
-        # each spectral component before the wavelength sum.
-        first = int(np.argmin(elements.start_ns))
-        fastest_group = float(np.min(sample["group_index"]))
-        origins = (source.earliest_arrival_ns(positions, fastest_group)
-                   if isinstance(source, CherenkovTrack) else
-                   float(elements.start_ns[first])
-                   + np.linalg.norm(positions - elements.start_m[first], axis=1)
-                   / (0.299792458 / fastest_group))
-        charge = np.zeros((len(positions), 3))
-        zero0 = replace(source0, channels=np.ascontiguousarray(source0.channels[:, :, :1]))
-        zero2 = replace(source2, channels=np.ascontiguousarray(source2.channels[:, :, :1]))
-        prepared = []
-        # Exact omega=0 prepass in the current two-field/axial model.
-        for wavelength, weight, phase in zip(
-                self.wavelength.wavelength_nm, self.wavelength.weight_nm,
-                sample["phase_index"], strict=True):
-            cache = self._cache_for(float(wavelength))
-            if PreparedAxialKernel is None:
-                raise ImportError("multi-wavelength axial production requires lighthit[accelerate]")
-            full = PreparedAxialKernel.from_cache(cache, degree=degree)
-            zero = PreparedAxialKernel.from_cache(cache, degree=degree, frequency_indices=[0])
-            prepared.append((cache, full))
-            r0 = zero.apply(zero0, positions[work], source_omega_per_ns=omega[:1],
-                            receiver_block=self.config.receiver_block)[0].real
-            r2 = zero.apply(zero2, positions[work], source_omega_per_ns=omega[:1],
-                            receiver_block=self.config.receiver_block)[0].real
-            s0 = 1.0 / wavelength ** 2
-            s2 = 1.0 / (wavelength ** 2 * phase ** 2)
-            ballistic = (s0 * vectorised_ballistic_fast(
-                field0, positions[work], cache.medium, field0.cone_cosine)
-                - s2 * vectorised_ballistic_fast(
-                    field2, positions[work], cache.medium, field2.cone_cosine))
-            detector_scale = (weight * scale_area[work]
-                              * float(self.detector.spectral_weight(float(wavelength))))
-            charge[work, 0] += detector_scale * ballistic
-            charge[work, 1:] += detector_scale[:, None] * (s0 * r0 - s2 * r2)
-        active = inside & (charge.sum(axis=1) >= self.config.threshold_pe)
-        if self.config.threshold_pe == 0:
-            active = inside
-        spectrum = np.zeros((len(omega), len(positions), 3), complex)
-        components = np.zeros((len(positions), len(self.config.relative_time_edges_ns) - 1, 3))
-        spectrum[0] = charge
-        apply_start = perf_counter()
-        for (wavelength, weight, phase, group_index, (cache, full)) in zip(
-                self.wavelength.wavelength_nm, self.wavelength.weight_nm,
-                sample["phase_index"], sample["group_index"], prepared, strict=True):
-            s0 = 1.0 / wavelength ** 2
-            s2 = 1.0 / (wavelength ** 2 * phase ** 2)
-            detector_scale = (weight * scale_area[active]
-                              * float(self.detector.spectral_weight(float(wavelength))))
-            r0 = full.apply(source0, positions[active], source_omega_per_ns=omega,
-                            receiver_block=self.config.receiver_block)
-            r2 = full.apply(source2, positions[active], source_omega_per_ns=omega,
-                            receiver_block=self.config.receiver_block)
-            spectrum[:, active, 1:] += detector_scale[None, :, None] * (s0 * r0 - s2 * r2)
-            _, b0 = vectorised_ballistic_bins_fast(
-                field0, positions[active], cache.medium, field0.cone_cosine,
-                origins[active], self.config.relative_time_edges_ns)
-            _, b2 = vectorised_ballistic_bins_fast(
-                field2, positions[active], cache.medium, field2.cone_cosine,
-                origins[active], self.config.relative_time_edges_ns)
-            components[active, :, 0] += detector_scale[:, None] * (s0 * b0 - s2 * b2)
-        # Preserve exact prepass charges at omega=0 after nonzero-frequency fill.
-        spectrum[0] = charge
-        relative = (spectrum[:, active, 1:]
-                    * np.exp(-1j * omega[:, None] * origins[None, active])[:, :, None])
-        if len(omega) > 1:
-            for order in range(2):
-                components[active, :, order + 1] = readout_bins(
-                    omega, relative[:, :, order], self.config.relative_time_edges_ns,
-                    self.config.readout_omega_per_ns)
-        apply_seconds = perf_counter() - apply_start
-        return self._response(
-            spectrum, components, charge, origins, active, method,
-            {"elapsed_seconds": perf_counter() - began,
-             "compile_seconds": compile_seconds, "apply_seconds": apply_seconds,
-             "backend": backend, "wavelength_nodes": len(self.wavelength.wavelength_nm),
-             "spectral_source": "S0=lambda^-2; S2=lambda^-2*n_phase^-2",
-             "source_fields": 2, "reference_phase_index": elements.reference_phase_index,
-             "source_elements": len(elements),
-             "source_elements_dropped_at_spectral_threshold": original_elements - len(elements),
-             "source_coefficient_fraction_dropped": dropped_fraction,
-             "active_modules": int(active.sum()), "threshold_pe": self.config.threshold_pe,
-             "fourier_inverted_orders": [1, 2] if len(omega) > 1 else [],
-             "radial_range_m": list(self.config.radial_range_m),
-             "omitted_outside_range": int((~inside).sum()),
-             "detector_angular_model": (
-                 "source-centroid direction for all axial components; exact arbitrary "
-                 "directional-OM axial transport is not yet implemented"),
-             "ballistic_spectrum": "charge and exact bins stored; nonzero-frequency column omitted"})
-
-
-    def _transport_directional(self, source, *, method, azimuthal_degree=None,
-                               hybrid=False, prompt_config=None,
-                               frequency_indices=None):
-        """Axial source, exact directional module response, no centroid cosine.
-
-        The only difference from :meth:`_transport_axial` in the physics is
-        where the module acceptance enters: not as one scalar per OM taken at
-        the source centroid, but inside the angular contraction for the
-        scattered orders (equation (*) of :mod:`lighthit.directional`) and at
-        the exact arrival direction of every element for the ballistic term.
-        Everything else -- the two-field spectral model, the cone, the radial
-        cache rule, the time origin, the readout -- is unchanged.
-        """
-        if hybrid and frequency_indices is None:
-            raise ValueError("hybrid transport requires frequency_indices")
-        if (isinstance(source, CherenkovTrack)
-                and not hybrid
-                and source.cone_model != "spectral"
-                and find_spec("numba") is not None):
-            # A straight track is exactly m=0 and admits a per-OM radial window.
-            # Keep the generic two-field source engine for showers and for
-            # installations without the optional Numba accelerator.
-            from ._track_transport import transport_track_directional
-            return transport_track_directional(self, source, method=method)
-
-        from .axial_source import AxisFrame, AxialSource
-        try:
-            from .axial_fast import compile_axial_source_fast
-            compiler = compile_axial_source_fast
-            compile_backend = "numba axial compile"
-        except ImportError:  # pragma: no cover - no-numba installation
-            compiler = AxialSource.of
-            compile_backend = "numpy axial compile"
-        try:
-            from ._directional_numba import PreparedDirectionalKernel
-            from .ballistic_fast import ballistic_directional_fast
-            ballistic = ballistic_directional_fast
-            apply_backend = "numba directional"
-        except ImportError:  # pragma: no cover - no-numba installation
-            PreparedDirectionalKernel = None
-            ballistic = ballistic_directional
-            apply_backend = "numpy directional"
-        if hybrid and PreparedDirectionalKernel is None:
-            raise ImportError("hybrid transport requires lighthit[accelerate]")
-
-        began = perf_counter()
-        folded = None
-        folded_load_seconds = 0.0
-        if not hybrid and self.config.spectral_folded_cache is not False:
-            from ._spectral_fold import optional_folded_cache
-            started = perf_counter()
-            folded = optional_folded_cache(self)
-            folded_load_seconds = perf_counter() - started
-        response = self.acceptance()
-        alpha = np.ascontiguousarray(response["alpha"], float)
-        elements = self._source_elements(source)
-        spectral_cone = elements.cone_model == "spectral"
-        if spectral_cone:
-            folded = None  # folded source fields assume wavelength-independent geometry
-        sample = self.medium.sample(self.wavelength.wavelength_nm)
-        original_elements = len(elements)
-        original_coefficient = float(elements.coefficient0.sum())
-        threshold_phase = (np.max(sample["phase_index"]) if spectral_cone
-                           else np.min(sample["phase_index"]))
-        valid = elements.beta * float(threshold_phase) > 1
-        if not np.any(valid):
-            raise ValueError("source is below Cherenkov threshold over the wavelength range")
-        if not np.all(valid):
-            elements = elements.subset(valid)
-        dropped_fraction = 1 - float(elements.coefficient0.sum()) / original_coefficient
-        reference_phase = (float(np.max(sample["phase_index"]))
-                           if spectral_cone else None)
-        field0 = elements.field(0, phase_index=reference_phase)
-        field2 = elements.field(2, phase_index=reference_phase)
-        frame = AxisFrame.of(field0)
-        degree = self.config.source_degree
-        max_m = (self.config.azimuthal_degree if azimuthal_degree is None
-                 else int(azimuthal_degree))
-        kwargs = dict(azimuthal_degree=max_m, cell_m=self.config.cell_m,
-                      element_order=2, frame=frame)
-        cache_omega = self.config.omega_per_ns
-        output_omega = (self.config.readout_omega_per_ns
-                        if hybrid and self.config.readout_omega_per_ns is not None
-                        else cache_omega)
-        omega = (cache_omega if frequency_indices is None
-                 else cache_omega[frequency_indices])
-        if spectral_cone:
-            source0 = source2 = None
-        else:
-            source0 = compiler(field0, degree, omega, **kwargs)
-            source2 = compiler(field2, degree, omega, **kwargs)
-        compile_seconds = perf_counter() - began
-
-        def compile_spectral(wavelength, phase, frequencies):
-            mask = elements.beta * phase > 1
-            if not np.any(mask):
-                return None, None
-            subset = elements if np.all(mask) else elements.subset(mask)
-            first_field = subset.field(0, phase_index=float(phase))
-            second_field = subset.field(2, phase_index=float(phase))
-            s0 = 1.0 / wavelength ** 2
-            s2 = s0 / phase ** 2
-            combined = replace(first_field, photons=np.ascontiguousarray(
-                s0 * first_field.photons - s2 * second_field.photons))
-            return combined, compiler(combined, degree, frequencies, **kwargs)
-
-        positions = self.detector.positions_m
-        # The module looks the way a head-on photon travels: DetectorArray
-        # orientations point towards the source, so the acceptance argument is
-        # s_hat . (-orientation). This sign is applied once, here.
-        looks = np.ascontiguousarray(-self.detector.orientations, float)
-        scale_area = np.asarray(self.detector.effective_area_m2, float)
-        low, high = self.config.radial_range_m
-        centre_distance = np.linalg.norm(positions - elements.centroid_m, axis=1)
-        if spectral_cone:
-            endpoints = np.concatenate((
-                elements.start_m,
-                elements.start_m + elements.length_m[:, None] * elements.direction))
-            source_extent = float(np.max(np.linalg.norm(
-                endpoints - elements.centroid_m[None, :], axis=1)))
-        else:
-            source_extent = float(np.max(np.linalg.norm(
-                source0.points_m() - elements.centroid_m[None, :], axis=1)))
-        inside = ((centre_distance - source_extent >= low)
-                  & (centre_distance + source_extent <= high))
-        source0_factor = float(np.sum(
-            self.wavelength.weight_nm / self.wavelength.wavelength_nm ** 2))
-        source2_factor = float(np.sum(
-            self.wavelength.weight_nm
-            / (self.wavelength.wavelength_nm ** 2 * sample["phase_index"] ** 2)))
-        if spectral_cone:
-            emitted = float(np.sum(self.wavelength.weight_nm[None, :]
-                                   * np.maximum(elements.photon_density_per_nm(
-                                       self.wavelength.wavelength_nm,
-                                       sample["phase_index"]), 0.0)))
-        else:
-            emitted = float(elements.coefficient0.sum() * source0_factor
-                            + elements.coefficient2.sum() * source2_factor)
-        peak_acceptance = float(np.max(np.abs(np.asarray(
-            self.detector.angular_acceptance(np.linspace(-1, 1, 257)), float))))
-        lower_distance = np.maximum(centre_distance - source_extent, low)
-        upper = (10 * max(emitted, 0.0) * scale_area * peak_acceptance
-                 * float(np.max(self.detector.spectral_weight(self.wavelength.wavelength_nm)))
-                 * np.exp(-float(np.min(sample["absorption_per_m"])) * lower_distance)
-                 / (4 * np.pi * lower_distance ** 2))
-        unsafe = (~inside) & (upper >= self.config.threshold_pe)
-        if np.any(unsafe):
-            raise ValueError(
-                f"{int(unsafe.sum())} OMs outside the validated directional radial "
-                "range have a conservative estimate above threshold")
-        work = np.flatnonzero(inside)
-        first = int(np.argmin(elements.start_ns))
-        fastest_group = float(np.min(sample["group_index"]))
-        origins = (source.earliest_arrival_ns(positions, fastest_group)
-                   if isinstance(source, CherenkovTrack) else
-                   float(elements.start_ns[first])
-                   + np.linalg.norm(positions - elements.start_m[first], axis=1)
-                   / (0.299792458 / fastest_group))
-        charge = np.zeros((len(positions), 3))
-        zero0 = (None if spectral_cone else replace(
-            source0, channels=np.ascontiguousarray(source0.channels[:, :, :1])))
-        zero2 = (None if spectral_cone else replace(
-            source2, channels=np.ascontiguousarray(source2.channels[:, :, :1])))
-        cache_seconds = 0.0
-        prepass_seconds = 0.0
-        zero_prepare_seconds = zero_apply_seconds = ballistic_charge_seconds = 0.0
-        caches = []
-        spectral_available = []
-        max_spectral_cells = max_spectral_channels = max_spectral_bytes = 0
-        for wavelength, weight, phase in zip(
-                self.wavelength.wavelength_nm, self.wavelength.weight_nm,
-                sample["phase_index"], strict=True):
-            before = perf_counter()
-            cache = (self._directional_cache_for(float(wavelength))
-                     if folded is None else None)
-            cache_seconds += perf_counter() - before
-            caches.append(cache)
-            medium = cache.medium if cache is not None else self.medium.band(float(wavelength))
-            before = perf_counter()
-            s0 = 1.0 / wavelength ** 2
-            s2 = 1.0 / (wavelength ** 2 * phase ** 2)
-            if spectral_cone:
-                started = perf_counter()
-                combined_field, compiled = compile_spectral(
-                    wavelength, phase, omega[:1])
-                compile_seconds += perf_counter() - started
-                spectral_available.append(compiled is not None)
-                if compiled is None:
-                    if hybrid:
-                        self._directional_caches.pop(
-                            self._directional_cache_key(float(wavelength)), None)
-                        caches[-1] = None
-                        cache = None
-                    continue
-                max_spectral_cells = max(max_spectral_cells, len(compiled.z_m))
-                max_spectral_channels = max(max_spectral_channels,
-                                            compiled.channels.shape[1])
-                max_spectral_bytes = max(max_spectral_bytes,
-                                         compiled.channels.nbytes)
-                zero_compiled = compiled
-                if PreparedDirectionalKernel is None:
-                    scattered = self._directional_apply(
-                        None, cache, zero_compiled, positions[work],
-                        looks[work], alpha, omega[:1])
-                else:
-                    started = perf_counter()
-                    prepared = PreparedDirectionalKernel.from_cache(
-                        cache, degree=degree, frequency_indices=[0])
-                    zero_prepare_seconds += perf_counter() - started
-                    started = perf_counter()
-                    scattered = prepared.apply(
-                        zero_compiled, positions[work], looks[work], alpha,
-                        source_omega_per_ns=omega[:1],
-                        receiver_block=self.config.receiver_block,
-                        ge2_only=hybrid)
-                    zero_apply_seconds += perf_counter() - started
-            elif folded is not None:
-                scattered = None
-            elif PreparedDirectionalKernel is None:
-                r0, r2 = (self._directional_apply(
-                    None, cache, item, positions[work],
-                    looks[work], alpha, omega[:1]) for item in (zero0, zero2))
-                scattered = s0 * r0 - s2 * r2
-            else:
-                started = perf_counter()
-                prepared = PreparedDirectionalKernel.from_cache(
-                    cache, degree=degree, frequency_indices=[0])
-                zero_prepare_seconds += perf_counter() - started
-                started = perf_counter()
-                scattered = prepared.apply(
-                    zero0, positions[work], looks[work], alpha,
-                    source_omega_per_ns=omega[:1],
-                    receiver_block=self.config.receiver_block,
-                    second_source=zero2, first_scale=s0, second_scale=s2,
-                    ge2_only=hybrid)
-                zero_apply_seconds += perf_counter() - started
-            if not spectral_cone:
-                combined_field = replace(
-                    field0, photons=np.ascontiguousarray(
-                        s0 * field0.photons - s2 * field2.photons))
-            if not hybrid:
-                started = perf_counter()
-                ballistic_charge = ballistic(
-                    combined_field, positions[work], looks[work], medium,
-                    combined_field.cone_cosine, alpha)[0]
-                ballistic_charge_seconds += perf_counter() - started
-            detector_scale = (weight * scale_area[work]
-                              * float(self.detector.spectral_weight(float(wavelength))))
-            if not hybrid:
-                charge[work, 0] += detector_scale * ballistic_charge
-            if folded is None:
-                if hybrid:
-                    charge[work, 2] += detector_scale * scattered[0, :, 1].real
-                else:
-                    charge[work, 1:] += detector_scale[:, None] * scattered[0].real
-            prepass_seconds += perf_counter() - before
-            if hybrid:
-                # The compact route trades one later disk read for bounded RSS.
-                self._directional_caches.pop(
-                    self._directional_cache_key(float(wavelength)), None)
-                caches[-1] = None
-                prepared = cache = scattered = None
-        if folded is not None and len(work):
-            started = perf_counter()
-            first_zero = folded.zero_frequency("field0").apply(
-                zero0, positions[work], looks[work], alpha,
-                source_omega_per_ns=omega[:1],
-                receiver_block=self.config.receiver_block)
-            second_zero = folded.zero_frequency("field2").apply(
-                zero2, positions[work], looks[work], alpha,
-                source_omega_per_ns=omega[:1],
-                receiver_block=self.config.receiver_block)
-            charge[work, 1:] += scale_area[work, None] * (
-                first_zero[0] - second_zero[0]).real
-            zero_apply_seconds += perf_counter() - started
-            prepass_seconds += perf_counter() - started
-        if spectral_cone:
-            combined_field = compiled = zero_compiled = None
-        prompt_response = None
-        prompt_elapsed_seconds = 0.0
-        if hybrid:
-            prompt_started = perf_counter()
-            prompt_response = self.transport_prompt(
-                source, prompt_config, selection_extra_charge=charge[:, 2])
-            prompt_elapsed_seconds = perf_counter() - prompt_started
-            if not np.array_equal(prompt_response.relative_time_edges_ns,
-                                  self.config.relative_time_edges_ns):
-                raise ValueError("prompt and RTE time-bin edges differ")
-            if not np.allclose(prompt_response.time_origin_ns, origins,
-                               rtol=0, atol=1e-10):
-                raise ValueError("prompt and RTE time origins differ")
-            charge[:, :2] = prompt_response.charge_orders_pe
-        if hybrid and np.any(prompt_response.charge_pe[~inside]
-                             >= self.config.threshold_pe):
-            raise ValueError("prompt-active OMs lie outside the validated RTE radial range")
-        active = inside & (charge.sum(axis=1) >= self.config.threshold_pe)
-        if self.config.threshold_pe == 0:
-            active = inside
-        spectrum = np.zeros((len(omega), len(positions), 3), complex)
-        components = np.zeros((len(positions), len(self.config.relative_time_edges_ns) - 1, 3))
-        spectrum[0] = charge
-        apply_start = perf_counter()
-        full_prepare_seconds = full_apply_seconds = ballistic_bins_seconds = 0.0
-        # The zero-frequency pass has many receivers; after screening, one
-        # receiver per task keeps the expensive full pass load balanced.
-        full_receiver_block = 1
-        if folded is not None and np.any(active):
-            started = perf_counter()
-            first_scattered = folded.field0.apply(
-                source0, positions[active], looks[active], alpha,
-                source_omega_per_ns=omega,
-                receiver_block=self.config.receiver_block)
-            second_scattered = folded.field2.apply(
-                source2, positions[active], looks[active], alpha,
-                source_omega_per_ns=omega,
-                receiver_block=self.config.receiver_block)
-            spectrum[:, active, 1:] += scale_area[active][None, :, None] * (
-                first_scattered - second_scattered)
-            full_apply_seconds += perf_counter() - started
-        # Every module can fall below threshold -- a detector looking away from
-        # the event does exactly that -- and an empty selection is a valid
-        # answer, not an error.
-        for lam, (wavelength, weight, phase, cache) in enumerate([] if not np.any(active) else zip(
-                self.wavelength.wavelength_nm, self.wavelength.weight_nm,
-                sample["phase_index"], caches, strict=True)):
-            if spectral_cone and not spectral_available[lam]:
-                continue
-            if hybrid:
-                started = perf_counter()
-                cache = self._directional_cache_for(float(wavelength))
-                cache_seconds += perf_counter() - started
-            s0 = 1.0 / wavelength ** 2
-            s2 = 1.0 / (wavelength ** 2 * phase ** 2)
-            detector_scale = (weight * scale_area[active]
-                              * float(self.detector.spectral_weight(float(wavelength))))
-            if spectral_cone:
-                started = perf_counter()
-                combined_field, compiled = compile_spectral(wavelength, phase, omega)
-                compile_seconds += perf_counter() - started
-                max_spectral_bytes = max(max_spectral_bytes, compiled.channels.nbytes)
-                if PreparedDirectionalKernel is None:
-                    scattered = self._directional_apply(
-                        None, cache, compiled, positions[active],
-                        looks[active], alpha, omega)
-                else:
-                    started = perf_counter()
-                    prepared = PreparedDirectionalKernel.from_cache(
-                        cache, degree=degree,
-                        frequency_indices=frequency_indices)
-                    full_prepare_seconds += perf_counter() - started
-                    started = perf_counter()
-                    scattered = prepared.apply(
-                        compiled, positions[active], looks[active],
-                        alpha, source_omega_per_ns=omega,
-                        receiver_block=full_receiver_block,
-                        ge2_only=hybrid)
-                    full_apply_seconds += perf_counter() - started
-            elif folded is not None:
-                scattered = None
-            elif PreparedDirectionalKernel is None:
-                r0, r2 = (self._directional_apply(
-                    None, cache, item, positions[active],
-                    looks[active], alpha, omega) for item in (source0, source2))
-                scattered = s0 * r0 - s2 * r2
-            else:
-                started = perf_counter()
-                prepared = PreparedDirectionalKernel.from_cache(
-                    cache, degree=degree,
-                    frequency_indices=frequency_indices)
-                full_prepare_seconds += perf_counter() - started
-                started = perf_counter()
-                scattered = prepared.apply(
-                    source0, positions[active], looks[active], alpha,
-                    source_omega_per_ns=omega,
-                    receiver_block=full_receiver_block,
-                    second_source=source2, first_scale=s0, second_scale=s2,
-                    ge2_only=hybrid)
-                full_apply_seconds += perf_counter() - started
-            if folded is None:
-                if hybrid:
-                    spectrum[:, active, 2] += detector_scale[None, :] * scattered[:, :, 1]
-                else:
-                    spectrum[:, active, 1:] += detector_scale[None, :, None] * scattered
-            if not spectral_cone and not hybrid:
-                combined_field = replace(
-                    field0, photons=np.ascontiguousarray(
-                        s0 * field0.photons - s2 * field2.photons))
-            if not hybrid:
-                started = perf_counter()
-                _, bins = ballistic(
-                    combined_field, positions[active], looks[active],
-                    cache.medium if cache is not None else self.medium.band(float(wavelength)),
-                    combined_field.cone_cosine, alpha,
-                    time_origin_ns=origins[active],
-                    relative_edges_ns=self.config.relative_time_edges_ns)
-                ballistic_bins_seconds += perf_counter() - started
-                components[active, :, 0] += detector_scale[:, None] * bins
-            if spectral_cone:
-                compiled = combined_field = scattered = None
-            if hybrid:
-                self._directional_caches.pop(
-                    self._directional_cache_key(float(wavelength)), None)
-                prepared = cache = scattered = None
-        readout_start = perf_counter()
-        spectrum[0] = charge
-        if hybrid:
-            if not np.all(prompt_response.computed[active]):
-                raise ValueError("prompt did not compute every hybrid-active OM")
-            components[active, :, :2] = prompt_response.bins_orders_pe[active]
-            if np.any(active):
-                relative_ge2 = (spectrum[:, active, 2]
-                                * np.exp(-1j * omega[:, None] * origins[None, active]))
-                if len(omega) != len(output_omega):
-                    from scipy.interpolate import CubicSpline
-                    relative_ge2 = (
-                        CubicSpline(omega, relative_ge2.real, axis=0)(output_omega)
-                        + 1j * CubicSpline(omega, relative_ge2.imag, axis=0)(output_omega))
-                components[active, :, 2] = inverse_bins(
-                    output_omega, relative_ge2,
-                    self.config.relative_time_edges_ns)
-        else:
-            relative = (spectrum[:, active, 1:]
-                        * np.exp(-1j * omega[:, None] * origins[None, active])[:, :, None])
-            if len(omega) > 1 and np.any(active):
-                for order in range(2):
-                    components[active, :, order + 1] = readout_bins(
-                        omega, relative[:, :, order], self.config.relative_time_edges_ns,
-                        self.config.readout_omega_per_ns)
-        apply_seconds = perf_counter() - apply_start
-        readout_seconds = perf_counter() - readout_start
-        metadata = {"elapsed_seconds": perf_counter() - began,
-             "compile_seconds": compile_seconds, "apply_seconds": apply_seconds,
-             "cache_seconds": cache_seconds, "prepass_seconds": prepass_seconds,
-             "folded_load_seconds": folded_load_seconds,
-             "spectral_folded_cache": folded is not None,
-             "spectral_folded_cache_path": str(folded.path) if folded is not None else None,
-             "zero_prepare_seconds": zero_prepare_seconds,
-             "zero_apply_seconds": zero_apply_seconds,
-             "ballistic_charge_seconds": ballistic_charge_seconds,
-             "full_prepare_seconds": full_prepare_seconds,
-             "full_apply_seconds": full_apply_seconds,
-             "prompt_elapsed_seconds": prompt_elapsed_seconds,
-             "full_receiver_block": full_receiver_block,
-             "ballistic_bins_seconds": ballistic_bins_seconds,
-             "readout_seconds": readout_seconds,
-             "backend": (f"{compile_backend} + spectral-folded directional"
-                         if folded is not None else
-                         f"{compile_backend} + {apply_backend}"),
-             "wavelength_nodes": len(self.wavelength.wavelength_nm),
-             "spectral_source": "S0=lambda^-2; S2=lambda^-2*n_phase^-2",
-             "source_fields": 2, "reference_phase_index": elements.reference_phase_index,
-             "cone_model": elements.cone_model,
-             "fused_two_field_apply": (PreparedDirectionalKernel is not None
-                                       and folded is None and not spectral_cone),
-             "compiled_source_cells": (max_spectral_cells if spectral_cone
-                                       else int(len(source0.z_m))),
-             "compiled_source_channels": (max_spectral_channels if spectral_cone
-                                          else int(source0.channels.shape[1])),
-             "compiled_source_memory_mib": float(
-                 (max_spectral_bytes if spectral_cone else
-                  source0.channels.nbytes + source2.channels.nbytes) / 2 ** 20),
-             "source_elements": len(elements),
-             "source_elements_dropped_at_spectral_threshold": original_elements - len(elements),
-             "source_coefficient_fraction_dropped": dropped_fraction,
-             "active_modules": int(active.sum()), "threshold_pe": self.config.threshold_pe,
-             "fourier_inverted_orders": ([2] if hybrid else [1, 2])
-             if len(omega) > 1 else [],
-             "radial_range_m": list(self.config.radial_range_m),
-             "omitted_outside_range": int((~inside).sum()),
-             "detector_angular_model": "exact_m_blocks",
-             "detector_acceptance_degree": response["degree"],
-             "detector_acceptance_residual_above_degree": response["residual_above_degree"],
-             "azimuthal_degree": max_m,
-             "ballistic_angular_model": "exact per-element arrival direction",
-             "ballistic_spectrum": "charge and exact bins stored; nonzero-frequency column omitted"}
-        if hybrid:
-            metadata.update({
-                "spectrum_computed_orders": [2],
-                "frequency_nodes_computed": len(omega),
-                "frequency_nodes_readout": len(output_omega),
-                "frequency_interpolation": "cubic after OM time-origin demodulation",
-                "prompt_bins": "orders 0 and 1 integrated in physical time",
-                "prompt_algorithm": prompt_response.metadata["prompt_algorithm"],
-                "prompt_screen": prompt_response.metadata.get("order1_global_screen",
-                                                              prompt_response.metadata.get("order1_screen")),
-                "prompt_order1_level": prompt_response.metadata["order1_level"],
-                "inactive_order1_charge_may_be_coarse": bool(np.any(
-                    np.asarray(prompt_response.metadata["order1_level"]) == 1)),
-            })
-            return HybridTransportResponse(
-                self.detector, omega.copy(), self.config.relative_time_edges_ns.copy(),
-                spectrum[:, :, 2].copy(), components, charge, origins, active,
-                method, metadata)
-        return self._response(spectrum, components, charge, origins, active,
-                              method, metadata)
-
-    def _directional_apply(self, prepared_class, cache, compiled, receivers,
-                           looks, alpha, omega):
-        """One (source, wavelength) apply, fused when numba is available."""
-        indices = np.arange(len(omega))
-        if prepared_class is None:
-            return directional_response(cache, compiled, receivers, looks, alpha,
-                                        source_omega_per_ns=omega,
-                                        frequency_indices=indices)
-        prepared = prepared_class.from_cache(cache, frequency_indices=indices)
-        return prepared.apply(compiled, receivers, looks, alpha,
-                              source_omega_per_ns=omega,
-                              receiver_block=self.config.receiver_block)
 
 
 __all__ = ["KernelConfig", "CacheProgress", "CacheBuildEntry",

@@ -119,11 +119,8 @@ def _display_track_uid(metadata):
     """Read an actual selected UID, including nested hybrid response metadata."""
     metadata = metadata or {}
     values = []
-    components = metadata.get("muon_components")
     basis = metadata.get("ge2_basis")
     automatic = metadata.get("automatic_track_selection")
-    if isinstance(components, dict):
-        values.append(components.get("primary_uid"))
     if isinstance(basis, dict):
         values.append(basis.get("track_uid"))
     values.append(metadata.get("track_uid"))
@@ -347,12 +344,9 @@ def _display_sources(source, metadata, header=None):
     if track_uid is not None:
         track = _display_primary_track(source, track_uid)
         if track is not None:
-            info = metadata or {}
-            components = info.get("muon_components")
-            automatic = info.get("automatic_track_selection")
-            if ((isinstance(components, dict) and components.get("primary_uid") == track_uid)
-                    or (isinstance(automatic, dict)
-                        and automatic.get("reason") == "dominant_straight_muon")):
+            automatic = (metadata or {}).get("automatic_track_selection")
+            if (isinstance(automatic, dict)
+                    and automatic.get("reason") == "dominant_straight_muon"):
                 track["label"] = "G4 muon track"
             return [track]
     return _display_item(source)

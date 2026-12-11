@@ -324,7 +324,6 @@ def _mixed_muon_source(include_secondaries=True):
 
 @pytest.mark.parametrize("metadata", [
     {"track_uid": 0}, {"ge2_basis": {"track_uid": 0}},
-    {"muon_components": {"primary_uid": 0}},
     {"automatic_track_selection": {"track_uid": 0, "reason": "dominant_straight_muon"}},
 ])
 def test_selected_muon_geometry_and_head_clock_ignore_late_bright_secondaries(metadata):
@@ -336,7 +335,7 @@ def test_selected_muon_geometry_and_head_clock_ignore_late_bright_secondaries(me
     track = _display_sources(mixed, metadata)[0]
     assert track == _display_sources(_mixed_muon_source(False), metadata)[0]
     assert track["shape"] == "track" and track["track_uid"] == 0
-    identified_muon = "muon_components" in metadata or "automatic_track_selection" in metadata
+    identified_muon = "automatic_track_selection" in metadata
     assert track["label"] == ("G4 muon track" if identified_muon else "G4 track")
     np.testing.assert_allclose(track["position_m"], [2., -4., 50.], atol=1e-13)
     np.testing.assert_allclose(track["direction"], [0., 0., 1.], atol=1e-13)
@@ -372,14 +371,6 @@ def test_generic_shower_remains_a_spindle_without_an_identified_track(metadata):
     sources = _display_sources(_mixed_muon_source(), metadata)
     assert sources[0]["shape"] == "spindle" and sources[0]["label"] == "G4 shower"
     assert _display_sources(None, metadata) == []
-
-
-def test_component_primary_uid_takes_precedence_over_legacy_basis_metadata():
-    from lighthit.viewer import _display_sources
-    source = _display_sources(_mixed_muon_source(), {
-        "muon_components": {"primary_uid": 0}, "ge2_basis": {"track_uid": 2}, "track_uid": 1})[0]
-    assert source["track_uid"] == 0
-    assert source["extent_m"] == pytest.approx(50.)
 
 
 def test_primary_viewer_fix_preserves_detector_response_arrays():

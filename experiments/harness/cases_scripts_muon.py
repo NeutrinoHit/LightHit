@@ -132,17 +132,13 @@ script_case("first-control-variate", "cached-residual-300GeV", [S + "probe_cache
 
 # --- previews and OM selection
 script_case("positive-fluence-preview", "segment-check", [S + "check_positive_segment.py"])
-script_case("positive-fluence-preview", "fine-1TeV", [S + "run_positive_map_fine.py", "--energy", 1000,
+script_case("positive-fluence-preview", "screen-1TeV", [S + "probe_positive_map_screen.py", "--energy", 1000,
             "--atlas", bundle("tables", "muon", "preview-atlas.npz"),
-            "--output", out("positive-fluence-preview", "fine-1TeV")])
+            "--output", w("positive-map-20261009", "screen", "point-1000-4m")])
 script_case("charge-preview", "first-collision-pack", [S + "probe_shower_first_cache.py",
             "--source", w("muon-segments-20261009", "structure", "electron-current-100GeV.npz")])
-script_case("charge-preview", "preview-1TeV", [S + "probe_charge_preview.py", "--energy", 1000,
-            "--output", out("charge-preview", "preview-1TeV")])
 script_case("muon-charge-screen", "1TeV-l8", [S + "probe_muon_charge_screen.py", "--energy", 1000,
             "--output", out("muon-charge-screen", "1TeV-l8")])
-script_case("smart-muon", "script-1TeV", [S + "run_smart_muon.py", "--energy", 1000,
-            "--output", out("smart-muon", "script-1TeV")])
 
 # --- stationary fluence maps
 script_case("stationary-fluence", "mc", [S + "probe_stationary_fluence_mc.py"])
@@ -196,8 +192,6 @@ script_case("travelling-source", "1TeV", [S + "probe_travelling_source.py",
             "--output", out("travelling-source", "1TeV")])
 
 # --- earlier full-event muon routes (scripts)
-script_case("muon-components", "script-1TeV", [S + "run_muon_components.py", "--energy", 1000,
-            "--output", out("muon-components", "script-1TeV")])
 script_case("ntsim-hybrid-muon-fast", "long-muon-300GeV", [S + "benchmark_long_muon.py", "run",
             "--source", w("muon-five-cluster-20261008", "muon300.npz"), "--frequencies", 65,
             "--output", w("muon-five-cluster-20261008", "reference300")])

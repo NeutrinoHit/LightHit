@@ -332,7 +332,7 @@ class PromptTransportResponse:
         if component in (2, "2", ">=2", "all"):
             raise OrderNotComputedError(
                 "order >= 2 was not computed by transport_prompt; use "
-                "kernel.transport(source) for the full response")
+                "ShowerTransport, MuonTransport or EventTransport for the full response")
         if component not in choices:
             raise ValueError("component must be 0, 1 or 0+1")
         selected = choices[component]

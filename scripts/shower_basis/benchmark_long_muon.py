@@ -16,6 +16,7 @@ import sys
 from time import perf_counter
 
 import numpy as np
+from lighthit.shower_basis import transport_hybrid_basis
 
 
 def main():
@@ -170,7 +171,7 @@ def main():
         if args.prompt_profile == "muon-fast":
             prompt_options.update(screen_cell_m=5., screen_pixel_face=4,
                                   screen_ring_nodes=12, screen_margin=6.)
-        response = kernel.transport_hybrid(source, frequency_nodes=args.frequencies, ge2_basis=basis,
+        response = transport_hybrid_basis(kernel, source, frequency_nodes=args.frequencies, basis=basis,
                     **({"prompt_config": lh.PromptConfig(**prompt_options)}
                        if args.prompt_batch_tolerance_pe or args.prompt_profile != "default" else {}))
         wall = perf_counter()-start

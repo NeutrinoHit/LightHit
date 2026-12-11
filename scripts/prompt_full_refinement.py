@@ -56,7 +56,7 @@ def config(cache, degree, source_degree, azimuthal):
         relative_time_edges_ns=np.arange(-60., 740. + 5., 5.),
         wavelength_nodes=3, scattering_degree=degree, source_degree=source_degree,
         azimuthal_degree=azimuthal, radial_range_m=(3., 200.), radial_nodes=120,
-        threshold_pe=0.01, cache_directory=cache, spectral_folded_cache=False)
+        threshold_pe=0.01, cache_directory=cache)
 
 
 def main():

@@ -10,6 +10,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from common import lh, model, config, shower
+from lighthit.shower_basis import transport_hybrid_basis
 
 k = model().kernel(config())
 k.ge2_kernel_store(sys.argv[1])
@@ -18,7 +19,7 @@ for spec in sys.argv[2:]:
     source = shower(kind, int(event))
     for repeat in range(2):
         started = time.time()
-        response = k.transport_hybrid(source, frequency_nodes=65, ge2_basis=lh.ShowerBasis())
+        response = transport_hybrid_basis(k, source, frequency_nodes=65, basis=lh.ShowerBasis())
         meta = response.metadata
         print(json.dumps({"event": spec, "call": repeat, "seconds": round(time.time() - started, 2),
                           **{key: round(value, 2) for key, value in meta.items()

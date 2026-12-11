@@ -2,8 +2,8 @@
 top-level scripts (scripts/*.py) as measured cases.
 
 The shower-basis study scripts read and write their files in the current
-directory, experiments/results/work/shower-basis; run_hybrid.py first writes
-the references the exp*.py prototypes read (ref_e100_5.npz, cell_0.5.npz).
+directory, experiments/results/work/shower-basis; the exp*.py prototypes read
+the cloud-in-cell references kept there (ref_e100_5.npz, cell_0.5.npz).
 Top-level scripts build their own small tables for synthetic media unless a
 bundle input is named.
 """
@@ -28,10 +28,6 @@ def out(idea, name):
 E100 = bundle("events", "geant4-electron-100GeV.h5")
 
 # ---------------------------------------------------------------- shower-basis study
-script_case("shower-basis-study", "reference-cic-0.12m", ["shower_basis/run_hybrid.py", "e100", 5, 0.12,
-            "ref_e100_5.npz"], cwd=SB, notes="transport_hybrid cloud-in-cell, KernelConfig.cell_m=0.12")
-script_case("shower-basis-study", "reference-cic-0.5m", ["shower_basis/run_hybrid.py", "e100", 5, 0.5,
-            "cell_0.5.npz"], cwd=SB)
 for _n in range(1, 7):
     script_case("shower-basis-study", f"exp{_n}", [f"shower_basis/exp{_n}.py"], cwd=SB)
 script_case("shower-basis-study", "basis-e100", ["shower_basis/run_basis.py", "e100", "0,1,2,3,4,5,6,7,8,9",
@@ -41,11 +37,6 @@ script_case("shower-basis-study", "pose", ["shower_basis/run_pose.py", "e100", 5
 script_case("shower-basis-study", "angular-compression", ["shower_basis/study_angular.py"], cwd=SB)
 script_case("shower-basis-study", "frequency-interpolation", ["shower_basis/study_frequency.py", "e100", 5],
             cwd=SB, notes="needs LIGHTHIT_RTE_CACHE_321 (321-frequency tables, not in the bundle)")
-script_case("shower-basis-study", "benchmark", ["shower_basis_benchmark.py",
-            "--bgvd-model", bundle("bgvd-model"), "--cache", bundle("tables", "rte-cache"),
-            "--g4", lambda: f"e100={bundle('events', 'geant4-electron-100GeV.h5')()}",
-            "--events", "e100:0,5", "--pack", bundle("tables", "ge2-pack"),
-            "--output", str(SB / "benchmark")], report=str(SB / "benchmark" / "summary.json"))
 script_case("shower-basis-track-channel", "muons-cells-vs-basis", ["shower_basis/run_muons.py", "mu100", 0],
             cwd=SB)
 script_case("shower-basis-track-channel", "time-muons", ["shower_basis/time_muons.py",
@@ -61,24 +52,16 @@ for _name, _script in [("angular-system", "run_angular_system_example.py"),
     script_case("angular-solver-checks", _name, [_script, "--output", out("angular-solver-checks", _name)])
 script_case("om-acceptance-legendre", "example", ["run_optical_module_example.py",
             "--output", out("om-acceptance-legendre", "example")])
-script_case("overview-track-example", "example", ["run_overview_example.py",
-            "--output", out("overview-track-example", "example")])
 script_case("directional-om-kernel", "bipolar-identity", ["probe_bipolar_identity.py",
             "--output", out("directional-om-kernel", "bipolar-identity")])
-script_case("directional-om-kernel", "benchmark", ["benchmark_directional.py",
-            "--output", out("directional-om-kernel", "benchmark")])
 script_case("directional-om-kernel", "directionality", ["verify_directionality.py",
             "--output", out("directional-om-kernel", "directionality")])
-script_case("directional-om-kernel", "bgvd-smoke", ["smoke_bgvd_directional.py", "--bgvd",
-            bundle("bgvd-model"), "--output", out("directional-om-kernel", "bgvd-smoke")])
 script_case("event-moments-route", "frequency", ["run_shower_frequency.py", "--input", E100,
             "--output", out("event-moments-route", "frequency")])
 script_case("event-moments-route", "block-channels", ["probe_block_channels.py", "--input", E100,
             "--output", out("event-moments-route", "block-channels")])
 script_case("event-moments-route", "benchmark", ["benchmark_moment_route.py", "--input", E100,
             "--output", out("event-moments-route", "benchmark")])
-script_case("axial-source-route", "fast-compiler", ["benchmark_axial_fast.py", "--input", E100,
-            "--output", out("axial-source-route", "fast-compiler"), "--threads", 1])
 script_case("shower-source-structure", "axis", ["probe_shower_axis.py", "--input", E100,
             "--output", out("shower-source-structure", "axis")])
 script_case("shower-source-structure", "joint-rank", ["probe_shower_joint_rank.py", "--input", E100,

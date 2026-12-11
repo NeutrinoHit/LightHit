@@ -1,8 +1,8 @@
-"""Spectral axial-source basis for order >=2 in hybrid transport.
+"""Spectral axial-source basis for order >=2.
 
-``TransportKernel.transport_hybrid(source, ge2_basis=ShowerBasis())`` combines
-physical-time prompt orders 0+1 with the directional RTE response for order
->=2. The source uses cubic axial slices, transverse moments and retained real
+:func:`transport_hybrid_basis` combines the physical-time prompt orders with
+the directional RTE response for order >=2 (the muon route uses it for slow
+primary pieces). The source uses cubic axial slices, transverse moments and retained real
 angular harmonics. ``Ge2KernelStore`` prepares the radial splines once and
 supports memory-mapped reuse.
 
@@ -452,13 +452,11 @@ def transport_hybrid_basis(kernel, source, basis, *, frequency_nodes=65,
                            near_points="raise"):
     """Prompt orders 0+1 and order >=2 on the axial-slice shower basis.
 
-    The prompt orders and readout grid follow
-    :meth:`TransportKernel.transport_hybrid`; only the order >=2 source is
-    represented on ``basis``.  A long source gets a per-OM local time origin
+    The prompt orders come from :meth:`TransportKernel.transport_prompt`;
+    only the order >=2 source is represented on ``basis``.  A long source gets a per-OM local time origin
     shared by prompt and RTE.  ``representation="cells"`` instead compiles
-    the reference cloud-in-cell lattice of the default hybrid
-    (``KernelConfig.cell_m``) and runs it through the same driver: a
-    validation reference for sources the default hybrid rejects (long muons).
+    the reference cloud-in-cell lattice (``KernelConfig.cell_m``) and runs it
+    through the same driver: a validation reference.
     The optional ``track_uid`` decomposition leaves the prompt calculation
     on all original segments and applies only to ``representation="basis"``.
     ``near_points="exclude"`` (spectral cones only) leaves source points closer

@@ -9,8 +9,8 @@ def build(medium, detector, source=None, *, config=None, method="auto",
 
     Parameters are explicit objects rather than process-global configuration,
     so several media and detector arrays can safely coexist in one program.
-    When ``source`` is supplied, its source type and wavelength support select
-    exactly the cache tables that a later ``kernel.transport(source)`` reads.
+    When ``source`` is supplied, its wavelength support selects the tables
+    that a later transport of it reads.
     """
     kernel = TransportKernel(medium, detector, config)
     return kernel.build(wavelengths_nm, method=method, source=source)

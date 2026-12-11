@@ -74,16 +74,15 @@ def standard_config(cache_directory, *, require=False, bin_ns=5.):
 
 
 def example_sources(detector):
+    """The demonstration sources: a 450 nm laser flash 30 m above the array centre.
+
+    Showers and muons need the prepared route tables of a data bundle
+    (:class:`lighthit.shower.ShowerTransport`, :class:`lighthit.muon.MuonTransport`).
+    """
     centre = lh.describe_geometry(detector).centroid_m
     return {
         "laser": lh.IsotropicFlash.monochromatic(
             centre + np.array([0., 0., 30.]), 1e10, 450.),
-        "track": lh.CherenkovTrack.centered(
-            centre + np.array([15., 0., 0.]), [.25, .15, .956], 20., beta=.999),
-        "shower": lh.SyntheticShower.gaussian(
-            lh.SourcePose(centre + np.array([-12., 8., 0.]),
-                          [.35, -.15, .925], 0.),
-            charged_track_length_m=300., elements=48, seed=7),
     }
 
 
@@ -168,7 +167,7 @@ def parser():
     cache.add_argument("--cache", required=True)
     cache.add_argument("--profile", choices=("quick", "standard"), default="quick")
     cache.add_argument("--clusters", type=int, default=1)
-    cache.add_argument("--sources", nargs="+", choices=("all", "laser", "track", "shower"),
+    cache.add_argument("--sources", nargs="+", choices=("all", "laser"),
                        default=["all"])
     cache.add_argument("--force", action="store_true")
     cache.set_defaults(function=cache_command)
@@ -177,7 +176,7 @@ def parser():
     run.add_argument("--output", required=True)
     run.add_argument("--profile", choices=("quick", "standard"), default="quick")
     run.add_argument("--clusters", type=int, default=1)
-    run.add_argument("--sources", nargs="+", choices=("all", "laser", "track", "shower"),
+    run.add_argument("--sources", nargs="+", choices=("all", "laser"),
                      default=["all"])
     run.add_argument("--allow-empty", action="store_true")
     run.set_defaults(function=run_command)

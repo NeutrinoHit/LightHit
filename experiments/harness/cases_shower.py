@@ -36,21 +36,6 @@ def _route(**changes):
     return make
 
 
-def _hybrid(**options):
-    """TransportKernel.transport_hybrid (the per-band routes) on a shower input."""
-    def make(name):
-        def run(ctx):
-            import lighthit as lh
-            kwargs = dict(options)
-            if kwargs.pop("basis", False):
-                kwargs["ge2_basis"] = lh.ShowerBasis(**kwargs.pop("basis_options", {}))
-            if "prompt" in kwargs:
-                kwargs["prompt_config"] = lh.PromptConfig(**kwargs.pop("prompt"))
-            return ctx.kernel().transport_hybrid(ctx.shower_source(name), **kwargs)
-        return run
-    return make
-
-
 #: idea -> {variant: setting}; one ShowerConfig change per variant
 VARIANTS = {
     # orders 0 and 1 (PromptConfig inside ShowerConfig)
@@ -78,23 +63,11 @@ VARIANTS = {
     # predictor of the zero-frequency order >=2 charge
     "shower-ge2-predictor": {"safety-1": _route(predictor_safety=1.0),
                              "cell-8m": _route(predictor_cell_m=8.0)},
-    # the per-band routes of TransportKernel.transport_hybrid
-    "hybrid-basis-per-band": {"default": _hybrid(basis=True)},
-    "hybrid-cloud-in-cell": {"default": _hybrid()},
-}
-
-NOTES = {
-    "hybrid-basis-per-band": "the previous per-band route; also what NTSim's LightHitTransport calls for a shower when the event "
-                             "route is unavailable or an expert option is set: "
-                             "transport_hybrid(source, frequency_nodes=65, ge2_basis=ShowerBasis("
-                             "track_uid=None, spectral_fusion=False)) with the default PromptConfig",
-    "hybrid-cloud-in-cell": "transport_hybrid(source) with ge2_basis=None: elements compiled per "
-                            "band on the directional tables (the per-band >=2 reference)",
 }
 
 for _idea, _variants in VARIANTS.items():
     for _variant, _make in _variants.items():
         for _name in INPUTS:
             case(_idea, f"{_name}-{_variant}" if _variant != "default" else _name,
-                 reference=f"reference-shower/{_name}", baseline=f"default-shower-route/{_name}",
-                 notes=NOTES.get(_idea, ""))(_make(_name))
+                 reference=f"reference-shower/{_name}",
+                 baseline=f"default-shower-route/{_name}")(_make(_name))

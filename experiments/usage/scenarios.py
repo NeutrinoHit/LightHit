@@ -3,7 +3,7 @@
 
     python experiments/usage/scenarios.py SCENARIO [--out DIR]
 
-Scenarios: shower, muon, event, event-stopping-muon, laser, prompt, hybrid
+Scenarios: shower, muon, event, event-stopping-muon, laser, prompt
 (see SCENARIOS). One process per scenario, so every record holds only what
 that route executes. The record goes to experiments/results/usage/<name>.json.
 """
@@ -82,16 +82,10 @@ def prompt():
     return kernel.transport_prompt(I.electron(kernel))
 
 
-def hybrid():
-    from harness import inputs as I
-    kernel = I.route_kernel()
-    return kernel.transport_hybrid(I.electron(kernel))
-
-
 SCENARIOS = {"shower": shower, "muon": muon, "event": event,
              "event-stopping-muon": event_stopping_muon,
              "event-muon-near-om": event_muon_near_om, "laser": laser,
-             "prompt": prompt, "hybrid": hybrid}
+             "prompt": prompt}
 
 
 def main():

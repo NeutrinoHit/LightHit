@@ -53,7 +53,6 @@ def config(directory, **changes):
 
 
 FLASH = lh.IsotropicFlash.monochromatic([0., 0., 0.], 1e5, 450.)
-TRACK = lh.CherenkovTrack([0, 0, -1], [0, 0, 1], 1., beta=.99)
 
 
 def as_legacy(kernel, kind):
@@ -143,7 +142,6 @@ def test_other_settings_never_match_a_stored_table(tmp_path):
 def test_legacy_directional_tables_and_ge2_pack_are_adopted(tmp_path):
     pytest.importorskip("numba")
     builder = model().kernel(config(tmp_path, angular_backend="auto"))
-    expected = builder.transport(TRACK, method="track")
     store = builder.ge2_kernel_store()
     store.bundle(builder, [0, 1])
     store.save(tmp_path / "pack")
@@ -157,8 +155,10 @@ def test_legacy_directional_tables_and_ge2_pack_are_adopted(tmp_path):
 
     reader = model("another label").kernel(
         config(tmp_path, angular_backend="auto", cache_policy="require"))
-    response = reader.transport(TRACK, method="track")
-    np.testing.assert_array_equal(response.spectrum_pe, expected.spectrum_pe)
+    for wavelength in reader.wavelength.wavelength_nm:
+        np.testing.assert_array_equal(
+            reader._directional_cache_for(float(wavelength)).coefficients,
+            builder._directional_cache_for(float(wavelength)).coefficients)
     loaded = reader.ge2_kernel_store(tmp_path / "pack")
     bundle = loaded.bundle(reader, [0, 1])
     assert isinstance(bundle["coefficients"], np.memmap)
@@ -191,11 +191,10 @@ def test_model_file_round_trip_is_bit_identical(tmp_path):
         np.testing.assert_array_equal(loaded.detector.identifiers[name], value)
     np.testing.assert_array_equal(loaded.detector.spectral_efficiency.wavelength_knots_nm,
                                   original.detector.spectral_efficiency.wavelength_knots_nm)
-    for source, method in ((FLASH, "isotropic"), (TRACK, "track")):
-        a = original.kernel(config(tmp_path / "a", angular_backend="auto")).transport(source, method=method)
-        b = loaded.kernel(config(tmp_path / "b", angular_backend="auto")).transport(source, method=method)
-        np.testing.assert_array_equal(a.spectrum_pe, b.spectrum_pe)
-        np.testing.assert_array_equal(a.components_pe, b.components_pe)
+    a = original.kernel(config(tmp_path / "a", angular_backend="auto")).transport(FLASH)
+    b = loaded.kernel(config(tmp_path / "b", angular_backend="auto")).transport(FLASH)
+    np.testing.assert_array_equal(a.spectrum_pe, b.spectrum_pe)
+    np.testing.assert_array_equal(a.components_pe, b.components_pe)
     # The second model reads the first model's tables.
     names = sorted(p.name for p in (tmp_path / "a").glob("*.npz"))
     assert names == sorted(p.name for p in (tmp_path / "b").glob("*.npz"))

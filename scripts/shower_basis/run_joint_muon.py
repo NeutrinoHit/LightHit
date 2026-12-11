@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """One-core complete muon event: independent screening and all collision orders.
 
-The joint route uses reusable optical atlases and numerical local sources. The
-reference route reruns the current original-source smart transport. Previous
+The joint route uses reusable optical atlases and numerical local sources. Previous
 fine results can be read for comparison only after the timed calculation ends.
 Saved G4 production and optical cache construction are excluded from timing.
 """
@@ -76,7 +75,7 @@ def compare_response(response, reference_path, global_ids):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--energy', type=int, choices=(300, 1000, 3000), default=1000)
-    parser.add_argument('--mode', choices=('joint', 'reference'), default='joint')
+    parser.add_argument('--mode', choices=('joint',), default='joint')
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--receiver-indices', type=int, nargs='+', help='Global OM indices; bounded debug only')
     parser.add_argument('--source', type=Path)
@@ -105,7 +104,6 @@ def main():
     parser.add_argument('--ge2-z-step-m', type=float, default=.25)
     parser.add_argument('--ge2-tau-step-ns', type=float, default=.5)
     parser.add_argument('--ge2-transverse-step-m', type=float, default=.1)
-    parser.add_argument('--reference-ballistic-method',choices=('interval','quadrature'),default='interval')
     parser.add_argument('--ring-nodes', type=int, default=96)
     parser.add_argument('--first-chunk-elements', type=int, default=4096)
     parser.add_argument('--threshold-pe', type=float, default=.01)
@@ -122,7 +120,7 @@ def main():
     import ntsim
     from ntsim.LightTransport import bgvd_model_from_ntsim
     from lighthit.muon.positive_fluence import PositiveFluenceAtlas
-    from lighthit.muon.adaptive_screen import AdaptiveScreenConfig, transport_smart_muon
+    from lighthit.muon.adaptive_screen import AdaptiveScreenConfig
     from lighthit.muon.joint_muon import JointMuonConfig, transport_joint_muon
     from lighthit.experimental.joint_first_atlas import UniversalFirstCDFAtlas, evaluate_photon_histogram_atlas
     from lighthit.muon.joint_source import compile_photon_histogram
@@ -132,7 +130,7 @@ def main():
     from lighthit.muon.ge2_charge_beta_atlas import Ge2ChargeBetaAtlas
     from lighthit.muon.universal_primary import subset_kernel
     from lighthit.ballistic_interval import ballistic_interval
-    from probe_positive_map_screen import group_elements, query_groups, preview_ballistic
+    from probe_positive_map_screen import group_elements, query_groups
     from run_positive_map_fine import acceptance_maximum
     if numba.get_num_threads() != 1:
         parser.error('NUMBA_NUM_THREADS=1 required for comparable timings')
@@ -244,13 +242,8 @@ def main():
     factors = kernel.detector.effective_area_m2*acceptance_maximum(kernel)
     scattered = estimate['charge']*factors[:, None]
     sigma = estimate['sigma_sum']*factors[:, None]
-    # Joint replaces this exact direct-charge column itself. Legacy selection needs it now.
-    if args.mode=='joint':
-        q0=np.zeros(len(global_ids))
-    elif args.reference_ballistic_method=='interval':
-        q0=ballistic_interval(kernel,source).charge_pe
-    else:
-        q0=preview_ballistic(kernel,source,'spectral-fused')
+    # Joint replaces this exact direct-charge column itself.
+    q0=np.zeros(len(global_ids))
     coarse_charge = np.column_stack((q0, scattered))
     forced = (estimate['nearest_source_m'] < 3) | ((sigma.sum(1) > .25*scattered.sum(1))
         & (q0+scattered.sum(1)+4*sigma.sum(1) >= args.threshold_pe/8))
@@ -271,18 +264,12 @@ def main():
                                   ge2_operator=args.ge2_operator,
                                   ge2_z_step_m=args.ge2_z_step_m,ge2_tau_step_ns=args.ge2_tau_step_ns,
                                   ge2_transverse_step_m=args.ge2_transverse_step_m)
-    if args.mode == 'joint':
-        response = transport_joint_muon(kernel, source, ancestry, preview=preview,
-            primary_first_store=first, primary_ge2_store=ge2, ge2_store=ge2_store,
-            joint_first_atlas=first_cdf, config=joint_config, screen_config=screen, progress=progress,
-            primary_options=dict(ge2_beta_atlas=ge2_beta, first_beta_atlas=first_beta,
-                direct_ge2_quadrature='filon', q1_charge_gauss_order=6,
-                fallback_pack=args.ge2_pack))
-    else:
-        response = transport_smart_muon(kernel, source, ancestry, preview=preview,
-            first_pack_directory=None, frequency_nodes=65, screen_config=screen,
-            prompt_config=lh.PromptConfig(screen=False,batch_charge_tolerance_pe=1e-6,
-                                         ballistic_method=args.reference_ballistic_method))
+    response = transport_joint_muon(kernel, source, ancestry, preview=preview,
+        primary_first_store=first, primary_ge2_store=ge2, ge2_store=ge2_store,
+        joint_first_atlas=first_cdf, config=joint_config, screen_config=screen, progress=progress,
+        primary_options=dict(ge2_beta_atlas=ge2_beta, first_beta_atlas=first_beta,
+            direct_ge2_quadrature='filon', q1_charge_gauss_order=6,
+            fallback_pack=args.ge2_pack))
     elapsed, cpu_seconds = perf_counter()-start, process_time()-cpu
     response.save(args.output/'response.npz')
     # Supplemental global OM IDs make restricted debug results comparable to full runs.
@@ -305,7 +292,6 @@ def main():
         source_and_cache_sha256=provenance,
         process_peak_mib=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss/(2**20 if sys.platform == 'darwin' else 2**10),
         joint_config=asdict(joint_config) if args.mode == 'joint' else None,
-        reference_ballistic_method=args.reference_ballistic_method if args.mode=='reference' else None,
         metadata=response.metadata, fine_reference_loaded_after_transport=args.compare is not None,
         comparison=compare_response(response, args.compare, global_ids) if args.compare else None)
     (args.output/'report.json').write_text(json.dumps(report, indent=2, default=str))

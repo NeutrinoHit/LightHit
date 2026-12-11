@@ -10,6 +10,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import numpy as np
 from common import lh, model, config, shower
+from lighthit.shower_basis import transport_hybrid_basis
 
 kind, event = sys.argv[1], int(sys.argv[2])
 position = [float(v) for v in sys.argv[3:6]]
@@ -21,7 +22,7 @@ out = {}
 for name, basis in (("basis", lh.ShowerBasis()), ("hybrid", None)):
     path = f"pose_{name}_{kind}_{event}.npz"
     started = time.time()
-    response = k.transport_hybrid(source, frequency_nodes=65, ge2_basis=basis)
+    response = transport_hybrid_basis(k, source, frequency_nodes=65, basis=basis)
     np.savez(path, charge=response.charge_components_pe, bins=response.components_pe,
              active=response.active, origin=response.time_origin_ns)
     out[name] = dict(np.load(path))

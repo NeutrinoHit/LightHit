@@ -151,11 +151,3 @@ def adaptive_candidates(preview, detector, threshold, evaluate, config=None, ext
         inactivity_certified=False,
         guarantee_scope='empirical preview with sentinels and observed-error reopening; no unseen-peak guarantee')
 
-
-def __getattr__(name):
-    # The earlier reference route lives in lighthit.experimental.smart_muon.
-    """Resolve ``transport_smart_muon`` from its experimental module on demand."""
-    if name == 'transport_smart_muon':
-        from ..experimental.smart_muon import transport_smart_muon
-        return transport_smart_muon
-    raise AttributeError(name)
