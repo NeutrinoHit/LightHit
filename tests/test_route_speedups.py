@@ -8,13 +8,13 @@ pytest.importorskip("numba")
 
 
 def test_cell_index_orders_cells_as_numpy_unique():
-    from lighthit.emission_cells import _cell_index
+    from lighthit.emission_cells import cell_index
     rng = np.random.default_rng(3)
     key = np.stack([rng.integers(-3, 4, 5000), rng.integers(0, 2, 5000),
                     rng.integers(-2**40, 2**40, 5000) // 2**38,   # wide range: no packing
                     rng.integers(0, 3, 5000)], axis=1).astype(np.int64)
     expected = np.unique(key, axis=0, return_inverse=True)[1].ravel()
-    np.testing.assert_array_equal(_cell_index(key), expected)
+    np.testing.assert_array_equal(cell_index(key), expected)
 
 
 def test_deposit_does_not_depend_on_the_channel_blocks():

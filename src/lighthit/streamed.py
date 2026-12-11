@@ -126,7 +126,8 @@ class StreamPlan:
         reach = float(np.max(np.min(distance, axis=1))) * max(group - 1.0, 0.0) / C_VACUUM_M_PER_NS
         margin = int(np.ceil((reach + float(early_margin_ns)) / width)) + 1
         num = ring_numerics(ring)
-        centre, ax, u, v = frame.vectors()
+        vectors = frame.vectors()
+        centre, ax, u, v = vectors.centre_m, vectors.axis, vectors.u, vectors.v
         level = cells.levels[0]
         c = np.ascontiguousarray
         arrays = dict(

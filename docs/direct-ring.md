@@ -127,11 +127,12 @@ the light of e- showers of 1 and 10 GeV in cos to the primary, half L1, from
 1.9-2.1 % by the chords to 0.46-0.66 %). Each step adds `r' d` to the mean
 direction and `(1 - 3b) d d^T + b I` (`b = r'/kappa`) to the second moments of
 its cell, so the stencil carries this spread. Cells are found by hashing their integer keys
-(`emission_cells._cell_index`, the order of `np.unique(axis=0)`): 3.6 s for
+(`emission_cells.cell_index`, the order of `np.unique(axis=0)`): 3.6 s for
 the 4.2 million steps of e 10 TeV (Mac, one thread; 14.6 s with
 `np.unique`). The cells replace the steps for orders 1 and >=2 only
 when they have at most half as many elements (`min_reduction = 2`); order 0
-and the time origins always use the steps. Order 0 is not computed from cells:
+and the time origins always use the steps. The method step by step with its figures:
+`lighthit.emission_cells` and docs/sources-and-models.md, "Step by step". Order 0 is not computed from cells:
 at one OM it depends on the step directions on the scale of the OM's angular
 size (0.17-0.31 degree at 40-75 m).
 
