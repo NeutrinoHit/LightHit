@@ -9,6 +9,7 @@ import argparse,json
 from pathlib import Path
 from time import perf_counter,process_time
 import numpy as np
+from lighthit.constants import C_VACUUM_M_PER_NS
 from numpy.polynomial.legendre import leggauss
 
 
@@ -18,7 +19,7 @@ def probe_mini_atlas(args,factory,omega,clock,real_look,a,b,coefficient,sample,o
     from scipy.interpolate import CubicSpline
     impacts=np.asarray(args.impact_nodes,float)
     edges=np.linspace(-300.,300.,int(np.ceil(600/args.panel_m))+1)
-    front=float(np.sqrt((sample['group_index'][len(sample['group_index'])//2]/.299792458)**2-clock**2))
+    front=float(np.sqrt((sample['group_index'][len(sample['group_index'])//2]/C_VACUUM_M_PER_NS)**2-clock**2))
     factory(30.,np.array([[0.,0.,1.]]))(np.array([0.,1.]))
     wall=perf_counter();cpu=process_time()
     if args.reuse_atlas:
@@ -189,7 +190,7 @@ def main():
     if not np.array_equal(w.wavelength_nm,lam):raise ValueError('wavelength order mismatch')
     sample=model.medium.sample(lam)
     if not np.allclose(sample['absorption_per_m'],bundle['absorption'],rtol=1e-12,atol=0):raise ValueError('cache/model absorption mismatch')
-    if not np.allclose(.299792458/sample['group_index'],bundle['speed'],rtol=1e-12,atol=0):raise ValueError('cache/model group velocity mismatch')
+    if not np.allclose(C_VACUUM_M_PER_NS/sample['group_index'],bundle['speed'],rtol=1e-12,atol=0):raise ValueError('cache/model group velocity mismatch')
     fit=fit_primary_polyline(source,phase_indices=sample['phase_index'])
     pieces=fit.elements;pos=model.detector.positions_m[args.om_index]
     rel=pos-pieces.start_m; along=np.sum(rel*pieces.direction,axis=1)
@@ -237,7 +238,7 @@ def main():
             offline_cpu_seconds=cpu,offline_wall_seconds=wall,nbytes=row.prefix.nbytes+row.integrated_coefficients.nbytes)
     a=z;b=z-pieces.length_m[index]
     midpoint_time=pieces.start_ns[index]+z*clock
-    origin=midpoint_time+rho*np.sqrt(float(np.min(sample['group_index']))**2-1)/.299792458
+    origin=midpoint_time+rho*np.sqrt(float(np.min(sample['group_index']))**2-1)/C_VACUUM_M_PER_NS
     coefficient=pieces.coefficient0[index]/pieces.length_m[index]
     qs={name:row.segment(a,b,closest_time_ns=midpoint_time-origin,coefficient0_per_m=coefficient)
         for name,row in primitives.items()}

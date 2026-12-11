@@ -40,6 +40,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Iterator, Mapping
+from typing import Any
 
 import numpy as np
 
@@ -49,7 +51,7 @@ import numpy as np
 RTOL = 1e-9
 
 
-def fingerprint(values, *, allow_nan: bool = True) -> str:
+def fingerprint(values: Any, *, allow_nan: bool = True) -> str:
     """SHA-256 of ``values`` written as the tables write them (step 1 of the module docstring).
 
     Parameters
@@ -73,7 +75,7 @@ def fingerprint(values, *, allow_nan: bool = True) -> str:
     return hashlib.sha256(text.encode()).hexdigest()
 
 
-def _leaves(value, prefix=""):
+def _leaves(value: Any, prefix: str = "") -> Iterator[tuple[str, Any]]:
     """Pairs (key path, value) of a nested dict, in sorted order (step 2)."""
     if isinstance(value, dict):
         for key in sorted(value):
@@ -82,7 +84,7 @@ def _leaves(value, prefix=""):
         yield prefix, value
 
 
-def same_values(actual, expected, *, rtol: float = RTOL) -> bool:
+def same_values(actual: Mapping, expected: Mapping, *, rtol: float = RTOL) -> bool:
     r"""Whether two parameter sets agree to ``rtol`` (step 3 of the module docstring).
 
     Parameters
@@ -95,6 +97,7 @@ def same_values(actual, expected, *, rtol: float = RTOL) -> bool:
     Returns
     -------
     bool
+        True when the keys agree and every leaf agrees within ``rtol``.
 
     Example
     -------

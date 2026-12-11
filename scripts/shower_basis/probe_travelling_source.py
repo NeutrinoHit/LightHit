@@ -11,6 +11,7 @@ from pathlib import Path
 from dataclasses import replace
 from time import process_time,perf_counter
 import numpy as np
+from lighthit.constants import C_VACUUM_M_PER_NS
 
 
 def main():
@@ -80,7 +81,7 @@ def main():
         np.add.at(mark,lo,1);np.add.at(mark,hi,-1)
         return (np.cumsum(mark[:-1])>0)[np.searchsorted(grid,points[:,0])]
     for cell in a.cells_m:
-        for slope in ([1/.299792458] if a.local_radius_m or a.travelling_only else [0.,1/.299792458]):
+        for slope in ([1/C_VACUUM_M_PER_NS] if a.local_radius_m or a.travelling_only else [0.,1/C_VACUUM_M_PER_NS]):
             options=dict(degree=32,azimuthal_degree=4,cell_m=cell,axial_order=3,
                 transverse='stencil',stencil_m=.2,stencil_threshold_m=.03,frame=frame,
                 time_step_ns=a.time_step_ns,time_deposit='cubic',channel_dtype=np.dtype(a.channel_dtype),

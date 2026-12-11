@@ -10,9 +10,9 @@ from dataclasses import replace
 from copy import copy
 from time import perf_counter,process_time
 import numpy as np
+from lighthit.constants import C_VACUUM_M_PER_NS as C
 from _atomic import savez,write_json
 
-C=.299792458
 TRAIN_LOOKS=np.array([[-.68,np.sqrt(1-.68**2),0.],[.23,.61,np.sqrt(1-.23**2-.61**2)],[0.,0.,1.]])
 TEST_LOOKS=np.array([[.8,0.,.6],[-.3,.4,np.sqrt(.75)],[0.,0.,-1.]])
 

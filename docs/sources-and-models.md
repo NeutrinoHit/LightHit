@@ -98,9 +98,8 @@ scattering `mu_s`, the Henyey-Greenstein anisotropy `g`, the group index `n_g`
 docstring gives the model with its formulas: free path `mu_t exp(-mu_t r)`,
 `mu_t = mu_a + mu_s`; phase function
 `p(cos theta) = (1 - g^2) / (4 pi (1 + g^2 - 2 g cos theta)^(3/2))`
-(`lighthit.single.hg_phase`); `n_g = n - lambda dn/dlambda`. In the Baikal
-model `n` is a polynomial of degree 6 in `lambda`, and the stored `n_g`
-satisfies this relation to `1e-12` (`tests/test_medium.py`).
+(`lighthit.single.hg_phase`); `n_g = n - lambda dn/dlambda`. The stored `n_g`
+of the Baikal model satisfies this relation (`tests/test_medium.py`).
 `lighthit.model` holds the tables over the wavelength (`SpectralMedium`), the
 Gauss-Legendre rule over the wavelength (`WavelengthQuadrature`) and the OMs
 (`DetectorArray`: a photon counts with `A a(cos eta) eps(lambda)`).
@@ -109,7 +108,11 @@ counted; `lighthit.vmf` the von Mises-Fisher spread of a step direction.
 
 `notebooks/water_and_om.ipynb` goes through the Baikal-GVD model of the data
 bundle with `lighthit.figures.medium` and `lighthit.figures.vmf`.
-The figures of the water and the OM (attenuation lengths, phase function, refractive indices, spectral quadrature, angular acceptance and spectral efficiency) come from the Baikal-GVD calibration of the data bundle, which is not public; `python scripts/figures.py water_and_om` renders them locally into `docs/figures/water_and_om/`. The figures of the vMF spread:
+The figures of the water and the OM (attenuation lengths, phase function,
+refractive indices, spectral quadrature, angular acceptance and spectral
+efficiency) come from the Baikal-GVD calibration of the data bundle, which is
+not public; `python scripts/figures.py water_and_om` renders them locally into
+`docs/figures/water_and_om/`. The figures of the vMF spread:
 
 | Step | Figure |
 |---|---|

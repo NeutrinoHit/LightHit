@@ -73,3 +73,63 @@ def test_not_an_hdf5_file(tmp_path):
     path.write_bytes(b"not an hdf5 file at all")
     with pytest.raises(ValueError):
         File(path)
+
+
+def _compound_message(reader, name):
+    """Position and size of the datatype message of the dataset ``name`` in the root group."""
+    from lighthit.hdf5_minimal import MESSAGE_DATATYPE
+    entry = reader._group_links(reader.root)[name]
+    return reader._object_header(entry["header"]).one(MESSAGE_DATATYPE)
+
+
+def _recode_compound(raw, position, version):
+    """A version-1 compound datatype message re-encoded as ``version`` 2 or 3.
+
+    Section IV.A.2.d of the HDF5 File Format Specification 3.0: in version 2
+    the name is NUL-padded to a multiple of 8 bytes and followed by a 4-byte
+    offset; in version 3 the name is not padded and the offset takes the
+    fewest bytes that hold the compound size.
+    """
+    members = int.from_bytes(raw[position + 1:position + 3], "little")
+    size = int.from_bytes(raw[position + 4:position + 8], "little")
+    out = bytearray([(version << 4) | 6]) + raw[position + 1:position + 8]
+    cursor = position + 8
+    for _ in range(members):
+        name_end = raw.index(b"\0", cursor)
+        name = bytes(raw[cursor:name_end + 1])
+        padded_end = cursor + (name_end - cursor + 8) // 8 * 8
+        offset = int.from_bytes(raw[padded_end:padded_end + 4], "little")
+        member = padded_end + 4 + 1 + 3 + 4 + 4 + 16
+        # the members here are fixed- and floating-point: 8 bytes of head and 4 or 12 of properties
+        member_end = member + 8 + (4 if raw[member] & 0x0F == 0 else 12)
+        if version == 2:
+            out += name.ljust((len(name) + 7) // 8 * 8, b"\0") + offset.to_bytes(4, "little")
+        else:
+            width = max(1, (size.bit_length() + 7) // 8)
+            out += name + offset.to_bytes(width, "little")
+        out += raw[member:member_end]
+        cursor = member_end
+    return bytes(out)
+
+
+@pytest.mark.parametrize("version", [2, 3])
+def test_compound_datatype_versions_2_and_3(tmp_path, version):
+    # a version-1 compound written by libhdf5, re-encoded by hand; h5py reads the
+    # re-encoded file too, so the encoding follows the specification
+    path = tmp_path / "compound.h5"
+    expected = steps(50)
+    with h5py.File(path, "w", libver="earliest") as f:
+        f.create_dataset("tracks", data=expected)
+    raw = bytearray(path.read_bytes())
+    position, body_size = _compound_message(File(path), "tracks")
+    assert raw[position] >> 4 == 1
+    message = _recode_compound(raw, position, version)
+    assert len(message) <= body_size
+    raw[position:position + body_size] = message.ljust(body_size, b"\0")
+    recoded = tmp_path / f"compound-v{version}.h5"
+    recoded.write_bytes(bytes(raw))
+    with h5py.File(recoded, "r") as f:
+        np.testing.assert_array_equal(f["tracks"][()], expected)
+    values = File(recoded).dataset("tracks")
+    assert values.dtype == expected.dtype
+    np.testing.assert_array_equal(values, expected)

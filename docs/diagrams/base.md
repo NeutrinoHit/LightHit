@@ -56,6 +56,10 @@ classDiagram
     subset()
     entry_distance()
   }
+  class RadialRange {
+    low_m : float
+    high_m : float
+  }
   class GeometryRegion {
     modules : int
     centroid_m : np.ndarray
@@ -77,6 +81,10 @@ classDiagram
     as_dict()
   }
   DetectorGeometrySummary --> GeometryRegion
+  class DirectionMoments {
+    mean_cosine : np.ndarray
+    transverse_second_moment : np.ndarray
+  }
   class ObjectHeader {
     messages : dict
     one()

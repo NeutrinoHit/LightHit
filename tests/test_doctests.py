@@ -6,8 +6,8 @@ import pytest
 
 #: Modules whose docstring examples are checked.
 MODULES = ["constants", "_version", "_memory", "_portable", "medium", "model", "receiver",
-           "geometry", "vmf", "hdf5_minimal", "shower_nodes", "g4_source", "sources",
-           "emission_cells", "figures.sources", "figures.emission_cells"]
+           "geometry", "vmf", "hdf5_minimal", "shower_nodes", "figures.medium", "figures.vmf",
+           "g4_source", "sources", "emission_cells", "figures.sources", "figures.emission_cells"]
 
 
 @pytest.mark.parametrize("name", MODULES)
