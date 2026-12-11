@@ -29,6 +29,8 @@ class SourcePacket:
         indices = np.sort(self.indices)
         names = ("start_m", "direction", "length_m", "coefficient0", "coefficient2",
                  "beta", "start_ns", "end_ns", "row_index", "uid")
+        if elements.direction_kappa is not None:
+            names += ("direction_kappa",)
         return replace(elements, **{name: getattr(elements, name)[indices] for name in names})
 
 
