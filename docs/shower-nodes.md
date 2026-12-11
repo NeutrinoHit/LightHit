@@ -78,6 +78,23 @@ Steps stay steps (with their own spread) when a node cannot hold them:
 `metadata["direct"]["nodes"]` reports the counts of nodes and kept steps, the
 axis and the settings.
 
+## Step by step
+
+`notebooks/shower_nodes.ipynb` runs the method step by step on a stored Geant4
+electron of 100 GeV and draws every step with `lighthit.figures.shower_nodes`.
+Its figures (`scripts/figures.py shower_nodes`):
+
+| Step | Figure |
+|---|---|
+| 1-3. axis, placement, kept steps | ![](figures/shower_nodes/01-steps-on-axis.png) |
+| 3. lag behind the front | ![](figures/shower_nodes/02-front-lag.png) |
+| 2. light per slice and bin | ![](figures/shower_nodes/03-light-profile.png) |
+| 4-5. moments of one cell | ![](figures/shower_nodes/04-cell-moments.png) |
+| 6. node times | ![](figures/shower_nodes/05-node-times.png) |
+| 7. light of nodes and steps | ![](figures/shower_nodes/06-node-light.png) |
+
+Classes and calls of the module: [diagrams/shower-nodes.md](diagrams/shower-nodes.md).
+
 ## Why only order 0
 
 The node directions are wide (`kappa` down to 1). Order 0 integrates a wide

@@ -27,6 +27,7 @@ accelerate = ["numba>=0.61"]
 viewer = ["plotly>=5"]
 demo = ["numba>=0.61", "plotly>=5"]
 validation = ["numba>=0.61", "matplotlib>=3.8"]
+figures = ["matplotlib>=3.8", "nbformat>=5", "nbclient>=0.10"]
 test = ["pytest>=8"]
 dev = ["pytest>=8", "build>=1"]
 

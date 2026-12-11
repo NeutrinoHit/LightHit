@@ -10,6 +10,9 @@ documentation is not part of the PyPI package.
 
 | Page | Content |
 |---|---|
+| [code-style.md](code-style.md) | how the code is written: module and function docstrings with formulas, names, tests, figures, notebooks, diagrams; acceptance of a rewritten module |
+| `diagrams/` | classes and calls of every layer, drawn from the code by `scripts/diagrams.py` |
+| `figures/` | figures of the steps of every method, rendered from `notebooks/` by `scripts/figures.py` |
 | `computation.md` | what each number of a response means and how it is computed: orders, inactive OMs, wavelengths, tables and their checks, radial range, OM selection, the photon Monte-Carlo comparison |
 | `transport-kernel.md` | `TransportKernel` and `KernelConfig`: tables, cache keys, `build()`, the order >=2 pack, `transport` / `transport_prompt` / `transport_hybrid`, responses, readout |
 | `receiver-first-entry.md` | geometry-only first-scattering profiles at the glass, for building finite-receiver tables; not yet used by default transport |
