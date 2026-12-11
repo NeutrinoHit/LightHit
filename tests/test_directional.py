@@ -7,7 +7,7 @@ from scipy.special import eval_legendre
 
 import lighthit as lh
 from lighthit.ballistic import acceptance_from_coefficients, ballistic_directional
-from lighthit.cache import CacheGrid, ResponseCache, acceptance_coefficients
+from lighthit.cache import CacheGrid, acceptance_coefficients
 from lighthit.directional import (CouplingTable, DirectionalCache,
                                   acceptance_bandwidth, clebsch_gordan,
                                   directional_response, real_rotation_rows,
@@ -17,7 +17,7 @@ from lighthit.medium import Medium
 from lighthit.experimental import directional_reference as ref
 from lighthit.axial_source import (AxialSource, AxisFrame,
                                                 channel_index)
-from lighthit.event_moments import real_spherical_harmonics
+from lighthit.axial_source import real_spherical_harmonics
 
 DEGREE = 6
 ACCEPTANCE_DEGREE = 3
@@ -47,11 +47,6 @@ def cache(grid):
 def isotropic_cache(grid):
     return DirectionalCache.build(medium(), settings(), grid, 0,
                                   radial_phase="flight")
-
-
-@pytest.fixture(scope="module")
-def legacy_cache(grid):
-    return ResponseCache.build(medium(), settings(), grid, radial_phase="flight")
 
 
 def axis_frame(axis, centre=(0.0, 0.0, 0.0)):
@@ -166,14 +161,6 @@ def test_rotation_rows_carry_harmonics_between_frames():
 
 # ------------------------------------------------------------------ cache
 
-def test_lambda_zero_cache_is_the_existing_multipole_cache(isotropic_cache,
-                                                           legacy_cache):
-    ell = np.arange(DEGREE + 1)
-    expected = legacy_cache.moments / np.sqrt(2 * ell + 1)[None, None, :, None]
-    got = isotropic_cache.coefficients[:, :, :, 0, :]
-    assert np.max(np.abs(got - expected)) / np.max(np.abs(expected)) < 1e-12
-
-
 def test_directional_cache_contains_the_isotropic_one_unchanged(cache,
                                                                 isotropic_cache):
     """No new cost is paid by the degrees the old kernel already had."""
@@ -197,31 +184,6 @@ def test_cache_refuses_out_of_range_radii(cache):
 
 
 # ------------------------------------------------------------------ apply
-
-def test_constant_acceptance_reduces_to_the_m_zero_contraction(isotropic_cache,
-                                                               legacy_cache):
-    """Isotropic acceptance gives strictly the old result, to the last bit."""
-    omega = isotropic_cache.grid.omega_per_ns
-    frame = axis_frame([0.3, -0.4, 0.86])
-    source = cone_source(frame, omega, cells=3, seed=5, azimuthal_degree=2)
-    receivers = np.array([[6.0, 4.0, 14.0], [-9.0, 2.0, 5.0]])
-    looks = np.array([[0.0, 0.0, 1.0], [1.0, 0.0, 0.0]])
-    got = directional_response(isotropic_cache, source, receivers, looks,
-                               np.array([4 * np.pi]), source_omega_per_ns=omega)
-    points = source.points_m()
-    expected = np.zeros_like(got)
-    for index, receiver in enumerate(receivers):
-        vectors = receiver[None, :] - points
-        radii = np.linalg.norm(vectors, axis=1)
-        harmonics = real_spherical_harmonics(DEGREE, frame.rotate(vectors))
-        moments = legacy_cache.moments_at(radii)
-        for column, (flat, l) in enumerate(zip(source.kept, source.channel_degree)):
-            weight = harmonics[:, flat] * (4 * np.pi / (2 * l + 1))
-            expected[:, index] += np.einsum(
-                "p,wpo,pw->wo", weight, moments[:, :, l, :],
-                source.channels[:, column, :])
-    assert np.max(np.abs(got - expected)) / np.max(np.abs(expected)) < 1e-12
-
 
 def test_production_matches_the_khat_quadrature_reference(cache):
     omega = cache.grid.omega_per_ns
@@ -448,7 +410,7 @@ def detector(acceptance):
     return lh.DetectorArray(
         [[10., 0., 0.], [0., 14., 0.]], [[-1., 0., 0.], [0., -1., 0.]], .05,
         acceptance, lambda w: np.ones_like(np.asarray(w, float)) * .2,
-        identifiers={"om": [1, 2]})
+        identifiers={"om": [1, 2]}, receiver_surface=lh.SphereSurface(.2))
 
 
 def small_config(tmp_path, **kwargs):
@@ -486,45 +448,14 @@ def directional_kernel(tmp_path, **kwargs):
         small_config(tmp_path, **kwargs))
 
 
-def isotropic_kernel(tmp_path, **kwargs):
-    return lh.TransportKernel(
-        spectral_medium(),
-        detector(lambda x: np.ones_like(np.asarray(x, float))),
-        small_config(tmp_path, **kwargs))
-
-
-def test_build_makes_only_the_tables_the_method_will_read(tmp_path):
-    """The old build() made the m = 0 tables and auto then ignored them."""
-    directional = directional_kernel(tmp_path)
-    assert directional.cache_kinds("auto") == ("directional",)
-    assert directional.cache_kinds("isotropic") == ("multipole",)
-    assert directional.cache_kinds("all") == ("multipole", "directional")
-    directional.build()
-    # the tables are on disk; the >=2 pack built from them holds their >=2 part
-    assert len(directional.ge2_kernel_store()) == 1
-    assert directional._caches == {}
-    assert not list(tmp_path.glob("transport-*.npz"))
+def test_build_makes_the_directional_tables(tmp_path):
+    """One first-entry directional table per wavelength node, and its >=2 pack."""
+    kernel = directional_kernel(tmp_path)
+    kernel.build()
+    assert len(kernel.ge2_kernel_store()) == 1
     assert len(list(tmp_path.glob("directional-*.npz"))) == 2
-
-    isotropic = isotropic_kernel(tmp_path)
-    assert isotropic.cache_kinds("auto") == ("multipole",)
-    assert isotropic.cache_kinds("directional") == ("directional",)
-    isotropic.build()
-    assert isotropic._directional_caches == {}
-    assert len(isotropic._caches) == 2
-
-    both = directional_kernel(tmp_path)
-    both.build(method="all")
-    assert len(both._caches) == 2 and len(both.ge2_kernel_store()) == 1
-
-    # a source resolves the choice exactly rather than by guessing
-    flash = directional_kernel(tmp_path)
-    flash.build(source=lh.IsotropicFlash.broadband(
-        [0, 0, 0], 1e5, lambda w: np.ones_like(np.asarray(w, float))))
-    assert flash._directional_caches == {} and len(flash._caches) == 2
-
-    with pytest.raises(ValueError, match="unknown method"):
-        both.cache_kinds("nonsense")
+    assert sorted(p.name for p in tmp_path.glob("*.npz")) == sorted(
+        p.name for p in tmp_path.glob("directional-*.npz"))
 
 
 def test_building_for_a_monochromatic_flash_builds_its_one_line(tmp_path):
@@ -538,12 +469,12 @@ def test_building_for_a_monochromatic_flash_builds_its_one_line(tmp_path):
     kernel.transport(laser)
     # the transport must find the table already there, not build a third one
     assert sorted(path.name for path in tmp_path.glob("*.npz")) == built
-    assert len(kernel._caches) == 1
+    assert len(kernel._directional_caches) == 1
 
     # an explicit wavelength list still wins over what the source implies
     explicit = directional_kernel(tmp_path)
     explicit.build([420.0, 470.0], source=laser)
-    assert len(explicit._caches) == 2
+    assert len(explicit._directional_caches) == 2
 
 
 def test_clebsch_gordan_survives_a_large_source_degree():

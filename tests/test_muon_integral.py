@@ -141,13 +141,16 @@ def test_integral_fit_converges_to_original_segment_quadrature(tmp_path):
     pytest.importorskip("numba")
     medium = lh.SpectralMedium([350., 610.], [.08, .05], [.03, .02],
                                 [1.35, 1.335], [1.40, 1.35], g=.9)
+    from glass_tables import build_first_entry_tables
     det = lh.DetectorArray([[5., 0., 0.], [20., 5., 0.], [0., 0., 30.]],
                            [[0., 0., 1.]]*3, .05,
-                           lambda x: np.ones_like(x), lambda w: .25*np.ones_like(w))
+                           lambda x: np.ones_like(x), lambda w: .25*np.ones_like(w),
+                           receiver_surface=lh.SphereSurface(.216))
     config = lh.KernelConfig(wavelength_nodes=2, threshold_pe=0.,
                 relative_time_edges_ns=np.arange(-20., 300., 5.),
-                cache_directory=tmp_path)
+                cache_directory=tmp_path, first_entry_tables=tmp_path / "glass")
     kernel = lh.TransportKernel(medium, det, config)
+    build_first_entry_tables(kernel, tmp_path / "glass", np.geomspace(3., 100., 24))
     source = primary()
     origins = lh.CherenkovTrack([0.,0.,-20.], [0.,0.,1.], 40.).earliest_arrival_ns(
         det.positions_m, 1.35)

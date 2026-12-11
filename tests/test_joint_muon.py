@@ -66,7 +66,7 @@ def composed_case(monkeypatch):
         return q1, b1, q2, b2, {'all_secondary_families': True}, spectrum
     monkeypatch.setattr(joint_muon, 'secondary_joint_transport', secondary)
     stores = dict(primary_first_store=object(), primary_ge2_store=SimpleNamespace(omega_per_ns=omega.copy()),
-                  ge2_store=object(), joint_first_atlas=object())
+                  ge2_store=object())
     return kernel, source, preview, stores, origins, q0, b0, calls
 
 
@@ -117,7 +117,7 @@ def test_glass_direct_charge_selects_globally_but_bins_only_evaluated_oms(compos
     np.testing.assert_array_equal(response.components_pe[[0, 2], :, 0], b0[[0, 2]])
     np.testing.assert_array_equal(response.components_pe[1, :, 0], 0.)
     assert response.metadata['receiver_reference_by_order'] == {
-        '0': 'first-entry', '1': 'centre', '>=2': 'centre'}
+        '0': 'first-entry', '1': 'first-entry', '>=2': 'first-entry'}
 
 
 def test_uncomputed_scatter_is_labelled_and_keeps_zero_frequency_charge(composed_case):

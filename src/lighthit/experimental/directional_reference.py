@@ -27,7 +27,7 @@ from scipy.special import roots_legendre
 
 from ..angular import (_degree, coupling_coefficients, resolvent_rows)
 from ..cache import MOMENT_ORDERS
-from ..event_moments import real_spherical_harmonics
+from ..axial_source import real_spherical_harmonics
 
 __all__ = ["spherical_quadrature", "khat_quadrature_response",
            "dense_angular_reference", "axisymmetric_reference"]
@@ -78,7 +78,7 @@ def khat_quadrature_response(medium, settings, omega_per_ns, source_moments,
 
     ``source_moments`` are the real lab-frame moments ``S_lm`` of the emission
     distribution, flat in the ``l*l + l + m`` order of
-    :func:`~lighthit.event_moments.real_spherical_harmonics`.
+    :func:`~lighthit.axial_source.real_spherical_harmonics`.
     Returns the two scattered orders of :data:`~lighthit.cache.MOMENT_ORDERS`.
     """
     moments = np.asarray(source_moments, float)

@@ -10,12 +10,11 @@ import os
 import numpy as np
 
 from ._version import VERSION
-from .cache import CacheGrid, ResponseCache, acceptance_coefficients
+from .cache import CacheGrid
 from .directional import DirectionalCache, acceptance_bandwidth
 from .green import SolverSettings
 from .model import DetectorArray, SpectralMedium, WavelengthQuadrature
-from .readout import inverse_bins, readout_bins
-from .single import single_bins
+from .readout import inverse_bins
 from .receiver_vertex import ReceiverVertexConfig
 from .receiver import SphereSurface
 from .sources import (CherenkovTrack, G4Shower, IsotropicFlash,
@@ -61,7 +60,6 @@ class KernelConfig:
     cache_directory: str | Path | None = None
     cache_policy: str = "build"
     readout_omega_per_ns: np.ndarray | None = None
-    scattered_receiver: str = 'centre'
     receiver_vertex: ReceiverVertexConfig | None = None
     first_entry_tables: str | Path | None = None
 
@@ -92,8 +90,6 @@ class KernelConfig:
             raise ValueError("angular_backend must be 'auto', 'numpy' or 'numba'")
         if self.cache_policy not in ("build", "require"):
             raise ValueError("cache_policy must be 'build' or 'require'")
-        if self.scattered_receiver not in ('centre','first-entry'):
-            raise ValueError("scattered_receiver must be 'centre' or 'first-entry'")
         if self.receiver_vertex is not None and not isinstance(self.receiver_vertex,ReceiverVertexConfig):
             raise ValueError('receiver_vertex must be ReceiverVertexConfig or None')
         object.__setattr__(self, "omega_per_ns", omega)
@@ -147,10 +143,10 @@ class _ConsoleCacheProgress:
     def __init__(self):
         self._last_bucket = {}
 
-    def plan(self, kernel, kinds, wavelengths, force):
+    def plan(self, kernel, wavelengths, force):
         c = kernel.config
         print("Cache plan:")
-        print(f"  kinds: {', '.join(kinds)}")
+        print("  tables: directional, first entry into the glass")
         print(f"  wavelengths: {len(wavelengths)}")
         print(f"  frequencies: {len(c.omega_per_ns)} "
               f"[0, {c.omega_per_ns[-1]:g}] ns^-1")
@@ -391,7 +387,6 @@ class TransportKernel:
                      or self.medium.wavelength_range_nm)
         self.wavelength = WavelengthQuadrature.gauss_legendre(
             low, high, self.config.wavelength_nodes)
-        self._caches = {}
         self._acceptance = None
         self._directional_caches = {}
         self._table_files = {}
@@ -406,7 +401,6 @@ class TransportKernel:
 
     def _receiver_contract(self):
         """Physical and numerical boundary shared by directional table keys."""
-        if self.config.scattered_receiver=='centre':return {}
         surface=self.detector.receiver_surface
         if not isinstance(surface,SphereSurface):
             raise ValueError('first-entry scattered transport requires spherical glass geometry')
@@ -421,12 +415,10 @@ class TransportKernel:
     def _receiver_matches(self,contract):
         from ._portable import same_values
         expected=self._receiver_contract()
-        return (not contract) if not expected else same_values(
-            {key:contract.get(key) for key in expected},expected)
+        return same_values({key:contract.get(key) for key in expected},expected)
 
     def _bundle_matches(self,bundle):
         if not self._receiver_matches(bundle.get('receiver_contract') or {}):return False
-        if self.config.scattered_receiver=='centre':return True
         keys=bundle.get('kernel_keys')
         return (keys is not None and len(keys)==len(self.wavelength.wavelength_nm)
             and all(key in self._directional_cache_aliases(float(wave)) for key,wave in zip(keys,self.wavelength.wavelength_nm)))
@@ -493,19 +485,9 @@ class TransportKernel:
             band.pop("provenance")
         return band
 
-    def _cache_key(self, wavelength_nm, *, legacy=False):
-        payload = {"medium": self._band_key(wavelength_nm, legacy=legacy),
-                   "settings": asdict(self._solver_settings()),
-                   "omega": self.config.omega_per_ns.tolist(),
-                   "range": list(self.config.radial_range_m),
-                   "nodes": self.config.radial_nodes, "phase": "flight"}
-        return sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()[:20]
-
-    _TABLE_PREFIX = {"multipole": "transport", "directional": "directional"}
+    _TABLE_PREFIX = {"directional": "directional"}
 
     def _table_key(self, kind, wavelength_nm, *, legacy=False):
-        if kind == "multipole":
-            return self._cache_key(wavelength_nm, legacy=legacy)
         return self._directional_cache_key(wavelength_nm, legacy=legacy)
 
     def _table_path(self, kind, key):
@@ -532,11 +514,10 @@ class TransportKernel:
 
     def _table_matches(self, kind, wavelength_nm, metadata, radii, omega):
         from ._portable import same_values
-        # A finite first-entry receiver is a different optical boundary.
-        # The centre-reference loader must never adopt it via the directory
-        # scan merely because the multipole dimensions and medium match.
+        # A table of another receiver boundary is never adopted by the
+        # directory scan merely because its dimensions and medium match.
         contract=metadata.get('receiver_contract') or {}
-        if (kind!='directional' and self.config.scattered_receiver!='centre') or not self._receiver_matches(contract):
+        if not self._receiver_matches(contract):
             return False
         band = dict(metadata.get("medium") or {})
         band.pop("provenance", None)
@@ -546,8 +527,7 @@ class TransportKernel:
                 or metadata.get("settings") != asdict(self._solver_settings())
                 or metadata.get("radial_phase") != "flight"):
             return False
-        if kind == "directional" and (
-                metadata.get("detector_angular_model") != "exact_m_blocks"
+        if (metadata.get("detector_angular_model") != "exact_m_blocks"
                 or metadata.get("acceptance_degree") != self.acceptance()["degree"]):
             return False
         low, high = self.config.radial_range_m
@@ -623,7 +603,7 @@ class TransportKernel:
             return value.item()
         raise TypeError(type(value).__name__)
 
-    def _write_cache_manifest(self, *, method, kinds, wavelengths, report):
+    def _write_cache_manifest(self, *, wavelengths, report):
         if self.config.cache_directory is None:
             return None
         directory = Path(self.config.cache_directory).expanduser().resolve()
@@ -631,8 +611,6 @@ class TransportKernel:
         payload = {
             "schema": "lighthit/cache-manifest/1",
             "package_version": VERSION,
-            "method": method,
-            "cache_kinds": list(kinds),
             "wavelength_nm": np.asarray(wavelengths, float).tolist(),
             "medium": asdict(self.medium),
             "detector": {"modules": len(self.detector),
@@ -653,66 +631,6 @@ class TransportKernel:
                 temporary.unlink()
         return path
 
-    def _cache_for(self, wavelength_nm, *, force=False, progress=None,
-                   allow_build=None, entries=None):
-        if self.config.scattered_receiver!='centre':
-            raise ValueError('first-entry scattered transport requires directional receiver tables')
-        wavelength_nm = float(wavelength_nm)
-        key = self._cache_key(wavelength_nm)
-        began = perf_counter()
-        if key in self._caches and not force:
-            entry = CacheBuildEntry("multipole", wavelength_nm, "memory", None,
-                                    perf_counter() - began)
-            if entries is not None:
-                entries.append(entry)
-            self._notify_cache(progress, CacheProgress(
-                "multipole", wavelength_nm, "memory", path=entry.path,
-                elapsed_seconds=entry.elapsed_seconds))
-            return self._caches[key]
-        path = self._table_path("multipole", key)
-        stored = None if force else self._stored_table("multipole", wavelength_nm)
-        if stored is not None:
-            cache = ResponseCache.load(stored)
-            entry = CacheBuildEntry("multipole", wavelength_nm, "loaded", str(stored),
-                                    perf_counter() - began)
-            self._notify_cache(progress, CacheProgress(
-                "multipole", wavelength_nm, "loaded", path=str(stored),
-                elapsed_seconds=entry.elapsed_seconds))
-        else:
-            can_build = (self.config.cache_policy == "build"
-                         if allow_build is None else bool(allow_build))
-            if not can_build:
-                expected = str(path) if path is not None else "a configured cache directory"
-                raise FileNotFoundError(
-                    f"required multipole cache is missing: {expected}; "
-                    "run kernel.build(...) before transport or use cache_policy='build'")
-            if path is not None:
-                path.parent.mkdir(parents=True, exist_ok=True)
-            low, high = self.config.radial_range_m
-            def update(done, total):
-                self._notify_cache(progress, CacheProgress(
-                    "multipole", wavelength_nm, "frequency", done, total,
-                    None if path is None else str(path), perf_counter() - began))
-            cache = ResponseCache.build(
-                self.medium.band(wavelength_nm), self._solver_settings(),
-                CacheGrid.geometric(low, high, self.config.radial_nodes,
-                                    self.config.omega_per_ns),
-                angular_backend=self.resolved_angular_backend(), progress=update,
-                radial_phase="flight")
-            if path is not None:
-                self._atomic_cache_save(cache, path)
-                self._table_files[("multipole", wavelength_nm)] = path
-            entry = CacheBuildEntry("multipole", wavelength_nm, "built",
-                                    None if path is None else str(path),
-                                    perf_counter() - began)
-            self._notify_cache(progress, CacheProgress(
-                "multipole", wavelength_nm, "built", path=entry.path,
-                elapsed_seconds=entry.elapsed_seconds))
-        if entries is not None:
-            entries.append(entry)
-        self._caches[key] = cache
-        return cache
-
     def _directional_cache_key(self, wavelength_nm, *, legacy=False):
         payload = {"medium": self._band_key(wavelength_nm, legacy=legacy),
                    "settings": asdict(self._solver_settings()),
@@ -720,9 +638,8 @@ class TransportKernel:
                    "range": list(self.config.radial_range_m),
                    "nodes": self.config.radial_nodes, "phase": "flight",
                    "acceptance_degree": self.acceptance()["degree"],
-                   "kernel": "directional_m_blocks"}
-        if self.config.scattered_receiver!='centre':
-            payload['receiver_contract']=self._receiver_contract()
+                   "kernel": "directional_m_blocks",
+                   "receiver_contract": self._receiver_contract()}
         return sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()[:20]
 
     def _directional_cache_for(self, wavelength_nm, *, force=False, progress=None,
@@ -773,8 +690,7 @@ class TransportKernel:
                 angular_backend=self.resolved_angular_backend(),
                 progress=update,
                 radial_phase="flight",
-                receiver_surface=(None if self.config.scattered_receiver=='centre' else
-                    SphereSurface(self._receiver_contract()['radius_m'])),
+                receiver_surface=SphereSurface(self._receiver_contract()['radius_m']),
                 receiver_config=self.config.receiver_vertex)
             if path is not None:
                 self._atomic_cache_save(cache, path)
@@ -790,28 +706,6 @@ class TransportKernel:
         self._directional_caches[key] = cache
         return cache
 
-    def cache_kinds(self, method="auto"):
-        """Which radial tables ``method`` will actually ask for.
-
-        ``"multipole"`` is the one-per-degree table of :mod:`lighthit.cache`;
-        ``"directional"`` is the ``(l, lambda, |mu|)`` table of
-        :mod:`lighthit.directional`. Building the wrong one is not wrong, only
-        expensive, which is why :meth:`build` asks this first.
-        """
-        if method == "all":
-            return ("multipole", "directional")
-        if method == "isotropic" and self.config.scattered_receiver != "centre":
-            # the flash on the glass: the first-entry directional table (l = 0)
-            return ("directional",)
-        if method == "isotropic":
-            return ("multipole",)
-        if method in ("auto", "directional"):
-            if method == "directional" or self.acceptance()["degree"] >= 1:
-                return ("directional",)
-            return ("multipole",)
-        raise ValueError(f"unknown method {method!r}; available: "
-                         "'auto', 'isotropic', 'directional', 'all'")
-
     def source_wavelengths(self, source):
         """The wavelengths a transport of ``source`` will actually ask for.
 
@@ -824,41 +718,30 @@ class TransportKernel:
             return np.atleast_1d(np.asarray(self._flash_nodes(source)[0], float))
         return self.wavelength.wavelength_nm
 
-    def build(self, wavelengths_nm=None, *, method="auto", source=None,
-              force=False, progress=None, ge2=True):
-        """Build the tables ``method`` needs, at the wavelengths it will read.
+    def build(self, wavelengths_nm=None, *, source=None, force=False, progress=None,
+              ge2=True):
+        """Build the first-entry directional tables at the wavelengths they will be read.
 
-        ``method="auto"`` builds what an element source would use on this
-        detector: the directional table when the module has a measured
-        acceptance bandwidth, the multipole table when it does not. Pass
-        ``source=`` to resolve both the table and the wavelengths exactly
-        instead of guessing, ``method="isotropic"`` before a flash, or
-        ``method="all"`` for both tables. An explicit ``wavelengths_nm``
-        overrides what ``source`` would have chosen.
+        ``source=`` resolves the wavelengths exactly (a monochromatic flash
+        reads its own line); otherwise the kernel's wavelength quadrature. An
+        explicit ``wavelengths_nm`` overrides what ``source`` would have chosen.
 
-        When the directional tables of every kernel wavelength are built, the
-        kernel has a ``cache_directory`` and ``ge2`` is true, the order >=2
-        kernel pack over all frequencies is prepared too
-        (``ge2_kernel_store()``), so that ``ge2_kernel_store().save(path)``
-        writes a complete pack. The directional tables then stay on disk and
-        leave memory; the pack holds their order >=2 part.
-
-        Building the multipole table and then transporting with the directional
-        kernel was doing the expensive half of the work twice; so was building
-        the quadrature for a source that only ever asks for one line.
+        When the tables of every kernel wavelength are built, the kernel has a
+        ``cache_directory`` and ``ge2`` is true, the order >=2 kernel pack over
+        all frequencies is prepared too (``ge2_kernel_store()``), so that
+        ``ge2_kernel_store().save(path)`` writes a complete pack. The
+        directional tables then stay on disk and leave memory; the pack holds
+        their order >=2 part.
         """
-        if source is not None:
-            method = "isotropic" if isinstance(source, IsotropicFlash) else "auto"
         if wavelengths_nm is not None:
             wavelengths = np.atleast_1d(np.asarray(wavelengths_nm, float))
         elif source is not None:
             wavelengths = self.source_wavelengths(source)
         else:
             wavelengths = self.wavelength.wavelength_nm
-        kinds = self.cache_kinds(method)
         if progress in (True, "console"):
             reporter = _ConsoleCacheProgress()
-            reporter.plan(self, kinds, wavelengths, force)
+            reporter.plan(self, wavelengths, force)
         elif progress is None or progress is False:
             reporter = None
         elif callable(progress):
@@ -867,23 +750,17 @@ class TransportKernel:
             raise ValueError("progress must be None, False, True, 'console' or callable")
         entries = []
         for wavelength in wavelengths:
-            if "multipole" in kinds:
-                self._cache_for(float(wavelength), force=force, progress=reporter,
-                                allow_build=True, entries=entries)
-            if "directional" in kinds:
-                self._directional_cache_for(
-                    float(wavelength), force=force, progress=reporter,
-                    allow_build=True, entries=entries)
+            self._directional_cache_for(
+                float(wavelength), force=force, progress=reporter,
+                allow_build=True, entries=entries)
         self.last_build_report = CacheBuildReport(tuple(entries))
-        if ge2 and self.config.cache_directory is not None and "directional" in kinds and np.array_equal(
+        if ge2 and self.config.cache_directory is not None and np.array_equal(
                 np.unique(wavelengths), np.unique(self.wavelength.wavelength_nm)):
             # The order >=2 pack over every frequency; routes take their
             # frequency subsets from it, and ge2_kernel_store().save() writes it.
             self.ge2_kernel_store().bundle(
                 self, np.arange(len(self.config.omega_per_ns)))
-        self._write_cache_manifest(
-            method=method, kinds=kinds, wavelengths=wavelengths,
-            report=self.last_build_report)
+        self._write_cache_manifest(wavelengths=wavelengths, report=self.last_build_report)
         if isinstance(reporter, _ConsoleCacheProgress):
             reporter.complete(self.last_build_report)
         return self
@@ -899,7 +776,8 @@ class TransportKernel:
         if not isinstance(source, IsotropicFlash):
             raise TypeError("kernel.transport takes an IsotropicFlash; showers, muons and "
                             "events go through ShowerTransport, MuonTransport and EventTransport")
-        return self._transport_isotropic(source, method="isotropic")
+        from ._flash_receiver import transport_flash_first_entry
+        return transport_flash_first_entry(self, source, method="isotropic")
 
     def transport_prompt(self, source, config=None, *, compute_bins_for_all=False,
                          selection_extra_charge=None, time_origin_ns=None):
@@ -951,111 +829,6 @@ class TransportKernel:
         if norm <= 0:
             raise ValueError("flash spectral_shape has zero integral")
         return nodes, source.photons * weights * shape / norm
-
-    def _transport_isotropic(self, source, *, method):
-        if not isinstance(source, IsotropicFlash):
-            raise TypeError("isotropic method requires IsotropicFlash")
-        if self.config.scattered_receiver != "centre":
-            from ._flash_receiver import transport_flash_first_entry
-            return transport_flash_first_entry(self, source, method=method)
-        began = perf_counter()
-        omega = self.config.omega_per_ns
-        positions = self.detector.positions_m
-        displacement = positions - source.position_m[None, :]
-        radii = np.linalg.norm(displacement, axis=1)
-        if np.any(radii == 0):
-            raise ValueError("isotropic point source cannot coincide with an OM centre")
-        cosines = self.detector.head_on_cosine(source.position_m)
-        wavelengths, photon_weight = self._flash_nodes(source)
-        spectrum = np.zeros((len(omega), len(positions), 3), complex)
-        ballistic_rows = []
-        first_order_rows = []
-        acceptance_probe = np.asarray(
-            self.detector.angular_acceptance(np.linspace(-1.0, 1.0, 65)), float)
-        constant_acceptance = (
-            float(acceptance_probe[0])
-            if np.allclose(acceptance_probe, acceptance_probe[0],
-                           rtol=1e-11, atol=1e-14)
-            else None)
-        low, high = self.config.radial_range_m
-        radial_inside = (radii >= low) & (radii <= high)
-        upper = np.zeros(len(positions))
-        for wavelength, photons in zip(wavelengths, photon_weight, strict=True):
-            cache = self._cache_for(float(wavelength))
-            alpha = acceptance_coefficients(self.detector.angular_acceptance, cache.degree)
-            efficiency = float(self.detector.spectral_weight(float(wavelength)))
-            scale = photons * self.detector.effective_area_m2 * efficiency
-            if np.any(radial_inside):
-                value = cache.acceptance_spectrum(
-                    radii[radial_inside], cosines[radial_inside], alpha,
-                    exact_first_order=constant_acceptance is not None,
-                    acceptance=self.detector.angular_acceptance)
-                spectrum[:, radial_inside] += value * scale[radial_inside][None, :, None]
-            acceptance = np.asarray(self.detector.angular_acceptance(cosines), float)
-            q0 = (scale * acceptance
-                  * np.exp(-cache.medium.extinction_per_m * radii)
-                  / (4 * np.pi * radii * radii))
-            outside = ~radial_inside
-            if np.any(outside):
-                arrival = source.time_ns + radii[outside] / cache.medium.speed_m_per_ns
-                spectrum[:, outside, 0] += (q0[outside][None, :]
-                                             * np.exp(1j * omega[:, None] * arrival[None, :]))
-            ballistic_rows.append((q0, source.time_ns + radii / cache.medium.speed_m_per_ns))
-            if constant_acceptance is not None:
-                first_order_rows.append((cache.medium, scale * constant_acceptance))
-            upper += (photons * self.detector.effective_area_m2 * efficiency * acceptance
-                      * np.exp(-cache.medium.absorption_per_m * radii)
-                      / (4 * np.pi * radii * radii))
-        unsafe = (~radial_inside) & (10 * upper >= self.config.threshold_pe)
-        if np.any(unsafe):
-            required_high = float(np.max(radii[unsafe]))
-            raise ValueError(
-                f"{int(unsafe.sum())} OMs outside radial_range_m have an absorption-only "
-                "estimate above threshold; prepare a cache covering the source-to-OM "
-                f"distances (up to {required_high:g} m). "
-                "point_source_radial_range(detector, source.position_m) gives "
-                "the geometric range; validate its numerical resolution separately")
-        fastest = min(self.medium.band(float(w)).group_index for w in wavelengths)
-        origins = source.time_ns + radii / (0.299792458 / fastest)
-        relative = spectrum * np.exp(-1j * omega[:, None] * origins[None, :])[:, :, None]
-        edges = self.config.relative_time_edges_ns
-        components = np.zeros((len(positions), len(edges) - 1, 3))
-        if len(omega) > 1:
-            fourier_orders = (2,) if constant_acceptance is not None else (1, 2)
-            for order in fourier_orders:
-                components[:, :, order] = readout_bins(
-                    omega, relative[:, :, order], edges,
-                    self.config.readout_omega_per_ns)
-        else:
-            fourier_orders = ()
-        if constant_acceptance is not None:
-            absolute_edges = edges[None, :] + origins[:, None] - source.time_ns
-            for band, scale in first_order_rows:
-                for detector_index in np.flatnonzero(radial_inside):
-                    components[detector_index, :, 1] += scale[detector_index] * single_bins(
-                        absolute_edges[detector_index], radii[detector_index], None, band,
-                        backend=self.resolved_angular_backend())
-        for weight, arrival in ballistic_rows:
-            index = np.searchsorted(edges, arrival - origins, side="right") - 1
-            bin_inside = (index >= 0) & (index < len(edges) - 1)
-            np.add.at(components[:, :, 0],
-                      (np.flatnonzero(bin_inside), index[bin_inside]), weight[bin_inside])
-        charge = spectrum[0].real
-        active = radial_inside & (charge.sum(axis=1) >= self.config.threshold_pe)
-        if self.config.threshold_pe == 0:
-            active = radial_inside
-        return self._response(
-            spectrum, components, charge, origins, active, method,
-            {"elapsed_seconds": perf_counter() - began,
-             "wavelength_nm": wavelengths.tolist(),
-             "detector_angular_model": "exact multipole contraction",
-             "first_order": (
-                 "exact full-HG spectrum and physical-time bins"
-                 if constant_acceptance is not None else
-                 "finite-L directional-acceptance spectrum and Fourier bins"),
-             "fourier_inverted_orders": list(fourier_orders),
-             "radial_range_m": list(self.config.radial_range_m),
-             "omitted_outside_range": int((~radial_inside).sum())})
 
     def _source_elements(self, source):
         if isinstance(source, (G4Shower, SyntheticShower)):

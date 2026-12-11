@@ -14,33 +14,19 @@ import hashlib,json,os,subprocess,sys,shutil
 import numpy as np
 
 
-def optical_kernel(model_path=None,first_entry_tables=None):
+def optical_kernel(model_path,first_entry_tables):
+    """One-OM kernel of the model optics, scattered light counted at the first glass entry."""
     import lighthit as lh
-    if first_entry_tables is not None and model_path is None:
-        raise ValueError('first-entry preparation requires a model with actual glass geometry')
-    if model_path is not None:
-        from lighthit.receiver_vertex import ReceiverVertexConfig
-        options=(dict(scattered_receiver='first-entry',first_entry_tables=first_entry_tables,
-            scattering_degree=96,k_max_per_m=12.,receiver_vertex=ReceiverVertexConfig(angular_pairs=96,radial_nodes=400))
-            if first_entry_tables is not None else {})
-        kernel=lh.load_model(model_path).kernel(lh.KernelConfig(omega_per_ns=np.array([0.]),cache_policy='require',**options))
-        if first_entry_tables is not None:kernel._receiver_contract()
-        kernel.detector=kernel.detector.subset(np.array([0]))
-        return kernel
-    from bgvd_model import OpticalModule
-    from bgvd_model.BaikalWater import BaikalWater
-    water=BaikalWater();parameters=np.asarray(OpticalModule.angular_parameters,float)
-    medium=lh.SpectralMedium(np.asarray(water.wavelength),np.asarray(water.absorption_inv_length),
-        np.asarray(water.scattering_inv_length),np.asarray(water.phase_refraction_index),
-        np.asarray(water.group_refraction_index),g=.9,provenance='installed optical provider only')
-    def angular(x):
-        x=-np.asarray(x,float)
-        return np.maximum(sum(parameters[k]*x**k for k in range(len(parameters))),0.)
-    def efficiency(w):
-        return np.asarray(OpticalModule.efficiency(w),float)*np.asarray(OpticalModule.transmission_gel_glass(w),float)
-    efficiency.wavelength_knots_nm=np.unique(np.r_[OpticalModule.eff_wavelengths,OpticalModule.transmission_wavelengths])
-    detector=lh.DetectorArray(np.zeros((1,3)),np.array([[0.,0.,1.]]),np.pi*OpticalModule.radius**2,angular,efficiency)
-    return lh.TransportKernel(medium,detector,lh.KernelConfig(omega_per_ns=np.array([0.]),cache_policy='require'))
+    from lighthit.receiver_vertex import ReceiverVertexConfig
+    if model_path is None or first_entry_tables is None:
+        raise ValueError('order 1 is counted at the first entry into the glass: '
+                         'pass --model and --first-entry-tables')
+    kernel=lh.load_model(model_path).kernel(lh.KernelConfig(omega_per_ns=np.array([0.]),cache_policy='require',
+        first_entry_tables=first_entry_tables,scattering_degree=96,k_max_per_m=12.,
+        receiver_vertex=ReceiverVertexConfig(angular_pairs=96,radial_nodes=400)))
+    kernel._receiver_contract()
+    kernel.detector=kernel.detector.subset(np.array([0]))
+    return kernel
 
 
 def contract(kernel,cells,time_step_ns,reference_rho,min_radius,max_time_ns,beta=1.):
@@ -57,11 +43,10 @@ def contract(kernel,cells,time_step_ns,reference_rho,min_radius,max_time_ns,beta
     x[0]=-8.5;x[-1]=8.5
     fronts=np.sqrt((kernel.medium.group_index/photon_c)**2-1/speed**2)
     front=float(fronts.min());fine_end=float(fronts.max()+40/reference_rho)
-    if kernel.config.scattered_receiver!='centre':
-        # The scaled glass front depends on R/rho. Cover its earliest value
-        # over the actual radius axis rather than smearing it into the anchor.
-        radius=kernel._receiver_contract()['radius_m']
-        front-=float(np.max(kernel.medium.group_index))*radius/(photon_c*min_radius)
+    # The scaled glass front depends on R/rho. Cover its earliest value
+    # over the actual radius axis rather than smearing it into the anchor.
+    radius=kernel._receiver_contract()['radius_m']
+    front-=float(np.max(kernel.medium.group_index))*radius/(photon_c*min_radius)
     dt=time_step_ns/reference_rho
     maximum=max_time_ns/min_radius
     early=np.arange(front-2/reference_rho,fine_end,dt)
@@ -75,8 +60,7 @@ def contract(kernel,cells,time_step_ns,reference_rho,min_radius,max_time_ns,beta
         spectral_tables={k:np.asarray(v).tolist() for k,v in tables.items()},
         source_model='unit C0 per metre; C2=-C0/beta²; homogeneous optical medium',
         event_input=False,geometry_input=False,accuracy_certified=False)
-    if kernel.config.scattered_receiver!='centre':
-        physics['receiver_contract']=kernel._receiver_contract();physics['geometry_input']='glass radius only'
+    physics['receiver_contract']=kernel._receiver_contract();physics['geometry_input']='glass radius only'
     settings=dict(format_version=1,physics=physics,x_edges=x.tolist(),time_over_rho_edges=t.tolist(),
         interpolation='linear positive normalized CDF; log row amplitude; exact cubic acceptance',
         reference_rho_m=reference_rho,near_front_time_step_at_reference_ns=time_step_ns,
@@ -157,8 +141,7 @@ def _parallel_rows(args,radii,selected,digest,manifest,records,manifest_path,*,s
             '--build-radii',str(radius),'--beta',str(args.beta),'--cells',str(args.cells),
             '--time-step',str(args.time_step),'--max-time-ns',str(args.max_time_ns),'--workers',str(args.workers),
             '--row-storage',getattr(args,'row_storage','compressed')]
-        for flag,value in [('--model',args.model),('--first-entry-tables',args.first_entry_tables)]:
-            if value is not None:command.extend([flag,str(value)])
+        command.extend(['--model',str(args.model),'--first-entry-tables',str(args.first_entry_tables)])
         if args.check_rows:command.append('--check-rows')
         log=directory/'build.log'
         with log.open('ab') as stream:
@@ -206,8 +189,8 @@ def _parallel_rows(args,radii,selected,digest,manifest,records,manifest_path,*,s
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--output',type=Path,required=True)
-    p.add_argument('--model',type=Path,help='serialized optics and actual glass radius; positions are not used')
-    p.add_argument('--first-entry-tables',type=Path,help='geometry CDF for first glass entry')
+    p.add_argument('--model',type=Path,required=True,help='serialized optics and actual glass radius; positions are not used')
+    p.add_argument('--first-entry-tables',type=Path,required=True,help='geometry CDF for first glass entry')
     p.add_argument('--workers',type=int,default=1,help='independent source cells; each keeps its complete wavelength sum')
     p.add_argument('--radius-workers',type=int,default=1,help='independent radius processes; each uses --workers source-cell threads')
     p.add_argument('--row-storage',choices=['compressed','stored'],default='compressed',

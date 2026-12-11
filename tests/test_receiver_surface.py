@@ -18,7 +18,10 @@ def test_ray_entry_uses_the_surface_and_retains_misses():
 
 
 def test_surface_roundtrip_and_receiver_subset_keep_physical_radii(tmp_path):
+    from dataclasses import replace
     original = model()
+    original = replace(original, detector=replace(
+        original.detector, receiver_surface=lh.SphereSurface([.216, .20, .25])))
     loaded = lh.load_model(original.save(tmp_path / 'model.npz'))
     np.testing.assert_array_equal(loaded.detector.receiver_surface.radii(3), [.216, .20, .25])
     sub = loaded.detector.subset([2, 0])

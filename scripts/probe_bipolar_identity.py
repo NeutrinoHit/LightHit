@@ -34,7 +34,7 @@ from lighthit.medium import Medium                                # noqa: E402
 from lighthit.experimental import directional_reference as ref    # noqa: E402
 from lighthit.axial_source import (AxialSource,       # noqa: E402
                                                 AxisFrame, channel_index)
-from lighthit.event_moments import real_spherical_harmonics  # noqa: E402
+from lighthit.axial_source import real_spherical_harmonics  # noqa: E402
 
 
 def parity_rule(source_degree=8, acceptance_degree=3):

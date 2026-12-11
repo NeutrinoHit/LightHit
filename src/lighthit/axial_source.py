@@ -50,21 +50,53 @@ from dataclasses import dataclass
 from itertools import product
 import numpy as np
 from scipy.sparse import coo_matrix
-from scipy.special import eval_legendre
+from scipy.special import eval_legendre, sph_harm_y_all
 
-from .event_moments import real_spherical_harmonics
-
-__all__ = ["VACUUM_M_PER_NS", "AxisFrame", "AxialSource", "axial_response",
-           "channel_index"]
+__all__ = ["VACUUM_M_PER_NS", "AxisFrame", "AxialSource", "channel_index",
+           "real_spherical_harmonics"]
 
 VACUUM_M_PER_NS = 0.299792458
+
+
+def real_spherical_harmonics(degree, vectors, azimuthal_degree=None):
+    """Real orthonormal harmonics up to ``degree``, shape (points, (L+1)**2).
+
+    The channel order is ``l = 0, 1, ...`` and, inside each ``l``,
+    ``m = -l ... +l``.
+
+    ``azimuthal_degree`` restricts the orders actually computed to
+    ``|m| <= M``. The returned array then has one column per kept ``(l, m)``,
+    in the same relative order, and :func:`channel_index` says which flat
+    positions those are. Nothing is computed and discarded, which matters: at
+    ``L = 32`` the full set is 1089 columns against 159 for ``M = 2``.
+    """
+    unit = np.asarray(vectors, float)
+    unit = unit / np.linalg.norm(unit, axis=-1, keepdims=True)
+    theta = np.arccos(np.clip(unit[..., 2], -1.0, 1.0))
+    phi = np.arctan2(unit[..., 1], unit[..., 0])
+    limit = degree if azimuthal_degree is None else min(int(azimuthal_degree), degree)
+    # One call gives every order up to the limit; looping over them costs
+    # seconds per chunk.
+    table = sph_harm_y_all(degree, limit, theta, phi)
+    orders = [(l, m) for l in range(degree + 1)
+              for m in range(-min(l, limit), min(l, limit) + 1)]
+    out = np.empty(unit.shape[:-1] + (len(orders),), float)
+    for index, (l, m) in enumerate(orders):
+        value = table[l, abs(m)]
+        if m == 0:
+            out[..., index] = value.real
+        elif m > 0:
+            out[..., index] = np.sqrt(2) * (-1) ** m * value.real
+        else:
+            out[..., index] = np.sqrt(2) * (-1) ** m * value.imag
+    return out
 
 
 def channel_index(degree, azimuthal_degree):
     """The ``(l, m)`` pairs kept, and where each sits in the full harmonic list.
 
     Returns the flat positions inside the ``(degree + 1) ** 2`` ordering used by
-    :func:`~lighthit.event_moments.real_spherical_harmonics`, and
+    :func:`real_spherical_harmonics`, and
     the degree of each kept channel.
     """
     keep, degrees = [], []
@@ -370,63 +402,3 @@ def _weighted_quantile(values, share, quantile):
     """Quantile of ``values`` with weights ``share``."""
     order = np.argsort(values)
     return float(np.interp(quantile, np.cumsum(share[order]), values[order]))
-
-
-def axial_response(kernel, source, receivers_m, *, budget_bytes=128 * 2 ** 20):
-    """Contract a compact source with the cached kernel. Shape ``(freq, receivers)``.
-
-    The longitudinal and transverse integrals are sums over the cells against
-    the true multipoles, so the phase across the source is carried by the
-    kernel itself rather than by an expansion of it. Nothing is fitted.
-
-    The work is ``receivers * cells * channels * frequencies``, and the largest
-    intermediate would be the multipoles at every (receiver, cell, degree,
-    frequency). That does not fit for a full array, so both the receivers and
-    the frequencies are blocked to stay inside ``budget_bytes``; the blocking
-    changes the arithmetic order and nothing else.
-    """
-    receivers = np.atleast_2d(np.asarray(receivers_m, float))
-    omega = kernel.omega_per_ns
-    if kernel.degree > source.degree:
-        raise ValueError("the axial source carries fewer degrees than the kernel")
-    keep = source.channel_degree <= kernel.degree
-    # Selecting every channel would still copy the table, which for a wide
-    # frequency grid is gigabytes duplicated for nothing.
-    if keep.all():
-        channels, kept, degrees = source.channels, source.kept, source.channel_degree
-    else:
-        channels = np.ascontiguousarray(source.channels[:, keep, :])
-        kept, degrees = source.kept[keep], source.channel_degree[keep]
-    weight = 4 * np.pi / (2 * degrees + 1)
-    points = source.points_m()
-    carrier = np.exp(1j * omega * source.reference_ns)
-    total = np.zeros((len(omega), len(receivers)), complex)
-
-    cells, orders = len(points), len(kept)
-    # Two intermediates have to fit, not one: the harmonics at every
-    # (receiver, cell, channel), which do not depend on frequency, and the
-    # multipoles at every (receiver, cell, degree, frequency), which do.
-    # Budgeting only the second is how this ran out of memory the first time.
-    half = max(budget_bytes // 2, 1)
-    receiver_chunk = int(np.clip(half // max(cells * orders * 8, 1), 1, len(receivers)))
-    frequency_chunk = int(np.clip(
-        half // max(receiver_chunk * cells * (kernel.degree + 1) * 16, 1),
-        1, len(omega)))
-
-    for begin in range(0, len(receivers), receiver_chunk):
-        here = receivers[begin:begin + receiver_chunk]
-        vectors = here[:, None, :] - points[None, :, :]
-        radii = np.linalg.norm(vectors, axis=2)
-        local = source.frame.rotate(vectors.reshape(-1, 3))
-        harmonics = real_spherical_harmonics(kernel.degree, local,
-                                             source.azimuthal_degree)
-        harmonics = harmonics.reshape(len(here), cells, -1)[:, :, keep] * weight
-        flat = radii.reshape(-1)
-        for low in range(0, len(omega), frequency_chunk):
-            window = slice(low, low + frequency_chunk)
-            multipoles = kernel.multipoles(flat, frequency_slice=window)
-            multipoles = multipoles.reshape(len(here), cells, kernel.degree + 1, -1)
-            total[window, begin:begin + len(here)] = np.einsum(
-                "rbcw,rbc,bcw->wr", multipoles[:, :, degrees, :], harmonics,
-                channels[:, :, window], optimize=True)
-    return total * carrier[:, None]

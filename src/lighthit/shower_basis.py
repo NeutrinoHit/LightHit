@@ -203,13 +203,7 @@ class Ge2KernelStore:
     @staticmethod
     def _check_boundary(kernel,bundle):
         matches=getattr(kernel,'_bundle_matches',None)
-        if matches is None:
-            # Minimal centre-reference kernel protocols predate boundary
-            # metadata. They cannot safely consume a surface pack.
-            valid=(not bundle.get('receiver_contract')
-                and getattr(kernel.config,'scattered_receiver','centre')=='centre')
-        else:valid=matches(bundle)
-        if not valid:raise ValueError('order >=2 pack has another receiver boundary')
+        if matches is None or not matches(bundle):raise ValueError('order >=2 pack has another receiver boundary')
 
     def bundle(self, kernel, indices):
         """The stacked order >=2 spline of every kernel wavelength (built once)."""
@@ -280,8 +274,7 @@ class Ge2KernelStore:
         coefficients.setflags(write=False)
         bundle = dict(shared, coefficients=coefficients, _norm_cache={},
                       absorption=np.asarray(absorption, float), speed=np.asarray(speed, float))
-        if kernel.config.scattered_receiver!='centre':
-            bundle['receiver_contract']=kernel._receiver_contract();bundle['kernel_keys']=list(key[0])
+        bundle['receiver_contract']=kernel._receiver_contract();bundle['kernel_keys']=list(key[0])
         self._bundles[key] = bundle
         return bundle
 

@@ -14,10 +14,7 @@ whose polar axis is the flash-to-module line
     R_o(r, omega) = sum_lambda alpha_lambda sqrt(2 lambda + 1)
                     t_(0 lambda 0, o)(r, omega) P_lambda(c) / (4 pi),
 
-with ``c`` the head-on cosine of the module (``+1`` facing the flash). For a
-centre-referenced table ``t_(0 lambda 0) = M_lambda / sqrt(2 lambda + 1)``
-and this is exactly :meth:`lighthit.cache.ResponseCache.acceptance_spectrum`;
-only the table changes with the receiver.
+with ``c`` the head-on cosine of the module (``+1`` facing the flash).
 
 Order 0 is the direct flux into the sphere. A ray leaving the flash at
 polar angle ``theta`` to the line of length ``d`` has impact parameter

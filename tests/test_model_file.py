@@ -8,7 +8,10 @@ import numpy as np
 import pytest
 
 import lighthit as lh
+from lighthit.receiver_vertex import ReceiverVertexConfig
 
+SMALL_VERTEX = ReceiverVertexConfig(angular_pairs=8, radial_nodes=32,
+                                    return_angle_nodes=8, return_path_nodes=16)
 BUNDLE_MODEL = (Path(os.environ.get("LIGHTHIT_DATA", "")
                      or Path(__file__).resolve().parents[1] / "data" / "lighthit-bgvd-data")
                 / "model" / "bgvd-model.npz")
@@ -34,7 +37,7 @@ def model(provenance="first label"):
     detector = lh.DetectorArray(
         [[10., 0., 0.], [0., 20., 0.], [0., 0., 15.]], [[1., 0., 0.], [0., 1., 0.], [0., 0., -1.]],
         np.pi * .216 ** 2, angular, spectral,
-        receiver_surface=lh.SphereSurface([.216, .20, .25]),
+        receiver_surface=lh.SphereSurface(.216),
         identifiers={"uid": [11101, 11102, 11103], "cluster_id": [0, 0, 1]},
         provenance="test detector")
     return lh.BGVDModel(medium(provenance), detector, "test", "0" * 64, om)
@@ -47,7 +50,7 @@ def config(directory, **changes):
         azimuthal_degree=2, cell_m=1., k_max_per_m=2., k_panel_per_m=.2,
         k_order=4, radial_range_m=(2., 60.), radial_nodes=8,
         angular_backend="numpy", threshold_pe=0, acceptance_degree=3,
-        cache_directory=directory)
+        cache_directory=directory, receiver_vertex=SMALL_VERTEX)
     values.update(changes)
     return lh.KernelConfig(**values)
 
@@ -70,14 +73,14 @@ def test_table_keys_ignore_labels_but_not_physics(tmp_path):
     first = model("private-bgvd-model:sha256:abc").kernel(config(tmp_path))
     second = model("ntsim.bgvd.Water + installed bgvd_model").kernel(config(tmp_path))
     for wavelength in first.wavelength.wavelength_nm:
-        assert first._cache_key(wavelength) == second._cache_key(wavelength)
         assert (first._directional_cache_key(wavelength)
                 == second._directional_cache_key(wavelength))
-        assert first._cache_key(wavelength, legacy=True) != second._cache_key(wavelength, legacy=True)
-        assert first._cache_key(wavelength) != first._cache_key(wavelength, legacy=True)
+        assert (first._directional_cache_key(wavelength, legacy=True)
+                != second._directional_cache_key(wavelength, legacy=True))
+        assert (first._directional_cache_key(wavelength)
+                != first._directional_cache_key(wavelength, legacy=True))
     murkier = replace(medium(), absorption_per_m=np.array([.041, .05]))
     other = lh.TransportKernel(murkier, first.detector, first.config)
-    assert other._cache_key(450.) != first._cache_key(450.)
     assert other._directional_cache_key(450.) != first._directional_cache_key(450.)
 
 
@@ -87,7 +90,6 @@ def test_load_bgvd_model_and_relabelled_copy_share_keys(tmp_path):
     relabelled = replace(loaded, medium=replace(loaded.medium, provenance="ntsim water"))
     a, b = loaded.kernel(config(tmp_path)), relabelled.kernel(config(tmp_path))
     for wavelength in a.wavelength.wavelength_nm:
-        assert a._cache_key(wavelength) == b._cache_key(wavelength)
         assert a._directional_cache_key(wavelength) == b._directional_cache_key(wavelength)
 
 
@@ -97,33 +99,13 @@ def test_tables_of_another_platform_are_found_by_their_band_coefficients(tmp_pat
     # the same water reproduced only to the last bits (another CPU or maths library)
     close = replace(medium(), absorption_per_m=np.array([.04, .05]) * (1 + 1e-13))
     other = lh.TransportKernel(close, builder.detector, config(tmp_path, cache_policy="require"))
-    assert other._cache_key(450.) != builder._cache_key(450.)
-    assert other._stored_table("multipole", 450.) is not None
+    assert other._directional_cache_key(450.) != builder._directional_cache_key(450.)
+    assert other._stored_table("directional", 450.) is not None
     np.testing.assert_allclose(other.transport(FLASH).spectrum_pe, expected.spectrum_pe, rtol=1e-9)
     # another water is not taken for it
     murkier = replace(medium(), absorption_per_m=np.array([.04, .05]) * (1 + 1e-6))
     far = lh.TransportKernel(murkier, builder.detector, config(tmp_path, cache_policy="require"))
-    assert far._stored_table("multipole", 450.) is None
-
-
-def test_legacy_multipole_tables_are_read_and_new_ones_use_physics_keys(tmp_path):
-    builder = model().kernel(config(tmp_path)).build(source=FLASH)
-    expected = builder.transport(FLASH)
-    legacy = as_legacy(builder, "multipole")
-    assert len(legacy) == 1
-    # The same model finds its 0.3.0a1 table by the legacy key ...
-    same = model().kernel(config(tmp_path, cache_policy="require"))
-    assert same._stored_table("multipole", 450.) == legacy[0]
-    np.testing.assert_array_equal(same.transport(FLASH).spectrum_pe, expected.spectrum_pe)
-    # ... and a relabelled model by the stored band coefficients.
-    relabelled = model("another label").kernel(config(tmp_path, cache_policy="require"))
-    assert relabelled._stored_table("multipole", 450.) == legacy[0]
-    np.testing.assert_array_equal(relabelled.transport(FLASH).spectrum_pe, expected.spectrum_pe)
-    # Reading never writes; a forced rebuild writes the physics-only name.
-    assert sorted(tmp_path.glob("transport-*.npz")) == legacy
-    model("another label").kernel(config(tmp_path)).build(source=FLASH, force=True)
-    names = {path.name for path in tmp_path.glob("transport-*.npz")}
-    assert names == {legacy[0].name, f"transport-{builder._cache_key(450.)}.npz"}
+    assert far._stored_table("directional", 450.) is None
 
 
 def test_other_settings_never_match_a_stored_table(tmp_path):
@@ -131,12 +113,12 @@ def test_other_settings_never_match_a_stored_table(tmp_path):
     for changes in (dict(radial_nodes=9), dict(scattering_degree=5),
                     dict(omega_per_ns=np.array([0., .05]))):
         kernel = model("another label").kernel(config(tmp_path, cache_policy="require", **changes))
-        assert kernel._stored_table("multipole", 450.) is None
-        with pytest.raises(FileNotFoundError, match="required multipole cache is missing"):
+        assert kernel._stored_table("directional", 450.) is None
+        with pytest.raises(FileNotFoundError, match="required directional cache is missing"):
             kernel.transport(FLASH)
     water = replace(medium("another label"), scattering_per_m=np.array([.02, .019]))
     kernel = lh.TransportKernel(water, model().detector, config(tmp_path, cache_policy="require"))
-    assert kernel._stored_table("multipole", 450.) is None
+    assert kernel._stored_table("directional", 450.) is None
 
 
 def test_legacy_directional_tables_and_ge2_pack_are_adopted(tmp_path):

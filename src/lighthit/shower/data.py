@@ -52,11 +52,11 @@ class ShowerData:
         if missing:
             raise ValueError(f"{path}: missing entries {missing}")
         base = path.parent
-        from ..receiver_data import decode_settings
+        from ..receiver_data import manifest_settings
         fold = entries.get("ge2_band_fold")
         data = cls((base / entries["rte_cache"]).resolve(), (base / entries["ge2_pack"]).resolve(),
                    None if fold is None else (base / fold).resolve(), path.resolve(),
-                   decode_settings(entries.get('kernel_settings'),base))
+                   manifest_settings(entries, path))
         absent = [str(item) for item in (data.rte_cache, data.ge2_pack) if not item.exists()]
         if absent:
             raise FileNotFoundError("shower data incomplete: " + ", ".join(absent))

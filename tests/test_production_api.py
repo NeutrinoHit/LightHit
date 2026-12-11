@@ -7,6 +7,11 @@ import pytest
 
 import lighthit as lh
 from lighthit.g4_source import FINE_STRUCTURE, cherenkov_yield_per_m
+from lighthit.receiver_vertex import ReceiverVertexConfig
+
+GLASS = lh.SphereSurface(.216)
+SMALL_VERTEX = ReceiverVertexConfig(angular_pairs=8, radial_nodes=32,
+                                    return_angle_nodes=8, return_path_nodes=16)
 
 
 def spectral_medium():
@@ -20,14 +25,15 @@ def detector():
         [[10., 0., 0.], [0., 20., 0.]], [[-1., 0., 0.], [0., -1., 0.]],
         .05, lambda x: np.clip((1 + np.asarray(x)) / 2, 0, 1),
         lambda wavelength: np.ones_like(np.asarray(wavelength, float)) * .2,
-        identifiers={"om": [1, 2]})
+        identifiers={"om": [1, 2]}, receiver_surface=GLASS)
 
 
 def isotropic_detector():
     return lh.DetectorArray(
         [[10., 0., 0.], [0., 20., 0.]], [[-1., 0., 0.], [0., -1., 0.]],
         .05, lambda x: np.ones_like(np.asarray(x, float)),
-        lambda wavelength: np.ones_like(np.asarray(wavelength, float)) * .2)
+        lambda wavelength: np.ones_like(np.asarray(wavelength, float)) * .2,
+        receiver_surface=GLASS)
 
 
 def config(tmp_path, *, omega=(0.,), threshold=0):
@@ -37,7 +43,7 @@ def config(tmp_path, *, omega=(0.,), threshold=0):
         azimuthal_degree=2, cell_m=1., k_max_per_m=2., k_panel_per_m=.2,
         k_order=4, radial_range_m=(2., 60.), radial_nodes=8,
         angular_backend="numpy", threshold_pe=threshold,
-        cache_directory=tmp_path)
+        cache_directory=tmp_path, receiver_vertex=SMALL_VERTEX)
 
 
 def test_default_frequency_grid_widens_cutoff_without_shortening_image_period():
@@ -73,9 +79,8 @@ def test_two_field_identity_matches_frank_tamm_differential():
 
 
 def test_isotropic_public_api_and_cache_reuse(tmp_path):
-    # build() makes the tables the transport will read and no others; this
-    # detector is directional, so building for a flash must not produce the
-    # directional tables the flash never touches.
+    # build() makes the tables the transport will read and no others: a
+    # monochromatic flash reads the glass table of its own line.
     source = lh.IsotropicFlash.monochromatic([0, 0, 0], 1e5, 450.)
     kernel = lh.TransportKernel(spectral_medium(), detector(),
                                 config(tmp_path)).build(source=source)
@@ -104,32 +109,7 @@ def test_isotropic_public_api_and_cache_reuse(tmp_path):
     assert not np.allclose(moved_response.charge_pe, first.charge_pe)
     # A monochromatic flash reads exactly one table, so exactly one is built
     # and the transport that follows must not add another.
-    assert len(list(tmp_path.glob("transport-*.npz"))) == 1
-    assert not list(tmp_path.glob("directional-*.npz"))
-
-
-def test_isotropic_flash_uses_exact_physical_time_first_order(tmp_path):
-    from lighthit.single import single_bins
-
-    source = lh.IsotropicFlash.monochromatic([0, 0, 0], 1e5, 450., time_ns=7.)
-    cfg = config(tmp_path, omega=(0., .04), threshold=0)
-    kernel = lh.TransportKernel(spectral_medium(), isotropic_detector(), cfg)
-    response = kernel.transport(source)
-    band = spectral_medium().band(450.)
-    radii = np.linalg.norm(isotropic_detector().positions_m - source.position_m, axis=1)
-    scale = source.photons * .05 * .2
-    for index, radius in enumerate(radii):
-        absolute_edges_from_emission = (
-            response.relative_time_edges_ns + response.time_origin_ns[index] - source.time_ns)
-        expected = scale * single_bins(
-            absolute_edges_from_emission, radius, None, band,
-            backend=kernel.resolved_angular_backend())
-        np.testing.assert_allclose(response.components_pe[index, :, 1], expected,
-                                   rtol=2e-10, atol=1e-14)
-        assert np.all(response.components_pe[index, :, 1] >= 0)
-    assert response.metadata["fourier_inverted_orders"] == [2]
-    assert response.metadata["first_order"] == (
-        "exact full-HG spectrum and physical-time bins")
+    assert len(list(tmp_path.glob("directional-*.npz"))) == 1
 
 
 def test_build_convenience_returns_an_explicit_reusable_kernel(tmp_path):
@@ -137,11 +117,10 @@ def test_build_convenience_returns_an_explicit_reusable_kernel(tmp_path):
     kernel = lh.build(spectral_medium(), detector(), source,
                       config=config(tmp_path))
     assert isinstance(kernel, lh.TransportKernel)
-    assert len(kernel._caches) == 1
-    assert kernel._directional_caches == {}
+    assert len(kernel._directional_caches) == 1
     response = kernel.transport(source)
     assert response.method == "isotropic"
-    assert len(kernel._caches) == 1
+    assert len(kernel._directional_caches) == 1
 
 
 def test_explicit_cache_build_reports_build_load_reuse_and_force(tmp_path, capsys):
@@ -157,10 +136,9 @@ def test_explicit_cache_build_reports_build_load_reuse_and_force(tmp_path, capsy
     manifest = json.loads((tmp_path / "cache-manifest.json").read_text())
     assert manifest["schema"] == "lighthit/cache-manifest/1"
     assert manifest["package_version"] == lh.__version__
-    assert manifest["method"] == "isotropic"
     assert manifest["last_build"]["built"] == 1
     assert manifest["available_files"] == [
-        path.name for path in sorted(tmp_path.glob("transport-*.npz"))]
+        path.name for path in sorted(tmp_path.glob("directional-*.npz"))]
 
     second = lh.TransportKernel(spectral_medium(), detector(), cfg)
     second.build(source=source, progress="console")
@@ -190,7 +168,8 @@ def test_radial_range_is_never_silently_extrapolated(tmp_path):
     far = lh.DetectorArray(
         [[100., 0., 0.]], [[-1., 0., 0.]], .05,
         lambda x: np.ones_like(np.asarray(x, float)),
-        lambda wavelength: np.ones_like(np.asarray(wavelength, float)) * .2)
+        lambda wavelength: np.ones_like(np.asarray(wavelength, float)) * .2,
+        receiver_surface=GLASS)
     kernel = lh.TransportKernel(spectral_medium(), far, config(tmp_path, threshold=.01))
     weak = kernel.transport(lh.IsotropicFlash.monochromatic([0, 0, 0], 1., 450.))
     assert weak.metadata["omitted_outside_range"] == 1
@@ -204,7 +183,8 @@ def test_bright_laser_uses_geometry_covered_cache(tmp_path):
         [[10., 0., 0.], [100., 0., 0.]],
         [[-1., 0., 0.], [-1., 0., 0.]], .05,
         lambda x: np.ones_like(np.asarray(x, float)),
-        lambda wavelength: np.ones_like(np.asarray(wavelength, float)) * .2)
+        lambda wavelength: np.ones_like(np.asarray(wavelength, float)) * .2,
+        receiver_surface=GLASS)
     radial_range = lh.point_source_radial_range(
         far, [0., 0., 0.], minimum_range_m=(2., 60.))
     cfg = replace(config(tmp_path, omega=(0., .04), threshold=.01),

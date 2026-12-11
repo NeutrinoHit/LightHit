@@ -102,7 +102,7 @@ def _return_geometry(g,extent,angle_nodes,path_nodes):
     """Geometry of one return from a genuinely outgoing boundary pencil."""
     from .receiver_first import first_entry_profile,MOMENT_POWERS
     from scipy.interpolate import PchipInterpolator
-    from .event_moments import real_spherical_harmonics
+    from .axial_source import real_spherical_harmonics
     x,w=np.polynomial.legendre.leggauss(angle_nodes);mu=(x+1)/2;weights=w/2
     qx,qw=np.polynomial.legendre.leggauss(8)
     # Cubic harmonic polynomials in the pencil's reflection-even moments.

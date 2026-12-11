@@ -32,8 +32,6 @@ def main():
     p.add_argument('--q1-beta-charge',type=Path,help='Explicit near-beta-one Q1 stationary shape correction')
     p.add_argument('--direct-ge2-quadrature',choices=['fixed12','adaptive','filon'],default='fixed12',
         help='Experimental short-interval rule for the actual-beta/time RTE fallback')
-    p.add_argument('--q1-charge-gauss-order',type=int,choices=[0,4,6,8],default=0,
-        help='Explicit stationary-only Gauss path rule; zero retains the original grid')
     args=p.parse_args()
     if (args.output/'response.npz').exists() and not args.controls_only:p.error('choose a fresh output path')
     import lighthit as lh,ntsim,numba
@@ -76,8 +74,7 @@ def main():
         ballistic_interval(subset_kernel(kernel,[0]),source.subset(np.arange(len(source))==0),
             time_origin_ns=[0.],relative_edges_ns=kernel.config.relative_time_edges_ns)
         from lighthit.muon.first_charge_only import first_scattering_charge_only
-        first_scattering_charge_only(subset_kernel(kernel,[0]),source.subset(np.arange(len(source))==0),
-            gauss_order=args.q1_charge_gauss_order,panel_width=1.5)
+        first_scattering_charge_only(subset_kernel(kernel,[0]),source.subset(np.arange(len(source))==0))
         from lighthit.muon.filon_ge2 import warm_direct_rte
         warm_direct_rte()
         rho=float(first.radii_m[len(first.radii_m)//2]);orientation=np.array([[0.,0.,1.]])
@@ -102,7 +99,7 @@ def main():
         result=transport_universal_primary(kernel,source,first,ge2,progress=progress,
             batch_beta_charge=not args.no_batch_beta_charge,beta_cell_m=args.beta_cell_m,first_cubature=cubature,
             ge2_beta_atlas=beta_atlas,first_beta_atlas=first_beta,direct_ge2_quadrature=args.direct_ge2_quadrature,
-            q1_charge_gauss_order=args.q1_charge_gauss_order,fallback_pack=args.fallback_pack)
+            fallback_pack=args.fallback_pack)
         if fingerprints != [hashlib.sha256(path.read_bytes()).hexdigest() for path in manifests]:
             raise RuntimeError('cache manifest changed during event evaluation')
         np.savez_compressed(args.output/'response.npz',charge_orders_pe=result.charge_orders_pe,

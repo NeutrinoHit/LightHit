@@ -47,27 +47,16 @@ script_case("shower-basis-track-channel", "ntsim-long-muon", ["shower_basis/chec
 # ---------------------------------------------------------------- top-level scripts
 for _name, _script in [("angular-system", "run_angular_system_example.py"),
                        ("fourier-adjoint", "run_fourier_adjoint_example.py"),
-                       ("scattering-orders", "run_scattering_orders_example.py"),
                        ("spectral-rte", "run_spectral_rte_example.py")]:
     script_case("angular-solver-checks", _name, [_script, "--output", out("angular-solver-checks", _name)])
 script_case("om-acceptance-legendre", "example", ["run_optical_module_example.py",
             "--output", out("om-acceptance-legendre", "example")])
 script_case("directional-om-kernel", "bipolar-identity", ["probe_bipolar_identity.py",
             "--output", out("directional-om-kernel", "bipolar-identity")])
-script_case("directional-om-kernel", "directionality", ["verify_directionality.py",
-            "--output", out("directional-om-kernel", "directionality")])
-script_case("event-moments-route", "frequency", ["run_shower_frequency.py", "--input", E100,
-            "--output", out("event-moments-route", "frequency")])
-script_case("event-moments-route", "block-channels", ["probe_block_channels.py", "--input", E100,
-            "--output", out("event-moments-route", "block-channels")])
-script_case("event-moments-route", "benchmark", ["benchmark_moment_route.py", "--input", E100,
-            "--output", out("event-moments-route", "benchmark")])
 script_case("shower-source-structure", "axis", ["probe_shower_axis.py", "--input", E100,
             "--output", out("shower-source-structure", "axis")])
 script_case("shower-source-structure", "joint-rank", ["probe_shower_joint_rank.py", "--input", E100,
             "--output", out("shower-source-structure", "joint-rank") + ".json"])
-script_case("prompt-vs-full-order1", "refinement", ["prompt_full_refinement.py",
-            "--output", out("prompt-vs-full-order1", "refinement") + ".json"])
 script_case("prompt-vs-full-order1", "bgvd-benchmark", ["prompt_benchmark.py",
             "--bgvd-model", bundle("bgvd-model"), "--g4-electron", E100,
             "--cache", lambda: __import__("os").environ["LIGHTHIT_RTE_CACHE_321"],
@@ -80,9 +69,6 @@ script_case("prompt-vs-full-order1", "bgvd-benchmark", ["prompt_benchmark.py",
 script_case("point-green-backends", "numpy-vs-numba", ["benchmark_backends.py",
             "--config", str(W / "point-green.toml"), "--output", out("point-green-backends", "numpy-vs-numba")],
             notes="examples/point-green.toml was deleted in ec553be; the case restores it from git first")
-script_case("banded-flash-cache", "build", ["build_cache.py"])
-script_case("banded-flash-cache", "baikal-clusters", ["run_baikal_clusters.py"])
-script_case("shell-mc-reference", "absorption", ["verify_absorption.py", "--output", out("shell-mc-reference", "absorption")])
 script_case("shell-mc-reference", "resolution", ["check_shell_resolution.py",
             "--output", out("shell-mc-reference", "absorption")])
 script_case("readout-ringing", "study", ["study_time_ringing.py", "--output", out("readout-ringing", "study")])

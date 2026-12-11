@@ -18,9 +18,8 @@ class JointMuonConfig:
     Secondary Q1: grouped physical-time solver with the spectral bands fused and weak
     packet-OM pairs omitted under a certified bound (``first_*``). Secondary >=2:
     point RTE sources applied in float32 batches, with predicted weak pairs omitted
-    (``ge2_*``). ``first_backend='atlas'``, ``ge2_backend='basis'`` and
-    ``ge2_operator='scalar'`` select alternative implementations, not used
-    by :class:`lighthit.muon.MuonTransport`.
+    (``ge2_*``). ``ge2_backend='basis'`` and ``ge2_operator='scalar'`` select
+    alternative implementations, not used by :class:`lighthit.muon.MuonTransport`.
 
     ``ballistic_method='first-entry'`` integrates direct light to the supplied
     glass boundary and defers bins until receiver selection. ``'interval'``
@@ -29,21 +28,12 @@ class JointMuonConfig:
     :func:`lighthit.direct_ring.direct_ring` (falls back to ``'first-entry'``
     where the ring does not apply).
     """
-    z_step_m: float = .5
-    photon_mu_step: float = .03
-    photon_phi_step_rad: float = .06
-    tau_step_ns: float = .1
-    transverse_step_m: float = .1
-    ring_nodes: int = 96
-    first_chunk_elements: int = 4096
     ge2_z_step_m: float = .25
     ge2_tau_step_ns: float = .5
     ge2_transverse_step_m: float = .1
     ge2_backend: str = 'joint'
     ge2_operator: str = 'blas'
-    first_backend: str = 'grouped'
     prompt_radius_m: float = 400.
-    first_bins_tolerance_pe: float = 1e-6
     primary_uid: int = 0
     first_skip_epsilon: float = 1e-3
     first_skip_seed_fraction: float = .5
@@ -75,41 +65,26 @@ class JointMuonConfig:
         """Reject grids, budgets and combinations that the route does not support."""
         if self.ballistic_method not in ('first-entry', 'interval', 'ring'):
             raise ValueError('ballistic_method must be first-entry, interval or ring')
-        numeric=[self.z_step_m,self.photon_mu_step,self.photon_phi_step_rad,
-            self.tau_step_ns,self.transverse_step_m,self.ge2_z_step_m,
+        numeric=[self.ge2_z_step_m,
             self.ge2_tau_step_ns,self.ge2_transverse_step_m,self.prompt_radius_m]
         if not np.isfinite(numeric).all() or min(numeric)<=0:
             raise ValueError('joint source grid lengths must be positive and finite')
-        if not isinstance(self.ring_nodes,(int,np.integer)) or self.ring_nodes<4:
-            raise ValueError('at least four ring nodes required')
-        if not isinstance(self.first_chunk_elements,(int,np.integer)) or self.first_chunk_elements<1:
-            raise ValueError('positive first_chunk_elements required')
         if self.ge2_backend not in ('joint','basis'):
             raise ValueError('ge2_backend must be joint or basis')
         if self.ge2_operator not in ('scalar','blas'):
             raise ValueError('ge2_operator must be scalar or blas')
-        if self.first_backend not in ('atlas','grouped'):
-            raise ValueError('first_backend must be atlas or grouped')
-        if not np.isfinite(self.first_bins_tolerance_pe) or self.first_bins_tolerance_pe<0:
-            raise ValueError('first_bins_tolerance_pe must be finite and nonnegative')
         if not (np.isfinite(self.first_skip_epsilon) and 0<=self.first_skip_epsilon<1):
             raise ValueError('first_skip_epsilon must be finite and in [0, 1)')
-        if self.first_skip_epsilon and self.first_backend!='grouped':
-            raise ValueError('first_skip_epsilon requires first_backend=grouped')
         if not (np.isfinite(self.first_skip_seed_fraction) and 0<self.first_skip_seed_fraction<=1):
             raise ValueError('first_skip_seed_fraction must be in (0, 1]')
         if not (np.isfinite(self.ge2_skip_epsilon) and 0<=self.ge2_skip_epsilon<1):
             raise ValueError('ge2_skip_epsilon must be finite and in [0, 1)')
         if self.first_source not in ('packets','axial'):
             raise ValueError("first_source must be 'packets' or 'axial'")
-        if self.first_source=='axial' and self.first_backend!='grouped':
-            raise ValueError("first_source='axial' requires first_backend=grouped")
         if not (np.isfinite(self.first_axial_m) and self.first_axial_m>0):
             raise ValueError('first_axial_m must be finite and positive')
         if not self.first_axial_family_GeV>0:
             raise ValueError('first_axial_family_GeV must be positive (inf: no shower packets)')
-        if self.first_fuse_bands and self.first_backend!='grouped':
-            raise ValueError('first_fuse_bands requires first_backend=grouped')
         if (not isinstance(self.ge2_batch_points,(int,np.integer)) or isinstance(self.ge2_batch_points,bool)
                 or self.ge2_batch_points<0):
             raise ValueError('ge2_batch_points must be a nonnegative integer')
@@ -165,29 +140,23 @@ _FOLDS = {}
 
 def secondary_joint_transport(kernel, source, ancestry, receiver_indices, *,
                               time_origin_ns, ge2_store, config=None,
-                              first_operator=None, progress=None, ge2_fold_directory=None):
+                              progress=None, ge2_fold_directory=None):
     """Stream every secondary packet, without a per-family charge threshold.
 
-    ``first_operator`` has the direct_photon_histogram signature. Source
+    Secondary order 1 is the grouped first-entry solver per packet. Source
     geometry supports each family; receivers beyond the explicit prompt radius
     are omitted consistently with the previous packet solver. >=2 retains the
     supplied finite L/M/frequency RTE pack and its radial window. The caller must
     select receivers independently and label uncomputed OMs.
     """
     from .muon_packets import partition_muon
-    from .joint_source import compile_joint_source,compile_photon_histogram
+    from .joint_source import compile_joint_source
     from .point_ge2 import apply_point_spectral
     from .._shower_basis import compile_axial_slices,apply_multi
     from ..axial_source import AxisFrame
     from ..readout import inverse_bins
     from scipy.interpolate import CubicSpline
     config=config or JointMuonConfig()
-    if kernel.config.scattered_receiver=='first-entry' and config.first_backend!='grouped':
-        raise ValueError('first-entry muon Q1 requires the grouped backend')
-    if config.first_backend=='atlas':
-        # Research route: secondary Q1 from photon histograms (experimental).
-        from ..experimental.joint_first import direct_photon_histogram
-        first_operator=first_operator or direct_photon_histogram
     ids=np.asarray(receiver_indices,np.int64);origins=np.asarray(time_origin_ns,float)
     if ids.ndim!=1 or origins.shape!=ids.shape or not np.isfinite(origins).all():
         raise ValueError('one finite local time origin per selected receiver required')
@@ -209,25 +178,23 @@ def secondary_joint_transport(kernel, source, ancestry, receiver_indices, *,
     edges=np.asarray(kernel.config.relative_time_edges_ns)
     q1=np.zeros(len(ids));b1=np.zeros((len(ids),len(edges)-1));s2=np.zeros((len(omega),len(ids)),complex)
     packets=partition_muon(source,ancestry,primary_uid=config.primary_uid)
-    per_packet_budget=config.first_bins_tolerance_pe/max(1,len(packets)-1)
     cpu,wall=process_time(),perf_counter();details=[]
     first_metadata=None;first_rows={}
-    if config.first_backend=='grouped':
-        from .secondary_first import evaluate_secondary_first
-        from .muon_packets import axial_packets
-        one=config.first_source=='axial'
-        first_packets=packets
-        if one:
-            first_packets=axial_packets(source,packets,config.primary_uid,config.first_axial_m,
-                                        config.first_axial_family_GeV)
-        q1,b1,first_metadata=evaluate_secondary_first(kernel,source,first_packets,ids,
-            time_origin_ns=origins,radius_m=config.prompt_radius_m,progress=progress,
-            skip_epsilon=0. if one else config.first_skip_epsilon,
-            skip_seed_fraction=config.first_skip_seed_fraction,
-            fuse_bands=config.first_fuse_bands,config=config.first_prompt)
-        first_metadata['first_source']=config.first_source
-        if not one:
-            first_rows={row['packet']:row for row in first_metadata['packets']}
+    from .secondary_first import evaluate_secondary_first
+    from .muon_packets import axial_packets
+    one=config.first_source=='axial'
+    first_packets=packets
+    if one:
+        first_packets=axial_packets(source,packets,config.primary_uid,config.first_axial_m,
+                                    config.first_axial_family_GeV)
+    q1,b1,first_metadata=evaluate_secondary_first(kernel,source,first_packets,ids,
+        time_origin_ns=origins,radius_m=config.prompt_radius_m,progress=progress,
+        skip_epsilon=0. if one else config.first_skip_epsilon,
+        skip_seed_fraction=config.first_skip_seed_fraction,
+        fuse_bands=config.first_fuse_bands,config=config.first_prompt)
+    first_metadata['first_source']=config.first_source
+    if not one:
+        first_rows={row['packet']:row for row in first_metadata['packets']}
     ge2_keep,ge2_skip=None,None
     if config.ge2_skip_epsilon>0:
         ge2_keep,ge2_skip=_ge2_skip_plan(kernel,source,packets,positions,looks,alpha,scale,
@@ -271,31 +238,6 @@ def secondary_joint_transport(kernel, source, ancestry, receiver_indices, *,
         if number in first_rows:
             for key in ('first_compile_cpu_s','first_apply_cpu_s'):
                 row[key]=first_rows[number][key]
-        if len(work) and config.first_backend=='atlas':
-            first_frame=AxisFrame.of(part.field(0,phase_index=float(sample['phase_index'].max())))
-            for begin in range(0,len(part),config.first_chunk_elements):
-                chunk=part.subset((np.arange(len(part))>=begin)&(np.arange(len(part))<begin+config.first_chunk_elements))
-                for lam,(wavelength,phase) in enumerate(zip(wave.wavelength_nm,sample['phase_index'])):
-                    if not np.any(chunk.beta*phase>1):continue
-                    t=process_time()
-                    hist=compile_photon_histogram(chunk,float(wavelength),float(phase),
-                        z_step_m=config.z_step_m,mu_step=config.photon_mu_step,
-                        phi_step_rad=config.photon_phi_step_rad,tau_step_ns=config.tau_step_ns,
-                        transverse_step_m=config.transverse_step_m,ring_nodes=config.ring_nodes,
-                        frame=first_frame,
-                        retain_samples=first_operator is not direct_photon_histogram)
-                    row['first_compile_cpu_s']+=process_time()-t;row['first_clock_rows']+=len(hist.geometry_id)
-                    t=process_time()
-                    extra=({} if first_operator is direct_photon_histogram else
-                           {'bins_tolerance_pe':per_packet_budget/(len(wave.wavelength_nm)*
-                               max(1,int(np.ceil(len(part)/config.first_chunk_elements))))})
-                    result=first_operator(kernel,hist,ids[work],edges,origins[work],
-                        wavelength_weight_nm=float(wave.weight_nm[lam]),**extra)
-                    q,b=result[:2]
-                    q1[work]+=q;b1[work]+=b
-                    if len(result)>2:
-                        row['first_operator_metadata']=result[2]
-                    row['first_apply_cpu_s']+=process_time()-t
         target=np.flatnonzero(distance<=kernel.config.radial_range_m[1])
         if ge2_keep is not None and number in ge2_keep:
             row['ge2_skipped_receivers']=int(np.count_nonzero(~ge2_keep[number][target]))
@@ -382,7 +324,7 @@ def secondary_joint_transport(kernel, source, ancestry, receiver_indices, *,
     return q1,b1,s2[0].real,b2,dict(cpu_s=process_time()-cpu,wall_s=perf_counter()-wall,
         packets=details,orders=[1,'>=2'],scope='all secondary families on supplied receivers',
         waveform_scope='>=2 retains sampled RTE frequency/readout; first order physical time',
-        prompt_radius_m=config.prompt_radius_m,first_backend=config.first_backend,
+        prompt_radius_m=config.prompt_radius_m,
         first_metadata=first_metadata,ge2_batched_apply_cpu_s=ge2_batch_cpu,
         ge2_batch_points=config.ge2_batch_points,ge2_blas_precision=config.ge2_blas_precision,
         ge2_fold=(dict(bands=list(fold.bands),points=int(fold_points),tolerance=config.ge2_fold_tolerance)
@@ -463,7 +405,7 @@ def _ge2_skip_plan(kernel,source,packets,positions,looks,alpha,scale,ge2_store,b
 
 
 def transport_joint_muon(kernel,source,ancestry,*,preview,primary_first_store,
-                         primary_ge2_store,ge2_store,joint_first_atlas=None,
+                         primary_ge2_store,ge2_store,
                          config=None,primary_options=None,screen_config=None,progress=None,
                          time_origin_ns=None,selection_extra_charge=None,ge2_fold_directory=None,
                          direct=None):
@@ -491,11 +433,8 @@ def transport_joint_muon(kernel,source,ancestry,*,preview,primary_first_store,
     from ..ballistic_interval import _prepare_ballistic_interval
     from ..receiver import SphereSurface
     from ..transport import HybridTransportResponse
-    from functools import partial
     config=config or JointMuonConfig()
     elements=kernel._source_elements(source)
-    if kernel.config.scattered_receiver=='first-entry' and config.first_backend!='grouped':
-        raise ValueError('first-entry muon Q1 requires the grouped backend')
     n=len(kernel.detector.positions_m);omega=kernel.config.omega_per_ns
     if not np.array_equal(np.asarray(primary_ge2_store.omega_per_ns),omega):
         raise ValueError('primary atlas and joint RTE frequency grids differ')
@@ -553,10 +492,6 @@ def transport_joint_muon(kernel,source,ancestry,*,preview,primary_first_store,
         components[:,:,0]=ballistic.bins_pe
     spectrum=np.zeros((len(omega),n),complex);batches=[]
     options={} if primary_options is None else dict(primary_options)
-    first_operator=None
-    if config.first_backend=='atlas':
-        from ..experimental.joint_first_atlas import evaluate_photon_histogram_atlas
-        first_operator=partial(evaluate_photon_histogram_atlas,joint_first_atlas)
     def fine(ids):
         """Primary and secondary transport on one batch of selected OMs."""
         nonlocal q0_seconds
@@ -576,7 +511,7 @@ def transport_joint_muon(kernel,source,ancestry,*,preview,primary_first_store,
             elapsed_seconds=primary.metadata['elapsed_seconds']))
         q1,b1,q2,b2,meta,secondary_spectrum=secondary_joint_transport(kernel,elements,ancestry,ids,
             time_origin_ns=origins[ids],ge2_store=ge2_store,config=config,
-            first_operator=first_operator,progress=progress,ge2_fold_directory=ge2_fold_directory)
+            progress=progress,ge2_fold_directory=ge2_fold_directory)
         charge=np.column_stack((ballistic.charge_pe[ids],primary.charge_orders_pe[:,1]+q1,
                                primary.charge_orders_pe[:,2]+q2))
         components[ids,:,1]=primary.bins_orders_pe[:,:,1]+b1
@@ -605,16 +540,15 @@ def transport_joint_muon(kernel,source,ancestry,*,preview,primary_first_store,
         ballistic_seconds=q0_seconds,config=asdict(config),batches=batches,smart_screen=audit,
         ballistic=ballistic_metadata,
         receiver_reference_by_order={'0': ('first-entry' if prepared is not None or ring is not None else 'centre-ray'),
-                                     '1': kernel.config.scattered_receiver, '>=2': kernel.config.scattered_receiver},
+                                     '1': 'first-entry', '>=2': 'first-entry'},
         fine_charge_mask=evaluated.tolist(),active_modules=int(active.sum()),
         inactive_order1_charge_may_be_coarse=bool((~evaluated).any()),
         inactive_ge2_charge_may_be_coarse=bool((~evaluated).any()),
-        inactive_scattered_estimate=('first-entry cone fluence with arrival-direction moments'
-            if kernel.config.scattered_receiver=='first-entry' else 'spectral cone fluence with arrival-direction moments'),
+        inactive_scattered_estimate='first-entry cone fluence with arrival-direction moments',
         prompt_order1_level=np.where(evaluated,2,1).tolist(),
-        computed_orders=[0,1,'>=2'],first_backend=config.first_backend,ge2_backend=config.ge2_backend,
+        computed_orders=[0,1,'>=2'],ge2_backend=config.ge2_backend,
         source_representation=('original grouped secondary Q1; joint harmonic bins for >=2'
-            if config.first_backend=='grouped' and config.ge2_backend=='joint' else
+            if config.ge2_backend=='joint' else
             'explicit local source representations, recorded separately by collision order'),
         primary_uid=config.primary_uid,
         limitations=['empirical OM selection, not an inactivity certificate',

@@ -30,8 +30,8 @@ def test_pieces_hold_every_secondary_step_once_in_axial_order(tmp_path):
         axial_pieces(source, 9, 1.)
 
 
-def test_one_piece_is_the_grouped_order1_of_all_secondaries(tmp_path):
-    kernel, source, packets = case(tmp_path)
+def test_one_piece_is_the_grouped_order1_of_all_secondaries(tmp_path, secondary_glass):
+    kernel, source, packets = case(tmp_path, secondary_glass)
     ids, origins = np.array([1, 0, 2]), np.array([.7, -.3, 0.])
     settings = lh.PromptConfig(element_method='grouped', screen=False, batch_charge_tolerance_pe=1e-6)
     secondary = np.flatnonzero(source.uid != 0)
@@ -66,8 +66,6 @@ def test_first_source_is_validated():
     assert JointMuonConfig().first_source == 'packets'
     JointMuonConfig(first_source='axial', first_axial_m=50.)
     for options in [dict(first_source='one'), dict(first_source='axial', first_axial_m=0.),
-                    dict(first_source='axial', first_axial_family_GeV=0.),
-                    dict(first_source='axial', first_backend='atlas', first_skip_epsilon=0.,
-                         first_fuse_bands=False)]:
+                    dict(first_source='axial', first_axial_family_GeV=0.)]:
         with pytest.raises(ValueError):
             JointMuonConfig(**options)

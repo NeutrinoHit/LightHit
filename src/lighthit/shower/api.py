@@ -650,7 +650,7 @@ def transport_shower(kernel, source, *, config=None, store=None, fold=None, fold
         "receiver_reference_by_order": {
             "0": ("first-entry" if (use_ring or config.prompt.ballistic_method == "first-entry")
                   and kernel.detector.receiver_surface is not None else "centre-ray"),
-            "1": kernel.config.scattered_receiver, ">=2": kernel.config.scattered_receiver},
+            "1": "first-entry", ">=2": "first-entry"},
         "inactive_order1_charge_may_be_coarse": bool(np.any(
             np.asarray(prompt.metadata.get("order1_level", [])) == 1)),
     }

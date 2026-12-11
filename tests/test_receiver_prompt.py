@@ -16,7 +16,7 @@ def kernel(tmp_path_factory):
     root=tmp_path_factory.mktemp('finite-prompt')
     d=replace(detector(count=2),positions_m=np.array([[0.,0.,3.2],[3.2,0.,0.]]),receiver_surface=SphereSurface(.216))
     d.spectral_efficiency.wavelength_knots_nm=np.empty(0)
-    k=lh.TransportKernel(spectral_medium(),d,config(root/'cache',scattered_receiver='first-entry',
+    k=lh.TransportKernel(spectral_medium(),d,config(root/'cache',
         first_entry_tables=root,relative_time_edges_ns=np.arange(-10.,80.,2.)))
     radii=np.array([3.,3.15,3.3075,3.472875]);tables=_spectral_tables(k)
     fine=FirstEntryAtlas.build(radii_m=radii,surface=SphereSurface(.216),g=k.medium.g,tables=tables,
@@ -64,9 +64,6 @@ def test_batched_screen_matches_individual_coarse_queries(kernel,single_band,thr
 
 @pytest.mark.parametrize('beta',[1.,.745])
 def test_prompt_preserves_emission_linearity_for_common_and_partial_spectra(kernel,beta,monkeypatch):
-    from lighthit import _prompt_numba
-    def centre(*args,**kwargs):raise AssertionError('centre Q1 must not run')
-    monkeypatch.setattr(_prompt_numba,'grouped_pencils_order1',centre)
     cfg=PromptConfig(element_method='grouped',fuse_bands=True,screen=False,pixel_face=4,ring_nodes=16,
         fused_pixel_face=4,fused_ring_nodes=16)
     first=kernel.transport_prompt(_source(beta),config=cfg)
@@ -216,8 +213,72 @@ def test_order1_reach_is_the_atlas_range_on_the_first_entry_grouped_path():
     from types import SimpleNamespace
     from lighthit.prompt import _order1_reach_m
     backend=SimpleNamespace(radius_range=(.216216,1000.))
-    first=SimpleNamespace(config=SimpleNamespace(scattered_receiver='first-entry'),_first_entry_prompt=backend)
+    first=SimpleNamespace(_first_entry_prompt=backend)
     assert _order1_reach_m(first,'grouped',300.)==1000.
     assert _order1_reach_m(first,'segment',300.)==300.
-    other=SimpleNamespace(config=SimpleNamespace(scattered_receiver='centre'))
-    assert _order1_reach_m(other,'grouped',300.)==300.
+
+
+# ------------------------------------------------------- public semantics
+
+def test_zero_scattering_leaves_only_order_zero(kernel):
+    from copy import copy
+    from test_prompt import spectral_medium
+    local=copy(kernel);local.medium=spectral_medium((0.,0.))
+    response=local.transport_prompt(_source())
+    assert np.all(response.charge_orders_pe[:,1]==0)
+    assert np.all(response.bins_orders_pe[:,:,1]==0)
+    np.testing.assert_array_equal(response.select('0+1').charge_pe,response.charge_orders_pe[:,0])
+
+
+def test_prompt_response_semantics_and_round_trip(kernel,tmp_path):
+    from lighthit.prompt import OrderNotComputedError,PromptTransportResponse
+    response=kernel.transport_prompt(_source())
+    assert isinstance(response,PromptTransportResponse)
+    assert response.computed_orders==(0,1)
+    assert response.metadata['order_ge2']=='not computed'
+    assert response.metadata['computed_orders']==[0,1]
+    for choice in (2,'2','>=2','all'):
+        with pytest.raises(OrderNotComputedError):
+            response.select(choice)
+    prompt=response.select('0+1')
+    np.testing.assert_allclose(prompt.charge_pe,response.charge_orders_pe.sum(axis=1))
+    np.testing.assert_allclose(prompt.bins_pe,response.bins_pe)
+    window=response.window_charge_orders_pe
+    outside=response.outside_window_pe()
+    np.testing.assert_allclose(window+outside,np.where(response.active[:,None],response.charge_orders_pe,0.),
+                               rtol=1e-12,atol=1e-15)
+    assert response.charge_orders_pe[:,1].sum()>0
+    path=response.save(tmp_path/'prompt.npz')
+    loaded=PromptTransportResponse.load(path,kernel.detector)
+    np.testing.assert_array_equal(loaded.charge_orders_pe,response.charge_orders_pe)
+    np.testing.assert_array_equal(loaded.bins_orders_pe,response.bins_orders_pe)
+    assert loaded.computed_orders==(0,1)
+    with pytest.raises(OrderNotComputedError):
+        loaded.select('>=2')
+
+
+def test_viewer_distinguishes_not_computed_from_zero(kernel):
+    from lighthit.viewer import validate_event_viewer,viewer_payload
+    response=kernel.transport_prompt(_source())
+    payload=viewer_payload(response,source=_source())
+    event=payload['events'][0]
+    assert event['computed_orders']==[0,1]
+    assert np.all(np.asarray(event['components'])[:,:,2]==0)
+    event['components'][0][0][2]=1.     # a placeholder may never hold data
+    with pytest.raises(ValueError,match='not computed'):
+        validate_event_viewer(payload)
+
+
+def test_prompt_never_touches_the_rte_tables(kernel,monkeypatch):
+    from lighthit import directional,transport
+    def forbidden(*args,**kwargs):
+        raise AssertionError('transport_prompt must not use the RTE tables')
+    monkeypatch.setattr(directional.DirectionalCache,'build',forbidden)
+    monkeypatch.setattr(directional.DirectionalCache,'load',forbidden)
+    monkeypatch.setattr(transport.TransportKernel,'_directional_cache_for',forbidden)
+    monkeypatch.setattr(transport.TransportKernel,'transport',forbidden)
+    monkeypatch.setattr(transport.TransportKernel,'build',forbidden)
+    response=kernel.transport_prompt(_source())
+    assert response.charge_orders_pe[:,1].sum()>0
+    cache=kernel.config.cache_directory
+    assert not cache.exists() or not any(cache.iterdir())

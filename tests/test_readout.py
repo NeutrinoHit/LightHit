@@ -87,19 +87,23 @@ def test_readout_grid_removes_the_copies_and_keeps_the_charge():
 def test_kernel_transport_reads_out_on_the_readout_grid(tmp_path):
     import lighthit as lh
     from dataclasses import replace
+    from lighthit.receiver_vertex import ReceiverVertexConfig
     medium = lh.SpectralMedium([400., 500.], [.04, .05], [.1, .12], [1.34, 1.36],
                                [1.37, 1.39], g=.9, provenance="test spectrum")
     detector = lh.DetectorArray(
         [[10., 0., 0.], [0., 20., 0.]], [[-1., 0., 0.], [0., -1., 0.]],
         .05, lambda x: np.clip((1 + np.asarray(x)) / 2, 0, 1),
-        lambda wavelength: np.ones_like(np.asarray(wavelength, float)) * .2)
+        lambda wavelength: np.ones_like(np.asarray(wavelength, float)) * .2,
+        receiver_surface=lh.SphereSurface(.216))
     omega, readout = np.linspace(0., .4, 33), np.linspace(0., .4, 161)
     edges = np.arange(-10., 1501., 10.)        # three periods of the table grid
     config = lh.KernelConfig(
         omega_per_ns=omega, relative_time_edges_ns=edges, wavelength_nodes=2,
         scattering_degree=4, source_degree=4, azimuthal_degree=2, cell_m=1.,
         k_max_per_m=2., k_panel_per_m=.2, k_order=4, radial_range_m=(2., 60.),
-        radial_nodes=8, angular_backend="numpy", threshold_pe=0, cache_directory=tmp_path)
+        radial_nodes=8, angular_backend="numpy", threshold_pe=0, cache_directory=tmp_path,
+        receiver_vertex=ReceiverVertexConfig(angular_pairs=8, radial_nodes=32,
+                                             return_angle_nodes=8, return_path_nodes=16))
     source = lh.IsotropicFlash.monochromatic([0, 0, 0], 1e5, 450.)
     with pytest.warns(RuntimeWarning, match="period of the frequency grid"):
         aliased = lh.TransportKernel(medium, detector, config).transport(source)

@@ -44,8 +44,7 @@ def receiver_settings(path):
     settings = json.loads(Path(path).read_text(encoding="utf-8")).get("kernel_settings") or {}
     if settings.get("scattered_receiver") != "first-entry":
         raise SystemExit(f"{path} declares no first-entry receiver")
-    return dict(scattered_receiver="first-entry",
-                scattering_degree=int(settings["scattering_degree"]),
+    return dict(scattering_degree=int(settings["scattering_degree"]),
                 source_degree=0,
                 receiver_vertex=dict(settings["receiver_vertex"]))
 

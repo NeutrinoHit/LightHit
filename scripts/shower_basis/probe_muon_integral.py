@@ -28,8 +28,8 @@ def main():
     p.add_argument("--position-tolerance", type=float, default=.01)
     p.add_argument("--time-tolerance", type=float, default=.03)
     p.add_argument("--direction-tolerance", type=float, default=.001)
-    p.add_argument("--reference-method", choices=["grouped", "segment", "ring"], default="grouped")
-    p.add_argument("--fit-method", choices=["segment", "grouped", "ring"], default="segment")
+    p.add_argument("--reference-method", choices=["grouped", "segment"], default="grouped")
+    p.add_argument("--fit-method", choices=["segment", "grouped"], default="segment")
     p.add_argument("--reuse-reference", type=Path)
     p.add_argument("--reference-only", action="store_true")
     p.add_argument("--refine", action="store_true", help="Double path/azimuth and longitudinal quadrature resolution")
@@ -68,8 +68,7 @@ def main():
     args.output.mkdir(parents=True, exist_ok=True)
     config = lh.PromptConfig(element_method=args.reference_method, screen=False)
     if args.refine:
-        config = replace(config, path_step=.05, path_step_tail=.125,
-                         a_gauss=5, phi_gauss=8, phi_uniform=32, front_width_ns=1.25)
+        config = replace(config, a_gauss=5, phi_gauss=8, phi_uniform=32, front_width_ns=1.25)
     # Warm the same numerical entry points on a single real source element.
     warm = source.subset(np.arange(len(source)) == len(source)//2)
     order1_integrals(kernel, warm, time_origin_ns=origins, config=config)

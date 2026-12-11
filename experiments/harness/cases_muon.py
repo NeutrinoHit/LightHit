@@ -85,7 +85,6 @@ VARIANTS = {
     "muon-adaptive-screen": {"margin-4": _route(screen=dict(scatter_margin=4.0))},
     "muon-primary-direct-ge2-quadrature": {"fixed12": _route(primary=dict(direct_ge2_quadrature="fixed12")),
                                            "adaptive": _route(primary=dict(direct_ge2_quadrature="adaptive"))},
-    "muon-primary-q1-charge-gauss": {"order-0": _route(primary=dict(q1_charge_gauss_order=0))},
     "muon-primary-beta-batch": {"off": _route(primary=dict(batch_beta_charge=False))},
     "muon-primary-beta-atlases": {"off": _route(primary=dict(first_beta_atlas=None, ge2_beta_atlas=None))},
 }

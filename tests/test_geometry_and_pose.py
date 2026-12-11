@@ -40,12 +40,13 @@ def test_point_source_radial_range_covers_all_modules_independently_of_brightnes
 def test_bright_laser_example_resolves_spatial_quadrature_at_far_om(tmp_path):
     from lighthit.event import laser_config
 
+    # the radial range comes from the geometry; no table settings are read
     config = laser_config(detector(), cache_directory=tmp_path,
-                          cache_policy="require")
+                          cache_policy="require", kernel_settings={})
     assert config.k_panel_per_m <= 2 * np.pi / config.radial_range_m[1]
     assert config.radial_range_m[1] >= 300.
     wider = laser_config(detector(), cache_directory=tmp_path,
-                         max_radius_m=500.)
+                         max_radius_m=500., kernel_settings={})
     assert wider.radial_range_m == (config.radial_range_m[0], 500.)
     assert wider.k_panel_per_m < config.k_panel_per_m
 

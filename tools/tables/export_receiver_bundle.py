@@ -48,8 +48,6 @@ class Export:
         from lighthit.muon import MuonData
         from lighthit.receiver_data import encode_settings
         shower=ShowerData.load(self.source(shower_manifest));muon=MuonData.load(self.source(muon_manifest))
-        if shower.kernel_settings.get('scattered_receiver')!='first-entry' or muon.kernel_settings.get('scattered_receiver')!='first-entry':
-            raise ValueError('this exporter requires explicitly selected first-entry routes')
         self.add(model,'model/bgvd-model.npz')
         header=json.loads(self.source(shower.ge2_pack/'pack.json').read_text())
         other=json.loads(self.source(muon.ge2_pack/'pack.json').read_text())

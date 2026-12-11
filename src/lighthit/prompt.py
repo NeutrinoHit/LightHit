@@ -70,21 +70,6 @@ class OrderNotComputedError(ValueError):
 class PromptConfig:
     """Numerical controls of the direct order-1 calculation.
 
-    Scattering-angle quadrature (all sources):
-
-    ``path_step``, ``path_step_tail``
-        Node spacing in ``u = asinh((S - r) / sigma)`` of the shared path grid
-        of a batch, inside the time window and beyond it (beyond, only the
-        integrated charge uses the nodes).  ``sigma`` is half the HG forward
-        scale ``r sin(theta_min) max(y_g, tan(theta_min/2)/2)`` of the batch,
-        ``y_g = (1-|g|)/(1+|g|)``.
-    ``tail_exponent``
-        Paths with ``mu_t,min (S - r) > tail_exponent`` are dropped; the
-        omitted fraction of one pencil is below ``exp(-tail_exponent)``.
-    ``direct_bins``
-        Quadratic panels covering at most this many bins are integrated bin
-        by bin in local variables; longer panels use the prefix-sum events.
-
     Straight segments (``CherenkovTrack``; element sources in ``segment``
     mode): tensor rule.  Along the segment, ``a_gauss``-point Gauss--Legendre
     panels graded towards the Cherenkov root by ``grade_ratio`` down to
@@ -96,24 +81,22 @@ class PromptConfig:
     the ring stays more than 0.5 rad away).
 
     Element sources: ``element_method`` is ``"auto"`` (``segment`` for at
-    most ``segment_max_elements`` elements, ``grouped`` above), ``"segment"``,
-    ``"grouped"`` or ``"ring"``. ``grouped`` compresses the rings into
+    most ``segment_max_elements`` elements, ``grouped`` above), ``"segment"``
+    or ``"grouped"``. ``grouped`` compresses the rings into
     pencils of ``cell_m`` cells and ``6 * pixel_face**2`` direction pixels
     sampled with ``ring_nodes`` azimuths, then merges pencils per module into
     groups of relative width ``merge_theta_ratio`` in angle above
     ``merge_theta_min``, ``merge_tau_ns`` in arrival time and
     ``merge_log_r`` in log distance. ``smoothing_factor`` sets where the
     Gaussian covariance mean of ``1/theta`` replaces the point value.
-    ``ring`` evaluates every element as point cones of length at most
-    ``ring_a_step_m`` (no grouping) with the same azimuth rule as segments.
 
     Grouped compression combines separate position and direction covariances
     without their cross covariance. Its geometry uses ``coefficient0`` weights
     for both spectral fields; the second retains its own total weight. These
     approximations are expected to be benign for validated ultra-relativistic
     electron and muon sources. For materially varying beta or difficult
-    near-cone geometry, use ``element_method="ring"`` or ``"segment"`` as a
-    convergence control.
+    near-cone geometry, use ``element_method="segment"`` as a convergence
+    control.
 
     Backward pencils use finite ``1/r`` moments and a path Jacobian with the
     antipodal cancellation performed analytically. Their smooth angular and
@@ -157,11 +140,6 @@ class PromptConfig:
     beyond an explicit ``max_distance_m``. ``min_distance_m`` rejects modules closer than
     this to a straight segment (the point-module model has no meaning there).
     """
-    path_step: float = 0.1
-    path_step_tail: float = 0.25
-    tail_exponent: float = 25.0
-    direct_bins: int = 4
-    max_path_nodes: int = 2048
     a_gauss: int = 3
     front_width_ns: float = 2.5
     grade_ratio: float = 0.3
@@ -182,7 +160,6 @@ class PromptConfig:
     merge_theta_ratio: float = 0.08
     merge_tau_ns: float = 0.5
     merge_log_r: float = 0.02
-    ring_a_step_m: float = 0.05
     screen: bool = True
     screen_margin: float = 3.0
     screen_cell_m: float = 2.0
@@ -207,39 +184,29 @@ class PromptConfig:
     # its angular variance exceeds this fraction of theta^2 + (R/r)^2 (None:
     # 1/smoothing_factor^2).
     fine_covariance_tolerance: float | None = None
-    # Private scratch of the grouped order-1 blocks running at once; with many
-    # pencils (TeV showers) it caps the parallel blocks (one thread runs one
-    # block whatever the budget). None uses the needed and currently available
-    # memory (_scratch_budget), including Linux cgroup limits.
-    grouped_scratch_bytes: int | None = None
 
     def __post_init__(self):
-        if self.grouped_scratch_bytes is not None and (
-                isinstance(self.grouped_scratch_bytes, (bool, np.bool_))
-                or not isinstance(self.grouped_scratch_bytes, (int, np.integer))
-                or self.grouped_scratch_bytes <= 0):
-            raise ValueError('grouped_scratch_bytes must be a positive integer or None')
         if self.ballistic_method not in ("quadrature", "interval", "first-entry", "external"):
             raise ValueError("ballistic_method must be quadrature, interval, first-entry or external")
         if not isinstance(self.fuse_bands, (bool, np.bool_)):
             raise ValueError("fuse_bands must be a boolean")
-        positive = ("path_step", "path_step_tail", "tail_exponent", "grade_ratio",
+        positive = ("grade_ratio",
                     "grade_min", "front_width_ns", "panel_max_relative",
                     "phi_w_panel", "cell_m", "screen_cell_m", "smoothing_factor",
                     "merge_theta_min", "merge_theta_ratio", "merge_tau_ns",
-                    "merge_log_r", "ring_a_step_m")
+                    "merge_log_r")
         for name in positive:
             value = float(getattr(self, name))
             if not np.isfinite(value) or value <= 0:
                 raise ValueError(f"{name} must be finite and positive")
         if not 0 < self.grade_ratio < 1:
             raise ValueError("grade_ratio must be in (0, 1)")
-        for name in ("direct_bins", "a_gauss", "phi_gauss",
+        for name in ("a_gauss", "phi_gauss",
                      "phi_uniform", "segment_max_elements",
                      "pixel_face", "ring_nodes", "fused_pixel_face", "fused_ring_nodes"):
             if int(getattr(self, name)) < 1:
                 raise ValueError(f"{name} must be a positive integer")
-        for name, minimum in (("max_a_breaks", 3), ("max_path_nodes", 3),
+        for name, minimum in (("max_a_breaks", 3),
                               ("screen_pixel_face", 1), ("screen_ring_nodes", 1),
                               ("screen_refine_factor", 1)):
             value = getattr(self, name)
@@ -253,8 +220,8 @@ class PromptConfig:
                 or not float(self.fine_parent_time_spread_ns) >= 0):
             raise ValueError("fine_parent_pixel_face >= 0, fine_parent_smoothing > 0 and "
                              "fine_parent_time_spread_ns >= 0 required")
-        if self.element_method not in ("auto", "segment", "grouped", "ring"):
-            raise ValueError("element_method must be auto, segment, grouped or ring")
+        if self.element_method not in ("auto", "segment", "grouped"):
+            raise ValueError("element_method must be auto, segment or grouped")
         if not np.isfinite(self.screen_margin) or self.screen_margin < 1:
             raise ValueError("screen_margin must be finite and >= 1")
         if (not np.isfinite(self.batch_charge_tolerance_pe)
@@ -535,7 +502,7 @@ def transport_prompt(kernel, source, config: PromptConfig | None = None, *,
         raise ImportError("transport_prompt requires the optional Numba accelerator; "
                           "install lighthit[accelerate]")
     config = config or PromptConfig()
-    if kernel.config.scattered_receiver=='first-entry':kernel._first_entry_common_charge=np.zeros(len(kernel.detector))
+    kernel._first_entry_common_charge=np.zeros(len(kernel.detector))
     fine_order1 = _order1 if _fine_order1 is None else _fine_order1
     if compute_bins_for_all and config.screen:
         config = replace(config, screen=False)
@@ -959,7 +926,6 @@ def transport_prompt(kernel, source, config: PromptConfig | None = None, *,
         "omitted_beyond_max_distance": int((~inside).sum()),
         "computed_beyond_max_distance": int(extended.sum()),
         "omitted_conservative_bound_max_pe": float(upper[~inside].max()) if np.any(~inside) else 0.0,
-        "tail_bound_relative": float(np.exp(-config.tail_exponent)),
         "total_charge_pe": {"order0": float(charge[:, 0].sum()),
                             "order1": float(charge[:, 1].sum())},
         "window_charge_pe": {"order0": float(window[:, 0].sum()),
@@ -991,8 +957,7 @@ def _jit_state():
         from . import _prompt_numba as numba_kernels
     except ImportError:  # pragma: no cover
         return False
-    names = ("segment_order1", "grouped_pencils_order1", "rings_order1",
-             "compress_subsegments")
+    names = ("compress_subsegments", "finish_pencils")
     return {name: bool(getattr(getattr(numba_kernels, name), "signatures", ())) for name in names}
 
 
@@ -1046,7 +1011,7 @@ def _ballistic_fields(source, elements, tables):
 
 def _order1_reach_m(kernel, mode, max_distance):
     """Largest OM distance at which order 1 can be computed by this path."""
-    if kernel.config.scattered_receiver == 'first-entry' and mode == 'grouped':
+    if mode == 'grouped':
         from .receiver_prompt import first_entry_backend
         return max(max_distance, float(first_entry_backend(kernel).radius_range[1]))
     return max_distance
@@ -1066,298 +1031,24 @@ def _min_distance_to_segments(positions, segments):
 def _order1(mode, kernel, source, elements, segments, positions, looks, areas,
             origins, work, tables, coef, ipow, jpow, degree, g, edges, config,
             order0_charge, *, coarse_only=False, selection_extra_charge=None, compute_bins=True,
-            stationary_gauss_order=0,stationary_panel_width=1.0,reuse_geometry=False):
-    if kernel.config.scattered_receiver=='first-entry':
-        if mode!='grouped':
-            if mode!='segment':raise ValueError('first-entry Q1 supports grouped and segment quadratures')
-            from .receiver_segment import segment_order1
-            if coarse_only or stationary_gauss_order:
-                raise ValueError('first-entry segment uses its prepared analytic path fold')
-            return segment_order1(kernel,segments,positions,looks,areas,origins,work,tables,
-                acceptance_polynomial(coef,ipow,jpow,degree),edges,config,compute_bins=compute_bins)
-        from .receiver_prompt import grouped_order1
-        return grouped_order1(kernel,elements,segments,positions,looks,areas,origins,work,tables,
-            acceptance_polynomial(coef,ipow,jpow,degree),edges,config,order0_charge,
-            coarse_only=coarse_only,selection_extra_charge=selection_extra_charge,reuse_geometry=reuse_geometry)
-    from . import _prompt_numba as kernels
-    if not compute_bins and mode != "segment":
-        raise ValueError("explicit charge-only control currently requires segment mode")
-    if stationary_gauss_order and (compute_bins or mode!='segment'):
-        raise ValueError('stationary Gauss is restricted to charge-only segments')
-    y_g = (1.0 - abs(g)) / (1.0 + abs(g)) if g != 0 else 1.0
-    kappa = -tables["mut"] * tables["speed"]
-    eedge = np.exp(np.outer(kappa, edges))
-    itab = kernels.interval_table(edges, kappa)
-    apoly = acceptance_polynomial(coef, ipow, jpow, degree)
-    common = dict(g=g, y_g=y_g, h=config.path_step, h_tail=config.path_step_tail,
-                  tail_exp=config.tail_exponent, mus=tables["mus"],
-                  mut=tables["mut"], speed=tables["speed"], s0w=tables["s0w"],
-                  s2w=tables["s2w"], edges=edges, eedge=eedge, itab=itab,
-                  direct_bins=int(config.direct_bins))
-    n = len(positions)
-    receivers = np.ascontiguousarray(positions, float)
-    looks = np.ascontiguousarray(looks, float)
-    areas = np.ascontiguousarray(areas, float)
-    origins = np.ascontiguousarray(origins, float)
-    work = np.ascontiguousarray(work, np.int64)
-    timings = {}
-    meta = {}
-    if mode == "segment":
-        stage = perf_counter()
-        charge, bins, pencils, batches, close = kernels.segment_order1(
-            receivers, looks, areas, origins, work,
-            segments.start, segments.direction, segments.length,
-            segments.q0, segments.q2, segments.cone, segments.t0, segments.dtda,
-            apoly, common["g"], common["y_g"], common["h"], common["h_tail"],
-            common["tail_exp"], common["mus"], common["mut"], common["speed"],
-            common["s0w"], common["s2w"], edges, eedge, itab,
-            common["direct_bins"], int(config.a_gauss), float(config.front_width_ns),
-            float(config.grade_ratio), float(config.grade_min),
-            float(config.panel_max_relative), float(config.phi_w_panel),
-            int(config.phi_gauss), int(config.phi_uniform),
-            int(config.max_a_breaks), int(config.max_path_nodes),
-            float(config.min_distance_m), _blocks(len(work)), bool(compute_bins),
-            int(stationary_gauss_order),float(stationary_panel_width))
-        timings["order1_eval_seconds"] = perf_counter() - stage
-        meta.update({
-            "order1_quadrature": "tensor rule per segment (a panels graded to the "
-                                 "Cherenkov root and limited in front spread; sinh "
-                                 "azimuth about the closest approach); one shared "
-                                 "path grid per emission point; quadratic-in-time "
-                                 "panels over the actual bin edges",
-            "order1_segments": int(len(segments.length)),
-            "order1_pencils_per_module_max": int(pencils.max()) if len(pencils) else 0,
-            "order1_pencils_total": int(pencils.sum()),
-            "order1_batches_total": int(batches.sum()),
-            "order1_segments_too_close": int(close.sum()),
-        })
-        if stationary_gauss_order:
-            meta['order1_quadrature']='positive Gauss in asinh optical path; graded source/azimuth unchanged'
-            meta['stationary_gauss_order']=int(stationary_gauss_order)
-            meta['stationary_panel_width']=float(stationary_panel_width)
-        return charge, bins, {"timings": timings, **meta}
-    if mode == "ring":
-        stage = perf_counter()
-        charge, bins, pencils = kernels.rings_order1(
-            receivers, looks, areas, origins, work,
-            np.ascontiguousarray(elements.start_m, float),
-            np.ascontiguousarray(elements.direction, float),
-            np.asarray(elements.length_m, float),
-            np.asarray(elements.coefficient0, float),
-            np.asarray(elements.coefficient2, float),
-            np.asarray(segments.cone, float),
-            np.asarray(elements.start_ns, float), np.asarray(elements.end_ns, float),
-            float(config.ring_a_step_m), apoly,
-            common["g"], common["y_g"], common["h"], common["h_tail"],
-            common["tail_exp"], common["mus"], common["mut"], common["speed"],
-            common["s0w"], common["s2w"], edges, eedge, itab,
-            common["direct_bins"], int(config.max_path_nodes),
-            float(config.phi_w_panel), int(config.phi_gauss), int(config.phi_uniform),
-            _blocks(len(work)))
-        timings["order1_eval_seconds"] = perf_counter() - stage
-        meta.update({"order1_quadrature": "point cones (no grouping), sinh azimuth "
-                                          "about the closest approach",
-                     "order1_pencils_total": int(pencils.sum())})
-        return charge, bins, {"timings": timings, **meta}
-    # grouped pencils, optionally screened by a coarse pass
-    def grouped(pencils, targets, merge, *, compute_bins=True):
-        omission = np.zeros((n, 2))
-        evaluator = kernels.grouped_pencils_order1
-        hierarchy = {}
-        if "hierarchy_parent" in pencils:
-            from ._prompt_screen import screen_order1
-            evaluator = screen_order1
-            hierarchy = {key: pencils[key] for key in ("hierarchy_parent", "next_node")}
-        result = evaluator(
-            receivers, looks, areas, origins, np.ascontiguousarray(targets, np.int64),
-            pencils["position"], pencils["direction"], pencils["w0"], pencils["w2"],
-            pencils["time"], pencils["major"], pencils["var_major"],
-            pencils["var_minor"], pencils["pos_cov"], kernels._GAUSS_TAU,
-            kernels._GAUSS_W,
-            coef, ipow, jpow, degree,
-            common["g"], common["y_g"], common["h"], common["h_tail"],
-            common["tail_exp"], common["mus"], common["mut"], common["speed"],
-            common["s0w"], common["s2w"], edges, eedge, itab,
-            common["direct_bins"], int(config.max_path_nodes),
-            float(config.smoothing_factor), float(merge[0]), float(merge[1]),
-            float(merge[2]), float(merge[3]), float(np.max(tables["speed"])),
-            _grouped_blocks(len(targets), len(pencils["w0"]), config.grouped_scratch_bytes,
-                            bands=len(tables["mus"]), bins=len(edges)-1 if compute_bins else 0,
-                            max_nodes=config.max_path_nodes, monomials=len(coef),
-                            max_power=degree, gauss_nodes=len(kernels._GAUSS_TAU)), compute_bins,
-            float(config.batch_charge_tolerance_pe), omission, **hierarchy)
-        return (*result, omission)
-
-    if coarse_only:
-        if mode != "grouped":
-            raise ValueError("coarse_only requires the grouped prompt algorithm")
-        stage = perf_counter()
-        from ._prompt_screen import compress_screen
-        coarse = compress_screen(elements, segments, config)
-        timings["order1_screen_compress_seconds"] = perf_counter() - stage
-        stage = perf_counter()
-        coarse_charge, _, _, _, omission = grouped(
-            coarse, work, (config.merge_theta_min, 0.3, 2.0, config.merge_log_r),
-            compute_bins=False)
-        timings["order1_screen_eval_seconds"] = perf_counter() - stage
-        return coarse_charge, np.zeros((n, len(edges) - 1)), {
-            "timings": timings, "order1_batch_omission": omission}
-
-    fine_merge = (config.merge_theta_min, config.merge_theta_ratio,
-                  config.merge_tau_ns, config.merge_log_r)
-    threshold = float(kernel.config.threshold_pe)
-    screen = config.screen and threshold > 0 and len(work) > 0
-    charge = np.zeros(n)
-    bins = np.zeros((n, len(edges) - 1))
-    level = np.zeros(n, dtype=np.int8)          # 0 not computed, 1 coarse, 2 fine
-    omission = np.zeros((n, 2))
-    fine_work = work
-    if screen:
-        stage = perf_counter()
-        from ._prompt_screen import compress_screen
-        coarse = compress_screen(elements, segments, config)
-        timings["order1_screen_compress_seconds"] = perf_counter() - stage
-        stage = perf_counter()
-        coarse_charge, _, _, _, coarse_omission = grouped(
-            coarse, work, (config.merge_theta_min, 0.3, 2.0, config.merge_log_r),
-            compute_bins=False)
-        timings["order1_screen_eval_seconds"] = perf_counter() - stage
-        charge[work] = coarse_charge[work]
-        omission[work] = coarse_omission[work]
-        level[work] = 1
-        margin = float(config.screen_margin)
-        selection_charge = (np.zeros(n) if selection_extra_charge is None else
-                            np.asarray(selection_extra_charge, float))
-        fine_work = work[(order0_charge[work] + selection_charge[work]
-                          + margin * (coarse_charge[work]
-                                      + config.batch_charge_tolerance_pe)) >= threshold]
-    stage = perf_counter()
-    pencils = compress(elements, segments, config)
-    timings["order1_compress_seconds"] = perf_counter() - stage
-    stage = perf_counter()
-    fine_charge, fine_bins, groups, batches, fine_omission = grouped(
-        pencils, fine_work, fine_merge)
-    timings["order1_eval_seconds"] = perf_counter() - stage
-    charge[fine_work] = fine_charge[fine_work]
-    bins[fine_work] = fine_bins[fine_work]
-    omission[fine_work] = fine_omission[fine_work]
-    level[fine_work] = 2
-    screen_meta = {"enabled": bool(screen)}
-    if screen:
-        ratio = coarse_charge[fine_work] / np.maximum(fine_charge[fine_work], 1e-300)
-        worst = float(ratio.min()) if len(ratio) else 1.0
-        extra = np.array([], dtype=np.int64)
-        if worst * margin < 1.0:
-            # the coarse screen underestimated some module by more than the
-            # margin: widen the fine set with the observed ratio and redo
-            wider = 1.5 / max(worst, 1e-3)
-            candidates = work[(level[work] == 1)
-                              & (order0_charge[work] + selection_charge[work]
-                                 + wider * (coarse_charge[work]
-                                            + config.batch_charge_tolerance_pe)
-                                 >= threshold)]
-            if len(candidates):
-                extra_charge, extra_bins, _, _, extra_omission = grouped(
-                    pencils, candidates, fine_merge)
-                charge[candidates] = extra_charge[candidates]
-                bins[candidates] = extra_bins[candidates]
-                omission[candidates] = extra_omission[candidates]
-                level[candidates] = 2
-                extra = candidates
-        coarse_only = work[level[work] == 1]
-        screen_meta.update({
-            "margin": margin,
-            "coarse_settings": {"cell_m": config.screen_cell_m,
-                                "pixel_face": config.screen_pixel_face,
-                                "ring_nodes": config.screen_ring_nodes,
-                                "refine_factor": config.screen_refine_factor,
-                                "merge": [config.merge_theta_min, 0.3, 2.0, config.merge_log_r]},
-            "fine_modules": int((level == 2).sum()),
-            "coarse_only_modules": int(len(coarse_only)),
-            "widened_modules": int(len(extra)),
-            "coarse_over_fine_ratio_min": worst,
-            "coarse_over_fine_ratio_max": float(ratio.max()) if len(ratio) else 1.0,
-            "coarse_only_max_estimate_pe": float(
-                (order0_charge[coarse_only] + charge[coarse_only]).max())
-                if len(coarse_only) else 0.0,
-            "note": "coarse-only modules carry the coarse order-1 charge and no "
-                    "bins; they are below threshold by the screened estimate",
-        })
-    used = groups[fine_work]
-    meta.update({
-        "order1_quadrature": "rings -> (cell, pixel) pencils with moments and "
-                             "shape -> per-module (tau, r, theta) groups -> one "
-                             "shared path grid per (tau, r) batch -> quadratic-"
-                             "in-time panels",
-        "order1_pencils": int(len(pencils["w0"])),
-        "order1_pencil_memory_mib": float(sum(v.nbytes for v in pencils.values()) / 2 ** 20),
-        "order1_groups_per_module_mean": float(used.mean()) if len(used) else 0.0,
-        "order1_groups_per_module_max": int(used.max()) if len(used) else 0,
-        "order1_batches_total": int(batches.sum()),
-        "order1_ring_nodes_deposited": int(pencils["ring_nodes_deposited"]),
-        "order1_screen": screen_meta,
-        "order1_level": level,
-        "order1_batch_omission": omission,
-        "order1_backward_profile": "finite 1/r moments and analytic antipodal cancellation; "
-                                   "smooth covariance corrections omitted (O(covariance))",
-    })
-    return charge, bins, {"timings": timings, **meta}
-
-
-def _blocks(count):
-    try:
-        import numba
-        threads = numba.get_num_threads()
-    except ImportError:  # pragma: no cover
-        threads = 1
-    return int(max(1, min(count, 4 * threads)))
-
-
-def _scratch_budget(requested, required):
-    """Use only needed memory, up to the explicit cap or OS headroom."""
-    from ._memory import available_bytes
-    return min(int(required), int(requested) if requested is not None else available_bytes())
-
-
-def _grouped_scratch_per_block(pencils, bands, bins, max_nodes, monomials, max_power,
-                               *, receivers=1, gauss_nodes=0):
-    """Array-size bound, including both hash tables during a growth step.
-
-    The grouped core owns 7 shape, 10 geometry, 3 look and 3 sorting scalars
-    per pencil; hash rows have two sets of moments plus six geometry sums.
-    Shared source preparation and output storage are conservatively counted
-    in each block too, including the angular lookup tables' allocation limits.
-    The minimum hash size and its doubling follow _prompt_numba's allocator.
-    """
-    slots = max(1 << 12, 1 << (2 * max(1, int(pencils))).bit_length())
-    peak_slots = slots + (slots // 2 if slots > 1 << 12 else 0)
-    scalars = ((7 + 10 + 3 + 3 + 12) * pencils + slots
-               + peak_slots * (1 + 2 * monomials + 6)
-               + bands * (4 + 4 * bins) + 5 * max_nodes
-               + 2 * (max_power + 1) + 2 * monomials + 3
-               + receivers * (bins + 5) + 4 * (1 << 12) + 4 * gauss_nodes)
-    return int(scalars) * np.dtype(np.float64).itemsize
-
-
-def _grouped_blocks(count, pencils, scratch_bytes=None, *, bands=1, bins=0,
-                    max_nodes=4096, monomials=10, max_power=3, gauss_nodes=0):
-    """Schedule receiver blocks from their array sizes and available memory."""
-    if count == 0:
-        return 0
-    blocks = _blocks(count)
-    try:
-        threads = _thread_count()
-    except ImportError:  # pragma: no cover
-        threads = 1
-    per_block = _grouped_scratch_per_block(pencils, bands, bins, max_nodes, monomials, max_power,
-                                          receivers=count, gauss_nodes=gauss_nodes)
-    budget = _scratch_budget(scratch_bytes, min(blocks, threads) * per_block)
-    if budget < per_block:
-        raise MemoryError(f'grouped order 1 needs {per_block} scratch bytes for one block; '
-                          f'available budget is {budget}')
-    if min(blocks, threads) * per_block > budget:
-        blocks = int(budget) // per_block
-    return int(blocks)
+            reuse_geometry=False):
+    """Order 1 counted at the first entry into the glass: grouped pencils or
+    the original segments (:mod:`lighthit.receiver_prompt`,
+    :mod:`lighthit.receiver_segment`)."""
+    polynomial = acceptance_polynomial(coef, ipow, jpow, degree)
+    if mode == 'segment':
+        from .receiver_segment import segment_order1
+        if coarse_only:
+            raise ValueError('first-entry segment uses its prepared analytic path fold')
+        return segment_order1(kernel, segments, positions, looks, areas, origins, work, tables,
+                              polynomial, edges, config, compute_bins=compute_bins)
+    if mode != 'grouped':
+        raise ValueError('first-entry Q1 supports grouped and segment quadratures')
+    from .receiver_prompt import grouped_order1
+    return grouped_order1(kernel, elements, segments, positions, looks, areas, origins, work,
+                          tables, polynomial, edges, config, order0_charge,
+                          coarse_only=coarse_only, selection_extra_charge=selection_extra_charge,
+                          reuse_geometry=reuse_geometry)
 
 
 def compress(elements, segments, config, *, _parent_pixel_face=None):

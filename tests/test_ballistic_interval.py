@@ -44,19 +44,6 @@ def test_real_callable_knots_and_independent_charge_quad():
     assert result.metadata['quadrature'][-1]['failed'] == 0
 
 
-def test_prompt_opt_in_uses_continuous_charge_and_correct_bins():
-    kernel, source = setup()
-    origins = np.array([0.])
-    config = lh.PromptConfig(ballistic_method='interval', screen=False)
-    direct = ballistic_interval(kernel, source, time_origin_ns=origins,
-                                relative_edges_ns=kernel.config.relative_time_edges_ns)
-    response = kernel.transport_prompt(source, config, compute_bins_for_all=True, time_origin_ns=origins)
-    np.testing.assert_allclose(response.charge_orders_pe[:,0], direct.charge_pe, rtol=1e-13)
-    np.testing.assert_allclose(response.bins_orders_pe[:,:,0], direct.bins_pe, rtol=1e-13)
-    np.testing.assert_array_equal(response.charge_orders_pe[:,1], 0.)
-    assert response.metadata['ballistic_interval']['method'] == 'continuous-spectrum-intervals'
-
-
 def test_invalid_requests_do_not_silently_change_model():
     kernel, source = setup()
     with pytest.raises(ValueError, match='spectral'):

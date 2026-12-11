@@ -77,7 +77,7 @@ def test_new_multipoles_use_the_existing_fused_apply_without_a_geometry_loop():
     pytest.importorskip('numba')
     from lighthit._directional_numba import PreparedDirectionalKernel
     from lighthit.axial_source import AxialSource,AxisFrame,channel_index
-    from lighthit.event_moments import real_spherical_harmonics
+    from lighthit.axial_source import real_spherical_harmonics
     degree=4;omega=np.array([0.,.03]);medium=replace(synthetic_medium(),g=0.)
     cache=first_entry_cache(medium,SolverSettings(4,degree,2.,.1,4),
         CacheGrid(np.array([3.,5.,8.]),omega),SphereSurface(.216),2,
@@ -110,22 +110,6 @@ def test_source_inside_glass_and_insufficient_output_degree_are_rejected():
     args=args[:2]+(CacheGrid(np.array([1.,3.]),np.array([0.])),)+args[3:]
     with pytest.raises(ValueError,match='source degree'):
         first_entry_cache(*args,config=SphereTransportConfig(angular_pairs=4))
-
-
-def test_centre_cache_directory_scan_cannot_adopt_surface_multipoles():
-    from test_ballistic_finite_receiver import setup
-    kernel=setup([0.,0.,4.])
-    kernel.config=replace(kernel.config,source_degree=4,scattering_degree=4,
-        radial_range_m=(3.,5.),radial_nodes=4)
-    grid=CacheGrid.geometric(3.,5.,4,kernel.config.omega_per_ns)
-    wavelength=float(kernel.wavelength.wavelength_nm[0])
-    cache=first_entry_cache(kernel.medium.band(wavelength),kernel._solver_settings(),grid,
-        kernel.detector.receiver_surface,0,
-        config=SphereTransportConfig(angular_pairs=4,radial_nodes=32))
-    metadata=cache._metadata()
-    assert not kernel._table_matches('directional',wavelength,metadata,grid.radii_m,grid.omega_per_ns)
-    metadata=dict(metadata,receiver_contract={})
-    assert kernel._table_matches('directional',wavelength,metadata,grid.radii_m,grid.omega_per_ns)
 
 
 @pytest.mark.parametrize('frequency',[0.,.1])

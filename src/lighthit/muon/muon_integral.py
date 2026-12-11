@@ -147,12 +147,12 @@ def order1_integrals(kernel, elements, *, time_origin_ns, config=None):
 
     All supplied receivers are calculated. The spectral cone, optical tables,
     acceptance, bin edges and quadrature are the production prompt ones.
-    ``config.element_method`` selects segment, grouped or ring controls.
+    ``config.element_method`` selects segment or grouped controls.
     No RTE cache is touched and no active-OM threshold is applied here.
     """
     from .. import prompt
     config = config or prompt.PromptConfig(element_method="segment", screen=False)
-    if config.element_method not in ("segment", "grouped", "ring"):
+    if config.element_method not in ("segment", "grouped"):
         raise ValueError("choose an explicit element method")
     config = replace(config, screen=False)
     tables = prompt._spectral_tables(kernel)

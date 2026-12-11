@@ -26,10 +26,11 @@ def test_numba_bound_reproduces_combined_python_bound_for_one_band():
         np.arange(n), np.arange(n), cone_model='spectral')
     receivers = np.array([[30., 0., 0.], [0., 80., 10.], [-150., 20., -40.], [3., 2., 250.]])
     tables = prompt._spectral_tables(kernel)
+    radius = kernel._receiver_contract()['radius_m']
     fast = packet_first_bounds(source, receivers, np.ones(len(receivers)), tables,
-                               bound_constants(kernel), azimuth_nodes=0)
+                               bound_constants(kernel), azimuth_nodes=0, receiver_radius_m=radius)
     refined = packet_first_bounds(source, receivers, np.ones(len(receivers)), tables,
-                                  bound_constants(kernel), azimuth_nodes=16)
+                                  bound_constants(kernel), azimuth_nodes=16, receiver_radius_m=radius)
     assert np.all(refined <= fast)
     assert fast.shape == (1, len(receivers))
     for j, receiver in enumerate(receivers):
@@ -54,9 +55,9 @@ def test_selection_respects_certificate_seeds_and_unsupported_pairs():
     assert skip.sum() > 6
 
 
-def test_computed_pairs_with_infinite_bounds_keep_a_finite_certificate(tmp_path,monkeypatch):
+def test_computed_pairs_with_infinite_bounds_keep_a_finite_certificate(tmp_path,monkeypatch, secondary_glass):
     import lighthit.muon.packet_skip as bounds_module
-    kernel,source,packets=secondary_case(tmp_path)
+    kernel,source,packets=secondary_case(tmp_path, secondary_glass)
     def unsupported(part,positions,areas,tables,*args,**options):
         return np.full((len(tables['mut']),len(positions)),np.inf)
     monkeypatch.setattr(bounds_module,'packet_first_bounds',unsupported)
@@ -75,8 +76,8 @@ def test_computed_pairs_with_infinite_bounds_keep_a_finite_certificate(tmp_path,
 
 @pytest.mark.parametrize('epsilon', [1e-3, .5])
 @pytest.mark.parametrize('fuse_bands',[False,True])
-def test_skipping_route_is_certified_against_full_secondary_q1(tmp_path, epsilon,fuse_bands):
-    kernel, source, packets = secondary_case(tmp_path)
+def test_skipping_route_is_certified_against_full_secondary_q1(tmp_path, epsilon,fuse_bands, secondary_glass):
+    kernel, source, packets = secondary_case(tmp_path, secondary_glass)
     # A weak packet 250 m below both near modules, emitting away from them.
     far = SpectralLightElements(np.array([[11., 4., -250.]]), np.array([[0., 0., -1.]]),
         np.array([.15]), np.array([1e6]), np.array([-1e6]), np.array([1.]),
@@ -108,10 +109,10 @@ def test_skipping_route_is_certified_against_full_secondary_q1(tmp_path, epsilon
         assert sum(band['skipped_pairs'] for band in skip['bands']) > 0
 
 
-def test_remainder_bounds_do_not_depend_on_brightness_of_the_fused_source(tmp_path,monkeypatch):
+def test_remainder_bounds_do_not_depend_on_brightness_of_the_fused_source(tmp_path,monkeypatch, secondary_glass):
     from dataclasses import replace
     import lighthit.muon.packet_skip as skip_module
-    kernel,source,packets=secondary_case(tmp_path)
+    kernel,source,packets=secondary_case(tmp_path, secondary_glass)
     recorded=[];select=skip_module.select_skips
     def capture(bounds,*args):
         recorded.append(bounds.copy())
@@ -165,8 +166,8 @@ def test_visible_cap_line_bound_exceeds_independent_sphere_entry_integral(rho):
     assert 0<result<=bound
 
 
-def test_packet_bounds_exceed_each_packet_q1_on_spectral_kernel(tmp_path):
-    kernel, source, packets = secondary_case(tmp_path)
+def test_packet_bounds_exceed_each_packet_q1_on_spectral_kernel(tmp_path, secondary_glass):
+    kernel, source, packets = secondary_case(tmp_path, secondary_glass)
     import lighthit as lh
     settings = lh.PromptConfig(element_method='grouped', screen=False, batch_charge_tolerance_pe=0.)
     ids = np.array([1, 0]); origins = np.zeros(2)
@@ -177,7 +178,8 @@ def test_packet_bounds_exceed_each_packet_q1_on_spectral_kernel(tmp_path):
         q, _, _ = evaluate_secondary_first(kernel, source, [packet], ids, origins, config=settings)
         selected = np.sort(packet.indices[common[packet.indices]])
         bound = packet_first_bounds(source.subset(np.isin(np.arange(len(source)), selected)),
-                                    positions, areas, tables, bound_constants(kernel)).sum(0)
+                                    positions, areas, tables, bound_constants(kernel),
+                                    receiver_radius_m=kernel._receiver_contract()['radius_m']).sum(0)
         assert np.all(q <= bound)
 
 
@@ -219,11 +221,10 @@ def test_azimuth_bound_exceeds_independent_single_scattering_integral(receiver,f
 
 def test_joint_config_skip_options_are_validated():
     from lighthit.muon.joint_muon import JointMuonConfig
-    JointMuonConfig(first_backend='grouped', first_skip_epsilon=1e-3,
+    JointMuonConfig(first_skip_epsilon=1e-3,
                     ge2_backend='joint', ge2_skip_epsilon=1e-3, ge2_skip_safety=3.)
-    assert JointMuonConfig().first_backend == 'grouped' and JointMuonConfig().ge2_blas_precision == 'float32'
-    for options in [dict(first_backend='atlas', first_skip_epsilon=1e-3, first_fuse_bands=False),
-                    dict(first_backend='grouped', first_skip_epsilon=1.),
+    assert JointMuonConfig().ge2_blas_precision == 'float32'
+    for options in [dict(first_skip_epsilon=1.),
                     dict(ge2_backend='basis', ge2_skip_epsilon=1e-3),
                     dict(ge2_backend='joint', ge2_skip_epsilon=1e-3, ge2_skip_safety=.5),
                     dict(ge2_backend='joint', ge2_skip_epsilon=-1e-3)]:
@@ -232,9 +233,9 @@ def test_joint_config_skip_options_are_validated():
 
 
 @pytest.mark.parametrize('epsilon', [0., 1e-3])
-def test_band_fusion_route_runs_and_reports_units(tmp_path, epsilon):
+def test_band_fusion_route_runs_and_reports_units(tmp_path, epsilon, secondary_glass):
     import lighthit as lh
-    kernel, source, packets = secondary_case(tmp_path)
+    kernel, source, packets = secondary_case(tmp_path, secondary_glass)
     ids = np.array([1, 0, 2]); origins = np.array([.7, -.3, 0.])
     settings = lh.PromptConfig(element_method='grouped', screen=False, batch_charge_tolerance_pe=1e-6)
     q0, b0, _ = evaluate_secondary_first(kernel, source, packets, ids, origins, config=settings)

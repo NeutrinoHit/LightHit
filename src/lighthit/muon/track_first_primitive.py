@@ -163,8 +163,7 @@ def build_track_first_rows(kernel, *, rho_m, orientations, beta, speed_m_per_ns,
     d = kernel.detector
     local.detector = replace(d,positions_m=np.tile([rho,0.,0.],(count,1)),
         orientations=directions,effective_area_m2=np.repeat(d.effective_area_m2[:1],count),
-        receiver_surface=(None if kernel.config.scattered_receiver=='centre' else
-            SphereSurface(kernel._receiver_contract()['radius_m'])),
+        receiver_surface=SphereSurface(kernel._receiver_contract()['radius_m']),
         identifiers={k:np.repeat(val[:1],count,axis=0) for k,val in d.identifiers.items()})
     local.config = replace(kernel.config,relative_time_edges_ns=t)
     local.wavelength = primary_spectral_quadrature(kernel.medium,d,order=spectral_order,
@@ -176,9 +175,8 @@ def build_track_first_rows(kernel, *, rho_m, orientations, beta, speed_m_per_ns,
     # Only read-only geometry and optical functions are shared between cells.
     # Each cell retains its own wavelength sum, quadrature and output arrays.
     local.acceptance()
-    if kernel.config.scattered_receiver!='centre':
-        from ..receiver_segment import geometry_for
-        geometry_for(local)
+    from ..receiver_segment import geometry_for
+    geometry_for(local)
     q,b = [],[]
     started,cpu = perf_counter(),process_time()
     def cell(bounds):
@@ -210,7 +208,7 @@ def build_track_first_rows(kernel, *, rho_m, orientations, beta, speed_m_per_ns,
         source_coverage_m=[float(u[0]),float(u[-1])],time_coverage_ns=[float(t[0]),float(t[-1])],
         source_interpolation='piecewise constant; cumulative linear',
         time_interpolation='piecewise linear cumulative',certified_accuracy=False)
-    if kernel.config.scattered_receiver!='centre':metadata['receiver_contract']=kernel._receiver_contract()
+    metadata['receiver_contract']=kernel._receiver_contract()
     q,b=np.asarray(q),np.asarray(b)
     tolerance=512*np.finfo(float).eps*np.maximum(q[:,:,None],np.finfo(float).tiny)
     if np.any(b < -tolerance):
@@ -505,7 +503,7 @@ def build_track_first_atlas(kernel,*,radii_m,x_edges,time_over_rho_edges,beta,sp
             scattering_per_m=kernel.medium.scattering_per_m.tolist(),
             phase_index=kernel.medium.phase_index.tolist(),group_index=kernel.medium.group_index.tolist(),
             g=float(kernel.medium.g)),certified_accuracy=False)
-    if kernel.config.scattered_receiver!='centre':metadata['receiver_contract']=kernel._receiver_contract()
+    metadata['receiver_contract']=kernel._receiver_contract()
     return TrackFirstAtlas(radii,x,t,powers,np.array(ql),np.array(qr),np.array(cl),np.array(cr),metadata)
 
 
@@ -551,16 +549,14 @@ def first_scattering_segment_bounds(kernel,elements,receiver_m,*,effective_area_
     emitting=elements.beta[:,None]*phase>1
     cone=np.arccos(np.clip(1/(elements.beta[:,None]*phase),-1.,1.))
     separation=np.maximum(0.,np.maximum(theta_low[:,None]-cone,cone-theta_high[:,None]))
-    surface_radius=0.
-    if getattr(getattr(kernel,'config',None),'scattered_receiver','centre')=='first-entry':
-        surface_radius=kernel._receiver_contract()['radius_m']
-        cap=np.arcsin(np.minimum(1.,surface_radius/np.maximum(rmin,np.finfo(float).tiny)))
-        separation=np.maximum(0.,separation-cap[:,None])
-        rmin=np.maximum(0.,rmin-surface_radius)
-        # Full inward flux / projected area <= four times the largest
-        # free point fluence on the sphere. This factor bounds omission;
-        # it is never applied to a predicted signal.
-        area*=4.
+    surface_radius=kernel._receiver_contract()['radius_m']
+    cap=np.arcsin(np.minimum(1.,surface_radius/np.maximum(rmin,np.finfo(float).tiny)))
+    separation=np.maximum(0.,separation-cap[:,None])
+    rmin=np.maximum(0.,rmin-surface_radius)
+    # Full inward flux / projected area <= four times the largest
+    # free point fluence on the sphere. This factor bounds omission;
+    # it is never applied to a predicted signal.
+    area*=4.
     distance=rmin[:,None]*np.sin(np.minimum(separation,np.pi/2))
     known=(separation>1e-12)&(rmin[:,None]>0)&emitting
     # Infinity means unsupported, not a numerical estimate of a dark piece.
@@ -698,6 +694,6 @@ def track_first_optical_contract(kernel,*,spectral_order=2):
         effective_area_m2=float(kernel.detector.effective_area_m2[0]),g=float(kernel.medium.g),
         spectral_order=int(spectral_order),spectral_nodes=len(local.wavelength.wavelength_nm),
         spectral_tables={key:np.asarray(value).tolist() for key,value in tables.items()})
-    if getattr(kernel.config,'scattered_receiver','centre')!='centre':values['receiver_contract']=kernel._receiver_contract()
+    values['receiver_contract']=kernel._receiver_contract()
     digest=sha256(json.dumps(values,sort_keys=True,separators=(',',':'),allow_nan=False).encode()).hexdigest()
     return values,digest

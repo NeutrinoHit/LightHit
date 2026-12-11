@@ -155,12 +155,12 @@ def test_pair_screen_has_an_absolute_spectral_error_bound(small_kernel):
 
 
 @pytest.fixture(scope="module")
-def small_kernel(tmp_path_factory):
+def small_kernel(tmp_path_factory, prompt_glass_one_band):
     from lighthit.model import WavelengthQuadrature
     kernel = lh.TransportKernel(
         spectral_medium(), detector(count=10),
         config(tmp_path_factory.mktemp("cache"), omega_per_ns=np.linspace(0., 1.2, 17),
-               threshold_pe=0.0, azimuthal_degree=2))
+               threshold_pe=0.0, azimuthal_degree=2, first_entry_tables=prompt_glass_one_band))
     kernel.wavelength = WavelengthQuadrature(kernel.wavelength.wavelength_nm[:1].copy(),
                                              kernel.wavelength.weight_nm[:1].copy())
     return kernel
@@ -357,10 +357,10 @@ def test_radial_tail_screen_warns_and_lists_or_refuses_unchecked_truncation(smal
         lh.ShowerBasis(radial_tail_policy="ignore")
 
 
-def test_spectral_cone_basis_matches_two_band_hybrid(tmp_path):
+def test_spectral_cone_basis_matches_two_band_hybrid(tmp_path, prompt_glass):
     kernel = lh.TransportKernel(
         spectral_medium(), detector(count=4),
-        config(tmp_path, omega_per_ns=np.linspace(0., 1.2, 9),
+        config(tmp_path, omega_per_ns=np.linspace(0., 1.2, 9), first_entry_tables=prompt_glass,
                scattering_degree=4, source_degree=4, azimuthal_degree=2,
                radial_nodes=16, threshold_pe=0.0))
     source = replace(shower(elements=80, length=10.).elements,
@@ -389,7 +389,8 @@ def test_spectral_cone_basis_matches_two_band_hybrid(tmp_path):
                                basis.components_pe[:, :, 2], rtol=2e-5, atol=1e-9)
 
 
-def test_spectral_fusion_keeps_wavelength_dependent_point_exceptions(tmp_path, monkeypatch):
+def test_spectral_fusion_keeps_wavelength_dependent_point_exceptions(tmp_path, monkeypatch,
+                                                                     prompt_glass):
     import lighthit._shower_basis as sb
     original = sb.compile_axial_slices
     def shifted(field, *args, **kwargs):
@@ -400,7 +401,7 @@ def test_spectral_fusion_keeps_wavelength_dependent_point_exceptions(tmp_path, m
     monkeypatch.setattr(sb, "compile_axial_slices", shifted)
     kernel = lh.TransportKernel(
         spectral_medium(), detector(count=2),
-        config(tmp_path, omega_per_ns=np.linspace(0., 1.2, 9),
+        config(tmp_path, omega_per_ns=np.linspace(0., 1.2, 9), first_entry_tables=prompt_glass,
                scattering_degree=4, source_degree=4, azimuthal_degree=2,
                radial_nodes=16, threshold_pe=0.0))
     source = replace(shower(elements=60).elements, cone_model="spectral")
@@ -459,7 +460,7 @@ def test_fused_spectral_bands_match_individual_bands(tmp_path):
 
 @pytest.mark.parametrize("cone_model", ["frozen", "spectral"])
 def test_a_rigid_motion_of_the_whole_scene_leaves_the_basis_result_unchanged(
-        tmp_path, cone_model):
+        tmp_path, cone_model, prompt_glass_one_band):
     """Arbitrary position and orientation: the basis lives in the event's frame.
 
     Only the azimuthal orientation of the transverse stencil (fixed by the
@@ -473,14 +474,15 @@ def test_a_rigid_motion_of_the_whole_scene_leaves_the_basis_result_unchanged(
     base = detector(count=10)
     moved = lh.DetectorArray(base.positions_m @ rotation.T + shift,
                              base.orientations @ rotation.T, base.effective_area_m2,
-                             base.angular_acceptance, base.spectral_efficiency)
+                             base.angular_acceptance, base.spectral_efficiency,
+                             receiver_surface=base.receiver_surface)
     results = []
     original = replace(shower().elements, cone_model=cone_model)
     for array, source in ((base, original), (moved, original.moved(rotation, shift))):
         kernel = lh.TransportKernel(
             spectral_medium(), array,
             config(tmp_path, omega_per_ns=np.linspace(0., 1.2, 17), threshold_pe=0.0,
-                   azimuthal_degree=2))
+                   azimuthal_degree=2, first_entry_tables=prompt_glass_one_band))
         kernel.wavelength = WavelengthQuadrature(kernel.wavelength.wavelength_nm[:1].copy(),
                                                  kernel.wavelength.weight_nm[:1].copy())
         # exact per-element prompt rule: the grouped prompt compression bins

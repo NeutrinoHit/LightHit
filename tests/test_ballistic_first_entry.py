@@ -6,7 +6,7 @@ import pytest
 
 pytest.importorskip('numba')
 import lighthit as lh
-from lighthit.ballistic_interval import first_entry_ballistic as ballistic_interval, _prepare_ballistic_interval
+from lighthit.ballistic_interval import first_entry_ballistic as ballistic_interval
 
 
 def axial_setup(position=(0., 0., .25)):
@@ -57,21 +57,6 @@ def test_emission_crossing_the_glass_is_rejected():
     k, s = axial_setup((.1, 0., .01))
     with pytest.raises(ValueError, match='intersects the glass'):
         ballistic_interval(k, s)
-
-
-def test_charge_does_not_request_bins_and_prompt_defers_unselected_oms(monkeypatch):
-    from lighthit._surface_ballistic import PreparedBallistic
-    k, s = axial_setup()
-    k = lh.TransportKernel(k.medium, k.detector, replace(k.config, threshold_pe=1e10))
-    def forbidden(*args, **kwargs):
-        raise AssertionError('unselected receivers must not request arrival bins')
-    monkeypatch.setattr(PreparedBallistic, 'bins', forbidden)
-    prepared = _prepare_ballistic_interval(k, s)
-    assert prepared.charge().charge_pe[0] > 0
-    response = k.transport_prompt(s, lh.PromptConfig(ballistic_method='first-entry', screen=False),
-                                  time_origin_ns=[0.])
-    assert not response.active.any()
-    np.testing.assert_array_equal(response.bins_orders_pe, 0.)
 
 
 @pytest.mark.parametrize('offset_m', [0., -.12])

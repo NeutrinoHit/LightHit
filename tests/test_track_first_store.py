@@ -84,7 +84,7 @@ def test_optical_hash_ignores_geometry_but_detects_qe_and_area_changes():
         effective_area_m2=np.array([1.]),positions_m=np.array([[0.,0.,0.]]),orientations=np.array([[0.,0.,1.]]))
     kernel=SimpleNamespace(medium=SimpleNamespace(g=.9,sample=sample,wavelength_nm=np.array([350.,450.,610.]),
         wavelength_range_nm=(350.,610.)),detector=detector,config=SimpleNamespace(wavelength_range_nm=(350.,610.)),
-        acceptance=lambda:{'alpha':np.array([4*np.pi])})
+        acceptance=lambda:{'alpha':np.array([4*np.pi])},_receiver_contract=lambda:{'radius_m':.216})
     _,original=track_first_optical_contract(kernel)
     other=copy(kernel);other.detector=copy(detector)
     other.detector.positions_m=np.array([[500.,100.,-30.]])

@@ -77,16 +77,17 @@ def _receiver():
     for name in ("shower-data.json", "muon-data.json"):
         path = bundle_path("tables", name)
         if path.is_file():
-            settings = json.loads(path.read_text()).get("kernel_settings") or {}
-            return settings.get("scattered_receiver") or "centre"
+            # glass bundles declare kernel_settings; older centre bundles do not
+            return "first-entry" if "kernel_settings" in json.loads(path.read_text()) else "centre"
     return "centre"
 
 
 def _laser_receiver():
-    """Receiver of the laser table: its laser-data.json, else centre (older tables)."""
+    """Receiver of the laser table: first entry with its laser-data.json, else centre (older tables)."""
     from harness.inputs import laser_tables
-    from lighthit.event import laser_settings
-    return laser_settings(laser_tables()).get("scattered_receiver") or "centre"
+    from lighthit.event import LASER_DATA
+    tables = laser_tables()
+    return "first-entry" if tables is not None and (Path(tables) / LASER_DATA).is_file() else "centre"
 
 
 def _bundle_identity():

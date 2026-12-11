@@ -26,10 +26,11 @@ def shower(elements=80, length=10.0, seed=3):
 
 
 @pytest.fixture(scope="module")
-def kernel4(tmp_path_factory):
+def kernel4(tmp_path_factory, prompt_glass_four):
     return lh.TransportKernel(
         spectral_medium(), detector(count=5),
         config(tmp_path_factory.mktemp("cache"), wavelength_nodes=4,
+               first_entry_tables=prompt_glass_four,
                omega_per_ns=np.linspace(0., 1.2, 9), scattering_degree=4, source_degree=4,
                azimuthal_degree=2, radial_nodes=16, threshold_pe=0.0))
 
@@ -229,7 +230,7 @@ def test_delayed_copy_is_the_same_light_on_a_shifted_clock(kernel4):
     assert np.max(np.abs(pair.components_pe[:, :, 2] - expected)) <= 1e-6 * scale
 
 
-def test_build_prepares_a_saveable_ge2_pack(tmp_path):
+def test_build_prepares_a_saveable_ge2_pack(tmp_path, prompt_glass_four):
     """build() fills the >=2 pack, so the saved pack is complete and reusable."""
     from lighthit.shower_basis import Ge2KernelStore
 
@@ -237,6 +238,7 @@ def test_build_prepares_a_saveable_ge2_pack(tmp_path):
         return lh.TransportKernel(
             spectral_medium(), detector(count=5),
             config(tmp_path / "cache", wavelength_nodes=4, omega_per_ns=np.linspace(0., 1.2, 9),
+                   first_entry_tables=prompt_glass_four,
                    scattering_degree=4, source_degree=4, azimuthal_degree=2,
                    radial_nodes=16, threshold_pe=0.0))
 
@@ -254,7 +256,7 @@ def test_build_prepares_a_saveable_ge2_pack(tmp_path):
     assert len(kernel().build(source=flash).ge2_kernel_store()) == 0   # one line: no pack
 
 
-def test_shower_transport_object_and_detail_threshold(tmp_path):
+def test_shower_transport_object_and_detail_threshold(tmp_path, prompt_glass_four):
     """ShowerTransport on prepared tables; detail_threshold_pe keeps active at threshold_pe."""
     from lighthit.shower import ShowerData, ShowerTransport
     from lighthit.shower.api import FREQUENCIES_PER_NS, READOUT_PER_NS
@@ -263,6 +265,7 @@ def test_shower_transport_object_and_detail_threshold(tmp_path):
         return lh.TransportKernel(
             spectral_medium(), detector(count=5),
             config(tmp_path / "cache", wavelength_nodes=4, omega_per_ns=FREQUENCIES_PER_NS,
+                   first_entry_tables=prompt_glass_four,
                    readout_omega_per_ns=READOUT_PER_NS, scattering_degree=4, source_degree=4,
                    azimuthal_degree=2, radial_nodes=16, **changes))
 
@@ -292,9 +295,7 @@ def test_order0_on_shower_nodes_leaves_the_scattered_orders(kernel4):
     from lighthit.shower.api import order0_nodes
     from lighthit.shower_nodes import NodeConfig
     from test_shower_nodes import synthetic_shower
-    kernel = lh.TransportKernel(kernel4.medium, replace(kernel4.detector,
-                                                        receiver_surface=lh.SphereSurface(0.216)),
-                                kernel4.config)
+    kernel = kernel4
     steps = synthetic_shower(size=4000).moved(translation=[12.0, 3.0, 0.0])
     base = ShowerConfig(basis=lh.ShowerBasis(cell_m=0.5), prompt=lh.PromptConfig(screen=False),
                         frequency_nodes=9, band_rank=2)

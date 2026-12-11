@@ -210,7 +210,7 @@ class MuonTransport:
                                  first_beta_atlas=tables['first_beta'],
                                  first_time_beta_atlas=tables.get('first_time_beta'),
                                  first_cubature=tables.get('first_cubature'),
-                                 direct_ge2_quadrature='filon', q1_charge_gauss_order=6,
+                                 direct_ge2_quadrature='filon',
                                  fallback_pack=self.data.ge2_pack,
                                  fallback_fold=self.data.ge2_band_fold))
         response.metadata['muon_data'] = str(self.data.manifest)

@@ -1,7 +1,8 @@
 import numpy as np
 import pytest
 from lighthit import synthetic_medium, Medium, SolverSettings
-from lighthit.cache import ResponseCache,CacheGrid
+from scipy.special import spherical_jn
+from lighthit.angular import angular_components
 from lighthit.single import single_spectrum
 from lighthit.experimental.stationary_modes import StationaryModes, single_scalar_current
 
@@ -29,12 +30,25 @@ def test_radial_balance():
     divergence=((r+dr)**2*fp-(r-dr)**2*fm)/(2*dr*r*r)
     np.testing.assert_allclose(divergence,-m.absorption_per_m*q,rtol=1e-8)
 
+def fourier_multipoles(medium,settings,radii):
+    """Scattered multipoles M_l(r, omega=0), l = 0, 1, from the k-space solution:
+
+    M_l(r) = i^l sqrt((2l+1)/2) int k^2 j_l(kr) h_l(k) dk / (2 pi^2),
+    summed over the collision orders.
+    """
+    k,kw=settings.quadrature();ell=np.arange(2)
+    _,first,tail=angular_components(k,0.,medium,settings.scattering_degree,settings.spatial_degree)
+    h=(first+tail)[:,:2]
+    weight=kw*k*k/(2*np.pi**2)
+    bessel=spherical_jn(ell[None,None,:],k[None,:,None]*radii[:,None,None])
+    return np.sqrt((2*ell+1)/2)*(1j)**ell*np.einsum('rkl,k,kl->rl',bessel,weight,h)
+
 def test_agrees_with_original_fourier_route():
     m=synthetic_medium();r=np.array([20.,40.,80.])
-    c=ResponseCache.build(m,SolverSettings(96,1,6,.025,10),CacheGrid(r,np.array([0.])))
+    moments=fourier_multipoles(m,SolverSettings(96,1,6,.025,10),r)
     b=np.exp(-m.extinction_per_m*r)/(4*np.pi*r*r)
-    q=b+c.moments[0,:,0,:].real.sum(1)
-    f=b+c.moments[0,:,1,:].real.sum(1)/3
+    q=b+moments[:,0].real
+    f=b+moments[:,1].real/3
     qe,fe=StationaryModes.build(m,128).scalar_current(r)
     np.testing.assert_allclose(q,qe,rtol=2e-5)
     np.testing.assert_allclose(f,fe,rtol=2e-5)

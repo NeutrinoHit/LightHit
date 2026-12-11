@@ -8,20 +8,12 @@ that merely resembles one.
 """
 import numpy as np
 import pytest
-from scipy.spatial.transform import Rotation
-from scipy.special import eval_legendre, roots_legendre
+from scipy.special import eval_legendre
 
-from lighthit import Medium, SolverSettings
-from lighthit.cache import CacheGrid, ResponseCache
-from lighthit.axial_source import (VACUUM_M_PER_NS, AxialSource,
-                                                AxisFrame, axial_response,
-                                                channel_index)
-from lighthit.event_moments import (KernelChannels, direct_response,
-                                                 real_spherical_harmonics)
+from lighthit.axial_source import (VACUUM_M_PER_NS, AxialSource, AxisFrame,
+                                   channel_index, real_spherical_harmonics)
 from lighthit.g4_source import LightElements, SourceContract
 
-MEDIUM = Medium(0.04, 0.05, 0.7, 1.35)
-RECEIVERS = np.array([[26.0, 3.0, 6.0], [-18.0, 14.0, -9.0], [5.0, -31.0, 12.0]])
 
 
 def make_event(count=400, spread=1.2, transverse=0.08, seed=5, omega_span=2.0):
@@ -39,12 +31,6 @@ def make_event(count=400, spread=1.2, transverse=0.08, seed=5, omega_span=2.0):
                          np.full(count, 1 / 1.35), times, times + length / 0.22,
                          np.arange(count), np.zeros(count, np.int64),
                          SourceContract(), {"synthetic": True})
-
-
-@pytest.fixture(scope="module")
-def cache():
-    return ResponseCache.build(MEDIUM, SolverSettings(16, 60, 2.0, 0.05, 8),
-                               CacheGrid.geometric(8.0, 60.0, 120, [0.0, 0.2]))
 
 
 def test_channel_index_counts_the_kept_orders():
@@ -158,93 +144,3 @@ def test_adding_orders_after_the_projection_is_refused():
 def test_an_unknown_deposit_is_refused():
     with pytest.raises(ValueError):
         AxialSource.of(make_event(count=20), 2, [0.0], deposit="spline")
-
-
-def test_a_kernel_above_the_projected_degree_is_refused(cache):
-    source = AxialSource.of(make_event(count=20), 4, [0.0], cell_m=1.0)
-    kernel = KernelChannels.of(cache, 1, 8, frequencies=[0.0])
-    with pytest.raises(ValueError):
-        axial_response(kernel, source, RECEIVERS)
-
-
-def test_the_response_converges_to_the_element_sum(cache):
-    """Refining the cells must walk the compact answer onto the element sum."""
-    event = make_event(count=600)
-    frame = AxisFrame.of(event)
-    kernel = KernelChannels.of(cache, 1, 12, frequencies=[0.0, 0.2])
-    exact = direct_response(kernel, event, RECEIVERS)
-    errors = []
-    for cell in (0.4, 0.2, 0.1):
-        source = AxialSource.of(event, 12, [0.0, 0.2], azimuthal_degree=12,
-                                cell_m=cell, frame=frame, deposit="linear")
-        value = axial_response(kernel, source, RECEIVERS)
-        errors.append(float(np.max(np.abs(value - exact) / np.abs(exact))))
-    assert errors[0] > errors[1] > errors[2]
-    assert errors[2] < 1e-3
-
-
-def test_the_linear_deposit_beats_the_nearest_one(cache):
-    event = make_event(count=600)
-    frame = AxisFrame.of(event)
-    kernel = KernelChannels.of(cache, 1, 12, frequencies=[0.0, 0.2])
-    exact = direct_response(kernel, event, RECEIVERS)
-    got = {}
-    for deposit in ("nearest", "linear"):
-        source = AxialSource.of(event, 12, [0.0, 0.2], azimuthal_degree=12,
-                                cell_m=0.3, frame=frame, deposit=deposit)
-        value = axial_response(kernel, source, RECEIVERS)
-        got[deposit] = float(np.max(np.abs(value - exact) / np.abs(exact)))
-    assert got["linear"] < got["nearest"] / 3
-
-
-def test_the_receiver_block_changes_nothing(cache):
-    event = make_event(count=200)
-    source = AxialSource.of(event, 10, [0.0, 0.2], azimuthal_degree=3, cell_m=0.3)
-    kernel = KernelChannels.of(cache, 1, 10, frequencies=[0.0, 0.2])
-    whole = axial_response(kernel, source, RECEIVERS)
-    for budget in (2 ** 12, 2 ** 20):
-        piece = axial_response(kernel, source, RECEIVERS, budget_bytes=budget)
-        np.testing.assert_allclose(piece, whole, rtol=1e-12,
-                                   atol=1e-14 * np.abs(whole).max())
-
-
-def test_moving_event_and_receivers_together_agrees_to_the_cell_error(cache):
-    """Not an identity, and worth saying why.
-
-    The axis follows the event, so the longitudinal direction is covariant. The
-    two transverse directions are not: they are completed from a fixed lab
-    vector, and a shower's transverse spread is nearly isotropic, so there is
-    no stable pair to take from the event itself. A rigid move therefore lands
-    the cells differently and the two answers differ at the level of the cell
-    error -- which is what this checks, by refining the cells and watching the
-    difference fall.
-    """
-    event = make_event(count=300)
-    matrix = Rotation.from_rotvec([0.4, -0.2, 0.7]).as_matrix()
-    shift = np.array([3.0, -2.0, 5.0])
-    moved = event.moved(rotation=matrix, translation=shift)
-    kernel = KernelChannels.of(cache, 1, 10, frequencies=[0.0, 0.2])
-    gaps = []
-    for cell in (0.4, 0.2, 0.1):
-        here = axial_response(kernel, AxialSource.of(event, 10, [0.0, 0.2],
-                                                     azimuthal_degree=10, cell_m=cell),
-                              RECEIVERS)
-        there = axial_response(kernel, AxialSource.of(moved, 10, [0.0, 0.2],
-                                                      azimuthal_degree=10, cell_m=cell),
-                               RECEIVERS @ matrix.T + shift)
-        gaps.append(float(np.max(np.abs(there - here) / np.abs(here))))
-    assert gaps[0] > gaps[1] > gaps[2]
-    assert gaps[2] < 3e-4
-
-
-def test_a_time_shift_is_a_pure_phase(cache):
-    event = make_event(count=200)
-    omega = np.array([0.0, 0.2])
-    source = AxialSource.of(event, 8, omega, azimuthal_degree=2, cell_m=0.3)
-    delayed = AxialSource.of(event.moved(delay_ns=11.0), 8, omega,
-                             azimuthal_degree=2, cell_m=0.3)
-    kernel = KernelChannels.of(cache, 1, 8, frequencies=omega)
-    here = axial_response(kernel, source, RECEIVERS)
-    there = axial_response(kernel, delayed, RECEIVERS)
-    np.testing.assert_allclose(there, here * np.exp(1j * omega * 11.0)[:, None],
-                               rtol=1e-10, atol=1e-12 * np.abs(here).max())

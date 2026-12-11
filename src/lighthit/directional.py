@@ -1,15 +1,14 @@
 r"""Directional-OM transport with finite-rank scattering: the ``(l, lambda, mu)`` kernel.
 
-The cache of :mod:`lighthit.cache` keeps one multipole per degree, which is
-everything a problem with a *single* preferred direction needs: either a
-directed source read by an isotropic detector, or an isotropic source read by a
-directed detector. Both are the same array, because the angular system is
-symmetric and its ``m = 0`` block serves the source index and the detector
-index alike.
+One multipole per degree is everything a problem with a *single* preferred
+direction needs: either a directed source read by an isotropic detector, or an
+isotropic source read by a directed detector. Both are the same array, because
+the angular system is symmetric and its ``m = 0`` block serves the source index
+and the detector index alike.
 
 An event is directed and a real optical module is directed, so both directions
-are present at once and that array is no longer enough. What replaces it is
-summarised here.
+are present at once and one multipole per degree is no longer enough. What
+replaces it is summarised here.
 
 Work in the frame whose polar axis is the source-to-detector direction
 ``r_hat``. The response is then
@@ -299,8 +298,8 @@ def real_rotation_rows(degree, max_out, max_in, cos_theta, phi):
 
 @dataclass
 class DirectionalCache:
-    """``t_(l lambda |mu|)(r, omega)`` on a distance grid, with the same lookup
-    rule as :class:`~lighthit.cache.ResponseCache`.
+    """``t_(l lambda |mu|)(r, omega)`` on a distance grid, interpolated in
+    distance only.
 
     ``coefficients`` has shape ``(frequency, radius, source_degree+1, pairs, 2)``
     where the last axis holds the orders of
@@ -363,11 +362,10 @@ class DirectionalCache:
               receiver_surface=None, receiver_config=None,reuse_receiver_cache=None):
         """Contract the ``m``-block resolvent rows against a Bessel table.
 
-        The loop structure mirrors :meth:`lighthit.cache.ResponseCache.build`:
-        one Bessel table per radius block, one angular solve per frequency,
-        one contraction. What changes is that the angular solve now returns the
-        rows ``lambda <= acceptance_degree`` of every block ``|m| <= lambda``,
-        and that the contraction runs over the ``(lambda, l, J)`` triples.
+        One Bessel table per radius block, one angular solve per frequency,
+        one contraction. The angular solve returns the rows
+        ``lambda <= acceptance_degree`` of every block ``|m| <= lambda``, and
+        the contraction runs over the ``(lambda, l, J)`` triples.
         """
         _check_backend(angular_backend)
         start = perf_counter()
@@ -714,7 +712,7 @@ def _rotate_into_frame(vectors, cosine, phi):
 
 
 def _real_harmonics(degree, vectors):
-    from .event_moments import real_spherical_harmonics
+    from .axial_source import real_spherical_harmonics
     return real_spherical_harmonics(degree, vectors)
 
 

@@ -158,10 +158,8 @@ def check_atlas_optics(atlas, kernel, rtol=1e-9,*,selection_only=False):
         raise ValueError('preview atlas optics differ from the kernel (g)')
     if selection_only:return
     boundary=atlas.metadata.get('angular_receiver_contract')
-    if kernel.config.scattered_receiver=='first-entry':
-        if boundary is None or not kernel._receiver_matches(boundary):
-            raise ValueError('preview arrival moments belong to another receiver boundary')
-    elif boundary is not None:raise ValueError('surface arrival moments cannot be used as centre-reference output')
+    if boundary is None or not kernel._receiver_matches(boundary):
+        raise ValueError('preview arrival moments belong to another receiver boundary')
 
 
 def independent_preview(kernel, source, atlas, *, primary_uid=0,proposal=None):
@@ -174,7 +172,7 @@ def independent_preview(kernel, source, atlas, *, primary_uid=0,proposal=None):
     """
     if not isinstance(atlas, PositiveFluenceAtlas):
         atlas = PositiveFluenceAtlas.load(atlas)
-    if kernel.config.scattered_receiver=='first-entry':check_atlas_optics(atlas,kernel)
+    check_atlas_optics(atlas,kernel)
     groups = group_elements(source, primary_uid=primary_uid)
     estimate = query_groups(atlas, groups, kernel.detector.positions_m)
     factors = np.asarray(kernel.detector.effective_area_m2)*acceptance_maximum(kernel)
@@ -199,5 +197,5 @@ def independent_preview(kernel, source, atlas, *, primary_uid=0,proposal=None):
                    dict(independent=True, inactivity_certified=False,
                         fine_event_data_loaded=False, groups=len(groups.points),
                         separate_selection_proposal=proposal is not None,
-                        angular_receiver_reference='first-entry' if atlas.metadata.get('angular_receiver_contract') else 'centre',
+                        angular_receiver_reference='first-entry',
                         angular_moments=atlas.angular_moments is not None), angular)

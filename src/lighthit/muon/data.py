@@ -58,7 +58,7 @@ class MuonData:
         if missing:
             raise ValueError(f'{path}: missing entries {missing}')
         base = path.parent
-        from ..receiver_data import decode_settings
+        from ..receiver_data import manifest_settings
         fold = entries.get('ge2_band_fold')
         proposal=entries.get('preview_proposal_atlas')
         time_beta=entries.get('primary_first_time_beta')
@@ -69,7 +69,7 @@ class MuonData:
                    preview_proposal_atlas=None if proposal is None else (base/proposal).resolve(),
                    primary_first_time_beta=None if time_beta is None else (base/time_beta).resolve(),
                    primary_first_cubature=None if cubature is None else (base/cubature).resolve(),
-                   kernel_settings=decode_settings(entries.get('kernel_settings'),base))
+                   kernel_settings=manifest_settings(entries, path))
         data.check()
         return data
 

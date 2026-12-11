@@ -26,7 +26,8 @@ def kernel(**options):
         return np.interp(w, [350., 375., 395., 420., 500., 560., 610.],
                          [.001, .01, .3, .32, .22, .1, .04])
     detector = lh.DetectorArray([[0., 0., 0.]], [[0., 0., 1.]], .15,
-                                lambda x: np.ones_like(x), efficiency)
+                                lambda x: np.ones_like(x), efficiency,
+                                receiver_surface=lh.SphereSurface(.216))
     return lh.TransportKernel(medium, detector,
                               lh.KernelConfig(omega_per_ns=np.array([0.]), **options))
 
@@ -78,7 +79,8 @@ def test_muon_preview_refuses_other_scattering_anisotropy():
     from types import SimpleNamespace
     from lighthit.muon.preview import check_atlas_optics
     k = kernel()
-    atlas = SimpleNamespace(metadata={'tables': _spectral_tables(k), 'g': k.medium.g})
+    atlas = SimpleNamespace(metadata={'tables': _spectral_tables(k), 'g': k.medium.g,
+                                      'angular_receiver_contract': k._receiver_contract()})
     check_atlas_optics(atlas, k)
     atlas.metadata['g'] = k.medium.g + .01
     with pytest.raises(ValueError, match=r'kernel \(g\)'):

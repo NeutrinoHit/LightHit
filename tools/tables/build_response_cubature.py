@@ -20,8 +20,7 @@ TEST_LOOKS=np.array([[.8,0.,.6],[-.3,.4,np.sqrt(.75)],[0.,0.,-1.]])
 def scenario_kernel(kernel,rho,looks):
     local=copy(kernel);d=kernel.detector;n=len(looks)
     from lighthit.receiver import SphereSurface
-    surface=(SphereSurface(kernel._receiver_contract()['radius_m'])
-             if kernel.config.scattered_receiver=='first-entry' else None)
+    surface=SphereSurface(kernel._receiver_contract()['radius_m'])
     local.detector=replace(d,positions_m=np.tile([rho,0.,0.],(n,1)),orientations=looks,
         effective_area_m2=np.repeat(d.effective_area_m2[:1],n),
         receiver_surface=surface,
@@ -78,7 +77,8 @@ def snapshots(kernel,reference,states,looks,directory):
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output',type=Path,required=True)
-    parser.add_argument('--model',type=Path,help='serialized model; avoids installed optical-provider dependencies')
+    parser.add_argument('--model',type=Path,required=True,help='serialized model with the actual glass geometry')
+    parser.add_argument('--first-entry-tables',type=Path,required=True,help='prepared geometry for first glass entry')
     args=parser.parse_args();args.output.mkdir(parents=True,exist_ok=True)
     import numba
     from build_track_first_atlas import optical_kernel
@@ -89,7 +89,7 @@ def main():
     from lighthit.muon.muon_integral import order1_integrals
     from lighthit.prompt import PromptConfig
     if numba.get_num_threads()!=1:parser.error('one Numba thread required')
-    kernel=optical_kernel(args.model);reference=primary_spectral_quadrature(kernel.medium,kernel.detector,order=2)
+    kernel=optical_kernel(args.model,args.first_entry_tables);reference=primary_spectral_quadrature(kernel.medium,kernel.detector,order=2)
     optical_contract,fingerprint=track_first_optical_contract(kernel)
     kernel.wavelength=reference
     first_scattering_charge_only(scenario_kernel(kernel,10.,TRAIN_LOOKS[:1]),source_for(kernel,10.,1.,'root'))

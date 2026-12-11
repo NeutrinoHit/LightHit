@@ -41,7 +41,7 @@ def main(argv=None):
     first=DirectionalCache.load(args.bank/bank['bands'][0]['file']);s=first.settings
     wanted=np.array([0.]) if args.stationary_only else FREQUENCIES_PER_NS
     if not np.array_equal(first.grid.omega_per_ns,wanted):raise ValueError('bank frequency grid differs from the requested pack')
-    settings=dict(scattered_receiver='first-entry',scattering_degree=s.scattering_degree,source_degree=s.spatial_degree,
+    settings=dict(scattering_degree=s.scattering_degree,source_degree=s.spatial_degree,
         k_max_per_m=s.k_max_per_m,k_panel_per_m=s.k_panel_per_m,k_order=s.k_order,
         radial_range_m=first.radius_range_m,radial_nodes=len(first.grid.radii_m),acceptance_degree=first.acceptance_degree,
         wavelength_nodes=len(bank['bands']),receiver_vertex=ReceiverVertexConfig(**first.receiver_contract['numerics']),

@@ -125,10 +125,6 @@ script_case("primary-holdout-generation", "seed43", [S + "generate_primary_holdo
             out("primary-holdout-generation", "seed43")], clean=[out("primary-holdout-generation", "seed43")])
 
 # --- backward Monte Carlo control variates of primary order 1
-script_case("first-control-variate", "300GeV", [S + "probe_first_control_variate.py",
-            "--output", out("first-control-variate", "300GeV")])
-script_case("first-control-variate", "cached-residual-300GeV", [S + "probe_cached_first_residual.py",
-            "--output", out("first-control-variate", "cached-residual-300GeV")])
 
 # --- previews and OM selection
 script_case("positive-fluence-preview", "segment-check", [S + "check_positive_segment.py"])
@@ -148,20 +144,6 @@ script_case("stationary-fluence", "atlas", [S + "probe_fluence_atlas.py"])
 # --- secondaries: order 1
 script_case("muon-packets", "order1-1TeV", [S + "probe_muon_packets.py", "--energy", 1000,
             "--output", out("muon-packets", "order1-1TeV")])
-script_case("joint-first-cdf", "pencil-cdf-1TeV", [S + "probe_joint_first.py",
-            "--output", out("joint-first-cdf", "pencil-cdf-1TeV")])
-script_case("joint-first-cdf", "atlas-1TeV", [S + "probe_joint_first_atlas.py",
-            "--output", out("joint-first-cdf", "atlas-1TeV")])
-script_case("joint-first-cdf", "route-atlas-1TeV", [S + "run_joint_muon.py", "--energy", 1000,
-            "--output", out("joint-first-cdf", "route-atlas-1TeV")],
-            notes="run_joint_muon.py with its own defaults: first_backend=atlas, ge2_backend=basis, "
-                  "scalar float64 operator, no skips")
-script_case("joint-first-cdf", "route-library-defaults-1TeV", [S + "run_joint_muon.py", "--energy", 1000,
-            "--ge2-backend", "joint", "--ge2-operator", "blas", "--first-backend", "grouped",
-            "--first-skip-epsilon", 1e-3, "--first-fuse-bands", "--ge2-skip-epsilon", 1e-3,
-            "--ge2-batch-points", 2000, "--ge2-blas-precision", "float32",
-            "--output", out("joint-first-cdf", "route-library-defaults-1TeV")],
-            notes="run_joint_muon.py with the JointMuonConfig defaults (what MuonTransport runs)")
 
 # --- secondaries: order >=2
 script_case("joint-source-ge2", "packets-1TeV", [S + "probe_joint_ge2.py", "--energy", 1000,

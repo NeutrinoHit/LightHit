@@ -14,7 +14,8 @@ def setup():
     m=lh.SpectralMedium([350.,610.],[.05,.05],[0.,0.],[1.35,1.35],[1.4,1.4])
     def efficiency(w):return np.ones_like(w)*.2
     efficiency.wavelength_knots_nm=np.array([350.,610.])
-    d=lh.DetectorArray([[10.,0.,25.]],[[0.,0.,-1.]],.05,lambda x:np.ones_like(x),efficiency)
+    d=lh.DetectorArray([[10.,0.,25.]],[[0.,0.,-1.]],.05,lambda x:np.ones_like(x),efficiency,
+        receiver_surface=lh.SphereSurface(.216))
     k=lh.TransportKernel(m,d,lh.KernelConfig(omega_per_ns=np.linspace(0,1.2,65),threshold_pe=.01))
     s=lh.SpectralLightElements(np.zeros((1,3)),np.array([[0.,0.,1.]]),np.array([50.]),
         np.array([1e8]),np.array([-1e8]),np.ones(1),np.zeros(1),np.array([50/.299792458]),

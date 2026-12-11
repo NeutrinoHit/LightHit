@@ -111,11 +111,9 @@ def evaluate_secondary_first(kernel, full_source, packets, receiver_indices,
 
     def apply(unit, part, segments, settings, targets):
         """Grouped Q1 of one unit part on ``targets``; accumulates the result."""
-        options={}
-        if kernel.config.scattered_receiver=='first-entry':
-            token=part_packet[id(part)]
-            kernel._first_entry_common_charge=packet_states.setdefault(token,np.zeros(len(ids)))
-            options['reuse_geometry']=True
+        token=part_packet[id(part)]
+        kernel._first_entry_common_charge=packet_states.setdefault(token,np.zeros(len(ids)))
+        options={'reuse_geometry':True}
         qp, bp, metadata = prompt._order1('grouped', kernel, part, part, segments,
             positions, looks, areas, origins, targets, unit['tables'],
             coef, ipow, jpow, degree, g, edges, settings, np.zeros(len(ids)),**options)
@@ -230,7 +228,7 @@ def _skipping_units(kernel, full_source, packets, ids, positions, areas, tables,
     cost = np.zeros((n_unit, n_packet))
     touched = np.zeros((n_packet, n_receiver), bool)
     constants = bound_constants(kernel)
-    receiver_radius=(kernel._receiver_contract()['radius_m'] if kernel.config.scattered_receiver=='first-entry' else None)
+    receiver_radius=kernel._receiver_contract()['radius_m']
     if units[0]['fused']:
         bound_pools=[([0],units[0]['valid']),
                      (list(range(1,n_unit)),common_valid & ~units[0]['valid'])]

@@ -23,7 +23,7 @@ from lighthit.ballistic_fast import (                  # noqa: E402
     ballistic_directional_fast, vectorised_ballistic_fast)
 from lighthit.axial_source import (AxialSource, AxisFrame,  # noqa: E402
                                                 channel_index)
-from lighthit.event_moments import real_spherical_harmonics  # noqa: E402
+from lighthit.axial_source import real_spherical_harmonics  # noqa: E402
 import lighthit as lh                                               # noqa: E402
 
 DEGREE = 6

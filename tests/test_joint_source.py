@@ -7,7 +7,7 @@ from scipy.special import eval_legendre
 from lighthit.sources import SpectralLightElements
 from lighthit.axial_source import AxisFrame, VACUUM_M_PER_NS
 from lighthit.axial_fast import _layout
-from lighthit.event_moments import real_spherical_harmonics
+from lighthit.axial_source import real_spherical_harmonics
 from lighthit.muon.joint_source import compile_joint_source, compile_photon_histogram
 
 

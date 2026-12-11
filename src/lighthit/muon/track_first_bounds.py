@@ -129,11 +129,9 @@ def infinite_track_first_scattering_bounds(kernel,elements,receiver_m,*,
     delta=receiver-elements.start_m
     z=np.sum(delta*elements.direction,axis=1)
     rho=np.linalg.norm(delta-z[:,None]*elements.direction,axis=1)
-    surface_radius=0.
-    if getattr(getattr(kernel,'config',None),'scattered_receiver','centre')=='first-entry':
-        surface_radius=kernel._receiver_contract()['radius_m']
-        rho=np.maximum(0.,rho-surface_radius)
-        area*=4.
+    surface_radius=kernel._receiver_contract()['radius_m']
+    rho=np.maximum(0.,rho-surface_radius)
+    area*=4.
     phase=tables['phase_index'][None,:]
     active=(elements.beta[:,None]*phase>1)&(tables['mus'][None,:]>0)
     c0=elements.coefficient0[:,None]/elements.length_m[:,None]

@@ -45,7 +45,6 @@ VARIANTS = {
     "shower-order0-continuous-spectrum": {"quadrature": _route(direct="first-entry", cells=None,
                                                                prompt=dict(ballistic_method="quadrature"))},
     "shower-order1-batch-tolerance": {"1e-3": _route(prompt=dict(batch_charge_tolerance_pe=1e-3))},
-    "shower-order1-element-method": {"ring": _route(prompt=dict(element_method="ring", fuse_bands=False))},
     # order >=2 source basis
     "shower-basis-axial-order": {"linear": _route(basis=dict(axial_order=1))},
     "shower-basis-transverse": {"collapse": _route(basis=dict(transverse="collapse"))},

@@ -3,8 +3,7 @@
 from .transport import TransportKernel
 
 
-def build(medium, detector, source=None, *, config=None, method="auto",
-          wavelengths_nm=None):
+def build(medium, detector, source=None, *, config=None, wavelengths_nm=None):
     """Create a reusable transport kernel and prebuild the tables it needs.
 
     Parameters are explicit objects rather than process-global configuration,
@@ -13,7 +12,7 @@ def build(medium, detector, source=None, *, config=None, method="auto",
     that a later transport of it reads.
     """
     kernel = TransportKernel(medium, detector, config)
-    return kernel.build(wavelengths_nm, method=method, source=source)
+    return kernel.build(wavelengths_nm, source=source)
 
 
 __all__ = ["build"]

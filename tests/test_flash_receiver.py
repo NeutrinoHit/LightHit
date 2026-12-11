@@ -8,7 +8,7 @@ from scipy.integrate import quad
 
 import lighthit as lh
 from lighthit._flash_receiver import direct_nodes, first_entry_contraction
-from lighthit.cache import CacheGrid, ResponseCache
+from lighthit.cache import CacheGrid
 from lighthit.directional import DirectionalCache, directional_response
 from lighthit.event import LASER_DATA, laser_config, laser_settings
 from lighthit.axial_source import AxialSource, AxisFrame
@@ -36,19 +36,6 @@ def glass_table(grid):
     return DirectionalCache.build(medium(), SolverSettings(6, 0, 2.0, 0.1, 6, True), grid, 3,
                                   radial_phase="flight", receiver_surface=SphereSurface(0.216),
                                   receiver_config=SMALL_VERTEX)
-
-
-def test_centre_tables_give_the_multipole_flash_exactly(grid):
-    """Source degree 0 of the directional table is the multipole flash table."""
-    multipole = ResponseCache.build(medium(), SolverSettings(6, 6, 2.0, 0.1, 6, True), grid,
-                                    radial_phase="flight")
-    table = DirectionalCache.build(medium(), SolverSettings(6, 0, 2.0, 0.1, 6, True), grid, 3,
-                                   radial_phase="flight")
-    radii = np.array([4.5, 9.0, 21.0, 37.0])
-    cosines = np.array([1.0, 0.3, -0.6, -1.0])
-    want = multipole.acceptance_spectrum(radii, cosines, ALPHA)[:, :, 1:]
-    got = first_entry_contraction(table, radii, cosines, ALPHA)
-    assert np.max(np.abs(got - want)) / np.max(np.abs(want)) < 1e-12
 
 
 def test_contraction_is_the_generic_directional_response_of_an_l0_source(glass_table):
@@ -134,7 +121,7 @@ def small_detector():
     return replace(detector, receiver_surface=SphereSurface(0.216))
 
 
-GLASS = dict(scattered_receiver="first-entry", scattering_degree=6, source_degree=0,
+GLASS = dict(scattering_degree=6, source_degree=0,
              receiver_vertex=SMALL_VERTEX.__dict__)
 
 
@@ -161,7 +148,6 @@ def glass_route(tmp_path_factory, flash):
 
 def test_the_glass_flash_builds_and_reads_only_its_directional_table(glass_route):
     directory, kernel, response = glass_route
-    assert kernel.cache_kinds("isotropic") == ("directional",)
     assert [p.name.split("-")[0] for p in directory.glob("*.npz")] == ["directional"]
     table = kernel._directional_cache_for(450.0)
     assert table.degree == 0 and table.receiver_contract["radius_m"] == 0.216
@@ -170,47 +156,33 @@ def test_the_glass_flash_builds_and_reads_only_its_directional_table(glass_route
     assert np.all(response.charge_components_pe > 0)
 
 
-def test_glass_flash_differs_from_the_centre_flash_by_the_receiver_only(glass_route, flash, tmp_path):
-    _, kernel, glass = glass_route
-    centre = lh.TransportKernel(spectral_medium(), small_detector(), small_config(tmp_path))
-    assert centre.config.scattered_receiver == "centre"
-    assert centre.cache_kinds("isotropic") == ("multipole",)
-    point = centre.transport(flash)
-    ratio = glass.charge_components_pe / point.charge_components_pe
-    # order 0: entry paths are shorter than the centre distance, by 2R/3 on average
-    radii = np.linalg.norm(small_detector().positions_m, axis=1)
-    mu = centre.medium.band(450.0).extinction_per_m
-    np.testing.assert_allclose(ratio[:, 0], np.exp(mu * 2 * 0.216 / 3), rtol=2e-3 * (5 / radii).max())
-    assert np.all(np.abs(ratio[:, 1:] - 1) < 0.1)
-    np.testing.assert_array_equal(glass.time_origin_ns, point.time_origin_ns)
-
-
 def test_glass_flash_bins_hold_the_charge_of_every_order(glass_route):
     _, kernel, response = glass_route
     bins = response.components_pe.sum(axis=1)
     np.testing.assert_allclose(bins[:, 0], response.charge_components_pe[:, 0], rtol=1e-12)
 
 
-def test_laser_config_reads_the_receiver_from_laser_data(tmp_path):
-    assert laser_settings(tmp_path) == {}
-    assert laser_config(small_detector(), cache_directory=tmp_path).scattered_receiver == "centre"
+def test_laser_config_reads_the_settings_from_laser_data(tmp_path):
+    with pytest.raises(FileNotFoundError, match=LASER_DATA):
+        laser_settings(tmp_path)
+    assert laser_settings(tmp_path, required=False) == {}
+    with pytest.raises(FileNotFoundError, match="build_glass_laser"):
+        laser_config(small_detector(), cache_directory=tmp_path)
     (tmp_path / LASER_DATA).write_text(json.dumps(dict(schema="lighthit/laser-data/1",
                                                        kernel_settings=GLASS)))
     config = laser_config(small_detector(), cache_directory=tmp_path)
-    assert config.scattered_receiver == "first-entry" and config.source_degree == 0
+    assert config.source_degree == 0 and config.scattering_degree == 6
     assert config.receiver_vertex == SMALL_VERTEX
-    explicit = laser_config(small_detector(), cache_directory=tmp_path, kernel_settings={})
-    assert explicit.scattered_receiver == "centre"
+    (tmp_path / LASER_DATA).write_text(json.dumps(dict(
+        schema="lighthit/laser-data/1", kernel_settings=dict(GLASS, scattered_receiver="centre"))))
+    with pytest.raises(ValueError, match="not supported"):
+        laser_config(small_detector(), cache_directory=tmp_path)
     (tmp_path / LASER_DATA).write_text(json.dumps(dict(schema="other")))
     with pytest.raises(ValueError, match="laser data schema"):
         laser_config(small_detector(), cache_directory=tmp_path)
 
 
-def test_a_centre_table_never_serves_the_glass_flash(glass_route, flash, tmp_path):
-    centre = lh.TransportKernel(spectral_medium(), small_detector(),
-                                replace(small_config(tmp_path), source_degree=0,
-                                        scattering_degree=6))
-    centre._directional_cache_for(450.0, allow_build=True)
+def test_a_missing_glass_table_is_refused(flash, tmp_path):
     glass = lh.TransportKernel(spectral_medium(), small_detector(),
                                replace(small_config(tmp_path, **GLASS), cache_policy="require"))
     with pytest.raises(FileNotFoundError, match="directional cache is missing"):

@@ -19,7 +19,7 @@ def available_bytes():
                      re.findall(r'^([^:\n]+):\s+(\d+)\.', report, re.M))
         names = ('Pages free', 'Pages inactive', 'Pages speculative')
         if size is None or any(name not in pages for name in names):
-            raise RuntimeError('cannot read available memory; set grouped_scratch_bytes')
+            raise RuntimeError('cannot read available memory')
         return int(size[1]) * sum(pages[name] for name in names)
     if sys.platform.startswith('linux'):
         values = {}
@@ -50,4 +50,4 @@ def available_bytes():
     try:
         return os.sysconf('SC_AVPHYS_PAGES') * os.sysconf('SC_PAGE_SIZE')
     except (AttributeError, ValueError, OSError) as error:
-        raise RuntimeError('cannot read available memory; set grouped_scratch_bytes') from error
+        raise RuntimeError('cannot read available memory') from error

@@ -1,24 +1,24 @@
-"""Numerical parity of the isolated secondary adapter and original callback."""
-from dataclasses import replace
-from types import SimpleNamespace
-
+"""The secondary order-1 case shared by the packet tests; receiver index checks."""
 import numpy as np
 import pytest
 
 import lighthit as lh
-from lighthit import prompt
 from lighthit.muon.muon_packets import SourcePacket
 from lighthit.muon.secondary_first import evaluate_secondary_first
 from test_prompt import config, spectral_medium
 
 
-def case(tmp_path):
+def case(tmp_path, first_entry_tables=None):
+    """Three glass OMs and six secondary steps; order 1 needs ``first_entry_tables``
+    (see ``glass_tables``) when it is evaluated."""
     detector = lh.DetectorArray(np.array([[11., 4., 10.], [-9., 5., 12.], [700., 0., 10.]]),
         np.array([[0., 0., 1.], [1., .5, .3], [.1, -.4, 1.]]), .05,
         lambda c: 1.+.2*c+.1*c**2+.03*c**3,
-        lambda w: .17+.11*(np.asarray(w)-350.)/260.)
+        lambda w: .17+.11*(np.asarray(w)-350.)/260.,
+        receiver_surface=lh.SphereSurface(.216))
     kernel = lh.TransportKernel(spectral_medium(), detector,
-        config(tmp_path, wavelength_nodes=9, relative_time_edges_ns=np.arange(-20., 201., 10.)))
+        config(tmp_path, wavelength_nodes=9, relative_time_edges_ns=np.arange(-20., 201., 10.),
+               first_entry_tables=first_entry_tables))
     phase = kernel.medium.sample(kernel.wavelength.wavelength_nm)['phase_index']
     beta = np.array([1., 1., .5*(1/phase.min()+1/phase.max()), .4, .92, 1.])
     direction = np.array([[0., 0., 1.], [1., 0., .4], [-.3, 1., .2],

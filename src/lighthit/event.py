@@ -332,11 +332,13 @@ LASER_DATA = "laser-data.json"
 LASER_DATA_SCHEMA = "lighthit/laser-data/1"
 
 
-def laser_settings(cache_directory):
-    """Kernel settings declared by ``cache_directory/laser-data.json``, or ``{}``.
+def laser_settings(cache_directory, *, required=True):
+    """Kernel settings declared by ``cache_directory/laser-data.json``.
 
-    A laser table written before this manifest existed declares nothing: it is
-    the centre-referenced multipole table and keeps the defaults.
+    The manifest marks a laser table referenced to the first entry into the
+    glass. Without it ``required`` raises (a table written before the manifest
+    existed is centre-referenced and not supported); otherwise ``{}``, the
+    defaults, for a table still to be built.
     """
     if cache_directory is None:
         return {}
@@ -344,6 +346,11 @@ def laser_settings(cache_directory):
     import json
     path = Path(cache_directory).expanduser() / LASER_DATA
     if not path.is_file():
+        if required:
+            raise FileNotFoundError(
+                f"{path} is missing: laser tables without it are centre-referenced and not "
+                "supported; build the glass laser table (tools/tables/build_glass_laser.py) "
+                "or pass cache_policy='build'")
         return {}
     data = json.loads(path.read_text(encoding="utf-8"))
     if data.get("schema") != LASER_DATA_SCHEMA:
@@ -362,9 +369,8 @@ def laser_config(detector, *, cache_directory, bin_ns=5.0, cache_policy="require
 
     ``kernel_settings`` (by default those declared by ``laser-data.json`` in
     ``cache_directory``) replace configuration fields, as the shower and muon
-    manifests do. ``scattered_receiver='first-entry'`` counts scattered light
-    at the first entry into the glass sphere (directional table, source
-    degree 0); without settings the table is the centre-referenced one.
+    manifests do. Scattered light is counted at the first entry into the glass
+    sphere (directional table, source degree 0).
     """
     from dataclasses import replace
     from . import KernelConfig, describe_geometry, point_source_radial_range
@@ -380,7 +386,8 @@ def laser_config(detector, *, cache_directory, bin_ns=5.0, cache_policy="require
         relative_time_edges_ns=np.arange(-60., 740. + bin_ns, bin_ns),
         radial_range_m=radial_range, k_panel_per_m=min(0.04, 2 * np.pi / radial_range[1]),
         cache_directory=cache_directory, cache_policy=cache_policy)
-    settings = laser_settings(cache_directory) if kernel_settings is None else dict(kernel_settings)
+    settings = (laser_settings(cache_directory, required=cache_policy == "require")
+                if kernel_settings is None else dict(kernel_settings))
     if settings:
         config = replace(config, **decode_settings(settings, cache_directory or "."))
     return config

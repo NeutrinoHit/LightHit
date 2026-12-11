@@ -32,7 +32,8 @@ def test_optical_contract_is_independent_of_geometry_but_rejects_changed_water()
     medium=lh.SpectralMedium([350.,610.],[.05,.04],[.015,.014],[1.36,1.34],[1.38,1.36])
     def efficiency(w):return np.ones_like(w)*.2
     efficiency.wavelength_knots_nm=np.array([350.,610.])
-    detector=lh.DetectorArray([[10.,0.,25.]],[[0.,0.,-1.]],.05,lambda x:np.ones_like(x),efficiency)
+    detector=lh.DetectorArray([[10.,0.,25.]],[[0.,0.,-1.]],.05,lambda x:np.ones_like(x),efficiency,
+        receiver_surface=lh.SphereSurface(.216))
     kernel=lh.TransportKernel(medium,detector,lh.KernelConfig(omega_per_ns=np.array([0.])))
     _,digest=track_first_optical_contract(kernel)
     reference=WavelengthQuadrature.gauss_legendre(350.,610.,9)

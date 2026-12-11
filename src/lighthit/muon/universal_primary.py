@@ -125,9 +125,7 @@ class DirectGe2:
                                  '(MuonTransport passes the ge2_pack of muon-data.json)')
             wall,cpu=perf_counter(),process_time()
             store = Ge2KernelStore.load(self.directory)
-            self.bundle = (store.bundle(self.kernel,np.arange(len(self.kernel.config.omega_per_ns)))
-                           if self.kernel.config.scattered_receiver!='centre' else
-                           next(b for b in store._bundles.values() if len(b['omega']) == 65))
+            self.bundle = store.bundle(self.kernel,np.arange(len(self.kernel.config.omega_per_ns)))
             if not self.kernel._receiver_matches(self.bundle.get('receiver_contract') or {}):
                 raise ValueError('primary >=2 pack has another receiver boundary')
             self.charge_bundle=next((b for b in store._bundles.values() if len(b['omega'])==1 and b['omega'][0]==0),None)
@@ -253,7 +251,7 @@ def transport_universal_primary(kernel, source, first_store, ge2_store, *, prima
         tail_budget_pe=1e-6, fallback_pack=None, fallback_fold=None,
         selection_margin=1.05, time_origin_ns=None, progress=None,
         batch_beta_charge=True, beta_cell_m=.25, first_cubature=None, ge2_beta_atlas=None, first_beta_atlas=None,
-        direct_ge2_quadrature='fixed12',q1_charge_gauss_order=0,q1_charge_panel_width=1.5,first_time_beta_atlas=None,
+        direct_ge2_quadrature='fixed12',first_time_beta_atlas=None,
         skip_ballistic=False):
     """Compute all primary charges, then time bins for selected OMs only.
 
@@ -332,8 +330,6 @@ def transport_universal_primary(kernel, source, first_store, ge2_store, *, prima
         return q,b
     direct_ge2=DirectGe2(kernel,fallback_pack,quadrature=direct_ge2_quadrature,folded=fallback_fold)
     prompt=PromptConfig(element_method='segment',screen=False)
-    charge_options=(dict(gauss_order=q1_charge_gauss_order,panel_width=q1_charge_panel_width)
-        if q1_charge_gauss_order else {})
     q1_fallback=[];near_oms=set()
     bound_sum=np.zeros(n)
     # Only the stationary pass is batched: on a few selected OMs direct
@@ -494,15 +490,15 @@ def transport_universal_primary(kernel, source, first_store, ge2_store, *, prima
     charge_work=[] if defer_first_direct_charge else first_direct_charge
     for k,(om,part) in enumerate(charge_work):
         if reduced is None:
-            q,_=first_scattering_charge_only(subset_kernel(local,[om]),part,config=prompt,**charge_options)
+            q,_=first_scattering_charge_only(subset_kernel(local,[om]),part,config=prompt)
         else:
             eligible=part.beta>=first_cubature.metadata['beta_min']
             eligible &= np.isclose(-part.coefficient2*part.beta**2,part.coefficient0,rtol=1e-10,atol=0.)
             q=np.zeros(1)
             if eligible.any():
-                q+=first_scattering_charge_only(subset_kernel(reduced,[om]),part.subset(eligible),config=prompt,**charge_options)[0]
+                q+=first_scattering_charge_only(subset_kernel(reduced,[om]),part.subset(eligible),config=prompt)[0]
             if not eligible.all():
-                q+=first_scattering_charge_only(subset_kernel(local,[om]),part.subset(~eligible),config=prompt,**charge_options)[0]
+                q+=first_scattering_charge_only(subset_kernel(local,[om]),part.subset(~eligible),config=prompt)[0]
         charge[om,1]+=q[0]
         first_fallback_charge[om]+=q[0]
         if progress and k%20==0:progress('q1 fallback',dict(done=k+1,total=len(first_direct_charge)))
@@ -651,7 +647,6 @@ def transport_universal_primary(kernel, source, first_store, ge2_store, *, prima
         q1_charge_deferred_to_time=defer_first_direct_charge,
         beta_charge_batch=beta_batch_metadata,
         q1_charge_response_cubature=(None if first_cubature is None else first_cubature.metadata),
-        q1_charge_gauss_order=int(q1_charge_gauss_order),q1_charge_panel_width=float(q1_charge_panel_width),
         q1_beta_charge_metadata=None if first_beta_atlas is None else first_beta_atlas.metadata,
         q1_beta_charge_requested=first_beta_requested,q1_beta_charge_active=first_beta_atlas is not None,
         q1_beta_charge_pairs=(0 if first_beta_pairs is None else len(first_beta_pairs))-first_beta_failed,q1_beta_failed_pairs=first_beta_failed,

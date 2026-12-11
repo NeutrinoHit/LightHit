@@ -20,7 +20,8 @@ def run(output=None, *, viewer=False):
     detector = lh.DetectorArray(
         [[10., 0., 0.], [20., 0., 0.]], [[-1., 0., 0.], [-1., 0., 0.]], .05,
         lambda x: np.ones_like(np.asarray(x, float)),
-        lambda w: np.full_like(np.asarray(w, float), .2))
+        lambda w: np.full_like(np.asarray(w, float), .2),
+        receiver_surface=lh.SphereSurface(.2))
     source = lh.IsotropicFlash.monochromatic([0., 0., 0.], 1e6, 450.)
     config = lh.KernelConfig(
         omega_per_ns=np.array([0., .04]),

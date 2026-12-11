@@ -229,8 +229,7 @@ def main():
     from harness.inputs import bundle_path
     manifest = bundle_path("tables", "shower-data.json")
     if manifest.is_file():
-        receiver = (json.loads(manifest.read_text()).get("kernel_settings") or {}).get(
-            "scattered_receiver", "centre")
+        receiver = "first-entry" if "kernel_settings" in json.loads(manifest.read_text()) else "centre"
     result = dict(schema="lighthit/route-timing/1", started=started,
                   finished=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                   source=commit(), machine=machine(), threads=args.threads,

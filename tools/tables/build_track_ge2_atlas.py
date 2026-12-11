@@ -45,7 +45,7 @@ def load_optics(pack,cache,model_path=None,*,frequency_nodes=65):
             if not isinstance(surface,SphereSurface) or not np.allclose(surface.radii(len(kernel.detector)),boundary['radius_m'],rtol=1e-12,atol=0):
                 raise ValueError('model glass differs from prepared bank')
         detector=replace(kernel.detector.subset(np.array([0])),receiver_surface=SphereSurface(boundary['radius_m']))
-        config=replace(kernel.config,cache_directory=cache,wavelength_nodes=len(key[0]),scattered_receiver='first-entry',
+        config=replace(kernel.config,cache_directory=cache,wavelength_nodes=len(key[0]),
             receiver_vertex=ReceiverVertexConfig(**boundary['numerics']),scattering_degree=settings['scattering_degree'],
             source_degree=settings['spatial_degree'],k_max_per_m=settings['k_max_per_m'],k_panel_per_m=settings['k_panel_per_m'],
             k_order=settings['k_order'],acceptance_degree=bundle['acceptance_degree'],radial_range_m=(float(radii[0]),float(radii[-1])),radial_nodes=len(radii))
