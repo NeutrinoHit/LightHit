@@ -109,10 +109,10 @@ def _muon_prompt_reference(name, **prompt):
         indices, origins, _ = R.om_subset(f"default-muon-route/{name}")
         sub = R.subset_kernel(ctx.kernel(), indices, threshold_pe=0.0)
         steps, _, _ = ctx.muon_source(name)
-        config = lh.PromptConfig(**{**dict(element_method="grouped", ballistic_method="interval",
+        config = lh.PromptConfig(**{**dict(element_method="grouped", ballistic_method="external",
                                            screen=False, fuse_bands=False), **prompt})
-        response = sub.transport_prompt(steps, config, compute_bins_for_all=True,
-                                        time_origin_ns=origins[indices])
+        response = R.with_ring_order0(sub, steps, sub.transport_prompt(
+            steps, config, compute_bins_for_all=True, time_origin_ns=origins[indices]))
         return R.embed([(response, (0, 1))], indices, len(origins), origins,
                        metadata=dict(reference="prompt, all original steps", prompt=prompt))
     return run
@@ -160,9 +160,9 @@ GE2_REFERENCE_CHUNK: dict = {}
 
 for _name in REFERENCE_INPUTS:
     case("reference-original-steps", _name, heavy=True, warmup=False,
-         notes="orders 0 and 1: transport_prompt on all original steps with "
-               "PromptConfig(element_method='grouped', ballistic_method='interval', screen=False, "
-               "fuse_bands=False) on the OMs of the default muon route")(_muon_prompt_reference(_name))
+         notes="order 1: transport_prompt on all original steps with "
+               "PromptConfig(element_method='grouped', screen=False, fuse_bands=False), order 0: "
+               "direct ring with pair_tolerance_pe=0, on the OMs of the default muon route")(_muon_prompt_reference(_name))
     case("reference-per-band-ge2", _name, heavy=True, warmup=False,
          notes="order >=2: the per-band cloud-in-cell lattice (KernelConfig.cell_m) through "
                "transport_hybrid_basis(representation='cells'), all original steps, OMs of the default "

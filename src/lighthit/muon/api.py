@@ -58,7 +58,7 @@ def route_config():
     """
     from ..prompt import PromptConfig
     return JointMuonConfig(
-        ballistic_method='ring', ge2_fold=True, first_source='axial',
+        ge2_fold=True, first_source='axial',
         first_prompt=PromptConfig(screen=False, batch_charge_tolerance_pe=1e-6,
                                   fine_covariance_tolerance=1e-3, fine_parent_pixel_face=16,
                                   fine_parent_smoothing=25.0, fine_parent_time_spread_ns=1.0))
@@ -233,8 +233,6 @@ class MuonTransport:
         from ..direct_ring import direct_ring, ring_unavailable
         from ..streamed import muon_cells
         unchanged = source, ancestry, time_origin_ns, None
-        if self.config.ballistic_method != 'ring':
-            return (*unchanged, dict(used=False, reason='order 0 is not the direct ring'))
         reason = ring_unavailable(kernel)
         if reason is not None:
             return (*unchanged, dict(used=False, reason=reason))

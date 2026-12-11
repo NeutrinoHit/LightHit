@@ -258,7 +258,7 @@ def test_python_m_build_produces_clean_archives(tmp_path):
     assert "lighthit/receiver_prompt.py" in names
     assert "lighthit/selftest.py" in names
     for module in ("lighthit/event.py", "lighthit/band_fold.py", "lighthit/shower/api.py",
-                   "lighthit/shower/ge2.py", "lighthit/muon/api.py", "lighthit/ballistic_interval.py"):
+                   "lighthit/shower/ge2.py", "lighthit/muon/api.py"):
         assert module in names
     assert "lighthit/assets/event_viewer_smoothing.js" in names
     # the default viewer inlines a pinned three.js build; its MIT licence ships with it

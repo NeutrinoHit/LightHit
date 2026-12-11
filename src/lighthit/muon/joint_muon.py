@@ -21,12 +21,9 @@ class JointMuonConfig:
     (``ge2_*``). ``ge2_backend='basis'`` and ``ge2_operator='scalar'`` select
     alternative implementations, not used by :class:`lighthit.muon.MuonTransport`.
 
-    ``ballistic_method='first-entry'`` integrates direct light to the supplied
-    glass boundary and defers bins until receiver selection. ``'interval'``
-    retains the leading finite-cone comparison with a centre-ray clock.
-    ``'ring'`` computes charge and bins of every OM with
-    :func:`lighthit.direct_ring.direct_ring` (falls back to ``'first-entry'``
-    where the ring does not apply).
+    Order 0: charge and bins of every OM from
+    :func:`lighthit.direct_ring.direct_ring`, which needs OMs that are spheres
+    of one radius and uniform time bins; other kernels are refused.
     """
     ge2_z_step_m: float = .25
     ge2_tau_step_ns: float = .5
@@ -43,7 +40,6 @@ class JointMuonConfig:
     ge2_skip_epsilon: float = 1e-3
     ge2_skip_safety: float = 3.
     ge2_skip_near_factor: float = 3.
-    ballistic_method: str = 'first-entry'
     # first_prompt replaces the grouped solver settings of the secondary Q1.
     first_prompt: object = None
     # Secondary Q1 per packet ('packets': one grouped call per packet, weak
@@ -63,8 +59,6 @@ class JointMuonConfig:
 
     def __post_init__(self):
         """Reject grids, budgets and combinations that the route does not support."""
-        if self.ballistic_method not in ('first-entry', 'interval', 'ring'):
-            raise ValueError('ballistic_method must be first-entry, interval or ring')
         numeric=[self.ge2_z_step_m,
             self.ge2_tau_step_ns,self.ge2_transverse_step_m,self.prompt_radius_m]
         if not np.isfinite(numeric).all() or min(numeric)<=0:
@@ -413,7 +407,7 @@ def transport_joint_muon(kernel,source,ancestry,*,preview,primary_first_store,
 
     The empirical preview/sentinels/reopening controller is shared with the
     previous prototype. Unselected scattered charges remain labelled estimates.
-    Original charged steps supply converged spectral ballistic light; source
+    Order 0 is the direct ring on the original charged steps; source
     histograms are used only by scattered-light calculations.
 
     ``time_origin_ns`` replaces the per-OM origin (earliest local arrival of
@@ -429,9 +423,8 @@ def transport_joint_muon(kernel,source,ancestry,*,preview,primary_first_store,
     from .universal_primary import transport_universal_primary,subset_kernel
     from .adaptive_screen import adaptive_candidates
     from .._shower_basis import earliest_element_arrival
-    from ..ballistic_interval import ballistic_interval
-    from ..ballistic_interval import _prepare_ballistic_interval
-    from ..receiver import SphereSurface
+    from types import SimpleNamespace
+    from ..direct_ring import direct_ring,require_ring
     from ..transport import HybridTransportResponse
     config=config or JointMuonConfig()
     elements=kernel._source_elements(source)
@@ -455,53 +448,29 @@ def transport_joint_muon(kernel,source,ancestry,*,preview,primary_first_store,
     if extra.shape!=(n,) or not np.isfinite(extra).all():
         raise ValueError('selection_extra_charge must hold one finite value per OM')
     began,cpu=perf_counter(),process_time();stage=perf_counter()
-    prepared=None
-    ring=None
+    require_ring(kernel)
     if direct is not None:
-        from types import SimpleNamespace
         if time_origin_ns is None:
             raise ValueError('a supplied order 0 needs its clock (time_origin_ns)')
         q,bins=np.asarray(direct[0],float),np.asarray(direct[1],float)
         if q.shape!=(n,) or bins.shape!=(n,len(kernel.config.relative_time_edges_ns)-1):
             raise ValueError('the supplied order 0 needs one charge and one bin row per OM')
         ring=dict(method='direct ring filled while the steps were made (streamed)')
-        ballistic=SimpleNamespace(charge_pe=q,bins_pe=bins,metadata=ring)
-    elif config.ballistic_method=='ring':
-        from ..direct_ring import direct_ring,ring_unavailable
-        if ring_unavailable(kernel) is None:
-            from types import SimpleNamespace
-            q,bins,ring=direct_ring(kernel,elements,origins,kernel.config.relative_time_edges_ns)
-            ballistic=SimpleNamespace(charge_pe=q,bins_pe=bins,metadata=ring)
-    if ring is None and config.ballistic_method in ('first-entry','ring') and isinstance(
-            kernel.detector.receiver_surface,SphereSurface):
-        prepared=_prepare_ballistic_interval(kernel,elements)
-        ballistic=prepared.charge()
-    elif ring is None:
-        ballistic=ballistic_interval(kernel,elements,time_origin_ns=origins,
-            relative_edges_ns=kernel.config.relative_time_edges_ns)
+    else:
+        q,bins,ring=direct_ring(kernel,elements,origins,kernel.config.relative_time_edges_ns)
+    ballistic=SimpleNamespace(charge_pe=q,bins_pe=bins,metadata=ring)
     q0_seconds=perf_counter()-stage
-    ballistic_metadata=dict(getattr(ballistic,'metadata',{}))
-    if prepared is not None:
-        ballistic_metadata['bins']=[]
+    ballistic_metadata=dict(ring)
     # The exact direct charge participates in global selection.
     coarse=copy(preview);coarse.charge_components_pe=np.asarray(preview.charge_components_pe).copy()
     coarse.charge_components_pe[:,0]=ballistic.charge_pe
     coarse.charge_pe=coarse.charge_components_pe.sum(1)
     components=np.zeros((n,len(kernel.config.relative_time_edges_ns)-1,3))
-    if ballistic.bins_pe is not None:
-        components[:,:,0]=ballistic.bins_pe
+    components[:,:,0]=ballistic.bins_pe
     spectrum=np.zeros((len(omega),n),complex);batches=[]
     options={} if primary_options is None else dict(primary_options)
     def fine(ids):
         """Primary and secondary transport on one batch of selected OMs."""
-        nonlocal q0_seconds
-        if prepared is not None:
-            stage=perf_counter()
-            direct=prepared.bins(ids,origins[ids],kernel.config.relative_time_edges_ns)
-            components[ids,:,0]=direct.bins_pe
-            ballistic_metadata['bins'].append(dict(receivers=len(ids),
-                **getattr(direct,'metadata',{})))
-            q0_seconds+=perf_counter()-stage
         if progress:progress('fine batch started',dict(receivers=len(ids)))
         local=subset_kernel(kernel,ids);local.config=replace(kernel.config,threshold_pe=0.)
         primary=transport_universal_primary(local,elements,primary_first_store,primary_ge2_store,
@@ -539,8 +508,7 @@ def transport_joint_muon(kernel,source,ancestry,*,preview,primary_first_store,
     metadata=dict(elapsed_seconds=perf_counter()-began,cpu_seconds=process_time()-cpu,
         ballistic_seconds=q0_seconds,config=asdict(config),batches=batches,smart_screen=audit,
         ballistic=ballistic_metadata,
-        receiver_reference_by_order={'0': ('first-entry' if prepared is not None or ring is not None else 'centre-ray'),
-                                     '1': 'first-entry', '>=2': 'first-entry'},
+        receiver_reference_by_order={'0': 'first-entry', '1': 'first-entry', '>=2': 'first-entry'},
         fine_charge_mask=evaluated.tolist(),active_modules=int(active.sum()),
         inactive_order1_charge_may_be_coarse=bool((~evaluated).any()),
         inactive_ge2_charge_may_be_coarse=bool((~evaluated).any()),

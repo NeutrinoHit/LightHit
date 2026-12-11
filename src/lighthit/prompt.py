@@ -3,12 +3,10 @@
 ``TransportKernel.transport_prompt(source)`` computes, for every module,
 
 * order 0 -- unscattered light: with ``ballistic_method="quadrature"``
-  (default) the same closed-form ballistic kernel, arguments and conventions
-  as :meth:`TransportKernel.transport`; with ``"interval"`` (the shower
-  route) the continuous-spectrum integral
-  :func:`lighthit.ballistic_interval.ballistic_interval` on the original steps;
-  ``"external"`` leaves order 0 at zero for a caller that computes it itself
-  and adds it to ``selection_extra_charge`` (the shower route with
+  (default) the closed-form ballistic kernel of a point module on the
+  wavelength quadrature (:mod:`lighthit.ballistic`); ``"external"`` leaves
+  order 0 at zero for a caller that computes it itself and adds it to
+  ``selection_extra_charge`` (the shower and muon routes with
   :mod:`lighthit.direct_ring`);
 * order 1 -- light scattered **exactly once**, with the full Henyey--Greenstein
   phase function, extinction ``mu_a + mu_s`` on both free flights, one factor
@@ -186,8 +184,9 @@ class PromptConfig:
     fine_covariance_tolerance: float | None = None
 
     def __post_init__(self):
-        if self.ballistic_method not in ("quadrature", "interval", "first-entry", "external"):
-            raise ValueError("ballistic_method must be quadrature, interval, first-entry or external")
+        if self.ballistic_method not in ("quadrature", "external"):
+            raise ValueError("ballistic_method must be quadrature or external; the direct "
+                             "light on the OM glass is lighthit.direct_ring")
         if not isinstance(self.fuse_bands, (bool, np.bool_)):
             raise ValueError("fuse_bands must be a boolean")
         positive = ("grade_ratio",
@@ -536,13 +535,6 @@ def transport_prompt(kernel, source, config: PromptConfig | None = None, *,
     original_coefficient = float(elements.coefficient0.sum())
     threshold_phase = (np.max(tables["phase_index"]) if spectral_cone
                        else np.min(tables["phase_index"]))
-    if spectral_cone and config.ballistic_method in ("interval", "first-entry"):
-        # A valid narrow wavelength interval can lie before the first global
-        # quadrature node. Do not discard its charged step before q0 integrates it.
-        spectral_low, spectral_high = kernel.config.wavelength_range_nm or kernel.medium.wavelength_range_nm
-        native = kernel.medium.wavelength_nm
-        critical_wavelengths = np.r_[spectral_low, native[(native > spectral_low) & (native < spectral_high)], spectral_high]
-        threshold_phase = float(np.max(kernel.medium.sample(critical_wavelengths)["phase_index"]))
     valid = elements.beta * float(threshold_phase) > 1
     if not np.any(valid):
         raise ValueError("source is below Cherenkov threshold over the wavelength range")
@@ -633,29 +625,6 @@ def transport_prompt(kernel, source, config: PromptConfig | None = None, *,
     charge = np.zeros((len(positions), 2))
     ballistic = _ballistic_backend()
     fields = _ballistic_fields(source, elements, tables)
-    interval_bins = None
-    interval_metadata = None
-    interval_prepared = None
-    interval_rows = np.full(len(positions), -1, dtype=np.int64)
-    if config.ballistic_method in ("interval", "first-entry"):
-        if not spectral_cone:
-            raise ValueError("interval ballistic requires a wavelength-dependent spectral cone")
-        from copy import copy
-        from .ballistic_interval import ballistic_interval
-        local = copy(kernel)
-        if len(work):
-            local.detector = detector.subset(work)
-            if config.ballistic_method == "first-entry":
-                from .ballistic_interval import _prepare_ballistic_interval
-                interval_prepared = _prepare_ballistic_interval(local, elements)
-                direct = interval_prepared.charge()
-                interval_rows[work] = np.arange(len(work))
-            else:
-                direct = ballistic_interval(local, elements, time_origin_ns=origins[work], relative_edges_ns=edges)
-                interval_bins = np.zeros((len(positions), len(edges)-1))
-                interval_bins[work] = direct.bins_pe
-            charge[work, 0] = direct.charge_pe
-            interval_metadata = direct.metadata
     for lam in range(len(tables["wavelength_nm"])) if config.ballistic_method == "quadrature" else ():
         band = kernel.medium.band(float(tables["wavelength_nm"][lam]))
         detector_scale = (tables["weight_nm"][lam] * areas[work]
@@ -863,14 +832,6 @@ def transport_prompt(kernel, source, config: PromptConfig | None = None, *,
     stage = perf_counter()
     bins = np.zeros((len(positions), len(edges) - 1, 2))
     active_index = work if compute_bins_for_all else np.flatnonzero(active)
-    if interval_prepared is not None and len(active_index):
-        direct_bins = interval_prepared.bins(interval_rows[active_index], origins[active_index], edges)
-        charge[active_index, 0] = direct_bins.charge_pe
-        bins[active_index, :, 0] = direct_bins.bins_pe
-        interval_metadata = dict(interval_metadata, bins=direct_bins.metadata,
-                                 binned_receivers=len(active_index))
-    if interval_bins is not None:
-        bins[active_index, :, 0] = interval_bins[active_index]
     for lam in range(len(tables["wavelength_nm"])) if config.ballistic_method == "quadrature" else ():
         band = kernel.medium.band(float(tables["wavelength_nm"][lam]))
         detector_scale = (tables["weight_nm"][lam] * areas[active_index]
@@ -936,10 +897,7 @@ def transport_prompt(kernel, source, config: PromptConfig | None = None, *,
                         if isinstance(source, CherenkovTrack) else
                         "earliest element start and fastest group flight"),
         "ballistic": ("not computed: order 0 supplied by the caller" if config.ballistic_method == "external" else
-                      "first-entry-control-variate" if config.ballistic_method == "first-entry" else
-                      "continuous-spectrum-intervals" if config.ballistic_method == "interval" else
-                      "identical to TransportKernel.transport: " + ballistic.__module__ + "." + ballistic.__name__),
-        "ballistic_interval": interval_metadata,
+                      "point-module quadrature: " + ballistic.__module__ + "." + ballistic.__name__),
         "backend": "numba",
         "threads": threads,
         "jit_warm_before_call": jit_state,

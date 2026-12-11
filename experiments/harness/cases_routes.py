@@ -68,17 +68,19 @@ def _flash():
 
 # ---------------------------------------------------------------- references
 def _prompt_reference(default_case, source_of, **prompt):
-    """Orders 0 and 1 on the original steps with the segment method (no grouping,
-    no screen, per band, continuous-spectrum order 0) on the default route's OMs."""
+    """Orders 0 and 1 on the original steps on the default route's OMs: order 1 with
+    the segment method (no grouping, no screen, per band), order 0 the direct ring
+    without its pair tolerance."""
     def run(ctx):
         import lighthit as lh
         kernel = ctx.kernel()
         indices, origins, _ = R.om_subset(default_case)
         sub = R.subset_kernel(kernel, indices, threshold_pe=0.0)
-        config = lh.PromptConfig(**{**dict(element_method="segment", ballistic_method="interval",
+        config = lh.PromptConfig(**{**dict(element_method="segment", ballistic_method="external",
                                            screen=False, fuse_bands=False), **prompt})
-        response = sub.transport_prompt(source_of(ctx), config, compute_bins_for_all=True,
-                                        time_origin_ns=origins[indices])
+        source = source_of(ctx)
+        response = R.with_ring_order0(sub, source, sub.transport_prompt(
+            source, config, compute_bins_for_all=True, time_origin_ns=origins[indices]))
         return R.embed([(response, (0, 1))], indices, len(origins), origins,
                        metadata=dict(reference="prompt segment", prompt=prompt))
     return run
@@ -111,8 +113,8 @@ def response_origin(response, indices, origins):
 
 for _name in SHOWERS:
     case("reference-original-steps", _name, heavy=True,
-         notes="orders 0 and 1: PromptConfig(element_method='segment', ballistic_method='interval', "
-               "screen=False, fuse_bands=False) on the OMs of the default shower route",
+         notes="order 1: PromptConfig(element_method='segment', screen=False, fuse_bands=False), "
+               "order 0: direct ring with pair_tolerance_pe=0, on the OMs of the default shower route",
          warmup=False)(_prompt_reference(f"default-shower-route/{_name}",
                                          lambda ctx, n=_name: ctx.shower_source(n)))
     case("reference-per-band-ge2", _name, heavy=True, warmup=False,

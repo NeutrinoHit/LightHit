@@ -38,7 +38,7 @@ skipped when an upper bound of its charge (``S <= c0/lambda^2``, semicircle
 smallest ``mu_t``) is below ``pair_tolerance_pe``; the skipped bounds are summed
 per OM and reported.
 
-Measured against :func:`lighthit.ballistic_interval.first_entry_ballistic`:
+Its accuracy against the exact entry integral over the glass sphere is in
 docs/direct-ring.md.
 """
 from __future__ import annotations
@@ -277,6 +277,15 @@ def ring_unavailable(kernel):
                                          atol=1e-9 * abs(edges[1] - edges[0])):
         return "non-uniform time bins"
     return None
+
+
+def require_ring(kernel):
+    """Raise ``ValueError`` when :func:`direct_ring` cannot serve ``kernel``."""
+    reason = ring_unavailable(kernel)
+    if reason is not None:
+        raise ValueError(f"order 0 is the direct ring, which needs every OM to be a sphere of "
+                         f"one radius (DetectorArray.receiver_surface) and uniform time bins; "
+                         f"this kernel has {reason}")
 
 
 _TABLES = {}

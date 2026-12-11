@@ -48,6 +48,19 @@ def subset_kernel(kernel, indices, **config):
     return lh.TransportKernel(kernel.medium, sub, replace(kernel.config, **config))
 
 
+def with_ring_order0(kernel, source, response):
+    """``response`` of orders 0 and 1 (``ballistic_method="external"``) with order 0
+    from :func:`lighthit.direct_ring.direct_ring` on all of ``source``'s steps."""
+    from types import SimpleNamespace
+    from lighthit.direct_ring import RingConfig, direct_ring
+    charge = np.array(response.charge_orders_pe, float)
+    bins = np.array(response.bins_orders_pe, float)
+    charge[:, 0], bins[:, :, 0], _ = direct_ring(
+        kernel, kernel._source_elements(source), response.time_origin_ns,
+        response.relative_time_edges_ns, config=RingConfig(pair_tolerance_pe=0.0))
+    return SimpleNamespace(charge_orders_pe=charge, bins_orders_pe=bins)
+
+
 def embed(parts, indices, n_om, origins, threshold=0.01, metadata=None):
     """Sum per-order pieces computed on ``indices`` into full arrays.
 

@@ -7,7 +7,6 @@ import pytest
 import lighthit as lh
 
 pytest.importorskip("numba")
-from lighthit.ballistic_interval import first_entry_ballistic  # noqa: E402
 from lighthit.direct_ring import RingConfig, direct_ring, ring_tables  # noqa: E402
 from lighthit.emission_cells import EmissionCells, merge  # noqa: E402
 
@@ -34,25 +33,6 @@ def step(position, direction, beta=1.0, length=1e-3, photons=1e4):
         np.array([photons]), np.array([-photons / beta ** 2]), np.array([beta]), np.zeros(1),
         np.array([length / (beta * 0.299792458)]), np.zeros(1, int), np.zeros(1, int),
         cone_model="spectral")
-
-
-@pytest.mark.parametrize("distance,beta", [(20.0, 1.0), (60.0, 1.0), (40.0, 0.95)])
-def test_ring_matches_first_entry_across_the_cone(distance, beta):
-    kernel = kernel_with([[0., 0., 0.]], [[0., 0., -1.]])
-    n = kernel.medium.sample(np.array([350., 610.]))["phase_index"]
-    theta = np.arccos(1 / (beta * n))
-    ring, exact = [], []
-    for alpha in np.linspace(theta.min() - 0.01, theta.max() + 0.01, 41):
-        to_om = np.array([0., 0., 1.])                       # source below the OM
-        d = np.cos(alpha) * to_om + np.sin(alpha) * np.array([1., 0., 0.])
-        source = step(-distance * to_om, d, beta)
-        exact.append(first_entry_ballistic(kernel, source).charge_pe[0])
-        ring.append(direct_ring(kernel, source, np.zeros(1), kernel.config.relative_time_edges_ns,
-                                config=RingConfig(pair_tolerance_pe=0.0))[0][0])
-    ring, exact = np.array(ring), np.array(exact)
-    assert abs(ring.sum() / exact.sum() - 1) < 2e-3
-    bright = exact > 0.1 * exact.max()
-    assert np.max(np.abs(ring[bright] / exact[bright] - 1)) < 0.03
 
 
 def test_string_search_equals_testing_every_om():
@@ -100,13 +80,24 @@ def test_cells_keep_the_spectrum_and_mean_direction():
     np.testing.assert_allclose(mean(merged), mean(e), atol=1e-3)
 
 
-def test_ring_and_cells_are_the_default():
+def test_cells_are_the_default():
     from lighthit.shower import ShowerConfig
-    default = ShowerConfig()
-    assert default.direct == "ring" and default.cells == EmissionCells()
-    with pytest.raises(ValueError):
-        ShowerConfig(direct="first-entry")             # cells need the ring order 0
-    assert ShowerConfig(direct="first-entry", cells=None).cells is None
+    assert ShowerConfig().cells == EmissionCells()
+    assert ShowerConfig(cells=None).cells is None
+
+
+def test_the_ring_refuses_point_oms_and_uneven_bins():
+    from lighthit.direct_ring import require_ring
+    kernel = kernel_with([[0., 0., 0.]], [[0., 0., -1.]])
+    require_ring(kernel)
+    point = lh.TransportKernel(kernel.medium, replace(kernel.detector, receiver_surface=None),
+                               kernel.config)
+    with pytest.raises(ValueError, match="sphere of one radius"):
+        require_ring(point)
+    uneven = lh.TransportKernel(kernel.medium, kernel.detector, replace(
+        kernel.config, relative_time_edges_ns=np.array([0., 1., 3.])))
+    with pytest.raises(ValueError, match="non-uniform time bins"):
+        require_ring(uneven)
 
 
 def test_cells_carry_the_spread_inside_the_steps():

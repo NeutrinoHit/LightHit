@@ -4,8 +4,8 @@
         python scripts/route_speed/muon_settings.py muon-1TeV-check
 
 Variants: the former settings (JointMuonConfig(), also the reference), the
-direct ring alone, the folded secondary >=2 alone, the order-1 settings
-alone, and route_config() (all of them). The
+folded secondary >=2 alone, the order-1 settings alone, and route_config()
+(all of them); order 0 is the direct ring in all. The
 first call compiles and is not timed. Printed per variant: wall time, order-0,
 secondary-Q1 and secondary->=2 times, and bias, OM L1 and bin L1 per order on
 the OMs evaluated in both.
@@ -30,8 +30,7 @@ name = sys.argv[1]
 context = Context()
 steps, ancestry, uid = context.muon_source(name)
 current = route_config()
-variants = {"former": JointMuonConfig(), "ring": JointMuonConfig(ballistic_method="ring"),
-            "fold": JointMuonConfig(ge2_fold=True),
+variants = {"former": JointMuonConfig(), "fold": JointMuonConfig(ge2_fold=True),
             "order1": JointMuonConfig(first_prompt=current.first_prompt),
             "current": current}
 reference = None

@@ -20,6 +20,93 @@ import numpy as np
 from numba import njit
 from scipy.special import roots_legendre
 
+
+def spectral_panels(kernel, *, relative_tolerance=1e-8, absolute_tolerance=1e-12, max_depth=16):
+    """Wavelength panels of the OM response with the water optics at their edges.
+
+    A response that carries ``linear_exponential_tables`` (a tabulated
+    :class:`lighthit.OMResponse`) is represented exactly per panel: the
+    coefficients are ``q0, dq, 0, 0, log t0, d log t`` for
+    ``(q0 + dq x) exp(log t0 + d log t x)``, x in [0, 1]. Any other response
+    is interpolated by cubics in ascending powers of x on four nodes; a panel is
+    halved until seven further probes agree within the tolerances and its cubic
+    stays nonnegative. Water table knots are always panel edges.
+    """
+    medium = kernel.medium
+    low, high = kernel.config.wavelength_range_nm or medium.wavelength_range_nm
+    if not medium.wavelength_range_nm[0] <= low < high <= medium.wavelength_range_nm[1]:
+        raise ValueError('spectral range lies outside medium table')
+    response = kernel.detector.spectral_efficiency
+    supplied = getattr(response, 'wavelength_knots_nm', None)
+    extra = np.asarray([] if supplied is None else supplied, float)
+    if extra.ndim != 1 or not np.isfinite(extra).all():
+        raise ValueError('spectral response knots must be a finite vector')
+    tables = getattr(response, 'linear_exponential_tables', None)
+    if tables is not None:
+        ew, ev, tw, log_t = [np.asarray(value, float) for value in tables]
+        if (any(value.ndim != 1 or not np.isfinite(value).all() for value in (ew, ev, tw, log_t))
+                or len(ew) < 2 or len(tw) < 2 or ev.shape != ew.shape or log_t.shape != tw.shape
+                or np.any(np.diff(ew) <= 0) or np.any(np.diff(tw) <= 0) or np.any(ev < 0)):
+            raise ValueError('invalid linear-exponential response tables')
+        extra = np.r_[extra, ew, tw]
+    edges = np.unique(np.r_[low, high, medium.wavelength_nm, extra,
+                            np.linspace(low, high, max(2, int(np.ceil((high-low)/20))+1))])
+    edges = edges[(edges >= low) & (edges <= high)]
+    nodes = np.array([0., 1/3, 2/3, 1.])
+    probes = np.array([1/8, 1/6, 3/8, .5, 5/8, 5/6, 7/8])
+    if tables is not None:
+        widths = np.diff(edges)
+        qe = np.interp(edges, ew, ev)
+        transmission = np.interp(edges, tw, log_t)
+        coefficients = np.zeros((len(widths), 6))
+        coefficients[:, 0], coefficients[:, 1] = qe[:-1], np.diff(qe)
+        coefficients[:, 4], coefficients[:, 5] = transmission[:-1], np.diff(transmission)
+        exact = kernel.detector.spectral_weight(edges[:-1, None]+widths[:, None]*probes)
+        predicted = ((qe[:-1, None]+np.diff(qe)[:, None]*probes)
+                     * np.exp(transmission[:-1, None]+np.diff(transmission)[:, None]*probes))
+        if not np.allclose(predicted, exact, rtol=1e-13, atol=absolute_tolerance):
+            raise ValueError('linear-exponential tables differ from the spectral callable')
+    else:
+        inverse = np.linalg.inv(np.polynomial.polynomial.polyvander(nodes, 3))
+        for depth in range(max_depth+1):
+            widths = np.diff(edges)
+            wavelength = edges[:-1, None]+widths[:, None]*nodes
+            values = np.asarray(kernel.detector.spectral_weight(wavelength), float)
+            if values.shape != wavelength.shape:
+                raise ValueError('spectral response must preserve input shape')
+            coefficients = values@inverse.T
+            exact = np.asarray(kernel.detector.spectral_weight(edges[:-1, None]+widths[:, None]*probes),
+                               float)
+            predicted = coefficients@np.polynomial.polynomial.polyvander(probes, 3).T
+            tolerance = absolute_tolerance+relative_tolerance*np.abs(exact)
+            bad = np.max(np.abs(predicted-exact)/tolerance, axis=1) > 1
+            for i, coef in enumerate(coefficients):
+                roots = np.polynomial.polynomial.polyroots(np.array([coef[1], 2*coef[2], 3*coef[3]]))
+                internal = [r.real for r in roots if abs(r.imag) < 1e-12 and 0 < r.real < 1]
+                minimum = min(np.polynomial.polynomial.polyval(np.r_[0., internal, 1.], coef))
+                bad[i] |= minimum < -absolute_tolerance
+            if not bad.any():
+                break
+            if depth == max_depth:
+                raise ValueError('spectral-efficiency interpolation did not converge; supply its breakpoints')
+            edges = np.sort(np.r_[edges, (edges[:-1]+widths/2)[bad]])
+    sample = medium.sample(edges)
+    return dict(panel_edges=np.ascontiguousarray(edges),
+                phase_nodes=np.ascontiguousarray(sample['phase_index']),
+                extinction_nodes=np.ascontiguousarray(sample['absorption_per_m']+sample['scattering_per_m']),
+                efficiency_coefficients=np.ascontiguousarray(coefficients))
+
+
+def efficiency_upper(coefficients):
+    """Upper bound of each panel's response over x in [0, 1]."""
+    result = []
+    for row in coefficients:
+        value = row[0]+sum(max(0., x) for x in row[1:4])
+        if len(row) > 4:
+            value *= np.exp(max(row[4], row[4]+row[5]))
+        result.append(max(0., value))
+    return np.asarray(result)
+
 @njit(cache=True)
 def rotate(v,mu,phi):
     helper=np.array([1.,0.,0.]) if abs(v[0])<.9 else np.array([0.,1.,0.])
@@ -196,8 +283,6 @@ def estimate(kernel, source, receivers, *, samples=1_000_000, seed=582317,
     the result is differential PE per nm, including efficiency at that
     wavelength but no wavelength quadrature weight.
     """
-    from lighthit.ballistic_interval import prepare_optics
-    from lighthit._surface_ballistic_bounds import efficiency_upper
     if (isinstance(samples,bool) or not isinstance(samples,(int,np.integer))
             or isinstance(batch_size,bool) or not isinstance(batch_size,(int,np.integer))):
         raise ValueError('sample and batch counts must be integers')
@@ -219,7 +304,7 @@ def estimate(kernel, source, receivers, *, samples=1_000_000, seed=582317,
     if np.polynomial.polynomial.polyval(extrema,poly).min() < -1e-12*max(1.,abs(poly).sum()):
         raise ValueError('HG-cap reference requires a nonnegative angular polynomial')
     if wavelength_nm is None:
-        t=prepare_optics(kernel,exact_response=True);edges=t['panel_edges']
+        t=spectral_panels(kernel);edges=t['panel_edges']
         optics=kernel.medium.sample(edges)
         x,w=np.polynomial.legendre.leggauss(16)
         lam=((edges[:-1]+edges[1:])[:,None]/2+np.diff(edges)[:,None]/2*x).ravel()

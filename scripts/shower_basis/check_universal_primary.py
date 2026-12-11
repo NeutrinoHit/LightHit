@@ -69,10 +69,10 @@ def main():
             result=SimpleNamespace(**{key:z[key].copy() for key in ('charge_orders_pe','bins_orders_pe','time_origin_ns','relative_time_edges_ns','active')},metadata=json.loads(str(z['metadata'])))
     else:
         # Warm on one source record and synthetic cache queries, before timing.
-        from lighthit.ballistic_interval import ballistic_interval
+        from lighthit.direct_ring import direct_ring
         warm_start=perf_counter()
-        ballistic_interval(subset_kernel(kernel,[0]),source.subset(np.arange(len(source))==0),
-            time_origin_ns=[0.],relative_edges_ns=kernel.config.relative_time_edges_ns)
+        direct_ring(subset_kernel(kernel,[0]),source.subset(np.arange(len(source))==0),
+            np.zeros(1),kernel.config.relative_time_edges_ns)
         from lighthit.muon.first_charge_only import first_scattering_charge_only
         first_scattering_charge_only(subset_kernel(kernel,[0]),source.subset(np.arange(len(source))==0))
         from lighthit.muon.filon_ge2 import warm_direct_rte

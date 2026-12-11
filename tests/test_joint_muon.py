@@ -11,6 +11,7 @@ import pytest
 from lighthit import KernelConfig
 from lighthit.muon import joint_muon
 from lighthit.model import DetectorArray, SpectralMedium
+from lighthit.receiver import SphereSurface
 from lighthit.transport import TransportKernel
 
 
@@ -21,7 +22,8 @@ def composed_case(monkeypatch):
     detector = DetectorArray(np.array([[0., 0., 20.], [10., 0., 20.], [20., 0., 20.]]),
         np.tile([0., 0., 1.], (3, 1)), 1., lambda cosine: 1.+.2*cosine,
         lambda wavelength: np.ones_like(wavelength),
-        identifiers={'cluster_id': np.ones(3, int), 'string_id': np.arange(3)})
+        identifiers={'cluster_id': np.ones(3, int), 'string_id': np.arange(3)},
+        receiver_surface=SphereSurface(.216))
     omega = np.array([0., .1, .2, .3])
     kernel = TransportKernel(medium, detector, KernelConfig(omega_per_ns=omega,
         readout_omega_per_ns=np.linspace(0., .3, 7), relative_time_edges_ns=np.array([0., 5., 10.]),
@@ -38,8 +40,8 @@ def composed_case(monkeypatch):
     calls = dict(ballistic=0, primary=[], secondary=[])
     def ballistic(*args, **kwargs):
         calls['ballistic'] += 1
-        return SimpleNamespace(charge_pe=q0.copy(), bins_pe=b0.copy())
-    monkeypatch.setattr('lighthit.ballistic_interval.ballistic_interval', ballistic)
+        return q0.copy(), b0.copy(), {}
+    monkeypatch.setattr('lighthit.direct_ring.direct_ring', ballistic)
     monkeypatch.setattr('lighthit._shower_basis.earliest_element_arrival', lambda *args: origins.copy())
     def primary(local, elements, *stores, **options):
         ids = (local.detector.positions_m[:, 0]/10).astype(int)
@@ -89,35 +91,6 @@ def test_all_orders_conserved_without_primary_ballistic_double_count(composed_ca
     # The misleading preview direct charge on OM1 must be replaced globally.
     assert response.charge_components_pe[1, 0] == q0[1]
     np.testing.assert_array_equal(preview.charge_components_pe, before)
-
-
-def test_glass_direct_charge_selects_globally_but_bins_only_evaluated_oms(composed_case, monkeypatch):
-    from dataclasses import replace
-    from lighthit.receiver import SphereSurface
-    kernel, source, preview, stores, origins, q0, b0, calls = composed_case
-    kernel.detector = replace(kernel.detector, receiver_surface=SphereSurface(.216))
-    binned = []
-
-    class Prepared:
-        def charge(self):
-            return SimpleNamespace(charge_pe=q0.copy(), bins_pe=None,
-                                   metadata={'reference_point': 'first-entry'})
-
-        def bins(self, ids, clock, edges):
-            binned.extend(ids.tolist())
-            np.testing.assert_array_equal(clock, origins[ids])
-            return SimpleNamespace(charge_pe=q0[ids], bins_pe=b0[ids])
-
-    monkeypatch.setattr('lighthit.ballistic_interval._prepare_ballistic_interval',
-                        lambda *args: Prepared())
-    response = joint_muon.transport_joint_muon(kernel, source, {}, preview=preview, **stores)
-    assert calls['ballistic'] == 0
-    assert binned == [0, 2]
-    np.testing.assert_array_equal(response.charge_components_pe[:, 0], q0)
-    np.testing.assert_array_equal(response.components_pe[[0, 2], :, 0], b0[[0, 2]])
-    np.testing.assert_array_equal(response.components_pe[1, :, 0], 0.)
-    assert response.metadata['receiver_reference_by_order'] == {
-        '0': 'first-entry', '1': 'first-entry', '>=2': 'first-entry'}
 
 
 def test_uncomputed_scatter_is_labelled_and_keeps_zero_frequency_charge(composed_case):

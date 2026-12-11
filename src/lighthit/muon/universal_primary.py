@@ -10,7 +10,7 @@ from time import perf_counter, process_time
 from functools import lru_cache
 import numpy as np
 
-from ..ballistic_interval import ballistic_interval
+from ..direct_ring import direct_ring, require_ring
 from ..prompt import PromptConfig
 from .primary_polyline import fit_primary_polyline, primary_spectral_quadrature
 from .muon_integral import order1_integrals
@@ -304,8 +304,8 @@ def transport_universal_primary(kernel, source, first_store, ge2_store, *, prima
     charge=np.zeros((n,3));bins=np.zeros((n,nb,3))
     stage=perf_counter()
     if not skip_ballistic:
-        direct0=ballistic_interval(kernel,original,time_origin_ns=origins,relative_edges_ns=edges)
-        charge[:,0]=direct0.charge_pe;bins[:,:,0]=direct0.bins_pe
+        require_ring(kernel)
+        charge[:,0],bins[:,:,0],_=direct_ring(kernel,original,origins,edges)
     timings['ballistic_seconds']=perf_counter()-stage
     if progress:progress('ballistic complete',dict(seconds=timings['ballistic_seconds']))
     local=copy(kernel)

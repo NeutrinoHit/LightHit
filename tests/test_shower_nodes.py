@@ -155,12 +155,6 @@ def test_order0_of_the_nodes_matches_the_steps():
     assert np.max(np.abs(mean(b_nodes) - mean(b_steps))) < 0.4  # backward: few wide steps
 
 
-def test_nodes_need_the_direct_ring():
-    from lighthit.shower.api import ShowerConfig
-    with pytest.raises(ValueError, match="nodes"):
-        ShowerConfig(direct="first-entry", cells=None, nodes=NodeConfig())
-
-
 def test_vmf_legendre_matches_the_bessel_ratios():
     from scipy.special import ive
     kappa = np.geomspace(1e-6, 1e5, 2000)
