@@ -5,6 +5,7 @@ import pytest
 pytest.importorskip("matplotlib")
 
 from lighthit import emission_cells as ec
+from lighthit.cell_numbering import cell_index
 from lighthit.figures import emission_cells as figures
 from test_emission_cells import shower
 
@@ -16,11 +17,11 @@ def test_every_step_draws():
     coordinates = ec.step_coordinates(steps, frame)
     assignment = ec.assign_cells(
         steps.coefficient0, lambda index, level, rows: ec.cell_keys(coordinates.take(rows), level),
-        cells=cells, numbering=ec.cell_index)
+        cells=cells, numbering=cell_index)
     means = ec.cell_means(ec.sums_by_cell(ec.step_sum_columns(steps), assignment.cell,
                                           assignment.count))
     merged, _ = ec.merge(steps, cells)
-    light = steps.coefficient0 + steps.coefficient2 / steps.reference_phase_index ** 2
+    light = steps.light_at_reference_index()
     drawn = [
         figures.steps_in_frame(coordinates, light),
         figures.cells_per_level(assignment),

@@ -8,7 +8,7 @@ pytest.importorskip("numba")
 
 
 def test_cell_index_orders_cells_as_numpy_unique():
-    from lighthit.emission_cells import cell_index
+    from lighthit.cell_numbering import cell_index
     rng = np.random.default_rng(3)
     key = np.stack([rng.integers(-3, 4, 5000), rng.integers(0, 2, 5000),
                     rng.integers(-2**40, 2**40, 5000) // 2**38,   # wide range: no packing

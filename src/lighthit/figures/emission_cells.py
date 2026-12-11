@@ -31,12 +31,6 @@ if TYPE_CHECKING:
     from matplotlib.figure import Figure
 
 
-def _light(elements: SpectralLightElements) -> np.ndarray:
-    """Light :math:`c_0 + c_2/n^2` of every element at its reference index."""
-    n = float(elements.reference_phase_index)
-    return elements.coefficient0 + elements.coefficient2 / n ** 2
-
-
 def steps_in_frame(coordinates: CellCoordinates, light: np.ndarray, *,
                    ax: Axes | None = None) -> Figure:
     r"""Steps 1-2: the steps in the plane of the axis coordinate and the distance from the axis.
@@ -179,7 +173,8 @@ def direction_of_light(steps: SpectralLightElements, merged: SpectralLightElemen
     figure, ax = new_axes(ax)
     edges = np.linspace(-1.0, 1.0, bins + 1)
     for elements, label in ((steps, f"{len(steps)} steps"), (merged, f"{len(merged)} elements")):
-        ax.hist(elements.direction @ frame.axis, bins=edges, weights=_light(elements),
+        ax.hist(elements.direction @ frame.axis, bins=edges,
+                weights=elements.light_at_reference_index(),
                 histtype="step", label=label)
     ax.set_yscale("log")
     ax.set_xlabel(r"$\cos\theta$ of the direction to the axis")
@@ -223,7 +218,8 @@ def light_along_axis(steps: SpectralLightElements, merged: SpectralLightElements
     high = np.floor(max(a.max() for a in along) / slice_m) + 2
     edges_m = np.arange(low, high) * slice_m
     for elements, along_m, label in ((steps, along[0], "steps"), (merged, along[1], "elements")):
-        ax.hist(along_m, bins=edges_m, weights=_light(elements), histtype="step", label=label)
+        ax.hist(along_m, bins=edges_m, weights=elements.light_at_reference_index(),
+                histtype="step", label=label)
     ax.set_xlabel(r"$z$ along the axis, m")
     ax.set_ylabel(f"light per {slice_m:g} m")
     ax.set_title("Light along the axis")

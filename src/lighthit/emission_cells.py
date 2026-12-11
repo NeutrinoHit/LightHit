@@ -6,11 +6,13 @@ The cost of orders 1 and :math:`\ge 2` grows with the number of light
 elements, and a Geant4 shower of 10 TeV has 4.2 million steps. The transport
 is linear in the source, so steps that emit from nearly the same place, in
 nearly the same direction, at nearly the same time and with nearly the same
-spectrum can be summed into one element. With the default cells the e- of
-10 TeV becomes 108,022 elements, and its route takes 136 s in place of
-1527 s; the cells change the charge of order 1 by +0.02 % and its OM L1 by
-0.41 % (experiments/ideas/emission-cells.toml). Below about 1 TeV the cells
-do not halve the number of elements and the steps are used.
+spectrum can be summed into one element. With the default cells the
+4,214,556 steps of the e- of 10 TeV become 108,022 elements, and its route
+(direct ring for order 0) takes 136 s against 291 s on the steps
+(``cells=None``); the cells change the charge of order 1 by +0.02 % and its
+OM L1 by 0.41 % (docs/direct-ring.md, "Emission cells";
+experiments/ideas/emission-cells.toml). Below about 1 TeV the cells do not
+halve the number of elements and the steps are used.
 
 Order 0 is not computed from cells: at one OM it depends on the step
 directions on the scale of the OM's angular size; the shower route uses
@@ -53,10 +55,13 @@ Method
    at one :class:`CellLevel`; steps with equal keys form a cell.
 4. **Levels** (:func:`assign_cells`): from fine to coarse. A cell of a
    level with less than ``min_fraction`` of the light :math:`\sum w` passes
-   its steps to the next level; the last level keeps everything. The number
-   of cells is then at most :math:`(\text{levels} - 1)/\text{min\_fraction}`
-   plus the occupied cells of the coarsest level, whatever the number of
-   steps.
+   its steps to the next level; the last level keeps everything. The cells
+   kept before the last level hold disjoint sets of steps and each at least
+   :math:`\text{min\_fraction}\sum w` of the light (:math:`w = c_0 \ge 0`),
+   so there are at most :math:`1/\text{min\_fraction}` of them, whatever the
+   number of levels and steps; with the occupied cells of the coarsest level
+   the number of cells is at most
+   :math:`1/\text{min\_fraction} + N_{\text{coarsest}}`.
 5. **Sums** (:func:`step_sum_columns`, :func:`cell_means`). A cell keeps
    :math:`W = \sum w_i` and :math:`C_2 = \sum c_{2,i}` exactly: its spectrum
    :math:`\lambda^{-2}(W + C_2/n^2)` is the sum of those of its steps at
@@ -107,11 +112,11 @@ from dataclasses import dataclass
 from typing import Callable
 
 import numpy as np
-from numba import njit
 
+from .cell_numbering import cell_index, cell_order_of_appearance, first_seen
 from .constants import C_VACUUM_M_PER_NS
 from . import vmf
-from .sources import SpectralLightElements, light_axis
+from .sources import PARALLEL_COSINE, REFERENCE_PHASE_INDEX, SpectralLightElements, light_axis
 
 
 # ---------------------------------------------------------------------------
@@ -192,19 +197,12 @@ class EmissionCells:
 # 1. Frame
 # ---------------------------------------------------------------------------
 
-#: :func:`transverse_basis` builds :math:`\hat u` from :math:`\hat a\times\hat x`
-#: unless :math:`|a_x|` reaches this value, then from :math:`\hat a\times\hat y`;
-#: so :math:`|\hat a\times\hat h| \ge \sqrt{1 - 0.9^2} = 0.44` and the
-#: normalisation is well conditioned.
-PARALLEL_COSINE = 0.9
-
-
 def transverse_basis(axis: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     r"""Two unit vectors :math:`\hat u, \hat v` that make a right-handed frame with ``axis``.
 
     :math:`\hat u = \hat a \times \hat h / |\hat a \times \hat h|`,
     :math:`\hat v = \hat a \times \hat u`, with :math:`\hat h = \hat x`, or
-    :math:`\hat y` when :math:`|a_x| \ge` :data:`PARALLEL_COSINE`.
+    :math:`\hat y` when :math:`|a_x| \ge` :data:`lighthit.sources.PARALLEL_COSINE`.
 
     Parameters
     ----------
@@ -425,7 +423,8 @@ def cell_coordinates(midpoint_m: np.ndarray, direction: np.ndarray, time_ns: np.
     Example
     -------
     >>> frame = CellFrame((0.0, 0.0, 0.0), (0.0, 0.0, 1.0)).vectors()
-    >>> point = cell_coordinates(np.array([[0.0, 0.0, 0.3]]), np.array([[0.0, 0.0, 1.0]]),
+    >>> point = cell_coordinates(midpoint_m=np.array([[0.0, 0.0, 0.3]]),
+    ...                          direction=np.array([[0.0, 0.0, 1.0]]),
     ...                          time_ns=np.array([1.0]), inverse_beta=np.array([1.0]),
     ...                          frame=frame)
     >>> point.z_m.tolist(), point.theta.tolist(), point.delay_ns.round(6).tolist()
@@ -458,7 +457,7 @@ def step_coordinates(elements: SpectralLightElements, frame: FrameVectors) -> Ce
     >>> step_coordinates(steps, frame_of_steps(steps)).z_m.tolist()
     [-0.5, 0.5]
     """
-    return cell_coordinates(elements.midpoints_m, elements.direction,
+    return cell_coordinates(midpoint_m=elements.midpoints_m, direction=elements.direction,
                             time_ns=0.5 * (elements.start_ns + elements.end_ns),
                             inverse_beta=1.0 / elements.beta, frame=frame)
 
@@ -513,109 +512,6 @@ def cell_keys(coordinates: CellCoordinates, level: CellLevel) -> np.ndarray:
                      np.floor(coordinates.delay_ns / level.delay_ns).astype(np.int64)], axis=1)
 
 
-#: Mixing constants of the SplitMix64 generator of S. Vigna (the golden-ratio
-#: increment and its first multiplier) for the hash of a key in :func:`_first_seen`.
-HASH_START = 0x9E3779B97F4A7C15
-HASH_MULTIPLIER = 0xBF58476D1CE4E5B9
-HASH_SHIFT = 31
-
-
-@njit(cache=True)
-def _first_seen(key):
-    """Number of the distinct row of every row of ``key``, in order of first appearance.
-
-    Open addressing in a table of at least twice the rows: the hash of a row
-    mixes its columns, a collision moves to the next slot.
-
-    Returns ``ids`` (N,), the number of the distinct key of every row, and
-    ``first`` (K,), the first row of every distinct key.
-    """
-    rows, columns = key.shape
-    size = 1
-    while size < 2 * rows + 2:
-        size *= 2
-    table = np.full(size, -1, np.int64)
-    first = np.empty(rows, np.int64)
-    ids = np.empty(rows, np.int64)
-    used = 0
-    for i in range(rows):
-        # hash of the row: code = (code ^ key) * M, code ^= code >> 31, column by column
-        code = np.uint64(HASH_START)
-        for j in range(columns):
-            code = (code ^ np.uint64(key[i, j])) * np.uint64(HASH_MULTIPLIER)
-            code ^= code >> np.uint64(HASH_SHIFT)
-        slot = np.int64(code & np.uint64(size - 1))
-        while True:
-            known = table[slot]
-            if known < 0:
-                table[slot] = used
-                first[used] = i
-                ids[i] = used
-                used += 1
-                break
-            same = True
-            row = first[known]
-            for j in range(columns):
-                if key[row, j] != key[i, j]:
-                    same = False
-                    break
-            if same:
-                ids[i] = known
-                break
-            slot = (slot + 1) & (size - 1)
-    return ids, first[:used]
-
-
-def cell_index(key: np.ndarray) -> np.ndarray:
-    """Number of the cell of every row of ``key``, cells in lexicographic order of their keys.
-
-    The order is that of ``np.unique(key, axis=0)``; the hash of
-    :func:`_first_seen` finds the cells, and only the distinct keys are
-    sorted. 3.6 s for the 4.2 million steps of e- 10 TeV against 14.6 s with
-    ``np.unique`` (Mac, one thread; experiments/ideas/emission-cells.toml,
-    "how-to-run").
-
-    Parameters
-    ----------
-    key : (N, C) int array
-
-    Returns
-    -------
-    (N,) int64 array
-
-    Example
-    -------
-    >>> cell_index(np.array([[2, 0], [1, 5], [2, 0]])).tolist()
-    [1, 0, 1]
-    """
-    key = np.ascontiguousarray(key, np.int64)
-    ids, first = _first_seen(key)
-    distinct = key[first]
-    order = np.lexsort(distinct.T[::-1])
-    rank = np.empty(len(first), np.int64)
-    rank[order] = np.arange(len(first))
-    return rank[ids]
-
-
-def cell_order_of_appearance(key: np.ndarray) -> np.ndarray:
-    """Number of the cell of every row of ``key``, cells in the order in which they first appear.
-
-    Parameters
-    ----------
-    key : (N, C) int array
-
-    Returns
-    -------
-    (N,) int64 array
-
-    Example
-    -------
-    >>> cell_order_of_appearance(np.array([[2, 0], [1, 5], [2, 0]])).tolist()
-    [0, 1, 0]
-    """
-    return _first_seen(np.ascontiguousarray(key, np.int64))[0]
-
-
 # ---------------------------------------------------------------------------
 # 4. Levels
 # ---------------------------------------------------------------------------
@@ -658,8 +554,8 @@ def assign_cells(light: np.ndarray, keys_of_level: Callable[[int, CellLevel, np.
     cells : EmissionCells
         The levels and ``min_fraction``.
     numbering : callable
-        Numbers the distinct rows of a key array: :func:`cell_index` or
-        :func:`cell_order_of_appearance`.
+        Numbers the distinct rows of a key array: :func:`lighthit.cell_numbering.cell_index` or
+        :func:`lighthit.cell_numbering.cell_order_of_appearance`.
 
     Returns
     -------
@@ -712,8 +608,13 @@ def assign_cells(light: np.ndarray, keys_of_level: Callable[[int, CellLevel, np.
 #: ``xx yy zz xy xz yz``.
 SUM_COLUMNS = ("c0", "c2", "x", "y", "z", "dx", "dy", "dz", "t", "length", "duration",
                "dxx", "dyy", "dzz", "dxy", "dxz", "dyz")
+#: Position of every column in :data:`SUM_COLUMNS`.
+SUM_COLUMN_INDEX = {name: j for j, name in enumerate(SUM_COLUMNS)}
+#: Columns of :math:`\sum w\mathbf{x}` and of :math:`\sum w r'\hat d`.
+MIDPOINT_COLUMNS = slice(SUM_COLUMN_INDEX["x"], SUM_COLUMN_INDEX["z"] + 1)
+DIRECTION_COLUMNS = slice(SUM_COLUMN_INDEX["dx"], SUM_COLUMN_INDEX["dz"] + 1)
 #: Number of columns without the second moments.
-FIRST_MOMENT_COLUMNS = 11
+FIRST_MOMENT_COLUMNS = SUM_COLUMN_INDEX["dxx"]
 
 
 @dataclass(frozen=True)
@@ -884,15 +785,17 @@ def cell_means(sums: np.ndarray) -> CellMeans:
     >>> means.midpoint_m.tolist(), means.beta.round(6).tolist()
     ([[0.0, 0.0, 1.0]], [0.632456])
     """
-    light, coefficient2 = sums[:, 0], sums[:, 1]
+    column = SUM_COLUMN_INDEX
+    light, coefficient2 = sums[:, column["c0"]], sums[:, column["c2"]]
+    direction_sum = sums[:, DIRECTION_COLUMNS]
     return CellMeans(
         light=light,
         coefficient2=coefficient2,
-        midpoint_m=sums[:, 2:5] / light[:, None],
-        direction=sums[:, 5:8] / np.linalg.norm(sums[:, 5:8], axis=1)[:, None],
-        time_ns=sums[:, 8] / light,
-        length_m=sums[:, 9] / light,
-        duration_ns=sums[:, 10] / light,
+        midpoint_m=sums[:, MIDPOINT_COLUMNS] / light[:, None],
+        direction=direction_sum / np.linalg.norm(direction_sum, axis=1)[:, None],
+        time_ns=sums[:, column["t"]] / light,
+        length_m=sums[:, column["length"]] / light,
+        duration_ns=sums[:, column["duration"]] / light,
         beta=1.0 / np.sqrt(-coefficient2 / light),
     )
 
@@ -1036,10 +939,12 @@ def tangent_moments_of_sums(sums: np.ndarray, means: CellMeans) -> TangentMoment
     """
     count = len(sums)
     second = np.empty((count, 3, 3))
-    second[:, 0, 0], second[:, 1, 1], second[:, 2, 2] = sums[:, 11], sums[:, 12], sums[:, 13]
-    second[:, 0, 1] = second[:, 1, 0] = sums[:, 14]
-    second[:, 0, 2] = second[:, 2, 0] = sums[:, 15]
-    second[:, 1, 2] = second[:, 2, 1] = sums[:, 16]
+    column = SUM_COLUMN_INDEX
+    second[:, 0, 0], second[:, 1, 1], second[:, 2, 2] = (
+        sums[:, column["dxx"]], sums[:, column["dyy"]], sums[:, column["dzz"]])
+    second[:, 0, 1] = second[:, 1, 0] = sums[:, column["dxy"]]
+    second[:, 0, 2] = second[:, 2, 0] = sums[:, column["dxz"]]
+    second[:, 1, 2] = second[:, 2, 1] = sums[:, column["dyz"]]
     second /= means.light[:, None, None]
     e1, e2 = tangent_basis(means.direction)
     return TangentMoments(e1=e1, e2=e2,
@@ -1369,13 +1274,13 @@ def cell_sums(elements: SpectralLightElements, frame: CellFrame | None = None,
     if family.shape != (len(elements),):
         raise ValueError("one family per step required")
     key = np.column_stack((cell_keys(step_coordinates(elements, frame.vectors()), level), family))
-    cell, first = _first_seen(np.ascontiguousarray(key, np.int64))
+    cell, first = first_seen(np.ascontiguousarray(key, np.int64))
     sums = sums_by_cell(step_sum_columns(elements), cell, len(first))
     return CellSums(key=key[first], sums=sums, frame=frame, level=level)
 
 
 def merge_sums(sums: CellSums, cells: EmissionCells | None = None, *,
-               reference_phase_index: float = 1.35,
+               reference_phase_index: float = REFERENCE_PHASE_INDEX,
                provenance: dict | None = None) -> tuple[SpectralLightElements, dict]:
     r"""Emission cells from the sums of the finest cells (steps 4-7 of the method).
 
@@ -1393,7 +1298,7 @@ def merge_sums(sums: CellSums, cells: EmissionCells | None = None, *,
     cells : EmissionCells, optional
         Settings; the defaults if omitted.
     reference_phase_index : float
-        Of the elements; 1.35 as :data:`lighthit.sources.REFERENCE_PHASE_INDEX`.
+        Of the elements.
     provenance : dict, optional
 
     Returns
@@ -1417,14 +1322,16 @@ def merge_sums(sums: CellSums, cells: EmissionCells | None = None, *,
     if sums.level != cells.levels[0]:
         raise ValueError("the sums must be taken on the finest level of the cells")
     columns = sums.sums
-    light = columns[:, 0]
+    column = SUM_COLUMN_INDEX
+    light = columns[:, column["c0"]]
 
     # 2. coordinates of the finest cells from their means
+    direction_sum = columns[:, DIRECTION_COLUMNS]
     coordinates = cell_coordinates(
-        columns[:, 2:5] / light[:, None],
-        columns[:, 5:8] / np.linalg.norm(columns[:, 5:8], axis=1)[:, None],
-        time_ns=columns[:, 8] / light,
-        inverse_beta=np.sqrt(-columns[:, 1] / light),
+        midpoint_m=columns[:, MIDPOINT_COLUMNS] / light[:, None],
+        direction=direction_sum / np.linalg.norm(direction_sum, axis=1)[:, None],
+        time_ns=columns[:, column["t"]] / light,
+        inverse_beta=np.sqrt(-columns[:, column["c2"]] / light),
         frame=sums.frame.vectors())
 
     # 3-4. keys (the stored ones at the finest level) and the cells
