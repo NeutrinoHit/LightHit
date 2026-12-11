@@ -20,7 +20,7 @@ from scipy.special import eval_legendre, roots_legendre
 
 import lighthit as lh
 from lighthit.angular import (angular_components, dense_finite_rank_reference,
-                              free_moments_and_tail, solve_tail_system)
+                              free_moments_and_ratios, solve_tail_system)
 from lighthit.medium import Medium
 
 ABSORPTION_PER_M = 0.04
@@ -116,7 +116,7 @@ def assemble(d0, k, gamma, tail):
 
 def solve_at(medium_, k, omega, degree, *, tail=True):
     d0 = medium_.extinction_per_m - 1j * omega / medium_.speed_m_per_ns
-    _, terminal = free_moments_and_tail(np.array([k]), d0, degree)
+    terminal = free_moments_and_ratios(np.array([k]), d0, degree).ratios[:, -1]
     gamma = medium_.scattering_per_m * medium_.g ** np.arange(degree + 1)
     ratio = terminal[0] if tail else 0.0 + 0.0j
     matrix = assemble(d0, k, gamma, ratio)
@@ -221,7 +221,8 @@ def main():
     ratio_error = float(abs(deep - ratio) / abs(ratio))
 
     # k = 0 is its own branch, not a limit.
-    zero_b, zero_tail = free_moments_and_tail(np.array([0.0]), d0, L)
+    zero_b, zero_ratios = free_moments_and_ratios(np.array([0.0]), d0, L)
+    zero_tail = zero_ratios[:, -1]
     zero_block = {
         "b0": [zero_b[0, 0].real, zero_b[0, 0].imag],
         "b0_expected": [(np.sqrt(2) / d0).real, (np.sqrt(2) / d0).imag],
@@ -265,9 +266,9 @@ def main():
     numba_available = find_spec("numba") is not None
     backend_block = {"numba_available": numba_available}
     if numba_available:
-        from lighthit.angular import _free_moments_and_ratios
-        numpy_b, numpy_r = _free_moments_and_ratios(BRANCH_K, d0, L, backend="numpy")
-        numba_b, numba_r = _free_moments_and_ratios(BRANCH_K, d0, L, backend="numba")
+        from lighthit.angular import free_moments_and_ratios
+        numpy_b, numpy_r = free_moments_and_ratios(BRANCH_K, d0, L, backend="numpy")
+        numba_b, numba_r = free_moments_and_ratios(BRANCH_K, d0, L, backend="numba")
         backend_block["moment_difference"] = float(np.max(np.abs(numpy_b - numba_b)))
         backend_block["ratio_difference"] = float(np.max(np.abs(numpy_r - numba_r)))
     else:

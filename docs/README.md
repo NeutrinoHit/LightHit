@@ -14,6 +14,7 @@ documentation is not part of the PyPI package.
 | `diagrams/` | classes and calls of every layer, drawn from the code by `scripts/diagrams.py` |
 | `figures/` | figures of the steps of every method, rendered from `notebooks/` by `scripts/figures.py` |
 | `computation.md` | what each number of a response means and how it is computed: orders, inactive OMs, wavelengths, tables and their checks, radial range, OM selection, the photon Monte-Carlo comparison |
+| [green-function.md](green-function.md) | the point solver `PointGreenSolver`: the RTE in frequency and k-space, the angular system and its exact tail, the inverse transform in k, order 1 in coordinate space, readout to time bins; accuracy of the presets, analytic checks |
 | `transport-kernel.md` | `TransportKernel` and `KernelConfig`: the glass receiver, tables, cache keys, `build()`, the order >=2 pack, `transport` (flash) and `transport_prompt`, responses, readout |
 | `receiver-first-entry.md` | geometry-only first-scattering profiles at the glass, from which the order-1 glass tables are built |
 | `receiver-surface.md` | scattered light at the glass surface: orders, preparation, data contracts and event measurements |
@@ -48,7 +49,9 @@ receiver.py, geometry.py, vmf.py,              fingerprints, water, OMs, glass s
 hdf5_minimal.py                                detector extent, direction spread, HDF5 reader
 sources.py, g4_source.py                       charged steps -> radiating elements
 bgvd.py                                        BGVD adapter
-angular.py, cache.py, directional.py, green.py RTE in k-space -> cached tables
+angular.py, green.py, single.py, readout.py    rte (docs/diagrams/rte.md): RTE in k-space,
+                                               point Green function, single scattering, time bins
+cache.py, directional.py                       RTE in k-space -> cached tables
 transport.py (+ _flash_receiver, readout)      TransportKernel: glass receiver, tables,
                                                flash, prompt
 receiver*.py, _receiver_*.py                   first-entry (glass) tables of order 1

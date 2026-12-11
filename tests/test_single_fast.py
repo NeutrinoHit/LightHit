@@ -5,7 +5,7 @@ import pytest
 pytest.importorskip("numba")
 
 from lighthit import synthetic_medium
-from lighthit.single import (_unit_rule, single_scattering_rate,
+from lighthit.single import (spheroid_rule, single_scattering_rate,
                              single_spectrum, single_bins)
 from lighthit.single_fast import single_scattering_path_rate
 
@@ -15,7 +15,7 @@ def test_scalar_kernel_matches_public_rate(cosine):
     medium = synthetic_medium()
     radius = 20.0
     path = radius + np.geomspace(1e-10, 500.0, 40)
-    nodes, weights = _unit_rule()
+    nodes, weights = spheroid_rule()
     cosine_value = np.nan if cosine is None else cosine
     fast = np.array([
         single_scattering_path_rate(

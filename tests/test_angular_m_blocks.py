@@ -6,7 +6,7 @@ from lighthit.angular import (angular_components, coupling_coefficients,
                               free_tail_ratios_m,
                               resolvent_rows, solve_tail_system_m,
                               tail_ratios_continued_fraction,
-                              _free_moments_and_ratios)
+                              free_moments_and_ratios)
 from lighthit.medium import Medium
 
 
@@ -36,7 +36,7 @@ def test_tail_ratio_m_zero_reproduces_the_existing_scheme(omega):
     k = wavenumbers()
     d0 = medium().extinction_per_m - 1j * omega / medium().speed_m_per_ns
     ratios = free_tail_ratios_m(k, d0, 34, 3)
-    _, reference = _free_moments_and_ratios(k, d0, 34)
+    _, reference = free_moments_and_ratios(k, d0, 34)
     assert np.max(np.abs(ratios[:, 0] - reference)) < 1e-13
 
 

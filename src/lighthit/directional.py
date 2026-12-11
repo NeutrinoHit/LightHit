@@ -48,7 +48,7 @@ import numpy as np
 from scipy.interpolate import CubicSpline
 from scipy.special import spherical_jn, eval_legendre, roots_legendre
 
-from .angular import _degree, _check_backend, resolvent_rows
+from .angular import check_degree, check_angular_backend, resolvent_rows
 from .cache import CacheGrid, MOMENT_ORDERS, acceptance_coefficients
 from .green import SolverSettings
 from .medium import Medium
@@ -158,8 +158,8 @@ class CouplingTable:
 
     @classmethod
     def build(cls, source_degree, acceptance_degree):
-        L_s = _degree(source_degree, "source_degree")
-        L_A = _degree(acceptance_degree, "acceptance_degree")
+        L_s = check_degree(source_degree, "source_degree")
+        L_A = check_degree(acceptance_degree, "acceptance_degree")
         pair_lambda, pair_mu = [], []
         for lam in range(L_A + 1):
             for mu in range(lam + 1):
@@ -222,9 +222,9 @@ def wigner_small_d(degree, max_out, max_in, cos_theta):
     indices is the stable direction, exactly as for associated Legendre
     functions; the starting value is the closed form at ``l = max(|mu|,|nu|)``.
     """
-    degree = _degree(degree, "degree")
-    max_out = _degree(max_out, "max_out")
-    max_in = _degree(max_in, "max_in")
+    degree = check_degree(degree, "degree")
+    max_out = check_degree(max_out, "max_out")
+    max_in = check_degree(max_in, "max_in")
     x = np.atleast_1d(np.asarray(cos_theta, float))
     if x.ndim != 1 or not np.isfinite(x).all() or np.any(np.abs(x) > 1 + 1e-12):
         raise ValueError("cos_theta must be a finite 1-D array in [-1, 1]")
@@ -364,7 +364,7 @@ class DirectionalCache:
         ``lambda <= acceptance_degree`` of every block ``|m| <= lambda``, and
         the contraction runs over the ``(lambda, l, J)`` triples.
         """
-        _check_backend(angular_backend)
+        check_angular_backend(angular_backend)
         start = perf_counter()
         receiver_contract = {}
         boundary_runs = []
@@ -734,9 +734,9 @@ def rotation_rows_explicit(degree, max_out, max_in, cos_theta, phi):
     needed, which is why the fused kernel carries a small Wigner table and not
     a rotation matrix.
     """
-    degree = _degree(degree, "degree")
-    max_out = _degree(max_out, "max_out")
-    max_in = _degree(max_in, "max_in")
+    degree = check_degree(degree, "degree")
+    max_out = check_degree(max_out, "max_out")
+    max_in = check_degree(max_in, "max_in")
     d = wigner_small_d(degree, max_out, max_in, cos_theta)  # [point, l, nu, mu]
     phi = np.atleast_1d(np.asarray(phi, float))
     points = d.shape[0]
