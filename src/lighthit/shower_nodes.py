@@ -271,7 +271,8 @@ class ShowerAxis:
         the median of :math:`t - s/c` over the steps, weighted by
         ``coefficient0``.
         """
-        origin, direction = light_axis(elements)
+        light = light_axis(elements)
+        origin, direction = light.centre_m, light.direction
         s = (elements.midpoints_m - origin) @ direction
         t_mid = 0.5 * (elements.start_ns + elements.end_ns)
         front_time = t_mid - s / C_VACUUM_M_PER_NS
