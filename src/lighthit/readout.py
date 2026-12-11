@@ -419,7 +419,7 @@ def time_bins(result: GreenResult, edges_ns: ArrayLike, sigma_ns: float = 0.0) -
                 edges - result.emission_time_ns, radius_m=radius, cosine=cosine,
                 medium=result.medium, sigma_ns=sigma_ns, backend=result.single_backend)
         if result.direction is None:
-            light = result.photons * unscattered_fluence(radius, result.medium)
+            light = unscattered_fluence(radius, result.medium, photons=result.photons)
             parts[d, :, 0] = ballistic_bins(edges, front_ns=result.front_time_ns[d],
                                             light=light, sigma_ns=sigma_ns)
 

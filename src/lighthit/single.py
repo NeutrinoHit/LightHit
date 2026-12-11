@@ -183,18 +183,22 @@ def hg_phase(cosine: ArrayLike, g: float) -> np.ndarray:
     return (1 - g * g) / (4 * np.pi * (1 + g * g - 2 * g * cosine) ** 1.5)
 
 
-@lru_cache(maxsize=4)
-def unscattered_fluence(radius_m: ArrayLike, medium: Medium) -> np.ndarray:
-    r"""Fluence of the light that is not scattered, :math:`e^{-\mu_t r}/(4\pi r^2)`, m\ :sup:`-2`.
+def unscattered_fluence(radius_m: ArrayLike, medium: Medium, *,
+                        photons: float = 1.0) -> np.ndarray:
+    r"""Fluence of the light that is not scattered, :math:`N_\gamma e^{-\mu_t r}/(4\pi r^2)`, m\ :sup:`-2`.
 
-    Order 0 of an isotropic flash per photon; it is also the scale of the
-    absolute tolerances of order 1.
+    Order 0 of an isotropic flash of :math:`N_\gamma` photons; per photon it
+    is also the scale of the absolute tolerance of :func:`single_spectrum`.
+    Computed as :math:`(N_\gamma e^{-\mu_t r})/(4\pi r r)` in this order, so
+    the readout and the solver keep the last bit of the earlier releases.
 
     Parameters
     ----------
     radius_m : float or array
         :math:`r > 0`, m.
     medium : lighthit.medium.Medium
+    photons : float
+        :math:`N_\gamma \ge 0`.
 
     Returns
     -------
@@ -207,9 +211,10 @@ def unscattered_fluence(radius_m: ArrayLike, medium: Medium) -> np.ndarray:
     >>> bool(np.isclose(fluence, np.exp(-0.092) / (4 * np.pi)))
     True
     """
-    return np.exp(-medium.extinction_per_m * radius_m) / (4 * np.pi * radius_m * radius_m)
+    return photons * np.exp(-medium.extinction_per_m * radius_m) / (4 * np.pi * radius_m * radius_m)
 
 
+@lru_cache(maxsize=4)
 def spheroid_rule(order: int = SPHEROID_NODES) -> tuple[np.ndarray, np.ndarray]:
     r"""Gauss-Legendre nodes and weights on :math:`[0, 1]` for the spheroid mean of step 2.
 
@@ -571,7 +576,9 @@ def single_bins(edges_ns: ArrayLike, radius_m: float, cosine: float | None, medi
     radius_m, cosine_value = _quadrature_geometry(radius_m, cosine)
     speed = medium.speed_m_per_ns
     front = radius_m / speed
-    scale = unscattered_fluence(radius_m, medium)
+    # radius_m**2 (in place of unscattered_fluence, which squares as r * r) keeps
+    # the last bit of epsabs, and so the quadrature, of the earlier releases
+    scale = np.exp(-medium.extinction_per_m * radius_m) / (4 * np.pi * radius_m**2)
     epsabs = max(scale * BINS_ABSOLUTE, TINY)
     nodes, weights = spheroid_rule()
 

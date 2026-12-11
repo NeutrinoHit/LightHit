@@ -117,3 +117,32 @@ def test_first_order_is_linear_in_mu_s_at_fixed_extinction():
     for cosine in (None, 0.3):
         np.testing.assert_allclose(single_scattering_rate(t, radius_m=20.0, cosine=cosine, medium=a),
                                    2 * single_scattering_rate(t, radius_m=20.0, cosine=cosine, medium=b), rtol=1e-14)
+
+
+def test_single_bins_keeps_the_square_of_its_absolute_tolerance():
+    """epsabs of single_bins is scaled by e^{-mu_t r}/(4 pi r**2) with r**2, as before.
+
+    At r = 30.253901 m, r * r and r**2 differ in the last bit, so the bins are
+    compared bit for bit with the same quadrature run with the old tolerance.
+    """
+    from lighthit.single import (BIN_SUBINTERVALS, BINS_ABSOLUTE, BINS_RELATIVE, TINY,
+                                 path_rate_numpy, spheroid_rule)
+    medium = synthetic_medium()
+    radius_m, cosine = 30.253901, 0.5
+    assert radius_m * radius_m != radius_m**2
+    speed = medium.speed_m_per_ns
+    front = radius_m / speed
+    edges_ns = np.array([front, front + 5.0, front + 50.0])
+    nodes, weights = spheroid_rule()
+    old_scale = np.exp(-medium.extinction_per_m * radius_m) / (4 * np.pi * radius_m**2)
+    epsabs = max(old_scale * BINS_ABSOLUTE, TINY)
+
+    def rate(t):
+        return path_rate_numpy(speed * t, radius_m, cosine, speed, medium.scattering_per_m,
+                               medium.extinction_per_m, medium.g, nodes, weights)
+
+    expected = [quad(rate, lo, hi, epsabs=epsabs, epsrel=BINS_RELATIVE,
+                     limit=BIN_SUBINTERVALS)[0] for lo, hi in zip(edges_ns[:-1], edges_ns[1:])]
+    bins = single_bins(edges_ns, radius_m=radius_m, cosine=cosine, medium=medium,
+                       backend="numpy")
+    assert np.array_equal(bins, expected)

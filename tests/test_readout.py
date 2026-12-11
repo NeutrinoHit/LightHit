@@ -118,3 +118,25 @@ def test_ballistic_bins_are_half_open_and_smear_to_the_normal_distribution():
     np.testing.assert_array_equal(ballistic_bins(edges, front_ns=3.0, light=5.0), [0, 0, 0])
     smeared = ballistic_bins(edges, front_ns=1.5, light=2.0, sigma_ns=0.5)
     np.testing.assert_allclose(smeared, 2.0 * np.diff(ndtr((edges - 1.5) / 0.5)), rtol=1e-15)
+
+
+def test_order_zero_bins_keep_the_old_product_of_photons():
+    """Order 0 of an isotropic flash is (N e^{-mu_t r})/(4 pi r r), as before.
+
+    With N = 12345 and r = 10 m, N (e/d) and (N e)/d differ in the last bit; the
+    readout must give the bins of the old form bit for bit.
+    """
+    from lighthit import PointGreenSolver, SolverSettings, synthetic_medium
+    from lighthit.readout import ballistic_bins
+    medium = synthetic_medium()
+    photons, radius_m = 12345.0, 10.0
+    attenuation = np.exp(-medium.extinction_per_m * radius_m)
+    square = 4 * np.pi * radius_m * radius_m
+    assert (photons * attenuation) / square != photons * (attenuation / square)
+    result = PointGreenSolver(medium, SolverSettings.quick()).solve(
+        np.linspace(0.0, 0.3, 7), [radius_m, 0, 0], direction=None, photons=photons)
+    edges_ns = np.arange(0.0, 200.0, 5.0)
+    profile = result.readout(edges_ns, 2.0)
+    expected = ballistic_bins(edges_ns, front_ns=result.front_time_ns[0],
+                              light=(photons * attenuation) / square, sigma_ns=2.0)
+    assert np.array_equal(profile.components[0, :, 0], expected)
