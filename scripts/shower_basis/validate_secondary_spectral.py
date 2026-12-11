@@ -11,6 +11,7 @@ from dataclasses import replace
 from pathlib import Path
 from time import process_time,perf_counter
 import numpy as np
+from lighthit.constants import C_VACUUM_M_PER_NS
 
 
 def main():
@@ -148,7 +149,7 @@ def main():
     if a.direct_only:report['complete']=True;save_report();return
     direct_bins=bins_of(direct)
     variants=[] if a.skip_standard else [('standard05',.5,0.)]
-    variants += [(f'carrier{cell:g}'.replace('.',''),cell,1/.299792458)
+    variants += [(f'carrier{cell:g}'.replace('.',''),cell,1/C_VACUUM_M_PER_NS)
                  for cell in a.carrier_cells_m]
     for name,cell,slope in variants:
         total=np.zeros_like(direct);measurements=[]

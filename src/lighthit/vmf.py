@@ -43,7 +43,9 @@ Method
    :math:`\kappa \to \infty` it concentrates at :math:`\hat m`, with
    :math:`f \approx (\kappa/2\pi)\, e^{-\kappa\alpha^2/2}`, a Gaussian of
    variance :math:`1/\kappa` per transverse axis. ``kappa = inf`` is the
-   sharp direction itself; all functions accept it.
+   sharp direction itself. :func:`mean_resultant`, :func:`moments`,
+   :func:`legendre` and :func:`sample_cosine` accept it and return its
+   limits; :func:`log_density` needs a finite :math:`\kappa`.
 2. **Mean cosine** (:func:`mean_resultant`).
 
    .. math::
@@ -98,10 +100,31 @@ direction" of ``docs/direct-ring.md``; the figures: :mod:`lighthit.figures.vmf`.
 """
 from __future__ import annotations
 
+from typing import NamedTuple
+
 import numpy as np
+from numpy.typing import ArrayLike
+
+#: The downward recurrence of :func:`legendre` starts at the degree
+#: ``MILLER_START_FACTOR * L + MILLER_START_OFFSET``. Starting at
+#: :math:`6L + 40` gives the same coefficients bit for bit for
+#: :math:`L = 20, 40` and :math:`10^{-3} \le \kappa < 2L + 1`
+#: (``tests/test_vmf.py::test_miller_start_is_converged``).
+MILLER_START_FACTOR = 3
+MILLER_START_OFFSET = 10
 
 
-def log_density(kappa, cosine):
+class DirectionMoments(NamedTuple):
+    r"""First two moments of a vMF direction (step 3 of the module docstring)."""
+
+    #: :math:`r' = \langle\hat d\cdot\hat m\rangle`; 1 for :math:`\kappa = \infty`.
+    mean_cosine: np.ndarray
+    #: :math:`\langle(\hat d\cdot\hat e)^2\rangle = r'/\kappa` along each axis
+    #: :math:`\hat e \perp \hat m`; 0 for :math:`\kappa = \infty`.
+    transverse_second_moment: np.ndarray
+
+
+def log_density(kappa: ArrayLike, cosine: ArrayLike) -> np.ndarray:
     r"""Logarithm of the vMF density per steradian at :math:`\cos\alpha`.
 
     .. math::
@@ -114,20 +137,21 @@ def log_density(kappa, cosine):
     Parameters
     ----------
     kappa : float or array
-        Concentration :math:`\kappa > 0`, finite.
+        Concentration, finite, :math:`\kappa > 0`. ``inf`` gives NaN.
     cosine : float or array
         :math:`\cos\alpha`, broadcast against ``kappa``.
 
     Returns
     -------
-    float or array
+    array
         :math:`\ln f`, :math:`\ln(1/\mathrm{sr})`.
 
     Notes
     -----
     ``log1p(-exp(-2 kappa))`` loses digits for small :math:`\kappa`: the
-    relative error of :math:`f` is about :math:`3\times 10^{-17}/\kappa`
-    (measured: :math:`2.8\times 10^{-8}` at :math:`\kappa = 10^{-9}`).
+    relative error of :math:`f` stays below :math:`5\times 10^{-17}/\kappa`
+    for :math:`10^{-9} \le \kappa \le 10^{-3}`
+    (``tests/test_vmf.py::test_log_density_error_for_small_kappa``).
 
     Example
     -------
@@ -136,12 +160,12 @@ def log_density(kappa, cosine):
     >>> round(float(np.exp(log_density(1e-6, 0.3)) * 4 * np.pi), 6)
     1.0
     """
-    k = np.asarray(kappa, float)
-    return (np.log(k) - np.log(2.0 * np.pi) - k - np.log1p(-np.exp(-2.0 * k))
-            + k * np.asarray(cosine, float))
+    kappa = np.asarray(kappa, float)
+    return (np.log(kappa) - np.log(2.0 * np.pi) - kappa - np.log1p(-np.exp(-2.0 * kappa))
+            + kappa * np.asarray(cosine, float))
 
 
-def mean_resultant(kappa):
+def mean_resultant(kappa: ArrayLike) -> np.ndarray:
     r"""Mean cosine :math:`r' = \langle\cos\alpha\rangle = \coth\kappa - 1/\kappa`.
 
     Parameters
@@ -164,12 +188,12 @@ def mean_resultant(kappa):
     >>> round(float(mean_resultant(1.0)), 12), float(mean_resultant(np.inf))
     (0.313035285499, 1.0)
     """
-    k = np.asarray(kappa, float)
+    kappa = np.asarray(kappa, float)
     with np.errstate(divide="ignore", invalid="ignore"):
-        return np.where(np.isfinite(k), 1.0 / np.tanh(k) - 1.0 / k, 1.0)
+        return np.where(np.isfinite(kappa), 1.0 / np.tanh(kappa) - 1.0 / kappa, 1.0)
 
 
-def moments(kappa):
+def moments(kappa: ArrayLike) -> DirectionMoments:
     r"""Mean cosine :math:`r'` and the transverse second moment :math:`r'/\kappa`.
 
     The direction :math:`\hat d` has :math:`\langle\hat d\cdot\hat m\rangle = r'`
@@ -179,38 +203,39 @@ def moments(kappa):
     Parameters
     ----------
     kappa : float or array
-        Concentration; ``inf`` for a sharp direction.
+        Concentration :math:`\kappa > 0`; ``inf`` for a sharp direction.
 
     Returns
     -------
-    mean_cosine : array
-        :math:`r'`; 1 for :math:`\kappa = \infty`.
-    transverse_second_moment : array
-        :math:`r'/\kappa`; 0 for :math:`\kappa = \infty`.
+    DirectionMoments
+        ``mean_cosine`` (1 for :math:`\kappa = \infty`) and
+        ``transverse_second_moment`` (0 for :math:`\kappa = \infty`).
 
     Example
     -------
-    >>> r, b = moments(np.array([10.0, np.inf]))
-    >>> r.round(6).tolist(), b.round(6).tolist()
+    >>> result = moments(np.array([10.0, np.inf]))
+    >>> result.mean_cosine.round(6).tolist(), result.transverse_second_moment.round(6).tolist()
     ([0.9, 1.0], [0.09, 0.0])
     """
-    k = np.asarray(kappa, float)
-    r = mean_resultant(k)
+    kappa = np.asarray(kappa, float)
+    mean_cosine = mean_resultant(kappa)
     with np.errstate(divide="ignore", invalid="ignore"):
-        return r, np.where(np.isfinite(k), r / k, 0.0)
+        return DirectionMoments(mean_cosine,
+                                np.where(np.isfinite(kappa), mean_cosine / kappa, 0.0))
 
 
-def kappa_of_spread(spread, *, rtol=1e-13, max_iterations=100):
+def kappa_of_spread(spread: ArrayLike, *, rtol: float = 1e-13,
+                    max_iterations: int = 100) -> np.ndarray:
     r"""Concentration :math:`\kappa` whose mean cosine is :math:`1 - s`.
 
     The equation :math:`1 - r'(\kappa) = s`, with
     :math:`\coth\kappa = 1 + 2e^{-2\kappa}/(1 - e^{-2\kappa})`, reads
 
     .. math::
-        g(\kappa) = \frac{1}{\kappa}
+        h(\kappa) = \frac{1}{\kappa}
                     - \frac{2e^{-2\kappa}}{1 - e^{-2\kappa}} - s = 0,
         \qquad
-        g'(\kappa) = -\frac{1}{\kappa^2}
+        h'(\kappa) = -\frac{1}{\kappa^2}
                      + \frac{4e^{-2\kappa}}{(1 - e^{-2\kappa})^2} .
 
     Newton's method starts at the approximation of Banerjee et al.,
@@ -224,16 +249,29 @@ def kappa_of_spread(spread, *, rtol=1e-13, max_iterations=100):
     Parameters
     ----------
     spread : float or array
-        :math:`s = 1 - \langle\cos\alpha\rangle`, :math:`0 \le s < 1`.
+        :math:`s = 1 - \langle\cos\alpha\rangle`, :math:`0 \le s \le 0.98`
+        (:math:`\kappa \gtrsim 0.05`). Above about 0.984 the round-off of
+        :math:`h` exceeds ``rtol`` and the iteration raises. The step spread
+        of Geant4 steps is at most ``base + slope`` = 0.65
+        (:class:`lighthit.g4_source.StepSpread`).
     rtol : float
-        Relative step at which the iteration stops.
+        Relative step at which the iteration stops: 450 times the double
+        precision :math:`2.2\times 10^{-16}`, so that round-off cannot keep
+        it from stopping. The mean cosine is then exact to :math:`10^{-15}`
+        for :math:`s \le 0.65` and to :math:`5\times 10^{-15}` up to 0.98.
     max_iterations : int
-        Newton steps before a ``RuntimeError``.
+        Newton steps before a ``RuntimeError``. At most 5 are needed for
+        :math:`0 < s \le 0.98`; the default only guards against a loop.
 
     Returns
     -------
     array
         :math:`\kappa`, of the shape of ``spread``; ``inf`` where :math:`s = 0`.
+
+    Notes
+    -----
+    The range, the accuracy and the number of steps are checked by
+    ``tests/test_vmf.py::test_kappa_of_spread_range_and_steps``.
 
     Example
     -------
@@ -241,31 +279,32 @@ def kappa_of_spread(spread, *, rtol=1e-13, max_iterations=100):
     >>> kappa.round(6).tolist(), round(float(1 - mean_resultant(kappa[0])), 15)
     ([10.0, inf], 0.1)
     """
-    s = np.asarray(spread, float)
-    spread_out = s > 0
-    r = 1.0 - s[spread_out]
+    spread = np.asarray(spread, float)
+    has_spread = spread > 0
+    spread_kept = spread[has_spread]
+    mean_cosine = 1.0 - spread_kept
 
-    # start: kappa_0 = r (3 - r^2) / (1 - r^2), 1 - r^2 = s (1 + r)
-    k = r * (3.0 - r * r) / (s[spread_out] * (1.0 + r))
+    # start: kappa_0 = r (3 - r^2) / (1 - r^2), r = 1 - s, 1 - r^2 = s (1 + r)
+    kappa = mean_cosine * (3.0 - mean_cosine * mean_cosine) / (spread_kept * (1.0 + mean_cosine))
 
-    # Newton steps on g(kappa) = 1/kappa - 2 e^{-2 kappa} / (1 - e^{-2 kappa}) - s
+    # Newton steps on h(kappa) = 1/kappa - 2 q / (1 - q) - s, q = e^{-2 kappa}
     for _ in range(max_iterations):
-        e = np.exp(-2.0 * k)
-        g = 1.0 / k - 2.0 * e / -np.expm1(-2.0 * k) - s[spread_out]
-        dg = -1.0 / (k * k) + 4.0 * e / np.expm1(-2.0 * k) ** 2
-        step = g / dg
-        k = np.maximum(k - step, 0.5 * k)
-        if np.all(np.abs(step) <= rtol * k):
+        q = np.exp(-2.0 * kappa)
+        h = 1.0 / kappa - 2.0 * q / -np.expm1(-2.0 * kappa) - spread_kept
+        dh_dkappa = -1.0 / (kappa * kappa) + 4.0 * q / np.expm1(-2.0 * kappa) ** 2
+        step = h / dh_dkappa
+        kappa = np.maximum(kappa - step, 0.5 * kappa)
+        if np.all(np.abs(step) <= rtol * kappa):
             break
     else:
         raise RuntimeError("kappa_of_spread did not converge")
 
-    kappa = np.full(s.shape, np.inf)
-    kappa[spread_out] = k
-    return kappa
+    result = np.full(spread.shape, np.inf)
+    result[has_spread] = kappa
+    return result
 
 
-def legendre(kappa, degree):
+def legendre(kappa: ArrayLike, degree: int) -> np.ndarray:
     r"""Legendre coefficients :math:`A_\ell(\kappa) = I_{\ell+1/2}(\kappa)/I_{1/2}(\kappa)`, :math:`\ell = 0..L`.
 
     :math:`A_\ell` is the mean of :math:`P_\ell(\cos\alpha)` (step 5 of the
@@ -285,8 +324,8 @@ def legendre(kappa, degree):
       .. math::
           \rho_\ell = \frac{\kappa}{2\ell + 1 + \kappa\,\rho_{\ell+1}},
 
-      started at :math:`\rho = 0` at :math:`\ell = 3L + 10`, that is
-      :math:`2L + 10` degrees above :math:`L`; then
+      started at :math:`\rho = 0` at :math:`\ell = 3L + 10`
+      (:data:`MILLER_START_FACTOR`, :data:`MILLER_START_OFFSET`); then
       :math:`A_\ell = \rho_1\rho_2\cdots\rho_\ell`.
 
     Against the Bessel ratios of ``scipy.special.ive`` the result agrees to
@@ -310,35 +349,35 @@ def legendre(kappa, degree):
     >>> legendre(np.array([2.0, np.inf]), 2).round(6).tolist()
     [[1.0, 1.0], [0.537315, 1.0], [0.194028, 1.0]]
     """
-    k = np.asarray(kappa, float)
-    coefficients = np.empty((degree + 1,) + k.shape)
+    kappa = np.asarray(kappa, float)
+    coefficients = np.empty((degree + 1,) + kappa.shape)
     coefficients[0] = 1.0
     if degree == 0:
         return coefficients
 
     # upward recurrence where kappa >= 2 L + 1
-    upward = k >= 2 * degree + 1
-    k_up = k[upward]
-    rows = [np.ones_like(k_up), mean_resultant(k_up)]
+    upward = kappa >= 2 * degree + 1
+    kappa_up = kappa[upward]
+    rows = [np.ones_like(kappa_up), mean_resultant(kappa_up)]
     for ell in range(1, degree):
         # A_{l+1} = A_{l-1} - (2 l + 1) / kappa A_l
-        rows.append(rows[ell - 1] - (2 * ell + 1) / k_up * rows[ell])
+        rows.append(rows[ell - 1] - (2 * ell + 1) / kappa_up * rows[ell])
     coefficients[:, upward] = np.array(rows)
 
     # downward recurrence of the ratios below
-    k_down = k[~upward]
-    ratio = np.zeros_like(k_down)
-    ratios = np.empty((degree + 1,) + k_down.shape)
-    for ell in range(3 * degree + 10, 0, -1):
+    kappa_down = kappa[~upward]
+    ratio = np.zeros_like(kappa_down)
+    ratios = np.empty((degree + 1,) + kappa_down.shape)
+    for ell in range(MILLER_START_FACTOR * degree + MILLER_START_OFFSET, 0, -1):
         # rho_l = kappa / (2 l + 1 + kappa rho_{l+1})
-        ratio = k_down / (2 * ell + 1 + k_down * ratio)
+        ratio = kappa_down / (2 * ell + 1 + kappa_down * ratio)
         if ell <= degree:
             ratios[ell] = ratio
     coefficients[1:, ~upward] = np.cumprod(ratios[1:], axis=0)
     return coefficients
 
 
-def sample_cosine(kappa, uniform):
+def sample_cosine(kappa: ArrayLike, uniform: ArrayLike) -> np.ndarray:
     r"""Cosine of the angle to the mean direction for uniform numbers :math:`u`.
 
     The inverse of the cumulative distribution of the angle,
@@ -355,7 +394,7 @@ def sample_cosine(kappa, uniform):
     Parameters
     ----------
     kappa : float or array
-        Concentration :math:`\kappa > 0`, finite.
+        Concentration :math:`\kappa > 0`; ``inf`` gives :math:`x = 1`.
     uniform : float or array
         :math:`u \in [0, 1)`, broadcast against ``kappa``.
 
@@ -371,6 +410,6 @@ def sample_cosine(kappa, uniform):
     >>> round(float(sample_cosine(10.0, 0.5)), 6)
     0.930685
     """
-    k = np.asarray(kappa, float)
+    kappa = np.asarray(kappa, float)
     u = np.asarray(uniform, float)
-    return 1.0 + np.log1p(u * np.expm1(-2.0 * k)) / k
+    return 1.0 + np.log1p(u * np.expm1(-2.0 * kappa)) / kappa

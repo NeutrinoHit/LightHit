@@ -11,16 +11,24 @@ step                       figure
 """
 from __future__ import annotations
 
+from collections.abc import Sequence
+from typing import TYPE_CHECKING
+
 import numpy as np
 
 from .. import vmf
 from . import new_axes
 
+if TYPE_CHECKING:
+    from matplotlib.axes import Axes
+    from matplotlib.figure import Figure
+
 #: Number of points of a drawn curve.
 CURVE_POINTS = 721
 
 
-def densities(kappas, *, samples=0, seed=0, ax=None):
+def densities(kappas: Sequence[float], *, samples: int = 0, seed: int = 0,
+              ax: Axes | None = None) -> Figure:
     r"""Density per steradian :math:`f(\alpha)` against the angle, for several concentrations.
 
     The angle is drawn on a logarithmic axis from 0.01 to 180 degrees, so that
@@ -37,6 +45,18 @@ def densities(kappas, *, samples=0, seed=0, ax=None):
     seed : int
         Seed of the uniform numbers.
     ax : matplotlib axes, optional
+
+    Returns
+    -------
+    matplotlib.figure.Figure
+        The figure of ``ax``, or a new one.
+
+    Example
+    -------
+    Two curves, two histograms and the isotropic line:
+
+    >>> len(densities([1.0, 100.0], samples=1000).axes[0].get_lines())
+    5
     """
     figure, ax = new_axes(ax)
     alpha_deg = np.geomspace(1e-2, 180.0, CURVE_POINTS)
@@ -69,7 +89,9 @@ def densities(kappas, *, samples=0, seed=0, ax=None):
     return figure
 
 
-def legendre_coefficients(degrees, *, kappa_range=(1e-2, 1e4), ax=None):
+def legendre_coefficients(degrees: Sequence[int], *,
+                          kappa_range: tuple[float, float] = (1e-2, 1e4),
+                          ax: Axes | None = None) -> Figure:
     r"""Legendre coefficients :math:`A_\ell(\kappa) = \langle P_\ell(\cos\alpha)\rangle` against :math:`\kappa`.
 
     Parameters
@@ -77,8 +99,21 @@ def legendre_coefficients(degrees, *, kappa_range=(1e-2, 1e4), ax=None):
     degrees : sequence of int
         Degrees :math:`\ell \ge 1`; one curve each.
     kappa_range : (float, float)
-        Range of :math:`\kappa`, drawn on a logarithmic axis.
+        Range of :math:`\kappa`, drawn on a logarithmic axis. The default
+        spans the nearly isotropic (:math:`A_\ell \approx 0`) and the nearly
+        sharp (:math:`A_\ell \approx 1`) ends for :math:`\ell \le 20`.
     ax : matplotlib axes, optional
+
+    Returns
+    -------
+    matplotlib.figure.Figure
+        The figure of ``ax``, or a new one.
+
+    Example
+    -------
+    >>> line = legendre_coefficients([1, 2]).axes[0].get_lines()[0]
+    >>> round(float(line.get_ydata()[-1]), 4)
+    0.9999
     """
     figure, ax = new_axes(ax)
     kappa = np.geomspace(*kappa_range, CURVE_POINTS)

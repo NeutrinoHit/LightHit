@@ -9,6 +9,7 @@ import argparse,json,hashlib
 from pathlib import Path
 from time import perf_counter,process_time,thread_time
 import numpy as np
+from lighthit.constants import C_VACUUM_M_PER_NS
 from _atomic import savez
 from numpy.polynomial.legendre import leggauss
 
@@ -100,7 +101,7 @@ def main():
     if numba.get_num_threads()!=1:p.error('requires NUMBA_NUM_THREADS=1')
     kernel,bundle,metadata=load_optics(args.pack,args.cache,args.model)
     omega=bundle['omega'];clock=metadata['clock_ns_per_m'];high=metadata['radius_window_m'][1]
-    front=float(np.sqrt((metadata['group_index'][len(metadata['group_index'])//2]/.299792458)**2-clock**2))
+    front=float(np.sqrt((metadata['group_index'][len(metadata['group_index'])//2]/C_VACUUM_M_PER_NS)**2-clock**2))
     output_omega=np.linspace(0,omega[-1],321);time_edges=np.arange(-60.,745.,5.)
     looks=np.array([[0.,0.,1.],[.6,0.,.8],[-.5,np.sqrt(.5),.5]])
     c0=2*np.pi/137.035999084*1e9

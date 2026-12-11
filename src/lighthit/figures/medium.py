@@ -20,16 +20,25 @@ model 3. response of an OM      :func:`angular_acceptance`: :math:`a(\cos\eta)`;
 """
 from __future__ import annotations
 
+from collections.abc import Sequence
+from typing import TYPE_CHECKING
+
 import numpy as np
 
 from ..single import hg_phase
 from . import new_axes
 
+if TYPE_CHECKING:
+    from matplotlib.axes import Axes
+    from matplotlib.figure import Figure
+
+    from ..model import DetectorArray, SpectralMedium, WavelengthQuadrature
+
 #: Number of points of a drawn curve.
 CURVE_POINTS = 401
 
 
-def attenuation_lengths(medium, *, ax=None):
+def attenuation_lengths(medium: SpectralMedium, *, ax: Axes | None = None) -> Figure:
     r"""Absorption length :math:`1/\mu_a` and scattering length :math:`1/\mu_s` against the wavelength.
 
     Parameters
@@ -37,6 +46,20 @@ def attenuation_lengths(medium, *, ax=None):
     medium : lighthit.model.SpectralMedium
         The water; its table nodes are marked.
     ax : matplotlib axes, optional
+
+    Returns
+    -------
+    matplotlib.figure.Figure
+        The figure of ``ax``, or a new one.
+
+    Example
+    -------
+    >>> from lighthit.model import SpectralMedium
+    >>> water = SpectralMedium(
+    ...     wavelength_nm=[400., 500.], absorption_per_m=[0.04, 0.06],
+    ...     scattering_per_m=[0.02, 0.02], phase_index=[1.34, 1.33], group_index=[1.38, 1.36])
+    >>> attenuation_lengths(water).axes[0].get_title()
+    'Absorption and scattering lengths'
     """
     figure, ax = new_axes(ax)
     wavelength_nm = medium.wavelength_nm
@@ -52,7 +75,7 @@ def attenuation_lengths(medium, *, ax=None):
     return figure
 
 
-def phase_function(g, *, ax=None):
+def phase_function(g: float | Sequence[float], *, ax: Axes | None = None) -> Figure:
     r"""Henyey-Greenstein phase function :math:`p(\cos\theta)` per steradian against the angle.
 
     Parameters
@@ -60,6 +83,16 @@ def phase_function(g, *, ax=None):
     g : float or sequence of float
         Anisotropy (or several); one curve each.
     ax : matplotlib axes, optional
+
+    Returns
+    -------
+    matplotlib.figure.Figure
+        The figure of ``ax``, or a new one.
+
+    Example
+    -------
+    >>> len(phase_function([0.0, 0.9]).axes[0].get_lines())
+    3
     """
     figure, ax = new_axes(ax)
     theta_deg = np.linspace(0.0, 180.0, CURVE_POINTS)
@@ -76,7 +109,7 @@ def phase_function(g, *, ax=None):
     return figure
 
 
-def refractive_indices(medium, *, ax=None):
+def refractive_indices(medium: SpectralMedium, *, ax: Axes | None = None) -> Figure:
     r"""Phase index :math:`n` and group index :math:`n_g = n - \lambda\, dn/d\lambda` against the wavelength.
 
     Parameters
@@ -84,6 +117,20 @@ def refractive_indices(medium, *, ax=None):
     medium : lighthit.model.SpectralMedium
         The water.
     ax : matplotlib axes, optional
+
+    Returns
+    -------
+    matplotlib.figure.Figure
+        The figure of ``ax``, or a new one.
+
+    Example
+    -------
+    >>> from lighthit.model import SpectralMedium
+    >>> water = SpectralMedium(
+    ...     wavelength_nm=[400., 500.], absorption_per_m=[0.04, 0.06],
+    ...     scattering_per_m=[0.02, 0.02], phase_index=[1.34, 1.33], group_index=[1.38, 1.36])
+    >>> refractive_indices(water).axes[0].get_title()
+    'Phase and group index'
     """
     figure, ax = new_axes(ax)
     ax.plot(medium.wavelength_nm, medium.phase_index, marker="o", markersize=3,
@@ -97,7 +144,8 @@ def refractive_indices(medium, *, ax=None):
     return figure
 
 
-def quadrature_nodes(quadrature, medium, *, ax=None):
+def quadrature_nodes(quadrature: WavelengthQuadrature, medium: SpectralMedium, *,
+                     ax: Axes | None = None) -> Figure:
     r"""Nodes :math:`\lambda_i` and weights :math:`w_i` of a spectral quadrature over the water tables.
 
     Parameters
@@ -107,6 +155,22 @@ def quadrature_nodes(quadrature, medium, *, ax=None):
     medium : lighthit.model.SpectralMedium
         The water; its table wavelengths are drawn as thin lines.
     ax : matplotlib axes, optional
+
+    Returns
+    -------
+    matplotlib.figure.Figure
+        The figure of ``ax``, or a new one.
+
+    Example
+    -------
+    >>> from lighthit.model import SpectralMedium
+    >>> water = SpectralMedium(
+    ...     wavelength_nm=[400., 500.], absorption_per_m=[0.04, 0.06],
+    ...     scattering_per_m=[0.02, 0.02], phase_index=[1.34, 1.33], group_index=[1.38, 1.36])
+    >>> from lighthit.model import WavelengthQuadrature
+    >>> rule = WavelengthQuadrature.gauss_legendre(400.0, 500.0, nodes=5)
+    >>> quadrature_nodes(rule, water).axes[0].get_title()
+    'Spectral quadrature, 5 nodes'
     """
     figure, ax = new_axes(ax)
     for wavelength in medium.wavelength_nm:
@@ -118,7 +182,7 @@ def quadrature_nodes(quadrature, medium, *, ax=None):
     return figure
 
 
-def angular_acceptance(detector, *, ax=None):
+def angular_acceptance(detector: DetectorArray, *, ax: Axes | None = None) -> Figure:
     r"""Angular acceptance :math:`a(\cos\eta)` of the OMs against the head-on cosine.
 
     Parameters
@@ -126,6 +190,21 @@ def angular_acceptance(detector, *, ax=None):
     detector : lighthit.model.DetectorArray
         The OMs.
     ax : matplotlib axes, optional
+
+    Returns
+    -------
+    matplotlib.figure.Figure
+        The figure of ``ax``, or a new one.
+
+    Example
+    -------
+    >>> from lighthit.model import DetectorArray
+    >>> oms = DetectorArray(
+    ...     positions_m=[[0., 0., 0.]], orientations=[[0., 0., -1.]], effective_area_m2=0.15,
+    ...     angular_acceptance=lambda c: 0.5 * (1.0 + c),
+    ...     spectral_efficiency=lambda w: np.full(len(w), 0.2))
+    >>> angular_acceptance(oms).axes[0].get_lines()[0].get_ydata()[[0, -1]].tolist()
+    [0.0, 1.0]
     """
     figure, ax = new_axes(ax)
     cosine = np.linspace(-1.0, 1.0, CURVE_POINTS)
@@ -136,7 +215,8 @@ def angular_acceptance(detector, *, ax=None):
     return figure
 
 
-def spectral_efficiency(detector, wavelength_nm, *, ax=None):
+def spectral_efficiency(detector: DetectorArray, wavelength_nm: Sequence[float], *,
+                        ax: Axes | None = None) -> Figure:
     r"""Spectral efficiency :math:`\varepsilon(\lambda)` of the OMs.
 
     Parameters
@@ -146,6 +226,21 @@ def spectral_efficiency(detector, wavelength_nm, *, ax=None):
     wavelength_nm : (2,) sequence
         First and last wavelength drawn, nm.
     ax : matplotlib axes, optional
+
+    Returns
+    -------
+    matplotlib.figure.Figure
+        The figure of ``ax``, or a new one.
+
+    Example
+    -------
+    >>> from lighthit.model import DetectorArray
+    >>> oms = DetectorArray(
+    ...     positions_m=[[0., 0., 0.]], orientations=[[0., 0., -1.]], effective_area_m2=0.15,
+    ...     angular_acceptance=lambda c: 0.5 * (1.0 + c),
+    ...     spectral_efficiency=lambda w: np.full(len(w), 0.2))
+    >>> spectral_efficiency(oms, (350.0, 600.0)).axes[0].get_lines()[0].get_xdata()[[0, -1]].tolist()
+    [350.0, 600.0]
     """
     figure, ax = new_axes(ax)
     wavelength = np.linspace(float(wavelength_nm[0]), float(wavelength_nm[-1]), CURVE_POINTS)

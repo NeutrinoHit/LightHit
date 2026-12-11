@@ -15,6 +15,7 @@ from pathlib import Path
 from time import process_time
 
 import numpy as np
+from lighthit.constants import C_VACUUM_M_PER_NS
 
 
 def main():
@@ -54,7 +55,7 @@ def main():
     options=dict(degree=32,azimuthal_degree=4,cell_m=.5,axial_order=3,transverse='stencil',
         stencil_m=.2,stencil_threshold_m=.03,frame=frame,time_step_ns=.1,time_deposit='cubic',
         stencil_center='centroid',geometry_reference=geometry,channel_dtype=np.complex64,
-        axial_clock_ns_per_m=1/.299792458)
+        axial_clock_ns_per_m=1/C_VACUUM_M_PER_NS)
     zero=compile_axial_slices(field,omega_per_ns=[0.],**options);selected=np.zeros(len(zero.z_m),bool)
     for receiver in positions:selected|=np.sum((zero.points_m()-receiver)**2,axis=1)<=(300.+1e-8)**2
     compiled=compile_axial_slices(field,omega_per_ns=kernel.config.omega_per_ns,point_selection=selected,**options)

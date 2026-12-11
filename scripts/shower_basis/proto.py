@@ -12,6 +12,7 @@ import sys, time
 from dataclasses import replace
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import numpy as np
+from lighthit.constants import C_VACUUM_M_PER_NS
 from common import *
 from lighthit.axial_source import AxisFrame
 from lighthit.axial_fast import compile_axial_source_fast
@@ -45,7 +46,7 @@ def origins_of(k, el, sample):
     first = int(np.argmin(el.start_ns))
     fastest = float(np.min(sample["group_index"]))
     pos = k.detector.positions_m
-    return float(el.start_ns[first]) + np.linalg.norm(pos - el.start_m[first], axis=1) / (0.299792458 / fastest)
+    return float(el.start_ns[first]) + np.linalg.norm(pos - el.start_m[first], axis=1) / (C_VACUUM_M_PER_NS / fastest)
 
 
 def ge2(k, source, active, *, cell_z=0.12, cell_t=None, axial_only=False, degree=32,

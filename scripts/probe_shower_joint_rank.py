@@ -12,11 +12,11 @@ import json
 from pathlib import Path
 
 import numpy as np
+from lighthit.constants import C_VACUUM_M_PER_NS as C_M_PER_NS
 
 from lighthit.axial_source import AxisFrame
 from lighthit.g4_source import SourceContract, load_event
 
-C_M_PER_NS = 0.299792458
 
 
 def histogram(path, event, z_edges, mu_edges, other_edges, *,

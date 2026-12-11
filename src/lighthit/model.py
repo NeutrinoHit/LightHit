@@ -82,6 +82,7 @@ from typing import Callable
 
 import numpy as np
 from numpy.polynomial.legendre import leggauss
+from numpy.typing import ArrayLike
 
 from .medium import Medium
 from .receiver import SphereSurface
@@ -138,7 +139,7 @@ class WavelengthQuadrature:
         object.__setattr__(self, "weight_nm", weight)
 
     @classmethod
-    def gauss_legendre(cls, low_nm: float, high_nm: float, nodes: int = 9) -> WavelengthQuadrature:
+    def gauss_legendre(cls, low_nm: float, high_nm: float, nodes: int) -> WavelengthQuadrature:
         r"""Gauss-Legendre rule of ``nodes`` points on :math:`[\lambda_1, \lambda_2]`.
 
         :math:`\lambda_i = \lambda_1 + h(x_i + 1)`, :math:`w_i = h w^{GL}_i`,
@@ -149,7 +150,22 @@ class WavelengthQuadrature:
         low_nm, high_nm : float
             :math:`\lambda_1 < \lambda_2`, nm.
         nodes : int
-            Number of nodes :math:`N`.
+            Number of nodes :math:`N`. It has no default: it sets the
+            accuracy of the spectral integral. The routes take
+            ``KernelConfig.wavelength_nodes`` (32; nine nodes lose 6 % of the
+            scattered light at 50 m, ``docs/known-issues.md``).
+
+        Returns
+        -------
+        WavelengthQuadrature
+            :math:`N` nodes :math:`\lambda_i` and weights :math:`w_i`, nm.
+
+        Example
+        -------
+        The weights sum to the length of the interval:
+
+        >>> float(WavelengthQuadrature.gauss_legendre(350.0, 600.0, nodes=5).weight_nm.sum())
+        250.0
         """
         if not 0 < low_nm < high_nm:
             raise ValueError("require 0 < low_nm < high_nm")
@@ -185,8 +201,9 @@ class SpectralMedium:
 
     Example
     -------
-    >>> water = SpectralMedium([400., 500.], [0.04, 0.06], [0.02, 0.02],
-    ...                        [1.34, 1.33], [1.38, 1.36])
+    >>> water = SpectralMedium(
+    ...     wavelength_nm=[400., 500.], absorption_per_m=[0.04, 0.06],
+    ...     scattering_per_m=[0.02, 0.02], phase_index=[1.34, 1.33], group_index=[1.38, 1.36])
     >>> water.band(450.0).absorption_per_m
     0.05
     """
@@ -216,7 +233,7 @@ class SpectralMedium:
         """First and last wavelength of the tables, nm."""
         return float(self.wavelength_nm[0]), float(self.wavelength_nm[-1])
 
-    def sample(self, wavelength_nm) -> dict[str, np.ndarray]:
+    def sample(self, wavelength_nm: ArrayLike) -> dict[str, np.ndarray]:
         r"""The four coefficients at the wavelengths :math:`\lambda`, interpolated linearly.
 
         Parameters
@@ -229,6 +246,14 @@ class SpectralMedium:
         dict
             ``absorption_per_m``, ``scattering_per_m``, ``phase_index``,
             ``group_index``, each of the shape of ``wavelength_nm``.
+
+        Example
+        -------
+        >>> water = SpectralMedium(
+        ...     wavelength_nm=[400., 500.], absorption_per_m=[0.04, 0.06],
+        ...     scattering_per_m=[0.02, 0.02], phase_index=[1.34, 1.33], group_index=[1.38, 1.36])
+        >>> water.sample([400.0, 475.0])["group_index"].round(12).tolist()
+        [1.38, 1.365]
         """
         wavelength = np.asarray(wavelength_nm, float)
         low, high = self.wavelength_range_nm
@@ -246,10 +271,10 @@ class SpectralMedium:
     def band(self, wavelength_nm: float) -> Medium:
         """The :class:`lighthit.medium.Medium` of one wavelength, nm."""
         sampled = self.sample(float(wavelength_nm))
-        return Medium(float(sampled["absorption_per_m"]),
-                      float(sampled["scattering_per_m"]), self.g,
-                      float(sampled["group_index"]), float(wavelength_nm),
-                      self.provenance)
+        return Medium(absorption_per_m=float(sampled["absorption_per_m"]),
+                      scattering_per_m=float(sampled["scattering_per_m"]), g=self.g,
+                      group_index=float(sampled["group_index"]),
+                      wavelength_nm=float(wavelength_nm), provenance=self.provenance)
 
 
 @dataclass(frozen=True)
@@ -284,8 +309,10 @@ class DetectorArray:
 
     Example
     -------
-    >>> oms = DetectorArray([[0., 0., 0.], [0., 0., 10.]], [[0., 0., -2.], [0., 0., -1.]],
-    ...                     0.15, lambda c: np.maximum(c, 0.0), lambda w: np.full(len(w), 0.2))
+    >>> oms = DetectorArray(
+    ...     positions_m=[[0., 0., 0.], [0., 0., 10.]], orientations=[[0., 0., -2.], [0., 0., -1.]],
+    ...     effective_area_m2=0.15, angular_acceptance=lambda c: np.maximum(c, 0.0),
+    ...     spectral_efficiency=lambda w: np.full(len(w), 0.2))
     >>> oms.orientations[0].tolist(), oms.head_on_cosine([0., 0., -5.]).tolist()
     ([0.0, 0.0, -1.0], [1.0, 1.0])
     """
@@ -340,8 +367,14 @@ class DetectorArray:
         """Number of OMs."""
         return len(self.positions_m)
 
-    def subset(self, indices) -> DetectorArray:
-        """The OMs ``indices``, with their geometry, areas, identifiers and surfaces."""
+    def subset(self, indices: ArrayLike) -> DetectorArray:
+        """The OMs ``indices``, with their geometry, areas, identifiers and surfaces.
+
+        Returns
+        -------
+        DetectorArray
+            The selected OMs with the same response functions.
+        """
         indices = np.asarray(indices)
         return replace(self, positions_m=self.positions_m[indices],
                        orientations=self.orientations[indices],
@@ -350,7 +383,7 @@ class DetectorArray:
                        receiver_surface=(None if self.receiver_surface is None else
                                          self.receiver_surface.subset(indices)))
 
-    def head_on_cosine(self, source_position_m) -> np.ndarray:
+    def head_on_cosine(self, source_position_m: ArrayLike) -> np.ndarray:
         r"""Head-on cosine :math:`\cos\eta_k = \hat o_k\cdot\hat s_k` of a point source.
 
         :math:`\hat s_k` is the unit vector from OM :math:`k` towards the
@@ -364,16 +397,17 @@ class DetectorArray:
         Returns
         -------
         (K,) array
+            :math:`\cos\eta_k` of every OM.
         """
         toward_source = np.asarray(source_position_m, float)[None, :] - self.positions_m
         toward_source /= np.linalg.norm(toward_source, axis=1)[:, None]
         return np.sum(self.orientations * toward_source, axis=1)
 
-    def angular_weight(self, source_position_m) -> np.ndarray:
+    def angular_weight(self, source_position_m: ArrayLike) -> np.ndarray:
         r"""Angular acceptance :math:`a(\cos\eta_k)` of every OM for a point source, shape ``(K,)``."""
         return np.asarray(self.angular_acceptance(self.head_on_cosine(source_position_m)), float)
 
-    def spectral_weight(self, wavelength_nm) -> np.ndarray:
+    def spectral_weight(self, wavelength_nm: ArrayLike) -> np.ndarray:
         r"""Spectral efficiency :math:`\varepsilon(\lambda)` at the wavelengths, nm; checked finite and nonnegative."""
         value = np.asarray(self.spectral_efficiency(np.asarray(wavelength_nm, float)), float)
         if not np.isfinite(value).all() or np.any(value < 0):

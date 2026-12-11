@@ -14,9 +14,9 @@ from pathlib import Path
 from time import perf_counter
 
 import numpy as np
+from lighthit.constants import C_VACUUM_M_PER_NS as C
 from numpy.polynomial.legendre import legvander
 
-C = 0.299792458
 
 
 def capture_ancestry(path, output):

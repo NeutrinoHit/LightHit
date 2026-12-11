@@ -42,9 +42,12 @@ tried ideas; these pages describe the code.
 ## Layers
 
 ```text
-constants.py, vmf.py, receiver.py            constants, direction spread, glass sphere
-sources.py, g4_source.py, hdf5_minimal.py      charged steps -> radiating elements
-model.py, medium.py, bgvd.py, geometry.py      medium, detector, BGVD adapter
+constants.py, _version.py, _memory.py,         base (docs/diagrams/base.md): constants,
+_portable.py, medium.py, model.py,             version, free memory, parameter
+receiver.py, geometry.py, vmf.py,              fingerprints, water, OMs, glass sphere,
+hdf5_minimal.py                                detector extent, direction spread, HDF5 reader
+sources.py, g4_source.py                       charged steps -> radiating elements
+bgvd.py                                        BGVD adapter
 angular.py, cache.py, directional.py, green.py RTE in k-space -> cached tables
 transport.py (+ _flash_receiver, readout)      TransportKernel: glass receiver, tables,
                                                flash, prompt

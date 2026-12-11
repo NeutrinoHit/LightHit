@@ -58,10 +58,7 @@ The water model, in the order in which a photon meets it:
 
    sets the speed of a light pulse, :math:`v_g = c/n_g`. The routes time
    the light at :math:`v_g` (:attr:`Medium.speed_m_per_ns`).
-   The Baikal model gives :math:`n` as a polynomial of degree 6 in
-   :math:`\lambda` and :math:`n_g` from the formula above;
-   ``tests/test_medium.py`` checks this relation on the stored model to
-   :math:`10^{-12}`.
+   ``tests/test_medium.py`` checks this relation on the stored Baikal model.
 4. **Spectral tables.** The Baikal water of the data bundle
    (``model/bgvd-model.npz``) tabulates :math:`\mu_a, \mu_s, n, n_g` on 26
    wavelengths from 350 to 600 nm in steps of 10 nm;
@@ -82,6 +79,12 @@ from dataclasses import dataclass
 
 from .constants import C_VACUUM_M_PER_NS
 
+#: Wavelength recorded for a one-band :class:`Medium` when none is given, nm.
+#: The one-band transport uses only :math:`\mu_a, \mu_s, g, n_g`; the
+#: wavelength labels the band and enters the keys of the stored tables.
+#: 450 nm lies inside the 350-600 nm of the Baikal tables (step 4).
+DEFAULT_WAVELENGTH_NM = 450.0
+
 
 @dataclass(frozen=True)
 class Medium:
@@ -100,7 +103,7 @@ class Medium:
     group_index : float
         Group index :math:`n_g > 0`.
     wavelength_nm : float
-        Wavelength :math:`\lambda` of the band, nm.
+        Wavelength :math:`\lambda` of the band, nm (:data:`DEFAULT_WAVELENGTH_NM`).
     provenance : str
         Where the numbers come from.
 
@@ -115,7 +118,7 @@ class Medium:
     scattering_per_m: float
     g: float
     group_index: float
-    wavelength_nm: float = 450.0
+    wavelength_nm: float = DEFAULT_WAVELENGTH_NM
     provenance: str = "user-specified"
 
     def __post_init__(self):
@@ -155,4 +158,5 @@ def synthetic_medium() -> Medium:
     >>> synthetic_medium().extinction_per_m
     0.092
     """
-    return Medium(0.07, 0.022, 0.9, 1.36, 450.0, "synthetic-near-baikal-not-calibration")
+    return Medium(absorption_per_m=0.07, scattering_per_m=0.022, g=0.9, group_index=1.36,
+                  wavelength_nm=450.0, provenance="synthetic-near-baikal-not-calibration")
