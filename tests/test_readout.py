@@ -10,14 +10,14 @@ def test_frequency_inversion_gaussian_delta():
     omega=np.linspace(0,5,2001); t0=12.;sigma=2.
     edges=np.arange(-4,30,1.)
     spectrum=np.exp(1j*omega*t0)[:,None]
-    actual=inverse_bins(omega,spectrum,edges,sigma)[0]
+    actual=inverse_bins(omega, spectrum, edges, sigma_ns=sigma)[0]
     expected=ndtr((edges[1:]-t0)/sigma)-ndtr((edges[:-1]-t0)/sigma)
     np.testing.assert_allclose(actual,expected,atol=5e-14)
 
 
 @pytest.mark.parametrize("omega,edges,sigma", [([0],[0,1],0),([.1,.2],[0,1],0),([0,.1],[1,0],0),([0,.1],[0,1],-1)])
 def test_invalid_readout(omega,edges,sigma):
-    with pytest.raises(ValueError):inverse_bins(omega,np.ones((len(omega),1)),edges,sigma)
+    with pytest.raises(ValueError):inverse_bins(omega, np.ones((len(omega), 1)), edges, sigma_ns=sigma)
 
 
 def _exponential_pulse(tau_ns, omega, edges):
@@ -45,7 +45,7 @@ def test_readout_grid_removes_the_copies_and_keeps_the_charge():
     spectrum, exact = _exponential_pulse(20., omega, edges)
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        bins = readout_bins(omega, spectrum, edges, readout)[0]
+        bins = readout_bins(omega, spectrum, edges, readout_omega=readout)[0]
     assert bins.sum() == pytest.approx(1., abs=1e-2)
     direct = inverse_bins(readout, _exponential_pulse(20., readout, edges)[0], edges)[0]
     assert np.abs(bins - direct).sum() < 1e-2
@@ -84,7 +84,37 @@ def test_kernel_transport_reads_out_on_the_readout_grid(tmp_path):
     for order in (1, 2):
         np.testing.assert_allclose(
             response.components_pe[:, :, order],
-            readout_bins(omega, relative[:, :, order], edges, readout), rtol=1e-12, atol=1e-15)
+            readout_bins(omega, relative[:, :, order], edges, readout_omega=readout), rtol=1e-12, atol=1e-15)
         ratio = (aliased.components_pe[:, :, order].sum(1)
                  / response.components_pe[:, :, order].sum(1))
         assert np.all(ratio > 2.5)
+
+
+def test_smeared_exponential_pulse_against_its_exact_bins():
+    """exp(-t/tau)/tau convolved with N(0, sigma): the exponentially modified Gaussian,
+    F(t) = Phi(t/sigma) - exp(-t/tau + sigma^2/(2 tau^2)) Phi(t/sigma - sigma/tau)."""
+    tau, sigma = 10.0, 2.0
+    omega = np.linspace(0.0, 5.0, 4001)
+    edges = np.arange(-10.0, 80.0, 2.5)
+    spectrum = (1 / (1 - 1j * omega * tau))[:, None]
+    cumulative = (ndtr(edges / sigma)
+                  - np.exp(-edges / tau + sigma**2 / (2 * tau**2)) * ndtr(edges / sigma - sigma / tau))
+    bins = inverse_bins(omega, spectrum, edges, sigma_ns=sigma)[0]
+    np.testing.assert_allclose(bins, np.diff(cumulative), atol=2e-7)
+
+
+def test_frequency_weights_are_the_trapezoid_rule():
+    from lighthit.readout import frequency_weights
+    omega = np.array([0.0, 0.1, 0.25, 0.7])
+    w = frequency_weights(omega)
+    np.testing.assert_allclose(w.sum(), 0.7, rtol=1e-15)
+    np.testing.assert_allclose(w @ omega**1, 0.7**2 / 2, rtol=1e-15)   # exact for lines
+
+
+def test_ballistic_bins_are_half_open_and_smear_to_the_normal_distribution():
+    from lighthit.readout import ballistic_bins
+    edges = np.array([0.0, 1.0, 2.0, 3.0])
+    np.testing.assert_array_equal(ballistic_bins(edges, front_ns=2.0, light=5.0), [0, 0, 5])
+    np.testing.assert_array_equal(ballistic_bins(edges, front_ns=3.0, light=5.0), [0, 0, 0])
+    smeared = ballistic_bins(edges, front_ns=1.5, light=2.0, sigma_ns=0.5)
+    np.testing.assert_allclose(smeared, 2.0 * np.diff(ndtr((edges - 1.5) / 0.5)), rtol=1e-15)
