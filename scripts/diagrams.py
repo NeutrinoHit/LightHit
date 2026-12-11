@@ -33,6 +33,7 @@ OUT = ROOT / "docs" / "diagrams"
 LAYERS: dict[str, list[str]] = {
     "base": ["constants", "_version", "_memory", "_portable", "medium", "model", "receiver",
              "geometry", "vmf", "hdf5_minimal"],
+    "sources": ["g4_source", "sources", "emission_cells"],
     "shower-nodes": ["shower_nodes"],
 }
 
