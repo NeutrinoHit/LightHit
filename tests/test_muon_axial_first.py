@@ -69,3 +69,15 @@ def test_first_source_is_validated():
                     dict(first_source='axial', first_axial_family_GeV=0.)]:
         with pytest.raises(ValueError):
             JointMuonConfig(**options)
+
+
+def test_packet_source_keeps_the_direction_spread():
+    """A packet of steps with ``direction_kappa`` keeps the spread of its own steps."""
+    import lighthit as lh
+    n = 5
+    elements = lh.SpectralLightElements(
+        np.zeros((n, 3)), np.tile([0.0, 0.0, 1.0], (n, 1)), np.ones(n), np.ones(n), np.zeros(n),
+        np.ones(n), np.arange(n, dtype=float), np.arange(n, dtype=float) + 1.0, np.arange(n),
+        np.zeros(n, int), 1.35, direction_kappa=np.arange(1.0, n + 1.0))
+    packet = SourcePacket("primary", np.array([3, 1]), 0)
+    np.testing.assert_array_equal(packet.source(elements).direction_kappa, [2.0, 4.0])
