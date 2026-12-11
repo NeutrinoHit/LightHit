@@ -7,9 +7,10 @@ checked without one is checked always.
 import numpy as np
 import pytest
 
-from lighthit.constants import FINE_STRUCTURE
-from lighthit.g4_source import (STEP_SPREAD, SourceContract, cherenkov_yield_per_m, load_event,
-                                lorentz_factor, radiating_fraction, step_light)
+from lighthit.constants import FRANK_TAMM_PREFACTOR_NM_PER_M
+from lighthit.g4_source import (STEP_NODES, STEP_SPREAD, STEP_WEIGHTS, SourceContract,
+                                cherenkov_yield_per_m, load_event, lorentz_factor,
+                                radiating_fraction, step_light)
 from lighthit.sources import G4Shower
 from lighthit.vmf import moments
 
@@ -96,7 +97,7 @@ def test_rows_give_the_integrated_light_of_their_steps():
     light = step_light(rows["beta"][:-1], rows["beta"][1:], rows["step_length_m"][1:], 1.35)
     path, mean = light.path_m, light.mean_inverse_beta2
     assert len(e) == 2                                   # the last step starts below the threshold
-    common = 2 * np.pi * FINE_STRUCTURE * 1e9 * path[:2]
+    common = FRANK_TAMM_PREFACTOR_NM_PER_M * path[:2]
     np.testing.assert_allclose(e.coefficient0, common, rtol=1e-15)
     np.testing.assert_allclose(e.coefficient2, -common * mean[:2], rtol=1e-15)
     np.testing.assert_allclose(e.beta, 1 / np.sqrt(mean[:2]), rtol=1e-15)
@@ -115,16 +116,58 @@ def rows_of_one_particle(beta, step_length_m, z_m):
 
 
 def test_a_beta_one_step_gives_the_frank_tamm_closed_form():
-    """beta = 1 along the step: dN/dlambda = 2 pi alpha t (1 - 1/n^2) / lambda^2 at every n."""
+    """beta = 1 along the step: dN/dlambda = K t (1 - 1/n^2) / lambda^2 at every n."""
     true_path_m = 0.37
     light = step_light(beta_before=np.array([1.0]), beta_after=np.array([1.0]),
                        true_path_m=np.array([true_path_m]), phase_index=1.35)
     assert light.path_m[0] == true_path_m and light.mean_inverse_beta2[0] == pytest.approx(1.0, abs=1e-15)
     steps = G4Shower.from_rows(rows_of_one_particle([1.0, 1.0], [0.0, true_path_m], [0.0, 0.3])).elements
     for wavelength_nm, n in ((350.0, 1.36), (480.0, 1.34), (610.0, 1.33)):
-        closed = 2 * np.pi * FINE_STRUCTURE * 1e9 * true_path_m * (1 - 1 / n ** 2) / wavelength_nm ** 2
+        closed = FRANK_TAMM_PREFACTOR_NM_PER_M * true_path_m * (1 - 1 / n ** 2) / wavelength_nm ** 2
         got = steps.photon_density_per_nm([wavelength_nm], [n])[0, 0]
         assert got == pytest.approx(closed, rel=1e-14)
+
+
+def mean_inverse_beta2_closed_form(gamma0, gamma_end):
+    """<1/beta^2> = 1 + [1/2 ln((gamma - 1)/(gamma + 1))] from gamma0 to gamma_end, over gamma_end - gamma0."""
+    def primitive(gamma):
+        return 0.5 * np.log((gamma - 1.0) / (gamma + 1.0))
+    return 1.0 + (primitive(gamma_end) - primitive(gamma0)) / (gamma_end - gamma0)
+
+
+def test_the_step_quadrature_against_the_closed_form():
+    """The 16 nodes against the closed form, the bounds stated in the g4_source docstring.
+
+    Steps from gamma0 that cross the threshold of n = 1.30-1.40 (gamma_end =
+    gamma_threshold), and steps that end above it.
+    """
+    worst, worst_light = 0.0, 0.0
+    for n in np.linspace(1.30, 1.40, 11):
+        gamma_threshold = 1 / np.sqrt(1 - 1 / n ** 2)
+        gamma0 = np.logspace(np.log10(gamma_threshold * 1.0001), 8, 4000)
+        beta0 = np.sqrt(1 - 1 / gamma0 ** 2)
+        light = step_light(beta_before=beta0, beta_after=np.full_like(beta0, 0.5),
+                           true_path_m=np.ones_like(beta0), phase_index=n)
+        closed = mean_inverse_beta2_closed_form(gamma0, gamma_threshold)
+        error = light.mean_inverse_beta2 / closed - 1
+        assert np.all(error <= 1e-12)                      # the nodes are never high
+        assert np.all(np.abs(error[gamma0 <= 10]) < 2e-7)
+        worst = min(worst, error.min())
+        light_error = (1 - light.mean_inverse_beta2 / n ** 2) / (1 - closed / n ** 2) - 1
+        worst_light = max(worst_light, light_error.max())
+        for end_fraction in (0.5, 0.9):                   # steps that end above the threshold
+            gamma_end = gamma_threshold + (gamma0 - gamma_threshold) * end_fraction
+            g = gamma0[:, None] + (gamma_end - gamma0)[:, None] * STEP_NODES
+            nodes = np.sum(STEP_WEIGHTS / (1 - 1 / g ** 2), axis=1)
+            assert np.all(np.abs(nodes / mean_inverse_beta2_closed_form(gamma0, gamma_end) - 1) < 6.8e-4)
+    assert -6.8e-4 < worst < -6.7e-4                     # at n = 1.40, gamma0 about 355
+    assert 7.1e-4 < worst_light < 7.2e-4
+    gamma_threshold = 1 / np.sqrt(1 - 1 / 1.35 ** 2)
+    for gamma0, expected in ((30.0, -1.8e-5), (100.0, -2.7e-4), (1000.0, -4.6e-4)):
+        light = step_light(beta_before=np.array([np.sqrt(1 - 1 / gamma0 ** 2)]),
+                           beta_after=np.array([0.5]), true_path_m=np.array([1.0]), phase_index=1.35)
+        error = light.mean_inverse_beta2[0] / mean_inverse_beta2_closed_form(gamma0, gamma_threshold) - 1
+        assert error == pytest.approx(expected, rel=0.03)
 
 
 def test_a_step_of_constant_beta_has_its_own_inverse_beta_squared():

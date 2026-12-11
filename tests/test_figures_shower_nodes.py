@@ -14,7 +14,7 @@ def test_every_step_draws():
     steps = synthetic_shower(size=3000)
     config = sn.NodeConfig()
     n_phase = float(steps.reference_phase_index)
-    light = sn.light_at_reference_index(steps)
+    light = steps.light_at_reference_index()
     axis = sn.ShowerAxis.of(steps.subset(light > 0))
     placed = sn.place_steps_on_axis(steps, axis, config.slice_m, config.basis.beta_edges,
                                     n_phase=n_phase, n_group=GROUP_INDEX)

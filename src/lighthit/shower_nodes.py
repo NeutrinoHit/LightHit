@@ -410,7 +410,7 @@ def shower_nodes(elements, *, group_index, config=None, axis=None, receivers_m=N
         config = NodeConfig()
     basis = config.basis
     n_phase = float(elements.reference_phase_index)
-    light = light_at_reference_index(elements)
+    light = elements.light_at_reference_index()
 
     # 1. axis
     if axis is None:
@@ -440,19 +440,6 @@ def shower_nodes(elements, *, group_index, config=None, axis=None, receivers_m=N
         nodes = SpectralLightElements.joined(nodes, elements.subset(kept.any))
     slices = len(np.unique(placed.slice_index[used]))
     return nodes, dict(info, nodes=len(table.light), slices=slices)
-
-
-def light_at_reference_index(elements):
-    r"""Light :math:`w` of every element at its reference phase index :math:`n`.
-
-    The photon yield per nanometre is
-    :math:`\lambda^{-2}\,(c_0 + c_2/n(\lambda)^2)`
-    (:class:`lighthit.sources.SpectralLightElements`). At the reference
-    index the bracket is :math:`w = c_0 + c_2/n^2`. It is zero at the
-    Cherenkov threshold and negative below it.
-    """
-    n_phase = float(elements.reference_phase_index)
-    return elements.coefficient0 + elements.coefficient2 / n_phase ** 2
 
 
 def place_steps_on_axis(elements, axis, slice_m, beta_edges, *, n_phase, n_group):

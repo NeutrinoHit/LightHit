@@ -69,7 +69,7 @@ def chord_over_path(steps: G4Steps, *, ax: Axes | None = None) -> Figure:
 
 def radiating_share(steps: G4Steps, light: StepLight, *,
                     phase_index: float, ax: Axes | None = None) -> Figure:
-    r"""Step 2: radiating share :math:`L/t` of every step against :math:`\beta` at its start.
+    r"""Step 2: radiating share :math:`L/t` of every step against its Lorentz factor :math:`\gamma_0` at the start.
 
     Steps that start above the threshold :math:`\gamma_{th}` and end below
     it radiate on a part of their path. The axis shows
@@ -150,7 +150,7 @@ def beta_distribution(elements: SpectralLightElements, *,
     """
     figure, ax = new_axes(ax)
     n = float(elements.reference_phase_index)
-    light = elements.coefficient0 + elements.coefficient2 / n ** 2
+    light = elements.light_at_reference_index()
     ax.hist(elements.beta, bins=np.linspace(1.0 / n, 1.0, bins + 1), weights=light,
             histtype="stepfilled", alpha=0.6)
     ax.axvline(1.0 / n, color="tab:red", label=rf"threshold $1/n$, n = {n:g}")
@@ -237,8 +237,7 @@ def light_along_axis(elements: SpectralLightElements, *,
     figure, ax = new_axes(ax)
     axis = light_axis(elements)
     along_m = (elements.midpoints_m - axis.centre_m) @ axis.direction
-    n = float(elements.reference_phase_index)
-    light = elements.coefficient0 + elements.coefficient2 / n ** 2
+    light = elements.light_at_reference_index()
     edges_m = np.arange(np.floor(along_m.min() / slice_m), np.floor(along_m.max() / slice_m) + 2) * slice_m
     ax.hist(along_m, bins=edges_m, weights=light, histtype="step")
     ax.set_xlabel(r"$s$ along the light axis, m")

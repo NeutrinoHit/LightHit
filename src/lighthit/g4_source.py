@@ -38,6 +38,7 @@ symbol                            name in the code                    meaning, u
 :math:`\langle\beta^{-2}\rangle`  ``mean_inverse_beta2``              mean of :math:`1/\beta^2` over :math:`L`
 :math:`c_0, c_2`                  ``coefficient0``, ``coefficient2``  spectral coefficients, photons nm
 :math:`\alpha`                    ``FINE_STRUCTURE``                  fine-structure constant
+:math:`K`                         ``FRANK_TAMM_PREFACTOR_NM_PER_M``   :math:`2\pi\alpha\cdot 10^9`, nm/m
 :math:`r'`                                                            mean resultant :math:`\langle\cos\theta\rangle` of the vMF
 :math:`\kappa`                    ``kappa``                           vMF concentration
 :math:`u`                                                             :math:`1 - s/t`
@@ -64,49 +65,79 @@ Method
            \end{cases}
 
 3. **Light** (:func:`step_light`). The Frank-Tamm number of photons per
-   unit path and wavelength of a particle of charge one is
+   unit path and wavelength of a particle of charge one is (I. M. Frank,
+   I. E. Tamm, Dokl. Akad. Nauk SSSR 14 (1937); J. D. Jackson, *Classical
+   Electrodynamics*, 3rd ed., section 13.5)
 
    .. math::
        \frac{d^2N}{d\ell\, d\lambda} = \frac{2\pi\alpha}{\lambda^2}
            \left(1 - \frac{1}{\beta^2 n^2(\lambda)}\right).
 
    With :math:`\lambda` in nm and :math:`\ell` in m the factor is
-   :math:`2\pi\alpha\cdot 10^9`. Integrated over the radiating path
-   :math:`L = f t`:
+   :math:`K = 2\pi\alpha\cdot 10^9`
+   (:data:`lighthit.constants.FRANK_TAMM_PREFACTOR_NM_PER_M`). Integrated
+   over the radiating path :math:`L = f t`:
 
    .. math::
        \frac{dN}{d\lambda} = \lambda^{-2}\left(c_0 + \frac{c_2}{n^2(\lambda)}\right),
-       \qquad c_0 = 2\pi\alpha\cdot 10^9\, L, \qquad
+       \qquad c_0 = K L, \qquad
        c_2 = -c_0 \langle\beta^{-2}\rangle,
 
    .. math::
        \langle\beta^{-2}\rangle = \frac{1}{L}\int_0^L \frac{d\ell}{1 - 1/\gamma(\ell)^2}
-       = \int_0^1 \frac{dx}{1 - 1/(\gamma_0 + (\gamma_e - \gamma_0)x)^2},
+       = \frac{1}{\gamma_e - \gamma_0}\int_{\gamma_0}^{\gamma_e}
+           \frac{\gamma^2\, d\gamma}{\gamma^2 - 1}
+       = 1 + \frac{1}{\gamma_e - \gamma_0}
+           \left[\frac12 \ln\frac{\gamma - 1}{\gamma + 1}\right]_{\gamma_0}^{\gamma_e},
 
    :math:`\gamma_e = \gamma_0 + (\gamma_1 - \gamma_0) f` the Lorentz factor
-   where the radiation stops; the integral is taken with 16 Gauss-Legendre
-   nodes on [0, 1] (:data:`STEP_NODES`). The index :math:`n(\lambda)` does
-   not depend on :math:`\ell`, so the two coefficients hold for every
-   wavelength; the effective velocity of the step is
-   :math:`\beta = \langle\beta^{-2}\rangle^{-1/2}`. A step that does not
-   radiate has :math:`L = 0` and :math:`\langle\beta^{-2}\rangle = 1`.
+   where the radiation stops. The code takes the integral with 16
+   Gauss-Legendre nodes on [0, 1] (:data:`STEP_NODES`) in place of the closed
+   form; the error is measured in
+   ``test_the_step_quadrature_against_the_closed_form``: for steps that
+   cross the threshold of :math:`n` = 1.30-1.40 the nodes give
+   :math:`\langle\beta^{-2}\rangle` low by less than 2e-7 for
+   :math:`\gamma_0 \le 10`, by 1.8e-5 at :math:`\gamma_0 = 30` and by up to
+   6.8e-4 at :math:`\gamma_0` = 350-440; the light :math:`c_0 + c_2/n^2` of
+   such a step is then high by up to 7.2e-4. The effective velocity of the
+   step is :math:`\beta = \langle\beta^{-2}\rangle^{-1/2}`. A step that does
+   not radiate has :math:`L = 0` and :math:`\langle\beta^{-2}\rangle = 1`.
+
+   The radiating part is cut at the threshold of one index, the largest of
+   the medium. At a wavelength with a smaller :math:`n(\lambda)` the end of
+   the radiating part, where :math:`\beta n(\lambda) < 1`, is inside
+   :math:`L` and adds negative light to :math:`c_0 + c_2/n^2(\lambda)`; the
+   coefficients are exact only at the index of the threshold.
 4. **Spread of the direction** (:class:`StepSpread`). The chord is the
    integral of the particle direction :math:`\hat d(\ell)` along the step,
    :math:`s\,\hat m = \int_0^t \hat d\, d\ell`, so :math:`s/t` is the mean
    of :math:`\cos\theta` between :math:`\hat d` and the chord: the mean
-   resultant :math:`r'` of the directions inside the step. For small angles
-   :math:`1 - \cos\theta \approx \theta^2/2`, so the mean squared
-   multiple-scattering angle per transverse axis is
-   :math:`\theta_0^2 = \langle\theta^2\rangle/2 \approx 1 - s/t`. The light
-   is emitted by the steps at their photon-weighted directions, and the
-   spread :math:`1 - s/t` overcorrects; the fitted spread is
+   resultant :math:`r'` of the directions inside the step about the chord,
+   :math:`1 - r' = u = 1 - s/t` exactly. For a Gaussian random walk of the
+   direction (small angles, projected angles :math:`\theta_x(\ell),
+   \theta_y(\ell)` with independent increments, variance
+   :math:`\theta_0^2\,\ell/t` per axis, :math:`\theta_0` the projected rms
+   angle at the end of the step, as in the Highland formula of the PDG):
+   :math:`1 - \cos\theta \approx \theta^2/2` about the mean direction
+   :math:`\bar\theta = \frac1t\int_0^t \theta\, d\ell`, and for a Wiener
+   process :math:`W` on [0, 1],
+   :math:`E\int_0^1 (W - \bar W)^2 = \tfrac12 - \tfrac13 = \tfrac16`, so
+
+   .. math::
+       1 - \frac{s}{t} \approx \frac12 \cdot 2 \cdot \frac{\theta_0^2}{6}
+           = \frac{\theta_0^2}{6}.
+
+   The light of a step is not spread with this geometric :math:`u`: an
+   empirical factor :math:`g(u) < 1` gives the spread
 
    .. math::
        1 - r' = g(u)\, u, \qquad u = 1 - s/t, \qquad
        g(u) = b + a\, \mathrm{clip}\!\left(\frac{\log_{10}(u/u_0)}{D}, 0, 1\right),
 
-   and the step direction is a vMF of :math:`r'` about the chord,
-   :math:`\kappa` from :func:`lighthit.vmf.kappa_of_spread`.
+   (:class:`StepSpread`), and the step direction is a von Mises-Fisher
+   distribution (R. A. Fisher, Proc. R. Soc. Lond. A 217 (1953) 295) of
+   mean resultant :math:`r'` about the chord, :math:`\kappa` from
+   :func:`lighthit.vmf.kappa_of_spread`.
 
 The step light of the C++ light sink of lighthit-g4 (``cpp/light_sink.cpp``,
 ``step_light`` and ``step_spread``) is the same formula; see
@@ -128,15 +159,22 @@ from .constants import C_VACUUM_M_PER_NS, FINE_STRUCTURE
 from .hdf5_minimal import read_dataset
 from .vmf import kappa_of_spread
 
-__all__ = ["G4Steps", "StepLight", "StepSpread", "STEP_SPREAD", "STEP_NODES", "STEP_WEIGHTS",
+__all__ = ["REFERENCE_PHASE_INDEX", "G4Steps", "StepLight", "StepSpread", "STEP_SPREAD", "STEP_NODES", "STEP_WEIGHTS",
            "steps_of_rows", "lorentz_factor", "radiating_fraction", "step_light",
            "SourceContract", "LightElements", "cherenkov_yield_per_m", "load_event"]
 
 #: Number of Gauss-Legendre nodes of the step integral of :math:`1/\beta^2`.
-#: On the steps of ``tests/test_g4_source.py`` (beta 0.6 to 0.99999) the
-#: integral agrees with a midpoint sum of 400001 points to 1e-5
-#: (``test_step_light_integrates_frank_tamm_along_the_step``).
+#: Its error against the closed form is in the module docstring, step 3
+#: (``test_the_step_quadrature_against_the_closed_form``); the lighthit-g4
+#: light sink uses the same nodes.
 STEP_NODE_COUNT = 16
+
+#: Default reference phase index :math:`n_{ref}` of the sources, the value of
+#: the first version. It sets only the frozen cone and the threshold of the
+#: Geant4 steps; the spectral routes take the cone of :math:`n(\lambda)` and
+#: pass the largest phase index of their medium as the threshold
+#: (docs/sources-and-models.md, "Reading Geant4 steps").
+REFERENCE_PHASE_INDEX = 1.35
 
 _NODES, _WEIGHTS = np.polynomial.legendre.leggauss(STEP_NODE_COUNT)
 #: Gauss-Legendre nodes on [0, 1].
@@ -360,10 +398,19 @@ def step_light(beta_before: np.ndarray, beta_after: np.ndarray, true_path_m: np.
             \frac{1}{1 - 1/\gamma_k^2}, \qquad
         \gamma_k = \gamma_0 + (\gamma_e - \gamma_0)\, x_k,
 
-    :math:`x_k, w_k` = :data:`STEP_NODES`, :data:`STEP_WEIGHTS`. The spectral
-    coefficients of a step are then :math:`c_0 = 2\pi\alpha\cdot 10^9 L` and
-    :math:`c_2 = -c_0\langle\beta^{-2}\rangle`, exactly for every phase
-    index (module docstring, step 3).
+    :math:`x_k, w_k` = :data:`STEP_NODES`, :data:`STEP_WEIGHTS`, in place of
+    the closed form
+
+    .. math::
+        \langle\beta^{-2}\rangle = 1 + \frac{1}{\gamma_e - \gamma_0}
+            \left[\frac12 \ln\frac{\gamma - 1}{\gamma + 1}\right]_{\gamma_0}^{\gamma_e}
+
+    (low by up to 6.8e-4 for steps that cross the threshold; module
+    docstring, step 3). The spectral coefficients of a step are then
+    :math:`c_0 = K L` and :math:`c_2 = -c_0\langle\beta^{-2}\rangle`. They
+    hold at the index ``phase_index`` of the threshold; at a smaller
+    :math:`n(\lambda)` the end of :math:`L` where :math:`\beta n(\lambda) < 1`
+    adds negative light.
 
     Parameters
     ----------
@@ -439,15 +486,19 @@ class StepSpread:
         g(u) = \mathrm{base} + \mathrm{slope}\cdot
             \mathrm{clip}\!\left(\frac{\log_{10}(u/\mathrm{onset})}{\mathrm{decades}}, 0, 1\right).
 
-    :math:`g = 1` would take the multiple-scattering angle
-    :math:`\theta_0^2 \approx 1 - s/t` of the module docstring as it is; the
-    photon directions of steps limited to 0.02 mm need less. The defaults
-    were fitted to Geant4 electrons of 0.5-100 MeV and e- showers of 1 and
-    10 GeV in water: the half L1 difference of the light in the cosine to the
-    primary is 1.9-2.1 % for chords and 0.46-0.66 % with this spread
-    (docs/direct-ring.md, "Emission cells"). The lighthit-g4 light sink
-    receives the same four numbers in its plan
-    (:class:`lighthit.streamed.StreamPlan`).
+    :math:`g = 1` would spread the light of a step as the directions of the
+    particle about the chord (:math:`1 - r' = 1 - s/t`, module docstring,
+    step 4). :math:`g` is an empirical fit, from the measurement of 2026-12
+    documented in docs/direct-ring.md, "Emission cells": per bin of
+    :math:`u` the factor that makes the light of default Geant4 steps,
+    spread by this vMF, closest to that of Geant4 steps limited to 0.02 mm
+    (half the L1 distance of the light-normalised histograms of the photon
+    cosine to the primary), for electrons of 0.5-100 MeV and e- showers of 1
+    and 10 GeV in water, gave :math:`g` = 0.4-0.65; the four numbers below
+    are a smooth form of the fitted values. For e- showers of 1 and 10 GeV
+    the half L1 distance is 1.9-2.1 % with the chords and 0.46-0.66 % with
+    this spread. The lighthit-g4 light sink receives the same four numbers
+    in its plan (:class:`lighthit.streamed.StreamPlan`).
 
     Attributes
     ----------
@@ -507,8 +558,8 @@ class StepSpread:
 
         Example
         -------
-        >>> STEP_SPREAD.kappa(np.array([1.0, 0.999, 0.9]))
-        array([        inf, 2500.        ,   15.38461538])
+        >>> STEP_SPREAD.kappa(np.array([1.0, 0.999, 0.9])).round(4).tolist()
+        [inf, 2500.0, 15.3846]
         """
         return kappa_of_spread(self(chord_over_path))
 
@@ -574,8 +625,8 @@ class SourceContract:
     Attributes
     ----------
     phase_index : float
-        Phase index :math:`n` of the threshold and the cone; 1.35 is the
-        reference index of :class:`lighthit.sources.SpectralLightElements`.
+        Phase index :math:`n` of the threshold and the cone;
+        :data:`REFERENCE_PHASE_INDEX` by default.
     wavelength_low_nm, wavelength_high_nm : float
         The band, nm. The photon count of another band follows by the factor
         :math:`1/\\lambda_{lo} - 1/\\lambda_{hi}`
@@ -583,7 +634,7 @@ class SourceContract:
     speed_of_light_m_per_ns : float
         :math:`c`, m/ns.
     """
-    phase_index: float = 1.35
+    phase_index: float = REFERENCE_PHASE_INDEX
     wavelength_low_nm: float = 400.0
     wavelength_high_nm: float = 500.0
     speed_of_light_m_per_ns: float = C_VACUUM_M_PER_NS
@@ -604,10 +655,10 @@ class SourceContract:
         return {"phase_index": self.phase_index,
                 "wavelength_low_nm": self.wavelength_low_nm,
                 "wavelength_high_nm": self.wavelength_high_nm,
-                "yield_definition": "Frank-Tamm over the stated band, per metre "
-                                    "of the stored true path length",
+                "yield_definition": "Frank-Tamm over the stated band along the radiating "
+                                    "part of the stored true path (gamma linear in the path)",
                 "emission_line": "chord between the two stored vertices",
-                "beta": "physical beta of the step, averaged over its two ends",
+                "beta": "effective beta of the step, <1/beta^2>^(-1/2) over its radiating part",
                 "time": "linear along the chord between the two stored times"}
 
 

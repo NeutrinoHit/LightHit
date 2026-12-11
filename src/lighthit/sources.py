@@ -24,7 +24,8 @@ symbol                name in the code                    meaning, unit
 :math:`n_{ref}`       ``reference_phase_index``           phase index of the frozen cone
 :math:`\beta`         ``beta``                            effective velocity of an element, v/c
 :math:`c_0, c_2`      ``coefficient0``, ``coefficient2``  spectral coefficients, photons nm
-:math:`w`                                                 light at :math:`n_{ref}`, :math:`c_0 + c_2/n_{ref}^2`
+:math:`K`             ``FRANK_TAMM_PREFACTOR_NM_PER_M``   :math:`2\pi\alpha\cdot 10^9`, nm/m
+:math:`w`             ``light_at_reference_index``        light at :math:`n_{ref}`, :math:`c_0 + c_2/n_{ref}^2`
 :math:`\mathbf{x}_i`  ``midpoints_m``                     midpoint of element :math:`i`, m
 :math:`\hat a`        ``direction``                       axis of a source
 :math:`n_g`           ``group_index``                     group index
@@ -39,7 +40,7 @@ Method
 
    .. math::
        \frac{dN}{d\lambda} = \lambda^{-2}\left(c_0 + \frac{c_2}{n(\lambda)^2}\right),
-       \qquad c_0 = 2\pi\alpha\cdot 10^9 L, \qquad c_2 = -c_0\langle\beta^{-2}\rangle,
+       \qquad c_0 = K L, \qquad c_2 = -c_0\langle\beta^{-2}\rangle,
 
    :math:`L` the radiating path in m and :math:`\lambda` in nm. The bracket
    is zero at the threshold :math:`\beta n = 1` and negative below it; the
@@ -68,16 +69,18 @@ from typing import Callable
 import numpy as np
 from numpy.typing import ArrayLike
 
-from .constants import C_VACUUM_M_PER_NS, FINE_STRUCTURE
-from .g4_source import STEP_SPREAD, LightElements, SourceContract, step_light, steps_of_rows
+from .constants import C_VACUUM_M_PER_NS, FRANK_TAMM_PREFACTOR_NM_PER_M
+from .g4_source import (REFERENCE_PHASE_INDEX, STEP_SPREAD, LightElements, SourceContract,
+                        step_light, steps_of_rows)
 from .hdf5_minimal import read_dataset
+from .track_arrival import earliest_arrival_ns
 
-#: Default reference phase index :math:`n_{ref}` of the sources, the value of
-#: the first version. It sets only the frozen cone and the threshold of the
-#: Geant4 steps; the spectral routes take the cone of :math:`n(\lambda)` and
-#: pass the largest phase index of their medium as the threshold
-#: (docs/sources-and-models.md, "Reading Geant4 steps").
-REFERENCE_PHASE_INDEX = 1.35
+#: A unit vector :math:`\hat s` is crossed with :math:`\hat x` to get a normal
+#: to it unless :math:`|s_x|` exceeds this value, then with :math:`\hat y`; so
+#: :math:`|\hat s\times\hat h| \ge \sqrt{1 - 0.9^2} = 0.44` and the
+#: normalisation is well conditioned (:func:`_rotation_between`,
+#: :func:`lighthit.emission_cells.transverse_basis`).
+PARALLEL_COSINE = 0.9
 
 #: Band written into the :class:`~lighthit.g4_source.SourceContract` of a
 #: field, nm. Only provenance: the photons of a field are the coefficient of
@@ -191,7 +194,7 @@ def _rotation_between(source, target) -> np.ndarray:
     if np.isclose(cosine, -1.0, atol=1e-14):
         # half turn about e normal to s: e from s x (x or y, the one less parallel to s)
         helper = np.array([1.0, 0.0, 0.0])
-        if abs(float(source @ helper)) > 0.9:
+        if abs(float(source @ helper)) > PARALLEL_COSINE:
             helper = np.array([0.0, 1.0, 0.0])
         axis = np.cross(source, helper)
         axis /= np.linalg.norm(axis)
@@ -431,6 +434,29 @@ class SpectralLightElements:
         """Unit principal axis of the light (:func:`light_axis`)."""
         return light_axis(self).direction
 
+    def light_at_reference_index(self) -> np.ndarray:
+        r"""Light :math:`w = c_0 + c_2/n_{ref}^2` of every element at the reference index.
+
+        The photons per nm are :math:`\lambda^{-2}(c_0 + c_2/n(\lambda)^2)`;
+        at :math:`n_{ref}` the bracket is :math:`w`, zero at the Cherenkov
+        threshold :math:`\beta n_{ref} = 1` and negative below it.
+
+        Returns
+        -------
+        (N,) array
+            :math:`w`, photons nm.
+
+        Example
+        -------
+        A track of 1 m with beta = 1: :math:`K(1 - 1/1.35^2)`.
+
+        >>> track = CherenkovTrack.centered([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], 1.0)
+        >>> track.to_elements(step_m=1.0).light_at_reference_index().round(1).tolist()
+        [20692528.8]
+        """
+        n_phase = float(self.reference_phase_index)
+        return self.coefficient0 + self.coefficient2 / n_phase ** 2
+
     def photon_density_per_nm(self, wavelength_nm: np.ndarray,
                               phase_index: np.ndarray) -> np.ndarray:
         r"""Photons per nm of every element at every wavelength.
@@ -456,7 +482,7 @@ class SpectralLightElements:
 
         Example
         -------
-        A track of 1 m with beta = 1 at 400 nm and n = 1.35: :math:`2\pi\alpha\cdot 10^9
+        A track of 1 m with beta = 1 at 400 nm and n = 1.35: :math:`K
         (1 - 1/1.35^2)/400^2` photons per nm.
 
         >>> track = CherenkovTrack.centered([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], 1.0)
@@ -772,25 +798,7 @@ class CherenkovTrack:
                             group_index: float) -> np.ndarray:
         r"""Earliest time at which light of the track can reach each receiver.
 
-        Light emitted at the distance :math:`\ell` along the track reaches a
-        receiver at the distance :math:`b` from the track line and the
-        coordinate :math:`a` along it at
-
-        .. math::
-            T(\ell) = t_0 + \frac{\ell}{\beta c}
-                + \frac{n_g}{c}\sqrt{b^2 + (a - \ell)^2} .
-
-        :math:`T'(\ell) = 0` gives
-        :math:`(a - \ell)/\sqrt{b^2 + (a - \ell)^2} = r`,
-        :math:`r = 1/(\beta n_g)`, so
-
-        .. math::
-            \ell^* = a - \frac{b\, r}{\sqrt{1 - r^2}},
-
-        clipped to :math:`[0, L]`. For :math:`r \ge 1` (:math:`\beta n_g \le 1`)
-        :math:`T'(\ell) \ge (1/\beta - n_g)/c \ge 0`: the earliest light leaves
-        the start, :math:`\ell^* = 0`. This is a time origin, not a detector
-        timing response.
+        :func:`lighthit.track_arrival.earliest_arrival_ns` for this track.
 
         Parameters
         ----------
@@ -802,7 +810,7 @@ class CherenkovTrack:
         Returns
         -------
         (R,) array
-            :math:`T(\ell^*)`, ns.
+            Earliest arrival, ns.
 
         Example
         -------
@@ -812,40 +820,16 @@ class CherenkovTrack:
         >>> track.earliest_arrival_ns([[0.0, 0.0, 11.0]], 1.0).round(6).tolist()
         [36.69205]
         """
-        receivers = np.atleast_2d(np.asarray(receiver_positions_m, float))
-        if (receivers.ndim != 2 or receivers.shape[1] != 3
-                or not np.isfinite(receivers).all()):
-            raise ValueError("receiver_positions_m must be finite (N,3)")
-        if (not np.isfinite(group_index) or group_index <= 0
-                or not np.isfinite(self.beta) or self.beta <= 0):
-            raise ValueError("group_index and beta must be finite and positive")
-        direction = _unit_vector(self.direction, "direction")
-        start = np.asarray(self.start_m, float)
-
-        # coordinate a along the track and distance b from its line
-        relative = receivers - start[None, :]
-        along = relative @ direction
-        transverse = relative - along[:, None] * direction
-        impact = np.linalg.norm(transverse, axis=1)
-
-        # stationary point l* = a - b r / sqrt(1 - r^2), r = 1/(beta n_g), clipped to the track
-        ratio = 1.0 / (self.beta * float(group_index))
-        if ratio >= 1.0:
-            emission_distance = np.zeros(len(receivers))
-        else:
-            stationary = along - impact * ratio / np.sqrt(1.0 - ratio ** 2)
-            emission_distance = np.clip(stationary, 0.0, float(self.length_m))
-
-        # T(l*) = t0 + l*/(beta c) + n_g |y - x(l*)| / c
-        distance = np.sqrt(impact ** 2 + (along - emission_distance) ** 2)
-        return (self.time_ns + emission_distance / (self.beta * C_VACUUM_M_PER_NS)
-                + distance * float(group_index) / C_VACUUM_M_PER_NS)
+        return earliest_arrival_ns(
+            start_m=self.start_m, direction=_unit_vector(self.direction, "direction"),
+            length_m=self.length_m, beta=self.beta, time_ns=self.time_ns,
+            receiver_positions_m=receiver_positions_m, group_index=group_index)
 
     def to_elements(self, *, step_m: float = TRACK_ELEMENT_M) -> SpectralLightElements:
         r"""The track as equal elements of at most ``step_m``.
 
-        :math:`K = \lceil L/\mathrm{step} \rceil` elements of length
-        :math:`\Delta = L/K`, each with :math:`c_0 = 2\pi\alpha\cdot 10^9\Delta`
+        :math:`M = \lceil L/\mathrm{step} \rceil` elements of length
+        :math:`\Delta = L/M`, each with :math:`c_0 = K\Delta`
         and :math:`c_2 = -c_0/\beta^2`; element :math:`k` starts at
         :math:`k\Delta` and at :math:`t_0 + k\Delta/(\beta c)`.
 
@@ -873,8 +857,8 @@ class CherenkovTrack:
         points = start[None, :] + offset[:, None] * direction[None, :]
         beta = np.full(count, self.beta)
 
-        # c0 = 2 pi alpha 1e9 Delta, c2 = -c0 / beta^2
-        coefficient0 = 2 * np.pi * FINE_STRUCTURE * 1e9 * length
+        # c0 = K Delta, c2 = -c0 / beta^2
+        coefficient0 = FRANK_TAMM_PREFACTOR_NM_PER_M * length
         times = self.time_ns + offset / (self.beta * C_VACUUM_M_PER_NS)
         return SpectralLightElements(
             start_m=points,
@@ -994,7 +978,7 @@ class G4Shower:
 
         1. steps of the rows (:func:`lighthit.g4_source.steps_of_rows`);
         2-3. light of each step (:func:`lighthit.g4_source.step_light`):
-           :math:`c_0 = 2\pi\alpha\cdot 10^9 L`,
+           :math:`c_0 = K L`,
            :math:`c_2 = -c_0\langle\beta^{-2}\rangle`,
            :math:`\beta = \langle\beta^{-2}\rangle^{-1/2}`;
         4. spread of the direction, :math:`\kappa` of
@@ -1039,7 +1023,7 @@ class G4Shower:
         light = step_light(beta_before=steps.beta_before, beta_after=steps.beta_after,
                            true_path_m=steps.true_path_m, phase_index=reference_phase_index)
         kept = np.flatnonzero((steps.chord_length_m > 0) & (light.path_m > 0))
-        coefficient0 = 2 * np.pi * FINE_STRUCTURE * 1e9 * light.path_m[kept]
+        coefficient0 = FRANK_TAMM_PREFACTOR_NM_PER_M * light.path_m[kept]
         length_m = steps.chord_length_m[kept]
 
         # 4. spread of the direction from s/t
@@ -1098,7 +1082,7 @@ class SyntheticShower:
         The elements sit at :math:`z_k`, equally spaced over
         :math:`\pm 3\sigma_z`, with the shares
         :math:`p_k \propto e^{-z_k^2/2\sigma_z^2}` of the charged track length
-        :math:`T`: :math:`c_{0,k} = 2\pi\alpha\cdot 10^9\, T p_k`,
+        :math:`T`: :math:`c_{0,k} = K\, T p_k`,
         :math:`c_{2,k} = -c_{0,k}/\beta^2`. Their transverse offsets are
         Gaussian of :math:`\sigma_\perp`, their directions Gaussian of
         :data:`SYNTHETIC_DIRECTION_SIGMA_RAD` about the axis; the time is
@@ -1161,8 +1145,8 @@ class SyntheticShower:
         segment_length = max(SYNTHETIC_SHORTEST_ELEMENT_M, 6 * longitudinal_sigma_m / len(z))
         length = np.full(len(z), segment_length)
 
-        # c0 = 2 pi alpha 1e9 T p_k, c2 = -c0 / beta^2
-        coefficient0 = 2 * np.pi * FINE_STRUCTURE * 1e9 * charged_track_length_m * share
+        # c0 = K T p_k, c2 = -c0 / beta^2
+        coefficient0 = FRANK_TAMM_PREFACTOR_NM_PER_M * charged_track_length_m * share
         time = (z - z.min()) / (beta * C_VACUUM_M_PER_NS)
         raw = SpectralLightElements(
             start_m=start,

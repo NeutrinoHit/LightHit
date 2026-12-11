@@ -37,16 +37,28 @@ lighthit-g4). The method is in the docstring of `lighthit.g4_source`:
    linear in the true path between the values given by the betas of the two
    rows; the step radiates up to the point where `beta * reference_phase_index`
    reaches 1. A step whose start is below the threshold gives no light.
-3. *Light* (`g4_source.step_light`): `C0 = 2 pi alpha 1e9 x radiating path`,
-   `C2 = -C0 <1/beta^2>` over it (16 Gauss-Legendre nodes, exact for every
-   phase index of the two-field spectrum); the step's beta is
-   `<1/beta^2>^(-1/2)`. The mean beta of the two rows used before 2026-12-02
-   dropped the last step of every slowing electron whose mean fell below the
-   threshold.
+3. *Light* (`g4_source.step_light`): `C0 = K x radiating path`
+   (`K = 2 pi alpha 1e9`, `constants.FRANK_TAMM_PREFACTOR_NM_PER_M`),
+   `C2 = -C0 <1/beta^2>` over it; the step's beta is `<1/beta^2>^(-1/2)`.
+   `<1/beta^2>` has the closed form
+   `1 + [1/2 ln((gamma - 1)/(gamma + 1))] from gamma0 to gamma_e, over gamma_e - gamma0`;
+   the code takes it with 16 Gauss-Legendre nodes, which for steps that cross
+   the threshold of n = 1.30-1.40 give it low by less than 2e-7 for
+   gamma0 <= 10, by 1.8e-5 at gamma0 = 30 and by up to 6.8e-4 at
+   gamma0 = 350-440 (the light of such a step high by up to 7.2e-4;
+   `tests/test_g4_source.py::test_the_step_quadrature_against_the_closed_form`).
+   The coefficients hold at the phase index of the threshold: at a wavelength
+   with a smaller `n(lambda)` the end of the radiating part, where
+   `beta n(lambda) < 1`, adds negative light. The mean beta of the two rows
+   used before 2026-12-02 dropped the last step of every slowing electron
+   whose mean fell below the threshold.
 4. *Spread* (`g4_source.StepSpread`): `s/t` (chord over true path) is the mean
-   resultant of the particle directions inside the step; the step direction is
-   a von Mises-Fisher distribution about the chord with `1 - r' = f(u) u`,
-   `u = 1 - s/t` (`direction_kappa`; docs/direct-ring.md, "Emission cells").
+   resultant of the particle directions inside the step (for a Gaussian random
+   walk of the direction `1 - s/t = theta0^2/6`, `theta0` the projected rms
+   angle at the end of the step); the step direction is a von Mises-Fisher
+   distribution about the chord with `1 - r' = g(u) u`, `u = 1 - s/t`, `g` an
+   empirical factor 0.4-0.65 (`direction_kappa`; docs/direct-ring.md,
+   "Emission cells").
 
 Pass the largest phase index of the medium as `reference_phase_index` so that
 no step that radiates in some band is dropped. Without `h5py` the built-in
