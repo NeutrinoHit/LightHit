@@ -5,7 +5,6 @@ from scipy.special import roots_legendre
 
 from lighthit import Medium
 from lighthit.single import single_spectrum
-from lighthit.experimental.cone_segment import ConeSegment, ballistic_spectrum
 from lighthit.experimental.segment_reference import (SegmentGeometry,
                                                      ballistic_by_ray_counting,
                                                      directed_first_order,
@@ -15,7 +14,7 @@ from lighthit.experimental.segment_reference import (SegmentGeometry,
                                                      segment_first_order_mc)
 
 MEDIUM = Medium(0.04, 0.05, 0.7, 1.35)
-SEGMENT = ConeSegment((0.0, 0.0, 0.0), (0.0, 0.0, 1.0), 8.0, 0.99, 1.34, 1.0)
+SEGMENT = SegmentGeometry((0.0, 0.0, 0.0), (0.0, 0.0, 1.0), 8.0, 0.99, 1.34, 1.0)
 LIT = np.array([10.0, 0.0, 14.0])
 UNLIT = np.array([12.0, 0.0, -6.0])
 
@@ -76,7 +75,7 @@ def test_polar_and_product_rules_agree_where_both_converge():
 
 def test_polar_rule_handles_a_root_just_past_the_segment_end():
     """A cone that almost reaches the receiver is the slow case for a tensor rule."""
-    short = ConeSegment((0.0, 0.0, 0.0), (0.0, 0.0, 1.0), 2.0, 0.99, 1.34, 1.0)
+    short = SegmentGeometry((0.0, 0.0, 0.0), (0.0, 0.0, 1.0), 2.0, 0.99, 1.34, 1.0)
     coarse = segment_first_order([0.0], short, LIT, MEDIUM, kind="hg",
                                  radial_order=16, polar_order=16, epsrel=1e-8)[0]
     fine = segment_first_order([0.0], short, LIT, MEDIUM, kind="hg",
@@ -104,21 +103,8 @@ def test_emission_side_and_arrival_side_agree():
     assert error[0].real > 0
 
 
-def test_ballistic_field_reproduces_the_prototype_at_a_receiver():
-    fluence, incoming, time = segment_ballistic_field(LIT[None, :], SEGMENT, MEDIUM)
-    small = 1e-4  # small enough that the phase does not wrap
-    spectrum = ballistic_spectrum([0.0, small], SEGMENT,
-                                  LIT[None, :] - np.asarray(SEGMENT.start_m), MEDIUM)
-    assert fluence[0] == pytest.approx(spectrum[0, 0].real, rel=1e-12)
-    phase = spectrum[1, 0] / spectrum[0, 0]
-    assert np.angle(phase) / small == pytest.approx(time[0], rel=1e-6)
-    assert np.linalg.norm(incoming[0]) == pytest.approx(1.0, rel=1e-12)
-
-
 def test_ray_counting_supports_the_analytic_jacobian():
-    analytic = ballistic_spectrum([0.0], SEGMENT,
-                                  LIT[None, :] - np.asarray(SEGMENT.start_m),
-                                  MEDIUM)[0, 0].real
+    analytic = segment_ballistic_field(LIT[None, :], SEGMENT, MEDIUM)[0][0]
     counted, error, edge = ballistic_by_ray_counting(
         SEGMENT, LIT, MEDIUM, acceptance_radius_m=0.05, samples=200_000, seed=5)
     assert edge == 0.0

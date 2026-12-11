@@ -71,34 +71,18 @@ script_case("directional-om-kernel", "directionality", ["verify_directionality.p
             "--output", out("directional-om-kernel", "directionality")])
 script_case("directional-om-kernel", "bgvd-smoke", ["smoke_bgvd_directional.py", "--bgvd",
             bundle("bgvd-model"), "--output", out("directional-om-kernel", "bgvd-smoke")])
-script_case("cone-segment-route", "segment-event", ["run_segment_event.py",
-            "--output", out("cone-segment-route", "segment-event")])
-script_case("cone-segment-route", "benchmark", ["benchmark_route.py", "--output", out("cone-segment-route", "benchmark")])
-script_case("cone-segment-route", "verify", ["verify_segment.py", "--output", out("cone-segment-route", "verify")])
-script_case("event-moments-route", "moments", ["run_shower_moments.py", "--input", E100,
-            "--output", out("event-moments-route", "moments")])
 script_case("event-moments-route", "frequency", ["run_shower_frequency.py", "--input", E100,
             "--output", out("event-moments-route", "frequency")])
 script_case("event-moments-route", "block-channels", ["probe_block_channels.py", "--input", E100,
             "--output", out("event-moments-route", "block-channels")])
 script_case("event-moments-route", "benchmark", ["benchmark_moment_route.py", "--input", E100,
             "--output", out("event-moments-route", "benchmark")])
-script_case("axial-source-route", "axial-3d", ["run_shower_axial.py", "--input", E100,
-            "--output", out("axial-source-route", "axial-3d")])
-script_case("axial-source-route", "axial-bins", ["run_shower_axial_bins.py", "--input", E100,
-            "--output", out("axial-source-route", "axial-bins")])
 script_case("axial-source-route", "fast-compiler", ["benchmark_axial_fast.py", "--input", E100,
             "--output", out("axial-source-route", "fast-compiler"), "--threads", 1])
 script_case("shower-source-structure", "axis", ["probe_shower_axis.py", "--input", E100,
             "--output", out("shower-source-structure", "axis")])
 script_case("shower-source-structure", "joint-rank", ["probe_shower_joint_rank.py", "--input", E100,
             "--output", out("shower-source-structure", "joint-rank") + ".json"])
-script_case("effective-segments", "scan", ["run_effective_segments.py", "--input", E100,
-            "--output", out("effective-segments", "scan")])
-script_case("method-survey", "e100", ["run_method_survey.py", "--input", E100,
-            "--output", out("method-survey", "e100")])
-script_case("signal-screen-viewer", "e100", ["run_event_viewer.py", "--input", E100,
-            "--output", out("signal-screen-viewer", "e100"), "--threads", 1])
 script_case("prompt-vs-full-order1", "refinement", ["prompt_full_refinement.py",
             "--output", out("prompt-vs-full-order1", "refinement") + ".json"])
 script_case("prompt-vs-full-order1", "bgvd-benchmark", ["prompt_benchmark.py",

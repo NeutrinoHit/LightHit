@@ -60,12 +60,12 @@ def test_is_shipped_only_filters_the_experimental_subpackage():
     assert is_shipped(PACKAGE, "directional")
     assert is_shipped(FILTERED_SUBPACKAGE, "spectral_response_basis")
     assert not is_shipped(FILTERED_SUBPACKAGE, "directional_reference")
-    assert not is_shipped(FILTERED_SUBPACKAGE, "signal_screen")
+    assert not is_shipped(FILTERED_SUBPACKAGE, "segment_reference")
 
 
 def test_the_build_ships_only_the_allowed_experimental_modules(tmp_path, monkeypatch):
     shipped = sorted(REQUIRED_EXPERIMENTAL)
-    withheld = ["directional_reference", "signal_screen", "shell_mc"]
+    withheld = ["directional_reference", "segment_reference", "shell_mc"]
     synthetic_tree(tmp_path, shipped + withheld)
     monkeypatch.chdir(tmp_path)
     build_lib = tmp_path / "build" / "lib"
@@ -85,18 +85,18 @@ def test_the_build_removes_modules_an_earlier_build_left_behind(tmp_path, monkey
     stale.mkdir(parents=True)
     # exactly the situation that shipped seventeen modules: a tree built before
     # the filter existed, plus a module that has since been deleted outright
-    for name in ("directional_reference", "signal_screen", "gone_entirely"):
+    for name in ("directional_reference", "segment_reference", "gone_entirely"):
         (stale / f"{name}.py").write_text("pass\n")
     cached = stale / "__pycache__"
     cached.mkdir()
-    (cached / "signal_screen.cpython-311.pyc").write_bytes(b"\x00")
+    (cached / "segment_reference.cpython-311.pyc").write_bytes(b"\x00")
 
     command = run_build(tmp_path, build_lib)
 
     built = sorted(path.stem for path in stale.glob("*.py"))
     assert built == shipped
     assert set(command.pruned) >= {"experimental/directional_reference.py",
-                                   "experimental/signal_screen.py",
+                                   "experimental/segment_reference.py",
                                    "experimental/gone_entirely.py"}
     assert not cached.exists()
 

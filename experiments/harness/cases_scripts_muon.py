@@ -55,18 +55,8 @@ script_case("muon-secondary-physics-basis", "angle-300", [S + "probe_secondary_p
 script_case("muon-secondary-physics-basis", "cone-mixture", [S + "probe_cone_mixture_basis.py"])
 
 # --- order 0
-script_case("shower-order0-continuous-spectrum", "muon-1TeV-primary",
-            [S + "benchmark_ballistic_interval.py", "--energy", 1000,
-             "--output", out("shower-order0-continuous-spectrum", "muon-1TeV-primary")],
-            report=out("shower-order0-continuous-spectrum", "muon-1TeV-primary") + "/report.json",
-            clean=[out("shower-order0-continuous-spectrum", "muon-1TeV-primary")])
-script_case("ballistic-spectral-fused", "muon-1TeV", [S + "probe_ballistic_spectral.py", "--energy", 1000,
-            "--output", out("ballistic-spectral-fused", "muon-1TeV")],
-            report=out("ballistic-spectral-fused", "muon-1TeV") + "/report.json")
 
 # --- primary geometry and order 1
-script_case("muon-primary-straightening", "wiggle-1TeV", [S + "probe_muon_wiggle.py", "--energy", 1000,
-            "--output", out("muon-primary-straightening", "wiggle-1TeV"), "--interval-spectrum"])
 script_case("muon-integral-fit", "reference-segment-1TeV", [S + "probe_muon_integral.py", "--energy", 1000,
             "--reference-method", "segment", "--receivers", 197, 198, 1241,
             "--output", w("muon-segments-20261009", "integral", "exact1000")])
@@ -75,8 +65,6 @@ script_case("muon-primary-straightening", "few-chords-1TeV", [S + "check_few_muo
             report=out("muon-primary-straightening", "few-chords-1TeV") + "/report.json")
 script_case("muon-primary-polyline", "1TeV", [S + "benchmark_primary_polyline.py", "--energy", 1000,
             "--output", out("muon-primary-polyline", "1TeV")])
-script_case("primary-prompt", "1TeV", [S + "run_primary_stage.py", "--energy", 1000,
-            "--output", out("primary-prompt", "1TeV")])
 script_case("muon-first-charge-only", "300GeV-tail", [S + "probe_first_charge_only.py",
             "--output", out("muon-first-charge-only", "300GeV-tail")],
             clean=[out("muon-first-charge-only", "300GeV-tail")])
@@ -144,9 +132,6 @@ script_case("first-control-variate", "cached-residual-300GeV", [S + "probe_cache
 
 # --- previews and OM selection
 script_case("positive-fluence-preview", "segment-check", [S + "check_positive_segment.py"])
-script_case("positive-fluence-preview", "screen-1TeV", [S + "probe_positive_map_screen.py", "--energy", 1000,
-            "--atlas", bundle("tables", "muon", "preview-atlas.npz"),
-            "--output", w("positive-map-20261009", "screen", "point-1000-4m")])
 script_case("positive-fluence-preview", "fine-1TeV", [S + "run_positive_map_fine.py", "--energy", 1000,
             "--atlas", bundle("tables", "muon", "preview-atlas.npz"),
             "--output", out("positive-fluence-preview", "fine-1TeV")])
@@ -181,8 +166,6 @@ script_case("joint-first-cdf", "route-library-defaults-1TeV", [S + "run_joint_mu
             "--ge2-batch-points", 2000, "--ge2-blas-precision", "float32",
             "--output", out("joint-first-cdf", "route-library-defaults-1TeV")],
             notes="run_joint_muon.py with the JointMuonConfig defaults (what MuonTransport runs)")
-script_case("secondary-stationary-pencils", "1TeV", [S + "probe_secondary_stationary.py",
-            "--output", out("secondary-stationary-pencils", "1TeV")])
 
 # --- secondaries: order >=2
 script_case("joint-source-ge2", "packets-1TeV", [S + "probe_joint_ge2.py", "--energy", 1000,
@@ -205,8 +188,6 @@ script_case("secondary-spectral-validation", "causal-window-1TeV", [S + "check_s
             "--reference", out("secondary-spectral-validation", "1TeV"),
             "--output", out("secondary-spectral-validation", "causal-window-1TeV")],
             clean=[out("secondary-spectral-validation", "causal-window-1TeV")])
-script_case("early-source-selection", "1TeV", [S + "probe_early_source_selection.py", "--energy", 1000,
-            "--output", out("early-source-selection", "1TeV")], clean=[out("early-source-selection", "1TeV")])
 script_case("secondary-spectral-validation", "direct-ge2-1TeV", [S + "probe_secondary_direct_ge2.py",
             "--reference", out("early-source-selection", "1TeV"),
             "--output", out("secondary-spectral-validation", "direct-ge2-1TeV")])

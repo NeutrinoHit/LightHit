@@ -146,7 +146,7 @@ class SegmentGeometry:
 
     @classmethod
     def of(cls, segment):
-        """Adopt a :class:`~lighthit.experimental.cone_segment.ConeSegment`."""
+        """Adopt any segment with these fields."""
         if isinstance(segment, cls):
             return segment
         return cls(tuple(segment.start_m), tuple(segment.direction),
@@ -201,9 +201,9 @@ class SegmentGeometry:
 def segment_ballistic_field(points_m, segment, medium: Medium):
     """Unscattered cone fluence at arbitrary points, with its arrival data.
 
-    Returns ``(fluence, incoming_direction, arrival_time)``. The fluence is the
-    same quantity :func:`cone_segment.ballistic_spectrum` evaluates at a
-    receiver, written here as a field so that it can be scattered once more.
+    Returns ``(fluence, incoming_direction, arrival_time)``: the unscattered
+    fluence at a point receiver, written as a field so that it can be
+    scattered once more.
     Points the cone never reaches get zero fluence. The emission root, the
     flight distance, the incoming direction and the time all follow the exact
     straight segment.
@@ -417,7 +417,7 @@ def ballistic_by_ray_counting(segment, detector_m, medium: Medium, *,
     """Unscattered fluence at a small sphere, counted ray by ray.
 
     A pure geometry estimate with no factor in common with
-    ``cone_segment.ballistic_spectrum``: emission points and cone azimuths are
+    :func:`segment_ballistic_field`: emission points and cone azimuths are
     sampled, each ray is tested for passage through a sphere of radius ``rho``
     around the receiver, and the surviving weight ``exp(-mu_t d)`` is divided
     by the sphere's cross-section ``pi rho**2``. As ``rho`` shrinks the

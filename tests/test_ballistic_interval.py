@@ -93,26 +93,6 @@ def test_prompt_keeps_emission_between_endpoint_and_first_global_node():
     np.testing.assert_array_equal(response.charge_orders_pe[:,1], 0.)
 
 
-def test_primary_component_excludes_other_uids_and_respects_spectral_range():
-    from lighthit.experimental.primary_prompt import transport_primary_prompt
-    from lighthit.muon.primary_polyline import primary_spectral_quadrature
-    kernel, primary = setup()
-    kernel = lh.TransportKernel(kernel.medium, kernel.detector,
-                                 replace(kernel.config, wavelength_range_nm=(400.,500.)))
-    arrays = {name: np.repeat(getattr(primary,name),2,axis=0) for name in
-              ('start_m','direction','length_m','coefficient0','coefficient2','beta','start_ns','end_ns','row_index','uid')}
-    arrays['uid'] = np.array([0,9]); arrays['row_index'] = np.arange(2)
-    mixed = lh.SpectralLightElements(**arrays,cone_model='spectral')
-    result = transport_primary_prompt(kernel,mixed,time_origin_ns=[0.])
-    direct = ballistic_interval(kernel,primary,time_origin_ns=[0.],relative_edges_ns=kernel.config.relative_time_edges_ns)
-    np.testing.assert_allclose(result.charge_orders_pe[:,0],direct.charge_pe,rtol=1e-13)
-    np.testing.assert_array_equal(result.charge_orders_pe[:,1],0.)
-    assert not result.metadata['secondaries_computed'] and not result.metadata['ge2_computed']
-    rule = primary_spectral_quadrature(kernel.medium,kernel.detector,wavelength_range_nm=(400.,500.))
-    np.testing.assert_allclose(rule.weight_nm.sum(),100.,rtol=1e-14)
-    assert np.all((rule.wavelength_nm>400)&(rule.wavelength_nm<500))
-
-
 def test_pair_list_passes_equal_full_receiver_element_loop_bitwise():
     # Several receivers and elements, some failing the geometry precheck.
     kernel, source = setup()
