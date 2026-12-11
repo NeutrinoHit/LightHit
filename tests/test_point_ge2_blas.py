@@ -165,3 +165,45 @@ def test_exact_knots_and_adjacent_floats_discontinuous_coefficients():
         actual = apply_point_spectral_blas(*args, azimuthal_degree=2,
             radial_window_m=window, block_size=4)
         _check(expected, actual)
+
+
+def test_multi_per_item_matches_single_calls():
+    from lighthit.experimental.point_ge2_blas import apply_point_spectral_blas_multi
+    bundle, frame, points, angular, times, receivers, looks, alpha, scales = _case(6, 3, 3)
+    items = [(frame, points[:10], angular[:, :10], times[:10], np.array([0, 2])),
+             (frame, points[10:25], angular[:, 10:25], times[10:25], np.array([1])),
+             (frame, points[25:], angular[:, 25:], times[25:], np.array([0, 1, 2]))]
+    per_item = apply_point_spectral_blas_multi(bundle, items, receivers, looks, alpha, scales,
+        azimuthal_degree=3, precision='float64', per_item=True)
+    summed = apply_point_spectral_blas_multi(bundle, items, receivers, looks, alpha, scales,
+        azimuthal_degree=3, precision='float64')
+    _check(summed, per_item.sum(0))
+    for k, (f, p, a, t, target) in enumerate(items):
+        single = apply_point_spectral_blas(bundle, f, p, a, t, receivers[target], looks[target], alpha,
+            scales[:, target], azimuthal_degree=3)
+        _check(single, per_item[k][:, target])
+        others = np.setdiff1d(np.arange(len(receivers)), target)
+        assert not per_item[k][:, others].any()
+
+
+def test_greedy_skip_matches_sequential_choice():
+    from lighthit.muon.joint_muon import _greedy_skip
+    rng = np.random.default_rng(9)
+    for _ in range(50):
+        packets, receivers = int(rng.integers(0, 30)), int(rng.integers(1, 8))
+        predicted = rng.normal(size=(packets, receivers))*rng.exponential(1., (packets, 1))
+        candidate = rng.uniform(size=(packets, receivers)) < .6
+        cost = rng.integers(1, 50, packets).astype(float)
+        budget = 1e-1*abs(predicted.sum(0)); budget[0] = 0.
+        skip, omitted = _greedy_skip(predicted, candidate, cost, budget, 3.)
+        for j in range(receivers):
+            pool = [n for n in range(packets) if candidate[n, j]]
+            expected = np.zeros(packets, bool); used = 0.
+            if pool and budget[j] > 0:
+                ratio = np.array([cost[n]/max(3.*abs(predicted[n, j]), 1e-300) for n in pool])
+                for index in np.argsort(-ratio, kind='stable'):
+                    n = pool[index]; charge = 3.*abs(predicted[n, j])
+                    if used+charge <= budget[j]:
+                        used += charge; expected[n] = True
+            np.testing.assert_array_equal(skip[:, j], expected)
+            assert omitted[j] == used/3.

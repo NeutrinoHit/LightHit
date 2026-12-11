@@ -14,6 +14,11 @@ class UniformResponse:
         charge=coefficient0_per_m*(hi-lo)*(1-.5/self.beta**2)
         cdf=np.clip(np.asarray(edges)/10,0.,1.)
         return charge,charge*np.diff(cdf)
+    def query_many(self,rho,orientation,lo,hi,edges,shift,*,coefficient0_per_m,radial_time_origin_ns=0.):
+        values=[self.query(r,o,a,b,edges-s,coefficient0_per_m=d)
+                for r,o,a,b,s,d in zip(rho,orientation,lo,hi,shift,coefficient0_per_m)]
+        q=np.array([v[0] for v in values]);bins=np.array([v[1] for v in values]).reshape(len(rho),len(edges)-1)
+        return q,bins,np.ones(len(rho),bool)
 
 
 def atlas():
@@ -41,10 +46,11 @@ def test_beta_time_uses_actual_source_origin_and_keeps_residual_clock_guard():
     expected_q=length*(1-.5/beta**2);shift=2.+2*clock-1.
     np.testing.assert_allclose(q,expected_q,rtol=2e-15)
     np.testing.assert_allclose(b,expected_q*np.diff(np.clip((edges-shift)/10,0,1)),rtol=2e-14,atol=1e-15)
-    assert left==[] and count==1
+    assert len(left[0])==0 and count==1
     changed=replace(source,end_ns=source.end_ns+.1)
     q,b,left,count=supported_time_part(SimpleNamespace(),changed,position,normal,1.,edges,atlas())
-    assert q==0 and not b.any() and count==0 and left==[(0,0.,length)]
+    assert q==0 and not b.any() and count==0
+    assert [tuple(v) for v in zip(*left)]==[(0,0.,length)]
 
 
 def test_radial_coordinate_aligns_glass_front_and_preserves_stored_nodes():
@@ -66,3 +72,15 @@ def test_radial_coordinate_aligns_glass_front_and_preserves_stored_nodes():
         before=data.query(r,look,-r,r,edges)[1]
         after=data.query(r,look,-r,r,edges,radial_time_origin_ns=origin)[1]
         np.testing.assert_array_equal(before,after)
+
+
+def test_many_matches_scalar_between_and_at_anchors():
+    data=atlas();edges=np.array([-1.,0.,3.,7.,10.,15.])
+    beta=np.array([.9993,.9996,.999,1.,.998]);rho=np.array([4.,5.,6.,7.,8.])
+    look=np.tile([0.,0.,1.],(5,1));lo=np.full(5,-2.);hi=np.full(5,3.);shift=np.array([0.,1.,-1.,2.,0.])
+    q,b,ok=data.query_many(rho,look,lo,hi,edges,shift,beta,coefficient0_per_m=2.)
+    assert ok.tolist()==[True,True,True,True,False]
+    for p in range(4):
+        qs,bs=data.query(rho[p],look[p],lo[p],hi[p],edges-shift[p],beta[p],coefficient0_per_m=2.)
+        assert q[p]==qs
+        np.testing.assert_array_equal(b[p],bs)

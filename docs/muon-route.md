@@ -70,6 +70,24 @@ first-entry Q1 settings of the shower route with parent pixels of face 16
 `JointMuonConfig()` keeps the former choices; the steps below describe both,
 with the differences noted.
 
+Emission cells for stored steps (since 2026-12-01): `MuonTransport(cells=EmissionCells())`
+(default) puts the steps of the muon's families into the cells of a streamed
+muon (`lighthit.streamed.muon_cells`: families as the sink gives them, the
+soft halo one family, cell frame at the muon's first step); the muon's own
+steps, the clock (step 1) and order 0 (step 2) stay on the original steps.
+`cells=None` keeps every step. Stored events of `streamed-showers.md`
+(seed 41, VM182, one thread, numba compiled before, both on one clock):
+
+| event | steps -> elements | CPU steps / cells | order 1: bias, OM L1 | order >=2: bias, OM L1 | total: bias, worst OM, bin L1 |
+|---|---|---:|---|---|---|
+| mu 1 TeV | 284,555 -> 286,717 | 768 / 729 s | -0.10 %, 0.55 % | -0.002 %, 0.03 % | -0.03 %, 0.7 %, 0.35 % |
+| mu 10 TeV | 5,791,102 -> 466,650 | 3680 / 1924 s | -0.45 %, 0.99 % | -0.02 %, 0.14 % | -0.16 %, 2.5 %, 0.53 % |
+
+Order 0 is equal (bins identical). The largest charge difference in
+Poisson units is 0.024 sigma (an OM of 1.9 pe). With cells the 10 TeV event
+spends 1199 s in the secondary order 1 and 676 s in order >=2 (cProfile); on
+the steps (cProfile of the route before the batched atlas queries) 2051 s and 1926 s.
+
 ## One event (`muon/joint_muon.py: transport_joint_muon`)
 
 1. **Time origin** per OM: `earliest_element_arrival` over all steps at the

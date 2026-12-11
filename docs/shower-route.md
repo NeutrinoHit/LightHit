@@ -148,7 +148,7 @@ and bins with `active` false. None (default) or a value at or above
 `band_rank=3`, `fold_subdivide=1`, `predictor_cell_m=2.0`,
 `predictor_safety=2.0`, `prompt_delay_ns=20`, `delayed_cell_ns=20`,
 `direct="ring"`, `ring=RingConfig()`, `cells=EmissionCells()` (the last three
-since 2026-11-25). A `ShowerBasis` with `track_uid` or `apply_tolerance_pe`
+since 2026-11-25), `nodes=None`. A `ShowerBasis` with `track_uid` or `apply_tolerance_pe`
 is refused.
 
 ## Direct ring and emission cells
@@ -168,6 +168,10 @@ non-uniform time bins, fall back to the first-entry order 0 without cells
 `ShowerConfig(direct="first-entry", cells=None)` with the prompt settings
 of that date (`fine_covariance_tolerance=None, fine_parent_pixel_face=0`).
 Formulas, numerics and measurements: `direct-ring.md`.
+
+`nodes=NodeConfig()` (off by default) gives the direct ring the axial nodes of
+an electromagnetic shower plus the steps they do not represent instead of all
+steps (`shower-nodes.md`); everything else is unchanged.
 
 ## Band fold (`band_fold.py`)
 

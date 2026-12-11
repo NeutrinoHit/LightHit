@@ -335,16 +335,16 @@ class FirstEntryAtlas:
         from ._prompt_numba import _prepare_pencil_shape
         receiver=np.asarray(receiver,float);look=np.asarray(look,float)
         polynomial=np.asarray(polynomial,float)
-        if (receiver.shape!=(3,) or look.shape!=(3,) or not np.isfinite(receiver).all()
-                or not np.isfinite(look).all() or not np.isclose(np.linalg.norm(look),1.,rtol=0,atol=1e-12)):
+        if (receiver.shape!=(3,) or look.shape!=(3,) or not math.isfinite(receiver.sum())
+                or not math.isfinite(look.sum()) or not abs(math.sqrt(float(look@look))-1.)<=1e-12):
             raise ValueError('one finite receiver and unit propagation look required')
-        if polynomial.ndim!=1 or not 1<=len(polynomial)<=4 or not np.isfinite(polynomial).all():
+        if polynomial.ndim!=1 or not 1<=len(polynomial)<=4 or not math.isfinite(polynomial.sum()):
             raise ValueError('finite cubic acceptance required')
         if (isinstance(covariance_order,(bool,np.bool_)) or not isinstance(covariance_order,(int,np.integer))
                 or covariance_order<1 or not np.isfinite(covariance_tolerance) or covariance_tolerance<0):
             raise ValueError('positive covariance quadrature order and nonnegative tolerance required')
         if not np.isfinite(origin_ns):raise ValueError('finite source clock origin required')
-        polynomial=np.pad(polynomial,(0,4-len(polynomial)))
+        if len(polynomial)<4:polynomial=np.concatenate((polynomial,np.zeros(4-len(polynomial))))
         shape=pencils.get('_first_entry_shape')
         if shape is None:
             shape=_prepare_pencil_shape(pencils['direction'],pencils['major'],pencils['pos_cov'])

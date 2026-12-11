@@ -60,6 +60,51 @@ are summed per OM (`metadata["direct"]["skipped_bound_max_pe"]`). The step
 range is split in `chunks = 16` fixed parts summed in order, so the result does
 not depend on the number of threads.
 
+## Order 0 of elements with a spread direction
+
+An element with `direction_kappa` (Geant4 steps: the spread inside the step,
+`g4_source.StepSpread`; parametric sources: their own) has its direction drawn
+from a von Mises-Fisher distribution vMF(kappa) about `direction`. The photon
+density of a cone of half angle `theta` about such a direction, at angle `alpha`
+from `direction`, is
+
+    p(alpha) = kappa / (4 pi sinh kappa) exp(kappa cos alpha cos theta) I0(kappa sin alpha sin theta)
+
+(unit integral over the sphere; evaluated as `kappa/(2 pi (1 - e^-2kappa))
+exp(-kappa (1 - cos(alpha - theta))) i0e(kappa sin alpha sin theta)`). With
+`sigma = sqrt(r'/kappa)` the transverse angular spread and `rho` the angular radius
+of the OM sphere (`RingConfig`):
+
+* `sigma <= band_sigma_deg` (0.5 degree) and `sigma/rho < 4`: near the cone `p` is
+  a Gaussian band across it; the cap average replaces the semicircle
+  `sqrt(rho^2 - dev^2)` by its convolution with that Gaussian, tabulated once
+  (`band_table` on the grid `RingConfig.band = CapBand()`: 121 rows log-spaced in
+  `sigma/rho` from 0.01 to 4, 1201 columns, exact cell masses of the semicircle
+  convolved exactly with the Gaussian), wavelength by wavelength;
+* otherwise `p` averaged over the cap (`cap_nodes = (6, 2, 0)` Gauss-Legendre nodes
+  in the squared cap radius times twice as many azimuths: 72 points for
+  `sigma/rho < cap_mid_y = 2`, 8 below `spread_switch = 5`, the centre alone above) in
+  `spread_subbands = 6` wavelength sub-bands, with the light of each sub-band from
+  tables of `int eps g exp(-mu r) / lambda^2 [/ n^2] dlambda` on `r = j 0.25 m`
+  (`spread_subband_nodes = 16` per piece); one angular factor for the band when
+  `sigma` exceeds `spread_shared_ratio = 10` times the width of the cone band.
+
+The candidate OMs are those of the cone band widened by `spread_sigmas = 5`
+sigma and within the distance `r_cut` beyond which no pair reaches
+`pair_tolerance_pe`: the bound of a pair is the largest OM area and acceptance
+times the peak of `p`, the light of the piece, `Omega(r)/(pi R^2)` and the
+light of all sub-bands at `r`, all decreasing with `r`; `r_cut` is found by
+bisection to the table step. The peak of `p` is the largest of seven samples
+within two sigma of the cone times `spread_peak_margin = 1.2`: the samples lie
+at most 2.6 % below the peak for kappa 0.5-1e5 and cone angles 0.05-1.4 rad
+(`test_sampled_peak_of_the_spread_cone_is_within_the_margin`). Against the cap integral of the exact `p` (2D
+quadrature): at most 0.3 % of the peak for `sigma >= 3` degrees, 0.5 % for
+`rho <= 1.2` degrees, 1.0-1.4 % for `rho = 2.5` degrees and narrow spreads (the flat
+cap of the sharp ring has the same 1.25 %). Six sub-bands against 48: OM charges
+within 0.05 %. Cost on e- showers (VM, one thread): order 0 of e- 10 GeV 0.15 ->
+1.65 s, e- 1 TeV 12 -> 108 s; the spread changes the direct light of the OMs of
+the 1 TeV shower by +3.0 % in total, up to 0.77 Poisson sigma.
+
 ## Emission cells
 
 A cell is (axial slice, transverse square, polar and azimuthal bin of the step
@@ -72,7 +117,16 @@ transverse, 2/5/10/20 degrees, 1/beta 0.005/0.02/0.05/0.1, delay
 0.1/0.5/2/10 ns); a cell with less than `min_fraction = 1e-5` of the shower
 light passes its steps to the next level, the last keeps everything. With
 `stencil` a cell becomes four elements that keep the mean and the covariance
-of its step directions. Cells are found by hashing their integer keys
+of its step directions. Steps read from Geant4 rows carry `direction_kappa`,
+from `s/t` (chord over true path): inside a step the particle direction is spread,
+taken as a von Mises-Fisher distribution about the chord with mean resultant
+`r' = 1 - f(u) u`, `u = 1 - s/t`, `f(u) = 0.4 + 0.25 clip(log10(u/0.0055), 0, 1)`
+(`g4_source.StepSpread`, the lighthit-g4 sink gets the same numbers in its plan; the
+vMF functions are in `lighthit.vmf`; fitted to Geant4 steps limited to 0.02 mm: the shape of
+the light of e- showers of 1 and 10 GeV in cos to the primary, half L1, from
+1.9-2.1 % by the chords to 0.46-0.66 %). Each step adds `r' d` to the mean
+direction and `(1 - 3b) d d^T + b I` (`b = r'/kappa`) to the second moments of
+its cell, so the stencil carries this spread. Cells are found by hashing their integer keys
 (`emission_cells._cell_index`, the order of `np.unique(axis=0)`): 3.6 s for
 the 4.2 million steps of e 10 TeV (Mac, one thread; 14.6 s with
 `np.unique`). The cells replace the steps for orders 1 and >=2 only

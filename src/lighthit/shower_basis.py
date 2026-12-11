@@ -385,6 +385,15 @@ def _radial_window_report(kernel, source0, source2, positions, low, high):
         float(np.max(kernel.detector.spectral_weight(wavelengths))))
 
 
+def detected_spectrum(kernel):
+    """Wavelength nodes (nm) and their weights ``s_k = w_k eta_k / lambda_k^2`` in the detected
+    Cherenkov spectrum (quadrature weight, OM efficiency, Frank-Tamm ``1/lambda^2``)."""
+    wavelengths = np.asarray(kernel.wavelength.wavelength_nm, float)
+    weights = (np.asarray(kernel.wavelength.weight_nm, float)
+               * np.asarray(kernel.detector.spectral_weight(wavelengths), float) / wavelengths ** 2)
+    return wavelengths, weights
+
+
 def spectral_attenuation(kernel):
     """Absorption factor of the detected Cherenkov spectrum as a function of distance.
 
@@ -394,9 +403,7 @@ def spectral_attenuation(kernel):
     applied to the whole spectrum overstates the far light by that share's
     inverse (about 16 times at 300 m with 32 nodes in Baikal water).
     """
-    wavelengths = np.asarray(kernel.wavelength.wavelength_nm, float)
-    weights = (np.asarray(kernel.wavelength.weight_nm, float)
-               * np.asarray(kernel.detector.spectral_weight(wavelengths), float) / wavelengths ** 2)
+    wavelengths, weights = detected_spectrum(kernel)
     absorption = np.asarray(kernel.medium.sample(wavelengths)["absorption_per_m"], float)
     lowest = float(absorption.min())
     radius = np.geomspace(1e-3, 1e5, 1025)

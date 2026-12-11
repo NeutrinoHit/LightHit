@@ -49,30 +49,66 @@ class FirstTimeBetaAtlas:
         q0,b0=node(self.stores[j]);q1,b1=node(self.stores[j+1])
         return (1-w)*q0+w*q1,(1-w)*b0+w*b1
 
+    def supports_many(self,rho,beta,lo,hi):
+        """:meth:`supports` of N pieces."""
+        rho,beta,lo,hi=np.broadcast_arrays(*(np.asarray(v,float) for v in (rho,beta,lo,hi)))
+        good=(self.beta[0]<=beta)&(beta<=self.beta[-1])&(self.radii_m[0]<=rho)&(rho<=self.radii_m[-1])&(lo<hi)
+        for s in self.stores:good&=(lo>=s.x_edges[0]*rho)&(hi<=s.x_edges[-1]*rho)
+        return good
+
+    def query_many(self,rho,orientation,lo,hi,edges,shift,beta,*,coefficient0_per_m=1.):
+        """:meth:`query` of N pieces with time edges ``edges - shift``; returns q, bins, accepted."""
+        rho=np.asarray(rho,float);n=len(rho)
+        beta=np.broadcast_to(np.asarray(beta,float),(n,));lo=np.broadcast_to(np.asarray(lo,float),(n,))
+        hi=np.broadcast_to(np.asarray(hi,float),(n,))
+        ok=self.supports_many(rho,beta,lo,hi)
+        j=np.clip(np.searchsorted(self.beta,beta,side='right')-1,0,len(self.beta)-2)
+        s=1/beta**2-1;s0=1/self.beta[j]**2-1;s1=1/self.beta[j+1]**2-1
+        w=(s-s0)/(s1-s0)
+        q=np.zeros(n);bins=np.zeros((n,len(edges)-1))
+        for k,store in enumerate(self.stores):
+            weight=np.where(j==k,1-w,0.)+np.where(j+1==k,w,0.)
+            rows=np.flatnonzero(ok&(weight!=0))
+            if not len(rows):continue
+            metadata=getattr(store,'metadata',{});boundary=metadata.get('receiver_contract')
+            origin=0. if boundary is None else boundary['radius_m']/max(metadata['spectral_tables']['speed'])
+            density=np.broadcast_to(np.asarray(coefficient0_per_m,float),(n,))[rows]
+            value,profile,good=store.query_many(rho[rows],np.asarray(orientation,float)[rows],lo[rows],hi[rows],
+                edges,np.broadcast_to(np.asarray(shift,float),(n,))[rows],coefficient0_per_m=density,
+                radial_time_origin_ns=origin)
+            # Weight 1 at w==0 or w==1 reproduces one anchor exactly, as in query.
+            q[rows]+=weight[rows]*value;bins[rows]+=weight[rows,None]*profile
+            ok[rows]&=good
+        q[~ok]=0;bins[~ok]=0
+        return q,bins,ok
+
 
 def supported_time_part(kernel,part,position,normal,origin,edges,atlas):
     """Cached time contribution and remaining exact source intervals.
 
     The existing 1e-3 ns residual clock guard is retained. Cone and ideal
     beta-dependent clock are both contained in the prepared response.
+    Leftovers are three arrays (piece, low, high) for ``split_source``.
     """
-    charge=0.;bins=np.zeros(len(edges)-1);leftovers=[];cached=0
-    for i in range(len(part)):
-        axis=part.direction[i];delta=position-part.start_m[i];z=float(delta@axis)
-        radial=delta-z*axis;rho=float(np.linalg.norm(radial));length=float(part.length_m[i]);beta=float(part.beta[i])
-        if rho==0:leftovers.append((i,0.,length));continue
-        lo=max(z-length,max(s.x_edges[0] for s in atlas.stores)*rho)
-        hi=min(z,min(s.x_edges[-1] for s in atlas.stores)*rho)
-        clock=float((part.end_ns[i]-part.start_ns[i])/length);ideal=1/(beta*C_M_PER_NS)
-        physical=np.isclose(-part.coefficient2[i]*beta**2,part.coefficient0[i],rtol=1e-10,atol=0)
-        if not physical or not atlas.supports(rho,beta,lo,hi) or abs(ideal-clock)*(hi-lo)/2>1e-3:
-            leftovers.append((i,0.,length));continue
-        ex=radial/rho;ey=np.cross(axis,ex);orientation=np.array([normal@ex,normal@ey,normal@axis])
-        closest=float(part.start_ns[i]+z*clock-origin);shift=closest+(ideal-clock)*(lo+hi)/2
-        try:q,b=atlas.query(rho,orientation,lo,hi,edges-shift,beta,coefficient0_per_m=part.coefficient0[i]/length)
-        except ValueError:
-            leftovers.append((i,0.,length));continue
-        charge+=q;bins+=b;cached+=1;start=z-hi;end=z-lo
-        if start>0:leftovers.append((i,0.,start))
-        if end<length:leftovers.append((i,end,length))
-    return charge,bins,leftovers,cached
+    axis=part.direction;delta=position[None,:]-part.start_m;z=np.einsum('ij,ij->i',delta,axis)
+    radial=delta-z[:,None]*axis;rho=np.linalg.norm(radial,axis=1);length=part.length_m;beta=part.beta
+    lo=np.maximum(z-length,max(s.x_edges[0] for s in atlas.stores)*rho)
+    hi=np.minimum(z,min(s.x_edges[-1] for s in atlas.stores)*rho)
+    clock=(part.end_ns-part.start_ns)/length;ideal=1/(beta*C_M_PER_NS)
+    physical=np.isclose(-part.coefficient2*beta**2,part.coefficient0,rtol=1e-10,atol=0)
+    usable=(rho>0)&physical&(abs(ideal-clock)*(hi-lo)/2<=1e-3)
+    usable[usable]=atlas.supports_many(rho[usable],beta[usable],lo[usable],hi[usable])
+    u=np.flatnonzero(usable)
+    ex=radial[u]/rho[u,None];ey=np.cross(axis[u],ex)
+    orientation=np.column_stack((ex@normal,ey@normal,axis[u]@normal))
+    closest=part.start_ns[u]+z[u]*clock[u]-origin;shift=closest+(ideal[u]-clock[u])*(lo[u]+hi[u])/2
+    q,bins,ok=atlas.query_many(rho[u],orientation,lo[u],hi[u],edges,shift,beta[u],
+        coefficient0_per_m=part.coefficient0[u]/length[u])
+    cached=u[ok];start=z[cached]-hi[cached];end=z[cached]-lo[cached]
+    whole=np.ones(len(part),bool);whole[cached]=False
+    before=start>0;after=end<length[cached]
+    ids=np.concatenate((np.flatnonzero(whole),cached[before],cached[after]))
+    low=np.concatenate((np.zeros(whole.sum()),np.zeros(before.sum()),end[after]))
+    high=np.concatenate((length[whole],start[before],length[cached][after]))
+    order=np.lexsort((np.repeat([0,0,1],[whole.sum(),before.sum(),after.sum()]),ids))
+    return float(q[ok].sum()),bins[ok].sum(0),(ids[order],low[order],high[order]),int(ok.sum())

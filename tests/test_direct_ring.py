@@ -107,3 +107,47 @@ def test_ring_and_cells_are_the_default():
     with pytest.raises(ValueError):
         ShowerConfig(direct="first-entry")             # cells need the ring order 0
     assert ShowerConfig(direct="first-entry", cells=None).cells is None
+
+
+def test_cells_carry_the_spread_inside_the_steps():
+    """One step whose chord is shorter than its path: the stencil of its cell holds the
+    von Mises-Fisher moments of the spread (mean r' d, transverse second moment r'/kappa)."""
+    from lighthit.emission_cells import cell_sums, merge_sums
+    from lighthit.g4_source import STEP_SPREAD
+    from lighthit.vmf import moments
+    d = np.array([[0.3, -0.2, 0.93]]) / np.linalg.norm([0.3, -0.2, 0.93])
+    ratio = np.array([0.97])
+    step = lh.SpectralLightElements(np.zeros((1, 3)), d, np.array([0.01]), np.array([1.0]),
+                                    np.array([-1.0]), np.array([1.0]), np.zeros(1),
+                                    np.array([0.0334]), np.zeros(1, np.int64), np.zeros(1, np.int64),
+                                    1.35, None, "spectral", STEP_SPREAD.kappa(ratio))
+    b = moments(STEP_SPREAD.kappa(ratio))[1][0]
+    for merged, _ in (merge(step, EmissionCells(min_fraction=1e-9)),
+                      merge_sums(cell_sums(step), EmissionCells(min_fraction=1e-9))):
+        assert len(merged) == 4
+        assert merged.coefficient0.sum() == pytest.approx(1.0, rel=1e-14)
+        mean = (merged.coefficient0[:, None] * merged.direction).sum(0)
+        np.testing.assert_allclose(mean / np.linalg.norm(mean), d[0], atol=1e-12)
+        e1 = np.cross(d[0], [1.0, 0, 0]); e1 /= np.linalg.norm(e1)
+        second = (merged.coefficient0 * (merged.direction @ e1) ** 2).sum()
+        # the stencil directions are normalised: their transverse moment is 2b/(1 + 2b) per axis
+        assert second == pytest.approx(b / (1 + 2 * b), rel=1e-7)
+    # a sharp step stays one element
+    straight = replace(step, direction_kappa=None)
+    assert len(merge(straight, EmissionCells(min_fraction=1e-9))[0]) == 1
+
+
+def test_sampled_peak_of_the_spread_cone_is_within_the_margin():
+    """The peak of the cone's direction density, sampled at PEAK_SAMPLES_SIGMA about the cone
+    and multiplied by spread_peak_margin, bounds the density everywhere."""
+    from lighthit import vmf
+    from lighthit._direct_ring_numba import PEAK_SAMPLES_SIGMA, _vmf_ring
+    margin = RingConfig().spread_peak_margin
+    for kappa in np.geomspace(0.5, 1e5, 12):
+        sigma = np.sqrt(vmf.moments(kappa)[1])
+        for theta in np.linspace(0.05, 1.4, 8):
+            sampled = max(_vmf_ring(kappa, min(max(theta + f * sigma, 0.0), np.pi), theta)
+                          for f in PEAK_SAMPLES_SIGMA)
+            alpha = np.linspace(max(theta - 6 * sigma, 0.0), min(theta + 6 * sigma, np.pi), 2001)
+            peak = max(_vmf_ring(kappa, a, theta) for a in alpha)
+            assert peak <= margin * sampled

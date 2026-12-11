@@ -353,7 +353,7 @@ def apply_point_spectral_blas(bundle, frame, points_m, angular, times_ns,
 
 def apply_point_spectral_blas_multi(bundle, items, receivers_m, looks, alpha, out_scale, *,
                                     azimuthal_degree=4, radial_window_m=(3., 300.),
-                                    block_size=2048, precision='float32'):
+                                    block_size=2048, precision='float32', per_item=False):
     """Sum of ``apply_point_spectral_blas`` over several sources in one pass.
 
     ``items`` holds ``(frame, points_m, angular, times_ns, targets)`` per
@@ -362,7 +362,9 @@ def apply_point_spectral_blas_multi(bundle, items, receivers_m, looks, alpha, ou
     of all sources are grouped by radial interval, so each (band, interval)
     multiplication covers many sources. The result equals the sum of single
     calls up to summation order (and single precision when requested).
-    Returns the (frequency, receiver) spectrum for all ``receivers_m``.
+    Returns the (frequency, receiver) spectrum for all ``receivers_m``; with
+    ``per_item=True`` it returns one such spectrum per item instead, shape
+    (item, frequency, receiver), with zeros for the receivers an item omits.
     """
     if precision not in ('float64', 'float32'):
         raise ValueError("precision must be 'float64' or 'float32'")
@@ -391,10 +393,10 @@ def apply_point_spectral_blas_multi(bundle, items, receivers_m, looks, alpha, ou
     pair_mu = np.asarray(bundle['pair_mu'])
     start_norm = _start_norm_table(jmax)
     points, values, times, rows_rec, rows_norm, rows_scale = [], [], [], [], [], []
-    row_target, row_reference = [], []
+    row_target, row_reference, row_item = [], [], []
     pair_parts = []
     point_offset = row_offset = 0
-    for frame, points_m, angular, times_ns, targets in items:
+    for item_index, (frame, points_m, angular, times_ns, targets) in enumerate(items):
         targets = np.asarray(targets, np.int64)
         local = np.ascontiguousarray(angular, dtype=float)
         if not len(targets) or not len(local[0]):
@@ -416,8 +418,10 @@ def apply_point_spectral_blas_multi(bundle, items, receivers_m, looks, alpha, ou
         points.append(pts); values.append(local); times.append(clock-reference)
         rows_rec.append(rec); rows_norm.append(nor); rows_scale.append(scl)
         row_target.append(targets); row_reference.append(np.full(len(targets), reference))
+        row_item.append(np.full(len(targets), item_index))
         point_offset += len(pts); row_offset += len(targets)
-    out = np.zeros((nfreq, len(receivers_all)), complex)
+    out = (np.zeros((len(items), nfreq, len(receivers_all)), complex) if per_item
+           else np.zeros((nfreq, len(receivers_all)), complex))
     if not pair_parts:
         return out
     points = np.ascontiguousarray(np.concatenate(points))
@@ -427,6 +431,7 @@ def apply_point_spectral_blas_multi(bundle, items, receivers_m, looks, alpha, ou
     normals = np.ascontiguousarray(np.concatenate(rows_norm))
     scale = np.ascontiguousarray(np.concatenate(rows_scale, axis=1))
     row_target = np.concatenate(row_target); row_reference = np.concatenate(row_reference)
+    row_item = np.concatenate(row_item)
     emitting = np.ascontiguousarray(np.any(values != 0, axis=2))
     cells, receiver_ids, radius, intervals, offsets = (np.concatenate(part) for part in zip(*pair_parts))
     result = np.zeros((len(receivers), nfreq), complex)
@@ -459,5 +464,8 @@ def apply_point_spectral_blas_multi(bundle, items, receivers_m, looks, alpha, ou
                     scale, bundle['absorption'], bundle['speed'], omega,
                     bundle['phase'] == 'flight', band)
     result *= np.exp(1j*omega[None, :]*row_reference[:, None])
+    if per_item:
+        out[row_item, :, row_target] = result
+        return out
     np.add.at(out.T, row_target, result)
     return out

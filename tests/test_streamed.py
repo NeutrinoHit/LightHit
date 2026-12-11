@@ -186,7 +186,7 @@ def test_a_streamed_muon_keeps_its_own_steps_and_labels_the_cells_by_family():
     muon = replace(muon, cone_model="spectral", uid=np.ones(len(muon), np.int64))
     halo = shower(seed=3, at=(-2., 4., 20.), time=130.)
     halo = replace(halo, uid=np.where(np.arange(len(halo)) % 3 == 0, 3, 4))
-    steps = lh.streamed._joined(muon, halo)
+    steps = lh.SpectralLightElements.joined(muon, halo)
     family = np.where(steps.uid == 1, -1, steps.uid)
     plan = StreamPlan.of(k, muon.start_m[0], axis=(0.1, 0., -0.99))
     result = stream_elements(plan, steps, family=family)
@@ -207,3 +207,33 @@ def test_a_streamed_muon_keeps_its_own_steps_and_labels_the_cells_by_family():
         streamed_sources(plan, result)
     with pytest.raises(ValueError, match="not daughters"):
         streamed_sources(plan, result, muons={0: (table[:2], 1)})
+
+
+def test_stored_muon_cells_equal_those_of_the_sink():
+    from lighthit.streamed import (SOFT_FAMILY, muon_cells, particle_ancestry, stream_families,
+                                   streamed_sources)
+    k = kernel()
+    muon = lh.CherenkovTrack(np.array([-5., 4., 60.]), np.array([0.1, 0., -0.99]), 120.,
+                             beta=0.9999).to_elements(step_m=0.5)
+    muon = replace(muon, cone_model="spectral", uid=np.ones(len(muon), np.int64))
+    halo = shower(seed=3, at=(-2., 4., 20.), time=130.)
+    halo = replace(halo, uid=np.where(np.arange(len(halo)) % 3 == 0, 3, 4))
+    steps = lh.SpectralLightElements.joined(muon, halo)
+    table = particle_table([(1, 0, 13, "primary", 50.), (3, 1, 11, "muIoni", 0.05),
+                            (4, 1, 22, "muBrems", 2.)])
+    ancestry = particle_ancestry(table, steps.uid, 1)
+    plan = StreamPlan.of(k, muon.start_m[0], times_ns=muon.start_ns[0], axis=muon.direction[0])
+    (sink,) = streamed_sources(plan, stream_elements(plan, steps, family=stream_families(table, steps.uid, 1)),
+                               muons={0: (table, 1)})
+    elements, table_cells, info = muon_cells(steps, ancestry, 1, max_phase=plan.arrays["max_phase"])
+    assert info["kept_steps"] == len(muon) and set(np.unique(elements.uid)) == {1, 4, SOFT_FAMILY}
+    for name in ("start_m", "direction", "length_m", "coefficient0", "coefficient2", "beta",
+                 "start_ns", "end_ns", "uid"):
+        np.testing.assert_allclose(getattr(elements, name), getattr(sink.elements, name),
+                                   rtol=1e-12, atol=1e-12, err_msg=name)
+    for name in ("uid", "pdgid", "energy_GeV", "start_m", "start_ns", "element_family"):
+        np.testing.assert_allclose(table_cells[name], sink.ancestry[name], err_msg=name)
+    # a step that does not descend from the muon leaves the steps as they are
+    other = dict(ancestry, element_family=np.where(np.arange(len(steps)) == len(steps) - 1, -1,
+                                                   ancestry["element_family"]))
+    assert muon_cells(steps, other, 1, max_phase=plan.arrays["max_phase"]) is None

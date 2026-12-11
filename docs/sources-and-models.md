@@ -27,9 +27,16 @@ routes require `cone_model="spectral"` and refuse other sources, so use
 earliest start to `pose.time_ns`; the transform is recorded in `provenance`.
 
 **Reading Geant4 steps.** `G4Shower.from_hdf5` reads `event_<n>/tracks`: a
-step joins consecutive rows with the same uid; the chord is the emission line,
-beta the mean of its ends, `C0 = 2 pi alpha 1e9 x true path length`, and a step
-is kept only if `beta * reference_phase_index > 1`. Pass the largest phase
+step joins consecutive rows with the same uid; the chord is the emission line.
+Its light is the Frank-Tamm integral along the step (`g4_source.step_light`):
+the Lorentz factor is linear in the true path between the values given by the
+betas of the two rows, the step radiates up to the point where
+`beta * reference_phase_index` reaches 1, `C0 = 2 pi alpha 1e9 x radiating
+path`, `C2 = -C0 <1/beta^2>` over it (16 Gauss-Legendre nodes, exact for every
+phase index of the two-field spectrum) and the step's beta is
+`<1/beta^2>^(-1/2)`. A step whose start is below the threshold gives no light.
+The mean beta of the two rows used before 2026-12-02 dropped the last step of
+every slowing electron whose mean fell below the threshold. Pass the largest phase
 index of the medium as `reference_phase_index` so that no step that radiates in
 some band is dropped. Without `h5py` the built-in `hdf5_minimal` reader is used
 (superblock v0, version-1 headers, 1-D datasets; deflate, shuffle and fletcher32

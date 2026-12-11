@@ -43,17 +43,53 @@ docs/direct-ring.md.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from functools import lru_cache
 from time import perf_counter
 
 import numpy as np
+
+from . import vmf
+from ._direct_ring_numba import Clock, Numerics, Steps, Tables, order0
 
 C_M_PER_NS = 0.299792458
 
 
 @dataclass(frozen=True)
+class CapBand:
+    """Table of the chord of the OM cap through a cone spread across it (:func:`band_table`).
+
+    The spread ``y`` (in cap radii) runs log-spaced over ``rows`` from ``sigma_min`` to
+    ``sigma_max``, the offset ``|x|`` uniformly over ``cols`` on ``[0, 1 + x_over_sigmas y]``.
+    The semicircle is cut into cells of width ``min(y / cells_per_sigma, cell_max)``.
+    """
+    rows: int = 121
+    cols: int = 1201
+    sigma_min: float = 0.01
+    sigma_max: float = 4.0
+    x_over_sigmas: float = 6.0
+    cells_per_sigma: float = 8.0
+    cell_max: float = 0.002
+
+    def __post_init__(self):
+        if (min(int(self.rows), int(self.cols)) < 2 or not 0 < self.sigma_min < self.sigma_max
+                or min(self.x_over_sigmas, self.cells_per_sigma, self.cell_max) <= 0):
+            raise ValueError("invalid cap band table")
+
+
+@dataclass(frozen=True)
 class RingConfig:
-    """Numerical choices of the direct-ring order 0."""
+    """Numerical choices of the direct-ring order 0.
+
+    Steps with a spread direction: ``spread_peak_margin`` multiplies the largest of seven
+    samples of the cone's direction density (within two spread sigmas of the cone) to bound
+    it from above (the samples lie at most 2.6 % below the peak for kappa 0.5-1e5 and cone
+    angles 0.05-1.4 rad; test_direct_ring checks it); one angular factor serves all
+    wavelength sub-bands when the spread exceeds ``spread_shared_ratio`` times the cone band.
+    The vMF-smeared cone is averaged over the cap with ``cap_nodes`` Gauss-Legendre nodes in
+    the squared cap radius for a spread below ``cap_mid_y`` cap radii, below
+    ``spread_switch`` and above (0: the centre of the cap alone).
+    """
     piece_m: float = 0.02
     end_nodes: int = 6
     inner_nodes: int = 2
@@ -61,13 +97,53 @@ class RingConfig:
     table_step_nm: float = 0.25
     acceptance_nodes: int = 4001
     chunks: int = 16
+    spread_switch: float = 5.0
+    spread_sigmas: float = 5.0
+    spread_nodes: int = 4
+    band_sigma_deg: float = 0.5
+    spread_subbands: int = 6
+    spread_dr_m: float = 0.25
+    spread_r_max_m: float = 3000.0
+    spread_subband_nodes: int = 16
+    spread_peak_margin: float = 1.2
+    spread_shared_ratio: float = 10.0
+    cap_nodes: tuple[int, int, int] = (6, 2, 0)
+    cap_mid_y: float = 2.0
+    band: CapBand = field(default_factory=CapBand)
 
     def __post_init__(self):
         if not (self.piece_m > 0 and self.table_step_nm > 0 and self.pair_tolerance_pe >= 0):
             raise ValueError("positive piece_m, table_step_nm and nonnegative pair_tolerance_pe required")
-        if min(int(self.end_nodes), int(self.inner_nodes), int(self.chunks)) < 1 \
-                or int(self.acceptance_nodes) < 3:
+        if min(int(self.end_nodes), int(self.inner_nodes), int(self.chunks),
+               int(self.spread_nodes)) < 1 or int(self.acceptance_nodes) < 3:
             raise ValueError("node, chunk and acceptance counts must be positive")
+        if not (self.spread_switch > 0 and self.spread_sigmas > 0 and self.spread_peak_margin >= 1
+                and self.spread_shared_ratio > 0 and int(self.spread_subband_nodes) >= 1):
+            raise ValueError("positive spread settings and spread_peak_margin >= 1 required")
+
+
+@lru_cache(maxsize=4)
+def band_table(band: CapBand):
+    """``c(x, y) = int_{-1}^{1} sqrt(1 - t^2) N(t - x; y) dt`` (``N`` the normal density of
+    standard deviation ``y``): the chord of the OM cap (radius 1) through a cone whose
+    position across the cap is spread by ``N``, on the grid of ``band``. The semicircle is
+    cut into cells of exact mass, each spread uniformly and convolved exactly with ``N``.
+    Returns the table, ``y`` of its first row and the step of ``log y``."""
+    from scipy.special import ndtr
+    rows, cols, y0, y1 = int(band.rows), int(band.cols), float(band.sigma_min), float(band.sigma_max)
+    ys = y0 * (y1 / y0) ** (np.arange(rows) / (rows - 1))
+    table = np.empty((rows, cols))
+    for i, y in enumerate(ys):
+        h = min(y / band.cells_per_sigma, band.cell_max)
+        edges = np.linspace(-1.0, 1.0, int(np.ceil(2.0 / h)) + 1)
+        F = 0.5 * (edges * np.sqrt(1.0 - edges ** 2) + np.arcsin(edges))
+        density = np.diff(F) / np.diff(edges)
+        x = np.linspace(0.0, 1.0 + band.x_over_sigmas * y, cols)
+        upper = ndtr((edges[1:][None, :] - x[:, None]) / y)
+        lower = ndtr((edges[:-1][None, :] - x[:, None]) / y)
+        table[i] = ((upper - lower) * density[None, :]).sum(axis=1)
+    table.setflags(write=False)
+    return table, y0, float(np.log(y1 / y0) / (rows - 1))
 
 
 class RingTables:
@@ -114,7 +190,51 @@ class RingTables:
         self.n_max, self.n_min = float(self.n.max()), float(self.n.min())
         self.spec_max = float(np.max(self.eg / lam ** 2))
         self.mu_min = float(self.mu.min())
+        self.band, self.band_y0, self.band_dly = band_table(config.band)
+        self.band_xo, self.band_y1 = float(config.band.x_over_sigmas), float(config.band.sigma_max)
+        self._sub_bands(lam, config)
         self._strings(detector)
+
+    def packed(self):
+        """The tables as the kernel takes them (:class:`lighthit._direct_ring_numba.Tables`)."""
+        return Tables(*(getattr(self, name) for name in Tables._fields))
+
+    def _sub_bands(self, lam, config):
+        """Light of the wavelength sub-bands for steps with a wide spread: per sub-band the
+        light-weighted phase index and group speed, and on ``r = j dr``
+        ``int eps g exp(-mu r) / lambda^2 dlambda`` (``sub_ln0``, last row the sum) and the
+        same with ``/ n^2`` (``sub_ln2``); ``spread_subband_nodes`` Gauss-Legendre nodes
+        between the knots."""
+        edges = np.linspace(lam[0], lam[-1], int(config.spread_subbands) + 1)
+        x, w = np.polynomial.legendre.leggauss(int(config.spread_subband_nodes))
+        dr, r_max = float(config.spread_dr_m), float(config.spread_r_max_m)
+        r = dr * np.arange(int(np.ceil(r_max / dr)) + 1)
+        n_sub, vg, ln0, ln2 = [], [], [], []
+        total = np.zeros(len(r))
+        for k in range(len(edges) - 1):
+            cuts = np.unique(np.concatenate([[edges[k], edges[k + 1]],
+                                             self.knots[(self.knots > edges[k]) & (self.knots < edges[k + 1])]]))
+            nodes = np.concatenate([0.5 * (b - a) * x + 0.5 * (a + b) for a, b in zip(cuts[:-1], cuts[1:])])
+            weights = np.concatenate([0.5 * (b - a) * w for a, b in zip(cuts[:-1], cuts[1:])])
+            n = np.interp(nodes, lam, self.n)
+            ng = np.interp(nodes, lam, self.ng)
+            mu = np.interp(nodes, lam, self.mu)
+            eg = np.interp(nodes, lam, self.eg)
+            base = weights * eg / nodes ** 2
+            n_sub.append(float((base * n).sum() / base.sum()))
+            vg.append(C_M_PER_NS / float((base * ng).sum() / base.sum()))
+            att = np.exp(-mu[None, :] * r[:, None])
+            t0 = (base[None, :] * att).sum(axis=1)
+            t2 = (base[None, :] / n[None, :] ** 2 * att).sum(axis=1)
+            total += t0
+            ln0.append(t0)
+            ln2.append(t2)
+        ln0.append(total)
+        self.sub_n = np.ascontiguousarray(n_sub, float)
+        self.sub_vg = np.ascontiguousarray(vg, float)
+        self.sub_ln0 = np.ascontiguousarray(np.array(ln0), float)
+        self.sub_ln2 = np.ascontiguousarray(np.array(ln2), float)
+        self.sub_dr = dr
 
     def _strings(self, detector):
         ids = getattr(detector, "identifiers", None) or {}
@@ -162,10 +282,25 @@ def ring_unavailable(kernel):
 _TABLES = {}
 
 
+def ring_numerics(config: RingConfig):
+    """The numerical choices of ``config`` as the kernel takes them (Gauss-Legendre nodes
+    and numbers, :class:`lighthit._direct_ring_numba.Numerics`)."""
+    def nodes(count):
+        return np.polynomial.legendre.leggauss(int(count)) if count else (np.empty(0), np.empty(0))
+    narrow, mid, wide = (nodes(m) for m in config.cap_nodes)
+    return Numerics(*nodes(config.end_nodes), *nodes(config.inner_nodes), float(config.piece_m),
+                    float(config.pair_tolerance_pe), float(config.spread_switch),
+                    float(config.spread_sigmas), *nodes(config.spread_nodes),
+                    float(np.radians(config.band_sigma_deg)), *wide, *mid, *narrow,
+                    float(config.spread_peak_margin), float(config.spread_shared_ratio),
+                    float(config.cap_mid_y), int(config.chunks))
+
+
 def ring_tables(kernel, config: RingConfig):
     """Tables of ``kernel`` (kept per kernel object and configuration)."""
     key = (id(kernel), id(kernel.detector), id(kernel.medium), config.table_step_nm,
-           config.acceptance_nodes)
+           config.acceptance_nodes, config.spread_subbands, config.spread_dr_m, config.spread_r_max_m,
+           config.spread_subband_nodes, config.band)
     entry = _TABLES.get(key)
     if entry is None or entry[0] is not kernel:
         entry = (kernel, RingTables(kernel, config))
@@ -174,10 +309,22 @@ def ring_tables(kernel, config: RingConfig):
     return entry[1]
 
 
+def step_spread_angles(elements):
+    """Per element: transverse angular sigma ``sqrt(r'/kappa)`` of its direction and the vMF
+    ``kappa`` (0 and 0 for sharp elements), from ``direction_kappa``."""
+    n = len(elements)
+    kappa = getattr(elements, "direction_kappa", None)
+    if kappa is None:
+        return np.zeros(n), np.zeros(n)
+    kappa = np.asarray(kappa, float)
+    _, b = vmf.moments(kappa)
+    spread = np.isfinite(kappa)
+    return (np.ascontiguousarray(np.where(spread, np.sqrt(b), 0.0), float),
+            np.ascontiguousarray(np.where(spread, kappa, 0.0), float))
+
+
 def direct_ring(kernel, source, time_origin_ns, relative_edges_ns, *, config=None):
     """Order 0 of spectral elements: ``(charge_pe, bins_pe, metadata)`` for every OM."""
-    from ._direct_ring_numba import order0
-
     config = config or RingConfig()
     began = perf_counter()
     elements = kernel._source_elements(source)
@@ -190,18 +337,13 @@ def direct_ring(kernel, source, time_origin_ns, relative_edges_ns, *, config=Non
         raise ValueError("the direct ring needs uniform time bins")
     origins = np.ascontiguousarray(np.broadcast_to(np.asarray(time_origin_ns, float),
                                                    (len(tables.pos),)))
-    end_x, end_w = np.polynomial.legendre.leggauss(int(config.end_nodes))
-    inner_x, inner_w = np.polynomial.legendre.leggauss(int(config.inner_nodes))
-    t = tables
-    charge, bins, skipped, pairs, tested = order0(
-        np.ascontiguousarray(elements.start_m, float), np.ascontiguousarray(elements.direction, float),
-        np.ascontiguousarray(elements.length_m, float), np.ascontiguousarray(elements.coefficient0, float),
-        np.ascontiguousarray(elements.coefficient2, float), np.ascontiguousarray(elements.beta, float),
-        np.ascontiguousarray(elements.start_ns, float), np.ascontiguousarray(elements.end_ns, float),
-        t.pos, t.ori, t.area, t.R, t.n, t.ng, t.mu, t.eg, t.lam0, t.dlam, t.knots, t.acc,
-        t.n_max, t.n_min, t.spec_max, t.mu_min, origins, float(edges[0]), width, len(edges) - 1,
-        end_x, end_w, inner_x, inner_w, float(config.piece_m), float(config.pair_tolerance_pe),
-        t.s_cx, t.s_cy, t.s_dev, t.s_start, t.s_count, t.om_order, t.om_z, int(config.chunks))
+    sigma, kappa = step_spread_angles(elements)
+    c = np.ascontiguousarray
+    steps = Steps(c(elements.start_m, float), c(elements.direction, float), c(elements.length_m, float),
+                  c(elements.coefficient0, float), c(elements.coefficient2, float), c(elements.beta, float),
+                  c(elements.start_ns, float), c(elements.end_ns, float), sigma, kappa)
+    clock = Clock(origins, float(edges[0]), width, len(edges) - 1)
+    charge, bins, skipped, pairs, tested = order0(steps, tables.packed(), clock, ring_numerics(config))
     metadata = dict(method="direct ring: central ray times the cap of the OM sphere",
                     elements=len(elements), pairs=int(pairs), om_tests=int(tested),
                     pair_tolerance_pe=float(config.pair_tolerance_pe),

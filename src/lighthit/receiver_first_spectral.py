@@ -161,6 +161,14 @@ class SpectralFirstEntry:
         if len(found):cache[key]=int(found[0]);return int(found[0])
         return None
 
+    def _band_rows(self,band):
+        """Table rows of one band, sliced once (the tables may be memory maps)."""
+        cache=self.__dict__.setdefault('_band_row_cache',{})
+        if band not in cache:
+            cache[band]=dict(log_radii=np.log(self.radii_m),
+                **{k:getattr(self,k)[band] for k in ('hit_charge','miss_charge','hit_error','miss_error','hit_cdf','miss_cdf')})
+        return cache[band]
+
     def sum_groups(self,radii,angles,clocks,spreads,moments,time_edges_ns=(),*,tables,geometry,
                    relative_tolerance=.003,absolute_tolerance=0.,_prepared=None):
         from ._receiver_band_first import charge_bounds,sum_band_groups
@@ -180,8 +188,9 @@ class SpectralFirstEntry:
         mu,ms,v=[float(self.tables[k][band]) for k in ('mut','mus','speed')]
         s0,s2=[float(t[k][0]) for k in ('s0w','s2w')]
         has_quadratic=hasattr(self,'_quad_coarse')
-        charges,bounds=charge_bounds(r,a,m,self.radius_m,self.g,np.log(self.radii_m),mu,ms,v,s0,s2,
-            self.hit_charge[band],self.miss_charge[band],self.hit_error[band],self.miss_error[band])
+        rows=self._band_rows(band)
+        charges,bounds=charge_bounds(r,a,m,self.radius_m,self.g,rows['log_radii'],mu,ms,v,s0,s2,
+            rows['hit_charge'],rows['miss_charge'],rows['hit_error'],rows['miss_error'])
         q=float(charges.sum());budget=absolute_tolerance+relative_tolerance*abs(q)
         if not len(edges):return q,np.empty(0),dict(fine_groups=0,coarse_groups=len(r),bin_l1_bound=0.,bin_l1_budget=budget)
         remaining=float(bounds.sum());fine=np.zeros(len(r),bool)
@@ -206,8 +215,8 @@ class SpectralFirstEntry:
                 cr=quadratic_rule(self.config.time_nodes,self.metadata['time_u_max']);fr=quadratic_rule(geometry.config.path_grid_nodes,self.metadata['time_u_max'])
                 rule=(*cr[:3],*fr[:3],cr[3],fr[3])
             else:rule=(np.empty(0),)*8
-            bins,guards=sum_band_groups(r,a,c,w,m,edges,fine,charges,self.radius_m,self.g,np.log(self.radii_m),mu,ms,v,s0,s2,
-                self.metadata['time_u_max'],self.hit_cdf[band],self.miss_cdf[band],self.geometry_indices,
+            bins,guards=sum_band_groups(r,a,c,w,m,edges,fine,charges,self.radius_m,self.g,rows['log_radii'],mu,ms,v,s0,s2,
+                self.metadata['time_u_max'],rows['hit_cdf'],rows['miss_cdf'],self.geometry_indices,
                 geometry.hit_cdf,geometry.miss_cdf,geometry.radii_unit,geometry.max_excess_unit,*coarse_weights,*fine_weights,quadratic,*rule)
         return q,bins,dict(fine_groups=int(fine.sum()),coarse_groups=int((~fine).sum()),
             bin_l1_bound=max(0.,remaining) if len(edges) else 0.,bin_l1_budget=budget,

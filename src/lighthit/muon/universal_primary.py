@@ -27,11 +27,50 @@ def subset_kernel(kernel, ids):
     return local
 
 
+class _Pairs:
+    """Columns of (OM, piece) pairs; every column has one row per pair."""
+    def __init__(self, **columns):
+        self.__dict__.update(columns)
+
+    def __len__(self):
+        return len(self.om)
+
+    def take(self, rows):
+        """Pairs selected by a mask or an index array."""
+        return _Pairs(**{k: v[rows] for k, v in vars(self).items()})
+
+    @classmethod
+    def concat(cls, blocks):
+        """Rows of several blocks with the same columns, in block order."""
+        return cls(**{k: np.concatenate([getattr(b, k) for b in blocks]) for k in vars(blocks[0])})
+
+
+def _ordered_parts(*groups):
+    """Concatenate (piece, low, high[, slot]) groups, ordered by piece, then slot."""
+    ids = np.concatenate([np.asarray(g[0], int) for g in groups])
+    lo = np.concatenate([np.asarray(g[1], float) for g in groups])
+    hi = np.concatenate([np.asarray(g[2], float) for g in groups])
+    slot = np.concatenate([np.full(len(g[0]), g[3] if len(g) > 3 else 0) for g in groups])
+    order = np.lexsort((slot, ids))
+    return ids[order], lo[order], hi[order]
+
+
+def _count_parts(parts):
+    """Number of parts in a list of (piece, low, high) or in three arrays."""
+    return len(parts[0]) if isinstance(parts, tuple) else len(parts)
+
+
 def split_source(source, parts):
-    """Split uniform fitted chords without changing either spectral field."""
+    """Split uniform fitted chords without changing either spectral field.
+
+    ``parts`` is a list of (piece, low, high) or a tuple of three arrays.
+    """
     from ..sources import SpectralLightElements
-    ids = np.array([p[0] for p in parts], int)
-    lo = np.array([p[1] for p in parts]); hi = np.array([p[2] for p in parts])
+    if isinstance(parts, tuple):
+        ids = np.asarray(parts[0], int); lo = np.asarray(parts[1], float); hi = np.asarray(parts[2], float)
+    else:
+        ids = np.array([p[0] for p in parts], int)
+        lo = np.array([p[1] for p in parts], float); hi = np.array([p[2] for p in parts], float)
     fraction = (hi-lo)/source.length_m[ids]
     dt = source.end_ns[ids]-source.start_ns[ids]
     return SpectralLightElements(source.start_m[ids]+lo[:,None]*source.direction[ids], source.direction[ids],
@@ -149,7 +188,7 @@ class DirectGe2:
             part,meta_folded=backward_ge2_filon_many(self.kernel,self.folded,[queries[i] for i in folded],
                 order=6,allow_gauss=True,spectral=spectral)
             values[folded]=part
-            rest=[i for i in range(len(queries)) if i not in set(folded)]
+            rest=np.setdiff1d(np.arange(len(queries)),folded).tolist()
             meta=dict(folded_queries=len(folded),folded=meta_folded)
             if rest:
                 part,meta_full=backward_ge2_filon_many(self.kernel,self.bundle,[queries[i] for i in rest],
@@ -295,7 +334,7 @@ def transport_universal_primary(kernel, source, first_store, ge2_store, *, prima
     prompt=PromptConfig(element_method='segment',screen=False)
     charge_options=(dict(gauss_order=q1_charge_gauss_order,panel_width=q1_charge_panel_width)
         if q1_charge_gauss_order else {})
-    q1_pairs=[];ge2_pairs=[];q1_fallback=[];ge2_fallback=[]
+    q1_fallback=[];near_oms=set()
     bound_sum=np.zeros(n)
     # Only the stationary pass is batched: on a few selected OMs direct
     # segment integration is faster than compiling all 65 frequencies.
@@ -307,7 +346,6 @@ def transport_universal_primary(kernel, source, first_store, ge2_store, *, prima
     phases=kernel.medium.phase_index; alpha0=1/first_store.metadata['speed_m_per_ns']
     alpha2=float(ge2_store.metadata['clock_ns_per_m'])
     low,high=map(float,ge2_store.metadata.get('radius_window_m',[3.,300.]))
-    near_oms=set()
     lengths=pieces.length_m
     clocks=(pieces.end_ns-pieces.start_ns)/lengths
     densities=pieces.coefficient0/lengths
@@ -315,11 +353,17 @@ def transport_universal_primary(kernel, source, first_store, ge2_store, *, prima
     cone_angles=np.max(abs(np.arccos(np.clip(1/(pieces.beta[:,None]*phases[None,:]),-1,1))-
         np.arccos(1/phases)[None,:]),axis=1)
     cone_angles[~np.all(above,axis=1)]=np.inf
+    radius_lo,radius_hi=float(first_store.radii_m[0]),float(first_store.radii_m[-1])
+    x_lo,x_hi=float(first_store.x_edges[0]),float(first_store.x_edges[-1])
+    impact_lo,impact_hi=float(ge2_store.impact_nodes_m[0]),float(ge2_store.impact_nodes_m[-1])
+    relativistic=abs(pieces.beta-1)<=1e-5
+    piece_index=np.arange(len(pieces))
+    q1_blocks=[];ge2_blocks=[]
     stage=perf_counter()
     for om in range(n):
         pos=det.positions_m[om]; normal=det.orientations[om]
-        # Source cone/clock/yield do not depend on the OM. Evaluate geometric
-        # frames for all pieces together instead of thousands of tiny calls.
+        # Every piece against this OM at once: frames, the order-1 atlas
+        # interval, the pieces left to the exact order 1 and the >=2 intervals.
         delta=pos[None,:]-pieces.start_m
         zs=np.einsum('ij,ij->i',delta,pieces.direction)
         radial=delta-zs[:,None]*pieces.direction
@@ -327,110 +371,107 @@ def transport_universal_primary(kernel, source, first_store, ge2_store, *, prima
         exs=np.divide(radial,rhos[:,None],out=np.zeros_like(radial),where=rhos[:,None]>0)
         eys=np.cross(pieces.direction,exs)
         orientations=np.column_stack((exs@normal,eys@normal,pieces.direction@normal))
-        parts=[]
-        for i in range(len(pieces)):
-            z=float(zs[i]);rho=float(rhos[i]);L=float(lengths[i])
-            clock=float(clocks[i]);density=float(densities[i])
-            beta=float(pieces.beta[i]); closest=float(pieces.start_ns[i]+z*clock-origins[om])
-            if rho==0:
-                if z>=-high and z-L<=high:
-                    raise ValueError('primary enters unvalidated inner >=2 radius; separate near-field solver required')
-                parts.append((i,0.,L));continue
-            orientation=orientations[i];angle=float(cone_angles[i])
-            lo=max(z-L,float(first_store.x_edges[0]*rho));hi=min(z,float(first_store.x_edges[-1]*rho))
-            good=(first_store.radii_m[0]<=rho<=first_store.radii_m[-1] and lo<hi and angle<=1e-6)
-            if good:
-                shift=closest+(alpha0-clock)*(lo+hi)/2
-                q1_pairs.append((om,i,rho,orientation,lo,hi,density,shift))
-                s0,s1=z-hi,z-lo
-                if s0>0:parts.append((i,0.,s0))
-                if s1<L:parts.append((i,s1,L))
-            else:parts.append((i,0.,L))
-            if rho>=high:continue
-            reach=np.sqrt(high*high-rho*rho);a=min(z,reach);b=max(z-L,-reach)
-            if a<=b:continue
-            look=-orientation
-            # Only the part of the piece itself closer than the radial minimum
-            # (not its line) leaves the tables; lighthit.near_field adds it.
-            intervals=[(b,a)]
-            if rho<low:
-                inner=np.sqrt(low*low-rho*rho)
-                intervals=[(lo_,hi_) for lo_,hi_ in ((b,min(a,-inner)),(max(b,inner),a)) if hi_>lo_]
-                if (b,a) not in intervals:near_oms.add(om)
-            for b_,a_ in intervals:
-                row=(om,i,rho,look,a_,b_,density,closest,clock,beta)
-                if (ge2_store.impact_nodes_m[0]<=rho<=ge2_store.impact_nodes_m[-1]
-                        and abs(beta-1)<=1e-5
-                        and ge2_store.query_supported(rho,a_,b_,charge_only=True)):
-                    ge2_pairs.append(row)
-                else:ge2_fallback.append(row)
-        if parts:
-            partial=split_source(pieces,parts)
+        closest=pieces.start_ns+zs*clocks-origins[om]
+        axial=rhos==0
+        if np.any(axial&(zs>=-high)&(zs-lengths<=high)):
+            raise ValueError('primary enters unvalidated inner >=2 radius; separate near-field solver required')
+        lo=np.maximum(zs-lengths,x_lo*rhos);hi=np.minimum(zs,x_hi*rhos)
+        good=(~axial)&(radius_lo<=rhos)&(rhos<=radius_hi)&(lo<hi)&(cone_angles<=1e-6)
+        g=np.flatnonzero(good)
+        q1_blocks.append(_Pairs(om=np.full(len(g),om),i=g,rho=rhos[g],orientation=orientations[g],lo=lo[g],hi=hi[g],
+            density=densities[g],shift=closest[g]+(alpha0-clocks[g])*(lo[g]+hi[g])/2))
+        whole=~good;before=good&(zs-hi>0);after=good&(zs-lo<lengths)
+        ids,starts,stops=_ordered_parts((piece_index[whole],np.zeros(whole.sum()),lengths[whole]),
+            (piece_index[before],np.zeros(before.sum()),(zs-hi)[before]),
+            (piece_index[after],(zs-lo)[after],lengths[after],1))
+        # Only the part of the piece itself closer than the radial minimum
+        # (not its line) leaves the tables; lighthit.near_field adds it.
+        reach=np.sqrt(np.maximum(high*high-rhos*rhos,0.))
+        top=np.minimum(zs,reach);bottom=np.maximum(zs-lengths,-reach)
+        candidate=(~axial)&(rhos<high)&(top>bottom)
+        inner=np.sqrt(np.maximum(low*low-rhos*rhos,0.))
+        split=candidate&(rhos<low);plain=candidate&~split
+        back=split&(np.minimum(top,-inner)>bottom);ahead=split&(top>np.maximum(bottom,inner))
+        if np.any(split&~((top<=-inner)|(bottom>=inner))):near_oms.add(om)
+        sel,ub,ua=_ordered_parts((piece_index[plain],bottom[plain],top[plain]),
+            (piece_index[back],bottom[back],np.minimum(top,-inner)[back]),
+            (piece_index[ahead],np.maximum(bottom,inner)[ahead],top[ahead],1))
+        ge2_blocks.append(_Pairs(om=np.full(len(sel),om),i=sel,rho=rhos[sel],look=-orientations[sel],a=ua,b=ub,
+            density=densities[sel],closest=closest[sel],clock=clocks[sel],beta=pieces.beta[sel]))
+        if len(ids):
+            partial=split_source(pieces,(ids,starts,stops))
             bounds,_=combined_first_scattering_segment_bounds(local,partial,pos,
                 effective_area_m2=float(det.effective_area_m2[om]))
-            ranked=np.argsort(bounds);acc=np.cumsum(bounds[ranked]);omit=np.zeros(len(parts),bool)
+            ranked=np.argsort(bounds);acc=np.cumsum(bounds[ranked]);omit=np.zeros(len(ids),bool)
             omit[ranked[acc<=tail_budget_pe]]=True
             bound_sum[om]=float(bounds[omit].sum())
             if not omit.all():q1_fallback.append((om,partial.subset(~omit)))
+    q1_pairs=_Pairs.concat(q1_blocks);ge2_all=_Pairs.concat(ge2_blocks)
+    supported=(impact_lo<=ge2_all.rho)&(ge2_all.rho<=impact_hi)&relativistic[ge2_all.i]
+    if supported.any():
+        supported[supported]=ge2_store.query_supported_many(ge2_all.rho[supported],ge2_all.a[supported],
+            ge2_all.b[supported],charge_only=True)
+    ge2_pairs=ge2_all.take(supported);ge2_fallback=ge2_all.take(~supported)
     timings['geometry_bounds_seconds']=perf_counter()-stage
     partition_stage=perf_counter()
-    first_beta_pairs=[];first_direct_charge=list(q1_fallback);first_fallback_charge=np.zeros(n)
+    first_beta_blocks=[];first_direct_charge=list(q1_fallback);first_fallback_charge=np.zeros(n)
     first_beta_failed=0;first_beta_refinement=np.zeros(n)
     if first_beta_atlas is not None:
         first_direct_charge=[]
         for om,part in q1_fallback:
-            leftovers=[];pos=det.positions_m[om];normal=det.orientations[om]
-            for i in range(len(part)):
-                axis=part.direction[i];delta=pos-part.start_m[i];z=float(delta@axis)
-                radial=delta-z*axis;rho=float(np.linalg.norm(radial));length=float(part.length_m[i])
-                lo=max(z-length,first_store.x_edges[0]*rho);hi=min(z,first_store.x_edges[-1]*rho)
-                physical=np.isclose(-part.coefficient2[i]*part.beta[i]**2,part.coefficient0[i],rtol=1e-10,atol=0.)
-                if rho>0 and physical and first_beta_atlas.supports(rho,float(part.beta[i]),lo,hi):
-                    ex=radial/rho;ey=np.cross(axis,ex)
-                    orientation=np.array([normal@ex,normal@ey,normal@axis])
-                    start,end=z-hi,z-lo
-                    first_beta_pairs.append((om,rho,orientation,lo,hi,part.coefficient0[i]/length,part.beta[i],part,i,start,end))
-                    if start>0:leftovers.append((i,0.,start))
-                    if end<length:leftovers.append((i,end,length))
-                else:leftovers.append((i,0.,length))
-            if leftovers:first_direct_charge.append((om,split_source(part,leftovers)))
+            pos=det.positions_m[om];normal=det.orientations[om];axis=part.direction
+            delta=pos[None,:]-part.start_m;z=np.einsum('ij,ij->i',delta,axis)
+            radial=delta-z[:,None]*axis;rho=np.linalg.norm(radial,axis=1);length=part.length_m
+            lo=np.maximum(z-length,x_lo*rho);hi=np.minimum(z,x_hi*rho)
+            physical=np.isclose(-part.coefficient2*part.beta**2,part.coefficient0,rtol=1e-10,atol=0.)
+            usable=(rho>0)&physical
+            usable[usable]=first_beta_atlas.supports_many(rho[usable],part.beta[usable],lo[usable],hi[usable])
+            u=np.flatnonzero(usable)
+            ex=radial[u]/rho[u,None];ey=np.cross(axis[u],ex)
+            start,end=z[u]-hi[u],z[u]-lo[u]
+            first_beta_blocks.append((om,part,_Pairs(om=np.full(len(u),om),i=u,rho=rho[u],
+                orientation=np.column_stack((ex@normal,ey@normal,axis[u]@normal)),lo=lo[u],hi=hi[u],
+                density=part.coefficient0[u]/length[u],beta=part.beta[u],start=start,end=end)))
+            whole=~usable;keep_before=start>0;keep_after=end<length[u]
+            leftovers=_ordered_parts((np.flatnonzero(whole),np.zeros(whole.sum()),length[whole]),
+                (u[keep_before],np.zeros(keep_before.sum()),start[keep_before]),
+                (u[keep_after],end[keep_after],length[u][keep_after],1))
+            if len(leftovers[0]):first_direct_charge.append((om,split_source(part,leftovers)))
+    first_beta_pairs=_Pairs.concat([block for _,_,block in first_beta_blocks]) if first_beta_blocks else None
     timings['q1_beta_partition_seconds']=perf_counter()-partition_stage
-    beta_charge_pairs=[];beta_charge_keys=set();negative_beta_reconstructions=0
+    negative_beta_reconstructions=0;beta_charge_count=0
     negative_beta_mass=np.zeros(n);beta_nonfinite_fallbacks=0
     stage=perf_counter()
-    if q1_pairs:
-        values=first_store.query_charge_many(np.array([p[2] for p in q1_pairs]),np.array([p[3] for p in q1_pairs]),
-            np.array([p[4] for p in q1_pairs]),np.array([p[5] for p in q1_pairs]),
-            coefficient0_per_m=np.array([p[6] for p in q1_pairs]))
-        np.add.at(charge[:,1],np.array([p[0] for p in q1_pairs]),values)
-    if first_beta_pairs:
-        values=first_beta_atlas.query_charge_many(np.array([p[1] for p in first_beta_pairs]),
-            np.array([p[2] for p in first_beta_pairs]),np.array([p[3] for p in first_beta_pairs]),
-            np.array([p[4] for p in first_beta_pairs]),np.array([p[6] for p in first_beta_pairs]),
-            coefficient0_per_m=np.array([p[5] for p in first_beta_pairs]))
+    if len(q1_pairs):
+        values=first_store.query_charge_many(q1_pairs.rho,q1_pairs.orientation,q1_pairs.lo,q1_pairs.hi,
+            coefficient0_per_m=q1_pairs.density)
+        np.add.at(charge[:,1],q1_pairs.om,values)
+    if first_beta_pairs is not None and len(first_beta_pairs):
+        P=first_beta_pairs
+        values=first_beta_atlas.query_charge_many(P.rho,P.orientation,P.lo,P.hi,P.beta,coefficient0_per_m=P.density)
         valid=np.isfinite(values)&(values>=0);first_beta_failed=int((~valid).sum())
-        np.add.at(charge[:,1],np.array([p[0] for p in first_beta_pairs])[valid],values[valid])
-        np.add.at(first_fallback_charge,np.array([p[0] for p in first_beta_pairs])[valid],values[valid])
-        for row,good in zip(first_beta_pairs,valid):
-            if not good:
-                om,*_=row;first_direct_charge.append((om,split_source(row[7],[(row[8],row[9],row[10])])))
-    if ge2_pairs:
-        args=(np.array([p[2] for p in ge2_pairs]),np.array([p[3] for p in ge2_pairs]),
-            np.array([p[4] for p in ge2_pairs]),np.array([p[5] for p in ge2_pairs]))
-        density=np.array([p[6] for p in ge2_pairs])
+        np.add.at(charge[:,1],P.om[valid],values[valid])
+        np.add.at(first_fallback_charge,P.om[valid],values[valid])
+        offset=0
+        for om,part,block in first_beta_blocks:
+            bad=~valid[offset:offset+len(block)];offset+=len(block)
+            if bad.any():first_direct_charge.append((om,split_source(part,(block.i[bad],block.start[bad],block.end[bad]))))
+    if len(ge2_pairs):
+        args=(ge2_pairs.rho,ge2_pairs.look,ge2_pairs.a,ge2_pairs.b)
         if ge2_beta_atlas is None:
-            values=ge2_store.segment_charge_many(*args,coefficient0_per_m=density)
+            values=ge2_store.segment_charge_many(*args,coefficient0_per_m=ge2_pairs.density)
         else:
-            values=ge2_beta_atlas.segment_charge_many(*args,np.array([p[9] for p in ge2_pairs]),coefficient0_per_m=density)
-        np.add.at(charge[:,2],np.array([p[0] for p in ge2_pairs]),values)
-    if ge2_beta_atlas is not None:
-        beta_charge_pairs=[p for p in ge2_fallback if physical_beta[p[1]] and not beta_tail[p[1]]
-            and ge2_beta_atlas.supports(p[2],p[9],p[4],p[5])]
-        if beta_charge_pairs:
-            values=ge2_beta_atlas.segment_charge_many(np.array([p[2] for p in beta_charge_pairs]),
-                np.array([p[3] for p in beta_charge_pairs]),np.array([p[4] for p in beta_charge_pairs]),
-                np.array([p[5] for p in beta_charge_pairs]),np.array([p[9] for p in beta_charge_pairs]),
-                coefficient0_per_m=np.array([p[6] for p in beta_charge_pairs]))
+            values=ge2_beta_atlas.segment_charge_many(*args,ge2_pairs.beta,coefficient0_per_m=ge2_pairs.density)
+        np.add.at(charge[:,2],ge2_pairs.om,values)
+    beta_charged=np.zeros(len(ge2_fallback),bool)
+    if ge2_beta_atlas is not None and len(ge2_fallback):
+        F=ge2_fallback
+        candidate=physical_beta[F.i]&~beta_tail[F.i]
+        candidate[candidate]=ge2_beta_atlas.supports_many(F.rho[candidate],F.beta[candidate],F.a[candidate],F.b[candidate])
+        rows=np.flatnonzero(candidate)
+        if len(rows):
+            values=ge2_beta_atlas.segment_charge_many(F.rho[rows],F.look[rows],F.a[rows],F.b[rows],F.beta[rows],
+                coefficient0_per_m=F.density[rows])
             # The underlying finite RTE approximation can itself give signed
             # weak segment contributions. Preserve those values, as the base
             # atlas/direct solver do; sign alone is not a failed beta expansion.
@@ -438,9 +479,10 @@ def transport_universal_primary(kernel, source, first_store, ge2_store, *, prima
             negative=valid&(values<0)
             negative_beta_reconstructions=int(negative.sum())
             beta_nonfinite_fallbacks=int((~valid).sum())
-            np.add.at(negative_beta_mass,np.array([p[0] for p in beta_charge_pairs])[negative],abs(values[negative]))
-            np.add.at(charge[:,2],np.array([p[0] for p in beta_charge_pairs])[valid],values[valid])
-            beta_charge_keys={(p[0],p[1]) for p,good in zip(beta_charge_pairs,valid) if good}
+            np.add.at(negative_beta_mass,F.om[rows][negative],abs(values[negative]))
+            np.add.at(charge[:,2],F.om[rows][valid],values[valid])
+            codes=F.om*len(pieces)+F.i;charged=np.unique(codes[rows][valid])
+            beta_charged=np.isin(codes,charged);beta_charge_count=len(charged)
     timings['atlas_charge_seconds']=perf_counter()-stage
     if progress:progress('charge atlas pass',dict(q1_pairs=len(q1_pairs),ge2_pairs=len(ge2_pairs),
         q1_fallback_oms=len(q1_fallback),ge2_fallback_pairs=len(ge2_fallback)))
@@ -464,10 +506,11 @@ def transport_universal_primary(kernel, source, first_store, ge2_store, *, prima
         charge[om,1]+=q[0]
         first_fallback_charge[om]+=q[0]
         if progress and k%20==0:progress('q1 fallback',dict(done=k+1,total=len(first_direct_charge)))
-    for row in ge2_fallback:
-        om,i,rho,look,a,b,density,closest,clock,beta=row
-        if beta_tail[i] or (om,i) in beta_charge_keys:continue
-        charge[om,2]+=direct_ge2(rho,look,beta,clock,b,a,density,closest,False)[0].real
+    F=ge2_fallback
+    direct_charge_rows=np.flatnonzero(~beta_tail[F.i]&~beta_charged)
+    # Each remaining pair is a separate direct quadrature over its track.
+    for r in direct_charge_rows:
+        charge[F.om[r],2]+=direct_ge2(F.rho[r],F.look[r],F.beta[r],F.clock[r],F.b[r],F.a[r],F.density[r],F.closest[r],False)[0].real
     if beta_tail.any():
         from .ge2_beta_response import transport_ge2_tail_batch
         tail_result=transport_ge2_tail_batch(kernel,pieces.subset(beta_tail),fallback_pack,
@@ -491,7 +534,7 @@ def transport_universal_primary(kernel, source, first_store, ge2_store, *, prima
                 total_q,total_b,leftovers,cached=supported_time_part(local,part,det.positions_m[om],
                     det.orientations[om],float(origins[om]),edges,first_time_beta_atlas)
                 q1_time_beta_pieces+=cached
-                remaining=split_source(part,leftovers) if leftovers else None
+                remaining=split_source(part,leftovers) if _count_parts(leftovers) else None
             if remaining is not None:
                 exact,b=direct_first_time(om,remaining)
                 total_q+=exact[0];total_b+=b[0];q1_fallback_time_oms+=1
@@ -501,75 +544,85 @@ def transport_universal_primary(kernel, source, first_store, ge2_store, *, prima
             bins[om,:,1]+=total_b
     timings['q1_direct_time_seconds']=perf_counter()-substage
     substage=perf_counter()
-    # Sort by radial bracket to load each time row only when needed.
-    selected=[p for p in q1_pairs if compute[p[0]]]
-    selected.sort(key=lambda p:p[2])
+    S=q1_pairs.take(compute[q1_pairs.om])
     time_fallbacks=0
-    for om,i,rho,orientation,lo,hi,density,shift in selected:
-        try:
-            clock=(pieces.end_ns[i]-pieces.start_ns[i])/pieces.length_m[i]
-            beta=float(pieces.beta[i]);ideal=1/(beta*.299792458)
-            reference_clock=ideal if first_time_beta_atlas is not None else alpha0
-            if abs(clock-reference_clock)*(hi-lo)/2>1e-3:
-                raise ValueError('time profile requires actual source clock')
+    if len(S):
+        clock=clocks[S.i];beta=pieces.beta[S.i];ideal=1/(beta*.299792458)
+        reference_clock=ideal if first_time_beta_atlas is not None else alpha0
+        u=np.flatnonzero(abs(clock-reference_clock)*(S.hi-S.lo)/2<=1e-3)
+        ok=np.zeros(len(S),bool);profiles=np.zeros((len(S),nb))
+        if len(u):
             if first_time_beta_atlas is not None:
-                beta_shift=shift+(ideal-alpha0)*(lo+hi)/2
-                q,b=first_time_beta_atlas.query(rho,orientation,lo,hi,edges-beta_shift,beta,coefficient0_per_m=density)
-                oldq=first_store.query_charge(rho,orientation,lo,hi,coefficient0_per_m=density)
-                charge[om,1]+=q-oldq;q1_time_beta_pieces+=1
-            else:_,b=first_store.query(rho,orientation,lo,hi,edges-shift,coefficient0_per_m=density)
-            bins[om,:,1]+=b
-        except ValueError:
-            z=float((det.positions_m[om]-pieces.start_m[i])@pieces.direction[i])
-            part=split_source(pieces,[(i,z-hi,z-lo)])
-            q,b=direct_first_time(om,part)
-            oldq=first_store.query_charge(rho,orientation,lo,hi,coefficient0_per_m=density)
-            charge[om,1]+=q[0]-oldq
-            bins[om,:,1]+=b[0];time_fallbacks+=1
+                beta_shift=S.shift[u]+(ideal[u]-alpha0)*(S.lo[u]+S.hi[u])/2
+                q,profiles[u],ok[u]=first_time_beta_atlas.query_many(S.rho[u],S.orientation[u],S.lo[u],S.hi[u],
+                    edges,beta_shift,beta[u],coefficient0_per_m=S.density[u])
+                done=ok[u]
+                oldq=first_store.query_charge_many(S.rho[u][done],S.orientation[u][done],S.lo[u][done],S.hi[u][done],
+                    coefficient0_per_m=S.density[u][done])
+                np.add.at(charge[:,1],S.om[u][done],q[done]-oldq);q1_time_beta_pieces+=int(done.sum())
+            else:
+                _,profiles[u],ok[u]=first_store.query_many(S.rho[u],S.orientation[u],S.lo[u],S.hi[u],edges,S.shift[u],
+                    coefficient0_per_m=S.density[u])
+        np.add.at(bins[:,:,1],S.om[ok],profiles[ok])
+        failed=np.flatnonzero(~ok);time_fallbacks=len(failed)
+        # Refused pairs: one exact order-1 integral per OM over all its refused pieces.
+        for om in np.unique(S.om[failed]):
+            r=failed[S.om[failed]==om];idx=S.i[r]
+            z=np.einsum('ij,ij->i',det.positions_m[om][None,:]-pieces.start_m[idx],pieces.direction[idx])
+            q,b=direct_first_time(om,split_source(pieces,(idx,z-S.hi[r],z-S.lo[r])))
+            oldq=first_store.query_charge_many(S.rho[r],S.orientation[r],S.lo[r],S.hi[r],coefficient0_per_m=S.density[r])
+            charge[om,1]+=q[0]-oldq.sum()
+            bins[om,:,1]+=b[0]
     timings['q1_atlas_time_seconds']=perf_counter()-substage
     substage=perf_counter()
     omega=ge2_store.omega_per_ns;spectra=np.zeros((n,len(omega)),complex)
     ge2_time_fallbacks=0
     pending=[]
     guard_wall=guard_cpu=query_wall=query_cpu=0.
-    for row in sorted([p for p in ge2_pairs if compute[p[0]]],key=lambda p:p[2]):
-        om,i,rho,look,a,b,density,closest,clock,beta=row
-        shift=closest+(alpha2-clock)*(a+b)/2
-        if abs(clock-alpha2)*(a-b)/2<=1e-3 and ge2_store.query_supported(rho,a,b,charge_only=False):
+    G=ge2_pairs.take(compute[ge2_pairs.om])
+    if len(G):
+        shift=G.closest+(alpha2-G.clock)*(G.a+G.b)/2
+        usable=abs(G.clock-alpha2)*(G.a-G.b)/2<=1e-3
+        if usable.any():
+            usable[usable]=ge2_store.query_supported_many(G.rho[usable],G.a[usable],G.b[usable],charge_only=False)
+        u=np.flatnonzero(usable)
+        if len(u):
             wall,used=perf_counter(),process_time()
-            spectra[om]+=ge2_store.segment(rho,look,a,b,alignment='scaled',closest_time_ns=shift,coefficient0_per_m=density)
+            values=ge2_store.segment_many(G.rho[u],G.look[u],G.a[u],G.b[u],closest_time_ns=shift[u],
+                coefficient0_per_m=G.density[u])
+            np.add.at(spectra,G.om[u],values)
             query_wall+=perf_counter()-wall;query_cpu+=process_time()-used
-        else:
+        guards=np.flatnonzero(~usable);ge2_time_fallbacks=len(guards)
+        if len(guards):
             wall,used=perf_counter(),process_time()
-            oldq=(ge2_store.segment_charge(rho,look,a,b,coefficient0_per_m=density) if ge2_beta_atlas is None else
-                ge2_beta_atlas.segment_charge_many(np.array([rho]),np.array([look]),np.array([a]),np.array([b]),
-                    np.array([beta]),coefficient0_per_m=density)[0])
-            if direct_ge2_quadrature=='filon':
-                pending.append((om,(rho,look,beta,clock,b,a,density,closest),oldq))
-            else:
-                direct=direct_ge2(rho,look,beta,clock,b,a,density,closest,True)
-                charge[om,2]+=direct[0].real-oldq;spectra[om]+=direct
-            ge2_time_fallbacks+=1
+            args=(G.rho[guards],G.look[guards],G.a[guards],G.b[guards])
+            oldq=(ge2_store.segment_charge_many(*args,coefficient0_per_m=G.density[guards]) if ge2_beta_atlas is None else
+                ge2_beta_atlas.segment_charge_many(*args,G.beta[guards],coefficient0_per_m=G.density[guards]))
+            for r,old in zip(guards,oldq):
+                query=(G.rho[r],G.look[r],G.beta[r],G.clock[r],G.b[r],G.a[r],G.density[r],G.closest[r])
+                if direct_ge2_quadrature=='filon':pending.append((G.om[r],query,old))
+                else:
+                    direct=direct_ge2(*query,True)
+                    charge[G.om[r],2]+=direct[0].real-old;spectra[G.om[r]]+=direct
             guard_wall+=perf_counter()-wall;guard_cpu+=process_time()-used
     timings.update(ge2_cached_query_wall_seconds=query_wall,ge2_cached_query_cpu_seconds=query_cpu,
         ge2_guard_direct_wall_seconds=guard_wall,ge2_guard_direct_cpu_seconds=guard_cpu)
     timings['ge2_atlas_time_seconds']=perf_counter()-substage
     substage=perf_counter()
-    ge2_direct_time_pairs=0
-    for row in ge2_fallback:
-        om,i,rho,look,a,b,density,closest,clock,beta=row
-        if compute[om]:
-            if direct_ge2_quadrature=='filon':
-                pending.append((om,(rho,look,beta,clock,b,a,density,closest),None))
-            else:spectra[om]+=direct_ge2(rho,look,beta,clock,b,a,density,closest,True)
-            ge2_direct_time_pairs+=1
+    rows=np.flatnonzero(compute[F.om]);ge2_direct_time_pairs=len(rows)
+    for r in rows:
+        query=(F.rho[r],F.look[r],F.beta[r],F.clock[r],F.b[r],F.a[r],F.density[r],F.closest[r])
+        if direct_ge2_quadrature=='filon':pending.append((F.om[r],query,None))
+        else:spectra[F.om[r]]+=direct_ge2(*query,True)
     timings['ge2_direct_time_seconds']=perf_counter()-substage
     if pending:
         wall,used=perf_counter(),process_time()
-        values=direct_ge2.many([p[1] for p in pending])
-        for (om,_,oldq),value in zip(pending,values):
-            spectra[om]+=value
-            if oldq is not None:charge[om,2]+=value[0].real-oldq
+        values=np.asarray(direct_ge2.many([p[1] for p in pending]))
+        oms=np.array([p[0] for p in pending],int)
+        old=np.array([np.nan if p[2] is None else p[2] for p in pending],float)
+        np.add.at(spectra,oms,values)
+        known=~np.isnan(old)
+        np.add.at(charge[:,2],oms[known],values[known,0].real-old[known])
         timings['ge2_batch_wall_seconds']=perf_counter()-wall
         timings['ge2_batch_cpu_seconds']=process_time()-used
     substage=perf_counter()
@@ -601,13 +654,13 @@ def transport_universal_primary(kernel, source, first_store, ge2_store, *, prima
         q1_charge_gauss_order=int(q1_charge_gauss_order),q1_charge_panel_width=float(q1_charge_panel_width),
         q1_beta_charge_metadata=None if first_beta_atlas is None else first_beta_atlas.metadata,
         q1_beta_charge_requested=first_beta_requested,q1_beta_charge_active=first_beta_atlas is not None,
-        q1_beta_charge_pairs=len(first_beta_pairs)-first_beta_failed,q1_beta_failed_pairs=first_beta_failed,
+        q1_beta_charge_pairs=(0 if first_beta_pairs is None else len(first_beta_pairs))-first_beta_failed,q1_beta_failed_pairs=first_beta_failed,
         q1_direct_charge_oms=len(first_direct_charge),q1_beta_selected_charge_refinement_pe=first_beta_refinement.tolist(),
         ge2_beta_charge_metadata=(None if ge2_beta_atlas is None else ge2_beta_atlas.metadata),
         ge2_beta_charge_requested=beta_charge_requested,ge2_beta_charge_active=ge2_beta_atlas is not None,
-        ge2_beta_charge_pairs=len(beta_charge_keys),ge2_beta_negative_reconstructions=negative_beta_reconstructions,
+        ge2_beta_charge_pairs=beta_charge_count,ge2_beta_negative_reconstructions=negative_beta_reconstructions,
         ge2_beta_negative_pair_mass_pe=negative_beta_mass.tolist(),ge2_beta_nonfinite_fallbacks=beta_nonfinite_fallbacks,
-        ge2_direct_charge_pairs=sum(not beta_tail[p[1]] and (p[0],p[1]) not in beta_charge_keys for p in ge2_fallback),
+        ge2_direct_charge_pairs=len(direct_charge_rows),
         q1_omitted_bound_pe=bound_sum.tolist(),q1_tail_budget_pe=tail_budget_pe,
         ge2_near_field_oms=sorted(near_oms),ge2_near_field_radius_m=low,
         negative_charge_counts=(charge<0).sum(0).tolist(),selection_margin=selection_margin,

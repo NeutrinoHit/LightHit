@@ -34,10 +34,14 @@ response = transport([SourceComponent("shower", s) for s in showers])
 
 ## Steps
 
-As `G4Shower.from_hdf5`: a step joins two consecutive vertices of one particle,
-`beta` is the mean of their betas, `c0 = 2 pi alpha 1e9 * true path`,
-`c2 = -c0/beta^2`; steps with zero chord or true path or with
-`beta * reference_phase_index <= 1` are dropped. The earliest arrival uses
+As `G4Shower.from_hdf5`: a step joins two consecutive vertices of one particle; its light is the
+Frank-Tamm integral along the step (`lighthit.g4_source.step_light`): the
+Lorentz factor, linear in the true path, runs between the values given by the
+betas of the two vertices, the step radiates up to the point where
+`beta * reference_phase_index` reaches 1, `c0 = 2 pi alpha 1e9 * radiating
+path`, `c2 = -c0 <1/beta^2>` (16 Gauss-Legendre nodes) and `beta =
+<1/beta^2>^(-1/2)`; steps with zero chord or true path, or whose start is
+below the threshold, are dropped. The earliest arrival uses
 these steps; order 0 and the cells use those with `beta * n_max > 1` (`n_max`
 the largest phase index of the kernel's wavelength nodes), as the shower
 route does.

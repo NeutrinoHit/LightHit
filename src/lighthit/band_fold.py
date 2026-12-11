@@ -49,8 +49,31 @@ FORMAT = "lighthit/ge2-band-fold/1"
 EXHAUSTIVE_SUBSETS = 10_000
 
 
-def _legendre_table(degree, x):
-    """P_l(x) for l = 0..degree on an array x; shape (degree+1,) + x.shape."""
+def legendre_table(degree, x):
+    r"""Legendre polynomials :math:`P_\ell(x)`, :math:`\ell = 0, \dots,` ``degree``.
+
+    Bonnet's recurrence from :math:`P_0 = 1`, :math:`P_1 = x`:
+
+    .. math::
+        \ell P_\ell(x) = (2\ell - 1)\, x\, P_{\ell-1}(x) - (\ell - 1)\, P_{\ell-2}(x).
+
+    Parameters
+    ----------
+    degree : int
+        Highest degree.
+    x : array
+        Arguments, usually cosines in [-1, 1].
+
+    Returns
+    -------
+    (degree + 1,) + x.shape array
+        Row ``l`` holds :math:`P_\ell(x)`.
+
+    Example
+    -------
+    >>> legendre_table(2, np.array([0.5]))[:, 0]
+    array([ 1.   ,  0.5  , -0.125])
+    """
     out = np.empty((degree + 1,) + np.shape(x))
     out[0] = 1.0
     if degree:
@@ -101,7 +124,7 @@ class BandFold:
         beta = 1.0 / (1.0 + epsilon)
         cosine = 1.0 / (beta[None, :] * phase[:, None])
         yield_ = (scale / wavelength ** 2)[:, None] * np.clip(1.0 - cosine ** 2, 0.0, None)
-        legendre = _legendre_table(degree, np.clip(cosine, -1.0, 1.0))
+        legendre = legendre_table(degree, np.clip(cosine, -1.0, 1.0))
         columns = legendre * yield_[None]                   # (l, lambda, beta)
         norm = np.maximum(np.linalg.norm(yield_, axis=0), 1e-300)
         design = beta > beta_design_min

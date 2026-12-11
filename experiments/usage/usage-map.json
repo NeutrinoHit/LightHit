@@ -2021,7 +2021,7 @@
    ],
    "functions": [
     {
-     "qualname": "_legendre_table",
+     "qualname": "legendre_table",
      "line": 49,
      "kind": "python",
      "executed_by": [
@@ -8812,7 +8812,7 @@
      ]
     },
     {
-     "qualname": "_principal_axis",
+     "qualname": "light_axis",
      "line": 22,
      "kind": "python",
      "executed_by": [

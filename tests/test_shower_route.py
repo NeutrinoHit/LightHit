@@ -282,3 +282,29 @@ def test_shower_transport_object_and_detail_threshold(tmp_path):
     assert lowered.metadata["detail_threshold_pe"] == 0.0
     levels = lambda r: np.asarray(r.metadata["ge2_charge_level"])
     assert np.count_nonzero(levels(lowered) == 2) >= np.count_nonzero(levels(plain) == 2)
+
+
+def test_order0_on_shower_nodes_leaves_the_scattered_orders(kernel4):
+    """The wiring: order 0 is the direct ring of the nodes, orders 1 and >=2 stay as they were
+    (the accuracy of the nodes is in test_shower_nodes)."""
+    from lighthit.direct_ring import direct_ring
+    from lighthit.shower.api import order0_nodes
+    from lighthit.shower_nodes import NodeConfig
+    from test_shower_nodes import synthetic_shower
+    kernel = lh.TransportKernel(kernel4.medium, replace(kernel4.detector,
+                                                        receiver_surface=lh.SphereSurface(0.216)),
+                                kernel4.config)
+    steps = synthetic_shower(size=4000).moved(translation=[12.0, 3.0, 0.0])
+    base = ShowerConfig(basis=lh.ShowerBasis(cell_m=0.5), prompt=lh.PromptConfig(screen=False),
+                        frequency_nodes=9, band_rank=2)
+    origins = np.linalg.norm(kernel.detector.positions_m - [12.0, 3.0, 0.0], axis=1) * 1.4 / 0.3 - 20.0
+    plain = transport_shower(kernel, steps, config=base, time_origin_ns=origins)
+    nodes = transport_shower(kernel, steps, config=replace(base, nodes=NodeConfig()), time_origin_ns=origins)
+    info = nodes.metadata["direct"]["nodes"]
+    assert info["nodes"] < len(steps) / 4 and info["steps"] == len(steps)
+    np.testing.assert_array_equal(nodes.charge_components_pe[:, 1:], plain.charge_components_pe[:, 1:])
+    source, _ = order0_nodes(kernel, steps, NodeConfig())
+    charge, bins, _ = direct_ring(kernel, source, origins, kernel.config.relative_time_edges_ns,
+                                  config=base.ring)
+    np.testing.assert_allclose(nodes.charge_components_pe[:, 0], charge, rtol=1e-12)
+    np.testing.assert_allclose(nodes.components_pe[:, :, 0], bins, rtol=1e-12, atol=1e-30)

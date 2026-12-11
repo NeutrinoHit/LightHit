@@ -18,7 +18,10 @@ With ``stencil`` a cell whose steps have different directions becomes four
 elements at ``m +- sqrt(2 lambda_k) e_k`` (``lambda_k``, ``e_k`` the principal
 second moments of the step directions about the cell mean ``m`` in its tangent
 plane), each with a quarter of the cell's light: the mean direction and the
-direction covariance are kept.
+direction covariance are kept. Elements with ``direction_kappa`` (Geant4 steps:
+the spread inside them, :class:`lighthit.g4_source.StepSpread`) carry a von
+Mises-Fisher distribution of their direction: the mean ``r' d`` and the second
+moments ``(1 - 3 b) d d^T + b I``, ``b = r'/kappa``.
 
 Families (:func:`cell_sums`, :func:`merge_sums`, the streamed muons of
 :mod:`lighthit.streamed`): a family number per step is a last key column at
@@ -35,7 +38,10 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 import numpy as np
+
 from numba import njit
+
+from . import vmf
 
 C_M_PER_NS = 0.299792458
 
@@ -197,6 +203,18 @@ def _first_seen(key):
     return ids, first[:used]
 
 
+def _step_spread_moments(elements):
+    """Mean resultant ``r'`` and transverse second moment ``b`` of the direction of every
+    element (vMF of ``direction_kappa``; 1 and 0 for sharp elements). An element then
+    contributes ``r' d`` to the mean direction and ``(1 - 3 b) d d^T + b I`` to the
+    second moments."""
+    kappa = getattr(elements, "direction_kappa", None)
+    if kappa is None:
+        n = len(elements)
+        return np.ones(n), np.zeros(n)
+    return vmf.moments(kappa)
+
+
 def merge(elements, cells: EmissionCells | None = None):
     """``SpectralLightElements`` -> (merged elements, information dict)."""
     import lighthit as lh
@@ -245,7 +263,8 @@ def merge(elements, cells: EmissionCells | None = None):
     W = total(weight)
     C2 = total(e.coefficient2)
     midpoint = total(weight[:, None] * mid) / W[:, None]
-    direction = total(weight[:, None] * e.direction)
+    resultant, transverse = _step_spread_moments(e)
+    direction = total((weight * resultant)[:, None] * e.direction)
     direction /= np.linalg.norm(direction, axis=1)[:, None]
     time = total(weight * t_mid) / W
     length = total(weight * e.length_m) / W
@@ -258,8 +277,10 @@ def merge(elements, cells: EmissionCells | None = None):
         e2 = np.cross(direction, e1)
         p1 = np.einsum("ij,ij->i", e.direction, e1[group])
         p2 = np.einsum("ij,ij->i", e.direction, e2[group])
-        s11, s22, s12 = (total(weight * p1 * p1) / W, total(weight * p2 * p2) / W,
-                         total(weight * p1 * p2) / W)
+        along = 1.0 - 3.0 * transverse
+        s11, s22, s12 = (total(weight * (along * p1 * p1 + transverse)) / W,
+                         total(weight * (along * p2 * p2 + transverse)) / W,
+                         total(weight * along * p1 * p2) / W)
         half_trace, det = 0.5 * (s11 + s22), s11 * s22 - s12 ** 2
         disc = np.sqrt(np.maximum(half_trace ** 2 - det, 0.0))
         lam1, lam2 = half_trace + disc, np.maximum(half_trace - disc, 0.0)
@@ -359,11 +380,13 @@ def cell_sums(elements, frame: CellFrame | None = None, level: CellLevel | None 
     ids, first = _first_seen(np.ascontiguousarray(key, np.int64))
     w = e.coefficient0
     mid, d = e.midpoints_m, e.direction
+    resultant, transverse = _step_spread_moments(e)
+    wr, wa, wb = w * resultant, w * (1.0 - 3.0 * transverse), w * transverse
     columns = (w, e.coefficient2, w * mid[:, 0], w * mid[:, 1], w * mid[:, 2],
-               w * d[:, 0], w * d[:, 1], w * d[:, 2], w * 0.5 * (e.start_ns + e.end_ns),
+               wr * d[:, 0], wr * d[:, 1], wr * d[:, 2], w * 0.5 * (e.start_ns + e.end_ns),
                w * e.length_m, w * (e.end_ns - e.start_ns),
-               w * d[:, 0] * d[:, 0], w * d[:, 1] * d[:, 1], w * d[:, 2] * d[:, 2],
-               w * d[:, 0] * d[:, 1], w * d[:, 0] * d[:, 2], w * d[:, 1] * d[:, 2])
+               wa * d[:, 0] * d[:, 0] + wb, wa * d[:, 1] * d[:, 1] + wb, wa * d[:, 2] * d[:, 2] + wb,
+               wa * d[:, 0] * d[:, 1], wa * d[:, 0] * d[:, 2], wa * d[:, 1] * d[:, 2])
     sums = np.stack([np.bincount(ids, weights=c, minlength=len(first)) for c in columns], axis=1)
     return CellSums(key[first], sums, frame, level)
 

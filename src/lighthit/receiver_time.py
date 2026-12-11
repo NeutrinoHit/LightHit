@@ -30,20 +30,35 @@ def quadratic_rule(nodes,maximum):
     return s,a,b,tv,bool(valid and np.isfinite(tv).all())
 
 
+def greedy_count(values,remaining,budget):
+    """Leading values whose one-by-one subtraction first brings ``remaining`` to ``budget``.
+
+    Returns their number and what remains; the subtraction runs in the given
+    order, so the result is that of the sequential loop.
+    """
+    values=np.asarray(values,float)
+    if not len(values):return 0,remaining
+    trail=np.subtract.accumulate(np.concatenate(([remaining],values)))[1:]
+    hit=np.flatnonzero(trail<=budget)
+    count=len(values) if not len(hit) else int(hit[0])+1
+    return count,float(trail[count-1])
+
+
 def time_levels(coarse,fine,budget):
     """0: coarse quadratic; 1: fine quadratic; 2: exact fine CDF lookup."""
+    coarse=np.asarray(coarse,float);fine=np.asarray(fine,float)
     levels=np.zeros(len(coarse),np.int8);remaining=float(np.sum(coarse))
     if budget==0:return np.full(len(coarse),2,np.int8),0.
     if remaining>budget:
-        for j in np.argsort(coarse-fine)[::-1]:
-            if coarse[j]<=fine[j]:continue
-            levels[j]=1;remaining-=coarse[j]-fine[j]
-            if remaining<=budget:break
+        order=np.argsort(coarse-fine)[::-1]
+        order=order[coarse[order]>fine[order]]
+        count,remaining=greedy_count((coarse-fine)[order],remaining,budget)
+        levels[order[:count]]=1
     if remaining>budget:
         current=np.where(levels==0,coarse,fine)
-        for j in np.argsort(current)[::-1]:
-            levels[j]=2;remaining-=current[j]
-            if remaining<=budget:break
+        order=np.argsort(current)[::-1]
+        count,remaining=greedy_count(current[order],remaining,budget)
+        levels[order[:count]]=2
     return levels,max(0.,remaining)
 
 

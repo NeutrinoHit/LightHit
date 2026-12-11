@@ -131,11 +131,16 @@ class AdaptiveFirstEntry:
                 or not np.isfinite(absolute_tolerance) or absolute_tolerance<0):
             raise ValueError('nonnegative finite time tolerances required')
         a=self.coarse;t=a.tables
-        shared_geometry=(a.radius_m==self.fine.radius_m and a.g==self.fine.g
-            and a.radii_m.dtype==self.fine.radii_m.dtype and np.array_equal(a.radii_m,self.fine.radii_m)
-            and a.hit_charge.shape[1]==self.fine.hit_charge.shape[1]
-            and a.miss_charge.shape[1]==self.fine.miss_charge.shape[1]
-            and all(np.array_equal(t[k],self.fine.tables[k]) for k in ('mut','mus','speed','s0w','s2w')))
+        key=(id(a),id(self.fine))
+        cached=self.__dict__.get('_shared_geometry')
+        if cached is None or cached[0]!=key:
+            shared=(a.radius_m==self.fine.radius_m and a.g==self.fine.g
+                and a.radii_m.dtype==self.fine.radii_m.dtype and np.array_equal(a.radii_m,self.fine.radii_m)
+                and a.hit_charge.shape[1]==self.fine.hit_charge.shape[1]
+                and a.miss_charge.shape[1]==self.fine.miss_charge.shape[1]
+                and all(np.array_equal(t[k],self.fine.tables[k]) for k in ('mut','mus','speed','s0w','s2w')))
+            cached=self.__dict__['_shared_geometry']=(key,shared)
+        shared_geometry=cached[1]
         if not len(edges):
             from ._receiver_first_lookup import charge_groups
             charges=charge_groups(radii,angles,moments,np.log(a.radii_m),a.radius_m,a.g,
@@ -170,9 +175,10 @@ class AdaptiveFirstEntry:
         if budget==0:
             fine[:]=True;remaining=0.
         elif remaining>budget:
-            for i in np.argsort(bounds)[::-1]:
-                fine[i]=True;remaining-=bounds[i]
-                if remaining<=budget:break
+            from .receiver_time import greedy_count
+            order=np.argsort(bounds)[::-1]
+            count,remaining=greedy_count(bounds[order],remaining,budget)
+            fine[order[:count]]=True
         result=np.zeros(len(edges)-1)
         for mask,atlas in [(fine,self.fine),(~fine,self.coarse)]:
             if not np.any(mask):continue

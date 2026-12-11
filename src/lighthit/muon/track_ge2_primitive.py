@@ -445,6 +445,57 @@ class DiskTrackGe2Atlas:
         if charge_only or np.any(self.impact_nodes_m==rho) or np.all(np.asarray(u_start_m)>0):return True
         return any(c['low_m']<=rho<=c['high_m'] and c.get('backward_passed',c['passed']) for c in self.manifest.get('validation',[]))
 
+    def query_supported_many(self,impact_m,u_start_m,u_end_m,*,charge_only=False):
+        """:meth:`query_supported` of N pieces."""
+        rho,start,_=np.broadcast_arrays(*(np.asarray(v,float) for v in (impact_m,u_start_m,u_end_m)))
+        inside=(self.impact_nodes_m[0]<=rho)&(rho<=self.impact_nodes_m[-1])
+        node=np.isin(rho,self.impact_nodes_m)
+        checks=self.manifest.get('validation',[])
+        flag='charge_passed' if charge_only else 'front_passed'
+        def covered(key):
+            good=np.zeros(rho.shape,bool)
+            for c in checks:
+                if c.get(key,c['passed']):good|=(c['low_m']<=rho)&(rho<=c['high_m'])
+            return good
+        valid=inside&(node|covered(flag))
+        if charge_only:return valid
+        return valid&(node|(start>0)|covered('backward_passed'))
+
+    def segment_many(self,impact_m,look,u_start_m,u_end_m,*,closest_time_ns=0.,coefficient0_per_m=1.,alignment='scaled'):
+        """:meth:`segment` of N pieces; spectra [N, frequencies]. Full rows are read once per bracket."""
+        from ._atlas_batch_numba import ge2_bracket
+        rho=np.ascontiguousarray(impact_m,float);n=len(rho)
+        looks=np.ascontiguousarray(look,float)
+        a,b,closest,density=(np.ascontiguousarray(np.broadcast_to(np.asarray(v,float),(n,)))
+            for v in (u_start_m,u_end_m,closest_time_ns,coefficient0_per_m))
+        if rho.ndim!=1 or looks.shape!=(n,3) or not np.allclose(np.linalg.norm(looks,axis=1),1.):
+            raise ValueError('one unit look per pair required')
+        if alignment not in ('raw','front','scaled'):raise ValueError('unknown alignment')
+        if np.any(rho<self.impact_nodes_m[0]) or np.any(rho>self.impact_nodes_m[-1]):
+            raise ValueError('impact outside atlas; direct fallback required')
+        if self.require_validated and not self.query_supported_many(rho,a,b).all():
+            raise ValueError('impact/endpoint region failed validation; direct fallback required')
+        if np.any(a<b):raise ValueError('reversed endpoints')
+        out=np.zeros((n,len(self.omega_per_ns)),complex)
+        begin=np.clip(np.searchsorted(self.impact_nodes_m,rho)-1,0,max(0,len(self.impact_nodes_m)-3))
+        clock=float(self.metadata['clock_ns_per_m']);high=float(self.metadata.get('radius_window_m',[0,300.])[1])
+        align=alignment!='raw' and self.front_ns_per_m>0
+        for j in np.unique(begin):
+            rows=np.flatnonzero(begin==j);index=range(int(j),int(j)+3)
+            tables=[]
+            for k in index:
+                row=self._row(k,False)
+                tables+= [np.ascontiguousarray(row.edges_m,float),np.ascontiguousarray(row.integrated_coefficients,complex),
+                          np.ascontiguousarray(row.prefix,complex)]
+            nodes=np.ascontiguousarray(self.impact_nodes_m[list(index)])
+            lognorm=np.log([self.manifest['rows'][k]['normalization'] for k in index])
+            part=np.zeros((len(rows),len(self.omega_per_ns)),complex)
+            ge2_bracket(rho[rows],looks[rows],a[rows],b[rows],closest[rows],density[rows],nodes,lognorm,
+                np.ascontiguousarray(self.omega_per_ns,float),*tables,alignment=='scaled',align,clock,
+                float(self.front_ns_per_m),high,part)
+            out[rows]=part
+        return out
+
     def _row(self,index,charge_only):
         """Primitive row ``index`` (charge-only rows are always resident)."""
         if charge_only:return self._charge[index]

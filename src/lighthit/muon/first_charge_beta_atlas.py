@@ -45,6 +45,15 @@ class FirstChargeBetaAtlas:
             and (hi-lo)/rho>=self.metadata.get('minimum_span_over_rho',0.)
             and lo<hi and lo/rho>=self.base.x_edges[0] and hi/rho<=self.base.x_edges[-1])
 
+    def supports_many(self,rho,beta,lo,hi):
+        """:meth:`supports` of N pieces."""
+        rho,beta,lo,hi=np.broadcast_arrays(*(np.asarray(v,float) for v in (rho,beta,lo,hi)))
+        base=self.base
+        with np.errstate(divide='ignore',invalid='ignore'):
+            return ((self.metadata['beta_min']<=beta)&(beta<=1)&(base.radii_m[0]<=rho)&(rho<=base.radii_m[-1])
+                &((hi-lo)/rho>=self.metadata.get('minimum_span_over_rho',0.))
+                &(lo<hi)&(lo/rho>=base.x_edges[0])&(hi/rho<=base.x_edges[-1]))
+
     def query_charge_many(self,rho,look,lo,hi,beta,*,coefficient0_per_m=1.,enforce_span=True):
         """All-time Q1 charge of straight pieces with beta < 1, many pieces at once."""
         base=self.base;rho=np.asarray(rho,float);look=np.asarray(look,float)

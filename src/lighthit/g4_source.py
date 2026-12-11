@@ -31,8 +31,10 @@ from dataclasses import dataclass
 import numpy as np
 
 from .hdf5_minimal import read_dataset
+from .vmf import kappa_of_spread
 
-__all__ = ["LightElements", "SourceContract", "load_event", "cherenkov_yield_per_m"]
+__all__ = ["LightElements", "SourceContract", "load_event", "cherenkov_yield_per_m", "step_light",
+           "StepSpread", "STEP_SPREAD"]
 
 FINE_STRUCTURE = 7.2973525693e-3
 
@@ -48,6 +50,80 @@ def cherenkov_yield_per_m(beta, phase_index, wavelength_low_nm, wavelength_high_
     return np.where(beta * phase_index > 1.0,
                     2 * np.pi * FINE_STRUCTURE * charge_squared * sine_squared * inverse,
                     0.0)
+
+
+_NODES, _WEIGHTS = np.polynomial.legendre.leggauss(16)
+STEP_NODES = 0.5 * (_NODES + 1.0)       # Gauss-Legendre on [0, 1]
+STEP_WEIGHTS = 0.5 * _WEIGHTS
+
+
+def step_light(beta_before, beta_after, true_path, phase_index):
+    """Frank-Tamm light of Geant4 steps, integrated along each step.
+
+    The kinetic energy, and so the Lorentz factor ``gamma``, is taken linear
+    in the true path between the two vertices of a step; ``gamma`` at each end
+    follows from its ``beta``. The step radiates while ``beta * phase_index >
+    1``: from its start to the point where ``gamma`` reaches the threshold
+    ``1/sqrt(1 - 1/n^2)``, or along all of it. A step whose start is below the
+    threshold gives no light.
+
+    Returns ``path`` (the radiating part of the true path, m) and ``mean``
+    (the mean of ``1/beta^2`` over it, 16 Gauss-Legendre nodes), so that the
+    light of a step is ``c0 = 2 pi alpha 1e9 path`` and ``c2 = -c0 mean``
+    exactly for every phase index; its effective ``beta`` is
+    ``1/sqrt(mean)``. Steps with ``path = 0`` have ``mean = 1``.
+    """
+    b0 = np.asarray(beta_before, float)
+    b1 = np.asarray(beta_after, float)
+    t = np.asarray(true_path, float)
+    n = float(phase_index)
+    g0 = 1.0 / np.sqrt(np.maximum((1.0 - b0) * (1.0 + b0), 1e-300))
+    g1 = 1.0 / np.sqrt(np.maximum((1.0 - b1) * (1.0 + b1), 1e-300))
+    gs = 1.0 / np.sqrt(1.0 - 1.0 / (n * n))
+    with np.errstate(divide="ignore", invalid="ignore"):
+        frac = np.where(g1 >= gs, 1.0, np.where(g0 <= gs, 0.0, (g0 - gs) / (g0 - g1)))
+        ge = g0 + (g1 - g0) * frac
+        gamma = g0[..., None] + (ge - g0)[..., None] * STEP_NODES
+        inverse = 1.0 / (1.0 - 1.0 / (gamma * gamma))
+        mean = np.sum(inverse * STEP_WEIGHTS, axis=-1)
+    path = t * frac
+    mean = np.where(path > 0, mean, 1.0)
+    return path, mean
+
+
+@dataclass(frozen=True)
+class StepSpread:
+    """Spread of the particle direction inside Geant4 steps, ``1 - r'``.
+
+    Along a true path ``t`` the chord ``s`` is the integral of the local
+    direction, so the mean direction has length ``s/t``. A von Mises-Fisher
+    distribution about the chord with mean resultant ``r' = 1 - f(u) u``,
+    ``u = 1 - s/t``, ``f(u) = base + slope clip(log10(u / onset) / decades, 0, 1)``,
+    reproduces the photon directions of steps limited to 0.02 mm. The defaults
+    were fitted to Geant4 electrons of 0.5-100 MeV and e- showers of 1 and 10
+    GeV in water (shape of the light in cos to the primary, half L1: showers
+    1.9-2.1 % by the chords, 0.46-0.66 % with the spread; steps of the full
+    ``s/t`` overcorrect). The lighthit-g4 light sink receives the same numbers
+    in its plan (:class:`lighthit.streamed.StreamPlan`).
+    """
+    base: float = 0.4
+    slope: float = 0.25
+    onset: float = 0.0055
+    decades: float = 1.0
+
+    def __call__(self, chord_over_path):
+        """``1 - r'`` per step (0 for ``s/t = 1``)."""
+        u = np.clip(1.0 - np.asarray(chord_over_path, float), 0.0, 1.0)
+        with np.errstate(divide="ignore"):
+            x = np.clip(np.log10(u / self.onset) / self.decades, 0.0, 1.0)
+        return (self.base + self.slope * x) * u
+
+    def kappa(self, chord_over_path):
+        """Concentration of the step's von Mises-Fisher spread (``inf`` for a straight step)."""
+        return kappa_of_spread(self(chord_over_path))
+
+
+STEP_SPREAD = StepSpread()
 
 
 @dataclass(frozen=True)
@@ -166,13 +242,15 @@ def load_event(path, event=5, contract=SourceContract(), *, max_elements=None):
     chord = position[after] - start
     length = np.linalg.norm(chord, axis=1)
     keep = length > 0
-    beta = 0.5 * (np.asarray(rows["beta"], float)[before]
-                  + np.asarray(rows["beta"], float)[after])
     true_path = np.asarray(rows["step_length_m"], float)[after]
+    path, mean = step_light(np.asarray(rows["beta"], float)[before],
+                            np.asarray(rows["beta"], float)[after], true_path,
+                            contract.phase_index)
+    beta = 1.0 / np.sqrt(mean)
     yield_per_m = cherenkov_yield_per_m(beta, contract.phase_index,
                                         contract.wavelength_low_nm,
                                         contract.wavelength_high_nm)
-    photons = yield_per_m * true_path
+    photons = yield_per_m * path
     keep &= photons > 0
     kept = np.flatnonzero(keep)
     direction = chord[kept] / length[kept][:, None]

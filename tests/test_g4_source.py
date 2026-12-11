@@ -90,3 +90,51 @@ def test_the_band_scales_the_photon_count_but_not_the_geometry(stored_g4_file):
     ratio = wide.photons.sum() / narrow.photons.sum()
     expected = ((1 / 400e-9 - 1 / 500e-9) / (1 / 440e-9 - 1 / 460e-9))
     assert ratio == pytest.approx(expected, rel=1e-9)
+
+
+def _brute_step_light(b0, b1, t, n, samples=400001):
+    """Midpoint sums of the radiating length and of 1/beta^2 along the step, gamma linear in path."""
+    g = lambda b: 1.0 / np.sqrt((1 - b) * (1 + b))
+    u = (np.arange(samples) + 0.5) / samples
+    gamma = g(b0) + (g(b1) - g(b0)) * u
+    beta2 = 1 - 1 / gamma ** 2
+    radiates = beta2 * n * n > 1
+    path = t * radiates.mean()
+    inverse = np.where(radiates, 1 / beta2, 0.0).mean() * t
+    return path, inverse / path if path > 0 else 1.0
+
+
+def test_step_light_integrates_frank_tamm_along_the_step():
+    from lighthit.g4_source import step_light
+    n = 1.35
+    cases = [(0.99999, 0.99998, 0.01), (0.95, 0.80, 0.002), (0.80, 0.60, 0.001),
+             (0.73, 0.70, 0.001), (1.0, 1.0, 1.0)]
+    b0, b1, t = (np.array(c) for c in zip(*cases))
+    path, mean = step_light(b0, b1, t, n)
+    for i, case in enumerate(cases):
+        ref_path, ref_mean = _brute_step_light(*case, n) if case[0] < 1 else (case[2], 1.0)
+        assert path[i] == pytest.approx(ref_path, rel=1e-5, abs=1e-12)
+        assert mean[i] == pytest.approx(ref_mean, rel=1e-5)
+    # a step whose start is below the threshold gives no light; one crossing it radiates part way
+    assert path[3] == 0 and mean[3] == 1.0
+    assert 0 < path[2] < t[2] and path[1] == t[1]
+
+
+def test_rows_give_the_integrated_light_of_their_steps():
+    from lighthit.g4_source import FINE_STRUCTURE, step_light
+    from lighthit.sources import G4Shower
+    rows = np.zeros(4, dtype=[("uid", "<i8"), ("x_m", "<f8"), ("y_m", "<f8"), ("z_m", "<f8"),
+                              ("t_ns", "<f8"), ("beta", "<f8"), ("step_length_m", "<f8")])
+    rows["uid"] = [1, 1, 1, 1]
+    rows["z_m"] = [0.0, 0.002, 0.0035, 0.004]
+    rows["t_ns"] = [0.0, 0.007, 0.012, 0.014]
+    rows["beta"] = [0.95, 0.85, 0.73, 0.70]
+    rows["step_length_m"] = [0.0, 0.0021, 0.0016, 0.0006]
+    e = G4Shower.from_rows(rows, reference_phase_index=1.35).elements
+    path, mean = step_light(rows["beta"][:-1], rows["beta"][1:], rows["step_length_m"][1:], 1.35)
+    assert len(e) == 2                                   # the last step starts below the threshold
+    common = 2 * np.pi * FINE_STRUCTURE * 1e9 * path[:2]
+    np.testing.assert_allclose(e.coefficient0, common, rtol=1e-15)
+    np.testing.assert_allclose(e.coefficient2, -common * mean[:2], rtol=1e-15)
+    np.testing.assert_allclose(e.beta, 1 / np.sqrt(mean[:2]), rtol=1e-15)
+    assert path[1] < rows["step_length_m"][2]            # the second step stops radiating part way

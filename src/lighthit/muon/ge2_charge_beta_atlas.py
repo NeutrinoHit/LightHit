@@ -57,6 +57,13 @@ class Ge2ChargeBetaAtlas:
         j=int(np.clip(np.searchsorted(self.nodes,rho)-1,0,len(self.nodes)-2))
         return bool(self._validated[j] or np.any(self.nodes==rho))
 
+    def supports_many(self,rho,beta,a,b):
+        """:meth:`supports` of N pieces."""
+        rho,beta=np.broadcast_arrays(np.asarray(rho,float),np.asarray(beta,float))
+        inside=(self.metadata['beta_min']<=beta)&(beta<=1.)&(self.nodes[0]<=rho)&(rho<=self.nodes[-1])
+        j=np.clip(np.searchsorted(self.nodes,rho)-1,0,len(self.nodes)-2)
+        return inside&(np.asarray(self._validated,bool)[j]|np.isin(rho,self.nodes))
+
     def segment_charge_many(self,rho,looks,a,b,beta,*,coefficient0_per_m=1.):
         """All-time >=2 charge of straight pieces with beta < 1, many pieces at once."""
         rho,a,b,beta,density=np.broadcast_arrays(np.asarray(rho,float),np.asarray(a,float),

@@ -10,6 +10,7 @@ from dataclasses import replace
 
 import numpy as np
 
+from ..emission_cells import EmissionCells
 from .adaptive_screen import AdaptiveScreenConfig
 from .data import MuonData
 from .joint_muon import JointMuonConfig, transport_joint_muon
@@ -77,8 +78,16 @@ class MuonTransport:
     several processes (one event each) scale better than threads.
     """
 
-    def __init__(self, kernel, data=None, *, config=None, screen=None, threads=None):
-        """Find the tables, build the muon kernel; tables are opened on first use."""
+    def __init__(self, kernel, data=None, *, config=None, screen=None, threads=None,
+                 cells=EmissionCells()):
+        """Find the tables, build the muon kernel; tables are opened on first use.
+
+        ``cells``: with an :class:`lighthit.emission_cells.EmissionCells`
+        (default) the steps of the muon's families go into emission cells as a
+        streamed muon's do (:func:`lighthit.streamed.muon_cells`); the muon's
+        own steps, order 0 and the clock stay on the original steps.
+        ``cells=None`` keeps every step.
+        """
         if data is None:
             data = MuonData.find(kernel.config.cache_directory)
         elif not isinstance(data, MuonData):
@@ -88,6 +97,7 @@ class MuonTransport:
         self.config = config or route_config()
         self.screen = screen or AdaptiveScreenConfig(scatter_margin=2.)
         self.threads = threads
+        self.cells = cells
         self._tables = None
 
     def tables(self):
@@ -183,6 +193,10 @@ class MuonTransport:
             direct = streamed.direct(np.asarray(time_origin_ns, float),
                                      kernel.config.relative_time_edges_ns)
             source = streamed.elements
+        cell_info = None
+        if streamed is None and self.cells is not None:
+            source, ancestry, time_origin_ns, direct, cell_info = self._stored_cells(
+                kernel, source, ancestry, primary_uid, time_origin_ns)
         preview = independent_preview(kernel, source, tables['preview'], primary_uid=primary_uid,
             proposal=tables.get('preview_proposal'))
         config = replace(self.config, primary_uid=int(primary_uid))
@@ -202,6 +216,7 @@ class MuonTransport:
         response.metadata['muon_data'] = str(self.data.manifest)
         if streamed is not None:
             response.metadata['streamed'] = dict(streamed.info)
+        response.metadata['emission_cells'] = cell_info
         response.metadata['route'] = 'lighthit.muon'
         # Source points closer than the radial minimum of the >=2 tables were
         # left out of the route's >=2 sums; add them with the near-field clamp.
@@ -209,6 +224,36 @@ class MuonTransport:
         bundle = tables['ge2_store'].bundle(kernel, np.arange(len(kernel.config.omega_per_ns)))
         add_near_field(response, kernel, source, bundle, label='muon')
         return response
+
+
+    def _stored_cells(self, kernel, source, ancestry, primary_uid, time_origin_ns):
+        """Stored steps: (source, ancestry, clock, order 0, information) with
+        the families in cells, or the steps unchanged when cells do not apply."""
+        from .._shower_basis import earliest_element_arrival
+        from ..direct_ring import direct_ring, ring_unavailable
+        from ..streamed import muon_cells
+        unchanged = source, ancestry, time_origin_ns, None
+        if self.config.ballistic_method != 'ring':
+            return (*unchanged, dict(used=False, reason='order 0 is not the direct ring'))
+        reason = ring_unavailable(kernel)
+        if reason is not None:
+            return (*unchanged, dict(used=False, reason=reason))
+        steps = kernel._source_elements(source)
+        if steps.cone_model != 'spectral':
+            return (*unchanged, dict(used=False, reason='cells need spectral cones'))
+        sample = kernel.medium.sample(np.asarray(kernel.wavelength.wavelength_nm, float))
+        made = muon_cells(steps, ancestry, primary_uid, cells=self.cells,
+                          max_phase=float(np.max(sample['phase_index'])))
+        if made is None:
+            return (*unchanged, dict(used=False, reason='no family steps, or steps not from the muon'))
+        elements, table, info = made
+        if time_origin_ns is None:
+            time_origin_ns = earliest_element_arrival(
+                np.ascontiguousarray(kernel.detector.positions_m), steps.start_m, steps.direction,
+                steps.length_m, steps.start_ns, float(np.min(sample['group_index'])))
+        origins = np.asarray(time_origin_ns, float)
+        q, bins, _ = direct_ring(kernel, steps, origins, kernel.config.relative_time_edges_ns)
+        return elements, table, origins, (q, bins), dict(info, used=True)
 
 
 def transport_muon(kernel, source, ancestry, *, primary_uid=0, data=None, progress=None):

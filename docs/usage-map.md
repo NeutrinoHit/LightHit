@@ -241,7 +241,7 @@ Grouped by the set of scenarios that executed them.
 
 ### `lighthit.band_fold`
 
-* **shower, event, ntsim-electron, ntsim-nue-cc, ntsim-numu-cc**: `_legendre_table`, `BandFold.of`, `BandFold.of.<locals>.residuals`, `BandFold.source_residual`, `BandFold.metadata`, `fold_bundle`, `zero_frequency`
+* **shower, event, ntsim-electron, ntsim-nue-cc, ntsim-numu-cc**: `legendre_table`, `BandFold.of`, `BandFold.of.<locals>.residuals`, `BandFold.source_residual`, `BandFold.metadata`, `fold_bundle`, `zero_frequency`
 * **not executed**: `save_folded`, `load_folded`
 
 ### `lighthit.bgvd`
@@ -585,7 +585,7 @@ Grouped by the set of scenarios that executed them.
 * **hybrid**: `SpectralLightElements.centroid_m`
 * **laser, ntsim-laser**: `IsotropicFlash.__post_init__`, `IsotropicFlash.monochromatic`
 * **shower, event, prompt, hybrid**: `_unit_vector`, `_rotation_between`, `SourcePose.__post_init__`, `SpectralLightElements.placed`, `G4Shower.from_hdf5`
-* **shower, event, prompt, hybrid, ntsim-electron, ntsim-nue-cc, ntsim-numu-cc**: `_principal_axis`, `SpectralLightElements.photon_density_per_nm`
+* **shower, event, prompt, hybrid, ntsim-electron, ntsim-nue-cc, ntsim-numu-cc**: `light_axis`, `SpectralLightElements.photon_density_per_nm`
 * **shower, muon, event, event-stopping-muon, event-muon-near-om, prompt, hybrid, ntsim-electron, ntsim-muon, ntsim-nue-cc, ntsim-numu-cc**: `SpectralLightElements.__post_init__`, `SpectralLightElements.__len__`, `SpectralLightElements.midpoints_m`, `SpectralLightElements.field`, `SpectralLightElements.subset`
 * **not executed**: `IsotropicFlash.broadband`, `SpectralLightElements.extent_m`, `SpectralLightElements.principal_axis`, `SpectralLightElements.moved`, `CherenkovTrack.centered`, `CherenkovTrack.placed`, `CherenkovTrack.earliest_arrival_ns`, `CherenkovTrack.to_elements`, `G4Shower.centroid_m`, `G4Shower.principal_axis`, `G4Shower.extent_m`, `G4Shower.placed`, `SyntheticShower.gaussian`, `SyntheticShower.centroid_m`, `SyntheticShower.principal_axis`, `SyntheticShower.extent_m`, `SyntheticShower.placed`
 

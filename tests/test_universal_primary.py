@@ -31,6 +31,10 @@ class First:
     def query(self,rho,look,lo,hi,t,**kw):
         self.time_calls+=1
         return self.value,np.full(len(t)-1,self.value/(len(t)-1))
+    def query_many(self,rho,look,lo,hi,edges,shift,**kw):
+        self.time_calls+=1
+        return (np.full(len(rho),self.value),np.full((len(rho),len(edges)-1),self.value/(len(edges)-1)),
+                np.ones(len(rho),bool))
 
 
 class Ge2:
@@ -39,10 +43,14 @@ class Ge2:
     def __init__(self,k,value):
         self.metadata=track_ge2_optics_metadata(k);self.value=value;self.time_calls=0
     def query_supported(self,*a,**kw):return True
+    def query_supported_many(self,rho,*a,**kw):return np.ones(len(rho),bool)
     def segment_charge_many(self,rho,*a,**kw):return np.full(len(rho),self.value)
     def segment(self,*a,**kw):
         self.time_calls+=1
         return self.value*np.exp(-self.omega_per_ns)
+    def segment_many(self,rho,*a,**kw):
+        self.time_calls+=1
+        return np.tile(self.value*np.exp(-self.omega_per_ns),(len(rho),1))
 
 
 @pytest.mark.parametrize('level,expected_active',[(.2,True),(0.,False)])
@@ -180,7 +188,7 @@ def test_selected_batch_integrates_unsupported_q1_only_once(monkeypatch):
     monkeypatch.setattr(transport,'first_scattering_charge_only',forbidden)
     monkeypatch.setattr(transport.DirectGe2,'__call__',lambda *a,**kw:np.zeros(65,complex) if a[-1] else np.zeros(1,complex))
     monkeypatch.setattr(time_beta,'supported_time_part',lambda kernel,part,pos,normal,origin,edges,atlas:
-        (0.,np.zeros(len(edges)-1),[(i,0.,part.length_m[i]) for i in range(len(part))],0))
+        (0.,np.zeros(len(edges)-1),(np.arange(len(part)),np.zeros(len(part)),part.length_m),0))
     calls=[]
     def timed(local,part,**kw):
         calls.append(len(part));return np.array([.02]),np.zeros((1,len(local.config.relative_time_edges_ns)-1)),{}
@@ -197,7 +205,7 @@ def test_beta_charge_modes_replace_charge_fallback_but_keep_actual_beta_time(mon
     k,s=setup();s=replace(s,beta=np.array([.995]),coefficient2=-s.coefficient0/.995**2)
     calls=[]
     beta_atlas=SimpleNamespace(metadata={'beta_min':.99},resident_bytes=100,
-        validate_kernel=lambda k:True,supports=lambda *a:True,
+        validate_kernel=lambda k:True,supports=lambda *a:True,supports_many=lambda rho,*a:np.ones(len(rho),bool),
         segment_charge_many=lambda rho,*a,**kw:np.full(len(rho),beta_charge))
     def zero(k,s,**kw):return SimpleNamespace(charge_pe=np.zeros(1),bins_pe=np.zeros((1,len(k.config.relative_time_edges_ns)-1)))
     monkeypatch.setattr(transport,'ballistic_interval',zero)
@@ -222,7 +230,7 @@ def test_relativistic_source_automatically_skips_unneeded_beta_modes(monkeypatch
     k,s=setup()
     def forbidden(*a,**kw):pytest.fail('beta-one source should use the existing charge atlas')
     beta_atlas=SimpleNamespace(metadata={'beta_min':.99},resident_bytes=100,
-        validate_kernel=lambda k:True,supports=forbidden,segment_charge_many=forbidden)
+        validate_kernel=lambda k:True,supports=forbidden,supports_many=forbidden,segment_charge_many=forbidden)
     def zero(k,s,**kw):return SimpleNamespace(charge_pe=np.zeros(1),bins_pe=np.zeros((1,len(k.config.relative_time_edges_ns)-1)))
     monkeypatch.setattr(transport,'ballistic_interval',zero)
     result=transport.transport_universal_primary(k,s,First(.001),Ge2(k,.002),ge2_beta_atlas=beta_atlas)
@@ -239,7 +247,7 @@ def test_q1_beta_charge_partition_and_selected_exact_refinement(monkeypatch,bad)
     def cache(rho,look,lo,hi,beta,**kw):
         return np.full(len(rho),-.001) if bad else .03*np.asarray(kw['coefficient0_per_m'])*(hi-lo)/total
     beta_atlas=SimpleNamespace(metadata={'beta_min':.999},resident_bytes=100,
-        validate_kernel=lambda k:True,supports=lambda *a:True,query_charge_many=cache)
+        validate_kernel=lambda k:True,supports=lambda *a:True,supports_many=lambda rho,*a:np.ones(len(rho),bool),query_charge_many=cache)
     def zero(k,s,**kw):return SimpleNamespace(charge_pe=np.zeros(1),bins_pe=np.zeros((1,len(k.config.relative_time_edges_ns)-1)))
     monkeypatch.setattr(transport,'ballistic_interval',zero)
     monkeypatch.setattr(transport,'combined_first_scattering_segment_bounds',lambda k,s,*a,**kw:(np.ones(len(s)),{}))
@@ -263,7 +271,7 @@ def test_relativistic_source_skips_q1_shape_mode(monkeypatch):
     k,s=setup()
     def forbidden(*a,**kw):pytest.fail('no Q1 beta correction needed for beta-one source')
     mode=SimpleNamespace(metadata={'beta_min':.999},resident_bytes=100,
-        validate_kernel=lambda k:True,supports=forbidden,query_charge_many=forbidden)
+        validate_kernel=lambda k:True,supports=forbidden,supports_many=forbidden,query_charge_many=forbidden)
     def zero(k,s,**kw):return SimpleNamespace(charge_pe=np.zeros(1),bins_pe=np.zeros((1,len(k.config.relative_time_edges_ns)-1)))
     monkeypatch.setattr(transport,'ballistic_interval',zero)
     r=transport.transport_universal_primary(k,s,First(.001),Ge2(k,.002),first_beta_atlas=mode)

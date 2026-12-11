@@ -5,7 +5,7 @@ from typing import Callable
 
 import numpy as np
 
-from .g4_source import FINE_STRUCTURE, LightElements, SourceContract
+from .g4_source import FINE_STRUCTURE, STEP_SPREAD, LightElements, SourceContract, step_light
 from .hdf5_minimal import read_dataset
 
 
@@ -19,7 +19,31 @@ def _unit_vector(value, name):
     return vector / norm
 
 
-def _principal_axis(elements):
+def light_axis(elements):
+    r"""Centroid and principal axis of a set of light elements.
+
+    The element midpoints :math:`\mathbf{x}_i` are weighted by
+    :math:`w_i =` ``coefficient0`` (the photon yield of the element up to
+    the factor :math:`1 - 1/(\beta n)^2`). With the shares
+    :math:`p_i = w_i / \sum w`, the centroid and the position covariance are
+
+    .. math::
+        \bar{\mathbf{x}} = \sum_i p_i \mathbf{x}_i, \qquad
+        C = \sum_i p_i (\mathbf{x}_i - \bar{\mathbf{x}})
+                    (\mathbf{x}_i - \bar{\mathbf{x}})^T .
+
+    The axis is the eigenvector of the largest eigenvalue of :math:`C`, turned
+    so that it points along the weighted mean direction of the elements. If
+    all midpoints coincide (:math:`C = 0`), the axis is the weighted mean
+    direction itself.
+
+    Returns
+    -------
+    centre : (3,) array
+        Centroid, m.
+    axis : (3,) array
+        Unit vector of the axis.
+    """
     points = elements.midpoints_m
     weight = np.asarray(elements.coefficient0, float)
     share = weight / weight.sum()
@@ -121,6 +145,11 @@ class SpectralLightElements:
     ``cone_model="frozen"`` uses ``reference_phase_index`` for all wavelengths.
     ``cone_model="spectral"`` uses the medium's phase index at each wavelength
     while retaining the same two spectral coefficient fields.
+
+    ``direction_kappa`` (optional): the direction of each element is spread as a von
+    Mises-Fisher distribution of this concentration about ``direction`` (``inf``: a
+    sharp direction; ``None``: all sharp). Geant4 steps get it from their chord over
+    true path (:class:`lighthit.g4_source.StepSpread`); parametric sources set it.
     """
     start_m: np.ndarray
     direction: np.ndarray
@@ -135,6 +164,7 @@ class SpectralLightElements:
     reference_phase_index: float = 1.35
     provenance: dict | None = None
     cone_model: str = "frozen"
+    direction_kappa: np.ndarray | None = None
 
     def __post_init__(self):
         start = np.asarray(self.start_m, float)
@@ -156,6 +186,11 @@ class SpectralLightElements:
             raise ValueError("invalid spectral element geometry or coefficients")
         if self.cone_model not in ("frozen", "spectral"):
             raise ValueError("cone_model must be frozen or spectral")
+        if self.direction_kappa is not None:
+            kappa = np.asarray(self.direction_kappa, float)
+            if kappa.shape != (count,) or np.any(np.isnan(kappa)) or np.any(kappa <= 0):
+                raise ValueError("direction_kappa must hold one positive value (or inf) per element")
+            object.__setattr__(self, "direction_kappa", kappa)
         object.__setattr__(self, "start_m", start)
         object.__setattr__(self, "direction", direction / norm[:, None])
         for name, value in arrays.items():
@@ -181,7 +216,7 @@ class SpectralLightElements:
 
     @property
     def principal_axis(self):
-        return _principal_axis(self)[1]
+        return light_axis(self)[1]
 
     def photon_density_per_nm(self, wavelength_nm, phase_index):
         wavelength = np.asarray(wavelength_nm, float)
@@ -214,7 +249,32 @@ class SpectralLightElements:
             self.start_ns[mask], self.end_ns[mask], self.row_index[mask],
             self.uid[mask], self.reference_phase_index,
             {**(self.provenance or {}), "subset_elements": int(mask.sum())},
-            self.cone_model)
+            self.cone_model,
+            None if self.direction_kappa is None else self.direction_kappa[mask])
+
+    @classmethod
+    def joined(cls, *parts):
+        """The parts as one source (``row_index`` renumbered).
+
+        Reference index and cone model come from the first part; provenance
+        is merged, the first part winning. ``direction_kappa`` is kept, with
+        ``inf`` (sharp) for parts without it.
+        """
+        if not parts:
+            raise ValueError("joined needs at least one part")
+        first = parts[0]
+        names = ("start_m", "direction", "length_m", "coefficient0", "coefficient2", "beta",
+                 "start_ns", "end_ns", "uid")
+        columns = {name: np.concatenate([getattr(p, name) for p in parts]) for name in names}
+        kappa = (None if all(p.direction_kappa is None for p in parts) else np.concatenate(
+            [np.full(len(p), np.inf) if p.direction_kappa is None else p.direction_kappa for p in parts]))
+        provenance = {}
+        for part in reversed(parts):
+            provenance.update(part.provenance or {})
+        size = len(columns["uid"])
+        return cls(**columns, row_index=np.arange(size, dtype=np.int64),
+                   reference_phase_index=first.reference_phase_index, provenance=provenance,
+                   cone_model=first.cone_model, direction_kappa=kappa)
 
     def moved(self, rotation=None, translation=None, delay_ns=0.0):
         matrix = np.eye(3) if rotation is None else np.asarray(rotation, float)
@@ -236,7 +296,7 @@ class SpectralLightElements:
         """
         if not isinstance(pose, SourcePose):
             raise TypeError("pose must be a SourcePose")
-        source_centroid, source_axis = _principal_axis(self)
+        source_centroid, source_axis = light_axis(self)
         rotation = _rotation_between(source_axis, pose.direction)
         translation = pose.position_m - rotation @ source_centroid
         delay = float(pose.time_ns - np.min(self.start_ns))
@@ -385,20 +445,23 @@ class G4Shower:
         start = position[before]
         chord = position[after] - start
         length = np.linalg.norm(chord, axis=1)
-        beta = 0.5 * (np.asarray(rows["beta"], float)[before]
-                      + np.asarray(rows["beta"], float)[after])
         true_path = np.asarray(rows["step_length_m"], float)[after]
-        keep = (length > 0) & (true_path > 0) & (beta * reference_phase_index > 1)
+        path, mean = step_light(np.asarray(rows["beta"], float)[before],
+                                np.asarray(rows["beta"], float)[after], true_path,
+                                reference_phase_index)
+        keep = (length > 0) & (path > 0)
         kept = np.flatnonzero(keep)
-        common = 2 * np.pi * FINE_STRUCTURE * 1e9 * true_path[kept]
+        common = 2 * np.pi * FINE_STRUCTURE * 1e9 * path[kept]
         elements = SpectralLightElements(
             start[kept], chord[kept] / length[kept, None], length[kept],
-            common, -common / beta[kept] ** 2, beta[kept],
+            common, -common * mean[kept], 1.0 / np.sqrt(mean[kept]),
             np.asarray(rows["t_ns"], float)[before][kept],
             np.asarray(rows["t_ns"], float)[after][kept],
             index[kept].astype(np.int64), uid[after][kept], reference_phase_index,
             {**(provenance or {}), "rows": int(len(rows)),
-             "spectral_model": "two fields S0=lambda^-2, S2=lambda^-2*n_phase^-2"})
+             "spectral_model": "two fields S0=lambda^-2, S2=lambda^-2*n_phase^-2",
+             "step_light": "Frank-Tamm integrated along the step, gamma linear in the true path"},
+            "frozen", STEP_SPREAD.kappa(np.minimum(length[kept] / true_path[kept], 1.0)))
         return cls(elements, "", -1)
 
 

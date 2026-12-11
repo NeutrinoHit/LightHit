@@ -329,6 +329,45 @@ class TrackFirstAtlas:
         bins=amplitude*((1-weight)*b0/a0+weight*b1/a1)
         return float(q*density),bins*density
 
+    def query_many(self,rho_m,orientation,u_low_m,u_high_m,edges_ns,shift_ns,*,coefficient0_per_m=1.,
+                   radial_time_origin_ns=0.):
+        """:meth:`query` of N pieces at once, with time edges ``edges_ns - shift_ns``.
+
+        Returns charges [N], bins [N, len(edges)-1] and a mask of the pairs the
+        scalar query would accept; refused pairs carry zeros and need the
+        caller's fallback. Time rows are read once per radial bracket.
+        """
+        from ._atlas_batch_numba import first_bracket
+        rho=np.ascontiguousarray(rho_m,float);look=np.ascontiguousarray(orientation,float)
+        if rho.ndim!=1 or look.shape!=(len(rho),3):raise ValueError('rho[N], orientations[N,3] required')
+        n=len(rho);edges=np.ascontiguousarray(edges_ns,float)
+        if edges.ndim!=1 or len(edges)<2 or not np.isfinite(edges).all() or np.any(np.diff(edges)<=0):
+            raise ValueError('increasing finite time edges required')
+        if not np.isfinite(radial_time_origin_ns):raise ValueError('finite radial time origin required')
+        low=np.ascontiguousarray(np.broadcast_to(np.asarray(u_low_m,float),(n,)))
+        high=np.ascontiguousarray(np.broadcast_to(np.asarray(u_high_m,float),(n,)))
+        shift=np.ascontiguousarray(np.broadcast_to(np.asarray(shift_ns,float),(n,)))
+        density=np.ascontiguousarray(np.broadcast_to(np.asarray(coefficient0_per_m,float),(n,)))
+        q=np.zeros(n);bins=np.zeros((n,len(edges)-1));ok=np.zeros(n,bool)
+        accepted=(np.isfinite(rho)&np.isfinite(density)&(density>=0)&(rho>=self.radii_m[0])&(rho<=self.radii_m[-1])
+            &np.isfinite(look).all(1)&np.isfinite(shift))
+        accepted[accepted]&=np.isclose(np.linalg.norm(look[accepted],axis=1),1.)
+        bracket=np.clip(np.searchsorted(self.radii_m,rho,side='right')-1,0,len(self.radii_m)-2)
+        causal=bool(self.metadata.get('causal_zero_before_tau0',False))
+        powers=np.ascontiguousarray(self.powers,np.int64)
+        charge_left=np.ascontiguousarray(self.charge_left,float);charge_right=np.ascontiguousarray(self.charge_right,float)
+        for j in np.unique(bracket[accepted]):
+            rows=np.flatnonzero(accepted&(bracket==j))
+            row0=(np.ascontiguousarray(self.cdf_left[j],float),np.ascontiguousarray(self.cdf_right[j],float))
+            row1=(np.ascontiguousarray(self.cdf_left[j+1],float),np.ascontiguousarray(self.cdf_right[j+1],float))
+            part_q=np.zeros(len(rows));part_b=np.zeros((len(rows),len(edges)-1));part_ok=np.zeros(len(rows),bool)
+            first_bracket(rho[rows],look[rows],low[rows],high[rows],shift[rows],density[rows],edges,
+                np.ascontiguousarray(self.x_edges,float),np.ascontiguousarray(self.time_over_rho_edges,float),
+                np.ascontiguousarray(self.radii_m,float),powers,charge_left,charge_right,*row0,*row1,int(j),
+                float(radial_time_origin_ns),causal,part_q,part_b,part_ok)
+            q[rows]=part_q;bins[rows]=part_b;ok[rows]=part_ok
+        return q,bins,ok
+
     def query_charge(self,rho_m,orientation,u_low_m,u_high_m,*,coefficient0_per_m=1.):
         """All-time charge only; no time CDF access (supports lazy stores)."""
         rho=float(rho_m);look=np.asarray(orientation,float);density=float(coefficient0_per_m)
@@ -637,6 +676,7 @@ class TrackFirstAtlasStore:
         return self.charge_left.nbytes+self.charge_right.nbytes+sum(a.nbytes for row in self._rows.values() for a in row.values())
 
     query=TrackFirstAtlas.query
+    query_many=TrackFirstAtlas.query_many
     query_charge=TrackFirstAtlas.query_charge
     query_charge_many=TrackFirstAtlas.query_charge_many
     segment=TrackFirstAtlas.segment

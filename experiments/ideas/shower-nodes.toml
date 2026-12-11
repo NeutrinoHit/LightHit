@@ -1,0 +1,31 @@
+id = "shower-nodes"
+title = "Order 0 of electromagnetic showers on axial vMF nodes (lighthit.shower_nodes)"
+area = "shower"
+question = "Can the direct light of a shower be computed on a few hundred axial elements with a fitted direction spread instead of its 10^5-10^6 steps, at the accuracy of the direct ring on the steps?"
+kind = "alternative-option"
+status = "open"
+verdict = "Opt-in (ShowerConfig(nodes=NodeConfig())); off by default until hadronic showers are checked. e 100 GeV / 1 TeV on the BGVD cluster (Mac, 1 thread): direct ring 3.3 -> 0.25 s and 31.5-33.0 -> 0.52-0.54 s plus 0.08 s / 0.77-0.80 s for the nodes; event CPU 18.7-20.5 -> 15.8-17.9 s and 86.3-94.2 -> 53.9-64.4 s; order 0 on the OMs above 1 pe -1.6 to +2.4% in total, at most 0.30 Poisson sigma; orders 1 and >=2 unchanged."
+cases = []
+how-to-run = """
+LIGHTHIT_G4_DATA=<Geant4 data> PYTHONPATH=src:<lighthit-g4>/src python scripts/shower_nodes/fit_basis.py OUT.json
+LIGHTHIT_DATA=<glass bundle> LIGHTHIT_G4_DATA=<Geant4 data> NUMBA_NUM_THREADS=1 PYTHONPATH=src:<lighthit-g4>/src python scripts/shower_nodes/compare_route.py 1000 1 2
+"""
+inputs = [
+  "glass bundle of the kit (LIGHTHIT_DATA)",
+  "Geant4 11.4 FTFP_BERT through lighthit-g4: e- and gamma 1 GeV (40 each), 10 GeV (20 each) for the basis; e- showers from the seeds given for the route",
+]
+notes = [
+  "fit_basis.py reproduces src/lighthit/assets/em_node_basis.json (kappa and weights within 2e-5 of the first fit, beta exact).",
+  "Formulas, kept-step rules and the measured tables: docs/shower-nodes.md.",
+  "Not measured: hadronic and muon showers, energies above 1 TeV, other machines.",
+]
+not_reproducible_parts = [
+  "The OM map (5-70 m, 0-180 degrees; 40 x 10 GeV, 20 x 100 GeV, 4 x 1 TeV) and the near-receiver table of docs/shower-nodes.md were measured with one-off scripts that are not in the repository.",
+]
+
+[code]
+modules = ["lighthit.shower_nodes", "lighthit.vmf"]
+functions = ["shower_nodes", "lighthit.shower.api.order0_nodes"]
+options = ["ShowerConfig(nodes=NodeConfig())"]
+scripts = ["scripts/shower_nodes/fit_basis.py", "scripts/shower_nodes/compare_route.py"]
+tests = ["tests/test_shower_nodes.py", "tests/test_shower_route.py"]

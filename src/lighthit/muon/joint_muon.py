@@ -405,13 +405,13 @@ def _ge2_skip_plan(kernel,source,packets,positions,looks,alpha,scale,ge2_store,b
     predicted (payload guard) are always computed.
     """
     from .joint_source import compile_joint_source
-    from .point_ge2 import apply_point_spectral
+    from .point_ge2_blas import apply_point_spectral_blas_multi
     from ..axial_source import AxisFrame
     started=process_time()
     zero=dict(ge2_store.bundle(kernel,np.array([0])))
     low,high=map(float,kernel.config.radial_range_m)
     nrec=len(positions);phase_max=float(sample['phase_index'].max())
-    predicted,candidate,cost={},{},{}
+    numbers,items,targets,candidates,costs=[],[],[],[],[]
     for number,packet in enumerate(packets):
         if packet.kind=='primary':continue
         part=packet.source(source)
@@ -434,32 +434,26 @@ def _ge2_skip_plan(kernel,source,packets,positions,looks,alpha,scale,ge2_store,b
         if not len(weight) or not weight.sum()>0:continue
         point=(weight[:,None]*joint.points_m).sum(0)/weight.sum()
         offset=float(np.linalg.norm(joint.points_m-point,axis=1).max())
-        value=apply_point_spectral(zero,frame,point[None,:],joint.angular.sum(axis=1,keepdims=True),
-            np.zeros(1),positions[target],looks[target],alpha,scale[:,target],
-            azimuthal_degree=kernel.config.azimuthal_degree,radial_window_m=(low,high),
-            backend=config.ge2_operator)[0].real
         distance=np.linalg.norm(positions[target]-point,axis=1)
         inside=(distance-offset>=low)&(distance+offset<=high)
         outside=distance-offset>high
         ok=(inside|outside)&(distance>=config.ge2_skip_near_factor*offset)
-        row=np.zeros(nrec);row[target]=value;predicted[number]=row
-        mask=np.zeros(nrec,bool);mask[target[ok]]=True;candidate[number]=mask
-        cost[number]=float(len(joint.times_ns))
-    numbers=np.array(sorted(predicted),np.int64)
-    keep={int(n):np.ones(nrec,bool) for n in numbers}
-    total=np.zeros(nrec);omitted=np.zeros(nrec);skipped=0
-    for n in numbers:total+=predicted[n]
-    for j in range(nrec):
-        budget=config.ge2_skip_epsilon*abs(total[j])
-        pool=[n for n in numbers if candidate[n][j]]
-        if not pool or not budget>0:continue
-        ratio=np.array([cost[n]/max(config.ge2_skip_safety*abs(predicted[n][j]),1e-300) for n in pool])
-        used=0.
-        for index in np.argsort(-ratio,kind='stable'):
-            n=pool[index];charge=config.ge2_skip_safety*abs(predicted[n][j])
-            if used+charge<=budget:
-                used+=charge;keep[int(n)][j]=False;skipped+=1
-        omitted[j]=used/config.ge2_skip_safety
+        mask=np.zeros(nrec,bool);mask[target[ok]]=True
+        numbers.append(number);targets.append(target);candidates.append(mask);costs.append(float(len(joint.times_ns)))
+        items.append((frame,point[None,:],joint.angular.sum(axis=1,keepdims=True),np.zeros(1),target))
+    # One omega=0 operator pass for the centroids of all packets.
+    predicted=np.zeros((len(items),nrec))
+    if items:
+        predicted=apply_point_spectral_blas_multi(zero,items,positions,looks,alpha,scale,
+            azimuthal_degree=kernel.config.azimuthal_degree,radial_window_m=(low,high),
+            block_size=128,precision='float64',per_item=True)[:,0,:].real
+    candidate=np.array(candidates,bool).reshape(len(items),nrec)
+    cost=np.array(costs,float)
+    numbers=np.array(numbers,np.int64)
+    total=predicted.sum(0) if len(numbers) else np.zeros(nrec)
+    skip,omitted=_greedy_skip(predicted,candidate,cost,config.ge2_skip_epsilon*abs(total),float(config.ge2_skip_safety))
+    keep={int(n):~skip[k] for k,n in enumerate(numbers)}
+    skipped=int(skip.sum())
     return keep,dict(epsilon=config.ge2_skip_epsilon,safety=config.ge2_skip_safety,
         near_factor=config.ge2_skip_near_factor,predict_cpu_s=process_time()-started,
         predicted_packets=len(numbers),skipped_pairs=skipped,
@@ -628,3 +622,28 @@ def transport_joint_muon(kernel,source,ancestry,*,preview,primary_first_store,
                      '>=2 shares existing finite RTE frequency/radial/angular approximations'])
     return HybridTransportResponse(kernel.detector,omega,kernel.config.relative_time_edges_ns,
         spectrum,components,charge,origins,active,'joint-muon',metadata)
+
+
+from numba import njit as _njit
+
+
+@_njit(cache=True)
+def _greedy_skip(predicted,candidate,cost,budget,safety):
+    """Per receiver: omit candidate packets by decreasing cost/|prediction| while their sum fits."""
+    packets,receivers=predicted.shape
+    skip=np.zeros((packets,receivers),np.bool_);omitted=np.zeros(receivers)
+    for j in range(receivers):
+        if not budget[j]>0:continue
+        pool=np.flatnonzero(candidate[:,j])
+        if not len(pool):continue
+        ratio=np.empty(len(pool))
+        for k in range(len(pool)):
+            ratio[k]=cost[pool[k]]/max(safety*abs(predicted[pool[k],j]),1e-300)
+        order=np.argsort(-ratio,kind='mergesort')
+        used=0.
+        for k in order:
+            n=pool[k];charge=safety*abs(predicted[n,j])
+            if used+charge<=budget[j]:
+                used+=charge;skip[n,j]=True
+        omitted[j]=used/safety
+    return skip,omitted

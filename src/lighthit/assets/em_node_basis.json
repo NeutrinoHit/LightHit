@@ -1,0 +1,94 @@
+{
+ "name": "electromagnetic shower, smeared directions",
+ "provenance": "Geant4 11.4 FTFP_BERT showers in water (lighthit-g4): electrons of 1 GeV (40 showers), photons of 1 GeV (40 showers), electrons of 10 GeV (20 showers), photons of 10 GeV (20 showers), charged steps with their light (Frank-Tamm integral along the step) and the spread inside each step (lighthit.g4_source.StepSpread). Per bin of the effective beta: the Legendre moments (l <= 40) of the smeared step directions about the shower axis, averaged over the 4 sets, fitted by a mixture of von Mises-Fisher distributions about the axis (1, 1, 1, 2, 2, 2, 4 components per bin; least squares on the moments, weights normalised in the bin). beta of a bin is 1/(1.35 <1/(beta n)>) with n = 1.35. scripts/shower_nodes/fit_basis.py.",
+ "beta_edges": [
+  0.74,
+  0.9,
+  0.95,
+  0.98,
+  0.99,
+  0.995,
+  0.998,
+  1.0001
+ ],
+ "components": [
+  {
+   "bin": 0,
+   "beta": 0.849294679238648,
+   "kappa": 1.0554150380991143,
+   "prior": 1.0
+  },
+  {
+   "bin": 1,
+   "beta": 0.9287481629647945,
+   "kappa": 1.5047177638624791,
+   "prior": 1.0
+  },
+  {
+   "bin": 2,
+   "beta": 0.9675422922600697,
+   "kappa": 2.1753176052692456,
+   "prior": 1.0
+  },
+  {
+   "bin": 3,
+   "beta": 0.9856292417109114,
+   "kappa": 2.40979859732035,
+   "prior": 0.7461023408674229
+  },
+  {
+   "bin": 3,
+   "beta": 0.9856292417109114,
+   "kappa": 6.582379095232176,
+   "prior": 0.2538976591325771
+  },
+  {
+   "bin": 4,
+   "beta": 0.9928171102659026,
+   "kappa": 3.2092528380572456,
+   "prior": 0.7019235736462996
+  },
+  {
+   "bin": 4,
+   "beta": 0.9928171102659026,
+   "kappa": 9.98139608946377,
+   "prior": 0.29807642635370035
+  },
+  {
+   "bin": 5,
+   "beta": 0.9967395056271863,
+   "kappa": 4.589948946575903,
+   "prior": 0.6570867471799927
+  },
+  {
+   "bin": 5,
+   "beta": 0.9967395056271863,
+   "kappa": 16.117934871603936,
+   "prior": 0.3429132528200073
+  },
+  {
+   "bin": 6,
+   "beta": 0.9997148029249083,
+   "kappa": 7.830159812707274,
+   "prior": 0.1516760822823845
+  },
+  {
+   "bin": 6,
+   "beta": 0.9997148029249083,
+   "kappa": 30.957894176255703,
+   "prior": 0.30181639660561377
+  },
+  {
+   "bin": 6,
+   "beta": 0.9997148029249083,
+   "kappa": 143.00235427060866,
+   "prior": 0.26694364283690636
+  },
+  {
+   "bin": 6,
+   "beta": 0.9997148029249083,
+   "kappa": 1599.301840492785,
+   "prior": 0.2795638782750953
+  }
+ ]
+}

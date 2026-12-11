@@ -30,7 +30,8 @@ import numpy as np
 from ..direct_ring import RingConfig
 from ..emission_cells import EmissionCells
 from ..prompt import PromptConfig
-from ..shower_basis import ShowerBasis, screen_radial_tail
+from ..shower_basis import ShowerBasis, detected_spectrum, screen_radial_tail
+from ..shower_nodes import NodeConfig, shower_nodes
 from .data import ShowerData
 
 #: RTE frequency grid of the prepared tables and the readout grid.
@@ -92,6 +93,10 @@ class ShowerConfig:
     elements at least ``cells.min_reduction`` times; order 0 and the time
     origins stay on the original steps. ``cells=None`` keeps the steps; it is
     required with ``direct="first-entry"``.
+    ``nodes``: with a :class:`lighthit.shower_nodes.NodeConfig`, order 0 runs
+    the direct ring on axial nodes of an electromagnetic shower plus the steps
+    they do not represent (docs/shower-nodes.md); orders 1 and >=2 and the
+    time origins stay on the steps or cells. Needs ``direct="ring"``.
     """
     basis: ShowerBasis = field(default_factory=ShowerBasis)
     prompt: PromptConfig = field(default_factory=_default_prompt)
@@ -105,6 +110,7 @@ class ShowerConfig:
     direct: str = "ring"
     ring: RingConfig = field(default_factory=RingConfig)
     cells: EmissionCells | None = field(default_factory=EmissionCells)
+    nodes: NodeConfig | None = None
 
     def __post_init__(self):
         """Check the route-specific settings."""
@@ -120,6 +126,8 @@ class ShowerConfig:
         if self.cells is not None and self.direct != "ring":
             raise ValueError("emission cells need direct='ring' (order 0 stays on the steps); "
                              "use cells=None with direct='first-entry'")
+        if self.nodes is not None and self.direct != "ring":
+            raise ValueError("shower nodes need direct='ring'")
 
 
 def shower_kernel(kernel, data):
@@ -254,6 +262,17 @@ class ShowerTransport:
         response.metadata["route"] = "lighthit.shower"
         response.metadata["fold_prepare_seconds"] = tables["fold_seconds"]
         return response
+
+
+def order0_nodes(kernel, steps, config):
+    """Node elements for the direct ring (:func:`lighthit.shower_nodes.shower_nodes`), the step
+    times moved along the cone with the mean group index of the detected spectrum."""
+    wavelengths, weights = detected_spectrum(kernel)
+    group = np.asarray(kernel.medium.sample(wavelengths)["group_index"], float)
+    nodes, info = shower_nodes(steps, group_index=float(weights @ group / weights.sum()), config=config,
+                               receivers_m=kernel.detector.positions_m)
+    return nodes, dict(info, config={k: v for k, v in asdict(config).items() if k != "basis"},
+                       basis=config.basis.name)
 
 
 def transport_shower(kernel, source, *, config=None, store=None, fold=None, folded=None,
@@ -457,9 +476,16 @@ def transport_shower(kernel, source, *, config=None, store=None, fold=None, fold
         prompt_config = replace(prompt_config, ballistic_method="external")
     elif use_ring:
         from ..direct_ring import direct_ring
+        order0_source, node_info = steps, None
+        if config.nodes is not None:
+            stage = perf_counter()
+            order0_source, node_info = order0_nodes(kernel, steps, config.nodes)
+            timings["nodes_seconds"] = perf_counter() - stage
         stage = perf_counter()
-        direct_charge, direct_bins, direct_meta = direct_ring(kernel, steps, origins, edges,
+        direct_charge, direct_bins, direct_meta = direct_ring(kernel, order0_source, origins, edges,
                                                               config=config.ring)
+        if node_info is not None:
+            direct_meta = dict(direct_meta, nodes=node_info)
         timings["direct_ring_seconds"] = perf_counter() - stage
         prompt_config = replace(prompt_config, ballistic_method="external")
     stage = perf_counter()
