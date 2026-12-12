@@ -27,7 +27,7 @@ distance from the axis and this quantile for every compiled event.
 :class:`AxialSource` is the form in which every order :math:`\ge 2` source
 reaches the kernel. The default shower route builds it with axial slices and a
 transverse stencil (:func:`lighthit.axial_slices.compile_axial_slices`); the
-``representation="cells"`` of :func:`lighthit.shower_basis.transport_hybrid_basis`
+``representation="cells"`` of :func:`lighthit.hybrid_basis.transport_hybrid_basis`
 builds it by a cloud-in-cell deposit on a lattice with
 :func:`lighthit.axial_fast.compile_axial_source_fast`, whose plain numpy
 reference is :meth:`AxialSource.of`.
@@ -557,7 +557,7 @@ class AxialGrid:
     element_order : int
         Order :math:`q` of the Gauss-Legendre rule along each chord. 2 by
         default: it is the order the routes call it with
-        (:mod:`lighthit.shower_basis`), exact for cubics in :math:`s`.
+        (:mod:`lighthit.hybrid_basis`), exact for cubics in :math:`s`.
     axial_only : bool
         Every point is moved onto the axis: one lattice dimension, cells on
         the axis. Exact in position for a source on the axis (a straight

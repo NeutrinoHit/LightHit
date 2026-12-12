@@ -30,7 +30,8 @@ from ..constants import C_VACUUM_M_PER_NS
 from ..direct_ring import RingConfig
 from ..emission_cells import EmissionCells
 from ..prompt import PromptConfig
-from ..shower_basis import ShowerBasis, detected_spectrum, screen_radial_tail
+from ..radial_tail import detected_spectrum, screen_radial_tail
+from ..shower_basis import ShowerBasis
 from ..shower_nodes import NodeConfig, shower_nodes
 from .data import ShowerData
 
@@ -167,10 +168,10 @@ class ShowerTransport:
         """Open the >=2 pack and the band fold once."""
         if self._tables is None:
             from ..band_fold import BandFold, fold_bundle, load_folded
-            from ..shower_basis import _frequency_indices
+            from ..ge2_kernel_store import frequency_indices
             store = self.kernel.ge2_kernel_store(str(self.data.ge2_pack))
             rank, subdivide = int(self.config.band_rank), int(self.config.fold_subdivide)
-            indices = _frequency_indices(self.kernel, self.config.frequency_nodes)
+            indices = frequency_indices(self.kernel.config.omega_per_ns, self.config.frequency_nodes)
             folded = None
             path = self.data.ge2_band_fold
             if path is not None and Path(path).exists():
@@ -255,9 +256,9 @@ class ShowerTransport:
 def order0_nodes(kernel, steps, config):
     """Node elements for the direct ring (:func:`lighthit.shower_nodes.shower_nodes`), the step
     times moved along the cone with the mean group index of the detected spectrum."""
-    wavelengths, weights = detected_spectrum(kernel)
-    group = np.asarray(kernel.medium.sample(wavelengths)["group_index"], float)
-    nodes, info = shower_nodes(steps, group_index=float(weights @ group / weights.sum()), config=config,
+    spectrum = detected_spectrum(kernel)
+    group = np.asarray(kernel.medium.sample(spectrum.wavelength_nm)["group_index"], float)
+    nodes, info = shower_nodes(steps, group_index=float(spectrum.weight @ group / spectrum.weight.sum()), config=config,
                                receivers_m=kernel.detector.positions_m)
     return nodes, dict(info, config={k: v for k, v in asdict(config).items() if k != "basis"},
                        basis=config.basis.name)
@@ -281,7 +282,8 @@ def transport_shower(kernel, source, *, config=None, store=None, fold=None, fold
     from ..band_fold import BandFold, fold_bundle, zero_frequency
     from ..basis_response import earliest_element_arrival
     from ..readout import inverse_bins
-    from ..shower_basis import _frequency_indices, _window_report_from_photons, spectral_attenuation
+    from ..ge2_kernel_store import frequency_indices
+    from ..radial_tail import radial_window_counts, spectral_attenuation
     from ..transport import HybridTransportResponse
     from .ge2 import apply_folded, collapse, delay_groups, node_sources
 
@@ -291,7 +293,7 @@ def transport_shower(kernel, source, *, config=None, store=None, fold=None, fold
     timings = {}
     stage = perf_counter()
     store = kernel.ge2_kernel_store() if store is None else store
-    indices = _frequency_indices(kernel, config.frequency_nodes)
+    indices = frequency_indices(kernel.config.omega_per_ns, config.frequency_nodes)
     omega = kernel.config.omega_per_ns[indices]
     if omega[0] != 0.0:
         raise ValueError("the shower route needs omega = 0 in its frequency set")
@@ -355,9 +357,10 @@ def transport_shower(kernel, source, *, config=None, store=None, fold=None, fold
     # ---- order >=2 source on the node bands (all frequencies, all points)
     stage = perf_counter()
     edges = np.asarray(kernel.config.relative_time_edges_ns, float)
-    prompt_mask, late_groups, beyond = delay_groups(
+    delays = delay_groups(
         elements, prompt_delay_ns=float(config.prompt_delay_ns), cell_ns=float(config.delayed_cell_ns),
         window_end_ns=float(edges[-1]), group_index_max=float(np.max(sample["group_index"])))
+    prompt_mask = delays.prompt
     key = (fold.bands, basis, tuple(np.round(omega, 12)), int(kernel.config.source_degree),
            int(kernel.config.azimuthal_degree), float(config.prompt_delay_ns),
            float(config.delayed_cell_ns), float(edges[-1]))
@@ -367,11 +370,11 @@ def transport_shower(kernel, source, *, config=None, store=None, fold=None, fold
         def compiled_part(mask, frequencies):
             part = elements if np.all(mask) else elements.subset(mask)
             reference = part.field(0, phase_index=max_phase)
-            return node_sources(kernel, part, basis, fold, frequencies, AxisFrame.of(reference),
-                                reference)
+            return node_sources(kernel, part, basis=basis, fold=fold, omega_per_ns=frequencies,
+                                frame=AxisFrame.of(reference))
         sources = compiled_part(prompt_mask, omega)
         late_zero = compiled_part(~prompt_mask, omega[:1]) if np.any(~prompt_mask) else None
-        late_sources = [(shift, compiled_part(mask, omega)) for mask, shift in late_groups]
+        late_sources = [(group.shift_ns, compiled_part(group.mask, omega)) for group in delays.delayed]
         if compiled is not None:
             compiled.clear()
             compiled.update(source=source, key=key, sources=(sources, late_zero, late_sources))
@@ -391,15 +394,16 @@ def transport_shower(kernel, source, *, config=None, store=None, fold=None, fold
     for group in [sources] + ([late_zero] if late_zero is not None else []):
         for band, item in zip(fold.bands, group):
             photons = np.sqrt(4 * np.pi) * np.abs(item.channels[:, 0, 0]) / efficiency[band]
-            part_used, part_far, part_near, part_tail = _window_report_from_photons(
-                kernel, item.points_m(), photons, positions, low, high, attenuation,
-                float(efficiency[band]))
+            window = radial_window_counts(
+                kernel, points_m=item.points_m(), photons=photons, receivers_m=positions,
+                radial_window_m=(low, high), attenuation=attenuation,
+                efficiency=float(efficiency[band]))
             # Points closer than the radial minimum are left out of the
             # tables' sums; lighthit.near_field adds them back below.
-            near |= np.asarray(part_near) > 0
-            used = np.maximum(used, part_used)
-            far = np.maximum(far, part_far)
-            tail += weight_ratio * part_tail
+            near |= np.asarray(window.near) > 0
+            used = np.maximum(used, window.used)
+            far = np.maximum(far, window.far)
+            tail += weight_ratio * window.tail_pe
     radial_tail = screen_radial_tail(tail, basis, high)
     reach = np.flatnonzero(used > 0)
 
@@ -408,12 +412,15 @@ def transport_shower(kernel, source, *, config=None, store=None, fold=None, fold
     collapsed = collapse(sources, float(config.predictor_cell_m))
     late_charge = np.zeros(len(positions))
     if len(reach):
-        predicted[reach] = apply_folded(zero, collapsed, positions[reach], looks[reach],
-                                        alpha, area[reach], (low, high))[0].real
+        predicted[reach] = apply_folded(zero, collapsed, receivers_m=positions[reach],
+                                        look_directions=looks[reach], alpha=alpha,
+                                        area_m2=area[reach], radial_window_m=(low, high))[0].real
         if late_zero is not None:
             # Delayed light is small and its sources compact: exact everywhere.
-            late_charge[reach] = apply_folded(zero, late_zero, positions[reach], looks[reach],
-                                              alpha, area[reach], (low, high))[0].real
+            late_charge[reach] = apply_folded(zero, late_zero, receivers_m=positions[reach],
+                                              look_directions=looks[reach], alpha=alpha,
+                                              area_m2=area[reach],
+                                              radial_window_m=(low, high))[0].real
     timings["predict_seconds"] = perf_counter() - stage
 
     # ---- prompt orders 0 and 1 with the predicted >=2 in the selection
@@ -500,8 +507,9 @@ def transport_shower(kernel, source, *, config=None, store=None, fold=None, fold
         ids = np.flatnonzero(mask)
         values = np.zeros(len(positions))
         if len(ids):
-            values[ids] = apply_folded(zero, zero_sources, positions[ids], looks[ids], alpha,
-                                       area[ids], (low, high))[0].real
+            values[ids] = apply_folded(zero, zero_sources, receivers_m=positions[ids],
+                                       look_directions=looks[ids], alpha=alpha,
+                                       area_m2=area[ids], radial_window_m=(low, high))[0].real
         return values
 
     level = np.where(used > 0, 1, 0).astype(np.int8)
@@ -529,15 +537,17 @@ def transport_shower(kernel, source, *, config=None, store=None, fold=None, fold
     spectrum = np.zeros((len(omega), len(positions)), complex)
     work = np.flatnonzero(active & (used > 0))
     if len(work):
-        spectrum[:, work] = apply_folded(folded, sources, positions[work], looks[work], alpha,
-                                         area[work], (low, high))
+        spectrum[:, work] = apply_folded(folded, sources, receivers_m=positions[work],
+                                         look_directions=looks[work], alpha=alpha,
+                                         area_m2=area[work], radial_window_m=(low, high))
     timings["prompt_full_apply_seconds"] = perf_counter() - stage
     late_spectra = []
     for shift, group in late_sources:
         values = np.zeros((len(omega), len(positions)), complex)
         if len(work):
-            values[:, work] = apply_folded(folded, group, positions[work], looks[work], alpha,
-                                           area[work], (low, high))
+            values[:, work] = apply_folded(folded, group, receivers_m=positions[work],
+                                           look_directions=looks[work], alpha=alpha,
+                                           area_m2=area[work], radial_window_m=(low, high))
         late_spectra.append((shift, values))
     timings["full_apply_seconds"] = perf_counter() - stage
     stage = perf_counter()
@@ -592,8 +602,9 @@ def transport_shower(kernel, source, *, config=None, store=None, fold=None, fold
         "ge2_points": [len(item.z_m) for item in sources],
         "delayed_light": {"prompt_delay_ns": float(config.prompt_delay_ns),
                           "groups_in_window": len(late_sources),
-                          "steps_in_window_groups": int(sum(int(m.sum()) for m, _ in late_groups)),
-                          "steps_beyond_window": int(beyond.sum()),
+                          "steps_in_window_groups": int(sum(int(group.mask.sum())
+                                                            for group in delays.delayed)),
+                          "steps_beyond_window": int(delays.beyond.sum()),
                           "delayed_charge_pe": float(late_charge.sum()),
                           "stored_spectrum": "prompt steps only (delayed light in charge and bins)"},
         "ge2_charge_level": level.tolist(),

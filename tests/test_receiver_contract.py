@@ -57,9 +57,9 @@ def test_a_table_without_the_glass_contract_and_an_old_pack_are_rejected(tmp_pat
     path=surface._table_path('directional',surface._directional_cache_key(450.))
     replace(cache,receiver_contract={}).save(path)
     with pytest.raises(ValueError,match='receiver boundary'):_kernel(tmp_path)._directional_cache_for(450.)
-    from lighthit.shower_basis import Ge2KernelStore
+    from lighthit.ge2_kernel_store import Ge2KernelStore
     store=Ge2KernelStore();indices=np.array([0])
-    store._bundles[store._key(surface,indices)]={'coefficients':np.zeros(1)}
+    store.bundles[store.key(surface,indices)]={'coefficients':np.zeros(1)}
     with pytest.raises(ValueError,match='receiver boundary'):store.bundle(surface,indices)
     with pytest.raises(ValueError,match='receiver boundary'):
         store.kernel(surface,float(surface.wavelength.wavelength_nm[0]),np.array([0,1]),frequencies=slice(0,1))

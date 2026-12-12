@@ -41,7 +41,7 @@ def main():
     from lighthit.basis_response import earliest_element_arrival, response_per_band, response_two_fields
     from lighthit.axial_source import AxisFrame,AxialSource
     from lighthit.axial_fast import harmonic_layout
-    from lighthit.shower_basis import Ge2KernelStore
+    from lighthit.ge2_kernel_store import Ge2KernelStore
     from lighthit.readout import inverse_bins
     from lighthit.muon.point_ge2 import apply_point_spectral
     from scipy.interpolate import CubicSpline

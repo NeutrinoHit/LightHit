@@ -166,13 +166,13 @@ def test_zero_support_row_check_is_finite_without_relaxing_nonzero_checks(monkey
 def test_model_based_optics_loader_does_not_import_private_provider(tmp_path,model_path,monkeypatch):
     import lighthit as lh
     import build_track_ge2_atlas
-    from lighthit.shower_basis import Ge2KernelStore
+    from lighthit.ge2_kernel_store import Ge2KernelStore
     k=lh.load_model(model_path).kernel(lh.KernelConfig(omega_per_ns=np.linspace(0.,1.2,65)))
     keys=tuple('band-'+str(j) for j in range(32));cache=tmp_path/'rte';cache.mkdir()
     for key,w in zip(keys,k.wavelength.wavelength_nm):
         np.savez_compressed(cache/('directional-'+key+'.npz'),metadata=json.dumps({'medium':dict(wavelength_nm=float(w),**{name:float(value) for name,value in k.medium.sample(float(w)).items()},g=k.medium.g)}))
     pack={'omega':k.config.omega_per_ns,'degree':32,'acceptance_degree':3,'log_r':np.log([3.,300.])}
-    monkeypatch.setattr(Ge2KernelStore,'load',lambda *a,**k:SimpleNamespace(_bundles={(keys,32,tuple(range(65))):pack}))
+    monkeypatch.setattr(Ge2KernelStore,'load',lambda *a,**k:SimpleNamespace(bundles={(keys,32,tuple(range(65))):pack}))
     monkeypatch.setitem(sys.modules,'bgvd_model',None)
     kernel,_,_=build_track_ge2_atlas.load_optics(tmp_path/'pack',cache,model_path)
     np.testing.assert_array_equal(kernel.medium.absorption_per_m,k.medium.absorption_per_m)

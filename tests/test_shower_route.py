@@ -15,7 +15,7 @@ from lighthit.shower import ShowerConfig, transport_shower  # noqa: E402
 from lighthit.shower.ge2 import apply_folded, node_sources  # noqa: E402
 
 from test_prompt import config, detector, spectral_medium  # noqa: E402
-from test_shower_basis import hybrid  # noqa: E402
+from test_hybrid_basis import hybrid  # noqa: E402
 
 
 def shower(elements=80, length=10.0, seed=3):
@@ -113,7 +113,7 @@ def test_full_rank_fold_converges_to_the_per_band_apply(kernel4, tmp_path):
     geometry = elements.field(0, phase_index=phase_max)
     frame = AxisFrame.of(geometry)
     basis = lh.ShowerBasis(cell_m=0.5)
-    nodes = node_sources(kernel4, elements, basis, fold, omega, frame, geometry)
+    nodes = node_sources(kernel4, elements, basis=basis, fold=fold, omega_per_ns=omega, frame=frame)
     unscaled = []
     for band, item in zip(fold.bands, nodes):
         item = replace(item, channels=item.channels / fold.scale[band])
@@ -129,8 +129,9 @@ def test_full_rank_fold_converges_to_the_per_band_apply(kernel4, tmp_path):
     errors = []
     for subdivide in (1, 2, 4):
         folded = fold_bundle(bundle, fold, subdivide=subdivide)
-        result = apply_folded(folded, nodes, positions, looks, kernel4.acceptance()["alpha"],
-                              area, kernel4.config.radial_range_m)
+        result = apply_folded(folded, nodes, receivers_m=positions, look_directions=looks,
+                              alpha=kernel4.acceptance()["alpha"], area_m2=area,
+                              radial_window_m=kernel4.config.radial_range_m)
         errors.append(np.max(np.abs(result - reference)) / scale)
     assert errors[1] < errors[0] / 8 and errors[2] < errors[1] / 8
     assert errors[2] < 2e-4
@@ -232,7 +233,7 @@ def test_delayed_copy_is_the_same_light_on_a_shifted_clock(kernel4):
 
 def test_build_prepares_a_saveable_ge2_pack(tmp_path, prompt_glass_four):
     """build() fills the >=2 pack, so the saved pack is complete and reusable."""
-    from lighthit.shower_basis import Ge2KernelStore
+    from lighthit.ge2_kernel_store import Ge2KernelStore
 
     def kernel():
         return lh.TransportKernel(

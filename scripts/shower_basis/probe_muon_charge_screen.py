@@ -33,7 +33,7 @@ def main():
     from lighthit.axial_source import AxisFrame
     from lighthit.axial_slices import compile_axial_slices
     from lighthit.basis_response import response_per_band, response_two_fields
-    from lighthit.shower_basis import Ge2KernelStore
+    from lighthit.ge2_kernel_store import Ge2KernelStore
     if numba.get_num_threads() != 1:
         p.error("requires NUMBA_NUM_THREADS=1")
     if not 0 <= args.degree <= 32:

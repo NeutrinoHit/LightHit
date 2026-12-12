@@ -10,7 +10,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from common import lh, model, config, shower
-from lighthit.shower_basis import transport_hybrid_basis
+from lighthit.hybrid_basis import transport_hybrid_basis
 
 k = model().kernel(config())
 k.ge2_kernel_store(sys.argv[1])

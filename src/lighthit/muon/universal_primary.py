@@ -119,7 +119,7 @@ class DirectGe2:
 
     def _load_bundle(self):
         """Load the pack once and keep its bundle."""
-        from ..shower_basis import Ge2KernelStore
+        from ..ge2_kernel_store import Ge2KernelStore
         if self.bundle is None:
             if self.directory is None:
                 raise ValueError('direct >=2 fallback needs a pack: pass fallback_pack '
@@ -129,7 +129,7 @@ class DirectGe2:
             self.bundle = store.bundle(self.kernel,np.arange(len(self.kernel.config.omega_per_ns)))
             if not self.kernel._receiver_matches(self.bundle.get('receiver_contract') or {}):
                 raise ValueError('primary >=2 pack has another receiver boundary')
-            self.charge_bundle=next((b for b in store._bundles.values() if len(b['omega'])==1 and b['omega'][0]==0),None)
+            self.charge_bundle=next((b for b in store.bundles.values() if len(b['omega'])==1 and b['omega'][0]==0),None)
             self.timings['load_wall_seconds']+=perf_counter()-wall
             self.timings['load_cpu_seconds']+=process_time()-cpu
 

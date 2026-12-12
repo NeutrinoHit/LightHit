@@ -24,7 +24,7 @@ def main():
     if args.output.exists():p.error('choose unused output')
     import numba,ntsim,lighthit as lh
     from ntsim.LightTransport import bgvd_model_from_ntsim
-    from lighthit.shower_basis import Ge2KernelStore
+    from lighthit.ge2_kernel_store import Ge2KernelStore
     from lighthit.muon.primary_polyline import fit_primary_polyline
     from lighthit.muon.ge2_beta_response import transport_ge2_tail_batch,primary_tail_mask
     from lighthit.muon.track_ge2_primitive import cone_point_evaluator
@@ -52,7 +52,7 @@ def main():
     if not args.all_charge:
         full=transport_ge2_tail_batch(kernel,tail,store,full=True,cell_m=args.cell_m,
             azimuthal_degree=args.azimuthal_degree,time_origin_ns=origins)
-        bundle=next(b for b in store._bundles.values() if len(b['omega'])==65);w=kernel.wavelength;sample=kernel.medium.sample(w.wavelength_nm)
+        bundle=next(b for b in store.bundles.values() if len(b['omega'])==65);w=kernel.wavelength;sample=kernel.medium.sample(w.wavelength_nm)
         gx,gw=np.polynomial.legendre.leggauss(12)
         reference=np.zeros((65,len(ids)),complex);counts=[];cpu=process_time();wall=perf_counter()
         for j,pos in enumerate(kernel.detector.positions_m):

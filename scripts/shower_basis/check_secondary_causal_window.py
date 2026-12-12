@@ -32,7 +32,7 @@ def main():
     from lighthit.axial_fast import harmonic_layout
     from lighthit.axial_source import AxisFrame
     from lighthit.muon.point_ge2 import apply_point_spectral
-    from lighthit.shower_basis import Ge2KernelStore
+    from lighthit.ge2_kernel_store import Ge2KernelStore
 
     if numba.get_num_threads() != 1:
         parser.error('one thread required')

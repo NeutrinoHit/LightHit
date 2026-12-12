@@ -35,7 +35,7 @@ def main():
     from lighthit.axial_slices import compile_axial_slices
     from lighthit.basis_response import response_per_band,response_two_fields
     from lighthit.axial_source import AxisFrame
-    from lighthit.shower_basis import Ge2KernelStore
+    from lighthit.ge2_kernel_store import Ge2KernelStore
     if numba.get_num_threads()!=1:p.error('one thread required')
     name='lighthit._shower_basis_phase_baseline'
     spec=importlib.util.spec_from_file_location(name,a.baseline)

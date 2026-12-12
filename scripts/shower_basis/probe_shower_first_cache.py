@@ -18,13 +18,13 @@ import numpy as np
 
 
 def first_store(kernel, directory):
-    from lighthit.shower_basis import Ge2KernelStore
+    from lighthit.ge2_kernel_store import Ge2KernelStore
     from lighthit._directional_numba import PreparedDirectionalKernel
 
     class FirstOnly(Ge2KernelStore):
         def bundle(self, kernel, indices):
-            key = self._key(kernel, indices)
-            if not any(k[:2] == key[:2] and set(key[2]).issubset(k[2]) for k in self._bundles):
+            key = self.key(kernel, indices)
+            if not any(k[:2] == key[:2] and set(key[2]).issubset(k[2]) for k in self.bundles):
                 raise ValueError("first-collision pack does not match requested kernel")
             # Only the existing dense/subset lookup paths can be reached.
             return super().bundle(kernel, indices)
@@ -32,7 +32,7 @@ def first_store(kernel, directory):
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / "first-collision.json"
     indices = np.arange(len(kernel.config.omega_per_ns))
-    key = Ge2KernelStore._key(kernel, indices)
+    key = Ge2KernelStore.key(kernel, indices)
     if path.exists():
         saved = json.loads(path.read_text())
         if saved["kind"] != "experimental-first-collision-only-v1":
@@ -73,7 +73,7 @@ def first_store(kernel, directory):
     for name in ("omega", "log_r", "absorption", "speed"):
         meta[name] = np.asarray(meta[name], float)
     store = FirstOnly()
-    store._bundles[key] = dict(meta, coefficients=np.load(directory / "first-collision.npy", mmap_mode="r"))
+    store.bundles[key] = dict(meta, coefficients=np.load(directory / "first-collision.npy", mmap_mode="r"))
     return store
 
 
@@ -95,7 +95,7 @@ def main():
     import ntsim
     import numba
     from ntsim.LightTransport import bgvd_model_from_ntsim
-    from lighthit.shower_basis import transport_hybrid_basis
+    from lighthit.hybrid_basis import transport_hybrid_basis
     if numba.get_num_threads() != 1:
         p.error("requires NUMBA_NUM_THREADS=1")
     with np.load(args.source) as z:

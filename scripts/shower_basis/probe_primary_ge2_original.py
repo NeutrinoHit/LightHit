@@ -25,7 +25,7 @@ def main():
     if args.output.exists():p.error('output must be unused')
     import numba,ntsim,lighthit as lh
     from ntsim.LightTransport import bgvd_model_from_ntsim
-    from lighthit.shower_basis import transport_hybrid_basis
+    from lighthit.hybrid_basis import transport_hybrid_basis
     from lighthit.readout import inverse_bins
     from scipy.interpolate import CubicSpline
     from probe_positive_map_screen import read_source

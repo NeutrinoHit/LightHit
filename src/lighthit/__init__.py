@@ -14,7 +14,8 @@ from .transport import (KernelConfig, CacheProgress, CacheBuildEntry,
                         HybridTransportResponse,
                         TransportComponent)
 from .prompt import PromptConfig, PromptTransportResponse, OrderNotComputedError
-from .shower_basis import ShowerBasis, Ge2KernelStore
+from .shower_basis import ShowerBasis
+from .ge2_kernel_store import Ge2KernelStore
 from .bgvd import BGVDModel, OMResponse, load_bgvd_model, load_model
 from .api import build
 from .viewer import viewer_payload, merge_event_viewers, write_event_viewer

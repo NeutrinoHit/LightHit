@@ -589,7 +589,7 @@ def fold_bundle(bundle: dict, fold: BandFold, *, subdivide: int = 1,
 
     The kernel of node :math:`\lambda` on the radial interval :math:`k` is
     stored as a cubic in :math:`x = \log r - \log r_k` times the attenuation
-    and the flight phase (:class:`lighthit.shower_basis.Ge2KernelStore`,
+    and the flight phase (:class:`lighthit.ge2_kernel_store.Ge2KernelStore`,
     ``phase="flight"``),
     :math:`K_{\lambda\ell}(r) \propto e^{-\mu_{a,\lambda} r}\, e^{i\omega r/v_\lambda}\, S_{\lambda\ell}(x)`.
     With a common :math:`\mu_{a,ref} = \min_\lambda \mu_{a,\lambda}` and
@@ -622,7 +622,7 @@ def fold_bundle(bundle: dict, fold: BandFold, *, subdivide: int = 1,
         (``experiments/ideas/shower-band-fold-subdivide.toml``).
     dtype : numpy dtype
         Of the folded coefficients. ``complex64`` as the bundles of
-        :class:`lighthit.shower_basis.Ge2KernelStore`: half the memory of
+        :class:`lighthit.ge2_kernel_store.Ge2KernelStore`: half the memory of
         ``complex128``, which changed order :math:`\ge 2` of a 100 GeV
         shower by 5e-9 (its docstring).
 

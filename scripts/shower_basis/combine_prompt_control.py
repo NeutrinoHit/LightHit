@@ -14,7 +14,7 @@ from types import SimpleNamespace
 from time import perf_counter
 
 import numpy as np
-from lighthit.shower_basis import transport_hybrid_basis
+from lighthit.hybrid_basis import transport_hybrid_basis
 
 
 def main():

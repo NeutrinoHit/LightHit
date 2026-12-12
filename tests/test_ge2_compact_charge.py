@@ -1,7 +1,7 @@
 """A stationary query must use its compact prepared tensor, not a dense slice."""
 from types import SimpleNamespace
 import numpy as np
-from lighthit.shower_basis import Ge2KernelStore
+from lighthit.ge2_kernel_store import Ge2KernelStore
 
 
 def test_prepared_kernel_frequency_selection_prefers_compact_bundle():
@@ -17,14 +17,14 @@ def test_prepared_kernel_frequency_selection_prefers_compact_bundle():
     full=dict(common,coefficients=coefficients)
     compact=coefficients[...,:1].copy();compact.setflags(write=False)
     zero=dict(common,coefficients=compact,omega=np.array([0.]))
-    store._bundles[store._key(kernel,indices)]=full
-    store._bundles[store._key(kernel,[0])]=zero
+    store.bundles[store.key(kernel,indices)]=full
+    store.bundles[store.key(kernel,[0])]=zero
     prepared=store.kernel(kernel,400.,indices,frequencies=slice(0,1))
     assert np.shares_memory(prepared.coefficients,compact)
     assert not np.shares_memory(prepared.coefficients,coefficients)
     np.testing.assert_array_equal(prepared.coefficients[...,0,:],coefficients[0,...,:1])
     np.testing.assert_array_equal(prepared.omega_per_ns,[0.])
-    del store._bundles[store._key(kernel,[0])]
+    del store.bundles[store.key(kernel,[0])]
     prepared=store.kernel(kernel,400.,indices,frequencies=slice(0,1))
     assert np.shares_memory(prepared.coefficients,coefficients)
-    assert len(store._bundles)==1
+    assert len(store.bundles)==1
