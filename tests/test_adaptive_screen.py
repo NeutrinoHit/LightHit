@@ -8,7 +8,7 @@ def case(q, clusters=None, strings=None, unsafe=None):
     detector=SimpleNamespace(positions_m=np.zeros((n,3)),identifiers=dict(
         cluster_id=np.array(clusters if clusters is not None else np.zeros(n,int)),
         string_id=np.array(strings if strings is not None else np.zeros(n,int))))
-    preview=SimpleNamespace(charge_components_pe=q, unsafe_mask=np.array(unsafe if unsafe is not None else np.zeros(n,bool)))
+    preview=SimpleNamespace(charge_components_pe=q, forced=np.array(unsafe if unsafe is not None else np.zeros(n,bool)))
     return detector,preview
 
 

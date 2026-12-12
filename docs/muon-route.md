@@ -98,7 +98,8 @@ the steps (cProfile of the route before the batched atlas queries) 2051 s and 19
    non-uniform time bins, is refused (`direct_ring.require_ring`).
 3. **Preview** (`muon/preview.py`): steps are grouped (4 m cells, direction and
    beta classes) and the positive fluence atlas gives a cheap order 1 and >=2
-   estimate per OM. It is an estimate, not a bound.
+   estimate per OM. It is an estimate, not a bound. Step by step, with
+   figures: [muon-preview.md](muon-preview.md).
 4. **OM selection** (`muon/adaptive_screen.py: adaptive_candidates`): score
    `q0 + margin * (q1 + q2)` plus light of other sources
    (`selection_extra_charge`), with the preview's scattered charges at the
