@@ -10,17 +10,19 @@ from lighthit.green import SolverSettings
 from lighthit.medium import synthetic_medium
 from lighthit.receiver import SphereSurface
 from lighthit.receiver_adjoint import (SphereTransportConfig, first_entry_cache,
-    _operators, _ballistic_moments)
+    galerkin_operators, ballistic_moments, solve_exterior)
 from lighthit.receiver_first import first_entry_profile
 
 
 @pytest.mark.parametrize('lam',[0,1,2,3])
 def test_free_ray_moments_obey_streaming_and_orientation_rotation(lam):
-    modes,streaming,angular=_operators(lam,8)
+    operators=galerkin_operators(lam,8)
+    modes,streaming,angular=operators.modes,operators.streaming,operators.angular
     r=np.array([1.,3.,30.]);step=r*1e-5;d=.12-.07j
-    h=_ballistic_moments(r,.216,d,lam,modes)
-    derivative=(_ballistic_moments(r+step,.216,d,lam,modes)
-                -_ballistic_moments(r-step,.216,d,lam,modes))/(2*step[:,None])
+    def moments(radii):
+        return ballistic_moments(radii,glass_radius_m=.216,sigma_t_per_m=d,acceptance_degree=lam,modes=modes)
+    h=moments(r)
+    derivative=(moments(r+step)-moments(r-step))/(2*step[:,None])
     # The free streaming equation follows from actual cap rays. Low modes
     # do not meet the finite Galerkin boundary, so they must satisfy it
     # independently of the closure used for the highest modes.
@@ -114,11 +116,65 @@ def test_source_inside_glass_and_insufficient_output_degree_are_rejected():
 
 @pytest.mark.parametrize('frequency',[0.,.1])
 def test_bounded_collision_series_matches_full_exterior_resummation(frequency):
-    from lighthit.receiver_adjoint import _solve
-    args=dict(pairs=8,points=100,high=10.,omega=frequency,tail=1e-9)
-    direct=_solve(synthetic_medium(),.216,0,**args,collision_solver='direct')[2]
-    diagnostics={}
-    series=_solve(synthetic_medium(),.216,0,**args,collision_solver='series',
-        collision_relative_bound=1e-10,diagnostics=diagnostics)[2]
-    np.testing.assert_allclose(series,direct,rtol=1e-9,atol=1e-14)
-    assert diagnostics['first_omitted_collision']>2
+    args=dict(angular_pairs=8,radial_nodes=100,farthest_m=10.,omega_per_ns=frequency,
+              exterior_relative_bound=1e-9)
+    direct=solve_exterior(synthetic_medium(),.216,0,**args,collision_solver='direct').components
+    series=solve_exterior(synthetic_medium(),.216,0,**args,collision_solver='series',
+        collision_relative_bound=1e-10)
+    np.testing.assert_allclose(series.components,direct,rtol=1e-9,atol=1e-14)
+    assert series.report['first_omitted_collision']>2
+
+
+@pytest.mark.parametrize('extinction', [0., .1])
+def test_order0_of_an_isotropic_source_is_the_solid_angle_of_the_sphere(extinction):
+    # An isotropic source at r sends the share Omega/(4 pi) of its photons to the sphere,
+    # Omega = 2 pi (1 - sqrt(1 - R^2/r^2)); with attenuation each direction mu in the cap
+    # carries exp(-mu_t l), l = r|mu| - sqrt(R^2 - r^2 (1 - mu^2)). Per collection area
+    # pi R^2 this is the angular mean of the importance, h_00 / sqrt(8 pi) for lambda = 0.
+    from scipy.integrate import quad
+    R = .216
+    radii = np.array([.3, 1., 5., 30.])
+    modes = galerkin_operators(0, 4).modes
+    h = ballistic_moments(radii, glass_radius_m=R, sigma_t_per_m=extinction+0j, acceptance_degree=0,
+                          modes=modes, sigma_a_per_m=0j)
+    for r, value in zip(radii, h[:, 0]):
+        edge = -np.sqrt(1 - (R/r)**2)
+        path = lambda mu: r*abs(mu) - np.sqrt(R*R - r*r*(1 - mu*mu))
+        share = quad(lambda mu: np.exp(-extinction*path(mu)), -1., edge, epsrel=1e-13)[0] / 2
+        if extinction == 0:
+            np.testing.assert_allclose(share, 2*np.pi*(1 - np.sqrt(1 - R*R/(r*r)))/(4*np.pi), rtol=1e-12)
+        # quad meets the square-root edge of the cap to about 1e-7 at 30 m
+        np.testing.assert_allclose(value.real/np.sqrt(8*np.pi), share/(np.pi*R*R), rtol=1e-6)
+
+
+@pytest.mark.parametrize('g,tolerance', [(0., .015), (.5, .04)])
+def test_order1_is_reciprocal_to_forward_pencils(g, tolerance):
+    # Source and receiver exchanged: the importance of order 1 at r for the direction mu
+    # (adjoint, solve_exterior) is the order 1 of a forward pencil from r along mu
+    # (first_entry_profile folded with mu_s exp(-mu_t S)). Compared are the Legendre moments
+    # j = 0..3 in mu; the Galerkin truncation at 2p = 48 degrees leaves up to 1 % (g = 0) and
+    # 3.5 % (g = 0.5) (scripts/glass_entry_settings.py adjoint).
+    medium = replace(synthetic_medium(), g=g)
+    R, r = .216, 3.
+    edge = -np.sqrt(1 - (R/r)**2)
+    x, w = np.polynomial.legendre.leggauss(24)
+    mu = np.concatenate([(edge+1)/2*x + (edge-1)/2, (1-edge)/2*x + (1+edge)/2])
+    weights = np.concatenate([w*(edge+1)/2, w*(1-edge)/2])
+    forward = []
+    for cosine in mu:
+        profile = first_entry_profile(SphereSurface(R), distance_m=r, direction_cosine=-cosine, g=g,
+                                      max_path_m=r+300., path_nodes=128)
+        curve = PchipInterpolator(profile.path_m, profile.cumulative_m_inv[:, 0])
+        gx, gw = np.polynomial.legendre.leggauss(8)
+        half = np.diff(profile.path_m)/2
+        path = (profile.path_m[1:]+profile.path_m[:-1])[:, None]/2 + half[:, None]*gx
+        forward.append(medium.scattering_per_m*np.sum(half[:, None]*gw*np.exp(-medium.extinction_per_m*path)
+                                                      *curve.derivative()(path)))
+    from lighthit.receiver_adjoint import normalized_legendre
+    forward_moments = normalized_legendre(mu, 0, np.arange(4)).T @ (weights*np.asarray(forward))
+    solution = solve_exterior(medium, R, 0, angular_pairs=24, radial_nodes=300, farthest_m=r,
+                              omega_per_ns=0., exterior_relative_bound=1e-10)
+    from scipy.interpolate import CubicSpline
+    h1 = CubicSpline(np.log(solution.radii_m), solution.components[:, :, 1], axis=0)(np.log(r))
+    # the acceptance alpha_0 Y_0^0 = 2 sqrt(pi) of lambda = 0 is the flat response times 2 sqrt(pi)
+    np.testing.assert_allclose(h1[:4].real/(2*np.sqrt(np.pi)), forward_moments, rtol=tolerance)

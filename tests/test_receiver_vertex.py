@@ -10,15 +10,16 @@ from lighthit.axial_source import real_spherical_harmonics
 
 
 def test_return_vertex_preserves_the_solved_outgoing_characteristic_flux():
-    from lighthit.receiver_vertex import _outgoing_flux
-    from lighthit.receiver_adjoint import _operators
+    from lighthit.receiver_vertex import outgoing_flux
+    from lighthit.receiver_adjoint import galerkin_operators
     for m in range(3):
-        modes,M,_=_operators(m,8);pick=np.flatnonzero(modes[:,0]==m)
+        operators=galerkin_operators(m,8);modes,M=operators.modes,operators.streaming
+        pick=np.flatnonzero(modes[:,0]==m)
         block=M[np.ix_(pick,pick)];values,vectors=np.linalg.eigh(block)
         positive=values>0;amplitudes=np.arange(1,positive.sum()+1.)[:,None]
         field=vectors[:,positive]@amplitudes
         expected=(vectors[:,positive]*values[positive])@amplitudes
-        np.testing.assert_allclose(_outgoing_flux(field,m,6),expected[:7-m],rtol=2e-12,atol=1e-13)
+        np.testing.assert_allclose(outgoing_flux(field,m,6),expected[:7-m],rtol=2e-12,atol=1e-13)
 
 
 def test_inward_vertex_matches_direct_visible_surface_phase_and_tilt():
@@ -64,14 +65,14 @@ def test_no_water_scattering_has_no_outward_return_source():
 
 
 def test_geometric_first_return_is_positive_and_converges_at_the_glass():
-    from lighthit.receiver_vertex import _first_return_local
+    from lighthit.receiver_vertex import first_return
     from lighthit.medium import Medium
     medium=Medium(.076,.019,.9,1.3713237239062512,450.)
     table=CouplingTable.build(4,0)
-    coarse=_first_return_local(0.,medium,.216,table,4,
-        ReceiverVertexConfig(return_angle_nodes=32,return_path_nodes=256))
-    fine=_first_return_local(0.,medium,.216,table,4,
-        ReceiverVertexConfig(return_angle_nodes=64,return_path_nodes=512))
+    coarse=first_return(0.,medium,glass_radius_m=.216,table=table,velocity_degree=4,
+        config=ReceiverVertexConfig(return_angle_nodes=32,return_path_nodes=256))
+    fine=first_return(0.,medium,glass_radius_m=.216,table=table,velocity_degree=4,
+        config=ReceiverVertexConfig(return_angle_nodes=64,return_path_nodes=512))
     assert fine[0,0].real>0
     np.testing.assert_allclose(fine[0,0].real,8.68921337e-5,rtol=2e-7)
     np.testing.assert_allclose(coarse,fine,rtol=2e-5,atol=1e-11)
