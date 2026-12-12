@@ -11,7 +11,7 @@ import numpy as np
 import pytest
 
 import lighthit as lh
-from lighthit.prompt import _spectral_tables
+from lighthit.prompt import spectral_tables
 from lighthit.shower_basis import Ge2KernelStore
 
 WAVELENGTH = [350., 380., 420., 460., 490., 500., 530., 560., 580., 610.]
@@ -34,7 +34,7 @@ def kernel(**options):
 
 def attenuated_light(k, radius_m):
     """Detected Cherenkov light (beta = 1 field) after ``radius_m`` of attenuation."""
-    tables = _spectral_tables(k)
+    tables = spectral_tables(k)
     return np.sum(tables["s0w"] * np.exp(-tables["mut"] * radius_m))
 
 
@@ -79,7 +79,7 @@ def test_muon_preview_refuses_other_scattering_anisotropy():
     from types import SimpleNamespace
     from lighthit.muon.preview import check_atlas_optics
     k = kernel()
-    atlas = SimpleNamespace(metadata={'tables': _spectral_tables(k), 'g': k.medium.g,
+    atlas = SimpleNamespace(metadata={'tables': spectral_tables(k), 'g': k.medium.g,
                                       'angular_receiver_contract': k._receiver_contract()})
     check_atlas_optics(atlas, k)
     atlas.metadata['g'] = k.medium.g + .01
@@ -90,7 +90,7 @@ def test_muon_preview_refuses_other_scattering_anisotropy():
 def test_far_tail_screening_uses_the_spectral_mean_absorption():
     from lighthit.shower_basis import spectral_attenuation
     k = kernel()
-    tables = _spectral_tables(k)
+    tables = spectral_tables(k)
     radius = np.array([1., 50., 300., 1000.])
     expected = (np.exp(-np.outer(radius, tables["mua"])) @ tables["s0w"]) / tables["s0w"].sum()
     np.testing.assert_allclose(spectral_attenuation(k)(radius), expected, rtol=1e-4)

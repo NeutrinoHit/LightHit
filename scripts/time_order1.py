@@ -66,7 +66,7 @@ def main() -> None:
     bands, geometry = band_tables(names)
 
     def compress_elements():
-        compress(names["elements"], names["segments"], config)
+        compress(names["elements"], cone_cosine=names["cone_cosine"], config=config)
 
     def pencil_groups():
         atlas.pencil_groups(names["pencils"], names["receiver"], names["look"], names["acceptance"], config)

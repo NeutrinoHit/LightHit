@@ -27,9 +27,9 @@ def first_scattering_charge_only(kernel,elements,*,config=None):
     settings=config or prompt.PromptConfig(element_method='segment',screen=False)
     if settings.element_method!='segment' or settings.screen:
         raise ValueError('stationary exact-segment route requires segment and screen=False')
-    tables=prompt._spectral_tables(kernel)
+    tables=prompt.spectral_tables(kernel)
     alpha=np.ascontiguousarray(kernel.acceptance()['alpha'],float)
-    coef,ipow,jpow,degree=prompt.acceptance_monomials(alpha)
+    polynomial=prompt.acceptance_polynomial(alpha)
     detector=kernel.detector
     positions=np.ascontiguousarray(detector.positions_m,float)
     looks=np.ascontiguousarray(-detector.orientations,float)
@@ -46,11 +46,13 @@ def first_scattering_charge_only(kernel,elements,*,config=None):
         if not np.any(active):continue
         source=elements if np.all(active) else elements.subset(active)
         source=replace(source,reference_phase_index=float(phase),cone_model='frozen')
-        segments=prompt._element_segments(source)
+        segments=prompt.Segments.of_elements(source)
         single={key:value[lam:lam+1] for key,value in tables.items()}
-        values,bins,meta=prompt._order1('segment',kernel,source,source,segments,
-            positions,looks,areas,origins,work,single,coef,ipow,jpow,degree,
-            float(kernel.medium.g),edges,settings,np.zeros(len(positions)),compute_bins=False)
+        result=prompt.order1(algorithm='segment',kernel=kernel,elements=source,segments=segments,
+            positions=positions,looks=looks,areas=areas,origins=origins,work=work,tables=single,
+            polynomial=polynomial,edges=edges,config=settings,order0_charge=np.zeros(len(positions)),
+            compute_bins=False)
+        values,bins,meta=result.charge,result.bins,result.metadata
         if meta.get('order1_segments_too_close',0):
             raise ValueError('segment enters unsupported point-detector near field')
         if bins.shape!=(len(positions),0):

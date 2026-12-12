@@ -112,7 +112,7 @@ ARRAY_NAMES = ('radii_m', 'geometry_indices', 'hit_charge', 'hit_cdf', 'hit_erro
 #: A band of the caller is a stored band when :math:`\mu_t`, :math:`\mu_s`
 #: and :math:`v` agree to this relative difference. The JSON round trip is
 #: exact; the caller's optics are computed again by the kernel
-#: (:func:`lighthit.prompt._spectral_tables`), and in the glass bundle they
+#: (:func:`lighthit.prompt.spectral_tables`), and in the glass bundle they
 #: differ from the stored ones by at most 6.4e-16 (``LIGHTHIT_DATA=...
 #: python scripts/order1_tables.py``, section 5). 2e-9 (about 1e7
 #: epsilons) is a margin for other builds of the medium sampling; it was

@@ -8,7 +8,7 @@ The tables built here are coarse; they serve synthetic checks only.
 """
 import numpy as np
 
-from lighthit.prompt import _spectral_tables
+from lighthit.prompt import spectral_tables
 from lighthit.receiver_first_adaptive import AdaptiveFirstEntry
 from lighthit.receiver_first_atlas import FirstEntryAtlas, FirstEntryAtlasConfig
 from lighthit.receiver_first_spectral import SpectralFirstEntry, SpectralFirstEntryConfig
@@ -28,7 +28,7 @@ def build_first_entry_tables(kernel, root, radii_m, *, atlas=ATLAS, geometry=GEO
     surface = kernel.detector.receiver_surface
     radius = float(surface.radii(1)[0])
     radii = np.asarray(radii_m, float)
-    tables = _spectral_tables(kernel)
+    tables = spectral_tables(kernel)
     fine = FirstEntryAtlas.build(radii_m=radii, surface=surface, g=kernel.medium.g,
                                  tables=tables, config=atlas)
     fine.save(root / "q1-reference")

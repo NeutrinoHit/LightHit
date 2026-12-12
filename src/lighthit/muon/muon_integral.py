@@ -155,9 +155,9 @@ def order1_integrals(kernel, elements, *, time_origin_ns, config=None):
     if config.element_method not in ("segment", "grouped"):
         raise ValueError("choose an explicit element method")
     config = replace(config, screen=False)
-    tables = prompt._spectral_tables(kernel)
+    tables = prompt.spectral_tables(kernel)
     alpha = np.ascontiguousarray(kernel.acceptance()["alpha"], float)
-    coef, ipow, jpow, degree = prompt.acceptance_monomials(alpha)
+    polynomial = prompt.acceptance_polynomial(alpha)
     detector = kernel.detector
     positions = np.ascontiguousarray(detector.positions_m, float)
     origins = np.asarray(time_origin_ns, float)
@@ -180,13 +180,14 @@ def order1_integrals(kernel, elements, *, time_origin_ns, config=None):
             continue
         source = elements if np.all(mask) else elements.subset(mask)
         source = replace(source, reference_phase_index=float(phase), cone_model="frozen")
-        segments = prompt._element_segments(source)
+        segments = prompt.Segments.of_elements(source)
         single = {key: value[lam:lam+1] for key, value in tables.items()}
-        q, b, meta = prompt._order1(
-            config.element_method, kernel, source, source, segments,
-            positions, looks, areas, origins, np.arange(len(positions)), single,
-            coef, ipow, jpow, degree, float(kernel.medium.g), edges, config,
-            np.zeros(len(positions)))
+        result = prompt.order1(
+            algorithm=config.element_method, kernel=kernel, elements=source, segments=segments,
+            positions=positions, looks=looks, areas=areas, origins=origins, work=np.arange(len(positions)),
+            tables=single, polynomial=polynomial, edges=edges, config=config,
+            order0_charge=np.zeros(len(positions)))
+        q, b, meta = result.charge, result.bins, result.metadata
         if meta.get("order1_segments_too_close", 0):
             raise ValueError("a fitted segment comes inside min_distance_m of an OM")
         charge += q

@@ -72,7 +72,7 @@ from .receiver_segment import FULL_LEVEL, PHASE_FUNCTION_TOLERANCE, Order1Result
 
 if TYPE_CHECKING:
     from ._receiver_screening import ScreenCharges
-    from .prompt import PromptConfig, _Segments
+    from .prompt import PromptConfig, Segments
     from .receiver_first_spectral import PreparedBand
     from .sources import SpectralLightElements
     from .transport import TransportKernel
@@ -213,7 +213,7 @@ class FirstEntryPrompt:
         -------
         ``tests/test_receiver_prompt.py`` builds a small bundle and loads it.
         """
-        from .prompt import _spectral_tables
+        from .prompt import spectral_tables
         from .receiver_first_adaptive import AdaptiveFirstEntry
         from .receiver_first_atlas import FirstEntryAtlas
         from .receiver_geometry import ReceiverGeometry
@@ -223,7 +223,7 @@ class FirstEntryPrompt:
         self.directory = Path(directory)
         self.surface = SphereSurface(kernel._receiver_contract()['radius_m'])
         self.fine = FirstEntryAtlas.load(self.directory / 'q1-reference')
-        self.fine.validate(tables=_spectral_tables(kernel), surface=self.surface, g=kernel.medium.g)
+        self.fine.validate(tables=spectral_tables(kernel), surface=self.surface, g=kernel.medium.g)
         self.adaptive = AdaptiveFirstEntry.load(self.directory / 'q1-adaptive', fine=self.fine)
         self.geometry = ReceiverGeometry.load(self.directory / 'geometry')
         self.spectral = None
@@ -246,7 +246,7 @@ class FirstEntryPrompt:
         """Step 1: the coarse charge of the OMs ``targets``, or None where the screening does not apply.
 
         The same charges as :meth:`evaluate` with ``coarse=True`` OM by OM,
-        in OM batches on threads (:func:`lighthit.prompt._thread_count`).
+        in OM batches on threads (:func:`lighthit.prompt.thread_count`).
         None for an optics without its own tables, or when a radial rule
         is ill-conditioned (the caller then screens OM by OM).
 
@@ -280,7 +280,7 @@ class FirstEntryPrompt:
         from . import _receiver_first_groups
         from ._portable import same_values
         from ._receiver_screening import GAUSS_ETA, GAUSS_WEIGHTS, ScreenCharges, inverse_angle_rule, screen_batch
-        from .prompt import _thread_count
+        from .prompt import thread_count
         from .receiver_first_atlas import theta_cells
         from .receiver_first_rows import optical_tables
         common = all(same_values(tables[key], self.fine.tables[key]) for key in self.fine.tables)
@@ -330,7 +330,7 @@ class FirstEntryPrompt:
             return screen_batch(positions=positions, looks=looks, origins=origins, targets=ids,
                                 source_arguments=source_arguments, evaluate=evaluate, lookup_arguments=lookup)
 
-        count = min(len(targets), _thread_count())
+        count = min(len(targets), thread_count())
         if count == 0:
             return ScreenCharges(np.empty(0), np.empty(0, dtype=int), np.empty(0, dtype=int))
         chunks = np.array_split(np.asarray(targets, np.int64), count)
@@ -458,7 +458,7 @@ def first_entry_backend(kernel: TransportKernel) -> FirstEntryPrompt:
     return backend
 
 
-def grouped_order1(kernel: TransportKernel, elements: SpectralLightElements, segments: _Segments,
+def grouped_order1(kernel: TransportKernel, elements: SpectralLightElements, segments: Segments,
                    positions: np.ndarray, looks: np.ndarray, areas: np.ndarray, origins: np.ndarray,
                    work: np.ndarray, tables: dict, polynomial: np.ndarray, edges: np.ndarray,
                    config: PromptConfig, order0_charge: np.ndarray, *, coarse_only: bool = False,
@@ -506,7 +506,7 @@ def grouped_order1(kernel: TransportKernel, elements: SpectralLightElements, seg
     """
     from concurrent.futures import ThreadPoolExecutor
     from ._prompt_screen import compress_screen
-    from .prompt import _thread_count, compress
+    from .prompt import thread_count, compress
     backend = first_entry_backend(kernel)
     optical_unit = None if coarse_only else backend.optical_unit(tables)
     count = len(positions)
@@ -558,7 +558,7 @@ def grouped_order1(kernel: TransportKernel, elements: SpectralLightElements, seg
             return OMOrder1(index=int(index), charge=response.charge * areas[index],
                             bins=response.bins * areas[index], metadata=metadata)
 
-        workers = min(len(targets), _thread_count())
+        workers = min(len(targets), thread_count())
         if workers > 1:
             with ThreadPoolExecutor(max_workers=workers) as pool:
                 return list(pool.map(one, targets))
@@ -594,11 +594,11 @@ def grouped_order1(kernel: TransportKernel, elements: SpectralLightElements, seg
         stage = perf_counter()
         face = int(getattr(config, 'fine_parent_pixel_face', 0))
         if face and int(config.pixel_face) % face == 0 and face < int(config.pixel_face):
-            pencils = compress(elements, segments, config, _parent_pixel_face=face)
+            pencils = compress(elements, cone_cosine=segments.cone_cosine, config=config, parent_pixel_face=face)
             pencils['_hierarchy_smoothing'] = float(config.fine_parent_smoothing)
             pencils['_hierarchy_time_spread_ns'] = float(config.fine_parent_time_spread_ns)
         else:
-            pencils = compress(elements, segments, config)
+            pencils = compress(elements, cone_cosine=segments.cone_cosine, config=config)
         if getattr(config, 'fine_covariance_tolerance', None) is not None:
             pencils['_covariance_tolerance'] = float(config.fine_covariance_tolerance)
         timings['order1_compress_seconds'] = perf_counter() - stage

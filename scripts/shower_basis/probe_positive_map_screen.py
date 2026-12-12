@@ -67,23 +67,13 @@ def group_elements(source, cell_m=4., direction_step=.5,
 
 def original_ballistic(kernel, source):
     from lighthit import prompt
-    tables = prompt._spectral_tables(kernel)
-    elements = prompt._source_elements(kernel, source)
-    fields = prompt._ballistic_fields(source, elements, tables)
-    backend = prompt._ballistic_backend()
-    positions = np.ascontiguousarray(kernel.detector.positions_m, float)
-    looks = np.ascontiguousarray(-kernel.detector.orientations, float)
+    config = prompt.PromptConfig()
+    tables = prompt.spectral_tables(kernel)
+    oms = prompt.PromptOMs.of(kernel)
+    prepared = prompt.prepare_source(kernel, source, config, tables=tables, positions_m=oms.positions_m)
     alpha = np.ascontiguousarray(kernel.acceptance()['alpha'], float)
-    area = kernel.detector.effective_area_m2
-    charge = np.zeros(len(positions))
-    for lam, wavelength in enumerate(tables['wavelength_nm']):
-        item = fields(lam)
-        if item is not None:
-            field, cone = item
-            charge += (tables['weight_nm'][lam]*tables['efficiency'][lam]*area
-                       *backend(field, positions, looks,
-                                kernel.medium.band(float(wavelength)), cone, alpha)[0])
-    return charge
+    return prompt.order0_charge(kernel, prepared, config, tables=tables, oms=oms,
+                                work=np.arange(len(oms.positions_m)), alpha=alpha)
 
 
 def preview_ballistic(kernel, source, method='original'):

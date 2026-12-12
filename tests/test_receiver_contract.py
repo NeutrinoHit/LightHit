@@ -31,10 +31,10 @@ def test_a_detector_without_glass_spheres_is_refused(tmp_path):
 
 def test_old_preview_can_propose_selection_but_cannot_supply_surface_output(tmp_path):
     from types import SimpleNamespace
-    from lighthit.prompt import _spectral_tables
+    from lighthit.prompt import spectral_tables
     from lighthit.muon.preview import check_atlas_optics
     kernel=_kernel(tmp_path)
-    atlas=SimpleNamespace(metadata=dict(tables=_spectral_tables(kernel),g=kernel.medium.g))
+    atlas=SimpleNamespace(metadata=dict(tables=spectral_tables(kernel),g=kernel.medium.g))
     with pytest.raises(ValueError,match='receiver boundary'):check_atlas_optics(atlas,kernel)
     check_atlas_optics(atlas,kernel,selection_only=True)
     atlas.metadata['angular_receiver_contract']=kernel._receiver_contract()

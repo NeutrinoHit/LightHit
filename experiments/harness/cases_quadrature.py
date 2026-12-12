@@ -33,7 +33,7 @@ RADII_M = (0., 5., 20., 50., 80., 120., 160., 200.)
 
 
 def _spectral_integral(ctx):
-    from lighthit.prompt import _spectral_tables
+    from lighthit.prompt import spectral_tables
     kernel = ctx.kernel()
     wavelength = np.linspace(*kernel.medium.wavelength_range_nm, 260001)
     band = kernel.medium.sample(wavelength)
@@ -43,7 +43,7 @@ def _spectral_integral(ctx):
     exact = [np.trapezoid(field * np.exp(-attenuation * r), wavelength) for r in RADII_M]
     out = {}
     for nodes in (9, 17, 32, 48):
-        tables = _spectral_tables(ctx.kernel(wavelength_nodes=nodes))
+        tables = spectral_tables(ctx.kernel(wavelength_nodes=nodes))
         s0 = tables["s0w"] * (1 - 1 / tables["phase_index"] ** 2)
         out[f"nodes{nodes}"] = [float(np.sum(s0 * np.exp(-tables["mut"] * r)) / e - 1)
                                 for r, e in zip(RADII_M, exact)]
@@ -53,7 +53,7 @@ def _spectral_integral(ctx):
                 absorption_minimum_per_m=float(np.min(band["absorption_per_m"])),
                 absorption_minimum_nm=float(wavelength[np.argmin(band["absorption_per_m"])]),
                 nine_node_absorption_per_m=np.asarray(
-                    _spectral_tables(ctx.kernel(wavelength_nodes=9))["mua"]).tolist())
+                    spectral_tables(ctx.kernel(wavelength_nodes=9))["mua"]).tolist())
 
 
 def _order1(ctx, name):

@@ -529,14 +529,14 @@ def first_scattering_segment_bounds(kernel,elements,receiver_m,*,effective_area_
     SUM of these charge bounds; any time-window/bin omission is bounded by the
     same positive all-time mass.
     """
-    from ..prompt import _spectral_tables
+    from ..prompt import spectral_tables
     from .track_first_bounds import hg_angle_integral_over_sine_upper
     if elements.cone_model!='spectral':raise ValueError('bounds require a spectral cone')
     g=float(kernel.medium.g)
     if not 0<=g<1:raise ValueError('phase bound currently requires HG 0<=g<1')
     receiver=np.asarray(receiver_m,float)
     if receiver.shape!=(3,) or not np.isfinite(receiver).all():raise ValueError('finite receiver required')
-    tables=_spectral_tables(kernel)
+    tables=spectral_tables(kernel)
     alpha=np.asarray(kernel.acceptance()['alpha'])
     amax=float(np.sum(abs(alpha)*(2*np.arange(len(alpha))+1))/(4*np.pi))
     area=float(kernel.detector.effective_area_m2[0] if effective_area_m2 is None else effective_area_m2)
@@ -687,11 +687,11 @@ def track_first_optical_contract(kernel,*,spectral_order=2):
     from hashlib import sha256
     import json
     from .primary_polyline import primary_spectral_quadrature
-    from ..prompt import _spectral_tables
+    from ..prompt import spectral_tables
     local=copy(kernel)
     local.wavelength=primary_spectral_quadrature(kernel.medium,kernel.detector,order=spectral_order,
         wavelength_range_nm=kernel.config.wavelength_range_nm)
-    tables=_spectral_tables(local)
+    tables=spectral_tables(local)
     values=dict(acceptance_alpha=np.asarray(kernel.acceptance()['alpha']).tolist(),
         effective_area_m2=float(kernel.detector.effective_area_m2[0]),g=float(kernel.medium.g),
         spectral_order=int(spectral_order),spectral_nodes=len(local.wavelength.wavelength_nm),
