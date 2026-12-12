@@ -10,7 +10,9 @@ MODULES = ["constants", "_version", "_memory", "_portable", "medium", "model", "
            "angular", "_angular_numba", "green", "single", "single_fast", "readout",
            "figures.green", "figures.readout",
            "g4_source", "sources", "track_arrival", "emission_cells", "cell_numbering",
-           "figures.sources", "figures.emission_cells"]
+           "figures.sources", "figures.emission_cells",
+           "receiver_time", "_receiver_radial_rule", "_prompt_numba", "_receiver_first_groups",
+           "_receiver_first_lookup", "_receiver_band_first", "_receiver_segment_numba", "figures.order1"]
 
 
 @pytest.mark.parametrize("name", MODULES)

@@ -36,6 +36,8 @@ LAYERS: dict[str, list[str]] = {
     "sources": ["g4_source", "sources", "track_arrival", "emission_cells", "cell_numbering"],
     "shower-nodes": ["shower_nodes"],
     "rte": ["angular", "_angular_numba", "green", "single", "single_fast", "readout"],
+    "order1": ["_prompt_numba", "_receiver_first_groups", "_receiver_radial_rule", "_receiver_first_lookup",
+               "_receiver_band_first", "receiver_time", "_receiver_segment_numba"],
 }
 
 

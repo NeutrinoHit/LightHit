@@ -1,0 +1,39 @@
+"""The figures of the order-1 route draw, and the order-1 density along a pencil integrates to lighthit.single."""
+import numpy as np
+import pytest
+from scipy.integrate import quad
+
+pytest.importorskip("matplotlib")
+
+from lighthit.figures import order1 as figures
+from lighthit.medium import synthetic_medium
+from lighthit.prompt import PromptConfig
+from lighthit.single import single_scattering_rate
+from test_order1 import narrow_pencils, water_tables  # noqa: F401 (fixture)
+
+
+def test_order1_density_integrates_to_pi_r2_times_the_single_scattering_fluence():
+    water, r, radius = synthetic_medium(), 2.0, 0.01
+    for theta in [0.3, 1.0, 2.5]:
+        along = quad(lambda s: figures.order1_density(np.array([s]), r, theta, water, radius_m=radius)[0],
+                     0.0, np.inf, limit=400)[0]
+        front = r / water.speed_m_per_ns
+        fluence = quad(lambda t: single_scattering_rate([t], radius_m=r, cosine=np.cos(theta), medium=water)[0],
+                       front, np.inf, limit=400)[0]
+        assert along == pytest.approx(np.pi * radius ** 2 * fluence, rel=1e-6)
+
+
+def test_every_step_draws(water_tables):
+    pencils = narrow_pencils([[0.6, 0.0, 0.8], [0.0, 0.0, 1.0]])
+    groups, _ = water_tables.pencil_groups(pencils, np.array([0.0, 0.0, 3.0]), np.array([0.0, 0.0, 1.0]),
+                                           np.array([1.0, 0.0, 0.0, 0.0]), PromptConfig())
+    edges = np.arange(10.0, 40.0, 1.0)
+    _, bins = water_tables.sum_groups(*groups[:5], edges)
+    from lighthit._prompt_numba import Pencils
+    drawn = [
+        figures.pencils_of_elements(Pencils(**{k: pencils[k] for k in Pencils._fields})),
+        figures.scattering_points(3.0, 0.5, synthetic_medium(), radius_m=0.216),
+        figures.pencil_groups(groups),
+        figures.time_profile(edges, bins, reference=bins),
+    ]
+    assert all(len(f.axes) >= 1 for f in drawn)

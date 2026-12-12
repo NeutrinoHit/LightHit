@@ -1,0 +1,474 @@
+"""Order 1 through pencil groups: analytic limits, the grouping error and numpy references of the kernels."""
+from dataclasses import replace
+
+import numpy as np
+import pytest
+from scipy.integrate import quad
+
+from lighthit._prompt_numba import (N_PENCIL_MOMENTS, compress_subsegments,
+                                    cube_sphere_pixel, finish_pencils, min_distance_to_segments,
+                                    pencil_shape, subsegment_cells)
+from lighthit._receiver_band_first import charge_only, fold_row, node_paths
+from lighthit._receiver_first_groups import (EXPONENTS, add_narrow_moments, angular_spread, pencil_frame,
+                                             second_moment, third_moment, tilted_frame)
+from lighthit._receiver_first_lookup import atlas_cell, charge_groups, local_cdf_average
+from lighthit._receiver_segment_numba import segment_panel_edges, segment_pencils
+from lighthit.medium import synthetic_medium
+from lighthit.prompt import PromptConfig
+from lighthit.receiver import SphereSurface
+from lighthit.receiver_first_atlas import FirstEntryAtlas, FirstEntryAtlasConfig
+from lighthit.single import single_scattering_rate
+
+WATER = synthetic_medium()
+
+
+def one_band(medium):
+    """Glass-table optics of one band with only the isotropic Cherenkov field."""
+    return dict(mut=np.array([medium.extinction_per_m]), mus=np.array([medium.scattering_per_m]),
+                speed=np.array([medium.speed_m_per_ns]), s0w=np.ones(1), s2w=np.zeros(1))
+
+
+def narrow_pencils(direction, *, time_ns=0.0):
+    """Narrow pencils from the origin, one per direction, of unit light."""
+    direction = np.atleast_2d(np.asarray(direction, float))
+    count = len(direction)
+    major = np.cross(direction, [0.0, 1.0, 0.0])
+    major[np.linalg.norm(major, axis=1) < 1e-12] = [1.0, 0.0, 0.0]
+    major /= np.linalg.norm(major, axis=1)[:, None]
+    return dict(position=np.zeros((count, 3)), direction=direction, major=major, w0=np.ones(count),
+                w2=np.zeros(count), time=np.full(count, time_ns), var_major=np.zeros(count),
+                var_minor=np.zeros(count), pos_cov=np.zeros((count, 6)))
+
+
+@pytest.fixture(scope="module")
+def small_glass():
+    """Tables of a glass of 1 cm at 2 m in the synthetic water.
+
+    R/r = 0.005, so the light entering the glass is the fluence at the OM
+    centre times pi R^2. 129 angular nodes outside the cone of the glass
+    keep the interpolation of the strongly forward g = 0.9 below 0.5 %
+    (measured at theta = 0.3: 65 nodes 0.9 %, 129 nodes 0.43 %, 257 nodes 0.2 %).
+    """
+    return FirstEntryAtlas.build(radii_m=np.array([1.9, 2.1]), surface=SphereSurface(0.01), g=WATER.g,
+                                 tables=one_band(WATER),
+                                 config=FirstEntryAtlasConfig(hit_nodes=9, miss_nodes=129, time_nodes=129,
+                                                              path_nodes=64))
+
+
+@pytest.mark.parametrize("theta", [0.3, 1.0, 2.5])
+def test_order1_of_a_small_glass_is_pi_r2_times_the_single_scattering_fluence(small_glass, theta):
+    # a pencil at the angle theta to the direction of an OM 2 m away; the
+    # light entering a sphere of radius R is pi R^2 times the fluence, and
+    # the fluence of order 1 is lighthit.single. The glass is reached up to
+    # R/v = 0.05 ns before the centre, so the first bin spans the front.
+    # Measured at theta = 0.3, 1, 2.5: 0.43 %, 0.31 %, 0.10 % in the charge,
+    # 0.62 %, 1.02 %, 0.71 % in the bins (L1).
+    r = 2.0
+    radius = 0.01
+    pencils = narrow_pencils([np.sin(theta), 0.0, np.cos(theta)])
+    groups, _ = small_glass.pencil_groups(pencils, np.array([0.0, 0.0, r]), np.array([0.0, 0.0, 1.0]),
+                                          np.array([1.0, 0.0, 0.0, 0.0]), PromptConfig())
+    front = r / WATER.speed_m_per_ns
+    edges = np.r_[front - 1.0, np.arange(front + 2.0, front + 60.0, 1.0)]
+    charge, bins = small_glass.sum_groups(*groups[:5], edges)
+
+    def rate(t):
+        return single_scattering_rate([t], radius_m=r, cosine=np.cos(theta), medium=WATER)[0]
+
+    area = np.pi * radius ** 2
+    expected = area * quad(rate, front, front + 3000.0, limit=400,
+                           points=[front + 1.0, front + 10.0, front + 100.0])[0]
+    expected_bins = area * np.array([quad(rate, max(lo, front), hi, limit=200)[0] if hi > front else 0.0
+                                     for lo, hi in zip(edges[:-1], edges[1:])])
+    assert charge * area == pytest.approx(expected, rel=0.01)
+    assert np.abs(bins * area - expected_bins).sum() < 0.02 * expected_bins.sum()
+
+
+def test_order1_of_a_pencil_aimed_at_the_glass_lies_between_the_straight_and_the_tangent_path(small_glass):
+    # a pencil aimed at the OM, emitted at t0: its light scatters before the
+    # glass and enters it between the straight path r - R and the tangent
+    # length sqrt(r^2 - R^2) (the hit branch of the tables), so all of it
+    # arrives in [t0 + (r - R)/v, t0 + sqrt(r^2 - R^2)/v]; the radial
+    # interpolation between the rows at 1.9 and 2.1 m leaves 6e-5 of it
+    # after the tangent time (measured)
+    r, radius, t0 = 2.0, 0.01, 3.0
+    pencils = narrow_pencils([0.0, 0.0, 1.0], time_ns=t0)
+    groups, _ = small_glass.pencil_groups(pencils, np.array([0.0, 0.0, r]), np.array([0.0, 0.0, 1.0]),
+                                          np.array([1.0, 0.0, 0.0, 0.0]), PromptConfig())
+    assert groups[2][0] == t0
+    speed = WATER.speed_m_per_ns
+    first, last = t0 + (r - radius) / speed, t0 + np.sqrt(r * r - radius * radius) / speed
+    edges = np.array([first - 2.0, first - 1e-9, last + 1e-9, last + 2.0])
+    charge, bins = small_glass.sum_groups(*groups[:5], edges)
+    assert bins[0] == 0.0
+    assert bins[2] < 1e-4 * charge
+    assert bins[1] + bins[2] == pytest.approx(charge, rel=1e-12)
+
+
+@pytest.fixture(scope="module")
+def water_tables():
+    tables = dict(mut=np.array([0.1, 0.13]), mus=np.array([0.02, 0.025]), speed=np.array([0.22, 0.215]),
+                  s0w=np.array([0.4, 0.6]), s2w=np.array([0.4, 0.6]) / 1.35 ** 2)
+    return FirstEntryAtlas.build(radii_m=np.array([2.0, 2.5, 3.2, 4.0]), surface=SphereSurface(0.216), g=0.5,
+                                 tables=tables,
+                                 config=FirstEntryAtlasConfig(hit_nodes=17, miss_nodes=65, time_nodes=129,
+                                                              path_nodes=64))
+
+
+def test_grouping_error_is_small_and_of_second_order_in_the_cell_widths(water_tables):
+    # 3000 pencils in a blob of 0.15 m and 0.25 rad, an OM 3 m away; groups
+    # with the cells of PromptConfig scaled by s against the single pencils
+    # (cells 1e-6 times smaller). Measured: s = 1 gives 6.7e-4 in the charge
+    # and 7.7e-4 in the bins (L1), s = 2 gives 5.6 and 5.2 times more.
+    rng = np.random.default_rng(3)
+    count = 3000
+    direction = np.array([0.6, 0.0, 0.8]) + rng.normal(scale=0.25, size=(count, 3))
+    direction /= np.linalg.norm(direction, axis=1)[:, None]
+    pencils = narrow_pencils(direction)
+    pencils.update(position=rng.normal(scale=0.15, size=(count, 3)), w0=np.full(count, 1 / count),
+                   w2=np.full(count, -0.5 / count), time=rng.uniform(0.0, 3.0, count))
+    receiver, look = np.array([0.0, 0.0, 3.0]), np.array([0.3, 0.4, np.sqrt(0.75)])
+    acceptance = np.array([0.3, 0.5, 0.2, -0.05])
+    edges = np.arange(5.0, 60.0, 0.5)
+
+    def errors(scale, reference=None):
+        base = PromptConfig()
+        config = replace(base, merge_log_r=base.merge_log_r * scale, merge_tau_ns=base.merge_tau_ns * scale,
+                         merge_theta_ratio=base.merge_theta_ratio * scale,
+                         merge_theta_min=base.merge_theta_min * scale)
+        groups, _ = water_tables.pencil_groups(dict(pencils), receiver, look, acceptance, config)
+        charge, bins = water_tables.sum_groups(*groups[:5], edges)
+        if reference is None:
+            return charge, bins
+        return abs(charge / reference[0] - 1), np.abs(bins - reference[1]).sum() / np.abs(reference[1]).sum()
+
+    single = errors(1e-6)
+    charge_error, bin_error = errors(1.0, single)
+    coarse_charge, coarse_bins = errors(2.0, single)
+    assert charge_error < 2e-3 and bin_error < 2e-3
+    assert coarse_charge > 4 * charge_error and coarse_bins > 4 * bin_error
+
+
+# ---------------------------------------------------------------------------
+# numpy references of the kernels
+# ---------------------------------------------------------------------------
+
+def test_cube_sphere_pixel_matches_numpy():
+    rng = np.random.default_rng(1)
+    vectors = rng.normal(size=(2000, 3))
+    vectors /= np.linalg.norm(vectors, axis=1)[:, None]
+    pixels = 6
+    largest = np.argmax(np.abs(vectors), axis=1)
+    rows = np.arange(len(vectors))
+    major = vectors[rows, largest]
+    others = np.array([[1, 2], [0, 2], [0, 1]])[largest]
+    a = vectors[rows, others[:, 0]] / np.abs(major)
+    b = vectors[rows, others[:, 1]] / np.abs(major)
+    face = 2 * largest + (major < 0)
+    i = np.clip(((np.arctan(a) + np.pi / 4) / (np.pi / 2) * pixels).astype(int), 0, pixels - 1)
+    j = np.clip(((np.arctan(b) + np.pi / 4) / (np.pi / 2) * pixels).astype(int), 0, pixels - 1)
+    expected = (face * pixels + i) * pixels + j
+    actual = [cube_sphere_pixel(sx=x, sy=y, sz=z, face_pixels=pixels) for x, y, z in vectors]
+    np.testing.assert_array_equal(actual, expected)
+
+
+def test_ring_bins_hold_the_moments_of_uniform_rings_on_segments():
+    # N equally spaced azimuths: sum cos = 0, sum cos^2 = N/2; a segment cut
+    # into n pieces with the piece variance (L/n)^2/12 has the second moment
+    # of the uniform segment, m m^T + L^2/12 u u^T
+    rng = np.random.default_rng(2)
+    count, ring = 5, 8
+    start = rng.normal(size=(count, 3))
+    direction = rng.normal(size=(count, 3))
+    direction /= np.linalg.norm(direction, axis=1)[:, None]
+    length = rng.uniform(0.2, 1.5, count)
+    c0 = rng.uniform(1.0, 2.0, count)
+    cone = rng.uniform(0.6, 0.9, count)
+    t0 = rng.uniform(0.0, 3.0, count)
+    t1 = t0 + length / 0.3
+    cell, step = 0.4, 0.2
+    ends = start + length[:, None] * direction
+    origin = np.minimum(start.min(0), ends.min(0)) - cell
+    dims = np.ceil((np.maximum(start.max(0), ends.max(0)) + cell - origin) / cell).astype(np.int64) + 1
+    cells = subsegment_cells(start=start, direction=direction, length=length, start_ns=t0, end_ns=t1,
+                             cell_m=cell, a_step=step, origin_m=origin, dims=dims)
+    bins = compress_subsegments(start=start, direction=direction, length=length, coefficient0=c0,
+                                coefficient2=-c0, cone_cosine=cone, start_ns=t0, end_ns=t1, cell_m=cell,
+                                face_pixels=8, ring_nodes=ring, a_step=step, origin_m=origin, dims=dims,
+                                element=cells.element, sub=cells.sub, capacity=16)
+    total = bins.moments.sum(axis=0)
+    middle = start + 0.5 * length[:, None] * direction
+    sine2 = 1 - cone ** 2
+    arc = (2 * np.pi * np.sqrt(sine2) / ring) ** 2 / 12
+    normal = np.eye(3)[None] - direction[:, :, None] * direction[:, None, :]
+    along = direction[:, :, None] * direction[:, None, :]
+    directions2 = c0[:, None, None] * (cone[:, None, None] ** 2 * along
+                                       + (sine2 / 2 + arc / 2)[:, None, None] * normal)
+    positions2 = c0[:, None, None] * (middle[:, :, None] * middle[:, None, :]
+                                      + (length ** 2 / 12)[:, None, None] * along)
+    pairs = [(0, 0), (1, 1), (2, 2), (0, 1), (0, 2), (1, 2)]
+    expected = np.concatenate([[c0.sum(), -c0.sum()], c0 @ middle, [c0 @ (0.5 * (t0 + t1))],
+                               (c0 * cone) @ direction,
+                               [directions2[:, a, b].sum() for a, b in pairs],
+                               [positions2[:, a, b].sum() for a, b in pairs]])
+    np.testing.assert_allclose(total, expected, rtol=1e-12, atol=1e-12)
+    assert len(total) == N_PENCIL_MOMENTS
+
+
+def test_finish_pencils_matches_numpy_eigen_axes():
+    rng = np.random.default_rng(4)
+    nodes = rng.normal(size=(50, 3)) * [0.2, 0.1, 0.05] + [0.0, 0.0, 1.0]
+    nodes /= np.linalg.norm(nodes, axis=1)[:, None]
+    weight = rng.uniform(0.5, 1.0, 50)
+    point = rng.normal(size=(50, 3))
+    rows = np.zeros((50, N_PENCIL_MOMENTS))
+    rows[:, 0] = weight
+    rows[:, 2:5] = weight[:, None] * point
+    rows[:, 6:9] = weight[:, None] * nodes
+    pairs = [(0, 0), (1, 1), (2, 2), (0, 1), (0, 2), (1, 2)]
+    rows[:, 9:15] = np.stack([weight * nodes[:, a] * nodes[:, b] for a, b in pairs], axis=1)
+    rows[:, 15:21] = np.stack([weight * point[:, a] * point[:, b] for a, b in pairs], axis=1)
+    pencils = finish_pencils(np.zeros(50, np.int64), rows, np.arange(50))
+    mean = weight @ nodes / weight.sum()
+    covariance = np.cov(nodes.T, aweights=weight, bias=True)
+    direction = mean / np.linalg.norm(mean)
+    projector = np.eye(3) - np.outer(direction, direction)
+    values, vectors = np.linalg.eigh(projector @ covariance @ projector)
+    np.testing.assert_allclose(pencils.direction[0], direction, rtol=1e-12)
+    np.testing.assert_allclose([pencils.var_major[0], pencils.var_minor[0]], values[[2, 1]], rtol=1e-9)
+    assert abs(abs(pencils.major[0] @ vectors[:, 2]) - 1) < 1e-9
+    position_mean = weight @ point / weight.sum()
+    np.testing.assert_allclose(pencils.position[0], position_mean, rtol=1e-12)
+    position_cov = np.cov(point.T, aweights=weight, bias=True)
+    np.testing.assert_allclose(pencils.pos_cov[0], [position_cov[a, b] for a, b in pairs], atol=1e-12)
+
+
+def test_pencil_shape_and_distance_match_numpy():
+    rng = np.random.default_rng(5)
+    direction = rng.normal(size=(20, 3))
+    direction /= np.linalg.norm(direction, axis=1)[:, None]
+    major = np.cross(direction, rng.normal(size=(20, 3)))
+    major /= np.linalg.norm(major, axis=1)[:, None]
+    root = rng.normal(size=(20, 3, 3))
+    sigma = root @ root.transpose(0, 2, 1)
+    packed = sigma[:, [0, 1, 2, 0, 0, 1], [0, 1, 2, 1, 2, 2]]
+    shape = pencil_shape(direction, major, packed)
+    minor = np.cross(direction, major)
+    np.testing.assert_allclose(shape[:, :3], minor, atol=1e-14)
+    np.testing.assert_allclose(shape[:, 3], np.einsum('pi,pij,pj->p', major, sigma, major), rtol=1e-12)
+    np.testing.assert_allclose(shape[:, 4], np.einsum('pi,pij,pj->p', minor, sigma, minor), rtol=1e-12)
+    np.testing.assert_allclose(shape[:, 5], np.einsum('pi,pij,pj->p', major, sigma, minor), atol=1e-12)
+    np.testing.assert_allclose(shape[:, 6], np.trace(sigma, axis1=1, axis2=2), rtol=1e-12)
+
+    receivers = rng.normal(scale=3.0, size=(30, 3))
+    start, length = rng.normal(size=(20, 3)), rng.uniform(0.1, 2.0, 20)
+    along = np.clip(np.einsum('rpi,pi->rp', receivers[:, None] - start[None], direction), 0, length)
+    nearest = start[None] + along[:, :, None] * direction[None]
+    expected = np.linalg.norm(receivers[:, None] - nearest, axis=2).min(axis=1)
+    np.testing.assert_allclose(min_distance_to_segments(receivers=receivers, start=start, direction=direction,
+                                                        length=length), expected, rtol=1e-12)
+
+
+def test_narrow_moments_give_the_mean_acceptance_of_mirror_symmetric_arrivals():
+    # sum_m v_m M_m = <A(l . u)> for any arrival distribution symmetric in y
+    rng = np.random.default_rng(6)
+    arrivals = rng.normal(size=(4000, 3)) + [0.3, 0.0, 0.5]
+    arrivals /= np.linalg.norm(arrivals, axis=1)[:, None]
+    arrivals = np.concatenate([arrivals, arrivals * [1.0, -1.0, 1.0]])
+    x, z = arrivals[:, 0], arrivals[:, 2]
+    moments = np.stack([np.ones_like(x), x, z, x * x, x * z, z * z, x ** 3, x * x * z, x * z * z, z ** 3]).mean(1)
+    acceptance = np.array([0.3, 0.5, 0.2, -0.05])
+    for look in [np.array([0.3, 0.4, np.sqrt(0.75)]), np.array([0.0, 1.0, 0.0]), np.array([0.6, 0.0, -0.8])]:
+        row = np.zeros(40)
+        add_narrow_moments(row=row, w0=1.0, w2=0.0, x=look[0], z=look[2], polynomial=acceptance)
+        expected = np.polynomial.polynomial.polyval(arrivals @ look, acceptance).mean()
+        assert row[:10] @ moments == pytest.approx(expected, rel=1e-12)
+
+    looks = rng.normal(size=(5, 3))
+    looks /= np.linalg.norm(looks, axis=1)[:, None]
+    raw = np.prod(looks[:, None, :] ** EXPONENTS[None], axis=2).mean(axis=0)
+    a, b, c = rng.normal(size=(3, 3))
+    assert second_moment(raw=raw, a=a, b=b) == pytest.approx(np.mean((looks @ a) * (looks @ b)), rel=1e-12)
+    assert third_moment(raw=raw, a=a, b=b, c=c) == pytest.approx(
+        np.mean((looks @ a) * (looks @ b) * (looks @ c)), rel=1e-12)
+
+
+def test_frame_spread_and_tilt_match_numpy_rotations():
+    rng = np.random.default_rng(7)
+    for _ in range(20):
+        h, s, look = rng.normal(size=(3, 3))
+        h, s, look = h / np.linalg.norm(h), s / np.linalg.norm(s), look / np.linalg.norm(look)
+        major = np.cross(s, rng.normal(size=3))
+        major /= np.linalg.norm(major)
+        frame = pencil_frame(hx=h[0], hy=h[1], hz=h[2], sx=s[0], sy=s[1], sz=s[2], cosine=h @ s, major=major,
+                             look=look)
+        x_axis = (h - (h @ s) * s) / np.linalg.norm(h - (h @ s) * s)
+        assert frame.theta == pytest.approx(np.arccos(np.clip(h @ s, -1, 1)), rel=1e-9)
+        np.testing.assert_allclose([frame.nx, frame.ny, frame.nz], x_axis, rtol=1e-12, atol=1e-14)
+        assert (frame.lx, frame.lz) == pytest.approx((look @ x_axis, look @ s), rel=1e-12, abs=1e-14)
+
+        # covariance of the angles in the axes (a, b) turned into (x, y)
+        sigma = rng.normal(size=(3, 3)) * 0.01
+        sigma = sigma @ sigma.T
+        shape = pencil_shape(s[None], major[None], sigma[None, [0, 1, 2, 0, 0, 1], [0, 1, 2, 1, 2, 2]])[0]
+        r, var_major, var_minor = 3.0, 1e-3, 4e-4
+        minor = shape[:3]
+        m = np.array([[var_major + major @ sigma @ major / r ** 2, major @ sigma @ minor / r ** 2],
+                      [major @ sigma @ minor / r ** 2, var_minor + minor @ sigma @ minor / r ** 2]])
+        y_axis = np.cross(s, x_axis)
+        turn = np.array([[major @ x_axis, minor @ x_axis], [major @ y_axis, minor @ y_axis]])
+        expected = turn @ m @ turn.T
+        spread = angular_spread(ax=major[0], ay=major[1], az=major[2], shape=shape, var_major=var_major,
+                                var_minor=var_minor, r=r, nx=x_axis[0], ny=x_axis[1], nz=x_axis[2],
+                                threshold=0.0)
+        assert spread.wide
+        np.testing.assert_allclose([spread.cxx, spread.cyy, spread.cxy],
+                                   [expected[0, 0], expected[1, 1], expected[0, 1]], rtol=1e-9, atol=1e-15)
+
+        # a group direction tilted by L xi in its own frame
+        theta = rng.uniform(0.0, np.pi)
+        l11, l21, l22, xi0, xi1 = rng.normal(size=5) * [0.1, 0.05, 0.1, 1.0, 1.0]
+        rotation = np.empty((3, 3))
+        angle = tilted_frame(h0=np.sin(theta), h2=np.cos(theta), l11=l11, l21=l21, l22=l22, xi0=xi0, xi1=xi1,
+                             rotation=rotation)
+        tilted = np.array([l11 * xi0, l21 * xi0 + l22 * xi1, 1.0])
+        tilted /= np.linalg.norm(tilted)
+        om = np.array([np.sin(theta), 0.0, np.cos(theta)])
+        np.testing.assert_allclose(rotation.T @ rotation, np.eye(3), atol=1e-12)
+        np.testing.assert_allclose(rotation[:, 2], tilted, rtol=1e-12, atol=1e-15)
+        assert angle == pytest.approx(np.arccos(np.clip(om @ tilted, -1, 1)), abs=1e-7)
+        assert om @ rotation[:, 1] == pytest.approx(0.0, abs=1e-12)
+
+
+def test_atlas_cell_and_charge_lookups_match_numpy_interpolation():
+    rng = np.random.default_rng(8)
+    R, g, speed = 0.216, 0.9, 0.22
+    radii_nodes = np.array([2.0, 3.0, 4.5])
+    log_radii = np.log(radii_nodes)
+    hit_charge, miss_charge = rng.uniform(size=(3, 9, 2, 10)), rng.uniform(size=(3, 33, 2, 10))
+    radii = rng.uniform(2.0, 4.5, 40)
+    cap = np.arcsin(R / radii)
+    angles = np.where(np.arange(40) % 2 == 0, rng.uniform(0, 1, 40) * cap,
+                      cap + rng.uniform(1e-6, 1, 40) * (np.pi - cap))
+    moments = rng.normal(size=(40, 2, 10))
+    mu, mus, s0w, s2w = np.array([0.1, 0.12]), np.array([0.02, 0.03]), np.array([0.4, 0.6]), np.array([0.2, 0.3])
+    expected = []
+    for r, theta, moment in zip(radii, angles, moments):
+        hit = theta <= np.arcsin(R / r)
+        if hit:
+            x, nodes, table = 2 / np.pi * np.arcsin(r * np.sin(theta) / R), 9, hit_charge
+        else:
+            alpha = np.arcsin(R / r)
+            x = np.arcsinh(r / R * (theta - alpha)) / np.arcsinh(r / R * (np.pi - alpha))
+            nodes, table = 33, miss_charge
+        coordinate = x * (nodes - 1)
+        j = min(int(coordinate), nodes - 2)
+        i = min(max(np.searchsorted(log_radii, np.log(r), side='right') - 1, 0), 1)
+        fr = (np.log(r) - log_radii[i]) / (log_radii[i + 1] - log_radii[i])
+        fa = coordinate - j
+        cell = atlas_cell(r=r, theta=theta, R=R, log_radii=log_radii, hit_nodes=9, miss_nodes=33, g=g,
+                          speed_max=speed)
+        assert (cell.hit, cell.i, cell.j) == (hit, i, j)
+        assert (cell.fr, cell.fa) == pytest.approx((fr, fa), abs=1e-12)
+        assert cell.front == pytest.approx((r - R) / speed, rel=1e-14)
+        width = (R + 0.5 * r * np.sin(theta) * (1 - g) / (1 + g) + 0.25 * r * (1 - np.cos(theta))) / speed
+        assert cell.width == pytest.approx(width, rel=1e-12)
+        value = ((1 - fr) * ((1 - fa) * table[i, j] + fa * table[i, j + 1])
+                 + fr * ((1 - fa) * table[i + 1, j] + fa * table[i + 1, j + 1]))
+        scale = (np.stack([s0w, s2w], axis=1) * (mus * np.exp(-mu * (r - R)))[:, None]).sum(0) / r
+        expected.append(np.sum(moment * scale[:, None] * value))
+    actual = charge_groups(radii=radii, angles=angles, moments=moments, log_radii=log_radii, R=R, g=g, mu=mu,
+                           mus=mus, s0w=s0w, s2w=s2w, speed_max=speed, hit_charge=hit_charge,
+                           miss_charge=miss_charge)
+    np.testing.assert_allclose(actual, expected, rtol=1e-12)
+
+    # one band: the same interpolation of the field-weighted moments
+    band = charge_only(radii=radii, angles=angles, moments=moments, R=R, g=g, log_radii=log_radii, mu=mu[0],
+                       ms=mus[0], speed=speed, s0=s0w[0], s2=s2w[0], hit_charge=hit_charge[:, :, 0],
+                       miss_charge=miss_charge[:, :, 0])
+    single = charge_groups(radii=radii, angles=angles,
+                           moments=np.stack([s0w[0] * moments[:, 0] + s2w[0] * moments[:, 1],
+                                             np.zeros((40, 10))], axis=1),
+                           log_radii=log_radii, R=R, g=g, mu=mu[:1], mus=mus[:1], s0w=np.ones(1),
+                           s2w=np.zeros(1), speed_max=speed, hit_charge=hit_charge, miss_charge=miss_charge)
+    np.testing.assert_allclose(band, single, rtol=1e-12)
+
+
+def test_local_cdf_average_is_the_mean_of_the_profile_over_the_window():
+    # the profile is linear in u = asinh((t - front)/width) between the nodes
+    rng = np.random.default_rng(9)
+    maximum, nodes = 6.0, 25
+    cdf = np.cumsum(rng.uniform(size=nodes))
+    front, width = 10.0, 0.7
+    grid = np.linspace(0.0, maximum, nodes)
+
+    def profile(t):
+        return 0.0 if t <= front else np.interp(min(np.arcsinh((t - front) / width), maximum), grid, cdf)
+
+    kinks = front + width * np.sinh(grid)
+    for lo, hi in [(5.0, 9.0), (9.0, 10.3), (10.2, 10.21), (12.0, 30.0), (40.0, 200.0), (150.0, 160.0)]:
+        inside = kinks[(kinks > lo) & (kinks < hi)]
+        expected = quad(profile, lo, hi, limit=400, points=inside if len(inside) else None,
+                        epsabs=1e-13, epsrel=1e-12)[0] / (hi - lo)
+        actual = local_cdf_average(lo=lo, hi=hi, front=front, width=width, maximum=maximum, cdf=cdf)
+        assert actual == pytest.approx(expected, rel=1e-9, abs=1e-12)
+
+
+def test_band_paths_and_fold_match_numpy():
+    r, R, g, maximum, excess = 3.0, 0.216, 0.9, 6.0, 10.0
+    for hit, count in [(True, 9), (False, 33)]:
+        for j in [0, 4, count - 1]:
+            x = j / (count - 1)
+            alpha = np.arcsin(R / r)
+            theta = (np.arcsin(R / r * np.sin(np.pi * x / 2)) if hit else
+                     alpha + R / r * np.sinh(x * np.arcsinh(r / R * (np.pi - alpha))))
+            width = R + 0.5 * r * np.sin(theta) * (1 - g) / (1 + g) + 0.25 * r * (1 - np.cos(theta))
+            extent = np.sqrt(r * r - R * R) if hit else r + R * excess
+            expected = np.minimum(extent, r - R + width * np.sinh(np.linspace(0, maximum, 16)))
+            np.testing.assert_allclose(node_paths(r=r, R=R, hit=hit, j=j, count=count, g=g, maximum=maximum,
+                                                  nodes=16, excess=excess), expected, rtol=1e-12)
+
+    # the fold is exact for a profile D uniform in S inside every panel
+    paths = np.array([2.8, 2.9, 3.3, 4.0, 6.0])
+    raw = np.cumsum(np.random.default_rng(10).uniform(size=(5, 10)), axis=0)
+    mu = np.array([0.0, 0.1, 2.0])
+    folded = fold_row(raw=raw, paths=paths, mu=mu, front=2.784)
+    for band, attenuation in enumerate(mu):
+        density = np.diff(raw, axis=0) / np.diff(paths)[:, None]
+        expected = np.zeros((5, 10))
+        for k in range(1, 5):
+            weight = quad(lambda s: np.exp(-attenuation * (s - 2.784)), paths[k - 1], paths[k])[0]
+            expected[k] = expected[k - 1] + weight * density[k - 1]
+        np.testing.assert_allclose(folded[band], expected, rtol=1e-10, atol=1e-14)
+
+
+def test_segment_nodes_lie_on_the_cone_and_carry_the_segment_light():
+    ax, aw = np.polynomial.legendre.leggauss(4)
+    gx, gw = np.polynomial.legendre.leggauss(6)
+    cone = 1 / 1.35
+    for receiver in [np.array([3.2, 0.0, 0.0]), np.array([1.0, 0.5, 2.0]), np.array([0.0, 0.0, 5.0])]:
+        start, axis = np.array([0.0, 0.0, -1.0]), np.array([0.0, 0.0, 1.0])
+        pencils = segment_pencils(receiver=receiver, start=start, axis=axis, length=2.0, density=1.3, cone=cone,
+                                  t0=0.4, dtda=3.4, origin=0.1, R=0.216, speed=0.22, front_width=2.5,
+                                  grade_ratio=0.3, grade_min=1e-4, max_relative=0.5, phi_panel=1.0,
+                                  phi_uniform=16, max_breaks=20000, ax=ax, aw=aw, gx=gx, gw=gw)
+        assert pencils.weights.sum() == pytest.approx(1.3 * 2.0, rel=1e-12)
+        np.testing.assert_allclose(pencils.directions @ axis, cone, rtol=1e-12)
+        # the emission point of a node is fixed by its distance and clock
+        along = (pencils.clocks - 0.4 + 0.1) / 3.4
+        points = start + along[:, None] * axis
+        to_om = receiver - points
+        np.testing.assert_allclose(np.linalg.norm(to_om, axis=1), pencils.radii, rtol=1e-12)
+        cosine = np.einsum('ni,ni->n', pencils.directions, to_om) / pencils.radii
+        np.testing.assert_allclose(np.cos(pencils.angles), cosine, atol=1e-12)
+        np.testing.assert_allclose(np.einsum('ni,ni->n', pencils.basis_x, pencils.directions), 0.0, atol=1e-12)
+
+    # panel edges: from 0 to L, increasing, no panel longer than max_rel times the distance
+    out = np.empty(512)
+    count = segment_panel_edges(b=1.0, z_r=1.0, length=2.0, cone_cos=cone, cone_sin=np.sqrt(1 - cone ** 2),
+                                dtda=3.4, inv_v_lo=1 / 0.21, inv_v_hi=1 / 0.22, w_front=0.5, grade_ratio=0.5,
+                                grade_min=0.01, max_rel=0.2, out=out)
+    edges = out[:count]
+    assert edges[0] == 0.0 and edges[-1] == 2.0 and np.all(np.diff(edges) > 0)
+    distance = np.hypot(1.0, 1.0 - edges)
+    assert np.all(np.diff(edges) <= 0.2 * np.minimum(distance[:-1], distance[1:]) + 1e-12)
