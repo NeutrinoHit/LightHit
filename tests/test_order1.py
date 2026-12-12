@@ -71,12 +71,15 @@ def test_order1_of_a_small_glass_is_pi_r2_times_the_single_scattering_fluence(sm
     r = 2.0
     radius = 0.01
     pencils = narrow_pencils([np.sin(theta), 0.0, np.cos(theta)])
-    groups, _ = small_glass.pencil_groups(pencils, np.array([0.0, 0.0, r]), np.array([0.0, 0.0, 1.0]),
-                                          np.array([1.0, 0.0, 0.0, 0.0]), PromptConfig())
+    grouping = small_glass.pencil_groups(pencils, np.array([0.0, 0.0, r]), np.array([0.0, 0.0, 1.0]),
+                                         np.array([1.0, 0.0, 0.0, 0.0]), PromptConfig())
+    groups = grouping.groups
     front = r / WATER.speed_m_per_ns
     edges = np.r_[front - 1.0, np.arange(front + 2.0, front + 60.0, 1.0)]
-    charge, bins = small_glass.sum_groups(groups.radii, groups.angles, groups.clocks, groups.spreads,
-                                          groups.moments, edges)
+    response = small_glass.sum_groups(groups.radii, groups.angles, groups.clocks, groups.spreads,
+                                      groups.moments, edges)
+    charge = response.charge
+    bins = response.bins
 
     def rate(t):
         return single_scattering_rate([t], radius_m=r, cosine=np.cos(theta), medium=WATER)[0]
@@ -100,14 +103,17 @@ def test_order1_of_a_pencil_aimed_at_the_glass_lies_between_the_straight_and_the
     # the bound 1e-4 is 1.6 times that
     r, radius, t0 = 2.0, 0.01, 3.0
     pencils = narrow_pencils([0.0, 0.0, 1.0], time_ns=t0)
-    groups, _ = small_glass.pencil_groups(pencils, np.array([0.0, 0.0, r]), np.array([0.0, 0.0, 1.0]),
-                                          np.array([1.0, 0.0, 0.0, 0.0]), PromptConfig())
+    grouping = small_glass.pencil_groups(pencils, np.array([0.0, 0.0, r]), np.array([0.0, 0.0, 1.0]),
+                                         np.array([1.0, 0.0, 0.0, 0.0]), PromptConfig())
+    groups = grouping.groups
     assert groups.clocks[0] == t0
     speed = WATER.speed_m_per_ns
     first, last = t0 + (r - radius) / speed, t0 + np.sqrt(r * r - radius * radius) / speed
     edges = np.array([first - 2.0, first - 1e-9, last + 1e-9, last + 2.0])
-    charge, bins = small_glass.sum_groups(groups.radii, groups.angles, groups.clocks, groups.spreads,
-                                          groups.moments, edges)
+    response = small_glass.sum_groups(groups.radii, groups.angles, groups.clocks, groups.spreads,
+                                      groups.moments, edges)
+    charge = response.charge
+    bins = response.bins
     assert bins[0] == 0.0
     assert bins[2] < 1e-4 * charge
     assert bins[1] + bins[2] == pytest.approx(charge, rel=1e-12)
@@ -148,9 +154,12 @@ def test_grouping_error_is_small_and_of_second_order_in_the_cell_widths(water_ta
         config = replace(base, merge_log_r=base.merge_log_r * scale, merge_tau_ns=base.merge_tau_ns * scale,
                          merge_theta_ratio=base.merge_theta_ratio * scale,
                          merge_theta_min=base.merge_theta_min * scale)
-        groups, _ = water_tables.pencil_groups(dict(pencils), receiver, look, acceptance, config)
-        charge, bins = water_tables.sum_groups(groups.radii, groups.angles, groups.clocks, groups.spreads,
+        grouping = water_tables.pencil_groups(dict(pencils), receiver, look, acceptance, config)
+        groups = grouping.groups
+        response = water_tables.sum_groups(groups.radii, groups.angles, groups.clocks, groups.spreads,
                                            groups.moments, edges)
+        charge = response.charge
+        bins = response.bins
         if reference is None:
             return charge, bins
         return abs(charge / reference[0] - 1), np.abs(bins - reference[1]).sum() / np.abs(reference[1]).sum()

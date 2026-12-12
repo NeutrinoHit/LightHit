@@ -38,14 +38,20 @@ Method
    shapes and every checksum.
 3. **Merge** (:meth:`JoinedArrays.merge`): write a job's values, flush,
    record its checksum and metadata.
+4. **Run** (:func:`run_blocks`): the pending jobs in this process or in
+   spawned worker processes, each merged as it finishes.
+5. **Fingerprint** (:func:`source_fingerprint`): the SHA-256 of the code
+   that builds a job; a finished job is reused only by the same one.
 """
 from __future__ import annotations
 
 import hashlib
+import inspect
 import io
 import json
 import shutil
 from pathlib import Path
+from typing import Callable
 
 import numpy as np
 
@@ -75,6 +81,83 @@ def radial_blocks(count: int) -> list[np.ndarray]:
     [[0, 1, 2], [3, 4]]
     """
     return np.array_split(np.arange(count),max(1,count//2))
+
+
+def run_blocks(build: Callable[[dict], object], arguments: list[dict], pending: list[int], workers: int,
+               merge: Callable[[int, object], None]) -> None:
+    """Step 4: build the ``pending`` jobs and merge each as it finishes.
+
+    One worker builds them here in order; more build them in processes
+    started by ``spawn`` (no state of this process is inherited).
+
+    Parameters
+    ----------
+    build : callable
+        Builds the job of one ``arguments`` entry; a module-level function,
+        so that a worker process can import it.
+    arguments : list of dict
+        Arguments of every job.
+    pending : list of int
+        Job numbers to build.
+    workers : int
+        Processes; 1 builds here.
+    merge : callable
+        Called with the job number and the result of ``build``.
+
+    Returns
+    -------
+    None
+
+    Example
+    -------
+    >>> done = []
+    >>> run_blocks(build=len, arguments=[{'a': 1}, {'a': 1, 'b': 2}], pending=[1], workers=1,
+    ...     merge=lambda number, result: done.append((number, result)))
+    >>> done
+    [(1, 2)]
+    """
+    if workers == 1:
+        for number in pending:
+            merge(number, build(arguments[number]))
+        return
+    from concurrent.futures import ProcessPoolExecutor, as_completed
+    from multiprocessing import get_context
+    with ProcessPoolExecutor(max_workers=workers, mp_context=get_context('spawn')) as pool:
+        futures = {pool.submit(build, arguments[number]): number for number in pending}
+        for future in as_completed(futures):
+            merge(futures[future], future.result())
+
+
+def source_fingerprint(files: list[str | Path], functions: tuple = (), *, numpy_version: bool = False) -> str:
+    """Step 5: SHA-256 of the given source files, then the source of the given functions, then the numpy version.
+
+    Parameters
+    ----------
+    files : list of str or Path
+        Source files, read as bytes in this order.
+    functions : tuple of functions
+        Their source (:func:`inspect.getsource`) is added after the files.
+    numpy_version : bool
+        Add ``numpy.__version__`` at the end.
+
+    Returns
+    -------
+    str
+        Hexadecimal digest.
+
+    Example
+    -------
+    >>> len(source_fingerprint([__file__], (radial_blocks,), numpy_version=True))
+    64
+    """
+    digest = hashlib.sha256()
+    for path in files:
+        digest.update(Path(path).read_bytes())
+    for function in functions:
+        digest.update(inspect.getsource(function).encode())
+    if numpy_version:
+        digest.update(np.__version__.encode())
+    return digest.hexdigest()
 
 
 def signature(value: object) -> str:

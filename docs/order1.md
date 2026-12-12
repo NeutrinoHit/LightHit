@@ -5,7 +5,8 @@ the glass of an OM. Every route (shower, muon, event) computes it the same way:
 the elements become *pencils*, the pencils seen from one OM become *groups*, and
 every group reads the glass tables once. This page goes through the method; the
 formulas of every step are in the docstrings of the modules below, the figures come
-from `notebooks/order1.ipynb`.
+from `notebooks/order1.ipynb`. The glass tables themselves are on the page
+[Order-1 tables of the glass](order1-tables.md).
 
 | Module | Steps |
 |---|---|

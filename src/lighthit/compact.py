@@ -405,11 +405,11 @@ def rebuild_q1_adaptive(root,jobs):
 def rebuild_q1_bands(root,jobs):
     from lighthit.receiver_first_spectral import SpectralFirstEntry,SpectralFirstEntryConfig
     from lighthit.receiver_geometry import ReceiverGeometry
-    from lighthit.receiver_first_atlas import _optics
+    from lighthit.receiver_first_rows import optical_tables
     directory=root/FIRST;m=json.loads((directory/'q1-bands/manifest.json').read_text())
     work=root/'.unpack/q1-bands';shutil.rmtree(work,ignore_errors=True)
     atlas=SpectralFirstEntry.build_parallel(geometry_directory=directory/'geometry',radius_m=m['radius_m'],
-        tables=_optics(m['tables']),output=work,jobs=jobs,config=SpectralFirstEntryConfig(**m['config']),
+        tables=optical_tables(m['tables']),output=work,jobs=jobs,config=SpectralFirstEntryConfig(**m['config']),
         geometry_indices=np.load(directory/'q1-bands/geometry_indices.npy'),keep_blocks=False)
     if m.get('quadratic_time'):atlas.prepare_quadratic(ReceiverGeometry.load(directory/'geometry'),work)
     for name in DERIVED['q1-bands']:(work/Path(name).name).replace(root/name)
