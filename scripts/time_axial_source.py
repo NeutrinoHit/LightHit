@@ -6,7 +6,7 @@ directions spread by 0.4 about it) at the source degree L = 32 with |m| <= 4
 route (docs/route-speed.md), on cells of 0.12 m. Best of ``REPEATS`` after
 one call that compiles the Numba kernels:
 
-1. ``cone_harmonics_fast`` (``real_harmonics_into`` in a Numba loop) against
+1. ``cone_harmonics_fast`` (``real_harmonics_kept_into`` in a Numba loop) against
    its numpy reference ``cone_harmonics``, for the 20000 directions;
 2. ``accumulate_cell_channels`` for one block of 16384 elements (the default
    ``chunk``) and two chord nodes;

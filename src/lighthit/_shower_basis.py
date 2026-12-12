@@ -43,7 +43,8 @@ try:
 except ImportError as exc:  # pragma: no cover
     raise ImportError("_shower_basis requires the optional 'accelerate' extra") from exc
 
-from .axial_fast import harmonic_layout, real_harmonics_into
+from ._directional_numba import real_harmonics_kept_into
+from .axial_fast import harmonic_layout
 from .axial_source import AxialSource, AxisFrame
 
 __all__ = ["compile_axial_slices"]
@@ -85,9 +86,9 @@ def _cone_harmonics(vectors, cones, starts, aa, bb, max_m, out):
     """out[e, c] = P_l(mu_C,e) Y_lm(u_e), parallel over elements."""
     degree = len(starts) - 2
     for e in prange(vectors.shape[0]):
-        real_harmonics_into(x=vectors[e, 0], y=vectors[e, 1], z=vectors[e, 2], degree=degree,
-                            max_m=max_m, starts=starts, recurrence_a=aa, recurrence_b=bb,
-                            out=out[e])
+        real_harmonics_kept_into(x=vectors[e, 0], y=vectors[e, 1], z=vectors[e, 2],
+                                 degree=degree, max_m=max_m, out=out[e], recurrence_a=aa,
+                                 recurrence_b=bb)
         prev = 1.0
         current = cones[e]
         for ell in range(degree + 1):
@@ -417,7 +418,7 @@ def compile_axial_slices(fields, degree, omega_per_ns, *, azimuthal_degree=4,
             emitting = (np.any(photons != 0., axis=0) if geometry_weight is None
                         else geometry_weight > 0.)
             for links_n, coordinate in zip(geometry_links, coordinates):
-                offset = coordinate[1]
+                offset = coordinate.offset_m
                 x, y = offset @ frame.first, offset @ frame.second
                 for cell_ids, weight in links_n:
                     rows_n = np.searchsorted(slices, cell_ids)
@@ -657,7 +658,7 @@ def compile_axial_slices(fields, degree, omega_per_ns, *, azimuthal_degree=4,
 # Wavelength-merged order >=2 apply
 #
 # Equation (*) of lighthit.directional, as in
-# lighthit._directional_numba._apply with ge2_only=True, but for all
+# lighthit._directional_numba._fused_response with ge2_only=True, but for all
 # wavelengths at once: the geometry, the detector harmonics, the Wigner
 # rotation and the rotation of both source fields into the r-hat frame depend
 # on neither the wavelength nor the medium and are computed once per
@@ -665,8 +666,8 @@ def compile_axial_slices(fields, degree, omega_per_ns, *, azimuthal_degree=4,
 # phase are evaluated per wavelength.  The arithmetic of every term is that
 # of the per-wavelength kernel.
 
-from ._directional_numba import _harmonics_into as _detector_harmonics  # noqa: E402
-from ._directional_numba import _parity, _start_norm_table, _wigner_into  # noqa: E402
+from ._directional_numba import (parity, real_harmonics_full_into, wigner_d_into,  # noqa: E402
+                                 wigner_start_norms)
 
 
 def _source_norm_bound(source):
@@ -791,8 +792,8 @@ def _apply_multi(points, receivers, looks, channels0, channels2, scale0, scale2,
             a1 = cosine * cp * lx + cosine * sp * ly - sine * lz
             a2 = -sp * lx + cp * ly
             a3 = sine * cp * lx + sine * sp * ly + cosine * lz
-            _detector_harmonics(a1, a2, a3, max_out, detector)
-            _wigner_into(degree, max_out, max_m, cosine, start_norm, jmax, wigner)
+            real_harmonics_full_into(a1, a2, a3, max_out, detector)
+            wigner_d_into(degree, max_out, max_m, cosine, start_norm, jmax, wigner)
             logr = np.log(radius)
             j = np.searchsorted(log_r, logr, side='right') - 1
             if j < 0:
@@ -820,17 +821,17 @@ def _apply_multi(points, receivers, looks, channels0, channels2, scale0, scale2,
                 top_n = min(ell, max_m)
                 top_p = min(ell, max_out)
                 for n in range(1, top_n + 1):
-                    base = root2 * _parity(n) * wigner[ell, max_out, n]
+                    base = root2 * parity(n) * wigner[ell, max_out, n]
                     erow[max_out, max_m + n] = base * cosines[n]
                     erow[max_out, max_m - n] = base * sines[n]
                 for p in range(1, top_p + 1):
-                    erow[max_out + p, max_m] = (root2 * _parity(p)
+                    erow[max_out + p, max_m] = (root2 * parity(p)
                                                 * wigner[ell, max_out + p, 0])
                     for n in range(1, top_n + 1):
-                        cross = _parity(p) * wigner[ell, max_out + p, n]
+                        cross = parity(p) * wigner[ell, max_out + p, n]
                         straight = wigner[ell, max_out - p, n]
-                        cc = _parity(n) * (cross + straight)
-                        ss = _parity(n) * (cross - straight)
+                        cc = parity(n) * (cross + straight)
+                        ss = parity(n) * (cross - straight)
                         erow[max_out + p, max_m + n] = cc * cosines[n]
                         erow[max_out + p, max_m - n] = cc * sines[n]
                         erow[max_out - p, max_m + n] = -ss * sines[n]
@@ -954,8 +955,8 @@ def _apply_multi_spectral(points, receivers, looks, channels, out_scale, starts,
             a1 = cosine * cp * lx + cosine * sp * ly - sine * lz
             a2 = -sp * lx + cp * ly
             a3 = sine * cp * lx + sine * sp * ly + cosine * lz
-            _detector_harmonics(a1, a2, a3, max_out, detector)
-            _wigner_into(degree, max_out, max_m, cosine, start_norm, jmax, wigner)
+            real_harmonics_full_into(a1, a2, a3, max_out, detector)
+            wigner_d_into(degree, max_out, max_m, cosine, start_norm, jmax, wigner)
             logr = np.log(radius)
             j = np.searchsorted(log_r, logr, side='right') - 1
             if j < 0:
@@ -983,17 +984,17 @@ def _apply_multi_spectral(points, receivers, looks, channels, out_scale, starts,
                 top_n = min(ell, max_m)
                 top_p = min(ell, max_out)
                 for n in range(1, top_n + 1):
-                    base = root2 * _parity(n) * wigner[ell, max_out, n]
+                    base = root2 * parity(n) * wigner[ell, max_out, n]
                     erow[max_out, max_m + n] = base * cosines[n]
                     erow[max_out, max_m - n] = base * sines[n]
                 for p in range(1, top_p + 1):
-                    erow[max_out + p, max_m] = (root2 * _parity(p)
+                    erow[max_out + p, max_m] = (root2 * parity(p)
                                                 * wigner[ell, max_out + p, 0])
                     for n in range(1, top_n + 1):
-                        cross = _parity(p) * wigner[ell, max_out + p, n]
+                        cross = parity(p) * wigner[ell, max_out + p, n]
                         straight = wigner[ell, max_out - p, n]
-                        cc = _parity(n) * (cross + straight)
-                        ss = _parity(n) * (cross - straight)
+                        cc = parity(n) * (cross + straight)
+                        ss = parity(n) * (cross - straight)
                         erow[max_out + p, max_m + n] = cc * cosines[n]
                         erow[max_out + p, max_m - n] = cc * sines[n]
                         erow[max_out - p, max_m + n] = -ss * sines[n]
@@ -1123,7 +1124,7 @@ def apply_multi(bundle, source0, source2, receivers_m, look_directions, alpha, s
         np.ascontiguousarray(out_scale, dtype=float), starts, int(bundle["degree"]),
         int(max_m), acceptance_degree, alpha, bundle["pair_lambda"], bundle["pair_mu"],
         bundle["log_r"], coefficients, bundle["absorption"], bundle["speed"], omega,
-        bundle["phase"] == "flight", _start_norm_table(jmax), int(jmax),
+        bundle["phase"] == "flight", wigner_start_norms(jmax), int(jmax),
         radial_low, radial_high, amplitude, envelope,
         float(absolute_tolerance_pe) / max(len(points), 1))
     carrier = np.exp(1j * omega * source0.reference_ns)
@@ -1200,6 +1201,6 @@ def apply_multi_spectral(bundle, sources, receivers_m, look_directions, alpha,
         int(max_m), acceptance_degree, alpha, bundle["pair_lambda"], bundle["pair_mu"],
         bundle["log_r"], bundle["coefficients"], bundle["absorption"],
         bundle["speed"], omega, bundle["phase"] == "flight",
-        _start_norm_table(jmax), int(jmax), radial_low, radial_high,
+        wigner_start_norms(jmax), int(jmax), radial_low, radial_high,
         amplitude, envelope, float(absolute_tolerance_pe) / max(len(points), 1))
     return result.T * np.exp(1j * omega * reference)[:, None]

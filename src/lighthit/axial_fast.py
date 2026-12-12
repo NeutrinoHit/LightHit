@@ -15,10 +15,11 @@ reference; only the order of the additions differs
 (``tests/test_axial_fast.py`` compares the two at relative 1e-10).
 
 The real harmonics are computed by the recurrence of the normalised
-associated Legendre functions (:func:`real_harmonics_into`), which the order
-:math:`\ge 2` kernels of the shower basis (:mod:`lighthit._shower_basis`) and
-of the muon joint source (:mod:`lighthit.muon.joint_source`) call inside
-their own Numba loops with the table of :func:`harmonic_layout`.
+associated Legendre functions,
+:func:`lighthit._directional_numba.real_harmonics_kept_into`, in the layout
+of :func:`harmonic_layout`; the order :math:`\ge 2` kernels of the shower
+basis (:mod:`lighthit._shower_basis`) and of the muon joint source
+(:mod:`lighthit.muon.joint_source`) call it inside their own Numba loops.
 
 Notation
 --------
@@ -27,7 +28,7 @@ As in :mod:`lighthit.axial_source`, and
 =================================  ======================  ====================================================
 symbol                             name in the code        meaning
 =================================  ======================  ====================================================
-:math:`\bar P_\ell^m(\mu)`         ``value``               normalised associated Legendre function, :math:`N_{\ell m}P_\ell^m`
+:math:`s_\ell`                     ``starts``              first channel of degree :math:`\ell`
 :math:`a_{\ell m}, b_{\ell m}`     ``recurrence_a, _b``    coefficients of the recurrence in :math:`\ell`
 :math:`D_{j,n}`                    ``spread``              deposit matrix: :math:`Q_i w_q W_j` of link :math:`n = (q, i)`
 :math:`H_{i,c}`                    ``angular``             :math:`P_\ell(\mu_i)\,Y_{\ell m}(\hat u'_i)` of channel :math:`c`
@@ -66,6 +67,7 @@ try:
 except ImportError as exc:
     raise ImportError("axial_fast requires the optional 'accelerate' extra") from exc
 
+from ._directional_numba import real_harmonics_kept_into, recurrence_tables
 from .axial_source import (AxialGrid, AxialSource, AxisFrame, channel_index,
                            deposit_on_lattice, source_summary)
 
@@ -73,25 +75,26 @@ if TYPE_CHECKING:
     from .g4_source import LightElements
 
 __all__ = ["HarmonicLayout", "accumulate_cell_channels", "compile_axial_source_fast",
-           "cone_harmonics_fast", "harmonic_layout", "real_harmonics_into"]
+           "cone_harmonics_fast", "harmonic_layout"]
 
 
 # ---------------------------------------------------------------------------
-# Real harmonics by recurrence
+# The kept channels
 # ---------------------------------------------------------------------------
 
 @dataclass(frozen=True)
 class HarmonicLayout:
-    r"""Where the channels of each degree sit, and the recurrence coefficients.
+    r"""Where the kept channels of each degree sit, and the coefficients of their recurrence.
 
     Attributes
     ----------
     degree_start : (L + 2,) int array
-        First channel of degree :math:`\ell`; the last entry is the number of
-        channels.
+        First channel :math:`s_\ell` of degree :math:`\ell`; the last entry is
+        the number of channels.
     recurrence_a, recurrence_b : (L + 1, M + 1) arrays
-        :math:`a_{\ell m}, b_{\ell m}` of :func:`real_harmonics_into`, for
-        :math:`\ell \ge m + 2`; zero elsewhere.
+        :math:`a_{\ell m}, b_{\ell m}` of
+        :func:`lighthit._directional_numba.legendre_recurrence_coefficients`
+        for :math:`\ell \ge m + 2`; zero elsewhere.
     kept : (C,) int array
         Flat harmonic position :math:`\ell^2 + \ell + m` of each channel
         (:func:`lighthit.axial_source.channel_index`).
@@ -106,11 +109,13 @@ class HarmonicLayout:
 
 
 def harmonic_layout(degree: int, azimuthal_degree: int) -> HarmonicLayout:
-    r"""The channels of :math:`\ell \le L`, :math:`|m| \le M` and the coefficients of their recurrence.
+    r"""The channels of :math:`\ell \le L`, :math:`|m| \le M` in the order of :func:`lighthit.axial_source.channel_index`, and the coefficients of their recurrence.
 
-    .. math::
-        a_{\ell m} = \sqrt{\frac{4\ell^2 - 1}{\ell^2 - m^2}}, \qquad
-        b_{\ell m} = \sqrt{\frac{(2\ell + 1)\,((\ell - 1)^2 - m^2)}{(2\ell - 3)(\ell^2 - m^2)}}.
+    :math:`s_\ell = \sum_{\ell' < \ell} (2\min(\ell', M) + 1)`, the layout
+    that :func:`lighthit._directional_numba.real_harmonics_kept_into` writes;
+    the coefficients are tabulated once, so that the recurrence does not
+    compute two square roots per step (1.6 times faster at :math:`L = 32`,
+    :math:`M = 4`).
 
     Parameters
     ----------
@@ -132,105 +137,13 @@ def harmonic_layout(degree: int, azimuthal_degree: int) -> HarmonicLayout:
     channels = channel_index(degree, max_m)
     starts = np.concatenate(([0], np.cumsum(np.bincount(channels.degree,
                                                          minlength=degree + 1))))
-    recurrence_a = np.zeros((degree + 1, max_m + 1))
-    recurrence_b = recurrence_a.copy()
-    for m in range(max_m + 1):
-        for ell in range(m + 2, degree + 1):
-            recurrence_a[ell, m] = np.sqrt((4 * ell * ell - 1) / (ell * ell - m * m))
-            recurrence_b[ell, m] = np.sqrt(((2 * ell + 1) * ((ell - 1) ** 2 - m * m))
-                                           / ((2 * ell - 3) * (ell * ell - m * m)))
+    recurrence_a, recurrence_b = recurrence_tables(degree, max_m)
     return HarmonicLayout(degree_start=starts.astype(np.int64), recurrence_a=recurrence_a,
                           recurrence_b=recurrence_b, kept=channels.flat_index,
                           channel_degree=channels.degree)
 
 
-# Hot loop: called once per direction. In _cone_harmonics_kernel, 20000
-# directions at L = 32, M = 4 take 8.7 ms, 35 times less than the numpy
-# cone_harmonics (PYTHONPATH=src python scripts/time_axial_source.py,
-# on a loaded 14-core Mac, 2026-12-12).
-@njit(cache=True, nogil=True)
-def real_harmonics_into(x: float, y: float, z: float, degree: int, max_m: int,
-                        starts: np.ndarray, recurrence_a: np.ndarray, recurrence_b: np.ndarray,
-                        out: np.ndarray) -> None:
-    r"""Real spherical harmonics :math:`Y_{\ell m}` of the direction :math:`(x, y, z)`, written into ``out``.
-
-    With :math:`\mu = \cos\theta = z/r` and :math:`\sin\theta = \sqrt{x^2+y^2}/r`
-    (computed from :math:`x, y`, so that there is no cancellation near the
-    poles), the normalised :math:`\bar P_\ell^m = N_{\ell m}P_\ell^m` without
-    the Condon-Shortley phase follow from :math:`\bar P_0^0 = 1/\sqrt{4\pi}` by
-
-    .. math::
-        \bar P_m^m = \sqrt{\tfrac{2m+1}{2m}}\,\sin\theta\,\bar P_{m-1}^{m-1}, \qquad
-        \bar P_{m+1}^m = \sqrt{2m+3}\,\mu\,\bar P_m^m, \qquad
-        \bar P_\ell^m = a_{\ell m}\,\mu\,\bar P_{\ell-1}^m - b_{\ell m}\,\bar P_{\ell-2}^m,
-
-    and :math:`\cos m\varphi, \sin m\varphi` by the rotation
-    :math:`e^{i m\varphi} = e^{i(m-1)\varphi} e^{i\varphi}`. Then
-    :math:`Y_{\ell 0} = \bar P_\ell^0`, :math:`Y_{\ell, \pm m} = \sqrt2\,\bar P_\ell^m
-    (\cos m\varphi, \sin m\varphi)`: the harmonics of
-    :func:`lighthit.axial_source.real_spherical_harmonics`.
-
-    Parameters
-    ----------
-    x, y, z : float
-        The direction; it need not be a unit vector.
-    degree, max_m : int
-        :math:`L` and :math:`M \le L`.
-    starts, recurrence_a, recurrence_b : arrays
-        :class:`HarmonicLayout` of ``(degree, max_m)``.
-    out : (C,) array
-        Receives the channels in the order of
-        :func:`lighthit.axial_source.channel_index`.
-
-    Returns
-    -------
-    None
-
-    Example
-    -------
-    >>> layout = harmonic_layout(1, 1)
-    >>> out = np.empty(4)
-    >>> real_harmonics_into(x=0.0, y=1.0, z=1.0, degree=1, max_m=1,
-    ...                     starts=layout.degree_start, recurrence_a=layout.recurrence_a,
-    ...                     recurrence_b=layout.recurrence_b, out=out)
-    >>> out.round(6).tolist()
-    [0.282095, 0.345494, 0.345494, 0.0]
-    """
-    radius = np.sqrt(x * x + y * y + z * z)
-    mu = z / radius
-    transverse = np.sqrt(x * x + y * y)
-    sine = transverse / radius
-    cos_phi = 1.0 if transverse == 0.0 else x / transverse
-    sin_phi = 0.0 if transverse == 0.0 else y / transverse
-    cos_m_phi = 1.0
-    sin_m_phi = 0.0
-    diagonal = 1.0 / np.sqrt(4 * np.pi)
-    for m in range(max_m + 1):
-        if m:
-            # P_m^m from P_{m-1}^{m-1}; e^{i m phi} from e^{i (m-1) phi}
-            diagonal *= np.sqrt((2.0 * m + 1) / (2.0 * m)) * sine
-            cos_m_phi, sin_m_phi = (cos_m_phi * cos_phi - sin_m_phi * sin_phi,
-                                    sin_m_phi * cos_phi + cos_m_phi * sin_phi)
-        below = diagonal
-        for ell in range(m, degree + 1):
-            # P_l^m from P_{l-1}^m (previous) and P_{l-2}^m (below)
-            if ell == m:
-                value = below
-            elif ell == m + 1:
-                value = np.sqrt(2 * m + 3) * mu * below
-                previous = value
-            else:
-                value = recurrence_a[ell, m] * mu * previous - recurrence_b[ell, m] * below
-                below, previous = previous, value
-            centre = starts[ell] + min(ell, max_m)
-            if m == 0:
-                out[centre] = value
-            else:
-                out[centre - m] = np.sqrt(2) * value * sin_m_phi
-                out[centre + m] = np.sqrt(2) * value * cos_m_phi
-
-
-# Hot loop: 20000 directions at L = 32, M = 4 take 8.7 ms, 35 times less than
+# Hot loop: 20000 directions at L = 32, M = 4 take 9.9 ms, 34 times less than
 # the numpy cone_harmonics (PYTHONPATH=src python scripts/time_axial_source.py,
 # on a loaded 14-core Mac, 2026-12-12).
 @njit(cache=True, nogil=True)
@@ -241,9 +154,9 @@ def _cone_harmonics_kernel(vectors: np.ndarray, cones: np.ndarray, starts: np.nd
     degree = len(starts) - 2
     result = np.empty((len(vectors), starts[-1]), np.float64)
     for i in range(len(vectors)):
-        real_harmonics_into(x=vectors[i, 0], y=vectors[i, 1], z=vectors[i, 2], degree=degree,
-                            max_m=max_m, starts=starts, recurrence_a=recurrence_a,
-                            recurrence_b=recurrence_b, out=result[i])
+        real_harmonics_kept_into(x=vectors[i, 0], y=vectors[i, 1], z=vectors[i, 2],
+                                 degree=degree, max_m=max_m, out=result[i],
+                                 recurrence_a=recurrence_a, recurrence_b=recurrence_b)
         # P_l(mu) by Bonnet's recurrence, once per l for all its m
         before = 1.0
         current = cones[i]
@@ -266,7 +179,8 @@ def cone_harmonics_fast(degree: int, *, local_directions: np.ndarray, cone_cosin
 
     The formula and its derivation are those of
     :func:`lighthit.axial_source.cone_harmonics`, its numpy reference;
-    :math:`Y_{\ell m}` by :func:`real_harmonics_into` and :math:`P_\ell` by
+    :math:`Y_{\ell m}` by
+    :func:`lighthit._directional_numba.real_harmonics_kept_into` and :math:`P_\ell` by
     Bonnet's recurrence
     :math:`\ell P_\ell = (2\ell - 1)\mu P_{\ell-1} - (\ell - 1) P_{\ell-2}`.
 
@@ -304,7 +218,7 @@ def cone_harmonics_fast(degree: int, *, local_directions: np.ndarray, cone_cosin
 # ---------------------------------------------------------------------------
 
 # Hot loop: a block of 16384 elements, 2 chord nodes, 1850 cells, 277 channels
-# and 65 frequencies take 0.33 s
+# and 65 frequencies take 0.29 s
 # (PYTHONPATH=src python scripts/time_axial_source.py,
 # on a loaded 14-core Mac, 2026-12-12).
 def accumulate_cell_channels(spread: csr_matrix, *, angular: np.ndarray,
@@ -365,7 +279,7 @@ def accumulate_cell_channels(spread: csr_matrix, *, angular: np.ndarray,
             out[cell].imag += harmonics.T @ (weight * phase[link].imag)
 
 
-# 20000 elements, 277 channels, 65 frequencies, cells of 0.12 m: 0.77 s, 15 times
+# 20000 elements, 277 channels, 65 frequencies, cells of 0.12 m: 0.65 s, 18 times
 # less than AxialSource.of (PYTHONPATH=src python scripts/time_axial_source.py,
 # on a loaded 14-core Mac, 2026-12-12).
 def compile_axial_source_fast(elements: LightElements, degree: int, omega_per_ns: np.ndarray, *,

@@ -7,8 +7,8 @@ BLAS thread count is controlled by the caller/environment.
 from collections import OrderedDict
 import numpy as np
 from numba import njit, prange
-from .._directional_numba import (_wigner_into, _harmonics_into as _detector_harmonics,
-                                  _start_norm_table, _parity)
+from .._directional_numba import (wigner_d_into, real_harmonics_full_into,
+                                  wigner_start_norms, parity)
 
 _MATRIX_CACHE = OrderedDict()
 _MATRIX_CACHE_BYTES = 0
@@ -145,8 +145,8 @@ def _angular_weights(points, receivers, looks, angular, cells, receiver_ids,
             a1 = cosine * cp * lx + cosine * sp * ly - sine * lz
             a2 = -sp * lx + cp * ly
             a3 = sine * cp * lx + sine * sp * ly + cosine * lz
-            _detector_harmonics(a1, a2, a3, max_out, detector)
-            _wigner_into(degree, max_out, max_m, cosine, start_norm, jmax, wigner)
+            real_harmonics_full_into(a1, a2, a3, max_out, detector)
+            wigner_d_into(degree, max_out, max_m, cosine, start_norm, jmax, wigner)
             for ell in range(degree + 1):
                 for a in range(width):
                     for b in range(2 * max_m + 1):
@@ -155,17 +155,17 @@ def _angular_weights(points, receivers, looks, angular, cells, receiver_ids,
                 top_n = min(ell, max_m)
                 top_p = min(ell, max_out)
                 for n in range(1, top_n + 1):
-                    base = root2 * _parity(n) * wigner[ell, max_out, n]
+                    base = root2 * parity(n) * wigner[ell, max_out, n]
                     erow[max_out, max_m + n] = base * cosines[n]
                     erow[max_out, max_m - n] = base * sines[n]
                 for p in range(1, top_p + 1):
-                    erow[max_out + p, max_m] = (root2 * _parity(p)
+                    erow[max_out + p, max_m] = (root2 * parity(p)
                                                 * wigner[ell, max_out + p, 0])
                     for n in range(1, top_n + 1):
-                        cross = _parity(p) * wigner[ell, max_out + p, n]
+                        cross = parity(p) * wigner[ell, max_out + p, n]
                         straight = wigner[ell, max_out - p, n]
-                        cc = _parity(n) * (cross + straight)
-                        ss = _parity(n) * (cross - straight)
+                        cc = parity(n) * (cross + straight)
+                        ss = parity(n) * (cross - straight)
                         erow[max_out + p, max_m + n] = cc * cosines[n]
                         erow[max_out + p, max_m - n] = cc * sines[n]
                         erow[max_out - p, max_m + n] = -ss * sines[n]
@@ -297,7 +297,7 @@ def apply_point_spectral_blas(bundle, frame, points_m, angular, times_ns,
         raise ValueError('float32 precision requires complex64 coefficients')
     pair_lambda = np.asarray(bundle['pair_lambda'])
     pair_mu = np.asarray(bundle['pair_mu'])
-    start_norm = _start_norm_table(jmax)
+    start_norm = wigner_start_norms(jmax)
     result = np.zeros((len(receivers), nfreq), complex)
     local_cache = OrderedDict()
     # All receivers share each interval matrix while each source chunk is live.
@@ -378,7 +378,7 @@ def apply_point_spectral_blas_multi(bundle, items, receivers_m, looks, alpha, ou
         raise ValueError('float32 precision requires complex64 coefficients')
     pair_lambda = np.asarray(bundle['pair_lambda'])
     pair_mu = np.asarray(bundle['pair_mu'])
-    start_norm = _start_norm_table(jmax)
+    start_norm = wigner_start_norms(jmax)
     points, values, times, rows_rec, rows_norm, rows_scale = [], [], [], [], [], []
     row_target, row_reference, row_item = [], [], []
     pair_parts = []

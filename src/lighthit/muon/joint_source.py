@@ -16,7 +16,8 @@ from numba import njit, prange
 
 from ..constants import C_VACUUM_M_PER_NS
 from ..axial_source import AxisFrame
-from ..axial_fast import harmonic_layout, real_harmonics_into
+from .._directional_numba import real_harmonics_kept_into
+from ..axial_fast import harmonic_layout
 
 
 @njit(cache=True, nogil=True, parallel=True)
@@ -24,9 +25,9 @@ def _charged_harmonics(vectors, starts, aa, bb, max_m):
     """Wavelength-independent charged harmonics, computed only once."""
     out = np.empty((len(vectors), starts[-1]))
     for row in prange(len(vectors)):
-        real_harmonics_into(x=vectors[row, 0], y=vectors[row, 1], z=vectors[row, 2],
-                            degree=len(starts)-2, max_m=max_m, starts=starts,
-                            recurrence_a=aa, recurrence_b=bb, out=out[row])
+        real_harmonics_kept_into(x=vectors[row, 0], y=vectors[row, 1], z=vectors[row, 2],
+                                 degree=len(starts)-2, max_m=max_m, out=out[row],
+                                 recurrence_a=aa, recurrence_b=bb)
     return out
 
 

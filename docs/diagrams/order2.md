@@ -123,7 +123,6 @@ flowchart LR
   end
   subgraph axial_fast [axial_fast]
     axial_fast_harmonic_layout[harmonic_layout]
-    axial_fast_real_harmonics_into[real_harmonics_into]
     axial_fast__cone_harmonics_kernel[_cone_harmonics_kernel]
     axial_fast_cone_harmonics_fast[cone_harmonics_fast]
     axial_fast_accumulate_cell_channels[accumulate_cell_channels]
@@ -145,9 +144,11 @@ flowchart LR
     band_fold_save_folded[save_folded]
     band_fold_load_folded[load_folded]
   end
+  _directional_numba_real_harmonics_kept_into([_directional_numba.real_harmonics_kept_into])
+  _directional_numba_recurrence_tables([_directional_numba.recurrence_tables])
   axial_source_AxialGrid([axial_source.AxialGrid])
   axial_source_AxialSource([axial_source.AxialSource])
-  axial_fast__cone_harmonics_kernel --> axial_fast_real_harmonics_into
+  axial_fast__cone_harmonics_kernel --> _directional_numba_real_harmonics_kept_into
   axial_fast_compile_axial_source_fast --> axial_fast_accumulate_cell_channels
   axial_fast_compile_axial_source_fast --> axial_fast_cone_harmonics_fast
   axial_fast_compile_axial_source_fast --> axial_source_AxialGrid
@@ -157,21 +158,20 @@ flowchart LR
   axial_fast_compile_axial_source_fast --> axial_source_source_summary
   axial_fast_cone_harmonics_fast --> axial_fast__cone_harmonics_kernel
   axial_fast_cone_harmonics_fast --> axial_fast_harmonic_layout
+  axial_fast_harmonic_layout --> _directional_numba_recurrence_tables
   axial_fast_harmonic_layout --> axial_source_channel_index
+  axial_source_AxialSource_of --> axial_source_AxisFrame_of
   axial_source_AxialSource_of --> axial_source_cell_channels
   axial_source_AxialSource_of --> axial_source_channel_index
   axial_source_AxialSource_of --> axial_source_deposit_on_lattice
   axial_source_AxialSource_of --> axial_source_source_summary
-  axial_source_cell_channels --> axial_source_AxisFrame_rotate
   axial_source_cell_channels --> axial_source_block_size
   axial_source_cell_channels --> axial_source_channel_index
   axial_source_cell_channels --> axial_source_cone_harmonics
   axial_source_cone_harmonics --> axial_source_channel_index
   axial_source_cone_harmonics --> axial_source_real_spherical_harmonics
-  axial_source_deposit_on_lattice --> axial_source_AxisFrame_coordinates
   axial_source_deposit_on_lattice --> axial_source_chord_quadrature
   axial_source_deposit_on_lattice --> axial_source_lattice_corners
-  axial_source_source_summary --> axial_source_AxisFrame_coordinates
   axial_source_source_summary --> axial_source_channel_index
   axial_source_source_summary --> axial_source_weighted_quantile
   band_fold_BandFold_fit --> band_fold_band_interpolation
@@ -180,7 +180,6 @@ flowchart LR
   band_fold_BandFold_of --> band_fold_BandFold_fit
   band_fold_cherenkov_columns --> band_fold_legendre_table
   band_fold_choose_bands --> band_fold_band_interpolation
-  band_fold_fold_bundle --> band_fold_BandFold_metadata
   band_fold_fold_bundle --> band_fold_cubic_values
   band_fold_fold_bundle --> band_fold_subdivided_log_radii
 ```

@@ -135,8 +135,8 @@ def cone_point_evaluator(bundle, *, impact_m, look, alpha, wavelength_nm,
     if backend not in ('generic','fused-looks'):raise ValueError('unknown cone backend')
     if near_field and backend!='fused-looks':raise ValueError('near_field requires the fused-looks backend')
     if backend=='fused-looks':
-        from .._directional_numba import _start_norm_table
-        norm=_start_norm_table(int(bundle['acceptance_degree']))
+        from .._directional_numba import wigner_start_norms
+        norm=wigner_start_norms(int(bundle['acceptance_degree']))
     else:
         frame=AxisFrame(np.zeros(3),np.array([0.,0.,1.]),np.array([1.,0.,0.]),np.array([0.,1.,0.]))
         angular_channels=channel_index(degree,0);kept,degrees=angular_channels.flat_index,angular_channels.degree
@@ -655,7 +655,7 @@ def _charge_pairs(rho,looks,a,b,density,nodes,edge_offsets,panel_offsets,edges,c
     return output
 
 
-from .._directional_numba import _wigner_into as _ge2_wigner, _harmonics_into as _ge2_detector_harmonics
+from .._directional_numba import wigner_d_into, real_harmonics_full_into
 
 
 @_ge2_njit(cache=True,nogil=True)
@@ -679,7 +679,7 @@ def _cone_many_looks(impact,u,looks,harmonics,weights,alpha,pair_lambda,pair_mu,
         radius=np.hypot(impact,u[point])
         if radius<clamp_low or radius>radial_high or radius==0.:continue
         cosine=u[point]/radius;sine=impact/radius
-        _ge2_wigner(degree,max_out,0,cosine,start_norm,max_out,wigner)
+        wigner_d_into(degree,max_out,0,cosine,start_norm,max_out,wigner)
         amplitude_radius=max(radius,radial_low)
         j=min(max(np.searchsorted(log_r,np.log(amplitude_radius),side='right')-1,0),len(log_r)-2)
         t=np.log(amplitude_radius)-log_r[j]
@@ -702,7 +702,7 @@ def _cone_many_looks(impact,u,looks,harmonics,weights,alpha,pair_lambda,pair_mu,
                         response[p,f]+=h*radial*phase[lam,f]
         for look in range(len(looks)):
             lx=looks[look,0];ly=looks[look,1];lz=looks[look,2]
-            _ge2_detector_harmonics(cosine*lx-sine*lz,ly,sine*lx+cosine*lz,max_out,detector)
+            real_harmonics_full_into(cosine*lx-sine*lz,ly,sine*lx+cosine*lz,max_out,detector)
             for p in range(npair):
                 degree_d=pair_lambda[p];mu=pair_mu[p]
                 factor=alpha[degree_d]*detector[degree_d*degree_d+degree_d+mu]

@@ -24,3 +24,17 @@ def test_isotropic_acceptance_reproduces_the_isotropic_detector():
 def test_acceptance_rejects_negative_response():
     with pytest.raises(ValueError):
         acceptance_coefficients(lambda x: x, 4)
+
+
+def test_acceptance_coefficients_of_a_polynomial_are_exact():
+    """A(x) = x^2: alpha_0 = 2 pi * 2/3, alpha_2 = 2 pi * 4/15, the rest zero, to rounding."""
+    alpha = acceptance_coefficients(lambda x: np.asarray(x) ** 2, 4)
+    np.testing.assert_allclose(alpha, 2 * np.pi * np.array([2 / 3, 0, 4 / 15, 0, 0]),
+                               rtol=0, atol=1e-12)
+
+
+def test_geometric_grid_has_equal_steps_in_log_r():
+    grid = CacheGrid.geometric(3.0, 300.0, n_radii=220, omega_per_ns=[0.0])
+    steps = np.diff(np.log(grid.radii_m))
+    np.testing.assert_allclose(steps, np.log(100.0) / 219, rtol=1e-12)
+    assert grid.radii_m[0] == 3.0 and grid.radii_m[-1] == pytest.approx(300.0, rel=1e-15)

@@ -15,12 +15,13 @@ documentation is not part of the PyPI package.
 | `figures/` | figures of the steps of every method, rendered from `notebooks/` by `scripts/figures.py` |
 | `computation.md` | what each number of a response means and how it is computed: orders, inactive OMs, wavelengths, tables and their checks, radial range, OM selection, the photon Monte-Carlo comparison |
 | [green-function.md](green-function.md) | the point solver `PointGreenSolver`: the RTE in frequency and k-space, the angular system and its exact tail, the inverse transform in k, order 1 in coordinate space, readout to time bins; accuracy of the presets, analytic checks |
+| [directional-tables.md](directional-tables.md) | the directional tables `DirectionalCache`: what they hold, how they are built from the angular system, interpolation in log r and its error, the key and the file, the fused apply |
 | `transport-kernel.md` | `TransportKernel` and `KernelConfig`: the glass receiver, tables, cache keys, `build()`, the order >=2 pack, `transport` (flash) and `transport_prompt`, responses, readout |
 | `receiver-first-entry.md` | geometry-only first-scattering profiles at the glass, from which the order-1 glass tables are built |
 | `receiver-surface.md` | scattered light at the glass surface: orders, preparation, data contracts and event measurements |
 | [pencil-validation.md](pencil-validation.md) | student laboratory: a directed photon, independent Monte Carlo, RTE, analytic limits, convergence and time diagnostics |
 | [halfspace.md](halfspace.md) | half-space volume reference: normal pencil beam, tissue-air Fresnel optics, external aperture, reciprocal ports, frequency/time readout, absorption sensitivity and independent validation |
-| `shower-route.md` | `lighthit.shower.ShowerTransport`, end to end |
+| `shower-route.md` | `lighthit.shower.ShowerTransport`, end to end; the axial source and the band fold of order >=2 |
 | `direct-ring.md` | order 0 of every route: central ray times the OM's solid angle (`direct_ring`); orders 1 and >=2 of the shower route from emission cells; formulas and measurements |
 | `shower-nodes.md` | option of the shower route: order 0 of an electromagnetic shower on axial vMF nodes instead of its steps; basis, projection, measurements |
 | `streamed-showers.md` | showers whose steps are not kept (`lighthit.streamed`): order 0, clock and emission cells filled step by step, the lighthit-g4 light sink, measurements |
@@ -52,15 +53,17 @@ emission_cells.py, cell_numbering.py           steps -> radiating elements -> em
 bgvd.py                                        BGVD adapter
 angular.py, green.py, single.py, readout.py    rte (docs/diagrams/rte.md): RTE in k-space,
                                                point Green function, single scattering, time bins
-cache.py, directional.py                       RTE in k-space -> cached tables
+cache.py, directional.py, rotation.py,          tables (docs/diagrams/tables.md): RTE in
+_directional_numba.py                          k-space -> cached directional tables
 transport.py (+ _flash_receiver, readout)      TransportKernel: glass receiver, tables,
                                                flash, prompt
 receiver*.py, _receiver_*.py                   first-entry (glass) tables of order 1
 direct_ring.py, _direct_ring_numba.py          order 0 at the OM sphere
 prompt.py, _prompt_numba.py, ballistic*.py     orders 0 and 1 in physical time
 emission_cells.py                              steps merged into cells
-axial_source.py, axial_fast.py                 axial source of the order >=2 basis
-shower_basis.py, _shower_basis.py, band_fold   order >=2 source basis and packs
+axial_source.py, axial_fast.py, band_fold.py  order2 (docs/diagrams/order2.md): axial source
+                                               of order >=2, band fold of its kernels
+shower_basis.py, _shower_basis.py             order >=2 source basis and packs
 shower/                                        shower route
 muon/                                          muon route
 event.py                                       several sources, laser kernel

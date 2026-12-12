@@ -187,7 +187,7 @@ steps, in the module docstring of `axial_source`:
    weights on the lattice nodes; the linear ones keep the light and its first
    moment; only occupied nodes become cells;
 4. channels (`channel_index`, `cone_harmonics`; in Numba `harmonic_layout`,
-   `real_harmonics_into`, `cone_harmonics_fast`);
+   `_directional_numba.real_harmonics_kept_into`, `cone_harmonics_fast`);
 5. sum (`cell_channels`; cell by cell `accumulate_cell_channels`).
 
 Keeping `|m| <= M` (`azimuthal_degree`) drops the azimuthal structure of the

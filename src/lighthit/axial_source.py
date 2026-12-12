@@ -264,8 +264,8 @@ def real_spherical_harmonics(degree: int, vectors: np.ndarray,
     -----
     The orders above :math:`M` are not computed, which matters for a high
     degree: at :math:`L = 32` there are 1089 harmonics, 159 of them with
-    :math:`|m| \le 2`. :func:`lighthit.axial_fast.real_harmonics_into` is the
-    same by recurrence, in Numba.
+    :math:`|m| \le 2`. The same by recurrence, in Numba:
+    :func:`lighthit._directional_numba.real_harmonics_kept_into`.
 
     Example
     -------
