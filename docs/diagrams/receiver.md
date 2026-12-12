@@ -162,6 +162,8 @@ flowchart LR
     _table_checkpoint_JoinedArrays_metadata[JoinedArrays.metadata]
     _table_checkpoint_JoinedArrays_discard[JoinedArrays.discard]
     _table_checkpoint_radial_blocks[radial_blocks]
+    _table_checkpoint_run_blocks[run_blocks]
+    _table_checkpoint_source_fingerprint[source_fingerprint]
     _table_checkpoint_signature[signature]
     _table_checkpoint_atomic_json[atomic_json]
   end
