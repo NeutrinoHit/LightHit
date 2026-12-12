@@ -12,7 +12,7 @@ from lighthit.axial_source import AxisFrame  # noqa: E402
 from lighthit.band_fold import BandFold, fold_bundle, zero_frequency  # noqa: E402
 from lighthit.basis_response import response_two_fields  # noqa: E402
 from lighthit.shower.ge2 import apply_folded, collapse, delay_groups, node_sources  # noqa: E402
-from lighthit.spectral_hybrid import band_bundle, band_field  # noqa: E402
+from lighthit.spectral_bands import band_bundle, band_field  # noqa: E402
 
 from test_prompt import config, detector, spectral_medium  # noqa: E402
 
@@ -120,7 +120,18 @@ def test_collapse_of_coincident_points_is_exact(kernel):
 def test_the_predictor_of_a_point_like_shower_is_the_directional_kernel_of_a_point(kernel):
     """1 mm of track: the predictor (one point per cube) equals the exact basis
     and the per-band directional kernels of one point at the frame centre that
-    carries all channels of the basis."""
+    carries all channels of the basis.
+
+    The basis of the step has five points, on the slices within 0.5 m of it
+    (cubic axial weights); the predictor moves them to three cube centroids,
+    the point to one. Moving a point by dz changes its response at second
+    order, (dz/r)^2: with dz <= 0.25 m (centroids) and 0.5 m (point) and the
+    OMs at r >= 28 m that is at most 8e-5 and 3e-4; measured 3.4e-5 and
+    1.9e-4, hence rtol 1e-4 and 3e-4. The point is checked once more against
+    the directional tables themselves, fitted afresh from the cache in double
+    precision without the store: they agree to the ``complex64`` rounding of
+    the store (measured 3.5e-8)."""
+    from lighthit._directional_numba import PreparedDirectionalKernel
     steps = replace(lh.CherenkovTrack.centered([12.0, 3.0, 0.0], [0.3, 0.2, 0.93], 1e-3)
                     .to_elements(step_m=2.5e-4), cone_model="spectral")
     fold = BandFold.of(kernel, rank=4)
@@ -148,4 +159,14 @@ def test_the_predictor_of_a_point_like_shower_is_the_directional_kernel_of_a_poi
         first_scale=np.ones(1), second_scale=np.zeros(1),
         out_scale=np.asarray(detector_.effective_area_m2, float)[None, :],
         frequencies=slice(0, 1))[0].real for band, item in zip(fold.bands, points))
-    np.testing.assert_allclose(predicted, point, rtol=2e-4)
+    np.testing.assert_allclose(predicted, point, rtol=3e-4)
+    # the same point through the directional tables, without the store
+    direct = 0.0
+    for band, item in zip(fold.bands, points):
+        cache = kernel._directional_cache_for(float(kernel.wavelength.wavelength_nm[band]))
+        table = PreparedDirectionalKernel.from_cache(cache, degree=int(kernel.config.source_degree),
+                                                     frequency_indices=[0])
+        direct = direct + np.asarray(detector_.effective_area_m2, float) * table.apply(
+            item, detector_.positions_m, -detector_.orientations, kernel.acceptance()["alpha"],
+            source_omega_per_ns=np.zeros(1), ge2_only=True)[0, :, 1].real
+    np.testing.assert_allclose(direct, point, rtol=1e-6)

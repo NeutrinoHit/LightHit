@@ -18,10 +18,11 @@ Notation
 =================================  ==============================  =========================
 symbol                             name in the code                unit
 =================================  ==============================  =========================
-:math:`b`                          wavelength node, ``lam``        1
+:math:`b`                          wavelength node, ``band``       1
 :math:`j`                          radial interval                 1
 :math:`\ell`                       source degree, :math:`\le L_s`  1
-:math:`P = (\lambda, \mu)`         pair of the coupling table      1
+:math:`P = (\lambda, |\nu|)`       pair of the coupling table,     1
+                                   ``pair_lambda``, ``pair_mu``
 :math:`q`                          power of the cubic, highest     1
                                    first
 :math:`w`                          frequency, ``omega[w]``         rad/ns
@@ -103,7 +104,8 @@ PACK_SCHEMA = "lighthit/ge2-kernel-pack/1"
 #: Storage type of the coefficients: half the memory of ``complex128``; the
 #: response evaluates in double precision. Against ``complex128`` it changed
 #: the order :math:`\ge 2` bins of a 10 GeV Geant4 electron by 6.0e-7 (L1)
-#: and an OM charge by at most 7.0e-6 (``scripts/shower_ge2_settings.py``).
+#: and the charge of an OM by at most 5.7e-6 (nine OMs with a positive charge of at
+#: least 1e-2 of the largest, ``scripts/shower_ge2_settings.py``).
 DEFAULT_DTYPE = np.complex64
 
 #: Fewest frequencies a route may take: the readout interpolates the spectrum
@@ -424,7 +426,7 @@ class Ge2KernelStore:
         from ._directional_numba import PreparedDirectionalKernel
         wavelengths = kernel.wavelength.wavelength_nm
         coefficients, absorption, speed = None, [], []
-        for lam, wavelength in enumerate(wavelengths):
+        for band, wavelength in enumerate(wavelengths):
             cache = kernel._directional_cache_for(float(wavelength))
             full = PreparedDirectionalKernel.from_cache(
                 cache, degree=int(kernel.config.source_degree),
@@ -442,7 +444,7 @@ class Ge2KernelStore:
             elif (not np.array_equal(full.log_r, shared["log_r"])
                   or full.radial_phase != shared["phase"]):
                 raise ValueError("wavelength caches differ in their radial grid")
-            coefficients[lam] = full.coefficients[:, :, :, :, 1, :]
+            coefficients[band] = full.coefficients[:, :, :, :, 1, :]
             absorption.append(full.absorption_per_m)
             speed.append(full.speed_m_per_ns)
             full = cache = None
@@ -492,9 +494,9 @@ class Ge2KernelStore:
         if compact is not None:
             self._check_receiver_boundary(kernel, compact)
         bundle = compact if compact is not None else self.bundle(kernel, indices)
-        lam = int(np.flatnonzero(np.isclose(kernel.wavelength.wavelength_nm,
-                                            float(wavelength_nm), rtol=0, atol=1e-9))[0])
-        coefficients = bundle["coefficients"][lam]
+        band = int(np.flatnonzero(np.isclose(kernel.wavelength.wavelength_nm,
+                                             float(wavelength_nm), rtol=0, atol=1e-9))[0])
+        coefficients = bundle["coefficients"][band]
         omega = bundle["omega"]
         if frequencies is not None and compact is None:
             coefficients = coefficients[..., frequencies]
@@ -507,8 +509,8 @@ class Ge2KernelStore:
             degree=int(bundle["degree"]), acceptance_degree=int(bundle["acceptance_degree"]),
             pair_lambda=bundle["pair_lambda"], pair_mu=bundle["pair_mu"],
             omega_per_ns=np.asarray(omega), log_r=bundle["log_r"], coefficients=view,
-            absorption_per_m=float(bundle["absorption"][lam]),
-            speed_m_per_ns=float(bundle["speed"][lam]), radial_phase=str(bundle["phase"]))
+            absorption_per_m=float(bundle["absorption"][band]),
+            speed_m_per_ns=float(bundle["speed"][band]), radial_phase=str(bundle["phase"]))
 
     def save(self, directory: str | Path) -> None:
         """Write every bundle as ``<n>.npy`` and the index ``pack.json`` into ``directory``.

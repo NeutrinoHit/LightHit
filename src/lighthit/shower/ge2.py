@@ -21,12 +21,12 @@ Notation
 =================================  ======================================  ==================
 symbol                             name in the code                        unit
 =================================  ======================================  ==================
-:math:`j`                          node band (``fold.bands``)              1
-:math:`a_j`                        ``fold.scale[j]``, :math:`w_j\eta_j`     nm
-:math:`\tilde K_j`                 folded kernel of node :math:`j`, per    m\ :sup:`-2`
+:math:`b`                          node band (``fold.bands``)              1
+:math:`a_b`                        ``fold.scale[b]``, :math:`w_b\eta_b`     nm
+:math:`\tilde K_b`                 folded kernel of node :math:`b`, per    m\ :sup:`-2`
                                    photon and unit area
-:math:`A_{j,p}`                    channels of point :math:`p`, times      photons
-                                   :math:`a_j`
+:math:`A_{b,p}`                    channels of point :math:`p`, times      photons
+                                   :math:`a_b`
 :math:`S_d`                        effective area of OM :math:`d`          m\ :sup:`2`
 :math:`h_c`                        ``cell_m`` of :func:`collapse`          m
 :math:`(\mathbf x_0, t_0)`         start of the earliest step              m, ns
@@ -48,19 +48,19 @@ Method
    clock shift, and the steps whose light cannot reach the window add only
    to the charge.
 2. **Node sources** (:func:`node_sources`): the basis of each node band
-   :math:`j`, compiled as in the per-band route (threshold, cone and yield of
-   band :math:`j`, :func:`lighthit.spectral_hybrid.band_field`; stencils on
+   :math:`b`, compiled as in the per-band route (threshold, cone and yield of
+   band :math:`b`, :func:`lighthit.spectral_bands.band_field`; stencils on
    the shower axis; a slice within :math:`\rho_{thin}` =
    ``ShowerBasis.stencil_threshold_m`` = 0.03 m rms of the axis keeps one
-   point), times :math:`a_j`.
+   point), times :math:`a_b`.
 3. **Predictor** (:func:`collapse`): the zero-frequency channels summed in
    cubes of side :math:`h_c` (``ShowerConfig.predictor_cell_m`` = 2 m), one
-   point per cube at the centroid of :math:`|A_{j,p,00}|`.
+   point per cube at the centroid of :math:`|A_{b,p,00}|`.
 4. **Response** (:func:`apply_folded`):
 
    .. math::
-       N_d(\omega) = S_d \sum_j \sum_p \tilde K_j(\mathbf x_d - \mathbf x_p,
-       \omega) \cdot A_{j,p}(\omega),
+       N_d(\omega) = S_d \sum_b \sum_p \tilde K_b(\mathbf x_d - \mathbf x_p,
+       \omega) \cdot A_{b,p}(\omega),
 
    one geometry per pair when the node bands share their points.
 
@@ -73,9 +73,12 @@ its prediction, every OM gets the exact charge.
 
 Measured on a Geant4 electron of 10 GeV in synthetic water
 (``scripts/shower_ge2_settings.py``): with :math:`h_c` = 2 m the predictor
-has 10 points and the exact charge of the twelve OMs is 0.81 to 1.08 times
-the predicted one (0.87 to 1.04 with 0.5 m and 33 points), well inside the
-factor 2; the effect of :math:`\rho_{thin}` is given at
+has 10 points and the exact charge is 0.986 to 1.080 times the predicted one
+(0.994 to 1.037 with 0.5 m and 33 points), well inside the factor 2. Counted
+are the nine of twelve OMs with a positive order :math:`\ge 2` charge of at
+least 1e-2 of the largest; the coarse tables of the measurement
+(:math:`L = 6`) give the three others a negative or nearly vanishing charge.
+The effect of :math:`\rho_{thin}` is given at
 ``ShowerBasis.stencil_threshold_m``. The fold against the per-band sum:
 :mod:`lighthit.band_fold`. The figures of the steps: docs/shower-route.md,
 "Order >=2 step by step".
@@ -91,7 +94,7 @@ import numpy as np
 from ..axial_slices import compile_axial_slices
 from ..basis_response import response_per_band
 from ..constants import C_VACUUM_M_PER_NS
-from ..spectral_hybrid import band_field
+from ..spectral_bands import band_field
 
 if TYPE_CHECKING:
     from ..axial_source import AxialSource, AxisFrame
@@ -210,7 +213,7 @@ def delay_groups(elements: SpectralLightElements, *, prompt_delay_ns: float, cel
 
 def node_sources(kernel: TransportKernel, elements: SpectralLightElements, *, basis: ShowerBasis,
                  fold: BandFold, omega_per_ns: np.ndarray, frame: AxisFrame) -> list[AxialSource]:
-    r"""Step 2: the axial-slice basis of every node band :math:`j`, times :math:`a_j`.
+    r"""Step 2: the axial-slice basis of every node band :math:`b`, times :math:`a_b`.
 
     Each band has its own threshold, cone, yield and thin-slice centroids,
     so the point sets of the bands may differ slightly; the stencils sit on
@@ -283,7 +286,7 @@ def collapse(sources: list[AxialSource], cell_m: float) -> list[AxialSource]:
     The points of each source are grouped by
     :math:`\lfloor (z, \mathbf t)/h_c \rfloor` in the shower frame; a cube
     keeps the sum of its channels at the centroid of the weights
-    :math:`|A_{j,p,00}|` (equal weights when they all vanish). Exact for a
+    :math:`|A_{b,p,00}|` (equal weights when they all vanish). Exact for a
     source whose points share one cube and one position.
 
     Parameters
@@ -336,10 +339,10 @@ def apply_folded(folded: dict, sources: list[AxialSource], *, receivers_m: np.nd
     r"""Step 4: the order :math:`\ge 2` spectrum of the node sources with the folded kernels.
 
     .. math::
-        N_d(\omega) = S_d \sum_j \sum_p \tilde K_j(\mathbf x_d - \mathbf x_p, \omega)
-        \cdot A_{j,p}(\omega),
+        N_d(\omega) = S_d \sum_b \sum_p \tilde K_b(\mathbf x_d - \mathbf x_p, \omega)
+        \cdot A_{b,p}(\omega),
 
-    the sources already carrying :math:`a_j`. When all node bands have the
+    the sources already carrying :math:`a_b`. When all node bands have the
     same points, one geometry per pair serves them
     (:func:`lighthit.basis_response.response_per_band`); otherwise each band
     is applied alone.
@@ -367,10 +370,31 @@ def apply_folded(folded: dict, sources: list[AxialSource], *, receivers_m: np.nd
 
     Example
     -------
-    >>> apply_folded({"omega": np.zeros(3)}, [], receivers_m=np.zeros((0, 3)),
-    ...              look_directions=np.zeros((0, 3)), alpha=np.ones(1), area_m2=np.zeros(0),
-    ...              radial_window_m=(1.0, 2.0)).shape
-    (3, 0)
+    A 2 m track of spectral cones and one OM 10 m away
+    (:func:`lighthit.ge2_kernel_store.example_ge2_kernel`), folded on both of
+    its wavelength nodes: the charge is that of the two bands applied one by
+    one (the example of :func:`lighthit.spectral_hybrid.zero_frequency_pass`).
+
+    >>> from dataclasses import replace
+    >>> from lighthit.axial_source import AxisFrame
+    >>> from lighthit.band_fold import BandFold, fold_bundle
+    >>> from lighthit.ge2_kernel_store import example_ge2_kernel
+    >>> from lighthit.shower_basis import ShowerBasis
+    >>> from lighthit.sources import CherenkovTrack
+    >>> kernel = example_ge2_kernel()
+    >>> fold = BandFold.of(kernel, rank=2)
+    >>> folded = fold_bundle(kernel.ge2_kernel_store().bundle(kernel, [0, 1, 2]), fold)
+    >>> steps = replace(CherenkovTrack([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], 2.0).to_elements(step_m=0.5),
+    ...                 cone_model="spectral")
+    >>> frame = AxisFrame.of(steps.field(0, phase_index=float(np.max(fold.phase_index))))
+    >>> sources = node_sources(kernel, steps, basis=ShowerBasis(), fold=fold,
+    ...                        omega_per_ns=kernel.config.omega_per_ns, frame=frame)
+    >>> oms = kernel.detector
+    >>> spectrum = apply_folded(folded, sources, receivers_m=oms.positions_m,
+    ...                         look_directions=-oms.orientations, alpha=kernel.acceptance()["alpha"],
+    ...                         area_m2=np.full(1, 0.15), radial_window_m=(2.0, 20.0))
+    >>> spectrum.shape, round(float(spectrum[0, 0].real), 4)
+    ((3, 1), 0.0526)
     """
     if not len(receivers_m):
         return np.zeros((len(folded["omega"]), 0), complex)

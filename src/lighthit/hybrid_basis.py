@@ -18,8 +18,8 @@ addition
 =======================================  ===================================  =================
 symbol                                   name in the code                     unit
 =======================================  ===================================  =================
-:math:`k`                                wavelength node                      1
-:math:`w_k,\ \eta_k,\ n_k`               quadrature weight, OM efficiency,    nm, 1, 1
+:math:`b`                                wavelength node                      1
+:math:`w_b,\ \eta_b,\ n_b`               quadrature weight, OM efficiency,    nm, 1, 1
                                          phase index
 :math:`A^{(0)}_{p,\ell m}, A^{(2)}`      channels of the yield fields         photons
                                          :math:`c_0`, :math:`c_2`
@@ -45,8 +45,8 @@ frozen cones (one angle for all wavelengths, ``cone_model="frozen"``) runs
    reach, summed over the wavelength nodes,
 
    .. math::
-       q^{(\ge 2)}_d = \sum_k w_k \eta_k S_d \sum_p \Bigl(
-           \frac{A^{(0)}_p}{\lambda_k^2} - \frac{A^{(2)}_p}{\lambda_k^2 n_k^2}\Bigr) \cdot K_{k,dp}(0)
+       q^{(\ge 2)}_d = \sum_b w_b \eta_b S_d \sum_p \Bigl(
+           \frac{A^{(0)}_p}{\lambda_b^2} - \frac{A^{(2)}_p}{\lambda_b^2 n_b^2}\Bigr) \cdot K_{b,dp}(0)
 
    (:func:`lighthit.basis_response.response_two_fields`).
 6. **Orders 0 and 1** by the prompt, with :math:`q^{(\ge 2)}` added to its
@@ -106,7 +106,9 @@ def transport_hybrid_basis(kernel: TransportKernel, source: G4Shower | Synthetic
     prompt_config : lighthit.prompt.PromptConfig, optional
         Orders 0 and 1; the prompt's default when None.
     store : lighthit.ge2_kernel_store.Ge2KernelStore, optional
-        ``kernel.ge2_kernel_store()`` when None.
+        ``kernel.ge2_kernel_store()`` when None, for both cone models (before
+        the rewrite the frozen-cone route failed on None,
+        ``tests/test_hybrid_basis.py``).
     representation : str
         ``"basis"`` (:func:`lighthit.axial_slices.compile_axial_slices`) or
         ``"cells"``: the cloud-in-cell lattice of ``KernelConfig.cell_m``
@@ -128,8 +130,19 @@ def transport_hybrid_basis(kernel: TransportKernel, source: G4Shower | Synthetic
 
     Example
     -------
+    Orders 0 and 1 need the first-entry tables of a data bundle, whose build
+    takes minutes; the call is therefore not run here (it is run in
+    ``tests/test_hybrid_basis.py`` on small tables):
+
+    >>> kernel = model.kernel(config)  # README.md, "Tables"  # doctest: +SKIP
+    >>> response = transport_hybrid_basis(kernel, shower, ShowerBasis())  # doctest: +SKIP
+    >>> response.method, response.charge_components_pe.shape == (len(kernel.detector), 3)  # doctest: +SKIP
+    ('hybrid-basis', True)
+
+    A source that is not a shower is refused before any table is read:
+
     >>> from lighthit.ge2_kernel_store import example_ge2_kernel
-    >>> transport_hybrid_basis(example_ge2_kernel(), lh_source := None, ShowerBasis())
+    >>> transport_hybrid_basis(example_ge2_kernel(), None, ShowerBasis())
     Traceback (most recent call last):
     ...
     TypeError: the shower basis requires a shower source
@@ -252,10 +265,16 @@ def frozen_cone_hybrid(kernel: TransportKernel, source: G4Shower | SyntheticShow
 
     Example
     -------
-    The route needs the first-entry tables of order 1: ``tests/test_hybrid_basis.py``.
+    Orders 0 and 1 need the first-entry tables of a data bundle, whose build
+    takes minutes; the call is therefore not run here (it is run in
+    ``tests/test_hybrid_basis.py`` on small tables):
 
-    >>> frozen_cone_hybrid.__name__
-    'frozen_cone_hybrid'
+    >>> kernel = model.kernel(config)  # README.md, "Tables"  # doctest: +SKIP
+    >>> response = frozen_cone_hybrid(  # doctest: +SKIP
+    ...     kernel, shower, elements=shower.elements, basis=ShowerBasis(), frequency_nodes=65,
+    ...     prompt_config=None, store=kernel.ge2_kernel_store(), representation="basis")
+    >>> response.method  # doctest: +SKIP
+    'hybrid-basis'
     """
     from .transport import HybridTransportResponse  # the response type of the routes' layer
     began = perf_counter()
@@ -368,6 +387,9 @@ def frozen_cone_hybrid(kernel: TransportKernel, source: G4Shower | SyntheticShow
 
     # 9. bins: prompt orders 0 and 1, order >= 2 from its spectrum
     stage = perf_counter()
+    # omega = 0: the charge pass of step 5 (every reachable OM; the spectrum
+    # pass covers the active OMs only), so the bins and the reported charge
+    # of order >= 2 agree for every OM
     spectrum[0] = charge[:, 2]
     if not np.all(prompt.computed[active]):
         raise ValueError("prompt did not compute every hybrid-active OM")

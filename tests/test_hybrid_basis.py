@@ -1,5 +1,5 @@
 """Prompt orders 0 and 1 with order >=2 on the axial-slice basis (lighthit.hybrid_basis,
-lighthit.spectral_hybrid, lighthit.hybrid_orders).
+lighthit.spectral_hybrid, lighthit.spectral_bands, lighthit.hybrid_orders).
 
 Synthetic inputs only; measured Geant4 accuracy is in docs/accuracy.md.
 """
@@ -399,7 +399,7 @@ def test_spectral_cone_basis_matches_two_band_hybrid(tmp_path, prompt_glass):
 
 def test_spectral_fusion_keeps_wavelength_dependent_point_exceptions(tmp_path, monkeypatch,
                                                                      prompt_glass):
-    import lighthit.spectral_hybrid as spectral_module
+    import lighthit.spectral_bands as spectral_module
     original = spectral_module.compile_axial_slices
     def shifted(field, *args, **kwargs):
         compiled = original(field, *args, **kwargs)
@@ -534,6 +534,29 @@ def test_a_source_without_order_2_light_gives_the_prompt_result(small_kernel, co
                                   prompt.bins_orders_pe[active])
     np.testing.assert_array_equal(response.components_pe[:, :, 2], 0.0)
     np.testing.assert_array_equal(response.spectrum_ge2_pe, 0.0)
+
+
+def test_frozen_cones_without_a_store_use_the_kernels_store(tmp_path, prompt_glass_one_band,
+                                                             small_kernel):
+    """The store omitted on a fresh kernel: the route takes kernel.ge2_kernel_store()
+    (before the rewrite the frozen route failed on store=None) and gives the
+    result of the store passed explicitly, bit for bit."""
+    from lighthit.hybrid_basis import transport_hybrid_basis
+    from lighthit.model import WavelengthQuadrature
+    fresh = lh.TransportKernel(
+        spectral_medium(), detector(count=10),
+        config(tmp_path, omega_per_ns=np.linspace(0., 1.2, 17), threshold_pe=0.0,
+               azimuthal_degree=2, first_entry_tables=prompt_glass_one_band))
+    fresh.wavelength = WavelengthQuadrature(small_kernel.wavelength.wavelength_nm.copy(),
+                                            small_kernel.wavelength.weight_nm.copy())
+    source = shower(elements=60)
+    assert source.elements.cone_model != "spectral"
+    omitted = transport_hybrid_basis(fresh, source, lh.ShowerBasis(), frequency_nodes=17)
+    assert len(fresh.ge2_kernel_store()) == 1
+    explicit = transport_hybrid_basis(small_kernel, source, lh.ShowerBasis(), frequency_nodes=17,
+                                      store=small_kernel.ge2_kernel_store())
+    np.testing.assert_array_equal(omitted.components_pe, explicit.components_pe)
+    np.testing.assert_array_equal(omitted.spectrum_ge2_pe, explicit.spectrum_ge2_pe)
 
 
 def test_readout_origin_is_common_for_a_compact_source_and_local_for_a_long_one():

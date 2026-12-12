@@ -3,8 +3,8 @@ r"""What the settings of order >=2 on the shower route are worth: thin slices, p
 The shower is a Geant4 electron of 10 GeV (``lighthit-g4``, seed 1) from the
 origin along :math:`(0.35, -0.20, 0.915)`. The water and the OMs are those of
 :func:`lighthit.direct_ring.example_kernel` (synthetic water, OMs that
-accept every direction); twelve OMs lie 10-50 m from the shower maximum, at
-0, 45, 90 and 135 degrees from the axis. The order >=2 tables have eight
+accept every direction); twelve OMs lie 10-50 m from the point 2.5 m along
+the axis, at 0, 45, 90 and 135 degrees from the axis. The order >=2 tables have eight
 wavelength nodes, degrees :math:`L = L_s = 6`, :math:`M = 2`, 65 frequencies
 up to 1.2 rad/ns and 24 radii from 3 to 60 m. The node bands are those of
 ``BandFold.of(kernel, rank=3)``, the bins 2 ns wide from -10 ns to 290 ns
@@ -19,15 +19,27 @@ Printed:
    0.1 m: points of the first node band, time of :func:`node_sources` (all
    frequencies), and order >=2 against :math:`\rho_{thin} = 0`: the bin L1
    (summed over the OMs, over the summed bins) and the largest relative
-   change of an OM charge among the OMs with at least 1e-3 of the largest
-   charge, with the distance and angle of that OM.
+   change of the charge of a *counted* OM, with the distance and angle of
+   that OM. Counted are the OMs whose order >=2 charge is positive and at
+   least ``COUNTED_SHARE`` = 1e-2 of the largest: the coarse tables of this
+   measurement (:math:`L = 6` for scattering with :math:`g = 0.9`) give the
+   OMs on the axis a negative or a nearly vanishing charge, and a relative
+   change of such a charge measures the tables. The OMs left out are listed.
 2. ``ShowerConfig.predictor_cell_m`` :math:`h_c` = 0.5, 1, 2 and 4 m:
-   collapsed points and the range of exact over predicted charge.
+   collapsed points and the range of exact over predicted charge on the
+   counted OMs.
 3. The store in ``complex64`` against ``complex128``: bin L1 and largest
-   relative change of an OM charge.
+   relative change of the charge of a counted OM.
 4. ``TAIL_MARGIN``: with the window cut at 20 m, the far-light estimate of
    every OM over the order >=2 charge that the tables give for the points
-   beyond 20 m (window 20-60 m), smallest and largest.
+   beyond 20 m (window 20-60 m), per OM; the smallest and largest ratio over
+   the OMs whose far light is positive, and the smallest ratio without the
+   margin (estimate over :math:`F`). An OM whose far light from the tables
+   is zero or negative has no ratio; it is listed with its values.
+
+The centre of the OM layout, ``CENTRE_M`` = 2.5 m along the axis, is
+compared with the shower: the script prints the depth of the 0.25 m slice of
+the axis with the most light (:math:`c_0`) of the steps.
 
     PYTHONPATH=src:<lighthit-g4>/src:<lighthit-g4>/.work/pydeps python scripts/shower_ge2_settings.py
 """
@@ -45,7 +57,7 @@ from lighthit.band_fold import BandFold, fold_bundle, zero_frequency
 from lighthit.direct_ring import example_kernel
 from lighthit.ge2_kernel_store import Ge2KernelStore
 from lighthit.hybrid_orders import ge2_bins, readout_origins
-from lighthit.radial_tail import radial_window_counts, spectral_attenuation
+from lighthit.radial_tail import TAIL_MARGIN, radial_window_counts, spectral_attenuation
 from lighthit.shower.api import READOUT_PER_NS
 from lighthit.shower_basis import ShowerBasis
 from lighthit.sources import G4Shower
@@ -53,8 +65,12 @@ from lighthit.transport import TransportKernel
 
 ENERGY_GEV = 10.0
 DIRECTION = np.array([0.35, -0.20, 0.915]) / np.linalg.norm([0.35, -0.20, 0.915])
-#: Shower maximum of a 10 GeV electron, about 2.5 m along the axis.
-MAXIMUM_M = 2.5
+#: Centre of the OM layout on the axis, m: past the 0.25 m slice with the
+#: most light of this electron, 1.25-1.50 m (printed by the script), within
+#: the light of the shower.
+CENTRE_M = 2.5
+#: Share of the largest order >=2 charge from which an OM is counted.
+COUNTED_SHARE = 1e-2
 DISTANCES_M = (10.0, 20.0, 35.0, 50.0)
 ANGLES_DEG = (0.0, 45.0, 90.0, 135.0)
 RADIAL_RANGE_M = (3.0, 60.0)
@@ -74,7 +90,7 @@ def oms() -> np.ndarray:
     """Twelve OM positions: three distances at each of four angles from the axis."""
     normal = np.cross(DIRECTION, [1.0, 0.0, 0.0])
     normal /= np.linalg.norm(normal)
-    centre = MAXIMUM_M * DIRECTION
+    centre = CENTRE_M * DIRECTION
     positions = []
     for number, angle in enumerate(np.radians(ANGLES_DEG)):
         for distance in DISTANCES_M[number % 2:number % 2 + 3]:
@@ -108,21 +124,29 @@ def l1(bins, reference) -> float:
     return float(np.abs(bins - reference).sum() / np.abs(reference).sum())
 
 
+def counted(reference) -> np.ndarray:
+    """The OMs with a positive charge of at least ``COUNTED_SHARE`` of the largest."""
+    return reference >= COUNTED_SHARE * reference.max()
+
+
+def place(om: int) -> str:
+    """Distance from the centre of the layout and angle from the axis of an OM."""
+    offset = oms()[om] - CENTRE_M * DIRECTION
+    angle = np.degrees(np.arccos(offset @ DIRECTION / np.linalg.norm(offset)))
+    return f"{np.linalg.norm(offset):.0f} m, {angle:.0f} deg"
+
+
 def worst(charge, reference) -> float:
-    """Largest relative change of an OM charge among the OMs with 1e-3 of the largest charge."""
-    seen = np.abs(reference) >= 1e-3 * np.abs(reference).max()
+    """Largest relative change of the charge of a counted OM."""
+    seen = counted(reference)
     return float(np.max(np.abs(charge[seen] / reference[seen] - 1)))
 
 
 def worst_om(charge, reference) -> str:
-    """Distance and angle from the axis of the OM of :func:`worst`, and its share of the largest charge."""
-    seen = np.abs(reference) >= 1e-3 * np.abs(reference).max()
-    change = np.where(seen, np.abs(charge / reference - 1), -1.0)
+    """Place of the OM of :func:`worst` and its share of the largest charge."""
+    change = np.where(counted(reference), np.abs(charge / reference - 1), -1.0)
     om = int(np.argmax(change))
-    offset = oms()[om] - MAXIMUM_M * DIRECTION
-    angle = np.degrees(np.arccos(offset @ DIRECTION / np.linalg.norm(offset)))
-    return (f"OM at {np.linalg.norm(offset):.0f} m, {angle:.0f} deg, "
-            f"{reference[om] / np.abs(reference).max():.2f} of the largest charge")
+    return f"OM at {place(om)}, {reference[om] / reference.max():.2f} of the largest charge"
 
 
 def main() -> None:
@@ -145,6 +169,12 @@ def main() -> None:
                                   radial_high_m=RADIAL_RANGE_M[1],
                                   relative_time_edges_ns=edges).time_origin_ns
         print(f"{len(steps)} steps above threshold, node bands {fold.bands}")
+        depth = (steps.start_m + 0.5 * steps.length_m[:, None] * steps.direction) @ DIRECTION
+        light, slice_edges = np.histogram(depth, bins=np.arange(-1.0, 20.0, 0.25),
+                                          weights=steps.coefficient0)
+        brightest = int(np.argmax(light))
+        print(f"most light in the slice {slice_edges[brightest]:.2f}-{slice_edges[brightest + 1]:.2f} m "
+              f"of the axis (CENTRE_M = {CENTRE_M} m)")
         stores = {}
         folded = {}
         for dtype in (np.complex64, np.complex128):
@@ -162,8 +192,12 @@ def main() -> None:
                             time_origin_ns=origins, relative_time_edges_ns=edges)
             return Response(sources=sources, seconds=seconds, charge_pe=spectrum[0].real, bins_pe=bins)
 
-        print("\n1. thin slices: rho_thin (m), points, node_sources (s), bin L1, worst OM charge")
         reference = response(ShowerBasis(stencil_threshold_m=0.0))
+        left_out = np.flatnonzero(~counted(reference.charge_pe))
+        print(f"OMs not counted (charge below {COUNTED_SHARE:g} of the largest, "
+              f"{reference.charge_pe.max():.3f} pe): "
+              + "; ".join(f"{place(om)}: {reference.charge_pe[om]:+.4f} pe" for om in left_out))
+        print("\n1. thin slices: rho_thin (m), points, node_sources (s), bin L1, worst counted OM charge")
         for rho in (0.0, 0.03, 0.1):
             result = response(ShowerBasis(stencil_threshold_m=rho))
             print(f"   {rho:5.2f} {len(result.sources[0].z_m):7d} {result.seconds:7.2f} "
@@ -178,10 +212,10 @@ def main() -> None:
         for cell in (0.5, 1.0, 2.0, 4.0):
             collapsed = ge2.collapse(sources, cell)
             predicted = ge2.apply_folded(zero, collapsed, **arguments)[0].real
-            ratio = exact / predicted
+            ratio = (exact / predicted)[counted(exact)]
             print(f"   {cell:4.1f} {len(collapsed[0].z_m):6d} {ratio.min():.4f} {ratio.max():.4f}")
 
-        print("\n3. store precision: complex64 against complex128, bin L1, worst OM charge")
+        print("\n3. store precision: complex64 against complex128, bin L1, worst counted OM charge")
         single = response(ShowerBasis())
         double = response(ShowerBasis(), np.complex128)
         print(f"   {l1(single.bins_pe, double.bins_pe):.2e} {worst(single.charge_pe, double.charge_pe):.2e}")
@@ -199,9 +233,12 @@ def main() -> None:
                 efficiency=float(efficiency[band])).tail_pe
         far_arguments = dict(arguments, radial_window_m=(CUT_M, RADIAL_RANGE_M[1]))
         far_light = ge2.apply_folded(zero, sources, **far_arguments)[0].real
+        for om in range(len(positions)):
+            print(f"   OM at {place(om)}: estimate {tail[om]:.3e} pe, tables {far_light[om]:+.3e} pe")
         seen = far_light > 0
         ratio = tail[seen] / far_light[seen]
-        print(f"   {int(seen.sum())} OMs with far light: {ratio.min():.1f} {ratio.max():.1f}")
+        print(f"   {int(seen.sum())} OMs with positive far light: estimate/tables {ratio.min():.2f} "
+              f"to {ratio.max():.1f}; without the margin from {ratio.min() / TAIL_MARGIN:.2f}")
 
 
 if __name__ == "__main__":

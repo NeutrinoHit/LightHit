@@ -10,7 +10,7 @@ with explicit tables. Modules: `shower/api.py`, `shower/ge2.py`,
 `basis_screen.py`, `shower_basis.py`, `ge2_kernel_store.py`, `radial_tail.py`,
 `near_field.py`, `band_fold.py`. The per-band reference of order >=2 with the
 prompt orders (`transport_hybrid_basis`): `hybrid_basis.py`,
-`spectral_hybrid.py`, `hybrid_orders.py`.
+`spectral_hybrid.py`, `spectral_bands.py`, `hybrid_orders.py`.
 
 ## Tables
 
@@ -316,33 +316,62 @@ Classes and calls of the modules: [diagrams/order2.md](diagrams/order2.md).
 electron of 10 GeV (`lighthit-g4`, spectral cones) in the synthetic water and
 OMs of `direct_ring.example_kernel` (8 wavelength nodes, `L = L_s = 6`,
 `|m| <= 2`, 65 frequencies up to 1.2 rad/ns, 24 radii from 3 to 60 m), with
-twelve OMs 10-50 m from the shower maximum at 0-135 degrees from the axis,
-and draws every step with `lighthit.figures.shower_ge2`
+twelve OMs 10-50 m from the point 2.5 m along the axis at 0-135 degrees
+from the axis, and draws every step with `lighthit.figures.shower_ge2`
 (`scripts/figures.py shower_ge2`):
 
 | Step | Figure |
 |---|---|
-| 2. basis points of the three node bands | ![](figures/shower_ge2/01-node-points.png) |
-| 3. predictor, one point per 2 m cube | ![](figures/shower_ge2/02-predictor-cubes.png) |
-| 3. exact over predicted charge per OM | ![](figures/shower_ge2/03-predicted-charge.png) |
-| 4. time profiles of the three OMs at 45 degrees, node bands against every band | ![](figures/shower_ge2/04-time-profiles.png) |
+| 1. delay of the steps behind the light front | ![](figures/shower_ge2/01-step-delays.png) |
+| 2. basis points of the three node bands | ![](figures/shower_ge2/02-node-points.png) |
+| 3. predictor, one point per 2 m cube | ![](figures/shower_ge2/03-predictor-cubes.png) |
+| 3. exact over predicted charge per OM (open: OMs left out, see below) | ![](figures/shower_ge2/04-predicted-charge.png) |
+| 4. time profiles of the three OMs at 45 degrees, node bands against every band | ![](figures/shower_ge2/05-time-profiles.png) |
 
-The node bands give the time profile of every band compiled and applied with
-its own kernel (`transport_hybrid_basis`, the per-band reference) to the fold
-residual of `band_fold.py`. The notebook's tables are coarse (`L = 6`): on
-the axis they give a negative order >=2 charge and the bins ring around the
-cut at 1.2 rad/ns; both ways share the tables, so the comparison holds on
-every OM.
+Step 4 compares the bins of the node bands with folded kernels with those
+of every band compiled and applied with its own kernel; the notebook prints
+the bin L1 of every OM. The notebook's tables are coarse (synthetic water
+with `g = 0.9`, `L = 6`, `k_max` = 2/m), with three artifacts that both ways
+share:
+
+* The OMs on the axis at 10 m and 20 m get a negative order >=2 charge at
+  omega = 0; the one at 35 m about 1 % of the largest. The charge is far from
+  converged in the degree: for one point 20 m from an OM at 45 degrees it is
+  4.10, 5.16 and 5.80 (units of the point) at `L = L_s` = 6, 10 and 14.
+* The bins oscillate with a period of about 20 ns, and light arrives before
+  the readout origin (-10 to 0 ns), which no scattered photon can do at 45
+  degrees: 32 % of the bins of one point 20 m away lie before the front.
+  Neither changes with frequencies up to 2.4 rad/ns, degrees up to 14 or 48
+  radial nodes; both change with the cut of the spatial Fourier transform of
+  the RTE tables, `k_max`: at 4/m the share before the front falls to 16 %
+  at 20 m and from 12 % to 0 % at 35 m.
+* The sum of the bins (the light inside the window with the negative lobes)
+  differs from the omega = 0 charge; the notebook prints both.
+
+These were measured on one point source by
+`PYTHONPATH=src python scripts/shower_ge2_tables.py`.
 
 The settings were measured on the same electron and OMs by
 `PYTHONPATH=src:<lighthit-g4>/src:<lighthit-g4>/.work/pydeps python scripts/shower_ge2_settings.py`:
 
 | Setting | Measured |
 |---|---|
-| `ShowerBasis.stencil_threshold_m` (thin slices) | 0 m: 130 points of a node band; 0.03 m: 102 points, order >=2 bin L1 3.30e-4, largest OM charge change 1.14e-2; 0.1 m: 78 points, 1.98e-3, 8.36e-2 (OMs with at least 1e-3 of the largest charge) |
-| `ShowerConfig.predictor_cell_m` (predictor) | exact over predicted charge of the twelve OMs: 0.5 m, 33 points, 0.872-1.037; 1 m, 18, 0.846-1.061; 2 m, 10, 0.805-1.080; 4 m, 6, 0.874-1.070; the exact fallback starts at a factor 2 |
-| `ge2_kernel_store.DEFAULT_DTYPE` (`complex64`) | against `complex128`: bin L1 6.02e-7, largest OM charge change 6.97e-6 |
-| `radial_tail.TAIL_MARGIN` (10) | window cut at 20 m: estimate over the tables' light beyond 20 m, 3.9-412.9 on the nine OMs that receive it |
+| `ShowerBasis.stencil_threshold_m` (thin slices) | 0 m: 130 points of a node band; 0.03 m: 102 points, order >=2 bin L1 3.30e-4, largest change of a counted OM charge 2.91e-3; 0.1 m: 78 points, 1.98e-3, 2.03e-2 |
+| `ShowerConfig.predictor_cell_m` (predictor) | exact over predicted charge of the counted OMs: 0.5 m, 33 points, 0.994-1.037; 1 m, 18, 0.987-1.061; 2 m, 10, 0.986-1.080; 4 m, 6, 0.980-1.070; the exact fallback starts at a factor 2 |
+| `ge2_kernel_store.DEFAULT_DTYPE` (`complex64`) | against `complex128`: bin L1 6.02e-7, largest change of a counted OM charge 5.72e-6 |
+| `radial_tail.TAIL_MARGIN` (10) | window cut at 20 m: estimate over the tables' light beyond 20 m, 3.94-412.9 on the nine OMs where that light is positive, from 0.39 without the margin; two OMs have no point beyond 20 m, one gets a negative far light from the coarse tables. Measured only at 20-60 m in synthetic water; the 300 m cut in the water of the data bundle is not measured |
+
+Counted are the nine OMs whose order >=2 charge is positive and at least
+1e-2 of the largest (3.17 pe); left out are the OMs on the axis at 10 m
+(-0.098 pe) and 20 m (-0.072 pe) and the OM at 50 m, 135 degrees (+0.023 pe).
+
+Two layouts were tried before the present ones (design notes in the
+docstring of `shower/ge2.py` of LightHit 0.3.0a1, commit ec553be; the measurement scripts
+were not kept): stencils at the light centroid, shared by all bands
+(`geometry_reference`), gave 5-19 % order >=2 bin L1 against a finer basis
+on a hadronic shower 0.74 m wide, where the axis stencils gave 0.4-1.3 %;
+and a predictor of contiguous axial chunks mispredicted single OMs of such a
+shower by up to a factor 24, which led to the cubes of `collapse`.
 
 ## Tests
 
@@ -360,10 +389,10 @@ window counts and tail of single points, the screen's warning and refusal.
 `tests/test_shower_ge2.py`: delay groups on their boundaries, the band field
 is the Frank-Tamm yield, sources independent of the thread count, collapse of
 coincident points is exact, the predictor of a point-like shower equals the
-directional kernel of a point.
+kernel of a point, through the store and through the directional tables.
 `tests/test_hybrid_basis.py`: a source without order >=2 light gives the
 prompt result, readout origins, the pair-screen bound of the bins, fused
-against separate bands, frozen and spectral cones.
+against separate bands, frozen and spectral cones, the store omitted.
 `tests/test_shower_route.py`: band-node exactness, full-rank fold convergence,
 agreement with the per-band basis route (orders 0 and 1 equal, order >=2
 within 2% charge and 5% bin L1), predictor never activating an OM, fused bands,

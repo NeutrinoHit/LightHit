@@ -26,7 +26,6 @@ from time import perf_counter, process_time
 
 import numpy as np
 
-from ..constants import C_VACUUM_M_PER_NS
 from ..direct_ring import RingConfig
 from ..emission_cells import EmissionCells
 from ..prompt import PromptConfig
@@ -280,9 +279,9 @@ def transport_shower(kernel, source, *, config=None, store=None, fold=None, fold
     """
     from ..axial_source import AxisFrame
     from ..band_fold import BandFold, fold_bundle, zero_frequency
-    from ..basis_response import earliest_element_arrival
     from ..readout import inverse_bins
     from ..ge2_kernel_store import frequency_indices
+    from ..hybrid_orders import readout_origins
     from ..radial_tail import radial_window_counts, spectral_attenuation
     from ..transport import HybridTransportResponse
     from .ge2 import apply_folded, collapse, delay_groups, node_sources
@@ -425,31 +424,20 @@ def transport_shower(kernel, source, *, config=None, store=None, fold=None, fold
 
     # ---- prompt orders 0 and 1 with the predicted >=2 in the selection
     fastest = float(np.min(sample["group_index"]))
-    time_width = float(np.ptp(kernel.config.relative_time_edges_ns))
     if streamed:
         # the event clock of the sink, or a common one shifted by whole bins
         local_origin = True
         origins = np.asarray(source.time_origin_ns if time_origin_ns is None else time_origin_ns,
                              float)
-    else:
-        source_time_span = float(np.max(steps.end_ns) - np.min(steps.start_ns))
-        source_extent = float(np.linalg.norm(np.ptp(steps.midpoints_m, axis=0)))
-        local_origin = source_extent > high or source_time_span > 0.5 * time_width
-    if not streamed and time_origin_ns is not None:
+    elif time_origin_ns is not None:
         origins = np.asarray(time_origin_ns, float)
         if origins.shape != (len(positions),) or not np.isfinite(origins).all():
             raise ValueError("time_origin_ns must hold one finite origin per OM")
         local_origin = True
-    elif not streamed and local_origin:
-        origins = earliest_element_arrival(
-            np.ascontiguousarray(positions), np.ascontiguousarray(steps.start_m),
-            np.ascontiguousarray(steps.direction), np.ascontiguousarray(steps.length_m),
-            np.ascontiguousarray(steps.start_ns), fastest)
-    elif not streamed:
-        first = int(np.argmin(steps.start_ns))
-        origins = (float(steps.start_ns[first])
-                   + np.linalg.norm(positions - steps.start_m[first], axis=1)
-                   / (C_VACUUM_M_PER_NS / fastest))
+    else:
+        readout = readout_origins(steps, positions, group_index=fastest, radial_high_m=high,
+                                  relative_time_edges_ns=kernel.config.relative_time_edges_ns)
+        origins, local_origin = readout.time_origin_ns, readout.local
     # With cells the prompt must read the steps' clock, not its own.
     pass_origins = local_origin or prompt_source is not source
     safety = float(config.predictor_safety)

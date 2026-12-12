@@ -105,11 +105,12 @@ class ShowerBasis:
     distance of the axis keeps one point at its centroid instead of five.
     On a Geant4 electron of 10 GeV in synthetic water, against 0 m: 0.03 m
     kept 102 of 130 points of a node band, changed the order :math:`\ge 2`
-    bin L1 by 3.3e-4 and an OM charge by at most 1.1 % (an OM 10 m ahead of
-    the shower maximum whose order :math:`\ge 2` charge is -0.03 of the
-    largest); 0.1 m kept 78 points, 2.0e-3 and 8.4 %
-    (``scripts/shower_ge2_settings.py``, docs/shower-route.md, "Order >=2
-    step by step")."""
+    bin L1 by 3.3e-4 and the charge of an OM by at most 0.29 %; 0.1 m kept
+    78 points, 2.0e-3 and 2.0 %. Counted are the nine OMs with a positive
+    order :math:`\ge 2` charge of at least 1e-2 of the largest; the coarse
+    tables of the measurement (:math:`L = 6`) give the three others a
+    negative or nearly vanishing charge (``scripts/shower_ge2_settings.py``,
+    docs/shower-route.md, "Order >=2 step by step")."""
 
     time_step_ns: float = 0.02
     r""":math:`\Delta t`, ns: tick of the emission-time lattice. 0.01 ns gave the

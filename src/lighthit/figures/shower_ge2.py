@@ -6,12 +6,15 @@ the module docstring of :mod:`lighthit.shower.ge2`:
 =====  ========================================================================
 step   figure
 =====  ========================================================================
+1      :func:`step_delays`: the delay of every step behind the light front,
+       with the prompt limit and the cells of the delayed groups
 2      :func:`node_points`: the points of the basis of each node band in
        (:math:`z`, :math:`\rho`), sized by their light
 3      :func:`predictor_cubes`: the points of one node band and the points of
        the predictor, one per cube of side :math:`h_c`
 3-4    :func:`predicted_charge`: exact over predicted order :math:`\ge 2`
-       charge of every OM against its distance
+       charge of every OM against its distance; the OMs left out of the
+       measured range are drawn open
 4      :func:`time_profiles`: order :math:`\ge 2` bins of a few OMs, node
        bands with folded kernels against every band with its own kernel
 =====  ========================================================================
@@ -39,6 +42,44 @@ MARKER_AREA = 60.0
 def _light(source: AxialSource) -> np.ndarray:
     r"""Light of each point, :math:`\sqrt{4\pi}\, |A_{p,00}(0)|`."""
     return np.sqrt(4 * np.pi) * np.abs(source.channels[:, 0, 0])
+
+
+def step_delays(delay_ns: np.ndarray, *, prompt_delay_ns: float, cell_ns: float,
+                ax: Axes | None = None) -> Figure:
+    r"""Step 1: steps per delay :math:`\delta_i` behind the light front, with the prompt limit and the delayed cells.
+
+    Parameters
+    ----------
+    delay_ns : (N,) array
+        :math:`\delta_i = t_i - t_0 - |\mathbf x_i - \mathbf x_0|/c`, ns.
+    prompt_delay_ns : float
+        Steps up to this delay are prompt, ns.
+    cell_ns : float
+        Width of a delayed group, ns.
+    ax : matplotlib axes, optional
+
+    Returns
+    -------
+    matplotlib.figure.Figure
+
+    Example
+    -------
+    >>> len(step_delays(np.array([0.0, 1.0, 45.0]), prompt_delay_ns=20.0, cell_ns=20.0).axes)
+    1
+    """
+    figure, ax = new_axes(ax, size=(7.0, 4.0))
+    largest = max(float(np.max(delay_ns, initial=0.0)), prompt_delay_ns + cell_ns)
+    edges = np.linspace(min(float(np.min(delay_ns, initial=0.0)), 0.0), largest, 101)
+    ax.hist(delay_ns, bins=edges, color="C0")
+    ax.axvline(prompt_delay_ns, color="C3", label=f"prompt up to {prompt_delay_ns:g} ns")
+    for boundary in np.arange(prompt_delay_ns + cell_ns, largest, cell_ns):
+        ax.axvline(boundary, color="C3", ls=":", lw=0.8)
+    ax.set_yscale("log")
+    ax.set_xlabel(r"delay $\delta_i$ behind the light front, ns")
+    ax.set_ylabel("steps")
+    ax.set_title("Delay groups")
+    ax.legend()
+    return figure
 
 
 def node_points(sources: list[AxialSource], bands: tuple[int, ...], wavelength_nm: np.ndarray, *,
@@ -128,7 +169,7 @@ def predictor_cubes(source: AxialSource, collapsed: AxialSource, cell_m: float, 
 
 
 def predicted_charge(distance_m: np.ndarray, exact_pe: np.ndarray, predicted_pe: np.ndarray, *,
-                     ax: Axes | None = None) -> Figure:
+                     counted: np.ndarray | None = None, ax: Axes | None = None) -> Figure:
     r"""Steps 3-4: exact over predicted order :math:`\ge 2` charge of every OM against its distance.
 
     Parameters
@@ -137,6 +178,9 @@ def predicted_charge(distance_m: np.ndarray, exact_pe: np.ndarray, predicted_pe:
         Distance of each OM from the shower, m.
     exact_pe, predicted_pe : (D,) arrays
         Charge of the basis and of the predictor, pe.
+    counted : (D,) bool array, optional
+        The OMs of the measured range, drawn filled; the others open. All
+        when None.
     ax : matplotlib axes, optional
 
     Returns
@@ -150,7 +194,13 @@ def predicted_charge(distance_m: np.ndarray, exact_pe: np.ndarray, predicted_pe:
     1
     """
     figure, ax = new_axes(ax)
-    ax.plot(distance_m, exact_pe / predicted_pe, "o")
+    counted = np.ones(len(distance_m), bool) if counted is None else np.asarray(counted, bool)
+    ratio = exact_pe / predicted_pe
+    ax.plot(distance_m[counted], ratio[counted], "o", color="C0", label="counted OMs")
+    if not counted.all():
+        ax.plot(distance_m[~counted], ratio[~counted], "o", mfc="none", color="C0",
+                label="left out: negative or below 1e-2 of the largest charge")
+        ax.legend()
     ax.axhline(1.0, color="0.6", lw=0.8)
     ax.set_xlabel("distance of the OM, m")
     ax.set_ylabel("exact / predicted")

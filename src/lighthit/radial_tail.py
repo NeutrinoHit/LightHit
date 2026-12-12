@@ -20,11 +20,11 @@ symbol                     name in the code                   unit
 :math:`d`                  OM, ``receivers_m[d]``             m
 :math:`r_{pd}`             distance of point and OM           m
 :math:`N_p`                photons of point :math:`p`         photons
-:math:`k`                  wavelength node                    1
-:math:`w_k`                quadrature weight                  nm
-:math:`\eta_k`             OM efficiency at node :math:`k`    1
-:math:`\mu_{a,k}`          absorption at node :math:`k`       1/m
-:math:`s_k`                weight of node :math:`k` in the    1/nm
+:math:`b`                  wavelength node                    1
+:math:`w_b`                quadrature weight                  nm
+:math:`\eta_b`             OM efficiency at node :math:`b`    1
+:math:`\mu_{a,b}`          absorption at node :math:`b`       1/m
+:math:`s_b`                weight of node :math:`b` in the    1/nm
                            detected Cherenkov spectrum
 :math:`A(r)`               absorption factor of that          1
                            spectrum at distance :math:`r`
@@ -38,11 +38,11 @@ Method
 ------
 1. **Detected spectrum** (:func:`detected_spectrum`): the Frank-Tamm yield
    :math:`1/\lambda^2` times the OM efficiency on the quadrature,
-   :math:`s_k = w_k \eta_k / \lambda_k^2`.
+   :math:`s_b = w_b \eta_b / \lambda_b^2`.
 2. **Absorption factor** (:func:`spectral_attenuation`):
 
    .. math::
-       A(r) = \frac{\sum_k s_k\, e^{-\mu_{a,k} r}}{\sum_k s_k} .
+       A(r) = \frac{\sum_b s_b\, e^{-\mu_{a,b} r}}{\sum_b s_b} .
 
 3. **Counts and estimate** (:func:`radial_window_counts`): per OM the points
    with :math:`r_{pd} < r_{min}` (near), :math:`r_{pd} > r_{max}` (far) and
@@ -52,8 +52,9 @@ Method
        T_d = F\, S_d\, a_{max}\, \eta \sum_{p:\, r_{pd} > r_{max}}
              \frac{N_p\, A(r_{pd})}{4\pi r_{pd}^2},
 
-   the unscattered flux of the far points times the margin :math:`F`; it
-   has no scattering kernel and is a screen, not a bound on the RTE.
+   the unscattered flux of the far points times the margin :math:`F`. It
+   has no scattering kernel: a screening estimate without a proven bound
+   on the RTE.
 4. **Screen** (:func:`screen_radial_tail`): the OMs with
    :math:`T_d` above ``ShowerBasis.radial_tail_tolerance_pe`` get a warning
    or stop the route.
@@ -81,10 +82,15 @@ __all__ = ["ACCEPTANCE_SAMPLES", "ATTENUATION_GRID_M", "ATTENUATION_GRID_NODES",
            "two_field_photons"]
 
 #: :math:`F`: the far-light estimate is the unscattered flux of the far
-#: points times this margin. With the window of a 10 GeV Geant4 electron cut
-#: at 20 m, the estimate exceeded the order :math:`\ge 2` light that the
-#: tables give for the points beyond 20 m at all nine OMs that receive it,
-#: by 3.9 to 413 times (``scripts/shower_ge2_settings.py``).
+#: points times this margin. Measured only at 20-60 m, in the synthetic
+#: water of :func:`lighthit.direct_ring.example_kernel` with coarse tables
+#: (:math:`L = 6`): with the window of a 10 GeV Geant4 electron cut at 20 m,
+#: the estimate exceeded the order :math:`\ge 2` light that the tables give
+#: for the points beyond 20 m by 3.9 to 413 times on the nine OMs where that
+#: light is positive; without the margin it was as low as 0.39 of it. Of the
+#: three other OMs two have no point beyond 20 m and one gets a negative far
+#: light from the coarse tables (``scripts/shower_ge2_settings.py``). The cut
+#: at 300 m in the water of the data bundle is not measured.
 TAIL_MARGIN = 10
 
 #: Distances, m, of the table on which :math:`\ln A(r)` is interpolated,
@@ -94,9 +100,13 @@ TAIL_MARGIN = 10
 ATTENUATION_GRID_M = (1e-3, 1e5)
 ATTENUATION_GRID_NODES = 1025
 
-#: Cosines, evenly spaced on [-1, 1], at which the angular acceptance is
-#: sampled for :math:`a_{max}`; the value of the screen before the rewrite.
-#: :math:`a_{max}` scales only a screening estimate.
+#: Cosines, evenly spaced on [-1, 1] with step :math:`h = 1/128`, at which the
+#: angular acceptance is sampled for :math:`a_{max}`, its largest value. For
+#: an acceptance polynomial of degree :math:`L_A` in the cosine, Markov's
+#: inequality :math:`|a'| \le L_A^2 \max|a|` and a maximum within
+#: :math:`h/2` of a sample give a sampled maximum of at least
+#: :math:`(1 - L_A^2 h/2)\, a_{max}`: 0.86 :math:`a_{max}` for
+#: :math:`L_A = 6`, well inside the margin :math:`F`.
 ACCEPTANCE_SAMPLES = 257
 
 #: Pairs (point, OM) per block of :func:`radial_window_counts`: a block of
@@ -111,9 +121,9 @@ class DetectedSpectrum:
     Attributes
     ----------
     wavelength_nm : (K,) array
-        :math:`\lambda_k`, nm.
+        :math:`\lambda_b`, nm.
     weight : (K,) array
-        :math:`s_k = w_k \eta_k / \lambda_k^2`, 1/nm.
+        :math:`s_b = w_b \eta_b / \lambda_b^2`, 1/nm.
     """
     wavelength_nm: np.ndarray
     weight: np.ndarray
@@ -123,7 +133,7 @@ def detected_spectrum(kernel: TransportKernel) -> DetectedSpectrum:
     r"""Step 1: the nodes of the kernel's wavelength quadrature weighted by the detected Cherenkov yield.
 
     .. math::
-        s_k = \frac{w_k\, \eta_k}{\lambda_k^2},
+        s_b = \frac{w_b\, \eta_b}{\lambda_b^2},
 
     the quadrature weight, the OM efficiency and the Frank-Tamm factor
     :math:`1/\lambda^2` of the photon yield per unit wavelength.
@@ -153,8 +163,8 @@ def spectral_attenuation(kernel: TransportKernel) -> Callable[[ArrayLike], np.nd
     r"""Step 2: the absorption factor :math:`A(r)` of the detected Cherenkov spectrum.
 
     .. math::
-        A(r) = \frac{\sum_k s_k\, e^{-\mu_{a,k} r}}{\sum_k s_k}
-             = e^{-\mu_{min} r}\, \frac{\sum_k s_k\, e^{-(\mu_{a,k} - \mu_{min}) r}}{\sum_k s_k},
+        A(r) = \frac{\sum_b s_b\, e^{-\mu_{a,b} r}}{\sum_b s_b}
+             = e^{-\mu_{min} r}\, \frac{\sum_b s_b\, e^{-(\mu_{a,b} - \mu_{min}) r}}{\sum_b s_b},
 
     tabulated in the second form (no underflow) as :math:`\ln A` on
     :data:`ATTENUATION_GRID_NODES` geometric distances and interpolated
@@ -189,7 +199,7 @@ def spectral_attenuation(kernel: TransportKernel) -> Callable[[ArrayLike], np.nd
     absorption = np.asarray(kernel.medium.sample(spectrum.wavelength_nm)["absorption_per_m"], float)
     lowest = float(absorption.min())
     radius = np.geomspace(ATTENUATION_GRID_M[0], ATTENUATION_GRID_M[1], ATTENUATION_GRID_NODES)
-    # ln A(r) = ln( sum_k s_k exp(-(mu_k - mu_min) r) / sum_k s_k ) - mu_min r
+    # ln A(r) = ln( sum_b s_b exp(-(mu_b - mu_min) r) / sum_b s_b ) - mu_min r
     log_factor = (np.log(np.exp(-np.outer(radius, absorption - lowest)) @ weights / weights.sum())
                   - lowest * radius)
     return lambda distance: np.exp(np.interp(distance, radius, log_factor))
@@ -263,31 +273,32 @@ def radial_window_counts(kernel: TransportKernel, *, points_m: np.ndarray, photo
     True
     """
     low, high = radial_window_m
-    absorption = attenuation
-    attenuation = absorption if callable(absorption) else (
-        lambda distance: np.exp(-absorption * distance))
+    if callable(attenuation):
+        absorption_factor = attenuation
+    else:
+        def absorption_factor(distance):
+            # A(r) = exp(-mu_a r)
+            return np.exp(-attenuation * distance)
     peak_acceptance = float(np.max(np.abs(np.asarray(
         kernel.detector.angular_acceptance(np.linspace(-1, 1, ACCEPTANCE_SAMPLES)), float))))
     area = np.asarray(kernel.detector.effective_area_m2, float)
-    positions = receivers_m
-    points = points_m
-    used = np.zeros(len(positions), np.int64)
-    far = np.zeros(len(positions), np.int64)
-    near = np.zeros(len(positions), np.int64)
-    tail = np.zeros(len(positions), float)
-    block = max(1, min(len(positions), PAIRS_PER_BLOCK // max(len(points), 1)))
-    for start in range(0, len(positions), block):
-        stop = min(start + block, len(positions))
-        radius = np.linalg.norm(points[None] - positions[start:stop, None], axis=2)
+    used = np.zeros(len(receivers_m), np.int64)
+    far = np.zeros(len(receivers_m), np.int64)
+    near = np.zeros(len(receivers_m), np.int64)
+    tail = np.zeros(len(receivers_m), float)
+    block = max(1, min(len(receivers_m), PAIRS_PER_BLOCK // max(len(points_m), 1)))
+    for start in range(0, len(receivers_m), block):
+        stop = min(start + block, len(receivers_m))
+        radius = np.linalg.norm(points_m[None] - receivers_m[start:stop, None], axis=2)
         near[start:stop] = np.count_nonzero(radius < low, axis=1)
         far_mask = radius > high
         far[start:stop] = np.count_nonzero(far_mask, axis=1)
-        used[start:stop] = len(points) - near[start:stop] - far[start:stop]
+        used[start:stop] = len(points_m) - near[start:stop] - far[start:stop]
         distance = np.where(far_mask, radius, 1.)
         # T_d = F S_d a_max eta sum_far N_p A(r) / (4 pi r^2)
         tail[start:stop] = (TAIL_MARGIN * area[start:stop] * peak_acceptance * efficiency
                             * np.sum(np.where(far_mask,
-                                photons[None] * attenuation(distance)
+                                photons[None] * absorption_factor(distance)
                                 / (4 * np.pi * distance ** 2), 0.), axis=1))
     return RadialWindowCounts(used=used, far=far, near=near, tail_pe=tail)
 
@@ -297,8 +308,8 @@ def two_field_photons(kernel: TransportKernel, first_source: AxialSource,
     r"""Photons :math:`N_p` of the points of a frozen-cone basis, both Cherenkov yield fields, over the spectrum.
 
     .. math::
-        N_p = \sqrt{4\pi}\Bigl(\max_c |A^{(0)}_{p,c}(0)| \sum_k \frac{w_k}{\lambda_k^2}
-              + \max_c |A^{(2)}_{p,c}(0)| \sum_k \frac{w_k}{\lambda_k^2 n_k^2}\Bigr),
+        N_p = \sqrt{4\pi}\Bigl(\max_c |A^{(0)}_{p,c}(0)| \sum_b \frac{w_b}{\lambda_b^2}
+              + \max_c |A^{(2)}_{p,c}(0)| \sum_b \frac{w_b}{\lambda_b^2 n_b^2}\Bigr),
 
     with the largest modulus over the channels :math:`c` of the point at
     :math:`\omega = 0`: the cubic axial weights are signed, and every channel

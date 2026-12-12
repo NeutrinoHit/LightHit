@@ -77,7 +77,8 @@ slice_channels.py, basis_response.py,          its response and the screen of th
 basis_screen.py
 shower_basis.py, ge2_kernel_store.py,          order2: settings of the basis, the order >=2
 radial_tail.py, hybrid_orders.py,              kernel pack, the radial window and its far
-hybrid_basis.py, spectral_hybrid.py            light, prompt orders with order >=2 (hybrid)
+hybrid_basis.py, spectral_hybrid.py,          light, prompt orders with order >=2 (hybrid),
+spectral_bands.py                              one wavelength band of a spectral source
 shower/                                        shower route
 muon/                                          muon route
 event.py                                       several sources, laser kernel
