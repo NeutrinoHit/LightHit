@@ -10,8 +10,9 @@ from lighthit.ballistic import acceptance_from_coefficients, ballistic_direction
 from lighthit.cache import CacheGrid, acceptance_coefficients
 from lighthit.directional import (CouplingTable, DirectionalCache,
                                   acceptance_bandwidth, clebsch_gordan,
-                                  directional_response, real_rotation_rows,
-                                  rotation_rows_explicit)
+                                  directional_response, flight_phase,
+                                  fold_azimuthal_blocks, real_rotation_rows,
+                                  reference_amplitude, rotation_rows_explicit, table_key)
 from lighthit.green import SolverSettings
 from lighthit.medium import Medium
 from lighthit.experimental import directional_reference as ref
@@ -175,7 +176,7 @@ def test_cache_round_trip(tmp_path, cache):
     loaded = DirectionalCache.load(path)
     np.testing.assert_array_equal(loaded.coefficients, cache.coefficients)
     assert loaded.acceptance_degree == cache.acceptance_degree
-    assert loaded._metadata()["detector_angular_model"] == "exact_m_blocks"
+    assert loaded.metadata()["detector_angular_model"] == "exact_m_blocks"
 
 
 def test_cache_refuses_out_of_range_radii(cache):
@@ -496,3 +497,173 @@ def test_wigner_start_value_is_finite_at_a_large_degree():
     d = wigner_small_d(70, 3, 4, np.array([0.3, -0.8]))
     assert np.isfinite(d).all()
     assert np.max(np.abs(d)) <= 1.0 + 1e-12
+
+
+# ------------------------------------------- the table, analytic checks
+
+def test_couplings_are_even_in_mu_where_the_parity_is_even():
+    """c(lam, l, J, -nu) = c(lam, l, J, nu) for l + lam + J even: the fold of step 3."""
+    for lam in range(4):
+        for l in range(7):
+            for J in range(abs(l - lam), l + lam + 1, 2):
+                for nu in range(1, min(lam, l) + 1):
+                    plus = (-1.0) ** nu * clebsch_gordan(lam, nu, l, -nu, J, 0)
+                    minus = (-1.0) ** nu * clebsch_gordan(lam, -nu, l, nu, J, 0)
+                    assert minus == pytest.approx(plus, abs=1e-15)
+
+
+def test_fold_doubles_the_blocks_above_zero():
+    table = CouplingTable.build(2, 1)
+    rows_first = {(0, 0): np.ones((1, 3)), (0, 1): np.ones((1, 3)), (1, 1): np.ones((1, 3))}
+    g = fold_azimuthal_blocks((rows_first, rows_first), table, 1)
+    for t, (lam, l, J) in enumerate(zip(table.triple_lambda, table.triple_l, table.triple_J)):
+        expected = sum((1 if nu == 0 else 2) * (-1.0) ** nu * clebsch_gordan(lam, nu, l, -nu, J, 0)
+                       for nu in range(min(lam, l) + 1))
+        assert g[0, t, 0] == pytest.approx(expected, abs=1e-15)
+
+
+def analytic_cache(radii, profile, *, radial_phase="flight"):
+    """A table whose detrended value is profile(ln r), the same in every channel."""
+    test_medium = medium()
+    omega = np.array([0.0, 0.07])
+    grid = CacheGrid(radii, omega)
+    table = CouplingTable.build(1, 1)
+    value = (profile(np.log(radii))[None, :]
+             * reference_amplitude(radii, test_medium.absorption_per_m)[None, :])
+    if radial_phase == "flight":
+        value = value * flight_phase(omega, radii, test_medium.speed_m_per_ns)
+    coefficients = np.broadcast_to(value[:, :, None, None, None],
+                                   (2, len(radii), 2, table.pairs, 2)).copy()
+    cache = DirectionalCache(grid=grid, medium=test_medium, settings=settings(), table=table,
+                             coefficients=coefficients, radial_phase=radial_phase)
+    return cache, test_medium, omega
+
+
+def exact_value(radii, profile, test_medium, omega):
+    return (profile(np.log(radii))[None, :]
+            * reference_amplitude(radii, test_medium.absorption_per_m)[None, :]
+            * flight_phase(omega, radii, test_medium.speed_m_per_ns))
+
+
+def test_interpolation_reproduces_a_cubic_in_log_r():
+    """A not-a-knot cubic spline is exact for a cubic."""
+    def cubic(x):
+        return 1.0 - 0.4 * x + 0.3 * x ** 2 - 0.05 * x ** 3
+
+    radii = np.geomspace(3.0, 300.0, 9)
+    cache, test_medium, omega = analytic_cache(radii, cubic)
+    probe = np.geomspace(3.1, 290.0, 37)
+    got = cache.coefficients_at(probe)[:, :, 1, 2, 1]
+    want = exact_value(probe, cubic, test_medium, omega)
+    assert np.max(np.abs(got - want) / np.abs(want)) < 1e-12
+
+
+def test_interpolation_error_falls_as_the_fourth_power_of_the_step():
+    """Halving the step in ln r divides the largest error by 2^4 = 16."""
+    def smooth(x):
+        return np.exp(np.sin(1.3 * x))
+
+    probe = np.geomspace(3.0, 300.0, 2001)
+    errors = []
+    for n_radii in (21, 41, 81):
+        cache, test_medium, omega = analytic_cache(np.geomspace(3.0, 300.0, n_radii), smooth)
+        got = cache.coefficients_at(probe)[:, :, 0, 0, 0]
+        want = exact_value(probe, smooth, test_medium, omega)
+        errors.append(np.max(np.abs(got - want) / np.abs(want)))
+    ratios = np.array(errors[:-1]) / np.array(errors[1:])
+    assert np.all((ratios > 12) & (ratios < 20)), ratios
+
+
+def test_the_table_at_its_radii_is_the_green_function():
+    """At L_A = 0 the table is the fluence of lighthit.green, order >= 2.
+
+    R = sum_l alpha_0 Y_00 t_(l00)(r) Y_l0(s0) = sum_l sqrt(2l + 1) P_l(c) t_(l00)(r)
+    for a directed photon s0 with c = r-hat . s0 (module docstring of directional).
+    """
+    tiny = lh.synthetic_medium()
+    small = SolverSettings(scattering_degree=8, spatial_degree=12, k_max_per_m=2.0,
+                           k_panel_per_m=0.1, k_order=6)
+    omega = np.array([0.0, 0.1])
+    radii = np.geomspace(4.0, 20.0, 5)
+    cache = DirectionalCache.build(tiny, small, CacheGrid(radii, omega), acceptance_degree=0)
+    cosine = 0.3
+    direction = np.array([np.sqrt(1 - cosine ** 2), 0.0, cosine])
+    displacements = radii[:, None] * np.array([0.0, 0.0, 1.0])
+    green = lh.PointGreenSolver(tiny, small).solve(omega, displacements, direction=direction)
+    ell = np.arange(small.spatial_degree + 1)
+    weights = np.sqrt(2 * ell + 1) * eval_legendre(ell, cosine)
+    table = np.einsum("wrl,l->wr", cache.coefficients[:, :, :, 0, 1], weights)
+    np.testing.assert_allclose(table, green.components[:, :, 2], rtol=1e-11, atol=0)
+    # an isotropic flash is the l = 0 channel alone
+    flash = lh.PointGreenSolver(tiny, small).solve(omega, displacements, direction=None)
+    np.testing.assert_allclose(cache.coefficients[:, :, 0, 0, 1], flash.components[:, :, 2],
+                               rtol=1e-11, atol=0)
+
+
+def test_an_om_looking_along_the_outgoing_light_counts_more(cache):
+    """Scattered light of a flash travels mostly away from it; A(x) = (1 + x)/2."""
+    omega = cache.grid.omega_per_ns
+    frame = axis_frame([0.0, 0.0, 1.0])
+    kept, channel_degree = channel_index(DEGREE, DEGREE)
+    table = np.zeros((1, len(kept), len(omega)), complex)
+    table[0, 0, :] = 1 / np.sqrt(4 * np.pi)
+    flash = AxialSource(frame=frame, z_m=np.zeros(1), transverse_m=np.zeros((1, 2)),
+                        channels=table, kept=kept, channel_degree=channel_degree, degree=DEGREE,
+                        azimuthal_degree=DEGREE, reference_ns=0.0, summary={})
+    alpha = acceptance_coefficients(lambda x: (1 + np.asarray(x)) / 2, ACCEPTANCE_DEGREE)
+    position = np.array([[0.0, 0.0, 10.0]])
+    outward = directional_response(cache, flash, receivers_m=position,
+                                   look_directions=[[0.0, 0.0, 1.0]], alpha=alpha,
+                                   source_omega_per_ns=omega)
+    inward = directional_response(cache, flash, receivers_m=position,
+                                  look_directions=[[0.0, 0.0, -1.0]], alpha=alpha,
+                                  source_omega_per_ns=omega)
+    assert outward[0, 0, 1].real > 1.5 * inward[0, 0, 1].real > 0
+
+
+KEY_INPUTS = dict(band=dict(wavelength_nm=450.0, absorption_per_m=0.07, scattering_per_m=0.022,
+                            g=0.9, group_index=1.36),
+                  settings=SolverSettings(), omega_per_ns=np.array([0.0, 0.1]),
+                  radial_range_m=(3.0, 300.0), radial_nodes=220, acceptance_degree=3,
+                  receiver_contract=dict(radius_m=0.2165, numerics=dict(angular_pairs=48)))
+
+
+@pytest.mark.parametrize("name,value", [
+    ("band", dict(KEY_INPUTS["band"], absorption_per_m=0.071)),
+    ("band", dict(KEY_INPUTS["band"], scattering_per_m=0.023)),
+    ("band", dict(KEY_INPUTS["band"], g=0.91)),
+    ("band", dict(KEY_INPUTS["band"], group_index=1.37)),
+    ("band", dict(KEY_INPUTS["band"], wavelength_nm=451.0)),
+    ("settings", SolverSettings(scattering_degree=95)),
+    ("settings", SolverSettings(spatial_degree=161)),
+    ("settings", SolverSettings(k_max_per_m=6.5)),
+    ("settings", SolverSettings(k_panel_per_m=0.05)),
+    ("settings", SolverSettings(k_order=9)),
+    ("omega_per_ns", np.array([0.0, 0.11])),
+    ("radial_range_m", (3.0, 301.0)),
+    ("radial_nodes", 221),
+    ("acceptance_degree", 2),
+    ("receiver_contract", dict(radius_m=0.22, numerics=dict(angular_pairs=48))),
+    ("receiver_contract", dict(radius_m=0.2165, numerics=dict(angular_pairs=64))),
+])
+def test_the_table_key_changes_with_every_input_of_the_numbers(name, value):
+    assert table_key(**dict(KEY_INPUTS, **{name: value})) != table_key(**KEY_INPUTS)
+
+
+def test_the_table_key_ignores_labels_backend_and_om_positions(tmp_path):
+    """The kernel's key: same physics under another label, backend, OMs or efficiency."""
+    base = directional_kernel(tmp_path)
+    wave = float(base.wavelength.wavelength_nm[0])
+    key = base._directional_cache_key(wave)
+    # recorded with the code before the rewrite: the file names of existing tables
+    assert key == "21020163218af0995884"
+    relabelled = replace(spectral_medium(), provenance="another label")
+    other_detector = lh.DetectorArray(
+        [[30., 0., 5.]], [[0., 0., -1.]], .07,
+        lambda x: np.clip((1 + np.asarray(x)) / 2, 0, 1),
+        lambda w: np.ones_like(np.asarray(w, float)) * .3,
+        identifiers={"om": [7]}, receiver_surface=lh.SphereSurface(.2))
+    for kernel in (lh.TransportKernel(relabelled, base.detector, base.config),
+                   lh.TransportKernel(spectral_medium(), other_detector, base.config),
+                   directional_kernel(tmp_path, angular_backend="numba")):
+        assert kernel._directional_cache_key(wave) == key
