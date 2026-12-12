@@ -43,7 +43,7 @@ try:
 except ImportError as exc:  # pragma: no cover
     raise ImportError("_shower_basis requires the optional 'accelerate' extra") from exc
 
-from .axial_fast import _harmonics_into, _layout
+from .axial_fast import harmonic_layout, real_harmonics_into
 from .axial_source import AxialSource, AxisFrame
 
 __all__ = ["compile_axial_slices"]
@@ -85,8 +85,8 @@ def _cone_harmonics(vectors, cones, starts, aa, bb, max_m, out):
     """out[e, c] = P_l(mu_C,e) Y_lm(u_e), parallel over elements."""
     degree = len(starts) - 2
     for e in prange(vectors.shape[0]):
-        _harmonics_into(vectors[e, 0], vectors[e, 1], vectors[e, 2], degree, max_m,
-                        starts, aa, bb, out[e])
+        real_harmonics_into(vectors[e, 0], vectors[e, 1], vectors[e, 2], degree, max_m,
+                            starts, aa, bb, out[e])
         prev = 1.0
         current = cones[e]
         for ell in range(degree + 1):
@@ -280,7 +280,7 @@ def compile_axial_slices(fields, degree, omega_per_ns, *, azimuthal_degree=4,
     photons = np.stack([np.asarray(f.photons, float) for f in fields])
     count = len(elements)
     max_m = min(int(degree), int(azimuthal_degree))
-    starts, aa, bb, kept, channel_degree = _layout(int(degree), max_m)
+    starts, aa, bb, kept, channel_degree = harmonic_layout(int(degree), max_m)
     nch = len(kept)
     if element_order == "auto":
         element_order = 1 if float(np.max(elements.length_m)) <= cell_m / 10 else 2

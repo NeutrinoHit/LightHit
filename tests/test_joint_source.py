@@ -7,7 +7,7 @@ from scipy.special import eval_legendre
 from lighthit.sources import SpectralLightElements
 from lighthit.axial_source import AxisFrame
 from lighthit.constants import C_VACUUM_M_PER_NS
-from lighthit.axial_fast import _layout
+from lighthit.axial_fast import harmonic_layout
 from lighthit.axial_source import real_spherical_harmonics
 from lighthit.muon.joint_source import compile_joint_source, compile_photon_histogram
 
@@ -32,7 +32,7 @@ def test_mass_and_exact_variable_beta_cone_moments():
     physical = np.where(s.beta[:, None]*phase > 1,
                         np.maximum(0., s.coefficient0[:, None]+s.coefficient2[:, None]/phase**2), 0.)/wl**2
     np.testing.assert_allclose(result.photons_per_nm.sum(axis=1), physical.sum(axis=0), rtol=2e-15)
-    _, _, _, _, ell = _layout(5, 3)
+    _, _, _, _, ell = harmonic_layout(5, 3)
     y = real_spherical_harmonics(5, s.direction, 3)
     expected = np.stack([np.sum(physical[:, band, None]*y
                         * eval_legendre(ell[None, :], 1/(s.beta[:, None]*phase[band])), axis=0)
@@ -168,7 +168,7 @@ def test_once_charged_harmonics_ordered_accumulator_matches_original_scatter(deg
     from lighthit._shower_basis import _cone_harmonics
     rng = np.random.default_rng(8)
     vectors = rng.normal(size=(257, 3)); vectors /= np.linalg.norm(vectors, axis=1)[:, None]
-    starts, aa, bb, kept, _ = _layout(degree, m)
+    starts, aa, bb, kept, _ = harmonic_layout(degree, m)
     cones = rng.uniform(.65, 1., (9, len(vectors)))
     weights = rng.uniform(0., 20., cones.shape); weights[rng.random(weights.shape) < .2] = 0.
     inverse = rng.integers(0, 19, len(vectors), dtype=np.int64)

@@ -40,7 +40,7 @@ def main():
     from ntsim.LightTransport import bgvd_model_from_ntsim
     from lighthit.axial_source import AxisFrame
     from lighthit.constants import C_VACUUM_M_PER_NS
-    from lighthit.axial_fast import _layout
+    from lighthit.axial_fast import harmonic_layout
     from lighthit.muon.muon_packets import partition_muon
     from lighthit.muon.joint_source import compile_joint_source
     from lighthit.muon.point_ge2 import apply_point_spectral
@@ -70,7 +70,7 @@ def main():
         with (pack_path.parent/entry['file']).resolve().open('rb') as stream:
             while block := stream.read(16*1024*1024): operator_hash.update(block)
     alpha = np.ascontiguousarray(kernel.acceptance()['alpha'], float)
-    starts, aa, bb, kept, _ = _layout(32, 4)
+    starts, aa, bb, kept, _ = harmonic_layout(32, 4)
     gx, gw = np.polynomial.legendre.leggauss(2); gx, gw = (gx+1)/2, gw/2
     outomega = np.linspace(0, 1.2, 321); edges = kernel.config.relative_time_edges_ns
     guide_phase = float(phase[len(phase)//2]); guide_wavelength = float(wl[len(wl)//2])

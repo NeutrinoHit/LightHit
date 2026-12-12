@@ -43,3 +43,29 @@ def test_axial_only_drops_transverse_zero_cells_without_changing_the_source():
     np.testing.assert_allclose(full.channels[full_live],axial.channels[axial_live],
                                rtol=1e-11,atol=1e-12*full_scale)
     assert axial.summary["axial_only"] is True
+
+
+def test_the_recurrence_gives_the_harmonics_and_cones_of_the_numpy_reference():
+    """real_harmonics_into and cone_harmonics_fast against scipy (rule: Numba against numpy)."""
+    from lighthit.axial_fast import cone_harmonics_fast, harmonic_layout, real_harmonics_into
+    from lighthit.axial_source import channel_index, cone_harmonics, real_spherical_harmonics
+    rng = np.random.default_rng(4)
+    vectors = rng.normal(size=(40, 3))
+    vectors[0] = [0.0, 0.0, 2.0]                     # on the pole
+    vectors[1] = [0.0, 0.0, -1.0]
+    cones = rng.uniform(-1, 1, 40)
+    for degree, azimuthal in ((0, 0), (6, 0), (12, 3), (9, 9)):
+        layout = harmonic_layout(degree, azimuthal)
+        channels = channel_index(degree, azimuthal)
+        assert np.array_equal(layout.kept, channels.flat_index)
+        assert np.array_equal(np.diff(layout.degree_start), np.bincount(channels.degree))
+        out = np.empty((len(vectors), len(layout.kept)))
+        for i, (x, y, z) in enumerate(vectors):
+            real_harmonics_into(x=x, y=y, z=z, degree=degree, max_m=min(degree, azimuthal),
+                                starts=layout.degree_start, recurrence_a=layout.recurrence_a,
+                                recurrence_b=layout.recurrence_b, out=out[i])
+        np.testing.assert_allclose(out, real_spherical_harmonics(degree, vectors, azimuthal),
+                                   rtol=1e-12, atol=1e-13)
+        common = dict(local_directions=vectors, cone_cosine=cones, azimuthal_degree=azimuthal)
+        np.testing.assert_allclose(cone_harmonics_fast(degree, **common),
+                                   cone_harmonics(degree, **common), rtol=1e-12, atol=1e-13)

@@ -125,3 +125,111 @@ def test_keeping_m_zero_is_the_azimuthal_average():
 def test_an_unknown_deposit_is_refused():
     with pytest.raises(ValueError):
         AxialSource.of(make_event(count=20), 2, [0.0], deposit="spline")
+
+
+# ---------------------------------------------------------------------------
+# Closed forms
+# ---------------------------------------------------------------------------
+
+Z_FRAME = AxisFrame(centre_m=np.zeros(3), axis=np.array([0.0, 0.0, 1.0]),
+                    first=np.array([0.0, 1.0, 0.0]), second=np.array([-1.0, 0.0, 0.0]))
+
+
+def one_element(position, direction, *, photons=5.0, cone_cosine=0.74, time_ns=3.0, length_m=0.0):
+    """One element; with zero length it is a point emitter."""
+    direction = np.asarray(direction, float) / np.linalg.norm(direction)
+    return LightElements(start_m=np.array([position], float), direction=direction[None, :],
+                         length_m=np.array([length_m]), photons=np.array([photons]),
+                         cone_cosine=np.array([cone_cosine]), start_ns=np.array([time_ns]),
+                         end_ns=np.array([time_ns + length_m / C_VACUUM_M_PER_NS]),
+                         row_index=np.zeros(1, np.int64), uid=np.zeros(1, np.int64),
+                         contract=SourceContract(), provenance={})
+
+
+def test_a_point_source_has_its_cone_harmonics_in_closed_form():
+    """A point at x, direction u, cone mu: sum_j A_j,lm = Q P_l(mu) Y_lm(u') e^{i w (t - t_ref)}.
+
+    Y_00 = 1/sqrt(4 pi), (Y_1-1, Y_10, Y_11) = sqrt(3/(4 pi)) (u'_2, u'_3, u'_1) in the
+    frame (e1, e2, a); the linear deposit keeps sum_j X_j A_j = x A.
+    """
+    position, direction = np.array([0.31, -0.12, 0.77]), np.array([0.3, 0.4, 0.866])
+    point = one_element(position, direction)
+    omega = np.array([0.0, 0.25, 0.6])
+    source = AxialSource.of(point, 1, omega, azimuthal_degree=1, cell_m=0.2,
+                            frame=Z_FRAME, element_order=1)
+    local = Z_FRAME.rotate(direction / np.linalg.norm(direction))
+    harmonics = np.r_[1 / np.sqrt(4 * np.pi),
+                      np.sqrt(3 / (4 * np.pi)) * np.array([local[1], local[2], local[0]])]
+    cone = np.array([1.0, 0.74, 0.74, 0.74])
+    expected = (5.0 * cone * harmonics)[:, None] * np.exp(1j * omega * 0.0)[None, :]
+    np.testing.assert_allclose(source.channels.sum(axis=0), expected, rtol=1e-13, atol=1e-15)
+    assert source.reference_ns == 3.0
+    assert len(source.z_m) == 8                        # the 2^3 corners of the point
+    moved = (source.points_m() * source.channels[:, 0, 0].real[:, None]).sum(axis=0)
+    np.testing.assert_allclose(moved, position * expected[0, 0].real, rtol=1e-12)
+
+
+def test_a_line_source_on_the_axis_has_the_closed_form_of_its_phase():
+    """A track from z = a to b at beta: Q P_l(mu) sqrt((2l+1)/(4 pi)) (e^{i phi} - 1)/(i phi), phi = w H/(beta c).
+
+    The direction is the axis, so only m = 0 is lit; the emission time grows as
+    z/(beta c). The chord rule of order 4 on steps of 0.1 m integrates the phase
+    to 1e-10.
+    """
+    from lighthit.sources import CherenkovTrack
+    a, length, beta = 1.0, 2.0, 0.95
+    track = CherenkovTrack([0.0, 0.0, a], [0.0, 0.0, 1.0], length, beta=beta)
+    elements = track.to_elements(step_m=0.1).field(0)
+    omega = np.array([0.0, 0.3, 1.0])
+    source = AxialSource.of(elements, 3, omega, azimuthal_degree=3, cell_m=0.25,
+                            frame=Z_FRAME, element_order=4)
+    total = elements.photons.sum()
+    mu = elements.cone_cosine[0]
+    phi = omega * length / (beta * C_VACUUM_M_PER_NS)
+    shape = np.ones(len(omega), complex)
+    shape[1:] = (np.exp(1j * phi[1:]) - 1) / (1j * phi[1:])
+    summed = source.channels.sum(axis=0)
+    for l in range(4):
+        expected = total * eval_legendre(l, mu) * np.sqrt((2 * l + 1) / (4 * np.pi)) * shape
+        np.testing.assert_allclose(summed[source.kept == l * l + l], expected[None, :], rtol=1e-10)
+    off_axis = np.isin(source.kept, [l * l + l for l in range(4)], invert=True)
+    assert np.abs(summed[off_axis]).max() < 1e-12 * total
+    # the first moment along the axis survives the linear deposit: the middle a + H/2
+    light = source.channels[:, 0, 0].real
+    assert (light * source.z_m).sum() / light.sum() == pytest.approx(a + length / 2, rel=1e-12)
+
+
+def test_the_real_harmonics_are_orthonormal_on_a_product_quadrature():
+    """Gauss-Legendre in cos(theta) times equally spaced phi integrates Y_lm Y_l'm' exactly."""
+    degree = 8
+    mu, mu_weight = np.polynomial.legendre.leggauss(degree + 1)
+    phi = 2 * np.pi * np.arange(2 * degree + 1) / (2 * degree + 1)
+    sine = np.sqrt(1 - mu ** 2)
+    vectors = np.stack(np.broadcast_arrays(sine[:, None] * np.cos(phi)[None, :],
+                                           sine[:, None] * np.sin(phi)[None, :],
+                                           mu[:, None]), axis=-1).reshape(-1, 3)
+    weight = np.repeat(mu_weight, len(phi)) * 2 * np.pi / len(phi)
+    harmonics = real_spherical_harmonics(degree, vectors)
+    gram = harmonics.T @ (weight[:, None] * harmonics)
+    np.testing.assert_allclose(gram, np.eye((degree + 1) ** 2), atol=1e-13)
+
+
+def test_the_linear_corners_keep_the_weight_and_the_position():
+    from lighthit.axial_source import lattice_corners
+    lattice = np.random.default_rng(2).uniform(-3, 7, size=(50, 3))
+    corners = lattice_corners(lattice, deposit="linear", axes=(0, 1, 2), node_weight=0.5)
+    assert len(corners) == 8
+    weight = sum(w for _, w in corners)
+    first = sum(w[:, None] * key for key, w in corners)
+    np.testing.assert_allclose(weight, 0.5, rtol=1e-14)
+    np.testing.assert_allclose(first, 0.5 * lattice, rtol=1e-13, atol=1e-13)
+
+
+def test_an_axial_grid_without_sizes_lies_on_the_axis_and_refuses_bad_settings():
+    from lighthit.axial_source import AxialGrid
+    assert AxialGrid().flat and AxialGrid(cell_m=0.1, axial_only=True).flat
+    assert not AxialGrid(cell_m=0.1).flat
+    with pytest.raises(ValueError):
+        AxialGrid(element_order=0)
+    with pytest.raises(ValueError):
+        AxialSource.of(make_event(count=20), 2, [0.0], cell_m=-1.0)

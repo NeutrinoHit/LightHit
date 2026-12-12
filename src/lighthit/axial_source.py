@@ -1,82 +1,252 @@
-"""The axial reduction of an event, and the response it implies.
+r"""The axial source: the light of an event in cells of its axis frame, by angular channel.
 
-An electron shower is a needle. Measured on the stored 100 GeV sample, the
-photon-weighted longitudinal spread is 1.2 m against 0.065 m across, the
-azimuth of the emission direction about the axis is uniform to a few per cent,
-and the residual emission time -- what is left of the emission time after the
-flight of the front is subtracted, ``tau = t - t0 - z/c0`` -- reaches only
-0.26 ns at the 99th percentile. Those three facts are what make the reduction
-below worth doing, and each of them is a measurable error rather than an
-assumption.
+Why
+---
+Order :math:`\ge 2` (light scattered at least twice) is computed with kernels
+that depend on the vector from a source point to an OM, on the emission
+direction and on the readout frequency :math:`\omega`
+(:mod:`lighthit.directional`). A Geant4 shower has :math:`10^5`-:math:`10^6`
+radiating elements; applying the kernel to each of them costs elements times
+OMs. The transport is linear in the source, so the elements are summed into
+cells of a lattice in the frame of the event's axis, and each cell keeps the
+angular distribution of its light as coefficients of real spherical harmonics:
+the *channels*. The kernel is then applied once per cell and channel.
 
-The reduction is not a fit and not a statistical model of a shower. Put the
-axis along ``z`` and write the kernel's angular factor with the addition
-theorem in that frame:
+:class:`AxialSource` is the form in which every order :math:`\ge 2` source
+reaches the kernel. The default shower route builds it with axial slices and a
+transverse stencil (:func:`lighthit._shower_basis.compile_axial_slices`);
+:meth:`AxialSource.of` builds it by a cloud-in-cell deposit on a lattice, the
+``representation="cells"`` of :func:`lighthit.shower_basis.transport_hybrid_basis`,
+and is the plain numpy reference of :func:`lighthit.axial_fast.compile_axial_source_fast`.
 
-    P_l(r_hat . u) = 4 pi / (2l + 1) sum_m Y_lm(r_hat) Y_lm(u).
+Notation
+--------
+=================================  ======================  =====================================================
+symbol                             name in the code        meaning, unit
+=================================  ======================  =====================================================
+:math:`\bar{\mathbf{x}}`           ``centre_m``            photon-weighted centre of the event, m
+:math:`\hat a`                     ``axis``                principal axis of the light, along the light
+:math:`\hat e_1, \hat e_2`         ``first``, ``second``   transverse unit vectors, :math:`\hat e_2 = \hat a\times\hat e_1`
+:math:`Q_i`                        ``photons``             photons of element :math:`i`
+:math:`\hat u_i`                   ``direction``           direction of the chord of element :math:`i`
+:math:`\hat u'_i`                  ``local_directions``    the same in the axis frame, :math:`(\hat u\cdot\hat e_1, \hat u\cdot\hat e_2, \hat u\cdot\hat a)`
+:math:`\mu_i`                      ``cone_cosine``         cosine of the Cherenkov angle, :math:`1/(\beta n)`
+:math:`h_i`                        ``length_m``            chord length, m
+:math:`t_i(s)`                     ``time_ns``             emission time at the fraction :math:`s` of the chord, ns
+:math:`t_{ref}`                    ``reference_ns``        earliest start time of the elements, ns
+:math:`s_q, w_q`                   ``fraction, weight``    Gauss-Legendre nodes and weights on :math:`[0, 1]`
+:math:`z, \rho_1, \rho_2`          ``z_m, transverse_m``   coordinates in the axis frame, m
+:math:`\Delta_z, \Delta_\rho`      ``along, across``       cell size along and across the axis, m
+:math:`\mathbf{X}_j`               ``centre_m``            lattice node :math:`j`, m
+:math:`W_j(\mathbf{x})`            ``weight``              deposit weight of a point on node :math:`j`
+:math:`Y_{\ell m}`                 ``harmonics``           real orthonormal spherical harmonic
+:math:`L, M`                       ``degree``,             highest degree and highest :math:`|m|` kept
+                                   ``azimuthal_degree``
+:math:`A_{j,\ell m}(\omega)`       ``channels``            channel :math:`(\ell, m)` of cell :math:`j`
+:math:`\omega`                     ``omega_per_ns``        angular frequency of the readout, rad/ns
+=================================  ======================  =====================================================
 
-Every quantity that belongs to the source then separates from every quantity
-that belongs to the receiver, and the response of a source lying on the axis is
-*exactly*
+Method
+------
+An element emits its :math:`Q_i` photons uniformly along its chord
+:math:`\mathbf{x}_i(s) = \mathbf{x}_i + s\,h_i\hat u_i`, :math:`s \in [0, 1]`,
+at the time :math:`t_i(s)`, on the cone :math:`\hat k\cdot\hat u_i = \mu_i`.
+Its angular distribution and its expansion in real harmonics are
+(:func:`cone_harmonics`)
 
-    N(omega) = sum_l 4 pi / (2l+1) sum_m int dz A_lm(z, omega)
-               e^{i omega z / c0} M_l(r(z), omega) Y_lm(r_hat(z)),
+.. math::
+    \frac{\delta(\hat k\cdot\hat u - \mu)}{2\pi}
+    = \sum_{\ell} \frac{2\ell+1}{4\pi} P_\ell(\mu) P_\ell(\hat k\cdot\hat u)
+    = \sum_{\ell m} P_\ell(\mu)\, Y_{\ell m}(\hat u)\, Y_{\ell m}(\hat k).
 
-    A_lm(z, omega) = sum_i Q_i P_l(mu_C,i) Y_lm(u_i) e^{i omega tau_i},
+1. **Frame** (:class:`AxisFrame`): centre, principal axis and transverse pair
+   of the light.
+2. **Chord points** (:func:`chord_quadrature`, :meth:`AxisFrame.coordinates`):
+   every chord is integrated by :math:`s_q, w_q`; each point has its frame
+   coordinates and its own emission time :math:`t_i(s_q)`.
+3. **Deposit** (:func:`deposit_on_lattice`): every point is spread over the
+   lattice nodes, nearest or linear (cloud in cell). The occupied nodes are
+   the cells :math:`\mathbf{X}_j`.
+4. **Channels** (:func:`channel_index`, :func:`cone_harmonics`): the
+   coefficients :math:`P_\ell(\mu_i) Y_{\ell m}(\hat u'_i)` for
+   :math:`\ell \le L`, :math:`|m| \le M`.
+5. **Sum** (:func:`cell_channels`):
 
-with ``r(z)`` the distance from the axis point to the receiver and all
-directions expressed in the axis frame. Nothing is approximated by this step.
+   .. math::
+       A_{j,\ell m}(\omega) = \sum_i Q_i \sum_q w_q\, W_j(\mathbf{x}_i(s_q))\,
+       P_\ell(\mu_i)\, Y_{\ell m}(\hat u'_i)\, e^{i\omega (t_i(s_q) - t_{ref})}.
 
-The compression is in where the two sums are cut. Keeping only ``m = 0`` is
-exactly averaging over the azimuth of the emission direction about the axis,
-which reduces the source to ``L+1`` channels instead of ``(L+1)^2``; keeping
-``|m| <= M`` restores the leading azimuthal correlation at ``(2M+1)`` channels
-per degree. A shower is azimuthally symmetric in distribution but not in any
-one realisation, so ``M`` is a measurable choice rather than a matter of
-principle.
+The response is then
+:math:`N(\omega) = e^{i\omega t_{ref}} \sum_j \sum_{\ell m} A_{j,\ell m}(\omega)\,
+K_{\ell m}(\mathbf{X}_j, \omega)` with the kernel :math:`K` of
+:mod:`lighthit.directional`.
 
-Two things follow that are the point of the whole construction. The source
-needs a number of channels linear rather than quadratic in the angular degree.
-And the longitudinal integral is carried out against the true kernel, so the
-arrival phase ``e^{i omega z / c0}`` over the length of the shower is never
-approximated by a polynomial -- which is exactly what limited the moment route
-at nonzero frequency.
-
-What is given up is stated where it is taken: the transverse offset of each
-element, the azimuthal channels above ``M``, and the longitudinal binning.
-Each is measured on its own rather than blamed collectively.
+Approximations. The deposit moves the propagation of every point to the cells
+around it; the emission time and the angular distribution are kept exactly.
+The linear deposit keeps the light and its first spatial moment
+(:func:`lattice_corners`), so the error of a smooth kernel is of second order
+in the cell size. Keeping :math:`|m| \le M < L` drops the azimuthal structure
+of the emission directions about the axis above :math:`M`; :math:`M = 0` is
+exactly the average over that azimuth (``tests/test_axial_source.py``). The
+chord rule of :math:`n` points integrates the kernel along the chord exactly
+for polynomials of degree :math:`2n - 1` in :math:`s`.
+Documentation: docs/shower-route.md, "Axial source".
 """
+from __future__ import annotations
+
 from dataclasses import dataclass
 from itertools import product
+from typing import TYPE_CHECKING, NamedTuple
+
 import numpy as np
 from scipy.sparse import coo_matrix
 from scipy.special import eval_legendre, sph_harm_y_all
 
 from .constants import C_VACUUM_M_PER_NS
+from .sources import PARALLEL_COSINE
 
-__all__ = ["AxisFrame", "AxialSource", "channel_index",
-           "real_spherical_harmonics"]
+if TYPE_CHECKING:
+    from .g4_source import LightElements
+
+__all__ = ["AngularChannels", "AxialGrid", "AxialSource", "AxisCoordinates", "AxisFrame",
+           "ChordQuadrature", "LatticeDeposit", "cell_channels", "channel_index",
+           "chord_quadrature", "cone_harmonics", "deposit_on_lattice", "lattice_corners",
+           "real_spherical_harmonics", "source_summary"]
+
+#: Largest eigenvalue of the covariance of the emission points, m^2, below
+#: which they are one point: a variance of (1e-12 m)^2. The round-off of
+#: coordinates of hundreds of metres, about 1e-14 m, stays far below it.
+POINT_VARIANCE_M2 = 1e-24
+
+#: Length of the light-weighted mean direction below which the directions
+#: cancel and the principal direction is taken instead.
+CANCELLED_DIRECTION = 1e-12
+
+#: Added to the z range of the midpoints before it is cut into ``bins``
+#: slabs, m: keeps the slab positive when all midpoints share one z.
+SLAB_PADDING_M = 1e-9
+
+#: Kinds of deposit of :class:`AxialGrid`.
+DEPOSITS = ("linear", "nearest")
 
 
-def real_spherical_harmonics(degree, vectors, azimuthal_degree=None):
-    """Real orthonormal harmonics up to ``degree``, shape (points, (L+1)**2).
+# ---------------------------------------------------------------------------
+# Angular channels: real spherical harmonics and the cone
+# ---------------------------------------------------------------------------
 
-    The channel order is ``l = 0, 1, ...`` and, inside each ``l``,
-    ``m = -l ... +l``.
+class AngularChannels(NamedTuple):
+    r"""The channels :math:`(\ell, m)` kept for :math:`\ell \le L`, :math:`|m| \le M`.
 
-    ``azimuthal_degree`` restricts the orders actually computed to
-    ``|m| <= M``. The returned array then has one column per kept ``(l, m)``,
-    in the same relative order, and :func:`channel_index` says which flat
-    positions those are. Nothing is computed and discarded, which matters: at
-    ``L = 32`` the full set is 1089 columns against 159 for ``M = 2``.
+    A named tuple, so that ``flat_index, degree = channel_index(...)`` works.
+
+    Attributes
+    ----------
+    flat_index : (C,) int array
+        Position :math:`\ell^2 + \ell + m` of each kept channel in the full
+        list of :math:`(L+1)^2` harmonics.
+    degree : (C,) int array
+        :math:`\ell` of each kept channel.
+    """
+    flat_index: np.ndarray
+    degree: np.ndarray
+
+
+def channel_index(degree: int, azimuthal_degree: int) -> AngularChannels:
+    r"""The kept channels in the order :math:`\ell = 0 \dots L`, then :math:`m = -\min(\ell, M) \dots \min(\ell, M)`.
+
+    The full list of :math:`(L+1)^2` harmonics puts :math:`(\ell, m)` at
+    :math:`\ell^2 + \ell + m`. With :math:`|m| \le M` there are
+
+    .. math::
+        C = \sum_{\ell=0}^{L} \bigl(2\min(\ell, M) + 1\bigr)
+
+    channels: :math:`L + 1` for :math:`M = 0`, :math:`(L+1)^2` for :math:`M \ge L`.
+
+    Parameters
+    ----------
+    degree : int
+        :math:`L`.
+    azimuthal_degree : int
+        :math:`M`.
+
+    Returns
+    -------
+    AngularChannels
+
+    Example
+    -------
+    >>> channel_index(2, 1)
+    AngularChannels(flat_index=array([0, 1, 2, 3, 5, 6, 7]), degree=array([0, 1, 1, 1, 2, 2, 2]))
+    """
+    flat_index, degrees = [], []
+    for l in range(degree + 1):
+        limit = min(l, int(azimuthal_degree))
+        for m in range(-limit, limit + 1):
+            flat_index.append(l * l + l + m)
+            degrees.append(l)
+    return AngularChannels(flat_index=np.array(flat_index, dtype=np.int64),
+                           degree=np.array(degrees, dtype=np.int64))
+
+
+def real_spherical_harmonics(degree: int, vectors: np.ndarray,
+                             azimuthal_degree: int | None = None) -> np.ndarray:
+    r"""Real orthonormal spherical harmonics :math:`Y_{\ell m}` of directions, up to degree :math:`L`.
+
+    With :math:`\hat v = (\sin\theta\cos\varphi, \sin\theta\sin\varphi, \cos\theta)`,
+
+    .. math::
+        Y_{\ell m} = \begin{cases}
+            \sqrt2\, N_{\ell m} P_\ell^{m}(\cos\theta) \cos m\varphi, & m > 0,\\
+            N_{\ell 0} P_\ell(\cos\theta), & m = 0,\\
+            \sqrt2\, N_{\ell |m|} P_\ell^{|m|}(\cos\theta) \sin |m|\varphi, & m < 0,
+        \end{cases}
+        \qquad N_{\ell m} = \sqrt{\frac{2\ell+1}{4\pi}\frac{(\ell-m)!}{(\ell+m)!}},
+
+    with :math:`P_\ell^m` without the Condon-Shortley phase, so that
+    :math:`\int Y_{\ell m} Y_{\ell' m'}\, d\Omega = \delta_{\ell\ell'}\delta_{mm'}`.
+    From the complex harmonics of scipy (which carry the phase
+    :math:`(-1)^m`): :math:`Y_{\ell m} = \sqrt2 (-1)^m\, \mathrm{Re}\, Y_\ell^m`
+    for :math:`m > 0` and :math:`\sqrt2 (-1)^m\, \mathrm{Im}\, Y_\ell^{|m|}`
+    for :math:`m < 0`.
+
+    Parameters
+    ----------
+    degree : int
+        :math:`L`.
+    vectors : (..., 3) array
+        Directions; they need not be unit vectors.
+    azimuthal_degree : int, optional
+        :math:`M`: only :math:`|m| \le M` are computed, in the order of
+        :func:`channel_index`. All orders if omitted.
+
+    Returns
+    -------
+    (..., C) array
+        :math:`Y_{\ell m}` of the channels of :func:`channel_index`;
+        :math:`C = (L+1)^2` without ``azimuthal_degree``.
+
+    Notes
+    -----
+    The orders above :math:`M` are not computed, which matters for a high
+    degree: at :math:`L = 32` there are 1089 harmonics, 159 of them with
+    :math:`|m| \le 2`. :func:`lighthit.axial_fast.real_harmonics_into` is the
+    same by recurrence, in Numba.
+
+    Example
+    -------
+    At :math:`\theta = \pi/4`, :math:`\varphi = \pi/2`:
+    :math:`Y_{1,-1} = Y_{10} = \sqrt{3/(4\pi)}/\sqrt2` and :math:`Y_{11} = 0`:
+
+    >>> real_spherical_harmonics(1, np.array([[0.0, 1.0, 1.0]])).round(6)
+    array([[0.282095, 0.345494, 0.345494, 0.      ]])
     """
     unit = np.asarray(vectors, float)
     unit = unit / np.linalg.norm(unit, axis=-1, keepdims=True)
     theta = np.arccos(np.clip(unit[..., 2], -1.0, 1.0))
     phi = np.arctan2(unit[..., 1], unit[..., 0])
     limit = degree if azimuthal_degree is None else min(int(azimuthal_degree), degree)
-    # One call gives every order up to the limit; looping over them costs
-    # seconds per chunk.
+
+    # complex Y_l^m for 0 <= m <= limit in one call; table[l, m]
     table = sph_harm_y_all(degree, limit, theta, phi)
     orders = [(l, m) for l in range(degree + 1)
               for m in range(-min(l, limit), min(l, limit) + 1)]
@@ -92,33 +262,138 @@ def real_spherical_harmonics(degree, vectors, azimuthal_degree=None):
     return out
 
 
-def channel_index(degree, azimuthal_degree):
-    """The ``(l, m)`` pairs kept, and where each sits in the full harmonic list.
+def cone_harmonics(degree: int, *, local_directions: np.ndarray, cone_cosine: np.ndarray,
+                   azimuthal_degree: int) -> np.ndarray:
+    r"""Harmonic coefficients :math:`P_\ell(\mu_i)\, Y_{\ell m}(\hat u'_i)` of Cherenkov cones.
 
-    Returns the flat positions inside the ``(degree + 1) ** 2`` ordering used by
-    :func:`real_spherical_harmonics`, and
-    the degree of each kept channel.
+    The cone of photons about :math:`\hat u` at :math:`\hat k\cdot\hat u = \mu`,
+    normalised to one photon, is :math:`f(\hat k) = \delta(\hat k\cdot\hat u - \mu)/(2\pi)`.
+    Its Legendre coefficients in :math:`x = \hat k\cdot\hat u` are
+
+    .. math::
+        f_\ell = \frac{2\ell+1}{2}\int_{-1}^{1} \frac{\delta(x - \mu)}{2\pi} P_\ell(x)\, dx
+               = \frac{2\ell+1}{4\pi} P_\ell(\mu),
+
+    and the addition theorem
+    :math:`P_\ell(\hat k\cdot\hat u) = \frac{4\pi}{2\ell+1}\sum_m Y_{\ell m}(\hat k) Y_{\ell m}(\hat u)`
+    gives :math:`f(\hat k) = \sum_{\ell m} P_\ell(\mu) Y_{\ell m}(\hat u) Y_{\ell m}(\hat k)`.
+
+    Parameters
+    ----------
+    degree : int
+        :math:`L`.
+    local_directions : (N, 3) array
+        :math:`\hat u'_i` in the axis frame (:meth:`AxisFrame.rotate`).
+    cone_cosine : (N,) array
+        :math:`\mu_i`.
+    azimuthal_degree : int
+        :math:`M`.
+
+    Returns
+    -------
+    (N, C) array
+        The coefficients of the channels of :func:`channel_index`.
+
+    Example
+    -------
+    A cone at 90 degrees about :math:`\hat z` (:math:`\mu = 0`): the channel
+    :math:`(0, 0)` is :math:`1/\sqrt{4\pi}`, :math:`P_1(0) = 0` and
+    :math:`P_2(0) Y_{20}(\hat z) = -\tfrac12\sqrt{5/(4\pi)}`:
+
+    >>> cone_harmonics(2, local_directions=np.array([[0.0, 0.0, 1.0]]),
+    ...                cone_cosine=np.array([0.0]), azimuthal_degree=0).round(6)
+    array([[ 0.282095,  0.      , -0.315392]])
     """
-    keep, degrees = [], []
-    for l in range(degree + 1):
-        limit = min(l, int(azimuthal_degree))
-        for m in range(-limit, limit + 1):
-            keep.append(l * l + l + m)
-            degrees.append(l)
-    return np.array(keep, dtype=np.int64), np.array(degrees, dtype=np.int64)
+    channels = channel_index(degree, azimuthal_degree)
+    harmonics = real_spherical_harmonics(degree, local_directions, azimuthal_degree)
+    cone = eval_legendre(channels.degree[None, :], np.asarray(cone_cosine)[:, None])
+    return cone * harmonics
+
+
+# ---------------------------------------------------------------------------
+# 1. Frame
+# ---------------------------------------------------------------------------
+
+class AxisCoordinates(NamedTuple):
+    r"""Points of the chords in the axis frame (step 2).
+
+    A named tuple, so that ``z, transverse, cosine, time = ...`` works.
+
+    Attributes
+    ----------
+    z_m : (N,) array
+        :math:`z = (\mathbf{x} - \bar{\mathbf{x}})\cdot\hat a`, m.
+    transverse_m : (N, 3) array
+        :math:`\mathbf{x} - \bar{\mathbf{x}} - z\hat a`, the offset across the
+        axis as a vector in detector coordinates, m.
+    cosine : (N,) array
+        :math:`\hat u\cdot\hat a`.
+    time_ns : (N,) array
+        Emission time at the point, ns.
+    """
+    z_m: np.ndarray
+    transverse_m: np.ndarray
+    cosine: np.ndarray
+    time_ns: np.ndarray
 
 
 @dataclass(frozen=True)
 class AxisFrame:
-    """Where the event's axis is, which way it points, and its transverse pair."""
+    r"""The frame of the event's axis.
+
+    Attributes
+    ----------
+    centre_m : (3,) array
+        :math:`\bar{\mathbf{x}}`, m.
+    axis : (3,) array
+        :math:`\hat a`.
+    first, second : (3,) arrays
+        :math:`\hat e_1, \hat e_2`; :math:`(\hat e_1, \hat e_2, \hat a)` is right-handed.
+    """
     centre_m: np.ndarray
     axis: np.ndarray
     first: np.ndarray
     second: np.ndarray
 
     @classmethod
-    def of(cls, elements):
-        """The photon-weighted centre and principal axis of the emission points."""
+    def of(cls, elements: LightElements) -> AxisFrame:
+        r"""The photon-weighted centre and principal axis of the chord midpoints.
+
+        With :math:`p_i = Q_i/\sum Q` and the midpoints :math:`\mathbf{x}_i`,
+
+        .. math::
+            \bar{\mathbf{x}} = \sum_i p_i \mathbf{x}_i, \qquad
+            C = \sum_i p_i (\mathbf{x}_i - \bar{\mathbf{x}})(\mathbf{x}_i - \bar{\mathbf{x}})^T,
+
+        and :math:`\hat a` is the eigenvector of the largest eigenvalue of
+        :math:`C`. Points that coincide (largest eigenvalue at most
+        :data:`POINT_VARIANCE_M2`, for example one element) take the mean
+        direction :math:`\sum_i p_i \hat u_i`, or, if it vanishes, the
+        principal eigenvector of :math:`\sum_i p_i \hat u_i \hat u_i^T`. The
+        sign makes :math:`\sum_i p_i\, \hat u_i\cdot\hat a \ge 0`, so that
+        :math:`z` grows along the light. Then
+        :math:`\hat e_1 = \hat a\times\hat h/|\hat a\times\hat h|`,
+        :math:`\hat e_2 = \hat a\times\hat e_1`, with :math:`\hat h = \hat z`,
+        or :math:`\hat x` when :math:`|a_z| >` :data:`lighthit.sources.PARALLEL_COSINE`.
+
+        Parameters
+        ----------
+        elements : lighthit.g4_source.LightElements
+            The elements; their photons are the weights.
+
+        Returns
+        -------
+        AxisFrame
+
+        Example
+        -------
+        >>> from lighthit.sources import CherenkovTrack
+        >>> track = CherenkovTrack([0.0, 0.0, -2.0], [0.0, 0.0, 1.0], 4.0)
+        >>> frame = AxisFrame.of(track.to_elements(step_m=0.5).field(0))
+        >>> frame.axis.tolist(), frame.first.tolist()
+        ([0.0, 0.0, 1.0], [0.0, 1.0, 0.0])
+        """
+        # centre and covariance of the light
         points = elements.midpoints_m
         weights = np.asarray(elements.photons, float)
         share = weights / weights.sum()
@@ -126,40 +401,79 @@ class AxisFrame:
         offset = points - centre
         covariance = np.einsum("i,ij,ik->jk", share, offset, offset)
         values, vectors = np.linalg.eigh(covariance)
-        if np.max(np.abs(values)) <= 1e-24:
-            # A single emitting step (common in local secondary packets) has
-            # no spatial principal axis. Use its angular axis, not an arbitrary
-            # eigenvector of a zero covariance matrix.
+
+        # the principal axis, or the direction of the light for one point
+        if np.max(np.abs(values)) <= POINT_VARIANCE_M2:
             axis = np.sum(share[:, None] * elements.direction, axis=0)
-            if np.linalg.norm(axis) <= 1e-12:
+            if np.linalg.norm(axis) <= CANCELLED_DIRECTION:
                 _, angular_vectors = np.linalg.eigh(np.einsum(
                     "i,ij,ik->jk", share, elements.direction, elements.direction))
                 axis = angular_vectors[:, -1]
         else:
             axis = vectors[:, int(np.argmax(values))]
         axis = axis / np.linalg.norm(axis)
-        # The sign of an eigenvector is free. Point the axis the way the light
-        # is going, so that z increases along the front.
+
+        # the sign of an eigenvector is free: point the axis along the light
         if float((share * (elements.direction @ axis)).sum()) < 0:
             axis = -axis
+
+        # the transverse pair
         helper = np.array([0.0, 0.0, 1.0])
-        if abs(float(axis @ helper)) > 0.9:
+        if abs(float(axis @ helper)) > PARALLEL_COSINE:
             helper = np.array([1.0, 0.0, 0.0])
         first = np.cross(axis, helper)
         first /= np.linalg.norm(first)
-        return cls(centre, axis, first, np.cross(axis, first))
+        return cls(centre_m=centre, axis=axis, first=first, second=np.cross(axis, first))
 
-    def rotate(self, vectors):
-        """Return ``(first, second, axis)`` components, with the axis as z."""
+    def rotate(self, vectors: np.ndarray) -> np.ndarray:
+        r"""Components :math:`(\mathbf{v}\cdot\hat e_1, \mathbf{v}\cdot\hat e_2, \mathbf{v}\cdot\hat a)` of vectors.
+
+        Parameters
+        ----------
+        vectors : (..., 3) array
+            Vectors in detector coordinates.
+
+        Returns
+        -------
+        (..., 3) array
+            The same in the axis frame, the axis as the third component.
+
+        Example
+        -------
+        >>> frame = AxisFrame(centre_m=np.zeros(3), axis=np.array([0.0, 0.0, 1.0]),
+        ...                   first=np.array([0.0, 1.0, 0.0]), second=np.array([-1.0, 0.0, 0.0]))
+        >>> frame.rotate(np.array([1.0, 2.0, 3.0])).tolist()
+        [2.0, -1.0, 3.0]
+        """
         vectors = np.asarray(vectors, float)
         return np.stack((vectors @ self.first, vectors @ self.second,
                          vectors @ self.axis), axis=-1)
 
-    def coordinates(self, elements, fraction=0.5):
-        """``z`` along the axis, transverse offset, direction cosine, time.
+    def coordinates(self, elements: LightElements, fraction: float = 0.5) -> AxisCoordinates:
+        r"""The point at the fraction :math:`s` of every chord, in the axis frame.
 
-        ``fraction`` picks the point along each chord, so that the projection
-        can use the same quadrature as the element sum it is measured against.
+        .. math::
+            \mathbf{x}_i(s) = \mathbf{x}_i + s\,h_i\hat u_i, \qquad
+            t_i(s) = t_i^{start} + s\,(t_i^{end} - t_i^{start}).
+
+        Parameters
+        ----------
+        elements : lighthit.g4_source.LightElements
+            The elements.
+        fraction : float
+            :math:`s`; the midpoint by default.
+
+        Returns
+        -------
+        AxisCoordinates
+
+        Example
+        -------
+        >>> from lighthit.sources import CherenkovTrack
+        >>> track = CherenkovTrack([0.0, 0.0, -2.0], [0.0, 0.0, 1.0], 4.0)
+        >>> elements = track.to_elements(step_m=2.0).field(0)
+        >>> AxisFrame.of(elements).coordinates(elements, 0.0).z_m.tolist()
+        [-2.0, 0.0]
         """
         points = (elements.start_m
                   + (fraction * elements.length_m)[:, None] * elements.direction)
@@ -170,220 +484,609 @@ class AxisFrame:
         time = (np.asarray(elements.start_ns, float)
                 + fraction * (np.asarray(elements.end_ns, float)
                               - np.asarray(elements.start_ns, float)))
-        return z, transverse, cosine, time
+        return AxisCoordinates(z_m=z, transverse_m=transverse, cosine=cosine, time_ns=time)
+
+
+# ---------------------------------------------------------------------------
+# 2-3. Chord points and their deposit on the lattice
+# ---------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class AxialGrid:
+    r"""Settings of the lattice of :meth:`AxialSource.of`.
+
+    Attributes
+    ----------
+    cell_m : float or None
+        :math:`\Delta_z`, m. Along the axis the cell has to follow the
+        arrival phase :math:`\omega\Delta_z/v` (:math:`v` the group speed of
+        light): 0.1 rad at 0.6 rad/ns and :math:`v = c/1.36 = 0.22` m/ns
+        is :math:`\Delta_z = 0.037` m. The routes take
+        ``KernelConfig.cell_m``. ``None``: ``bins`` slabs over the
+        :math:`z` range of the midpoints.
+    transverse_m : float or None
+        :math:`\Delta_\rho`, m; :math:`\Delta_z` if ``None``. With both
+        ``None`` there are no transverse cells (as ``axial_only``).
+    bins : int
+        Number of slabs when ``cell_m`` is ``None``. 512: a choice for a
+        call without a cell size, which no route makes; a 10 m shower then
+        has slabs of 2 cm.
+    deposit : str
+        ``"linear"`` (cloud in cell, keeps the light and its first moment) or
+        ``"nearest"`` (keeps the light only). Linear by default because the
+        error of a smooth kernel is then of second order in the cell.
+    element_order : int
+        Order :math:`q` of the Gauss-Legendre rule along each chord. 2 by
+        default: it is the order the routes call it with
+        (:mod:`lighthit.shower_basis`), exact for cubics in :math:`s`.
+    axial_only : bool
+        Every point is moved onto the axis: one lattice dimension, cells on
+        the axis. Exact in position for a source on the axis (a straight
+        track); for a shower it moves each point by its distance
+        :math:`\rho` from the axis, a phase :math:`\omega\rho/v`.
+    """
+    cell_m: float | None = None
+    transverse_m: float | None = None
+    bins: int = 512
+    deposit: str = "linear"
+    element_order: int = 2
+    axial_only: bool = False
+
+    def __post_init__(self):
+        if self.deposit not in DEPOSITS:
+            raise ValueError("deposit must be 'linear' or 'nearest'")
+        if not isinstance(self.element_order, (int, np.integer)) or self.element_order < 1:
+            raise ValueError("the chord quadrature order must be a positive integer")
+        if not isinstance(self.axial_only, (bool, np.bool_)):
+            raise ValueError("axial_only must be boolean")
+
+    @property
+    def flat(self) -> bool:
+        """True when the points are moved onto the axis (one lattice dimension).
+
+        Returns
+        -------
+        bool
+
+        Example
+        -------
+        >>> AxialGrid().flat, AxialGrid(cell_m=0.1).flat
+        (True, False)
+        """
+        return bool(self.axial_only) or (self.cell_m is None and self.transverse_m is None)
+
+
+class ChordQuadrature(NamedTuple):
+    r"""Gauss-Legendre nodes :math:`s_q` and weights :math:`w_q` on :math:`[0, 1]`, :math:`\sum_q w_q = 1`.
+
+    Attributes
+    ----------
+    fraction : (q,) array
+        :math:`s_q`.
+    weight : (q,) array
+        :math:`w_q`.
+    """
+    fraction: np.ndarray
+    weight: np.ndarray
+
+
+def chord_quadrature(order: int) -> ChordQuadrature:
+    r"""Gauss-Legendre rule of ``order`` points on the chord fraction :math:`s \in [0, 1]`.
+
+    The nodes :math:`x_q` and weights :math:`v_q` on :math:`[-1, 1]` map to
+    :math:`s_q = (x_q + 1)/2`, :math:`w_q = v_q/2`; the rule is exact for
+    polynomials of degree :math:`2q - 1` in :math:`s`.
+
+    Parameters
+    ----------
+    order : int
+        :math:`q`; values below 1 give 1.
+
+    Returns
+    -------
+    ChordQuadrature
+
+    Example
+    -------
+    >>> chord_quadrature(2).fraction.round(6).tolist()
+    [0.211325, 0.788675]
+    """
+    nodes, node_weights = np.polynomial.legendre.leggauss(max(1, int(order)))
+    return ChordQuadrature(fraction=(nodes + 1) / 2, weight=node_weights / 2)
+
+
+def lattice_corners(lattice: np.ndarray, *, deposit: str, axes: tuple[int, ...],
+                    node_weight: float) -> list[tuple[np.ndarray, np.ndarray]]:
+    r"""Lattice nodes that receive a point and their weights.
+
+    A point at the lattice coordinates :math:`\xi` (in cells, a node at every
+    integer) with :math:`b = \lfloor\xi\rfloor`, :math:`f = \xi - b`:
+
+    * nearest: the node :math:`\mathrm{rint}(\xi)` with weight 1;
+    * linear (cloud in cell): the :math:`2^d` corners :math:`b + \sigma`,
+      :math:`\sigma_a \in \{0, 1\}`, over the :math:`d` lattice ``axes``, with
+      :math:`W_\sigma = \prod_a (f_a\ \text{if}\ \sigma_a = 1\ \text{else}\ 1 - f_a)`.
+      Then :math:`\sum_\sigma W_\sigma = 1` and
+      :math:`\sum_\sigma W_\sigma (b + \sigma) = \xi`: the light and its first
+      moment are kept.
+
+    All weights are multiplied by the chord weight ``node_weight``.
+
+    Parameters
+    ----------
+    lattice : (N, 3) array
+        :math:`\xi`.
+    deposit : str
+        ``"linear"`` or ``"nearest"``.
+    axes : tuple of int
+        Lattice dimensions in use: ``(0,)`` on the axis, ``(0, 1, 2)`` in 3-D.
+    node_weight : float
+        :math:`w_q`.
+
+    Returns
+    -------
+    list of ((N, 3) int array, (N,) array)
+        One pair per corner: the node keys and the weights.
+
+    Example
+    -------
+    >>> corners = lattice_corners(np.array([[2.25, 0.0, 0.0]]), deposit="linear",
+    ...                           axes=(0,), node_weight=1.0)
+    >>> [(int(key[0, 0]), float(weight[0])) for key, weight in corners]
+    [(2, 0.75), (3, 0.25)]
+    """
+    count = len(lattice)
+    if deposit == "nearest":
+        return [(np.rint(lattice).astype(np.int64), np.full(count, float(node_weight)))]
+    base = np.floor(lattice).astype(np.int64)
+    remainder = lattice - base
+    corners = []
+    for step in product(*[(0, 1) if a in axes else (0,) for a in range(3)]):
+        shift = np.array(step, dtype=np.int64)
+        weight = np.full(count, float(node_weight))
+        for a in axes:
+            weight = weight * (remainder[:, a] if shift[a] else 1 - remainder[:, a])
+        corners.append((base + shift[None, :], weight))
+    return corners
+
+
+@dataclass(frozen=True)
+class LatticeDeposit:
+    r"""Every chord point on its cells (steps 2-3).
+
+    Point :math:`(q, i)` goes to the cells ``cell[q, c, i]`` with the
+    weights ``weight[q, c, i]`` :math:`= w_q W_j`, one ``c`` per corner of
+    :func:`lattice_corners`.
+
+    Attributes
+    ----------
+    cell : (Q, K, N) int array
+        Index of the receiving cell.
+    weight : (Q, K, N) array
+        :math:`w_q W_j(\mathbf{x}_i(s_q))`.
+    time_ns : (Q, N) array
+        :math:`t_i(s_q)`, ns.
+    centre_m : (C, 3) array
+        :math:`(z, \rho_1, \rho_2)` of the cell centres :math:`\mathbf{X}_j` in
+        the frame, m; the transverse pair is 0 on the axis.
+    along_m : float
+        :math:`\Delta_z`, m.
+    across_m : float
+        :math:`\Delta_\rho`, m; ``inf`` on the axis.
+    """
+    cell: np.ndarray
+    weight: np.ndarray
+    time_ns: np.ndarray
+    centre_m: np.ndarray
+    along_m: float
+    across_m: float
+
+
+def deposit_on_lattice(elements: LightElements, frame: AxisFrame,
+                       grid: AxialGrid) -> LatticeDeposit:
+    r"""The chord points of the elements, deposited on the lattice of the axis frame.
+
+    The lattice has the spacing :math:`(\Delta_z, \Delta_\rho, \Delta_\rho)`
+    and the origin one cell below the smallest midpoint coordinate in each
+    direction; a point :math:`(z, \rho_1, \rho_2)` has the lattice
+    coordinates :math:`\xi = ((z - z_0)/\Delta_z, (\rho_1 - \rho_{1,0})/\Delta_\rho,
+    (\rho_2 - \rho_{2,0})/\Delta_\rho)`. On the axis (``grid.flat``) only
+    :math:`\xi_0` is used. Only occupied nodes become cells, so a needle costs
+    the cells it touches, and nothing is clipped: an element far from the
+    axis gets its own cells.
+
+    Parameters
+    ----------
+    elements : lighthit.g4_source.LightElements
+        The elements.
+    frame : AxisFrame
+        The frame.
+    grid : AxialGrid
+        Cell sizes, deposit and chord order.
+
+    Returns
+    -------
+    LatticeDeposit
+
+    Example
+    -------
+    >>> from lighthit.sources import CherenkovTrack
+    >>> track = CherenkovTrack([0.0, 0.0, -2.0], [0.0, 0.0, 1.0], 4.0)
+    >>> elements = track.to_elements(step_m=1.0).field(0)
+    >>> deposit = deposit_on_lattice(elements, AxisFrame.of(elements),
+    ...                              AxialGrid(cell_m=1.0, axial_only=True))
+    >>> deposit.centre_m[:, 0].tolist()
+    [-2.5, -1.5, -0.5, 0.5, 1.5, 2.5]
+    >>> float(deposit.weight.sum(axis=(0, 1))[0])
+    1.0
+    """
+    quadrature = chord_quadrature(grid.element_order)
+    midpoint = frame.coordinates(elements)
+    local_transverse = np.stack((midpoint.transverse_m @ frame.first,
+                                 midpoint.transverse_m @ frame.second), axis=-1)
+    z = midpoint.z_m
+
+    # cell sizes
+    if grid.cell_m is None:
+        along = (z.max() - z.min() + SLAB_PADDING_M) / int(max(1, grid.bins))
+    else:
+        along = float(grid.cell_m)
+    flat = grid.flat
+    across = np.inf if flat else (along if grid.transverse_m is None
+                                  else float(grid.transverse_m))
+    if not np.isfinite(along) or along <= 0 or (not flat and (not np.isfinite(across)
+                                                             or across <= 0)):
+        raise ValueError("grid spacing must be finite and positive")
+
+    # the lattice: a node at every integer, the origin one cell below the midpoints
+    spacing = np.array([along, 1.0 if flat else across, 1.0 if flat else across])
+    origin = np.array([z.min() - along,
+                       0.0 if flat else local_transverse[:, 0].min() - across,
+                       0.0 if flat else local_transverse[:, 1].min() - across])
+    axes = (0,) if flat else (0, 1, 2)
+
+    # the corners of every chord point; the keys of all of them find the cells
+    corners, times = [], []
+    for fraction, node_weight in zip(quadrature.fraction, quadrature.weight):
+        point = frame.coordinates(elements, fraction)
+        zeros = np.zeros(len(point.z_m))
+        position = np.stack((point.z_m,
+                             zeros if flat else point.transverse_m @ frame.first,
+                             zeros if flat else point.transverse_m @ frame.second), axis=-1)
+        corners.append(lattice_corners((position - origin) / spacing, deposit=grid.deposit,
+                                       axes=axes, node_weight=node_weight))
+        times.append(point.time_ns)
+    keys = np.concatenate([key for node in corners for key, _ in node], axis=0)
+    unique, inverse = np.unique(keys, axis=0, return_inverse=True)
+    centres = origin[None, :] + unique * spacing[None, :]
+
+    nodes, per_node = len(corners), len(corners[0])
+    return LatticeDeposit(
+        cell=inverse.reshape(nodes, per_node, len(elements)),
+        weight=np.array([[weight for _, weight in node] for node in corners]),
+        time_ns=np.array(times),
+        centre_m=centres, along_m=float(along), across_m=float(across))
+
+
+# ---------------------------------------------------------------------------
+# 4-5. The channels of the cells
+# ---------------------------------------------------------------------------
+
+def cell_channels(elements: LightElements, frame: AxisFrame, deposit: LatticeDeposit, *,
+                  degree: int, azimuthal_degree: int, omega_per_ns: np.ndarray,
+                  reference_ns: float, budget_bytes: int) -> np.ndarray:
+    r"""The channels :math:`A_{j,\ell m}(\omega)` of the cells, summed over the elements.
+
+    .. math::
+        A_{j,\ell m}(\omega) = \sum_i Q_i \sum_q w_q W_j(\mathbf{x}_i(s_q))\,
+        P_\ell(\mu_i) Y_{\ell m}(\hat u'_i)\, e^{i\omega (t_i(s_q) - t_{ref})}.
+
+    The phase is that of the element's own emission time at the chord point,
+    never one rebuilt from the cell: a cell given the front phase
+    :math:`\omega z_j/c` of its own centre would move the emission by
+    :math:`(z_j - z_i)/c`, :math:`\omega/c = 2.0` rad per metre at
+    0.6 rad/ns. The sum over :math:`i` and :math:`q` is one sparse product
+    per block of elements.
+
+    Parameters
+    ----------
+    elements : lighthit.g4_source.LightElements
+        The elements.
+    frame : AxisFrame
+        The frame of the directions :math:`\hat u'`.
+    deposit : LatticeDeposit
+        Cells and weights of the chord points.
+    degree, azimuthal_degree : int
+        :math:`L, M`.
+    omega_per_ns : (F,) array
+        :math:`\omega`, rad/ns.
+    reference_ns : float
+        :math:`t_{ref}`, ns.
+    budget_bytes : int
+        Largest size of the block payload (elements x channels x
+        frequencies, complex), bytes. The blocks change the order of the
+        additions and nothing else.
+
+    Returns
+    -------
+    (C, channels, F) complex array
+
+    Example
+    -------
+    One element of 3 photons on the axis: the channel (0, 0) holds
+    :math:`3/\sqrt{4\pi}`:
+
+    >>> from lighthit.sources import CherenkovTrack
+    >>> elements = CherenkovTrack([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], 0.1).to_elements(
+    ...     step_m=0.1).field(0)
+    >>> frame = AxisFrame.of(elements)
+    >>> deposit = deposit_on_lattice(elements, frame, AxialGrid(cell_m=0.1))
+    >>> table = cell_channels(elements, frame, deposit, degree=1, azimuthal_degree=0,
+    ...                       omega_per_ns=np.array([0.0]), reference_ns=0.0,
+    ...                       budget_bytes=2 ** 20)
+    >>> bool(np.isclose(table[:, 0, 0].sum().real * np.sqrt(4 * np.pi), elements.photons[0]))
+    True
+    """
+    omega = np.asarray(omega_per_ns, float)
+    photons = np.asarray(elements.photons, float)
+    channels = len(channel_index(degree, azimuthal_degree).flat_index)
+    table = np.zeros((len(deposit.centre_m), channels, len(omega)), complex)
+    nodes, corners, count = deposit.cell.shape
+    block = max(1, int(budget_bytes) // max(channels * len(omega) * 16, 1))
+    for begin in range(0, count, block):
+        piece = slice(begin, begin + block)
+        size = len(photons[piece])
+
+        # 4. P_l(mu_i) Y_lm(u'_i) of the block
+        angular = cone_harmonics(degree, local_directions=frame.rotate(elements.direction[piece]),
+                                 cone_cosine=elements.cone_cosine[piece],
+                                 azimuthal_degree=azimuthal_degree)
+        for q in range(nodes):
+            # 5. the element's own phase, then Q_i w_q W_j onto the cells it touches
+            phase = np.exp(1j * omega[None, :]
+                           * (deposit.time_ns[q, piece] - reference_ns)[:, None])
+            payload = (angular[:, :, None] * phase[:, None, :]).reshape(size, -1)
+            rows = deposit.cell[q, :, piece].reshape(-1)
+            columns = np.tile(np.arange(size), corners)
+            data = (photons[piece][None, :] * deposit.weight[q, :, piece]).reshape(-1)
+            # np.add.at is unbuffered and slower for the same sum; the product
+            # is built over the touched cells only, so that no second copy of
+            # the whole table is made per block
+            touched, local_rows = np.unique(rows, return_inverse=True)
+            spread = coo_matrix((data, (local_rows, columns)),
+                                shape=(len(touched), size)).tocsr()
+            table[touched] += (spread @ payload).reshape(len(touched), channels, len(omega))
+    return table
+
+
+# ---------------------------------------------------------------------------
+# The source
+# ---------------------------------------------------------------------------
+
+def source_summary(elements: LightElements, frame: AxisFrame, deposit: LatticeDeposit, *,
+                   degree: int, azimuthal_degree: int, grid: AxialGrid,
+                   reference_ns: float) -> dict:
+    r"""Numbers that describe the event and its cells; reported, never used as bounds.
+
+    The residual emission time of an element is
+    :math:`\tau_i = t_i^{start} - t_{ref} - (z_i - z_{min})/c`: the time behind
+    a front that moves along the axis at :math:`c`.
+
+    Parameters
+    ----------
+    elements : lighthit.g4_source.LightElements
+        The elements.
+    frame : AxisFrame
+        The frame.
+    deposit : LatticeDeposit
+        The cells.
+    degree, azimuthal_degree : int
+        :math:`L, M`.
+    grid : AxialGrid
+        The settings.
+    reference_ns : float
+        :math:`t_{ref}`, ns.
+
+    Returns
+    -------
+    dict
+        ``elements``, ``photons``, ``cells``, ``channels``, the cell sizes,
+        the :math:`z` range, the light-weighted rms and 99 % quantile of the
+        distance from the axis and of :math:`\tau`, the frame.
+
+    Example
+    -------
+    >>> from lighthit.sources import CherenkovTrack
+    >>> elements = CherenkovTrack([0.0, 0.0, -1.0], [0.0, 0.0, 1.0], 2.0).to_elements(
+    ...     step_m=0.5).field(0)
+    >>> frame, grid = AxisFrame.of(elements), AxialGrid(cell_m=0.5)
+    >>> summary = source_summary(elements, frame, deposit_on_lattice(elements, frame, grid),
+    ...                          degree=2, azimuthal_degree=0, grid=grid, reference_ns=0.0)
+    >>> summary["channels"], summary["z_range_m"]
+    (3, [-0.75, 0.75])
+    """
+    photons = np.asarray(elements.photons, float)
+    share = photons / photons.sum()
+    midpoint = frame.coordinates(elements)
+    z = midpoint.z_m
+    radius = np.linalg.norm(midpoint.transverse_m, axis=1)
+    tau = (np.asarray(elements.start_ns, float) - reference_ns
+           - (z - z.min()) / C_VACUUM_M_PER_NS)
+    channels = len(channel_index(degree, azimuthal_degree).flat_index)
+    return {
+        "elements": len(elements), "photons": float(photons.sum()),
+        "degree": int(degree), "cells": int(len(deposit.centre_m)),
+        "cell_m": float(deposit.along_m),
+        "transverse_m": None if not np.isfinite(deposit.across_m) else float(deposit.across_m),
+        "azimuthal_degree": int(azimuthal_degree), "channels": channels,
+        "channels_if_full": (degree + 1) ** 2,
+        "z_range_m": [float(z.min()), float(z.max())],
+        "transverse_rms_m": float(np.sqrt((share * radius ** 2).sum())),
+        "transverse_q99_m": weighted_quantile(radius, share, 0.99),
+        "residual_time_rms_ns": float(np.sqrt((share * tau ** 2).sum()
+                                              - (share * tau).sum() ** 2)),
+        "residual_time_q99_ns": weighted_quantile(tau, share, 0.99),
+        "axis": frame.axis.tolist(), "centre_m": frame.centre_m.tolist(),
+        "deposit": grid.deposit, "element_order": int(grid.element_order),
+        "axial_only": bool(grid.axial_only)}
+
+
+def weighted_quantile(values: np.ndarray, share: np.ndarray, quantile: float) -> float:
+    r"""Quantile of ``values`` under the weights ``share`` (summing to 1).
+
+    The value at which the cumulative weight of the sorted values reaches
+    ``quantile``, interpolated linearly between the values.
+
+    Parameters
+    ----------
+    values : (N,) array
+    share : (N,) array
+        Nonnegative weights with sum 1.
+    quantile : float
+        In [0, 1].
+
+    Returns
+    -------
+    float
+
+    Example
+    -------
+    >>> weighted_quantile(np.array([1.0, 2.0, 3.0]), np.array([0.25, 0.5, 0.25]), 0.75)
+    2.0
+    """
+    order = np.argsort(values)
+    return float(np.interp(quantile, np.cumsum(share[order]), values[order]))
 
 
 @dataclass(frozen=True)
 class AxialSource:
-    """``A_lm(z, omega)`` on a longitudinal grid, with the frame that made it."""
+    r"""The channels :math:`A_{j,\ell m}(\omega)` of the cells of an event, with its frame.
+
+    Attributes
+    ----------
+    frame : AxisFrame
+        The axis frame.
+    z_m : (C,) array
+        :math:`z` of the cell centres, m.
+    transverse_m : (C, 2) array
+        :math:`(\rho_1, \rho_2)` of the cell centres along
+        :math:`\hat e_1, \hat e_2`, m.
+    channels : (C, channels, F) complex array
+        :math:`A_{j,\ell m}(\omega)`.
+    kept : (channels,) int array
+        Flat harmonic position :math:`\ell^2 + \ell + m` of each channel.
+    channel_degree : (channels,) int array
+        :math:`\ell` of each channel.
+    degree : int
+        :math:`L`.
+    azimuthal_degree : int
+        :math:`M`.
+    reference_ns : float
+        :math:`t_{ref}`: the phases are :math:`e^{i\omega(t - t_{ref})}`, ns.
+    summary : dict
+        Numbers of the compilation (:func:`source_summary`).
+    """
     frame: AxisFrame
-    z_m: np.ndarray                 # cell centres along the axis
-    transverse_m: np.ndarray        # cell centres across it, in the frame pair
-    channels: np.ndarray            # (cells, kept channels, frequency), complex
-    kept: np.ndarray                # flat harmonic positions of those channels
-    channel_degree: np.ndarray      # l of each kept channel
+    z_m: np.ndarray
+    transverse_m: np.ndarray
+    channels: np.ndarray
+    kept: np.ndarray
+    channel_degree: np.ndarray
     degree: int
     azimuthal_degree: int
-    reference_ns: float             # emission time the phases are measured from
+    reference_ns: float
     summary: dict
 
-    def points_m(self):
-        """Positions of the source points in detector coordinates."""
+    def points_m(self) -> np.ndarray:
+        r"""Cell centres :math:`\bar{\mathbf{x}} + z\hat a + \rho_1\hat e_1 + \rho_2\hat e_2` in detector coordinates.
+
+        Returns
+        -------
+        (C, 3) array
+            m.
+
+        Example
+        -------
+        >>> frame = AxisFrame(centre_m=np.array([1.0, 0.0, 0.0]), axis=np.array([0.0, 0.0, 1.0]),
+        ...                   first=np.array([0.0, 1.0, 0.0]), second=np.array([-1.0, 0.0, 0.0]))
+        >>> source = AxialSource(frame=frame, z_m=np.array([2.0]),
+        ...                      transverse_m=np.array([[0.5, 0.0]]),
+        ...                      channels=np.zeros((1, 1, 1), complex), kept=np.array([0]),
+        ...                      channel_degree=np.array([0]), degree=0, azimuthal_degree=0,
+        ...                      reference_ns=0.0, summary={})
+        >>> source.points_m().tolist()
+        [[1.0, 0.5, 2.0]]
+        """
         return (self.frame.centre_m[None, :]
                 + self.z_m[:, None] * self.frame.axis[None, :]
                 + self.transverse_m[:, 0:1] * self.frame.first[None, :]
                 + self.transverse_m[:, 1:2] * self.frame.second[None, :])
 
     @classmethod
-    def of(cls, elements, degree, omega_per_ns, *, azimuthal_degree=0,
-           cell_m=None, bins=512, transverse_m=None, deposit="linear",
-           element_order=2, frame=None, chunk=None,
-           budget_bytes=192 * 2 ** 20):
-        """Bin an event into cells of the axis frame and project the angles.
+    def of(cls, elements: LightElements, degree: int, omega_per_ns: np.ndarray, *,
+           azimuthal_degree: int = 0, cell_m: float | None = None, bins: int = 512,
+           transverse_m: float | None = None, deposit: str = "linear",
+           element_order: int = 2, frame: AxisFrame | None = None,
+           axial_only: bool = False, budget_bytes: int = 192 * 2 ** 20) -> AxialSource:
+        r"""Deposit an event on the cells of its axis frame and sum its channels (steps 1-5).
 
-        The source is cut into boxes of the axis frame and each box keeps its
-        own angular channels. Two sizes control it, and they are not the same
-        physics:
+        Parameters
+        ----------
+        elements : lighthit.g4_source.LightElements
+            The elements, one photon count each.
+        degree : int
+            :math:`L`.
+        omega_per_ns : (F,) array
+            :math:`\omega`, rad/ns.
+        azimuthal_degree : int
+            :math:`M`. 0 by default: the average over the azimuth about the
+            axis, the smallest source; the routes pass
+            ``KernelConfig.azimuthal_degree``.
+        cell_m, bins, transverse_m, deposit, element_order, axial_only
+            The lattice, :class:`AxialGrid`.
+        frame : AxisFrame, optional
+            :meth:`AxisFrame.of` the elements if omitted.
+        budget_bytes : int
+            Largest block payload of :func:`cell_channels`, bytes. 192 MiB: a
+            memory choice; at 133 channels and 41 frequencies it is a block of
+            2307 elements.
 
-        ``cell_m``
-            the size along the axis. At zero frequency it only has to follow
-            the bending of the kernel, which is slow; at frequency it has to
-            keep the arrival phase inside a cell small, and the phase across a
-            cell is ``omega * cell / v`` with ``v`` the group speed. A tenth of
-            a radian at 0.6 rad/ns is about 4 cm.
-        ``transverse_m``
-            the size across the axis, defaulting to ``cell_m``. ``None`` with
-            ``cell_m`` also ``None`` falls back to ``bins`` slabs along the
-            axis and no transverse resolution at all -- the pure axial
-            reduction, where every element is moved onto the axis. That is
-            nearly free at zero frequency, where the move changes only an
-            amplitude, and not free at all once ``omega * rho / v`` is a
-            radian.
+        Returns
+        -------
+        AxialSource
 
-        Cells are sparse: only the occupied ones are kept, so a needle costs a
-        needle's worth of cells however far the grid nominally reaches. Nothing
-        is clipped -- the few elements far off the axis get their own cells
-        rather than being folded into the outermost one, which is worth the
-        handful of extra cells because a mislaid element carries a phase error
-        of several radians.
-
-        ``chunk`` defaults to whatever keeps one chunk's payload inside
-        ``budget_bytes``; it changes the arithmetic order and nothing else.
-
-        ``deposit`` is ``"linear"`` (cloud in cell) or ``"nearest"``. The linear
-        rule spreads each element over the surrounding cell centres with weights
-        that satisfy
-
-            sum_j W_j = 1,      sum_j W_j X_j = x_i,
-
-        so both the photon count and its first spatial moment survive the move
-        onto the grid, and the leading error of a smooth kernel cancels.
-
-        The emission phase is stored as ``exp(i omega (t_i - t_ref))`` with the
-        element's own time, never rebuilt from the cell's position. That
-        distinction is not cosmetic: giving a cell the front phase of its own
-        centre while keeping the element's residual time silently moves the
-        emission by ``(z_j - z_i) / c0``, which at 0.6 rad/ns is two radians per
-        metre. The only thing the move approximates is the propagation.
+        Example
+        -------
+        >>> from lighthit.sources import CherenkovTrack
+        >>> track = CherenkovTrack([0.0, 0.0, -2.0], [0.0, 0.0, 1.0], 4.0, beta=0.99)
+        >>> elements = track.to_elements(step_m=0.25).field(0)
+        >>> source = AxialSource.of(elements, 2, [0.0], cell_m=0.25)
+        >>> light = source.channels[:, 0, 0].sum().real * np.sqrt(4 * np.pi)
+        >>> bool(np.isclose(light, elements.photons.sum()))
+        True
         """
-        if deposit not in ("linear", "nearest"):
-            raise ValueError("deposit must be 'linear' or 'nearest'")
-        frame = frame or AxisFrame.of(elements)
         omega = np.atleast_1d(np.asarray(omega_per_ns, float))
-        kept, channel_degree = channel_index(degree, azimuthal_degree)
-        photons = np.asarray(elements.photons, float)
-        share = photons / photons.sum()
-        # The same rule along the chord that the element sum uses, so that a
-        # comparison between them measures the grid and not the quadrature.
-        nodes, node_weights = np.polynomial.legendre.leggauss(max(1, int(element_order)))
-        nodes, node_weights = (nodes + 1) / 2, node_weights / 2
-        z, transverse, cosine, _ = frame.coordinates(elements)
-        local_transverse = np.stack((transverse @ frame.first,
-                                     transverse @ frame.second), axis=-1)
+        grid = AxialGrid(cell_m=cell_m, transverse_m=transverse_m, bins=bins, deposit=deposit,
+                         element_order=element_order, axial_only=axial_only)
 
-        if cell_m is None:
-            along = (z.max() - z.min() + 1e-9) / int(max(1, bins))
-        else:
-            along = float(cell_m)
-        across = along if transverse_m is None else float(transverse_m)
-        flat = cell_m is None and transverse_m is None
-        if flat:
-            across = np.inf
+        # 1. frame
+        frame = frame or AxisFrame.of(elements)
 
-        # Lattice coordinates, in units of the cell, with a node at every
-        # integer. The origin sits one cell below the source so that rounding
-        # alone never produces a negative index.
-        spacing = np.array([along, 1.0 if flat else across, 1.0 if flat else across])
-        origin = np.array([z.min() - along,
-                           0.0 if flat else local_transverse[:, 0].min() - across,
-                           0.0 if flat else local_transverse[:, 1].min() - across])
-        axes = (0,) if flat else (0, 1, 2)
-        steps = list(product(*[(0, 1) if a in axes else (0,) for a in range(3)]))
+        # 2-3. chord points deposited on the lattice
+        cells = deposit_on_lattice(elements, frame, grid)
 
-        # One pass over the chord rule to find the cells, a second to fill them.
-        # The two have to see the same points, so the geometry is computed once
-        # per node and kept.
-        geometry = []
-        for fraction, node_weight in zip(nodes, node_weights):
-            zf, transverse_f, _, time_f = frame.coordinates(elements, fraction)
-            position = np.stack((zf,
-                                 transverse_f @ frame.first if not flat else np.zeros(len(zf)),
-                                 transverse_f @ frame.second if not flat else np.zeros(len(zf))),
-                                axis=-1)
-            lattice = (position - origin) / spacing
-            if deposit == "nearest":
-                corners = [(np.rint(lattice).astype(np.int64),
-                            np.full(len(zf), float(node_weight)))]
-            else:
-                base = np.floor(lattice).astype(np.int64)
-                remainder = lattice - base
-                corners = []
-                for step in steps:
-                    shift = np.array(step, dtype=np.int64)
-                    weight = np.full(len(zf), float(node_weight))
-                    for a in axes:
-                        weight = weight * (remainder[:, a] if shift[a]
-                                           else 1 - remainder[:, a])
-                    corners.append((base + shift[None, :], weight))
-            geometry.append((corners, time_f))
-
-        keys = np.concatenate([key for corners, _ in geometry for key, _ in corners],
-                              axis=0)
-        unique, flat_inverse = np.unique(keys, axis=0, return_inverse=True)
-        flat_inverse = flat_inverse.reshape(-1, len(z))
-        node_centres = origin[None, :] + unique * spacing[None, :]
-        centres = node_centres[:, 0]
-        cell_offset = np.zeros((len(unique), 2)) if flat else node_centres[:, 1:]
-
-        table = np.zeros((len(unique), len(kept), len(omega)), complex)
+        # 4-5. channels of the cells, phases from the earliest start
         reference = float(np.asarray(elements.start_ns).min())
-        # The payload of one chunk is (elements x channels x frequencies) and
-        # is by far the largest thing here: at 133 channels and 41 frequencies
-        # a fixed chunk of 20000 elements asks for 1.7 GB. Size it instead.
-        if chunk is None:
-            per_element = max(len(kept) * len(omega) * 16, 1)
-            chunk = int(np.clip(budget_bytes // per_element, 256, 20000))
-        row = 0
-        for corners, time_f in geometry:
-            targets = flat_inverse[row:row + len(corners)]
-            row += len(corners)
-            for begin in range(0, len(elements), chunk):
-                piece = slice(begin, begin + chunk)
-                size = len(z[piece])
-                local = frame.rotate(elements.direction[piece])
-                harmonics = real_spherical_harmonics(degree, local, azimuthal_degree)
-                cone = eval_legendre(channel_degree[None, :],
-                                     elements.cone_cosine[piece][:, None])
-                angular = cone * harmonics
-                # The element's own emission time at this node, never rebuilt
-                # from the cell: giving a cell the front phase of its own centre
-                # while keeping the element's residual time moves the emission
-                # by (z_cell - z_i) / c0, two radians per metre at 0.6 rad/ns.
-                phase = np.exp(1j * omega[None, :]
-                               * (time_f[piece] - reference)[:, None])
-                payload = (angular[:, :, None] * phase[:, None, :]).reshape(size, -1)
-                rows = np.concatenate([target[piece] for target in targets])
-                columns = np.tile(np.arange(size), len(corners))
-                data = np.concatenate([photons[piece] * weight[piece]
-                                       for _, weight in corners])
-                # One sparse product per chunk: np.add.at is unbuffered and
-                # costs an order of magnitude more for the same sum. The
-                # product is built only over the cells this chunk touches --
-                # spreading it over every cell would allocate a second copy of
-                # the whole table on every chunk, which for a wide frequency
-                # grid is gigabytes of pure transient.
-                touched, local_rows = np.unique(rows, return_inverse=True)
-                spread = coo_matrix((data, (local_rows, columns)),
-                                    shape=(len(touched), size)).tocsr()
-                table[touched] += (spread @ payload).reshape(
-                    len(touched), len(kept), len(omega))
+        table = cell_channels(elements, frame, cells, degree=degree,
+                              azimuthal_degree=azimuthal_degree, omega_per_ns=omega,
+                              reference_ns=reference, budget_bytes=budget_bytes)
 
-        share = photons / photons.sum()
-        radius = np.linalg.norm(transverse, axis=1)
-        # Reported for what it says about the event, never used as a bound.
-        tau = (np.asarray(elements.start_ns, float) - reference
-               - (z - z.min()) / C_VACUUM_M_PER_NS)
-        summary = {
-            "elements": len(elements), "photons": float(photons.sum()),
-            "degree": int(degree), "cells": int(len(centres)),
-            "cell_m": float(along),
-            "transverse_m": None if not np.isfinite(across) else float(across),
-            "azimuthal_degree": int(azimuthal_degree), "channels": len(kept),
-            "channels_if_full": (degree + 1) ** 2,
-
-            "z_range_m": [float(z.min()), float(z.max())],
-            "transverse_rms_m": float(np.sqrt((share * radius ** 2).sum())),
-            "transverse_q99_m": float(_weighted_quantile(radius, share, 0.99)),
-            "residual_time_rms_ns": float(np.sqrt((share * tau ** 2).sum()
-                                                  - (share * tau).sum() ** 2)),
-            "residual_time_q99_ns": float(_weighted_quantile(tau, share, 0.99)),
-            "axis": frame.axis.tolist(), "centre_m": frame.centre_m.tolist(),
-            "deposit": deposit, "element_order": int(element_order),
-            "coefficients": int(table.size)}
-        return cls(frame, centres, cell_offset, table, kept, channel_degree,
-                   int(degree), int(azimuthal_degree), reference, summary)
-
-def _weighted_quantile(values, share, quantile):
-    """Quantile of ``values`` with weights ``share``."""
-    order = np.argsort(values)
-    return float(np.interp(quantile, np.cumsum(share[order]), values[order]))
+        channels = channel_index(degree, azimuthal_degree)
+        summary = source_summary(elements, frame, cells, degree=degree,
+                                 azimuthal_degree=azimuthal_degree, grid=grid,
+                                 reference_ns=reference)
+        summary["coefficients"] = int(table.size)
+        return cls(frame=frame, z_m=cells.centre_m[:, 0], transverse_m=cells.centre_m[:, 1:],
+                   channels=table, kept=channels.flat_index, channel_degree=channels.degree,
+                   degree=int(degree), azimuthal_degree=int(azimuthal_degree),
+                   reference_ns=reference, summary=summary)

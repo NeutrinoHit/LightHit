@@ -38,7 +38,7 @@ def main():
     from ntsim.LightTransport import bgvd_model_from_ntsim
     from lighthit._shower_basis import compile_axial_slices,_cone_harmonics,apply_multi,apply_multi_spectral,earliest_element_arrival
     from lighthit.axial_source import AxisFrame,AxialSource
-    from lighthit.axial_fast import _layout
+    from lighthit.axial_fast import harmonic_layout
     from lighthit.shower_basis import Ge2KernelStore
     from lighthit.readout import inverse_bins
     from lighthit.muon.point_ge2 import apply_point_spectral
@@ -70,7 +70,7 @@ def main():
             while block:=stream.read(16*1024*1024):operator_hash.update(block)
     def band_bundle(lo,hi):
         return dict(bundle,coefficients=bundle['coefficients'][lo:hi],absorption=bundle['absorption'][lo:hi],speed=bundle['speed'][lo:hi])
-    starts,aa,bb,kept,channel_degree=_layout(32,4);reference=float(source.start_ns.min())
+    starts,aa,bb,kept,channel_degree=harmonic_layout(32,4);reference=float(source.start_ns.min())
     def field_for(lam):
         valid=source.beta*phase[lam]>1
         if not np.any(valid):return None

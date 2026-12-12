@@ -46,7 +46,7 @@ def main():
     import ntsim
     from ntsim.LightTransport import bgvd_model_from_ntsim
     from lighthit._shower_basis import _cone_harmonics, apply_multi_spectral
-    from lighthit.axial_fast import _layout
+    from lighthit.axial_fast import harmonic_layout
     from lighthit.axial_source import AxisFrame, AxialSource
     from lighthit.muon.point_ge2 import apply_point_spectral
     from lighthit.shower_basis import Ge2KernelStore
@@ -81,7 +81,7 @@ def main():
                   absorption=full_bundle['absorption'][lo:hi],
                   speed=full_bundle['speed'][lo:hi])
     degree, max_m = int(bundle['degree']), 4
-    starts, aa, bb, kept, channel_degree = _layout(degree, max_m)
+    starts, aa, bb, kept, channel_degree = harmonic_layout(degree, max_m)
     alpha = np.ascontiguousarray(kernel.acceptance()['alpha'], float)
     scale = np.ascontiguousarray(
         kernel.wavelength.weight_nm[lo:hi, None]

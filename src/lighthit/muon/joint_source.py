@@ -16,7 +16,7 @@ from numba import njit, prange
 
 from ..constants import C_VACUUM_M_PER_NS
 from ..axial_source import AxisFrame
-from ..axial_fast import _layout, _harmonics_into
+from ..axial_fast import harmonic_layout, real_harmonics_into
 
 
 @njit(cache=True, nogil=True, parallel=True)
@@ -24,8 +24,8 @@ def _charged_harmonics(vectors, starts, aa, bb, max_m):
     """Wavelength-independent charged harmonics, computed only once."""
     out = np.empty((len(vectors), starts[-1]))
     for row in prange(len(vectors)):
-        _harmonics_into(vectors[row, 0], vectors[row, 1], vectors[row, 2],
-                        len(starts)-2, max_m, starts, aa, bb, out[row])
+        real_harmonics_into(vectors[row, 0], vectors[row, 1], vectors[row, 2],
+                            len(starts)-2, max_m, starts, aa, bb, out[row])
     return out
 
 
@@ -446,7 +446,7 @@ def compile_joint_source(source, wavelength_nm, phase_index, *, z_step_m=0.5,
     if not np.isfinite(reference):
         raise ValueError('reference_ns must be finite')
     m = min(degree, azimuthal_degree)
-    starts, aa, bb, kept, _ = _layout(degree, m)
+    starts, aa, bb, kept, _ = harmonic_layout(degree, m)
     emitting = (np.asarray(source.beta) * phase.max() > 1) & (np.asarray(source.coefficient0) > 0)
     rows = np.flatnonzero(emitting)
     if frame is None:

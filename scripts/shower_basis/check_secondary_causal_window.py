@@ -29,7 +29,7 @@ def main():
     import ntsim
     from ntsim.LightTransport import bgvd_model_from_ntsim
     from lighthit._shower_basis import _cone_harmonics
-    from lighthit.axial_fast import _layout
+    from lighthit.axial_fast import harmonic_layout
     from lighthit.axial_source import AxisFrame
     from lighthit.muon.point_ge2 import apply_point_spectral
     from lighthit.shower_basis import Ge2KernelStore
@@ -67,7 +67,7 @@ def main():
     bundle = dict(bundle, omega=bundle['omega'][:1],
                   coefficients=bundle['coefficients'][..., :1])
     degree, max_m = 32, 4
-    starts, aa, bb, kept, _ = _layout(degree, max_m)
+    starts, aa, bb, kept, _ = harmonic_layout(degree, max_m)
     alpha = np.ascontiguousarray(kernel.acceptance()['alpha'], float)
     ids = np.asarray(args.oms, np.int64)
     columns = [reference['receiver_indices'].index(int(om)) for om in ids]

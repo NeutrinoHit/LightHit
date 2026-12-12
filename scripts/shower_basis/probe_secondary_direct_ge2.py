@@ -23,7 +23,7 @@ def main():
     import lighthit as lh,ntsim,numba
     from ntsim.LightTransport import bgvd_model_from_ntsim
     from lighthit._shower_basis import _cone_harmonics,apply_multi
-    from lighthit.axial_fast import _layout
+    from lighthit.axial_fast import harmonic_layout
     from lighthit.axial_source import AxisFrame,AxialSource
     from lighthit.shower_basis import Ge2KernelStore
     from lighthit.readout import inverse_bins
@@ -50,7 +50,7 @@ def main():
     band=dict(bundle,coefficients=bundle['coefficients'][lam:lam+1],absorption=bundle['absorption'][lam:lam+1],speed=bundle['speed'][lam:lam+1])
     scale=np.array([[kernel.wavelength.weight_nm[lam]*float(model.detector.spectral_weight(wl))*model.detector.effective_area_m2[a.om]]])
     omega=kernel.config.omega_per_ns;outomega=np.linspace(0,1.2,321);edges=kernel.config.relative_time_edges_ns
-    starts,aa,bb,kept,degree=_layout(32,4);reference=float(field.start_ns.min());total=np.zeros(65,complex)
+    starts,aa,bb,kept,degree=harmonic_layout(32,4);reference=float(field.start_ns.min());total=np.zeros(65,complex)
     gx,gw=np.polynomial.legendre.leggauss(2);points_count=0
     cpu,wall=process_time(),perf_counter();a.output.mkdir(parents=True)
     for fraction,weight in zip((gx+1)/2,gw/2):

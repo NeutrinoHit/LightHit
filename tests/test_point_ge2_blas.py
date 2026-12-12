@@ -3,7 +3,7 @@ import numpy as np
 import pytest
 from scipy.interpolate import CubicSpline
 from lighthit.axial_source import AxisFrame
-from lighthit.axial_fast import _layout
+from lighthit.axial_fast import harmonic_layout
 from lighthit.muon.point_ge2 import apply_point_spectral
 import lighthit.muon.point_ge2_blas as blas
 from lighthit.muon.point_ge2_blas import apply_point_spectral_blas, _coefficient_matrix
@@ -45,7 +45,7 @@ def _case(degree=6, m=4, detector_degree=3, strided=False):
     looks = rng.normal(size=receivers.shape)
     looks /= np.linalg.norm(looks, axis=1)[:, None]
     times = rng.uniform(-20., 4000., len(points))
-    _, _, _, kept, _ = _layout(degree, m)
+    _, _, _, kept, _ = harmonic_layout(degree, m)
     angular = rng.normal(size=(nlam, len(points), len(kept)))
     angular[1, 1::2] = 0.             # wavelength-specific Cherenkov thresholds
     angular[:, 3] = 0.
