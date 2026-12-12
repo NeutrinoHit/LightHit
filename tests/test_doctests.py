@@ -19,7 +19,10 @@ MODULES = ["constants", "_version", "_memory", "_portable", "medium", "model", "
            "_spread_cone_numba",
            "receiver_time", "_receiver_screening", "_prompt_numba", "_receiver_first_groups",
            "_receiver_angle_cells", "_receiver_emission_geometry", "_receiver_acceptance_moments",
-           "_receiver_first_lookup", "_receiver_band_first", "_receiver_segment_numba", "figures.order1"]
+           "_receiver_first_lookup", "_receiver_band_first", "_receiver_segment_numba", "figures.order1",
+           "receiver_first_rows", "receiver_first_atlas", "receiver_first_adaptive", "receiver_first_spectral",
+           "receiver_geometry", "_receiver_geometry_lookup", "_receiver_geometry_fold", "receiver_segment",
+           "receiver_prompt", "figures.receiver_atlas"]
 
 
 @pytest.mark.parametrize("name", MODULES)
