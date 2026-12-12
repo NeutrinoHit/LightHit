@@ -13,6 +13,8 @@ MODULES = ["constants", "_version", "_memory", "_portable", "medium", "model", "
            "figures.sources", "figures.emission_cells",
            "cache", "rotation", "directional", "_directional_numba", "figures.directional",
            "axial_source", "axial_fast", "band_fold", "figures.axial",
+           "axial_slices", "transverse_stencil", "slice_channels", "basis_response",
+           "figures.shower_basis",
            "_receiver_first_numba", "receiver_first", "receiver_first_fold", "receiver_adjoint",
            "receiver_vertex", "receiver_data", "_table_checkpoint", "figures.receiver_first",
            "direct_ring", "_direct_ring_numba", "_ring_light_numba", "_ring_strings_numba",

@@ -5,7 +5,8 @@ response of one shower (any set of charged steps without a dominant muon: e,
 gamma, hadrons, the vertex of a nu_e CC or NC event) in all three orders.
 `transport_shower(kernel, source, ...)` is the same calculation as a function
 with explicit tables. Modules: `shower/api.py`, `shower/ge2.py`,
-`shower/data.py`, plus `prompt.py`, `direct_ring.py`, `_shower_basis.py`,
+`shower/data.py`, plus `prompt.py`, `direct_ring.py`, `axial_slices.py`,
+`transverse_stencil.py`, `slice_channels.py`, `basis_response.py`,
 `shower_basis.py`, `band_fold.py`.
 
 ## Tables
@@ -49,7 +50,7 @@ a supplied one that differs from it by whole bins.
    clock. Orders 0 and 1 are computed in physical time on all steps.
 2. **Order >=2 source.** Each node band compiles its own threshold, phase index
    and photon weights `C0/lambda^2 + C2/(lambda^2 n^2)` into an axial-slice
-   basis (`_shower_basis.compile_axial_slices` with `ShowerBasis`: slices every
+   basis (`axial_slices.compile_axial_slices` with `ShowerBasis`: slices every
    0.25 m on the principal axis, cubic axial weights, a five-point transverse
    stencil reproducing moments up to second order, emission phases on a
    0.02 ns lattice), scaled by the band's `w * eta`.
@@ -174,7 +175,7 @@ photons `Q`, direction `u` and Cherenkov cosine `mu` contributes
 `Q P_l(mu) Y_lm(u')` (the harmonic expansion of its cone,
 `axial_source.cone_harmonics`) with the phase of its own emission time,
 `exp(i omega (t - t_ref))`. The default route builds the source with
-`_shower_basis.compile_axial_slices` (step 2 above); `representation="cells"`
+`axial_slices.compile_axial_slices` (step 2 above, "Axial-slice basis" below); `representation="cells"`
 builds it by a cloud-in-cell deposit with `axial_fast.compile_axial_source_fast`,
 which sums the cells one at a time; `AxialSource.of` is its numpy reference
 (the same lattice, channels and phases; another order of the additions). The
@@ -195,6 +196,64 @@ emission about the axis above `M`; `M = 0` is exactly the azimuthal average.
 Closed-form tests: a point and a line source on the axis, the orthonormality
 of the harmonics (`tests/test_axial_source.py`); the Numba recurrence against
 scipy (`tests/test_axial_fast.py`).
+
+## Axial-slice basis (`axial_slices.py`, `transverse_stencil.py`, `slice_channels.py`, `basis_response.py`)
+
+The default order >=2 source. The light of the chord points goes to slices
+`z_r = z0 + r h` of the principal axis (`h = 0.25` m) with the cubic Lagrange
+weights of the four slices around each point (`lagrange_weights`; exact for
+cubics in `z`, error `3 h^4 max|K''''| / 128`; linear weights: `h^2 max|K''| / 8`),
+and its emission time to the ticks of a lattice of `0.02` ns (two ticks,
+linear weights; at `omega = 0` one tick). A slice whose light lies within
+`stencil_threshold_m` (0.03 m) of its centroid keeps one point there; a wider
+slice gets five points, its centre and arms at `+-s` (`s = 0.2` m) along `e1`
+and `e2`, whose weights `a0 = M0 - (Mxx + Myy)/s^2`,
+`a+-x = (Mxx/s^2 +- Mx/s)/2`, `a+-y = (Myy/s^2 +- My/s)/2` keep the light,
+its first moments and its diagonal second moments across the axis, per
+channel and frequency (`transverse_stencil.five_point_values`). The steps, in
+the module docstring of `axial_slices`:
+
+1. frame (`AxisFrame.of`, or the common rows of all bands:
+   `align_to_geometry_reference`);
+2. chord points (`chord_quadrature`; the midpoint for chords shorter than
+   `h / 10`, else two Gauss points);
+3. slices and time lattice (`axial_origin`, `time_lattice`);
+4. links of every point to (slice, tick) rows (`slice_tick_links`, `time_rows`);
+5. thin and wide slices (`transverse_stencil.stencil_layout`);
+6. rows of the requested points only (`select_rows`);
+7. channels of the rows (`slice_channels.accumulate_channels`: the cone
+   harmonics `P_l(mu) Y_lm(u')` of every point, summed by a matrix product per
+   group of points that share their rows);
+8. the Fourier sum over the ticks and the five stencil values
+   (`point_channels`);
+9. with `axial_clock_ns_per_m`, the phase of the travelling clock.
+
+The response (`basis_response.response_two_fields`, `response_per_band`) sums
+equation (*) of `directional` over the points and OMs in Numba, with a screen
+that skips a (point, OM, band) whose bound is below the tolerance. Measured
+effects of the approximations: the stencil against collapsing every slice on
+the axis, order >=2 L1 0.309 % against 1.11 % (e 100 GeV) and 0.044 % against
+18.2 % (pi 100 GeV) (`experiments/ideas/shower-basis-transverse.toml`); cubic
+against linear axial weights (`shower-basis-axial-order.toml`); the slice
+spacing (`shower-basis-cell.toml`); the time step and deposit
+(`shower-basis-time-step.toml`, `shower-basis-time-deposit.toml`). Tests: the
+five moments of a random cloud (`tests/test_transverse_stencil.py`); Lagrange
+weights exact for degree 1 and 3, error ratios 4 and 16 on halving `h`, the
+time-lattice bounds, and the centroid stencil bit for bit against a recorded
+reference (`tests/test_axial_slices.py`,
+`scripts/shower_basis/record_centroid_reference.py`); a point on the axis
+gives the directional kernel itself (`tests/test_basis_response.py`).
+
+`notebooks/shower_basis.ipynb` compiles the basis of a Geant4 electron of
+100 GeV and draws the steps with `lighthit.figures.shower_basis`
+(`scripts/figures.py shower_basis`):
+
+| Step | Figure |
+|---|---|
+| 1-3. frame and slices | ![](figures/shower_basis/01-slices-on-shower.png) |
+| 5, 8. stencil points | ![](figures/shower_basis/02-stencil-points.png) |
+| 7. channels per slice and degree | ![](figures/shower_basis/03-slice-coefficients.png) |
+| response of four OMs (synthetic water) | ![](figures/shower_basis/04-om-response.png) |
 
 ## Band fold (`band_fold.py`)
 
@@ -239,7 +298,9 @@ Classes and calls of the modules: [diagrams/order2.md](diagrams/order2.md).
 ## Tests
 
 `tests/test_band_fold.py`, `tests/test_axial_source.py`,
-`tests/test_axial_fast.py`: the closed forms above.
+`tests/test_axial_fast.py`, `tests/test_axial_slices.py`,
+`tests/test_transverse_stencil.py`, `tests/test_basis_response.py`: the closed
+forms above.
 `tests/test_shower_route.py`: band-node exactness, full-rank fold convergence,
 agreement with the per-band basis route (orders 0 and 1 equal, order >=2
 within 2% charge and 5% bin L1), predictor never activating an OM, fused bands,
