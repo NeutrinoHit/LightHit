@@ -1,55 +1,126 @@
-"""Order >=2 kernels folded onto a few wavelength node bands.
+r"""The band fold: order :math:`\ge 2` kernels of all wavelength nodes folded onto a few node bands.
 
-A Cherenkov source compiled in band ``lambda`` has angular coefficients
+Why
+---
+The order :math:`\ge 2` kernels are tabulated at every wavelength node of the
+kernel (32 nodes in the data bundle, docs/computation.md). A Cherenkov source
+has its own threshold, cone and yield in each band, so its axial source
+(:mod:`lighthit.axial_source`) would be compiled once per node. The phase
+index changes little over the spectrum, so the angular coefficients of the
+light of all nodes lie close to the span of their values at a few nodes: the
+source is compiled at three node bands and the kernels of all nodes are folded
+onto them. On five OMs of a shower the three-band fold differs from the sum
+of all 32 bands by 1.8e-6 relative (docs/accuracy.md); with 2, 4 or 9 bands
+order :math:`\ge 2` changes in the fourth digit
+(``experiments/ideas/shower-band-fold-rank.toml``).
 
-    c_lambda,l = sum_i Q_i(lambda) P_l(1 / (beta_i n_lambda)) G_i,l,
+Notation
+--------
+==================================  ======================  ========================================================
+symbol                              name in the code        meaning, unit
+==================================  ======================  ========================================================
+:math:`\lambda`                     ``band``                wavelength node, nm
+:math:`a_\lambda = w_\lambda\eta_\lambda`  ``scale``        quadrature weight times OM spectral efficiency
+:math:`n_\lambda`                   ``phase_index``         phase index of the water
+:math:`\beta,\ \epsilon`            ``beta``, ``epsilon``   velocity of an element, :math:`\epsilon = 1/\beta - 1`
+:math:`\mu_\lambda(\beta)`          ``cosine``              :math:`1/(\beta n_\lambda)`
+:math:`F_\ell(\lambda; \beta)`      ``values``              detector-weighted Cherenkov column of degree :math:`\ell`
+:math:`J`, :math:`j`                ``bands``               node bands, one of them
+:math:`L_\ell[\lambda, j]`          ``interpolation``       interpolation of node :math:`\lambda` from the node bands
+:math:`\rho(\beta)`                 ``residual``            relative residual of the interpolation
+:math:`r`                           ``radius``              distance from the source point, m
+:math:`\mu_{a,\lambda},\ v_\lambda` ``absorption, speed``   absorption, 1/m, and group speed, m/ns, of node :math:`\lambda`
+:math:`S_{\lambda\ell}(x)`          ``coefficients``        cubic of the kernel on a radial interval, :math:`x = \log r - \log r_k`
+:math:`\omega`                      ``omega``               angular frequency, rad/ns
+==================================  ======================  ========================================================
 
-where ``G`` holds everything that does not depend on the wavelength (chord
-geometry, real harmonics of the step direction, emission clock) and
-``Q_i(lambda) = C0_i (1 - 1/(beta_i n_lambda)^2) / lambda^2`` above threshold.
-With the detector scale ``a_lambda = w_lambda * eta_lambda`` the response is
-``sum_lambda a_lambda K_lambda c_lambda``.  The phase index changes by about
-1% over the spectrum, so for every ``l`` the vector over the nodes
-``F_l(lambda; beta) = a_lambda Q(lambda; beta) P_l(1/(beta n_lambda))`` lies,
-for every ``beta``, close to the span of its values in three bands ``J``:
+Method
+------
+An element of velocity :math:`\beta` and Frank-Tamm coefficient :math:`C_0`
+compiled in band :math:`\lambda` has the channels
 
-    a_lambda c_lambda,l  ~=  sum_j L_l[lambda, j] a_j c_j,l ,
-    L_l = F_l F_l[J]^+  (least squares on a grid of beta).
+.. math::
+    a_\lambda c_{\lambda,\ell} = C_0 F_\ell(\lambda; \beta)\, G_\ell, \qquad
+    F_\ell(\lambda; \beta) = \frac{a_\lambda}{\lambda^2}
+        \Bigl(1 - \frac{1}{\beta^2 n_\lambda^2}\Bigr) P_\ell(\mu_\lambda(\beta)),
 
-``L`` and ``J`` depend on the medium and detector spectral response only, not
-on the event.  The response becomes ``sum_j Kt_j,l (a_j c_j,l)`` with folded
-kernels ``Kt_j,l = sum_lambda L_l[lambda, j] exp(-mua_lambda r)
-exp(i w r / v_lambda) K_lambda,l``; a source is compiled in the ``J`` bands
-only and applied with ``len(J)`` instead of all bands.  ``fold_bundle``
-re-fits the folded kernels as cubics in log r on the radial intervals of the
-pack (optionally subdivided), relative to a common attenuation and flight
-phase, in the format of :class:`lighthit.shower_basis.Ge2KernelStore` bundles.
+where :math:`G_\ell` holds everything that does not depend on the wavelength
+(cells, real harmonics of the direction, emission phase), and the response is
+:math:`\sum_\lambda K_{\lambda,\ell}\, a_\lambda c_{\lambda,\ell}`.
 
-Approximations, each measured on G4 showers (docs/accuracy.md):
-the band interpolation (relative column residual ``residual(beta)``, at most
-1.4e-4 for beta > 0.8 with the default three bands, up to a few per cent only
-at the Cherenkov threshold), the cubic re-fit of the folded radial kernels,
-and complex64 storage.  ``source_residual`` returns the light-weighted
-residual of a given source as an a-priori relative source error.
+1. **Columns** (:func:`cherenkov_columns`): :math:`F_\ell(\lambda; \beta)`
+   on a grid of :math:`\beta` from 1 to the threshold of the largest index.
+2. **Interpolation** (:func:`band_interpolation`): for node bands :math:`J`,
+   the least-squares :math:`L_\ell = F_\ell F_\ell[J]^+` over the grid, so that
+
+   .. math::
+       F_\ell(\lambda; \beta) \approx \sum_{j\in J} L_\ell[\lambda, j]\, F_\ell(j; \beta)
+
+   for every :math:`\beta`, and its relative residual
+   :math:`\rho_\ell(\beta) = \|F_\ell - L_\ell F_\ell[J]\|_\lambda / \|F_0\|_\lambda`.
+3. **Choice of the bands** (:func:`choose_bands`): :math:`J` minimises
+   :math:`\max_{\ell,\ \beta > \beta_{design}} \rho_\ell(\beta)`
+   (:class:`BandFold`).
+4. **Folded kernels** (:func:`fold_bundle`): then
+   :math:`\sum_\lambda K_{\lambda,\ell} a_\lambda c_{\lambda,\ell}
+   \approx \sum_j \tilde K_{j,\ell}\, a_j c_{j,\ell}` with
+
+   .. math::
+       \tilde K_{j,\ell}(r) = \sum_\lambda L_\ell[\lambda, j]\, K_{\lambda,\ell}(r),
+
+   so the source is compiled in the :math:`|J|` node bands only. The folded
+   kernels are fitted again as cubics in :math:`\log r`.
+
+The fold is exact at the node bands (:math:`L_\ell[j, j'] = \delta_{jj'}`)
+and for a phase index that does not depend on the wavelength (then all
+columns are proportional and one band suffices). Its errors are the residual
+:math:`\rho`, the cubic refit of step 4 and the ``complex64`` storage; the
+measurements are in docs/accuracy.md. Documentation: docs/shower-route.md,
+"Band fold".
 """
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from itertools import combinations
-import json
 from math import comb
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import numpy as np
 
-__all__ = ["BandFold", "fold_bundle", "save_folded", "load_folded"]
+if TYPE_CHECKING:
+    from .transport import TransportKernel
 
+__all__ = ["BandFold", "BandInterpolation", "CherenkovColumns", "band_interpolation",
+           "choose_bands", "cherenkov_columns", "fold_bundle", "legendre_table",
+           "load_folded", "save_folded", "zero_frequency"]
+
+#: Format name written into ``folded.json``.
 FORMAT = "lighthit/ge2-band-fold/1"
-#: Largest number of band subsets searched exhaustively (3 of 32 nodes: 4960).
+
+#: Largest number of band subsets searched exhaustively; above it the bands
+#: are added one at a time. 10,000 takes the default 3 of 32 nodes (4960
+#: subsets) exhaustively.
 EXHAUSTIVE_SUBSETS = 10_000
 
+#: Points of the grid of :math:`\epsilon = 1/\beta - 1` above :math:`\epsilon = 0`.
+BETA_GRID_POINTS = 800
 
-def legendre_table(degree, x):
+#: Smallest nonzero :math:`\epsilon` of the grid; the grid is geometric from it
+#: to the threshold, so that it resolves both :math:`\beta \to 1` and the threshold.
+SMALLEST_EPSILON = 1e-7
+
+#: Floor of the norm :math:`\|F_0\|` at and below the threshold of every band,
+#: where all columns vanish: the residual is then 0, not 0/0.
+NORM_FLOOR = 1e-300
+
+#: Equally spaced nodes on a radial interval, in units of its length, at
+#: which the folded kernel is interpolated by a cubic.
+CUBIC_NODES = np.array([0.0, 1 / 3, 2 / 3, 1.0])
+
+
+def legendre_table(degree: int, x: np.ndarray) -> np.ndarray:
     r"""Legendre polynomials :math:`P_\ell(x)`, :math:`\ell = 0, \dots,` ``degree``.
 
     Bonnet's recurrence from :math:`P_0 = 1`, :math:`P_1 = x`:
@@ -83,15 +154,196 @@ def legendre_table(degree, x):
     return out
 
 
+# ---------------------------------------------------------------------------
+# 1-3. Columns, interpolation, bands
+# ---------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class CherenkovColumns:
+    r"""The detector-weighted Cherenkov columns on a grid of :math:`\beta` (step 1).
+
+    Attributes
+    ----------
+    wavelength_nm : (bands,) array
+        :math:`\lambda`, nm.
+    beta : (B,) array
+        :math:`\beta`, from 1 down to :math:`1/\max_\lambda n_\lambda`.
+    values : (L + 1, bands, B) array
+        :math:`F_\ell(\lambda; \beta)`.
+    norm : (B,) array
+        :math:`\|F_0(\cdot; \beta)\|_\lambda`, at least :data:`NORM_FLOOR`.
+    """
+    wavelength_nm: np.ndarray
+    beta: np.ndarray
+    values: np.ndarray
+    norm: np.ndarray
+
+
+def cherenkov_columns(wavelength_nm: np.ndarray, *, scale: np.ndarray, phase_index: np.ndarray,
+                      degree: int) -> CherenkovColumns:
+    r"""The columns :math:`F_\ell(\lambda; \beta) = a_\lambda\lambda^{-2}\max(0, 1 - \mu^2)\, P_\ell(\mu)`, :math:`\mu = 1/(\beta n_\lambda)`.
+
+    The grid is :math:`\epsilon = 1/\beta - 1 \in \{0\} \cup` a geometric
+    grid of :data:`BETA_GRID_POINTS` points from :data:`SMALLEST_EPSILON` to
+    :math:`\max_\lambda n_\lambda - 1`, the threshold of the largest index.
+    Below the threshold of band :math:`\lambda` (:math:`\mu > 1`) the yield is
+    0 and :math:`P_\ell` is taken at :math:`\mu = 1`.
+
+    Parameters
+    ----------
+    wavelength_nm : (bands,) array
+        :math:`\lambda`, nm.
+    scale : (bands,) array
+        :math:`a_\lambda = w_\lambda \eta_\lambda`.
+    phase_index : (bands,) array
+        :math:`n_\lambda`.
+    degree : int
+        Highest :math:`\ell`.
+
+    Returns
+    -------
+    CherenkovColumns
+
+    Example
+    -------
+    At :math:`\beta = 1` and :math:`n = 1.25` (:math:`\mu = 0.8`), :math:`F_0 = 0.36/\lambda^2`:
+
+    >>> columns = cherenkov_columns(np.array([1.0]), scale=np.array([1.0]),
+    ...                             phase_index=np.array([1.25]), degree=1)
+    >>> columns.values[:, 0, 0].round(6).tolist()
+    [0.36, 0.288]
+    """
+    wavelength = np.asarray(wavelength_nm, float)
+    phase = np.asarray(phase_index, float)
+    epsilon = np.r_[0.0, np.geomspace(SMALLEST_EPSILON, phase.max() - 1.0, BETA_GRID_POINTS)]
+    beta = 1.0 / (1.0 + epsilon)
+    cosine = 1.0 / (beta[None, :] * phase[:, None])
+    yield_ = (scale / wavelength ** 2)[:, None] * np.clip(1.0 - cosine ** 2, 0.0, None)
+    legendre = legendre_table(degree, np.clip(cosine, -1.0, 1.0))
+    return CherenkovColumns(wavelength_nm=wavelength, beta=beta, values=legendre * yield_[None],
+                            norm=np.maximum(np.linalg.norm(yield_, axis=0), NORM_FLOOR))
+
+
+@dataclass(frozen=True)
+class BandInterpolation:
+    r"""The interpolation from the node bands and its residual (step 2).
+
+    Attributes
+    ----------
+    mixing : (L + 1, bands, |J|) array
+        :math:`L_\ell[\lambda, j]`.
+    residual : (L + 1, B) array
+        :math:`\rho_\ell(\beta)`.
+    """
+    mixing: np.ndarray
+    residual: np.ndarray
+
+
+def band_interpolation(columns: CherenkovColumns, bands: tuple[int, ...]) -> BandInterpolation:
+    r"""Least-squares interpolation :math:`L_\ell = F_\ell F_\ell[J]^+` of all bands from the node bands.
+
+    For each :math:`\ell`, :math:`F_\ell` is the matrix (bands x
+    :math:`\beta`) and :math:`F_\ell[J]` its rows :math:`J`;
+    :math:`L_\ell F_\ell[J]` is the projection of every row on the span of
+    the rows :math:`J` over the :math:`\beta` grid. The residual is
+
+    .. math::
+        \rho_\ell(\beta) = \frac{\|F_\ell(\cdot; \beta) - L_\ell F_\ell[J](\beta)\|_\lambda}
+                               {\|F_0(\cdot; \beta)\|_\lambda}.
+
+    Parameters
+    ----------
+    columns : CherenkovColumns
+        :math:`F_\ell`.
+    bands : tuple of int
+        :math:`J`.
+
+    Returns
+    -------
+    BandInterpolation
+
+    Example
+    -------
+    All bands as nodes: :math:`L_\ell` is the identity and nothing remains:
+
+    >>> columns = cherenkov_columns(np.array([400.0, 500.0]), scale=np.ones(2),
+    ...                             phase_index=np.array([1.34, 1.33]), degree=2)
+    >>> fit = band_interpolation(columns, (0, 1))
+    >>> bool(np.allclose(fit.mixing, np.eye(2))), bool(fit.residual.max() < 1e-12)
+    (True, True)
+    """
+    nodes = columns.values[:, list(bands), :]
+    mixing = columns.values @ np.linalg.pinv(nodes)            # (l, lambda, j)
+    remainder = columns.values - mixing @ nodes
+    return BandInterpolation(mixing=mixing,
+                             residual=np.linalg.norm(remainder, axis=1) / columns.norm[None, :])
+
+
+def choose_bands(columns: CherenkovColumns, *, rank: int, design: np.ndarray) -> tuple[int, ...]:
+    r"""The node bands :math:`J`, :math:`|J|` = ``rank``, with the smallest worst residual in the design range.
+
+    :math:`J` minimises :math:`\max_{\ell,\ \beta\in\text{design}} \rho_\ell(\beta)`:
+    over all subsets when there are at most :data:`EXHAUSTIVE_SUBSETS` of
+    them, otherwise by adding one band at a time, the one that gives the
+    smallest worst residual (9 of 32 nodes would be :math:`2.8\cdot10^7`
+    subsets). Of equal subsets the first in lexicographic order is taken.
+
+    Parameters
+    ----------
+    columns : CherenkovColumns
+        :math:`F_\ell`.
+    rank : int
+        :math:`|J|`.
+    design : (B,) bool array
+        The :math:`\beta` of the grid where the residual counts.
+
+    Returns
+    -------
+    tuple of int
+        :math:`J`, increasing.
+
+    Example
+    -------
+    >>> columns = cherenkov_columns(np.array([400.0, 450.0, 500.0]), scale=np.ones(3),
+    ...                             phase_index=np.array([1.34, 1.335, 1.33]), degree=2)
+    >>> choose_bands(columns, rank=3, design=columns.beta > 0.8)
+    (0, 1, 2)
+    """
+    count = columns.values.shape[1]
+
+    def worst(subset):
+        return float(band_interpolation(columns, subset).residual[:, design].max())
+
+    if comb(count, rank) <= EXHAUSTIVE_SUBSETS:
+        return tuple(int(b) for b in min(combinations(range(count), rank), key=worst))
+    bands = ()
+    for _ in range(rank):
+        bands = min((tuple(sorted(bands + (band,))) for band in range(count)
+                     if band not in bands), key=worst)
+    return tuple(int(b) for b in bands)
+
+
 @dataclass(frozen=True)
 class BandFold:
-    """Node bands ``bands`` and per-degree interpolation ``L[l, lambda, j]``.
+    r"""Node bands and the interpolation of all bands from them (steps 1-3).
 
-    ``scale[lambda]`` is the band's detector scale ``w * eta`` (wavelength
-    weight times spectral efficiency): the folded source of node ``j`` is
-    ``scale[j]`` times its ordinary compiled band source. ``residual_beta``
-    and ``residual`` tabulate the worst relative column residual over all
-    degrees as a function of beta.
+    Attributes
+    ----------
+    bands : tuple of int
+        :math:`J`.
+    interpolation : (L + 1, bands, |J|) array
+        :math:`L_\ell[\lambda, j]`.
+    scale : (bands,) array
+        :math:`a_\lambda = w_\lambda \eta_\lambda`: the folded source of node
+        :math:`j` is ``scale[j]`` times its source compiled in band :math:`j`.
+    phase_index : (bands,) array
+        :math:`n_\lambda`.
+    residual_beta : (B,) array
+        :math:`\beta` of the grid.
+    residual : (B,) array
+        :math:`\max_\ell \rho_\ell(\beta)`.
+    beta_design_min : float
+        :math:`\beta_{design}`: the bands minimise the residual above it.
     """
     bands: tuple
     interpolation: np.ndarray
@@ -102,72 +354,149 @@ class BandFold:
     beta_design_min: float
 
     @classmethod
-    def of(cls, kernel, *, rank=3, degree=None, beta_design_min=0.8, bands=None):
-        """Choose ``rank`` node bands and their interpolation for a kernel.
+    def of(cls, kernel: TransportKernel, *, rank: int = 3, degree: int | None = None,
+           beta_design_min: float = 0.8, bands: tuple[int, ...] | None = None) -> BandFold:
+        r"""The band fold of a kernel: its wavelength nodes, weights, OM efficiency and water.
 
-        The beta grid is dense in ``1/beta - 1`` from 0 to the threshold of
-        the largest phase index. Bands are chosen to minimise the worst
-        relative residual over all degrees for ``beta > beta_design_min``
-        (exhaustive over band subsets up to ``EXHAUSTIVE_SUBSETS`` of them,
-        otherwise adding the best band one at a time), unless given explicitly.
+        Parameters
+        ----------
+        kernel : lighthit.transport.TransportKernel
+            The kernel.
+        rank : int
+            :math:`|J|`. 3: with 2, 4 or 9 bands order :math:`\ge 2` of a
+            shower changes in the fourth digit and 9 bands cost 1.4-1.9 times
+            the time (``experiments/ideas/shower-band-fold-rank.toml``).
+        degree : int, optional
+            Highest :math:`\ell`; ``kernel.config.source_degree`` if omitted.
+        beta_design_min : float
+            :math:`\beta_{design}`. 0.8: above the Cherenkov threshold
+            :math:`1/\max_\lambda n_\lambda`, near which the residual grows
+            to 1; in the Baikal water it exceeds 1e-2 only below
+            :math:`\beta = 0.76` (docs/route-speed.md).
+            The route reports the residual of each source
+            (:meth:`source_residual`).
+        bands : tuple of int, optional
+            :math:`J`; chosen by :func:`choose_bands` if omitted.
+
+        Returns
+        -------
+        BandFold
+
+        Example
+        -------
+        A kernel needs only its wavelength rule, OM, water and source degree:
+
+        >>> from types import SimpleNamespace
+        >>> from lighthit.examples.synthetic import baikal_like_detector, synthetic_medium_model
+        >>> from lighthit.model import WavelengthQuadrature
+        >>> kernel = SimpleNamespace(config=SimpleNamespace(source_degree=4),
+        ...                          wavelength=WavelengthQuadrature.gauss_legendre(400.0, 500.0, 4),
+        ...                          detector=baikal_like_detector(), medium=synthetic_medium_model())
+        >>> BandFold.of(kernel, rank=4).bands
+        (0, 1, 2, 3)
         """
         degree = int(kernel.config.source_degree if degree is None else degree)
         wavelength = np.asarray(kernel.wavelength.wavelength_nm, float)
         weight = np.asarray(kernel.wavelength.weight_nm, float)
         efficiency = np.asarray(kernel.detector.spectral_weight(wavelength), float)
         phase = np.asarray(kernel.medium.sample(wavelength)["phase_index"], float)
-        scale = weight * efficiency
-        nband = len(wavelength)
-        if not 1 <= rank <= nband:
+        return cls.fit(wavelength_nm=wavelength, scale=weight * efficiency, phase_index=phase,
+                       degree=degree, rank=rank, beta_design_min=beta_design_min, bands=bands)
+
+    @classmethod
+    def fit(cls, *, wavelength_nm: np.ndarray, scale: np.ndarray, phase_index: np.ndarray,
+            degree: int, rank: int = 3, beta_design_min: float = 0.8,
+            bands: tuple[int, ...] | None = None) -> BandFold:
+        r"""The band fold of a spectrum given as arrays (steps 1-3).
+
+        Parameters
+        ----------
+        wavelength_nm, scale, phase_index : (bands,) arrays
+            :math:`\lambda` (nm), :math:`a_\lambda`, :math:`n_\lambda`.
+        degree : int
+            Highest :math:`\ell`.
+        rank, beta_design_min, bands
+            As in :meth:`of`.
+
+        Returns
+        -------
+        BandFold
+
+        Example
+        -------
+        A phase index without dispersion: one band represents all of them.
+
+        >>> fold = BandFold.fit(wavelength_nm=np.array([400.0, 450.0, 500.0]), scale=np.ones(3),
+        ...                     phase_index=np.full(3, 1.34), degree=2, rank=1)
+        >>> bool(fold.residual.max() < 1e-12)
+        True
+        """
+        count = len(wavelength_nm)
+        if not 1 <= rank <= count:
             raise ValueError("rank must lie between 1 and the number of bands")
-        epsilon = np.r_[0.0, np.geomspace(1e-7, phase.max() - 1.0, 800)]
-        beta = 1.0 / (1.0 + epsilon)
-        cosine = 1.0 / (beta[None, :] * phase[:, None])
-        yield_ = (scale / wavelength ** 2)[:, None] * np.clip(1.0 - cosine ** 2, 0.0, None)
-        legendre = legendre_table(degree, np.clip(cosine, -1.0, 1.0))
-        columns = legendre * yield_[None]                   # (l, lambda, beta)
-        norm = np.maximum(np.linalg.norm(yield_, axis=0), 1e-300)
-        design = beta > beta_design_min
 
-        def residuals(subset):
-            nodes = columns[:, list(subset), :]
-            mixing = columns @ np.linalg.pinv(nodes)        # (l, lambda, j)
-            remainder = columns - mixing @ nodes
-            return mixing, np.linalg.norm(remainder, axis=1) / norm[None, :]
+        # 1. columns
+        columns = cherenkov_columns(wavelength_nm, scale=scale, phase_index=phase_index,
+                                    degree=degree)
 
-        def worst(subset):
-            return float(residuals(subset)[1][:, design].max())
-
-        if bands is None and comb(nband, rank) <= EXHAUSTIVE_SUBSETS:
-            bands = min(combinations(range(nband), rank), key=worst)
-        elif bands is None:
-            # Exhaustive search is out of reach (rank 9 of 32 nodes: 2.8e7
-            # subsets); grow the subset greedily instead.
-            bands = ()
-            for _ in range(rank):
-                bands = min((tuple(sorted(bands + (band,))) for band in range(nband)
-                             if band not in bands), key=worst)
+        # 2-3. bands with the smallest worst residual in the design range
+        if bands is None:
+            bands = choose_bands(columns, rank=rank, design=columns.beta > beta_design_min)
         bands = tuple(int(b) for b in bands)
-        mixing, residual = residuals(bands)
-        return cls(bands, np.ascontiguousarray(mixing), scale, phase, beta,
-                   residual.max(axis=0), float(beta_design_min))
+        fit = band_interpolation(columns, bands)
+        return cls(bands=bands, interpolation=np.ascontiguousarray(fit.mixing),
+                   scale=np.asarray(scale), phase_index=np.asarray(phase_index),
+                   residual_beta=columns.beta, residual=fit.residual.max(axis=0),
+                   beta_design_min=float(beta_design_min))
 
-    def source_residual(self, beta, weight):
-        """Light-weighted relative band-interpolation residual of a source.
+    def source_residual(self, beta: np.ndarray, weight: np.ndarray) -> float:
+        r"""Light-weighted residual :math:`\sum_i C_{0,i}\,\rho(\beta_i) / \sum_i C_{0,i}` of a source.
 
-        ``weight`` are nonnegative emitted-light weights (e.g. ``C0``). The
-        result bounds the relative error of the interpolated source in the
-        detector-weighted spectral norm, element by element; it is not a
-        bound on the RTE response itself.
+        :math:`\rho(\beta_i)` is interpolated linearly on the grid. The result
+        bounds the relative error of the interpolated source in the
+        detector-weighted spectral norm, element by element; it is not a bound
+        on the response.
+
+        Parameters
+        ----------
+        beta : (N,) array
+            :math:`\beta_i`.
+        weight : (N,) array
+            Nonnegative light :math:`C_{0,i}`.
+
+        Returns
+        -------
+        float
+
+        Example
+        -------
+        >>> fold = BandFold.fit(wavelength_nm=np.array([400.0, 500.0]), scale=np.ones(2),
+        ...                     phase_index=np.array([1.34, 1.33]), degree=2, rank=2)
+        >>> fold.source_residual(np.array([0.99, 0.9]), np.array([1.0, 1.0])) < 1e-12
+        True
         """
         beta = np.asarray(beta, float)
         weight = np.asarray(weight, float)
         order = np.argsort(self.residual_beta)
         values = np.interp(beta, self.residual_beta[order], self.residual[order])
-        return float(np.sum(weight * values) / max(np.sum(weight), 1e-300))
+        return float(np.sum(weight * values) / max(np.sum(weight), NORM_FLOOR))
 
-    def metadata(self):
-        """JSON-serialisable description (bands, design range, worst residual)."""
+    def metadata(self) -> dict:
+        r"""The bands, the design range and the worst residuals, for JSON.
+
+        Returns
+        -------
+        dict
+            ``bands``, ``rank``, ``beta_design_min``, ``worst_residual_design``
+            (:math:`\beta > \beta_{design}`), ``worst_residual_all``.
+
+        Example
+        -------
+        >>> fold = BandFold.fit(wavelength_nm=np.array([400.0, 500.0]), scale=np.ones(2),
+        ...                     phase_index=np.array([1.34, 1.33]), degree=2, rank=1)
+        >>> fold.metadata()["bands"], fold.metadata()["rank"]
+        ([0], 1)
+        """
         design = self.residual_beta > self.beta_design_min
         return dict(bands=list(self.bands), rank=len(self.bands),
                     beta_design_min=self.beta_design_min,
@@ -175,20 +504,112 @@ class BandFold:
                     worst_residual_all=float(self.residual.max()))
 
 
-def fold_bundle(bundle, fold, *, subdivide=1, dtype=np.complex64):
-    """Folded order >=2 bundle with ``len(fold.bands)`` virtual bands.
+# ---------------------------------------------------------------------------
+# 4. Folded kernels
+# ---------------------------------------------------------------------------
 
-    ``bundle`` is a ``Ge2KernelStore`` bundle (all its frequencies). Each
-    radial interval is split into ``subdivide`` parts; on each part the folded
-    kernel ``sum_lambda L[l, lambda, j] exp(-(mua_lambda - mua_ref) r)
-    exp(i w r (1/v_lambda - 1/v_ref)) S_lambda(t)`` is interpolated at four
-    equally spaced nodes in log r. ``mua_ref`` is the smallest absorption and
-    ``v_ref`` the mean group speed; the returned bundle stores them as its
-    common attenuation and flight speed.
+def subdivided_log_radii(log_r: np.ndarray, subdivide: int) -> np.ndarray:
+    r"""Edges :math:`\log r` of the radial intervals, each split into ``subdivide`` equal parts.
+
+    Parameters
+    ----------
+    log_r : (I + 1,) array
+        Edges of the intervals of the bundle.
+    subdivide : int
+        Parts per interval.
+
+    Returns
+    -------
+    (I * subdivide + 1,) array
+
+    Example
+    -------
+    >>> subdivided_log_radii(np.array([0.0, 1.0, 3.0]), 2).tolist()
+    [0.0, 0.5, 1.0, 2.0, 3.0]
+    """
+    parts = np.linspace(0.0, 1.0, int(subdivide) + 1)
+    return np.concatenate([log_r[j] + parts[:-1] * (log_r[j + 1] - log_r[j])
+                           for j in range(len(log_r) - 1)] + [log_r[-1:]])
+
+
+def cubic_values(coefficients: np.ndarray, x: np.ndarray) -> np.ndarray:
+    r"""The cubics :math:`S(x) = ((c_0 x + c_1) x + c_2) x + c_3` of one radial interval at the points :math:`x`.
+
+    Parameters
+    ----------
+    coefficients : (bands, L + 1, pairs, 4, F) array
+        :math:`c_0 \dots c_3` (powers 3 to 0) of every band, degree, angular
+        pair and frequency.
+    x : (nodes,) array
+        :math:`x = \log r - \log r_k`.
+
+    Returns
+    -------
+    (bands, nodes, L + 1, pairs, F) array
+
+    Example
+    -------
+    >>> c = np.array([1.0, 0.0, 0.0, 2.0]).reshape(1, 1, 1, 4, 1)
+    >>> cubic_values(c, np.array([0.0, 1.0, 2.0])).ravel().tolist()
+    [2.0, 3.0, 10.0]
+    """
+    t = x[None, :, None, None, None]
+    return (((coefficients[:, None, :, :, 0] * t + coefficients[:, None, :, :, 1]) * t
+             + coefficients[:, None, :, :, 2]) * t + coefficients[:, None, :, :, 3])
+
+
+def fold_bundle(bundle: dict, fold: BandFold, *, subdivide: int = 1,
+                dtype: type = np.complex64) -> dict:
+    r"""The order :math:`\ge 2` kernel bundle folded onto the node bands of ``fold`` (step 4).
+
+    The kernel of node :math:`\lambda` on the radial interval :math:`k` is
+    stored as a cubic in :math:`x = \log r - \log r_k` times the attenuation
+    and the flight phase (:class:`lighthit.shower_basis.Ge2KernelStore`,
+    ``phase="flight"``),
+    :math:`K_{\lambda\ell}(r) \propto e^{-\mu_{a,\lambda} r}\, e^{i\omega r/v_\lambda}\, S_{\lambda\ell}(x)`.
+    With a common :math:`\mu_{a,ref} = \min_\lambda \mu_{a,\lambda}` and
+    :math:`v_{ref}` = the mean of :math:`v_\lambda`, the folded kernel is
+
+    .. math::
+        \tilde K_{j\ell}(r) \propto e^{-\mu_{a,ref} r}\, e^{i\omega r/v_{ref}}
+        \sum_\lambda L_\ell[\lambda, j]\, e^{-(\mu_{a,\lambda} - \mu_{a,ref}) r}\,
+        e^{i\omega r (1/v_\lambda - 1/v_{ref})}\, S_{\lambda\ell}(x).
+
+    The sum is not a cubic in :math:`x`; on each of the ``subdivide`` parts of
+    an interval it is interpolated by the cubic through its values at the four
+    :data:`CUBIC_NODES`. A kernel that is the same in every band and has
+    :math:`\mu_{a,\lambda} = \mu_{a,ref}`, :math:`v_\lambda = v_{ref}` folds to
+    :math:`\sum_\lambda L_\ell[\lambda, j]` times itself exactly
+    (``tests/test_band_fold.py``).
+
+    Parameters
+    ----------
+    bundle : dict
+        A ``Ge2KernelStore`` bundle with all bands: ``coefficients``
+        (bands, intervals, L + 1, pairs, 4, F), ``log_r``, ``omega``,
+        ``absorption``, ``speed``, ``phase`` = ``"flight"``.
+    fold : BandFold
+        :math:`J` and :math:`L_\ell`.
+    subdivide : int
+        Parts of every radial interval; 1 by default (the route's
+        ``ShowerConfig.fold_subdivide``, docs/accuracy.md).
+    dtype : numpy dtype
+        Of the folded coefficients. ``complex64`` as the bundles of
+        :class:`lighthit.shower_basis.Ge2KernelStore`: half the memory of
+        ``complex128``, which changed order :math:`\ge 2` of a 100 GeV
+        shower by 5e-9 (its docstring).
+
+    Returns
+    -------
+    dict
+        A bundle with :math:`|J|` bands: the coefficients, ``log_r`` of the
+        parts, ``absorption`` = :math:`\mu_{a,ref}` and ``speed`` =
+        :math:`v_{ref}` for every node band, ``band_fold`` (the metadata of
+        ``fold``), ``subdivide``.
     """
     coefficients = bundle["coefficients"]
-    nband, nint, ndeg, npair, _, nfreq = coefficients.shape
-    if fold.interpolation.shape[:2] != (ndeg, nband):
+    bands, intervals, degrees, pairs, _, frequencies = coefficients.shape
+    if fold.interpolation.shape[:2] != (degrees, bands):
         raise ValueError("band fold and kernel bundle differ in degree or bands")
     if bundle.get("phase") != "flight":
         raise ValueError("band folding requires flight-phase radial splines")
@@ -198,49 +619,89 @@ def fold_bundle(bundle, fold, *, subdivide=1, dtype=np.complex64):
     speed = np.asarray(bundle["speed"], float)
     absorption_ref, speed_ref = float(absorption.min()), float(np.mean(speed))
     rank = len(fold.bands)
-    parts = np.linspace(0.0, 1.0, int(subdivide) + 1)
-    new_log_r = np.concatenate([log_r[j] + parts[:-1] * (log_r[j + 1] - log_r[j])
-                                for j in range(nint)] + [log_r[-1:]])
-    nodes = np.array([0.0, 1 / 3, 2 / 3, 1.0])
-    out = np.zeros((rank, nint * int(subdivide), ndeg, npair, 4, nfreq), dtype)
+    new_log_r = subdivided_log_radii(log_r, subdivide)
+    out = np.zeros((rank, intervals * int(subdivide), degrees, pairs, 4, frequencies), dtype)
     mixing = fold.interpolation                              # (l, lambda, j)
-    for new in range(nint * int(subdivide)):
+    for new in range(intervals * int(subdivide)):
         old = new // int(subdivide)
         low, high = new_log_r[new], new_log_r[new + 1]
-        at = low + nodes * (high - low)
-        t_old = at - log_r[old]
+        at = low + CUBIC_NODES * (high - low)
         radius = np.exp(at)
-        inverse = np.linalg.inv(np.vander(at - low, 4))     # node values -> t^3..t^0
-        c = np.asarray(coefficients[:, old], np.complex128)  # (lambda, l, pair, 4, w)
-        t = t_old[None, :, None, None, None]
-        values = (((c[:, None, :, :, 0] * t + c[:, None, :, :, 1]) * t
-                   + c[:, None, :, :, 2]) * t + c[:, None, :, :, 3])
+
+        # the kernel of every band at the four nodes, relative to the common factor
+        values = cubic_values(np.asarray(coefficients[:, old], np.complex128), at - log_r[old])
         factor = (np.exp(-(absorption[:, None] - absorption_ref) * radius[None, :])[:, :, None]
                   * np.exp(1j * omega[None, None, :] * radius[None, :, None]
                            * (1.0 / speed[:, None, None] - 1.0 / speed_ref)))
         values = values * factor[:, :, None, None, :]        # (lambda, node, l, pair, w)
+
+        # fold over the bands, then the cubic through the node values
         folded = np.einsum("lmj,mnlpw->jnlpw", mixing, values)  # m: wavelength band
+        inverse = np.linalg.inv(np.vander(at - low, 4))     # node values -> x^3 .. x^0
         out[:, new] = np.einsum("an,jnlpw->jlpaw", inverse, folded)
+
     result = {key: bundle[key] for key in ("degree", "acceptance_degree", "pair_lambda",
                                           "pair_mu", "omega", "phase")}
     result.update(coefficients=out, log_r=new_log_r,
                   absorption=np.full(rank, absorption_ref), speed=np.full(rank, speed_ref),
                   band_fold=fold.metadata(), subdivide=int(subdivide))
-    if bundle.get('receiver_contract'):result['receiver_contract']=dict(bundle['receiver_contract'])
-    if bundle.get('kernel_keys'):result['kernel_keys']=list(bundle['kernel_keys'])
+    if bundle.get("receiver_contract"):
+        result["receiver_contract"] = dict(bundle["receiver_contract"])
+    if bundle.get("kernel_keys"):
+        result["kernel_keys"] = list(bundle["kernel_keys"])
     return result
 
 
-def zero_frequency(folded):
-    """Contiguous omega=0 copy of a folded bundle (requires omega[0] == 0)."""
+def zero_frequency(folded: dict) -> dict:
+    r"""The :math:`\omega = 0` part of a folded bundle, contiguous (the charge only).
+
+    Parameters
+    ----------
+    folded : dict
+        A bundle whose first frequency is 0.
+
+    Returns
+    -------
+    dict
+        The same bundle with one frequency.
+
+    Example
+    -------
+    >>> bundle = dict(coefficients=np.ones((1, 1, 1, 1, 4, 3)), omega=np.array([0.0, 0.1, 0.2]))
+    >>> zero_frequency(bundle)["coefficients"].shape
+    (1, 1, 1, 1, 4, 1)
+    """
     if float(folded["omega"][0]) != 0.0:
         raise ValueError("the folded bundle does not start at omega = 0")
     return dict(folded, coefficients=np.ascontiguousarray(folded["coefficients"][..., :1]),
                 omega=np.asarray(folded["omega"][:1]))
 
 
-def save_folded(folded, directory):
-    """Write a folded bundle as ``folded.npy`` plus ``folded.json``."""
+def save_folded(folded: dict, directory: str | Path) -> None:
+    """Write a folded bundle as ``folded.npy`` (the coefficients) and ``folded.json`` (the rest).
+
+    Parameters
+    ----------
+    folded : dict
+        The result of :func:`fold_bundle`.
+    directory : str or Path
+        Created if missing.
+
+    Returns
+    -------
+    None
+
+    Example
+    -------
+    >>> import tempfile
+    >>> bundle = dict(coefficients=np.ones((1, 1, 1, 1, 4, 1), np.complex64), log_r=np.zeros(2),
+    ...               omega=np.zeros(1), absorption=np.ones(1), speed=np.ones(1),
+    ...               pair_lambda=np.zeros(1, int), pair_mu=np.zeros(1, int))
+    >>> with tempfile.TemporaryDirectory() as folder:
+    ...     save_folded(bundle, folder)
+    ...     load_folded(folder)["coefficients"].shape
+    (1, 1, 1, 1, 4, 1)
+    """
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
     np.save(directory / "folded.npy", folded["coefficients"])
@@ -249,8 +710,34 @@ def save_folded(folded, directory):
     (directory / "folded.json").write_text(json.dumps(dict(format=FORMAT, **meta)))
 
 
-def load_folded(directory, *, mmap=True):
-    """Read a folded bundle written by :func:`save_folded`."""
+def load_folded(directory: str | Path, *, mmap: bool = True) -> dict:
+    """Read a folded bundle written by :func:`save_folded`.
+
+    Parameters
+    ----------
+    directory : str or Path
+        The folder with ``folded.json`` and ``folded.npy``.
+    mmap : bool
+        Memory-map the coefficients (read only) instead of reading them; by
+        default, so that a route reads only the frequencies it applies
+        (:func:`zero_frequency`).
+
+    Returns
+    -------
+    dict
+        The bundle, with its arrays as numpy arrays.
+
+    Example
+    -------
+    >>> import tempfile
+    >>> bundle = dict(coefficients=np.ones((1, 1, 1, 1, 4, 2), np.complex64), log_r=np.zeros(2),
+    ...               omega=np.array([0.0, 0.3]), absorption=np.ones(1), speed=np.ones(1),
+    ...               pair_lambda=np.zeros(1, int), pair_mu=np.zeros(1, int))
+    >>> with tempfile.TemporaryDirectory() as folder:
+    ...     save_folded(bundle, folder)
+    ...     load_folded(folder, mmap=False)["omega"].tolist()
+    [0.0, 0.3]
+    """
     directory = Path(directory)
     meta = json.loads((directory / "folded.json").read_text())
     if meta.pop("format", None) != FORMAT:
