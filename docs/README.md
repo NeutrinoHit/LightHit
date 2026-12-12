@@ -53,7 +53,8 @@ emission_cells.py, cell_numbering.py           steps -> radiating elements -> em
 bgvd.py                                        BGVD adapter
 angular.py, green.py, single.py, readout.py    rte (docs/diagrams/rte.md): RTE in k-space,
                                                point Green function, single scattering, time bins
-cache.py, directional.py                       RTE in k-space -> cached tables
+cache.py, directional.py, rotation.py,          tables (docs/diagrams/tables.md): RTE in
+_directional_numba.py                          k-space -> cached directional tables
 transport.py (+ _flash_receiver, readout)      TransportKernel: glass receiver, tables,
                                                flash, prompt
 receiver*.py, _receiver_*.py                   first-entry (glass) tables of order 1

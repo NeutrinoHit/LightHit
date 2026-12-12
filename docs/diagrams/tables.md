@@ -181,9 +181,7 @@ flowchart LR
   directional_CouplingTable_build --> angular_check_degree
   directional_CouplingTable_build --> rotation_clebsch_gordan
   directional_DirectionalCache_build --> angular_check_angular_backend
-  directional_DirectionalCache_build --> directional_DirectionalCache_load
-  directional_DirectionalCache_build --> directional_DirectionalCache_save
-  directional_DirectionalCache_build --> directional_FirstEntry_contract
+  directional_DirectionalCache_build --> directional_CouplingTable_build
   directional_DirectionalCache_build --> directional_angular_rows
   directional_DirectionalCache_build --> directional_bessel_weights
   directional_DirectionalCache_build --> directional_check_reusable
@@ -194,7 +192,7 @@ flowchart LR
   directional_DirectionalCache_coefficients_at --> directional_flight_phase
   directional_DirectionalCache_coefficients_at --> directional_reference_amplitude
   directional_DirectionalCache_load --> cache_CacheGrid
-  directional_DirectionalCache_load --> directional_DirectionalCache_build
+  directional_DirectionalCache_load --> directional_CouplingTable_build
   directional_DirectionalCache_load --> green_SolverSettings
   directional_DirectionalCache_load --> medium_Medium
   directional_DirectionalCache_save --> directional_DirectionalCache_metadata
@@ -204,7 +202,6 @@ flowchart LR
   directional_angular_rows --> angular_resolvent_rows
   directional_check_reusable --> _portable_same_values
   directional_directional_response --> axial_source_real_spherical_harmonics
-  directional_directional_response --> directional_DirectionalCache_coefficients_at
   directional_directional_response --> directional_dense_source_channels
   directional_directional_response --> rotation_components_in_frame
   directional_directional_response --> rotation_pair_frame
