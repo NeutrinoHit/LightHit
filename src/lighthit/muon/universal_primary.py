@@ -13,7 +13,8 @@ import numpy as np
 from ..constants import C_VACUUM_M_PER_NS
 from ..direct_ring import direct_ring, require_ring
 from ..prompt import PromptConfig
-from .primary_polyline import fit_primary_polyline, primary_spectral_quadrature
+from .primary_polyline import fit_primary_polyline
+from .optics_contract import primary_spectral_quadrature
 from .muon_integral import order1_integrals
 from .first_charge_only import first_scattering_charge_only
 from .track_first_bounds import combined_first_scattering_segment_bounds

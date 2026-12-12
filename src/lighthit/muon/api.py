@@ -106,7 +106,7 @@ class MuonTransport:
             from .first_charge_beta_atlas import FirstChargeBetaAtlas
             from .ge2_charge_beta_atlas import Ge2ChargeBetaAtlas
             from .positive_fluence import PositiveFluenceAtlas
-            from .track_first_primitive import TrackFirstAtlasStore
+            from .track_first_atlas import TrackFirstAtlasStore
             from .track_ge2_primitive import DiskTrackGe2Atlas
             data = self.data
             first = TrackFirstAtlasStore(data.primary_first_atlas)

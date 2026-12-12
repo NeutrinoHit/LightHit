@@ -14,7 +14,8 @@ def main():
     args=p.parse_args()
     sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'tools/tables'))
     from build_track_first_atlas import optical_kernel,row_query
-    from lighthit.muon.track_first_primitive import TrackFirstAtlasStore,build_track_first_rows
+    from lighthit.muon.track_first_atlas import TrackFirstAtlasStore
+    from lighthit.muon.track_first_primitive import build_track_first_rows
     kernel=optical_kernel(args.model,args.first_entry_tables);base=TrackFirstAtlasStore(args.base)
     manifest=json.loads((args.anchor/'manifest.json').read_text());anchor_beta=manifest['physics']['beta']
     complete_anchor=TrackFirstAtlasStore(args.anchor) if manifest['status']=='complete' else None

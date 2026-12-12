@@ -28,7 +28,7 @@ def test_invalid_shape_rank_and_nan_rejected():
 def test_optical_contract_is_independent_of_geometry_but_rejects_changed_water():
     from dataclasses import replace
     import lighthit as lh
-    from lighthit.muon.track_first_primitive import track_first_optical_contract
+    from lighthit.muon.optics_contract import track_first_optical_contract
     medium=lh.SpectralMedium([350.,610.],[.05,.04],[.015,.014],[1.36,1.34],[1.38,1.36])
     def efficiency(w):return np.ones_like(w)*.2
     efficiency.wavelength_knots_nm=np.array([350.,610.])
@@ -50,7 +50,7 @@ def test_optical_contract_is_independent_of_geometry_but_rejects_changed_water()
 def test_legacy_cubature_accepts_only_verified_portable_contract():
     import copy
     import lighthit as lh
-    from lighthit.muon.track_first_primitive import track_first_optical_contract
+    from lighthit.muon.optics_contract import track_first_optical_contract
     from lighthit._portable import fingerprint
     from test_model_file import model as fixture_model
     kernel=fixture_model().kernel(lh.KernelConfig(omega_per_ns=np.array([0.])))

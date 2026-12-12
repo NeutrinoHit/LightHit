@@ -1,156 +1,146 @@
-"""Straight-piece order-one integrals of a curved primary track.
+r"""Order 1 of straight pieces at chosen OMs, one wavelength node at a time.
 
-The primary steps are fitted by straight pieces within geometric tolerances and
-each piece is integrated with the direct physical-time segment quadrature.
-The tolerances are geometric; they are not a bound on the detected signal.
+Why
+---
+The order-1 atlas of the primary (:mod:`lighthit.muon.track_first_atlas`)
+covers pieces with :math:`\beta = 1` within its radii. The other pieces of
+the primary (a slow tail, an OM too near or too far) and the cells of the
+atlas itself need order 1 computed directly. :func:`order1_integrals` does
+this with the order-1 driver of :mod:`lighthit.prompt` on a given set of
+elements at every OM of a kernel, with no selection of OMs, no order 0 and
+no threshold: the caller has chosen the OMs and adds the other orders.
+
+Notation
+--------
+As in :mod:`lighthit.prompt`:
+
+=========================  ===================================  ==========
+symbol                     name in the code                     unit
+=========================  ===================================  ==========
+:math:`b,\ B`              wavelength node, their number        1
+:math:`n_b`                phase index at node :math:`b`        1
+:math:`\mu_{s,b}`          scattering at node :math:`b`         1/m
+:math:`s_{0,b},\ s_{2,b}`  ``s0w``, ``s2w`` of                  1/nm
+                           :func:`lighthit.prompt.spectral_tables`
+:math:`\beta_e`            velocity of element :math:`e`        1
+:math:`E_b`                elements with :math:`\beta_e n_b>1`  --
+:math:`q_{1,b},\ B_{1,b}`  order 1 and its time bins of the     pe
+                           elements :math:`E_b` at node
+                           :math:`b`
+:math:`\epsilon`           ``batch_charge_tolerance_pe``        pe
+=========================  ===================================  ==========
+
+Method
+------
+1. **Optics** (:func:`lighthit.prompt.spectral_tables`,
+   :func:`lighthit.prompt.acceptance_polynomial`) of the kernel's
+   wavelength nodes; OM centres, looks (inward normals), areas and the bin
+   edges of the kernel.
+2. **One node at a time**. A spectral cone opens at :math:`n_b`, so the
+   elements of node :math:`b` are :math:`E_b`, with the cone frozen at
+   :math:`\cos\theta_c = 1/(\beta_e n_b)` (a cone frozen at the reference
+   index keeps that index at every node). A node with
+   :math:`\mu_{s,b} = 0`, with :math:`s_{0,b} = s_{2,b} = 0` or with
+   :math:`E_b` empty is skipped.
+3. **Order 1 of the node** (:func:`lighthit.prompt.order1` with the tables
+   of node :math:`b` only, the ``segment`` or ``grouped`` algorithm, no
+   screen) at every OM, with :math:`\epsilon/B` per node so that the nodes
+   together keep :math:`\epsilon`.
+4. **Sum**:
+
+   .. math::
+       q_1 = \sum_b q_{1,b}, \qquad B_1 = \sum_b B_{1,b} .
+
+This is step 5 of :func:`lighthit.prompt.transport_prompt` for a spectral
+cone with the segment algorithm (one unit per node,
+:func:`lighthit.prompt_units.band_units`), without its selection of OMs;
+``tests/test_muon_integral.py`` checks that both give the same order 1.
+With the grouped algorithm the time budget of a band reads the charge of
+earlier calls stored on the kernel (``docs/known-issues.md``). Docs:
+``docs/muon-primary.md``.
 """
-from dataclasses import dataclass, replace
+from __future__ import annotations
+
+from dataclasses import replace
 from time import perf_counter
+from typing import TYPE_CHECKING, NamedTuple
 
 import numpy as np
 
 from ..sources import SpectralLightElements
 
+if TYPE_CHECKING:
+    from ..prompt import PromptConfig
+    from ..transport import TransportKernel
 
-@dataclass(frozen=True)
-class TrackIntegralFit:
-    """Straight pieces fitted to a primary track and their geometric errors."""
-    elements: SpectralLightElements
-    original_elements: int
-    ranges: np.ndarray
-    maximum_position_error_m: float
-    maximum_time_error_ns: float
-    maximum_direction_rms_rad: float
+__all__ = ["Order1Integrals", "order1_integrals"]
 
 
-def fit_track_integrals(source, *, max_length_m=10., position_tolerance_m=.01,
-                        time_tolerance_ns=.03, direction_tolerance_rad=.001,
-                        beta_tolerance=1e-4, yield_tolerance=.001,
-                        phase_indices=()):
-    """Replace consecutive steps by straight, emission-weighted pieces.
+class Order1Integrals(NamedTuple):
+    r"""Order 1 of a set of elements at every OM of a kernel (step 4).
 
-    A recursive bisection preserves total C0 and C2 exactly per piece, fits
-    a line about the emission centroid and mean time, and checks every
-    original midpoint and every step endpoint. Discontinuous position/time
-    records are never joined across a missing, nonemitting interval.
-    Original low-beta steps survive when a piece would mix
-    different Cherenkov cones.  Ballistic light must still use ``source``.
+    Attributes
+    ----------
+    charge_pe : (J,) array
+        :math:`q_1` of every OM, pe.
+    bins_pe : (J, E - 1) array
+        :math:`B_1`, pe per bin of ``kernel.config.relative_time_edges_ns``.
+    metadata : dict
+        ``elapsed_seconds``, ``elements`` and ``wavelengths``: the metadata
+        of every node that was computed.
     """
-    limits = (max_length_m, position_tolerance_m, time_tolerance_ns,
-              direction_tolerance_rad, beta_tolerance, yield_tolerance)
-    if not np.isfinite(limits).all() or min(limits) <= 0:
-        raise ValueError("fit tolerances must be finite and positive")
-    if len(np.unique(source.uid)) != 1:
-        raise ValueError("fit_track_integrals needs one primary track UID")
-    phases = np.asarray(phase_indices, float)
-    if phases.ndim != 1 or np.any(~np.isfinite(phases)) or np.any(phases <= 0):
-        raise ValueError("phase_indices must contain positive finite indices")
-    if np.any(np.diff(source.start_ns) < 0):
-        raise ValueError("primary steps must be in chronological order")
-    mid = source.midpoints_m
-    ends = source.start_m + source.length_m[:, None] * source.direction
-    times = .5 * (source.start_ns + source.end_ns)
-    # Reconstructing a chord endpoint incurs ordinary floating-point error.
-    # Permit only that coordinate-scaled roundoff, not a fit-tolerance-sized
-    # dark gap whose light would otherwise be spread along the fitted piece.
-    eps = 64 * np.finfo(float).eps
-    position_scale = np.maximum(1., np.maximum(
-        np.max(np.abs(ends[:-1]), axis=1), np.max(np.abs(source.start_m[1:]), axis=1)))
-    time_scale = np.maximum(1., np.maximum(np.abs(source.end_ns[:-1]),
-                                           np.abs(source.start_ns[1:])))
-    gaps = ((np.max(np.abs(ends[:-1] - source.start_m[1:]), axis=1) > eps * position_scale)
-            | (np.abs(source.end_ns[:-1] - source.start_ns[1:]) > eps * time_scale))
-    boundaries = np.r_[0, np.flatnonzero(gaps) + 1, len(source)]
-    accepted = []
-
-    def fit(lo, hi):
-        """Accept steps lo..hi as one piece, or split and recurse."""
-        w = source.coefficient0[lo:hi]
-        total = w.sum()
-        if hi - lo == 1 or total <= 0:
-            for i in range(lo, hi):
-                accepted.append((i, i+1, source.start_m[i], source.direction[i],
-                                 source.length_m[i], source.start_ns[i],
-                                 source.end_ns[i], source.beta[i], 0., 0., 0.))
-            return
-        w = w / total
-        direction = np.sum(w[:, None] * source.direction[lo:hi], axis=0)
-        norm = np.linalg.norm(direction)
-        if norm < 1e-12:
-            split = (lo+hi)//2
-            fit(lo, split)
-            fit(split, hi)
-            return
-        direction /= norm
-        centre = np.sum(w[:, None] * mid[lo:hi], axis=0)
-        low = float((source.start_m[lo] - centre) @ direction)
-        end = ends[hi-1]
-        high = float((end - centre) @ direction)
-        length = high - low
-        z = (mid[lo:hi] - centre) @ direction
-        start = centre + low * direction
-        position_error = float(np.max(np.linalg.norm(
-            mid[lo:hi] - centre - np.clip(z, low, high)[:, None]*direction, axis=1)))
-        slope = float((source.end_ns[hi-1]-source.start_ns[lo]) / length) if length > 0 else 0.
-        mean_time = float(w @ times[lo:hi])
-        t0, t1 = mean_time + low*slope, mean_time + high*slope
-        time_error = float(np.max(np.abs(times[lo:hi]-mean_time-z*slope)))
-        for nodes, node_times in ((source.start_m[lo:hi], source.start_ns[lo:hi]),
-                                  (ends[lo:hi], source.end_ns[lo:hi])):
-            projected = np.clip((nodes-centre) @ direction, low, high)
-            position_error = max(position_error, float(np.max(np.linalg.norm(
-                nodes-centre-projected[:, None]*direction, axis=1))))
-            time_error = max(time_error, float(np.max(np.abs(
-                node_times-mean_time-projected*slope))))
-        angular = np.arccos(np.clip(source.direction[lo:hi] @ direction, -1., 1.))
-        rms = float(np.sqrt(w @ angular**2))
-        # Preserve the mean cone cosine: beta_eff^-1 = <beta^-1>.
-        beta = float(1. / (w @ (1. / source.beta[lo:hi])))
-        density = source.coefficient0[lo:hi] / source.length_m[lo:hi]
-        beta_low, beta_high = np.min(source.beta[lo:hi]), np.max(source.beta[lo:hi])
-        same_threshold = not np.any((beta_low * phases <= 1.) & (beta_high * phases > 1.))
-        ok = (0 < length <= max_length_m and position_error <= position_tolerance_m
-              and time_error <= time_tolerance_ns and rms <= direction_tolerance_rad
-              and beta_high - beta_low <= beta_tolerance and same_threshold
-              and np.ptp(density) <= yield_tolerance * (w @ density))
-        if ok:
-            accepted.append((lo, hi, start, direction, length, t0, t1, beta,
-                             position_error, time_error, rms))
-        else:
-            split = (lo+hi)//2
-            fit(lo, split)
-            fit(split, hi)
-
-    for lo, hi in zip(boundaries[:-1], boundaries[1:]):
-        fit(int(lo), int(hi))
-    ranges = np.asarray([(x[0], x[1]) for x in accepted], np.int64)
-    elements = SpectralLightElements(
-        start_m=np.asarray([x[2] for x in accepted]),
-        direction=np.asarray([x[3] for x in accepted]),
-        length_m=np.asarray([x[4] for x in accepted]),
-        coefficient0=np.asarray([source.coefficient0[lo:hi].sum() for lo, hi in ranges]),
-        coefficient2=np.asarray([source.coefficient2[lo:hi].sum() for lo, hi in ranges]),
-        beta=np.asarray([x[7] for x in accepted]),
-        start_ns=np.asarray([x[5] for x in accepted]),
-        end_ns=np.asarray([x[6] for x in accepted]),
-        row_index=source.row_index[ranges[:, 0]], uid=source.uid[ranges[:, 0]],
-        reference_phase_index=source.reference_phase_index,
-        cone_model=source.cone_model,
-        provenance={**(source.provenance or {}), "experimental_track_integrals": True})
-    return TrackIntegralFit(elements, len(source), ranges,
-                            max(x[8] for x in accepted), max(x[9] for x in accepted),
-                            max(x[10] for x in accepted))
+    charge_pe: np.ndarray
+    bins_pe: np.ndarray
+    metadata: dict
 
 
-def order1_integrals(kernel, elements, *, time_origin_ns, config=None):
-    """Direct order-one integration without recomputing ballistic/selection.
+def order1_integrals(kernel: TransportKernel, elements: SpectralLightElements, *,
+                     time_origin_ns: np.ndarray, config: PromptConfig | None = None) -> Order1Integrals:
+    r"""Order 1 of ``elements`` at every OM of ``kernel``, summed over the wavelength nodes (steps 1-4).
 
-    All supplied receivers are calculated. The spectral cone, optical tables,
-    acceptance, bin edges and quadrature are the production prompt ones.
-    ``config.element_method`` selects segment or grouped controls.
-    No RTE cache is touched and no active-OM threshold is applied here.
+    .. math::
+        q_1 = \sum_b q_{1,b}(E_b), \qquad E_b = \{e : \beta_e n_b > 1\} .
+
+    Parameters
+    ----------
+    kernel : lighthit.transport.TransportKernel
+        Medium, OMs, wavelength nodes and the glass tables of order 1.
+    elements : lighthit.sources.SpectralLightElements
+        The pieces; ``cone_model="spectral"`` opens the cone at every
+        :math:`n_b`, ``"frozen"`` keeps the reference index.
+    time_origin_ns : (J,) array
+        Clock origin of every OM, ns; the bins are relative to it.
+    config : lighthit.prompt.PromptConfig, optional
+        Settings of order 1; ``element_method`` must be ``"segment"`` or
+        ``"grouped"``; the screen is switched off. The segment algorithm
+        without screen if omitted.
+
+    Returns
+    -------
+    Order1Integrals
+        :math:`q_1`, :math:`B_1` and the metadata.
+
+    Notes
+    -----
+    Raises ``ValueError`` if a piece comes closer to an OM than the
+    ``min_distance_m`` of the order-1 tables: the near field is the
+    caller's (:mod:`lighthit.near_field`).
+
+    Example
+    -------
+    A muon of 20 m passing 3 m from an OM:
+
+    >>> import lighthit as lh
+    >>> from lighthit.examples.glass_tables import example_glass_kernel
+    >>> kernel = example_glass_kernel([[3.0, 0.0, 0.0]])
+    >>> muon = lh.CherenkovTrack([0.0, 0.0, -10.0], [0.0, 0.0, 1.0], 20.0, cone_model="spectral")
+    >>> result = order1_integrals(kernel, muon.to_elements(step_m=20.0), time_origin_ns=np.zeros(1))
+    >>> round(float(result.charge_pe[0]), 3), bool(np.isclose(result.bins_pe.sum(), result.charge_pe[0], rtol=0.01))
+    (8.923, True)
     """
     from .. import prompt
+
+    # 1. optics, OMs and bins of the kernel
     config = config or prompt.PromptConfig(element_method="segment", screen=False)
     if config.element_method not in ("segment", "grouped"):
         raise ValueError("choose an explicit element method")
@@ -159,39 +149,44 @@ def order1_integrals(kernel, elements, *, time_origin_ns, config=None):
     alpha = np.ascontiguousarray(kernel.acceptance()["alpha"], float)
     polynomial = prompt.acceptance_polynomial(alpha)
     detector = kernel.detector
-    positions = np.ascontiguousarray(detector.positions_m, float)
-    origins = np.asarray(time_origin_ns, float)
-    if origins.shape != (len(positions),) or not np.isfinite(origins).all():
+    positions_m = np.ascontiguousarray(detector.positions_m, float)
+    origins_ns = np.asarray(time_origin_ns, float)
+    if origins_ns.shape != (len(positions_m),) or not np.isfinite(origins_ns).all():
         raise ValueError("provide one finite time origin per receiver")
     looks = np.ascontiguousarray(-detector.orientations, float)
-    areas = np.asarray(detector.effective_area_m2, float)
-    edges = np.asarray(kernel.config.relative_time_edges_ns, float)
-    charge, bins = np.zeros(len(positions)), np.zeros((len(positions), len(edges)-1))
+    areas_m2 = np.asarray(detector.effective_area_m2, float)
+    edges_ns = np.asarray(kernel.config.relative_time_edges_ns, float)
+    charge_pe, bins_pe = np.zeros(len(positions_m)), np.zeros((len(positions_m), len(edges_ns) - 1))
     began = perf_counter()
-    diagnostics = []
+    per_node = []
+
+    # 2. one wavelength node at a time, the cone frozen at n_b; epsilon/B per node
     phases = (tables["phase_index"] if elements.cone_model == "spectral" else
               np.full_like(tables["phase_index"], elements.reference_phase_index))
-    config = replace(config, batch_charge_tolerance_pe=config.batch_charge_tolerance_pe/len(phases))
-    for lam, phase in enumerate(phases):
-        if tables['mus'][lam]==0 or (tables['s0w'][lam]==0 and tables['s2w'][lam]==0):
+    config = replace(config, batch_charge_tolerance_pe=config.batch_charge_tolerance_pe / len(phases))
+    for b, phase in enumerate(phases):
+        if tables["mus"][b] == 0 or (tables["s0w"][b] == 0 and tables["s2w"][b] == 0):
             continue
-        mask = elements.beta * phase > 1
-        if not np.any(mask):
+        above = elements.beta * phase > 1
+        if not np.any(above):
             continue
-        source = elements if np.all(mask) else elements.subset(mask)
+        source = elements if np.all(above) else elements.subset(above)
         source = replace(source, reference_phase_index=float(phase), cone_model="frozen")
-        segments = prompt.Segments.of_elements(source)
-        single = {key: value[lam:lam+1] for key, value in tables.items()}
+
+        # 3. order 1 of node b at every OM
         result = prompt.order1(
-            algorithm=config.element_method, kernel=kernel, elements=source, segments=segments,
-            positions_m=positions, looks=looks, areas_m2=areas, origins_ns=origins, work=np.arange(len(positions)),
-            tables=single, polynomial=polynomial, edges_ns=edges, config=config,
-            order0_charge=np.zeros(len(positions)))
-        q, b, meta = result.charge, result.bins, result.metadata
-        if meta.get("order1_segments_too_close", 0):
+            algorithm=config.element_method, kernel=kernel, elements=source,
+            segments=prompt.Segments.of_elements(source), positions_m=positions_m, looks=looks,
+            areas_m2=areas_m2, origins_ns=origins_ns, work=np.arange(len(positions_m)),
+            tables={key: value[b:b + 1] for key, value in tables.items()}, polynomial=polynomial,
+            edges_ns=edges_ns, config=config, order0_charge=np.zeros(len(positions_m)))
+        if result.metadata.get("order1_segments_too_close", 0):
             raise ValueError("a fitted segment comes inside min_distance_m of an OM")
-        charge += q
-        bins += b
-        diagnostics.append(meta)
-    return charge, bins, {"elapsed_seconds": perf_counter()-began,
-                          "elements": len(elements), "wavelengths": diagnostics}
+
+        # 4. q_1 = sum_b q_{1,b}
+        charge_pe += result.charge
+        bins_pe += result.bins
+        per_node.append(result.metadata)
+    return Order1Integrals(charge_pe=charge_pe, bins_pe=bins_pe,
+                           metadata={"elapsed_seconds": perf_counter() - began, "elements": len(elements),
+                                     "wavelengths": per_node})

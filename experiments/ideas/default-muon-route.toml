@@ -45,6 +45,7 @@ modules = [
   "lighthit.muon.first_charge_only",
   "lighthit.muon.muon_integral",
   "lighthit.muon.track_first_primitive",
+  "lighthit.muon.track_first_atlas",
   "lighthit.muon.track_ge2_primitive",
   "lighthit.muon.first_charge_beta_atlas",
   "lighthit.muon.ge2_charge_beta_atlas",

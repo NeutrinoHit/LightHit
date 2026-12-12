@@ -4,7 +4,7 @@ import json,hashlib
 import numpy as np
 
 from ..constants import C_VACUUM_M_PER_NS
-from .track_first_primitive import TrackFirstAtlasStore
+from .track_first_atlas import TrackFirstAtlasStore
 
 
 class FirstTimeBetaAtlas:

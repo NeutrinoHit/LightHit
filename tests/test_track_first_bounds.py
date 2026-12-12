@@ -29,7 +29,7 @@ def test_analytic_hg_angular_bound_against_independent_quadrature(g):
 
 
 def test_new_finite_ray_bound_exceeds_independent_first_flight_integral():
-    from lighthit.muon.track_first_primitive import first_scattering_segment_bounds
+    from lighthit.muon.track_first_bounds import first_scattering_segment_bounds
     from dataclasses import replace
     kernel,source=case()
     source=replace(source,start_m=np.zeros((1,3)),length_m=np.array([.2]),
@@ -80,7 +80,7 @@ def case():
 
 
 def test_cone_crossing_is_finite_and_exceeds_independent_direct_segment_integral():
-    from lighthit.muon.track_first_primitive import first_scattering_segment_bounds
+    from lighthit.muon.track_first_bounds import first_scattering_segment_bounds
     kernel,source=case();receiver=np.array([30.,0.,0.])
     old,_=first_scattering_segment_bounds(kernel,source,receiver)
     assert np.isinf(old[0])
@@ -135,3 +135,27 @@ def test_zero_scattering_transparent_medium_is_exactly_dark():
     combined,_=combined_first_scattering_segment_bounds(kernel,source,[30.,0.,0.])
     np.testing.assert_array_equal(line,[0.])
     np.testing.assert_array_equal(combined,[0.])
+
+
+def test_combined_bound_exceeds_the_order1_charge_of_polyline_pieces_at_many_oms():
+    """The bound of the pieces of a primary is >= the order 1 they give, at OMs from 3 m to 25 m.
+
+    The OMs and the track stay within the 40 m of the example glass tables.
+    """
+    pytest.importorskip("numba")
+    import lighthit as lh
+    from lighthit.examples.glass_tables import example_glass_kernel
+    from lighthit.muon.muon_integral import order1_integrals
+    from lighthit.muon.optics_contract import primary_spectral_quadrature
+    from lighthit.muon.primary_polyline import PrimaryPolylineConfig, fit_primary_polyline
+    oms = np.array([[3., 0., 0.], [0., 6., 5.], [12., 5., -8.], [-20., 0., 10.], [15., 15., 0.], [0., -25., 5.]])
+    kernel = example_glass_kernel(oms)
+    kernel.wavelength = primary_spectral_quadrature(kernel.medium, kernel.detector, order=2, efficiency_knots_nm=[])
+    steps = lh.CherenkovTrack([0., 0., -15.], [0., 0., 1.], 30., cone_model="spectral").to_elements(step_m=1.)
+    pieces = fit_primary_polyline(steps, config=PrimaryPolylineConfig(max_length_m=10.)).elements
+    charge = order1_integrals(kernel, pieces, time_origin_ns=np.zeros(len(oms))).charge_pe
+    for om, position in enumerate(oms):
+        bound = combined_first_scattering_segment_bounds(kernel, pieces, position,
+                                                         effective_area_m2=kernel.detector.effective_area_m2[om])
+        assert np.isfinite(bound.bounds_pe).all()
+        assert charge[om] > 0 and bound.bounds_pe.sum() >= charge[om]

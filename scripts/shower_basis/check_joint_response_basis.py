@@ -18,7 +18,8 @@ def main():
     if args.output.exists():p.error('choose fresh output')
     import lighthit as lh,ntsim,numba
     from ntsim.LightTransport import bgvd_model_from_ntsim
-    from lighthit.muon.primary_polyline import fit_primary_polyline,primary_spectral_quadrature
+    from lighthit.muon.primary_polyline import fit_primary_polyline
+    from lighthit.muon.optics_contract import primary_spectral_quadrature
     from lighthit.muon.universal_primary import subset_kernel
     from lighthit.experimental.spectral_response_basis import ResponseCubature
     from lighthit.muon.first_charge_only import first_scattering_charge_only
