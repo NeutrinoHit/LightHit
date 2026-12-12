@@ -13,6 +13,10 @@ from time import process_time, perf_counter
 import numpy as np
 
 
+#: Grid and degrees of the joint source of this measurement (the defaults of
+#: compile_joint_source when it was recorded).
+JOINT_GRID = dict(z_step_m=.5, mu_step=.1, tau_step_ns=.1, transverse_step_m=.05, degree=32, azimuthal_degree=4)
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--energy', type=int, choices=[300, 1000, 3000], default=1000)
@@ -158,7 +162,7 @@ def main():
         def band(lam):
             return dict(bundle, coefficients=bundle['coefficients'][lam:lam+1], absorption=bundle['absorption'][lam:lam+1], speed=bundle['speed'][lam:lam+1])
         # Both backends are warmed before CPU measurement.
-        tiny = compile_joint_source(part.subset(np.arange(len(part)) == 0), wl, phase, frame=frame)
+        tiny = compile_joint_source(part.subset(np.arange(len(part)) == 0), wl, phase, frame=frame, **JOINT_GRID)
         apply_point_spectral(bundle, frame, tiny.points_m, tiny.angular, tiny.times_ns, positions[:1], looks[:1], alpha, scales[:, :1])
         options = dict(degree=32, azimuthal_degree=4, cell_m=.5, axial_order=3, transverse='stencil',
                        stencil_m=.2, stencil_threshold_m=.03, frame=frame, time_step_ns=.1, time_deposit='cubic',
@@ -182,7 +186,7 @@ def main():
             for z_step, tau_step, transverse_step, mu_step in resolutions:
                 name = f'z{z_step:g}-t{tau_step:g}-x{transverse_step:g}-mu{mu_step:g}'
                 if name not in history['cases']: parser.error('replayed histogram resolution is missing')
-                opts = dict(frame=frame, z_step_m=z_step, tau_step_ns=tau_step,
+                opts = dict(JOINT_GRID, frame=frame, z_step_m=z_step, tau_step_ns=tau_step,
                             transverse_step_m=transverse_step, mu_step=mu_step)
                 tiny_part = part.subset(np.arange(len(part)) == 0)
                 compile_joint_source(tiny_part, wl, phase, **opts)
@@ -274,8 +278,8 @@ def main():
         for z_step, tau_step, transverse_step, mu_step in resolutions:
             name = f'z{z_step:g}-t{tau_step:g}-x{transverse_step:g}-mu{mu_step:g}'
             try:
-                cpu = process_time(); hist = compile_joint_source(part, wl, phase, frame=frame, z_step_m=z_step,
-                    tau_step_ns=tau_step, transverse_step_m=transverse_step, mu_step=mu_step); compile_cpu = process_time()-cpu
+                cpu = process_time(); hist = compile_joint_source(part, wl, phase, **dict(JOINT_GRID, frame=frame, z_step_m=z_step,
+                    tau_step_ns=tau_step, transverse_step_m=transverse_step, mu_step=mu_step)); compile_cpu = process_time()-cpu
                 cpu = process_time(); spectrum = apply_point_spectral(bundle, frame, hist.points_m, hist.angular, hist.times_ns, positions, looks, alpha, scales); apply_cpu = process_time()-cpu
                 total = compile_cpu+apply_cpu
                 case = dict(compile_cpu_s=compile_cpu, apply_cpu_s=apply_cpu, total_cpu_s=total,

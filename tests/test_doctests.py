@@ -27,7 +27,8 @@ MODULES = ["constants", "_version", "_memory", "_portable", "medium", "model", "
            "receiver_first_rows", "receiver_first_atlas", "receiver_first_adaptive", "receiver_first_spectral",
            "receiver_geometry", "_receiver_geometry_lookup", "_receiver_geometry_fold", "receiver_segment",
            "receiver_prompt", "figures.receiver_atlas", "prompt", "prompt_pencils", "prompt_order0", "prompt_units",
-           "prompt_response", "examples.glass_tables", "figures.prompt"]
+           "prompt_response", "examples.glass_tables", "figures.prompt",
+           "muon.muon_packets", "muon.secondary_first", "muon.joint_source", "figures.muon_secondaries"]
 
 
 @pytest.mark.parametrize("name", MODULES)

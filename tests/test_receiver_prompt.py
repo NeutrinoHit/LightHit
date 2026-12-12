@@ -226,9 +226,10 @@ def test_secondary_packets_keep_independent_time_error_budgets(kernel):
     keys=('start_m','direction','length_m','coefficient0','coefficient2','beta','start_ns','end_ns','row_index','uid')
     source=lh.SpectralLightElements(**{key:np.concatenate((getattr(a,key),getattr(b,key))) for key in keys},cone_model='spectral')
     packets=[SourcePacket('shower',np.array([0]),1),SourcePacket('general',np.array([1]),2)]
-    cfg=PromptConfig(element_method='grouped',screen=False,pixel_face=4,ring_nodes=16)
+    cfg=PromptConfig(element_method='grouped',screen=False,pixel_face=4,ring_nodes=16,
+                     fused_pixel_face=4,fused_ring_nodes=16)
     q,bins,meta=evaluate_secondary_first(kernel,source,packets,np.arange(2),np.zeros(2),config=cfg,
-        fuse_bands=True,fused_pixel_face=4,fused_ring_nodes=16,skip_epsilon=.001)
+        fuse_bands=True,skip_epsilon=.001)
     partial=[row for row in meta['packets'] if row['packet']==1][0]
     for entry in partial['wavelengths']:
         for j,numerics in entry['prompt_metadata']['order1_surface_numerics'].items():

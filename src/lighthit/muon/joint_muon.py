@@ -145,7 +145,7 @@ def secondary_joint_transport(kernel, source, ancestry, receiver_indices, *,
     supplied finite L/M/frequency RTE pack and its radial window. The caller must
     select receivers independently and label uncomputed OMs.
     """
-    from .muon_packets import partition_muon
+    from .muon_packets import partition_muon, support_sphere
     from .joint_source import compile_joint_source
     from .point_ge2 import apply_point_spectral
     from ..axial_slices import compile_axial_slices
@@ -224,10 +224,7 @@ def secondary_joint_transport(kernel, source, ancestry, receiver_indices, *,
     for number,packet in enumerate(packets):
         if packet.kind=='primary':continue
         part=packet.source(source)
-        ends=part.start_m+part.length_m[:,None]*part.direction
-        centre=.5*(np.minimum(part.start_m.min(0),ends.min(0))+np.maximum(part.start_m.max(0),ends.max(0)))
-        reach=max(np.linalg.norm(part.start_m-centre,axis=1).max(),np.linalg.norm(ends-centre,axis=1).max())
-        distance=np.linalg.norm(positions-centre,axis=1)-reach
+        distance=support_sphere(part).distance_m(positions)
         work=np.flatnonzero(distance<=config.prompt_radius_m)
         row=dict(packet=number,kind=packet.kind,family_uid=packet.family_uid,elements=len(part),
                  prompt_receivers=len(work),first_compile_cpu_s=0.,first_apply_cpu_s=0.,
@@ -346,6 +343,7 @@ def _ge2_skip_plan(kernel,source,packets,positions,looks,alpha,scale,ge2_store,b
     predicted (payload guard) are always computed.
     """
     from .joint_source import compile_joint_source
+    from .muon_packets import support_sphere
     from .point_ge2_blas import apply_point_spectral_blas_multi
     from ..axial_source import AxisFrame
     started=process_time()
@@ -357,10 +355,7 @@ def _ge2_skip_plan(kernel,source,packets,positions,looks,alpha,scale,ge2_store,b
         if packet.kind=='primary':continue
         part=packet.source(source)
         if not np.any(part.beta*phase_max>1):continue
-        ends=part.start_m+part.length_m[:,None]*part.direction
-        centre=.5*(np.minimum(part.start_m.min(0),ends.min(0))+np.maximum(part.start_m.max(0),ends.max(0)))
-        reach=max(np.linalg.norm(part.start_m-centre,axis=1).max(),np.linalg.norm(ends-centre,axis=1).max())
-        target=np.flatnonzero(np.linalg.norm(positions-centre,axis=1)-reach<=high)
+        target=np.flatnonzero(support_sphere(part).distance_m(positions)<=high)
         if not len(target):continue
         frame=AxisFrame.of(part.field(0,phase_index=phase_max))
         try:
