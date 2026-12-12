@@ -1192,6 +1192,9 @@ def _regroup(radii, angles, clocks, spreads, moments, masses, R, radial_log_step
 # The method
 # ---------------------------------------------------------------------------
 
+# 3.7-4.5 ms for the 14,116 pencils of notebooks/order1.ipynb, with the frame and pencil checks of
+# FirstEntryAtlas.pencil_groups (one thread, 2026-12-12, loaded machine):
+# NUMBA_NUM_THREADS=1 python scripts/time_order1.py
 @njit(cache=True, nogil=True)
 def pencil_groups(receiver: np.ndarray, look: np.ndarray, origin: float, position: np.ndarray,
                   direction: np.ndarray, w0: np.ndarray, w2: np.ndarray, clocks: np.ndarray,

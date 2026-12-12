@@ -500,6 +500,9 @@ def time_cdf_rows(radii: np.ndarray, angles: np.ndarray, clocks: np.ndarray, spr
 # 3-5. Charge, bins and bounds of the groups of one OM
 # ---------------------------------------------------------------------------
 
+# 12.9-14.6 ms for the 2,178 groups and 79 bins of notebooks/order1.ipynb, with the checks of
+# FirstEntryAtlas.sum_groups (one thread, 2026-12-12, loaded machine):
+# NUMBA_NUM_THREADS=1 python scripts/time_order1.py
 @njit(cache=True, nogil=True)
 def sum_groups(radii: np.ndarray, angles: np.ndarray, clocks: np.ndarray, spreads: np.ndarray,
                moments: np.ndarray, edges: np.ndarray, log_radii: np.ndarray, R: float, g: float,

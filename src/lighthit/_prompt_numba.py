@@ -361,6 +361,8 @@ def subsegment_cells(start: np.ndarray, direction: np.ndarray, length: np.ndarra
 # 2-3. Ring nodes into bins
 # ---------------------------------------------------------------------------
 
+# 2.6-3.2 ms for the 478 pieces of notebooks/order1.ipynb (one thread, 2026-12-12, loaded machine):
+# NUMBA_NUM_THREADS=1 python scripts/time_order1.py
 @njit(cache=True, nogil=True)
 def compress_subsegments(start: np.ndarray, direction: np.ndarray, length: np.ndarray,
                          coefficient0: np.ndarray, coefficient2: np.ndarray, cone_cosine: np.ndarray,
