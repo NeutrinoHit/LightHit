@@ -65,3 +65,24 @@ else:
     env["PYTHONPATH"] = str(Path(__file__).resolve().parents[1] / "src")
     subprocess.run([sys.executable, "-c", code], env=env, check=True,
                    capture_output=True, text=True)
+
+
+def test_receiver_first_imports_without_numba_and_reports_it_when_called():
+    code = '''
+import sys
+sys.modules["numba"] = None
+from lighthit.receiver import SphereSurface
+from lighthit.receiver_first import first_entry_profile, pencil_geometry
+assert pencil_geometry(5.0, direction_cosine=1.0, maximum=20.0).hits
+try:
+    first_entry_profile(SphereSurface(0.2), distance_m=1.0, direction_cosine=0.5, g=0.9,
+                        max_path_m=10.0)
+except ImportError as exc:
+    assert "accelerate" in str(exc)
+else:
+    raise AssertionError("missing Numba must be reported")
+'''
+    env = dict(os.environ)
+    env["PYTHONPATH"] = str(Path(__file__).resolve().parents[1] / "src")
+    subprocess.run([sys.executable, "-c", code], env=env, check=True,
+                   capture_output=True, text=True)

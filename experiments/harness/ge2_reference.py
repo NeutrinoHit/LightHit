@@ -123,7 +123,7 @@ def angular(p,x):
 def phase(cosine,g):
     return (1-g*g)/(4*math.pi*((1-g)**2+2*g*(1-cosine))**1.5)
 
-from lighthit._receiver_first_numba import _hg_azimuth
+from lighthit._receiver_first_numba import hg_azimuth_integrals
 _N=np.array([4,8,16,32,64,128,256,512,1024,2048],np.int64)
 _QX=np.zeros((len(_N),int(_N[-1])));_QW=_QX.copy()
 for _i,_n in enumerate(_N):
@@ -154,7 +154,7 @@ def cap_score(w,incoming,look,R,mu,g,p,qx,qw,phix,phiw):
             chord=t*math.sqrt(cap_gap*(ca+cap_cosine))
             entry=outside/(r*(ca+chord))
             gap=(1-g)**2+g*((ca-cosine)**2+(sa-sine)**2)
-            moments=_hg_azimuth(gap,2*g*sa*sine)
+            moments=hg_azimuth_integrals(gap,2*g*sa*sine)
             a,b,c=ca*Lr,sa*L1,sa*L2
             c0=p[0]+p[1]*a+p[2]*(a*a+c*c)+p[3]*(a*a*a+3*a*c*c)
             c1=p[1]*b+2*p[2]*a*b+3*p[3]*b*(a*a+c*c)

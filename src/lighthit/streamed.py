@@ -54,8 +54,8 @@ from dataclasses import dataclass, field, replace
 import numpy as np
 
 from .constants import C_VACUUM_M_PER_NS, FINE_STRUCTURE
-from ._direct_ring_numba import Clock, Steps, Tables, order0
-from .direct_ring import RingConfig, ring_numerics, ring_tables, ring_unavailable, step_spread_angles
+from .direct_ring import (Clock, RingConfig, Steps, Tables, order0, ring_numerics, ring_tables, ring_unavailable,
+                          step_spread_angles)
 from .emission_cells import CellFrame, CellSums, EmissionCells, SUM_COLUMNS, cell_sums, merge_sums
 from .g4_source import STEP_SPREAD
 from .sources import SpectralLightElements
@@ -66,6 +66,18 @@ __all__ = ["StreamPlan", "StreamedShower", "StreamedMuon", "stream_elements", "s
 
 #: Family of the soft electromagnetic daughters of a muon (lighthit-g4 ``SOFT_FAMILY``).
 SOFT_FAMILY = 1 << 62
+
+#: Keys of the ring tables in :attr:`StreamPlan.arrays`, the names the C++ sink
+#: of lighthit-g4 reads: field of :class:`lighthit.direct_ring.Tables` to key.
+PLAN_KEYS = dict(
+    position_m="pos", orientation="ori", area_m2="area", radius_m="R", n_phase="n", n_group="ng",
+    mu_per_m="mu", efficiency_g="eg", lambda0_nm="lam0", step_nm="dlam", knots_nm="knots",
+    acceptance="acc", n_phase_max="n_max", n_phase_min="n_min", efficiency_over_lambda2_max="spec_max",
+    mu_min_per_m="mu_min", chord="band", chord_y0="band_y0", chord_log_step="band_dly",
+    chord_x_over_sigmas="band_xo", chord_y_max="band_y1", sub_band_n_phase="sub_n",
+    sub_band_group_speed="sub_vg", sub_band_light0="sub_ln0", sub_band_light2="sub_ln2",
+    sub_band_dr_m="sub_dr", string_x_m="s_cx", string_y_m="s_cy", string_offset_m="s_dev",
+    string_start="s_start", string_count="s_count", om_order="om_order", om_z_m="om_z")
 
 #: Columns of a sink's ``kept_steps`` (the steps of family -1).
 KEPT_COLUMNS = ("x", "y", "z", "dx", "dy", "dz", "length", "c0", "c2", "beta", "t0", "t1")
@@ -114,11 +126,11 @@ class StreamPlan:
             raise ValueError("vertices_m must be finite points and times_ns finite")
         axis = np.array([0.0, 0.0, 1.0]) if axis is None else np.asarray(axis, float)
         frame = CellFrame(tuple(vertices[0]), tuple(axis), float(times.min()))
-        t = ring_tables(kernel, ring)
+        tables = ring_tables(kernel, ring)
         sample = kernel.medium.sample(np.asarray(kernel.wavelength.wavelength_nm, float))
         group = float(np.min(sample["group_index"]))
         max_phase = float(np.max(sample["phase_index"]))
-        positions = np.ascontiguousarray(t.pos)
+        positions = np.ascontiguousarray(tables.position_m)
         distance = np.linalg.norm(positions[:, None, :] - vertices[None, :, :], axis=2)
         provisional = np.min(times[None, :] + distance * group / C_VACUUM_M_PER_NS, axis=1)
         edges = np.asarray(kernel.config.relative_time_edges_ns, float)
@@ -135,33 +147,29 @@ class StreamPlan:
             soft_family_GeV=float(soft_family_GeV),
             max_phase=max_phase, light_per_m=float(2 * np.pi * FINE_STRUCTURE * 1e9),
             flight_ns_per_m=group / C_VACUUM_M_PER_NS,
-            pos=c(t.pos), ori=c(t.ori), area=c(t.area), R=float(t.R), n=c(t.n), ng=c(t.ng),
-            mu=c(t.mu), eg=c(t.eg), lam0=float(t.lam0), dlam=float(t.dlam), knots=c(t.knots),
-            acc=c(t.acc), n_max=float(t.n_max), n_min=float(t.n_min), spec_max=float(t.spec_max),
-            mu_min=float(t.mu_min), origins=c(provisional), edge0=float(edges[0]) - margin * width,
-            bin_w=width, n_bins=int(len(edges) - 1 + margin), end_x=c(num.end_x), end_w=c(num.end_w),
-            inner_x=c(num.inner_x), inner_w=c(num.inner_w), piece_m=num.piece_m,
-            pair_tol=num.pair_tol, chunks=num.chunks,
-            s_cx=c(t.s_cx), s_cy=c(t.s_cy), s_dev=c(t.s_dev), s_start=c(t.s_start),
-            s_count=c(t.s_count), om_order=c(t.om_order), om_z=c(t.om_z),
-            band=c(t.band), band_cols=int(t.band.shape[1]), band_y0=float(t.band_y0),
-            band_dly=float(t.band_dly),
-            band_xo=float(t.band_xo), band_y1=float(t.band_y1),
+            origins=c(provisional), edge0=float(edges[0]) - margin * width,
+            bin_w=width, n_bins=int(len(edges) - 1 + margin),
+            end_x=c(num.end_nodes), end_w=c(num.end_weights),
+            inner_x=c(num.inner_nodes), inner_w=c(num.inner_weights), piece_m=num.piece_m,
+            pair_tol=num.pair_tolerance_pe, chunks=num.chunks,
+            band_cols=int(tables.chord.shape[1]),
             spread_switch=num.spread_switch, spread_sigmas=num.spread_sigmas,
-            spread_peak_margin=num.peak_margin, spread_shared_ratio=num.shared_ratio,
+            spread_peak_margin=num.spread_peak_margin, spread_shared_ratio=num.spread_shared_ratio,
             cap_mid_y=num.cap_mid_y,
             spread_base=float(STEP_SPREAD.base), spread_slope=float(STEP_SPREAD.slope),
             spread_onset=float(STEP_SPREAD.onset), spread_decades=float(STEP_SPREAD.decades),
-            band_sigma=num.band_sigma, spread_x=c(num.spread_x), spread_w=c(num.spread_w),
-            cap0_x=c(num.cap0_x), cap0_w=c(num.cap0_w), cap2_x=c(num.cap2_x), cap2_w=c(num.cap2_w),
-            cap6_x=c(num.cap6_x), cap6_w=c(num.cap6_w),
-            sub_n=c(t.sub_n), sub_vg=c(t.sub_vg), sub_ln0=c(t.sub_ln0), sub_ln2=c(t.sub_ln2),
-            sub_cols=int(t.sub_ln0.shape[1]),
-            sub_dr=float(t.sub_dr),
+            band_sigma=num.band_sigma_rad, spread_x=c(num.spread_nodes), spread_w=c(num.spread_weights),
+            cap0_x=c(num.wide_cap_nodes), cap0_w=c(num.wide_cap_weights), cap2_x=c(num.mid_cap_nodes),
+            cap2_w=c(num.mid_cap_weights),
+            cap6_x=c(num.narrow_cap_nodes), cap6_w=c(num.narrow_cap_weights),
+            sub_cols=int(tables.sub_band_light0.shape[1]),
             frame_centre=c(centre), frame_axis=c(ax), frame_u=c(u), frame_v=c(v),
             delay_origin=float(frame.delay_origin_ns),
             cell_size=c([level.axial_m, level.transverse_m, np.radians(level.angle_deg),
                          level.inverse_beta, level.delay_ns]))
+        for name, key in PLAN_KEYS.items():
+            value = getattr(tables, name)
+            arrays[key] = c(value) if isinstance(value, np.ndarray) else float(value)
         signature = (len(positions), tuple(np.round(edges, 9)), id(kernel.detector), id(kernel.medium))
         return cls(arrays, frame, cells, ring, int(components), float(reference_phase_index),
                    edges.copy(), margin, signature)
@@ -190,8 +198,8 @@ def stream_elements(plan: StreamPlan, elements, component=None, family=None):
     from .emission_cells import cell_sums
 
     a = plan.arrays
-    tables = Tables(*(a[name] for name in Tables._fields))
-    clock = Clock(a["origins"], a["edge0"], a["bin_w"], a["n_bins"])
+    tables = Tables(**{name: a[key] for name, key in PLAN_KEYS.items()})
+    clock = Clock(origin_ns=a["origins"], first_edge_ns=a["edge0"], bin_width_ns=a["bin_w"], bins=a["n_bins"])
     numerics = ring_numerics(plan.ring)
     out = plan.empty_result()
     component = (np.zeros(len(elements.length_m), np.int64) if component is None
@@ -231,13 +239,15 @@ def stream_elements(plan: StreamPlan, elements, component=None, family=None):
         part = part if np.all(valid) else part.subset(valid)
         out["ring_steps"][k] = len(part.length_m)
         out["ring_light"][k] = float(part.coefficient0.sum())
-        sigma, kappa = step_spread_angles(part)
+        spread = step_spread_angles(part)
         c = np.ascontiguousarray
-        steps = Steps(c(part.start_m), c(part.direction), c(part.length_m), c(part.coefficient0),
-                      c(part.coefficient2), c(part.beta), c(part.start_ns), c(part.end_ns), sigma, kappa)
-        q, b, s, pairs, tested = order0(steps, tables, clock, numerics)
-        out["charge"][k], out["bins"][k], out["skipped"][k] = q, b, s
-        out["pairs"][k], out["tested"][k] = pairs, tested
+        steps = Steps(start_m=c(part.start_m), direction=c(part.direction), length_m=c(part.length_m),
+                      c0=c(part.coefficient0), c2=c(part.coefficient2), beta=c(part.beta),
+                      start_ns=c(part.start_ns), end_ns=c(part.end_ns), sigma_rad=spread.sigma_rad,
+                      kappa=spread.kappa)
+        ring = order0(steps=steps, tables=tables, clock=clock, numerics=numerics)
+        out["charge"][k], out["bins"][k], out["skipped"][k] = ring.charge_pe, ring.bins_pe, ring.skipped_bound_pe
+        out["pairs"][k], out["tested"][k] = ring.pairs, ring.om_tests
         celled = part_family >= 0
         if np.any(celled):
             sums = cell_sums(part if np.all(celled) else part.subset(celled), plan.frame,
