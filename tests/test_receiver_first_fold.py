@@ -81,3 +81,28 @@ def test_scaled_grazing_mesh_keeps_strict_physical_paths_and_cumulative_mass():
             speed_m_per_ns=[.22],spectral_weights=[[1.,.5]])
         assert f.charge[0,0]>0
     np.testing.assert_allclose(profiles[0].cumulative_m_inv[-1],profiles[1].cumulative_m_inv[-1],rtol=1e-4,atol=1e-7)
+
+
+@pytest.mark.parametrize('look', [np.array([0., 0., 1.]), np.array([.48, .6, .64])])
+def test_flat_response_folds_to_the_integral_of_the_profile(profile, look):
+    # A flat acceptance weighs the moment 1 only, whatever the look; in water that barely
+    # attenuates the fold is mu_s F_1(S_max), and by parts in attenuating water
+    #   int e^(-mu S) dF = e^(-mu S_max) F(S_max) + mu int F e^(-mu S) dS  (F(S_0) = 0).
+    from scipy.integrate import quad
+    from scipy.interpolate import PchipInterpolator
+    flat = acceptance_moment_weights(look, [1.])
+    np.testing.assert_array_equal(flat, np.eye(10)[0])
+    tiny = 1e-12
+    clear = fold_first_entry(profile, extinction_per_m=[tiny], scattering_per_m=[tiny], speed_m_per_ns=[.22],
+                             spectral_weights=[[1., 0.]])
+    np.testing.assert_allclose(clear.charge[0] @ flat / tiny, profile.cumulative_m_inv[-1, 0], rtol=1e-10)
+    mu = .12
+    water = fold_first_entry(profile, extinction_per_m=[mu], scattering_per_m=[.03], speed_m_per_ns=[.22],
+                             spectral_weights=[[1., 0.]], time_edges_ns=[0., 1e4])
+    F = PchipInterpolator(profile.path_m, profile.cumulative_m_inv[:, 0])
+    end = profile.path_m[-1]
+    by_parts = (np.exp(-mu*end)*F(end)
+                + mu*sum(quad(lambda s: F(s)*np.exp(-mu*s), lo, hi, epsrel=1e-12)[0]
+                         for lo, hi in zip(profile.path_m[:-1], profile.path_m[1:])))
+    np.testing.assert_allclose(water.charge[0] @ flat, .03*by_parts, rtol=1e-9)
+    np.testing.assert_allclose(water.cumulative[-1, 0], water.charge[0], rtol=1e-14)

@@ -12,9 +12,9 @@ from lighthit.receiver_first import first_entry_profile, MOMENT_POWERS
 
 @pytest.mark.parametrize('b', [1.2, -1.2])
 def test_narrow_hg_peak_retains_its_positive_minimum_denominator(b):
-    from lighthit._receiver_first_numba import _hg_azimuth
+    from lighthit._receiver_first_numba import hg_azimuth_integrals
     gap = 1e-20
-    actual = _hg_azimuth(gap, b)
+    actual = hg_azimuth_integrals(gap, b)
     # As gap -> 0, the peak near phi=0 (or pi) has this elementary integral.
     expected = np.full(4, np.sqrt(2)/(gap*np.sqrt(abs(b))))
     if b < 0:
@@ -158,8 +158,8 @@ def test_compiled_entry_cut_cannot_be_sampled_as_an_interior_singularity():
 
 @pytest.mark.parametrize('gap,b',[(np.nan,1.),(0.,1.),(1.,np.nan),(1.,np.inf)])
 def test_invalid_hg_denominator_fails_instead_of_iterating_forever(gap,b):
-    from lighthit._receiver_first_numba import _hg_azimuth
-    with pytest.raises(FloatingPointError,match='finite positive'):_hg_azimuth(gap,b)
+    from lighthit._receiver_first_numba import hg_azimuth_integrals
+    with pytest.raises(FloatingPointError,match='finite positive'):hg_azimuth_integrals(gap,b)
 
 
 def test_grazing_entry_fix_matches_independent_scattering_cap_integral():
@@ -169,3 +169,58 @@ def test_grazing_entry_fix_matches_independent_scattering_cap_integral():
         g=.9,max_path_m=11886.974102814715)
     reference=_cap_moments(r,theta,.9,0.,order=128)
     np.testing.assert_allclose(profile.cumulative_m_inv[-1],reference,rtol=1e-7,atol=1e-9*reference[0])
+
+
+@pytest.mark.parametrize('gap,b', [(.5, .05), (.5, -.05), (.1, 1.), (.01, -1.5), (1., .3),
+                                   (.8001, .1999), (.7999, .2001)])
+def test_azimuth_integrals_match_direct_quadrature_on_both_branches(gap, b):
+    # J_k = int_0^pi cos^k / (a - b cos)^(3/2), a = gap + |b|: eta = |b|/a below and above 0.2,
+    # also on both sides of the switch SERIES_ETA_LIMIT
+    from scipy.integrate import quad
+    from lighthit._receiver_first_numba import hg_azimuth_integrals
+    a = gap + abs(b)
+    expected = [quad(lambda phi: np.cos(phi)**k / (a - b*np.cos(phi))**1.5, 0., np.pi,
+                     epsabs=0., epsrel=1e-13, limit=200)[0] for k in range(4)]
+    np.testing.assert_allclose(hg_azimuth_integrals(gap, b), expected, rtol=0., atol=1e-13*max(expected))
+
+
+@pytest.mark.parametrize('m', [0., .3, .9, 1 - 1e-12])
+def test_elliptic_integrals_match_scipy(m):
+    from scipy.special import ellipe, ellipk
+    from lighthit._receiver_first_numba import complete_elliptic_integrals
+    values = complete_elliptic_integrals(m, 1 - m)
+    np.testing.assert_allclose([values.K, values.E], [ellipk(m), ellipe(m)], rtol=1e-14)
+
+
+def test_head_on_isotropic_scattering_is_the_solid_angle_of_the_sphere():
+    # g = 0 and theta = 0: the pencil scatters at l < r - R, where the sphere at the distance
+    # D = r - l covers Omega = 2 pi (1 - sqrt(1 - R^2/D^2)). Per collection area pi R^2,
+    #   F_1(inf) = int Omega/(4 pi) dl / (pi R^2) = [(r - R) - sqrt(r^2 - R^2) + R arccos(R/r)] / (2 pi R^2),
+    #   F_z(inf) = int (pi R^2/D^2)/(4 pi) dl / (pi R^2) = (1/R - 1/r) / (4 pi),
+    # and the moments odd in x vanish by the symmetry about the pencil.
+    R, r = .2, 1.2
+    profile = first_entry_profile(SphereSurface(R), distance_m=r, direction_cosine=1., g=0.,
+                                  max_path_m=2*r)
+    total = profile.cumulative_m_inv[-1]
+    expected_light = ((r-R) - np.sqrt(r*r-R*R) + R*np.arccos(R/r)) / (2*np.pi*R*R)
+    np.testing.assert_allclose(total[0], expected_light, rtol=1e-7)
+    np.testing.assert_allclose(total[2], (1/R - 1/r) / (4*np.pi), rtol=1e-7)
+    odd_in_x = [n for n, (i, j) in enumerate(MOMENT_POWERS) if i % 2]
+    np.testing.assert_allclose(total[odd_in_x], 0., atol=1e-12*total[0])
+
+
+def test_head_on_hg_scattering_is_the_phase_function_over_the_visible_cap():
+    # theta = 0: the visible cap is centred on the pencil, so the share of the HG phase function on it is
+    #   P(D) = (1 - g^2)/(2g) [1/(1 - g) - 1/sqrt(1 + g^2 - 2 g c)], c = sqrt(1 - R^2/D^2),
+    # and F_1(inf) = int_0^(r-R) P(r - l) dl / (pi R^2).
+    from scipy.integrate import quad
+    R, r, g = .2, 1.2, .9
+
+    def share_on_cap(D):
+        c = np.sqrt(1 - R*R/(D*D))
+        return (1-g*g)/(2*g) * (1/(1-g) - 1/np.sqrt(1+g*g-2*g*c))
+
+    expected = quad(lambda ell: share_on_cap(r-ell), 0., r-R, epsrel=1e-12, limit=200)[0] / (np.pi*R*R)
+    profile = first_entry_profile(SphereSurface(R), distance_m=r, direction_cosine=1., g=g,
+                                  max_path_m=2*r)
+    np.testing.assert_allclose(profile.cumulative_m_inv[-1, 0], expected, rtol=1e-6)
