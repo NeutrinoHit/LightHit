@@ -63,7 +63,7 @@ symbol                          name in the code             unit
                                                              m\ :sup:`-2`, order
                                                              :math:`n`
 :math:`V_{j,(\lambda m),n}(k)`  ``vertex``                   :math:`k`-frame vertex
-:math:`\sigma_t`                ``d0``                       :math:`\mu_t - i\omega/v`, 1/m
+:math:`\sigma_t`                ``sigma_t``                  :math:`\mu_t - i\omega/v`, 1/m
 :math:`\gamma_\ell`             ``gamma``                    :math:`\mu_s g^\ell`, 1/m
 ==============================  ===========================  ========================
 
@@ -195,7 +195,8 @@ class ReceiverVertexConfig:
                 raise ValueError(f'{key} must be an integer >=2')
         for key in ('exterior_relative_bound','collision_relative_bound','plane_wave_tolerance'):
             value=getattr(self,key)
-            if not np.isfinite(value) or not 0<value<1:raise ValueError(f'{key} must lie in (0,1)')
+            if not np.isfinite(value) or not 0<value<1:
+                raise ValueError(f'{key} must lie in (0,1)')
         if not np.isfinite(self.radial_grading) or self.radial_grading<1:
             raise ValueError('radial_grading must be finite and >=1')
 
@@ -265,12 +266,16 @@ def plane_wave_degree(kr: float, tolerance: float) -> int:
     >>> plane_wave_degree(0.0, 1e-12), plane_wave_degree(1.0, 1e-12), plane_wave_degree(5.0, 1e-12)
     (0, 12, 22)
     """
-    z=kr;degree=0;term=1.
+    z=kr
+    degree=0
+    term=1.
     while True:
         following=term*z/(2*degree+1)
         ratio=z/(2*degree+3)
-        if ratio<1 and following/(1-ratio)<=tolerance:return degree
-        degree+=1;term=following
+        if ratio<1 and following/(1-ratio)<=tolerance:
+            return degree
+        degree+=1
+        term=following
 
 
 def wave_frame_vertex(k: np.ndarray, glass_radius_m: float, *, acceptance_degree: int,
@@ -316,21 +321,26 @@ def wave_frame_vertex(k: np.ndarray, glass_radius_m: float, *, acceptance_degree
     >>> round(float(vertex.vertex[0, 0, 0, 0].real / (4 * np.pi)), 12)
     1.0
     """
-    R=glass_radius_m;spatial_degree=vertex_degree
+    R=glass_radius_m
+    spatial_degree=vertex_degree
     velocity_degree=spatial_degree+acceptance_degree
+    # 1. couplings of the triples (lambda, j, J) and the Bessel functions j_J(kR)
     coupling=CouplingTable.build(velocity_degree,acceptance_degree)
     bessel=spherical_jn(np.arange(spatial_degree+1)[None,:],np.asarray(k)[:,None]*R)
     output=np.zeros((len(k),velocity_degree+1,coupling.pairs,local.shape[-1]),complex)
-    for t,(lam,j,J) in enumerate(zip(coupling.triple_lambda,coupling.triple_l,coupling.triple_J)):
-        if J>spatial_degree:continue
+    for triple,(lam,j,J) in enumerate(zip(coupling.triple_lambda,coupling.triple_l,coupling.triple_J)):
+        if J>spatial_degree:
+            continue
         pick=np.flatnonzero(coupling.pair_lambda==lam)
+        # 2. sum over nu of w_nu c(lambda, j, J, nu) l_{j,(lambda nu)}
         coefficient=np.zeros(local.shape[-1],complex)
-        for p in pick:
-            nu=coupling.pair_mu[p]
-            coefficient+=coupling.nu_weight[t,nu]*local[j,p]
-        for p in pick:
-            output[:,j,p]+=4*np.pi*R*R*bessel[:,J,None]*coupling.pair_weight[t,p]*coefficient[None,:]
-    return BoundaryVertex(coupling,output)
+        for pair in pick:
+            nu=coupling.pair_mu[pair]
+            coefficient+=coupling.nu_weight[triple,nu]*local[j,pair]
+        # 3. times 4 pi R^2 j_J(kR) i^J c(lambda, j, J, mu) for every mu
+        for pair in pick:
+            output[:,j,pair]+=4*np.pi*R*R*bessel[:,J,None]*coupling.pair_weight[triple,pair]*coefficient[None,:]
+    return BoundaryVertex(table=coupling, vertex=output)
 
 
 def inward_moments(table: CouplingTable, glass_radius_m: float, *, velocity_degree: int,
@@ -368,11 +378,14 @@ def inward_moments(table: CouplingTable, glass_radius_m: float, *, velocity_degr
     """
     R=glass_radius_m
     order=(velocity_degree+acceptance_degree+3)//2
-    x,w=np.polynomial.legendre.leggauss(max(2,order));mu=(x-1)/2;w=w/2
+    x,w=np.polynomial.legendre.leggauss(max(2,order))
+    mu=(x-1)/2
+    w=w/2
     local=np.zeros((velocity_degree+1,table.pairs,3),complex)
     for p,(lam,m) in enumerate(zip(table.pair_lambda,table.pair_mu)):
         degrees=np.arange(m,velocity_degree+1)
-        q=normalized_legendre(mu,m,degrees);a=normalized_legendre(mu,m,np.array([lam]))[:,0]
+        q=normalized_legendre(mu,m,degrees)
+        a=normalized_legendre(mu,m,np.array([lam]))[:,0]
         local[degrees,p,0]=q.T@(w*(-mu)*a)/(np.pi*R*R)
     return local
 
@@ -402,9 +415,11 @@ def incoming_vertex(k: np.ndarray, glass_radius_m: float, acceptance_degree: int
 
     Example
     -------
-    At :math:`k = 0` the isotropic inward vertex is the flux
-    :math:`4\pi R^2/(4\pi R^2) = 1` per cross-section, times
-    :math:`\bar P_0^0 = 1/\sqrt2` twice:
+    At :math:`k = 0` the isotropic inward moment is
+    :math:`\frac{1}{\pi R^2}\int_{-1}^0 |\mu|\,(\bar P_0^0)^2\,d\mu
+    = \frac{1}{\pi R^2}\cdot\frac12\cdot\frac12 = \frac{1}{4\pi R^2}`
+    (:math:`\bar P_0^0 = 1/\sqrt2`), and step 5 multiplies it by the area
+    :math:`4\pi R^2 j_0(0)`:
 
     >>> vertex = incoming_vertex(np.array([0.0]), 0.2, 0, spatial_degree=2)
     >>> round(float(vertex.vertex[0, 0, 0, 0].real), 12)
@@ -456,7 +471,8 @@ def outgoing_flux(returning: np.ndarray, m: int, degree: int) -> np.ndarray:
     result=np.empty((degree+1-m,returning.shape[1]),complex)
     for j in range(m,degree+1):
         flux=np.sqrt(((j+1)**2-m*m)/((2*j+1)*(2*j+3)))*returning[j+1-m]
-        if j>m:flux+=np.sqrt((j*j-m*m)/((2*j-1)*(2*j+1)))*returning[j-1-m]
+        if j>m:
+            flux+=np.sqrt((j*j-m*m)/((2*j-1)*(2*j+1)))*returning[j-1-m]
         result[j-m]=flux
     return result
 
@@ -498,24 +514,32 @@ def return_geometry(g: float, extent: float, angle_nodes: int, path_nodes: int) 
     >>> geometry.paths.shape[0], geometry.density.shape[-1], geometry.polynomials.shape
     (4, 10, (4, 10, 16))
     """
-    x,w=np.polynomial.legendre.leggauss(angle_nodes);mu=(x+1)/2;weights=w/2
-    qx,qw=np.polynomial.legendre.leggauss(RETURN_PATH_ORDER)
-    # directions of the fit, symmetric in y -> -y
-    lat,_=np.polynomial.legendre.leggauss(FIT_LATITUDES);phi=np.arange(FIT_AZIMUTHS)*2*np.pi/FIT_AZIMUTHS
-    z=np.repeat(lat,FIT_AZIMUTHS);az=np.tile(phi,FIT_LATITUDES)
-    directions=np.stack((np.sqrt(1-z*z)*np.cos(az),np.sqrt(1-z*z)*np.sin(az),z),axis=-1)
+    # 1. Gauss rules in the outward cosine and in every path interval
+    x,w=np.polynomial.legendre.leggauss(angle_nodes)
+    mu=(x+1)/2
+    weights=w/2
+    gauss_nodes,gauss_weights=np.polynomial.legendre.leggauss(RETURN_PATH_ORDER)
+    # 2. directions of the fit, symmetric in y -> -y
+    latitude_cosines,_=np.polynomial.legendre.leggauss(FIT_LATITUDES)
+    azimuths=np.arange(FIT_AZIMUTHS)*2*np.pi/FIT_AZIMUTHS
+    z=np.repeat(latitude_cosines,FIT_AZIMUTHS)
+    azimuth=np.tile(azimuths,FIT_LATITUDES)
+    directions=np.stack((np.sqrt(1-z*z)*np.cos(azimuth),np.sqrt(1-z*z)*np.sin(azimuth),z),axis=-1)
     design=np.stack([directions[:,0]**i*directions[:,2]**j for i,j in MOMENT_POWERS],axis=-1)
-    paths=[];density=[];polynomials=[]
+    paths=[]
+    density=[]
+    polynomials=[]
     for cosine in mu:
+        # 3. profile of the pencil that leaves the unit sphere, weighted density at the Gauss nodes
         profile=first_entry_profile(SphereSurface(1.),distance_m=1.,direction_cosine=-cosine,g=g,
             max_path_m=extent,path_nodes=path_nodes,outgoing_boundary=True)
-        h=np.diff(profile.path_m)/2
-        s=(profile.path_m[1:]+profile.path_m[:-1])[:,None]/2+h[:,None]*qx
-        paths.append(s.ravel())
+        half_width=np.diff(profile.path_m)/2
+        nodes=(profile.path_m[1:]+profile.path_m[:-1])[:,None]/2+half_width[:,None]*gauss_nodes
+        paths.append(nodes.ravel())
         derivative=PchipInterpolator(profile.path_m,profile.cumulative_m_inv,axis=0).derivative()
-        density.append((h[:,None,None]*qw[None,:,None]*derivative(s)).reshape(-1,10))
+        density.append((half_width[:,None,None]*gauss_weights[None,:,None]*derivative(nodes)).reshape(-1,10))
         sine=np.sqrt((1-cosine)*(1+cosine))
-        # the fit directions in the frame of the glass normal
+        # 4. harmonics of the fit directions in the frame of the glass normal, fitted in the moments
         rotated=np.stack((cosine*directions[:,0]+sine*directions[:,2],directions[:,1],
                           -sine*directions[:,0]+cosine*directions[:,2]),axis=-1)
         harmonics=real_spherical_harmonics(FIRST_RETURN_DEGREE,rotated)
@@ -551,6 +575,8 @@ def first_return(omega_per_ns: float, medium: Medium, *, glass_radius_m: float,
     omega_per_ns : float
         :math:`\omega`, rad/ns.
     medium : Medium
+        The water at one wavelength: :math:`\mu_s`, :math:`\mu_t`, :math:`g`
+        and the group velocity.
     glass_radius_m : float
         :math:`R`, m.
     table : CouplingTable
@@ -572,7 +598,8 @@ def first_return(omega_per_ns: float, medium: Medium, *, glass_radius_m: float,
     >>> local.shape, bool(local[0, 0].real > 0)
     ((3, 1), True)
     """
-    if table.acceptance_degree>FIRST_RETURN_DEGREE:raise ValueError('geometric return requires acceptance degree <=3')
+    if table.acceptance_degree>FIRST_RETURN_DEGREE:
+        raise ValueError('geometric return requires acceptance degree <=3')
     R=glass_radius_m
     extent=-np.log(config.exterior_relative_bound)/(medium.extinction_per_m*R)
     geometry=return_geometry(medium.g,extent,angle_nodes=config.return_angle_nodes,
@@ -582,10 +609,10 @@ def first_return(omega_per_ns: float, medium: Medium, *, glass_radius_m: float,
         geometry.density)
     result=np.zeros((velocity_degree+1,table.pairs),complex)
     mu=geometry.outward_cosine
-    for p,(lam,m) in enumerate(zip(table.pair_lambda,table.pair_mu)):
+    for pair,(lam,m) in enumerate(zip(table.pair_lambda,table.pair_mu)):
         norm=1/np.sqrt(2*np.pi if m==0 else np.pi)
         response=np.sum(folded*geometry.polynomials[:,:,lam*lam+lam+m],axis=1)/norm
-        result[m:,p]=normalized_legendre(mu,m,np.arange(m,velocity_degree+1)).T@(geometry.weights*mu*response)
+        result[m:,pair]=normalized_legendre(mu,m,np.arange(m,velocity_degree+1)).T@(geometry.weights*mu*response)
     return result
 
 
@@ -602,6 +629,8 @@ def first_entry_vertex(k: np.ndarray, omega_per_ns: float, medium: Medium, surfa
     omega_per_ns : float
         :math:`\omega`, rad/ns.
     medium : Medium
+        The water at one wavelength; without scattering only the inward
+        vertex is left.
     surface : SphereSurface
         One radius :math:`R`.
     scattering_degree : int
@@ -630,15 +659,17 @@ def first_entry_vertex(k: np.ndarray, omega_per_ns: float, medium: Medium, surfa
     >>> from dataclasses import replace
     >>> from lighthit.medium import synthetic_medium
     >>> clear = replace(synthetic_medium(), scattering_per_m=0.0)
-    >>> vertex = first_entry_vertex(np.array([0.0, 1.0]), 0.0, clear, SphereSurface(0.2),
-    ...                             scattering_degree=4, acceptance_degree=1)
+    >>> vertex = first_entry_vertex(k=np.array([0.0, 1.0]), omega_per_ns=0.0, medium=clear,
+    ...                             surface=SphereSurface(0.2), scattering_degree=4,
+    ...                             acceptance_degree=1)
     >>> bool(np.all(vertex.vertex[..., 1:] == 0)), vertex.table.acceptance_degree
     (True, 1)
     """
     config=config or ReceiverVertexConfig()
     if not isinstance(surface,SphereSurface) or surface.radius_m.ndim!=0:
         raise ValueError('one explicit spherical receiver radius required')
-    R=float(surface.radius_m);k=np.asarray(k,float)
+    R=float(surface.radius_m)
+    k=np.asarray(k,float)
     if k.ndim!=1 or not len(k) or not np.isfinite(k).all() or np.any(k<0):
         raise ValueError('finite nonnegative wave numbers required')
     if 2*config.angular_pairs-1<scattering_degree:
@@ -660,10 +691,11 @@ def first_entry_vertex(k: np.ndarray, omega_per_ns: float, medium: Medium, surfa
                 scattering_degree=scattering_degree,radial_grading=config.radial_grading)
             diagnostics.append(solution.report)
             alpha=4*np.pi/(2*lam+1)
-            for p in np.flatnonzero(table.pair_lambda==lam):
-                m=int(table.pair_mu[p]);pick=np.flatnonzero(solution.modes[:,0]==m)
+            for pair in np.flatnonzero(table.pair_lambda==lam):
+                m=int(table.pair_mu[pair])
+                pick=np.flatnonzero(solution.modes[:,0]==m)
                 norm=alpha/np.sqrt(2*np.pi if m==0 else np.pi)
-                local[m:,p,1:]=outgoing_flux(solution.components[0,pick,1:],m,velocity_degree)/norm
+                local[m:,pair,1:]=outgoing_flux(solution.components[0,pick,1:],m,velocity_degree)/norm
         # 4. outward vertex of order 1, geometric
         local[:,:,1]=first_return(omega_per_ns,medium,glass_radius_m=R,table=table,
                                   velocity_degree=velocity_degree,config=config)
@@ -702,6 +734,7 @@ def receiver_rows(k: np.ndarray, omega_per_ns: float, medium: Medium, scattering
     omega_per_ns : float
         :math:`\omega`, rad/ns.
     medium : Medium
+        The water at one wavelength: :math:`\sigma_t` and :math:`\gamma_\ell`.
     scattering_degree : int
         :math:`L`.
     source_degree : int
@@ -731,28 +764,40 @@ def receiver_rows(k: np.ndarray, omega_per_ns: float, medium: Medium, scattering
     >>> sorted(rows.first), rows.first[(0, 0)].shape
     ([(0, 0)], (1, 5))
     """
-    L=int(scattering_degree);J=int(source_degree);A=int(acceptance_degree)
-    N=max(L,vertex.shape[1]-1);output=max(N,J)
-    d0=medium.extinction_per_m-1j*omega_per_ns/medium.speed_m_per_ns
-    ratios=free_tail_ratios_m(k_per_m=k,d0_per_m=d0,degree=output,max_m=A,backend=backend)
+    L=int(scattering_degree)
+    top_source=int(source_degree)
+    top_acceptance=int(acceptance_degree)
+    # 1. block size N above which the free tail closes the system
+    N=max(L,vertex.shape[1]-1)
+    output=max(N,top_source)
+    sigma_t=medium.extinction_per_m-1j*omega_per_ns/medium.speed_m_per_ns
+    ratios=free_tail_ratios_m(k_per_m=k,d0_per_m=sigma_t,degree=output,max_m=top_acceptance,backend=backend)
     gamma=medium.scattering_per_m*medium.g**np.arange(N+1)
     gamma[np.arange(N+1)>L]=0.
-    first={};multiple={}
-    for p,(lam,m) in enumerate(zip(table.pair_lambda,table.pair_mu)):
-        m=int(m);lam=int(lam);size=N+1-m
+    first={}
+    multiple={}
+    for pair,(lam,m) in enumerate(zip(table.pair_lambda,table.pair_mu)):
+        m=int(m)
+        lam=int(lam)
+        size=N+1-m
+        # 2. the vertex of the pair as the right-hand sides D, B_1, B_>=2
         rhs=np.zeros((len(k),size,3),complex)
         upper=min(vertex.shape[1],N+1)
-        rhs[:,:upper-m]=vertex[:,m:upper,p]
-        tail=ratios[:,m,N];g=gamma[m:]
-        # G0 D, then G0 (Gamma G0 D - B1), then G (Gamma psi1 - B>=2)
-        free=solve_tail_system_m(k_per_m=k,d0_per_m=d0,tail=tail,gamma=np.zeros(size),
+        rhs[:,:upper-m]=vertex[:,m:upper,pair]
+        tail=ratios[:,m,N]
+        gamma_m=gamma[m:]
+        # 3. G0 D, then G0 (Gamma G0 D - B1), then G (Gamma psi1 - B>=2)
+        free=solve_tail_system_m(k_per_m=k,d0_per_m=sigma_t,tail=tail,gamma=np.zeros(size),
                                  rhs=rhs[:,:,0],m=m)
-        one=solve_tail_system_m(k_per_m=k,d0_per_m=d0,tail=tail,gamma=np.zeros(size),
-                                rhs=free*g-rhs[:,:,1],m=m)
-        many=solve_tail_system_m(k_per_m=k,d0_per_m=d0,tail=tail,gamma=g,
-                                 rhs=one*g-rhs[:,:,2],m=m)
+        one=solve_tail_system_m(k_per_m=k,d0_per_m=sigma_t,tail=tail,gamma=np.zeros(size),
+                                rhs=free*gamma_m-rhs[:,:,1],m=m)
+        many=solve_tail_system_m(k_per_m=k,d0_per_m=sigma_t,tail=tail,gamma=gamma_m,
+                                 rhs=one*gamma_m-rhs[:,:,2],m=m)
+        # 4. degrees above N from the free ratios
         for target,low in ((first,one),(multiple,many)):
-            full=np.zeros((len(k),output+1),complex);full[:,m:N+1]=low
-            if output>N:full[:,N+1:]=low[:,-1:]*np.cumprod(ratios[:,m,N:output],axis=1)
+            full=np.zeros((len(k),output+1),complex)
+            full[:,m:N+1]=low
+            if output>N:
+                full[:,N+1:]=low[:,-1:]*np.cumprod(ratios[:,m,N:output],axis=1)
             target[(m,lam)]=full
-    return ResolventRows(first,multiple)
+    return ResolventRows(first=first, multiple=multiple)

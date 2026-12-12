@@ -48,6 +48,17 @@ light with the angular distribution :math:`A` from its glass; this is the
 reciprocity that ``tests/test_receiver_adjoint.py`` checks against the
 forward pencils of :mod:`lighthit.receiver_first`.
 
+**Normalisation.** :math:`\psi^\dagger` is dimensionless: the expected
+signal per photon, with :math:`A` dimensionless on the glass. The stored
+moments :math:`h_{mj}` are those of :math:`\psi^\dagger/(\pi R^2)` for the
+acceptance :math:`A = \alpha_\lambda Y_\lambda^m`, in m\ :sup:`-2`: the
+signal per photon and per unit collection area :math:`\pi R^2`, as the
+profiles of :mod:`lighthit.receiver_first`. In the reversed picture
+:math:`A` is the radiance that the emitting OM sends out of its glass, so the
+photons that cross a glass element per unit area carry the flux
+:math:`|\mu|\,A`; this is the vertex :math:`D = |\mu|A` of
+:mod:`lighthit.receiver_vertex`.
+
 Notation
 --------
 ===========================  ============================  =======================
@@ -79,7 +90,7 @@ rotational symmetry its response has, for every local component
 :math:`m = 0..\lambda`, the azimuth :math:`\cos m\varphi`:
 
 .. math::
-    \psi^\dagger(r, \mu, \varphi) = \sum_{m=0}^{\lambda}\sum_{j=m}^{m+2p-1}
+    \frac{\psi^\dagger(r, \mu, \varphi)}{\pi R^2} = \sum_{m=0}^{\lambda}\sum_{j=m}^{m+2p-1}
     h_{mj}(r)\,\bar P_j^m(\mu)\cos m\varphi .
 
 **Galerkin equations.** Along a straight flight :math:`\mu` changes as
@@ -102,18 +113,19 @@ Legendre degree. :func:`galerkin_operators` builds :math:`M` and :math:`B`;
 ``tests/test_receiver_adjoint.py`` checks them on the exact moments of free
 rays.
 
-1. **Orders.** :math:`\psi^\dagger = \sum_n \psi_n^\dagger` by the number of
-   scatterings still to come. Order 0 is the direct flight to the glass,
-   :math:`A(\hat s)\,e^{-\sigma_t\ell}` on the rays that hit it after
-   :math:`\ell` (:func:`ballistic_moments`, exact in angle). Order
-   :math:`n \ge 1` solves the equation without :math:`\Gamma` and with the
-   source :math:`\Gamma h_{n-1}`, and vanishes on the glass for inward
-   directions: a photon that is entering scatters no more.
-2. **Exterior radius** (:func:`radial_grid`). A path from :math:`r \le r_{hi}`
-   that reaches :math:`r_{out}` and returns to the glass is at least
-   :math:`2r_{out} - r_{hi} - R` long; absorption alone suppresses it by
-   :math:`\epsilon` relative to the light :math:`R^2 e^{-\mu_a r_{hi}}/(4r_{hi}^2)`
-   of the sphere at :math:`r_{hi}` if
+**Orders.** :math:`\psi^\dagger = \sum_n \psi_n^\dagger` by the number of
+scatterings still to come. Order 0 is the direct flight to the glass,
+:math:`A(\hat s)\,e^{-\sigma_t\ell}` on the rays that hit it after
+:math:`\ell`. Order :math:`n \ge 1` solves the equation without
+:math:`\Gamma` and with the source :math:`\Gamma h_{n-1}`, and vanishes on
+the glass for inward directions: a photon that is entering scatters no more.
+:func:`solve_exterior` runs the steps in this order:
+
+1. **Exterior radius and grid** (:func:`radial_grid`). A path from
+   :math:`r \le r_{hi}` that reaches :math:`r_{out}` and returns to the
+   glass is at least :math:`2r_{out} - r_{hi} - R` long; absorption alone
+   suppresses it by :math:`\epsilon` relative to the light
+   :math:`R^2 e^{-\mu_a r_{hi}}/(4r_{hi}^2)` of the sphere at :math:`r_{hi}` if
 
    .. math::
        r_{out} = r_{hi} + \frac R2 + \frac{1}{2\mu_a}\ln\frac{4 r_{hi}^2}{R^2\epsilon} ,
@@ -122,12 +134,13 @@ rays.
    :math:`r_i = R\,(r_{out}/R)^{t_i^{\kappa}}`, :math:`t_i` uniform on
    :math:`[0, 1]`: geometric for :math:`\kappa = 1`, denser at the glass for
    :math:`\kappa > 1`.
-3. **Envelope.** Every path from :math:`r` to the glass is at least
-   :math:`r - R` long, so :math:`h = e^{-\sigma_a (r-R)}\tilde h`; the
-   solver works with the slowly varying :math:`\tilde h`, whose equation has
+2. **Envelope.** Every path from :math:`r` to the glass is at least
+   :math:`r - R` long, so :math:`h = e^{-\sigma_a (r-R)}\tilde h`; steps 3-6
+   work with the slowly varying :math:`\tilde h`, whose equation has
    :math:`-\sigma_a M` added. The factor holds absorption alone: with the
    extinction in it the multiple-scattering envelope would grow
    exponentially in water of high albedo.
+3. **Order 0** (:func:`ballistic_moments`), exact in angle.
 4. **Radial system** (:func:`factor_radial_system`). The box scheme on
    every interval :math:`[r_i, r_{i+1}]`,
 
@@ -149,6 +162,8 @@ rays.
    orders are below ``collision_relative_bound``, or one solve with
    :math:`\Gamma` in the matrix (a second factorization), whichever costs
    fewer operations.
+7. **Back from the envelope**: :math:`h = e^{-\sigma_a(r-R)}\tilde h`,
+   unless the caller asks for :math:`\tilde h` (``factored=True``).
 
 Approximations: angular Galerkin truncation at :math:`2p` degrees per
 :math:`m`; second-order radial differences; the exterior radius and the
@@ -201,7 +216,7 @@ class SphereTransportConfig:
     ballistic_quadrature : int
         Gauss-Legendre nodes over the visible cap in order 0.
     exterior_relative_bound : float
-        :math:`\epsilon` of the exterior radius (step 2).
+        :math:`\epsilon` of the exterior radius (step 1).
     collision_relative_bound : float
         Bound of the omitted orders of the collision series (step 6).
     collision_solver : str
@@ -215,17 +230,19 @@ class SphereTransportConfig:
     * ``angular_pairs = 96``: the :math:`2p = 192` degrees keep the HG
       eigenvalues down to :math:`g^{191} = 1.8\times10^{-9}` at
       :math:`g = 0.9`. Against forward pencils (reciprocity, order 1 at
-      3 m, ``adjoint``) the moments :math:`j \le 3` agree within 0.3-1.6 %
-      at :math:`g = 0`, 0.8-2 % at :math:`g = 0.5` and 6-7 % at
-      :math:`g = 0.9`; with 24 pairs the last is 13-17 %.
+      3 m, ``adjoint``; 64 Gauss nodes in :math:`\mu` on each side of the
+      glass cone, which 128 nodes change by 0.01-0.12 %) the moments
+      :math:`j \le 3` agree within 0.12-0.57 % at :math:`g = 0`,
+      0.015-0.043 % at :math:`g = 0.5` and 0.75-0.88 % at :math:`g = 0.9`.
+      With 24 pairs this is 0.3-1.1 %, 0.4-1.5 % and 7.5-11 %, with 192
+      pairs 0.05-0.26 %, 0.007-0.024 % and 0.24-0.29 %.
     * ``radial_nodes = 600``: 1200 nodes change orders 1 and :math:`\ge 2`
-      by 1 % at 0.3-30 m (96 pairs, ``adjoint``), the size of the Galerkin
-      error above.
+      by 1 % at 0.3-30 m (96 pairs, ``adjoint``).
     * ``ballistic_quadrature = 64``: 512 nodes change order 0 by
       :math:`3\times10^{-15}` at 0.3-30 m.
     * ``exterior_relative_bound`` and ``collision_relative_bound``
       :math:`= 10^{-10}`: bounds of truncations, set far below the
-      percent-level Galerkin error above so that they add nothing to it.
+      discretisation errors above so that they add nothing to them.
     * ``collision_solver = 'auto'`` takes the cheaper of two solvers that
       agree to :math:`10^{-9}` (``tests/test_receiver_adjoint.py``).
     """
@@ -330,13 +347,17 @@ def normalized_legendre(mu: np.ndarray, m: int, degrees: np.ndarray) -> np.ndarr
     >>> bool(np.allclose(P.T @ (w[:, None] * P), np.eye(3), rtol=0, atol=1e-12))
     True
     """
-    mu=np.asarray(mu);degrees=np.asarray(degrees,int);top=int(degrees.max())
+    mu=np.asarray(mu)
+    degrees=np.asarray(degrees,int)
+    top=int(degrees.max())
     values=np.empty((len(mu),top-m+1))
     diagonal=np.full(len(mu),1/np.sqrt(2.))
     sine=np.sqrt(np.maximum(0.,(1-mu)*(1+mu)))
-    for j in range(1,m+1):diagonal*=np.sqrt((2*j+1)/(2*j))*sine
+    for j in range(1,m+1):
+        diagonal*=np.sqrt((2*j+1)/(2*j))*sine
     values[:,0]=diagonal
-    if top>m:values[:,1]=np.sqrt(2*m+3)*mu*diagonal
+    if top>m:
+        values[:,1]=np.sqrt(2*m+3)*mu*diagonal
     for j in range(m+2,top+1):
         a=np.sqrt((4*j*j-1)/(j*j-m*m))
         b=np.sqrt((2*j+1)*((j-1)**2-m*m)/((2*j-3)*(j*j-m*m)))
@@ -379,44 +400,54 @@ def galerkin_operators(acceptance_degree: int, angular_pairs: int) -> AngularOpe
     >>> operators.modes.tolist(), np.round(np.linalg.eigvalsh(operators.streaming), 6).tolist()
     ([[0, 0], [0, 1]], [-0.57735, 0.57735])
     """
-    lam=acceptance_degree;pairs=angular_pairs
+    lam=acceptance_degree
+    pairs=angular_pairs
+    # 1. unknowns (m, j) and the Gauss rule, exact for the integrands
     modes=[(m,j) for m in range(lam+1) for j in range(m,m+2*pairs)]
-    n=len(modes);mu,w=leggauss(4*pairs+2*lam+4)
-    q={m:normalized_legendre(mu,m,np.arange(m,m+2*pairs)) for m in range(lam+1)}
-    dq={}
+    n=len(modes)
+    mu,weights=leggauss(4*pairs+2*lam+4)
+    # 2. basis P_j^m at the nodes and its derivative d P_j^m/d mu
+    basis={m:normalized_legendre(mu,m,np.arange(m,m+2*pairs)) for m in range(lam+1)}
+    derivative={}
     for m in range(lam+1):
         j=np.arange(m,m+2*pairs)
-        prev=np.zeros_like(q[m]);valid=j>m
+        lower=np.zeros_like(basis[m])
+        valid=j>m
         used=j[valid]
         ratio=np.sqrt((2*used+1)/(2*used-1)*(used-m)/(used+m))
-        prev[:,valid]=q[m][:,:-1]*ratio
-        dq[m]=((j+m)*prev-j*mu[:,None]*q[m])/(1-mu[:,None]**2)
-    # generators of rotations of degree lambda that couple m and m+1
+        lower[:,valid]=basis[m][:,:-1]*ratio
+        derivative[m]=((j+m)*lower-j*mu[:,None]*basis[m])/(1-mu[:,None]**2)
+    # 3. rotation couplings c_{lambda m} between m and m+1 (sqrt 2 at m = 0)
     rotation=np.zeros((lam+1,lam+1))
     for m in range(lam):
-        a=.5*np.sqrt((lam-m)*(lam+m+1))*(np.sqrt(2) if m==0 else 1)
-        rotation[m,m+1]=a;rotation[m+1,m]=-a
-    M=np.zeros((n,n));B=np.zeros_like(M)
+        coupling=.5*np.sqrt((lam-m)*(lam+m+1))*(np.sqrt(2) if m==0 else 1)
+        rotation[m,m+1]=coupling
+        rotation[m+1,m]=-coupling
+    # 4. M = int mu P_i P_j, B = int (1-mu^2) P_i dP_j/dmu + rotation terms
+    M=np.zeros((n,n))
+    B=np.zeros_like(M)
     for m in range(lam+1):
-        sl=slice(m*2*pairs,(m+1)*2*pairs)
-        M[sl,sl]=q[m].T@((w*mu)[:,None]*q[m])
-        B[sl,sl]=q[m].T@((w*(1-mu**2))[:,None]*dq[m])
+        rows=slice(m*2*pairs,(m+1)*2*pairs)
+        M[rows,rows]=basis[m].T@((weights*mu)[:,None]*basis[m])
+        B[rows,rows]=basis[m].T@((weights*(1-mu**2))[:,None]*derivative[m])
         for t in range(lam+1):
             if rotation[t,m]:
-                sr=slice(t*2*pairs,(t+1)*2*pairs)
-                B[sl,sr]+=rotation[t,m]*(q[m].T@((w*np.sqrt(1-mu**2))[:,None]*q[t]))
+                columns=slice(t*2*pairs,(t+1)*2*pairs)
+                B[rows,columns]+=rotation[t,m]*(basis[m].T@((weights*np.sqrt(1-mu**2))[:,None]*basis[t]))
+    # 5. keep the stencil |delta j| = 1 and drop round-off
     mode=np.asarray(modes)
     adjacent=abs(mode[:,1,None]-mode[None,:,1])==1
     M[~(adjacent & (mode[:,0,None]==mode[None,:,0]))]=0
     B[~(adjacent & (abs(mode[:,0,None]-mode[None,:,0])<=1))]=0
-    M[abs(M)<ROUND_OFF]=0;B[abs(B)<ROUND_OFF]=0
-    return AngularOperators(np.array(modes),M,B)
+    M[abs(M)<ROUND_OFF]=0
+    B[abs(B)<ROUND_OFF]=0
+    return AngularOperators(modes=np.array(modes), streaming=M, angular=B)
 
 
 def ballistic_moments(radii_m: np.ndarray, *, glass_radius_m: float, sigma_t_per_m: complex,
                       acceptance_degree: int, modes: np.ndarray, quadrature_order: int = 64,
                       sigma_a_per_m: complex | None = None) -> np.ndarray:
-    r"""Step 1, order 0: Galerkin moments of the direct flight to the glass, exact in angle.
+    r"""Step 3, order 0: Galerkin moments of the direct flight to the glass, exact in angle.
 
     A photon at :math:`r` that reaches the glass at the incidence cosine
     :math:`v` (to the inward normal) moves at :math:`\mu = -\sqrt{1 - (R/r)^2(1-v^2)}`
@@ -431,7 +462,7 @@ def ballistic_moments(radii_m: np.ndarray, *, glass_radius_m: float, sigma_t_per
     :math:`N_0 = \sqrt{2\pi}`, :math:`N_m = \sqrt\pi`: the response to the
     acceptance :math:`\alpha_\lambda Y_\lambda^m` of a unit
     :math:`Y_\lambda^m(\hat\ell)`. The factor :math:`e^{\sigma_a(r-R)}` makes
-    it the envelope of step 3; :math:`\sigma_a = 0` gives the importance
+    it the envelope of step 2; :math:`\sigma_a = 0` gives the importance
     itself.
 
     Parameters
@@ -470,17 +501,26 @@ def ballistic_moments(radii_m: np.ndarray, *, glass_radius_m: float, sigma_t_per
     >>> round(float(h[0, 0].real / np.sqrt(8 * np.pi) / (solid_angle / (4 * np.pi * np.pi))), 12)
     1.0
     """
-    r=radii_m;R=glass_radius_m;lam=acceptance_degree
-    x,w=leggauss(quadrature_order);v=(x+1)/2;w=w/2
+    r=radii_m
+    R=glass_radius_m
+    lam=acceptance_degree
+    # 1. Gauss rule in the incidence cosine v on [0, 1]
+    x,weights=leggauss(quadrature_order)
+    v=(x+1)/2
+    weights=weights/2
+    # 2. direction mu and path l to the glass of every (r, v)
     root=np.sqrt(1-(R/r[:,None])**2*(1-v*v))
     mu=-root
     entry=(r[:,None]**2-R**2)/(r[:,None]*root+R*v)
+    # 3. measure v dv/(|mu| pi r^2) with the attenuation and the envelope factor
     carrier=sigma_t_per_m if sigma_a_per_m is None else sigma_a_per_m
-    measure=(w*v)[None,:]/root/(np.pi*r[:,None]**2)*np.exp(-sigma_t_per_m*entry+carrier*(r-R)[:,None])
+    measure=(weights*v)[None,:]/root/(np.pi*r[:,None]**2)*np.exp(-sigma_t_per_m*entry+carrier*(r-R)[:,None])
+    # 4. project alpha_lambda P_lambda^m(mu) on P_j^m(mu) for every m
     result=np.zeros((len(r),len(modes)),complex)
     alpha=4*np.pi/(2*lam+1)
     for m in range(lam+1):
-        pick=np.flatnonzero(modes[:,0]==m);degrees=modes[pick,1]
+        pick=np.flatnonzero(modes[:,0]==m)
+        degrees=modes[pick,1]
         shape=normalized_legendre(mu.ravel(),m,degrees).reshape(len(r),len(v),-1)
         boundary=normalized_legendre(mu.ravel(),m,np.array([lam])).reshape(len(r),len(v))
         factor=alpha/(np.sqrt(2*np.pi) if m==0 else np.sqrt(np.pi))
@@ -491,7 +531,7 @@ def ballistic_moments(radii_m: np.ndarray, *, glass_radius_m: float, sigma_t_per
 def radial_grid(*, glass_radius_m: float, farthest_m: float, absorption_per_m: float,
                 exterior_relative_bound: float, radial_nodes: int,
                 radial_grading: float = 1.) -> np.ndarray:
-    r"""Step 2: the radial grid from the glass to the exterior radius :math:`r_{out}`.
+    r"""Step 1: the radial grid from the glass to the exterior radius :math:`r_{out}`.
 
     .. math::
         r_{out} = r_{hi} + \frac R2 + \frac{1}{2\mu_a}\ln\frac{4 r_{hi}^2}{R^2\epsilon},
@@ -526,7 +566,8 @@ def radial_grid(*, glass_radius_m: float, farthest_m: float, absorption_per_m: f
     >>> round(float(grid[0]), 12), round(float(grid[-1]), 6)
     (0.2, 244.421453)
     """
-    R=glass_radius_m;high=farthest_m
+    R=glass_radius_m
+    high=farthest_m
     outer=high+R/2+np.log(4*high*high/(R*R*exterior_relative_bound))/(2*absorption_per_m)
     return R*np.exp(np.log(outer/R)*np.linspace(0.,1.,radial_nodes)**radial_grading)
 
@@ -551,6 +592,7 @@ def collision_terms(medium: Medium, *, glass_radius_m: float, farthest_m: float,
     Parameters
     ----------
     medium : Medium
+        The water; its :math:`\mu_s` and :math:`\mu_a` set :math:`q`.
     glass_radius_m : float
         :math:`R`, m.
     farthest_m : float
@@ -570,12 +612,13 @@ def collision_terms(medium: Medium, *, glass_radius_m: float, farthest_m: float,
     ...                 collision_relative_bound=1e-10)
     36
     """
-    R=glass_radius_m;high=farthest_m
-    p=medium.scattering_per_m/(medium.scattering_per_m+medium.absorption_per_m/2)
-    if 0<p<1:
+    R=glass_radius_m
+    high=farthest_m
+    q=medium.scattering_per_m/(medium.scattering_per_m+medium.absorption_per_m/2)
+    if 0<q<1:
         log_bound=(medium.absorption_per_m*(high-R)/2
             +np.log(4*np.sqrt(8*np.pi)*high*high/(R*R*collision_relative_bound)))
-        return max(2,int(np.ceil(log_bound/(-np.log(p)))))
+        return max(2,int(np.ceil(log_bound/(-np.log(q)))))
     return None
 
 
@@ -602,10 +645,9 @@ def factor_radial_system(operators: AngularOperators, radii_m: np.ndarray, *,
     r"""Step 4: assemble and factor the box scheme with its characteristic boundary rows.
 
     Rows :math:`i n .. (i+1)n - 1` hold the interval :math:`[r_i, r_{i+1}]`:
-    :math:`L_i\tilde h_i + U_i\tilde h_{i+1}` with
-    :math:`L_i = -M/\Delta_i + (B/\bar r_i + A)/2`,
-    :math:`U_i = M/\Delta_i + (B/\bar r_i + A)/2`, :math:`\bar r_i` the
-    midpoint. The last :math:`n` rows are :math:`U_-^T\tilde h_0 = 0` and
+    :math:`C_i^-\tilde h_i + C_i^+\tilde h_{i+1}` with
+    :math:`C_i^\mp = \mp M/\Delta_i + (B/\bar r_i + A)/2`, :math:`\bar r_i`
+    the midpoint and :math:`\Delta_i` the width. The last :math:`n` rows are :math:`U_-^T\tilde h_0 = 0` and
     :math:`U_+^T\tilde h_{P-1} = 0`, the characteristics of :math:`M` with
     negative and positive eigenvalue.
 
@@ -613,7 +655,7 @@ def factor_radial_system(operators: AngularOperators, radii_m: np.ndarray, *,
     ----------
     operators : AngularOperators
     radii_m : (P,) array
-        Grid of step 2, m.
+        Grid of step 1, m.
     sigma_t_per_m, sigma_a_per_m : complex
         :math:`\sigma_t` and the envelope's :math:`\sigma_a`, 1/m.
     gamma_per_m : (n,) array
@@ -635,33 +677,51 @@ def factor_radial_system(operators: AngularOperators, radii_m: np.ndarray, *,
     (True, 'COLAMD')
     """
     started=perf_counter()
-    M=operators.streaming;B=operators.angular;n=len(operators.modes);r=radii_m;points=len(r)
+    M=operators.streaming
+    B=operators.angular
+    n=len(operators.modes)
+    r=radii_m
+    points=len(r)
+    # 1. characteristics of M = U E U^T: incoming (E < 0) and outgoing (E > 0)
     E,U=eigh(M)
-    incoming=U[:,E<0].T;outgoing=U[:,E>0].T
+    incoming=U[:,E<0].T
+    outgoing=U[:,E>0].T
+    # 2. A = -sigma_a M - sigma_t (+ Gamma when all orders are summed)
     n_modes=len(gamma_per_m)
     A= -sigma_a_per_m*M-sigma_t_per_m*np.eye(n)+np.diag(gamma_per_m if scatter else np.zeros(n_modes))
+    # 3. the blocks C_i^- and C_i^+ of every interval
     blocks=[]
     for i in range(points-1):
-        mid=(r[i]+r[i+1])/2;step=r[i+1]-r[i]
-        lo=-M/step+(B/mid+A)/2
-        hi=M/step+(B/mid+A)/2
-        blocks.append((csc_matrix(lo),csc_matrix(hi)))
-    # COO assembly keeps only the small stencil of every block
-    rows=[];cols=[];values=[]
-    for i,(lo,hi) in enumerate(blocks):
-        for offset,a in [(i,lo),(i+1,hi)]:
-            a=a.tocoo();rows.extend(i*n+a.row);cols.extend(offset*n+a.col);values.extend(a.data)
-    for offset,a in [(0,incoming),((points-1)*n,outgoing)]:
-        rr,cc=np.nonzero(abs(a)>BOUNDARY_ROUND_OFF)
+        midpoint=(r[i]+r[i+1])/2
+        width=r[i+1]-r[i]
+        minus=-M/width+(B/midpoint+A)/2
+        plus=M/width+(B/midpoint+A)/2
+        blocks.append((csc_matrix(minus),csc_matrix(plus)))
+    # 4. COO assembly keeps only the small stencil of every block
+    rows=[]
+    columns=[]
+    values=[]
+    for i,(minus,plus) in enumerate(blocks):
+        for offset,block in [(i,minus),(i+1,plus)]:
+            block=block.tocoo()
+            rows.extend(i*n+block.row)
+            columns.extend(offset*n+block.col)
+            values.extend(block.data)
+    # 5. boundary rows: U_-^T h_0 = 0 at the glass, U_+^T h_{P-1} = 0 at r_out
+    for offset,characteristics in [(0,incoming),((points-1)*n,outgoing)]:
+        row,column=np.nonzero(abs(characteristics)>BOUNDARY_ROUND_OFF)
         start=(points-1)*n+(0 if offset==0 else len(incoming))
-        rows.extend(start+rr);cols.extend(offset+cc);values.extend(a[rr,cc])
-    sparse=coo_matrix((values,(rows,cols)),shape=(points*n,points*n)).tocsc()
+        rows.extend(start+row)
+        columns.extend(offset+column)
+        values.extend(characteristics[row,column])
+    # 6. sparse LU factorization
+    sparse=coo_matrix((values,(rows,columns)),shape=(points*n,points*n)).tocsc()
     assembled=perf_counter()
     factor=splu(sparse,permc_spec=LINEAR_ORDERING)
     report=dict(assembly_seconds=assembled-started,
         factor_seconds=perf_counter()-assembled,input_nonzeros=sparse.nnz,
         factor_nonzeros=factor.L.nnz+factor.U.nnz,ordering=LINEAR_ORDERING)
-    return FactoredSystem(factor,report)
+    return FactoredSystem(factor=factor, report=report)
 
 
 def collision_source(h: np.ndarray, gamma_per_m: np.ndarray) -> np.ndarray:
@@ -685,9 +745,9 @@ def collision_source(h: np.ndarray, gamma_per_m: np.ndarray) -> np.ndarray:
     >>> collision_source(np.ones((3, 2), complex), np.array([0.1, 0.05])).real.tolist()
     [-0.1, -0.05, -0.1, -0.05, 0.0, 0.0]
     """
-    a=np.zeros(h.shape,complex)
-    a[:-1]=-(h[:-1]+h[1:])/2*gamma_per_m
-    return a.ravel()
+    source=np.zeros(h.shape,complex)
+    source[:-1]=-(h[:-1]+h[1:])/2*gamma_per_m
+    return source.ravel()
 
 
 def solve_exterior(medium: Medium, glass_radius_m: float, acceptance_degree: int, *,
@@ -696,7 +756,7 @@ def solve_exterior(medium: Medium, glass_radius_m: float, acceptance_degree: int
                    factored: bool = False, collision_relative_bound: float = 1e-10,
                    collision_solver: str = 'auto', scattering_degree: int | None = None,
                    radial_grading: float = 1.) -> ExteriorSolution:
-    r"""The importance of degree :math:`\lambda` outside the glass, orders 0, 1 and :math:`\ge 2` (steps 1-6).
+    r"""The importance of degree :math:`\lambda` outside the glass, orders 0, 1 and :math:`\ge 2` (steps 1-7).
 
     Parameters
     ----------
@@ -715,7 +775,7 @@ def solve_exterior(medium: Medium, glass_radius_m: float, acceptance_degree: int
     omega_per_ns : float
         :math:`\omega`, rad/ns.
     exterior_relative_bound : float
-        :math:`\epsilon` of step 2.
+        :math:`\epsilon` of step 1.
     ballistic_quadrature : int
         Nodes of order 0 (:func:`ballistic_moments`, where the default is
         measured).
@@ -731,7 +791,7 @@ def solve_exterior(medium: Medium, glass_radius_m: float, acceptance_degree: int
         Keep the HG eigenvalues up to this degree only, as the point
         resolvent of :mod:`lighthit.angular` does; all if omitted.
     radial_grading : float
-        :math:`\kappa` of step 2 (default as in :func:`radial_grid`).
+        :math:`\kappa` of step 1 (default as in :func:`radial_grid`).
 
     Returns
     -------
@@ -745,12 +805,14 @@ def solve_exterior(medium: Medium, glass_radius_m: float, acceptance_degree: int
     >>> solution.components.shape, solution.report['collision_solver']
     ((40, 8, 3), 'direct')
     """
-    R=glass_radius_m;high=farthest_m
+    R=glass_radius_m
+    high=farthest_m
     operators=galerkin_operators(acceptance_degree,angular_pairs)
-    modes=operators.modes;n=len(modes)
+    modes=operators.modes
+    n=len(modes)
     sigma_t=medium.extinction_per_m-1j*omega_per_ns/medium.speed_m_per_ns
     sigma_a=medium.absorption_per_m-1j*omega_per_ns/medium.speed_m_per_ns
-    # 2. radial grid up to the exterior radius
+    # 1. radial grid up to the exterior radius
     r=radial_grid(glass_radius_m=R,farthest_m=high,absorption_per_m=medium.absorption_per_m,
                   exterior_relative_bound=exterior_relative_bound,radial_nodes=radial_nodes,
                   radial_grading=radial_grading)
@@ -758,7 +820,7 @@ def solve_exterior(medium: Medium, glass_radius_m: float, acceptance_degree: int
     if scattering_degree is not None:
         gamma=np.where(modes[:,1]<=scattering_degree,gamma,0.)
     factorizations=[]
-    # 1. order 0, exact in angle, as the envelope of step 3
+    # 3. order 0, exact in angle, as the envelope of step 2
     h0=ballistic_moments(r,glass_radius_m=R,sigma_t_per_m=sigma_t,acceptance_degree=acceptance_degree,
                          modes=modes,quadrature_order=ballistic_quadrature,sigma_a_per_m=sigma_a)
     # 4. factor the system without scattering
@@ -775,8 +837,10 @@ def solve_exterior(medium: Medium, glass_radius_m: float, acceptance_degree: int
         # operation count: repeated triangular solves against one more factorization
         method='series' if terms is not None and terms<n else 'direct'
     if method=='series':
-        if terms is None:raise FloatingPointError('collision-tail bound is not representable; use direct solver')
-        h2=np.zeros_like(h1);previous=h1
+        if terms is None:
+            raise FloatingPointError('collision-tail bound is not representable; use direct solver')
+        h2=np.zeros_like(h1)
+        previous=h1
         for _ in range(2,terms):
             previous=free.factor.solve(collision_source(previous,gamma)).reshape(radial_nodes,n)
             h2+=previous
@@ -791,7 +855,7 @@ def solve_exterior(medium: Medium, glass_radius_m: float, acceptance_degree: int
                 collision_relative_bound=collision_relative_bound if method=='series' else 0.,
                 factorizations=factorizations)
     result=np.stack([h0,h1,h2],axis=-1)
-    # 3. back from the envelope
+    # 7. back from the envelope
     if not factored:
         result*=np.exp(-sigma_a*(r-R))[:,None,None]
     return ExteriorSolution(radii_m=r, modes=modes, components=result, report=report)
@@ -853,8 +917,11 @@ def first_entry_cache(medium: Medium, settings: SolverSettings, grid: CacheGrid,
     Example
     -------
     >>> from lighthit.medium import synthetic_medium
-    >>> cache = first_entry_cache(synthetic_medium(), SolverSettings(4, 4, 2.0, 0.1, 4),
-    ...                           CacheGrid(np.array([2.0, 5.0]), np.array([0.0])), SphereSurface(0.2), 0,
+    >>> settings = SolverSettings(scattering_degree=4, spatial_degree=4, k_max_per_m=2.0,
+    ...                           k_panel_per_m=0.1, k_order=4)
+    >>> grid = CacheGrid(np.array([2.0, 5.0]), np.array([0.0]))
+    >>> cache = first_entry_cache(medium=synthetic_medium(), settings=settings, grid=grid,
+    ...                           surface=SphereSurface(0.2), acceptance_degree=0,
     ...                           config=SphereTransportConfig(angular_pairs=4, radial_nodes=40))
     >>> cache.coefficients.shape, cache.receiver_contract['solver']
     ((1, 2, 5, 1, 2), 'exterior-adjoint-galerkin')
@@ -877,7 +944,7 @@ def first_entry_cache(medium: Medium, settings: SolverSettings, grid: CacheGrid,
     table=CouplingTable.build(settings.spatial_degree,acceptance_degree)
     values=np.zeros((len(grid.omega_per_ns),len(grid.radii_m),settings.spatial_degree+1,table.pairs,2),complex)
     solver_diagnostics=[]
-    for iw,omega in enumerate(grid.omega_per_ns):
+    for frequency,omega in enumerate(grid.omega_per_ns):
         for lam in range(acceptance_degree+1):
             if medium.scattering_per_m==0:
                 continue
@@ -895,15 +962,16 @@ def first_entry_cache(medium: Medium, settings: SolverSettings, grid: CacheGrid,
             sampled=CubicSpline(np.log(solution.radii_m),envelope,axis=0)(np.log(grid.radii_m))
             sampled*=np.exp(-sigma_a*(grid.radii_m-radius))[:,None,None]
             alpha=4*np.pi/(2*lam+1)
-            for p in np.flatnonzero(table.pair_lambda==lam):
-                m=int(table.pair_mu[p]);normal=1/np.sqrt(2*np.pi if m==0 else np.pi)
+            for pair in np.flatnonzero(table.pair_lambda==lam):
+                m=int(table.pair_mu[pair])
+                normal=1/np.sqrt(2*np.pi if m==0 else np.pi)
                 for n in range(m,settings.spatial_degree+1):
                     index=np.flatnonzero((solution.modes[:,0]==m)&(solution.modes[:,1]==n))[0]
                     # OM -> source here, source -> OM in the fast kernel: the
                     # cosine and sine products get (-1)^(source degree + lambda)
-                    values[iw,:,n,p]=(-1.)**(n+lam)*sampled[:,index]/(alpha*normal)
+                    values[frequency,:,n,pair]=(-1.)**(n+lam)*sampled[:,index]/(alpha*normal)
         if progress is not None:
-            progress(iw+1,len(grid.omega_per_ns))
+            progress(frequency+1,len(grid.omega_per_ns))
     contract=dict(schema='lighthit/first-entry-sphere/1',radius_m=radius,
                   solver='exterior-adjoint-galerkin',numerics=asdict(config),
                   collision_orders=['1','>=2'],angular_phase='full-HG-to-Galerkin-degree',

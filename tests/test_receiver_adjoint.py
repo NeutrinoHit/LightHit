@@ -147,17 +147,20 @@ def test_order0_of_an_isotropic_source_is_the_solid_angle_of_the_sphere(extincti
         np.testing.assert_allclose(value.real/np.sqrt(8*np.pi), share/(np.pi*R*R), rtol=1e-6)
 
 
-@pytest.mark.parametrize('g,tolerance', [(0., .015), (.5, .04)])
+@pytest.mark.parametrize('g,tolerance', [(0., .012), (.5, .001), (.9, .018)])
 def test_order1_is_reciprocal_to_forward_pencils(g, tolerance):
     # Source and receiver exchanged: the importance of order 1 at r for the direction mu
     # (adjoint, solve_exterior) is the order 1 of a forward pencil from r along mu
     # (first_entry_profile folded with mu_s exp(-mu_t S)). Compared are the Legendre moments
-    # j = 0..3 in mu; the Galerkin truncation at 2p = 48 degrees leaves up to 1 % (g = 0) and
-    # 3.5 % (g = 0.5) (scripts/glass_entry_settings.py adjoint).
+    # j = 0..3 in mu, with 64 Gauss nodes in mu on each side of the edge of the glass cone
+    # (64 against 128 nodes: 0.01-0.12 %). With 96 pairs the adjoint is within
+    # 0.12-0.57 % (g = 0), 0.015-0.043 % (g = 0.5) and 0.75-0.88 % (g = 0.9) of these
+    # forward moments; the tolerances are about twice that
+    # (scripts/glass_entry_settings.py adjoint).
     medium = replace(synthetic_medium(), g=g)
     R, r = .216, 3.
     edge = -np.sqrt(1 - (R/r)**2)
-    x, w = np.polynomial.legendre.leggauss(24)
+    x, w = np.polynomial.legendre.leggauss(64)
     mu = np.concatenate([(edge+1)/2*x + (edge-1)/2, (1-edge)/2*x + (1+edge)/2])
     weights = np.concatenate([w*(edge+1)/2, w*(1-edge)/2])
     forward = []
@@ -172,7 +175,7 @@ def test_order1_is_reciprocal_to_forward_pencils(g, tolerance):
                                                       *curve.derivative()(path)))
     from lighthit.receiver_adjoint import normalized_legendre
     forward_moments = normalized_legendre(mu, 0, np.arange(4)).T @ (weights*np.asarray(forward))
-    solution = solve_exterior(medium, R, 0, angular_pairs=24, radial_nodes=300, farthest_m=r,
+    solution = solve_exterior(medium, R, 0, angular_pairs=96, radial_nodes=600, farthest_m=r,
                               omega_per_ns=0., exterior_relative_bound=1e-10)
     from scipy.interpolate import CubicSpline
     h1 = CubicSpline(np.log(solution.radii_m), solution.components[:, :, 1], axis=0)(np.log(r))
