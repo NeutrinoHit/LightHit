@@ -7,7 +7,7 @@ from lighthit.receiver import SphereSurface
 from lighthit.receiver_first_atlas import FirstEntryAtlas,FirstEntryAtlasConfig
 from lighthit.receiver_first_adaptive import AdaptiveFirstEntry
 from lighthit.receiver_geometry import ReceiverGeometry,ReceiverGeometryConfig
-from lighthit.prompt import PromptConfig,_spectral_tables
+from lighthit.prompt import PromptConfig,spectral_tables
 from test_prompt import config,spectral_medium,detector
 
 
@@ -18,7 +18,7 @@ def kernel(tmp_path_factory):
     d.spectral_efficiency.wavelength_knots_nm=np.empty(0)
     k=lh.TransportKernel(spectral_medium(),d,config(root/'cache',
         first_entry_tables=root,relative_time_edges_ns=np.arange(-10.,80.,2.)))
-    radii=np.array([3.,3.15,3.3075,3.472875]);tables=_spectral_tables(k)
+    radii=np.array([3.,3.15,3.3075,3.472875]);tables=spectral_tables(k)
     fine=FirstEntryAtlas.build(radii_m=radii,surface=SphereSurface(.216),g=k.medium.g,tables=tables,
         config=FirstEntryAtlasConfig(hit_nodes=9,miss_nodes=33,time_nodes=65,path_nodes=64))
     fine.save(root/'q1-reference');AdaptiveFirstEntry.of(fine).save(root/'q1-adaptive')
@@ -41,15 +41,15 @@ def _source(beta=1.,scale=1.):
 @pytest.mark.parametrize('threads',[1,2])
 def test_batched_screen_matches_individual_coarse_queries(kernel,single_band,threads,monkeypatch):
     from lighthit import prompt
-    monkeypatch.setattr(prompt,'_thread_count',lambda:threads)
+    monkeypatch.setattr(prompt,'thread_count',lambda:threads)
     from lighthit.receiver_prompt import FirstEntryPrompt
-    from lighthit.prompt import _element_segments
-    from lighthit._prompt_screen import compress_screen
+    from lighthit.prompt import Segments
+    from lighthit.prompt_pencils import compress_screen
     from lighthit._prompt_numba import pencil_shape
-    tables=_spectral_tables(kernel)
+    tables=spectral_tables(kernel)
     source=replace(_source(),cone_model='frozen',reference_phase_index=float(np.mean(tables['phase_index'])))
     config=PromptConfig(pixel_face=4,ring_nodes=16,screen_pixel_face=2,screen_ring_nodes=16)
-    pencils=compress_screen(source,_element_segments(source),config)
+    pencils=compress_screen(source,Segments.of_elements(source),config)
     pencils['_first_entry_shape']=pencil_shape(pencils['direction'],pencils['major'],pencils['pos_cov'])
     if single_band:tables={key:value[:1] for key,value in tables.items()}
     backend=FirstEntryPrompt(kernel);positions=kernel.detector.positions_m;looks=-kernel.detector.orientations
@@ -137,7 +137,7 @@ def test_surface_cone_preview_matches_dense_pencil_average(kernel,beta):
     from lighthit.receiver_first_fold import acceptance_moment_weights
     from lighthit._receiver_band_first import charge_only
     from lighthit.muon.angular_preview import cubic_response
-    data=FirstEntryPrompt(kernel).spectral;t=_spectral_tables(kernel)
+    data=FirstEntryPrompt(kernel).spectral;t=spectral_tables(kernel)
     rho=2.1;z=np.sqrt(3.2**2-rho*rho);gx,gw=np.polynomial.legendre.leggauss(4)
     args=(rho,np.array([z]),beta,.216,kernel.medium.g,np.log(data.radii_m),data.hit_charge,data.miss_charge,
           t['mut'],t['mus'],t['speed'],t['s0w'],t['s2w'],t['phase_index'],gx,gw)
@@ -190,7 +190,7 @@ def test_spherical_packet_bound_exceeds_actual_first_entry_charge(kernel):
     for beta in [1.,.745]:
         source=_source(beta)
         bound=packet_first_bounds(source,kernel.detector.positions_m,kernel.detector.effective_area_m2,
-            _spectral_tables(kernel),bound_constants(kernel),receiver_radius_m=.216,azimuth_nodes=16).sum(0)
+            spectral_tables(kernel),bound_constants(kernel),receiver_radius_m=.216,azimuth_nodes=16).sum(0)
         actual,_=first_scattering_charge_only(kernel,source)
         assert np.all(bound>=actual)
 
@@ -215,11 +215,11 @@ def test_secondary_packets_keep_independent_time_error_budgets(kernel):
 
 def test_order1_reach_is_the_atlas_range_on_the_first_entry_grouped_path():
     from types import SimpleNamespace
-    from lighthit.prompt import _order1_reach_m
+    from lighthit.prompt import order1_reach_m
     backend=SimpleNamespace(radius_range=(.216216,1000.))
     first=SimpleNamespace(_first_entry_prompt=backend)
-    assert _order1_reach_m(first,'grouped',300.)==1000.
-    assert _order1_reach_m(first,'segment',300.)==300.
+    assert order1_reach_m(first,'grouped',300.)==1000.
+    assert order1_reach_m(first,'segment',300.)==300.
 
 
 # ------------------------------------------------------- public semantics
@@ -235,7 +235,7 @@ def test_zero_scattering_leaves_only_order_zero(kernel):
 
 
 def test_prompt_response_semantics_and_round_trip(kernel,tmp_path):
-    from lighthit.prompt import OrderNotComputedError,PromptTransportResponse
+    from lighthit.prompt_response import OrderNotComputedError, PromptTransportResponse
     response=kernel.transport_prompt(_source())
     assert isinstance(response,PromptTransportResponse)
     assert response.computed_orders==(0,1)

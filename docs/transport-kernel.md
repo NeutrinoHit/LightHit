@@ -137,10 +137,11 @@ the kernel; without a path it returns the kernel's store.
   and >=2 (`event-and-laser.md`, Receiver of the flash). Any other source
   raises `TypeError`: showers, muons and events go through `ShowerTransport`,
   `MuonTransport` and `EventTransport`.
-* `kernel.transport_prompt(source, config=PromptConfig())` -> `prompt.py`:
-  orders 0 and 1 in physical time (see `shower-route.md`). Its order 0 is the
-  point-module quadrature, or none with `ballistic_method="external"` (the
-  routes add the direct ring).
+* `kernel.transport_prompt(source, config=PromptConfig())` ->
+  `prompt.transport_prompt`: orders 0 and 1 in physical time (`prompt.md`).
+  Its order 0 is the point-module quadrature, or none with
+  `ballistic_method="external"` (the shower route adds the direct ring);
+  order 1 is counted at the first entry into the glass.
 
 ## Responses and readout
 

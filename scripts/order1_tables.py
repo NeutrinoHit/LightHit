@@ -26,7 +26,7 @@ Prints, in the synthetic water of :func:`lighthit.medium.synthetic_medium`
    the optics of the bands stored with the band tables
    (``tables/first-entry/q1-bands/manifest.json``) against those the
    kernel of the bundle model computes again
-   (:func:`lighthit.prompt._spectral_tables`), largest relative difference
+   (:func:`lighthit.prompt.spectral_tables`), largest relative difference
    of :math:`\mu_t`, :math:`\mu_s` and :math:`v`.
 
 Usage::
@@ -161,11 +161,11 @@ def adaptive(atlas: FirstEntryAtlas) -> None:
 def band_match(data: Path) -> None:
     """Section 5."""
     from lighthit import load_model
-    from lighthit.prompt import _spectral_tables
+    from lighthit.prompt import spectral_tables
     kernel = load_model(data / 'model' / 'bgvd-model.npz').kernel()
     manifest = data / 'tables' / 'first-entry' / 'q1-bands' / 'manifest.json'
     stored = json.loads(manifest.read_text())['tables']
-    computed = _spectral_tables(kernel)
+    computed = spectral_tables(kernel)
     for name in ('mut', 'mus', 'speed'):
         difference = np.max(np.abs(np.asarray(stored[name]) - computed[name]) / np.abs(computed[name]))
         print(f'5. {name}: largest relative difference {difference:.1e}')

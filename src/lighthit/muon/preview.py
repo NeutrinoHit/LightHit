@@ -141,11 +141,11 @@ def acceptance_maximum(kernel):
 
 def check_atlas_optics(atlas, kernel, rtol=1e-9,*,selection_only=False):
     """Refuse an atlas built for other water optics or OM spectral response."""
-    from ..prompt import _spectral_tables
+    from ..prompt import spectral_tables
     stored = atlas.metadata.get('tables')
     if not stored:
         raise ValueError('preview atlas carries no optical tables')
-    tables = _spectral_tables(kernel)
+    tables = spectral_tables(kernel)
     if len(stored['wavelength_nm']) != len(tables['wavelength_nm']):
         raise ValueError(
             f"the muon tables hold {len(stored['wavelength_nm'])} wavelength nodes, the kernel "

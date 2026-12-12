@@ -40,14 +40,14 @@ def main():
         rho, z, beta = template.rho_edges_m, template.z_edges_m, template.beta_nodes
     else:
         import lighthit as lh
-        from lighthit.prompt import _spectral_tables
+        from lighthit.prompt import spectral_tables
         if args.model is not None:
             model=lh.load_model(args.model)
         else:
             import ntsim
             from ntsim.LightTransport import bgvd_model_from_ntsim
             model = bgvd_model_from_ntsim(ntsim.bgvd.Telescope(n_clusters=(1,2,3,4,5)), ntsim.bgvd.Water())
-        tables = _spectral_tables(model.kernel(lh.KernelConfig()))
+        tables = spectral_tables(model.kernel(lh.KernelConfig()))
         g, fingerprint = float(model.medium.g), model.fingerprint
         rho = np.r_[0., np.geomspace(.1, args.extent_m, args.rho_bins)]
         z = np.sinh(np.linspace(-np.arcsinh(args.extent_m), np.arcsinh(args.extent_m), args.z_bins+1))

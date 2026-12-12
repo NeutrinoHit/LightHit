@@ -32,10 +32,10 @@ def optical_kernel(model_path,first_entry_tables):
 
 def contract(kernel,cells,time_step_ns,reference_rho,min_radius,max_time_ns,beta=1.):
     from lighthit.muon.primary_polyline import primary_spectral_quadrature
-    from lighthit.prompt import _spectral_tables
+    from lighthit.prompt import spectral_tables
     local=copy(kernel);local.wavelength=primary_spectral_quadrature(kernel.medium,kernel.detector,order=2,
         wavelength_range_nm=kernel.config.wavelength_range_nm)
-    tables=_spectral_tables(local)
+    tables=spectral_tables(local)
     photon_c=C_VACUUM_M_PER_NS;speed=beta*photon_c
     roots=1/np.sqrt((beta*kernel.medium.phase_index)**2-1)
     root=float(np.mean(roots))

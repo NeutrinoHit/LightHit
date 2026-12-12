@@ -141,7 +141,7 @@ def test_integral_fit_converges_to_original_segment_quadrature(tmp_path):
     pytest.importorskip("numba")
     medium = lh.SpectralMedium([350., 610.], [.08, .05], [.03, .02],
                                 [1.35, 1.335], [1.40, 1.35], g=.9)
-    from glass_tables import build_first_entry_tables
+    from lighthit.examples.glass_tables import build_first_entry_tables
     det = lh.DetectorArray([[5., 0., 0.], [20., 5., 0.], [0., 0., 30.]],
                            [[0., 0., 1.]]*3, .05,
                            lambda x: np.ones_like(x), lambda w: .25*np.ones_like(w),

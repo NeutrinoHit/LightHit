@@ -224,7 +224,7 @@ def packet_first_bounds(elements, receivers_m, areas, tables, constants, *,
                         azimuth_nodes=0,receiver_radius_m=None):
     """All-time Q1 upper bounds, shape (bands, receivers), for one packet.
 
-    ``tables`` are prompt._spectral_tables(kernel); every band's own Cherenkov
+    ``tables`` are prompt.spectral_tables(kernel); every band's own Cherenkov
     threshold is applied to the supplied elements. Infinity marks pairs with
     no supported bound (cone crossing on the line through the receiver).
 

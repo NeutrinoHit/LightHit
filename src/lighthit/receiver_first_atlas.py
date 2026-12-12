@@ -664,7 +664,7 @@ class FirstEntryAtlas:
         Parameters
         ----------
         pencils : dict
-            Pencils of :func:`lighthit.prompt.compress`; their shape
+            Pencils of :func:`lighthit.prompt_pencils.compress`; their shape
             (``_first_entry_shape``) is added on the first call.
         receiver : (3,) array
             OM centre, m.
