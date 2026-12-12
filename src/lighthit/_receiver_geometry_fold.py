@@ -21,8 +21,9 @@ symbol                     name in the code                     unit
 :math:`c_{0..3}`           ``coeff[:, i, m]``, scipy PCHIP      1/m\ :sup:`4..1`
                            layout :math:`D = c_0 s^3 + c_1 s^2
                            + c_2 s + c_3`, :math:`s = S - S_i`
-:math:`\mu_t,\ \mu_s`      ``mu``, ``scatter``                  1/m
-:math:`v`                  ``speed``                            m/ns
+:math:`\mu_t,\ \mu_s`      ``extinction_per_m``,                1/m
+                           ``scattering_per_m``
+:math:`v`                  ``speed_m_per_ns``                   m/ns
 :math:`W`                  ``clock_width``, uniform clock       ns
 :math:`\varphi_n(z)`       :func:`exponential_moments`          1
 =========================  ===================================  ==================
@@ -143,8 +144,8 @@ def exponential_moments(z: float) -> np.ndarray:
 
 
 @njit(cache=True)
-def panel_integral(coeff: np.ndarray, index: int, offset: float, width: float, mu: float, path_start: float,
-                   ramp_top: float, ramp_width: float) -> np.ndarray:
+def panel_integral(coeff: np.ndarray, index: int, offset: float, width: float, extinction_per_m: float,
+                   path_start: float, ramp_top: float, ramp_width: float) -> np.ndarray:
     r"""Step 2: :math:`\int e^{-\mu_t S}\,dD_m` over a piece of panel ``index``, times the ramp if ``ramp_width > 0``.
 
     Parameters
@@ -155,7 +156,7 @@ def panel_integral(coeff: np.ndarray, index: int, offset: float, width: float, m
         Panel :math:`i`.
     offset, width : float
         :math:`o` and :math:`h`: the piece :math:`[S_i + o, S_i + o + h]`, m.
-    mu : float
+    extinction_per_m : float
         :math:`\mu_t`, 1/m.
     path_start : float
         :math:`S_i`, m.
@@ -174,15 +175,15 @@ def panel_integral(coeff: np.ndarray, index: int, offset: float, width: float, m
 
     >>> coeff = np.zeros((4, 1, 1))
     >>> coeff[2, 0, 0] = 1.0
-    >>> panel_integral(coeff=coeff, index=0, offset=0.0, width=2.0, mu=0.0, path_start=0.0, ramp_top=0.0,
+    >>> panel_integral(coeff=coeff, index=0, offset=0.0, width=2.0, extinction_per_m=0.0, path_start=0.0, ramp_top=0.0,
     ...     ramp_width=0.0).tolist()
     [2.0]
-    >>> panel_integral(coeff=coeff, index=0, offset=0.0, width=2.0, mu=0.0, path_start=0.0, ramp_top=2.0,
+    >>> panel_integral(coeff=coeff, index=0, offset=0.0, width=2.0, extinction_per_m=0.0, path_start=0.0, ramp_top=2.0,
     ...     ramp_width=2.0).tolist()
     [1.0]
     """
-    p = exponential_moments(mu * width)
-    scale = np.exp(-mu * (path_start + offset))
+    p = exponential_moments(extinction_per_m * width)
+    scale = np.exp(-extinction_per_m * (path_start + offset))
     out = np.empty(coeff.shape[2])
     for m in range(len(out)):
         a = 3 * coeff[0, index, m]
@@ -200,8 +201,8 @@ def panel_integral(coeff: np.ndarray, index: int, offset: float, width: float, m
 
 
 @njit(cache=True)
-def fold_coefficients(path: np.ndarray, coeff: np.ndarray, mu: float, scatter: float, speed: float,
-                      edges: np.ndarray, clock_width: float) -> FoldedPath:
+def fold_coefficients(path: np.ndarray, coeff: np.ndarray, extinction_per_m: float, scattering_per_m: float,
+                      speed_m_per_ns: float, edges: np.ndarray, clock_width: float) -> FoldedPath:
     r"""Step 3: charge and window-averaged cumulative charge of the attenuated cubic profile.
 
     Parameters
@@ -210,9 +211,9 @@ def fold_coefficients(path: np.ndarray, coeff: np.ndarray, mu: float, scatter: f
         :math:`S_i`, increasing, m.
     coeff : (4, P - 1, M) array
         PCHIP coefficients of :math:`D_m` (scipy layout).
-    mu, scatter : float
+    extinction_per_m, scattering_per_m : float
         :math:`\mu_t` and :math:`\mu_s`, 1/m.
-    speed : float
+    speed_m_per_ns : float
         :math:`v`, m/ns.
     edges : (T,) array
         Time edges :math:`t`, ns, from the emission.
@@ -230,25 +231,27 @@ def fold_coefficients(path: np.ndarray, coeff: np.ndarray, mu: float, scatter: f
 
     >>> coeff = np.zeros((4, 1, 1))
     >>> coeff[2, 0, 0] = 1.0
-    >>> folded = fold_coefficients(path=np.array([0.0, 1.0]), coeff=coeff, mu=0.0, scatter=0.02, speed=0.25,
-    ...     edges=np.array([2.0, 8.0]), clock_width=0.0)
+    >>> folded = fold_coefficients(path=np.array([0.0, 1.0]), coeff=coeff, extinction_per_m=0.0,
+    ...     scattering_per_m=0.02, speed_m_per_ns=0.25, edges=np.array([2.0, 8.0]), clock_width=0.0)
     >>> folded.charge.tolist(), folded.cdf[:, 0].tolist()
     ([0.02], [0.01, 0.02])
     """
     prefix = np.zeros((len(path), coeff.shape[2]))
     for i in range(len(path) - 1):
         prefix[i + 1] = prefix[i] + panel_integral(coeff=coeff, index=i, offset=0., width=path[i + 1] - path[i],
-                                                   mu=mu, path_start=path[i], ramp_top=0., ramp_width=0.)
+                                                   extinction_per_m=extinction_per_m, path_start=path[i], ramp_top=0.,
+                                                   ramp_width=0.)
     cdf = np.zeros((len(edges), coeff.shape[2]))
-    window = clock_width * speed
+    window = clock_width * speed_m_per_ns
     for it in range(len(edges)):
-        high = edges[it] * speed + window / 2
+        high = edges[it] * speed_m_per_ns + window / 2
         low = high - window
         # the full weight below the window
         stop = min(max(low, path[0]), path[-1])
         index = min(np.searchsorted(path, stop, side='right') - 1, len(path) - 2)
-        cdf[it] = prefix[index] + panel_integral(coeff=coeff, index=index, offset=0., width=stop - path[index], mu=mu,
-                                                 path_start=path[index], ramp_top=0., ramp_width=0.)
+        cdf[it] = prefix[index] + panel_integral(coeff=coeff, index=index, offset=0., width=stop - path[index],
+                                                 extinction_per_m=extinction_per_m, path_start=path[index], ramp_top=0.,
+                                                 ramp_width=0.)
         # the ramp inside the window
         if window > 0 and high > path[0] and low < path[-1]:
             start = max(low, path[0])
@@ -257,7 +260,8 @@ def fold_coefficients(path: np.ndarray, coeff: np.ndarray, mu: float, scatter: f
             while index < len(path) - 1 and start < end:
                 finish = min(end, path[index + 1])
                 cdf[it] += panel_integral(coeff=coeff, index=index, offset=start - path[index], width=finish - start,
-                                          mu=mu, path_start=path[index], ramp_top=high - start, ramp_width=window)
+                                          extinction_per_m=extinction_per_m, path_start=path[index],
+                                          ramp_top=high - start, ramp_width=window)
                 start = finish
                 index += 1
-    return FoldedPath(charge=scatter * prefix[-1], cdf=scatter * cdf)
+    return FoldedPath(charge=scattering_per_m * prefix[-1], cdf=scattering_per_m * cdf)

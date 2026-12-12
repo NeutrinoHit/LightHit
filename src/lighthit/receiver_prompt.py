@@ -45,7 +45,8 @@ Method
    optionally with a coarser parent hierarchy, grouped with the full
    settings and read with time bins; the time budget of a band is
    :math:`\epsilon_{band}\,|q| + 10^{-3}|Q|/(B A)`
-   (:data:`BAND_RELATIVE_TOLERANCE`, :data:`COMMON_CHARGE_BUDGET`).
+   (:data:`lighthit.receiver_first_spectral.BAND_RELATIVE_TOLERANCE`,
+   :data:`COMMON_CHARGE_BUDGET`).
 4. **Check of the screening**: if the smallest :math:`\tilde q_1/q_1` of the
    selected OMs, :math:`\kappa`, gives :math:`\kappa m < 1`, the screening
    may have missed OMs; those above
@@ -77,10 +78,14 @@ if TYPE_CHECKING:
     from .transport import TransportKernel
 
 #: Emission-time cell of the screening groups, ns. The charge does not
-#: depend on the emission time; a cell is :math:`\lfloor\tau/\Delta\rfloor`,
-#: so a step longer than any clock leaves two cells, before and after the
-#: clock origin of the OM. ``math.inf`` would merge the two and change the
-#: grouping.
+#: depend on the emission time, so one step longer than any clock is
+#: enough. A cell is :math:`\lfloor\tau/\Delta\rfloor`: with
+#: :math:`\Delta = 10^{300}` a clock :math:`\tau < 0` before the origin of
+#: the OM falls in cell :math:`-1` and :math:`\tau \ge 0` in cell 0. With
+#: :math:`\Delta =` ``math.inf``, :math:`\tau/\Delta` is :math:`-0.0` for
+#: :math:`\tau < 0`, :math:`\lfloor -0.0\rfloor = -0.0` counts as cell 0, and
+#: the two cells merge: the groups, and so the screened charges, change.
+#: The value is kept so that the screening stays as it was.
 CHARGE_ONLY_CLOCK_STEP_NS = 1e300
 
 #: Relative width of the angle cells of the screening, against
@@ -93,15 +98,19 @@ SCREEN_THETA_RATIO = .3
 #: the Poisson error of every OM with fewer photoelectrons.
 COMMON_RELATIVE_TOLERANCE = .002
 
-#: Budget of the bin L1 error of one band, relative to its charge.
-BAND_RELATIVE_TOLERANCE = .003
-
 #: Share of the full-spectrum charge :math:`Q` added to the budget of every
 #: band, divided among the :math:`B` bands: the bands together get at most
-#: :math:`10^{-3} Q` more.
+#: :math:`10^{-3} Q` more, half of :data:`COMMON_RELATIVE_TOLERANCE`.
+#: Chosen by hand. :math:`Q` is the last full-spectrum charge of the OM on
+#: this kernel (``kernel._first_entry_common_charge``): the budget of a band
+#: depends on what the kernel computed before, and is 0 when it computed no
+#: full spectrum for that OM.
 COMMON_CHARGE_BUDGET = .001
 
-#: Margin over the worst ratio of the screening when it is widened (step 4).
+#: Margin over the worst ratio of the screening when it is widened (step 4):
+#: the OMs left at the screening may have a ratio :math:`\tilde q_1/q_1`
+#: below the worst one among the selected OMs; 1.5 still selects them down
+#: to two thirds of it. Chosen by hand, not measured.
 WIDENING_FACTOR = 1.5
 
 #: Smallest ratio of the screening used in step 4: the margin is at most
@@ -129,6 +138,27 @@ class OpticalUnit:
     """
     common: bool
     band: PreparedBand | None
+
+
+@dataclass(frozen=True)
+class OMOrder1:
+    """Order 1 of one OM after the collection area (in :func:`grouped_order1`).
+
+    Attributes
+    ----------
+    index : int
+        The OM.
+    charge : float
+        Charge, pe.
+    bins : (E - 1,) array
+        Time bins, pe; empty for the screening.
+    metadata : dict
+        Numerics of the groups and the lookup.
+    """
+    index: int
+    charge: float
+    bins: np.ndarray
+    metadata: dict
 
 
 @dataclass(frozen=True)
@@ -198,13 +228,11 @@ class FirstEntryPrompt:
         self.geometry = ReceiverGeometry.load(self.directory / 'geometry')
         self.spectral = None
         if (self.directory / 'q1-bands/manifest.json').exists():
-            from .receiver_first_spectral import SpectralFirstEntry, geometry_signature
+            from .receiver_first_spectral import SpectralFirstEntry
             self.spectral = SpectralFirstEntry.load(self.directory / 'q1-bands')
             if self.spectral.radius_m != self.fine.radius_m or self.spectral.g != self.fine.g:
                 raise ValueError('spectral Q1 tables belong to another receiver geometry')
-            if geometry_signature(self.geometry) != self.spectral.metadata['geometry_signature']:
-                raise ValueError('spectral Q1 needs its original geometry reference')
-            self.spectral._geometry_id = id(self.geometry)
+            self.spectral.check_geometry(self.geometry)
         if not np.isclose(self.geometry.g, kernel.medium.g, rtol=0, atol=PHASE_FUNCTION_TOLERANCE):
             raise ValueError('geometry CDF belongs to another phase function')
         R = float(self.fine.radius_m)
@@ -399,7 +427,6 @@ class FirstEntryPrompt:
             metadata['full_spectrum'] = True
         elif unit.band is not None:
             response = self.spectral.sum_groups(**lookup, tables=tables, geometry=self.geometry,
-                                                relative_tolerance=BAND_RELATIVE_TOLERANCE,
                                                 absolute_tolerance=absolute_time_budget, prepared=unit.band)
             metadata.update(response.numerics, partial_spectrum=True, prepared_band=True)
         else:
@@ -494,8 +521,8 @@ def grouped_order1(kernel: TransportKernel, elements: SpectralLightElements, seg
     statistics = {}
     groups_total = 0
 
-    def apply(pencils: dict, targets: np.ndarray, coarse: bool) -> list:
-        """Order 1 of the OMs ``targets``: a list of (OM, charge, bins, metadata), times the area."""
+    def apply(pencils: dict, targets: np.ndarray, coarse: bool) -> list[OMOrder1]:
+        """Order 1 of the OMs ``targets``, times the area."""
         from ._prompt_numba import pencil_shape
         if '_first_entry_shape' not in pencils:
             pencils['_first_entry_shape'] = pencil_shape(pencils['direction'], pencils['major'], pencils['pos_cov'])
@@ -508,12 +535,13 @@ def grouped_order1(kernel: TransportKernel, elements: SpectralLightElements, seg
                                       targets=targets, polynomial=polynomial, config=config, tables=tables)
             if screened is not None:
                 timings['order1_screen_group_lookup_seconds'] = perf_counter() - start
-                return [(int(index), screened.charge[j] * areas[index], np.empty(0),
-                         dict(groups=int(screened.groups[j]), covariance_samples=int(screened.samples[j]),
-                              group_seconds=0., lookup_seconds=0., batched_screen=True))
+                return [OMOrder1(index=int(index), charge=screened.charge[j] * areas[index], bins=np.empty(0),
+                                 metadata=dict(groups=int(screened.groups[j]),
+                                               covariance_samples=int(screened.samples[j]),
+                                               group_seconds=0., lookup_seconds=0., batched_screen=True))
                         for j, index in enumerate(targets)]
 
-        def one(index: int) -> tuple:
+        def one(index: int) -> OMOrder1:
             """Order 1 of one OM, with the time budget of step 3."""
             budget = (COMMON_CHARGE_BUDGET * abs(common_charge[index]) / len(kernel.wavelength.wavelength_nm)
                       / areas[index] if not coarse and areas[index] > 0 else 0.)
@@ -521,13 +549,14 @@ def grouped_order1(kernel: TransportKernel, elements: SpectralLightElements, seg
                                         origin=float(origins[index]), polynomial=polynomial, config=config,
                                         tables=tables, edges=np.empty(0) if coarse else edges, coarse=coarse,
                                         absolute_time_budget=budget, unit=optical_unit)
-            meta = response.metadata
-            if not coarse and meta.get('full_spectrum'):
+            metadata = response.metadata
+            if not coarse and metadata.get('full_spectrum'):
                 common_charge[index] = response.charge * areas[index]
-            if 'bin_l1_bound' in meta:
-                meta['bin_l1_bound_pe'] = meta['bin_l1_bound'] * areas[index]
-                meta['bin_l1_budget_pe'] = meta.get('bin_l1_budget', 0.) * areas[index]
-            return int(index), response.charge * areas[index], response.bins * areas[index], meta
+            if 'bin_l1_bound' in metadata:
+                metadata['bin_l1_bound_pe'] = metadata['bin_l1_bound'] * areas[index]
+                metadata['bin_l1_budget_pe'] = metadata.get('bin_l1_budget', 0.) * areas[index]
+            return OMOrder1(index=int(index), charge=response.charge * areas[index],
+                            bins=response.bins * areas[index], metadata=metadata)
 
         workers = min(len(targets), _thread_count())
         if workers > 1:
@@ -543,14 +572,14 @@ def grouped_order1(kernel: TransportKernel, elements: SpectralLightElements, seg
         pencils = compress_screen(elements, segments, config)
         timings['order1_screen_compress_seconds'] = perf_counter() - stage
         stage = perf_counter()
-        for index, q, _, meta in apply(pencils, work, True):
-            charge[index] = q
-            level[index] = SCREEN_LEVEL
-            groups_total += meta['groups']
+        for om in apply(pencils, work, True):
+            charge[om.index] = om.charge
+            level[om.index] = SCREEN_LEVEL
+            groups_total += om.metadata['groups']
             timings['order1_screen_group_seconds'] = (timings.get('order1_screen_group_seconds', 0.)
-                                                      + meta['group_seconds'])
+                                                      + om.metadata['group_seconds'])
             timings['order1_screen_lookup_seconds'] = (timings.get('order1_screen_lookup_seconds', 0.)
-                                                       + meta['lookup_seconds'])
+                                                       + om.metadata['lookup_seconds'])
         timings['order1_screen_eval_seconds'] = perf_counter() - stage
 
         # 2. selection
@@ -574,12 +603,12 @@ def grouped_order1(kernel: TransportKernel, elements: SpectralLightElements, seg
             pencils['_covariance_tolerance'] = float(config.fine_covariance_tolerance)
         timings['order1_compress_seconds'] = perf_counter() - stage
         stage = perf_counter()
-        for index, q, b, meta in apply(pencils, fine, False):
-            charge[index] = q
-            bins[index] = b
-            level[index] = FULL_LEVEL
-            statistics[str(index)] = meta
-            groups_total += meta['groups']
+        for om in apply(pencils, fine, False):
+            charge[om.index] = om.charge
+            bins[om.index] = om.bins
+            level[om.index] = FULL_LEVEL
+            statistics[str(om.index)] = om.metadata
+            groups_total += om.metadata['groups']
         timings['order1_eval_seconds'] = perf_counter() - stage
 
         # 4. check of the screening
@@ -592,18 +621,18 @@ def grouped_order1(kernel: TransportKernel, elements: SpectralLightElements, seg
                                   & (order0_charge[work] + extra[work] + wider * np.maximum(charge[work], 0.)
                                      >= kernel.config.threshold_pe)]
                 stage = perf_counter()
-                for index, q, b, meta in apply(pencils, candidates, False):
-                    charge[index] = q
-                    bins[index] = b
-                    level[index] = FULL_LEVEL
-                    statistics[str(index)] = meta
-                    groups_total += meta['groups']
+                for om in apply(pencils, candidates, False):
+                    charge[om.index] = om.charge
+                    bins[om.index] = om.bins
+                    level[om.index] = FULL_LEVEL
+                    statistics[str(om.index)] = om.metadata
+                    groups_total += om.metadata['groups']
                 timings['order1_eval_seconds'] += perf_counter() - stage
     metadata = dict(timings=timings, order1_level=level, order1_batch_omission=np.zeros((count, 2)),
                     order1_groups_total=groups_total, order1_receiver_reference='first-entry',
                     order1_surface_numerics=statistics,
-                    order1_oms_with_sources_inside_glass=sorted(int(key) for key, meta in statistics.items()
-                                                                if meta.get('pencils_inside_glass', 0)),
+                    order1_oms_with_sources_inside_glass=sorted(int(key) for key, numerics in statistics.items()
+                                                                if numerics.get('pencils_inside_glass', 0)),
                     order1_screen=dict(enabled=screen, fine_modules=int(np.sum(level == FULL_LEVEL)),
                                        coarse_only_modules=int(np.sum(level == SCREEN_LEVEL))),
                     order1_backward_profile='finite sphere CDF with full arrival moments')

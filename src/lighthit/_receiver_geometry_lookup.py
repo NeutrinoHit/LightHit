@@ -16,7 +16,7 @@ symbol                     name in the code                     unit
 =========================  ===================================  ==================
 :math:`r,\ \theta`         distance and angle of a pencil       m, rad
 :math:`R`                  ``R``, glass radius                  m
-:math:`\rho`               ``rn``, :math:`r/R`                  1
+:math:`\rho`               ``rho``, :math:`r/R`                 1
 :math:`D_m(S)`             geometry profile in glass radii      1
                            (``*_cdf``, ``*_total``,
                            ``hit_entry`` of the geometry)
@@ -73,11 +73,8 @@ from typing import NamedTuple
 import numpy as np
 from numba import njit
 
-from ._receiver_first_lookup import atlas_cell
+from ._receiver_first_lookup import MOMENTS, atlas_cell, bilinear
 from ._receiver_geometry_fold import fold_coefficients
-
-#: Arrival moments of a profile (:data:`lighthit.receiver_first.MOMENT_POWERS`).
-MOMENTS = 10
 
 #: Speed passed to :func:`lighthit._receiver_first_lookup.atlas_cell`; only
 #: the cell is used, not its time map.
@@ -219,7 +216,7 @@ def pchip_coefficients(path: np.ndarray, values: np.ndarray) -> np.ndarray:
 
 
 @njit(cache=True, inline='always')
-def unit_path_width(rn: float, theta: float, g: float) -> float:
+def unit_path_width(rho: float, theta: float, g: float) -> float:
     r"""Path scale :math:`w` of a geometry row, in glass radii.
 
     .. math:: w = 1 + \frac\rho2|\sin\theta|\frac{1 - |g|}{1 + |g|} + \frac\rho4(1 - \cos\theta),
@@ -230,7 +227,7 @@ def unit_path_width(rn: float, theta: float, g: float) -> float:
 
     Parameters
     ----------
-    rn : float
+    rho : float
         :math:`\rho`.
     theta : float
         Angle, rad.
@@ -246,7 +243,75 @@ def unit_path_width(rn: float, theta: float, g: float) -> float:
     >>> unit_path_width(10.0, math.pi, 0.9)
     6.0
     """
-    return 1 + .5 * rn * abs(math.sin(theta)) * (1 - abs(g)) / (1 + abs(g)) + .25 * rn * (1 - math.cos(theta))
+    return 1 + .5 * rho * abs(math.sin(theta)) * (1 - abs(g)) / (1 + abs(g)) + .25 * rho * (1 - math.cos(theta))
+
+
+@njit(cache=True, inline='always')
+def unit_entry_path(rho: float, theta: float) -> float:
+    r"""Step 3: the path :math:`S_e = \rho\cos\theta - \sqrt{1 - \rho^2\sin^2\theta}` to the glass entry, glass radii.
+
+    The compiled twin of :func:`lighthit.receiver_geometry.entry_path`
+    (numpy): the two stay apart because ``np.sin`` and ``math.sin`` may
+    differ in the last bit, and each keeps the numbers of its caller.
+
+    Parameters
+    ----------
+    rho : float
+        :math:`\rho`.
+    theta : float
+        Angle of a hitting pencil, rad.
+
+    Returns
+    -------
+    float
+
+    Example
+    -------
+    >>> unit_entry_path(3.0, 0.0)
+    2.0
+    """
+    impact = rho * math.sin(theta)
+    return rho * math.cos(theta) - math.sqrt(max(0., 1 - impact * impact))
+
+
+@njit(cache=True, inline='always')
+def unit_tail_bound(weight: float, g: float, R: float, scattering: float, extinction: float,
+                    path_end: float) -> float:
+    r"""Step 3: the bound of the light of a missing pencil beyond :math:`S_{end}`.
+
+    .. math::
+        \sum_m |c_m|\,\mu_s\,2\pi p_{max}\,e^{-\mu_t S_{end}}/R, \qquad
+        p_{max} = \frac{1 + |g|}{4\pi(1 - |g|)^2} .
+
+    The compiled twin of :func:`lighthit.receiver_geometry.tail_bound`
+    (numpy): numba and numpy may round :math:`(1 - |g|)^2` differently, so
+    each keeps the numbers of its caller.
+
+    Parameters
+    ----------
+    weight : float
+        :math:`\sum_m |c_m|`.
+    g : float
+        HG asymmetry.
+    R : float
+        Glass radius, m.
+    scattering, extinction : float
+        :math:`\mu_s` and :math:`\mu_t`, 1/m.
+    path_end : float
+        :math:`S_{end}`, m.
+
+    Returns
+    -------
+    float
+        In the unit of :math:`c_m` times 1/m\ :sup:`2`.
+
+    Example
+    -------
+    >>> round(unit_tail_bound(weight=1.0, g=0.0, R=1.0, scattering=1.0, extinction=0.0, path_end=0.0), 12)
+    0.5
+    """
+    phase_max = (1 + abs(g)) / (4 * math.pi * (1 - abs(g)) ** 2)
+    return weight * scattering * 2 * math.pi * phase_max / R * math.exp(-extinction * path_end)
 
 
 @njit(cache=True, inline='always')
@@ -279,10 +344,8 @@ def contracted_row(data: np.ndarray, i: int, j: int, radial_fraction: float, ang
     """
     value = 0.
     for m in range(MOMENTS):
-        value += weights[m] * ((1 - radial_fraction) * ((1 - angular_fraction) * data[i, j, m]
-                                                        + angular_fraction * data[i, j + 1, m])
-                               + radial_fraction * ((1 - angular_fraction) * data[i + 1, j, m]
-                                                    + angular_fraction * data[i + 1, j + 1, m]))
+        value += weights[m] * bilinear(table=data, i=i, j=j, tail=(m,), radial_fraction=radial_fraction,
+                                       angular_fraction=angular_fraction)
     return value * factor
 
 
@@ -290,8 +353,9 @@ def contracted_row(data: np.ndarray, i: int, j: int, radial_fraction: float, ang
 def sum_geometry_groups(radii: np.ndarray, angles: np.ndarray, clocks: np.ndarray, spreads: np.ndarray,
                         moments: np.ndarray, edges: np.ndarray, R: float, g: float, log_radii: np.ndarray,
                         maximum: float, max_excess: float, hit_cdf: np.ndarray, hit_total: np.ndarray,
-                        hit_entry: np.ndarray, miss_cdf: np.ndarray, miss_total: np.ndarray, mu: np.ndarray,
-                        mus: np.ndarray, speed: np.ndarray, s0w: np.ndarray, s2w: np.ndarray) -> GeometryBins:
+                        hit_entry: np.ndarray, miss_cdf: np.ndarray, miss_total: np.ndarray,
+                        extinction_per_m: np.ndarray, scattering_per_m: np.ndarray, speed_m_per_ns: np.ndarray,
+                        s0w: np.ndarray, s2w: np.ndarray) -> GeometryBins:
     r"""Steps 1-3 for the groups of one OM and every band: charge, time bins and tail bound.
 
     Parameters
@@ -311,7 +375,7 @@ def sum_geometry_groups(radii: np.ndarray, angles: np.ndarray, clocks: np.ndarra
         :math:`u_{max}` and :math:`\epsilon_{max}` of the geometry.
     hit_cdf, hit_total, hit_entry, miss_cdf, miss_total : arrays
         Rows of the geometry.
-    mu, mus, speed, s0w, s2w : (B,) arrays
+    extinction_per_m, scattering_per_m, speed_m_per_ns, s0w, s2w : (B,) arrays
         Optics of the bands.
 
     Returns
@@ -342,39 +406,38 @@ def sum_geometry_groups(radii: np.ndarray, angles: np.ndarray, clocks: np.ndarra
         hit = cell.hit
         i = cell.i
         j = cell.j
-        fr = cell.radial_fraction
-        fa = cell.angular_fraction
-        rn = r / R
-        extent = math.sqrt((rn - 1) * (rn + 1)) if hit else rn + max_excess
-        width = unit_path_width(rn, theta, g)
+        radial_fraction = cell.radial_fraction
+        angular_fraction = cell.angular_fraction
+        rho = r / R
+        extent = math.sqrt((rho - 1) * (rho + 1)) if hit else rho + max_excess
+        width = unit_path_width(rho, theta, g)
         cdf = hit_cdf if hit else miss_cdf
         total = hit_total if hit else miss_total
-        impact = rn * math.sin(theta)
-        entry = rn * math.cos(theta) - math.sqrt(max(0., 1 - impact * impact)) if hit else -1.
-        for band in range(len(mu)):
+        entry = unit_entry_path(rho, theta) if hit else -1.
+        for band in range(len(extinction_per_m)):
             weights = moments[group, 0] * s0w[band] + moments[group, 1] * s2w[band]
-            scale = 1 / (rn * R)
+            scale = 1 / (rho * R)
 
             # 2. the contracted profile, the entry inserted
             used = 0
             inserted = False
             for k in range(nodes):
-                path = rn - 1 + width * math.sinh(maximum * k / (nodes - 1))
+                path = rho - 1 + width * math.sinh(maximum * k / (nodes - 1))
                 if path >= extent:
                     break
-                if hit and not inserted and path > entry > rn - 1:
+                if hit and not inserted and path > entry > rho - 1:
                     storage[used] = entry * R
-                    values[used] = contracted_row(data=hit_entry, i=i, j=j, radial_fraction=fr, angular_fraction=fa,
-                                                  weights=weights, factor=scale)
+                    values[used] = contracted_row(data=hit_entry, i=i, j=j, radial_fraction=radial_fraction,
+                                                  angular_fraction=angular_fraction, weights=weights, factor=scale)
                     used += 1
                     inserted = True
                 storage[used] = path * R
-                values[used] = contracted_row(data=cdf[:, :, k, :], i=i, j=j, radial_fraction=fr, angular_fraction=fa,
-                                              weights=weights, factor=scale)
+                values[used] = contracted_row(data=cdf[:, :, k, :], i=i, j=j, radial_fraction=radial_fraction,
+                                              angular_fraction=angular_fraction, weights=weights, factor=scale)
                 used += 1
             storage[used] = extent * R
-            values[used] = contracted_row(data=total, i=i, j=j, radial_fraction=fr, angular_fraction=fa,
-                                          weights=weights, factor=scale)
+            values[used] = contracted_row(data=total, i=i, j=j, radial_fraction=radial_fraction,
+                                          angular_fraction=angular_fraction, weights=weights, factor=scale)
             used += 1
             # nodes that coincide in metres keep the last value
             keep = 1
@@ -389,16 +452,16 @@ def sum_geometry_groups(radii: np.ndarray, angles: np.ndarray, clocks: np.ndarra
             curve = values[:keep]
 
             # 3. the fold of the cubic profile and the tail bound
-            folded = fold_coefficients(path=path, coeff=pchip_coefficients(path, curve), mu=mu[band],
-                                       scatter=mus[band], speed=speed[band], edges=edges - clocks[group],
+            folded = fold_coefficients(path=path, coeff=pchip_coefficients(path, curve),
+                                       extinction_per_m=extinction_per_m[band], scattering_per_m=scattering_per_m[band],
+                                       speed_m_per_ns=speed_m_per_ns[band], edges=edges - clocks[group],
                                        clock_width=spreads[group])
             charge += folded.charge[0]
-            for b in range(len(bins)):
-                bins[b] += folded.cdf[b + 1, 0] - folded.cdf[b, 0]
+            for edge in range(len(bins)):
+                bins[edge] += folded.cdf[edge + 1, 0] - folded.cdf[edge, 0]
             if not hit:
-                phase_max = (1 + abs(g)) / (4 * math.pi * (1 - abs(g)) ** 2)
-                tail += (np.sum(np.abs(weights)) * mus[band] * 2 * math.pi * phase_max / R
-                         * math.exp(-mu[band] * path[-1]))
+                tail += unit_tail_bound(weight=np.sum(np.abs(weights)), g=g, R=R, scattering=scattering_per_m[band],
+                                        extinction=extinction_per_m[band], path_end=path[-1])
     return GeometryBins(charge=charge, bins=bins, tail_bound=tail)
 
 
@@ -429,28 +492,28 @@ def moment_profile(r: float, theta: float, R: float, g: float, log_radii: np.nda
     hit = cell.hit
     i = cell.i
     j = cell.j
-    fr = cell.radial_fraction
-    fa = cell.angular_fraction
-    rn = r / R
-    extent = math.sqrt((rn - 1) * (rn + 1)) if hit else rn + max_excess
-    width = unit_path_width(rn, theta, g)
+    radial_fraction = cell.radial_fraction
+    angular_fraction = cell.angular_fraction
+    rho = r / R
+    extent = math.sqrt((rho - 1) * (rho + 1)) if hit else rho + max_excess
+    width = unit_path_width(rho, theta, g)
     cdf = hit_cdf if hit else miss_cdf
     total = hit_total if hit else miss_total
     nodes = cdf.shape[2]
     paths = np.empty(nodes + 1)
     moments = np.empty((nodes + 1, MOMENTS))
     used = 0
-    scale = 1 / (rn * R)
+    scale = 1 / (rho * R)
     for k in range(nodes + 1):
-        path = rn - 1 + width * math.sinh(maximum * k / (nodes - 1)) if k < nodes else extent
+        path = rho - 1 + width * math.sinh(maximum * k / (nodes - 1)) if k < nodes else extent
         final = path >= extent
         if final:
             path = extent
         paths[used] = path * R
         a = total if final else cdf[:, :, k, :]
         for m in range(MOMENTS):
-            moments[used, m] = scale * ((1 - fr) * ((1 - fa) * a[i, j, m] + fa * a[i, j + 1, m])
-                                        + fr * ((1 - fa) * a[i + 1, j, m] + fa * a[i + 1, j + 1, m]))
+            moments[used, m] = scale * bilinear(table=a, i=i, j=j, tail=(m,), radial_fraction=radial_fraction,
+                                                angular_fraction=angular_fraction)
         if used > 0 and paths[used] == paths[used - 1]:
             if used > 1:
                 moments[used - 1] = moments[used]
@@ -488,20 +551,20 @@ def weighted_profile(r: float, theta: float, R: float, g: float, log_radii: np.n
     hit = cell.hit
     i = cell.i
     j = cell.j
-    fr = cell.radial_fraction
-    fa = cell.angular_fraction
-    rn = r / R
-    extent = math.sqrt((rn - 1) * (rn + 1)) if hit else rn + max_excess
-    width = unit_path_width(rn, theta, g)
+    radial_fraction = cell.radial_fraction
+    angular_fraction = cell.angular_fraction
+    rho = r / R
+    extent = math.sqrt((rho - 1) * (rho + 1)) if hit else rho + max_excess
+    width = unit_path_width(rho, theta, g)
     cdf = hit_cdf if hit else miss_cdf
     total = hit_total if hit else miss_total
     nodes = cdf.shape[2]
     paths = np.empty(nodes + 1)
     values = np.empty((nodes + 1, 1))
     used = 0
-    scale = 1 / (rn * R)
+    scale = 1 / (rho * R)
     for k in range(nodes + 1):
-        path = rn - 1 + width * math.sinh(maximum * k / (nodes - 1)) if k < nodes else extent
+        path = rho - 1 + width * math.sinh(maximum * k / (nodes - 1)) if k < nodes else extent
         final = path >= extent
         if final:
             path = extent
@@ -509,12 +572,12 @@ def weighted_profile(r: float, theta: float, R: float, g: float, log_radii: np.n
         value = 0.
         for m in range(MOMENTS):
             if final:
-                v = ((1 - fr) * ((1 - fa) * total[i, j, m] + fa * total[i, j + 1, m])
-                     + fr * ((1 - fa) * total[i + 1, j, m] + fa * total[i + 1, j + 1, m]))
+                row = bilinear(table=total, i=i, j=j, tail=(m,), radial_fraction=radial_fraction,
+                               angular_fraction=angular_fraction)
             else:
-                v = ((1 - fr) * ((1 - fa) * cdf[i, j, k, m] + fa * cdf[i, j + 1, k, m])
-                     + fr * ((1 - fa) * cdf[i + 1, j, k, m] + fa * cdf[i + 1, j + 1, k, m]))
-            value += weights[m] * scale * v
+                row = bilinear(table=cdf, i=i, j=j, tail=(k, m), radial_fraction=radial_fraction,
+                               angular_fraction=angular_fraction)
+            value += weights[m] * scale * row
         values[used, 0] = value
         if used > 0 and paths[used] == paths[used - 1]:
             if used > 1:
@@ -527,8 +590,8 @@ def weighted_profile(r: float, theta: float, R: float, g: float, log_radii: np.n
 
 
 @njit(cache=True, nogil=True)
-def fold_linear_moments(path: np.ndarray, moments: np.ndarray, mu: float, scatter: float, speed: float,
-                        edges: np.ndarray) -> LinearFold:
+def fold_linear_moments(path: np.ndarray, moments: np.ndarray, extinction_per_m: float, scattering_per_m: float,
+                        speed_m_per_ns: float, edges: np.ndarray) -> LinearFold:
     r"""Step 4: exact attenuation of a cumulative profile linear between its nodes.
 
     Parameters
@@ -537,9 +600,9 @@ def fold_linear_moments(path: np.ndarray, moments: np.ndarray, mu: float, scatte
         Increasing path nodes, m.
     moments : (P, M) array
         Profile at the nodes, 1/m.
-    mu, scatter : float
+    extinction_per_m, scattering_per_m : float
         :math:`\mu_t` and :math:`\mu_s`, 1/m.
-    speed : float
+    speed_m_per_ns : float
         :math:`v`, m/ns.
     edges : (T,) array
         Time edges from the emission, ns.
@@ -552,34 +615,35 @@ def fold_linear_moments(path: np.ndarray, moments: np.ndarray, mu: float, scatte
     -------
     :math:`D = S` on [0, 1] without attenuation:
 
-    >>> folded = fold_linear_moments(path=np.array([0.0, 1.0]), moments=np.array([[0.0], [1.0]]), mu=0.0,
-    ...     scatter=0.02, speed=0.25, edges=np.array([2.0, 8.0]))
+    >>> folded = fold_linear_moments(path=np.array([0.0, 1.0]), moments=np.array([[0.0], [1.0]]), extinction_per_m=0.0,
+    ...     scattering_per_m=0.02, speed_m_per_ns=0.25, edges=np.array([2.0, 8.0]))
     >>> folded.charge.tolist(), folded.cdf[:, 0].tolist()
     ([0.02], [0.01, 0.02])
     """
     prefix = np.zeros_like(moments)
     for i in range(len(path) - 1):
         width = path[i + 1] - path[i]
-        z = mu * width
-        weight = math.exp(-mu * path[i]) * (-math.expm1(-z) / z if z > 0 else 1.)
+        z = extinction_per_m * width
+        weight = math.exp(-extinction_per_m * path[i]) * (-math.expm1(-z) / z if z > 0 else 1.)
         for m in range(moments.shape[1]):
             prefix[i + 1, m] = prefix[i, m] + weight * (moments[i + 1, m] - moments[i, m])
     cdf = np.empty((len(edges), moments.shape[1]))
     for j in range(len(edges)):
-        stop = edges[j] * speed
+        stop = edges[j] * speed_m_per_ns
         if stop <= path[0]:
             cdf[j, :] = 0.
             continue
         if stop >= path[-1]:
-            cdf[j, :] = scatter * prefix[-1]
+            cdf[j, :] = scattering_per_m * prefix[-1]
             continue
         i = min(np.searchsorted(path, stop, side='right') - 1, len(path) - 2)
         width = stop - path[i]
-        z = mu * width
-        weight = math.exp(-mu * path[i]) * (-math.expm1(-z) / mu if mu > 0 else width) / (path[i + 1] - path[i])
+        z = extinction_per_m * width
+        weight = (math.exp(-extinction_per_m * path[i])
+                  * (-math.expm1(-z) / extinction_per_m if extinction_per_m > 0 else width) / (path[i + 1] - path[i]))
         for m in range(moments.shape[1]):
-            cdf[j, m] = scatter * (prefix[i, m] + weight * (moments[i + 1, m] - moments[i, m]))
-    return LinearFold(charge=scatter * prefix[-1], cdf=cdf)
+            cdf[j, m] = scattering_per_m * (prefix[i, m] + weight * (moments[i + 1, m] - moments[i, m]))
+    return LinearFold(charge=scattering_per_m * prefix[-1], cdf=cdf)
 
 
 @njit(cache=True, inline='always')
@@ -629,7 +693,8 @@ def sum_linear_pencils(radii: np.ndarray, angles: np.ndarray, clocks: np.ndarray
                        direction: np.ndarray, basis_x: np.ndarray, looks: np.ndarray, polynomial: np.ndarray,
                        edges: np.ndarray, R: float, g: float, log_radii: np.ndarray, maximum: float,
                        max_excess: float, hit_cdf: np.ndarray, hit_total: np.ndarray, miss_cdf: np.ndarray,
-                       miss_total: np.ndarray, mu: float, mus: float, speed: float) -> LookCharges:
+                       miss_total: np.ndarray, extinction_per_m: float, scattering_per_m: float,
+                       speed_m_per_ns: float) -> LookCharges:
     r"""Step 4 for the pencils of a track segment at one receiver, every look at once.
 
     All looks share the position and the clock of the receiver; the
@@ -651,7 +716,7 @@ def sum_linear_pencils(radii: np.ndarray, angles: np.ndarray, clocks: np.ndarray
         Time edges, ns.
     R, g, log_radii, maximum, max_excess, hit_cdf, hit_total, miss_cdf, miss_total
         As in :func:`sum_geometry_groups`.
-    mu, mus, speed : float
+    extinction_per_m, scattering_per_m, speed_m_per_ns : float
         Optics of one band.
 
     Returns
@@ -679,8 +744,9 @@ def sum_linear_pencils(radii: np.ndarray, angles: np.ndarray, clocks: np.ndarray
             profile = weighted_profile(r=r, theta=theta, R=R, g=g, log_radii=log_radii, maximum=maximum,
                                        max_excess=max_excess, hit_cdf=hit_cdf, hit_total=hit_total,
                                        miss_cdf=miss_cdf, miss_total=miss_total, weights=from_weights[0])
-            folded = fold_linear_moments(path=profile.path_m, moments=profile.values, mu=mu, scatter=mus,
-                                         speed=speed, edges=edges - clocks[ray])
+            folded = fold_linear_moments(path=profile.path_m, moments=profile.values, extinction_per_m=extinction_per_m,
+                                         scattering_per_m=scattering_per_m, speed_m_per_ns=speed_m_per_ns,
+                                         edges=edges - clocks[ray])
             charge[0] += folded.charge[0]
             for t in range(len(edges) - 1):
                 bins[0, t] += folded.cdf[t + 1, 0] - folded.cdf[t, 0]
@@ -688,7 +754,8 @@ def sum_linear_pencils(radii: np.ndarray, angles: np.ndarray, clocks: np.ndarray
         profile = moment_profile(r=r, theta=theta, R=R, g=g, log_radii=log_radii, maximum=maximum,
                                  max_excess=max_excess, hit_cdf=hit_cdf, hit_total=hit_total, miss_cdf=miss_cdf,
                                  miss_total=miss_total)
-        folded = fold_linear_moments(path=profile.path_m, moments=profile.moments, mu=mu, scatter=mus, speed=speed,
+        folded = fold_linear_moments(path=profile.path_m, moments=profile.moments, extinction_per_m=extinction_per_m,
+                                     scattering_per_m=scattering_per_m, speed_m_per_ns=speed_m_per_ns,
                                      edges=edges - clocks[ray])
         for j in range(len(looks)):
             for m in range(MOMENTS):

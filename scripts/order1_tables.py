@@ -1,4 +1,4 @@
-"""Cost and accuracy of the order-1 tables of the glass: the measurements quoted in their docstrings and docs.
+r"""Cost and accuracy of the order-1 tables of the glass: the measurements quoted in their docstrings and docs.
 
 Prints, in the synthetic water of :func:`lighthit.medium.synthetic_medium`
 (one band, the isotropic Cherenkov field, a glass of 0.216 m):
@@ -11,9 +11,10 @@ Prints, in the synthetic water of :func:`lighthit.medium.synthetic_medium`
    and :math:`3e^{0.05}` m (the radial step of the glass bundle) against
    direct profiles (:func:`lighthit.receiver_first.first_entry_profile` and
    :func:`lighthit.receiver_first_fold.fold_first_entry`, 256 path nodes)
-   at the middle radius and at angles between the angular rows: the
-   relative error of the charge and the L1 error of 1 ns bins over the
-   charge, largest over the angles, for each branch.
+   halfway between angular rows, in six cells of each branch: the relative
+   error of the charge at the radial row 3 m (angular interpolation only)
+   and halfway between the radial rows; then, halfway, the largest error of
+   the charge and of 1 ns bins (L1 over the charge).
 3. **Path nodes**: rows with ``path_nodes`` 128 (the default) against 256
    (the glass bundle), largest relative change of the charge over the rows
    of one radius, for each branch.
@@ -21,14 +22,24 @@ Prints, in the synthetic water of :func:`lighthit.medium.synthetic_medium`
    atlas of section 2, 1000 random groups: the bound of the bin L1 error
    against the actual difference from the fine grid, relative to the
    charge.
+5. **Band match** (only with ``LIGHTHIT_DATA`` set to the glass bundle):
+   the optics of the bands stored with the band tables
+   (``tables/first-entry/q1-bands/manifest.json``) against those the
+   kernel of the bundle model computes again
+   (:func:`lighthit.prompt._spectral_tables`), largest relative difference
+   of :math:`\mu_t`, :math:`\mu_s` and :math:`v`.
 
 Usage::
 
     python scripts/order1_tables.py
+    LIGHTHIT_DATA=... python scripts/order1_tables.py
 """
 from __future__ import annotations
 
+import json
+import os
 import timeit
+from pathlib import Path
 
 import numpy as np
 
@@ -97,25 +108,28 @@ def direct(r: float, theta: float, edges: np.ndarray, *, hit: bool):
 def interpolation(atlas: FirstEntryAtlas) -> None:
     """Section 2."""
     R = atlas.radius_m
-    r = float(np.sqrt(RADII[0] * RADII[1]))
-    edges = (r - R) / WATER.speed_m_per_ns + np.arange(-1.0, 120.0, 1.0)
-    alpha = np.arcsin(R / r)
+    middle = float(np.sqrt(RADII[0] * RADII[1]))
     for branch in BRANCHES:
         count = atlas.config.hit_nodes if branch == 'hit' else atlas.config.miss_nodes
-        charge_error = 0.0
-        bin_error = 0.0
+        largest = dict(charge=0.0, bins=0.0)
         for j in np.linspace(0, count - 2, 6).astype(int):
             x = (j + 0.5) / (count - 1)
-            theta = row_direction(r=r, R=R, branch=branch, x=x).theta
-            if branch == 'hit' and theta >= alpha:
-                continue
-            pencil = atlas.moments(r, theta, edges)
-            charge = pencil.charge[0, 0]
-            bins = np.diff(pencil.cdf[:, 0, 0])
-            reference_charge, reference_bins = direct(r, theta, edges, hit=branch == 'hit')
-            charge_error = max(charge_error, abs(charge / reference_charge - 1))
-            bin_error = max(bin_error, np.abs(bins - reference_bins).sum() / reference_charge)
-        print(f'2. {branch}: charge {charge_error:.1e}, bins (L1 over the charge) {bin_error:.1e}')
+            errors = []
+            for r in (float(RADII[0]), middle):
+                theta = row_direction(r=r, R=R, branch=branch, x=x).theta
+                edges = (r - R) / WATER.speed_m_per_ns + np.arange(-1.0, 120.0, 1.0)
+                pencil = atlas.moments(r, theta, edges)
+                reference_charge, reference_bins = direct(r, theta, edges, hit=branch == 'hit')
+                charge_error = abs(pencil.charge[0, 0] / reference_charge - 1)
+                bin_error = np.abs(np.diff(pencil.cdf[:, 0, 0]) - reference_bins).sum() / reference_charge
+                errors.append(charge_error)
+                if r == middle:
+                    largest['charge'] = max(largest['charge'], charge_error)
+                    largest['bins'] = max(largest['bins'], bin_error)
+            print(f'2. {branch} cell {j} (x = {x:.4f}, theta = {theta:.4f} rad): charge error '
+                  f'{errors[0]:.1e} at the radial row, {errors[1]:.1e} halfway between the rows')
+        print(f'2. {branch}: largest halfway, charge {largest["charge"]:.1e}, '
+              f'bins (L1 over the charge) {largest["bins"]:.1e}')
 
 
 def path_nodes() -> None:
@@ -144,12 +158,27 @@ def adaptive(atlas: FirstEntryAtlas) -> None:
               f'actual {actual:.1e}, fine groups {response.numerics["fine_groups"]}')
 
 
+def band_match(data: Path) -> None:
+    """Section 5."""
+    from lighthit import load_model
+    from lighthit.prompt import _spectral_tables
+    kernel = load_model(data / 'model' / 'bgvd-model.npz').kernel()
+    manifest = data / 'tables' / 'first-entry' / 'q1-bands' / 'manifest.json'
+    stored = json.loads(manifest.read_text())['tables']
+    computed = _spectral_tables(kernel)
+    for name in ('mut', 'mus', 'speed'):
+        difference = np.max(np.abs(np.asarray(stored[name]) - computed[name]) / np.abs(computed[name]))
+        print(f'5. {name}: largest relative difference {difference:.1e}')
+
+
 def main() -> None:
     atlas = default_atlas()
     row_and_lookup(atlas)
     interpolation(atlas)
     path_nodes()
     adaptive(atlas)
+    if os.environ.get('LIGHTHIT_DATA'):
+        band_match(Path(os.environ['LIGHTHIT_DATA']))
 
 
 if __name__ == '__main__':

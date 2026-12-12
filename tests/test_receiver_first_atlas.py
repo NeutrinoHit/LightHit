@@ -228,7 +228,11 @@ def test_source_width_uses_cubature_without_changing_emitted_photon_mass(atlas):
     from lighthit._prompt_numba import pencil_shape
     from lighthit.receiver_first_atlas import normal_rule
     from lighthit.prompt import PromptConfig
-    p=_pencils([0.],variance=.001);cfg=PromptConfig();x,w=normal_rule(3)
+    p=_pencils([0.],variance=.001)
+    cfg=PromptConfig()
+    rule=normal_rule(3)
+    x=rule.nodes
+    w=rule.weights
     shape=pencil_shape(p['direction'],p['major'],p['pos_cov'])
     out=pencil_groups(receiver=np.array([0.,0.,3.08]),look=np.array([0.,0.,1.]),origin=0.,
         position=p['position'],direction=p['direction'],w0=p['w0'],w2=p['w2'],clocks=p['time'],

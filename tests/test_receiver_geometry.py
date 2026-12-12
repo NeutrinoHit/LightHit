@@ -15,7 +15,8 @@ def test_exponential_polynomial_fold_and_positive_clock_ramps():
     curve=PchipInterpolator(paths,cdf,axis=0);edges=np.arange(2.,26.,.3)
     for mu in [.0001,.2,10.]:
         for width in [0.,1e-7,.8,8.]:
-            folded=fold_coefficients(path=paths,coeff=curve.c,mu=mu,scatter=.02,speed=.22,edges=edges,
+            folded=fold_coefficients(path=paths,coeff=curve.c,extinction_per_m=mu,scattering_per_m=.02,
+                speed_m_per_ns=.22,edges=edges,
                 clock_width=width)
             charge=folded.charge
             value=folded.cdf
@@ -115,7 +116,7 @@ def test_orientation_linear_panels_match_refined_moment_folds(geometry):
         looks=looks,polynomial=poly,edges=edges,R=R,g=geometry.g,log_radii=np.log(geometry.radii_unit*R),
         maximum=geometry.path_u_max,max_excess=geometry.max_excess_unit,hit_cdf=geometry.hit_cdf,
         hit_total=geometry.hit_total,miss_cdf=geometry.miss_cdf,miss_total=geometry.miss_total,
-        mu=.1,mus=.02,speed=.22)
+        extinction_per_m=.1,scattering_per_m=.02,speed_m_per_ns=.22)
     q=response.charge
     b=response.bins
     reference=geometry.fold(r,theta,SphereSurface(R),extinction_per_m=.1,scattering_per_m=.02,

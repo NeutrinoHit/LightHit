@@ -8,7 +8,7 @@ direction of the OM, the water and the spectrum. One row of the glass
 profile and its fold take milliseconds; an event has millions of pencil
 groups. The atlas stores the folded rows once, on a grid of :math:`r` and
 :math:`\theta`, and an event reads them: in the synthetic water one row takes
-4.3 ms, the lookup of one group with 80 time bins 7.7 us
+3.9 ms, the lookup of one group with 80 time bins 6.8 us
 (``python scripts/order1_tables.py``, section 1, 2026-12-12).
 
 Notation
@@ -25,9 +25,9 @@ symbol                     name in the code                     unit
 :math:`u_{max}`            ``metadata['time_u_max']``           1
 :math:`f,\ m`              Cherenkov field (0, 2) and arrival   1
                            moment (10)
-:math:`Q_{fm}`             ``*_charge[i, j, f, m]``             m
-:math:`F_{fm}(u_k)`        ``*_cdf[i, j, k, f, m]``             m
-:math:`I_{fm}(u_k)`        ``*_integral[i, j, k, f, m]``        m
+:math:`Q_{fm}`             ``*_charge[i, j, f, m]``             1
+:math:`F_{fm}(u_k)`        ``*_cdf[i, j, k, f, m]``             1
+:math:`I_{fm}(u_k)`        ``*_integral[i, j, k, f, m]``        1
 :math:`\sigma_f(r)`        :func:`lighthit.receiver_first_rows.spectral_scale`  1/m\ :sup:`2`
 =========================  ===================================  ==================
 
@@ -89,8 +89,8 @@ from typing import TYPE_CHECKING, Callable
 import numpy as np
 
 from .receiver import SphereSurface
-from .receiver_first_rows import (BRANCHES, MOMENTS, atlas_row, bilinear_rows, checked_radii, glass_radius,
-                                  miss_path_extent, optical_tables, profile_at_times, row_direction,
+from .receiver_first_rows import (BRANCHES, MOMENTS, QuadratureRule, atlas_row, bilinear_rows, checked_radii,
+                                  glass_radius, miss_path_extent, optical_tables, profile_at_times, row_direction,
                                   shared_time_extent, spectral_scale, table_cell, time_map, time_primitive,
                                   window_average)
 
@@ -114,9 +114,13 @@ class FirstEntryAtlasConfig:
     """Resolution of the atlas.
 
     The defaults, in the synthetic water at radii a factor :math:`e^{0.05}`
-    apart, read a pencil between the rows within 1.8e-3 of its charge (hit)
-    and 1.6e-2 (miss), in the charge and in the L1 norm of 1 ns bins, against
-    its direct profile (``python scripts/order1_tables.py``, section 2).
+    apart, read a pencil halfway between the rows within 1.8e-3 of its
+    charge (hit) and, on the miss branch, within 2.2e-3 except in the first
+    cell next to the edge of the glass, where the error is 1.6e-2; that one
+    comes from the angular interpolation (1.5e-2 already at a radial row).
+    The same holds for the L1 norm of 1 ns bins. Measured against the
+    direct profile in six cells of each branch
+    (``python scripts/order1_tables.py``, section 2).
 
     Attributes
     ----------
@@ -138,7 +142,8 @@ class FirstEntryAtlasConfig:
         against 8 is measured).
     tail_relative_bound : float
         Largest light beyond :math:`S_{max}` of a missing pencil, relative
-        to a lower bound of its charge (step 2); it sets :math:`S_{max}`,
+        to a lower bound of its charge (step 2 of
+        :mod:`lighthit.receiver_first_rows`); it sets :math:`S_{max}`,
         so it costs only path nodes, and 1e-8 is far below every other
         error of order 1.
     """
@@ -240,7 +245,7 @@ class ThetaCells:
 # ---------------------------------------------------------------------------
 
 @lru_cache(maxsize=8)
-def normal_rule(order: int) -> tuple:
+def normal_rule(order: int) -> QuadratureRule:
     r"""Gauss-Hermite rule of the standard normal: :math:`\langle f\rangle \approx \sum_k w_k f(x_k)`.
 
     From the physicists' rule :math:`(y_k, h_k)` of the weight
@@ -255,17 +260,17 @@ def normal_rule(order: int) -> tuple:
 
     Returns
     -------
-    tuple of two (order,) arrays
+    QuadratureRule
         Nodes :math:`x_k` and weights :math:`w_k`; the weights add to 1.
 
     Example
     -------
-    >>> nodes, weights = normal_rule(3)
-    >>> nodes.round(6).tolist(), round(float(weights @ nodes**2), 12)
+    >>> rule = normal_rule(3)
+    >>> rule.nodes.round(6).tolist(), round(float(rule.weights @ rule.nodes**2), 12)
     ([-1.732051, 0.0, 1.732051], 1.0)
     """
     nodes, weights = np.polynomial.hermite.hermgauss(order)
-    return nodes * np.sqrt(2.), weights / np.sqrt(np.pi)
+    return QuadratureRule(nodes=nodes * np.sqrt(2.), weights=weights / np.sqrt(np.pi))
 
 
 @lru_cache(maxsize=8)
@@ -321,11 +326,12 @@ class FirstEntryAtlas:
     config : FirstEntryAtlasConfig
         Resolution.
     hit_charge, miss_charge : (I, J, 2, 10) arrays
-        :math:`Q_{fm}` of the two branches, m.
+        :math:`Q_{fm}` of the two branches, dimensionless (charge per
+        photon in 1/m\ :sup:`2` over :math:`\sigma_f`).
     hit_cdf, miss_cdf : (I, J, K, 2, 10) arrays
-        :math:`F_{fm}(u_k)`, m.
+        :math:`F_{fm}(u_k)`, dimensionless.
     hit_integral, miss_integral : (I, J, K, 2, 10) arrays
-        :math:`I_{fm}(u_k)`, m.
+        :math:`I_{fm}(u_k)`, dimensionless.
     metadata : dict
         ``schema``, ``time_u_max`` (:math:`u_{max}`),
         ``maximum_path_extent_m``, ``maximum_scaled_tail_bound``, ``rows``,
@@ -350,7 +356,7 @@ class FirstEntryAtlas:
               config: FirstEntryAtlasConfig | None = None, receiver: int = 0,
               progress: Callable[[int, int], None] | None = None,
               time_u_max: float | None = None) -> FirstEntryAtlas:
-        r"""Build the atlas (steps 1-6 of the module docstring).
+        r"""Build the atlas (steps 1-3 of the module docstring).
 
         Parameters
         ----------
@@ -391,12 +397,13 @@ class FirstEntryAtlas:
         radii = checked_radii(radii_m, R)
         if not np.isfinite(g) or abs(g) >= 1:
             raise ValueError('finite HG g in (-1,1) required')
+        # 1. optics and radii (above)
         began = perf_counter()
         total = len(radii) * (config.hit_nodes + config.miss_nodes)
         done = 0
         largest_tail = 0.
 
-        # 3. one time coordinate for all rows
+        # 2. one time grid for all rows
         maximum_extent = max(miss_path_extent(r=r, R=R, g=g, tables=tables, relative=config.tail_relative_bound)
                              for r in radii)
         required = shared_time_extent(maximum_extent, R, tables)
@@ -405,7 +412,7 @@ class FirstEntryAtlas:
             raise ValueError('shared time coordinate does not cover the declared path extent')
         u_grid = np.linspace(0., u_max, config.time_nodes)
 
-        # 1-5. the folded rows of both branches
+        # 3. the folded rows of both branches, then their primitive in u
         data = {}
         for branch in BRANCHES:
             count = config.hit_nodes if branch == 'hit' else config.miss_nodes
@@ -421,7 +428,6 @@ class FirstEntryAtlas:
                     done += 1
                     if progress is not None:
                         progress(done, total)
-            # 6. the primitive in u for clock windows
             data[branch + '_charge'] = charge
             data[branch + '_cdf'] = cdf
             data[branch + '_integral'] = time_primitive(cdf, u_max)
@@ -475,7 +481,7 @@ class FirstEntryAtlas:
         if not np.isfinite(clock_width_ns) or clock_width_ns < 0:
             raise ValueError('finite nonnegative source clock width required')
 
-        # 7. the cell
+        # reading, steps 7-9 of lighthit.receiver_first_rows; 7. the cell
         cell = table_cell(radii_m=self.radii_m, R=self.radius_m, r=r, theta=theta,
                           angular_rows=dict(hit=self.hit_charge.shape[1], miss=self.miss_charge.shape[1]))
         scale = spectral_scale(r, self.radius_m, self.tables)
@@ -486,14 +492,16 @@ class FirstEntryAtlas:
             return AtlasMoments(charge=charge, cdf=np.zeros((0, 2, MOMENTS)))
 
         # 9. the profile at the edges, or averaged over the clock window
-        rows = time_map(r=r, R=self.radius_m, theta=theta, g=self.g, speed_max=float(np.max(self.tables['speed'])))
+        time_axis = time_map(r=r, R=self.radius_m, theta=theta, g=self.g,
+                             speed_max=float(np.max(self.tables['speed'])))
         row = bilinear_rows(getattr(self, cell.branch + '_cdf'), cell)
         u_max = self.metadata['time_u_max']
         if clock_width_ns == 0:
-            cdf = profile_at_times(row=row, times=time, rows=rows, u_max=u_max) * scale[None, :, None]
+            cdf = profile_at_times(row=row, times=time, time_axis=time_axis, u_max=u_max) * scale[None, :, None]
         else:
             prefix = bilinear_rows(getattr(self, cell.branch + '_integral'), cell)
-            cdf = (window_average(row=row, prefix=prefix, times=time, window_ns=clock_width_ns, rows=rows, u_max=u_max)
+            cdf = (window_average(row=row, prefix=prefix, times=time, window_ns=clock_width_ns, time_axis=time_axis,
+                                  u_max=u_max)
                    * scale[None, :, None])
         return AtlasMoments(charge=charge, cdf=cdf)
 
@@ -724,7 +732,9 @@ class FirstEntryAtlas:
         if shape is None:
             shape = pencil_shape(pencils['direction'], pencils['major'], pencils['pos_cov'])
             pencils['_first_entry_shape'] = shape
-        nodes, weights = normal_rule(covariance_order)
+        rule = normal_rule(covariance_order)
+        nodes = rule.nodes
+        weights = rule.weights
         cells = theta_cells(float(config.merge_theta_min), float(config.merge_theta_ratio))
         selected_indices = None if selected is None else np.flatnonzero(np.asarray(selected, bool)).astype(np.int64)
         hierarchy = pencils.get('hierarchy_parent') if selected is None else None
@@ -935,9 +945,7 @@ class FirstEntryAtlas:
         ``tests/test_receiver_first_atlas.py`` builds four radii on two
         workers and compares with :meth:`build`.
         """
-        from concurrent.futures import ProcessPoolExecutor, as_completed
-        from multiprocessing import get_context
-        from ._table_checkpoint import JoinedArrays, radial_blocks
+        from ._table_checkpoint import JoinedArrays, radial_blocks, run_blocks
         config = config or FirstEntryAtlasConfig()
         tables = optical_tables(tables)
         if not isinstance(surface, SphereSurface) or surface.radius_m.ndim != 0:
@@ -1007,14 +1015,7 @@ class FirstEntryAtlas:
                 account(number, joined.metadata(number))
             else:
                 pending.append(number)
-        if workers == 1:
-            for number in pending:
-                merge(number, build_radial_block(arguments[number]))
-        else:
-            with ProcessPoolExecutor(max_workers=workers, mp_context=get_context('spawn')) as pool:
-                futures = {pool.submit(build_radial_block, arguments[number]): number for number in pending}
-                for future in as_completed(futures):
-                    merge(futures[future], future.result())
+        run_blocks(build=build_radial_block, arguments=arguments, pending=pending, workers=workers, merge=merge)
         for array in arrays.values():
             array.flush()
         np.save(output / 'radii_m.npy', radii, allow_pickle=False)
@@ -1051,16 +1052,12 @@ def builder_fingerprint() -> str:
     >>> len(builder_fingerprint())
     64
     """
-    import inspect
     from . import _receiver_first_numba, receiver_first, receiver_first_fold
-    digest = hashlib.sha256()
-    for module in (receiver_first, receiver_first_fold, _receiver_first_numba):
-        digest.update(Path(module.__file__).read_bytes())
-    for function in (FirstEntryAtlas.build, atlas_row, row_direction, miss_path_extent, time_map,
-                     shared_time_extent, spectral_scale, time_primitive):
-        digest.update(inspect.getsource(function).encode())
-    digest.update(np.__version__.encode())
-    return digest.hexdigest()
+    from ._table_checkpoint import source_fingerprint
+    files = [module.__file__ for module in (receiver_first, receiver_first_fold, _receiver_first_numba)]
+    functions = (FirstEntryAtlas.build, atlas_row, row_direction, miss_path_extent, time_map, shared_time_extent,
+                 spectral_scale, time_primitive)
+    return source_fingerprint(files, functions, numpy_version=True)
 
 
 def build_radial_block(arguments: dict) -> dict:

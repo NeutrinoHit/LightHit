@@ -14,12 +14,16 @@ rows in time                :func:`row_profiles`: the cumulative charge of
                             some rows against the time
 charge table                :func:`charge_table`: the charge of the rows
                             against the angle, at every radius
+clock primitive             :func:`clock_primitive`: a profile and its
+                            average over a uniform clock window
 interpolation               :func:`interpolation_error`: the lookup between
                             the rows against direct profiles
 coarse time grid            :func:`coarse_time_grid`: a fine profile, its
                             coarse grid and the difference
 geometry fold               :func:`geometry_fold`: a geometry profile and its
                             attenuated fold in one band
+band tables                 :func:`band_tables`: the charge of the rows of
+                            every band against the angle
 ==========================  ==================================================
 """
 from __future__ import annotations
@@ -28,27 +32,39 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
-from ..receiver_first_rows import row_direction, spectral_scale
+from ..receiver_first_rows import BRANCHES, miss_path_extent, row_direction, spectral_scale, time_map
 from . import new_axes
 
 if TYPE_CHECKING:
     from matplotlib.axes import Axes
     from matplotlib.figure import Figure
 
-    from ..receiver_first_atlas import FirstEntryAtlas
+    from ..receiver import SphereSurface
+    from ..receiver_first_adaptive import AdaptiveFirstEntry
+    from ..receiver_first_atlas import FirstEntryAtlas, FirstEntryAtlasConfig
+    from ..receiver_first_spectral import SpectralFirstEntry
     from ..receiver_geometry import GeometryFold, GeometryProfile
 
+#: Path nodes of the direct profiles of :func:`interpolation_error`: twice
+#: the default of the atlas, whose rows change by 1.3e-6 of the charge from
+#: 128 to 256 nodes (``scripts/order1_tables.py``, section 3).
+DIRECT_PATH_NODES = 256
 
-def row_directions(r_m: float, radius_m: float, *, hit_nodes: int, miss_nodes: int,
-                   ax: Axes | None = None) -> Figure:
+#: Relative tail left beyond the path of a direct miss profile
+#: (:func:`lighthit.receiver_first_rows.miss_path_extent`); chosen by hand,
+#: far below the errors drawn.
+DIRECT_TAIL = 1e-8
+
+
+def row_directions(config: FirstEntryAtlasConfig, *, r_m: float, radius_m: float, ax: Axes | None = None) -> Figure:
     r"""Row directions: :math:`\theta(x)` of the angular rows of both branches at the distance :math:`r`.
 
     Parameters
     ----------
+    config : FirstEntryAtlasConfig
+        Its ``hit_nodes`` and ``miss_nodes``.
     r_m, radius_m : float
         :math:`r` and :math:`R`, m.
-    hit_nodes, miss_nodes : int
-        Angular rows of the two branches.
     ax : matplotlib axes, optional
 
     Returns
@@ -57,11 +73,12 @@ def row_directions(r_m: float, radius_m: float, *, hit_nodes: int, miss_nodes: i
 
     Example
     -------
-    >>> len(row_directions(3.0, 0.216, hit_nodes=3, miss_nodes=5).axes)
+    >>> from lighthit.receiver_first_atlas import FirstEntryAtlasConfig
+    >>> len(row_directions(FirstEntryAtlasConfig(hit_nodes=3, miss_nodes=5), r_m=3.0, radius_m=0.216).axes)
     1
     """
     figure, ax = new_axes(ax)
-    for branch, count, marker in [('hit', hit_nodes, 'o'), ('miss', miss_nodes, '.')]:
+    for branch, count, marker in [('hit', config.hit_nodes, 'o'), ('miss', config.miss_nodes, '.')]:
         x = np.linspace(0.0, 1.0, count)
         theta = [row_direction(r=r_m, R=radius_m, branch=branch, x=value).theta for value in x]
         ax.plot(x, theta, marker, label=f'{branch}, {count} rows')
@@ -98,18 +115,17 @@ def row_profiles(atlas: FirstEntryAtlas, *, radius_index: int, branch: str, rows
     -------
     ``tests/test_figures_receiver_atlas.py`` draws it on a small atlas.
     """
-    from ..receiver_first_rows import time_map
     figure, ax = new_axes(ax)
     r = atlas.radii_m[radius_index]
     count = getattr(atlas, branch + '_charge').shape[1]
     u = np.linspace(0.0, atlas.metadata['time_u_max'], atlas.config.time_nodes)
     for j in rows:
         theta = row_direction(r=r, R=atlas.radius_m, branch=branch, x=j / (count - 1)).theta
-        rows_map = time_map(r=r, R=atlas.radius_m, theta=theta, g=atlas.g,
+        time_axis = time_map(r=r, R=atlas.radius_m, theta=theta, g=atlas.g,
                             speed_max=float(np.max(atlas.tables['speed'])))
         cdf = getattr(atlas, branch + '_cdf')[radius_index, j, :, 0, 0]
         charge = getattr(atlas, branch + '_charge')[radius_index, j, 0, 0]
-        ax.plot(rows_map.front + rows_map.width * np.sinh(u), cdf / charge, '.-', markersize=3,
+        ax.plot(time_axis.front + time_axis.width * np.sinh(u), cdf / charge, '.-', markersize=3,
                 label=rf'$\theta$ = {theta:.3g} rad')
     ax.set_xscale('log')
     ax.set_xlabel('time after the emission, ns')
@@ -157,16 +173,22 @@ def charge_table(atlas: FirstEntryAtlas, *, ax: Axes | None = None) -> Figure:
     return figure
 
 
-def interpolation_error(theta: np.ndarray, lookup: np.ndarray, direct: np.ndarray, *,
-                        ax: Axes | None = None) -> Figure:
-    r"""Interpolation: the relative error of the lookup between the rows against direct profiles.
+def clock_primitive(atlas: FirstEntryAtlas, *, r_m: float, theta: float, window_ns: float,
+                    ax: Axes | None = None) -> Figure:
+    r"""Clock primitive: the profile :math:`F(t)` of a pencil and its average over a clock window :math:`\Delta`.
+
+    The average is :math:`(P(t + \Delta/2) - P(t - \Delta/2))/\Delta`, with
+    :math:`P` from the stored time primitive :math:`I` (steps 6 and 9 of
+    :mod:`lighthit.receiver_first_rows`); both are over the charge.
 
     Parameters
     ----------
-    theta : (N,) array
-        Angles, rad.
-    lookup, direct : (N,) arrays
-        Charge of the lookup and of the direct profile.
+    atlas : FirstEntryAtlas
+        The tables.
+    r_m, theta : float
+        The pencil, m and rad.
+    window_ns : float
+        :math:`\Delta`, ns.
     ax : matplotlib axes, optional
 
     Returns
@@ -175,31 +197,100 @@ def interpolation_error(theta: np.ndarray, lookup: np.ndarray, direct: np.ndarra
 
     Example
     -------
-    >>> len(interpolation_error(np.array([0.1, 1.0]), np.array([1.0, 2.0]), np.array([1.01, 2.0])).axes)
-    1
+    ``tests/test_figures_receiver_atlas.py`` draws it on a small atlas.
     """
     figure, ax = new_axes(ax)
-    error = np.abs(lookup / direct - 1)
-    ax.plot(theta, np.maximum(error, 1e-16), 'o')
+    time_axis = time_map(r=r_m, R=atlas.radius_m, theta=theta, g=atlas.g,
+                         speed_max=float(np.max(atlas.tables['speed'])))
+    times = time_axis.front + np.linspace(-window_ns, 4 * time_axis.width + window_ns, 400)
+    charge = atlas.moments(r_m, theta).charge[0, 0]
+    for width, style, label in [(0., '-', 'profile $F(t)$'), (window_ns, '--', f'clock window {window_ns:g} ns')]:
+        cdf = atlas.moments(r_m, theta, times, clock_width_ns=width).cdf[:, 0, 0]
+        ax.plot(times, cdf / charge, style, label=label)
+    ax.axvline(time_axis.front, color='grey', linestyle=':', label='front $t_f$')
+    ax.set_xlabel('time after the emission, ns')
+    ax.set_ylabel('cumulative charge over the charge')
+    ax.legend(loc='lower right')
+    ax.set_title(rf'Clock window at r = {r_m:g} m, $\theta$ = {theta:g} rad')
+    return figure
+
+
+def interpolation_error(atlas: FirstEntryAtlas, surface: SphereSurface, *, radius_index: int, every: int,
+                        ax: Axes | None = None) -> Figure:
+    r"""Interpolation: the relative error of the lookup halfway between the angular rows against direct profiles.
+
+    At every ``every``-th cell of both branches, at the radial row
+    ``radius_index``, the charge :meth:`FirstEntryAtlas.moments` reads is
+    compared with the fold (:func:`lighthit.receiver_first_fold.fold_first_entry`)
+    of the direct profile (:func:`lighthit.receiver_first.first_entry_profile`)
+    on :data:`DIRECT_PATH_NODES` nodes; a miss profile ends at
+    :func:`lighthit.receiver_first_rows.miss_path_extent` with the tail
+    :data:`DIRECT_TAIL`.
+
+    Parameters
+    ----------
+    atlas : FirstEntryAtlas
+        The tables.
+    surface : SphereSurface
+        The glass of the atlas.
+    radius_index : int
+        Radial row :math:`i`.
+    every : int
+        Step between the cells drawn.
+    ax : matplotlib axes, optional
+
+    Returns
+    -------
+    matplotlib.figure.Figure
+
+    Example
+    -------
+    ``tests/test_figures_receiver_atlas.py`` draws it on a small atlas.
+    """
+    from ..receiver_first import first_entry_profile
+    from ..receiver_first_fold import fold_first_entry
+    figure, ax = new_axes(ax)
+    r = float(atlas.radii_m[radius_index])
+    R = atlas.radius_m
+    weights = np.stack((atlas.tables['s0w'], atlas.tables['s2w']), axis=-1)
+    for branch, marker in zip(BRANCHES, 'os'):
+        count = getattr(atlas, branch + '_charge').shape[1]
+        theta = []
+        error = []
+        for j in range(0, count - 1, every):
+            angle = row_direction(r=r, R=R, branch=branch, x=(j + 0.5) / (count - 1)).theta
+            extent = (np.nextafter(np.sqrt((r - R) * (r + R)), np.inf) if branch == 'hit'
+                      else miss_path_extent(r=r, R=R, g=atlas.g, tables=atlas.tables, relative=DIRECT_TAIL))
+            profile = first_entry_profile(surface, distance_m=r, direction_cosine=np.cos(angle), g=atlas.g,
+                                          max_path_m=extent, path_nodes=DIRECT_PATH_NODES)
+            direct = fold_first_entry(profile, extinction_per_m=atlas.tables['mut'],
+                                      scattering_per_m=atlas.tables['mus'], speed_m_per_ns=atlas.tables['speed'],
+                                      spectral_weights=weights).charge[0, 0]
+            theta.append(angle)
+            error.append(abs(atlas.moments(r, angle).charge[0, 0] / direct - 1))
+        ax.plot(theta, np.maximum(error, 1e-16), marker, label=branch)
+    ax.axvline(np.arcsin(R / r), color='grey', linestyle=':', label=r'edge $\alpha$')
     ax.set_xscale('log')
     ax.set_yscale('log')
     ax.set_xlabel(r'$\theta$, rad')
     ax.set_ylabel('|lookup / direct - 1|')
-    ax.set_title('Charge between the rows')
+    ax.legend(loc='upper right')
+    ax.set_title(f'Charge halfway between the angular rows, r = {r:.3g} m')
     return figure
 
 
-def coarse_time_grid(u: np.ndarray, fine: np.ndarray, stride: int, *, ax: Axes | None = None) -> Figure:
-    r"""Coarse time grid: a fine profile :math:`F(u_k)`, its every ``stride``-th node and their difference.
+def coarse_time_grid(adaptive: AdaptiveFirstEntry, *, radius_index: int, branch: str, row: int,
+                     ax: Axes | None = None) -> Figure:
+    r"""Coarse time grid: a fine row :math:`F(u_k)`, its coarse row and their difference, over the charge.
 
     Parameters
     ----------
-    u : (K,) array
-        Fine time nodes.
-    fine : (K,) array
-        :math:`F(u_k)`.
-    stride : int
-        :math:`s`.
+    adaptive : AdaptiveFirstEntry
+        The fine atlas and its coarse time grid.
+    radius_index, row : int
+        Radial and angular row.
+    branch : str
+        ``'hit'`` or ``'miss'``.
     ax : matplotlib axes, optional
 
     Returns
@@ -208,27 +299,32 @@ def coarse_time_grid(u: np.ndarray, fine: np.ndarray, stride: int, *, ax: Axes |
 
     Example
     -------
-    >>> u = np.linspace(0.0, 4.0, 9)
-    >>> len(coarse_time_grid(u, 1 - np.exp(-u), 4).axes)
-    2
+    ``tests/test_figures_receiver_atlas.py`` draws it on a small atlas.
     """
     figure, ax = new_axes(ax)
-    coarse = np.interp(u, u[::stride], fine[::stride])
+    fine_atlas = adaptive.fine
+    u_max = fine_atlas.metadata['time_u_max']
+    u = np.linspace(0.0, u_max, fine_atlas.config.time_nodes)
+    u_coarse = np.linspace(0.0, u_max, adaptive.coarse.config.time_nodes)
+    charge = getattr(fine_atlas, branch + '_charge')[radius_index, row, 0, 0]
+    fine = getattr(fine_atlas, branch + '_cdf')[radius_index, row, :, 0, 0] / charge
+    coarse = getattr(adaptive.coarse, branch + '_cdf')[radius_index, row, :, 0, 0] / charge
+    error = getattr(adaptive, branch + '_error')[radius_index, row, 0, 0] / charge
     ax.plot(u, fine, '.', color='black', label='fine grid')
-    ax.plot(u[::stride], fine[::stride], 'o-', color='tab:blue', label=f'every {stride}th node')
+    ax.plot(u_coarse, coarse, 'o-', color='tab:blue', label=f'coarse grid, {len(u_coarse)} nodes')
     ax.set_xlabel('time coordinate $u$')
-    ax.set_ylabel('$F(u)$')
+    ax.set_ylabel('$F(u)$ over the charge')
     ax.legend(loc='center right')
     twin = ax.twinx()
-    twin.plot(u, fine - coarse, color='tab:red')
+    twin.plot(u, fine - np.interp(u, u_coarse, coarse), color='tab:red')
     twin.set_ylabel('fine - coarse', color='tab:red')
-    ax.set_title(f'Coarse time grid; total variation {np.abs(np.diff(fine - coarse)).sum():.2e}')
+    ax.set_title(f'Coarse time grid; error bound e/Q = {error:.2e}')
     return figure
 
 
-def geometry_fold(profile: GeometryProfile, folded: GeometryFold, edges_ns: np.ndarray, *,
+def geometry_fold(profile: GeometryProfile, folded: GeometryFold, edges_ns: np.ndarray, *, speed_m_per_ns: float,
                   ax: Axes | None = None) -> Figure:
-    r"""Geometry fold: the cumulative geometry profile :math:`F_0(S)` and its attenuated charge in time.
+    r"""Geometry fold: the geometry profile :math:`F_0` at :math:`t = S/v` and its attenuated charge, over their totals.
 
     Parameters
     ----------
@@ -237,7 +333,9 @@ def geometry_fold(profile: GeometryProfile, folded: GeometryFold, edges_ns: np.n
     folded : GeometryFold
         :meth:`lighthit.receiver_geometry.ReceiverGeometry.fold` at ``edges_ns``.
     edges_ns : (T,) array
-        Time edges, ns.
+        Time edges of ``folded``, ns.
+    speed_m_per_ns : float
+        :math:`v` of the band, m/ns.
     ax : matplotlib axes, optional
 
     Returns
@@ -249,13 +347,56 @@ def geometry_fold(profile: GeometryProfile, folded: GeometryFold, edges_ns: np.n
     ``tests/test_figures_receiver_atlas.py`` draws it on a small geometry.
     """
     figure, ax = new_axes(ax)
-    ax.plot(profile.path_m, profile.cumulative_m_inv[:, 0] / profile.cumulative_m_inv[-1, 0], color='black',
-            label='geometry, path $S$ (m)')
-    ax.plot(edges_ns, folded.cdf[:, 0] / folded.charge[0], color='tab:blue',
-            label='attenuated, $vt$ (ns)')
+    ax.plot(profile.path_m / speed_m_per_ns, profile.cumulative_m_inv[:, 0] / profile.cumulative_m_inv[-1, 0],
+            color='black', label='geometry, before the attenuation')
+    ax.plot(edges_ns, folded.cdf[:, 0] / folded.charge[0], color='tab:blue', label='attenuated in the band')
     ax.set_xscale('log')
-    ax.set_xlabel('path, m, or time, ns')
+    ax.set_xlabel('time after the emission, ns')
     ax.set_ylabel('cumulative over the total')
     ax.legend(loc='lower right')
     ax.set_title('Geometry profile and its fold')
+    return figure
+
+
+def band_tables(spectral: SpectralFirstEntry, *, radius_index: int, ax: Axes | None = None) -> Figure:
+    r"""Band tables: the charge :math:`G_{b0}` of the rows of every band against :math:`\theta`, at one radius.
+
+    Before the factor :math:`\mu_{s,b} e^{-\mu_{t,b}(r - R)}/r` of the
+    reading (step 2 of :mod:`lighthit.receiver_first_spectral`), so the
+    bands differ by the attenuation behind the front only.
+
+    Parameters
+    ----------
+    spectral : SpectralFirstEntry
+        The band tables.
+    radius_index : int
+        Radial row :math:`i` of the band tables.
+    ax : matplotlib axes, optional
+
+    Returns
+    -------
+    matplotlib.figure.Figure
+
+    Example
+    -------
+    ``tests/test_figures_receiver_atlas.py`` draws it on small tables.
+    """
+    figure, ax = new_axes(ax)
+    r = float(spectral.radii_m[radius_index])
+    for band, extinction in enumerate(spectral.tables['mut']):
+        theta = []
+        charge = []
+        for branch in BRANCHES:
+            table = getattr(spectral, branch + '_charge')
+            count = table.shape[2]
+            theta += [row_direction(r=r, R=spectral.radius_m, branch=branch, x=j / (count - 1)).theta
+                      for j in range(count)]
+            charge += list(table[band, radius_index, :, 0])
+        ax.plot(theta, charge, '.-', markersize=3, label=rf'$\mu_t$ = {extinction:.3g} 1/m')
+    ax.set_xscale('log')
+    ax.set_yscale('log')
+    ax.set_xlabel(r'$\theta$, rad')
+    ax.set_ylabel('folded geometry charge $G_{b0}$')
+    ax.legend(loc='lower left')
+    ax.set_title(f'Band tables at r = {r:.3g} m')
     return figure

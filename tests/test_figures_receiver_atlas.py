@@ -7,7 +7,9 @@ pytest.importorskip("matplotlib")
 from lighthit.figures import receiver_atlas as figures
 from lighthit.medium import synthetic_medium
 from lighthit.receiver import SphereSurface
+from lighthit.receiver_first_adaptive import AdaptiveFirstEntry
 from lighthit.receiver_first_atlas import FirstEntryAtlas, FirstEntryAtlasConfig
+from lighthit.receiver_first_spectral import SpectralFirstEntry, SpectralFirstEntryConfig
 from lighthit.receiver_geometry import ReceiverGeometry, ReceiverGeometryConfig
 
 WATER = synthetic_medium()
@@ -28,13 +30,18 @@ def test_every_step_draws():
     folded = geometry.fold(2.2, 0.5, surface, extinction_per_m=WATER.extinction_per_m,
                            scattering_per_m=WATER.scattering_per_m, speed_m_per_ns=WATER.speed_m_per_ns,
                            time_edges_ns=edges)
-    u = np.linspace(0.0, 4.0, 33)
+    bands = dict(mut=np.array([0.05, 0.2]), mus=np.array([0.02, 0.03]), speed=np.array([0.22, 0.21]),
+                 s0w=np.ones(2), s2w=np.zeros(2))
+    spectral = SpectralFirstEntry.build(geometry=geometry, radius_m=0.216, tables=bands,
+                                        config=SpectralFirstEntryConfig(time_nodes=17))
     drawn = [
-        figures.row_directions(2.0, 0.216, hit_nodes=5, miss_nodes=9),
+        figures.row_directions(atlas.config, r_m=2.0, radius_m=0.216),
         figures.row_profiles(atlas, radius_index=0, branch="miss", rows=[1, 4]),
         figures.charge_table(atlas),
-        figures.interpolation_error(np.array([0.1, 1.0]), np.array([1.0, 2.0]), np.array([1.01, 2.0])),
-        figures.coarse_time_grid(u, 1 - np.exp(-u), 4),
-        figures.geometry_fold(profile, folded, edges),
+        figures.clock_primitive(atlas, r_m=2.2, theta=0.5, window_ns=5.0),
+        figures.interpolation_error(atlas, surface, radius_index=0, every=3),
+        figures.coarse_time_grid(AdaptiveFirstEntry.of(atlas, stride=4), radius_index=0, branch="miss", row=4),
+        figures.geometry_fold(profile, folded, edges, speed_m_per_ns=WATER.speed_m_per_ns),
+        figures.band_tables(spectral, radius_index=0),
     ]
     assert all(len(figure.axes) >= 1 for figure in drawn)

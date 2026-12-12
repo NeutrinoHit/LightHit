@@ -20,10 +20,10 @@ symbol                     name in the code                     unit
 :math:`u_k`                fine time nodes,                     1
                            :math:`k\,u_{max}/(K - 1)`
 :math:`s`                  ``stride``                           1
-:math:`F_{fm}(u_k)`        fine profile of a row                m
-:math:`\tilde F_{fm}(u)`   coarse profile: :math:`F` at         m
+:math:`F_{fm}(u_k)`        fine profile of a row                1
+:math:`\tilde F_{fm}(u)`   coarse profile: :math:`F` at         1
                            :math:`u_{sk}`, linear between
-:math:`e_{fm}`             ``*_error``, total variation of      m
+:math:`e_{fm}`             ``*_error``, total variation of      1
                            :math:`F - \tilde F`
 :math:`V^c_k,\ V^f_k`      bounds of the quadratic panels       1
                            (:func:`lighthit.receiver_time.quadratic_rule`)
@@ -51,7 +51,7 @@ Building (:meth:`AdaptiveFirstEntry.of`):
    and cannot raise it. For a smooth profile on panels of width
    :math:`H = s\,\Delta u`,
    :math:`e \approx \tfrac H4\int |F''|\,du` (first order in :math:`H`;
-   ``tests/test_receiver_first_adaptive.py``).
+   ``tests/test_order1_tables.py``).
 3. **Quadratic bounds** (:func:`quadratic_deposition_bounds`):
    :math:`\sum_k |\Delta_k F|\,V_k` on both grids, when the quadratic panels
    of both grids increase; they mark the tables that may deposit whole
@@ -95,7 +95,8 @@ from pathlib import Path
 import numpy as np
 
 from .receiver_first_atlas import FirstEntryAtlas, GroupResponse
-from .receiver_first_rows import BRANCHES, time_primitive
+from .receiver_first_rows import BRANCHES, MOMENTS, time_primitive
+from .receiver_first_spectral import BAND_RELATIVE_TOLERANCE
 
 #: Optics compared to decide that the coarse and the fine table share their cells.
 OPTICS = ('mut', 'mus', 'speed', 's0w', 's2w')
@@ -265,17 +266,18 @@ class AdaptiveFirstEntry:
         are those of ``fine``.
     hit_error, miss_error : (I, J, 2, 10) arrays
         :math:`e_{fm}` of the two branches (step 2).
-    hit_quad_coarse, hit_quad_fine, miss_quad_coarse, miss_quad_fine : arrays or None
+    hit_deposition_coarse, hit_deposition_fine, miss_deposition_coarse, miss_deposition_fine : arrays or None
         Bounds of step 3; None when the quadratic panels are not used.
+        Stored as ``<branch>_quad_<grid>.npy``, the names of the bundles.
     """
     fine: FirstEntryAtlas
     coarse: FirstEntryAtlas
     hit_error: np.ndarray
     miss_error: np.ndarray
-    hit_quad_coarse: np.ndarray | None = None
-    hit_quad_fine: np.ndarray | None = None
-    miss_quad_coarse: np.ndarray | None = None
-    miss_quad_fine: np.ndarray | None = None
+    hit_deposition_coarse: np.ndarray | None = None
+    hit_deposition_fine: np.ndarray | None = None
+    miss_deposition_coarse: np.ndarray | None = None
+    miss_deposition_fine: np.ndarray | None = None
 
     @classmethod
     def of(cls, fine: FirstEntryAtlas, *, stride: int = 4) -> AdaptiveFirstEntry:
@@ -331,8 +333,8 @@ class AdaptiveFirstEntry:
             # 3. the bounds of the quadratic panels
             bounds = quadratic_deposition_bounds(original, stride, u_max)
             if bounds is not None:
-                quadratic[branch + '_quad_coarse'] = bounds.coarse
-                quadratic[branch + '_quad_fine'] = bounds.fine
+                quadratic[branch + '_deposition_coarse'] = bounds.coarse
+                quadratic[branch + '_deposition_fine'] = bounds.fine
         metadata = dict(fine.metadata, reference_time_nodes=count, time_stride=int(stride),
                         time_error_reference_sha256=atlas_signature(fine), convergence_verified=False,
                         quadratic_time=bool(quadratic))
@@ -361,11 +363,11 @@ class AdaptiveFirstEntry:
         self.coarse.save(directory)
         np.save(directory / 'hit_time_error.npy', self.hit_error, allow_pickle=False)
         np.save(directory / 'miss_time_error.npy', self.miss_error, allow_pickle=False)
-        if self.hit_quad_coarse is not None:
+        if self.hit_deposition_coarse is not None:
             for branch in BRANCHES:
                 for grid in ('coarse', 'fine'):
-                    name = branch + '_quad_' + grid
-                    np.save(directory / (name + '.npy'), getattr(self, name), allow_pickle=False)
+                    np.save(directory / (branch + '_quad_' + grid + '.npy'),
+                            getattr(self, branch + '_deposition_' + grid), allow_pickle=False)
 
     @classmethod
     def load(cls, directory: str | Path, *, fine: FirstEntryAtlas) -> AdaptiveFirstEntry:
@@ -404,11 +406,11 @@ class AdaptiveFirstEntry:
                 raise ValueError('invalid time interpolation bounds')
             if coarse.metadata.get('quadratic_time'):
                 for grid in ('coarse', 'fine'):
-                    name = branch + '_quad_' + grid
-                    value = np.load(directory / (name + '.npy'), allow_pickle=False, mmap_mode='r')
+                    value = np.load(directory / (branch + '_quad_' + grid + '.npy'), allow_pickle=False,
+                                    mmap_mode='r')
                     if value.shape != error.shape or not np.isfinite(value).all() or np.any(value < 0):
                         raise ValueError('invalid deposition bounds')
-                    errors[name] = value
+                    errors[branch + '_deposition_' + grid] = value
         return cls(fine=fine, coarse=coarse, **errors)
 
     def _shares_cells(self) -> bool:
@@ -431,7 +433,8 @@ class AdaptiveFirstEntry:
         return cached[1]
 
     def sum_groups(self, radii: np.ndarray, angles: np.ndarray, clocks: np.ndarray, spreads: np.ndarray,
-                   moments: np.ndarray, time_edges_ns: np.ndarray = (), *, relative_tolerance: float = .003,
+                   moments: np.ndarray, time_edges_ns: np.ndarray = (), *,
+                   relative_tolerance: float = BAND_RELATIVE_TOLERANCE,
                    absolute_tolerance: float = 0.) -> AdaptiveResponse:
         r"""Charge and time bins of the groups of one OM, the bins within the budget of the fine time grid (steps 4-7).
 
@@ -444,7 +447,7 @@ class AdaptiveFirstEntry:
         relative_tolerance : float
             :math:`\epsilon` of the budget, relative to the charge; the
             default is the band budget of the route
-            (:data:`lighthit.receiver_prompt.BAND_RELATIVE_TOLERANCE`); the
+            (:data:`lighthit.receiver_first_spectral.BAND_RELATIVE_TOLERANCE`); the
             route passes
             :data:`lighthit.receiver_prompt.COMMON_RELATIVE_TOLERANCE` for
             the full spectrum.
@@ -482,7 +485,7 @@ class AdaptiveFirstEntry:
         moments = np.asarray(moments, float)
         edges = np.asarray(time_edges_ns, float)
         if (radii.ndim != 1 or angles.shape != radii.shape or clocks.shape != radii.shape
-                or spreads.shape != radii.shape or moments.shape != (len(radii), 2, 10)
+                or spreads.shape != radii.shape or moments.shape != (len(radii), 2, MOMENTS)
                 or any(not np.isfinite(a).all() for a in (radii, angles, clocks, spreads, moments))
                 or np.any(spreads < 0)):
             raise ValueError('finite group geometry, clocks and two-field moments required')
@@ -521,7 +524,7 @@ class AdaptiveFirstEntry:
                                     quadratic_time=quadratic,
                                     cells=cells.select(mask) if atlas is coarse or shared else None)
 
-        if self.hit_quad_coarse is not None:
+        if self.hit_deposition_coarse is not None:
             # 6. levels: coarse quadratic, fine quadratic, fine exact
             coarse_panels = quadratic_rule(coarse.config.time_nodes, coarse.metadata['time_u_max'])
             fine_panels = quadratic_rule(self.fine.config.time_nodes, self.fine.metadata['time_u_max'])

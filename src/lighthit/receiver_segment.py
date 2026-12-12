@@ -54,6 +54,8 @@ from typing import TYPE_CHECKING, NamedTuple
 
 import numpy as np
 
+from .receiver_first_rows import QuadratureRule
+
 if TYPE_CHECKING:
     from .prompt import PromptConfig, _Segments
     from .receiver_geometry import ReceiverGeometry
@@ -86,7 +88,7 @@ class Order1Result(NamedTuple):
 
 
 @lru_cache(maxsize=16)
-def gauss_legendre(order: int) -> tuple:
+def gauss_legendre(order: int) -> QuadratureRule:
     """Gauss-Legendre nodes and weights on [-1, 1].
 
     Parameters
@@ -96,15 +98,16 @@ def gauss_legendre(order: int) -> tuple:
 
     Returns
     -------
-    tuple of two (order,) arrays
+    QuadratureRule
 
     Example
     -------
-    >>> nodes, weights = gauss_legendre(2)
-    >>> float(weights.sum())
+    >>> rule = gauss_legendre(2)
+    >>> float(rule.weights.sum())
     2.0
     """
-    return np.polynomial.legendre.leggauss(order)
+    nodes, weights = np.polynomial.legendre.leggauss(order)
+    return QuadratureRule(nodes=nodes, weights=weights)
 
 
 def geometry_for(kernel: TransportKernel) -> ReceiverGeometry:
@@ -193,8 +196,8 @@ def segment_order1(kernel: TransportKernel, segments: _Segments, positions: np.n
     polynomial = np.pad(np.asarray(polynomial, float), (0, 4 - len(polynomial)))
     work = np.asarray(work, np.int64)
     began = perf_counter()
-    along_nodes, along_weights = gauss_legendre(int(config.a_gauss))
-    azimuth_nodes, azimuth_weights = gauss_legendre(int(config.phi_gauss))
+    along = gauss_legendre(int(config.a_gauss))
+    azimuth = gauss_legendre(int(config.phi_gauss))
     log_radii = np.log(geometry.radii_unit * R)
     keys = np.column_stack((positions[work], origins[work]))
     unique, inverse = np.unique(keys, axis=0, return_inverse=True)
@@ -204,10 +207,10 @@ def segment_order1(kernel: TransportKernel, segments: _Segments, positions: np.n
         origin = float(key[3])
         local_looks = np.ascontiguousarray(looks[indices])
         for band in range(len(tables['mut'])):
-            scatter = float(tables['mus'][band])
-            mu = float(tables['mut'][band])
+            scattering = float(tables['mus'][band])
+            extinction = float(tables['mut'][band])
             speed = float(tables['speed'][band])
-            if scatter == 0:
+            if scattering == 0:
                 continue
             for i in range(len(segments.length)):
                 # 1. the density of the segment in the band
@@ -223,8 +226,8 @@ def segment_order1(kernel: TransportKernel, segments: _Segments, positions: np.n
                     front_width=float(config.front_width_ns), grade_ratio=float(config.grade_ratio),
                     grade_min=float(config.grade_min), max_relative=float(config.panel_max_relative),
                     phi_panel=float(config.phi_w_panel), phi_uniform=int(config.phi_uniform),
-                    max_breaks=int(config.max_a_breaks), ax=along_nodes, aw=along_weights, gx=azimuth_nodes,
-                    gw=azimuth_weights, compute_bins=compute_bins)
+                    max_breaks=int(config.max_a_breaks), ax=along.nodes, aw=along.weights, gx=azimuth.nodes,
+                    gw=azimuth.weights, compute_bins=compute_bins)
                 # 3. the fold at every look
                 folded = sum_linear_pencils(
                     radii=pencils.radii, angles=pencils.angles, clocks=pencils.clocks,
@@ -232,7 +235,7 @@ def segment_order1(kernel: TransportKernel, segments: _Segments, positions: np.n
                     looks=local_looks, polynomial=polynomial, edges=edges, R=R, g=geometry.g, log_radii=log_radii,
                     maximum=geometry.path_u_max, max_excess=geometry.max_excess_unit, hit_cdf=geometry.hit_cdf,
                     hit_total=geometry.hit_total, miss_cdf=geometry.miss_cdf, miss_total=geometry.miss_total,
-                    mu=mu, mus=scatter, speed=speed)
+                    extinction_per_m=extinction, scattering_per_m=scattering, speed_m_per_ns=speed)
                 # 4. times the collection area
                 charge[indices] += areas[indices] * folded.charge
                 bins[indices] += areas[indices, None] * folded.bins

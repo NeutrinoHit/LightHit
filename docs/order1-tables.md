@@ -21,10 +21,25 @@ water, one band). The groups that read the tables are on the page
 | `receiver_segment.py` | order 1 of straight track segments through the geometry rows |
 | `receiver_prompt.py` | the tables of a kernel: loading, screening of the OMs, order 1 of the elements |
 
+```mermaid
+flowchart TD
+    W["water: mu_t, mu_s, v per band<br/>spectrum s_f,b"] --> A
+    P["pencil row (r, theta)<br/>hit or miss branch"] --> A["atlas row<br/>fold over the spectrum, over sigma_f(r)<br/>Q, F(t_k), primitive I(t_k)"]
+    P --> G["geometry row, unit sphere<br/>D(S_k) before the attenuation"]
+    G -->|"e^(-mu_t,b (S - S_f)) per band"| B["band row<br/>G_b(S_k)"]
+    A --> L["lookup: bilinear in (ln r, x),<br/>linear in u; clock window from I"]
+    B --> L
+    A -.->|"every s-th time node<br/>bound e of the error"| C["coarse atlas"]
+    C --> L
+    L --> O["charge and time bins of a pencil group at an OM"]
+```
+
 Tests: `tests/test_order1_tables.py` (the atlas reads its rows at the nodes, the
 error between the rows, the convergence of the coarse time error, the exponential
 moments and the fold of a flat density, the band fold, the geometry rows at the
-nodes), `tests/test_figures_receiver_atlas.py`, and the older
+nodes, the time maps against their compiled formulas, the time primitive of a
+linear profile, the clock window as it shrinks, the tail beyond the miss extent,
+the geometry as the bound of every band), `tests/test_figures_receiver_atlas.py`, and the older
 `tests/test_receiver_first_atlas.py`, `tests/test_receiver_geometry.py`,
 `tests/test_receiver_spectral.py`, `tests/test_receiver_linear_fold.py`,
 `tests/test_receiver_prompt.py`. The measurements below come from
@@ -34,8 +49,11 @@ nodes), `tests/test_figures_receiver_atlas.py`, and the older
 
 A pencil whose line enters the glass belongs to the *hit* branch, the others to the
 *miss* branch. Each branch has its own angular rows `x_j = j/(J - 1)`. The hit rows
-are even in the impact parameter; the miss rows are even in the cosine near the edge
-of the glass and in the angle beyond it, where the light changes slowly.
+are uniform in `arcsin b`, where `b = (r/R) sin theta` is the impact parameter in
+glass radii, so they are dense in `b` near the edge of the glass. The miss rows are
+uniform in `theta - alpha` near the edge and logarithmic in it beyond `R/r`. Both
+crowd at the edge, where the order 1 changes fastest (step 1 of
+`receiver_first_rows.py`).
 
 | Figure | What it shows |
 |---|---|
@@ -51,19 +69,31 @@ the slow rise of the rows behind it.
 | ![](figures/order1_tables/02-row-profiles.png) | Cumulative charge of four miss rows at `r = 3` m over their charge, against the time. |
 | ![](figures/order1_tables/03-charge-table.png) | Charge per photon of all rows at the three radii of the notebook, against the angle. |
 
+A source with a uniform clock window of width `Delta` needs the profile averaged
+over the window, `(P(t + Delta/2) - P(t - Delta/2))/Delta`, with `P` the integral of
+`F` in time. The atlas stores that integral at the nodes, `I_k`, exact for a profile
+linear in `u` (step 6 of `receiver_first_rows.py`), so the average costs two reads.
+
+| Figure | What it shows |
+|---|---|
+| ![](figures/order1_tables/04-clock-primitive.png) | Profile of one miss pencil at `r = 3` m and its average over a 10 ns clock window, over the charge; the dotted line is the front `t_f`. |
+
 ## Lookup
 
 The atlas reads a pencil bilinearly in `ln r` and `x` and linearly in `u`. In the
 synthetic water, the default settings at radii a factor `e^0.05` apart read a pencil
-halfway between the rows within 1.8e-3 of its charge on the hit branch and within
-1.6e-2 on the miss branch, in the charge and in the L1 norm of 1 ns bins (section 2
-of the script). The rows with 128 path nodes (the default) differ from those with
-256 by at most 1.3e-6 of the charge (section 3). One row takes 4.3 ms, the lookup of
-one group with 80 time bins 7.7 us (section 1, 2026-12-12).
+halfway between the rows within 1.8e-3 of its charge on the hit branch. On the miss
+branch the error is within 2.2e-3, except in the first cell next to the edge of the
+glass, where it is 1.6e-2. That error comes from the angular interpolation: it is
+already 1.5e-2 at a radial row. The L1 norm of 1 ns bins behaves the same. These are
+six sampled cells per branch (section 2 of the script). The rows with 128 path nodes
+(the default) differ from those with 256 by at most 1.3e-6 of the charge (section 3).
+One row takes 3.9 ms, the lookup of one group with 80 time bins 6.8 us (section 1,
+2026-12-12).
 
 | Figure | What it shows |
 |---|---|
-| ![](figures/order1_tables/04-interpolation-error.png) | Relative error of the charge read between the rows of the coarse notebook atlas (radii 2, 3 and 4.5 m), against the direct profile. |
+| ![](figures/order1_tables/05-interpolation-error.png) | Relative error of the charge read halfway between the angular rows of the coarse notebook atlas (radii 2, 3 and 4.5 m) at `r = 3` m, against the direct profile; the dotted line is the edge `alpha`. |
 
 ## Coarse time grid
 
@@ -75,7 +105,7 @@ random groups, stride 4 and a budget of 0.002 of the charge, the bound left is
 
 | Figure | What it shows |
 |---|---|
-| ![](figures/order1_tables/05-coarse-time-grid.png) | A fine row (dots), its every 8th node (line) and their difference (red). |
+| ![](figures/order1_tables/06-coarse-time-grid.png) | A fine row (dots), its coarse row on every 8th node (line) and their difference (red), over the charge. |
 
 ## Geometry and bands
 
@@ -87,4 +117,5 @@ times the exponential are integrated in closed form (`_receiver_geometry_fold.py
 
 | Figure | What it shows |
 |---|---|
-| ![](figures/order1_tables/06-geometry-fold.png) | Geometry profile of one pencil in path length (black) and its order-1 charge in time after the attenuation (blue). |
+| ![](figures/order1_tables/07-geometry-fold.png) | Geometry profile of one pencil before the attenuation at `t = S/v` (black) and its order-1 charge after the attenuation (blue), over their totals, against the time. |
+| ![](figures/order1_tables/08-band-tables.png) | Charge of the folded geometry rows of three bands at `r = 3` m, against the angle: the bands differ by the attenuation behind the front. |

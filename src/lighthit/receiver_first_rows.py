@@ -41,10 +41,11 @@ symbol                     name in the code                     unit
                            :math:`t = t_f + w\sinh u`
 :math:`u_{max}`            end of the time grid                 1
 :math:`\sigma_f(r)`        :func:`spectral_scale`               1/m\ :sup:`2`
-:math:`Q_{fm}`             charge over :math:`\sigma_f`         m
-:math:`F_{fm}(u_k)`        cumulative charge over               m
+:math:`Q_{fm}`             charge (1/m\ :sup:`2` per photon)    1
+                           over :math:`\sigma_f`
+:math:`F_{fm}(u_k)`        cumulative charge over               1
                            :math:`\sigma_f`
-:math:`I_{fm}(u_k)`        :math:`\int_0^{u_k}F\cosh u\,du`     m
+:math:`I_{fm}(u_k)`        :math:`\int_0^{u_k}F\cosh u\,du`     1
 =========================  ===================================  ==================
 
 A pencil *hits* when its line enters the glass, :math:`\theta \le \alpha`,
@@ -64,8 +65,12 @@ One row, at :math:`r` and :math:`x` of a branch (:func:`atlas_row`):
        \theta = \alpha + \frac Rr \sinh\Big(x\,\operatorname{asinh}
        \frac{r(\pi - \alpha)}{R}\Big)\ \text{(miss)},
 
-   dense near the edge of the glass, where the order 1 changes fastest; the
-   two rows at :math:`\theta = \alpha` take the two one-sided limits.
+   so the hit rows are uniform in :math:`\arcsin b` (:math:`b = (r/R)\sin\theta`,
+   the impact parameter in glass radii; dense in :math:`b` near the edge)
+   and the miss rows uniform in :math:`\theta - \alpha` near the edge and
+   logarithmic in it beyond :math:`R/r`: both are dense near the edge of the
+   glass, where the order 1 changes fastest. The two rows at
+   :math:`\theta = \alpha` take the two one-sided limits.
 2. **Path extent** (:func:`miss_path_extent`): a hitting pencil has no
    order 1 beyond the tangent path :math:`\sqrt{r^2 - R^2}`; for a missing
    one :math:`S_{max}` is chosen so that the bound of the light beyond it
@@ -119,6 +124,7 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
+from ._receiver_first_lookup import MOMENTS
 from .receiver import SphereSurface
 from .receiver_first import first_entry_profile
 from .receiver_first_fold import fold_first_entry
@@ -126,11 +132,36 @@ from .receiver_first_fold import fold_first_entry
 if TYPE_CHECKING:
     from .receiver_first_atlas import FirstEntryAtlasConfig
 
-#: Arrival moments of a row (:data:`lighthit.receiver_first.MOMENT_POWERS`).
-MOMENTS = 10
 
 #: The two branches of the rows: pencils that hit the glass and pencils that miss it.
 BRANCHES = ('hit', 'miss')
+
+
+@dataclass(frozen=True)
+class QuadratureRule:
+    """Nodes and weights of a quadrature rule.
+
+    Attributes
+    ----------
+    nodes, weights : (N,) arrays
+        :math:`x_k` and :math:`w_k` of :math:`\\sum_k w_k f(x_k)`.
+    """
+    nodes: np.ndarray
+    weights: np.ndarray
+
+
+@dataclass(frozen=True)
+class PhaseExtremes:
+    """Smallest and largest value of the HG phase function (:func:`hg_phase_extremes`).
+
+    Attributes
+    ----------
+    minimum, maximum : float
+        :math:`p_{min}` and :math:`p_{max}`, 1/sr.
+    """
+    minimum: float
+    maximum: float
+
 
 @dataclass(frozen=True)
 class RowDirection:
@@ -170,12 +201,12 @@ class AtlasRow:
     Attributes
     ----------
     charge : (2, 10) array
-        :math:`Q_{fm}`, m.
+        :math:`Q_{fm}`, dimensionless.
     cdf : (K, 2, 10) array
-        :math:`F_{fm}(u_k)`, m.
+        :math:`F_{fm}(u_k)`, dimensionless.
     scaled_tail : float
         Largest bound of the light beyond :math:`S_{max}` over
-        :math:`\\sigma_f`, m.
+        :math:`\\sigma_f`, dimensionless.
     """
     charge: np.ndarray
     cdf: np.ndarray
@@ -330,12 +361,12 @@ def row_direction(r: float, R: float, branch: str, x: float) -> RowDirection:
     >>> round(row.theta, 12) == round(float(np.arcsin(0.5)), 12)
     True
     """
-    cap = np.arcsin(R / r)
+    alpha = np.arcsin(R / r)
     if branch == 'hit':
         impact = np.sin(np.pi * x / 2)
         theta = np.arcsin(impact * R / r)
     else:
-        theta = cap + R / r * np.sinh(x * np.arcsinh(r / R * (np.pi - cap)))
+        theta = alpha + R / r * np.sinh(x * np.arcsinh(r / R * (np.pi - alpha)))
     cosine = float(np.cos(theta))
     if (branch == 'hit' and x == 1.) or (branch == 'miss' and x == 0.):
         # the two one-sided limits stay apart, with the round-off of the
@@ -387,10 +418,44 @@ def angular_coordinate(r: float, R: float, theta: float, branch: str) -> float:
     >>> round(float(angular_coordinate(r=3.0, R=0.216, theta=row.theta, branch='miss')), 12)
     0.5
     """
-    cap = np.arcsin(R / r)
+    alpha = np.arcsin(R / r)
     if branch == 'hit':
         return 2 / np.pi * np.arcsin(np.clip(r * np.sin(theta) / R, 0., 1.))
-    return np.arcsinh(r / R * (theta - cap)) / np.arcsinh(r / R * (np.pi - cap))
+    return np.arcsinh(r / R * (theta - alpha)) / np.arcsinh(r / R * (np.pi - alpha))
+
+
+def hg_phase_extremes(g: float) -> PhaseExtremes:
+    r"""Step 2: the smallest and the largest value of the HG phase function.
+
+    .. math::
+        p_{min} = \frac{1 - |g|}{4\pi(1 + |g|)^2}, \qquad
+        p_{max} = \frac{1 + |g|}{4\pi(1 - |g|)^2},
+
+    at :math:`\cos = \mp 1` for :math:`g > 0`. In numpy; the compiled
+    lookup has its own copy
+    (:func:`lighthit._receiver_geometry_lookup.unit_tail_bound`), because
+    numba may round :math:`(1 - |g|)^2` differently.
+
+    Parameters
+    ----------
+    g : float
+        HG asymmetry, :math:`|g| < 1`.
+
+    Returns
+    -------
+    PhaseExtremes
+        1/sr.
+
+    Example
+    -------
+    An isotropic phase function is :math:`1/(4\pi)` everywhere:
+
+    >>> phase = hg_phase_extremes(0.0)
+    >>> bool(phase.minimum == phase.maximum == 1 / (4 * np.pi))
+    True
+    """
+    a = abs(g)
+    return PhaseExtremes(minimum=(1 - a) / (4 * np.pi * (1 + a) ** 2), maximum=(1 + a) / (4 * np.pi * (1 - a) ** 2))
 
 
 def miss_path_extent(r: float, R: float, g: float, tables: dict, relative: float) -> float:
@@ -437,12 +502,10 @@ def miss_path_extent(r: float, R: float, g: float, tables: dict, relative: float
     338.802
     """
     weights = np.stack((tables['s0w'], tables['s2w']), axis=-1)
-    a = abs(g)
-    phase_min = (1 - a) / (4 * np.pi * (1 + a) ** 2)
-    phase_max = (1 + a) / (4 * np.pi * (1 - a) ** 2)
+    phase = hg_phase_extremes(g)
     lower = np.sum(weights * tables['mus'][:, None] * np.exp(-tables['mut'][:, None] * (2 * r - R)), axis=0)
-    lower *= phase_min * (r - R) / (4.5 * r * r)
-    upper = np.sum(weights * tables['mus'][:, None], axis=0) * (2 * np.pi * phase_max / R)
+    lower *= phase.minimum * (r - R) / (4.5 * r * r)
+    upper = np.sum(weights * tables['mus'][:, None], axis=0) * (2 * np.pi * phase.maximum / R)
     used = upper > 0
     if not np.any(used):
         return r + R
@@ -479,8 +542,8 @@ def time_map(r: float, R: float, theta: float, g: float, speed_max: float) -> Ti
 
     Example
     -------
-    >>> rows = time_map(r=3.0, R=0.216, theta=np.pi, g=0.9, speed_max=0.22)
-    >>> round(float(rows.front), 4), round(float(rows.width), 4)
+    >>> time_axis = time_map(r=3.0, R=0.216, theta=np.pi, g=0.9, speed_max=0.22)
+    >>> round(float(time_axis.front), 4), round(float(time_axis.width), 4)
     (12.6545, 7.8)
     """
     front = (r - R) / speed_max
@@ -607,8 +670,8 @@ def atlas_row(surface: SphereSurface, *, r: float, branch: str, x: float, g: flo
         extent = miss_path_extent(r=r, R=R, g=g, tables=tables, relative=config.tail_relative_bound)
 
     # 3. the time grid t_k = t_f + w sinh(u_k)
-    rows = time_map(r=r, R=R, theta=direction.theta, g=g, speed_max=float(np.max(tables['speed'])))
-    time = rows.front + rows.width * np.sinh(u_grid)
+    time_axis = time_map(r=r, R=R, theta=direction.theta, g=g, speed_max=float(np.max(tables['speed'])))
+    time = time_axis.front + time_axis.width * np.sinh(u_grid)
 
     # 4. the profile and its fold at t_k
     profile = first_entry_profile(surface, distance_m=r, direction_cosine=direction.cosine, g=g,
@@ -699,8 +762,8 @@ def table_cell(radii_m: np.ndarray, R: float, r: float, theta: float, angular_ro
     >>> cell.branch, cell.i, cell.j, round(float(cell.radial_fraction), 12)
     ('hit', 0, 0, 0.5)
     """
-    cap = np.arcsin(R / r)
-    branch = 'hit' if theta <= cap else 'miss'
+    alpha = np.arcsin(R / r)
+    branch = 'hit' if theta <= alpha else 'miss'
     coordinate = np.clip(angular_coordinate(r=r, R=R, theta=theta, branch=branch), 0., 1.)
     rows = angular_rows[branch]
     position = coordinate * (rows - 1)
@@ -714,6 +777,9 @@ def table_cell(radii_m: np.ndarray, R: float, r: float, theta: float, angular_ro
 
 def bilinear_rows(table: np.ndarray, cell: TableCell) -> np.ndarray:
     """Step 7: the table at the pencil, bilinear over the four corners of its cell.
+
+    The numpy form of :func:`lighthit._receiver_first_lookup.bilinear` for
+    whole rows, in the same order of operations.
 
     Parameters
     ----------
@@ -733,13 +799,15 @@ def bilinear_rows(table: np.ndarray, cell: TableCell) -> np.ndarray:
     >>> bilinear_rows(table, cell).tolist()
     [2.5, 3.5]
     """
-    i, j = cell.i, cell.j
-    h, f = cell.radial_fraction, cell.angular_fraction
-    return (1 - h) * ((1 - f) * table[i, j] + f * table[i, j + 1]) + h * ((1 - f) * table[i + 1, j]
-                                                                          + f * table[i + 1, j + 1])
+    i = cell.i
+    j = cell.j
+    radial = cell.radial_fraction
+    angular = cell.angular_fraction
+    return ((1 - radial) * ((1 - angular) * table[i, j] + angular * table[i, j + 1])
+            + radial * ((1 - angular) * table[i + 1, j] + angular * table[i + 1, j + 1]))
 
 
-def profile_at_times(row: np.ndarray, times: np.ndarray, rows: TimeMap, u_max: float) -> np.ndarray:
+def profile_at_times(row: np.ndarray, times: np.ndarray, time_axis: TimeMap, u_max: float) -> np.ndarray:
     r"""Step 9: the profile :math:`F` at the times, linear in :math:`u = \operatorname{asinh}((t - t_f)/w)`.
 
     :math:`F = 0` before :math:`t_f` and :math:`F(u_{max})` after the grid.
@@ -750,7 +818,7 @@ def profile_at_times(row: np.ndarray, times: np.ndarray, rows: TimeMap, u_max: f
         :math:`F(u_k)`.
     times : (T,) array
         Times after the emission, ns.
-    rows : TimeMap
+    time_axis : TimeMap
         :math:`t_f, w`.
     u_max : float
         :math:`u_{max}`.
@@ -763,20 +831,20 @@ def profile_at_times(row: np.ndarray, times: np.ndarray, rows: TimeMap, u_max: f
     -------
     >>> row = np.linspace(0.0, 1.0, 3)[:, None, None] * np.ones((3, 2, 10))
     >>> values = profile_at_times(row=row, times=np.array([0.0, 10.0 + np.sinh(1.0)]),
-    ...     rows=TimeMap(front=10.0, width=1.0), u_max=2.0)
+    ...     time_axis=TimeMap(front=10.0, width=1.0), u_max=2.0)
     >>> values[:, 0, 0].round(12).tolist()
     [0.0, 0.5]
     """
     nodes = len(row)
     step = u_max / (nodes - 1)
-    u = np.arcsinh(np.maximum(0., times - rows.front) / rows.width)
+    u = np.arcsinh(np.maximum(0., times - time_axis.front) / time_axis.width)
     position = np.minimum(u, u_max) / step
     node = np.minimum(position.astype(int), nodes - 2)
     fraction = position - node
     return (1 - fraction[:, None, None]) * row[node] + fraction[:, None, None] * row[node + 1]
 
 
-def window_average(row: np.ndarray, prefix: np.ndarray, times: np.ndarray, window_ns: float, rows: TimeMap,
+def window_average(row: np.ndarray, prefix: np.ndarray, times: np.ndarray, window_ns: float, time_axis: TimeMap,
                    u_max: float) -> np.ndarray:
     r"""Step 9: the profile averaged over a uniform clock window, :math:`(P(t + \Delta/2) - P(t - \Delta/2))/\Delta`.
 
@@ -793,7 +861,7 @@ def window_average(row: np.ndarray, prefix: np.ndarray, times: np.ndarray, windo
         Times after the emission, ns.
     window_ns : float
         :math:`\Delta > 0`, ns.
-    rows : TimeMap
+    time_axis : TimeMap
         :math:`t_f, w`.
     u_max : float
         :math:`u_{max}`.
@@ -810,7 +878,7 @@ def window_average(row: np.ndarray, prefix: np.ndarray, times: np.ndarray, windo
     >>> row = np.ones((3, 2, 10))
     >>> prefix = np.sinh(np.linspace(0.0, 2.0, 3))[:, None, None] * row
     >>> values = window_average(row=row, prefix=prefix, times=np.array([9.5, 20.0]), window_ns=1.0,
-    ...     rows=TimeMap(front=10.0, width=1.0), u_max=2.0)
+    ...     time_axis=TimeMap(front=10.0, width=1.0), u_max=2.0)
     >>> values[:, 0, 0].round(12).tolist()
     [0.0, 1.0]
     """
@@ -819,7 +887,7 @@ def window_average(row: np.ndarray, prefix: np.ndarray, times: np.ndarray, windo
 
     def primitive(values: np.ndarray) -> np.ndarray:
         """Primitive of the profile from :math:`t_f` to ``values`` (step 9)."""
-        u = np.arcsinh(np.maximum(0., values - rows.front) / rows.width)
+        u = np.arcsinh(np.maximum(0., values - time_axis.front) / time_axis.width)
         clipped = np.minimum(u, u_max)
         node = np.minimum((clipped / step).astype(int), nodes - 2)
         lower = node * step
@@ -827,7 +895,7 @@ def window_average(row: np.ndarray, prefix: np.ndarray, times: np.ndarray, windo
         answer = prefix[node] + row[node] * (np.sinh(clipped) - np.sinh(lower))[:, None, None]
         answer += slope * ((clipped - lower) * np.sinh(clipped) - np.cosh(clipped) + np.cosh(lower))[:, None, None]
         answer += row[-1] * (np.sinh(u) - np.sinh(clipped))[:, None, None]
-        return rows.width * answer
+        return time_axis.width * answer
 
     return (primitive(times + window_ns / 2) - primitive(times - window_ns / 2)) / window_ns
 

@@ -3,16 +3,20 @@ import numpy as np
 import pytest
 from scipy.integrate import quad
 
+from lighthit._receiver_first_lookup import path_width
 from lighthit._receiver_geometry_fold import exponential_moments, fold_coefficients
+from lighthit._receiver_geometry_lookup import unit_path_width
 from lighthit.medium import synthetic_medium
 from lighthit.receiver import SphereSurface
 from lighthit.receiver_first import first_entry_profile
 from lighthit.receiver_first_adaptive import time_grid_error
 from lighthit.receiver_first_atlas import FirstEntryAtlas, FirstEntryAtlasConfig
 from lighthit.receiver_first_fold import fold_first_entry
-from lighthit.receiver_first_rows import atlas_row, miss_path_extent, row_direction, spectral_scale
+from lighthit.receiver_first_rows import (TimeMap, atlas_row, hg_phase_extremes, miss_path_extent, optical_tables,
+                                          profile_at_times, row_direction, spectral_scale, time_map, time_primitive,
+                                          window_average)
 from lighthit.receiver_first_spectral import SpectralFirstEntry, SpectralFirstEntryConfig
-from lighthit.receiver_geometry import ReceiverGeometry, ReceiverGeometryConfig
+from lighthit.receiver_geometry import ReceiverGeometry, ReceiverGeometryConfig, geometry_path_width
 
 WATER = synthetic_medium()
 SURFACE = SphereSurface(0.216)
@@ -45,13 +49,15 @@ def test_the_atlas_reads_its_rows_at_the_nodes(small_atlas, branch):
 
 
 def test_interpolation_between_the_rows_is_within_the_stated_error():
-    # FirstEntryAtlasConfig: the defaults at radii e^0.05 apart read a pencil
-    # between the rows within 1.8e-3 (hit) and 1.6e-2 (miss) of its charge
+    # FirstEntryAtlasConfig (scripts/order1_tables.py, section 2): the
+    # defaults at radii e^0.05 apart read a pencil between the rows within
+    # 1.8e-3 (hit), 1.6e-2 in the first miss cell next to the edge and
+    # 2.2e-3 in the other miss cells
     radii = 3.0 * np.exp(np.array([0.0, 0.05]))
     atlas = FirstEntryAtlas.build(radii_m=radii, surface=SURFACE, g=WATER.g, tables=TABLES)
     R = atlas.radius_m
     r = float(np.sqrt(radii[0] * radii[1]))
-    for branch, x, bound in [("hit", 0.5 / 32, 2e-3), ("miss", 4.5 / 96, 2e-2)]:
+    for branch, x, bound in [("hit", 0.5 / 32, 2e-3), ("miss", 0.5 / 96, 2e-2), ("miss", 38.5 / 96, 3e-3)]:
         theta = row_direction(r=r, R=R, branch=branch, x=x).theta
         extent = (np.nextafter(np.sqrt((r - R) * (r + R)), np.inf) if branch == "hit"
                   else miss_path_extent(r=r, R=R, g=WATER.g, tables=TABLES, relative=1e-8))
@@ -91,8 +97,8 @@ def test_the_fold_of_a_flat_density_is_the_exponential_integral():
     coeff = np.zeros((4, 1, 1))
     coeff[2, 0, 0] = 1.0
     mu = 0.3
-    folded = fold_coefficients(path=np.array([1.0, 4.0]), coeff=coeff, mu=mu, scatter=0.02, speed=0.25,
-                               edges=np.array([8.0]), clock_width=0.0)
+    folded = fold_coefficients(path=np.array([1.0, 4.0]), coeff=coeff, extinction_per_m=mu, scattering_per_m=0.02,
+                               speed_m_per_ns=0.25, edges=np.array([8.0]), clock_width=0.0)
     assert folded.charge[0] == pytest.approx(0.02 * (np.exp(-mu) - np.exp(-4 * mu)) / mu, rel=1e-14)
     assert folded.cdf[0, 0] == pytest.approx(0.02 * (np.exp(-mu) - np.exp(-2 * mu)) / mu, rel=1e-14)
 
@@ -144,3 +150,80 @@ def test_the_geometry_reads_its_stored_row_at_a_node(geometry):
     np.testing.assert_allclose(profile.path_m[:-1], paths[inside] * R, rtol=1e-14)
     np.testing.assert_allclose(profile.cumulative_m_inv[:-1], geometry.miss_cdf[i, j][inside] / rho / R, rtol=1e-12)
     np.testing.assert_allclose(profile.cumulative_m_inv[-1], geometry.miss_total[i, j] / rho / R, rtol=1e-12)
+
+
+def test_the_time_maps_are_their_compiled_formulas():
+    # time_map is path_width over the speed; geometry_path_width is
+    # unit_path_width; numpy and math may differ in the last bit of sin, cos
+    rng = np.random.default_rng(5)
+    for r, theta, g in zip(rng.uniform(0.3, 60.0, 50), rng.uniform(0.0, np.pi, 50), rng.uniform(-0.95, 0.95, 50)):
+        axis = time_map(r=r, R=0.216, theta=theta, g=g, speed_max=0.22)
+        assert axis.front == (r - 0.216) / 0.22
+        assert axis.width * 0.22 == pytest.approx(path_width(r, theta, 0.216, g), rel=1e-15)
+        assert geometry_path_width(r, theta, g) == pytest.approx(unit_path_width(r, theta, g), rel=1e-15)
+
+
+def test_the_time_primitive_of_a_linear_profile_is_exact():
+    # F = a + b u: I = a sinh u + b (u sinh u - cosh u + 1)
+    u = np.linspace(0.0, 3.0, 17)
+    a, b = 0.3, 0.7
+    cdf = (a + b * u)[None, None, :, None, None] * np.ones((1, 1, 1, 2, 10))
+    expected = a * np.sinh(u) + b * (u * np.sinh(u) - np.cosh(u) + 1)
+    np.testing.assert_allclose(time_primitive(cdf, u_max=3.0)[0, 0, :, 0, 0], expected, rtol=1e-13, atol=1e-15)
+
+
+def test_the_window_average_tends_to_the_profile():
+    # (P(t + D/2) - P(t - D/2))/D -> F(t) as D -> 0, with an error of order D
+    u_max = 3.0
+    row = np.cumsum(np.random.default_rng(2).uniform(0.1, 1.0, 9))[:, None, None] * np.ones((9, 2, 10))
+    prefix = time_primitive(row[None, None], u_max=u_max)[0, 0]
+    axis = TimeMap(front=10.0, width=2.0)
+    times = 10.0 + 2.0 * np.sinh(np.array([0.3, 1.1, 2.9, 3.5]))
+    profile = profile_at_times(row=row, times=times, time_axis=axis, u_max=u_max)
+    previous = None
+    for window in (1e-2, 1e-3, 1e-4):
+        average = window_average(row=row, prefix=prefix, times=times, window_ns=window, time_axis=axis, u_max=u_max)
+        error = np.max(np.abs(average - profile))
+        assert error < window
+        if previous is not None:
+            assert error < previous / 5
+        previous = error
+
+
+def test_the_light_beyond_the_miss_extent_is_below_its_bound():
+    # miss_path_extent: U e^(-mu S_max) <= eps L, and L is below the charge;
+    # the folded charge beyond S_max is then below eps of the charge
+    tables = optical_tables(TABLES)
+    r, R, relative = 3.0, SURFACE.radius_m, 1e-3
+    extent = miss_path_extent(r=r, R=R, g=WATER.g, tables=tables, relative=relative)
+    phase = hg_phase_extremes(WATER.g)
+    upper = WATER.scattering_per_m * 2 * np.pi * phase.maximum / R
+    lower = (WATER.scattering_per_m * np.exp(-WATER.extinction_per_m * (2 * r - R)) * phase.minimum
+             * (r - R) / (4.5 * r * r))
+    assert upper * np.exp(-WATER.extinction_per_m * extent) <= relative * lower * (1 + 1e-12)
+    theta = row_direction(r=r, R=R, branch="miss", x=0.5).theta
+    charges = []
+    for length in (extent, 3 * extent):
+        profile = first_entry_profile(SURFACE, distance_m=r, direction_cosine=np.cos(theta), g=WATER.g,
+                                      max_path_m=length, path_nodes=256)
+        charges.append(fold_first_entry(profile, extinction_per_m=TABLES["mut"], scattering_per_m=TABLES["mus"],
+                                        speed_m_per_ns=TABLES["speed"], spectral_weights=[[1.0, 0.0]]).charge[0, 0])
+    assert lower <= charges[1]
+    assert charges[1] - charges[0] <= relative * charges[1]
+
+
+def test_the_unattenuated_geometry_bounds_every_band(geometry):
+    # a band row is the geometry row with each step times exp(-mu (S - S_f))
+    # in [0, 1]: its variation and its charge never exceed the geometry's
+    bands = dict(mut=np.array([0.02, 0.1, 0.4]), mus=np.array([0.02, 0.03, 0.05]),
+                 speed=np.array([0.22, 0.22, 0.21]), s0w=np.ones(3), s2w=np.zeros(3))
+    folded = SpectralFirstEntry.build(geometry=geometry, radius_m=0.216, tables=bands,
+                                      config=SpectralFirstEntryConfig(time_nodes=33))
+    for branch in ("hit", "miss"):
+        rows = getattr(geometry, branch + "_cdf")
+        variation = np.sum(np.abs(np.diff(rows, axis=2)), axis=2)
+        band_variation = np.sum(np.abs(np.diff(getattr(folded, branch + "_cdf"), axis=3)), axis=3)
+        charge = getattr(folded, branch + "_charge")
+        for i, original in enumerate(folded.geometry_indices):
+            assert np.all(band_variation[:, i] <= variation[original] * (1 + 1e-12) + 1e-300)
+            assert np.all(np.abs(charge[:, i]) <= variation[original] * (1 + 1e-12) + 1e-300)

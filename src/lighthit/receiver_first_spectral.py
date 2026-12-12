@@ -99,7 +99,7 @@ from typing import Callable
 
 import numpy as np
 
-from .receiver_first_rows import BRANCHES, optical_tables
+from .receiver_first_rows import BRANCHES, MOMENTS, optical_tables
 from .receiver_geometry import ReceiverGeometry
 
 #: Schema of the manifest.
@@ -110,10 +110,25 @@ ARRAY_NAMES = ('radii_m', 'geometry_indices', 'hit_charge', 'hit_cdf', 'hit_erro
                'miss_error')
 
 #: A band of the caller is a stored band when :math:`\mu_t`, :math:`\mu_s`
-#: and :math:`v` agree to this relative difference: a thousand times the
-#: round-off of a value written to JSON and read back, far below any change
-#: of the water.
+#: and :math:`v` agree to this relative difference. The JSON round trip is
+#: exact; the caller's optics are computed again by the kernel
+#: (:func:`lighthit.prompt._spectral_tables`), and in the glass bundle they
+#: differ from the stored ones by at most 6.4e-16 (``LIGHTHIT_DATA=...
+#: python scripts/order1_tables.py``, section 5). 2e-9 (about 1e7
+#: epsilons) is a margin for other builds of the medium sampling; it was
+#: chosen by hand, not measured against them.
 BAND_RELATIVE_MATCH = 2e-9
+
+#: Budget of the bin L1 error of one band, relative to its charge
+#: (:math:`\epsilon` of :meth:`SpectralFirstEntry.sum_groups`). The band
+#: charges add up to the charge :math:`Q` of the spectrum, so the bands
+#: together err by at most :math:`0.003\,Q` (plus the share of
+#: :data:`lighthit.receiver_prompt.COMMON_CHARGE_BUDGET`, :math:`0.004\,Q`
+#: in all); :math:`1/\sqrt N = 0.004` for :math:`N = 6.25\cdot 10^4` pe, so
+#: the error stays below the Poisson error of every OM with fewer
+#: photoelectrons. Chosen by hand, as the twice looser partner of
+#: :data:`lighthit.receiver_prompt.COMMON_RELATIVE_TOLERANCE`.
+BAND_RELATIVE_TOLERANCE = .003
 
 
 @dataclass(frozen=True)
@@ -202,9 +217,24 @@ def geometry_signature(geometry: ReceiverGeometry) -> str:
     return hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
 
 
+@dataclass(frozen=True)
+class PrimitiveWeights:
+    r"""Panel weights of the primitive in :math:`u` (:func:`primitive_weights`).
+
+    Attributes
+    ----------
+    sinh : (K - 1,) array
+        :math:`\sinh u_{k+1} - \sinh u_k`.
+    linear : (K - 1,) array
+        :math:`(\Delta u\sinh u_{k+1} - \cosh u_{k+1} + \cosh u_k)/\Delta u`.
+    """
+    sinh: np.ndarray
+    linear: np.ndarray
+
+
 @lru_cache(maxsize=16)
-def primitive_weights(nodes: int, u_max: float) -> tuple:
-    r"""Panel weights of the primitive in :math:`u` (step 6 of :mod:`lighthit.receiver_first_atlas`).
+def primitive_weights(nodes: int, u_max: float) -> PrimitiveWeights:
+    r"""Panel weights of the primitive in :math:`u` (step 6 of :mod:`lighthit.receiver_first_rows`).
 
     .. math::
         \sinh u_{k+1} - \sinh u_k, \qquad
@@ -219,17 +249,17 @@ def primitive_weights(nodes: int, u_max: float) -> tuple:
 
     Returns
     -------
-    tuple of two (K - 1,) arrays
+    PrimitiveWeights
 
     Example
     -------
     >>> weights = primitive_weights(3, 2.0)
-    >>> bool(np.allclose(weights[0], np.diff(np.sinh([0.0, 1.0, 2.0]))))
+    >>> bool(np.allclose(weights.sinh, np.diff(np.sinh([0.0, 1.0, 2.0]))))
     True
     """
     u = np.linspace(0., u_max, nodes)
     du = u_max / (nodes - 1)
-    return np.diff(np.sinh(u)), (du * np.sinh(u[1:]) - np.diff(np.cosh(u))) / du
+    return PrimitiveWeights(sinh=np.diff(np.sinh(u)), linear=(du * np.sinh(u[1:]) - np.diff(np.cosh(u))) / du)
 
 
 def builder_digest() -> str:
@@ -245,7 +275,8 @@ def builder_digest() -> str:
     64
     """
     from . import _receiver_band_first
-    return hashlib.sha256(Path(__file__).read_bytes() + Path(_receiver_band_first.__file__).read_bytes()).hexdigest()
+    from ._table_checkpoint import source_fingerprint
+    return source_fingerprint([__file__, _receiver_band_first.__file__])
 
 
 @dataclass
@@ -350,8 +381,8 @@ class SpectralFirstEntry:
         data = {}
         for branch in BRANCHES:
             count = geometry.config.hit_nodes if branch == 'hit' else geometry.config.miss_nodes
-            charge = np.empty((len(tables['mut']), len(indices), count, 10))
-            cdf = np.empty((len(tables['mut']), len(indices), count, config.time_nodes, 10))
+            charge = np.empty((len(tables['mut']), len(indices), count, MOMENTS))
+            cdf = np.empty((len(tables['mut']), len(indices), count, config.time_nodes, MOMENTS))
             error = np.empty_like(charge)
             raw = getattr(geometry, branch + '_cdf')
             for i, original in enumerate(indices):
@@ -402,11 +433,11 @@ class SpectralFirstEntry:
         directory.mkdir(parents=True, exist_ok=True)
         for name in ARRAY_NAMES:
             np.save(directory / (name + '.npy'), getattr(self, name), allow_pickle=False)
-        if hasattr(self, '_quad_coarse'):
+        if hasattr(self, '_deposition_coarse'):
             for branch in BRANCHES:
                 for grid in ('coarse', 'fine'):
-                    np.save(directory / (branch + '_quad_' + grid + '.npy'), getattr(self, '_quad_' + grid)[branch],
-                            allow_pickle=False)
+                    np.save(directory / (branch + '_quad_' + grid + '.npy'),
+                            getattr(self, '_deposition_' + grid)[branch], allow_pickle=False)
         self._save_metadata(directory)
 
     def _manifest(self) -> dict:
@@ -448,19 +479,21 @@ class SpectralFirstEntry:
             charge = getattr(result, branch + '_charge')
             cdf = getattr(result, branch + '_cdf')
             error = getattr(result, branch + '_error')
-            if (charge.ndim != 4 or charge.shape[:2] != (bands, len(result.radii_m)) or charge.shape[-1] != 10
-                    or cdf.shape != charge.shape[:3] + (result.config.time_nodes, 10) or error.shape != charge.shape):
+            if (charge.ndim != 4 or charge.shape[:2] != (bands, len(result.radii_m)) or charge.shape[-1] != MOMENTS
+                    or cdf.shape != charge.shape[:3] + (result.config.time_nodes, MOMENTS)
+                    or error.shape != charge.shape):
                 raise ValueError('invalid spectral Q1 dimensions')
         if manifest.get('quadratic_time'):
-            result._quad_coarse = {}
-            result._quad_fine = {}
+            result._deposition_coarse = {}
+            result._deposition_fine = {}
             for branch in BRANCHES:
                 for grid in ('coarse', 'fine'):
-                    value = np.load(directory / (branch + '_quad_' + grid + '.npy'), mmap_mode='r', allow_pickle=False)
+                    value = np.load(directory / (branch + '_quad_' + grid + '.npy'), mmap_mode='r',
+                                    allow_pickle=False)
                     if (value.shape != getattr(result, branch + '_charge').shape or not np.isfinite(value).all()
                             or np.any(value < 0)):
                         raise ValueError('invalid quadratic time bounds')
-                    getattr(result, '_quad_' + grid)[branch] = value
+                    getattr(result, '_deposition_' + grid)[branch] = value
         return result
 
     def prepare_quadratic(self, geometry: ReceiverGeometry, directory: str | Path, *,
@@ -493,8 +526,8 @@ class SpectralFirstEntry:
         fine_rule = quadratic_rule(geometry.config.path_grid_nodes, self.metadata['time_u_max'])
         if not coarse_rule.monotone or not fine_rule.monotone:
             raise ValueError('time mesh is too coarse for positive quadratic panels')
-        self._quad_coarse = {}
-        self._quad_fine = {}
+        self._deposition_coarse = {}
+        self._deposition_fine = {}
         done = 0
         for branch in BRANCHES:
             cdf = getattr(self, branch + '_cdf')
@@ -512,13 +545,13 @@ class SpectralFirstEntry:
                 done += 1
                 if progress is not None:
                     progress(done, 2 * len(self.radii_m))
-            self._quad_coarse[branch] = coarse_bound
-            self._quad_fine[branch] = fine_bound
+            self._deposition_coarse[branch] = coarse_bound
+            self._deposition_fine[branch] = fine_bound
         directory = Path(directory)
         directory.mkdir(parents=True, exist_ok=True)
         for branch in BRANCHES:
             for grid in ('coarse', 'fine'):
-                np.save(directory / (branch + '_quad_' + grid + '.npy'), getattr(self, '_quad_' + grid)[branch],
+                np.save(directory / (branch + '_quad_' + grid + '.npy'), getattr(self, '_deposition_' + grid)[branch],
                         allow_pickle=False)
         self.metadata.update(quadratic_time=True,
                              deposition_rule='positive quadratic CDF panels with total-variation bounds',
@@ -526,6 +559,36 @@ class SpectralFirstEntry:
         temporary = directory / 'deposition-manifest'
         temporary.write_text(json.dumps(self._manifest(), indent=2) + '\n')
         temporary.replace(directory / 'manifest.json')
+
+    def check_geometry(self, geometry: ReceiverGeometry) -> None:
+        """Check that ``geometry`` is the one the bands were folded from; remember it once checked.
+
+        Parameters
+        ----------
+        geometry : ReceiverGeometry
+            The geometry of the kernel.
+
+        Returns
+        -------
+        None
+            Raises ``ValueError`` when its :func:`geometry_signature` is not
+            the stored one. The check of the same object is not repeated.
+
+        Example
+        -------
+        >>> from lighthit.receiver_geometry import ReceiverGeometryConfig
+        >>> config = ReceiverGeometryConfig(hit_nodes=3, miss_nodes=3, path_grid_nodes=9, path_nodes=8)
+        >>> geometry = ReceiverGeometry.build(radii_unit=np.array([10.0, 12.0]), g=0.9, max_excess_unit=50.0,
+        ...     config=config)
+        >>> bands = SpectralFirstEntry.build(geometry=geometry, radius_m=0.216,
+        ...     tables=dict(mut=[0.1], mus=[0.02], speed=[0.22], s0w=[1.0], s2w=[0.5]),
+        ...     config=SpectralFirstEntryConfig(time_nodes=9))
+        >>> bands.check_geometry(geometry)
+        """
+        if getattr(self, '_geometry_id', None) != id(geometry):
+            if geometry_signature(geometry) != self.metadata['geometry_signature']:
+                raise ValueError('spectral Q1 needs its original geometry reference')
+            self._geometry_id = id(geometry)
 
     def band(self, tables: dict) -> int | None:
         """Step 5: the stored band of single-band optics, or None.
@@ -581,7 +644,8 @@ class SpectralFirstEntry:
 
     def sum_groups(self, radii: np.ndarray, angles: np.ndarray, clocks: np.ndarray, spreads: np.ndarray,
                    moments: np.ndarray, time_edges_ns: np.ndarray = (), *, tables: dict,
-                   geometry: ReceiverGeometry, relative_tolerance: float = .003, absolute_tolerance: float = 0.,
+                   geometry: ReceiverGeometry, relative_tolerance: float = BAND_RELATIVE_TOLERANCE,
+                   absolute_tolerance: float = 0.,
                    prepared: PreparedBand | None = None) -> SpectralResponse:
         r"""Charge and time bins of the groups of one OM in one band, the bins within the budget (steps 5-8).
 
@@ -598,10 +662,9 @@ class SpectralFirstEntry:
             path grid.
         relative_tolerance, absolute_tolerance : float
             :math:`\epsilon` and :math:`B_{abs}` of the budget; the default
-            :math:`\epsilon` is the band budget of the route
-            (:data:`lighthit.receiver_prompt.BAND_RELATIVE_TOLERANCE`), the
-            default :math:`B_{abs}` none (the route passes its share of the
-            full-spectrum charge).
+            :math:`\epsilon` is the band budget :data:`BAND_RELATIVE_TOLERANCE`
+            of the route, the default :math:`B_{abs}` none (the route passes
+            its share of the full-spectrum charge).
         prepared : PreparedBand, optional
             The band and optics found before (they are then not checked
             again).
@@ -617,10 +680,7 @@ class SpectralFirstEntry:
         """
         from ._receiver_band_first import charge_bounds, sum_band_groups
         from .receiver_time import greedy_count, quadratic_rule, time_levels
-        if getattr(self, '_geometry_id', None) != id(geometry):
-            if geometry_signature(geometry) != self.metadata['geometry_signature']:
-                raise ValueError('spectral Q1 needs its original geometry reference')
-            self._geometry_id = id(geometry)
+        self.check_geometry(geometry)
         # 5. the band
         band = self.band(tables) if prepared is None else prepared.band
         if band is None:
@@ -633,7 +693,7 @@ class SpectralFirstEntry:
         moments = np.asarray(moments, float)
         edges = np.asarray(time_edges_ns, float)
         if (r.ndim != 1 or angles.shape != r.shape or clocks.shape != r.shape or spreads.shape != r.shape
-                or moments.shape != (len(r), 2, 10)
+                or moments.shape != (len(r), 2, MOMENTS)
                 or any(not np.isfinite(x).all() for x in (r, angles, clocks, spreads, moments))
                 or np.any(spreads < 0) or np.any(angles < 0) or np.any(angles > np.pi)):
             raise ValueError('finite group geometry, clocks and two-field moments required')
@@ -643,14 +703,14 @@ class SpectralFirstEntry:
         if not np.isfinite([relative_tolerance, absolute_tolerance]).all() or min(relative_tolerance,
                                                                                   absolute_tolerance) < 0:
             raise ValueError('nonnegative finite time tolerances required')
-        mu, mus, speed = [float(self.tables[name][band]) for name in ('mut', 'mus', 'speed')]
+        extinction, scattering, speed = [float(self.tables[name][band]) for name in ('mut', 'mus', 'speed')]
         s0, s2 = [float(optics[name][0]) for name in ('s0w', 's2w')]
-        has_quadratic = hasattr(self, '_quad_coarse')
+        has_quadratic = hasattr(self, '_deposition_coarse')
         rows = self._band_rows(band)
 
         # 6. charge on the full path grid, bounds of the coarse grid
         result = charge_bounds(radii=r, angles=angles, moments=moments, R=self.radius_m, g=self.g,
-                               log_radii=rows['log_radii'], mu=mu, mus=mus, speed=speed, s0=s0, s2=s2,
+                               log_radii=rows['log_radii'], mu=extinction, mus=scattering, speed=speed, s0=s0, s2=s2,
                                hit_charge=rows['hit_charge'], miss_charge=rows['miss_charge'],
                                hit_error=rows['hit_error'], miss_error=rows['miss_error'])
         charges, bounds = result.charges, result.bounds
@@ -695,13 +755,13 @@ class SpectralFirstEntry:
                                                      'fine_b', 'coarse_tv', 'fine_tv')}
         binned = sum_band_groups(radii=r, angles=angles, clocks=clocks, spreads=spreads, moments=moments, edges=edges,
                                  fine=fine, charges=charges, R=self.radius_m, g=self.g, log_radii=rows['log_radii'],
-                                 mu=mu, mus=mus, speed=speed, s0=s0, s2=s2, maximum=u_max,
+                                 mu=extinction, mus=scattering, speed=speed, s0=s0, s2=s2, maximum=u_max,
                                  hit_cdf=rows['hit_cdf'], miss_cdf=rows['miss_cdf'],
                                  geometry_indices=self.geometry_indices, raw_hit=geometry.hit_cdf,
                                  raw_miss=geometry.miss_cdf, raw_radii=geometry.radii_unit,
-                                 raw_excess=geometry.max_excess_unit, coarse_sinh=coarse_weights[0],
-                                 coarse_linear=coarse_weights[1], fine_sinh=fine_weights[0],
-                                 fine_linear=fine_weights[1], quadratic=quadratic, **panels)
+                                 raw_excess=geometry.max_excess_unit, coarse_sinh=coarse_weights.sinh,
+                                 coarse_linear=coarse_weights.linear, fine_sinh=fine_weights.sinh,
+                                 fine_linear=fine_weights.linear, quadratic=quadratic, **panels)
         numerics = dict(fine_groups=int(fine.sum()), coarse_groups=int((~fine).sum()),
                         bin_l1_bound=max(0., remaining), bin_l1_budget=budget,
                         reference_path_nodes=geometry.config.path_grid_nodes, coarse_time_nodes=self.config.time_nodes,
@@ -749,10 +809,8 @@ class SpectralFirstEntry:
         ``tests/test_receiver_spectral.py`` builds on two workers and
         compares with :meth:`build`.
         """
-        from concurrent.futures import ProcessPoolExecutor, as_completed
-        from multiprocessing import get_context
         from ._portable import same_values
-        from ._table_checkpoint import JoinedArrays, radial_blocks
+        from ._table_checkpoint import JoinedArrays, radial_blocks, run_blocks
         geometry = ReceiverGeometry.load(geometry_directory)
         config = config or SpectralFirstEntryConfig()
         tables = optical_tables(tables)
@@ -784,9 +842,9 @@ class SpectralFirstEntry:
         for branch in BRANCHES:
             count = geometry.config.hit_nodes if branch == 'hit' else geometry.config.miss_nodes
             shape = (len(tables['mut']), len(indices), count)
-            shapes[branch + '_charge'] = shape + (10,)
-            shapes[branch + '_error'] = shape + (10,)
-            shapes[branch + '_cdf'] = shape + (config.time_nodes, 10)
+            shapes[branch + '_charge'] = shape + (MOMENTS,)
+            shapes[branch + '_error'] = shape + (MOMENTS,)
+            shapes[branch + '_cdf'] = shape + (config.time_nodes, MOMENTS)
         contract = dict(geometry=geometry_signature(geometry), indices=indices.tolist(), radius=radius_m,
                         config=asdict(config), tables={name: value.tolist() for name, value in tables.items()},
                         builder=builder_digest())
@@ -795,8 +853,8 @@ class SpectralFirstEntry:
         completed = 0
         reference = None
 
-        def merge(number: int) -> None:
-            """Copy the rows of a finished job into the joined tables."""
+        def merge(number: int, result: None) -> None:
+            """Copy the rows of a finished job into the joined tables (the job returns nothing)."""
             nonlocal completed, reference
             part = cls.load(arguments[number]['output'])
             locations = np.searchsorted(indices, part.geometry_indices)
@@ -816,16 +874,7 @@ class SpectralFirstEntry:
                 completed += len(block)
             else:
                 pending.append(number)
-        if workers == 1:
-            for number in pending:
-                build_spectral_block(arguments[number])
-                merge(number)
-        else:
-            with ProcessPoolExecutor(max_workers=workers, mp_context=get_context('spawn')) as pool:
-                futures = {pool.submit(build_spectral_block, arguments[number]): number for number in pending}
-                for future in as_completed(futures):
-                    future.result()
-                    merge(futures[future])
+        run_blocks(build=build_spectral_block, arguments=arguments, pending=pending, workers=workers, merge=merge)
         for array in arrays.values():
             array.flush()
         np.save(output / 'radii_m.npy', geometry.radii_unit[indices] * radius_m, allow_pickle=False)
