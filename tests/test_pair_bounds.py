@@ -35,7 +35,8 @@ def _case(seed=71, points=1, bands=2, degree=4, max_m=3, detector_degree=2):
         speed=np.linspace(.21, .23, bands), phase="flight")
     frame = AxisFrame(np.zeros(3), np.array([0., 0., 1.]),
                       np.array([1., 0., 0.]), np.array([0., 1., 0.]))
-    kept, channel_degree = channel_index(degree, max_m)
+    angular_channels = channel_index(degree, max_m)
+    kept, channel_degree = angular_channels.flat_index, angular_channels.degree
     sources = []
     for band in range(bands):
         channels = (rng.normal(size=(points, len(kept), len(omega)))

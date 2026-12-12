@@ -36,9 +36,9 @@ def make_event(count=400, spread=1.2, transverse=0.08, seed=5, omega_span=2.0):
 
 def test_channel_index_counts_the_kept_orders():
     for degree, azimuthal, count in ((8, 0, 9), (8, 1, 25), (8, 8, 81), (32, 4, 277)):
-        kept, degrees = channel_index(degree, azimuthal)
-        assert len(kept) == count and len(degrees) == count
-        assert np.all(np.diff(kept) > 0)
+        channels = channel_index(degree, azimuthal)
+        assert len(channels.flat_index) == count and len(channels.degree) == count
+        assert np.all(np.diff(channels.flat_index) > 0)
 
 
 def test_axis_frame_coordinate_order_is_transverse_transverse_longitudinal():
@@ -73,9 +73,9 @@ def test_the_emission_phase_survives_the_move_onto_the_grid():
 def test_the_linear_deposit_keeps_the_count_and_the_first_moment():
     event = make_event(count=500)
     frame = AxisFrame.of(event)
-    z, transverse, _, _ = frame.coordinates(event)
-    local = np.stack((transverse @ frame.first, transverse @ frame.second,
-                      z), axis=-1)
+    midpoint = frame.coordinates(event)
+    local = np.stack((midpoint.offset_m @ frame.first, midpoint.offset_m @ frame.second,
+                      midpoint.z_m), axis=-1)
     mass = event.photons.sum()
     first = (event.photons[:, None] * local).sum(axis=0)
     source = AxialSource.of(event, 0, [0.0], cell_m=0.5, deposit="linear",
@@ -90,7 +90,7 @@ def test_the_linear_deposit_keeps_the_count_and_the_first_moment():
 def test_the_nearest_deposit_keeps_the_count_but_not_the_moment():
     event = make_event(count=500)
     frame = AxisFrame.of(event)
-    z, _, _, _ = frame.coordinates(event)
+    z = frame.coordinates(event).z_m
     source = AxialSource.of(event, 0, [0.0], cell_m=0.5, deposit="nearest",
                             element_order=1, frame=frame)
     weights = source.channels[:, 0, 0].real * np.sqrt(4 * np.pi)
@@ -218,9 +218,9 @@ def test_the_linear_corners_keep_the_weight_and_the_position():
     from lighthit.axial_source import lattice_corners
     lattice = np.random.default_rng(2).uniform(-3, 7, size=(50, 3))
     corners = lattice_corners(lattice, deposit="linear", axes=(0, 1, 2), node_weight=0.5)
-    assert len(corners) == 8
-    weight = sum(w for _, w in corners)
-    first = sum(w[:, None] * key for key, w in corners)
+    assert corners.key.shape == (8, 50, 3) and corners.weight.shape == (8, 50)
+    weight = corners.weight.sum(axis=0)
+    first = (corners.weight[:, :, None] * corners.key).sum(axis=0)
     np.testing.assert_allclose(weight, 0.5, rtol=1e-14)
     np.testing.assert_allclose(first, 0.5 * lattice, rtol=1e-13, atol=1e-13)
 
@@ -233,3 +233,79 @@ def test_an_axial_grid_without_sizes_lies_on_the_axis_and_refuses_bad_settings()
         AxialGrid(element_order=0)
     with pytest.raises(ValueError):
         AxialSource.of(make_event(count=20), 2, [0.0], cell_m=-1.0)
+
+
+def earlier_axial_channels(elements, degree, omega, *, azimuthal_degree, cell_m,
+                           element_order=2, budget_bytes=192 * 2 ** 20):
+    """The table of the earlier AxialSource.of, in its order: node by node, block by block."""
+    from itertools import product
+    from scipy.sparse import coo_matrix
+
+    frame = AxisFrame.of(elements)
+    channels = channel_index(degree, azimuthal_degree)
+    kept, channel_degree = channels.flat_index, channels.degree
+    photons = np.asarray(elements.photons, float)
+    nodes, node_weights = np.polynomial.legendre.leggauss(element_order)
+    nodes, node_weights = (nodes + 1) / 2, node_weights / 2
+    midpoint = frame.coordinates(elements)
+    z = midpoint.z_m
+    local = np.stack((midpoint.offset_m @ frame.first,
+                      midpoint.offset_m @ frame.second), axis=-1)
+    spacing = np.array([cell_m, cell_m, cell_m])
+    origin = np.array([z.min() - cell_m, local[:, 0].min() - cell_m, local[:, 1].min() - cell_m])
+    geometry = []
+    for fraction, node_weight in zip(nodes, node_weights):
+        point = frame.coordinates(elements, fraction)
+        position = np.stack((point.z_m, point.offset_m @ frame.first,
+                             point.offset_m @ frame.second), axis=-1)
+        lattice = (position - origin) / spacing
+        base = np.floor(lattice).astype(np.int64)
+        remainder = lattice - base
+        corners = []
+        for step in product((0, 1), (0, 1), (0, 1)):
+            shift = np.array(step, dtype=np.int64)
+            weight = np.full(len(z), float(node_weight))
+            for a in range(3):
+                weight = weight * (remainder[:, a] if shift[a] else 1 - remainder[:, a])
+            corners.append((base + shift[None, :], weight))
+        geometry.append((corners, point.time_ns))
+    keys = np.concatenate([key for corners, _ in geometry for key, _ in corners], axis=0)
+    unique, flat_inverse = np.unique(keys, axis=0, return_inverse=True)
+    flat_inverse = flat_inverse.reshape(-1, len(z))
+    table = np.zeros((len(unique), len(kept), len(omega)), complex)
+    reference = float(np.asarray(elements.start_ns).min())
+    chunk = int(np.clip(budget_bytes // max(len(kept) * len(omega) * 16, 1), 256, 20000))
+    row = 0
+    for corners, time_f in geometry:
+        targets = flat_inverse[row:row + len(corners)]
+        row += len(corners)
+        for begin in range(0, len(elements), chunk):
+            piece = slice(begin, begin + chunk)
+            size = len(z[piece])
+            harmonics = real_spherical_harmonics(degree, frame.rotate(elements.direction[piece]),
+                                                 azimuthal_degree)
+            cone = eval_legendre(channel_degree[None, :], elements.cone_cosine[piece][:, None])
+            angular = cone * harmonics
+            phase = np.exp(1j * omega[None, :] * (time_f[piece] - reference)[:, None])
+            payload = (angular[:, :, None] * phase[:, None, :]).reshape(size, -1)
+            rows = np.concatenate([target[piece] for target in targets])
+            columns = np.tile(np.arange(size), len(corners))
+            data = np.concatenate([photons[piece] * weight[piece] for _, weight in corners])
+            touched, local_rows = np.unique(rows, return_inverse=True)
+            spread = coo_matrix((data, (local_rows, columns)), shape=(len(touched), size)).tocsr()
+            table[touched] += (spread @ payload).reshape(len(touched), len(kept), len(omega))
+    return table
+
+
+def test_a_large_event_keeps_the_earlier_order_of_the_additions_to_the_last_bit():
+    """25000 elements make two blocks of at most 20000 per chord node.
+
+    The golden events do not reach a second block, so this is the check that
+    the blocks and their order are those of the earlier code.
+    """
+    event = make_event(count=25000, seed=11)
+    omega = np.linspace(0.0, 1.2, 5)
+    source = AxialSource.of(event, 4, omega, azimuthal_degree=1, cell_m=0.3)
+    earlier = earlier_axial_channels(event, 4, omega, azimuthal_degree=1, cell_m=0.3)
+    assert source.channels.shape == earlier.shape
+    assert np.array_equal(source.channels, earlier)

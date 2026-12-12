@@ -68,7 +68,8 @@ def factorisation(degree=6, acceptance_degree=3, polar_order=30):
     rng = np.random.default_rng(17)
     moments = rng.normal(size=(degree + 1) ** 2) * 0.4
     moments[0] = 1.0
-    kept, channel_degree = channel_index(degree, degree)
+    angular_channels = channel_index(degree, degree)
+    kept, channel_degree = angular_channels.flat_index, angular_channels.degree
     table = np.zeros((1, len(kept), len(omega)), complex)
     table[0, :, 0] = moments[kept]
     table[0, :, 1] = moments[kept]

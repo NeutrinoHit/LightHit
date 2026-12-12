@@ -139,7 +139,7 @@ def cone_point_evaluator(bundle, *, impact_m, look, alpha, wavelength_nm,
         norm=_start_norm_table(int(bundle['acceptance_degree']))
     else:
         frame=AxisFrame(np.zeros(3),np.array([0.,0.,1.]),np.array([1.,0.,0.]),np.array([0.,1.,0.]))
-        kept,degrees=channel_index(degree,0)
+        angular_channels=channel_index(degree,0);kept,degrees=angular_channels.flat_index,angular_channels.degree
         sources=[]
         for harmonics in spectral_harmonics:
             channels=np.broadcast_to(harmonics[None,:,None],(1,degree+1,len(omega))).astype(complex).copy()

@@ -50,7 +50,8 @@ def test_moments_of_the_basis_equal_those_of_the_chords(transverse, axial_order)
     nodes, node_weights = np.polynomial.legendre.leggauss(2)
     exact = {name: 0.0 for name in ("0", "z", "zz", "zzz", "x", "y", "xx", "yy")}
     for fraction, node_weight in zip((nodes + 1) / 2, node_weights / 2):
-        z, offset, _, _ = frame.coordinates(field, fraction)
+        point = frame.coordinates(field, fraction)
+        z, offset = point.z_m, point.offset_m
         x, y = offset @ frame.first, offset @ frame.second
         q = field.photons * node_weight
         for name, value in (("0", 1), ("z", z), ("zz", z * z), ("zzz", z ** 3),

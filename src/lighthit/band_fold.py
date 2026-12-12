@@ -9,9 +9,22 @@ has its own threshold, cone and yield in each band, so its axial source
 index changes little over the spectrum, so the angular coefficients of the
 light of all nodes lie close to the span of their values at a few nodes: the
 source is compiled at three node bands and the kernels of all nodes are folded
-onto them. On five OMs of a shower the three-band fold differs from the sum
-of all 32 bands by 1.8e-6 relative (docs/accuracy.md); with 2, 4 or 9 bands
-order :math:`\ge 2` changes in the fourth digit
+onto them.
+
+The fold against the sum of all 32 bands, order :math:`\ge 2`, as measured
+(docs/accuracy.md):
+
+* showers: 4e-8 relative on the fifteen OMs at 20-50 m of the 100 GeV
+  electron ("Independent follow-up of order >=2 at 20-50 m"), +3.61e-7 on the
+  76 OMs at 50-100 m of the 100 GeV pion ("Addressed pion residual at
+  50-100 m");
+* muon: 1.75672e-6 relative in the sum and at most 2.68256e-6 per OM on five
+  OMs at 100-150 m of the 1 TeV muon (239, 273, 21, 204, 167; "Monochromatic
+  muon tail and spectral fold"); the other OMs of that event were not compared.
+
+With 2, 4 or 9 bands instead of 3 the bin L1 error of order :math:`\ge 2`
+against the per-band reference changes in its fourth digit (100 GeV electron:
+0.3063 %, 0.3064 %, 0.3067 %) and its charge bias by about 3e-6
 (``experiments/ideas/shower-band-fold-rank.toml``).
 
 Notation
@@ -19,14 +32,15 @@ Notation
 ==================================  ======================  ========================================================
 symbol                              name in the code        meaning, unit
 ==================================  ======================  ========================================================
-:math:`\lambda`                     ``band``                wavelength node, nm
-:math:`a_\lambda = w_\lambda\eta_\lambda`  ``scale``        quadrature weight times OM spectral efficiency
+:math:`\lambda`                     ``wavelength_nm``       a wavelength node and its wavelength, nm; ``band`` is its index
+:math:`a_\lambda`                   ``scale``               :math:`w_\lambda\eta_\lambda`, quadrature weight times OM spectral efficiency
 :math:`n_\lambda`                   ``phase_index``         phase index of the water
 :math:`\beta,\ \epsilon`            ``beta``, ``epsilon``   velocity of an element, :math:`\epsilon = 1/\beta - 1`
 :math:`\mu_\lambda(\beta)`          ``cosine``              :math:`1/(\beta n_\lambda)`
 :math:`F_\ell(\lambda; \beta)`      ``values``              detector-weighted Cherenkov column of degree :math:`\ell`
 :math:`J`, :math:`j`                ``bands``               node bands, one of them
-:math:`L_\ell[\lambda, j]`          ``interpolation``       interpolation of node :math:`\lambda` from the node bands
+:math:`L`                           ``degree``              highest degree :math:`\ell`
+:math:`T_\ell[\lambda, j]`          ``interpolation``       interpolation of node :math:`\lambda` from the node bands
 :math:`\rho(\beta)`                 ``residual``            relative residual of the interpolation
 :math:`r`                           ``radius``              distance from the source point, m
 :math:`\mu_{a,\lambda},\ v_\lambda` ``absorption, speed``   absorption, 1/m, and group speed, m/ns, of node :math:`\lambda`
@@ -51,13 +65,13 @@ where :math:`G_\ell` holds everything that does not depend on the wavelength
 1. **Columns** (:func:`cherenkov_columns`): :math:`F_\ell(\lambda; \beta)`
    on a grid of :math:`\beta` from 1 to the threshold of the largest index.
 2. **Interpolation** (:func:`band_interpolation`): for node bands :math:`J`,
-   the least-squares :math:`L_\ell = F_\ell F_\ell[J]^+` over the grid, so that
+   the least-squares :math:`T_\ell = F_\ell F_\ell[J]^+` over the grid, so that
 
    .. math::
-       F_\ell(\lambda; \beta) \approx \sum_{j\in J} L_\ell[\lambda, j]\, F_\ell(j; \beta)
+       F_\ell(\lambda; \beta) \approx \sum_{j\in J} T_\ell[\lambda, j]\, F_\ell(j; \beta)
 
    for every :math:`\beta`, and its relative residual
-   :math:`\rho_\ell(\beta) = \|F_\ell - L_\ell F_\ell[J]\|_\lambda / \|F_0\|_\lambda`.
+   :math:`\rho_\ell(\beta) = \|F_\ell - T_\ell F_\ell[J]\|_\lambda / \|F_0\|_\lambda`.
 3. **Choice of the bands** (:func:`choose_bands`): :math:`J` minimises
    :math:`\max_{\ell,\ \beta > \beta_{design}} \rho_\ell(\beta)`
    (:class:`BandFold`).
@@ -66,12 +80,12 @@ where :math:`G_\ell` holds everything that does not depend on the wavelength
    \approx \sum_j \tilde K_{j,\ell}\, a_j c_{j,\ell}` with
 
    .. math::
-       \tilde K_{j,\ell}(r) = \sum_\lambda L_\ell[\lambda, j]\, K_{\lambda,\ell}(r),
+       \tilde K_{j,\ell}(r) = \sum_\lambda T_\ell[\lambda, j]\, K_{\lambda,\ell}(r),
 
    so the source is compiled in the :math:`|J|` node bands only. The folded
    kernels are fitted again as cubics in :math:`\log r`.
 
-The fold is exact at the node bands (:math:`L_\ell[j, j'] = \delta_{jj'}`)
+The fold is exact at the node bands (:math:`T_\ell[j, j'] = \delta_{jj'}`)
 and for a phase index that does not depend on the wavelength (then all
 columns are proportional and one band suffices). Its errors are the residual
 :math:`\rho`, the cubic refit of step 4 and the ``complex64`` storage; the
@@ -105,10 +119,19 @@ FORMAT = "lighthit/ge2-band-fold/1"
 EXHAUSTIVE_SUBSETS = 10_000
 
 #: Points of the grid of :math:`\epsilon = 1/\beta - 1` above :math:`\epsilon = 0`.
+#: 800: the grid with which the folds of the data bundles were chosen. The
+#: bands depend on it: on the synthetic water at :math:`L = 32`, 400, 800 and
+#: 1600 points choose three different sets of bands, with a worst design
+#: residual of 4.9e-5, 1.5e-4 and 9.1e-5 (``scripts/band_fold_grid.py``).
 BETA_GRID_POINTS = 800
 
 #: Smallest nonzero :math:`\epsilon` of the grid; the grid is geometric from it
-#: to the threshold, so that it resolves both :math:`\beta \to 1` and the threshold.
+#: to the threshold, so that it resolves both :math:`\beta \to 1` and the
+#: threshold. With :math:`\mu = (1 + \epsilon)/n` the columns at
+#: :math:`\epsilon \le 10^{-7}` differ from those at :math:`\beta = 1` by at
+#: most 1e-7 relative in :math:`\mu`, which is what the point
+#: :math:`\epsilon = 0` already covers (a 1 TeV muon has
+#: :math:`\epsilon \approx 1/(2\gamma^2) = 5.6\cdot10^{-9}`).
 SMALLEST_EPSILON = 1e-7
 
 #: Floor of the norm :math:`\|F_0\|` at and below the threshold of every band,
@@ -230,25 +253,25 @@ class BandInterpolation:
 
     Attributes
     ----------
-    mixing : (L + 1, bands, |J|) array
-        :math:`L_\ell[\lambda, j]`.
+    interpolation : (L + 1, bands, |J|) array
+        :math:`T_\ell[\lambda, j]`.
     residual : (L + 1, B) array
         :math:`\rho_\ell(\beta)`.
     """
-    mixing: np.ndarray
+    interpolation: np.ndarray
     residual: np.ndarray
 
 
 def band_interpolation(columns: CherenkovColumns, bands: tuple[int, ...]) -> BandInterpolation:
-    r"""Least-squares interpolation :math:`L_\ell = F_\ell F_\ell[J]^+` of all bands from the node bands.
+    r"""Least-squares interpolation :math:`T_\ell = F_\ell F_\ell[J]^+` of all bands from the node bands.
 
     For each :math:`\ell`, :math:`F_\ell` is the matrix (bands x
     :math:`\beta`) and :math:`F_\ell[J]` its rows :math:`J`;
-    :math:`L_\ell F_\ell[J]` is the projection of every row on the span of
+    :math:`T_\ell F_\ell[J]` is the projection of every row on the span of
     the rows :math:`J` over the :math:`\beta` grid. The residual is
 
     .. math::
-        \rho_\ell(\beta) = \frac{\|F_\ell(\cdot; \beta) - L_\ell F_\ell[J](\beta)\|_\lambda}
+        \rho_\ell(\beta) = \frac{\|F_\ell(\cdot; \beta) - T_\ell F_\ell[J](\beta)\|_\lambda}
                                {\|F_0(\cdot; \beta)\|_\lambda}.
 
     Parameters
@@ -264,18 +287,18 @@ def band_interpolation(columns: CherenkovColumns, bands: tuple[int, ...]) -> Ban
 
     Example
     -------
-    All bands as nodes: :math:`L_\ell` is the identity and nothing remains:
+    All bands as nodes: :math:`T_\ell` is the identity and nothing remains:
 
     >>> columns = cherenkov_columns(np.array([400.0, 500.0]), scale=np.ones(2),
     ...                             phase_index=np.array([1.34, 1.33]), degree=2)
     >>> fit = band_interpolation(columns, (0, 1))
-    >>> bool(np.allclose(fit.mixing, np.eye(2))), bool(fit.residual.max() < 1e-12)
+    >>> bool(np.allclose(fit.interpolation, np.eye(2))), bool(fit.residual.max() < 1e-12)
     (True, True)
     """
     nodes = columns.values[:, list(bands), :]
-    mixing = columns.values @ np.linalg.pinv(nodes)            # (l, lambda, j)
-    remainder = columns.values - mixing @ nodes
-    return BandInterpolation(mixing=mixing,
+    interpolation = columns.values @ np.linalg.pinv(nodes)     # (l, lambda, j)
+    remainder = columns.values - interpolation @ nodes
+    return BandInterpolation(interpolation=interpolation,
                              residual=np.linalg.norm(remainder, axis=1) / columns.norm[None, :])
 
 
@@ -332,7 +355,7 @@ class BandFold:
     bands : tuple of int
         :math:`J`.
     interpolation : (L + 1, bands, |J|) array
-        :math:`L_\ell[\lambda, j]`.
+        :math:`T_\ell[\lambda, j]`.
     scale : (bands,) array
         :math:`a_\lambda = w_\lambda \eta_\lambda`: the folded source of node
         :math:`j` is ``scale[j]`` times its source compiled in band :math:`j`.
@@ -363,9 +386,11 @@ class BandFold:
         kernel : lighthit.transport.TransportKernel
             The kernel.
         rank : int
-            :math:`|J|`. 3: with 2, 4 or 9 bands order :math:`\ge 2` of a
-            shower changes in the fourth digit and 9 bands cost 1.4-1.9 times
-            the time (``experiments/ideas/shower-band-fold-rank.toml``).
+            :math:`|J|`. 3: with 2, 4 or 9 bands the order :math:`\ge 2` bin
+            L1 error of the 100 GeV electron and pion changes in its fourth
+            digit and their charge bias by about 3e-6, while 9 bands took 1.25
+            (electron) and 1.52 (pion) times the wall time of the route with 3
+            bands (``experiments/ideas/shower-band-fold-rank.toml``).
         degree : int, optional
             Highest :math:`\ell`; ``kernel.config.source_degree`` if omitted.
         beta_design_min : float
@@ -444,7 +469,7 @@ class BandFold:
             bands = choose_bands(columns, rank=rank, design=columns.beta > beta_design_min)
         bands = tuple(int(b) for b in bands)
         fit = band_interpolation(columns, bands)
-        return cls(bands=bands, interpolation=np.ascontiguousarray(fit.mixing),
+        return cls(bands=bands, interpolation=np.ascontiguousarray(fit.interpolation),
                    scale=np.asarray(scale), phase_index=np.asarray(phase_index),
                    residual_beta=columns.beta, residual=fit.residual.max(axis=0),
                    beta_design_min=float(beta_design_min))
@@ -572,14 +597,14 @@ def fold_bundle(bundle: dict, fold: BandFold, *, subdivide: int = 1,
 
     .. math::
         \tilde K_{j\ell}(r) \propto e^{-\mu_{a,ref} r}\, e^{i\omega r/v_{ref}}
-        \sum_\lambda L_\ell[\lambda, j]\, e^{-(\mu_{a,\lambda} - \mu_{a,ref}) r}\,
+        \sum_\lambda T_\ell[\lambda, j]\, e^{-(\mu_{a,\lambda} - \mu_{a,ref}) r}\,
         e^{i\omega r (1/v_\lambda - 1/v_{ref})}\, S_{\lambda\ell}(x).
 
     The sum is not a cubic in :math:`x`; on each of the ``subdivide`` parts of
     an interval it is interpolated by the cubic through its values at the four
     :data:`CUBIC_NODES`. A kernel that is the same in every band and has
     :math:`\mu_{a,\lambda} = \mu_{a,ref}`, :math:`v_\lambda = v_{ref}` folds to
-    :math:`\sum_\lambda L_\ell[\lambda, j]` times itself exactly
+    :math:`\sum_\lambda T_\ell[\lambda, j]` times itself exactly
     (``tests/test_band_fold.py``).
 
     Parameters
@@ -589,10 +614,12 @@ def fold_bundle(bundle: dict, fold: BandFold, *, subdivide: int = 1,
         (bands, intervals, L + 1, pairs, 4, F), ``log_r``, ``omega``,
         ``absorption``, ``speed``, ``phase`` = ``"flight"``.
     fold : BandFold
-        :math:`J` and :math:`L_\ell`.
+        :math:`J` and :math:`T_\ell`.
     subdivide : int
         Parts of every radial interval; 1 by default (the route's
-        ``ShowerConfig.fold_subdivide``, docs/accuracy.md).
+        ``ShowerConfig.fold_subdivide``): 2 parts leave order :math:`\ge 2` of
+        the 100 GeV electron and pion unchanged (bin L1 0.3088 % and 0.0439 %)
+        (``experiments/ideas/shower-band-fold-subdivide.toml``).
     dtype : numpy dtype
         Of the folded coefficients. ``complex64`` as the bundles of
         :class:`lighthit.shower_basis.Ge2KernelStore`: half the memory of
@@ -606,6 +633,23 @@ def fold_bundle(bundle: dict, fold: BandFold, *, subdivide: int = 1,
         parts, ``absorption`` = :math:`\mu_{a,ref}` and ``speed`` =
         :math:`v_{ref}` for every node band, ``band_fold`` (the metadata of
         ``fold``), ``subdivide``.
+
+    Example
+    -------
+    Two nodes without dispersion folded onto one band: the kernel 1 in both
+    nodes becomes :math:`T_0[0, 0] + T_0[1, 0] = 2` on every part:
+
+    >>> fold = BandFold.fit(wavelength_nm=np.array([450.0, 450.0]), scale=np.ones(2),
+    ...                     phase_index=np.full(2, 1.34), degree=0, rank=1)
+    >>> coefficients = np.zeros((2, 1, 1, 1, 4, 1), complex)
+    >>> coefficients[..., 3, :] = 1.0
+    >>> bundle = dict(coefficients=coefficients, log_r=np.log([2.0, 20.0]), omega=np.zeros(1),
+    ...               absorption=np.full(2, 0.05), speed=np.full(2, 0.22), phase="flight",
+    ...               degree=0, acceptance_degree=0, pair_lambda=np.zeros(1, int),
+    ...               pair_mu=np.zeros(1, int))
+    >>> folded = fold_bundle(bundle, fold, subdivide=2)
+    >>> folded["coefficients"][0, :, 0, 0, 3, 0].real.round(6).tolist()
+    [2.0, 2.0]
     """
     coefficients = bundle["coefficients"]
     bands, intervals, degrees, pairs, _, frequencies = coefficients.shape
@@ -621,7 +665,7 @@ def fold_bundle(bundle: dict, fold: BandFold, *, subdivide: int = 1,
     rank = len(fold.bands)
     new_log_r = subdivided_log_radii(log_r, subdivide)
     out = np.zeros((rank, intervals * int(subdivide), degrees, pairs, 4, frequencies), dtype)
-    mixing = fold.interpolation                              # (l, lambda, j)
+    interpolation = fold.interpolation                       # (l, lambda, j)
     for new in range(intervals * int(subdivide)):
         old = new // int(subdivide)
         low, high = new_log_r[new], new_log_r[new + 1]
@@ -636,7 +680,7 @@ def fold_bundle(bundle: dict, fold: BandFold, *, subdivide: int = 1,
         values = values * factor[:, :, None, None, :]        # (lambda, node, l, pair, w)
 
         # fold over the bands, then the cubic through the node values
-        folded = np.einsum("lmj,mnlpw->jnlpw", mixing, values)  # m: wavelength band
+        folded = np.einsum("lmj,mnlpw->jnlpw", interpolation, values)  # m: wavelength band
         inverse = np.linalg.inv(np.vander(at - low, 4))     # node values -> x^3 .. x^0
         out[:, new] = np.einsum("an,jnlpw->jlpaw", inverse, folded)
 

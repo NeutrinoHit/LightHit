@@ -32,7 +32,7 @@ def test_the_columns_are_the_frank_tamm_yield_times_the_cone_legendre():
 
 def test_without_dispersion_one_band_folds_all_of_them_exactly():
     """n independent of lambda: F_l(lambda; beta) = (a_lambda / lambda^2) g_l(beta), so
-    L_l[lambda, j] = (a_lambda / lambda^2) / (a_j / lambda_j^2) and the residual vanishes."""
+    T_l[lambda, j] = (a_lambda / lambda^2) / (a_j / lambda_j^2) and the residual vanishes."""
     fold = BandFold.fit(wavelength_nm=WAVELENGTH_NM, scale=SCALE, phase_index=np.full(6, 1.34),
                         degree=4, rank=1, bands=(2,))
     ratio = (SCALE / WAVELENGTH_NM ** 2) / (SCALE[2] / WAVELENGTH_NM[2] ** 2)
@@ -45,7 +45,7 @@ def test_the_node_bands_are_interpolated_by_themselves():
     columns = cherenkov_columns(WAVELENGTH_NM, scale=SCALE, phase_index=PHASE_INDEX, degree=4)
     fit = band_interpolation(columns, (0, 3, 5))
     for ell in range(5):
-        np.testing.assert_allclose(fit.mixing[ell][[0, 3, 5]], np.eye(3), atol=1e-9)
+        np.testing.assert_allclose(fit.interpolation[ell][[0, 3, 5]], np.eye(3), atol=1e-9)
     # all bands as nodes: nothing to interpolate, up to the conditioning of the
     # nearly parallel rows that the pseudo-inverse truncates
     assert band_interpolation(columns, tuple(range(6))).residual.max() < 1e-6
@@ -75,7 +75,7 @@ def synthetic_bundle(coefficients, *, absorption, speed, omega):
 @pytest.mark.parametrize("subdivide", [1, 3])
 def test_a_constant_kernel_folds_to_the_sum_of_its_interpolation(subdivide):
     """K_lambda = K in every band, common absorption and speed: the folded kernel of
-    node j is K sum_lambda L_l[lambda, j], a constant cubic."""
+    node j is K sum_lambda T_l[lambda, j], a constant cubic."""
     fold = BandFold.fit(wavelength_nm=WAVELENGTH_NM, scale=SCALE, phase_index=PHASE_INDEX,
                         degree=2, rank=2)
     rng = np.random.default_rng(1)
@@ -98,7 +98,7 @@ def test_a_constant_kernel_folds_to_the_sum_of_its_interpolation(subdivide):
 
 
 def test_a_cubic_kernel_without_relative_factor_folds_exactly():
-    """Equal absorption and speed: the folded cubic is sum_lambda L_l[lambda, j] S_lambda,l,
+    """Equal absorption and speed: the folded cubic is sum_lambda T_l[lambda, j] S_lambda,l,
     re-expanded about the start of each part of a subdivided interval."""
     fold = BandFold.fit(wavelength_nm=WAVELENGTH_NM, scale=SCALE, phase_index=PHASE_INDEX,
                         degree=1, rank=3)

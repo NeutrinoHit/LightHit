@@ -174,10 +174,11 @@ photons `Q`, direction `u` and Cherenkov cosine `mu` contributes
 `Q P_l(mu) Y_lm(u')` (the harmonic expansion of its cone,
 `axial_source.cone_harmonics`) with the phase of its own emission time,
 `exp(i omega (t - t_ref))`. The default route builds the source with
-`_shower_basis.compile_axial_slices` (step 2 above); `AxialSource.of` builds
-it by a cloud-in-cell deposit (`representation="cells"`) and is the numpy
-reference of `axial_fast.compile_axial_source_fast`, which sums the same
-cells one at a time. The steps, in the module docstring of `axial_source`:
+`_shower_basis.compile_axial_slices` (step 2 above); `representation="cells"`
+builds it by a cloud-in-cell deposit with `axial_fast.compile_axial_source_fast`,
+which sums the cells one at a time; `AxialSource.of` is its numpy reference
+(the same lattice, channels and phases; another order of the additions). The
+steps, in the module docstring of `axial_source`:
 
 1. frame (`AxisFrame.of`): photon-weighted centre and principal axis;
 2. chord points (`chord_quadrature`, `AxisFrame.coordinates`): Gauss-Legendre
@@ -200,16 +201,20 @@ scipy (`tests/test_axial_fast.py`).
 For each degree l, the detector-weighted Cherenkov spectral columns
 `F_l(lambda; beta) = a_lambda lambda^-2 (1 - 1/(beta n_lambda)^2) P_l(1/(beta n_lambda))`
 (`cherenkov_columns`) are interpolated from three node bands
-(`L_l = F_l F_l[J]^+`, `band_interpolation`; the node set J chosen to
+(`T_l = F_l F_l[J]^+`, `band_interpolation`; the node set J chosen to
 minimise the worst residual for beta > 0.8 by `choose_bands`: by exhaustive
 search up to 10,000 subsets, three of 32 nodes take 4960 subsets and about
 18 s; above that greedily, one band at a time). Folded kernels
-`sum_lambda L_l[lambda, j] K_lambda` are refitted as cubics in log r relative to
+`sum_lambda T_l[lambda, j] K_lambda` are refitted as cubics in log r relative to
 a common attenuation and flight speed (`fold_bundle`); a source is then
 compiled in three bands instead of all wavelength nodes (32). The fold is
 exact at the node bands and without dispersion; a constant kernel folds to
-`K sum_lambda L_l[lambda, j]` and a cubic one with equal attenuation and speed
-to the exact sum (`tests/test_band_fold.py`).
+`K sum_lambda T_l[lambda, j]` and a cubic one with equal attenuation and speed
+to the exact sum (`tests/test_band_fold.py`). Against all 32 bands, order >=2
+changed by 4e-8 relative on the fifteen OMs at 20-50 m of the 100 GeV electron
+and by +3.61e-7 on the 76 OMs at 50-100 m of the 100 GeV pion
+([accuracy.md](accuracy.md)). The chosen bands depend on the beta grid of
+`cherenkov_columns` (`scripts/band_fold_grid.py`).
 
 ## Step by step
 
@@ -227,6 +232,7 @@ with `lighthit.figures.axial` (`scripts/figures.py axial_source`):
 | band fold 1. columns | ![](figures/axial_source/06-spectral-columns.png) |
 | band fold 2-3. residual | ![](figures/axial_source/07-fold-residual.png) |
 | band fold 2. interpolation | ![](figures/axial_source/08-fold-interpolation.png) |
+| band fold 4. folded kernels (synthetic bundle) | ![](figures/axial_source/09-folded-kernel.png) |
 
 Classes and calls of the modules: [diagrams/order2.md](diagrams/order2.md).
 

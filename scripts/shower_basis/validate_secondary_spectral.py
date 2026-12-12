@@ -70,7 +70,8 @@ def main():
             while block:=stream.read(16*1024*1024):operator_hash.update(block)
     def band_bundle(lo,hi):
         return dict(bundle,coefficients=bundle['coefficients'][lo:hi],absorption=bundle['absorption'][lo:hi],speed=bundle['speed'][lo:hi])
-    starts,aa,bb,kept,channel_degree=harmonic_layout(32,4);reference=float(source.start_ns.min())
+    layout=harmonic_layout(32,4);starts,recurrence_a,recurrence_b=layout.degree_start,layout.recurrence_a,layout.recurrence_b
+    kept,channel_degree=layout.kept,layout.channel_degree;reference=float(source.start_ns.min())
     def field_for(lam):
         valid=source.beta*phase[lam]>1
         if not np.any(valid):return None
@@ -93,7 +94,7 @@ def main():
     def save_report():(a.output/'report.json').write_text(json.dumps(report,indent=2,default=str))
     # Warm both contractions with a real point, keeping initialization outside timings.
     vec=np.ascontiguousarray(frame.rotate(source.direction[:1]));harm=np.empty((1,len(kept)))
-    _cone_harmonics(vec,np.array([1/(source.beta[0]*phase.max())]),starts,aa,bb,4,harm)
+    _cone_harmonics(vec,np.array([1/(source.beta[0]*phase.max())]),starts,recurrence_a,recurrence_b,4,harm)
     loc=frame.rotate(source.start_m[:1]-frame.centre_m)
     tiny=AxialSource(frame,loc[:,2],loc[:,:2],np.ascontiguousarray(harm[:,:,None]*np.ones((1,1,65),complex)),kept,channel_degree,32,4,reference,{})
     apply_multi(band_bundle(0,1),tiny,tiny,positions[:1],looks[:1],alpha,np.ones(1),np.zeros(1),scales[:1,:1],radial_window_m=(3.,300.))
@@ -129,7 +130,7 @@ def main():
                         active=source.beta[take]*phase[lam]>1
                         cones=np.where(active,1/(source.beta[take]*phase[lam]),1.)
                         angular=np.empty((len(take),len(kept)))
-                        _cone_harmonics(vectors,np.ascontiguousarray(cones),starts,aa,bb,4,angular)
+                        _cone_harmonics(vectors,np.ascontiguousarray(cones),starts,recurrence_a,recurrence_b,4,angular)
                         photons=np.where(active,source.coefficient0[take]+source.coefficient2[take]/phase[lam]**2,0.)*weight/wl[lam]**2
                         if a.direct_backend=='point':
                             point_angles.append(angular*photons[:,None])

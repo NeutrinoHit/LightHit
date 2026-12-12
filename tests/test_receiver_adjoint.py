@@ -83,7 +83,7 @@ def test_new_multipoles_use_the_existing_fused_apply_without_a_geometry_loop():
         CacheGrid(np.array([3.,5.,8.]),omega),SphereSurface(.216),2,
         config=SphereTransportConfig(angular_pairs=8,radial_nodes=80))
     frame=AxisFrame(np.zeros(3),np.array([0.,0.,1.]),np.array([1.,0.,0.]),np.array([0.,1.,0.]))
-    kept,channel_degree=channel_index(degree,degree)
+    angular_channels=channel_index(degree,degree);kept,channel_degree=angular_channels.flat_index,angular_channels.degree
     u=np.array([[.6,0.,.8]])
     channels=np.broadcast_to(real_spherical_harmonics(degree,u)[:,:,None],(1,len(kept),len(omega))).astype(complex)
     source=AxialSource(frame,np.zeros(1),np.zeros((1,2)),channels,kept,channel_degree,degree,degree,0.,{})

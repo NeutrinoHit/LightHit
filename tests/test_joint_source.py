@@ -32,7 +32,7 @@ def test_mass_and_exact_variable_beta_cone_moments():
     physical = np.where(s.beta[:, None]*phase > 1,
                         np.maximum(0., s.coefficient0[:, None]+s.coefficient2[:, None]/phase**2), 0.)/wl**2
     np.testing.assert_allclose(result.photons_per_nm.sum(axis=1), physical.sum(axis=0), rtol=2e-15)
-    _, _, _, _, ell = harmonic_layout(5, 3)
+    ell = harmonic_layout(5, 3).channel_degree
     y = real_spherical_harmonics(5, s.direction, 3)
     expected = np.stack([np.sum(physical[:, band, None]*y
                         * eval_legendre(ell[None, :], 1/(s.beta[:, None]*phase[band])), axis=0)
@@ -168,18 +168,20 @@ def test_once_charged_harmonics_ordered_accumulator_matches_original_scatter(deg
     from lighthit._shower_basis import _cone_harmonics
     rng = np.random.default_rng(8)
     vectors = rng.normal(size=(257, 3)); vectors /= np.linalg.norm(vectors, axis=1)[:, None]
-    starts, aa, bb, kept, _ = harmonic_layout(degree, m)
+    layout = harmonic_layout(degree, m)
+    starts, recurrence_a, recurrence_b = layout.degree_start, layout.recurrence_a, layout.recurrence_b
+    kept = layout.kept
     cones = rng.uniform(.65, 1., (9, len(vectors)))
     weights = rng.uniform(0., 20., cones.shape); weights[rng.random(weights.shape) < .2] = 0.
     inverse = rng.integers(0, 19, len(vectors), dtype=np.int64)
     expected = np.zeros((9, 19, len(kept))); expected_mass = np.zeros((9, 19))
     for band in range(9):
         temporary = np.empty((len(vectors), len(kept)))
-        _cone_harmonics(vectors, cones[band], starts, aa, bb, m, temporary)
+        _cone_harmonics(vectors, cones[band], starts, recurrence_a, recurrence_b, m, temporary)
         np.add.at(expected[band], inverse, temporary*weights[band, :, None])
         np.add.at(expected_mass[band], inverse, weights[band])
     actual = np.zeros_like(expected); actual_mass = np.zeros_like(expected_mass)
-    harmonics = _charged_harmonics(vectors, starts, aa, bb, m)
+    harmonics = _charged_harmonics(vectors, starts, recurrence_a, recurrence_b, m)
     _accumulate_spectral_cones(harmonics, cones, weights, inverse, starts, actual, actual_mass)
     np.testing.assert_allclose(actual, expected, rtol=3e-14, atol=1e-12)
     np.testing.assert_array_equal(actual_mass, expected_mass)

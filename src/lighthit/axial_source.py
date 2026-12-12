@@ -5,19 +5,32 @@ Why
 Order :math:`\ge 2` (light scattered at least twice) is computed with kernels
 that depend on the vector from a source point to an OM, on the emission
 direction and on the readout frequency :math:`\omega`
-(:mod:`lighthit.directional`). A Geant4 shower has :math:`10^5`-:math:`10^6`
-radiating elements; applying the kernel to each of them costs elements times
-OMs. The transport is linear in the source, so the elements are summed into
-cells of a lattice in the frame of the event's axis, and each cell keeps the
-angular distribution of its light as coefficients of real spherical harmonics:
-the *channels*. The kernel is then applied once per cell and channel.
+(:mod:`lighthit.directional`). An event of 100 GeV has tens of thousands of
+radiating elements or more: 42,194 steps for the NTSim 100 GeV electron
+(docs/accuracy.md, "Default event routes: four particle checks"), 32,883 for
+the 100 GeV muon (docs/route-speed.md), about 220,000 for a stored Geant4
+100 GeV electron (``experiments/ideas/shower-source-structure.toml``).
+Applying the kernel to each of them costs elements times OMs. The transport
+is linear in the source, so the elements are summed into cells of a lattice
+in the frame of the event's axis, and each cell keeps the angular
+distribution of its light as coefficients of real spherical harmonics: the
+*channels*. The kernel is then applied once per cell and channel.
+
+The axis frame is chosen because a shower is a needle. On the stored Geant4
+100 GeV electron (events 8 and 9) the light spreads 1.18-1.42 m (rms) along
+the axis against 0.06-0.07 m across it, and the emission time behind a front
+moving along the axis at :math:`c` has its 99 % quantile at 0.26-0.29 ns
+(``experiments/ideas/shower-source-structure.toml``,
+``scripts/probe_shower_axis.py``). :func:`source_summary` reports the rms
+distance from the axis and this quantile for every compiled event.
 
 :class:`AxialSource` is the form in which every order :math:`\ge 2` source
 reaches the kernel. The default shower route builds it with axial slices and a
-transverse stencil (:func:`lighthit._shower_basis.compile_axial_slices`);
-:meth:`AxialSource.of` builds it by a cloud-in-cell deposit on a lattice, the
-``representation="cells"`` of :func:`lighthit.shower_basis.transport_hybrid_basis`,
-and is the plain numpy reference of :func:`lighthit.axial_fast.compile_axial_source_fast`.
+transverse stencil (:func:`lighthit._shower_basis.compile_axial_slices`); the
+``representation="cells"`` of :func:`lighthit.shower_basis.transport_hybrid_basis`
+builds it by a cloud-in-cell deposit on a lattice with
+:func:`lighthit.axial_fast.compile_axial_source_fast`, whose plain numpy
+reference is :meth:`AxialSource.of`.
 
 Notation
 --------
@@ -35,8 +48,9 @@ symbol                             name in the code        meaning, unit
 :math:`t_i(s)`                     ``time_ns``             emission time at the fraction :math:`s` of the chord, ns
 :math:`t_{ref}`                    ``reference_ns``        earliest start time of the elements, ns
 :math:`s_q, w_q`                   ``fraction, weight``    Gauss-Legendre nodes and weights on :math:`[0, 1]`
-:math:`z, \rho_1, \rho_2`          ``z_m, transverse_m``   coordinates in the axis frame, m
-:math:`\Delta_z, \Delta_\rho`      ``along, across``       cell size along and across the axis, m
+:math:`z, \rho_1, \rho_2`          ``z_m, transverse_m``   coordinates in the axis frame, m; ``transverse_m`` is :math:`(\rho_1, \rho_2)`
+:math:`\boldsymbol{\rho}`          ``offset_m``            offset across the axis, :math:`\rho_1\hat e_1 + \rho_2\hat e_2`, m
+:math:`\Delta_z, \Delta_\rho`      ``cell_m, across_m``    cell size along and across the axis, m
 :math:`\mathbf{X}_j`               ``centre_m``            lattice node :math:`j`, m
 :math:`W_j(\mathbf{x})`            ``weight``              deposit weight of a point on node :math:`j`
 :math:`Y_{\ell m}`                 ``harmonics``           real orthonormal spherical harmonic
@@ -81,22 +95,32 @@ The response is then
 K_{\ell m}(\mathbf{X}_j, \omega)` with the kernel :math:`K` of
 :mod:`lighthit.directional`.
 
-Approximations. The deposit moves the propagation of every point to the cells
-around it; the emission time and the angular distribution are kept exactly.
-The linear deposit keeps the light and its first spatial moment
-(:func:`lattice_corners`), so the error of a smooth kernel is of second order
-in the cell size. Keeping :math:`|m| \le M < L` drops the azimuthal structure
-of the emission directions about the axis above :math:`M`; :math:`M = 0` is
-exactly the average over that azimuth (``tests/test_axial_source.py``). The
-chord rule of :math:`n` points integrates the kernel along the chord exactly
-for polynomials of degree :math:`2n - 1` in :math:`s`.
+Approximations.
+
+* The deposit moves the propagation of every point to the cells around it.
+  The linear deposit keeps the light and its first spatial moment
+  (:func:`lattice_corners`), so the error of a smooth kernel is of second
+  order in the cell size.
+* The emission time is that of each element, sampled at the chord nodes
+  :math:`t_i(s_q)`; the angular distribution of each element is expanded
+  exactly up to the degree :math:`L`.
+* The expansion is cut at the degree :math:`L`. Raising the source degree to
+  128 (and the scattering degree to 96) changed the brightest OM of the
+  100 GeV electron at 20-50 m by about -1.4 to -1.6 % in the three node bands
+  (docs/accuracy.md, "Independent follow-up of order >=2 at 20-50 m").
+* Keeping :math:`|m| \le M < L` drops the azimuthal structure of the emission
+  directions about the axis above :math:`M`; :math:`M = 0` is exactly the
+  average over that azimuth (``tests/test_axial_source.py``).
+* The chord rule of :math:`q` points integrates along the chord exactly for
+  polynomials of degree :math:`2q - 1` in :math:`s`.
+
 Documentation: docs/shower-route.md, "Axial source".
 """
 from __future__ import annotations
 
 from dataclasses import dataclass
 from itertools import product
-from typing import TYPE_CHECKING, NamedTuple
+from typing import TYPE_CHECKING
 
 import numpy as np
 from scipy.sparse import coo_matrix
@@ -109,9 +133,9 @@ if TYPE_CHECKING:
     from .g4_source import LightElements
 
 __all__ = ["AngularChannels", "AxialGrid", "AxialSource", "AxisCoordinates", "AxisFrame",
-           "ChordQuadrature", "LatticeDeposit", "cell_channels", "channel_index",
-           "chord_quadrature", "cone_harmonics", "deposit_on_lattice", "lattice_corners",
-           "real_spherical_harmonics", "source_summary"]
+           "ChordQuadrature", "LatticeCorners", "LatticeDeposit", "block_size", "cell_channels",
+           "channel_index", "chord_quadrature", "cone_harmonics", "deposit_on_lattice",
+           "lattice_corners", "real_spherical_harmonics", "source_summary"]
 
 #: Largest eigenvalue of the covariance of the emission points, m^2, below
 #: which they are one point: a variance of (1e-12 m)^2. The round-off of
@@ -119,7 +143,10 @@ __all__ = ["AngularChannels", "AxialGrid", "AxialSource", "AxisCoordinates", "Ax
 POINT_VARIANCE_M2 = 1e-24
 
 #: Length of the light-weighted mean direction below which the directions
-#: cancel and the principal direction is taken instead.
+#: cancel and the principal direction is taken instead. The mean of unit
+#: vectors with weights summing to 1 has a length up to 1; its round-off is
+#: about 1e-16 times the logarithm of the number of terms (pairwise sums), so
+#: 1e-12 separates a cancellation from any real mean direction.
 CANCELLED_DIRECTION = 1e-12
 
 #: Added to the z range of the midpoints before it is cut into ``bins``
@@ -129,15 +156,23 @@ SLAB_PADDING_M = 1e-9
 #: Kinds of deposit of :class:`AxialGrid`.
 DEPOSITS = ("linear", "nearest")
 
+#: Fewest and most elements in a block of :func:`cell_channels`. 20000 was
+#: the fixed block before the memory budget (5.8 GB of payload at the 277
+#: channels and 65 frequencies of the shower route); 256 keeps the per-block work (the cell
+#: search and the sparse product) from dominating at a small budget. The
+#: blocks set the order of the additions, so these bounds fix the last bits
+#: of the table.
+SMALLEST_BLOCK = 256
+LARGEST_BLOCK = 20000
+
 
 # ---------------------------------------------------------------------------
 # Angular channels: real spherical harmonics and the cone
 # ---------------------------------------------------------------------------
 
-class AngularChannels(NamedTuple):
+@dataclass(frozen=True)
+class AngularChannels:
     r"""The channels :math:`(\ell, m)` kept for :math:`\ell \le L`, :math:`|m| \le M`.
-
-    A named tuple, so that ``flat_index, degree = channel_index(...)`` works.
 
     Attributes
     ----------
@@ -314,25 +349,25 @@ def cone_harmonics(degree: int, *, local_directions: np.ndarray, cone_cosine: np
 # 1. Frame
 # ---------------------------------------------------------------------------
 
-class AxisCoordinates(NamedTuple):
+@dataclass(frozen=True)
+class AxisCoordinates:
     r"""Points of the chords in the axis frame (step 2).
-
-    A named tuple, so that ``z, transverse, cosine, time = ...`` works.
 
     Attributes
     ----------
     z_m : (N,) array
         :math:`z = (\mathbf{x} - \bar{\mathbf{x}})\cdot\hat a`, m.
-    transverse_m : (N, 3) array
+    offset_m : (N, 3) array
         :math:`\mathbf{x} - \bar{\mathbf{x}} - z\hat a`, the offset across the
-        axis as a vector in detector coordinates, m.
+        axis as a vector in detector coordinates, m; its components along
+        :math:`\hat e_1, \hat e_2` are :math:`\rho_1, \rho_2`.
     cosine : (N,) array
         :math:`\hat u\cdot\hat a`.
     time_ns : (N,) array
         Emission time at the point, ns.
     """
     z_m: np.ndarray
-    transverse_m: np.ndarray
+    offset_m: np.ndarray
     cosine: np.ndarray
     time_ns: np.ndarray
 
@@ -484,7 +519,7 @@ class AxisFrame:
         time = (np.asarray(elements.start_ns, float)
                 + fraction * (np.asarray(elements.end_ns, float)
                               - np.asarray(elements.start_ns, float)))
-        return AxisCoordinates(z_m=z, transverse_m=transverse, cosine=cosine, time_ns=time)
+        return AxisCoordinates(z_m=z, offset_m=transverse, cosine=cosine, time_ns=time)
 
 
 # ---------------------------------------------------------------------------
@@ -498,13 +533,17 @@ class AxialGrid:
     Attributes
     ----------
     cell_m : float or None
-        :math:`\Delta_z`, m. Along the axis the cell has to follow the
-        arrival phase :math:`\omega\Delta_z/v` (:math:`v` the group speed of
-        light): 0.1 rad at 0.6 rad/ns and :math:`v = c/1.36 = 0.22` m/ns
-        is :math:`\Delta_z = 0.037` m. The routes take
-        ``KernelConfig.cell_m``. ``None``: ``bins`` slabs over the
-        :math:`z` range of the midpoints.
-    transverse_m : float or None
+        :math:`\Delta_z`, m. The arrival phase across a cell is
+        :math:`\omega\Delta_z n_g/c` (:math:`n_g` the group index), at least
+        :math:`\omega\Delta_z/c` = 0.48 rad for the route's
+        ``KernelConfig.cell_m`` = 0.12 m at its highest frequency, 1.2 rad/ns;
+        the linear deposit keeps the first moment, so the error is of second
+        order in this phase. The 0.12 m cells are the reference against which
+        the 0.25 m axial slices of the default shower route were measured
+        (order :math:`\ge 2` L1 0.81 %,
+        ``experiments/ideas/shower-basis-study.toml``). ``None``: ``bins``
+        slabs over the :math:`z` range of the midpoints.
+    across_m : float or None
         :math:`\Delta_\rho`, m; :math:`\Delta_z` if ``None``. With both
         ``None`` there are no transverse cells (as ``axial_only``).
     bins : int
@@ -526,7 +565,7 @@ class AxialGrid:
         :math:`\rho` from the axis, a phase :math:`\omega\rho/v`.
     """
     cell_m: float | None = None
-    transverse_m: float | None = None
+    across_m: float | None = None
     bins: int = 512
     deposit: str = "linear"
     element_order: int = 2
@@ -553,10 +592,11 @@ class AxialGrid:
         >>> AxialGrid().flat, AxialGrid(cell_m=0.1).flat
         (True, False)
         """
-        return bool(self.axial_only) or (self.cell_m is None and self.transverse_m is None)
+        return bool(self.axial_only) or (self.cell_m is None and self.across_m is None)
 
 
-class ChordQuadrature(NamedTuple):
+@dataclass(frozen=True)
+class ChordQuadrature:
     r"""Gauss-Legendre nodes :math:`s_q` and weights :math:`w_q` on :math:`[0, 1]`, :math:`\sum_q w_q = 1`.
 
     Attributes
@@ -595,8 +635,23 @@ def chord_quadrature(order: int) -> ChordQuadrature:
     return ChordQuadrature(fraction=(nodes + 1) / 2, weight=node_weights / 2)
 
 
+@dataclass(frozen=True)
+class LatticeCorners:
+    r"""The lattice nodes that receive a set of points, and their weights.
+
+    Attributes
+    ----------
+    key : (K, N, 3) int array
+        Node of corner :math:`k` of point :math:`i`, in cells.
+    weight : (K, N) array
+        :math:`w_q W_k` of corner :math:`k` of point :math:`i`.
+    """
+    key: np.ndarray
+    weight: np.ndarray
+
+
 def lattice_corners(lattice: np.ndarray, *, deposit: str, axes: tuple[int, ...],
-                    node_weight: float) -> list[tuple[np.ndarray, np.ndarray]]:
+                    node_weight: float) -> LatticeCorners:
     r"""Lattice nodes that receive a point and their weights.
 
     A point at the lattice coordinates :math:`\xi` (in cells, a node at every
@@ -625,29 +680,31 @@ def lattice_corners(lattice: np.ndarray, *, deposit: str, axes: tuple[int, ...],
 
     Returns
     -------
-    list of ((N, 3) int array, (N,) array)
-        One pair per corner: the node keys and the weights.
+    LatticeCorners
+        One corner for ``"nearest"``, :math:`2^d` for ``"linear"``.
 
     Example
     -------
     >>> corners = lattice_corners(np.array([[2.25, 0.0, 0.0]]), deposit="linear",
     ...                           axes=(0,), node_weight=1.0)
-    >>> [(int(key[0, 0]), float(weight[0])) for key, weight in corners]
-    [(2, 0.75), (3, 0.25)]
+    >>> corners.key[:, 0, 0].tolist(), corners.weight[:, 0].tolist()
+    ([2, 3], [0.75, 0.25])
     """
     count = len(lattice)
     if deposit == "nearest":
-        return [(np.rint(lattice).astype(np.int64), np.full(count, float(node_weight)))]
+        return LatticeCorners(key=np.rint(lattice).astype(np.int64)[None],
+                              weight=np.full((1, count), float(node_weight)))
     base = np.floor(lattice).astype(np.int64)
     remainder = lattice - base
-    corners = []
+    keys, weights = [], []
     for step in product(*[(0, 1) if a in axes else (0,) for a in range(3)]):
         shift = np.array(step, dtype=np.int64)
         weight = np.full(count, float(node_weight))
         for a in axes:
             weight = weight * (remainder[:, a] if shift[a] else 1 - remainder[:, a])
-        corners.append((base + shift[None, :], weight))
-    return corners
+        keys.append(base + shift[None, :])
+        weights.append(weight)
+    return LatticeCorners(key=np.array(keys), weight=np.array(weights))
 
 
 @dataclass(frozen=True)
@@ -722,8 +779,8 @@ def deposit_on_lattice(elements: LightElements, frame: AxisFrame,
     """
     quadrature = chord_quadrature(grid.element_order)
     midpoint = frame.coordinates(elements)
-    local_transverse = np.stack((midpoint.transverse_m @ frame.first,
-                                 midpoint.transverse_m @ frame.second), axis=-1)
+    local_transverse = np.stack((midpoint.offset_m @ frame.first,
+                                 midpoint.offset_m @ frame.second), axis=-1)
     z = midpoint.z_m
 
     # cell sizes
@@ -732,8 +789,8 @@ def deposit_on_lattice(elements: LightElements, frame: AxisFrame,
     else:
         along = float(grid.cell_m)
     flat = grid.flat
-    across = np.inf if flat else (along if grid.transverse_m is None
-                                  else float(grid.transverse_m))
+    across = np.inf if flat else (along if grid.across_m is None
+                                  else float(grid.across_m))
     if not np.isfinite(along) or along <= 0 or (not flat and (not np.isfinite(across)
                                                              or across <= 0)):
         raise ValueError("grid spacing must be finite and positive")
@@ -751,19 +808,19 @@ def deposit_on_lattice(elements: LightElements, frame: AxisFrame,
         point = frame.coordinates(elements, fraction)
         zeros = np.zeros(len(point.z_m))
         position = np.stack((point.z_m,
-                             zeros if flat else point.transverse_m @ frame.first,
-                             zeros if flat else point.transverse_m @ frame.second), axis=-1)
+                             zeros if flat else point.offset_m @ frame.first,
+                             zeros if flat else point.offset_m @ frame.second), axis=-1)
         corners.append(lattice_corners((position - origin) / spacing, deposit=grid.deposit,
                                        axes=axes, node_weight=node_weight))
         times.append(point.time_ns)
-    keys = np.concatenate([key for node in corners for key, _ in node], axis=0)
+    keys = np.concatenate([node.key.reshape(-1, 3) for node in corners], axis=0)
     unique, inverse = np.unique(keys, axis=0, return_inverse=True)
     centres = origin[None, :] + unique * spacing[None, :]
 
-    nodes, per_node = len(corners), len(corners[0])
+    nodes, per_node = len(corners), len(corners[0].key)
     return LatticeDeposit(
         cell=inverse.reshape(nodes, per_node, len(elements)),
-        weight=np.array([[weight for _, weight in node] for node in corners]),
+        weight=np.array([node.weight for node in corners]),
         time_ns=np.array(times),
         centre_m=centres, along_m=float(along), across_m=float(across))
 
@@ -804,8 +861,10 @@ def cell_channels(elements: LightElements, frame: AxisFrame, deposit: LatticeDep
         :math:`t_{ref}`, ns.
     budget_bytes : int
         Largest size of the block payload (elements x channels x
-        frequencies, complex), bytes. The blocks change the order of the
-        additions and nothing else.
+        frequencies, complex), bytes; the block is kept within
+        :data:`SMALLEST_BLOCK` and :data:`LARGEST_BLOCK` elements
+        (:func:`block_size`). The blocks change the order of the additions
+        and nothing else.
 
     Returns
     -------
@@ -832,16 +891,20 @@ def cell_channels(elements: LightElements, frame: AxisFrame, deposit: LatticeDep
     channels = len(channel_index(degree, azimuthal_degree).flat_index)
     table = np.zeros((len(deposit.centre_m), channels, len(omega)), complex)
     nodes, corners, count = deposit.cell.shape
-    block = max(1, int(budget_bytes) // max(channels * len(omega) * 16, 1))
-    for begin in range(0, count, block):
-        piece = slice(begin, begin + block)
-        size = len(photons[piece])
+    block = block_size(channels * len(omega), budget_bytes)
+    # node by node, then block by block: this order of the additions is the
+    # one of the earlier code, so that the table is the same to the last bit
+    for q in range(nodes):
+        for begin in range(0, count, block):
+            piece = slice(begin, begin + block)
+            size = len(photons[piece])
 
-        # 4. P_l(mu_i) Y_lm(u'_i) of the block
-        angular = cone_harmonics(degree, local_directions=frame.rotate(elements.direction[piece]),
-                                 cone_cosine=elements.cone_cosine[piece],
-                                 azimuthal_degree=azimuthal_degree)
-        for q in range(nodes):
+            # 4. P_l(mu_i) Y_lm(u'_i) of the block
+            angular = cone_harmonics(degree,
+                                     local_directions=frame.rotate(elements.direction[piece]),
+                                     cone_cosine=elements.cone_cosine[piece],
+                                     azimuthal_degree=azimuthal_degree)
+
             # 5. the element's own phase, then Q_i w_q W_j onto the cells it touches
             phase = np.exp(1j * omega[None, :]
                            * (deposit.time_ns[q, piece] - reference_ns)[:, None])
@@ -857,6 +920,35 @@ def cell_channels(elements: LightElements, frame: AxisFrame, deposit: LatticeDep
                                 shape=(len(touched), size)).tocsr()
             table[touched] += (spread @ payload).reshape(len(touched), channels, len(omega))
     return table
+
+
+def block_size(coefficients: int, budget_bytes: int) -> int:
+    r"""Elements per block of :func:`cell_channels`: the payload within ``budget_bytes``.
+
+    The payload of a block is elements x coefficients complex numbers of 16
+    bytes. The block is kept within :data:`SMALLEST_BLOCK` and
+    :data:`LARGEST_BLOCK` elements.
+
+    Parameters
+    ----------
+    coefficients : int
+        Channels x frequencies.
+    budget_bytes : int
+        Largest payload, bytes.
+
+    Returns
+    -------
+    int
+
+    Example
+    -------
+    277 channels and 65 frequencies in 192 MiB:
+
+    >>> block_size(277 * 65, 192 * 2 ** 20)
+    698
+    """
+    per_element = max(int(coefficients) * 16, 1)
+    return int(np.clip(int(budget_bytes) // per_element, SMALLEST_BLOCK, LARGEST_BLOCK))
 
 
 # ---------------------------------------------------------------------------
@@ -909,7 +1001,7 @@ def source_summary(elements: LightElements, frame: AxisFrame, deposit: LatticeDe
     share = photons / photons.sum()
     midpoint = frame.coordinates(elements)
     z = midpoint.z_m
-    radius = np.linalg.norm(midpoint.transverse_m, axis=1)
+    radius = np.linalg.norm(midpoint.offset_m, axis=1)
     tau = (np.asarray(elements.start_ns, float) - reference_ns
            - (z - z.min()) / C_VACUUM_M_PER_NS)
     channels = len(channel_index(degree, azimuthal_degree).flat_index)
@@ -917,12 +1009,12 @@ def source_summary(elements: LightElements, frame: AxisFrame, deposit: LatticeDe
         "elements": len(elements), "photons": float(photons.sum()),
         "degree": int(degree), "cells": int(len(deposit.centre_m)),
         "cell_m": float(deposit.along_m),
-        "transverse_m": None if not np.isfinite(deposit.across_m) else float(deposit.across_m),
+        "across_m": None if not np.isfinite(deposit.across_m) else float(deposit.across_m),
         "azimuthal_degree": int(azimuthal_degree), "channels": channels,
         "channels_if_full": (degree + 1) ** 2,
         "z_range_m": [float(z.min()), float(z.max())],
-        "transverse_rms_m": float(np.sqrt((share * radius ** 2).sum())),
-        "transverse_q99_m": weighted_quantile(radius, share, 0.99),
+        "radius_rms_m": float(np.sqrt((share * radius ** 2).sum())),
+        "radius_q99_m": weighted_quantile(radius, share, 0.99),
         "residual_time_rms_ns": float(np.sqrt((share * tau ** 2).sum()
                                               - (share * tau).sum() ** 2)),
         "residual_time_q99_ns": weighted_quantile(tau, share, 0.99),
@@ -1025,7 +1117,7 @@ class AxialSource:
     @classmethod
     def of(cls, elements: LightElements, degree: int, omega_per_ns: np.ndarray, *,
            azimuthal_degree: int = 0, cell_m: float | None = None, bins: int = 512,
-           transverse_m: float | None = None, deposit: str = "linear",
+           across_m: float | None = None, deposit: str = "linear",
            element_order: int = 2, frame: AxisFrame | None = None,
            axial_only: bool = False, budget_bytes: int = 192 * 2 ** 20) -> AxialSource:
         r"""Deposit an event on the cells of its axis frame and sum its channels (steps 1-5).
@@ -1042,14 +1134,15 @@ class AxialSource:
             :math:`M`. 0 by default: the average over the azimuth about the
             axis, the smallest source; the routes pass
             ``KernelConfig.azimuthal_degree``.
-        cell_m, bins, transverse_m, deposit, element_order, axial_only
+        cell_m, bins, across_m, deposit, element_order, axial_only
             The lattice, :class:`AxialGrid`.
         frame : AxisFrame, optional
             :meth:`AxisFrame.of` the elements if omitted.
         budget_bytes : int
             Largest block payload of :func:`cell_channels`, bytes. 192 MiB: a
-            memory choice; at 133 channels and 41 frequencies it is a block of
-            2307 elements.
+            memory choice; at the 277 channels and 65 frequencies of the
+            shower route (docs/route-speed.md) it is a block of 698 elements
+            (:func:`block_size`).
 
         Returns
         -------
@@ -1066,7 +1159,7 @@ class AxialSource:
         True
         """
         omega = np.atleast_1d(np.asarray(omega_per_ns, float))
-        grid = AxialGrid(cell_m=cell_m, transverse_m=transverse_m, bins=bins, deposit=deposit,
+        grid = AxialGrid(cell_m=cell_m, across_m=across_m, bins=bins, deposit=deposit,
                          element_order=element_order, axial_only=axial_only)
 
         # 1. frame

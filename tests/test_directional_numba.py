@@ -49,7 +49,8 @@ def build_source(omega, seed=23, cells=3, azimuthal_degree=2):
     first /= np.linalg.norm(first)
     frame = AxisFrame(np.array([1.0, -2.0, 0.5]), axis, first,
                       np.cross(axis, first))
-    kept, channel_degree = channel_index(DEGREE, azimuthal_degree)
+    angular_channels = channel_index(DEGREE, azimuthal_degree)
+    kept, channel_degree = angular_channels.flat_index, angular_channels.degree
     table = (rng.normal(size=(cells, len(kept), len(omega)))
              + 1j * rng.normal(size=(cells, len(kept), len(omega))))
     return AxialSource(frame, rng.normal(size=cells) * 0.3,

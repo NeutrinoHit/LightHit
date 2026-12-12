@@ -67,7 +67,9 @@ def main():
     bundle = dict(bundle, omega=bundle['omega'][:1],
                   coefficients=bundle['coefficients'][..., :1])
     degree, max_m = 32, 4
-    starts, aa, bb, kept, _ = harmonic_layout(degree, max_m)
+    layout = harmonic_layout(degree, max_m)
+    starts, recurrence_a, recurrence_b = layout.degree_start, layout.recurrence_a, layout.recurrence_b
+    kept = layout.kept
     alpha = np.ascontiguousarray(kernel.acceptance()['alpha'], float)
     ids = np.asarray(args.oms, np.int64)
     columns = [reference['receiver_indices'].index(int(om)) for om in ids]
@@ -105,7 +107,7 @@ def main():
                     active = late[lam, take]
                     cones = np.where(active, 1 / (source.beta[take] * phase[lam]), 1.)
                     _cone_harmonics(vectors, np.ascontiguousarray(cones), starts,
-                                    aa, bb, max_m, angular[lam])
+                                    recurrence_a, recurrence_b, max_m, angular[lam])
                     photons = np.where(active, source.coefficient0[take]
                                        + source.coefficient2[take] / phase[lam]**2, 0.)
                     angular[lam] *= (photons * weight / wavelength**2)[:, None]

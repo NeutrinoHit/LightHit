@@ -70,7 +70,9 @@ def main():
         with (pack_path.parent/entry['file']).resolve().open('rb') as stream:
             while block := stream.read(16*1024*1024): operator_hash.update(block)
     alpha = np.ascontiguousarray(kernel.acceptance()['alpha'], float)
-    starts, aa, bb, kept, _ = harmonic_layout(32, 4)
+    layout = harmonic_layout(32, 4)
+    starts, recurrence_a, recurrence_b = layout.degree_start, layout.recurrence_a, layout.recurrence_b
+    kept = layout.kept
     gx, gw = np.polynomial.legendre.leggauss(2); gx, gw = (gx+1)/2, gw/2
     outomega = np.linspace(0, 1.2, 321); edges = kernel.config.relative_time_edges_ns
     guide_phase = float(phase[len(phase)//2]); guide_wavelength = float(wl[len(wl)//2])
@@ -231,7 +233,7 @@ def main():
                 for lam in range(len(wl)):
                     active = part.beta[take]*phase[lam] > 1
                     cones = np.where(active, 1/(part.beta[take]*phase[lam]), 1.)
-                    _cone_harmonics(vectors, np.ascontiguousarray(cones), starts, aa, bb, 4, angular[lam])
+                    _cone_harmonics(vectors, np.ascontiguousarray(cones), starts, recurrence_a, recurrence_b, 4, angular[lam])
                     mass = np.where(active, np.maximum(0., part.coefficient0[take]+part.coefficient2[take]/phase[lam]**2), 0.)*weight/wl[lam]**2
                     angular[lam] *= mass[:, None]
                 clocks = part.start_ns[take]+fraction*(part.end_ns[take]-part.start_ns[take])

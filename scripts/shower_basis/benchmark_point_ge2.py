@@ -81,7 +81,9 @@ def main():
                   absorption=full_bundle['absorption'][lo:hi],
                   speed=full_bundle['speed'][lo:hi])
     degree, max_m = int(bundle['degree']), 4
-    starts, aa, bb, kept, channel_degree = harmonic_layout(degree, max_m)
+    layout = harmonic_layout(degree, max_m)
+    starts, recurrence_a, recurrence_b = layout.degree_start, layout.recurrence_a, layout.recurrence_b
+    kept, channel_degree = layout.kept, layout.channel_degree
     alpha = np.ascontiguousarray(kernel.acceptance()['alpha'], float)
     scale = np.ascontiguousarray(
         kernel.wavelength.weight_nm[lo:hi, None]
@@ -116,7 +118,7 @@ def main():
     for band, lam in enumerate(range(lo, hi)):
         active = source.beta[rows] * phase[lam] > 1.
         cones = np.where(active, 1. / (source.beta[rows] * phase[lam]), 1.)
-        _cone_harmonics(vectors, np.ascontiguousarray(cones), starts, aa, bb, max_m,
+        _cone_harmonics(vectors, np.ascontiguousarray(cones), starts, recurrence_a, recurrence_b, max_m,
                         angular[band])
         photons = np.where(active, source.coefficient0[rows]
                            + source.coefficient2[rows] / phase[lam] ** 2, 0.)

@@ -45,7 +45,7 @@ def _case(degree=6, m=4, detector_degree=3, strided=False):
     looks = rng.normal(size=receivers.shape)
     looks /= np.linalg.norm(looks, axis=1)[:, None]
     times = rng.uniform(-20., 4000., len(points))
-    _, _, _, kept, _ = harmonic_layout(degree, m)
+    kept = harmonic_layout(degree, m).kept
     angular = rng.normal(size=(nlam, len(points), len(kept)))
     angular[1, 1::2] = 0.             # wavelength-specific Cherenkov thresholds
     angular[:, 3] = 0.

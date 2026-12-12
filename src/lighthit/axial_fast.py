@@ -4,10 +4,12 @@ Why
 ---
 :meth:`lighthit.axial_source.AxialSource.of` multiplies every element by its
 channels and frequencies before the sum over the cells: a payload of
-elements x channels x frequencies complex numbers, 1.7 GB for 20000
-elements, 133 channels and 41 frequencies. Here the same sum is done one cell
-at a time as a small dense matrix product, so that no payload larger than
-one cell's links is made. Nothing is approximated: the lattice, the deposit,
+elements x channels x frequencies complex numbers, 5.8 GB for 20000 elements
+at the 277 channels and 65 frequencies of the shower route
+(docs/route-speed.md), so it works in blocks of a few hundred elements and
+computes the harmonics of every block once per chord node. Here the same sum
+is done one cell at a time as a small dense matrix product, so that no
+payload larger than one cell's links is made. Nothing is approximated: the lattice, the deposit,
 the chord rule, the channels and the emission phases are those of the
 reference; only the order of the additions differs
 (``tests/test_axial_fast.py`` compares the two at relative 1e-10).
@@ -53,7 +55,8 @@ Documentation: docs/shower-route.md, "Axial source".
 """
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, NamedTuple
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 import numpy as np
 from scipy.sparse import coo_matrix, csr_matrix
@@ -77,10 +80,9 @@ __all__ = ["HarmonicLayout", "accumulate_cell_channels", "compile_axial_source_f
 # Real harmonics by recurrence
 # ---------------------------------------------------------------------------
 
-class HarmonicLayout(NamedTuple):
+@dataclass(frozen=True)
+class HarmonicLayout:
     r"""Where the channels of each degree sit, and the recurrence coefficients.
-
-    A named tuple, so that ``starts, a, b, kept, degree = harmonic_layout(...)`` works.
 
     Attributes
     ----------
@@ -142,6 +144,10 @@ def harmonic_layout(degree: int, azimuthal_degree: int) -> HarmonicLayout:
                           channel_degree=channels.degree)
 
 
+# Hot loop: called once per direction. In _cone_harmonics_kernel, 20000
+# directions at L = 32, M = 4 take 8.7 ms, 35 times less than the numpy
+# cone_harmonics (PYTHONPATH=src python scripts/time_axial_source.py,
+# on a loaded 14-core Mac, 2026-12-12).
 @njit(cache=True, nogil=True)
 def real_harmonics_into(x: float, y: float, z: float, degree: int, max_m: int,
                         starts: np.ndarray, recurrence_a: np.ndarray, recurrence_b: np.ndarray,
@@ -224,6 +230,9 @@ def real_harmonics_into(x: float, y: float, z: float, degree: int, max_m: int,
                 out[centre + m] = np.sqrt(2) * value * cos_m_phi
 
 
+# Hot loop: 20000 directions at L = 32, M = 4 take 8.7 ms, 35 times less than
+# the numpy cone_harmonics (PYTHONPATH=src python scripts/time_axial_source.py,
+# on a loaded 14-core Mac, 2026-12-12).
 @njit(cache=True, nogil=True)
 def _cone_harmonics_kernel(vectors: np.ndarray, cones: np.ndarray, starts: np.ndarray,
                            recurrence_a: np.ndarray, recurrence_b: np.ndarray,
@@ -294,6 +303,10 @@ def cone_harmonics_fast(degree: int, *, local_directions: np.ndarray, cone_cosin
 # The sum, one cell at a time
 # ---------------------------------------------------------------------------
 
+# Hot loop: a block of 16384 elements, 2 chord nodes, 1850 cells, 277 channels
+# and 65 frequencies take 0.33 s
+# (PYTHONPATH=src python scripts/time_axial_source.py,
+# on a loaded 14-core Mac, 2026-12-12).
 def accumulate_cell_channels(spread: csr_matrix, *, angular: np.ndarray,
                              node_elements: np.ndarray, times_ns: np.ndarray,
                              omega_per_ns: np.ndarray, reference_ns: float, out: np.ndarray,
@@ -352,9 +365,12 @@ def accumulate_cell_channels(spread: csr_matrix, *, angular: np.ndarray,
             out[cell].imag += harmonics.T @ (weight * phase[link].imag)
 
 
+# 20000 elements, 277 channels, 65 frequencies, cells of 0.12 m: 0.77 s, 15 times
+# less than AxialSource.of (PYTHONPATH=src python scripts/time_axial_source.py,
+# on a loaded 14-core Mac, 2026-12-12).
 def compile_axial_source_fast(elements: LightElements, degree: int, omega_per_ns: np.ndarray, *,
                               azimuthal_degree: int = 0, cell_m: float | None = None,
-                              bins: int = 512, transverse_m: float | None = None,
+                              bins: int = 512, across_m: float | None = None,
                               deposit: str = "linear", element_order: int = 2,
                               frame: AxisFrame | None = None, chunk: int = 16384,
                               link_chunk: int = 8192, axial_only: bool = False) -> AxialSource:
@@ -370,17 +386,17 @@ def compile_axial_source_fast(elements: LightElements, degree: int, omega_per_ns
         :math:`\omega`, rad/ns.
     azimuthal_degree : int
         :math:`M`.
-    cell_m, bins, transverse_m, deposit, element_order, axial_only
+    cell_m, bins, across_m, deposit, element_order, axial_only
         The lattice, :class:`lighthit.axial_source.AxialGrid`.
     frame : AxisFrame, optional
         :meth:`AxisFrame.of` the elements if omitted.
     chunk : int
-        Elements per block of :math:`H`. 16384: a memory choice; at 159
-        channels the block is 21 MB.
+        Elements per block of :math:`H`. 16384: a memory choice; at the 277
+        channels of the shower route the block is 36 MB.
     link_chunk : int
         Links per product of :func:`accumulate_cell_channels`. 8192: a
-        memory choice; at 159 channels and 65 frequencies the operands of one
-        product are 10 MB and 8.5 MB.
+        memory choice; at 277 channels and 65 frequencies the operands of one
+        product are 18 MB (harmonics) and 8.5 MB (phases).
 
     Returns
     -------
@@ -397,7 +413,7 @@ def compile_axial_source_fast(elements: LightElements, degree: int, omega_per_ns
     >>> bool(np.isclose(light, elements.photons.sum()))
     True
     """
-    grid = AxialGrid(cell_m=cell_m, transverse_m=transverse_m, bins=bins, deposit=deposit,
+    grid = AxialGrid(cell_m=cell_m, across_m=across_m, bins=bins, deposit=deposit,
                      element_order=element_order, axial_only=axial_only)
     if not isinstance(degree, (int, np.integer)) or degree < 0:
         raise ValueError("degree must be a nonnegative integer")

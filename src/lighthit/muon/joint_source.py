@@ -24,8 +24,9 @@ def _charged_harmonics(vectors, starts, aa, bb, max_m):
     """Wavelength-independent charged harmonics, computed only once."""
     out = np.empty((len(vectors), starts[-1]))
     for row in prange(len(vectors)):
-        real_harmonics_into(vectors[row, 0], vectors[row, 1], vectors[row, 2],
-                            len(starts)-2, max_m, starts, aa, bb, out[row])
+        real_harmonics_into(x=vectors[row, 0], y=vectors[row, 1], z=vectors[row, 2],
+                            degree=len(starts)-2, max_m=max_m, starts=starts,
+                            recurrence_a=aa, recurrence_b=bb, out=out[row])
     return out
 
 
@@ -446,7 +447,8 @@ def compile_joint_source(source, wavelength_nm, phase_index, *, z_step_m=0.5,
     if not np.isfinite(reference):
         raise ValueError('reference_ns must be finite')
     m = min(degree, azimuthal_degree)
-    starts, aa, bb, kept, _ = harmonic_layout(degree, m)
+    layout = harmonic_layout(degree, m)
+    starts, kept = layout.degree_start, layout.kept
     emitting = (np.asarray(source.beta) * phase.max() > 1) & (np.asarray(source.coefficient0) > 0)
     rows = np.flatnonzero(emitting)
     if frame is None:
@@ -501,7 +503,8 @@ def compile_joint_source(source, wavelength_nm, phase_index, *, z_step_m=0.5,
         tau_variance = np.bincount(inverse, weights=geom_weight*(tau-tau_mean[inverse])**2, minlength=count)/total_weight
     for lo in range(0, len(node_rows), chunk):
         hi = min(lo+chunk, len(node_rows)); take = node_rows[lo:hi]
-        values = _charged_harmonics(np.ascontiguousarray(directions[lo:hi]), starts, aa, bb, m)
+        values = _charged_harmonics(np.ascontiguousarray(directions[lo:hi]), starts,
+                                    layout.recurrence_a, layout.recurrence_b, m)
         all_cones = np.empty((bands, hi-lo)); all_physical = np.empty_like(all_cones)
         for band, (wavelength, index) in enumerate(zip(wavelengths, phase)):
             beta = source.beta[take]

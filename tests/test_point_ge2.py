@@ -22,7 +22,7 @@ def test_point_factorisation_matches_complex_source(degree,m,detector_degree,fli
     points=np.array([[1.,2.,3.],[2.,4.,6.],[-3.,4.,10.],[2.,1.,2000.]])
     receivers=np.array([[40.,1.,20.],[-20.,30.,-40.]])
     looks=np.tile([0.,0.,1.],(2,1));times=np.array([1.,30.,5000.,8000.])
-    starts,aa,bb,kept,channel_degree=harmonic_layout(degree,m)
+    layout=harmonic_layout(degree,m);kept,channel_degree=layout.kept,layout.channel_degree
     angular=rng.normal(size=(nlam,len(points),len(kept)));angular[1,1]=0
     scale=rng.uniform(.1,2,size=(nlam,2));alpha=rng.uniform(.2,1,size=detector_degree+1)
     local=frame.rotate(points-frame.centre_m);reference=times.min();sources=[]

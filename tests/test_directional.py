@@ -63,7 +63,8 @@ def axis_frame(axis, centre=(0.0, 0.0, 0.0)):
 def cone_source(frame, omega, cells=1, seed=0, azimuthal_degree=DEGREE):
     """A compiled source whose channels are those of Cherenkov cone elements."""
     rng = np.random.default_rng(seed)
-    kept, channel_degree = channel_index(DEGREE, azimuthal_degree)
+    angular_channels = channel_index(DEGREE, azimuthal_degree)
+    kept, channel_degree = angular_channels.flat_index, angular_channels.degree
     table = np.zeros((cells, len(kept), len(omega)), complex)
     directions = rng.normal(size=(cells, 3))
     directions /= np.linalg.norm(directions, axis=1)[:, None]
@@ -230,7 +231,8 @@ def test_coincident_axes_match_the_axisymmetric_formula(cache):
     omega = cache.grid.omega_per_ns
     axis = np.array([0.0, 0.0, 1.0])
     frame = axis_frame(axis)
-    kept, channel_degree = channel_index(DEGREE, DEGREE)
+    angular_channels = channel_index(DEGREE, DEGREE)
+    kept, channel_degree = angular_channels.flat_index, angular_channels.degree
     values = np.zeros(len(kept))
     m0 = np.array([1.0, 0.7, 0.45, 0.2, 0.08, 0.03, 0.01])
     for index, (flat, l) in enumerate(zip(kept, channel_degree)):

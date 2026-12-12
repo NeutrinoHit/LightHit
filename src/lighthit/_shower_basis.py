@@ -85,8 +85,9 @@ def _cone_harmonics(vectors, cones, starts, aa, bb, max_m, out):
     """out[e, c] = P_l(mu_C,e) Y_lm(u_e), parallel over elements."""
     degree = len(starts) - 2
     for e in prange(vectors.shape[0]):
-        real_harmonics_into(vectors[e, 0], vectors[e, 1], vectors[e, 2], degree, max_m,
-                            starts, aa, bb, out[e])
+        real_harmonics_into(x=vectors[e, 0], y=vectors[e, 1], z=vectors[e, 2], degree=degree,
+                            max_m=max_m, starts=starts, recurrence_a=aa, recurrence_b=bb,
+                            out=out[e])
         prev = 1.0
         current = cones[e]
         for ell in range(degree + 1):
@@ -280,7 +281,8 @@ def compile_axial_slices(fields, degree, omega_per_ns, *, azimuthal_degree=4,
     photons = np.stack([np.asarray(f.photons, float) for f in fields])
     count = len(elements)
     max_m = min(int(degree), int(azimuthal_degree))
-    starts, aa, bb, kept, channel_degree = harmonic_layout(int(degree), max_m)
+    layout = harmonic_layout(int(degree), max_m)
+    starts, kept, channel_degree = layout.degree_start, layout.kept, layout.channel_degree
     nch = len(kept)
     if element_order == "auto":
         element_order = 1 if float(np.max(elements.length_m)) <= cell_m / 10 else 2
@@ -292,12 +294,12 @@ def compile_axial_slices(fields, degree, omega_per_ns, *, azimuthal_degree=4,
         # tb-1 wraps into the preceding axial slice in the combined key.
         reference -= time_step_ns
     margin = 1 if axial_order == 1 else 2
-    z_origin = float(frame.coordinates(elements)[0].min()) - margin * cell_m
+    z_origin = float(frame.coordinates(elements).z_m.min()) - margin * cell_m
     moments = 1 if transverse == "collapse" else 5
     nf = len(fields)
     coordinates = [frame.coordinates(elements, fraction) for fraction in nodes]
-    clock_times = ([c[3] - axial_clock_ns_per_m * (c[0]-z_origin) for c in coordinates]
-                   if axial_clock_ns_per_m else [c[3] for c in coordinates])
+    clock_times = ([c.time_ns - axial_clock_ns_per_m * (c.z_m-z_origin) for c in coordinates]
+                   if axial_clock_ns_per_m else [c.time_ns for c in coordinates])
     if axial_clock_ns_per_m:
         reference = min(float(np.min(t)) for t in clock_times)
         if time_deposit == "cubic" and not charge_only:
@@ -311,7 +313,8 @@ def compile_axial_slices(fields, degree, omega_per_ns, *, azimuthal_degree=4,
     links = ticks * shifts_count
     keys, link_weights, factors, geometry_links = [], [], [], []
     reference_factors = []
-    for (z, offset, _, _), time, node_weight in zip(coordinates, clock_times, node_weights):
+    for point, time, node_weight in zip(coordinates, clock_times, node_weights):
+        z, offset = point.z_m, point.offset_m
         if moments == 1:
             mom = np.ones((count, 1))
         else:
@@ -512,8 +515,9 @@ def compile_axial_slices(fields, degree, omega_per_ns, *, azimuthal_degree=4,
             harmonics = np.empty((min(node_count, chunk), nch))
             for begin in range(0, node_count, chunk):
                 end = min(node_count, begin + chunk)
-                _cone_harmonics(node_vectors[begin:end], node_cones[begin:end], starts, aa, bb,
-                                max_m, harmonics[:end - begin])
+                _cone_harmonics(node_vectors[begin:end], node_cones[begin:end], starts,
+                                layout.recurrence_a, layout.recurrence_b, max_m,
+                                harmonics[:end - begin])
                 _deposit_elements(np.ascontiguousarray(node_rows[begin:end]),
                                   np.ascontiguousarray(node_weights[begin:end]),
                                   np.ascontiguousarray(node_factors[begin:end]),
@@ -537,8 +541,8 @@ def compile_axial_slices(fields, degree, omega_per_ns, *, azimuthal_degree=4,
             ids = order[first:last]
             harmonics = np.empty((last - first, nch))
             _cone_harmonics(np.ascontiguousarray(node_vectors[ids]),
-                            np.ascontiguousarray(node_cones[ids]), starts, aa, bb, max_m,
-                            harmonics)
+                            np.ascontiguousarray(node_cones[ids]), starts,
+                            layout.recurrence_a, layout.recurrence_b, max_m, harmonics)
             weight = node_weights[ids]
             factor = node_factors[ids]
             sizes = group_end[begin_group:last_group] - group_start[begin_group:last_group]

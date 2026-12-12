@@ -61,7 +61,7 @@ def ge2(k, source, active, *, cell_z=0.12, cell_t=None, axial_only=False, degree
     omega = omega_all[indices]
     el, f0, f2, sample = fields(k, source)
     frame = AxisFrame.of(f0)
-    kw = dict(azimuthal_degree=M, cell_m=cell_z, transverse_m=cell_t, element_order=2,
+    kw = dict(azimuthal_degree=M, cell_m=cell_z, across_m=cell_t, element_order=2,
               frame=frame, axial_only=axial_only)
     if slices is None:
         s0 = compile_axial_source_fast(f0, degree, omega, **kw)

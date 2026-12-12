@@ -14,7 +14,7 @@ classDiagram
   }
   class AxisCoordinates {
     z_m : np.ndarray
-    transverse_m : np.ndarray
+    offset_m : np.ndarray
     cosine : np.ndarray
     time_ns : np.ndarray
   }
@@ -29,7 +29,7 @@ classDiagram
   }
   class AxialGrid {
     cell_m : float | None
-    transverse_m : float | None
+    across_m : float | None
     bins : int
     deposit : str
     element_order : int
@@ -38,6 +38,10 @@ classDiagram
   }
   class ChordQuadrature {
     fraction : np.ndarray
+    weight : np.ndarray
+  }
+  class LatticeCorners {
+    key : np.ndarray
     weight : np.ndarray
   }
   class LatticeDeposit {
@@ -77,7 +81,7 @@ classDiagram
     norm : np.ndarray
   }
   class BandInterpolation {
-    mixing : np.ndarray
+    interpolation : np.ndarray
     residual : np.ndarray
   }
   class BandFold {
@@ -113,6 +117,7 @@ flowchart LR
     axial_source_lattice_corners[lattice_corners]
     axial_source_deposit_on_lattice[deposit_on_lattice]
     axial_source_cell_channels[cell_channels]
+    axial_source_block_size[block_size]
     axial_source_source_summary[source_summary]
     axial_source_weighted_quantile[weighted_quantile]
   end
@@ -158,6 +163,7 @@ flowchart LR
   axial_source_AxialSource_of --> axial_source_deposit_on_lattice
   axial_source_AxialSource_of --> axial_source_source_summary
   axial_source_cell_channels --> axial_source_AxisFrame_rotate
+  axial_source_cell_channels --> axial_source_block_size
   axial_source_cell_channels --> axial_source_channel_index
   axial_source_cell_channels --> axial_source_cone_harmonics
   axial_source_cone_harmonics --> axial_source_channel_index

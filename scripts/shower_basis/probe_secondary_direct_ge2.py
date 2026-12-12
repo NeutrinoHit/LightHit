@@ -50,7 +50,8 @@ def main():
     band=dict(bundle,coefficients=bundle['coefficients'][lam:lam+1],absorption=bundle['absorption'][lam:lam+1],speed=bundle['speed'][lam:lam+1])
     scale=np.array([[kernel.wavelength.weight_nm[lam]*float(model.detector.spectral_weight(wl))*model.detector.effective_area_m2[a.om]]])
     omega=kernel.config.omega_per_ns;outomega=np.linspace(0,1.2,321);edges=kernel.config.relative_time_edges_ns
-    starts,aa,bb,kept,degree=harmonic_layout(32,4);reference=float(field.start_ns.min());total=np.zeros(65,complex)
+    layout=harmonic_layout(32,4);starts,recurrence_a,recurrence_b=layout.degree_start,layout.recurrence_a,layout.recurrence_b
+    kept,degree=layout.kept,layout.channel_degree;reference=float(field.start_ns.min());total=np.zeros(65,complex)
     gx,gw=np.polynomial.legendre.leggauss(2);points_count=0
     cpu,wall=process_time(),perf_counter();a.output.mkdir(parents=True)
     for fraction,weight in zip((gx+1)/2,gw/2):
@@ -61,7 +62,7 @@ def main():
             ids=selected[start:start+a.chunk];local=frame.rotate(points[ids]-frame.centre_m)
             harmonics=np.empty((len(ids),len(kept)))
             _cone_harmonics(np.ascontiguousarray(frame.rotate(field.direction[ids])),
-                np.ascontiguousarray(field.cone_cosine[ids]),starts,aa,bb,4,harmonics)
+                np.ascontiguousarray(field.cone_cosine[ids]),starts,recurrence_a,recurrence_b,4,harmonics)
             times=field.start_ns[ids]+fraction*(field.end_ns[ids]-field.start_ns[ids])
             channels=np.ascontiguousarray(harmonics[:,:,None]*(field.photons[ids]*weight)[:,None,None]*
                 np.exp(1j*(times-reference)[:,None,None]*omega[None,None,:]))

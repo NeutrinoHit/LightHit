@@ -103,7 +103,8 @@ def main():
     k = model().kernel(config())
     degree = k.config.source_degree
     from lighthit.axial_fast import harmonic_layout
-    _, _, _, kept, channel_degree = harmonic_layout(degree, k.config.azimuthal_degree)
+    layout = harmonic_layout(degree, k.config.azimuthal_degree)
+    kept, channel_degree = layout.kept, layout.channel_degree
     kept = np.asarray(kept)
     m_of = kept - channel_degree * channel_degree - channel_degree
     all_channels = np.ones(len(kept), bool)

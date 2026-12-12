@@ -26,7 +26,7 @@ def test_travelling_plane_adjoint_is_exact_on_coarse_cubic_cells():
     exact=np.zeros(len(omega),complex)
     x,w=np.polynomial.legendre.leggauss(2)
     for fraction,weight in zip((x+1)/2,w/2):
-        z,_,_,t=frame.coordinates(f,fraction)
+        point=frame.coordinates(f,fraction);z,t=point.z_m,point.time_ns
         exact+=((f.photons*weight*amplitude(z)/np.sqrt(4*np.pi))[:,None]*
             np.exp(1j*(t-slope*z)[:,None]*omega)).sum(0)
     np.testing.assert_allclose(actual,exact,rtol=1e-11,atol=1e-11)

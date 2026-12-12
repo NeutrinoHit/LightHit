@@ -18,7 +18,9 @@ axial source 5                  :func:`phase_coherence`: :math:`|\sum_j A_{j,00}
                                 against :math:`\omega`
 band fold 1                     :func:`spectral_columns`: :math:`F_\ell(\lambda; \beta)`
 band fold 2-3                   :func:`fold_residual`: :math:`\max_\ell \rho_\ell(\beta)`
-band fold 2                     :func:`fold_interpolation`: :math:`L_\ell[\lambda, j]`
+band fold 2                     :func:`fold_interpolation`: :math:`T_\ell[\lambda, j]`
+band fold 4                     :func:`folded_kernel`: the folded kernels, exact
+                                and refitted, against :math:`r`
 ==============================  ===================================================
 """
 from __future__ import annotations
@@ -63,13 +65,13 @@ def light_around_axis(coordinates: AxisCoordinates, photons: np.ndarray, *,
     -------
     >>> from lighthit.axial_source import AxisCoordinates
     >>> points = AxisCoordinates(z_m=np.array([0.0, 1.0]),
-    ...                          transverse_m=np.array([[0.1, 0, 0], [0, 0.2, 0]]),
+    ...                          offset_m=np.array([[0.1, 0, 0], [0, 0.2, 0]]),
     ...                          cosine=np.ones(2), time_ns=np.zeros(2))
     >>> len(light_around_axis(points, np.ones(2)).axes)
     2
     """
     figure, ax = new_axes(ax)
-    radius_m = np.linalg.norm(coordinates.transverse_m, axis=1)
+    radius_m = np.linalg.norm(coordinates.offset_m, axis=1)
     _, _, _, image = ax.hist2d(coordinates.z_m, radius_m, bins=HISTOGRAM_BINS,
                                weights=photons, cmin=np.finfo(float).tiny, norm="log",
                                cmap="viridis")
@@ -325,7 +327,7 @@ def fold_residual(fold: BandFold, *, ax: Axes | None = None) -> Figure:
 
 def fold_interpolation(fold: BandFold, wavelength_nm: np.ndarray, *, degree: int,
                        ax: Axes | None = None) -> Figure:
-    r"""Band fold step 2: the weights :math:`L_\ell[\lambda, j]` of every node band :math:`j` against :math:`\lambda`.
+    r"""Band fold step 2: the weights :math:`T_\ell[\lambda, j]` of every node band :math:`j` against :math:`\lambda`.
 
     At its own wavelength a node band has weight 1 and the others 0.
 
@@ -359,7 +361,93 @@ def fold_interpolation(fold: BandFold, wavelength_nm: np.ndarray, *, degree: int
                         label=rf"node $\lambda_j = {wavelength[band]:.1f}$ nm")
         ax.axvline(wavelength[band], color=line.get_color(), linewidth=0.8, linestyle=":")
     ax.set_xlabel(r"wavelength $\lambda$, nm")
-    ax.set_ylabel(rf"$L_{{{degree}}}[\lambda, j]$")
+    ax.set_ylabel(rf"$T_{{{degree}}}[\lambda, j]$")
     ax.set_title(rf"Interpolation from the node bands, $\ell = {degree}$")
+    ax.legend()
+    return figure
+
+
+#: Points per radial interval at which :func:`folded_kernel` draws the kernels.
+KERNEL_POINTS = 60
+
+
+def folded_kernel(bundle: dict, fold: BandFold, folded: dict, *, degree: int,
+                  ax: Axes | None = None) -> Figure:
+    r"""Band fold step 4: the folded kernel of every node band, exact and refitted, against :math:`r`.
+
+    Relative to the common attenuation and flight phase, the exact fold of node
+    band :math:`j` is :math:`\sum_\lambda T_\ell[\lambda, j]\, e^{-(\mu_{a,\lambda} -
+    \mu_{a,ref}) r} e^{i\omega r(1/v_\lambda - 1/v_{ref})} S_{\lambda\ell}(x)`
+    (solid); :func:`lighthit.band_fold.fold_bundle` stores it as a cubic per
+    part of a radial interval (dashed). Real part, first angular pair and
+    first frequency.
+
+    Parameters
+    ----------
+    bundle : dict
+        The bundle of all bands (``coefficients``, ``log_r``, ``omega``,
+        ``absorption``, ``speed``).
+    fold : lighthit.band_fold.BandFold
+        The fold.
+    folded : dict
+        :func:`lighthit.band_fold.fold_bundle` of ``bundle`` and ``fold``.
+    degree : int
+        :math:`\ell`.
+    ax : matplotlib axes, optional
+
+    Returns
+    -------
+    matplotlib.figure.Figure
+
+    Example
+    -------
+    >>> from lighthit.band_fold import BandFold, fold_bundle
+    >>> fold = BandFold.fit(wavelength_nm=np.array([400.0, 500.0]), scale=np.ones(2),
+    ...                     phase_index=np.array([1.34, 1.33]), degree=0, rank=1)
+    >>> coefficients = np.zeros((2, 1, 1, 1, 4, 1), complex)
+    >>> coefficients[..., 3, :] = 1.0
+    >>> bundle = dict(coefficients=coefficients, log_r=np.log([2.0, 20.0]), omega=np.zeros(1),
+    ...               absorption=np.array([0.05, 0.06]), speed=np.full(2, 0.22),
+    ...               phase="flight", degree=0, acceptance_degree=0,
+    ...               pair_lambda=np.zeros(1, int), pair_mu=np.zeros(1, int))
+    >>> len(folded_kernel(bundle, fold, fold_bundle(bundle, fold), degree=0).axes)
+    1
+    """
+    figure, ax = new_axes(ax)
+    log_r = np.asarray(bundle["log_r"], float)
+    absorption = np.asarray(bundle["absorption"], float)
+    speed = np.asarray(bundle["speed"], float)
+    omega = float(np.asarray(bundle["omega"])[0])
+    absorption_ref, speed_ref = float(absorption.min()), float(np.mean(speed))
+    at = np.concatenate([np.linspace(log_r[k], log_r[k + 1], KERNEL_POINTS, endpoint=False)
+                         for k in range(len(log_r) - 1)] + [log_r[-1:]])
+    radius_m = np.exp(at)
+
+    # the kernel of every band relative to the common factor, then its exact fold
+    interval = np.clip(np.searchsorted(log_r, at, side="right") - 1, 0, len(log_r) - 2)
+    cubic = np.asarray(bundle["coefficients"])[:, :, degree, 0, :, 0][:, interval]  # (lambda, r, 4)
+    x = at - log_r[interval]
+    values = ((cubic[..., 0] * x + cubic[..., 1]) * x + cubic[..., 2]) * x + cubic[..., 3]
+    values = values * (np.exp(-(absorption[:, None] - absorption_ref) * radius_m[None, :])
+                       * np.exp(1j * omega * radius_m[None, :]
+                                * (1.0 / speed[:, None] - 1.0 / speed_ref)))
+    exact = fold.interpolation[degree].T @ values                    # (j, r)
+
+    # the stored cubic of every part
+    parts = np.asarray(folded["log_r"], float)
+    part = np.clip(np.searchsorted(parts, at, side="right") - 1, 0, len(parts) - 2)
+    stored = np.asarray(folded["coefficients"])[:, :, degree, 0, :, 0][:, part]   # (j, r, 4)
+    x = at - parts[part]
+    refit = ((stored[..., 0] * x + stored[..., 1]) * x + stored[..., 2]) * x + stored[..., 3]
+
+    for column, band in enumerate(fold.bands):
+        line, = ax.plot(radius_m, exact[column].real, label=f"node band {band}")
+        ax.plot(radius_m, refit[column].real, "--", color=line.get_color())
+    for edge in np.exp(log_r):
+        ax.axvline(edge, color="0.8", linewidth=0.8)
+    ax.set_xscale("log")
+    ax.set_xlabel(r"distance $r$, m")
+    ax.set_ylabel(rf"Re $\tilde K_{{j,{degree}}}(r)$, relative")
+    ax.set_title(f"Folded kernels: exact (solid) and refitted cubic (dashed), $\\ell = {degree}$")
     ax.legend()
     return figure

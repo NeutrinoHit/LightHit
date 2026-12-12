@@ -165,7 +165,7 @@ def load_operators(pack,first_pack,cache_directory,wavelength):
 def point_source(degree,isotropic=False):
     from lighthit.axial_source import AxisFrame,AxialSource,channel_index
     frame=AxisFrame(np.zeros(3),np.array([0.,0.,1.]),np.array([1.,0.,0.]),np.array([0.,1.,0.]))
-    kept,degrees=channel_index(degree,0)
+    angular_channels=channel_index(degree,0);kept,degrees=angular_channels.flat_index,angular_channels.degree
     channels=np.sqrt((2*np.arange(degree+1)+1)/(4*np.pi)).astype(complex)[None,:,None]
     if isotropic:
         channels[:,1:]=0.
