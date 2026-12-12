@@ -32,7 +32,7 @@ flowchart LR
 ```
 
 The route (`muon/universal_primary.py`) also has a beta < 1 correction of the
-atlas (`muon/first_charge_beta_atlas.py`); that table is outside this page.
+atlas (`muon/first_charge_beta_atlas.py`); it is on [muon-ge2.md](muon-ge2.md).
 
 ## Polyline
 

@@ -53,7 +53,10 @@ LAYERS: dict[str, list[str]] = {
                "_receiver_geometry_fold", "receiver_segment", "receiver_prompt", "prompt", "prompt_order0",
                "prompt_units", "prompt_response"],
     "muon": ["muon.optics_contract", "muon.primary_polyline", "muon.muon_integral", "muon.track_first_primitive",
-             "muon.track_first_atlas", "muon._atlas_batch_numba", "muon.track_first_bounds"],
+             "muon.track_first_atlas", "muon._atlas_batch_numba", "muon.track_first_bounds",
+             "muon.track_ge2_primitive", "muon.track_ge2_atlas", "muon.ge2_beta_response",
+             "muon.ge2_charge_beta_atlas", "muon.first_charge_beta_atlas", "muon.first_time_beta",
+             "muon.response_cubature"],
 }
 
 
