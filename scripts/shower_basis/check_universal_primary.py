@@ -36,7 +36,7 @@ def main():
     if (args.output/'response.npz').exists() and not args.controls_only:p.error('choose a fresh output path')
     import lighthit as lh,ntsim,numba
     from ntsim.LightTransport import bgvd_model_from_ntsim
-    from lighthit.muon.track_first_primitive import TrackFirstAtlasStore
+    from lighthit.muon.track_first_atlas import TrackFirstAtlasStore
     from lighthit.muon.track_ge2_primitive import DiskTrackGe2Atlas
     from lighthit.muon.universal_primary import transport_universal_primary,subset_kernel,DirectGe2
     if numba.get_num_threads()!=1:p.error('NUMBA_NUM_THREADS=1 required')
@@ -117,7 +117,8 @@ def main():
         print('COMPLETE',json.dumps({k:result.metadata[k] for k in ['elapsed_seconds','cpu_seconds','active','timings',
             'q1_fallback_oms','ge2_fallback_pairs','q1_time_fallback_pairs','ge2_time_fallback_pairs']}),flush=True)
     if args.controls or args.control_indices or args.all_active_controls:
-        from lighthit.muon.primary_polyline import fit_primary_polyline,primary_spectral_quadrature
+        from lighthit.muon.primary_polyline import fit_primary_polyline
+        from lighthit.muon.optics_contract import primary_spectral_quadrature
         from lighthit.muon.muon_integral import order1_integrals
         from lighthit.prompt import PromptConfig
         from lighthit.readout import inverse_bins

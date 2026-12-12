@@ -7,7 +7,7 @@ Time responses and near-threshold sources are deliberately outside this class.
 """
 import hashlib,json
 import numpy as np
-from .track_first_primitive import _checked_source_bounds
+from .track_first_atlas import checked_source_range
 
 
 class FirstChargeBetaAtlas:
@@ -68,7 +68,7 @@ class FirstChargeBetaAtlas:
             raise ValueError('invalid Q1 beta geometry/density')
         if enforce_span and np.any((np.asarray(hi)-np.asarray(lo))/rho<self.metadata.get('minimum_span_over_rho',0.)):
             raise ValueError('Q1 interval narrower than validated charge grid')
-        bounds=_checked_source_bounds(np.column_stack((lo,hi))/rho[:,None],base.x_edges)
+        bounds=checked_source_range(np.column_stack((lo,hi))/rho[:,None],base.x_edges)
         index=np.clip(np.searchsorted(base.x_edges,bounds,side='right')-1,0,len(base.x_edges)-2)
         fraction=(bounds-base.x_edges[index])/(base.x_edges[index+1]-base.x_edges[index])
         features=look[:,0,None]**base.powers[:,0]*look[:,2,None]**base.powers[:,1]

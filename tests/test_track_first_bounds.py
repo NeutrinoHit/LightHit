@@ -29,7 +29,7 @@ def test_analytic_hg_angular_bound_against_independent_quadrature(g):
 
 
 def test_new_finite_ray_bound_exceeds_independent_first_flight_integral():
-    from lighthit.muon.track_first_primitive import first_scattering_segment_bounds
+    from lighthit.muon.track_first_bounds import first_scattering_segment_bounds
     from dataclasses import replace
     kernel,source=case()
     source=replace(source,start_m=np.zeros((1,3)),length_m=np.array([.2]),
@@ -80,7 +80,7 @@ def case():
 
 
 def test_cone_crossing_is_finite_and_exceeds_independent_direct_segment_integral():
-    from lighthit.muon.track_first_primitive import first_scattering_segment_bounds
+    from lighthit.muon.track_first_bounds import first_scattering_segment_bounds
     kernel,source=case();receiver=np.array([30.,0.,0.])
     old,_=first_scattering_segment_bounds(kernel,source,receiver)
     assert np.isinf(old[0])
@@ -135,3 +135,75 @@ def test_zero_scattering_transparent_medium_is_exactly_dark():
     combined,_=combined_first_scattering_segment_bounds(kernel,source,[30.,0.,0.])
     np.testing.assert_array_equal(line,[0.])
     np.testing.assert_array_equal(combined,[0.])
+
+
+def test_combined_bound_exceeds_the_order1_charge_of_polyline_pieces_at_many_oms():
+    """The bound of the pieces of a primary is >= the order 1 they give, at OMs from 3 m to 25 m.
+
+    The OMs and the track stay within the 40 m of the example glass tables.
+    """
+    pytest.importorskip("numba")
+    import lighthit as lh
+    from lighthit.examples.glass_tables import example_glass_kernel
+    from lighthit.muon.muon_integral import order1_integrals
+    from lighthit.muon.optics_contract import primary_spectral_quadrature
+    from lighthit.muon.primary_polyline import PrimaryPolylineConfig, fit_primary_polyline
+    oms = np.array([[3., 0., 0.], [0., 6., 5.], [12., 5., -8.], [-20., 0., 10.], [15., 15., 0.], [0., -25., 5.]])
+    kernel = example_glass_kernel(oms)
+    kernel.wavelength = primary_spectral_quadrature(kernel.medium, kernel.detector, order=2, efficiency_knots_nm=[])
+    steps = lh.CherenkovTrack([0., 0., -15.], [0., 0., 1.], 30., cone_model="spectral").to_elements(step_m=1.)
+    pieces = fit_primary_polyline(steps, config=PrimaryPolylineConfig(max_length_m=10.)).elements
+    charge = order1_integrals(kernel, pieces, time_origin_ns=np.zeros(len(oms))).charge_pe
+    for om, position in enumerate(oms):
+        bound = combined_first_scattering_segment_bounds(kernel, pieces, position,
+                                                         effective_area_m2=kernel.detector.effective_area_m2[om])
+        assert np.isfinite(bound.bounds_pe).all()
+        assert charge[om] > 0 and bound.bounds_pe.sum() >= charge[om]
+
+
+def bound_case(start_z=-400.,length=100.):
+    from types import SimpleNamespace
+    from lighthit.sources import SpectralLightElements
+    def sample(w):
+        return {key:np.full_like(w,value) for key,value in dict(absorption_per_m=.05,
+            scattering_per_m=.015,phase_index=1.34,group_index=1.37).items()}
+    kernel=SimpleNamespace(medium=SimpleNamespace(g=.9,sample=sample),
+        wavelength=SimpleNamespace(wavelength_nm=np.array([480.]),weight_nm=np.array([1.])),
+        detector=SimpleNamespace(spectral_weight=lambda w:1.,effective_area_m2=np.array([1.])),
+        acceptance=lambda:{'alpha':np.array([4*np.pi])},_receiver_contract=lambda:{'radius_m':.216})
+    source=SpectralLightElements(np.array([[0.,0.,start_z]]),np.array([[0.,0.,1.]]),
+        np.array([length]),np.array([length]),np.array([-length]),np.array([1.]),
+        np.array([0.]),np.array([length/.299792458]),np.array([0]),np.array([0]),cone_model='spectral')
+    return kernel,source
+
+
+def test_far_segment_charge_bound_exceeds_independent_positive_ray_integral():
+    from lighthit.muon.track_first_bounds import first_scattering_segment_bounds
+    kernel,source=bound_case();receiver=np.array([30.,0.,0.])
+    bound,meta=first_scattering_segment_bounds(kernel,source,receiver)
+    # Independent Gauss quadrature of source position, cone azimuth and complete
+    # first flight. No cached prompt or atlas code enters this reference.
+    x,w=np.polynomial.legendre.leggauss(16);positions=-400+(x+1)*50;sw=w*50
+    phi=(np.arange(96)+.5)*2*np.pi/96;cone=1/1.34
+    directions=np.column_stack((np.sqrt(1-cone**2)*np.cos(phi),np.sqrt(1-cone**2)*np.sin(phi),np.full(len(phi),cone)))
+    y,v=np.polynomial.legendre.leggauss(128);t=(y+1)/2
+    ell=30*t/(1-t);lw=v/2*30/(1-t)**2
+    result=0.
+    for z,weight in zip(positions,sw):
+        R=np.array([30.,0.,-z]);last=R-directions[:,None,:]*ell[None,:,None]
+        distance=np.linalg.norm(last,axis=2)
+        cosine=np.sum(last*directions[:,None,:],axis=2)/distance
+        phase=(1-.9**2)/(4*np.pi*(1+.9**2-2*.9*cosine)**1.5)
+        integral=.015*np.exp(-.065*(ell[None,:]+distance))*phase/distance**2
+        result+=weight*np.mean(integral@lw)
+    result*=(1-1/1.34**2)/480**2
+    assert 0 < result < bound[0]
+    assert meta['continuum_spectral_error_included'] is False
+
+
+def test_cone_intersection_is_unsupported_by_far_bound_instead_of_pruned():
+    from lighthit.muon.track_first_bounds import first_scattering_segment_bounds
+    kernel,source=bound_case(-40.,20.)
+    bound,meta=first_scattering_segment_bounds(kernel,source,np.array([30.,0.,0.]))
+    assert np.isinf(bound[0])
+    assert meta['unsupported_pieces']==1

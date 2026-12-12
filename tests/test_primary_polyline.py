@@ -39,6 +39,28 @@ def test_curved_chords_share_endpoints_and_cover_each_original_step_once():
         assert fit.elements.coefficient2[j]==source.coefficient2[lo:hi].sum()
 
 
+def test_circular_arc_is_fitted_within_the_position_tolerance():
+    """Steps on a circle of radius R: every step end lies within the tolerance of its chord.
+
+    A chord of length L on a circle has the sagitta L^2/(8R), so a chord within
+    the tolerance delta is at most sqrt(8 R delta) long and an arc of length S
+    needs at least S/sqrt(8 R delta) chords.
+    """
+    radius,count=500.,200
+    source=trajectory(np.arange(count)/radius,count=count)
+    config=PrimaryPolylineConfig()
+    fit=fit_primary_polyline(source,config=config)
+    delta=config.position_tolerance_m
+    assert len(fit.elements)>=np.ceil(count/np.sqrt(8*radius*delta))
+    ends=source.start_m+source.length_m[:,None]*source.direction
+    for piece,(lo,hi) in enumerate(fit.ranges):
+        points=np.vstack((source.start_m[lo:hi],ends[lo:hi]))-fit.elements.start_m[piece]
+        axis=fit.elements.direction[piece]
+        along=np.clip(points@axis,0.,fit.elements.length_m[piece])
+        assert np.linalg.norm(points-along[:,None]*axis,axis=1).max()<=delta
+    assert fit.largest('position_m')<=delta and fit.largest('direction_rms_rad')<=config.direction_rms_tolerance_rad
+
+
 @pytest.mark.parametrize('gap_kind',['space','time'])
 def test_dark_gap_is_preserved_even_below_geometry_tolerance(gap_kind):
     source=trajectory(); boundary=32
@@ -51,7 +73,7 @@ def test_dark_gap_is_preserved_even_below_geometry_tolerance(gap_kind):
         source=replace(source,start_ns=t0,end_ns=t1)
     fit=fit_primary_polyline(source)
     np.testing.assert_array_equal(fit.ranges,[[0,boundary],[boundary,64]])
-    assert fit.diagnostics['disconnected_runs']==2
+    assert fit.connected_runs==2
 
 
 def test_stopping_tail_is_refined_locally_without_energy_switch():
@@ -98,29 +120,3 @@ def test_multiple_uids_and_bad_chronology_are_rejected():
         fit_primary_polyline(replace(source,uid=np.arange(64)))
     with pytest.raises(ValueError,match='times'):
         fit_primary_polyline(replace(source,end_ns=source.start_ns-1))
-
-
-def test_composite_spectrum_integrates_known_piecewise_quadratic_exactly():
-    from types import SimpleNamespace
-    from lighthit.muon.primary_polyline import primary_spectral_quadrature
-    medium=SimpleNamespace(wavelength_range_nm=(350.,610.),wavelength_nm=np.array([350.,400.,610.]))
-    def efficiency(w):
-        return np.maximum(w-450.,0.)**2
-    efficiency.wavelength_knots_nm=np.array([300.,450.,650.])
-    detector=SimpleNamespace(spectral_efficiency=efficiency)
-    rule=primary_spectral_quadrature(medium,detector,order=2)
-    np.testing.assert_allclose(rule.weight_nm.sum(),260.)
-    np.testing.assert_allclose(rule.weight_nm@efficiency(rule.wavelength_nm),160.**3/3,rtol=1e-14)
-    assert np.all(rule.weight_nm>0)
-    assert np.all((rule.wavelength_nm>350)&(rule.wavelength_nm<610))
-
-
-def test_composite_spectrum_requires_known_callable_structure():
-    from types import SimpleNamespace
-    from lighthit.muon.primary_polyline import primary_spectral_quadrature
-    medium=SimpleNamespace(wavelength_range_nm=(350.,610.),wavelength_nm=np.array([350.,610.]))
-    detector=SimpleNamespace(spectral_efficiency=lambda x:np.ones_like(x))
-    with pytest.raises(ValueError,match='known efficiency'):
-        primary_spectral_quadrature(medium,detector)
-    rule=primary_spectral_quadrature(medium,detector,efficiency_knots_nm=[])
-    assert len(rule.weight_nm)==2

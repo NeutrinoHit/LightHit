@@ -55,7 +55,7 @@ def test_beta_time_uses_actual_source_origin_and_keeps_residual_clock_guard():
 
 
 def test_radial_coordinate_aligns_glass_front_and_preserves_stored_nodes():
-    from lighthit.muon.track_first_primitive import TrackFirstAtlas,orientation_nodes
+    from lighthit.muon.track_first_atlas import TrackFirstAtlas, orientation_nodes
     radii=np.array([3.,5.]);origin=1.;front=3.;width=2.
     time=np.unique(np.r_[-5.,0.,front-origin/radii,front+width-origin/radii,10.])
     _,powers,_=orientation_nodes();ql=np.zeros((2,2,10));qr=np.zeros_like(ql)

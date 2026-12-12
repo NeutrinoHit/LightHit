@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 
 pytest.importorskip('numba')
-from lighthit.muon.track_first_primitive import TrackFirstAtlas, orientation_nodes
+from lighthit.muon.track_first_atlas import TrackFirstAtlas, orientation_nodes
 from lighthit.muon.track_ge2_primitive import (DiskTrackGe2Atlas, build_track_ge2_orientation_row,
     orientation_basis_looks, look_polynomials)
 
@@ -22,8 +22,9 @@ def random_first_atlas(seed=3, causal=False, nt=40):
     cdf = (cdf-cdf[..., :1])/(cdf[..., -1:]-cdf[..., :1])
     c = q[:, :, None, :]*cdf[..., None]
     cr = right[:, :, None, :]*cdf[..., None]
-    return TrackFirstAtlas(radii, x, t, powers, q, right, c, cr,
-                           {'beta': 1., 'speed_m_per_ns': .3, 'causal_zero_before_tau0': causal})
+    return TrackFirstAtlas(radii_m=radii, x_edges=x, time_over_rho_edges=t, powers=powers, charge_left=q,
+                           charge_right=right, cdf_left=c, cdf_right=cr,
+                           metadata={'beta': 1., 'speed_m_per_ns': .3, 'causal_zero_before_tau0': causal})
 
 
 def random_looks(rng, n):
