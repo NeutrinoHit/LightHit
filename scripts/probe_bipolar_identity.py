@@ -28,7 +28,8 @@ from lighthit.angular import (free_tail_ratios_m,                 # noqa: E402
                               tail_ratios_continued_fraction)
 from lighthit.cache import CacheGrid                              # noqa: E402
 from lighthit.directional import (CouplingTable, DirectionalCache,  # noqa: E402
-                                  clebsch_gordan, directional_response)
+                                  directional_response)
+from lighthit.rotation import clebsch_gordan  # noqa: E402
 from lighthit.green import SolverSettings                         # noqa: E402
 from lighthit.medium import Medium                                # noqa: E402
 from lighthit.experimental import directional_reference as ref    # noqa: E402

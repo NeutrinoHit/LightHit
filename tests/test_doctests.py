@@ -11,6 +11,7 @@ MODULES = ["constants", "_version", "_memory", "_portable", "medium", "model", "
            "figures.green", "figures.readout",
            "g4_source", "sources", "track_arrival", "emission_cells", "cell_numbering",
            "figures.sources", "figures.emission_cells",
+           "cache", "rotation", "directional", "_directional_numba", "figures.directional",
            "_receiver_first_numba", "receiver_first", "receiver_first_fold", "receiver_adjoint",
            "receiver_vertex", "receiver_data", "_table_checkpoint", "figures.receiver_first"]
 

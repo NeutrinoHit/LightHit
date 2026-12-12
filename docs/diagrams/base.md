@@ -164,8 +164,6 @@ flowchart LR
   _portable_same_values --> _portable__leaves
   geometry_GeometryRegion_from_positions --> geometry__readonly_vector
   geometry_describe_geometry --> geometry_GeometryRegion_from_positions
-  hdf5_minimal_File_dataset --> hdf5_minimal_ObjectHeader_one
-  hdf5_minimal_read_dataset --> hdf5_minimal_File_dataset
   model_DetectorArray_angular_weight --> model_DetectorArray_head_on_cosine
   model_SpectralMedium_band --> medium_Medium
   model_SpectralMedium_band --> model_SpectralMedium_sample

@@ -1,163 +1,337 @@
-r"""Directional-OM transport with finite-rank scattering: the ``(l, lambda, mu)`` kernel.
+r"""Directional tables: the scattered light at a directional OM from a directed source, against distance.
 
-One multipole per degree is everything a problem with a *single* preferred
-direction needs: either a directed source read by an isotropic detector, or an
-isotropic source read by a directed detector. Both are the same array, because
-the angular system is symmetric and its ``m = 0`` block serves the source index
-and the detector index alike.
+Why
+---
+The routes need the light scattered once and two and more times that an OM
+with an angular acceptance counts from a source cell with a directed emission
+(a Cherenkov cone), for every pair (cell, OM) of an event. The angular system
+(:mod:`lighthit.angular`) gives this light in :math:`\mathbf k`-space for
+every frequency. Here it is brought back to space once per medium and stored
+as a table :math:`t_{\ell\lambda|\mu|}(r, \omega)` of one variable, the
+distance :math:`r` between the cell and the OM; the directions of the source,
+of the OM axis and of the line between them enter only through rotations,
+which are exact. The table of the routes holds 220 radii from 3 to 300 m,
+65 frequencies, source degrees :math:`\ell \le 32` and the 10 pairs
+:math:`(\lambda, |\mu|)` of an acceptance of degree 3, per wavelength node
+(``docs/computation.md``, section "Tables").
 
-An event is directed and a real optical module is directed, so both directions
-are present at once and one multipole per degree is no longer enough. What
-replaces it is summarised here.
+Three facts keep the table small: the OM index :math:`\lambda` is bounded by
+the Legendre degree :math:`L_A` of the acceptance (3 for a cubic,
+:func:`acceptance_bandwidth`), not by the source degree; the sum over the
+azimuthal block :math:`\nu` about :math:`\hat k` is done before the table, so
+it is indexed by a triple; and the coupling vanishes unless
+:math:`\ell + \lambda + J` is even.
 
-Work in the frame whose polar axis is the source-to-detector direction
-``r_hat``. The response is then
+Notation
+--------
+===============================  ==============================================  ============
+symbol                           name in the code                                unit
+===============================  ==============================================  ============
+:math:`\mathbf r = r\hat r`      OM minus source cell                            m
+:math:`\omega`                   ``omega_per_ns``                                rad/ns
+:math:`k,\ w_k`                  ``k_per_m``, ``weight_per_m``                   1/m
+:math:`\ell,\ L_s`               source degree, ``degree``                       1
+:math:`\lambda,\ L_A`            OM degree, ``acceptance_degree``                1
+:math:`\mu`                      magnetic index about                            1
+                                 :math:`\hat r`
+:math:`\nu`                      azimuthal block about                           1
+                                 :math:`\hat k` (``m`` in
+                                 :mod:`lighthit.angular`)
+:math:`J`                        degree of the plane wave                        1
+:math:`c(\lambda,\ell,J,\mu)`    coupling, :class:`CouplingTable`                1
+:math:`G^{(\nu)}_{\lambda\ell}`  angular rows,                                   m
+                                 :func:`lighthit.angular.resolvent_rows`
+:math:`h_\ell(k)`                Legendre coefficients of the                    m
+                                 orders for an isotropic source,
+                                 :func:`lighthit.angular.angular_components`
+:math:`p_\ell`                   orthonormal Legendre,                           1
+                                 :math:`\sqrt{(2\ell+1)/2}\,P_\ell`
+:math:`g_{\lambda\ell J}(k)`     ``folded``                                      m
+:math:`t_{\ell\lambda|\mu|}`     ``coefficients``                                m\ :sup:`-2`
+:math:`s(r)`                     :func:`reference_amplitude`                     m\ :sup:`-2`
+:math:`\mu_a,\ v`                ``medium.absorption_per_m``,                    1/m, m/ns
+                                 ``medium.speed_m_per_ns``
+:math:`\alpha_\lambda`           ``alpha``,                                      sr
+                                 :func:`lighthit.cache.acceptance_coefficients`
+:math:`S_{\ell\mu}(\omega)`      source channels                                 photons
+:math:`\hat n`                   ``look_directions``, OM axis                    1
+:math:`Y_{\ell\mu}`              real orthonormal harmonics                      1
+===============================  ==============================================  ============
 
-    R(r) = sum_l sum_(lambda<=L_A) sum_(|mu|<=min(l,lambda))
-           alpha_lambda t_(l lambda |mu|)(r, omega)
-           Y_(lambda mu)(n_hat) S_(l mu)(omega),                       (*)
+Method
+------
+In the frame whose polar axis is :math:`\hat r` the light counted by an OM is
 
-with every harmonic evaluated in that frame, ``alpha_lambda`` the Legendre
-coefficients of the module acceptance, ``S_(l mu)`` the source channels and
+.. math::
+    R(\mathbf r, \omega) = \sum_{\ell \le L_s} \sum_{\lambda \le L_A}
+    \sum_{|\mu| \le \min(\ell, \lambda)} \alpha_\lambda\,
+    t_{\ell\lambda|\mu|}(r, \omega)\, Y_{\lambda\mu}(\hat n)\, S_{\ell\mu}(\omega),
+    \qquad (*)
 
-    t_(l lambda mu)(r) = (1 / 2 pi^2) sum_J i^J c(lambda, l, J, mu)
-                         integral k^2 j_J(k r) g_(lambda l J)(k) dk,
-    g_(lambda l J)(k) = sum_nu c(lambda, l, J, nu) G^(nu)_(lambda l)(k),
-    c(lambda, l, J, mu) = (-1)^mu <lambda mu; l -mu | J 0>.
+with :math:`\hat n` and the source channels :math:`S_{\ell\mu}` (the real
+harmonic moments of the emission, :mod:`lighthit.axial_source`) expressed in
+that frame, and
 
-Three facts make this affordable and all three are derived, not assumed:
+.. math::
+    t_{\ell\lambda\mu}(r, \omega) = \frac{1}{2\pi^2} \sum_J i^J\,
+    c(\lambda, \ell, J, \mu) \int_0^\infty k^2 j_J(kr)\, g_{\lambda\ell J}(k)\, dk,
+    \qquad g_{\lambda\ell J} = \sum_\nu c(\lambda, \ell, J, \nu)\,
+    G^{(\nu)}_{\lambda\ell}, \qquad
+    c(\lambda, \ell, J, \mu) = (-1)^\mu \langle \lambda\,\mu;\ \ell\,{-\mu} \,|\, J\,0\rangle .
 
-* the detector index is bounded by the *acceptance bandwidth* ``L_A`` -- three
-  for a cubic module response -- and not by the source degree;
-* the sum over the azimuthal block index ``nu`` factorises out of the geometry,
-  so the cache is indexed by a triple and not by a quadruple;
-* ``g`` vanishes unless ``l + lambda + J`` is even, which halves what is left.
+Derivation. About :math:`\hat k` the angular operator is diagonal in the
+azimuthal index :math:`\nu`, with the rows :math:`G^{(\nu)}_{\lambda\ell}(k)`
+between the OM harmonic :math:`\lambda` and the source harmonic :math:`\ell`.
+Turning to the frame of :math:`\hat r` multiplies them by the Wigner
+functions :math:`D^\lambda_{\mu\nu}(\hat k)\, D^{\ell}_{\mu'\nu}(\hat k)^*`.
+In that frame the plane wave is
+:math:`e^{i\mathbf k\cdot\mathbf r} = \sum_J i^J (2J+1)\, j_J(kr)\,
+P_J(\hat k\cdot\hat r)`. The product of the two :math:`D` is a sum over
+:math:`J` of :math:`D^J_{\mu-\mu',0}` with Clebsch-Gordan coefficients;
+the integral over the direction of :math:`\mathbf k` against
+:math:`P_J(\hat k\cdot\hat r)` keeps only :math:`\mu' = \mu`, and for
+:math:`\mu' = \mu` these coefficients are
+:math:`c(\lambda,\ell,J,\mu)\,c(\lambda,\ell,J,\nu)`. The angular
+integral gives :math:`4\pi`, so that
+:math:`(2\pi)^{-3} \cdot 4\pi = 1/(2\pi^2)`. The result
+is checked against an explicit quadrature over :math:`\hat k`
+(:mod:`lighthit.experimental.directional_reference`, ``tests/test_directional.py``).
 
-At ``lambda = 0`` the whole construction collapses to the existing ``M_l``, and
-that is a test (``tests/test_directional.py``), not a remark.
+The steps of :meth:`DirectionalCache.build`, in the order of the code:
+
+1. **Couplings** (:meth:`CouplingTable.build`): the pairs
+   :math:`(\lambda, |\mu|)`, the triples :math:`(\lambda, \ell, J)` with
+   :math:`|\ell - \lambda| \le J \le \ell + \lambda` and
+   :math:`\ell + \lambda + J` even, and :math:`c` by the Racah sum
+   (:func:`lighthit.rotation.clebsch_gordan`).
+2. **Bessel weights** (:func:`bessel_weights`), once for all frequencies:
+   :math:`B_J(r, k) = \frac{w_k k^2}{2\pi^2}\, j_J(kr)` on the quadrature
+   of :meth:`lighthit.green.SolverSettings.quadrature`.
+
+   Then for every :math:`\omega`:
+
+3. **Angular rows** (:func:`angular_rows`): the rows
+   :math:`G^{(\nu)}_{\lambda\ell}(k)`, :math:`0 \le \nu \le \lambda \le L_A`,
+   of both scattered orders, at a point OM
+   (:func:`lighthit.angular.resolvent_rows`) or at the first entry into the
+   glass sphere of the OM (:mod:`lighthit.receiver_vertex`).
+4. **Fold of** :math:`\pm\nu` (:func:`fold_azimuthal_blocks`): the blocks
+   :math:`\pm\nu` are equal and, for :math:`\ell + \lambda + J` even,
+   :math:`c(\lambda,\ell,J,-\nu) = c(\lambda,\ell,J,\nu)`, so
+   :math:`g_{\lambda\ell J} = \sum_{\nu=0}^{\min(\lambda,\ell)}
+   (2 - \delta_{\nu 0})\, c(\lambda,\ell,J,\nu)\, G^{(\nu)}_{\lambda\ell}`.
+5. **Bessel transform and pairs** (:func:`radial_coefficients`):
+   :math:`T_{\lambda\ell J}(r) = \sum_k B_J(r, k)\, g_{\lambda\ell J}(k)` and
+   :math:`t_{\ell\lambda\mu}(r) = \sum_J i^J c(\lambda,\ell,J,\mu)\,
+   T_{\lambda\ell J}(r)`.
+
+The table is then read by
+
+6. **Interpolation** (:meth:`DirectionalCache.coefficients_at`): a cubic
+   spline (not-a-knot) in :math:`\ln r` of
+   :math:`t(r)\, e^{-i\omega r/v} / s(r)`, :math:`s(r) = e^{-\mu_a r}/(4\pi r^2)`;
+   the spreading, the absorption and, with ``radial_phase="flight"``, the
+   phase of the flight time are divided out, so the spline sees a slowly
+   varying function. With at least 4 radii
+   (:data:`lighthit.cache.MIN_CUBIC_RADII`) the spline is cubic and for a
+   smooth function its error falls as :math:`h^4`, :math:`h = \Delta\ln r`
+   (``tests/test_directional.py``); with 2 or 3 radii it is the line or the
+   parabola through them. The routes' table has
+   :math:`h = \ln(100)/219 = 0.021`; its interpolation error is not measured.
+   In ``notebooks/directional_tables.ipynb`` (:math:`L_s = 16`) halving
+   :math:`h` from 0.13 to 0.064 divides the error by 33, not 16: the channels
+   of high :math:`\ell` oscillate in :math:`r` and are not yet in the
+   :math:`h^4` regime there.
+7. **Response** (:func:`directional_response`, the reference of the fused
+   :class:`lighthit._directional_numba.PreparedDirectionalKernel`): equation
+   :math:`(*)` for every (cell, OM) pair, with the source channels turned
+   into the frame of :math:`\hat r` by
+   :func:`lighthit.rotation.real_rotation_rows`.
+
+At :math:`\lambda = 0` the table is the response of an isotropic OM:
+:math:`t_{\ell 0 0} = i^\ell \frac{1}{2\pi^2}\int k^2 j_\ell(kr)\,
+h_\ell(k)/\sqrt2\, dk`, the Green function of :mod:`lighthit.green`
+(``tests/test_directional.py``). The :math:`h_\ell` answer the isotropic
+source :math:`1 = \sqrt2\, p_0`; the row :math:`\lambda = 0` answers a
+unit coefficient of :math:`p_0`, hence :math:`1/\sqrt2`
+(:func:`lighthit.angular.resolvent_rows`).
+
+Key and file
+------------
+The routes find a table by :func:`table_key`: the first 20 hex digits of the
+SHA-256 of the JSON of everything that changes its numbers: the medium of the
+band without its provenance label, the solver settings, the frequencies, the
+radial range and number of radii (the radii are geometric), the phase
+removed before the spline, :math:`L_A`, the kind of
+kernel and the glass boundary (``receiver_contract``: radius, vertex
+numerics, scattering degree). The angular backend, the OM positions and
+efficiency do not enter. The file ``directional-<key>.npz``
+(:meth:`DirectionalCache.save`) holds ``radii_m`` (R,), ``omega_per_ns``
+(W,), ``coefficients`` (W, R, :math:`L_s` + 1, P, 2) complex and
+``metadata``, the JSON of :meth:`DirectionalCache.metadata`.
+
+Approximations: infinite homogeneous medium; HG scattering truncated at
+:math:`L`; :math:`k` integral on a tapered finite quadrature; source degrees
+up to :math:`L_s`; the acceptance band-limited to :math:`L_A`. The pages
+``docs/directional-tables.md`` and ``docs/transport-kernel.md`` describe the
+tables and their use.
 """
-from dataclasses import dataclass, asdict, field
-from fractions import Fraction
-from math import exp, factorial, lgamma, log, sqrt
+from __future__ import annotations
+
+import json
+from dataclasses import asdict, dataclass, field
+from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import perf_counter
-import json
+from typing import TYPE_CHECKING, Callable, NamedTuple
 
 import numpy as np
+from numpy.typing import ArrayLike
 from scipy.interpolate import CubicSpline
-from scipy.special import spherical_jn, eval_legendre, roots_legendre
+from scipy.special import spherical_jn
 
-from .angular import check_degree, check_angular_backend, resolvent_rows
-from .cache import CacheGrid, MOMENT_ORDERS, acceptance_coefficients
+from ._portable import same_values
+from .angular import ResolventRows, check_angular_backend, check_degree, resolvent_rows
+from .axial_source import real_spherical_harmonics
+from .cache import MOMENT_ORDERS, CacheGrid, acceptance_coefficients
 from .green import SolverSettings
 from .medium import Medium
+from .receiver import SphereSurface
+from .rotation import clebsch_gordan, components_in_frame, pair_frame, real_rotation_rows
 
-__all__ = ["clebsch_gordan", "acceptance_bandwidth", "CouplingTable",
-           "wigner_small_d", "real_rotation_rows", "DirectionalCache",
-           "directional_response"]
+if TYPE_CHECKING:
+    from .axial_source import AxialSource
+    from .receiver_vertex import ReceiverVertexConfig
 
+__all__ = ["acceptance_bandwidth", "AcceptanceBandwidth", "CouplingTable",
+           "DirectionalCache", "directional_response", "table_key", "reference_amplitude",
+           "first_entry_contract"]
 
-# ----------------------------------------------------------------- 3j / CG
+#: Schema of the glass boundary of a first-entry table (``receiver_contract``).
+FIRST_ENTRY_SCHEMA = "lighthit/first-entry-sphere/1"
 
-def clebsch_gordan(j1, m1, j2, m2, J, M):
-    """``<j1 m1 j2 m2 | J M>`` for integer angular momenta, by the Racah sum.
+#: Name of the boundary solver of :mod:`lighthit.receiver_vertex` in the
+#: ``receiver_contract``.
+FIRST_ENTRY_SOLVER = "boundary-jump-exact-free-tail"
 
-    Evaluated in exact integer arithmetic and converted to a float only at the
-    end, through logarithms. The naive form multiplies six factorials before
-    taking a square root, which overflows a double at ``j ~ 60`` --- well
-    inside the source degrees this package already accepts --- and it does so
-    by raising, not by returning a wrong number, which is how it was found.
-    A coefficient forbidden by a selection rule is still exactly ``0.0`` here,
-    because the exact sum is exactly zero before any float appears.
-    """
-    j1, m1, j2, m2, J, M = (int(x) for x in (j1, m1, j2, m2, J, M))
-    if M != m1 + m2 or not abs(j1 - j2) <= J <= j1 + j2:
-        return 0.0
-    if abs(m1) > j1 or abs(m2) > j2 or abs(M) > J:
-        return 0.0
-    squared = Fraction(
-        (2 * J + 1) * factorial(J + j1 - j2) * factorial(J - j1 + j2)
-        * factorial(j1 + j2 - J) * factorial(J + M) * factorial(J - M)
-        * factorial(j1 - m1) * factorial(j1 + m1) * factorial(j2 - m2)
-        * factorial(j2 + m2),
-        factorial(j1 + j2 + J + 1))
-    total = Fraction(0)
-    for step in range(j1 + j2 + J + 2):
-        terms = (j1 + j2 - J - step, j1 - m1 - step, j2 + m2 - step,
-                 J - j2 + m1 + step, J - j1 - m2 + step)
-        if min(terms) < 0:
-            continue
-        denominator = factorial(step)
-        for term in terms:
-            denominator *= factorial(term)
-        total += Fraction((-1) ** step, denominator)
-    if total == 0:
-        return 0.0
-    sign = 1.0 if total > 0 else -1.0
-    total = abs(total)
-    logarithm = (0.5 * (log(squared.numerator) - log(squared.denominator))
-                 + log(total.numerator) - log(total.denominator))
-    return sign * exp(logarithm)
+#: Kind of kernel written into :func:`table_key`; a table of another kind
+#: never gets the key of this one.
+KERNEL_KIND = "directional_m_blocks"
 
+#: Length of the key, hex digits of the SHA-256: :math:`16^{20} \approx 10^{24}`
+#: keys, far more than tables in a directory.
+KEY_DIGITS = 20
 
-# ------------------------------------------------------- acceptance bandwidth
+#: Upper bound of one block of the Bessel table of step 2, bytes; larger
+#: tables are written to a temporary directory block by block. The routes'
+#: table (2000 nodes in :math:`k`, :math:`J \le 35`, 220 radii) needs
+#: 1.15 MB per radius and fits in one block of 233 radii, in memory.
+BESSEL_BLOCK_BYTES = 256 * 1024 * 1024
 
-def acceptance_bandwidth(acceptance, *, max_degree=64, tolerance=1e-10,
-                         quadrature_order=2048):
-    """Measure the Legendre bandwidth of a module acceptance.
+#: Bytes per value counted against :data:`BESSEL_BLOCK_BYTES`: 16, a complex
+#: double, as in the code before the rewrite, although the table is real
+#: (8 bytes) and a block takes half the bound. Kept so that the blocks, and
+#: with them the sizes of the matrix products of step 5, stay as they were.
+BESSEL_BOUND_BYTES_PER_VALUE = 16
 
-    Returns ``(bandwidth, alpha, residual)``. ``bandwidth`` is the largest
-    degree whose coefficient exceeds ``tolerance`` times the peak; ``residual``
-    is the largest coefficient *above* that degree, again relative to the peak,
-    and is what says whether a nominally cubic response really is cubic.
+#: Tolerance of :math:`|\hat n| = 1` for the OM axes: an axis normalised in
+#: double precision differs from 1 by a few times :math:`10^{-16}`; a
+#: relative error of :math:`10^{-9}` in the axis changes the response by about
+#: as much, far below any physical effect, while an axis that was never
+#: normalised is refused.
+UNIT_TOLERANCE = 1e-9
 
-    ``bandwidth == max_degree`` means the coefficients never fell below the
-    tolerance inside the probed range: the response is **not** band-limited
-    there. A module polynomial clipped at zero inside ``[-1, 1]`` does exactly
-    that, and this is where it shows up rather than silently in the answer.
-    """
-    alpha = acceptance_coefficients(acceptance, max_degree,
-                                    quadrature_order=quadrature_order)
-    peak = float(np.max(np.abs(alpha)))
-    if peak <= 0:
-        raise ValueError("acceptance is identically zero")
-    significant = np.flatnonzero(np.abs(alpha) > tolerance * peak)
-    bandwidth = int(significant[-1]) if len(significant) else 0
-    above = np.abs(alpha[bandwidth + 1:])
-    residual = float(np.max(above) / peak) if len(above) else 0.0
-    return bandwidth, alpha, residual
+#: Defaults of :func:`acceptance_bandwidth`: probe up to degree 64, call a
+#: coefficient zero below :math:`10^{-10}` of the largest, and integrate with
+#: 2048 Gauss-Legendre nodes, exact for a polynomial acceptance up to degree
+#: :math:`4095 - 64`.
+BANDWIDTH_PROBE_DEGREE = 64
+BANDWIDTH_TOLERANCE = 1e-10
+BANDWIDTH_QUADRATURE_ORDER = 2048
 
 
-# ------------------------------------------------------------ coupling table
+# ---------------------------------------------------------------------------
+# Step 1: couplings
+# ---------------------------------------------------------------------------
 
 @dataclass(frozen=True)
 class CouplingTable:
-    """Everything that depends on ``(l, lambda, J, mu)`` and on nothing else.
+    r"""The couplings :math:`c(\lambda, \ell, J, \mu)` of one pair :math:`(L_s, L_A)` (step 1).
 
-    Built once per (source degree, acceptance degree) pair and shared by every
-    wavelength, frequency, module and event.
+    They depend on the degrees only and serve every medium, wavelength,
+    frequency and OM.
+
+    Attributes
+    ----------
+    source_degree : int
+        :math:`L_s`.
+    acceptance_degree : int
+        :math:`L_A`.
+    pair_lambda, pair_mu : (P,) int arrays
+        The pairs :math:`(\lambda, |\mu|)`, :math:`0 \le |\mu| \le \lambda \le L_A`,
+        in the order of the pair axis of a table;
+        :math:`P = (L_A + 1)(L_A + 2)/2`.
+    triple_lambda, triple_l, triple_J : (T,) int arrays
+        The triples :math:`(\lambda, \ell, J)` with
+        :math:`|\ell - \lambda| \le J \le \ell + \lambda` and
+        :math:`\ell + \lambda + J` even.
+    nu_weight : (T, L_A + 1) array
+        :math:`(2 - \delta_{\nu 0})\, c(\lambda, \ell, J, \nu)` of step 4.
+    pair_weight : (T, P) complex array
+        :math:`i^J c(\lambda, \ell, J, \mu)` of step 5, nonzero where the
+        pair has the :math:`\lambda` of the triple.
+
+    Example
+    -------
+    >>> table = CouplingTable.build(source_degree=8, acceptance_degree=3)
+    >>> table.pairs, table.triples
+    (10, 80)
     """
     source_degree: int
     acceptance_degree: int
-    pair_lambda: np.ndarray          # (P,)   lambda of each stored (lambda,|mu|)
-    pair_mu: np.ndarray              # (P,)   |mu| of each stored pair
-    triple_lambda: np.ndarray        # (T,)
-    triple_l: np.ndarray             # (T,)
-    triple_J: np.ndarray             # (T,)
-    nu_weight: np.ndarray            # (T, acceptance_degree+1) folded +-nu sum
-    pair_weight: np.ndarray          # (T, P) complex, i^J c(lambda,l,J,mu)
+    pair_lambda: np.ndarray
+    pair_mu: np.ndarray
+    triple_lambda: np.ndarray
+    triple_l: np.ndarray
+    triple_J: np.ndarray
+    nu_weight: np.ndarray
+    pair_weight: np.ndarray
 
     @property
-    def pairs(self):
+    def pairs(self) -> int:
+        r"""Number :math:`P` of pairs :math:`(\lambda, |\mu|)`."""
         return len(self.pair_lambda)
 
     @property
-    def triples(self):
+    def triples(self) -> int:
+        r"""Number :math:`T` of triples :math:`(\lambda, \ell, J)`."""
         return len(self.triple_lambda)
 
     @classmethod
-    def build(cls, source_degree, acceptance_degree):
+    def build(cls, source_degree: int, acceptance_degree: int) -> "CouplingTable":
+        r"""Pairs, triples and couplings for :math:`\ell \le L_s`, :math:`\lambda \le L_A`.
+
+        Parameters
+        ----------
+        source_degree : int
+            :math:`L_s`.
+        acceptance_degree : int
+            :math:`L_A`.
+
+        Returns
+        -------
+        CouplingTable
+
+        Example
+        -------
+        Triples with :math:`\ell + \lambda + J` odd are absent:
+
+        >>> table = CouplingTable.build(source_degree=2, acceptance_degree=1)
+        >>> [(int(a), int(b), int(c)) for a, b, c
+        ...  in zip(table.triple_lambda, table.triple_l, table.triple_J)]
+        [(0, 0, 0), (0, 1, 1), (0, 2, 2), (1, 0, 1), (1, 1, 0), (1, 1, 2), (1, 2, 1), (1, 2, 3)]
+        """
         L_s = check_degree(source_degree, "source_degree")
         L_A = check_degree(acceptance_degree, "acceptance_degree")
         pair_lambda, pair_mu = [], []
@@ -165,146 +339,504 @@ class CouplingTable:
             for mu in range(lam + 1):
                 pair_lambda.append(lam)
                 pair_mu.append(mu)
-        pair_index = {(lam, mu): i for i, (lam, mu)
-                      in enumerate(zip(pair_lambda, pair_mu))}
+        pair_index = {(lam, mu): i for i, (lam, mu) in enumerate(zip(pair_lambda, pair_mu))}
+
         triple_lambda, triple_l, triple_J = [], [], []
         for lam in range(L_A + 1):
             for l in range(L_s + 1):
                 for J in range(abs(l - lam), l + lam + 1):
                     if (l + lam + J) % 2:
-                        continue          # l + lambda + J odd: the coupling vanishes by parity
+                        continue          # odd parity: the coupling vanishes
                     triple_lambda.append(lam)
                     triple_l.append(l)
                     triple_J.append(J)
-        n_triple = len(triple_lambda)
-        nu_weight = np.zeros((n_triple, L_A + 1))
-        pair_weight = np.zeros((n_triple, len(pair_lambda)), dtype=complex)
+
+        nu_weight = np.zeros((len(triple_lambda), L_A + 1))
+        pair_weight = np.zeros((len(triple_lambda), len(pair_lambda)), dtype=complex)
         for t, (lam, l, J) in enumerate(zip(triple_lambda, triple_l, triple_J)):
-            top = min(lam, l)
-            for nu in range(top + 1):
-                coefficient = (-1.0) ** nu * clebsch_gordan(lam, nu, l, -nu, J, 0)
-                nu_weight[t, nu] = coefficient * (1.0 if nu == 0 else 2.0)
-                pair_weight[t, pair_index[(lam, nu)]] = 1j ** J * coefficient
-        return cls(L_s, L_A, np.asarray(pair_lambda, np.int64),
-                   np.asarray(pair_mu, np.int64),
-                   np.asarray(triple_lambda, np.int64),
-                   np.asarray(triple_l, np.int64), np.asarray(triple_J, np.int64),
-                   nu_weight, pair_weight)
+            for nu in range(min(lam, l) + 1):
+                # c(lam, l, J, nu) = (-1)^nu <lam nu; l -nu | J 0>
+                coupling = (-1.0) ** nu * clebsch_gordan(j1=lam, m1=nu, j2=l, m2=-nu, J=J, M=0)
+                nu_weight[t, nu] = coupling * (1.0 if nu == 0 else 2.0)
+                pair_weight[t, pair_index[(lam, nu)]] = 1j ** J * coupling
+        return cls(source_degree=L_s, acceptance_degree=L_A,
+                   pair_lambda=np.asarray(pair_lambda, np.int64),
+                   pair_mu=np.asarray(pair_mu, np.int64),
+                   triple_lambda=np.asarray(triple_lambda, np.int64),
+                   triple_l=np.asarray(triple_l, np.int64),
+                   triple_J=np.asarray(triple_J, np.int64),
+                   nu_weight=nu_weight, pair_weight=pair_weight)
 
 
-# --------------------------------------------------------------- Wigner d
+# ---------------------------------------------------------------------------
+# The OM acceptance
+# ---------------------------------------------------------------------------
 
-def _start_value(j, mu, nu, half_cos, half_sin):
-    """``d^j_(mu nu)`` where ``j = max(|mu|, |nu|)``, in closed form."""
-    if j == 0:
-        return 1.0
-    sign = 1.0
-    if abs(nu) == j and abs(mu) != j:
-        mu, nu = nu, mu
-        sign *= (-1.0) ** (mu - nu)
-    if mu == -j:
-        mu, nu = j, -nu
-        sign *= (-1.0) ** (j + nu)
-    # now mu == j
-    # log form: the binomial alone overflows a double well before the degrees
-    # this package accepts.
-    binomial = exp(0.5 * (lgamma(2 * j + 1) - lgamma(j + nu + 1)
-                          - lgamma(j - nu + 1)))
-    return sign * binomial * half_cos ** (j + nu) * (-half_sin) ** (j - nu)
+class AcceptanceBandwidth(NamedTuple):
+    r"""Legendre bandwidth of an OM acceptance (:func:`acceptance_bandwidth`).
 
-
-def wigner_small_d(degree, max_out, max_in, cos_theta):
-    r"""``d^l_(mu nu)(theta)`` for ``|nu| <= max_out``, ``|mu| <= max_in``.
-
-    Shape ``(points, degree+1, 2*max_out+1, 2*max_in+1)`` with the magnetic
-    indices offset by ``max_out`` and ``max_in``. Entries with
-    ``l < max(|mu|, |nu|)`` are zero. The ``l`` recurrence at fixed magnetic
-    indices is the stable direction, exactly as for associated Legendre
-    functions; the starting value is the closed form at ``l = max(|mu|,|nu|)``.
+    Attributes
+    ----------
+    degree : int
+        :math:`L_A`, the largest :math:`\lambda` with
+        :math:`|\alpha_\lambda|` above the tolerance times the largest.
+    alpha : (max_degree + 1,) array
+        :math:`\alpha_\lambda`, sr.
+    residual : float
+        Largest :math:`|\alpha_\lambda|` above :math:`L_A`, relative to the
+        largest.
     """
-    degree = check_degree(degree, "degree")
-    max_out = check_degree(max_out, "max_out")
-    max_in = check_degree(max_in, "max_in")
-    x = np.atleast_1d(np.asarray(cos_theta, float))
-    if x.ndim != 1 or not np.isfinite(x).all() or np.any(np.abs(x) > 1 + 1e-12):
-        raise ValueError("cos_theta must be a finite 1-D array in [-1, 1]")
-    x = np.clip(x, -1.0, 1.0)
-    half_cos = np.sqrt((1 + x) / 2)
-    half_sin = np.sqrt((1 - x) / 2)
-    out = np.zeros((len(x), degree + 1, 2 * max_out + 1, 2 * max_in + 1))
-    for nu in range(-max_out, max_out + 1):
-        for mu in range(-max_in, max_in + 1):
-            start = max(abs(mu), abs(nu))
-            if start > degree:
+    degree: int
+    alpha: np.ndarray
+    residual: float
+
+
+def acceptance_bandwidth(acceptance: Callable[[np.ndarray], np.ndarray], *,
+                         max_degree: int = BANDWIDTH_PROBE_DEGREE,
+                         tolerance: float = BANDWIDTH_TOLERANCE,
+                         quadrature_order: int = BANDWIDTH_QUADRATURE_ORDER) -> AcceptanceBandwidth:
+    r"""Legendre bandwidth :math:`L_A` of an OM acceptance: the OM degree a table needs.
+
+    :math:`L_A` is the largest :math:`\lambda \le` ``max_degree`` with
+    :math:`|\alpha_\lambda| >` ``tolerance`` :math:`\max|\alpha|`
+    (:func:`lighthit.cache.acceptance_coefficients`). ``degree ==
+    max_degree`` means the coefficients never fell below the tolerance: the
+    acceptance is not band-limited, as happens for a polynomial clipped at
+    zero inside :math:`[-1, 1]`.
+
+    Parameters
+    ----------
+    acceptance : callable
+        :math:`A(x)`.
+    max_degree : int
+        Highest degree probed.
+    tolerance : float
+        Relative size below which a coefficient counts as zero.
+    quadrature_order : int
+        Gauss-Legendre nodes.
+
+    Returns
+    -------
+    AcceptanceBandwidth
+
+    Example
+    -------
+    >>> measured = acceptance_bandwidth(lambda x: 0.6 + 0.4 * x + 0.1 * x ** 3)
+    >>> measured.degree, measured.residual < 1e-12
+    (3, True)
+    """
+    alpha = acceptance_coefficients(acceptance, max_degree, quadrature_order=quadrature_order)
+    peak = float(np.max(np.abs(alpha)))
+    if peak <= 0:
+        raise ValueError("acceptance is identically zero")
+    significant = np.flatnonzero(np.abs(alpha) > tolerance * peak)
+    degree = int(significant[-1]) if len(significant) else 0
+    above = np.abs(alpha[degree + 1:])
+    residual = float(np.max(above) / peak) if len(above) else 0.0
+    return AcceptanceBandwidth(degree, alpha, residual)
+
+
+# ---------------------------------------------------------------------------
+# Steps 2-5: the table from the angular rows
+# ---------------------------------------------------------------------------
+
+def angular_rows(k_per_m: np.ndarray, omega_per_ns: float, medium: Medium, *,
+                 settings: SolverSettings, table: CouplingTable, backend: str,
+                 receiver: "FirstEntry | None" = None,
+                 report: dict | None = None) -> ResolventRows:
+    r"""Rows :math:`G^{(\nu)}_{\lambda\ell}(k)` of both scattered orders at one frequency (step 3).
+
+    At a point OM they are :func:`lighthit.angular.resolvent_rows`; at the
+    first entry into the glass sphere of the OM they are
+    :func:`lighthit.receiver_vertex.receiver_rows` with the boundary vertex of
+    :func:`lighthit.receiver_vertex.first_entry_vertex`.
+
+    Parameters
+    ----------
+    k_per_m : (K,) array
+        Wave numbers, 1/m.
+    omega_per_ns : float
+        :math:`\omega`, rad/ns.
+    medium : Medium
+    settings : SolverSettings
+        :math:`L` = ``scattering_degree``.
+    table : CouplingTable
+        :math:`L_s` and :math:`L_A`.
+    backend : {"numpy", "numba"}
+        Backend of the free ratios.
+    receiver : FirstEntry, optional
+        The glass sphere; a point OM without it.
+    report : dict, optional
+        Point OM: filled by :func:`lighthit.angular.resolvent_rows`. Glass:
+        the vertex diagnostics of this frequency are appended to
+        ``report["receiver_boundary_runs"]``.
+
+    Returns
+    -------
+    lighthit.angular.ResolventRows
+        ``first`` and ``multiple``: dicts ``(nu, lam) -> (K, N + 1)``
+        complex arrays indexed by :math:`\ell`, m.
+
+    Example
+    -------
+    >>> from lighthit.medium import synthetic_medium
+    >>> settings = SolverSettings(scattering_degree=4, spatial_degree=4, k_max_per_m=1.0,
+    ...                           k_panel_per_m=0.25, k_order=4)
+    >>> first, multiple = angular_rows(settings.quadrature().k_per_m, 0.0, synthetic_medium(),
+    ...     settings=settings, table=CouplingTable.build(4, 1), backend="numpy")
+    >>> sorted(first)
+    [(0, 0), (0, 1), (1, 1)]
+    """
+    if receiver is None:
+        return resolvent_rows(k_per_m, omega_per_ns, medium,
+                              scattering_degree=settings.scattering_degree,
+                              output_degree=table.source_degree,
+                              acceptance_degree=table.acceptance_degree,
+                              backend=backend, report=report)
+    from .receiver_vertex import first_entry_vertex, receiver_rows
+    details = {}
+    vertex_table, vertex = first_entry_vertex(
+        k=k_per_m, omega_per_ns=omega_per_ns, medium=medium, surface=receiver.surface,
+        scattering_degree=settings.scattering_degree, acceptance_degree=table.acceptance_degree,
+        config=receiver.config, report=details,
+        _minimum_return_degree=receiver.minimum_return_degree)
+    first, multiple = receiver_rows(
+        k=k_per_m, omega_per_ns=omega_per_ns, medium=medium, scattering_degree=settings.scattering_degree,
+        source_degree=table.source_degree, acceptance_degree=table.acceptance_degree,
+        vertex=vertex, table=vertex_table, backend=backend)
+    details.pop("receiver_contract", None)
+    if report is not None:
+        report.setdefault("receiver_boundary_runs", []).append(
+            dict(omega_per_ns=float(omega_per_ns), **details))
+    return ResolventRows(first, multiple)
+
+
+def fold_azimuthal_blocks(rows: ResolventRows, table: CouplingTable, k_count: int) -> np.ndarray:
+    r"""Rows folded over the azimuthal blocks :math:`\pm\nu` (step 4).
+
+    .. math::
+        g_{\lambda\ell J}(k) = \sum_{\nu=0}^{\min(\lambda,\ell)}
+        (2 - \delta_{\nu 0})\, c(\lambda, \ell, J, \nu)\, G^{(\nu)}_{\lambda\ell}(k).
+
+    Parameters
+    ----------
+    rows : lighthit.angular.ResolventRows
+        The rows of :func:`angular_rows`.
+    table : CouplingTable
+    k_count : int
+        Number :math:`K` of wave numbers.
+
+    Returns
+    -------
+    (K, T, 2) complex array
+        :math:`g` of every triple, both orders, m.
+
+    Example
+    -------
+    With :math:`L_A = 0` there is one block and :math:`g_{0\ell\ell} = G^{(0)}_{0\ell}`:
+
+    >>> from lighthit.angular import ResolventRows
+    >>> rows = ResolventRows({(0, 0): np.array([[1.0, 2.0]])}, {(0, 0): np.array([[3.0, 4.0]])})
+    >>> fold_azimuthal_blocks(rows, CouplingTable.build(1, 0), k_count=1).real
+    array([[[1., 3.],
+            [2., 4.]]])
+    """
+    g = np.zeros((k_count, table.triples, len(MOMENT_ORDERS)), complex)
+    for order, rows_of_order in enumerate(rows):
+        for (nu, lam), block in rows_of_order.items():
+            index = np.flatnonzero(table.triple_lambda == lam)
+            if not len(index):
                 continue
-            previous = np.zeros(len(x))
-            current = np.array([_start_value(start, mu, nu, c, s)
-                                for c, s in zip(half_cos, half_sin)])
-            out[:, start, nu + max_out, mu + max_in] = current
-            for l in range(start, degree):
-                if l == 0:
-                    value = x * current
-                else:
-                    lower = sqrt(max((l * l - mu * mu) * (l * l - nu * nu), 0.0))
-                    upper = sqrt(((l + 1) ** 2 - mu * mu)
-                                 * ((l + 1) ** 2 - nu * nu))
-                    value = (((2 * l + 1) * (l * (l + 1) * x - mu * nu) * current
-                              - (l + 1) * lower * previous) / (l * upper))
-                previous, current = current, value
-                out[:, l + 1, nu + max_out, mu + max_in] = current
+            g[:, index, order] += table.nu_weight[index, nu][None, :] * block[:, table.triple_l[index]]
+    return g
+
+
+def bessel_weights(k_per_m: np.ndarray, weight_per_m: np.ndarray, *, radii_m: np.ndarray,
+                   top_J: int) -> np.ndarray:
+    r"""Weights of the Bessel transform for one block of radii (step 2).
+
+    .. math::
+        B_J(r, k) = \frac{w_k k^2}{2\pi^2}\, j_J(kr), \qquad J \le J_{max}.
+
+    Parameters
+    ----------
+    k_per_m, weight_per_m : (K,) arrays
+        Nodes and weights of the :math:`k` quadrature, 1/m.
+    radii_m : (R,) array
+        Radii, m.
+    top_J : int
+        :math:`J_{max} = L_s + L_A`.
+
+    Returns
+    -------
+    (R, K, J_max + 1) array
+        :math:`B_J(r, k)`, m\ :sup:`-3`.
+
+    Example
+    -------
+    >>> b = bessel_weights(np.array([1.0]), np.array([0.5]), radii_m=np.array([2.0]), top_J=1)
+    >>> bool(np.allclose(b[0, 0], 0.5 / (2 * np.pi ** 2) * np.array([np.sin(2) / 2,
+    ...      np.sin(2) / 4 - np.cos(2) / 2])))
+    True
+    """
+    weight = (weight_per_m * k_per_m * k_per_m) / (2 * np.pi ** 2)
+    degrees = np.arange(top_J + 1)
+    return spherical_jn(degrees[None, None, :],
+                        k_per_m[None, :, None] * radii_m[:, None, None]) * weight[None, :, None]
+
+
+def radial_coefficients(bessel: np.ndarray, g: np.ndarray, table: CouplingTable) -> np.ndarray:
+    r"""Table coefficients of one block of radii from the folded rows (step 5).
+
+    .. math::
+        T_{\lambda\ell J}(r) = \sum_k B_J(r, k)\, g_{\lambda\ell J}(k), \qquad
+        t_{\ell\lambda\mu}(r) = \sum_J i^J c(\lambda,\ell,J,\mu)\, T_{\lambda\ell J}(r).
+
+    Parameters
+    ----------
+    bessel : (R, K, J_max + 1) array
+        :func:`bessel_weights`.
+    g : (K, T, 2) complex array
+        :func:`fold_azimuthal_blocks`.
+    table : CouplingTable
+
+    Returns
+    -------
+    (R, L_s + 1, P, 2) complex array
+        :math:`t`, m\ :sup:`-2`.
+
+    Example
+    -------
+    One triple :math:`(0, 0, 0)`: :math:`t = B_0\, g`:
+
+    >>> table = CouplingTable.build(0, 0)
+    >>> radial_coefficients(np.full((1, 1, 1), 2.0), np.ones((1, 1, 2), complex), table)
+    array([[[[2.+0.j, 2.+0.j]]]])
+    """
+    moments = np.zeros((bessel.shape[0], table.triples, len(MOMENT_ORDERS)), complex)
+    for J in range(bessel.shape[2]):
+        index = np.flatnonzero(table.triple_J == J)
+        if len(index):
+            moments[:, index] = np.einsum("rk,kto->rto", bessel[:, :, J], g[:, index],
+                                          optimize=True)
+    out = np.zeros((bessel.shape[0], table.source_degree + 1, table.pairs,
+                    len(MOMENT_ORDERS)), complex)
+    for l in range(table.source_degree + 1):
+        rows_l = np.flatnonzero(table.triple_l == l)
+        if len(rows_l):
+            out[:, l] = np.einsum("rto,tp->rpo", moments[:, rows_l],
+                                  table.pair_weight[rows_l], optimize=True)
     return out
 
 
-def _real_basis_matrix(degree, order):
-    """Rows of the real harmonics in terms of the complex ones, one ``l``."""
-    size = 2 * order + 1
-    matrix = np.zeros((size, size), dtype=complex)
-    matrix[order, order] = 1.0
-    for m in range(1, order + 1):
-        sign = (-1.0) ** m
-        matrix[order + m, order + m] = sign / sqrt(2)
-        matrix[order + m, order - m] = 1 / sqrt(2)
-        matrix[order - m, order + m] = -1j * sign / sqrt(2)
-        matrix[order - m, order - m] = 1j / sqrt(2)
-    return matrix
+@dataclass(frozen=True)
+class FirstEntry:
+    r"""The glass sphere at whose first entry a table counts the light.
 
-
-def real_rotation_rows(degree, max_out, max_in, cos_theta, phi):
-    r"""Real rotation rows ``E^l_(nu mu)`` for the frame whose axis is ``(theta, phi)``.
-
-    Defined by ``Yreal_(l nu)(R^T v) = sum_mu E^l_(nu mu) Yreal_(l mu)(v)`` with
-    ``R = Rz(phi) Ry(theta)``, so the same matrix also carries source moments
-    from the source frame into the ``r_hat`` frame. Shape
-    ``(points, degree+1, 2*max_out+1, 2*max_in+1)``.
+    Attributes
+    ----------
+    surface : SphereSurface
+        One radius :math:`R_g`, smaller than the first radius of the grid.
+    config : ReceiverVertexConfig
+        Numerics of the boundary vertex.
+    minimum_return_degree : int
+        Lowest OM degree the vertex returns; above zero when the pairs of
+        lower degree are taken from a reused table.
     """
-    d = wigner_small_d(degree, max_out, max_in, cos_theta)
-    phi = np.atleast_1d(np.asarray(phi, float))
-    if phi.shape != (d.shape[0],) or not np.isfinite(phi).all():
-        raise ValueError("phi must match cos_theta in shape and be finite")
-    mu = np.arange(-max_in, max_in + 1)
-    carrier = np.exp(-1j * mu[None, :] * phi[:, None])         # (points, 2M+1)
-    # D^l_(mu nu)(phi, theta, 0) = exp(-i mu phi) d^l_(mu nu); d is stored as [nu, mu].
-    complex_rows = d * carrier[:, None, None, :]
-    out_basis = _real_basis_matrix(degree, max_out)
-    in_basis = _real_basis_matrix(degree, max_in)
-    rows = np.einsum("ab,plbc,dc->plad", out_basis, complex_rows,
-                     np.conjugate(in_basis), optimize=True)
-    if np.max(np.abs(rows.imag)) > 1e-9 * max(np.max(np.abs(rows.real)), 1.0):
-        raise FloatingPointError("real rotation rows acquired an imaginary part")
-    return np.ascontiguousarray(rows.real)
+    surface: SphereSurface
+    config: "ReceiverVertexConfig"
+    minimum_return_degree: int = 0
+
+    def contract(self, settings: SolverSettings) -> dict:
+        r"""The ``receiver_contract`` written into the table and its key.
+
+        Parameters
+        ----------
+        settings : SolverSettings
+
+        Returns
+        -------
+        dict
+            Schema, radius, solver, vertex numerics, scattering degree.
+
+        Example
+        -------
+        >>> from lighthit.receiver_vertex import ReceiverVertexConfig
+        >>> entry = FirstEntry(SphereSurface(0.2), ReceiverVertexConfig())
+        >>> entry.contract(SolverSettings())["radius_m"]
+        0.2
+        """
+        return dict(first_entry_contract(radius_m=float(self.surface.radius_m), config=self.config,
+                                         scattering_degree=settings.scattering_degree),
+                    convergence_verified=False)
 
 
-# ------------------------------------------------------------------- cache
+def first_entry_contract(*, radius_m: float, config: "ReceiverVertexConfig",
+                         scattering_degree: int) -> dict:
+    r"""The glass boundary that enters :func:`table_key`: schema, radius, solver, vertex numerics, :math:`L`.
+
+    The table stores it with ``convergence_verified`` added
+    (:meth:`FirstEntry.contract`); a kernel compares its own with the stored
+    one key by key.
+
+    Parameters
+    ----------
+    radius_m : float
+        Glass radius :math:`R_g`, m.
+    config : ReceiverVertexConfig
+        Numerics of the boundary vertex.
+    scattering_degree : int
+        :math:`L`.
+
+    Returns
+    -------
+    dict
+
+    Example
+    -------
+    >>> from lighthit.receiver_vertex import ReceiverVertexConfig
+    >>> contract = first_entry_contract(radius_m=0.2, config=ReceiverVertexConfig(),
+    ...                                 scattering_degree=96)
+    >>> contract["schema"], contract["solver"]
+    ('lighthit/first-entry-sphere/1', 'boundary-jump-exact-free-tail')
+    """
+    return dict(schema=FIRST_ENTRY_SCHEMA, radius_m=float(radius_m), solver=FIRST_ENTRY_SOLVER,
+                numerics=asdict(config), scattering_degree=scattering_degree)
+
+
+def first_entry(receiver_surface: SphereSurface, receiver_config: "ReceiverVertexConfig | None",
+                grid: CacheGrid) -> FirstEntry:
+    r"""The glass sphere of a first-entry table, checked against the grid.
+
+    Parameters
+    ----------
+    receiver_surface : SphereSurface
+        One explicit radius.
+    receiver_config : ReceiverVertexConfig or None
+        The defaults if ``None``.
+    grid : CacheGrid
+        Its first radius must lie outside the glass.
+
+    Returns
+    -------
+    FirstEntry
+
+    Example
+    -------
+    >>> first_entry(SphereSurface(0.2), None, CacheGrid([1.0, 2.0], [0.0])).surface.radius_m
+    array(0.2)
+    """
+    from .receiver_vertex import ReceiverVertexConfig
+    if not isinstance(receiver_surface, SphereSurface) or receiver_surface.radius_m.ndim != 0:
+        raise ValueError("one explicit spherical receiver radius required")
+    if grid.radii_m[0] <= float(receiver_surface.radius_m):
+        raise ValueError("cached sources must lie outside the glass")
+    return FirstEntry(receiver_surface, receiver_config or ReceiverVertexConfig())
+
+
+# ---------------------------------------------------------------------------
+# Step 6: interpolation in distance
+# ---------------------------------------------------------------------------
+
+def reference_amplitude(radii_m: ArrayLike, absorption_per_m: float) -> np.ndarray:
+    r"""Spreading and absorption divided out of a table before interpolation (step 6).
+
+    .. math::
+        s(r) = \frac{e^{-\mu_a r}}{4\pi r^2}.
+
+    Parameters
+    ----------
+    radii_m : array
+        :math:`r`, m.
+    absorption_per_m : float
+        :math:`\mu_a`, 1/m.
+
+    Returns
+    -------
+    array
+        :math:`s(r)`, m\ :sup:`-2`.
+
+    Example
+    -------
+    >>> reference_amplitude([1.0], 0.0) * 4 * np.pi
+    array([1.])
+    """
+    radii = np.asarray(radii_m, float)
+    return np.exp(-absorption_per_m * radii) / (4 * np.pi * radii ** 2)
+
+
+def flight_phase(omega_per_ns: np.ndarray, radii_m: np.ndarray, speed_m_per_ns: float, *,
+                 inverse: bool = False) -> np.ndarray:
+    r"""Phase of the flight time, :math:`e^{i\omega r/v}`, or its inverse (step 6).
+
+    Parameters
+    ----------
+    omega_per_ns : (W,) array
+        :math:`\omega`, rad/ns.
+    radii_m : (R,) array
+        :math:`r`, m.
+    speed_m_per_ns : float
+        :math:`v`, m/ns.
+    inverse : bool
+        :math:`e^{-i\omega r/v}` if true.
+
+    Returns
+    -------
+    (W, R) complex array
+
+    Example
+    -------
+    >>> np.round(flight_phase(np.array([np.pi]), np.array([1.0]), 1.0), 12) + 0.0
+    array([[-1.+0.j]])
+    """
+    if inverse:
+        return np.exp(-1j * omega_per_ns[:, None] * radii_m[None, :] / speed_m_per_ns)
+    return np.exp(1j * omega_per_ns[:, None] * radii_m[None, :] / speed_m_per_ns)
+
+
+# ---------------------------------------------------------------------------
+# The table
+# ---------------------------------------------------------------------------
 
 @dataclass
 class DirectionalCache:
-    """``t_(l lambda |mu|)(r, omega)`` on a distance grid, interpolated in
-    distance only.
+    r"""The table :math:`t_{\ell\lambda|\mu|}(r, \omega)` of one medium, with its interpolation in distance.
 
-    ``coefficients`` has shape ``(frequency, radius, source_degree+1, pairs, 2)``
-    where the last axis holds the orders of
-    :data:`~lighthit.cache.MOMENT_ORDERS` and ``pairs`` enumerates
-    ``(lambda, |mu|)`` with ``0 <= |mu| <= lambda <= acceptance_degree``.
+    Attributes
+    ----------
+    grid : CacheGrid
+        Radii :math:`r_i` and frequencies :math:`\omega_w`.
+    medium : Medium
+        The medium of one wavelength band.
+    settings : SolverSettings
+        :math:`L = ` ``scattering_degree``, :math:`L_s = ` ``spatial_degree``
+        and the :math:`k` quadrature.
+    table : CouplingTable
+        :math:`L_s`, :math:`L_A` and the order of the pairs.
+    coefficients : (W, R, L_s + 1, P, 2) complex array
+        :math:`t` at the grid; the last axis is
+        :data:`lighthit.cache.MOMENT_ORDERS`, m\ :sup:`-2`.
+    timings_s : dict
+        Times of the steps of the build, s, and the sizes.
+    angular_backend : str
+        Backend of the angular solve.
+    radial_phase : {"none", "flight"}
+        Whether :meth:`coefficients_at` removes :math:`e^{i\omega r/v}`
+        before the spline.
+    receiver_contract : dict
+        The glass boundary (:meth:`FirstEntry.contract`); empty for a point
+        OM.
+
+    Example
+    -------
+    >>> from lighthit.medium import synthetic_medium
+    >>> settings = SolverSettings(scattering_degree=4, spatial_degree=4, k_max_per_m=1.0,
+    ...                           k_panel_per_m=0.25, k_order=4)
+    >>> cache = DirectionalCache.build(synthetic_medium(), settings,
+    ...                                CacheGrid.geometric(2.0, 20.0, n_radii=6, omega_per_ns=[0.0]),
+    ...                                acceptance_degree=1)
+    >>> cache.coefficients.shape, cache.degree, cache.acceptance_degree
+    ((1, 6, 5, 3, 2), 4, 1)
     """
     grid: CacheGrid
     medium: Medium
@@ -319,8 +851,7 @@ class DirectionalCache:
 
     def __post_init__(self):
         expected = (len(self.grid.omega_per_ns), len(self.grid.radii_m),
-                    self.table.source_degree + 1, self.table.pairs,
-                    len(MOMENT_ORDERS))
+                    self.table.source_degree + 1, self.table.pairs, len(MOMENT_ORDERS))
         self.coefficients = np.asarray(self.coefficients, dtype=complex)
         if self.coefficients.shape != expected:
             raise ValueError(f"coefficients must have shape {expected}")
@@ -333,226 +864,264 @@ class DirectionalCache:
         self.receiver_contract = dict(self.receiver_contract)
         if self.receiver_contract:
             radius = self.receiver_contract.get("radius_m", np.nan)
-            if (self.receiver_contract.get("schema") != "lighthit/first-entry-sphere/1"
+            if (self.receiver_contract.get("schema") != FIRST_ENTRY_SCHEMA
                     or not np.isscalar(radius) or not np.isfinite(radius)
                     or radius <= 0 or self.grid.radii_m[0] <= radius):
                 raise ValueError("invalid first-entry receiver contract")
 
     @property
-    def radius_range_m(self):
+    def radius_range_m(self) -> tuple[float, float]:
+        """First and last radius of the grid, m."""
         return float(self.grid.radii_m[0]), float(self.grid.radii_m[-1])
 
     @property
-    def degree(self):
+    def degree(self) -> int:
+        r"""Source degree :math:`L_s`."""
         return self.table.source_degree
 
     @property
-    def acceptance_degree(self):
+    def acceptance_degree(self) -> int:
+        r"""OM degree :math:`L_A`."""
         return self.table.acceptance_degree
 
-    # -- construction ----------------------------------------------------
+    # -- construction --------------------------------------------------------
 
     @classmethod
-    def build(cls, medium, settings, grid, acceptance_degree, *,
-              angular_backend="numpy", radius_chunk=None, progress=None,
-              scratch_dir=None, radial_phase="none", report=None,
-              receiver_surface=None, receiver_config=None,reuse_receiver_cache=None):
-        """Contract the ``m``-block resolvent rows against a Bessel table.
+    def build(cls, medium: Medium, settings: SolverSettings, grid: CacheGrid,
+              acceptance_degree: int, *, angular_backend: str = "numpy",
+              radius_chunk: int | None = None, progress: Callable | None = None,
+              scratch_dir: str | Path | None = None, radial_phase: str = "none",
+              report: dict | None = None, receiver_surface: SphereSurface | None = None,
+              receiver_config: "ReceiverVertexConfig | None" = None,
+              reuse_receiver_cache: "DirectionalCache | None" = None) -> "DirectionalCache":
+        r"""Build the table of one medium (steps 1-5 of the module docstring).
 
-        One Bessel table per radius block, one angular solve per frequency,
-        one contraction. The angular solve returns the rows
-        ``lambda <= acceptance_degree`` of every block ``|m| <= lambda``, and
-        the contraction runs over the ``(lambda, l, J)`` triples.
+        Parameters
+        ----------
+        medium : Medium
+        settings : SolverSettings
+            :math:`L`, :math:`L_s` = ``spatial_degree`` and the :math:`k`
+            quadrature.
+        grid : CacheGrid
+        acceptance_degree : int
+            :math:`L_A`.
+        angular_backend : {"numpy", "numba"}
+        radius_chunk : int, optional
+            Radii per block of the Bessel table of step 2; by default the most that
+            fit :data:`BESSEL_BLOCK_BYTES`. With more radii than one block
+            the blocks go to a temporary directory.
+        progress : callable, optional
+            ``progress(done, total)`` after each frequency.
+        scratch_dir : path, optional
+            Parent of the temporary directory.
+        radial_phase : {"none", "flight"}
+            See :meth:`coefficients_at`.
+        report : dict, optional
+            Updated with :attr:`timings_s`.
+        receiver_surface : SphereSurface, optional
+            Count the light at the first entry into this glass sphere; a
+            point OM without it.
+        receiver_config : ReceiverVertexConfig, optional
+            Numerics of the glass vertex; the defaults if omitted.
+        reuse_receiver_cache : DirectionalCache, optional
+            A first-entry table of the same physics, numerics and grid at a
+            lower :math:`L_A`: its pairs are copied and the vertex returns
+            only the higher OM degrees.
+
+        Returns
+        -------
+        DirectionalCache
+
+        Example
+        -------
+        See the class.
         """
         check_angular_backend(angular_backend)
         start = perf_counter()
-        receiver_contract = {}
-        boundary_runs = []
+        # the glass sphere of step 3, if the light is counted at its first entry
+        receiver = None
         if receiver_surface is not None:
-            from .receiver import SphereSurface
-            from .receiver_vertex import ReceiverVertexConfig
-            if not isinstance(receiver_surface, SphereSurface) or receiver_surface.radius_m.ndim != 0:
-                raise ValueError("one explicit spherical receiver radius required")
-            if grid.radii_m[0] <= float(receiver_surface.radius_m):
-                raise ValueError("cached sources must lie outside the glass")
-            receiver_config = receiver_config or ReceiverVertexConfig()
-            receiver_contract = dict(schema="lighthit/first-entry-sphere/1",
-                radius_m=float(receiver_surface.radius_m), solver="boundary-jump-exact-free-tail",
-                numerics=asdict(receiver_config), scattering_degree=settings.scattering_degree,
-                convergence_verified=False)
+            receiver = first_entry(receiver_surface, receiver_config, grid)
+        receiver_contract = {} if receiver is None else receiver.contract(settings)
+
+        # 1. couplings
         table = CouplingTable.build(settings.spatial_degree, acceptance_degree)
-        minimum_return_degree=0
         if reuse_receiver_cache is not None:
-            from ._portable import same_values
-            old=reuse_receiver_cache
-            if (receiver_surface is None or not isinstance(old,cls)
-                    or old.acceptance_degree>=acceptance_degree
-                    or old.settings!=settings or old.radial_phase!=radial_phase
-                    or not same_values(asdict(old.medium),asdict(medium))
-                    or not same_values({key:old.receiver_contract.get(key) for key in receiver_contract},receiver_contract)
-                    or not np.array_equal(old.grid.radii_m,grid.radii_m)
-                    or not np.array_equal(old.grid.omega_per_ns,grid.omega_per_ns)):
-                raise ValueError('reused receiver cache must match physics, numerics and grids at lower acceptance degree')
-            minimum_return_degree=old.acceptance_degree+1
+            check_reusable(reuse_receiver_cache, medium=medium, settings=settings, grid=grid,
+                           table=table, radial_phase=radial_phase,
+                           receiver_contract=receiver_contract)
+            receiver = FirstEntry(receiver.surface, receiver.config,
+                                  minimum_return_degree=reuse_receiver_cache.acceptance_degree + 1)
+
         radii = grid.radii_m
         omega = grid.omega_per_ns
-        k, kw = settings.quadrature()
-        L_s = table.source_degree
-        L_A = table.acceptance_degree
+        k_per_m, weight_per_m = settings.quadrature()
         top_J = int(table.triple_J.max()) if table.triples else 0
-        weight = (kw * k * k) / (2 * np.pi ** 2)
         if radius_chunk is None:
-            per_radius = max(len(k) * (top_J + 1) * 16, 1)
-            radius_chunk = max(1, int(256 * 1024 * 1024 // per_radius))
+            per_radius = max(len(k_per_m) * (top_J + 1) * BESSEL_BOUND_BYTES_PER_VALUE, 1)
+            radius_chunk = max(1, int(BESSEL_BLOCK_BYTES // per_radius))
         radius_chunk = max(1, int(radius_chunk))
 
-        coefficients = np.zeros((len(omega), len(radii), L_s + 1,
+        coefficients = np.zeros((len(omega), len(radii), table.source_degree + 1,
                                  table.pairs, len(MOMENT_ORDERS)), complex)
         bessel_time = angular_time = contract_time = 0.0
-        scratch_bytes = 0
-        max_block_bytes = 0
+        scratch_bytes = max_block_bytes = 0
         solve_report = {}
-        degrees = np.arange(top_J + 1)
-        groups = [np.flatnonzero(table.triple_J == J) for J in range(top_J + 1)]
-        rows_by_degree = [np.flatnonzero(table.triple_l == l) for l in range(L_s + 1)]
-        # The Bessel table does not depend on the frequency. Building it inside
-        # the frequency loop costs 133 s of a 147 s build at the production
-        # settings; building it once costs 2.9 s. Same numbers, same order of
-        # the final sum -- only where the table lives changes.
-        with TemporaryDirectory(prefix="lighthit-bessel-", dir=scratch_dir) as tmp:
-            paths = []
-            memory_table = None
+        with TemporaryDirectory(prefix="lighthit-bessel-", dir=scratch_dir) as block_folder:
             if medium.scattering_per_m > 0:
+                # 2. Bessel weights once for all frequencies, in blocks of radii
                 before = perf_counter()
+                blocks = []
                 for low in range(0, len(radii), radius_chunk):
-                    block = radii[low:low + radius_chunk]
-                    bessel = spherical_jn(degrees[None, None, :],
-                                          k[None, :, None] * block[:, None, None]
-                                          ) * weight[None, :, None]
+                    bessel = bessel_weights(k_per_m, weight_per_m,
+                                            radii_m=radii[low:low + radius_chunk], top_J=top_J)
                     max_block_bytes = max(max_block_bytes, bessel.nbytes)
                     if len(radii) <= radius_chunk:
-                        memory_table = bessel
+                        blocks.append((low, bessel))
                     else:
-                        path = Path(tmp) / f"{low}.npy"
+                        path = Path(block_folder) / f"{low}.npy"
                         np.save(path, bessel, allow_pickle=False)
-                        paths.append((low, path))
+                        blocks.append((low, path))
                         scratch_bytes += path.stat().st_size
                     del bessel
                 bessel_time = perf_counter() - before
-                for iw, frequency in enumerate(omega):
+
+                for w, frequency in enumerate(omega):
+                    # 3. angular rows
                     before = perf_counter()
-                    if receiver_surface is None:
-                        first, multiple = resolvent_rows(
-                            k, frequency, medium, settings.scattering_degree, L_s,
-                            L_A, backend=angular_backend, report=solve_report)
-                    else:
-                        from .receiver_vertex import first_entry_vertex, receiver_rows
-                        details = {}
-                        vertex_table, vertex = first_entry_vertex(k, frequency, medium,
-                            receiver_surface, settings.scattering_degree, L_A,
-                            config=receiver_config, report=details,_minimum_return_degree=minimum_return_degree)
-                        first, multiple = receiver_rows(k, frequency, medium,
-                            settings.scattering_degree, L_s, L_A, vertex, vertex_table,
-                            backend=angular_backend)
-                        details.pop("receiver_contract", None)
-                        boundary_runs.append(dict(omega_per_ns=float(frequency), **details))
+                    rows = angular_rows(k_per_m, frequency, medium, settings=settings, table=table,
+                                        backend=angular_backend, receiver=receiver,
+                                        report=solve_report)
                     angular_time += perf_counter() - before
+                    # 4. fold of +-nu
+                    # 5. Bessel transform and pairs, block by block
                     before = perf_counter()
-                    g = np.zeros((len(k), table.triples, len(MOMENT_ORDERS)),
-                                 complex)
-                    for axis, rows in enumerate((first, multiple)):
-                        for (m, lam), block in rows.items():
-                            index = np.flatnonzero(table.triple_lambda == lam)
-                            if not len(index):
-                                continue
-                            g[:, index, axis] += (
-                                table.nu_weight[index, m][None, :]
-                                * block[:, table.triple_l[index]])
-                    blocks = ([(0, memory_table)] if memory_table is not None
-                              else [(low, None) for low, _ in paths])
-                    for position, (low, cached) in enumerate(blocks):
-                        if cached is None:
-                            cached = np.load(paths[position][1], mmap_mode="r",
-                                             allow_pickle=False)
-                        moments = np.zeros((cached.shape[0], table.triples,
-                                            len(MOMENT_ORDERS)), complex)
-                        for J, index in enumerate(groups):
-                            if not len(index):
-                                continue
-                            moments[:, index] = np.einsum(
-                                "rk,kto->rto", cached[:, :, J], g[:, index],
-                                optimize=True)
-                        for l, rows_l in enumerate(rows_by_degree):
-                            if not len(rows_l):
-                                continue
-                            coefficients[iw, low:low + cached.shape[0], l] = (
-                                np.einsum("rto,tp->rpo", moments[:, rows_l],
-                                          table.pair_weight[rows_l],
-                                          optimize=True))
-                        del cached
+                    g = fold_azimuthal_blocks(rows, table, len(k_per_m))
+                    for low, block in blocks:
+                        if isinstance(block, Path):
+                            block = np.load(block, mmap_mode="r", allow_pickle=False)
+                        coefficients[w, low:low + block.shape[0]] = radial_coefficients(
+                            block, g, table)
+                        del block
                     contract_time += perf_counter() - before
                     if progress is not None:
-                        progress(iw + 1, len(omega))
+                        progress(w + 1, len(omega))
+
+        boundary_runs = solve_report.pop("receiver_boundary_runs", [])
         timings = dict(spatial_weights=bessel_time, angular_solve=angular_time,
                        contraction=contract_time, total=perf_counter() - start,
-                       k_nodes=len(k), radii=len(radii), source_degree=L_s,
-                       acceptance_degree=L_A, triples=table.triples,
+                       k_nodes=len(k_per_m), radii=len(radii), source_degree=table.source_degree,
+                       acceptance_degree=table.acceptance_degree, triples=table.triples,
                        pairs=table.pairs, frequencies=len(omega),
                        bessel_block_bytes=max_block_bytes,
                        temporary_disk_bytes=scratch_bytes,
                        output_bytes=coefficients.nbytes, **solve_report)
-        if receiver_surface is not None:
+        if receiver is not None:
             timings["receiver_boundary_runs"] = boundary_runs
         if reuse_receiver_cache is not None:
-            for p,(lam,m) in enumerate(zip(table.pair_lambda,table.pair_mu)):
-                indices=np.flatnonzero((reuse_receiver_cache.table.pair_lambda==lam)&(reuse_receiver_cache.table.pair_mu==m))
-                if len(indices):coefficients[:,:,:,p,:]=reuse_receiver_cache.coefficients[:,:,:,indices[0],:]
-            timings['reused_acceptance_degree']=reuse_receiver_cache.acceptance_degree
+            copy_reused_pairs(coefficients, table=table, old=reuse_receiver_cache)
+            timings["reused_acceptance_degree"] = reuse_receiver_cache.acceptance_degree
         if report is not None:
             report.update(timings)
-        return cls(grid, medium, settings, table, coefficients, timings,
-                   angular_backend, radial_phase=radial_phase,
-                   receiver_contract=receiver_contract)
+        return cls(grid=grid, medium=medium, settings=settings, table=table,
+                   coefficients=coefficients, timings_s=timings, angular_backend=angular_backend,
+                   radial_phase=radial_phase, receiver_contract=receiver_contract)
 
-    # -- lookup ----------------------------------------------------------
+    # -- step 6: interpolation -------------------------------------------------
 
-    def _scale(self, radii):
-        radii = np.asarray(radii, float)
-        return np.exp(-self.medium.absorption_per_m * radii) / (4 * np.pi * radii ** 2)
+    def coefficients_at(self, radii_m: ArrayLike) -> np.ndarray:
+        r"""The table at any radii of the grid range, by a cubic spline in :math:`\ln r` (step 6).
 
-    def coefficients_at(self, radii_m):
-        """Interpolated ``t``, shape (frequency, point, degree+1, pairs, 2)."""
+        .. math::
+            t(r) = s(r)\, e^{i\omega r/v}\,
+            \mathrm{Spline}_{\ln r}\!\Big[\frac{t(r_i)\, e^{-i\omega r_i/v}}{s(r_i)}\Big](\ln r),
+
+        the flight phase only with ``radial_phase="flight"``. The spline is
+        not-a-knot (:class:`scipy.interpolate.CubicSpline`), built once and
+        kept.
+
+        Parameters
+        ----------
+        radii_m : (N,) array
+            Radii within :attr:`radius_range_m`, m.
+
+        Returns
+        -------
+        (W, N, L_s + 1, P, 2) complex array
+            :math:`t`, m\ :sup:`-2`.
+
+        Notes
+        -----
+        With at least :data:`lighthit.cache.MIN_CUBIC_RADII` radii the
+        error of the not-a-knot cubic spline of a smooth function falls as
+        :math:`h^4`, :math:`h = \Delta\ln r`, and a cubic in :math:`\ln r`
+        is reproduced exactly (``tests/test_directional.py``); with 2 or 3
+        radii the spline is the line or the parabola through them. The error
+        at the routes' grid is not measured (module docstring, step 6). There
+        is no extrapolation.
+
+        Example
+        -------
+        At a grid radius the spline returns the table:
+
+        >>> from lighthit.medium import synthetic_medium
+        >>> settings = SolverSettings(scattering_degree=4, spatial_degree=4, k_max_per_m=1.0,
+        ...                           k_panel_per_m=0.25, k_order=4)
+        >>> cache = DirectionalCache.build(synthetic_medium(), settings,
+        ...                                CacheGrid.geometric(2.0, 20.0, n_radii=6, omega_per_ns=[0.0]),
+        ...                                acceptance_degree=0)
+        >>> bool(np.allclose(cache.coefficients_at([cache.grid.radii_m[2]])[:, 0],
+        ...                  cache.coefficients[:, 2], rtol=1e-13, atol=0))
+        True
+        """
         radii = np.atleast_1d(np.asarray(radii_m, float))
-        if radii.ndim != 1 or not len(radii) or not np.isfinite(radii).all() or np.any(radii <= 0):
+        if (radii.ndim != 1 or not len(radii) or not np.isfinite(radii).all()
+                or np.any(radii <= 0)):
             raise ValueError("radii_m must be a nonempty finite positive 1-D array")
         low, high = self.radius_range_m
         if np.any(radii < low) or np.any(radii > high):
-            raise ValueError(
-                f"radii_m outside the cached range [{low:g}, {high:g}] m; "
-                "extrapolation is not provided")
+            raise ValueError(f"radii_m outside the cached range [{low:g}, {high:g}] m; "
+                             "extrapolation is not provided")
         key = ("spline", self.radial_phase)
         grid_r = self.grid.radii_m
-        freq = self.grid.omega_per_ns
+        omega = self.grid.omega_per_ns
+        absorption = self.medium.absorption_per_m
         if key not in self._spline_cache:
-            scale = self._scale(grid_r)
+            scale = reference_amplitude(grid_r, absorption)
             if np.any(scale == 0):
                 raise FloatingPointError("Reference amplitude underflow: reduce radius range")
             detrended = self.coefficients / scale[None, :, None, None, None]
             if self.radial_phase == "flight":
-                detrended = detrended * np.exp(
-                    -1j * freq[:, None] * grid_r[None, :] / self.medium.speed_m_per_ns
-                )[:, :, None, None, None]
+                detrended = detrended * flight_phase(
+                    omega, grid_r, self.medium.speed_m_per_ns, inverse=True)[:, :, None, None, None]
             self._spline_cache[key] = CubicSpline(np.log(grid_r), detrended, axis=1)
         out = (self._spline_cache[key](np.log(radii))
-               * self._scale(radii)[None, :, None, None, None])
+               * reference_amplitude(radii, absorption)[None, :, None, None, None])
         if self.radial_phase == "flight":
-            out = out * np.exp(1j * freq[:, None] * radii[None, :]
-                               / self.medium.speed_m_per_ns)[:, :, None, None, None]
+            out = out * flight_phase(omega, radii,
+                                     self.medium.speed_m_per_ns)[:, :, None, None, None]
         return out
 
-    # -- persistence -----------------------------------------------------
+    # -- file ------------------------------------------------------------------
 
-    def _metadata(self):
+    def metadata(self) -> dict:
+        """The JSON part of the file: physics, settings, degrees, conventions.
+
+        Returns
+        -------
+        dict
+
+        Example
+        -------
+        >>> from lighthit.medium import synthetic_medium
+        >>> settings = SolverSettings(scattering_degree=4, spatial_degree=4, k_max_per_m=1.0,
+        ...                           k_panel_per_m=0.25, k_order=4)
+        >>> cache = DirectionalCache.build(synthetic_medium(), settings,
+        ...                                CacheGrid.geometric(2.0, 20.0, n_radii=4, omega_per_ns=[0.0]),
+        ...                                acceptance_degree=0)
+        >>> cache.metadata()["detector_angular_model"], cache.metadata()["moment_orders"]
+        ('exact_m_blocks', ['one_finite_L', 'two_or_more'])
+        """
         return dict(medium=asdict(self.medium), settings=asdict(self.settings),
                     acceptance_degree=self.table.acceptance_degree,
                     source_degree=self.table.source_degree,
@@ -562,56 +1131,328 @@ class DirectionalCache:
                     detector_angular_model="exact_m_blocks",
                     units="photons per m^2 effective area")
 
-    def save(self, path):
-        from pathlib import Path
+    def save(self, path: str | Path) -> None:
+        """Write the table as ``.npz``: ``metadata`` (JSON), ``radii_m``, ``omega_per_ns``, ``coefficients``.
+
+        Parameters
+        ----------
+        path : path
+            The file; its folder is created.
+
+        Returns
+        -------
+        None
+
+        Example
+        -------
+        See :meth:`load`.
+        """
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
-        np.savez_compressed(path, metadata=json.dumps(self._metadata()),
-                            radii_m=self.grid.radii_m,
-                            omega_per_ns=self.grid.omega_per_ns,
+        np.savez_compressed(path, metadata=json.dumps(self.metadata()),
+                            radii_m=self.grid.radii_m, omega_per_ns=self.grid.omega_per_ns,
                             coefficients=self.coefficients)
 
     @classmethod
-    def load(cls, path):
+    def load(cls, path: str | Path) -> "DirectionalCache":
+        """Read a table written by :meth:`save`.
+
+        Parameters
+        ----------
+        path : path
+
+        Returns
+        -------
+        DirectionalCache
+
+        Example
+        -------
+        >>> import tempfile
+        >>> from lighthit.medium import synthetic_medium
+        >>> settings = SolverSettings(scattering_degree=4, spatial_degree=4, k_max_per_m=1.0,
+        ...                           k_panel_per_m=0.25, k_order=4)
+        >>> cache = DirectionalCache.build(synthetic_medium(), settings,
+        ...                                CacheGrid.geometric(2.0, 20.0, n_radii=4, omega_per_ns=[0.0]),
+        ...                                acceptance_degree=0)
+        >>> with tempfile.TemporaryDirectory() as folder:
+        ...     cache.save(Path(folder) / "table.npz")
+        ...     loaded = DirectionalCache.load(Path(folder) / "table.npz")
+        >>> bool(np.array_equal(loaded.coefficients, cache.coefficients))
+        True
+        """
         with np.load(path, allow_pickle=False) as data:
             metadata = json.loads(str(data["metadata"]))
             if tuple(metadata.get("moment_orders", MOMENT_ORDERS)) != MOMENT_ORDERS:
                 raise ValueError("Unsupported cached scattering-order convention")
             grid = CacheGrid(data["radii_m"], data["omega_per_ns"])
-            table = CouplingTable.build(metadata["source_degree"],
-                                        metadata["acceptance_degree"])
-            return cls(grid, Medium(**metadata["medium"]),
-                       SolverSettings(**metadata["settings"]), table,
-                       data["coefficients"], metadata.get("timings_s", {}),
-                       metadata.get("angular_backend", "numpy"),
+            table = CouplingTable.build(metadata["source_degree"], metadata["acceptance_degree"])
+            return cls(grid=grid, medium=Medium(**metadata["medium"]),
+                       settings=SolverSettings(**metadata["settings"]), table=table,
+                       coefficients=data["coefficients"],
+                       timings_s=metadata.get("timings_s", {}),
+                       angular_backend=metadata.get("angular_backend", "numpy"),
                        radial_phase=metadata.get("radial_phase", "none"),
                        receiver_contract=metadata.get("receiver_contract", {}))
 
 
-# ------------------------------------------------------------------ apply
+def check_reusable(old: DirectionalCache, *, medium: Medium, settings: SolverSettings,
+                   grid: CacheGrid, table: CouplingTable, radial_phase: str,
+                   receiver_contract: dict) -> None:
+    r"""Refuse a table whose pairs cannot be reused by a build at a higher :math:`L_A`.
 
-def _frame_angles(local_vectors):
-    """``cos(theta)`` and ``phi`` of vectors already expressed in the source frame."""
-    radius = np.linalg.norm(local_vectors, axis=-1)
-    cosine = np.clip(local_vectors[..., 2] / radius, -1.0, 1.0)
-    phi = np.arctan2(local_vectors[..., 1], local_vectors[..., 0])
-    return radius, cosine, phi
+    The old table must be a first-entry table of the same medium (to the
+    tolerance of :func:`lighthit._portable.same_values`), settings, glass,
+    radial phase and grid, at a lower :math:`L_A`.
+
+    Parameters
+    ----------
+    old : DirectionalCache
+    medium, settings, grid, table, radial_phase, receiver_contract
+        Those of the new build.
+
+    Returns
+    -------
+    None
+
+    Raises
+    ------
+    ValueError
+        If any of them differs.
+
+    Example
+    -------
+    >>> from lighthit.medium import synthetic_medium
+    >>> settings = SolverSettings(scattering_degree=4, spatial_degree=4, k_max_per_m=1.0,
+    ...                           k_panel_per_m=0.25, k_order=4)
+    >>> grid = CacheGrid.geometric(2.0, 20.0, n_radii=4, omega_per_ns=[0.0])
+    >>> old = DirectionalCache.build(synthetic_medium(), settings, grid, acceptance_degree=0)
+    >>> check_reusable(old, medium=synthetic_medium(), settings=settings, grid=grid,
+    ...                table=CouplingTable.build(4, 1), radial_phase="none", receiver_contract={})
+    Traceback (most recent call last):
+    ValueError: reused receiver cache must match physics, numerics and grids at lower acceptance degree
+    """
+    if (not receiver_contract or not isinstance(old, DirectionalCache)
+            or old.acceptance_degree >= table.acceptance_degree
+            or old.settings != settings or old.radial_phase != radial_phase
+            or not same_values(asdict(old.medium), asdict(medium))
+            or not same_values({key: old.receiver_contract.get(key) for key in receiver_contract},
+                               receiver_contract)
+            or not np.array_equal(old.grid.radii_m, grid.radii_m)
+            or not np.array_equal(old.grid.omega_per_ns, grid.omega_per_ns)):
+        raise ValueError("reused receiver cache must match physics, numerics and grids "
+                         "at lower acceptance degree")
 
 
-def directional_response(cache, source, receivers_m, look_directions, alpha, *,
-                         source_omega_per_ns, frequency_indices=None,
-                         pair_chunk=64):
-    r"""Equation (*) evaluated for every (cell, receiver) pair, in numpy.
+def copy_reused_pairs(coefficients: np.ndarray, *, table: CouplingTable,
+                      old: DirectionalCache) -> None:
+    r"""Copy the pairs :math:`(\lambda, |\mu|)` of an old table into a new one, in place.
 
-    ``look_directions`` are unit vectors pointing the way the module looks, so a
-    photon arriving head-on travels along ``+look``. Returns
-    ``(frequency, receiver, 2)``.
+    Parameters
+    ----------
+    coefficients : (W, R, L_s + 1, P, 2) complex array
+        The new table, overwritten where the old one has the pair.
+    table : CouplingTable
+        Pairs of the new table.
+    old : DirectionalCache
+        The table checked by :func:`check_reusable`.
 
-    This is the readable definition of the kernel and the reference the fused
-    kernel is tested against. Work is chunked over (receiver, cell) pairs, so
-    nothing indexed by (receiver, cell, source channel, detector channel,
-    frequency) is ever materialised; ``pair_chunk`` changes only the arithmetic
-    order.
+    Returns
+    -------
+    None
+
+    Example
+    -------
+    >>> from lighthit.medium import synthetic_medium
+    >>> settings = SolverSettings(scattering_degree=4, spatial_degree=4, k_max_per_m=1.0,
+    ...                           k_panel_per_m=0.25, k_order=4)
+    >>> old = DirectionalCache.build(synthetic_medium(), settings,
+    ...                              CacheGrid.geometric(2.0, 20.0, n_radii=4, omega_per_ns=[0.0]),
+    ...                                acceptance_degree=0)
+    >>> new = np.zeros((1, 4, 5, 3, 2), complex)
+    >>> copy_reused_pairs(new, table=CouplingTable.build(4, 1), old=old)
+    >>> bool(np.array_equal(new[..., 0, :], old.coefficients[..., 0, :])), bool(new[..., 1:, :].any())
+    (True, False)
+    """
+    for p, (lam, mu) in enumerate(zip(table.pair_lambda, table.pair_mu)):
+        indices = np.flatnonzero((old.table.pair_lambda == lam) & (old.table.pair_mu == mu))
+        if len(indices):
+            coefficients[:, :, :, p, :] = old.coefficients[:, :, :, indices[0], :]
+
+
+def table_key(*, band: dict, settings: SolverSettings, omega_per_ns: ArrayLike,
+              radial_range_m: tuple, radial_nodes: int, radial_phase: str,
+              acceptance_degree: int, receiver_contract: dict) -> str:
+    r"""Name of the table file of one wavelength band: what changes its numbers, hashed.
+
+    .. math::
+        \mathrm{key} = \mathrm{SHA256}\big(\mathrm{JSON}(\text{band, settings},
+        \omega, \text{range}, n_r, \text{phase}, L_A, \text{kind},
+        \text{glass})\big)[:20].
+
+    The radii are geometric (:meth:`lighthit.cache.CacheGrid.geometric`), so
+    the range and their number fix them. The payload of a table with
+    ``radial_phase="flight"`` is the one of the code before
+    ``radial_phase`` entered the key, so existing files keep their names
+    (``tests/test_directional.py``).
+
+    Parameters
+    ----------
+    band : dict
+        The medium of the band without its provenance label
+        (``TransportKernel._band_key``).
+    settings : SolverSettings
+    omega_per_ns : (W,) array
+        Frequencies, rad/ns.
+    radial_range_m : (2,) sequence
+        First and last radius, m.
+    radial_nodes : int
+        Number of radii.
+    radial_phase : {"none", "flight"}
+        Phase removed before the spline (:meth:`DirectionalCache.coefficients_at`).
+    acceptance_degree : int
+        :math:`L_A`.
+    receiver_contract : dict
+        The glass boundary (:func:`first_entry_contract`), empty for a point OM.
+
+    Returns
+    -------
+    str
+        :data:`KEY_DIGITS` hex digits.
+
+    Example
+    -------
+    >>> key = table_key(band=dict(absorption_per_m=0.02), settings=SolverSettings(),
+    ...                 omega_per_ns=[0.0], radial_range_m=(3.0, 300.0), radial_nodes=220,
+    ...                 radial_phase="flight", acceptance_degree=3, receiver_contract={})
+    >>> len(key)
+    20
+    """
+    if radial_phase not in ("none", "flight"):
+        raise ValueError("radial_phase must be 'none' or 'flight'")
+    payload = {"medium": band, "settings": asdict(settings),
+               "omega": np.asarray(omega_per_ns).tolist(),
+               "range": list(radial_range_m), "nodes": radial_nodes, "phase": radial_phase,
+               "acceptance_degree": acceptance_degree, "kernel": KERNEL_KIND,
+               "receiver_contract": receiver_contract}
+    return sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()[:KEY_DIGITS]
+
+
+# ---------------------------------------------------------------------------
+# Step 7: the response, equation (*), in numpy
+# ---------------------------------------------------------------------------
+
+def dense_source_channels(source: "AxialSource", degree: int, max_m: int) -> np.ndarray:
+    r"""Source channels :math:`S_{\ell m}(\omega)` as a dense block, :math:`\ell \le` ``degree``, :math:`|m| \le` ``max_m``.
+
+    An :class:`lighthit.axial_source.AxialSource` stores
+    :math:`2\min(\ell, M) + 1` channels per degree; here every degree gets
+    :math:`2\,` ``max_m`` :math:`+ 1` columns, zero where it has none.
+
+    Parameters
+    ----------
+    source : AxialSource
+    degree : int
+        Highest :math:`\ell` kept.
+    max_m : int
+        Largest :math:`|m|` kept.
+
+    Returns
+    -------
+    (cells, degree + 1, 2 max_m + 1, W) complex array
+        Column ``m + max_m``.
+
+    Example
+    -------
+    >>> from types import SimpleNamespace
+    >>> source = SimpleNamespace(channels=np.arange(4.0)[None, :, None], degree=1,
+    ...                          azimuthal_degree=1)
+    >>> dense_source_channels(source, 1, 1)[0, :, :, 0].real
+    array([[0., 0., 0.],
+           [1., 2., 3.]])
+    """
+    channels = np.asarray(source.channels)
+    dense = np.zeros((channels.shape[0], degree + 1, 2 * max_m + 1, channels.shape[2]),
+                     dtype=complex)
+    cursor = 0
+    for l in range(source.degree + 1):
+        width = 2 * min(l, source.azimuthal_degree) + 1
+        if l <= degree:
+            keep = min(l, max_m)
+            middle = cursor + min(l, source.azimuthal_degree)
+            dense[:, l, max_m - keep:max_m + keep + 1] = channels[:, middle - keep:middle + keep + 1]
+        cursor += width
+    return dense
+
+
+def directional_response(cache: DirectionalCache, source: "AxialSource", receivers_m: ArrayLike,
+                         look_directions: ArrayLike, alpha: ArrayLike, *,
+                         source_omega_per_ns: ArrayLike,
+                         frequency_indices: ArrayLike | None = None,
+                         pair_chunk: int = 64) -> np.ndarray:
+    r"""Light counted by directional OMs from a source, by equation :math:`(*)` in numpy (step 7).
+
+    For every OM and every source cell: :math:`\mathbf r` in the source
+    frame (:func:`lighthit.rotation.pair_frame`), the source channels turned into the frame of
+    :math:`\hat r` (:func:`lighthit.rotation.real_rotation_rows`), the OM axis in that frame
+    (:func:`lighthit.rotation.components_in_frame`) and its harmonics, the table at :math:`r`
+    (:meth:`DirectionalCache.coefficients_at`), and the sum :math:`(*)`;
+    finally the time origin of the source,
+    :math:`e^{i\omega t_{ref}}`. This is the definition of the fused
+    :meth:`lighthit._directional_numba.PreparedDirectionalKernel.apply`.
+
+    Parameters
+    ----------
+    cache : DirectionalCache
+    source : AxialSource
+        Cells, channels of degree at least :math:`L_s`, frame and
+        ``reference_ns``.
+    receivers_m : (D, 3) array
+        OM centres, m.
+    look_directions : (D, 3) array
+        OM axes :math:`\hat n`, unit vectors; a photon travelling along
+        :math:`\hat n` has :math:`x = 1` in the acceptance.
+    alpha : (L_A + 1,) array
+        :math:`\alpha_\lambda`, sr.
+    source_omega_per_ns : (W,) array
+        Frequencies of the source, equal to those of the table at
+        ``frequency_indices``.
+    frequency_indices : (W,) int array, optional
+        Frequencies of the table used; all by default.
+    pair_chunk : int
+        Cells per block; changes only the order of the sums.
+
+    Returns
+    -------
+    (W, D, 2) complex array
+        Both scattered orders, photons per m\ :sup:`2` of effective area.
+
+    Example
+    -------
+    An isotropic OM (:math:`\alpha_0 = 4\pi`) and an isotropic flash
+    (:math:`S_{00} = 1/\sqrt{4\pi}`) give :math:`R = t_{000}(r)`, the table
+    itself; ``tests/test_directional.py`` checks the general case against a
+    quadrature over :math:`\hat k`:
+
+    >>> from lighthit.medium import synthetic_medium
+    >>> from lighthit.axial_source import AxialSource, AxisFrame, channel_index
+    >>> settings = SolverSettings(scattering_degree=2, spatial_degree=2, k_max_per_m=1.0,
+    ...                           k_panel_per_m=0.25, k_order=4)
+    >>> cache = DirectionalCache.build(synthetic_medium(), settings,
+    ...                                CacheGrid.geometric(2.0, 20.0, n_radii=6, omega_per_ns=[0.0]),
+    ...                                acceptance_degree=0)
+    >>> kept, channel_degree = channel_index(2, 0)
+    >>> channels = np.zeros((1, len(kept), 1), complex)
+    >>> channels[0, 0, 0] = 1 / np.sqrt(4 * np.pi)
+    >>> frame = AxisFrame(centre_m=np.zeros(3), axis=np.array([0.0, 0.0, 1.0]),
+    ...                   first=np.array([1.0, 0.0, 0.0]), second=np.array([0.0, 1.0, 0.0]))
+    >>> flash = AxialSource(frame=frame, z_m=np.zeros(1), transverse_m=np.zeros((1, 2)),
+    ...                     channels=channels, kept=kept, channel_degree=channel_degree,
+    ...                     degree=2, azimuthal_degree=0, reference_ns=0.0, summary={})
+    >>> response = directional_response(cache, flash, receivers_m=[[5.0, 0.0, 0.0]],
+    ...                                 look_directions=[[0.0, 0.0, 1.0]], alpha=[4 * np.pi],
+    ...                                 source_omega_per_ns=[0.0])
+    >>> bool(np.allclose(response[0, 0], cache.coefficients_at([5.0])[0, 0, 0, 0], rtol=1e-12))
+    True
     """
     omega = np.asarray(source_omega_per_ns, float)
     receivers = np.atleast_2d(np.asarray(receivers_m, float))
@@ -621,18 +1462,18 @@ def directional_response(cache, source, receivers_m, look_directions, alpha, *,
         raise ValueError("receivers must be a nonempty (D,3) array")
     if looks.shape != receivers.shape:
         raise ValueError("look_directions must match receivers")
-    if not np.allclose(np.linalg.norm(looks, axis=1), 1.0, rtol=0, atol=1e-9):
+    if not np.allclose(np.linalg.norm(looks, axis=1), 1.0, rtol=0, atol=UNIT_TOLERANCE):
         raise ValueError("look_directions must be unit vectors")
     if not isinstance(pair_chunk, (int, np.integer)) or pair_chunk < 1:
         raise ValueError("pair_chunk must be a positive integer")
-    axis = np.asarray(cache.grid.omega_per_ns, float)
+    table_omega = np.asarray(cache.grid.omega_per_ns, float)
     if frequency_indices is None:
-        indices = np.arange(len(axis))
+        indices = np.arange(len(table_omega))
     else:
         indices = np.asarray(frequency_indices)
         if indices.ndim != 1 or not len(indices) or indices.dtype.kind not in "iu":
             raise ValueError("frequency_indices must be a nonempty integer vector")
-    if len(indices) != len(omega) or not np.array_equal(axis[indices], omega):
+    if len(indices) != len(omega) or not np.array_equal(table_omega[indices], omega):
         raise ValueError("source and kernel frequency grids differ")
     table = cache.table
     L_A = table.acceptance_degree
@@ -645,6 +1486,8 @@ def directional_response(cache, source, receivers_m, look_directions, alpha, *,
     points = np.asarray(source.points_m(), float)
     if np.asarray(source.channels).shape[2] != len(omega):
         raise ValueError("source and kernel frequency grids differ")
+
+    # cells, OMs and axes in the source frame
     dense = dense_source_channels(source, degree, max_m)
     frame = source.frame
     centre = np.asarray(frame.centre_m, float)
@@ -657,113 +1500,26 @@ def directional_response(cache, source, receivers_m, look_directions, alpha, *,
     for index in range(len(receivers)):
         for low in range(0, cells, pair_chunk):
             chunk = slice(low, min(low + pair_chunk, cells))
+            # r of every pair; the source channels turned into the frame of r-hat
             vectors = local_receivers[index][None, :] - local_points[chunk]
-            radius, cosine, phi = _frame_angles(vectors)
-            rows = real_rotation_rows(degree, L_A, max_m, cosine, phi)
-            rotated = np.einsum("plnm,plmw->plnw", rows, dense[chunk],
-                                optimize=True)
-            axis_local = _rotate_into_frame(
+            radius, cosine, phi = pair_frame(vectors)
+            rows = real_rotation_rows(degree, max_out=L_A, max_in=max_m, cos_theta=cosine, phi=phi)
+            rotated = np.einsum("plnm,plmw->plnw", rows, dense[chunk], optimize=True)
+            # the OM axis in that frame and its harmonics Y_(lam mu)(n-hat)
+            axis_local = components_in_frame(
                 np.broadcast_to(local_looks[index], vectors.shape), cosine, phi)
-            harmonics = _real_harmonics(L_A, axis_local)
+            harmonics = real_spherical_harmonics(L_A, axis_local)
+            # alpha_lam t_(l lam |mu|)(r) Y_(lam mu)(n-hat), summed over lam
             coefficients = cache.coefficients_at(radius)[indices]
-            weight = np.zeros((len(omega), len(radius), degree + 1,
-                               2 * L_A + 1, len(MOMENT_ORDERS)), complex)
+            weight = np.zeros((len(omega), len(radius), degree + 1, 2 * L_A + 1,
+                               len(MOMENT_ORDERS)), complex)
             for p, (lam, mu) in enumerate(zip(table.pair_lambda, table.pair_mu)):
                 for sign in ((0,) if mu == 0 else (+1, -1)):
                     column = sign * mu + L_A
                     factor = alpha_pair[p] * harmonics[:, lam * lam + lam + sign * mu]
                     weight[:, :, :, column, :] += (coefficients[:, :, :, p, :]
                                                    * factor[None, :, None, None])
-            total[:, index] += np.einsum("wplno,plnw->wo", weight, rotated,
-                                         optimize=True)
+            # equation (*): the sum over l and mu with the rotated channels
+            total[:, index] += np.einsum("wplno,plnw->wo", weight, rotated, optimize=True)
     carrier = np.exp(1j * omega * source.reference_ns)
     return total * carrier[:, None, None]
-
-
-def dense_source_channels(source, degree, max_m):
-    """Source channels as a dense ``(cells, degree+1, 2*max_m+1, frequency)`` block."""
-    channels = np.asarray(source.channels)
-    dense = np.zeros((channels.shape[0], degree + 1, 2 * max_m + 1,
-                      channels.shape[2]), dtype=complex)
-    cursor = 0
-    for l in range(source.degree + 1):
-        width = 2 * min(l, source.azimuthal_degree) + 1
-        if l <= degree:
-            keep = min(l, max_m)
-            middle = cursor + min(l, source.azimuthal_degree)
-            dense[:, l, max_m - keep:max_m + keep + 1] = channels[
-                :, middle - keep:middle + keep + 1]
-        cursor += width
-    return dense
-
-
-def _rotate_into_frame(vectors, cosine, phi):
-    """Components of ``vectors`` in the frame whose axis has angles (theta, phi)."""
-    sin = np.sqrt(np.clip(1 - cosine ** 2, 0.0, None))
-    cos_phi, sin_phi = np.cos(phi), np.sin(phi)
-    e1 = np.stack((cosine * cos_phi, cosine * sin_phi, -sin), axis=-1)
-    e2 = np.stack((-sin_phi, cos_phi, np.zeros_like(sin)), axis=-1)
-    e3 = np.stack((sin * cos_phi, sin * sin_phi, cosine), axis=-1)
-    return np.stack(((vectors * e1).sum(axis=-1), (vectors * e2).sum(axis=-1),
-                     (vectors * e3).sum(axis=-1)), axis=-1)
-
-
-def _real_harmonics(degree, vectors):
-    from .axial_source import real_spherical_harmonics
-    return real_spherical_harmonics(degree, vectors)
-
-
-def rotation_rows_explicit(degree, max_out, max_in, cos_theta, phi):
-    r"""The same ``E^l_(nu mu)`` as :func:`real_rotation_rows`, in real arithmetic.
-
-    The complex route above is the definition; this is the arithmetic the fused
-    kernel performs, written once in numpy so that it can be tested here and
-    transcribed there. With ``d_ab = d^l_(ab)(theta)`` and ``p, n > 0``:
-
-        E_(0,0)    = d_00
-        E_(0,+n)   = sqrt2 (-1)^n d_(n0) cos(n phi)
-        E_(0,-n)   = sqrt2 (-1)^n d_(n0) sin(n phi)
-        E_(+p,0)   = sqrt2 (-1)^p d_(0p),            E_(-p,0) = 0
-        C_pn = (-1)^p d_(np) + d_(n,-p),  S_pn = (-1)^p d_(np) - d_(n,-p)
-        E_(+p,+n)  =  (-1)^n C_pn cos(n phi)
-        E_(+p,-n)  =  (-1)^n C_pn sin(n phi)
-        E_(-p,+n)  = -(-1)^n S_pn sin(n phi)
-        E_(-p,-n)  =  (-1)^n S_pn cos(n phi)
-
-    Only ``d^l_(mu nu)`` with ``0 <= mu <= max_in`` and ``|nu| <= max_out`` is
-    needed, which is why the fused kernel carries a small Wigner table and not
-    a rotation matrix.
-    """
-    degree = check_degree(degree, "degree")
-    max_out = check_degree(max_out, "max_out")
-    max_in = check_degree(max_in, "max_in")
-    d = wigner_small_d(degree, max_out, max_in, cos_theta)  # [point, l, nu, mu]
-    phi = np.atleast_1d(np.asarray(phi, float))
-    points = d.shape[0]
-    out = np.zeros((points, degree + 1, 2 * max_out + 1, 2 * max_in + 1))
-    root2 = np.sqrt(2.0)
-    cosines = [np.cos(n * phi) for n in range(max_in + 1)]
-    sines = [np.sin(n * phi) for n in range(max_in + 1)]
-
-    def dval(l, mu, nu):
-        return d[:, l, nu + max_out, mu + max_in]
-
-    for l in range(degree + 1):
-        out[:, l, max_out, max_in] = dval(l, 0, 0)
-        for n in range(1, min(l, max_in) + 1):
-            sign = (-1.0) ** n
-            base = root2 * sign * dval(l, n, 0)
-            out[:, l, max_out, max_in + n] = base * cosines[n]
-            out[:, l, max_out, max_in - n] = base * sines[n]
-        for p in range(1, min(l, max_out) + 1):
-            out[:, l, max_out + p, max_in] = root2 * (-1.0) ** p * dval(l, 0, p)
-            for n in range(1, min(l, max_in) + 1):
-                cross = (-1.0) ** p * dval(l, n, p)
-                straight = dval(l, n, -p)
-                cc = (-1.0) ** n * (cross + straight)
-                ss = (-1.0) ** n * (cross - straight)
-                out[:, l, max_out + p, max_in + n] = cc * cosines[n]
-                out[:, l, max_out + p, max_in - n] = cc * sines[n]
-                out[:, l, max_out - p, max_in + n] = -ss * sines[n]
-                out[:, l, max_out - p, max_in - n] = ss * cosines[n]
-    return out

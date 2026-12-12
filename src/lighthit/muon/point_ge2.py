@@ -7,7 +7,7 @@ backend (:mod:`.point_ge2_blas`) gives the same result up to summation order.
 """
 import numpy as np
 from numba import njit,prange
-from .._directional_numba import _wigner_into,_harmonics_into as _detector_harmonics,_start_norm_table,_parity
+from .._directional_numba import wigner_d_into,real_harmonics_into,wigner_start_norms,parity
 
 @njit(cache=True,nogil=True,parallel=True)
 def _apply_points(points, receivers, looks, angular, times, emitting, out_scale, starts, degree, max_m, max_out, alpha, pair_lambda, pair_mu,
@@ -67,8 +67,8 @@ def _apply_points(points, receivers, looks, angular, times, emitting, out_scale,
             a1 = cosine * cp * lx + cosine * sp * ly - sine * lz
             a2 = -sp * lx + cp * ly
             a3 = sine * cp * lx + sine * sp * ly + cosine * lz
-            _detector_harmonics(a1, a2, a3, max_out, detector)
-            _wigner_into(degree, max_out, max_m, cosine, start_norm, jmax, wigner)
+            real_harmonics_into(a1, a2, a3, max_out, detector)
+            wigner_d_into(degree, max_out, max_m, cosine, start_norm, jmax, wigner)
             logr = np.log(radius)
             j = np.searchsorted(log_r, logr, side='right') - 1
             if j < 0:
@@ -96,17 +96,17 @@ def _apply_points(points, receivers, looks, angular, times, emitting, out_scale,
                 top_n = min(ell, max_m)
                 top_p = min(ell, max_out)
                 for n in range(1, top_n + 1):
-                    base = root2 * _parity(n) * wigner[ell, max_out, n]
+                    base = root2 * parity(n) * wigner[ell, max_out, n]
                     erow[max_out, max_m + n] = base * cosines[n]
                     erow[max_out, max_m - n] = base * sines[n]
                 for p in range(1, top_p + 1):
-                    erow[max_out + p, max_m] = (root2 * _parity(p)
+                    erow[max_out + p, max_m] = (root2 * parity(p)
                                                 * wigner[ell, max_out + p, 0])
                     for n in range(1, top_n + 1):
-                        cross = _parity(p) * wigner[ell, max_out + p, n]
+                        cross = parity(p) * wigner[ell, max_out + p, n]
                         straight = wigner[ell, max_out - p, n]
-                        cc = _parity(n) * (cross + straight)
-                        ss = _parity(n) * (cross - straight)
+                        cc = parity(n) * (cross + straight)
+                        ss = parity(n) * (cross - straight)
                         erow[max_out + p, max_m + n] = cc * cosines[n]
                         erow[max_out + p, max_m - n] = cc * sines[n]
                         erow[max_out - p, max_m + n] = -ss * sines[n]
@@ -209,5 +209,5 @@ def apply_point_spectral(bundle,frame,points_m,angular,times_ns,receivers_m,look
         values,np.ascontiguousarray(times-reference),np.ascontiguousarray(np.any(values!=0,axis=2)),
         scale,starts,degree,max_m,max_out,alpha,bundle['pair_lambda'],bundle['pair_mu'],bundle['log_r'],
         bundle['coefficients'],bundle['absorption'],bundle['speed'],bundle['omega'],bundle['phase']=='flight',
-        _start_norm_table(jmax),jmax,low,high)
+        wigner_start_norms(jmax),jmax,low,high)
     return response.T*np.exp(1j*np.asarray(bundle['omega'])*reference)[:,None]
