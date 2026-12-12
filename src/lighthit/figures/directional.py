@@ -8,14 +8,15 @@ step                                    figure
 1. couplings                            :func:`coupling_table`: the triples
                                         :math:`(\lambda, \ell, J)` and
                                         :math:`c(\lambda, \ell, J, 0)`
-3. fold of :math:`\pm\nu`               :func:`folded_rows`:
+4. fold of :math:`\pm\nu`               :func:`folded_rows`:
                                         :math:`|g_{\lambda\ell J}(k)|`
-4-5. the table                          :func:`table_against_distance`:
+5. the table                            :func:`table_against_distance`:
                                         :math:`|t_{\ell\lambda|\mu|}(r)| / s(r)`
 6. interpolation                        :func:`interpolation_error`: the spline
                                         against a table built at other radii
 7. response                             :func:`response_against_direction`: the
-                                        light at OMs around a directed source
+                                        signed light at OMs around a directed
+                                        source
 ======================================  =============================================
 """
 from __future__ import annotations
@@ -35,6 +36,11 @@ if TYPE_CHECKING:
 
 #: Labels of the two scattered orders of a table.
 ORDER_LABELS = {0: "order 1", 1: r"order $\geq 2$"}
+#: Decades of the logarithmic part of the signed axis of
+#: :func:`response_against_direction`: values above :math:`10^{-4}` of the
+#: largest lie on the logarithmic part, smaller ones and a change of sign on
+#: the linear part around 0. Chosen by eye on the notebook's figure.
+SYMLOG_DECADES = 4
 #: Distances labelled on a logarithmic axis, m.
 DISTANCE_TICKS_M = (1, 2, 3, 5, 10, 20, 30, 50, 100, 200, 300)
 
@@ -104,7 +110,7 @@ def coupling_table(table: "CouplingTable", *, ax: "Axes | None" = None) -> "Figu
 def folded_rows(g: np.ndarray, k_per_m: np.ndarray, table: "CouplingTable", *,
                 triples: tuple[int, ...] = (0, 1, 2, 3), order: int = 1,
                 ax: "Axes | None" = None) -> "Figure":
-    r"""Step 3: :math:`|g_{\lambda\ell J}(k)|` of a few triples, one scattered order.
+    r"""Step 4: :math:`|g_{\lambda\ell J}(k)|` of a few triples, one scattered order.
 
     Parameters
     ----------
@@ -149,7 +155,7 @@ def table_against_distance(cache: "DirectionalCache", *,
                                                                          (1, 1, 1), (2, 2, 0)),
                            order: int = 1, omega_index: int = 0,
                            ax: "Axes | None" = None) -> "Figure":
-    r"""Steps 4-5: :math:`|t_{\ell\lambda|\mu|}(r)| / s(r)` at the radii of the table, the function the spline sees.
+    r"""Step 5: :math:`|t_{\ell\lambda|\mu|}(r)| / s(r)` at the radii of the table, the function the spline sees.
 
     :math:`s(r) = e^{-\mu_a r}/(4\pi r^2)`
     (:func:`lighthit.directional.reference_amplitude`); what is left is the
@@ -265,6 +271,10 @@ def response_against_direction(angle_deg: np.ndarray, responses: dict[str, np.nd
                                ax: "Axes | None" = None) -> "Figure":
     r"""Step 7: the light at OMs placed at the angle :math:`\theta` from the source direction, at one distance.
 
+    The real part is drawn with its sign, so that a negative response (the
+    ringing of a truncated source) shows; at :math:`\omega = 0` the response
+    is real.
+
     Parameters
     ----------
     angle_deg : (D,) array
@@ -289,11 +299,16 @@ def response_against_direction(angle_deg: np.ndarray, responses: dict[str, np.nd
     1
     """
     figure, ax = new_axes(ax)
+    largest = 0.0
     for label, response in responses.items():
-        ax.plot(angle_deg, np.abs(response[omega_index, :, order]), label=label)
-    ax.set_yscale("log")
+        signed = response[omega_index, :, order].real
+        largest = max(largest, float(np.max(np.abs(signed))))
+        ax.plot(angle_deg, signed, label=label)
+    # signed values: logarithmic above SYMLOG_DECADES decades below the largest, linear through 0
+    ax.set_yscale("symlog", linthresh=largest * 10.0 ** -SYMLOG_DECADES if largest else 1.0)
+    ax.axhline(0.0, color="0.5", linewidth=0.6)
     ax.set_xlabel(r"angle $\theta$ between the source direction and $\hat r$, deg")
-    ax.set_ylabel(r"$|R|$, photons/m$^2$")
+    ax.set_ylabel(r"$\mathrm{Re}\,R$, photons/m$^2$")
     ax.set_title(f"Response against direction, {ORDER_LABELS[order]}")
     ax.legend(fontsize="small")
     return figure

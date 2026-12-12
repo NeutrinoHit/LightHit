@@ -9,10 +9,11 @@ exact rotations. The routes read these tables for every (cell, OM) pair of an
 event; the order >=2 pack of the shower and muon routes is built from them
 (`transport-kernel.md`, `computation.md` section "Tables").
 
-Code: `src/lighthit/cache.py` (grid and acceptance), `directional.py` (the
+Code: `src/lighthit/cache.py` (grid and acceptance), `rotation.py`
+(couplings, Wigner d, real rotation rows, frames), `directional.py` (the
 table, its key and file, the numpy definition of the response),
 `_directional_numba.py` (the fused response). Tests: `tests/test_cache.py`,
-`test_directional.py`, `test_directional_numba.py`,
+`test_rotation.py`, `test_directional.py`, `test_directional_numba.py`,
 `test_figures_directional.py`. Notebook: `notebooks/directional_tables.ipynb`.
 Classes and calls: [diagrams/tables.md](diagrams/tables.md). Timing script:
 `scripts/time_directional.py`.
@@ -72,19 +73,23 @@ response is `t_000`.
 ## How it is built
 
 The formulas, with the derivation, are in the docstring of
-`lighthit.directional`; the steps of `DirectionalCache.build`:
+`lighthit.directional`; the steps of `DirectionalCache.build`, in the order
+of the code:
 
-1. **Couplings** (`CouplingTable.build`):
+1. **Couplings** (`CouplingTable.build`, `rotation.clebsch_gordan`):
    `c(lambda, l, J, mu) = (-1)^mu <lambda mu; l -mu | J 0>`, nonzero only
    for `l + lambda + J` even.
-2. **Angular rows** (`angular_rows`): the rows `G^(nu)_(lambda l)(k)` of
-   both scattered orders of the angular system (`lighthit.angular`), at a
-   point OM or at the first entry into the glass sphere (`receiver_vertex`).
-3. **Fold** (`fold_azimuthal_blocks`):
+2. **Bessel weights** (`bessel_weights`), once for all frequencies:
+   `B_J(r, k) = w_k k^2/(2 pi^2) j_J(kr)`.
+3. **Angular rows** (`angular_rows`), for every `omega`: the rows
+   `G^(nu)_(lambda l)(k)` of both scattered orders of the angular system
+   (`lighthit.angular`), at a point OM or at the first entry into the glass
+   sphere (`receiver_vertex`).
+4. **Fold** (`fold_azimuthal_blocks`):
    `g_(lambda l J) = sum_nu (2 - delta_nu0) c(lambda, l, J, nu) G^(nu)_(lambda l)`.
-4. **Bessel transform** (`bessel_weights`, `radial_coefficients`):
-   `T_(lambda l J)(r) = sum_k w_k k^2/(2 pi^2) j_J(kr) g_(lambda l J)(k)`.
-5. **Pairs**: `t_(l lambda mu) = sum_J i^J c(lambda, l, J, mu) T_(lambda l J)`.
+5. **Bessel transform and pairs** (`radial_coefficients`):
+   `T_(lambda l J)(r) = sum_k B_J(r, k) g_(lambda l J)(k)` and
+   `t_(l lambda mu) = sum_J i^J c(lambda, l, J, mu) T_(lambda l J)`.
 
 At `lambda = 0` the table is the Green function of the point solver
 (`green-function.md`): `sum_l sqrt(2l + 1) P_l(c) t_(l00)(r)` is the
@@ -98,14 +103,16 @@ checks this to relative 1e-11 for an isotropic flash and a directed photon.
 of `t(r) exp(-i omega r / v) / s(r)`, `s(r) = exp(-mu_a r)/(4 pi r^2)`
 (`reference_amplitude`, `flight_phase`). Dividing out the spreading, the
 absorption and the phase of the flight time leaves a slowly varying
-function. The spline is exact for a cubic in `ln r`, and for a smooth
-function its error falls as `h^4`, `h = Delta ln r`
-(`tests/test_directional.py`: ratio between 12 and 20 when `h` halves). The
-routes' tables have `h = ln(100)/219 = 0.021`. In the notebook the largest
-error relative to the largest value of each channel is 0.11 at 24 radii
-from 3 to 60 m (`h = 0.13`) and 3.2e-3 at 48 radii (`h = 0.064`): the
-channels of high `l` oscillate in `r`, so the error reaches the `h^4` law
-only on fine grids. Radii outside the grid are refused.
+function. With at least 4 radii (`cache.MIN_CUBIC_RADII`) the spline is
+exact for a cubic in `ln r`, and for a smooth function its error falls as
+`h^4`, `h = Delta ln r` (`tests/test_directional.py`: ratio between 12 and
+20 when `h` halves); with 2 or 3 radii it is the line or the parabola
+through them. The routes' tables have `h = ln(100)/219 = 0.021`; their
+interpolation error is not measured. In the notebook (`L_s = 16`) the
+largest error relative to the largest value of each channel is 0.11 at 24
+radii from 3 to 60 m (`h = 0.13`) and 3.2e-3 at 48 radii (`h = 0.064`), a
+ratio of 33 instead of 16: the channels of high `l` oscillate in `r` and are
+not yet in the `h^4` regime there. Radii outside the grid are refused.
 
 `PreparedDirectionalKernel.from_cache` stores the same spline per interval
 for the fused kernel of `_directional_numba`, which evaluates (*) for every
@@ -124,11 +131,11 @@ numbers:
 |---|---|
 | the medium of the band without its provenance label (wavelength, absorption, scattering, `g`, group index) | the RTE |
 | `SolverSettings` (`scattering_degree`, `spatial_degree`, `k_max_per_m`, `k_panel_per_m`, `k_order`, `taper`) | the angular system and the quadrature in `k` |
-| the frequencies, radial range and number of radii | the grid |
-| `"flight"` | the phase removed before the spline |
+| the frequencies, radial range and number of radii | the grid (the radii are geometric, so range and number fix them) |
+| `radial_phase` (`"flight"` for the routes) | the phase removed before the spline |
 | `L_A` | the pairs |
 | `"directional_m_blocks"` | the kind of kernel |
-| `receiver_contract` (glass radius, vertex numerics, scattering degree) | the boundary of step 2 |
+| `receiver_contract` (`first_entry_contract`: glass radius, vertex numerics, scattering degree) | the boundary of step 3 |
 
 The angular backend, the OM positions, efficiency and area do not enter.
 `tests/test_directional.py` checks that the key changes with every entry and
@@ -153,7 +160,7 @@ directional_tables`):
 | Step | Figure |
 |---|---|
 | 1. couplings | ![](figures/directional_tables/01-coupling-table.png) |
-| 3. rows folded over the azimuthal blocks | ![](figures/directional_tables/02-folded-rows.png) |
-| 4-5. the table divided by `s(r)` | ![](figures/directional_tables/03-table-against-distance.png) |
+| 4. rows folded over the azimuthal blocks | ![](figures/directional_tables/02-folded-rows.png) |
+| 5. the table divided by `s(r)` | ![](figures/directional_tables/03-table-against-distance.png) |
 | 6. interpolation error, `h = 0.064` | ![](figures/directional_tables/04-interpolation-error.png) |
-| 7. light at OMs around a narrow beam | ![](figures/directional_tables/05-response-against-direction.png) |
+| 7. light at OMs around a narrow beam (`kappa = 10`), with its sign | ![](figures/directional_tables/05-response-against-direction.png) |
