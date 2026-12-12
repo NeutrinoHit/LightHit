@@ -22,10 +22,10 @@ symbol                       name in the code                       unit
 ===========================  =====================================  ============
 :math:`(\theta, \varphi)`    polar angles of :math:`\hat r` in the  rad
                              source frame
-:math:`h,\ \tau`             interval and offset of :math:`\ln r`   1
-                             on the grid
-:math:`c^{(p)}`              spline coefficients, power             m\ :sup:`-2`
-                             :math:`p = 0..3`
+:math:`j,\ \tau`             interval of the grid and offset        1
+                             :math:`\tau = \ln r - \ln r_j`
+:math:`c^{(p)}`              spline coefficient of                  m\ :sup:`-2`
+                             :math:`\tau^{3-p}`, :math:`p = 0..3`
 :math:`E^\ell_{\nu m}`       real rotation rows (``erow``)          1
 :math:`\hat a`               OM axis in the frame of                1
                              :math:`\hat r` (``a1, a2, a3``)
@@ -49,11 +49,11 @@ Method
    and :math:`Y_{\lambda\mu}(\hat a)`.
 4. **Rotation** (:func:`wigner_d_into`, :func:`real_rotation_rows_into`):
    :math:`d^\ell_{m\nu}(\theta)` and the rows :math:`E^\ell_{\nu m}` of
-   :func:`lighthit.directional.rotation_rows_explicit`; the source channels
+   :func:`lighthit.rotation.rotation_rows_explicit`; the source channels
    in the frame of :math:`\hat r` are
    :math:`S'_{\ell\nu} = \sum_m E^\ell_{\nu m} S_{\ell m}`.
-5. **Table at** :math:`r` (:func:`radial_interval`): with
-   :math:`\tau = \ln r - \ln r_h`,
+5. **Table at** :math:`r` (:func:`radial_interval`): in the interval
+   :math:`[\ln r_j, \ln r_{j+1}]` with :math:`\tau = \ln r - \ln r_j`,
    :math:`t\,e^{-i\omega r/v}/s = ((c^{(0)}\tau + c^{(1)})\tau + c^{(2)})\tau + c^{(3)}`,
    multiplied back by :math:`s(r)\, e^{i\omega r/v}`
    (:func:`scale_and_phase_into`).
@@ -67,7 +67,7 @@ of azimuthal degree 0 (axisymmetric about its axis) needs only the column
 
 ``tests/test_directional_numba.py`` checks the kernel against
 :func:`lighthit.directional.directional_response` and the helpers against
-their numpy twins (:func:`lighthit.directional.wigner_small_d`,
+their numpy twins (:func:`lighthit.rotation.wigner_small_d`,
 :func:`lighthit.axial_source.real_spherical_harmonics`).
 """
 from __future__ import annotations
@@ -95,9 +95,11 @@ __all__ = ["PreparedDirectionalKernel", "parity", "wigner_start_norms", "wigner_
            "real_harmonics_into", "real_rotation_rows_into", "pair_geometry",
            "axis_in_pair_frame", "radial_interval", "scale_and_phase_into"]
 
-#: OMs per parallel task of :meth:`PreparedDirectionalKernel.apply` by default: at 64 OMs
-#: and 64 cells 1, 2, 4 and 8 take 2.30, 2.25, 2.21 and 2.50 ms
-#: (``scripts/time_directional.py``, loaded 14-core Mac, 2026-12-12).
+#: OMs per parallel task of :meth:`PreparedDirectionalKernel.apply` by default,
+#: the value of the code before the rewrite. The choice is not timing-critical:
+#: at 64 OMs and 64 cells three runs gave 1.84-2.29 ms for 1 OM per task,
+#: 1.83-1.95 ms for 2, 1.81-1.88 ms for 4 and 1.84-2.13 ms for 8
+#: (``scripts/time_directional.py`` step 3, loaded 14-core Mac, 2026-12-12).
 RECEIVER_BLOCK = 4
 
 
@@ -129,7 +131,7 @@ def wigner_start_norms(jmax: int) -> np.ndarray:
     r"""The norms :math:`\sqrt{\binom{2j}{j+\nu}}` of the start values of the Wigner recurrence.
 
     Taken through :math:`\ln\Gamma`, as in
-    :func:`lighthit.directional.wigner_start_value`.
+    :func:`lighthit.rotation.wigner_start_value`.
 
     Parameters
     ----------
@@ -157,7 +159,7 @@ def wigner_start_norms(jmax: int) -> np.ndarray:
 
 @njit(cache=True, nogil=True)
 def _start_value(j, mu, nu, half_cos, half_sin, start_norm, jmax):
-    """The start value of :func:`lighthit.directional.wigner_start_value`, with the norm from a table."""
+    """The start value of :func:`lighthit.rotation.wigner_start_value`, with the norm from a table."""
     sign = 1.0
     if abs(nu) == j and abs(mu) != j:
         mu, nu = nu, mu
@@ -175,7 +177,7 @@ def wigner_d_into(degree: int, max_out: int, max_in: int, cosine: float, start_n
                   jmax: int, out: np.ndarray) -> None:
     r"""Fill ``out[l, nu + max_out, m]`` with :math:`d^\ell_{m\nu}(\theta)`, :math:`0 \le m \le` ``max_in`` (step 4).
 
-    The recurrence in :math:`\ell` of :func:`lighthit.directional.wigner_small_d`;
+    The recurrence in :math:`\ell` of :func:`lighthit.rotation.wigner_small_d`;
     only :math:`m \ge 0` is needed by :func:`real_rotation_rows_into`.
 
     Parameters
@@ -236,15 +238,22 @@ def wigner_d_into(degree: int, max_out: int, max_in: int, cosine: float, start_n
 def real_harmonics_into(x: float, y: float, z: float, degree: int, out: np.ndarray) -> float:
     r"""Real orthonormal harmonics :math:`Y_{\ell m}` of the direction :math:`(x, y, z)`, at ``out[l*l + l + m]`` (step 3).
 
-    With :math:`\mu = z/|v|` the normalised associated Legendre functions
-    start from :math:`\bar P_{mm} = \frac{1}{\sqrt{4\pi}}\prod_{i \le m}
-    \sqrt{\tfrac{2i+1}{2i}}\,\sin\theta`, then
-    :math:`\bar P_{m+1,m} = \sqrt{2m+3}\,\mu\bar P_{mm}` and
+    With :math:`\cos\theta = z/|v|`, :math:`\varphi` the azimuth of
+    :math:`(x, y)`, the normalised associated Legendre functions start from
 
     .. math::
-        \bar P_{\ell m} = \sqrt{\tfrac{4\ell^2-1}{\ell^2-m^2}}\,\mu\,\bar P_{\ell-1,m}
-        - \sqrt{\tfrac{(2\ell+1)((\ell-1)^2-m^2)}{(2\ell-3)(\ell^2-m^2)}}\,\bar P_{\ell-2,m};
+        \bar P_{mm} = \frac{\sin^m\theta}{\sqrt{4\pi}} \prod_{i=1}^{m}
+        \sqrt{\frac{2i+1}{2i}}, \qquad
+        \bar P_{m+1,m} = \sqrt{2m+3}\,\cos\theta\,\bar P_{mm},
 
+    and go up in :math:`\ell` by
+
+    .. math::
+        \bar P_{\ell m} = a_{\ell m} \cos\theta\, \bar P_{\ell-1,m} - b_{\ell m} \bar P_{\ell-2,m},
+        \qquad a_{\ell m} = \sqrt{\frac{4\ell^2-1}{\ell^2-m^2}}, \qquad
+        b_{\ell m} = \sqrt{\frac{(2\ell+1)((\ell-1)^2-m^2)}{(2\ell-3)(\ell^2-m^2)}};
+
+    :math:`\cos m\varphi`, :math:`\sin m\varphi` by the angle-sum rule;
     :math:`Y_{\ell 0} = \bar P_{\ell 0}`,
     :math:`Y_{\ell,\pm m} = \sqrt2\,\bar P_{\ell m}\,\{\cos m\varphi, \sin m\varphi\}`,
     the convention of :func:`lighthit.axial_source.real_spherical_harmonics`.
@@ -272,40 +281,42 @@ def real_harmonics_into(x: float, y: float, z: float, degree: int, out: np.ndarr
     True
     """
     radius = np.sqrt(x * x + y * y + z * z)
-    mu = z / radius
+    cos_theta = z / radius
     transverse = np.sqrt(x * x + y * y)
-    sine = transverse / radius
-    cp = 1.0 if transverse == 0.0 else x / transverse
-    sp = 0.0 if transverse == 0.0 else y / transverse
-    cm = 1.0
-    sm = 0.0
-    diagonal = 1.0 / np.sqrt(4 * np.pi)
-    v0 = 0.0
-    v1 = 0.0
+    sin_theta = transverse / radius
+    cos_phi = 1.0 if transverse == 0.0 else x / transverse
+    sin_phi = 0.0 if transverse == 0.0 else y / transverse
+    cos_m_phi = 1.0
+    sin_m_phi = 0.0
+    p_mm = 1.0 / np.sqrt(4 * np.pi)
+    p_l_minus_2 = 0.0
+    p_l_minus_1 = 0.0
     for m in range(degree + 1):
         if m:
-            diagonal *= np.sqrt((2.0 * m + 1) / (2.0 * m)) * sine
-            cm, sm = cm * cp - sm * sp, sm * cp + cm * sp
-        v0 = diagonal
+            # P_mm = P_(m-1,m-1) sqrt((2m+1)/2m) sin(theta); cos, sin of m phi by the angle sum
+            p_mm *= np.sqrt((2.0 * m + 1) / (2.0 * m)) * sin_theta
+            cos_m_phi, sin_m_phi = (cos_m_phi * cos_phi - sin_m_phi * sin_phi,
+                                    sin_m_phi * cos_phi + cos_m_phi * sin_phi)
+        p_l_minus_2 = p_mm
         for ell in range(m, degree + 1):
             if ell == m:
-                value = v0
+                value = p_l_minus_2
             elif ell == m + 1:
-                value = np.sqrt(2 * m + 3) * mu * v0
-                v1 = value
+                value = np.sqrt(2 * m + 3) * cos_theta * p_l_minus_2
+                p_l_minus_1 = value
             else:
-                aa = np.sqrt((4.0 * ell * ell - 1) / (ell * ell - m * m))
-                bb = np.sqrt(((2.0 * ell + 1) * ((ell - 1) ** 2 - m * m))
-                             / ((2.0 * ell - 3) * (ell * ell - m * m)))
-                value = aa * mu * v1 - bb * v0
-                v0 = v1
-                v1 = value
+                a_lm = np.sqrt((4.0 * ell * ell - 1) / (ell * ell - m * m))
+                b_lm = np.sqrt(((2.0 * ell + 1) * ((ell - 1) ** 2 - m * m))
+                               / ((2.0 * ell - 3) * (ell * ell - m * m)))
+                value = a_lm * cos_theta * p_l_minus_1 - b_lm * p_l_minus_2
+                p_l_minus_2 = p_l_minus_1
+                p_l_minus_1 = value
             centre = ell * ell + ell
             if m == 0:
                 out[centre] = value
             else:
-                out[centre - m] = np.sqrt(2) * value * sm
-                out[centre + m] = np.sqrt(2) * value * cm
+                out[centre - m] = np.sqrt(2) * value * sin_m_phi
+                out[centre + m] = np.sqrt(2) * value * cos_m_phi
     return radius
 
 
@@ -314,7 +325,7 @@ def real_rotation_rows_into(erow: np.ndarray, wigner: np.ndarray, ell: int, max_
                             cosines: np.ndarray, sines: np.ndarray) -> None:
     r"""The rows :math:`E^\ell_{\nu m}` of one degree in real arithmetic, into ``erow[nu + max_out, m + max_m]`` (step 4).
 
-    The formulas of :func:`lighthit.directional.rotation_rows_explicit`, from
+    The formulas of :func:`lighthit.rotation.rotation_rows_explicit`, from
     the Wigner table of :func:`wigner_d_into` and
     :math:`\cos n\varphi`, :math:`\sin n\varphi`.
 
@@ -419,7 +430,7 @@ def axis_in_pair_frame(lx: float, ly: float, lz: float, cosine: float, sine: flo
     :math:`\hat e_1 = (\cos\theta\cos\varphi, \cos\theta\sin\varphi, -\sin\theta)`,
     :math:`\hat e_2 = (-\sin\varphi, \cos\varphi, 0)`,
     :math:`\hat e_3 = \hat r`, as
-    :func:`lighthit.directional.components_in_frame`.
+    :func:`lighthit.rotation.components_in_frame`.
 
     Parameters
     ----------
@@ -446,7 +457,7 @@ def axis_in_pair_frame(lx: float, ly: float, lz: float, cosine: float, sine: flo
 
 @njit(cache=True, nogil=True, inline="always")
 def radial_interval(log_r: np.ndarray, radius: float) -> tuple[int, float]:
-    r"""Interval :math:`h` of the spline and the offset :math:`\tau = \ln r - \ln r_h` (step 5).
+    r"""Interval :math:`j` of the spline that holds :math:`r`, and the offset :math:`\tau = \ln r - \ln r_j` (step 5).
 
     Radii outside the grid take the first or the last interval; the caller
     refuses them before.
@@ -478,21 +489,21 @@ def radial_interval(log_r: np.ndarray, radius: float) -> tuple[int, float]:
 
 
 @njit(cache=True, nogil=True, inline="always")
-def scale_and_phase_into(scale_phase: np.ndarray, radius: float, absorption: float, velocity: float,
-                         omega: np.ndarray, flight: bool) -> None:
+def scale_and_phase_into(scale_phase: np.ndarray, radius_m: float, absorption_per_m: float,
+                         speed_m_per_ns: float, omega_per_ns: np.ndarray, flight: bool) -> None:
     r"""Fill ``scale_phase[w]`` with :math:`s(r)\,e^{i\omega_w r/v}` (without the phase unless ``flight``) (step 5).
 
     Parameters
     ----------
     scale_phase : (W,) complex array
         Overwritten.
-    radius : float
+    radius_m : float
         :math:`r`, m.
-    absorption : float
+    absorption_per_m : float
         :math:`\mu_a`, 1/m.
-    velocity : float
+    speed_m_per_ns : float
         :math:`v`, m/ns.
-    omega : (W,) array
+    omega_per_ns : (W,) array
         :math:`\omega`, rad/ns.
     flight : bool
         Whether the table has the flight phase removed.
@@ -504,15 +515,15 @@ def scale_and_phase_into(scale_phase: np.ndarray, radius: float, absorption: flo
     Example
     -------
     >>> out = np.empty(1, complex)
-    >>> scale_and_phase_into(scale_phase=out, radius=1.0, absorption=0.0, velocity=1.0,
-    ...                      omega=np.array([np.pi]), flight=True)
+    >>> scale_and_phase_into(scale_phase=out, radius_m=1.0, absorption_per_m=0.0,
+    ...                      speed_m_per_ns=1.0, omega_per_ns=np.array([np.pi]), flight=True)
     >>> bool(np.isclose(out[0], -1 / (4 * np.pi)))
     True
     """
-    scale = np.exp(-absorption * radius) / (4 * np.pi * radius * radius)
-    for w in range(len(omega)):
+    scale = np.exp(-absorption_per_m * radius_m) / (4 * np.pi * radius_m * radius_m)
+    for w in range(len(omega_per_ns)):
         if flight:
-            angle = omega[w] * radius / velocity
+            angle = omega_per_ns[w] * radius_m / speed_m_per_ns
             scale_phase[w] = scale * (np.cos(angle) + 1j * np.sin(angle))
         else:
             scale_phase[w] = scale
@@ -525,11 +536,76 @@ def scale_and_phase_into(scale_phase: np.ndarray, radius: float, absorption: flo
 @njit(cache=True, nogil=True, parallel=True)
 def _fused_response_axisymmetric(points, receivers, looks, channels, second_channels,
                                  first_scale, second_scale, starts, degree, max_out,
-                                 alpha, pair_lambda, pair_mu, log_r, coefficients, absorption,
-                                 velocity, omega, flight, start_norm, jmax, receiver_block,
-                                 cell_begin, cell_end, ge2_only):
-    """Equation (*) for a source with the channels m = 0 only (azimuthal degree 0)."""
-    nfreq = len(omega)
+                                 alpha, pair_lambda, pair_mu, log_r, coefficients,
+                                 absorption_per_m, speed_m_per_ns, omega_per_ns, flight,
+                                 start_norm, jmax, receiver_block, cell_begin, cell_end,
+                                 ge2_only):
+    r"""Equation :math:`(*)` for a source axisymmetric about its axis (channels :math:`m = 0` only), steps 2-6.
+
+    With :math:`m = 0` only the column :math:`E^\ell_{\nu 0}` of the rotation
+    rows is needed: :math:`E^\ell_{00} = d^\ell_{00}`,
+    :math:`E^\ell_{+p,0} = \sqrt2\,(-1)^p d^\ell_{0p}`, :math:`E^\ell_{-p,0} = 0`,
+    so the sum of step 6 is
+
+    .. math::
+        R = \sum_\ell S_{\ell 0}\, s(r)\, e^{i\omega r/v} \sum_{(\lambda, \mu)}
+        \alpha_\lambda Y_{\lambda\mu}(\hat a)\, E^\ell_{\mu 0}\,
+        t_{\ell\lambda\mu}(r) / s(r) .
+
+    Parameters
+    ----------
+    points, receivers : (C, 3), (D, 3) arrays
+        Cells and OM centres in the source frame, m.
+    looks : (D, 3) array
+        OM axes :math:`\hat n` in the source frame, unit vectors.
+    channels, second_channels : (C, kept, W) complex arrays
+        Source channels :math:`S_{\ell m}` packed as in
+        :class:`lighthit.axial_source.AxialSource`; the second field is used
+        only when ``second_scale`` is nonzero.
+    first_scale, second_scale : float
+        The source is ``first_scale`` :math:`S_1 -` ``second_scale`` :math:`S_2`.
+    starts : (L_s + 2,) int array
+        First packed channel of every degree.
+    degree : int
+        :math:`L_s`.
+    max_out : int
+        :math:`L_A`.
+    alpha : (L_A + 1,) array
+        :math:`\alpha_\lambda`, sr.
+    pair_lambda, pair_mu : (P,) int arrays
+        The pairs :math:`(\lambda, |\mu|)`.
+    log_r : (R,) array
+        :math:`\ln r_j` of the grid.
+    coefficients : (R - 1, L_s + 1, P, 4, 2, W) complex array
+        :math:`c^{(p)}` of :meth:`PreparedDirectionalKernel.from_cache`.
+    absorption_per_m, speed_m_per_ns : float
+        :math:`\mu_a`, 1/m; :math:`v`, m/ns.
+    omega_per_ns : (W,) array
+        :math:`\omega`, rad/ns.
+    flight : bool
+        The table has the flight phase removed.
+    start_norm : 2-D array
+        :func:`wigner_start_norms` of ``jmax``.
+    jmax : int
+        Largest :math:`j` of ``start_norm``.
+    receiver_block : int
+        OMs per parallel task.
+    cell_begin, cell_end : (D,) int arrays
+        Window of cells of every OM.
+    ge2_only : bool
+        Compute only order :math:`\ge 2`.
+
+    Returns
+    -------
+    (D, W, 2) complex array
+        Both scattered orders, photons per m\ :sup:`2`, before the time
+        origin of the source.
+
+    Example
+    -------
+    Called by :meth:`PreparedDirectionalKernel.apply`; see its example.
+    """
+    nfreq = len(omega_per_ns)
     nrec = receivers.shape[0]
     npair = len(pair_lambda)
     result = np.zeros((nrec, nfreq, 2), np.complex128)
@@ -559,9 +635,11 @@ def _fused_response_axisymmetric(points, receivers, looks, channels, second_chan
                 wigner_d_into(degree=degree, max_out=max_out, max_in=0, cosine=cosine,
                               start_norm=start_norm, jmax=jmax, out=wigner)
                 # 5. spline interval, s(r) and the flight phase
-                j, t = radial_interval(log_r, radius)
-                scale_and_phase_into(scale_phase=scale_phase, radius=radius, absorption=absorption,
-                                     velocity=velocity, omega=omega, flight=flight)
+                j, tau = radial_interval(log_r=log_r, radius=radius)
+                scale_and_phase_into(scale_phase=scale_phase, radius_m=radius,
+                                     absorption_per_m=absorption_per_m,
+                                     speed_m_per_ns=speed_m_per_ns, omega_per_ns=omega_per_ns,
+                                     flight=flight)
 
                 # 6. sum over l of S_l0 sum_(lam, mu) E^l_(mu 0) alpha_lam t_(l lam |mu|) Y_(lam mu)
                 for ell in range(degree + 1):
@@ -590,7 +668,7 @@ def _fused_response_axisymmetric(points, receivers, looks, channels, second_chan
                                 c1 = coefficients[j, ell, p, 1, order, w]
                                 c2 = coefficients[j, ell, p, 2, order, w]
                                 c3 = coefficients[j, ell, p, 3, order, w]
-                                radial = ((c0 * t + c1) * t + c2) * t + c3
+                                radial = ((c0 * tau + c1) * tau + c2) * tau + c3
                                 radial_sum[w, order] += weight * radial
                     for w in range(nfreq):
                         if second_scale == 0.0:
@@ -608,11 +686,73 @@ def _fused_response_axisymmetric(points, receivers, looks, channels, second_chan
 @njit(cache=True, nogil=True, parallel=True)
 def _fused_response(points, receivers, looks, channels, second_channels,
                     first_scale, second_scale, starts, degree, max_m, max_out,
-                    alpha, pair_lambda, pair_mu, log_r, coefficients, absorption,
-                    velocity, omega, flight, start_norm, jmax, receiver_block,
-                    cell_begin, cell_end, ge2_only):
-    """Equation (*) for every OM and the cells of its window."""
-    nfreq = len(omega)
+                    alpha, pair_lambda, pair_mu, log_r, coefficients,
+                    absorption_per_m, speed_m_per_ns, omega_per_ns, flight, start_norm, jmax,
+                    receiver_block, cell_begin, cell_end, ge2_only):
+    r"""Equation :math:`(*)` for every OM and the cells of its window, steps 2-6.
+
+    .. math::
+        R = \sum_\ell \sum_\nu S'_{\ell\nu}\, s(r)\, e^{i\omega r/v}
+        \sum_\lambda \alpha_\lambda Y_{\lambda\nu}(\hat a)\,
+        t_{\ell\lambda|\nu|}(r) / s(r), \qquad
+        S'_{\ell\nu} = \sum_m E^\ell_{\nu m} S_{\ell m} .
+
+    Parameters
+    ----------
+    points, receivers : (C, 3), (D, 3) arrays
+        Cells and OM centres in the source frame, m.
+    looks : (D, 3) array
+        OM axes :math:`\hat n` in the source frame, unit vectors.
+    channels, second_channels : (C, kept, W) complex arrays
+        Source channels :math:`S_{\ell m}` packed as in
+        :class:`lighthit.axial_source.AxialSource`; the second field is used
+        only when ``second_scale`` is nonzero.
+    first_scale, second_scale : float
+        The source is ``first_scale`` :math:`S_1 -` ``second_scale`` :math:`S_2`.
+    starts : (L_s + 2,) int array
+        First packed channel of every degree.
+    degree : int
+        :math:`L_s`.
+    max_m : int
+        Azimuthal degree :math:`M` of the source, at most :math:`L_s`.
+    max_out : int
+        :math:`L_A`.
+    alpha : (L_A + 1,) array
+        :math:`\alpha_\lambda`, sr.
+    pair_lambda, pair_mu : (P,) int arrays
+        The pairs :math:`(\lambda, |\mu|)`.
+    log_r : (R,) array
+        :math:`\ln r_j` of the grid.
+    coefficients : (R - 1, L_s + 1, P, 4, 2, W) complex array
+        :math:`c^{(p)}` of :meth:`PreparedDirectionalKernel.from_cache`.
+    absorption_per_m, speed_m_per_ns : float
+        :math:`\mu_a`, 1/m; :math:`v`, m/ns.
+    omega_per_ns : (W,) array
+        :math:`\omega`, rad/ns.
+    flight : bool
+        The table has the flight phase removed.
+    start_norm : 2-D array
+        :func:`wigner_start_norms` of ``jmax``.
+    jmax : int
+        Largest :math:`j` of ``start_norm``.
+    receiver_block : int
+        OMs per parallel task.
+    cell_begin, cell_end : (D,) int arrays
+        Window of cells of every OM.
+    ge2_only : bool
+        Compute only order :math:`\ge 2`.
+
+    Returns
+    -------
+    (D, W, 2) complex array
+        Both scattered orders, photons per m\ :sup:`2`, before the time
+        origin of the source.
+
+    Example
+    -------
+    Called by :meth:`PreparedDirectionalKernel.apply`; see its example.
+    """
+    nfreq = len(omega_per_ns)
     nrec = receivers.shape[0]
     npair = len(pair_lambda)
     width = 2 * max_out + 1
@@ -650,9 +790,11 @@ def _fused_response(points, receivers, looks, channels, second_channels,
                 wigner_d_into(degree=degree, max_out=max_out, max_in=max_m, cosine=cosine,
                               start_norm=start_norm, jmax=jmax, out=wigner)
                 # 5. spline interval, s(r) and the flight phase
-                j, t = radial_interval(log_r, radius)
-                scale_and_phase_into(scale_phase=scale_phase, radius=radius, absorption=absorption,
-                                     velocity=velocity, omega=omega, flight=flight)
+                j, tau = radial_interval(log_r=log_r, radius=radius)
+                scale_and_phase_into(scale_phase=scale_phase, radius_m=radius,
+                                     absorption_per_m=absorption_per_m,
+                                     speed_m_per_ns=speed_m_per_ns, omega_per_ns=omega_per_ns,
+                                     flight=flight)
                 for ell in range(degree + 1):
                     # 4. rows E^l and the channels S'_(l nu) = sum_m E^l_(nu m) S_(l m)
                     real_rotation_rows_into(erow=erow, wigner=wigner, ell=ell, max_out=max_out,
@@ -697,7 +839,7 @@ def _fused_response(points, receivers, looks, channels, second_channels,
                                 c1 = coefficients[j, ell, p, 1, order, w]
                                 c2 = coefficients[j, ell, p, 2, order, w]
                                 c3 = coefficients[j, ell, p, 3, order, w]
-                                radial = ((c0 * t + c1) * t + c2) * t + c3
+                                radial = ((c0 * tau + c1) * tau + c2) * tau + c3
                                 if negative != 0.0:
                                     channel_sum[max_out - mu_pair, w, order] += negative * radial
                                 if positive != 0.0:
@@ -808,7 +950,7 @@ class PreparedDirectionalKernel:
         if np.any(scale == 0) or not np.isfinite(scale).all():
             raise ValueError("Radial scale underflow/nonfinite")
         values = cache.coefficients[index][:, :, :degree + 1] / scale[None, :, None, None, None]
-        phase = getattr(cache, "radial_phase", "none")
+        phase = cache.radial_phase
         if phase not in ("none", "flight"):
             raise ValueError("Unknown radial_phase")
         if phase == "flight":
@@ -979,8 +1121,8 @@ class PreparedDirectionalKernel:
                       starts=starts, degree=int(self.degree),
                       max_out=int(self.acceptance_degree), alpha=alpha,
                       pair_lambda=self.pair_lambda, pair_mu=self.pair_mu, log_r=self.log_r,
-                      coefficients=self.coefficients, absorption=self.absorption_per_m,
-                      velocity=self.speed_m_per_ns, omega=self.omega_per_ns,
+                      coefficients=self.coefficients, absorption_per_m=self.absorption_per_m,
+                      speed_m_per_ns=self.speed_m_per_ns, omega_per_ns=self.omega_per_ns,
                       flight=self.radial_phase == "flight", start_norm=wigner_start_norms(jmax),
                       jmax=int(jmax), receiver_block=int(receiver_block), cell_begin=begin,
                       cell_end=end, ge2_only=bool(ge2_only))

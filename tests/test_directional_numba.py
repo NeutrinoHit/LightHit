@@ -199,7 +199,7 @@ def test_fused_apply_accepts_one_contiguous_cell_window_per_receiver():
 from lighthit._directional_numba import (  # noqa: E402
     axis_in_pair_frame, pair_geometry, real_harmonics_into, real_rotation_rows_into,
     wigner_d_into, wigner_start_norms)
-from lighthit.directional import (  # noqa: E402
+from lighthit.rotation import (  # noqa: E402
     components_in_frame, pair_frame, rotation_rows_explicit, wigner_small_d)
 
 

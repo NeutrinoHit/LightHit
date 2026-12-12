@@ -661,8 +661,8 @@ def compile_axial_slices(fields, degree, omega_per_ns, *, azimuthal_degree=4,
 # phase are evaluated per wavelength.  The arithmetic of every term is that
 # of the per-wavelength kernel.
 
-from ._directional_numba import real_harmonics_into as _detector_harmonics  # noqa: E402
-from ._directional_numba import parity, wigner_start_norms, wigner_d_into  # noqa: E402
+from ._directional_numba import (parity, real_harmonics_into, wigner_d_into,  # noqa: E402
+                                 wigner_start_norms)
 
 
 def _source_norm_bound(source):
@@ -787,7 +787,7 @@ def _apply_multi(points, receivers, looks, channels0, channels2, scale0, scale2,
             a1 = cosine * cp * lx + cosine * sp * ly - sine * lz
             a2 = -sp * lx + cp * ly
             a3 = sine * cp * lx + sine * sp * ly + cosine * lz
-            _detector_harmonics(a1, a2, a3, max_out, detector)
+            real_harmonics_into(a1, a2, a3, max_out, detector)
             wigner_d_into(degree, max_out, max_m, cosine, start_norm, jmax, wigner)
             logr = np.log(radius)
             j = np.searchsorted(log_r, logr, side='right') - 1
@@ -950,7 +950,7 @@ def _apply_multi_spectral(points, receivers, looks, channels, out_scale, starts,
             a1 = cosine * cp * lx + cosine * sp * ly - sine * lz
             a2 = -sp * lx + cp * ly
             a3 = sine * cp * lx + sine * sp * ly + cosine * lz
-            _detector_harmonics(a1, a2, a3, max_out, detector)
+            real_harmonics_into(a1, a2, a3, max_out, detector)
             wigner_d_into(degree, max_out, max_m, cosine, start_norm, jmax, wigner)
             logr = np.log(radius)
             j = np.searchsorted(log_r, logr, side='right') - 1

@@ -7,7 +7,7 @@ BLAS thread count is controlled by the caller/environment.
 from collections import OrderedDict
 import numpy as np
 from numba import njit, prange
-from .._directional_numba import (wigner_d_into, real_harmonics_into as _detector_harmonics,
+from .._directional_numba import (wigner_d_into, real_harmonics_into,
                                   wigner_start_norms, parity)
 
 _MATRIX_CACHE = OrderedDict()
@@ -145,7 +145,7 @@ def _angular_weights(points, receivers, looks, angular, cells, receiver_ids,
             a1 = cosine * cp * lx + cosine * sp * ly - sine * lz
             a2 = -sp * lx + cp * ly
             a3 = sine * cp * lx + sine * sp * ly + cosine * lz
-            _detector_harmonics(a1, a2, a3, max_out, detector)
+            real_harmonics_into(a1, a2, a3, max_out, detector)
             wigner_d_into(degree, max_out, max_m, cosine, start_norm, jmax, wigner)
             for ell in range(degree + 1):
                 for a in range(width):
