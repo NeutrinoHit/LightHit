@@ -81,14 +81,20 @@ from __future__ import annotations
 
 from copy import copy
 from dataclasses import replace
+from pathlib import Path
 from time import perf_counter, process_time
 from types import SimpleNamespace
-from typing import NamedTuple
+from typing import TYPE_CHECKING, NamedTuple
 
 import numpy as np
 from scipy.special import eval_jacobi, eval_legendre
 
 from ..constants import C_VACUUM_M_PER_NS
+
+if TYPE_CHECKING:
+    from ..ge2_kernel_store import Ge2KernelStore
+    from ..sources import SpectralLightElements
+    from ..transport import TransportKernel
 
 __all__ = ["TAIL_CELL_M", "TAIL_AZIMUTHAL_DEGREE", "TAIL_TIME_STEP_NS", "TAIL_RADIAL_TOLERANCE_PE",
            "Ge2TailBatch", "cone_beta_taylor", "cone_beta_quadratic", "subdivide_tail_elements",
@@ -107,6 +113,11 @@ TAIL_AZIMUTHAL_DEGREE = 4
 #: scanned (``docs/muon-ge2.md``, "Numbers to measure").
 TAIL_TIME_STEP_NS = 0.02
 TAIL_RADIAL_TOLERANCE_PE = 1e-4
+
+#: Threshold of the charge pass that selects no OM for the time pass, pe:
+#: ``KernelConfig`` requires a finite threshold, and the charge of an OM
+#: never reaches this one. It is recorded in the metadata of the batch.
+NO_OM_THRESHOLD_PE = 1e100
 
 
 class Ge2TailBatch(NamedTuple):
@@ -160,7 +171,7 @@ def cone_beta_taylor(wavelength_nm: np.ndarray, phase_index: np.ndarray, degree:
     True
     """
     if order not in (0, 1, 2):
-        raise ValueError('implemented Taylor orders are0,1,2')
+        raise ValueError('Taylor orders 0, 1 and 2 only')
     wavelength = np.asarray(wavelength_nm, float)
     n = np.asarray(phase_index, float)
     if wavelength.shape != n.shape or wavelength.ndim != 1 or np.any(n <= 1):
@@ -229,19 +240,19 @@ def cone_beta_quadratic(wavelength_nm: np.ndarray, phase_index: np.ndarray, degr
     ell = np.arange(degree + 1)
     factor = np.sqrt((2 * ell + 1) / (4 * np.pi))[None, :] / wavelength[:, None]**2
 
-    def exact(d):
-        """h(d) of step 1."""
-        x = (1 + d) / n[:, None]
+    def exact_cone(delta_node: float) -> np.ndarray:
+        """h(delta_node) of step 1."""
+        x = (1 + delta_node) / n[:, None]
         return (1 - x * x) * eval_legendre(ell[None, :], x) * factor
 
-    base = exact(0.)
-    slope_half = (exact(delta / 2) - base) / (delta / 2)
-    slope_end = (exact(delta) - base) / delta
+    base = exact_cone(0.)
+    slope_half = (exact_cone(delta / 2) - base) / (delta / 2)
+    slope_end = (exact_cone(delta) - base) / delta
     second = (slope_end - slope_half) / (delta / 2)
     return np.stack((base, slope_half - delta / 2 * second, second))
 
 
-def subdivide_tail_elements(source, max_length_m: float):
+def subdivide_tail_elements(source: SpectralLightElements, max_length_m: float) -> SpectralLightElements:
     r"""Cut pieces into equal parts no longer than ``max_length_m``; :math:`c_0`, :math:`c_2` and the clock kept (step 4).
 
     Parameters
@@ -287,7 +298,8 @@ def subdivide_tail_elements(source, max_length_m: float):
         uid=source.uid[indices], cone_model=source.cone_model)
 
 
-def transport_ge2_tail_batch(kernel, source, store, *, full: bool = False, cell_m: float = TAIL_CELL_M,
+def transport_ge2_tail_batch(kernel: TransportKernel, source: SpectralLightElements,
+                             store: Ge2KernelStore | str | Path, *, full: bool = False, cell_m: float = TAIL_CELL_M,
                              azimuthal_degree: int = TAIL_AZIMUTHAL_DEGREE,
                              time_origin_ns: np.ndarray | None = None) -> Ge2TailBatch:
     r"""Order :math:`\ge 2` of the slow pieces at all OMs of ``kernel``, one compiled source (step 4).
@@ -336,8 +348,9 @@ def transport_ge2_tail_batch(kernel, source, store, *, full: bool = False, cell_
     if azimuthal_degree < 0 or azimuthal_degree > kernel.config.source_degree:
         raise ValueError('invalid angular band')
     local = copy(kernel)
-    # threshold 1e100: no OM is selected for time unless full
-    local.config = replace(kernel.config, threshold_pe=0. if full else 1e100, azimuthal_degree=int(azimuthal_degree))
+    # no OM is selected for the time pass unless full
+    local.config = replace(kernel.config, threshold_pe=0. if full else NO_OM_THRESHOLD_PE,
+                           azimuthal_degree=int(azimuthal_degree))
     if isinstance(store, (str, bytes)) or hasattr(store, '__fspath__'):
         store = Ge2KernelStore.load(store)
     local._ge2_store = store

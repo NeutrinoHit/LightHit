@@ -238,9 +238,10 @@ def fit_response_cubature(reference: WavelengthQuadrature, responses: np.ndarray
     defect = np.max(abs(equations[:, chosen] @ result.x[chosen] - rhs))
     if defect > MOMENT_DEFECT_TOLERANCE * max(1., weight.sum()):
         raise ValueError('cubature mode conservation failed')
+    # the smallest normal float in the denominator: 0 for a rule without energy
     info = dict(metadata or {}, rank=int(rank), reference_nodes=len(weight), selected_nodes=len(chosen),
                 moment_defect=float(defect), fit_features=len(values), positive_weights=True,
-                omitted_pod_energy_fraction=float((singular[rank:]**2).sum() / max((singular**2).sum(), 1e-300)),
+                omitted_pod_energy_fraction=float((singular[rank:]**2).sum() / max((singular**2).sum(), np.finfo(float).tiny)),
                 error_certified=False, source_beta_approximated=False)
     return ResponseCubature(quadrature=reduced, selected_indices=chosen, modes=modes, singular_values=singular,
                             metadata=info)

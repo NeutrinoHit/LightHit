@@ -61,7 +61,9 @@ Method
        q(\beta) = q^{(0)} + \delta\, q^{(1)} + \delta^2 q^{(2)} .
 
    At :math:`\beta = 1` this is the base charge exactly. No clock enters:
-   the charge is the spectrum at :math:`\omega = 0`.
+   the charge is the spectrum at :math:`\omega = 0`. The ends are clamped
+   to the radial window of the base atlas; the light of the part of a
+   piece beyond it is not computed.
 4. **Validity** (:meth:`Ge2ChargeBetaAtlas.supports_many`): :math:`\beta`
    in :math:`[\beta_{min}, 1]` and :math:`\rho` at a node or in an interval
    whose charge check of the base atlas passed. :math:`\beta_{min} n_b > 1`
@@ -87,7 +89,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .track_ge2_atlas import DiskTrackGe2Atlas, charge_pairs
+from .track_ge2_atlas import DiskTrackGe2Atlas, PackedChargeRows, charge_pairs
 from .track_ge2_primitive import MONOMIALS
 
 __all__ = ["SCHEMA", "MODES", "Ge2ChargeBetaAtlas", "ge2_beta_payload", "example_beta_atlas"]
@@ -166,6 +168,23 @@ class Ge2ChargeBetaAtlas:
                                     for low, high in zip(self.nodes[:-1], self.nodes[1:])], bool)
         base.packed_charge  # the base charge rows packed once, here
 
+    def mode_rows(self, mode: int) -> PackedChargeRows:
+        r"""The charge rows of mode :math:`q^{(mode + 1)}` (step 3).
+
+        Parameters
+        ----------
+        mode : int
+            0 for :math:`q^{(1)}`, 1 for :math:`q^{(2)}`.
+
+        Returns
+        -------
+        PackedChargeRows
+            On the panels of the base atlas.
+        """
+        return PackedChargeRows(edge_offsets=self.edge_offsets, panel_offsets=self.panel_offsets, edges_m=self.edges,
+                                coefficients=self.coefficients[mode], prefix=self.prefix[mode],
+                                log_normalization=self.lognorm)
+
     @property
     def resident_bytes(self) -> int:
         """Memory of the modes (the base counts its own)."""
@@ -222,7 +241,8 @@ class Ge2ChargeBetaAtlas:
         looks : (N, 3) array
             Unit looks.
         a, b : (N,) arrays
-            :math:`u_s \ge u_e`, m.
+            :math:`u_s \ge u_e`, m; clamped to the radial window of the
+            base atlas, and the light of the part beyond it is not computed.
         beta : (N,) array
             :math:`\beta \in [\beta_{min}, 1]`.
         coefficient0_per_m : float or (N,) array
@@ -267,15 +287,11 @@ class Ge2ChargeBetaAtlas:
                      density=density.ravel().copy(), nodes=self.nodes)
         packed = self.base.packed_charge
         # q^(0): the base atlas
-        result = charge_pairs(**pairs, edge_offsets=packed.edge_offsets, panel_offsets=packed.panel_offsets,
-                              edges=packed.edges_m, coefficients=packed.coefficients, prefix=packed.prefix,
-                              lognorm=packed.log_normalization).reshape(rho.shape)
+        result = charge_pairs(**pairs, rows=packed).reshape(rho.shape)
         delta = 1 / beta - 1
         for mode in range(MODES):
             # + delta^i q^(i)
-            correction = charge_pairs(**pairs, edge_offsets=self.edge_offsets, panel_offsets=self.panel_offsets,
-                                      edges=self.edges, coefficients=self.coefficients[mode],
-                                      prefix=self.prefix[mode], lognorm=self.lognorm).reshape(rho.shape)
+            correction = charge_pairs(**pairs, rows=self.mode_rows(mode)).reshape(rho.shape)
             result += delta**(mode + 1) * correction
         return result
 
@@ -323,7 +339,8 @@ def example_beta_atlas(directory: str | Path) -> Ge2ChargeBetaAtlas:
     r"""Modes :math:`2 q^{(0)}` and :math:`-3 q^{(0)}` on the atlas of :func:`~lighthit.muon.track_ge2_atlas.write_example_atlas` (examples).
 
     So :math:`q(\beta) = (1 + 2\delta - 3\delta^2)\, q^{(0)}`, with
-    :math:`\beta_{min} = 0.99`.
+    :math:`\beta_{min} = 0.99`. The factors 2 and -3 and
+    :math:`\beta_{min}` are example values.
 
     Parameters
     ----------

@@ -182,6 +182,7 @@ classDiagram
     metadata : dict
   }
   class Ge2ChargeBetaAtlas {
+    mode_rows()
     resident_bytes()
     validate_kernel()
     supports_many()
@@ -192,6 +193,10 @@ classDiagram
     validate_kernel()
     supports_many()
     query_charge_many()
+  }
+  class AnchorBracket {
+    below : int | np.ndarray
+    weight : float | np.ndarray
   }
   class TimeBetaQuery {
     charge_pe : np.ndarray
@@ -432,6 +437,7 @@ flowchart LR
     muon_ge2_beta_response_transport_ge2_tail_batch[transport_ge2_tail_batch]
   end
   subgraph muon_ge2_charge_beta_atlas [muon.ge2_charge_beta_atlas]
+    muon_ge2_charge_beta_atlas_Ge2ChargeBetaAtlas_mode_rows[Ge2ChargeBetaAtlas.mode_rows]
     muon_ge2_charge_beta_atlas_Ge2ChargeBetaAtlas_resident_bytes[Ge2ChargeBetaAtlas.resident_bytes]
     muon_ge2_charge_beta_atlas_Ge2ChargeBetaAtlas_validate_kernel[Ge2ChargeBetaAtlas.validate_kernel]
     muon_ge2_charge_beta_atlas_Ge2ChargeBetaAtlas_supports_many[Ge2ChargeBetaAtlas.supports_many]
@@ -546,6 +552,7 @@ flowchart LR
   track_first_primitive_build_track_first_rows([track_first_primitive.build_track_first_rows])
   track_first_primitive_unit_looks([track_first_primitive.unit_looks])
   track_ge2_atlas_DiskTrackGe2Atlas([track_ge2_atlas.DiskTrackGe2Atlas])
+  track_ge2_atlas_PackedChargeRows([track_ge2_atlas.PackedChargeRows])
   track_ge2_atlas_charge_pairs([track_ge2_atlas.charge_pairs])
   track_ge2_primitive_look_polynomials([track_ge2_primitive.look_polynomials])
   muon__atlas_batch_numba_first_bracket --> muon__atlas_batch_numba__interp_sorted
@@ -573,6 +580,8 @@ flowchart LR
   muon_first_time_beta_FirstTimeBetaAtlas_query_many --> muon_first_time_beta_radial_time_origin
   muon_ge2_beta_response_cone_beta_quadratic --> muon_ge2_beta_response_cone_beta_taylor
   muon_ge2_beta_response_transport_ge2_tail_batch --> muon_ge2_beta_response_subdivide_tail_elements
+  muon_ge2_charge_beta_atlas_Ge2ChargeBetaAtlas_mode_rows --> track_ge2_atlas_PackedChargeRows
+  muon_ge2_charge_beta_atlas_Ge2ChargeBetaAtlas_segment_charge_many --> muon_ge2_charge_beta_atlas_Ge2ChargeBetaAtlas_mode_rows
   muon_ge2_charge_beta_atlas_Ge2ChargeBetaAtlas_segment_charge_many --> track_ge2_atlas_charge_pairs
   muon_ge2_charge_beta_atlas_example_beta_atlas --> muon_ge2_charge_beta_atlas_ge2_beta_payload
   muon_ge2_charge_beta_atlas_example_beta_atlas --> track_ge2_atlas_DiskTrackGe2Atlas

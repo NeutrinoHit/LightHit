@@ -20,9 +20,9 @@ def test_beta_one_gives_no_correction(tmp_path):
         np.savez(tmp_path / 'other.npz', schema=data['schema'], metadata=data['metadata'],
                  left=rng.normal(size=data['left'].shape), right=rng.normal(size=data['right'].shape))
     other = FirstChargeBetaAtlas(tmp_path / 'other.npz', model.base)
-    args = (np.array([4., 7.]), np.array([[0., 0., 1.], [.6, 0., .8]]), np.array([-4., -7.]), np.array([8., 14.]),
-            np.ones(2))
-    np.testing.assert_array_equal(other.query_charge_many(*args), model.query_charge_many(*args))
+    pieces = dict(rho=np.array([4., 7.]), look=np.array([[0., 0., 1.], [.6, 0., .8]]), lo=np.array([-4., -7.]),
+                  hi=np.array([8., 14.]), beta=np.ones(2))
+    np.testing.assert_array_equal(other.query_charge_many(**pieces), model.query_charge_many(**pieces))
     assert json.loads(str(np.load(tmp_path / 'other.npz')['metadata']))['anchor'] == .999
 
 
@@ -32,20 +32,31 @@ def test_mode_follows_the_closed_form_at_two_betas_and_the_anchor(tmp_path):
     beta = np.array([1., .9999, .9995, .999])
     density = np.array([1., 2., 3., 1.])
     look = np.array([[0., 0., 1.], [.6, 0., .8], [0., 0., -1.], [.6, 0., .8]])
-    np.testing.assert_allclose(model.query_charge_many(rho, look, -rho, 2 * rho, beta, coefficient0_per_m=density),
-                               closed_form(rho, beta, density), rtol=1e-12)
+    charge = model.query_charge_many(rho=rho, look=look, lo=-rho, hi=2 * rho, beta=beta, coefficient0_per_m=density)
+    np.testing.assert_allclose(charge, closed_form(rho, beta, density), rtol=1e-12)
 
 
 def test_outside_the_range_is_refused(tmp_path):
     model = example_first_beta_atlas(tmp_path)
-    assert model.supports_many(np.array([4., 4., 4., 2.]), np.array([.999, .998, 1., 1.]), np.array([-4., -4., 0., -2.]),
-                               np.array([8., 8., .01, 4.])).tolist() == [True, False, False, False]
+    inside = model.supports_many(rho=np.array([4., 4., 4., 2., 4.]), beta=np.array([.999, .998, 1., 1., 1.0001]),
+                                 lo=np.array([-4., -4., 0., -2., -4.]), hi=np.array([8., 8., .01, 4., 8.]))
+    assert inside.tolist() == [True, False, False, False, False]
+    piece = dict(rho=np.array([4.]), look=np.array([[0., 0., 1.]]), lo=np.array([0.]))
     with pytest.raises(ValueError, match='narrower'):
-        model.query_charge_many(np.array([4.]), np.array([[0., 0., 1.]]), np.array([0.]), np.array([.01]),
-                                np.array([1.]))
+        model.query_charge_many(**piece, hi=np.array([.01]), beta=np.array([1.]))
     with pytest.raises(ValueError, match='beta outside'):
-        model.query_charge_many(np.array([4.]), np.array([[0., 0., 1.]]), np.array([0.]), np.array([1.]),
-                                np.array([.99]))
+        model.query_charge_many(**piece, hi=np.array([1.]), beta=np.array([.99]))
+
+
+def test_beta_above_one_is_refused(tmp_path):
+    """beta > 1 is outside [beta_min, 1]: refused by supports_many and by the query."""
+    model = example_first_beta_atlas(tmp_path)
+    beta = np.array([1.0, np.nextafter(1.0, 2.0), 1.5])
+    inside = model.supports_many(rho=np.full(3, 4.), beta=beta, lo=np.full(3, -4.), hi=np.full(3, 8.))
+    assert inside.tolist() == [True, False, False]
+    with pytest.raises(ValueError, match='beta outside'):
+        model.query_charge_many(rho=np.array([4.]), look=np.array([[0., 0., 1.]]), lo=np.array([-4.]),
+                                hi=np.array([8.]), beta=np.array([1.5]))
 
 
 def test_changed_base_rejected(tmp_path):

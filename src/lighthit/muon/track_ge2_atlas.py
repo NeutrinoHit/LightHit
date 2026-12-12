@@ -116,9 +116,9 @@ Method
    (:func:`track_ge2_optics_match`).
 
 The rows hold :math:`\beta = 1`, the clock :math:`1/c`, one OM area and the
-wavelength nodes of the tables. The window :math:`|u| \le
-\sqrt{r_{max}^2 - \rho^2}` truncates the track: light from points beyond
-:math:`r_{max}` is left out, a stated truncation and no bound. The data
+wavelength nodes of the tables. The rows cover the window :math:`|u| \le
+\sqrt{r_{max}^2 - \rho^2}`, the points of the track within :math:`r_{max}`
+of the OM; the light of points beyond :math:`r_{max}` is not computed. The data
 bundle's atlas has 38 rows from 3.01 to 299 m; charge is validated on
 every interval, the time spectra from 14.7 m (``manifest.json``). Slower
 pieces take the correction of :mod:`lighthit.muon.ge2_charge_beta_atlas`.
@@ -152,7 +152,11 @@ __all__ = ["MANIFEST_SCHEMA", "ROW_BRACKET", "MIN_LOADED_ROWS", "RowBracket", "P
 #: Schema of ``manifest.json``.
 MANIFEST_SCHEMA = 'lighthit/track-ge2-disk-atlas/1'
 
-#: Rows of an interpolation (step 2): quadratic in :math:`\rho`.
+#: Rows of an interpolation (step 2): three-point Lagrange, quadratic in
+#: :math:`\rho`. The rows change smoothly with :math:`\rho` once :math:`u`
+#: is scaled by :math:`\rho_r/\rho`; the error of three points is of third
+#: order in the node spacing, and the builder checks it on every interval
+#: (``validation`` of ``manifest.json``).
 ROW_BRACKET = 3
 
 #: Fewest full rows the store keeps: one bracket.
@@ -390,7 +394,7 @@ class _ReadMeter:
         self.bytes += len(data)
         return data
 
-    def __getattr__(self, name: str):
+    def __getattr__(self, name: str) -> object:
         """Everything else from the wrapped stream."""
         return getattr(self.stream, name)
 
@@ -697,6 +701,7 @@ class DiskTrackGe2Atlas:
             if alignment != 'raw' and not charge_only and self.front_ns_per_m > 0:
                 # e^{i omega Delta_r(u)}, Delta_r(u) = T(u; rho) - T(u sigma_r; rho_r)
                 clock = float(self.metadata['clock_ns_per_m'])
+                # the window |u| <= reach; the light beyond it is not computed
                 reach = np.sqrt(max(0., float(self.metadata['radius_window_m'][1]) ** 2 - rho * rho))
                 for value, endpoint in ((value_start, start), (value_end, end)):
                     target = front_time(endpoint, radius_m=rho, low_m=-reach, high_m=reach, clock_ns_per_m=clock,
@@ -721,7 +726,8 @@ class DiskTrackGe2Atlas:
         look : (3,) array
             Unit :math:`\hat n`.
         u_start_m, u_end_m : float or array
-            :math:`u_s \ge u_e`, m.
+            :math:`u_s \ge u_e`, m; clamped to the radial window, and
+            the light of the part beyond the radial window is not computed.
         alignment : str
             ``"scaled"`` (:math:`\sigma_r` and the front shift), ``"front"``
             (the front shift only) or ``"raw"``.
@@ -756,7 +762,7 @@ class DiskTrackGe2Atlas:
         Parameters
         ----------
         impact_m, look, u_start_m, u_end_m, alignment, coefficient0_per_m
-            As in :meth:`segment`.
+            As in :meth:`segment`; the light of the part beyond the radial window is not computed.
         closest_time_ns : float
             Not used: the charge has no time.
 
@@ -790,7 +796,7 @@ class DiskTrackGe2Atlas:
         look : (N, 3) array
             Unit looks.
         u_start_m, u_end_m, closest_time_ns, coefficient0_per_m : (N,) arrays or floats
-            As in :meth:`segment`.
+            As in :meth:`segment`; the light of the part beyond the radial window is not computed.
         alignment : str
 
         Returns
@@ -827,6 +833,7 @@ class DiskTrackGe2Atlas:
         out = np.zeros((count, len(self.omega_per_ns)), complex)
         begin = np.clip(np.searchsorted(self.impact_nodes_m, rho) - 1, 0, max(0, len(self.impact_nodes_m) - ROW_BRACKET))
         clock = float(self.metadata['clock_ns_per_m'])
+        # r_max of the window; the light of points beyond it is not computed
         high = float(self.metadata['radius_window_m'][1])
         align = alignment != 'raw' and self.front_ns_per_m > 0
         # one bracket of three rows at a time
@@ -861,7 +868,7 @@ class DiskTrackGe2Atlas:
         Parameters
         ----------
         impact_m, u_start_m, u_end_m, coefficient0_per_m : arrays
-            Broadcast together, as in :meth:`segment_charge`.
+            Broadcast together, as in :meth:`segment_charge`; the light of the part beyond the radial window is not computed.
         look : (..., 3) array
             One unit look per piece.
         alignment : str
@@ -900,20 +907,23 @@ class DiskTrackGe2Atlas:
         packed = self.packed_charge
         result = charge_pairs(rho=rho.ravel().copy(), looks=directions.reshape(-1, 3), a=start.ravel().copy(),
                               b=end.ravel().copy(), density=density.ravel().copy(), nodes=self.impact_nodes_m,
-                              edge_offsets=packed.edge_offsets, panel_offsets=packed.panel_offsets,
-                              edges=packed.edges_m, coefficients=packed.coefficients, prefix=packed.prefix,
-                              lognorm=packed.log_normalization)
+                              rows=packed)
         return result.reshape(rho.shape)
 
 
+# called twice per row and pair inside charge_pairs; timed there.
 @njit(cache=True)
-def _charge_prefix_at(u, angular, row, edge_offsets, panel_offsets, edges, coefficients, prefix):
+def _charge_prefix_at(u: float, angular: np.ndarray, row: int, rows: PackedChargeRows) -> float:
     r""":math:`\sum_m f_m \tilde P^m_r(u)` at :math:`\omega = 0` from the packed rows, :math:`u` clamped (step 4)."""
+    edge_offsets = rows.edge_offsets
+    edges = rows.edges_m
+    coefficients = rows.coefficients
+    prefix = rows.prefix
     start = edge_offsets[row]
     stop = edge_offsets[row + 1]
     u = min(max(u, edges[start]), edges[stop - 1])
     local = min(max(np.searchsorted(edges[start:stop], u, side='right') - 1, 0), stop - start - 2)
-    panel = panel_offsets[row] + local
+    panel = rows.panel_offsets[row] + local
     edge = start + local
     xi = 2 * (u - edges[edge]) / (edges[edge + 1] - edges[edge]) - 1
     total = 0.
@@ -933,8 +943,11 @@ def _charge_prefix_at(u, angular, row, edge_offsets, panel_offsets, edges, coeff
     return total
 
 
+# 4.9 ms for 2,000 pairs of the bundle atlas at 10-12 m (one thread, 2026-12-12, loaded machine):
+# `NUMBA_NUM_THREADS=1 LIGHTHIT_DATA=... python scripts/time_atlas_batch.py`.
 @njit(cache=True)
-def charge_pairs(rho, looks, a, b, density, nodes, edge_offsets, panel_offsets, edges, coefficients, prefix, lognorm):
+def charge_pairs(rho: np.ndarray, looks: np.ndarray, a: np.ndarray, b: np.ndarray, density: np.ndarray,
+                 nodes: np.ndarray, rows: PackedChargeRows) -> np.ndarray:
     r"""All-time charge of N pieces from packed charge rows (step 4, compiled).
 
     .. math::
@@ -951,8 +964,8 @@ def charge_pairs(rho, looks, a, b, density, nodes, edge_offsets, panel_offsets, 
         Unit looks.
     nodes : (R,) array
         :math:`\rho_r`, m.
-    edge_offsets, panel_offsets, edges, coefficients, prefix, lognorm
-        :class:`PackedChargeRows` (``lognorm`` its ``log_normalization``).
+    rows : PackedChargeRows
+        The charge rows of the nodes.
 
     Returns
     -------
@@ -978,14 +991,10 @@ def charge_pairs(rho, looks, a, b, density, nodes, edge_offsets, panel_offsets, 
                 if other != position:
                     weight *= (radius - nodes[begin + other]) / (node - nodes[begin + other])
             scale = node / radius
-            difference = (_charge_prefix_at(u=a[pair] * scale, angular=angular, row=row, edge_offsets=edge_offsets,
-                                            panel_offsets=panel_offsets, edges=edges, coefficients=coefficients,
-                                            prefix=prefix)
-                          - _charge_prefix_at(u=b[pair] * scale, angular=angular, row=row, edge_offsets=edge_offsets,
-                                              panel_offsets=panel_offsets, edges=edges, coefficients=coefficients,
-                                              prefix=prefix))
+            difference = (_charge_prefix_at(u=a[pair] * scale, angular=angular, row=row, rows=rows)
+                          - _charge_prefix_at(u=b[pair] * scale, angular=angular, row=row, rows=rows))
             value += weight * difference
-            scale_log += weight * lognorm[row]
+            scale_log += weight * rows.log_normalization[row]
         output[pair] = value * np.exp(scale_log) * density[pair]
     return output
 
@@ -1100,6 +1109,8 @@ def write_example_atlas(directory: str | Path, *, radii_m: tuple = (4.0, 5.0, 6.
     :math:`[u_e, u_s]` inside the edges at the look :math:`\hat n` has the
     charge :math:`(u_s - u_e) \sum_m (m + 1) f_m(\hat n)` at every
     :math:`\rho` (the emission clock :math:`1/c` turns the higher frequencies).
+    The radii, frequencies, edges and the window :math:`[3, 12]` m are
+    example values.
 
     Parameters
     ----------

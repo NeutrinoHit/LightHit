@@ -16,7 +16,8 @@ def test_moving_phase_and_charge_analytic():
     a, b, t = 7.31, -3.27, 19.5
     expected = np.empty(3, complex)
     expected[0] = a - b
-    expected[1:] = (np.exp(-1j * omega[1:] * clock * a) - np.exp(-1j * omega[1:] * clock * b)) / (-1j * omega[1:] * clock)
+    phase = -1j * omega[1:] * clock
+    expected[1:] = (np.exp(phase * a) - np.exp(phase * b)) / phase
     expected *= np.exp(1j * omega * t)
     np.testing.assert_allclose(row.segment(a, b, closest_time_ns=t), expected, rtol=3e-12, atol=2e-12)
 

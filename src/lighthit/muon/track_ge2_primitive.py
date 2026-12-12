@@ -93,9 +93,9 @@ Method
 
    with the radial spline of the pack (:mod:`lighthit.ge2_kernel_store`)
    for :math:`t` inside the radial window :math:`[r_{min}, r_{max}]` of the
-   tables. A point outside the window contributes nothing: the window is a
-   truncation of the integral, stated with every result, never a bound on
-   the light beyond :math:`r_{max}`. Points closer than :math:`r_{min}` are
+   tables. A point outside the window contributes nothing to the
+   integral: the light of points beyond :math:`r_{max}` is not computed,
+   and every result says so through its window. Points closer than :math:`r_{min}` are
    refused, or with ``near_field=True`` take the table at :math:`r_{min}`
    along the same directions (:mod:`lighthit.near_field`).
 3. **Emission clock.** The emitter at :math:`u` passes at
@@ -159,7 +159,8 @@ from scipy.special import eval_legendre
 from .._directional_numba import real_harmonics_full_into, wigner_d_into, wigner_start_norms
 from ..constants import C_VACUUM_M_PER_NS
 
-__all__ = ["MONOMIALS", "CANDIDATE_COSINES", "CANDIDATE_AZIMUTHS", "PANEL_ORDER", "MAX_PANEL_M", "ASINH_STEP",
+__all__ = ["MONOMIALS", "CANDIDATE_COSINES", "CANDIDATE_AZIMUTHS", "RADIAL_ROUNDOFF", "PANEL_ORDER", "MAX_PANEL_M",
+           "ASINH_STEP",
            "PanelPrimitive", "SegmentPrimitive", "legendre_panel_primitive", "panel_points", "cone_harmonics",
            "ConePointResponse", "cone_point_evaluator", "cone_many_looks", "look_polynomials",
            "orientation_basis_looks", "track_ge2_axial_edges", "build_track_ge2_orientation_row",
@@ -172,10 +173,16 @@ MONOMIALS = 10
 #: :math:`n_z` from -1 to 1 times :data:`CANDIDATE_AZIMUTHS` azimuths from 0
 #: to :math:`\pi`. Any set whose monomial matrix has rank 10 works; the looks
 #: of the data bundle's atlas come from this one (condition number of
-#: :math:`M` 27.0, ``tests/test_track_ge2_primitive.py``). Not scanned:
+#: :math:`M` 26.96, ``tests/test_track_ge2_primitive.py``). Not scanned:
 #: a new set needs a new atlas (``docs/muon-ge2.md``, "Numbers to measure").
 CANDIDATE_COSINES = 21
 CANDIDATE_AZIMUTHS = 25
+
+#: Relative roundoff of a distance :math:`\sqrt{\rho^2 + u^2}` against
+#: :math:`r_{min}`: ``np.hypot`` is within one ulp, at most
+#: :math:`\epsilon r`, and the product :math:`r_{min}(1 - \cdot)` rounds
+#: once more; a point at :math:`r_{min}` passes with :math:`2\epsilon`.
+RADIAL_ROUNDOFF = 2 * np.finfo(float).eps
 
 #: Gauss-Legendre order :math:`p` of the panels of :class:`SegmentPrimitive`
 #: by default: exact for a Legendre series of degree 7 per panel. The data
@@ -280,7 +287,7 @@ def legendre_panel_primitive(values: np.ndarray, edges_m: np.ndarray, order: int
     """
     nodes, _ = leggauss(order)
     half = np.diff(np.asarray(edges_m, float)) / 2
-    # a_k = V^{-1} v_k on every panel
+    # a_{kn} = sum_i (V^{-1})_{ni} v(xi_i) on every panel k
     coefficients = np.einsum('ab,pbf->paf', np.linalg.inv(legvander(nodes, order - 1)), values)
     # G_k(xi) = h_k int_{-1}^{xi}: integrate, then remove the value at xi = -1
     integrated = np.stack([legint(c, axis=0) for c in coefficients]) * half[:, None, None]
@@ -407,9 +414,8 @@ class SegmentPrimitive:
         Parameters
         ----------
         u_start_m, u_end_m : float or array
-            :math:`u_s \ge u_e`, m; clamped to the edges, so the part of a
-            piece beyond the radial window is left out (a truncation, never
-            a proof of zero light there).
+            :math:`u_s \ge u_e`, m; clamped to the edges, and the light of
+            the part of a piece beyond the radial window is not computed.
         closest_time_ns : float or array
             :math:`t_c`, ns.
         coefficient0_per_m : float or array
@@ -541,7 +547,7 @@ class ConePointResponse:
         low, high = self.radial_window_m
         impact = self.impact_m
         u = np.asarray(u, float)
-        if not self.near_field and impact < low and np.any(np.hypot(impact, u) < low * (1 - 1e-12)):
+        if not self.near_field and impact < low and np.any(np.hypot(impact, u) < low * (1 - RADIAL_ROUNDOFF)):
             raise ValueError('track point closer than the validated radial minimum')
         if self.backend == 'fused-looks':
             result = cone_many_looks(
@@ -610,9 +616,9 @@ def cone_point_evaluator(bundle: dict, *, impact_m: float, look: np.ndarray, alp
         ``"generic"`` (the reference) or ``"fused-looks"``.
     source_harmonics : (B, L + 1) array, optional
         Replaces :math:`h_{b\ell}` (with the :math:`\lambda^{-2}`): signed
-        linear modes such as the :math:`\beta` modes of
-        :mod:`lighthit.muon.ge2_beta_response`, not a physical cone; the
-        caller owns their normalisation.
+        linear modes, such as the :math:`\beta` modes of
+        :mod:`lighthit.muon.ge2_beta_response`; the caller owns their
+        normalisation.
     near_field : bool
         Points closer than :math:`r_{min}` take the table at
         :math:`r_{min}` (``fused-looks`` only).
@@ -674,6 +680,8 @@ def cone_point_evaluator(bundle: dict, *, impact_m: float, look: np.ndarray, alp
                              start_norm=wigner_start_norms(int(bundle['acceptance_degree'])))
 
 
+# 8.2 ms for 1,000 points at the ten basis looks, 64 frequencies, two wavelength nodes
+# (one thread, 2026-12-12, loaded machine): `NUMBA_NUM_THREADS=1 LIGHTHIT_DATA=... python scripts/time_atlas_batch.py`.
 @njit(cache=True, nogil=True)
 def cone_many_looks(impact, u, looks, harmonics, weights, alpha, pair_lambda, pair_mu, log_r, coefficients,
                     absorption, velocity, omega, flight, start_norm, max_out, radial_low, radial_high,
@@ -974,7 +982,7 @@ def uniform_ge2_bundle(*, absorption_per_m: np.ndarray, speed_m_per_ns: np.ndarr
     degree, acceptance_degree : int
         :math:`L_s` and :math:`L_A` of the bundle.
     radial_window_m : (float, float)
-        :math:`(r_{min}, r_{max})`, m.
+        :math:`(r_{min}, r_{max})`, m; the default is an example window.
 
     Returns
     -------

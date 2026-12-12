@@ -100,13 +100,21 @@ __all__ = ["SCHEMA", "RADIAL_NODES", "NEGLIGIBLE_RADIAL_WEIGHT", "FirstChargeBet
 #: Schema of the file of the mode.
 SCHEMA = 'lighthit/first-charge-beta/1'
 
-#: Radius nodes of the interpolation (step 3): quadratic in :math:`\rho`.
+#: Radius nodes of the interpolation (step 3): three-point Lagrange, quadratic
+#: in :math:`\rho`, the same bracket as the order :math:`\ge 2` atlas
+#: (:data:`lighthit.muon.track_ge2_atlas.ROW_BRACKET`). The interpolation
+#: error of :math:`\ln q` is of third order in the node spacing; the builder
+#: checks it on every interval (``docs/build-receiver-bundle.md``).
 RADIAL_NODES = 3
 
 #: A node whose Lagrange weight is at most this is not asked for a positive
-#: charge (step 3). Not derived: chosen as a roundoff guard; at a node the
-#: other weights are exactly 0 (``docs/muon-ge2.md``, "Numbers to measure").
-NEGLIGIBLE_RADIAL_WEIGHT = 1e-14
+#: charge (step 3). A node of non-positive charge enters the sum as
+#: :math:`L_j \ln(\text{tiny})`, :math:`\text{tiny}` the smallest normal
+#: float, and changes :math:`q` by the factor
+#: :math:`e^{L_j \ln \text{tiny}}`; for
+#: :math:`|L_j| \le \epsilon/|\ln \text{tiny}|` that factor is 1 within
+#: :math:`\epsilon`. At a node the other weights are exactly 0.
+NEGLIGIBLE_RADIAL_WEIGHT = np.finfo(float).eps / abs(np.log(np.finfo(float).tiny))
 
 
 def yield_ratio(beta: np.ndarray, yield_slope: float) -> np.ndarray:
@@ -218,8 +226,8 @@ class FirstChargeBetaAtlas:
         >>> import tempfile
         >>> with tempfile.TemporaryDirectory() as directory:
         ...     model = example_first_beta_atlas(directory)
-        ...     inside = model.supports_many(np.array([4.0, 4.0, 4.0]), np.array([0.999, 0.998, 1.0]),
-        ...                                  np.array([-4.0, -4.0, 0.0]), np.array([8.0, 8.0, 0.01]))
+        ...     inside = model.supports_many(rho=np.array([4.0, 4.0, 4.0]), beta=np.array([0.999, 0.998, 1.0]),
+        ...                                  lo=np.array([-4.0, -4.0, 0.0]), hi=np.array([8.0, 8.0, 0.01]))
         >>> inside.tolist()
         [True, False, False]
         """
@@ -281,8 +289,10 @@ class FirstChargeBetaAtlas:
         >>> import tempfile
         >>> with tempfile.TemporaryDirectory() as directory:
         ...     model = example_first_beta_atlas(directory)
-        ...     args = (np.array([7.0]), np.array([[0.0, 0.0, 1.0]]), np.array([-7.0]), np.array([14.0]))
-        ...     ratio = model.query_charge_many(*args, np.array([0.999])) / model.query_charge_many(*args, np.array([1.0]))
+        ...     piece = dict(rho=np.array([7.0]), look=np.array([[0.0, 0.0, 1.0]]), lo=np.array([-7.0]),
+        ...                  hi=np.array([14.0]))
+        ...     ratio = (model.query_charge_many(**piece, beta=np.array([0.999]))
+        ...              / model.query_charge_many(**piece, beta=np.array([1.0])))
         >>> s = 1 / 0.999**2 - 1
         >>> bool(np.isclose(ratio[0], yield_ratio(0.999, 0.8) * (1 + 0.2 * s), rtol=1e-12))
         True
@@ -337,7 +347,9 @@ def example_first_beta_atlas(directory: str | Path) -> FirstChargeBetaAtlas:
     :math:`Q_L(r, x) = A(r)(x - x_0)`, :math:`A(r) = e^{-0.1r - 0.002r^2}`;
     :math:`\ln A` is quadratic in :math:`r`, so the radial interpolation is
     exact, and a piece :math:`[-\rho, 2\rho]` has the charge :math:`3A(\rho)`.
-    :math:`Y' = 0.8`, :math:`\beta_a = 0.999`.
+    :math:`Y' = 0.8`, :math:`\beta_a = 0.999`. The radii, :math:`A(r)`,
+    :math:`Y'`, :math:`\beta_a` and ``minimum_span_over_rho`` = 0.05 are
+    example values.
 
     Parameters
     ----------
@@ -353,8 +365,8 @@ def example_first_beta_atlas(directory: str | Path) -> FirstChargeBetaAtlas:
     >>> import tempfile
     >>> with tempfile.TemporaryDirectory() as directory:
     ...     model = example_first_beta_atlas(directory)
-    ...     charge = model.query_charge_many(np.array([7.0]), np.array([[0.6, 0.0, 0.8]]), np.array([-7.0]),
-    ...                                      np.array([14.0]), np.array([1.0]))
+    ...     charge = model.query_charge_many(rho=np.array([7.0]), look=np.array([[0.6, 0.0, 0.8]]),
+    ...                                      lo=np.array([-7.0]), hi=np.array([14.0]), beta=np.array([1.0]))
     >>> bool(np.isclose(charge[0], 3 * np.exp(-0.7 - 0.002 * 49), rtol=1e-12))
     True
     """

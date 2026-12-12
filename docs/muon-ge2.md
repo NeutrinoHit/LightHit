@@ -52,7 +52,7 @@ sum of ten rows. The atlas keeps these rows at nodes `rho_r`, divided by
 the look-averaged charge `N_r`; a query mixes the three rows around `rho`
 with Lagrange weights, at `u rho_r / rho`, shifted by the arrival of the
 front. The ends of a piece are clamped to the radial window of the tables;
-the light beyond it is cut and not bounded.
+the light of the part of a piece beyond the window is not computed.
 
 ## Beta < 1
 
@@ -93,21 +93,27 @@ gives 4.5538 pe against 4.551 pe of direct order 1; the bins of 1 ns differ by
 
 ## Numbers to measure
 
-The tolerances of roundoff are derived in the docstrings of their constants
-(`CLOCK_ULPS`). The numbers below need a measurement or a scan; each keeps
-its value until it is done, and a new value is taken only if the golden
-cases stay bit for bit.
+Derived in the docstrings of their constants: `CLOCK_ULPS`, `RADIAL_ROUNDOFF`
+and `NEGLIGIBLE_RADIAL_WEIGHT` (roundoff), `ROW_BRACKET` and `RADIAL_NODES`
+(three-point Lagrange in `rho`), `NO_OM_THRESHOLD_PE` (a finite threshold no
+charge reaches). The defaults of `uniform_ge2_bundle`, `write_example_atlas`,
+`example_beta_atlas` and `example_first_beta_atlas` are example values of the
+tests and the notebook.
 
-| Number | Where | Measurement |
+The numbers below need a measurement or a scan; each keeps its value until it
+is done, and a new value is taken only if the golden cases stay bit for bit.
+`scripts/measure_muon_ge2.py` runs each scan on the data bundle
+(`NUMBA_NUM_THREADS=1 LIGHTHIT_DATA=... python scripts/measure_muon_ge2.py <scan>`)
+and prints a table of the number against its error.
+
+| Number | Where | Scan and command |
 |---|---|---|
-| `PANEL_ORDER` = 8, `MAX_PANEL_M` = 4.0, `ASINH_STEP` = 0.15 | `track_ge2_primitive.py` | charge and spectrum of the five cuts of the builder against panels of half the size and order 14 (the builder's reference), over the radius nodes |
-| `CANDIDATE_COSINES` = 21, `CANDIDATE_AZIMUTHS` = 25 | `track_ge2_primitive.py` | condition number of the look matrix (26.96 now) over sets of cosines and azimuths; a new set needs a new atlas |
-| relative radial roundoff 1e-12 | `track_ge2_primitive.py` (`ConePointResponse`) | the largest relative roundoff of `hypot(rho, u)` against `r_min` over the panel nodes of the bundle rows |
-| `TAIL_CELL_M` = 0.25, `TAIL_AZIMUTHAL_DEGREE` = 4, `TAIL_TIME_STEP_NS` = 0.02, `TAIL_RADIAL_TOLERANCE_PE` = 1e-4 | `ge2_beta_response.py` | order >= 2 of the stopping tail of the golden muons with each halved |
-| threshold 1e100 pe | `ge2_beta_response.py` (`transport_ge2_tail_batch`) | stands for "no OM"; the golden muons with `inf` in its place |
-| `NEGLIGIBLE_RADIAL_WEIGHT` = 1e-14 | `first_charge_beta_atlas.py` | the smallest Lagrange weight that changes a query of the golden muons |
-| `minimum_span_over_rho` = 0.05 | `tools/tables/build_first_beta_charge.py` | error of the mode against direct order 1 on short cuts, over the span |
-| `RESIDUAL_CLOCK_NS` = 1e-3, `PHYSICAL_RTOL` = 1e-10 | `first_time_beta.py`, also `universal_primary.py` | the largest clock residual of the pieces of the golden muons against the bin width; the roundoff of `c2 = -c0/beta^2` of Geant4 pieces |
-| `MOMENT_DEFECT_TOLERANCE` = 1e-7 | `response_cubature.py` | the largest moment defect of the HiGHS vertex over the bundle rule and its charge error |
+| `PANEL_ORDER` = 8, `MAX_PANEL_M` = 4.0, `ASINH_STEP` = 0.15 | `track_ge2_primitive.py` | charge and spectrum of the five cuts of the builder against panels of half the size and order 14, at the radius nodes: `measure_muon_ge2.py panels --orders 6 8 10 12 --max-panel 2 4 8 --asinh-step 0.075 0.15 0.3` |
+| `CANDIDATE_COSINES` = 21, `CANDIDATE_AZIMUTHS` = 25 | `track_ge2_primitive.py` | condition number of the look matrix (26.96 now) over the candidate grids; a new set needs a new atlas: `measure_muon_ge2.py looks --cosines 11 21 41 --azimuths 13 25 49` |
+| `TAIL_CELL_M` = 0.25, `TAIL_AZIMUTHAL_DEGREE` = 4, `TAIL_TIME_STEP_NS` = 0.02, `TAIL_RADIAL_TOLERANCE_PE` = 1e-4 | `ge2_beta_response.py` | order >= 2 of the stopping tail of the golden muons with each halved and doubled: `measure_muon_ge2.py tail --case muon-300GeV --factors 0.5 1 2` |
+| `minimum_span_over_rho` = 0.05 | `tools/tables/build_first_beta_charge.py` | error of the mode against direct order 1 on short cuts: `measure_muon_ge2.py first-span --spans 0.01 0.02 0.05 0.1 0.2` |
+| `RESIDUAL_CLOCK_NS` = 1e-3 | `first_time_beta.py` | largest clock residual of the pieces of the golden muons and the bin error it causes: `measure_muon_ge2.py clock-residual --case muon-300GeV --case muon-1TeV` |
+| `PHYSICAL_RTOL` = 1e-10 | `first_time_beta.py` | largest relative roundoff of `-c2 beta^2 - c0` of the Geant4 pieces of the golden muons: `measure_muon_ge2.py physical --case muon-300GeV --case muon-1TeV` |
+| `MOMENT_DEFECT_TOLERANCE` = 1e-7 | `response_cubature.py` | largest moment defect of the HiGHS vertex and the charge error of the bundle rule: `measure_muon_ge2.py cubature --ranks 16 20 24 28` |
 
 Classes and calls of the modules: [diagrams/muon.md](diagrams/muon.md).

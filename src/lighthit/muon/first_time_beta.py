@@ -37,7 +37,7 @@ Method
 ------
 1. **Anchors** (:class:`FirstTimeBetaAtlas`): ``first-time-beta.json``
    lists the anchor atlases with their SHA-256; each records its
-   :math:`\beta` and clock speed :math:`\beta c` (within 64 ulp).
+   :math:`\beta` and clock speed :math:`\beta c` (within :data:`CLOCK_ULPS` ulp).
 2. **Between anchors** (:meth:`FirstTimeBetaAtlas.query`, the reference;
    :meth:`FirstTimeBetaAtlas.query_many` in the compiled order-1 kernel): for
    :math:`\beta_k \le \beta \le \beta_{k+1}`,
@@ -80,14 +80,18 @@ import numpy as np
 from ..constants import C_VACUUM_M_PER_NS
 from .track_first_atlas import TrackFirstAtlasStore
 
-__all__ = ["SCHEMA", "CLOCK_ULPS", "RESIDUAL_CLOCK_NS", "PHYSICAL_RTOL", "TimeBetaQuery", "TimePart",
+__all__ = ["SCHEMA", "CLOCK_ULPS", "RESIDUAL_CLOCK_NS", "PHYSICAL_RTOL", "AnchorBracket", "TimeBetaQuery", "TimePart",
            "FirstTimeBetaAtlas", "radial_time_origin", "supported_time_part"]
 
 #: Schema of ``first-time-beta.json``.
 SCHEMA = 'lighthit/first-time-beta/1'
 
-#: Tolerance of the clock speed of an anchor, ulp of :math:`\beta c` (step 1): roundoff of the stored speed.
-CLOCK_ULPS = 64
+#: Tolerance of the clock speed of an anchor, ulp of :math:`\beta c` (step 1).
+#: The builder stores :math:`\beta c` rounded once and the check rounds the
+#: same product once: each is within half an ulp of the exact value, so
+#: they differ by at most one ulp, and one ulp is at most
+#: :math:`\epsilon\,\beta c`. The anchors of the data bundle agree to 0 ulp.
+CLOCK_ULPS = 1
 
 #: Largest time error at the ends of a piece from its clock (step 3), ns.
 #: Not derived: the bins are 1 ns or wider (``docs/muon-ge2.md``, "Numbers
@@ -97,6 +101,20 @@ RESIDUAL_CLOCK_NS = 1e-3
 #: Relative tolerance of :math:`-c_2\beta^2 = c_0` (step 3): roundoff of
 #: the source fit. Not derived (``docs/muon-ge2.md``, "Numbers to measure").
 PHYSICAL_RTOL = 1e-10
+
+
+class AnchorBracket(NamedTuple):
+    r"""The anchors around :math:`\beta` (step 2).
+
+    Attributes
+    ----------
+    below : int or int array
+        :math:`k`, the anchor at or below :math:`\beta` (the last but one at most).
+    weight : float or array
+        :math:`w = (s - s_k)/(s_{k+1} - s_k)`, :math:`s = 1/\beta^2 - 1`.
+    """
+    below: int | np.ndarray
+    weight: float | np.ndarray
 
 
 class TimeBetaQuery(NamedTuple):
@@ -260,13 +278,13 @@ class FirstTimeBetaAtlas:
         for store in self.stores:
             store.validate_kernel(kernel)
 
-    def _bracket(self, beta: float | np.ndarray) -> tuple:
+    def _bracket(self, beta: float | np.ndarray) -> AnchorBracket:
         r"""Anchor :math:`k` below :math:`\beta` and the weight :math:`w = (s - s_k)/(s_{k+1} - s_k)` (step 2)."""
         k = np.clip(np.searchsorted(self.beta, beta, side='right') - 1, 0, len(self.beta) - 2)
         s = 1 / beta**2 - 1
         s_low = 1 / self.beta[k]**2 - 1
         s_high = 1 / self.beta[k + 1]**2 - 1
-        return k, (s - s_low) / (s_high - s_low)
+        return AnchorBracket(below=k, weight=(s - s_low) / (s_high - s_low))
 
     def supports(self, rho: float, beta: float, lo: float, hi: float) -> bool:
         r"""True when :math:`\beta`, :math:`\rho` and the piece lie inside every anchor (step 2).
