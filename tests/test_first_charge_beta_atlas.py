@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 from lighthit.muon.first_charge_beta_atlas import FirstChargeBetaAtlas
-from lighthit.muon.track_first_primitive import orientation_nodes
+from lighthit.muon.track_first_atlas import orientation_nodes
 
 
 def analytic_model(tmp_path):

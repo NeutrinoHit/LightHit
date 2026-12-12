@@ -3,7 +3,7 @@
 
 Run with NUMBA_NUM_THREADS=OPENBLAS_NUM_THREADS=OMP_NUM_THREADS=1.
 Compares at matched spectral quadrature; nine-node saved original-step controls
-are kept separate from improved-spectrum current-one-metre controls.
+are kept separate from the one-metre polyline controls (``max_length_m=1``).
 """
 import paths  # inputs and outputs: scripts/shower_basis/paths.py
 import argparse
@@ -25,8 +25,8 @@ def main():
     import lighthit as lh
     import ntsim, numba
     from ntsim.LightTransport import bgvd_model_from_ntsim
-    from lighthit.muon.muon_integral import order1_integrals, fit_track_integrals
-    from lighthit.muon.primary_polyline import fit_primary_polyline
+    from lighthit.muon.muon_integral import order1_integrals
+    from lighthit.muon.primary_polyline import PrimaryPolylineConfig, fit_primary_polyline
     if numba.get_num_threads() != 1:
         parser.error('set NUMBA_NUM_THREADS=1')
     source_path = paths.muon_source(args.energy)
@@ -51,12 +51,13 @@ def main():
     start=perf_counter(); cpu=process_time()
     fit = fit_primary_polyline(source,phase_indices=model.medium.phase_index)
     fit_timing=dict(wall_seconds=perf_counter()-start,cpu_seconds=process_time()-cpu)
-    current=fit_track_integrals(source,max_length_m=1.,phase_indices=model.medium.phase_index)
+    current=fit_primary_polyline(source,config=PrimaryPolylineConfig(max_length_m=1.),phase_indices=model.medium.phase_index)
     args.output.mkdir(parents=True,exist_ok=True)
     np.savez_compressed(args.output/'fit.npz',ranges=fit.ranges,**{
         k:getattr(fit.elements,k) for k in ('start_m','direction','length_m','coefficient0','coefficient2','beta','start_ns','end_ns','row_index','uid')})
     report=dict(energy_GeV=args.energy,source_sha256=source_hash,receiver_indices=ids.tolist(),
-        fit=fit.diagnostics,fit_timing=fit_timing,current_one_metre_pieces=len(current.elements),threads=1,
+        fit=dict(pieces=len(fit.elements),connected_runs=fit.connected_runs,original_elements=fit.original_elements,
+            **{name:fit.largest(name) for name in ('position_m','time_ns','direction_rms_rad','beta_range')}),fit_timing=fit_timing,current_one_metre_pieces=len(current.elements),threads=1,
         physical_spectral_convergence_certified=False,cases=[])
     previous_response = None
     for nodes in (args.composite_orders or args.wavelength_nodes):
@@ -64,7 +65,7 @@ def main():
             cache_directory=str(paths.RTE_CACHE.path()),cache_policy='require'))
         if args.composite_orders:
             from bgvd_model import OpticalModule
-            from lighthit.muon.primary_polyline import primary_spectral_quadrature
+            from lighthit.muon.optics_contract import primary_spectral_quadrature
             kernel.wavelength=primary_spectral_quadrature(model.medium,model.detector,order=nodes,
                 efficiency_knots_nm=np.r_[OpticalModule.eff_wavelengths, OpticalModule.transmission_wavelengths])
         config=lh.PromptConfig(element_method='segment',screen=False)

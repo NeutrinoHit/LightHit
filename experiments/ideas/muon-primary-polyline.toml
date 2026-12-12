@@ -13,10 +13,14 @@ inputs = [
 regenerated 300 and 3000 GeV muons (same generator and seed as benchmark_long_muon.py generate; analyze_muon_secondaries.py --capture-source confirmed identical steps)
 """,
 ]
-notes = []
+notes = [
+  """
+Since 2026-12-12 the one-metre control of benchmark_primary_polyline.py is fit_primary_polyline with max_length_m=1 (fit_track_integrals deleted); the result below used fit_track_integrals with 1 m pieces.
+""",
+]
 
 [code]
-modules = ["lighthit.muon.primary_polyline", "lighthit.muon.muon_integral"]
+modules = ["lighthit.muon.primary_polyline", "lighthit.muon.optics_contract", "lighthit.muon.muon_integral"]
 functions = ["fit_primary_polyline", "primary_spectral_quadrature", "order1_integrals"]
 options = []
 scripts = ["scripts/shower_basis/benchmark_primary_polyline.py"]

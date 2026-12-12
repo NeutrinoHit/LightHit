@@ -39,7 +39,8 @@ def main():
     import lighthit as lh,ntsim,numba
     from ntsim.LightTransport import bgvd_model_from_ntsim
     from lighthit.muon.universal_primary import subset_kernel
-    from lighthit.muon.primary_polyline import fit_primary_polyline,primary_spectral_quadrature
+    from lighthit.muon.primary_polyline import fit_primary_polyline
+    from lighthit.muon.optics_contract import primary_spectral_quadrature
     from lighthit.muon.muon_integral import order1_integrals
     from lighthit.prompt import PromptConfig
     if numba.get_num_threads()!=1:p.error('single Numba thread required')

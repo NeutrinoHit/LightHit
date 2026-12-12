@@ -17,8 +17,9 @@ from lighthit.constants import C_VACUUM_M_PER_NS
 def whole_primary_check(kernel,elements,detector,om,energy,atlas_path,tail_budget=0.,audit_omitted=False):
     """Complete primary: cached local interiors plus explicit direct tails."""
     from copy import copy
-    from lighthit.muon.track_first_primitive import TrackFirstAtlas,first_scattering_segment_bounds
-    from lighthit.muon.primary_polyline import primary_spectral_quadrature
+    from lighthit.muon.track_first_atlas import TrackFirstAtlas
+    from lighthit.muon.track_first_bounds import first_scattering_segment_bounds
+    from lighthit.muon.optics_contract import primary_spectral_quadrature
     from lighthit.muon.muon_integral import order1_integrals
     from lighthit.sources import SpectralLightElements
     from lighthit.prompt import PromptConfig
@@ -154,7 +155,7 @@ def main():
     import ntsim,numba,lighthit as lh
     from ntsim.LightTransport import bgvd_model_from_ntsim
     from lighthit.muon.primary_polyline import fit_primary_polyline
-    from lighthit.muon.track_first_primitive import build_track_first_primitive
+    from lighthit.muon.track_first_primitive import build_track_first_rows
     from probe_positive_map_screen import read_source
     if numba.get_num_threads()!=1: p.error('NUMBA_NUM_THREADS=1 required')
     if (args.output/'report.json').exists(): p.error('choose a new output folder')
@@ -197,11 +198,11 @@ def main():
     t=np.unique(np.r_[-10.,np.arange(max(-9.,front-2.),split,args.time_step),np.arange(split,901.,2.),900.])
     # Explicit warmup distinguishes build cost from first-use JIT compilation.
     start=perf_counter()
-    warm=build_track_first_primitive(kernel,rho_m=rho,orientation=orientation,beta=beta,speed_m_per_ns=speed,
-        u_edges_m=[root-.01,root+.01],tau_edges_ns=t)
+    warm=build_track_first_rows(kernel,rho_m=rho,orientations=[orientation],beta=beta,speed_m_per_ns=speed,
+        u_edges_m=[root-.01,root+.01],tau_edges_ns=t)[0]
     warmup=perf_counter()-start
-    row=build_track_first_primitive(kernel,rho_m=rho,orientation=orientation,beta=beta,speed_m_per_ns=speed,
-        u_edges_m=u,tau_edges_ns=t)
+    row=build_track_first_rows(kernel,rho_m=rho,orientations=[orientation],beta=beta,speed_m_per_ns=speed,
+        u_edges_m=u,tau_edges_ns=t)[0]
     intervals=[(max(-extent,root-30.7),min(extent,root+42.3)),
                (max(-extent,root-7.3),min(extent,root+4.7)),
                (max(-extent,root+15.1),min(extent,root+90.3))]
@@ -211,8 +212,8 @@ def main():
     tests=[]
     for i,(lo,hi) in enumerate(intervals):
         edges=np.arange(-5.,806.,5.)+.37*i
-        control=build_track_first_primitive(kernel,rho_m=rho,orientation=orientation,beta=beta,speed_m_per_ns=speed,
-            u_edges_m=[lo,hi],tau_edges_ns=edges)
+        control=build_track_first_rows(kernel,rho_m=rho,orientations=[orientation],beta=beta,speed_m_per_ns=speed,
+            u_edges_m=[lo,hi],tau_edges_ns=edges)[0]
         q,b=row.query(lo,hi,edges)
         qr,br=control.charge_cells[0],control.bins_cells[0]
         tests.append(dict(u_m=[lo,hi],time_shift_ns=.37*i,charge=q,reference_charge=qr,
@@ -234,8 +235,8 @@ def main():
         radial_rows=[]
         xgrid=np.unique(np.r_[-8.5,(u/rho)[(u/rho>-8.5)&(u/rho<8.5)],8.5])
         for radius in [25.,30.,35.]:
-            radial_rows.append(build_track_first_primitive(kernel,rho_m=radius,orientation=orientation,
-                beta=beta,speed_m_per_ns=speed,u_edges_m=xgrid*radius,tau_edges_ns=t*radius/rho))
+            radial_rows.append(build_track_first_rows(kernel,rho_m=radius,orientations=[orientation],
+                beta=beta,speed_m_per_ns=speed,u_edges_m=xgrid*radius,tau_edges_ns=t*radius/rho)[0])
         lower,upper=radial_rows[:2]
         r0,r1=lower.metadata['rho_m'],upper.metadata['rho_m']
         w=(rho-r0)/(r1-r0)
@@ -247,8 +248,8 @@ def main():
             q0,b0=lower.query(lo*r0/rho,hi*r0/rho,edges*r0/rho)
             q1,b1=upper.query(lo*r1/rho,hi*r1/rho,edges*r1/rho)
             # Independent direct finite-segment reference, preserving actual bins.
-            control=build_track_first_primitive(kernel,rho_m=rho,orientation=orientation,beta=beta,
-                speed_m_per_ns=speed,u_edges_m=[lo,hi],tau_edges_ns=edges)
+            control=build_track_first_rows(kernel,rho_m=rho,orientations=[orientation],beta=beta,
+                speed_m_per_ns=speed,u_edges_m=[lo,hi],tau_edges_ns=edges)[0]
             qr,br=control.charge_cells[0],control.bins_cells[0]
             out={}
             for mode,qv,bv in [('linear',(1-w)*q0+w*q1,(1-w)*b0+w*b1),
@@ -264,7 +265,7 @@ def main():
             amplitude_note='global row amplitude; same factor for every source interval/time bin; source additivity preserved')
     atlas=None
     if args.orientation_atlas:
-        from lighthit.muon.track_first_primitive import build_track_first_atlas
+        from lighthit.muon.track_first_atlas import build_track_first_atlas
         xgrid=np.unique(np.r_[-8.5,(u/rho)[(u/rho>-8.5)&(u/rho<8.5)],8.5])
         atlas=build_track_first_atlas(kernel,radii_m=[25.,30.,35.],x_edges=xgrid,
             time_over_rho_edges=t/rho,beta=beta,speed_m_per_ns=speed,
@@ -274,8 +275,8 @@ def main():
         for look in [orientation,extra_look]:
             for i,(lo,hi) in enumerate(intervals):
                 edges=np.arange(-5.,806.,5.)+.37*i
-                control=build_track_first_primitive(kernel,rho_m=rho,orientation=look,beta=beta,
-                    speed_m_per_ns=speed,u_edges_m=[lo,hi],tau_edges_ns=edges)
+                control=build_track_first_rows(kernel,rho_m=rho,orientations=[look],beta=beta,
+                    speed_m_per_ns=speed,u_edges_m=[lo,hi],tau_edges_ns=edges)[0]
                 qr,br=control.charge_cells[0],control.bins_cells[0]
                 entry=dict(orientation=look.tolist(),u_m=[lo,hi],reference_charge=qr,
                     reference_cpu_s=control.metadata['build_cpu_s'])

@@ -28,7 +28,7 @@ def direct_response(kernel,rho,looks,beta,speed,lo,hi,edges):
     from dataclasses import replace
     from lighthit.sources import SpectralLightElements
     from lighthit.muon.muon_integral import order1_integrals
-    from lighthit.muon.primary_polyline import primary_spectral_quadrature
+    from lighthit.muon.optics_contract import primary_spectral_quadrature
     local=copy(kernel);d=kernel.detector;n=len(looks)
     local.detector=replace(d,positions_m=np.tile([rho,0.,0.],(n,1)),orientations=looks,
         effective_area_m2=np.repeat(d.effective_area_m2[:1],n),
@@ -55,8 +55,9 @@ def main():
     import sys
     sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools" / "tables"))
     from build_track_first_atlas import optical_kernel
-    from lighthit.muon.track_first_primitive import build_track_first_rows,TrackFirstAtlasStore
-    from lighthit.muon.primary_polyline import primary_spectral_quadrature
+    from lighthit.muon.track_first_primitive import build_track_first_rows
+    from lighthit.muon.track_first_atlas import TrackFirstAtlasStore
+    from lighthit.muon.optics_contract import primary_spectral_quadrature
     from lighthit.prompt import spectral_tables
     if numba.get_num_threads()!=1:p.error('NUMBA_NUM_THREADS=1 required')
     if (args.output/'report.json').exists():p.error('choose unused output')

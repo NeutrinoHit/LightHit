@@ -1,9 +1,10 @@
-"""Lazy universal cache IO is independent of detector/event geometry."""
+"""The order-1 atlas: looks, interpolation in rho, x and y, the disk store and its lazy rows."""
 from pathlib import Path
 import json,hashlib
 import numpy as np
 import pytest
-from lighthit.muon.track_first_primitive import TrackFirstAtlasStore,orientation_nodes
+from lighthit.muon.track_first_atlas import (TrackFirstAtlasStore, orientation_nodes, prefix_difference,
+                                             radius_bracket, radius_mix, source_cells)
 
 
 def store_files(folder):
@@ -71,31 +72,6 @@ def test_causal_zero_extension_precedes_stored_time_axis_without_late_extrapolat
         store.query(2.5,[0.,0.,1.],-1.,1.,[-100.,100.])
 
 
-def test_optical_hash_ignores_geometry_but_detects_qe_and_area_changes():
-    from types import SimpleNamespace
-    from copy import copy
-    from lighthit.muon.track_first_primitive import track_first_optical_contract
-    def sample(w):
-        return {key:np.full_like(w,value) for key,value in dict(absorption_per_m=.05,
-            scattering_per_m=.015,phase_index=1.34,group_index=1.37).items()}
-    def efficiency(w):return np.ones_like(w)
-    efficiency.wavelength_knots_nm=np.array([350.,450.,610.])
-    detector=SimpleNamespace(spectral_efficiency=efficiency,spectral_weight=lambda w:1.,
-        effective_area_m2=np.array([1.]),positions_m=np.array([[0.,0.,0.]]),orientations=np.array([[0.,0.,1.]]))
-    kernel=SimpleNamespace(medium=SimpleNamespace(g=.9,sample=sample,wavelength_nm=np.array([350.,450.,610.]),
-        wavelength_range_nm=(350.,610.)),detector=detector,config=SimpleNamespace(wavelength_range_nm=(350.,610.)),
-        acceptance=lambda:{'alpha':np.array([4*np.pi])},_receiver_contract=lambda:{'radius_m':.216})
-    _,original=track_first_optical_contract(kernel)
-    other=copy(kernel);other.detector=copy(detector)
-    other.detector.positions_m=np.array([[500.,100.,-30.]])
-    other.detector.orientations=np.array([[1.,0.,0.]])
-    assert track_first_optical_contract(other)[1]==original
-    other.detector.effective_area_m2=np.array([2.])
-    assert track_first_optical_contract(other)[1]!=original
-    other.detector.effective_area_m2=np.array([1.]);other.detector.spectral_weight=lambda w:2.
-    assert track_first_optical_contract(other)[1]!=original
-
-
 def test_vector_charge_queries_match_scalar_and_never_load_time_rows(tmp_path):
     store_files(tmp_path);store=TrackFirstAtlasStore(tmp_path)
     rng=np.random.default_rng(821)
@@ -139,3 +115,80 @@ def test_edge_times_radius_roundoff_is_accepted_by_all_three_queries(tmp_path):
             store.query(rho[0],[0.,0.,1.],a,b,[-1.,1.])
         with pytest.raises(ValueError,match='source interval'):
             store.query_charge_many(rho[:1],looks[:1],[a],[b])
+
+
+def toy_atlas():
+    from lighthit.muon.track_first_atlas import TrackFirstAtlas, orientation_nodes
+    _,powers,_=orientation_nodes()
+    radius=np.array([2.,4.]);x=np.array([-2.,-1.,0.,2.]);t=np.array([-1.,0.,1.,3.])
+    amplitude=np.array([1.,.1,.2,0.,.1,0.,0.,0.,0.,0.])
+    spatial=x-x[0];cdf=np.array([0.,.1,.5,.8])
+    q=np.exp(-.1*radius[:,None,None])*spatial[None,:,None]*amplitude
+    right=q[:,-1:, :]-q
+    c=q[:,:,None,:]*cdf[None,None,:,None]
+    cr=right[:,:,None,:]*cdf[None,None,:,None]
+    return TrackFirstAtlas(radius,x,t,powers,q,right,c,cr,{'beta':1.,'speed_m_per_ns':.3})
+
+
+def test_orientation_basis_is_complete_well_conditioned_cubic():
+    from lighthit.muon.track_first_atlas import orientation_nodes
+    nodes,powers,matrix=orientation_nodes()
+    assert np.linalg.cond(matrix)<32
+    np.testing.assert_allclose(np.linalg.norm(nodes,axis=1),1.)
+    coefficients=np.arange(10)*.123
+    recovered=np.linalg.solve(matrix,matrix@coefficients)
+    looks=np.array([[.23,.61,np.sqrt(1-.23**2-.61**2)],[-.8,.6,0.]])
+    design=looks[:,0,None]**powers[:,0]*looks[:,2,None]**powers[:,1]
+    np.testing.assert_allclose(design@recovered,design@coefficients,atol=1e-14)
+
+
+def test_atlas_joint_rho_orientation_time_interpolation_and_additivity(tmp_path):
+    from lighthit.muon.track_first_atlas import TrackFirstAtlas
+    atlas=toy_atlas();rho=3.;look=np.array([.3,.4,np.sqrt(.75)])
+    time=np.array([-.8,.2,1.8])*rho
+    q,b=atlas.query(rho,look,-1.7*rho,1.1*rho,time)
+    angular=1+.1*look[2]+.2*look[0]+.1*look[0]*look[2]
+    expected_q=np.exp(-.3)*2.8*angular
+    expected_b=expected_q*np.diff(np.interp(time/rho,atlas.time_over_rho_edges,[0.,.1,.5,.8]))
+    np.testing.assert_allclose(q,expected_q,rtol=1e-14)
+    np.testing.assert_allclose(b,expected_b,rtol=1e-14)
+    q0,b0=atlas.query(rho,look,-1.7*rho,-.13*rho,time)
+    q1,b1=atlas.query(rho,look,-.13*rho,1.1*rho,time)
+    np.testing.assert_allclose(q,q0+q1,rtol=1e-14)
+    np.testing.assert_allclose(b,b0+b1,rtol=1e-14)
+    reflected=look.copy();reflected[1]*=-1
+    qr,br=atlas.query(rho,reflected,-1.7*rho,1.1*rho,time)
+    np.testing.assert_array_equal(b,br)
+    assert qr==q
+    path=tmp_path/'atlas.npz';atlas.save(path)
+    loaded=TrackFirstAtlas.load(path)
+    ql,bl=loaded.query(rho,look,-1.7*rho,1.1*rho,time)
+    assert ql==q
+    np.testing.assert_array_equal(b,bl)
+
+
+def test_atlas_rejects_unsupported_geometry_and_negative_angular_reconstruction():
+    from dataclasses import replace
+    atlas=toy_atlas()
+    for rho in [1.,5.]:
+        with pytest.raises(ValueError,match='radius outside'):
+            atlas.query(rho,[0.,0.,1.],-1.,1.,[-.5,.5])
+    broken=replace(atlas,charge_left=-atlas.charge_left,charge_right=-atlas.charge_right)
+    with pytest.raises(ValueError,match='negative physical'):
+        broken.query(3.,[0.,0.,1.],-1.,1.,[-.5,.5])
+
+
+def test_helpers_reproduce_a_cubic_row_and_a_power_law_in_rho():
+    # one monomial (constant), prefixes linear in x: the difference is the length of [x_1, x_2]
+    left = np.zeros((2, 4, 10)); left[:, :, 0] = [0., 1., 2., 4.]
+    right = left[:, -1:, :] - left
+    ends = source_cells(np.array([-2., -1., 0., 2.]), np.array([[-1.5, 1.]]))
+    features = np.zeros((1, 10)); features[0, 0] = 1.
+    q = prefix_difference(left, right, radius=np.array([0]), ends=ends, features=features)
+    np.testing.assert_allclose(q, [2.5], rtol=1e-15)
+    # A = a_0^(1-w) a_1^w is exact for a power law a(rho) = rho^-2 with logarithmic nodes
+    bracket = radius_bracket(np.array([1., 2., 4.]), 2.**1.5)
+    mix = radius_mix(bracket.weight, 1., 2.**-2, 1., 4.**-2)
+    assert bracket.bracket == 1
+    np.testing.assert_allclose(mix.amplitude, 2.**-2 * (4. / 2.)**(-2 * bracket.weight), rtol=1e-15)
+    np.testing.assert_allclose(mix.shape, 1. / 2.**-2 * (1 - bracket.weight) + 1. / 4.**-2 * bracket.weight)
