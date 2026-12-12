@@ -13,7 +13,7 @@ multipole of degree ``l``.
 from dataclasses import dataclass
 import numpy as np
 from scipy.special import eval_legendre, roots_legendre
-from .angular import _degree
+from .angular import check_degree
 
 # Cached orders, in the order of the last moment axis.
 MOMENT_ORDERS = ("one_finite_L", "two_or_more")
@@ -42,7 +42,7 @@ def acceptance_coefficients(acceptance, degree, *, quadrature_order=512):
     no higher coefficient, reproducing the isotropic detector of
     :class:`~lighthit.green.PointGreenSolver`.
     """
-    degree = _degree(degree, "degree")
+    degree = check_degree(degree, "degree")
     x, w = roots_legendre(int(quadrature_order))
     values = np.asarray(acceptance(x), dtype=float)
     if values.shape != x.shape or not np.isfinite(values).all():
@@ -80,7 +80,7 @@ class CacheGrid:
     def geometric(cls, r_min_m, r_max_m, n_radii, omega_per_ns):
         if not 0 < r_min_m < r_max_m:
             raise ValueError("Require 0 < r_min_m < r_max_m")
-        _degree(n_radii, "n_radii")
+        check_degree(n_radii, "n_radii")
         if n_radii < 4:
             raise ValueError("Cubic interpolation needs at least four radii")
         return cls(np.geomspace(r_min_m, r_max_m, n_radii),

@@ -28,10 +28,10 @@ import argparse
 import json
 
 import numpy as np
+from lighthit.constants import C_VACUUM_M_PER_NS as VACUUM_M_PER_NS
 
 from lighthit.g4_source import SourceContract, load_event
 
-VACUUM_M_PER_NS = 0.299792458
 
 
 def axis_frame(points, weights):

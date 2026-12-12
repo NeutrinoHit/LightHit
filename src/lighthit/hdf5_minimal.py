@@ -43,9 +43,11 @@ Version 3.0* (The HDF Group), sections II-IV:
    (type 0x0010) points to the next block of messages.
 4. **Dataset**: from its messages the shape (dataspace, type 0x0001,
    version 1), the element type (datatype, 0x0003: fixed-point,
-   floating-point, string, compound), the storage (data layout, 0x0008,
-   version 3: contiguous, compact or chunked) and the filters (filter
-   pipeline, 0x000B).
+   floating-point, string, compound of versions 1-3 by section IV.A.2.d;
+   libhdf5 writes version 1 in the earliest layout, and
+   ``tests/test_hdf5_minimal.py`` re-encodes it as versions 2 and 3), the
+   storage (data layout, 0x0008, version 3: contiguous, compact or chunked)
+   and the filters (filter pipeline, 0x000B).
 5. **Data**: contiguous and compact data are mapped directly. The chunks of
    a chunked dataset are found by a B-tree of node type 1 and decoded by
    undoing the filters in reverse order: deflate (1), shuffle (2) and
@@ -57,6 +59,7 @@ Datasets of more than one dimension are read only when contiguous.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from os import PathLike
 
 import numpy as np
 
@@ -117,12 +120,20 @@ class File:
 
     Example
     -------
-    ``File("steps.h5").dataset("event_0/tracks")`` is the array of the
-    dataset ``tracks`` in the group ``event_0``; ``File(...).groups()`` the
-    names in the root group.
+    A file written by ``h5py`` in the earliest layout:
+
+    >>> import tempfile, h5py
+    >>> directory = tempfile.TemporaryDirectory()
+    >>> path = directory.name + "/steps.h5"
+    >>> with h5py.File(path, "w", libver="earliest") as f:
+    ...     _ = f.create_dataset("event_0/energy", data=np.arange(3.0))
+    >>> steps = File(path)
+    >>> steps.groups(), steps.dataset("event_0/energy").tolist()
+    (['event_0'], [0.0, 1.0, 2.0])
+    >>> del steps; directory.cleanup()
     """
 
-    def __init__(self, path):
+    def __init__(self, path: str | PathLike) -> None:
         # 1. superblock version 0
         self.data = np.memmap(path, dtype=np.uint8, mode="r")
         raw = memoryview(self.data)
@@ -266,7 +277,8 @@ class File:
         for _ in range(members):
             end = self._c_string_end(cursor)
             name = bytes(self.raw[cursor:end]).decode("utf-8")
-            cursor, member_offset = self._compound_member_offset(cursor, end, version, size)
+            cursor, member_offset = self._compound_member_offset(
+                cursor=cursor, name_end=end, version=version, size=size)
             member_type, _ = self._datatype(cursor)
             cursor += self._datatype_span(cursor)
             names.append(name)
@@ -275,23 +287,35 @@ class File:
         return np.dtype({"names": names, "formats": formats,
                          "offsets": offsets, "itemsize": size}), size
 
-    def _compound_member_offset(self, cursor, name_end, version, size):
-        """Byte offset of a compound member and the position of its datatype.
+    def _compound_member_offset(self, cursor: int, name_end: int, version: int,
+                                size: int) -> tuple[int, int]:
+        """Position of a compound member's datatype and the member's byte offset.
 
-        Version 1: the name is padded to a multiple of 8 bytes, then the
-        offset (4 bytes), dimensionality (1), reserved (3), permutation (4),
-        reserved (4) and four dimension sizes (16). Versions 2 and 3: the
-        name, then the offset in 4 bytes (version 2) or in the fewest bytes
-        that hold the compound size (version 3).
+        Section IV.A.2.d of the specification, class 6 (compound), member
+        fields after the name:
+
+        * version 1: the name NUL-padded to a multiple of 8 bytes, the byte
+          offset (4 bytes), dimensionality (1), reserved (3), dimension
+          permutation (4), reserved (4) and four dimension sizes (16);
+        * version 2: the name NUL-padded to a multiple of 8 bytes, the byte
+          offset (4 bytes);
+        * version 3: the name not padded, the byte offset in the fewest bytes
+          that hold the size of the compound.
+
+        Returns
+        -------
+        (int, int)
+            Position of the member's datatype and the member's byte offset.
         """
+        padded_end = cursor + (name_end - cursor + 8) // 8 * 8
         if version == 1:
-            cursor += (name_end - cursor + 8) // 8 * 8
-            member_offset = _unpack(self.raw, cursor, 4)
-            return cursor + 4 + 1 + 3 + 4 + 4 + 16, member_offset
-        if version in (2, 3):
-            cursor = name_end + 1
-            width = max(1, (max(size, 1).bit_length() + 7) // 8) if version == 3 else 4
-            return cursor + width, _unpack(self.raw, cursor, width)
+            member_offset = _unpack(self.raw, padded_end, 4)
+            return padded_end + 4 + 1 + 3 + 4 + 4 + 16, member_offset
+        if version == 2:
+            return padded_end + 4, _unpack(self.raw, padded_end, 4)
+        if version == 3:
+            width = max(1, (max(size, 1).bit_length() + 7) // 8)
+            return name_end + 1 + width, _unpack(self.raw, name_end + 1, width)
         raise ValueError(f"Unsupported compound datatype version {version}")
 
     def _datatype_span(self, position):
@@ -311,7 +335,8 @@ class File:
         cursor = position + 8
         for _ in range(members):
             end = self._c_string_end(cursor)
-            cursor, _ = self._compound_member_offset(cursor, end, version, size)
+            cursor, _ = self._compound_member_offset(
+                cursor=cursor, name_end=end, version=version, size=size)
             cursor += self._datatype_span(cursor)
         return cursor - position
 
@@ -368,11 +393,11 @@ class File:
                 return {"class": "contiguous", "address": self._offset(body),
                         "size": self._length(body + self.offset_size)}
             if kind == 2:
-                # dimensionality = rank + 1 (the last is the element size)
-                rank = self.raw[body]
+                # dimensionality: the rank of the dataset + 1, the last is the element size
+                dimensionality = self.raw[body]
                 address = self._offset(body + 1)
                 dims = [_unpack(self.raw, body + 1 + self.offset_size + 4 * i, 4)
-                        for i in range(rank)]
+                        for i in range(dimensionality)]
                 return {"class": "chunked", "address": address, "dims": dims}
             if kind == 0:
                 size = _unpack(self.raw, body, 2)
@@ -471,7 +496,7 @@ class File:
             return block.reshape(shape)
         if len(shape) != 1:
             raise ValueError("Only one-dimensional chunked datasets are supported here")
-        out = np.zeros(count, dtype=dtype)
+        values = np.zeros(count, dtype=dtype)
         chunk = layout["dims"][0]
         for offsets, size, address in self._chunk_addresses(layout["address"], len(shape) + 1):
             start = offsets[0]
@@ -481,8 +506,8 @@ class File:
             payload = memoryview(self.data)[address:address + size]
             if filters:
                 payload = self._undo_filters(payload, filters, dtype.itemsize)
-            out[start:start + length] = np.frombuffer(payload, dtype=dtype, count=length)
-        return out.reshape(shape)
+            values[start:start + length] = np.frombuffer(payload, dtype=dtype, count=length)
+        return values.reshape(shape)
 
     def groups(self, path: str = "") -> list[str]:
         """Sorted names of the links in the group at ``path`` (the root by default)."""
@@ -492,7 +517,7 @@ class File:
         return sorted(self._group_links(entry))
 
 
-def read_dataset(path, dataset: str) -> np.ndarray:
+def read_dataset(path: str | PathLike, dataset: str) -> np.ndarray:
     """One dataset of an HDF5 file: with ``h5py`` when it is installed, else with :class:`File`.
 
     Parameters
@@ -505,6 +530,18 @@ def read_dataset(path, dataset: str) -> np.ndarray:
     Returns
     -------
     array
+        The values of the dataset, of its shape and element type.
+
+    Example
+    -------
+    >>> import tempfile, h5py
+    >>> directory = tempfile.TemporaryDirectory()
+    >>> path = directory.name + "/steps.h5"
+    >>> with h5py.File(path, "w") as f:
+    ...     _ = f.create_dataset("event_0/count", data=np.arange(4))
+    >>> read_dataset(path, "event_0/count").tolist()
+    [0, 1, 2, 3]
+    >>> directory.cleanup()
     """
     try:
         import h5py

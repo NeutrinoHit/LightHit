@@ -209,7 +209,8 @@ def _display_spindle(elements, label):
     if not np.isfinite(weights).all() or np.any(weights < 0) or weights.sum() <= 0:
         return None
     from .sources import light_axis
-    centre, axis = light_axis(elements)
+    light = light_axis(elements)
+    centre, axis = light.centre_m, light.direction
     along = (elements.midpoints_m - centre) @ axis
     low, high = _weighted_quantiles(along, weights, (0.005, 0.995))
     half = max(0.5 * float(high - low), 1.0)

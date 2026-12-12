@@ -119,8 +119,6 @@ model, and the routes do not find their tables (cache keys follow the water).
 
 * `hdf5_minimal`: says compression is refused; deflate, shuffle and fletcher32
   are decoded.
-* `g4_source.load_event`: says zero-length rows start a particle; the code
-  splits on uid changes.
 * `event.laser_config` / `laser_kernel`: called "monochromatic"; the wavelength
   comes from the flash.
 * `ShowerBasis.time_deposit`: also accepts `"nearest"`.

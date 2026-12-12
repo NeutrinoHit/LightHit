@@ -61,7 +61,7 @@ from .g4_source import STEP_SPREAD
 from .sources import SpectralLightElements
 
 __all__ = ["StreamPlan", "StreamedShower", "StreamedMuon", "stream_elements", "streamed_showers",
-           "streamed_sources", "streamed_clock", "particle_ancestry", "family_roots",
+           "streamed_sources", "streamed_clock", "particle_ancestry", "family_roots", "stream_families",
            "KEPT_COLUMNS", "SOFT_FAMILY", "muon_cells"]
 
 #: Family of the soft electromagnetic daughters of a muon (lighthit-g4 ``SOFT_FAMILY``).
@@ -126,7 +126,8 @@ class StreamPlan:
         reach = float(np.max(np.min(distance, axis=1))) * max(group - 1.0, 0.0) / C_VACUUM_M_PER_NS
         margin = int(np.ceil((reach + float(early_margin_ns)) / width)) + 1
         num = ring_numerics(ring)
-        centre, ax, u, v = frame.vectors()
+        vectors = frame.vectors()
+        centre, ax, u, v = vectors.centre_m, vectors.axis, vectors.u, vectors.v
         level = cells.levels[0]
         c = np.ascontiguousarray
         arrays = dict(
@@ -430,8 +431,8 @@ def muon_cells(steps, ancestry, primary_uid, *, max_phase, cells=None, soft_fami
 
     ``ancestry`` is the muon route's family table of ``steps`` (``element_family``
     per step: ``primary_uid`` for the muon's own steps, otherwise the daughter of
-    the muon the step descends from). Families as the sink of lighthit-g4 gives
-    them: the soft e+-/gamma daughters below ``soft_family_GeV`` (not nuclear, not decay)
+    the muon the step descends from). Families as :func:`stream_families`: the
+    soft e+-/gamma daughters below ``soft_family_GeV`` (not nuclear, not decay)
     share :data:`SOFT_FAMILY`. The cell frame is that of the sink: the start,
     direction and time of the muon's first step. Steps with
     ``beta * max_phase <= 1`` give no cells (as the sink). Order 0 is not
@@ -491,6 +492,22 @@ def family_roots(particles, primary_uid):
                 energy_GeV=np.asarray(rows["e_kin_GeV"], float) + np.asarray(rows["mass_GeV"], float),
                 start_m=np.column_stack((rows["x_m"], rows["y_m"], rows["z_m"])).astype(float),
                 start_ns=np.asarray(rows["t_ns"], float).copy(), creator=creator)
+
+
+def stream_families(particles, element_uid, primary_uid, soft_family_GeV=0.1):
+    """The family of every stored step as the sink of lighthit-g4 gives it:
+    -1 for the muon ``primary_uid``, :data:`SOFT_FAMILY` below a soft root,
+    the root's uid below the others, 0 for particles not from the muon
+    (the reference of the sink on stored steps). One family primary, run
+    without ``decay_components`` (the sink gives moved decay products 0)."""
+    a = particle_ancestry(particles, element_uid, primary_uid)
+    family = np.where(a["element_family"] < 0, 0, a["element_family"]).astype(np.int64)
+    pdg = np.abs(a["pdgid"])
+    excluded = np.array(["nucl" in c.lower() or c == "Decay" for c in a["creator"]], bool)
+    soft = a["uid"][((pdg == 11) | (pdg == 22)) & ~excluded & (a["energy_GeV"] < soft_family_GeV)]
+    family[np.isin(family, soft)] = SOFT_FAMILY
+    family[np.asarray(element_uid, np.int64) == int(primary_uid)] = -1
+    return family
 
 
 def particle_ancestry(particles, element_uid, primary_uid):

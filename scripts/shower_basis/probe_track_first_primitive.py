@@ -11,6 +11,7 @@ from pathlib import Path
 from time import perf_counter,process_time
 import json
 import numpy as np
+from lighthit.constants import C_VACUUM_M_PER_NS
 
 
 def whole_primary_check(kernel,elements,detector,om,energy,atlas_path,tail_budget=0.,audit_omitted=False):
@@ -191,7 +192,7 @@ def main():
     scale=max(.4,rho*.1)
     grid=np.linspace(np.arcsinh((-extent-root)/scale),np.arcsinh((extent-root)/scale),args.cells+1)
     u=root+scale*np.sinh(grid);u[0]=-extent;u[-1]=extent
-    front=rho*np.sqrt((kernel.medium.group_index.min()/.299792458)**2-1/speed**2)
+    front=rho*np.sqrt((kernel.medium.group_index.min()/C_VACUUM_M_PER_NS)**2-1/speed**2)
     split=np.ceil(front+40)
     t=np.unique(np.r_[-10.,np.arange(max(-9.,front-2.),split,args.time_step),np.arange(split,901.,2.),900.])
     # Explicit warmup distinguishes build cost from first-use JIT compilation.

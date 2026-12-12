@@ -73,7 +73,6 @@ flowchart LR
     shower_nodes_KeptSteps_counts[KeptSteps.counts]
     shower_nodes_NodeTable_concatenate[NodeTable.concatenate]
     shower_nodes_shower_nodes[shower_nodes]
-    shower_nodes_light_at_reference_index[light_at_reference_index]
     shower_nodes_place_steps_on_axis[place_steps_on_axis]
     shower_nodes_time_at_node[time_at_node]
     shower_nodes_steps_kept_as_steps[steps_kept_as_steps]
@@ -98,7 +97,6 @@ flowchart LR
   shower_nodes_shower_nodes --> shower_nodes_KeptSteps_any
   shower_nodes_shower_nodes --> shower_nodes_KeptSteps_counts
   shower_nodes_shower_nodes --> shower_nodes_ShowerAxis_of
-  shower_nodes_shower_nodes --> shower_nodes_light_at_reference_index
   shower_nodes_shower_nodes --> shower_nodes_node_elements
   shower_nodes_shower_nodes --> shower_nodes_node_table
   shower_nodes_shower_nodes --> shower_nodes_place_steps_on_axis

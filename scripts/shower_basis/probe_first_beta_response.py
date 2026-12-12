@@ -11,8 +11,8 @@ from copy import copy
 from pathlib import Path
 from time import perf_counter,process_time
 import numpy as np
+from lighthit.constants import C_VACUUM_M_PER_NS as C
 
-C=.299792458
 BETAS=np.array([1.,.99999,.9999,.999,.99,.95,.85,.76])
 LOOKS=np.array([[-.68,np.sqrt(1-.68**2),0.],[.23,.61,np.sqrt(1-.23**2-.61**2)],[0.,0.,1.]])
 

@@ -10,17 +10,17 @@ need only the OM positions. :func:`describe_geometry` answers the first,
 
 Notation
 --------
-========================  ==========================  ======
-symbol                    name in the code            unit
-========================  ==========================  ======
-:math:`\mathbf{r}_k`      ``positions_m``             m
-:math:`\bar{\mathbf r}`   ``centroid_m``              m
-:math:`R_b`               ``bounding_radius_m``       m
-:math:`\mathbf{x}_s`      ``position_m`` (source)     m
-:math:`r_k`               distance OM - source        m
-:math:`[r_1, r_2]`        ``minimum_range_m``         m
-:math:`f`                 ``margin``                  1
-========================  ==========================  ======
+==========================  ==========================  ======
+symbol                      name in the code            unit
+==========================  ==========================  ======
+:math:`\mathbf{r}_k`        ``positions_m``             m
+:math:`\bar{\mathbf r}`     ``centroid_m``              m
+:math:`R_b`                 ``bounding_radius_m``       m
+:math:`\mathbf{x}_s`        ``position_m`` (source)     m
+:math:`d_k`                 ``distance_m``              m
+:math:`r_{min}, r_{max}`    ``minimum_range_m``         m
+:math:`f`                   ``margin``                  1
+==========================  ==========================  ======
 
 Method
 ------
@@ -32,19 +32,40 @@ Method
 2. **Clusters** (:func:`describe_geometry`). The same for the OMs of each
    value of the identifier ``cluster_id`` (or ``cluster``) of the detector.
 3. **Radial range of a point source** (:func:`point_source_radial_range`).
-   With :math:`r_k = |\mathbf r_k - \mathbf x_s|`, the range
-   :math:`[r_1, \max(r_2, f\max_k r_k)]` covers every OM. It depends only on
-   the geometry, never on the brightness of the source, so the set of OMs a
-   table covers does not change with it. An OM closer than :math:`r_1` is
-   an error.
+   With the distances :math:`d_k = |\mathbf r_k - \mathbf x_s|`, the range
+   :math:`[r_{min}, \max(r_{max}, f\max_k d_k)]` covers every OM. It depends
+   only on the geometry, never on the brightness of the source, so the set of
+   OMs a table covers does not change with it. An OM closer than
+   :math:`r_{min}` is an error.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import NamedTuple
 
 import numpy as np
+from numpy.typing import ArrayLike
 
 from .model import DetectorArray
+
+
+#: Range of distances from a point source that is covered at least, m: the
+#: radial range of the order >=2 tables, ``KernelConfig.radial_range_m``
+#: (section 5 of ``docs/computation.md``).
+MINIMUM_RANGE_M = (3.0, 300.0)
+
+#: Factor beyond the farthest OM: the farthest OM lies at 1/1.05 of the upper
+#: end of the table, about 5 % inside it. The value is chosen by hand.
+RANGE_MARGIN = 1.05
+
+
+class RadialRange(NamedTuple):
+    """Distances from a point source covered by a table (step 3 of the module docstring)."""
+
+    #: :math:`r_{min}`, m.
+    low_m: float
+    #: :math:`\max(r_{max}, f \max_k d_k)`, m.
+    high_m: float
 
 
 def _readonly_vector(value) -> np.ndarray:
@@ -85,8 +106,13 @@ class GeometryRegion:
     bounding_radius_m: float
 
     @classmethod
-    def from_positions(cls, positions_m) -> GeometryRegion:
-        """The region of the OMs at ``positions_m``, a finite nonempty ``(K, 3)`` array, m."""
+    def from_positions(cls, positions_m: ArrayLike) -> GeometryRegion:
+        """The region of the OMs at ``positions_m``, a finite nonempty ``(K, 3)`` array, m.
+
+        Returns
+        -------
+        GeometryRegion
+        """
         positions = np.asarray(positions_m, float)
         if (positions.ndim != 2 or positions.shape[1:] != (3,) or not len(positions)
                 or not np.isfinite(positions).all()):
@@ -95,9 +121,10 @@ class GeometryRegion:
         low = positions.min(axis=0)
         high = positions.max(axis=0)
         return cls(
-            len(positions), _readonly_vector(centroid), _readonly_vector(low),
-            _readonly_vector(high), _readonly_vector(high - low),
-            float(np.max(np.linalg.norm(positions - centroid[None, :], axis=1))))
+            modules=len(positions), centroid_m=_readonly_vector(centroid),
+            bounds_min_m=_readonly_vector(low), bounds_max_m=_readonly_vector(high),
+            size_m=_readonly_vector(high - low),
+            bounding_radius_m=float(np.max(np.linalg.norm(positions - centroid[None, :], axis=1))))
 
     def as_dict(self) -> dict:
         """The region as plain numbers and lists, for JSON."""
@@ -125,28 +152,40 @@ class DetectorGeometrySummary:
     clusters : dict[int, GeometryRegion]
         The OMs of each cluster; empty if the detector has no cluster
         identifier.
+
+    Example
+    -------
+    >>> summary = DetectorGeometrySummary(
+    ...     array=GeometryRegion.from_positions([[0., 0., 0.], [2., 0., 0.]]), clusters={})
+    >>> summary.centroid_m.tolist(), summary.size_m.tolist(), summary.bounding_radius_m
+    ([1.0, 0.0, 0.0], [2.0, 0.0, 0.0], 1.0)
     """
     array: GeometryRegion
     clusters: dict[int, GeometryRegion]
 
     @property
     def centroid_m(self) -> np.ndarray:
+        """Centroid of the whole array, m; returns a (3,) array (example in the class docstring)."""
         return self.array.centroid_m
 
     @property
     def bounds_min_m(self) -> np.ndarray:
+        """Lower corner of the bounding box of the array, m; returns a (3,) array."""
         return self.array.bounds_min_m
 
     @property
     def bounds_max_m(self) -> np.ndarray:
+        """Upper corner of the bounding box of the array, m; returns a (3,) array."""
         return self.array.bounds_max_m
 
     @property
     def size_m(self) -> np.ndarray:
+        """Size of the bounding box of the array, m; returns a (3,) array."""
         return self.array.size_m
 
     @property
     def bounding_radius_m(self) -> float:
+        """Bounding radius of the array about its centroid, m; returns a float."""
         return self.array.bounding_radius_m
 
     def as_dict(self) -> dict:
@@ -170,7 +209,23 @@ def describe_geometry(detector: DetectorArray) -> DetectorGeometrySummary:
     Returns
     -------
     DetectorGeometrySummary
+        The region of all OMs and of each cluster.
+
+    Example
+    -------
+    >>> oms = DetectorArray(
+    ...     positions_m=[[0., 0., 0.], [0., 0., 2.], [10., 0., 0.]],
+    ...     orientations=[[0., 0., -1.]] * 3, effective_area_m2=0.15,
+    ...     angular_acceptance=lambda c: np.ones_like(c),
+    ...     spectral_efficiency=lambda w: np.ones(len(w)),
+    ...     identifiers={"cluster": np.array([0, 0, 1])})
+    >>> summary = describe_geometry(oms)
+    >>> sorted(summary.clusters), summary.clusters[0].centroid_m.tolist()
+    ([0, 1], [0.0, 0.0, 1.0])
     """
+    # 1. the whole array
+    array = GeometryRegion.from_positions(detector.positions_m)
+
     # 2. cluster of every OM, if the detector has one
     cluster = None
     for name in ("cluster_id", "cluster"):
@@ -186,14 +241,12 @@ def describe_geometry(detector: DetectorArray) -> DetectorGeometrySummary:
         for value in np.unique(cluster):
             clusters[int(value)] = GeometryRegion.from_positions(
                 detector.positions_m[cluster == value])
-
-    # 1. the whole array
-    return DetectorGeometrySummary(
-        GeometryRegion.from_positions(detector.positions_m), clusters)
+    return DetectorGeometrySummary(array=array, clusters=clusters)
 
 
-def point_source_radial_range(detector: DetectorArray, position_m, *,
-                              minimum_range_m=(3.0, 300.0), margin=1.05) -> tuple[float, float]:
+def point_source_radial_range(detector: DetectorArray, position_m: ArrayLike, *,
+                              minimum_range_m: tuple[float, float] = MINIMUM_RANGE_M,
+                              margin: float = RANGE_MARGIN) -> RadialRange:
     r"""Distances from a point source that cover every OM (step 3 of the module docstring).
 
     Parameters
@@ -203,37 +256,42 @@ def point_source_radial_range(detector: DetectorArray, position_m, *,
     position_m : (3,) array
         Source position :math:`\mathbf x_s`, m.
     minimum_range_m : (float, float)
-        :math:`[r_1, r_2]`, the range covered at least, m.
+        :math:`[r_{min}, r_{max}]`, the range covered at least, m
+        (:data:`MINIMUM_RANGE_M`).
     margin : float
-        :math:`f > 1`, the factor beyond the farthest OM.
+        :math:`f > 1`, the factor beyond the farthest OM (:data:`RANGE_MARGIN`).
 
     Returns
     -------
-    (float, float)
-        :math:`r_1` and :math:`\max(r_2, f\max_k r_k)`, m.
+    RadialRange
+        ``low_m`` = :math:`r_{min}`, ``high_m`` =
+        :math:`\max(r_{max}, f\max_k d_k)`, m.
 
     Example
     -------
-    >>> oms = DetectorArray([[0., 0., 0.], [0., 0., 400.]], [[0., 0., 1.]] * 2, 0.15,
-    ...                     lambda c: np.ones_like(c), lambda w: np.ones(len(w)))
+    >>> oms = DetectorArray(
+    ...     positions_m=[[0., 0., 0.], [0., 0., 400.]], orientations=[[0., 0., 1.]] * 2,
+    ...     effective_area_m2=0.15, angular_acceptance=lambda c: np.ones_like(c),
+    ...     spectral_efficiency=lambda w: np.ones(len(w)))
     >>> point_source_radial_range(oms, [0., 0., -10.])
-    (3.0, 430.5)
+    RadialRange(low_m=3.0, high_m=430.5)
     """
     position = np.asarray(position_m, float)
     if position.shape != (3,) or not np.isfinite(position).all():
         raise ValueError("position_m must be a finite 3-vector")
-    low, high = map(float, minimum_range_m)
-    if not 0 < low < high or not np.isfinite([low, high, margin]).all() or margin <= 1:
+    r_min_m, r_max_m = map(float, minimum_range_m)
+    if (not 0 < r_min_m < r_max_m or not np.isfinite([r_min_m, r_max_m, margin]).all()
+            or margin <= 1):
         raise ValueError("require a finite positive radial range and margin > 1")
 
-    # r_k = |r_k - x_s|; no OM closer than r_1
-    radii = np.linalg.norm(detector.positions_m - position[None, :], axis=1)
-    if np.any(radii < low):
+    # d_k = |r_k - x_s|; no OM closer than r_min
+    distance_m = np.linalg.norm(detector.positions_m - position[None, :], axis=1)
+    if np.any(distance_m < r_min_m):
         raise ValueError(
-            f"point source approaches {int(np.sum(radii < low))} OMs closer "
-            f"than radial minimum {low:g} m")
-    return low, max(high, float(radii.max()) * margin)
+            f"point source approaches {int(np.sum(distance_m < r_min_m))} OMs closer "
+            f"than radial minimum {r_min_m:g} m")
+    return RadialRange(r_min_m, max(r_max_m, float(distance_m.max()) * margin))
 
 
-__all__ = ["GeometryRegion", "DetectorGeometrySummary", "describe_geometry",
-           "point_source_radial_range"]
+__all__ = ["GeometryRegion", "DetectorGeometrySummary", "RadialRange", "describe_geometry",
+           "point_source_radial_range", "MINIMUM_RANGE_M", "RANGE_MARGIN"]

@@ -14,7 +14,7 @@ from scipy.linalg import eigh_tridiagonal
 from scipy.special import roots_legendre
 from scipy.integrate import quad_vec
 from ..medium import Medium
-from ..angular import _degree
+from ..angular import check_degree
 
 
 @dataclass(frozen=True)
@@ -28,7 +28,7 @@ class StationaryModes:
     @classmethod
     def build(cls, medium: Medium, degree: int = 128):
         """Diagonalize A^-1/2 C A^-1/2; A_l=mu_t-mu_s*g**l."""
-        degree = _degree(degree, "degree")
+        degree = check_degree(degree, "degree")
         if degree < 1:
             raise ValueError("degree must be at least 1")
         t0 = perf_counter()
@@ -89,7 +89,7 @@ def single_scalar_current(radius_m: float, medium: Medium, angular_order: int = 
     r = float(radius_m)
     if not np.isfinite(r) or r <= 0:
         raise ValueError("radius_m must be finite and positive")
-    angular_order = _degree(angular_order, "angular_order")
+    angular_order = check_degree(angular_order, "angular_order")
     if angular_order < 4:
         raise ValueError("angular_order must be at least 4")
     if medium.scattering_per_m == 0:

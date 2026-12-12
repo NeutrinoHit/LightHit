@@ -137,7 +137,7 @@ flag needs a light component of its own: no other primary and no
 block is processed by worker threads while Geant4 fills the next one. The ring
 of a block is summed in `RingConfig.chunks` chunks in a fixed order and the
 cells are filled in step order, so the result does not depend on the threads.
-The C++ code follows `_direct_ring_numba` and `emission_cells._keys` line by
+The C++ code follows `_direct_ring_numba` and `emission_cells.cell_keys` line by
 line; against `stream_elements` on the same steps (tests of both packages):
 equal step, pair and test counts and cell keys, charges and bins within
 1e-14 relative.

@@ -12,6 +12,7 @@ from types import SimpleNamespace
 from time import perf_counter,process_time
 import hashlib,json,os,subprocess,sys,shutil
 import numpy as np
+from lighthit.constants import C_VACUUM_M_PER_NS
 
 
 def optical_kernel(model_path,first_entry_tables):
@@ -35,7 +36,7 @@ def contract(kernel,cells,time_step_ns,reference_rho,min_radius,max_time_ns,beta
     local=copy(kernel);local.wavelength=primary_spectral_quadrature(kernel.medium,kernel.detector,order=2,
         wavelength_range_nm=kernel.config.wavelength_range_nm)
     tables=_spectral_tables(local)
-    photon_c=.299792458;speed=beta*photon_c
+    photon_c=C_VACUUM_M_PER_NS;speed=beta*photon_c
     roots=1/np.sqrt((beta*kernel.medium.phase_index)**2-1)
     root=float(np.mean(roots))
     scale=.1
@@ -105,7 +106,7 @@ def check_geometry(kernel,query,radius,root,*,full=True,beta=1.):
     result=[]
     for j,(a,b) in enumerate(intervals if full else intervals[:1]):
         lo,hi=a*radius,b*radius;edges=np.arange(-5.,806.,5.)+.37*j
-        direct=build_track_first_primitive(kernel,rho_m=radius,orientation=look,beta=beta,speed_m_per_ns=beta*.299792458,
+        direct=build_track_first_primitive(kernel,rho_m=radius,orientation=look,beta=beta,speed_m_per_ns=beta*C_VACUUM_M_PER_NS,
             u_edges_m=[lo,hi],tau_edges_ns=edges)
         q,bins=query(radius,look,lo,hi,edges)
         qr,br=direct.charge_cells[0],direct.bins_cells[0]

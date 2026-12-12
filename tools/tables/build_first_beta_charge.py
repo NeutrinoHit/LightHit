@@ -5,6 +5,7 @@ from pathlib import Path
 from copy import copy
 from time import process_time,perf_counter
 import numpy as np
+from lighthit.constants import C_VACUUM_M_PER_NS
 from _atomic import savez
 
 
@@ -62,7 +63,7 @@ def main():
             result=[]
             for beta in [1.,args.anchor]:
                 source=SpectralLightElements(np.array([[0.,0.,-b]]),np.array([[0.,0.,1.]]),np.array([length]),
-                    np.array([length]),np.array([-length/beta**2]),np.array([beta]),np.zeros(1),np.array([length/.299792458]),
+                    np.array([length]),np.array([-length/beta**2]),np.array([beta]),np.zeros(1),np.array([length/C_VACUUM_M_PER_NS]),
                     np.array([0]),np.array([0]),cone_model='spectral')
                 result.append(first_scattering_charge_only(local,source)[0])
             return result
@@ -102,7 +103,7 @@ def main():
                 if cut not in args.check_cuts:continue
                 length=(b-a)*rho
                 source=SpectralLightElements(np.array([[0.,0.,-b*rho]]),np.array([[0.,0.,1.]]),np.array([length]),
-                    np.array([length]),np.array([-length/beta**2]),np.array([beta]),np.zeros(1),np.array([length/.299792458]),
+                    np.array([length]),np.array([-length/beta**2]),np.array([beta]),np.zeros(1),np.array([length/C_VACUUM_M_PER_NS]),
                     np.array([0]),np.array([0]),cone_model='spectral')
                 ref=scenario_kernel(kernel,rho,test_looks);ref.wavelength=full.wavelength
                 qr=first_scattering_charge_only(ref,source)[0]

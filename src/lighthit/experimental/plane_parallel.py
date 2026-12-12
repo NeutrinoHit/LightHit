@@ -73,7 +73,7 @@ import numpy as np
 from scipy.linalg import eigh_tridiagonal
 from scipy.special import roots_legendre
 from ..medium import Medium
-from ..angular import _degree
+from ..angular import check_degree
 
 
 def _legendre(degree, mu):
@@ -142,7 +142,7 @@ class PlaneParallelModes:
     @classmethod
     def build(cls, medium: Medium, degree: int = 255):
         """Diagonalize S = M^-1/2 T M^-1/2 and project the beam source."""
-        degree = _degree(degree, "degree")
+        degree = check_degree(degree, "degree")
         if degree < 1:
             raise ValueError("degree must be at least 1")
         t0 = perf_counter()

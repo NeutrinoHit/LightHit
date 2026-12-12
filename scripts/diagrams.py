@@ -33,8 +33,10 @@ OUT = ROOT / "docs" / "diagrams"
 LAYERS: dict[str, list[str]] = {
     "base": ["constants", "_version", "_memory", "_portable", "medium", "model", "receiver",
              "geometry", "vmf", "hdf5_minimal"],
+    "sources": ["g4_source", "sources", "track_arrival", "emission_cells", "cell_numbering"],
     "shower-nodes": ["shower_nodes"],
     "order0": ["direct_ring", "_direct_ring_numba"],
+    "rte": ["angular", "_angular_numba", "green", "single", "single_fast", "readout"],
 }
 
 

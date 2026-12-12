@@ -25,7 +25,7 @@ None of these is a production path and none is optimised.
 import numpy as np
 from scipy.special import roots_legendre
 
-from ..angular import (_degree, coupling_coefficients, resolvent_rows)
+from ..angular import (check_degree, coupling_coefficients, resolvent_rows)
 from ..cache import MOMENT_ORDERS
 from ..axial_source import real_spherical_harmonics
 
@@ -42,7 +42,7 @@ def spherical_quadrature(polar_order=32, azimuth_count=None):
     with fewer nodes and a lower exactness degree, and is not worth a table
     here: the reference is allowed to be slow.
     """
-    polar_order = _degree(polar_order, "polar_order")
+    polar_order = check_degree(polar_order, "polar_order")
     if polar_order < 1:
         raise ValueError("polar_order must be positive")
     azimuth = 2 * polar_order + 1 if azimuth_count is None else int(azimuth_count)
@@ -86,7 +86,7 @@ def khat_quadrature_response(medium, settings, omega_per_ns, source_moments,
     if size * size != len(moments):
         raise ValueError("source_moments must have length (degree+1)**2")
     degree = size - 1
-    L_A = degree if acceptance_degree is None else _degree(acceptance_degree,
+    L_A = degree if acceptance_degree is None else check_degree(acceptance_degree,
                                                            "acceptance_degree")
     alpha = np.asarray(alpha, float)
     displacement = np.asarray(displacement_m, float)
@@ -167,7 +167,7 @@ def dense_angular_reference(medium, settings, omega_per_ns, source_moments,
     if size * size != len(moments):
         raise ValueError("source_moments must have length (degree+1)**2")
     degree = size - 1
-    L_A = degree if acceptance_degree is None else _degree(acceptance_degree,
+    L_A = degree if acceptance_degree is None else check_degree(acceptance_degree,
                                                            "acceptance_degree")
     alpha = np.asarray(alpha, float)
     displacement = np.asarray(displacement_m, float)
@@ -225,7 +225,7 @@ def axisymmetric_reference(medium, settings, omega_per_ns, moments_m0,
     """
     moments = np.asarray(moments_m0, float)
     degree = len(moments) - 1
-    L_A = degree if acceptance_degree is None else _degree(acceptance_degree,
+    L_A = degree if acceptance_degree is None else check_degree(acceptance_degree,
                                                            "acceptance_degree")
     alpha = np.asarray(alpha, float)
     k, kw = settings.quadrature()

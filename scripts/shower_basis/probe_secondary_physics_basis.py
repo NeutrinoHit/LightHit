@@ -9,10 +9,10 @@ import paths  # inputs and outputs: scripts/shower_basis/paths.py
 import argparse,json,hashlib,time
 from pathlib import Path
 import numpy as np
+from lighthit.constants import C_VACUUM_M_PER_NS as C
 from numba import njit
 from numpy.polynomial.legendre import legvander
 from analyze_muon_secondaries import quantiles
-C=.299792458
 NAMES=['root<10MeV','root10-100MeV','root0.1-1GeV','root>=1GeV','nuclear-family','delayed>10ns']
 RADIUS=np.array([0.,.001,.003,.01,.03,.1,.3,1.,3.,10.,np.inf])
 DELAY=np.array([-np.inf,-1.,0.,.1,.5,1.,2.,5.,10.,100.,np.inf])

@@ -28,6 +28,11 @@ from pathlib import Path
 #: Pages that macOS can hand out at once (step 1).
 MACOS_AVAILABLE_PAGES = ('Pages free', 'Pages inactive', 'Pages speculative')
 
+#: Bytes in the "kB" of ``/proc/meminfo`` (step 2). The kernel prints a page
+#: count ``num`` as ``num << (PAGE_SHIFT - 10)`` followed by " kB"
+#: (``show_val_kb`` in ``fs/proc/meminfo.c``), that is bytes / 2**10.
+MEMINFO_KB_BYTES = 1024
+
 
 def available_bytes() -> int:
     """Memory available to this process now, bytes (steps 1-3 of the module docstring).
@@ -35,12 +40,17 @@ def available_bytes() -> int:
     Returns
     -------
     int
-        Bytes.
+        Bytes available, at most the cgroup limit on Linux.
 
     Raises
     ------
     RuntimeError
         If the system does not report it.
+
+    Example
+    -------
+    >>> available_bytes() > 0
+    True
     """
     # 1. macOS: vm_stat
     if sys.platform == 'darwin':
@@ -57,7 +67,7 @@ def available_bytes() -> int:
         values = {}
         for line in Path('/proc/meminfo').read_text().splitlines():
             name, value = line.split(':', 1)
-            values[name] = int(value.split()[0]) * 1024
+            values[name] = int(value.split()[0]) * MEMINFO_KB_BYTES
         available = values['MemAvailable']
         # cgroup paths are relative to the current cgroup namespace; the
         # unified hierarchy (version 2) is the line "0::<path>"
