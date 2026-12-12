@@ -10,7 +10,7 @@ measurements behind their defaults. Order 0 and the emission cells:
 A pencil group is evaluated at its mean geometry; its angular width is
 integrated by a 3 x 3 Gaussian cubature when the group's angular variance
 exceeds `covariance_tolerance * (theta^2 + (R/r)^2)`
-(`_receiver_first_groups.prepare`). The tolerance was `1/smoothing_factor^2 =
+(`_receiver_first_groups.pencil_groups`). The tolerance was `1/smoothing_factor^2 =
 1/36`. The order-1 kernel is convex in theta, so a group evaluated at its mean
 angle without the cubature carries less light than the mean of its members;
 with 1/36 the order 1 of every shower checked is 0.31-0.40% low against the

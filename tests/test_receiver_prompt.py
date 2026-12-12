@@ -45,12 +45,12 @@ def test_batched_screen_matches_individual_coarse_queries(kernel,single_band,thr
     from lighthit.receiver_prompt import FirstEntryPrompt
     from lighthit.prompt import _element_segments
     from lighthit._prompt_screen import compress_screen
-    from lighthit._prompt_numba import _prepare_pencil_shape
+    from lighthit._prompt_numba import pencil_shape
     tables=_spectral_tables(kernel)
     source=replace(_source(),cone_model='frozen',reference_phase_index=float(np.mean(tables['phase_index'])))
     config=PromptConfig(pixel_face=4,ring_nodes=16,screen_pixel_face=2,screen_ring_nodes=16)
     pencils=compress_screen(source,_element_segments(source),config)
-    pencils['_first_entry_shape']=_prepare_pencil_shape(pencils['direction'],pencils['major'],pencils['pos_cov'])
+    pencils['_first_entry_shape']=pencil_shape(pencils['direction'],pencils['major'],pencils['pos_cov'])
     if single_band:tables={key:value[:1] for key,value in tables.items()}
     backend=FirstEntryPrompt(kernel);positions=kernel.detector.positions_m;looks=-kernel.detector.orientations
     origins=np.array([.1,-.3]);polynomial=np.array([.3,.5,.2,-.05]);targets=np.array([1,0])

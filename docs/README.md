@@ -26,6 +26,7 @@ documentation is not part of the PyPI package.
 | `shower-nodes.md` | option of the shower route: order 0 of an electromagnetic shower on axial vMF nodes instead of its steps; basis, projection, measurements |
 | `streamed-showers.md` | showers whose steps are not kept (`lighthit.streamed`): order 0, clock and emission cells filled step by step, the lighthit-g4 light sink, measurements |
 | `muon-route.md` | `lighthit.muon.MuonTransport`, end to end, and `muon-data.json` |
+| [order1.md](order1.md) | order 1 through pencil groups: pencils of the elements, groups of one OM, glass-table lookup and time bins; formulas, errors, figures |
 | `route-speed.md` | first-entry order 1 (width cubature tolerance, parent pixels) and the `MuonTransport` settings of 2026-11-26, with measurements |
 | `event-and-laser.md` | `lighthit.event.EventTransport`: several sources on one clock, completion, fallbacks, the laser kernel |
 | `sources-and-models.md` | source objects, Geant4 input, the BGVD model loaders and model file, manifests and the data bundle |
@@ -61,7 +62,9 @@ receiver_first.py, receiver_first_fold.py,     receiver (docs/diagrams/receiver.
 _receiver_first_numba.py, receiver_adjoint.py, first-entry profiles and their fold,
 receiver_vertex.py, receiver_data.py,          exterior adjoint, boundary vertex,
 _table_checkpoint.py                           saved tables
-receiver_*.py, _receiver_*.py (other)          first-entry (glass) tables of order 1
+receiver_*.py, _receiver_*.py (other)          first-entry (glass) tables of order 1;
+                                               order1 (docs/diagrams/order1.md): pencil
+                                               groups of one OM and their lookup
 direct_ring.py, _direct_ring_numba.py,         order0 (docs/diagrams/order0.md): order 0
 _ring_strings_numba.py, _ring_light_numba.py,  at the OM sphere, the direct Cherenkov ring
 _spread_cone_numba.py                          of every step

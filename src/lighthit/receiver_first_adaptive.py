@@ -54,7 +54,7 @@ class AdaptiveFirstEntry:
         count_coarse=(count-1)//stride+1
         from .receiver_time import quadratic_rule
         tvc=quadratic_rule(count_coarse,maximum);tvf=quadratic_rule(count,maximum)
-        quadratic=tvc[-1] and tvf[-1];quad={}
+        quadratic=tvc.monotone and tvf.monotone;quad={}
         low=np.minimum(positions.astype(int),count_coarse-2);fraction=positions-low
         for branch in ('hit','miss'):
             original=getattr(fine,branch+'_cdf')
@@ -67,8 +67,8 @@ class AdaptiveFirstEntry:
                 delta=original[r]-reconstructed
                 error[r]=np.sum(abs(np.diff(delta,axis=1)),axis=1)
                 if quadratic:
-                    qc[r]=np.sum(abs(np.diff(coarse[r],axis=1))*tvc[3][None,:,None,None],axis=1)
-                    qf[r]=np.sum(abs(np.diff(original[r],axis=1))*tvf[3][None,:,None,None],axis=1)
+                    qc[r]=np.sum(abs(np.diff(coarse[r],axis=1))*tvc.total_variation[None,:,None,None],axis=1)
+                    qf[r]=np.sum(abs(np.diff(original[r],axis=1))*tvf.total_variation[None,:,None,None],axis=1)
             if not np.isfinite(error).all():raise FloatingPointError('nonfinite time interpolation error')
             data[branch+'_charge']=getattr(fine,branch+'_charge')
             data[branch+'_cdf']=coarse;data[branch+'_integral']=_primitive(coarse,maximum)
@@ -148,27 +148,29 @@ class AdaptiveFirstEntry:
             return float(charges.sum()),np.empty(0),dict(fine_groups=0,coarse_groups=len(radii),bin_l1_bound=0.)
         if len(edges) and self.hit_quad_coarse is not None:
             from .receiver_time import time_levels,quadratic_rule
-            charges,bounds,geometry=charge_and_time_bounds(radii,angles,moments,np.log(a.radii_m),a.radius_m,a.g,
+            result=charge_and_time_bounds(radii,angles,moments,np.log(a.radii_m),a.radius_m,a.g,
                 t['mut'],t['mus'],t['s0w'],t['s2w'],float(np.max(t['speed'])),a.hit_charge,a.miss_charge,self.hit_error,self.miss_error)
+            charges,bounds,cells=result.charges,result.bounds,result.cells
             charge=float(charges.sum());budget=absolute_tolerance+relative_tolerance*abs(charge)
-            coarse_bound=bounds+np.max(quadratic_rule(a.config.time_nodes,a.metadata['time_u_max'])[3])*abs(charges)
-            fine_bound=np.max(quadratic_rule(self.fine.config.time_nodes,self.fine.metadata['time_u_max'])[3])*abs(charges)
-            levels,remaining=time_levels(coarse_bound,fine_bound,budget)
+            coarse_bound=bounds+np.max(quadratic_rule(a.config.time_nodes,a.metadata['time_u_max']).total_variation)*abs(charges)
+            fine_bound=np.max(quadratic_rule(self.fine.config.time_nodes,self.fine.metadata['time_u_max']).total_variation)*abs(charges)
+            chosen=time_levels(coarse_bound,fine_bound,budget);levels,remaining=chosen.level,chosen.remaining
             result=np.zeros(len(edges)-1);guards=0
             for level,atlas,quadratic in [(0,a,True),(1,self.fine,True),(2,self.fine,False)]:
                 mask=levels==level
                 if np.any(mask):
                     report={}
-                    prepared=tuple(v[mask] for v in geometry) if atlas is a or shared_geometry else None
+                    prepared=cells.select(mask) if atlas is a or shared_geometry else None
                     _,b=atlas.sum_groups(radii[mask],angles[mask],clocks[mask],spreads[mask],moments[mask],edges,quadratic_time=quadratic,report=report,_prepared=prepared)
                     guards+=report['guard_refinements']
                     result+=b
             return charge,result,dict(fine_groups=int(np.sum(levels!=0)),coarse_groups=int(np.sum(levels==0)),
                 exact_groups=int(np.sum(levels==2))+guards,guard_refinements=guards,bin_l1_bound=remaining,bin_l1_budget=budget,
                 reference_time_nodes=self.fine.config.time_nodes,coarse_time_nodes=a.config.time_nodes,quadratic_time=True)
-        charges,bounds,geometry=charge_and_time_bounds(radii,angles,moments,np.log(a.radii_m),
+        result=charge_and_time_bounds(radii,angles,moments,np.log(a.radii_m),
             a.radius_m,a.g,t['mut'],t['mus'],t['s0w'],t['s2w'],float(np.max(t['speed'])),
             a.hit_charge,a.miss_charge,self.hit_error,self.miss_error)
+        charges,bounds,cells=result.charges,result.bounds,result.cells
         charge=float(charges.sum())
         budget=absolute_tolerance+relative_tolerance*abs(charge)
         remaining=float(bounds.sum());fine=np.zeros(len(radii),bool)
@@ -177,12 +179,12 @@ class AdaptiveFirstEntry:
         elif remaining>budget:
             from .receiver_time import greedy_count
             order=np.argsort(bounds)[::-1]
-            count,remaining=greedy_count(bounds[order],remaining,budget)
-            fine[order[:count]]=True
+            greedy=greedy_count(bounds[order],remaining,budget);remaining=greedy.remaining
+            fine[order[:greedy.count]]=True
         result=np.zeros(len(edges)-1)
         for mask,atlas in [(fine,self.fine),(~fine,self.coarse)]:
             if not np.any(mask):continue
-            prepared=tuple(v[mask] for v in geometry) if atlas is a or shared_geometry else None
+            prepared=cells.select(mask) if atlas is a or shared_geometry else None
             _,bins=atlas.sum_groups(radii[mask],angles[mask],clocks[mask],spreads[mask],moments[mask],edges,_prepared=prepared)
             result+=bins
         return charge,result,dict(fine_groups=int(fine.sum()),coarse_groups=int((~fine).sum()),

@@ -1,550 +1,810 @@
-"""Compiled helpers of the order-1 prompt calculation.
+r"""Pencils: the Cherenkov rings of the light elements gathered by place and direction.
 
-The order-1 kernels themselves count light at the first entry into the glass
-(:mod:`lighthit.receiver_prompt`, :mod:`lighthit.receiver_segment`). This
-module keeps what they share with :mod:`lighthit.prompt`:
+Why
+---
+Order 1 sums, for every OM, the light of every emission point and direction
+that scatters once into the OM. The Cherenkov ring of every piece of an
+element is sampled at ``ring_nodes`` azimuths (96 by default), finely enough
+for the forward-peaked scattering of water: the 400 elements of
+``notebooks/order1.ipynb`` give 478 pieces and 45,888 (point, direction)
+pairs. Pairs close in position and in direction scatter into an OM nearly
+alike, so they are summed into *pencils*: the light of one cell of space and
+one pixel of directions, with its mean point, time and direction and its
+spread. A pencil keeps the spread (second moments) so that the grouping of
+:mod:`lighthit._receiver_first_groups` can integrate over it.
 
-* the compression of element rings into pencils (``subsegment_cells``,
-  ``compress_subsegments``, ``finish_pencils``) and the shape of a pencil
-  (``_prepare_pencil_shape``);
-* the panel boundaries along a straight segment (``_segment_a_breaks``);
-* the Gaussian rule of the inverse-angle measure (``_GAUSS_TAU``,
-  ``_GAUSS_W``, ``_prepare_gauss_inverse``);
-* bit-exact geometry identifiers and the logarithmic angle bins of the
-  first-entry atlases;
-* the distance from modules to segments (``min_distance_to_segments``).
+Notation
+--------
+=====================  ===============================  ==================
+symbol                 name in the code                 unit
+=====================  ===============================  ==================
+:math:`\mathbf x_0`    ``start``, element start         m
+:math:`\hat u`         ``direction`` of the element     1
+:math:`\ell`           ``length`` of the element        m
+:math:`c_0,\ c_2`      ``coefficient0``,                photons
+                       ``coefficient2``: light
+                       :math:`c_0 + c_2/n^2`
+:math:`\cos\theta_c`   ``cone_cosine`` of the element   1
+:math:`n_a`            sub-segments of an element,      1
+                       :math:`\lceil \ell/\Delta a\rceil`
+:math:`N`              ``ring_nodes``, azimuths         1
+:math:`\mathbf p,\ t`  centre and time of a             m, ns
+                       sub-segment
+:math:`\hat s`         direction of a ring node         1
+:math:`w_0,\ w_2`      shares of :math:`c_0,\ c_2`      photons
+                       of a node
+:math:`\Delta`         ``cell_m``, cell size            m
+:math:`F`              ``face_pixels``, pixels along    1
+                       a cube face
+=====================  ===============================  ==================
+
+Method
+------
+1. **Sub-segments** (:func:`subsegment_cells`): element :math:`i` is cut into
+   :math:`n_a = \lceil \ell/\Delta a\rceil` pieces with
+   :math:`\Delta a = \Delta/2`; piece :math:`k` has the centre and time
+
+   .. math::
+       \mathbf p = \mathbf x_0 + \frac{k + 1/2}{n_a}\,\ell\,\hat u, \qquad
+       t = t_{start} + \frac{k + 1/2}{n_a}\,(t_{end} - t_{start}),
+
+   and lies in the cell :math:`\lfloor(\mathbf p - \mathbf x_{min})/\Delta\rfloor`.
+2. **Ring nodes** (:func:`compress_subsegments`): the cone of a piece is
+   sampled at :math:`N` azimuths,
+
+   .. math::
+       \hat s_q = \cos\theta_c\,\hat u + \sin\theta_c\,(\cos\varphi_q\,\hat e_1
+       + \sin\varphi_q\,\hat e_2), \qquad
+       \varphi_q = \varphi_i + 2\pi q/N,
+
+   with the phase :math:`\varphi_i = 2\pi\{i\gamma\}/N` (:math:`\gamma` the
+   golden ratio) that differs from element to element, so the nodes of
+   neighbouring elements do not line up. Each node carries
+   :math:`w_{0,2} = c_{0,2}/(n_a N)`.
+3. **Bins**: a node goes to the bin (cell of :math:`\mathbf p`, pixel of
+   :math:`\hat s` on the equi-angular cube sphere with :math:`6F^2` pixels,
+   :func:`cube_sphere_pixel`). A bin sums the moments
+
+   .. math::
+       \sum w_0,\ \sum w_2,\ \sum w_0\mathbf p,\ \sum w_0 t,\ \sum w_0\hat s,\
+       \sum w_0\big(\hat s\hat s^T + \tfrac{\delta^2}{12}\hat\tau\hat\tau^T\big),\
+       \sum w_0\big(\mathbf p\mathbf p^T + \tfrac{(\ell/n_a)^2}{12}\hat u\hat u^T\big),
+
+   where a node stands for an arc of length :math:`\delta = 2\pi\sin\theta_c/N`
+   along the ring tangent :math:`\hat\tau` and a piece for a segment of
+   length :math:`\ell/n_a` along :math:`\hat u` (a uniform segment of length
+   :math:`L` has the variance :math:`L^2/12`).
+4. **Pencils** (:func:`finish_pencils`): the mean point, time and the
+   direction :math:`\hat d = \mathbf R/|\mathbf R|` of the resultant
+   :math:`\mathbf R = \sum w_0\hat s/\sum w_0`; the direction covariance
+   :math:`C = \langle\hat s\hat s^T\rangle - \mathbf R\mathbf R^T` projected
+   on the plane normal to :math:`\hat d` and diagonalised there, which gives
+   the major axis and the variances along the two axes (rad\ :sup:`2`); the
+   position covariance.
+5. **Shape** (:func:`pencil_shape`): the minor axis and the position
+   covariance projected on the two axes, used by every OM.
+
+:func:`min_distance_to_segments` gives the distance from every OM to the
+nearest element; the route uses it to choose the OMs it computes.
+
+The pencils of one bin are summed in the order of the sub-segments listed,
+whatever the number of threads (``prompt.compress`` cuts the list into
+ranges of whole cells). Settings and their measurements: ``PromptConfig``
+in :mod:`lighthit.prompt` and ``docs/route-speed.md``; the method in full:
+``docs/order1.md``.
 """
 from __future__ import annotations
 
 import math
+from typing import NamedTuple
 
 import numpy as np
-from numba import njit, prange, types
-from numba.extending import intrinsic
-from llvmlite import ir
+from numba import njit, prange
 
-__all__ = []
+from .sources import PARALLEL_COSINE
 
 TWO_PI = 2.0 * math.pi
 
+#: Fractional part of the golden ratio: the step of the azimuth phase from one
+#: element to the next. Its multiples fill [0, 1) most evenly.
+GOLDEN_FRACTION = 0.6180339887498949
 
-# ---------------------------------------------------------------- utilities
+#: Columns of the moment table of a bin:
+#: ``w0 w2 w0x w0y w0z w0t w0sx w0sy w0sz`` (0-8), the direction second
+#: moments ``sxx syy szz sxy sxz syz`` (9-14) and the position second moments
+#: ``xx yy zz xy xz yz`` (15-20), all weighted by :math:`w_0`.
+N_PENCIL_MOMENTS = 21
 
-_GL48 = np.polynomial.legendre.leggauss(48)
-_GAUSS_TAU = 0.25 * math.pi * (_GL48[0] + 1.0)
-_GAUSS_W = 0.25 * math.pi * _GL48[1]
-
-
-@njit(cache=True, nogil=True)
-def _prepare_gauss_inverse(tau, weight):
-    """Receiver-independent factors for the supplied Gaussian rule."""
-    tangent = np.empty(tau.shape[0])
-    weighted_sec2 = np.empty(tau.shape[0])
-    for k in range(tau.shape[0]):
-        t = math.tan(tau[k])
-        tangent[k] = t
-        weighted_sec2[k] = weight[k] * (1.0 + t * t)
-    return tangent, weighted_sec2
+#: An unused slot of the hash table of bins.
+EMPTY_SLOT = -1
 
 
-# ------------------------------------------------------------------ segments
+class SubsegmentCells(NamedTuple):
+    """Every sub-segment of every element (step 1).
 
-@njit(cache=True, nogil=True)
-def _segment_a_breaks(b, z_r, length, cone_cos, cone_sin, dtda, inv_v_lo, inv_v_hi,
-                      w_front, grade_ratio, grade_min, max_rel, out):
-    """Panel boundaries along a segment.
-
-    Geometric grading towards the Cherenkov root (log singularity of the
-    azimuth-integrated integrand), then subdivision so that every panel spans
-    at most ``w_front`` ns of front time ``t_f(a) = t0 + a dtda + r(a)/v``
-    for every group speed, and at most ``max_rel * r(a)`` metres.
+    Attributes
+    ----------
+    cell : (S,) int64 array
+        Number of the position cell.
+    element : (S,) int64 array
+        Element of the sub-segment.
+    sub : (S,) int64 array
+        Its index among the :math:`n_a` pieces of the element.
     """
-    capacity = out.shape[0]
-    root = z_r - b * cone_cos / cone_sin
-    centre = min(max(root, 0.0), length)
-    r_star = math.sqrt(b * b + (z_r - centre) ** 2)
-    # On the extension of a finite segment there is no interior cone root
-    # and no azimuthal singularity. Ordinary front/geometry subdivision below
-    # suffices, without dividing by the zero transverse distance.
-    delta = 0.3 * r_star * r_star / b if b > 1e-12 else length
-    delta_min = (max(delta * grade_min, 0.25 * abs(root - centre))
-                 if b > 1e-12 else delta)
-    raw = np.empty(capacity)
-    n = 0
-    raw[n] = 0.0
-    n += 1
-    raw[n] = length
-    n += 1
-    raw[n] = centre
-    n += 1
-    step = delta
-    while step > delta_min and n < capacity - 2:
-        raw[n] = centre - step
-        n += 1
-        raw[n] = centre + step
-        n += 1
-        step *= grade_ratio
-    # clip and sort
-    for i in range(n):
-        raw[i] = min(max(raw[i], 0.0), length)
-    raw[:n] = np.sort(raw[:n])
-    count = 0
-    for i in range(n):
-        if count == 0 or raw[i] > out[count - 1] + 1e-12 * max(length, 1.0):
-            if count >= capacity:
-                break
-            out[count] = raw[i]
-            count += 1
-    # subdivide for front spread and geometry
-    final = np.empty(capacity)
-    m = 0
-    for i in range(count - 1):
-        lo = out[i]
-        hi = out[i + 1]
-        slope = 0.0
-        r_min = 1e300
-        for k in range(3):
-            a = lo + 0.5 * k * (hi - lo)
-            dz = z_r - a
-            r = math.sqrt(b * b + dz * dz)
-            cos_g = dz / r
-            slope = max(slope, abs(dtda - cos_g * inv_v_lo), abs(dtda - cos_g * inv_v_hi))
-            r_min = min(r_min, r)
-        pieces = max(1, int(math.ceil((hi - lo) * slope / w_front)),
-                     int(math.ceil((hi - lo) / (max_rel * r_min))))
-        for k in range(pieces):
-            if m >= capacity - 1:
-                break
-            final[m] = lo + (hi - lo) * k / pieces
-            m += 1
-    final[m] = out[count - 1]
-    m += 1
-    out[:m] = final[:m]
-    return m
+    cell: np.ndarray
+    element: np.ndarray
+    sub: np.ndarray
 
 
-# ----------------------------------------------------- element compression
+class BinMoments(NamedTuple):
+    """The occupied bins of a list of sub-segments (steps 2-3).
+
+    Attributes
+    ----------
+    keys : (B,) int64 array
+        Bin number, ``cell * 6 F^2 + pixel``.
+    moments : (B, N_PENCIL_MOMENTS) array
+        The sums of the module docstring.
+    """
+    keys: np.ndarray
+    moments: np.ndarray
+
+
+class Pencils(NamedTuple):
+    """Pencils of light (step 4).
+
+    Attributes
+    ----------
+    position : (P, 3) array
+        Mean emission point, m.
+    direction : (P, 3) array
+        Unit direction :math:`\\hat d`.
+    w0, w2 : (P,) arrays
+        Light of the two Cherenkov fields, photons.
+    time : (P,) array
+        Mean emission time, ns.
+    major : (P, 3) array
+        Major axis of the direction spread, normal to ``direction``.
+    var_major, var_minor : (P,) arrays
+        Variances of the direction along the major and minor axes, rad^2.
+    position_covariance : (P, 6) array
+        Position covariance ``xx yy zz xy xz yz``, m^2.
+    """
+    position: np.ndarray
+    direction: np.ndarray
+    w0: np.ndarray
+    w2: np.ndarray
+    time: np.ndarray
+    major: np.ndarray
+    var_major: np.ndarray
+    var_minor: np.ndarray
+    position_covariance: np.ndarray
+
+
+# ---------------------------------------------------------------------------
+# Bins: cells, pixels and their hash table
+# ---------------------------------------------------------------------------
 
 @njit(cache=True, nogil=True, inline="always")
-def _pixel(sx, sy, sz, n_face):
-    """Equi-angular cube-sphere pixel index of a unit vector."""
+def cube_sphere_pixel(sx: float, sy: float, sz: float, face_pixels: int) -> int:
+    r"""Pixel of a unit vector on the equi-angular cube sphere.
+
+    The face is that of the largest component; on it the two other
+    components divided by the largest, :math:`(a, b)`, give the pixel
+    :math:`\lfloor (\arctan a + \pi/4)/(\pi/2)\, F\rfloor` along each side.
+    Equal steps in :math:`\arctan` make the pixels nearly equal in solid
+    angle.
+
+    Parameters
+    ----------
+    sx, sy, sz : float
+        Unit vector.
+    face_pixels : int
+        Pixels :math:`F` along a side of a face.
+
+    Returns
+    -------
+    int
+        Pixel number in ``0 .. 6 F^2 - 1``.
+
+    Example
+    -------
+    >>> cube_sphere_pixel(sx=0.0, sy=0.0, sz=1.0, face_pixels=4)
+    74
+    """
     ax = abs(sx)
     ay = abs(sy)
     az = abs(sz)
     if ax >= ay and ax >= az:
         face = 0 if sx > 0 else 1
-        u = sy / ax
-        v = sz / ax
+        a = sy / ax
+        b = sz / ax
     elif ay >= az:
         face = 2 if sy > 0 else 3
-        u = sx / ay
-        v = sz / ay
+        a = sx / ay
+        b = sz / ay
     else:
         face = 4 if sz > 0 else 5
-        u = sx / az
-        v = sy / az
+        a = sx / az
+        b = sy / az
     quarter = 0.25 * math.pi
-    i = int((math.atan(u) + quarter) / (2.0 * quarter) * n_face)
-    j = int((math.atan(v) + quarter) / (2.0 * quarter) * n_face)
-    if i >= n_face:
-        i = n_face - 1
-    if j >= n_face:
-        j = n_face - 1
-    if i < 0:
-        i = 0
-    if j < 0:
-        j = 0
-    return (face * n_face + i) * n_face + j
+    i = int((math.atan(a) + quarter) / (2.0 * quarter) * face_pixels)
+    j = int((math.atan(b) + quarter) / (2.0 * quarter) * face_pixels)
+    i = min(max(i, 0), face_pixels - 1)
+    j = min(max(j, 0), face_pixels - 1)
+    return (face * face_pixels + i) * face_pixels + j
 
 
 @njit(cache=True, nogil=True, inline="always")
 def _hash_slot(keys, key):
+    """Slot of ``key`` in an open-addressing table: its own slot or the first empty one.
+
+    The key is mixed into a slot number, then the slots are probed one by
+    one. The table length is a power of two.
+    """
     mask = keys.shape[0] - 1
+    # the two 31-bit halves of the key times the multipliers of MurmurHash2
+    # and MurmurHash3
     mixed = key ^ (key >> 31)
     mixed = (mixed & 0x7FFFFFFF) * 0x5BD1E995 + ((mixed >> 31) & 0x7FFFFFFF) * 0x1B873593
     slot = (mixed ^ (mixed >> 17)) & mask
     while True:
         current = keys[slot]
-        if current == key or current == -1:
+        if current == key or current == EMPTY_SLOT:
             return slot
         slot = (slot + 1) & mask
 
 
 @njit(cache=True)
-def _grow(keys, values, used):
+def _grow_table(keys, values):
+    """The table of bins with twice as many slots, the keys placed anew."""
     capacity = keys.shape[0] * 2
-    new_keys = np.full(capacity, -1, dtype=np.int64)
+    new_keys = np.full(capacity, EMPTY_SLOT, dtype=np.int64)
     new_values = np.zeros((capacity, values.shape[1]))
     for slot in range(keys.shape[0]):
-        if keys[slot] != -1:
+        if keys[slot] != EMPTY_SLOT:
             target = _hash_slot(new_keys, keys[slot])
             new_keys[target] = keys[slot]
             new_values[target] = values[slot]
     return new_keys, new_values
 
 
-N_PENCIL_MOMENTS = 23  # w0 w2 wx wy wz wt wsx wsy wsz wxx wtt sxx syy szz sxy sxz syz xx yy zz xy xz yz
-
-
 @njit(cache=True, nogil=True, inline="always")
-def _subsegment_point(start, direction, length, start_ns, end_ns, i, ia, n_a):
-    """Centre and time of sub-segment ``ia`` of the ``n_a`` of element ``i``."""
-    frac = (ia + 0.5) / n_a
-    px = start[i, 0] + frac * length[i] * direction[i, 0]
-    py = start[i, 1] + frac * length[i] * direction[i, 1]
-    pz = start[i, 2] + frac * length[i] * direction[i, 2]
-    t = start_ns[i] + frac * (end_ns[i] - start_ns[i])
+def _subsegment_point(start, direction, length, start_ns, end_ns, i, k, pieces):
+    r"""Centre and time of piece ``k`` of the ``pieces`` of element ``i`` (step 1).
+
+    Returns
+    -------
+    tuple of float
+        :math:`p_x, p_y, p_z` (m) and :math:`t` (ns).
+    """
+    fraction = (k + 0.5) / pieces
+    px = start[i, 0] + fraction * length[i] * direction[i, 0]
+    py = start[i, 1] + fraction * length[i] * direction[i, 1]
+    pz = start[i, 2] + fraction * length[i] * direction[i, 2]
+    t = start_ns[i] + fraction * (end_ns[i] - start_ns[i])
     return px, py, pz, t
 
 
 @njit(cache=True, nogil=True, inline="always")
-def _cell_key(px, py, pz, cell_m, origin_m, dims):
+def _cell_number(px, py, pz, cell_m, origin_m, dims):
+    """Number of the cubic cell of a point; points outside the grid go to its border cells."""
     cx = min(max(int(math.floor((px - origin_m[0]) / cell_m)), 0), dims[0] - 1)
     cy = min(max(int(math.floor((py - origin_m[1]) / cell_m)), 0), dims[1] - 1)
     cz = min(max(int(math.floor((pz - origin_m[2]) / cell_m)), 0), dims[2] - 1)
     return (cx * dims[1] + cy) * dims[2] + cz
 
 
-@njit(cache=True, nogil=True)
-def subsegment_cells(start, direction, length, start_ns, end_ns, cell_m, a_step,
-                     origin_m, dims):
-    """Position cell, element and index of every sub-segment of every element.
+@njit(cache=True, nogil=True, inline="always")
+def _pieces_of(length, a_step):
+    r"""Number of sub-segments :math:`n_a = \max(1, \lceil \ell/\Delta a\rceil)` of an element."""
+    return max(1, int(math.ceil(length / a_step)))
 
-    Elements are split into ``ceil(length / a_step)`` sub-segments as in
-    :func:`compress_subsegments`; the rows are in (element, sub-segment) order.
+
+@njit(cache=True, nogil=True, inline="always")
+def normal_plane(ux: float, uy: float, uz: float) -> tuple:
+    r"""Two unit vectors normal to :math:`\hat u` and to each other.
+
+    .. math::
+        \hat e_1 = \frac{\hat u\times\hat h}{|\hat u\times\hat h|}, \qquad \hat e_2 = \hat u\times\hat e_1,
+
+    :math:`\hat h = \hat z`, or :math:`\hat x` when :math:`|u_z| \ge`
+    :data:`lighthit.sources.PARALLEL_COSINE`, so that the cross product is
+    well conditioned.
+
+    Parameters
+    ----------
+    ux, uy, uz : float
+        Unit vector :math:`\hat u`.
+
+    Returns
+    -------
+    tuple of float
+        :math:`e_{1x}, e_{1y}, e_{1z}, e_{2x}, e_{2y}, e_{2z}`.
+
+    Example
+    -------
+    >>> normal_plane(ux=1.0, uy=0.0, uz=0.0)
+    (0.0, -1.0, 0.0, 0.0, 0.0, -1.0)
+    """
+    if abs(uz) < PARALLEL_COSINE:
+        hx, hy, hz = 0.0, 0.0, 1.0
+    else:
+        hx, hy, hz = 1.0, 0.0, 0.0
+    e1x = uy * hz - uz * hy
+    e1y = uz * hx - ux * hz
+    e1z = ux * hy - uy * hx
+    norm = math.sqrt(e1x * e1x + e1y * e1y + e1z * e1z)
+    e1x /= norm
+    e1y /= norm
+    e1z /= norm
+    e2x = uy * e1z - uz * e1y
+    e2y = uz * e1x - ux * e1z
+    e2z = ux * e1y - uy * e1x
+    return e1x, e1y, e1z, e2x, e2y, e2z
+
+
+# ---------------------------------------------------------------------------
+# 1. Sub-segments
+# ---------------------------------------------------------------------------
+
+@njit(cache=True, nogil=True)
+def subsegment_cells(start: np.ndarray, direction: np.ndarray, length: np.ndarray,
+                     start_ns: np.ndarray, end_ns: np.ndarray, cell_m: float, a_step: float,
+                     origin_m: np.ndarray, dims: np.ndarray) -> SubsegmentCells:
+    r"""Cell, element and index of every sub-segment of every element (step 1).
+
+    Parameters
+    ----------
+    start, direction : (N, 3) arrays
+        Start (m) and unit direction of the elements.
+    length : (N,) array
+        Length of the elements, m.
+    start_ns, end_ns : (N,) arrays
+        Times at the start and the end, ns.
+    cell_m : float
+        Cell size :math:`\Delta`, m.
+    a_step : float
+        Longest sub-segment :math:`\Delta a`, m.
+    origin_m : (3,) array
+        Lower corner of the cell grid, m.
+    dims : (3,) int64 array
+        Cells along x, y, z.
+
+    Returns
+    -------
+    SubsegmentCells
+        One row per sub-segment, in the order (element, piece).
+
+    Example
+    -------
+    >>> cells = subsegment_cells(start=np.zeros((1, 3)), direction=np.array([[0.0, 0.0, 1.0]]),
+    ...     length=np.array([1.0]), start_ns=np.zeros(1), end_ns=np.ones(1), cell_m=0.5, a_step=0.25,
+    ...     origin_m=np.zeros(3), dims=np.array([1, 1, 4]))
+    >>> cells.cell.tolist(), cells.sub.tolist()
+    ([0, 0, 1, 1], [0, 1, 2, 3])
     """
     count = 0
     for i in range(length.shape[0]):
-        count += max(1, int(math.ceil(length[i] / a_step)))
+        count += _pieces_of(length[i], a_step)
     cells = np.empty(count, dtype=np.int64)
     element = np.empty(count, dtype=np.int64)
     sub = np.empty(count, dtype=np.int64)
-    k = 0
+    row = 0
     for i in range(length.shape[0]):
-        n_a = max(1, int(math.ceil(length[i] / a_step)))
-        for ia in range(n_a):
+        pieces = _pieces_of(length[i], a_step)
+        for k in range(pieces):
             px, py, pz, _ = _subsegment_point(start, direction, length, start_ns,
-                                              end_ns, i, ia, n_a)
-            cells[k] = _cell_key(px, py, pz, cell_m, origin_m, dims)
-            element[k] = i
-            sub[k] = ia
-            k += 1
-    return cells, element, sub
+                                             end_ns, i, k, pieces)
+            cells[row] = _cell_number(px, py, pz, cell_m, origin_m, dims)
+            element[row] = i
+            sub[row] = k
+            row += 1
+    return SubsegmentCells(cells, element, sub)
 
 
+# ---------------------------------------------------------------------------
+# 2-3. Ring nodes into bins
+# ---------------------------------------------------------------------------
+
+# prompt.compress (steps 1-4, this kernel among them) takes 4.8-5.0 ms for the 478 pieces of
+# notebooks/order1.ipynb (one thread, 2026-12-12, loaded machine):
+# NUMBA_NUM_THREADS=1 python scripts/time_order1.py
 @njit(cache=True, nogil=True)
-def compress_subsegments(start, direction, length, c0, c2, cone_cos, start_ns,
-                         end_ns, cell_m, n_face, ring_nodes, a_step, origin_m, dims,
-                         element, sub, capacity):
-    """Deposit the Cherenkov rings of the listed sub-segments into (cell, direction pixel) bins.
+def compress_subsegments(start: np.ndarray, direction: np.ndarray, length: np.ndarray,
+                         coefficient0: np.ndarray, coefficient2: np.ndarray, cone_cosine: np.ndarray,
+                         start_ns: np.ndarray, end_ns: np.ndarray, cell_m: float, face_pixels: int,
+                         ring_nodes: int, a_step: float, origin_m: np.ndarray, dims: np.ndarray,
+                         element: np.ndarray, sub: np.ndarray, capacity: int) -> BinMoments:
+    r"""Sum the ring nodes of the listed sub-segments into bins of cell and direction pixel (steps 2-3).
 
-    Element ``i`` is split into ``n_a = ceil(length / a_step)`` sub-segments;
-    sub-segment ``sub[k]`` of element ``element[k]`` has its cone sampled
-    with ``ring_nodes`` azimuths (a per-element golden-ratio phase offset
-    avoids aliasing between elements).  Every node carries
-    ``c / (n_a ring_nodes)`` of both spectral fields and is added to the bin
-    of its position cell and direction pixel.  Bins sum their nodes in the
-    order of the list.  Returns the moment table (``N_PENCIL_MOMENTS``
-    columns) of the occupied bins and their keys; ``capacity`` (a power of
-    two) is the initial size of the hash table.
+    Parameters
+    ----------
+    start, direction, length, start_ns, end_ns
+        The elements, as in :func:`subsegment_cells`.
+    coefficient0, coefficient2 : (N,) arrays
+        :math:`c_0` and :math:`c_2` of the elements, photons.
+    cone_cosine : (N,) array
+        :math:`\cos\theta_c` of the elements.
+    cell_m, a_step, origin_m, dims
+        The cell grid and the longest sub-segment, as in
+        :func:`subsegment_cells`.
+    face_pixels : int
+        Pixels :math:`F` along a cube face.
+    ring_nodes : int
+        Azimuths :math:`N` per ring.
+    element, sub : (S,) int64 arrays
+        The sub-segments to sum, from :func:`subsegment_cells`; a bin sums
+        its nodes in this order.
+    capacity : int
+        Initial number of slots of the hash table of bins, a power of two;
+        the table doubles when half full.
+
+    Returns
+    -------
+    BinMoments
+        Keys and moments of the occupied bins, in the order of the table.
+
+    Example
+    -------
+    One element of 1 m along z, :math:`\cos\theta_c = 0.74`, 8 azimuths:
+    the bins hold all the light.
+
+    >>> one = np.zeros(1)
+    >>> bins = compress_subsegments(start=np.zeros((1, 3)), direction=np.array([[0.0, 0.0, 1.0]]),
+    ...     length=np.ones(1), coefficient0=np.ones(1), coefficient2=one, cone_cosine=np.array([0.74]),
+    ...     start_ns=one, end_ns=np.ones(1), cell_m=0.5, face_pixels=4, ring_nodes=8, a_step=0.25,
+    ...     origin_m=np.full(3, -1.0), dims=np.array([4, 4, 6]), element=np.zeros(4, np.int64),
+    ...     sub=np.arange(4), capacity=64)
+    >>> float(round(bins.moments[:, 0].sum(), 12))
+    1.0
     """
-    keys = np.full(capacity, -1, dtype=np.int64)
+    keys = np.full(capacity, EMPTY_SLOT, dtype=np.int64)
     values = np.zeros((capacity, N_PENCIL_MOMENTS))
     used = 0
-    golden = 0.6180339887498949
-    n_pix = 6 * n_face * n_face
-    step_c = math.cos(TWO_PI / ring_nodes)
-    step_s = math.sin(TWO_PI / ring_nodes)
-    for k in range(element.shape[0]):
-        i = element[k]
-        ia = sub[k]
+    pixels = 6 * face_pixels * face_pixels
+    step_cos = math.cos(TWO_PI / ring_nodes)
+    step_sin = math.sin(TWO_PI / ring_nodes)
+    for row in range(element.shape[0]):
+        i = element[row]
+        k = sub[row]
         ux = direction[i, 0]
         uy = direction[i, 1]
         uz = direction[i, 2]
-        if abs(uz) < 0.9:
-            hx, hy, hz = 0.0, 0.0, 1.0
-        else:
-            hx, hy, hz = 1.0, 0.0, 0.0
-        e1x = uy * hz - uz * hy
-        e1y = uz * hx - ux * hz
-        e1z = ux * hy - uy * hx
-        norm = math.sqrt(e1x * e1x + e1y * e1y + e1z * e1z)
-        e1x /= norm
-        e1y /= norm
-        e1z /= norm
-        e2x = uy * e1z - uz * e1y
-        e2y = uz * e1x - ux * e1z
-        e2z = ux * e1y - uy * e1x
-        cc = cone_cos[i]
-        cs = math.sqrt(max(1.0 - cc * cc, 0.0))
-        n_a = max(1, int(math.ceil(length[i] / a_step)))
-        share = 1.0 / (n_a * ring_nodes)
-        arc2 = (TWO_PI * cs / ring_nodes) ** 2 / 12.0
-        sub2 = (length[i] / n_a) ** 2 / 12.0
-        w0 = c0[i] * share
-        w2 = c2[i] * share
-        offset = ((i * golden) % 1.0) * TWO_PI / ring_nodes
+
+        e1x, e1y, e1z, e2x, e2y, e2z = normal_plane(ux, uy, uz)
+
+        # 2. weights of a node and the variances of its arc and its piece
+        cos_c = cone_cosine[i]
+        sin_c = math.sqrt(max(1.0 - cos_c * cos_c, 0.0))
+        pieces = _pieces_of(length[i], a_step)
+        share = 1.0 / (pieces * ring_nodes)
+        arc_variance = (TWO_PI * sin_c / ring_nodes) ** 2 / 12.0
+        piece_variance = (length[i] / pieces) ** 2 / 12.0
+        w0 = coefficient0[i] * share
+        w2 = coefficient2[i] * share
+        phase = ((i * GOLDEN_FRACTION) % 1.0) * TWO_PI / ring_nodes
         px, py, pz, t = _subsegment_point(start, direction, length, start_ns, end_ns,
-                                          i, ia, n_a)
-        cell_key = _cell_key(px, py, pz, cell_m, origin_m, dims)
-        cp = math.cos(offset)
-        sp = math.sin(offset)
+                                         i, k, pieces)
+        cell = _cell_number(px, py, pz, cell_m, origin_m, dims)
+
+        # the azimuth turns by 2 pi / N from node to node
+        cos_phi = math.cos(phase)
+        sin_phi = math.sin(phase)
         for q in range(ring_nodes):
             if q > 0:
-                cp, sp = cp * step_c - sp * step_s, sp * step_c + cp * step_s
-            sx = cc * ux + cs * (cp * e1x + sp * e2x)
-            sy = cc * uy + cs * (cp * e1y + sp * e2y)
-            sz = cc * uz + cs * (cp * e1z + sp * e2z)
-            key = cell_key * n_pix + _pixel(sx, sy, sz, n_face)
+                cos_phi, sin_phi = (cos_phi * step_cos - sin_phi * step_sin,
+                                    sin_phi * step_cos + cos_phi * step_sin)
+            sx = cos_c * ux + sin_c * (cos_phi * e1x + sin_phi * e2x)
+            sy = cos_c * uy + sin_c * (cos_phi * e1y + sin_phi * e2y)
+            sz = cos_c * uz + sin_c * (cos_phi * e1z + sin_phi * e2z)
+
+            # 3. the bin of (cell, pixel)
+            key = cell * pixels + cube_sphere_pixel(sx, sy, sz, face_pixels)
             if 2 * (used + 1) > keys.shape[0]:
-                keys, values = _grow(keys, values, used)
+                keys, values = _grow_table(keys, values)
             slot = _hash_slot(keys, key)
-            if keys[slot] == -1:
+            if keys[slot] == EMPTY_SLOT:
                 keys[slot] = key
                 used += 1
-            row = values[slot]
-            row[0] += w0
-            row[1] += w2
-            row[2] += w0 * px
-            row[3] += w0 * py
-            row[4] += w0 * pz
-            row[5] += w0 * t
-            row[6] += w0 * sx
-            row[7] += w0 * sy
-            row[8] += w0 * sz
-            row[9] += w0 * (px * px + py * py + pz * pz + sub2)
-            row[10] += w0 * t * t
-            # direction second moments, with the exact variance of the
-            # arc this node stands for along the ring tangent
-            tx = -sp * e1x + cp * e2x
-            ty = -sp * e1y + cp * e2y
-            tz = -sp * e1z + cp * e2z
-            row[11] += w0 * (sx * sx + arc2 * tx * tx)
-            row[12] += w0 * (sy * sy + arc2 * ty * ty)
-            row[13] += w0 * (sz * sz + arc2 * tz * tz)
-            row[14] += w0 * (sx * sy + arc2 * tx * ty)
-            row[15] += w0 * (sx * sz + arc2 * tx * tz)
-            row[16] += w0 * (sy * sz + arc2 * ty * tz)
-            # position second moments with the sub-segment's own spread
-            row[17] += w0 * (px * px + sub2 * ux * ux)
-            row[18] += w0 * (py * py + sub2 * uy * uy)
-            row[19] += w0 * (pz * pz + sub2 * uz * uz)
-            row[20] += w0 * (px * py + sub2 * ux * uy)
-            row[21] += w0 * (px * pz + sub2 * ux * uz)
-            row[22] += w0 * (py * pz + sub2 * uy * uz)
+            moments = values[slot]
+            moments[0] += w0
+            moments[1] += w2
+            moments[2] += w0 * px
+            moments[3] += w0 * py
+            moments[4] += w0 * pz
+            moments[5] += w0 * t
+            moments[6] += w0 * sx
+            moments[7] += w0 * sy
+            moments[8] += w0 * sz
+            # direction second moments with the variance of the node's arc
+            # along the ring tangent
+            tx = -sin_phi * e1x + cos_phi * e2x
+            ty = -sin_phi * e1y + cos_phi * e2y
+            tz = -sin_phi * e1z + cos_phi * e2z
+            moments[9] += w0 * (sx * sx + arc_variance * tx * tx)
+            moments[10] += w0 * (sy * sy + arc_variance * ty * ty)
+            moments[11] += w0 * (sz * sz + arc_variance * tz * tz)
+            moments[12] += w0 * (sx * sy + arc_variance * tx * ty)
+            moments[13] += w0 * (sx * sz + arc_variance * tx * tz)
+            moments[14] += w0 * (sy * sz + arc_variance * ty * tz)
+            # position second moments with the variance of the piece along u
+            moments[15] += w0 * (px * px + piece_variance * ux * ux)
+            moments[16] += w0 * (py * py + piece_variance * uy * uy)
+            moments[17] += w0 * (pz * pz + piece_variance * uz * uz)
+            moments[18] += w0 * (px * py + piece_variance * ux * uy)
+            moments[19] += w0 * (px * pz + piece_variance * ux * uz)
+            moments[20] += w0 * (py * pz + piece_variance * uy * uz)
+
+    # the occupied slots, in the order of the table
     out = np.empty((used, N_PENCIL_MOMENTS))
     out_keys = np.empty(used, dtype=np.int64)
-    k = 0
+    row = 0
     for slot in range(keys.shape[0]):
-        if keys[slot] != -1:
-            out[k] = values[slot]
-            out_keys[k] = keys[slot]
-            k += 1
-    return out_keys, out
+        if keys[slot] != EMPTY_SLOT:
+            out[row] = values[slot]
+            out_keys[row] = keys[slot]
+            row += 1
+    return BinMoments(out_keys, out)
 
 
-# ------------------------------------------------- pencil shape and bins
+# ---------------------------------------------------------------------------
+# 4. Pencils
+# ---------------------------------------------------------------------------
 
 @njit(cache=True, nogil=True)
-def _prepare_pencil_shape(pencil_dir, pencil_major, pencil_pos_cov):
-    """Minor axes, three covariance projections and traces, once per pencil."""
-    prepared = np.empty((pencil_dir.shape[0], 7))
-    for p in range(pencil_dir.shape[0]):
-        ax_, ay_, az_ = pencil_major[p]
-        sx_, sy_, sz_ = pencil_dir[p]
-        bx_ = sy_ * az_ - sz_ * ay_
-        by_ = sz_ * ax_ - sx_ * az_
-        bz_ = sx_ * ay_ - sy_ * ax_
-        cov = pencil_pos_cov[p]
-        prepared[p, 0] = bx_
-        prepared[p, 1] = by_
-        prepared[p, 2] = bz_
-        prepared[p, 3] = (ax_ * (cov[0] * ax_ + cov[3] * ay_ + cov[4] * az_)
-                         + ay_ * (cov[3] * ax_ + cov[1] * ay_ + cov[5] * az_)
-                         + az_ * (cov[4] * ax_ + cov[5] * ay_ + cov[2] * az_))
-        prepared[p, 4] = (bx_ * (cov[0] * bx_ + cov[3] * by_ + cov[4] * bz_)
-                         + by_ * (cov[3] * bx_ + cov[1] * by_ + cov[5] * bz_)
-                         + bz_ * (cov[4] * bx_ + cov[5] * by_ + cov[2] * bz_))
-        prepared[p, 5] = (ax_ * (cov[0] * bx_ + cov[3] * by_ + cov[4] * bz_)
-                         + ay_ * (cov[3] * bx_ + cov[1] * by_ + cov[5] * bz_)
-                         + az_ * (cov[4] * bx_ + cov[5] * by_ + cov[2] * bz_))
+def finish_pencils(keys: np.ndarray, rows: np.ndarray, order: np.ndarray) -> Pencils:
+    r"""Pencils from the moment tables of one or several ranges of sub-segments (step 4).
+
+    The rows of equal key are summed in the order ``order`` (the rows sorted
+    by key). A bin without positive :math:`\sum w_0` gives no pencil. With
+    :math:`W = \sum w_0` and the means :math:`\langle\cdot\rangle` weighted
+    by :math:`w_0`:
+
+    * position :math:`\langle\mathbf p\rangle`, time :math:`\langle t\rangle`;
+    * direction :math:`\hat d = \mathbf R/|\mathbf R|`,
+      :math:`\mathbf R = \langle\hat s\rangle`;
+    * the covariance :math:`C = \langle\hat s\hat s^T\rangle - \mathbf R\mathbf R^T`
+      in the basis :math:`(\hat e_1, \hat e_2)` normal to :math:`\hat d`,
+      :math:`C_{ab} = \hat e_a^T C \hat e_b`, diagonalised in closed form:
+
+      .. math::
+          \sigma^2_{major,minor} = \frac{C_{11} + C_{22}}{2} \pm
+          \sqrt{\frac{(C_{11} - C_{22})^2}{4} + C_{12}^2}, \qquad
+          \psi = \tfrac12\operatorname{atan2}(2C_{12},\ C_{11} - C_{22}),
+
+      the major axis :math:`\cos\psi\,\hat e_1 + \sin\psi\,\hat e_2`;
+    * the position covariance
+      :math:`\langle\mathbf p\mathbf p^T\rangle - \langle\mathbf p\rangle\langle\mathbf p\rangle^T`
+      (diagonal clipped at 0).
+
+    Parameters
+    ----------
+    keys : (B,) int64 array
+        Bin keys of the rows.
+    rows : (B, N_PENCIL_MOMENTS) array
+        Moments of the rows (:func:`compress_subsegments`).
+    order : (B,) int64 array
+        The rows sorted by key.
+
+    Returns
+    -------
+    Pencils
+
+    Example
+    -------
+    Two rows of one bin, two nodes along x and y at the origin:
+
+    >>> rows = np.zeros((2, N_PENCIL_MOMENTS))
+    >>> rows[:, 0] = 1.0
+    >>> rows[0, 6] = rows[0, 9] = rows[1, 7] = rows[1, 10] = 1.0
+    >>> pencils = finish_pencils(np.zeros(2, np.int64), rows, np.arange(2))
+    >>> pencils.direction.round(6).tolist(), float(pencils.w0[0])
+    ([[0.707107, 0.707107, 0.0]], 2.0)
+    """
+    rows_count = keys.shape[0]
+
+    # sum the rows of every key in the given order
+    count = 0
+    for i in range(rows_count):
+        if i == 0 or keys[order[i]] != keys[order[i - 1]]:
+            count += 1
+    sums = np.zeros((count, rows.shape[1]))
+    bin_index = -1
+    for i in range(rows_count):
+        if i == 0 or keys[order[i]] != keys[order[i - 1]]:
+            bin_index += 1
+        row = rows[order[i]]
+        for column in range(rows.shape[1]):
+            sums[bin_index, column] += row[column]
+
+    # bins with light
+    keep = 0
+    for p in range(count):
+        if sums[p, 0] > 0.0:
+            keep += 1
+    position = np.empty((keep, 3))
+    direction = np.empty((keep, 3))
+    w0 = np.empty(keep)
+    w2 = np.empty(keep)
+    time = np.empty(keep)
+    major = np.empty((keep, 3))
+    var_major = np.empty(keep)
+    var_minor = np.empty(keep)
+    position_covariance = np.empty((keep, 6))
+    pencil = 0
+    for p in range(count):
+        row = sums[p]
+        w = row[0]
+        if w <= 0.0:
+            continue
+
+        # mean point, time and light
+        mx = row[2] / w
+        my = row[3] / w
+        mz = row[4] / w
+        position[pencil, 0] = mx
+        position[pencil, 1] = my
+        position[pencil, 2] = mz
+        time[pencil] = row[5] / w
+        w0[pencil] = w
+        w2[pencil] = row[1]
+
+        # direction of the resultant R
+        rx = row[6] / w
+        ry = row[7] / w
+        rz = row[8] / w
+        norm = math.sqrt(rx * rx + ry * ry + rz * rz)
+        dx = rx / norm
+        dy = ry / norm
+        dz = rz / norm
+        direction[pencil, 0] = dx
+        direction[pencil, 1] = dy
+        direction[pencil, 2] = dz
+
+        # direction covariance about R
+        cxx = row[9] / w - rx * rx
+        cyy = row[10] / w - ry * ry
+        czz = row[11] / w - rz * rz
+        cxy = row[12] / w - rx * ry
+        cxz = row[13] / w - rx * rz
+        cyz = row[14] / w - ry * rz
+
+        # the normal plane of d
+        e1x, e1y, e1z, e2x, e2y, e2z = normal_plane(dx, dy, dz)
+
+        # C in the plane, C_ab = e_a^T C e_b, and its eigen-axes
+        c11 = (e1x * (cxx * e1x + cxy * e1y + cxz * e1z)
+               + e1y * (cxy * e1x + cyy * e1y + cyz * e1z)
+               + e1z * (cxz * e1x + cyz * e1y + czz * e1z))
+        c22 = (e2x * (cxx * e2x + cxy * e2y + cxz * e2z)
+               + e2y * (cxy * e2x + cyy * e2y + cyz * e2z)
+               + e2z * (cxz * e2x + cyz * e2y + czz * e2z))
+        c12 = (e1x * (cxx * e2x + cxy * e2y + cxz * e2z)
+               + e1y * (cxy * e2x + cyy * e2y + cyz * e2z)
+               + e1z * (cxz * e2x + cyz * e2y + czz * e2z))
+        half = 0.5 * (c11 + c22)
+        half_split = math.sqrt(max(0.25 * (c11 - c22) ** 2 + c12 * c12, 0.0))
+        var_major[pencil] = max(half + half_split, 0.0)
+        var_minor[pencil] = max(half - half_split, 0.0)
+        psi = 0.5 * math.atan2(2.0 * c12, c11 - c22)
+        cos_psi = math.cos(psi)
+        sin_psi = math.sin(psi)
+        major[pencil, 0] = cos_psi * e1x + sin_psi * e2x
+        major[pencil, 1] = cos_psi * e1y + sin_psi * e2y
+        major[pencil, 2] = cos_psi * e1z + sin_psi * e2z
+
+        # position covariance
+        position_covariance[pencil, 0] = max(row[15] / w - mx * mx, 0.0)
+        position_covariance[pencil, 1] = max(row[16] / w - my * my, 0.0)
+        position_covariance[pencil, 2] = max(row[17] / w - mz * mz, 0.0)
+        position_covariance[pencil, 3] = row[18] / w - mx * my
+        position_covariance[pencil, 4] = row[19] / w - mx * mz
+        position_covariance[pencil, 5] = row[20] / w - my * mz
+        pencil += 1
+    return Pencils(position, direction, w0, w2, time, major, var_major, var_minor, position_covariance)
+
+
+# ---------------------------------------------------------------------------
+# 5. Shape of a pencil
+# ---------------------------------------------------------------------------
+
+@njit(cache=True, nogil=True)
+def pencil_shape(direction: np.ndarray, major: np.ndarray, position_covariance: np.ndarray) -> np.ndarray:
+    r"""Minor axis and the position covariance on the two axes of every pencil (step 5).
+
+    With the major axis :math:`\hat a`, the minor axis
+    :math:`\hat b = \hat d\times\hat a` and the position covariance
+    :math:`\Sigma`, the columns are
+
+    ``0-2``: :math:`\hat b`; ``3``: :math:`\hat a^T\Sigma\hat a`;
+    ``4``: :math:`\hat b^T\Sigma\hat b`; ``5``: :math:`\hat a^T\Sigma\hat b`;
+    ``6``: :math:`\operatorname{tr}\Sigma`.
+
+    An OM at the distance :math:`r` sees the position spread as the angular
+    variances :math:`\hat a^T\Sigma\hat a/r^2`, ... (see
+    :func:`lighthit._receiver_first_groups.pencil_groups`).
+
+    Parameters
+    ----------
+    direction, major : (P, 3) arrays
+        :math:`\hat d` and :math:`\hat a`.
+    position_covariance : (P, 6) array
+        :math:`\Sigma` as ``xx yy zz xy xz yz``, m^2.
+
+    Returns
+    -------
+    (P, 7) array
+
+    Example
+    -------
+    >>> shape = pencil_shape(direction=np.array([[0.0, 0.0, 1.0]]), major=np.array([[1.0, 0.0, 0.0]]),
+    ...     position_covariance=np.array([[4.0, 1.0, 9.0, 0.0, 0.0, 0.0]]))
+    >>> shape[0].tolist()
+    [0.0, 1.0, 0.0, 4.0, 1.0, 0.0, 14.0]
+    """
+    prepared = np.empty((direction.shape[0], 7))
+    for p in range(direction.shape[0]):
+        ax, ay, az = major[p]
+        dx, dy, dz = direction[p]
+        bx = dy * az - dz * ay
+        by = dz * ax - dx * az
+        bz = dx * ay - dy * ax
+        cov = position_covariance[p]
+        prepared[p, 0] = bx
+        prepared[p, 1] = by
+        prepared[p, 2] = bz
+        prepared[p, 3] = (ax * (cov[0] * ax + cov[3] * ay + cov[4] * az)
+                          + ay * (cov[3] * ax + cov[1] * ay + cov[5] * az)
+                          + az * (cov[4] * ax + cov[5] * ay + cov[2] * az))
+        prepared[p, 4] = (bx * (cov[0] * bx + cov[3] * by + cov[4] * bz)
+                          + by * (cov[3] * bx + cov[1] * by + cov[5] * bz)
+                          + bz * (cov[4] * bx + cov[5] * by + cov[2] * bz))
+        prepared[p, 5] = (ax * (cov[0] * bx + cov[3] * by + cov[4] * bz)
+                          + ay * (cov[3] * bx + cov[1] * by + cov[5] * bz)
+                          + az * (cov[4] * bx + cov[5] * by + cov[2] * bz))
         prepared[p, 6] = cov[0] + cov[1] + cov[2]
     return prepared
 
 
-@njit(cache=True, nogil=True, inline="always")
-def _geometry_bit_hash(value):
-    value = (value ^ (value >> np.uint64(30))) * np.uint64(0xbf58476d1ce4e5b9)
-    value = (value ^ (value >> np.uint64(27))) * np.uint64(0x94d049bb133111eb)
-    return value ^ (value >> np.uint64(31))
-
-
-@njit(cache=True, nogil=True)
-def _exact_pencil_geometry_ids(pencil_pos, pencil_t):
-    """Stable first-occurrence IDs for bitwise equal position and clock.
-
-    Float bit keys preserve signed zero and every original float64 value.
-    Only the reusable geometry is indexed; pencil accumulation stays in its
-    original order, including pencils with different directions or shapes.
-    """
-    n = pencil_pos.shape[0]
-    pos_bits = pencil_pos.view(np.uint64)
-    time_bits = pencil_t.view(np.uint64)
-    capacity = 8
-    while capacity < 2 * n:
-        capacity *= 2
-    slots = np.full(capacity, -1, dtype=np.int64)
-    representatives = np.empty(n, dtype=np.int64)
-    ids = np.empty(n, dtype=np.int64)
-    used = 0
-    mask = np.uint64(capacity - 1)
-    for p in range(n):
-        hashed = _geometry_bit_hash(pos_bits[p, 0])
-        hashed = _geometry_bit_hash(hashed ^ pos_bits[p, 1])
-        hashed = _geometry_bit_hash(hashed ^ pos_bits[p, 2])
-        hashed = _geometry_bit_hash(hashed ^ time_bits[p])
-        slot = np.int64(hashed & mask)
-        while slots[slot] >= 0:
-            geometry = slots[slot]
-            q = representatives[geometry]
-            if (pos_bits[p, 0] == pos_bits[q, 0]
-                    and pos_bits[p, 1] == pos_bits[q, 1]
-                    and pos_bits[p, 2] == pos_bits[q, 2]
-                    and time_bits[p] == time_bits[q]):
-                break
-            slot = (slot + 1) & (capacity - 1)
-        if slots[slot] < 0:
-            slots[slot] = used
-            representatives[used] = p
-            used += 1
-        ids[p] = slots[slot]
-    return ids, representatives[:used]
-
-
-@intrinsic
-def _float64_bits(typing_context, value):
-    """Reinterpret one float64 register as uint64 without allocation."""
-    if value != types.float64:
-        return None
-    signature = types.uint64(types.float64)
-
-    def codegen(context, builder, sig, args):
-        return builder.bitcast(args[0], ir.IntType(64))
-
-    return signature, codegen
-
-@njit(cache=True, nogil=True, inline='always')
-def scalar_theta_index(theta, theta_lo, log_theta_ratio):
-    if theta < theta_lo:
-        return 0
-    return 1 + int(math.log(theta / theta_lo) / log_theta_ratio)
-
-@njit(cache=True, nogil=True)
-def build_theta_thresholds(theta_lo, log_theta_ratio, theta_bins, max_adjustments=128):
-    """First representable angle at every scalar index transition.
-
-    Construction performs at most max_adjustments neighboring-float moves
-    per threshold. An empty result requests the original scalar fallback.
-    """
-    empty = np.empty(0, dtype=np.float64)
-    if (not math.isfinite(theta_lo) or theta_lo <= 0.0 or theta_lo > math.pi
-            or not math.isfinite(log_theta_ratio) or log_theta_ratio <= 0.0
-            or theta_bins < 2 or theta_bins > 4096 or max_adjustments < 0):
-        return empty
-    maximum = math.log(math.pi / theta_lo) / log_theta_ratio
-    if not math.isfinite(maximum) or maximum < 0.0 or maximum > 4094.0:
-        return empty
-    # A caller's table size must cover every physical angle exactly.
-    if theta_bins != 2 + int(maximum):
-        return empty
-    thresholds = np.empty(theta_bins - 1, dtype=np.float64)
-    thresholds[0] = theta_lo
-    for k in range(1, theta_bins - 1):
-        value = theta_lo * math.exp(k * log_theta_ratio)
-        if not math.isfinite(value) or value <= 0.0:
-            return empty
-        changes = 0
-        while scalar_theta_index(value, theta_lo, log_theta_ratio) < k + 1:
-            if changes >= max_adjustments:
-                return empty
-            value = np.nextafter(value, np.inf)
-            changes += 1
-        previous = np.nextafter(value, -np.inf)
-        while scalar_theta_index(previous, theta_lo, log_theta_ratio) >= k + 1:
-            if changes >= max_adjustments:
-                return empty
-            value = previous
-            previous = np.nextafter(value, -np.inf)
-            changes += 1
-        if value < thresholds[k - 1]:
-            return empty
-        thresholds[k] = value
-    return thresholds
-
-@njit(cache=True, nogil=True, inline='always')
-def threshold_theta_index(theta, theta_lo, log_theta_ratio, thresholds):
-    """Equivalent scalar index, using upper-bound search over transitions."""
-    if (thresholds.shape[0] == 0 or not math.isfinite(theta)
-            or theta > math.pi):
-        return scalar_theta_index(theta, theta_lo, log_theta_ratio)
-    low = 0
-    high = thresholds.shape[0]
-    while low < high:
-        middle = (low + high) // 2
-        if theta < thresholds[middle]:
-            high = middle
-        else:
-            low = middle + 1
-    return low
-
-@njit(cache=True, nogil=True)
-def build_theta_bit_lut(theta_lo, thresholds):
-    """Coarse float-bit buckets contain exact lower-bound starting indices."""
-    empty = np.empty(0, dtype=np.int64)
-    if (thresholds.shape[0] == 0 or not math.isfinite(theta_lo)
-            or theta_lo <= 0.0 or theta_lo > math.pi):
-        return empty, 0
-    first = np.int64(_float64_bits(theta_lo) >> np.uint64(47))
-    last = np.int64(_float64_bits(math.pi) >> np.uint64(47))
-    count = last - first + 1
-    if count < 1 or count > 4096:
-        return empty, 0
-    bits = thresholds.view(np.uint64)
-    lut = np.empty(count, dtype=np.int64)
-    position = 0
-    for bucket in range(count):
-        lower = np.uint64(first + bucket) << np.uint64(47)
-        while position < bits.shape[0] and bits[position] <= lower:
-            position += 1
-        lut[bucket] = position
-    return lut, first
-
-@njit(cache=True, nogil=True, inline='always')
-def bit_lut_theta_index(theta, theta_lo, log_theta_ratio, thresholds, lut, first):
-    if (thresholds.shape[0] == 0 or not math.isfinite(theta)
-            or theta > math.pi):
-        return scalar_theta_index(theta, theta_lo, log_theta_ratio)
-    if theta < theta_lo:
-        return 0
-    if lut.shape[0] == 0:
-        return threshold_theta_index(theta, theta_lo, log_theta_ratio, thresholds)
-    bucket = np.int64(_float64_bits(theta) >> np.uint64(47)) - np.int64(first)
-    if bucket < 0 or bucket >= lut.shape[0]:
-        return threshold_theta_index(theta, theta_lo, log_theta_ratio, thresholds)
-    index = lut[bucket]
-    while index < thresholds.shape[0] and theta >= thresholds[index]:
-        index += 1
-    return index
-
-# ------------------------------------------------------- module selection
+# ---------------------------------------------------------------------------
+# Choice of the OMs
+# ---------------------------------------------------------------------------
 
 @njit(cache=True, parallel=True)
-def min_distance_to_segments(receivers, start, direction, length):
-    """Distance from every module to the nearest point of any segment."""
-    n_recv = receivers.shape[0]
-    out = np.empty(n_recv)
-    for d in prange(n_recv):
-        best = 1e300
+def min_distance_to_segments(receivers: np.ndarray, start: np.ndarray, direction: np.ndarray,
+                             length: np.ndarray) -> np.ndarray:
+    r"""Distance from every OM to the nearest point of any element.
+
+    For an element from :math:`\mathbf x_0` along :math:`\hat u` of length
+    :math:`\ell`, the nearest point to :math:`\mathbf o` is
+    :math:`\mathbf x_0 + a\hat u` with
+    :math:`a = \min(\max((\mathbf o - \mathbf x_0)\cdot\hat u, 0), \ell)`.
+
+    Parameters
+    ----------
+    receivers : (R, 3) array
+        OM centres, m.
+    start, direction : (N, 3) arrays
+        Elements: start (m) and unit direction.
+    length : (N,) array
+        Lengths, m.
+
+    Returns
+    -------
+    (R,) array
+        Distances, m.
+
+    Example
+    -------
+    >>> min_distance_to_segments(receivers=np.array([[3.0, 0.0, 0.5], [0.0, 0.0, 5.0]]),
+    ...     start=np.zeros((1, 3)), direction=np.array([[0.0, 0.0, 1.0]]), length=np.ones(1)).tolist()
+    [3.0, 4.0]
+    """
+    n_receivers = receivers.shape[0]
+    out = np.empty(n_receivers)
+    for d in prange(n_receivers):
+        best = math.inf
         for i in range(start.shape[0]):
             ox = receivers[d, 0] - start[i, 0]
             oy = receivers[d, 1] - start[i, 1]
@@ -562,114 +822,3 @@ def min_distance_to_segments(receivers, start, direction, length):
                 best = value
         out[d] = math.sqrt(best)
     return out
-
-
-@njit(cache=True, nogil=True)
-def finish_pencils(keys, rows, order):
-    """Merge chunk tables (sorted by ``order``) and turn moments into pencils.
-
-    Returns ``(position (P,3), direction (P,3), w0, w2, time, major (P,3),
-    var_major, var_minor, pos_cov (P,6))``.  The direction covariance is
-    projected on the tangent plane of the mean direction and diagonalised
-    there in closed form; ``pos_cov`` is ``xx yy zz xy xz yz``.
-    """
-    n = keys.shape[0]
-    count = 0
-    for i in range(n):
-        if i == 0 or keys[order[i]] != keys[order[i - 1]]:
-            count += 1
-    acc = np.zeros((count, rows.shape[1]))
-    k = -1
-    for i in range(n):
-        if i == 0 or keys[order[i]] != keys[order[i - 1]]:
-            k += 1
-        row = rows[order[i]]
-        for c in range(rows.shape[1]):
-            acc[k, c] += row[c]
-    keep = 0
-    for p in range(count):
-        if acc[p, 0] > 0.0:
-            keep += 1
-    position = np.empty((keep, 3))
-    direction = np.empty((keep, 3))
-    w0 = np.empty(keep)
-    w2 = np.empty(keep)
-    time = np.empty(keep)
-    major = np.empty((keep, 3))
-    var_major = np.empty(keep)
-    var_minor = np.empty(keep)
-    pos_cov = np.empty((keep, 6))
-    q = 0
-    for p in range(count):
-        a = acc[p]
-        w = a[0]
-        if w <= 0.0:
-            continue
-        mx = a[2] / w
-        my = a[3] / w
-        mz = a[4] / w
-        position[q, 0] = mx
-        position[q, 1] = my
-        position[q, 2] = mz
-        time[q] = a[5] / w
-        w0[q] = w
-        w2[q] = a[1]
-        rx = a[6] / w
-        ry = a[7] / w
-        rz = a[8] / w
-        norm = math.sqrt(rx * rx + ry * ry + rz * rz)
-        dx = rx / norm
-        dy = ry / norm
-        dz = rz / norm
-        direction[q, 0] = dx
-        direction[q, 1] = dy
-        direction[q, 2] = dz
-        # direction covariance about the resultant
-        cxx = a[11] / w - rx * rx
-        cyy = a[12] / w - ry * ry
-        czz = a[13] / w - rz * rz
-        cxy = a[14] / w - rx * ry
-        cxz = a[15] / w - rx * rz
-        cyz = a[16] / w - ry * rz
-        # tangent basis (e1, e2) at d
-        if abs(dz) < 0.9:
-            hx, hy, hz = 0.0, 0.0, 1.0
-        else:
-            hx, hy, hz = 1.0, 0.0, 0.0
-        e1x = dy * hz - dz * hy
-        e1y = dz * hx - dx * hz
-        e1z = dx * hy - dy * hx
-        nn = math.sqrt(e1x * e1x + e1y * e1y + e1z * e1z)
-        e1x /= nn
-        e1y /= nn
-        e1z /= nn
-        e2x = dy * e1z - dz * e1y
-        e2y = dz * e1x - dx * e1z
-        e2z = dx * e1y - dy * e1x
-        c11 = (e1x * (cxx * e1x + cxy * e1y + cxz * e1z)
-               + e1y * (cxy * e1x + cyy * e1y + cyz * e1z)
-               + e1z * (cxz * e1x + cyz * e1y + czz * e1z))
-        c22 = (e2x * (cxx * e2x + cxy * e2y + cxz * e2z)
-               + e2y * (cxy * e2x + cyy * e2y + cyz * e2z)
-               + e2z * (cxz * e2x + cyz * e2y + czz * e2z))
-        c12 = (e1x * (cxx * e2x + cxy * e2y + cxz * e2z)
-               + e1y * (cxy * e2x + cyy * e2y + cyz * e2z)
-               + e1z * (cxz * e2x + cyz * e2y + czz * e2z))
-        half = 0.5 * (c11 + c22)
-        disc = math.sqrt(max(0.25 * (c11 - c22) ** 2 + c12 * c12, 0.0))
-        var_major[q] = max(half + disc, 0.0)
-        var_minor[q] = max(half - disc, 0.0)
-        angle = 0.5 * math.atan2(2.0 * c12, c11 - c22)
-        ca = math.cos(angle)
-        sa = math.sin(angle)
-        major[q, 0] = ca * e1x + sa * e2x
-        major[q, 1] = ca * e1y + sa * e2y
-        major[q, 2] = ca * e1z + sa * e2z
-        pos_cov[q, 0] = max(a[17] / w - mx * mx, 0.0)
-        pos_cov[q, 1] = max(a[18] / w - my * my, 0.0)
-        pos_cov[q, 2] = max(a[19] / w - mz * mz, 0.0)
-        pos_cov[q, 3] = a[20] / w - mx * my
-        pos_cov[q, 4] = a[21] / w - mx * mz
-        pos_cov[q, 5] = a[22] / w - my * mz
-        q += 1
-    return position, direction, w0, w2, time, major, var_major, var_minor, pos_cov

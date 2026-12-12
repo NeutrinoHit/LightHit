@@ -10,12 +10,13 @@ stated. Fixed items are removed from this list.
   its siblings). Without Numba only the single-band point solver
   (`PointGreenSolver`, the `lighthit` CLI) runs; the numpy twins of the
   compiled kernels serve the tests.
-* `_receiver_screen.screen_batch` is compiled again in every new process
+* `_receiver_screening.screen_batch` is compiled again in every new process
   (two new `.nbc` files in the Numba cache per run, 77 after a few weeks);
   once its cache index could no longer be saved
   (`ReferenceError: underlying object has vanished` while pickling it), every
   shower call reaching it failed until the files
-  `_receiver_screen.screen_batch-*` were removed from `__pycache__`.
+  `_receiver_screen.screen_batch-*` (now `_receiver_screening.screen_batch-*`) were removed
+  from `__pycache__`.
 * Order 1 of the flash is the finite-L first order of the first-entry table,
   not the exact physical-time integral.
 * With `cache_directory=None`, `Ge2KernelStore.bundle` drops the directional

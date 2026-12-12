@@ -16,7 +16,7 @@ if candidate_path:
     sys.modules[spec.name] = classifier
     spec.loader.exec_module(classifier)
 else:
-    from lighthit import _prompt_numba as classifier
+    from lighthit import _receiver_angle_cells as classifier
 
 
 @njit
@@ -135,7 +135,7 @@ def test_register_bitcast_matches_numpy_bits_including_signed_zero():
     def bits(values):
         result = np.empty(len(values), dtype=np.uint64)
         for i in range(len(values)):
-            result[i] = classifier._float64_bits(values[i])
+            result[i] = classifier.float64_bits(values[i])
         return result
     rng = np.random.default_rng(903)
     values = np.concatenate([rng.normal(size=1000), [-0., 0., np.nan, np.inf, -np.inf,
