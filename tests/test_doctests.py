@@ -11,7 +11,8 @@ MODULES = ["constants", "_version", "_memory", "_portable", "medium", "model", "
            "figures.green", "figures.readout",
            "g4_source", "sources", "track_arrival", "emission_cells", "cell_numbering",
            "figures.sources", "figures.emission_cells", "direct_ring", "_direct_ring_numba",
-           "_ring_light_numba", "_ring_strings_numba", "_spread_cone_numba"]
+           "_ring_light_numba", "_ring_strings_numba", "_spread_cone_numba",
+           "cache", "rotation", "directional", "_directional_numba", "figures.directional"]
 
 
 @pytest.mark.parametrize("name", MODULES)
