@@ -20,7 +20,10 @@ def test_every_step_draws():
     assert source.summary["stencil_slices"] > 0
     drawn = [
         figures.slices_on_shower(source.frame.coordinates(elements), elements.photons, source),
-        figures.stencil_points(source),
+        figures.interpolation_weights(),
+        figures.stencil_slice(source.frame.coordinates(elements), elements.photons, source),
+        figures.stencil_slice(source.frame.coordinates(elements), elements.photons, source,
+                              slice_z_m=float(source.z_m[0])),
         figures.slice_coefficients(source),
         figures.slice_coefficients(source, frequency=2),
         figures.om_response(omega, {"OM 1": np.exp(-omega), "OM 2": 0.5 * np.exp(-2 * omega)}),

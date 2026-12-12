@@ -34,7 +34,7 @@ symbol                           name in the code                        unit
                                  :math:`b`
 :math:`o_{b,d}`                  ``out_scale``: detector scale of band   m\ :sup:`2`
                                  :math:`b` at OM :math:`d`
-:math:`c^{(q)}_{b,j\ell P}`      ``coefficients[b, j, l, P, q, w]``:     m\ :sup:`-2`
+:math:`c^{(q)}_{b,j\ell P}`      ``coefficients[b, j, l, P, q, w]``:     1
                                  spline of :math:`t\,e^{-i\omega r/v}/s`
                                  on interval :math:`j`, pair :math:`P`,
                                  power :math:`\tau^{3-q}`
@@ -57,37 +57,34 @@ source per band (:func:`response_per_band`). Its response at OM :math:`d` is
     S'_{b,p,\ell\nu} = \sum_m E^\ell_{\nu m} S_{b,p,\ell m},
 
 with :math:`r = |\mathbf r_{pd}|`, :math:`s_b(r) = e^{-\mu_{a,b} r}/(4\pi r^2)`
-and :math:`\hat a` the OM axis in the frame of :math:`\hat r`. Per OM and point:
+and :math:`\hat a` the OM axis in the frame of :math:`\hat r`. Per OM and
+point (:func:`pair_setup_into` for steps 1-4):
 
 1. **Geometry** (:func:`lighthit._directional_numba.pair_geometry`): :math:`r`,
    :math:`\theta`, :math:`\varphi` of :math:`\mathbf r_{pd}`; pairs outside the
-   radial window, or below the tolerance (step 2), are skipped.
-2. **Screen** (:func:`active_bands_into`): with :math:`\varepsilon > 0` a band is
-   skipped when its bound :math:`B_{b,p}\,E_{b,j}\,|o_{b,d}|\,s_b(r)` is at most
-   :math:`\varepsilon / (P_{pts} N_b)`; :math:`B` is :func:`source_norm_bound`,
-   :math:`E` is :func:`radial_norm_bound`.
-3. **OM axis and rotation** (:func:`lighthit._directional_numba.axis_in_pair_frame`,
+   radial window are skipped.
+2. **Screen** (:func:`lighthit.basis_screen.active_bands_into`): with
+   :math:`\varepsilon > 0` a band is skipped when a bound of its term is at
+   most :math:`\varepsilon / (P_{pts} N_b)` (:mod:`lighthit.basis_screen`).
+3. **OM axis and Wigner d** (:func:`lighthit._directional_numba.axis_in_pair_frame`,
    :func:`lighthit._directional_numba.real_harmonics_full_into`,
-   :func:`lighthit._directional_numba.wigner_d_into`,
-   :func:`lighthit._directional_numba.real_rotation_rows_into`):
-   :math:`Y_{\lambda\mu}(\hat a)`, :math:`d^\ell_{m\nu}(\theta)` and the rows
-   :math:`E^\ell_{\nu m}`, once for all bands.
+   :func:`lighthit._directional_numba.wigner_d_into`):
+   :math:`Y_{\lambda\mu}(\hat a)` and :math:`d^\ell_{m\nu}(\theta)`, once for all bands.
 4. **Scale and phase** (:func:`band_scale_into`): :math:`o_{b,d}\, s_b(r)\, e^{i\omega r/v_b}`.
-5. **Radial sum** (:func:`radial_pair_sum_into`): for each :math:`\nu`,
+
+Then per degree :math:`\ell`:
+
+5. **Rotation** (:func:`lighthit._directional_numba.real_rotation_rows_into`):
+   the rows :math:`E^\ell_{\nu m}` and :math:`S'_{\ell\nu} = \sum_m E^\ell_{\nu m} S_{\ell m}`.
+6. **Radial sum** (:func:`radial_pair_sum_into`): for each :math:`\nu`,
    :math:`\sum_\lambda \alpha_\lambda\, Y_{\lambda\nu}(\hat a)\, t/s` at :math:`r`.
-6. **Contraction**: :math:`\sum_\nu S'_{\ell\nu}` times step 5, summed over
-   :math:`\ell`, then multiplied by step 4 and summed over the bands and the
-   points.
+7. **Contraction**: :math:`\sum_\nu S'_{\ell\nu}` times step 6, summed over
+   :math:`\ell` into :math:`R_b(\omega)`.
+
+8. **Band sum** (:func:`band_sum_into`): :math:`R_b` times step 4, summed over
+   the bands and the points.
 
 The source time origin :math:`e^{i\omega t_{ref}}` is applied last.
-
-The screen of step 2 is a bound of the numerical sum of this module: a real
-harmonic is bounded by :math:`|Y_{\lambda\mu}| \le \sqrt{(2\lambda+1)/(4\pi)}`,
-the rotation is orthogonal, and the cubic is bounded on its interval by the
-sum of the absolute values of its powers. It bounds what is left out, against
-the same table and source; it says nothing of the error of the table against
-the radiative transfer. ``tests/test_pair_bounds.py`` checks the bound and
-that the omitted light stays below :math:`\varepsilon`.
 
 The readout window of an OM starts at :func:`earliest_element_arrival`.
 
@@ -109,23 +106,21 @@ try:
 except ImportError as exc:  # pragma: no cover - exercised only without numba
     raise ImportError("basis_response requires the optional 'accelerate' extra") from exc
 
+from .basis_screen import active_bands_into, radial_norm_bound, source_norm_bound
 from ._directional_numba import (axis_in_pair_frame, pair_geometry, radial_interval,
                                  real_harmonics_full_into, real_rotation_rows_into,
                                  wigner_d_into, wigner_start_norms)
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+    from ._directional_numba import PreparedDirectionalKernel
     from .axial_source import AxialSource, AxisFrame
 
-__all__ = ["PairGeometry", "RadialWindow", "active_bands_into", "band_scale_into",
-           "earliest_element_arrival", "pair_geometry_in_source_frame", "radial_norm_bound",
-           "radial_pair_sum_into", "radial_window", "response_per_band", "response_two_fields",
-           "source_norm_bound"]
-
-#: Relative margin on the bound of :func:`radial_norm_bound`. It covers the
-#: round-off of the floating-point evaluation of the norm, the harmonic
-#: recurrence and the cubic (each about :math:`10^{-16}` relative per
-#: operation, a few hundred operations), with a wide margin.
-BOUND_ROUNDOFF = 1e-10
+__all__ = ["PairGeometry", "RadialWindow", "band_scale_into", "band_sum_into",
+           "earliest_element_arrival", "kernel_bundle", "pair_geometry_in_source_frame",
+           "pair_setup_into", "radial_pair_sum_into", "radial_window", "response_per_band",
+           "response_two_fields"]
 
 #: Slack, m, when a requested radial window is compared with the radial
 #: range of the table: the range is read back as :math:`e^{\ln r}`, whose
@@ -209,180 +204,7 @@ def earliest_element_arrival(receivers: np.ndarray, starts: np.ndarray, directio
 
 
 # ---------------------------------------------------------------------------
-# The screen (step 2)
-# ---------------------------------------------------------------------------
-
-def source_norm_bound(source: AxialSource) -> np.ndarray:
-    r"""Bound :math:`B_p` of the source channels of every point, summed over degrees, largest over frequencies.
-
-    .. math::
-        B_p = \sum_\ell \max_\omega \Bigl(\sum_{m} |A_{p,\ell m}(\omega)|^2\Bigr)^{1/2}.
-
-    The rotation :math:`E^\ell` is orthogonal, so the rotated channels
-    :math:`S'_{p,\ell\nu}` of degree :math:`\ell` have the same norm.
-
-    Parameters
-    ----------
-    source : lighthit.axial_source.AxialSource
-        The channels :math:`A_{p,\ell m}(\omega)`.
-
-    Returns
-    -------
-    (P,) array
-        :math:`B_p`, photons.
-
-    Example
-    -------
-    >>> from lighthit.axial_source import AxialSource, AxisFrame
-    >>> frame = AxisFrame(centre_m=np.zeros(3), axis=np.array([0.0, 0.0, 1.0]),
-    ...                   first=np.array([1.0, 0.0, 0.0]), second=np.array([0.0, 1.0, 0.0]))
-    >>> channels = np.array([[[1.0], [3.0], [0.0], [4.0]]], complex)
-    >>> source = AxialSource(frame=frame, z_m=np.zeros(1), transverse_m=np.zeros((1, 2)),
-    ...     channels=channels, kept=np.arange(4), channel_degree=np.array([0, 1, 1, 1]),
-    ...     degree=1, azimuthal_degree=1, reference_ns=0.0, summary={})
-    >>> source_norm_bound(source).tolist()
-    [6.0]
-    """
-    result = np.zeros(len(source.z_m))
-    for ell in range(source.degree + 1):
-        channels = np.asarray(source.channels[:, source.channel_degree == ell], np.complex128)
-        result += np.sqrt(np.sum(np.abs(channels) ** 2, axis=1)).max(axis=1)
-    return result
-
-
-def radial_norm_bound(bundle: dict, coefficients: np.ndarray, alpha: np.ndarray) -> np.ndarray:
-    r"""Bound :math:`E_{b,j}` of the radial and angular part of the kernel on every interval, largest over degree and frequency.
-
-    On interval :math:`j` of width :math:`\Delta_j` the cubic
-    :math:`\sum_q c^{(q)} \tau^{3-q}`, :math:`0 \le \tau \le \Delta_j`, is at
-    most :math:`\sum_q |c^{(q)}|\, \Delta_j^{3-q}`; a real harmonic is at most
-    :math:`\sqrt{(2\lambda+1)/(4\pi)}`, and a pair :math:`(\lambda, |\mu|)`
-    with :math:`\mu \ne 0` enters with :math:`\pm\mu`:
-
-    .. math::
-        E_{b,j} = (1 + 10^{-10}) \max_{\ell, \omega} \sum_P |\alpha_\lambda|
-            \sqrt{\frac{2\lambda+1}{4\pi}}\, (2 - \delta_{\mu 0})
-            \sum_{q=0}^{3} |c^{(q)}_{b,j\ell P}(\omega)|\, \Delta_j^{3-q}.
-
-    The factor :math:`1 + 10^{-10}` is :data:`BOUND_ROUNDOFF`. A read-only
-    (memory-mapped) coefficient array keeps its bound in
-    ``bundle["_norm_cache"]`` when the bundle has that dictionary.
-
-    Parameters
-    ----------
-    bundle : dict
-        A :class:`lighthit.shower_basis.Ge2KernelStore` bundle: ``log_r``,
-        ``pair_lambda``, ``pair_mu`` and optionally ``_norm_cache``.
-    coefficients : (B, J, L + 1, P, 4, W) complex array
-        :math:`c^{(q)}`, possibly a frequency subset of the bundle's.
-    alpha : (L_A + 1,) array
-        :math:`\alpha_\lambda`, sr.
-
-    Returns
-    -------
-    (B, J) array
-        :math:`E_{b,j}`, m\ :sup:`-2`.
-
-    Example
-    -------
-    A constant cubic 1 on one interval, one pair :math:`(0, 0)`, :math:`\alpha_0 = 1`:
-
-    >>> coefficients = np.zeros((1, 1, 1, 1, 4, 1), complex)
-    >>> coefficients[..., 3, :] = 1.0
-    >>> bundle = dict(log_r=np.log([1.0, 2.0]), pair_lambda=np.array([0]), pair_mu=np.array([0]))
-    >>> bool(np.isclose(radial_norm_bound(bundle, coefficients, np.ones(1))[0, 0],
-    ...                 1 / np.sqrt(4 * np.pi)))
-    True
-    """
-    cache = bundle.get("_norm_cache") if not coefficients.flags.writeable else None
-    key = None
-    if cache is not None:
-        key = (coefficients.__array_interface__["data"][0], coefficients.shape, coefficients.strides,
-               np.asarray(alpha).tobytes(), bundle["log_r"].tobytes(),
-               bundle["pair_lambda"].tobytes(), bundle["pair_mu"].tobytes())
-        if key in cache:
-            return cache[key]
-    widths = np.diff(bundle["log_r"])
-    detector_degree = np.asarray(bundle["pair_lambda"])
-    pair_factor = (np.abs(alpha[detector_degree])
-                   * np.sqrt((2 * detector_degree + 1) / (4 * np.pi))
-                   * np.where(np.asarray(bundle["pair_mu"]) == 0, 1., 2.))
-    out = np.empty(coefficients.shape[:2])
-    for band in range(len(coefficients)):
-        # sum_q |c^(q)| Delta^(3-q), one power at a time to bound the temporary memory
-        bound = np.zeros(coefficients[band, :, :, :, 0, :].shape)
-        for power in range(4):
-            bound += (np.abs(np.asarray(coefficients[band, :, :, :, power, :], np.complex128))
-                      * widths[:, None, None, None] ** (3 - power))
-        out[band] = np.sum(bound * pair_factor[None, None, :, None], axis=2).max(axis=(1, 2))
-    out = np.ascontiguousarray(out * (1.0 + BOUND_ROUNDOFF))
-    if cache is not None:
-        cache[key] = out
-    return out
-
-
-@njit(cache=True, inline="always")
-def active_bands_into(radius_m: float, point: int, receiver: int, log_r: np.ndarray,
-                      amplitude: np.ndarray, envelope: np.ndarray, absorption_per_m: np.ndarray,
-                      out_scale: np.ndarray, tolerance_per_point: float,
-                      active_bands: np.ndarray) -> bool:
-    r"""Mark the bands whose bound at this pair exceeds the tolerance (step 2); True if any does.
-
-    .. math::
-        B_{b,p}\, E_{b,j}\, |o_{b,d}|\, \frac{e^{-\mu_{a,b} r}}{4\pi r^2}
-        > \frac{\varepsilon}{P_{pts}\, N_b},
-
-    with :math:`j` the interval of :math:`r`. A zero tolerance marks every band.
-
-    Parameters
-    ----------
-    radius_m : float
-        :math:`r`, m.
-    point, receiver : int
-        :math:`p` and :math:`d`.
-    log_r : (R,) array
-        :math:`\ln r_j` of the grid.
-    amplitude : (B, P) array
-        :math:`B_{b,p}` (:func:`source_norm_bound` times the field weights).
-    envelope : (B, J) array
-        :math:`E_{b,j}` (:func:`radial_norm_bound`).
-    absorption_per_m : (B,) array
-        :math:`\mu_{a,b}`, 1/m.
-    out_scale : (B, D) array
-        :math:`o_{b,d}`.
-    tolerance_per_point : float
-        :math:`\varepsilon / P_{pts}`, pe.
-    active_bands : (B,) bool array
-        Overwritten.
-
-    Returns
-    -------
-    bool
-
-    Example
-    -------
-    >>> active = np.empty(1, np.bool_)
-    >>> active_bands_into(radius_m=2.0, point=0, receiver=0, log_r=np.log([1.0, 4.0]),
-    ...     amplitude=np.ones((1, 1)), envelope=np.ones((1, 1)), absorption_per_m=np.zeros(1),
-    ...     out_scale=np.ones((1, 1)), tolerance_per_point=0.1, active_bands=active)
-    False
-    """
-    if tolerance_per_point == 0.0:
-        active_bands[:] = True
-        return True
-    j = min(max(np.searchsorted(log_r, np.log(radius_m), side="right") - 1, 0), len(log_r) - 2)
-    any_active = False
-    for band in range(len(absorption_per_m)):
-        bound = (amplitude[band, point] * envelope[band, j]
-                 * abs(out_scale[band, receiver]) * np.exp(-absorption_per_m[band] * radius_m)
-                 / (4 * np.pi * radius_m * radius_m))
-        active_bands[band] = bound > tolerance_per_point / len(absorption_per_m)
-        any_active |= active_bands[band]
-    return any_active
-
-
-# ---------------------------------------------------------------------------
-# The sum of one pair (steps 4-5)
+# The sum of one pair (steps 1-8)
 # ---------------------------------------------------------------------------
 
 @njit(cache=True, nogil=True, inline="always")
@@ -443,7 +265,7 @@ def radial_pair_sum_into(channel_sum: np.ndarray, coefficients: np.ndarray, band
                          interval: int, ell: int, tau: float, top_nu: int,
                          pair_lambda: np.ndarray, pair_mu: np.ndarray, alpha: np.ndarray,
                          detector: np.ndarray, max_out: int) -> None:
-    r"""Fill ``channel_sum[nu + max_out, w]`` with the kernel of degree :math:`\ell` seen by the OM (step 5).
+    r"""Fill ``channel_sum[nu + max_out, w]`` with the kernel of degree :math:`\ell` seen by the OM (step 6).
 
     .. math::
         K_{\ell\nu}(r, \omega) = \sum_{\lambda \ge |\nu|} \alpha_\lambda\,
@@ -459,7 +281,7 @@ def radial_pair_sum_into(channel_sum: np.ndarray, coefficients: np.ndarray, band
     channel_sum : (2 L_A + 1, W) complex array
         Overwritten.
     coefficients : (B, J, L + 1, P, 4, W) complex array
-        :math:`c^{(q)}`.
+        :math:`c^{(q)}`, dimensionless.
     band, interval, ell : int
         :math:`b`, :math:`j`, :math:`\ell`.
     tau : float
@@ -520,8 +342,138 @@ def radial_pair_sum_into(channel_sum: np.ndarray, coefficients: np.ndarray, band
                 channel_sum[max_out + mu_pair, w] += positive * radial
 
 
+@njit(cache=True, nogil=True, inline="always")
+def pair_setup_into(point: int, receiver: int, points: np.ndarray, receivers: np.ndarray,
+                    looks: np.ndarray, degree: int, max_m: int, max_out: int, log_r: np.ndarray,
+                    radial_low_m: float, radial_high_m: float, amplitude: np.ndarray,
+                    envelope: np.ndarray, absorption_per_m: np.ndarray,
+                    speed_m_per_ns: np.ndarray, out_scale: np.ndarray,
+                    tolerance_per_point: float, omega_per_ns: np.ndarray, flight: bool,
+                    start_norm: np.ndarray, jmax: int, active_bands: np.ndarray,
+                    cosines: np.ndarray, sines: np.ndarray, detector: np.ndarray,
+                    wigner: np.ndarray, scale_phase: np.ndarray,
+                    response: np.ndarray) -> tuple[bool, int, float]:
+    r"""Steps 1-4 for the pair (point :math:`p`, OM :math:`d`), shared by both kernels.
+
+    1. :math:`r, \theta, \varphi` of :math:`\mathbf r_{pd}`
+       (:func:`lighthit._directional_numba.pair_geometry`); a pair outside the
+       radial window is skipped.
+    2. The screen (:func:`lighthit.basis_screen.active_bands_into`); a pair
+       with no active band is skipped.
+    3. :math:`\cos m\varphi`, :math:`\sin m\varphi`; :math:`Y_{\lambda\mu}(\hat a)`
+       of the OM axis in the frame of :math:`\hat r`
+       (:func:`lighthit._directional_numba.axis_in_pair_frame`,
+       :func:`lighthit._directional_numba.real_harmonics_full_into`) and
+       :math:`d^\ell_{m\nu}(\theta)` (:func:`lighthit._directional_numba.wigner_d_into`).
+    4. The interval :math:`j` and :math:`\tau` of :math:`r`
+       (:func:`lighthit._directional_numba.radial_interval`), and
+       :math:`o_{b,d}\, s_b(r)\, e^{i\omega r/v_b}` (:func:`band_scale_into`) of
+       every active band, whose ``response`` row is set to zero.
+
+    Parameters
+    ----------
+    point, receiver : int
+        :math:`p` and :math:`d`.
+    points, receivers, looks : arrays
+        As in :func:`_two_field_kernel`; so are ``degree``, ``max_m``,
+        ``max_out``, ``log_r``, ``radial_low_m``, ``radial_high_m``,
+        ``amplitude``, ``envelope``, ``absorption_per_m``,
+        ``speed_m_per_ns``, ``out_scale``, ``tolerance_per_point``,
+        ``omega_per_ns``, ``flight``, ``start_norm`` and ``jmax``.
+    active_bands, cosines, sines, detector, wigner, scale_phase, response : arrays
+        Work arrays of the OM, overwritten: the active bands,
+        :math:`\cos m\varphi`, :math:`\sin m\varphi` (:math:`m \le M`),
+        :math:`Y_{\lambda\mu}(\hat a)`, :math:`d^\ell_{m\nu}`, the scale and
+        phase, and the response (zeroed) of every band.
+
+    Returns
+    -------
+    (bool, int, float)
+        Whether the pair is computed, :math:`j` and :math:`\tau`.
+
+    Example
+    -------
+    Called by :func:`_two_field_kernel` and :func:`_band_kernel`; see the
+    example of :func:`response_two_fields`.
+    """
+    # 1. geometry of the pair and the radial window
+    dx = receivers[receiver, 0] - points[point, 0]
+    dy = receivers[receiver, 1] - points[point, 1]
+    dz = receivers[receiver, 2] - points[point, 2]
+    radius, cosine, sine, cos_phi, sin_phi = pair_geometry(dx, dy, dz)
+    if radius < radial_low_m or radius > radial_high_m:
+        return False, 0, 0.0
+    # 2. the screen
+    if not active_bands_into(radius_m=radius, point=point, receiver=receiver, log_r=log_r,
+                             amplitude=amplitude, envelope=envelope,
+                             absorption_per_m=absorption_per_m, out_scale=out_scale,
+                             tolerance_per_point=tolerance_per_point,
+                             active_bands=active_bands):
+        return False, 0, 0.0
+    # 3. cos m phi, sin m phi; Y_(lambda mu) of the OM axis in the frame of r-hat; d^l_(m nu)(theta)
+    phi = np.arctan2(dy, dx)
+    for m in range(max_m + 1):
+        cosines[m] = np.cos(m * phi)
+        sines[m] = np.sin(m * phi)
+    axis_x, axis_y, axis_z = axis_in_pair_frame(lx=looks[receiver, 0], ly=looks[receiver, 1],
+                                                lz=looks[receiver, 2], cosine=cosine, sine=sine,
+                                                cp=cos_phi, sp=sin_phi)
+    real_harmonics_full_into(x=axis_x, y=axis_y, z=axis_z, degree=max_out, out=detector)
+    wigner_d_into(degree=degree, max_out=max_out, max_in=max_m, cosine=cosine,
+                  start_norm=start_norm, jmax=jmax, out=wigner)
+    # 4. spline interval, o s(r) e^(i omega r / v) of every band
+    interval, tau = radial_interval(log_r=log_r, radius=radius)
+    for band in range(len(absorption_per_m)):
+        if not active_bands[band]:
+            continue
+        band_scale_into(scale_phase=scale_phase[band], out_scale=out_scale[band, receiver],
+                        radius_m=radius, absorption_per_m=absorption_per_m[band],
+                        speed_m_per_ns=speed_m_per_ns[band], omega_per_ns=omega_per_ns,
+                        flight=flight)
+        for w in range(len(omega_per_ns)):
+            response[band, w] = 0.0
+    return True, interval, tau
+
+
+@njit(cache=True, nogil=True, inline="always")
+def band_sum_into(result: np.ndarray, response: np.ndarray, scale_phase: np.ndarray,
+                  active_bands: np.ndarray) -> None:
+    r"""Step 8: add :math:`\sum_b o_{b,d}\, s_b(r)\, e^{i\omega r/v_b}\, R_b(\omega)` of the active bands to ``result``.
+
+    The scale and phase of a band do not depend on the degree, so they
+    multiply the sum over the degrees :math:`R_b` once.
+
+    Parameters
+    ----------
+    result : (W,) complex array
+        :math:`N_d(\omega)` of the OM, added to.
+    response : (B, W) complex array
+        :math:`R_b(\omega)`, the sum of steps 5-7 over the degrees.
+    scale_phase : (B, W) complex array
+        Step 4.
+    active_bands : (B,) bool array
+        Step 2.
+
+    Returns
+    -------
+    None
+
+    Example
+    -------
+    >>> result = np.zeros(1, complex)
+    >>> band_sum_into(result=result, response=np.array([[2.0 + 0j], [5.0 + 0j]]),
+    ...     scale_phase=np.array([[0.5 + 0j], [1.0 + 0j]]), active_bands=np.array([True, False]))
+    >>> result.tolist()
+    [(1+0j)]
+    """
+    for band in range(len(active_bands)):
+        if active_bands[band]:
+            for w in range(result.shape[0]):
+                result[w] += response[band, w] * scale_phase[band, w]
+
+
 # ---------------------------------------------------------------------------
-# The fused kernels (steps 1-6)
+# The fused kernels (steps 1-8)
 # ---------------------------------------------------------------------------
 
 # Hot loop: 160 points, 400 OMs, 65 frequencies, kernel degree 16, one band,
@@ -533,7 +485,7 @@ def _two_field_kernel(points, receivers, looks, first_channels, second_channels,
                       pair_lambda, pair_mu, log_r, coefficients, absorption_per_m,
                       speed_m_per_ns, omega_per_ns, flight, start_norm, jmax, radial_low_m,
                       radial_high_m, amplitude, envelope, tolerance_per_point):
-    r"""Steps 1-6 for the source :math:`\sigma_{1,b} A^{(1)} - \sigma_{2,b} A^{(2)}`.
+    r"""Steps 1-8 for the source :math:`\sigma_{1,b} A^{(1)} - \sigma_{2,b} A^{(2)}`.
 
     The channels are rotated once per pair and degree for both fields; the
     band weights :math:`\sigma_{f,b}` are applied after the rotation,
@@ -599,89 +551,65 @@ def _two_field_kernel(points, receivers, looks, first_channels, second_channels,
         response = np.empty((band_count, frequencies), np.complex128)
         active_bands = np.empty(band_count, np.bool_)
         for point in range(points.shape[0]):
-            # 1. geometry of the pair and the radial window
-            dx = receivers[receiver, 0] - points[point, 0]
-            dy = receivers[receiver, 1] - points[point, 1]
-            dz = receivers[receiver, 2] - points[point, 2]
-            radius, cosine, sine, cos_phi, sin_phi = pair_geometry(dx, dy, dz)
-            if radius < radial_low_m or radius > radial_high_m:
+            # 1-4. geometry, screen, OM axis and Wigner d, scale and phase of every band
+            proceed, interval, tau = pair_setup_into(
+                point=point, receiver=receiver, points=points, receivers=receivers, looks=looks,
+                degree=degree, max_m=max_m, max_out=max_out, log_r=log_r,
+                radial_low_m=radial_low_m, radial_high_m=radial_high_m, amplitude=amplitude,
+                envelope=envelope, absorption_per_m=absorption_per_m,
+                speed_m_per_ns=speed_m_per_ns, out_scale=out_scale,
+                tolerance_per_point=tolerance_per_point, omega_per_ns=omega_per_ns,
+                flight=flight, start_norm=start_norm, jmax=jmax, active_bands=active_bands,
+                cosines=cosines, sines=sines, detector=detector, wigner=wigner,
+                scale_phase=scale_phase, response=response)
+            if not proceed:
                 continue
-            # 2. the screen
-            if not active_bands_into(radius_m=radius, point=point, receiver=receiver, log_r=log_r,
-                                     amplitude=amplitude, envelope=envelope,
-                                     absorption_per_m=absorption_per_m, out_scale=out_scale,
-                                     tolerance_per_point=tolerance_per_point,
-                                     active_bands=active_bands):
-                continue
-            phi = np.arctan2(dy, dx)
-            for n in range(max_m + 1):
-                cosines[n] = np.cos(n * phi)
-                sines[n] = np.sin(n * phi)
-            # 3. Y_(lambda mu) of the OM axis in the frame of r-hat, d^l_(m nu)(theta)
-            axis_x, axis_y, axis_z = axis_in_pair_frame(lx=looks[receiver, 0], ly=looks[receiver, 1],
-                                            lz=looks[receiver, 2], cosine=cosine, sine=sine,
-                                            cp=cos_phi, sp=sin_phi)
-            real_harmonics_full_into(x=axis_x, y=axis_y, z=axis_z, degree=max_out, out=detector)
-            wigner_d_into(degree=degree, max_out=max_out, max_in=max_m, cosine=cosine,
-                          start_norm=start_norm, jmax=jmax, out=wigner)
-            # 4. spline interval, o s(r) e^(i omega r / v) of every band
-            interval, tau = radial_interval(log_r=log_r, radius=radius)
-            for band in range(band_count):
-                if not active_bands[band]:
-                    continue
-                band_scale_into(scale_phase=scale_phase[band], out_scale=out_scale[band, receiver],
-                                radius_m=radius, absorption_per_m=absorption_per_m[band],
-                                speed_m_per_ns=speed_m_per_ns[band], omega_per_ns=omega_per_ns,
-                                flight=flight)
-                for w in range(frequencies):
-                    response[band, w] = 0.0
             for ell in range(degree + 1):
-                # 3. rows E^l, and S'_(l nu) = sum_m E^l_(nu m) A_(l m) of both fields
+                # 5. rows E^l, and S'_(l nu) = sum_m E^l_(nu m) A_(l m) of both fields
                 real_rotation_rows_into(erow=rotation_rows, wigner=wigner, ell=ell, max_out=max_out,
                                         max_m=max_m, cosines=cosines, sines=sines)
                 top_m = min(ell, max_m)
                 top_nu = min(ell, max_out)
                 centre = starts[ell] + top_m
-                for a in range(width):
+                for nu_index in range(width):
                     for w in range(frequencies):
-                        first_rotated[a, w] = 0.0
+                        first_rotated[nu_index, w] = 0.0
                         if has_second_field:
-                            second_rotated[a, w] = 0.0
-                for a in range(max_out - top_nu, max_out + top_nu + 1):
-                    for b in range(max_m - top_m, max_m + top_m + 1):
-                        factor = rotation_rows[a, b]
+                            second_rotated[nu_index, w] = 0.0
+                for nu_index in range(max_out - top_nu, max_out + top_nu + 1):
+                    for m_index in range(max_m - top_m, max_m + top_m + 1):
+                        factor = rotation_rows[nu_index, m_index]
                         if factor == 0.0:
                             continue
-                        column = centre + (b - max_m)
+                        column = centre + (m_index - max_m)
                         for w in range(frequencies):
-                            first_rotated[a, w] += factor * first_channels[point, column, w]
+                            first_rotated[nu_index, w] += factor * first_channels[point, column, w]
                             if has_second_field:
-                                second_rotated[a, w] += factor * second_channels[point, column, w]
+                                second_rotated[nu_index, w] += (factor
+                                                                * second_channels[point, column, w])
                 for band in range(band_count):
                     if not active_bands[band]:
                         continue
-                    # 5. the kernel of degree l seen by the OM
+                    # 6. the kernel of degree l seen by the OM
                     radial_pair_sum_into(channel_sum=channel_sum, coefficients=coefficients,
                                          band=band, interval=interval, ell=ell, tau=tau,
                                          top_nu=top_nu, pair_lambda=pair_lambda,
                                          pair_mu=pair_mu, alpha=alpha, detector=detector,
                                          max_out=max_out)
-                    # 6. sum over nu of (s1 S'1 - s2 S'2) K
+                    # 7. sum over nu of (s1 S'1 - s2 S'2) K
                     first_weight = first_scale[band]
                     second_weight = second_scale[band]
-                    for a in range(max_out - top_nu, max_out + top_nu + 1):
+                    for nu_index in range(max_out - top_nu, max_out + top_nu + 1):
                         for w in range(frequencies):
-                            value = first_weight * first_rotated[a, w]
+                            value = first_weight * first_rotated[nu_index, w]
                             if has_second_field:
-                                value -= second_weight * second_rotated[a, w]
+                                value -= second_weight * second_rotated[nu_index, w]
                             if value == 0.0:
                                 continue
-                            response[band, w] += value * channel_sum[a, w]
-            # 6. the scale and phase of a band is common to all degrees: once after their sum
-            for band in range(band_count):
-                if active_bands[band]:
-                    for w in range(frequencies):
-                        result[receiver, w] += response[band, w] * scale_phase[band, w]
+                            response[band, w] += value * channel_sum[nu_index, w]
+            # 8. the scale and phase of a band is common to all degrees: once after their sum
+            band_sum_into(result=result[receiver], response=response, scale_phase=scale_phase,
+                          active_bands=active_bands)
     return result
 
 
@@ -690,7 +618,7 @@ def _band_kernel(points, receivers, looks, channels, out_scale, starts, degree, 
                  alpha, pair_lambda, pair_mu, log_r, coefficients, absorption_per_m,
                  speed_m_per_ns, omega_per_ns, flight, start_norm, jmax, radial_low_m,
                  radial_high_m, amplitude, envelope, tolerance_per_point):
-    r"""Steps 1-6 for a separate source :math:`S_b` of every band on shared points.
+    r"""Steps 1-8 for a separate source :math:`S_b` of every band on shared points.
 
     Parameters
     ----------
@@ -725,44 +653,21 @@ def _band_kernel(points, receivers, looks, channels, out_scale, starts, degree, 
         response = np.empty((band_count, frequencies), np.complex128)
         active_bands = np.empty(band_count, np.bool_)
         for point in range(points.shape[0]):
-            # 1. geometry of the pair and the radial window
-            dx = receivers[receiver, 0] - points[point, 0]
-            dy = receivers[receiver, 1] - points[point, 1]
-            dz = receivers[receiver, 2] - points[point, 2]
-            radius, cosine, sine, cos_phi, sin_phi = pair_geometry(dx, dy, dz)
-            if radius < radial_low_m or radius > radial_high_m:
+            # 1-4. geometry, screen, OM axis and Wigner d, scale and phase of every band
+            proceed, interval, tau = pair_setup_into(
+                point=point, receiver=receiver, points=points, receivers=receivers, looks=looks,
+                degree=degree, max_m=max_m, max_out=max_out, log_r=log_r,
+                radial_low_m=radial_low_m, radial_high_m=radial_high_m, amplitude=amplitude,
+                envelope=envelope, absorption_per_m=absorption_per_m,
+                speed_m_per_ns=speed_m_per_ns, out_scale=out_scale,
+                tolerance_per_point=tolerance_per_point, omega_per_ns=omega_per_ns,
+                flight=flight, start_norm=start_norm, jmax=jmax, active_bands=active_bands,
+                cosines=cosines, sines=sines, detector=detector, wigner=wigner,
+                scale_phase=scale_phase, response=response)
+            if not proceed:
                 continue
-            # 2. the screen
-            if not active_bands_into(radius_m=radius, point=point, receiver=receiver, log_r=log_r,
-                                     amplitude=amplitude, envelope=envelope,
-                                     absorption_per_m=absorption_per_m, out_scale=out_scale,
-                                     tolerance_per_point=tolerance_per_point,
-                                     active_bands=active_bands):
-                continue
-            phi = np.arctan2(dy, dx)
-            for n in range(max_m + 1):
-                cosines[n] = np.cos(n * phi)
-                sines[n] = np.sin(n * phi)
-            # 3. Y_(lambda mu) of the OM axis in the frame of r-hat, d^l_(m nu)(theta)
-            axis_x, axis_y, axis_z = axis_in_pair_frame(lx=looks[receiver, 0], ly=looks[receiver, 1],
-                                            lz=looks[receiver, 2], cosine=cosine, sine=sine,
-                                            cp=cos_phi, sp=sin_phi)
-            real_harmonics_full_into(x=axis_x, y=axis_y, z=axis_z, degree=max_out, out=detector)
-            wigner_d_into(degree=degree, max_out=max_out, max_in=max_m, cosine=cosine,
-                          start_norm=start_norm, jmax=jmax, out=wigner)
-            # 4. spline interval, o s(r) e^(i omega r / v) of every band
-            interval, tau = radial_interval(log_r=log_r, radius=radius)
-            for band in range(band_count):
-                if not active_bands[band]:
-                    continue
-                band_scale_into(scale_phase=scale_phase[band], out_scale=out_scale[band, receiver],
-                                radius_m=radius, absorption_per_m=absorption_per_m[band],
-                                speed_m_per_ns=speed_m_per_ns[band], omega_per_ns=omega_per_ns,
-                                flight=flight)
-                for w in range(frequencies):
-                    response[band, w] = 0.0
             for ell in range(degree + 1):
-                # 3. rows E^l, and S'_(b, l nu) = sum_m E^l_(nu m) S_(b, l m) of every band
+                # 5. rows E^l, and S'_(b, l nu) = sum_m E^l_(nu m) S_(b, l m) of every band
                 real_rotation_rows_into(erow=rotation_rows, wigner=wigner, ell=ell, max_out=max_out,
                                         max_m=max_m, cosines=cosines, sines=sines)
                 top_m = min(ell, max_m)
@@ -771,47 +676,100 @@ def _band_kernel(points, receivers, looks, channels, out_scale, starts, degree, 
                 for band in range(band_count):
                     if not active_bands[band]:
                         continue
-                    for a in range(width):
+                    for nu_index in range(width):
                         for w in range(frequencies):
-                            rotated[band, a, w] = 0.0
-                for a in range(max_out - top_nu, max_out + top_nu + 1):
-                    for b in range(max_m - top_m, max_m + top_m + 1):
-                        factor = rotation_rows[a, b]
+                            rotated[band, nu_index, w] = 0.0
+                for nu_index in range(max_out - top_nu, max_out + top_nu + 1):
+                    for m_index in range(max_m - top_m, max_m + top_m + 1):
+                        factor = rotation_rows[nu_index, m_index]
                         if factor == 0.0:
                             continue
-                        column = centre + (b - max_m)
+                        column = centre + (m_index - max_m)
                         for band in range(band_count):
                             if not active_bands[band]:
                                 continue
                             for w in range(frequencies):
-                                rotated[band, a, w] += factor * channels[band, point, column, w]
+                                rotated[band, nu_index, w] += (factor
+                                                               * channels[band, point, column, w])
                 for band in range(band_count):
                     if not active_bands[band]:
                         continue
-                    # 5. the kernel of degree l seen by the OM
+                    # 6. the kernel of degree l seen by the OM
                     radial_pair_sum_into(channel_sum=channel_sum, coefficients=coefficients,
                                          band=band, interval=interval, ell=ell, tau=tau,
                                          top_nu=top_nu, pair_lambda=pair_lambda,
                                          pair_mu=pair_mu, alpha=alpha, detector=detector,
                                          max_out=max_out)
-                    # 6. sum over nu of S'_b K
-                    for a in range(max_out - top_nu, max_out + top_nu + 1):
+                    # 7. sum over nu of S'_b K
+                    for nu_index in range(max_out - top_nu, max_out + top_nu + 1):
                         for w in range(frequencies):
-                            value = rotated[band, a, w]
+                            value = rotated[band, nu_index, w]
                             if value == 0.0:
                                 continue
-                            response[band, w] += value * channel_sum[a, w]
-            # 6. the scale and phase of a band is common to all degrees: once after their sum
-            for band in range(band_count):
-                if active_bands[band]:
-                    for w in range(frequencies):
-                        result[receiver, w] += response[band, w] * scale_phase[band, w]
+                            response[band, w] += value * channel_sum[nu_index, w]
+            # 8. the scale and phase of a band is common to all degrees: once after their sum
+            band_sum_into(result=result[receiver], response=response, scale_phase=scale_phase,
+                          active_bands=active_bands)
     return result
 
 
 # ---------------------------------------------------------------------------
 # Inputs of the kernels
 # ---------------------------------------------------------------------------
+
+def kernel_bundle(kernels: Sequence[PreparedDirectionalKernel]) -> dict:
+    r"""The order :math:`\ge 2` bundle of the responses from one prepared kernel per band.
+
+    The same dictionary as ``Ge2KernelStore.bundle`` of
+    :mod:`lighthit.shower_basis` builds from the kernel tables of the route,
+    in double precision: the shared grid and pairs, and per band :math:`b`
+    the order :math:`\ge 2` spline (order index 1 of
+    :attr:`lighthit._directional_numba.PreparedDirectionalKernel.coefficients`),
+    :math:`\mu_{a,b}` and :math:`v_b`.
+
+    Parameters
+    ----------
+    kernels : sequence of lighthit._directional_numba.PreparedDirectionalKernel
+        One per band, on the same radial grid, pairs and frequencies.
+
+    Returns
+    -------
+    dict
+        ``degree``, ``acceptance_degree``, ``pair_lambda``, ``pair_mu``,
+        ``omega``, ``log_r``, ``phase``; ``coefficients`` of shape
+        :math:`(B, J, L + 1, P, 4, W)`, ``absorption`` and ``speed`` of
+        shape :math:`(B,)`; ``_norm_cache``, empty, for
+        :func:`lighthit.basis_screen.radial_norm_bound`.
+
+    Example
+    -------
+    >>> from lighthit._directional_numba import PreparedDirectionalKernel
+    >>> kernel = PreparedDirectionalKernel(
+    ...     degree=0, acceptance_degree=0, pair_lambda=np.zeros(1, int), pair_mu=np.zeros(1, int),
+    ...     omega_per_ns=np.zeros(1), log_r=np.log([1.0, 2.0]),
+    ...     coefficients=np.zeros((1, 1, 1, 4, 2, 1), complex), absorption_per_m=0.02,
+    ...     speed_m_per_ns=0.22, radial_phase="flight")
+    >>> bundle = kernel_bundle([kernel, kernel])
+    >>> bundle["coefficients"].shape, bundle["absorption"].tolist()
+    ((2, 1, 1, 1, 4, 1), [0.02, 0.02])
+    """
+    first = kernels[0]
+    for kernel in kernels[1:]:
+        if (not np.array_equal(kernel.log_r, first.log_r)
+                or kernel.radial_phase != first.radial_phase
+                or not np.array_equal(kernel.omega_per_ns, first.omega_per_ns)
+                or not np.array_equal(kernel.pair_lambda, first.pair_lambda)
+                or not np.array_equal(kernel.pair_mu, first.pair_mu)):
+            raise ValueError("the kernels of the bands differ in their grid, pairs or frequencies")
+    return dict(degree=first.degree, acceptance_degree=first.acceptance_degree,
+                pair_lambda=first.pair_lambda, pair_mu=first.pair_mu,
+                omega=first.omega_per_ns, log_r=first.log_r, phase=first.radial_phase,
+                coefficients=np.stack([kernel.coefficients[:, :, :, :, 1, :]
+                                       for kernel in kernels]),
+                absorption=np.array([kernel.absorption_per_m for kernel in kernels], float),
+                speed=np.array([kernel.speed_m_per_ns for kernel in kernels], float),
+                _norm_cache={})
+
 
 @dataclass(frozen=True)
 class PairGeometry:
@@ -953,7 +911,7 @@ def response_two_fields(bundle: dict, first_source: AxialSource, second_source: 
         N_d(\omega) = e^{i\omega t_{ref}} \sum_b o_{b,d} \sum_p
             K_{b,pd}(\omega) \cdot \bigl(\sigma_{1,b} A^{(1)}_p - \sigma_{2,b} A^{(2)}_p\bigr)(\omega),
 
-    with :math:`K` the kernel of the module docstring (steps 1-6). The two
+    with :math:`K` the kernel of the module docstring (steps 1-8). The two
     fields share their points; the light of an element in band :math:`b` is
     :math:`\sigma_{1,b} c_0 - \sigma_{2,b} c_2`
     (:meth:`lighthit.g4_source.SpectralLightElements.field`).
@@ -1030,18 +988,17 @@ def response_two_fields(bundle: dict, first_source: AxialSource, second_source: 
     if not np.array_equal(points, np.asarray(second_source.points_m(), float)):
         raise ValueError("the two fields must share their points")
 
+    # the channel layout and the OM degrees
+    max_m = min(int(first_source.azimuthal_degree), int(bundle["degree"]))
+    starts = harmonic_layout(first_source.degree, first_source.azimuthal_degree).degree_start
+    acceptance_degree = int(bundle["acceptance_degree"])
+    alpha = np.ascontiguousarray(np.asarray(alpha, float)[:acceptance_degree + 1])
+
     # 1. the pairs in the source frame, the radial window
     geometry = pair_geometry_in_source_frame(first_source.frame, points_m=points,
                                              receivers_m=receivers_m,
                                              look_directions=look_directions)
     window = radial_window(bundle["log_r"], geometry, radial_window_m)
-
-    # 3. the rotation tables up to max(M, L_A)
-    max_m = min(int(first_source.azimuthal_degree), int(bundle["degree"]))
-    starts = harmonic_layout(first_source.degree, first_source.azimuthal_degree).degree_start
-    acceptance_degree = int(bundle["acceptance_degree"])
-    alpha = np.ascontiguousarray(np.asarray(alpha, float)[:acceptance_degree + 1])
-    jmax = max(max_m, acceptance_degree)
 
     # 2. the bounds of the screen
     amplitude = np.zeros((len(first_scale), 0))
@@ -1053,7 +1010,10 @@ def response_two_fields(bundle: dict, first_source: AxialSource, second_source: 
         amplitude = np.ascontiguousarray(amplitude)
         envelope = radial_norm_bound(bundle, coefficients, alpha)
 
-    # 4-6. the fused sum, then the time origin of the source
+    # 3. the Wigner tables up to max(M, L_A)
+    jmax = max(max_m, acceptance_degree)
+
+    # 1-8. the fused sum over the pairs, then the time origin of the source
     result = _two_field_kernel(
         points=geometry.points_m, receivers=geometry.receivers_m, looks=geometry.looks,
         first_channels=np.ascontiguousarray(first_source.channels),
@@ -1149,18 +1109,17 @@ def response_per_band(bundle: dict, sources: list[AxialSource], receivers_m: Arr
         phase = np.exp(1j * omega * (item.reference_ns - reference))
         channels[index] = item.channels * phase[None, None, :]
 
+    # the channel layout and the OM degrees
+    starts = harmonic_layout(first.degree, first.azimuthal_degree).degree_start
+    acceptance_degree = int(bundle["acceptance_degree"])
+    alpha = np.ascontiguousarray(np.asarray(alpha, float)[:acceptance_degree + 1])
+    max_m = min(int(first.azimuthal_degree), int(bundle["degree"]))
+
     # 1. the pairs in the source frame, the radial window
     geometry = pair_geometry_in_source_frame(first.frame, points_m=points,
                                              receivers_m=receivers_m,
                                              look_directions=look_directions)
     window = radial_window(bundle["log_r"], geometry, radial_window_m)
-
-    # 3. the rotation tables up to max(M, L_A)
-    starts = harmonic_layout(first.degree, first.azimuthal_degree).degree_start
-    acceptance_degree = int(bundle["acceptance_degree"])
-    alpha = np.ascontiguousarray(np.asarray(alpha, float)[:acceptance_degree + 1])
-    max_m = min(int(first.azimuthal_degree), int(bundle["degree"]))
-    jmax = max(max_m, acceptance_degree)
 
     # 2. the bounds of the screen, of the rounded channels that the kernel reads
     amplitude = np.zeros((len(sources), 0))
@@ -1171,7 +1130,10 @@ def response_per_band(bundle: dict, sources: list[AxialSource], receivers_m: Arr
             for index, source in enumerate(sources)]))
         envelope = radial_norm_bound(bundle, bundle["coefficients"], alpha)
 
-    # 4-6. the fused sum, then the common time origin
+    # 3. the Wigner tables up to max(M, L_A)
+    jmax = max(max_m, acceptance_degree)
+
+    # 1-8. the fused sum over the pairs, then the common time origin
     result = _band_kernel(
         points=geometry.points_m, receivers=geometry.receivers_m, looks=geometry.looks,
         channels=np.ascontiguousarray(channels), out_scale=np.ascontiguousarray(out_scale, float),

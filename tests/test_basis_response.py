@@ -6,7 +6,8 @@ pytest.importorskip("numba")
 
 from lighthit.axial_slices import compile_axial_slices  # noqa: E402
 from lighthit.axial_source import AxialSource, AxisFrame, cone_harmonics  # noqa: E402
-from lighthit.basis_response import response_per_band, response_two_fields  # noqa: E402
+from lighthit.basis_response import (  # noqa: E402
+    kernel_bundle, response_per_band, response_two_fields)
 from lighthit.cache import CacheGrid  # noqa: E402
 from lighthit.directional import DirectionalCache, directional_response  # noqa: E402
 from lighthit.g4_source import LightElements, SourceContract  # noqa: E402
@@ -27,16 +28,6 @@ def cache():
     settings = SolverSettings(6, DEGREE, 1.5, 0.1, 6, True)
     return DirectionalCache.build(medium, settings, CacheGrid(np.geomspace(4.0, 30.0, 14), OMEGA),
                                   3, radial_phase="flight")
-
-
-def bundle_of(prepared: PreparedDirectionalKernel) -> dict:
-    """One band of order >= 2, as ``Ge2KernelStore.bundle`` builds it."""
-    return dict(degree=prepared.degree, acceptance_degree=prepared.acceptance_degree,
-                pair_lambda=prepared.pair_lambda, pair_mu=prepared.pair_mu,
-                omega=prepared.omega_per_ns, log_r=prepared.log_r, phase=prepared.radial_phase,
-                coefficients=prepared.coefficients[None, :, :, :, :, 1, :],
-                absorption=np.array([prepared.absorption_per_m]),
-                speed=np.array([prepared.speed_m_per_ns]), _norm_cache={})
 
 
 def receivers():
@@ -73,7 +64,7 @@ def test_a_point_on_the_axis_gives_the_directional_kernel_itself(cache):
     positions, looks = receivers()
     want = directional_response(cache, point, positions, looks, ALPHA,
                                 source_omega_per_ns=OMEGA)[:, :, 1]
-    bundle = bundle_of(PreparedDirectionalKernel.from_cache(cache))
+    bundle = kernel_bundle([PreparedDirectionalKernel.from_cache(cache)])
     got = response_two_fields(bundle, compiled, compiled, receivers_m=positions,
                               look_directions=looks, alpha=ALPHA, first_scale=np.ones(1),
                               second_scale=np.zeros(1), out_scale=np.ones((1, 3)))

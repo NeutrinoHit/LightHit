@@ -30,7 +30,7 @@ import numpy as np
 import lighthit as lh
 import lighthit.slice_channels as slice_channels
 from lighthit.axial_slices import compile_axial_slices
-from lighthit.basis_response import response_per_band, response_two_fields
+from lighthit.basis_response import kernel_bundle, response_per_band, response_two_fields
 
 ELEMENTS = 400_000
 REPEATS = 3
@@ -80,12 +80,7 @@ def response(elements) -> None:
                                    CacheGrid.geometric(3.0, 60.0, n_radii=32, omega_per_ns=OMEGA),
                                    acceptance_degree=0, radial_phase="flight")
     prepared = PreparedDirectionalKernel.from_cache(cache)
-    bundle = dict(degree=prepared.degree, acceptance_degree=prepared.acceptance_degree,
-                  pair_lambda=prepared.pair_lambda, pair_mu=prepared.pair_mu,
-                  omega=prepared.omega_per_ns, log_r=prepared.log_r, phase=prepared.radial_phase,
-                  coefficients=prepared.coefficients[None, :, :, :, :, 1, :],
-                  absorption=np.array([prepared.absorption_per_m]),
-                  speed=np.array([prepared.speed_m_per_ns]), _norm_cache={})
+    bundle = kernel_bundle([prepared])
     source = compile_axial_slices(elements, 32, OMEGA, **OPTIONS)
     rng = np.random.default_rng(3)
     offsets = rng.normal(size=(OMS, 3))

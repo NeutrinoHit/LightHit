@@ -1,12 +1,12 @@
-"""Numerical-cache omission bounds, independent of physical RTE accuracy."""
+"""The screen of lighthit.basis_screen: bounds of the omitted light, apart from the RTE accuracy."""
 from dataclasses import replace
 
 import numpy as np
 import pytest
 
 pytest.importorskip("numba")
-from lighthit.basis_response import (  # noqa: E402
-    radial_norm_bound, response_per_band, response_two_fields, source_norm_bound)
+from lighthit.basis_response import response_per_band, response_two_fields  # noqa: E402
+from lighthit.basis_screen import radial_norm_bound, source_norm_bound  # noqa: E402
 from lighthit.axial_source import (  # noqa: E402
     AxisFrame, AxialSource, channel_index)
 

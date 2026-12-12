@@ -301,7 +301,8 @@ def secondary_joint_transport(kernel, source, ancestry, receiver_indices, *,
                     compiled=compile_axial_slices(field,int(bundle['degree']),omega,
                         azimuthal_degree=kernel.config.azimuthal_degree,cell_m=config.ge2_z_step_m,
                         time_step_ns=.1,time_deposit='cubic',frame=frame,geometry_reference=geometry,
-                        stencil_center='centroid',axial_clock_ns_per_m=1/C_VACUUM_M_PER_NS)
+                        stencil_center='centroid',stencil_threshold_m=0.0,
+                        axial_clock_ns_per_m=1/C_VACUUM_M_PER_NS)
                     row['ge2_compile_cpu_s']+=process_time()-t;t=process_time()
                     band=dict(bundle,coefficients=bundle['coefficients'][lam:lam+1],
                               absorption=bundle['absorption'][lam:lam+1],speed=bundle['speed'][lam:lam+1])

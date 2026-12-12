@@ -111,12 +111,14 @@ Approximations, each with its error order and where it is measured:
   0.584 % and 0.605 % against the 0.25 m default
   (``experiments/ideas/shower-basis-cell.toml``).
 * **Transverse stencil.** Exact in the zeroth, first and diagonal second
-  moments; the mixed second and the third moments are not kept, an error of
-  third order in the transverse size (:mod:`lighthit.transverse_stencil`).
-* **Centroid fallback.** A slice whose light lies within
-  :math:`\rho_{thin}` (``stencil_threshold_m``) keeps one point at its
-  centroid: exact in the zeroth and first moments, an error of second order
-  in :math:`\rho_{thin}`.
+  moments of every channel and frequency; the mixed second moment
+  :math:`M_{xy}` is dropped, so the error is of second order in the
+  transverse size (:mod:`lighthit.transverse_stencil`).
+* **Centroid fallback.** A thin slice (light within :math:`\rho_{thin}`,
+  ``stencil_threshold_m``) keeps one point at the centroid of the time-free
+  light of field 0. That point has the zeroth and first moments of this
+  light exactly; every other channel, frequency and field keeps only its
+  :math:`M_0`, with an error of first order in :math:`\rho_{thin}`.
 * **Time lattice.** :math:`e^{i\omega t}` is the Lagrange interpolant of the
   ticks: nearest tick (``time_deposit="nearest"``, mean of the phase error
   over a tick :math:`(\omega\Delta t)^2/24`, from
@@ -192,9 +194,16 @@ LONG_CHORD_ORDER = 2
 DENSE_KEYS = 1 << 28
 DENSE_KEYS_PER_LINK = 8
 
+#: Largest difference of a direction component from that of the geometry
+#: reference, in :func:`align_to_geometry_reference`. A unit direction
+#: normalised a second time (``SpectralLightElements.subset``) moves each
+#: component by a few units of round-off (:math:`2.2\times10^{-16}`);
+#: :math:`10^{-14}` is about 45 of them, far below any change of a chord.
+DIRECTION_ROUNDOFF = 1e-14
+
 
 # ---------------------------------------------------------------------------
-# 0. Settings and the geometry reference
+# Settings, and 1. the geometry reference
 # ---------------------------------------------------------------------------
 
 def _check_settings(*, cell_m: float, time_step_ns: float, stencil_m: float,
@@ -240,7 +249,7 @@ def align_to_geometry_reference(fields: list[LightElements],
     frame, emission clock and points, bit for bit. The fields are matched to
     the reference by their unique ``row_index``; every chord, time and uid
     must equal the reference's (a direction may differ by the round-off of a
-    second normalisation, 1e-14). Rows a field lacks get zero photons and a
+    second normalisation, :data:`DIRECTION_ROUNDOFF`). Rows a field lacks get zero photons and a
     finite cone. The reference photons enter only the geometry, never the
     channels.
 
@@ -305,7 +314,7 @@ def align_to_geometry_reference(fields: list[LightElements],
         for name in geometry_names:
             actual = np.asarray(getattr(field, name))
             expected = np.asarray(getattr(reference, name))[indices]
-            matches = (np.allclose(actual, expected, rtol=0., atol=1e-14)
+            matches = (np.allclose(actual, expected, rtol=0., atol=DIRECTION_ROUNDOFF)
                        if name == "direction" else np.array_equal(actual, expected))
             if not matches:
                 raise ValueError(f"source field {name} differs from geometry_reference")
@@ -333,9 +342,16 @@ def axial_origin(frame: AxisFrame, elements: LightElements, *, cell_m: float,
     .. math::
         z_0 = \min_i z_i(1/2) - \beta h, \qquad \beta = 1\ \text{(linear)},\ 2\ \text{(cubic)},
 
-    so that the slices of the chord points and the neighbour :math:`b - 1` of
-    the cubic weights have nonnegative indices, as the dense keys of
-    :func:`time_rows` need.
+    so that the slices of the chord midpoints and the neighbour :math:`b - 1`
+    of the cubic weights have nonnegative indices. A chord node lies off its
+    midpoint by :math:`|s_q - 1/2|\,\ell`, :math:`1/(2\sqrt3)\,\ell =
+    0.289\,\ell` for the two-point Gauss rule, so a chord longer than
+    :math:`h / 0.289 = 3.46\,h` along the axis may reach a negative slice.
+    Nothing breaks then: :func:`time_rows` takes the sorted path for negative
+    keys (floor division and modulo give the slice and the tick), and the
+    slices are found by :func:`numpy.searchsorted`, so a negative index is a
+    slice below :math:`z_0` like any other
+    (``tests/test_axial_slices.py::test_a_long_chord_reaches_a_negative_slice``).
 
     Parameters
     ----------
@@ -503,12 +519,14 @@ def lagrange_weights(fraction: np.ndarray, order: int) -> LagrangeWeights:
     >>> weights.shifts, [float(w[0]) for w in weights.weights]
     ((-1, 0, 1, 2), [-0.0625, 0.5625, 0.5625, -0.0625])
     """
-    r = fraction
+    xi = fraction
     if order == 1:
-        return LagrangeWeights(shifts=(0, 1), weights=(1 - r, r))
+        return LagrangeWeights(shifts=(0, 1), weights=(1 - xi, xi))
     return LagrangeWeights(shifts=(-1, 0, 1, 2),
-                           weights=(-r * (r - 1) * (r - 2) / 6, (r + 1) * (r - 1) * (r - 2) / 2,
-                                    -(r + 1) * r * (r - 2) / 2, (r + 1) * r * (r - 1) / 6))
+                           weights=(-xi * (xi - 1) * (xi - 2) / 6,
+                                    (xi + 1) * (xi - 1) * (xi - 2) / 2,
+                                    -(xi + 1) * xi * (xi - 2) / 2,
+                                    (xi + 1) * xi * (xi - 1) / 6))
 
 
 @dataclass(frozen=True)
@@ -907,22 +925,22 @@ def point_channels(deposit: np.ndarray, *, selection: RowSelection, layout: Sten
     tables = [np.zeros((int(selected.sum()), channels, frequencies), channel_dtype)
               for _ in range(fields)]
     times = selection.tick_of_row * time_step_ns
-    for cell in range(len(layout.wide)):
-        ids = layout.point_ids(cell)
+    for slice_row in range(len(layout.wide)):
+        ids = layout.point_ids(slice_row)
         if not np.any(selected[ids]):
             continue
 
         # Fourier sum over the ticks of the slice, the needed columns only
-        span = slice(selection.row_start[cell], selection.row_start[cell + 1])
-        keep = np.flatnonzero(layout.needed[cell])
+        span = slice(selection.row_start[slice_row], selection.row_start[slice_row + 1])
+        keep = np.flatnonzero(layout.needed[slice_row])
         values = fourier_sum(deposit[span][:, keep].reshape(-1, len(keep) * channels),
                              times[span], omega_per_ns).reshape(len(keep), channels, frequencies)
 
         # a thin slice: the light of every field to its one point
-        if moments == MOMENTS_COLLAPSE or not layout.wide[cell]:
+        if moments == MOMENTS_COLLAPSE or not layout.wide[slice_row]:
             for f in range(fields):
                 column = f if moments == MOMENTS_COLLAPSE else list(keep).index(f * moments)
-                tables[f][selection.output_row[cell]] = values[column]
+                tables[f][selection.output_row[slice_row]] = values[column]
             continue
 
         # a wide slice: five moments to five points
@@ -931,7 +949,7 @@ def point_channels(deposit: np.ndarray, *, selection: RowSelection, layout: Sten
             moments_f = TransverseMoments(m0=values[f, 0], mx=values[f, 1], my=values[f, 2],
                                           mxx=values[f, 3], myy=values[f, 4])
             if stencil_center == "centroid":
-                moments_f = translate_moments(moments_f, layout.centroid_m[cell])
+                moments_f = translate_moments(moments_f, layout.centroid_m[slice_row])
             for point, value in zip(ids, five_point_values(moments_f, stencil_m)):
                 if selected[point]:
                     tables[f][selection.output_row[point]] = value
@@ -973,9 +991,9 @@ def travelling_carrier(z_m: np.ndarray, *, z_origin_m: float, axial_clock_ns_per
 # Hot function: 400000 synthetic elements, L = 32, |m| <= 4, 65 frequencies,
 # 14 threads: 0.40 s (PYTHONPATH=src python scripts/shower_basis/time_axial_slices.py).
 def compile_axial_slices(fields: LightElements | list[LightElements], degree: int,
-                         omega_per_ns: np.ndarray, *, azimuthal_degree: int = 4,
-                         cell_m: float = 0.25, axial_order: int = 3, transverse: str = "stencil",
-                         stencil_m: float = 0.2, stencil_threshold_m: float = 0.0,
+                         omega_per_ns: np.ndarray, *, stencil_threshold_m: float,
+                         azimuthal_degree: int = 4, cell_m: float = 0.25, axial_order: int = 3,
+                         transverse: str = "stencil", stencil_m: float = 0.2,
                          time_step_ns: float = 0.02, time_deposit: str = "linear",
                          element_order: int | str = "auto", frame: AxisFrame | None = None,
                          point_selection: np.ndarray | None = None,
@@ -1014,9 +1032,11 @@ def compile_axial_slices(fields: LightElements | list[LightElements], degree: in
         :math:`s`, m. 0.2 m, ``ShowerBasis.stencil_m``
         (``experiments/ideas/shower-basis-transverse.toml``).
     stencil_threshold_m : float
-        :math:`\rho_{thin}`, m. 0 by default: every slice with transverse
-        extent gets the stencil; the route passes
-        ``ShowerBasis.stencil_threshold_m`` = 0.03 m.
+        :math:`\rho_{thin}`, m; no default, because the routes choose
+        differently: the shower route passes ``ShowerBasis.stencil_threshold_m``
+        = 0.03 m, the order :math:`\ge 2` of the muon secondaries
+        (:mod:`lighthit.muon.joint_muon`) passes 0, so that every slice with
+        any transverse extent gets the stencil.
     time_step_ns : float
         :math:`\Delta t`, ns. 0.02 ns, ``ShowerBasis.time_step_ns``: 0.01 ns
         gave the same order :math:`\ge 2`
@@ -1066,7 +1086,8 @@ def compile_axial_slices(fields: LightElements | list[LightElements], degree: in
     >>> from lighthit.sources import CherenkovTrack
     >>> elements = CherenkovTrack([0.0, 0.0, -1.0], [0.0, 0.0, 1.0], 2.0).to_elements(
     ...     step_m=0.1).field(0)
-    >>> source = compile_axial_slices(elements, 2, [0.0], azimuthal_degree=0)
+    >>> source = compile_axial_slices(elements, 2, [0.0], stencil_threshold_m=0.03,
+    ...                               azimuthal_degree=0)
     >>> source.summary["stencil_slices"]
     0
     >>> light = source.channels[:, 0, 0].real.sum() * np.sqrt(4 * np.pi)
@@ -1082,7 +1103,7 @@ def compile_axial_slices(fields: LightElements | list[LightElements], degree: in
     fields = [fields] if single else list(fields)
     physical_counts = [len(item) for item in fields]
 
-    # 1. the fields on the rows of the geometry reference
+    # 1. frame: the fields on the rows of the geometry reference, its centre and axis
     geometry_photons = None
     if geometry_reference is not None:
         if stencil_center != "centroid" or transverse != "stencil":
@@ -1101,8 +1122,6 @@ def compile_axial_slices(fields: LightElements | list[LightElements], degree: in
                 or not np.array_equal(other.start_m, elements.start_m)
                 or not np.array_equal(other.direction, elements.direction)):
             raise ValueError("fields must share their elements")
-
-    # 1. frame
     frame = frame or AxisFrame.of(elements if geometry_reference is None else geometry_reference)
     omega = np.atleast_1d(np.asarray(omega_per_ns, float))
     charge_only = len(omega) == 1 and omega[0] == 0

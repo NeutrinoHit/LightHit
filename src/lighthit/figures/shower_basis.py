@@ -9,8 +9,10 @@ step                            figure
 1-3                             :func:`slices_on_shower`: light of the chord
                                 midpoints in the plane (:math:`z`, :math:`x`) and
                                 the slices :math:`z_r` that hold light
-5, 8                            :func:`stencil_points`: the points of the basis
-                                across the axis, centres and arms
+3-4                             :func:`interpolation_weights`: the weight of a
+                                slice or tick against the distance of a point
+5, 8                            :func:`stencil_slice`: the light of one slice
+                                across the axis, its points and their weights
 7-8                             :func:`slice_coefficients`:
                                 :math:`|\sum_{p \in r} A_{p,\ell 0}(0)|` against
                                 slice and degree
@@ -34,6 +36,14 @@ if TYPE_CHECKING:
 
 #: Bins of the two-dimensional histogram of :func:`slices_on_shower`, per axis.
 HISTOGRAM_BINS = 120
+
+#: Samples of the distance in :func:`interpolation_weights`.
+INTERPOLATION_SAMPLES = 1001
+
+#: Half width of the view of :func:`stencil_slice` about the centre of the
+#: slice, in stencil arms :math:`s`, and the distance of a label from its point.
+STENCIL_VIEW = 2.5
+STENCIL_LABEL_POINTS = 10
 
 
 def slices_on_shower(coordinates: AxisCoordinates, photons: np.ndarray, source: AxialSource, *,
@@ -63,7 +73,8 @@ def slices_on_shower(coordinates: AxisCoordinates, photons: np.ndarray, source: 
     >>> from lighthit.sources import CherenkovTrack
     >>> track = CherenkovTrack([0.0, 0.0, -1.0], [0.0, 0.0, 1.0], 2.0).to_elements(
     ...     step_m=0.1).field(0)
-    >>> source = compile_axial_slices(track, 2, [0.0], azimuthal_degree=0)
+    >>> source = compile_axial_slices(track, 2, [0.0], stencil_threshold_m=0.03,
+    ...                               azimuthal_degree=0)
     >>> len(slices_on_shower(source.frame.coordinates(track), track.photons, source).axes)
     2
     """
@@ -80,16 +91,78 @@ def slices_on_shower(coordinates: AxisCoordinates, photons: np.ndarray, source: 
     return figure
 
 
-def stencil_points(source: AxialSource, *, ax: Axes | None = None) -> Figure:
-    r"""Steps 5 and 8: the points of the basis across the axis, coloured by :math:`z`.
+def interpolation_weights(*, ax: Axes | None = None) -> Figure:
+    r"""Steps 3-4: the weight that a slice or a tick gives to a chord point at distance :math:`u` from it.
 
-    A thin slice has one point at the centroid of its light (circles); a wide
-    slice has its centre and four arms at :math:`\pm s` (crosses).
+    :math:`u` is in units of :math:`h` for a slice and of :math:`\Delta t` for a
+    tick. The linear and cubic curves are the Lagrange weights of
+    :func:`lighthit.axial_slices.lagrange_weights` (``axial_order`` 1 and 3,
+    ``time_deposit`` ``"linear"`` and ``"cubic"``); ``"nearest"`` gives the
+    whole point to the nearest tick. The cubic weight is negative for
+    :math:`1 < |u| < 2`.
 
     Parameters
     ----------
+    ax : matplotlib axes, optional
+
+    Returns
+    -------
+    matplotlib.figure.Figure
+
+    Example
+    -------
+    >>> len(interpolation_weights().axes)
+    1
+    """
+    from ..axial_slices import lagrange_weights
+
+    figure, ax = new_axes(ax)
+    distance = np.linspace(-2.5, 2.5, INTERPOLATION_SAMPLES)
+    position = -distance
+    base = np.floor(position)
+    for order, label in ((1, "linear"), (3, "cubic")):
+        weights = lagrange_weights(position - base, order)
+        node_weight = np.zeros_like(distance)
+        for shift, weight in zip(weights.shifts, weights.weights):
+            node_weight += np.where(base + shift == 0, weight, 0.0)
+        ax.plot(distance, node_weight, label=label)
+    ax.plot(distance, (np.rint(position) == 0).astype(float), linestyle="--",
+            label="nearest tick")
+    ax.axhline(0.0, color="0.6", linewidth=0.5)
+    ax.set_xlabel(r"distance $u$ of the chord point, in $h$ or $\Delta t$")
+    ax.set_ylabel("weight of the slice or tick")
+    ax.set_title("Weights of a slice or a tick")
+    ax.legend()
+    return figure
+
+
+def stencil_slice(coordinates: AxisCoordinates, photons: np.ndarray, source: AxialSource, *,
+                  slice_z_m: float | None = None, ax: Axes | None = None) -> Figure:
+    r"""Steps 5 and 8: the light of one slice across the axis, with its points and their weights.
+
+    The cloud is the light :math:`Q_i` of the chord midpoints within
+    :math:`h/2` of the slice, in (:math:`x`, :math:`y`) across the axis. The
+    points of the slice (five for a wide slice, its centre and four arms at
+    :math:`\pm s`; one for a thin slice) are labelled with their light
+    :math:`a_p = \sqrt{4\pi}\,\mathrm{Re}\,A_{p,00}` at the first frequency
+    (:math:`\omega = 0` on the route grid), relative to the light
+    :math:`M_0 = \sum_p a_p` of the slice; the weights may be negative. The
+    view is :data:`STENCIL_VIEW` arms about the centre of the points. The
+    points are found by their :math:`z`, so a basis with ``point_selection``
+    shows the points it kept. A slice with no midpoint within :math:`h/2`
+    (the outer slices of the cubic weights) has no cloud and no colour bar.
+
+    Parameters
+    ----------
+    coordinates : lighthit.axial_source.AxisCoordinates
+        The midpoints in the axis frame (:meth:`AxisFrame.coordinates`).
+    photons : (N,) array
+        :math:`Q_i`.
     source : lighthit.axial_source.AxialSource
         The basis.
+    slice_z_m : float, optional
+        :math:`z_r` of the slice; by default the slice of most light among
+        those with five points (or among all, if none has five).
     ax : matplotlib axes, optional
 
     Returns
@@ -102,23 +175,57 @@ def stencil_points(source: AxialSource, *, ax: Axes | None = None) -> Figure:
     >>> from lighthit.sources import CherenkovTrack
     >>> track = CherenkovTrack([0.0, 0.0, -1.0], [0.0, 0.0, 1.0], 2.0).to_elements(
     ...     step_m=0.1).field(0)
-    >>> len(stencil_points(compile_axial_slices(track, 2, [0.0], azimuthal_degree=0)).axes)
+    >>> source = compile_axial_slices(track, 2, [0.0], stencil_threshold_m=0.03,
+    ...                               azimuthal_degree=0)
+    >>> len(stencil_slice(source.frame.coordinates(track), track.photons, source).axes)
     2
     """
-    figure, ax = new_axes(ax, size=(5.0, 4.5))
-    slices = int(source.summary["slices"])
-    centres, arms = slice(0, slices), slice(slices, None)
-    scale = (source.z_m.min(), source.z_m.max())
-    image = ax.scatter(source.transverse_m[centres, 0], source.transverse_m[centres, 1],
-                       c=source.z_m[centres], vmin=scale[0], vmax=scale[1], marker="o", s=14,
-                       label="slice centres")
-    ax.scatter(source.transverse_m[arms, 0], source.transverse_m[arms, 1], c=source.z_m[arms],
-               vmin=scale[0], vmax=scale[1], marker="+", s=30, label="arms of the stencil")
-    figure.colorbar(image, ax=ax, label=r"$z$ of the slice, m")
-    ax.set_aspect("equal", adjustable="datalim")
+    figure, ax = new_axes(ax, size=(5.5, 4.5))
+    column = int(np.flatnonzero(source.kept == 0)[0])
+    light = np.sqrt(4 * np.pi) * source.channels[:, column, 0].real
+    z_slice, slice_of_point = np.unique(source.z_m, return_inverse=True)
+    if slice_z_m is None:
+        counts = np.bincount(slice_of_point, minlength=len(z_slice))
+        slice_light = np.bincount(slice_of_point, weights=light, minlength=len(z_slice))
+        candidates = counts == counts.max()
+        chosen = int(np.flatnonzero(candidates)[np.argmax(slice_light[candidates])])
+    else:
+        chosen = int(np.argmin(np.abs(z_slice - slice_z_m)))
+    z_r = float(z_slice[chosen])
+
+    # the cloud of the chord midpoints of the slice
+    inside = np.abs(coordinates.z_m - z_r) <= 0.5 * source.summary["cell_m"]
+    inside &= photons > 0
+    x_m = coordinates.offset_m[inside] @ source.frame.first
+    y_m = coordinates.offset_m[inside] @ source.frame.second
+    if inside.any():
+        image = ax.scatter(x_m, y_m, c=photons[inside], s=4, norm="log", cmap="viridis")
+        figure.colorbar(image, ax=ax, label=r"light $Q_i$ of a chord")
+
+    # the points and their weights relative to the light of the slice, labels pointing outward
+    points = np.flatnonzero(slice_of_point == chosen)
+    position = source.transverse_m[points]
+    centre = position.mean(axis=0)
+    slice_light = light[points].sum()
+    ax.scatter(position[:, 0], position[:, 1], marker="x", s=60, color="crimson",
+               label="points of the slice")
+    for point, at in zip(points, position):
+        outward = at - centre
+        length = np.hypot(*outward)
+        offset = (0.0, -1.0) if length == 0 else outward / length
+        side = "left" if offset[0] > 0.5 else "right" if offset[0] < -0.5 else "center"
+        ax.annotate(f"{light[point] / slice_light:.3f}", at,
+                    xytext=(STENCIL_LABEL_POINTS * offset[0], STENCIL_LABEL_POINTS * offset[1]),
+                    textcoords="offset points", ha=side, va="center", color="crimson",
+                    bbox=dict(boxstyle="round,pad=0.15", facecolor="white", edgecolor="none",
+                              alpha=0.8))
+    reach = STENCIL_VIEW * (source.summary["stencil_m"] or float(np.ptp(position)) or 1.0)
+    ax.set_xlim(centre[0] - reach, centre[0] + reach)
+    ax.set_ylim(centre[1] - reach, centre[1] + reach)
+    ax.set_aspect("equal")
     ax.set_xlabel(r"$x$, m")
     ax.set_ylabel(r"$y$, m")
-    ax.set_title(f"{source.summary['stencil_slices']} of {slices} slices with a stencil")
+    ax.set_title(f"Slice at z = {z_r:.2f} m: {len(points)} points, $a_p / M_0$")
     ax.legend(loc="upper right")
     return figure
 
@@ -149,7 +256,8 @@ def slice_coefficients(source: AxialSource, *, frequency: int = 0,
     >>> from lighthit.sources import CherenkovTrack
     >>> track = CherenkovTrack([0.0, 0.0, -1.0], [0.0, 0.0, 1.0], 2.0).to_elements(
     ...     step_m=0.1).field(0)
-    >>> len(slice_coefficients(compile_axial_slices(track, 4, [0.0], azimuthal_degree=0)).axes)
+    >>> len(slice_coefficients(compile_axial_slices(track, 4, [0.0], stencil_threshold_m=0.03,
+    ...                               azimuthal_degree=0)).axes)
     2
     """
     figure, ax = new_axes(ax)

@@ -37,8 +37,9 @@ Method
    light of field 0 summed with its slice weights gives :math:`M_k` of every
    slice.
 2. **Thin or wide** (:func:`stencil_layout`): a slice is *thin* and keeps one
-   point at its centroid :math:`(M_x/M_0, M_y/M_0)` when its light lies
-   within :math:`\rho_{thin}`; otherwise it is *wide* and gets five points.
+   point at the centroid :math:`(M_x/M_0, M_y/M_0)` of the time-free light of
+   field 0 when this light lies within :math:`\rho_{thin}`; otherwise it is
+   *wide* and gets five points.
    With ``stencil_center="axis"`` the test is the rms distance from the axis,
    :math:`\sqrt{|M_{xx} + M_{yy}|/|M_0|} \le \rho_{thin}`, and a wide slice is
    centred on the axis. With ``"centroid"`` the test is the largest distance
@@ -68,12 +69,17 @@ For a kernel :math:`K(x, y)` smooth across the slice, the Taylor series about
 the centre shows the error: the terms of order 0, 1 and the diagonal terms of
 order 2 are exact; the mixed term :math:`K_{xy} M_{xy}` is dropped, and the
 terms of order 3 differ (the stencil has :math:`\sum a\,x^3 = s^2 M_x`
-against the true :math:`M_{xxx}`). The error is of third order in
-:math:`\max(s, \rho)` plus the mixed second moment. A thin slice keeps
-:math:`M_0, M_x, M_y`: its error is of second order in :math:`\rho_{thin}`.
-The moments are kept for every channel and frequency, not only for the light
-(``tests/test_transverse_stencil.py``). The weights of the points may be
-negative.
+against the true :math:`M_{xxx}`). The error is therefore of second order
+in the transverse size, through :math:`M_{xy}`, and of third order without
+it. The five moments are kept for every channel and frequency, not only for
+the light (``tests/test_transverse_stencil.py``). The weights of the points
+may be negative.
+
+A thin slice has one point at the centroid of the time-free light of field
+0, which keeps :math:`M_0, M_x, M_y` of that light exactly. Every other
+channel, frequency and field keeps only its own :math:`M_0`: its first
+moment about the point is not zero, and the error is of first order in
+:math:`\rho_{thin}`.
 
 The arm :math:`s` = 0.2 m and :math:`\rho_{thin}` = 0.03 m of the route are
 ``ShowerBasis.stencil_m`` and ``ShowerBasis.stencil_threshold_m``

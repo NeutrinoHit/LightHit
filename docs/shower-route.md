@@ -7,7 +7,7 @@ gamma, hadrons, the vertex of a nu_e CC or NC event) in all three orders.
 with explicit tables. Modules: `shower/api.py`, `shower/ge2.py`,
 `shower/data.py`, plus `prompt.py`, `direct_ring.py`, `axial_slices.py`,
 `transverse_stencil.py`, `slice_channels.py`, `basis_response.py`,
-`shower_basis.py`, `band_fold.py`.
+`basis_screen.py`, `shower_basis.py`, `band_fold.py`.
 
 ## Tables
 
@@ -197,21 +197,27 @@ Closed-form tests: a point and a line source on the axis, the orthonormality
 of the harmonics (`tests/test_axial_source.py`); the Numba recurrence against
 scipy (`tests/test_axial_fast.py`).
 
-## Axial-slice basis (`axial_slices.py`, `transverse_stencil.py`, `slice_channels.py`, `basis_response.py`)
+## Axial-slice basis (`axial_slices.py`, `transverse_stencil.py`, `slice_channels.py`, `basis_response.py`, `basis_screen.py`)
 
 The default order >=2 source. The light of the chord points goes to slices
 `z_r = z0 + r h` of the principal axis (`h = 0.25` m) with the cubic Lagrange
 weights of the four slices around each point (`lagrange_weights`; exact for
 cubics in `z`, error `3 h^4 max|K''''| / 128`; linear weights: `h^2 max|K''| / 8`),
 and its emission time to the ticks of a lattice of `0.02` ns (two ticks,
-linear weights; at `omega = 0` one tick). A slice whose light lies within
-`stencil_threshold_m` (0.03 m) of its centroid keeps one point there; a wider
-slice gets five points, its centre and arms at `+-s` (`s = 0.2` m) along `e1`
-and `e2`, whose weights `a0 = M0 - (Mxx + Myy)/s^2`,
-`a+-x = (Mxx/s^2 +- Mx/s)/2`, `a+-y = (Myy/s^2 +- My/s)/2` keep the light,
-its first moments and its diagonal second moments across the axis, per
-channel and frequency (`transverse_stencil.five_point_values`). The steps, in
-the module docstring of `axial_slices`:
+linear weights; at `omega = 0` one tick). A slice is thin when the rms
+distance of its light from the axis, `sqrt(|Mxx + Myy| / |M0|)` of the
+time-free light of field 0, is at most `stencil_threshold_m` (0.03 m, passed
+by the route; `compile_axial_slices` has no default for it). A thin slice
+keeps one point at the centroid of that light: exact in its `M0, Mx, My`;
+every other channel, frequency and field keeps only its `M0`, an error of
+first order in the threshold. A wider slice gets five points, its centre and
+arms at `+-s` (`s = 0.2` m) along `e1` and `e2`, whose weights
+`a0 = M0 - (Mxx + Myy)/s^2`, `a+-x = (Mxx/s^2 +- Mx/s)/2`,
+`a+-y = (Myy/s^2 +- My/s)/2` keep the light, its first moments and its
+diagonal second moments across the axis, per channel and frequency
+(`transverse_stencil.five_point_values`); the mixed moment `Mxy` is dropped,
+an error of second order in the transverse size. The steps, in the module
+docstring of `axial_slices`:
 
 1. frame (`AxisFrame.of`, or the common rows of all bands:
    `align_to_geometry_reference`);
@@ -230,7 +236,9 @@ the module docstring of `axial_slices`:
 
 The response (`basis_response.response_two_fields`, `response_per_band`) sums
 equation (*) of `directional` over the points and OMs in Numba, with a screen
-that skips a (point, OM, band) whose bound is below the tolerance. Measured
+(`basis_screen`) that skips a (point, OM, band) whose bound is below the
+tolerance. The bundle of per-band kernels that it reads is
+`basis_response.kernel_bundle`. Measured
 effects of the approximations: the stencil against collapsing every slice on
 the axis, order >=2 L1 0.309 % against 1.11 % (e 100 GeV) and 0.044 % against
 18.2 % (pi 100 GeV) (`experiments/ideas/shower-basis-transverse.toml`); cubic
@@ -239,10 +247,13 @@ spacing (`shower-basis-cell.toml`); the time step and deposit
 (`shower-basis-time-step.toml`, `shower-basis-time-deposit.toml`). Tests: the
 five moments of a random cloud (`tests/test_transverse_stencil.py`); Lagrange
 weights exact for degree 1 and 3, error ratios 4 and 16 on halving `h`, the
-time-lattice bounds, and the centroid stencil bit for bit against a recorded
-reference (`tests/test_axial_slices.py`,
+time-lattice bounds and the mean `(omega Delta t)^2 / 24` of the nearest tick,
+`M0, Mx, My` of a thin slice, the deposit against plain numpy, and the
+centroid stencil bit for bit against a recorded reference
+(`tests/test_axial_slices.py`, `tests/test_slice_channels.py`,
 `scripts/shower_basis/record_centroid_reference.py`); a point on the axis
-gives the directional kernel itself (`tests/test_basis_response.py`).
+gives the directional kernel itself (`tests/test_basis_response.py`); the
+screen leaves out less than the tolerance (`tests/test_basis_screen.py`).
 
 `notebooks/shower_basis.ipynb` compiles the basis of a Geant4 electron of
 100 GeV and draws the steps with `lighthit.figures.shower_basis`
@@ -251,9 +262,10 @@ gives the directional kernel itself (`tests/test_basis_response.py`).
 | Step | Figure |
 |---|---|
 | 1-3. frame and slices | ![](figures/shower_basis/01-slices-on-shower.png) |
-| 5, 8. stencil points | ![](figures/shower_basis/02-stencil-points.png) |
-| 7. channels per slice and degree | ![](figures/shower_basis/03-slice-coefficients.png) |
-| response of four OMs (synthetic water) | ![](figures/shower_basis/04-om-response.png) |
+| 3-4. weights of a slice or tick | ![](figures/shower_basis/02-interpolation-weights.png) |
+| 5, 8. one slice, its points and weights | ![](figures/shower_basis/03-stencil-slice.png) |
+| 7. channels per slice and degree | ![](figures/shower_basis/04-slice-coefficients.png) |
+| response of four OMs (synthetic water) | ![](figures/shower_basis/05-om-response.png) |
 
 ## Band fold (`band_fold.py`)
 
@@ -299,7 +311,8 @@ Classes and calls of the modules: [diagrams/order2.md](diagrams/order2.md).
 
 `tests/test_band_fold.py`, `tests/test_axial_source.py`,
 `tests/test_axial_fast.py`, `tests/test_axial_slices.py`,
-`tests/test_transverse_stencil.py`, `tests/test_basis_response.py`: the closed
+`tests/test_transverse_stencil.py`, `tests/test_slice_channels.py`,
+`tests/test_basis_response.py`, `tests/test_basis_screen.py`: the closed
 forms above.
 `tests/test_shower_route.py`: band-node exactness, full-rank fold convergence,
 agreement with the per-band basis route (orders 0 and 1 equal, order >=2

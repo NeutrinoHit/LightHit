@@ -140,8 +140,77 @@ def test_a_single_field_gives_a_single_source():
     from lighthit.sources import CherenkovTrack
     elements = CherenkovTrack([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], 1.0).to_elements(
         step_m=0.25).field(0)
-    single = compile_axial_slices(elements, 2, [0.0, 0.5], azimuthal_degree=1)
-    both = compile_axial_slices([elements, elements], 2, [0.0, 0.5], azimuthal_degree=1)
+    single = compile_axial_slices(elements, 2, [0.0, 0.5], azimuthal_degree=1,
+                                  stencil_threshold_m=0.0)
+    both = compile_axial_slices([elements, elements], 2, [0.0, 0.5], azimuthal_degree=1,
+                                stencil_threshold_m=0.0)
     np.testing.assert_array_equal(single.channels, both[1].channels)
     with pytest.raises(ValueError, match="axial_order"):
-        compile_axial_slices(elements, 2, [0.0], axial_order=2)
+        compile_axial_slices(elements, 2, [0.0], axial_order=2, stencil_threshold_m=0.0)
+
+
+def shower_elements():
+    """A Gaussian shower of 300 elements along z, 0.08 m wide."""
+    import lighthit as lh
+    pose = lh.SourcePose([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], 0.0)
+    return lh.SyntheticShower.gaussian(pose, charged_track_length_m=3.0, elements=300,
+                                       seed=7).elements.field(0)
+
+
+def test_a_thin_slice_keeps_the_light_and_centroid_of_field_0():
+    """One point per slice at (M_x/M_0, M_y/M_0) with light M_0, by the linear weights of the midpoints."""
+    from lighthit.axial_source import AxisFrame
+    elements = shower_elements()
+    frame = AxisFrame(centre_m=np.zeros(3), axis=np.array([0.0, 0.0, 1.0]),
+                      first=np.array([1.0, 0.0, 0.0]), second=np.array([0.0, 1.0, 0.0]))
+    cell_m = 0.25
+    source = compile_axial_slices(elements, 2, [0.0], stencil_threshold_m=10.0, azimuthal_degree=0,
+                                  cell_m=cell_m, axial_order=1, element_order=1, frame=frame)
+    assert source.summary["stencil_slices"] == 0
+    midpoint = elements.start_m + 0.5 * elements.length_m[:, None] * elements.direction
+    light = np.sqrt(4 * np.pi) * source.channels[:, 0, 0].real
+    assert len(np.unique(source.z_m)) == len(source.z_m)
+    for point, z_r in enumerate(source.z_m):
+        # the linear weight of slice r: 1 - |z - z_r| / h within one spacing
+        weight = elements.photons * np.clip(1.0 - np.abs(midpoint[:, 2] - z_r) / cell_m, 0.0, None)
+        moment_0 = weight.sum()
+        np.testing.assert_allclose(light[point], moment_0, rtol=1e-12, atol=1e-12 * light.max())
+        if moment_0 > 1e-6 * light.max():
+            np.testing.assert_allclose(source.transverse_m[point],
+                                       weight @ midpoint[:, :2] / moment_0, rtol=0, atol=1e-12)
+
+
+def test_the_nearest_tick_has_mean_phase_error_omega_dt_squared_over_24():
+    """<e^(i omega delta)> = sinc(omega dt / 2) = 1 - (omega dt)^2 / 24 + O((omega dt)^4)."""
+    omega, step = 1.2, 0.1
+    # an irrational stride: the offsets from the nearest tick fill a tick evenly, never a tie
+    times = np.arange(300_000) * step * (np.sqrt(2.0) - 1.0) / 37
+    point = coordinates(np.zeros(len(times)), times)
+    lattice = time_lattice([point], start_ns=times, z_origin_m=-1.0, time_step_ns=step,
+                           time_deposit="nearest", charge_only=False, axial_clock_ns_per_m=0.0)
+    links = slice_tick_links(point, lattice.clock_ns[0], z_origin_m=-1.0, cell_m=1.0,
+                             axial_order=1, lattice=lattice, time_step_ns=step,
+                             time_deposit="nearest")
+    tick = links.keys[:, 0] % lattice.ticks
+    ratio = np.exp(1j * omega * (lattice.reference_ns + tick * step - times))
+    expected = (omega * step) ** 2 / 24
+    # the next term of 1 - sinc(x / 2) is x^4 / 1920, 6e-7 relative to x^2 / 24 here
+    assert abs(1.0 - ratio.mean().real - expected) <= 1e-3 * expected
+    # <sin(omega delta)> is zero for a uniform delta; here only the discrepancy of the finite set
+    assert abs(ratio.mean().imag) <= 1e-2 * expected
+
+
+def test_a_long_chord_reaches_a_negative_slice():
+    """A chord longer than h / 0.289 along the axis puts a Gauss node below z_0 + h."""
+    from lighthit.sources import CherenkovTrack
+    cell_m = 0.25
+    elements = CherenkovTrack([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], 5 * cell_m).to_elements(
+        step_m=5 * cell_m).field(0)
+    assert len(elements) == 1
+    source = compile_axial_slices(elements, 2, [0.0, 0.5], stencil_threshold_m=0.0,
+                                  azimuthal_degree=0, cell_m=cell_m, axial_order=3)
+    z_origin = float(source.frame.coordinates(elements).z_m.min()) - 2 * cell_m
+    assert np.round((source.z_m.min() - z_origin) / cell_m) < 0
+    # the light of the chord is that of the basis
+    light = np.sqrt(4 * np.pi) * source.channels[:, 0, 0].real.sum()
+    np.testing.assert_allclose(light, elements.photons.sum(), rtol=1e-12)

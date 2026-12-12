@@ -82,7 +82,8 @@ __all__ = ["CHANNELS_PER_BLOCK", "ChannelDeposit", "DEPOSIT_CHUNK", "GEMM_GROUP"
 #: Chord points whose cone coefficients are held at once: a block of
 #: 65536 points times the 277 channels of the shower route
 #: (``KernelConfig.source_degree`` 32, :math:`|m| \le 4`) is 145 MB of
-#: float64. Whole groups are taken, so a block may be larger by one group.
+#: float64. Whole groups are taken, as many as fit; a block exceeds it only
+#: when a single group does.
 DEPOSIT_CHUNK = 65536
 
 #: Smallest group deposited by a matrix product; smaller groups go through
@@ -326,7 +327,7 @@ def deposit_node(deposit: np.ndarray, node: NodeLinks, *, layout: HarmonicLayout
     group_end = np.concatenate((edges, [count]))
     begin_group = 0
     while begin_group < len(group_start):
-        # whole groups, about DEPOSIT_CHUNK chord points at a time
+        # the whole groups that fit in DEPOSIT_CHUNK chord points, at least one
         first = group_start[begin_group]
         last_group = int(np.searchsorted(group_end, first + DEPOSIT_CHUNK, side="right"))
         last_group = max(last_group, begin_group + 1)

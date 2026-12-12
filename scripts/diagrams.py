@@ -40,7 +40,7 @@ LAYERS: dict[str, list[str]] = {
     "rte": ["angular", "_angular_numba", "green", "single", "single_fast", "readout"],
     "tables": ["cache", "rotation", "directional", "_directional_numba"],
     "order2": ["axial_source", "axial_fast", "band_fold", "axial_slices", "transverse_stencil",
-               "slice_channels", "basis_response"],
+               "slice_channels", "basis_response", "basis_screen"],
     "receiver": ["receiver_first", "_receiver_first_numba", "receiver_first_fold", "receiver_adjoint",
                  "receiver_vertex", "receiver_data", "_table_checkpoint"],
 }

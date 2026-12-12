@@ -69,8 +69,9 @@ prompt.py, _prompt_numba.py, ballistic*.py     orders 0 and 1 in physical time
 emission_cells.py                              steps merged into cells
 axial_source.py, axial_fast.py, band_fold.py  order2 (docs/diagrams/order2.md): axial source
                                                of order >=2, band fold of its kernels
-axial_slices.py, transverse_stencil.py,        order2: the axial-slice basis of order >=2
-slice_channels.py, basis_response.py           and its response
+axial_slices.py, transverse_stencil.py,        order2: the axial-slice basis of order >=2,
+slice_channels.py, basis_response.py,          its response and the screen of the response
+basis_screen.py
 shower_basis.py                                order >=2 route of the basis, kernel packs
 shower/                                        shower route
 muon/                                          muon route

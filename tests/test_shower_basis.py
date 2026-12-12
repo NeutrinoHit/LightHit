@@ -44,7 +44,7 @@ def test_moments_of_the_basis_equal_those_of_the_chords(transverse, axial_order)
     frame = AxisFrame.of(field)
     source = compile_axial_slices(field, 4, [0.0], azimuthal_degree=2, cell_m=0.3,
                                   axial_order=axial_order, transverse=transverse,
-                                  element_order=2, frame=frame)
+                                  element_order=2, frame=frame, stencil_threshold_m=0.0)
     points = frame.rotate(source.points_m() - frame.centre_m)
     weight = harmonic_00(source) * np.sqrt(4 * np.pi)
     nodes, node_weights = np.polynomial.legendre.leggauss(2)
@@ -84,7 +84,7 @@ def test_time_lattice_error_is_within_its_bound():
     for step in (0.05, 0.02):
         basis = compile_axial_slices(field, 6, omega, azimuthal_degree=2, cell_m=0.3,
                                      axial_order=1, transverse="collapse",
-                                     element_order=2, time_step_ns=step, frame=frame)
+                                     element_order=2, time_step_ns=step, frame=frame, stencil_threshold_m=0.0)
         np.testing.assert_allclose(basis.z_m, reference.z_m, rtol=0, atol=1e-12)
         total = np.abs(reference.channels).sum(axis=(0, 1))
         error = np.abs(basis.channels - reference.channels).sum(axis=(0, 1))
@@ -112,7 +112,7 @@ def test_charge_compilation_does_not_need_a_time_lattice(transverse):
 @pytest.mark.parametrize("transverse", ["collapse", "stencil"])
 def test_selected_point_compilation_is_an_exact_slice(transverse):
     field = shower(elements=80).elements.field(0)
-    options = dict(azimuthal_degree=2, cell_m=.3, transverse=transverse)
+    options = dict(stencil_threshold_m=0.0, azimuthal_degree=2, cell_m=.3, transverse=transverse)
     full = compile_axial_slices(field, 6, [0., .1, .3], **options)
     selected = np.arange(len(full.z_m)) % 3 == 1
     part = compile_axial_slices(field, 6, [0., .1, .3], point_selection=selected, **options)
@@ -131,7 +131,7 @@ def test_pair_screen_has_an_absolute_spectral_error_bound(small_kernel):
     bundle = k.ge2_kernel_store().bundle(k, np.arange(len(k.config.omega_per_ns)))
     field = shower(elements=50).elements.field(0)
     source = compile_axial_slices(field, bundle["degree"], bundle["omega"],
-                                  azimuthal_degree=2, cell_m=.5)
+                                  azimuthal_degree=2, cell_m=.5, stencil_threshold_m=0.0)
     receivers = source.frame.centre_m + np.array([[8., 1., 3.], [35., 4., 2.]])
     looks = np.tile([0., 0., 1.], (2, 1))
     alpha = k.acceptance()["alpha"]
@@ -257,7 +257,7 @@ def test_wavelength_merged_apply_equals_the_per_wavelength_kernel(tmp_path, sour
     field2 = shower().elements.field(2)
     omega = kernel.config.omega_per_ns
     s0, s2 = compile_axial_slices([field0, field2], 6, omega, azimuthal_degree=source_m,
-                                  cell_m=0.5)
+                                  cell_m=0.5, stencil_threshold_m=0.0)
     indices = np.arange(len(omega))
     store = lh.Ge2KernelStore()
     bundle = store.bundle(kernel, indices)
@@ -294,7 +294,7 @@ def test_radial_window_matches_explicitly_retained_source_points(small_kernel):
     omega = small_kernel.config.omega_per_ns
     first, second = compile_axial_slices(
         [field0, field2], small_kernel.config.source_degree, omega,
-        azimuthal_degree=small_kernel.config.azimuthal_degree, cell_m=0.5)
+        azimuthal_degree=small_kernel.config.azimuthal_degree, cell_m=0.5, stencil_threshold_m=0.0)
     receiver = small_kernel.detector.positions_m[:1]
     look = -small_kernel.detector.orientations[:1]
     radii = np.linalg.norm(first.points_m() - receiver[0], axis=1)
@@ -438,7 +438,7 @@ def test_fused_spectral_bands_match_individual_bands(tmp_path):
         combined = replace(first, photons=first_scale * first.photons
                            - first_scale / phase ** 2 * second.photons)
         sources.append(compile_axial_slices(
-            combined, 4, omega, azimuthal_degree=2, cell_m=0.5, frame=frame))
+            combined, 4, omega, azimuthal_degree=2, cell_m=0.5, frame=frame, stencil_threshold_m=0.0))
     assert np.array_equal(sources[0].points_m(), sources[1].points_m())
     bundle = kernel.ge2_kernel_store().bundle(kernel, np.arange(len(omega)))
     positions = kernel.detector.positions_m
