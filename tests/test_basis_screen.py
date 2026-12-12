@@ -1,12 +1,12 @@
-"""Numerical-cache omission bounds, independent of physical RTE accuracy."""
+"""The screen of lighthit.basis_screen: bounds of the omitted light, apart from the RTE accuracy."""
 from dataclasses import replace
 
 import numpy as np
 import pytest
 
 pytest.importorskip("numba")
-from lighthit._shower_basis import (  # noqa: E402
-    _radial_norm_bound, _source_norm_bound, apply_multi, apply_multi_spectral)
+from lighthit.basis_response import response_per_band, response_two_fields  # noqa: E402
+from lighthit.basis_screen import radial_norm_bound, source_norm_bound  # noqa: E402
 from lighthit.axial_source import (  # noqa: E402
     AxisFrame, AxialSource, channel_index)
 
@@ -57,13 +57,13 @@ def _band(bundle, band):
 
 def _pair_bounds(bundle, sources, receivers, alpha, scale):
     """Return the implemented triangle bound by (band, point, receiver)."""
-    radial = _radial_norm_bound(bundle, bundle["coefficients"], alpha)
+    radial = radial_norm_bound(bundle, bundle["coefficients"], alpha)
     bounds = []
     for band, source in enumerate(sources):
         r = np.linalg.norm(source.points_m()[:, None, :] - receivers[None], axis=2)
         interval = np.clip(np.searchsorted(bundle["log_r"], np.log(r), side="right") - 1,
                            0, len(bundle["log_r"]) - 2)
-        bounds.append(_source_norm_bound(source)[:, None] * radial[band, interval]
+        bounds.append(source_norm_bound(source)[:, None] * radial[band, interval]
                       * np.abs(scale[band])[None, :]
                       * np.exp(-bundle["absorption"][band] * r) / (4 * np.pi * r * r))
     return np.array(bounds)
@@ -83,9 +83,9 @@ def test_common_flight_factor_matches_independent_spectral_contraction(max_m, se
     s0 = np.array([.7, -1.3]); s2 = np.array([.5, -.4]) if second else np.zeros(2)
     combined = [replace(source0, channels=s0[i]*source0.channels-s2[i]*source2.channels)
                 for i in range(2)]
-    expected = apply_multi_spectral(bundle, combined, receivers, looks, alpha, scale,
+    expected = response_per_band(bundle, combined, receivers, looks, alpha, scale,
                                     channel_dtype=np.complex128)
-    actual = apply_multi(bundle, source0, source2, receivers, looks, alpha, s0, s2, scale)
+    actual = response_two_fields(bundle, source0, source2, receivers, looks, alpha, s0, s2, scale)
     np.testing.assert_allclose(actual, expected, rtol=2e-13, atol=2e-13*abs(expected).max())
 
 
@@ -94,18 +94,18 @@ def test_prepared_radial_envelope_reuse_respects_band_frequency_and_acceptance()
     coefficients = bundle["coefficients"]
     bundle["_norm_cache"] = {}
     # Caller-owned writable arrays must not reuse a stale numerical bound.
-    first = _radial_norm_bound(bundle, coefficients, alpha)
+    first = radial_norm_bound(bundle, coefficients, alpha)
     coefficients *= 2
-    np.testing.assert_allclose(_radial_norm_bound(bundle, coefficients, alpha), 2*first)
+    np.testing.assert_allclose(radial_norm_bound(bundle, coefficients, alpha), 2*first)
     assert not bundle["_norm_cache"]
     coefficients.setflags(write=False)
-    first = _radial_norm_bound(bundle, coefficients, alpha)
-    assert _radial_norm_bound(bundle, coefficients, alpha) is first
+    first = radial_norm_bound(bundle, coefficients, alpha)
+    assert radial_norm_bound(bundle, coefficients, alpha) is first
     for view, acceptance in [(coefficients[:1], alpha), (coefficients[..., :1], alpha),
                               (coefficients, 2*alpha)]:
-        got = _radial_norm_bound(bundle, view, acceptance)
+        got = radial_norm_bound(bundle, view, acceptance)
         uncached = {k: v for k, v in bundle.items() if k != "_norm_cache"}
-        np.testing.assert_array_equal(got, _radial_norm_bound(uncached, view, acceptance))
+        np.testing.assert_array_equal(got, radial_norm_bound(uncached, view, acceptance))
     assert len(bundle["_norm_cache"]) == 4
 
 
@@ -124,13 +124,13 @@ def test_each_signed_complex_pair_is_below_its_envelope(max_m):
     scale[0, ::2] *= -1
     bounds = _pair_bounds(bundle, sources, receivers, alpha, scale)
     for band, source in enumerate(sources):
-        response = apply_multi(_band(bundle, band), source, source, receivers, looks,
+        response = response_two_fields(_band(bundle, band), source, source, receivers, looks,
                                alpha, np.ones(1), np.zeros(1), scale[band:band + 1])
         assert np.any(np.abs(response) > 1e-8)
         assert np.all(np.max(np.abs(response), axis=0) <= bounds[band, 0])
         # The detector's nonzero signed-m terms contribute materially; this
         # would otherwise merely be an isotropic normalization check.
-        isotropic = apply_multi(_band(bundle, band), source, source, receivers, looks,
+        isotropic = response_two_fields(_band(bundle, band), source, source, receivers, looks,
                                 alpha * [1., 0., 0.], np.ones(1), np.zeros(1),
                                 scale[band:band + 1])
         assert np.max(np.abs(response - isotropic)) > 1e-6
@@ -144,7 +144,7 @@ def test_each_signed_complex_pair_is_below_its_envelope(max_m):
     second_bound = _pair_bounds(bundle, [source2, source2], receivers, alpha, scale)
     combined_bound = (np.abs(scale0)[:, None, None] * first_bound
                       + np.abs(scale2)[:, None, None] * second_bound).sum(axis=0)[0]
-    combined = apply_multi(bundle, source0, source2, receivers, looks, alpha,
+    combined = response_two_fields(bundle, source0, source2, receivers, looks, alpha,
                            scale0, scale2, scale)
     assert np.all(np.max(np.abs(combined), axis=0) <= combined_bound)
 
@@ -156,7 +156,7 @@ def test_isotropic_constant_pair_nearly_saturates_normalization_bound():
     source = replace(sources[0], channels=np.full((1, 1, 3), -3 + 4j))
     receivers = np.array([[5., 0., 0.], [17., 0., 0.]])
     scale = np.array([[.4, -1.7]])
-    response = apply_multi(bundle, source, source, receivers,
+    response = response_two_fields(bundle, source, source, receivers,
                            np.tile([0., 0., 1.], (2, 1)), alpha,
                            np.ones(1), np.zeros(1), scale)
     bound = _pair_bounds(bundle, [source], receivers, alpha, scale)[0, 0]
@@ -180,14 +180,14 @@ def test_point_and_wavelength_budgets_cannot_be_spent_repeatedly():
     alpha = np.array([np.sqrt(4 * np.pi)])
     scale = np.full((2, 1), 4 * np.pi * 25.)
     tolerance = 3.
-    reference = apply_multi_spectral(bundle, sources, receivers, looks, alpha, scale,
+    reference = response_per_band(bundle, sources, receivers, looks, alpha, scale,
                                      channel_dtype=np.complex128)
-    fused = apply_multi_spectral(bundle, sources, receivers, looks, alpha, scale,
+    fused = response_per_band(bundle, sources, receivers, looks, alpha, scale,
                                  channel_dtype=np.complex128,
                                  absolute_tolerance_pe=tolerance)
     independent = np.zeros_like(reference)
     for band, source in enumerate(sources):
-        independent += apply_multi(_band(bundle, band), source, source,
+        independent += response_two_fields(_band(bundle, band), source, source,
                                    receivers, looks, alpha, np.ones(1), np.zeros(1),
                                    scale[band:band + 1], absolute_tolerance_pe=tolerance / 2)
     assert reference[0, 0].real == pytest.approx(4.4)
@@ -220,17 +220,17 @@ def test_budget_split_across_bands_with_cancellation(dtype):
     # retaining both much larger, mutually cancelling source points.
     tolerance = 1.1 * len(aligned) * 3 * pair_bounds[:, 0].max()
     assert np.all(pair_bounds[:, 1:] > tolerance / 3)
-    fused_ref = apply_multi_spectral(bundle, aligned, receivers, looks, alpha, scale,
+    fused_ref = response_per_band(bundle, aligned, receivers, looks, alpha, scale,
                                      channel_dtype=dtype)
-    fused = apply_multi_spectral(bundle, aligned, receivers, looks, alpha, scale,
+    fused = response_per_band(bundle, aligned, receivers, looks, alpha, scale,
                                  channel_dtype=dtype, absolute_tolerance_pe=tolerance)
     independent_ref = np.zeros_like(fused_ref)
     independent = np.zeros_like(fused_ref)
     for band, source in enumerate(aligned):
         arguments = (_band(bundle, band), source, source, receivers, looks, alpha,
                      np.ones(1), np.zeros(1), scale[band:band + 1])
-        independent_ref += apply_multi(*arguments)
-        independent += apply_multi(*arguments,
+        independent_ref += response_two_fields(*arguments)
+        independent += response_two_fields(*arguments,
                                    absolute_tolerance_pe=tolerance / len(aligned))
     assert tolerance < .01 * np.max(np.abs(fused_ref))
     assert np.max(np.abs(fused - fused_ref)) > 0

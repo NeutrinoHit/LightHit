@@ -42,7 +42,7 @@ def composed_case(monkeypatch):
         calls['ballistic'] += 1
         return q0.copy(), b0.copy(), {}
     monkeypatch.setattr('lighthit.direct_ring.direct_ring', ballistic)
-    monkeypatch.setattr('lighthit._shower_basis.earliest_element_arrival', lambda *args: origins.copy())
+    monkeypatch.setattr('lighthit.basis_response.earliest_element_arrival', lambda *args: origins.copy())
     def primary(local, elements, *stores, **options):
         ids = (local.detector.positions_m[:, 0]/10).astype(int)
         calls['primary'].append(ids.copy())

@@ -52,8 +52,8 @@ removed = [
   "scripts/shower_basis/build_cache.py",
   "scripts/shower_basis_benchmark.py",
 ]
-modules = ["lighthit.shower_basis", "lighthit._shower_basis", "lighthit.axial_fast"]
-functions = ["transport_hybrid_basis", "compile_axial_slices", "apply_multi_spectral"]
+modules = ["lighthit.shower_basis", "lighthit.axial_slices", "lighthit.basis_response", "lighthit.axial_fast"]
+functions = ["transport_hybrid_basis", "compile_axial_slices", "response_two_fields"]
 options = [
   "ShowerBasis(cell_m, axial_order, transverse, stencil_m, time_step_ns)",
   "KernelConfig.cell_m (cloud-in-cell reference)",

@@ -78,7 +78,7 @@ def common_time_origins(kernel, sources):
     event clock; all of them must share it. It is moved earlier by whole bins
     where a stored source arrives earlier, so that their direct light stays exact.
     """
-    from ._shower_basis import earliest_element_arrival
+    from .basis_response import earliest_element_arrival
     from .streamed import StreamedShower
     group = float(np.min(kernel.medium.sample(kernel.wavelength.wavelength_nm)["group_index"]))
     positions = np.ascontiguousarray(kernel.detector.positions_m, float)

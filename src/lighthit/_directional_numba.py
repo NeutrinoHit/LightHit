@@ -24,7 +24,7 @@ symbol                       name in the code                       unit
                              source frame
 :math:`j,\ \tau`             interval of the grid and offset        1
                              :math:`\tau = \ln r - \ln r_j`
-:math:`c^{(p)}`              spline coefficient of                  m\ :sup:`-2`
+:math:`c^{(p)}`              spline coefficient of                  1
                              :math:`\tau^{3-p}`, :math:`p = 0..3`
 :math:`E^\ell_{\nu m}`       real rotation rows (``erow``)          1
 :math:`\hat a`               OM axis in the frame of                1
@@ -1005,7 +1005,8 @@ class PreparedDirectionalKernel:
         :math:`\ln r_i` of the grid.
     coefficients : (R - 1, L_s + 1, P, 4, 2, W) complex array
         Spline coefficients :math:`c^{(p)}` per interval, degree, pair,
-        power (highest first), order and frequency, m\ :sup:`-2`.
+        power (highest first), order and frequency; dimensionless (a spline
+        of :math:`t\,e^{-i\omega r/v}/s`).
     absorption_per_m : float
         :math:`\mu_a`.
     speed_m_per_ns : float

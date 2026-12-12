@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 
 pytest.importorskip("numba")
-from lighthit._shower_basis import compile_axial_slices
+from lighthit.axial_slices import compile_axial_slices
 from lighthit.axial_source import AxisFrame
 from lighthit.g4_source import LightElements, SourceContract
 
@@ -138,7 +138,7 @@ def test_centroid_charge_and_spectrum_have_identical_points_and_subselection():
 
 def test_invalid_stencil_center_is_rejected():
     with pytest.raises(ValueError, match="stencil_center"):
-        compile_axial_slices(field(), 4, [0.], stencil_center="arbitrary")
+        compile_axial_slices(field(), 4, [0.], stencil_center="arbitrary", stencil_threshold_m=0.0)
 
 
 def subset(item, mask):
@@ -209,7 +209,7 @@ def test_equal_geometry_reference_preserves_centroid_result_bitwise():
 def test_geometry_reference_accepts_only_direction_normalization_roundoff():
     reference = field()
     normalized = replace(reference, direction=reference.direction/np.linalg.norm(reference.direction, axis=1)[:, None])
-    options = dict(stencil_center="centroid", geometry_reference=reference)
+    options = dict(stencil_threshold_m=0.0, stencil_center="centroid", geometry_reference=reference)
     a = compile_axial_slices(reference, 4, [0.], **options)
     b = compile_axial_slices(normalized, 4, [0.], **options)
     np.testing.assert_array_equal(a.points_m(), b.points_m())
@@ -227,12 +227,13 @@ def test_geometry_reference_rejects_changed_chord_or_clock(name):
     values.flat[0] += 1
     with pytest.raises(ValueError, match=f"{name} differs"):
         compile_axial_slices(replace(reference, **{name: values}), 4, [0.],
-                              stencil_center="centroid", geometry_reference=reference)
+                              stencil_center="centroid", geometry_reference=reference,
+                              stencil_threshold_m=0.0)
 
 
 def test_geometry_reference_requires_unique_matching_and_supported_rows():
     reference = field()
-    options = dict(stencil_center="centroid", geometry_reference=reference)
+    options = dict(stencil_threshold_m=0.0, stencil_center="centroid", geometry_reference=reference)
     changed = reference.row_index.copy()
     changed[0] = 10000
     with pytest.raises(ValueError, match="absent"):
@@ -242,12 +243,14 @@ def test_geometry_reference_requires_unique_matching_and_supported_rows():
         compile_axial_slices(replace(reference, row_index=changed), 4, [0.], **options)
     with pytest.raises(ValueError, match="geometry_reference must have unique"):
         compile_axial_slices(reference, 4, [0.], stencil_center="centroid",
-                              geometry_reference=replace(reference, row_index=changed))
+                              geometry_reference=replace(reference, row_index=changed),
+                              stencil_threshold_m=0.0)
     weights = reference.photons.copy()
     weights[0] = 0.
     with pytest.raises(ValueError, match="cover every emitting"):
         compile_axial_slices(reference, 4, [0.], stencil_center="centroid",
-                              geometry_reference=replace(reference, photons=weights))
+                              geometry_reference=replace(reference, photons=weights),
+                              stencil_threshold_m=0.0)
 
 
 def test_reference_support_stays_wide_when_a_band_drops_its_wide_rows():
@@ -269,4 +272,5 @@ def test_reference_support_stays_wide_when_a_band_drops_its_wide_rows():
 @pytest.mark.parametrize("options", [{}, {"stencil_center": "centroid", "transverse": "collapse"}])
 def test_geometry_reference_requires_centroid_stencil_mode(options):
     with pytest.raises(ValueError, match="requires stencil_center"):
-        compile_axial_slices(field(), 4, [0.], geometry_reference=field(), **options)
+        compile_axial_slices(field(), 4, [0.], geometry_reference=field(), stencil_threshold_m=0.0,
+                             **options)

@@ -10,7 +10,7 @@ import pytest
 import lighthit as lh
 
 pytest.importorskip("numba")
-from lighthit._shower_basis import compile_axial_slices  # noqa: E402
+from lighthit.axial_slices import compile_axial_slices  # noqa: E402
 from lighthit.axial_fast import compile_axial_source_fast  # noqa: E402
 from lighthit.axial_source import AxisFrame  # noqa: E402
 
@@ -44,7 +44,7 @@ def test_moments_of_the_basis_equal_those_of_the_chords(transverse, axial_order)
     frame = AxisFrame.of(field)
     source = compile_axial_slices(field, 4, [0.0], azimuthal_degree=2, cell_m=0.3,
                                   axial_order=axial_order, transverse=transverse,
-                                  element_order=2, frame=frame)
+                                  element_order=2, frame=frame, stencil_threshold_m=0.0)
     points = frame.rotate(source.points_m() - frame.centre_m)
     weight = harmonic_00(source) * np.sqrt(4 * np.pi)
     nodes, node_weights = np.polynomial.legendre.leggauss(2)
@@ -84,7 +84,7 @@ def test_time_lattice_error_is_within_its_bound():
     for step in (0.05, 0.02):
         basis = compile_axial_slices(field, 6, omega, azimuthal_degree=2, cell_m=0.3,
                                      axial_order=1, transverse="collapse",
-                                     element_order=2, time_step_ns=step, frame=frame)
+                                     element_order=2, time_step_ns=step, frame=frame, stencil_threshold_m=0.0)
         np.testing.assert_allclose(basis.z_m, reference.z_m, rtol=0, atol=1e-12)
         total = np.abs(reference.channels).sum(axis=(0, 1))
         error = np.abs(basis.channels - reference.channels).sum(axis=(0, 1))
@@ -112,7 +112,7 @@ def test_charge_compilation_does_not_need_a_time_lattice(transverse):
 @pytest.mark.parametrize("transverse", ["collapse", "stencil"])
 def test_selected_point_compilation_is_an_exact_slice(transverse):
     field = shower(elements=80).elements.field(0)
-    options = dict(azimuthal_degree=2, cell_m=.3, transverse=transverse)
+    options = dict(stencil_threshold_m=0.0, azimuthal_degree=2, cell_m=.3, transverse=transverse)
     full = compile_axial_slices(field, 6, [0., .1, .3], **options)
     selected = np.arange(len(full.z_m)) % 3 == 1
     part = compile_axial_slices(field, 6, [0., .1, .3], point_selection=selected, **options)
@@ -126,12 +126,12 @@ def test_selected_point_compilation_is_an_exact_slice(transverse):
 
 
 def test_pair_screen_has_an_absolute_spectral_error_bound(small_kernel):
-    from lighthit._shower_basis import apply_multi, apply_multi_spectral
+    from lighthit.basis_response import response_per_band, response_two_fields
     k = small_kernel
     bundle = k.ge2_kernel_store().bundle(k, np.arange(len(k.config.omega_per_ns)))
     field = shower(elements=50).elements.field(0)
     source = compile_axial_slices(field, bundle["degree"], bundle["omega"],
-                                  azimuthal_degree=2, cell_m=.5)
+                                  azimuthal_degree=2, cell_m=.5, stencil_threshold_m=0.0)
     receivers = source.frame.centre_m + np.array([[8., 1., 3.], [35., 4., 2.]])
     looks = np.tile([0., 0., 1.], (2, 1))
     alpha = k.acceptance()["alpha"]
@@ -139,19 +139,19 @@ def test_pair_screen_has_an_absolute_spectral_error_bound(small_kernel):
     args = (bundle, source, source, receivers, looks, alpha,
             np.ones(1), np.zeros(1), scale)
     radial = (3., k.config.radial_range_m[1])
-    ref = apply_multi(*args, radial_window_m=radial)
+    ref = response_two_fields(*args, radial_window_m=radial)
     tolerance = float(np.max(abs(ref))) * 10
-    got = apply_multi(*args, radial_window_m=radial, absolute_tolerance_pe=tolerance)
+    got = response_two_fields(*args, radial_window_m=radial, absolute_tolerance_pe=tolerance)
     assert np.any(got != ref), "test must exercise an actually omitted contribution"
     assert np.max(abs(got-ref)) <= tolerance
     # Include complex source coefficients and rounded fused source blocks.
-    fused_ref = apply_multi_spectral(bundle, [source], receivers, looks, alpha, scale,
+    fused_ref = response_per_band(bundle, [source], receivers, looks, alpha, scale,
                                      radial_window_m=radial)
-    fused = apply_multi_spectral(bundle, [source], receivers, looks, alpha, scale,
+    fused = response_per_band(bundle, [source], receivers, looks, alpha, scale,
                                  radial_window_m=radial, absolute_tolerance_pe=tolerance)
     assert np.any(fused != fused_ref)
     assert np.max(abs(fused-fused_ref)) <= tolerance
-    exact = apply_multi(*args, radial_window_m=radial, absolute_tolerance_pe=0.)
+    exact = response_two_fields(*args, radial_window_m=radial, absolute_tolerance_pe=0.)
     np.testing.assert_array_equal(exact, ref)
 
 
@@ -249,7 +249,7 @@ def test_explicit_track_component_keeps_prompt_and_sums_the_rte(small_kernel):
 
 @pytest.mark.parametrize("source_m", [0, 2])
 def test_wavelength_merged_apply_equals_the_per_wavelength_kernel(tmp_path, source_m):
-    from lighthit._shower_basis import apply_multi
+    from lighthit.basis_response import response_two_fields
     kernel = lh.TransportKernel(
         spectral_medium(), detector(count=6),
         config(tmp_path, omega_per_ns=np.linspace(0., 1.2, 9), azimuthal_degree=source_m))
@@ -257,7 +257,7 @@ def test_wavelength_merged_apply_equals_the_per_wavelength_kernel(tmp_path, sour
     field2 = shower().elements.field(2)
     omega = kernel.config.omega_per_ns
     s0, s2 = compile_axial_slices([field0, field2], 6, omega, azimuthal_degree=source_m,
-                                  cell_m=0.5)
+                                  cell_m=0.5, stencil_threshold_m=0.0)
     indices = np.arange(len(omega))
     store = lh.Ge2KernelStore()
     bundle = store.bundle(kernel, indices)
@@ -268,7 +268,7 @@ def test_wavelength_merged_apply_equals_the_per_wavelength_kernel(tmp_path, sour
     phase = kernel.medium.sample(wavelengths)["phase_index"]
     scale0, scale2 = 1 / wavelengths ** 2, 1 / (wavelengths ** 2 * phase ** 2)
     out_scale = np.outer(kernel.wavelength.weight_nm, np.linspace(0.5, 1.5, len(positions)))
-    merged = apply_multi(bundle, s0, s2, positions, looks, alpha, scale0, scale2, out_scale)
+    merged = response_two_fields(bundle, s0, s2, positions, looks, alpha, scale0, scale2, out_scale)
     separate = sum(
         out_scale[lam][None, :] * store.kernel(kernel, w, indices).apply(
             s0, positions, looks, alpha, source_omega_per_ns=omega, second_source=s2,
@@ -276,7 +276,7 @@ def test_wavelength_merged_apply_equals_the_per_wavelength_kernel(tmp_path, sour
         for lam, w in enumerate(wavelengths))
     np.testing.assert_allclose(merged, separate, rtol=1e-12,
                                atol=1e-12 * np.abs(separate).max())
-    first_only = apply_multi(bundle, s0, s2, positions, looks, alpha,
+    first_only = response_two_fields(bundle, s0, s2, positions, looks, alpha,
                              scale0, np.zeros_like(scale2), out_scale)
     first_reference = sum(
         out_scale[lam][None, :] * store.kernel(kernel, w, indices).apply(
@@ -288,13 +288,13 @@ def test_wavelength_merged_apply_equals_the_per_wavelength_kernel(tmp_path, sour
 
 
 def test_radial_window_matches_explicitly_retained_source_points(small_kernel):
-    from lighthit._shower_basis import apply_multi
+    from lighthit.basis_response import response_two_fields
     source = shower(elements=120, length=20.)
     field0, field2 = source.elements.field(0), source.elements.field(2)
     omega = small_kernel.config.omega_per_ns
     first, second = compile_axial_slices(
         [field0, field2], small_kernel.config.source_degree, omega,
-        azimuthal_degree=small_kernel.config.azimuthal_degree, cell_m=0.5)
+        azimuthal_degree=small_kernel.config.azimuthal_degree, cell_m=0.5, stencil_threshold_m=0.0)
     receiver = small_kernel.detector.positions_m[:1]
     look = -small_kernel.detector.orientations[:1]
     radii = np.linalg.norm(first.points_m() - receiver[0], axis=1)
@@ -316,21 +316,21 @@ def test_radial_window_matches_explicitly_retained_source_points(small_kernel):
         small_kernel, np.arange(len(omega)))
     arguments = (receiver, look, small_kernel.acceptance()["alpha"],
                  scale0, scale2, output_scale)
-    windowed = apply_multi(bundle, first, second, *arguments,
+    windowed = response_two_fields(bundle, first, second, *arguments,
                            radial_window_m=(low, high))
     def retained(item):
         return replace(item, z_m=item.z_m[keep],
                        transverse_m=item.transverse_m[keep],
                        channels=item.channels[keep])
-    reference = apply_multi(bundle, retained(first), retained(second), *arguments)
+    reference = response_two_fields(bundle, retained(first), retained(second), *arguments)
     np.testing.assert_allclose(windowed, reference, rtol=1e-12, atol=1e-12)
     with pytest.raises(ValueError, match="radial window"):
-        apply_multi(bundle, first, second, *arguments,
+        response_two_fields(bundle, first, second, *arguments,
                     radial_window_m=(low, small_kernel.config.radial_range_m[1] + 1))
 
 
 def test_local_time_origin_uses_nearest_segment_instead_of_event_start():
-    from lighthit._shower_basis import earliest_element_arrival
+    from lighthit.basis_response import earliest_element_arrival
     receiver = np.array([[0., 10., 0.]])
     starts = np.array([[1000., 0., 0.], [0., 0., 0.]])
     direction = np.array([[1., 0., 0.], [1., 0., 0.]])
@@ -392,14 +392,14 @@ def test_spectral_cone_basis_matches_two_band_hybrid(tmp_path, prompt_glass):
 
 def test_spectral_fusion_keeps_wavelength_dependent_point_exceptions(tmp_path, monkeypatch,
                                                                      prompt_glass):
-    import lighthit._shower_basis as sb
-    original = sb.compile_axial_slices
+    import lighthit.axial_slices as slices_module
+    original = slices_module.compile_axial_slices
     def shifted(field, *args, **kwargs):
         compiled = original(field, *args, **kwargs)
         z = compiled.z_m.copy()
         z[0] += 1e-10 * float(field.photons.sum())
         return replace(compiled, z_m=z)
-    monkeypatch.setattr(sb, "compile_axial_slices", shifted)
+    monkeypatch.setattr(slices_module, "compile_axial_slices", shifted)
     kernel = lh.TransportKernel(
         spectral_medium(), detector(count=2),
         config(tmp_path, omega_per_ns=np.linspace(0., 1.2, 9), first_entry_tables=prompt_glass,
@@ -417,7 +417,7 @@ def test_spectral_fusion_keeps_wavelength_dependent_point_exceptions(tmp_path, m
 
 
 def test_fused_spectral_bands_match_individual_bands(tmp_path):
-    from lighthit._shower_basis import apply_multi, apply_multi_spectral
+    from lighthit.basis_response import response_per_band, response_two_fields
     kernel = lh.TransportKernel(
         spectral_medium(), detector(count=3),
         config(tmp_path, omega_per_ns=np.linspace(0., 1.2, 9),
@@ -438,7 +438,7 @@ def test_fused_spectral_bands_match_individual_bands(tmp_path):
         combined = replace(first, photons=first_scale * first.photons
                            - first_scale / phase ** 2 * second.photons)
         sources.append(compile_axial_slices(
-            combined, 4, omega, azimuthal_degree=2, cell_m=0.5, frame=frame))
+            combined, 4, omega, azimuthal_degree=2, cell_m=0.5, frame=frame, stencil_threshold_m=0.0))
     assert np.array_equal(sources[0].points_m(), sources[1].points_m())
     bundle = kernel.ge2_kernel_store().bundle(kernel, np.arange(len(omega)))
     positions = kernel.detector.positions_m
@@ -446,14 +446,14 @@ def test_fused_spectral_bands_match_individual_bands(tmp_path):
     alpha = kernel.acceptance()["alpha"]
     out_scale = np.outer(kernel.wavelength.weight_nm,
                          kernel.detector.effective_area_m2)
-    fused = apply_multi_spectral(bundle, sources, positions, looks, alpha, out_scale)
+    fused = response_per_band(bundle, sources, positions, looks, alpha, out_scale)
     separate = np.zeros_like(fused)
     for lam, item in enumerate(sources):
         band = dict(bundle,
                     coefficients=bundle["coefficients"][lam:lam + 1],
                     absorption=bundle["absorption"][lam:lam + 1],
                     speed=bundle["speed"][lam:lam + 1])
-        separate += apply_multi(band, item, item, positions, looks, alpha,
+        separate += response_two_fields(band, item, item, positions, looks, alpha,
                                 np.ones(1), np.zeros(1), out_scale[lam:lam + 1])
     np.testing.assert_allclose(fused, separate, rtol=2e-6,
                                atol=1e-11 * np.max(np.abs(separate)))

@@ -28,7 +28,7 @@ def main():
     import numba
     import ntsim
     from ntsim.LightTransport import bgvd_model_from_ntsim
-    from lighthit._shower_basis import _cone_harmonics
+    from lighthit.slice_channels import cone_harmonics_into
     from lighthit.axial_fast import harmonic_layout
     from lighthit.axial_source import AxisFrame
     from lighthit.muon.point_ge2 import apply_point_spectral
@@ -106,7 +106,7 @@ def main():
                 for lam, wavelength in enumerate(wavelengths):
                     active = late[lam, take]
                     cones = np.where(active, 1 / (source.beta[take] * phase[lam]), 1.)
-                    _cone_harmonics(vectors, np.ascontiguousarray(cones), starts,
+                    cone_harmonics_into(vectors, np.ascontiguousarray(cones), starts,
                                     recurrence_a, recurrence_b, max_m, angular[lam])
                     photons = np.where(active, source.coefficient0[take]
                                        + source.coefficient2[take] / phase[lam]**2, 0.)

@@ -18,7 +18,7 @@ def test_cell_index_orders_cells_as_numpy_unique():
 
 
 def test_deposit_does_not_depend_on_the_channel_blocks():
-    from lighthit._shower_basis import _deposit_elements
+    from lighthit.slice_channels import deposit_on_rows
     rng = np.random.default_rng(7)
     rows = rng.integers(0, 6, (40, 3)).astype(np.int64)
     weights, factors = rng.normal(size=(40, 3)), rng.normal(size=(40, 4))
@@ -26,7 +26,7 @@ def test_deposit_does_not_depend_on_the_channel_blocks():
     results = []
     for blocks in (1, 2, 5):
         out = np.zeros((6, 4, 37))
-        _deposit_elements(rows, weights, factors, harmonics, out, blocks)
+        deposit_on_rows(rows, weights, factors, harmonics, out, blocks)
         results.append(out)
     np.testing.assert_array_equal(results[0], results[1])
     np.testing.assert_array_equal(results[0], results[2])

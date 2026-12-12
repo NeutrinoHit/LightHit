@@ -548,7 +548,7 @@ def transport_prompt(kernel, source, config: PromptConfig | None = None, *,
             source_extent > float(kernel.config.radial_range_m[1])
             or source_time_span > 0.5 * float(np.ptp(edges))))
         if local_origin:
-            from ._shower_basis import earliest_element_arrival
+            from .basis_response import earliest_element_arrival
             origins = earliest_element_arrival(
                 np.ascontiguousarray(positions), np.ascontiguousarray(elements.start_m),
                 np.ascontiguousarray(elements.direction), np.ascontiguousarray(elements.length_m),

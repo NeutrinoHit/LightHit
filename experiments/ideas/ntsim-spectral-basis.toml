@@ -34,7 +34,7 @@ The route variants are compared within the idea, not with the registry reference
 ]
 
 [code]
-modules = ["lighthit.transport", "lighthit.shower_basis", "lighthit._shower_basis"]
+modules = ["lighthit.transport", "lighthit.shower_basis", "lighthit.axial_slices", "lighthit.basis_response"]
 functions = ["TransportKernel.transport_hybrid"]
 options = [
   "ge2_basis=None (legacy per band), ShowerBasis(), ShowerBasis(track_uid=<primary>), ShowerBasis(track_uid=<primary>, spectral_fusion=True)",

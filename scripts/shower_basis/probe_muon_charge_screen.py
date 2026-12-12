@@ -31,7 +31,8 @@ def main():
     import ntsim
     from ntsim.LightTransport import bgvd_model_from_ntsim
     from lighthit.axial_source import AxisFrame
-    from lighthit._shower_basis import compile_axial_slices, apply_multi, apply_multi_spectral
+    from lighthit.axial_slices import compile_axial_slices
+    from lighthit.basis_response import response_per_band, response_two_fields
     from lighthit.shower_basis import Ge2KernelStore
     if numba.get_num_threads() != 1:
         p.error("requires NUMBA_NUM_THREADS=1")
@@ -104,11 +105,11 @@ def main():
     warm_begin = perf_counter()
     tiny = pieces[0][1].subset(np.arange(len(pieces[0][1])) == 0)
     warm = compile_field(field_for(tiny,0), frames["primary"])
-    apply_multi(one_band(0), warm, warm, positions[:1], looks[:1], alpha,
+    response_two_fields(one_band(0), warm, warm, positions[:1], looks[:1], alpha,
                  np.ones(1),np.zeros(1), (weights[0]*efficiency[0]*areas[:1])[None,:],
                  radial_window_m=(low,high))
     if args.fused:
-        apply_multi_spectral(one_band(0), [warm], positions[:1], looks[:1], alpha,
+        response_per_band(one_band(0), [warm], positions[:1], looks[:1], alpha,
                    (weights[0]*efficiency[0]*areas[:1])[None,:], radial_window_m=(low,high))
     warm_seconds = perf_counter()-warm_begin
     rows=[];charge=np.zeros((len(positions),2));t0,c0=perf_counter(),process_time()
@@ -132,7 +133,7 @@ def main():
                            elements=len(field),source_points=len(compiled.points_m()),
                            compile_seconds=compiled_at-step,apply_seconds=0.))
                     continue
-                result=apply_multi(one_band(lam), compiled,compiled,positions,looks,alpha,
+                result=response_two_fields(one_band(lam), compiled,compiled,positions,looks,alpha,
                        np.ones(1),np.zeros(1),(weights[lam]*efficiency[lam]*areas)[None,:],
                        radial_window_m=(low,high))
                 charge[:,component]+=result[0].real
@@ -154,7 +155,7 @@ def main():
                               absorption=bundle["absorption"][lo:hi],speed=bundle["speed"][lo:hi])
                     scales=np.stack([weights[lam]*efficiency[lam]*areas for lam,_ in group])
                     start=perf_counter()
-                    result=apply_multi_spectral(band,[source for _,source in group],
+                    result=response_per_band(band,[source for _,source in group],
                           positions,looks,alpha,scales,radial_window_m=(low,high))
                     charge[:,component]+=result[0].real
                     item=dict(component=pieces[component][0],fused_bands=len(group),

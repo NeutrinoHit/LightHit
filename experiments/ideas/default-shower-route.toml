@@ -38,7 +38,8 @@ modules = [
   "lighthit.shower.data",
   "lighthit.band_fold",
   "lighthit.shower_basis",
-  "lighthit._shower_basis",
+  "lighthit.axial_slices",
+  "lighthit.basis_response",
   "lighthit.prompt",
   "lighthit._prompt_numba",
 ]

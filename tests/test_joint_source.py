@@ -165,7 +165,7 @@ def test_payload_budget_prevents_dense_source_allocation():
 @pytest.mark.parametrize('degree,m', [(5, 0), (11, 4), (11, 11)])
 def test_once_charged_harmonics_ordered_accumulator_matches_original_scatter(degree, m):
     from lighthit.muon.joint_source import _charged_harmonics, _accumulate_spectral_cones
-    from lighthit._shower_basis import _cone_harmonics
+    from lighthit.slice_channels import cone_harmonics_into
     rng = np.random.default_rng(8)
     vectors = rng.normal(size=(257, 3)); vectors /= np.linalg.norm(vectors, axis=1)[:, None]
     layout = harmonic_layout(degree, m)
@@ -177,7 +177,7 @@ def test_once_charged_harmonics_ordered_accumulator_matches_original_scatter(deg
     expected = np.zeros((9, 19, len(kept))); expected_mass = np.zeros((9, 19))
     for band in range(9):
         temporary = np.empty((len(vectors), len(kept)))
-        _cone_harmonics(vectors, cones[band], starts, recurrence_a, recurrence_b, m, temporary)
+        cone_harmonics_into(vectors, cones[band], starts, recurrence_a, recurrence_b, m, temporary)
         np.add.at(expected[band], inverse, temporary*weights[band, :, None])
         np.add.at(expected_mass[band], inverse, weights[band])
     actual = np.zeros_like(expected); actual_mass = np.zeros_like(expected_mass)

@@ -19,7 +19,7 @@ regenerated 300 and 3000 GeV muons (same generator and seed as benchmark_long_mu
 notes = []
 
 [code]
-modules = ["lighthit._shower_basis"]
+modules = ["lighthit.basis_response"]
 functions = []
 options = []
 scripts = ["scripts/shower_basis/benchmark_basis_phase.py"]

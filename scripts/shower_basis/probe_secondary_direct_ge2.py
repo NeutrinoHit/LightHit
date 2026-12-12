@@ -22,7 +22,8 @@ def main():
     if a.output.exists():p.error('fresh output directory required')
     import lighthit as lh,ntsim,numba
     from ntsim.LightTransport import bgvd_model_from_ntsim
-    from lighthit._shower_basis import _cone_harmonics,apply_multi
+    from lighthit.slice_channels import cone_harmonics_into
+    from lighthit.basis_response import response_two_fields
     from lighthit.axial_fast import harmonic_layout
     from lighthit.axial_source import AxisFrame,AxialSource
     from lighthit.shower_basis import Ge2KernelStore
@@ -61,13 +62,13 @@ def main():
         for start in range(0,len(selected),a.chunk):
             ids=selected[start:start+a.chunk];local=frame.rotate(points[ids]-frame.centre_m)
             harmonics=np.empty((len(ids),len(kept)))
-            _cone_harmonics(np.ascontiguousarray(frame.rotate(field.direction[ids])),
+            cone_harmonics_into(np.ascontiguousarray(frame.rotate(field.direction[ids])),
                 np.ascontiguousarray(field.cone_cosine[ids]),starts,recurrence_a,recurrence_b,4,harmonics)
             times=field.start_ns[ids]+fraction*(field.end_ns[ids]-field.start_ns[ids])
             channels=np.ascontiguousarray(harmonics[:,:,None]*(field.photons[ids]*weight)[:,None,None]*
                 np.exp(1j*(times-reference)[:,None,None]*omega[None,None,:]))
             raw=AxialSource(frame,local[:,2],local[:,:2],channels,kept,degree,32,4,reference,{})
-            total+=apply_multi(band,raw,raw,position,look,alpha,np.ones(1),np.zeros(1),scale,radial_window_m=(3.,300.))[:,0]
+            total+=response_two_fields(band,raw,raw,position,look,alpha,np.ones(1),np.zeros(1),scale,radial_window_m=(3.,300.))[:,0]
             points_count+=len(ids)
         print('node',fraction,'points',len(selected),'cpu',process_time()-cpu,flush=True)
     bins=inverse_bins(outomega,CubicSpline(omega,total*np.exp(-1j*omega*origin))(outomega)[:,None],edges)[0]

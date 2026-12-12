@@ -18,8 +18,9 @@ The real harmonics are computed by the recurrence of the normalised
 associated Legendre functions,
 :func:`lighthit._directional_numba.real_harmonics_kept_into`, in the layout
 of :func:`harmonic_layout`; the order :math:`\ge 2` kernels of the shower
-basis (:mod:`lighthit._shower_basis`) and of the muon joint source
-(:mod:`lighthit.muon.joint_source`) call it inside their own Numba loops.
+basis (:mod:`lighthit.slice_channels`, through :func:`cone_harmonics_row_into`)
+and of the muon joint source (:mod:`lighthit.muon.joint_source`) call it
+inside their own Numba loops.
 
 Notation
 --------
@@ -75,7 +76,7 @@ if TYPE_CHECKING:
     from .g4_source import LightElements
 
 __all__ = ["HarmonicLayout", "accumulate_cell_channels", "compile_axial_source_fast",
-           "cone_harmonics_fast", "harmonic_layout"]
+           "cone_harmonics_fast", "cone_harmonics_row_into", "harmonic_layout"]
 
 
 # ---------------------------------------------------------------------------
@@ -143,6 +144,66 @@ def harmonic_layout(degree: int, azimuthal_degree: int) -> HarmonicLayout:
                           channel_degree=channels.degree)
 
 
+@njit(cache=True, nogil=True, inline="always")
+def cone_harmonics_row_into(x: float, y: float, z: float, cone_cosine: float, starts: np.ndarray,
+                            recurrence_a: np.ndarray, recurrence_b: np.ndarray, max_m: int,
+                            out: np.ndarray) -> None:
+    r"""The coefficients :math:`P_\ell(\mu)\,Y_{\ell m}(\hat u')` of one Cherenkov cone, into ``out`` (step 3).
+
+    :math:`Y_{\ell m}(\hat u')` by
+    :func:`lighthit._directional_numba.real_harmonics_kept_into`, then each
+    degree multiplied by :math:`P_\ell(\mu)` from Bonnet's recurrence
+    :math:`\ell P_\ell = (2\ell - 1)\mu P_{\ell-1} - (\ell - 1) P_{\ell-2}`;
+    the formula is derived in :func:`lighthit.axial_source.cone_harmonics`.
+
+    Parameters
+    ----------
+    x, y, z : float
+        :math:`\hat u'` in the axis frame.
+    cone_cosine : float
+        :math:`\mu`.
+    starts : (L + 2,) int array
+        :attr:`HarmonicLayout.degree_start`.
+    recurrence_a, recurrence_b : (L + 1, M + 1) arrays
+        :attr:`HarmonicLayout.recurrence_a`, ``recurrence_b``.
+    max_m : int
+        :math:`M`.
+    out : (C,) array
+        Overwritten.
+
+    Returns
+    -------
+    None
+
+    Example
+    -------
+    The cone of the example of :func:`cone_harmonics_fast`:
+
+    >>> layout = harmonic_layout(2, 0)
+    >>> out = np.empty(3)
+    >>> cone_harmonics_row_into(x=0.0, y=0.0, z=1.0, cone_cosine=0.0, starts=layout.degree_start,
+    ...     recurrence_a=layout.recurrence_a, recurrence_b=layout.recurrence_b, max_m=0, out=out)
+    >>> out.round(6).tolist()
+    [0.282095, 0.0, -0.315392]
+    """
+    degree = len(starts) - 2
+    real_harmonics_kept_into(x=x, y=y, z=z, degree=degree, max_m=max_m, out=out,
+                             recurrence_a=recurrence_a, recurrence_b=recurrence_b)
+    # P_l(mu) by Bonnet's recurrence, once per l for all its m
+    before = 1.0
+    current = cone_cosine
+    for ell in range(degree + 1):
+        if ell == 0:
+            legendre = 1.0
+        elif ell == 1:
+            legendre = current
+        else:
+            legendre = ((2 * ell - 1) * cone_cosine * current - (ell - 1) * before) / ell
+            before, current = current, legendre
+        for c in range(starts[ell], starts[ell + 1]):
+            out[c] *= legendre
+
+
 # Hot loop: 20000 directions at L = 32, M = 4 take 9.9 ms, 34 times less than
 # the numpy cone_harmonics (PYTHONPATH=src python scripts/time_axial_source.py,
 # on a loaded 14-core Mac, 2026-12-12).
@@ -151,25 +212,11 @@ def _cone_harmonics_kernel(vectors: np.ndarray, cones: np.ndarray, starts: np.nd
                            recurrence_a: np.ndarray, recurrence_b: np.ndarray,
                            max_m: int) -> np.ndarray:
     """Numba loop of :func:`cone_harmonics_fast` over the elements."""
-    degree = len(starts) - 2
     result = np.empty((len(vectors), starts[-1]), np.float64)
     for i in range(len(vectors)):
-        real_harmonics_kept_into(x=vectors[i, 0], y=vectors[i, 1], z=vectors[i, 2],
-                                 degree=degree, max_m=max_m, out=result[i],
-                                 recurrence_a=recurrence_a, recurrence_b=recurrence_b)
-        # P_l(mu) by Bonnet's recurrence, once per l for all its m
-        before = 1.0
-        current = cones[i]
-        for ell in range(degree + 1):
-            if ell == 0:
-                legendre = 1.0
-            elif ell == 1:
-                legendre = current
-            else:
-                legendre = ((2 * ell - 1) * cones[i] * current - (ell - 1) * before) / ell
-                before, current = current, legendre
-            for c in range(starts[ell], starts[ell + 1]):
-                result[i, c] *= legendre
+        cone_harmonics_row_into(x=vectors[i, 0], y=vectors[i, 1], z=vectors[i, 2],
+                                cone_cosine=cones[i], starts=starts, recurrence_a=recurrence_a,
+                                recurrence_b=recurrence_b, max_m=max_m, out=result[i])
     return result
 
 

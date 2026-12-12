@@ -28,7 +28,8 @@ def main():
     from ntsim.LightTransport import bgvd_model_from_ntsim
     from lighthit.axial_source import AxisFrame
     from lighthit.muon.muon_packets import partition_muon
-    from lighthit._shower_basis import compile_axial_slices,apply_multi,earliest_element_arrival
+    from lighthit.axial_slices import compile_axial_slices
+    from lighthit.basis_response import earliest_element_arrival, response_two_fields
     from lighthit.shower_basis import Ge2KernelStore
     from lighthit.readout import inverse_bins
     from scipy.interpolate import CubicSpline
@@ -78,7 +79,7 @@ def main():
             time_step_ns=step,time_deposit='cubic' if a.cubic and step!=.02 else 'linear',
             channel_dtype=np.complex64,stencil_center='centroid')
     tiny=field_of(source.subset(np.arange(len(source))==0));warm=compile_field(tiny,AxisFrame.of(tiny),.02)
-    apply_multi(band,warm,warm,positions[:1],looks[:1],alpha,np.ones(1),np.zeros(1),scale[:,:1],radial_window_m=(3.,300.))
+    response_two_fields(band,warm,warm,positions[:1],looks[:1],alpha,np.ones(1),np.zeros(1),scale[:,:1],radial_window_m=(3.,300.))
     a.output.mkdir(parents=True)
     report=dict(energy_GeV=a.energy,threads=1,clusters=5,receiver_indices=ids.tolist(),
         model_fingerprint=model.fingerprint,
@@ -111,7 +112,7 @@ def main():
             cpu,wall=process_time(),perf_counter();compiled=compile_field(field,frame,dt)
             compcpu,compwall=process_time()-cpu,perf_counter()-wall
             cpu,wall=process_time(),perf_counter()
-            spectrum=apply_multi(band,compiled,compiled,positions,looks,alpha,np.ones(1),np.zeros(1),scale,
+            spectrum=response_two_fields(band,compiled,compiled,positions,looks,alpha,np.ones(1),np.zeros(1),scale,
                 radial_window_m=(3.,300.))
             appcpu,appwall=process_time()-cpu,perf_counter()-wall
             if ref is None:ref=spectrum.copy()

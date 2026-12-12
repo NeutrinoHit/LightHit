@@ -2,7 +2,7 @@
 from dataclasses import replace
 import numpy as np
 import lighthit as lh
-from lighthit._shower_basis import compile_axial_slices
+from lighthit.axial_slices import compile_axial_slices
 from lighthit.axial_source import AxisFrame
 
 
@@ -17,7 +17,7 @@ def source():
 
 def test_travelling_plane_adjoint_is_exact_on_coarse_cubic_cells():
     f,frame,slope=source();omega=np.linspace(0,1.2,17)
-    options=dict(degree=0,azimuthal_degree=0,omega_per_ns=omega,cell_m=2.,axial_order=3,
+    options=dict(stencil_threshold_m=0.0, degree=0,azimuthal_degree=0,omega_per_ns=omega,cell_m=2.,axial_order=3,
         transverse='collapse',element_order=2,frame=frame,time_deposit='cubic',time_step_ns=.5)
     result=compile_axial_slices(f,axial_clock_ns_per_m=slope,**options)
     def amplitude(z):return 1.+.05*z+.001*z*z+1e-5*z**3
@@ -36,7 +36,7 @@ def test_travelling_plane_adjoint_is_exact_on_coarse_cubic_cells():
 
 
 def test_travelling_carrier_preserves_stationary_source_and_sparse_selection():
-    f,frame,slope=source();options=dict(degree=6,azimuthal_degree=2,cell_m=1.,frame=frame,
+    f,frame,slope=source();options=dict(stencil_threshold_m=0.0, degree=6,azimuthal_degree=2,cell_m=1.,frame=frame,
         time_deposit='cubic',time_step_ns=.5,transverse='stencil')
     zero=compile_axial_slices(f,omega_per_ns=[0.],**options)
     full=compile_axial_slices(f,omega_per_ns=np.linspace(0,1.2,17),axial_clock_ns_per_m=slope,**options)

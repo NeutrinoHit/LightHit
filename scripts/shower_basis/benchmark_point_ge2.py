@@ -45,7 +45,8 @@ def main():
     import lighthit as lh
     import ntsim
     from ntsim.LightTransport import bgvd_model_from_ntsim
-    from lighthit._shower_basis import _cone_harmonics, apply_multi_spectral
+    from lighthit.slice_channels import cone_harmonics_into
+    from lighthit.basis_response import response_per_band
     from lighthit.axial_fast import harmonic_layout
     from lighthit.axial_source import AxisFrame, AxialSource
     from lighthit.muon.point_ge2 import apply_point_spectral
@@ -118,7 +119,7 @@ def main():
     for band, lam in enumerate(range(lo, hi)):
         active = source.beta[rows] * phase[lam] > 1.
         cones = np.where(active, 1. / (source.beta[rows] * phase[lam]), 1.)
-        _cone_harmonics(vectors, np.ascontiguousarray(cones), starts, recurrence_a, recurrence_b, max_m,
+        cone_harmonics_into(vectors, np.ascontiguousarray(cones), starts, recurrence_a, recurrence_b, max_m,
                         angular[band])
         photons = np.where(active, source.coefficient0[rows]
                            + source.coefficient2[rows] / phase[lam] ** 2, 0.)
@@ -137,7 +138,7 @@ def main():
                                     azimuthal_degree=max_m, radial_window_m=(3., 300.))
 
     def ordinary():
-        return apply_multi_spectral(bundle, sources, positions, looks, alpha, scale,
+        return response_per_band(bundle, sources, positions, looks, alpha, scale,
                                     channel_dtype=np.complex128,
                                     radial_window_m=(3., 300.))
 
@@ -188,7 +189,7 @@ def main():
     distances = np.linalg.norm(points[:, None, :] - positions[None, :, :], axis=2)
     code_paths = {
         'point_backend': Path(lh.__file__).parent / 'experimental/point_ge2.py',
-        'ordinary_backend': Path(lh.__file__).parent / '_shower_basis.py',
+        'ordinary_backend': Path(lh.__file__).parent / 'basis_response.py',
         'benchmark': Path(__file__),
     }
     report = dict(source=str(args.source),

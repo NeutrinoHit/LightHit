@@ -89,14 +89,14 @@ def test_prepared_fold_is_reused_only_for_its_own_settings(kernel4, tmp_path):
 
 
 def _per_band(kernel, elements, sources_by_band, positions, looks, area):
-    from lighthit._shower_basis import apply_multi
+    from lighthit.basis_response import response_two_fields
     bundle = kernel.ge2_kernel_store().bundle(kernel, np.arange(len(kernel.config.omega_per_ns)))
     alpha = kernel.acceptance()["alpha"]
     total = 0
     for lam, item in enumerate(sources_by_band):
         band = dict(bundle, coefficients=bundle["coefficients"][lam:lam + 1],
                     absorption=bundle["absorption"][lam:lam + 1], speed=bundle["speed"][lam:lam + 1])
-        total = total + apply_multi(band, item, item, positions, looks, alpha, np.ones(1),
+        total = total + response_two_fields(band, item, item, positions, looks, alpha, np.ones(1),
                                     np.zeros(1), (item.summary["band_scale"] * area)[None, :])
     return total
 

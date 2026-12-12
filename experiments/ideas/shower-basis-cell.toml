@@ -23,7 +23,7 @@ reference-shower/<input> (original-step orders 0+1, per-band order >=2, on the O
 notes = []
 
 [code]
-modules = ["lighthit.shower_basis", "lighthit._shower_basis"]
+modules = ["lighthit.shower_basis", "lighthit.axial_slices", "lighthit.basis_response"]
 functions = []
 options = ["ShowerBasis.cell_m=0.25 (default)"]
 scripts = ["scripts/shower_basis/exp1.py", "scripts/shower_basis/exp5.py"]

@@ -3,7 +3,7 @@ from dataclasses import replace
 import numpy as np
 import pytest
 import lighthit as lh
-from lighthit._shower_basis import compile_axial_slices
+from lighthit.axial_slices import compile_axial_slices
 from lighthit.axial_fast import compile_axial_source_fast
 from lighthit.axial_source import AxisFrame
 
@@ -22,7 +22,7 @@ def test_cubic_phase_error_and_charge_conservation(step):
     exact=compile_axial_source_fast(f,6,omega,azimuthal_degree=2,cell_m=.3,
         element_order=2,frame=frame,axial_only=True)
     approx=compile_axial_slices(f,6,omega,azimuthal_degree=2,cell_m=.3,axial_order=1,
-        transverse='collapse',element_order=2,time_step_ns=step,time_deposit='cubic',frame=frame)
+        transverse='collapse',element_order=2,time_step_ns=step,time_deposit='cubic',frame=frame, stencil_threshold_m=0.0)
     np.testing.assert_allclose(approx.z_m,exact.z_m,rtol=0,atol=1e-12)
     a=approx.channels*np.exp(1j*omega*approx.reference_ns)[None,None,:]
     b=exact.channels*np.exp(1j*omega*exact.reference_ns)[None,None,:]
@@ -36,7 +36,7 @@ def test_cubic_phase_error_and_charge_conservation(step):
 
 def test_cubic_clock_translation_and_zero_pass():
     f=field();frame=AxisFrame.of(f);omega=np.linspace(0,1.2,13)
-    kwargs=dict(azimuthal_degree=2,cell_m=.3,axial_order=3,transverse='stencil',
+    kwargs=dict(stencil_threshold_m=0.0, azimuthal_degree=2,cell_m=.3,axial_order=3,transverse='stencil',
         frame=frame,time_step_ns=.5,time_deposit='cubic')
     a=compile_axial_slices(f,6,omega,**kwargs)
     shifted=replace(f,start_ns=f.start_ns+1000.,end_ns=f.end_ns+1000.)

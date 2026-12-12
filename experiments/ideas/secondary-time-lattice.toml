@@ -20,7 +20,7 @@ notes = [
 ]
 
 [code]
-modules = ["lighthit._shower_basis"]
+modules = ["lighthit.axial_slices"]
 functions = []
 options = []
 scripts = [

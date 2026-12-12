@@ -148,7 +148,8 @@ def secondary_joint_transport(kernel, source, ancestry, receiver_indices, *,
     from .muon_packets import partition_muon
     from .joint_source import compile_joint_source
     from .point_ge2 import apply_point_spectral
-    from .._shower_basis import compile_axial_slices,apply_multi
+    from ..axial_slices import compile_axial_slices
+    from ..basis_response import response_two_fields
     from ..axial_source import AxisFrame
     from ..readout import inverse_bins
     from scipy.interpolate import CubicSpline
@@ -300,12 +301,14 @@ def secondary_joint_transport(kernel, source, ancestry, receiver_indices, *,
                     compiled=compile_axial_slices(field,int(bundle['degree']),omega,
                         azimuthal_degree=kernel.config.azimuthal_degree,cell_m=config.ge2_z_step_m,
                         time_step_ns=.1,time_deposit='cubic',frame=frame,geometry_reference=geometry,
-                        stencil_center='centroid',axial_clock_ns_per_m=1/C_VACUUM_M_PER_NS)
+                        stencil_center='centroid',stencil_threshold_m=0.0,
+                        axial_clock_ns_per_m=1/C_VACUUM_M_PER_NS)
                     row['ge2_compile_cpu_s']+=process_time()-t;t=process_time()
                     band=dict(bundle,coefficients=bundle['coefficients'][lam:lam+1],
                               absorption=bundle['absorption'][lam:lam+1],speed=bundle['speed'][lam:lam+1])
-                    s2[:,target]+=apply_multi(band,compiled,compiled,positions[target],looks[target],
-                        alpha,np.ones(1),np.zeros(1),scale[lam:lam+1,target],
+                    s2[:,target]+=response_two_fields(band,compiled,compiled,receivers_m=positions[target],
+                        look_directions=looks[target],alpha=alpha,first_scale=np.ones(1),
+                        second_scale=np.zeros(1),out_scale=scale[lam:lam+1,target],
                         radial_window_m=kernel.config.radial_range_m)
                     row['ge2_apply_cpu_s']+=process_time()-t
         details.append(row)
@@ -424,7 +427,7 @@ def transport_joint_muon(kernel,source,ancestry,*,preview,primary_first_store,
     from dataclasses import asdict
     from .universal_primary import transport_universal_primary,subset_kernel
     from .adaptive_screen import adaptive_candidates
-    from .._shower_basis import earliest_element_arrival
+    from ..basis_response import earliest_element_arrival
     from types import SimpleNamespace
     from ..direct_ring import direct_ring,require_ring
     from ..transport import HybridTransportResponse

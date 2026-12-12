@@ -22,7 +22,7 @@ def whole_primary_check(kernel,elements,detector,om,energy,atlas_path,tail_budge
     from lighthit.muon.muon_integral import order1_integrals
     from lighthit.sources import SpectralLightElements
     from lighthit.prompt import PromptConfig
-    from lighthit._shower_basis import earliest_element_arrival
+    from lighthit.basis_response import earliest_element_arrival
     loading=perf_counter()
     atlas=TrackFirstAtlas.load(atlas_path)
     load_wall=perf_counter()-loading

@@ -52,7 +52,7 @@ Rules that hold for every route:
 * `time_origin_ns[i]`: shower route (`shower/api.py: transport_shower`)
   the caller's `time_origin_ns`; otherwise, if the source extent exceeds the
   table maximum (300 m) or its time span half the window (400 ns),
-  `_shower_basis.py: earliest_element_arrival` (per OM, the minimum over steps
+  `basis_response.py: earliest_element_arrival` (per OM, the minimum over steps
   of start time plus distance to the step at the fastest group speed
   `c / min n_g`); otherwise the start of the earliest step plus its distance
   to the OM at that speed. Muon route (`muon/joint_muon.py:

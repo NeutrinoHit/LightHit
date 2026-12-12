@@ -99,7 +99,7 @@ def cone_point_evaluator(bundle, *, impact_m, look, alpha, wavelength_nm,
     directions (see lighthit.near_field); otherwise such points raise.
     """
     from scipy.special import eval_legendre
-    from .._shower_basis import apply_multi_spectral
+    from ..basis_response import response_per_band
     from ..axial_source import AxisFrame, AxialSource, channel_index
     low,high=np.exp(bundle['log_r'][[0,-1]])
     # An impact below the radial minimum is allowed for points that stay
@@ -156,8 +156,9 @@ def cone_point_evaluator(bundle, *, impact_m, look, alpha, wavelength_nm,
                 int(bundle['acceptance_degree']),float(low),float(high),0. if near_field else float(low))
             return result[0] if single_look else result
         receivers=np.column_stack([np.full(len(u),impact_m),np.zeros(len(u)),u])
-        result=apply_multi_spectral(bundle,sources,np.tile(receivers,(len(looks),1)),np.repeat(looks,len(u),axis=0),alpha,
-            np.broadcast_to(weights[:,None],(len(weights),len(u)*len(looks))).copy(),
+        result=response_per_band(bundle,sources,receivers_m=np.tile(receivers,(len(looks),1)),
+            look_directions=np.repeat(looks,len(u),axis=0),alpha=alpha,
+            out_scale=np.broadcast_to(weights[:,None],(len(weights),len(u)*len(looks))).copy(),
             radial_window_m=(low,high),channel_dtype=np.complex128).T.reshape(len(looks),len(u),len(omega))
         return result[0] if single_look else result
     return evaluate

@@ -23,7 +23,7 @@ removed = [
   "lighthit.experimental.local_source_rank",
   "tests/test_local_source_rank.py",
 ]
-modules = ["lighthit._shower_basis"]
+modules = ["lighthit.axial_slices"]
 functions = []
 options = ["compile_axial_slices(prune_selected=True) (library default)"]
 scripts = []
