@@ -57,10 +57,11 @@ Method
    b. **selection**: the fine pass runs where
       :math:`q_0 + q_e + m\max(\tilde q_1 + \epsilon, 0) \ge T`;
    c. **fine pass** (:func:`fine_units`): charge and time bins of every unit;
-   d. **check** (:func:`lighthit.receiver_prompt.check_screen`): if
-      :math:`\xi m < 1` the OMs with
-      :math:`q_0 + q_e + (1.5/\max(\xi, 10^{-3}))\max(\tilde q_1 + \epsilon, 0) \ge T`
-      get the fine pass too.
+   d. **check** (:func:`lighthit.receiver_prompt.check_screen`): while
+      :math:`\xi m < 1`, the OMs left at the screen with
+      :math:`q_0 + q_e + \max(\tilde q_1 + \epsilon, 0)/\xi \ge T` get the
+      fine pass too, and :math:`\xi` is taken again over all fine OMs,
+      until no OM is added.
 
 The screen leaves an OM at ``order1_level`` 1 (:math:`\tilde q_1`, no
 bins) when :math:`q_0 + q_e + m\max(\tilde q_1 + \epsilon, 0) < T`. This
@@ -604,25 +605,41 @@ def spectral_order1(kernel: TransportKernel, prepared: PromptSource, config: Pro
             metadata["order1_by_wavelength"].append({"wavelength_nm": wavelength_nm, "fused_bands": unit.fused,
                                                      "source_elements": len(unit.elements), **unit_metadata})
 
-    # d. check of the screen: widen the selection if the screen was too low
+    # d. check of the screen: widen the selection while the screen was too low
     if screen is not None and len(fine):
+        def fine_pass(targets: np.ndarray) -> np.ndarray:
+            """The fine pass of every unit at the OMs ``targets`` that the check adds (step d).
+
+            Parameters
+            ----------
+            targets : (V,) int array
+                The OMs left at the screen that the check computes fine.
+
+            Returns
+            -------
+            (V,) array
+                Their :math:`q_1`, pe; charge, bins, omission and level of the
+                call are updated.
+            """
+            charge[targets] = 0.0
+            omission[targets] = 0.0
+            for result in fine_units(kernel, split.units, prepared=prepared, oms=oms, targets=targets,
+                                     polynomial=polynomial, order0_pe=order0_pe):
+                charge[targets] += result.charge[targets]
+                bins[targets] += result.bins[targets]
+                omission[:] += result.metadata.pop("order1_batch_omission", 0.)
+                add_timings(timings, result.metadata.pop("timings"))
+            level[targets] = FULL_LEVEL
+            return charge[targets]
+
         check = check_screen(coarse_pe=screen.coarse_pe, fine_pe=charge, fine=fine, work=work, level=level,
                              base_pe=screen.base_pe, tolerance_pe=screen.tolerance_pe, margin=config.screen_margin,
-                             threshold_pe=oms.threshold_pe)
-        metadata["order1_global_screen"]["coarse_over_fine_ratio_min"] = check.smallest_ratio
+                             threshold_pe=oms.threshold_pe, fine_pass=fine_pass)
+        # xi is inf when no fine OM has light; JSON keeps None for it
+        ratio = check.smallest_ratio
+        metadata["order1_global_screen"]["coarse_over_fine_ratio_min"] = ratio if np.isfinite(ratio) else None
         if check.widened is not None:
-            widened = check.widened
-            if len(widened):
-                charge[widened] = 0.0
-                omission[widened] = 0.0
-                for result in fine_units(kernel, split.units, prepared=prepared, oms=oms, targets=widened,
-                                         polynomial=polynomial, order0_pe=order0_pe):
-                    charge[widened] += result.charge[widened]
-                    bins[widened] += result.bins[widened]
-                    omission += result.metadata.pop("order1_batch_omission", 0.)
-                    add_timings(timings, result.metadata.pop("timings"))
-                level[widened] = FULL_LEVEL
-            metadata["order1_global_screen"]["widened_modules"] = len(widened)
+            metadata["order1_global_screen"]["widened_modules"] = len(check.widened)
             metadata["order1_global_screen"]["fine_modules"] = int((level == FULL_LEVEL).sum())
             metadata["order1_global_screen"]["coarse_only_modules"] = int((level == SCREEN_LEVEL).sum())
     metadata["order1_batch_omission"] = omission

@@ -835,6 +835,7 @@ flowchart LR
     receiver_prompt_FirstEntryPrompt_optical_unit[FirstEntryPrompt.optical_unit]
     receiver_prompt_FirstEntryPrompt_evaluate[FirstEntryPrompt.evaluate]
     receiver_prompt_first_entry_backend[first_entry_backend]
+    receiver_prompt_smallest_screen_ratio[smallest_screen_ratio]
     receiver_prompt_check_screen[check_screen]
     receiver_prompt_grouped_order1[grouped_order1]
   end
@@ -1131,6 +1132,7 @@ flowchart LR
   receiver_geometry_build_geometry_block --> receiver_geometry_builder_fingerprint
   receiver_geometry_tail_bound --> receiver_first_rows_hg_phase_extremes
   receiver_prompt_FirstEntryPrompt_evaluate --> receiver_prompt_FirstEntryPrompt_optical_unit
+  receiver_prompt_check_screen --> receiver_prompt_smallest_screen_ratio
   receiver_prompt_grouped_order1 --> receiver_prompt_check_screen
   receiver_prompt_grouped_order1 --> receiver_prompt_first_entry_backend
   receiver_prompt_grouped_order1 --> receiver_segment_Order1Result

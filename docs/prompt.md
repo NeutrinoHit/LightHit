@@ -94,7 +94,12 @@ coarse order 1 `q1~` (angle cells of ratio `receiver_prompt.SCREEN_THETA_RATIO` 
 `q0 + qe + m max(q1~ + eps, 0) >= T` with `m = screen_margin = 3`. If the
 smallest `q1~/q1` of the fine OMs, `xi`, is below `1/m`, the selection is widened
 (`receiver_prompt.check_screen`; step 4 of `grouped_order1` for a frozen cone,
-step 5d of `prompt.py` for a spectral one).
+step 5d of `prompt.py` for a spectral one): the OMs left at the screen with
+`q0 + qe + max(q1~ + eps, 0)/xi >= T` get the fine pass, `xi` is taken again over
+all fine OMs, and so on until no OM is added (at most one pass per computed OM).
+The one assumption is that an OM left at the screen has a ratio `q1~/q1` no
+smaller than the smallest measured one; with `xi = 0` every OM left at the screen
+gets the fine pass.
 
 Measured with `python scripts/prompt_screen.py` (Geant4 electrons 10 m beside the
 centre of cluster 0, order-1 settings of the shower route, `qe` the orders 0 and
@@ -215,9 +220,43 @@ algorithms on the first steps of the 10 GeV electron (frozen cone, no screen):
 | 128 | 1508 | 0.19 | -3.0e-3 |
 | 256 | 2890 | 0.24 | -4.0e-3 |
 
-`segment_max_elements` = 256 sends up to 256 elements to the segment algorithm;
-on this kernel the grouped algorithm is faster at every size measured. The value
-is kept because the golden outputs record the algorithm.
+`segment_max_elements` = 256 sends up to 256 elements to the segment algorithm.
+`python scripts/prompt_algorithms.py` (2026-12-12; the output is in its
+docstring) compares both on Geant4 electrons 10 m beside the centre of cluster 0
+with the order-1 light that first enters the glass, integrated by adaptive
+Gauss-Kronrod rules that share no table or pencil with either algorithm (halving
+or doubling each of its settings changes it by at most 1.9e-4 in the sum and 7e-3
+on one OM, section 0 of the script). It
+computes the 20 OMs nearest to each electron (10-59 m), so that the segment
+algorithm stays under 30 min; the spectral cone of the 1 GeV electron is left
+out (its reference would take about 2 h). In the table, bias is
+sum(q)/sum(q_ref) - 1 over the OMs (positive when the algorithm gives more light
+than the reference), L1 the charge-weighted sum of |q - q_ref| over the sum of
+q_ref, max OM the largest |q/q_ref - 1|, all in %, and s the time of one call on
+a loaded machine:
+
+| electron, cone | steps | segment: bias, L1, max OM | s | grouped: bias, L1, max OM | s | grouped, finer pencils: bias, L1, max OM | grouped, shower route: bias |
+|---|---|---|---|---|---|---|---|
+| 10 MeV, frozen | 15 | +0.13, 0.13, 0.8 | 8 | -0.73, 1.81, 30.8 | 0.04 | +0.29, 0.30, 10.1 | +0.26 |
+| 30 MeV, frozen | 41 | +0.16, 0.16, 1.0 | 17 | -2.13, 2.13, 13.8 | 0.03 | -0.18, 0.19, 1.6 | -1.59 |
+| 100 MeV, frozen | 105 | +0.15, 0.15, 1.0 | 40 | -1.26, 1.76, 8.3 | 0.06 | +0.08, 0.08, 0.9 | -0.76 |
+| 300 MeV, frozen | 284 | +0.21, 0.21, 0.7 | 111 | -0.59, 0.59, 23.3 | 0.08 | -0.21, 0.25, 1.1 | -0.08 |
+| 1 GeV, frozen | 1031 | +0.18, 0.18, 0.4 | 391 | +0.44, 0.75, 19.0 | 0.05 | -0.18, 0.19, 2.5 | +1.56 |
+| 10 MeV, spectral | 15 | +0.13, 0.13, 0.8 | 6 | -0.25, 1.12, 34.4 | 0.21 | -0.03, 0.04, 2.5 | +0.19 |
+| 30 MeV, spectral | 41 | +0.17, 0.17, 1.0 | 18 | -2.23, 2.73, 4.8 | 0.31 | -0.16, 0.18, 1.6 | -2.21 |
+| 100 MeV, spectral | 105 | +0.15, 0.15, 0.9 | 40 | -0.96, 1.09, 27.7 | 0.56 | -0.05, 0.05, 0.7 | -0.14 |
+| 300 MeV, spectral | 284 | +0.17, 0.17, 0.7 | 119 | +1.57, 1.61, 13.3 | 1.25 | -0.32, 0.33, 0.8 | -0.16 |
+
+"Grouped" has the defaults of `PromptConfig`; "finer pencils" has `cell_m`,
+`pixel_face` and `ring_nodes` four times finer (0.125 m, 128, 384) and takes at
+most 2.3 s. The segment algorithm is within 0.21 % of the reference in the sum
+and within 1.1 % on every OM. The grouped one with the defaults misses the bias of
+0.6 % stated for it against the original steps (`accuracy.md`) on 6 of the 9
+sources, by up to 2.2 %, and single OMs by up to 34 %; the order-1 settings of
+the shower route (`ShowerConfig().prompt`, last column) give biases from -2.2 to
++1.6 %. The error comes from the pencils: four times finer pencils bring the bias
+within 0.32 % and every OM within 10.1 %. `auto` therefore keeps the segment algorithm for
+small sources.
 
 `prompt_pencils.compress` on the 100,219 steps of the 100 GeV electron, 14
 threads, median of 5 runs:

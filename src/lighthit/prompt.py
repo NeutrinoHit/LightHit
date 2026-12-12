@@ -211,10 +211,11 @@ Method
    b. **selection**: the fine pass runs where
       :math:`q_0 + q_e + m\max(\tilde q_1 + \epsilon, 0) \ge T`;
    c. **fine pass**: charge and time bins of every unit;
-   d. **check** (:func:`lighthit.receiver_prompt.check_screen`): if
-      :math:`\xi m < 1` the OMs with
-      :math:`q_0 + q_e + (1.5/\max(\xi, 10^{-3}))\max(\tilde q_1 + \epsilon, 0) \ge T`
-      get the fine pass too.
+   d. **check** (:func:`lighthit.receiver_prompt.check_screen`): while
+      :math:`\xi m < 1`, the OMs left at the screen with
+      :math:`q_0 + q_e + \max(\tilde q_1 + \epsilon, 0)/\xi \ge T` get the
+      fine pass too, and :math:`\xi` is taken again over all fine OMs,
+      until no OM is added.
 
    An OM left at the screen keeps ``order1_level`` 1 (:math:`\tilde q_1`, no
    bins); its true charge is below :math:`T` only while
@@ -360,12 +361,16 @@ class PromptConfig:
     #: ``"auto"``, ``"segment"`` or ``"grouped"`` (step 2).
     element_method: str = "auto"
     #: ``"auto"`` takes the segment algorithm up to this many elements and the
-    #: grouped one above. No measurement supports the value on the Baikal-GVD
-    #: kernel: on the first 64, 128 and 256 steps of a 10 GeV electron the
-    #: segment algorithm took 766, 1508 and 2890 s, the grouped one 0.18-0.24
-    #: s, their order 1 differing by at most 0.4 % (``python
-    #: scripts/prompt_settings.py``, "Algorithm"). It is kept because the
-    #: golden outputs record the algorithm.
+    #: grouped one above. Against the adaptive reference on Geant4 electrons
+    #: of 10 MeV to 1 GeV (15 to 1031 steps, the 20 nearest OMs) the segment
+    #: algorithm is within 0.21 % in the summed order 1 and 1.1 % per OM, the
+    #: grouped one with the defaults below misses its stated bias of 0.6 %
+    #: (sum of order 1 over the reference - 1) by up to 2.2 % and single OMs
+    #: by up to 34 % (``python
+    #: scripts/prompt_algorithms.py``, docs/prompt.md "Algorithm"). On the
+    #: first 64, 128 and 256 steps of a 10 GeV electron the segment algorithm
+    #: took 766, 1508 and 2890 s, the grouped one 0.18-0.24 s (``python
+    #: scripts/prompt_settings.py``).
     segment_max_elements: int = 256
     #: Cell of the pencils, m (:mod:`lighthit._prompt_numba`); an element is
     #: cut into pieces of at most ``cell_m/2``. On a 10 GeV electron (frozen
