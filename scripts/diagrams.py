@@ -57,15 +57,25 @@ def module_path(name: str) -> Path:
     return path / "__init__.py" if path.is_dir() else path.with_suffix(".py")
 
 
-def called_names(body: ast.AST) -> list[str]:
-    """Names called in a function body: ``f(...)`` gives ``f``, ``a.f(...)`` gives ``f``."""
+def called_names(body: ast.AST, owner: str | None = None) -> list[str]:
+    """Functions called in a body, as they are named in the module.
+
+    ``f(...)`` gives ``f``; ``self.f(...)`` and ``cls.f(...)`` inside class
+    ``owner`` give ``owner.f``; ``C.f(...)`` gives ``C.f``. Calls on other
+    objects (``np.load``, ``path.save``) are left out: their target cannot be
+    told from the source alone.
+    """
     names = []
     for node in ast.walk(body):
-        if isinstance(node, ast.Call):
-            if isinstance(node.func, ast.Name):
-                names.append(node.func.id)
-            elif isinstance(node.func, ast.Attribute):
-                names.append(node.func.attr)
+        if not isinstance(node, ast.Call):
+            continue
+        if isinstance(node.func, ast.Name):
+            names.append(node.func.id)
+        elif isinstance(node.func, ast.Attribute) and isinstance(node.func.value, ast.Name):
+            qualifier = node.func.value.id
+            if qualifier in ("self", "cls") and owner is not None:
+                qualifier = owner
+            names.append(f"{qualifier}.{node.func.attr}")
     return names
 
 
@@ -97,7 +107,7 @@ def outline(name: str) -> ModuleOutline:
                 members.append(f"{item.name}()")
                 result.functions.append(f"{node.name}.{item.name}")
                 result.calls += [(f"{node.name}.{item.name}", callee)
-                                 for callee in called_names(item)]
+                                 for callee in called_names(item, node.name)]
         result.classes[node.name] = members
 
     # 3. Module-level functions and their calls.
@@ -135,10 +145,12 @@ def call_diagram(outlines: list[ModuleOutline]) -> str:
     external = set()
     edges = []
     for o in outlines:
-        short = {f.split(".")[-1]: f for f in o.functions}
+        own = set(o.functions)
         for caller, callee in o.calls:
-            if callee in short and short[callee] != caller:
-                edges.append((node_id(o.name, caller), node_id(o.name, short[callee])))
+            if callee in own and callee != caller:
+                edges.append((node_id(o.name, caller), node_id(o.name, callee)))
+            elif callee in o.classes:
+                continue
             elif callee in o.imported:
                 target = o.imported[callee]
                 if target in local and callee in local[target]:

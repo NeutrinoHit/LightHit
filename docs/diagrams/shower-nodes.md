@@ -88,14 +88,11 @@ flowchart LR
   shower_nodes_ShowerAxis_of --> sources_light_axis
   shower_nodes_direction_moments --> band_fold_legendre_table
   shower_nodes_node_elements --> sources_SpectralLightElements
-  shower_nodes_node_table --> shower_nodes_NodeBasis_components
   shower_nodes_node_table --> shower_nodes_NodeTable_concatenate
   shower_nodes_node_table --> shower_nodes_component_light
   shower_nodes_node_table --> shower_nodes_component_times
   shower_nodes_node_table --> shower_nodes_direction_moments
   shower_nodes_place_steps_on_axis --> shower_nodes_time_at_node
-  shower_nodes_shower_nodes --> shower_nodes_KeptSteps_any
-  shower_nodes_shower_nodes --> shower_nodes_KeptSteps_counts
   shower_nodes_shower_nodes --> shower_nodes_ShowerAxis_of
   shower_nodes_shower_nodes --> shower_nodes_node_elements
   shower_nodes_shower_nodes --> shower_nodes_node_table
