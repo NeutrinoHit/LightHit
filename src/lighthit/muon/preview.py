@@ -1,21 +1,162 @@
-"""Cheap scattered-light preview used to choose OMs for the full muon solve.
+r"""Scattered-light preview of a muon event: an estimate of orders 1 and :math:`\ge 2` at every OM that chooses the OMs of the full solve.
 
-The source is reduced to positive groups (cell, direction, beta class) and each
-group is looked up in a precomputed positive fluence atlas. The result is an
-estimate with a sampling spread, not a bound: OMs are selected from it with a
-margin, and uncertain ones are forced into the detailed calculation.
+Why
+---
+The full scattered light of a muon (orders 1 and :math:`\ge 2` of the muon
+and of its secondaries) is expensive: on the golden 1 TeV muon the 1364 OMs
+that the selection leaves out take 511 s to solve, and 32 of the 1440 OMs
+reach the threshold. The preview groups the light elements of the event and
+looks every group up in the positive fluence atlas
+(:mod:`lighthit.muon.positive_fluence`): one lookup per (group, OM). On that
+muon it groups 293729 elements into 46731 groups (measured by
+``scripts/muon_preview/selection.py``). The result is an
+estimate with a sampling spread, not a bound: the selection
+(:mod:`lighthit.muon.adaptive_screen`) uses it with a margin, and the OMs
+where it is uncertain are forced into the full solve.
+
+Notation
+--------
+===========================  =================================  ==================
+symbol                       name in the code                   unit
+===========================  =================================  ==================
+:math:`C_0,\ C_2`            Cherenkov coefficients of an       1
+                             element (``coefficient0``,
+                             ``coefficient2``)
+:math:`\mathbf x_g,\ \hat u_g`  position and axis of group        m, 1
+                             :math:`g`
+:math:`\beta_g`              velocity of the group,             1
+                             :math:`\sqrt{-\sum C_0/\sum C_2}`
+:math:`\rho,\ z`             OM position about the group axis   m
+:math:`\Phi_o,\ \sigma_o`    atlas fluence of order             m\ :sup:`-2`
+                             :math:`o \in \{1, \ge 2\}` and its
+                             spread, per unit :math:`C_0`
+:math:`S_j`                  effective area of OM :math:`j`     m\ :sup:`2`
+:math:`A_{max}`              largest value of the acceptance    1
+:math:`Q_{j,o},\ \sigma_{j,o}`  preview charge and spread          pe
+:math:`T`                    activity threshold                 pe
+                             ``threshold_pe``
+===========================  =================================  ==================
+
+Method
+------
+1. **Groups** (:func:`group_elements`): the elements are keyed by their
+   spatial cell (``cell_m``), the cell of each direction component
+   (``direction_step``), the velocity class (``beta_edges``) and whether
+   they belong to the primary. Per group
+
+   .. math::
+       \mathbf x_g = \frac{\sum C_0 \mathbf x}{\sum C_0}, \qquad
+       \hat u_g \propto \sum C_0 \hat u, \qquad
+       \beta_g = \sqrt{-\frac{\sum C_0}{\sum C_2}},
+
+   so that the light :math:`\sum C_0 + \sum C_2/n^2` of the group equals
+   that of its members at every index :math:`n`.
+2. **Lookup** (:func:`screen_points`, :func:`query_groups`): for every
+   group and OM, :math:`z = (\mathbf r_j - \mathbf x_g)\cdot\hat u_g`,
+   :math:`\rho = \sqrt{|\mathbf r_j - \mathbf x_g|^2 - z^2}`;
+
+   .. math::
+       F_{j,o} = \sum_g C_{0,g}\,\Phi_o(\beta_g, \rho, z), \qquad
+       \Sigma_{j,o} = \sum_g C_{0,g}\,\sigma_o(\beta_g, \rho, z),
+
+   bilinear in :math:`(\rho, \beta)`, the cell in :math:`z`. The spreads
+   add linearly: groups that look up the same cell are not independent.
+3. **Charge** (:func:`acceptance_maximum`):
+   :math:`Q_{j,o} = S_j A_{max} F_{j,o}`, :math:`\sigma_{j,o} = S_j A_{max}
+   \Sigma_{j,o}`; the largest acceptance makes the estimate independent of
+   the OM orientation. With a second, selection-only atlas (``proposal``)
+   the larger of the two estimates and of the two spreads is kept.
+4. **Forced OMs**: an OM goes into the full solve whatever its estimate if
+   a group lies closer than ``NEAR_SOURCE_M``, or if its spread is large,
+   :math:`\sum_o \sigma_{j,o} >` ``UNCERTAIN_FRACTION`` :math:`\sum_o Q_{j,o}`,
+   and the estimate can reach a fraction of the threshold,
+   :math:`\sum_o (Q_{j,o} +` ``SPREAD_MULTIPLE`` :math:`\sigma_{j,o}) \ge`
+   ``REACH_FRACTION`` :math:`T`.
+5. **Output charge** (:func:`lighthit.muon.angular_preview.query_angular_groups`):
+   the same groups with the OM acceptance in its real orientation; the
+   route keeps it for the OMs that the selection leaves out.
+
+Order 0 is not previewed: the route replaces column 0 by the exact direct
+light before the selection. Measurements of the selection on the golden
+muons: ``scripts/muon_preview/selection.py``; documentation:
+``docs/muon-preview.md``.
 """
+from __future__ import annotations
+
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 import numpy as np
 from numba import njit
 
-from .positive_fluence import PositiveFluenceAtlas, _bracket
+from .angular_preview import acceptance_legendre, query_angular_groups
+from .positive_fluence import PositiveFluenceAtlas, linear_bracket
 
+if TYPE_CHECKING:
+    from pathlib import Path
+
+    from ..sources import SpectralLightElements
+    from ..transport import TransportKernel
+
+#: Side of the spatial cells of the groups, m. The value of the code before
+#: the rewrite; not measured.
+CELL_M = 4.0
+#: Width of the cells of each direction component, 1 (four cells on
+#: [-1, 1]). The value of the code before the rewrite; not measured.
+DIRECTION_STEP = 0.5
+#: Edges of the velocity classes of the groups; the inner beta nodes of the
+#: atlas builder (``tools/tables/build_positive_fluence.py``).
+BETA_EDGES = (.76, .8, .9, .97, 1.)
+#: A group closer than this to an OM forces it into the full solve, m. The
+#: value of the code before the rewrite; not measured.
+NEAR_SOURCE_M = 3.0
+#: An OM whose spread exceeds this fraction of its estimate is uncertain.
+#: The value of the code before the rewrite; not measured.
+UNCERTAIN_FRACTION = .25
+#: Multiple of the spread added to the estimate of an uncertain OM. The value
+#: of the code before the rewrite; not measured.
+SPREAD_MULTIPLE = 4
+#: Fraction of the threshold that an uncertain OM must be able to reach to be
+#: forced. The value of the code before the rewrite; not measured.
+REACH_FRACTION = 1 / 8
+#: Relative tolerance of the optical tables of an atlas against the kernel's
+#: (docs/computation.md, "Wavelength quadrature"): the tables are written
+#: from the same model, so they differ only by the round-off of the file.
+OPTICS_RTOL = 1e-9
+#: Relative tolerance of :math:`C_2 = -C_0/\beta^2` on the elements: the
+#: round-off of the product.
+CHERENKOV_RTOL = 1e-12
+#: A group whose summed direction is shorter than this cancels its members'
+#: directions and cannot have an axis; the direction cells prevent it.
+SHORTEST_AXIS = 1e-8
+
+
+# ---------------------------------------------------------------------------
+# Intermediate results
+# ---------------------------------------------------------------------------
 
 @dataclass
 class Groups:
-    """Source groups: C0-weighted position and direction, total C0, beta."""
+    r"""Source groups (step 1).
+
+    Attributes
+    ----------
+    points : (G, 3) array
+        :math:`\mathbf x_g`, m.
+    directions : (G, 3) array
+        :math:`\hat u_g`.
+    coefficient0 : (G,) array
+        :math:`\sum C_0`.
+    beta : (G,) array
+        :math:`\beta_g`.
+    radius : (G,) array
+        Largest distance of a member midpoint from :math:`\mathbf x_g` plus
+        half its length, m.
+    primary : (G,) bool array
+        The group holds light of the primary.
+    counts : (G,) int array
+        Members of the group.
+    """
     points: np.ndarray
     directions: np.ndarray
     coefficient0: np.ndarray
@@ -25,9 +166,53 @@ class Groups:
     counts: np.ndarray
 
 
+@dataclass(frozen=True)
+class AtlasEstimate:
+    r"""Atlas lookup of the groups at every OM, per unit area at :math:`A = 1` (step 2).
+
+    Attributes
+    ----------
+    charge : (R, 2) array
+        :math:`F_{j,o}`, orders 1 and :math:`\ge 2`, m\ :sup:`-2`.
+    sigma_sum : (R, 2) array
+        :math:`\Sigma_{j,o}`, m\ :sup:`-2`.
+    outside_pairs : (R,) int array
+        Groups outside the atlas in :math:`\rho` or :math:`z`.
+    empty_pairs : (R,) int array
+        Groups inside the atlas on empty cells.
+    beta_clipped_charge : (R, 2) array
+        Part of ``charge`` from groups with :math:`\beta` outside the beta
+        nodes (clamped), m\ :sup:`-2`.
+    nearest_source_m : (R,) array
+        Distance of the nearest group, m.
+    """
+    charge: np.ndarray
+    sigma_sum: np.ndarray
+    outside_pairs: np.ndarray
+    empty_pairs: np.ndarray
+    beta_clipped_charge: np.ndarray
+    nearest_source_m: np.ndarray
+
+
 @dataclass
 class Preview:
-    """Per-OM preview charge (Q0 column left zero) and forced-OM mask."""
+    r"""Preview charge of every OM and the OMs forced into the full solve (steps 3-5).
+
+    Attributes
+    ----------
+    charge_components_pe : (R, 3) array
+        :math:`0, Q_{j,1}, Q_{j,\ge2}`, pe; column 0 is filled by the route.
+    charge_pe : (R,) array
+        Sum of the columns, pe.
+    unsafe_mask : (R,) bool array
+        Forced OMs (step 4).
+    sigma_pe : (R, 2) array
+        :math:`\sigma_{j,o}`, pe.
+    metadata : dict
+        Number of groups and what the preview claims.
+    angular_scattered_pe : (R, 2) array or None
+        Orders 1 and :math:`\ge 2` with the real acceptance (step 5), pe.
+    """
     charge_components_pe: np.ndarray
     charge_pe: np.ndarray
     unsafe_mask: np.ndarray
@@ -36,50 +221,188 @@ class Preview:
     angular_scattered_pe: np.ndarray | None = None
 
 
-def group_elements(source, *, primary_uid=0, cell_m=4., direction_step=.5,
-                   beta_edges=(.76, .8, .9, .97, 1.)):
-    """Merge elements into groups keeping the summed C0 and C2 exactly.
+# ---------------------------------------------------------------------------
+# The method
+# ---------------------------------------------------------------------------
 
-    Elements are keyed by spatial cell, direction bin, beta class and whether
-    they belong to the primary. Group beta follows from the summed C0 and C2,
-    so the Cherenkov yield of each group is that of its members.
+def independent_preview(kernel: TransportKernel, source: SpectralLightElements,
+                        atlas: PositiveFluenceAtlas | str | Path, *, primary_uid: int = 0,
+                        proposal: PositiveFluenceAtlas | str | Path | None = None) -> Preview:
+    """Preview of the scattered light of a muon event at every OM of the kernel.
+
+    Parameters
+    ----------
+    kernel : TransportKernel
+        Muon kernel: detector, acceptance, ``config.threshold_pe``.
+    source : SpectralLightElements
+        All light elements of the event, Cherenkov
+        (:math:`C_2 = -C_0/\\beta^2`).
+    atlas : PositiveFluenceAtlas or path
+        Atlas of the kernel's water and OM spectrum.
+    primary_uid : int
+        ``uid`` of the muon's own elements.
+    proposal : PositiveFluenceAtlas or path, optional
+        Second atlas used only for the selection (step 3).
+
+    Returns
+    -------
+    Preview
+
+    Notes
+    -----
+    No event data is loaded and nothing is certified dark: the metadata says
+    ``inactivity_certified=False``.
+
+    Example
+    -------
+    ``tests/test_angular_preview.py`` builds a preview on a two-cell atlas;
+    the route calls it in :class:`lighthit.muon.MuonTransport`.
+    """
+    if not isinstance(atlas, PositiveFluenceAtlas):
+        atlas = PositiveFluenceAtlas.load(atlas)
+    check_atlas_optics(atlas, kernel)
+    receivers = kernel.detector.positions_m
+
+    # 1. groups
+    groups = group_elements(source, primary_uid=primary_uid)
+
+    # 2. lookup, per unit area at the largest acceptance
+    estimate = query_groups(atlas, groups, receivers)
+
+    # 3. charge: Q = S A_max F; with a proposal atlas the larger estimate
+    factors = np.asarray(kernel.detector.effective_area_m2) * acceptance_maximum(kernel)
+    scattered = estimate.charge * factors[:, None]
+    sigma = estimate.sigma_sum * factors[:, None]
+    if proposal is not None:
+        if not isinstance(proposal, PositiveFluenceAtlas):
+            proposal = PositiveFluenceAtlas.load(proposal, include_angular=False)
+        proposed = query_groups(proposal, groups, receivers)
+        scattered = np.maximum(scattered, proposed.charge * factors[:, None])
+        sigma = np.maximum(sigma, proposed.sigma_sum * factors[:, None])
+    direct = np.zeros(len(receivers))
+    coarse = np.column_stack((direct, scattered))
+
+    # 4. forced OMs: a group nearby, or a large spread on a reachable estimate
+    threshold = float(kernel.config.threshold_pe)
+    forced = (estimate.nearest_source_m < NEAR_SOURCE_M) | (
+        (sigma.sum(1) > UNCERTAIN_FRACTION * scattered.sum(1))
+        & (direct + scattered.sum(1) + SPREAD_MULTIPLE * sigma.sum(1) >= threshold * REACH_FRACTION))
+
+    # 5. output charge with the real acceptance and orientation
+    angular = None
+    if atlas.angular_moments is not None and threshold > 0:
+        angular = query_angular_groups(atlas, groups, kernel.detector, kernel.acceptance()['alpha'])
+    metadata = dict(independent=True, inactivity_certified=False, fine_event_data_loaded=False,
+                    groups=len(groups.points), separate_selection_proposal=proposal is not None,
+                    angular_receiver_reference='first-entry',
+                    angular_moments=atlas.angular_moments is not None)
+    return Preview(charge_components_pe=coarse, charge_pe=coarse.sum(1), unsafe_mask=forced,
+                   sigma_pe=sigma, metadata=metadata, angular_scattered_pe=angular)
+
+
+def group_elements(source: SpectralLightElements, *, primary_uid: int = 0, cell_m: float = CELL_M,
+                   direction_step: float = DIRECTION_STEP,
+                   beta_edges: tuple[float, ...] = BETA_EDGES) -> Groups:
+    r"""Merge the light elements into groups that keep :math:`\sum C_0` and :math:`\sum C_2` exactly (step 1).
+
+    Parameters
+    ----------
+    source : SpectralLightElements
+        Elements with ``coefficient0``, ``coefficient2``, ``beta``, ``uid``,
+        ``midpoints_m``, ``direction``, ``length_m``.
+    primary_uid : int
+        ``uid`` of the primary.
+    cell_m : float
+        Side of the spatial cells, m.
+    direction_step : float
+        Width of the cells of each direction component.
+    beta_edges : sequence of float
+        Edges of the velocity classes.
+
+    Returns
+    -------
+    Groups
+
+    Example
+    -------
+    Two parallel elements 1 m apart in one cell become one group in the
+    middle with the summed light:
+
+    >>> from types import SimpleNamespace
+    >>> beta = np.array([1.0, 1.0])
+    >>> source = SimpleNamespace(coefficient0=np.array([1.0, 3.0]), coefficient2=-np.array([1.0, 3.0]),
+    ...     beta=beta, uid=np.array([0, 0]), midpoints_m=np.array([[0.5, 0.5, 0.5], [1.5, 0.5, 0.5]]),
+    ...     direction=np.array([[0.0, 0.0, 1.0]] * 2), length_m=np.array([0.2, 0.2]))
+    >>> groups = group_elements(source)
+    >>> groups.points.tolist(), groups.coefficient0.tolist(), groups.beta.tolist()
+    ([[1.25, 0.5, 0.5]], [4.0], [1.0])
     """
     if cell_m <= 0 or direction_step <= 0:
         raise ValueError('cell and direction sizes must be positive')
     c0, c2 = np.asarray(source.coefficient0), np.asarray(source.coefficient2)
-    if not np.allclose(c2, -c0/source.beta**2, rtol=1e-12, atol=0):
+    if not np.allclose(c2, -c0 / source.beta ** 2, rtol=CHERENKOV_RTOL, atol=0):
         raise ValueError('atlas assumes Cherenkov coefficient2=-coefficient0/beta²')
     primary = np.asarray(source.uid) == primary_uid
     midpoint = source.midpoints_m
-    keys = np.column_stack((np.floor(midpoint/cell_m).astype(np.int64),
-                            np.floor(source.direction/direction_step).astype(np.int64),
-                            np.searchsorted(beta_edges, source.beta), primary))
-    _, inverse = np.unique(keys, axis=0, return_inverse=True)
-    inverse = inverse.ravel()
-    count = int(inverse.max())+1
 
-    def reduce(values):
-        """Sum of ``values`` per group."""
-        return np.bincount(inverse, weights=values, minlength=count)
-    weights = reduce(c0)
-    points = np.column_stack([reduce(c0*midpoint[:, i])/weights for i in range(3)])
-    directions = np.column_stack([reduce(c0*source.direction[:, i])/weights for i in range(3)])
+    # the key of every element: spatial cell, direction cells, velocity class, primary
+    keys = np.column_stack((np.floor(midpoint / cell_m).astype(np.int64),
+                            np.floor(source.direction / direction_step).astype(np.int64),
+                            np.searchsorted(beta_edges, source.beta), primary))
+    _, member_of = np.unique(keys, axis=0, return_inverse=True)
+    member_of = member_of.ravel()
+    count = int(member_of.max()) + 1
+
+    def group_sum(values):
+        """Sum of ``values`` over the members of every group."""
+        return np.bincount(member_of, weights=values, minlength=count)
+
+    # light-weighted position and axis; beta from the summed coefficients
+    light = group_sum(c0)
+    points = np.column_stack([group_sum(c0 * midpoint[:, i]) / light for i in range(3)])
+    directions = np.column_stack([group_sum(c0 * source.direction[:, i]) / light for i in range(3)])
     norm = np.linalg.norm(directions, axis=1)
-    if np.any(norm < 1e-8):
+    if np.any(norm < SHORTEST_AXIS):
         raise ValueError('direction bins permitted cancelling directions')
     directions /= norm[:, None]
-    radii = np.zeros(count)
-    np.maximum.at(radii, inverse,
-                  np.linalg.norm(midpoint-points[inverse], axis=1)+source.length_m/2)
-    return Groups(np.ascontiguousarray(points), np.ascontiguousarray(directions),
-                  weights, np.sqrt(-weights/reduce(c2)), radii,
-                  reduce(c0*primary) > 0, np.bincount(inverse, minlength=count))
+    radius = np.zeros(count)
+    np.maximum.at(radius, member_of,
+                  np.linalg.norm(midpoint - points[member_of], axis=1) + source.length_m / 2)
+    return Groups(points=np.ascontiguousarray(points), directions=np.ascontiguousarray(directions),
+                  coefficient0=light, beta=np.sqrt(-light / group_sum(c2)), radius=radius,
+                  primary=group_sum(c0 * primary) > 0,
+                  counts=np.bincount(member_of, minlength=count))
 
 
 @njit(cache=True)
-def _screen_points(points, directions, coefficient0, beta, receivers,
-                   rho_nodes, z_edges, beta_nodes, density, sigma):
-    """Bilinear (rho, beta) atlas lookup summed over groups for every OM."""
+def screen_points(points: np.ndarray, directions: np.ndarray, coefficient0: np.ndarray,
+                  beta: np.ndarray, receivers: np.ndarray, rho_nodes: np.ndarray,
+                  z_edges: np.ndarray, beta_nodes: np.ndarray, density: np.ndarray,
+                  sigma: np.ndarray) -> tuple:
+    r"""Atlas lookup of every group at every OM, summed over the groups (step 2).
+
+    Parameters
+    ----------
+    points, directions : (G, 3) arrays
+        :math:`\mathbf x_g` (m), :math:`\hat u_g`.
+    coefficient0, beta : (G,) arrays
+        :math:`C_{0,g}`, :math:`\beta_g`.
+    receivers : (R, 3) array
+        OM positions, m.
+    rho_nodes, z_edges, beta_nodes : arrays
+        Atlas axes.
+    density, sigma : (K, 2, A, B) arrays
+        :math:`\Phi`, :math:`\sigma`.
+
+    Returns
+    -------
+    tuple
+        The fields of :class:`AtlasEstimate`, in its order.
+
+    Example
+    -------
+    See :func:`query_groups`.
+    """
     charge = np.zeros((len(receivers), 2))
     sigma_sum = np.zeros_like(charge)
     outside_pairs = np.zeros(len(receivers), np.int64)
@@ -88,59 +411,131 @@ def _screen_points(points, directions, coefficient0, beta, receivers,
     nearest_source_m = np.full(len(receivers), np.inf)
     for j in range(len(receivers)):
         for i in range(len(points)):
-            dx = receivers[j, 0]-points[i, 0]
-            dy = receivers[j, 1]-points[i, 1]
-            dz = receivers[j, 2]-points[i, 2]
-            r2 = dx*dx+dy*dy+dz*dz
-            z = dx*directions[i, 0]+dy*directions[i, 1]+dz*directions[i, 2]
-            rho = np.sqrt(max(0., r2-z*z))
+            # the OM about the group axis: z along it, rho from it
+            dx = receivers[j, 0] - points[i, 0]
+            dy = receivers[j, 1] - points[i, 1]
+            dz = receivers[j, 2] - points[i, 2]
+            r2 = dx * dx + dy * dy + dz * dz
+            z = dx * directions[i, 0] + dy * directions[i, 1] + dz * directions[i, 2]
+            rho = np.sqrt(max(0., r2 - z * z))
             nearest_source_m[j] = min(nearest_source_m[j], np.sqrt(r2))
             if rho > rho_nodes[-1] or z < z_edges[0] or z >= z_edges[-1]:
                 outside_pairs[j] += 1
                 continue
-            ir, u = _bracket(rho_nodes, rho)
-            ib, v = _bracket(beta_nodes, beta[i])
-            iz = min(np.searchsorted(z_edges, z, side='right')-1, len(z_edges)-2)
+            # bilinear in (rho, beta), the cell in z
+            a, u = linear_bracket(rho_nodes, rho)
+            b, v = linear_bracket(beta_nodes, beta[i])
+            cell = min(np.searchsorted(z_edges, z, side='right') - 1, len(z_edges) - 2)
             empty = True
             beta_out = beta[i] < beta_nodes[0] or beta[i] > beta_nodes[-1]
             for db in range(2):
-                for dr in range(2):
-                    w = coefficient0[i]*(v if db else 1-v)*(u if dr else 1-u)
-                    for k in range(2):
-                        q = w*density[ib+db, k, ir+dr, iz]
-                        charge[j, k] += q
-                        sigma_sum[j, k] += w*sigma[ib+db, k, ir+dr, iz]
+                for da in range(2):
+                    w = coefficient0[i] * (v if db else 1 - v) * (u if da else 1 - u)
+                    for order in range(2):
+                        q = w * density[b + db, order, a + da, cell]
+                        charge[j, order] += q
+                        sigma_sum[j, order] += w * sigma[b + db, order, a + da, cell]
                         empty = empty and q == 0
                         if beta_out:
-                            beta_clipped_charge[j, k] += q
+                            beta_clipped_charge[j, order] += q
             if empty:
                 empty_pairs[j] += 1
     return charge, sigma_sum, outside_pairs, empty_pairs, beta_clipped_charge, nearest_source_m
 
 
-def query_groups(atlas, groups, receivers):
-    """Atlas estimate per OM: Q1 and Q>=2 columns, spread and diagnostics."""
-    arrays = _screen_points(groups.points, groups.directions, groups.coefficient0,
-                            groups.beta, np.ascontiguousarray(receivers),
-                            atlas.rho_nodes, atlas.z_edges_m, atlas.beta_nodes,
-                            atlas.density, atlas.sigma)
-    names = ('charge', 'sigma_sum', 'outside_pairs', 'empty_pairs',
-             'beta_clipped_charge', 'nearest_source_m')
-    return dict(zip(names, arrays))
+def query_groups(atlas: PositiveFluenceAtlas, groups: Groups, receivers: np.ndarray) -> AtlasEstimate:
+    r"""Atlas estimate of orders 1 and :math:`\ge 2` at every OM, per unit area at :math:`A = 1` (step 2).
+
+    Parameters
+    ----------
+    atlas : PositiveFluenceAtlas
+    groups : Groups
+    receivers : (R, 3) array
+        OM positions, m.
+
+    Returns
+    -------
+    AtlasEstimate
+
+    Example
+    -------
+    One group of :math:`C_0 = 2` on a uniform atlas:
+
+    >>> from types import SimpleNamespace
+    >>> atlas = PositiveFluenceAtlas(rho_edges_m=np.array([0.0, 1.0, 2.0]), z_edges_m=np.array([-2.0, 2.0]),
+    ...     beta_nodes=np.array([0.8, 1.0]), density=np.ones((2, 2, 2, 1)),
+    ...     sigma=np.full((2, 2, 2, 1), 0.1), metadata={})
+    >>> groups = SimpleNamespace(points=np.zeros((1, 3)), directions=np.array([[0.0, 0.0, 1.0]]),
+    ...                          coefficient0=np.array([2.0]), beta=np.array([0.9]))
+    >>> estimate = query_groups(atlas, groups, np.array([[1.0, 0.0, 0.5]]))
+    >>> estimate.charge.tolist(), estimate.sigma_sum.tolist()
+    ([[2.0, 2.0]], [[0.2, 0.2]])
+    """
+    return AtlasEstimate(*screen_points(points=groups.points, directions=groups.directions,
+                                        coefficient0=groups.coefficient0, beta=groups.beta,
+                                        receivers=np.ascontiguousarray(receivers),
+                                        rho_nodes=atlas.rho_nodes, z_edges=atlas.z_edges_m,
+                                        beta_nodes=atlas.beta_nodes, density=atlas.density,
+                                        sigma=atlas.sigma))
 
 
-def acceptance_maximum(kernel):
-    """Largest value of the OM angular acceptance over all directions."""
-    alpha = np.asarray(kernel.acceptance()['alpha'])
-    polynomial = np.polynomial.Legendre(alpha*(2*np.arange(len(alpha))+1)/(4*np.pi))
+def acceptance_maximum(kernel: TransportKernel) -> float:
+    r"""Largest value :math:`A_{max}` of the OM acceptance over all directions (step 3).
+
+    The maximum of the Legendre series
+    (:func:`lighthit.muon.angular_preview.acceptance_legendre`) on
+    :math:`[-1, 1]` lies at an end or at a real root of its derivative.
+
+    Parameters
+    ----------
+    kernel : TransportKernel
+        Its ``acceptance()['alpha']``.
+
+    Returns
+    -------
+    float
+
+    Example
+    -------
+    :math:`A(c) = 1 + c/2` is largest at :math:`c = 1`:
+
+    >>> from types import SimpleNamespace
+    >>> kernel = SimpleNamespace(acceptance=lambda: dict(alpha=4 * np.pi * np.array([1.0, 0.5 / 3])))
+    >>> acceptance_maximum(kernel)
+    1.5
+    """
+    polynomial = acceptance_legendre(kernel.acceptance()['alpha'])
     roots = polynomial.deriv().roots()
-    candidates = [-1., 1.]+[float(r.real) for r in roots
-                            if abs(r.imag) < 1e-12 and -1 <= r.real <= 1]
+    # a real root: imaginary part below the round-off of numpy's companion-matrix roots
+    candidates = [-1., 1.] + [float(r.real) for r in roots
+                              if abs(r.imag) < 1e-12 and -1 <= r.real <= 1]
     return float(np.max(polynomial(candidates)))
 
 
-def check_atlas_optics(atlas, kernel, rtol=1e-9,*,selection_only=False):
-    """Refuse an atlas built for other water optics or OM spectral response."""
+def check_atlas_optics(atlas: PositiveFluenceAtlas, kernel: TransportKernel,
+                       rtol: float = OPTICS_RTOL, *, selection_only: bool = False) -> None:
+    """Refuse an atlas built for other water optics, OM spectrum or receiver boundary.
+
+    Parameters
+    ----------
+    atlas : PositiveFluenceAtlas
+        With ``metadata['tables']``, ``metadata['g']`` and, unless
+        ``selection_only``, ``metadata['angular_receiver_contract']``.
+    kernel : TransportKernel
+    rtol : float
+        Relative tolerance of the tables.
+    selection_only : bool
+        The atlas only selects OMs; its receiver boundary is not checked.
+
+    Returns
+    -------
+    None
+        Raises ``ValueError`` on a mismatch.
+
+    Example
+    -------
+    ``tests/test_receiver_contract.py`` and ``tests/test_wavelength_quadrature.py``.
+    """
     from ..prompt import _spectral_tables
     stored = atlas.metadata.get('tables')
     if not stored:
@@ -156,46 +551,8 @@ def check_atlas_optics(atlas, kernel, rtol=1e-9,*,selection_only=False):
             raise ValueError(f'preview atlas optics differ from the kernel ({key})')
     if not np.isclose(float(atlas.metadata.get('g', np.nan)), kernel.medium.g, rtol=rtol, atol=0):
         raise ValueError('preview atlas optics differ from the kernel (g)')
-    if selection_only:return
-    boundary=atlas.metadata.get('angular_receiver_contract')
+    if selection_only:
+        return
+    boundary = atlas.metadata.get('angular_receiver_contract')
     if boundary is None or not kernel._receiver_matches(boundary):
         raise ValueError('preview arrival moments belong to another receiver boundary')
-
-
-def independent_preview(kernel, source, atlas, *, primary_uid=0,proposal=None):
-    """Preview for ``transport_joint_muon``; no event response is loaded.
-
-    The Q0 column stays zero: the transport replaces it by the exact direct
-    light. An OM is forced into the detailed set when a source group is within
-    3 m, or when the atlas spread is a large part of an estimate that can reach
-    1/8 of the activity threshold.
-    """
-    if not isinstance(atlas, PositiveFluenceAtlas):
-        atlas = PositiveFluenceAtlas.load(atlas)
-    check_atlas_optics(atlas,kernel)
-    groups = group_elements(source, primary_uid=primary_uid)
-    estimate = query_groups(atlas, groups, kernel.detector.positions_m)
-    factors = np.asarray(kernel.detector.effective_area_m2)*acceptance_maximum(kernel)
-    scattered = estimate['charge']*factors[:, None]
-    sigma = estimate['sigma_sum']*factors[:, None]
-    if proposal is not None:
-        if not isinstance(proposal,PositiveFluenceAtlas):proposal=PositiveFluenceAtlas.load(proposal,include_angular=False)
-        old=query_groups(proposal,groups,kernel.detector.positions_m)
-        scattered=np.maximum(scattered,old['charge']*factors[:,None])
-        sigma=np.maximum(sigma,old['sigma_sum']*factors[:,None])
-    direct = np.zeros(len(kernel.detector.positions_m))
-    coarse = np.column_stack((direct, scattered))
-    threshold = float(kernel.config.threshold_pe)
-    forced = (estimate['nearest_source_m'] < 3) | (
-        (sigma.sum(1) > .25*scattered.sum(1))
-        & (direct+scattered.sum(1)+4*sigma.sum(1) >= threshold/8))
-    angular = None
-    if atlas.angular_moments is not None and threshold > 0:
-        from .angular_preview import query_angular_groups
-        angular = query_angular_groups(atlas, groups, kernel.detector, kernel.acceptance()['alpha'])
-    return Preview(coarse, coarse.sum(1), forced, sigma,
-                   dict(independent=True, inactivity_certified=False,
-                        fine_event_data_loaded=False, groups=len(groups.points),
-                        separate_selection_proposal=proposal is not None,
-                        angular_receiver_reference='first-entry',
-                        angular_moments=atlas.angular_moments is not None), angular)
