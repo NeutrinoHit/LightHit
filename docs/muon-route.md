@@ -48,7 +48,7 @@ exists.
 | `ge2_band_fold` (optional) | the >=2 pack folded onto 3 node bands (the shower route's fold) | direct >=2 fallback of the primary, nearly relativistic pieces |
 
 The atlases are built once per medium and OM response by build functions in
-`muon/track_first_primitive.py`, `muon/track_ge2_primitive.py`,
+`muon/track_first_atlas.py`, `muon/track_ge2_primitive.py`,
 `muon/first_charge_beta_atlas.py`, `muon/ge2_charge_beta_atlas.py` and
 `muon/positive_fluence.py`; the driver scripts are in `tools/tables/` (build
 order, arguments and what each bundle file records: `tools/tables/README.md`). The prepared atlases are shipped in the data bundle
@@ -98,7 +98,8 @@ the steps (cProfile of the route before the batched atlas queries) 2051 s and 19
    non-uniform time bins, is refused (`direct_ring.require_ring`).
 3. **Preview** (`muon/preview.py`): steps are grouped (4 m cells, direction and
    beta classes) and the positive fluence atlas gives a cheap order 1 and >=2
-   estimate per OM. It is an estimate, not a bound.
+   estimate per OM. It is an estimate, not a bound. Step by step, with
+   figures: [muon-preview.md](muon-preview.md).
 4. **OM selection** (`muon/adaptive_screen.py: adaptive_candidates`): score
    `q0 + margin * (q1 + q2)` plus light of other sources
    (`selection_extra_charge`), with the preview's scattered charges at the

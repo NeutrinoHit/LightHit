@@ -14,7 +14,7 @@ def main():
     if a.output.exists():p.error('choose unused output directory')
     import lighthit as lh,ntsim,numba
     from ntsim.LightTransport import bgvd_model_from_ntsim
-    from lighthit.muon.primary_polyline import primary_spectral_quadrature
+    from lighthit.muon.optics_contract import primary_spectral_quadrature
     from lighthit.muon.universal_primary import subset_kernel
     from lighthit.muon.first_charge_only import first_scattering_charge_only
     from lighthit.muon.muon_integral import order1_integrals

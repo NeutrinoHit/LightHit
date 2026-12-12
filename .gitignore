@@ -54,6 +54,14 @@ notebooks/lighthit-demo-output/
 # Figures of the Green function in the private Baikal-GVD water (rendered locally by scripts/figures.py)
 /docs/figures/green_function/*media-comparison.png
 
+# Figures of the muon selection in the private Baikal-GVD water (rendered locally by scripts/figures.py)
+/docs/figures/muon_preview/*preview-against-full.png
+/docs/figures/muon_preview/*angular-against-scalar.png
+/docs/figures/muon_preview/*preview-scores.png
+/docs/figures/muon_preview/*string-sentinels.png
+/docs/figures/muon_preview/*selected-oms.png
+/docs/figures/muon_preview/*margin-rounds.png
+
 # Figures of orders 0 and 1 in the private Baikal-GVD water (rendered locally by scripts/figures.py)
 /docs/figures/prompt/*screened-oms.png
 /docs/figures/prompt/*time-profiles.png

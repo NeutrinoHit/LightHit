@@ -101,7 +101,8 @@ def test_shared_bin_budget_covers_all_spectral_units(kernel):
 
 
 def test_continuous_primary_rows_keep_glass_and_exact_cubic_orientation(kernel):
-    from lighthit.muon.track_first_primitive import build_track_first_rows,orientation_nodes
+    from lighthit.muon.track_first_primitive import build_track_first_rows
+    from lighthit.muon.track_first_atlas import orientation_nodes
     nodes,powers,matrix=orientation_nodes();look=np.array([.23,.61,np.sqrt(1-.23**2-.61**2)])
     kwargs=dict(rho_m=3.2,beta=1.,speed_m_per_ns=.299792458,u_edges_m=[3.2,3.6],tau_edges_ns=np.arange(0.,81.,1.))
     rows=build_track_first_rows(kernel,orientations=nodes,**kwargs)
@@ -115,8 +116,31 @@ def test_continuous_primary_rows_keep_glass_and_exact_cubic_orientation(kernel):
     assert direct.metadata['receiver_contract']['radius_m']==.216
 
 
+def test_atlas_at_its_grid_points_equals_the_direct_rows(kernel):
+    """At a radius node, on cell edges and time edges the atlas is the direct row (no interpolation left)."""
+    from lighthit.muon.track_first_atlas import build_track_first_atlas
+    from lighthit.muon.track_first_primitive import build_track_first_rows
+    x=np.array([1.,1.05,1.1]);y=np.arange(0.,24.1,.5)
+    atlas=build_track_first_atlas(kernel,radii_m=[3.2,3.3],x_edges=x,time_over_rho_edges=y,
+                                  beta=1.,speed_m_per_ns=.299792458)
+    look=np.array([.23,.61,np.sqrt(1-.23**2-.61**2)])
+    for rho in atlas.radii_m:
+        direct=build_track_first_rows(kernel,rho_m=rho,orientations=[look],beta=1.,speed_m_per_ns=.299792458,
+                                      u_edges_m=rho*x,tau_edges_ns=rho*y)[0]
+        # rho*y/rho may pass the last edge by roundoff: stop one edge before it
+        tau=rho*y[:-1]
+        for low,high in [(x[0],x[1]),(x[0],x[2]),(x[1],x[2])]:
+            expected=direct.query(rho*low,rho*high,tau)
+            actual=atlas.query(rho_m=rho,orientation=look,u_low_m=rho*low,u_high_m=rho*high,tau_edges_ns=tau)
+            np.testing.assert_allclose(actual.charge_pe,expected.charge_pe,rtol=1e-10)
+            np.testing.assert_allclose(actual.bins_pe,expected.bins_pe,rtol=1e-9,atol=1e-12*expected.charge_pe)
+            assert atlas.query_charge(rho_m=rho,orientation=look,u_low_m=rho*low,u_high_m=rho*high)==pytest.approx(
+                expected.charge_pe,rel=1e-10)
+
+
 def test_parallel_primary_cells_preserve_rows(kernel):
-    from lighthit.muon.track_first_primitive import build_track_first_rows,orientation_nodes
+    from lighthit.muon.track_first_primitive import build_track_first_rows
+    from lighthit.muon.track_first_atlas import orientation_nodes
     looks,_,_=orientation_nodes()
     options=dict(rho_m=3.2,orientations=looks,beta=1.,speed_m_per_ns=.299792458,
                  u_edges_m=[-.4,.1,.5],tau_edges_ns=np.arange(0.,81.,2.))

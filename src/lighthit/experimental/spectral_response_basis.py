@@ -34,7 +34,7 @@ class ResponseCubature:
         return model
 
     def validate_optics(self, kernel, *, recorded_contract=None):
-        from ..muon.track_first_primitive import track_first_optical_contract
+        from ..muon.optics_contract import track_first_optical_contract
         from ..muon.optics_contract import contract_matches
         actual,_=track_first_optical_contract(kernel)
         stored=self.metadata.get('optical_contract',recorded_contract)

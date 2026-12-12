@@ -26,6 +26,8 @@ documentation is not part of the PyPI package.
 | `shower-nodes.md` | option of the shower route: order 0 of an electromagnetic shower on axial vMF nodes instead of its steps; basis, projection, measurements |
 | `streamed-showers.md` | showers whose steps are not kept (`lighthit.streamed`): order 0, clock and emission cells filled step by step, the lighthit-g4 light sink, measurements |
 | `muon-route.md` | `lighthit.muon.MuonTransport`, end to end, and `muon-data.json` |
+| [muon-preview.md](muon-preview.md) | muon route: fluence atlas, preview of the scattered light and the choice of the OMs for the full solve; figures |
+| [muon-primary.md](muon-primary.md) | order 1 of the primary muon: polyline of the steps, order 1 of a straight piece, the finite-track atlas, the bound of dark pieces; figures |
 | [prompt.md](prompt.md) | orders 0 and 1 in physical time (`transport_prompt`): the steps, order 1 of one pencil in `tan(chi/2)`, the screen of the OMs and its measurement, figures |
 | [order1.md](order1.md) | order 1 through pencil groups: pencils of the elements, groups of one OM, glass-table lookup and time bins; formulas, errors, figures |
 | [order1-tables.md](order1-tables.md) | order-1 tables of the glass: rows, atlas, coarse time grid, geometry of the unit sphere and its band fold; errors, figures |
