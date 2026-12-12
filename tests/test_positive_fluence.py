@@ -3,7 +3,9 @@ import numpy as np
 import pytest
 
 pytest.importorskip("numba")
-from lighthit.muon.positive_fluence import PositiveFluenceAtlas, endpoint_histogram
+from lighthit.muon.positive_fluence import (
+    PositiveFluenceAtlas, cell_volumes_m3, endpoint_histogram, henyey_greenstein_cosine, path_weights,
+    photon_endpoints, scattered_direction, z_prefixes)
 
 
 def atlas(z_edges=None, profile=None):
@@ -87,3 +89,52 @@ def test_rejects_negative_density_and_preserves_roundtrip(tmp_path):
     with pytest.raises(ValueError, match='positive atlas'):
         PositiveFluenceAtlas(a.rho_edges_m, a.z_edges_m, a.beta_nodes,
                              a.density, a.sigma, {})
+
+
+@pytest.mark.parametrize('g', [0., .5, .9, -.4])
+def test_henyey_greenstein_mean_cosine_is_g(g):
+    # the mean of cos(theta) over u in (0, 1) by the midpoint rule
+    u = (np.arange(200000)+.5)/200000
+    mean = np.mean(np.vectorize(henyey_greenstein_cosine)(g, u))
+    np.testing.assert_allclose(mean, g, atol=2e-4)
+
+
+def test_scattered_direction_keeps_the_angle_and_the_unit_length():
+    rng = np.random.default_rng(5)
+    for s in np.vstack((rng.normal(size=(20, 3)), [[0., 0., 1.], [0., .1, -.995]])):
+        s = s/np.linalg.norm(s)
+        cos_theta, phi = rng.uniform(-1., 1.), rng.uniform(0., 2*np.pi)
+        new = np.array(scattered_direction(*s, cos_theta, phi))
+        np.testing.assert_allclose(np.linalg.norm(new), 1., atol=1e-14)
+        np.testing.assert_allclose(new @ s, cos_theta, atol=1e-14)
+
+
+def test_one_scattering_moves_the_endpoint_by_one_plus_g_mean_free_paths():
+    # first flight Exp(1) along z, second along a direction with <cos> = g
+    g = .9
+    xyz, scatterings, _ = photon_endpoints(200000, 1, 11, g)
+    assert np.all(scatterings == 1)
+    error = 4*xyz.std(axis=0)/np.sqrt(len(xyz))
+    assert np.all(np.abs(xyz.mean(axis=0)-[0., 0., 1+g]) < error)
+
+
+def test_path_weights_give_the_collision_mass_of_each_order():
+    # int Phi_1 dV = p/mu_t and int Phi_>=2 dV = sum_n>=2 p^n/mu_t = p^2/mu_a
+    albedo, extinction = .3, .1
+    absorption = extinction*(1-albedo)
+    _, first, _ = photon_endpoints(1000, 1, 1, .9)
+    np.testing.assert_allclose(path_weights(first, order=1, albedo=albedo, extinction_per_m=extinction),
+                               albedo/extinction)
+    _, scatterings, _ = photon_endpoints(400000, 2, 2, .9)
+    assert scatterings.min() == 2
+    w = path_weights(scatterings, order=2, albedo=albedo, extinction_per_m=extinction)
+    assert abs(w.mean()-albedo**2/absorption) < 4*w.std()/np.sqrt(len(w))
+
+
+def test_cell_volumes_and_prefixes():
+    rho, z = np.array([0., 1., 3.]), np.array([-1., 0., 2.])
+    np.testing.assert_allclose(cell_volumes_m3(rho, z), np.pi*np.array([[1., 2.], [8., 16.]]))
+    density = np.array([[1., 2.], [3., 4.]])
+    left, right = z_prefixes(density, z)
+    np.testing.assert_allclose(left[:, -1], right[:, 0])
+    np.testing.assert_allclose(left[:, -1], density @ np.diff(z))

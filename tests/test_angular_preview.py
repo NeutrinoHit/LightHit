@@ -6,24 +6,49 @@ import pytest
 
 pytest.importorskip('numba')
 from lighthit.muon.angular_preview import (
-    endpoint_directions, angular_histogram, cubic_response, query_angular_groups)
+    acceptance_polynomial, angular_histogram, axial_average, cubic_response, query_angular_groups)
 from lighthit.muon.positive_fluence import (
-    PositiveFluenceAtlas, universal_endpoints, endpoint_histogram)
+    PositiveFluenceAtlas, endpoint_histogram, photon_endpoints)
 
 
 @pytest.mark.parametrize('order', [1, 2])
 @pytest.mark.parametrize('g', [0., .9])
-def test_retaining_final_ray_preserves_paths_and_random_stream(order, g):
-    xyz, orders, directions = endpoint_directions(1000, order, 19, g)
-    old_xyz, old_orders = universal_endpoints(1000, order, 19, g)
-    np.testing.assert_array_equal(xyz, old_xyz)
-    np.testing.assert_array_equal(orders, old_orders)
+def test_final_rays_are_unit_vectors(order, g):
+    _, _, directions = photon_endpoints(1000, order, 19, g)
     np.testing.assert_allclose(np.linalg.norm(directions, axis=1), 1., atol=3e-15)
+
+
+def test_acceptance_polynomial_is_the_legendre_series():
+    alpha = np.array([2., -1., .5, .3])
+    polynomial = acceptance_polynomial(alpha)
+    c = np.linspace(-1., 1., 7)
+    legendre = sum(alpha[l]*(2*l+1)/(4*np.pi)*np.polynomial.legendre.Legendre.basis(l)(c) for l in range(4))
+    np.testing.assert_allclose(np.polynomial.polynomial.polyval(c, polynomial), legendre, rtol=1e-13)
+    with pytest.raises(ValueError, match='degree <= 3'):
+        acceptance_polynomial(np.ones(5))
+
+
+def test_axial_average_equals_the_mean_over_the_meridian():
+    # photons at random directions; their moments averaged over a rotation of the meridian
+    rng = np.random.default_rng(3)
+    rays = rng.normal(size=(50, 3)); rays /= np.linalg.norm(rays, axis=1)[:, None]
+    angles = np.linspace(0., 2*np.pi, 64, endpoint=False)
+    mean = np.zeros(10)
+    for angle in angles:
+        dr = np.cos(angle)*rays[:, 0]+np.sin(angle)*rays[:, 1]
+        dz = rays[:, 2]
+        mean += np.array([np.sum(dr**i*dz**j) for i, j in
+                          [(0, 0), (1, 0), (0, 1), (2, 0), (1, 1), (0, 2), (3, 0), (2, 1), (1, 2), (0, 3)]])
+    mean /= len(angles)
+    dz = rays[:, 2]
+    row = np.array([np.sum(rays[:, 0]**i*dz**j) for i, j in
+                    [(0, 0), (1, 0), (0, 1), (2, 0), (1, 1), (0, 2), (3, 0), (2, 1), (1, 2), (0, 3)]])
+    np.testing.assert_allclose(axial_average(row), mean, atol=1e-12)
 
 
 @pytest.mark.parametrize('cosine', [.7, 1.])
 def test_directional_histogram_preserves_scalar_counts_and_sampling_spread(cosine):
-    xyz, orders, directions = endpoint_directions(2000, 2, 21)
+    xyz, orders, directions = photon_endpoints(2000, 2, 21, .9)
     weights = .3**orders/.5**(orders-1)
     rho, z = np.linspace(0., 20., 17), np.linspace(-20., 20., 31)
     moments, squares = angular_histogram(xyz, directions, weights, cosine, 2., rho, z)

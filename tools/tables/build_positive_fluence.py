@@ -8,7 +8,7 @@ from time import perf_counter, process_time
 import numpy as np
 
 from lighthit.muon.positive_fluence import (
-    PositiveFluenceAtlas, universal_endpoints, endpoint_histogram)
+    PositiveFluenceAtlas, cell_volumes_m3, endpoint_histogram, path_weights, photon_endpoints)
 
 
 def main():
@@ -29,7 +29,7 @@ def main():
     if args.count < 100 or min(args.rho_bins, args.z_bins) < 8 or args.extent_m < 10:
         parser.error('invalid sampling/grid size')
     import numba
-    from lighthit.muon.angular_preview import endpoint_directions, angular_histogram
+    from lighthit.muon.angular_preview import angular_histogram
     if numba.get_num_threads() != 1:
         parser.error('NUMBA_NUM_THREADS=1 required')
     if args.template is not None:
@@ -62,26 +62,21 @@ def main():
                 or any(not np.array_equal(np.asarray(old.metadata['tables'][key]),value) for key,value in tables.items())):
             raise ValueError('completed preview has different inputs')
         print('REUSED',args.output,flush=True);return
-    volume = np.pi*np.diff(rho**2)[:, None]*np.diff(z)[None, :]
+    volume = cell_volumes_m3(rho, z)
     density = np.zeros((len(beta), 2, len(rho)-1, len(z)-1))
     sigma = np.zeros_like(density)
     angular = None if args.scalar_only else np.zeros(density.shape+(10,))
     rows = []
     # Compile before timing sampling and binning.
-    sample, _ = universal_endpoints(4, 1, 0, g)
+    sample, _, _ = photon_endpoints(4, 1, 0, g)
     endpoint_histogram(sample, np.ones(4), .75, 1., rho, z)
     began, cpu = perf_counter(), process_time()
     for kind, order in enumerate((1, 2)):
-        if angular is None:
-            xyz, n = universal_endpoints(args.count, order, args.seed+kind, g)
-            directions = None
-        else:
-            xyz, n, directions = endpoint_directions(args.count, order, args.seed+kind, g)
-        proposal = np.ones(args.count) if order == 1 else .5**(n-1)
+        xyz, n, directions = photon_endpoints(args.count, order, args.seed+kind, g)
         for lam in range(len(tables['wavelength_nm'])):
             mut = tables['mut'][lam]
             p = tables['mus'][lam]/mut
-            weights = p**n/(mut*proposal)
+            weights = path_weights(n, order=order, albedo=p, extinction_per_m=mut)
             for ib, b in enumerate(beta):
                 cosine = 1/(b*tables['phase_index'][lam])
                 if cosine >= 1:
