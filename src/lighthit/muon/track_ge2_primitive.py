@@ -135,8 +135,8 @@ def cone_point_evaluator(bundle, *, impact_m, look, alpha, wavelength_nm,
     if backend not in ('generic','fused-looks'):raise ValueError('unknown cone backend')
     if near_field and backend!='fused-looks':raise ValueError('near_field requires the fused-looks backend')
     if backend=='fused-looks':
-        from .._directional_numba import _start_norm_table
-        norm=_start_norm_table(int(bundle['acceptance_degree']))
+        from .._directional_numba import wigner_start_norms
+        norm=wigner_start_norms(int(bundle['acceptance_degree']))
     else:
         frame=AxisFrame(np.zeros(3),np.array([0.,0.,1.]),np.array([1.,0.,0.]),np.array([0.,1.,0.]))
         kept,degrees=channel_index(degree,0)
@@ -655,7 +655,7 @@ def _charge_pairs(rho,looks,a,b,density,nodes,edge_offsets,panel_offsets,edges,c
     return output
 
 
-from .._directional_numba import _wigner_into as _ge2_wigner, _harmonics_into as _ge2_detector_harmonics
+from .._directional_numba import wigner_d_into as _ge2_wigner, real_harmonics_into as _ge2_detector_harmonics
 
 
 @_ge2_njit(cache=True,nogil=True)
