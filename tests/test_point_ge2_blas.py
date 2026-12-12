@@ -6,15 +6,15 @@ from lighthit.axial_source import AxisFrame
 from lighthit.axial_fast import harmonic_layout
 from lighthit.muon.point_ge2 import apply_point_spectral
 import lighthit.muon.point_ge2_blas as blas
-from lighthit.muon.point_ge2_blas import apply_point_spectral_blas, _coefficient_matrix
+from lighthit.muon.point_ge2_blas import apply_point_spectral_blas, coefficient_matrix
 from lighthit.readout import inverse_bins
 from collections import OrderedDict
 
 
 def clear_matrix_cache():
     """Empty the persistent coefficient-matrix cache."""
-    blas._MATRIX_CACHE.clear()
-    blas._MATRIX_CACHE_BYTES = 0
+    blas._matrix_cache.clear()
+    blas._matrix_cache_bytes = 0
 
 
 def _case(degree=6, m=4, detector_degree=3, strided=False):
@@ -82,7 +82,7 @@ def test_mutable_pack_and_readonly_view_observe_mutation():
     clear_matrix_cache()
     args = _case()
     first = apply_point_spectral_blas(*args, block_size=11)
-    assert len(blas._MATRIX_CACHE) == 0
+    assert len(blas._matrix_cache) == 0
     args[0]['coefficients'] *= 1.3
     second = apply_point_spectral_blas(*args, block_size=11)
     _check(apply_point_spectral(*args), second)
@@ -91,7 +91,7 @@ def test_mutable_pack_and_readonly_view_observe_mutation():
     view.flags.writeable = False
     args[0]['coefficients'] = view
     third = apply_point_spectral_blas(*args, block_size=11)
-    assert len(blas._MATRIX_CACHE) == 0
+    assert len(blas._matrix_cache) == 0
     view.base[...] *= 2.
     fourth = apply_point_spectral_blas(*args, block_size=11)
     _check(third*2., fourth)
@@ -103,16 +103,16 @@ def test_readonly_cache_bounded_and_distinguishes_pack_layouts(monkeypatch):
     args = _case()
     co = args[0]['coefficients']
     co.flags.writeable = False
-    one = _coefficient_matrix(co, 0, 0, OrderedDict())
-    assert _coefficient_matrix(co.view(), 0, 0, OrderedDict()) is one
+    one = coefficient_matrix(co, 0, 0, OrderedDict())
+    assert coefficient_matrix(co.view(), 0, 0, OrderedDict()) is one
     limit = one.nbytes*2
-    monkeypatch.setattr(module, '_MATRIX_CACHE_LIMIT', limit)
+    monkeypatch.setattr(module, 'MATRIX_CACHE_BYTES', limit)
     for band in range(3):
-        _coefficient_matrix(co, band, 1, OrderedDict())
-    assert blas._MATRIX_CACHE_BYTES <= limit
+        coefficient_matrix(co, band, 1, OrderedDict())
+    assert blas._matrix_cache_bytes <= limit
     other = np.array(co*3)
     other.flags.writeable = False
-    three = _coefficient_matrix(other, 0, 0, OrderedDict())
+    three = coefficient_matrix(other, 0, 0, OrderedDict())
     np.testing.assert_array_equal(three[:, 0::2], other[0, 0].reshape(-1, 11).real)
     np.testing.assert_array_equal(three[:, 1::2], other[0, 0].reshape(-1, 11).imag)
     clear_matrix_cache()
@@ -211,3 +211,95 @@ def test_greedy_skip_matches_sequential_choice():
                         used += charge; expected[n] = True
             np.testing.assert_array_equal(skip[:, j], expected)
             assert omitted[j] == used/3.
+
+
+def numpy_operator(bundle, frame, points_m, angular, times_ns, receivers_m, looks, alpha, out_scale, *,
+                   azimuthal_degree, radial_window_m=(3., 300.)):
+    r"""The operator of the module docstring of :mod:`lighthit.muon.point_ge2_blas` as a plain sum.
+
+    .. math::
+        G_j(\omega) = \sum_{p,b} s_{bj}\frac{e^{-\mu_{a,b} r}}{4\pi r^2}e^{i\omega(t_p + r/v_b)}
+        \sum_{\ell,\kappa} W_{\ell\kappa} \sum_q c^{(q)}_{b i \ell\kappa}(\omega)\tau^{3-q},
+
+    with the geometry, harmonics and rotation rows of :mod:`lighthit.rotation` and
+    :func:`lighthit.axial_source.real_spherical_harmonics` (numpy, not the Numba helpers).
+    """
+    from lighthit.axial_source import real_spherical_harmonics
+    from lighthit.rotation import components_in_frame, pair_frame, real_rotation_rows
+    degree, detector_degree = int(bundle['degree']), int(bundle['acceptance_degree'])
+    max_m = min(degree, azimuthal_degree)
+    starts = harmonic_layout(degree, max_m).degree_start
+    omega, log_r = bundle['omega'], bundle['log_r']
+    points = frame.rotate(points_m - frame.centre_m)
+    receivers = frame.rotate(receivers_m - frame.centre_m)
+    axes = frame.rotate(looks)
+    result = np.zeros((len(omega), len(receivers)), complex)
+    for j in range(len(receivers)):
+        for p in range(len(points)):
+            difference = receivers[j] - points[p]
+            radius = float(np.linalg.norm(difference))
+            if radius < radial_window_m[0] or radius > radial_window_m[1]:
+                continue
+            separation = pair_frame(difference[None])
+            axis = components_in_frame(axes[j][None], separation.cos_theta, separation.phi)
+            harmonics = real_spherical_harmonics(detector_degree, axis)[0]
+            rows = real_rotation_rows(degree, max_out=detector_degree, max_in=max_m,
+                                      cos_theta=separation.cos_theta, phi=separation.phi)[0]
+            interval = min(max(np.searchsorted(log_r, np.log(radius), side='right') - 1, 0), len(log_r) - 2)
+            tau = np.log(radius) - log_r[interval]
+            for band in range(len(bundle['absorption'])):
+                spectrum = np.zeros(len(omega), complex)
+                for ell in range(degree + 1):
+                    keep = min(ell, max_m)
+                    source = np.zeros(2 * max_m + 1)
+                    source[max_m - keep:max_m + keep + 1] = angular[band, p, starts[ell]:starts[ell + 1]]
+                    turned = rows[ell] @ source
+                    for kappa, (out_degree, mu) in enumerate(zip(bundle['pair_lambda'], bundle['pair_mu'])):
+                        centre = out_degree * out_degree + out_degree
+                        weight = alpha[out_degree] * harmonics[centre + mu] * turned[detector_degree + mu]
+                        if mu:
+                            weight += alpha[out_degree] * harmonics[centre - mu] * turned[detector_degree - mu]
+                        cubic = bundle['coefficients'][band, interval, ell, kappa]
+                        spectrum += weight * sum(cubic[q] * tau ** (3 - q) for q in range(4))
+                delay = radius / bundle['speed'][band] if bundle['phase'] == 'flight' else 0.
+                result[:, j] += (out_scale[band, j] * np.exp(-bundle['absorption'][band] * radius)
+                                 / (4 * np.pi * radius ** 2) * np.exp(1j * omega * (times_ns[p] + delay))
+                                 * spectrum)
+    return result
+
+
+@pytest.mark.parametrize('flight', [False, True])
+@pytest.mark.parametrize('degree,m,out', [(4, 0, 2), (6, 3, 3), (3, 4, 1)])
+def test_blas_equals_the_plain_sum_of_the_formula(flight, degree, m, out):
+    args = _case(degree, m, out)
+    args[0]['phase'] = 'flight' if flight else 'absolute'
+    args[0]['coefficients'] = args[0]['coefficients'].astype(complex)
+    expected = numpy_operator(*args, azimuthal_degree=m)
+    _check(expected, apply_point_spectral_blas(*args, azimuthal_degree=m, block_size=5))
+
+
+def test_isotropic_point_with_constant_coefficients_is_the_attenuated_inverse_square():
+    r"""An isotropic source, :math:`S_{00} = \sqrt{4\pi}`, an isotropic OM, :math:`\alpha_0 = \sqrt{4\pi}`,
+    and the coefficient of :math:`\tau^0` equal to 1: :math:`W = \alpha_0 Y_{00} S_{00} = \sqrt{4\pi}`
+    with :math:`Y_{00} = 1/\sqrt{4\pi}`, so
+
+    .. math:: G_j(\omega) = \sqrt{4\pi}\, s\, \frac{e^{-\mu_a r}}{4\pi r^2}\, e^{i\omega(t + r/v)} .
+    """
+    omega = np.linspace(0., 1.2, 7)
+    log_r = np.log([3., 10., 30., 100., 300.])
+    coefficients = np.zeros((1, len(log_r) - 1, 1, 1, 4, len(omega)), complex)
+    coefficients[..., 3, :] = 1.
+    bundle = dict(degree=0, acceptance_degree=0, omega=omega, log_r=log_r, pair_lambda=np.array([0]),
+                  pair_mu=np.array([0]), coefficients=coefficients, absorption=np.array([.04]),
+                  speed=np.array([.22]), phase='flight')
+    frame = AxisFrame(np.zeros(3), np.array([0., 0., 1.]), np.array([1., 0., 0.]), np.array([0., 1., 0.]))
+    radius = np.array([4., 12.5, 70., 250.])
+    receivers = np.column_stack((radius, np.zeros((len(radius), 2))))
+    root = np.sqrt(4 * np.pi)
+    scale = 2.0
+    actual = apply_point_spectral_blas(bundle, frame, np.zeros((1, 3)), np.full((1, 1, 1), root),
+                                       np.array([5.]), receivers, np.tile([0., 0., 1.], (len(radius), 1)),
+                                       np.array([root]), np.full((1, len(radius)), scale), azimuthal_degree=0)
+    expected = (root * scale * np.exp(-.04 * radius) / (4 * np.pi * radius ** 2)
+                * np.exp(1j * omega[:, None] * (5. + radius / .22)))
+    _check(expected, actual)
