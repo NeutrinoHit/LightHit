@@ -1,0 +1,185 @@
+# The secondaries of a muon
+
+Most charged steps of a Geant4 muon are not its own. The 200 GeV muon of the
+notebook below leaves 22 954 steps over 110 m of water: 4289 of the muon,
+18 665 of 3872 families of secondaries (delta electrons, the showers of its
+bremsstrahlung photons and pairs, hadronic and decay products). The muon
+route (`muon-route.md`, fine evaluation) groups them into packets and
+computes order 1 and orders >= 2 packet by packet. Three modules do it:
+
+| Step | Module | What it gives |
+|---|---|---|
+| packets | `muon/muon_packets.py` | the steps grouped by ancestry, every step exactly once |
+| order 1 | `muon/secondary_first.py` | order 1 of every packet by the grouped order-1 algorithm, summed |
+| source of orders >= 2 | `muon/joint_source.py` | the steps of a packet in sparse cells with the exact moments of their Cherenkov cones |
+
+The formulas of every step are in the module docstrings (Why, Notation,
+Method). Tests: `tests/test_muon_packets.py`, `tests/test_secondary_first.py`,
+`tests/test_muon_axial_first.py`, `tests/test_packet_skip.py`,
+`tests/test_joint_source.py`, `tests/test_figures_muon_secondaries.py`.
+
+```mermaid
+flowchart LR
+    S["steps of the event<br/>and their families"] --> P["packets<br/>primary, shower, general,<br/>late, soft, unknown"]
+    P --> R["route: showers and general<br/>from 1 GeV stay,<br/>the rest in 100 m pieces"]
+    R --> F["order 1<br/>one grouped call<br/>per packet and unit"]
+    P --> J["joint source per packet<br/>cells in z, mu, tau, x, y<br/>cone moments per band"]
+    J --> G["orders >= 2<br/>point Green function<br/>(point_ge2_blas)"]
+```
+
+## Packets
+
+`partition_muon(elements, ancestry, primary_uid=..., config=PacketConfig())`
+takes the family of every step (the daughter of the muon it descends from,
+`lighthit.streamed.particle_ancestry`) and the roots of the families:
+
+1. the axis of the muon, the light-weighted mean direction of its steps, and
+   `z` of every step along it; the muon's steps are the packet `primary`;
+2. a family missing from the table is one packet `unknown`;
+3. steps later than `prompt_delay_ns` = 10 ns after the light cone of their
+   root, `d = t - t_f - |m - x_f|/c`, form `late` packets of their family,
+   one per `late_cell_ns` = 20 ns of `d`;
+4. a family whose root is e+-, gamma, not made by a nuclear process and of at
+   least `shower_energy_GeV` = 0.1 GeV is one `shower` (a compact
+   quasi-shower); a softer electromagnetic family goes to the soft halo; any
+   other family is one `general` packet;
+5. the soft steps are grouped in cells of `soft_cell_m` = 5 m along the muon
+   and 20 ns after its front, `t - t_0 - z/c`, one packet `soft` per cell;
+6. every step is checked to be in exactly one packet.
+
+A packet keeps the original steps: positions, directions, velocities,
+clocks and light. The four scales are settings of the route, not
+measurements (see "Numbers to measure"); `shower_energy_GeV` equals
+`StreamPlan.of(soft_family_GeV=0.1)`, so the soft halo of a streamed muon
+is the soft groups here. In the notebook the event gives 42 packets: the
+primary, 19 showers (the largest from a 2.4 GeV root, 2349 steps) and 22
+soft groups; it has no hadronic, late or unknown family.
+
+For order 1 the route (`first_source='axial'`) regroups the packets
+(`axial_packets`): the shower and general packets whose root has at least
+`first_axial_family_GeV` = 1 GeV stay, every other secondary step is cut
+into pieces of `first_axial_m` = 100 m along the muon (`axial_pieces`).
+The reasons and measurements are in `route-speed.md`. In the notebook this
+leaves 2 showers and 2 pieces.
+
+## Order 1
+
+`evaluate_secondary_first(kernel, full_source, packets, receiver_indices,
+time_origin_ns, ...)` computes, per packet `p` and unit `u` of bands (one
+per band, or with `fuse_bands` a fused unit of the steps above threshold in
+every band followed by one unit per band for the others):
+
+    E_pu   steps of p that emit in u, cone frozen at n_u
+    J_pu = {j : |x_j - c_pu| - r_pu <= R}       OMs within R of the support sphere
+    eps_pu = sum_{b in u} (eps/B) C0(E_pu) / C0_b
+    q1 = sum_p sum_u q1_pu                      grouped prompt.order1 at J_pu
+
+`C0_b` is the light `c0` of all steps above threshold at node `b`, the
+muon's included. The packets are disjoint and a step emits in band `b` in
+exactly one unit holding `b`, so the budgets of the secondaries add to at
+most `eps` (`test_budgets_of_the_parts_add_to_at_most_epsilon`); the support
+sphere holds every point of every chord
+(`test_the_support_sphere_holds_every_point_of_every_chord`). A packet alone
+gives exactly the `prompt.order1` of its steps
+(`test_one_packet_equals_prompt_order1_of_its_steps`, bit for bit).
+
+The time budget of a band in the grouped algorithm adds `1e-3 |Q_j| / B`
+(`receiver_prompt.COMMON_CHARGE_BUDGET`), `Q_j` the last full-spectrum
+charge of OM `j` stored on the kernel (`kernel._first_entry_common_charge`).
+Every packet has its own `Q_pj`, zero at its first unit: its fused unit sets
+it and its band units read it; without fusion it stays 0. After the call the
+kernel keeps the array of the last packet. DN decided that the band budget
+will take `Q` from the same call in the final pass; until then this is the
+behaviour the golden outputs record.
+
+With `skip_epsilon > 0` (`first_source='packets'`, the default of
+`JointMuonConfig` but not of `MuonTransport`) weak packets are left out
+under a certified bound (`muon/packet_skip.py`): unit by unit, the packets
+with the largest bounds covering `skip_seed_fraction` of the sum of the
+bounds of an OM are computed first, others are left out while the sum of
+their bounds stays below `skip_epsilon` times that computed charge.
+
+Accuracy: on 4 OMs of the 1 TeV muon, the packets reproduce the order 1 of
+the secondaries computed element by element within 0.68 % in charge and
+1.35 % in bin L1 (`experiments/ideas/muon-packets.toml`, measured with the
+former per-node packet sum `order1_packets`). The grouping itself converges:
+`route-speed.md`, "Order 1 converged in the grouping itself".
+
+## Joint source of orders >= 2
+
+`compile_joint_source(source, wavelength_nm, phase_index, z_step_m=...,
+mu_step=..., tau_step_ns=..., transverse_step_m=..., degree=...,
+azimuthal_degree=...)`:
+
+1. the steps with `beta n_max > 1` and `c0 > 0`, and the frame of the packet
+   (`AxisFrame.of`, the principal axis of its light);
+2. two Gauss-Legendre nodes on every chord (`CHORD_ORDER`): exact light,
+   centroid and covariance of a step that emits uniformly along its chord;
+3. cells of `(xi_z, u'_z, tau, xi_x, xi_y)` in the frame, the nearest
+   integer of each over its step, `tau = t - t_ref - xi_z/c`; the route
+   uses 0.25 m, one cosine cell (`mu_step` = 2.01 > 2), 0.5 ns and 0.1 m
+   (`JointMuonConfig`);
+4. the `c0`-weighted centroid of every cell, its clock, the covariance of its
+   position and the variance of its `tau` (recorded and left unused);
+5. per wavelength node `b` the light and the moments of the cones of its
+   nodes,
+
+       Y_b = w_q max(0, c0 + c2/n_b^2)/lambda_b^2  [beta n_b > 1]
+       A_b,lm = sum Y_b P_l(1/(beta n_b)) Y_lm(u'),
+
+   exact by the Funk-Hecke theorem for a cone uniform in azimuth,
+   `l <= degree`, `|m| <= azimuthal_degree`;
+6. the points `c + R^T xi_k` and clocks of the cells.
+
+Exact: the light of every node and band with its own threshold, and its
+angular moments at its own direction and cone; the cosine cells are labels.
+Binned: positions and clocks are moved to the centroids of their cells.
+Tests: one step gives `Y P_l(1/(beta n)) Y_lm(u)` above the threshold and 0
+below it; the sum over the cells keeps the light of every band; two nodes
+give the centroid and the variance `l^2/12` of a step; the compiled kernels
+equal the numpy sum. On the OM response, one 1 TeV shower packet with cells
+of 0.25, 0.5 and 1 in `z` and `tau` gives L1 of the bright OMs 3.4 %, 4.1 %
+and 5.0 % against direct point sources
+(`experiments/ideas/joint-source-ge2.toml`).
+
+## Step by step
+
+`notebooks/muon_secondaries.ipynb` runs the steps on a Geant4 muon of 200 GeV
+(`lighthit-g4`) in the synthetic water of `direct_ring.example_kernel`, with
+order-1 tables of the glass built in the notebook (16 OMs from 5 to 40 m;
+about 15 s), and draws them with `lighthit.figures.muon_secondaries`. Its
+figures (`scripts/figures.py muon_secondaries`):
+
+| Step | Figure |
+|---|---|
+| packets along the muon | ![](figures/muon_secondaries/01-packets-along-track.png) |
+| time after the front | ![](figures/muon_secondaries/02-packet-delays.png) |
+| order 1 per packet | ![](figures/muon_secondaries/03-order1-per-packet.png) |
+| one call against the sum of the packets | ![](figures/muon_secondaries/04-order1-sum-over-packets.png) |
+| joint source cells | ![](figures/muon_secondaries/05-joint-source-cells.png) |
+| cone moments of the cells | ![](figures/muon_secondaries/06-joint-source-moments.png) |
+
+In the notebook one call on the 41 secondary packets and the sum of one call
+per packet agree within 2.4e-15 relative on every OM; the 4698 chord nodes
+of the largest shower become 98 cells, with the light of every band kept.
+
+## Numbers to measure
+
+Derived in the docstrings of their constants: `CHORD_ORDER` (exact moments
+of a uniform step), `FRAME_ROUNDOFF`, `CERTIFICATE_ROUNDOFF` (two orders of a
+sum of packets), `SMALLEST_AXIS_NORM` (a guard against cancelling steps).
+The numbers below are settings that no measurement fixes yet; each keeps its
+value until it is done, and a new value is taken only if the golden cases
+stay bit for bit or are recorded again with DN's consent.
+
+| Number | Where | Measurement |
+|---|---|---|
+| `PacketConfig.shower_energy_GeV` = 0.1 | `muon_packets.py` | orders 1 and >= 2 of the secondaries of the golden muons with 0.03, 0.1, 0.3, 1 GeV against packets of single families (`JointMuonConfig` must pass a `PacketConfig` to `partition_muon` first); keep the same value as `StreamPlan.of(soft_family_GeV)` |
+| `PacketConfig.soft_cell_m` = 5 | `muon_packets.py` | `scripts/shower_basis/probe_muon_packets.py --soft-cell` 2.5, 5, 10, 20 (order 1 against the element-by-element sum) and `probe_joint_ge2.py` on the soft packets (orders >= 2) |
+| `PacketConfig.prompt_delay_ns` = 10, `late_cell_ns` = 20 | `muon_packets.py` | the same on a stopping muon with decay electrons (`muon-stopping-steps.npz` of the experiments bundle): order 1 and bins of the late light with 5-40 ns |
+| `radius_m` = 400 (`JointMuonConfig.prompt_radius_m`) | `secondary_first.py`, `joint_muon.py` | order 1 of the packets beyond `R` at every OM of the golden muons, `R` from 100 m to the reach of the order-1 tables |
+| `skip_seed_fraction` = 0.5 | `secondary_first.py`, `joint_muon.py` | time and computed pairs over 0.1-0.9 on the golden muons with `first_source='packets'` (the certificate holds for any value) |
+| `chunk` = 4096 | `joint_source.py` | time of `compile_joint_source` over 512-65536 on the largest packets of the golden muons (results do not depend on it) |
+| `max_payload_bytes` = 512 MiB | `joint_source.py` | the largest payload of the packets of the golden muons and of a 10 TeV muon against the memory of the machine |
+
+Classes and calls of the modules: [diagrams/muon.md](diagrams/muon.md).

@@ -140,7 +140,8 @@ the steps (cProfile of the route before the batched atlas queries) 2051 s and 19
    * **Secondaries** (`muon/muon_packets.py`): steps are partitioned by family:
      delayed emission (> 10 ns after the root's light-cone time) into 20 ns
      packets; e+-/gamma above 0.1 GeV (not nuclear) into showers; softer EM into
-     5 m x 20 ns packets; other particles separately.
+     5 m x 20 ns packets; other particles separately. The steps, formulas,
+     tests and figures of the secondaries: `muon-secondaries.md`.
      * Order 1 (`muon/secondary_first.py`): the grouped physical-time solver
        with fused bands (`first_prompt`: the grouped solver settings).
        With `first_source='packets'` (before 2026-11-27) one call per

@@ -27,6 +27,7 @@ documentation is not part of the PyPI package.
 | `streamed-showers.md` | showers whose steps are not kept (`lighthit.streamed`): order 0, clock and emission cells filled step by step, the lighthit-g4 light sink, measurements |
 | `muon-route.md` | `lighthit.muon.MuonTransport`, end to end, and `muon-data.json` |
 | [muon-primary.md](muon-primary.md) | order 1 of the primary muon: polyline of the steps, order 1 of a straight piece, the finite-track atlas, the bound of dark pieces; figures |
+| [muon-secondaries.md](muon-secondaries.md) | the secondaries of a muon: packets by ancestry, order 1 per packet, the joint source of orders >= 2 with exact cone moments; figures |
 | [prompt.md](prompt.md) | orders 0 and 1 in physical time (`transport_prompt`): the steps, order 1 of one pencil in `tan(chi/2)`, the screen of the OMs and its measurement, figures |
 | [order1.md](order1.md) | order 1 through pencil groups: pencils of the elements, groups of one OM, glass-table lookup and time bins; formulas, errors, figures |
 | [order1-tables.md](order1-tables.md) | order-1 tables of the glass: rows, atlas, coarse time grid, geometry of the unit sphere and its band fold; errors, figures |
