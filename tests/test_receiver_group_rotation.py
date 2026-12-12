@@ -1,7 +1,7 @@
 """Receiver-frame moments reproduce direct cubic acceptance mixtures."""
 import numpy as np
 
-from lighthit._receiver_first_groups import EXPONENTS,rotate_weights_into
+from lighthit._receiver_acceptance_moments import EXPONENTS,rotate_weights_into
 from lighthit.receiver_first_fold import acceptance_moment_weights
 
 

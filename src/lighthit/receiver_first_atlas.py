@@ -27,7 +27,7 @@ def _normal_rule(order):
 
 @lru_cache(maxsize=8)
 def _theta_rule(minimum,ratio):
-    from ._receiver_first_groups import build_theta_thresholds,build_theta_bit_lut
+    from ._receiver_angle_cells import build_theta_thresholds,build_theta_bit_lut
     step=math.log1p(ratio);bins=2+int(math.log(math.pi/minimum)/step)
     thresholds=build_theta_thresholds(minimum,step,bins)
     lut,first=build_theta_bit_lut(minimum,thresholds)
@@ -307,8 +307,9 @@ class FirstEntryAtlas:
         t=self.tables
         from .receiver_time import quadratic_rule
         if quadratic_time:
-            sinh_u,A,B,tv,valid=quadratic_rule(self.config.time_nodes,self.metadata['time_u_max'])
-            if not valid:raise ValueError('quadratic time panels are not monotone; use exact CDF lookup')
+            panels=quadratic_rule(self.config.time_nodes,self.metadata['time_u_max'])
+            sinh_u,A,B,tv=panels.sinh_u,panels.linear,panels.quadratic,panels.total_variation
+            if not panels.monotone:raise ValueError('quadratic time panels are not monotone; use exact CDF lookup')
         else:sinh_u=A=B=tv=np.empty(0)
         log_radii=np.log(self.radii_m)
         layout=self._time_layout(radii,angles,clocks,spreads,edges,log_radii,_prepared) if contiguous_time and len(edges) else None
@@ -358,8 +359,9 @@ class FirstEntryAtlas:
         geometry_count=0 if representatives is None else len(representatives)
         geometry_ids=None if geometry_count==0 else pencils['_first_entry_geometry_ids']
         if radial_only:
-            from ._receiver_radial_rule import inverse_angle_rule,GAUSS_TAU,GAUSS_WEIGHTS
-            nodes,weights=inverse_angle_rule(GAUSS_TAU,GAUSS_WEIGHTS)
+            from ._receiver_screening import inverse_angle_rule,GAUSS_ETA,GAUSS_WEIGHTS
+            rule=inverse_angle_rule(eta=GAUSS_ETA,weight=GAUSS_WEIGHTS)
+            nodes,weights=rule.tangent,rule.weighted_sec2
         # pencils outside the radial range of the atlases that will read the groups are skipped
         r_min,r_max=(float(self.radii_m[0]),float(self.radii_m[-1])) if radius_range is None else map(float,radius_range)
         try:
@@ -384,10 +386,10 @@ class FirstEntryAtlas:
                 radius_range=radius_range)
             metadata['radial_refined']=True
             return groups,metadata
-        return groups,dict(groups=len(groups[0]),source_pencils=len(pencils['w0']),
+        return groups,dict(groups=len(groups.radii),source_pencils=len(pencils['w0']),
                        cached_emission_geometries=geometry_count,
-                       covariance_samples=int(groups[5]),covariance_order=int(covariance_order),
-                       pencils_inside_glass=int(groups[6]),pencils_outside_atlas=int(groups[7]),
+                       covariance_samples=int(groups.shape_samples),covariance_order=int(covariance_order),
+                       pencils_inside_glass=int(groups.inside),pencils_outside_atlas=int(groups.outside),
                        receiver_reference='first-entry',covariance_rule='finite radial two-node' if radial_only else 'positive tangent cubature')
 
     def validate(self,*,tables,surface,g,receiver=0):

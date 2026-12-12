@@ -1,14 +1,17 @@
-r"""Two angles in place of the Gaussian angular spread of a pencil group, for screening.
+r"""Screening: the order-1 charge of many OMs on coarse groups, two angles per wide group.
 
 Why
 ---
-A pencil group seen from an OM has a mean angle :math:`\theta` to the OM
-direction and an angular spread (the spread of its directions and of its
-positions seen from the distance :math:`r`). The detailed order 1 integrates
-the spread with a 3 x 3 Gauss-Hermite cubature in the plane of the angles
-(:func:`lighthit._receiver_first_groups.pencil_groups`). The screening pass,
-which only decides which OMs get the detailed pass, uses two angles with
-weights instead: two lookups per group in place of nine.
+A shower or muon route first screens the OMs: a cheap order-1 charge of every
+OM decides which ones get the detailed pass. The screening groups the
+pencils of one OM (:func:`lighthit._receiver_first_groups.pencil_groups`
+with ``radial_only``) on one clock cell and reads only the charge tables
+(:func:`screen_batch`). A group seen from an OM has a mean angle
+:math:`\theta` to the OM direction and an angular spread (the spread of its
+directions and of its positions seen from the distance :math:`r`). The
+detailed order 1 integrates the spread with a 3 x 3 Gauss-Hermite cubature
+in the plane of the angles; the screening uses two angles with weights
+instead (:func:`radial_rule`): two lookups per group in place of nine.
 
 Notation
 --------
@@ -29,6 +32,9 @@ symbol                   name in the code               unit
                          + \alpha^2}`
 :math:`p_i,\ \theta_i`   weights and angles of the      1, rad
                          two nodes
+:math:`\eta`             ``eta``, angle of the          rad
+                         substitution
+                         :math:`t = s_0\tan\eta`
 =======================  =============================  ======================
 
 Method
@@ -61,9 +67,9 @@ the measure :math:`d\nu = dP/\rho`.
    :math:`m_2 = \langle\rho\rangle/\nu_0` and
    :math:`m_3 = \langle\rho^2\rangle/\nu_0`.
 2. **Integral over** :math:`t` (:func:`inverse_angle_rule`): with
-   :math:`t = s_0 \tan\tau`, :math:`s_0 = (2(\sigma_u^2 + \sigma_v^2) + u^2
+   :math:`t = s_0 \tan\eta`, :math:`s_0 = (2(\sigma_u^2 + \sigma_v^2) + u^2
    + v^2 + \alpha^2)^{-1/2}`, the integrals run over
-   :math:`\tau \in [0, \pi/2]` with a 48-point Gauss-Legendre rule.
+   :math:`\eta \in [0, \pi/2]` with a 48-point Gauss-Legendre rule.
 3. **Two nodes**: the Gauss rule of :math:`\nu` with two nodes
    :math:`\rho_\pm` is exact for polynomials of degree 3 in :math:`\rho`. Its
    nodes are the roots of
@@ -77,6 +83,8 @@ the measure :math:`d\nu = dP/\rho`.
 4. **Photon weights**: :math:`dP = \rho\, d\nu`, so the nodes carry
    :math:`p_\pm = \nu_0 w_\pm \rho_\pm` of the photons, and their angles are
    :math:`\theta_\pm = \sqrt{\rho_\pm^2 - \alpha^2}`.
+5. **Batch** (:func:`screen_batch`): for every OM its groups and their
+   charge, in one compiled loop over the OMs.
 
 The rule is exact for the mean of any :math:`f(\theta)` with
 :math:`f\rho` a polynomial of degree 3 in :math:`\rho`; in particular
@@ -88,34 +96,39 @@ are changed; the OM kernel itself is not regularised.
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 from typing import NamedTuple
 
 import numpy as np
 from numba import njit
 
-#: Nodes of the Gauss-Legendre rule in :math:`t`. With 48 nodes the mean of
+# the groups call radial_rule and screen_batch calls the groups: both modules
+# import each other as modules, so either may be imported first
+from . import _receiver_first_groups as first_groups
+
+#: Nodes of the Gauss-Legendre rule in :math:`\eta`. With 48 nodes the mean of
 #: :math:`1/\rho` of an isotropic Gaussian agrees with its closed form
 #: :math:`\sqrt{\pi/2}\,\mathrm{erfcx}(\alpha/\sqrt2\sigma)/\sigma` to 2e-8
 #: (``tests/test_receiver_radial_rule.py``).
 INVERSE_ANGLE_NODES = 48
 
 _LEGENDRE_NODES, _LEGENDRE_WEIGHTS = np.polynomial.legendre.leggauss(INVERSE_ANGLE_NODES)
-#: Nodes :math:`\tau_k` of the Gauss-Legendre rule mapped to [0, pi/2].
-GAUSS_TAU = 0.25 * math.pi * (_LEGENDRE_NODES + 1.0)
-#: Weights of the nodes :math:`\tau_k`.
+#: Nodes :math:`\eta_k` of the Gauss-Legendre rule mapped to [0, pi/2].
+GAUSS_ETA = 0.25 * math.pi * (_LEGENDRE_NODES + 1.0)
+#: Weights of the nodes :math:`\eta_k`.
 GAUSS_WEIGHTS = 0.25 * math.pi * _LEGENDRE_WEIGHTS
 
 
 class InverseAngleRule(NamedTuple):
-    r"""The rule in :math:`t = s_0\tan\tau` without the factor :math:`s_0`.
+    r"""The rule in :math:`t = s_0\tan\eta` without the factor :math:`s_0`.
 
     Attributes
     ----------
     tangent : (K,) array
-        :math:`\tan\tau_k`.
+        :math:`\tan\eta_k`.
     weighted_sec2 : (K,) array
-        :math:`w_k (1 + \tan^2\tau_k)`, the weight with
-        :math:`dt/d\tau = s_0\sec^2\tau`.
+        :math:`w_k (1 + \tan^2\eta_k)`, the weight with
+        :math:`dt/d\eta = s_0\sec^2\eta`.
     """
     tangent: np.ndarray
     weighted_sec2: np.ndarray
@@ -138,31 +151,31 @@ class RadialNodes(NamedTuple):
 
 
 @njit(cache=True, nogil=True)
-def inverse_angle_rule(tau: np.ndarray, weight: np.ndarray) -> InverseAngleRule:
+def inverse_angle_rule(eta: np.ndarray, weight: np.ndarray) -> InverseAngleRule:
     r"""Factors of the :math:`t` integrals of :func:`radial_rule` that do not depend on the group.
 
     Parameters
     ----------
-    tau : (K,) array
-        Nodes :math:`\tau_k` in [0, pi/2], ``GAUSS_TAU``.
+    eta : (K,) array
+        Nodes :math:`\eta_k` in [0, pi/2], ``GAUSS_ETA``.
     weight : (K,) array
         Their weights, ``GAUSS_WEIGHTS``.
 
     Returns
     -------
     InverseAngleRule
-        :math:`\tan\tau_k` and :math:`w_k\sec^2\tau_k`.
+        :math:`\tan\eta_k` and :math:`w_k\sec^2\eta_k`.
 
     Example
     -------
-    >>> rule = inverse_angle_rule(GAUSS_TAU, GAUSS_WEIGHTS)
+    >>> rule = inverse_angle_rule(eta=GAUSS_ETA, weight=GAUSS_WEIGHTS)
     >>> len(rule.tangent)
     48
     """
-    tangent = np.empty(tau.shape[0])
-    weighted_sec2 = np.empty(tau.shape[0])
-    for k in range(tau.shape[0]):
-        t = math.tan(tau[k])
+    tangent = np.empty(eta.shape[0])
+    weighted_sec2 = np.empty(eta.shape[0])
+    for k in range(eta.shape[0]):
+        t = math.tan(eta[k])
         tangent[k] = t
         weighted_sec2[k] = weight[k] * (1.0 + t * t)
     return InverseAngleRule(tangent, weighted_sec2)
@@ -201,10 +214,10 @@ def radial_rule(u: float, v: float, var_u: float, var_v: float, cap: float, tang
 
     Example
     -------
-    >>> rule = inverse_angle_rule(GAUSS_TAU, GAUSS_WEIGHTS)
-    >>> p0, theta0, p1, theta1 = radial_rule(u=0.0, v=0.0, var_u=0.03**2, var_v=0.03**2, cap=0.008,
-    ...     tangent=rule.tangent, weighted_sec2=rule.weighted_sec2)
-    >>> round(p0 + p1, 10), round(p0 * theta0**2 + p1 * theta1**2, 10)
+    >>> rule = inverse_angle_rule(eta=GAUSS_ETA, weight=GAUSS_WEIGHTS)
+    >>> nodes = radial_rule(u=0.0, v=0.0, var_u=0.03**2, var_v=0.03**2, cap=0.008, tangent=rule.tangent,
+    ...     weighted_sec2=rule.weighted_sec2)
+    >>> round(nodes.p0 + nodes.p1, 10), round(nodes.p0 * nodes.theta0**2 + nodes.p1 * nodes.theta1**2, 10)
     (1.0, 0.0018)
     """
     if var_u == 0 and var_v == 0:
@@ -213,7 +226,7 @@ def radial_rule(u: float, v: float, var_u: float, var_v: float, cap: float, tang
     if scale <= 0:
         return RadialNodes(1., 0., 0., 0.)
 
-    # 1-2. <1/rho> and <rho> by the rule in t = s0 tan(tau)
+    # 1-2. <1/rho> and <rho> by the rule in t = s0 tan(eta)
     s0 = 1 / math.sqrt(scale)
     inverse = 0.
     radial = 0.
@@ -242,9 +255,9 @@ def radial_rule(u: float, v: float, var_u: float, var_v: float, cap: float, tang
     # 3. two-node Gauss rule of nu from m1, m2, m3
     third = (u * u + v * v + var_u + var_v + cap * cap) / inverse
     other = (third - 2 * mean * second + mean ** 3) / variance
-    disc = math.sqrt((mean - other) ** 2 + 4 * variance)
-    low = (mean + other - disc) / 2
-    high = (mean + other + disc) / 2
+    gap = math.sqrt((mean - other) ** 2 + 4 * variance)
+    low = (mean + other - gap) / 2
+    high = (mean + other + gap) / 2
     if low < cap or high <= low:
         raise ValueError('finite radial quadrature has invalid support')
     first_weight = inverse * (high - mean) / (high - low)
@@ -260,3 +273,89 @@ def radial_rule(u: float, v: float, var_u: float, var_v: float, cap: float, tang
     if theta1 > math.pi:
         raise ValueError('finite radial quadrature exceeds angular support')
     return RadialNodes(p0, theta0, p1, theta1)
+
+
+class ScreenCharges(NamedTuple):
+    """Charges of the screened OMs (:func:`screen_batch`).
+
+    Attributes
+    ----------
+    charge : (T,) array
+        Order-1 charge of every OM, without its area.
+    groups : (T,) int64 array
+        Number of groups.
+    samples : (T,) int64 array
+        Nodes of the width rules.
+    """
+    charge: np.ndarray
+    groups: np.ndarray
+    samples: np.ndarray
+
+
+# not cached: an argument is a compiled function, which the cache cannot key
+# across processes (every process compiled anew and grew the index).
+# 39-40 ms for the 14,116 pencils of notebooks/order1.ipynb at 32 OMs (7,073 groups; one thread,
+# 2026-12-12, loaded machine): NUMBA_NUM_THREADS=1 python scripts/time_order1_kernels.py
+@njit(nogil=True)
+def screen_batch(positions: np.ndarray, looks: np.ndarray, origins: np.ndarray, targets: np.ndarray,
+                 source_arguments: tuple, evaluate: Callable, lookup_arguments: tuple) -> ScreenCharges:
+    """Order-1 charge of many OMs on the screening groups, in one compiled loop.
+
+    For each OM ``targets[j]``: its groups
+    (:func:`lighthit._receiver_first_groups.pencil_groups` with
+    ``source_arguments``), then ``evaluate`` (a charge-only lookup,
+    :func:`lighthit._receiver_first_lookup.charge_groups` or
+    :func:`lighthit._receiver_band_first.charge_only`) with
+    ``lookup_arguments``.
+
+    Parameters
+    ----------
+    positions, looks : (R, 3) arrays
+        OM centres (m) and axes.
+    origins : (R,) array
+        Clock origins, ns.
+    targets : (T,) int64 array
+        The OMs to screen.
+    source_arguments : tuple
+        The arguments of :func:`lighthit._receiver_first_groups.pencil_groups`
+        after ``origin``, in their order; Numba passes a tuple by position.
+    evaluate : compiled function
+        Charge of every group.
+    lookup_arguments : tuple
+        Its arguments after the radii, angles and moments.
+
+    Returns
+    -------
+    ScreenCharges
+
+    Example
+    -------
+    The pencil of :func:`lighthit._receiver_first_groups.pencil_groups`,
+    screened with the two-angle rule, on tables of ones: the charge is the
+    scale :math:`\\mu_s e^{-\\mu_t(r - R)}/r` at :math:`r = \\sqrt{10}` m:
+
+    >>> from lighthit._prompt_numba import pencil_shape
+    >>> from lighthit._receiver_first_lookup import charge_groups
+    >>> rule = inverse_angle_rule(eta=GAUSS_ETA, weight=GAUSS_WEIGHTS)
+    >>> direction, major = np.array([[0.0, 0.0, 1.0]]), np.array([[1.0, 0.0, 0.0]])
+    >>> source = (np.zeros((1, 3)), direction, np.ones(1), np.zeros(1), np.zeros(1), major, np.zeros(1),
+    ...     np.zeros(1), pencil_shape(direction, major, np.zeros((1, 6))), np.array([1.0, 0.0, 0.0, 0.0]),
+    ...     0.216, 0.02, 0.5, 2e-3, 0.08, 0.22, rule.tangent, rule.weighted_sec2, 1 / 36, None, True)
+    >>> lookup = (np.log(np.array([2.0, 4.0])), 0.216, 0.9, np.array([0.1]), np.array([0.02]), np.ones(1),
+    ...     np.zeros(1), 0.22, np.ones((2, 9, 2, 10)), np.ones((2, 33, 2, 10)))
+    >>> screened = screen_batch(positions=np.array([[1.0, 0.0, 3.0]]), looks=np.array([[0.0, 0.0, 1.0]]),
+    ...     origins=np.zeros(1), targets=np.zeros(1, np.int64), source_arguments=source,
+    ...     evaluate=charge_groups, lookup_arguments=lookup)
+    >>> screened.charge.round(9).tolist(), screened.groups.tolist()
+    ([0.004710584], [1])
+    """
+    charge = np.empty(len(targets))
+    counts = np.empty(len(targets), np.int64)
+    samples = np.empty(len(targets), np.int64)
+    for j in range(len(targets)):
+        om = targets[j]
+        groups = first_groups.pencil_groups(positions[om], looks[om], origins[om], *source_arguments)
+        charge[j] = evaluate(groups.radii, groups.angles, groups.moments, *lookup_arguments).sum()
+        counts[j] = len(groups.radii)
+        samples[j] = groups.shape_samples
+    return ScreenCharges(charge, counts, samples)

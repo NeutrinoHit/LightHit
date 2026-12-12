@@ -28,10 +28,10 @@ def test_every_step_draws(water_tables):
     groups, _ = water_tables.pencil_groups(pencils, np.array([0.0, 0.0, 3.0]), np.array([0.0, 0.0, 1.0]),
                                            np.array([1.0, 0.0, 0.0, 0.0]), PromptConfig())
     edges = np.arange(10.0, 40.0, 1.0)
-    _, bins = water_tables.sum_groups(*groups[:5], edges)
-    from lighthit._prompt_numba import Pencils
+    _, bins = water_tables.sum_groups(groups.radii, groups.angles, groups.clocks, groups.spreads, groups.moments,
+                                      edges)
     drawn = [
-        figures.pencils_of_elements(Pencils(**{k: pencils[k] for k in Pencils._fields})),
+        figures.pencils_of_elements(position=pencils["position"], w0=pencils["w0"]),
         figures.scattering_points(3.0, 0.5, synthetic_medium(), radius_m=0.216),
         figures.pencil_groups(groups),
         figures.time_profile(edges, bins, reference=bins),

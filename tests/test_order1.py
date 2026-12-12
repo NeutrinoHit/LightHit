@@ -8,15 +8,16 @@ from scipy.integrate import quad
 from lighthit._prompt_numba import (N_PENCIL_MOMENTS, compress_subsegments,
                                     cube_sphere_pixel, finish_pencils, min_distance_to_segments,
                                     pencil_shape, subsegment_cells)
-from lighthit._receiver_band_first import charge_only, fold_row, node_paths
-from lighthit._receiver_first_groups import (EXPONENTS, add_narrow_moments, angular_spread, pencil_frame,
-                                             second_moment, third_moment, tilted_frame)
+from lighthit._receiver_band_first import charge_bounds, charge_only, fold_row, node_paths, sum_band_groups
+from lighthit._receiver_acceptance_moments import EXPONENTS, add_narrow_moments, second_moment, third_moment
+from lighthit._receiver_first_groups import _regroup, angular_spread, pencil_frame, tilted_frame
 from lighthit._receiver_first_lookup import atlas_cell, charge_groups, local_cdf_average
 from lighthit._receiver_segment_numba import segment_panel_edges, segment_pencils
 from lighthit.medium import synthetic_medium
 from lighthit.prompt import PromptConfig
 from lighthit.receiver import SphereSurface
 from lighthit.receiver_first_atlas import FirstEntryAtlas, FirstEntryAtlasConfig
+from lighthit.receiver_time import panel_cdf
 from lighthit.single import single_scattering_rate
 
 WATER = synthetic_medium()
@@ -46,8 +47,10 @@ def small_glass():
 
     R/r = 0.005, so the light entering the glass is the fluence at the OM
     centre times pi R^2. 129 angular nodes outside the cone of the glass
-    keep the interpolation of the strongly forward g = 0.9 below 0.5 %
-    (measured at theta = 0.3: 65 nodes 0.9 %, 129 nodes 0.43 %, 257 nodes 0.2 %).
+    keep the interpolation of the strongly forward g = 0.9 below 0.5 % in
+    the charge; at theta = 0.3 the difference halves with every doubling of
+    the nodes: 65 nodes +0.95 %, 129 nodes +0.46 %, 257 nodes +0.23 %
+    (python scripts/order1_accuracy.py, section 1).
     """
     return FirstEntryAtlas.build(radii_m=np.array([1.9, 2.1]), surface=SphereSurface(0.01), g=WATER.g,
                                  tables=one_band(WATER),
@@ -61,8 +64,10 @@ def test_order1_of_a_small_glass_is_pi_r2_times_the_single_scattering_fluence(sm
     # light entering a sphere of radius R is pi R^2 times the fluence, and
     # the fluence of order 1 is lighthit.single. The glass is reached up to
     # R/v = 0.05 ns before the centre, so the first bin spans the front.
-    # Measured at theta = 0.3, 1, 2.5: 0.43 %, 0.31 %, 0.10 % in the charge,
-    # 0.62 %, 1.02 %, 0.71 % in the bins (L1).
+    # Measured at theta = 0.3, 1, 2.5 (python scripts/order1_accuracy.py,
+    # section 1, 129 nodes): +0.46 %, +0.34 %, +0.14 % in the charge, 0.62 %,
+    # 1.02 %, 0.71 % in the bins (L1). The bounds, 1 % and 2 %, are about
+    # twice the largest of these.
     r = 2.0
     radius = 0.01
     pencils = narrow_pencils([np.sin(theta), 0.0, np.cos(theta)])
@@ -70,7 +75,8 @@ def test_order1_of_a_small_glass_is_pi_r2_times_the_single_scattering_fluence(sm
                                           np.array([1.0, 0.0, 0.0, 0.0]), PromptConfig())
     front = r / WATER.speed_m_per_ns
     edges = np.r_[front - 1.0, np.arange(front + 2.0, front + 60.0, 1.0)]
-    charge, bins = small_glass.sum_groups(*groups[:5], edges)
+    charge, bins = small_glass.sum_groups(groups.radii, groups.angles, groups.clocks, groups.spreads,
+                                          groups.moments, edges)
 
     def rate(t):
         return single_scattering_rate([t], radius_m=r, cosine=np.cos(theta), medium=WATER)[0]
@@ -89,17 +95,19 @@ def test_order1_of_a_pencil_aimed_at_the_glass_lies_between_the_straight_and_the
     # glass and enters it between the straight path r - R and the tangent
     # length sqrt(r^2 - R^2) (the hit branch of the tables), so all of it
     # arrives in [t0 + (r - R)/v, t0 + sqrt(r^2 - R^2)/v]; the radial
-    # interpolation between the rows at 1.9 and 2.1 m leaves 6e-5 of it
-    # after the tangent time (measured)
+    # interpolation between the rows at 1.9 and 2.1 m leaves 6.4e-5 of it
+    # after the tangent time (python scripts/order1_accuracy.py, section 2);
+    # the bound 1e-4 is 1.6 times that
     r, radius, t0 = 2.0, 0.01, 3.0
     pencils = narrow_pencils([0.0, 0.0, 1.0], time_ns=t0)
     groups, _ = small_glass.pencil_groups(pencils, np.array([0.0, 0.0, r]), np.array([0.0, 0.0, 1.0]),
                                           np.array([1.0, 0.0, 0.0, 0.0]), PromptConfig())
-    assert groups[2][0] == t0
+    assert groups.clocks[0] == t0
     speed = WATER.speed_m_per_ns
     first, last = t0 + (r - radius) / speed, t0 + np.sqrt(r * r - radius * radius) / speed
     edges = np.array([first - 2.0, first - 1e-9, last + 1e-9, last + 2.0])
-    charge, bins = small_glass.sum_groups(*groups[:5], edges)
+    charge, bins = small_glass.sum_groups(groups.radii, groups.angles, groups.clocks, groups.spreads,
+                                          groups.moments, edges)
     assert bins[0] == 0.0
     assert bins[2] < 1e-4 * charge
     assert bins[1] + bins[2] == pytest.approx(charge, rel=1e-12)
@@ -118,8 +126,12 @@ def water_tables():
 def test_grouping_error_is_small_and_of_second_order_in_the_cell_widths(water_tables):
     # 3000 pencils in a blob of 0.15 m and 0.25 rad, an OM 3 m away; groups
     # with the cells of PromptConfig scaled by s against the single pencils
-    # (cells 1e-6 times smaller). Measured: s = 1 gives 6.7e-4 in the charge
-    # and 7.7e-4 in the bins (L1), s = 2 gives 5.6 and 5.2 times more.
+    # (cells 1e-6 times smaller). Measured (python scripts/order1_accuracy.py,
+    # section 3): s = 1 gives -6.0e-4 in the charge and 6.2e-4 in the bins
+    # (L1); s = 2 gives 6.1 and 6.5 times more, s = 0.5 18 and 11 times less.
+    # The bound 1e-3 is 1.6 times the error at s = 1; a second-order error
+    # would change by 4 per halving of the cells, the measured change is
+    # larger on both sides.
     rng = np.random.default_rng(3)
     count = 3000
     direction = np.array([0.6, 0.0, 0.8]) + rng.normal(scale=0.25, size=(count, 3))
@@ -137,7 +149,8 @@ def test_grouping_error_is_small_and_of_second_order_in_the_cell_widths(water_ta
                          merge_theta_ratio=base.merge_theta_ratio * scale,
                          merge_theta_min=base.merge_theta_min * scale)
         groups, _ = water_tables.pencil_groups(dict(pencils), receiver, look, acceptance, config)
-        charge, bins = water_tables.sum_groups(*groups[:5], edges)
+        charge, bins = water_tables.sum_groups(groups.radii, groups.angles, groups.clocks, groups.spreads,
+                                           groups.moments, edges)
         if reference is None:
             return charge, bins
         return abs(charge / reference[0] - 1), np.abs(bins - reference[1]).sum() / np.abs(reference[1]).sum()
@@ -145,8 +158,10 @@ def test_grouping_error_is_small_and_of_second_order_in_the_cell_widths(water_ta
     single = errors(1e-6)
     charge_error, bin_error = errors(1.0, single)
     coarse_charge, coarse_bins = errors(2.0, single)
-    assert charge_error < 2e-3 and bin_error < 2e-3
+    fine_charge, fine_bins = errors(0.5, single)
+    assert charge_error < 1e-3 and bin_error < 1e-3
     assert coarse_charge > 4 * charge_error and coarse_bins > 4 * bin_error
+    assert fine_charge < charge_error / 4 and fine_bins < bin_error / 4
 
 
 # ---------------------------------------------------------------------------
@@ -240,7 +255,7 @@ def test_finish_pencils_matches_numpy_eigen_axes():
     position_mean = weight @ point / weight.sum()
     np.testing.assert_allclose(pencils.position[0], position_mean, rtol=1e-12)
     position_cov = np.cov(point.T, aweights=weight, bias=True)
-    np.testing.assert_allclose(pencils.pos_cov[0], [position_cov[a, b] for a, b in pairs], atol=1e-12)
+    np.testing.assert_allclose(pencils.position_covariance[0], [position_cov[a, b] for a, b in pairs], atol=1e-12)
 
 
 def test_pencil_shape_and_distance_match_numpy():
@@ -252,7 +267,7 @@ def test_pencil_shape_and_distance_match_numpy():
     root = rng.normal(size=(20, 3, 3))
     sigma = root @ root.transpose(0, 2, 1)
     packed = sigma[:, [0, 1, 2, 0, 0, 1], [0, 1, 2, 1, 2, 2]]
-    shape = pencil_shape(direction, major, packed)
+    shape = pencil_shape(direction=direction, major=major, position_covariance=packed)
     minor = np.cross(direction, major)
     np.testing.assert_allclose(shape[:, :3], minor, atol=1e-14)
     np.testing.assert_allclose(shape[:, 3], np.einsum('pi,pij,pj->p', major, sigma, major), rtol=1e-12)
@@ -310,7 +325,8 @@ def test_frame_spread_and_tilt_match_numpy_rotations():
         # covariance of the angles in the axes (a, b) turned into (x, y)
         sigma = rng.normal(size=(3, 3)) * 0.01
         sigma = sigma @ sigma.T
-        shape = pencil_shape(s[None], major[None], sigma[None, [0, 1, 2, 0, 0, 1], [0, 1, 2, 1, 2, 2]])[0]
+        shape = pencil_shape(direction=s[None], major=major[None],
+                             position_covariance=sigma[None, [0, 1, 2, 0, 0, 1], [0, 1, 2, 1, 2, 2]])[0]
         r, var_major, var_minor = 3.0, 1e-3, 4e-4
         minor = shape[:3]
         m = np.array([[var_major + major @ sigma @ major / r ** 2, major @ sigma @ minor / r ** 2],
@@ -364,17 +380,19 @@ def test_atlas_cell_and_charge_lookups_match_numpy_interpolation():
         coordinate = x * (nodes - 1)
         j = min(int(coordinate), nodes - 2)
         i = min(max(np.searchsorted(log_radii, np.log(r), side='right') - 1, 0), 1)
-        fr = (np.log(r) - log_radii[i]) / (log_radii[i + 1] - log_radii[i])
-        fa = coordinate - j
+        radial_fraction = (np.log(r) - log_radii[i]) / (log_radii[i + 1] - log_radii[i])
+        angular_fraction = coordinate - j
         cell = atlas_cell(r=r, theta=theta, R=R, log_radii=log_radii, hit_nodes=9, miss_nodes=33, g=g,
                           speed_max=speed)
         assert (cell.hit, cell.i, cell.j) == (hit, i, j)
-        assert (cell.fr, cell.fa) == pytest.approx((fr, fa), abs=1e-12)
+        assert (cell.radial_fraction, cell.angular_fraction) == pytest.approx((radial_fraction, angular_fraction),
+                                                                              abs=1e-12)
         assert cell.front == pytest.approx((r - R) / speed, rel=1e-14)
         width = (R + 0.5 * r * np.sin(theta) * (1 - g) / (1 + g) + 0.25 * r * (1 - np.cos(theta))) / speed
         assert cell.width == pytest.approx(width, rel=1e-12)
-        value = ((1 - fr) * ((1 - fa) * table[i, j] + fa * table[i, j + 1])
-                 + fr * ((1 - fa) * table[i + 1, j] + fa * table[i + 1, j + 1]))
+        value = ((1 - radial_fraction) * ((1 - angular_fraction) * table[i, j] + angular_fraction * table[i, j + 1])
+                 + radial_fraction * ((1 - angular_fraction) * table[i + 1, j]
+                                      + angular_fraction * table[i + 1, j + 1]))
         scale = (np.stack([s0w, s2w], axis=1) * (mus * np.exp(-mu * (r - R)))[:, None]).sum(0) / r
         expected.append(np.sum(moment * scale[:, None] * value))
     actual = charge_groups(radii=radii, angles=angles, moments=moments, log_radii=log_radii, R=R, g=g, mu=mu,
@@ -384,7 +402,7 @@ def test_atlas_cell_and_charge_lookups_match_numpy_interpolation():
 
     # one band: the same interpolation of the field-weighted moments
     band = charge_only(radii=radii, angles=angles, moments=moments, R=R, g=g, log_radii=log_radii, mu=mu[0],
-                       ms=mus[0], speed=speed, s0=s0w[0], s2=s2w[0], hit_charge=hit_charge[:, :, 0],
+                       mus=mus[0], speed=speed, s0=s0w[0], s2=s2w[0], hit_charge=hit_charge[:, :, 0],
                        miss_charge=miss_charge[:, :, 0])
     single = charge_groups(radii=radii, angles=angles,
                            moments=np.stack([s0w[0] * moments[:, 0] + s2w[0] * moments[:, 1],
@@ -412,6 +430,155 @@ def test_local_cdf_average_is_the_mean_of_the_profile_over_the_window():
                         epsabs=1e-13, epsrel=1e-12)[0] / (hi - lo)
         actual = local_cdf_average(lo=lo, hi=hi, front=front, width=width, maximum=maximum, cdf=cdf)
         assert actual == pytest.approx(expected, rel=1e-9, abs=1e-12)
+
+
+def numpy_cell(r, theta, R, log_radii, hit_nodes, miss_nodes):
+    """Branch, rows and fractions of the bilinear interpolation of the tables, in numpy."""
+    alpha = np.arcsin(R / r)
+    hit = theta <= alpha
+    if hit:
+        x, nodes = 2 / np.pi * np.arcsin(r * np.sin(theta) / R), hit_nodes
+    else:
+        x, nodes = np.arcsinh(r / R * (theta - alpha)) / np.arcsinh(r / R * (np.pi - alpha)), miss_nodes
+    coordinate = x * (nodes - 1)
+    j = min(int(coordinate), nodes - 2)
+    i = min(max(np.searchsorted(log_radii, np.log(r), side='right') - 1, 0), len(log_radii) - 2)
+    radial_fraction = (np.log(r) - log_radii[i]) / (log_radii[i + 1] - log_radii[i])
+    return hit, i, j, radial_fraction, coordinate - j
+
+
+def numpy_bilinear(table, i, j, radial_fraction, angular_fraction):
+    """The four corners of ``table[i:i+2, j:j+2]`` weighted bilinearly."""
+    return ((1 - radial_fraction) * ((1 - angular_fraction) * table[i, j] + angular_fraction * table[i, j + 1])
+            + radial_fraction * ((1 - angular_fraction) * table[i + 1, j] + angular_fraction * table[i + 1, j + 1]))
+
+
+def band_groups(rng, count):
+    """Random groups inside and outside the cone of a glass of 0.216 m at 2-4.5 m, and band tables."""
+    R, log_radii = 0.216, np.log(np.array([2.0, 3.0, 4.5]))
+    radii = rng.uniform(2.0, 4.5, count)
+    cap = np.arcsin(R / radii)
+    angles = np.where(np.arange(count) % 2 == 0, rng.uniform(0, 1, count) * cap,
+                      cap + rng.uniform(1e-6, 1, count) * (np.pi - cap))
+    return R, log_radii, radii, angles, rng.normal(size=(count, 2, 10))
+
+
+def test_band_charge_and_bound_match_numpy():
+    # charge sum_m w_m q_m and bound sum_m |w_m| e_m, w_m = (s0 M_0m + s2 M_2m) mu_s exp(-mu_t (r - R))/r
+    rng = np.random.default_rng(11)
+    R, log_radii, radii, angles, moments = band_groups(rng, 40)
+    hit_charge, miss_charge = rng.uniform(size=(3, 9, 10)), rng.uniform(size=(3, 33, 10))
+    hit_error, miss_error = rng.uniform(size=(3, 9, 10)), rng.uniform(size=(3, 33, 10))
+    mu, mus, s0, s2 = 0.1, 0.02, 0.4, 0.2
+    result = charge_bounds(radii=radii, angles=angles, moments=moments, R=R, g=0.9, log_radii=log_radii, mu=mu,
+                           mus=mus, speed=0.22, s0=s0, s2=s2, hit_charge=hit_charge, miss_charge=miss_charge,
+                           hit_error=hit_error, miss_error=miss_error)
+    for group, (r, theta) in enumerate(zip(radii, angles)):
+        hit, i, j, radial_fraction, angular_fraction = numpy_cell(r, theta, R, log_radii, 9, 33)
+        weights = (s0 * moments[group, 0] + s2 * moments[group, 1]) * mus * np.exp(-mu * (r - R)) / r
+        value = numpy_bilinear(hit_charge if hit else miss_charge, i, j, radial_fraction, angular_fraction)
+        error = numpy_bilinear(hit_error if hit else miss_error, i, j, radial_fraction, angular_fraction)
+        assert result.charges[group] == pytest.approx(weights @ value, rel=1e-12, abs=1e-15)
+        assert result.bounds[group] == pytest.approx(np.abs(weights) @ error, rel=1e-12)
+
+
+def test_band_bins_match_numpy_interpolation_of_the_profile():
+    # coarse grid, no quadratic panels: F(t) linear in u = asinh((t - t_e - t_f)/w) between the
+    # nodes u_k = u_max k/(K - 1), 0 before the front and the charge after u_max; a clock window
+    # averages F over [t - dt/2, t + dt/2]
+    rng = np.random.default_rng(12)
+    count, nodes, maximum, g, speed, mu, mus, s0, s2 = 12, 9, 5.0, 0.9, 0.22, 0.1, 0.02, 0.4, 0.2
+    R, log_radii, radii, angles, moments = band_groups(rng, count)
+    moments = np.abs(moments)
+    hit_cdf = np.cumsum(rng.uniform(size=(3, 9, nodes, 10)), axis=2)
+    miss_cdf = np.cumsum(rng.uniform(size=(3, 33, nodes, 10)), axis=2)
+    clocks = rng.uniform(-2.0, 5.0, count)
+    spreads = np.where(np.arange(count) % 3 == 0, 0.0, rng.uniform(0.5, 8.0, count))
+    charges = rng.uniform(1.0, 2.0, count)
+    edges = np.arange(5.0, 60.0, 1.5)
+    u = np.linspace(0.0, maximum, nodes)
+    sinh_step = np.diff(np.sinh(u))
+    linear_step = (np.diff(u) * np.sinh(u[1:]) - np.cosh(u[1:]) + np.cosh(u[:-1])) / np.diff(u)
+    unused = np.zeros(nodes - 1)
+    result = sum_band_groups(
+        radii=radii, angles=angles, clocks=clocks, spreads=spreads, moments=moments, edges=edges,
+        fine=np.zeros(count, np.bool_), charges=charges, R=R, g=g, log_radii=log_radii, mu=mu, mus=mus,
+        speed=speed, s0=s0, s2=s2, maximum=maximum, hit_cdf=hit_cdf, miss_cdf=miss_cdf,
+        geometry_indices=np.arange(3), raw_hit=np.zeros((3, 9, nodes, 10)), raw_miss=np.zeros((3, 33, nodes, 10)),
+        raw_radii=np.exp(log_radii) / R, raw_excess=10.0, coarse_sinh=sinh_step, coarse_linear=linear_step,
+        fine_sinh=sinh_step, fine_linear=linear_step, quadratic=np.zeros(count, np.bool_), coarse_u=u,
+        coarse_a=unused, coarse_b=unused, fine_u=u, fine_a=unused, fine_b=unused, coarse_tv=unused,
+        fine_tv=unused)
+    expected = np.zeros(len(edges) - 1)
+    for group, (r, theta) in enumerate(zip(radii, angles)):
+        hit, i, j, radial_fraction, angular_fraction = numpy_cell(r, theta, R, log_radii, 9, 33)
+        weights = (s0 * moments[group, 0] + s2 * moments[group, 1]) * mus * np.exp(-mu * (r - R)) / r
+        profile = numpy_bilinear(hit_cdf if hit else miss_cdf, i, j, radial_fraction, angular_fraction) @ weights
+        profile[0], profile[-1] = 0.0, charges[group]
+        front = (r - R) / speed
+        width = (R + 0.5 * r * np.sin(theta) * (1 - g) / (1 + g) + 0.25 * r * (1 - np.cos(theta))) / speed
+
+        def arrived(t, group=group, profile=profile, front=front, width=width):
+            delay = t - clocks[group] - front
+            return 0.0 if delay <= 0 else np.interp(min(np.arcsinh(delay / width), maximum), u, profile)
+
+        spread = spreads[group]
+        if spread == 0:
+            at_edges = np.array([arrived(t) for t in edges])
+        else:
+            kinks = clocks[group] + front + width * np.sinh(u)
+            at_edges = []
+            for t in edges:
+                lo, hi = t - spread / 2, t + spread / 2
+                inside = kinks[(kinks > lo) & (kinks < hi)]
+                at_edges.append(quad(arrived, lo, hi, points=inside if len(inside) else None, limit=200,
+                                     epsabs=1e-14, epsrel=1e-12)[0] / spread)
+        expected += np.diff(at_edges)
+    np.testing.assert_allclose(result.bins, expected, rtol=1e-9, atol=1e-13)
+    assert result.guards == 0
+
+
+def test_regroup_pools_the_clock_variance_of_nodes_and_windows():
+    # nodes of one cell: masses add, r and t_e are mass means, and the variance of
+    # tau = t_e + r/v pools the spread of the node means and the windows w^2/12
+    rng = np.random.default_rng(13)
+    count, R, speed = 30, 0.216, 0.22
+    radii = rng.uniform(3.0, 3.2, count)
+    angles = rng.uniform(0.5, 0.9, count)
+    clocks = np.where(np.arange(count) < 20, rng.uniform(0.0, 4.0, count), rng.uniform(500.0, 504.0, count))
+    spreads = rng.uniform(0.0, 3.0, count)
+    moments = rng.normal(size=(count, 2, 10))
+    masses = rng.uniform(0.5, 1.5, count)
+    nodes = _regroup(radii=radii, angles=angles, clocks=clocks, spreads=spreads, moments=moments, masses=masses,
+                     R=R, radial_log_step=1.0, clock_step=100.0, theta_min=0.01, theta_ratio=100.0,
+                     speed_ref=speed)
+    assert len(nodes.radii) == 2
+    for group, members in enumerate([slice(0, 20), slice(20, count)]):
+        mass = masses[members]
+        tau = clocks[members] + radii[members] / speed
+        variance = (np.average((tau - np.average(tau, weights=mass)) ** 2, weights=mass)
+                    + np.average(spreads[members] ** 2 / 12, weights=mass))
+        assert nodes.radii[group] == pytest.approx(np.average(radii[members], weights=mass), rel=1e-13)
+        assert nodes.angles[group] == pytest.approx(np.average(angles[members], weights=mass), rel=1e-12)
+        assert nodes.clocks[group] == pytest.approx(np.average(clocks[members], weights=mass), rel=1e-13)
+        assert nodes.spreads[group] == pytest.approx(np.sqrt(12 * variance), rel=1e-10)
+        np.testing.assert_allclose(nodes.moments[group], moments[members].sum(axis=0), rtol=1e-12, atol=1e-13)
+
+
+def test_panel_cdf_is_the_window_mean_of_the_quadratic_panel():
+    # P(y) = A y + B y^2, y = (t - t0)/h clipped to [0, 1], averaged over a uniform window
+    start, h, A, B = 2.0, 3.0, 0.7, 0.3
+
+    def arrived(t):
+        y = min(1.0, max(0.0, (t - start) / h))
+        return A * y + B * y * y
+
+    for spread in [0.0, 0.5, 2.0, 7.0]:
+        for t in [0.0, 1.9, 2.1, 3.0, 4.6, 5.2, 9.0]:
+            expected = arrived(t) if spread == 0 else quad(arrived, t - spread / 2, t + spread / 2,
+                                                           points=[start, start + h], limit=200)[0] / spread
+            actual = panel_cdf(t=t, start=start, h=h, spread=spread, A=A, B=B)
+            assert actual == pytest.approx(expected, rel=1e-12, abs=1e-14)
 
 
 def test_band_paths_and_fold_match_numpy():
@@ -463,11 +630,11 @@ def test_segment_nodes_lie_on_the_cone_and_carry_the_segment_light():
         np.testing.assert_allclose(np.cos(pencils.angles), cosine, atol=1e-12)
         np.testing.assert_allclose(np.einsum('ni,ni->n', pencils.basis_x, pencils.directions), 0.0, atol=1e-12)
 
-    # panel edges: from 0 to L, increasing, no panel longer than max_rel times the distance
+    # panel edges: from 0 to L, increasing, no panel longer than max_relative times the distance
     out = np.empty(512)
     count = segment_panel_edges(b=1.0, z_r=1.0, length=2.0, cone_cos=cone, cone_sin=np.sqrt(1 - cone ** 2),
-                                dtda=3.4, inv_v_lo=1 / 0.21, inv_v_hi=1 / 0.22, w_front=0.5, grade_ratio=0.5,
-                                grade_min=0.01, max_rel=0.2, out=out)
+                                dtda=3.4, inv_v_lo=1 / 0.21, inv_v_hi=1 / 0.22, front_width=0.5, grade_ratio=0.5,
+                                grade_min=0.01, max_relative=0.2, out=out)
     edges = out[:count]
     assert edges[0] == 0.0 and edges[-1] == 2.0 and np.all(np.diff(edges) > 0)
     distance = np.hypot(1.0, 1.0 - edges)

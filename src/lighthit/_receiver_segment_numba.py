@@ -88,12 +88,21 @@ from typing import NamedTuple
 import numpy as np
 from numba import njit
 
+from .sources import PARALLEL_COSINE
+
+# The three constants below were checked on a 6 m segment and OMs 0.5-3 m
+# from it, with the cone root inside the segment and before it: halved or
+# doubled, each changes the order 1 by at most 4.2e-4 in the charge and
+# 1.3e-3 in the bins (L1) (python scripts/order1_accuracy.py, section 5).
+
 #: The first graded panel turns the OM direction by about this angle, rad:
 #: the step is ``CONE_GRADING_ANGLE * r**2 / b`` (:math:`d\gamma/da = b/r^2`).
+#: Halved: charge +3.2e-4 at most; doubled: -9.3e-5 at most.
 CONE_GRADING_ANGLE = 0.3
 
 #: Smallest graded step, as a fraction of the distance from the cone root to
-#: the segment when the root lies outside it.
+#: the segment when the root lies outside it (otherwise it has no effect).
+#: Halved: charge -1.8e-5, bins 9.6e-4; doubled: no change.
 ROOT_OUTSIDE_STEP = 0.25
 
 #: Transverse distance (m) below which the OM is taken on the axis: no cone
@@ -104,7 +113,9 @@ ON_AXIS_M = 1e-12
 EDGE_MERGE = 1e-12
 
 #: Angle of the nearest cone direction to the OM direction (rad) beyond which
-#: the azimuth needs no grading.
+#: the azimuth needs no grading. Halved: charge -4.2e-4 for the OM 0.5 m from
+#: the segment; doubled: 3.2e-7 at most, so the uniform rule beyond 0.5 rad
+#: loses nothing.
 FAR_FROM_CONE = 0.5
 
 #: Azimuth scale :math:`k` below which the cone is taken as a point.
@@ -113,7 +124,11 @@ FLAT_CONE = 1e-9
 #: Extra azimuth panels in the estimate of the storage.
 SPARE_PANELS = 8
 
-#: Sine of the angle to the OM direction below which a node points at the OM.
+#: A sine of the angle to the OM direction at or below this (zero, or a
+#: subnormal float) has no direction to normalise; the node then takes
+#: another normal as :math:`\hat x`. Every larger sine is normalised: at
+#: :math:`\theta = 0` the tables are symmetric about the node direction, so
+#: the choice of :math:`\hat x` does not change the charge.
 PARALLEL_SINE = 1e-300
 
 
@@ -145,15 +160,15 @@ class SegmentPencils(NamedTuple):
 
 @njit(cache=True, nogil=True)
 def segment_panel_edges(b: float, z_r: float, length: float, cone_cos: float, cone_sin: float, dtda: float,
-                        inv_v_lo: float, inv_v_hi: float, w_front: float, grade_ratio: float,
-                        grade_min: float, max_rel: float, out: np.ndarray) -> int:
+                        inv_v_lo: float, inv_v_hi: float, front_width: float, grade_ratio: float,
+                        grade_min: float, max_relative: float, out: np.ndarray) -> int:
     r"""Panel edges along a segment (step 1).
 
     The steps :math:`\delta, \delta q, \delta q^2, \dots` (:math:`q` =
     ``grade_ratio``) on both sides of :math:`a_c` = :math:`a_*` clipped to
-    :math:`[0, L]`, with :math:`\delta = 0.3\,r_*^2/b` and
+    :math:`[0, L]`, with :math:`\delta =` ``CONE_GRADING_ANGLE`` :math:`r_*^2/b` and
     :math:`r_*` the distance of :math:`a_c` to the OM, stop at
-    :math:`\max(\delta\,` ``grade_min`` :math:`,\ |a_* - a_c|/4)`. Each panel
+    :math:`\max(\delta\,` ``grade_min`` :math:`,` ``ROOT_OUTSIDE_STEP`` :math:`|a_* - a_c|)`. Each panel
     :math:`[a_i, a_{i+1}]` is then cut into
 
     .. math::
@@ -175,11 +190,11 @@ def segment_panel_edges(b: float, z_r: float, length: float, cone_cos: float, co
         Clock change along the segment, ns/m.
     inv_v_lo, inv_v_hi : float
         :math:`1/v` of the slowest and fastest speed, ns/m.
-    w_front : float
-        Largest front-time change of a panel, ns.
+    front_width : float
+        :math:`w_{front}`, largest front-time change of a panel, ns.
     grade_ratio, grade_min : float
         Grading ratio and the smallest step as a fraction of the first.
-    max_rel : float
+    max_relative : float
         :math:`\epsilon`, longest panel relative to the distance to the OM.
     out : (C,) array
         Storage, written in place.
@@ -195,7 +210,7 @@ def segment_panel_edges(b: float, z_r: float, length: float, cone_cos: float, co
 
     >>> out = np.empty(64)
     >>> count = segment_panel_edges(b=3.0, z_r=3.0, length=2.0, cone_cos=0.74, cone_sin=0.67, dtda=0.0,
-    ...     inv_v_lo=0.0, inv_v_hi=0.0, w_front=1.0, grade_ratio=0.5, grade_min=0.01, max_rel=10.0,
+    ...     inv_v_lo=0.0, inv_v_hi=0.0, front_width=1.0, grade_ratio=0.5, grade_min=0.01, max_relative=10.0,
     ...     out=out)
     >>> float(out[0]), float(out[count - 1])
     (0.0, 2.0)
@@ -212,27 +227,23 @@ def segment_panel_edges(b: float, z_r: float, length: float, cone_cos: float, co
 
     # geometric grading towards the cone root
     raw = np.empty(capacity)
-    n = 0
-    raw[n] = 0.0
-    n += 1
-    raw[n] = length
-    n += 1
-    raw[n] = centre
-    n += 1
+    raw[0] = 0.0
+    raw[1] = length
+    raw[2] = centre
+    raw_count = 3
     step = delta
-    while step > delta_min and n < capacity - 2:
-        raw[n] = centre - step
-        n += 1
-        raw[n] = centre + step
-        n += 1
+    while step > delta_min and raw_count < capacity - 2:
+        raw[raw_count] = centre - step
+        raw[raw_count + 1] = centre + step
+        raw_count += 2
         step *= grade_ratio
 
     # clip, sort and merge equal edges
-    for i in range(n):
+    for i in range(raw_count):
         raw[i] = min(max(raw[i], 0.0), length)
-    raw[:n] = np.sort(raw[:n])
+    raw[:raw_count] = np.sort(raw[:raw_count])
     count = 0
-    for i in range(n):
+    for i in range(raw_count):
         if count == 0 or raw[i] > out[count - 1] + EDGE_MERGE * max(length, 1.0):
             if count >= capacity:
                 break
@@ -241,12 +252,12 @@ def segment_panel_edges(b: float, z_r: float, length: float, cone_cos: float, co
 
     # cut for the front time and for the distance
     final = np.empty(capacity)
-    m = 0
+    final_count = 0
     for i in range(count - 1):
         lo = out[i]
         hi = out[i + 1]
         slope = 0.0
-        r_min = 1e300
+        r_min = math.inf
         for k in range(3):
             a = lo + 0.5 * k * (hi - lo)
             dz = z_r - a
@@ -254,19 +265,21 @@ def segment_panel_edges(b: float, z_r: float, length: float, cone_cos: float, co
             cos_g = dz / r
             slope = max(slope, abs(dtda - cos_g * inv_v_lo), abs(dtda - cos_g * inv_v_hi))
             r_min = min(r_min, r)
-        pieces = max(1, int(math.ceil((hi - lo) * slope / w_front)),
-                     int(math.ceil((hi - lo) / (max_rel * r_min))))
+        pieces = max(1, int(math.ceil((hi - lo) * slope / front_width)),
+                     int(math.ceil((hi - lo) / (max_relative * r_min))))
         for k in range(pieces):
-            if m >= capacity - 1:
+            if final_count >= capacity - 1:
                 break
-            final[m] = lo + (hi - lo) * k / pieces
-            m += 1
-    final[m] = out[count - 1]
-    m += 1
-    out[:m] = final[:m]
-    return m
+            final[final_count] = lo + (hi - lo) * k / pieces
+            final_count += 1
+    final[final_count] = out[count - 1]
+    final_count += 1
+    out[:final_count] = final[:final_count]
+    return final_count
 
 
+# 0.56-0.57 ms for the 2,464 point pencils of a 6 m segment at an OM 3 m from it (one thread,
+# 2026-12-12, loaded machine): NUMBA_NUM_THREADS=1 python scripts/time_order1_kernels.py
 @njit(cache=True, nogil=True)
 def segment_pencils(receiver: np.ndarray, start: np.ndarray, axis: np.ndarray, length: float, density: float,
                     cone: float, t0: float, dtda: float, origin: float, R: float, speed: float,
@@ -349,8 +362,10 @@ def segment_pencils(receiver: np.ndarray, start: np.ndarray, axis: np.ndarray, l
     # 1. panels along the segment, and the points where the cone edge meets the glass
     breaks = np.empty(max_breaks)
     inverse_speed = 1 / speed if compute_bins else 0.
-    count = segment_panel_edges(impact, z_r, length, cos_c, sin_c, dtda if compute_bins else 0., inverse_speed,
-                                inverse_speed, front_width, grade_ratio, grade_min, max_relative, breaks)
+    count = segment_panel_edges(b=impact, z_r=z_r, length=length, cone_cos=cos_c, cone_sin=sin_c,
+                                dtda=dtda if compute_bins else 0., inv_v_lo=inverse_speed, inv_v_hi=inverse_speed,
+                                front_width=front_width, grade_ratio=grade_ratio, grade_min=grade_min,
+                                max_relative=max_relative, out=breaks)
     if count >= max_breaks:
         raise ValueError('increase numerical max_a_breaks')
     root = z_r - impact * cos_c / sin_c
@@ -384,30 +399,30 @@ def segment_pencils(receiver: np.ndarray, start: np.ndarray, axis: np.ndarray, l
             gamma = math.atan2(impact, z_r - a)
             theta_min = abs(gamma - math.acos(cos_c))
             cap = math.asin(R / r)
-            kphi = math.sqrt(max(0., math.sin(gamma) * sin_c))
+            azimuth_scale = math.sqrt(max(0., math.sin(gamma) * sin_c))
             crossing = -1.
-            if kphi > 0:
-                cosine = (math.cos(cap) - math.cos(gamma) * cos_c) / (kphi * kphi)
+            if azimuth_scale > 0:
+                cosine = (math.cos(cap) - math.cos(gamma) * cos_c) / (azimuth_scale * azimuth_scale)
                 if -1 < cosine < 1:
                     crossing = math.acos(cosine)
-            uniform = kphi < FLAT_CONE or (theta_min > FAR_FROM_CONE and crossing < 0)
+            uniform = azimuth_scale < FLAT_CONE or (theta_min > FAR_FROM_CONE and crossing < 0)
             if uniform:
                 intervals = np.array([-math.pi, math.pi])
                 scale = 1.
             else:
-                scale = math.sqrt(theta_min * theta_min + cap * cap) / kphi
+                scale = math.sqrt(theta_min * theta_min + cap * cap) / azimuth_scale
                 high = math.asinh(math.pi / scale)
                 edge = math.asinh(crossing / scale) if crossing > 0 else 0.
                 intervals = np.unique(np.array([-high, -edge, 0., edge, high]))
 
             # 3. the point pencils of the nodes
             for interval in range(len(intervals) - 1):
-                l, h = intervals[interval], intervals[interval + 1]
-                pieces = phi_uniform if uniform else max(1, int(math.ceil((h - l) / phi_panel)))
+                v_low, v_high = intervals[interval], intervals[interval + 1]
+                pieces = phi_uniform if uniform else max(1, int(math.ceil((v_high - v_low) / phi_panel)))
                 nodes = 1 if uniform else len(gx)
                 for piece in range(pieces):
-                    left = l + (h - l) * piece / pieces
-                    right = l + (h - l) * (piece + 1) / pieces
+                    left = v_low + (v_high - v_low) * piece / pieces
+                    right = v_low + (v_high - v_low) * (piece + 1) / pieces
                     for node in range(nodes):
                         v = (left + right) / 2 if uniform else (left + right) / 2 + (right - left) / 2 * gx[node]
                         phi = v if uniform else scale * math.sinh(v)
@@ -421,8 +436,9 @@ def segment_pencils(receiver: np.ndarray, start: np.ndarray, axis: np.ndarray, l
                             x /= sine
                         else:
                             # along the OM direction: any normal, from the axis least parallel
-                            e = np.array([1., 0., 0.]) if abs(direction[0]) < .9 else np.array([0., 1., 0.])
-                            x = e - np.dot(e, direction) * direction
+                            helper = (np.array([1., 0., 0.]) if abs(direction[0]) < PARALLEL_COSINE
+                                      else np.array([0., 1., 0.]))
+                            x = helper - np.dot(helper, direction) * direction
                             x /= np.linalg.norm(x)
                         if used >= capacity:
                             raise ValueError('segment angular storage estimate exhausted')

@@ -6,7 +6,8 @@ from lighthit._receiver_first_lookup import cdf_at_edge
 
 def test_quadratic_cdf_error_is_bounded_by_its_real_extrema():
     for nodes,maximum in [(17,4.),(65,12.),(257,12.)]:
-        s,a,b,tv,valid=quadratic_rule(nodes,maximum);assert valid
+        panels=quadratic_rule(nodes,maximum);assert panels.monotone
+        s,a,b,tv=panels.sinh_u,panels.linear,panels.quadratic,panels.total_variation
         du=maximum/(nodes-1)
         for j in range(nodes-1):
             x=np.linspace(0.,1.,501)
@@ -16,7 +17,8 @@ def test_quadratic_cdf_error_is_bounded_by_its_real_extrema():
 
 
 def test_deposition_conserves_charge_and_respects_clock_convolved_error():
-    nodes=65;maximum=8.;u=np.linspace(0.,maximum,nodes);s,a,b,tv,valid=quadratic_rule(nodes,maximum)
+    nodes=65;maximum=8.;u=np.linspace(0.,maximum,nodes);panels=quadratic_rule(nodes,maximum)
+    s,a,b,tv=panels.sinh_u,panels.linear,panels.quadratic,panels.total_variation
     cdf=1-np.exp(-2*u);cdf/=cdf[-1]
     du=maximum/(nodes-1);d=np.diff(cdf)/du
     primitive=np.r_[0.,np.cumsum(cdf[:-1]*np.diff(s)+d*(du*s[1:]-np.diff(np.cosh(u))))]

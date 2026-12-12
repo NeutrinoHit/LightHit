@@ -20,10 +20,13 @@ symbol                 name in the code                 unit
 :math:`S`              total optical path               m
 :math:`S_f`            ``front``, :math:`r - R`         m
 :math:`S_{max}`        ``extent``, largest path         m
-:math:`D_m(S)`         ``raw``: cumulative arrival      1/m
+:math:`D_m(S)`         ``raw``: cumulative arrival      1
                        moment :math:`m` of the
-                       geometry, unattenuated
-:math:`\mu_t,\ \mu_s`  ``mu``, ``ms`` of the band       1/m
+                       geometry, unattenuated, over
+                       the scale
+                       :math:`\mu_s e^{-\mu_t(r -
+                       R)}/r` (1/m^2) of the charge
+:math:`\mu_t,\ \mu_s`  ``mu``, ``mus`` of the band      1/m
 :math:`v`              ``speed`` of the band            m/ns
 :math:`s_0,\ s_2`      weights of the two Cherenkov     1
                        fields in the band
@@ -33,10 +36,10 @@ Method
 ------
 1. **Path grid** (:func:`node_paths`): for the geometry row of
    :math:`(r, \theta)` the paths
-   :math:`S_k = \min(S_{max},\ S_f + w\sinh(u_{max} k/(K-1)))`, with the time
-   scale :math:`w` of :func:`lighthit._receiver_first_lookup.atlas_cell` in
-   metres. A pencil that enters the glass has no order 1 after the tangent
-   length, :math:`S_{max} = \sqrt{r^2 - R^2}`; the others are cut at
+   :math:`S_k = \min(S_{max},\ S_f + w\sinh(u_{max} k/(K-1)))`, with the path
+   scale :math:`w` of :func:`lighthit._receiver_first_lookup.path_width`.
+   A pencil that enters the glass has no order 1 after the tangent length,
+   :math:`S_{max} = \sqrt{r^2 - R^2}`; the others are cut at
    :math:`r + R\,\epsilon_{max}` (``max_excess_unit`` of the geometry).
 2. **Fold** (:func:`fold_row`): the attenuation of the band over each panel,
    the increments of :math:`D` taken uniform in :math:`S` inside it:
@@ -57,7 +60,9 @@ Method
    coarse folds, or, for the groups the error budget selects, folded on the
    full path grid of the geometry; its last value is set to the charge of
    step 3 (computed on the full grid); then the quadratic panels or the exact
-   profile at every edge, as in :func:`lighthit._receiver_first_lookup.sum_groups`.
+   profile at every edge, as in :func:`lighthit._receiver_first_lookup.sum_groups`
+   (:func:`lighthit._receiver_first_lookup.quadratic_bound_holds`,
+   :func:`lighthit._receiver_first_lookup.add_profile_to_bins`).
 
 Measurements of the band tables: ``docs/order1.md``.
 """
@@ -69,7 +74,8 @@ from typing import NamedTuple
 import numpy as np
 from numba import njit
 
-from ._receiver_first_lookup import MOMENTS, atlas_cell, cdf_at_edge, outside_time_window
+from ._receiver_first_lookup import (MOMENTS, add_profile_to_bins, atlas_cell, bilinear, outside_time_window,
+                                     path_width, quadratic_bound_holds)
 from .receiver_time import deposit_cdf
 
 
@@ -151,7 +157,7 @@ def node_paths(r: float, R: float, hit: bool, j: int, count: int, g: float, maxi
     cap = math.asin(R / r)
     theta = (math.asin(R / r * math.sin(math.pi * x / 2)) if hit else
              cap + R / r * math.sinh(x * math.asinh(r / R * (math.pi - cap))))
-    width = R + .5 * r * abs(math.sin(theta)) * (1 - abs(g)) / (1 + abs(g)) + .25 * r * (1 - math.cos(theta))
+    width = path_width(r=r, theta=theta, R=R, g=g)
     extent = math.sqrt((r - R) * (r + R)) if hit else r + R * excess
     paths = np.empty(nodes)
     for k in range(nodes):
@@ -200,7 +206,7 @@ def fold_row(raw: np.ndarray, paths: np.ndarray, mu: np.ndarray, front: float) -
 
 @njit(cache=True, nogil=True)
 def charge_only(radii: np.ndarray, angles: np.ndarray, moments: np.ndarray, R: float, g: float,
-                log_radii: np.ndarray, mu: float, ms: float, speed: float, s0: float, s2: float,
+                log_radii: np.ndarray, mu: float, mus: float, speed: float, s0: float, s2: float,
                 hit_charge: np.ndarray, miss_charge: np.ndarray) -> np.ndarray:
     r"""Charge of every group in one band (step 3; for screening).
 
@@ -214,7 +220,7 @@ def charge_only(radii: np.ndarray, angles: np.ndarray, moments: np.ndarray, R: f
         Glass radius (m) and HG asymmetry.
     log_radii : (I,) array
         :math:`\ln r` of the radial rows.
-    mu, ms, speed : float
+    mu, mus, speed : float
         :math:`\mu_t`, :math:`\mu_s` (1/m) and :math:`v` (m/ns) of the band.
     s0, s2 : float
         Weights of the two fields.
@@ -233,7 +239,7 @@ def charge_only(radii: np.ndarray, angles: np.ndarray, moments: np.ndarray, R: f
     >>> moments = np.zeros((1, 2, 10))
     >>> moments[0, 0, 0] = 1.0
     >>> charge_only(radii=np.array([3.0]), angles=np.array([0.5]), moments=moments, R=0.216, g=0.9,
-    ...     log_radii=log_radii, mu=0.1, ms=0.02, speed=0.22, s0=1.0, s2=0.0,
+    ...     log_radii=log_radii, mu=0.1, mus=0.02, speed=0.22, s0=1.0, s2=0.0,
     ...     hit_charge=np.ones((2, 9, 10)), miss_charge=np.ones((2, 33, 10))).round(9).tolist()
     [0.005046626]
     """
@@ -242,28 +248,27 @@ def charge_only(radii: np.ndarray, angles: np.ndarray, moments: np.ndarray, R: f
         r = radii[group]
         if r <= R or math.log(r) < log_radii[0] or math.log(r) > log_radii[-1]:
             raise ValueError('pencil outside spectral Q1 atlas')
-        hit, i, j, fr, fa, _, _ = atlas_cell(r, angles[group], R, log_radii, hit_charge.shape[1],
-                                             miss_charge.shape[1], g, speed)
-        q = hit_charge if hit else miss_charge
-        scale = ms * math.exp(-mu * (r - R)) / r
+        cell = atlas_cell(r=r, theta=angles[group], R=R, log_radii=log_radii, hit_nodes=hit_charge.shape[1],
+                          miss_nodes=miss_charge.shape[1], g=g, speed_max=speed)
+        table = hit_charge if cell.hit else miss_charge
+        scale = mus * math.exp(-mu * (r - R)) / r
         for m in range(MOMENTS):
             weight = (s0 * moments[group, 0, m] + s2 * moments[group, 1, m]) * scale
-            value = ((1 - fr) * ((1 - fa) * q[i, j, m] + fa * q[i, j + 1, m])
-                     + fr * ((1 - fa) * q[i + 1, j, m] + fa * q[i + 1, j + 1, m]))
+            value = bilinear(table, cell.i, cell.j, (m,), cell.radial_fraction, cell.angular_fraction)
             charges[group] += weight * value
     return charges
 
 
 @njit(cache=True, nogil=True)
 def charge_bounds(radii: np.ndarray, angles: np.ndarray, moments: np.ndarray, R: float, g: float,
-                  log_radii: np.ndarray, mu: float, ms: float, speed: float, s0: float, s2: float,
+                  log_radii: np.ndarray, mu: float, mus: float, speed: float, s0: float, s2: float,
                   hit_charge: np.ndarray, miss_charge: np.ndarray, hit_error: np.ndarray,
                   miss_error: np.ndarray) -> BandCharges:
     r"""Charge and coarse time-grid bound of every group in one band (step 3).
 
     Parameters
     ----------
-    radii, angles, moments, R, g, log_radii, mu, ms, speed, s0, s2, hit_charge, miss_charge
+    radii, angles, moments, R, g, log_radii, mu, mus, speed, s0, s2, hit_charge, miss_charge
         As in :func:`charge_only`.
     hit_error, miss_error : (I, J, 10) arrays
         Total variation of the coarse profiles against the full path grid.
@@ -278,7 +283,7 @@ def charge_bounds(radii: np.ndarray, angles: np.ndarray, moments: np.ndarray, R:
     >>> moments = np.zeros((1, 2, 10))
     >>> moments[0, 0, 0] = 1.0
     >>> result = charge_bounds(radii=np.array([3.0]), angles=np.array([0.5]), moments=-moments, R=0.216,
-    ...     g=0.9, log_radii=log_radii, mu=0.1, ms=0.02, speed=0.22, s0=1.0, s2=0.0,
+    ...     g=0.9, log_radii=log_radii, mu=0.1, mus=0.02, speed=0.22, s0=1.0, s2=0.0,
     ...     hit_charge=np.ones((2, 9, 10)), miss_charge=np.ones((2, 33, 10)), hit_error=np.ones((2, 9, 10)),
     ...     miss_error=np.ones((2, 33, 10)))
     >>> result.charges.round(9).tolist(), result.bounds.round(9).tolist()
@@ -290,26 +295,51 @@ def charge_bounds(radii: np.ndarray, angles: np.ndarray, moments: np.ndarray, R:
         r = radii[group]
         if r <= R or math.log(r) < log_radii[0] or math.log(r) > log_radii[-1]:
             raise ValueError('pencil outside spectral Q1 atlas')
-        hit, i, j, fr, fa, _, _ = atlas_cell(r, angles[group], R, log_radii, hit_charge.shape[1],
-                                             miss_charge.shape[1], g, speed)
-        q = hit_charge if hit else miss_charge
-        e = hit_error if hit else miss_error
-        scale = ms * math.exp(-mu * (r - R)) / r
+        cell = atlas_cell(r=r, theta=angles[group], R=R, log_radii=log_radii, hit_nodes=hit_charge.shape[1],
+                          miss_nodes=miss_charge.shape[1], g=g, speed_max=speed)
+        table = hit_charge if cell.hit else miss_charge
+        errors = hit_error if cell.hit else miss_error
+        scale = mus * math.exp(-mu * (r - R)) / r
         for m in range(MOMENTS):
             weight = (s0 * moments[group, 0, m] + s2 * moments[group, 1, m]) * scale
-            value = ((1 - fr) * ((1 - fa) * q[i, j, m] + fa * q[i, j + 1, m])
-                     + fr * ((1 - fa) * q[i + 1, j, m] + fa * q[i + 1, j + 1, m]))
-            error = ((1 - fr) * ((1 - fa) * e[i, j, m] + fa * e[i, j + 1, m])
-                     + fr * ((1 - fa) * e[i + 1, j, m] + fa * e[i + 1, j + 1, m]))
+            value = bilinear(table, cell.i, cell.j, (m,), cell.radial_fraction, cell.angular_fraction)
+            error = bilinear(errors, cell.i, cell.j, (m,), cell.radial_fraction, cell.angular_fraction)
             charges[group] += weight * value
             bounds[group] += abs(weight) * error
     return BandCharges(charges, bounds)
 
 
+@njit(cache=True, inline='always')
+def _band_profile(profile, nodes, weights, cell, fine_grid, coarse, raw, geometry_indices, raw_radii, raw_excess,
+                  R, g, mu, maximum):
+    r"""Step 4: :math:`\sum_m w_m F_{m,k}` of a group from its four corners, coarse or folded on the full path grid."""
+    profile[:nodes] = 0.
+    for radial_row, radial_weight in ((cell.i, 1 - cell.radial_fraction), (cell.i + 1, cell.radial_fraction)):
+        for angular_row, angular_weight in ((cell.j, 1 - cell.angular_fraction),
+                                            (cell.j + 1, cell.angular_fraction)):
+            if radial_weight * angular_weight == 0:
+                continue
+            if fine_grid:
+                original = geometry_indices[radial_row]
+                physical_r = raw_radii[original] * R
+                paths = node_paths(r=physical_r, R=R, hit=cell.hit, j=angular_row, count=coarse.shape[1], g=g,
+                                   maximum=maximum, nodes=nodes, excess=raw_excess)
+                folded = fold_row(raw=raw[original, angular_row], paths=paths, mu=np.array([mu]),
+                                  front=physical_r - R)[0]
+            else:
+                folded = coarse[radial_row, angular_row]
+            for k in range(nodes):
+                for m in range(MOMENTS):
+                    profile[k] += radial_weight * angular_weight * weights[m] * folded[k, m]
+
+
+# SpectralFirstEntry.sum_groups (charge_bounds, then this kernel on the full path grid for every
+# group) takes 24-28 ms for the 2,178 groups and 79 bins of notebooks/order1.ipynb (one thread,
+# 2026-12-12, loaded machine): NUMBA_NUM_THREADS=1 python scripts/time_order1.py
 @njit(cache=True, nogil=True)
 def sum_band_groups(radii: np.ndarray, angles: np.ndarray, clocks: np.ndarray, spreads: np.ndarray,
                     moments: np.ndarray, edges: np.ndarray, fine: np.ndarray, charges: np.ndarray, R: float,
-                    g: float, log_radii: np.ndarray, mu: float, ms: float, speed: float, s0: float, s2: float,
+                    g: float, log_radii: np.ndarray, mu: float, mus: float, speed: float, s0: float, s2: float,
                     maximum: float, hit_cdf: np.ndarray, miss_cdf: np.ndarray, geometry_indices: np.ndarray,
                     raw_hit: np.ndarray, raw_miss: np.ndarray, raw_radii: np.ndarray, raw_excess: float,
                     coarse_sinh: np.ndarray, coarse_linear: np.ndarray, fine_sinh: np.ndarray,
@@ -328,7 +358,7 @@ def sum_band_groups(radii: np.ndarray, angles: np.ndarray, clocks: np.ndarray, s
         Groups folded on the full path grid.
     charges : (G,) array
         Their charges from :func:`charge_bounds`, the last profile value.
-    R, g, log_radii, mu, ms, speed, s0, s2
+    R, g, log_radii, mu, mus, speed, s0, s2
         As in :func:`charge_only`.
     maximum : float
         :math:`u_{max}`.
@@ -365,7 +395,7 @@ def sum_band_groups(radii: np.ndarray, angles: np.ndarray, clocks: np.ndarray, s
     >>> panels = np.zeros(4)
     >>> result = sum_band_groups(radii=empty, angles=empty, clocks=empty, spreads=empty, moments=no_groups,
     ...     edges=np.array([0.0, 10.0, 20.0]), fine=np.zeros(0, np.bool_), charges=empty, R=0.216, g=0.9,
-    ...     log_radii=np.log(np.array([2.0, 4.0])), mu=0.1, ms=0.02, speed=0.22, s0=1.0, s2=0.0,
+    ...     log_radii=np.log(np.array([2.0, 4.0])), mu=0.1, mus=0.02, speed=0.22, s0=1.0, s2=0.0,
     ...     maximum=4.0, hit_cdf=rows, miss_cdf=rows, geometry_indices=np.zeros(2, np.int64),
     ...     raw_hit=np.zeros((1, 3, 8, 10)), raw_miss=np.zeros((1, 3, 8, 10)), raw_radii=np.array([10.0]),
     ...     raw_excess=10.0, coarse_sinh=panels, coarse_linear=panels, fine_sinh=panels,
@@ -379,66 +409,47 @@ def sum_band_groups(radii: np.ndarray, angles: np.ndarray, clocks: np.ndarray, s
     coarse_nodes = hit_cdf.shape[2]
     raw_nodes = raw_hit.shape[2]
     guards = 0
-    scalar = np.empty(raw_nodes)
+    profile = np.empty(raw_nodes)
     primitive = np.empty(raw_nodes)
     for group in range(len(radii)):
         r = radii[group]
-        hit, i, j, fr, fa, front, width = atlas_cell(r, angles[group], R, log_radii, hit_cdf.shape[1],
-                                                     miss_cdf.shape[1], g, speed)
-        if outside_time_window(clocks[group], spreads[group], front, width, maximum, edges):
+        cell = atlas_cell(r=r, theta=angles[group], R=R, log_radii=log_radii, hit_nodes=hit_cdf.shape[1],
+                          miss_nodes=miss_cdf.shape[1], g=g, speed_max=speed)
+        clock = clocks[group]
+        spread = spreads[group]
+        if outside_time_window(clock=clock, spread=spread, front=cell.front, width=cell.width, maximum=maximum,
+                               edges=edges):
             continue
-        data = hit_cdf if hit else miss_cdf
-        raw = raw_hit if hit else raw_miss
-        scale = ms * math.exp(-mu * (r - R)) / r
+        fine_grid = fine[group]
+        scale = mus * math.exp(-mu * (r - R)) / r
         weights = (moments[group, 0] * s0 + moments[group, 1] * s2) * scale
 
         # the profile from the four corners, coarse or folded on the full grid
-        nodes = raw_nodes if fine[group] else coarse_nodes
-        scalar[:nodes] = 0.
-        for ri, wr in [(i, 1 - fr), (i + 1, fr)]:
-            for aj, wa in [(j, 1 - fa), (j + 1, fa)]:
-                if wr * wa == 0:
-                    continue
-                if fine[group]:
-                    original = geometry_indices[ri]
-                    physical_r = raw_radii[original] * R
-                    paths = node_paths(physical_r, R, hit, aj, data.shape[1], g, maximum, raw_nodes, raw_excess)
-                    folded = fold_row(raw[original, aj], paths, np.array([mu]), physical_r - R)[0]
-                else:
-                    folded = data[ri, aj]
-                for k in range(nodes):
-                    for m in range(MOMENTS):
-                        scalar[k] += wr * wa * weights[m] * folded[k, m]
+        nodes = raw_nodes if fine_grid else coarse_nodes
+        _band_profile(profile, nodes, weights, cell, fine_grid, hit_cdf if cell.hit else miss_cdf,
+                      raw_hit if cell.hit else raw_miss, geometry_indices, raw_radii, raw_excess, R, g, mu,
+                      maximum)
         # the last value is the charge, stored on the full path grid
-        scalar[0] = 0.
-        scalar[nodes - 1] = charges[group]
-        primitive[0] = 0.
+        profile[0] = 0.
+        profile[nodes - 1] = charges[group]
 
         # quadratic panels when their bound allows
         if quadratic[group]:
-            panel_u = fine_u if fine[group] else coarse_u
-            panel_a = fine_a if fine[group] else coarse_a
-            panel_b = fine_b if fine[group] else coarse_b
-            tv = fine_tv if fine[group] else coarse_tv
-            error = 0.
-            for k in range(nodes - 1):
-                error += abs(scalar[k + 1] - scalar[k]) * tv[k]
-            if error <= np.max(tv) * abs(charges[group]):
-                deposit_cdf(scalar[:nodes], clocks[group], spreads[group], front, width, edges,
-                            panel_u, panel_a, panel_b, bins)
+            total_variation = fine_tv if fine_grid else coarse_tv
+            if quadratic_bound_holds(cdf=profile[:nodes], total_variation=total_variation, charge=charges[group]):
+                deposit_cdf(cdf=profile[:nodes], clock=clock, spread=spread, front=cell.front, width=cell.width,
+                            edges=edges, sinh_u=fine_u if fine_grid else coarse_u,
+                            A=fine_a if fine_grid else coarse_a, B=fine_b if fine_grid else coarse_b, bins=bins)
                 continue
             guards += 1
 
         # the exact profile at every edge, with its primitive
-        ds = fine_sinh if fine[group] else coarse_sinh
-        dl = fine_linear if fine[group] else coarse_linear
+        sinh_step = fine_sinh if fine_grid else coarse_sinh
+        linear_step = fine_linear if fine_grid else coarse_linear
+        primitive[0] = 0.
         for k in range(nodes - 1):
-            primitive[k + 1] = primitive[k] + scalar[k] * ds[k] + (scalar[k + 1] - scalar[k]) * dl[k]
-        previous = cdf_at_edge(edges[0], clocks[group], spreads[group], front, width, maximum,
-                               scalar[:nodes], primitive[:nodes])
-        for b in range(len(bins)):
-            value = cdf_at_edge(edges[b + 1], clocks[group], spreads[group], front, width, maximum,
-                                scalar[:nodes], primitive[:nodes])
-            bins[b] += value - previous
-            previous = value
+            primitive[k + 1] = (primitive[k] + profile[k] * sinh_step[k]
+                                + (profile[k + 1] - profile[k]) * linear_step[k])
+        add_profile_to_bins(bins=bins, edges=edges, clock=clock, spread=spread, front=cell.front, width=cell.width,
+                            maximum=maximum, cdf=profile[:nodes], integral=primitive[:nodes])
     return BandBins(bins, guards)

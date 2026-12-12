@@ -125,7 +125,7 @@ class SpectralFirstEntry:
         if _signature(geometry)!=self.metadata['geometry_signature']:raise ValueError('original geometry reference required')
         coarse=quadratic_rule(self.config.time_nodes,self.metadata['time_u_max'])
         fine=quadratic_rule(geometry.config.path_grid_nodes,self.metadata['time_u_max'])
-        if not coarse[-1] or not fine[-1]:raise ValueError('time mesh is too coarse for positive quadratic panels')
+        if not coarse.monotone or not fine.monotone:raise ValueError('time mesh is too coarse for positive quadratic panels')
         self._quad_coarse={};self._quad_fine={};done=0
         for branch in ('hit','miss'):
             cdf=getattr(self,branch+'_cdf');qc=np.empty_like(getattr(self,branch+'_charge'));qf=np.empty_like(qc)
@@ -133,11 +133,11 @@ class SpectralFirstEntry:
             for ir,original in enumerate(self.geometry_indices):
                 r=self.radii_m[ir]
                 for j in range(cdf.shape[2]):
-                    qc[:,ir,j]=np.sum(abs(np.diff(cdf[:,ir,j],axis=1))*coarse[3][None,:,None],axis=1)
+                    qc[:,ir,j]=np.sum(abs(np.diff(cdf[:,ir,j],axis=1))*coarse.total_variation[None,:,None],axis=1)
                     # Every extinction panel multiplies a raw increment by
                     # a factor in [0,1]. Unattenuated geometry variation
                     # therefore bounds every band's fine deposition error.
-                    qf[:,ir,j]=np.sum(abs(np.diff(raw[original,j],axis=0))*fine[3][:,None],axis=0)[None,:]
+                    qf[:,ir,j]=np.sum(abs(np.diff(raw[original,j],axis=0))*fine.total_variation[:,None],axis=0)[None,:]
                 done+=1
                 if progress is not None:progress(done,2*len(self.radii_m))
             self._quad_coarse[branch]=qc;self._quad_fine[branch]=qf
@@ -199,7 +199,8 @@ class SpectralFirstEntry:
             from .receiver_time import time_levels,quadratic_rule
             cr=quadratic_rule(self.config.time_nodes,self.metadata['time_u_max'])
             fr=quadratic_rule(geometry.config.path_grid_nodes,self.metadata['time_u_max'])
-            levels,remaining=time_levels(bounds+np.max(cr[3])*abs(charges),np.max(fr[3])*abs(charges),budget)
+            chosen=time_levels(bounds+np.max(cr.total_variation)*abs(charges),np.max(fr.total_variation)*abs(charges),budget)
+            levels,remaining=chosen.level,chosen.remaining
             fine=levels!=0;quadratic=levels!=2
         elif budget==0:fine[:]=True;remaining=0.
         elif remaining>budget:
@@ -213,7 +214,7 @@ class SpectralFirstEntry:
             from .receiver_time import quadratic_rule
             if has_quadratic:
                 cr=quadratic_rule(self.config.time_nodes,self.metadata['time_u_max']);fr=quadratic_rule(geometry.config.path_grid_nodes,self.metadata['time_u_max'])
-                rule=(*cr[:3],*fr[:3],cr[3],fr[3])
+                rule=(cr.sinh_u,cr.linear,cr.quadratic,fr.sinh_u,fr.linear,fr.quadratic,cr.total_variation,fr.total_variation)
             else:rule=(np.empty(0),)*8
             bins,guards=sum_band_groups(r,a,c,w,m,edges,fine,charges,self.radius_m,self.g,rows['log_radii'],mu,ms,v,s0,s2,
                 self.metadata['time_u_max'],rows['hit_cdf'],rows['miss_cdf'],self.geometry_indices,

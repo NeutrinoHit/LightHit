@@ -24,7 +24,6 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
-from .._prompt_numba import Pencils
 from .._receiver_first_groups import PencilGroups
 from ..medium import Medium
 from ..single import hg_phase
@@ -35,13 +34,16 @@ if TYPE_CHECKING:
     from matplotlib.figure import Figure
 
 
-def pencils_of_elements(pencils: Pencils, *, ax: Axes | None = None) -> Figure:
+def pencils_of_elements(position: np.ndarray, w0: np.ndarray, *, ax: Axes | None = None) -> Figure:
     r"""Pencils: the mean emission points in the plane (:math:`x`, :math:`z`), coloured by the light :math:`w_0`.
 
     Parameters
     ----------
-    pencils : lighthit._prompt_numba.Pencils
-        The pencils.
+    position : (P, 3) array
+        Mean emission points of the pencils, m (``"position"`` of
+        :func:`lighthit.prompt.compress`).
+    w0 : (P,) array
+        Light :math:`w_0` of the pencils, photons.
     ax : matplotlib axes, optional
 
     Returns
@@ -50,20 +52,16 @@ def pencils_of_elements(pencils: Pencils, *, ax: Axes | None = None) -> Figure:
 
     Example
     -------
-    >>> one = Pencils(position=np.zeros((2, 3)), direction=np.tile([0.0, 0.0, 1.0], (2, 1)), w0=np.ones(2),
-    ...     w2=np.zeros(2), time=np.zeros(2), major=np.tile([1.0, 0.0, 0.0], (2, 1)), var_major=np.zeros(2),
-    ...     var_minor=np.zeros(2), pos_cov=np.zeros((2, 6)))
-    >>> len(pencils_of_elements(one).axes)
+    >>> len(pencils_of_elements(position=np.zeros((2, 3)), w0=np.ones(2)).axes)
     2
     """
     figure, ax = new_axes(ax)
-    points = ax.scatter(pencils.position[:, 0], pencils.position[:, 2], c=pencils.w0, s=3, cmap="viridis",
-                        norm="log")
+    points = ax.scatter(position[:, 0], position[:, 2], c=w0, s=3, cmap="viridis", norm="log")
     figure.colorbar(points, ax=ax, label=r"light $w_0$ of a pencil")
     ax.set_xlabel(r"$x$, m")
     ax.set_ylabel(r"$z$, m")
     ax.set_aspect("equal", adjustable="datalim")
-    ax.set_title(f"{len(pencils.w0)} pencils of the elements")
+    ax.set_title(f"{len(w0)} pencils of the elements")
     return figure
 
 
@@ -163,7 +161,7 @@ def pencil_groups(groups: PencilGroups, *, ax: Axes | None = None) -> Figure:
     r"""Groups: the groups of one OM in the plane (:math:`r`, :math:`\theta`).
 
     The area of a point is proportional to the light :math:`|v_1 w|` of the
-    group (moment 1 of field 0), the colour is its clock :math:`\tau`.
+    group (moment 1 of field 0), the colour is its emission clock :math:`t_e`.
 
     Parameters
     ----------
@@ -186,7 +184,7 @@ def pencil_groups(groups: PencilGroups, *, ax: Axes | None = None) -> Figure:
     light = np.abs(groups.moments[:, 0, 0])
     size = 2.0 + 60.0 * light / max(light.max(initial=0.0), 1e-300)
     points = ax.scatter(groups.radii, groups.angles, s=size, c=groups.clocks, cmap="plasma", alpha=0.7)
-    figure.colorbar(points, ax=ax, label=r"clock $\tau$ of a group, ns")
+    figure.colorbar(points, ax=ax, label=r"emission clock $t_e$ of a group, ns")
     ax.set_xlabel(r"distance $r$ to the OM, m")
     ax.set_ylabel(r"angle $\theta$ to the OM direction, rad")
     ax.set_title(f"{len(groups.radii)} pencil groups seen from one OM")

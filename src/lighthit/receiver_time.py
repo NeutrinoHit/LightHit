@@ -22,8 +22,8 @@ symbol                 name in the code                unit
                        :math:`\sinh u_j`
 :math:`t_f`            ``front``, earliest arrival     ns
 :math:`w`              ``width``, time scale           ns
-:math:`\tau`           ``clock``, emission clock       ns
-:math:`\Delta\tau`     ``spread``, width of a uniform  ns
+:math:`t_e`            ``clock``, emission clock       ns
+:math:`\Delta t`       ``spread``, width of a uniform  ns
                        clock window
 :math:`F_j`            ``cdf[j]``, cumulative charge   charge
                        at :math:`u_j`
@@ -74,8 +74,8 @@ time grids: ``docs/order1.md``.
 """
 from __future__ import annotations
 
+from dataclasses import dataclass
 from functools import lru_cache
-from typing import NamedTuple
 
 import numpy as np
 from numba import njit
@@ -92,7 +92,8 @@ REAL_ROOT_IMAGINARY = 1e-8
 ROUNDOFF_EPSILONS = 128
 
 
-class QuadraticPanels(NamedTuple):
+@dataclass(frozen=True)
+class QuadraticPanels:
     """Quadratic panels of a sinh time grid (:func:`quadratic_rule`).
 
     Attributes
@@ -114,7 +115,8 @@ class QuadraticPanels(NamedTuple):
     monotone: bool
 
 
-class TimeLevels(NamedTuple):
+@dataclass(frozen=True)
+class TimeLevels:
     """Time grid of every group (:func:`time_levels`).
 
     Attributes
@@ -129,7 +131,8 @@ class TimeLevels(NamedTuple):
     remaining: float
 
 
-class GreedyCount(NamedTuple):
+@dataclass(frozen=True)
+class GreedyCount:
     """Result of :func:`greedy_count`.
 
     Attributes
@@ -205,7 +208,7 @@ def quadratic_rule(nodes: int, maximum: float) -> QuadraticPanels:
     monotone = True
     for j in range(nodes - 1):
         du = u[j + 1] - u[j]
-        ds = sinh_u[j + 1] - sinh_u[j]
+        sinh_step = sinh_u[j + 1] - sinh_u[j]
 
         # quadratic through y(0) = 0, y(1) = 1 and y(1/2) = m
         midpoint = (np.arcsinh((sinh_u[j] + sinh_u[j + 1]) / 2) - u[j]) / du
@@ -215,11 +218,11 @@ def quadratic_rule(nodes: int, maximum: float) -> QuadraticPanels:
         quadratic[j] = B
         monotone = monotone and A >= 0 and A + 2 * B >= 0
 
-        # extrema of e(x): (A + 2Bx)^2 (1 + (s + ds x)^2) - (ds/du)^2 = 0
+        # extrema of e(x): (A + 2Bx)^2 (1 + (s + x sinh_step)^2) - (sinh_step/du)^2 = 0, s = sinh u_j
         coefficients = np.polynomial.polynomial.polymul(
             [A * A, 4 * A * B, 4 * B * B],
-            [1 + sinh_u[j] * sinh_u[j], 2 * sinh_u[j] * ds, ds * ds])
-        coefficients[0] -= (ds / du) ** 2
+            [1 + sinh_u[j] * sinh_u[j], 2 * sinh_u[j] * sinh_step, sinh_step * sinh_step])
+        coefficients[0] -= (sinh_step / du) ** 2
         roots = np.polynomial.polynomial.polyroots(coefficients)
         interior = sorted(float(x.real) for x in roots
                           if abs(x.imag) < REAL_ROOT_IMAGINARY and 0 < x.real < 1
@@ -227,7 +230,7 @@ def quadratic_rule(nodes: int, maximum: float) -> QuadraticPanels:
 
         # total variation of e between the monotone pieces
         x = np.array([0., *interior, 1.])
-        error = (np.arcsinh(sinh_u[j] + ds * x) - u[j]) / du - (A * x + B * x * x)
+        error = (np.arcsinh(sinh_u[j] + sinh_step * x) - u[j]) / du - (A * x + B * x * x)
         roundoff = (ROUNDOFF_EPSILONS * np.finfo(float).eps
                     * (1 + abs(u[j]) + abs(u[j + 1])) / du)
         total_variation[j] = abs(np.diff(error)).sum() + roundoff
@@ -248,19 +251,19 @@ def panel_cdf(t: float, start: float, h: float, spread: float, A: float, B: floa
 
     .. math:: P(t) = A y + B y^2 .
 
-    A uniform clock window of width :math:`\Delta\tau` averages :math:`P`
-    over :math:`[t - \Delta\tau/2,\ t + \Delta\tau/2]`. With
+    A uniform clock window of width :math:`\Delta t` averages :math:`P`
+    over :math:`[t - \Delta t/2,\ t + \Delta t/2]`. With
     :math:`\xi = t - t_0` and the part :math:`[l, l + d]` of the window inside
     the panel, the mean of :math:`\xi` over it is :math:`l + d/2` and that of
     :math:`\xi^2` is :math:`l^2 + l d + d^2/3`, so
 
     .. math::
-        \bar P(t) = \frac{d}{\Delta\tau}\left[\frac{A}{h}\Big(l + \frac d2\Big)
+        \bar P(t) = \frac{d}{\Delta t}\left[\frac{A}{h}\Big(l + \frac d2\Big)
         + \frac{B}{h^2}\Big(l^2 + l d + \frac{d^2}{3}\Big)\right]
-        + \frac{\text{part of the window after the panel}}{\Delta\tau} .
+        + \frac{\text{part of the window after the panel}}{\Delta t} .
 
     A window inside the panel gives
-    :math:`A\,\xi/h + B\,(\xi^2/h^2 + \Delta\tau^2/(12 h^2))`.
+    :math:`A\,\xi/h + B\,(\xi^2/h^2 + \Delta t^2/(12 h^2))`.
 
     Parameters
     ----------
@@ -271,7 +274,7 @@ def panel_cdf(t: float, start: float, h: float, spread: float, A: float, B: floa
     h : float
         Duration of the panel, ns.
     spread : float
-        Width :math:`\Delta\tau` of the clock window, ns; 0 for none.
+        Width :math:`\Delta t` of the clock window, ns; 0 for none.
     A, B : float
         Coefficients of the panel.
 
@@ -311,10 +314,10 @@ def deposit_cdf(cdf: np.ndarray, clock: float, spread: float, front: float, widt
                 sinh_u: np.ndarray, A: np.ndarray, B: np.ndarray, bins: np.ndarray) -> None:
     r"""Add the panel charges of one cumulative profile into time bins.
 
-    Panel :math:`j` starts at :math:`t_0 = \tau + t_f + w s_j`, lasts
+    Panel :math:`j` starts at :math:`t_0 = t_e + t_f + w s_j`, lasts
     :math:`h = w (s_{j+1} - s_j)` and carries :math:`F_{j+1} - F_j`. With the
     clock window it reaches the times
-    :math:`[t_0 - \Delta\tau/2,\ t_0 + h + \Delta\tau/2]`. A panel inside one
+    :math:`[t_0 - \Delta t/2,\ t_0 + h + \Delta t/2]`. A panel inside one
     bin goes into it whole; otherwise bin :math:`b` receives
     :math:`(F_{j+1} - F_j)\,(\bar P(e_{b+1}) - \bar P(e_b))` (:func:`panel_cdf`).
     The panels move forward in time, so the first and last bins they reach
@@ -328,7 +331,7 @@ def deposit_cdf(cdf: np.ndarray, clock: float, spread: float, front: float, widt
     cdf : (J + 1,) array
         :math:`F_j` of one group.
     clock, spread : float
-        :math:`\tau` and :math:`\Delta\tau`, ns.
+        :math:`t_e` and :math:`\Delta t`, ns.
     front, width : float
         :math:`t_f` and :math:`w`, ns.
     edges : (E,) array
@@ -416,8 +419,8 @@ def greedy_count(values: np.ndarray, remaining: float, budget: float) -> GreedyC
 
     Example
     -------
-    >>> tuple(greedy_count(np.array([0.5, 0.25, 0.125]), 1.0, 0.3))
-    (2, 0.25)
+    >>> greedy_count(values=np.array([0.5, 0.25, 0.125]), remaining=1.0, budget=0.3)
+    GreedyCount(count=2, remaining=0.25)
     """
     values = np.asarray(values, float)
     if not len(values):
@@ -470,13 +473,15 @@ def time_levels(coarse: np.ndarray, fine: np.ndarray, budget: float) -> TimeLeve
     if remaining > budget:
         order = np.argsort(coarse - fine)[::-1]
         order = order[coarse[order] > fine[order]]
-        count, remaining = greedy_count((coarse - fine)[order], remaining, budget)
-        level[order[:count]] = 1
+        greedy = greedy_count(values=(coarse - fine)[order], remaining=remaining, budget=budget)
+        remaining = greedy.remaining
+        level[order[:greedy.count]] = 1
 
     # 2. exact lookup for the largest remaining bounds
     if remaining > budget:
         current = np.where(level == 0, coarse, fine)
         order = np.argsort(current)[::-1]
-        count, remaining = greedy_count(current[order], remaining, budget)
-        level[order[:count]] = 2
+        greedy = greedy_count(values=current[order], remaining=remaining, budget=budget)
+        remaining = greedy.remaining
+        level[order[:greedy.count]] = 2
     return TimeLevels(level, max(0., remaining))

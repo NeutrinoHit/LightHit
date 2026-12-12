@@ -16,7 +16,7 @@ if candidate_path:
     sys.modules[spec.name] = classifier
     spec.loader.exec_module(classifier)
 else:
-    from lighthit import _receiver_first_groups as classifier
+    from lighthit import _receiver_angle_cells as classifier
 
 
 @njit

@@ -21,7 +21,7 @@ def atlas():
 def _evaluate(atlas,pencils,receiver,look,polynomial,config,*,time_edges_ns):
     """Charge, bins and metadata of the pencils at one receiver: groups, then their sum."""
     groups,metadata=atlas.pencil_groups(pencils,receiver,look,polynomial,config)
-    q,b=atlas.sum_groups(*groups[:5],time_edges_ns)
+    q,b=atlas.sum_groups(groups.radii,groups.angles,groups.clocks,groups.spreads,groups.moments,time_edges_ns)
     return q,b,metadata
 
 
@@ -185,7 +185,7 @@ def _pencils(angles,variance=0.):
 @pytest.mark.parametrize('select',[False,True])
 def test_exact_shared_emission_geometry_preserves_groups_bitwise(atlas,radial_only,select):
     from lighthit.prompt import PromptConfig
-    from lighthit._receiver_first_groups import share_pencil_geometry
+    from lighthit._receiver_emission_geometry import share_pencil_geometry
     angles=np.r_[.01,.03,.1,.2,.8,1.5,2.5,3.]*1.
     pencils=_pencils(angles,variance=.0003)
     pencils['position'][2,0]=-0.;pencils['time'][3]=1e-12

@@ -3,9 +3,10 @@ r"""Pencils: the Cherenkov rings of the light elements gathered by place and dir
 Why
 ---
 Order 1 sums, for every OM, the light of every emission point and direction
-that scatters once into the OM. A 100 GeV shower has about :math:`4\times10^4`
-light elements; their Cherenkov rings, sampled finely enough for the
-forward-peaked scattering of water, are some :math:`10^8` (point, direction)
+that scatters once into the OM. The Cherenkov ring of every piece of an
+element is sampled at ``ring_nodes`` azimuths (96 by default), finely enough
+for the forward-peaked scattering of water: the 400 elements of
+``notebooks/order1.ipynb`` give 478 pieces and 45,888 (point, direction)
 pairs. Pairs close in position and in direction scatter into an OM nearly
 alike, so they are summed into *pencils*: the light of one cell of space and
 one pixel of directions, with its mean point, time and direction and its
@@ -100,6 +101,8 @@ from typing import NamedTuple
 import numpy as np
 from numba import njit, prange
 
+from .sources import PARALLEL_COSINE
+
 TWO_PI = 2.0 * math.pi
 
 #: Fractional part of the golden ratio: the step of the azimuth phase from one
@@ -164,7 +167,7 @@ class Pencils(NamedTuple):
         Major axis of the direction spread, normal to ``direction``.
     var_major, var_minor : (P,) arrays
         Variances of the direction along the major and minor axes, rad^2.
-    pos_cov : (P, 6) array
+    position_covariance : (P, 6) array
         Position covariance ``xx yy zz xy xz yz``, m^2.
     """
     position: np.ndarray
@@ -175,7 +178,7 @@ class Pencils(NamedTuple):
     major: np.ndarray
     var_major: np.ndarray
     var_minor: np.ndarray
-    pos_cov: np.ndarray
+    position_covariance: np.ndarray
 
 
 # ---------------------------------------------------------------------------
@@ -298,6 +301,49 @@ def _pieces_of(length, a_step):
     return max(1, int(math.ceil(length / a_step)))
 
 
+@njit(cache=True, nogil=True, inline="always")
+def normal_plane(ux: float, uy: float, uz: float) -> tuple:
+    r"""Two unit vectors normal to :math:`\hat u` and to each other.
+
+    .. math::
+        \hat e_1 = \frac{\hat u\times\hat h}{|\hat u\times\hat h|}, \qquad \hat e_2 = \hat u\times\hat e_1,
+
+    :math:`\hat h = \hat z`, or :math:`\hat x` when :math:`|u_z| \ge`
+    :data:`lighthit.sources.PARALLEL_COSINE`, so that the cross product is
+    well conditioned.
+
+    Parameters
+    ----------
+    ux, uy, uz : float
+        Unit vector :math:`\hat u`.
+
+    Returns
+    -------
+    tuple of float
+        :math:`e_{1x}, e_{1y}, e_{1z}, e_{2x}, e_{2y}, e_{2z}`.
+
+    Example
+    -------
+    >>> normal_plane(ux=1.0, uy=0.0, uz=0.0)
+    (0.0, -1.0, 0.0, 0.0, 0.0, -1.0)
+    """
+    if abs(uz) < PARALLEL_COSINE:
+        hx, hy, hz = 0.0, 0.0, 1.0
+    else:
+        hx, hy, hz = 1.0, 0.0, 0.0
+    e1x = uy * hz - uz * hy
+    e1y = uz * hx - ux * hz
+    e1z = ux * hy - uy * hx
+    norm = math.sqrt(e1x * e1x + e1y * e1y + e1z * e1z)
+    e1x /= norm
+    e1y /= norm
+    e1z /= norm
+    e2x = uy * e1z - uz * e1y
+    e2y = uz * e1x - ux * e1z
+    e2z = ux * e1y - uy * e1x
+    return e1x, e1y, e1z, e2x, e2y, e2z
+
+
 # ---------------------------------------------------------------------------
 # 1. Sub-segments
 # ---------------------------------------------------------------------------
@@ -361,7 +407,8 @@ def subsegment_cells(start: np.ndarray, direction: np.ndarray, length: np.ndarra
 # 2-3. Ring nodes into bins
 # ---------------------------------------------------------------------------
 
-# 2.6-3.2 ms for the 478 pieces of notebooks/order1.ipynb (one thread, 2026-12-12, loaded machine):
+# prompt.compress (steps 1-4, this kernel among them) takes 4.8-5.0 ms for the 478 pieces of
+# notebooks/order1.ipynb (one thread, 2026-12-12, loaded machine):
 # NUMBA_NUM_THREADS=1 python scripts/time_order1.py
 @njit(cache=True, nogil=True)
 def compress_subsegments(start: np.ndarray, direction: np.ndarray, length: np.ndarray,
@@ -425,22 +472,7 @@ def compress_subsegments(start: np.ndarray, direction: np.ndarray, length: np.nd
         uy = direction[i, 1]
         uz = direction[i, 2]
 
-        # e1 = u x h / |u x h| and e2 = u x e1, with h the axis least
-        # parallel to u
-        if abs(uz) < 0.9:
-            hx, hy, hz = 0.0, 0.0, 1.0
-        else:
-            hx, hy, hz = 1.0, 0.0, 0.0
-        e1x = uy * hz - uz * hy
-        e1y = uz * hx - ux * hz
-        e1z = ux * hy - uy * hx
-        norm = math.sqrt(e1x * e1x + e1y * e1y + e1z * e1z)
-        e1x /= norm
-        e1y /= norm
-        e1z /= norm
-        e2x = uy * e1z - uz * e1y
-        e2y = uz * e1x - ux * e1z
-        e2z = ux * e1y - uy * e1x
+        e1x, e1y, e1z, e2x, e2y, e2z = normal_plane(ux, uy, uz)
 
         # 2. weights of a node and the variances of its arc and its piece
         cos_c = cone_cosine[i]
@@ -570,26 +602,26 @@ def finish_pencils(keys: np.ndarray, rows: np.ndarray, order: np.ndarray) -> Pen
     >>> pencils.direction.round(6).tolist(), float(pencils.w0[0])
     ([[0.707107, 0.707107, 0.0]], 2.0)
     """
-    n = keys.shape[0]
+    rows_count = keys.shape[0]
 
     # sum the rows of every key in the given order
     count = 0
-    for i in range(n):
+    for i in range(rows_count):
         if i == 0 or keys[order[i]] != keys[order[i - 1]]:
             count += 1
-    acc = np.zeros((count, rows.shape[1]))
+    sums = np.zeros((count, rows.shape[1]))
     bin_index = -1
-    for i in range(n):
+    for i in range(rows_count):
         if i == 0 or keys[order[i]] != keys[order[i - 1]]:
             bin_index += 1
         row = rows[order[i]]
-        for c in range(rows.shape[1]):
-            acc[bin_index, c] += row[c]
+        for column in range(rows.shape[1]):
+            sums[bin_index, column] += row[column]
 
     # bins with light
     keep = 0
     for p in range(count):
-        if acc[p, 0] > 0.0:
+        if sums[p, 0] > 0.0:
             keep += 1
     position = np.empty((keep, 3))
     direction = np.empty((keep, 3))
@@ -599,60 +631,47 @@ def finish_pencils(keys: np.ndarray, rows: np.ndarray, order: np.ndarray) -> Pen
     major = np.empty((keep, 3))
     var_major = np.empty(keep)
     var_minor = np.empty(keep)
-    pos_cov = np.empty((keep, 6))
-    q = 0
+    position_covariance = np.empty((keep, 6))
+    pencil = 0
     for p in range(count):
-        a = acc[p]
-        w = a[0]
+        row = sums[p]
+        w = row[0]
         if w <= 0.0:
             continue
 
         # mean point, time and light
-        mx = a[2] / w
-        my = a[3] / w
-        mz = a[4] / w
-        position[q, 0] = mx
-        position[q, 1] = my
-        position[q, 2] = mz
-        time[q] = a[5] / w
-        w0[q] = w
-        w2[q] = a[1]
+        mx = row[2] / w
+        my = row[3] / w
+        mz = row[4] / w
+        position[pencil, 0] = mx
+        position[pencil, 1] = my
+        position[pencil, 2] = mz
+        time[pencil] = row[5] / w
+        w0[pencil] = w
+        w2[pencil] = row[1]
 
         # direction of the resultant R
-        rx = a[6] / w
-        ry = a[7] / w
-        rz = a[8] / w
+        rx = row[6] / w
+        ry = row[7] / w
+        rz = row[8] / w
         norm = math.sqrt(rx * rx + ry * ry + rz * rz)
         dx = rx / norm
         dy = ry / norm
         dz = rz / norm
-        direction[q, 0] = dx
-        direction[q, 1] = dy
-        direction[q, 2] = dz
+        direction[pencil, 0] = dx
+        direction[pencil, 1] = dy
+        direction[pencil, 2] = dz
 
         # direction covariance about R
-        cxx = a[9] / w - rx * rx
-        cyy = a[10] / w - ry * ry
-        czz = a[11] / w - rz * rz
-        cxy = a[12] / w - rx * ry
-        cxz = a[13] / w - rx * rz
-        cyz = a[14] / w - ry * rz
+        cxx = row[9] / w - rx * rx
+        cyy = row[10] / w - ry * ry
+        czz = row[11] / w - rz * rz
+        cxy = row[12] / w - rx * ry
+        cxz = row[13] / w - rx * rz
+        cyz = row[14] / w - ry * rz
 
-        # the normal plane of d: e1 = d x h / |d x h|, e2 = d x e1
-        if abs(dz) < 0.9:
-            hx, hy, hz = 0.0, 0.0, 1.0
-        else:
-            hx, hy, hz = 1.0, 0.0, 0.0
-        e1x = dy * hz - dz * hy
-        e1y = dz * hx - dx * hz
-        e1z = dx * hy - dy * hx
-        norm = math.sqrt(e1x * e1x + e1y * e1y + e1z * e1z)
-        e1x /= norm
-        e1y /= norm
-        e1z /= norm
-        e2x = dy * e1z - dz * e1y
-        e2y = dz * e1x - dx * e1z
-        e2z = dx * e1y - dy * e1x
+        # the normal plane of d
+        e1x, e1y, e1z, e2x, e2y, e2z = normal_plane(dx, dy, dz)
 
         # C in the plane, C_ab = e_a^T C e_b, and its eigen-axes
         c11 = (e1x * (cxx * e1x + cxy * e1y + cxz * e1z)
@@ -665,25 +684,25 @@ def finish_pencils(keys: np.ndarray, rows: np.ndarray, order: np.ndarray) -> Pen
                + e1y * (cxy * e2x + cyy * e2y + cyz * e2z)
                + e1z * (cxz * e2x + cyz * e2y + czz * e2z))
         half = 0.5 * (c11 + c22)
-        disc = math.sqrt(max(0.25 * (c11 - c22) ** 2 + c12 * c12, 0.0))
-        var_major[q] = max(half + disc, 0.0)
-        var_minor[q] = max(half - disc, 0.0)
+        half_split = math.sqrt(max(0.25 * (c11 - c22) ** 2 + c12 * c12, 0.0))
+        var_major[pencil] = max(half + half_split, 0.0)
+        var_minor[pencil] = max(half - half_split, 0.0)
         psi = 0.5 * math.atan2(2.0 * c12, c11 - c22)
         cos_psi = math.cos(psi)
         sin_psi = math.sin(psi)
-        major[q, 0] = cos_psi * e1x + sin_psi * e2x
-        major[q, 1] = cos_psi * e1y + sin_psi * e2y
-        major[q, 2] = cos_psi * e1z + sin_psi * e2z
+        major[pencil, 0] = cos_psi * e1x + sin_psi * e2x
+        major[pencil, 1] = cos_psi * e1y + sin_psi * e2y
+        major[pencil, 2] = cos_psi * e1z + sin_psi * e2z
 
         # position covariance
-        pos_cov[q, 0] = max(a[15] / w - mx * mx, 0.0)
-        pos_cov[q, 1] = max(a[16] / w - my * my, 0.0)
-        pos_cov[q, 2] = max(a[17] / w - mz * mz, 0.0)
-        pos_cov[q, 3] = a[18] / w - mx * my
-        pos_cov[q, 4] = a[19] / w - mx * mz
-        pos_cov[q, 5] = a[20] / w - my * mz
-        q += 1
-    return Pencils(position, direction, w0, w2, time, major, var_major, var_minor, pos_cov)
+        position_covariance[pencil, 0] = max(row[15] / w - mx * mx, 0.0)
+        position_covariance[pencil, 1] = max(row[16] / w - my * my, 0.0)
+        position_covariance[pencil, 2] = max(row[17] / w - mz * mz, 0.0)
+        position_covariance[pencil, 3] = row[18] / w - mx * my
+        position_covariance[pencil, 4] = row[19] / w - mx * mz
+        position_covariance[pencil, 5] = row[20] / w - my * mz
+        pencil += 1
+    return Pencils(position, direction, w0, w2, time, major, var_major, var_minor, position_covariance)
 
 
 # ---------------------------------------------------------------------------
@@ -691,7 +710,7 @@ def finish_pencils(keys: np.ndarray, rows: np.ndarray, order: np.ndarray) -> Pen
 # ---------------------------------------------------------------------------
 
 @njit(cache=True, nogil=True)
-def pencil_shape(pencil_dir: np.ndarray, pencil_major: np.ndarray, pencil_pos_cov: np.ndarray) -> np.ndarray:
+def pencil_shape(direction: np.ndarray, major: np.ndarray, position_covariance: np.ndarray) -> np.ndarray:
     r"""Minor axis and the position covariance on the two axes of every pencil (step 5).
 
     With the major axis :math:`\hat a`, the minor axis
@@ -708,9 +727,9 @@ def pencil_shape(pencil_dir: np.ndarray, pencil_major: np.ndarray, pencil_pos_co
 
     Parameters
     ----------
-    pencil_dir, pencil_major : (P, 3) arrays
+    direction, major : (P, 3) arrays
         :math:`\hat d` and :math:`\hat a`.
-    pencil_pos_cov : (P, 6) array
+    position_covariance : (P, 6) array
         :math:`\Sigma` as ``xx yy zz xy xz yz``, m^2.
 
     Returns
@@ -719,19 +738,19 @@ def pencil_shape(pencil_dir: np.ndarray, pencil_major: np.ndarray, pencil_pos_co
 
     Example
     -------
-    >>> shape = pencil_shape(np.array([[0.0, 0.0, 1.0]]), np.array([[1.0, 0.0, 0.0]]),
-    ...                      np.array([[4.0, 1.0, 9.0, 0.0, 0.0, 0.0]]))
+    >>> shape = pencil_shape(direction=np.array([[0.0, 0.0, 1.0]]), major=np.array([[1.0, 0.0, 0.0]]),
+    ...     position_covariance=np.array([[4.0, 1.0, 9.0, 0.0, 0.0, 0.0]]))
     >>> shape[0].tolist()
     [0.0, 1.0, 0.0, 4.0, 1.0, 0.0, 14.0]
     """
-    prepared = np.empty((pencil_dir.shape[0], 7))
-    for p in range(pencil_dir.shape[0]):
-        ax, ay, az = pencil_major[p]
-        dx, dy, dz = pencil_dir[p]
+    prepared = np.empty((direction.shape[0], 7))
+    for p in range(direction.shape[0]):
+        ax, ay, az = major[p]
+        dx, dy, dz = direction[p]
         bx = dy * az - dz * ay
         by = dz * ax - dx * az
         bz = dx * ay - dy * ax
-        cov = pencil_pos_cov[p]
+        cov = position_covariance[p]
         prepared[p, 0] = bx
         prepared[p, 1] = by
         prepared[p, 2] = bz
@@ -785,7 +804,7 @@ def min_distance_to_segments(receivers: np.ndarray, start: np.ndarray, direction
     n_receivers = receivers.shape[0]
     out = np.empty(n_receivers)
     for d in prange(n_receivers):
-        best = 1e300
+        best = math.inf
         for i in range(start.shape[0]):
             ox = receivers[d, 0] - start[i, 0]
             oy = receivers[d, 1] - start[i, 1]

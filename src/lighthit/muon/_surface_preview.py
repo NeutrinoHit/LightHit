@@ -3,7 +3,7 @@ import math
 import numpy as np
 from numba import njit
 from .._receiver_first_lookup import atlas_cell
-from .._receiver_first_groups import second_moment,third_moment
+from .._receiver_acceptance_moments import second_moment,third_moment
 
 
 @njit(cache=True,nogil=True)
