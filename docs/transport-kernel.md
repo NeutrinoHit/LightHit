@@ -70,7 +70,8 @@ coefficients divided by `exp(-mu_a r)/(4 pi r^2)`, with the flight phase
 1 at finite L, and >=2). Order 1 of the event routes reads the glass tables of
 `first_entry_tables` instead (`receiver-first-entry.md`).
 
-**Cache keys** (`_cache_key`, `_directional_cache_key`). `sha256` (first 20
+**Cache keys** (`_cache_key`, `_directional_cache_key`, which calls
+`directional.table_key`; `directional-tables.md`). `sha256` (first 20
 hex digits) of: the band's medium constants without the provenance label
 (`_band_key`: the node wavelength, absorption, scattering, g, group index),
 the solver settings, the omega list, radial range and node count,

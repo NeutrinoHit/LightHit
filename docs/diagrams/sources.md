@@ -313,14 +313,12 @@ flowchart LR
   emission_cells_cell_elements --> sources_SpectralLightElements
   emission_cells_cell_sums --> cell_numbering_first_seen
   emission_cells_cell_sums --> emission_cells_CellFrame_of
-  emission_cells_cell_sums --> emission_cells_CellFrame_vectors
   emission_cells_cell_sums --> emission_cells_cell_keys
   emission_cells_cell_sums --> emission_cells_step_coordinates
   emission_cells_cell_sums --> emission_cells_step_sum_columns
   emission_cells_cell_sums --> emission_cells_sums_by_cell
   emission_cells_frame_of_steps --> emission_cells_transverse_basis
   emission_cells_frame_of_steps --> sources_light_axis
-  emission_cells_merge --> emission_cells_CellCoordinates_take
   emission_cells_merge --> emission_cells_assign_cells
   emission_cells_merge --> emission_cells_cell_elements
   emission_cells_merge --> emission_cells_cell_keys
@@ -332,8 +330,6 @@ flowchart LR
   emission_cells_merge --> emission_cells_step_sum_columns
   emission_cells_merge --> emission_cells_sums_by_cell
   emission_cells_merge --> emission_cells_tangent_moments_of_steps
-  emission_cells_merge_sums --> emission_cells_CellCoordinates_take
-  emission_cells_merge_sums --> emission_cells_CellFrame_vectors
   emission_cells_merge_sums --> emission_cells_assign_cells
   emission_cells_merge_sums --> emission_cells_cell_coordinates
   emission_cells_merge_sums --> emission_cells_cell_elements
@@ -349,7 +345,6 @@ flowchart LR
   emission_cells_tangent_moments_of_steps --> emission_cells_tangent_basis
   emission_cells_tangent_moments_of_sums --> emission_cells_tangent_basis
   g4_source_StepSpread_kappa --> vmf_kappa_of_spread
-  g4_source_load_event --> g4_source_SourceContract_as_dict
   g4_source_load_event --> g4_source_cherenkov_yield_per_m
   g4_source_load_event --> g4_source_step_light
   g4_source_load_event --> g4_source_steps_of_rows
@@ -364,12 +359,10 @@ flowchart LR
   sources_G4Shower_from_hdf5 --> sources_G4Shower_from_rows
   sources_G4Shower_from_rows --> g4_source_step_light
   sources_G4Shower_from_rows --> g4_source_steps_of_rows
-  sources_G4Shower_placed --> sources_SyntheticShower_placed
   sources_SpectralLightElements_field --> g4_source_LightElements
   sources_SpectralLightElements_field --> g4_source_SourceContract
   sources_SpectralLightElements_placed --> sources__rotation_between
   sources_SpectralLightElements_placed --> sources_light_axis
   sources_SpectralLightElements_principal_axis --> sources_light_axis
-  sources_SyntheticShower_gaussian --> sources_SyntheticShower_placed
   sources__rotation_between --> sources__unit_vector
 ```

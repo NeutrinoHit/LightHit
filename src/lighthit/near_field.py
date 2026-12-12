@@ -114,7 +114,7 @@ def near_field_ge2(kernel, source, bundle, *, time_origin_ns, radius_m=None,
     response the result is added to. All portions are evaluated in one
     parallel pass (``_cone_many_looks`` of the muon primitive per portion).
     """
-    from ._directional_numba import _start_norm_table
+    from ._directional_numba import wigner_start_norms
     low = float(np.exp(bundle["log_r"][0]))
     high = float(np.exp(bundle["log_r"][-1]))
     radius = low if radius_m is None else float(radius_m)
@@ -185,7 +185,7 @@ def near_field_ge2(kernel, source, bundle, *, time_origin_ns, radius_m=None,
         closest = np.asarray(source.start_ns, float)[index] + z * clock - origins[om]
         parts = _portion_spectra(rho, looks, np.ascontiguousarray(harmonics), area[om].copy(), u, w,
                                  first, clock, closest, density, weights, alpha, bundle,
-                                 _start_norm_table(int(bundle["acceptance_degree"])), omega, low, high)
+                                 wigner_start_norms(int(bundle["acceptance_degree"])), omega, low, high)
         for k in range(elements):          # in portion order, as before
             spectrum[:, om[k]] += parts[k]
             charge[om[k]] += parts[k, 0].real

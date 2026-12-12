@@ -1,6 +1,5 @@
 """High-level multi-wavelength transport API."""
 from dataclasses import asdict, dataclass, field, replace
-from hashlib import sha256
 from importlib.util import find_spec
 from pathlib import Path
 from time import perf_counter
@@ -11,7 +10,8 @@ import numpy as np
 
 from ._version import VERSION
 from .cache import CacheGrid
-from .directional import DirectionalCache, acceptance_bandwidth
+from .directional import (DirectionalCache, acceptance_bandwidth, first_entry_contract,
+                          table_key)
 from .green import SolverSettings
 from .model import DetectorArray, SpectralMedium, WavelengthQuadrature
 from .receiver_vertex import ReceiverVertexConfig
@@ -377,9 +377,8 @@ class TransportKernel:
         if not np.allclose(radii,radii[0],rtol=1e-12,atol=0.):
             raise ValueError('one directional receiver bank requires a common glass radius')
         config=self.config.receiver_vertex or ReceiverVertexConfig()
-        return dict(schema='lighthit/first-entry-sphere/1',radius_m=float(radii[0]),
-            solver='boundary-jump-exact-free-tail',numerics=asdict(config),
-            scattering_degree=self.config.scattering_degree)
+        return first_entry_contract(radius_m=float(radii[0]),config=config,
+                                    scattering_degree=self.config.scattering_degree)
 
     def _receiver_matches(self,contract):
         from ._portable import same_values
@@ -601,15 +600,14 @@ class TransportKernel:
         return path
 
     def _directional_cache_key(self, wavelength_nm, *, legacy=False):
-        payload = {"medium": self._band_key(wavelength_nm, legacy=legacy),
-                   "settings": asdict(self._solver_settings()),
-                   "omega": self.config.omega_per_ns.tolist(),
-                   "range": list(self.config.radial_range_m),
-                   "nodes": self.config.radial_nodes, "phase": "flight",
-                   "acceptance_degree": self.acceptance()["degree"],
-                   "kernel": "directional_m_blocks",
-                   "receiver_contract": self._receiver_contract()}
-        return sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()[:20]
+        return table_key(band=self._band_key(wavelength_nm, legacy=legacy),
+                         settings=self._solver_settings(),
+                         omega_per_ns=self.config.omega_per_ns,
+                         radial_range_m=self.config.radial_range_m,
+                         radial_nodes=self.config.radial_nodes,
+                         radial_phase="flight",
+                         acceptance_degree=self.acceptance()["degree"],
+                         receiver_contract=self._receiver_contract())
 
     def _directional_cache_for(self, wavelength_nm, *, force=False, progress=None,
                                allow_build=None, entries=None):

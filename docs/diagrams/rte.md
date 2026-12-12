@@ -251,7 +251,6 @@ flowchart LR
   angular_tail_ratios_continued_fraction --> angular_coupling_coefficients
   angular_tail_ratios_continued_fraction --> angular_miller_start_degree
   angular_tail_ratios_continued_fraction --> angular_minimal_solution_decay
-  green_PointGreenSolver_solve --> green_SolverSettings_quadrature
   green_PointGreenSolver_solve --> green__checked_geometry
   green_PointGreenSolver_solve --> green_exact_low_orders
   green_PointGreenSolver_solve --> green_multiple_scattering_spectrum
