@@ -25,5 +25,7 @@ def test_notebook_runs(path, request, monkeypatch):
     monkeypatch.setenv("PYTHONPATH", os.pathsep.join(
         [str(ROOT / "src"), os.environ.get("PYTHONPATH", "")]))
     notebook = nbformat.read(path, as_version=4)
+    if any("lighthit_g4" in cell.source for cell in notebook.cells if cell.cell_type == "code"):
+        pytest.importorskip("lighthit_g4")
     nbclient.NotebookClient(notebook, timeout=CELL_TIMEOUT_S,
                             resources={"metadata": {"path": str(path.parent)}}).execute()

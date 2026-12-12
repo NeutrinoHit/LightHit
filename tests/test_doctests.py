@@ -8,7 +8,9 @@ import pytest
 MODULES = ["constants", "_version", "_memory", "_portable", "medium", "model", "receiver",
            "geometry", "vmf", "hdf5_minimal", "shower_nodes", "figures.medium", "figures.vmf",
            "angular", "_angular_numba", "green", "single", "single_fast", "readout",
-           "figures.green", "figures.readout"]
+           "figures.green", "figures.readout",
+           "g4_source", "sources", "track_arrival", "emission_cells", "cell_numbering",
+           "figures.sources", "figures.emission_cells"]
 
 
 @pytest.mark.parametrize("name", MODULES)

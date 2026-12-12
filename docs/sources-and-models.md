@@ -26,21 +26,68 @@ routes require `cone_model="spectral"` and refuse other sources, so use
 `pose.direction`, moves the light centroid to `pose.position_m` and shifts the
 earliest start to `pose.time_ns`; the transform is recorded in `provenance`.
 
-**Reading Geant4 steps.** `G4Shower.from_hdf5` reads `event_<n>/tracks`: a
-step joins consecutive rows with the same uid; the chord is the emission line.
-Its light is the Frank-Tamm integral along the step (`g4_source.step_light`):
-the Lorentz factor is linear in the true path between the values given by the
-betas of the two rows, the step radiates up to the point where
-`beta * reference_phase_index` reaches 1, `C0 = 2 pi alpha 1e9 x radiating
-path`, `C2 = -C0 <1/beta^2>` over it (16 Gauss-Legendre nodes, exact for every
-phase index of the two-field spectrum) and the step's beta is
-`<1/beta^2>^(-1/2)`. A step whose start is below the threshold gives no light.
-The mean beta of the two rows used before 2026-12-02 dropped the last step of
-every slowing electron whose mean fell below the threshold. Pass the largest phase
-index of the medium as `reference_phase_index` so that no step that radiates in
-some band is dropped. Without `h5py` the built-in `hdf5_minimal` reader is used
-(superblock v0, version-1 headers, 1-D datasets; deflate, shuffle and fletcher32
-decoded, the checksum not verified).
+**Reading Geant4 steps.** `G4Shower.from_hdf5` reads `event_<n>/tracks`;
+`G4Shower.from_rows` takes the same rows in memory (`Event.tracks` of
+lighthit-g4). The method is in the docstring of `lighthit.g4_source`:
+
+1. *Steps* (`g4_source.steps_of_rows`): a step joins consecutive rows with the
+   same uid; the chord is the emission line, `step_length_m` of the second row
+   its true path `t`.
+2. *Radiating part* (`g4_source.radiating_fraction`): the Lorentz factor is
+   linear in the true path between the values given by the betas of the two
+   rows; the step radiates up to the point where `beta * reference_phase_index`
+   reaches 1. A step whose start is below the threshold gives no light.
+3. *Light* (`g4_source.step_light`): `C0 = K x radiating path`
+   (`K = 2 pi alpha 1e9`, `constants.FRANK_TAMM_PREFACTOR_NM_PER_M`),
+   `C2 = -C0 <1/beta^2>` over it; the step's beta is `<1/beta^2>^(-1/2)`.
+   `<1/beta^2>` has the closed form
+   `1 + [1/2 ln((gamma - 1)/(gamma + 1))] from gamma0 to gamma_e, over gamma_e - gamma0`;
+   the code takes it with 16 Gauss-Legendre nodes, which for steps that cross
+   the threshold of n = 1.30-1.40 give it low by less than 2e-7 for
+   gamma0 <= 10, by 1.8e-5 at gamma0 = 30 and by up to 6.8e-4 at
+   gamma0 = 350-440 (the light of such a step high by up to 7.2e-4;
+   `tests/test_g4_source.py::test_the_step_quadrature_against_the_closed_form`).
+   The coefficients hold at the phase index of the threshold: at a wavelength
+   with a smaller `n(lambda)` the end of the radiating part, where
+   `beta n(lambda) < 1`, adds negative light. The mean beta of the two rows
+   used before 2026-12-02 dropped the last step of every slowing electron
+   whose mean fell below the threshold.
+4. *Spread* (`g4_source.StepSpread`): `s/t` (chord over true path) is the mean
+   resultant of the particle directions inside the step (for a Gaussian random
+   walk of the direction `1 - s/t = theta0^2/6`, `theta0` the projected rms
+   angle at the end of the step); the step direction is a von Mises-Fisher
+   distribution about the chord with `1 - r' = g(u) u`, `u = 1 - s/t`, `g` an
+   empirical factor 0.4-0.65 (`direction_kappa`; docs/direct-ring.md,
+   "Emission cells").
+
+Pass the largest phase index of the medium as `reference_phase_index` so that
+no step that radiates in some band is dropped. Without `h5py` the built-in
+`hdf5_minimal` reader is used (superblock v0, version-1 headers, 1-D datasets;
+deflate, shuffle and fletcher32 decoded, the checksum not verified).
+`g4_source.load_event` reads the same steps as photons of one wavelength band
+(`SourceContract`), for checks of stored files.
+
+**Step by step.** `notebooks/light_sources.ipynb` follows a Geant4 electron of
+10 GeV and a muon of 100 GeV (lighthit-g4) from the rows to the light elements
+and to the emission cells, with `lighthit.figures.sources` and
+`lighthit.figures.emission_cells` (`python scripts/figures.py light_sources`).
+The electron:
+
+| Step | Figure |
+|---|---|
+| 1. chord over true path | ![](figures/light_sources/01-chord-over-path.png) |
+| 2. radiating part | ![](figures/light_sources/03-radiating-share.png) |
+| 3. light by velocity | ![](figures/light_sources/05-beta-distribution.png) |
+| 4. spread inside the steps | ![](figures/light_sources/07-spread-kappa.png) |
+| elements: light along the axis | ![](figures/light_sources/09-light-along-axis.png) |
+| cells 1-2. steps in the frame | ![](figures/light_sources/11-steps-in-frame.png) |
+| cells 3-4. cells per level | ![](figures/light_sources/13-cells-per-level.png) |
+| cells 5. light of the cells | ![](figures/light_sources/15-light-per-cell.png) |
+| cells 6. directions of the light | ![](figures/light_sources/17-direction-of-light.png) |
+| cells 7. light along the axis | ![](figures/light_sources/19-light-along-axis.png) |
+
+The muon: the even-numbered figures of the same folder. Classes and calls of
+`g4_source`, `sources` and `emission_cells`: [diagrams/sources.md](diagrams/sources.md).
 
 ## Medium and detector (`model.py`, `medium.py`)
 
