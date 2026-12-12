@@ -24,7 +24,7 @@ symbol                     name in the code                     unit
                            :func:`lighthit.prompt.spectral_tables`
 :math:`\beta_e`            velocity of element :math:`e`        1
 :math:`E_b`                elements with :math:`\beta_e n_b>1`  --
-:math:`q_{1,b},\ B_{1,b}`  order 1 and its time bins of the     pe
+:math:`q_{1,b},\ h_{1,b}`  order 1 and its time bins of the     pe
                            elements :math:`E_b` at node
                            :math:`b`
 :math:`\epsilon`           ``batch_charge_tolerance_pe``        pe
@@ -49,7 +49,7 @@ Method
 4. **Sum**:
 
    .. math::
-       q_1 = \sum_b q_{1,b}, \qquad B_1 = \sum_b B_{1,b} .
+       q_1 = \sum_b q_{1,b}, \qquad h_1 = \sum_b h_{1,b} .
 
 This is step 5 of :func:`lighthit.prompt.transport_prompt` for a spectral
 cone with the segment algorithm (one unit per node,
@@ -84,7 +84,7 @@ class Order1Integrals(NamedTuple):
     charge_pe : (J,) array
         :math:`q_1` of every OM, pe.
     bins_pe : (J, E - 1) array
-        :math:`B_1`, pe per bin of ``kernel.config.relative_time_edges_ns``.
+        :math:`h_1`, pe per bin of ``kernel.config.relative_time_edges_ns``.
     metadata : dict
         ``elapsed_seconds``, ``elements`` and ``wavelengths``: the metadata
         of every node that was computed.
@@ -118,7 +118,7 @@ def order1_integrals(kernel: TransportKernel, elements: SpectralLightElements, *
     Returns
     -------
     Order1Integrals
-        :math:`q_1`, :math:`B_1` and the metadata.
+        :math:`q_1`, :math:`h_1` and the metadata.
 
     Notes
     -----

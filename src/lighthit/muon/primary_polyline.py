@@ -103,26 +103,44 @@ ring) runs on the original steps. Docs: ``docs/muon-primary.md``.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import NamedTuple
 
 import numpy as np
 
+from ..constants import C_VACUUM_M_PER_NS
+
 from ..sources import SpectralLightElements
 
-__all__ = ["PrimaryPolylineConfig", "ChordErrors", "PrimaryPolylineFit", "JOIN_ROUNDOFF",
+__all__ = ["PrimaryPolylineConfig", "ChordErrors", "PrimaryPolylineFit", "PolylinePiece", "JOIN_ROUNDOFF",
            "BETA_CONSISTENCY_RTOL", "connected_runs", "chord_errors", "chord_accepted",
            "fit_primary_polyline", "example_track"]
 
-#: Relative roundoff of a join (step 1): the end of a step is recomputed as
-#: :math:`\mathbf x_i + \ell_i\hat u_i`, which differs from the start of the
-#: next step by a few units in the last place of the coordinates (at least
-#: 1 m and 1 ns). 64 units is a margin; it is not measured.
+#: Relative roundoff of a join (step 1), against
+#: :math:`s = \max(1, |\mathbf e_i|_\infty, |\mathbf x_{i+1}|_\infty)` (m;
+#: the same in ns for the times). Derivation: a coordinate of the end
+#: :math:`\mathbf e_i = \mathbf x_i + \ell_i\hat u_i` is computed with two
+#: roundings (the product and the sum, at most :math:`\epsilon/2` of
+#: :math:`\ell_i` and of :math:`|\mathbf e_i|`) from a direction
+#: :math:`\hat u_i` normalised with an error of about :math:`\epsilon`: at
+#: most :math:`\epsilon(|\mathbf x_i| + \ell_i)`. The producer of the
+#: steps rounds the same point with the same bound, so a true join differs
+#: by at most :math:`2\epsilon(|\mathbf x_i| + \ell_i) \le 4\epsilon
+#: \max(|\mathbf x_i|, \ell_i)`. :math:`64\epsilon s` covers it for steps
+#: up to :math:`\ell_i \le 16 s`: every step up to 16 m, since
+#: :math:`s \ge 1` m. A larger difference is a true gap.
 JOIN_ROUNDOFF = 64 * np.finfo(float).eps
 
-#: Relative tolerance of :math:`c_{2,i} = -c_{0,i}/\beta_i^2` (step 4): the
-#: roundoff of the product. A step that breaks it (a source that does not
-#: tie :math:`c_2` to :math:`\beta`) stays a single step, so no new cone is
-#: made up for it.
-BETA_CONSISTENCY_RTOL = 1e-10
+#: Relative tolerance of :math:`c_{2,i}\beta_i^2 = -c_{0,i}` (step 4).
+#: Derivation from the producers of steps: ``G4Shower`` sets
+#: :math:`c_2 = -c_0\langle\beta^{-2}\rangle` (one rounding, :math:`\epsilon/2`)
+#: and :math:`\beta = 1/\sqrt{\langle\beta^{-2}\rangle}` (two, so
+#: :math:`\beta^2` carries :math:`2\epsilon`); the check squares
+#: :math:`\beta` and multiplies (:math:`\epsilon/2` each): together
+#: :math:`3.5\epsilon`. Sources with :math:`c_2 = -c_0/\beta^2` reach
+#: :math:`2\epsilon`. The tolerance is :math:`4\epsilon`. A step that
+#: breaks it (a source that does not tie :math:`c_2` to :math:`\beta`) stays
+#: a single step, so no new cone is made up for it.
+BETA_CONSISTENCY_RTOL = 4 * np.finfo(float).eps
 
 
 @dataclass(frozen=True)
@@ -131,7 +149,9 @@ class PrimaryPolylineConfig:
 
     The defaults are those of the route; the 1 TeV muon of the data bundle
     with them gives 35 pieces and the accuracy of the module docstring
-    (Why). They were set by hand and not scanned.
+    (Why). They were set by hand and not scanned; the scan that fixes them
+    (pieces and order-1 error against the steps over a grid of each
+    tolerance) is in ``docs/muon-primary.md``, "Numbers to measure".
 
     Attributes
     ----------
@@ -165,6 +185,30 @@ class PrimaryPolylineConfig:
         values = tuple(vars(self).values())
         if not np.isfinite(values).all() or min(values) <= 0:
             raise ValueError("polyline tolerances must be finite and positive")
+
+
+class PolylinePiece(NamedTuple):
+    r"""One accepted chord of the steps :math:`[a, b)` (steps 2-5).
+
+    Attributes
+    ----------
+    lo, hi : int
+        :math:`a, b`.
+    direction : (3,) array
+        :math:`\hat v`.
+    length_m : float
+        :math:`L`, m.
+    beta : float
+        :math:`\beta_{eff}`.
+    errors : ChordErrors
+        Its errors.
+    """
+    lo: int
+    hi: int
+    direction: np.ndarray
+    length_m: float
+    beta: float
+    errors: "ChordErrors"
 
 
 @dataclass(frozen=True)
@@ -432,13 +476,14 @@ def fit_primary_polyline(source: SpectralLightElements, *, config: PrimaryPolyli
         raise ValueError("primary times must be ordered with nonnegative duration")
     ends_m = source.start_m + source.length_m[:, None] * source.direction
     path_m = np.r_[0., np.cumsum(source.length_m)]
-    pieces = []
+    pieces: list[PolylinePiece] = []
 
     def split(lo: int, hi: int) -> None:
         """Steps 2-4 on the steps [lo, hi): one piece, or the two halves of the path."""
         if hi - lo == 1:
             zero = ChordErrors(position_m=0., time_ns=0., direction_rms_rad=0., beta_range=0.)
-            pieces.append((lo, hi, source.direction[lo], source.length_m[lo], source.beta[lo], zero))
+            pieces.append(PolylinePiece(lo=lo, hi=hi, direction=source.direction[lo],
+                                        length_m=source.length_m[lo], beta=source.beta[lo], errors=zero))
             return
         # 2. chord from x_a to e_{b-1}
         c0 = source.coefficient0[lo:hi].sum()
@@ -452,7 +497,8 @@ def fit_primary_polyline(source: SpectralLightElements, *, config: PrimaryPolyli
             if chord_accepted(source, errors, lo=lo, hi=hi, length_m=length_m, config=config,
                               phase_indices=phases):
                 # 5. beta_eff = sqrt(-C0/C2)
-                pieces.append((lo, hi, direction, length_m, float(np.sqrt(-c0 / c2)), errors))
+                pieces.append(PolylinePiece(lo=lo, hi=hi, direction=direction, length_m=length_m,
+                                            beta=float(np.sqrt(-c0 / c2)), errors=errors))
                 return
         middle = int(np.searchsorted(path_m, .5 * (path_m[lo] + path_m[hi])))
         middle = min(hi - 1, max(lo + 1, middle))
@@ -465,18 +511,18 @@ def fit_primary_polyline(source: SpectralLightElements, *, config: PrimaryPolyli
         split(int(lo), int(hi))
 
     # 5. the pieces as elements with the light of their steps
-    ranges = np.asarray([(piece[0], piece[1]) for piece in pieces], dtype=np.int64)
+    ranges = np.asarray([(piece.lo, piece.hi) for piece in pieces], dtype=np.int64)
     lo, hi = ranges.T
     elements = SpectralLightElements(
-        start_m=source.start_m[lo].copy(), direction=np.asarray([piece[2] for piece in pieces]),
-        length_m=np.asarray([piece[3] for piece in pieces]),
+        start_m=source.start_m[lo].copy(), direction=np.asarray([piece.direction for piece in pieces]),
+        length_m=np.asarray([piece.length_m for piece in pieces]),
         coefficient0=np.asarray([source.coefficient0[a:b].sum() for a, b in ranges]),
         coefficient2=np.asarray([source.coefficient2[a:b].sum() for a, b in ranges]),
-        beta=np.asarray([piece[4] for piece in pieces]), start_ns=source.start_ns[lo].copy(),
+        beta=np.asarray([piece.beta for piece in pieces]), start_ns=source.start_ns[lo].copy(),
         end_ns=source.end_ns[hi - 1].copy(), row_index=source.row_index[lo], uid=source.uid[lo],
         reference_phase_index=source.reference_phase_index, cone_model=source.cone_model,
         provenance={**(source.provenance or {}), "primary_polyline": vars(config)})
-    return PrimaryPolylineFit(elements=elements, ranges=ranges, errors=[piece[5] for piece in pieces],
+    return PrimaryPolylineFit(elements=elements, ranges=ranges, errors=[piece.errors for piece in pieces],
                               connected_runs=len(runs) - 1, original_elements=len(source))
 
 
@@ -494,10 +540,10 @@ def example_track() -> SpectralLightElements:
     (4, 4.0)
     """
     count = 4
-    start_ns = np.arange(count) / 0.299792458
+    start_ns = np.arange(count) / C_VACUUM_M_PER_NS
     return SpectralLightElements(
         start_m=np.column_stack((np.zeros(count), np.zeros(count), np.arange(count, dtype=float))),
         direction=np.tile([0.0, 0.0, 1.0], (count, 1)), length_m=np.ones(count),
         coefficient0=np.ones(count), coefficient2=-np.ones(count), beta=np.ones(count),
-        start_ns=start_ns, end_ns=start_ns + 1 / 0.299792458, row_index=np.arange(count),
+        start_ns=start_ns, end_ns=start_ns + 1 / C_VACUUM_M_PER_NS, row_index=np.arange(count),
         uid=np.ones(count, int), cone_model="spectral")

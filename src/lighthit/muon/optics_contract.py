@@ -135,7 +135,7 @@ def primary_spectral_quadrature(medium: Medium, detector: DetectorArray, *,
     Notes
     -----
     Exact for a polynomial of degree :math:`2p - 1` inside every interval;
-    ``tests/test_primary_polyline.py`` integrates a piecewise quadratic.
+    ``tests/test_optics_contract.py`` integrates a piecewise quadratic.
 
     Example
     -------

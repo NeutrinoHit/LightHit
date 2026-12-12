@@ -48,8 +48,7 @@ import math
 import numpy as np
 from numba import njit
 
-#: Double precision :math:`\epsilon`, for the roundoff tolerances of the scalar queries.
-_EPS = np.finfo(np.float64).eps
+from .track_first_atlas import NEGATIVE_RECONSTRUCTION_RTOL, SOURCE_RANGE_ROUNDOFF
 
 
 @njit(cache=True, nogil=True)
@@ -129,8 +128,8 @@ def first_bracket(rho, look, lo, hi, shift, density, edges, x_edges, t_edges, ra
     monomials = powers.shape[0]
     low = x_edges[0]
     high = x_edges[x_count - 1]
-    tol_low = 64 * _EPS * max(1., abs(low))
-    tol_high = 64 * _EPS * max(1., abs(high))
+    tolerance_low = SOURCE_RANGE_ROUNDOFF * max(1., abs(low))
+    tolerance_high = SOURCE_RANGE_ROUNDOFF * max(1., abs(high))
     features = np.empty(monomials)
     cdf = np.empty(time_count)
     stamp = np.full(time_count, -1, np.int64)
@@ -140,8 +139,8 @@ def first_bracket(rho, look, lo, hi, shift, density, edges, x_edges, t_edges, ra
     q_node = np.empty(2)
     total_node = np.empty(2)
     bins_node = np.empty((2, edge_count - 1))
-    idx = np.empty(2, np.int64)
-    frac = np.empty(2)
+    cells = np.empty(2, np.int64)
+    fractions = np.empty(2)
     ends = np.empty(4)
     for p in range(len(rho)):
         ok_out[p] = False
@@ -150,18 +149,18 @@ def first_bracket(rho, look, lo, hi, shift, density, edges, x_edges, t_edges, ra
         for m in range(monomials):
             features[m] = look[p, 0] ** powers[m, 0] * look[p, 2] ** powers[m, 1]
         # x_1, x_2 inside the cells (roundoff clipped), their cells and fractions
-        u0 = lo[p] / r
-        u1 = hi[p] / r
-        if (not (np.isfinite(u0) and np.isfinite(u1)) or u0 > u1
-                or u0 < low - tol_low or u1 > high + tol_high):
+        x_low = lo[p] / r
+        x_high = hi[p] / r
+        if (not (np.isfinite(x_low) and np.isfinite(x_high)) or x_low > x_high
+                or x_low < low - tolerance_low or x_high > high + tolerance_high):
             continue
-        u0 = min(max(u0, low), high)
-        u1 = min(max(u1, low), high)
+        x_low = min(max(x_low, low), high)
+        x_high = min(max(x_high, low), high)
         for k in range(2):
-            u = u0 if k == 0 else u1
-            i = min(max(np.searchsorted(x_edges, u, side='right') - 1, 0), x_count - 2)
-            idx[k] = i
-            frac[k] = (u - x_edges[i]) / (x_edges[i + 1] - x_edges[i])
+            x = x_low if k == 0 else x_high
+            i = min(max(np.searchsorted(x_edges, x, side='right') - 1, 0), x_count - 2)
+            cells[k] = i
+            fractions[k] = (x - x_edges[i]) / (x_edges[i + 1] - x_edges[i])
         # y_e = (t_e - s_p)/rho inside the window
         for e in range(edge_count):
             time[e] = (edges[e] - shift[p]) / r
@@ -169,20 +168,20 @@ def first_bracket(rho, look, lo, hi, shift, density, edges, x_edges, t_edges, ra
                 or time[edge_count - 1] > t_edges[time_count - 1]):
             continue
         good = True
-        for jj in range(2):
-            j = j0 + jj
-            cdf_left = cdf_left0 if jj == 0 else cdf_left1
-            cdf_right = cdf_right0 if jj == 0 else cdf_right1
+        for node in range(2):
+            j = j0 + node
+            cdf_left = cdf_left0 if node == 0 else cdf_left1
+            cdf_right = cdf_right0 if node == 0 else cdf_right1
             # q_j: the charge prefixes at x_1, x_2, left and right
             for side in range(2):
-                a = charge_left if side == 0 else charge_right
+                prefix = charge_left if side == 0 else charge_right
                 for k in range(2):
-                    i = idx[k]
-                    f = frac[k]
-                    s = 0.
+                    i = cells[k]
+                    f = fractions[k]
+                    value = 0.
                     for m in range(monomials):
-                        s += ((1 - f) * a[j, i, m] + f * a[j, i + 1, m]) * features[m]
-                    ends[2 * side + k] = s
+                        value += ((1 - f) * prefix[j, i, m] + f * prefix[j, i + 1, m]) * features[m]
+                    ends[2 * side + k] = value
             q = (ends[1] - ends[0] if abs(ends[0]) + abs(ends[1]) <= abs(ends[2]) + abs(ends[3])
                  else ends[2] - ends[3])
             # y'_e = y_e + T_0 (1/rho - 1/r_j)
@@ -193,42 +192,43 @@ def first_bracket(rho, look, lo, hi, shift, density, edges, x_edges, t_edges, ra
                 good = False
                 break
             # the time CDF only at the knots the edges fall between
-            tag = 2 * p + jj
+            tag = 2 * p + node
             for e in range(edge_count):
-                x = aligned[e]
-                if x <= t_edges[0]:
+                y = aligned[e]
+                if y <= t_edges[0]:
                     knot_low = 0
                     knot_high = 0
-                elif x >= t_edges[time_count - 1]:
+                elif y >= t_edges[time_count - 1]:
                     knot_low = time_count - 1
                     knot_high = time_count - 1
                 else:
-                    knot_low = np.searchsorted(t_edges, x, side='right') - 1
+                    knot_low = np.searchsorted(t_edges, y, side='right') - 1
                     knot_high = knot_low + 1
                 for t in (knot_low, knot_high):
                     if stamp[t] != tag:
                         stamp[t] = tag
-                        l0 = 0.
-                        l1 = 0.
-                        r0 = 0.
-                        r1 = 0.
-                        i = idx[0]
-                        f = frac[0]
+                        left_low = 0.
+                        left_high = 0.
+                        right_low = 0.
+                        right_high = 0.
+                        i = cells[0]
+                        f = fractions[0]
                         for m in range(monomials):
-                            l0 += ((1 - f) * cdf_left[i, t, m] + f * cdf_left[i + 1, t, m]) * features[m]
-                            r0 += ((1 - f) * cdf_right[i, t, m] + f * cdf_right[i + 1, t, m]) * features[m]
-                        i = idx[1]
-                        f = frac[1]
+                            left_low += ((1 - f) * cdf_left[i, t, m] + f * cdf_left[i + 1, t, m]) * features[m]
+                            right_low += ((1 - f) * cdf_right[i, t, m] + f * cdf_right[i + 1, t, m]) * features[m]
+                        i = cells[1]
+                        f = fractions[1]
                         for m in range(monomials):
-                            l1 += ((1 - f) * cdf_left[i, t, m] + f * cdf_left[i + 1, t, m]) * features[m]
-                            r1 += ((1 - f) * cdf_right[i, t, m] + f * cdf_right[i + 1, t, m]) * features[m]
-                        cdf[t] = l1 - l0 if abs(l0) + abs(l1) <= abs(r0) + abs(r1) else r0 - r1
-                values[e] = _interp_sorted(x, t_edges, cdf)
+                            left_high += ((1 - f) * cdf_left[i, t, m] + f * cdf_left[i + 1, t, m]) * features[m]
+                            right_high += ((1 - f) * cdf_right[i, t, m] + f * cdf_right[i + 1, t, m]) * features[m]
+                        cdf[t] = (left_high - left_low if abs(left_low) + abs(left_high) <= abs(right_low) + abs(right_high)
+                                  else right_low - right_high)
+                values[e] = _interp_sorted(y, t_edges, cdf)
             # a_j and the sign checks of the scalar query
             total = 0.
             for m in range(monomials):
                 total += charge_left[j, x_count - 1, m] * features[m]
-            tolerance = 256 * _EPS * max(total, 1e-300)
+            tolerance = NEGATIVE_RECONSTRUCTION_RTOL * total
             if total <= 0 or q < -tolerance:
                 good = False
                 break
@@ -237,11 +237,11 @@ def first_bracket(rho, look, lo, hi, shift, density, edges, x_edges, t_edges, ra
                 if b < -tolerance:
                     good = False
                     break
-                bins_node[jj, e] = max(b, 0.)
+                bins_node[node, e] = max(b, 0.)
             if not good:
                 break
-            q_node[jj] = max(q, 0.)
-            total_node[jj] = total
+            q_node[node] = max(q, 0.)
+            total_node[node] = total
         if not good:
             continue
         # A = a_j^(1-w) a_{j+1}^w, shapes mixed linearly, times c_0'
@@ -312,8 +312,8 @@ def _front_at(u, radius, lo, hi, clock, front, slowness):
 # 55 ms for 2,000 pairs of 5 m pieces at 10-12 m (one thread, 2026-12-12, loaded machine):
 # NUMBA_NUM_THREADS=1 LIGHTHIT_DATA=... python scripts/time_atlas_batch.py
 @njit(cache=True, nogil=True)
-def ge2_bracket(rho, look, a, b, closest, density, nodes, lognorm, omega,
-                edges0, coef0, prefix0, edges1, coef1, prefix1, edges2, coef2, prefix2,
+def ge2_bracket(rho, look, a, b, closest, density, nodes, log_norms, omega,
+                edges0, coefficients0, prefix0, edges1, coefficients1, prefix1, edges2, coefficients2, prefix2,
                 scaled, align_front, clock, front, radius_high, out):
     r"""Order :math:`\ge 2` spectra of the pairs that share the three radial rows ``nodes``.
 
@@ -322,10 +322,10 @@ def ge2_bracket(rho, look, a, b, closest, density, nodes, lognorm, omega,
         \sum_{r=0}^{2} L_r \left[P_r(a\sigma_r)\,e^{i\omega\Delta_r(a)} -
         P_r(b\sigma_r)\,e^{i\omega\Delta_r(b)}\right],
 
-    with the Lagrange weights :math:`L_r = \prod_{s \edge_count r}(\rho - \rho_s)/(\rho_r - \rho_s)`
+    with the Lagrange weights :math:`L_r = \prod_{s \ne r}(\rho - \rho_s)/(\rho_r - \rho_s)`
     over the nodes :math:`\rho_r`, :math:`\sigma_r = \rho_r/\rho` (``scaled``)
     or 1, :math:`P_r` of :func:`_ge2_endpoint`, the row normalisations
-    :math:`N_r` (``lognorm`` = :math:`\ln N_r`), the closest-approach time
+    :math:`N_r` (``log_norms`` = :math:`\ln N_r`), the closest-approach time
     :math:`t_c` and, with ``align_front``, the front shift
     :math:`\Delta_r(u) = t(u; \rho) - t(u\sigma_r; \rho_r)` of :func:`_front_at`.
 
@@ -335,11 +335,11 @@ def ge2_bracket(rho, look, a, b, closest, density, nodes, lognorm, omega,
         :math:`\rho` (m), the ends :math:`a \ge b` (m), :math:`t_c` (ns), :math:`c_0'`.
     look : (N, 3) array
         Unit looks.
-    nodes, lognorm : (3,) arrays
+    nodes, log_norms : (3,) arrays
         :math:`\rho_r` (m) and :math:`\ln N_r`.
     omega : (F,) array
         :math:`\omega`, 1/ns.
-    edges0, coef0, prefix0, edges1, coef1, prefix1, edges2, coef2, prefix2 : arrays
+    edges0, coefficients0, prefix0, edges1, coefficients1, prefix1, edges2, coefficients2, prefix2 : arrays
         Panel edges, Legendre coefficients and prefixes of the three rows.
     scaled, align_front : bool
     clock, front : float
@@ -387,15 +387,15 @@ def ge2_bracket(rho, look, a, b, closest, density, nodes, lognorm, omega,
             scale = node / r if scaled else 1.
             if row == 0:
                 row_edges = edges0
-                row_coefficients = coef0
+                row_coefficients = coefficients0
                 row_prefix = prefix0
             elif row == 1:
                 row_edges = edges1
-                row_coefficients = coef1
+                row_coefficients = coefficients1
                 row_prefix = prefix1
             else:
                 row_edges = edges2
-                row_coefficients = coef2
+                row_coefficients = coefficients2
                 row_prefix = prefix2
             _ge2_endpoint(u=a[p] * scale, edges=row_edges, coefficients=row_coefficients, prefix=row_prefix,
                           angular=angular, frequencies=frequencies, out=value_a)
@@ -416,7 +416,7 @@ def ge2_bracket(rho, look, a, b, closest, density, nodes, lognorm, omega,
                     value_b[f] *= complex(math.cos((front_b - row_front_b) * omega[f]), math.sin((front_b - row_front_b) * omega[f]))
             for f in range(frequencies):
                 result[f] += weight * (value_a[f] - value_b[f])
-            scale_log += weight * lognorm[row]
+            scale_log += weight * log_norms[row]
         amplitude = math.exp(scale_log) * density[p]
         for f in range(frequencies):
             phase = closest[p] * omega[f]

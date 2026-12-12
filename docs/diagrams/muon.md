@@ -16,6 +16,14 @@ classDiagram
     beta_tolerance : float
     yield_relative_tolerance : float
   }
+  class PolylinePiece {
+    lo : int
+    hi : int
+    direction : np.ndarray
+    length_m : float
+    beta : float
+    errors : 'ChordErrors'
+  }
   class ChordErrors {
     position_m : float
     time_ns : float
@@ -67,6 +75,18 @@ classDiagram
     charge_pe : np.ndarray
     bins_pe : np.ndarray
     ok : np.ndarray
+  }
+  class SourceCells {
+    cells : np.ndarray
+    fractions : np.ndarray
+  }
+  class RadiusBracket {
+    bracket : int | np.ndarray
+    weight : float | np.ndarray
+  }
+  class RadiusMix {
+    amplitude : float | np.ndarray
+    shape : float | np.ndarray
   }
   class TrackFirstQueries {
     query()
@@ -123,6 +143,7 @@ flowchart LR
   subgraph muon_track_first_primitive [muon.track_first_primitive]
     muon_track_first_primitive_TrackFirstPrimitive_query[TrackFirstPrimitive.query]
     muon_track_first_primitive_TrackFirstPrimitive_segment[TrackFirstPrimitive.segment]
+    muon_track_first_primitive_unit_looks[unit_looks]
     muon_track_first_primitive_cell_element[cell_element]
     muon_track_first_primitive_build_track_first_rows[build_track_first_rows]
   end
@@ -140,6 +161,10 @@ flowchart LR
     muon_track_first_atlas_acceptance_features[acceptance_features]
     muon_track_first_atlas_checked_source_range[checked_source_range]
     muon_track_first_atlas_monomial_coefficients[monomial_coefficients]
+    muon_track_first_atlas_source_cells[source_cells]
+    muon_track_first_atlas_radius_bracket[radius_bracket]
+    muon_track_first_atlas_prefix_difference[prefix_difference]
+    muon_track_first_atlas_radius_mix[radius_mix]
     muon_track_first_atlas_example_atlas[example_atlas]
     muon_track_first_atlas_build_track_first_atlas[build_track_first_atlas]
   end
@@ -166,6 +191,7 @@ flowchart LR
   optics_contract_track_first_optical_contract([optics_contract.track_first_optical_contract])
   sources_SpectralLightElements([sources.SpectralLightElements])
   track_first_primitive_build_track_first_rows([track_first_primitive.build_track_first_rows])
+  track_first_primitive_unit_looks([track_first_primitive.unit_looks])
   muon__atlas_batch_numba_first_bracket --> muon__atlas_batch_numba__interp_sorted
   muon__atlas_batch_numba_ge2_bracket --> muon__atlas_batch_numba__front_at
   muon__atlas_batch_numba_ge2_bracket --> muon__atlas_batch_numba__ge2_endpoint
@@ -182,10 +208,26 @@ flowchart LR
   muon_track_first_atlas_TrackFirstAtlasStore_validate_kernel --> optics_contract_track_first_optical_contract
   muon_track_first_atlas_TrackFirstQueries_query --> muon_track_first_atlas_acceptance_features
   muon_track_first_atlas_TrackFirstQueries_query --> muon_track_first_atlas_checked_source_range
+  muon_track_first_atlas_TrackFirstQueries_query --> muon_track_first_atlas_prefix_difference
+  muon_track_first_atlas_TrackFirstQueries_query --> muon_track_first_atlas_radius_bracket
+  muon_track_first_atlas_TrackFirstQueries_query --> muon_track_first_atlas_radius_mix
+  muon_track_first_atlas_TrackFirstQueries_query --> muon_track_first_atlas_source_cells
+  muon_track_first_atlas_TrackFirstQueries_query --> track_first_primitive_unit_looks
   muon_track_first_atlas_TrackFirstQueries_query_charge --> muon_track_first_atlas_acceptance_features
   muon_track_first_atlas_TrackFirstQueries_query_charge --> muon_track_first_atlas_checked_source_range
+  muon_track_first_atlas_TrackFirstQueries_query_charge --> muon_track_first_atlas_prefix_difference
+  muon_track_first_atlas_TrackFirstQueries_query_charge --> muon_track_first_atlas_radius_bracket
+  muon_track_first_atlas_TrackFirstQueries_query_charge --> muon_track_first_atlas_radius_mix
+  muon_track_first_atlas_TrackFirstQueries_query_charge --> muon_track_first_atlas_source_cells
+  muon_track_first_atlas_TrackFirstQueries_query_charge --> track_first_primitive_unit_looks
   muon_track_first_atlas_TrackFirstQueries_query_charge_many --> muon_track_first_atlas_acceptance_features
   muon_track_first_atlas_TrackFirstQueries_query_charge_many --> muon_track_first_atlas_checked_source_range
+  muon_track_first_atlas_TrackFirstQueries_query_charge_many --> muon_track_first_atlas_prefix_difference
+  muon_track_first_atlas_TrackFirstQueries_query_charge_many --> muon_track_first_atlas_radius_bracket
+  muon_track_first_atlas_TrackFirstQueries_query_charge_many --> muon_track_first_atlas_radius_mix
+  muon_track_first_atlas_TrackFirstQueries_query_charge_many --> muon_track_first_atlas_source_cells
+  muon_track_first_atlas_TrackFirstQueries_query_charge_many --> track_first_primitive_unit_looks
+  muon_track_first_atlas_TrackFirstQueries_query_many --> track_first_primitive_unit_looks
   muon_track_first_atlas_build_track_first_atlas --> muon_track_first_atlas_monomial_coefficients
   muon_track_first_atlas_build_track_first_atlas --> muon_track_first_atlas_orientation_nodes
   muon_track_first_atlas_build_track_first_atlas --> track_first_primitive_build_track_first_rows
@@ -199,5 +241,6 @@ flowchart LR
   muon_track_first_bounds_infinite_track_first_scattering_bounds --> muon_track_first_bounds_yukawa_convolution_upper
   muon_track_first_primitive_TrackFirstPrimitive_segment --> muon_track_first_primitive_TrackFirstPrimitive_query
   muon_track_first_primitive_build_track_first_rows --> muon_track_first_primitive_cell_element
+  muon_track_first_primitive_build_track_first_rows --> muon_track_first_primitive_unit_looks
   muon_track_first_primitive_cell_element --> sources_SpectralLightElements
 ```

@@ -125,27 +125,51 @@ import numpy as np
 from scipy.linalg import qr
 
 from .optics_contract import PRIMARY_SPECTRAL_ORDER, contract_matches, track_first_optical_contract
-from .track_first_primitive import TrackFirstPrimitive, build_track_first_rows
+from .track_first_primitive import TrackFirstPrimitive, build_track_first_rows, unit_looks
 
 if TYPE_CHECKING:
     from ..prompt import PromptConfig
     from ..transport import TransportKernel
 
-__all__ = ["MONOMIALS", "NEGATIVE_RECONSTRUCTION_ULPS", "OrientationBasis", "AtlasQuery", "ManyQuery",
-           "orientation_nodes", "acceptance_features", "example_atlas", "checked_source_range", "monomial_coefficients",
+__all__ = ["MONOMIALS", "NEGATIVE_RECONSTRUCTION_ULPS", "NEGATIVE_RECONSTRUCTION_RTOL", "SOURCE_RANGE_ROUNDOFF",
+           "OrientationBasis", "AtlasQuery", "ManyQuery", "SourceCells",
+           "RadiusBracket", "RadiusMix", "orientation_nodes", "acceptance_features", "example_atlas",
+           "checked_source_range", "source_cells", "radius_bracket", "prefix_difference", "radius_mix",
+           "monomial_coefficients",
            "TrackFirstQueries", "TrackFirstAtlas", "build_track_first_atlas", "TrackFirstAtlasStore"]
 
 #: Number of monomials :math:`n_x^i n_z^j`, :math:`i + j \le 3` (step 1).
 MONOMIALS = 10
 
 #: A charge or a bin reconstructed from the signed monomials is roundoff
-#: while it is above :math:`-N\epsilon a_j` (step 3). Not measured.
+#: while it is above :math:`-N\epsilon a_j` (step 3). Not measured: the
+#: smallest :math:`N` that refuses no query of the golden routes needs a
+#: scan (``docs/muon-primary.md``, "Numbers to measure").
 NEGATIVE_RECONSTRUCTION_ULPS = 256
+
+#: :data:`NEGATIVE_RECONSTRUCTION_ULPS` times :math:`\epsilon`, the relative
+#: tolerance of a negative charge or bin against :math:`a_j > 0`.
+NEGATIVE_RECONSTRUCTION_RTOL = NEGATIVE_RECONSTRUCTION_ULPS * np.finfo(float).eps
+
+#: Roundoff of a scaled source end :math:`x = u/\rho` against the edges of
+#: the atlas, relative to :math:`\max(1, |x_{edge}|)` (step 3). Derivation:
+#: :math:`u` is a projection :math:`(\mathbf x - \mathbf p)\cdot\hat v`
+#: (3 subtractions, 3 products, 2 sums: at most :math:`8\epsilon/2` of
+#: :math:`|\mathbf x - \mathbf p|`), the piece end adds :math:`L` (one sum)
+#: and the division by :math:`\rho` one rounding: about :math:`5\epsilon`
+#: of :math:`\max(|x|, |\mathbf x - \mathbf p|/\rho)`. A piece of the
+#: route has :math:`|\mathbf x - \mathbf p|/\rho` within a few times the
+#: largest :math:`|x_{edge}|`, so :math:`64\epsilon` covers the roundoff
+#: with a margin of about 10; a range beyond it is no roundoff.
+SOURCE_RANGE_ROUNDOFF = 64 * np.finfo(float).eps
+
 
 #: Candidate looks of :func:`orientation_nodes`: :math:`(n_x, n_z)` at the
 #: centre and on circles of these radii, at this many azimuths. Any set
 #: whose design matrix has rank 10 works; this one gives a condition number
-#: below 32 (``tests/test_track_first_primitive.py``). Not scanned.
+#: below 32 (``tests/test_track_first_atlas.py``). Not scanned: the set
+#: with the smallest condition number needs a scan over radii and azimuths
+#: (``docs/muon-primary.md``, "Numbers to measure").
 CANDIDATE_RADII = (1.0, 0.6, 0.3)
 CANDIDATE_AZIMUTHS = 24
 
@@ -196,6 +220,48 @@ class ManyQuery(NamedTuple):
     charge_pe: np.ndarray
     bins_pe: np.ndarray
     ok: np.ndarray
+
+
+class SourceCells(NamedTuple):
+    r"""Cells and fractions of the two ends of scaled source ranges (step 3).
+
+    Attributes
+    ----------
+    cells : (2,) or (N, 2) int array
+        :math:`i_k`, with :math:`x_{i_k} \le x_k \le x_{i_k + 1}`.
+    fractions : (2,) or (N, 2) array
+        :math:`f_k = (x_k - x_{i_k})/(x_{i_k + 1} - x_{i_k})`.
+    """
+    cells: np.ndarray
+    fractions: np.ndarray
+
+
+class RadiusBracket(NamedTuple):
+    r"""Radius nodes :math:`r_j \le \rho \le r_{j+1}` and the weight (step 3).
+
+    Attributes
+    ----------
+    bracket : int or (N,) int array
+        :math:`j`.
+    weight : float or (N,) array
+        :math:`w = (\rho - r_j)/(r_{j+1} - r_j)`.
+    """
+    bracket: int | np.ndarray
+    weight: float | np.ndarray
+
+
+class RadiusMix(NamedTuple):
+    r"""Scale and shape of a value mixed between two radii (step 3).
+
+    Attributes
+    ----------
+    amplitude : float or array
+        :math:`A = a_j^{1 - w} a_{j+1}^w`.
+    shape : float or array
+        :math:`(1 - w) q_j/a_j + w q_{j+1}/a_{j+1}`.
+    """
+    amplitude: float | np.ndarray
+    shape: float | np.ndarray
 
 
 def orientation_nodes() -> OrientationBasis:
@@ -256,8 +322,8 @@ def checked_source_range(bounds: np.ndarray, edges: np.ndarray) -> np.ndarray:
     r"""Scaled source ranges :math:`[x_1, x_2]` inside the cells, or ``ValueError`` (step 3).
 
     A range computed as :math:`(x_k\rho)/\rho` may leave the edges by
-    roundoff; up to 64 ulp of the edge it is clipped to them, beyond it is
-    refused.
+    roundoff; up to :data:`SOURCE_RANGE_ROUNDOFF` of the edge it is clipped
+    to them, beyond it is refused.
 
     Parameters
     ----------
@@ -277,7 +343,7 @@ def checked_source_range(bounds: np.ndarray, edges: np.ndarray) -> np.ndarray:
     array([-1.,  2.])
     """
     low, high = float(edges[0]), float(edges[-1])
-    tolerance = 64 * np.finfo(float).eps * np.maximum(1., np.abs([low, high]))
+    tolerance = SOURCE_RANGE_ROUNDOFF * np.maximum(1., np.abs([low, high]))
     if (not np.isfinite(bounds).all() or np.any(bounds[..., 0] > bounds[..., 1])
             or np.any(bounds[..., 0] < low - tolerance[0])
             or np.any(bounds[..., 1] > high + tolerance[1])):
@@ -318,6 +384,150 @@ def monomial_coefficients(rows: list[TrackFirstPrimitive], basis: OrientationBas
         values = np.stack([getattr(row, name) for row in rows])
         result[name] = np.moveaxis(np.tensordot(inverse, values, axes=(1, 0)), 0, -1)
     return result
+
+
+def source_cells(edges: np.ndarray, bounds: np.ndarray) -> SourceCells:
+    r"""Cells :math:`i_k` and fractions :math:`f_k` of the ends :math:`x_1, x_2` (step 3).
+
+    Parameters
+    ----------
+    edges : (K + 1,) array
+        :math:`x` edges.
+    bounds : (2,) or (N, 2) array
+        :math:`[x_1, x_2]` inside the edges (:func:`checked_source_range`).
+
+    Returns
+    -------
+    SourceCells
+
+    Example
+    -------
+    >>> source_cells(np.array([0.0, 1.0, 3.0]), np.array([0.5, 2.0]))
+    SourceCells(cells=array([0, 1]), fractions=array([0.5, 0.5]))
+    """
+    cells = np.clip(np.searchsorted(edges, bounds, side="right") - 1, 0, len(edges) - 2)
+    fractions = (bounds - edges[cells]) / (edges[cells + 1] - edges[cells])
+    return SourceCells(cells=cells, fractions=fractions)
+
+
+def radius_bracket(radii_m: np.ndarray, rho_m: float | np.ndarray) -> RadiusBracket:
+    r"""The bracket :math:`r_j \le \rho \le r_{j+1}` and :math:`w = (\rho - r_j)/(r_{j+1} - r_j)` (step 3).
+
+    Parameters
+    ----------
+    radii_m : (R,) array
+        :math:`r_j`, m.
+    rho_m : float or (N,) array
+        :math:`\rho` within the radii, m.
+
+    Returns
+    -------
+    RadiusBracket
+
+    Example
+    -------
+    >>> radius_bracket(np.array([1.0, 2.0, 4.0]), 3.0)
+    RadiusBracket(bracket=1, weight=0.5)
+    """
+    bracket = np.clip(np.searchsorted(radii_m, rho_m, side="right") - 1, 0, len(radii_m) - 2)
+    if np.ndim(bracket) == 0:
+        bracket = int(bracket)
+    weight = (rho_m - radii_m[bracket]) / (radii_m[bracket + 1] - radii_m[bracket])
+    return RadiusBracket(bracket=bracket, weight=float(weight) if np.ndim(weight) == 0 else weight)
+
+
+def prefix_difference(left: np.ndarray, right: np.ndarray, *, radius: int | np.ndarray, ends: SourceCells,
+                      features: np.ndarray) -> np.ndarray:
+    r"""Prefix difference over :math:`[x_1, x_2]` at one radius, from the left or the right prefixes (step 3).
+
+    At each end :math:`k`, linear in :math:`x` inside the cell and
+    contracted with the monomials,
+
+    .. math::
+        P(x_k) = \sum_m f_m \big((1 - f_k) P^m_{j, i_k} + f_k P^m_{j, i_k + 1}\big),
+
+    and of the two differences the one that cancels less,
+
+    .. math::
+        q_j = \begin{cases} L(x_2) - L(x_1), & |L(x_1)| + |L(x_2)| \le |R(x_1)| + |R(x_2)|, \\
+              R(x_1) - R(x_2), & \text{else.} \end{cases}
+
+    Parameters
+    ----------
+    left, right : arrays
+        Prefixes :math:`L, R` indexed ``[j][i]``: of shape (R, K + 1, 10) for
+        the charge, (R, K + 1, M + 1, 10) for the time CDFs.
+    radius : int or (N,) int array
+        :math:`j`; an array only with ``features`` of shape (N, 10).
+    ends : SourceCells
+        :math:`i_k, f_k` of the two ends, (2,) or (N, 2).
+    features : (10,) or (N, 10) array
+        :math:`f_m(\hat n)`.
+
+    Returns
+    -------
+    array
+        :math:`q_j`: a scalar or (M + 1,) for one look, (N,) for many.
+
+    Example
+    -------
+    Prefixes of the constant monomial only, 0, 2, 3 at the edges:
+
+    >>> left = np.zeros((1, 3, 10)); left[0, :, 0] = [0.0, 2.0, 3.0]
+    >>> right = np.zeros((1, 3, 10)); right[0, :, 0] = [3.0, 1.0, 0.0]
+    >>> ends = SourceCells(cells=np.array([0, 1]), fractions=np.array([0.5, 0.5]))
+    >>> float(prefix_difference(left, right, radius=0, ends=ends, features=np.eye(10)[0]))
+    1.5
+    """
+    def at_end(prefix: np.ndarray, k: int) -> np.ndarray:
+        """P(x_k), linear in x inside the cell."""
+        if features.ndim == 1:
+            i = ends.cells[k]
+            f = ends.fractions[k]
+            return ((1 - f) * prefix[radius][i] + f * prefix[radius][i + 1]) @ features
+        i = ends.cells[:, k]
+        f = ends.fractions[:, k, None]
+        values = (1 - f) * prefix[radius, i] + f * prefix[radius, i + 1]
+        return np.einsum("ij,ij->i", values, features)
+
+    left_low, left_high = at_end(left, 0), at_end(left, 1)
+    right_low, right_high = at_end(right, 0), at_end(right, 1)
+    return np.where(abs(left_low) + abs(left_high) <= abs(right_low) + abs(right_high),
+                    left_high - left_low, right_low - right_high)
+
+
+def radius_mix(weight: float | np.ndarray, value_low: float | np.ndarray, total_low: float | np.ndarray,
+               value_high: float | np.ndarray, total_high: float | np.ndarray) -> RadiusMix:
+    r"""Scale mixed geometrically and shape linearly between the radii :math:`r_j, r_{j+1}` (step 3).
+
+    .. math::
+        A = \exp\big((1 - w)\ln a_j + w \ln a_{j+1}\big), \qquad
+        S = (1 - w)\frac{q_j}{a_j} + w\frac{q_{j+1}}{a_{j+1}};
+
+    the value at :math:`\rho` is :math:`A S`.
+
+    Parameters
+    ----------
+    weight : float or (N,) array
+        :math:`w`.
+    value_low, value_high : float or arrays
+        :math:`q_j, q_{j+1}` (a charge or bins).
+    total_low, total_high : float or arrays
+        :math:`a_j, a_{j+1} > 0`.
+
+    Returns
+    -------
+    RadiusMix
+
+    Example
+    -------
+    >>> mix = radius_mix(0.5, 1.0, 2.0, 4.0, 8.0)
+    >>> float(mix.amplitude), float(mix.shape)
+    (4.0, 0.5)
+    """
+    amplitude = np.exp((1 - weight) * np.log(total_low) + weight * np.log(total_high))
+    shape = (1 - weight) * value_low / total_low + weight * value_high / total_high
+    return RadiusMix(amplitude=amplitude, shape=shape)
 
 
 class TrackFirstQueries:
@@ -364,7 +574,7 @@ class TrackFirstQueries:
             raise ValueError("finite radial time origin required")
         if (not np.isfinite([rho, density]).all() or density < 0 or rho < self.radii_m[0]
                 or rho > self.radii_m[-1] or look.shape != (3,) or not np.isfinite(look).all()
-                or not np.isclose(np.linalg.norm(look), 1.)):
+                or not unit_looks(look)):
             raise ValueError("invalid rho/orientation/density or radius outside atlas")
         # x = u/rho, y = tau/rho
         bounds = np.array([u_low_m, u_high_m], float) / rho
@@ -376,25 +586,14 @@ class TrackFirstQueries:
                 or time[-1] > self.time_over_rho_edges[-1]):
             raise ValueError("time edges outside atlas")
         features = acceptance_features(look, self.powers)
-        indices = np.clip(np.searchsorted(self.x_edges, bounds, side="right") - 1, 0, len(self.x_edges) - 2)
-        fractions = (bounds - self.x_edges[indices]) / (self.x_edges[indices + 1] - self.x_edges[indices])
-        ir = int(np.clip(np.searchsorted(self.radii_m, rho, side="right") - 1, 0, len(self.radii_m) - 2))
-        weight = (rho - self.radii_m[ir]) / (self.radii_m[ir + 1] - self.radii_m[ir])
+        ends = source_cells(self.x_edges, bounds)
+        bracket = radius_bracket(self.radii_m, rho)
 
         def at_radius(j: int) -> tuple[float, np.ndarray, float]:
             """q_j, the bins and a_j at the radius node j."""
-            def interval(left, right):
-                """Difference of the left or the right prefixes over [x_1, x_2], contracted with f_m."""
-                def endpoint(prefix, k):
-                    """Prefix at one end of the range, linear in x inside the cell."""
-                    i = indices[k]
-                    f = fractions[k]
-                    return ((1 - f) * prefix[j][i] + f * prefix[j][i + 1]) @ features
-                l0, l1 = endpoint(left, 0), endpoint(left, 1)
-                r0, r1 = endpoint(right, 0), endpoint(right, 1)
-                return np.where(abs(l0) + abs(l1) <= abs(r0) + abs(r1), l1 - l0, r0 - r1)
-            q = float(interval(self.charge_left, self.charge_right))
-            cdf = interval(self.cdf_left, self.cdf_right)
+            q = float(prefix_difference(self.charge_left, self.charge_right, radius=j, ends=ends,
+                                        features=features))
+            cdf = prefix_difference(self.cdf_left, self.cdf_right, radius=j, ends=ends, features=features)
             # aligned time y + T_0 (1/rho - 1/r_j)
             aligned_time = time + float(radial_time_origin_ns) * (1 / rho - 1 / self.radii_m[j])
             if aligned_time[-1] > self.time_over_rho_edges[-1]:
@@ -403,19 +602,21 @@ class TrackFirstQueries:
                 raise ValueError("aligned time edges outside atlas")
             bins = np.diff(np.interp(aligned_time, self.time_over_rho_edges, cdf))
             total = float(self.charge_left[j][-1] @ features)
-            tolerance = NEGATIVE_RECONSTRUCTION_ULPS * np.finfo(float).eps * max(total, 1e-300)
-            if total <= 0 or q < -tolerance or np.min(bins) < -tolerance:
+            if total <= 0:
+                raise ValueError("angular reconstruction produced a negative physical response; refine/fallback")
+            tolerance = NEGATIVE_RECONSTRUCTION_RTOL * total
+            if q < -tolerance or np.min(bins) < -tolerance:
                 raise ValueError("angular reconstruction produced a negative physical response; refine/fallback")
             # only roundoff reaches these clips
             return max(q, 0.), np.maximum(bins, 0.), total
 
         # A = a_j^(1-w) a_{j+1}^w; shapes mixed linearly
-        q0, b0, a0 = at_radius(ir)
-        q1, b1, a1 = at_radius(ir + 1)
-        amplitude = np.exp((1 - weight) * np.log(a0) + weight * np.log(a1))
-        q = amplitude * ((1 - weight) * q0 / a0 + weight * q1 / a1)
-        bins = amplitude * ((1 - weight) * b0 / a0 + weight * b1 / a1)
-        return AtlasQuery(charge_pe=float(q * density), bins_pe=bins * density)
+        q0, bins0, total0 = at_radius(bracket.bracket)
+        q1, bins1, total1 = at_radius(bracket.bracket + 1)
+        charge = radius_mix(bracket.weight, q0, total0, q1, total1)
+        bins = radius_mix(bracket.weight, bins0, total0, bins1, total1)
+        return AtlasQuery(charge_pe=float(charge.amplitude * charge.shape * density),
+                          bins_pe=bins.amplitude * bins.shape * density)
 
     def query_many(self, rho_m: np.ndarray, orientation: np.ndarray, u_low_m: np.ndarray, u_high_m: np.ndarray,
                    edges_ns: np.ndarray, shift_ns: np.ndarray, *, coefficient0_per_m: np.ndarray = 1.,
@@ -469,7 +670,7 @@ class TrackFirstQueries:
         ok = np.zeros(n, bool)
         accepted = (np.isfinite(rho) & np.isfinite(density) & (density >= 0) & (rho >= self.radii_m[0])
                     & (rho <= self.radii_m[-1]) & np.isfinite(look).all(1) & np.isfinite(shift))
-        accepted[accepted] &= np.isclose(np.linalg.norm(look[accepted], axis=1), 1.)
+        accepted[accepted] &= unit_looks(look[accepted])
         bracket = np.clip(np.searchsorted(self.radii_m, rho, side="right") - 1, 0, len(self.radii_m) - 2)
         causal = bool(self.metadata.get("causal_zero_before_tau0", False))
         powers = np.ascontiguousarray(self.powers, np.int64)
@@ -525,35 +726,26 @@ class TrackFirstQueries:
         density = float(coefficient0_per_m)
         if (not np.isfinite([rho, density]).all() or density < 0 or rho < self.radii_m[0]
                 or rho > self.radii_m[-1] or look.shape != (3,) or not np.isfinite(look).all()
-                or not np.isclose(np.linalg.norm(look), 1.)):
+                or not unit_looks(look)):
             raise ValueError("invalid rho/orientation/density or radius outside atlas")
         bounds = np.array([u_low_m, u_high_m], float) / rho
         bounds = checked_source_range(bounds, self.x_edges)
         features = acceptance_features(look, self.powers)
-        indices = np.clip(np.searchsorted(self.x_edges, bounds, side="right") - 1, 0, len(self.x_edges) - 2)
-        fractions = (bounds - self.x_edges[indices]) / (self.x_edges[indices + 1] - self.x_edges[indices])
-        ir = int(np.clip(np.searchsorted(self.radii_m, rho, side="right") - 1, 0, len(self.radii_m) - 2))
-        w = (rho - self.radii_m[ir]) / (self.radii_m[ir + 1] - self.radii_m[ir])
+        ends = source_cells(self.x_edges, bounds)
+        bracket = radius_bracket(self.radii_m, rho)
 
         def at_radius(j: int) -> tuple[float, float]:
             """q_j and a_j at the radius node j."""
-            def endpoint(prefix, k):
-                """Charge prefix at one end of the range."""
-                i = indices[k]
-                f = fractions[k]
-                return ((1 - f) * prefix[j][i] + f * prefix[j][i + 1]) @ features
-            l0, l1 = endpoint(self.charge_left, 0), endpoint(self.charge_left, 1)
-            r0, r1 = endpoint(self.charge_right, 0), endpoint(self.charge_right, 1)
-            q = l1 - l0 if abs(l0) + abs(l1) <= abs(r0) + abs(r1) else r0 - r1
+            q = prefix_difference(self.charge_left, self.charge_right, radius=j, ends=ends, features=features)
             total = float(self.charge_left[j][-1] @ features)
-            if total <= 0 or q < -NEGATIVE_RECONSTRUCTION_ULPS * np.finfo(float).eps * max(total, 1e-300):
+            if total <= 0 or q < -NEGATIVE_RECONSTRUCTION_RTOL * total:
                 raise ValueError("angular reconstruction produced a negative physical charge")
-            return max(q, 0.), total
+            return max(float(q), 0.), total
 
-        q0, a0 = at_radius(ir)
-        q1, a1 = at_radius(ir + 1)
-        amplitude = np.exp((1 - w) * np.log(a0) + w * np.log(a1))
-        return float(density * amplitude * ((1 - w) * q0 / a0 + w * q1 / a1))
+        q0, total0 = at_radius(bracket.bracket)
+        q1, total1 = at_radius(bracket.bracket + 1)
+        charge = radius_mix(bracket.weight, q0, total0, q1, total1)
+        return float(density * charge.amplitude * charge.shape)
 
     def query_charge_many(self, rho_m: np.ndarray, orientation: np.ndarray, u_low_m: np.ndarray,
                           u_high_m: np.ndarray, *, coefficient0_per_m: np.ndarray = 1.) -> np.ndarray:
@@ -589,37 +781,26 @@ class TrackFirstQueries:
         density = np.broadcast_to(np.asarray(coefficient0_per_m, float), (n,))
         if (not np.isfinite(rho).all() or not np.isfinite(look).all() or not np.isfinite(density).all()
                 or np.any(density < 0) or np.any(rho < self.radii_m[0]) or np.any(rho > self.radii_m[-1])
-                or not np.allclose(np.linalg.norm(look, axis=1), 1.)):
+                or not np.all(unit_looks(look))):
             raise ValueError("invalid rho/orientation/density or radius outside atlas")
         bounds = np.column_stack((low, high)) / rho[:, None]
         bounds = checked_source_range(bounds, self.x_edges)
         features = acceptance_features(look, self.powers)
-        index = np.clip(np.searchsorted(self.x_edges, bounds, side="right") - 1, 0, len(self.x_edges) - 2)
-        fraction = (bounds - self.x_edges[index]) / (self.x_edges[index + 1] - self.x_edges[index])
-        ir = np.clip(np.searchsorted(self.radii_m, rho, side="right") - 1, 0, len(self.radii_m) - 2)
-        w = (rho - self.radii_m[ir]) / (self.radii_m[ir + 1] - self.radii_m[ir])
+        ends = source_cells(self.x_edges, bounds)
+        bracket = radius_bracket(self.radii_m, rho)
 
         def at_radius(j: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
             """q_j and a_j of every piece at its radius node j."""
-            def endpoint(prefix, k):
-                """Charge prefixes at one end of every range."""
-                i = index[:, k]
-                f = fraction[:, k, None]
-                values = (1 - f) * prefix[j, i] + f * prefix[j, i + 1]
-                return np.einsum("ij,ij->i", values, features)
-            l0, l1 = endpoint(self.charge_left, 0), endpoint(self.charge_left, 1)
-            r0, r1 = endpoint(self.charge_right, 0), endpoint(self.charge_right, 1)
-            q = np.where(abs(l0) + abs(l1) <= abs(r0) + abs(r1), l1 - l0, r0 - r1)
+            q = prefix_difference(self.charge_left, self.charge_right, radius=j, ends=ends, features=features)
             total = np.einsum("ij,ij->i", self.charge_left[j, -1], features)
-            if (np.any(total <= 0) or np.any(
-                    q < -NEGATIVE_RECONSTRUCTION_ULPS * np.finfo(float).eps * np.maximum(total, 1e-300))):
+            if np.any(total <= 0) or np.any(q < -NEGATIVE_RECONSTRUCTION_RTOL * total):
                 raise ValueError("angular reconstruction produced a negative physical charge")
             return np.maximum(q, 0.), total
 
-        q0, a0 = at_radius(ir)
-        q1, a1 = at_radius(ir + 1)
-        amplitude = np.exp((1 - w) * np.log(a0) + w * np.log(a1))
-        return density * amplitude * ((1 - w) * q0 / a0 + w * q1 / a1)
+        q0, total0 = at_radius(bracket.bracket)
+        q1, total1 = at_radius(bracket.bracket + 1)
+        charge = radius_mix(bracket.weight, q0, total0, q1, total1)
+        return density * charge.amplitude * charge.shape
 
 
 @dataclass(frozen=True)
@@ -700,7 +881,7 @@ class TrackFirstAtlas(TrackFirstQueries):
 
         Example
         -------
-        :meth:`load` reads it back (``tests/test_track_first_primitive.py``).
+        :meth:`load` reads it back (``tests/test_track_first_atlas.py``).
         """
         np.savez_compressed(path, **{key: value for key, value in vars(self).items() if key != "metadata"},
                             metadata=json.dumps(self.metadata))

@@ -33,7 +33,7 @@ symbol                     name in the code                     unit
                            :math:`u` emits at :math:`-u/v`
 :math:`u_k,\ \tau_m`       cell and time edges                  m, ns
 :math:`q_k`                order 1 of cell :math:`k` at one     pe
-                           metre of :math:`c_0` per metre
+                           photon-nm of :math:`c_0` per metre
 :math:`b_{km}`             its time bins                        pe
 :math:`Q_L(u),\ Q_R(u)`    charge of the source before and      pe
                            after :math:`u`
@@ -107,13 +107,62 @@ if TYPE_CHECKING:
     from ..prompt import PromptConfig
     from ..transport import TransportKernel
 
-__all__ = ["RowQuery", "TrackFirstPrimitive", "cell_element", "build_track_first_rows",
-           "NEGATIVE_ROUNDOFF_ULPS"]
+__all__ = ["RowQuery", "TrackFirstPrimitive", "cell_element", "build_track_first_rows", "unit_looks",
+           "NEGATIVE_ROUNDOFF_ULPS", "WINDOW_CHARGE_RTOL", "WINDOW_CHARGE_ATOL_PE", "UNIT_LOOK_RTOL",
+           "UNIT_LOOK_ATOL"]
 
 #: A negative time bin of a cell is roundoff of the order-1 quadrature while
 #: it is above :math:`-N\epsilon q_k` (:math:`\epsilon` the double
-#: precision); then it is set to 0, else the build raises. Not measured.
+#: precision); then it is set to 0, else the build raises. Not measured: the
+#: smallest :math:`N` that accepts every cell of the bundle atlas needs its
+#: build (``docs/muon-primary.md``, "Numbers to measure").
 NEGATIVE_ROUNDOFF_ULPS = 512
+
+#: Tolerance of :math:`\sum_m b_{km} \le q_k` (step 2), relative to
+#: :math:`q_k`. The window charge of a cell cannot exceed its all-time
+#: charge; the roundoff of the sum of :math:`M` nonnegative bins is at most
+#: :math:`(M - 1)\epsilon/2` of the sum (:math:`1.1\times 10^{-14}` for
+#: :math:`M = 100`). The bins and the charge are two results of one
+#: order-1 quadrature, whose own difference is not derived; the value is
+#: far above the roundoff and is listed in ``docs/muon-primary.md``,
+#: "Numbers to measure".
+WINDOW_CHARGE_RTOL = 1e-8
+
+#: Absolute part of the same tolerance, pe: a cell with :math:`q_k = 0` may
+#: keep bins of this size from the roundoff of the quadrature. Not derived;
+#: listed with :data:`WINDOW_CHARGE_RTOL`.
+WINDOW_CHARGE_ATOL_PE = 1e-25
+
+#: Tolerance of a look of unit length, :math:`|\,|\hat n| - 1| \le`
+#: ``UNIT_LOOK_ATOL + UNIT_LOOK_RTOL`` (the defaults of ``numpy.isclose``).
+#: A look normalised in single precision (error about :math:`6\times10^{-8}`)
+#: passes; the monomials are of degree 3 at most, so a length error
+#: :math:`\eta` changes them by at most :math:`3\eta`, below
+#: :math:`3\times10^{-5}` relative for an accepted look, far below the
+#: accuracy of the atlas
+#: (:mod:`lighthit.muon.track_first_atlas`, Why).
+UNIT_LOOK_RTOL = 1e-5
+UNIT_LOOK_ATOL = 1e-8
+
+
+def unit_looks(looks: np.ndarray) -> np.ndarray:
+    r"""Whether every look has unit length, :data:`UNIT_LOOK_RTOL` and :data:`UNIT_LOOK_ATOL`.
+
+    Parameters
+    ----------
+    looks : (3,) or (N, 3) array
+        :math:`\hat n`.
+
+    Returns
+    -------
+    bool or (N,) bool array
+
+    Example
+    -------
+    >>> unit_looks(np.array([[0.6, 0.0, 0.8], [0.6, 0.0, 0.9]]))
+    array([ True, False])
+    """
+    return np.isclose(np.linalg.norm(looks, axis=-1), 1., rtol=UNIT_LOOK_RTOL, atol=UNIT_LOOK_ATOL)
 
 
 class RowQuery(NamedTuple):
@@ -189,7 +238,7 @@ class TrackFirstPrimitive:
             raise ValueError("nonnegative finite cell charge and time bins required")
         if not np.isfinite(self.speed_m_per_ns) or self.speed_m_per_ns <= 0:
             raise ValueError("positive finite emission speed required")
-        if np.any(b.sum(axis=1) > q * (1 + 1e-8) + 1e-25):
+        if np.any(b.sum(axis=1) > q * (1 + WINDOW_CHARGE_RTOL) + WINDOW_CHARGE_ATOL_PE):
             raise ValueError("time window charge exceeds all-time charge")
         # C(u_k, tau_m) from the left and from the right, Q_L and Q_R
         cdf = np.pad(np.cumsum(b, axis=1), ((0, 0), (1, 0)))
@@ -395,7 +444,7 @@ def build_track_first_rows(kernel: TransportKernel, *, rho_m: float, orientation
     from ..prompt import PromptConfig
     from ..receiver import SphereSurface
     from ..receiver_segment import geometry_for
-    from .muon_integral import order1_integrals
+    from .muon_integral import Order1Integrals, order1_integrals
     from .optics_contract import primary_spectral_quadrature
     u, t = np.asarray(u_edges_m, float), np.asarray(tau_edges_ns, float)
     rho, beta, v = map(float, (rho_m, beta, speed_m_per_ns))
@@ -403,7 +452,7 @@ def build_track_first_rows(kernel: TransportKernel, *, rho_m: float, orientation
     if (not np.isfinite([rho, beta, v]).all() or rho <= 0 or not 0 < beta <= 1 or v <= 0
             or directions.ndim != 2 or directions.shape[1] != 3 or not len(directions)
             or not np.isfinite(directions).all()
-            or not np.allclose(np.linalg.norm(directions, axis=1), 1.)):
+            or not np.all(unit_looks(directions))):
         raise ValueError("valid rho, beta, speed and unit OM orientation required")
     # the constructor checks the edges before the expensive cells
     TrackFirstPrimitive(u_edges_m=u, tau_edges_ns=t, charge_cells=np.zeros(len(u) - 1),
@@ -437,18 +486,17 @@ def build_track_first_rows(kernel: TransportKernel, *, rho_m: float, orientation
     charge, bins = [], []
     started, cpu = perf_counter(), process_time()
 
-    def cell(bounds: tuple[float, float]) -> tuple[np.ndarray, np.ndarray]:
+    def cell(bounds: tuple[float, float]) -> Order1Integrals:
         """q_k and b_km of one cell at every look."""
         low, high = bounds
         source = cell_element(low, high, beta=beta, speed_m_per_ns=v)
-        result = order1_integrals(local, source, time_origin_ns=np.zeros(count), config=config)
-        return result[0], result[1]
+        return order1_integrals(local, source, time_origin_ns=np.zeros(count), config=config)
 
     def collect(results) -> None:
         """Append the cells in their order and report the progress."""
-        for cell_charge, cell_bins in results:
-            charge.append(cell_charge)
-            bins.append(cell_bins)
+        for integrals in results:
+            charge.append(integrals.charge_pe)
+            bins.append(integrals.bins_pe)
             if progress is not None:
                 progress(len(charge), len(u) - 1)
 

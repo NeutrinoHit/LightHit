@@ -159,3 +159,51 @@ def test_combined_bound_exceeds_the_order1_charge_of_polyline_pieces_at_many_oms
                                                          effective_area_m2=kernel.detector.effective_area_m2[om])
         assert np.isfinite(bound.bounds_pe).all()
         assert charge[om] > 0 and bound.bounds_pe.sum() >= charge[om]
+
+
+def bound_case(start_z=-400.,length=100.):
+    from types import SimpleNamespace
+    from lighthit.sources import SpectralLightElements
+    def sample(w):
+        return {key:np.full_like(w,value) for key,value in dict(absorption_per_m=.05,
+            scattering_per_m=.015,phase_index=1.34,group_index=1.37).items()}
+    kernel=SimpleNamespace(medium=SimpleNamespace(g=.9,sample=sample),
+        wavelength=SimpleNamespace(wavelength_nm=np.array([480.]),weight_nm=np.array([1.])),
+        detector=SimpleNamespace(spectral_weight=lambda w:1.,effective_area_m2=np.array([1.])),
+        acceptance=lambda:{'alpha':np.array([4*np.pi])},_receiver_contract=lambda:{'radius_m':.216})
+    source=SpectralLightElements(np.array([[0.,0.,start_z]]),np.array([[0.,0.,1.]]),
+        np.array([length]),np.array([length]),np.array([-length]),np.array([1.]),
+        np.array([0.]),np.array([length/.299792458]),np.array([0]),np.array([0]),cone_model='spectral')
+    return kernel,source
+
+
+def test_far_segment_charge_bound_exceeds_independent_positive_ray_integral():
+    from lighthit.muon.track_first_bounds import first_scattering_segment_bounds
+    kernel,source=bound_case();receiver=np.array([30.,0.,0.])
+    bound,meta=first_scattering_segment_bounds(kernel,source,receiver)
+    # Independent Gauss quadrature of source position, cone azimuth and complete
+    # first flight. No cached prompt or atlas code enters this reference.
+    x,w=np.polynomial.legendre.leggauss(16);positions=-400+(x+1)*50;sw=w*50
+    phi=(np.arange(96)+.5)*2*np.pi/96;cone=1/1.34
+    directions=np.column_stack((np.sqrt(1-cone**2)*np.cos(phi),np.sqrt(1-cone**2)*np.sin(phi),np.full(len(phi),cone)))
+    y,v=np.polynomial.legendre.leggauss(128);t=(y+1)/2
+    ell=30*t/(1-t);lw=v/2*30/(1-t)**2
+    result=0.
+    for z,weight in zip(positions,sw):
+        R=np.array([30.,0.,-z]);last=R-directions[:,None,:]*ell[None,:,None]
+        distance=np.linalg.norm(last,axis=2)
+        cosine=np.sum(last*directions[:,None,:],axis=2)/distance
+        phase=(1-.9**2)/(4*np.pi*(1+.9**2-2*.9*cosine)**1.5)
+        integral=.015*np.exp(-.065*(ell[None,:]+distance))*phase/distance**2
+        result+=weight*np.mean(integral@lw)
+    result*=(1-1/1.34**2)/480**2
+    assert 0 < result < bound[0]
+    assert meta['continuum_spectral_error_included'] is False
+
+
+def test_cone_intersection_is_unsupported_by_far_bound_instead_of_pruned():
+    from lighthit.muon.track_first_bounds import first_scattering_segment_bounds
+    kernel,source=bound_case(-40.,20.)
+    bound,meta=first_scattering_segment_bounds(kernel,source,np.array([30.,0.,0.]))
+    assert np.isinf(bound[0])
+    assert meta['unsupported_pieces']==1

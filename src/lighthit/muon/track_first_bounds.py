@@ -14,8 +14,9 @@ values are upper bounds, the charge left out is below the budget.
 
 The bounds hold for the wavelength nodes of the kernel (positive weights);
 they do not bound the error of that spectral rule against the continuous
-spectrum. A small factor and ``nextafter`` cover the roundoff of the
-formulas; this is no interval arithmetic.
+spectrum. A factor :math:`1 + 128\epsilon` or :math:`1 + 64\epsilon` and
+``nextafter`` cover the roundoff of the formulas (:data:`BOUND_ROUNDOFF`);
+this is no interval arithmetic.
 
 Notation
 --------
@@ -43,10 +44,16 @@ symbol                     name in the code                     unit
                            line of the piece
 :math:`r`                  distance of the glass from the       m
                            piece, :math:`|\cdot| - a`
-:math:`\theta_\pm`         angles from the piece to the OM at   rad
-                           its two ends
+:math:`\theta_-,\           angles between the piece and the     rad
+\theta_+`                  direction to the OM centre, at its
+                           start (:math:`\arctan(\rho/z_+)`) and
+                           at its end (:math:`\arctan(\rho/
+                           z_-)`); :math:`\theta_- \le
+                           \theta_+`
 :math:`\delta`             angle between the cone and the       rad
                            directions to the glass
+:math:`\mu_1,\ \mu_2`      the two decay rates of the           1/m
+                           convolution :math:`I`
 :math:`K_0,\ I_0`          modified Bessel functions            1
 =========================  ===================================  ==========
 
@@ -61,10 +68,28 @@ Order 1 of one photon direction (*pencil*) :math:`\hat s_0` at distance
           p(\cos\chi)\, A, \qquad S \ge r .
 
 1. **Optics** of the nodes (:func:`lighthit.prompt.spectral_tables`),
-   :math:`A_{max}` (:func:`acceptance_upper`) and :math:`p_{max}`. The
-   photons that enter the glass are at most its surface :math:`4\pi a^2`
-   times the largest fluence on it, four times its projected area: the
-   bounds use :math:`4 A_{OM}` and the distance :math:`r` to the glass.
+   :math:`A_{max}` (:func:`acceptance_upper`) and :math:`p_{max}`.
+   **The factor** :math:`4 A_{OM}`. A plane wave of fluence :math:`F` from
+   the direction :math:`\hat s` gives the charge :math:`F A_{OM} A(\hat
+   s\cdot\hat n)` and sends :math:`F\pi a^2` photons into the glass.
+   *Assumption*: the probability that a photon entering the glass is
+   detected depends on its direction only, not on where it enters. Then it
+   is :math:`A_{OM} A/(\pi a^2) \le A_{OM} A_{max}/(\pi a^2)` for every
+   field. The photons that cross a surface element :math:`dS` are at most
+   the scalar fluence :math:`\Phi` times :math:`dS` (:math:`|\cos| \le
+   1`), so at most :math:`4\pi a^2 \Phi_{max}` enter the glass, and
+
+   .. math::
+       q \le \frac{A_{OM} A_{max}}{\pi a^2}\, 4\pi a^2\, \Phi_{max}
+         = 4 A_{OM} A_{max} \Phi_{max} .
+
+   :math:`\Phi_{max}` is bounded at the distance :math:`r = r_{min} - a`
+   of the nearest point of the glass, with the angles widened by the cap
+   :math:`\arcsin(a/r_{min})` seen from the piece. The PMT of a real OM
+   sees one hemisphere of the glass better than the other; the assumption
+   then holds only for the largest probability over the entry points, and
+   ``tests/test_track_first_bounds.py`` checks the bound against the
+   order 1 of the glass tables, which carry that dependence.
 2. **Finite-ray bound** (:func:`first_scattering_segment_bounds`). The
    directions from the piece to the glass lie within :math:`\delta` of no
    pencil of the cone:
@@ -79,10 +104,18 @@ Order 1 of one photon direction (*pencil*) :math:`\hat s_0` at distance
       (:func:`hg_angle_integral_over_sine_upper`, decreasing in
       :math:`\theta \ge \delta`):
       :math:`N_1 \le \mu_s e^{-\mu_t r}/r \cdot H(\delta)`;
-   b. along a pencil at distance :math:`\ell`, the second flight
-      :math:`d \ge d_{min} = r\sin\min(\delta, \pi/2)`, the scattering
-      angle is at least :math:`\delta`, so :math:`p \le p(\cos\delta)`, and
-      :math:`\ell + d \ge r + (1 - \cos\delta)\ell` (convexity), so
+   b. along a pencil from the point :math:`P` of the piece, scattered at
+      the distance :math:`\ell` at :math:`X`, towards a point :math:`G` of
+      the glass at :math:`|G - P| = r' \ge r` and at the angle
+      :math:`\gamma \ge \delta` from the pencil: the second flight
+      :math:`d = |G - X|` is at least the distance of :math:`G` from the
+      pencil, :math:`d \ge d_{min} = r\sin\min(\delta, \pi/2)`; the
+      scattering angle at :math:`X` is an exterior angle of the triangle
+      :math:`PXG`, at least :math:`\gamma`, so :math:`p \le p(\cos\delta)`
+      (HG decreases with the angle for :math:`g \ge 0`); and the projection
+      of :math:`G - X` on :math:`G - P` gives
+      :math:`d \ge r' - \ell\cos\gamma`, so
+      :math:`\ell + d \ge r + (1 - \cos\delta)\ell` (projection). Then
 
       .. math::
           N_1 \le \mu_s\, p(\cos\delta)\,
@@ -101,15 +134,17 @@ Order 1 of one photon direction (*pencil*) :math:`\hat s_0` at distance
 
    .. math::
        q_1 \le \frac{Y\mu_s p_{max}}{2\sin\theta_c}\,
-       I\!\left(\rho;\ \frac{\mu_t}{\sin\theta_c},\ \mu_t\right),
+       I\!\left(\rho;\ \mu_1 = \frac{\mu_t}{\sin\theta_c},\ \mu_2 = \mu_t\right),
        \qquad
-       I(\rho; a, b) = \int d^2x\, \frac{e^{-a|x|}}{|x|}
-       \frac{e^{-b|\rho - x|}}{|\rho - x|} = 2\pi I_0(d)K_0(c),
+       I(\rho; \mu_1, \mu_2) = \int d^2x\, \frac{e^{-\mu_1|x|}}{|x|}
+       \frac{e^{-\mu_2|\rho - x|}}{|\rho - x|} = 2\pi I_0(d)K_0(c),
 
-   :math:`c = \rho(a + b)/2`, :math:`d = \rho(a - b)/2` (elliptic
-   coordinates), bounded by :func:`yukawa_convolution_elementary_upper` or
-   :func:`yukawa_convolution_upper`. Finite for :math:`\rho > a`, also
-   where the cone crosses the OM.
+   :math:`c = \rho(\mu_1 + \mu_2)/2`, :math:`d = \rho(\mu_1 - \mu_2)/2`
+   (elliptic coordinates), bounded by
+   :func:`yukawa_convolution_elementary_upper` or
+   :func:`yukawa_convolution_upper`. With :math:`\rho` the distance of the
+   glass from the line, :math:`\rho_{centre} - a`, it is finite for a line
+   that misses the glass, also where the cone crosses the OM.
 4. **Combined** (:func:`combined_first_scattering_segment_bounds`): the
    smaller of 2 and 3 for every piece; the sum over the nodes
    :math:`\sum_b N_b \cdot (\ldots)` times :math:`4 A_{OM} A_{max}`.
@@ -129,24 +164,61 @@ from ..sources import SpectralLightElements
 if TYPE_CHECKING:
     from ..transport import TransportKernel
 
-__all__ = ["SegmentBounds", "CONE_CROSSING_RAD", "ANTIPODAL_SERIES_RAD", "acceptance_upper",
+__all__ = ["SegmentBounds", "CONE_CROSSING_RAD", "ANTIPODAL_SERIES_RAD", "BOUND_ROUNDOFF",
+           "LINE_BOUND_ROUNDOFF", "CONVOLUTION_RECTANGLES", "acceptance_upper",
            "hg_angle_integral_over_sine_upper", "yukawa_convolution_upper",
            "yukawa_convolution_elementary_upper", "first_scattering_segment_bounds",
            "infinite_track_first_scattering_bounds", "combined_first_scattering_segment_bounds"]
 
 #: Smallest angle :math:`\delta` between the cone and the directions to the
-#: glass for which the finite-ray bound is finite, rad (step 2). Below it
-#: the bound :math:`1/(1 - \cos\delta)` loses its digits in roundoff. Not
-#: measured.
+#: glass for which the finite-ray bound is finite, rad (step 2). Error
+#: balance: :math:`\delta` is a difference of angles up to :math:`\pi` from
+#: ``arctan2``, ``arccos`` and ``arcsin``, each within about one ulp, so it
+#: carries an absolute error :math:`f\epsilon\pi` with :math:`f` of a few
+#: units, and :math:`1/(1 - \cos\delta)` a relative error
+#: :math:`2f\epsilon\pi/\delta`. At :math:`\delta = 10^{-12} \approx
+#: 1400\,\epsilon\pi` this is :math:`f/700`; below it the computed
+#: :math:`\delta` has no correct digit. The value sets the angle where the
+#: finite-ray bound is replaced by ``inf`` (and the infinite-line bound
+#: takes over); near it the roundoff of :math:`\delta` exceeds the margin
+#: :data:`BOUND_ROUNDOFF`, which is listed in ``docs/muon-primary.md``,
+#: "Numbers to measure".
 CONE_CROSSING_RAD = 1e-12
 
-#: Angle :math:`\pi - \theta` below which :math:`(\pi - \theta)/\sin\theta`
-#: is taken from its series :math:`1 + x^2/6 + 7x^4/360` (error
-#: :math:`O(x^6)`, below :math:`10^{-30}` there), rad. Not measured.
-ANTIPODAL_SERIES_RAD = 1e-5
+#: Angle :math:`x = \pi - \theta` below which :math:`x/\sin\theta` is taken
+#: from its series :math:`1 + x^2/6 + 7x^4/360`, rad (step 2a). Error
+#: balance: the series leaves out :math:`31x^6/15120`; the quotient
+#: computed as ``(np.pi - theta)/sin(theta)`` has the relative error
+#: :math:`|\pi - \mathrm{fl}(\pi)|/x \le \epsilon/x` (half an ulp of
+#: :math:`\pi`). Both are equal at
+#: :math:`x_0 = (15120\,\epsilon/31)^{1/7} = 1.4\times 10^{-2}`, where they
+#: are :math:`1.6\times 10^{-14}`, below the margin :data:`BOUND_ROUNDOFF`
+#: (:math:`2.8\times10^{-14}`).
+ANTIPODAL_SERIES_RAD = (15120 / 31 * np.finfo(float).eps) ** (1 / 7)
+
+#: Relative roundoff margin of a bound, :math:`1 + N\epsilon` with
+#: :math:`N = 128` (steps 2-4). Derivation: every formula is a product and
+#: quotient of at most about 20 factors, each with a relative error of at
+#: most :math:`\epsilon/2` (an operation) or :math:`\epsilon` (``exp``,
+#: ``sqrt``, ``sin``, ``arccos``), together below :math:`20\epsilon`; a sum
+#: of :math:`n` positive terms adds :math:`(n - 1)\epsilon/2`. So
+#: :math:`128\epsilon` covers sums of up to about 200 terms (rectangles
+#: :math:`N` or wavelength nodes), and ``nextafter`` the last rounding.
+#: :math:`\sin\theta_c = \sqrt{1 - \cos^2\theta_c}` has the relative error
+#: :math:`\epsilon\cot^2\theta_c`, within the margin for
+#: :math:`\sin^2\theta_c \gtrsim 0.02`.
+BOUND_ROUNDOFF = 128 * np.finfo(float).eps
+
+#: Relative roundoff margin of the infinite-line bound (step 3): it
+#: multiplies the already padded :math:`I` by 7 factors (about
+#: :math:`7\epsilon`) and sums the nodes, so half of
+#: :data:`BOUND_ROUNDOFF` covers sums of up to about 100 nodes.
+LINE_BOUND_ROUNDOFF = 64 * np.finfo(float).eps
 
 #: Default number of rectangles of :func:`yukawa_convolution_upper`.
-#: Any number gives a bound; more give a tighter one. Not measured.
+#: Any number gives a bound; more give a tighter one. Not measured: the
+#: default route uses the elementary bound; the gain of more rectangles
+#: needs a scan (``docs/muon-primary.md``, "Numbers to measure").
 CONVOLUTION_RECTANGLES = 32
 
 
@@ -255,22 +327,22 @@ def hg_angle_integral_over_sine_upper(theta: np.ndarray, g: float) -> np.ndarray
     d1 = 1 + g
     norm = (1 - g * g) / (4 * np.pi)
     value = norm * ratio * (1 + v) / (d1 * d0 * (d0 + v * d1))
-    value = np.nextafter(value * (1 + 128 * np.finfo(float).eps), np.inf)
+    value = np.nextafter(value * (1 + BOUND_ROUNDOFF), np.inf)
     return np.where(theta > 0, value, np.inf)
 
 
 def yukawa_convolution_upper(impact_m: np.ndarray, first_extinction_per_m: np.ndarray,
                              extinction_per_m: np.ndarray, *, nodes: int = CONVOLUTION_RECTANGLES
                              ) -> np.ndarray:
-    r"""Upper bound of :math:`I(\rho; a, b)` by left rectangles in the angle (step 3).
+    r"""Upper bound of :math:`I(\rho; \mu_1, \mu_2)` by left rectangles in the angle (step 3).
 
-    For :math:`a \ge b > 0`
+    For :math:`\mu_1 \ge \mu_2 > 0`
 
     .. math::
-        I(\rho; a, b) = 4\int_0^{\pi/2} K_0\!\left(\rho\sqrt{a^2\sin^2 t +
-        b^2\cos^2 t}\right) dt
+        I(\rho; \mu_1, \mu_2) = 4\int_0^{\pi/2} K_0\!\left(\rho\sqrt{\mu_1^2\sin^2 t +
+        \mu_2^2\cos^2 t}\right) dt
         \le \frac{2\pi}{N}\sum_{k=0}^{N-1} \sqrt{\frac{\pi}{2x_k}}\, e^{-x_k},
-        \qquad x_k = \rho\sqrt{a^2\sin^2 t_k + b^2\cos^2 t_k},\ t_k = \frac{\pi k}{2N} .
+        \qquad x_k = \rho\sqrt{\mu_1^2\sin^2 t_k + \mu_2^2\cos^2 t_k},\ t_k = \frac{\pi k}{2N} .
 
     The integrand decreases in :math:`t`, so the left rectangles lie above
     it, and :math:`K_0(x) = \int_0^\infty e^{-x\cosh u} du \le e^{-x}\sqrt{\pi/2x}`
@@ -281,9 +353,9 @@ def yukawa_convolution_upper(impact_m: np.ndarray, first_extinction_per_m: np.nd
     impact_m : array
         :math:`\rho \ge 0`, m.
     first_extinction_per_m : array
-        :math:`a \ge b`, 1/m.
+        :math:`\mu_1 \ge \mu_2`, 1/m.
     extinction_per_m : array
-        :math:`b > 0`, 1/m.
+        :math:`\mu_2 > 0`, 1/m.
     nodes : int
         :math:`N`.
 
@@ -301,37 +373,37 @@ def yukawa_convolution_upper(impact_m: np.ndarray, first_extinction_per_m: np.nd
     """
     if isinstance(nodes, bool) or not isinstance(nodes, (int, np.integer)) or nodes < 1:
         raise ValueError("nodes must be a positive integer")
-    rho, a, b = np.broadcast_arrays(np.asarray(impact_m, float), np.asarray(first_extinction_per_m, float),
-                                    np.asarray(extinction_per_m, float))
-    if (not all(np.isfinite(x).all() for x in (rho, a, b)) or np.any(rho < 0)
-            or np.any(b <= 0) or np.any(a < b)):
-        raise ValueError("finite rho>=0 and a>=b>0 required")
+    rho, mu_1, mu_2 = np.broadcast_arrays(np.asarray(impact_m, float), np.asarray(first_extinction_per_m, float),
+                                          np.asarray(extinction_per_m, float))
+    if (not all(np.isfinite(x).all() for x in (rho, mu_1, mu_2)) or np.any(rho < 0)
+            or np.any(mu_2 <= 0) or np.any(mu_1 < mu_2)):
+        raise ValueError("finite rho>=0 and mu_1>=mu_2>0 required")
     positive = rho > 0
     result = np.zeros_like(rho)
     safe_rho = np.where(positive, rho, 1.)
     for k in range(nodes):
         angle = (np.pi / 2) * (k / nodes)
-        scale = np.hypot(a * np.sin(angle), b * np.cos(angle))
+        scale = np.hypot(mu_1 * np.sin(angle), mu_2 * np.cos(angle))
         x = safe_rho * scale
         result += np.sqrt(np.pi / (2 * x)) * np.exp(-x)
     result *= 2 * np.pi / nodes
-    result = np.nextafter(result * (1 + 128 * np.finfo(float).eps), np.inf)
+    result = np.nextafter(result * (1 + BOUND_ROUNDOFF), np.inf)
     return np.where(positive, result, np.inf)
 
 
 def yukawa_convolution_elementary_upper(impact_m: np.ndarray, first_extinction_per_m: np.ndarray,
                                         extinction_per_m: np.ndarray) -> np.ndarray:
-    r"""Upper bound of :math:`I(\rho; a, b) = 2\pi I_0(d) K_0(c)` in closed form (step 3).
+    r"""Upper bound of :math:`I(\rho; \mu_1, \mu_2) = 2\pi I_0(d) K_0(c)` in closed form (step 3).
 
     .. math::
-        I \le 2\pi\, e^{-\rho b}\, \sqrt{\frac{\pi}{2c}}\,
+        I \le 2\pi\, e^{-\rho \mu_2}\, \sqrt{\frac{\pi}{2c}}\,
               \min\!\left(1, \sqrt{\frac{\pi}{8d}}\right),
-        \qquad c = \rho\frac{a + b}{2},\ d = \rho\frac{a - b}{2},
+        \qquad c = \rho\frac{\mu_1 + \mu_2}{2},\ d = \rho\frac{\mu_1 - \mu_2}{2},
 
     from :math:`e^{c}K_0(c) \le \sqrt{\pi/2c}` and
     :math:`e^{-d}I_0(d) = \frac1\pi\int_0^\pi e^{-2d\sin^2(t/2)}dt \le
     \min(1, \sqrt{\pi/8d})` (with :math:`\sin(t/2) \ge t/\pi` and the
-    Gaussian integral extended to infinity); :math:`c - d = \rho b`.
+    Gaussian integral extended to infinity); :math:`c - d = \rho\mu_2`.
 
     Parameters
     ----------
@@ -349,23 +421,23 @@ def yukawa_convolution_elementary_upper(impact_m: np.ndarray, first_extinction_p
 
     Example
     -------
-    For :math:`a = b`, :math:`I = 2\pi K_0(b\rho)`:
+    For :math:`\mu_1 = \mu_2`, :math:`I = 2\pi K_0(\mu_2\rho)`:
 
     >>> from scipy.special import k0
     >>> bool(yukawa_convolution_elementary_upper(10.0, 0.1, 0.1) >= 2 * np.pi * k0(1.0))
     True
     """
-    rho, a, b = np.broadcast_arrays(np.asarray(impact_m, float), np.asarray(first_extinction_per_m, float),
-                                    np.asarray(extinction_per_m, float))
-    if (not all(np.isfinite(x).all() for x in (rho, a, b)) or np.any(rho < 0)
-            or np.any(b <= 0) or np.any(a < b)):
-        raise ValueError("finite rho>=0 and a>=b>0 required")
+    rho, mu_1, mu_2 = np.broadcast_arrays(np.asarray(impact_m, float), np.asarray(first_extinction_per_m, float),
+                                          np.asarray(extinction_per_m, float))
+    if (not all(np.isfinite(x).all() for x in (rho, mu_1, mu_2)) or np.any(rho < 0)
+            or np.any(mu_2 <= 0) or np.any(mu_1 < mu_2)):
+        raise ValueError("finite rho>=0 and mu_1>=mu_2>0 required")
     radius = np.where(rho > 0, rho, 1.)
-    c = radius * (a + b) / 2
-    d = radius * (a - b) / 2
+    c = radius * (mu_1 + mu_2) / 2
+    d = radius * (mu_1 - mu_2) / 2
     angular = np.minimum(1., np.sqrt(np.pi / (8 * np.maximum(d, np.finfo(float).tiny))))
-    result = 2 * np.pi * np.exp(-radius * b) * np.sqrt(np.pi / (2 * c)) * angular
-    result = np.nextafter(result * (1 + 128 * np.finfo(float).eps), np.inf)
+    result = 2 * np.pi * np.exp(-radius * mu_2) * np.sqrt(np.pi / (2 * c)) * angular
+    result = np.nextafter(result * (1 + BOUND_ROUNDOFF), np.inf)
     return np.where(rho > 0, result, np.inf)
 
 
@@ -380,8 +452,9 @@ def first_scattering_segment_bounds(kernel: TransportKernel, elements: SpectralL
         \frac{p(\cos\delta)}{\mu_t(1 - \cos\delta)\, r^2\sin^2\min(\delta, \pi/2)}\right)
 
     for the nodes with :math:`\beta n_b > 1`;
-    :math:`\delta = \max(0, \theta_- - \theta_c, \theta_c - \theta_+) - \arcsin(a/r_{min})`,
-    :math:`r = r_{min} - a`.
+    :math:`\delta = \max(0, \theta_- - \theta_c, \theta_c - \theta_+) - \arcsin(a/r_{min})`
+    with :math:`\theta_-` at the start and :math:`\theta_+` at the end of
+    the piece, :math:`r = r_{min} - a`, :math:`a` the glass radius.
 
     Parameters
     ----------
@@ -430,44 +503,45 @@ def first_scattering_segment_bounds(kernel: TransportKernel, elements: SpectralL
 
     # 1. optics, A_max, the area
     tables = spectral_tables(kernel)
-    amax = acceptance_upper(np.asarray(kernel.acceptance()["alpha"]))
+    acceptance_max = acceptance_upper(np.asarray(kernel.acceptance()["alpha"]))
     area = float(kernel.detector.effective_area_m2[0] if effective_area_m2 is None else effective_area_m2)
     if not np.isfinite(area) or area < 0:
         raise ValueError("nonnegative finite detector area required")
 
-    # 2. geometry: z_+ from the start, z_- from the end, rho, r_min, theta_+-
-    delta = receiver - elements.start_m
-    high = np.sum(delta * elements.direction, axis=1)
-    low = high - elements.length_m
-    rho = np.linalg.norm(delta - high[:, None] * elements.direction, axis=1)
-    nearest = np.where(low > 0, low, np.where(high < 0, -high, 0.))
-    rmin = np.hypot(rho, nearest)
-    theta_low = np.arctan2(rho, high)
-    theta_high = np.arctan2(rho, low)
+    # 2. geometry: z_+ from the start, z_- from the end, rho, r_min; theta_- at the start, theta_+ at the end
+    from_start_m = receiver - elements.start_m
+    z_plus = np.sum(from_start_m * elements.direction, axis=1)
+    z_minus = z_plus - elements.length_m
+    rho = np.linalg.norm(from_start_m - z_plus[:, None] * elements.direction, axis=1)
+    nearest = np.where(z_minus > 0, z_minus, np.where(z_plus < 0, -z_plus, 0.))
+    r_min = np.hypot(rho, nearest)
+    theta_minus = np.arctan2(rho, z_plus)
+    theta_plus = np.arctan2(rho, z_minus)
 
     # angle delta between the cone and the directions to the glass, at every node
     phase = tables["phase_index"][None, :]
     emitting = elements.beta[:, None] * phase > 1
     cone = np.arccos(np.clip(1 / (elements.beta[:, None] * phase), -1., 1.))
-    separation = np.maximum(0., np.maximum(theta_low[:, None] - cone, cone - theta_high[:, None]))
+    separation = np.maximum(0., np.maximum(theta_minus[:, None] - cone, cone - theta_plus[:, None]))
     surface_radius = kernel._receiver_contract()["radius_m"]
-    cap = np.arcsin(np.minimum(1., surface_radius / np.maximum(rmin, np.finfo(float).tiny)))
+    cap = np.arcsin(np.minimum(1., surface_radius / np.maximum(r_min, np.finfo(float).tiny)))
     separation = np.maximum(0., separation - cap[:, None])
-    rmin = np.maximum(0., rmin - surface_radius)
-    area *= 4.     # 4 A_OM: the surface of the glass over its projected area
-    distance = rmin[:, None] * np.sin(np.minimum(separation, np.pi / 2))
-    known = (separation > CONE_CROSSING_RAD) & (rmin[:, None] > 0) & emitting
+    # r = r_min - a, the distance of the glass
+    glass_distance_m = np.maximum(0., r_min - surface_radius)
+    area *= 4.     # 4 A_OM (step 1)
+    distance = glass_distance_m[:, None] * np.sin(np.minimum(separation, np.pi / 2))
+    known = (separation > CONE_CROSSING_RAD) & (glass_distance_m[:, None] > 0) & emitting
     response = np.full_like(distance, np.inf)
     response[~emitting] = 0.
     safe_distance = np.where(known, distance, 1.)
-    safe_radius = np.maximum(rmin[:, None], np.finfo(float).tiny)
+    safe_radius = np.maximum(glass_distance_m[:, None], np.finfo(float).tiny)
     extinction = tables["mut"][None, :]
 
     # 2b. mu_s p(cos delta) e^{-mu_t r} / (mu_t (1 - cos delta) d_min^2), 1 - cos delta = 2 sin^2(delta/2)
     one_minus_cos = np.where(known, 2 * np.sin(separation / 2) ** 2, 1.)
-    phase_max = (1 - g * g) / (4 * np.pi * (1 + g * g - 2 * g * np.cos(separation)) ** 1.5)
+    phase_at_separation = (1 - g * g) / (4 * np.pi * (1 + g * g - 2 * g * np.cos(separation)) ** 1.5)
     integral = np.exp(-extinction * safe_radius) / (extinction * one_minus_cos * safe_distance ** 2)
-    bounded = tables["mus"][None, :] * phase_max * integral
+    bounded = tables["mus"][None, :] * phase_at_separation * integral
     # 2a. mu_s e^{-mu_t r}/r H(delta); the smaller of the two
     angular = hg_angle_integral_over_sine_upper(np.where(known, separation, 1.), g)
     angle_bound = tables["mus"][None, :] * np.exp(-extinction * safe_radius) / safe_radius * angular
@@ -480,11 +554,11 @@ def first_scattering_segment_bounds(kernel: TransportKernel, elements: SpectralL
     photons = np.maximum(photons, 0.)
     weighted = np.zeros_like(response)
     np.multiply(photons, response, out=weighted, where=photons > 0)
-    bounds = area * amax * weighted.sum(axis=1)
+    bounds = area * acceptance_max * weighted.sum(axis=1)
     positive = bounds > 0
-    bounds[positive] = np.nextafter(bounds[positive] * (1 + 128 * np.finfo(float).eps), np.inf)
+    bounds[positive] = np.nextafter(bounds[positive] * (1 + BOUND_ROUNDOFF), np.inf)
     return SegmentBounds(bounds_pe=bounds, metadata=dict(
-        acceptance_upper=amax, spectral_nodes=len(tables["wavelength_nm"]),
+        acceptance_upper=acceptance_max, spectral_nodes=len(tables["wavelength_nm"]),
         receiver_radius_m=surface_radius, receiver_surface_factor=4. if surface_radius else 1.,
         angular_integral_bound="HG sine-half-angle concavity chord; monotone pencil response",
         bound_scope="all-time q1 for supplied positive spectral quadrature",
@@ -501,6 +575,8 @@ def infinite_track_first_scattering_bounds(kernel: TransportKernel, elements: Sp
     .. math::
         q_1 \le 4A_{OM}A_{max}\sum_b \frac{Y_b\,\mu_s\, p_{max}}{2\sin\theta_c}\,
         I\!\left(\rho - a;\ \frac{\mu_t}{\sin\theta_c},\ \mu_t\right)
+
+    with :math:`a` the glass radius
 
     over the nodes with :math:`\beta n_b > 1`, :math:`\mu_s > 0` and
     :math:`Y_b > 0`.
@@ -565,39 +641,40 @@ def infinite_track_first_scattering_bounds(kernel: TransportKernel, elements: Sp
     if (np.any(tables["mus"] < 0) or np.any(tables["mut"] < tables["mus"])
             or np.any(tables["weight_nm"] < 0) or np.any(tables["efficiency"] < 0)):
         raise ValueError("nonnegative physical rates and spectral weights required")
-    amax = acceptance_upper(np.asarray(kernel.acceptance()["alpha"], float))
-    pmax = (1 + abs(g)) / (4 * np.pi * (1 - abs(g)) ** 2)
+    acceptance_max = acceptance_upper(np.asarray(kernel.acceptance()["alpha"], float))
+    phase_max = (1 + abs(g)) / (4 * np.pi * (1 - abs(g)) ** 2)
 
     # 3. distance rho - a of the glass from the line
-    delta = receiver - elements.start_m
-    z = np.sum(delta * elements.direction, axis=1)
-    rho = np.linalg.norm(delta - z[:, None] * elements.direction, axis=1)
+    from_start_m = receiver - elements.start_m
+    z = np.sum(from_start_m * elements.direction, axis=1)
+    rho = np.linalg.norm(from_start_m - z[:, None] * elements.direction, axis=1)
     surface_radius = kernel._receiver_contract()["radius_m"]
     rho = np.maximum(0., rho - surface_radius)
-    area *= 4.     # 4 A_OM: the surface of the glass over its projected area
+    area *= 4.     # 4 A_OM (step 1)
 
     # Y_b = N_b / L at the nodes that emit and scatter
     phase = tables["phase_index"][None, :]
     active = (elements.beta[:, None] * phase > 1) & (tables["mus"][None, :] > 0)
-    c0 = elements.coefficient0[:, None] / elements.length_m[:, None]
-    c2 = elements.coefficient2[:, None] / elements.length_m[:, None]
-    photons = c0 * tables["s0w"][None, :] + c2 * tables["s2w"][None, :]
+    coefficient0_per_m = elements.coefficient0[:, None] / elements.length_m[:, None]
+    coefficient2_per_m = elements.coefficient2[:, None] / elements.length_m[:, None]
+    photons = coefficient0_per_m * tables["s0w"][None, :] + coefficient2_per_m * tables["s2w"][None, :]
     active &= photons > 0
 
     # Y mu_s p_max / (2 sin theta_c) I(rho; mu_t/sin theta_c, mu_t)
     response = np.zeros_like(photons)
-    if np.any(active) and area > 0 and amax > 0:
+    if np.any(active) and area > 0 and acceptance_max > 0:
         cosine = 1 / (elements.beta[:, None] * phase)
         sine = np.sqrt(np.maximum(0., 1 - cosine * cosine))
-        ii, jj = np.nonzero(active)
-        b = tables["mut"][jj]
-        integral = (yukawa_convolution_elementary_upper(rho[ii], b / sine[ii, jj], b)
+        pieces, nodes = np.nonzero(active)
+        mu_2 = tables["mut"][nodes]
+        integral = (yukawa_convolution_elementary_upper(rho[pieces], mu_2 / sine[pieces, nodes], mu_2)
                     if convolution_method == "elementary" else
-                    yukawa_convolution_upper(rho[ii], b / sine[ii, jj], b, nodes=quadrature_nodes))
-        response[ii, jj] = photons[ii, jj] * tables["mus"][jj] * pmax / (2 * sine[ii, jj]) * integral
-    bounds = area * amax * response.sum(axis=1)
+                    yukawa_convolution_upper(rho[pieces], mu_2 / sine[pieces, nodes], mu_2, nodes=quadrature_nodes))
+        response[pieces, nodes] = (photons[pieces, nodes] * tables["mus"][nodes] * phase_max
+                                   / (2 * sine[pieces, nodes]) * integral)
+    bounds = area * acceptance_max * response.sum(axis=1)
     positive = bounds > 0
-    bounds[positive] = np.nextafter(bounds[positive] * (1 + 64 * np.finfo(float).eps), np.inf)
+    bounds[positive] = np.nextafter(bounds[positive] * (1 + LINE_BOUND_ROUNDOFF), np.inf)
     return SegmentBounds(bounds_pe=bounds, metadata=dict(
         bound_scope="all-time q1 for supplied positive spectral quadrature",
         receiver_radius_m=surface_radius, receiver_surface_factor=4. if surface_radius else 1.,
@@ -605,7 +682,7 @@ def infinite_track_first_scattering_bounds(kernel: TransportKernel, elements: Sp
         convolution_method=convolution_method,
         convolution_left_rectangles=int(quadrature_nodes) if convolution_method == "left-rectangle" else None,
         K0_bound="exp(-x)*sqrt(pi/(2*x))", spectral_nodes=len(tables["wavelength_nm"]),
-        acceptance_upper=amax, HG_upper=pmax,
+        acceptance_upper=acceptance_max, HG_upper=phase_max,
         unsupported_pieces=int(np.count_nonzero(~np.isfinite(bounds)))))
 
 

@@ -98,8 +98,12 @@ def piece_errors(fit: PrimaryPolylineFit, config: PrimaryPolylineConfig, *, ax: 
     :math:`\delta_x / \delta_x^{max}`, :math:`\delta_t / \delta_t^{max}`,
     :math:`\delta_u / \delta_u^{max}` and :math:`\delta_\beta / \delta_\beta^{max}`.
 
-    A piece is accepted when all four ratios are at most 1 (step 4 of
-    :mod:`lighthit.muon.primary_polyline`).
+    The four ratios at most 1 are necessary for a piece; step 4 of
+    :mod:`lighthit.muon.primary_polyline` (:func:`~lighthit.muon.primary_polyline.chord_accepted`)
+    also bounds its length, the spread of the light per metre and the
+    consistency of :math:`c_2` with :math:`\beta`, and refuses a chord
+    whose steps lie on both sides of the threshold of a wavelength node.
+    A single step is a piece with all errors 0.
 
     Parameters
     ----------

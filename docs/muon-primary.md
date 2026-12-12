@@ -13,10 +13,11 @@ long straight pieces instead. Four modules do it:
 | bound | `muon/track_first_bounds.py` | upper bounds of order 1 of a piece, to leave out dark pieces |
 
 The formulas of every step are in the module docstrings (Why, Notation,
-Method). Tests: `tests/test_primary_polyline.py`, `tests/test_muon_integral.py`,
-`tests/test_track_first_primitive.py`, `tests/test_track_first_store.py`,
-`tests/test_atlas_batch.py`, `tests/test_track_first_bounds.py`,
-`tests/test_receiver_prompt.py` (rows and atlas on glass tables).
+Method). Tests: `tests/test_primary_polyline.py`, `tests/test_optics_contract.py`,
+`tests/test_muon_integral.py`, `tests/test_track_first_primitive.py`,
+`tests/test_track_first_atlas.py`, `tests/test_atlas_batch.py`,
+`tests/test_track_first_bounds.py`, `tests/test_receiver_prompt.py` (rows and
+atlas on glass tables).
 
 ```mermaid
 flowchart LR
@@ -68,10 +69,10 @@ order 1 of the pieces differs from that of the steps by at most 3.9e-3.
 wavelength nodes `b` of the kernel order 1 of the elements above threshold at
 that node, `E_b = {e: beta_e n_b > 1}`, each with its cone frozen at `n_b`:
 
-    q1 = sum_b q1_b(E_b),   B1 = sum_b B1_b(E_b),
+    q1 = sum_b q1_b(E_b),   h1 = sum_b h1_b(E_b),
 
-every node through `prompt.order1` (segment or grouped algorithm, no
-screen). This is step 5 of `transport_prompt` for a spectral cone with the
+`h1` the time bins, every node through `prompt.order1` (segment or grouped
+algorithm, no screen). This is step 5 of `transport_prompt` for a spectral cone with the
 segment algorithm, without its selection of OMs; the test
 `test_order1_of_a_straight_piece_equals_transport_prompt` checks both on the
 same elements.
@@ -121,17 +122,29 @@ kernel with other optics (`optics_contract.contract_matches`).
 ## Bound
 
 `track_first_bounds` bounds the all-time order 1 of a piece at an OM from
-above: a finite-ray bound (a convex lower bound of the path `ell + d`, the
-largest Henyey-Greenstein value off the cone, and an angular bound of the
+above: a finite-ray bound (a lower bound of the path `ell + d` by projection,
+the largest Henyey-Greenstein value off the cone, and an angular bound of the
 pencil response) and an infinite-line bound (the Yukawa convolution over
-the line, below by a Riemann sum of rectangles). Both cover the glass sphere
-by four times its projected area. The route sorts the pieces by their bound
+the line, bounded in closed form or by left rectangles). Both carry the
+factor `4 A_OM A_max`: at most `4 pi a^2` times the largest fluence enters
+the glass of radius `a`, and a photon that enters is detected with at most
+`A_OM A_max / (pi a^2)`; the latter assumes that detection depends on the
+direction of the photon only, not on where it enters the glass (step 1 of the
+module docstring). The route sorts the pieces by their bound
 and leaves out pieces while the sum of their bounds stays at most 1e-6 pe
 (`muon-route.md`). The bound is never added to a signal; in the notebook it
 exceeds order 1 of every OM by a factor of 263 or more.
 `test_combined_bound_exceeds_the_order1_charge_of_polyline_pieces_at_many_oms`
 and `test_spherical_primary_tail_bound_exceeds_actual_first_entry_charge`
 check `bound >= order 1` on OMs from 3 to 25 m.
+
+On the golden muons `scripts/check_primary_bounds.py` runs the route and
+integrates every piece it sends to the direct integral on its own. The 1 TeV
+muon of the data bundle sends 5 (OM, piece) pairs on 5 OMs; every bound is
+above its charge, by a factor of at least 232 (median 497). With
+exact charges in place of the bounds no piece would be sent: the looseness
+costs the direct integral of these 5 pieces, 3.9 s (measured at a load
+average of about 30). The 300 GeV muon of the golden case sends none.
 
 ## Step by step
 
@@ -153,5 +166,24 @@ In the notebook the small atlas (cells of 0.25 in `x`) at its radius node
 12 m differs from the direct order 1 of the pieces by -3.8e-3 to +5.7e-2
 in charge: within 3.8e-3 on the four (OM, piece) pairs above 4 pe, and from
 2.6e-4 to 5.7e-2 on the four pairs below 0.2 pe.
+
+## Numbers to measure
+
+The tolerances of roundoff are derived in the docstrings of their constants
+(`JOIN_ROUNDOFF`, `BETA_CONSISTENCY_RTOL`, `SOURCE_RANGE_ROUNDOFF`,
+`BOUND_ROUNDOFF`, `LINE_BOUND_ROUNDOFF`, `ANTIPODAL_SERIES_RAD`). The numbers
+below need a measurement or a scan; each keeps its value until it is done,
+and a new value is taken only if the golden cases stay bit for bit.
+
+| Number | Where | Measurement |
+|---|---|---|
+| `NEGATIVE_RECONSTRUCTION_ULPS` = 256 | `track_first_atlas.py` | the most negative `q/(eps a_j)` and bin over all queries of the golden muon routes; the smallest `N` above it |
+| `NEGATIVE_ROUNDOFF_ULPS` = 512 | `track_first_primitive.py` | the most negative bin over `eps q_k` of every cell of the bundle atlas (`tools/tables/build_track_first_atlas.py`, all radii) |
+| `WINDOW_CHARGE_RTOL` = 1e-8, `WINDOW_CHARGE_ATOL_PE` = 1e-25 | `track_first_primitive.py` | the largest `(sum_m b_km - q_k)/q_k` of the same build |
+| `PrimaryPolylineConfig` defaults | `primary_polyline.py` | each tolerance over a grid at the others fixed, on the golden muons: pieces and order-1 error of the pieces against the steps (`scripts/shower_basis/benchmark_primary_polyline.py`) |
+| `PRIMARY_SPECTRAL_ORDER` = 2 | `optics_contract.py` | order 1 of the pieces of the golden muons with orders 2, 3 and 4 against order 8 (`order1_integrals` with `primary_spectral_quadrature(order=p)`) |
+| `CONVOLUTION_RECTANGLES` = 32 | `track_first_bounds.py` | the left-rectangle bound over `N` against the elementary bound (the default) on the pieces of the golden muons |
+| `CANDIDATE_RADII`, `CANDIDATE_AZIMUTHS` | `track_first_atlas.py` | condition number of `M` over sets of radii and azimuth counts; a new set needs a new atlas |
+| `CONE_CROSSING_RAD` = 1e-12 | `track_first_bounds.py` | the smallest `delta` of the pieces of the golden muons; near the threshold the roundoff of `delta`, `2 f eps pi / delta`, exceeds `BOUND_ROUNDOFF` |
 
 Classes and calls of the modules: [diagrams/muon.md](diagrams/muon.md).

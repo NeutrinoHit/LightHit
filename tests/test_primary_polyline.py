@@ -120,29 +120,3 @@ def test_multiple_uids_and_bad_chronology_are_rejected():
         fit_primary_polyline(replace(source,uid=np.arange(64)))
     with pytest.raises(ValueError,match='times'):
         fit_primary_polyline(replace(source,end_ns=source.start_ns-1))
-
-
-def test_composite_spectrum_integrates_known_piecewise_quadratic_exactly():
-    from types import SimpleNamespace
-    from lighthit.muon.optics_contract import primary_spectral_quadrature
-    medium=SimpleNamespace(wavelength_range_nm=(350.,610.),wavelength_nm=np.array([350.,400.,610.]))
-    def efficiency(w):
-        return np.maximum(w-450.,0.)**2
-    efficiency.wavelength_knots_nm=np.array([300.,450.,650.])
-    detector=SimpleNamespace(spectral_efficiency=efficiency)
-    rule=primary_spectral_quadrature(medium,detector,order=2)
-    np.testing.assert_allclose(rule.weight_nm.sum(),260.)
-    np.testing.assert_allclose(rule.weight_nm@efficiency(rule.wavelength_nm),160.**3/3,rtol=1e-14)
-    assert np.all(rule.weight_nm>0)
-    assert np.all((rule.wavelength_nm>350)&(rule.wavelength_nm<610))
-
-
-def test_composite_spectrum_requires_known_callable_structure():
-    from types import SimpleNamespace
-    from lighthit.muon.optics_contract import primary_spectral_quadrature
-    medium=SimpleNamespace(wavelength_range_nm=(350.,610.),wavelength_nm=np.array([350.,610.]))
-    detector=SimpleNamespace(spectral_efficiency=lambda x:np.ones_like(x))
-    with pytest.raises(ValueError,match='known efficiency'):
-        primary_spectral_quadrature(medium,detector)
-    rule=primary_spectral_quadrature(medium,detector,efficiency_knots_nm=[])
-    assert len(rule.weight_nm)==2
