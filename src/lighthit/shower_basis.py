@@ -462,8 +462,8 @@ def transport_hybrid_basis(kernel, source, basis, *, frequency_nodes=65,
     if near_points not in ("raise", "exclude"):
         raise ValueError("near_points must be 'raise' or 'exclude'")
     from ._directional_numba import PreparedDirectionalKernel  # noqa: F401 (numba check)
-    from ._shower_basis import (apply_multi, compile_axial_slices,
-                                earliest_element_arrival)
+    from .axial_slices import compile_axial_slices
+    from .basis_response import earliest_element_arrival, response_two_fields
     from .axial_source import AxisFrame
     from .readout import inverse_bins
     from .transport import HybridTransportResponse
@@ -605,9 +605,10 @@ def transport_hybrid_basis(kernel, source, basis, *, frequency_nodes=65,
                 source0.channels[:, :, :1]))
             zero2 = replace(source2, channels=np.ascontiguousarray(
                 source2.channels[:, :, :1]))
-            charge[part_work, 2] += apply_multi(
-                bundle, zero0, zero2, positions[part_work], looks[part_work],
-                alpha, scale0, scale2, out_scale[:, part_work],
+            charge[part_work, 2] += response_two_fields(
+                bundle, zero0, zero2, receivers_m=positions[part_work],
+                look_directions=looks[part_work], alpha=alpha, first_scale=scale0,
+                second_scale=scale2, out_scale=out_scale[:, part_work],
                 frequencies=slice(0, 1), radial_window_m=(low, high))[0].real
     zero_apply = perf_counter() - stage
     timings.update(ge2_prepare_seconds=prepare, zero_apply_seconds=zero_apply)
@@ -633,10 +634,11 @@ def transport_hybrid_basis(kernel, source, basis, *, frequency_nodes=65,
     for (_, source0, source2, _), part_used in zip(compiled, windows, strict=True):
         part_active = active & (part_used > 0)
         if np.any(part_active):
-            spectrum[:, part_active] += apply_multi(
-                bundle, source0, source2, positions[part_active],
-                looks[part_active], alpha, scale0, scale2,
-                out_scale[:, part_active], radial_window_m=(low, high))
+            spectrum[:, part_active] += response_two_fields(
+                bundle, source0, source2, receivers_m=positions[part_active],
+                look_directions=looks[part_active], alpha=alpha, first_scale=scale0,
+                second_scale=scale2, out_scale=out_scale[:, part_active],
+                radial_window_m=(low, high))
     timings["full_apply_seconds"] = perf_counter() - stage
 
     stage = perf_counter()
@@ -722,8 +724,9 @@ def _transport_hybrid_spectral_basis(kernel, source, basis, *, frequency_nodes,
     pass selects OMs; a second pass compiles full frequencies only for active
     OMs.  This bounds source memory independently of the wavelength count.
     """
-    from ._shower_basis import (apply_multi, apply_multi_spectral, compile_axial_slices,
-                                earliest_element_arrival)
+    from .axial_slices import compile_axial_slices
+    from .basis_response import (earliest_element_arrival, response_per_band,
+                                 response_two_fields)
     from .axial_source import AxisFrame
     from .readout import inverse_bins
     from .transport import HybridTransportResponse
@@ -911,16 +914,18 @@ def _transport_hybrid_spectral_basis(kernel, source, basis, *, frequency_nodes,
             weights[lam] * efficiency[lam] * area[work]
             for lam, _, _ in entries])
         if len(entries) == 1:
-            response = apply_multi(
-                band, first_source, first_source, positions[work], looks[work],
-                alpha, np.ones(1), np.zeros(1), out_scale,
+            response = response_two_fields(
+                band, first_source, first_source, receivers_m=positions[work],
+                look_directions=looks[work], alpha=alpha, first_scale=np.ones(1),
+                second_scale=np.zeros(1), out_scale=out_scale,
                 radial_window_m=(low, high),
                 absolute_tolerance_pe=basis.apply_tolerance_pe * point_fraction * len(entries)
                 * first_source.summary.get("component_budget_share", 1./len(pieces)) / len(wavelengths))
         else:
-            response = apply_multi_spectral(
-                band, [item[1] for item in entries], positions[work],
-                looks[work], alpha, out_scale, radial_window_m=(low, high),
+            response = response_per_band(
+                band, [item[1] for item in entries], receivers_m=positions[work],
+                look_directions=looks[work], alpha=alpha, out_scale=out_scale,
+                radial_window_m=(low, high),
                 absolute_tolerance_pe=basis.apply_tolerance_pe * point_fraction * len(entries)
                 * first_source.summary.get("component_budget_share", 1./len(pieces)) / len(wavelengths))
         if is_zero:
@@ -999,9 +1004,10 @@ def _transport_hybrid_spectral_basis(kernel, source, basis, *, frequency_nodes,
         if len(work):
             stage = perf_counter()
             detector_scale = (weights[lam] * efficiency[lam] * area[work])[None, :]
-            charge[work, 2] += apply_multi(
-                band, compiled, compiled, positions[work], looks[work], alpha,
-                np.ones(1), np.zeros(1), detector_scale,
+            charge[work, 2] += response_two_fields(
+                band, compiled, compiled, receivers_m=positions[work],
+                look_directions=looks[work], alpha=alpha, first_scale=np.ones(1),
+                second_scale=np.zeros(1), out_scale=detector_scale,
                 frequencies=slice(0, 1), radial_window_m=(low, high),
                 absolute_tolerance_pe=basis.apply_tolerance_pe * component_share[label] / len(wavelengths))[0].real
             zero_apply_seconds += perf_counter() - stage
@@ -1141,9 +1147,10 @@ def _transport_hybrid_spectral_basis(kernel, source, basis, *, frequency_nodes,
         if len(work):
             stage = perf_counter()
             detector_scale = (weights[lam] * efficiency[lam] * area[work])[None, :]
-            spectrum[:, work] += apply_multi(
-                band, compiled, compiled, positions[work], looks[work], alpha,
-                np.ones(1), np.zeros(1), detector_scale,
+            spectrum[:, work] += response_two_fields(
+                band, compiled, compiled, receivers_m=positions[work],
+                look_directions=looks[work], alpha=alpha, first_scale=np.ones(1),
+                second_scale=np.zeros(1), out_scale=detector_scale,
                 radial_window_m=(low, high),
                 absolute_tolerance_pe=basis.apply_tolerance_pe * component_share[label] / len(wavelengths))
             full_apply_seconds += perf_counter() - stage

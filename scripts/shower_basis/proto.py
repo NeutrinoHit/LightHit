@@ -67,7 +67,7 @@ def ge2(k, source, active, *, cell_z=0.12, cell_t=None, axial_only=False, degree
         s0 = compile_axial_source_fast(f0, degree, omega, **kw)
         s2 = compile_axial_source_fast(f2, degree, omega, **kw)
     else:
-        from lighthit._shower_basis import compile_axial_slices
+        from lighthit.axial_slices import compile_axial_slices
         s0, s2 = compile_axial_slices([f0, f2], degree, omega, azimuthal_degree=M, cell_m=cell_z,
                                       frame=frame, transverse=slices, stencil_m=stencil_m,
                                       time_step_ns=time_step_ns, axial_order=axial_order,
@@ -145,7 +145,7 @@ def errors(ref, charge, bins, active, label=""):
 def basis_sources(k, source, *, omega=None, cell_z=0.25, axial_order=3, transverse="stencil",
                   M=None, stencil_threshold_m=0.01, directions=None):
     """Compile the two basis fields; ``directions`` optionally replaces element directions."""
-    from lighthit._shower_basis import compile_axial_slices
+    from lighthit.axial_slices import compile_axial_slices
     el, f0, f2, sample = fields(k, source)
     if directions is not None:
         f0 = replace(f0, direction=np.ascontiguousarray(directions(f0)))

@@ -107,7 +107,7 @@ The route of LightHit 0.3.0a9 on the glass tables took 339 s (e 1 TeV) and
 3227 s (e 10 TeV) on one thread of the same machine. Besides order 1 the
 current times contain three exact rewrites: emission cells found by hashing
 (`cell_numbering.cell_index`; e 10 TeV 30 s -> 5 s), the axial-basis deposit
-in at most `channels / 16` blocks (`_shower_basis.compile_axial_slices`) and the
+in at most `channels / 16` blocks (`slice_channels.accumulate_channels`) and the
 basis compile of small parts (delayed groups) on fewer threads
 (`shower.ge2.node_sources`, pi+ 1 TeV at 64 threads 21 s -> 14 s).
 

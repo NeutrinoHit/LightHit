@@ -194,7 +194,7 @@ def stream_elements(plan: StreamPlan, elements, component=None, family=None):
     them (its threshold already applied); ``component`` the component of every
     step (default 0); ``family`` its family (default 0; -1: kept as a step).
     """
-    from ._shower_basis import earliest_element_arrival
+    from .basis_response import earliest_element_arrival
     from .emission_cells import cell_sums
 
     a = plan.arrays

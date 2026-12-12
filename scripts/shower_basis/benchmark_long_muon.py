@@ -127,7 +127,8 @@ def main():
         kernel.transport_prompt = reused_prompt
     store = kernel.ge2_kernel_store(args.pack)
     if args.progress:
-        import lighthit._shower_basis as sb
+        import lighthit.axial_slices as slices_module
+        import lighthit.basis_response as response_module
         def traced(name, function):
             def call(*a, **kw):
                 start = perf_counter()
@@ -136,12 +137,14 @@ def main():
                 print(name, "seconds", perf_counter()-start, flush=True)
                 return result
             return call
-        for name in ("compile_axial_slices", "apply_multi", "apply_multi_spectral"):
-            setattr(sb, name, traced(name, getattr(sb, name)))
+        setattr(slices_module, "compile_axial_slices",
+                traced("compile_axial_slices", slices_module.compile_axial_slices))
+        for name in ("response_two_fields", "response_per_band"):
+            setattr(response_module, name, traced(name, getattr(response_module, name)))
     if args.degree is not None:
         # Prototype only: keep medium scattering rank and all cache settings;
         # truncate the SOURCE expansion, not the physical transport operator.
-        import lighthit._shower_basis as sb
+        import lighthit.axial_slices as sb
         original_compile = sb.compile_axial_slices
         def compile_reduced(field, degree, frequencies, **kw):
             return original_compile(field, args.degree, frequencies, **kw)

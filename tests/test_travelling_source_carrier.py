@@ -2,7 +2,7 @@
 from dataclasses import replace
 import numpy as np
 import lighthit as lh
-from lighthit._shower_basis import compile_axial_slices
+from lighthit.axial_slices import compile_axial_slices
 from lighthit.axial_source import AxisFrame
 
 

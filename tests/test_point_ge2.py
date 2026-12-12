@@ -4,7 +4,7 @@ import pytest
 from lighthit.muon.point_ge2 import apply_point_spectral
 from lighthit.axial_source import AxisFrame,AxialSource
 from lighthit.axial_fast import harmonic_layout
-from lighthit._shower_basis import apply_multi_spectral
+from lighthit.basis_response import response_per_band
 
 
 @pytest.mark.parametrize('degree,m,detector_degree',[(4,0,2),(5,2,3)])
@@ -29,7 +29,7 @@ def test_point_factorisation_matches_complex_source(degree,m,detector_degree,fli
     for values in angular:
         channels=values[:,:,None]*np.exp(1j*(times-reference)[None,:]*omega[:,None]).T[:,None,:]
         sources.append(AxialSource(frame,local[:,2],local[:,:2],channels,kept,channel_degree,degree,m,reference,{}))
-    expected=apply_multi_spectral(bundle,sources,receivers,looks,alpha,scale,channel_dtype=np.complex128,radial_window_m=(3.,300.))
+    expected=response_per_band(bundle,sources,receivers,looks,alpha,scale,channel_dtype=np.complex128,radial_window_m=(3.,300.))
     actual=apply_point_spectral(bundle,frame,points,angular,times,receivers,looks,alpha,scale,azimuthal_degree=m)
     np.testing.assert_allclose(actual,expected,rtol=3e-12,atol=3e-12*abs(expected).max())
     # Changing the global source clock may only multiply the Fourier spectrum

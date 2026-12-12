@@ -36,7 +36,9 @@ def main():
         p.error('carrier cell sizes must be distinct positive finite values')
     import lighthit as lh,ntsim,numba
     from ntsim.LightTransport import bgvd_model_from_ntsim
-    from lighthit._shower_basis import compile_axial_slices,_cone_harmonics,apply_multi,apply_multi_spectral,earliest_element_arrival
+    from lighthit.axial_slices import compile_axial_slices
+    from lighthit.slice_channels import cone_harmonics_into
+    from lighthit.basis_response import earliest_element_arrival, response_per_band, response_two_fields
     from lighthit.axial_source import AxisFrame,AxialSource
     from lighthit.axial_fast import harmonic_layout
     from lighthit.shower_basis import Ge2KernelStore
@@ -94,11 +96,11 @@ def main():
     def save_report():(a.output/'report.json').write_text(json.dumps(report,indent=2,default=str))
     # Warm both contractions with a real point, keeping initialization outside timings.
     vec=np.ascontiguousarray(frame.rotate(source.direction[:1]));harm=np.empty((1,len(kept)))
-    _cone_harmonics(vec,np.array([1/(source.beta[0]*phase.max())]),starts,recurrence_a,recurrence_b,4,harm)
+    cone_harmonics_into(vec,np.array([1/(source.beta[0]*phase.max())]),starts,recurrence_a,recurrence_b,4,harm)
     loc=frame.rotate(source.start_m[:1]-frame.centre_m)
     tiny=AxialSource(frame,loc[:,2],loc[:,:2],np.ascontiguousarray(harm[:,:,None]*np.ones((1,1,65),complex)),kept,channel_degree,32,4,reference,{})
-    apply_multi(band_bundle(0,1),tiny,tiny,positions[:1],looks[:1],alpha,np.ones(1),np.zeros(1),scales[:1,:1],radial_window_m=(3.,300.))
-    apply_multi_spectral(band_bundle(0,1),[tiny],positions[:1],looks[:1],alpha,scales[:1,:1],radial_window_m=(3.,300.),channel_dtype=np.complex128)
+    response_two_fields(band_bundle(0,1),tiny,tiny,positions[:1],looks[:1],alpha,np.ones(1),np.zeros(1),scales[:1,:1],radial_window_m=(3.,300.))
+    response_per_band(band_bundle(0,1),[tiny],positions[:1],looks[:1],alpha,scales[:1,:1],radial_window_m=(3.,300.),channel_dtype=np.complex128)
     apply_point_spectral(band_bundle(0,1),frame,source.start_m[:1],harm[None,:,:],source.start_ns[:1],positions[:1],looks[:1],alpha,scales[:1,:1])
     direct=np.zeros((65,len(ids)),complex)
     if a.reuse_direct:
@@ -130,7 +132,7 @@ def main():
                         active=source.beta[take]*phase[lam]>1
                         cones=np.where(active,1/(source.beta[take]*phase[lam]),1.)
                         angular=np.empty((len(take),len(kept)))
-                        _cone_harmonics(vectors,np.ascontiguousarray(cones),starts,recurrence_a,recurrence_b,4,angular)
+                        cone_harmonics_into(vectors,np.ascontiguousarray(cones),starts,recurrence_a,recurrence_b,4,angular)
                         photons=np.where(active,source.coefficient0[take]+source.coefficient2[take]/phase[lam]**2,0.)*weight/wl[lam]**2
                         if a.direct_backend=='point':
                             point_angles.append(angular*photons[:,None])
@@ -141,7 +143,7 @@ def main():
                         direct+=apply_point_spectral(band_bundle(lo,hi),frame,points[take],np.stack(point_angles),tau+reference,
                             positions,looks,alpha,scales[lo:hi])
                     else:
-                        direct+=apply_multi_spectral(band_bundle(lo,hi),sources,positions,looks,alpha,scales[lo:hi],radial_window_m=(3.,300.),channel_dtype=np.complex128)
+                        direct+=response_per_band(band_bundle(lo,hi),sources,positions,looks,alpha,scales[lo:hi],radial_window_m=(3.,300.),channel_dtype=np.complex128)
                     npoints+=len(take)
                 print('direct band group',lo,hi,'node',float(fraction),'points',len(chosen),'CPU',process_time()-cpu,flush=True)
             report['direct_groups'].append(dict(bands=[lo,hi],quadrature_points=npoints,cpu_s=process_time()-cpu,wall_s=perf_counter()-wall));save_report()
@@ -168,7 +170,7 @@ def main():
             del zero;gc.collect();cpu,wall=process_time(),perf_counter()
             compiled=compile_axial_slices(f,omega_per_ns=omega,point_selection=selection,**options)
             cc,cw=process_time()-cpu,perf_counter()-wall;cpu,wall=process_time(),perf_counter()
-            total+=apply_multi(band_bundle(lam,lam+1),compiled,compiled,positions,looks,alpha,np.ones(1),np.zeros(1),scales[lam:lam+1],radial_window_m=(3.,300.))
+            total+=response_two_fields(band_bundle(lam,lam+1),compiled,compiled,positions,looks,alpha,np.ones(1),np.zeros(1),scales[lam:lam+1],radial_window_m=(3.,300.))
             ac,aw=process_time()-cpu,perf_counter()-wall
             measurements.append(dict(band=lam,selection_cpu_s=sc,selection_wall_s=sw,
                 compile_cpu_s=cc,compile_wall_s=cw,apply_cpu_s=ac,apply_wall_s=aw,summary=compiled.summary))

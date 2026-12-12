@@ -229,7 +229,7 @@ class MuonTransport:
     def _stored_cells(self, kernel, source, ancestry, primary_uid, time_origin_ns):
         """Stored steps: (source, ancestry, clock, order 0, information) with
         the families in cells, or the steps unchanged when cells do not apply."""
-        from .._shower_basis import earliest_element_arrival
+        from ..basis_response import earliest_element_arrival
         from ..direct_ring import direct_ring, ring_unavailable
         from ..streamed import muon_cells
         unchanged = source, ancestry, time_origin_ns, None

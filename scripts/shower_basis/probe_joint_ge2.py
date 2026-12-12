@@ -44,7 +44,9 @@ def main():
     from lighthit.muon.muon_packets import partition_muon
     from lighthit.muon.joint_source import compile_joint_source
     from lighthit.muon.point_ge2 import apply_point_spectral
-    from lighthit._shower_basis import _cone_harmonics, compile_axial_slices, apply_multi, earliest_element_arrival
+    from lighthit.slice_channels import cone_harmonics_into
+    from lighthit.axial_slices import compile_axial_slices
+    from lighthit.basis_response import earliest_element_arrival, response_two_fields
     from lighthit.shower_basis import Ge2KernelStore
     from lighthit.readout import inverse_bins
     from scipy.interpolate import CubicSpline
@@ -163,7 +165,7 @@ def main():
                        channel_dtype=np.complex64, stencil_center='centroid', geometry_reference=geometry,
                        axial_clock_ns_per_m=1/C_VACUUM_M_PER_NS)
         warm = compile_axial_slices(geometry, omega_per_ns=omega, **options)
-        apply_multi(band(0), warm, warm, positions[:1], looks[:1], alpha, np.ones(1), np.zeros(1), scales[:1, :1], radial_window_m=(3., 300.))
+        response_two_fields(band(0), warm, warm, positions[:1], looks[:1], alpha, np.ones(1), np.zeros(1), scales[:1, :1], radial_window_m=(3., 300.))
         del warm, tiny; gc.collect()
         row = dict(kind=packet.kind, family_uid=packet.family_uid, root_energy_GeV=packet.root_energy_GeV,
                    source_elements=len(part), receiver_indices=ids.tolist(), cases={}, visible_guide_score=guide_scores[id(packet)])
@@ -233,7 +235,7 @@ def main():
                 for lam in range(len(wl)):
                     active = part.beta[take]*phase[lam] > 1
                     cones = np.where(active, 1/(part.beta[take]*phase[lam]), 1.)
-                    _cone_harmonics(vectors, np.ascontiguousarray(cones), starts, recurrence_a, recurrence_b, 4, angular[lam])
+                    cone_harmonics_into(vectors, np.ascontiguousarray(cones), starts, recurrence_a, recurrence_b, 4, angular[lam])
                     mass = np.where(active, np.maximum(0., part.coefficient0[take]+part.coefficient2[take]/phase[lam]**2), 0.)*weight/wl[lam]**2
                     angular[lam] *= mass[:, None]
                 clocks = part.start_ns[take]+fraction*(part.end_ns[take]-part.start_ns[take])
@@ -261,7 +263,7 @@ def main():
             s = part.subset(active); f0, f2 = s.field(0, phase_index=float(phase[lam])), s.field(2, phase_index=float(phase[lam]))
             field = replace(f0, photons=np.ascontiguousarray(np.maximum(0., f0.photons-f2.photons/phase[lam]**2)/wl[lam]**2))
             cpu = process_time(); compiled = compile_axial_slices(field, omega_per_ns=omega, **options); compile_cpu = process_time()-cpu
-            cpu = process_time(); baseline += apply_multi(band(lam), compiled, compiled, positions, looks, alpha, np.ones(1), np.zeros(1), scales[lam:lam+1], radial_window_m=(3., 300.)); apply_cpu = process_time()-cpu
+            cpu = process_time(); baseline += response_two_fields(band(lam), compiled, compiled, positions, looks, alpha, np.ones(1), np.zeros(1), scales[lam:lam+1], radial_window_m=(3., 300.)); apply_cpu = process_time()-cpu
             measurements.append(dict(band=lam, compile_cpu_s=compile_cpu, apply_cpu_s=apply_cpu, points=len(compiled.z_m), payload_bytes=compiled.channels.nbytes))
             del compiled; gc.collect()
         baseline_cpu = sum(x['compile_cpu_s']+x['apply_cpu_s'] for x in measurements)

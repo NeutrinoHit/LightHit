@@ -260,7 +260,7 @@ def transport_universal_primary(kernel, source, first_store, ge2_store, *, prima
     Unsupported or negative-reconstruction cases fall back to direct transport.
     No previous event response enters the selection or evaluation.
     """
-    from .._shower_basis import earliest_element_arrival
+    from ..basis_response import earliest_element_arrival
     from ..readout import inverse_bins
     from scipy.interpolate import CubicSpline
     from .track_ge2_primitive import track_ge2_optics_match

@@ -25,7 +25,7 @@ regenerated 300 and 3000 GeV muons (same generator and seed as benchmark_long_mu
 notes = []
 
 [code]
-modules = ["lighthit._shower_basis", "lighthit.muon.point_ge2"]
+modules = ["lighthit.axial_slices", "lighthit.basis_response", "lighthit.muon.point_ge2"]
 functions = []
 options = []
 scripts = [

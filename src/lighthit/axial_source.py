@@ -26,7 +26,7 @@ distance from the axis and this quantile for every compiled event.
 
 :class:`AxialSource` is the form in which every order :math:`\ge 2` source
 reaches the kernel. The default shower route builds it with axial slices and a
-transverse stencil (:func:`lighthit._shower_basis.compile_axial_slices`); the
+transverse stencil (:func:`lighthit.axial_slices.compile_axial_slices`); the
 ``representation="cells"`` of :func:`lighthit.shower_basis.transport_hybrid_basis`
 builds it by a cloud-in-cell deposit on a lattice with
 :func:`lighthit.axial_fast.compile_axial_source_fast`, whose plain numpy

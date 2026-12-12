@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 
 pytest.importorskip("numba")
-from lighthit._shower_basis import compile_axial_slices
+from lighthit.axial_slices import compile_axial_slices
 from lighthit.axial_source import AxisFrame
 from lighthit.g4_source import LightElements, SourceContract
 

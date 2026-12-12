@@ -23,7 +23,7 @@ reference-muon/<input> (orders 0+1 of all original steps by the grouped per-band
 notes = []
 
 [code]
-modules = ["lighthit.muon.joint_muon", "lighthit._shower_basis"]
+modules = ["lighthit.muon.joint_muon", "lighthit.axial_slices", "lighthit.basis_response"]
 functions = []
 options = [
   """

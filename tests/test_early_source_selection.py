@@ -3,21 +3,23 @@ from dataclasses import replace
 import numpy as np
 import pytest
 import lighthit as lh
-from lighthit._shower_basis import compile_axial_slices
+from lighthit.axial_slices import compile_axial_slices
 from lighthit.axial_source import AxisFrame
 
 
-@pytest.mark.parametrize('method',['gemm','loop'])
+@pytest.mark.parametrize('gemm_group',[2,32])
 @pytest.mark.parametrize('time_rule',['linear','cubic'])
 @pytest.mark.parametrize('transverse,centre',[('collapse','axis'),('stencil','axis'),('stencil','centroid')])
-def test_sparse_compilation_matches_complete_source(method,time_rule,transverse,centre):
+def test_sparse_compilation_matches_complete_source(gemm_group,time_rule,transverse,centre,monkeypatch):
+    # groups of 2 points and more go through the matrix product, so that its
+    # handling of the dropped links is checked on this small source
+    monkeypatch.setattr('lighthit.slice_channels.GEMM_GROUP',gemm_group)
     source=lh.SyntheticShower.gaussian(lh.SourcePose([0.,0.,0.],[.1,.2,.97],-10.),
         charged_track_length_m=10.,elements=100,seed=4).elements
     f0,f2=source.field(0),source.field(2)
     kwargs=dict(degree=8,omega_per_ns=np.linspace(0,1.2,17),azimuthal_degree=3,
         axial_order=3,cell_m=.3,transverse=transverse,stencil_center=centre,
-        time_step_ns=.25,time_deposit=time_rule,frame=AxisFrame.of(f0),
-        deposit_method=method,min_group=2)
+        time_step_ns=.25,time_deposit=time_rule,frame=AxisFrame.of(f0))
     full=compile_axial_slices([f0,f2],**kwargs)
     points=full[0].points_m()
     selected=points[:,2]>np.quantile(points[:,2],.7)

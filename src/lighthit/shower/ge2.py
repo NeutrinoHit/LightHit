@@ -1,6 +1,6 @@
 """Multiple scattering (order >=2) of a shower on folded node bands.
 
-The axial shower basis (:mod:`lighthit._shower_basis`) is compiled only in the
+The axial shower basis (:mod:`lighthit.axial_slices`) is compiled only in the
 node bands of a :class:`lighthit.band_fold.BandFold`, exactly as the per-band
 route compiles a band (stencils on the shower axis). Each node source is
 scaled by its detector band weight and applied with its slice of the folded
@@ -43,7 +43,7 @@ def node_sources(kernel, elements, basis, fold, omega, frame, geometry=None):
     emits gets zero channels on another band's layout. ``geometry`` is unused
     (kept for call compatibility).
     """
-    from .._shower_basis import compile_axial_slices
+    from ..axial_slices import compile_axial_slices
     import numba
     # Small parts (delayed groups) do not pay for waking every thread; the
     # compiled sources do not depend on the thread count.
@@ -117,20 +117,21 @@ def apply_folded(folded, sources, positions, looks, alpha, area, window):
     ``sources`` are already scaled by their band weight; the detector scale
     of every virtual band is the OM effective area.
     """
-    from .._shower_basis import apply_multi_spectral
+    from ..basis_response import response_per_band
     if not len(positions):
         return np.zeros((len(folded["omega"]), 0), complex)
     out_scale = np.repeat(np.asarray(area, float)[None, :], len(sources), axis=0)
     points = sources[0].points_m()
     if all(np.array_equal(item.points_m(), points) for item in sources[1:]):
-        return apply_multi_spectral(folded, sources, positions, looks, alpha, out_scale,
-                                    radial_window_m=window)
+        return response_per_band(folded, sources, receivers_m=positions, look_directions=looks,
+                                 alpha=alpha, out_scale=out_scale, radial_window_m=window)
     total = 0
     for j, item in enumerate(sources):
         band = dict(folded, coefficients=folded["coefficients"][j:j + 1],
                     absorption=folded["absorption"][j:j + 1], speed=folded["speed"][j:j + 1])
-        total = total + apply_multi_spectral(band, [item], positions, looks, alpha,
-                                             out_scale[j:j + 1], radial_window_m=window)
+        total = total + response_per_band(band, [item], receivers_m=positions,
+                                          look_directions=looks, alpha=alpha,
+                                          out_scale=out_scale[j:j + 1], radial_window_m=window)
     return total
 
 

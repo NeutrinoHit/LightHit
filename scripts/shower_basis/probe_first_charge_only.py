@@ -19,7 +19,7 @@ def main():
     from lighthit.muon.first_charge_only import first_scattering_charge_only
     from lighthit.muon.muon_integral import order1_integrals
     from lighthit.prompt import PromptConfig
-    from lighthit._shower_basis import earliest_element_arrival
+    from lighthit.basis_response import earliest_element_arrival
     if numba.get_num_threads()!=1:p.error('one Numba thread required')
     path=paths.muon_source(300)
     with np.load(path) as z:

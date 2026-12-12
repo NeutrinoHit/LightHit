@@ -174,11 +174,11 @@ def point_source(degree,isotropic=False):
 
 
 def generic_query(bundle,radius,theta,isotropic=False):
-    from lighthit._shower_basis import apply_multi
+    from lighthit.basis_response import response_two_fields
     r,t=np.broadcast_arrays(radius,theta);r=r.ravel();t=t.ravel()
     receivers=np.stack([r*np.sin(t),np.zeros(len(r)),r*np.cos(t)],axis=1)
     source=point_source(bundle['degree'],isotropic=isotropic)
-    result=apply_multi(bundle,source,source,receivers,np.tile([0.,0.,1.],(len(r),1)),
+    result=response_two_fields(bundle,source,source,receivers,np.tile([0.,0.,1.],(len(r),1)),
                        np.array([4*np.pi]),np.ones(1),np.zeros(1),np.ones((1,len(r))),
                        radial_window_m=(3.-5e-10,300.+5e-10))
     return result[0].real.reshape(np.broadcast_arrays(radius,theta)[0].shape)

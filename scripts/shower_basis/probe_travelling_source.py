@@ -29,7 +29,8 @@ def main():
     if a.output.exists():p.error('fresh output directory required')
     import lighthit as lh,ntsim,numba
     from ntsim.LightTransport import bgvd_model_from_ntsim
-    from lighthit._shower_basis import compile_axial_slices,apply_multi
+    from lighthit.axial_slices import compile_axial_slices
+    from lighthit.basis_response import response_two_fields
     from lighthit.axial_source import AxisFrame
     from lighthit.shower_basis import Ge2KernelStore
     from lighthit.readout import inverse_bins
@@ -94,7 +95,7 @@ def main():
             compiled=compile_axial_slices(field,omega_per_ns=omega,point_selection=selected,**options)
             compcpu,compwall=process_time()-cpu,perf_counter()-wall
             cpu,wall=process_time(),perf_counter()
-            spectrum=apply_multi(band,compiled,compiled,positions,looks,alpha,np.ones(1),np.zeros(1),scale,radial_window_m=(3.,300.))
+            spectrum=response_two_fields(band,compiled,compiled,positions,looks,alpha,np.ones(1),np.zeros(1),scale,radial_window_m=(3.,300.))
             appcpu,appwall=process_time()-cpu,perf_counter()-wall
             bins=inverse_bins(outomega,CubicSpline(omega,spectrum*np.exp(-1j*omega[:,None]*origins[None,:]),axis=0)(outomega),edges)
             row=dict(cell_m=cell,clock_slope=slope,compile_cpu_s=compcpu,compile_wall_s=compwall,
@@ -129,7 +130,7 @@ def main():
                         cpu=process_time()
                         compiled=compile_axial_slices(part,omega_per_ns=omega,point_selection=keep,**settings)
                         compile_cpu=process_time()-cpu;cpu=process_time()
-                        terms.append(apply_multi(band,compiled,compiled,positions,looks,alpha,np.ones(1),np.zeros(1),scale,radial_window_m=(3.,300.)))
+                        terms.append(response_two_fields(band,compiled,compiled,positions,looks,alpha,np.ones(1),np.zeros(1),scale,radial_window_m=(3.,300.)))
                         clocks.append(dict(compile_cpu_s=compile_cpu,apply_cpu_s=process_time()-cpu))
                         summaries.append(compiled.summary);del compiled;gc.collect()
                     corrected=spectrum+terms[0]-terms[1]

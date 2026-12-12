@@ -279,7 +279,7 @@ def transport_shower(kernel, source, *, config=None, store=None, fold=None, fold
     """
     from ..axial_source import AxisFrame
     from ..band_fold import BandFold, fold_bundle, zero_frequency
-    from .._shower_basis import earliest_element_arrival
+    from ..basis_response import earliest_element_arrival
     from ..readout import inverse_bins
     from ..shower_basis import _frequency_indices, _window_report_from_photons, spectral_attenuation
     from ..transport import HybridTransportResponse

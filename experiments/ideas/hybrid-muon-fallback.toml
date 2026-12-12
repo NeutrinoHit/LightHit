@@ -19,7 +19,7 @@ Reproduces ntsim/LightTransport/LightHitTransport.py _transport with hybrid_ge2_
 ]
 
 [code]
-modules = ["lighthit.shower_basis", "lighthit._shower_basis"]
+modules = ["lighthit.shower_basis", "lighthit.axial_slices", "lighthit.basis_response"]
 functions = ["TransportKernel.transport_hybrid"]
 options = [
   "ShowerBasis(track_uid=<primary>, spectral_fusion=True)",

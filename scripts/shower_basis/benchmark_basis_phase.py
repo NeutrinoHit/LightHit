@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Compare a frozen pre-optimisation basis contraction against the current one.
 
-The baseline must be a local snapshot of lighthit/_shower_basis.py. Saved G4
+The baseline must be a local snapshot of lighthit/_shower_basis.py (before
+commit f297e98 the module of the contraction, with ``apply_multi`` and
+``apply_multi_spectral``). Saved G4
 secondaries, one real wavelength, original 65-frequency source coefficients.
 """
 import paths  # inputs and outputs: scripts/shower_basis/paths.py
@@ -30,7 +32,8 @@ def main():
     import lighthit as lh
     import ntsim,numba
     from ntsim.LightTransport import bgvd_model_from_ntsim
-    from lighthit._shower_basis import compile_axial_slices,apply_multi,apply_multi_spectral
+    from lighthit.axial_slices import compile_axial_slices
+    from lighthit.basis_response import response_per_band,response_two_fields
     from lighthit.axial_source import AxisFrame
     from lighthit.shower_basis import Ge2KernelStore
     if numba.get_num_threads()!=1:p.error('one thread required')
@@ -68,8 +71,8 @@ def main():
             return method(band,[compiled],positions,looks,alpha,scale,
                           channel_dtype=np.complex64,radial_window_m=(3.,300.))
         return method(band,compiled,compiled,positions,looks,alpha,np.ones(1),np.zeros(1),scale,radial_window_m=(3.,300.))
-    methods=({'old':baseline.apply_multi_spectral,'new':apply_multi_spectral} if a.backend=='spectral'
-             else {'old':baseline.apply_multi,'new':apply_multi})
+    methods=({'old':baseline.apply_multi_spectral,'new':response_per_band} if a.backend=='spectral'
+             else {'old':baseline.apply_multi,'new':response_two_fields})
     timings={key:[] for key in methods};spectra={}
     for method in methods.values():evaluate(method)
     for repeat in range(a.repeats):
@@ -80,7 +83,7 @@ def main():
     report=dict(threads=1,backend=a.backend,energy_GeV=1000,wavelength_nm=float(wavelength),receiver_indices=ids.tolist(),
         source_sha256=hashlib.sha256(path.read_bytes()).hexdigest(),
         baseline_sha256=hashlib.sha256(a.baseline.read_bytes()).hexdigest(),
-        current_sha256=hashlib.sha256((Path(lh.__file__).parent/'_shower_basis.py').read_bytes()).hexdigest(),
+        current_sha256=hashlib.sha256((Path(lh.__file__).parent/'basis_response.py').read_bytes()).hexdigest(),
         source_channels_sha256=hashlib.sha256(compiled.channels).hexdigest(),
         points=len(compiled.z_m),cpu_repeats_s=timings,median_cpu_s=medians,
         speedup=medians['old']/medians['new'],normalized_spectrum_error=error,
