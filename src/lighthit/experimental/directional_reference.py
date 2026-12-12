@@ -100,7 +100,7 @@ def khat_quadrature_response(medium, settings, omega_per_ns, source_moments,
     # The module axis and the source moments must be expressed in ONE frame per
     # node -- the sum over nu is invariant under the choice of transverse axes,
     # but only if both factors use the same choice.
-    from ..directional import real_rotation_rows, components_in_frame
+    from ..rotation import real_rotation_rows, components_in_frame
     _, cosine, phi = _node_angles(nodes)
     look_local = components_in_frame(
         np.broadcast_to(look, (len(nodes), 3)), cosine, phi)

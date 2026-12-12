@@ -9,10 +9,9 @@ import lighthit as lh
 from lighthit.ballistic import acceptance_from_coefficients, ballistic_directional
 from lighthit.cache import CacheGrid, acceptance_coefficients
 from lighthit.directional import (CouplingTable, DirectionalCache,
-                                  acceptance_bandwidth, clebsch_gordan,
-                                  directional_response, flight_phase,
-                                  fold_azimuthal_blocks, real_rotation_rows,
-                                  reference_amplitude, rotation_rows_explicit, table_key)
+                                  acceptance_bandwidth, directional_response, flight_phase,
+                                  fold_azimuthal_blocks, reference_amplitude, table_key)
+from lighthit.rotation import clebsch_gordan
 from lighthit.green import SolverSettings
 from lighthit.medium import Medium
 from lighthit.experimental import directional_reference as ref
@@ -102,13 +101,6 @@ def lab_moments(source, cell=0, frequency=0):
 
 # ---------------------------------------------------------------- algebra
 
-def test_clebsch_gordan_known_values():
-    assert clebsch_gordan(1, 0, 1, 0, 0, 0) == pytest.approx(-1 / np.sqrt(3))
-    assert clebsch_gordan(1, 1, 1, -1, 2, 0) == pytest.approx(1 / np.sqrt(6))
-    assert clebsch_gordan(2, 0, 2, 0, 1, 0) == 0.0          # forbidden by parity
-    assert clebsch_gordan(0, 0, 3, 1, 3, 1) == pytest.approx(1.0)
-
-
 def test_coupling_table_obeys_the_parity_rule():
     table = CouplingTable.build(8, 3)
     assert np.all((table.triple_l + table.triple_lambda + table.triple_J) % 2 == 0)
@@ -128,36 +120,6 @@ def test_parity_rule_is_a_property_of_the_coefficients_not_a_filter():
         folded = sum((-1.0) ** nu * clebsch_gordan(lam, nu, l, -nu, J, 0)
                      for nu in range(-min(lam, l), min(lam, l) + 1))
         assert abs(folded) < 1e-14
-
-
-@pytest.mark.parametrize("degree,max_out,max_in", [(8, 3, 4), (24, 3, 4), (10, 2, 6)])
-def test_explicit_real_rotation_matches_the_complex_construction(degree, max_out, max_in):
-    rng = np.random.default_rng(3)
-    theta = rng.uniform(0.01, np.pi - 0.01, 6)
-    phi = rng.uniform(-np.pi, np.pi, 6)
-    complex_route = real_rotation_rows(degree, max_out, max_in, np.cos(theta), phi)
-    explicit = rotation_rows_explicit(degree, max_out, max_in, np.cos(theta), phi)
-    assert np.max(np.abs(complex_route - explicit)) < 1e-13
-
-
-def test_rotation_rows_carry_harmonics_between_frames():
-    degree = 10
-    rng = np.random.default_rng(11)
-    theta, phi = 0.9, -2.1
-    rows = real_rotation_rows(degree, 3, degree, np.array([np.cos(theta)]),
-                              np.array([phi]))[0]
-    ct, st, cf, sf = np.cos(theta), np.sin(theta), np.cos(phi), np.sin(phi)
-    rotation = np.array([[ct * cf, -sf, st * cf], [ct * sf, cf, st * sf],
-                         [-st, 0.0, ct]])
-    vector = rng.normal(size=3)
-    vector /= np.linalg.norm(vector)
-    turned = real_spherical_harmonics(degree, (rotation.T @ vector)[None, :])[0]
-    straight = real_spherical_harmonics(degree, vector[None, :])[0]
-    for l in range(degree + 1):
-        for nu in range(-min(l, 3), min(l, 3) + 1):
-            value = sum(rows[l, nu + 3, mu + degree] * straight[l * l + l + mu]
-                        for mu in range(-l, l + 1))
-            assert value == pytest.approx(turned[l * l + l + nu], abs=1e-12)
 
 
 # ------------------------------------------------------------------ cache
@@ -492,25 +454,7 @@ def test_clebsch_gordan_survives_a_large_source_degree():
     assert total == pytest.approx(1.0, rel=1e-12)
 
 
-def test_wigner_start_value_is_finite_at_a_large_degree():
-    from lighthit.directional import wigner_small_d
-    d = wigner_small_d(70, 3, 4, np.array([0.3, -0.8]))
-    assert np.isfinite(d).all()
-    assert np.max(np.abs(d)) <= 1.0 + 1e-12
-
-
 # ------------------------------------------- the table, analytic checks
-
-def test_couplings_are_even_in_mu_where_the_parity_is_even():
-    """c(lam, l, J, -nu) = c(lam, l, J, nu) for l + lam + J even: the fold of step 3."""
-    for lam in range(4):
-        for l in range(7):
-            for J in range(abs(l - lam), l + lam + 1, 2):
-                for nu in range(1, min(lam, l) + 1):
-                    plus = (-1.0) ** nu * clebsch_gordan(lam, nu, l, -nu, J, 0)
-                    minus = (-1.0) ** nu * clebsch_gordan(lam, -nu, l, nu, J, 0)
-                    assert minus == pytest.approx(plus, abs=1e-15)
-
 
 def test_fold_doubles_the_blocks_above_zero():
     table = CouplingTable.build(2, 1)
@@ -624,7 +568,8 @@ def test_an_om_looking_along_the_outgoing_light_counts_more(cache):
 KEY_INPUTS = dict(band=dict(wavelength_nm=450.0, absorption_per_m=0.07, scattering_per_m=0.022,
                             g=0.9, group_index=1.36),
                   settings=SolverSettings(), omega_per_ns=np.array([0.0, 0.1]),
-                  radial_range_m=(3.0, 300.0), radial_nodes=220, acceptance_degree=3,
+                  radial_range_m=(3.0, 300.0), radial_nodes=220, radial_phase="flight",
+                  acceptance_degree=3,
                   receiver_contract=dict(radius_m=0.2165, numerics=dict(angular_pairs=48)))
 
 
@@ -639,9 +584,11 @@ KEY_INPUTS = dict(band=dict(wavelength_nm=450.0, absorption_per_m=0.07, scatteri
     ("settings", SolverSettings(k_max_per_m=6.5)),
     ("settings", SolverSettings(k_panel_per_m=0.05)),
     ("settings", SolverSettings(k_order=9)),
+    ("settings", SolverSettings(taper=False)),
     ("omega_per_ns", np.array([0.0, 0.11])),
     ("radial_range_m", (3.0, 301.0)),
     ("radial_nodes", 221),
+    ("radial_phase", "none"),
     ("acceptance_degree", 2),
     ("receiver_contract", dict(radius_m=0.22, numerics=dict(angular_pairs=48))),
     ("receiver_contract", dict(radius_m=0.2165, numerics=dict(angular_pairs=64))),
