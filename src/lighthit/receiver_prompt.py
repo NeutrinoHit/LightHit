@@ -53,10 +53,10 @@ Method
    :data:`COMMON_CHARGE_BUDGET`).
 4. **Check of the screening** (:func:`check_screen`): if the smallest
    :math:`\tilde q_1/q_1` of the selected OMs, :math:`\xi`, gives
-   :math:`\xi m < 1`, the screening may have missed OMs; those above
-   :math:`q_0 + q_e + (1.5/\max(\xi, 10^{-3}))\max(\tilde q_1, 0) \ge T`
-   get the fine pass too (:data:`WIDENING_FACTOR`,
-   :data:`SMALLEST_SCREEN_RATIO`).
+   :math:`\xi m < 1`, the screening may have missed OMs; those with
+   :math:`q_0 + q_e + \max(\tilde q_1, 0)/\xi \ge T` get the fine pass
+   too, :math:`\xi` is taken again over all fine OMs, and so on until no OM
+   is added.
 
 The OMs left at the screening keep :math:`\tilde q_1` and no bins
 (``order1_level`` 1); the fine ones have level 2.
@@ -67,7 +67,7 @@ from dataclasses import dataclass, replace
 from inspect import signature
 from pathlib import Path
 from time import perf_counter
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Callable
 
 import numpy as np
 
@@ -110,19 +110,6 @@ COMMON_RELATIVE_TOLERANCE = .002
 #: depends on what the kernel computed before, and is 0 when it computed no
 #: full spectrum for that OM.
 COMMON_CHARGE_BUDGET = .001
-
-#: Margin over the worst ratio of the screening when it is widened (step 4):
-#: the OMs left at the screening may have a ratio :math:`\tilde q_1/q_1`
-#: below the worst one among the selected OMs; 1.5 still selects them down
-#: to two thirds of it. Chosen by hand, not measured.
-WIDENING_FACTOR = 1.5
-
-#: Smallest ratio of the screening used in step 4: the margin is at most
-#: 1500 times the screened charge.
-SMALLEST_SCREEN_RATIO = 1e-3
-
-#: Divides by a fine charge of 0 without a warning (step 4).
-TINY_CHARGE = 1e-300
 
 #: Screening level in ``order1_level``.
 SCREEN_LEVEL = 1
@@ -469,29 +456,81 @@ class ScreenCheck:
     Attributes
     ----------
     smallest_ratio : float
-        :math:`\xi = \min \tilde q_1/q_1` over the fine OMs.
+        :math:`\xi = \min \tilde q_1/q_1` over the OMs computed fine at the
+        end of the check, the added ones included; ``inf`` when no fine OM
+        has light.
     widened : (V,) int array or None
-        The OMs left at the screening that the wider selection adds; None
-        when :math:`\xi m \ge 1`.
+        The OMs left at the screening that the check computed fine, in the
+        order it added them; None when :math:`\xi m \ge 1` on the OMs of the
+        selection.
     """
     smallest_ratio: float
     widened: np.ndarray | None
 
 
-def check_screen(*, coarse_pe: np.ndarray, fine_pe: np.ndarray, fine: np.ndarray, work: np.ndarray,
-                 level: np.ndarray, base_pe: np.ndarray, tolerance_pe: float, margin: float,
-                 threshold_pe: float) -> ScreenCheck:
-    r"""Widen the selection when the screening was too low on the fine OMs (step 4).
-
-    With :math:`\xi = \min_{fine} \tilde q_1/q_1`, if :math:`\xi m < 1` the
-    OMs left at the screening with
+def smallest_screen_ratio(*, coarse_pe: np.ndarray, fine_pe: np.ndarray, fine: np.ndarray) -> float:
+    r"""The smallest ratio of the screened to the fine charge over the fine OMs (step 4).
 
     .. math::
-        q_0 + q_e + \frac{1.5}{\max(\xi, 10^{-3})}\max(\tilde q_1 + \epsilon, 0) \ge T
+        \xi = \max\Bigl(0,\ \min_{j\ \mathrm{fine},\ q_{1,j} > 0}
+        \frac{\tilde q_{1,j}}{q_{1,j}}\Bigr).
 
-    get the fine pass too (:data:`WIDENING_FACTOR`, :data:`SMALLEST_SCREEN_RATIO`).
-    :func:`grouped_order1` and :func:`lighthit.prompt_units.spectral_order1`
-    share this rule.
+    A fine OM without light, :math:`q_1 = 0`, says nothing of the ratio and
+    is left out; a screened charge :math:`\tilde q_1 \le 0` under light
+    gives :math:`\xi = 0`.
+
+    Parameters
+    ----------
+    coarse_pe : (N,) array
+        :math:`\tilde q_1`, pe.
+    fine_pe : (N,) array
+        :math:`q_1`, pe.
+    fine : (F,) int array
+        The fine OMs.
+
+    Returns
+    -------
+    float
+        :math:`\xi`; ``inf`` when no fine OM has light.
+
+    Example
+    -------
+    >>> smallest_screen_ratio(coarse_pe=np.array([1.0, 0.3, 0.0]), fine_pe=np.array([2.0, 0.4, 0.0]),
+    ...                       fine=np.arange(3))
+    0.5
+    """
+    fine = np.asarray(fine, dtype=np.int64)
+    lit = fine[fine_pe[fine] > 0]
+    if not len(lit):
+        return float('inf')
+    return max(float((coarse_pe[lit] / fine_pe[lit]).min()), 0.0)
+
+
+def check_screen(*, coarse_pe: np.ndarray, fine_pe: np.ndarray, fine: np.ndarray, work: np.ndarray,
+                 level: np.ndarray, base_pe: np.ndarray, tolerance_pe: float, margin: float, threshold_pe: float,
+                 fine_pass: Callable[[np.ndarray], np.ndarray]) -> ScreenCheck:
+    r"""Widen the selection until no OM left at the screening can reach the threshold (step 4).
+
+    The selection gave the fine pass to the OMs with
+    :math:`q_0 + q_e + m\max(\tilde q_1 + \epsilon, 0) \ge T`. If
+    :math:`\xi m < 1` (:func:`smallest_screen_ratio` over the fine OMs) an
+    OM left at the screening may still reach :math:`T`, and the check
+    iterates:
+
+    1. the OMs left at the screening with
+       :math:`q_0 + q_e + \max(\tilde q_1 + \epsilon, 0)/\xi \ge T` are
+       computed fine (``fine_pass``); for :math:`\xi = 0` all of them are;
+    2. :math:`\xi` is taken again over all fine OMs, the added ones
+       included;
+    3. repeat until step 1 adds no OM.
+
+    The one assumption: an OM not computed fine has a ratio
+    :math:`\tilde q_1/q_1` no smaller than the smallest one measured,
+    :math:`\xi`, so its charge is at most
+    :math:`\max(\tilde q_1 + \epsilon, 0)/\xi`. The iteration ends because
+    every pass adds at least one OM of the finite set ``work`` or stops: at
+    most ``len(work)`` passes. :func:`grouped_order1` and
+    :func:`lighthit.prompt_units.spectral_order1` share this rule.
 
     Parameters
     ----------
@@ -500,7 +539,7 @@ def check_screen(*, coarse_pe: np.ndarray, fine_pe: np.ndarray, fine: np.ndarray
     fine_pe : (N,) array
         :math:`q_1` of the fine OMs, pe.
     fine : (F,) int array
-        The fine OMs, at least one.
+        The fine OMs of the selection, at least one.
     work : (W,) int array
         The computed OMs.
     level : (N,) int array
@@ -514,6 +553,9 @@ def check_screen(*, coarse_pe: np.ndarray, fine_pe: np.ndarray, fine: np.ndarray
         :math:`m`.
     threshold_pe : float
         :math:`T`, pe.
+    fine_pass : callable
+        Computes the OMs it is given fine, stores their charge, bins and
+        level for the caller, and returns their :math:`q_1`, pe.
 
     Returns
     -------
@@ -521,25 +563,48 @@ def check_screen(*, coarse_pe: np.ndarray, fine_pe: np.ndarray, fine: np.ndarray
 
     Example
     -------
-    The screening saw half the light of the fine OM 0, so :math:`\xi m = 1.5/3 < 1`
-    in the second call; OM 2 at :math:`\tilde q_1 = 0.4` pe is then added:
+    The screening saw half the light of the fine OM 0 and a quarter of that
+    of OM 1. With :math:`m = 1.5`, :math:`\xi m = 0.75 < 1`: the first pass
+    adds OM 1 (:math:`0.6/0.5 \ge 1`), whose ratio 0.25 makes the second
+    pass add OM 2 (:math:`0.3/0.25 \ge 1`); OM 3 stays
+    (:math:`0.2/0.25 < 1`):
 
-    >>> settings = dict(fine=np.array([0]), work=np.arange(3), level=np.array([2, 1, 1]),
-    ...                 base_pe=np.zeros(3), tolerance_pe=0.0, threshold_pe=1.0)
-    >>> check_screen(coarse_pe=np.array([1.0, 0.1, 0.4]), fine_pe=np.array([2.0, 0.0, 0.0]), margin=3.0,
-    ...              **settings).widened is None
+    >>> true_pe = np.array([2.0, 2.4, 0.6, 0.4])
+    >>> settings = dict(fine=np.array([0]), work=np.arange(4), level=np.array([2, 1, 1, 1]),
+    ...                 base_pe=np.zeros(4), tolerance_pe=0.0, threshold_pe=1.0,
+    ...                 fine_pass=lambda oms: true_pe[oms])
+    >>> coarse_pe, fine_pe = np.array([1.0, 0.6, 0.3, 0.2]), np.array([2.0, 0.0, 0.0, 0.0])
+    >>> check_screen(coarse_pe=coarse_pe, fine_pe=fine_pe, margin=3.0, **settings).widened is None
     True
-    >>> check_screen(coarse_pe=np.array([1.0, 0.1, 0.4]), fine_pe=np.array([2.0, 0.0, 0.0]), margin=1.5,
-    ...              **settings).widened
-    array([2])
+    >>> check = check_screen(coarse_pe=coarse_pe, fine_pe=fine_pe, margin=1.5, **settings)
+    >>> check.widened, check.smallest_ratio
+    (array([1, 2]), 0.25)
     """
-    ratio = coarse_pe[fine] / np.maximum(fine_pe[fine], TINY_CHARGE)
-    smallest = float(ratio.min())
+    fine = np.asarray(fine, dtype=np.int64)
+    charge_pe = np.array(fine_pe, dtype=float)
+    is_fine = np.zeros(len(charge_pe), bool)
+    is_fine[fine] = True
+    smallest = smallest_screen_ratio(coarse_pe=coarse_pe, fine_pe=charge_pe, fine=fine)
     if not smallest * margin < 1.0:
         return ScreenCheck(smallest_ratio=smallest, widened=None)
-    wider = WIDENING_FACTOR / max(smallest, SMALLEST_SCREEN_RATIO)
-    widened = work[(level[work] == SCREEN_LEVEL)
-                   & (base_pe[work] + wider * np.maximum(coarse_pe[work] + tolerance_pe, 0.0) >= threshold_pe)]
+    left = work[level[work] == SCREEN_LEVEL]
+    passes = []
+    while True:
+        # 1. an OM left at the screening has q1 <= max(q1~ + eps, 0)/xi
+        left = left[~is_fine[left]]
+        if smallest > 0:
+            added = left[base_pe[left] + np.maximum(coarse_pe[left] + tolerance_pe, 0.0) / smallest
+                         >= threshold_pe]
+        else:
+            added = left
+        if not len(added):
+            break
+        charge_pe[added] = fine_pass(added)
+        is_fine[added] = True
+        passes.append(added)
+        # 2. xi over all fine OMs
+        smallest = smallest_screen_ratio(coarse_pe=coarse_pe, fine_pe=charge_pe, fine=np.flatnonzero(is_fine))
+    widened = np.concatenate(passes) if passes else left[:0]
     return ScreenCheck(smallest_ratio=smallest, widened=widened)
 
 
@@ -698,18 +763,22 @@ def grouped_order1(kernel: TransportKernel, elements: SpectralLightElements, seg
 
         # 4. check of the screening
         if screen:
-            check = check_screen(coarse_pe=coarse_charge, fine_pe=charge, fine=fine, work=work, level=level,
-                                 base_pe=order0_charge + extra, tolerance_pe=0.0, margin=config.screen_margin,
-                                 threshold_pe=kernel.config.threshold_pe)
-            if check.widened is not None:
+            def fine_pass(targets: np.ndarray) -> np.ndarray:
+                """The fine pass of the OMs ``targets`` that the check adds; their charge, pe."""
+                nonlocal groups_total
                 stage = perf_counter()
-                for om in apply(pencils, check.widened, False):
+                for om in apply(pencils, targets, False):
                     charge[om.index] = om.charge
                     bins[om.index] = om.bins
                     level[om.index] = FULL_LEVEL
                     statistics[str(om.index)] = om.metadata
                     groups_total += om.metadata['groups']
                 timings['order1_eval_seconds'] += perf_counter() - stage
+                return charge[targets]
+
+            check_screen(coarse_pe=coarse_charge, fine_pe=charge, fine=fine, work=work, level=level,
+                         base_pe=order0_charge + extra, tolerance_pe=0.0, margin=config.screen_margin,
+                         threshold_pe=kernel.config.threshold_pe, fine_pass=fine_pass)
     metadata = dict(timings=timings, order1_level=level, order1_batch_omission=np.zeros((count, 2)),
                     order1_groups_total=groups_total, order1_receiver_reference='first-entry',
                     order1_surface_numerics=statistics,

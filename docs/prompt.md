@@ -94,7 +94,12 @@ coarse order 1 `q1~` (angle cells of ratio `receiver_prompt.SCREEN_THETA_RATIO` 
 `q0 + qe + m max(q1~ + eps, 0) >= T` with `m = screen_margin = 3`. If the
 smallest `q1~/q1` of the fine OMs, `xi`, is below `1/m`, the selection is widened
 (`receiver_prompt.check_screen`; step 4 of `grouped_order1` for a frozen cone,
-step 5d of `prompt.py` for a spectral one).
+step 5d of `prompt.py` for a spectral one): the OMs left at the screen with
+`q0 + qe + max(q1~ + eps, 0)/xi >= T` get the fine pass, `xi` is taken again over
+all fine OMs, and so on until no OM is added (at most one pass per computed OM).
+The one assumption is that an OM left at the screen has a ratio `q1~/q1` no
+smaller than the smallest measured one; with `xi = 0` every OM left at the screen
+gets the fine pass.
 
 Measured with `python scripts/prompt_screen.py` (Geant4 electrons 10 m beside the
 centre of cluster 0, order-1 settings of the shower route, `qe` the orders 0 and

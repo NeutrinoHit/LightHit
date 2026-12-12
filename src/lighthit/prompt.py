@@ -211,10 +211,11 @@ Method
    b. **selection**: the fine pass runs where
       :math:`q_0 + q_e + m\max(\tilde q_1 + \epsilon, 0) \ge T`;
    c. **fine pass**: charge and time bins of every unit;
-   d. **check** (:func:`lighthit.receiver_prompt.check_screen`): if
-      :math:`\xi m < 1` the OMs with
-      :math:`q_0 + q_e + (1.5/\max(\xi, 10^{-3}))\max(\tilde q_1 + \epsilon, 0) \ge T`
-      get the fine pass too.
+   d. **check** (:func:`lighthit.receiver_prompt.check_screen`): while
+      :math:`\xi m < 1`, the OMs left at the screen with
+      :math:`q_0 + q_e + \max(\tilde q_1 + \epsilon, 0)/\xi \ge T` get the
+      fine pass too, and :math:`\xi` is taken again over all fine OMs,
+      until no OM is added.
 
    An OM left at the screen keeps ``order1_level`` 1 (:math:`\tilde q_1`, no
    bins); its true charge is below :math:`T` only while
