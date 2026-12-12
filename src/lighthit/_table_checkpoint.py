@@ -120,8 +120,10 @@ def atomic_json(path: str | Path, value: object) -> None:
     {'done': [1, 2]}
     >>> shutil.rmtree(folder)
     """
-    path=Path(path);temporary=path.with_suffix(path.suffix+'.tmp')
-    temporary.write_text(json.dumps(value,indent=2,allow_nan=False)+'\n');temporary.replace(path)
+    path=Path(path)
+    temporary=path.with_suffix(path.suffix+'.tmp')
+    temporary.write_text(json.dumps(value,indent=2,allow_nan=False)+'\n')
+    temporary.replace(path)
 
 
 class JoinedArrays:
@@ -162,16 +164,21 @@ class JoinedArrays:
     """
 
     def __init__(self, output: str | Path, shapes: dict, contract: object, *, axis: int = 0) -> None:
-        self.output=Path(output);self.output.mkdir(parents=True,exist_ok=True)
-        self.path=self.output/PROGRESS_FILE;self.axis=axis;self.arrays={}
+        self.output=Path(output)
+        self.output.mkdir(parents=True,exist_ok=True)
+        self.path=self.output/PROGRESS_FILE
+        self.axis=axis
+        self.arrays={}
         key=signature(dict(contract=contract,shapes=shapes,axis=axis,dtype='float64'))
         if self.path.exists():
             # an existing build: the same inputs and shapes
             self.state=json.loads(self.path.read_text())
-            if self.state['signature']!=key:raise ValueError('radial checkpoint inputs changed; choose a new directory')
+            if self.state['signature']!=key:
+                raise ValueError('radial checkpoint inputs changed; choose a new directory')
             for name,shape in shapes.items():
                 array=np.load(self.output/(name+'.npy'),mmap_mode='r+',allow_pickle=False)
-                if array.shape!=tuple(shape) or array.dtype!=np.dtype(float):raise ValueError('radial checkpoint array differs')
+                if array.shape!=tuple(shape) or array.dtype!=np.dtype(float):
+                    raise ValueError('radial checkpoint array differs')
                 self.arrays[name]=array
         else:
             # a new build: the arrays and their headers must fit on the disk
@@ -188,7 +195,8 @@ class JoinedArrays:
                 self.arrays[name]=np.lib.format.open_memmap(self.output/(name+'.npy'),mode='w+',dtype=float,shape=shape)
             atomic_json(self.path,self.state)
         for item in self.state['completed'].values():
-            if self.digest(item['indices'])!=item['sha256']:raise ValueError('joined radial checkpoint checksum differs')
+            if self.digest(item['indices'])!=item['sha256']:
+                raise ValueError('joined radial checkpoint checksum differs')
 
     def digest(self, indices: list[int]) -> str:
         r"""SHA-256 of the slices ``indices`` along the axis of all arrays, in the order of their names.
@@ -200,11 +208,21 @@ class JoinedArrays:
         Returns
         -------
         str
+
+        Example
+        -------
+        >>> import tempfile
+        >>> folder = Path(tempfile.mkdtemp())
+        >>> joined = JoinedArrays(folder, {'charge': (4, 2)}, {'g': 0.9})
+        >>> joined.digest([0, 1]) == joined.digest([0, 1]), len(joined.digest([0, 1]))
+        (True, 64)
+        >>> shutil.rmtree(folder)
         """
-        h=hashlib.sha256()
+        digest=hashlib.sha256()
         for name,array in sorted(self.arrays.items()):
-            h.update(name.encode());h.update(np.ascontiguousarray(np.take(array,indices,axis=self.axis)).tobytes())
-        return h.hexdigest()
+            digest.update(name.encode())
+            digest.update(np.ascontiguousarray(np.take(array,indices,axis=self.axis)).tobytes())
+        return digest.hexdigest()
 
     def contains(self, number: int, indices: list[int]) -> bool:
         r"""Whether job ``number`` is merged; its indices must be those recorded.
@@ -217,9 +235,22 @@ class JoinedArrays:
         Returns
         -------
         bool
+
+        Example
+        -------
+        >>> import tempfile
+        >>> folder = Path(tempfile.mkdtemp())
+        >>> joined = JoinedArrays(folder, {'charge': (4, 2)}, {'g': 0.9})
+        >>> joined.contains(0, [0, 1])
+        False
+        >>> joined.merge(0, [0, 1], {'charge': np.ones((2, 2))})
+        >>> joined.contains(0, [0, 1])
+        True
+        >>> shutil.rmtree(folder)
         """
         old=self.state['completed'].get(str(number))
-        if old is not None and old['indices']!=np.asarray(indices).tolist():raise ValueError('radial checkpoint partition changed')
+        if old is not None and old['indices']!=np.asarray(indices).tolist():
+            raise ValueError('radial checkpoint partition changed')
         return old is not None
 
     def merge(self, number: int, indices: list[int], values: dict, *, metadata: object = None) -> None:
@@ -238,11 +269,23 @@ class JoinedArrays:
         Returns
         -------
         None
+
+        Example
+        -------
+        >>> import tempfile
+        >>> folder = Path(tempfile.mkdtemp())
+        >>> joined = JoinedArrays(folder, {'charge': (4, 2)}, {'g': 0.9})
+        >>> joined.merge(1, [2, 3], {'charge': np.full((2, 2), 2.0)}, metadata={'seconds': 3.0})
+        >>> np.asarray(joined.arrays['charge'])[:, 0].tolist()
+        [0.0, 0.0, 2.0, 2.0]
+        >>> shutil.rmtree(folder)
         """
         indices=np.asarray(indices)
         for name,array in self.arrays.items():
-            selection=[slice(None)]*array.ndim;selection[self.axis]=indices
-            array[tuple(selection)]=values[name];array.flush()
+            selection=[slice(None)]*array.ndim
+            selection[self.axis]=indices
+            array[tuple(selection)]=values[name]
+            array.flush()
         self.state['completed'][str(number)]=dict(indices=indices.tolist(),sha256=self.digest(indices),metadata=metadata)
         atomic_json(self.path,self.state)
 
@@ -256,6 +299,16 @@ class JoinedArrays:
         Returns
         -------
         object
+
+        Example
+        -------
+        >>> import tempfile
+        >>> folder = Path(tempfile.mkdtemp())
+        >>> joined = JoinedArrays(folder, {'charge': (4, 2)}, {'g': 0.9})
+        >>> joined.merge(0, [0, 1], {'charge': np.ones((2, 2))}, metadata={'seconds': 1.0})
+        >>> joined.metadata(0)
+        {'seconds': 1.0}
+        >>> shutil.rmtree(folder)
         """
         return self.state['completed'][str(number)]['metadata']
 
@@ -269,7 +322,20 @@ class JoinedArrays:
         Returns
         -------
         None
+
+        Example
+        -------
+        >>> import tempfile
+        >>> folder = Path(tempfile.mkdtemp())
+        >>> joined = JoinedArrays(folder, {'charge': (4, 2)}, {'g': 0.9})
+        >>> (folder / 'blocks' / 'job-0').mkdir(parents=True)
+        >>> joined.discard(folder / 'blocks' / 'job-0')
+        >>> (folder / 'blocks' / 'job-0').exists()
+        False
+        >>> shutil.rmtree(folder)
         """
-        path=Path(path).resolve();parent=(self.output/'blocks').resolve()
-        if not path.is_relative_to(parent):raise ValueError('checkpoint cleanup escapes block directory')
+        path=Path(path).resolve()
+        parent=(self.output/'blocks').resolve()
+        if not path.is_relative_to(parent):
+            raise ValueError('checkpoint cleanup escapes block directory')
         shutil.rmtree(path)

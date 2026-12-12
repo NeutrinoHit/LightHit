@@ -12,9 +12,10 @@ line to the centre. The azimuth is integrated analytically (complete
 elliptic integrals of the Henyey-Greenstein (HG) phase function); only
 :math:`\ell_2` and :math:`S` are integrated by quadrature. One profile with
 the defaults of :func:`~lighthit.receiver_first.first_entry_profile` calls
-the density of step 4 about 2000 times (256 path intervals, 8 Gauss
-nodes in each), and a table of order 1 needs one profile per pencil of
-its grid, so the kernel is compiled. Its plain
+the density of step 4 about 4100 times (512 path intervals for a pencil
+that misses the glass, two pieces of 256, with 8 Gauss nodes in each),
+and a table of order 1 needs one profile per pencil of its grid, so the
+kernel is compiled. Its plain
 Python reference in the tests is the independent integral over the
 scattering point and the visible cap (``tests/test_receiver_first.py``).
 
@@ -47,7 +48,7 @@ symbol                   name in the code          unit
 :math:`\varphi`          azimuth on the cone       rad
 :math:`g`                ``g``                     HG asymmetry
 :math:`J_k`              ``hg_azimuth_integrals``  see step 2
-:math:`f_{ij}(S)`        ``entry_density``         glass radii\ :sup:`-1`
+:math:`f_{ij}(S)`        ``entry_density``         glass radii\ :sup:`-2`
 =======================  ========================  ==============================
 
 Method
@@ -125,7 +126,8 @@ Method
 The scattering coefficient, the attenuation :math:`e^{-\mu_t S}`, the
 spectrum and the radius are applied later
 (:mod:`lighthit.receiver_first`, :mod:`lighthit.receiver_first_fold`).
-``docs/receiver-first-entry.md`` derives the geometry with figures.
+``docs/receiver-first-entry.md`` shows the profiles step by step and lists
+the analytic checks.
 """
 from __future__ import annotations
 
@@ -133,7 +135,12 @@ import math
 from collections import namedtuple
 
 import numpy as np
-from numba import njit
+
+try:
+    from numba import njit
+except ImportError as exc:  # pragma: no cover - exercised only without numba
+    raise ImportError("_receiver_first_numba requires the optional 'accelerate' extra: "
+                      "python -m pip install 'lighthit[accelerate]'") from exc
 
 #: Complete elliptic integrals :math:`K(m)` and :math:`E(m)`.
 EllipticIntegrals = namedtuple("EllipticIntegrals", ["K", "E"])
@@ -147,7 +154,7 @@ SERIES_ETA_LIMIT = .2
 
 
 @njit(cache=True)
-def complete_elliptic_integrals(m, complementary_m):
+def complete_elliptic_integrals(m: float, complementary_m: float) -> EllipticIntegrals:
     r"""Complete elliptic integrals :math:`K(m)` and :math:`E(m)` by the arithmetic-geometric mean.
 
     .. math::
@@ -193,7 +200,7 @@ def complete_elliptic_integrals(m, complementary_m):
 
 
 @njit(cache=True)
-def mean_cosine_power(power):
+def mean_cosine_power(power: int) -> float:
     r"""Mean of :math:`\cos^n\varphi` over a period: :math:`(n-1)!!/n!!` for even :math:`n`, 0 for odd.
 
     Parameters
@@ -219,7 +226,7 @@ def mean_cosine_power(power):
 
 
 @njit(cache=True)
-def hg_azimuth_integrals(gap, b):
+def hg_azimuth_integrals(gap: float, b: float) -> np.ndarray:
     r"""Step 2: :math:`J_k = \int_0^\pi \cos^k\varphi\,(a - b\cos\varphi)^{-3/2}\,d\varphi`, :math:`k = 0..3`, :math:`a = \mathrm{gap} + |b|`.
 
     With :math:`\eta = |b|/a` write
@@ -299,15 +306,15 @@ def hg_azimuth_integrals(gap, b):
         m = 1-complementary_m
         K, E = complete_elliptic_integrals(m, complementary_m)
         root = math.sqrt(1+eta)
-        # I_(-3/2), I_(-1/2), I_(1/2), I_(3/2)
-        J0 = 2*E/((gap/a)*root)
-        J1 = 2*K/root
-        J2 = 2*root*E
-        J3 = 2*root**3*(2*(2-m)*E-(1-m)*K)/3
-        out[0] = J0
-        out[1] = (J0-J1)/eta
-        out[2] = (J0-2*J1+J2)/eta**2
-        out[3] = (J0-3*J1+3*J2-J3)/eta**3
+        # I0..I3 = I_(-3/2), I_(-1/2), I_(1/2), I_(3/2)
+        I0 = 2*E/((gap/a)*root)
+        I1 = 2*K/root
+        I2 = 2*root*E
+        I3 = 2*root**3*(2*(2-m)*E-(1-m)*K)/3
+        out[0] = I0
+        out[1] = (I0-I1)/eta
+        out[2] = (I0-2*I1+I2)/eta**2
+        out[3] = (I0-3*I1+3*I2-I3)/eta**3
         out /= a**1.5
     if b < 0:
         out[1] *= -1
@@ -316,7 +323,8 @@ def hg_azimuth_integrals(gap, b):
 
 
 @njit(cache=True)
-def entry_density(r, cosine, path, g, gx, gw):
+def entry_density(r: float, cosine: float, path: float, g: float, gx: np.ndarray,
+                  gw: np.ndarray) -> np.ndarray:
     r"""Step 4: density :math:`f_{ij}(S)` of the ten direction moments at one total path, unit sphere.
 
     .. math::
@@ -348,7 +356,7 @@ def entry_density(r, cosine, path, g, gx, gw):
     Returns
     -------
     (10,) array
-        :math:`f_{ij}(S)`, per glass radius; zero before the front
+        :math:`f_{ij}(S)`, glass radii\ :sup:`-2`; zero before the front
         :math:`S \le r - 1` and, for a pencil that hits, after the tangent
         path :math:`\sqrt{r^2-1}`.
 
@@ -449,7 +457,8 @@ def entry_density(r, cosine, path, g, gx, gw):
 # Hot loop: one profile with the defaults of first_entry_profile takes 7 ms
 # (scripts/glass_entry_settings.py profile, 14-core Mac under load, 2026-12-12).
 @njit(cache=True)
-def cumulative_entry_moments(r, cosine, paths, g, sx, sw, ex, ew):
+def cumulative_entry_moments(r: float, cosine: float, paths: np.ndarray, g: float, sx: np.ndarray,
+                             sw: np.ndarray, ex: np.ndarray, ew: np.ndarray) -> np.ndarray:
     r"""Step 5: cumulative moments :math:`F_{ij}(S_n) = \int_{S_0}^{S_n} f_{ij}(S)\,dS` on a path grid, unit sphere.
 
     Between neighbouring nodes :math:`[S_{n-1}, S_n]`,

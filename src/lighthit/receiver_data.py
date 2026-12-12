@@ -63,9 +63,11 @@ def decode_settings(values: dict | None, base: str | Path) -> dict:
         raise ValueError(f"tables referenced to the OM {receiver} are not supported; use the "
                          f"glass data bundle {GLASS_BUNDLE}")
     vertex=settings.get('receiver_vertex')
-    if vertex is not None:settings['receiver_vertex']=ReceiverVertexConfig(**vertex)
+    if vertex is not None:
+        settings['receiver_vertex']=ReceiverVertexConfig(**vertex)
     path=settings.get('first_entry_tables')
-    if path is not None:settings['first_entry_tables']=(Path(base)/path).resolve()
+    if path is not None:
+        settings['first_entry_tables']=(Path(base)/path).resolve()
     return settings
 
 
@@ -119,7 +121,9 @@ def encode_settings(values: dict | None, base: str | Path) -> dict:
     """
     settings=dict(values or {})
     vertex=settings.get('receiver_vertex')
-    if is_dataclass(vertex):settings['receiver_vertex']=asdict(vertex)
+    if is_dataclass(vertex):
+        settings['receiver_vertex']=asdict(vertex)
     path=settings.get('first_entry_tables')
-    if path is not None:settings['first_entry_tables']=os.path.relpath(Path(path).resolve(),Path(base).resolve())
+    if path is not None:
+        settings['first_entry_tables']=os.path.relpath(Path(path).resolve(),Path(base).resolve())
     return settings

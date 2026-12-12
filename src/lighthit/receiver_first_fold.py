@@ -32,8 +32,9 @@ The two source fields :math:`f = 0, 1` are the two terms of the Cherenkov
 spectrum, :math:`dN/d\lambda \propto c_0/\lambda^2 + c_2/(\lambda^2 n^2)`:
 :math:`w_{b,0}` is the quadrature weight of band :math:`b` times the
 spectral efficiency of the OM over :math:`\lambda_b^2`, and :math:`w_{b,1}`
-the same over :math:`\lambda_b^2 n_b^2` (they are made by
-``lighthit.prompt._spectral_tables``). The source coefficients
+the same over :math:`\lambda_b^2 n_b^2`; the caller makes them from its
+wavelength nodes, as the prompt route of :mod:`lighthit.prompt` does. The
+source coefficients
 :math:`c_0, c_2`, the photon yield and the effective area stay with the
 caller.
 
@@ -120,7 +121,8 @@ def acceptance_moment_weights(look: np.ndarray, polynomial: np.ndarray) -> np.nd
     >>> acceptance_moment_weights(np.array([0.0, 0.0, 1.0]), np.array([0.0, 1.0]))[:3].tolist()
     [0.0, 0.0, 1.0]
     """
-    look=np.asarray(look,float);polynomial=np.asarray(polynomial,float)
+    look=np.asarray(look,float)
+    polynomial=np.asarray(polynomial,float)
     if (look.shape!=(3,) or not np.isfinite(look).all()
             or not np.isclose(np.linalg.norm(look),1.,rtol=0,atol=1e-12)):
         raise ValueError('one finite unit receiver look required')
@@ -248,8 +250,10 @@ def fold_first_entry(profile: FirstEntryProfile, *, extinction_per_m: np.ndarray
     >>> bool(folded.charge[0, 0] == 0.02 * prefix[-1, 0]), bool(folded.cumulative[-1, 0, 0] == folded.charge[0, 0])
     (True, True)
     """
-    mu=np.asarray(extinction_per_m,float);mus=np.asarray(scattering_per_m,float)
-    speed=np.asarray(speed_m_per_ns,float);weights=np.asarray(spectral_weights,float)
+    mu=np.asarray(extinction_per_m,float)
+    mus=np.asarray(scattering_per_m,float)
+    speed=np.asarray(speed_m_per_ns,float)
+    weights=np.asarray(spectral_weights,float)
     times=np.asarray(time_edges_ns,float)
     if (mu.ndim!=1 or not len(mu) or mus.shape!=mu.shape or speed.shape!=mu.shape
             or weights.shape!=(len(mu),2) or not np.isfinite(mu).all()
@@ -264,7 +268,8 @@ def fold_first_entry(profile: FirstEntryProfile, *, extinction_per_m: np.ndarray
 
     # 1. dF/dS at the Gauss nodes
     density = path_density(profile, quadrature_order=quadrature_order)
-    charge=np.zeros((2,10));cumulative=np.zeros((len(times),2,10))
+    charge=np.zeros((2,10))
+    cumulative=np.zeros((len(times),2,10))
     for band,(extinction,scattering,speed_band) in enumerate(zip(mu,mus,speed)):
         # 2. attenuated profile at the path nodes; its end gives the charge
         prefix = attenuated_prefix(density, extinction_per_m=extinction)
@@ -442,12 +447,17 @@ def tail_bound(profile: FirstEntryProfile, *, extinction_per_m: np.ndarray,
     >>> np.round(bound / (0.5 * np.exp(-2.0) / 2), 12).tolist()
     [1.0, 0.0]
     """
-    mu=np.asarray(extinction_per_m,float);mus=np.asarray(scattering_per_m,float)
-    weights=np.asarray(spectral_weights,float);path=np.asarray(profile.path_m,float)
-    g=abs(profile.g);phase_max=(1+g)/(4*np.pi*(1-g)**2)
+    mu=np.asarray(extinction_per_m,float)
+    mus=np.asarray(scattering_per_m,float)
+    weights=np.asarray(spectral_weights,float)
+    path=np.asarray(profile.path_m,float)
+    g=abs(profile.g)
+    phase_max=(1+g)/(4*np.pi*(1-g)**2)
     geometry_bound=2*np.pi*phase_max/profile.receiver_radius_m
     tail=np.sum(weights*mus[:,None]*np.exp(-mu[:,None]*path[-1])*geometry_bound,axis=0)
-    R=profile.receiver_radius_m;r=profile.distance_m/R;c=profile.direction_cosine
+    R=profile.receiver_radius_m
+    r=profile.distance_m/R
+    c=profile.direction_cosine
     if c>0 and r*np.sqrt((1-c)*(1+c))<=1 and path[-1]/R>=np.sqrt((r-1)*(r+1)):
         tail[:]=0.
     return tail
