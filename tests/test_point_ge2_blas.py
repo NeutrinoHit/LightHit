@@ -6,15 +6,15 @@ from lighthit.axial_source import AxisFrame
 from lighthit.axial_fast import harmonic_layout
 from lighthit.muon.point_ge2 import apply_point_spectral
 import lighthit.muon.point_ge2_blas as blas
-from lighthit.muon.point_ge2_blas import apply_point_spectral_blas, _coefficient_matrix
+from lighthit.muon.point_ge2_blas import apply_point_spectral_blas, coefficient_matrix
 from lighthit.readout import inverse_bins
 from collections import OrderedDict
 
 
 def clear_matrix_cache():
     """Empty the persistent coefficient-matrix cache."""
-    blas._MATRIX_CACHE.clear()
-    blas._MATRIX_CACHE_BYTES = 0
+    blas._matrix_cache.clear()
+    blas._matrix_cache_bytes = 0
 
 
 def _case(degree=6, m=4, detector_degree=3, strided=False):
@@ -82,7 +82,7 @@ def test_mutable_pack_and_readonly_view_observe_mutation():
     clear_matrix_cache()
     args = _case()
     first = apply_point_spectral_blas(*args, block_size=11)
-    assert len(blas._MATRIX_CACHE) == 0
+    assert len(blas._matrix_cache) == 0
     args[0]['coefficients'] *= 1.3
     second = apply_point_spectral_blas(*args, block_size=11)
     _check(apply_point_spectral(*args), second)
@@ -91,7 +91,7 @@ def test_mutable_pack_and_readonly_view_observe_mutation():
     view.flags.writeable = False
     args[0]['coefficients'] = view
     third = apply_point_spectral_blas(*args, block_size=11)
-    assert len(blas._MATRIX_CACHE) == 0
+    assert len(blas._matrix_cache) == 0
     view.base[...] *= 2.
     fourth = apply_point_spectral_blas(*args, block_size=11)
     _check(third*2., fourth)
@@ -103,16 +103,16 @@ def test_readonly_cache_bounded_and_distinguishes_pack_layouts(monkeypatch):
     args = _case()
     co = args[0]['coefficients']
     co.flags.writeable = False
-    one = _coefficient_matrix(co, 0, 0, OrderedDict())
-    assert _coefficient_matrix(co.view(), 0, 0, OrderedDict()) is one
+    one = coefficient_matrix(co, 0, 0, OrderedDict())
+    assert coefficient_matrix(co.view(), 0, 0, OrderedDict()) is one
     limit = one.nbytes*2
-    monkeypatch.setattr(module, '_MATRIX_CACHE_LIMIT', limit)
+    monkeypatch.setattr(module, 'MATRIX_CACHE_BYTES', limit)
     for band in range(3):
-        _coefficient_matrix(co, band, 1, OrderedDict())
-    assert blas._MATRIX_CACHE_BYTES <= limit
+        coefficient_matrix(co, band, 1, OrderedDict())
+    assert blas._matrix_cache_bytes <= limit
     other = np.array(co*3)
     other.flags.writeable = False
-    three = _coefficient_matrix(other, 0, 0, OrderedDict())
+    three = coefficient_matrix(other, 0, 0, OrderedDict())
     np.testing.assert_array_equal(three[:, 0::2], other[0, 0].reshape(-1, 11).real)
     np.testing.assert_array_equal(three[:, 1::2], other[0, 0].reshape(-1, 11).imag)
     clear_matrix_cache()
