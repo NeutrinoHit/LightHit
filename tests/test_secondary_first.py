@@ -44,3 +44,81 @@ def test_invalid_receivers_raise_before_indexing(tmp_path, indices):
     kernel, source, packets = case(tmp_path)
     with pytest.raises(ValueError, match='receiver indices'):
         evaluate_secondary_first(kernel, source, packets, indices, np.zeros(len(indices)))
+
+
+def test_one_packet_equals_prompt_order1_of_its_steps(tmp_path, secondary_glass):
+    # q_1 of a packet = sum over the bands b of prompt.order1 of its steps above threshold at n_b,
+    # cone frozen at n_b, budget eps/B * C0(packet)/C0_b, one common charge for the packet
+    from dataclasses import replace
+    from lighthit import prompt
+    from lighthit.muon.muon_packets import support_sphere
+    kernel, source, packets = case(tmp_path, secondary_glass)
+    ids, origins = np.array([1, 0, 2]), np.array([.7, -.3, 0.])
+    settings = lh.PromptConfig(element_method='grouped', screen=False, batch_charge_tolerance_pe=1e-6)
+    shower = packets[1]
+    q, bins, metadata = evaluate_secondary_first(kernel, source, [packets[0], shower], ids, origins,
+                                                 config=settings)
+
+    tables = prompt.spectral_tables(kernel)
+    positions = kernel.detector.positions_m[ids]
+    common = source.beta*tables['phase_index'].max() > 1
+    expected_q, expected_bins = np.zeros(3), np.zeros_like(bins)
+    kernel._first_entry_common_charge = np.zeros(3)
+    for b, phase in enumerate(tables['phase_index']):
+        valid = common & (source.beta*phase > 1)
+        steps = np.sort(shower.indices[valid[shower.indices]])
+        if not len(steps):
+            continue
+        part = replace(source.subset(np.isin(np.arange(len(source)), steps)), cone_model='frozen',
+                       reference_phase_index=float(phase))
+        budget = 1e-6/len(tables['phase_index'])*float(part.coefficient0.sum()/source.coefficient0[valid].sum())
+        work = np.flatnonzero(support_sphere(part).distance_m(positions) <= 400.)
+        result = prompt.order1(
+            algorithm='grouped', kernel=kernel, elements=part, segments=prompt.Segments.of_elements(part),
+            positions_m=positions, looks=-kernel.detector.orientations[ids],
+            areas_m2=kernel.detector.effective_area_m2[ids], origins_ns=origins, work=work,
+            tables={key: value[b:b + 1] for key, value in tables.items()},
+            polynomial=prompt.acceptance_polynomial(kernel.acceptance()['alpha']),
+            edges_ns=np.asarray(kernel.config.relative_time_edges_ns, float),
+            config=replace(settings, batch_charge_tolerance_pe=budget), order0_charge=np.zeros(3),
+            reuse_geometry=True)
+        expected_q += result.charge
+        expected_bins += result.bins
+    assert np.any(q > 0)
+    np.testing.assert_array_equal(q, expected_q)
+    np.testing.assert_array_equal(bins, expected_bins)
+    assert metadata['packets'][0]['prompt_receivers'] == 2
+
+
+def test_budgets_of_the_parts_add_to_at_most_epsilon(tmp_path):
+    # sum_{p,u} eps_{p,u} = sum_b eps/B sum_p C0(E_{p,b})/C0_b <= eps
+    from lighthit.muon.secondary_first import packet_part, secondary_receivers, secondary_spectrum
+    kernel, source, packets = case(tmp_path)
+    settings = lh.PromptConfig(element_method='grouped', screen=False, batch_charge_tolerance_pe=1e-6)
+    receivers = secondary_receivers(kernel, np.arange(3), np.zeros(3))
+    for fuse in (False, True):
+        spectrum = secondary_spectrum(kernel, source, fuse_bands=fuse)
+        total = 0.
+        for packet in packets[1:]:
+            for unit in spectrum.units:
+                selected = np.sort(packet.indices[unit.valid[packet.indices]])
+                if len(selected):
+                    total += packet_part(source, packet, unit, selected, receivers=receivers, spectrum=spectrum,
+                                         config=settings, radius_m=400.).budget_pe
+        # the primary (step 0) carries the rest of every band's light
+        share = [source.coefficient0[valid & (source.uid != 0)].sum()/source.coefficient0[valid].sum()
+                 for valid in spectrum.band_valid]
+        np.testing.assert_allclose(total, 1e-6*np.mean(share), rtol=1e-12)
+        assert total < 1e-6
+
+
+def test_far_oms_are_outside_the_support_of_every_packet(tmp_path):
+    from lighthit.muon.secondary_first import packet_part, secondary_receivers, secondary_spectrum
+    kernel, source, packets = case(tmp_path)
+    receivers = secondary_receivers(kernel, np.arange(3), np.zeros(3))
+    spectrum = secondary_spectrum(kernel, source, fuse_bands=False)
+    settings = lh.PromptConfig(element_method='grouped', screen=False)
+    for radius, expected in [(400., [0, 1]), (1000., [0, 1, 2])]:
+        part = packet_part(source, packets[1], spectrum.units[0], np.sort(packets[1].indices), receivers=receivers,
+                           spectrum=spectrum, config=settings, radius_m=radius)
+        assert part.receivers.tolist() == expected

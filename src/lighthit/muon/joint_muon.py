@@ -145,7 +145,7 @@ def secondary_joint_transport(kernel, source, ancestry, receiver_indices, *,
     supplied finite L/M/frequency RTE pack and its radial window. The caller must
     select receivers independently and label uncomputed OMs.
     """
-    from .muon_packets import partition_muon
+    from .muon_packets import partition_muon, support_sphere
     from .joint_source import compile_joint_source
     from .point_ge2 import apply_point_spectral
     from ..axial_slices import compile_axial_slices
@@ -182,8 +182,8 @@ def secondary_joint_transport(kernel, source, ancestry, receiver_indices, *,
     one=config.first_source=='axial'
     first_packets=packets
     if one:
-        first_packets=axial_packets(source,packets,config.primary_uid,config.first_axial_m,
-                                    config.first_axial_family_GeV)
+        first_packets=axial_packets(source,packets,primary_uid=config.primary_uid,
+                                    length_m=config.first_axial_m,family_GeV=config.first_axial_family_GeV)
     q1,b1,first_metadata=evaluate_secondary_first(kernel,source,first_packets,ids,
         time_origin_ns=origins,radius_m=config.prompt_radius_m,progress=progress,
         skip_epsilon=0. if one else config.first_skip_epsilon,
@@ -224,10 +224,7 @@ def secondary_joint_transport(kernel, source, ancestry, receiver_indices, *,
     for number,packet in enumerate(packets):
         if packet.kind=='primary':continue
         part=packet.source(source)
-        ends=part.start_m+part.length_m[:,None]*part.direction
-        centre=.5*(np.minimum(part.start_m.min(0),ends.min(0))+np.maximum(part.start_m.max(0),ends.max(0)))
-        reach=max(np.linalg.norm(part.start_m-centre,axis=1).max(),np.linalg.norm(ends-centre,axis=1).max())
-        distance=np.linalg.norm(positions-centre,axis=1)-reach
+        distance=support_sphere(part).distance_m(positions)
         work=np.flatnonzero(distance<=config.prompt_radius_m)
         row=dict(packet=number,kind=packet.kind,family_uid=packet.family_uid,elements=len(part),
                  prompt_receivers=len(work),first_compile_cpu_s=0.,first_apply_cpu_s=0.,
@@ -251,7 +248,7 @@ def secondary_joint_transport(kernel, source, ancestry, receiver_indices, *,
                 try:
                     joint=compile_joint_source(sub,np.asarray(wave.wavelength_nm)[bands],
                         np.asarray(sample['phase_index'])[bands],
-                        z_step_m=config.ge2_z_step_m,mu_step=2.01,tau_step_ns=config.ge2_tau_step_ns,
+                        z_step_m=config.ge2_z_step_m,mu_step=np.inf,tau_step_ns=config.ge2_tau_step_ns,
                         transverse_step_m=config.ge2_transverse_step_m,degree=int(bundle['degree']),
                         azimuthal_degree=kernel.config.azimuthal_degree,frame=frame)
                 except ValueError as error:
@@ -269,7 +266,7 @@ def secondary_joint_transport(kernel, source, ancestry, receiver_indices, *,
             frame=AxisFrame.of(part.field(0,phase_index=float(sample['phase_index'].max())))
             try:
                 joint=(None if config.ge2_backend=='basis' else compile_joint_source(part,wave.wavelength_nm,sample['phase_index'],
-                    z_step_m=config.ge2_z_step_m,mu_step=2.01,tau_step_ns=config.ge2_tau_step_ns,
+                    z_step_m=config.ge2_z_step_m,mu_step=np.inf,tau_step_ns=config.ge2_tau_step_ns,
                     transverse_step_m=config.ge2_transverse_step_m,degree=int(bundle['degree']),
                     azimuthal_degree=kernel.config.azimuthal_degree,frame=frame))
             except ValueError as error:
@@ -346,6 +343,7 @@ def _ge2_skip_plan(kernel,source,packets,positions,looks,alpha,scale,ge2_store,b
     predicted (payload guard) are always computed.
     """
     from .joint_source import compile_joint_source
+    from .muon_packets import support_sphere
     from .point_ge2_blas import apply_point_spectral_blas_multi
     from ..axial_source import AxisFrame
     started=process_time()
@@ -357,15 +355,12 @@ def _ge2_skip_plan(kernel,source,packets,positions,looks,alpha,scale,ge2_store,b
         if packet.kind=='primary':continue
         part=packet.source(source)
         if not np.any(part.beta*phase_max>1):continue
-        ends=part.start_m+part.length_m[:,None]*part.direction
-        centre=.5*(np.minimum(part.start_m.min(0),ends.min(0))+np.maximum(part.start_m.max(0),ends.max(0)))
-        reach=max(np.linalg.norm(part.start_m-centre,axis=1).max(),np.linalg.norm(ends-centre,axis=1).max())
-        target=np.flatnonzero(np.linalg.norm(positions-centre,axis=1)-reach<=high)
+        target=np.flatnonzero(support_sphere(part).distance_m(positions)<=high)
         if not len(target):continue
         frame=AxisFrame.of(part.field(0,phase_index=phase_max))
         try:
             joint=compile_joint_source(part,wave.wavelength_nm,sample['phase_index'],
-                z_step_m=config.ge2_z_step_m,mu_step=2.01,tau_step_ns=config.ge2_tau_step_ns,
+                z_step_m=config.ge2_z_step_m,mu_step=np.inf,tau_step_ns=config.ge2_tau_step_ns,
                 transverse_step_m=config.ge2_transverse_step_m,degree=int(bundle['degree']),
                 azimuthal_degree=kernel.config.azimuthal_degree,frame=frame)
         except ValueError as error:

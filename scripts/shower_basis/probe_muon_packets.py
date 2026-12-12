@@ -21,14 +21,15 @@ def main():
     import lighthit as lh
     import ntsim
     from ntsim.LightTransport import bgvd_model_from_ntsim
-    from lighthit.muon.muon_packets import partition_muon, order1_packets
+    from lighthit.muon.muon_packets import PacketConfig, partition_muon
+    from lighthit.muon.secondary_first import evaluate_secondary_first
     from lighthit.muon.muon_integral import order1_integrals
     base = paths.work("muon-five-cluster-20261008")
     with np.load(paths.muon_source(args.energy), allow_pickle=False) as z:
         source = lh.SpectralLightElements(**{k: z[k] for k in z.files if k != "metadata"}, cone_model="spectral")
     with np.load(paths.muon_ancestry(args.energy)) as z:
         ancestry = {k: z[k] for k in z.files if k != "metadata"}
-    packets = partition_muon(source, ancestry, soft_cell_m=args.soft_cell)
+    packets = partition_muon(source, ancestry, config=PacketConfig(soft_cell_m=args.soft_cell))
     reference = paths.muon_response(args.energy)
     with np.load(reference) as z:
         ids = np.asarray(args.om_indices)
@@ -45,9 +46,10 @@ def main():
     qa, ba, ma = order1_integrals(kernel, source.subset(source.uid != 0), time_origin_ns=origins, config=settings)
     reference_seconds = perf_counter()-start
     print("reference_seconds", reference_seconds, flush=True)
-    qb, bb, mb = order1_packets(kernel, source, packets, time_origin_ns=origins, radius_m=args.radius, config=settings)
+    qb, bb, mb = evaluate_secondary_first(kernel, source, packets, np.arange(len(ids)), origins,
+                                          radius_m=args.radius, config=settings)
     result = dict(energy=args.energy, om_indices=ids.tolist(), reference_seconds=reference_seconds,
-                   packet_seconds=mb["elapsed_seconds"], reference_charge_pe=qa.tolist(), packet_charge_pe=qb.tolist(),
+                   packet_seconds=mb["wall_s"], reference_charge_pe=qa.tolist(), packet_charge_pe=qb.tolist(),
                    charge_relative_error=(abs(qb-qa)/np.maximum(abs(qa),1e-30)).tolist(),
                    bins_relative_l1=(abs(bb-ba).sum(1)/np.maximum(abs(ba).sum(1),1e-30)).tolist(), metadata=mb)
     np.savez_compressed(args.output/"responses.npz", reference_charge=qa, reference_bins=ba, packet_charge=qb, packet_bins=bb)

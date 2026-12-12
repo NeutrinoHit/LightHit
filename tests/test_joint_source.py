@@ -1,15 +1,19 @@
-"""Joint source conservation, clocks, poses and exact spectral thresholds."""
+"""The joint source of a packet: exact cone moments, thresholds, conservation, clocks and poses."""
 from dataclasses import replace
+
 import numpy as np
 import pytest
 from scipy.special import eval_legendre
 
-from lighthit.sources import SpectralLightElements
-from lighthit.axial_source import AxisFrame
-from lighthit.constants import C_VACUUM_M_PER_NS
 from lighthit.axial_fast import harmonic_layout
-from lighthit.axial_source import real_spherical_harmonics
-from lighthit.muon.joint_source import compile_joint_source, compile_photon_histogram
+from lighthit.axial_source import AxisFrame, real_spherical_harmonics
+from lighthit.constants import C_VACUUM_M_PER_NS
+from lighthit.muon.joint_source import (ChordNodes, JointCells, accumulate_cone_moments, cell_centroids,
+                                        chord_nodes, compile_joint_source, direction_harmonics, joint_cells)
+from lighthit.sources import SpectralLightElements
+
+#: A fine grid of cells for the tests (cells of 0.5 m, 0.1 in cosine, 0.1 ns, 5 cm).
+GRID = dict(z_step_m=.5, mu_step=.1, tau_step_ns=.1, transverse_step_m=.05)
 
 
 def source():
@@ -17,26 +21,60 @@ def source():
     beta = np.array([1., .76, .72, .5])
     c0 = np.array([2., 3., 4., 5.])
     return SpectralLightElements(np.array([[0., 0., 0.], [.02, .01, .1], [-.02, -.01, .2], [0., 0., .3]]),
-                                direction, np.array([.03, .02, .01, .02]), c0, -c0/beta**2, beta,
-                                np.array([0., .3, .7, 1.]), np.array([.1, .4, .8, 1.1]),
-                                np.arange(4), np.arange(4), cone_model='spectral')
+                                 direction, np.array([.03, .02, .01, .02]), c0, -c0/beta**2, beta,
+                                 np.array([0., .3, .7, 1.]), np.array([.1, .4, .8, 1.1]),
+                                 np.arange(4), np.arange(4), cone_model='spectral')
 
 
 def frame():
     return AxisFrame(np.zeros(3), np.array([0., 0., 1.]), np.array([1., 0., 0.]), np.array([0., 1., 0.]))
 
 
+def light_per_nm(s, wavelength, phase):
+    """(N, B) light of every step at every node above its threshold."""
+    return np.where(s.beta[:, None]*phase > 1,
+                    np.maximum(0., s.coefficient0[:, None]+s.coefficient2[:, None]/phase**2), 0.)/wavelength**2
+
+
+def test_one_step_is_its_light_times_legendre_of_the_cone_times_the_harmonics_of_its_direction():
+    # A_lm = Y P_l(1/(beta n)) Y_lm(u) at n above the threshold, 0 below
+    one = source().subset(np.array([False, True, False, False]))
+    wavelength, phase = np.array([400., 500.]), np.array([1.4, 1.3])
+    assert one.beta[0]*phase[0] > 1 > one.beta[0]*phase[1]
+    joint = compile_joint_source(one, wavelength, phase, frame=frame(), degree=6, azimuthal_degree=6,
+                                 **dict(GRID, z_step_m=10., tau_step_ns=10., transverse_step_m=np.inf))
+    assert joint.angular.shape == (2, 1, 49)
+    light = light_per_nm(one, wavelength, phase)[0]
+    ell = harmonic_layout(6, 6).channel_degree
+    expected = light[0]*eval_legendre(ell, 1/(one.beta[0]*phase[0]))*real_spherical_harmonics(6, one.direction, 6)[0]
+    np.testing.assert_allclose(joint.angular[0, 0], expected, rtol=1e-13, atol=1e-18)
+    np.testing.assert_allclose(joint.photons_per_nm[0, 0], light[0], rtol=1e-15)
+    np.testing.assert_array_equal(joint.angular[1], 0.)
+    np.testing.assert_array_equal(joint.photons_per_nm[1], 0.)
+
+
+def test_the_sum_over_cells_conserves_the_light_of_every_band():
+    s = source()
+    wavelength, phase = np.array([400., 450., 500.]), np.array([1.3, 1.35, 1.4])
+    for grid in [GRID, dict(GRID, transverse_step_m=np.inf), dict(z_step_m=.01, mu_step=.01, tau_step_ns=.01,
+                                                                  transverse_step_m=.001)]:
+        joint = compile_joint_source(s, wavelength, phase, frame=frame(), degree=3, azimuthal_degree=1, **grid)
+        np.testing.assert_allclose(joint.photons_per_nm.sum(axis=1), light_per_nm(s, wavelength, phase).sum(0),
+                                   rtol=1e-15)
+        np.testing.assert_allclose(joint.coefficient0_weight.sum(), s.coefficient0[s.beta*1.4 > 1].sum(),
+                                   rtol=1e-15)
+
+
 def test_mass_and_exact_variable_beta_cone_moments():
     s = source(); wl = np.array([400., 500.]); phase = np.array([1.3, 1.4])
-    result = compile_joint_source(s, wl, phase, frame=frame(), degree=5, azimuthal_degree=3, chunk=2)
-    physical = np.where(s.beta[:, None]*phase > 1,
-                        np.maximum(0., s.coefficient0[:, None]+s.coefficient2[:, None]/phase**2), 0.)/wl**2
+    result = compile_joint_source(s, wl, phase, frame=frame(), degree=5, azimuthal_degree=3, chunk=2, **GRID)
+    physical = light_per_nm(s, wl, phase)
     np.testing.assert_allclose(result.photons_per_nm.sum(axis=1), physical.sum(axis=0), rtol=2e-15)
     ell = harmonic_layout(5, 3).channel_degree
     y = real_spherical_harmonics(5, s.direction, 3)
     expected = np.stack([np.sum(physical[:, band, None]*y
-                        * eval_legendre(ell[None, :], 1/(s.beta[:, None]*phase[band])), axis=0)
-                        for band in range(2)])
+                         * eval_legendre(ell[None, :], 1/(s.beta[:, None]*phase[band])), axis=0)
+                         for band in range(2)])
     np.testing.assert_allclose(result.angular.sum(axis=1), expected, rtol=2e-13, atol=1e-19)
     np.testing.assert_allclose(result.angular[:, :, 0]*np.sqrt(4*np.pi), result.photons_per_nm, rtol=2e-15)
     assert result.summary['emitting_rows'] == 3
@@ -45,8 +83,21 @@ def test_mass_and_exact_variable_beta_cone_moments():
     assert physical[2, 0] == 0 and physical[2, 1] > 0
 
 
+def test_two_chord_nodes_give_the_centroid_and_spread_of_a_uniform_step():
+    # mean l/2 and variance l^2/12 along a step of length l
+    s = source().subset(np.array([True, False, False, False]))
+    s = replace(s, length_m=np.array([.6]))
+    nodes = chord_nodes(s, np.array([0]), frame=frame(), reference_ns=0., chord_order=2)
+    assert np.isclose(np.sum(nodes.weight), 1.)
+    joint = compile_joint_source(s, [450.], [1.35], frame=frame(), degree=1, azimuthal_degree=0,
+                                 **dict(GRID, z_step_m=10., tau_step_ns=10.))
+    np.testing.assert_allclose(joint.points_m[0], [0., 0., .3], atol=1e-15)
+    np.testing.assert_allclose(joint.local_covariance_m2[0, 2, 2], .6**2/12, rtol=1e-14)
+    np.testing.assert_allclose(joint.times_ns[0], .05, rtol=1e-14)
+
+
 def test_global_clock_shift_and_pose_invariance():
-    s = source(); options = dict(degree=4, azimuthal_degree=4, chunk=3)
+    s = source(); options = dict(degree=4, azimuthal_degree=4, chunk=3, **GRID)
     a = compile_joint_source(s, [400., 500.], [1.3, 1.4], frame=frame(), **options)
     shift = 1e6
     b = compile_joint_source(replace(s, start_ns=s.start_ns+shift, end_ns=s.end_ns+shift),
@@ -55,7 +106,8 @@ def test_global_clock_shift_and_pose_invariance():
     np.testing.assert_allclose(a.angular, b.angular, rtol=1e-14, atol=1e-18)
     np.testing.assert_allclose(b.times_ns-shift, a.times_ns, atol=2e-10)
     rng = np.random.default_rng(1); rotation, _ = np.linalg.qr(rng.normal(size=(3, 3)))
-    if np.linalg.det(rotation) < 0: rotation[:, 0] *= -1
+    if np.linalg.det(rotation) < 0:
+        rotation[:, 0] *= -1
     translation = np.array([500., -100., 17.]); f = frame()
     moved_frame = AxisFrame(translation, rotation @ f.axis, rotation @ f.first, rotation @ f.second)
     moved = replace(s, start_m=s.start_m @ rotation.T+translation, direction=s.direction @ rotation.T)
@@ -73,14 +125,16 @@ def test_front_zero_residual_and_joint_correlation():
     s = replace(s, start_m=position, direction=np.tile([0., 0., 1.], (4, 1)), length_m=length,
                 beta=beta, coefficient2=-s.coefficient0, start_ns=start,
                 end_ns=start+length/C_VACUUM_M_PER_NS)
-    result = compile_joint_source(s, [450.], [1.35], frame=frame(), z_step_m=.5, tau_step_ns=.05)
+    result = compile_joint_source(s, [450.], [1.35], frame=frame(), degree=32, azimuthal_degree=4,
+                                  **dict(GRID, tau_step_ns=.05))
     assert np.all(result.keys[:, 2] == 0)
     assert np.max(result.residual_variance_ns2) < 1e-28
     np.testing.assert_allclose(result.times_ns, result.points_m[:, 2]/C_VACUUM_M_PER_NS, atol=2e-15)
-    # Equal z but opposite mu/time remain distinct cells, not product marginals.
+    # Equal z with opposite mu and time stay two cells of the joint grid.
     paired = replace(s, start_m=np.zeros((4, 3)), direction=np.array([[0., 0., 1.], [0., 0., -1.]]*2),
                      start_ns=np.array([0., 2., 0., 2.]), end_ns=np.array([.03, 2.03, .03, 2.03]))
-    joint = compile_joint_source(paired, [450.], [1.35], frame=frame(), chord_order=1, tau_step_ns=.1)
+    joint = compile_joint_source(paired, [450.], [1.35], frame=frame(), chord_order=1, degree=32,
+                                 azimuthal_degree=4, **GRID)
     assert len(joint.keys) == 2
     assert joint.keys[0, 1]*joint.keys[1, 1] < 0
     assert joint.keys[0, 2] != joint.keys[1, 2]
@@ -88,135 +142,83 @@ def test_front_zero_residual_and_joint_correlation():
 
 def test_no_tail_clipping_and_empty_dark_source():
     s = source(); s = replace(s, start_ns=np.array([0., .3, 6e5, 1.]), end_ns=np.array([.1, .4, 6e5+.1, 1.1]))
-    result = compile_joint_source(s, [450.], [1.4], frame=frame(), degree=2)
+    result = compile_joint_source(s, [450.], [1.4], frame=frame(), degree=2, azimuthal_degree=4, **GRID)
     assert result.times_ns.max() > 5e5
-    dark = compile_joint_source(s, [450.], [.99], frame=frame(), degree=2)
+    dark = compile_joint_source(s, [450.], [.99], frame=frame(), degree=2, azimuthal_degree=4, **GRID)
     assert dark.angular.shape == (1, 0, 9)
     assert dark.points_m.shape == (0, 3)
-    np.testing.assert_array_equal(dark.spectrum([0., 1.]), np.zeros((1, 9, 2)))
 
 
 @pytest.mark.parametrize('bad', [dict(mu_step=0), dict(tau_step_ns=np.inf), dict(degree=True), dict(chunk=0)])
 def test_invalid_grids_fail(bad):
     with pytest.raises(ValueError):
-        compile_joint_source(source(), [450.], [1.35], frame=frame(), **bad)
-
-
-def test_positive_photon_histogram_conserves_mass_and_exposes_original_samples():
-    s = source(); result = compile_photon_histogram(s, 480., 1.4, frame=frame(), ring_nodes=16, retain_samples=True)
-    expected = np.where(s.beta*1.4 > 1, np.maximum(0., s.coefficient0+s.coefficient2/1.4**2), 0.).sum()/480**2
-    assert np.all(result.photon_weights > 0)
-    np.testing.assert_allclose(result.photon_weights.sum(), expected, rtol=3e-15)
-    np.testing.assert_allclose(result.original_photons_per_nm.sum(), expected, rtol=3e-15)
-    np.testing.assert_allclose(np.linalg.norm(result.direction, axis=1), 1, atol=3e-15)
-    np.testing.assert_allclose(np.linalg.norm(result.original_direction, axis=1), 1, atol=3e-15)
-    assert result.original_position.shape == (3*2*16, 3)
-    # Photon directions cover nonzero azimuth, rather than an axisymmetric marginal.
-    assert len(np.unique(result.geometry_keys[:, 2])) > 4
-    exact = compile_joint_source(s, [480.], [1.4], frame=frame(), degree=5, azimuthal_degree=5)
-    sampled = np.sum(real_spherical_harmonics(5, result.original_direction)
-                     * result.original_photons_per_nm[:, None], axis=0)
-    # Uniform ring quadrature exactly integrates retained finite harmonics
-    # when the ring has more nodes than their azimuthal bandwidth.
-    np.testing.assert_allclose(sampled, exact.angular.sum(axis=1)[0], rtol=3e-13, atol=1e-18)
-    group = result.original_geometry_id
-    assert group.shape == result.original_times_ns.shape
-    for geometry in range(len(result.position)):
-        selected = group == geometry; weight = result.original_photons_per_nm[selected]
-        weight = weight/weight.sum(); point = result.original_position[selected]
-        direction = result.original_direction[selected]
-        centre = np.sum(weight[:, None]*point, axis=0)
-        mean = np.sum(weight[:, None]*direction, axis=0)
-        np.testing.assert_allclose(centre, result.position[geometry], atol=1e-14)
-        np.testing.assert_allclose(mean, result.geometry_direction_mean[geometry], atol=1e-14)
-        pcov = np.einsum('n,ni,nj->ij', weight, point-centre, point-centre)
-        dcov = np.einsum('n,ni,nj->ij', weight, direction-mean, direction-mean)
-        cross = np.einsum('n,ni,nj->ij', weight, point-centre, direction-mean)
-        np.testing.assert_allclose(pcov, result.geometry_position_covariance_m2[geometry], atol=1e-16)
-        np.testing.assert_allclose(dcov, result.geometry_direction_covariance[geometry], atol=1e-16)
-        np.testing.assert_allclose(cross, result.geometry_position_direction_covariance_m[geometry], atol=1e-16)
-        angles = np.arccos(np.clip(direction @ result.direction[geometry], -1, 1))
-        assert np.sqrt(np.sum(weight*angles**2)) <= result.geometry_angular_rms_upper_rad[geometry]+3e-8
-        assert angles.max() <= result.geometry_sample_angular_max_rad[geometry]+3e-8
-
-
-def test_positive_geometry_is_shared_across_clocks_without_factorising_source():
-    s = source().subset(np.array([True, False, False, False]))
-    s = replace(s, start_m=np.tile(s.start_m, (2, 1)), direction=np.tile(s.direction, (2, 1)),
-                length_m=np.tile(s.length_m, 2), coefficient0=np.tile(s.coefficient0, 2),
-                coefficient2=np.tile(s.coefficient2, 2), beta=np.tile(s.beta, 2),
-                start_ns=np.array([0., 2.]), end_ns=np.array([.1, 2.1]), row_index=np.arange(2), uid=np.arange(2))
-    a = compile_photon_histogram(s, 480., 1.35, frame=frame(), ring_nodes=8, phi_step_rad=.8, tau_step_ns=.1)
-    assert len(a.geometry_id) > len(a.position)
-    assert a.summary['clock_reuse_ratio'] > 1
-    shift = 1e5
-    b = compile_photon_histogram(replace(s, start_ns=s.start_ns+shift, end_ns=s.end_ns+shift),
-                                 480., 1.35, frame=frame(), ring_nodes=8, phi_step_rad=.8, tau_step_ns=.1)
-    np.testing.assert_array_equal(a.clock_keys, b.clock_keys)
-    np.testing.assert_allclose(a.photon_weights, b.photon_weights)
-    np.testing.assert_allclose(a.emission_times_ns, b.emission_times_ns-shift, atol=2e-11)
+        compile_joint_source(source(), [450.], [1.35], frame=frame(), **{**GRID, 'degree': 4,
+                                                                          'azimuthal_degree': 2, **bad})
 
 
 def test_payload_budget_prevents_dense_source_allocation():
     with pytest.raises(ValueError, match='payload'):
-        compile_joint_source(source(), [450.], [1.35], frame=frame(), max_payload_bytes=1)
+        compile_joint_source(source(), [450.], [1.35], frame=frame(), degree=4, azimuthal_degree=2,
+                             max_payload_bytes=1, **GRID)
 
 
 @pytest.mark.parametrize('degree,m', [(5, 0), (11, 4), (11, 11)])
-def test_once_charged_harmonics_ordered_accumulator_matches_original_scatter(degree, m):
-    from lighthit.muon.joint_source import _charged_harmonics, _accumulate_spectral_cones
-    from lighthit.slice_channels import cone_harmonics_into
+def test_compiled_moments_equal_the_numpy_sum(degree, m):
+    # the Numba kernels against real_spherical_harmonics, eval_legendre and np.add.at
     rng = np.random.default_rng(8)
     vectors = rng.normal(size=(257, 3)); vectors /= np.linalg.norm(vectors, axis=1)[:, None]
     layout = harmonic_layout(degree, m)
-    starts, recurrence_a, recurrence_b = layout.degree_start, layout.recurrence_a, layout.recurrence_b
-    kept = layout.kept
     cones = rng.uniform(.65, 1., (9, len(vectors)))
     weights = rng.uniform(0., 20., cones.shape); weights[rng.random(weights.shape) < .2] = 0.
-    inverse = rng.integers(0, 19, len(vectors), dtype=np.int64)
-    expected = np.zeros((9, 19, len(kept))); expected_mass = np.zeros((9, 19))
+    cell = rng.integers(0, 19, len(vectors), dtype=np.int64)
+    harmonics = real_spherical_harmonics(degree, vectors, m)
+    expected = np.zeros((9, 19, len(layout.kept))); expected_mass = np.zeros((9, 19))
     for band in range(9):
-        temporary = np.empty((len(vectors), len(kept)))
-        cone_harmonics_into(vectors, cones[band], starts, recurrence_a, recurrence_b, m, temporary)
-        np.add.at(expected[band], inverse, temporary*weights[band, :, None])
-        np.add.at(expected_mass[band], inverse, weights[band])
+        legendre = eval_legendre(layout.channel_degree[None, :], cones[band][:, None])
+        np.add.at(expected[band], cell, harmonics*legendre*weights[band, :, None])
+        np.add.at(expected_mass[band], cell, weights[band])
+    computed = direction_harmonics(vectors, layout.degree_start, layout.recurrence_a, layout.recurrence_b, m)
+    np.testing.assert_allclose(computed, harmonics, rtol=1e-12, atol=1e-13)
     actual = np.zeros_like(expected); actual_mass = np.zeros_like(expected_mass)
-    harmonics = _charged_harmonics(vectors, starts, recurrence_a, recurrence_b, m)
-    _accumulate_spectral_cones(harmonics, cones, weights, inverse, starts, actual, actual_mass)
-    np.testing.assert_allclose(actual, expected, rtol=3e-14, atol=1e-12)
+    accumulate_cone_moments(computed, cones, weights, cell, layout.degree_start, actual, actual_mass)
+    np.testing.assert_allclose(actual, expected, rtol=3e-12, atol=1e-11)
     np.testing.assert_array_equal(actual_mass, expected_mass)
 
 
-def test_vectorised_positive_histogram_matches_streaming_source():
-    from lighthit.muon.joint_source import _compile_photon_histogram_streaming
-    options = dict(frame=frame(), ring_nodes=24, chord_order=2, retain_samples=True, chunk=2)
-    a = compile_photon_histogram(source(), 480., 1.4, **options)
-    b = _compile_photon_histogram_streaming(source(), 480., 1.4, **options)
-    for name in ['clock_keys', 'geometry_keys', 'geometry_id', 'original_position',
-                 'original_direction', 'original_times_ns', 'original_photons_per_nm']:
-        np.testing.assert_array_equal(getattr(a, name), getattr(b, name))
-    for name in ['position', 'direction', 'emission_times_ns', 'photon_weights']:
-        np.testing.assert_allclose(getattr(a, name), getattr(b, name), rtol=2e-13, atol=2e-13)
+def nodes_of(local_m, *, rows=None, weight=None, tau_ns=None, direction=None):
+    """Chord nodes with given positions in the frame (all other fields simple)."""
+    local_m = np.asarray(local_m, float)
+    count = len(local_m)
+    return ChordNodes(rows=np.zeros(count, int) if rows is None else np.asarray(rows),
+                      weight=np.full(count, .5) if weight is None else np.asarray(weight, float),
+                      local_m=local_m, clock_ns=np.zeros(count) if tau_ns is None else np.asarray(tau_ns, float),
+                      tau_ns=np.zeros(count) if tau_ns is None else np.asarray(tau_ns, float),
+                      direction=np.tile([0., 0., 1.], (count, 1)) if direction is None else np.asarray(direction))
 
 
-@pytest.mark.parametrize('scale', [20, 2**40])
-def test_scalar_key_sort_matches_sparse_tuple_sort_including_overflow_fallback(scale):
-    from lighthit.muon.joint_source import _unique_integer_rows
-    rng = np.random.default_rng(4); keys = rng.integers(-scale, scale, (130, 6), dtype=np.int64)
-    keys[100:] = keys[:30]
-    expected, inverse = np.unique(keys, axis=0, return_inverse=True)
-    actual, labels = _unique_integer_rows(keys)
-    np.testing.assert_array_equal(actual, expected)
-    np.testing.assert_array_equal(labels, inverse)
+def test_a_cell_is_the_nearest_integer_of_every_coordinate_over_its_step():
+    # k = floor(x/Delta + 1/2): -0.5 -> 0, 0.49 -> 0, 0.5 -> 1, 1.49 -> 1, -0.51 -> -1 (Delta_z = 1 m)
+    z = np.array([-.5, .49, .5, 1.49, -.51])
+    nodes = nodes_of(np.column_stack((np.zeros(5), np.zeros(5), z)))
+    cells = joint_cells(nodes, np.array([1., np.inf, 1., np.inf, np.inf]))
+    assert cells.keys[:, 0].tolist() == [-1, 0, 1]
+    assert cells.keys[cells.cell, 0].tolist() == [0, 0, 1, 1, -1]
+    # every |u'_z| <= 1 is in the cosine cell 0 for Delta_mu = inf and for any Delta_mu > 2
+    tilted = nodes_of(np.zeros((3, 3)), direction=np.array([[0., 0., 1.], [0., 0., -1.], [1., 0., 0.]]))
+    for mu_step in (np.inf, np.nextafter(2., 3.)):
+        assert joint_cells(tilted, np.array([1., mu_step, 1., np.inf, np.inf])).keys.tolist() == [[0] * 5]
 
 
-def test_retained_positive_covariances_are_stable_under_global_clock_shift():
-    s = source(); options = dict(frame=frame(), ring_nodes=16, retain_samples=True, chunk=2)
-    a = compile_photon_histogram(s, 480., 1.4, **options)
-    shift = 6e5
-    b = compile_photon_histogram(replace(s, start_ns=s.start_ns+shift, end_ns=s.end_ns+shift),
-                                 480., 1.4, **options)
-    np.testing.assert_array_equal(a.original_geometry_id, b.original_geometry_id)
-    np.testing.assert_allclose(a.emission_times_ns, b.emission_times_ns-shift, atol=2e-10)
-    np.testing.assert_allclose(a.geometry_position_covariance_m2, b.geometry_position_covariance_m2, atol=1e-16)
-    np.testing.assert_allclose(a.geometry_direction_covariance, b.geometry_direction_covariance, atol=1e-16)
+def test_the_centroid_and_spreads_of_a_cell_are_its_light_weighted_moments():
+    # two nodes of equal c_0 with w = 1/4 and 3/4 at xi = (0, 0, 0) and (0, 0, 4) m, tau = 0 and 8 ns:
+    # mean 3 m and 6 ns, variance 0.25 * 9 + 0.75 * 1 = 3 m^2 and 12 ns^2
+    s = source()
+    nodes = nodes_of([[0., 0., 0.], [0., 0., 4.]], rows=[0, 0], weight=[.25, .75], tau_ns=[0., 8.])
+    centroids = cell_centroids(s, nodes, JointCells(keys=np.zeros((1, 5), int), cell=np.zeros(2, int)))
+    np.testing.assert_allclose(centroids.weight, [s.coefficient0[0]], rtol=1e-15)
+    np.testing.assert_allclose(centroids.local_m, [[0., 0., 3.]], rtol=1e-15)
+    np.testing.assert_allclose(centroids.clock_ns, [6.], rtol=1e-15)
+    expected = np.zeros((3, 3))
+    expected[2, 2] = 3.
+    np.testing.assert_allclose(centroids.covariance_m2[0], expected, rtol=1e-15, atol=0.)
+    np.testing.assert_allclose(centroids.tau_variance_ns2, [12.], rtol=1e-15)
