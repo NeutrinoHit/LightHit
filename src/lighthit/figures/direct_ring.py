@@ -6,17 +6,24 @@ docstring of :mod:`lighthit.direct_ring`:
 ==========================  ==================================================
 step                        figure
 ==========================  ==================================================
+2. candidate OMs            :func:`string_search`: the angle of every OM from
+                            the step against height, the widened cone band and
+                            the candidates of the string search
 3, 4. cap and crossing      :func:`ring_on_cap`: the cap of the OM sphere and
                             the cones of the crossing interval
 5. spectral integral        :func:`spectral_integrand`: :math:`dQ/d\lambda`
                             over the crossing interval
-5. far limit                :func:`charge_against_distance`:
-                            :math:`Q\, r^2 e^{\mu_t r}` against :math:`r`
+5. far limit                :func:`charge_against_distance`: the charge over
+                            its closed-form far limit against :math:`r`
 6. arrival time             :func:`arrival_times`: the time bins of one OM
 7. direction spread         :func:`spread_density`: :math:`p(\alpha)` of a
                             spread cone for several :math:`\kappa`
 7. narrow spread            :func:`chord_table`: the smeared chord
                             :math:`c(x, y)`
+7. wide spread              :func:`sub_band_light`: the light of the
+                            sub-bands of the spectrum against :math:`r`
+8. bounds                   :func:`bounds_against_distance`: the charge and the
+                            bound of a pair against :math:`r`
 5, 7. ring across the cone  :func:`charge_against_angle`: charge of OMs
                             across the cone, sharp and spread
 1-9. a shower at a cluster  :func:`cluster_charge`: charge of every OM of a
@@ -29,14 +36,14 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
-from .._direct_ring_numba import spread_cone_density
+from ..direct_ring import spread_cone_density
 from . import new_axes
 
 if TYPE_CHECKING:
     from matplotlib.axes import Axes
     from matplotlib.figure import Figure
 
-    from ..direct_ring import ChordTable, RingLight, RingSpectrum
+    from ..direct_ring import ChordTable, RingLight, RingSpectrum, SubBands
 
 #: Wavelengths whose cones :func:`ring_on_cap` draws across the crossing interval.
 CONES_ON_CAP = 7
@@ -124,13 +131,14 @@ def spectral_integrand(spectrum: RingSpectrum, *, ax: Axes | None = None) -> Fig
     return figure
 
 
-def charge_against_distance(distance_m: np.ndarray, light: RingLight, *, attenuation_per_m: float,
+def charge_against_distance(distance_m: np.ndarray, light: RingLight, central_ray_pe: np.ndarray, *,
                             ax: Axes | None = None) -> Figure:
-    r"""Step 5, far limit: :math:`Q\, r^2 e^{\mu_t r}` of OMs along one direction.
+    r"""Step 5, far limit: the charge of OMs along one direction over the central ray.
 
-    For :math:`\rho \to 0` the charge is that of the central ray,
-    :math:`Q \propto e^{-\mu_t r}/r^2`, so :math:`Q\, r^2 e^{\mu_t r}` is
-    flat far from the step; near it the cap is not small.
+    For :math:`\rho \to 0` the charge tends to that of the central ray,
+    :math:`Q_\infty = \frac{dN}{d\Omega}(\alpha)\, A\, a\, \varepsilon\, g\, e^{-\mu_t r}/r^2`
+    (:func:`lighthit.direct_ring.central_ray_charge`), so :math:`Q/Q_\infty`
+    tends to 1 far from the step; near it the cap is wider than the cone band.
 
     Parameters
     ----------
@@ -138,8 +146,8 @@ def charge_against_distance(distance_m: np.ndarray, light: RingLight, *, attenua
         Distance of every OM from the step, m.
     light : lighthit.direct_ring.RingLight
         The ring at these OMs.
-    attenuation_per_m : float
-        :math:`\mu_t` of the water, constant over the spectrum, 1/m.
+    central_ray_pe : (J,) array
+        :math:`Q_\infty` of every OM, pe; the OMs off the cone band (0) are left out.
     ax : matplotlib axes, optional
         Where to draw; new axes if omitted.
 
@@ -149,12 +157,12 @@ def charge_against_distance(distance_m: np.ndarray, light: RingLight, *, attenua
         The figure of ``ax``.
     """
     figure, ax = new_axes(ax)
-    scaled = light.charge_pe * distance_m ** 2 * np.exp(attenuation_per_m * distance_m)
-    ax.plot(distance_m, scaled / scaled[-1], marker="o")
-    ax.axhline(1.0, color="gray", linestyle=":", label="central ray")
+    on_cone = central_ray_pe > 0
+    ax.plot(distance_m[on_cone], light.charge_pe[on_cone] / central_ray_pe[on_cone], marker="o", label="ring")
+    ax.axhline(1.0, color="gray", linestyle=":", label=r"central ray, $Q_\infty$")
     ax.set_xscale("log")
     ax.set_xlabel("$r$, m")
-    ax.set_ylabel(r"$Q\, r^2 e^{\mu_t r}$, relative to the farthest OM")
+    ax.set_ylabel(r"$Q/Q_\infty$")
     ax.set_title("Charge against distance: the far limit")
     ax.legend()
     return figure
@@ -202,7 +210,7 @@ def spread_density(kappas: list[float], theta_rad: float, *, ax: Axes | None = N
         p(\alpha) = \frac{\kappa}{4\pi\sinh\kappa}\, e^{\kappa\cos\alpha\cos\theta}
                     I_0(\kappa\sin\alpha\sin\theta)
 
-    for each :math:`\kappa` (:func:`lighthit._direct_ring_numba.spread_cone_density`);
+    for each :math:`\kappa` (:func:`lighthit.direct_ring.spread_cone_density`);
     the sharp cone is :math:`\delta(\cos\alpha - \cos\theta)/(2\pi)`.
 
     Parameters
@@ -237,7 +245,7 @@ def spread_density(kappas: list[float], theta_rad: float, *, ax: Axes | None = N
     return figure
 
 
-def chord_table(table: ChordTable, *, rows: int = 6, x_over_sigmas: float = 6.0, ax: Axes | None = None) -> Figure:
+def chord_table(table: ChordTable, *, rows: int = 6, ax: Axes | None = None) -> Figure:
     r"""Step 7, narrow spread: the chord of the unit cap smeared by a Gaussian.
 
     .. math::
@@ -254,9 +262,6 @@ def chord_table(table: ChordTable, *, rows: int = 6, x_over_sigmas: float = 6.0,
     rows : int
         How many rows to draw, spread evenly over the table; six keep the
         curves apart.
-    x_over_sigmas : float
-        ``CapBand.x_over_sigmas`` of the table: the row of spread :math:`y`
-        ends at :math:`x = 1 + x_o y`.
     ax : matplotlib axes, optional
         Where to draw; new axes if omitted.
 
@@ -271,13 +276,138 @@ def chord_table(table: ChordTable, *, rows: int = 6, x_over_sigmas: float = 6.0,
     ax.plot(x_sharp, np.sqrt(1.0 - x_sharp ** 2), color="black", linestyle="--", label=r"sharp, $y = 0$")
     for row in np.linspace(0, count - 1, rows).astype(int):
         y = table.y0 * np.exp(row * table.log_step)
-        x = np.linspace(0.0, 1.0 + x_over_sigmas * y, columns)
+        x = np.linspace(0.0, 1.0 + table.x_over_sigmas * y, columns)
         ax.plot(x, table.values[row], label=f"$y$ = {y:.3g}")
     ax.set_xlim(0.0, 3.0)
     ax.set_xlabel(r"$x = (\theta - \alpha)/\rho$")
     ax.set_ylabel(r"$c(x, y)$")
     ax.set_title("Smeared chord of the cap")
     ax.legend(fontsize="small")
+    return figure
+
+
+def string_search(positions_m: np.ndarray, string_id: np.ndarray, point_m: np.ndarray, direction: np.ndarray, *,
+                  band_rad: tuple[float, float], candidates: np.ndarray, ax: Axes | None = None) -> Figure:
+    r"""Step 2: the candidate OMs of a piece, found string by string.
+
+    Every OM at its angle :math:`\psi` from the step direction against its
+    height; the OMs of one string lie on one curve. The cone band
+    :math:`[\theta_{min}, \theta_{max}]` is shaded. The string search
+    (:func:`lighthit.direct_ring.candidate_oms`) widens the band by the angle
+    of an OM sphere about each string line and keeps the OMs within the
+    height intervals where the line crosses it: the filled markers.
+
+    Parameters
+    ----------
+    positions_m : (J, 3) array
+        OM centres, m.
+    string_id : (J,) int array
+        String of every OM.
+    point_m, direction : (3,) arrays
+        Emission point (m) and unit direction of the piece.
+    band_rad : (float, float)
+        :math:`\theta_{min}, \theta_{max}`, rad.
+    candidates : (C,) int array
+        The OMs the search returned.
+    ax : matplotlib axes, optional
+        Where to draw; new axes if omitted.
+
+    Returns
+    -------
+    matplotlib.figure.Figure
+        The figure of ``ax``.
+    """
+    figure, ax = new_axes(ax, size=(7.0, 5.0))
+    to_om = positions_m - np.asarray(point_m, float)
+    psi = np.degrees(np.arccos(np.clip(to_om @ direction / np.linalg.norm(to_om, axis=1), -1.0, 1.0)))
+    chosen = np.zeros(len(positions_m), bool)
+    chosen[np.asarray(candidates, int)] = True
+    ax.axvspan(*np.degrees(band_rad), color="gold", alpha=0.4, label="cone band")
+    for k, string in enumerate(np.unique(string_id)):
+        on = string_id == string
+        color = f"C{k % 10}"
+        ax.plot(psi[on], positions_m[on, 2], color=color, linewidth=0.6)
+        ax.scatter(psi[on & chosen], positions_m[on & chosen, 2], color=color, s=22)
+        ax.scatter(psi[on & ~chosen], positions_m[on & ~chosen, 2], facecolors="none", edgecolors=color, s=10)
+    ax.set_xlabel(r"angle $\psi$ of the OM from the step, deg")
+    ax.set_ylabel("$z$, m")
+    ax.set_title(f"String search: {chosen.sum()} of {len(chosen)} OMs tested")
+    ax.legend()
+    return figure
+
+
+def sub_band_light(bands: SubBands, edges_nm: np.ndarray, *, ax: Axes | None = None) -> Figure:
+    r"""Step 7, wide spread: the light of each sub-band of the spectrum against distance.
+
+    .. math::
+        L_{0k}(r) = \int_k \frac{\varepsilon g\, e^{-\mu_t r}}{\lambda^2}\, d\lambda
+
+    (:func:`lighthit.direct_ring.sub_band_tables`), one curve per band with
+    its light-weighted phase index :math:`n_k`; the sum over the bands is
+    the dashed curve.
+
+    Parameters
+    ----------
+    bands : lighthit.direct_ring.SubBands
+        The tables.
+    edges_nm : (K + 1,) array
+        Wavelength edges of the bands, nm.
+    ax : matplotlib axes, optional
+        Where to draw; new axes if omitted.
+
+    Returns
+    -------
+    matplotlib.figure.Figure
+        The figure of ``ax``.
+    """
+    figure, ax = new_axes(ax)
+    r_m = bands.dr_m * np.arange(bands.light0.shape[1])
+    for k in range(len(bands.n)):
+        ax.plot(r_m, bands.light0[k], label=f"{edges_nm[k]:.0f}-{edges_nm[k + 1]:.0f} nm, $n_k$ = {bands.n[k]:.4f}")
+    ax.plot(r_m, bands.light0[-1], color="black", linestyle="--", label="all bands")
+    ax.set_yscale("log")
+    ax.set_xlabel("$r$, m")
+    ax.set_ylabel(r"$L_{0k}(r)$, 1/nm")
+    ax.set_title("Light of the sub-bands against distance")
+    ax.legend(fontsize="small")
+    return figure
+
+
+def bounds_against_distance(distance_m: np.ndarray, charge_pe: np.ndarray, bound_pe: np.ndarray, *,
+                            tolerance_pe: float, ax: Axes | None = None) -> Figure:
+    r"""Step 8: the charge of a pair and its bound against distance.
+
+    A pair is skipped when its bound falls below ``pair_tolerance_pe``; the
+    bound of a sharp pair,
+    :math:`P\rho\, w_0 \max(\varepsilon g/\lambda^2)\, e^{-\mu_{min} r}
+    (\lambda_b - \lambda_a)/\sin\theta_{min}`, stays above its charge.
+
+    Parameters
+    ----------
+    distance_m : (J,) array
+        Distance of every OM from the piece, m.
+    charge_pe, bound_pe : (J,) arrays
+        Charge and bound of every pair, pe.
+    tolerance_pe : float
+        ``pair_tolerance_pe``.
+    ax : matplotlib axes, optional
+        Where to draw; new axes if omitted.
+
+    Returns
+    -------
+    matplotlib.figure.Figure
+        The figure of ``ax``.
+    """
+    figure, ax = new_axes(ax)
+    ax.plot(distance_m, charge_pe, marker="o", label="charge")
+    ax.plot(distance_m, bound_pe, marker="s", label="bound")
+    ax.axhline(tolerance_pe, color="gray", linestyle=":", label="pair_tolerance_pe")
+    ax.set_xscale("log")
+    ax.set_yscale("log")
+    ax.set_xlabel("$r$, m")
+    ax.set_ylabel("pe")
+    ax.set_title("Bound of a pair")
+    ax.legend()
     return figure
 
 

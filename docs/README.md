@@ -56,7 +56,9 @@ cache.py, directional.py                       RTE in k-space -> cached tables
 transport.py (+ _flash_receiver, readout)      TransportKernel: glass receiver, tables,
                                                flash, prompt
 receiver*.py, _receiver_*.py                   first-entry (glass) tables of order 1
-direct_ring.py, _direct_ring_numba.py          order 0 at the OM sphere
+direct_ring.py, _direct_ring_numba.py,         order0 (docs/diagrams/order0.md): order 0
+_ring_strings_numba.py, _ring_light_numba.py,  at the OM sphere, the direct Cherenkov ring
+_spread_cone_numba.py                          of every step
 prompt.py, _prompt_numba.py, ballistic*.py     orders 0 and 1 in physical time
 emission_cells.py                              steps merged into cells
 axial_source.py, axial_fast.py                 axial source of the order >=2 basis

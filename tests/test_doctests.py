@@ -10,7 +10,8 @@ MODULES = ["constants", "_version", "_memory", "_portable", "medium", "model", "
            "angular", "_angular_numba", "green", "single", "single_fast", "readout",
            "figures.green", "figures.readout",
            "g4_source", "sources", "track_arrival", "emission_cells", "cell_numbering",
-           "figures.sources", "figures.emission_cells", "direct_ring", "_direct_ring_numba"]
+           "figures.sources", "figures.emission_cells", "direct_ring", "_direct_ring_numba",
+           "_ring_light_numba", "_ring_strings_numba", "_spread_cone_numba"]
 
 
 @pytest.mark.parametrize("name", MODULES)

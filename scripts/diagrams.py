@@ -35,7 +35,8 @@ LAYERS: dict[str, list[str]] = {
              "geometry", "vmf", "hdf5_minimal"],
     "sources": ["g4_source", "sources", "track_arrival", "emission_cells", "cell_numbering"],
     "shower-nodes": ["shower_nodes"],
-    "order0": ["direct_ring", "_direct_ring_numba"],
+    "order0": ["direct_ring", "_direct_ring_numba", "_ring_strings_numba", "_ring_light_numba",
+               "_spread_cone_numba"],
     "rte": ["angular", "_angular_numba", "green", "single", "single_fast", "readout"],
 }
 

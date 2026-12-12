@@ -4,45 +4,50 @@ Why
 ---
 Order 0 is the light that reaches an OM without scattering. It is the
 sharpest part of the response, in charge and in time, and it is the order 0
-of every route of LightHit (shower, muon, event). A Geant4 shower has
-:math:`10^5` charged steps at 100 GeV and :math:`10^6` at 1 TeV; for each step
-and each OM in reach of its cone the ring is computed directly, from the
-cone and the sphere of the OM, without tables of the light field. Accuracy
+of every route of LightHit (shower, muon, event). The Geant4 electron
+showers measured in docs/direct-ring.md have 42,194 charged steps at
+100 GeV and 420,169 at 1 TeV; for each step and each OM in reach of its
+cone the ring is computed directly, from the cone and the sphere of the OM,
+without tables of the light field. Accuracy
 and speed against the former first-entry integrator: docs/direct-ring.md.
 
 Notation
 --------
-=========================  ====================  ===============================================
-symbol                     name in the code      meaning
-=========================  ====================  ===============================================
-:math:`\mathbf{x}`         ``point``             emission point of a piece of a step, m
-:math:`\hat d`             ``direction``         direction of the step
-:math:`\beta`              ``beta``              effective velocity of the step, v/c
-:math:`c_0, c_2`           ``c0``, ``c2``        light coefficients of the step, nm
-:math:`w_0, w_2`           ``w0``, ``w2``        the same for one piece, :math:`c_{0,2}/N_p`
-:math:`S(\lambda)`         ``light_per_nm``      photons per nm, :math:`(w_0 + w_2/n^2)/\lambda^2`
-:math:`n,\ n_g`            ``n``, ``ng``         phase and group index of the water
-:math:`\theta(\lambda)`    ``theta``             Cherenkov angle, :math:`\cos\theta = 1/(\beta n)`
-:math:`\mu_t`              ``mu``                attenuation, absorption plus scattering, 1/m
-:math:`\mathbf{y},\ R`     ``pos``, ``R``        centre and radius of the OM sphere, m
-:math:`r`                  ``r_m``               distance from :math:`\mathbf{x}` to the centre, m
-:math:`\alpha`             ``alpha``             angle between :math:`\hat d` and :math:`\mathbf{y} - \mathbf{x}`
-:math:`\rho`               ``rho``               angular radius of the sphere, :math:`\arcsin(R/r)`
-:math:`\Omega`             ``cap_solid_angle``   solid angle of the sphere, sr
-:math:`A,\ a(c)`           ``area``, ``acc``     effective area (m^2) and acceptance of the OM
-:math:`\varepsilon(\lambda)`  ``eg``             spectral efficiency of the OM (with :math:`g`)
-:math:`g(\mu_t R)`         ``entry_factor``      attenuation from the centre plane to the entry
-:math:`t_e`                ``t_emit_ns``         emission time of a piece, ns
-:math:`\kappa,\ \sigma`    ``kappa``, ``sigma``  vMF spread of the step direction, its transverse angle (rad)
-:math:`p(\alpha)`          ``spread_cone_density``  photon directions per sr of a spread cone
-:math:`y`                  ``y``                 :math:`\sigma/\rho`, the spread in cap radii
-=========================  ====================  ===============================================
+=============================  =========================  ==============================================
+symbol                         name in the code           meaning
+=============================  =========================  ==============================================
+:math:`\mathbf{x}`             ``point``                  emission point of a piece of a step, m
+:math:`\hat d`                 ``direction``              direction of the step
+:math:`\beta`                  ``beta``                   effective velocity of the step, v/c
+:math:`c_0, c_2`               ``c0``, ``c2``             light coefficients of the step, nm
+:math:`w_0, w_2`               ``w0``, ``w2``             the same for one piece, :math:`c_{0,2}/N_p`
+:math:`S(\lambda)`             ``light_per_nm``           photons per nm, :math:`(w_0 + w_2/n^2)/\lambda^2`
+:math:`n,\ n_g`                ``n_phase``, ``n_group``   phase and group index of the water
+:math:`\theta(\lambda)`        ``theta``                  Cherenkov angle, :math:`\cos\theta = 1/(\beta n)`
+:math:`\mu_t`                  ``mu_per_m``               attenuation, absorption plus scattering, 1/m
+:math:`\mathbf{y},\ R`         ``position_m``, ``radius_m``  centre and radius of the OM sphere, m
+:math:`r`                      ``r_m``                    distance from :math:`\mathbf{x}` to the centre, m
+:math:`\alpha`                 ``alpha_rad``              angle between :math:`\hat d` and :math:`\mathbf{y} - \mathbf{x}`
+:math:`\rho`                   ``rho_rad``                angular radius of the sphere, :math:`\arcsin(R/r)`
+:math:`\Omega`                 ``cap_solid_angle``        solid angle of the sphere, sr
+:math:`A,\ a(c)`               ``area_m2``, ``acceptance``  effective area (m^2) and acceptance of the OM
+:math:`\varepsilon(\lambda)`   ``efficiency_g``           spectral efficiency of the OM (with :math:`g`)
+:math:`g(\mu_t R)`             ``entry_factor``           attenuation from the centre plane to the entry
+:math:`t_e`                    ``t_emit_ns``              emission time of a piece, ns
+:math:`\kappa,\ \sigma`        ``kappa``, ``sigma_rad``   vMF spread of the step direction, its transverse angle (rad)
+:math:`r'`                     ``vmf.moments``            mean resultant length of vMF(:math:`\kappa`), :math:`\coth\kappa - 1/\kappa`
+:math:`p(\alpha)`              ``spread_cone_density``    photon directions per sr of a spread cone
+:math:`y`                      ``y``                      :math:`\sigma/\rho`, the spread in cap radii
+=============================  =========================  ==============================================
 
 Method
 ------
-The kernel functions of each step are in :mod:`lighthit._direct_ring_numba`.
+The kernel functions of each step are in :mod:`lighthit._direct_ring_numba`
+(steps 1, 8, 9 and the loop), :mod:`lighthit._ring_strings_numba` (step 2),
+:mod:`lighthit._ring_light_numba` (steps 3-6) and
+:mod:`lighthit._spread_cone_numba` (steps 7 and 8 of a spread step).
 
-1. **Pieces** (``ring_of_steps``). A step of length :math:`L` is cut into
+1. **Pieces** (``ring_of_step``). A step of length :math:`L` is cut into
    :math:`N_p = \lceil L/\ell \rceil` pieces (:math:`\ell` = ``piece_m``),
    each a point emitter at its middle, emitting at the middle of its time
    with :math:`w_{0,2} = c_{0,2}/N_p`. A piece much shorter than the window
@@ -52,14 +57,14 @@ The kernel functions of each step are in :mod:`lighthit._direct_ring_numba`.
    step, widened by the angle of an OM sphere about that line, crosses the
    line in height intervals found from a quadratic. Only the OMs inside
    them are tested, as in NTSim's ``SmartRayTracer``.
-3. **Central ray and cap** (``pair_prefactor``). For the OM at distance
+3. **Central ray and cap** (``central_ray``, ``cap_solid_angle``, ``pair_prefactor``). For the OM at distance
    :math:`r` and angle :math:`\alpha`, the rays that enter the sphere fill the
    cap of angular radius :math:`\rho = \arcsin(R/r)` about the central ray,
    of solid angle :math:`\Omega = 2\pi(1 - \sqrt{1 - R^2/r^2})`. A photon
    crossing the disk :math:`\pi R^2` is detected with the probability
    :math:`A\, a(c)\, \varepsilon(\lambda)/(\pi R^2)`, :math:`a` taken at the
    central ray, :math:`c = \cos(\text{ray}, -\text{orientation})`.
-4. **Crossing interval** (``sharp_pair``). The cone of wavelength
+4. **Crossing interval** (``crossing_interval``). The cone of wavelength
    :math:`\lambda` crosses the cap where :math:`|\theta(\lambda) - \alpha| < \rho`.
    :math:`n` decreases with :math:`\lambda`, so :math:`\theta` does too, and
    the interval is
@@ -97,7 +102,7 @@ The kernel functions of each step are in :mod:`lighthit._direct_ring_numba`.
    :math:`\lambda` reaches the centre plane at :math:`t_e + r\, n_g/c`; the
    entry depth :math:`s` has the density :math:`2s/R^2` on :math:`[0, R]`,
    and the light that enters before the start of its bin goes to the bin
-   before.
+   before (a bin is at least :math:`R\, n_g/c` wide, :func:`require_ring`).
 7. **Direction spread** (``spread_pair``). A Geant4 step carries the spread
    of the particle direction inside it, a vMF(:math:`\kappa`) about
    :math:`\hat d` (:class:`lighthit.g4_source.StepSpread`), with the
@@ -114,27 +119,38 @@ The kernel functions of each step are in :mod:`lighthit._direct_ring_numba`.
      it is the sharp ring (``test_large_kappa_is_the_sharp_ring``).
    * Wide: :math:`p` averaged over the cap, in ``spread_subbands`` bands of
      the spectrum with the light of each band tabulated against :math:`r`
-     (:func:`sub_band_tables`).
-8. **Bounds** (``sharp_pair``, ``reach_of_spread_step``). A pair is skipped
-   when an upper bound of its charge is below ``pair_tolerance_pe``; the
-   skipped bounds are summed per OM. A spread step tests only OMs within the
+     (:func:`sub_band_tables`). A slow step, :math:`\beta n_{min} \le 1`,
+     radiates in part of the spectrum only and is integrated wavelength by
+     wavelength (``spread_pair_per_wavelength``).
+8. **Bounds** (``sharp_pair``, ``spread_pair``, ``reach_of_spread_step``).
+   A pair is skipped when a bound of its charge is below
+   ``pair_tolerance_pe``; the skipped bounds are summed per OM. The bound is
+   strict for sharp steps and for the narrow spread
+   (``test_the_bound_of_a_pair_is_above_its_charge``); for a wide spread it
+   is an estimate, in the sub-bands near the edges of the cone band
+   (``spread_pair_in_sub_bands``). A spread step tests only OMs within the
    distance beyond which no pair can reach the tolerance.
 9. **Chunks** (``order0``). The steps are cut into ``chunks`` fixed parts
    summed in order: the result does not depend on the number of threads.
 
 Near field and grazing cones
 ----------------------------
-The cap is taken flat and the acceptance is taken at the central ray: both
-need :math:`\rho` small. At 2-10 m the charge of one step agrees with the
-exact first-entry integral over the glass within 0.25 % (OM facing the step)
-and 1.1 % (OM turned sideways), at :math:`r \ge 20` m within 0.01 %
-(docs/direct-ring.md, "Measured"). An emission point inside the sphere
+The cap is taken flat, the acceptance at the central ray and the
+attenuation as :math:`e^{-\mu_t r} g(\mu_t R)`: all three need :math:`\rho`
+small. ``scripts/direct_ring_near_field.py`` compares one sharp step with the
+exact first entry, ray by ray over the sphere, for OMs scanned across the
+band in synthetic water with a curved acceptance. The summed charge of a
+scan agrees within 0.05 % (OM facing the step) and 0.63 % (OM turned
+sideways) at 2 m, 0.10 % at 5 m, 0.03 % at 10 m and 0.006 % at 20-50 m; OM by
+OM (charge-weighted L1) within 2.4 % at 2 m, 0.8 % at 5 m, 0.3 % at 10 m and
+0.07 % at 20-50 m. An emission point inside the sphere
 (:math:`r \le 1.0001 R`) gives no direct light to that OM. The cone angle
 stays below :math:`\pi/2` (:math:`\cos\theta = 1/(\beta n) > 0`); the
 interval of step 4 is cut at :math:`\pi/2 - 10^{-9}`.
 
 The ring needs every OM to be a sphere of one radius and uniform time bins
-(:func:`require_ring`). docs/direct-ring.md is the long form of this
+no narrower than :math:`R\, n_{g,max}/c`, so that the light entering early
+falls into the bin before (:func:`require_ring`). docs/direct-ring.md is the long form of this
 docstring, with the measurements.
 """
 from __future__ import annotations
@@ -149,13 +165,30 @@ from numpy.typing import ArrayLike
 
 from .constants import C_VACUUM_M_PER_NS
 from . import vmf
-from ._direct_ring_numba import (GRAZING_MARGIN_RAD, Clock, Numerics, Steps, Tables, acceptance_at, order0,
-                                 pair_prefactor, sharp_ring_light, wavelength_of_phase_index)
+from ._direct_ring_numba import Numerics, RingSums, Steps, Tables, order0
+from ._ring_light_numba import (Clock, acceptance_at, cap_solid_angle, central_ray, crossing_interval, pair_prefactor,
+                                sharp_ring_light)
+from ._ring_strings_numba import candidate_oms
+from ._spread_cone_numba import spread_cone_density
 
 if TYPE_CHECKING:
     from .model import DetectorArray
     from .sources import SpectralLightElements
     from .transport import TransportKernel
+
+__all__ = [
+    # the ring of a source
+    "direct_ring", "RingConfig", "CapBand", "RingLight", "ring_spectrum", "RingSpectrum",
+    # the kernel and its inputs (lighthit.streamed calls it directly)
+    "order0", "Steps", "Tables", "Clock", "Numerics", "RingSums", "ring_steps", "ring_tables", "ring_numerics",
+    "step_spread_angles", "ring_unavailable", "require_ring",
+    # formulas used by the figures and the notebook
+    "cap_solid_angle", "central_ray", "central_ray_charge", "candidate_oms", "spread_cone_density", "entry_factor",
+    "band_table", "sub_band_tables", "acceptance_table",
+    "string_lines", "ring_wavelengths", "medium_on_grid", "entry_time_ns", "narrow_bins", "ChordTable",
+    "MediumOnGrid", "SubBands",
+    "example_kernel", "example_step", "EXAMPLE_WATER", "EXAMPLE_OM",
+]
 
 #: Time bins are uniform when every width equals the first within this fraction of it.
 UNIFORM_BINS_RTOL = 1e-9
@@ -170,31 +203,38 @@ CLUSTER_KEY_FACTOR = 100000
 
 @dataclass(frozen=True)
 class CapBand:
-    """Grid of the chord table :func:`band_table` (step 7, narrow spread).
+    r"""Grid of the chord table :func:`band_table` (step 7, narrow spread).
+
+    Each default is checked by refining it on the test set of
+    ``scripts/direct_ring_settings.py`` (synthetic water with nine knots,
+    400 sharp and spread steps, 75 OMs): the change of the summed charge, and
+    the largest change of an OM charge among the OMs that hold at least 1e-3
+    of the brightest.
 
     Attributes
     ----------
     rows : int
-        Rows: the spread :math:`y = \\sigma/\\rho` in cap radii, log-spaced.
+        Rows: the spread :math:`y = \sigma/\rho` in cap radii, log-spaced.
+        481 rows change no OM by more than 0.008 %.
     cols : int
         Columns: the offset :math:`|x|` of the cone from the cap centre, in
-        cap radii, uniform on :math:`[0, 1 + x_o y]`.
+        cap radii, uniform on :math:`[0, 1 + x_o y]`. 4801 columns change no
+        OM by more than 0.00004 %.
     sigma_min : float
         :math:`y` of the first row; below it the chord is the sharp
-        :math:`\\sqrt{1 - x^2}`.
+        :math:`\sqrt{1 - x^2}`. 0.0025 changes no OM by more than 0.0034 %.
     sigma_max : float
         :math:`y` of the last row; above it the spread is wide (cap mean of
-        the density).
+        the density). 8 changes no OM by more than 0.003 %.
     x_over_sigmas : float
         :math:`x_o`: the row of spread :math:`y` ends :math:`x_o y` beyond the
-        cap edge, where the Gaussian tail has no weight left.
+        cap edge; the Gaussian beyond 6 :math:`\sigma` holds 1e-9 of it. 8
+        changes no OM by more than 0.00003 %.
     cells_per_sigma : float
         The semicircle is cut into cells of width ``y / cells_per_sigma``,
     cell_max : float
-        but at most ``cell_max``.
-
-    The accuracy of the table is part of the measurement of the spread ring
-    in docs/direct-ring.md ("Order 0 of elements with a spread direction").
+        but at most ``cell_max``. 32 cells per :math:`\sigma` and cells of at
+        most 0.0005 change no OM by more than 0.00002 %.
     """
     rows: int = 121
     cols: int = 1201
@@ -212,67 +252,85 @@ class CapBand:
 
 @dataclass(frozen=True)
 class RingConfig:
-    """Numerical settings of the direct ring.
+    r"""Numerical settings of the direct ring.
 
-    The measurements behind the defaults are in docs/direct-ring.md.
+    Each default is checked by refining it on the test set of
+    ``scripts/direct_ring_settings.py`` (synthetic water with nine knots,
+    400 sharp and spread steps, 75 OMs). The numbers below are the change of
+    the summed charge and the largest change of an OM charge among the OMs
+    that hold at least 1e-3 of the brightest.
 
     Attributes
     ----------
     piece_m : float
         Longest piece of a step, m (step 1): much shorter than the window
-        :math:`R/\\sin\\theta` of an OM sphere, so a piece is a point.
+        :math:`R/\sin\theta` (0.32 m for a 17-inch sphere at 42 degrees) in
+        which the cone of a point crosses the sphere. 5 mm changes the sum by
+        0.012 % and an OM by at most 0.16 %.
     end_nodes : int
         Gauss-Legendre nodes of each end piece of the wavelength interval
-        (step 5); with ``inner_nodes`` they give the charge of one step within
-        0.01 % of the exact entry integral at :math:`r \\ge 20` m
-        (docs/direct-ring.md, "Measured").
+        (step 5). 24 change an OM by at most 0.002 %.
     inner_nodes : int
-        Nodes of each inner piece, between two table knots (step 5).
+        Nodes of each inner piece, between two table knots (step 5). 8 change
+        an OM by at most 0.036 %.
     pair_tolerance_pe : float
         Pairs whose charge bound is below it are skipped, pe (step 8); the
-        skipped bounds are reported in the metadata.
+        skipped bounds are reported in the metadata. 0 (no pair skipped)
+        changes an OM by at most 0.024 %.
     table_step_nm : float
         Step of the wavelength grid of the medium and efficiency tables, nm.
+        0.0625 nm changes an OM by at most 0.0002 %.
     acceptance_nodes : int
-        Points of the acceptance table on :math:`c \\in [-1, 1]` (step 3).
+        Points of the acceptance table on :math:`c \in [-1, 1]` (step 3).
+        16001 change an OM by at most 0.00002 %.
     chunks : int
-        Fixed parts of the step range (step 9).
+        Fixed parts of the step range (step 9), at least the number of
+        threads of a machine. One chunk changes no charge to the printed
+        digits; the golden outputs of the routes are made with 16.
     spread_switch : float
-        From :math:`y = \\sigma/\\rho` = ``spread_switch`` on, the cap mean of
-        the density is its value at the cap centre (step 7).
+        From :math:`y = \sigma/\rho` = ``spread_switch`` on, the cap mean of
+        the density is its value at the cap centre (step 7). 10 changes an OM
+        by at most 0.15 %.
     spread_sigmas : float
-        The cone band of a spread step is widened by this many :math:`\\sigma`
-        (steps 2, 7).
+        The cone band of a spread step is widened by this many :math:`\sigma`
+        (steps 2, 7). 8 changes an OM by at most 0.007 %.
     spread_nodes : int
         Gauss-Legendre nodes of each piece of the partial band of a slow
-        spread step (step 7).
+        spread step (step 7). 16 change no charge to the printed digits.
     band_sigma_deg : float
-        Widest :math:`\\sigma` of the narrow case (chord table), degrees.
+        Widest :math:`\sigma` of the narrow case (chord table), degrees. The
+        two cases differ by up to 1.1 % on an OM when the switch is moved to
+        0.25 or to 1 degree.
     spread_subbands : int
-        Bands of the spectrum of the wide case (step 7); six against 48 change
-        the OM charges by at most 0.05 % (docs/direct-ring.md).
+        Bands of the spectrum of the wide case (step 7). 48 bands change the
+        sum by 0.009 % and an OM by at most 1.25 %.
     spread_dr_m : float
-        Step of the distance grid of the sub-band tables, m.
+        Step of the distance grid of the sub-band tables, m. 0.0625 m changes
+        an OM by at most 0.01 %.
     spread_r_max_m : float
         End of the distance grid, m; beyond it a spread step gives no light.
+        6000 m changes no charge to the printed digits.
     spread_subband_nodes : int
-        Gauss-Legendre nodes per piece of a sub-band between knots.
+        Gauss-Legendre nodes per piece of a sub-band between knots. 64 change
+        an OM by at most 0.00004 %.
     spread_peak_margin : float
         Factor on the largest of seven samples of the spread-cone density
-        within two :math:`\\sigma` of the cone (step 8): the samples lie at most
-        2.6 % below the peak for :math:`\\kappa` 0.5-1e5 and cone angles
-        0.05-1.4 rad (``test_sampled_peak_of_the_spread_cone_is_within_the_margin``).
+        within two :math:`\sigma` of the cone (step 8). The samples lie at
+        most 2.19 % below the peak for :math:`\kappa` 0.5-1e5 and cone angles
+        0.05-1.4 rad (``test_sampled_peak_of_the_spread_cone_is_within_the_margin``);
+        a margin of 2 changes an OM by at most 0.002 %.
     spread_shared_ratio : float
-        One angular factor serves all sub-bands when :math:`\\sigma` exceeds this
-        many widths of the cone band (step 7).
+        One angular factor serves all sub-bands when :math:`\sigma` exceeds this
+        many widths of the cone band (step 7). 1000 changes an OM by at most
+        0.08 %.
     cap_nodes : tuple of int
         Gauss-Legendre nodes in the squared cap radius (times twice as many
         azimuths) for :math:`y <` ``cap_mid_y``, below ``spread_switch`` and
-        above (0: the cap centre alone). Against a 2D quadrature of the exact
-        density: at most 0.3 % of the peak for :math:`\\sigma \\ge 3` degrees
-        (docs/direct-ring.md).
+        above (0: the cap centre alone). (24, 8, 0) changes an OM by at most
+        0.0034 %, (6, 2, 8) by at most 0.16 %.
     cap_mid_y : float
-        :math:`y` between the first two cap rules.
+        :math:`y` between the first two cap rules. 4 changes an OM by at most
+        0.0032 %.
     band : CapBand
         Grid of the chord table.
     """
@@ -317,6 +375,7 @@ class ChordTable(NamedTuple):
     values: np.ndarray     #: :math:`c(x, y)`, (rows, cols)
     y0: float              #: :math:`y` of the first row
     log_step: float        #: step of :math:`\ln y` between rows
+    x_over_sigmas: float   #: the row of spread :math:`y` runs over :math:`x \in [0, 1 + x_o y]`, this is :math:`x_o`
 
 
 class MediumOnGrid(NamedTuple):
@@ -439,23 +498,28 @@ def direct_ring(kernel: TransportKernel, source: object, time_origin_ns: ArrayLi
     config = config or RingConfig()
     began = perf_counter()
 
-    # 1. the light elements with their spectral cones and direction spread
+    # input of steps 1 and 7: the light elements, their spectral cones and direction spread
     elements = kernel._source_elements(source)
     steps = ring_steps(elements)
 
-    # 2. tables of the kernel: medium, OMs, strings, chord, sub-bands
+    # input of steps 2-7: the tables of the kernel (strings; OMs; medium, efficiency;
+    # chord table and sub-bands of a spread cone)
     tables = ring_tables(kernel, config)
 
-    # 3. the clock: one origin per OM, uniform bins
+    # input of step 6: one time origin per OM and uniform bins that hold the early light
     edges = np.asarray(relative_edges_ns, float)
     if not uniform_bins(edges):
         raise ValueError("the direct ring needs uniform time bins")
-    origins = np.ascontiguousarray(np.broadcast_to(np.asarray(time_origin_ns, float), (len(tables.pos),)))
+    reason = narrow_bins(float(edges[1] - edges[0]), kernel, tables.radius_m)
+    if reason is not None:
+        raise ValueError(f"the direct ring needs time bins no narrower than R n_g/c; these are {reason}")
+    origins = np.ascontiguousarray(np.broadcast_to(np.asarray(time_origin_ns, float), (len(tables.position_m),)))
     clock = Clock(origin_ns=origins, first_edge_ns=float(edges[0]), bin_width_ns=float(edges[1] - edges[0]),
                   bins=len(edges) - 1)
 
-    # 4-9. the ring of every piece at every OM it reaches
-    sums = order0(s=steps, t=tables, clock=clock, numerics=ring_numerics(config))
+    # steps 1-9 in the kernel: pieces, candidate OMs, cap, crossing interval, spectral
+    # integral, arrival time, spread, bounds, fixed chunks
+    sums = order0(steps=steps, tables=tables, clock=clock, numerics=ring_numerics(config))
     metadata = dict(method="direct ring: central ray times the cap of the OM sphere",
                     elements=len(elements), pairs=int(sums.pairs), om_tests=int(sums.om_tests),
                     pair_tolerance_pe=float(config.pair_tolerance_pe),
@@ -591,11 +655,76 @@ def uniform_bins(edges_ns: ArrayLike) -> bool:
     return bool(np.allclose(np.diff(edges), width, rtol=0, atol=UNIFORM_BINS_RTOL * abs(width)))
 
 
+def entry_time_ns(kernel: TransportKernel, radius_m: float) -> float:
+    r"""Longest time from the entry into an OM sphere to its centre plane, ns.
+
+    Light entering at the depth :math:`s \le R` before the centre plane
+    arrives :math:`s/v_g` early (step 6), at most :math:`R\, n_{g,max}/c`,
+    :math:`n_{g,max}` the largest group index on the wavelength grid of the
+    ring. A time bin at least this wide holds the early light in the bin
+    before (:func:`lighthit._ring_light_numba.add_to_bins`).
+
+    Parameters
+    ----------
+    kernel : lighthit.TransportKernel
+        Medium and wavelength range.
+    radius_m : float
+        :math:`R`, m.
+
+    Returns
+    -------
+    float
+        :math:`R\, n_{g,max}/c`, ns.
+
+    Example
+    -------
+    The 17-inch sphere in water of :math:`n_g \le 1.38`:
+
+    >>> round(entry_time_ns(example_kernel([[6.65, 0., 7.47]]), 0.2159), 4)
+    0.9938
+    """
+    wavelength_nm = ring_wavelengths(kernel, RingConfig().table_step_nm)
+    n_group = kernel.medium.sample(wavelength_nm)["group_index"]
+    return float(radius_m * np.max(n_group) / C_VACUUM_M_PER_NS)
+
+
+def narrow_bins(width_ns: float, kernel: TransportKernel, radius_m: float) -> str | None:
+    """Why bins of ``width_ns`` are too narrow for the ring (``None`` when they are wide enough).
+
+    Parameters
+    ----------
+    width_ns : float
+        Width of a time bin, ns.
+    kernel : lighthit.TransportKernel
+        Medium and wavelength range.
+    radius_m : float
+        Radius of the OM spheres, m.
+
+    Returns
+    -------
+    str or None
+        The reason, in words (:func:`entry_time_ns`).
+
+    Example
+    -------
+    >>> kernel = example_kernel([[6.65, 0., 7.47]])
+    >>> narrow_bins(1.0, kernel, 0.2159) is None, narrow_bins(0.5, kernel, 0.2159)[:26]
+    (True, 'time bins of 0.5 ns, below')
+    """
+    entry_ns = entry_time_ns(kernel, radius_m)
+    if width_ns < entry_ns:
+        return (f"time bins of {width_ns:g} ns, below the {entry_ns:.4f} ns light takes from the entry "
+                f"into an OM sphere to its centre plane (R n_g/c)")
+    return None
+
+
 def ring_unavailable(kernel: TransportKernel) -> str | None:
     """Why :func:`direct_ring` cannot serve ``kernel`` (``None`` when it can).
 
     The ring needs every OM to be a sphere of one radius
-    (:func:`common_sphere_radius`) and uniform time bins (:func:`uniform_bins`).
+    (:func:`common_sphere_radius`) and uniform time bins (:func:`uniform_bins`)
+    at least as wide as the time from the entry into a sphere to its centre
+    plane (:func:`narrow_bins`).
 
     Parameters
     ----------
@@ -613,11 +742,13 @@ def ring_unavailable(kernel: TransportKernel) -> str | None:
     >>> ring_unavailable(kernel) is None
     True
     """
-    if common_sphere_radius(kernel.detector) is None:
+    radius_m = common_sphere_radius(kernel.detector)
+    if radius_m is None:
         return "OMs without one common sphere radius"
-    if not uniform_bins(kernel.config.relative_time_edges_ns):
+    edges = np.asarray(kernel.config.relative_time_edges_ns, float)
+    if not uniform_bins(edges):
         return "non-uniform time bins"
-    return None
+    return narrow_bins(float(edges[1] - edges[0]), kernel, radius_m)
 
 
 def require_ring(kernel: TransportKernel) -> None:
@@ -642,8 +773,8 @@ def require_ring(kernel: TransportKernel) -> None:
     reason = ring_unavailable(kernel)
     if reason is not None:
         raise ValueError(f"order 0 is the direct ring, which needs every OM to be a sphere of "
-                         f"one radius (DetectorArray.receiver_surface) and uniform time bins; "
-                         f"this kernel has {reason}")
+                         f"one radius (DetectorArray.receiver_surface) and uniform time bins no "
+                         f"narrower than R n_g/c; this kernel has {reason}")
 
 
 # ---------------------------------------------------------------------------
@@ -674,7 +805,7 @@ def ring_tables(kernel: TransportKernel, config: RingConfig) -> Tables:
     -------
     >>> kernel = example_kernel([[6.65, 0., 7.47]])
     >>> tables = ring_tables(kernel, RingConfig())
-    >>> tables is ring_tables(kernel, RingConfig()), tables.R, float(tables.lam0), len(tables.n)
+    >>> tables is ring_tables(kernel, RingConfig()), tables.radius_m, float(tables.lambda0_nm), len(tables.n_phase)
     (True, 0.2159, 350.0, 1041)
     """
     key = (id(kernel), id(kernel.detector), id(kernel.medium), config.table_step_nm,
@@ -708,7 +839,7 @@ def build_ring_tables(kernel: TransportKernel, config: RingConfig) -> Tables:
     -------
     >>> kernel = example_kernel([[6.65, 0., 7.47]])
     >>> tables = build_ring_tables(kernel, RingConfig())
-    >>> tables.pos.tolist(), float(tables.n_max), float(tables.n_min)
+    >>> tables.position_m.tolist(), float(tables.n_phase_max), float(tables.n_phase_min)
     ([[6.65, 0.0, 7.47]], 1.35, 1.33)
     """
     detector = kernel.detector
@@ -722,19 +853,21 @@ def build_ring_tables(kernel: TransportKernel, config: RingConfig) -> Tables:
     positions = np.ascontiguousarray(detector.positions_m, float)
     strings = string_lines(detector, positions)
     return Tables(
-        pos=positions, ori=np.ascontiguousarray(detector.orientations, float),
-        area=np.ascontiguousarray(detector.effective_area_m2, float), R=radius_m,
-        n=medium.n, ng=medium.n_group, mu=medium.mu_per_m, eg=medium.efficiency_g,
-        lam0=float(lambda_nm[0]), dlam=float(config.table_step_nm), knots=medium.knots_nm,
-        acc=acceptance_table(kernel, int(config.acceptance_nodes)),
-        n_max=float(medium.n.max()), n_min=float(medium.n.min()),
-        spec_max=float(np.max(medium.efficiency_g / lambda_nm ** 2)), mu_min=float(medium.mu_per_m.min()),
-        band=chord.values, band_y0=chord.y0, band_dly=chord.log_step,
-        band_xo=float(config.band.x_over_sigmas), band_y1=float(config.band.sigma_max),
-        sub_n=bands.n, sub_vg=bands.group_speed, sub_ln0=bands.light0, sub_ln2=bands.light2,
-        sub_dr=bands.dr_m,
-        s_cx=strings.x_m, s_cy=strings.y_m, s_dev=strings.offset_m, s_start=strings.start,
-        s_count=strings.count, om_order=strings.om_order, om_z=strings.om_z_m)
+        position_m=positions, orientation=np.ascontiguousarray(detector.orientations, float),
+        area_m2=np.ascontiguousarray(detector.effective_area_m2, float), radius_m=radius_m,
+        n_phase=medium.n, n_group=medium.n_group, mu_per_m=medium.mu_per_m, efficiency_g=medium.efficiency_g,
+        lambda0_nm=float(lambda_nm[0]), step_nm=float(config.table_step_nm), knots_nm=medium.knots_nm,
+        acceptance=acceptance_table(kernel, int(config.acceptance_nodes)),
+        n_phase_max=float(medium.n.max()), n_phase_min=float(medium.n.min()),
+        efficiency_over_lambda2_max=float(np.max(medium.efficiency_g / lambda_nm ** 2)),
+        mu_min_per_m=float(medium.mu_per_m.min()),
+        chord=chord.values, chord_y0=chord.y0, chord_log_step=chord.log_step,
+        chord_x_over_sigmas=chord.x_over_sigmas, chord_y_max=float(config.band.sigma_max),
+        sub_band_n_phase=bands.n, sub_band_group_speed=bands.group_speed, sub_band_light0=bands.light0,
+        sub_band_light2=bands.light2, sub_band_dr_m=bands.dr_m,
+        string_x_m=strings.x_m, string_y_m=strings.y_m, string_offset_m=strings.offset_m,
+        string_start=strings.start, string_count=strings.count, om_order=strings.om_order,
+        om_z_m=strings.om_z_m)
 
 
 def entry_factor(x: ArrayLike) -> np.ndarray:
@@ -770,6 +903,35 @@ def entry_factor(x: ArrayLike) -> np.ndarray:
     return 2.0 / x ** 2 * ((x - 1.0) * np.exp(x) + 1.0)
 
 
+def ring_wavelengths(kernel: TransportKernel, step_nm: float) -> np.ndarray:
+    """Wavelength grid of the ring tables, nm.
+
+    Parameters
+    ----------
+    kernel : lighthit.TransportKernel
+        Its wavelength range (``config.wavelength_range_nm``, else that of the medium).
+    step_nm : float
+        Step of the grid, nm (``RingConfig.table_step_nm``).
+
+    Returns
+    -------
+    (L,) array
+        From the start of the range in steps of ``step_nm``; the last node is
+        the end of the range.
+
+    Example
+    -------
+    >>> ring_wavelengths(example_kernel([[6.65, 0., 7.47]]), 0.25)[[0, 1, -1]].tolist()
+    [350.0, 350.25, 610.0]
+    """
+    low, high = kernel.config.wavelength_range_nm or kernel.medium.wavelength_range_nm
+    step_nm = float(step_nm)
+    count = int(np.ceil((high - low) / step_nm)) + 1
+    wavelength_nm = float(low) + step_nm * np.arange(count)
+    wavelength_nm[-1] = min(wavelength_nm[-1], high)
+    return wavelength_nm
+
+
 def medium_on_grid(kernel: TransportKernel, config: RingConfig, *, radius_m: float) -> MediumOnGrid:
     """Phase and group index, attenuation and OM efficiency on the wavelength grid.
 
@@ -800,11 +962,7 @@ def medium_on_grid(kernel: TransportKernel, config: RingConfig, *, radius_m: flo
     ([350.0, 610.0], [1.35, 1.33], 0.25181)
     """
     detector, medium = kernel.detector, kernel.medium
-    low, high = kernel.config.wavelength_range_nm or medium.wavelength_range_nm
-    step_nm = float(config.table_step_nm)
-    count = int(np.ceil((high - low) / step_nm)) + 1
-    wavelength_nm = float(low) + step_nm * np.arange(count)
-    wavelength_nm[-1] = min(wavelength_nm[-1], high)
+    wavelength_nm = ring_wavelengths(kernel, config.table_step_nm)
     sample = medium.sample(wavelength_nm)
     n = np.ascontiguousarray(sample["phase_index"], float)
     if not np.all(np.diff(n) < 0):
@@ -820,7 +978,7 @@ def medium_on_grid(kernel: TransportKernel, config: RingConfig, *, radius_m: flo
         wavelength_nm=wavelength_nm, n=n,
         n_group=np.ascontiguousarray(sample["group_index"], float), mu_per_m=mu_per_m,
         efficiency_g=np.ascontiguousarray(efficiency * entry_factor(mu_per_m * radius_m)),
-        knots_nm=np.ascontiguousarray(knots[(knots > low) & (knots < high)]))
+        knots_nm=np.ascontiguousarray(knots[(knots > wavelength_nm[0]) & (knots < wavelength_nm[-1])]))
 
 
 def acceptance_table(kernel: TransportKernel, nodes: int) -> np.ndarray:
@@ -905,7 +1063,8 @@ def band_table(band: CapBand) -> ChordTable:
         lower = ndtr((edges[:-1][None, :] - x[:, None]) / y)
         table[i] = ((upper - lower) * density[None, :]).sum(axis=1)
     table.setflags(write=False)
-    return ChordTable(table, y0, float(np.log(y1 / y0) / (rows - 1)))
+    return ChordTable(values=table, y0=y0, log_step=float(np.log(y1 / y0) / (rows - 1)),
+                      x_over_sigmas=float(band.x_over_sigmas))
 
 
 def sub_band_tables(medium: MediumOnGrid, config: RingConfig) -> SubBands:
@@ -1132,27 +1291,22 @@ def ring_spectrum(tables: Tables, *, point_m: ArrayLike, direction: ArrayLike, b
     w0 = float(light_coefficient)
     w2 = -w0 / beta ** 2
     # 3. central ray and cap
-    to_centre = tables.pos[om_index] - point
-    r_m = float(np.linalg.norm(to_centre))
-    alpha = float(np.arccos(np.clip(to_centre @ direction / r_m, -1.0, 1.0)))
-    rho = float(np.arcsin(tables.R / r_m))
-    omega = 2.0 * np.pi * (1.0 - np.sqrt(1.0 - (tables.R / r_m) ** 2))
-    cosine = float(-(tables.ori[om_index] @ to_centre) / r_m)
-    prefactor = pair_prefactor(area_m2=float(tables.area[om_index]), acceptance=acceptance_at(tables.acc, cosine),
-                               r_m=r_m, rho_rad=rho, radius_m=float(tables.R))
+    r_m, alpha, rho, cosine = central_ray(centre_m=tables.position_m[om_index], point_m=point, direction=direction,
+                                          orientation=tables.orientation[om_index], radius_m=tables.radius_m)
+    omega = cap_solid_angle(r_m=r_m, radius_m=tables.radius_m)
+    prefactor = pair_prefactor(area_m2=float(tables.area_m2[om_index]),
+                               acceptance=acceptance_at(tables.acceptance, cosine), r_m=r_m, rho_rad=rho,
+                               radius_m=float(tables.radius_m))
     # 4. crossing interval
-    alpha_high = min(alpha + rho, 0.5 * np.pi - GRAZING_MARGIN_RAD)
-    lambda_a = wavelength_of_phase_index(n_table=tables.n, lambda0_nm=tables.lam0, step_nm=tables.dlam,
-                                         n=1.0 / (beta * np.cos(alpha_high)))
-    lambda_b = wavelength_of_phase_index(n_table=tables.n, lambda0_nm=tables.lam0, step_nm=tables.dlam,
-                                         n=1.0 / (beta * np.cos(max(alpha - rho, 0.0))))
+    lambda_a, lambda_b = crossing_interval(n_table=tables.n_phase, lambda0_nm=tables.lambda0_nm,
+                                           step_nm=tables.step_nm, alpha_rad=alpha, rho_rad=rho, beta=beta)
     # 5-6. integrand and arrival time on the grid
     grid = np.linspace(lambda_a, lambda_b, wavelengths) if lambda_b > lambda_a else np.empty(0)
     charge_per_nm, arrival_ns, theta = np.zeros(len(grid)), np.zeros(len(grid)), np.zeros(len(grid))
     for i, lambda_nm in enumerate(grid):
-        crosses, light, group_speed = sharp_ring_light(lambda_nm=lambda_nm, r_m=r_m, alpha=alpha, rho=rho,
-                                                       beta=beta, w0=w0, w2=w2, t=tables)
-        n = np.interp(lambda_nm, tables.lam0 + tables.dlam * np.arange(len(tables.n)), tables.n)
+        crosses, light, group_speed = sharp_ring_light(lambda_nm=lambda_nm, r_m=r_m, alpha_rad=alpha, rho_rad=rho,
+                                                       beta=beta, w0=w0, w2=w2, tables=tables)
+        n = np.interp(lambda_nm, tables.lambda0_nm + tables.step_nm * np.arange(len(tables.n_phase)), tables.n_phase)
         theta[i] = np.arccos(min(1.0 / (beta * n), 1.0))
         if crosses:
             charge_per_nm[i] = light * prefactor
@@ -1160,6 +1314,69 @@ def ring_spectrum(tables: Tables, *, point_m: ArrayLike, direction: ArrayLike, b
     return RingSpectrum(r_m=r_m, alpha_rad=alpha, rho_rad=rho, omega_sr=float(omega), prefactor=float(prefactor),
                         lambda_a_nm=float(lambda_a), lambda_b_nm=float(lambda_b), wavelength_nm=grid,
                         cone_angle_rad=theta, charge_per_nm=charge_per_nm, arrival_ns=arrival_ns)
+
+
+def central_ray_charge(tables: Tables, *, point_m: ArrayLike, direction: ArrayLike, beta: float, om_index: int,
+                       light_coefficient: float = 1.0) -> float:
+    r"""The far limit of the sharp ring of one point emitter at one OM (step 5), pe.
+
+    .. math::
+        Q_\infty = \frac{dN}{d\Omega}(\alpha)\, \frac{A\, a\, \varepsilon\, g\, e^{-\mu_t r}}{r^2},
+        \qquad \frac{dN}{d\Omega} = \frac{S(\lambda^*)}{2\pi\, |d\cos\theta/d\lambda|},
+        \qquad \theta(\lambda^*) = \alpha,
+
+    with :math:`|d\cos\theta/d\lambda| = |dn/d\lambda|/(\beta n^2)` from the
+    cell of the phase-index table at :math:`\lambda^*`. The ring tends to it
+    for :math:`\rho \to 0` (``test_far_step_is_the_central_ray``).
+
+    Parameters
+    ----------
+    tables : Tables
+        Tables of the kernel (:func:`ring_tables`).
+    point_m : (3,) array
+        Emission point, m.
+    direction : (3,) array
+        Unit direction of the step.
+    beta : float
+        Velocity, v/c.
+    om_index : int
+        The OM.
+    light_coefficient : float
+        :math:`w_0`, nm, with :math:`w_2 = -w_0/\beta^2`; 1 gives the charge per unit :math:`w_0`.
+
+    Returns
+    -------
+    float
+        :math:`Q_\infty`; 0 when the central ray is off the cone band.
+
+    Example
+    -------
+    The step and OM of :func:`direct_ring`, 10 m away: the cap (1.24 degrees)
+    is wider than the cone band (0.96 degrees), and the ring, 0.008456 pe,
+    stays below the far limit:
+
+    >>> tables = ring_tables(example_kernel([[6.65, 0., 7.47]]), RingConfig())
+    >>> round(central_ray_charge(tables, point_m=np.zeros(3), direction=np.array([0., 0., 1.]), beta=1.0,
+    ...                          om_index=0, light_coefficient=1e4), 6)
+    0.015325
+    """
+    ray = central_ray(centre_m=tables.position_m[om_index], point_m=np.asarray(point_m, float),
+                      direction=np.asarray(direction, float), orientation=tables.orientation[om_index],
+                      radius_m=tables.radius_m)
+    n_star = 1.0 / (beta * np.cos(ray.alpha_rad))
+    if not tables.n_phase_min <= n_star <= tables.n_phase_max:
+        return 0.0
+    grid_nm = tables.lambda0_nm + tables.step_nm * np.arange(len(tables.n_phase))
+    lambda_star = float(np.interp(n_star, tables.n_phase[::-1], grid_nm[::-1]))
+    cell = min(int((lambda_star - tables.lambda0_nm) / tables.step_nm), len(tables.n_phase) - 2)
+    slope = (tables.n_phase[cell + 1] - tables.n_phase[cell]) / tables.step_nm
+    per_sr = (light_coefficient * (1.0 - 1.0 / (beta * n_star) ** 2) / lambda_star ** 2
+              / (2.0 * np.pi * abs(slope) / (beta * n_star ** 2)))
+    efficiency_g = float(np.interp(lambda_star, grid_nm, tables.efficiency_g))
+    mu_per_m = float(np.interp(lambda_star, grid_nm, tables.mu_per_m))
+    acceptance = acceptance_at(tables.acceptance, ray.cosine)
+    return float(per_sr * tables.area_m2[om_index] * acceptance * efficiency_g * np.exp(-mu_per_m * ray.r_m)
+                 / ray.r_m ** 2)
 
 
 # ---------------------------------------------------------------------------
@@ -1213,15 +1430,15 @@ def example_kernel(positions_m: ArrayLike, orientations: ArrayLike | None = None
         orientations = np.tile([0.0, 0.0, -1.0], (len(positions), 1))
     if edges_ns is None:
         edges_ns = np.arange(0.0, 100.0, 1.0)
-    water = SpectralMedium(EXAMPLE_WATER["wavelength_nm"], EXAMPLE_WATER["absorption_per_m"],
-                           EXAMPLE_WATER["scattering_per_m"], EXAMPLE_WATER["phase_index"],
-                           EXAMPLE_WATER["group_index"], g=EXAMPLE_WATER["g"])
-    oms = DetectorArray(positions, np.asarray(orientations, float), EXAMPLE_OM["area_m2"],
-                        lambda cosine: np.ones_like(np.asarray(cosine, float)),
-                        lambda wavelength: np.full(len(wavelength), EXAMPLE_OM["efficiency"]),
+    water = SpectralMedium(**EXAMPLE_WATER)
+    oms = DetectorArray(positions_m=positions, orientations=np.asarray(orientations, float),
+                        effective_area_m2=EXAMPLE_OM["area_m2"],
+                        angular_acceptance=lambda cosine: np.ones_like(np.asarray(cosine, float)),
+                        spectral_efficiency=lambda wavelength: np.full(len(wavelength), EXAMPLE_OM["efficiency"]),
                         identifiers=identifiers or {}, receiver_surface=SphereSurface(EXAMPLE_OM["radius_m"]))
-    return TransportKernel(water, oms, KernelConfig(omega_per_ns=np.array([0.0]), acceptance_degree=6,
-                                                    relative_time_edges_ns=np.asarray(edges_ns, float)))
+    config = KernelConfig(omega_per_ns=np.array([0.0]), acceptance_degree=6,
+                          relative_time_edges_ns=np.asarray(edges_ns, float))
+    return TransportKernel(medium=water, detector=oms, config=config)
 
 
 def example_step(point_m: ArrayLike = (0.0, 0.0, 0.0), direction: ArrayLike = (0.0, 0.0, 1.0),

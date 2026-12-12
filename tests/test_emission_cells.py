@@ -1,4 +1,7 @@
-"""Analytic cases of lighthit.emission_cells: a cell of identical steps, light conservation."""
+"""Analytic cases of lighthit.emission_cells: a cell of identical steps, light conservation,
+the spread inside a step."""
+from dataclasses import replace
+
 import numpy as np
 import pytest
 
@@ -152,3 +155,51 @@ def test_cells_with_enough_light_are_kept_at_the_finest_level():
     assigned = assign_cells(light, keys, cells=cells, numbering=cell_index)
     assert assigned.per_level == [2, 1]
     assert assigned.cell.tolist() == [0, 1, 2]
+
+
+# ---------------------------------------------------------------------------
+# Cells of synthetic and spread steps, the default of the shower route
+# ---------------------------------------------------------------------------
+
+def test_cells_keep_the_spectrum_and_mean_direction():
+    shower = SyntheticShower.gaussian(SourcePose([0., 0., 0.], [0.3, 0.2, 0.93], 0.),
+                                      charged_track_length_m=200., elements=4000, seed=7)
+    e = shower.elements
+    merged, info = merge(e, EmissionCells(min_fraction=1e-3))
+    assert info["cells"] < len(e) and sum(info["per_level"]) == info["cells"]
+    np.testing.assert_allclose(merged.coefficient0.sum(), e.coefficient0.sum(), rtol=1e-12)
+    np.testing.assert_allclose(merged.coefficient2.sum(), e.coefficient2.sum(), rtol=1e-12)
+    mean = lambda x: np.sum(x.coefficient0[:, None] * x.direction, axis=0) / x.coefficient0.sum()
+    np.testing.assert_allclose(mean(merged), mean(e), atol=1e-3)
+
+
+def test_cells_are_the_default():
+    from lighthit.shower import ShowerConfig
+    assert ShowerConfig().cells == EmissionCells()
+    assert ShowerConfig(cells=None).cells is None
+
+
+def test_cells_carry_the_spread_inside_the_steps():
+    """One step whose chord is shorter than its path: the stencil of its cell holds the
+    von Mises-Fisher moments of the spread (mean r' d, transverse second moment r'/kappa)."""
+    from lighthit.g4_source import STEP_SPREAD
+    d = np.array([[0.3, -0.2, 0.93]]) / np.linalg.norm([0.3, -0.2, 0.93])
+    ratio = np.array([0.97])
+    step = SpectralLightElements(np.zeros((1, 3)), d, np.array([0.01]), np.array([1.0]),
+                                 np.array([-1.0]), np.array([1.0]), np.zeros(1),
+                                 np.array([0.0334]), np.zeros(1, np.int64), np.zeros(1, np.int64),
+                                 1.35, None, "spectral", STEP_SPREAD.kappa(ratio))
+    b = moments(STEP_SPREAD.kappa(ratio))[1][0]
+    for merged, _ in (merge(step, EmissionCells(min_fraction=1e-9)),
+                      merge_sums(cell_sums(step), EmissionCells(min_fraction=1e-9))):
+        assert len(merged) == 4
+        assert merged.coefficient0.sum() == pytest.approx(1.0, rel=1e-14)
+        mean = (merged.coefficient0[:, None] * merged.direction).sum(0)
+        np.testing.assert_allclose(mean / np.linalg.norm(mean), d[0], atol=1e-12)
+        e1 = np.cross(d[0], [1.0, 0, 0]); e1 /= np.linalg.norm(e1)
+        second = (merged.coefficient0 * (merged.direction @ e1) ** 2).sum()
+        # the stencil directions are normalised: their transverse moment is 2b/(1 + 2b) per axis
+        assert second == pytest.approx(b / (1 + 2 * b), rel=1e-7)
+    # a sharp step stays one element
+    straight = replace(step, direction_kappa=None)
+    assert len(merge(straight, EmissionCells(min_fraction=1e-9))[0]) == 1
