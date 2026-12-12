@@ -51,6 +51,8 @@ LAYERS: dict[str, list[str]] = {
                "receiver_first_rows", "receiver_first_atlas", "receiver_first_adaptive",
                "receiver_first_spectral", "receiver_geometry", "_receiver_geometry_lookup",
                "_receiver_geometry_fold", "receiver_segment", "receiver_prompt"],
+    "muon": ["muon.point_ge2_blas", "muon.positive_fluence", "muon.angular_preview", "muon.preview",
+             "muon.adaptive_screen"],
 }
 
 
