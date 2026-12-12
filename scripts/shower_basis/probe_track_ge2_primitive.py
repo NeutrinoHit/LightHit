@@ -13,8 +13,91 @@ from lighthit.constants import C_VACUUM_M_PER_NS
 from numpy.polynomial.legendre import leggauss
 
 
+class MiniAtlas:
+    """Rows of a few radii at one beta and clock, kept in one file (the probe of the disk atlas).
+
+    Rows come from ``build_track_ge2_orientation_row`` on common edges; a
+    query mixes three rows by Lagrange weights in rho, like
+    ``DiskTrackGe2Atlas.segment`` but with the infinite-track front
+    ``exp(i omega phi (rho - rho_r))`` and no normalisation.
+    """
+    SCHEMA = "track-ge2-mini-atlas-v1"
+
+    def __init__(self, impact_nodes_m, rows, omega_per_ns, front_ns_per_m, metadata=None):
+        self.impact_nodes_m = np.asarray(impact_nodes_m, float)
+        self.rows = list(rows)
+        self.omega_per_ns = np.asarray(omega_per_ns, float)
+        self.front_ns_per_m = float(front_ns_per_m)
+        self.metadata = dict(metadata or {})
+
+    @classmethod
+    def build(cls, factory, impact_nodes_m, edges_m, omega_per_ns, *, order, clock_ns_per_m, front_ns_per_m):
+        """One row per radius from ``factory(rho, looks)``."""
+        from lighthit.muon.track_ge2_primitive import build_track_ge2_orientation_row, orientation_basis_looks
+        looks = orientation_basis_looks()
+        rows = [build_track_ge2_orientation_row(factory(float(rho), looks), np.asarray(edges_m, float), omega_per_ns,
+                                                order=order, clock_ns_per_m=clock_ns_per_m)
+                for rho in impact_nodes_m]
+        return cls(impact_nodes_m, rows, omega_per_ns, front_ns_per_m)
+
+    @staticmethod
+    def row(edges_m, integrated_coefficients, prefix, omega_per_ns, clock_ns_per_m):
+        """A stored row as a SegmentPrimitive."""
+        from lighthit.muon.track_ge2_primitive import SegmentPrimitive
+        return SegmentPrimitive(edges_m=edges_m, integrated_coefficients=integrated_coefficients, prefix=prefix,
+                                omega_per_ns=np.tile(omega_per_ns, 10), clock_ns_per_m=clock_ns_per_m)
+
+    def save(self, path):
+        """All rows in one npz with the metadata as JSON."""
+        from lighthit.muon.track_ge2_primitive import orientation_basis_looks
+        np.savez_compressed(path, schema=self.SCHEMA, impact_nodes_m=self.impact_nodes_m, edges_m=self.rows[0].edges_m,
+                            integrated_coefficients=np.stack([r.integrated_coefficients for r in self.rows]),
+                            prefix=np.stack([r.prefix for r in self.rows]), basis_looks=orientation_basis_looks(),
+                            omega_per_ns=self.omega_per_ns, clock_ns_per_m=self.rows[0].clock_ns_per_m,
+                            front_ns_per_m=self.front_ns_per_m, metadata=json.dumps(self.metadata))
+
+    @classmethod
+    def load(cls, path):
+        """Read a file of :meth:`save`."""
+        with np.load(path, allow_pickle=False) as data:
+            if str(data["schema"]) != cls.SCHEMA:
+                raise ValueError("unsupported atlas schema")
+            omega = data["omega_per_ns"].copy()
+            clock = float(data["clock_ns_per_m"])
+            rows = [cls.row(data["edges_m"].copy(), c.copy(), p.copy(), omega, clock)
+                    for c, p in zip(data["integrated_coefficients"], data["prefix"])]
+            return cls(data["impact_nodes_m"].copy(), rows, omega, float(data["front_ns_per_m"]),
+                       json.loads(str(data["metadata"])))
+
+    def segment(self, impact_m, look, u_start_m, u_end_m, *, closest_time_ns=0., coefficient0_per_m=1.,
+                alignment="raw"):
+        """Spectrum of a piece: 'raw', 'front' (front phase) or 'scaled' (front phase and u rho_r/rho)."""
+        from lighthit.muon.track_ge2_atlas import row_bracket
+        from lighthit.muon.track_ge2_primitive import look_polynomials
+        rho = float(impact_m)
+        if not self.impact_nodes_m[0] <= rho <= self.impact_nodes_m[-1]:
+            raise ValueError("impact outside atlas")
+        if alignment not in ("raw", "front", "scaled"):
+            raise ValueError("unknown interpolation alignment")
+        a, b = np.broadcast_arrays(np.asarray(u_start_m, float), np.asarray(u_end_m, float))
+        bracket = row_bracket(self.impact_nodes_m, rho)
+        angular = look_polynomials(np.asarray(look, float))
+        result = np.zeros(a.shape + (len(self.omega_per_ns),), complex)
+        for index, node, weight in zip(bracket.rows, bracket.nodes_m, bracket.weights):
+            row = self.rows[index]
+            scale = node / rho if alignment == "scaled" else 1.
+            basis = (row.primitive(a * scale) - row.primitive(b * scale)).reshape(a.shape + (10, len(self.omega_per_ns)))
+            value = np.einsum("...af,a->...f", basis, angular)
+            if alignment != "raw":
+                value *= np.exp(1j * self.omega_per_ns * self.front_ns_per_m * (rho - node))
+            result += weight * value
+        return (result * np.asarray(coefficient0_per_m)[..., None]
+                * np.exp(1j * np.asarray(closest_time_ns)[..., None] * self.omega_per_ns))
+
+
+
 def probe_mini_atlas(args,factory,omega,clock,real_look,a,b,coefficient,sample,optics_metadata):
-    from lighthit.muon.track_ge2_primitive import TrackGe2MiniAtlas,SegmentPrimitive
+    from lighthit.muon.track_ge2_primitive import SegmentPrimitive,look_polynomials,orientation_basis_looks
     from lighthit.readout import inverse_bins
     from scipy.interpolate import CubicSpline
     impacts=np.asarray(args.impact_nodes,float)
@@ -30,17 +113,16 @@ def probe_mini_atlas(args,factory,omega,clock,real_look,a,b,coefficient,sample,o
         old_nodes=zz['impact_nodes_m'];new_nodes=np.setdiff1d(impacts,old_nodes)
         if len(new_nodes)==1:raise ValueError('this probe refines at least two new impact rows')
         if len(new_nodes):
-            atlas=TrackGe2MiniAtlas.build(factory,new_nodes,edges,omega,order=args.order,clock_ns_per_m=clock,front_ns_per_m=front)
+            atlas=MiniAtlas.build(factory,new_nodes,edges,omega,order=args.order,clock_ns_per_m=clock,front_ns_per_m=front)
             rows=dict(zip(new_nodes,atlas.rows))
         else:
-            from lighthit.muon.track_ge2_primitive import look_polynomials
-            atlas=TrackGe2MiniAtlas(impacts,[],zz['basis_looks'],np.linalg.inv(look_polynomials(zz['basis_looks'])),omega,front)
+            atlas=MiniAtlas(impacts,[],omega,front)
             rows={}
         for i,rho in enumerate(old_nodes):
-            rows[rho]=SegmentPrimitive(edges,zz['integrated_coefficients'][i],zz['prefix'][i],np.tile(omega,10),clock,{})
+            rows[rho]=MiniAtlas.row(edges,zz['integrated_coefficients'][i],zz['prefix'][i],omega,clock)
         atlas.impact_nodes_m=impacts;atlas.rows=[rows[rho] for rho in impacts]
     else:
-        atlas=TrackGe2MiniAtlas.build(factory,impacts,edges,omega,order=args.order,
+        atlas=MiniAtlas.build(factory,impacts,edges,omega,order=args.order,
              clock_ns_per_m=clock,front_ns_per_m=front)
     build_cpu=process_time()-cpu;build_wall=perf_counter()-wall
     output_omega=np.linspace(0,omega[-1],321);time_edges=np.arange(-60.,745.,5.)
@@ -70,8 +152,8 @@ def probe_mini_atlas(args,factory,omega,clock,real_look,a,b,coefficient,sample,o
     wall=perf_counter();cpu=process_time();atlas.segment(27.5,real_look,aa,bb,alignment='scaled')
     query_cpu=process_time()-cpu;query_wall=perf_counter()-wall
     report=dict(kind='reusable3impact10orientationmoment>=2mini-atlas',energy_GeV=args.energy,om_index=args.om_index,
-       impact_nodes_m=impacts.tolist(),basis_looks=atlas.basis_looks.tolist(),
-       orientation_matrix_condition=float(np.linalg.cond(atlas.inverse_orientation_matrix)),
+       impact_nodes_m=impacts.tolist(),basis_looks=orientation_basis_looks().tolist(),
+       orientation_matrix_condition=float(np.linalg.cond(np.linalg.inv(look_polynomials(orientation_basis_looks())))),
        offline_cpu_seconds=build_cpu,offline_wall_seconds=build_wall,reused_atlas=str(args.reuse_atlas) if args.reuse_atlas else None,
        memory_bytes=int(sum(row.prefix.nbytes+row.integrated_coefficients.nbytes for row in atlas.rows)),
        query_count=1000,query_cpu_seconds=query_cpu,query_wall_seconds=query_wall,
@@ -87,10 +169,10 @@ def probe_mini_atlas(args,factory,omega,clock,real_look,a,b,coefficient,sample,o
 
 
 def probe_primary_atlas(args,bundle,model,pieces,lam,w,sample):
-    from lighthit.muon.track_ge2_primitive import TrackGe2MiniAtlas,cone_point_evaluator
+    from lighthit.muon.track_ge2_primitive import cone_point_evaluator
     from lighthit.readout import inverse_bins
     from scipy.interpolate import CubicSpline
-    atlas=TrackGe2MiniAtlas.load(args.primary_atlas)
+    atlas=MiniAtlas.load(args.primary_atlas)
     if atlas.metadata['model_fingerprint']!=model.fingerprint:raise ValueError('atlas/model mismatch')
     omega=bundle['omega'];position=model.detector.positions_m[args.om_index]
     global_look=-model.detector.orientations[args.om_index]

@@ -13,7 +13,6 @@ include src/lighthit/assets/vendor/three.LICENSE
 prune src/lighthit/experimental
 include src/lighthit/experimental/__init__.py
 include src/lighthit/experimental/plane_parallel.py
-include src/lighthit/experimental/spectral_response_basis.py
 include src/lighthit/experimental/stationary_modes.py
 prune docs
 prune research

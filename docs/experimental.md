@@ -11,10 +11,10 @@ No default route imports a module of this package with default settings
 module imports and every test of it passes.
 
 **Shipped in the wheel** (`packaging_filter.REQUIRED_EXPERIMENTAL`, same list in
-`MANIFEST.in`): `__init__`, `spectral_response_basis` (needed by the muon
-route's table builders) and, since 0.3.0a8, the P_N eigenmode references
+`MANIFEST.in`): `__init__` and, since 0.3.0a8, the P_N eigenmode references
 `stationary_modes` and `plane_parallel`. Everything else exists only in the
-repository.
+repository. The learned wavelength cubature of the muon route, formerly
+`spectral_response_basis` here, is `lighthit.muon.response_cubature`.
 
 ## Modules
 
@@ -27,7 +27,6 @@ repository.
 | `stationary_modes` | stationary P_N eigenmode check of charge and current for a flash | reference, tested, shipped | test_stationary_modes |
 | `plane_parallel` | the same P_N eigenmodes for a collimated plane source in an infinite medium: unscattered beam, E_d, E_u, E_0, radiance, K_d, K_inf (below) | reference, tested, shipped | test_plane_parallel |
 | `directional_reference` | slow independent references of the directional kernel | reference, tested | test_directional |
-| `spectral_response_basis` | positive empirical wavelength cubature | used to build the beta < 1 order-1 table of the muon route (the learned cubature behind `primary_first_beta`); no runtime caller | test_spectral_response_basis |
 
 ## `plane_parallel`: a collimated beam in an infinite medium
 

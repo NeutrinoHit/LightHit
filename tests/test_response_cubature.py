@@ -2,7 +2,7 @@
 import numpy as np
 import pytest
 from lighthit.model import WavelengthQuadrature
-from lighthit.experimental.spectral_response_basis import fit_response_cubature,evaluate_cubature
+from lighthit.muon.response_cubature import fit_response_cubature,evaluate_cubature
 
 
 def test_positive_cubature_integrates_low_rank_family_and_held_out_features():

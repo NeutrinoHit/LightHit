@@ -107,7 +107,7 @@ class MuonTransport:
             from .ge2_charge_beta_atlas import Ge2ChargeBetaAtlas
             from .positive_fluence import PositiveFluenceAtlas
             from .track_first_atlas import TrackFirstAtlasStore
-            from .track_ge2_primitive import DiskTrackGe2Atlas
+            from .track_ge2_atlas import DiskTrackGe2Atlas
             data = self.data
             first = TrackFirstAtlasStore(data.primary_first_atlas)
             ge2 = DiskTrackGe2Atlas(data.primary_ge2_atlas)
@@ -117,7 +117,7 @@ class MuonTransport:
             if proposal is not None:check_atlas_optics(proposal,self.kernel,selection_only=True)
             from .first_time_beta import FirstTimeBetaAtlas
             time_beta=None if data.primary_first_time_beta is None else FirstTimeBetaAtlas(data.primary_first_time_beta)
-            from ..experimental.spectral_response_basis import ResponseCubature
+            from .response_cubature import ResponseCubature
             cubature=None if data.primary_first_cubature is None else ResponseCubature.load(data.primary_first_cubature)
             if cubature is not None:cubature.validate_optics(self.kernel,recorded_contract=first.metadata)
             self._tables = dict(

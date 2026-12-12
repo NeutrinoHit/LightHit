@@ -1,45 +1,55 @@
-"""Q1 shape interpolation preserves an analytic spectrum/geometry family."""
-import hashlib,json
-from types import SimpleNamespace
+"""Order-1 charge of slow pieces: exact yield, a line in s, exact at beta = 1, refused outside."""
 import numpy as np
 import pytest
-from lighthit.muon.first_charge_beta_atlas import FirstChargeBetaAtlas
-from lighthit.muon.track_first_atlas import orientation_nodes
+
+from lighthit.muon.first_charge_beta_atlas import FirstChargeBetaAtlas, example_first_beta_atlas, yield_ratio
 
 
-def analytic_model(tmp_path):
-    (tmp_path/'manifest.json').write_text('synthetic optical test')
-    radii=np.array([3.,5.,8.,12.]);x=np.array([-8.5,-4.,0.,1.,2.,4.,8.5])
-    _,powers,_=orientation_nodes();left=np.zeros((4,7,10));right=np.zeros_like(left)
-    amplitude=np.exp(-.1*radii-.002*radii**2)
-    left[:,:,0]=amplitude[:,None]*(x-x[0]);right[:,:,0]=amplitude[:,None]*(x[-1]-x)
-    base=SimpleNamespace(directory=tmp_path,radii_m=radii,x_edges=x,powers=powers,
-        charge_left=left,charge_right=right,validate_kernel=lambda k:True)
-    metadata=dict(base_manifest_sha256=hashlib.sha256((tmp_path/'manifest.json').read_bytes()).hexdigest(),
-        beta_min=.999,minimum_span_over_rho=.05,yield_slope=.8,synthetic_validation_passed=True)
-    path=tmp_path/'beta.npz';np.savez(path,schema='lighthit/first-charge-beta/1',metadata=json.dumps(metadata),
-        left=.2*left,right=.2*right)
-    return FirstChargeBetaAtlas(path,base),amplitude
+def closed_form(rho, beta, density):
+    """Charge of [-rho, 2 rho] in example_first_beta_atlas: 3 A(rho) r(s) (1 + 0.2 s) c_0'."""
+    s = 1 / beta**2 - 1
+    return density * np.exp(-.1 * rho - .002 * rho**2) * 3 * yield_ratio(beta, .8) * (1 + .2 * s)
 
 
-def test_log_radial_interpolation_and_beta_shape_match_analytic_family(tmp_path):
-    model,_=analytic_model(tmp_path)
-    rho=np.array([4.,7.,10.]);beta=np.array([1.,.9999,.999]);lo=-rho;hi=2*rho;density=np.array([1.,2.,3.])
-    look=np.array([[0.,0.,1.],[.6,0.,.8],[0.,0.,-1.]])
-    s=1/beta**2-1
-    expected=density*np.exp(-.1*rho-.002*rho**2)*3*(1-.8*s)*(1+.2*s)
-    np.testing.assert_allclose(model.query_charge_many(rho,look,lo,hi,beta,coefficient0_per_m=density),expected,rtol=1e-12)
-    assert model.supports(4.,.999,-4.,8.)
-    assert not model.supports(4.,.998,-4.,8.)
-    assert not model.supports(4.,1.,0.,.01)
-    with pytest.raises(ValueError,match='narrower'):
-        model.query_charge_many([4.],[[0.,0.,1.]],[0.],[.01],[1.])
-    with pytest.raises(ValueError,match='beta outside'):
-        model.query_charge_many([4.],[[0.,0.,1.]],[0.],[1.],[.99])
+def test_beta_one_gives_no_correction(tmp_path):
+    """At s = 0 the mode drops out: any mode gives the base charge, bit for bit."""
+    import json
+    model = example_first_beta_atlas(tmp_path)
+    rng = np.random.default_rng(3)
+    with np.load(tmp_path / 'beta.npz') as data:
+        np.savez(tmp_path / 'other.npz', schema=data['schema'], metadata=data['metadata'],
+                 left=rng.normal(size=data['left'].shape), right=rng.normal(size=data['right'].shape))
+    other = FirstChargeBetaAtlas(tmp_path / 'other.npz', model.base)
+    args = (np.array([4., 7.]), np.array([[0., 0., 1.], [.6, 0., .8]]), np.array([-4., -7.]), np.array([8., 14.]),
+            np.ones(2))
+    np.testing.assert_array_equal(other.query_charge_many(*args), model.query_charge_many(*args))
+    assert json.loads(str(np.load(tmp_path / 'other.npz')['metadata']))['anchor'] == .999
+
+
+def test_mode_follows_the_closed_form_at_two_betas_and_the_anchor(tmp_path):
+    model = example_first_beta_atlas(tmp_path)
+    rho = np.array([4., 7., 10., 7.])
+    beta = np.array([1., .9999, .9995, .999])
+    density = np.array([1., 2., 3., 1.])
+    look = np.array([[0., 0., 1.], [.6, 0., .8], [0., 0., -1.], [.6, 0., .8]])
+    np.testing.assert_allclose(model.query_charge_many(rho, look, -rho, 2 * rho, beta, coefficient0_per_m=density),
+                               closed_form(rho, beta, density), rtol=1e-12)
+
+
+def test_outside_the_range_is_refused(tmp_path):
+    model = example_first_beta_atlas(tmp_path)
+    assert model.supports_many(np.array([4., 4., 4., 2.]), np.array([.999, .998, 1., 1.]), np.array([-4., -4., 0., -2.]),
+                               np.array([8., 8., .01, 4.])).tolist() == [True, False, False, False]
+    with pytest.raises(ValueError, match='narrower'):
+        model.query_charge_many(np.array([4.]), np.array([[0., 0., 1.]]), np.array([0.]), np.array([.01]),
+                                np.array([1.]))
+    with pytest.raises(ValueError, match='beta outside'):
+        model.query_charge_many(np.array([4.]), np.array([[0., 0., 1.]]), np.array([0.]), np.array([1.]),
+                                np.array([.99]))
 
 
 def test_changed_base_rejected(tmp_path):
-    model,_=analytic_model(tmp_path)
-    (tmp_path/'manifest.json').write_text('different optical test')
-    with pytest.raises(ValueError,match='another base'):
-        FirstChargeBetaAtlas(tmp_path/'beta.npz',model.base)
+    model = example_first_beta_atlas(tmp_path)
+    (tmp_path / 'manifest.json').write_text('different optical test')
+    with pytest.raises(ValueError, match='another base'):
+        FirstChargeBetaAtlas(tmp_path / 'beta.npz', model.base)

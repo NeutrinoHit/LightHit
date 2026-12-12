@@ -3,7 +3,7 @@ r"""Compiled queries of many pieces in the atlases of the primary muon.
 Why
 ---
 The route asks the order-1 atlas (:mod:`lighthit.muon.track_first_atlas`)
-and the order :math:`\ge 2` atlas (:mod:`lighthit.muon.track_ge2_primitive`)
+and the order :math:`\ge 2` atlas (:mod:`lighthit.muon.track_ge2_atlas`)
 for many (piece, OM) pairs per muon. A Python call per pair costs
 more than the arithmetic; these kernels repeat, pair by pair, the arithmetic
 of the scalar query they replace on the tables of one radial bracket. A pair
@@ -13,7 +13,7 @@ raising, so the caller can send it to its direct fallback.
 Notation
 --------
 As in :mod:`lighthit.muon.track_first_atlas` (order 1) and
-:mod:`lighthit.muon.track_ge2_primitive` (order :math:`\ge 2`):
+:mod:`lighthit.muon.track_ge2_atlas` (order :math:`\ge 2`):
 
 =========================  ===================================  ==========
 symbol                     name in the code                     unit
@@ -41,7 +41,7 @@ Method
   (``tests/test_atlas_batch.py`` compares them pair by pair).
 * :func:`ge2_bracket`: the order :math:`\ge 2` spectrum of every pair from
   three radial rows; the scalar reference is
-  ``DiskTrackGe2Atlas.segment`` (same test).
+  :meth:`lighthit.muon.track_ge2_atlas.DiskTrackGe2Atlas.segment` (same test).
 """
 import math
 

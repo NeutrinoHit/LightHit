@@ -61,3 +61,16 @@ def test_quadratic_cone_keeps_two_modes_and_exact_beta_one():
 def test_quadratic_cone_rejects_unsupported_intervals(beta_min):
     with pytest.raises(ValueError,match='above-threshold'):
         cone_beta_quadratic([480.],[1.35],32,beta_min)
+
+
+def test_cone_modes_agree_with_the_cone_of_the_point_response():
+    """h(0) of the series and the parabola at delta_max/2 equal cone_harmonics of track_ge2_primitive."""
+    from lighthit.muon.track_ge2_primitive import cone_harmonics
+    wave = np.array([370., 480., 550.])
+    n = np.array([1.36, 1.35, 1.34])
+    np.testing.assert_allclose(cone_beta_taylor(wave, n, 8)[0], cone_harmonics(wave, n, beta=1., degree=8),
+                               rtol=1e-13)
+    modes = cone_beta_quadratic(wave, n, 8, .99)
+    half = (1 / .99 - 1) / 2
+    np.testing.assert_allclose(modes[0] + half * modes[1] + half**2 * modes[2],
+                               cone_harmonics(wave, n, beta=1 / (1 + half), degree=8), rtol=1e-11, atol=1e-21)

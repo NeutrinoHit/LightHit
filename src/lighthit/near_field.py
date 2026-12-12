@@ -27,7 +27,7 @@ import warnings
 import numpy as np
 from numba import njit, prange
 
-from .muon.track_ge2_primitive import _cone_many_looks
+from .muon.track_ge2_primitive import cone_many_looks
 
 
 @dataclass
@@ -112,7 +112,7 @@ def near_field_ge2(kernel, source, bundle, *, time_origin_ns, radius_m=None,
     on the kernel's frequencies, flight-referenced); ``radius_m`` defaults to
     its radial minimum. ``time_origin_ns`` is the per-OM clock of the
     response the result is added to. All portions are evaluated in one
-    parallel pass (``_cone_many_looks`` of the muon primitive per portion).
+    parallel pass (``cone_many_looks`` of the muon primitive per portion).
     """
     from ._directional_numba import wigner_start_norms
     low = float(np.exp(bundle["log_r"][0]))
@@ -251,9 +251,11 @@ def _portions_numba(impact, looks, harmonics, area, u, w, first, clock, closest,
     out = np.zeros((count, len(omega)), np.complex128)
     for k in prange(count):
         points = u[first[k]:first[k + 1]]
-        values = _cone_many_looks(impact[k], points, looks[k:k + 1], harmonics[k], weights * area[k],
-                                  alpha, pair_lambda, pair_mu, log_r, coefficients, absorption,
-                                  velocity, omega, flight, start_norm, max_out, low, high, 0.)
+        values = cone_many_looks(impact=impact[k], u=points, looks=looks[k:k + 1], harmonics=harmonics[k],
+                                 weights=weights * area[k], alpha=alpha, pair_lambda=pair_lambda, pair_mu=pair_mu,
+                                 log_r=log_r, coefficients=coefficients, absorption=absorption, velocity=velocity,
+                                 omega=omega, flight=flight, start_norm=start_norm, max_out=max_out,
+                                 radial_low=low, radial_high=high, clamp_low=0.)
         for f in range(len(omega)):
             total = 0j
             for q in range(len(points)):

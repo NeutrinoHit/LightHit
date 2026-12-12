@@ -37,7 +37,7 @@ def main():
     import lighthit as lh,ntsim,numba
     from ntsim.LightTransport import bgvd_model_from_ntsim
     from lighthit.muon.track_first_atlas import TrackFirstAtlasStore
-    from lighthit.muon.track_ge2_primitive import DiskTrackGe2Atlas
+    from lighthit.muon.track_ge2_atlas import DiskTrackGe2Atlas
     from lighthit.muon.universal_primary import transport_universal_primary,subset_kernel,DirectGe2
     if numba.get_num_threads()!=1:p.error('NUMBA_NUM_THREADS=1 required')
     source_path=args.source or paths.muon_source(args.energy)
@@ -86,7 +86,7 @@ def main():
         def progress(stage,details):print(stage,json.dumps(details),flush=True)
         cubature=None
         if args.q1_response_cubature:
-            from lighthit.experimental.spectral_response_basis import ResponseCubature
+            from lighthit.muon.response_cubature import ResponseCubature
             cubature=ResponseCubature.load(args.q1_response_cubature)
         beta_atlas=None
         if args.ge2_beta_charge:

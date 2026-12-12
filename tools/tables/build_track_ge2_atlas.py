@@ -17,7 +17,7 @@ from numpy.polynomial.legendre import leggauss
 def load_optics(pack,cache,model_path=None,*,frequency_nodes=65):
     import lighthit as lh
     from lighthit.ge2_kernel_store import Ge2KernelStore
-    from lighthit.muon.track_ge2_primitive import track_ge2_optics_metadata
+    from lighthit.muon.track_ge2_atlas import track_ge2_optics_metadata
     config=lh.KernelConfig(omega_per_ns=np.linspace(0,1.2,frequency_nodes),cache_policy='require')
     if model_path is not None:
         kernel=lh.load_model(model_path).kernel(config)
@@ -94,7 +94,8 @@ def main():
     args=p.parse_args()
     if args.workers<1:p.error('positive worker count required')
     import numba
-    from lighthit.muon.track_ge2_primitive import (DiskTrackGe2Atlas,SegmentPrimitive,
+    from lighthit.muon.track_ge2_atlas import DiskTrackGe2Atlas,row_normalization
+    from lighthit.muon.track_ge2_primitive import (ASINH_STEP,MAX_PANEL_M,SegmentPrimitive,
         cone_point_evaluator,orientation_basis_looks,build_track_ge2_orientation_row,track_ge2_axial_edges)
     from lighthit.readout import inverse_bins
     from scipy.interpolate import CubicSpline
@@ -126,13 +127,10 @@ def main():
         temporary.write_text(json.dumps(manifest,indent=2));temporary.replace(manifest_path)
     def compute(rho):
         rho=float(rho)
-        edges=track_ge2_axial_edges(rho,high,max_panel_m=4.,asinh_step=.15)
+        edges=track_ge2_axial_edges(rho,high,max_panel_m=MAX_PANEL_M,asinh_step=ASINH_STEP)
         cpu=thread_time();wall=perf_counter()
         row=build_track_ge2_orientation_row(factory(rho,orientation_basis_looks()),edges,omega,order=args.order,clock_ns_per_m=clock)
-        zero=row.prefix[-1].reshape(10,len(omega))[:,0].real
-        norm=float(zero[0]+(zero[3]+zero[5])/3)
-        if norm<=0:norm=float(np.linalg.norm(zero))
-        if not np.isfinite(norm) or norm<=0:raise ValueError('invalid row normalization')
+        norm=row_normalization(row)
         row.integrated_coefficients/=norm;row.prefix/=norm
         return row,norm,thread_time()-cpu,perf_counter()-wall
     def save_row(rho,result):
@@ -167,7 +165,7 @@ def main():
         if path.exists():
             with np.load(path,allow_pickle=False) as z:return {k:z[k].copy() for k in z.files}
         cpu=process_time()
-        edges=track_ge2_axial_edges(rho,high,max_panel_m=2.,asinh_step=.075)
+        edges=track_ge2_axial_edges(rho,high,max_panel_m=MAX_PANEL_M/2,asinh_step=ASINH_STEP/2)
         nodes,_=leggauss(14);half=np.diff(edges)/2;u=(edges[:-1,None]+half[:,None]*(nodes+1)).ravel()
         values=factory(rho,looks)(u)
         reach=float(np.sqrt(high*high-rho*rho))

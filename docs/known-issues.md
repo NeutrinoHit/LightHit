@@ -118,7 +118,7 @@ model, and the routes do not find their tables (cache keys follow the water).
 * `transport_muon` opens all tables on every call.
 * Dead parameters: `ShowerTransport.__call__(progress=)`,
   `selection_margin` of `transport_universal_primary` on the route; unused functions: `MuonData.paths`, `muon_packets.order1_packets`,
-  `ge2_beta_response.primary_tail_mask`, `filon_ge2.warm_direct_rte`.
+  `filon_ge2.warm_direct_rte`.
 * The `lighthit` CLI runs only the single-band point solver, has no tests, and
   defaults to the numpy angular backend.
 

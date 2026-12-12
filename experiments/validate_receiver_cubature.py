@@ -24,7 +24,7 @@ def main(argv=None):
     sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'tools/tables'))
     from build_track_first_atlas import optical_kernel
     from build_response_cubature import scenario_kernel,source_for
-    from lighthit.experimental.spectral_response_basis import ResponseCubature
+    from lighthit.muon.response_cubature import ResponseCubature
     from lighthit.muon.optics_contract import primary_spectral_quadrature
     from lighthit.muon.optics_contract import track_first_optical_contract
     from lighthit.muon.first_charge_only import first_scattering_charge_only

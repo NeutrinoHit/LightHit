@@ -22,7 +22,7 @@ from pathlib import Path
 import numpy as np
 
 from lighthit.muon.track_first_atlas import TrackFirstAtlasStore
-from lighthit.muon.track_ge2_primitive import DiskTrackGe2Atlas
+from lighthit.muon.track_ge2_atlas import DiskTrackGe2Atlas
 
 PAIRS = 2000
 REPEATS, CALLS = 5, 5

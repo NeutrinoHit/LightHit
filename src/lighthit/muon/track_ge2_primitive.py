@@ -1,711 +1,1000 @@
-"""Finite-track >=2 primitives and the disk atlas built from them.
+r"""Order :math:`\ge 2` of a straight piece of the primary muon at one OM: the point response and its primitive.
 
-A row fixes impact distance, OM look in the track frame, beta, clock slope and
-optical spectrum; directional acceptance and all stored frequencies are kept.
-The radial window of the RTE cache is explicit and does not bound the light
-outside it, and the cache keeps its own angular, spectral and frequency errors.
+Why
+---
+The light scattered two and more times (order :math:`\ge 2`) that an OM
+counts from a straight piece of the primary is an integral over the piece of
+the response to a point of the cone that moves with the muon. The directional
+tables of the RTE (``docs/directional-tables.md``) give that point response
+at any distance; a piece of the route may be hundreds of metres long and the
+route has thousands of (piece, OM) pairs per muon. This module computes the
+point response of the spectral cone of a muon (:func:`cone_point_evaluator`)
+and its integral along the track from the first panel edge to any point,
+the *primitive* (:class:`SegmentPrimitive`): the response of any piece is
+then a difference of two primitives. Rows of ten OM looks
+(:func:`build_track_ge2_orientation_row`) are the rows of the disk atlas of
+:mod:`lighthit.muon.track_ge2_atlas`.
+
+Notation
+--------
+=========================  ===================================  ==========
+symbol                     name in the code                     unit
+=========================  ===================================  ==========
+:math:`\rho`               distance of the OM from the line     m
+                           (``impact_m``)
+:math:`u`                  axial position of the OM minus that  m
+                           of the emitter (``u_m``); the
+                           emitter is at :math:`(0, 0, -u)`
+                           in the frame of the OM
+:math:`r = \sqrt{\rho^2    distance of the emitter from the     m
++ u^2}`                    OM
+:math:`\kappa`             emission clock, ns per metre of      ns/m
+                           track (``clock_ns_per_m``),
+                           :math:`1/(\beta c)`
+:math:`t_c`                time of the muon at the closest      ns
+                           point (``closest_time_ns``)
+:math:`\omega`             frequency (``omega_per_ns``)         rad/ns
+:math:`\hat n`             look of the OM in the frame of the   1
+                           track: :math:`\hat e_x` towards the
+                           OM, :math:`\hat e_z` along the track
+:math:`b,\ \lambda_b,      wavelength node, its wavelength and  nm, nm, 1
+\ w_b,\ \eta_b`            weight, OM efficiency
+:math:`n_b`                phase index                          1
+:math:`A`                  effective area of the OM             m^2
+:math:`h_{b\ell}`          axial harmonics of the cone per      1/nm^2
+                           unit :math:`c_0` (``harmonics``)
+:math:`t_{b,\ell\lambda    order :math:`\ge 2` directional      1/m^2
+|\mu|}(r, \omega)`         table of node :math:`b`
+:math:`\alpha_\lambda`     Legendre coefficients of the         1
+                           acceptance
+:math:`g(u, \omega)`       point response: spectrum at the OM   m^2 nm/nm^2
+                           per unit :math:`c_0` of a point at
+                           :math:`u`, relative to its emission
+:math:`f_m(\hat n)`        the ten monomials                    1
+                           :math:`n_x^i n_z^j`, :math:`i + j
+                           \le 3` (:func:`look_polynomials`)
+:math:`[u_k, u_{k+1}]`     panel :math:`k` of the track         m
+                           (``edges_m``)
+:math:`P(u, \omega)`       primitive (:meth:`SegmentPrimitive.  m^3/nm
+                           primitive`)
+:math:`c_0'`               :math:`c_0` per metre of the piece   photons nm/m
+                           (``coefficient0_per_m``)
+=========================  ===================================  ==========
+
+Method
+------
+1. **Cone** (:func:`cone_harmonics`). A point of the track with velocity
+   :math:`\beta` emits at node :math:`b` the yield
+   :math:`c_0(1 - 1/(\beta n_b)^2)/\lambda_b^2` per nm on the cone
+   :math:`\cos\theta_c = 1/(\beta n_b)` about the track. The ring
+   :math:`\delta(\cos\theta - \cos\theta_c)/2\pi` has the axial harmonics
+   :math:`Y_{\ell 0}(\theta_c)`, so
+
+   .. math::
+       h_{b\ell} = \sqrt{\frac{2\ell + 1}{4\pi}}\,
+           P_\ell\Big(\frac{1}{\beta n_b}\Big)\,
+           \frac{1 - 1/(\beta n_b)^2}{\lambda_b^2},
+       \qquad h_{b\ell} = 0 \ \text{for}\ \beta n_b \le 1 .
+
+2. **Point response** (:func:`cone_point_evaluator`). The OM at
+   :math:`(\rho, 0, u)` from the emitter, :math:`\hat r = (\rho, 0, u)/r`.
+   In the frame whose polar axis is :math:`\hat r` the axial source has the
+   harmonics :math:`h_{b\ell} R_{\ell\mu}`, with
+   :math:`R_{\ell 0} = d^\ell_{00}(\gamma)`,
+   :math:`R_{\ell\mu} = \sqrt 2 (-1)^\mu d^\ell_{\mu 0}(\gamma)` and
+   :math:`\cos\gamma = u/r` (the real rotation of :mod:`lighthit.rotation`),
+   and the look :math:`\hat n` rotated into it is :math:`\hat n'`. The
+   response (``docs/directional-tables.md``, equation (*)) is
+
+   .. math::
+       g(u, \omega) = A \sum_b w_b \eta_b \sum_{\ell, \lambda, \mu}
+           \alpha_\lambda\, t_{b,\ell\lambda|\mu|}(r, \omega)\,
+           Y_{\lambda\mu}(\hat n')\, R_{\ell\mu}\, h_{b\ell},
+
+   with the radial spline of the pack (:mod:`lighthit.ge2_kernel_store`)
+   for :math:`t` inside the radial window :math:`[r_{min}, r_{max}]` of the
+   tables. A point outside the window contributes nothing: the window is a
+   truncation of the integral, stated with every result, never a bound on
+   the light beyond :math:`r_{max}`. Points closer than :math:`r_{min}` are
+   refused, or with ``near_field=True`` take the table at :math:`r_{min}`
+   along the same directions (:mod:`lighthit.near_field`).
+3. **Emission clock.** The emitter at :math:`u` passes at
+   :math:`t_c - \kappa u`, so the spectrum of a piece relative to
+   :math:`t_c` is
+
+   .. math::
+       S(\omega) = c_0' e^{i\omega t_c}\int_{u_e}^{u_s}
+           g(u, \omega)\, e^{-i\omega\kappa u}\, du,
+
+   with :math:`u_s \ge u_e` the start and the end of the piece (the track
+   coordinate grows as :math:`u` falls).
+4. **Primitive** (:class:`SegmentPrimitive`). On every panel
+   :math:`g\,e^{-i\omega\kappa u}` is sampled at :math:`p` Gauss-Legendre
+   nodes and interpolated by a Legendre series of degree :math:`p - 1`
+   (:func:`legendre_panel_primitive`):
+
+   .. math::
+       g\,e^{-i\omega\kappa u} \approx \sum_{n<p} a_{kn} P_n(\xi), \qquad
+       \xi = \frac{2(u - u_k)}{u_{k+1} - u_k} - 1,
+
+   integrated exactly. With :math:`G_k(\xi)` its integral from
+   :math:`\xi = -1` and the prefix :math:`\Pi_k = \sum_{k' < k} G_{k'}(1)`,
+
+   .. math::
+       P(u) = \Pi_k + G_k(\xi(u)), \qquad
+       S(\omega) = c_0' e^{i\omega t_c}\,[P(u_s) - P(u_e)] .
+
+   An end beyond the first or the last edge is clamped to it: the row ends
+   at the radial window.
+5. **Looks** (:func:`look_polynomials`, :func:`orientation_basis_looks`).
+   The acceptance is a polynomial of degree :math:`\le 3` in the arrival
+   cosine, so :math:`g` is a polynomial of degree 3 in :math:`\hat n`; the
+   mirror symmetry :math:`n_y \to -n_y` of the track and the OM and
+   :math:`n_y^2 = 1 - n_x^2 - n_z^2` leave the ten monomials
+   :math:`f_m = n_x^i n_z^j`. Ten looks :math:`\hat n_k` are chosen by a
+   pivoted QR among candidates, and
+   :math:`g^m = \sum_k (M^{-1})_{mk} g(\hat n_k)`,
+   :math:`M_{km} = f_m(\hat n_k)`, gives the response of any look,
+   :math:`g(\hat n) = \sum_m f_m(\hat n)\, g^m`, exactly.
+6. **Row** (:func:`build_track_ge2_orientation_row`): the primitives of the
+   ten :math:`g^m` on the panels of :func:`track_ge2_axial_edges`, one
+   :class:`SegmentPrimitive` with :math:`10 W` columns (monomial major).
+
+The errors are those of the tables (angular degree, wavelength nodes,
+frequencies, radial spline) and of the Legendre interpolation on the panels;
+the Legendre series is exact for a polynomial of degree :math:`p - 1` per
+panel (``tests/test_track_ge2_primitive.py``). Docs: ``docs/muon-ge2.md``.
 """
-from dataclasses import dataclass, field
-import numpy as np
-from time import perf_counter,process_time
-from numpy.polynomial.legendre import leggauss, legvander, legint, legval
+from __future__ import annotations
 
+from dataclasses import dataclass
+from typing import Callable, NamedTuple
+
+import numpy as np
+from numba import njit
+from numpy.polynomial.legendre import leggauss, legint, legval, legvander
+from scipy.linalg import qr
+from scipy.special import eval_legendre
+
+from .._directional_numba import real_harmonics_full_into, wigner_d_into, wigner_start_norms
 from ..constants import C_VACUUM_M_PER_NS
+
+__all__ = ["MONOMIALS", "CANDIDATE_COSINES", "CANDIDATE_AZIMUTHS", "PANEL_ORDER", "MAX_PANEL_M", "ASINH_STEP",
+           "PanelPrimitive", "SegmentPrimitive", "legendre_panel_primitive", "panel_points", "cone_harmonics",
+           "ConePointResponse", "cone_point_evaluator", "cone_many_looks", "look_polynomials",
+           "orientation_basis_looks", "track_ge2_axial_edges", "build_track_ge2_orientation_row",
+           "uniform_ge2_bundle"]
+
+#: Number of monomials :math:`n_x^i n_z^j`, :math:`i + j \le 3` (step 5).
+MONOMIALS = 10
+
+#: Candidate looks of :func:`orientation_basis_looks`: this many cosines
+#: :math:`n_z` from -1 to 1 times :data:`CANDIDATE_AZIMUTHS` azimuths from 0
+#: to :math:`\pi`. Any set whose monomial matrix has rank 10 works; the looks
+#: of the data bundle's atlas come from this one (condition number of
+#: :math:`M` 27.0, ``tests/test_track_ge2_primitive.py``). Not scanned:
+#: a new set needs a new atlas (``docs/muon-ge2.md``, "Numbers to measure").
+CANDIDATE_COSINES = 21
+CANDIDATE_AZIMUTHS = 25
+
+#: Gauss-Legendre order :math:`p` of the panels of :class:`SegmentPrimitive`
+#: by default: exact for a Legendre series of degree 7 per panel. The data
+#: bundle's atlas uses 10 (``tools/tables/build_track_ge2_atlas.py
+#: --order``). Not scanned (``docs/muon-ge2.md``, "Numbers to measure").
+PANEL_ORDER = 8
+
+#: Longest panel of :func:`track_ge2_axial_edges`, m, and the step of the
+#: angle variable :math:`\xi` (step 6): the settings of the data bundle's
+#: atlas. Not scanned (``docs/muon-ge2.md``, "Numbers to measure").
+MAX_PANEL_M = 4.0
+ASINH_STEP = 0.15
+
+
+# ---------------------------------------------------------------------------
+# Steps 3-4: the primitive along the track
+# ---------------------------------------------------------------------------
+
+class PanelPrimitive(NamedTuple):
+    r"""Integrated Legendre series of the panels and their prefixes (step 4).
+
+    Attributes
+    ----------
+    integrated_coefficients : (K, p + 1, C) complex array
+        Legendre coefficients of :math:`G_k(\xi)`, the integral from
+        :math:`\xi = -1`, in m; ``C`` columns (frequencies, or monomials
+        times frequencies).
+    prefix : (K + 1, C) complex array
+        :math:`\Pi_k`, the integral over the panels before :math:`k`.
+    """
+    integrated_coefficients: np.ndarray
+    prefix: np.ndarray
+
+
+def panel_points(edges_m: np.ndarray, order: int) -> np.ndarray:
+    r"""Gauss-Legendre points of every panel, panel by panel (step 4).
+
+    .. math::
+        u_{ki} = u_k + h_k (\xi_i + 1), \qquad h_k = \frac{u_{k+1} - u_k}{2},
+
+    :math:`\xi_i` the nodes of order :math:`p` on :math:`[-1, 1]`.
+
+    Parameters
+    ----------
+    edges_m : (K + 1,) array
+        Increasing panel edges :math:`u_k`, m.
+    order : int
+        :math:`p`.
+
+    Returns
+    -------
+    (K p,) array
+        :math:`u_{ki}`, m.
+
+    Example
+    -------
+    >>> panel_points(np.array([0.0, 2.0]), 2).round(4).tolist()
+    [0.4226, 1.5774]
+    """
+    nodes, _ = leggauss(order)
+    edges = np.asarray(edges_m, float)
+    half = np.diff(edges) / 2
+    return (edges[:-1, None] + half[:, None] * (nodes[None, :] + 1)).ravel()
+
+
+def legendre_panel_primitive(values: np.ndarray, edges_m: np.ndarray, order: int) -> PanelPrimitive:
+    r"""Legendre series of samples on every panel, integrated, and the panel prefixes (step 4).
+
+    On panel :math:`k` the samples :math:`v(\xi_i)` at the :math:`p` nodes
+    give the interpolating series :math:`\sum_{n<p} a_{kn} P_n(\xi)`,
+    :math:`a = V^{-1} v` with the Vandermonde matrix
+    :math:`V_{in} = P_n(\xi_i)`. Its integral
+
+    .. math::
+        G_k(\xi) = h_k \int_{-1}^{\xi} \sum_n a_{kn} P_n(\xi')\, d\xi'
+
+    is a Legendre series of degree :math:`p` (:func:`numpy.polynomial.legendre.legint`,
+    shifted so that :math:`G_k(-1) = 0`), and
+    :math:`\Pi_{k+1} = \Pi_k + G_k(1)`, :math:`\Pi_0 = 0`.
+
+    Parameters
+    ----------
+    values : (K, p, C) complex array
+        Samples at :func:`panel_points`, panel by panel.
+    edges_m : (K + 1,) array
+        Panel edges, m.
+    order : int
+        :math:`p`.
+
+    Returns
+    -------
+    PanelPrimitive
+
+    Example
+    -------
+    The integral of 1 over two panels of 1 m:
+
+    >>> edges = np.array([0.0, 1.0, 2.0])
+    >>> primitive = legendre_panel_primitive(np.ones((2, 3, 1), complex), edges, 3)
+    >>> primitive.prefix[:, 0].real.tolist()
+    [0.0, 1.0, 2.0]
+    """
+    nodes, _ = leggauss(order)
+    half = np.diff(np.asarray(edges_m, float)) / 2
+    # a_k = V^{-1} v_k on every panel
+    coefficients = np.einsum('ab,pbf->paf', np.linalg.inv(legvander(nodes, order - 1)), values)
+    # G_k(xi) = h_k int_{-1}^{xi}: integrate, then remove the value at xi = -1
+    integrated = np.stack([legint(c, axis=0) for c in coefficients]) * half[:, None, None]
+    integrated[:, 0, :] -= np.stack([legval(-1, c) for c in integrated])
+    # Pi_{k+1} = Pi_k + G_k(1)
+    mass = np.stack([legval(1, c) for c in integrated])
+    prefix = np.vstack([np.zeros((1, values.shape[2]), complex), np.cumsum(mass, axis=0)])
+    return PanelPrimitive(integrated_coefficients=integrated, prefix=prefix)
 
 
 @dataclass
 class SegmentPrimitive:
-    """Panel polynomials of the >=2 spectrum along a track and their prefixes."""
+    r"""The primitive :math:`P(u, \omega)` of a point response along a track (steps 3-4).
+
+    Attributes
+    ----------
+    edges_m : (K + 1,) array
+        Panel edges :math:`u_k`, m.
+    integrated_coefficients : (K, p + 1, C) complex array
+        Legendre coefficients of :math:`G_k`, as in :class:`PanelPrimitive`.
+    prefix : (K + 1, C) complex array
+        :math:`\Pi_k`.
+    omega_per_ns : (C,) array
+        :math:`\omega` of every column, rad/ns; a row of ten monomials
+        repeats the frequencies ten times.
+    clock_ns_per_m : float
+        :math:`\kappa`, ns/m.
+    """
     edges_m: np.ndarray
-    integrated_coefficients: np.ndarray  # panel, polynomial degree, frequency
-    prefix: np.ndarray                  # edge, frequency
+    integrated_coefficients: np.ndarray
+    prefix: np.ndarray
     omega_per_ns: np.ndarray
     clock_ns_per_m: float
-    metadata: dict
 
     @classmethod
-    def build(cls, evaluator, edges_m, omega_per_ns, *, order=8,
-              clock_ns_per_m=1/C_VACUUM_M_PER_NS, metadata=None):
-        """Integrate a callable *unshifted* point response with positive exp(iωt).
+    def build(cls, evaluator: Callable[[np.ndarray], np.ndarray], edges_m: np.ndarray,
+              omega_per_ns: np.ndarray, *, order: int = PANEL_ORDER,
+              clock_ns_per_m: float = 1 / C_VACUUM_M_PER_NS) -> SegmentPrimitive:
+        r"""The primitive of a point response :math:`g(u, \omega)` with the emission clock (steps 3-4).
 
-        The argument u is receiver-minus-emitter axial displacement. Emission
-        at u occurs at t_closest-clock*u, hence the NEGATIVE phase below.
-        Gauss panels are integrated as local Legendre polynomials. Evaluating
-        an endpoint requires one polynomial plus one cumulative-table entry.
+        The samples are :math:`g(u_{ki}, \omega)\, e^{-i\omega\kappa u_{ki}}`
+        (the emitter at :math:`u` passes at :math:`t_c - \kappa u`), then
+        :func:`legendre_panel_primitive`.
+
+        Parameters
+        ----------
+        evaluator : callable
+            :math:`g`: maps the points ``u`` (N,) to (N, W) complex, finite.
+        edges_m : (K + 1,) array
+            Finite increasing panel edges, m.
+        omega_per_ns : (W,) array
+            Increasing frequencies from 0, rad/ns.
+        order : int
+            :math:`p \ge 2`.
+        clock_ns_per_m : float
+            :math:`\kappa > 0`, ns/m; :math:`1/c` by default (:math:`\beta = 1`).
+
+        Returns
+        -------
+        SegmentPrimitive
+
+        Example
+        -------
+        A constant response at :math:`\omega = 0`: the primitive is the length.
+
+        >>> row = SegmentPrimitive.build(lambda u: np.ones((len(u), 1)), [-2.0, 0.0, 3.0], [0.0])
+        >>> round(float(row.primitive(1.5)[0].real), 12)
+        3.5
         """
         edges = np.asarray(edges_m, float)
-        w = np.asarray(omega_per_ns, float)
-        if edges.ndim != 1 or len(edges)<2 or np.any(np.diff(edges)<=0) or not np.isfinite(edges).all():
+        omega = np.asarray(omega_per_ns, float)
+        if edges.ndim != 1 or len(edges) < 2 or np.any(np.diff(edges) <= 0) or not np.isfinite(edges).all():
             raise ValueError('edges must be finite and increasing')
-        if w.ndim != 1 or not len(w) or w[0]!=0 or not np.isfinite(w).all() or np.any(np.diff(w)<=0):
+        if (omega.ndim != 1 or not len(omega) or omega[0] != 0 or not np.isfinite(omega).all()
+                or np.any(np.diff(omega) <= 0)):
             raise ValueError('omega must start at zero and increase')
-        if not isinstance(order,int) or order<2 or clock_ns_per_m<=0 or not np.isfinite(clock_ns_per_m):
+        if not isinstance(order, int) or order < 2 or clock_ns_per_m <= 0 or not np.isfinite(clock_ns_per_m):
             raise ValueError('invalid quadrature order or clock slope')
-        nodes,_ = leggauss(order)
-        half = np.diff(edges)/2
-        u = (edges[:-1,None]+half[:,None]*(nodes[None,:]+1)).ravel()
-        response = np.array(evaluator(u),complex,copy=True)
-        if response.shape != (len(u),len(w)) or not np.isfinite(response).all():
+        u = panel_points(edges, order)
+        response = np.array(evaluator(u), complex, copy=True)
+        if response.shape != (len(u), len(omega)) or not np.isfinite(response).all():
             raise ValueError('point evaluator must return finite (points, frequencies)')
-        response *= np.exp(-1j*u[:,None]*clock_ns_per_m*w)
-        values = response.reshape(len(half),order,len(w))
-        coeff = np.einsum('ab,pbf->paf',np.linalg.inv(legvander(nodes,order-1)),values)
-        integ = np.stack([legint(c,axis=0) for c in coeff]) * half[:,None,None]
-        left = np.stack([legval(-1,c) for c in integ])
-        integ[:,0,:] -= left
-        mass = np.stack([legval(1,c) for c in integ])
-        prefix = np.vstack([np.zeros((1,len(w)),complex),np.cumsum(mass,axis=0)])
-        return cls(edges,integ,prefix,w,float(clock_ns_per_m),dict(metadata or {}))
+        # g(u) e^{-i omega kappa u}
+        response *= np.exp(-1j * u[:, None] * clock_ns_per_m * omega)
+        panels = legendre_panel_primitive(response.reshape(len(edges) - 1, order, len(omega)), edges, order)
+        return cls(edges_m=edges, integrated_coefficients=panels.integrated_coefficients, prefix=panels.prefix,
+                   omega_per_ns=omega, clock_ns_per_m=float(clock_ns_per_m))
 
-    def primitive(self,u_m):
-        """Spectrum integrated from the first edge to ``u_m`` (clamped)."""
-        u=np.asarray(u_m,float)
-        if not np.isfinite(u).all(): raise ValueError('nonfinite endpoint')
-        flat=np.clip(u.ravel(),self.edges_m[0],self.edges_m[-1])
-        panel=np.clip(np.searchsorted(self.edges_m,flat,side='right')-1,0,len(self.edges_m)-2)
-        x=2*(flat-self.edges_m[panel])/(self.edges_m[panel+1]-self.edges_m[panel])-1
-        # legval tensor=False broadcasts frequency and endpoint dimensions.
-        coeff=self.integrated_coefficients[panel].transpose(1,2,0)
-        value=legval(x[None,:],coeff,tensor=False).T+self.prefix[panel]
-        return value.reshape(u.shape+(len(self.omega_per_ns),))
+    def primitive(self, u_m: float | np.ndarray) -> np.ndarray:
+        r""":math:`P(u) = \Pi_k + G_k(\xi(u))`, with :math:`u` clamped to the edges (step 4).
 
-    def segment(self,u_start_m,u_end_m,*,closest_time_ns=0.,coefficient0_per_m=1.):
-        """Response for increasing track coordinate: u_start >= u_end.
+        Parameters
+        ----------
+        u_m : float or array
+            Finite :math:`u`, m.
 
-        Endpoints beyond the row domain are clipped to its radial window.
-        This is a stated truncation, never an automatic proof of zero signal.
+        Returns
+        -------
+        (..., C) complex array
+            :math:`P(u)` per column, m^3/nm for a point response per unit
+            :math:`c_0`.
+
+        Example
+        -------
+        >>> row = SegmentPrimitive.build(lambda u: np.ones((len(u), 1)), [0.0, 1.0], [0.0])
+        >>> row.primitive([-1.0, 0.25, 9.0])[:, 0].real.round(12).tolist()
+        [0.0, 0.25, 1.0]
         """
-        a,b=np.broadcast_arrays(np.asarray(u_start_m,float),np.asarray(u_end_m,float))
-        if np.any(a<b): raise ValueError('u_start must not be below u_end')
-        value=self.primitive(a)-self.primitive(b)
-        return (value*np.asarray(coefficient0_per_m)[...,None]
-                *np.exp(1j*np.asarray(closest_time_ns)[...,None]*self.omega_per_ns))
+        u = np.asarray(u_m, float)
+        if not np.isfinite(u).all():
+            raise ValueError('nonfinite endpoint')
+        flat = np.clip(u.ravel(), self.edges_m[0], self.edges_m[-1])
+        panel = np.clip(np.searchsorted(self.edges_m, flat, side='right') - 1, 0, len(self.edges_m) - 2)
+        xi = 2 * (flat - self.edges_m[panel]) / (self.edges_m[panel + 1] - self.edges_m[panel]) - 1
+        # legval with tensor=False broadcasts the columns and the ends
+        coefficients = self.integrated_coefficients[panel].transpose(1, 2, 0)
+        value = legval(xi[None, :], coefficients, tensor=False).T + self.prefix[panel]
+        return value.reshape(u.shape + (len(self.omega_per_ns),))
+
+    def segment(self, u_start_m: float | np.ndarray, u_end_m: float | np.ndarray, *,
+                closest_time_ns: float | np.ndarray = 0., coefficient0_per_m: float | np.ndarray = 1.) -> np.ndarray:
+        r"""Spectrum of a piece, :math:`S = c_0' e^{i\omega t_c}[P(u_s) - P(u_e)]` (step 4).
+
+        Parameters
+        ----------
+        u_start_m, u_end_m : float or array
+            :math:`u_s \ge u_e`, m; clamped to the edges, so the part of a
+            piece beyond the radial window is left out (a truncation, never
+            a proof of zero light there).
+        closest_time_ns : float or array
+            :math:`t_c`, ns.
+        coefficient0_per_m : float or array
+            :math:`c_0'`.
+
+        Returns
+        -------
+        (..., C) complex array
+            :math:`S(\omega)`.
+
+        Example
+        -------
+        >>> row = SegmentPrimitive.build(lambda u: np.ones((len(u), 1)), [-1.0, 1.0], [0.0])
+        >>> round(float(row.segment(0.5, -0.25, coefficient0_per_m=2.0)[0].real), 12)
+        1.5
+        """
+        start, end = np.broadcast_arrays(np.asarray(u_start_m, float), np.asarray(u_end_m, float))
+        if np.any(start < end):
+            raise ValueError('u_start must not be below u_end')
+        value = self.primitive(start) - self.primitive(end)
+        return (value * np.asarray(coefficient0_per_m)[..., None]
+                * np.exp(1j * np.asarray(closest_time_ns)[..., None] * self.omega_per_ns))
 
 
-def cone_point_evaluator(bundle, *, impact_m, look, alpha, wavelength_nm,
-                         wavelength_weight_nm, phase_index, efficiency, beta=1.,
-                         effective_area_m2=1.,backend='generic',source_harmonics=None,
-                         near_field=False):
-    """Use existing full directional >=2 cache with spectral cone harmonics.
+# ---------------------------------------------------------------------------
+# Steps 1-2: the cone and the point response
+# ---------------------------------------------------------------------------
 
-    Returns spectrum per unit source coefficient0 (not per emitted photon).
-    All points lie in xz plane; look is expressed in that same local frame.
-    No charged-track compiler or long-chord quadrature is involved.
-    Explicit ``source_harmonics`` replaces the cone coefficients, including
-    lambda^-2. It supports signed linear response modes, not a new physical
-    cone; caller owns that normalization and approximation.
-    ``near_field=True`` (fused-looks only) evaluates points closer than the
-    table's radial minimum with the amplitude at that minimum along the same
-    directions (see lighthit.near_field); otherwise such points raise.
+def cone_harmonics(wavelength_nm: np.ndarray, phase_index: np.ndarray, *, beta: float, degree: int) -> np.ndarray:
+    r"""Axial harmonics :math:`h_{b\ell}` of the cone of a point with velocity :math:`\beta`, per unit :math:`c_0` (step 1).
+
+    .. math::
+        h_{b\ell} = \sqrt{\frac{2\ell + 1}{4\pi}}\, P_\ell\Big(\frac{1}{\beta n_b}\Big)\,
+            \frac{1 - 1/(\beta n_b)^2}{\lambda_b^2}, \qquad 0 \ \text{for}\ \beta n_b \le 1 .
+
+    Parameters
+    ----------
+    wavelength_nm, phase_index : (B,) arrays
+        :math:`\lambda_b`, nm, and :math:`n_b`.
+    beta : float
+        :math:`\beta`.
+    degree : int
+        Highest :math:`\ell`.
+
+    Returns
+    -------
+    (B, degree + 1) array
+        :math:`h_{b\ell}`, 1/nm^2.
+
+    Example
+    -------
+    :math:`\ell = 0` is the yield over :math:`\sqrt{4\pi}`; below the threshold nothing:
+
+    >>> h = cone_harmonics(np.array([400.0, 400.0]), np.array([1.5, 0.9]), beta=1.0, degree=1)
+    >>> bool(np.isclose(h[0, 0] * np.sqrt(4 * np.pi), (1 - 1 / 1.5**2) / 400.0**2)), h[1].tolist()
+    (True, [0.0, 0.0])
     """
-    from scipy.special import eval_legendre
-    from ..basis_response import response_per_band
-    from ..axial_source import AxisFrame, AxialSource, channel_index
-    low,high=np.exp(bundle['log_r'][[0,-1]])
-    # An impact below the radial minimum is allowed for points that stay
-    # outside it (a short piece far along its own line); evaluate() checks.
+    ell = np.arange(degree + 1)
+    harmonics = np.empty((len(wavelength_nm), degree + 1))
+    for band, (wavelength, index) in enumerate(zip(wavelength_nm, phase_index)):
+        if beta * index <= 1:
+            harmonics[band] = np.zeros(degree + 1)
+            continue
+        # yield (1 - 1/(beta n)^2)/lambda^2 on the cone cos(theta_c) = 1/(beta n)
+        coefficient = (1 - 1 / (beta * index) ** 2) / wavelength ** 2
+        harmonics[band] = np.sqrt((2 * ell + 1) / (4 * np.pi)) * eval_legendre(ell, 1 / (beta * index)) * coefficient
+    return harmonics
+
+
+@dataclass(frozen=True)
+class ConePointResponse:
+    r"""The point response :math:`g(u, \omega)` of a cone at one distance from the line (step 2).
+
+    Call it with the positions :math:`u` (N,): it returns (N, W) for one
+    look, (looks, N, W) for several.
+
+    Attributes
+    ----------
+    bundle : dict
+        Order :math:`\ge 2` pack bundle (:mod:`lighthit.ge2_kernel_store`).
+    impact_m : float
+        :math:`\rho`, m.
+    looks : (K, 3) array
+        Unit looks :math:`\hat n` in the frame of the track.
+    single_look : bool
+        A single look was given (the result has no look axis).
+    harmonics : (B, L + 1) array
+        :math:`h_{b\ell}`, 1/nm^2.
+    weights : (B,) array
+        :math:`w_b \eta_b A`, nm m^2.
+    alpha : (L_A + 1,) array
+        :math:`\alpha_\lambda`.
+    backend : str
+        ``"fused-looks"`` (:func:`cone_many_looks`) or ``"generic"``
+        (:func:`lighthit.basis_response.response_per_band`, the reference).
+    near_field : bool
+        Points closer than :math:`r_{min}` take the table at :math:`r_{min}`.
+    radial_window_m : (float, float)
+        :math:`(r_{min}, r_{max})` of the tables, m.
+    start_norm : array
+        :func:`lighthit._directional_numba.wigner_start_norms` of :math:`L_A`.
+    """
+    bundle: dict
+    impact_m: float
+    looks: np.ndarray
+    single_look: bool
+    harmonics: np.ndarray
+    weights: np.ndarray
+    alpha: np.ndarray
+    backend: str
+    near_field: bool
+    radial_window_m: tuple[float, float]
+    start_norm: np.ndarray
+
+    def __call__(self, u: np.ndarray) -> np.ndarray:
+        r""":math:`g(u, \omega)` at the points ``u`` (step 2).
+
+        Parameters
+        ----------
+        u : (N,) array
+            :math:`u`, m.
+
+        Returns
+        -------
+        (N, W) or (K, N, W) complex array
+            :math:`g`, m^2 nm/nm^2 per unit :math:`c_0`.
+        """
+        bundle = self.bundle
+        low, high = self.radial_window_m
+        impact = self.impact_m
+        u = np.asarray(u, float)
+        if not self.near_field and impact < low and np.any(np.hypot(impact, u) < low * (1 - 1e-12)):
+            raise ValueError('track point closer than the validated radial minimum')
+        if self.backend == 'fused-looks':
+            result = cone_many_looks(
+                impact=float(impact), u=u, looks=self.looks, harmonics=self.harmonics, weights=self.weights,
+                alpha=np.asarray(self.alpha, float), pair_lambda=bundle['pair_lambda'], pair_mu=bundle['pair_mu'],
+                log_r=bundle['log_r'], coefficients=bundle['coefficients'], absorption=bundle['absorption'],
+                velocity=bundle['speed'], omega=bundle['omega'], flight=bundle['phase'] == 'flight',
+                start_norm=self.start_norm,
+                max_out=int(bundle['acceptance_degree']), radial_low=float(low), radial_high=float(high),
+                clamp_low=0. if self.near_field else float(low))
+            return result[0] if self.single_look else result
+        return self._generic(u)
+
+    def _generic(self, u: np.ndarray) -> np.ndarray:
+        """The same response through the axial-source route of :mod:`lighthit.basis_response`."""
+        from ..axial_source import AxialSource, AxisFrame, channel_index
+        from ..basis_response import response_per_band
+        bundle = self.bundle
+        degree = int(bundle['degree'])
+        omega = bundle['omega']
+        looks = self.looks
+        frame = AxisFrame(centre_m=np.zeros(3), axis=np.array([0., 0., 1.]), first=np.array([1., 0., 0.]),
+                          second=np.array([0., 1., 0.]))
+        channels = channel_index(degree, 0)
+        sources = [AxialSource(frame=frame, z_m=np.zeros(1), transverse_m=np.zeros((1, 2)),
+                               channels=np.broadcast_to(h[None, :, None], (1, degree + 1, len(omega)))
+                               .astype(complex).copy(),
+                               kept=channels.flat_index, channel_degree=channels.degree, degree=degree,
+                               azimuthal_degree=0, reference_ns=0., summary={})
+                   for h in self.harmonics]
+        receivers = np.column_stack([np.full(len(u), self.impact_m), np.zeros(len(u)), u])
+        scale = np.broadcast_to(self.weights[:, None], (len(self.weights), len(u) * len(looks))).copy()
+        result = response_per_band(bundle, sources, receivers_m=np.tile(receivers, (len(looks), 1)),
+                                   look_directions=np.repeat(looks, len(u), axis=0), alpha=self.alpha,
+                                   out_scale=scale, radial_window_m=self.radial_window_m,
+                                   channel_dtype=np.complex128).T.reshape(len(looks), len(u), len(omega))
+        return result[0] if self.single_look else result
+
+
+def cone_point_evaluator(bundle: dict, *, impact_m: float, look: np.ndarray, alpha: np.ndarray,
+                         wavelength_nm: np.ndarray, wavelength_weight_nm: np.ndarray, phase_index: np.ndarray,
+                         efficiency: np.ndarray, beta: float = 1., effective_area_m2: float = 1.,
+                         backend: str = 'generic', source_harmonics: np.ndarray | None = None,
+                         near_field: bool = False) -> ConePointResponse:
+    r"""The point response :math:`g(u, \omega)` of the cone of a muon at distance :math:`\rho` (steps 1-2).
+
+    Parameters
+    ----------
+    bundle : dict
+        Order :math:`\ge 2` pack bundle of the kernel's wavelength nodes.
+    impact_m : float
+        :math:`0 < \rho < r_{max}`, m. Below :math:`r_{min}` only points
+        with :math:`r \ge r_{min}` are evaluated (a short piece far along
+        its own line), unless ``near_field``.
+    look : (3,) or (K, 3) array
+        Unit looks :math:`\hat n` in the frame of the track.
+    alpha : (L_A + 1,) array
+        :math:`\alpha_\lambda`.
+    wavelength_nm, wavelength_weight_nm, phase_index, efficiency : (B,) arrays
+        :math:`\lambda_b`, :math:`w_b` (nm), :math:`n_b`, :math:`\eta_b`.
+    beta : float
+        :math:`0 < \beta \le 1`.
+    effective_area_m2 : float
+        :math:`A`, m^2; 1 gives the response per m^2.
+    backend : str
+        ``"generic"`` (the reference) or ``"fused-looks"``.
+    source_harmonics : (B, L + 1) array, optional
+        Replaces :math:`h_{b\ell}` (with the :math:`\lambda^{-2}`): signed
+        linear modes such as the :math:`\beta` modes of
+        :mod:`lighthit.muon.ge2_beta_response`, not a physical cone; the
+        caller owns their normalisation.
+    near_field : bool
+        Points closer than :math:`r_{min}` take the table at
+        :math:`r_{min}` (``fused-looks`` only).
+
+    Returns
+    -------
+    ConePointResponse
+
+    Example
+    -------
+    On the closed-form bundle of :func:`uniform_ge2_bundle` (no absorption,
+    one node of 400 nm, :math:`n = 1.5`, an isotropic OM of 1 m^2): at
+    :math:`\omega = 0` and :math:`u = 0`,
+    :math:`g = \alpha_0 (1 - 1/n^2)/(4\pi\lambda^2)/(4\pi\rho^2)`.
+
+    >>> bundle = uniform_ge2_bundle(absorption_per_m=np.array([0.0]), speed_m_per_ns=np.array([0.2]),
+    ...                             omega_per_ns=np.array([0.0]))
+    >>> evaluate = cone_point_evaluator(
+    ...     bundle, impact_m=10.0, look=np.array([0.0, 0.0, 1.0]), alpha=np.array([4 * np.pi, 0, 0, 0]),
+    ...     wavelength_nm=[400.0], wavelength_weight_nm=[1.0], phase_index=[1.5], efficiency=[1.0],
+    ...     backend="fused-looks")
+    >>> closed_form = 4 * np.pi * (1 - 1 / 1.5**2) / (4 * np.pi * 400.0**2) / (4 * np.pi * 10.0**2)
+    >>> bool(np.isclose(evaluate(np.array([0.0]))[0, 0].real, closed_form, rtol=1e-12))
+    True
+    """
+    # 1. the radial window of the tables
+    low, high = np.exp(bundle['log_r'][[0, -1]])
     if not 0 < impact_m < high:
         raise ValueError('impact must lie in validated radial interval')
-    look=np.asarray(look,float)
-    single_look=look.ndim==1
-    looks=np.atleast_2d(look)
-    if looks.shape[1:]!=(3,) or not np.allclose(np.linalg.norm(looks,axis=1),1.):
+    # 2. the looks
+    look = np.asarray(look, float)
+    looks = np.atleast_2d(look)
+    if looks.shape[1:] != (3,) or not np.allclose(np.linalg.norm(looks, axis=1), 1.):
         raise ValueError('looks must be unit vectors')
-    wavelengths=np.asarray(wavelength_nm,float)
-    phases=np.asarray(phase_index,float)
-    weights=np.asarray(wavelength_weight_nm,float)*np.asarray(efficiency,float)*effective_area_m2
-    if len(wavelengths)!=len(bundle['absorption']) or phases.shape!=wavelengths.shape or weights.shape!=wavelengths.shape:
+    # 3. w_b eta_b A
+    wavelengths = np.asarray(wavelength_nm, float)
+    phases = np.asarray(phase_index, float)
+    weights = np.asarray(wavelength_weight_nm, float) * np.asarray(efficiency, float) * effective_area_m2
+    if len(wavelengths) != len(bundle['absorption']) or phases.shape != wavelengths.shape or weights.shape != wavelengths.shape:
         raise ValueError('spectral arrays do not match cache')
-    if not np.isfinite(beta) or not 0<beta<=1:raise ValueError('beta must be in (0,1]')
-    degree=int(bundle['degree']); omega=bundle['omega']
-    ell=np.arange(degree+1)
-    supplied=None if source_harmonics is None else np.asarray(source_harmonics,float)
-    if supplied is not None and (supplied.shape!=(len(wavelengths),degree+1) or not np.isfinite(supplied).all()):
-        raise ValueError('source harmonics must be finite wavelength-by-degree coefficients')
-    spectral_harmonics=np.empty((len(wavelengths),degree+1))
-    for band,(wavelength,index) in enumerate(zip(wavelengths,phases)):
-        if supplied is not None:
-            harmonics=supplied[band]
-        elif beta*index<=1:
-            harmonics=np.zeros(degree+1)
-        else:
-            coefficient=(1-1/(beta*index)**2)/wavelength**2
-            harmonics=np.sqrt((2*ell+1)/(4*np.pi))*eval_legendre(ell,1/(beta*index))*coefficient
-        spectral_harmonics[band]=harmonics
-    if backend not in ('generic','fused-looks'):raise ValueError('unknown cone backend')
-    if near_field and backend!='fused-looks':raise ValueError('near_field requires the fused-looks backend')
-    if backend=='fused-looks':
-        from .._directional_numba import wigner_start_norms
-        norm=wigner_start_norms(int(bundle['acceptance_degree']))
+    if not np.isfinite(beta) or not 0 < beta <= 1:
+        raise ValueError('beta must be in (0,1]')
+    if backend not in ('generic', 'fused-looks'):
+        raise ValueError('unknown cone backend')
+    if near_field and backend != 'fused-looks':
+        raise ValueError('near_field requires the fused-looks backend')
+    # 4. the harmonics h_bl of the cone, or the supplied modes
+    degree = int(bundle['degree'])
+    if source_harmonics is None:
+        harmonics = cone_harmonics(wavelengths, phases, beta=beta, degree=degree)
     else:
-        frame=AxisFrame(np.zeros(3),np.array([0.,0.,1.]),np.array([1.,0.,0.]),np.array([0.,1.,0.]))
-        angular_channels=channel_index(degree,0);kept,degrees=angular_channels.flat_index,angular_channels.degree
-        sources=[]
-        for harmonics in spectral_harmonics:
-            channels=np.broadcast_to(harmonics[None,:,None],(1,degree+1,len(omega))).astype(complex).copy()
-            sources.append(AxialSource(frame,np.zeros(1),np.zeros((1,2)),channels,kept,degrees,degree,0,0.,{}))
-    def evaluate(u):
-        """>=2 spectrum of unit emission at track positions ``u``."""
-        u=np.asarray(u,float)
-        if not near_field and impact_m<low and np.any(np.hypot(impact_m,u)<low*(1-1e-12)):
-            raise ValueError('track point closer than the validated radial minimum')
-        if backend=='fused-looks':
-            result=_cone_many_looks(float(impact_m),u,looks,spectral_harmonics,weights,np.asarray(alpha,float),
-                bundle['pair_lambda'],bundle['pair_mu'],bundle['log_r'],bundle['coefficients'],
-                bundle['absorption'],bundle['speed'],omega,bundle['phase']=='flight',norm,
-                int(bundle['acceptance_degree']),float(low),float(high),0. if near_field else float(low))
-            return result[0] if single_look else result
-        receivers=np.column_stack([np.full(len(u),impact_m),np.zeros(len(u)),u])
-        result=response_per_band(bundle,sources,receivers_m=np.tile(receivers,(len(looks),1)),
-            look_directions=np.repeat(looks,len(u),axis=0),alpha=alpha,
-            out_scale=np.broadcast_to(weights[:,None],(len(weights),len(u)*len(looks))).copy(),
-            radial_window_m=(low,high),channel_dtype=np.complex128).T.reshape(len(looks),len(u),len(omega))
-        return result[0] if single_look else result
-    return evaluate
+        harmonics = np.asarray(source_harmonics, float)
+        if harmonics.shape != (len(wavelengths), degree + 1) or not np.isfinite(harmonics).all():
+            raise ValueError('source harmonics must be finite wavelength-by-degree coefficients')
+        harmonics = harmonics.copy()
+    return ConePointResponse(bundle=bundle, impact_m=impact_m, looks=looks, single_look=look.ndim == 1,
+                             harmonics=harmonics, weights=weights, alpha=alpha, backend=backend,
+                             near_field=near_field, radial_window_m=(low, high),
+                             start_norm=wigner_start_norms(int(bundle['acceptance_degree'])))
 
 
-def look_polynomials(look):
-    """Ten reflection-even angular polynomials for degree<=3 acceptance.
+@njit(cache=True, nogil=True)
+def cone_many_looks(impact, u, looks, harmonics, weights, alpha, pair_lambda, pair_mu, log_r, coefficients,
+                    absorption, velocity, omega, flight, start_norm, max_out, radial_low, radial_high,
+                    clamp_low):
+    r"""Point response :math:`g(u, \omega)` of every point for every look (step 2, compiled).
 
-    Reflection flips the phi component, not radial/axial components. On the
-    unit sphere phi²=1-radial²-axial²; any remaining degree<=3 response therefore
-    belongs to these ten monomials. Signed coefficients are retained.
+    For every point the source part is contracted once,
+
+    .. math::
+        G_{P}(\omega) = \sum_b w_b\eta_b A\, s_b(r)\, e^{i\omega r/v_b}
+            \sum_\ell h_{b\ell} R_{\ell\mu}\, c_{b,\ell P}(\tau, \omega),
+
+    :math:`P = (\lambda, \mu)`, :math:`s_b(r) = e^{-\mu_{a,b} r}/(4\pi r^2)`
+    and :math:`c` the cubic of the pack in :math:`\tau = \ln r - \ln r_j`;
+    then for every look :math:`g = \sum_P \alpha_\lambda Y_{\lambda\mu}(\hat n') G_P`.
+    Points with :math:`r < ` ``clamp_low`` or :math:`r > r_{max}` are left
+    out; points with ``clamp_low`` :math:`\le r < r_{min}` take the spline
+    and :math:`s_b` at :math:`r_{min}` and the flight phase at :math:`r`
+    (``clamp_low = radial_low`` disables this near-field clamp).
+
+    Parameters
+    ----------
+    impact : float
+        :math:`\rho`, m.
+    u : (N,) array
+        :math:`u`, m.
+    looks : (K, 3) array
+        :math:`\hat n`.
+    harmonics : (B, L + 1) array
+        :math:`h_{b\ell}`.
+    weights : (B,) array
+        :math:`w_b\eta_b A`.
+    alpha : (L_A + 1,) array
+        :math:`\alpha_\lambda`.
+    pair_lambda, pair_mu, log_r, coefficients, absorption, velocity, omega
+        The pack bundle (:mod:`lighthit.ge2_kernel_store`).
+    flight : bool
+        The pack divides out the flight phase.
+    start_norm : array
+        :func:`lighthit._directional_numba.wigner_start_norms` of ``max_out``.
+    max_out : int
+        :math:`L_A`.
+    radial_low, radial_high, clamp_low : float
+        :math:`r_{min}`, :math:`r_{max}` and the clamp radius, m.
+
+    Returns
+    -------
+    (K, N, W) complex array
+        :math:`g`.
     """
-    look=np.asarray(look,float)
-    x,z=look[...,0],look[...,2]
-    return np.stack([np.ones_like(x),x,z,x*x,x*z,z*z,x**3,x*x*z,x*z*z,z**3],axis=-1)
+    degree = harmonics.shape[1] - 1
+    frequencies = len(omega)
+    pairs = len(pair_lambda)
+    bands = len(weights)
+    result = np.zeros((len(looks), len(u), frequencies), np.complex128)
+    wigner = np.empty((degree + 1, 2 * max_out + 1, 1), np.float64)
+    detector = np.empty((max_out + 1) ** 2, np.float64)
+    response = np.empty((pairs, frequencies), np.complex128)
+    phase = np.empty((bands, frequencies), np.complex128)
+    for point in range(len(u)):
+        radius = np.hypot(impact, u[point])
+        if radius < clamp_low or radius > radial_high or radius == 0.:
+            continue
+        # rotation of the track axis to r_hat: cos(gamma) = u/r
+        cosine = u[point] / radius
+        sine = impact / radius
+        wigner_d_into(degree=degree, max_out=max_out, max_in=0, cosine=cosine, start_norm=start_norm,
+                      jmax=max_out, out=wigner)
+        # radial interval of the spline, at r_min for a clamped point
+        amplitude_radius = max(radius, radial_low)
+        j = min(max(np.searchsorted(log_r, np.log(amplitude_radius), side='right') - 1, 0), len(log_r) - 2)
+        tau = np.log(amplitude_radius) - log_r[j]
+        # w_b eta_b A s_b(r) e^{i omega r / v_b}
+        for band in range(bands):
+            scale = weights[band] * np.exp(-absorption[band] * amplitude_radius) / (4 * np.pi * amplitude_radius * amplitude_radius)
+            for f in range(frequencies):
+                angle = omega[f] * radius / velocity[band] if flight else 0.
+                phase[band, f] = scale * (np.cos(angle) + 1j * np.sin(angle))
+        # G_P = sum_b sum_l h_bl R_lmu c_blP(tau) (scale and phase)
+        response[:] = 0.
+        for ell in range(degree + 1):
+            for p in range(pairs):
+                mu = pair_mu[p]
+                if mu > ell:
+                    continue
+                rotation = wigner[ell, max_out, 0] if mu == 0 else np.sqrt(2.) * ((-1.) ** mu) * wigner[ell, max_out + mu, 0]
+                for band in range(bands):
+                    h = harmonics[band, ell] * rotation
+                    for f in range(frequencies):
+                        radial = ((coefficients[band, j, ell, p, 0, f] * tau + coefficients[band, j, ell, p, 1, f]) * tau
+                                  + coefficients[band, j, ell, p, 2, f]) * tau + coefficients[band, j, ell, p, 3, f]
+                        response[p, f] += h * radial * phase[band, f]
+        # g = sum_P alpha_lambda Y_lambda,mu(n') G_P for every look
+        for look in range(len(looks)):
+            lx = looks[look, 0]
+            ly = looks[look, 1]
+            lz = looks[look, 2]
+            real_harmonics_full_into(x=cosine * lx - sine * lz, y=ly, z=sine * lx + cosine * lz, degree=max_out,
+                                     out=detector)
+            for p in range(pairs):
+                degree_out = pair_lambda[p]
+                mu = pair_mu[p]
+                factor = alpha[degree_out] * detector[degree_out * degree_out + degree_out + mu]
+                for f in range(frequencies):
+                    result[look, point, f] += factor * response[p, f]
+    return result
 
 
-def orientation_basis_looks():
-    """Pivoted QR chooses ten well-conditioned physical unit directions."""
-    from scipy.linalg import qr
-    zz=np.linspace(-1,1,21); phi=np.linspace(0,np.pi,25)
-    z,ph=np.meshgrid(zz,phi,indexing='ij');r=np.sqrt(np.maximum(0,1-z*z))
-    candidates=np.column_stack([(r*np.cos(ph)).ravel(),(r*np.sin(ph)).ravel(),z.ravel()])
-    _,_,piv=qr(look_polynomials(candidates).T,pivoting=True,mode='economic')
-    looks=candidates[piv[:10]]
-    return looks
+# ---------------------------------------------------------------------------
+# Steps 5-6: the ten looks and a row
+# ---------------------------------------------------------------------------
 
+def look_polynomials(look: np.ndarray) -> np.ndarray:
+    r"""The ten monomials :math:`f_m(\hat n) = n_x^i n_z^j`, :math:`i + j \le 3` (step 5).
 
-@dataclass
-class TrackGe2MiniAtlas:
-    """Reusable rho/orientation prototype at one beta and clock slope.
+    Order: :math:`1, n_x, n_z, n_x^2, n_x n_z, n_z^2, n_x^3, n_x^2 n_z,
+    n_x n_z^2, n_z^3`.
 
-    Orientation is exact to input acceptance degree3; rho interpolation is a
-    new approximation tested independently. No extrapolation is allowed.
+    Parameters
+    ----------
+    look : (..., 3) array
+        Looks in the frame of the track.
+
+    Returns
+    -------
+    (..., 10) array
+        :math:`f_m`.
+
+    Example
+    -------
+    >>> look_polynomials(np.array([0.6, 0.0, 0.8])).round(3).tolist()
+    [1.0, 0.6, 0.8, 0.36, 0.48, 0.64, 0.216, 0.288, 0.384, 0.512]
     """
-    impact_nodes_m: np.ndarray
-    rows: list                    # one SegmentPrimitive holding (...,10*nfreq)
-    basis_looks: np.ndarray
-    inverse_orientation_matrix: np.ndarray
-    omega_per_ns: np.ndarray
-    front_ns_per_m: float
-    metadata: dict = field(default_factory=dict)
-
-    def save(self,path):
-        """Persist reusable rows with their optical/source convention metadata."""
-        import json
-        np.savez_compressed(path,schema="track-ge2-mini-atlas-v1",impact_nodes_m=self.impact_nodes_m,
-            edges_m=self.rows[0].edges_m,integrated_coefficients=np.stack([r.integrated_coefficients for r in self.rows]),
-            prefix=np.stack([r.prefix for r in self.rows]),basis_looks=self.basis_looks,omega_per_ns=self.omega_per_ns,
-            clock_ns_per_m=self.rows[0].clock_ns_per_m,front_ns_per_m=self.front_ns_per_m,metadata=json.dumps(self.metadata))
-
-    @classmethod
-    def load(cls,path):
-        """Load a saved mini-atlas; caller must match requested optics/beta."""
-        import json
-        with np.load(path,allow_pickle=False) as data:
-            if str(data["schema"])!="track-ge2-mini-atlas-v1":raise ValueError("unsupported atlas schema")
-            omega=data["omega_per_ns"].copy();clock=float(data["clock_ns_per_m"])
-            rows=[SegmentPrimitive(data["edges_m"].copy(),c.copy(),p.copy(),np.tile(omega,10),clock,{})
-                  for c,p in zip(data["integrated_coefficients"],data["prefix"])]
-            looks=data["basis_looks"].copy()
-            return cls(data["impact_nodes_m"].copy(),rows,looks,np.linalg.inv(look_polynomials(looks)),omega,
-                       float(data["front_ns_per_m"]),json.loads(str(data["metadata"])))
-
-    @classmethod
-    def build(cls,evaluator_factory,impact_nodes_m,edges_m,omega_per_ns,*,order=8,
-              clock_ns_per_m=1/C_VACUUM_M_PER_NS,front_ns_per_m=0.):
-        """Tabulate primitives on impact nodes from an evaluator factory."""
-        impacts=np.asarray(impact_nodes_m,float);w=np.asarray(omega_per_ns,float)
-        if impacts.ndim!=1 or len(impacts)<2 or np.any(np.diff(impacts)<=0) or impacts[0]<=0:
-            raise ValueError('at least two increasing positive impact nodes required')
-        looks=orientation_basis_looks(); inverse=np.linalg.inv(look_polynomials(looks)); rows=[]
-        nodes,_=leggauss(order);edges=np.asarray(edges_m,float);half=np.diff(edges)/2
-        u=(edges[:-1,None]+half[:,None]*(nodes+1)).ravel()
-        for impact in impacts:
-            evaluator=evaluator_factory(float(impact),looks)
-            values=np.asarray(evaluator(u),complex)  # look,point,frequency
-            if values.shape!=(10,len(u),len(w)):raise ValueError('batched evaluator shape mismatch')
-            basis=np.einsum('ab,bpf->paf',inverse,values)
-            # Integrate each frequency channel using its original omega phase.
-            basis*=np.exp(-1j*u[:,None,None]*clock_ns_per_m*w[None,None,:])
-            v=basis.reshape(len(half),order,10*len(w))
-            coeff=np.einsum('ab,pbf->paf',np.linalg.inv(legvander(nodes,order-1)),v)
-            integ=np.stack([legint(c,axis=0) for c in coeff])*half[:,None,None]
-            integ[:,0,:]-=np.stack([legval(-1,c) for c in integ])
-            mass=np.stack([legval(1,c) for c in integ])
-            prefix=np.vstack([np.zeros((1,10*len(w)),complex),np.cumsum(mass,axis=0)])
-            # Internal packed row: endpoints only, never its phase-aware segment().
-            rows.append(SegmentPrimitive(edges.copy(),integ,prefix,np.tile(w,10),float(clock_ns_per_m),{}))
-        return cls(impacts,rows,looks,inverse,w,float(front_ns_per_m))
-
-    def segment(self,impact_m,look,u_start_m,u_end_m,*,closest_time_ns=0.,
-                coefficient0_per_m=1.,alignment='raw'):
-        """One geometry, vector endpoints supported; no radial extrapolation.
-
-        front removes the infinite-track phase before interpolation. scaled
-        also keeps u/rho fixed across neighboring rows. Both remain numerical
-        interpolation strategies, not exact invariances in absorbing water.
-        """
-        rho=float(impact_m)
-        if not self.impact_nodes_m[0]<=rho<=self.impact_nodes_m[-1]:raise ValueError('impact outside atlas')
-        look=np.asarray(look,float)
-        if look.shape!=(3,) or not np.isclose(np.linalg.norm(look),1.):raise ValueError('look must be unit')
-        if alignment not in ('raw','front','scaled'):raise ValueError('unknown interpolation alignment')
-        a,b=np.broadcast_arrays(np.asarray(u_start_m,float),np.asarray(u_end_m,float))
-        if np.any(a<b):raise ValueError('reversed segment')
-        # Local quadratic interpolation (linear only for a two-row atlas).
-        begin=int(np.clip(np.searchsorted(self.impact_nodes_m,rho)-1,0,max(0,len(self.rows)-3)))
-        selected=np.arange(begin,min(begin+3,len(self.rows)))
-        nodes=self.impact_nodes_m[selected]
-        rows=[self.rows[i] for i in selected]
-        weights=[]
-        for i,node in enumerate(nodes):
-            weight=1.
-            for j,other in enumerate(nodes):
-                if i!=j:weight*=(rho-other)/(node-other)
-            weights.append(weight)
-        result=np.zeros(a.shape+(len(self.omega_per_ns),),complex)
-        angular=look_polynomials(look)
-        for i,(row,node,weight) in enumerate(zip(rows,nodes,weights)):
-            scale=node/rho if alignment=='scaled' else 1.
-            basis=(row.primitive(a*scale)-row.primitive(b*scale)).reshape(a.shape+(10,len(self.omega_per_ns)))
-            value=np.einsum('...af,a->...f',basis,angular)
-            if alignment!='raw':value*=np.exp(1j*self.omega_per_ns*self.front_ns_per_m*(rho-node))
-            result+=weight*value
-        return result*np.asarray(coefficient0_per_m)[...,None]*np.exp(1j*np.asarray(closest_time_ns)[...,None]*self.omega_per_ns)
+    look = np.asarray(look, float)
+    x, z = look[..., 0], look[..., 2]
+    return np.stack([np.ones_like(x), x, z, x * x, x * z, z * z, x ** 3, x * x * z, x * z * z, z ** 3], axis=-1)
 
 
-def track_ge2_optics_metadata(kernel):
-    """Optical/source signature independent of detector positions and events."""
-    import hashlib,json
-    wavelength=kernel.wavelength
-    sample=kernel.medium.sample(wavelength.wavelength_nm)
-    areas=np.asarray(kernel.detector.effective_area_m2,float)
-    if not np.all(areas==areas[0]):raise ValueError('one shared OM area required')
-    data=dict(wavelength_nm=wavelength.wavelength_nm.tolist(),wavelength_weight_nm=wavelength.weight_nm.tolist(),
-              **{name:np.asarray(value).tolist() for name,value in sample.items()},
-              g=float(kernel.medium.g),alpha=np.asarray(kernel.acceptance()['alpha']).tolist(),
-              efficiency=np.asarray(kernel.detector.spectral_weight(wavelength.wavelength_nm)).tolist(),
-              effective_area_m2=float(areas[0]),beta=1.,clock_ns_per_m=1/C_VACUUM_M_PER_NS)
-    from dataclasses import asdict
-    data['receiver_contract']=kernel._receiver_contract()
-    data['transport_settings']=asdict(kernel._solver_settings())
-    data['cache_omega_per_ns']=kernel.config.omega_per_ns.tolist()
-    data['radial_grid']=dict(range_m=list(kernel.config.radial_range_m),nodes=kernel.config.radial_nodes)
-    data['optics_fingerprint']=hashlib.sha256(json.dumps(data,sort_keys=True,separators=(',',':')).encode()).hexdigest()
-    return data
+def orientation_basis_looks() -> np.ndarray:
+    r"""The ten looks :math:`\hat n_k` of the rows, by a pivoted QR of the monomials of candidates (step 5).
+
+    The candidates are :data:`CANDIDATE_COSINES` values of :math:`n_z` from
+    -1 to 1 times :data:`CANDIDATE_AZIMUTHS` azimuths from 0 to :math:`\pi`
+    (:math:`n_y \ge 0`); the QR of :math:`f_m` with column pivoting picks the
+    ten columns of largest independent norm, so that
+    :math:`M_{km} = f_m(\hat n_k)` is well conditioned.
+
+    Returns
+    -------
+    (10, 3) array
+        Unit looks.
+
+    Example
+    -------
+    >>> looks = orientation_basis_looks()
+    >>> looks.shape, bool(np.allclose(np.linalg.norm(looks, axis=1), 1.0))
+    ((10, 3), True)
+    """
+    cosines = np.linspace(-1, 1, CANDIDATE_COSINES)
+    azimuths = np.linspace(0, np.pi, CANDIDATE_AZIMUTHS)
+    z, azimuth = np.meshgrid(cosines, azimuths, indexing='ij')
+    sine = np.sqrt(np.maximum(0, 1 - z * z))
+    candidates = np.column_stack([(sine * np.cos(azimuth)).ravel(), (sine * np.sin(azimuth)).ravel(), z.ravel()])
+    _, _, pivots = qr(look_polynomials(candidates).T, pivoting=True, mode='economic')
+    return candidates[pivots[:MONOMIALS]]
 
 
-def track_ge2_optics_match(kernel,metadata):
-    """True when ``kernel`` has the optics recorded in an atlas ``metadata`` (see optics_contract)."""
-    from .optics_contract import contract_matches
-    actual=track_ge2_optics_metadata(kernel)
-    actual.pop('optics_fingerprint')
-    return contract_matches(actual,metadata,metadata.get('optics_fingerprint'))
+def track_ge2_axial_edges(impact_m: float, radial_high_m: float, *, max_panel_m: float = MAX_PANEL_M,
+                          asinh_step: float = ASINH_STEP) -> np.ndarray:
+    r"""Panel edges of a row at distance :math:`\rho` over the radial window (step 6).
 
+    With :math:`u = \rho\sinh\xi` the panels are equal in
+    :math:`\xi \in [-\Xi, \Xi]`, :math:`\Xi = \operatorname{asinh}(\sqrt{r_{max}^2 - \rho^2}/\rho)`,
+    at most ``asinh_step`` wide: a panel :math:`du = \rho\cosh\xi\, d\xi = r\, d\xi`
+    subtends at most :math:`d\xi` radians at the OM, so the panels near the
+    OM, where the angle to the cone changes fastest, are short. Each is then
+    split into equal parts of at most ``max_panel_m``, which bounds the change
+    of the flight phase across a panel far from the OM.
 
-def track_ge2_axial_edges(impact_m,radial_high_m=300.,*,max_panel_m=4.,asinh_step=.15):
-    """Resolve near-cone angular structure while bounding far flight oscillations."""
-    rho=float(impact_m);reach=np.sqrt(max(0.,radial_high_m**2-rho**2))
-    if reach<=0:raise ValueError('impact must be below radial cutoff')
-    stop=np.arcsinh(reach/rho)
-    adaptive=rho*np.sinh(np.linspace(-stop,stop,max(2,int(np.ceil(2*stop/asinh_step))+1)))
-    # Split each adaptive panel as needed, avoiding nearly duplicate merged grids.
-    edges=[adaptive[0]]
-    for left,right in zip(adaptive[:-1],adaptive[1:]):
-        edges.extend(np.linspace(left,right,max(1,int(np.ceil((right-left)/max_panel_m)))+1)[1:])
+    Parameters
+    ----------
+    impact_m : float
+        :math:`\rho < r_{max}`, m.
+    radial_high_m : float
+        :math:`r_{max}`, m; the window of the route's tables
+        (``KernelConfig.radial_range_m``).
+    max_panel_m : float
+        Longest panel, m.
+    asinh_step : float
+        Largest step in :math:`\xi`.
+
+    Returns
+    -------
+    (K + 1,) array
+        Increasing edges from :math:`-\sqrt{r_{max}^2 - \rho^2}` to :math:`+\sqrt{r_{max}^2 - \rho^2}`, m.
+
+    Example
+    -------
+    >>> edges = track_ge2_axial_edges(30.0, 50.0)
+    >>> round(float(edges[-1]), 12), bool(np.diff(edges).max() <= 4.0)
+    (40.0, True)
+    """
+    rho = float(impact_m)
+    reach = np.sqrt(max(0., radial_high_m ** 2 - rho ** 2))
+    if reach <= 0:
+        raise ValueError('impact must be below radial cutoff')
+    stop = np.arcsinh(reach / rho)
+    adaptive = rho * np.sinh(np.linspace(-stop, stop, max(2, int(np.ceil(2 * stop / asinh_step)) + 1)))
+    # split every panel into parts of at most max_panel_m
+    edges = [adaptive[0]]
+    for left, right in zip(adaptive[:-1], adaptive[1:]):
+        edges.extend(np.linspace(left, right, max(1, int(np.ceil((right - left) / max_panel_m))) + 1)[1:])
     return np.asarray(edges)
 
 
-def build_track_ge2_orientation_row(evaluator,edges_m,omega_per_ns,*,order=8,
-                                   clock_ns_per_m=1/C_VACUUM_M_PER_NS):
-    """Build10orientation-polynomial primitives in one batched physical apply.
+def build_track_ge2_orientation_row(evaluator: Callable[[np.ndarray], np.ndarray], edges_m: np.ndarray,
+                                    omega_per_ns: np.ndarray, *, order: int = PANEL_ORDER,
+                                    clock_ns_per_m: float = 1 / C_VACUUM_M_PER_NS) -> SegmentPrimitive:
+    r"""The primitives of the ten monomial responses :math:`g^m` in one row (step 6).
 
-    evaluator(u) must return (10selectedlooks,points,frequency), in the order
-    from orientation_basis_looks(). No G4/source trajectory is accepted.
+    .. math::
+        g^m(u, \omega) = \sum_k (M^{-1})_{mk}\, g(u, \omega; \hat n_k),
+
+    then the samples :math:`g^m e^{-i\omega\kappa u}` and
+    :func:`legendre_panel_primitive`; column :math:`m W + w` is monomial
+    :math:`m` at frequency :math:`\omega_w`.
+
+    Parameters
+    ----------
+    evaluator : callable
+        Maps ``u`` (N,) to (10, N, W): :math:`g` at the looks of
+        :func:`orientation_basis_looks`, in their order.
+    edges_m : (K + 1,) array
+        Panel edges, m.
+    omega_per_ns : (W,) array
+        :math:`\omega`, rad/ns.
+    order : int
+        :math:`p`.
+    clock_ns_per_m : float
+        :math:`\kappa`, ns/m.
+
+    Returns
+    -------
+    SegmentPrimitive
+        With ``omega_per_ns`` the frequencies repeated ten times.
+
+    Example
+    -------
+    A response equal to :math:`f_1 = n_x` at every point: the row of
+    monomial 1 is the length, the others vanish.
+
+    >>> looks = orientation_basis_looks()
+    >>> evaluate = lambda u: np.broadcast_to(looks[:, 0, None, None], (10, len(u), 1))
+    >>> row = build_track_ge2_orientation_row(evaluate, np.array([0.0, 2.0]), np.array([0.0]))
+    >>> (row.prefix[-1].real.round(12) + 0.0).tolist()
+    [0.0, 2.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
     """
-    edges=np.asarray(edges_m,float);omega=np.asarray(omega_per_ns,float)
-    nodes,_=leggauss(order);half=np.diff(edges)/2
-    u=(edges[:-1,None]+half[:,None]*(nodes+1)).ravel()
-    values=np.asarray(evaluator(u),complex)
-    if values.shape!=(10,len(u),len(omega)):raise ValueError('invalid orientation evaluator shape')
-    inverse=np.linalg.inv(look_polynomials(orientation_basis_looks()))
-    basis=np.einsum('ab,bpf->paf',inverse,values)
-    basis*=np.exp(-1j*u[:,None,None]*clock_ns_per_m*omega)
-    v=basis.reshape(len(half),order,10*len(omega))
-    coeff=np.einsum('ab,pbf->paf',np.linalg.inv(legvander(nodes,order-1)),v)
-    integ=np.stack([legint(c,axis=0) for c in coeff])*half[:,None,None]
-    integ[:,0,:]-=np.stack([legval(-1,c) for c in integ])
-    mass=np.stack([legval(1,c) for c in integ])
-    prefix=np.vstack([np.zeros((1,10*len(omega)),complex),np.cumsum(mass,axis=0)])
-    return SegmentPrimitive(edges,integ,prefix,np.tile(omega,10),float(clock_ns_per_m),{})
+    edges = np.asarray(edges_m, float)
+    omega = np.asarray(omega_per_ns, float)
+    u = panel_points(edges, order)
+    values = np.asarray(evaluator(u), complex)
+    if values.shape != (MONOMIALS, len(u), len(omega)):
+        raise ValueError('invalid orientation evaluator shape')
+    # g^m = sum_k (M^-1)_mk g(n_k)
+    inverse = np.linalg.inv(look_polynomials(orientation_basis_looks()))
+    basis = np.einsum('ab,bpf->paf', inverse, values)
+    # g^m e^{-i omega kappa u}
+    basis *= np.exp(-1j * u[:, None, None] * clock_ns_per_m * omega)
+    panels = legendre_panel_primitive(basis.reshape(len(edges) - 1, order, MONOMIALS * len(omega)), edges, order)
+    return SegmentPrimitive(edges_m=edges, integrated_coefficients=panels.integrated_coefficients,
+                            prefix=panels.prefix, omega_per_ns=np.tile(omega, MONOMIALS),
+                            clock_ns_per_m=float(clock_ns_per_m))
 
 
-class _ReadMeter:
-    """Measure compressed-file reads separately from NumPy/zip decoding."""
-    def __init__(self,stream):
-        """Wrap a file object and count read time and bytes."""
-        self.stream=stream;self.wall=0.;self.cpu=0.;self.bytes=0
-    def read(self,*args):
-        """Read and account the time and size."""
-        wall,cpu=perf_counter(),process_time();data=self.stream.read(*args)
-        self.wall+=perf_counter()-wall;self.cpu+=process_time()-cpu;self.bytes+=len(data)
-        return data
-    def __getattr__(self,name):
-        """Everything else goes to the wrapped stream."""
-        return getattr(self.stream,name)
+def uniform_ge2_bundle(*, absorption_per_m: np.ndarray, speed_m_per_ns: np.ndarray, omega_per_ns: np.ndarray,
+                       degree: int = 2, acceptance_degree: int = 3,
+                       radial_window_m: tuple[float, float] = (2.0, 40.0)) -> dict:
+    r"""A pack bundle whose order :math:`\ge 2` table is the free spreading of an isotropic channel (for examples and tests).
 
+    Only :math:`t_{b,000}(r, \omega) = s_b(r)\, e^{i\omega r/v_b}`,
+    :math:`s_b = e^{-\mu_{a,b} r}/(4\pi r^2)`, is nonzero: the spline of
+    every interval is the constant 1. With :math:`Y_{00} = 1/\sqrt{4\pi}`
+    and :math:`R_{00} = 1`, the point response of step 2 is
 
-class DiskTrackGe2Atlas:
-    """Event-independent impact atlas with charge preload and bounded full-row LRU.
+    .. math::
+        g(u, \omega) = \sum_b w_b\eta_b A\, \alpha_0\,
+            \frac{h_{b0}}{\sqrt{4\pi}}\, s_b(r)\, e^{i\omega r/v_b},
 
-    A requested impact outside the stored domain raises instead of silently
-    extrapolating. Radial truncation and validation scope are in metadata.
-    Only the query's3neighbor rows enter RAM; allω0rows are preloaded.
+    whatever the look: a closed form to check the evaluator and the
+    primitive against.
+
+    Parameters
+    ----------
+    absorption_per_m, speed_m_per_ns : (B,) arrays
+        :math:`\mu_{a,b}` (1/m) and :math:`v_b` (m/ns).
+    omega_per_ns : (W,) array
+        :math:`\omega`, rad/ns.
+    degree, acceptance_degree : int
+        :math:`L_s` and :math:`L_A` of the bundle.
+    radial_window_m : (float, float)
+        :math:`(r_{min}, r_{max})`, m.
+
+    Returns
+    -------
+    dict
+        The bundle (:mod:`lighthit.ge2_kernel_store`), phase ``"flight"``.
+
+    Example
+    -------
+    >>> bundle = uniform_ge2_bundle(absorption_per_m=np.array([0.0]), speed_m_per_ns=np.array([0.2]),
+    ...                             omega_per_ns=np.array([0.0, 0.1]))
+    >>> bundle["coefficients"].shape
+    (1, 1, 3, 10, 4, 2)
     """
-    def __init__(self,directory,*,max_loaded_rows=3,require_complete=True,require_validated=True):
-        """Open an atlas directory; rows are read on demand and verified by hash."""
-        from pathlib import Path
-        from collections import OrderedDict
-        import json
-        self.directory=Path(directory)
-        self.manifest=json.loads((self.directory/'manifest.json').read_text())
-        if self.manifest.get('schema')!='lighthit/track-ge2-disk-atlas/1':raise ValueError('unsupported disk atlas')
-        if require_complete and self.manifest.get('status')!='complete':raise ValueError('atlas manifest is incomplete')
-        self.require_validated=bool(require_validated)
-        self._verified={}
-        self.metadata=self.manifest['metadata']
-        self.omega_per_ns=np.asarray(self.manifest['omega_per_ns'],float)
-        self.impact_nodes_m=np.asarray([item['impact_m'] for item in self.manifest['rows']],float)
-        if (len(self.impact_nodes_m)<3 or not np.isfinite(self.impact_nodes_m).all()
-                or np.any(np.diff(self.impact_nodes_m)<=0)):
-            raise ValueError('atlas radial manifest is incomplete or unordered')
-        self.front_ns_per_m=float(self.manifest['front_ns_per_m'])
-        self.max_loaded_rows=int(max_loaded_rows)
-        if self.max_loaded_rows<3:raise ValueError('LRU requires at least3rows')
-        self._cache=OrderedDict();self._charge=[];self.full_row_loads=0
-        self.io_statistics=dict(verify_wall_seconds=0.,verify_cpu_seconds=0.,verified_bytes=0,
-            row_wall_seconds=0.,row_cpu_seconds=0.,read_wall_seconds=0.,read_cpu_seconds=0.,read_bytes=0)
-        self.row_io_log=[]
-        for item in self.manifest['rows']:
-            self._verify_file(item,'charge_file','charge_sha256')
-            with np.load(self.directory/item['charge_file'],allow_pickle=False) as z:
-                self._charge.append(SegmentPrimitive(z['edges_m'].copy(),z['integrated_coefficients'].real.copy(),z['prefix'].real.copy(),
-                       np.zeros(10),float(self.metadata['clock_ns_per_m']),{}))
-
-    def _verify_file(self,item,file_key,hash_key):
-        """Check one row file against its recorded SHA-256."""
-        import hashlib
-        path=self.directory/item[file_key]
-        expected=item.get(hash_key)
-        if not expected:
-            if self.manifest.get('status')=='complete':raise ValueError('atlas row missing checksum')
-            return
-        stat=path.stat();stamp=(stat.st_size,stat.st_mtime_ns)
-        if self._verified.get(item[file_key])==stamp:return
-        wall,cpu=perf_counter(),process_time()
-        digest=hashlib.sha256()
-        with path.open('rb') as stream:
-            while chunk:=stream.read(1024*1024):digest.update(chunk)
-        if digest.hexdigest()!=expected:raise ValueError('atlas row checksum mismatch: '+item[file_key])
-        self._verified[item[file_key]]=stamp
-        self.io_statistics['verify_wall_seconds']+=perf_counter()-wall
-        self.io_statistics['verify_cpu_seconds']+=process_time()-cpu
-        self.io_statistics['verified_bytes']+=stat.st_size
-
-    def validate_kernel(self,kernel):
-        """Refuse a kernel with other optics."""
-        if not track_ge2_optics_match(kernel,self.metadata):raise ValueError('atlas/kernel optics mismatch')
-        return True
-
-    def is_validated(self,impact_m,*,charge_only=False):
-        """True when the impact distance lies in a validated interval."""
-        rho=float(impact_m)
-        if not self.impact_nodes_m[0]<=rho<=self.impact_nodes_m[-1]:return False
-        if np.any(self.impact_nodes_m==rho):return True
-        checks=self.manifest.get('validation',[])
-        flag='charge_passed' if charge_only else 'front_passed'
-        return any(c['low_m']<=rho<=c['high_m'] and c.get(flag,c['passed']) for c in checks)
-
-    def query_supported(self,impact_m,u_start_m,u_end_m,*,charge_only=False):
-        """True when the atlas may answer this piece; otherwise use the direct fallback."""
-        rho=float(impact_m)
-        if not self.is_validated(rho,charge_only=charge_only):return False
-        if charge_only or np.any(self.impact_nodes_m==rho) or np.all(np.asarray(u_start_m)>0):return True
-        return any(c['low_m']<=rho<=c['high_m'] and c.get('backward_passed',c['passed']) for c in self.manifest.get('validation',[]))
-
-    def query_supported_many(self,impact_m,u_start_m,u_end_m,*,charge_only=False):
-        """:meth:`query_supported` of N pieces."""
-        rho,start,_=np.broadcast_arrays(*(np.asarray(v,float) for v in (impact_m,u_start_m,u_end_m)))
-        inside=(self.impact_nodes_m[0]<=rho)&(rho<=self.impact_nodes_m[-1])
-        node=np.isin(rho,self.impact_nodes_m)
-        checks=self.manifest.get('validation',[])
-        flag='charge_passed' if charge_only else 'front_passed'
-        def covered(key):
-            good=np.zeros(rho.shape,bool)
-            for c in checks:
-                if c.get(key,c['passed']):good|=(c['low_m']<=rho)&(rho<=c['high_m'])
-            return good
-        valid=inside&(node|covered(flag))
-        if charge_only:return valid
-        return valid&(node|(start>0)|covered('backward_passed'))
-
-    def segment_many(self,impact_m,look,u_start_m,u_end_m,*,closest_time_ns=0.,coefficient0_per_m=1.,alignment='scaled'):
-        """:meth:`segment` of N pieces; spectra [N, frequencies]. Full rows are read once per bracket."""
-        from ._atlas_batch_numba import ge2_bracket
-        rho=np.ascontiguousarray(impact_m,float);n=len(rho)
-        looks=np.ascontiguousarray(look,float)
-        a,b,closest,density=(np.ascontiguousarray(np.broadcast_to(np.asarray(v,float),(n,)))
-            for v in (u_start_m,u_end_m,closest_time_ns,coefficient0_per_m))
-        if rho.ndim!=1 or looks.shape!=(n,3) or not np.allclose(np.linalg.norm(looks,axis=1),1.):
-            raise ValueError('one unit look per pair required')
-        if alignment not in ('raw','front','scaled'):raise ValueError('unknown alignment')
-        if np.any(rho<self.impact_nodes_m[0]) or np.any(rho>self.impact_nodes_m[-1]):
-            raise ValueError('impact outside atlas; direct fallback required')
-        if self.require_validated and not self.query_supported_many(rho,a,b).all():
-            raise ValueError('impact/endpoint region failed validation; direct fallback required')
-        if np.any(a<b):raise ValueError('reversed endpoints')
-        out=np.zeros((n,len(self.omega_per_ns)),complex)
-        begin=np.clip(np.searchsorted(self.impact_nodes_m,rho)-1,0,max(0,len(self.impact_nodes_m)-3))
-        clock=float(self.metadata['clock_ns_per_m']);high=float(self.metadata.get('radius_window_m',[0,300.])[1])
-        align=alignment!='raw' and self.front_ns_per_m>0
-        for j in np.unique(begin):
-            rows=np.flatnonzero(begin==j);index=range(int(j),int(j)+3)
-            tables=[]
-            for k in index:
-                row=self._row(k,False)
-                tables+= [np.ascontiguousarray(row.edges_m,float),np.ascontiguousarray(row.integrated_coefficients,complex),
-                          np.ascontiguousarray(row.prefix,complex)]
-            nodes=np.ascontiguousarray(self.impact_nodes_m[list(index)])
-            lognorm=np.log([self.manifest['rows'][k]['normalization'] for k in index])
-            part=np.zeros((len(rows),len(self.omega_per_ns)),complex)
-            ge2_bracket(rho[rows],looks[rows],a[rows],b[rows],closest[rows],density[rows],nodes,lognorm,
-                np.ascontiguousarray(self.omega_per_ns,float),*tables,alignment=='scaled',align,clock,
-                float(self.front_ns_per_m),high,part)
-            out[rows]=part
-        return out
-
-    def _row(self,index,charge_only):
-        """Primitive row ``index`` (charge-only rows are always resident)."""
-        if charge_only:return self._charge[index]
-        if index in self._cache:
-            self._cache.move_to_end(index);return self._cache[index]
-        item=self.manifest['rows'][index]
-        self._verify_file(item,'file','sha256')
-        while len(self._cache)>=self.max_loaded_rows:self._cache.popitem(last=False)
-        wall,cpu=perf_counter(),process_time()
-        with (self.directory/item['file']).open('rb') as stream:
-            meter=_ReadMeter(stream)
-            with np.load(meter,allow_pickle=False) as z:
-                row=SegmentPrimitive(z['edges_m'].copy(),z['integrated_coefficients'].copy(),z['prefix'].copy(),
-                                     np.tile(self.omega_per_ns,10),float(self.metadata['clock_ns_per_m']),{})
-        elapsed=perf_counter()-wall;used=process_time()-cpu
-        self.io_statistics['row_wall_seconds']+=elapsed
-        self.io_statistics['row_cpu_seconds']+=used
-        self.io_statistics['read_wall_seconds']+=meter.wall
-        self.io_statistics['read_cpu_seconds']+=meter.cpu
-        self.io_statistics['read_bytes']+=meter.bytes
-        self.row_io_log.append(dict(index=int(index),wall_seconds=elapsed,cpu_seconds=used,
-            read_wall_seconds=meter.wall,read_cpu_seconds=meter.cpu,read_bytes=meter.bytes))
-        self._cache[index]=row;self.full_row_loads+=1
-        while len(self._cache)>self.max_loaded_rows:self._cache.popitem(last=False)
-        return row
-
-    @property
-    def resident_bytes(self):
-        """Memory held by loaded rows and packed charge tables."""
-        return (sum(r.integrated_coefficients.nbytes+r.prefix.nbytes+r.edges_m.nbytes
-                   for r in list(self._cache.values())+self._charge)
-                +sum(a.nbytes for a in getattr(self,'_packed_charge',())))
-
-    def _segment(self,rho,look,a,b,*,charge_only,alignment='scaled'):
-        """Spectrum (or charge) of a piece, interpolated in impact distance."""
-        rho=float(rho);look=np.asarray(look,float)
-        if not self.impact_nodes_m[0]<=rho<=self.impact_nodes_m[-1]:raise ValueError('impact outside atlas; direct fallback required')
-        if look.shape!=(3,) or not np.isclose(np.linalg.norm(look),1.):raise ValueError('look must be unit')
-        if self.require_validated and not self.query_supported(rho,a,b,charge_only=charge_only):raise ValueError('impact/endpoint region failed validation; direct fallback required')
-        if alignment not in ('raw','front','scaled'):raise ValueError('unknown alignment')
-        a,b=np.broadcast_arrays(np.asarray(a,float),np.asarray(b,float))
-        if np.any(a<b):raise ValueError('reversed endpoints')
-        begin=int(np.clip(np.searchsorted(self.impact_nodes_m,rho)-1,0,max(0,len(self.impact_nodes_m)-3)))
-        selected=np.arange(begin,min(begin+3,len(self.impact_nodes_m)));nodes=self.impact_nodes_m[selected]
-        weights=np.array([np.prod([(rho-other)/(node-other) for j,other in enumerate(nodes) if j!=i]) for i,node in enumerate(nodes)])
-        w=np.array([0.]) if charge_only else self.omega_per_ns
-        result=np.zeros(a.shape+(len(w),),complex);angular=look_polynomials(look)
-        lognorm=0.
-        for index,node,weight in zip(selected,nodes,weights):
-            row=self._row(int(index),charge_only);scale=node/rho if alignment=='scaled' else 1.
-            pa=row.primitive(a*scale).reshape(a.shape+(10,len(w)))
-            pb=row.primitive(b*scale).reshape(a.shape+(10,len(w)))
-            va=np.einsum('...af,a->...f',pa,angular)
-            vb=np.einsum('...af,a->...f',pb,angular)
-            if alignment!='raw' and not charge_only and self.front_ns_per_m>0:
-                # A prefix ending behind the unconstrained Cherenkov root has
-                # its own earliest arrival. Infinite-track front alignment is
-                # wrong there, even after scaling u/rho.
-                clock=float(self.metadata['clock_ns_per_m'])
-                optical_slowness=np.hypot(clock,self.front_ns_per_m)
-                target_reach=np.sqrt(max(0.,float(self.metadata.get('radius_window_m',[0,300.])[1])**2-rho*rho))
-                def front_at(u,radius,lo,hi):
-                    """Arrival-front delay used to align neighbouring rows in time."""
-                    u=np.clip(u,lo,hi)
-                    stationary=radius*clock/self.front_ns_per_m
-                    return np.where(u<stationary,optical_slowness*np.hypot(radius,u)-clock*u,radius*self.front_ns_per_m)
-                for value,endpoint in ((va,a),(vb,b)):
-                    target=front_at(endpoint,rho,-target_reach,target_reach)
-                    native=front_at(endpoint*scale,node,row.edges_m[0],row.edges_m[-1])
-                    value*=np.exp(1j*(target-native)[...,None]*w)
-            result+=weight*(va-vb)
-            lognorm+=weight*np.log(self.manifest['rows'][int(index)]['normalization'])
-        return result*np.exp(lognorm)
-
-    def segment(self,impact_m,look,u_start_m,u_end_m,*,alignment='scaled',closest_time_ns=0.,coefficient0_per_m=1.):
-        """>=2 spectrum of a piece with its emission clock and C0 per metre."""
-        value=self._segment(impact_m,look,u_start_m,u_end_m,charge_only=False,alignment=alignment)
-        return value*np.asarray(coefficient0_per_m)[...,None]*np.exp(1j*np.asarray(closest_time_ns)[...,None]*self.omega_per_ns)
-
-    def segment_charge_many(self,impact_m,look,u_start_m,u_end_m,*,coefficient0_per_m=1.,alignment='scaled'):
-        """All-time >=2 charge of many pieces."""
-        return _disk_charge_many(self,impact_m,look,u_start_m,u_end_m,coefficient0_per_m=coefficient0_per_m,alignment=alignment)
-
-    def segment_charge(self,impact_m,look,u_start_m,u_end_m,*,alignment='scaled',coefficient0_per_m=1.,closest_time_ns=0.):
-        """Integral charge without loading any full-frequency row; clockignored."""
-        return (self._segment(impact_m,look,u_start_m,u_end_m,charge_only=True,alignment=alignment)[...,0].real
-                *np.asarray(coefficient0_per_m))
-
-
-def _disk_charge_many(self,impact_m,look,u_start_m,u_end_m,*,coefficient0_per_m=1.,alignment='scaled'):
-    """Vector charge query for many pairs without any full-frequency row IO."""
-    from numba import njit
-    if alignment!='scaled':raise ValueError('batch charge currently uses scaled coordinates')
-    rho,a,b,density=np.broadcast_arrays(np.asarray(impact_m,float),np.asarray(u_start_m,float),
-        np.asarray(u_end_m,float),np.asarray(coefficient0_per_m,float))
-    directions=np.asarray(look,float)
-    if directions.shape!=rho.shape+(3,) or not np.allclose(np.linalg.norm(directions,axis=-1),1.):
-        raise ValueError('one unit look per pair required')
-    if not np.isfinite(rho).all() or np.any(rho<self.impact_nodes_m[0]) or np.any(rho>self.impact_nodes_m[-1]):
-        raise ValueError('impact outside atlas; direct fallback required')
-    if np.any(a<b) or not np.isfinite(a).all() or not np.isfinite(b).all():raise ValueError('invalid endpoints')
-    if self.require_validated and any(not self.is_validated(r,charge_only=True) for r in np.unique(rho)):raise ValueError('impact interval failed validation; direct fallback required')
-    if not hasattr(self,'_packed_charge'):
-        edge_offsets=np.r_[0,np.cumsum([len(r.edges_m) for r in self._charge])].astype(np.int64)
-        panel_offsets=np.r_[0,np.cumsum([len(r.edges_m)-1 for r in self._charge])].astype(np.int64)
-        degree=max(r.integrated_coefficients.shape[1] for r in self._charge)
-        coef=np.zeros((panel_offsets[-1],degree,10))
-        for i,row in enumerate(self._charge):coef[panel_offsets[i]:panel_offsets[i+1],:row.integrated_coefficients.shape[1]]=row.integrated_coefficients.real
-        self._packed_charge=(edge_offsets,panel_offsets,np.concatenate([r.edges_m for r in self._charge]),coef,
-            np.concatenate([r.prefix.real for r in self._charge]),np.log([item['normalization'] for item in self.manifest['rows']]))
-    result=_charge_pairs(rho.ravel().copy(),directions.reshape(-1,3),a.ravel().copy(),b.ravel().copy(),density.ravel().copy(),self.impact_nodes_m,*self._packed_charge)
-    return result.reshape(rho.shape)
-
-
-from numba import njit as _ge2_njit
-
-
-@_ge2_njit(cache=True)
-def _charge_endpoint(u,angular,row,edge_offsets,panel_offsets,edges,coefficients,prefix):
-    """Charge prefix of one row at track position ``u``."""
-    start=edge_offsets[row];stop=edge_offsets[row+1]
-    u=min(max(u,edges[start]),edges[stop-1])
-    local=min(max(np.searchsorted(edges[start:stop],u,side='right')-1,0),stop-start-2)
-    idx=panel_offsets[row]+local;eidx=start+local
-    x=2*(u-edges[eidx])/(edges[eidx+1]-edges[eidx])-1
-    total=0.
-    for m in range(10):
-        # Evaluate Legendre polynomial in ascending recurrence; degree<=10.
-        p0=1.;p1=x
-        value=coefficients[idx,0,m]
-        if coefficients.shape[1]>1:value+=coefficients[idx,1,m]*x
-        for n in range(2,coefficients.shape[1]):
-            current=((2*n-1)*x*p1-(n-1)*p0)/n
-            value+=coefficients[idx,n,m]*current;p0=p1;p1=current
-        total+=angular[m]*(prefix[eidx,m]+value)
-    return total
-
-
-@_ge2_njit(cache=True)
-def _charge_pairs(rho,looks,a,b,density,nodes,edge_offsets,panel_offsets,edges,coefficients,prefix,lognorm):
-    """Charge of many pieces from the packed charge tables (interpolated in radius)."""
-    output=np.zeros(len(rho))
-    for pair in range(len(rho)):
-        radius=rho[pair];x=looks[pair,0];z=looks[pair,2]
-        angular=np.array([1.,x,z,x*x,x*z,z*z,x*x*x,x*x*z,x*z*z,z*z*z])
-        begin=min(max(np.searchsorted(nodes,radius)-1,0),max(0,len(nodes)-3))
-        count=min(3,len(nodes)-begin);value=0.;scale_log=0.
-        for pos in range(count):
-            row=begin+pos;node=nodes[row];weight=1.
-            for other in range(count):
-                if other!=pos:weight*=(radius-nodes[begin+other])/(node-nodes[begin+other])
-            scale=node/radius
-            difference=(_charge_endpoint(a[pair]*scale,angular,row,edge_offsets,panel_offsets,edges,coefficients,prefix)
-                       -_charge_endpoint(b[pair]*scale,angular,row,edge_offsets,panel_offsets,edges,coefficients,prefix))
-            value+=weight*difference;scale_log+=weight*lognorm[row]
-        output[pair]=value*np.exp(scale_log)*density[pair]
-    return output
-
-
-from .._directional_numba import wigner_d_into, real_harmonics_full_into
-
-
-@_ge2_njit(cache=True,nogil=True)
-def _cone_many_looks(impact,u,looks,harmonics,weights,alpha,pair_lambda,pair_mu,log_r,coefficients,
-                     absorption,velocity,omega,flight,start_norm,max_out,radial_low,radial_high,
-                     clamp_low):
-    """Contract spectral RTE once per point, then project every OM orientation.
-
-    Points closer than ``clamp_low`` are skipped. Points between ``clamp_low``
-    and ``radial_low`` take the radial amplitude at ``radial_low`` (same
-    directions, flight phase at the actual radius); ``clamp_low=radial_low``
-    disables this near-field clamp.
-    """
-    degree=harmonics.shape[1]-1;nfreq=len(omega);npair=len(pair_lambda);nlam=len(weights)
-    result=np.zeros((len(looks),len(u),nfreq),np.complex128)
-    wigner=np.empty((degree+1,2*max_out+1,1),np.float64)
-    detector=np.empty((max_out+1)**2,np.float64)
-    response=np.empty((npair,nfreq),np.complex128)
-    phase=np.empty((nlam,nfreq),np.complex128)
-    for point in range(len(u)):
-        radius=np.hypot(impact,u[point])
-        if radius<clamp_low or radius>radial_high or radius==0.:continue
-        cosine=u[point]/radius;sine=impact/radius
-        wigner_d_into(degree,max_out,0,cosine,start_norm,max_out,wigner)
-        amplitude_radius=max(radius,radial_low)
-        j=min(max(np.searchsorted(log_r,np.log(amplitude_radius),side='right')-1,0),len(log_r)-2)
-        t=np.log(amplitude_radius)-log_r[j]
-        for lam in range(nlam):
-            scale=weights[lam]*np.exp(-absorption[lam]*amplitude_radius)/(4*np.pi*amplitude_radius*amplitude_radius)
-            for f in range(nfreq):
-                angle=omega[f]*radius/velocity[lam] if flight else 0.
-                phase[lam,f]=scale*(np.cos(angle)+1j*np.sin(angle))
-        response[:]=0.
-        for ell in range(degree+1):
-            for p in range(npair):
-                mu=pair_mu[p]
-                if mu>ell:continue
-                rotation=wigner[ell,max_out,0] if mu==0 else np.sqrt(2.)*((-1.)**mu)*wigner[ell,max_out+mu,0]
-                for lam in range(nlam):
-                    h=harmonics[lam,ell]*rotation
-                    for f in range(nfreq):
-                        radial=((coefficients[lam,j,ell,p,0,f]*t+coefficients[lam,j,ell,p,1,f])*t
-                                +coefficients[lam,j,ell,p,2,f])*t+coefficients[lam,j,ell,p,3,f]
-                        response[p,f]+=h*radial*phase[lam,f]
-        for look in range(len(looks)):
-            lx=looks[look,0];ly=looks[look,1];lz=looks[look,2]
-            real_harmonics_full_into(cosine*lx-sine*lz,ly,sine*lx+cosine*lz,max_out,detector)
-            for p in range(npair):
-                degree_d=pair_lambda[p];mu=pair_mu[p]
-                factor=alpha[degree_d]*detector[degree_d*degree_d+degree_d+mu]
-                for f in range(nfreq):result[look,point,f]+=factor*response[p,f]
-    return result
+    pairs = [(degree_out, mu) for degree_out in range(acceptance_degree + 1) for mu in range(degree_out + 1)]
+    absorption = np.asarray(absorption_per_m, float)
+    omega = np.asarray(omega_per_ns, float)
+    coefficients = np.zeros((len(absorption), 1, degree + 1, len(pairs), 4, len(omega)), complex)
+    # the constant term of the cubic of (l, lambda, mu) = (0, 0, 0)
+    coefficients[:, :, 0, 0, 3, :] = 1.
+    return dict(degree=degree, acceptance_degree=acceptance_degree, omega=omega,
+                pair_lambda=np.array([p[0] for p in pairs]), pair_mu=np.array([p[1] for p in pairs]),
+                log_r=np.log(np.asarray(radial_window_m, float)), coefficients=coefficients, absorption=absorption,
+                speed=np.asarray(speed_m_per_ns, float), phase='flight')

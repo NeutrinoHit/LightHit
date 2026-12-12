@@ -264,7 +264,7 @@ def transport_universal_primary(kernel, source, first_store, ge2_store, *, prima
     from ..basis_response import earliest_element_arrival
     from ..readout import inverse_bins
     from scipy.interpolate import CubicSpline
-    from .track_ge2_primitive import track_ge2_optics_match
+    from .track_ge2_atlas import track_ge2_optics_match
     if not np.isfinite(tail_budget_pe) or tail_budget_pe < 0 or selection_margin < 1:
         raise ValueError('invalid omission budget or selection margin')
     begin,cpu = perf_counter(),process_time(); timings = {}
