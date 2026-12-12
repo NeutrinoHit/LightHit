@@ -44,8 +44,8 @@ class FirstEntryPrompt:
     def screen(self,pencils,positions,looks,origins,targets,polynomial,config,tables):
         """Same charge as individual coarse queries, evaluated in OM batches."""
         from ._portable import same_values
-        from ._prompt_numba import _prepare_gauss_inverse,_GAUSS_TAU,_GAUSS_W
-        from ._receiver_screen import screen_batch
+        from ._receiver_screening import inverse_angle_rule,GAUSS_ETA,GAUSS_WEIGHTS
+        from ._receiver_screening import screen_batch
         from .receiver_first_atlas import _optics,_theta_rule
         from .prompt import _thread_count
         from concurrent.futures import ThreadPoolExecutor
@@ -56,13 +56,13 @@ class FirstEntryPrompt:
         if (not all(np.isfinite(a).all() for a in (positions,looks,origins,polynomial))
                 or not np.allclose(np.linalg.norm(looks,axis=1),1.,rtol=0,atol=1e-12)):
             raise ValueError('finite receiver geometry and unit propagation looks required')
-        nodes,weights=_prepare_gauss_inverse(_GAUSS_TAU,_GAUSS_W)
+        rule=inverse_angle_rule(eta=GAUSS_ETA,weight=GAUSS_WEIGHTS)
         thresholds,theta_lut,theta_first=_theta_rule(float(config.merge_theta_min),.3)
         source=(pencils['position'],pencils['direction'],pencils['w0'],pencils['w2'],pencils['time'],
             pencils['major'],pencils['var_major'],pencils['var_minor'],pencils['_first_entry_shape'],polynomial,
             self.fine.radius_m,float(config.merge_log_r),1e300,float(config.merge_theta_min),.3,
-            self.fine.config.hit_nodes,self.fine.config.miss_nodes,float(np.max(self.fine.tables['speed'])),
-            nodes,weights,1/float(config.smoothing_factor)**2,None,True,
+            float(np.max(self.fine.tables['speed'])),
+            rule.tangent,rule.weighted_sec2,1/float(config.smoothing_factor)**2,None,True,
             pencils.get('hierarchy_parent'),pencils.get('next_node'),float(config.smoothing_factor),
             thresholds,theta_lut,theta_first,None,0,None,0.,*self.radius_range)
         if common:
@@ -107,15 +107,15 @@ class FirstEntryPrompt:
         metadata['group_seconds']=perf_counter()-stage;stage=perf_counter()
         common,prepared=self.optical_unit(tables) if _unit is None else _unit
         if common:
-            q,b,numerics=self.adaptive.sum_groups(*groups[:5],edges,relative_tolerance=.002)
+            q,b,numerics=self.adaptive.sum_groups(groups.radii,groups.angles,groups.clocks,groups.spreads,groups.moments,edges,relative_tolerance=.002)
             metadata.update(numerics)
             metadata['full_spectrum']=True
         elif prepared is not None:
-            q,b,numerics=self.spectral.sum_groups(*groups[:5],edges,tables=tables,geometry=self.geometry,
+            q,b,numerics=self.spectral.sum_groups(groups.radii,groups.angles,groups.clocks,groups.spreads,groups.moments,edges,tables=tables,geometry=self.geometry,
                 relative_tolerance=.003,absolute_tolerance=absolute_time_budget,_prepared=prepared)
             metadata.update(numerics,partial_spectrum=True,prepared_band=True)
         else:
-            q,b,tail=self.geometry.sum_groups(*groups[:5],edges,surface=self.surface,tables=tables)
+            q,b,tail=self.geometry.sum_groups(groups.radii,groups.angles,groups.clocks,groups.spreads,groups.moments,edges,surface=self.surface,tables=tables)
             metadata.update(partial_spectrum=True,absolute_tail_bound=tail)
         metadata['lookup_seconds']=perf_counter()-stage
         return q,b,metadata
@@ -142,11 +142,11 @@ def grouped_order1(kernel,elements,segments,positions,looks,areas,origins,work,t
         common_charge=np.zeros(n);kernel._first_entry_common_charge=common_charge
     timings={};statistics={};groups_total=0
     def apply(pencils,targets,coarse):
-        from ._prompt_numba import _prepare_pencil_shape
+        from ._prompt_numba import pencil_shape
         if '_first_entry_shape' not in pencils:
-            pencils['_first_entry_shape']=_prepare_pencil_shape(pencils['direction'],pencils['major'],pencils['pos_cov'])
+            pencils['_first_entry_shape']=pencil_shape(pencils['direction'],pencils['major'],pencils['pos_cov'])
         if reuse_geometry and not coarse:
-            from ._receiver_first_groups import share_pencil_geometry
+            from ._receiver_emission_geometry import share_pencil_geometry
             share_pencil_geometry(pencils)
         if coarse:
             start=perf_counter();result=backend.screen(pencils,positions,looks,origins,targets,polynomial,config,tables)

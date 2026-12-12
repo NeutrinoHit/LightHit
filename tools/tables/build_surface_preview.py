@@ -57,14 +57,14 @@ def main():
     if np.any(albedo>=1):raise ValueError('the positive Neumann reference requires absorbing bands')
     reference_proposal=max(.5,float(albedo.max()))
     def digest(path):return hashlib.sha256(Path(path).read_bytes()).hexdigest()
-    from lighthit import _receiver_first_groups,_receiver_first_lookup
+    from lighthit import _receiver_acceptance_moments,_receiver_first_lookup
     from lighthit.muon import _preview_positivity
     identity=dict(model=digest(args.model),template=digest(args.template),
         q1_manifest=digest(args.first_entry_tables/'q1-bands/manifest.json'),
         q1_charge_files={name:digest(args.first_entry_tables/'q1-bands'/(name+'.npy')) for name in ('hit_charge','miss_charge')},
         ge2_optics=metadata['optics_fingerprint'],phi_panel=args.phi_panel,spatial_gauss_order=args.spatial_order,
         implementation=digest(Path(__file__)),cone_implementation=digest(Path(__import__('lighthit.muon._surface_preview',fromlist=['x']).__file__)),
-        moment_implementation=digest(_receiver_first_groups.__file__),lookup_implementation=digest(_receiver_first_lookup.__file__),
+        moment_implementation=digest(_receiver_acceptance_moments.__file__),lookup_implementation=digest(_receiver_first_lookup.__file__),
         positive_reference_samples=args.positive_reference_samples,
         positive_reference_seed=args.reference_seed,positive_reference_proposal=reference_proposal,
         positive_reference_implementation=digest(Path(__import__('lighthit.muon._surface_preview_mc',fromlist=['x']).__file__)))

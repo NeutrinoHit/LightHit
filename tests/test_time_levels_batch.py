@@ -1,6 +1,6 @@
 """Vector greedy level choice against the sequential loop it replaces."""
 import numpy as np
-from lighthit.receiver_time import time_levels, greedy_count
+from lighthit.receiver_time import GreedyCount, greedy_count, time_levels
 
 
 def reference(coarse, fine, budget):
@@ -29,7 +29,8 @@ def test_time_levels_match_sequential_choice():
         n = int(rng.integers(0, 60))
         coarse = rng.exponential(1., n); fine = coarse*rng.uniform(0, 1.3, n)
         budget = 0. if case % 50 == 0 else rng.uniform(0, 1.2)*coarse.sum()
-        levels, remaining = time_levels(coarse, fine, budget)
+        chosen = time_levels(coarse, fine, budget)
+        levels, remaining = chosen.level, chosen.remaining
         expected, rest = reference(coarse, fine, budget)
         np.testing.assert_array_equal(levels, expected)
         assert remaining == rest
@@ -37,6 +38,6 @@ def test_time_levels_match_sequential_choice():
 
 def test_greedy_count_is_sequential_subtraction():
     values = np.array([.5, .25, .125, .0625])
-    assert greedy_count(values, 1., .3) == (2, .25)
-    assert greedy_count(values, 1., 0.) == (4, .0625)
-    assert greedy_count(np.empty(0), 1., .3) == (0, 1.)
+    assert greedy_count(values, 1., .3) == GreedyCount(count=2, remaining=.25)
+    assert greedy_count(values, 1., 0.) == GreedyCount(count=4, remaining=.0625)
+    assert greedy_count(np.empty(0), 1., .3) == GreedyCount(count=0, remaining=1.)

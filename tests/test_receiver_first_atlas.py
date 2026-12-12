@@ -21,7 +21,7 @@ def atlas():
 def _evaluate(atlas,pencils,receiver,look,polynomial,config,*,time_edges_ns):
     """Charge, bins and metadata of the pencils at one receiver: groups, then their sum."""
     groups,metadata=atlas.pencil_groups(pencils,receiver,look,polynomial,config)
-    q,b=atlas.sum_groups(*groups[:5],time_edges_ns)
+    q,b=atlas.sum_groups(groups.radii,groups.angles,groups.clocks,groups.spreads,groups.moments,time_edges_ns)
     return q,b,metadata
 
 
@@ -185,7 +185,7 @@ def _pencils(angles,variance=0.):
 @pytest.mark.parametrize('select',[False,True])
 def test_exact_shared_emission_geometry_preserves_groups_bitwise(atlas,radial_only,select):
     from lighthit.prompt import PromptConfig
-    from lighthit._receiver_first_groups import share_pencil_geometry
+    from lighthit._receiver_emission_geometry import share_pencil_geometry
     angles=np.r_[.01,.03,.1,.2,.8,1.5,2.5,3.]*1.
     pencils=_pencils(angles,variance=.0003)
     pencils['position'][2,0]=-0.;pencils['time'][3]=1e-12
@@ -216,17 +216,18 @@ def test_grazing_hit_and_miss_cannot_merge_into_one_source_group(atlas):
 
 
 def test_source_width_uses_cubature_without_changing_emitted_photon_mass(atlas):
-    from lighthit._receiver_first_groups import prepare
-    from lighthit._prompt_numba import _prepare_pencil_shape
+    from lighthit._receiver_first_groups import pencil_groups
+    from lighthit._prompt_numba import pencil_shape
     from lighthit.receiver_first_atlas import _normal_rule
     from lighthit.prompt import PromptConfig
     p=_pencils([0.],variance=.001);cfg=PromptConfig();x,w=_normal_rule(3)
-    shape=_prepare_pencil_shape(p['direction'],p['major'],p['pos_cov'])
-    out=prepare(np.array([0.,0.,3.08]),np.array([0.,0.,1.]),0.,p['position'],p['direction'],
-        p['w0'],p['w2'],p['time'],p['major'],p['var_major'],p['var_minor'],shape,
-        np.array([1.,0.,0.,0.]),atlas.radius_m,cfg.merge_log_r,cfg.merge_tau_ns,
-        cfg.merge_theta_min,cfg.merge_theta_ratio,atlas.config.hit_nodes,atlas.config.miss_nodes,
-        max(atlas.tables['speed']),x,w,0.)
+    shape=pencil_shape(p['direction'],p['major'],p['pos_cov'])
+    out=pencil_groups(receiver=np.array([0.,0.,3.08]),look=np.array([0.,0.,1.]),origin=0.,
+        position=p['position'],direction=p['direction'],w0=p['w0'],w2=p['w2'],clocks=p['time'],
+        major=p['major'],var_major=p['var_major'],var_minor=p['var_minor'],shape=shape,
+        polynomial=np.array([1.,0.,0.,0.]),R=atlas.radius_m,radial_log_step=cfg.merge_log_r,
+        clock_step=cfg.merge_tau_ns,theta_min=cfg.merge_theta_min,theta_ratio=cfg.merge_theta_ratio,
+        speed_ref=max(atlas.tables['speed']),gauss_x=x,gauss_w=w,covariance_tolerance=0.)
     assert out[5]==9
     assert out[4][:,0,0].sum()==pytest.approx(1.,rel=1e-14)
     assert out[4][:,1,0].sum()==pytest.approx(-1.,rel=1e-14)

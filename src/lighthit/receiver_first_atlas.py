@@ -27,7 +27,7 @@ def _normal_rule(order):
 
 @lru_cache(maxsize=8)
 def _theta_rule(minimum,ratio):
-    from ._prompt_numba import build_theta_thresholds,build_theta_bit_lut
+    from ._receiver_angle_cells import build_theta_thresholds,build_theta_bit_lut
     step=math.log1p(ratio);bins=2+int(math.log(math.pi/minimum)/step)
     thresholds=build_theta_thresholds(minimum,step,bins)
     lut,first=build_theta_bit_lut(minimum,thresholds)
@@ -307,8 +307,9 @@ class FirstEntryAtlas:
         t=self.tables
         from .receiver_time import quadratic_rule
         if quadratic_time:
-            sinh_u,A,B,tv,valid=quadratic_rule(self.config.time_nodes,self.metadata['time_u_max'])
-            if not valid:raise ValueError('quadratic time panels are not monotone; use exact CDF lookup')
+            panels=quadratic_rule(self.config.time_nodes,self.metadata['time_u_max'])
+            sinh_u,A,B,tv=panels.sinh_u,panels.linear,panels.quadratic,panels.total_variation
+            if not panels.monotone:raise ValueError('quadratic time panels are not monotone; use exact CDF lookup')
         else:sinh_u=A=B=tv=np.empty(0)
         log_radii=np.log(self.radii_m)
         layout=self._time_layout(radii,angles,clocks,spreads,edges,log_radii,_prepared) if contiguous_time and len(edges) else None
@@ -331,8 +332,8 @@ class FirstEntryAtlas:
         theta^2+(R/r)^2. Cubature and grouping require their own controls;
         they do not multiply the photon yield by a singular point factor.
         """
-        from ._receiver_first_groups import prepare
-        from ._prompt_numba import _prepare_pencil_shape
+        from ._receiver_first_groups import pencil_groups
+        from ._prompt_numba import pencil_shape
         receiver=np.asarray(receiver,float);look=np.asarray(look,float)
         polynomial=np.asarray(polynomial,float)
         if (receiver.shape!=(3,) or look.shape!=(3,) or not math.isfinite(receiver.sum())
@@ -347,7 +348,7 @@ class FirstEntryAtlas:
         if len(polynomial)<4:polynomial=np.concatenate((polynomial,np.zeros(4-len(polynomial))))
         shape=pencils.get('_first_entry_shape')
         if shape is None:
-            shape=_prepare_pencil_shape(pencils['direction'],pencils['major'],pencils['pos_cov'])
+            shape=pencil_shape(pencils['direction'],pencils['major'],pencils['pos_cov'])
             pencils['_first_entry_shape']=shape
         nodes,weights=_normal_rule(covariance_order)
         thresholds,theta_lut,theta_first=_theta_rule(float(config.merge_theta_min),float(config.merge_theta_ratio))
@@ -358,20 +359,26 @@ class FirstEntryAtlas:
         geometry_count=0 if representatives is None else len(representatives)
         geometry_ids=None if geometry_count==0 else pencils['_first_entry_geometry_ids']
         if radial_only:
-            from ._prompt_numba import _prepare_gauss_inverse,_GAUSS_TAU,_GAUSS_W
-            nodes,weights=_prepare_gauss_inverse(_GAUSS_TAU,_GAUSS_W)
+            from ._receiver_screening import inverse_angle_rule,GAUSS_ETA,GAUSS_WEIGHTS
+            rule=inverse_angle_rule(eta=GAUSS_ETA,weight=GAUSS_WEIGHTS)
+            nodes,weights=rule.tangent,rule.weighted_sec2
         # pencils outside the radial range of the atlases that will read the groups are skipped
         r_min,r_max=(float(self.radii_m[0]),float(self.radii_m[-1])) if radius_range is None else map(float,radius_range)
         try:
-            groups=prepare(receiver,look,float(origin_ns),pencils['position'],pencils['direction'],
-                pencils['w0'],pencils['w2'],pencils['time'],pencils['major'],pencils['var_major'],
-                pencils['var_minor'],shape,polynomial,self.radius_m,float(config.merge_log_r),
-                float(config.merge_tau_ns),float(config.merge_theta_min),float(config.merge_theta_ratio),
-                self.config.hit_nodes,self.config.miss_nodes,float(np.max(self.tables['speed'])),
-                nodes,weights,float(covariance_tolerance),selected_indices,bool(radial_only),
-                hierarchy,next_node,float(pencils.get('_hierarchy_smoothing',config.smoothing_factor)),thresholds,theta_lut,theta_first,geometry_ids,geometry_count,
-                (pencils.get('hierarchy_time_var') if '_hierarchy_time_spread_ns' in pencils else None),
-                float(pencils.get('_hierarchy_time_spread_ns',0.))**2,r_min,r_max)
+            groups=pencil_groups(receiver=receiver,look=look,origin=float(origin_ns),
+                position=pencils['position'],direction=pencils['direction'],w0=pencils['w0'],
+                w2=pencils['w2'],clocks=pencils['time'],major=pencils['major'],
+                var_major=pencils['var_major'],var_minor=pencils['var_minor'],shape=shape,
+                polynomial=polynomial,R=self.radius_m,radial_log_step=float(config.merge_log_r),
+                clock_step=float(config.merge_tau_ns),theta_min=float(config.merge_theta_min),
+                theta_ratio=float(config.merge_theta_ratio),speed_ref=float(np.max(self.tables['speed'])),
+                gauss_x=nodes,gauss_w=weights,covariance_tolerance=float(covariance_tolerance),
+                selected=selected_indices,radial_only=bool(radial_only),hierarchy_parent=hierarchy,
+                next_node=next_node,hierarchy_smoothing=float(pencils.get('_hierarchy_smoothing',config.smoothing_factor)),
+                theta_thresholds=thresholds,theta_lut=theta_lut,theta_first=theta_first,
+                geometry_ids=geometry_ids,geometry_count=geometry_count,
+                hierarchy_time_var=(pencils.get('hierarchy_time_var') if '_hierarchy_time_spread_ns' in pencils else None),
+                hierarchy_time_var_max=float(pencils.get('_hierarchy_time_spread_ns',0.))**2,r_min=r_min,r_max=r_max)
         except ValueError as error:
             if not radial_only or not str(error).startswith('finite radial quadrature'):raise
             groups,metadata=self.pencil_groups(pencils,receiver,look,polynomial,config,origin_ns=origin_ns,
@@ -379,10 +386,10 @@ class FirstEntryAtlas:
                 radius_range=radius_range)
             metadata['radial_refined']=True
             return groups,metadata
-        return groups,dict(groups=len(groups[0]),source_pencils=len(pencils['w0']),
+        return groups,dict(groups=len(groups.radii),source_pencils=len(pencils['w0']),
                        cached_emission_geometries=geometry_count,
-                       covariance_samples=int(groups[5]),covariance_order=int(covariance_order),
-                       pencils_inside_glass=int(groups[6]),pencils_outside_atlas=int(groups[7]),
+                       covariance_samples=int(groups.shape_samples),covariance_order=int(covariance_order),
+                       pencils_inside_glass=int(groups.inside),pencils_outside_atlas=int(groups.outside),
                        receiver_reference='first-entry',covariance_rule='finite radial two-node' if radial_only else 'positive tangent cubature')
 
     def validate(self,*,tables,surface,g,receiver=0):

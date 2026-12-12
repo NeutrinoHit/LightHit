@@ -42,6 +42,9 @@ LAYERS: dict[str, list[str]] = {
     "order2": ["axial_source", "axial_fast", "band_fold"],
     "receiver": ["receiver_first", "_receiver_first_numba", "receiver_first_fold", "receiver_adjoint",
                  "receiver_vertex", "receiver_data", "_table_checkpoint"],
+    "order1": ["_prompt_numba", "_receiver_angle_cells", "_receiver_emission_geometry",
+               "_receiver_acceptance_moments", "_receiver_first_groups", "_receiver_screening",
+               "_receiver_first_lookup", "_receiver_band_first", "receiver_time", "_receiver_segment_numba"],
 }
 
 
