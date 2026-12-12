@@ -1,0 +1,157 @@
+# Order 1 of the primary muon
+
+Geant4 gives a muon as thousands of short steps; the muon route
+(`muon-route.md`, fine evaluation) computes order 1 of the primary on a few
+long straight pieces instead. Four modules do it:
+
+| Step | Module | What it gives |
+|---|---|---|
+| pieces | `muon/primary_polyline.py` | the steps as a connected polyline with the light of its steps |
+| optics | `muon/optics_contract.py` | the wavelength rule of the primary and the optical contract of the tables |
+| order 1 of a piece | `muon/muon_integral.py` | order 1 of straight pieces at chosen OMs, directly |
+| atlas | `muon/track_first_primitive.py`, `muon/track_first_atlas.py`, `muon/_atlas_batch_numba.py` | order 1 of a straight beta = 1 piece from a table over distance, look, position and time |
+| bound | `muon/track_first_bounds.py` | upper bounds of order 1 of a piece, to leave out dark pieces |
+
+The formulas of every step are in the module docstrings (Why, Notation,
+Method). Tests: `tests/test_primary_polyline.py`, `tests/test_muon_integral.py`,
+`tests/test_track_first_primitive.py`, `tests/test_track_first_store.py`,
+`tests/test_atlas_batch.py`, `tests/test_track_first_bounds.py`,
+`tests/test_receiver_prompt.py` (rows and atlas on glass tables).
+
+```mermaid
+flowchart LR
+    S["steps of the primary<br/>uid of the muon"] --> P["polyline<br/>chords within tolerances"]
+    P --> A{"beta = 1 and inside<br/>radii and cells?"}
+    A -->|yes| T["atlas<br/>rows of ten looks, radius mix"]
+    A -->|no| B["bound of the piece"]
+    B -->|"sum of bounds <= 1e-6 pe"| D["left out"]
+    B -->|otherwise| I["direct order 1<br/>order1_integrals"]
+    T --> Q["order 1 of the OM"]
+    I --> Q
+```
+
+The route (`muon/universal_primary.py`) also has a beta < 1 correction of the
+atlas (`muon/first_charge_beta_atlas.py`); that table is outside this page.
+
+## Polyline
+
+`fit_primary_polyline(steps, phase_indices=...)` splits the steps into runs
+that join in position and time, and every run recursively at the middle of
+its path, until the chord from the start of the first step to the end of the
+last fits the steps:
+
+    delta_x = max |p - x_a - s v|,                   s = clip((p - x_a).v, 0, L)
+    delta_t = max |t_p - t_a - s/L (t'_b - t_a)|
+    delta_u = (sum_i w_i arccos^2(u_i.v))^(1/2),    w_i = c0_i / C0
+    delta_beta = max beta_i - min beta_i
+
+over every start and end point `p` of the steps, with `PrimaryPolylineConfig`
+limits (defaults: chord 250 m, 1 cm, 0.01 ns, 3 mrad, 2e-4 in beta, 1e-3 in
+the light per metre) and no wavelength node whose threshold lies between the
+slowest and the fastest step. A piece keeps `C0 = sum c0_i`, `C2 = sum c2_i`,
+so its spectrum `(C0 + C2/n^2)/lambda^2` is that of its steps at every
+wavelength, and `beta_eff = sqrt(-C0/C2)`.
+
+The tolerances constrain geometry, emission clock and spectrum of the pieces.
+They are no bound on the signal: the same 1 cm offset matters at an OM 1 m
+away and not at 100 m. The signal error is measured: on 3 OMs of the 1 TeV
+muon of the data bundle 35 pieces reproduce the order-1 charges of the steps
+within 2.3e-4 and their bins within 9.9e-4 in L1, largest position error
+9.6 mm (`experiments/ideas/muon-primary-polyline.toml`). In the notebook below
+(200 GeV, synthetic water, 16 OMs from 5 to 40 m) 4289 steps over 110 m
+become 3 pieces (55.0, 27.6 and 27.4 m, largest position error 5.7 mm), and
+order 1 of the pieces differs from that of the steps by at most 3.9e-3.
+
+## Order 1 of a straight piece
+
+`order1_integrals(kernel, elements, time_origin_ns=...)` sums over the
+wavelength nodes `b` of the kernel order 1 of the elements above threshold at
+that node, `E_b = {e: beta_e n_b > 1}`, each with its cone frozen at `n_b`:
+
+    q1 = sum_b q1_b(E_b),   B1 = sum_b B1_b(E_b),
+
+every node through `prompt.order1` (segment or grouped algorithm, no
+screen). This is step 5 of `transport_prompt` for a spectral cone with the
+segment algorithm, without its selection of OMs; the test
+`test_order1_of_a_straight_piece_equals_transport_prompt` checks both on the
+same elements.
+
+The wavelength rule of the primary is its own
+(`optics_contract.primary_spectral_quadrature`): two Gauss-Legendre nodes on
+every interval between the knots of the water tables and of the OM
+efficiency (70 nodes on the bundle model, `computation.md`), so that a
+spectrum piecewise quadratic between the knots is integrated exactly.
+
+## Atlas
+
+A row (`track_first_primitive.build_track_first_rows`) fixes the distance
+`rho` of the OM from the line, its look and the clock speed `v`. The emitter
+at `u` before the OM is at `(0, 0, -u)` and emits at `-u/v`; source cells
+`[u_k, u_k+1]` of one photon-nm per metre give `q_k` and time bins `b_km` in
+the canonical time `tau`, and their left and right prefixes give any source
+interval and any time bins by differences, linear inside a cell and between
+time edges. With `v` above every group speed no light arrives before
+`tau = 0`.
+
+The atlas (`track_first_atlas`) stores the rows of ten looks at every radius
+node in the scaled variables `x = u/rho`, `y = tau/rho`. An acceptance cubic
+in the arrival cosine makes order 1 a cubic polynomial of the look; the
+mirror symmetry of the track and the OM leaves ten monomials
+`f_m = n_x^i n_z^j`, `i + j <= 3`, and the rows of ten looks chosen by a
+pivoted QR (condition number below 32) give their coefficients exactly.
+Between radius nodes the shape is mixed linearly and the scale
+geometrically:
+
+    q = A ((1 - w) q_j/a_j + w q_j+1/a_j+1),   A = a_j^(1-w) a_j+1^w.
+
+The interpolations in `x`, `y` and `rho` are the approximation. At a radius
+node, on cell and time edges the atlas returns the direct row
+(`test_atlas_at_its_grid_points_equals_the_direct_rows`). For one 1 TeV row
+the bundle atlas reproduces the direct charge within 0.12-0.68 % and the
+bins within 0.81-2.1 % in L1 at three time shifts, and within 7.4 % at the
+0.74 ns shift where the charge is 1.2e-11 pe
+(`experiments/ideas/track-first-atlas.toml`). The bundle atlas has 19 radii
+from 3 to 300 m and `|u| <= 8.5 rho` (`computation.md`). The store
+(`TrackFirstAtlasStore`) reads the charge prefixes at once and the time CDFs
+of two radii at a time, checks every file by its SHA-256 and refuses a
+kernel with other optics (`optics_contract.contract_matches`).
+`query_many` repeats the scalar query in a compiled kernel
+(`_atlas_batch_numba.first_bracket`).
+
+## Bound
+
+`track_first_bounds` bounds the all-time order 1 of a piece at an OM from
+above: a finite-ray bound (a convex lower bound of the path `ell + d`, the
+largest Henyey-Greenstein value off the cone, and an angular bound of the
+pencil response) and an infinite-line bound (the Yukawa convolution over
+the line, below by a Riemann sum of rectangles). Both cover the glass sphere
+by four times its projected area. The route sorts the pieces by their bound
+and leaves out pieces while the sum of their bounds stays at most 1e-6 pe
+(`muon-route.md`). The bound is never added to a signal; in the notebook it
+exceeds order 1 of every OM by a factor of 263 or more.
+`test_combined_bound_exceeds_the_order1_charge_of_polyline_pieces_at_many_oms`
+and `test_spherical_primary_tail_bound_exceeds_actual_first_entry_charge`
+check `bound >= order 1` on OMs from 3 to 25 m.
+
+## Step by step
+
+`notebooks/muon_primary.ipynb` runs the steps on a Geant4 muon of 200 GeV
+(`lighthit-g4`) in the synthetic water of `direct_ring.example_kernel`, with
+order-1 tables of the glass built in the notebook, and draws them with
+`lighthit.figures.muon_primary`. Its figures (`scripts/figures.py muon_primary`):
+
+| Step | Figure |
+|---|---|
+| polyline over the steps | ![](figures/muon_primary/01-polyline-over-track.png) |
+| errors of the chords | ![](figures/muon_primary/02-piece-errors.png) |
+| order 1 per piece and of its steps | ![](figures/muon_primary/03-order1-per-piece.png) |
+| atlas rows: charge along the track | ![](figures/muon_primary/04-atlas-charge-slices.png) |
+| atlas rows: time profile | ![](figures/muon_primary/05-atlas-time-slices.png) |
+| bound against order 1 | ![](figures/muon_primary/06-bound-against-charge.png) |
+
+In the notebook the small atlas (cells of 0.25 in `x`) at its radius node
+12 m differs from the direct order 1 of the pieces by -3.8e-3 to +5.7e-2
+in charge: within 3.8e-3 on the four (OM, piece) pairs above 4 pe, and from
+2.6e-4 to 5.7e-2 on the four pairs below 0.2 pe.
+
+Classes and calls of the modules: [diagrams/muon.md](diagrams/muon.md).
