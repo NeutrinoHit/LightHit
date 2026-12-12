@@ -68,12 +68,12 @@ classDiagram
     outside_pairs : np.ndarray
     empty_pairs : np.ndarray
     beta_clipped_charge : np.ndarray
-    nearest_source_m : np.ndarray
+    nearest_clearance_m : np.ndarray
   }
   class Preview {
     charge_components_pe : np.ndarray
     charge_pe : np.ndarray
-    unsafe_mask : np.ndarray
+    forced : np.ndarray
     sigma_pe : np.ndarray
     metadata : dict
     angular_scattered_pe : np.ndarray | None
@@ -92,7 +92,7 @@ classDiagram
   }
   class PreviewScores {
     charge : np.ndarray
-    q0 : np.ndarray
+    order0_pe : np.ndarray
     scattered : np.ndarray
     known : np.ndarray
     forced : np.ndarray
@@ -141,6 +141,7 @@ flowchart LR
     muon_positive_fluence_onto_cone[onto_cone]
     muon_positive_fluence_endpoint_histogram[endpoint_histogram]
     muon_positive_fluence_cell_volumes_m3[cell_volumes_m3]
+    muon_positive_fluence_cell_fluence[cell_fluence]
     muon_positive_fluence_z_prefixes[z_prefixes]
     muon_positive_fluence_linear_bracket[linear_bracket]
     muon_positive_fluence__prefix_at[_prefix_at]

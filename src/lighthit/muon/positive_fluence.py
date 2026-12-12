@@ -34,10 +34,16 @@ symbol                       name in the code                   unit
                              :math:`\pi(\rho_{a+1}^2 - \rho_a^2)(z_{b+1} - z_b)`
 :math:`s_\lambda`            ``s0w``: quadrature weight times   nm\ :sup:`-1`
                              OM efficiency over :math:`\lambda^2`
-:math:`C_0,\ C_2`            Cherenkov coefficients of an       1
-                             element, light :math:`C_0 + C_2/n^2`
-:math:`\Phi_1,\ \Phi_{\ge2}` fluence of order 1 and            m\ :sup:`-2`
-                             :math:`\ge 2` per unit :math:`C_0`
+:math:`C_0,\ C_2`            Cherenkov coefficients of an       photons nm
+                             element (:mod:`lighthit.sources`),
+                             light :math:`C_0 + C_2/n^2`
+:math:`\Phi_{ab}`            fluence of one wavelength node     m\ :sup:`-2`
+                             per emitted photon (step 3)
+:math:`D_1,\ D_{\ge2}`       atlas of order 1 and :math:`\ge 2`  m\ :sup:`-2`
+                             (``density``, step 4);             nm\ :sup:`-1`
+                             :math:`C_0 D` is photoelectrons
+                             per m\ :sup:`2` of OM area at
+                             acceptance 1
 ===========================  =================================  ==================
 
 Method
@@ -69,15 +75,20 @@ For one wavelength node :math:`\lambda`:
        \Phi_{ab} = \frac{\sum_{i \in ab} w_i}{N\, V_{ab}}, \qquad
        \sigma_{ab} = \frac{\sqrt{\sum_{i \in ab} w_i^2}}{N\, V_{ab}} .
 
-4. **Atlas** (:class:`PositiveFluenceAtlas`): the cells multiplied by the
-   Cherenkov light of the node per unit :math:`C_0`,
+4. **Atlas** (:class:`PositiveFluenceAtlas`, :func:`cell_fluence`): the
+   cells multiplied by the photoelectrons of the node per unit :math:`C_0`,
    :math:`s_\lambda(1 - \cos^2\theta_c)` (the light
    :math:`C_0 + C_2/n_\lambda^2` with :math:`C_2 = -C_0/\beta^2`), and
-   summed over :math:`\lambda`; the spreads are summed too, an envelope
-   that does not assume the nodes independent (they share the paths). The
-   result has shape (beta node, order, :math:`\rho` cell, :math:`z` cell),
-   in m\ :sup:`-2` per unit :math:`C_0`; an OM collects it times its area
-   and acceptance.
+   summed over :math:`\lambda`,
+
+   .. math::
+       D_{ab} = \sum_\lambda s_\lambda (1 - \cos^2\theta_{c,\lambda})\,\Phi_{ab,\lambda};
+
+   the spreads are summed too, an envelope that does not assume the nodes
+   independent (they share the paths). The result has shape (beta node,
+   order, :math:`\rho` cell, :math:`z` cell), in m\ :sup:`-2`
+   nm\ :sup:`-1`; :math:`C_0 D` times the OM area and acceptance is
+   photoelectrons.
 5. **Lookups**: :meth:`PositiveFluenceAtlas.points` (linear in
    :math:`\rho` between the nodes :math:`\sqrt{(\rho_a^2 + \rho_{a+1}^2)/2}`
    and in :math:`\beta`, the cell value in :math:`z`) and
@@ -249,6 +260,11 @@ def photon_endpoints(count: int, order: int, seed: int, g: float,
     directions : (N, 3) array
         Unit direction of the last flight.
 
+    Notes
+    -----
+    Time: 0.77 s for the 6e6 paths of order :math:`\ge 2` of the bundle
+    atlas, g = 0.9 (``scripts/muon_preview/selection.txt``).
+
     Example
     -------
     >>> endpoints, scatterings, directions = photon_endpoints(count=3, order=1, seed=7, g=0.9)
@@ -414,6 +430,47 @@ def cell_volumes_m3(rho_edges_m: np.ndarray, z_edges_m: np.ndarray) -> np.ndarra
     return np.pi * np.diff(rho_edges_m ** 2)[:, None] * np.diff(z_edges_m)[None, :]
 
 
+def cell_fluence(weight_sum: np.ndarray, weight_squared_sum: np.ndarray, *, count: int,
+                 volumes_m3: np.ndarray, light: float = 1.0) -> tuple[np.ndarray, np.ndarray]:
+    r"""Fluence of the cells and its spread from the histogram sums (steps 3-4).
+
+    .. math::
+        \ell\,\Phi_{ab} = \frac{\ell \sum_{i \in ab} w_i}{N\, V_{ab}}, \qquad
+        \ell\,\sigma_{ab} = \frac{\ell \sqrt{\sum_{i \in ab} w_i^2}}{N\, V_{ab}},
+
+    with :math:`\ell` the light of the node per unit :math:`C_0`
+    (:math:`s_\lambda(1 - \cos^2\theta_c)` in the atlas, 1 for the fluence
+    per emitted photon).
+
+    Parameters
+    ----------
+    weight_sum, weight_squared_sum : (A, B) arrays
+        :math:`\sum w` and :math:`\sum w^2` of :func:`endpoint_histogram`.
+    count : int
+        :math:`N`, photons traced.
+    volumes_m3 : (A, B) array
+        :func:`cell_volumes_m3`.
+    light : float
+        :math:`\ell`.
+
+    Returns
+    -------
+    fluence : (A, B) array
+        :math:`\ell\Phi`, m\ :sup:`-2` times the unit of :math:`\ell`.
+    sigma : (A, B) array
+        :math:`\ell\sigma`, same unit.
+
+    Example
+    -------
+    >>> fluence, sigma = cell_fluence(np.array([[4.0]]), np.array([[4.0]]), count=2,
+    ...                               volumes_m3=np.array([[2.0]]))
+    >>> fluence.tolist(), sigma.tolist()
+    ([[1.0]], [[0.5]])
+    """
+    return (light * weight_sum / (count * volumes_m3),
+            light * np.sqrt(weight_squared_sum) / (count * volumes_m3))
+
+
 # ---------------------------------------------------------------------------
 # Step 5: lookups
 # ---------------------------------------------------------------------------
@@ -494,7 +551,7 @@ def _prefix_at(z, edges, values):
 
 
 @njit(cache=True)
-def segment_queries(rho: np.ndarray, zlo: np.ndarray, zhi: np.ndarray, beta: np.ndarray,
+def segment_queries(rho: np.ndarray, z_low: np.ndarray, z_high: np.ndarray, beta: np.ndarray,
                     rho_nodes: np.ndarray, z_edges: np.ndarray, beta_nodes: np.ndarray,
                     left: np.ndarray, right: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     r"""Integral :math:`\int_{z_{lo}}^{z_{hi}} \Phi\,dz` at every query, both orders (step 5).
@@ -509,7 +566,7 @@ def segment_queries(rho: np.ndarray, zlo: np.ndarray, zhi: np.ndarray, beta: np.
 
     Parameters
     ----------
-    rho, zlo, zhi, beta : (Q,) arrays
+    rho, z_low, z_high, beta : (Q,) arrays
         :math:`\rho` (m), the interval :math:`[z_{lo}, z_{hi}]` (m) and
         :math:`\beta` of every query.
     rho_nodes, z_edges, beta_nodes : arrays
@@ -520,7 +577,7 @@ def segment_queries(rho: np.ndarray, zlo: np.ndarray, zhi: np.ndarray, beta: np.
     Returns
     -------
     fluence : (Q, 2) array
-        Orders 1 and :math:`\ge 2`, m\ :sup:`-1` per unit :math:`C_0`.
+        Orders 1 and :math:`\ge 2`, m\ :sup:`-1` nm\ :sup:`-1` (per unit :math:`C_0`).
     outside : (Q,) bool array
         The query leaves the atlas in :math:`\rho`, :math:`z` or
         :math:`\beta` and was clipped; the caller has to handle it.
@@ -529,7 +586,7 @@ def segment_queries(rho: np.ndarray, zlo: np.ndarray, zhi: np.ndarray, beta: np.
     -------
     >>> rho_nodes, z_edges, beta_nodes = np.array([0.0, 1.0]), np.array([0.0, 2.0]), np.array([0.8, 1.0])
     >>> left, right = z_prefixes(np.ones((2, 2, 2, 1)), z_edges)
-    >>> fluence, outside = segment_queries(rho=np.array([0.5]), zlo=np.array([0.5]), zhi=np.array([1.5]),
+    >>> fluence, outside = segment_queries(rho=np.array([0.5]), z_low=np.array([0.5]), z_high=np.array([1.5]),
     ...     beta=np.array([0.9]), rho_nodes=rho_nodes, z_edges=z_edges, beta_nodes=beta_nodes,
     ...     left=left, right=right)
     >>> fluence.tolist(), outside.tolist()
@@ -537,27 +594,27 @@ def segment_queries(rho: np.ndarray, zlo: np.ndarray, zhi: np.ndarray, beta: np.
     """
     fluence = np.zeros((len(rho), 2))
     outside = np.zeros(len(rho), np.bool_)
-    for q in range(len(rho)):
-        outside[q] = (rho[q] < 0 or rho[q] > rho_nodes[-1]
-                      or zlo[q] < z_edges[0] or zhi[q] > z_edges[-1]
-                      or beta[q] < beta_nodes[0] or beta[q] > beta_nodes[-1])
-        if rho[q] < 0 or rho[q] > rho_nodes[-1] or zhi[q] <= zlo[q]:
+    for query in range(len(rho)):
+        outside[query] = (rho[query] < 0 or rho[query] > rho_nodes[-1]
+                      or z_low[query] < z_edges[0] or z_high[query] > z_edges[-1]
+                      or beta[query] < beta_nodes[0] or beta[query] > beta_nodes[-1])
+        if rho[query] < 0 or rho[query] > rho_nodes[-1] or z_high[query] <= z_low[query]:
             continue
-        a, u = linear_bracket(rho_nodes, rho[q])
-        b, v = linear_bracket(beta_nodes, beta[q])
+        a, u = linear_bracket(rho_nodes, rho[query])
+        b, v = linear_bracket(beta_nodes, beta[query])
         for db in range(2):
             for da in range(2):
                 w = (v if db else 1 - v) * (u if da else 1 - u)
                 for order in range(2):
                     left_prefix = left[b + db, order, a + da]
                     right_prefix = right[b + db, order, a + da]
-                    left_at_high = _prefix_at(zhi[q], z_edges, left_prefix)
-                    right_at_low = _prefix_at(zlo[q], z_edges, right_prefix)
+                    left_at_high = _prefix_at(z_high[query], z_edges, left_prefix)
+                    right_at_low = _prefix_at(z_low[query], z_edges, right_prefix)
                     if right_at_low < left_at_high:
-                        value = right_at_low - _prefix_at(zhi[q], z_edges, right_prefix)
+                        value = right_at_low - _prefix_at(z_high[query], z_edges, right_prefix)
                     else:
-                        value = left_at_high - _prefix_at(zlo[q], z_edges, left_prefix)
-                    fluence[q, order] += w * max(0., value)
+                        value = left_at_high - _prefix_at(z_low[query], z_edges, left_prefix)
+                    fluence[query, order] += w * max(0., value)
     return fluence, outside
 
 
@@ -579,7 +636,7 @@ def point_queries(rho: np.ndarray, z: np.ndarray, beta: np.ndarray, rho_nodes: n
     Returns
     -------
     fluence : (Q, 2) array
-        Orders 1 and :math:`\ge 2`, m\ :sup:`-2` per unit :math:`C_0`.
+        Orders 1 and :math:`\ge 2`, m\ :sup:`-2` nm\ :sup:`-1` (per unit :math:`C_0`).
     outside : (Q,) bool array
         The query leaves the atlas; :math:`\beta` outside is clamped,
         :math:`\rho` or :math:`z` outside gives zero.
@@ -595,20 +652,20 @@ def point_queries(rho: np.ndarray, z: np.ndarray, beta: np.ndarray, rho_nodes: n
     """
     fluence = np.zeros((len(rho), 2))
     outside = np.zeros(len(rho), np.bool_)
-    for q in range(len(rho)):
-        outside[q] = (rho[q] < 0 or rho[q] > rho_nodes[-1]
-                      or z[q] < z_edges[0] or z[q] >= z_edges[-1]
-                      or beta[q] < beta_nodes[0] or beta[q] > beta_nodes[-1])
-        if rho[q] < 0 or rho[q] > rho_nodes[-1] or z[q] < z_edges[0] or z[q] >= z_edges[-1]:
+    for query in range(len(rho)):
+        outside[query] = (rho[query] < 0 or rho[query] > rho_nodes[-1]
+                      or z[query] < z_edges[0] or z[query] >= z_edges[-1]
+                      or beta[query] < beta_nodes[0] or beta[query] > beta_nodes[-1])
+        if rho[query] < 0 or rho[query] > rho_nodes[-1] or z[query] < z_edges[0] or z[query] >= z_edges[-1]:
             continue
-        a, u = linear_bracket(rho_nodes, rho[q])
-        b, v = linear_bracket(beta_nodes, beta[q])
-        cell = min(np.searchsorted(z_edges, z[q], side='right') - 1, len(z_edges) - 2)
+        a, u = linear_bracket(rho_nodes, rho[query])
+        b, v = linear_bracket(beta_nodes, beta[query])
+        cell = min(np.searchsorted(z_edges, z[query], side='right') - 1, len(z_edges) - 2)
         for db in range(2):
             for da in range(2):
                 w = (v if db else 1 - v) * (u if da else 1 - u)
                 for order in range(2):
-                    fluence[q, order] += w * density[b + db, order, a + da, cell]
+                    fluence[query, order] += w * density[b + db, order, a + da, cell]
     return fluence, outside
 
 
@@ -618,8 +675,8 @@ class AtlasLookup(NamedTuple):
     Attributes
     ----------
     fluence : (Q, 2) array
-        Orders 1 and :math:`\\ge 2` per unit :math:`C_0`; m\\ :sup:`-2` for
-        points, m\\ :sup:`-1` for segments.
+        Orders 1 and :math:`\\ge 2` per unit :math:`C_0`; m\\ :sup:`-2`
+        nm\\ :sup:`-1` for points, m\\ :sup:`-1` nm\\ :sup:`-1` for segments.
     outside : (Q,) bool array
         Queries that leave the atlas.
     """
@@ -644,9 +701,9 @@ class PositiveFluenceAtlas:
     beta_nodes : (K,) array
         :math:`\beta` of the tables, increasing.
     density : (K, 2, A, B) array
-        :math:`\Phi_1`, :math:`\Phi_{\ge2}`, m\ :sup:`-2`, nonnegative.
+        :math:`D_1`, :math:`D_{\ge2}`, m\ :sup:`-2` nm\ :sup:`-1`, nonnegative.
     sigma : (K, 2, A, B) array
-        Sampling spread of ``density``, m\ :sup:`-2`.
+        Sampling spread of ``density``, m\ :sup:`-2` nm\ :sup:`-1`.
     metadata : dict
         Optical tables, ``g``, sampling, units, as written by
         ``tools/tables/build_positive_fluence.py``.
@@ -689,10 +746,10 @@ class PositiveFluenceAtlas:
             raise ValueError('invalid positive atlas values')
         if self.angular_moments is not None:
             moments = np.asarray(self.angular_moments, float)
-            # column 0 is the density itself; rtol 1e-13 allows the round-off of
-            # summing the same products in another order
+            # column 0 is the density itself: both builders compute it by the
+            # same operations on the same sums, so the two are equal
             if (moments.shape != expected + (MOMENT_COUNT,) or not np.isfinite(moments).all()
-                    or not np.allclose(moments[..., 0], self.density, rtol=1e-13, atol=0.)):
+                    or not np.array_equal(moments[..., 0], self.density)):
                 raise ValueError('invalid arrival-direction moments')
             self.angular_moments = np.ascontiguousarray(moments)
         self.rho_nodes = np.sqrt((self.rho_edges_m[:-1] ** 2 + self.rho_edges_m[1:] ** 2) / 2)
@@ -758,19 +815,19 @@ class PositiveFluenceAtlas:
                             beta_nodes=self.beta_nodes, density=self.density, sigma=self.sigma,
                             metadata=json.dumps(self.metadata), **extra)
 
-    def segments(self, rho: np.ndarray, zlo: np.ndarray, zhi: np.ndarray,
+    def segments(self, rho: np.ndarray, z_low: np.ndarray, z_high: np.ndarray,
                  beta: np.ndarray) -> AtlasLookup:
         r""":math:`\int_{z_{lo}}^{z_{hi}}\Phi\,dz` of straight pieces of track (:func:`segment_queries`).
 
         Parameters
         ----------
-        rho, zlo, zhi, beta : array_like
+        rho, z_low, z_high, beta : array_like
             Broadcast together; :math:`z_{hi} \ge z_{lo}`, m.
 
         Returns
         -------
         AtlasLookup
-            m\ :sup:`-1` per unit :math:`C_0`.
+            m\ :sup:`-1` nm\ :sup:`-1` (per unit :math:`C_0`).
 
         Example
         -------
@@ -780,12 +837,13 @@ class PositiveFluenceAtlas:
         >>> atlas.segments(1.0, 0.0, 1.5, 0.9).fluence.tolist()
         [[1.5, 1.5]]
         """
-        values = [np.atleast_1d(np.asarray(x, float)) for x in (rho, zlo, zhi, beta)]
+        values = [np.atleast_1d(np.asarray(x, float)) for x in (rho, z_low, z_high, beta)]
         values = [np.ascontiguousarray(x.ravel()) for x in np.broadcast_arrays(*values)]
         if not all(np.isfinite(x).all() for x in values) or np.any(values[2] < values[1]):
-            raise ValueError('finite coordinates and zhi>=zlo required')
-        rho, zlo, zhi, beta = values
-        return AtlasLookup(*segment_queries(rho=rho, zlo=zlo, zhi=zhi, beta=beta, rho_nodes=self.rho_nodes,
+            raise ValueError('finite coordinates and z_high >= z_low required')
+        rho, z_low, z_high, beta = values
+        return AtlasLookup(*segment_queries(rho=rho, z_low=z_low, z_high=z_high, beta=beta,
+                                            rho_nodes=self.rho_nodes,
                                             z_edges=self.z_edges_m, beta_nodes=self.beta_nodes,
                                             left=self.left, right=self.right))
 
@@ -800,7 +858,7 @@ class PositiveFluenceAtlas:
         Returns
         -------
         AtlasLookup
-            m\ :sup:`-2` per unit :math:`C_0`.
+            m\ :sup:`-2` nm\ :sup:`-1` (per unit :math:`C_0`).
 
         Example
         -------

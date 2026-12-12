@@ -2,8 +2,10 @@ r"""Choice of the OMs for the full muon solve from the preview, in rounds that c
 
 Why
 ---
-The full solve of a muon event costs seconds per OM, and most OMs stay
-below the threshold. The preview (:mod:`lighthit.muon.preview`) estimates
+The full solve of a muon event is expensive: on the golden 1 TeV muon it
+takes 0.38 s per OM (518 s for the 1364 OMs that the selection leaves out,
+``scripts/muon_preview/selection.txt``), and 32 of the 1440 OMs reach the
+threshold. The preview (:mod:`lighthit.muon.preview`) estimates
 every OM cheaply, but it is an estimate with a sampling spread, not a bound.
 The screen solves the OMs that the preview puts near or above the threshold
 with a margin, then compares the solved charges with the preview: where the
@@ -18,13 +20,13 @@ symbol                       name in the code                      unit
 :math:`T`                    ``threshold``                         pe
 :math:`Q^{(0)}_j`            direct charge of OM :math:`j` plus    pe
                              the light of other sources
-                             (``q0``, ``known``)
+                             (``order0_pe``, ``known``)
 :math:`P_j`                  preview scattered charge, orders 1    pe
                              and :math:`\ge 2` (``scattered``)
 :math:`F_j`                  solved charge of all orders plus the  pe
                              other sources (``total``)
 :math:`F^{s}_j`              solved scattered charge               pe
-                             (``true_scatter``)
+                             (``solved_scattered``)
 :math:`m`                    margin ``margin``, from               1
                              ``scatter_margin``
 :math:`s`                    ``feedback_safety``                   1
@@ -50,11 +52,12 @@ Method
    * a solved OM with a score below :math:`T` but :math:`F_j \ge T` (a
      surprise) forces every OM of its cluster;
    * on the *informative* OMs, :math:`Q^{(0)}_j < T` and
-     :math:`F_j \ge` ``INFORMATIVE_FRACTION`` :math:`T`, the margin grows to
+     :math:`F_j \ge` ``REACH_FRACTION`` :math:`T`
+     (:data:`lighthit.muon.preview.REACH_FRACTION`), the margin grows to
      :math:`m \leftarrow \max\big(m,\ s \max_j F^s_j/P_j\big)`;
    * if that exceeds ``maximum_margin``, or an informative OM had no preview
      (:math:`P_j \le` ``BLIND_FRACTION`` :math:`T`) but
-     :math:`F^s_j >` ``INFORMATIVE_FRACTION`` :math:`T`, every OM is forced.
+     :math:`F^s_j >` ``REACH_FRACTION`` :math:`T`, every OM is forced.
 
    The rounds stop when a round adds no OM. In the last allowed round, or at
    :math:`T = 0`, every OM is solved if any is still wanted.
@@ -72,13 +75,11 @@ from typing import TYPE_CHECKING, Callable, NamedTuple
 
 import numpy as np
 
+from .preview import REACH_FRACTION
+
 if TYPE_CHECKING:
     from .preview import Preview
 
-#: Part of the threshold that a solved OM must reach to tell about the
-#: preview's error (step 3). The value of the code before the rewrite; not
-#: measured.
-INFORMATIVE_FRACTION = 1 / 8
 #: A preview below this part of the threshold counts as no preview at all
 #: (step 3). The value of the code before the rewrite; not measured.
 BLIND_FRACTION = 1e-8
@@ -140,7 +141,7 @@ class PreviewScores(NamedTuple):
     ----------
     charge : (R, 3) array
         Preview charge as given, to be replaced by the solved charge.
-    q0 : (R,) array
+    order0_pe : (R,) array
         :math:`Q^{(0)}_j`, pe.
     scattered : (R,) array
         :math:`P_j`, pe.
@@ -150,7 +151,7 @@ class PreviewScores(NamedTuple):
         Forced by the preview.
     """
     charge: np.ndarray
-    q0: np.ndarray
+    order0_pe: np.ndarray
     scattered: np.ndarray
     known: np.ndarray
     forced: np.ndarray
@@ -208,7 +209,7 @@ def adaptive_candidates(preview: Preview, detector: object, threshold: float,
     ----------
     preview : Preview
         ``charge_components_pe`` (R, 3) with the direct charge in column 0,
-        and ``unsafe_mask``.
+        and ``forced``.
     detector : DetectorArray
         ``positions_m`` and ``identifiers`` (``cluster_id``, ``string_id``).
     threshold : float
@@ -233,7 +234,7 @@ def adaptive_candidates(preview: Preview, detector: object, threshold: float,
     >>> detector = SimpleNamespace(positions_m=np.zeros((2, 3)),
     ...     identifiers=dict(cluster_id=np.zeros(2, int), string_id=np.zeros(2, int)))
     >>> preview = SimpleNamespace(charge_components_pe=np.array([[0.0, 0.2, 0.1], [0.0, 1e-4, 0.0]]),
-    ...                           unsafe_mask=np.zeros(2, bool))
+    ...                           forced=np.zeros(2, bool))
     >>> truth = np.array([[0.0, 0.3, 0.2], [0.0, 1e-4, 0.0]])
     >>> result = adaptive_candidates(preview, detector, threshold=0.5, evaluate=lambda ids: truth[ids])
     >>> result.evaluated.tolist(), result.audit['margin']
@@ -247,21 +248,21 @@ def adaptive_candidates(preview: Preview, detector: object, threshold: float,
 
     # 1. scores
     scores = preview_scores(preview, extra_charge, count)
-    q, q0, scattered, known, forced = scores
+    charge, order0_pe, scattered, known, forced = scores
     evaluated = np.zeros(count, bool)
     margin = config.scatter_margin
     history = []
 
     # 2. sentinels
-    sentinel = string_sentinels(q0, scattered, clusters=clusters, strings=strings,
+    sentinel = string_sentinels(order0_pe, scattered, clusters=clusters, strings=strings,
                                 threshold=threshold, sentinel_fraction=config.sentinel_fraction)
-    if not np.any((q0 + margin * scattered >= threshold) | forced | sentinel):
-        sentinel[int(np.argmax(q0 + scattered))] = True
+    if not np.any((order0_pe + margin * scattered >= threshold) | forced | sentinel):
+        sentinel[int(np.argmax(order0_pe + scattered))] = True
 
     # 3. rounds
     fallback = None
     for iteration in range(config.max_rounds + 1):
-        score = q0 + margin * scattered
+        score = order0_pe + margin * scattered
         wanted = (score >= threshold) | forced | sentinel
         if threshold == 0 or iteration == config.max_rounds:
             if np.any(wanted & ~evaluated):
@@ -272,10 +273,10 @@ def adaptive_candidates(preview: Preview, detector: object, threshold: float,
             break
         began = perf_counter()
         fine = solved_charge(evaluate, new)
-        q[new] = fine
+        charge[new] = fine
         evaluated[new] = True
         total = fine.sum(1) + known[new]
-        feedback = round_feedback(new, fine=fine, total=total, score=score, q0=q0,
+        feedback = round_feedback(new, fine=fine, total=total, score=score, order0_pe=order0_pe,
                                   scattered=scattered, clusters=clusters, threshold=threshold,
                                   margin=margin, config=config)
         for cluster in feedback.reopened_clusters:
@@ -296,22 +297,22 @@ def adaptive_candidates(preview: Preview, detector: object, threshold: float,
         remaining = np.flatnonzero(~evaluated)
         began = perf_counter()
         fine = solved_charge(evaluate, remaining)
-        q[remaining] = fine
+        charge[remaining] = fine
         evaluated[remaining] = True
         history.append(dict(round='complete rejected audit', indices=remaining.tolist(),
                             receivers=len(remaining), fine_seconds=perf_counter() - began,
                             recovered_active=remaining[fine.sum(1) >= threshold].tolist()))
     audit = dict(
         config=asdict(config), rounds=history, margin=margin,
-        initial_score_candidates=int(np.sum(q0 + config.scatter_margin * scattered >= threshold)),
-        forced_by_preview=int(np.sum(preview.unsafe_mask)),
+        initial_score_candidates=int(np.sum(order0_pe + config.scatter_margin * scattered >= threshold)),
+        forced_by_preview=int(np.sum(preview.forced)),
         sentinel_oms=np.flatnonzero(sentinel).tolist(),
         fine_receivers=int(evaluated.sum()), coarse_only_receivers=int((~evaluated).sum()),
         fallback=fallback, all_rejections_audited=bool(evaluated.all()),
         inactivity_certified=False,
         guarantee_scope='empirical preview with sentinels and observed-error reopening; '
                         'no unseen-peak guarantee')
-    return ScreenResult(charge_pe=q, evaluated=evaluated, audit=audit)
+    return ScreenResult(charge_pe=charge, evaluated=evaluated, audit=audit)
 
 
 def detector_groups(detector: object) -> DetectorGroups:
@@ -358,7 +359,7 @@ def preview_scores(preview: Preview, extra_charge: np.ndarray | None, count: int
     Parameters
     ----------
     preview : Preview
-        ``charge_components_pe`` (R, 3), ``unsafe_mask`` (R,).
+        ``charge_components_pe`` (R, 3), ``forced`` (R,).
     extra_charge : (R,) array or None
         Light of other sources, pe; negative values count as 0.
     count : int
@@ -372,9 +373,9 @@ def preview_scores(preview: Preview, extra_charge: np.ndarray | None, count: int
     -------
     >>> from types import SimpleNamespace
     >>> preview = SimpleNamespace(charge_components_pe=np.array([[1.0, -0.5, 0.25], [np.nan, 0.0, 0.0]]),
-    ...                           unsafe_mask=np.zeros(2, bool))
+    ...                           forced=np.zeros(2, bool))
     >>> scores = preview_scores(preview, None, 2)
-    >>> scores.q0.tolist(), scores.scattered.tolist(), scores.forced.tolist()
+    >>> scores.order0_pe.tolist(), scores.scattered.tolist(), scores.forced.tolist()
     ([1.0, 0.0], [0.25, 0.0], [False, True])
     """
     charge = np.asarray(preview.charge_components_pe, float).copy()
@@ -382,25 +383,25 @@ def preview_scores(preview: Preview, extra_charge: np.ndarray | None, count: int
         raise ValueError("invalid preview shape or threshold")
     finite = np.nan_to_num(charge, nan=0., posinf=0., neginf=0.)
     scattered = np.maximum(finite[:, 1:], 0.).sum(1)
-    q0 = np.maximum(finite[:, 0], 0.)
+    order0_pe = np.maximum(finite[:, 0], 0.)
     known = np.zeros(count) if extra_charge is None else np.maximum(np.asarray(extra_charge, float), 0.)
     if known.shape != (count,) or not np.isfinite(known).all():
         raise ValueError("extra_charge must be finite with one value per OM")
-    q0 = q0 + known
-    forced = np.asarray(preview.unsafe_mask, bool).copy()
+    order0_pe = order0_pe + known
+    forced = np.asarray(preview.forced, bool).copy()
     if forced.shape != (count,):
         raise ValueError("unsafe mask must match detector")
     forced |= ~np.isfinite(charge).all(1)
-    return PreviewScores(charge=charge, q0=q0, scattered=scattered, known=known, forced=forced)
+    return PreviewScores(charge=charge, order0_pe=order0_pe, scattered=scattered, known=known, forced=forced)
 
 
-def string_sentinels(q0: np.ndarray, scattered: np.ndarray, *, clusters: np.ndarray,
+def string_sentinels(order0_pe: np.ndarray, scattered: np.ndarray, *, clusters: np.ndarray,
                      strings: np.ndarray, threshold: float, sentinel_fraction: float) -> np.ndarray:
     r"""The brightest OM of every string whose :math:`Q^{(0)} + P` reaches ``sentinel_fraction`` :math:`T` (step 2).
 
     Parameters
     ----------
-    q0, scattered : (R,) arrays
+    order0_pe, scattered : (R,) arrays
         :math:`Q^{(0)}_j`, :math:`P_j`, pe.
     clusters, strings : (R,) arrays
         Labels of :func:`detector_groups`.
@@ -418,13 +419,13 @@ def string_sentinels(q0: np.ndarray, scattered: np.ndarray, *, clusters: np.ndar
     ...                  strings=np.array([0, 0, 1]), threshold=1.0, sentinel_fraction=0.25).tolist()
     [False, True, False]
     """
-    sentinel = np.zeros(len(q0), bool)
+    sentinel = np.zeros(len(order0_pe), bool)
     if threshold > 0:
         for cluster in np.unique(clusters):
             for string in np.unique(strings[clusters == cluster]):
                 indices = np.flatnonzero((clusters == cluster) & (strings == string))
-                brightest = indices[np.argmax(q0[indices] + scattered[indices])]
-                if q0[brightest] + scattered[brightest] >= sentinel_fraction * threshold:
+                brightest = indices[np.argmax(order0_pe[indices] + scattered[indices])]
+                if order0_pe[brightest] + scattered[brightest] >= sentinel_fraction * threshold:
                     sentinel[brightest] = True
     return sentinel
 
@@ -455,7 +456,7 @@ def solved_charge(evaluate: Callable[[np.ndarray], np.ndarray], indices: np.ndar
 
 
 def round_feedback(new: np.ndarray, *, fine: np.ndarray, total: np.ndarray, score: np.ndarray,
-                   q0: np.ndarray, scattered: np.ndarray, clusters: np.ndarray, threshold: float,
+                   order0_pe: np.ndarray, scattered: np.ndarray, clusters: np.ndarray, threshold: float,
                    margin: float, config: AdaptiveScreenConfig) -> RoundFeedback:
     r"""Surprises, reopened clusters and the new margin after one solved round (step 3).
 
@@ -473,7 +474,7 @@ def round_feedback(new: np.ndarray, *, fine: np.ndarray, total: np.ndarray, scor
         Their solved charge, pe.
     total : (S,) array
         :math:`F_j`, pe.
-    score, q0, scattered : (R,) arrays
+    score, order0_pe, scattered : (R,) arrays
         Score of this round, :math:`Q^{(0)}`, :math:`P`, pe.
     clusters : (R,) array
         Cluster labels.
@@ -493,7 +494,7 @@ def round_feedback(new: np.ndarray, *, fine: np.ndarray, total: np.ndarray, scor
     :math:`1.5 \cdot 4`:
 
     >>> feedback = round_feedback(np.array([0]), fine=np.array([[0.0, 0.8, 0.0]]),
-    ...     total=np.array([0.8]), score=np.array([0.8]), q0=np.zeros(1),
+    ...     total=np.array([0.8]), score=np.array([0.8]), order0_pe=np.zeros(1),
     ...     scattered=np.array([0.2]), clusters=np.zeros(1, int), threshold=1.0, margin=4.0,
     ...     config=AdaptiveScreenConfig())
     >>> round(feedback.margin, 12), feedback.fallback
@@ -502,17 +503,17 @@ def round_feedback(new: np.ndarray, *, fine: np.ndarray, total: np.ndarray, scor
     surprises = new[(score[new] < threshold) & (total >= threshold)]
     reopened = np.unique(clusters[surprises])
 
-    # calibrate the scattered predictor only where q0 alone does not already
+    # calibrate the scattered predictor only where order0_pe alone does not already
     # retain the OM; a poor order-1 estimate can be rescued by order >= 2
-    informative = (q0[new] < threshold) & (total >= threshold * INFORMATIVE_FRACTION)
-    true_scatter = np.maximum(fine[:, 1:].sum(1), 0.)
+    informative = (order0_pe[new] < threshold) & (total >= threshold * REACH_FRACTION)
+    solved_scattered = np.maximum(fine[:, 1:].sum(1), 0.)
     fallback = None
     blind = (informative & (scattered[new] <= threshold * BLIND_FRACTION)
-             & (true_scatter > threshold * INFORMATIVE_FRACTION))
+             & (solved_scattered > threshold * REACH_FRACTION))
     if np.any(blind):
         fallback = 'all OMs: observed blind scattered predictor'
     safe = informative & (scattered[new] > threshold * BLIND_FRACTION)
-    required = config.feedback_safety * float(np.max(true_scatter[safe] / scattered[new][safe],
+    required = config.feedback_safety * float(np.max(solved_scattered[safe] / scattered[new][safe],
                                                      initial=0.))
     if required > config.maximum_margin:
         fallback = 'all OMs: observed predictor error exceeds allowed margin'

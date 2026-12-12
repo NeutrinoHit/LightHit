@@ -8,7 +8,7 @@ from time import perf_counter, process_time
 import numpy as np
 
 from lighthit.muon.positive_fluence import (
-    PositiveFluenceAtlas, cell_volumes_m3, endpoint_histogram, path_weights, photon_endpoints)
+    PositiveFluenceAtlas, cell_fluence, cell_volumes_m3, endpoint_histogram, path_weights, photon_endpoints)
 
 
 def main():
@@ -68,11 +68,11 @@ def main():
     angular = None if args.scalar_only else np.zeros(density.shape+(10,))
     rows = []
     # Compile before timing sampling and binning.
-    sample, _, _ = photon_endpoints(4, 1, 0, g)
-    endpoint_histogram(sample, np.ones(4), .75, 1., rho, z)
+    sample, _, _ = photon_endpoints(count=4, order=1, seed=0, g=g)
+    endpoint_histogram(xyz=sample, weights=np.ones(4), cone_cos=.75, scale=1., rho_edges=rho, z_edges=z)
     began, cpu = perf_counter(), process_time()
     for kind, order in enumerate((1, 2)):
-        xyz, n, directions = photon_endpoints(args.count, order, args.seed+kind, g)
+        xyz, n, directions = photon_endpoints(count=args.count, order=order, seed=args.seed+kind, g=g)
         for lam in range(len(tables['wavelength_nm'])):
             mut = tables['mut'][lam]
             p = tables['mus'][lam]/mut
@@ -83,14 +83,17 @@ def main():
                     continue
                 spectral = tables['s0w'][lam]*(1-cosine*cosine)
                 if angular is None:
-                    hist, squares = endpoint_histogram(xyz, weights, cosine, 1/mut, rho, z)
+                    hist, squares = endpoint_histogram(xyz=xyz, weights=weights, cone_cos=cosine, scale=1/mut,
+                                                       rho_edges=rho, z_edges=z)
                 else:
-                    moments, squares = angular_histogram(xyz, directions, weights, cosine, 1/mut, rho, z)
+                    moments, squares = angular_histogram(xyz=xyz, directions=directions, weights=weights,
+                                                         cone_cos=cosine, scale=1/mut, rho_edges=rho, z_edges=z)
                     hist = moments[..., 0]
                     angular[ib, kind] += spectral*moments/(args.count*volume[..., None])
-                density[ib, kind] += spectral*hist/(args.count*volume)
+                fluence, spread = cell_fluence(hist, squares, count=args.count, volumes_m3=volume, light=spectral)
+                density[ib, kind] += fluence
                 # Sum per-wavelength SDs: does not assume reweighted samples independent.
-                sigma[ib, kind] += spectral*np.sqrt(squares)/(args.count*volume)
+                sigma[ib, kind] += spread
                 exact = p/mut if order == 1 else p*p/tables['mua'][lam]
                 rows.append(dict(order=order, wavelength_nm=float(tables['wavelength_nm'][lam]),
                                  beta=float(b), mass_mc=float(weights.mean()), mass_exact=float(exact),
@@ -107,7 +110,8 @@ def main():
                     wall_seconds=perf_counter()-began, cpu_seconds=process_time()-cpu,
                     checks=rows)
     metadata['angular_moments'] = None if angular is None else '1 x z xx xz zz xxx xxz xzz zzz; meridian frame; mirror-symmetric'
-    atlas = PositiveFluenceAtlas(rho, z, beta, density, sigma, metadata, angular_moments=angular)
+    atlas = PositiveFluenceAtlas(rho_edges_m=rho, z_edges_m=z, beta_nodes=beta, density=density, sigma=sigma,
+                                 metadata=metadata, angular_moments=angular)
     from tempfile import TemporaryDirectory
     args.output.parent.mkdir(parents=True,exist_ok=True)
     with TemporaryDirectory(prefix='fluence-',dir=args.output.parent) as directory:

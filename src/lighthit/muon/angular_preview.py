@@ -19,7 +19,7 @@ symbol                          name in the code                   unit
 \ \hat z`                       vectors at a point beside the
                                 source axis (the meridian frame)
 :math:`\hat d = (d_\rho,        direction of an arriving photon    1
-d_\varphi, d_z)`                (``dr``, ``dy``, ``dz``)
+d_\varphi, d_z)`                (``d_rho``, ``dz``)
 :math:`\hat n = (n_\rho,        OM axis, the opposite of its       1
 n_\varphi, n_z)`                orientation (``radial``,
                                 ``axial``, ``azimuthal_squared``
@@ -31,8 +31,8 @@ n_\varphi, n_z)`                orientation (``radial``,
 :math:`a_0..a_3`                ``polynomial``: power coefficients 1
                                 of :math:`A`
 :math:`M_{ij}`                  :math:`\langle d_\rho^i d_z^j      m\ :sup:`-2`
-                                \rangle`-weighted fluence of a
-                                cell, per unit :math:`C_0`
+                                \rangle`-weighted atlas of a      nm\ :sup:`-1`
+                                cell (per unit :math:`C_0`)
 ==============================  =================================  ==========
 
 Method
@@ -95,9 +95,16 @@ if TYPE_CHECKING:
 #: Largest degree of the acceptance polynomial that the ten moments contract.
 ACCEPTANCE_DEGREE = 3
 
-#: A contracted acceptance below :math:`-10^{-12} M_{00}` is refused as an
-#: error of the moments; between it and zero it is round-off and is set to 0.
-NEGATIVE_ROUND_OFF = 1e-12
+#: Round-off bound of :func:`cubic_response` relative to
+#: :math:`\max_k |a_k|\, M_{00}`: the contraction sums 19 terms (1, 2, 6
+#: and 10 for :math:`a_0..a_3`), each at most :math:`3 |a_k| M_{00}`
+#: (:math:`|M_{ij}| \le M_{00}`, :math:`|n| \le 1`) and formed with at most
+#: 6 roundings, so the error is below :math:`(19 + 6)\,\epsilon \cdot 3
+#: \cdot 19 \max_k|a_k|\, M_{00}`. A contracted acceptance below minus this
+#: bound is refused as an error of the moments; between it and zero it is
+#: set to 0. The bound takes the stored moments as exact: their own
+#: summation round-off in the atlas builder is not in it.
+NEGATIVE_ROUND_OFF = (19 + 6) * 3 * 19 * np.finfo(float).eps
 
 
 # ---------------------------------------------------------------------------
@@ -158,18 +165,18 @@ def angular_histogram(xyz: np.ndarray, directions: np.ndarray, weights: np.ndarr
             dx, dy, dz = onto_cone(x=directions[i, 0], y=directions[i, 1], z=directions[i, 2],
                                    cone_cos=cone_cos, cone_sin=cone_sin)
             # radial component; on the axis the meridian is x
-            dr = (x * dx + y * dy) / rho if rho > 0. else dx
+            d_rho = (x * dx + y * dy) / rho if rho > 0. else dx
             w = weights[i]
             row = moments[a, b]
             row[0] += w
-            row[1] += w * dr
+            row[1] += w * d_rho
             row[2] += w * dz
-            row[3] += w * dr * dr
-            row[4] += w * dr * dz
+            row[3] += w * d_rho * d_rho
+            row[4] += w * d_rho * dz
             row[5] += w * dz * dz
-            row[6] += w * dr * dr * dr
-            row[7] += w * dr * dr * dz
-            row[8] += w * dr * dz * dz
+            row[6] += w * d_rho * d_rho * d_rho
+            row[7] += w * d_rho * d_rho * dz
+            row[8] += w * d_rho * dz * dz
             row[9] += w * dz * dz * dz
             weight_squared_sum[a, b] += w * w
     return moments, weight_squared_sum
@@ -336,11 +343,17 @@ def angular_points(points: np.ndarray, directions: np.ndarray, coefficient0: np.
     (R, 2) array
         Photoelectrons.
 
+    Notes
+    -----
+    Time: 96 and 127 ns per group-OM pair on the golden 1 TeV and 300 GeV
+    muons (6.5 and 6.0 s, ``scripts/muon_preview/selection.txt``).
+
     Example
     -------
     See :func:`query_angular_groups`.
     """
     charge = np.zeros((len(receivers), 2))
+    largest = np.max(np.abs(polynomial))
     for j in range(len(receivers)):
         for i in range(len(points)):
             dx = receivers[j, 0] - points[i, 0]
@@ -368,7 +381,7 @@ def angular_points(points: np.ndarray, directions: np.ndarray, coefficient0: np.
                             row = axial_average(row)
                         value = cubic_response(row=row, radial=radial, axial=axial,
                                                azimuthal_squared=azimuthal_squared, polynomial=polynomial)
-                        if value < -NEGATIVE_ROUND_OFF * max(row[0], 1e-300):
+                        if value < -NEGATIVE_ROUND_OFF * largest * max(row[0], np.finfo(np.float64).tiny):
                             raise ValueError('negative angular fluence response')
                         charge[j, order] += weight * max(value, 0.)
     return charge
@@ -411,7 +424,8 @@ def query_angular_groups(atlas: PositiveFluenceAtlas, groups: Groups, detector: 
     ...                          coefficient0=np.ones(1), beta=np.array([0.9]))
     >>> detector = SimpleNamespace(positions_m=np.array([[0.0, 0.0, 0.5]]),
     ...     orientations=np.array([[0.0, 0.0, -1.0]]), effective_area_m2=np.ones(1))
-    >>> query_angular_groups(atlas, groups, detector, 4 * np.pi * np.array([1.0, 0.5 / 3])).round(12)
+    >>> query_angular_groups(atlas=atlas, groups=groups, detector=detector,
+    ...                      alpha=4 * np.pi * np.array([1.0, 0.5 / 3])).round(12)
     array([[1.5, 1.5]])
     """
     polynomial = acceptance_polynomial(alpha)

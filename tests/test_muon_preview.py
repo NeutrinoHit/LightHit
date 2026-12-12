@@ -14,8 +14,8 @@ from lighthit.green import PointGreenSolver, SolverSettings  # noqa: E402
 from lighthit.medium import synthetic_medium  # noqa: E402
 from lighthit.muon import preview  # noqa: E402
 from lighthit.muon.positive_fluence import (  # noqa: E402
-    PositiveFluenceAtlas, cell_volumes_m3, endpoint_histogram, path_weights, photon_endpoints)
-from lighthit.muon.preview import SPREAD_MULTIPLE, group_elements, query_groups  # noqa: E402
+    PositiveFluenceAtlas, cell_fluence, cell_volumes_m3, endpoint_histogram, path_weights, photon_endpoints)
+from lighthit.muon.preview import group_elements, query_groups  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 #: Phase index of the test water; sets the cone, cos theta_c = 1/(beta n).
@@ -47,6 +47,14 @@ def test_groups_keep_the_light_at_every_index():
     assert groups.primary.sum() < len(groups.primary)
 
 
+def normal_tolerance(comparisons, false_alarm=1e-3):
+    r"""Multiple :math:`k` of the spread such that a correct estimate fails one of ``comparisons``
+    independent normal comparisons with probability ``false_alarm`` (Bonferroni):
+    :math:`k = \Phi^{-1}(1 - \alpha/(2M))`."""
+    from scipy.stats import norm
+    return float(norm.ppf(1 - false_alarm/(2*comparisons)))
+
+
 def cone_atlas(medium, count=1_000_000):
     """Atlas of one wavelength with the Cherenkov light per unit C0 set to 1: fluence per photon."""
     mut = medium.extinction_per_m
@@ -58,34 +66,36 @@ def cone_atlas(medium, count=1_000_000):
     density = np.zeros((len(beta), 2, len(rho)-1, len(z)-1))
     sigma = np.zeros_like(density)
     for kind, order in enumerate((1, 2)):
-        xyz, scatterings, _ = photon_endpoints(count, order, 5+kind, medium.g)
+        xyz, scatterings, _ = photon_endpoints(count=count, order=order, seed=5+kind, g=medium.g)
         weights = path_weights(scatterings, order=order, albedo=albedo, extinction_per_m=mut)
         for b, value in enumerate(beta):
-            sums, squares = endpoint_histogram(xyz, weights, 1/(value*PHASE_INDEX), 1/mut, rho, z)
-            density[b, kind] = sums/(count*volume)
-            sigma[b, kind] = np.sqrt(squares)/(count*volume)
-    return PositiveFluenceAtlas(rho, z, beta, density, sigma, {})
+            sums, squares = endpoint_histogram(xyz=xyz, weights=weights, cone_cos=1/(value*PHASE_INDEX),
+                                               scale=1/mut, rho_edges=rho, z_edges=z)
+            density[b, kind], sigma[b, kind] = cell_fluence(sums, squares, count=count, volumes_m3=volume)
+    return PositiveFluenceAtlas(rho_edges_m=rho, z_edges_m=z, beta_nodes=beta, density=density,
+                                sigma=sigma, metadata={})
 
 
-def green_on_cone(medium, positions_m, azimuths=12):
-    """Orders 1 and >=2 of a photon on the cone of beta = 1 about +z, averaged over the cone."""
-    cos_theta = 1/PHASE_INDEX
+def green_on_cone(medium, positions_m, *, cone_cos, azimuths=12):
+    """Orders 1 and >=2 of a photon on the cone about +z, averaged over the cone."""
     phi = np.linspace(0., 2*np.pi, azimuths, endpoint=False)
     displacement = np.concatenate([np.column_stack((rho*np.cos(phi), rho*np.sin(phi), np.full(azimuths, z)))
                                    for rho, z in positions_m])
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         result = PointGreenSolver(medium, SolverSettings.quick()).solve(
-            [0.], displacement, direction=(np.sqrt(1-cos_theta**2), 0., cos_theta))
+            [0.], displacement, direction=(np.sqrt(1-cone_cos**2), 0., cone_cos))
     return np.real(result.components[0]).reshape(len(positions_m), azimuths, 3).mean(1)[:, 1:]
 
 
 def test_point_source_preview_against_the_rte():
-    """Preview of a point emitter against PointGreenSolver: within SPREAD_MULTIPLE sigma off the ridge.
+    """Preview of a point emitter against PointGreenSolver, one wavelength.
 
-    On the Cherenkov ridge (rho/z = tan theta_c) the fluence varies faster than
-    the cells: the cell value is lower than the point value, an error that the
-    sampling spread does not contain.
+    Off the Cherenkov ridge the preview agrees within the normal tolerance of
+    its sampling spread (16 comparisons, false alarm 1e-3: 4.0 sigma; measured
+    at most 1.8 sigma). On the ridge (rho/z = tan theta_c) the fluence varies
+    faster than the cells and the cell value is lower than the point value, an
+    error that the spread does not contain.
     """
     medium = synthetic_medium()
     atlas = cone_atlas(medium)
@@ -98,32 +108,79 @@ def test_point_source_preview_against_the_rte():
     ridge = [(atlas.rho_nodes[a], centres[b]) for a, b in [(20, 18), (23, 24)]]
     positions = np.array(off_ridge+ridge)
     receivers = np.column_stack((positions[:, 0], np.zeros(len(positions)), positions[:, 1]))
-    estimate = query_groups(atlas, group_elements(source), receivers)
-    green = green_on_cone(medium, positions)
+    estimate = query_groups(atlas=atlas, groups=group_elements(source), receivers=receivers)
+    green = green_on_cone(medium, positions, cone_cos=1/PHASE_INDEX)
     off = slice(0, len(off_ridge))
     deviation = np.abs(estimate.charge[off]-green[off])
-    assert np.all(deviation <= SPREAD_MULTIPLE*estimate.sigma_sum[off])
+    assert np.all(deviation <= normal_tolerance(deviation.size)*estimate.sigma_sum[off])
     assert np.all(estimate.charge[len(off_ridge):] < green[len(off_ridge):])
+
+
+@pytest.mark.skipif(not os.environ.get("LIGHTHIT_DATA"), reason="set LIGHTHIT_DATA to the data bundle; about 1 min")
+def test_bundle_atlas_against_the_rte_summed_over_wavelengths():
+    r"""The selection atlas of the bundle at beta = 1 against the RTE summed over its wavelength nodes,
+
+    .. math:: D(\rho, z) = \sum_\lambda s_\lambda (1 - \cos^2\theta_{c,\lambda})\,
+              \bar G_\lambda(\rho, z), \qquad \cos\theta_{c,\lambda} = 1/n_\lambda,
+
+    with :math:`\bar G_\lambda` the cone average of :class:`lighthit.green.PointGreenSolver`
+    in the water of node :math:`\lambda`, at OMs on the :math:`\rho` nodes and :math:`z` cell
+    centres. Off the ridge the deviation stays within the normal tolerance of the summed spread
+    (16 comparisons, false alarm 1e-3: 4.0 sigma). On the ridge the cell value is below the
+    point value. ``pytest -s`` prints the measured deviations and ratios; on the glass bundle
+    the deviations are at most 2.9 sigma and the ratios on the ridge 0.18 and 0.17 for order 1,
+    0.49 and 0.60 for order >= 2.
+    """
+    import lighthit as lh
+    from lighthit.medium import Medium
+    from lighthit.prompt import spectral_tables
+    bundle = Path(os.environ["LIGHTHIT_DATA"])
+    model = lh.load_model(bundle / "model" / "bgvd-model.npz")
+    tables = spectral_tables(model.kernel(lh.KernelConfig()))
+    atlas = PositiveFluenceAtlas.load(bundle / "tables" / "muon" / "preview-proposal.npz", include_angular=False)
+    centres = 0.5*(atlas.z_edges_m[1:]+atlas.z_edges_m[:-1])
+    off_ridge = [(70, 258), (58, 147), (41, 94), (70, 251), (67, 202), (47, 133), (65, 261), (59, 159)]
+    ridge = [(49, 272), (47, 265)]
+    cells = off_ridge+ridge
+    positions = [(atlas.rho_nodes[a], centres[b]) for a, b in cells]
+    reference = np.zeros((len(cells), 2))
+    for node in range(len(tables["wavelength_nm"])):
+        water = Medium(absorption_per_m=tables["mua"][node], scattering_per_m=tables["mus"][node],
+                       g=model.medium.g, group_index=tables["group_index"][node],
+                       wavelength_nm=tables["wavelength_nm"][node], provenance="bundle wavelength node")
+        cone_cos = 1/tables["phase_index"][node]
+        reference += (tables["s0w"][node]*(1-cone_cos**2)
+                      * green_on_cone(water, positions, cone_cos=cone_cos, azimuths=8))
+    lookup = atlas.points(np.array([p[0] for p in positions]), np.array([p[1] for p in positions]), 1.0)
+    sigma = np.array([atlas.sigma[-1, :, a, b] for a, b in cells])
+    off = slice(0, len(off_ridge))
+    deviation = np.abs(lookup.fluence[off]-reference[off])
+    assert np.all(deviation <= normal_tolerance(deviation.size)*sigma[off])
+    ratio = lookup.fluence[len(off_ridge):]/reference[len(off_ridge):]
+    print(f"\nlargest |atlas - RTE| / sigma off the ridge: {np.max(deviation/sigma[off]):.3g}; "
+          f"atlas / RTE on the ridge (rows: cells, columns: orders 1, >= 2): {ratio.round(3).tolist()}")
+    assert np.all(ratio < 1)
 
 
 def test_near_and_uncertain_oms_are_forced(monkeypatch):
     monkeypatch.setattr(preview, "check_atlas_optics", lambda *args, **options: None)
     density = np.ones((2, 2, 2, 1))
-    atlas = PositiveFluenceAtlas(np.array([0., 50., 100.]), np.array([-100., 100.]), np.array([.8, 1.]),
-                                 density, np.zeros_like(density), {})
-    uncertain = PositiveFluenceAtlas(atlas.rho_edges_m, atlas.z_edges_m, atlas.beta_nodes, density,
-                                     density, {})
+    atlas = PositiveFluenceAtlas(rho_edges_m=np.array([0., 50., 100.]), z_edges_m=np.array([-100., 100.]),
+                                 beta_nodes=np.array([.8, 1.]), density=density, sigma=np.zeros_like(density),
+                                 metadata={})
+    uncertain = PositiveFluenceAtlas(rho_edges_m=atlas.rho_edges_m, z_edges_m=atlas.z_edges_m,
+                                     beta_nodes=atlas.beta_nodes, density=density, sigma=density, metadata={})
     detector = SimpleNamespace(positions_m=np.array([[1., 0., 0.], [20., 0., 0.]]),
                                orientations=np.array([[0., 0., -1.]]*2), effective_area_m2=np.ones(2))
-    kernel = SimpleNamespace(detector=detector, config=SimpleNamespace(threshold_pe=1.),
+    kernel = SimpleNamespace(detector=detector, config=SimpleNamespace(threshold_pe=1., radial_range_m=(3., 300.)),
                              acceptance=lambda: dict(alpha=np.array([4*np.pi])))
     source = SimpleNamespace(coefficient0=np.ones(1), coefficient2=-np.ones(1), beta=np.ones(1),
                              uid=np.zeros(1, int), midpoints_m=np.zeros((1, 3)),
                              direction=np.array([[0., 0., 1.]]), length_m=np.zeros(1))
     sure = preview.independent_preview(kernel, source, atlas)
-    assert sure.unsafe_mask.tolist() == [True, False]
+    assert sure.forced.tolist() == [True, False]
     np.testing.assert_allclose(sure.charge_components_pe, [[0., 1., 1.]]*2)
-    assert preview.independent_preview(kernel, source, uncertain).unsafe_mask.tolist() == [True, True]
+    assert preview.independent_preview(kernel, source, uncertain).forced.tolist() == [True, True]
 
 
 @pytest.mark.skipif(not os.environ.get("GOLDEN_INPUTS") or not os.environ.get("LIGHTHIT_DATA"),

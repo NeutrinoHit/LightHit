@@ -10,15 +10,16 @@ pytest.importorskip("numba")
 
 from lighthit.figures import muon_preview as figures  # noqa: E402
 from lighthit.muon.adaptive_screen import adaptive_candidates  # noqa: E402
-from lighthit.muon.positive_fluence import PositiveFluenceAtlas  # noqa: E402
+from lighthit.muon.angular_preview import acceptance_polynomial  # noqa: E402
+from lighthit.muon.positive_fluence import PositiveFluenceAtlas, path_weights, photon_endpoints  # noqa: E402
 from lighthit.muon.preview import Preview, group_elements  # noqa: E402
 
 
 def test_every_step_draws():
     rng = np.random.default_rng(2)
     density = rng.uniform(0., 1., (2, 2, 3, 4))
-    atlas = PositiveFluenceAtlas(np.array([0., 1., 2., 4.]), np.array([-2., -1., 0., 1., 3.]),
-                                 np.array([.8, 1.]), density, .1*density, {})
+    atlas = PositiveFluenceAtlas(rho_edges_m=np.array([0., 1., 2., 4.]), z_edges_m=np.array([-2., -1., 0., 1., 3.]),
+                                 beta_nodes=np.array([.8, 1.]), density=density, sigma=.1*density, metadata={})
     count = 40
     direction = np.tile([0., 0., 1.], (count, 1))
     beta = rng.uniform(.8, 1., count)
@@ -29,12 +30,12 @@ def test_every_step_draws():
     positions = np.array([[0., 0., 0.], [0., 0., 15.], [60., 0., 0.], [60., 0., 15.]])
     scattered = np.array([[.05, .02], [1e-3, 1e-3], [1e-4, 0.], [2e-3, 1e-3]])
     preview = Preview(charge_components_pe=np.column_stack((np.zeros(4), scattered)),
-                      charge_pe=scattered.sum(1), unsafe_mask=np.array([False, True, False, False]),
+                      charge_pe=scattered.sum(1), forced=np.array([False, True, False, False]),
                       sigma_pe=.1*scattered, metadata={}, angular_scattered_pe=.5*scattered)
     full = np.column_stack((np.array([0., .02, 0., 0.]), 1.3*scattered))
     detector = SimpleNamespace(positions_m=positions,
                                identifiers=dict(cluster_id=np.zeros(4, int), string_id=np.array([0, 0, 1, 1])))
-    screen = adaptive_candidates(preview, detector, .01, lambda ids: full[ids])
+    screen = adaptive_candidates(preview, detector, threshold=.01, evaluate=lambda ids: full[ids])
     active = full.sum(1) >= .01
     drawn = [
         figures.fluence_map(atlas, beta_index=0, order=1),
@@ -42,9 +43,31 @@ def test_every_step_draws():
         figures.preview_against_full(preview, full, selected=screen.evaluated, threshold_pe=.01,
                                      margin=screen.audit["margin"]),
         figures.angular_against_scalar(preview),
-        figures.selected_oms(positions, selected=screen.evaluated, forced=preview.unsafe_mask,
+        figures.selected_oms(positions, selected=screen.evaluated, forced=preview.forced,
                              sentinel=np.isin(np.arange(4), screen.audit["sentinel_oms"]), active=active),
         figures.margin_rounds(screen.audit),
+    ]
+    endpoints, scatterings, _ = photon_endpoints(count=2000, order=2, seed=4, g=.9)
+    moments = rng.uniform(0., 1., (2, 2, 3, 4, 10))
+    angular_atlas = PositiveFluenceAtlas(rho_edges_m=atlas.rho_edges_m, z_edges_m=atlas.z_edges_m,
+                                         beta_nodes=atlas.beta_nodes, density=moments[..., 0].copy(),
+                                         sigma=.1*moments[..., 0], metadata={}, angular_moments=moments)
+    alpha = 4*np.pi*np.array([1., .5/3])
+    radius = np.array([4., 12., 40.])
+    attenuated = np.exp(-.04*radius)/radius**2
+    drawn += [
+        figures.photon_paths(scatterings, endpoints, proposal_p=.5),
+        figures.weight_means(path_weights(scatterings, order=2, albedo=.3, extinction_per_m=.1),
+                             expected_m=.3**2/.07),
+        figures.atlas_lookup(atlas, z_m=.5, beta=1.),
+        figures.arrival_moments(angular_atlas, beta_index=1, order=0, rho_index=1),
+        figures.acceptance_curve(alpha),
+        figures.orientation_response(moments[1, 0, :2, 1], ["ring 0", "ring 1"],
+                                     polynomial=acceptance_polynomial(alpha)),
+        figures.preview_scores(full[:, 0], scattered.sum(1), margin=2., threshold_pe=.01),
+        figures.string_sentinels(full[:, 0], scattered.sum(1), strings=np.array([0, 0, 1, 1]),
+                                 threshold_pe=.01, sentinel_fraction=1/64),
+        figures.point_operator_radial(radius, attenuated*(1+1e-15), attenuated),
     ]
     for figure in drawn:
         figure.savefig(BytesIO(), format="png")

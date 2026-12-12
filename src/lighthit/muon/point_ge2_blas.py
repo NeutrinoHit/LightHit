@@ -15,8 +15,11 @@ pairs. Only the order of the floating-point additions changes: every point,
 every harmonic up to the supplied degrees, every coefficient of the radial
 cubic, every wavelength band and every frequency is kept, and no new basis
 is introduced. ``tests/test_point_ge2_blas.py`` checks the result against
-the scalar operator and against a plain numpy sum of the formula below to
-relative :math:`10^{-12}`.
+the scalar operator, against a plain numpy sum of the formula below (with
+the geometry and rotations of :mod:`lighthit.rotation`) to relative
+:math:`10^{-12}`, and against :math:`\sqrt{4\pi}\,s\,e^{-\mu_a r}/(4\pi
+r^2)\,e^{i\omega(t + r/v)}` for an isotropic source seen by an isotropic
+OM with the constant coefficient 1.
 
 Notation
 --------
@@ -133,16 +136,16 @@ MATRIX_CACHE_BYTES = 64 * 2 ** 20
 #: Most points of one source taken together by :func:`apply_point_spectral_blas`
 #: (with ``pair_budget_bytes``). The value of the code before the rewrite.
 MAX_POINT_CHUNK = 8192
-#: Bytes of the pair inventory of one chunk counted per (point, OM) pair by
-#: :func:`apply_point_spectral_blas`: five 8-byte arrays, rounded up.
-PAIR_BYTES = 64
+#: Bytes of the pair inventory counted per (point, OM) pair by
+#: :func:`apply_point_spectral_blas`: five 8-byte arrays (point, OM,
+#: :math:`r`, :math:`i`, :math:`\tau`) are 40 bytes, rounded up to the next
+#: power of two as in the code before the rewrite. Counting 40 would change
+#: the chunks of points and so the order of the additions.
+PAIR_BYTES = 2 ** int(np.ceil(np.log2(5 * 8)))
 #: Parallel tasks of :func:`angular_weights` at most; pairs are independent,
 #: so the value changes the speed only. The value of the code before the
 #: rewrite.
 WEIGHT_TASKS = 64
-#: Slack on the radial window against the grid ends, m (round-off of
-#: :math:`e^{\ln r}`).
-WINDOW_SLACK_M = 1e-9
 
 _matrix_cache: OrderedDict = OrderedDict()
 _matrix_cache_bytes = 0
@@ -285,7 +288,8 @@ def apply_point_spectral_blas(bundle: dict, frame: object, points_m: np.ndarray,
     out_scale : (bands, R) array
         OM factor per band, m^2.
     azimuthal_degree : int
-        :math:`M` of ``angular``; 4, the route's (``JointMuonConfig``).
+        :math:`M` of ``angular``; 4, the default of
+        :attr:`lighthit.transport.KernelConfig.azimuthal_degree`.
     radial_window_m : (float, float)
         Pairs with :math:`r` outside are skipped; inside the grid of the
         table. The default is the route's
@@ -293,7 +297,8 @@ def apply_point_spectral_blas(bundle: dict, frame: object, points_m: np.ndarray,
     block_size : int
         Pairs per matrix product.
     pair_budget_bytes : int
-        Memory of the pair inventory of one chunk of points.
+        Memory of the pair inventory of one chunk of points, at least
+        ``PAIR_BYTES`` (one pair).
     precision : str
         ``'float64'``, or ``'float32'`` for complex64 coefficients: the
         products in single precision on a zero-copy view of the pack, the
@@ -322,7 +327,7 @@ def apply_point_spectral_blas(bundle: dict, frame: object, points_m: np.ndarray,
             or isinstance(azimuthal_degree, (bool, np.bool_)) or azimuthal_degree < 0):
         raise ValueError('azimuthal_degree must be a nonnegative integer')
     for value, name, minimum in [(block_size, 'block_size', 1),
-                                 (pair_budget_bytes, 'pair_budget_bytes', 1024)]:
+                                 (pair_budget_bytes, 'pair_budget_bytes', PAIR_BYTES)]:
         if (isinstance(value, (bool, np.bool_)) or not isinstance(value, (int, np.integer))
                 or value < minimum):
             raise ValueError(f'{name} must be an integer >= {minimum}')
@@ -551,7 +556,13 @@ def operator_layout(bundle: dict, *, azimuthal_degree: int, alpha: np.ndarray) -
 
 
 def checked_window(bundle: dict, radial_window_m: tuple[float, float]) -> tuple[float, float]:
-    """The radial window, refused outside the grid of the table.
+    r"""The radial window, refused outside the grid of the table.
+
+    The grid ends are :math:`e^{\ln r_0}` and :math:`e^{\ln r_I}`; each
+    differs from the radius the table was built for by the round-off of the
+    logarithm and the exponential, :math:`(2 + |\ln r|)\,\epsilon` relative
+    (the error :math:`\epsilon \ln r` of :math:`\ln r` grows by the factor
+    :math:`r` in :math:`e^{\ln r}`), which the window may exceed.
 
     Parameters
     ----------
@@ -572,8 +583,10 @@ def checked_window(bundle: dict, radial_window_m: tuple[float, float]) -> tuple[
     """
     low, high = map(float, radial_window_m)
     log_r = np.asarray(bundle['log_r'])
-    if (not np.isfinite([low, high]).all() or low < np.exp(log_r[0]) - WINDOW_SLACK_M
-            or high > np.exp(log_r[-1]) + WINDOW_SLACK_M or not low < high):
+    ends = np.exp(log_r[[0, -1]])
+    slack = (2 + np.abs(log_r[[0, -1]])) * np.finfo(float).eps * ends
+    if (not np.isfinite([low, high]).all() or low < ends[0] - slack[0]
+            or high > ends[1] + slack[1] or not low < high):
         raise ValueError('radial window outside cache')
     return low, high
 
@@ -643,33 +656,33 @@ def supported_pairs(system: PointSystem, *, log_r: np.ndarray, low: float, high:
 def _supported_pairs(points, receivers, emitting, out_scale, low, high, log_r, begin, end):
     """Numba loop of :func:`supported_pairs`; the fields of :class:`PointPairs`."""
     capacity = (end - begin) * len(receivers)
-    cells = np.empty(capacity, np.int64)
+    point_ids = np.empty(capacity, np.int64)
     receiver_ids = np.empty(capacity, np.int64)
     radii = np.empty(capacity, np.float64)
     intervals = np.empty(capacity, np.int64)
     offsets = np.empty(capacity, np.float64)
     count = 0
     for receiver in range(len(receivers)):
-        for cell in range(begin, end):
-            dx = receivers[receiver, 0] - points[cell, 0]
-            dy = receivers[receiver, 1] - points[cell, 1]
-            dz = receivers[receiver, 2] - points[cell, 2]
+        for point in range(begin, end):
+            dx = receivers[receiver, 0] - points[point, 0]
+            dy = receivers[receiver, 1] - points[point, 1]
+            dz = receivers[receiver, 2] - points[point, 2]
             radius = np.sqrt(dx * dx + dy * dy + dz * dz)
             if radius < low or radius > high:
                 continue
             active = False
             for band in range(len(emitting)):
-                active |= emitting[band, cell] and out_scale[band, receiver] != 0.
+                active |= emitting[band, point] and out_scale[band, receiver] != 0.
             if not active:
                 continue
             interval, offset = radial_interval(log_r, radius)
-            cells[count] = cell
+            point_ids[count] = point
             receiver_ids[count] = receiver
             radii[count] = radius
             intervals[count] = interval
             offsets[count] = offset
             count += 1
-    return cells[:count], receiver_ids[:count], radii[:count], intervals[:count], offsets[:count]
+    return point_ids[:count], receiver_ids[:count], radii[:count], intervals[:count], offsets[:count]
 
 
 # ---------------------------------------------------------------------------
@@ -678,7 +691,7 @@ def _supported_pairs(points, receivers, emitting, out_scale, low, high, log_r, b
 
 @njit(cache=True, nogil=True, parallel=True)
 def angular_weights(points: np.ndarray, receivers: np.ndarray, looks: np.ndarray,
-                    angular: np.ndarray, cells: np.ndarray, receiver_ids: np.ndarray,
+                    angular: np.ndarray, point_ids: np.ndarray, receiver_ids: np.ndarray,
                     emitting: np.ndarray, out_scale: np.ndarray, starts: np.ndarray, degree: int,
                     max_m: int, max_out: int, alpha: np.ndarray, pair_lambda: np.ndarray,
                     pair_mu: np.ndarray, start_norm: np.ndarray, jmax: int) -> np.ndarray:
@@ -690,7 +703,7 @@ def angular_weights(points: np.ndarray, receivers: np.ndarray, looks: np.ndarray
         Of :class:`PointSystem`.
     angular : (bands, N, channels) array
         :math:`S_{b,p,\ell m}`.
-    cells, receiver_ids : (P,) int arrays
+    point_ids, receiver_ids : (P,) int arrays
         Point and OM of the pairs.
     emitting, out_scale : arrays
         Of :class:`PointSystem`; a band dark at the point or the OM gives 0.
@@ -711,6 +724,11 @@ def angular_weights(points: np.ndarray, receivers: np.ndarray, looks: np.ndarray
     (bands, P, (L + 1) K) array
         :math:`W_{\ell\kappa}` at column :math:`\ell K + \kappa`.
 
+    Notes
+    -----
+    Time: 4.9 and 6.0 us per point-OM pair in the full solve of the golden
+    1 TeV and 300 GeV muons (31 and 15 s, ``scripts/muon_preview/selection.txt``).
+
     Example
     -------
     See ``tests/test_point_ge2_blas.py``.
@@ -718,41 +736,42 @@ def angular_weights(points: np.ndarray, receivers: np.ndarray, looks: np.ndarray
     bands = angular.shape[0]
     pairs = len(pair_lambda)
     width = 2 * max_out + 1
-    weights = np.zeros((bands, len(cells), (degree + 1) * pairs), np.float64)
-    tasks = max(1, min(len(cells), WEIGHT_TASKS))
+    weights = np.zeros((bands, len(point_ids), (degree + 1) * pairs), np.float64)
+    tasks = max(1, min(len(point_ids), WEIGHT_TASKS))
     for task in prange(tasks):
         # scratch of one task
         wigner = np.empty((degree + 1, width, max_m + 1), np.float64)
         detector = np.empty((max_out + 1) * (max_out + 1), np.float64)
-        erow = np.empty((width, 2 * max_m + 1), np.float64)
+        rotation_rows = np.empty((width, 2 * max_m + 1), np.float64)
         rotated = np.empty((bands, width), np.float64)
         cosines = np.empty(max_m + 1, np.float64)
         sines = np.empty(max_m + 1, np.float64)
         active_bands = np.empty(bands, np.bool_)
-        for index in range(task * len(cells) // tasks, (task + 1) * len(cells) // tasks):
-            cell = cells[index]
+        for index in range(task * len(point_ids) // tasks, (task + 1) * len(point_ids) // tasks):
+            point = point_ids[index]
             receiver = receiver_ids[index]
             for band in range(bands):
-                active_bands[band] = emitting[band, cell] and out_scale[band, receiver] != 0.
-            # geometry of r, the OM axis in the frame of r, its harmonics Y(a)
-            dx = receivers[receiver, 0] - points[cell, 0]
-            dy = receivers[receiver, 1] - points[cell, 1]
-            dz = receivers[receiver, 2] - points[cell, 2]
-            radius, cosine, sine, cp, sp = pair_geometry(dx, dy, dz)
+                active_bands[band] = emitting[band, point] and out_scale[band, receiver] != 0.
+            # geometry of r, the OM axis a in the frame of r, its harmonics Y(a)
+            dx = receivers[receiver, 0] - points[point, 0]
+            dy = receivers[receiver, 1] - points[point, 1]
+            dz = receivers[receiver, 2] - points[point, 2]
+            radius, cosine, sine, cos_phi, sin_phi = pair_geometry(dx, dy, dz)
             phi = np.arctan2(dy, dx)
             for n in range(max_m + 1):
                 cosines[n] = np.cos(n * phi)
                 sines[n] = np.sin(n * phi)
-            a1, a2, a3 = axis_in_pair_frame(lx=looks[receiver, 0], ly=looks[receiver, 1],
-                                            lz=looks[receiver, 2], cosine=cosine, sine=sine, cp=cp, sp=sp)
-            real_harmonics_full_into(x=a1, y=a2, z=a3, degree=max_out, out=detector)
+            axis_1, axis_2, axis_3 = axis_in_pair_frame(lx=looks[receiver, 0], ly=looks[receiver, 1],
+                                                        lz=looks[receiver, 2], cosine=cosine, sine=sine,
+                                                        cp=cos_phi, sp=sin_phi)
+            real_harmonics_full_into(x=axis_1, y=axis_2, z=axis_3, degree=max_out, out=detector)
             wigner_d_into(degree=degree, max_out=max_out, max_in=max_m, cosine=cosine,
                           start_norm=start_norm, jmax=jmax, out=wigner)
             for ell in range(degree + 1):
                 # S'_{l nu} = sum_m E^l_{nu m} S_{l m}, |nu| <= min(l, L_A)
-                real_rotation_rows_into(erow=erow, wigner=wigner, ell=ell, max_out=max_out, max_m=max_m,
-                                        cosines=cosines, sines=sines)
-                top_p = min(ell, max_out)
+                real_rotation_rows_into(erow=rotation_rows, wigner=wigner, ell=ell, max_out=max_out,
+                                        max_m=max_m, cosines=cosines, sines=sines)
+                top_nu = min(ell, max_out)
                 keep = min(ell, max_m)
                 centre = starts[ell] + min(ell, max_m)
                 for band in range(bands):
@@ -760,16 +779,16 @@ def angular_weights(points: np.ndarray, receivers: np.ndarray, looks: np.ndarray
                         continue
                     for a in range(width):
                         rotated[band, a] = 0.0
-                for a in range(max_out - top_p, max_out + top_p + 1):
+                for a in range(max_out - top_nu, max_out + top_nu + 1):
                     for b in range(max_m - keep, max_m + keep + 1):
-                        factor = erow[a, b]
+                        factor = rotation_rows[a, b]
                         if factor == 0.0:
                             continue
                         column = centre + (b - max_m)
                         for band in range(bands):
                             if not active_bands[band]:
                                 continue
-                            rotated[band, a] += factor * angular[band, cell, column]
+                            rotated[band, a] += factor * angular[band, point, column]
                 # W_{l kappa} = alpha_lambda (Y_{lambda mu} S'_{l mu} + Y_{lambda,-mu} S'_{l,-mu})
                 for band in range(bands):
                     if not active_bands[band]:
@@ -777,7 +796,7 @@ def angular_weights(points: np.ndarray, receivers: np.ndarray, looks: np.ndarray
                     for p in range(pairs):
                         out_degree = pair_lambda[p]
                         mu = pair_mu[p]
-                        if mu > top_p:
+                        if mu > top_nu:
                             continue
                         detector_centre = out_degree * out_degree + out_degree
                         positive = alpha[out_degree] * detector[detector_centre + mu]
@@ -919,7 +938,7 @@ def contract_pairs(result: np.ndarray, *, pairs: PointPairs, system: PointSystem
             powers = np.column_stack((tau * tau * tau, tau * tau, tau, np.ones(len(tau))))
             # 3. W of every pair and band
             weights = angular_weights(points=system.points, receivers=system.receivers,
-                                      looks=system.looks, angular=system.angular, cells=block_points,
+                                      looks=system.looks, angular=system.angular, point_ids=block_points,
                                       receiver_ids=block_receivers, emitting=system.emitting,
                                       out_scale=system.out_scale, starts=layout.starts,
                                       degree=layout.degree, max_m=layout.max_m, max_out=layout.max_out,
@@ -939,7 +958,7 @@ def contract_pairs(result: np.ndarray, *, pairs: PointPairs, system: PointSystem
                                                 local_cache=local_cache)
                     product = design @ matrix
                 # 5. scale and phase, into the OMs
-                accumulate_pairs(result=result, values=product, cells=block_points,
+                accumulate_pairs(result=result, values=product, point_ids=block_points,
                                  receiver_ids=block_receivers, radius=block_radius,
                                  times=system.times_ns, out_scale=system.out_scale,
                                  absorption=bundle['absorption'], velocity=bundle['speed'],
@@ -947,7 +966,7 @@ def contract_pairs(result: np.ndarray, *, pairs: PointPairs, system: PointSystem
 
 
 @njit(cache=True, nogil=True)
-def accumulate_pairs(result: np.ndarray, values: np.ndarray, cells: np.ndarray,
+def accumulate_pairs(result: np.ndarray, values: np.ndarray, point_ids: np.ndarray,
                      receiver_ids: np.ndarray, radius: np.ndarray, times: np.ndarray,
                      out_scale: np.ndarray, absorption: np.ndarray, velocity: np.ndarray,
                      omega: np.ndarray, flight: bool, band: int) -> None:
@@ -959,7 +978,7 @@ def accumulate_pairs(result: np.ndarray, values: np.ndarray, cells: np.ndarray,
         Added to.
     values : (P, 2 W) array
         Product rows, real and imaginary parts interleaved.
-    cells, receiver_ids : (P,) int arrays
+    point_ids, receiver_ids : (P,) int arrays
         Point and OM of the pairs.
     radius : (P,) array
         :math:`r`, m.
@@ -979,25 +998,30 @@ def accumulate_pairs(result: np.ndarray, values: np.ndarray, cells: np.ndarray,
     -------
     None
 
+    Notes
+    -----
+    Time: 386 and 368 ns per pair and band in the full solve of the golden
+    1 TeV and 300 GeV muons (21 and 10 s, ``scripts/muon_preview/selection.txt``).
+
     Example
     -------
     >>> result = np.zeros((1, 1), complex)
-    >>> accumulate_pairs(result=result, values=np.array([[4 * np.pi, 0.0]]), cells=np.array([0]),
+    >>> accumulate_pairs(result=result, values=np.array([[4 * np.pi, 0.0]]), point_ids=np.array([0]),
     ...     receiver_ids=np.array([0]), radius=np.array([1.0]), times=np.zeros(1),
     ...     out_scale=np.ones((1, 1)), absorption=np.zeros(1), velocity=np.ones(1),
     ...     omega=np.zeros(1), flight=True, band=0)
     >>> result.round(12).tolist()
     [[(1+0j)]]
     """
-    for row in range(len(cells)):
+    for row in range(len(point_ids)):
         receiver = receiver_ids[row]
         scale = (out_scale[band, receiver] * np.exp(-absorption[band] * radius[row])
                  / (4 * np.pi * radius[row] * radius[row]))
         for w in range(len(omega)):
             if flight:
-                angle = omega[w] * (times[cells[row]] + radius[row] / velocity[band])
+                angle = omega[w] * (times[point_ids[row]] + radius[row] / velocity[band])
             else:
-                angle = omega[w] * times[cells[row]]
+                angle = omega[w] * times[point_ids[row]]
             response = values[row, 2 * w] + 1j * values[row, 2 * w + 1]
             phase = scale * (np.cos(angle) + 1j * np.sin(angle))
             result[receiver, w] += response * phase

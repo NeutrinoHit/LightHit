@@ -85,8 +85,8 @@ def main():
     # Enough range for real backward light; tail cells remain statistically sparse.
     receiver_r = np.array([0., 2., 5., 10., 20., 40., 80., 160.])
     receiver_z = np.array([-120., -60., -30., 0., 30., 60., 120., 240.])
-    photon_endpoints(2, 1, 1, .9)
-    photon_endpoints(2, 2, 1, .9)
+    photon_endpoints(count=2, order=1, seed=1, g=.9)
+    photon_endpoints(count=2, order=2, seed=1, g=.9)
     start = process_time()
     report = dict(count_per_order_per_sample=args.count, independent_samples_per_order=2,
                   mua=mua, mus=mus, phase_index=phase, beta=1., g=.9,

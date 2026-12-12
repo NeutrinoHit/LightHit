@@ -57,6 +57,8 @@ notebooks/lighthit-demo-output/
 # Figures of the muon selection in the private Baikal-GVD water (rendered locally by scripts/figures.py)
 /docs/figures/muon_preview/*preview-against-full.png
 /docs/figures/muon_preview/*angular-against-scalar.png
+/docs/figures/muon_preview/*preview-scores.png
+/docs/figures/muon_preview/*string-sentinels.png
 /docs/figures/muon_preview/*selected-oms.png
 /docs/figures/muon_preview/*margin-rounds.png
 
