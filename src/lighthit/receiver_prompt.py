@@ -477,7 +477,8 @@ def smallest_screen_ratio(*, coarse_pe: np.ndarray, fine_pe: np.ndarray, fine: n
 
     A fine OM without light, :math:`q_1 = 0`, says nothing of the ratio and
     is left out; a screened charge :math:`\tilde q_1 \le 0` under light
-    gives :math:`\xi = 0`.
+    gives :math:`\xi = 0`. A charge that is not finite (NaN, inf) on a fine
+    OM raises ``ValueError``: no ratio, and so no bound, follows from it.
 
     Parameters
     ----------
@@ -491,7 +492,7 @@ def smallest_screen_ratio(*, coarse_pe: np.ndarray, fine_pe: np.ndarray, fine: n
     Returns
     -------
     float
-        :math:`\xi`; ``inf`` when no fine OM has light.
+        :math:`\xi`; ``inf`` when no fine OM has light (none, too).
 
     Example
     -------
@@ -500,6 +501,8 @@ def smallest_screen_ratio(*, coarse_pe: np.ndarray, fine_pe: np.ndarray, fine: n
     0.5
     """
     fine = np.asarray(fine, dtype=np.int64)
+    if not (np.all(np.isfinite(coarse_pe[fine])) and np.all(np.isfinite(fine_pe[fine]))):
+        raise ValueError("the screened and the fine charges of the fine OMs must be finite")
     lit = fine[fine_pe[fine] > 0]
     if not len(lit):
         return float('inf')
@@ -539,7 +542,8 @@ def check_screen(*, coarse_pe: np.ndarray, fine_pe: np.ndarray, fine: np.ndarray
     fine_pe : (N,) array
         :math:`q_1` of the fine OMs, pe.
     fine : (F,) int array
-        The fine OMs of the selection, at least one.
+        The fine OMs of the selection; with none, :math:`\xi = \infty` and
+        the check adds no OM.
     work : (W,) int array
         The computed OMs.
     level : (N,) int array
@@ -560,6 +564,12 @@ def check_screen(*, coarse_pe: np.ndarray, fine_pe: np.ndarray, fine: np.ndarray
     Returns
     -------
     ScreenCheck
+
+    Raises
+    ------
+    ValueError
+        If a charge of a fine OM, or :math:`\tilde q_1` or
+        :math:`q_0 + q_e` of a computed OM, is not finite.
 
     Example
     -------
@@ -584,6 +594,8 @@ def check_screen(*, coarse_pe: np.ndarray, fine_pe: np.ndarray, fine: np.ndarray
     charge_pe = np.array(fine_pe, dtype=float)
     is_fine = np.zeros(len(charge_pe), bool)
     is_fine[fine] = True
+    if not (np.all(np.isfinite(coarse_pe[work])) and np.all(np.isfinite(base_pe[work]))):
+        raise ValueError("the screened charge and q0 + qe of the computed OMs must be finite")
     smallest = smallest_screen_ratio(coarse_pe=coarse_pe, fine_pe=charge_pe, fine=fine)
     if not smallest * margin < 1.0:
         return ScreenCheck(smallest_ratio=smallest, widened=None)
@@ -764,7 +776,19 @@ def grouped_order1(kernel: TransportKernel, elements: SpectralLightElements, seg
         # 4. check of the screening
         if screen:
             def fine_pass(targets: np.ndarray) -> np.ndarray:
-                """The fine pass of the OMs ``targets`` that the check adds; their charge, pe."""
+                """The fine pass of the OMs ``targets`` that the check adds (step 4).
+
+                Parameters
+                ----------
+                targets : (V,) int array
+                    The OMs left at the screening that the check computes fine.
+
+                Returns
+                -------
+                (V,) array
+                    Their :math:`q_1`, pe; charge, bins, level and statistics
+                    of the call are updated.
+                """
                 nonlocal groups_total
                 stage = perf_counter()
                 for om in apply(pencils, targets, False):

@@ -55,32 +55,50 @@ Method
    quadrature, table or pencil with either algorithm. Section 0 checks its
    point limit (a glass of :data:`POINT_RADIUS_M`) against
    :func:`lighthit.prompt_reference.ring_order1_bins`, prints what the glass
-   changes, and doubles its nodes.
+   changes, and halves and doubles each setting. Every reference counts the
+   intervals that its adaptive rules accept unconverged (an interval that
+   float64 cannot split, a full stack).
 4. **Columns**: ``bias`` the relative difference of the summed order 1 of
    the OMs, ``L1`` the charge-weighted L1
    :math:`\sum_j |q_j - q_{ref,j}| / \sum_j q_{ref,j}`, ``max OM`` the
    largest :math:`|q_j/q_{ref,j} - 1|` over the OMs and its distance, ``s``
    the time of the call; then grouped against segment.
 
-Usage::
+Usage (``--sections 0`` runs the reference check alone)::
 
     LIGHTHIT_DATA=... PYTHONPATH=src:<lighthit-g4>/src:<lighthit-g4>/.work/pydeps \\
-        python scripts/prompt_algorithms.py
+        python scripts/prompt_algorithms.py [--sections 01]
 
 Output
 ------
-2026-12-12, 14 threads on a machine shared with other runs (the times of
-the algorithms are those of one call under that load)::
+Section 0, 2026-12-12, ``--sections 0`` with ``NUMBA_NUM_THREADS=4``::
 
     0. Reference (10 MeV electron, frozen cone)
     ring of a point element, glass of 1e-06 m, against prompt_reference.ring_order1_bins
     element  OM  node  compiled ring  prompt_reference  ratio - 1
-          0   124     0  7.950966e-17  7.950964e-17  +2.4e-07
+          0   124     0  7.950966e-17  7.950964e-17  +2.3e-07
           7   125    15  5.594847e-08  5.594846e-08  +5.0e-08
          14   273    31  8.585056e-12  8.585054e-12  +1.3e-07
-    glass of 1e-06 m against the defaults: sum -2.5e-02, largest OM 5.1e-02
-    6 cosines, 12 azimuths of the glass against the defaults: sum +2.5e-05, largest OM 1.0e-03
-    3 nodes along the steps against the defaults: sum +4.2e-06, largest OM 4.8e-06
+    defaults: 8.135743e-04 pe, 0 unconverged intervals
+    glass of 1e-06 m against the defaults: sum -2.5e-02, largest OM 5.1e-02, 0 unconverged
+    3 nodes along the steps against the defaults: sum +4.2e-06, largest OM 4.8e-06, 0 unconverged
+    6 cosines, 12 azimuths of the glass against the defaults: sum +2.5e-05, largest OM 1.0e-03, 0 unconverged
+    PEAK_REFINEMENT 2 against the defaults: sum -1.9e-04, largest OM 7.0e-03, 0 unconverged
+    PEAK_REFINEMENT 8 against the defaults: sum +2.8e-05, largest OM 1.0e-03, 0 unconverged
+    PEAK_CAP_RATIO 1 against the defaults: sum -3.8e-07, largest OM 2.5e-05, 0 unconverged
+    PEAK_CAP_RATIO 4 against the defaults: sum +3.2e-05, largest OM 3.6e-05, 0 unconverged
+    PANEL_RATIO 2 against the defaults: sum +4.7e-09, largest OM 1.6e-07, 0 unconverged
+    PANEL_RATIO 8 against the defaults: sum +5.0e-09, largest OM 1.7e-07, 0 unconverged
+    RELATIVE_TOLERANCE 5e-06 against the defaults: sum +4.8e-09, largest OM 1.7e-07, 0 unconverged
+    RELATIVE_TOLERANCE 2e-05 against the defaults: sum -6.2e-10, largest OM 2.1e-08, 0 unconverged
+
+Section 1, 2026-12-12, 14 threads on a machine shared with other runs (the
+times of the algorithms are those of one call under that load), with the
+first version of the reference (first panels in :math:`\varphi` from
+:math:`\Delta_0/(\sin\theta_c\sin\theta_{OM})`, no count of unconverged
+intervals); on the 10 MeV electron both versions give 8.1357e-04 pe, the
+precision the first one printed, and section 0 shows the panels change the
+sum by less than 1e-8::
 
     1. Algorithms
     10 MeV, frozen cone: 15 steps, 20 OMs at 10.0-58.7 m, reference 8.1357e-04 pe in 48.1 s
@@ -140,6 +158,7 @@ the algorithms are those of one call under that load)::
 """
 from __future__ import annotations
 
+import argparse
 import os
 import sys
 from dataclasses import replace
@@ -161,9 +180,9 @@ from prompt_screen import CONFIG_SEED, DIRECTION, OFFSET_M, route_kernel  # noqa
 
 #: The electrons: energy (GeV) and the seed of the Geant4 run.
 ELECTRONS = ((0.01, 11), (0.03, 12), (0.1, 13), (0.3, 14), (1.0, 15))
-#: Largest energy with the spectral cone, GeV: its reference took 1931 s for
-#: the 300 MeV electron, about 3.5 times the steps of 1 GeV would take
-#: about 2 h on the same cores.
+#: Largest energy with the spectral cone, GeV. The spectral reference of
+#: the 300 MeV electron (284 steps) took 1931 s; the 1 GeV electron has
+#: 1031 steps, 3.6 times as many, and would take about 2 h.
 SPECTRAL_MAX_GEV = 0.3
 #: Pencils of the grouped algorithm four times finer in cell, pixel and
 #: ring than the defaults of :class:`lighthit.prompt.PromptConfig` (step 2).
@@ -179,23 +198,27 @@ STEP_NODES = 1
 DISC_COSINES = 3
 DISC_AZIMUTHS = 6
 #: The finer rule over the glass for a ring whose closest pencil passes so
-#: near the OM that the glass is wider than this many half widths of the
-#: forward peak of the phase function, with this many times the nodes of
-#: :data:`DISC_COSINES` and :data:`DISC_AZIMUTHS` (:func:`ring_order1`);
-#: section 0 compares them with twice as many. Without the finer rule the
-#: reference of the 10 MeV electron (frozen cone) is 7.7e-4 of its sum
-#: lower; with 0.5 half widths it changes by 5e-7.
+#: near the OM that the glass is wider than this many
+#: :func:`peak_half_width` of the phase function, with this many times the
+#: nodes of :data:`DISC_COSINES` and :data:`DISC_AZIMUTHS`
+#: (:func:`ring_order1`); section 0 halves and doubles both.
 PEAK_CAP_RATIO = 2.0
 PEAK_REFINEMENT = 4
+#: Growth of the first panels in :math:`\varphi` away from the closest
+#: pencil (:func:`ring_order1`); section 0 halves and doubles it.
+PANEL_RATIO = 4.0
 #: Glass radius of the point limit in section 0, m.
 POINT_RADIUS_M = 1e-6
 #: Relative tolerance of every interval of the adaptive rules of the
-#: reference: an interval is accepted when the difference of its Kronrod and
-#: Gauss values is below this times its value plus its share of the first
-#: interval; 1e-7 changes the reference of the 10 MeV electron (frozen
-#: cone) by 6e-10 of its sum.
+#: reference (:func:`adaptive_step`); section 0 halves and doubles it.
 RELATIVE_TOLERANCE = 1e-5
-#: Largest number of open intervals of one adaptive rule.
+#: Open intervals of one adaptive rule. The rule splits depth first, so the
+#: stack holds the first panels and one interval per level of bisection. A
+#: float64 interval is split at most 2098 times (2^1024 to 2^-1074) before
+#: its middle equals an end, and the first panels are at most
+#: 2 (log_2(pi/w) + 2) <= 2 (log_2(pi r/R) + 2) < 90 for
+#: :data:`POINT_RADIUS_M` and r below 1 km; 4096 is the power of two above
+#: their sum. A full stack is counted as unconverged (:func:`pencil_order1`).
 STACK_SIZE = 4096
 
 # Gauss-Kronrod (7, 15) nodes and weights on [-1, 1] (QUADPACK qk15)
@@ -282,17 +305,57 @@ def glass_integrand(chi: float, r_m: float, theta: float, s0: np.ndarray, e_perp
 
 
 @njit(cache=False)
+def peak_half_width(g: float) -> float:
+    r"""Angle at which the Henyey-Greenstein phase function has fallen by :math:`2^{3/2}`, rad.
+
+    Near the forward direction :math:`1 + g^2 - 2g\cos\theta \approx
+    (1 - g)^2 + g\theta^2`, which doubles at :math:`\theta = (1 - g)/\sqrt g`;
+    ``inf`` for :math:`g = 0` (no peak).
+    """
+    if g <= 0:
+        return np.inf
+    return (1 - g) / np.sqrt(g)
+
+
+@njit(cache=False)
+def adaptive_step(kron: np.ndarray, gaus: np.ndarray, a: float, b: float, density: float,
+                  tolerance: float) -> int:
+    r"""Verdict on the interval :math:`[a, b]` of an adaptive (7, 15) rule: 0 accept, 1 split, 2 accept unconverged.
+
+    The interval is accepted when :math:`\sum_k |K_k - G_k|\,h \le`
+    ``tolerance`` :math:`(\sum_k |K_k|\,h + \rho (b - a))`, :math:`h = (b - a)/2`
+    and :math:`\rho` the mean density of the first interval; it is split
+    otherwise, unless its middle is no longer between its ends in float64.
+    """
+    half = 0.5 * (b - a)
+    error = 0.0
+    magnitude = 0.0
+    for k in range(len(kron)):
+        error += abs(kron[k] - gaus[k]) * half
+        magnitude += abs(kron[k]) * half
+    if error <= tolerance * (magnitude + density * (b - a)):
+        return 0
+    middle = 0.5 * (a + b)
+    if middle <= a or middle >= b:
+        return 2
+    return 1
+
+
+@njit(cache=False)
 def pencil_order1(position_m: np.ndarray, direction: np.ndarray, receiver_m: np.ndarray, look: np.ndarray,
                   radius_m: float, disc_t: np.ndarray, disc_w: np.ndarray, azimuths: int, mus: np.ndarray,
                   mut: np.ndarray, g: np.ndarray, alpha: np.ndarray, nodes: np.ndarray, kronrod: np.ndarray,
-                  gauss: np.ndarray) -> np.ndarray:
-    r"""Order 1 of one pencil entering the glass, per unit area and per node: adaptive (7, 15) rule in :math:`\chi`.
+                  gauss: np.ndarray, tolerance: float) -> tuple:
+    r"""Order 1 of one pencil entering the glass, per unit area and per node, and its unconverged intervals.
 
-    The geometry is that of :func:`lighthit.prompt_reference.pencil_geometry`.
+    Adaptive (7, 15) rule in :math:`\chi` (:func:`adaptive_step`). The
+    geometry is that of :func:`lighthit.prompt_reference.pencil_geometry`.
     :math:`\chi` runs from :math:`\theta` to :math:`\pi`, or, for a pencil
     that enters the glass (:math:`r\sin\theta < R`, :math:`\theta < \pi/2`),
     to the entry, :math:`\sin\chi = r\sin\theta/R`: a photon that reached the
-    glass unscattered is order 0.
+    glass unscattered is order 0. The first intervals end at
+    :math:`\theta` plus :func:`peak_half_width` of the largest :math:`|g|`,
+    where the forward peak of the phase function ends.
     """
     count = len(mus)
     d = receiver_m - position_m
@@ -302,8 +365,10 @@ def pencil_order1(position_m: np.ndarray, direction: np.ndarray, receiver_m: np.
     perp = r_hat - cosine * direction
     sine = np.sqrt(np.sum(perp * perp))
     total = np.zeros(count)
-    if sine <= 1e-14:
-        return total
+    unconverged = 0
+    if sine == 0.0:
+        # the OM on the line of the pencil: a set of measure zero in the ring
+        return total, unconverged
     e_perp = perp / sine
     theta = np.arctan2(sine, cosine)
     end = np.pi
@@ -312,8 +377,7 @@ def pencil_order1(position_m: np.ndarray, direction: np.ndarray, receiver_m: np.
     value = np.zeros(count)
     low = np.empty(STACK_SIZE)
     high = np.empty(STACK_SIZE)
-    # the forward peak of the phase function: a first edge as in prompt_reference
-    forward = min(end, theta + max(0.05, np.sqrt((1 - abs(g[0])) / max(abs(g[0]), 1e-3))))
+    forward = min(end, theta + peak_half_width(np.max(np.abs(g))))
     size = 0
     for a, b in ((theta, forward), (forward, end)):
         if b > a:
@@ -337,47 +401,57 @@ def pencil_order1(position_m: np.ndarray, direction: np.ndarray, receiver_m: np.
                     kron[k] += kronrod[j] * value[k]
                     if j % 2 == 1:
                         gaus[k] += gauss[j // 2] * value[k]
-        error = 0.0
-        magnitude = 0.0
-        for k in range(count):
-            error += abs(kron[k] - gaus[k]) * half
-            magnitude += abs(kron[k]) * half
         if density < 0:
             # the first interval sets the scale of the tolerance
-            density = max(magnitude / (b - a), 1e-300)
-        if (error <= RELATIVE_TOLERANCE * (magnitude + density * (b - a)) or half < 1e-14
-                or size + 2 > STACK_SIZE):
-            for k in range(count):
-                total[k] += kron[k] * half
-        else:
+            density = np.sum(np.abs(kron)) * half / (b - a)
+        verdict = adaptive_step(kron, gaus, a, b, density, tolerance)
+        if verdict == 1 and size + 2 > STACK_SIZE:
+            verdict = 2
+        if verdict == 1:
             low[size], high[size] = a, middle
             low[size + 1], high[size + 1] = middle, b
             size += 2
-    return total
+        else:
+            unconverged += verdict // 2
+            for k in range(count):
+                total[k] += kron[k] * half
+    return total, unconverged
 
 
 @njit(cache=False)
 def ring_order1(position_m: np.ndarray, axis: np.ndarray, cone_cosine: float, receiver_m: np.ndarray,
-                look: np.ndarray, radius_m: float, disc_t: np.ndarray, disc_w: np.ndarray, disc_count: np.ndarray, azimuths: np.ndarray,
-                mus: np.ndarray, mut: np.ndarray, g: np.ndarray, alpha: np.ndarray, nodes: np.ndarray,
-                kronrod: np.ndarray, gauss: np.ndarray) -> np.ndarray:
-    r"""Azimuth mean of :math:`N_1` over the ring of a point cone: adaptive (7, 15) rule in :math:`\varphi`.
+                look: np.ndarray, radius_m: float, disc_t: np.ndarray, disc_w: np.ndarray,
+                disc_count: np.ndarray, azimuths: np.ndarray, mus: np.ndarray, mut: np.ndarray, g: np.ndarray,
+                alpha: np.ndarray, nodes: np.ndarray, kronrod: np.ndarray, gauss: np.ndarray, tolerance: float,
+                peak_cap_ratio: float, panel_ratio: float) -> tuple:
+    r"""Azimuth mean of :math:`N_1` over the ring of a point cone, and its unconverged intervals.
 
-    :math:`\varphi = 0` is the pencil closest to the OM; the first panels
-    grow by 4 from the angular width of the closest approach. The rule over
-    the glass is row 1 of ``disc_t`` (finer) when the glass, seen from the
-    nearest point of the closest pencil, is wider than
-    :data:`PEAK_CAP_RATIO` half widths :math:`(1 - |g|)/\sqrt{|g|}` of the
-    forward peak of the phase function, row 0 otherwise; one rule per ring
-    keeps the integrand in :math:`\varphi` and :math:`\chi` continuous.
+    Adaptive (7, 15) rule in :math:`\varphi`; :math:`\varphi = 0` is the
+    pencil closest to the OM. The pencil at :math:`\varphi` makes the angle
+    :math:`\Delta` with the direction to the OM,
+    :math:`\Delta^2 \approx \Delta_0^2 + \sin\theta_c\sin\theta_{OM}\varphi^2`
+    near :math:`\varphi = 0`; the light of the pencil falls off on the scale
+    :math:`\sqrt{\Delta_0^2 + (R/r)^2}` (the closest approach or the glass),
+    so the peak has the half width
+    :math:`w = \sqrt{(\Delta_0^2 + (R/r)^2)/(\sin\theta_c\sin\theta_{OM})}`
+    (:math:`\pi` when the OM is on the axis of the cone and the ring is
+    uniform). The first panels are :math:`[0, w/k]`, :math:`[w/k, w]`,
+    :math:`[w, kw]`, ... on both sides, :math:`k` = ``panel_ratio``.
+
+    The rule over the glass is row 1 of ``disc_t`` (finer) when the glass,
+    seen from the nearest point of the closest pencil, is wider than
+    ``peak_cap_ratio`` times :func:`peak_half_width`, row 0 otherwise; one
+    rule per ring keeps the integrand in :math:`\varphi` and :math:`\chi`
+    continuous.
     """
     count = len(mus)
     sine_cone = np.sqrt(max(0.0, 1 - cone_cosine ** 2))
     d = receiver_m - position_m
+    distance_m = np.sqrt(np.sum(d * d))
     along = np.sum(d * axis)
     lateral = d - along * axis
     width = np.sqrt(np.sum(lateral * lateral))
-    if width > 1e-12:
+    if width > 0:
         e1 = lateral / width
     else:
         helper = np.array([0.0, 0.0, 1.0]) if abs(axis[2]) < 0.9 else np.array([1.0, 0.0, 0.0])
@@ -386,13 +460,13 @@ def ring_order1(position_m: np.ndarray, axis: np.ndarray, cone_cosine: float, re
     e2 = np.cross(axis, e1)
     angle_om = np.arctan2(width, along)
     closest = abs(np.arccos(min(1.0, max(-1.0, cone_cosine))) - angle_om)
-    scale = max(closest / max(sine_cone * np.sin(angle_om), 1e-3), 1e-12)
-    # the finer rule over the glass when the nearest pencil passes so close
-    # that the glass is wide against the forward peak of the phase function
-    distance_m = np.sqrt(np.sum(d * d))
-    peak_width = (1 - abs(g[0])) / np.sqrt(max(abs(g[0]), 1e-3))
-    glass = np.arcsin(min(1.0, radius_m / max(distance_m * np.sin(min(closest, 0.5 * np.pi)), 1e-300)))
-    row = 1 if glass > PEAK_CAP_RATIO * peak_width else 0
+    spread = sine_cone * np.sin(angle_om)
+    peak = np.pi
+    if spread > 0:
+        peak = min(np.pi, np.sqrt((closest ** 2 + (radius_m / distance_m) ** 2) / spread))
+    miss_m = distance_m * np.sin(min(closest, 0.5 * np.pi))
+    glass = 0.5 * np.pi if miss_m <= radius_m else np.arcsin(radius_m / miss_m)
+    row = 1 if glass > peak_cap_ratio * peak_half_width(np.max(np.abs(g))) else 0
     rule_t = disc_t[row, :disc_count[row]]
     rule_w = disc_w[row, :disc_count[row]]
     rule_azimuths = azimuths[row]
@@ -401,7 +475,7 @@ def ring_order1(position_m: np.ndarray, axis: np.ndarray, cone_cosine: float, re
     size = 0
     for sign in (-1.0, 1.0):
         edge = 0.0
-        step = 0.25 * scale
+        step = peak / panel_ratio
         while edge < np.pi:
             upper = min(np.pi, step)
             if sign > 0:
@@ -410,8 +484,9 @@ def ring_order1(position_m: np.ndarray, axis: np.ndarray, cone_cosine: float, re
                 low[size], high[size] = -upper, -edge
             size += 1
             edge = upper
-            step *= 4
+            step *= panel_ratio
     total = np.zeros(count)
+    unconverged = 0
     density = -1.0
     direction = np.empty(3)
     while size:
@@ -427,44 +502,46 @@ def ring_order1(position_m: np.ndarray, axis: np.ndarray, cone_cosine: float, re
                 phi = middle + sign * half * nodes[j]
                 for c in range(3):
                     direction[c] = cone_cosine * axis[c] + sine_cone * (np.cos(phi) * e1[c] + np.sin(phi) * e2[c])
-                value = pencil_order1(position_m, direction, receiver_m, look, radius_m, rule_t, rule_w,
-                                      rule_azimuths, mus, mut, g, alpha, nodes, kronrod, gauss)
+                value, missed = pencil_order1(position_m, direction, receiver_m, look, radius_m, rule_t, rule_w,
+                                              rule_azimuths, mus, mut, g, alpha, nodes, kronrod, gauss, tolerance)
+                unconverged += missed
                 for k in range(count):
                     kron[k] += kronrod[j] * value[k]
                     if j % 2 == 1:
                         gaus[k] += gauss[j // 2] * value[k]
-        error = 0.0
-        magnitude = 0.0
-        for k in range(count):
-            error += abs(kron[k] - gaus[k]) * half
-            magnitude += abs(kron[k]) * half
         if density < 0:
-            density = max(magnitude / (b - a), 1e-300)
-        if (error <= RELATIVE_TOLERANCE * (magnitude + density * (b - a)) or half < 1e-14
-                or size + 2 > STACK_SIZE):
-            for k in range(count):
-                total[k] += kron[k] * half
-        else:
+            density = np.sum(np.abs(kron)) * half / (b - a)
+        verdict = adaptive_step(kron, gaus, a, b, density, tolerance)
+        if verdict == 1 and size + 2 > STACK_SIZE:
+            verdict = 2
+        if verdict == 1:
             low[size], high[size] = a, middle
             low[size + 1], high[size + 1] = middle, b
             size += 2
-    return total / (2 * np.pi)
+        else:
+            unconverged += verdict // 2
+            for k in range(count):
+                total[k] += kron[k] * half
+    return total / (2 * np.pi), unconverged
 
 
 @njit(parallel=True, cache=False)
 def reference_pairs(starts_m: np.ndarray, directions: np.ndarray, lengths_m: np.ndarray, cone_cosine: np.ndarray,
                     receivers_m: np.ndarray, looks: np.ndarray, radius_m: float, disc_t: np.ndarray,
-                    disc_w: np.ndarray, disc_count: np.ndarray, azimuths: np.ndarray, mus: np.ndarray, mut: np.ndarray, g: np.ndarray,
-                    alpha: np.ndarray, step_nodes: np.ndarray, step_weights: np.ndarray, nodes: np.ndarray,
-                    kronrod: np.ndarray, gauss: np.ndarray) -> np.ndarray:
+                    disc_w: np.ndarray, disc_count: np.ndarray, azimuths: np.ndarray, mus: np.ndarray,
+                    mut: np.ndarray, g: np.ndarray, alpha: np.ndarray, step_nodes: np.ndarray,
+                    step_weights: np.ndarray, nodes: np.ndarray, kronrod: np.ndarray, gauss: np.ndarray,
+                    tolerance: float, peak_cap_ratio: float, panel_ratio: float) -> tuple:
     r"""Mean order 1 per photon and unit area over every element (rows) and OM (columns), per node.
 
     ``cone_cosine`` is (elements, nodes); with one cone per element
     (frozen) the nodes are integrated together, otherwise node by node.
     Nodes where an element emits nothing have ``cone_cosine`` > 1 and give 0.
+    Also returns the unconverged intervals of every pair.
     """
     elements, oms, count = len(starts_m), len(receivers_m), len(mus)
     out = np.zeros((elements, oms, count))
+    unconverged = np.zeros(elements * oms, dtype=np.int64)
     frozen = cone_cosine.shape[1] == 1
     for pair in prange(elements * oms):
         i, j = pair // oms, pair % oms
@@ -472,18 +549,22 @@ def reference_pairs(starts_m: np.ndarray, directions: np.ndarray, lengths_m: np.
             point = starts_m[i] + (0.5 + 0.5 * step_nodes[s]) * lengths_m[i] * directions[i]
             if frozen:
                 if cone_cosine[i, 0] < 1:
-                    value = ring_order1(point, directions[i], cone_cosine[i, 0], receivers_m[j], looks[j], radius_m,
-                                        disc_t, disc_w, disc_count, azimuths, mus, mut, g, alpha, nodes, kronrod, gauss)
+                    value, missed = ring_order1(point, directions[i], cone_cosine[i, 0], receivers_m[j], looks[j],
+                                                radius_m, disc_t, disc_w, disc_count, azimuths, mus, mut, g, alpha,
+                                                nodes, kronrod, gauss, tolerance, peak_cap_ratio, panel_ratio)
+                    unconverged[pair] += missed
                     for b in range(count):
                         out[i, j, b] += 0.5 * step_weights[s] * value[b]
             else:
                 for b in range(count):
                     if cone_cosine[i, b] < 1:
-                        value = ring_order1(point, directions[i], cone_cosine[i, b], receivers_m[j], looks[j],
-                                            radius_m, disc_t, disc_w, disc_count, azimuths, mus[b:b + 1], mut[b:b + 1],
-                                            g[b:b + 1], alpha, nodes, kronrod, gauss)
+                        value, missed = ring_order1(point, directions[i], cone_cosine[i, b], receivers_m[j],
+                                                    looks[j], radius_m, disc_t, disc_w, disc_count, azimuths,
+                                                    mus[b:b + 1], mut[b:b + 1], g[b:b + 1], alpha, nodes, kronrod,
+                                                    gauss, tolerance, peak_cap_ratio, panel_ratio)
+                        unconverged[pair] += missed
                         out[i, j, b] += 0.5 * step_weights[s] * value[0]
-    return out
+    return out, unconverged
 
 
 def node_optics(kernel: lh.TransportKernel) -> dict:
@@ -493,26 +574,32 @@ def node_optics(kernel: lh.TransportKernel) -> dict:
                 g=np.array([m.g for m in bands]))
 
 
-def disc_rule(cosines: int, azimuths: int) -> tuple:
+def disc_rule(cosines: int, azimuths: int, refinement: int) -> tuple:
     """The directions into the glass (step 3): rows 0 and 1 of :func:`glass_integrand`.
 
     Gauss-Legendre nodes and weights of :math:`\\cos\\psi` on [0, 1], their
-    counts and the azimuths; row 1 has :data:`PEAK_REFINEMENT` times the
-    nodes of row 0 in both.
+    counts and the azimuths; row 1 has ``refinement`` times the nodes of
+    row 0 in both.
     """
-    counts = np.array([cosines, PEAK_REFINEMENT * cosines])
+    counts = np.array([cosines, refinement * cosines])
     nodes = np.zeros((2, counts[1]))
     weights = np.zeros((2, counts[1]))
     for row, count in enumerate(counts):
         x, w = np.polynomial.legendre.leggauss(count)
         nodes[row, :count], weights[row, :count] = 0.5 * (x + 1), 0.5 * w
-    return nodes, weights, counts, np.array([azimuths, PEAK_REFINEMENT * azimuths])
+    return nodes, weights, counts, np.array([azimuths, refinement * azimuths])
 
 
 def reference(kernel: lh.TransportKernel, elements: lh.SpectralLightElements, work: np.ndarray, *,
               step_nodes: int = STEP_NODES, cosines: int = DISC_COSINES, azimuths: int = DISC_AZIMUTHS,
-              radius_m: float | None = None) -> np.ndarray:
-    """:math:`q_{ref}` of the OMs ``work``, pe (step 3); ``radius_m`` replaces the glass radius of the kernel."""
+              radius_m: float | None = None, tolerance: float = RELATIVE_TOLERANCE,
+              peak_refinement: int = PEAK_REFINEMENT, peak_cap_ratio: float = PEAK_CAP_RATIO,
+              panel_ratio: float = PANEL_RATIO) -> tuple:
+    """:math:`q_{ref}` of the OMs ``work``, pe, and the count of unconverged intervals (step 3).
+
+    ``radius_m`` replaces the glass radius of the kernel; the other keywords
+    replace the constants of the same name.
+    """
     tables = prompt.spectral_tables(kernel)
     optics = node_optics(kernel)
     # the elements that emit, as step 2 of transport_prompt keeps them
@@ -529,17 +616,17 @@ def reference(kernel: lh.TransportKernel, elements: lh.SpectralLightElements, wo
     else:
         cone_cosine = (1 / (elements.beta * elements.reference_phase_index))[:, None]
     x, w = np.polynomial.legendre.leggauss(step_nodes)
-    disc_t, disc_w, disc_count, azimuths = disc_rule(cosines, azimuths)
+    disc_t, disc_w, disc_count, azimuths = disc_rule(cosines, azimuths, peak_refinement)
     detector = kernel.detector
     radius_m = float(detector.receiver_surface.radii(len(detector))[0]) if radius_m is None else radius_m
-    n1 = reference_pairs(np.ascontiguousarray(elements.start_m, float), np.ascontiguousarray(elements.direction, float),
-                         np.asarray(elements.length_m, float), np.ascontiguousarray(cone_cosine),
-                         np.ascontiguousarray(detector.positions_m[work], float),
-                         np.ascontiguousarray(-detector.orientations[work], float), radius_m, disc_t, disc_w, disc_count,
-                         azimuths, optics["mus"], optics["mut"], optics["g"],
-                         np.asarray(kernel.acceptance()["alpha"], float), x, w, KRONROD_NODES, KRONROD_WEIGHTS,
-                         GAUSS_WEIGHTS)
-    return detector.effective_area_m2[work] * np.einsum("ib,ijb->j", photons, n1)
+    n1, unconverged = reference_pairs(
+        np.ascontiguousarray(elements.start_m, float), np.ascontiguousarray(elements.direction, float),
+        np.asarray(elements.length_m, float), np.ascontiguousarray(cone_cosine),
+        np.ascontiguousarray(detector.positions_m[work], float),
+        np.ascontiguousarray(-detector.orientations[work], float), radius_m, disc_t, disc_w, disc_count, azimuths,
+        optics["mus"], optics["mut"], optics["g"], np.asarray(kernel.acceptance()["alpha"], float), x, w,
+        KRONROD_NODES, KRONROD_WEIGHTS, GAUSS_WEIGHTS, tolerance, peak_cap_ratio, panel_ratio)
+    return detector.effective_area_m2[work] * np.einsum("ib,ijb->j", photons, n1), int(unconverged.sum())
 
 
 # ---------------------------------------------------------------------------
@@ -553,7 +640,10 @@ def order1_charge(kernel: lh.TransportKernel, elements: lh.SpectralLightElements
     oms = prompt.PromptOMs.of(kernel)
     polynomial = prompt.acceptance_polynomial(kernel.acceptance()["alpha"])
     prepared = prompt.prepare_source(kernel, elements, config, tables=tables, positions_m=oms.positions_m)
-    # the band budgets do not depend on earlier calls, as in transport_prompt
+    # transport_prompt sets the stored full-spectrum charge Q of the band
+    # budgets (receiver_prompt.COMMON_CHARGE_BUDGET) to 0 when it starts; the
+    # script calls its step 5 alone and does the same, so that every call
+    # times and computes the same work, independent of the call before
     kernel._first_entry_common_charge = np.zeros(len(oms.positions_m))
     began = perf_counter()
     common = dict(tables=tables, oms=oms, work=work, polynomial=polynomial, order0_pe=np.zeros(len(oms.positions_m)))
@@ -596,44 +686,59 @@ def electrons(kernel: lh.TransportKernel) -> list:
 # ---------------------------------------------------------------------------
 
 def check_reference(kernel: lh.TransportKernel, steps: lh.SpectralLightElements) -> None:
-    """Section 0: the point limit against :func:`lighthit.prompt_reference.ring_order1_bins`, the glass and the nodes."""
+    """Section 0: the point limit against :func:`lighthit.prompt_reference.ring_order1_bins`, then each setting.
+
+    Every setting of the reference is halved and doubled (the nodes along
+    the steps tripled, the glass shrunk to :data:`POINT_RADIUS_M`); the
+    change of the summed order 1 and the largest change of one OM are
+    printed with the unconverged intervals.
+    """
     from lighthit.prompt_reference import ring_order1_bins
     work, _ = nearest_oms(kernel, steps)
     optics = node_optics(kernel)
     alpha = np.asarray(kernel.acceptance()["alpha"], float)
-    disc_t, disc_w, disc_count, azimuths = disc_rule(DISC_COSINES, DISC_AZIMUTHS)
+    disc_t, disc_w, disc_count, azimuths = disc_rule(DISC_COSINES, DISC_AZIMUTHS, PEAK_REFINEMENT)
     print(f"ring of a point element, glass of {POINT_RADIUS_M:g} m, against prompt_reference.ring_order1_bins")
     print("element  OM  node  compiled ring  prompt_reference  ratio - 1")
     for i, j, b in ((0, work[0], 0), (len(steps) // 2, work[1], 15), (len(steps) - 1, work[-1], 31)):
         point = steps.start_m[i] + 0.5 * steps.length_m[i] * steps.direction[i]
         cone_cosine = 1 / (steps.beta[i] * steps.reference_phase_index)
         look = -kernel.detector.orientations[j]
-        compiled = ring_order1(point, steps.direction[i], cone_cosine, kernel.detector.positions_m[j], look,
-                               POINT_RADIUS_M, disc_t, disc_w, disc_count, azimuths, optics["mus"][b:b + 1],
-                               optics["mut"][b:b + 1], optics["g"][b:b + 1], alpha, KRONROD_NODES,
-                               KRONROD_WEIGHTS, GAUSS_WEIGHTS)[0]
+        compiled, _ = ring_order1(point, steps.direction[i], cone_cosine, kernel.detector.positions_m[j], look,
+                                  POINT_RADIUS_M, disc_t, disc_w, disc_count, azimuths, optics["mus"][b:b + 1],
+                                  optics["mut"][b:b + 1], optics["g"][b:b + 1], alpha, KRONROD_NODES,
+                                  KRONROD_WEIGHTS, GAUSS_WEIGHTS, RELATIVE_TOLERANCE, PEAK_CAP_RATIO, PANEL_RATIO)
         slow, _ = ring_order1_bins(point, steps.direction[i], cone_cosine, kernel.detector.positions_m[j], look,
                                    kernel.medium.band(float(kernel.wavelength.wavelength_nm[b])), alpha,
                                    np.array([0.0, 1.0]))
-        print(f"{i:7d}  {j:4d}  {b:4d}  {compiled:.6e}  {slow:.6e}  {compiled / slow - 1:+.1e}", flush=True)
-    base = reference(kernel, steps, work)
-    for label, other in (
-            (f"glass of {POINT_RADIUS_M:g} m", reference(kernel, steps, work, radius_m=POINT_RADIUS_M)),
-            (f"{2 * DISC_COSINES} cosines, {2 * DISC_AZIMUTHS} azimuths of the glass",
-             reference(kernel, steps, work, cosines=2 * DISC_COSINES, azimuths=2 * DISC_AZIMUTHS)),
-            (f"{3 * STEP_NODES} nodes along the steps", reference(kernel, steps, work, step_nodes=3 * STEP_NODES))):
+        print(f"{i:7d}  {j:4d}  {b:4d}  {compiled[0]:.6e}  {slow:.6e}  {compiled[0] / slow - 1:+.1e}", flush=True)
+    base, unconverged = reference(kernel, steps, work)
+    print(f"defaults: {base.sum():.6e} pe, {unconverged} unconverged intervals", flush=True)
+    changes = [(f"glass of {POINT_RADIUS_M:g} m", dict(radius_m=POINT_RADIUS_M)),
+               (f"{3 * STEP_NODES} nodes along the steps", dict(step_nodes=3 * STEP_NODES)),
+               (f"{2 * DISC_COSINES} cosines, {2 * DISC_AZIMUTHS} azimuths of the glass",
+                dict(cosines=2 * DISC_COSINES, azimuths=2 * DISC_AZIMUTHS))]
+    for name, keyword, value in (("PEAK_REFINEMENT", "peak_refinement", PEAK_REFINEMENT),
+                                 ("PEAK_CAP_RATIO", "peak_cap_ratio", PEAK_CAP_RATIO),
+                                 ("PANEL_RATIO", "panel_ratio", PANEL_RATIO),
+                                 ("RELATIVE_TOLERANCE", "tolerance", RELATIVE_TOLERANCE)):
+        for factor in (0.5, 2):
+            changed = type(value)(value * factor)
+            changes.append((f"{name} {changed:g}", {keyword: changed}))
+    for label, keywords in changes:
+        other, unconverged = reference(kernel, steps, work, **keywords)
         print(f"{label} against the defaults: sum {other.sum() / base.sum() - 1:+.1e}, "
-              f"largest OM {np.max(np.abs(other / base - 1)):.1e}", flush=True)
+              f"largest OM {np.max(np.abs(other / base - 1)):.1e}, {unconverged} unconverged", flush=True)
 
 
 def compare(kernel: lh.TransportKernel, steps: lh.SpectralLightElements, label: str) -> None:
     """One row per algorithm of the columns of the module docstring."""
     work, distance_m = nearest_oms(kernel, steps)
     began = perf_counter()
-    q_ref = reference(kernel, steps, work)
+    q_ref, unconverged = reference(kernel, steps, work)
     seconds = perf_counter() - began
     print(f"{label}: {len(steps)} steps, {len(work)} OMs at {distance_m.min():.1f}-{distance_m.max():.1f} m, "
-          f"reference {q_ref.sum():.4e} pe in {seconds:.1f} s", flush=True)
+          f"reference {q_ref.sum():.4e} pe in {seconds:.1f} s, {unconverged} unconverged intervals", flush=True)
     charges = {}
     for name, config in (("segment", PromptConfig(element_method="segment", screen=False)),
                          ("grouped", PromptConfig(element_method="grouped", screen=False)),
@@ -654,17 +759,23 @@ def compare(kernel: lh.TransportKernel, steps: lh.SpectralLightElements, label: 
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--sections", default="01", help="sections to run, e.g. 0 for the reference alone")
+    sections = parser.parse_args().sections
     data = Path(os.environ["LIGHTHIT_DATA"]).expanduser()
     # the shower route sets the glass tables of the bundle on its kernel
     kernel = ShowerTransport(route_kernel(data)).kernel
     sources = electrons(kernel)
     # compile the kernels of both algorithms on the smallest electron
-    for method in ("segment", "grouped"):
+    for method in ("segment", "grouped") if "1" in sections else ():
         for cone in ("frozen", "spectral"):
             order1_charge(kernel, replace(sources[0], cone_model=cone), PromptConfig(element_method=method,
                                                                                       screen=False), np.arange(2))
-    print("0. Reference (10 MeV electron, frozen cone)", flush=True)
-    check_reference(kernel, sources[0])
+    if "0" in sections:
+        print("0. Reference (10 MeV electron, frozen cone)", flush=True)
+        check_reference(kernel, sources[0])
+    if "1" not in sections:
+        return
     print("\n1. Algorithms", flush=True)
     for cone in ("frozen", "spectral"):
         for (energy_gev, _), steps in zip(ELECTRONS, sources):

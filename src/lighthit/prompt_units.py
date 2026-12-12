@@ -608,7 +608,19 @@ def spectral_order1(kernel: TransportKernel, prepared: PromptSource, config: Pro
     # d. check of the screen: widen the selection while the screen was too low
     if screen is not None and len(fine):
         def fine_pass(targets: np.ndarray) -> np.ndarray:
-            """The fine pass of every unit at the OMs ``targets`` that the check adds; their charge, pe."""
+            """The fine pass of every unit at the OMs ``targets`` that the check adds (step d).
+
+            Parameters
+            ----------
+            targets : (V,) int array
+                The OMs left at the screen that the check computes fine.
+
+            Returns
+            -------
+            (V,) array
+                Their :math:`q_1`, pe; charge, bins, omission and level of the
+                call are updated.
+            """
             charge[targets] = 0.0
             omission[targets] = 0.0
             for result in fine_units(kernel, split.units, prepared=prepared, oms=oms, targets=targets,
@@ -623,7 +635,9 @@ def spectral_order1(kernel: TransportKernel, prepared: PromptSource, config: Pro
         check = check_screen(coarse_pe=screen.coarse_pe, fine_pe=charge, fine=fine, work=work, level=level,
                              base_pe=screen.base_pe, tolerance_pe=screen.tolerance_pe, margin=config.screen_margin,
                              threshold_pe=oms.threshold_pe, fine_pass=fine_pass)
-        metadata["order1_global_screen"]["coarse_over_fine_ratio_min"] = check.smallest_ratio
+        # xi is inf when no fine OM has light; JSON keeps None for it
+        ratio = check.smallest_ratio
+        metadata["order1_global_screen"]["coarse_over_fine_ratio_min"] = ratio if np.isfinite(ratio) else None
         if check.widened is not None:
             metadata["order1_global_screen"]["widened_modules"] = len(check.widened)
             metadata["order1_global_screen"]["fine_modules"] = int((level == FULL_LEVEL).sum())
