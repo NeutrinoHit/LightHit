@@ -36,6 +36,7 @@ LAYERS: dict[str, list[str]] = {
     "sources": ["g4_source", "sources", "track_arrival", "emission_cells", "cell_numbering"],
     "shower-nodes": ["shower_nodes"],
     "rte": ["angular", "_angular_numba", "green", "single", "single_fast", "readout"],
+    "tables": ["cache", "rotation", "directional", "_directional_numba"],
 }
 
 

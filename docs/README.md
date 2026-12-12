@@ -15,6 +15,7 @@ documentation is not part of the PyPI package.
 | `figures/` | figures of the steps of every method, rendered from `notebooks/` by `scripts/figures.py` |
 | `computation.md` | what each number of a response means and how it is computed: orders, inactive OMs, wavelengths, tables and their checks, radial range, OM selection, the photon Monte-Carlo comparison |
 | [green-function.md](green-function.md) | the point solver `PointGreenSolver`: the RTE in frequency and k-space, the angular system and its exact tail, the inverse transform in k, order 1 in coordinate space, readout to time bins; accuracy of the presets, analytic checks |
+| [directional-tables.md](directional-tables.md) | the directional tables `DirectionalCache`: what they hold, how they are built from the angular system, interpolation in log r and its error, the key and the file, the fused apply |
 | `transport-kernel.md` | `TransportKernel` and `KernelConfig`: the glass receiver, tables, cache keys, `build()`, the order >=2 pack, `transport` (flash) and `transport_prompt`, responses, readout |
 | `receiver-first-entry.md` | geometry-only first-scattering profiles at the glass, from which the order-1 glass tables are built |
 | `receiver-surface.md` | scattered light at the glass surface: orders, preparation, data contracts and event measurements |

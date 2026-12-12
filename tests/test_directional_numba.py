@@ -192,3 +192,51 @@ def test_fused_apply_accepts_one_contiguous_cell_window_per_receiver():
     want = directional_response(cache, trimmed, receivers, looks, ALPHA,
                                 source_omega_per_ns=omega)
     np.testing.assert_allclose(got, want, rtol=1e-12, atol=1e-14)
+
+
+# ------------------------------------------------- the helpers and their twins
+
+from lighthit._directional_numba import (  # noqa: E402
+    axis_in_pair_frame, pair_geometry, real_harmonics_into, real_rotation_rows_into,
+    wigner_d_into, wigner_start_norms)
+from lighthit.rotation import (  # noqa: E402
+    components_in_frame, pair_frame, rotation_rows_explicit, wigner_small_d)
+
+
+@pytest.mark.parametrize("cosine", [-1.0, -0.4, 0.0, 0.73, 1.0])
+def test_wigner_table_and_rotation_rows_match_the_numpy_twins(cosine):
+    degree, max_out, max_in, phi = 12, 3, 4, 0.7
+    norms = wigner_start_norms(max(max_out, max_in))
+    wigner = np.empty((degree + 1, 2 * max_out + 1, max_in + 1))
+    wigner_d_into(degree, max_out, max_in, cosine, norms, max(max_out, max_in), wigner)
+    twin = wigner_small_d(degree, max_out=max_out, max_in=max_in, cos_theta=[cosine])[0]
+    np.testing.assert_allclose(wigner, twin[:, :, max_in:], rtol=0, atol=1e-14)
+    explicit = rotation_rows_explicit(degree, max_out=max_out, max_in=max_in,
+                                      cos_theta=[cosine], phi=[phi])[0]
+    erow = np.empty((2 * max_out + 1, 2 * max_in + 1))
+    n = np.arange(max_in + 1)
+    for ell in range(degree + 1):
+        real_rotation_rows_into(erow, wigner, ell, max_out, max_in, np.cos(n * phi),
+                                np.sin(n * phi))
+        np.testing.assert_allclose(erow, explicit[ell], rtol=0, atol=1e-14)
+
+
+def test_harmonics_and_frames_match_the_numpy_twins():
+    rng = np.random.default_rng(2)
+    vectors = rng.normal(size=(6, 3))
+    vectors[0] = [0.0, 0.0, 2.0]                          # on the polar axis
+    looks = rng.normal(size=(6, 3))
+    looks /= np.linalg.norm(looks, axis=1)[:, None]
+    degree = 5
+    frame = pair_frame(vectors)
+    in_frame = components_in_frame(looks, frame.cos_theta, frame.phi)
+    out = np.empty((degree + 1) ** 2)
+    for i, (vector, look) in enumerate(zip(vectors, looks)):
+        radius, cosine, sine, cp, sp = pair_geometry(*vector)
+        assert radius == pytest.approx(frame.radius_m[i], rel=1e-15)
+        assert cosine == pytest.approx(frame.cos_theta[i], abs=1e-15)
+        np.testing.assert_allclose(axis_in_pair_frame(*look, cosine, sine, cp, sp),
+                                   in_frame[i], rtol=0, atol=1e-15)
+        real_harmonics_into(*vector, degree, out)
+        np.testing.assert_allclose(out, real_spherical_harmonics(degree, vector[None, :])[0],
+                                   rtol=0, atol=1e-13)
