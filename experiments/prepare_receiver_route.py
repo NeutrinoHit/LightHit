@@ -66,7 +66,7 @@ def main(argv=None):
             if digest(target)!=entry['sha256']:raise FileExistsError('different cache at '+str(target))
         else:os.link(source,target)
     if args.stationary_only:
-        from lighthit.shower_basis import Ge2KernelStore
+        from lighthit.ge2_kernel_store import Ge2KernelStore
         store=Ge2KernelStore(dtype=np.complex128)
     else:store=kernel.ge2_kernel_store()
     indices=np.arange(len(kernel.config.omega_per_ns))

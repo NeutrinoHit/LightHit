@@ -91,7 +91,7 @@ def main():
                             candidate_charge=allq[local_index,1],candidate_bins=allb[local_index,:,1],origin_ns=origin,edges=edges)
         save()
     if a.component in ('all','ge2'):
-        from lighthit.shower_basis import transport_hybrid_basis
+        from lighthit.hybrid_basis import transport_hybrid_basis
         from lighthit.readout import inverse_bins
         from scipy.interpolate import CubicSpline
         kernel.ge2_kernel_store(paths.GE2_PACK.path())

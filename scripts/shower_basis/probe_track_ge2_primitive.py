@@ -170,7 +170,7 @@ def main():
     if (args.output/'report.json').exists():p.error('output exists')
     import numba,ntsim,lighthit as lh
     from ntsim.LightTransport import bgvd_model_from_ntsim
-    from lighthit.shower_basis import Ge2KernelStore
+    from lighthit.ge2_kernel_store import Ge2KernelStore
     from lighthit.muon.primary_polyline import fit_primary_polyline
     from lighthit.muon.track_ge2_primitive import SegmentPrimitive,cone_point_evaluator
     from lighthit.readout import inverse_bins
@@ -180,7 +180,7 @@ def main():
     model=bgvd_model_from_ntsim(ntsim.bgvd.Telescope(n_clusters=(1,2,3,4,5)),ntsim.bgvd.Water())
     if provenance['model_fingerprint'] != model.fingerprint:raise ValueError('source/model fingerprint mismatch')
     store=Ge2KernelStore.load(str(paths.GE2_PACK.path()))
-    key,bundle=next((key,b) for key,b in store._bundles.items() if len(b['omega'])==65)
+    key,bundle=next((key,b) for key,b in store.bundles.items() if len(b['omega'])==65)
     # Read wavelength provenance instead of assuming cache order.
     lam=[]
     for cachekey in key[0]:

@@ -10,7 +10,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import numpy as np
 from common import lh, model, config, shower
-from lighthit.shower_basis import transport_hybrid_basis
+from lighthit.hybrid_basis import transport_hybrid_basis
 
 kind, event = sys.argv[1], int(sys.argv[2])
 position = [float(v) for v in sys.argv[3:6]]

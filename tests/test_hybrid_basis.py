@@ -1,6 +1,7 @@
-"""Axial-slice shower basis for order >=2 (``shower_basis.transport_hybrid_basis``).
+"""Prompt orders 0 and 1 with order >=2 on the axial-slice basis (lighthit.hybrid_basis,
+lighthit.spectral_hybrid, lighthit.spectral_bands, lighthit.hybrid_orders).
 
-Lightweight synthetic checks; measured G4/BGVD accuracy is in docs/accuracy.md.
+Synthetic inputs only; measured Geant4 accuracy is in docs/accuracy.md.
 """
 from dataclasses import replace
 
@@ -20,7 +21,7 @@ from test_prompt import config, detector, spectral_medium  # noqa: E402
 def hybrid(kernel, source, *, frequency_nodes, ge2_basis=None, prompt_config=None):
     """Prompt orders 0+1 and RTE order >=2: on ``ge2_basis``, or on the
     reference cloud-in-cell lattice when it is None."""
-    from lighthit.shower_basis import transport_hybrid_basis
+    from lighthit.hybrid_basis import transport_hybrid_basis
     return transport_hybrid_basis(
         kernel, source, ge2_basis or lh.ShowerBasis(), frequency_nodes=frequency_nodes,
         prompt_config=prompt_config, store=kernel.ge2_kernel_store(),
@@ -145,10 +146,11 @@ def test_pair_screen_has_an_absolute_spectral_error_bound(small_kernel):
     assert np.any(got != ref), "test must exercise an actually omitted contribution"
     assert np.max(abs(got-ref)) <= tolerance
     # Include complex source coefficients and rounded fused source blocks.
-    fused_ref = response_per_band(bundle, [source], receivers, looks, alpha, scale,
-                                     radial_window_m=radial)
-    fused = response_per_band(bundle, [source], receivers, looks, alpha, scale,
-                                 radial_window_m=radial, absolute_tolerance_pe=tolerance)
+    fused_ref = response_per_band(bundle, [source], receivers_m=receivers, look_directions=looks,
+                                  alpha=alpha, out_scale=scale, radial_window_m=radial)
+    fused = response_per_band(bundle, [source], receivers_m=receivers, look_directions=looks,
+                              alpha=alpha, out_scale=scale, radial_window_m=radial,
+                              absolute_tolerance_pe=tolerance)
     assert np.any(fused != fused_ref)
     assert np.max(abs(fused-fused_ref)) <= tolerance
     exact = response_two_fields(*args, radial_window_m=radial, absolute_tolerance_pe=0.)
@@ -268,20 +270,25 @@ def test_wavelength_merged_apply_equals_the_per_wavelength_kernel(tmp_path, sour
     phase = kernel.medium.sample(wavelengths)["phase_index"]
     scale0, scale2 = 1 / wavelengths ** 2, 1 / (wavelengths ** 2 * phase ** 2)
     out_scale = np.outer(kernel.wavelength.weight_nm, np.linspace(0.5, 1.5, len(positions)))
-    merged = response_two_fields(bundle, s0, s2, positions, looks, alpha, scale0, scale2, out_scale)
+    merged = response_two_fields(bundle, s0, s2, receivers_m=positions, look_directions=looks,
+                                 alpha=alpha, first_scale=scale0, second_scale=scale2,
+                                 out_scale=out_scale)
     separate = sum(
         out_scale[lam][None, :] * store.kernel(kernel, w, indices).apply(
-            s0, positions, looks, alpha, source_omega_per_ns=omega, second_source=s2,
-            first_scale=scale0[lam], second_scale=scale2[lam], ge2_only=True)[:, :, 1]
+            s0, receivers_m=positions, look_directions=looks, alpha=alpha,
+            source_omega_per_ns=omega, second_source=s2, first_scale=scale0[lam],
+            second_scale=scale2[lam], ge2_only=True)[:, :, 1]
         for lam, w in enumerate(wavelengths))
     np.testing.assert_allclose(merged, separate, rtol=1e-12,
                                atol=1e-12 * np.abs(separate).max())
-    first_only = response_two_fields(bundle, s0, s2, positions, looks, alpha,
-                             scale0, np.zeros_like(scale2), out_scale)
+    first_only = response_two_fields(bundle, s0, s2, receivers_m=positions, look_directions=looks,
+                                     alpha=alpha, first_scale=scale0,
+                                     second_scale=np.zeros_like(scale2), out_scale=out_scale)
     first_reference = sum(
         out_scale[lam][None, :] * store.kernel(kernel, w, indices).apply(
-            s0, positions, looks, alpha, source_omega_per_ns=omega,
-            second_source=s2, first_scale=scale0[lam], second_scale=0., ge2_only=True)[:, :, 1]
+            s0, receivers_m=positions, look_directions=looks, alpha=alpha,
+            source_omega_per_ns=omega, second_source=s2, first_scale=scale0[lam],
+            second_scale=0., ge2_only=True)[:, :, 1]
         for lam, w in enumerate(wavelengths))
     np.testing.assert_allclose(first_only, first_reference, rtol=1e-12,
                                atol=1e-12 * np.abs(first_reference).max())
@@ -336,8 +343,8 @@ def test_local_time_origin_uses_nearest_segment_instead_of_event_start():
     direction = np.array([[1., 0., 0.], [1., 0., 0.]])
     length = np.array([1., 20.])
     start_ns = np.array([0., 100.])
-    origin = earliest_element_arrival(receiver, starts, direction, length,
-                                      start_ns, 1.4)
+    origin = earliest_element_arrival(receivers=receiver, starts=starts, directions=direction,
+                                      lengths=length, start_ns=start_ns, group_index=1.4)
     np.testing.assert_allclose(origin, 100. + 10. * 1.4 / 0.299792458)
     assert origin[0] < 0. + np.linalg.norm(receiver[0] - starts[0]) * 1.4 / 0.299792458
 
@@ -392,14 +399,14 @@ def test_spectral_cone_basis_matches_two_band_hybrid(tmp_path, prompt_glass):
 
 def test_spectral_fusion_keeps_wavelength_dependent_point_exceptions(tmp_path, monkeypatch,
                                                                      prompt_glass):
-    import lighthit.axial_slices as slices_module
-    original = slices_module.compile_axial_slices
+    import lighthit.spectral_bands as spectral_module
+    original = spectral_module.compile_axial_slices
     def shifted(field, *args, **kwargs):
         compiled = original(field, *args, **kwargs)
         z = compiled.z_m.copy()
         z[0] += 1e-10 * float(field.photons.sum())
         return replace(compiled, z_m=z)
-    monkeypatch.setattr(slices_module, "compile_axial_slices", shifted)
+    monkeypatch.setattr(spectral_module, "compile_axial_slices", shifted)
     kernel = lh.TransportKernel(
         spectral_medium(), detector(count=2),
         config(tmp_path, omega_per_ns=np.linspace(0., 1.2, 9), first_entry_tables=prompt_glass,
@@ -446,15 +453,18 @@ def test_fused_spectral_bands_match_individual_bands(tmp_path):
     alpha = kernel.acceptance()["alpha"]
     out_scale = np.outer(kernel.wavelength.weight_nm,
                          kernel.detector.effective_area_m2)
-    fused = response_per_band(bundle, sources, positions, looks, alpha, out_scale)
+    fused = response_per_band(bundle, sources, receivers_m=positions, look_directions=looks,
+                              alpha=alpha, out_scale=out_scale)
     separate = np.zeros_like(fused)
     for lam, item in enumerate(sources):
         band = dict(bundle,
                     coefficients=bundle["coefficients"][lam:lam + 1],
                     absorption=bundle["absorption"][lam:lam + 1],
                     speed=bundle["speed"][lam:lam + 1])
-        separate += response_two_fields(band, item, item, positions, looks, alpha,
-                                np.ones(1), np.zeros(1), out_scale[lam:lam + 1])
+        separate += response_two_fields(band, item, item, receivers_m=positions,
+                                        look_directions=looks, alpha=alpha,
+                                        first_scale=np.ones(1), second_scale=np.zeros(1),
+                                        out_scale=out_scale[lam:lam + 1])
     np.testing.assert_allclose(fused, separate, rtol=2e-6,
                                atol=1e-11 * np.max(np.abs(separate)))
 
@@ -473,9 +483,11 @@ def test_a_rigid_motion_of_the_whole_scene_leaves_the_basis_result_unchanged(
     rotation = Rotation.from_rotvec([0.4, -1.1, 0.7]).as_matrix()
     shift = np.array([30.0, -12.0, 5.0])
     base = detector(count=10)
-    moved = lh.DetectorArray(base.positions_m @ rotation.T + shift,
-                             base.orientations @ rotation.T, base.effective_area_m2,
-                             base.angular_acceptance, base.spectral_efficiency,
+    moved = lh.DetectorArray(positions_m=base.positions_m @ rotation.T + shift,
+                             orientations=base.orientations @ rotation.T,
+                             effective_area_m2=base.effective_area_m2,
+                             angular_acceptance=base.angular_acceptance,
+                             spectral_efficiency=base.spectral_efficiency,
                              receiver_surface=base.receiver_surface)
     results = []
     original = replace(shower().elements, cone_model=cone_model)
@@ -497,3 +509,91 @@ def test_a_rigid_motion_of_the_whole_scene_leaves_the_basis_result_unchanged(
     assert np.all(np.abs(b.charge_components_pe[:, 2] - q) <= 1e-3 * np.abs(q) + 1e-15)
     assert (np.abs(b.components_pe[:, :, 2] - a.components_pe[:, :, 2]).sum()
             <= 1e-2 * np.abs(a.components_pe[:, :, 2]).sum())
+
+
+@pytest.mark.parametrize("cone_model", ["frozen", "spectral"])
+def test_a_source_without_order_2_light_gives_the_prompt_result(small_kernel, cone_model):
+    """Every basis point beyond r_max of every OM: the hybrid is the prompt alone."""
+    source = replace(shower(elements=60).elements, cone_model=cone_model)
+    low = small_kernel.config.radial_range_m[0]
+    basis = lh.ShowerBasis(radial_high_m=low * (1 + 1e-9), radial_tail_tolerance_pe=1e300)
+    response = hybrid(small_kernel, source, frequency_nodes=17, ge2_basis=basis)
+    assert response.metadata["radial_source_points_skipped"] > 0
+    origins = response.time_origin_ns if response.metadata["time_origin"].startswith(
+        "earliest local") else None
+    prompt = small_kernel.transport_prompt(source, None,
+                                           selection_extra_charge=np.zeros(len(response.active)),
+                                           time_origin_ns=origins)
+    np.testing.assert_array_equal(response.time_origin_ns, prompt.time_origin_ns)
+    np.testing.assert_array_equal(response.charge_components_pe[:, :2], prompt.charge_orders_pe)
+    np.testing.assert_array_equal(response.charge_components_pe[:, 2], 0.0)
+    np.testing.assert_array_equal(response.active, prompt.charge_pe > 0)
+    active = response.active
+    assert active.any()
+    np.testing.assert_array_equal(response.components_pe[active, :, :2],
+                                  prompt.bins_orders_pe[active])
+    np.testing.assert_array_equal(response.components_pe[:, :, 2], 0.0)
+    np.testing.assert_array_equal(response.spectrum_ge2_pe, 0.0)
+
+
+def test_frozen_cones_without_a_store_use_the_kernels_store(tmp_path, prompt_glass_one_band,
+                                                             small_kernel):
+    """The store omitted on a fresh kernel: the route takes kernel.ge2_kernel_store()
+    (before the rewrite the frozen route failed on store=None) and gives the
+    result of the store passed explicitly, bit for bit."""
+    from lighthit.hybrid_basis import transport_hybrid_basis
+    from lighthit.model import WavelengthQuadrature
+    fresh = lh.TransportKernel(
+        spectral_medium(), detector(count=10),
+        config(tmp_path, omega_per_ns=np.linspace(0., 1.2, 17), threshold_pe=0.0,
+               azimuthal_degree=2, first_entry_tables=prompt_glass_one_band))
+    fresh.wavelength = WavelengthQuadrature(small_kernel.wavelength.wavelength_nm.copy(),
+                                            small_kernel.wavelength.weight_nm.copy())
+    source = shower(elements=60)
+    assert source.elements.cone_model != "spectral"
+    omitted = transport_hybrid_basis(fresh, source, lh.ShowerBasis(), frequency_nodes=17)
+    assert len(fresh.ge2_kernel_store()) == 1
+    explicit = transport_hybrid_basis(small_kernel, source, lh.ShowerBasis(), frequency_nodes=17,
+                                      store=small_kernel.ge2_kernel_store())
+    np.testing.assert_array_equal(omitted.components_pe, explicit.components_pe)
+    np.testing.assert_array_equal(omitted.spectrum_ge2_pe, explicit.spectrum_ge2_pe)
+
+
+def test_readout_origin_is_common_for_a_compact_source_and_local_for_a_long_one():
+    from lighthit.constants import C_VACUUM_M_PER_NS
+    from lighthit.hybrid_orders import LOCAL_ORIGIN_SPAN_FRACTION, readout_origins
+    receivers = np.array([[0.0, 5.0, 0.0], [30.0, 5.0, 0.0]])
+    steps = lh.CherenkovTrack([0.0, 0.0, 0.0], [1.0, 0.0, 0.0], 30.0).to_elements(step_m=1.0)
+    span = float(np.max(steps.end_ns) - np.min(steps.start_ns))
+    group_index = 1.3
+    # emission span just inside and just beyond the fraction of the window
+    inside = readout_origins(steps, receivers, group_index=group_index, radial_high_m=300.0,
+                             relative_time_edges_ns=[0.0, span / LOCAL_ORIGIN_SPAN_FRACTION * (1 + 1e-9)])
+    assert not inside.local
+    np.testing.assert_allclose(inside.time_origin_ns, np.linalg.norm(receivers, axis=1)
+                               * group_index / C_VACUUM_M_PER_NS, rtol=1e-14)
+    beyond = readout_origins(steps, receivers, group_index=group_index, radial_high_m=300.0,
+                             relative_time_edges_ns=[0.0, span / LOCAL_ORIGIN_SPAN_FRACTION * (1 - 1e-9)])
+    assert beyond.local
+    assert beyond.time_origin_ns[1] < inside.time_origin_ns[1]
+    # a source larger than the radial reach is local whatever its duration
+    assert readout_origins(steps, receivers, group_index=group_index, radial_high_m=20.0,
+                           relative_time_edges_ns=[0.0, 1e6]).local
+
+
+def test_pair_screen_bound_holds_for_the_bins(tmp_path, prompt_glass):
+    kernel = lh.TransportKernel(
+        spectral_medium(), detector(count=4),
+        config(tmp_path, omega_per_ns=np.linspace(0., 1.2, 9), first_entry_tables=prompt_glass,
+               scattering_degree=4, source_degree=4, azimuthal_degree=2,
+               radial_nodes=16, threshold_pe=0.0))
+    source = replace(shower(elements=60).elements, cone_model="spectral")
+    exact = hybrid(kernel, source, frequency_nodes=9, ge2_basis=lh.ShowerBasis(cell_m=0.5))
+    scale = float(np.abs(exact.charge_components_pe[:, 2]).max())
+    screened = hybrid(kernel, source, frequency_nodes=9,
+                      ge2_basis=lh.ShowerBasis(cell_m=0.5, apply_tolerance_pe=0.1 * scale))
+    bound = screened.metadata["apply_bin_absolute_error_bound_pe"]
+    assert bound > 0
+    difference = np.abs(screened.components_pe[:, :, 2] - exact.components_pe[:, :, 2])
+    assert difference.max() <= bound
+    assert np.abs(screened.spectrum_ge2_pe - exact.spectrum_ge2_pe).max() <= 0.1 * scale

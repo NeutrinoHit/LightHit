@@ -1,7 +1,7 @@
 """Prepared inputs of the shower transport and how they are found.
 
 The shower route needs the RTE cache (the kernel's) and the order >=2 kernel
-pack of :class:`lighthit.shower_basis.Ge2KernelStore`. ``shower-data.json``
+pack of :class:`lighthit.ge2_kernel_store.Ge2KernelStore`. ``shower-data.json``
 names them, optionally with a prepared band-folded pack::
 
     {"rte_cache": "lighthit-cache-standard-freq65",

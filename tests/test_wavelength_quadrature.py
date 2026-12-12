@@ -12,7 +12,7 @@ import pytest
 
 import lighthit as lh
 from lighthit.prompt import spectral_tables
-from lighthit.shower_basis import Ge2KernelStore
+from lighthit.ge2_kernel_store import Ge2KernelStore
 
 WAVELENGTH = [350., 380., 420., 460., 490., 500., 530., 560., 580., 610.]
 ABSORPTION = [.30, .22, .12, .07, .045, .043, .055, .075, .11, .17]
@@ -62,7 +62,7 @@ def test_nine_nodes_miss_the_transparency_window():
 def test_pack_of_another_quadrature_is_refused_by_name(tmp_path):
     k = kernel(cache_directory=tmp_path, cache_policy="require")
     store = Ge2KernelStore()
-    store._bundles[(tuple(f"table-{i}" for i in range(9)), int(k.config.source_degree), (0,))] = {}
+    store.bundles[(tuple(f"table-{i}" for i in range(9)), int(k.config.source_degree), (0,))] = {}
     with pytest.raises(ValueError, match="holds \\[9\\] wavelength nodes, the kernel uses 32"):
         store.bundle(k, [0])
 
@@ -88,7 +88,7 @@ def test_muon_preview_refuses_other_scattering_anisotropy():
 
 
 def test_far_tail_screening_uses_the_spectral_mean_absorption():
-    from lighthit.shower_basis import spectral_attenuation
+    from lighthit.radial_tail import spectral_attenuation
     k = kernel()
     tables = spectral_tables(k)
     radius = np.array([1., 50., 300., 1000.])

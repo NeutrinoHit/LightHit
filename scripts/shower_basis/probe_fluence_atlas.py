@@ -120,10 +120,10 @@ def atlas_lookup(radius,theta,log_radius,angles,scaled,absorption,scattering,kin
 
 
 def load_operators(pack,first_pack,cache_directory,wavelength):
-    from lighthit.shower_basis import Ge2KernelStore
+    from lighthit.ge2_kernel_store import Ge2KernelStore
     store=Ge2KernelStore.load(pack)
     matched=None
-    for key,bundle in store._bundles.items():
+    for key,bundle in store.bundles.items():
         if len(bundle['omega'])!=65:
             continue
         for lam,cachekey in enumerate(key[0]):

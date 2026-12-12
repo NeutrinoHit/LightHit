@@ -117,7 +117,7 @@ def main():
     import lighthit as lh
     from ntsim.LightTransport import bgvd_model_from_ntsim, source_from_event
     from ntsim.event_chain import Chain, EmptyEventSource
-    from lighthit.shower_basis import transport_hybrid_basis
+    from lighthit.hybrid_basis import transport_hybrid_basis
 
     model = bgvd_model_from_ntsim(ntsim.bgvd.Telescope(n_clusters=(1,)),
                                   ntsim.bgvd.Water())

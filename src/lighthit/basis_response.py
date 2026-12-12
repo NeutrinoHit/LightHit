@@ -720,8 +720,8 @@ def _band_kernel(points, receivers, looks, channels, out_scale, starts, degree, 
 def kernel_bundle(kernels: Sequence[PreparedDirectionalKernel]) -> dict:
     r"""The order :math:`\ge 2` bundle of the responses from one prepared kernel per band.
 
-    The same dictionary as ``Ge2KernelStore.bundle`` of
-    :mod:`lighthit.shower_basis` builds from the kernel tables of the route,
+    The same dictionary as :meth:`lighthit.ge2_kernel_store.Ge2KernelStore.bundle`
+    builds from the kernel tables of the route,
     in double precision: the shared grid and pairs, and per band :math:`b`
     the order :math:`\ge 2` spline (order index 1 of
     :attr:`lighthit._directional_numba.PreparedDirectionalKernel.coefficients`),
@@ -845,8 +845,8 @@ def radial_window(log_r: np.ndarray, geometry: PairGeometry,
 
     Without a window every pair must lie inside the table,
     :math:`r_0 \le r \le r_{R-1}`; with one, pairs outside it are skipped and
-    the caller accounts for their light (the near field and the radial tail
-    of :mod:`lighthit.shower_basis`).
+    the caller accounts for their light (the near field,
+    :mod:`lighthit.near_field`, and the radial tail, :mod:`lighthit.radial_tail`).
 
     Parameters
     ----------
@@ -919,7 +919,7 @@ def response_two_fields(bundle: dict, first_source: AxialSource, second_source: 
     Parameters
     ----------
     bundle : dict
-        A :class:`lighthit.shower_basis.Ge2KernelStore` bundle: ``coefficients``
+        A :class:`lighthit.ge2_kernel_store.Ge2KernelStore` bundle: ``coefficients``
         (B, J, L + 1, P, 4, W), ``log_r``, ``omega``, ``absorption``, ``speed``,
         ``phase``, ``degree``, ``acceptance_degree``, ``pair_lambda``, ``pair_mu``.
     first_source, second_source : lighthit.axial_source.AxialSource

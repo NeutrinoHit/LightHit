@@ -335,7 +335,7 @@ the 300 m table range, then refused above 1e-4 pe per OM, now reported in
 spectrum with the smallest node absorption. With 32 nodes a node falls into
 the transparency window, the estimate grew 16 times at 300 m and refused the
 nu_mu CC event (largest 1.5e-4 pe); it now uses the mean absorption factor of
-the detected spectrum (`shower_basis.spectral_attenuation`), which at 300 m
+the detected spectrum (`radial_tail.spectral_attenuation`), which at 300 m
 is the old nine-node value.
 
 Cost of 32 nodes: the tables of a bundle grow from 1.2 + 1.3 + 0.9 GB (RTE,

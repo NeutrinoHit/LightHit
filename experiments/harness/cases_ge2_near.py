@@ -35,15 +35,16 @@ def _zero_sources(kernel,source,basis,fold):
     valid=source.beta*phases.max()>1
     source=source if valid.all() else source.subset(valid)
     frame=AxisFrame.of(source.field(0,phase_index=float(phases.max())))
-    return node_sources(kernel,source,basis,fold,np.array([0.]),frame)
+    return node_sources(kernel,source,basis=basis,fold=fold,omega_per_ns=np.array([0.]),frame=frame)
 
 
 def _apply(kernel,bundle,sources,ids):
     from lighthit.shower.ge2 import apply_folded
     d=kernel.detector
-    return apply_folded(bundle,sources,d.positions_m[ids],-d.orientations[ids],
-                        kernel.acceptance()['alpha'],d.effective_area_m2[ids],
-                        kernel.config.radial_range_m)[0].real
+    return apply_folded(bundle,sources,receivers_m=d.positions_m[ids],
+                        look_directions=-d.orientations[ids],alpha=kernel.acceptance()['alpha'],
+                        area_m2=d.effective_area_m2[ids],
+                        radial_window_m=kernel.config.radial_range_m)[0].real
 
 
 @case('ge2-near-electron', 'charge-controls', kind='metrics',

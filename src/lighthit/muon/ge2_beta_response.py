@@ -107,7 +107,9 @@ def transport_ge2_tail_batch(kernel,source,store,*,full=False,cell_m=.25,
     results for that same source again. For full=True, supply a kernel subset
     containing only OMs selected by the preceding all-OM charge pass.
     """
-    from ..shower_basis import ShowerBasis,Ge2KernelStore,transport_hybrid_basis
+    from ..shower_basis import ShowerBasis
+    from ..ge2_kernel_store import Ge2KernelStore
+    from ..hybrid_basis import transport_hybrid_basis
     from ..readout import inverse_bins
     from scipy.interpolate import CubicSpline
     if not len(source):raise ValueError('tail source must be nonempty')

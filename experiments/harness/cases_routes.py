@@ -92,7 +92,7 @@ def _ge2_per_band_reference(default_case, source_of):
     from the segment prompt reference of the same input."""
     def run(ctx):
         import lighthit as lh
-        from lighthit.shower_basis import transport_hybrid_basis
+        from lighthit.hybrid_basis import transport_hybrid_basis
         kernel = ctx.kernel()
         indices, origins, _ = R.om_subset(default_case)
         sub = R.subset_kernel(kernel, indices, threshold_pe=0.0)

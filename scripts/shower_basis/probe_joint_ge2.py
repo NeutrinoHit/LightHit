@@ -47,7 +47,7 @@ def main():
     from lighthit.slice_channels import cone_harmonics_into
     from lighthit.axial_slices import compile_axial_slices
     from lighthit.basis_response import earliest_element_arrival, response_two_fields
-    from lighthit.shower_basis import Ge2KernelStore
+    from lighthit.ge2_kernel_store import Ge2KernelStore
     from lighthit.readout import inverse_bins
     from scipy.interpolate import CubicSpline
     if numba.get_num_threads() != 1: parser.error('one Numba thread required')

@@ -15,6 +15,8 @@ MODULES = ["constants", "_version", "_memory", "_portable", "medium", "model", "
            "axial_source", "axial_fast", "band_fold", "figures.axial",
            "axial_slices", "transverse_stencil", "slice_channels", "basis_response", "basis_screen",
            "figures.shower_basis",
+           "ge2_kernel_store", "shower_basis", "radial_tail", "hybrid_orders", "hybrid_basis",
+           "spectral_hybrid", "spectral_bands", "shower.ge2", "figures.shower_ge2",
            "_receiver_first_numba", "receiver_first", "receiver_first_fold", "receiver_adjoint",
            "receiver_vertex", "receiver_data", "_table_checkpoint", "figures.receiver_first",
            "direct_ring", "_direct_ring_numba", "_ring_light_numba", "_ring_strings_numba",

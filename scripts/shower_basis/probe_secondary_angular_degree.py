@@ -29,7 +29,7 @@ def main():
     from ntsim.LightTransport import bgvd_model_from_ntsim
     from lighthit.muon.point_ge2 import apply_point_spectral
     from lighthit.axial_source import AxisFrame
-    from lighthit.shower_basis import Ge2KernelStore
+    from lighthit.ge2_kernel_store import Ge2KernelStore
     if numba.get_num_threads()!=1:p.error('one thread required')
     report=json.loads((a.sample/'report.json').read_text())
     if hashlib.sha256(Path(report['source']).read_bytes()).hexdigest()!=report['source_sha256']:

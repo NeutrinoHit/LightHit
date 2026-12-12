@@ -768,11 +768,11 @@ class TransportKernel:
         """The prepared order >=2 kernels of the shower and muon routes.
 
         With ``path`` naming a directory written by
-        :meth:`lighthit.shower_basis.Ge2KernelStore.save`, the pack is memory
+        :meth:`lighthit.ge2_kernel_store.Ge2KernelStore.save`, the pack is memory
         mapped instead of being rebuilt from the directional caches.  The
         store is kept on the kernel and reused by every later event.
         """
-        from .shower_basis import Ge2KernelStore
+        from .ge2_kernel_store import Ge2KernelStore
         if path is not None:
             self._ge2_store = Ge2KernelStore.load(path)
         elif self._ge2_store is None:

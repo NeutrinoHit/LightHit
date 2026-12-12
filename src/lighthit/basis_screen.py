@@ -132,7 +132,7 @@ def radial_norm_bound(bundle: dict, coefficients: np.ndarray, alpha: np.ndarray)
     Parameters
     ----------
     bundle : dict
-        A :class:`lighthit.shower_basis.Ge2KernelStore` bundle: ``log_r``,
+        A :class:`lighthit.ge2_kernel_store.Ge2KernelStore` bundle: ``log_r``,
         ``pair_lambda``, ``pair_mu`` and optionally ``_norm_cache``.
     coefficients : (B, J, L + 1, P, 4, W) complex array
         :math:`c^{(q)}`, possibly a frequency subset of the bundle's.

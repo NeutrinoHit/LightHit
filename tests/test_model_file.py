@@ -144,12 +144,12 @@ def test_legacy_directional_tables_and_ge2_pack_are_adopted(tmp_path):
     loaded = reader.ge2_kernel_store(tmp_path / "pack")
     bundle = loaded.bundle(reader, [0, 1])
     assert isinstance(bundle["coefficients"], np.memmap)
-    assert list(loaded._bundles) == [ge2_key(reader, [0, 1])]
+    assert list(loaded.bundles) == [ge2_key(reader, [0, 1])]
     assert sorted(tmp_path.glob("directional-*.npz")) == legacy
 
 
 def ge2_key(kernel, indices):
-    return lh.Ge2KernelStore._key(kernel, indices)
+    return lh.Ge2KernelStore.key(kernel, indices)
 
 
 def test_model_file_round_trip_is_bit_identical(tmp_path):

@@ -13,7 +13,7 @@ import resource
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import numpy as np
 from common import *
-from lighthit.shower_basis import transport_hybrid_basis
+from lighthit.hybrid_basis import transport_hybrid_basis
 kind, events, prefix = sys.argv[1], [int(e) for e in sys.argv[2].split(",")], sys.argv[3]
 os.makedirs(os.path.dirname(prefix) or ".", exist_ok=True)
 basis = lh.ShowerBasis(**(json.loads(sys.argv[4]) if len(sys.argv) > 4 and sys.argv[4] else {}))

@@ -57,7 +57,7 @@ compared through their Legendre moments, which for a vMF factorise:
 
    with `n` the reference phase index of the steps and `n_g` the mean group
    index of the detected spectrum (weights `w_k eta_k / lambda_k^2`,
-   `lighthit.shower_basis.detected_spectrum`). A component's time is the
+   `lighthit.radial_tail.detected_spectrum`). A component's time is the
    `r_j w`-weighted mean of `t_e`.
 5. **Elements.** Each component with `pi_j > 0` becomes one element along the
    axis over its slice: velocity `beta_j`, `direction_kappa = kappa_j`,

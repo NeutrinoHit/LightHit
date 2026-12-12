@@ -123,7 +123,7 @@ def _muon_ge2_reference(name):
     (transport_hybrid_basis(representation='cells'), whose radial check is per point)."""
     def run(ctx):
         import lighthit as lh
-        from lighthit.shower_basis import transport_hybrid_basis
+        from lighthit.hybrid_basis import transport_hybrid_basis
         from .inputs import bundle_path
         from types import SimpleNamespace
         import numpy as np

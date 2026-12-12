@@ -16,7 +16,7 @@ from numpy.polynomial.legendre import leggauss
 
 def load_optics(pack,cache,model_path=None,*,frequency_nodes=65):
     import lighthit as lh
-    from lighthit.shower_basis import Ge2KernelStore
+    from lighthit.ge2_kernel_store import Ge2KernelStore
     from lighthit.muon.track_ge2_primitive import track_ge2_optics_metadata
     config=lh.KernelConfig(omega_per_ns=np.linspace(0,1.2,frequency_nodes),cache_policy='require')
     if model_path is not None:
@@ -33,7 +33,7 @@ def load_optics(pack,cache,model_path=None,*,frequency_nodes=65):
         detector=lh.DetectorArray(np.zeros((1,3)),np.array([[0.,0.,1.]]),np.pi*OpticalModule.radius**2,angular,efficiency)
         kernel=lh.TransportKernel(medium,detector,config)
     store=Ge2KernelStore.load(pack)
-    key,bundle=next((key,b) for key,b in store._bundles.items() if len(b['omega'])==frequency_nodes)
+    key,bundle=next((key,b) for key,b in store.bundles.items() if len(b['omega'])==frequency_nodes)
     if bundle.get('receiver_contract'):
         from dataclasses import replace
         from lighthit.receiver import SphereSurface
