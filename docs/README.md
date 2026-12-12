@@ -47,7 +47,8 @@ constants.py, _version.py, _memory.py,         base (docs/diagrams/base.md): con
 _portable.py, medium.py, model.py,             version, free memory, parameter
 receiver.py, geometry.py, vmf.py,              fingerprints, water, OMs, glass sphere,
 hdf5_minimal.py                                detector extent, direction spread, HDF5 reader
-sources.py, g4_source.py                       charged steps -> radiating elements
+sources.py, g4_source.py, track_arrival.py,    sources (docs/diagrams/sources.md): charged
+emission_cells.py, cell_numbering.py           steps -> radiating elements -> emission cells
 bgvd.py                                        BGVD adapter
 angular.py, green.py, single.py, readout.py    rte (docs/diagrams/rte.md): RTE in k-space,
                                                point Green function, single scattering, time bins

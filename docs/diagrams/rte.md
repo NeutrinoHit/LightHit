@@ -277,7 +277,6 @@ flowchart LR
   single_single_bins --> single__path_rate_backend
   single_single_bins --> single__quadrature_geometry
   single_single_bins --> single_spheroid_rule
-  single_single_bins --> single_unscattered_fluence
   single_single_quadrature_backend --> single__path_rate_backend
   single_single_scattering_rate --> single_path_rate_numpy
   single_single_scattering_rate --> single_spheroid_rule
