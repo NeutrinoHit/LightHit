@@ -7,7 +7,10 @@ gamma, hadrons, the vertex of a nu_e CC or NC event) in all three orders.
 with explicit tables. Modules: `shower/api.py`, `shower/ge2.py`,
 `shower/data.py`, plus `prompt.py`, `direct_ring.py`, `axial_slices.py`,
 `transverse_stencil.py`, `slice_channels.py`, `basis_response.py`,
-`basis_screen.py`, `shower_basis.py`, `band_fold.py`.
+`basis_screen.py`, `shower_basis.py`, `ge2_kernel_store.py`, `radial_tail.py`,
+`near_field.py`, `band_fold.py`. The per-band reference of order >=2 with the
+prompt orders (`transport_hybrid_basis`): `hybrid_basis.py`,
+`spectral_hybrid.py`, `hybrid_orders.py`.
 
 ## Tables
 
@@ -307,6 +310,40 @@ with `lighthit.figures.axial` (`scripts/figures.py axial_source`):
 
 Classes and calls of the modules: [diagrams/order2.md](diagrams/order2.md).
 
+## Order >=2 step by step (`shower/ge2.py`)
+
+`notebooks/shower_ge2.ipynb` runs steps 1-4 of `shower.ge2` on a Geant4
+electron of 10 GeV (`lighthit-g4`, spectral cones) in the synthetic water and
+OMs of `direct_ring.example_kernel` (8 wavelength nodes, `L = L_s = 6`,
+`|m| <= 2`, 65 frequencies up to 1.2 rad/ns, 24 radii from 3 to 60 m), with
+twelve OMs 10-50 m from the shower maximum at 0-135 degrees from the axis,
+and draws every step with `lighthit.figures.shower_ge2`
+(`scripts/figures.py shower_ge2`):
+
+| Step | Figure |
+|---|---|
+| 2. basis points of the three node bands | ![](figures/shower_ge2/01-node-points.png) |
+| 3. predictor, one point per 2 m cube | ![](figures/shower_ge2/02-predictor-cubes.png) |
+| 3. exact over predicted charge per OM | ![](figures/shower_ge2/03-predicted-charge.png) |
+| 4. time profiles of the three OMs at 45 degrees, node bands against every band | ![](figures/shower_ge2/04-time-profiles.png) |
+
+The node bands give the time profile of every band compiled and applied with
+its own kernel (`transport_hybrid_basis`, the per-band reference) to the fold
+residual of `band_fold.py`. The notebook's tables are coarse (`L = 6`): on
+the axis they give a negative order >=2 charge and the bins ring around the
+cut at 1.2 rad/ns; both ways share the tables, so the comparison holds on
+every OM.
+
+The settings were measured on the same electron and OMs by
+`PYTHONPATH=src:<lighthit-g4>/src:<lighthit-g4>/.work/pydeps python scripts/shower_ge2_settings.py`:
+
+| Setting | Measured |
+|---|---|
+| `ShowerBasis.stencil_threshold_m` (thin slices) | 0 m: 130 points of a node band; 0.03 m: 102 points, order >=2 bin L1 3.30e-4, largest OM charge change 1.14e-2; 0.1 m: 78 points, 1.98e-3, 8.36e-2 (OMs with at least 1e-3 of the largest charge) |
+| `ShowerConfig.predictor_cell_m` (predictor) | exact over predicted charge of the twelve OMs: 0.5 m, 33 points, 0.872-1.037; 1 m, 18, 0.846-1.061; 2 m, 10, 0.805-1.080; 4 m, 6, 0.874-1.070; the exact fallback starts at a factor 2 |
+| `ge2_kernel_store.DEFAULT_DTYPE` (`complex64`) | against `complex128`: bin L1 6.02e-7, largest OM charge change 6.97e-6 |
+| `radial_tail.TAIL_MARGIN` (10) | window cut at 20 m: estimate over the tables' light beyond 20 m, 3.9-412.9 on the nine OMs that receive it |
+
 ## Tests
 
 `tests/test_band_fold.py`, `tests/test_axial_source.py`,
@@ -314,6 +351,19 @@ Classes and calls of the modules: [diagrams/order2.md](diagrams/order2.md).
 `tests/test_transverse_stencil.py`, `tests/test_slice_channels.py`,
 `tests/test_basis_response.py`, `tests/test_basis_screen.py`: the closed
 forms above.
+`tests/test_ge2_kernel_store.py`: the stored splines equal the directional
+tables at the radial grid, `complex64` is the `complex128` fit rounded, a
+memory-mapped pack equals the one in memory bit for bit, frequency subsets and
+one-band kernels are views.
+`tests/test_radial_tail.py`: detected spectrum, mean absorption factor,
+window counts and tail of single points, the screen's warning and refusal.
+`tests/test_shower_ge2.py`: delay groups on their boundaries, the band field
+is the Frank-Tamm yield, sources independent of the thread count, collapse of
+coincident points is exact, the predictor of a point-like shower equals the
+directional kernel of a point.
+`tests/test_hybrid_basis.py`: a source without order >=2 light gives the
+prompt result, readout origins, the pair-screen bound of the bins, fused
+against separate bands, frozen and spectral cones.
 `tests/test_shower_route.py`: band-node exactness, full-rank fold convergence,
 agreement with the per-band basis route (orders 0 and 1 equal, order >=2
 within 2% charge and 5% bin L1), predictor never activating an OM, fused bands,

@@ -233,9 +233,9 @@ radii, is refused (`direct_ring.require_ring`, `TransportKernel._receiver_contra
   directional key adds `acceptance_degree` (3 for BGVD) and
   `"directional_m_blocks"`. The phase index, the OM efficiency, area,
   acceptance coefficients and positions are in no RTE key.
-* **>=2 pack** (`shower_basis.py: Ge2KernelStore._key`): the tuple of the
+* **>=2 pack** (`ge2_kernel_store.py: Ge2KernelStore.key`): the tuple of the
   directional keys of all kernel wavelengths, `source_degree`, the frequency
-  indices. `_adopt` re-keys a stored bundle when each of its wavelength keys is
+  indices. `adopt_earlier_names` re-keys a stored bundle when each of its wavelength keys is
   an alias of this kernel's table (the legacy key or the file name found by
   `_stored_table`).
 * **Band fold**: no key; the shower route matches it by rank, subdivision
@@ -262,7 +262,7 @@ ShowerData.find`, `muon/data.py: MuonData.find`), and force the kernel to
 | Table | Check | Code |
 |---|---|---|
 | RTE table (scan step) | stored band equal within relative 1e-9 per leaf (`_portable.py: same_values`, `RTOL = 1e-9`); settings exactly equal; `radial_phase == "flight"`; directional: `detector_angular_model == "exact_m_blocks"` and equal acceptance degree; omega exactly equal; radii within 1e-12 | `transport.py: _table_matches` |
-| >=2 pack | schema `lighthit/ge2-kernel-pack/1`; with `cache_policy="require"` a pack of another node count raises `ValueError`; a missing key falls back to the directional tables (`FileNotFoundError` under "require") | `shower_basis.py: Ge2KernelStore.load, bundle` |
+| >=2 pack | schema `lighthit/ge2-kernel-pack/1`; with `cache_policy="require"` a pack of another node count raises `ValueError`; a missing key falls back to the directional tables (`FileNotFoundError` under "require") | `ge2_kernel_store.py: Ge2KernelStore.load, bundle` |
 | band fold | used only if rank, subdivision and frequencies (atol 1e-12) equal the route's, otherwise folded in memory; then its bands must exist and the worst design residual recomputed for this kernel must equal the stored one within relative 1e-9 | `shower/api.py: ShowerTransport.tables` |
 | q1 atlas, first-beta | manifest `status == "complete"`, SHA-256 of every file; optical contract (acceptance coefficients, area of the first OM, `g`, spectral order and node count, the 70-node spectral tables) by `optics_contract.py: contract_matches`; every OM's area exactly the atlas area; first-beta: SHA-256 of the base manifest, `synthetic_validation_passed` | `muon/track_first_primitive.py: TrackFirstAtlasStore.validate_kernel`; `muon/first_charge_beta_atlas.py` |
 | ge2 atlas, ge2-beta | row SHA-256; optics (32 node wavelengths and weights, absorption, scattering, phase and group index per node, `g`, acceptance coefficients, efficiency per node, one shared OM area, `beta = 1`, clock `1/c`) by `contract_matches`; ge2-beta: base validation plus identical fingerprint strings | `muon/track_ge2_primitive.py: track_ge2_optics_match`; `muon/ge2_charge_beta_atlas.py` |
@@ -308,7 +308,7 @@ and 1 use no radial table.
 
 **Below 3 m (near-field clamp, `near_field.py`).** The routes leave out of
 their >=2 sums every source point closer than 3 m to an OM: shower basis
-points (`shower_basis.py: _window_report_from_photons`, counted as `near`),
+points (`radial_tail.py: radial_window_counts`, counted as `near`),
 secondary point sources (radial window of `muon/point_ge2_blas.py`), the part
 of a primary piece within 3 m of the OM (the interval `|u| < sqrt(9 - rho^2)`
 is cut out, `muon/universal_primary.py`), and the beta < 1 tail
@@ -336,7 +336,7 @@ Muon rules near an OM:
 | Route, order | What happens |
 |---|---|
 | shower, orders 0 and 1 | OMs farther than 300 m (`PromptConfig.max_distance_m` = `radial_range_m[1]`) from every step get 0; the route raises if the conservative bound of section 2 reaches the threshold |
-| shower, order >=2 | basis points beyond 300 m are left out. Their light is estimated per OM as `10 * area * max acceptance * efficiency * sum photons * A(d) / (4 pi d^2)`, scaled from the 3 node bands to the full quadrature weight; `A(d) = sum_k s_k exp(-mu_a,k d) / sum_k s_k`, `s_k = w_k eta_k / lambda_k^2` (`shower_basis.py: spectral_attenuation`). OMs above `ShowerBasis.radial_tail_tolerance_pe` (1e-4 pe) get a `RuntimeWarning` and are listed in `metadata["radial_tail"]`; `radial_tail_policy="raise"` stops the route (`shower_basis.py: screen_radial_tail`). That light is not added |
+| shower, order >=2 | basis points beyond 300 m are left out. Their light is estimated per OM as `10 * area * max acceptance * efficiency * sum photons * A(d) / (4 pi d^2)`, scaled from the 3 node bands to the full quadrature weight; `A(d) = sum_k s_k exp(-mu_a,k d) / sum_k s_k`, `s_k = w_k eta_k / lambda_k^2` (`radial_tail.py: spectral_attenuation`). OMs above `ShowerBasis.radial_tail_tolerance_pe` (1e-4 pe) get a `RuntimeWarning` and are listed in `metadata["radial_tail"]`; `radial_tail_policy="raise"` stops the route (`radial_tail.py: screen_radial_tail`). That light is not added |
 | muon, order 0 | no limit (all OMs, all steps) |
 | muon primary, order 1 | no limit: pieces outside the atlas are integrated directly; pieces are dropped per OM while their summed analytic bound stays <= 1e-6 pe (`muon/track_first_bounds.py`) |
 | muon secondaries, order 1 | packets whose support sphere is farther than 400 m (`JointMuonConfig.prompt_radius_m`) are skipped for that OM |

@@ -117,7 +117,7 @@ kernel.build(source=some_shower)                 # RTE tables and the >=2 pack
 kernel.ge2_kernel_store().save("tables/ge2-pack")
 ```
 
-## The order >=2 pack (`shower_basis.Ge2KernelStore`)
+## The order >=2 pack (`ge2_kernel_store.Ge2KernelStore`)
 
 A bundle keeps only the order >=2 cubic radial-spline coefficients of the
 directional tables, stacked over wavelength: shape (wavelength, radial interval,

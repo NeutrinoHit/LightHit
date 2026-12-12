@@ -75,7 +75,9 @@ axial_source.py, axial_fast.py, band_fold.py  order2 (docs/diagrams/order2.md): 
 axial_slices.py, transverse_stencil.py,        order2: the axial-slice basis of order >=2,
 slice_channels.py, basis_response.py,          its response and the screen of the response
 basis_screen.py
-shower_basis.py                                order >=2 route of the basis, kernel packs
+shower_basis.py, ge2_kernel_store.py,          order2: settings of the basis, the order >=2
+radial_tail.py, hybrid_orders.py,              kernel pack, the radial window and its far
+hybrid_basis.py, spectral_hybrid.py            light, prompt orders with order >=2 (hybrid)
 shower/                                        shower route
 muon/                                          muon route
 event.py                                       several sources, laser kernel
