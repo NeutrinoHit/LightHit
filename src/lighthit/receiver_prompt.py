@@ -2,7 +2,7 @@ r"""Order 1 of a shower at the first entry into the glass: screening, selection 
 
 Why
 ---
-The compressed pencils of a shower (:func:`lighthit.prompt.compress`) are
+The compressed pencils of a shower (:func:`lighthit.prompt_pencils.compress`) are
 grouped per OM (:meth:`lighthit.receiver_first_atlas.FirstEntryAtlas.pencil_groups`)
 and read from the order-1 tables of the glass bundle. Most OMs of an event
 see too little light to pass the threshold; a cheap charge-only screening
@@ -28,6 +28,10 @@ symbol                     name in the code                     unit
 :math:`Q`                  full-spectrum order 1 of the OM in   pe
                            the last event
 :math:`B`                  wavelengths of the kernel            1
+:math:`\xi`                smallest :math:`\tilde q_1/q_1` of   1
+                           the fine OMs
+:math:`\epsilon`           ``tolerance_pe`` of                  pe
+                           :func:`check_screen`; 0 here
 =========================  ===================================  ==================
 
 Method
@@ -35,7 +39,7 @@ Method
 :func:`grouped_order1`, for the OMs ``work``:
 
 1. **Screening** (:meth:`FirstEntryPrompt.screen`): coarse pencils
-   (:func:`lighthit._prompt_screen.compress_screen`) grouped in angle cells
+   (:func:`lighthit.prompt_pencils.compress_screen`) grouped in angle cells
    of ratio :data:`SCREEN_THETA_RATIO` and in two emission-time cells
    (:data:`CHARGE_ONLY_CLOCK_STEP_NS`), charge only, in one compiled loop
    over the OMs (:func:`lighthit._receiver_screening.screen_batch`).
@@ -47,10 +51,10 @@ Method
    :math:`\epsilon_{band}\,|q| + 10^{-3}|Q|/(B A)`
    (:data:`lighthit.receiver_first_spectral.BAND_RELATIVE_TOLERANCE`,
    :data:`COMMON_CHARGE_BUDGET`).
-4. **Check of the screening**: if the smallest :math:`\tilde q_1/q_1` of the
-   selected OMs, :math:`\kappa`, gives :math:`\kappa m < 1`, the screening
-   may have missed OMs; those above
-   :math:`q_0 + q_e + (1.5/\max(\kappa, 10^{-3}))\max(\tilde q_1, 0) \ge T`
+4. **Check of the screening** (:func:`check_screen`): if the smallest
+   :math:`\tilde q_1/q_1` of the selected OMs, :math:`\xi`, gives
+   :math:`\xi m < 1`, the screening may have missed OMs; those above
+   :math:`q_0 + q_e + (1.5/\max(\xi, 10^{-3}))\max(\tilde q_1, 0) \ge T`
    get the fine pass too (:data:`WIDENING_FACTOR`,
    :data:`SMALLEST_SCREEN_RATIO`).
 
@@ -253,7 +257,7 @@ class FirstEntryPrompt:
         Parameters
         ----------
         pencils : dict
-            Screening pencils (:func:`lighthit._prompt_screen.compress_screen`)
+            Screening pencils (:func:`lighthit.prompt_pencils.compress_screen`)
             with ``_first_entry_shape``.
         positions, looks : (N, 3) arrays
             OM centres (m) and unit looks.
@@ -458,6 +462,87 @@ def first_entry_backend(kernel: TransportKernel) -> FirstEntryPrompt:
     return backend
 
 
+@dataclass(frozen=True)
+class ScreenCheck:
+    r"""The check of the screening on the OMs of the fine pass (step 4).
+
+    Attributes
+    ----------
+    smallest_ratio : float
+        :math:`\xi = \min \tilde q_1/q_1` over the fine OMs.
+    widened : (V,) int array or None
+        The OMs left at the screening that the wider selection adds; None
+        when :math:`\xi m \ge 1`.
+    """
+    smallest_ratio: float
+    widened: np.ndarray | None
+
+
+def check_screen(*, coarse_pe: np.ndarray, fine_pe: np.ndarray, fine: np.ndarray, work: np.ndarray,
+                 level: np.ndarray, base_pe: np.ndarray, tolerance_pe: float, margin: float,
+                 threshold_pe: float) -> ScreenCheck:
+    r"""Widen the selection when the screening was too low on the fine OMs (step 4).
+
+    With :math:`\xi = \min_{fine} \tilde q_1/q_1`, if :math:`\xi m < 1` the
+    OMs left at the screening with
+
+    .. math::
+        q_0 + q_e + \frac{1.5}{\max(\xi, 10^{-3})}\max(\tilde q_1 + \epsilon, 0) \ge T
+
+    get the fine pass too (:data:`WIDENING_FACTOR`, :data:`SMALLEST_SCREEN_RATIO`).
+    :func:`grouped_order1` and :func:`lighthit.prompt_units.spectral_order1`
+    share this rule.
+
+    Parameters
+    ----------
+    coarse_pe : (N,) array
+        :math:`\tilde q_1`, pe.
+    fine_pe : (N,) array
+        :math:`q_1` of the fine OMs, pe.
+    fine : (F,) int array
+        The fine OMs, at least one.
+    work : (W,) int array
+        The computed OMs.
+    level : (N,) int array
+        ``order1_level``; :data:`SCREEN_LEVEL` for the OMs left at the
+        screening.
+    base_pe : (N,) array
+        :math:`q_0 + q_e`, pe.
+    tolerance_pe : float
+        :math:`\epsilon`, pe.
+    margin : float
+        :math:`m`.
+    threshold_pe : float
+        :math:`T`, pe.
+
+    Returns
+    -------
+    ScreenCheck
+
+    Example
+    -------
+    The screening saw half the light of the fine OM 0, so :math:`\xi m = 1.5/3 < 1`
+    in the second call; OM 2 at :math:`\tilde q_1 = 0.4` pe is then added:
+
+    >>> settings = dict(fine=np.array([0]), work=np.arange(3), level=np.array([2, 1, 1]),
+    ...                 base_pe=np.zeros(3), tolerance_pe=0.0, threshold_pe=1.0)
+    >>> check_screen(coarse_pe=np.array([1.0, 0.1, 0.4]), fine_pe=np.array([2.0, 0.0, 0.0]), margin=3.0,
+    ...              **settings).widened is None
+    True
+    >>> check_screen(coarse_pe=np.array([1.0, 0.1, 0.4]), fine_pe=np.array([2.0, 0.0, 0.0]), margin=1.5,
+    ...              **settings).widened
+    array([2])
+    """
+    ratio = coarse_pe[fine] / np.maximum(fine_pe[fine], TINY_CHARGE)
+    smallest = float(ratio.min())
+    if not smallest * margin < 1.0:
+        return ScreenCheck(smallest_ratio=smallest, widened=None)
+    wider = WIDENING_FACTOR / max(smallest, SMALLEST_SCREEN_RATIO)
+    widened = work[(level[work] == SCREEN_LEVEL)
+                   & (base_pe[work] + wider * np.maximum(coarse_pe[work] + tolerance_pe, 0.0) >= threshold_pe)]
+    return ScreenCheck(smallest_ratio=smallest, widened=widened)
+
+
 def grouped_order1(kernel: TransportKernel, elements: SpectralLightElements, segments: Segments,
                    positions: np.ndarray, looks: np.ndarray, areas: np.ndarray, origins: np.ndarray,
                    work: np.ndarray, tables: dict, polynomial: np.ndarray, edges: np.ndarray,
@@ -470,7 +555,7 @@ def grouped_order1(kernel: TransportKernel, elements: SpectralLightElements, seg
     kernel : lighthit.transport.TransportKernel
         Kernel with a glass bundle.
     elements, segments
-        Light elements and their segments (:func:`lighthit.prompt.compress`).
+        Light elements and their segments (:func:`lighthit.prompt_pencils.compress`).
     positions, looks : (N, 3) arrays
         OM centres (m) and unit looks.
     areas : (N,) array
@@ -505,8 +590,8 @@ def grouped_order1(kernel: TransportKernel, elements: SpectralLightElements, seg
     ``tests/test_receiver_prompt.py`` runs events through it.
     """
     from concurrent.futures import ThreadPoolExecutor
-    from ._prompt_screen import compress_screen
-    from .prompt import thread_count, compress
+    from .prompt_pencils import compress, compress_screen
+    from .prompt import thread_count
     backend = first_entry_backend(kernel)
     optical_unit = None if coarse_only else backend.optical_unit(tables)
     count = len(positions)
@@ -613,15 +698,12 @@ def grouped_order1(kernel: TransportKernel, elements: SpectralLightElements, seg
 
         # 4. check of the screening
         if screen:
-            ratio = coarse_charge[fine] / np.maximum(charge[fine], TINY_CHARGE)
-            worst = float(ratio.min()) if len(ratio) else 1.
-            if worst * config.screen_margin < 1.:
-                wider = WIDENING_FACTOR / max(worst, SMALLEST_SCREEN_RATIO)
-                candidates = work[(level[work] == SCREEN_LEVEL)
-                                  & (order0_charge[work] + extra[work] + wider * np.maximum(charge[work], 0.)
-                                     >= kernel.config.threshold_pe)]
+            check = check_screen(coarse_pe=coarse_charge, fine_pe=charge, fine=fine, work=work, level=level,
+                                 base_pe=order0_charge + extra, tolerance_pe=0.0, margin=config.screen_margin,
+                                 threshold_pe=kernel.config.threshold_pe)
+            if check.widened is not None:
                 stage = perf_counter()
-                for om in apply(pencils, candidates, False):
+                for om in apply(pencils, check.widened, False):
                     charge[om.index] = om.charge
                     bins[om.index] = om.bins
                     level[om.index] = FULL_LEVEL

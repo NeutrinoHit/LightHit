@@ -44,7 +44,7 @@ def test_batched_screen_matches_individual_coarse_queries(kernel,single_band,thr
     monkeypatch.setattr(prompt,'thread_count',lambda:threads)
     from lighthit.receiver_prompt import FirstEntryPrompt
     from lighthit.prompt import Segments
-    from lighthit._prompt_screen import compress_screen
+    from lighthit.prompt_pencils import compress_screen
     from lighthit._prompt_numba import pencil_shape
     tables=spectral_tables(kernel)
     source=replace(_source(),cone_model='frozen',reference_phase_index=float(np.mean(tables['phase_index'])))
@@ -235,7 +235,7 @@ def test_zero_scattering_leaves_only_order_zero(kernel):
 
 
 def test_prompt_response_semantics_and_round_trip(kernel,tmp_path):
-    from lighthit.prompt import OrderNotComputedError,PromptTransportResponse
+    from lighthit.prompt_response import OrderNotComputedError, PromptTransportResponse
     response=kernel.transport_prompt(_source())
     assert isinstance(response,PromptTransportResponse)
     assert response.computed_orders==(0,1)

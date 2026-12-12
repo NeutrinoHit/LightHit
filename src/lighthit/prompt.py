@@ -16,19 +16,24 @@ Entry points
 ------------
 * :meth:`lighthit.transport.TransportKernel.transport_prompt` calls
   :func:`transport_prompt`: orders 0 and 1 of a source at every OM of the
-  kernel, as a :class:`PromptTransportResponse`. The shower route
-  (:func:`lighthit.shower.api.transport_shower`) calls it with order 0 left
-  to the direct ring (``ballistic_method="external"``) and the light of the
-  other orders as ``selection_extra_charge``; :mod:`lighthit.shower_basis`
-  calls it for the prompt orders of its hybrid response.
+  kernel, as a :class:`lighthit.prompt_response.PromptTransportResponse`.
+  The shower route (:func:`lighthit.shower.api.transport_shower`) calls it
+  with order 0 left to the direct ring (``ballistic_method="external"``) and
+  the light of the other orders as ``selection_extra_charge``;
+  :mod:`lighthit.shower_basis` calls it for the prompt orders of its hybrid
+  response.
 * :func:`order1`: order 1 of a set of elements at chosen OMs, for one set of
   wavelength nodes. :func:`transport_prompt` calls it, and so do the muon
   routes (:mod:`lighthit.muon.secondary_first`,
   :mod:`lighthit.muon.muon_integral`, :mod:`lighthit.muon.first_charge_only`).
-* :func:`compress`: the pencils of the elements
-  (:mod:`lighthit._prompt_numba`), for :func:`lighthit.receiver_prompt.grouped_order1`.
-* :func:`spectral_tables`, :func:`thread_count`, :class:`Segments`: shared
-  with the order-1 tables and the muon routes.
+* :func:`spectral_tables`, :func:`thread_count`, :class:`Segments`,
+  :class:`PromptConfig`: shared with the order-1 tables and the muon routes.
+
+The steps live in four neighbours: :mod:`lighthit.prompt_order0` (step 4),
+:mod:`lighthit.prompt_units` (step 5 of a spectral cone),
+:mod:`lighthit.prompt_pencils` (the pencils that the grouped algorithm
+reads) and :mod:`lighthit.prompt_response` (step 8). ``docs/prompt.md``
+draws the flow.
 
 Notation
 --------
@@ -38,29 +43,49 @@ symbol                     name in the code                     unit
 :math:`\hat s_0`           direction of a pencil (one photon    1
                            direction of a Cherenkov ring)
 :math:`r,\ \theta`         distance from the pencil to the OM   m, rad
-                           centre, angle between :math:`\hat s_0`
-                           and the OM direction
+                           centre, angle between
+                           :math:`\hat s_0` and the OM
+                           direction
 :math:`a,\ \rho`           first and second flight              m
 :math:`S = a + \rho`       ``path_m``, total path               m
 :math:`\chi`               scattering angle                     rad
 :math:`y`                  :math:`\tan(\chi/2)`                 1
-:math:`\mu_s,\ \mu_t,\ g`  scattering, extinction, HG           1/m, 1/m, 1
-                           anisotropy
+:math:`\mu_s,\ \mu_a`      scattering, absorption               1/m, 1/m
+:math:`\mu_t,\ g`          extinction, HG anisotropy            1/m, 1
 :math:`p(\cos\chi)`        HG phase function                    1/sr
 :math:`A(x)`               acceptance of the OM at the arrival  1
                            cosine :math:`x`,
                            :math:`A = \sum_k a_k x^k`
+:math:`\alpha_\ell`        Legendre coefficients of             sr
+                           :math:`A`, degree :math:`\ell`
 :math:`v_b`                group speed :math:`c/n_{g,b}`        m/ns
 :math:`\lambda_b,\ w_b`    wavelength node, its weight          nm, nm
 :math:`\eta_b,\ n_b`       spectral efficiency, phase index     1, 1
+:math:`\beta`              speed of an element over c           1
+:math:`\theta_c`           Cherenkov angle,                     rad
+                           :math:`\cos\theta_c = 1/(\beta n)`
 :math:`c_0,\ c_2`          Cherenkov coefficients of an         photons nm
                            element: :math:`dN/d\lambda =
                            c_0/\lambda^2 + c_2/(\lambda^2 n^2)`
+:math:`N_\lambda`          :math:`dN/d\lambda` of an element    1/nm
+                           at :math:`\lambda_b`
+:math:`L_e`                length of an element                 m
 :math:`s_{0,b},\ s_{2,b}`  ``s0w``, ``s2w``                     1/nm
+:math:`N_{em}`             photons emitted on the nodes         1
+:math:`A_{OM}`             collection area of an OM             m\ :sup:`2`
+:math:`d`                  distance of an OM from the nearest   m
+                           element
+:math:`d_\perp,\ d_*`      distance of an OM from the line of   m
+                           an element, flight from its cone
+                           root to the OM
 :math:`q_0,\ q_1`          order 0 and 1 of an OM               pe
 :math:`\tilde q_1`         order 1 of the screen                pe
+:math:`q_{est}`            estimate of step 3                   pe
 :math:`q_e`                ``selection_extra_charge``           pe
 :math:`T,\ m`              threshold, ``screen_margin``         pe, 1
+:math:`\epsilon`           ``batch_charge_tolerance_pe``        pe
+:math:`\xi`                smallest :math:`\tilde q_1/q_1` of   1
+                           the fine OMs
 =========================  ===================================  ==================
 
 Order 1 of one pencil in :math:`y = \tan(\chi/2)`
@@ -132,77 +157,87 @@ Method
    The acceptance of the kernel, :math:`A(x) = \sum_\ell \alpha_\ell
    (2\ell + 1) P_\ell(x)/4\pi`, becomes the monomials :math:`a_k`.
 2. **Source** (:func:`prepare_source`): the elements of the source; those
-   below the Cherenkov threshold at every wavelength are dropped; their
-   straight :class:`Segments`; the algorithm of order 1 (``segment`` for at
-   most ``segment_max_elements`` elements, ``grouped`` above); the clock
-   origin of every OM (the earliest arrival of the fastest light).
+   that cannot emit are dropped: for a spectral cone the elements with
+   :math:`\beta n_b \le 1` at every node, for a cone frozen at the
+   reference index the elements with :math:`\beta n_b \le 1` at some node
+   (the frozen cone keeps the elements above threshold at every node);
+   their straight :class:`Segments`; the algorithm of order 1 (``segment``
+   for at most ``segment_max_elements`` elements, ``grouped`` above); the
+   clock origin of every OM (the earliest arrival of the fastest light).
 3. **OMs** (:func:`select_oms`): the OMs within ``max_distance_m`` of the
-   nearest element are computed. An OM farther away is omitted if the bound
+   nearest element are computed. An OM farther away is omitted if the
+   estimate
 
    .. math::
-       q_{max} = 10\, N_{em}\, A_{OM}\, \max_x |A(x)|\, \max_b\eta_b\,
+       q_{est} = 10\, N_{em}\, A_{OM}\, \max_x |A(x)|\, \max_b\eta_b\,
        \frac{e^{-\min_b\mu_{a,b}\, d}}{4\pi d^2}
 
-   (:math:`N_{em}` the emitted photons, :math:`d` the distance) stays below
-   the threshold; otherwise it is computed up to the reach of the order-1
-   tables (:func:`order1_reach_m`), or the call fails.
-4. **Order 0** (:func:`order0_charge`): with ``ballistic_method="quadrature"``
-   the closed form of :mod:`lighthit.ballistic` for a point OM on every
-   wavelength node: an element of :math:`N/\ell` photons per metre and nm,
-   at the distance :math:`\rho` of the OM from its line, reaches it from the
-   point of its cone root by the flight :math:`d_* = \rho/\sin\theta_c`,
+   stays below the threshold; otherwise it is computed up to the reach of
+   the order-1 tables (:func:`order1_reach_m`), or the call fails. The
+   estimate is the isotropic light of a point without the scattering loss,
+   times 10 (:data:`BOUND_SAFETY`); it is a heuristic and no bound, since the
+   light of a cone is focused and that of a long track falls as :math:`1/d`.
+   Measured with ``python scripts/prompt_screen.py`` ("Estimate",
+   ``docs/prompt.md``).
+4. **Order 0** (:mod:`lighthit.prompt_order0`): with
+   ``ballistic_method="quadrature"`` the closed form of
+   :mod:`lighthit.ballistic` for a point OM on every wavelength node: an
+   element of :math:`N_\lambda/L_e` photons per metre and nm, at the
+   distance :math:`d_\perp` of the OM from its line, reaches it from the
+   point of its cone root by the flight :math:`d_* = d_\perp/\sin\theta_c`,
 
    .. math::
-       \Phi_0 = \frac{N}{\ell}\,\frac{e^{-\mu_t d_*}}{2\pi\rho\sin\theta_c}\,
-       A(\hat s\cdot\hat n)
+       \Phi_0 = \frac{N_\lambda}{L_e}\,
+       \frac{e^{-\mu_t d_*}}{2\pi d_\perp\sin\theta_c}\, A(\hat s\cdot\hat n)
 
    (m\ :sup:`-2` nm\ :sup:`-1`), times :math:`w_b\eta_b` and the area; zero
    when the root lies off the element. With ``"external"`` order 0 stays 0
    and the caller adds its own (the shower route: :mod:`lighthit.direct_ring`).
-5. **Order 1** (:func:`order1`): for a cone frozen at the reference index,
-   one call with all wavelength nodes. For a spectral cone
-   (:func:`spectral_order1`) every band has its own cone, so the elements
-   are split into units (:func:`spectral_units`): one per band, or with
-   ``fuse_bands`` one shared unit of the elements above threshold in every
-   band with the cone frozen at the :math:`s_0`-weighted mean index, and
-   per-band units of the rest. Then, with ``selection_extra_charge``, the
-   grouped algorithm, ``screen`` and a nonzero threshold:
+5. **Order 1** (:func:`order1`). A cone frozen at the reference index is
+   one call with all wavelength nodes
+   (:func:`lighthit.prompt_units.frozen_order1`); with the grouped
+   algorithm, ``screen`` and a nonzero threshold
+   :func:`lighthit.receiver_prompt.grouped_order1` screens the OMs inside
+   that call. A spectral cone opens at every :math:`n_b`, so its elements
+   are split into units of one frozen cone each
+   (:func:`lighthit.prompt_units.spectral_units`), and steps 5a-d run over
+   all units together (:func:`lighthit.prompt_units.spectral_order1`): with
+   ``selection_extra_charge``, the grouped algorithm, ``screen`` and a
+   nonzero threshold,
 
-   a. **screen** (:func:`screen_units`): the coarse charge :math:`\tilde q_1`
-      of every unit at every computed OM (:data:`lighthit.receiver_prompt.SCREEN_THETA_RATIO`
-      and ``screen_*`` settings);
+   a. **screen**: the coarse charge :math:`\tilde q_1` of every unit at
+      every computed OM (:data:`lighthit.receiver_prompt.SCREEN_THETA_RATIO`
+      and the ``screen_*`` settings);
    b. **selection**: the fine pass runs where
-      :math:`q_0 + q_e + m\max(\tilde q_1 + \epsilon, 0) \ge T`
-      (:math:`\epsilon` = ``batch_charge_tolerance_pe``);
-   c. **fine pass** (:func:`fine_units`): charge and time bins of every unit;
-   d. **check**: with :math:`\kappa` the smallest :math:`\tilde q_1/q_1` of
-      the fine OMs, if :math:`\kappa m < 1` the OMs with
-      :math:`q_0 + q_e + (1.5/\max(\kappa, 10^{-3}))\max(\tilde q_1 + \epsilon, 0) \ge T`
+      :math:`q_0 + q_e + m\max(\tilde q_1 + \epsilon, 0) \ge T`;
+   c. **fine pass**: charge and time bins of every unit;
+   d. **check** (:func:`lighthit.receiver_prompt.check_screen`): if
+      :math:`\xi m < 1` the OMs with
+      :math:`q_0 + q_e + (1.5/\max(\xi, 10^{-3}))\max(\tilde q_1 + \epsilon, 0) \ge T`
       get the fine pass too.
 
-   The screen leaves an OM at ``order1_level`` 1 (:math:`\tilde q_1`, no
-   bins) when :math:`q_0 + q_e + m\max(\tilde q_1 + \epsilon, 0) < T`. This
-   bounds its true charge below :math:`T` only while
-   :math:`q_1 \le m\,\tilde q_1`; step d checks the ratio on the OMs of the
-   fine pass, and ``tests/test_prompt.py`` checks that no OM above the
-   threshold is left. Measured on Geant4 electrons with
-   ``python scripts/prompt_screen.py`` (``docs/prompt.md``, "Screen").
+   An OM left at the screen keeps ``order1_level`` 1 (:math:`\tilde q_1`, no
+   bins); its true charge is below :math:`T` only while
+   :math:`q_1 \le m\,\tilde q_1` (:mod:`lighthit.prompt_units`, measured in
+   ``docs/prompt.md``, "Screen").
 6. **Near the threshold**: with ``batch_charge_tolerance_pe`` :math:`> 0`
    and an OM within it of the threshold, the call is repeated with the
    tolerance 0. The order-1 passes skip no batch any more
    (``order1_batch_omission`` is 0); the tolerance only widens the
    selection of step 5b.
-7. **Active OMs and order 0 bins** (:func:`order0_bins`): ``active`` where
-   :math:`q_0 + q_1 + q_e \ge T` (every computed OM for :math:`T = 0`); an
-   active OM left at the screen raises. The bins of order 0 for the active
-   OMs (all computed OMs with ``compute_bins_for_all``).
-8. **Response** (:class:`PromptTransportResponse`): orders 0 and 1, and
-   order :math:`\ge 2` marked not computed.
+7. **Active OMs and order 0 bins** (:func:`lighthit.prompt_order0.order0_bins`):
+   ``active`` where :math:`q_0 + q_1 + q_e \ge T` (every computed OM for
+   :math:`T = 0`); an active OM left at the screen raises. The bins of
+   order 0 for the active OMs (all computed OMs with
+   ``compute_bins_for_all``).
+8. **Response** (:class:`lighthit.prompt_response.PromptTransportResponse`):
+   orders 0 and 1, and order :math:`\ge 2` marked not computed.
 
-Threads: :func:`compress` cuts its sub-segments into ranges of whole cells
-and runs them on :func:`thread_count` threads; the pencils do not depend on
-the ranges (``tests/test_prompt.py``). :mod:`lighthit.receiver_prompt`
-computes the OMs on the same number of threads, each OM alone.
+Threads: :func:`lighthit.prompt_pencils.compress` cuts its pieces into
+ranges of whole cells and runs them on :func:`thread_count` threads; the
+pencils do not depend on the ranges (``tests/test_prompt_pencils.py``).
+:mod:`lighthit.receiver_prompt` computes the OMs on the same number of
+threads, each OM alone.
 
 The time budget of a band in the grouped algorithm depends on the last
 full-spectrum charge :math:`Q` of the OM stored on the kernel
@@ -217,78 +252,58 @@ can depend on what the kernel computed before.
 """
 from __future__ import annotations
 
-import json
-from concurrent.futures import ThreadPoolExecutor
-from dataclasses import asdict, dataclass, replace
+from dataclasses import dataclass, replace
 from importlib.util import find_spec
-from pathlib import Path
 from time import perf_counter
-from typing import TYPE_CHECKING, Callable, Iterator
+from typing import TYPE_CHECKING
 
 import numpy as np
 from numpy.polynomial import legendre
 
-from ._prompt_screen import RangePencils, pack_pencils, parent_keys, pencil_table
-from .ballistic import ballistic_directional
 from .constants import C_VACUUM_M_PER_NS, FRANK_TAMM_PREFACTOR_NM_PER_M
-from .model import DetectorArray
 from .single import hg_phase
 from .sources import CherenkovTrack, SpectralLightElements
 
 if TYPE_CHECKING:
     from .medium import Medium
+    from .prompt_response import PromptTransportResponse
     from .receiver_segment import Order1Result
     from .transport import TransportKernel
 
-__all__ = ["PromptConfig", "PromptTransportResponse", "PromptComponent", "OrderNotComputedError",
-           "transport_prompt", "order1", "compress", "spectral_tables", "thread_count", "Segments"]
+__all__ = ["PromptConfig", "transport_prompt", "order1", "spectral_tables", "acceptance_polynomial",
+           "thread_count", "Segments", "PromptSource", "prepare_source", "PromptOMs", "OMSelection",
+           "select_oms"]
 
-#: Ring nodes of one range of sub-segments in :func:`compress`. A range holds
-#: whole cells, so its hash table of bins stays small (at most
-#: :math:`2^{16}` slots) and the ranges run in parallel.
-COMPRESS_RANGE_NODES = 1 << 18
-
-#: The hash table of one range has :math:`2^h` slots with
-#: :math:`h = \lceil\log_2(2\,\mathrm{nodes} + 2)\rceil` clipped to
-#: [:data:`HASH_BITS_MIN`, :data:`HASH_BITS_MAX`]: at least twice the nodes
-#: of the range (a half-full table), and it grows when full
-#: (:func:`lighthit._prompt_numba.compress_subsegments`).
-HASH_BITS_MIN = 10
-HASH_BITS_MAX = 16
-
-#: A pencil is numbered ``cell * 6 F^2 + pixel`` in an int64; the grid of
-#: cells times the pixels must stay below this.
-LARGEST_PENCIL_KEY = 2.0 ** 62
-
-#: Factor of safety of the bound of step 3 for the OMs beyond
-#: ``max_distance_m``: the bound is the unscattered light of all photons at
-#: the distance of the nearest element without the scattering loss, times
-#: this factor for the scattered light that comes from farther away.
-#: Chosen by hand.
+#: Factor of the estimate of step 3 for the OMs beyond ``max_distance_m``.
+#: The estimate is the light of all photons spread isotropically from the
+#: nearest element without the scattering loss, times this factor for the
+#: light that a cone sends to some directions more than to others and for
+#: the scattered light that comes from farther away. It is a heuristic and
+#: no bound: the light of a cone falls as :math:`1/d` along the track and
+#: is focused on the cone. Measured on the OMs within ``max_distance_m`` of
+#: a 10 and a 100 GeV Geant4 electron and a track of 100 m: no OM got more
+#: light (orders 0 and 1) than its estimate, the largest ratio was 0.05
+#: (``python scripts/prompt_screen.py``, "Estimate"; ``docs/prompt.md``).
 BOUND_SAFETY = 10
 
-#: Cosines at which the largest acceptance of step 3 is sampled.
+#: Cosines, equally spaced on [-1, 1], at which the largest acceptance of
+#: step 3 is sampled. On the Baikal-GVD acceptance the largest value of 257
+#: samples equals that of 65537 samples (``python scripts/prompt_screen.py``,
+#: "Estimate").
 ACCEPTANCE_SAMPLES = 257
 
-#: Smallest distance in the bound of step 3, m (an OM on an element).
+#: Smallest distance in the estimate of step 3, m (an OM on an element).
 TINY_DISTANCE_M = 1e-9
 
 #: A source longer than ``radial_range_m[1]`` of the kernel, or lasting
 #: longer than this fraction of the time window, gets the clock origin of its
-#: nearest element at every OM (step 2).
+#: nearest element at every OM (step 2). With the origin of the earliest
+#: element, an OM near the far end of a source that lasts more than half the
+#: window would see its prompt light only in the second half of the window,
+#: and the light of order :math:`\ge 2` that follows it would leave the
+#: window; the nearest element puts the prompt light at the start. The value
+#: is the half of the window kept for that light; it is no measurement.
 LOCAL_ORIGIN_WINDOW_FRACTION = 0.5
-
-#: Legend of ``order1_level`` in the metadata.
-LEVEL_LEGEND = {"0": "not computed (beyond max distance)",
-                "1": "coarse screen only (below threshold)",
-                "2": "full resolution"}
-
-#: Schema of :meth:`PromptTransportResponse.save`.
-RESPONSE_SCHEMA = "lighthit/prompt-response/1"
-
-
-class OrderNotComputedError(ValueError):
-    """Raised when a prompt response is asked for an order it never computed."""
 
 
 # ---------------------------------------------------------------------------
@@ -365,10 +380,18 @@ class PromptConfig:
     #: Screen the OMs before the fine pass (step 5a; grouped algorithm and a
     #: nonzero threshold only).
     screen: bool = True
-    #: :math:`m` of the selection of step 5b. Chosen by hand; step 5d widens
-    #: it when the screen is too low.
+    #: :math:`m` of the selection of step 5b; step 5d widens it when
+    #: :math:`\xi m < 1`. With the measured :math:`\xi \ge 0.73` (all rows of
+    #: ``docs/prompt.md``, "Screen") the value 3 keeps :math:`\xi m \ge 2.2`,
+    #: so no widening was needed; the OMs it sends to the fine pass in vain are
+    #: those within a factor 3 below the threshold.
     screen_margin: float = 3.0
-    #: Cell of the screen pencils, m.
+    #: Cell of the screen pencils, m. This and the three settings below are
+    #: the coarsest values whose :math:`\xi` stays within 0.01 of that of the
+    #: doubled resolution on a 10 and a 100 GeV electron; each halved
+    #: resolution lowers :math:`\xi` by 0.03-0.07 on one of them
+    #: (``python scripts/prompt_screen.py``, "Screen settings";
+    #: ``docs/prompt.md``, "Screen").
     screen_cell_m: float = 2.0
     #: Pixels along a cube face of the parent pixels of the screen.
     screen_pixel_face: int = 8
@@ -449,233 +472,6 @@ class PromptConfig:
         if self.max_distance_m is not None and (
                 not np.isfinite(self.max_distance_m) or self.max_distance_m <= 0):
             raise ValueError("max_distance_m must be finite and positive")
-
-
-# ---------------------------------------------------------------------------
-# The response
-# ---------------------------------------------------------------------------
-
-@dataclass
-class PromptComponent:
-    """Orders selected from a :class:`PromptTransportResponse` (:meth:`PromptTransportResponse.select`).
-
-    Attributes
-    ----------
-    charge_pe : (N,) array
-        Charge of the selected orders, all times, pe.
-    bins_pe : (N, E - 1) array
-        Charge per time bin, pe.
-    time_origin_ns : (N,) array
-        Clock origin of every OM, ns.
-    relative_time_edges_ns : (E,) array
-        Bin edges from the origin, ns.
-    active : (N,) bool array
-        OMs above the threshold.
-    orders : tuple of int
-        The selected orders.
-    """
-    charge_pe: np.ndarray
-    bins_pe: np.ndarray
-    time_origin_ns: np.ndarray
-    relative_time_edges_ns: np.ndarray
-    active: np.ndarray
-    orders: tuple
-
-
-@dataclass
-class PromptTransportResponse:
-    """Orders 0 and exactly 1 at every OM; order >= 2 is not computed.
-
-    Attributes
-    ----------
-    detector : lighthit.model.DetectorArray
-        The OMs.
-    relative_time_edges_ns : (E,) array
-        Bin edges from the clock origin of every OM, ns.
-    time_origin_ns : (N,) array
-        Clock origin of every OM, ns.
-    charge_orders_pe : (N, 2) array
-        Charge of order 0 and of order 1 at all times, pe.
-    bins_orders_pe : (N, E - 1, 2) array
-        Charge per bin; filled for the ``active`` OMs (all computed OMs with
-        ``compute_bins_for_all``). The charge outside the window is the
-        difference to ``charge_orders_pe``.
-    active : (N,) bool array
-        Computed OMs with :math:`q_0 + q_1 + q_e \\ge T`.
-    computed : (N,) bool array
-        OMs within the distance of step 3.
-    method : str
-        ``"prompt"``.
-    metadata : dict
-        Settings, optics, counts, ``order1_level`` and timings.
-    computed_orders : tuple of int
-        ``(0, 1)``.
-
-    Example
-    -------
-    >>> response = PromptTransportResponse(
-    ...     detector=None, relative_time_edges_ns=np.array([0.0, 1.0]), time_origin_ns=np.zeros(1),
-    ...     charge_orders_pe=np.array([[2.0, 1.0]]), bins_orders_pe=np.array([[[2.0, 0.5]]]),
-    ...     active=np.ones(1, bool), computed=np.ones(1, bool), method="prompt", metadata={})
-    >>> response.charge_pe, response.select("1").charge_pe
-    (array([3.]), array([1.]))
-    """
-    detector: DetectorArray
-    relative_time_edges_ns: np.ndarray
-    time_origin_ns: np.ndarray
-    charge_orders_pe: np.ndarray
-    bins_orders_pe: np.ndarray
-    active: np.ndarray
-    computed: np.ndarray
-    method: str
-    metadata: dict
-    computed_orders: tuple = (0, 1)
-
-    #: What the response says of order >= 2.
-    ORDER_GE2 = "not computed"
-
-    @property
-    def charge_pe(self) -> np.ndarray:
-        """Charge of orders 0 and 1 at all times, pe, shape (N,)."""
-        return self.charge_orders_pe.sum(axis=1)
-
-    @property
-    def bins_pe(self) -> np.ndarray:
-        """Charge of orders 0 and 1 per bin, pe, shape (N, E - 1)."""
-        return self.bins_orders_pe.sum(axis=2)
-
-    def select(self, component: int | str = "0+1") -> PromptComponent:
-        """Orders ``0``, ``1`` or ``"0+1"`` (also ``"prompt"``); order >= 2 is refused.
-
-        Parameters
-        ----------
-        component : int or str
-            The orders.
-
-        Returns
-        -------
-        PromptComponent
-
-        Raises
-        ------
-        OrderNotComputedError
-            For ``2``, ``">=2"`` or ``"all"``.
-        """
-        choices = {0: (0,), 1: (1,), "0": (0,), "1": (1,), "0+1": (0, 1), "prompt": (0, 1)}
-        if component in (2, "2", ">=2", "all"):
-            raise OrderNotComputedError(
-                "order >= 2 was not computed by transport_prompt; use "
-                "ShowerTransport, MuonTransport or EventTransport for the full response")
-        if component not in choices:
-            raise ValueError("component must be 0, 1 or 0+1")
-        selected = choices[component]
-        return PromptComponent(charge_pe=self.charge_orders_pe[:, selected].sum(axis=1),
-                               bins_pe=self.bins_orders_pe[:, :, selected].sum(axis=2),
-                               time_origin_ns=self.time_origin_ns,
-                               relative_time_edges_ns=self.relative_time_edges_ns,
-                               active=self.active, orders=selected)
-
-    def save(self, path: str | Path) -> Path:
-        """Write the response to a compressed ``.npz`` file.
-
-        Parameters
-        ----------
-        path : str or Path
-            The file; its folder is made.
-
-        Returns
-        -------
-        Path
-            The file.
-        """
-        path = Path(path)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        metadata = {"schema": RESPONSE_SCHEMA, "method": self.method,
-                    "computed_orders": list(self.computed_orders), "order_ge2": self.ORDER_GE2,
-                    **self.metadata}
-        np.savez_compressed(path, relative_time_edges_ns=self.relative_time_edges_ns,
-                            time_origin_ns=self.time_origin_ns, charge_orders_pe=self.charge_orders_pe,
-                            bins_orders_pe=self.bins_orders_pe, active=self.active, computed=self.computed,
-                            computed_orders=np.asarray(self.computed_orders, int),
-                            metadata=json.dumps(metadata, default=json_value))
-        return path
-
-    @classmethod
-    def load(cls, path: str | Path, detector: DetectorArray) -> PromptTransportResponse:
-        """Read a response written by :meth:`save`.
-
-        Parameters
-        ----------
-        path : str or Path
-            The file.
-        detector : lighthit.model.DetectorArray
-            The OMs of the response.
-
-        Returns
-        -------
-        PromptTransportResponse
-        """
-        with np.load(path, allow_pickle=False) as archive:
-            metadata = json.loads(str(archive["metadata"]))
-            if metadata.get("schema") != RESPONSE_SCHEMA:
-                raise ValueError("not a LightHit prompt response")
-            orders = tuple(int(v) for v in archive["computed_orders"])
-            if orders != (0, 1) or metadata.get("order_ge2") != cls.ORDER_GE2:
-                raise ValueError("prompt response must record computed_orders (0, 1)")
-            if len(detector) != archive["charge_orders_pe"].shape[0]:
-                raise ValueError("detector does not match the saved response")
-            method = metadata.pop("method")
-            for key in ("schema", "computed_orders", "order_ge2"):
-                metadata.pop(key)
-            return cls(detector=detector, relative_time_edges_ns=archive["relative_time_edges_ns"],
-                       time_origin_ns=archive["time_origin_ns"], charge_orders_pe=archive["charge_orders_pe"],
-                       bins_orders_pe=archive["bins_orders_pe"], active=archive["active"],
-                       computed=archive["computed"], method=method, metadata=metadata, computed_orders=orders)
-
-    def viewer_components(self) -> tuple[np.ndarray, np.ndarray, list[int]]:
-        """Bins and charges padded to three orders for the viewer, and the computed orders.
-
-        Returns
-        -------
-        components : (N, E - 1, 3) array
-            Bins of orders 0, 1 and a placeholder for order >= 2, pe.
-        charge : (N, 3) array
-            The same for the charge.
-        computed_orders : list of int
-            ``[0, 1]``: tells the viewer that the third column is no
-            physical zero.
-        """
-        count, bins = self.bins_orders_pe.shape[:2]
-        components = np.zeros((count, bins, 3))
-        components[:, :, :2] = self.bins_orders_pe
-        charge = np.zeros((count, 3))
-        charge[:, :2] = self.charge_orders_pe
-        return components, charge, list(self.computed_orders)
-
-
-def json_value(value: object) -> object:
-    """A numpy value or a path as a value that :mod:`json` writes.
-
-    Parameters
-    ----------
-    value : numpy array, numpy scalar or Path
-
-    Returns
-    -------
-    list, scalar or str
-
-    Example
-    -------
-    >>> json_value(np.arange(2)), json_value(np.float64(0.5))
-    ([0, 1], 0.5)
-    """
-    if isinstance(value, np.ndarray):
-        return value.tolist()
-    if isinstance(value, (np.integer, np.floating, np.bool_)):
-        return value.item()
-    if isinstance(value, Path):
-        return str(value)
-    raise TypeError(type(value).__name__)
 
 
 # ---------------------------------------------------------------------------
@@ -972,7 +768,8 @@ class PromptSource:
     source : object
         The source as given.
     elements : lighthit.sources.SpectralLightElements
-        Its elements above the Cherenkov threshold at some wavelength.
+        Its elements that emit: above the Cherenkov threshold at some node
+        (spectral cone) or at every node (frozen cone).
     segments : Segments
         Their segments (the track itself for a :class:`lighthit.sources.CherenkovTrack`).
     algorithm : str
@@ -1003,9 +800,10 @@ def prepare_source(kernel: TransportKernel, source: object, config: PromptConfig
                    positions_m: np.ndarray, time_origin_ns: np.ndarray | None = None) -> PromptSource:
     r"""Elements above threshold, segments, algorithm and clock origins (step 2).
 
-    An element emits at some wavelength if :math:`\beta n > 1` for the
-    largest phase index of the nodes (spectral cone) or the smallest (cone
-    frozen at the reference index). The clock origin of an OM is the
+    A spectral cone keeps the elements with :math:`\beta n_b > 1` at some
+    node (the largest phase index); a cone frozen at the reference index
+    keeps those with :math:`\beta n_b > 1` at every node (the smallest
+    phase index). The clock origin of an OM is the
     earliest arrival of the light at the group speed of the fastest node:
     from the start of the track (:meth:`lighthit.sources.CherenkovTrack.earliest_arrival_ns`),
     from the start of the earliest element, or, for a source longer than the
@@ -1083,9 +881,10 @@ def prepare_source(kernel: TransportKernel, source: object, config: PromptConfig
         if local_origin:
             from .basis_response import earliest_element_arrival
             origins = earliest_element_arrival(
-                np.ascontiguousarray(positions_m), np.ascontiguousarray(elements.start_m),
-                np.ascontiguousarray(elements.direction), np.ascontiguousarray(elements.length_m),
-                np.ascontiguousarray(elements.start_ns), fastest_group)
+                receivers=np.ascontiguousarray(positions_m), starts=np.ascontiguousarray(elements.start_m),
+                directions=np.ascontiguousarray(elements.direction),
+                lengths=np.ascontiguousarray(elements.length_m),
+                start_ns=np.ascontiguousarray(elements.start_ns), group_index=fastest_group)
             described = "earliest local segment and fastest group flight"
     if time_origin_ns is not None:
         origins = np.asarray(time_origin_ns, float)
@@ -1169,18 +968,18 @@ class OMSelection:
     ----------
     distance_m : (N,) array
         Distance to the nearest element, m.
-    bound_pe : (N,) array
-        :math:`q_{max}` of the module docstring, pe.
+    estimate_pe : (N,) array
+        :math:`q_{est}` of the module docstring, pe.
     computed : (N,) bool array
-        Within ``max_distance_m``, or beyond it with the bound above the
-        threshold and within the reach of order 1.
+        Within ``max_distance_m``, or beyond it with the estimate at or above
+        the threshold and within the reach of order 1.
     extended : (N,) bool array
         The latter.
     max_distance_m : float
         The distance limit, m.
     """
     distance_m: np.ndarray
-    bound_pe: np.ndarray
+    estimate_pe: np.ndarray
     computed: np.ndarray
     extended: np.ndarray
     max_distance_m: float
@@ -1211,7 +1010,7 @@ def emitted_photons(elements: SpectralLightElements, *, tables: dict, spectral_c
 
     Example
     -------
-    About 250 photons per cm of a track of :math:`\beta = 1` over 350-600 nm:
+    About 250 photons per cm of a track of :math:`\beta = 1` over the 350-610 nm of the kernel:
 
     >>> import lighthit as lh
     >>> from lighthit.direct_ring import example_kernel
@@ -1262,15 +1061,20 @@ def order1_reach_m(kernel: TransportKernel, algorithm: str, max_distance_m: floa
 
 def select_oms(kernel: TransportKernel, prepared: PromptSource, config: PromptConfig, *,
                tables: dict, oms: PromptOMs) -> OMSelection:
-    r"""The OMs within ``max_distance_m`` of the source, and those beyond it whose bound reaches the threshold (step 3).
+    r"""The OMs within ``max_distance_m`` of the source, and those beyond it whose estimate reaches the threshold (step 3).
 
     .. math::
-        q_{max} = 10\, N_{em}\, A_{OM}\, \max_x |A(x)|\, \max_b\eta_b\,
+        q_{est} = 10\, N_{em}\, A_{OM}\, \max_x |A(x)|\, \max_b\eta_b\,
         \frac{e^{-\min_b\mu_{a,b}\, d}}{4\pi d^2} .
 
     With the default ``max_distance_m`` (the radial range of the kernel,
-    which orders 0 and 1 do not read) an OM beyond it whose bound reaches
-    the threshold is computed up to :func:`order1_reach_m`.
+    which orders 0 and 1 do not read) an OM beyond it whose estimate
+    reaches the threshold is computed up to :func:`order1_reach_m`.
+
+    Notes
+    -----
+    :math:`q_{est}` is a heuristic (:data:`BOUND_SAFETY`): the isotropic
+    light of a point bounds neither a cone nor a long track.
 
     Parameters
     ----------
@@ -1289,8 +1093,8 @@ def select_oms(kernel: TransportKernel, prepared: PromptSource, config: PromptCo
     Raises
     ------
     ValueError
-        An OM beyond the reach has a bound at or above the threshold, or a
-        computed OM is closer than ``min_distance_m`` to an element.
+        An OM beyond the reach has an estimate at or above the threshold, or
+        a computed OM is closer than ``min_distance_m`` to an element.
 
     Example
     -------
@@ -1316,17 +1120,17 @@ def select_oms(kernel: TransportKernel, prepared: PromptSource, config: PromptCo
         length=np.ascontiguousarray(segments.length_m, float))
     computed = distance_m <= max_distance_m
 
-    # the bound q_max
+    # the estimate q_est
     emitted = emitted_photons(prepared.elements, tables=tables, spectral_cone=prepared.spectral_cone)
     peak_acceptance = float(np.max(np.abs(np.asarray(
         kernel.detector.angular_acceptance(np.linspace(-1, 1, ACCEPTANCE_SAMPLES)), float))))
     far_m = np.maximum(distance_m, TINY_DISTANCE_M)
-    bound_pe = (BOUND_SAFETY * max(emitted, 0.0) * oms.areas_m2 * peak_acceptance
-                * float(np.max(tables["efficiency"]))
-                * np.exp(-float(np.min(tables["mua"])) * far_m) / (4 * np.pi * far_m ** 2))
+    estimate_pe = (BOUND_SAFETY * max(emitted, 0.0) * oms.areas_m2 * peak_acceptance
+                   * float(np.max(tables["efficiency"]))
+                   * np.exp(-float(np.min(tables["mua"])) * far_m) / (4 * np.pi * far_m ** 2))
 
     # beyond the limit: computed up to the reach of order 1, or refused
-    unsafe = (~computed) & (bound_pe >= oms.threshold_pe)
+    unsafe = (~computed) & (estimate_pe >= oms.threshold_pe)
     extended = np.zeros(len(distance_m), bool)
     if np.any(unsafe) and config.max_distance_m is None:
         reach_m = order1_reach_m(kernel, prepared.algorithm, max_distance_m)
@@ -1335,251 +1139,21 @@ def select_oms(kernel: TransportKernel, prepared: PromptSource, config: PromptCo
         unsafe = unsafe & ~extended
     if np.any(unsafe):
         raise ValueError(f"{int(unsafe.sum())} OMs beyond max_distance_m={max_distance_m:g} have a "
-                         "conservative estimate above threshold; increase max_distance_m")
+                         "light estimate above threshold; increase max_distance_m")
     too_close = computed & (distance_m < config.min_distance_m)
     if np.any(too_close):
         raise ValueError(f"{int(too_close.sum())} OMs are closer than min_distance_m="
                          f"{config.min_distance_m:g} m to the source")
-    return OMSelection(distance_m=distance_m, bound_pe=bound_pe, computed=computed, extended=extended,
+    return OMSelection(distance_m=distance_m, estimate_pe=estimate_pe, computed=computed, extended=extended,
                        max_distance_m=max_distance_m)
-
-
-# ---------------------------------------------------------------------------
-# 4. Order 0
-# ---------------------------------------------------------------------------
-
-def ballistic_backend() -> Callable:
-    """The closed form of order 0: :func:`lighthit.ballistic_fast.ballistic_directional_fast`, or the numpy one.
-
-    Returns
-    -------
-    callable
-        With the signature of :func:`lighthit.ballistic.ballistic_directional`.
-
-    Example
-    -------
-    >>> ballistic_backend().__name__
-    'ballistic_directional_fast'
-    """
-    if find_spec("numba") is not None:
-        try:
-            from .ballistic_fast import ballistic_directional_fast
-            return ballistic_directional_fast
-        except ImportError:  # pragma: no cover
-            pass
-    return ballistic_directional  # pragma: no cover
-
-
-def ballistic_fields(prepared: PromptSource, tables: dict) -> Callable:
-    r"""The photons of every element and its cone on one wavelength node, for order 0 (step 4).
-
-    The photons per nm of an element at :math:`\lambda_b` are
-
-    .. math::
-        \frac{c_0}{\lambda_b^2} + \frac{c_2}{\lambda_b^2 n_b^2}
-        \quad\text{(elements)}, \qquad
-        \frac{c_0}{\lambda_b^2}\Big(1 - \frac{1}{\beta^2 n_b^2}\Big)
-        \quad\text{(a track)},
-
-    (field 0 minus field 2 over :math:`n_b^2`). A spectral cone keeps the
-    elements above threshold at :math:`n_b` and opens at :math:`n_b`; a
-    frozen cone opens at the reference index.
-
-    Parameters
-    ----------
-    prepared : PromptSource
-    tables : dict
-        :func:`spectral_tables`.
-
-    Returns
-    -------
-    callable
-        ``field(b)`` gives ``(elements, cone_cosine)`` of node ``b``, or None
-        when no element emits there.
-
-    Example
-    -------
-    >>> import lighthit as lh
-    >>> from lighthit.direct_ring import example_kernel
-    >>> kernel = example_kernel([[3.0, 0.0, 0.0], [0.0, 400.0, 0.0]])
-    >>> tables = spectral_tables(kernel)
-    >>> oms = PromptOMs.of(kernel)
-    >>> track = lh.CherenkovTrack.centered([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], 10.0)
-    >>> prepared = prepare_source(kernel, track, PromptConfig(), tables=tables, positions_m=oms.positions_m)
-    >>> photons, cone_cosine = ballistic_fields(prepared, tables)(0)
-    >>> len(photons.photons), round(float(cone_cosine[0]), 4)
-    (40, 0.7407)
-    """
-    elements = prepared.elements
-    if prepared.spectral_cone:
-        def spectral(band: int):
-            phase = float(tables["phase_index"][band])
-            emitting = elements.beta * phase > 1
-            if not np.any(emitting):
-                return None
-            subset = elements if np.all(emitting) else elements.subset(emitting)
-            field0 = subset.field(0, phase_index=phase)
-            field2 = subset.field(2, phase_index=phase)
-            s0 = 1.0 / tables["wavelength_nm"][band] ** 2
-            s2 = s0 / phase ** 2
-            return (replace(field0, photons=np.ascontiguousarray(s0 * field0.photons - s2 * field2.photons)),
-                    field0.cone_cosine)
-        return spectral
-    field0 = elements.field(0)
-    field2 = elements.field(2)
-    if isinstance(prepared.source, CherenkovTrack):
-        beta = float(prepared.source.beta)
-        factor = (1.0 / tables["wavelength_nm"] ** 2
-                  * (1.0 - 1.0 / (beta ** 2 * tables["phase_index"] ** 2)))
-
-        def track(band: int):
-            return replace(field0, photons=np.ascontiguousarray(factor[band] * field0.photons)), field0.cone_cosine
-        return track
-
-    def frozen(band: int):
-        s0 = 1.0 / tables["wavelength_nm"][band] ** 2
-        s2 = 1.0 / (tables["wavelength_nm"][band] ** 2 * tables["phase_index"][band] ** 2)
-        return (replace(field0, photons=np.ascontiguousarray(s0 * field0.photons - s2 * field2.photons)),
-                field0.cone_cosine)
-    return frozen
-
-
-def order0_charge(kernel: TransportKernel, prepared: PromptSource, config: PromptConfig, *, tables: dict,
-                  oms: PromptOMs, work: np.ndarray, alpha: np.ndarray) -> np.ndarray:
-    r"""Order 0 of the OMs ``work`` at all times, pe (step 4).
-
-    .. math::
-        q_0 = A_{OM} \sum_b w_b\,\eta_b\, \Phi_{0,b},
-
-    with :math:`\Phi_{0,b}` of :func:`lighthit.ballistic.ballistic_directional`
-    on the photons of :func:`ballistic_fields`. Zero with
-    ``ballistic_method="external"``.
-
-    Parameters
-    ----------
-    kernel : lighthit.transport.TransportKernel
-    prepared : PromptSource
-    config : PromptConfig
-    tables : dict
-        :func:`spectral_tables`.
-    oms : PromptOMs
-    work : (W,) int array
-        OMs to compute.
-    alpha : (L + 1,) array
-        Legendre coefficients of the acceptance.
-
-    Returns
-    -------
-    (N,) array
-        :math:`q_0`, pe; 0 outside ``work``.
-
-    Notes
-    -----
-    ``tests/test_prompt.py`` checks it against the closed form of a track.
-
-    Example
-    -------
-    >>> import lighthit as lh
-    >>> from lighthit.direct_ring import example_kernel
-    >>> kernel = example_kernel([[3.0, 0.0, 0.0], [0.0, 400.0, 0.0]])
-    >>> tables = spectral_tables(kernel)
-    >>> oms = PromptOMs.of(kernel)
-    >>> track = lh.CherenkovTrack.centered([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], 10.0)
-    >>> prepared = prepare_source(kernel, track, PromptConfig(), tables=tables, positions_m=oms.positions_m)
-    >>> alpha = kernel.acceptance()["alpha"]
-    >>> charge = order0_charge(kernel, prepared, PromptConfig(), tables=tables, oms=oms, work=np.array([0]),
-    ...                        alpha=alpha)
-    >>> bool(charge[0] > 0), float(charge[1])
-    (True, 0.0)
-    """
-    charge = np.zeros(len(oms.positions_m))
-    if config.ballistic_method != "quadrature" or not len(work):
-        return charge
-    ballistic = ballistic_backend()
-    field = ballistic_fields(prepared, tables)
-    for band in range(len(tables["wavelength_nm"])):
-        detector_scale = tables["weight_nm"][band] * oms.areas_m2[work] * tables["efficiency"][band]
-        emitting = field(band)
-        if emitting is None:
-            continue
-        photons, cone_cosine = emitting
-        medium = kernel.medium.band(float(tables["wavelength_nm"][band]))
-        fluence, _ = ballistic(elements=photons, receivers=oms.positions_m[work], look_directions=oms.looks[work],
-                               medium=medium, cone_cosine=cone_cosine, alpha=alpha)
-        charge[work] += detector_scale * fluence
-    return charge
-
-
-def order0_bins(kernel: TransportKernel, prepared: PromptSource, config: PromptConfig, *, tables: dict,
-                oms: PromptOMs, indices: np.ndarray, alpha: np.ndarray) -> np.ndarray:
-    """Order 0 of the OMs ``indices`` in the time bins, pe (step 7).
-
-    The same sum as :func:`order0_charge`, binned from the clock origin of
-    every OM; light outside the window stays out of the bins.
-
-    Parameters
-    ----------
-    kernel : lighthit.transport.TransportKernel
-    prepared : PromptSource
-    config : PromptConfig
-    tables : dict
-        :func:`spectral_tables`.
-    oms : PromptOMs
-    indices : (I,) int array
-        OMs to bin.
-    alpha : (L + 1,) array
-        Legendre coefficients of the acceptance.
-
-    Returns
-    -------
-    (N, E - 1) array
-        pe; 0 outside ``indices``.
-
-    Example
-    -------
-    The window of the kernel holds the whole order 0 of the near OM:
-
-    >>> import lighthit as lh
-    >>> from lighthit.direct_ring import example_kernel
-    >>> kernel = example_kernel([[3.0, 0.0, 0.0], [0.0, 400.0, 0.0]])
-    >>> tables = spectral_tables(kernel)
-    >>> oms = PromptOMs.of(kernel)
-    >>> track = lh.CherenkovTrack.centered([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], 10.0)
-    >>> prepared = prepare_source(kernel, track, PromptConfig(), tables=tables, positions_m=oms.positions_m)
-    >>> alpha = kernel.acceptance()["alpha"]
-    >>> settings = PromptConfig()
-    >>> bins = order0_bins(kernel, prepared, settings, tables=tables, oms=oms, indices=np.array([0]), alpha=alpha)
-    >>> charge = order0_charge(kernel, prepared, settings, tables=tables, oms=oms, work=np.array([0]), alpha=alpha)
-    >>> bool(np.isclose(bins[0].sum(), charge[0], rtol=1e-9))
-    True
-    """
-    bins = np.zeros((len(oms.positions_m), len(oms.edges_ns) - 1))
-    if config.ballistic_method != "quadrature" or not len(indices):
-        return bins
-    ballistic = ballistic_backend()
-    field = ballistic_fields(prepared, tables)
-    for band in range(len(tables["wavelength_nm"])):
-        detector_scale = tables["weight_nm"][band] * oms.areas_m2[indices] * tables["efficiency"][band]
-        emitting = field(band)
-        if emitting is None:
-            continue
-        photons, cone_cosine = emitting
-        medium = kernel.medium.band(float(tables["wavelength_nm"][band]))
-        _, binned = ballistic(elements=photons, receivers=oms.positions_m[indices],
-                              look_directions=oms.looks[indices], medium=medium, cone_cosine=cone_cosine,
-                              alpha=alpha, time_origin_ns=prepared.origins_ns[indices],
-                              relative_edges_ns=oms.edges_ns)
-        bins[indices] += detector_scale[:, None] * binned
-    return bins
-
 
 # ---------------------------------------------------------------------------
 # 5. Order 1
 # ---------------------------------------------------------------------------
 
 def order1(*, algorithm: str, kernel: TransportKernel, elements: SpectralLightElements, segments: Segments,
-           positions: np.ndarray, looks: np.ndarray, areas: np.ndarray, origins: np.ndarray, work: np.ndarray,
-           tables: dict, polynomial: np.ndarray, edges: np.ndarray, config: PromptConfig,
+           positions_m: np.ndarray, looks: np.ndarray, areas_m2: np.ndarray, origins_ns: np.ndarray,
+           work: np.ndarray, tables: dict, polynomial: np.ndarray, edges_ns: np.ndarray, config: PromptConfig,
            order0_charge: np.ndarray, coarse_only: bool = False,
            selection_extra_charge: np.ndarray | None = None, compute_bins: bool = True,
            reuse_geometry: bool = False) -> Order1Result:
@@ -1601,11 +1175,13 @@ def order1(*, algorithm: str, kernel: TransportKernel, elements: SpectralLightEl
         The elements, with the cone they emit on.
     segments : Segments
         Their segments.
-    positions, looks : (N, 3) arrays
-        OM centres (m) and unit looks.
-    areas : (N,) array
+    positions_m : (N, 3) array
+        OM centres, m.
+    looks : (N, 3) array
+        Unit looks of the OMs.
+    areas_m2 : (N,) array
         Collection areas, m\\ :sup:`2`.
-    origins : (N,) array
+    origins_ns : (N,) array
         Clock origins, ns.
     work : (W,) int array
         OMs to compute.
@@ -1613,7 +1189,7 @@ def order1(*, algorithm: str, kernel: TransportKernel, elements: SpectralLightEl
         :func:`spectral_tables`, or some of its nodes.
     polynomial : (K,) array
         :func:`acceptance_polynomial`.
-    edges : (E,) array
+    edges_ns : (E,) array
         Bin edges from the origins, ns.
     config : PromptConfig
     order0_charge : (N,) array
@@ -1632,526 +1208,50 @@ def order1(*, algorithm: str, kernel: TransportKernel, elements: SpectralLightEl
     lighthit.receiver_segment.Order1Result
         Charge (N,) and bins (N, E - 1) in pe, metadata.
 
+    Notes
+    -----
+    ``tests/test_prompt.py`` compares both algorithms with the ring of a
+    point element of :mod:`lighthit.prompt_reference`.
+
     Example
     -------
-    ``tests/test_prompt.py`` compares it with :mod:`lighthit.prompt_reference`.
+    A track of 10 m, 3 m from the OM, with both algorithms; on the coarse
+    tables of the example they differ by 3 %:
+
+    >>> import lighthit as lh
+    >>> from lighthit.examples.glass_tables import example_glass_kernel
+    >>> kernel = example_glass_kernel([[3.0, 0.0, 0.0]])
+    >>> tables = spectral_tables(kernel)
+    >>> oms = PromptOMs.of(kernel)
+    >>> track = lh.CherenkovTrack.centered([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], 10.0)
+    >>> prepared = prepare_source(kernel, track, PromptConfig(), tables=tables, positions_m=oms.positions_m)
+    >>> charge = {}
+    >>> for algorithm in ("segment", "grouped"):
+    ...     result = order1(algorithm=algorithm, kernel=kernel, elements=prepared.elements,
+    ...                     segments=Segments.of_elements(prepared.elements), positions_m=oms.positions_m,
+    ...                     looks=oms.looks, areas_m2=oms.areas_m2, origins_ns=prepared.origins_ns,
+    ...                     work=np.array([0]), tables=tables,
+    ...                     polynomial=acceptance_polynomial(kernel.acceptance()["alpha"]), edges_ns=oms.edges_ns,
+    ...                     config=PromptConfig(screen=False), order0_charge=np.zeros(1))
+    ...     charge[algorithm] = float(result.charge[0])
+    >>> round(charge["segment"], 3), round(charge["grouped"], 3)
+    (8.0, 7.769)
     """
     if algorithm == "segment":
         from .receiver_segment import segment_order1
         if coarse_only:
             raise ValueError("first-entry segment uses its prepared analytic path fold")
-        return segment_order1(kernel=kernel, segments=segments, positions=positions, looks=looks, areas=areas,
-                              origins=origins, work=work, tables=tables, polynomial=polynomial, edges=edges,
-                              config=config, compute_bins=compute_bins)
+        return segment_order1(kernel=kernel, segments=segments, positions=positions_m, looks=looks,
+                              areas=areas_m2, origins=origins_ns, work=work, tables=tables, polynomial=polynomial,
+                              edges=edges_ns, config=config, compute_bins=compute_bins)
     if algorithm != "grouped":
         raise ValueError("first-entry Q1 supports grouped and segment quadratures")
     from .receiver_prompt import grouped_order1
-    return grouped_order1(kernel=kernel, elements=elements, segments=segments, positions=positions, looks=looks,
-                          areas=areas, origins=origins, work=work, tables=tables, polynomial=polynomial,
-                          edges=edges, config=config, order0_charge=order0_charge, coarse_only=coarse_only,
-                          selection_extra_charge=selection_extra_charge, reuse_geometry=reuse_geometry)
-
-
-@dataclass(frozen=True)
-class BandUnit:
-    """Bands whose order 1 is computed together, and the elements that emit in them (step 5).
-
-    Attributes
-    ----------
-    bands : list of int
-        The wavelength nodes.
-    valid : (N,) bool array
-        The elements of the unit.
-    cone_index : float
-        Phase index of the frozen cone of the unit.
-    fused : bool
-        The shared unit of the elements above threshold in every band.
-    tables : dict
-        :func:`spectral_tables` on ``bands``.
-    """
-    bands: list
-    valid: np.ndarray
-    cone_index: float
-    fused: bool
-    tables: dict
-
-
-def band_units(tables: dict, band_valid: list, *, fuse: bool) -> list[BandUnit]:
-    r"""Bands computed together and the elements of each (step 5).
-
-    Without fusion every band :math:`b` is a unit of its elements, the cone
-    at :math:`n_b`. With fusion the first unit holds the elements above
-    threshold in every band, the cone at
-
-    .. math::
-        \bar n = \frac{\sum_b s_{0,b}\, n_b}{\sum_b s_{0,b}},
-
-    and every band keeps a unit of its other elements.
-
-    Parameters
-    ----------
-    tables : dict
-        :func:`spectral_tables`.
-    band_valid : list of (N,) bool arrays
-        The elements above threshold in every band.
-    fuse : bool
-        One shared unit.
-
-    Returns
-    -------
-    list of BandUnit
-        The shared unit first.
-
-    Example
-    -------
-    >>> tables = dict(wavelength_nm=np.array([400.0, 500.0]), phase_index=np.array([1.35, 1.34]),
-    ...               s0w=np.array([1.0, 1.0]))
-    >>> units = band_units(tables, [np.array([True, True]), np.array([True, False])], fuse=True)
-    >>> [unit.bands for unit in units], units[0].valid.tolist(), round(units[0].cone_index, 3)
-    ([[0, 1], [0], [1]], [True, False], 1.345)
-    """
-    phase = np.asarray(tables["phase_index"], float)
-    single = [BandUnit(bands=[band], valid=band_valid[band], cone_index=float(phase[band]), fused=False,
-                       tables={key: value[band:band + 1] for key, value in tables.items()})
-              for band in range(len(tables["wavelength_nm"]))]
-    if not fuse:
-        return single
-    everywhere = np.logical_and.reduce(band_valid)
-    weight = np.asarray(tables["s0w"], float)
-    fused = BandUnit(bands=list(range(len(tables["wavelength_nm"]))), valid=everywhere,
-                     cone_index=float(np.sum(weight * phase) / np.sum(weight)), fused=True, tables=tables)
-    return [fused] + [replace(unit, valid=unit.valid & ~everywhere) for unit in single]
-
-
-@dataclass(frozen=True)
-class SpectralUnit:
-    """Bands whose order 1 is computed together, with their elements (step 5).
-
-    Attributes
-    ----------
-    bands : list of int
-        The wavelength nodes.
-    fused : bool
-        The shared unit of ``fuse_bands``.
-    elements : lighthit.sources.SpectralLightElements
-        The elements of the unit, with the cone frozen at ``cone_index``.
-    segments : Segments
-        Their segments.
-    tables : dict
-        :func:`spectral_tables` on ``bands``.
-    config : PromptConfig
-        Its settings: the fused faces and rings, the batch tolerance of its
-        bands.
-    """
-    bands: list
-    fused: bool
-    elements: SpectralLightElements
-    segments: Segments
-    tables: dict
-    config: PromptConfig
-
-    @property
-    def label(self) -> int | list[int]:
-        """The bands of a fused unit, the band of another."""
-        return self.bands if self.fused else self.bands[0]
-
-
-@dataclass(frozen=True)
-class SpectralUnits:
-    """The units of a spectral cone (step 5).
-
-    Attributes
-    ----------
-    units : list of SpectralUnit
-        Units with at least one element.
-    fused : dict or None
-        Faces, rings, cone index and elements of the shared unit
-        (``order1_fused_bands`` of the metadata).
-    """
-    units: list
-    fused: dict | None
-
-
-def spectral_units(prepared: PromptSource, config: PromptConfig, *, tables: dict) -> SpectralUnits:
-    r"""Split the elements of a spectral cone into units with one frozen cone each (step 5).
-
-    The units of :func:`band_units`, with ``fuse_bands`` for the grouped
-    algorithm of elements (not of a track); band :math:`b` holds the
-    elements with :math:`\beta n_b > 1`. The fused unit takes the fused
-    faces and rings. The batch tolerance is shared among the bands.
-
-    Parameters
-    ----------
-    prepared : PromptSource
-    config : PromptConfig
-    tables : dict
-        :func:`spectral_tables`.
-
-    Returns
-    -------
-    SpectralUnits
-
-    Example
-    -------
-    ``tests/test_receiver_prompt.py`` runs fused and per-band units.
-    """
-    elements = prepared.elements
-    bands = len(tables["wavelength_nm"])
-    band_config = replace(config, batch_charge_tolerance_pe=config.batch_charge_tolerance_pe / bands)
-    fuse = (config.fuse_bands and prepared.algorithm == "grouped"
-            and not isinstance(prepared.source, CherenkovTrack))
-    band_valid = [elements.beta * phase > 1 for phase in tables["phase_index"]]
-    raw = band_units(tables, band_valid, fuse=fuse)
-
-    units = []
-    for unit in raw:
-        if not np.any(unit.valid):
-            continue
-        subset = elements if np.all(unit.valid) else elements.subset(unit.valid)
-        subset = replace(subset, reference_phase_index=unit.cone_index, cone_model="frozen")
-        if isinstance(prepared.source, CherenkovTrack):
-            segments = Segments.of_track(replace(prepared.source, reference_phase_index=unit.cone_index))
-        else:
-            segments = Segments.of_elements(subset)
-        unit_config = band_config
-        if unit.fused:
-            unit_config = replace(band_config, pixel_face=int(config.fused_pixel_face),
-                                  ring_nodes=int(config.fused_ring_nodes),
-                                  batch_charge_tolerance_pe=(config.batch_charge_tolerance_pe
-                                                             * len(unit.bands) / bands))
-        units.append(SpectralUnit(bands=unit.bands, fused=unit.fused, elements=subset, segments=segments,
-                                  tables=unit.tables, config=unit_config))
-    fused = ({"pixel_face": int(config.fused_pixel_face), "ring_nodes": int(config.fused_ring_nodes),
-              "cone_phase_index": raw[0].cone_index,
-              "fused_elements": int(np.count_nonzero(raw[0].valid))} if fuse else None)
-    return SpectralUnits(units=units, fused=fused)
-
-
-@dataclass
-class Order1Screen:
-    r"""The coarse order 1 of the screen and the OMs it selects (steps 5a-b).
-
-    Attributes
-    ----------
-    coarse_pe : (N,) array
-        :math:`\tilde q_1` summed over the units, pe.
-    base_pe : (N,) array
-        :math:`q_0 + q_e`, pe.
-    work : (W,) int array
-        The computed OMs.
-    fine : (F,) int array
-        The OMs selected for the fine pass.
-    margin : float
-        :math:`m`.
-    tolerance_pe : float
-        :math:`\epsilon`, pe.
-    threshold_pe : float
-        :math:`T`, pe.
-    omission : (N, 2) array
-        Skipped batches and their charge (0: no batch is skipped).
-    timings : dict
-        s.
-    """
-    coarse_pe: np.ndarray
-    base_pe: np.ndarray
-    work: np.ndarray
-    fine: np.ndarray
-    margin: float
-    tolerance_pe: float
-    threshold_pe: float
-    omission: np.ndarray
-    timings: dict
-
-
-def screen_units(kernel: TransportKernel, units: list, *, prepared: PromptSource, oms: PromptOMs,
-                 work: np.ndarray, polynomial: np.ndarray, order0_pe: np.ndarray,
-                 config: PromptConfig) -> Order1Screen:
-    r"""The coarse order 1 of every unit and the OMs of the fine pass (steps 5a-b).
-
-    .. math::
-        \tilde q_1 = \sum_{units} \tilde q_{1,u}, \qquad
-        \text{fine:}\quad q_0 + q_e + m\max(\tilde q_1 + \epsilon, 0) \ge T .
-
-    Parameters
-    ----------
-    kernel : lighthit.transport.TransportKernel
-    units : list of SpectralUnit
-    prepared : PromptSource
-        Clock origins.
-    oms : PromptOMs
-    work : (W,) int array
-        The computed OMs.
-    polynomial : (K,) array
-        :func:`acceptance_polynomial`.
-    order0_pe : (N,) array
-        :math:`q_0`, pe.
-    config : PromptConfig
-        ``screen_margin``, ``batch_charge_tolerance_pe``.
-
-    Returns
-    -------
-    Order1Screen
-
-    Example
-    -------
-    ``tests/test_prompt.py`` checks that no OM with the bound above the
-    threshold is dropped.
-    """
-    coarse_pe = np.zeros(len(oms.positions_m))
-    omission = np.zeros((len(oms.positions_m), 2))
-    timings = {}
-    for unit in units:
-        result = order1(algorithm=prepared.algorithm, kernel=kernel, elements=unit.elements,
-                        segments=unit.segments, positions=oms.positions_m, looks=oms.looks,
-                        areas=oms.areas_m2, origins=prepared.origins_ns, work=work, tables=unit.tables,
-                        polynomial=polynomial, edges=oms.edges_ns, config=unit.config,
-                        order0_charge=order0_pe, coarse_only=True)
-        coarse_pe += result.charge
-        omission += result.metadata.pop("order1_batch_omission", 0.)
-        for key, value in result.metadata["timings"].items():
-            timings[key] = timings.get(key, 0.0) + value
-    base_pe = order0_pe + oms.extra_pe
-    tolerance_pe = config.batch_charge_tolerance_pe
-    fine = work[(base_pe[work] + config.screen_margin * np.maximum(coarse_pe[work] + tolerance_pe, 0.0))
-                >= oms.threshold_pe]
-    return Order1Screen(coarse_pe=coarse_pe, base_pe=base_pe, work=work, fine=fine,
-                        margin=config.screen_margin, tolerance_pe=tolerance_pe,
-                        threshold_pe=oms.threshold_pe, omission=omission, timings=timings)
-
-
-@dataclass
-class Order1Charges:
-    """Order 1 at every OM with its levels and record (step 5).
-
-    Attributes
-    ----------
-    charge_pe : (N,) array
-        :math:`q_1` (fine) or :math:`\\tilde q_1` (screen only), pe.
-    bins_pe : (N, E - 1) array
-        Bins of the fine OMs, pe.
-    level : (N,) int8 array
-        ``order1_level``: 0 not computed, 1 screen only, 2 fine.
-    metadata : dict
-        Per-unit numerics, the screen record, ``order1_batch_omission``.
-    timings : dict
-        s.
-    screen : Order1Screen or None
-        The screen of a spectral cone.
-    """
-    charge_pe: np.ndarray
-    bins_pe: np.ndarray
-    level: np.ndarray
-    metadata: dict
-    timings: dict
-    screen: Order1Screen | None = None
-
-
-def add_timings(total: dict, timings: dict) -> None:
-    """Add the run times ``timings`` into ``total``, key by key.
-
-    Parameters
-    ----------
-    total, timings : dict of float
-        s.
-
-    Example
-    -------
-    >>> total = {"a": 1.0}
-    >>> add_timings(total, {"a": 0.5, "b": 2.0})
-    >>> total
-    {'a': 1.5, 'b': 2.0}
-    """
-    for key, value in timings.items():
-        total[key] = total.get(key, 0.0) + value
-
-
-def fine_units(kernel: TransportKernel, units: list, *, prepared: PromptSource, oms: PromptOMs,
-               targets: np.ndarray, polynomial: np.ndarray, order0_pe: np.ndarray) -> Iterator[Order1Result]:
-    """Charge and bins of every unit at the OMs ``targets``, without screen (step 5c).
-
-    Parameters
-    ----------
-    kernel : lighthit.transport.TransportKernel
-    units : list of SpectralUnit
-    prepared : PromptSource
-        Algorithm and clock origins.
-    oms : PromptOMs
-    targets : (F,) int array
-        The OMs.
-    polynomial : (K,) array
-        :func:`acceptance_polynomial`.
-    order0_pe : (N,) array
-        :math:`q_0`, pe.
-
-    Yields
-    ------
-    lighthit.receiver_segment.Order1Result
-        One per unit, computed when it is asked for (the bins of all
-        units together would hold many copies of the bin table).
-
-    Example
-    -------
-    ``tests/test_receiver_prompt.py`` runs spectral units.
-    """
-    for unit in units:
-        yield order1(algorithm=prepared.algorithm, kernel=kernel, elements=unit.elements, segments=unit.segments,
-                     positions=oms.positions_m, looks=oms.looks, areas=oms.areas_m2, origins=prepared.origins_ns,
-                     work=targets, tables=unit.tables, polynomial=polynomial, edges=oms.edges_ns,
-                     config=replace(unit.config, screen=False), order0_charge=order0_pe)
-
-
-def spectral_order1(kernel: TransportKernel, prepared: PromptSource, config: PromptConfig, *, tables: dict,
-                    oms: PromptOMs, work: np.ndarray, polynomial: np.ndarray, order0_pe: np.ndarray,
-                    screened: bool) -> Order1Charges:
-    r"""Order 1 of a spectral cone: units, screen, fine pass and its check (steps 5a-d).
-
-    Parameters
-    ----------
-    kernel : lighthit.transport.TransportKernel
-    prepared : PromptSource
-    config : PromptConfig
-    tables : dict
-        :func:`spectral_tables`.
-    oms : PromptOMs
-    work : (W,) int array
-        The computed OMs.
-    polynomial : (K,) array
-        :func:`acceptance_polynomial`.
-    order0_pe : (N,) array
-        :math:`q_0`, pe.
-    screened : bool
-        Run the screen (``selection_extra_charge`` given, grouped algorithm,
-        ``config.screen`` and a nonzero threshold).
-
-    Returns
-    -------
-    Order1Charges
-
-    Example
-    -------
-    ``tests/test_prompt.py`` runs it through :func:`transport_prompt`.
-    """
-    from .receiver_prompt import SCREEN_LEVEL, SMALLEST_SCREEN_RATIO, TINY_CHARGE, WIDENING_FACTOR
-    from .receiver_segment import FULL_LEVEL
-    count = len(oms.positions_m)
-    charge = np.zeros(count)
-    bins = np.zeros((count, len(oms.edges_ns) - 1))
-    level = np.zeros(count, dtype=np.int8)
-    omission = np.zeros((count, 2))
-    timings = {}
-    metadata = {"order1_spectral_cone": True, "order1_by_wavelength": []}
-    split = spectral_units(prepared, config, tables=tables)
-
-    # a-b. screen and selection
-    fine = work
-    screen = None
-    if screened:
-        screen = screen_units(kernel, split.units, prepared=prepared, oms=oms, work=work,
-                              polynomial=polynomial, order0_pe=order0_pe, config=config)
-        charge += screen.coarse_pe
-        omission += screen.omission
-        add_timings(timings, screen.timings)
-        level[work] = SCREEN_LEVEL
-        fine = screen.fine
-        metadata["order1_global_screen"] = {"enabled": True, "fine_modules": len(fine),
-                                            "coarse_only_modules": len(work) - len(fine),
-                                            "margin": config.screen_margin}
-        charge[fine] = 0.0
-        omission[fine] = 0.0
-
-    # c. fine pass
-    if len(fine):
-        for unit, result in zip(split.units, fine_units(kernel, split.units, prepared=prepared, oms=oms,
-                                                        targets=fine, polynomial=polynomial,
-                                                        order0_pe=order0_pe)):
-            unit_metadata = result.metadata
-            charge[fine] += result.charge[fine]
-            bins += result.bins
-            omission += unit_metadata.pop("order1_batch_omission", 0.)
-            unit_level = unit_metadata.pop("order1_level", None)
-            if unit_level is None:
-                unit_level = np.zeros(count, dtype=np.int8)
-                unit_level[fine] = FULL_LEVEL
-            level = np.maximum(level, unit_level)
-            add_timings(timings, unit_metadata.pop("timings"))
-            wavelength_nm = (tables["wavelength_nm"][unit.label].tolist() if unit.fused
-                             else float(tables["wavelength_nm"][unit.label]))
-            metadata["order1_by_wavelength"].append({"wavelength_nm": wavelength_nm, "fused_bands": unit.fused,
-                                                     "source_elements": len(unit.elements), **unit_metadata})
-
-    # d. check of the screen: widen the selection if the screen was too low
-    if screen is not None and len(fine):
-        ratio = screen.coarse_pe[fine] / np.maximum(charge[fine], TINY_CHARGE)
-        worst = float(np.min(ratio))
-        metadata["order1_global_screen"]["coarse_over_fine_ratio_min"] = worst
-        if worst * config.screen_margin < 1.0:
-            wider = WIDENING_FACTOR / max(worst, SMALLEST_SCREEN_RATIO)
-            widened = work[(level[work] == SCREEN_LEVEL)
-                           & (screen.base_pe[work] + wider * np.maximum(screen.coarse_pe[work] + screen.tolerance_pe,
-                                                                         0.0)
-                              >= oms.threshold_pe)]
-            if len(widened):
-                charge[widened] = 0.0
-                omission[widened] = 0.0
-                for result in fine_units(kernel, split.units, prepared=prepared, oms=oms, targets=widened,
-                                         polynomial=polynomial, order0_pe=order0_pe):
-                    charge[widened] += result.charge[widened]
-                    bins[widened] += result.bins[widened]
-                    omission += result.metadata.pop("order1_batch_omission", 0.)
-                    add_timings(timings, result.metadata.pop("timings"))
-                level[widened] = FULL_LEVEL
-            metadata["order1_global_screen"]["widened_modules"] = len(widened)
-            metadata["order1_global_screen"]["fine_modules"] = int((level == FULL_LEVEL).sum())
-            metadata["order1_global_screen"]["coarse_only_modules"] = int((level == SCREEN_LEVEL).sum())
-    metadata["order1_batch_omission"] = omission
-    metadata["order1_fused_bands"] = split.fused
-    return Order1Charges(charge_pe=charge, bins_pe=bins, level=level, metadata=metadata, timings=timings,
-                         screen=screen)
-
-
-def frozen_order1(kernel: TransportKernel, prepared: PromptSource, config: PromptConfig, *, tables: dict,
-                  oms: PromptOMs, work: np.ndarray, polynomial: np.ndarray,
-                  order0_pe: np.ndarray) -> Order1Charges:
-    """Order 1 of a cone frozen at the reference index: one call of :func:`order1` with all nodes (step 5).
-
-    Parameters
-    ----------
-    kernel : lighthit.transport.TransportKernel
-    prepared : PromptSource
-    config : PromptConfig
-    tables : dict
-        :func:`spectral_tables`.
-    oms : PromptOMs
-    work : (W,) int array
-        The computed OMs.
-    polynomial : (K,) array
-        :func:`acceptance_polynomial`.
-    order0_pe : (N,) array
-        :math:`q_0`, pe.
-
-    Returns
-    -------
-    Order1Charges
-
-    Example
-    -------
-    ``tests/test_prompt.py`` runs it through :func:`transport_prompt`.
-    """
-    from .receiver_segment import FULL_LEVEL
-    result = order1(algorithm=prepared.algorithm, kernel=kernel, elements=prepared.elements,
-                    segments=prepared.segments, positions=oms.positions_m, looks=oms.looks, areas=oms.areas_m2,
-                    origins=prepared.origins_ns, work=work, tables=tables, polynomial=polynomial,
-                    edges=oms.edges_ns, config=config, order0_charge=order0_pe,
-                    selection_extra_charge=oms.extra_pe)
-    metadata = result.metadata
-    timings = metadata.pop("timings")
-    level = metadata.pop("order1_level", None)
-    if level is None:
-        level = np.zeros(len(oms.positions_m), dtype=np.int8)
-        level[work] = FULL_LEVEL
-    return Order1Charges(charge_pe=result.charge, bins_pe=result.bins, level=np.asarray(level),
-                         metadata=metadata, timings=timings)
-
+    return grouped_order1(kernel=kernel, elements=elements, segments=segments, positions=positions_m,
+                          looks=looks, areas=areas_m2, origins=origins_ns, work=work, tables=tables,
+                          polynomial=polynomial, edges=edges_ns, config=config, order0_charge=order0_charge,
+                          coarse_only=coarse_only, selection_extra_charge=selection_extra_charge,
+                          reuse_geometry=reuse_geometry)
 
 # ---------------------------------------------------------------------------
 # The method
@@ -2186,11 +1286,27 @@ def transport_prompt(kernel: TransportKernel, source: object, config: PromptConf
     -------
     PromptTransportResponse
 
+    Notes
+    -----
+    ``tests/test_prompt.py`` and ``tests/test_receiver_prompt.py`` run
+    sources through it; ``notebooks/prompt.ipynb`` goes through the steps.
+
     Example
     -------
-    ``tests/test_receiver_prompt.py`` and ``tests/test_prompt.py`` run
-    sources through it; ``notebooks/prompt.ipynb`` goes through the steps.
+    A track of 10 m, 3 m from one OM and 400 m from the other:
+
+    >>> import lighthit as lh
+    >>> from lighthit.examples.glass_tables import example_glass_kernel
+    >>> kernel = example_glass_kernel([[3.0, 0.0, 0.0], [0.0, 400.0, 0.0]])
+    >>> track = lh.CherenkovTrack.centered([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], 10.0)
+    >>> response = transport_prompt(kernel, track)
+    >>> response.charge_orders_pe.round(3), response.computed, response.metadata["prompt_algorithm"]
+    (array([[58.802,  8.013],
+           [ 0.   ,  0.   ]]), array([ True, False]), 'segment')
     """
+    from .prompt_order0 import order0_bins, order0_charge
+    from .prompt_response import PromptTransportResponse, response_metadata
+    from .prompt_units import add_timings, frozen_order1, spectral_order1
     if find_spec("numba") is None:
         raise ImportError("transport_prompt requires the optional Numba accelerator; "
                           "install lighthit[accelerate]")
@@ -2276,111 +1392,13 @@ def transport_prompt(kernel: TransportKernel, source: object, config: PromptConf
     # 8. response
     metadata = response_metadata(kernel, prepared, config, tables=tables, acceptance=acceptance, oms=oms,
                                  selection=selection, charge=charge, bins=bins, active=active,
-                                 order1_result=order1_result,
-                                 options=dict(compute_bins_for_all=compute_bins_for_all,
-                                              selection_extra_charge=selection_extra_charge is not None,
-                                              compiled_before=compiled_before, timings=timings))
+                                 order1_result=order1_result, compute_bins_for_all=compute_bins_for_all,
+                                 extra_charge_given=selection_extra_charge is not None,
+                                 compiled_before=compiled_before, timings=timings)
     return PromptTransportResponse(detector=kernel.detector, relative_time_edges_ns=oms.edges_ns.copy(),
                                    time_origin_ns=prepared.origins_ns, charge_orders_pe=charge,
                                    bins_orders_pe=bins, active=active, computed=computed, method="prompt",
                                    metadata=metadata)
-
-
-def response_metadata(kernel: TransportKernel, prepared: PromptSource, config: PromptConfig, *, tables: dict,
-                      acceptance: dict, oms: PromptOMs, selection: OMSelection, charge: np.ndarray,
-                      bins: np.ndarray, active: np.ndarray, order1_result: Order1Charges,
-                      options: dict) -> dict:
-    """The record of a call of :func:`transport_prompt` (step 8).
-
-    Parameters
-    ----------
-    kernel : lighthit.transport.TransportKernel
-    prepared : PromptSource
-    config : PromptConfig
-    tables : dict
-        :func:`spectral_tables`.
-    acceptance : dict
-        ``kernel.acceptance()``.
-    oms : PromptOMs
-    selection : OMSelection
-    charge : (N, 2) array
-        Orders 0 and 1, pe.
-    bins : (N, E - 1, 2) array
-        pe.
-    active : (N,) bool array
-    order1_result : Order1Charges
-    options : dict
-        ``compute_bins_for_all``, ``selection_extra_charge`` (given or not),
-        ``compiled_before`` (:func:`jit_state`), ``timings``.
-
-    Returns
-    -------
-    dict
-
-    Example
-    -------
-    ``tests/test_receiver_prompt.py`` reads it.
-    """
-    order1_metadata = dict(order1_result.metadata)
-    omission = order1_metadata.pop("order1_batch_omission", np.zeros((len(oms.positions_m), 2)))
-    order1_metadata["order1_batch_screen"] = {
-        "tolerance_pe_per_om": config.batch_charge_tolerance_pe,
-        "skipped_batches_per_om": omission[:, 0].astype(int).tolist(),
-        "omitted_charge_estimate_pe_per_om": omission[:, 1].tolist(),
-        "scope": "no batch is skipped by the first-entry order 1; the tolerance widens the screen selection"}
-    units = order1_metadata.get("order1_by_wavelength") or [{}]
-    order1_metadata.setdefault("order1_backward_profile", units[0].get("order1_backward_profile"))
-    order1_metadata["order1_level"] = np.asarray(order1_result.level).tolist()
-    order1_metadata["order1_level_legend"] = LEVEL_LEGEND
-    elements = prepared.elements
-    window = bins.sum(axis=1)
-    outside = ~selection.computed
-    ballistic = ("not computed: order 0 supplied by the caller" if config.ballistic_method == "external" else
-                 "point-module quadrature: " + ballistic_backend().__module__ + "." + ballistic_backend().__name__)
-    return {
-        "computed_orders": [0, 1],
-        "order_ge2": "not computed",
-        "prompt_algorithm": prepared.algorithm,
-        "source_type": type(prepared.source).__name__,
-        "source_elements": len(elements),
-        "source_elements_original": prepared.original_elements,
-        "source_elements_dropped_at_spectral_threshold": prepared.original_elements - len(elements),
-        "source_coefficient_fraction_dropped": prepared.coefficient_fraction_dropped,
-        "reference_phase_index": float(elements.reference_phase_index),
-        "cherenkov_cone": ("wavelength-dependent medium phase index" if prepared.spectral_cone
-                           else "frozen at reference_phase_index (as the full path)"),
-        "medium": {"provenance": kernel.medium.provenance, "g": float(kernel.medium.g)},
-        "wavelength_nm": tables["wavelength_nm"].tolist(),
-        "wavelength_weight_nm": tables["weight_nm"].tolist(),
-        "scattering_per_m": tables["mus"].tolist(),
-        "absorption_per_m": tables["mua"].tolist(),
-        "group_index": tables["group_index"].tolist(),
-        "phase_index": tables["phase_index"].tolist(),
-        "detector": {"modules": len(kernel.detector), "provenance": kernel.detector.provenance,
-                     "acceptance_degree": int(acceptance["degree"]),
-                     "acceptance_alpha": np.asarray(acceptance["alpha"], float).tolist(),
-                     "acceptance_residual_above_degree": float(acceptance["residual_above_degree"])},
-        "prompt_config": asdict(config),
-        "threshold_pe": oms.threshold_pe,
-        "max_distance_m": selection.max_distance_m,
-        "computed_modules": int(selection.computed.sum()),
-        "active_modules": int(active.sum()),
-        "bins_for_all_computed_modules": bool(options["compute_bins_for_all"]),
-        "selection_extra_charge_used": options["selection_extra_charge"],
-        "omitted_beyond_max_distance": int(outside.sum()),
-        "computed_beyond_max_distance": int(selection.extended.sum()),
-        "omitted_conservative_bound_max_pe": (float(selection.bound_pe[outside].max()) if np.any(outside)
-                                              else 0.0),
-        "total_charge_pe": {"order0": float(charge[:, 0].sum()), "order1": float(charge[:, 1].sum())},
-        "window_charge_pe": {"order0": float(window[:, 0].sum()), "order1": float(window[:, 1].sum())},
-        "time_origin": prepared.time_origin,
-        "ballistic": ballistic,
-        "backend": "numba",
-        "threads": thread_count(),
-        "jit_warm_before_call": options["compiled_before"],
-        "timings": options["timings"],
-        **order1_metadata,
-    }
 
 
 def jit_state() -> dict:
@@ -2399,161 +1417,3 @@ def jit_state() -> dict:
     from . import _prompt_numba as kernels
     return {name: bool(getattr(getattr(kernels, name), "signatures", ()))
             for name in ("compress_subsegments", "finish_pencils")}
-
-
-# ---------------------------------------------------------------------------
-# Pencils
-# ---------------------------------------------------------------------------
-
-# compress takes 4.4 ms for the 478 pieces of notebooks/order1.ipynb (one thread, 2026-12-12):
-# NUMBA_NUM_THREADS=1 python scripts/time_order1.py
-def compress(elements: SpectralLightElements, *, cone_cosine: np.ndarray, config: PromptConfig,
-             parent_pixel_face: int | None = None) -> dict:
-    r"""The pencils of the elements: their rings binned by position cell and direction pixel.
-
-    Steps 1-4 of :mod:`lighthit._prompt_numba`: every element is cut into
-    pieces of at most :math:`\Delta/2` (:math:`\Delta` = ``config.cell_m``),
-    the ring of a piece is sampled at ``config.ring_nodes`` azimuths and the
-    nodes are summed into bins of a position cell and one of the
-    :math:`6F^2` pixels (:math:`F` = ``config.pixel_face``). The sub-segments,
-    sorted by cell, are cut into ranges of whole cells of about
-    :data:`COMPRESS_RANGE_NODES` ring nodes that run on :func:`thread_count`
-    threads; a pencil sums its nodes in the order of the elements whatever
-    the ranges.
-
-    Parameters
-    ----------
-    elements : lighthit.sources.SpectralLightElements
-        The elements.
-    cone_cosine : (N,) array
-        :math:`\cos\theta_c` of every element.
-    config : PromptConfig
-        ``cell_m``, ``pixel_face``, ``ring_nodes``.
-    parent_pixel_face : int, optional
-        Also sum the pencils into the parent pixels of this face, laid out by
-        :func:`lighthit._prompt_screen.pack_pencils`.
-
-    Returns
-    -------
-    dict
-        ``position`` (P, 3) m, ``direction`` (P, 3), ``w0``, ``w2`` (P,)
-        photons nm, ``time`` (P,) ns, ``major`` (P, 3), ``var_major``,
-        ``var_minor`` (P,) rad\ :sup:`2`, ``pos_cov`` (P, 6) m\ :sup:`2`;
-        ``ring_nodes_deposited`` without parents, the hierarchy with them.
-
-    Example
-    -------
-    >>> import lighthit as lh
-    >>> track = lh.CherenkovTrack.centered([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], 2.0, beta=1.0)
-    >>> elements = track.to_elements(step_m=0.5)
-    >>> pencils = compress(elements, cone_cosine=np.full(4, 1 / 1.35), config=PromptConfig())
-    >>> bool(np.isclose(pencils["w0"].sum(), elements.coefficient0.sum()))
-    True
-    """
-    from . import _prompt_numba as kernels
-    start_m = np.ascontiguousarray(elements.start_m, float)
-    direction = np.ascontiguousarray(elements.direction, float)
-    length_m = np.asarray(elements.length_m, float)
-    start_ns = np.asarray(elements.start_ns, float)
-    end_ns = np.asarray(elements.end_ns, float)
-    end_m = start_m + length_m[:, None] * np.asarray(elements.direction, float)
-
-    # the grid of cells around the elements
-    cell_m = float(config.cell_m)
-    piece_m = 0.5 * cell_m
-    low_m = np.minimum(start_m.min(axis=0), end_m.min(axis=0)) - cell_m
-    high_m = np.maximum(start_m.max(axis=0), end_m.max(axis=0)) + cell_m
-    dims = np.ceil((high_m - low_m) / cell_m).astype(np.int64) + 1
-    face = int(config.pixel_face)
-    if float(np.prod(dims.astype(float))) * (6 * face ** 2) >= LARGEST_PENCIL_KEY:
-        raise ValueError("cell grid too large for 64-bit pencil keys; increase cell_m")
-    coefficient0 = np.asarray(elements.coefficient0, float)
-    coefficient2 = np.asarray(elements.coefficient2, float)
-    cone_cosine = np.asarray(cone_cosine, float)
-    ring_nodes = int(config.ring_nodes)
-
-    # 1. sub-segments sorted by cell, cut into ranges of whole cells
-    pieces = kernels.subsegment_cells(start=start_m, direction=direction, length=length_m, start_ns=start_ns,
-                                      end_ns=end_ns, cell_m=cell_m, a_step=piece_m, origin_m=low_m, dims=dims)
-    order = np.argsort(pieces.cell, kind="stable")
-    cells, element, sub = pieces.cell[order], pieces.element[order], pieces.sub[order]
-    cuts = range_cuts(cells, per_range=max(1, COMPRESS_RANGE_NODES // ring_nodes))
-
-    # 2-4. pencils of every range
-    def run(index: int):
-        chosen = slice(cuts[index], cuts[index + 1])
-        nodes = (cuts[index + 1] - cuts[index]) * ring_nodes
-        hash_bits = int(min(HASH_BITS_MAX, max(HASH_BITS_MIN, np.ceil(np.log2(2 * nodes + 2)))))
-        binned = kernels.compress_subsegments(
-            start=start_m, direction=direction, length=length_m, coefficient0=coefficient0,
-            coefficient2=coefficient2, cone_cosine=cone_cosine, start_ns=start_ns, end_ns=end_ns, cell_m=cell_m,
-            face_pixels=face, ring_nodes=ring_nodes, a_step=piece_m, origin_m=low_m, dims=dims,
-            element=element[chosen], sub=sub[chosen], capacity=1 << hash_bits)
-        keys, moments = binned.keys, binned.moments
-        fine = kernels.finish_pencils(keys, moments, np.argsort(keys))
-        if parent_pixel_face is None:
-            return fine
-        coarse_keys = parent_keys(keys, face=face, parent_face=int(parent_pixel_face))
-        coarse = kernels.finish_pencils(coarse_keys, moments, np.lexsort((keys, coarse_keys)))
-        with_light = moments[:, 0] > 0
-        return RangePencils(fine=fine, coarse=coarse, fine_keys=np.sort(keys[with_light]),
-                            coarse_keys=np.unique(coarse_keys[with_light]))
-
-    ranges = len(cuts) - 1
-    if ranges == 0:
-        empty = kernels.finish_pencils(np.zeros(0, np.int64), np.zeros((0, kernels.N_PENCIL_MOMENTS)),
-                                       np.zeros(0, np.int64))
-        parts = [empty if parent_pixel_face is None
-                 else RangePencils(fine=empty, coarse=empty, fine_keys=np.zeros(0, np.int64),
-                                   coarse_keys=np.zeros(0, np.int64))]
-    elif ranges == 1:
-        parts = [run(0)]
-    else:
-        with ThreadPoolExecutor(max_workers=min(thread_count(), ranges)) as pool:
-            parts = list(pool.map(run, range(ranges)))
-    if parent_pixel_face is not None:
-        return pack_pencils(parts, face=face, parent_face=int(parent_pixel_face))
-    pencils = pencil_table(parts)
-    pieces_per_element = np.maximum(1, np.ceil(np.asarray(elements.length_m) / (0.5 * config.cell_m)))
-    pencils["ring_nodes_deposited"] = np.array(int(pieces_per_element.sum() * config.ring_nodes))
-    return pencils
-
-
-def range_cuts(cells: np.ndarray, *, per_range: int) -> list[int]:
-    """Cut a list of sub-segments sorted by cell into ranges of whole cells.
-
-    A range ends at the first cell boundary at or before ``per_range``
-    sub-segments from its start; a cell with more sub-segments than that is
-    a range of its own.
-
-    Parameters
-    ----------
-    cells : (S,) int array
-        Cell of every sub-segment, sorted.
-    per_range : int
-        Sub-segments of a range.
-
-    Returns
-    -------
-    list of int
-        Start of every range and the end of the last.
-
-    Example
-    -------
-    >>> range_cuts(np.array([0, 0, 1, 1, 1, 2]), per_range=3)
-    [0, 2, 5, 6]
-    """
-    runs = np.flatnonzero(np.r_[True, cells[1:] != cells[:-1]])
-    cuts = [0]
-    while cuts[-1] < len(cells):
-        target = cuts[-1] + per_range
-        if target >= len(cells):
-            cuts.append(len(cells))
-            break
-        cut = int(runs[np.searchsorted(runs, target, side="right") - 1])
-        if cut <= cuts[-1]:
-            # one cell holds more than a range: keep it whole
-            after = int(np.searchsorted(runs, cuts[-1], side="right"))
-            cut = int(runs[after]) if after < len(runs) else len(cells)
-        cuts.append(cut)
-    return cuts

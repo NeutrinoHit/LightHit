@@ -49,8 +49,8 @@ def first_scattering_charge_only(kernel,elements,*,config=None):
         segments=prompt.Segments.of_elements(source)
         single={key:value[lam:lam+1] for key,value in tables.items()}
         result=prompt.order1(algorithm='segment',kernel=kernel,elements=source,segments=segments,
-            positions=positions,looks=looks,areas=areas,origins=origins,work=work,tables=single,
-            polynomial=polynomial,edges=edges,config=settings,order0_charge=np.zeros(len(positions)),
+            positions_m=positions,looks=looks,areas_m2=areas,origins_ns=origins,work=work,tables=single,
+            polynomial=polynomial,edges_ns=edges,config=settings,order0_charge=np.zeros(len(positions)),
             compute_bins=False)
         values,bins,meta=result.charge,result.bins,result.metadata
         if meta.get('order1_segments_too_close',0):

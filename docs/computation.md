@@ -425,7 +425,7 @@ recomputes nothing (`RuntimeError` after 4 rounds).
 
 **Laser**: no selection; every OM in range is computed in full.
 
-**Threads of the grouped order 1**: `prompt.compress` cuts the sub-segments
+**Threads of the grouped order 1**: `prompt_pencils.compress` cuts the sub-segments
 of the elements into ranges of whole position cells and runs them on
 `prompt.thread_count()` threads (`NUMBA_NUM_THREADS`); a pencil sums its ring
 nodes in element order whatever the ranges, so the pencils do not depend on

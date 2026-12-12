@@ -21,7 +21,7 @@ symbol                 name in the code                 unit
 :math:`\mathbf x_0`    ``start``, element start         m
 :math:`\hat u`         ``direction`` of the element     1
 :math:`\ell`           ``length`` of the element        m
-:math:`c_0,\ c_2`      ``coefficient0``,                photons
+:math:`c_0,\ c_2`      ``coefficient0``,                photons nm
                        ``coefficient2``: light
                        :math:`c_0 + c_2/n^2`
 :math:`\cos\theta_c`   ``cone_cosine`` of the element   1
@@ -31,7 +31,7 @@ symbol                 name in the code                 unit
 :math:`\mathbf p,\ t`  centre and time of a             m, ns
                        sub-segment
 :math:`\hat s`         direction of a ring node         1
-:math:`w_0,\ w_2`      shares of :math:`c_0,\ c_2`      photons
+:math:`w_0,\ w_2`      shares of :math:`c_0,\ c_2`      photons nm
                        of a node
 :math:`\Delta`         ``cell_m``, cell size            m
 :math:`F`              ``face_pixels``, pixels along    1
@@ -88,7 +88,7 @@ Method
 nearest element; the route uses it to choose the OMs it computes.
 
 The pencils of one bin are summed in the order of the sub-segments listed,
-whatever the number of threads (``prompt.compress`` cuts the list into
+whatever the number of threads (:func:`lighthit.prompt_pencils.compress` cuts the list into
 ranges of whole cells). Settings and their measurements: ``PromptConfig``
 in :mod:`lighthit.prompt` and ``docs/route-speed.md``; the method in full:
 ``docs/order1.md``.
@@ -160,7 +160,7 @@ class Pencils(NamedTuple):
     direction : (P, 3) array
         Unit direction :math:`\\hat d`.
     w0, w2 : (P,) arrays
-        Light of the two Cherenkov fields, photons.
+        Light of the two Cherenkov fields, photons nm.
     time : (P,) array
         Mean emission time, ns.
     major : (P, 3) array
@@ -407,7 +407,7 @@ def subsegment_cells(start: np.ndarray, direction: np.ndarray, length: np.ndarra
 # 2-3. Ring nodes into bins
 # ---------------------------------------------------------------------------
 
-# prompt.compress (steps 1-4, this kernel among them) takes 4.8-5.0 ms for the 478 pieces of
+# prompt_pencils.compress (steps 1-4, this kernel among them) takes 4.8-5.0 ms for the 478 pieces of
 # notebooks/order1.ipynb (one thread, 2026-12-12, loaded machine):
 # NUMBA_NUM_THREADS=1 python scripts/time_order1.py
 @njit(cache=True, nogil=True)

@@ -70,7 +70,9 @@ receiver_*.py, _receiver_*.py (other)          first-entry (glass) tables of ord
 direct_ring.py, _direct_ring_numba.py,         order0 (docs/diagrams/order0.md): order 0
 _ring_strings_numba.py, _ring_light_numba.py,  at the OM sphere, the direct Cherenkov ring
 _spread_cone_numba.py                          of every step
-prompt.py, _prompt_numba.py, ballistic*.py     orders 0 and 1 in physical time
+prompt.py, prompt_order0.py, prompt_units.py,  orders 0 and 1 in physical time: steps,
+prompt_pencils.py, prompt_response.py,         order 0, units of spectral cones, pencils
+_prompt_numba.py, ballistic*.py                and parent pixels, the response
 emission_cells.py                              steps merged into cells
 axial_source.py, axial_fast.py, band_fold.py  order2 (docs/diagrams/order2.md): axial source
                                                of order >=2, band fold of its kernels

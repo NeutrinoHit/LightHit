@@ -41,7 +41,7 @@ def pencils_of_elements(position: np.ndarray, w0: np.ndarray, *, ax: Axes | None
     ----------
     position : (P, 3) array
         Mean emission points of the pencils, m (``"position"`` of
-        :func:`lighthit.prompt.compress`).
+        :func:`lighthit.prompt_pencils.compress`).
     w0 : (P,) array
         Light :math:`w_0` of the pencils, photons.
     ax : matplotlib axes, optional

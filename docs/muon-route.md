@@ -148,7 +148,7 @@ the steps (cProfile of the route before the batched atlas queries) 2051 s and 19
        (`muon/packet_skip.py`) stays below 1e-3 of the seed packets' charge.
        Rings are compressed into pencils by ranges of whole position cells,
        so a large shower packet needs about the memory of its final pencil
-       table (`prompt.compress`).
+       table (`prompt_pencils.compress`).
        With `first_source='axial'` (`route_config()` since 2026-11-27) order 1 keeps a
        packet only for the shower and hadronic (general) families whose root
        has at least `first_axial_family_GeV` = 1 GeV; every other secondary

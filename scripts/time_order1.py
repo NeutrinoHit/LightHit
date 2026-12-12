@@ -2,7 +2,7 @@
 
 The notebook cells are run without their figures; then, at the notebook OM,
 
-* ``prompt.compress``: steps 1-4 of the pencils (one range of cells, one thread);
+* ``prompt_pencils.compress``: steps 1-4 of the pencils (one range of cells, one thread);
 * ``FirstEntryAtlas.pencil_groups``: the groups;
 * ``FirstEntryAtlas.sum_groups``: their lookup into 79 bins of 1 ns;
 * ``SpectralFirstEntry.sum_groups``: the same groups on the band tables of the
@@ -26,7 +26,7 @@ from pathlib import Path
 import nbformat
 import numpy as np
 
-from lighthit.prompt import compress
+from lighthit.prompt_pencils import compress
 from lighthit.receiver_first_spectral import SpectralFirstEntry, SpectralFirstEntryConfig
 from lighthit.receiver_geometry import ReceiverGeometry, ReceiverGeometryConfig
 

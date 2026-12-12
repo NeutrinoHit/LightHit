@@ -40,6 +40,7 @@ def evaluate_secondary_first(kernel, full_source, packets, receiver_indices,
     unit-outer accumulation changes only summation order.
     """
     from .. import prompt
+    from ..prompt_units import band_units
 
     if full_source.cone_model != 'spectral':
         raise ValueError('secondary first requires spectral cones')
@@ -71,7 +72,7 @@ def evaluate_secondary_first(kernel, full_source, packets, receiver_indices,
     common_valid = full_source.beta * float(np.max(tables['phase_index'])) > 1.
     band_valid = [common_valid & (full_source.beta * phase > 1.) for phase in tables['phase_index']]
     denominators = [float(full_source.coefficient0[valid].sum()) for valid in band_valid]
-    units = prompt.band_units(tables, band_valid, fuse=fuse_bands)
+    units = band_units(tables, band_valid, fuse=fuse_bands)
     q = np.zeros(len(ids)); bins = np.zeros((len(ids), len(edges)-1))
     omissions = np.zeros((len(ids), 2)); details = []
     wavelength = [dict(wavelength_nm=float(wave), source_elements=int(valid.sum()),
@@ -113,8 +114,8 @@ def evaluate_secondary_first(kernel, full_source, packets, receiver_indices,
         token=part_packet[id(part)]
         kernel._first_entry_common_charge=packet_states.setdefault(token,np.zeros(len(ids)))
         result = prompt.order1(algorithm='grouped', kernel=kernel, elements=part, segments=segments,
-            positions=positions, looks=looks, areas=areas, origins=origins, work=targets,
-            tables=unit.tables, polynomial=polynomial, edges=edges, config=settings,
+            positions_m=positions, looks=looks, areas_m2=areas, origins_ns=origins, work=targets,
+            tables=unit.tables, polynomial=polynomial, edges_ns=edges, config=settings,
             order0_charge=np.zeros(len(ids)), reuse_geometry=True)
         qp, bp, metadata = result.charge, result.bins, result.metadata
         q[:] += qp; bins[:] += bp; omissions[:] += metadata.get('order1_batch_omission', 0.)

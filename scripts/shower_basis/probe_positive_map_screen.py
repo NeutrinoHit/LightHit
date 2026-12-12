@@ -67,13 +67,14 @@ def group_elements(source, cell_m=4., direction_step=.5,
 
 def original_ballistic(kernel, source):
     from lighthit import prompt
+    from lighthit.prompt_order0 import order0_charge
     config = prompt.PromptConfig()
     tables = prompt.spectral_tables(kernel)
     oms = prompt.PromptOMs.of(kernel)
     prepared = prompt.prepare_source(kernel, source, config, tables=tables, positions_m=oms.positions_m)
     alpha = np.ascontiguousarray(kernel.acceptance()['alpha'], float)
-    return prompt.order0_charge(kernel, prepared, config, tables=tables, oms=oms,
-                                work=np.arange(len(oms.positions_m)), alpha=alpha)
+    return order0_charge(kernel, prepared, config, tables=tables, oms=oms,
+                         work=np.arange(len(oms.positions_m)), alpha=alpha)
 
 
 def preview_ballistic(kernel, source, method='original'):

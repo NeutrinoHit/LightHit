@@ -184,8 +184,8 @@ def order1_integrals(kernel, elements, *, time_origin_ns, config=None):
         single = {key: value[lam:lam+1] for key, value in tables.items()}
         result = prompt.order1(
             algorithm=config.element_method, kernel=kernel, elements=source, segments=segments,
-            positions=positions, looks=looks, areas=areas, origins=origins, work=np.arange(len(positions)),
-            tables=single, polynomial=polynomial, edges=edges, config=config,
+            positions_m=positions, looks=looks, areas_m2=areas, origins_ns=origins, work=np.arange(len(positions)),
+            tables=single, polynomial=polynomial, edges_ns=edges, config=config,
             order0_charge=np.zeros(len(positions)))
         q, b, meta = result.charge, result.bins, result.metadata
         if meta.get("order1_segments_too_close", 0):

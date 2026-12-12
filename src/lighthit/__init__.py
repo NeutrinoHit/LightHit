@@ -13,7 +13,8 @@ from .transport import (KernelConfig, CacheProgress, CacheBuildEntry,
                         CacheBuildReport, TransportKernel, TransportResponse,
                         HybridTransportResponse,
                         TransportComponent)
-from .prompt import PromptConfig, PromptTransportResponse, OrderNotComputedError
+from .prompt import PromptConfig
+from .prompt_response import PromptTransportResponse, OrderNotComputedError
 from .shower_basis import ShowerBasis, Ge2KernelStore
 from .bgvd import BGVDModel, OMResponse, load_bgvd_model, load_model
 from .api import build
