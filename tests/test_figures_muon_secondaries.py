@@ -14,7 +14,7 @@ def test_every_step_draws():
     packets = partition_muon(event, ancestry, primary_uid=1)
     muon = muon_axis(event, 1)
     joint = compile_joint_source(event.subset(event.uid >= 5), [400.0, 500.0], [1.35, 1.34], z_step_m=0.5,
-                                 mu_step=2.01, tau_step_ns=0.5, transverse_step_m=np.inf, degree=6,
+                                 mu_step=np.inf, tau_step_ns=0.5, transverse_step_m=np.inf, degree=6,
                                  azimuthal_degree=2)
     charge = np.array([[1.0, 2.0], [0.1, 0.3], [0.01, 0.0], [0.02, 0.05]])
     drawn = [

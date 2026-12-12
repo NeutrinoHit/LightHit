@@ -285,6 +285,29 @@ classDiagram
     bins_pe : np.ndarray
     metadata : dict
   }
+  class SkipPlan {
+    secondary : list
+    selections : list
+    reach : np.ndarray
+    bounds : np.ndarray
+    cost : np.ndarray
+    plan_cpu_s : float
+  }
+  class SkipCall {
+    kernel : TransportKernel
+    full_source : SpectralLightElements
+    packets : list
+    receivers : SecondaryReceivers
+    spectrum : SecondarySpectrum
+    config : prompt.PromptConfig
+    radius_m : float
+    sums : SecondarySums
+    rows : list
+    touched : np.ndarray
+  }
+  SkipCall --> SecondaryReceivers
+  SkipCall --> SecondarySpectrum
+  SkipCall --> SecondarySums
   class JointSource {
     frame : AxisFrame
     keys : np.ndarray
@@ -473,6 +496,9 @@ flowchart LR
     muon_secondary_first_packet_part[packet_part]
     muon_secondary_first_part_order1[part_order1]
     muon_secondary_first_packets_in_turn[packets_in_turn]
+    muon_secondary_first_skip_plan[skip_plan]
+    muon_secondary_first_stage_order1[stage_order1]
+    muon_secondary_first_unit_with_skips[unit_with_skips]
     muon_secondary_first_units_with_skips[units_with_skips]
     muon_secondary_first_evaluate_secondary_first[evaluate_secondary_first]
   end
@@ -491,7 +517,6 @@ flowchart LR
   _directional_numba_pair_geometry([_directional_numba.pair_geometry])
   _directional_numba_radial_interval([_directional_numba.radial_interval])
   _directional_numba_real_harmonics_full_into([_directional_numba.real_harmonics_full_into])
-  _directional_numba_real_harmonics_kept_into([_directional_numba.real_harmonics_kept_into])
   _directional_numba_real_rotation_rows_into([_directional_numba.real_rotation_rows_into])
   _directional_numba_wigner_d_into([_directional_numba.wigner_d_into])
   _directional_numba_wigner_start_norms([_directional_numba.wigner_start_norms])
@@ -500,6 +525,7 @@ flowchart LR
   angular_preview_acceptance_legendre([angular_preview.acceptance_legendre])
   angular_preview_query_angular_groups([angular_preview.query_angular_groups])
   axial_fast_harmonic_layout([axial_fast.harmonic_layout])
+  axial_fast_real_harmonics_kept_into([axial_fast.real_harmonics_kept_into])
   model_WavelengthQuadrature([model.WavelengthQuadrature])
   muon_packets_SourcePacket([muon_packets.SourcePacket])
   muon_packets_support_sphere([muon_packets.support_sphere])
@@ -535,7 +561,7 @@ flowchart LR
   muon_joint_source_compile_joint_source --> muon_joint_source_joint_cells
   muon_joint_source_cone_moments --> muon_joint_source_accumulate_cone_moments
   muon_joint_source_cone_moments --> muon_joint_source_direction_harmonics
-  muon_joint_source_direction_harmonics --> _directional_numba_real_harmonics_kept_into
+  muon_joint_source_direction_harmonics --> axial_fast_real_harmonics_kept_into
   muon_muon_packets_axial_packets --> muon_muon_packets_axial_pieces
   muon_muon_packets_axial_pieces --> muon_muon_packets_muon_axis
   muon_muon_packets_example_muon_event --> sources_SpectralLightElements
@@ -602,9 +628,13 @@ flowchart LR
   muon_secondary_first_packets_in_turn --> muon_secondary_first_packet_part
   muon_secondary_first_packets_in_turn --> muon_secondary_first_part_order1
   muon_secondary_first_secondary_spectrum --> prompt_units_band_units
-  muon_secondary_first_units_with_skips --> muon_packets_SourcePacket
-  muon_secondary_first_units_with_skips --> muon_secondary_first_packet_part
-  muon_secondary_first_units_with_skips --> muon_secondary_first_part_order1
+  muon_secondary_first_skip_plan --> muon_packets_SourcePacket
+  muon_secondary_first_skip_plan --> muon_secondary_first_packet_part
+  muon_secondary_first_stage_order1 --> muon_secondary_first_packet_part
+  muon_secondary_first_stage_order1 --> muon_secondary_first_part_order1
+  muon_secondary_first_unit_with_skips --> muon_secondary_first_stage_order1
+  muon_secondary_first_units_with_skips --> muon_secondary_first_skip_plan
+  muon_secondary_first_units_with_skips --> muon_secondary_first_unit_with_skips
   muon_track_first_atlas_TrackFirstAtlasStore_validate_kernel --> optics_contract_contract_matches
   muon_track_first_atlas_TrackFirstAtlasStore_validate_kernel --> optics_contract_track_first_optical_contract
   muon_track_first_atlas_TrackFirstQueries_query --> muon_track_first_atlas_acceptance_features

@@ -75,8 +75,10 @@ from .axial_source import (AxialGrid, AxialSource, AxisFrame, channel_index,
 if TYPE_CHECKING:
     from .g4_source import LightElements
 
+# real_harmonics_kept_into: the harmonics in the layout of harmonic_layout, for
+# the Numba loops of the modules that use this layout
 __all__ = ["HarmonicLayout", "accumulate_cell_channels", "compile_axial_source_fast",
-           "cone_harmonics_fast", "cone_harmonics_row_into", "harmonic_layout"]
+           "cone_harmonics_fast", "cone_harmonics_row_into", "harmonic_layout", "real_harmonics_kept_into"]
 
 
 # ---------------------------------------------------------------------------

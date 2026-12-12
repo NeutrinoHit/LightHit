@@ -94,9 +94,9 @@ kernel (``kernel._first_entry_common_charge``). Here every packet has its
 own :math:`Q_{p,j}`, zero at its first unit: the fused unit of a packet sets
 it, and the band units of the same packet that follow read it. Without
 fusion no unit is full-spectrum and :math:`Q_{p,j} = 0`. After the call the
-kernel keeps the array of the last packet computed. DN decided (2026-12-13)
-that the band budget will take :math:`Q` from the same call in the final
-pass; until then this is the behaviour the golden outputs record.
+kernel keeps the array of the last packet computed. So the time budget of a
+band unit depends on the full-spectrum charge of its own packet only, and a
+later call on the same kernel starts from the array this call left.
 
 **Omission of weak packets** (``skip_epsilon > 0``, :func:`units_with_skips`;
 :mod:`lighthit.muon.packet_skip`). Unit by unit, every packet gets an upper
@@ -135,7 +135,8 @@ if TYPE_CHECKING:
 
 __all__ = ["SecondaryReceivers", "SecondarySpectrum", "PacketPart", "SecondarySums", "PartOrder1",
            "SecondaryFirst", "secondary_receivers", "secondary_spectrum", "packet_part", "part_order1",
-           "packets_in_turn", "units_with_skips", "evaluate_secondary_first", "CERTIFICATE_ROUNDOFF"]
+           "packets_in_turn", "SkipPlan", "SkipCall", "skip_plan", "stage_order1", "unit_with_skips",
+           "units_with_skips", "evaluate_secondary_first", "CERTIFICATE_ROUNDOFF"]
 
 #: Relative slack of the check of the omission certificate. The skips are
 #: chosen with the omitted bounds summed one by one (``packet_skip
@@ -568,23 +569,276 @@ def packets_in_turn(kernel: TransportKernel, full_source: SpectralLightElements,
     return rows
 
 
+@dataclass
+class SkipPlan:
+    r"""The plan of the omission (step 2 with omission, part a).
+
+    Attributes
+    ----------
+    secondary : list of int
+        Positions in ``packets`` of the secondary packets; ``packet_row``
+        below counts them.
+    selections : list of list
+        :math:`E_{p,u}` of every packet and unit (``None`` when empty).
+    reach : (U, P, J) bool array
+        The OMs :math:`J_{p,u}` of every part.
+    bounds : (U, P, J) array
+        :math:`U_{p,j}` of every unit, 0 outside :math:`J_{p,u}`, pe.
+    cost : (U, P) array
+        Steps of every part.
+    plan_cpu_s : float
+        CPU time of the plan, s.
+    """
+    secondary: list
+    selections: list
+    reach: np.ndarray
+    bounds: np.ndarray
+    cost: np.ndarray
+    plan_cpu_s: float
+
+
+@dataclass
+class SkipCall:
+    """The inputs of one call with omission, and its records per packet.
+
+    Attributes
+    ----------
+    kernel : lighthit.transport.TransportKernel
+        Kernel with a glass bundle.
+    full_source : lighthit.sources.SpectralLightElements
+        All steps of the event.
+    packets : list of lighthit.muon.muon_packets.SourcePacket
+        The packets.
+    receivers, spectrum : SecondaryReceivers, SecondarySpectrum
+        Step 1.
+    config : lighthit.prompt.PromptConfig
+        Grouped settings with :math:`\\epsilon`.
+    radius_m : float
+        :math:`R`, m.
+    sums : SecondarySums
+        Updated in place.
+    rows : list of dict
+        One row per secondary packet, as :func:`packets_in_turn`.
+    touched : (P, J) bool array
+        The OMs computed for every packet.
+    """
+    kernel: TransportKernel
+    full_source: SpectralLightElements
+    packets: list
+    receivers: SecondaryReceivers
+    spectrum: SecondarySpectrum
+    config: prompt.PromptConfig
+    radius_m: float
+    sums: SecondarySums
+    rows: list
+    touched: np.ndarray
+
+
+def skip_plan(call: SkipCall) -> SkipPlan:
+    r"""The OMs, cost and bound :math:`U_{p,j}` of every packet and unit (part a).
+
+    For every packet and unit the part of step 2 gives the OMs it reaches
+    and its cost (its steps). The bound of a unit is the sum over its bands
+    of :func:`lighthit.muon.packet_skip.packet_first_bounds` (the smaller of
+    a finite-ray and an infinite-line bound per step and band) on the steps
+    of the packet in a pool: the fused unit's steps with its frozen cone,
+    and for the band units the steps that emit in some band but not in all
+    (the bright fused steps cannot certify the small charge of a band unit).
+
+    Parameters
+    ----------
+    call : SkipCall
+        The inputs; ``call.sums`` records the steps of every unit.
+
+    Returns
+    -------
+    SkipPlan
+
+    Example
+    -------
+    ``tests/test_packet_skip.py``.
+    """
+    from .packet_skip import bound_constants, packet_first_bounds
+    units = call.spectrum.units
+    packets, receivers, spectrum = call.packets, call.receivers, call.spectrum
+    secondary = [number for number, packet in enumerate(packets) if packet.kind != 'primary']
+    n_packet, n_receiver, n_unit = len(secondary), len(receivers.indices), len(units)
+    selections = [[None] * n_unit for _ in secondary]
+    reach = np.zeros((n_unit, n_packet, n_receiver), bool)
+    bounds = np.zeros((n_unit, n_packet, n_receiver))
+    cost = np.zeros((n_unit, n_packet))
+    constants = bound_constants(call.kernel)
+    receiver_radius = call.kernel._receiver_contract()['radius_m']
+    if units[0].fused:
+        bound_pools = [([0], units[0].valid),
+                       (list(range(1, n_unit)), spectrum.common_valid & ~units[0].valid)]
+    else:
+        bound_pools = [(list(range(n_unit)), spectrum.common_valid)]
+    plan_cpu = process_time()
+    for packet_row, number in enumerate(secondary):
+        packet = packets[number]
+        for unit_index, unit in enumerate(units):
+            selected = np.sort(np.asarray(packet.indices)[unit.valid[packet.indices]])
+            if not len(selected):
+                continue
+            part = packet_part(call.full_source, packet, unit, selected, receivers=receivers, spectrum=spectrum,
+                               config=call.config, radius_m=call.radius_m)
+            selections[packet_row][unit_index] = selected
+            reach[unit_index, packet_row, part.receivers] = True
+            cost[unit_index, packet_row] = len(selected)
+            call.sums.record(unit, 'secondary_elements', len(selected))
+        for unit_indices, pool in bound_pools:
+            targets = np.flatnonzero(reach[unit_indices, packet_row].any(0))
+            if not len(targets):
+                continue
+            selected = np.sort(np.asarray(packet.indices)[pool[packet.indices]])
+            pooled = SourcePacket(packet.kind, selected).source(call.full_source)
+            if units[unit_indices[0]].fused:
+                pooled = replace(pooled, cone_model='frozen',
+                                 reference_phase_index=float(units[unit_indices[0]].cone_index))
+            per_band = packet_first_bounds(pooled, receivers.positions_m[targets], receivers.areas_m2[targets],
+                                           spectrum.tables, constants, receiver_radius_m=receiver_radius)
+            for unit_index in unit_indices:
+                bounds[unit_index, packet_row, targets] = per_band[units[unit_index].bands].sum(0)
+    bounds[~reach] = 0.
+    return SkipPlan(secondary=secondary, selections=selections, reach=reach, bounds=bounds, cost=cost,
+                    plan_cpu_s=process_time() - plan_cpu)
+
+
+def stage_order1(call: SkipCall, plan: SkipPlan, *, packet_row: int, unit_index: int, targets: np.ndarray,
+                 stage: str) -> np.ndarray:
+    r"""Steps 2-3 of one packet in one unit at the OMs ``targets``, recorded in its row (parts b and d).
+
+    Parameters
+    ----------
+    call : SkipCall
+        The inputs and records.
+    plan : SkipPlan
+        Part a.
+    packet_row : int
+        The packet, a position in ``plan.secondary``.
+    unit_index : int
+        The unit.
+    targets : (W,) int array
+        OMs to compute.
+    stage : str
+        ``"seed"`` or ``"rest"``.
+
+    Returns
+    -------
+    (J,) array
+        :math:`q_{1,p,u}` at every OM of the call, pe.
+
+    Example
+    -------
+    ``tests/test_packet_skip.py``.
+    """
+    number = plan.secondary[packet_row]
+    packet, unit = call.packets[number], call.spectrum.units[unit_index]
+    started = process_time()
+    part = packet_part(call.full_source, packet, unit, plan.selections[packet_row][unit_index],
+                       receivers=call.receivers, spectrum=call.spectrum, config=call.config,
+                       radius_m=call.radius_m)
+    compile_cpu = process_time() - started
+    started = process_time()
+    result = part_order1(call.kernel, part, unit=unit, number=number, targets=targets, receivers=call.receivers,
+                         spectrum=call.spectrum, sums=call.sums)
+    apply_cpu = process_time() - started
+    call.touched[packet_row, targets] = True
+    row = call.rows[packet_row]
+    row['first_compile_cpu_s'] += compile_cpu
+    row['first_apply_cpu_s'] += apply_cpu
+    call.sums.record(unit, 'first_compile_cpu_s', compile_cpu)
+    call.sums.record(unit, 'first_apply_cpu_s', apply_cpu)
+    row['wavelengths'].append(dict(
+        wavelength_nm=[float(call.spectrum.tables['wavelength_nm'][b]) for b in unit.bands],
+        fused=unit.fused, stage=stage, source_elements=len(part.elements), receivers=len(targets),
+        batch_charge_tolerance_pe=part.budget_pe, compile_cpu_s=compile_cpu,
+        apply_cpu_s=apply_cpu, prompt_metadata=result.metadata))
+    return result.charge_pe
+
+
+def unit_with_skips(call: SkipCall, plan: SkipPlan, *, unit_index: int, epsilon: float,
+                    seed_fraction: float) -> dict:
+    r"""One unit: the seed packets, the omission, the rest and the certificate (parts b-e).
+
+    b. the seed of every OM (:func:`lighthit.muon.packet_skip.seed_packets`)
+       is computed, its charge :math:`S_j`;
+    c. the packets left out (:func:`lighthit.muon.packet_skip.select_skips`);
+    d. the rest is computed;
+    e. the certificate :math:`\sum_{p\ \text{left out}} U_{p,j} \le
+       \epsilon_s S_j` at every OM, checked with the slack
+       :data:`CERTIFICATE_ROUNDOFF`; a ``RuntimeError`` if it fails.
+
+    Parameters
+    ----------
+    call : SkipCall
+        The inputs and records.
+    plan : SkipPlan
+        Part a.
+    unit_index : int
+        The unit.
+    epsilon : float
+        :math:`\epsilon_s`.
+    seed_fraction : float
+        Share of :math:`\sum_p U_{p,j}` covered by the seed.
+
+    Returns
+    -------
+    dict
+        The certificate row of the unit: pairs, seeds, skips, the largest
+        omitted bound over the seed charge.
+
+    Example
+    -------
+    ``tests/test_packet_skip.py``.
+    """
+    from .packet_skip import seed_packets, select_skips
+    unit = call.spectrum.units[unit_index]
+    reach, bounds, cost = plan.reach[unit_index], plan.bounds[unit_index], plan.cost[unit_index]
+    n_receiver = len(call.receivers.indices)
+    # b. seeds
+    seed = seed_packets(bounds, seed_fraction) & reach
+    seed_charge = np.zeros(n_receiver)
+    for packet_row in np.flatnonzero(seed.any(1)):
+        seed_charge += stage_order1(call, plan, packet_row=packet_row, unit_index=unit_index,
+                                    targets=np.flatnonzero(seed[packet_row]), stage='seed')
+    # c. omission
+    skip = select_skips(bounds, cost, seed, seed_charge, epsilon) & reach
+    # d. the rest
+    rest = reach & ~seed & ~skip
+    for packet_row in np.flatnonzero(rest.any(1)):
+        stage_order1(call, plan, packet_row=packet_row, unit_index=unit_index,
+                     targets=np.flatnonzero(rest[packet_row]), stage='rest')
+    # e. certificate: sum of the omitted bounds <= epsilon * seed charge at every OM
+    omitted = np.where(skip, bounds, 0.).sum(0)
+    ratio = np.divide(omitted, seed_charge, out=np.zeros(n_receiver), where=seed_charge > 0)
+    if (np.any((omitted > 0) & ~(seed_charge > 0))
+            or ratio.max(initial=0.) > epsilon * (1 + CERTIFICATE_ROUNDOFF)):
+        raise RuntimeError('packet omission certificate violated')
+    computed = reach & ~skip
+    return dict(wavelength_nm=[float(call.spectrum.tables['wavelength_nm'][b]) for b in unit.bands],
+                fused=unit.fused,
+                pairs=int(reach.sum()), seed_pairs=int(seed.sum()),
+                skipped_pairs=int(skip.sum()),
+                skipped_elements_x_receivers=float((cost[:, None] * skip).sum()),
+                elements_x_receivers=float((cost[:, None] * reach).sum()),
+                packets_fully_skipped=int((reach.any(1) & ~computed.any(1)).sum()),
+                max_omitted_bound_over_seed_charge=float(ratio.max(initial=0.)),
+                omitted_bound_pe=omitted.tolist(), seed_charge_pe=seed_charge.tolist())
+
+
 def units_with_skips(kernel: TransportKernel, full_source: SpectralLightElements, packets: list[SourcePacket], *,
                      receivers: SecondaryReceivers, spectrum: SecondarySpectrum, config: prompt.PromptConfig,
                      radius_m: float, sums: SecondarySums, epsilon: float, seed_fraction: float,
                      progress: Callable | None = None) -> tuple[list[dict], dict]:
     r"""Unit by unit, the seed packets of every OM, then the others not left out (steps 2-4 with omission).
 
-    Plan: for every packet and unit the part of step 2 gives the OMs it
-    reaches and its cost (its steps); the bound :math:`U_{p,j}` of a unit is
-    the sum over its bands of :func:`lighthit.muon.packet_skip
-    .packet_first_bounds` (the smaller of a finite-ray and an infinite-line
-    bound per step and band) on the steps of the packet in a pool: the fused
-    unit's steps with its frozen cone, and for the band units the steps that
-    emit in some band but not in all (the bright fused steps cannot certify
-    the small charge of a band unit). Run, unit by unit: the seed packets
-    (:func:`lighthit.muon.packet_skip.seed_packets`) at their OMs, the
-    omission (:func:`lighthit.muon.packet_skip.select_skips`), the rest; the
-    certificate is checked against :data:`CERTIFICATE_ROUNDOFF`.
+    a. the plan (:func:`skip_plan`): OMs, cost and bound of every packet and
+       unit;
+    b.-e. unit by unit (:func:`unit_with_skips`): the seeds, the omission,
+       the rest and the certificate;
+    f. the OMs computed for every packet.
 
     Parameters
     ----------
@@ -609,117 +863,34 @@ def units_with_skips(kernel: TransportKernel, full_source: SpectralLightElements
     -------
     ``tests/test_packet_skip.py``.
     """
-    from .packet_skip import bound_constants, packet_first_bounds, seed_packets, select_skips
-    units = spectrum.units
     secondary = [number for number, packet in enumerate(packets) if packet.kind != 'primary']
-    n_packet, n_receiver, n_unit = len(secondary), len(receivers.indices), len(units)
     rows = [dict(packet=number, kind=packets[number].kind,
                  family_uid=packets[number].family_uid,
                  elements=len(packets[number].indices), prompt_receivers=0,
                  first_compile_cpu_s=0., first_apply_cpu_s=0., wavelengths=[])
             for number in secondary]
-    selections = [[None] * n_unit for _ in secondary]
-    reach = np.zeros((n_unit, n_packet, n_receiver), bool)
-    bounds = np.zeros((n_unit, n_packet, n_receiver))
-    cost = np.zeros((n_unit, n_packet))
-    touched = np.zeros((n_packet, n_receiver), bool)
-    constants = bound_constants(kernel)
-    receiver_radius = kernel._receiver_contract()['radius_m']
-    if units[0].fused:
-        bound_pools = [([0], units[0].valid),
-                       (list(range(1, n_unit)), spectrum.common_valid & ~units[0].valid)]
-    else:
-        bound_pools = [(list(range(n_unit)), spectrum.common_valid)]
+    call = SkipCall(kernel=kernel, full_source=full_source, packets=packets, receivers=receivers,
+                    spectrum=spectrum, config=config, radius_m=radius_m, sums=sums, rows=rows,
+                    touched=np.zeros((len(secondary), len(receivers.indices)), bool))
 
-    # plan: the OMs, cost and bound of every packet and unit
-    plan_cpu = process_time()
-    for k, number in enumerate(secondary):
-        packet = packets[number]
-        for u, unit in enumerate(units):
-            selected = np.sort(np.asarray(packet.indices)[unit.valid[packet.indices]])
-            if not len(selected):
-                continue
-            part = packet_part(full_source, packet, unit, selected, receivers=receivers, spectrum=spectrum,
-                               config=config, radius_m=radius_m)
-            selections[k][u] = selected
-            reach[u, k, part.receivers] = True
-            cost[u, k] = len(selected)
-            sums.record(unit, 'secondary_elements', len(selected))
-        for unit_ids, pool in bound_pools:
-            targets = np.flatnonzero(reach[unit_ids, k].any(0))
-            if not len(targets):
-                continue
-            selected = np.sort(np.asarray(packet.indices)[pool[packet.indices]])
-            pooled = SourcePacket(packet.kind, selected).source(full_source)
-            if units[unit_ids[0]].fused:
-                pooled = replace(pooled, cone_model='frozen', reference_phase_index=float(units[unit_ids[0]].cone_index))
-            per_band = packet_first_bounds(pooled, receivers.positions_m[targets], receivers.areas_m2[targets],
-                                           spectrum.tables, constants, receiver_radius_m=receiver_radius)
-            for u in unit_ids:
-                bounds[u, k, targets] = per_band[units[u].bands].sum(0)
-    bounds[~reach] = 0.
-    plan_cpu = process_time() - plan_cpu
+    # a. plan
+    plan = skip_plan(call)
 
-    def run(k: int, u: int, targets: np.ndarray, stage: str) -> np.ndarray:
-        """Steps 2-3 of packet ``secondary[k]`` in unit ``u`` at ``targets``; records its row."""
-        packet, unit = packets[secondary[k]], units[u]
-        started = process_time()
-        part = packet_part(full_source, packet, unit, selections[k][u], receivers=receivers, spectrum=spectrum,
-                           config=config, radius_m=radius_m)
-        compile_cpu = process_time() - started
-        started = process_time()
-        result = part_order1(kernel, part, unit=unit, number=secondary[k], targets=targets, receivers=receivers,
-                             spectrum=spectrum, sums=sums)
-        apply_cpu = process_time() - started
-        touched[k, targets] = True
-        row = rows[k]
-        row['first_compile_cpu_s'] += compile_cpu
-        row['first_apply_cpu_s'] += apply_cpu
-        sums.record(unit, 'first_compile_cpu_s', compile_cpu)
-        sums.record(unit, 'first_apply_cpu_s', apply_cpu)
-        row['wavelengths'].append(dict(
-            wavelength_nm=[float(spectrum.tables['wavelength_nm'][b]) for b in unit.bands],
-            fused=unit.fused, stage=stage, source_elements=len(part.elements), receivers=len(targets),
-            batch_charge_tolerance_pe=part.budget_pe, compile_cpu_s=compile_cpu,
-            apply_cpu_s=apply_cpu, prompt_metadata=result.metadata))
-        return result.charge_pe
-
-    # run: seeds, omission, rest; unit by unit
+    # b.-e. unit by unit
     certificate = []
-    for u, unit in enumerate(units):
-        if not reach[u].any():
+    for unit_index in range(len(spectrum.units)):
+        if not plan.reach[unit_index].any():
             continue
-        seed = seed_packets(bounds[u], seed_fraction) & reach[u]
-        seed_charge = np.zeros(n_receiver)
-        for k in np.flatnonzero(seed.any(1)):
-            seed_charge += run(k, u, np.flatnonzero(seed[k]), 'seed')
-        skip = select_skips(bounds[u], cost[u], seed, seed_charge, epsilon) & reach[u]
-        rest = reach[u] & ~seed & ~skip
-        for k in np.flatnonzero(rest.any(1)):
-            run(k, u, np.flatnonzero(rest[k]), 'rest')
-        # the certificate: sum of the omitted bounds <= epsilon * seed charge at every OM
-        omitted = np.where(skip, bounds[u], 0.).sum(0)
-        ratio = np.divide(omitted, seed_charge, out=np.zeros(n_receiver), where=seed_charge > 0)
-        if (np.any((omitted > 0) & ~(seed_charge > 0))
-                or ratio.max(initial=0.) > epsilon * (1 + CERTIFICATE_ROUNDOFF)):
-            raise RuntimeError('packet omission certificate violated')
-        computed = reach[u] & ~skip
-        row = dict(wavelength_nm=[float(spectrum.tables['wavelength_nm'][b]) for b in unit.bands],
-                   fused=unit.fused,
-                   pairs=int(reach[u].sum()), seed_pairs=int(seed.sum()),
-                   skipped_pairs=int(skip.sum()),
-                   skipped_elements_x_receivers=float((cost[u][:, None] * skip).sum()),
-                   elements_x_receivers=float((cost[u][:, None] * reach[u]).sum()),
-                   packets_fully_skipped=int((reach[u].any(1) & ~computed.any(1)).sum()),
-                   max_omitted_bound_over_seed_charge=float(ratio.max(initial=0.)),
-                   omitted_bound_pe=omitted.tolist(), seed_charge_pe=seed_charge.tolist())
+        row = unit_with_skips(call, plan, unit_index=unit_index, epsilon=epsilon, seed_fraction=seed_fraction)
         certificate.append(row)
         if progress:
             progress('secondary first unit', {key: value for key, value in row.items()
                                               if not isinstance(value, list) or key == 'wavelength_nm'})
-    for k, row in enumerate(rows):
-        row['prompt_receivers'] = int(touched[k].sum())
-    return rows, dict(epsilon=epsilon, seed_fraction=seed_fraction, plan_and_bound_cpu_s=plan_cpu,
+
+    # f. OMs computed per packet
+    for packet_row, row in enumerate(rows):
+        row['prompt_receivers'] = int(call.touched[packet_row].sum())
+    return rows, dict(epsilon=epsilon, seed_fraction=seed_fraction, plan_and_bound_cpu_s=plan.plan_cpu_s,
                       bands=certificate,
                       certificate=('per evaluation unit and receiver, omitted all-time Q1 <= sum of '
                                    'rigorous packet bounds <= epsilon * computed seed Q1 of that '
@@ -756,12 +927,15 @@ def evaluate_secondary_first(kernel: TransportKernel, full_source: SpectralLight
         Clock origin per OM, ns.
     radius_m : float
         :math:`R`, m. 400 m is ``JointMuonConfig.prompt_radius_m``, not
-        measured (``docs/muon-secondaries.md``, "Numbers to measure").
+        measured; ``python scripts/muon_secondaries_settings.py --vary
+        radius_m --values 50 100 200 400`` measures it
+        (``docs/muon-secondaries.md``, "Numbers to measure").
     config : lighthit.prompt.PromptConfig, optional
         Settings of the grouped algorithm (``element_method`` ``"auto"`` or
         ``"grouped"``; the screen is switched off). Default:
         ``PromptConfig(screen=False, batch_charge_tolerance_pe=1e-6)``, the
-        :math:`\epsilon` of the muon route.
+        :math:`\epsilon` of the muon route, not measured; ``--vary
+        batch_charge_tolerance_pe`` of the same script measures it.
     progress : callable, optional
         Called after every packet (or unit, with omission).
     skip_epsilon : float
@@ -769,7 +943,9 @@ def evaluate_secondary_first(kernel: TransportKernel, full_source: SpectralLight
         every packet is computed.
     skip_seed_fraction : float
         Share of the bounds covered by the seed, in (0, 1]; 0.5 is
-        ``JointMuonConfig.first_skip_seed_fraction``, not measured.
+        ``JointMuonConfig.first_skip_seed_fraction``, not measured (the
+        certificate holds for any value, the time changes); ``--vary
+        skip_seed_fraction`` of the same script measures it.
     fuse_bands : bool
         One fused unit for the steps that emit in every band.
 

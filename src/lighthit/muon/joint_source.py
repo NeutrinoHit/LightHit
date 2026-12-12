@@ -50,6 +50,8 @@ symbol                         name in the code                       unit
 :math:`Y_{\ell m}`             real orthonormal harmonics             1
 :math:`N_{bk}`                 light of cell :math:`k` at node        ph/nm
                                :math:`b`, ``photons_per_nm``
+:math:`S_{b,iq}`               light of node :math:`q` of step        ph/nm
+                               :math:`i` at node :math:`b`
 :math:`A_{bk,\ell m}`          its angular moments, ``angular``       ph/nm
 =============================  =====================================  ======
 
@@ -74,8 +76,10 @@ Method
 3. **Cells** (:func:`joint_cells`): the nearest integers of
    :math:`(\xi_z/\Delta_z,\ \hat u'_z/\Delta_\mu,\ \tau/\Delta_\tau,\
    \xi_x/\Delta_\perp,\ \xi_y/\Delta_\perp)`; the occupied cells only. An
-   infinite :math:`\Delta_\perp` puts every node in one transverse cell; a
-   :math:`\Delta_\mu > 2` (the route's 2.01) in one cosine cell.
+   infinite :math:`\Delta_\perp` puts every node in one transverse cell.
+   Since :math:`\lvert\hat u'_z\rvert \le 1`, any :math:`\Delta_\mu > 2`
+   gives :math:`\lvert\hat u'_z/\Delta_\mu\rvert < 1/2` and one cosine
+   cell, key 0; the route takes :math:`\Delta_\mu = \infty`.
 4. **Centroids** (:func:`cell_centroids`): with the positive weights
    :math:`g_{iq} = c_{0,i} w_q`, the same at every wavelength,
 
@@ -90,14 +94,14 @@ Method
    :math:`b` and its cone cosine,
 
    .. math::
-       Y_{b,iq} = w_q\,\frac{\max(0,\ c_{0,i} + c_{2,i}/n_b^2)}{\lambda_b^2}\,
+       S_{b,iq} = w_q\,\frac{\max(0,\ c_{0,i} + c_{2,i}/n_b^2)}{\lambda_b^2}\,
                   [\beta_i n_b > 1], \qquad x_{b,i} = \frac{1}{\beta_i n_b},
 
    and
 
    .. math::
-       N_{bk} = \sum_{iq \in k} Y_{b,iq}, \qquad
-       A_{bk,\ell m} = \sum_{iq \in k} Y_{b,iq}\, P_\ell(x_{b,i})\, Y_{\ell m}(\hat u'_{iq}) ,
+       N_{bk} = \sum_{iq \in k} S_{b,iq}, \qquad
+       A_{bk,\ell m} = \sum_{iq \in k} S_{b,iq}\, P_\ell(x_{b,i})\, Y_{\ell m}(\hat u'_{iq}) ,
 
    :math:`\ell \le L`, :math:`\lvert m\rvert \le \min(L, M)`. The photons
    of a cone of cosine :math:`x` about :math:`\hat u` are uniform in azimuth,
@@ -119,10 +123,8 @@ Exact: the light of every node and band with its own threshold, and its
 angular moments up to :math:`L, M` at the node's own direction and cone; the
 :math:`\mu` cells are labels and never replace a direction. Binned: the
 position and the clock of every node are moved to the centroid of its cell;
-this is the approximation of the source, measured on the OM response in
-``experiments/ideas/joint-source-ge2.toml`` (L1 of bright OMs 3.4 %, 4.1 %
-and 5.0 % for cells of 0.25, 0.5 and 1 in :math:`z` and :math:`\tau`). No
-source tail is clipped. Docs: ``docs/muon-secondaries.md``.
+this is the approximation of the source, and the cell steps set its size.
+No source tail is clipped. Docs: ``docs/muon-secondaries.md``.
 """
 from __future__ import annotations
 
@@ -131,11 +133,10 @@ from dataclasses import dataclass
 import numpy as np
 from numba import njit, prange
 
-from ..axial_fast import HarmonicLayout, harmonic_layout
+from ..axial_fast import HarmonicLayout, harmonic_layout, real_harmonics_kept_into
 from ..axial_source import AxisFrame
 from ..constants import C_VACUUM_M_PER_NS
 from ..sources import SpectralLightElements
-from .._directional_numba import real_harmonics_kept_into
 
 __all__ = ["JointSource", "ChordNodes", "JointCells", "CellCentroids", "ConeMoments", "emitting_steps",
            "chord_nodes", "joint_cells", "cell_centroids", "cone_moments", "direction_harmonics",
@@ -161,8 +162,11 @@ FRAME_ROUNDOFF = 1e-12
 # Kernels of step 5
 # ---------------------------------------------------------------------------
 
+# 0.94 ms for the 4698 nodes of a 2349-step packet, L = 32, M = 4 (one thread, 2026-12-12, loaded
+# machine): NUMBA_NUM_THREADS=1 python scripts/time_joint_source.py
 @njit(cache=True, nogil=True, parallel=True)
-def direction_harmonics(vectors, starts, recurrence_a, recurrence_b, max_m):
+def direction_harmonics(vectors: np.ndarray, starts: np.ndarray, recurrence_a: np.ndarray,
+                        recurrence_b: np.ndarray, max_m: int) -> np.ndarray:
     r""":math:`Y_{\ell m}(\hat u')` of every node, in the kept layout (step 5).
 
     Wavelength-independent, so computed once per node.
@@ -181,7 +185,7 @@ def direction_harmonics(vectors, starts, recurrence_a, recurrence_b, max_m):
     Returns
     -------
     (P, C) array
-        :math:`Y_{\ell m}` of :func:`lighthit._directional_numba.real_harmonics_kept_into`.
+        :math:`Y_{\ell m}` of :func:`lighthit.axial_fast.real_harmonics_kept_into`.
 
     Example
     -------
@@ -196,13 +200,16 @@ def direction_harmonics(vectors, starts, recurrence_a, recurrence_b, max_m):
     return out
 
 
+# 21.5 ms for 4698 nodes into 98 cells at 32 bands, L = 32, M = 4 (one thread, 2026-12-12, loaded
+# machine): NUMBA_NUM_THREADS=1 python scripts/time_joint_source.py
 @njit(cache=True, nogil=True, parallel=True)
-def accumulate_cone_moments(harmonics, cones, light, cell, starts, angular, photons):
-    r"""Add :math:`Y_{b,iq} P_\ell(x_{b,i}) Y_{\ell m}(\hat u'_{iq})` of every node to its cell (step 5).
+def accumulate_cone_moments(harmonics: np.ndarray, cones: np.ndarray, light: np.ndarray, cell: np.ndarray,
+                            starts: np.ndarray, angular: np.ndarray, photons: np.ndarray) -> None:
+    r"""Add :math:`S_{b,iq} P_\ell(x_{b,i}) Y_{\ell m}(\hat u'_{iq})` of every node to its cell (step 5).
 
     .. math::
-        N_{bk} \mathrel{+}= Y_{b,iq}, \qquad
-        A_{bk,\ell m} \mathrel{+}= \big(Y_{\ell m}(\hat u'_{iq})\, P_\ell(x_{b,i})\big)\, Y_{b,iq},
+        N_{bk} \mathrel{+}= S_{b,iq}, \qquad
+        A_{bk,\ell m} \mathrel{+}= \big(Y_{\ell m}(\hat u'_{iq})\, P_\ell(x_{b,i})\big)\, S_{b,iq},
 
     with :math:`P_0 = 1`, :math:`P_1 = x` and the Bonnet recurrence
     :math:`\ell P_\ell = (2\ell - 1)\, x\, P_{\ell-1} - (\ell - 1) P_{\ell-2}`.
@@ -216,7 +223,7 @@ def accumulate_cone_moments(harmonics, cones, light, cell, starts, angular, phot
     cones : (B, P) array
         :math:`x_{b,i}` (any value where the light is 0).
     light : (B, P) array
-        :math:`Y_{b,iq}`, ph/nm.
+        :math:`S_{b,iq}`, ph/nm.
     cell : (P,) int array
         Cell :math:`k` of every node.
     starts : (L + 2,) int array
@@ -508,7 +515,7 @@ def joint_cells(nodes: ChordNodes, steps: np.ndarray) -> JointCells:
     >>> event, _ = example_muon_event()
     >>> frame = AxisFrame(np.zeros(3), np.array([0.0, 0.0, 1.0]), np.array([1.0, 0.0, 0.0]), np.array([0.0, 1.0, 0.0]))
     >>> nodes = chord_nodes(event, np.arange(5), frame=frame, reference_ns=0.0, chord_order=2)
-    >>> cells = joint_cells(nodes, np.array([2.0, 2.01, 0.5, np.inf, np.inf]))
+    >>> cells = joint_cells(nodes, np.array([2.0, np.inf, 0.5, np.inf, np.inf]))
     >>> cells.keys[:, 0].tolist(), cells.cell.tolist()
     ([0, 1, 2, 3, 4, 5], [0, 1, 1, 2, 2, 3, 3, 4, 4, 5])
     """
@@ -554,7 +561,7 @@ def cell_centroids(source: SpectralLightElements, nodes: ChordNodes, cells: Join
     >>> event, _ = example_muon_event()
     >>> frame = AxisFrame(np.zeros(3), np.array([0.0, 0.0, 1.0]), np.array([1.0, 0.0, 0.0]), np.array([0.0, 1.0, 0.0]))
     >>> nodes = chord_nodes(event, np.array([0]), frame=frame, reference_ns=0.0, chord_order=2)
-    >>> centroids = cell_centroids(event, nodes, joint_cells(nodes, np.array([4.0, 2.01, 1.0, np.inf, np.inf])))
+    >>> centroids = cell_centroids(event, nodes, joint_cells(nodes, np.array([4.0, np.inf, 1.0, np.inf, np.inf])))
     >>> centroids.local_m.round(12).tolist(), round(float(centroids.covariance_m2[0, 2, 2]), 6)
     ([[0.0, 0.0, 1.0]], 0.333333)
     """
@@ -592,9 +599,9 @@ def cone_moments(source: SpectralLightElements, nodes: ChordNodes, cells: JointC
     r"""Light :math:`N_{bk}` and moments :math:`A_{bk,\ell m}` of the cells (step 5).
 
     .. math::
-        Y_{b,iq} = w_q\,\frac{\max(0,\ c_{0,i} + c_{2,i}/n_b^2)}{\lambda_b^2}\,[\beta_i n_b > 1],
+        S_{b,iq} = w_q\,\frac{\max(0,\ c_{0,i} + c_{2,i}/n_b^2)}{\lambda_b^2}\,[\beta_i n_b > 1],
         \qquad
-        A_{bk,\ell m} = \sum_{iq \in k} Y_{b,iq}\, P_\ell\Big(\frac{1}{\beta_i n_b}\Big)\,
+        A_{bk,\ell m} = \sum_{iq \in k} S_{b,iq}\, P_\ell\Big(\frac{1}{\beta_i n_b}\Big)\,
                         Y_{\ell m}(\hat u'_{iq}) .
 
     Parameters
@@ -621,21 +628,27 @@ def cone_moments(source: SpectralLightElements, nodes: ChordNodes, cells: JointC
 
     Example
     -------
-    One step of the muon of the example event, :math:`\beta = 1`,
-    :math:`n = 1.35`: the light at :math:`\ell = 0` is
-    :math:`Y_{00} = 1/\sqrt{4\pi}` times :math:`N`, at :math:`\ell = 1`,
-    :math:`m = 0` along :math:`\hat a` it is :math:`\sqrt{3/(4\pi)}\,x\,N`:
+    One step of the muon of the example event, 2 m at :math:`\beta = 1`,
+    :math:`n = 1.35`, 400 nm: its light is
+    :math:`N = K\ell(1 - 1/n^2)/\lambda^2` (Frank-Tamm,
+    :data:`lighthit.constants.FRANK_TAMM_PREFACTOR_NM_PER_M`); the moment
+    at :math:`\ell = 0` is :math:`Y_{00} = 1/\sqrt{4\pi}` times :math:`N`,
+    at :math:`\ell = 1`, :math:`m = 0` along :math:`\hat a` it is
+    :math:`\sqrt{3/(4\pi)}\,x\,N` with :math:`x = 1/n`:
 
     >>> from lighthit.muon.muon_packets import example_muon_event
     >>> event, _ = example_muon_event()
     >>> frame = AxisFrame(np.zeros(3), np.array([0.0, 0.0, 1.0]), np.array([1.0, 0.0, 0.0]), np.array([0.0, 1.0, 0.0]))
     >>> nodes = chord_nodes(event, np.array([0]), frame=frame, reference_ns=0.0, chord_order=2)
-    >>> cells = joint_cells(nodes, np.array([4.0, 2.01, 1.0, np.inf, np.inf]))
+    >>> cells = joint_cells(nodes, np.array([4.0, np.inf, 1.0, np.inf, np.inf]))
     >>> moments = cone_moments(event, nodes, cells, wavelength_nm=np.array([400.0]), phase_index=np.array([1.35]),
     ...                        layout=harmonic_layout(1, 0), max_m=0, chunk=64)
+    >>> from lighthit.constants import FRANK_TAMM_PREFACTOR_NM_PER_M
     >>> light = moments.photons_per_nm[0, 0]
-    >>> round(float(light), 6), [round(float(a / light), 6) for a in moments.angular[0, 0]]
-    (0.002257, [0.282095, 0.361928])
+    >>> bool(np.isclose(light, FRANK_TAMM_PREFACTOR_NM_PER_M * 2.0 * (1 - 1 / 1.35 ** 2) / 400.0 ** 2, rtol=1e-14))
+    True
+    >>> [round(float(a / light), 6) for a in moments.angular[0, 0]]
+    [0.282095, 0.361928]
     """
     bands = len(wavelength_nm)
     count = len(cells.keys)
@@ -650,7 +663,7 @@ def cone_moments(source: SpectralLightElements, nodes: ChordNodes, cells: JointC
         cones = np.empty((bands, hi - lo))
         light = np.empty_like(cones)
         for band, (wavelength, index) in enumerate(zip(wavelength_nm, phase_index)):
-            # x_b = 1/(beta n_b) and Y_b above the threshold beta n_b > 1
+            # x_b = 1/(beta n_b) and S_b above the threshold beta n_b > 1
             beta = source.beta[take]
             active = beta * index > 1
             cones[band] = np.where(active, 1 / (beta * index), 1.)
@@ -690,8 +703,8 @@ def compile_joint_source(source: SpectralLightElements, wavelength_nm: np.ndarra
         :math:`\lambda_b`, :math:`n_b`, positive.
     z_step_m, mu_step, tau_step_ns : float
         :math:`\Delta_z`, m, :math:`\Delta_\mu`, :math:`\Delta_\tau`, ns;
-        the route's are ``JointMuonConfig.ge2_z_step_m``, 2.01 and
-        ``ge2_tau_step_ns``.
+        the route's are ``JointMuonConfig.ge2_z_step_m``, ``inf`` (one
+        cosine cell) and ``ge2_tau_step_ns``.
     transverse_step_m : float
         :math:`\Delta_\perp`, m; ``inf``: one transverse cell.
     degree, azimuthal_degree : int
@@ -706,8 +719,11 @@ def compile_joint_source(source: SpectralLightElements, wavelength_nm: np.ndarra
     reference_ns : float, optional
         :math:`t_{ref}`, ns; the earliest start time of the steps by default.
     chunk : int
-        Nodes per block of step 5 (memory only; 4096 nodes and
-        :math:`L = 32`, :math:`M = 4` are blocks of 9 MB). Not measured.
+        Nodes per block of step 5 (the sums do not depend on it; 4096
+        nodes and :math:`L = 32`, :math:`M = 4` are blocks of 9 MB).
+        Measured on a 2349-step packet at 32 bands: 54.8 ms at 512, 44.6 ms
+        at 4096, no faster above (``NUMBA_NUM_THREADS=1 python
+        scripts/time_joint_source.py``, 2026-12-12).
     max_payload_bytes : int
         Largest size of the cells, bytes; above it ``ValueError`` names
         ``max_payload_bytes`` and the route takes the axial basis for that
@@ -730,7 +746,7 @@ def compile_joint_source(source: SpectralLightElements, wavelength_nm: np.ndarra
     >>> from lighthit.muon.muon_packets import example_muon_event
     >>> event, _ = example_muon_event()
     >>> shower = event.subset(event.uid >= 5)
-    >>> joint = compile_joint_source(shower, [400.0], [1.35], z_step_m=0.5, mu_step=2.01, tau_step_ns=0.5,
+    >>> joint = compile_joint_source(shower, [400.0], [1.35], z_step_m=0.5, mu_step=np.inf, tau_step_ns=0.5,
     ...                              transverse_step_m=np.inf, degree=4, azimuthal_degree=2)
     >>> joint.angular.shape, bool(np.isclose(joint.photons_per_nm.sum(), np.sum(
     ...     (shower.coefficient0 + shower.coefficient2 / 1.35 ** 2) / 400.0 ** 2)))
@@ -738,7 +754,7 @@ def compile_joint_source(source: SpectralLightElements, wavelength_nm: np.ndarra
     """
     # settings
     steps = np.array([_positive(z_step_m, 'z_step_m'),
-                      _positive(mu_step, 'mu_step'),
+                      _positive(mu_step, 'mu_step', True),
                       _positive(tau_step_ns, 'tau_step_ns'),
                       _positive(transverse_step_m, 'transverse_step_m', True),
                       _positive(transverse_step_m, 'transverse_step_m', True)])
@@ -779,6 +795,8 @@ def compile_joint_source(source: SpectralLightElements, wavelength_nm: np.ndarra
     # 3. occupied cells, within the payload
     cells = joint_cells(nodes, steps)
     count, bands = len(cells.keys), len(wavelengths)
+    # float64 and int64 of the fields of JointSource per cell: angular (B C), photons_per_nm (B), keys (5),
+    # points_m (3), times_ns (1), local_covariance_m2 (9), residual_variance_ns2 (1), coefficient0_weight (1)
     payload = count * (bands * (len(layout.kept) + 1) * 8 + 5 * 8 + 3 * 8 + 8 + 9 * 8 + 8 + 8)
     if payload > max_payload_bytes:
         raise ValueError(f'joint source payload {payload} exceeds max_payload_bytes={max_payload_bytes}; '
@@ -805,8 +823,7 @@ def compile_joint_source(source: SpectralLightElements, wavelength_nm: np.ndarra
                    angular_binning='exact cone harmonics conditioned on charged-mu bins',
                    geometry_approximation='positive C0 centroids; within-cell position-angle-time covariance not applied',
                    azimuth_symmetry_assumed=False, spectral_beta_threshold_exact=True,
-                   payload_bytes=int(moments.angular.nbytes + moments.photons_per_nm.nbytes + cells.keys.nbytes
-                                     + world.nbytes + centroids.clock_ns.nbytes))
+                   payload_bytes=int(payload))
     return JointSource(frame=frame, keys=cells.keys, points_m=world, times_ns=centroids.clock_ns,
                        angular=moments.angular, photons_per_nm=moments.photons_per_nm,
                        local_covariance_m2=covariance, residual_variance_ns2=centroids.tau_variance_ns2,

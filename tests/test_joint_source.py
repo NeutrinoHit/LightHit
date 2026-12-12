@@ -8,8 +8,8 @@ from scipy.special import eval_legendre
 from lighthit.axial_fast import harmonic_layout
 from lighthit.axial_source import AxisFrame, real_spherical_harmonics
 from lighthit.constants import C_VACUUM_M_PER_NS
-from lighthit.muon.joint_source import (accumulate_cone_moments, chord_nodes, compile_joint_source,
-                                        direction_harmonics)
+from lighthit.muon.joint_source import (ChordNodes, JointCells, accumulate_cone_moments, cell_centroids,
+                                        chord_nodes, compile_joint_source, direction_harmonics, joint_cells)
 from lighthit.sources import SpectralLightElements
 
 #: A fine grid of cells for the tests (cells of 0.5 m, 0.1 in cosine, 0.1 ns, 5 cm).
@@ -183,3 +183,42 @@ def test_compiled_moments_equal_the_numpy_sum(degree, m):
     accumulate_cone_moments(computed, cones, weights, cell, layout.degree_start, actual, actual_mass)
     np.testing.assert_allclose(actual, expected, rtol=3e-12, atol=1e-11)
     np.testing.assert_array_equal(actual_mass, expected_mass)
+
+
+def nodes_of(local_m, *, rows=None, weight=None, tau_ns=None, direction=None):
+    """Chord nodes with given positions in the frame (all other fields simple)."""
+    local_m = np.asarray(local_m, float)
+    count = len(local_m)
+    return ChordNodes(rows=np.zeros(count, int) if rows is None else np.asarray(rows),
+                      weight=np.full(count, .5) if weight is None else np.asarray(weight, float),
+                      local_m=local_m, clock_ns=np.zeros(count) if tau_ns is None else np.asarray(tau_ns, float),
+                      tau_ns=np.zeros(count) if tau_ns is None else np.asarray(tau_ns, float),
+                      direction=np.tile([0., 0., 1.], (count, 1)) if direction is None else np.asarray(direction))
+
+
+def test_a_cell_is_the_nearest_integer_of_every_coordinate_over_its_step():
+    # k = floor(x/Delta + 1/2): -0.5 -> 0, 0.49 -> 0, 0.5 -> 1, 1.49 -> 1, -0.51 -> -1 (Delta_z = 1 m)
+    z = np.array([-.5, .49, .5, 1.49, -.51])
+    nodes = nodes_of(np.column_stack((np.zeros(5), np.zeros(5), z)))
+    cells = joint_cells(nodes, np.array([1., np.inf, 1., np.inf, np.inf]))
+    assert cells.keys[:, 0].tolist() == [-1, 0, 1]
+    assert cells.keys[cells.cell, 0].tolist() == [0, 0, 1, 1, -1]
+    # every |u'_z| <= 1 is in the cosine cell 0 for Delta_mu = inf and for any Delta_mu > 2
+    tilted = nodes_of(np.zeros((3, 3)), direction=np.array([[0., 0., 1.], [0., 0., -1.], [1., 0., 0.]]))
+    for mu_step in (np.inf, np.nextafter(2., 3.)):
+        assert joint_cells(tilted, np.array([1., mu_step, 1., np.inf, np.inf])).keys.tolist() == [[0] * 5]
+
+
+def test_the_centroid_and_spreads_of_a_cell_are_its_light_weighted_moments():
+    # two nodes of equal c_0 with w = 1/4 and 3/4 at xi = (0, 0, 0) and (0, 0, 4) m, tau = 0 and 8 ns:
+    # mean 3 m and 6 ns, variance 0.25 * 9 + 0.75 * 1 = 3 m^2 and 12 ns^2
+    s = source()
+    nodes = nodes_of([[0., 0., 0.], [0., 0., 4.]], rows=[0, 0], weight=[.25, .75], tau_ns=[0., 8.])
+    centroids = cell_centroids(s, nodes, JointCells(keys=np.zeros((1, 5), int), cell=np.zeros(2, int)))
+    np.testing.assert_allclose(centroids.weight, [s.coefficient0[0]], rtol=1e-15)
+    np.testing.assert_allclose(centroids.local_m, [[0., 0., 3.]], rtol=1e-15)
+    np.testing.assert_allclose(centroids.clock_ns, [6.], rtol=1e-15)
+    expected = np.zeros((3, 3))
+    expected[2, 2] = 3.
+    np.testing.assert_allclose(centroids.covariance_m2[0], expected, rtol=1e-15, atol=0.)
+    np.testing.assert_allclose(centroids.tau_variance_ns2, [12.], rtol=1e-15)

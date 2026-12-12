@@ -4,7 +4,7 @@ import pytest
 
 from lighthit.constants import C_VACUUM_M_PER_NS
 from lighthit.muon.muon_packets import (PacketConfig, SourcePacket, example_muon_event, family_delays,
-                                        muon_axis, partition_muon, support_sphere)
+                                        family_kind, muon_axis, partition_muon, support_sphere)
 from lighthit.sources import SpectralLightElements
 
 
@@ -86,7 +86,11 @@ def test_late_steps_are_cut_by_their_delay_after_the_light_cone_of_the_root():
     assert [p.indices.tolist() for p in late] == [[8]] and late[0].family_uid == 2
     delay = family_delays(elements.midpoints_m[[8]], .5 * (elements.start_ns + elements.end_ns)[[8]],
                           root_start_m=ancestry["start_m"][0], root_start_ns=ancestry["start_ns"][0])
-    assert 100.0 < delay[0] < 100.1
+    # step 8: start (0.2, 0, 6) m at 6/c + 100 ns along +x, 5 cm at beta 0.95; root at (0, 0, 1) m, 1/c ns
+    c = C_VACUUM_M_PER_NS
+    midpoint_ns = 6.0 / c + 100.0 + 0.025 / (0.95 * c)
+    expected = midpoint_ns - 1.0 / c - np.hypot(0.225, 5.0) / c
+    np.testing.assert_allclose(delay[0], expected, rtol=1e-15)
     # a cell of 200 ns, delays up to 200 ns are prompt for the threshold of 150 ns
     relaxed = partition_muon(elements, ancestry, primary_uid=1,
                              config=PacketConfig(prompt_delay_ns=150.0, late_cell_ns=200.0))
@@ -127,3 +131,34 @@ def test_the_support_sphere_holds_every_point_of_every_chord():
     assert np.all(np.linalg.norm(points - sphere.centre_m, axis=2) <= sphere.radius_m * (1 + 1e-12))
     far = sphere.centre_m + np.array([[0., 0., sphere.radius_m + 5.0]])
     np.testing.assert_allclose(sphere.distance_m(far), [5.0])
+
+
+def test_the_axis_is_the_light_weighted_mean_direction_of_the_muon():
+    # c_0 = 1 and 3 along +x and +y: a = (1, 3, 0)/sqrt(10); origin and clock of the first muon step
+    direction = np.array([[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]])
+    c0 = np.array([1., 3., 100.])
+    elements = SpectralLightElements(np.array([[1., 2., 3.], [2., 2., 3.], [0., 0., 0.]]), direction,
+                                     np.ones(3), c0, -c0, np.ones(3), np.array([4., 5., 0.]),
+                                     np.array([5., 6., 1.]), np.arange(3), np.array([7, 7, 8]),
+                                     cone_model="spectral")
+    muon = muon_axis(elements, 7)
+    np.testing.assert_allclose(muon.axis, np.array([1., 3., 0.]) / np.sqrt(10.), rtol=1e-15)
+    assert muon.origin_m.tolist() == [1., 2., 3.] and muon.start_ns == 4.
+    assert muon.primary.tolist() == [True, True, False]
+    with pytest.raises(ValueError):
+        muon_axis(elements, 9)
+
+
+@pytest.mark.parametrize("pdgid, energy_GeV, creator, kind", [
+    (11, 0.1, "muIoni", "shower"),            # the threshold belongs to the showers
+    (11, np.nextafter(0.1, 0.), "muIoni", "soft"),
+    (-11, 1.0, "muPairProd", "shower"),
+    (22, 1.0, "muBrems", "shower"),
+    (22, 1.0, "nCapture", "shower"),          # not a nuclear process by name
+    (22, 1.0, "photonNuclear", "general"),
+    (11, 0.01, "NUCLEARCapture", "general"),  # the name is compared without case
+    (2112, 5.0, "", "general"),
+    (13, 5.0, "Decay", "general"),
+])
+def test_the_kind_of_a_family_follows_its_root(pdgid, energy_GeV, creator, kind):
+    assert family_kind(pdgid=pdgid, energy_GeV=energy_GeV, creator=creator, config=PacketConfig()) == kind

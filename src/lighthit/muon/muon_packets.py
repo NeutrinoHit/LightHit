@@ -3,7 +3,8 @@ r"""Packets of a muon event: its steps grouped by ancestry, every step exactly o
 Why
 ---
 A muon of 200 GeV crossing 110 m of water leaves 22 954 charged steps in
-Geant4 (the muon of ``notebooks/muon_secondaries.ipynb``), and most of them
+Geant4 (the muon of ``notebooks/muon_secondaries.ipynb``, which prints
+these numbers; the command is in ``docs/muon-secondaries.md``), and most of them
 are not the muon's own: 4289 are its steps, 18 665 belong to 3872 families
 of secondaries (delta electrons, the showers of its bremsstrahlung photons
 and pairs, hadronic and decay products). Here they become 42 packets: the
@@ -110,7 +111,7 @@ from dataclasses import dataclass, replace
 
 import numpy as np
 
-from ..constants import C_VACUUM_M_PER_NS
+from ..constants import C_VACUUM_M_PER_NS, FRANK_TAMM_PREFACTOR_NM_PER_M
 from ..sources import SpectralLightElements
 
 __all__ = ["PacketConfig", "SourcePacket", "MuonAxis", "SupportSphere", "muon_axis", "family_delays",
@@ -133,6 +134,9 @@ class PacketConfig:
 
     None of them is measured yet (``docs/muon-secondaries.md``, "Numbers to
     measure"); the values are those of the route since it was introduced.
+    Each is measured on order 1 of a Geant4 muon by
+    ``python scripts/muon_secondaries_settings.py --vary <field> --values ...``
+    (``--energy 0.3`` for the two delays: a stopping muon and its decay).
     """
     #: :math:`E_s`, GeV: an electromagnetic family whose root has at least
     #: this total energy is one quasi-shower packet; below it its steps join
@@ -374,7 +378,7 @@ def family_delays(midpoints_m: np.ndarray, midpoint_ns: np.ndarray, *, root_star
     return midpoint_ns - float(root_start_ns) - distance / C_VACUUM_M_PER_NS
 
 
-def family_kind(pdgid: int, energy_GeV: float, creator: str, config: PacketConfig) -> str:
+def family_kind(*, pdgid: int, energy_GeV: float, creator: str, config: PacketConfig) -> str:
     r"""Kind of the prompt packet of a family from its root (step 4).
 
     Electromagnetic: :math:`\lvert\mathrm{pdg}\rvert \in \{11, 22\}` and a
@@ -399,8 +403,8 @@ def family_kind(pdgid: int, energy_GeV: float, creator: str, config: PacketConfi
 
     Example
     -------
-    >>> [family_kind(11, 2.0, "muIoni", PacketConfig()), family_kind(11, 0.01, "muIoni", PacketConfig()),
-    ...  family_kind(22, 2.0, "nCapture", PacketConfig()), family_kind(2112, 2.0, "", PacketConfig())]
+    >>> roots = [(11, 2.0, "muIoni"), (11, 0.01, "muIoni"), (22, 2.0, "nCapture"), (2112, 2.0, "")]
+    >>> [family_kind(pdgid=p, energy_GeV=e, creator=c, config=PacketConfig()) for p, e, c in roots]
     ['shower', 'soft', 'shower', 'general']
     """
     electromagnetic = (abs(pdgid) == 11 or pdgid == 22) and "nucl" not in creator.lower()
@@ -444,7 +448,8 @@ def soft_groups(soft: np.ndarray, *, z_m: np.ndarray, midpoint_ns: np.ndarray, m
 
     >>> muon = MuonAxis(axis=np.array([0.0, 0.0, 1.0]), origin_m=np.zeros(3), start_ns=0.0, primary=np.zeros(0, bool))
     >>> z = np.array([1.0, 7.0, 2.0])
-    >>> groups = soft_groups(np.array([10, 11, 12]), z_m=z, midpoint_ns=z / 0.299792458, muon=muon, config=PacketConfig())
+    >>> groups = soft_groups(np.array([10, 11, 12]), z_m=z, midpoint_ns=z / C_VACUUM_M_PER_NS, muon=muon,
+    ...                      config=PacketConfig())
     >>> [g.indices.tolist() for g in groups]
     [[10, 12], [11]]
     """
@@ -535,7 +540,8 @@ def partition_muon(elements: SpectralLightElements, ancestry: dict, *, primary_u
             continue
 
         # 4. the prompt steps: a quasi-shower, the soft halo or a general family
-        kind = family_kind(int(ancestry["pdgid"][row]), energy, str(creators[row]), config)
+        kind = family_kind(pdgid=int(ancestry["pdgid"][row]), energy_GeV=energy, creator=str(creators[row]),
+                           config=config)
         if kind == "soft":
             soft.extend(indices.tolist())
         else:
@@ -601,7 +607,7 @@ def axial_pieces(elements: SpectralLightElements, primary_uid: int, length_m: fl
     return [SourcePacket("axial", secondary[piece == k]) for k in np.unique(piece)]
 
 
-def axial_packets(elements: SpectralLightElements, packets: list[SourcePacket], primary_uid: int,
+def axial_packets(elements: SpectralLightElements, packets: list[SourcePacket], *, primary_uid: int,
                   length_m: float, family_GeV: float) -> list[SourcePacket]:
     r"""Packets of the order 1 of the route (``first_source='axial'``).
 
@@ -631,7 +637,8 @@ def axial_packets(elements: SpectralLightElements, packets: list[SourcePacket], 
     -------
     >>> event, ancestry = example_muon_event()
     >>> packets = partition_muon(event, ancestry, primary_uid=1)
-    >>> [(p.kind, p.indices.tolist()) for p in axial_packets(event, packets, 1, 5.0, 1.0)]
+    >>> route = axial_packets(event, packets, primary_uid=1, length_m=5.0, family_GeV=1.0)
+    >>> [(p.kind, p.indices.tolist()) for p in route]
     [('primary', [0, 1, 2, 3, 4]), ('shower', [5, 6, 7]), ('axial', [9]), ('axial', [8, 10])]
     """
     kept = [p for p in packets if p.kind == "primary"
@@ -678,7 +685,8 @@ def example_muon_event() -> tuple[SpectralLightElements, dict]:
     beta = np.r_[np.ones(5), [1.0, 0.999, 0.99, 0.95, 0.9, 0.9]]
     start_ns = np.r_[muon_z / c, [1.0 / c, 1.4 / c, 1.8 / c, 6.0 / c + 100.0, 1.5 / c, 8.0 / c]]
     end_ns = start_ns + length / (beta * c)
-    coefficient0 = 400.0 * length
+    # Frank-Tamm light of a unit charge: C_0 = K L, C_2 = -K L / beta^2
+    coefficient0 = FRANK_TAMM_PREFACTOR_NM_PER_M * length
     elements = SpectralLightElements(
         start_m=start, direction=direction, length_m=length, coefficient0=coefficient0,
         coefficient2=-coefficient0 / beta ** 2, beta=beta, start_ns=start_ns, end_ns=end_ns,

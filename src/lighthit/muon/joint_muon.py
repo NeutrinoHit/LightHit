@@ -182,8 +182,8 @@ def secondary_joint_transport(kernel, source, ancestry, receiver_indices, *,
     one=config.first_source=='axial'
     first_packets=packets
     if one:
-        first_packets=axial_packets(source,packets,config.primary_uid,config.first_axial_m,
-                                    config.first_axial_family_GeV)
+        first_packets=axial_packets(source,packets,primary_uid=config.primary_uid,
+                                    length_m=config.first_axial_m,family_GeV=config.first_axial_family_GeV)
     q1,b1,first_metadata=evaluate_secondary_first(kernel,source,first_packets,ids,
         time_origin_ns=origins,radius_m=config.prompt_radius_m,progress=progress,
         skip_epsilon=0. if one else config.first_skip_epsilon,
@@ -248,7 +248,7 @@ def secondary_joint_transport(kernel, source, ancestry, receiver_indices, *,
                 try:
                     joint=compile_joint_source(sub,np.asarray(wave.wavelength_nm)[bands],
                         np.asarray(sample['phase_index'])[bands],
-                        z_step_m=config.ge2_z_step_m,mu_step=2.01,tau_step_ns=config.ge2_tau_step_ns,
+                        z_step_m=config.ge2_z_step_m,mu_step=np.inf,tau_step_ns=config.ge2_tau_step_ns,
                         transverse_step_m=config.ge2_transverse_step_m,degree=int(bundle['degree']),
                         azimuthal_degree=kernel.config.azimuthal_degree,frame=frame)
                 except ValueError as error:
@@ -266,7 +266,7 @@ def secondary_joint_transport(kernel, source, ancestry, receiver_indices, *,
             frame=AxisFrame.of(part.field(0,phase_index=float(sample['phase_index'].max())))
             try:
                 joint=(None if config.ge2_backend=='basis' else compile_joint_source(part,wave.wavelength_nm,sample['phase_index'],
-                    z_step_m=config.ge2_z_step_m,mu_step=2.01,tau_step_ns=config.ge2_tau_step_ns,
+                    z_step_m=config.ge2_z_step_m,mu_step=np.inf,tau_step_ns=config.ge2_tau_step_ns,
                     transverse_step_m=config.ge2_transverse_step_m,degree=int(bundle['degree']),
                     azimuthal_degree=kernel.config.azimuthal_degree,frame=frame))
             except ValueError as error:
@@ -360,7 +360,7 @@ def _ge2_skip_plan(kernel,source,packets,positions,looks,alpha,scale,ge2_store,b
         frame=AxisFrame.of(part.field(0,phase_index=phase_max))
         try:
             joint=compile_joint_source(part,wave.wavelength_nm,sample['phase_index'],
-                z_step_m=config.ge2_z_step_m,mu_step=2.01,tau_step_ns=config.ge2_tau_step_ns,
+                z_step_m=config.ge2_z_step_m,mu_step=np.inf,tau_step_ns=config.ge2_tau_step_ns,
                 transverse_step_m=config.ge2_transverse_step_m,degree=int(bundle['degree']),
                 azimuthal_degree=kernel.config.azimuthal_degree,frame=frame)
         except ValueError as error:

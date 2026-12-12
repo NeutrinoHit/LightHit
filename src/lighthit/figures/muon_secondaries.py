@@ -248,7 +248,7 @@ def joint_source_cells(joint: JointSource, *, band: int = 0, ax: Axes | None = N
     >>> from lighthit.muon.joint_source import compile_joint_source
     >>> from lighthit.muon.muon_packets import example_muon_event
     >>> event, _ = example_muon_event()
-    >>> joint = compile_joint_source(event.subset(event.uid >= 5), [400.0], [1.35], z_step_m=0.5, mu_step=2.01,
+    >>> joint = compile_joint_source(event.subset(event.uid >= 5), [400.0], [1.35], z_step_m=0.5, mu_step=np.inf,
     ...                              tau_step_ns=0.5, transverse_step_m=np.inf, degree=4, azimuthal_degree=2)
     >>> len(joint_source_cells(joint).axes)
     2
@@ -292,7 +292,7 @@ def joint_source_moments(joint: JointSource, *, band: int = 0, ax: Axes | None =
     >>> from lighthit.muon.joint_source import compile_joint_source
     >>> from lighthit.muon.muon_packets import example_muon_event
     >>> event, _ = example_muon_event()
-    >>> joint = compile_joint_source(event.subset(event.uid >= 5), [400.0], [1.35], z_step_m=0.5, mu_step=2.01,
+    >>> joint = compile_joint_source(event.subset(event.uid >= 5), [400.0], [1.35], z_step_m=0.5, mu_step=np.inf,
     ...                              tau_step_ns=0.5, transverse_step_m=np.inf, degree=4, azimuthal_degree=2)
     >>> len(joint_source_moments(joint).axes)
     1

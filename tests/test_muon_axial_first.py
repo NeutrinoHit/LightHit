@@ -50,12 +50,12 @@ def test_large_shower_packets_stay_and_the_rest_is_cut(tmp_path):
     from lighthit.muon.muon_packets import axial_packets
     _, source, packets = case(tmp_path)
     packets[1] = SourcePacket("shower", packets[1].indices, 1, 5.0)
-    out = axial_packets(source, packets, 0, 0.5, 1.0)
+    out = axial_packets(source, packets, primary_uid=0, length_m=0.5, family_GeV=1.0)
     assert out[:2] == packets[:2]
     rest = np.concatenate([p.indices for p in out[2:]])
     np.testing.assert_array_equal(np.sort(rest), [4, 5])
     assert {p.kind for p in out[2:]} == {"axial"}
-    none = axial_packets(source, packets, 0, 0.5, np.inf)
+    none = axial_packets(source, packets, primary_uid=0, length_m=0.5, family_GeV=np.inf)
     np.testing.assert_array_equal(np.sort(np.concatenate([p.indices for p in none[1:]])),
                                   np.flatnonzero(source.uid != 0))
     with pytest.raises(ValueError):
