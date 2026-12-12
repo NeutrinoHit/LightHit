@@ -1,614 +1,631 @@
-"""Numba kernel of :mod:`lighthit.direct_ring` (see its docstring for the formulas)."""
+r"""Numba kernel of the direct ring: the loops over steps, OMs and wavelengths.
+
+The method, the notation and the derivations are in the docstring of
+:mod:`lighthit.direct_ring`; every function here names the step of that
+method it computes and repeats its formula. The kernel :func:`order0` takes
+four named tuples:
+
+* :class:`Steps`: the light elements and their direction spread;
+* :class:`Tables`: medium, OM, chord, sub-band and string tables of one
+  transport kernel (:func:`lighthit.direct_ring.ring_tables`);
+* :class:`Clock`: the time origin of every OM and the uniform bins;
+* :class:`Numerics`: the quadrature nodes and the numbers of
+  :class:`lighthit.direct_ring.RingConfig` (:func:`lighthit.direct_ring.ring_numerics`).
+
+The kernel is in four modules:
+
+* :mod:`lighthit._ring_light_numba`: the wavelength grid, the cap, the
+  light of one wavelength and the time bins (steps 3-6);
+* :mod:`lighthit._ring_strings_numba`: the candidate OMs (step 2);
+* :mod:`lighthit._spread_cone_numba`: the cone of a spread direction
+  (steps 7 and 8 of a spread step);
+* this module: the sharp pair, the loop over the steps and the sums
+  (steps 1, 4-6, 8 and 9).
+
+Agreement with other code
+-------------------------
+``tests/test_direct_ring.py`` holds a plain numpy version of every formula of
+the kernel and compares them. The light sink of lighthit-g4
+(``cpp/light_sink.cpp``) computes the same ring in C++ while Geant4 makes the
+steps. Two tests of lighthit-g4 compare it with
+:func:`lighthit.streamed.stream_elements`, which calls :func:`order0`:
+
+* sharp steps of a synthetic shower, to a relative 1e-11:
+  ``tests/test_light.py::test_sink_equals_lighthit_and_does_not_depend_on_threads_or_blocks``;
+* spread Geant4 steps, to a relative 1e-10:
+  ``tests/test_light.py::test_geant4_steps_into_the_sink_equal_lighthit_on_the_written_tracks``.
+
+Bit for bit
+-----------
+The order of the floating-point operations is that of the measured route
+(the golden outputs of the rewrite): sums run in the same order and products
+keep their grouping. The steps are cut into ``Numerics.chunks`` fixed parts
+summed in order, so the result does not depend on the number of threads.
+"""
 from __future__ import annotations
 
-from collections import namedtuple
+from typing import NamedTuple
 
 import numpy as np
 from numba import njit, prange
 
-from .constants import C_VACUUM_M_PER_NS
+from ._ring_light_numba import (SMALLEST_BOUND_ANGLE_RAD, Clock, Pair, Piece, Sums, acceptance_at, add_to_bins,
+                                central_ray, crossing_interval, end_piece_node, inner_piece_node, pair_prefactor,
+                                sharp_ring_light)
+from ._ring_strings_numba import candidate_oms
+from ._spread_cone_numba import reach_of_spread_step, spread_pair, spread_peak_density
 
 
-# The arguments of :func:`order0`, grouped by origin.
-#: radiating elements (``sigma``, ``kappa``: their direction spread, 0 for sharp ones)
-Steps = namedtuple("Steps", "start direction length c0 c2 beta t_start t_end sigma kappa")
-#: medium, OM, cap-band, sub-band and string tables of one kernel (lighthit.direct_ring.RingTables)
-Tables = namedtuple("Tables", (
-    "pos ori area R n ng mu eg lam0 dlam knots acc n_max n_min spec_max mu_min "
-    "band band_y0 band_dly band_xo band_y1 sub_n sub_vg sub_ln0 sub_ln2 sub_dr "
-    "s_cx s_cy s_dev s_start s_count om_order om_z"))
-#: where the cone's direction density is sampled for its peak, in spread sigmas about the cone
-PEAK_SAMPLES_SIGMA = (-2.0, -1.0, -0.5, 0.0, 0.5, 1.0, 2.0)
-#: per-OM time origin and the uniform bins
-Clock = namedtuple("Clock", "origins edge0 bin_w n_bins")
-#: numerical choices (lighthit.direct_ring.RingConfig, as nodes and numbers)
-Numerics = namedtuple("Numerics", (
-    "end_x end_w inner_x inner_w piece_m pair_tol spread_switch spread_sigmas spread_x spread_w "
-    "band_sigma cap0_x cap0_w cap2_x cap2_w cap6_x cap6_w peak_margin shared_ratio cap_mid_y chunks"))
+# ---------------------------------------------------------------------------
+# Named tuples of the kernel
+# ---------------------------------------------------------------------------
+
+class Steps(NamedTuple):
+    r"""Light elements for the kernel, one row per element (``N`` of them).
+
+    The photon yield of an element per nanometre of wavelength is
+    :math:`(c_0 + c_2/n(\lambda)^2)/\lambda^2`
+    (:class:`lighthit.sources.SpectralLightElements`).
+    """
+    start_m: np.ndarray        #: start point, (N, 3), m
+    direction: np.ndarray      #: unit direction :math:`\hat d`, (N, 3)
+    length_m: np.ndarray       #: length :math:`L`, (N,), m
+    c0: np.ndarray             #: light coefficient :math:`c_0`, (N,), nm
+    c2: np.ndarray             #: light coefficient :math:`c_2`, (N,), nm
+    beta: np.ndarray           #: effective velocity :math:`\beta`, (N,)
+    start_ns: np.ndarray       #: time at the start, (N,), ns
+    end_ns: np.ndarray         #: time at the end, (N,), ns
+    sigma_rad: np.ndarray      #: transverse spread :math:`\sigma` of the direction, 0 when sharp, (N,), rad
+    kappa: np.ndarray          #: vMF concentration :math:`\kappa` of the direction, 0 when sharp, (N,)
 
 
-@njit(cache=True, nogil=True, inline="always")
-def _lambda_of_n(n_t, lam0, dlam, value):
-    """Wavelength where the decreasing phase index equals ``value`` (clipped)."""
-    if value >= n_t[0]:
-        return lam0
-    m = len(n_t) - 1
-    if value <= n_t[m]:
-        return lam0 + m * dlam
-    lo, hi = 0, m
-    while hi - lo > 1:
-        mid = (lo + hi) >> 1
-        if n_t[mid] > value:
-            lo = mid
-        else:
-            hi = mid
-    return lam0 + (lo + (n_t[lo] - value) / (n_t[lo] - n_t[hi])) * dlam
+class Tables(NamedTuple):
+    r"""Tables of one transport kernel (:func:`lighthit.direct_ring.ring_tables`).
+
+    The wavelength grid is :math:`\lambda_i = \lambda_0 + i\,\Delta\lambda`.
+    The light-sink plan of lighthit-g4 holds the same tables under short keys
+    (:data:`lighthit.streamed.PLAN_KEYS`).
+    """
+    position_m: np.ndarray          #: OM centres :math:`\mathbf{y}_j`, (J, 3), m
+    orientation: np.ndarray         #: OM orientations (unit vectors), (J, 3)
+    area_m2: np.ndarray             #: OM effective areas :math:`A_j`, (J,), m^2
+    radius_m: float                 #: radius :math:`R` of the OM spheres, m
+    n_phase: np.ndarray             #: phase index :math:`n(\lambda_i)`, decreasing
+    n_group: np.ndarray             #: group index :math:`n_g(\lambda_i)`
+    mu_per_m: np.ndarray            #: attenuation :math:`\mu_t = \mu_a + \mu_s`, 1/m
+    efficiency_g: np.ndarray        #: OM efficiency times the entry factor, :math:`\varepsilon\, g(\mu_t R)`
+    lambda0_nm: float               #: first wavelength :math:`\lambda_0`, nm
+    step_nm: float                  #: grid step :math:`\Delta\lambda`, nm
+    knots_nm: np.ndarray            #: knots of the medium and efficiency tables inside the grid, nm
+    acceptance: np.ndarray          #: acceptance :math:`a(c)` on a uniform grid of :math:`c \in [-1, 1]`
+    n_phase_max: float              #: largest phase index
+    n_phase_min: float              #: smallest phase index
+    efficiency_over_lambda2_max: float  #: largest :math:`\varepsilon g/\lambda^2`, 1/nm^2
+    mu_min_per_m: float             #: smallest :math:`\mu_t`, 1/m
+    chord: np.ndarray               #: chord table :math:`c(x, y)` (:func:`lighthit.direct_ring.band_table`)
+    chord_y0: float                 #: :math:`y` of its first row
+    chord_log_step: float           #: step of :math:`\ln y` between its rows
+    chord_x_over_sigmas: float      #: its columns run over :math:`|x| \in [0, 1 + x_o y]`, this is :math:`x_o`
+    chord_y_max: float              #: :math:`y` of its last row
+    sub_band_n_phase: np.ndarray    #: light-weighted phase index of each sub-band, (K,)
+    sub_band_group_speed: np.ndarray  #: light-weighted group speed of each sub-band, (K,), m/ns
+    #: :math:`L_{0k}(r) = \int_k \varepsilon g e^{-\mu_t r}/\lambda^2 d\lambda` on
+    #: :math:`r = m\,\Delta r`, (K + 1, M), the last row the sum over the sub-bands
+    sub_band_light0: np.ndarray
+    sub_band_light2: np.ndarray     #: :math:`L_{2k}(r)`, the same with :math:`1/n^2` inside, (K, M)
+    sub_band_dr_m: float            #: :math:`\Delta r`, m
+    string_x_m: np.ndarray          #: x of the line of each string, (S,), m
+    string_y_m: np.ndarray          #: y of the line of each string, (S,), m
+    string_offset_m: np.ndarray     #: largest horizontal offset of an OM from its string line, (S,), m
+    string_start: np.ndarray        #: first entry of each string in ``om_order``, (S,)
+    string_count: np.ndarray        #: number of OMs of each string, (S,)
+    om_order: np.ndarray            #: OM indices string by string, by height
+    om_z_m: np.ndarray              #: heights of the OMs in ``om_order``, m
 
 
-@njit(cache=True, nogil=True, inline="always")
-def _add_range(om_z, om_order, i0, m, z0, z1, cand, nc):
-    lo, hi = i0, i0 + m
-    while lo < hi:
-        mid = (lo + hi) >> 1
-        if om_z[mid] < z0:
-            lo = mid + 1
-        else:
-            hi = mid
-    t = lo
-    while t < i0 + m and om_z[t] <= z1:
-        cand[nc] = om_order[t]
-        nc += 1
-        t += 1
-    return nc
+class Numerics(NamedTuple):
+    """Quadrature nodes and numbers of :class:`lighthit.direct_ring.RingConfig`.
+
+    Nodes and weights are Gauss-Legendre on :math:`[-1, 1]`.
+    """
+    end_nodes: np.ndarray            #: nodes of the two end pieces of the wavelength interval
+    end_weights: np.ndarray
+    inner_nodes: np.ndarray          #: nodes of the inner pieces
+    inner_weights: np.ndarray
+    piece_m: float                   #: longest piece of a step, m
+    pair_tolerance_pe: float         #: pairs whose bound is below it are skipped, pe
+    spread_switch: float             #: :math:`y = \sigma/\rho` from which the cap centre alone is used
+    spread_sigmas: float             #: widening of the cone band for a spread direction, in :math:`\sigma`
+    spread_nodes: np.ndarray         #: nodes of the wavelength pieces of a partial band
+    spread_weights: np.ndarray
+    band_sigma_rad: float            #: widest :math:`\sigma` of the narrow (chord-table) case, rad
+    wide_cap_nodes: np.ndarray       #: cap nodes in :math:`u = a^2/\rho^2` for :math:`y \ge` ``spread_switch``
+    wide_cap_weights: np.ndarray
+    mid_cap_nodes: np.ndarray        #: cap nodes for ``cap_mid_y`` :math:`\le y <` ``spread_switch``
+    mid_cap_weights: np.ndarray
+    narrow_cap_nodes: np.ndarray     #: cap nodes for :math:`y <` ``cap_mid_y``
+    narrow_cap_weights: np.ndarray
+    spread_peak_margin: float        #: factor on the sampled peak of the spread cone
+    spread_shared_ratio: float       #: one angular factor for all sub-bands above this :math:`\sigma`/band
+    cap_mid_y: float
+    chunks: int                      #: fixed parts of the step range, summed in order
 
 
-@njit(cache=True, nogil=True)
-def _candidates(sx, sy, sz, dx, dy, dz, th_min, th_max, R,
-                s_cx, s_cy, s_dev, s_start, s_count, om_order, om_z, cand, pts, r_cut=np.inf):
-    """OMs of the strings crossed by the cone band [th_min, th_max] (widened per string),
-    within ``r_cut`` of the point (``inf``: no cut)."""
-    nc = 0
-    cut = r_cut < np.inf
-    for s in range(len(s_cx)):
-        i0, m = s_start[s], s_count[s]
-        a, b = s_cx[s] - sx, s_cy[s] - sy
-        h = np.sqrt(a * a + b * b)
-        dev = s_dev[s]
-        if cut and h - dev > r_cut:
-            continue
-        if h <= dev + R + 1.0:
-            if cut:
-                nc = _add_range(om_z, om_order, i0, m, sz - r_cut, sz + r_cut, cand, nc)
-            else:
-                for t in range(m):
-                    cand[nc] = om_order[i0 + t]
-                    nc += 1
-            continue
-        delta = np.arcsin(min(1.0, (R + dev) / (h - dev)))
-        c_hi = np.cos(max(th_min - delta, 0.0))
-        c_lo = np.cos(min(th_max + delta, np.pi))
-        k = a * dx + b * dy
-        zlo = om_z[i0] - sz - 1.0
-        zhi = om_z[i0 + m - 1] - sz + 1.0
-        if cut:
-            zlo = max(zlo, -r_cut)
-            zhi = min(zhi, r_cut)
-            if zhi <= zlo:
-                continue
-        npt = 2
-        pts[0] = zlo
-        pts[1] = zhi
-        for ci in range(2):
-            c = c_lo if ci == 0 else c_hi
-            A = dz * dz - c * c
-            B = 2.0 * k * dz
-            C = k * k - c * c * h * h
-            if abs(A) < 1e-14:
-                if B != 0.0:
-                    z = -C / B
-                    if zlo < z < zhi:
-                        pts[npt] = z
-                        npt += 1
-            else:
-                disc = B * B - 4.0 * A * C
-                if disc >= 0.0:
-                    sq = np.sqrt(disc)
-                    z = (-B - sq) / (2.0 * A)
-                    if zlo < z < zhi:
-                        pts[npt] = z
-                        npt += 1
-                    z = (-B + sq) / (2.0 * A)
-                    if zlo < z < zhi:
-                        pts[npt] = z
-                        npt += 1
-        for x_ in range(1, npt):
-            v_ = pts[x_]
-            y_ = x_ - 1
-            while y_ >= 0 and pts[y_] > v_:
-                pts[y_ + 1] = pts[y_]
-                y_ -= 1
-            pts[y_ + 1] = v_
-        u_keep, v_keep, have = 0.0, 0.0, False
-        for q_ in range(npt - 1):
-            u, v = pts[q_], pts[q_ + 1]
-            if v <= u:
-                continue
-            mid = 0.5 * (u + v)
-            f = (k + mid * dz) / np.sqrt(h * h + mid * mid)
-            if c_lo <= f <= c_hi:
-                if have and u <= v_keep:
-                    v_keep = v
-                else:
-                    if have:
-                        nc = _add_range(om_z, om_order, i0, m, sz + u_keep - 1.0,
-                                        sz + v_keep + 1.0, cand, nc)
-                    u_keep, v_keep, have = u, v, True
-        if have:
-            nc = _add_range(om_z, om_order, i0, m, sz + u_keep - 1.0, sz + v_keep + 1.0, cand, nc)
-    return nc
+class RingSums(NamedTuple):
+    """What :func:`order0` returns."""
+    charge_pe: np.ndarray         #: charge of every OM, (J,), pe
+    bins_pe: np.ndarray           #: the charge in the time bins, (J, bins), pe
+    skipped_bound_pe: np.ndarray  #: sum of the bounds of the skipped pairs of every OM, (J,), pe
+    pairs: int                    #: pairs (piece, OM) evaluated
+    om_tests: int                 #: candidate OMs tested
 
+
+class Work(NamedTuple):
+    """Work arrays of one chunk of steps (:func:`work_arrays`)."""
+    candidates: np.ndarray   #: candidate OMs of a piece, (J,)
+    heights: np.ndarray      #: roots of the string search, (6,)
+    breaks: np.ndarray       #: breaks of a wavelength interval, (knots + 6,)
+    point: np.ndarray        #: emission point of a piece, (3,), m
+    acceptance_max: float    #: largest acceptance
+    area_max: float          #: largest effective area, m^2
+
+
+class Counts(NamedTuple):
+    """Work done on a range of steps (:func:`ring_of_steps`)."""
+    pairs: int               #: pairs (piece, OM) evaluated
+    om_tests: int            #: candidate OMs tested
+
+
+# ---------------------------------------------------------------------------
+# Numbers
+# ---------------------------------------------------------------------------
+
+#: An emission point closer to an OM centre than this many radii is inside the
+#: sphere (near field); it gives no direct light to that OM.
+INSIDE_SPHERE_RATIO = 1.0001
+
+
+# ---------------------------------------------------------------------------
+# Steps 4-6 and 8 of one pair (piece, OM) of a sharp step
+# ---------------------------------------------------------------------------
 
 @njit(cache=True, nogil=True, inline="always")
-def _i0e(z):
-    """exp(-z) I0(z), z >= 0: power series up to 15, the asymptotic series above."""
-    if z <= 15.0:
-        term = 1.0
-        total = 1.0
-        q = 0.25 * z * z
-        k = 1
-        while True:
-            term *= q / (k * k)
-            total += term
-            if term < 1e-17 * total:
-                break
-            k += 1
-        return total * np.exp(-z)
-    a = 1.0
-    total = 1.0
-    for k in range(1, 12):
-        a *= (2.0 * k - 1.0) * (2.0 * k - 1.0) / (8.0 * k * z)
-        total += a
-    return total / np.sqrt(2.0 * np.pi * z)
+def sharp_pair(pair: Pair, piece: Piece, tables: Tables, clock: Clock, numerics: Numerics, sums: Sums) -> int:
+    r"""Charge and bins of one piece of a sharp step at one OM (steps 4-6, 8).
 
+    4. The cone crosses the cap where :math:`|\theta(\lambda) - \alpha| < \rho`;
+       with :math:`n` decreasing, :math:`\theta` decreases with
+       :math:`\lambda`, so the interval is
+       :math:`[\lambda_a, \lambda_b] = [\lambda(\theta = \alpha + \rho),\ \lambda(\theta = \alpha - \rho)]`.
+    8. The pair is skipped, its bound added to ``sums.skipped``, when
 
-@njit(cache=True, nogil=True, inline="always")
-def _vmf_ring(kappa, alpha, theta):
-    """Photon direction density (per steradian, unit total) at angle ``alpha`` from the
-    mean direction: a cone of half angle ``theta`` about a direction drawn from
-    vMF(kappa) around it, kappa/(4 pi sinh kappa) exp(kappa cos a cos t) I0(kappa sin a sin t)."""
-    z = kappa * np.sin(alpha) * np.sin(theta)
-    lead = kappa / (2.0 * np.pi * (-np.expm1(-2.0 * kappa)))
-    return lead * np.exp(-kappa * (1.0 - np.cos(alpha - theta))) * _i0e(z)
+       .. math::
+           P\, \rho\, w_0 \max\frac{\varepsilon g}{\lambda^2}\, e^{-\mu_{min} r}\,
+           \frac{\lambda_b - \lambda_a}{\sin\theta_{min}}
 
+       is below the tolerance (chord :math:`\le \rho`,
+       :math:`w_0 + w_2/n^2 \le w_0` as :math:`w_2 \le 0`).
+    5. Over the interval, cut at the knots of the tables,
+       :math:`Q = P \int d\lambda` :func:`sharp_ring_light`, :math:`P` the
+       prefactor; :func:`end_piece_node` on the two end pieces,
+       :func:`inner_piece_node` inside.
+    6. Each wavelength goes to the bins at :math:`t_e + r/v_g(\lambda)`
+       (:func:`add_to_bins`).
 
-@njit(cache=True, nogil=True, inline="always")
-def _vmf_ring_cap(kappa, alpha, theta, rho, cap_x, cap_w):
-    """Mean of :func:`_vmf_ring` over the cap of angular radius ``rho`` about the OM
-    centre (at ``alpha``): Gauss-Legendre in the squared radius (``cap_x``, ``cap_w``)
-    times ``2 m`` azimuths; the centre alone when ``cap_x`` has no node."""
-    m = len(cap_x)
-    if m == 0:
-        return _vmf_ring(kappa, alpha, theta)
-    ca, sa = np.cos(alpha), np.sin(alpha)
-    total = 0.0
-    for i in range(m):
-        a = rho * np.sqrt(0.5 * (cap_x[i] + 1.0))
-        cos_a, sin_a = np.cos(a), np.sin(a)
-        for jb in range(2 * m):
-            b = 2.0 * np.pi * (jb + 0.5) / (2 * m)
-            cpsi = min(max(ca * cos_a + sa * sin_a * np.cos(b), -1.0), 1.0)
-            total += 0.5 * cap_w[i] / (2 * m) * _vmf_ring(kappa, np.arccos(cpsi), theta)
-    return total
+    Parameters
+    ----------
+    pair : Pair
+        The OM, :math:`r`, :math:`\alpha`, :math:`\rho` and the prefactor :math:`P`.
+    piece : Piece
+        The point emitter.
+    tables : Tables
+        Tables of the kernel (:func:`lighthit.direct_ring.ring_tables`).
+    clock : Clock
+        Origins and bins.
+    numerics : Numerics
+        Settings (:func:`lighthit.direct_ring.ring_numerics`).
+    sums : Sums
+        Charge, bins and skipped bounds, changed in place.
 
+    Returns
+    -------
+    int
+        1 when the pair was evaluated, 0 when the cone misses the cap or the
+        pair was skipped by its bound. Against a numpy version of the
+        formula in ``test_sharp_ring_against_numpy``.
 
-@njit(cache=True, nogil=True, inline="always")
-def _semi_band(table, y0, dly, x_over, x, y):
-    x = abs(x)
-    if y < y0:
-        return np.sqrt(1.0 - x * x) if x < 1.0 else 0.0
-    rows, cols = table.shape
-    fr = np.log(y / y0) / dly
-    i = min(int(fr), rows - 2)
-    u = min(fr - i, 1.0)
-    out = 0.0
-    for k in range(2):
-        yk = y0 * np.exp((i + k) * dly)
-        fc = x / (1.0 + x_over * yk) * (cols - 1)
-        j = int(fc)
-        if j >= cols - 1:
-            continue
-        v = fc - j
-        val = table[i + k, j] + v * (table[i + k, j + 1] - table[i + k, j])
-        out += val * (u if k == 1 else 1.0 - u)
-    return out
+    Example
+    -------
+    One piece of the step of :func:`lighthit.direct_ring.direct_ring` at its OM 10 m away:
 
-
-@njit(cache=True, nogil=True, inline="always")
-def _ln_table(table, dr, r, k):
-    """Row ``k`` of a table on the grid ``j dr``, linear in r (0 beyond its end)."""
-    f = r / dr
-    j = int(f)
-    if j >= table.shape[1] - 1:
-        return 0.0
-    u = f - j
-    return table[k, j] + u * (table[k, j + 1] - table[k, j])
-
-
-@njit(cache=True, nogil=True, inline="always")
-def _cap_light(r, R, sub_ln0, sub_dr):
-    """``Omega(r) / (pi R^2)`` times the light of all sub-bands at distance ``r`` (last row
-    of ``sub_ln0``): the factor of a pair's charge that depends on ``r`` alone."""
-    omega = 2.0 * np.pi * (1.0 - np.sqrt(1.0 - min((R / r) ** 2, 1.0)))
-    return omega / (np.pi * R * R) * _ln_table(sub_ln0, sub_dr, r, sub_ln0.shape[0] - 1)
-
-
-@njit(cache=True, nogil=True)
-def _smeared_pair(j, r, alpha, rho, pref, b, sg, kap, w0, w2, te, p_max, t, clock, num,
-                  brk, q, bins, skipped):
-    """Order 0 of one step piece whose direction is spread (vMF, transverse sigma ``sg``)
-    at one OM. Returns 1 when evaluated, 0 when skipped by the bound.
-
-    Narrow spreads (``sg <= band_sigma``, the cap not much smaller than ``sg``): the
-    semicircle of the cap convolved with a Gaussian across the cone, wavelength by
-    wavelength. Wider ones: the vMF-smeared cone, averaged over the cap, in the
-    wavelength sub-bands of ``sub_n`` (the light of each from the tables ``sub_ln0``,
-    ``sub_ln2`` of ``ln int eps g exp(-mu r) / lambda^2 [/ n^2] dlambda``)."""
-    n_t, ng_t, mu_t, eg_t, lam0, dlam = t.n, t.ng, t.mu, t.eg, t.lam0, t.dlam
-    knots, spec_max, mu_min, n_min, R = t.knots, t.spec_max, t.mu_min, t.n_min, t.R
-    band, band_y0, band_dly, band_xo, band_y1 = t.band, t.band_y0, t.band_dly, t.band_xo, t.band_y1
-    sub_n, sub_vg, sub_ln0, sub_ln2, sub_dr = t.sub_n, t.sub_vg, t.sub_ln0, t.sub_ln2, t.sub_dr
-    origins, edge0, bin_w, n_bins = clock.origins, clock.edge0, clock.bin_w, clock.n_bins
-    end_x, end_w, inner_x, inner_w = num.end_x, num.end_w, num.spread_x, num.spread_w
-    pair_tol, switch, ksig, band_sigma = num.pair_tol, num.spread_switch, num.spread_sigmas, num.band_sigma
-    cap0_x, cap0_w, cap2_x, cap2_w, cap6_x, cap6_w = num.cap0_x, num.cap0_w, num.cap2_x, num.cap2_w, num.cap6_x, num.cap6_w
-    last = len(n_t) - 2
-    y = sg / rho
-    if y >= switch:
-        cap_x, cap_w = cap0_x, cap0_w
-    elif y >= num.cap_mid_y:
-        cap_x, cap_w = cap2_x, cap2_w
-    else:
-        cap_x, cap_w = cap6_x, cap6_w
-    if (sg > band_sigma or y >= band_y1) and b * n_min > 1.0:
-        light0 = _ln_table(sub_ln0, sub_dr, r, sub_ln0.shape[0] - 1)
-        th_lo = np.arccos(1.0 / (b * sub_n[0]))
-        th_hi = np.arccos(1.0 / (b * sub_n[len(sub_n) - 1]))
-        if pair_tol > 0.0:
-            # i0e <= 1: the density is below lead exp(-kappa (1 - cos d)), d the least angle
-            # from the cap to the cones of the band
-            gap = max(max(th_lo, th_hi) - alpha, alpha - min(th_lo, th_hi), 0.0)
-            gap = max(gap - rho - 0.5 * abs(th_hi - th_lo), 0.0)
-            lead = kap / (2.0 * np.pi * (-np.expm1(-2.0 * kap)))
-            p_up = min(lead * np.exp(-kap * (1.0 - np.cos(gap))), p_max)
-            bound = pref * np.pi * np.pi * rho * rho * p_up * w0 * light0
-            if bound < pair_tol:
-                skipped[j] += bound
-                return 0
-        # one angular factor for the whole band when the spread is much wider than it
-        shared = sg > num.shared_ratio * abs(th_hi - th_lo)
-        if shared:
-            pshared = _vmf_ring_cap(kap, alpha, 0.5 * (th_lo + th_hi), rho, cap_x, cap_w)
-        total = 0.0
-        for k in range(len(sub_n)):
-            if shared:
-                pbar = pshared
-            else:
-                cth = 1.0 / (b * sub_n[k])
-                pbar = _vmf_ring_cap(kap, alpha, np.arccos(cth), rho, cap_x, cap_w)
-            val = pref * np.pi * np.pi * rho * rho * pbar * (
-                w0 * _ln_table(sub_ln0, sub_dr, r, k) + w2 * _ln_table(sub_ln2, sub_dr, r, k))
-            if val <= 0.0:
-                continue
-            total += val
-            vg = sub_vg[k]
-            t_c = te + r / vg - origins[j] - edge0
-            ib = int(np.floor(t_c / bin_w))
-            early = 0.0
-            if t_c - R / vg < ib * bin_w:
-                s_e = (t_c - ib * bin_w) * vg / R
-                early = 1.0 - s_e * s_e
-            if 0 <= ib < n_bins:
-                bins[j, ib] += val * (1.0 - early)
-            if 0 <= ib - 1 < n_bins:
-                bins[j, ib - 1] += val * early
-        q[j] += total
-        return 1
-    exact = sg > band_sigma or y >= band_y1     # partial band of a slow step: per wavelength
-    if exact:
-        la = lam0
-        lb = _lambda_of_n(n_t, lam0, dlam, 1.0 / b)
-        if lb <= la:
+    >>> from lighthit.direct_ring import RingConfig, example_kernel, ring_numerics, ring_tables
+    >>> tables = ring_tables(example_kernel([[6.65, 0., 7.47]]), RingConfig())
+    >>> clock = Clock(origin_ns=np.zeros(1), first_edge_ns=0.0, bin_width_ns=1.0, bins=99)
+    >>> sums = Sums(charge=np.zeros(1), bins=np.zeros((1, 99)), skipped=np.zeros(1))
+    >>> r_m, alpha = np.hypot(6.65, 7.47), np.arctan2(6.65, 7.47)
+    >>> rho = np.arcsin(tables.radius_m / r_m)
+    >>> pair = Pair(om=0, r_m=r_m, alpha_rad=alpha, rho_rad=rho, prefactor=pair_prefactor(
+    ...     area_m2=0.15, acceptance=1.0, r_m=r_m, rho_rad=rho, radius_m=tables.radius_m))
+    >>> piece = Piece(beta=1.0, theta_min=np.arccos(1 / 1.33), sigma_rad=0.0, kappa=0.0, peak_density=0.0,
+    ...               w0=1e4, w2=-1e4, t_emit_ns=0.0)
+    >>> sharp_pair(pair=pair, piece=piece, tables=tables, clock=clock, numerics=ring_numerics(RingConfig()), sums=sums)
+    1
+    >>> round(float(sums.charge[0]), 6)
+    0.008454
+    """
+    j, r_m, alpha, rho, prefactor = pair
+    beta, w0, w2, t_emit_ns = piece.beta, piece.w0, piece.w2, piece.t_emit_ns
+    n_table, lambda0, step_nm, knots = tables.n_phase, tables.lambda0_nm, tables.step_nm, tables.knots_nm
+    end_nodes, end_weights = numerics.end_nodes, numerics.end_weights
+    inner_nodes, inner_weights = numerics.inner_nodes, numerics.inner_weights
+    bins = sums.bins
+    # 4. the interval of wavelengths whose cone crosses the cap
+    lambda_a, lambda_b = crossing_interval(n_table=n_table, lambda0_nm=lambda0, step_nm=step_nm, alpha_rad=alpha,
+                                           rho_rad=rho, beta=beta)
+    if lambda_b <= lambda_a:
+        return 0
+    # 8. bound of the pair
+    if numerics.pair_tolerance_pe > 0.0:
+        bound = (prefactor * rho * w0 * tables.efficiency_over_lambda2_max * np.exp(-tables.mu_min_per_m * r_m)
+                 / np.sin(max(piece.theta_min, SMALLEST_BOUND_ANGLE_RAD)) * (lambda_b - lambda_a))
+        if bound < numerics.pair_tolerance_pe:
+            sums.skipped[j] += bound
             return 0
-        if pair_tol > 0.0:
-            bound = (pref * np.pi * np.pi * rho * rho * p_max * w0 * spec_max * np.exp(-mu_min * r)
-                     * (lb - la))
-            if bound < pair_tol:
-                skipped[j] += bound
-                return 0
-        nb_ = 0
-        brk[nb_] = la
-        nb_ += 1
-    else:
-        a_hi = min(alpha + rho + ksig * sg, 0.5 * np.pi - 1e-9)
-        a_lo = max(alpha - rho - ksig * sg, 0.0)
-        la = _lambda_of_n(n_t, lam0, dlam, 1.0 / (b * np.cos(a_hi)))
-        lb = _lambda_of_n(n_t, lam0, dlam, 1.0 / (b * np.cos(a_lo)))
-        if lb <= la:
-            return 0
-        if pair_tol > 0.0:
-            bound = (pref * rho * w0 * spec_max * np.exp(-mu_min * r)
-                     / np.sin(max(a_lo, 1e-3)) * (lb - la))
-            if bound < pair_tol:
-                skipped[j] += bound
-                return 0
-        nb_ = 0
-        brk[nb_] = la
-        nb_ += 1
-        for edge in (alpha - rho, alpha + rho):          # the edges of the semicircle
-            if 0.0 < edge < 0.5 * np.pi:
-                le = _lambda_of_n(n_t, lam0, dlam, 1.0 / (b * np.cos(edge)))
-                if la < le < lb:
-                    brk[nb_] = le
-                    nb_ += 1
-    for kk in range(len(knots)):
-        if la < knots[kk] < lb:
-            brk[nb_] = knots[kk]
-            nb_ += 1
-    brk[nb_] = lb
-    nb_ += 1
-    for x_ in range(1, nb_):                             # insertion sort of the breaks
-        v_ = brk[x_]
-        y_ = x_ - 1
-        while y_ >= 0 and brk[y_] > v_:
-            brk[y_ + 1] = brk[y_]
-            y_ -= 1
-        brk[y_ + 1] = v_
+    # 5. pieces between the knots: [lambda_a, knot], [knot, knot], ..., [knot, lambda_b]
     total = 0.0
-    for piece in range(nb_ - 1):
-        p0, p1 = brk[piece], brk[piece + 1]
-        span = p1 - p0
-        if span <= 0.0:
-            continue
-        nk = len(inner_x) if exact else len(end_x)
-        for k in range(nk):
-            if exact:
-                lam = p0 + span * 0.5 * (inner_x[k] + 1.0)
-                jac = span * 0.5 * inner_w[k]
+    low = lambda_a
+    next_knot = 0
+    while next_knot < len(knots) and knots[next_knot] <= lambda_a:
+        next_knot += 1
+    while low < lambda_b:
+        high = lambda_b
+        if next_knot < len(knots) and knots[next_knot] < lambda_b:
+            high = knots[next_knot]
+            next_knot += 1
+        span = high - low
+        end_piece = (low == lambda_a) or (high == lambda_b)
+        nodes = len(end_nodes) if end_piece else len(inner_nodes)
+        for k in range(nodes):
+            if end_piece:
+                lambda_nm, weight = end_piece_node(low_nm=low, span_nm=span, x=end_nodes[k], weight=end_weights[k])
             else:
-                s = 0.5 * (end_x[k] + 1.0)
-                lam = p0 + span * 0.5 * (1.0 - np.cos(np.pi * s))
-                jac = span * 0.25 * np.pi * np.sin(np.pi * s) * end_w[k]
-            fi = (lam - lam0) / dlam
-            ii = min(int(fi), last)
-            tt = fi - ii
-            n = n_t[ii] + tt * (n_t[ii + 1] - n_t[ii])
-            cth = 1.0 / (b * n)
-            if cth >= 1.0:
+                lambda_nm, weight = inner_piece_node(low_nm=low, span_nm=span, x=inner_nodes[k],
+                                                     weight=inner_weights[k])
+            crosses, light, group_speed = sharp_ring_light(lambda_nm=lambda_nm, r_m=r_m, alpha_rad=alpha, rho_rad=rho,
+                                                           beta=beta, w0=w0, w2=w2, tables=tables)
+            if not crosses:
                 continue
-            theta = np.arccos(cth)
-            if exact:
-                shape = np.pi * np.pi * rho * rho * _vmf_ring_cap(kap, alpha, theta, rho, cap_x, cap_w)
-            else:
-                shape = rho * _semi_band(band, band_y0, band_dly, band_xo, (theta - alpha) / rho, y) \
-                    / np.sqrt(1.0 - cth * cth)
-            if shape <= 0.0:
-                continue
-            mu = mu_t[ii] + tt * (mu_t[ii + 1] - mu_t[ii])
-            eg = eg_t[ii] + tt * (eg_t[ii + 1] - eg_t[ii])
-            val = (w0 + w2 / (n * n)) / (lam * lam) * eg * np.exp(-mu * r) * shape * jac * pref
-            total += val
-            vg = C_VACUUM_M_PER_NS / (ng_t[ii] + tt * (ng_t[ii + 1] - ng_t[ii]))
-            t_c = te + r / vg - origins[j] - edge0
-            ib = int(np.floor(t_c / bin_w))
-            early = 0.0
-            if t_c - R / vg < ib * bin_w:
-                s_e = (t_c - ib * bin_w) * vg / R
-                early = 1.0 - s_e * s_e
-            if 0 <= ib < n_bins:
-                bins[j, ib] += val * (1.0 - early)
-            if 0 <= ib - 1 < n_bins:
-                bins[j, ib - 1] += val * early
-    q[j] += total
+            light = light * weight * prefactor
+            total += light
+            # 6. arrival time
+            add_to_bins(bins=bins, j=j, light=light, t_emit_ns=t_emit_ns, r_m=r_m,
+                        group_speed=group_speed, radius_m=tables.radius_m, clock=clock)
+        low = high
+    sums.charge[j] += total
     return 1
 
 
-@njit(cache=True, nogil=True)
-def _steps(lo, hi, s, t, clock, num, q, bins, skipped):
-    """Order 0 of elements ``lo..hi`` added to ``q``, ``bins``, ``skipped``; (pairs, OM tests)."""
-    start, direction, length, c0, c2 = s.start, s.direction, s.length, s.c0, s.c2
-    beta, t_start, t_end, sigma, kappa = s.beta, s.t_start, s.t_end, s.sigma, s.kappa
-    pos, ori, area, R, acc = t.pos, t.ori, t.area, t.R, t.acc
-    n_t, ng_t, mu_t, eg_t, lam0, dlam = t.n, t.ng, t.mu, t.eg, t.lam0, t.dlam
-    knots, n_max, n_min, spec_max, mu_min = t.knots, t.n_max, t.n_min, t.spec_max, t.mu_min
-    sub_ln0, sub_dr = t.sub_ln0, t.sub_dr
-    s_cx, s_cy, s_dev, s_start, s_count, om_order, om_z = (t.s_cx, t.s_cy, t.s_dev, t.s_start,
-                                                          t.s_count, t.om_order, t.om_z)
-    origins, edge0, bin_w, n_bins = clock.origins, clock.edge0, clock.bin_w, clock.n_bins
-    end_x, end_w, inner_x, inner_w = num.end_x, num.end_w, num.inner_x, num.inner_w
-    piece_m, pair_tol, ksig = num.piece_m, num.pair_tol, num.spread_sigmas
-    n_om = pos.shape[0]
-    cand = np.empty(n_om, np.int64)
-    pts = np.empty(6)
-    brk = np.empty(len(knots) + 6)
-    last = len(n_t) - 2
-    acc_step = 2.0 / (len(acc) - 1)
-    acc_max = acc.max()
-    area_max = area.max()
-    lam_span = (len(n_t) - 1) * dlam
+# ---------------------------------------------------------------------------
+# Steps 1-9: all steps
+# ---------------------------------------------------------------------------
+
+@njit(cache=True, nogil=True, inline="always")
+def ring_of_step(i: int, spread: bool, steps: Steps, tables: Tables, clock: Clock, numerics: Numerics, sums: Sums,
+                 work: Work) -> Counts:
+    r"""Direct ring of step ``i`` added to ``sums`` (steps 1-8).
+
+    Compiled twice, for a sharp and for a spread step
+    (:func:`ring_of_sharp_step`, :func:`ring_of_spread_step`): with
+    ``spread`` a constant each copy holds only its own branch.
+
+    Parameters
+    ----------
+    i : int
+        The step.
+    spread : bool
+        The step has a direction spread (:math:`\sigma > 0`).
+    steps : Steps
+        The steps (:func:`lighthit.direct_ring.ring_steps`).
+    tables : Tables
+        Tables of the kernel (:func:`lighthit.direct_ring.ring_tables`).
+    clock : Clock
+        Origins and bins.
+    numerics : Numerics
+        Settings (:func:`lighthit.direct_ring.ring_numerics`).
+    sums : Sums
+        Changed in place.
+    work : Work
+        Work arrays and the largest area and acceptance of the OMs.
+
+    Returns
+    -------
+    Counts
+        Pairs evaluated and OMs tested.
+
+    Example
+    -------
+    >>> from lighthit.direct_ring import (RingConfig, example_kernel, example_step, ring_numerics, ring_steps,
+    ...                                   ring_tables)
+    >>> tables = ring_tables(example_kernel([[6.65, 0., 7.47]]), RingConfig())
+    >>> clock = Clock(origin_ns=np.zeros(1), first_edge_ns=0.0, bin_width_ns=1.0, bins=99)
+    >>> sums = Sums(charge=np.zeros(1), bins=np.zeros((1, 99)), skipped=np.zeros(1))
+    >>> ring_of_step(i=0, spread=False, steps=ring_steps(example_step()), tables=tables, clock=clock,
+    ...              numerics=ring_numerics(RingConfig()), sums=sums, work=work_arrays(tables))
+    Counts(pairs=1, om_tests=1)
+    >>> round(float(sums.charge[0]), 6)
+    0.008456
+    """
+    pos, n_max, n_min, R = tables.position_m, tables.n_phase_max, tables.n_phase_min, tables.radius_m
+    piece_m, pair_tolerance_pe = numerics.piece_m, numerics.pair_tolerance_pe
+    candidates, point = work.candidates, work.point
     pairs = 0
     tested = 0
-    for i in range(lo, hi):
-        b = beta[i]
-        if b * n_max <= 1.0:
-            continue
-        th_max = np.arccos(1.0 / (b * n_max))
-        th_min = np.arccos(min(1.0 / (b * n_min), 1.0))
-        sg = sigma[i]
-        kap = 0.0
-        p_max = 0.0
-        r_cut = np.inf
-        if sg > 0.0:
-            # spread inside the step: a wider band of OMs, cut where no pair can reach pair_tol
-            kap = kappa[i]
-            th_mid = 0.5 * (th_min + th_max)
-            p_max = 0.0
-            for frac in PEAK_SAMPLES_SIGMA:
-                p_max = max(p_max, _vmf_ring(kap, min(max(th_mid + frac * sg, 0.0), np.pi), th_mid))
-            p_max = min(num.peak_margin * p_max, kap / (2.0 * np.pi * (-np.expm1(-2.0 * kap))))
-            th_min = max(th_min - ksig * sg, 0.0)
-            th_max = min(th_max + ksig * sg, np.pi)
-            r_cut = np.inf
-            if pair_tol > 0.0:
-                # no pair farther than r_cut reaches pair_tol: the bound of every pair,
-                # area acc p_max w0 Omega/(pi R^2) int eps g exp(-mu r)/lambda^2, decreases with r
-                pieces_i = max(1, int(np.ceil(length[i] / piece_m)))
-                scale = area_max * acc_max * p_max * c0[i] / pieces_i
-                lo_r, hi_r = R, sub_dr * (sub_ln0.shape[1] - 1)
-                if scale * _cap_light(lo_r, R, sub_ln0, sub_dr) <= pair_tol:
-                    r_cut = lo_r
-                elif scale * _cap_light(hi_r, R, sub_ln0, sub_dr) > pair_tol:
-                    r_cut = hi_r
-                else:
-                    while hi_r - lo_r > sub_dr:
-                        mid_r = 0.5 * (lo_r + hi_r)
-                        if scale * _cap_light(mid_r, R, sub_ln0, sub_dr) > pair_tol:
-                            lo_r = mid_r
-                        else:
-                            hi_r = mid_r
-                    r_cut = hi_r
-        pieces = max(1, int(np.ceil(length[i] / piece_m)))
-        dl = length[i] / pieces
-        dt = (t_end[i] - t_start[i]) / pieces
-        w0 = c0[i] / pieces
-        w2 = c2[i] / pieces
-        dx, dy, dz = direction[i, 0], direction[i, 1], direction[i, 2]
-        for p in range(pieces):
-            sx = start[i, 0] + (p + 0.5) * dl * dx
-            sy = start[i, 1] + (p + 0.5) * dl * dy
-            sz = start[i, 2] + (p + 0.5) * dl * dz
-            te = t_start[i] + (p + 0.5) * dt
-            if sg > 0.0:
-                nc = _candidates(sx, sy, sz, dx, dy, dz, th_min, th_max, R, s_cx, s_cy, s_dev,
-                                 s_start, s_count, om_order, om_z, cand, pts, r_cut)
+    beta = steps.beta[i]
+    if beta * n_max <= 1.0:
+        return Counts(pairs=0, om_tests=0)
+    # 1. the band of cone angles of the step, cos(theta) = 1/(beta n)
+    theta_max = np.arccos(1.0 / (beta * n_max))
+    theta_min = np.arccos(min(1.0 / (beta * n_min), 1.0))
+    sigma = steps.sigma_rad[i]
+    kappa = 0.0
+    peak = 0.0
+    r_cut_m = np.inf
+    if spread:
+        # 7-8. a spread direction: the peak density, a wider band, the reach of the step
+        kappa = steps.kappa[i]
+        peak = spread_peak_density(kappa=kappa, sigma=sigma, theta_mid=0.5 * (theta_min + theta_max),
+                                   peak_margin=numerics.spread_peak_margin)
+        theta_min = max(theta_min - numerics.spread_sigmas * sigma, 0.0)
+        theta_max = min(theta_max + numerics.spread_sigmas * sigma, np.pi)
+        if pair_tolerance_pe > 0.0:
+            scale = work.area_max * work.acceptance_max * peak * steps.c0[i] / max(
+                1, int(np.ceil(steps.length_m[i] / piece_m)))
+            r_cut_m = reach_of_spread_step(scale=scale, radius_m=R, sub_light=tables.sub_band_light0,
+                                           dr_m=tables.sub_band_dr_m, pair_tolerance_pe=pair_tolerance_pe)
+    # 1. pieces of at most piece_m, each a point emitter at its middle
+    pieces = max(1, int(np.ceil(steps.length_m[i] / piece_m)))
+    piece_length = steps.length_m[i] / pieces
+    piece_duration = (steps.end_ns[i] - steps.start_ns[i]) / pieces
+    w0 = steps.c0[i] / pieces
+    w2 = steps.c2[i] / pieces
+    direction = steps.direction[i]
+    dx, dy, dz = direction[0], direction[1], direction[2]
+    for p in range(pieces):
+        point[0] = steps.start_m[i, 0] + (p + 0.5) * piece_length * dx
+        point[1] = steps.start_m[i, 1] + (p + 0.5) * piece_length * dy
+        point[2] = steps.start_m[i, 2] + (p + 0.5) * piece_length * dz
+        piece = Piece(beta=beta, theta_min=theta_min, sigma_rad=sigma, kappa=kappa, peak_density=peak, w0=w0,
+                      w2=w2, t_emit_ns=steps.start_ns[i] + (p + 0.5) * piece_duration)
+        # 2. candidate OMs
+        found = candidate_oms(point_m=point, direction=direction, theta_min=theta_min, theta_max=theta_max,
+                              radius_m=R, tables=tables, candidates=candidates, heights=work.heights,
+                              r_cut_m=r_cut_m)
+        tested += found
+        for candidate in range(found):
+            j = candidates[candidate]
+            # 3. central ray: distance r, angle alpha to the step, angular radius rho of the
+            # sphere, the cosine c = cos(ray, -orientation) of the acceptance
+            r_m, alpha, rho, cosine = central_ray(centre_m=pos[j], point_m=point, direction=direction,
+                                                  orientation=tables.orientation[j], radius_m=R)
+            if r_m <= R * INSIDE_SPHERE_RATIO:
+                continue
+            if alpha + rho < theta_min or alpha - rho > theta_max:
+                continue
+            prefactor = pair_prefactor(area_m2=tables.area_m2[j], acceptance=acceptance_at(tables.acceptance, cosine),
+                                       r_m=r_m, rho_rad=rho, radius_m=R)
+            pair = Pair(om=j, r_m=r_m, alpha_rad=alpha, rho_rad=rho, prefactor=prefactor)
+            # 4-8. the ring of the pair
+            if spread:
+                pairs += spread_pair(pair=pair, piece=piece, tables=tables, clock=clock, numerics=numerics,
+                                     breaks=work.breaks, sums=sums)
             else:
-                nc = _candidates(sx, sy, sz, dx, dy, dz, th_min, th_max, R, s_cx, s_cy, s_dev,
-                                 s_start, s_count, om_order, om_z, cand, pts)
-            tested += nc
-            for jj in range(nc):
-                j = cand[jj]
-                wx, wy, wz = pos[j, 0] - sx, pos[j, 1] - sy, pos[j, 2] - sz
-                r = np.sqrt(wx * wx + wy * wy + wz * wz)
-                if r <= R * 1.0001:
-                    continue
-                cos_a = min(max((wx * dx + wy * dy + wz * dz) / r, -1.0), 1.0)
-                alpha = np.arccos(cos_a)
-                rho = np.arcsin(R / r)
-                if alpha + rho < th_min or alpha - rho > th_max:
-                    continue
-                if sg > 0.0:
-                    c_om = -(ori[j, 0] * wx + ori[j, 1] * wy + ori[j, 2] * wz) / r
-                    fa = (c_om + 1.0) / acc_step
-                    ia = min(max(int(fa), 0), len(acc) - 2)
-                    accv = acc[ia] + (fa - ia) * (acc[ia + 1] - acc[ia])
-                    omega = 2.0 * np.pi * (1.0 - np.sqrt(1.0 - (R / r) ** 2))
-                    pref = area[j] * accv * omega / (np.pi * R * R) / (np.pi * np.pi * rho * rho)
-                    pairs += _smeared_pair(j, r, alpha, rho, pref, b, sg, kap, w0, w2, te, p_max,
-                                           t, clock, num, brk, q, bins, skipped)
-                    continue
-                a_hi = min(alpha + rho, 0.5 * np.pi - 1e-9)
-                la = _lambda_of_n(n_t, lam0, dlam, 1.0 / (b * np.cos(a_hi)))
-                lb = _lambda_of_n(n_t, lam0, dlam, 1.0 / (b * np.cos(max(alpha - rho, 0.0))))
-                if lb <= la:
-                    continue
-                c_om = -(ori[j, 0] * wx + ori[j, 1] * wy + ori[j, 2] * wz) / r
-                fa = (c_om + 1.0) / acc_step
-                ia = min(max(int(fa), 0), len(acc) - 2)
-                accv = acc[ia] + (fa - ia) * (acc[ia + 1] - acc[ia])
-                omega = 2.0 * np.pi * (1.0 - np.sqrt(1.0 - (R / r) ** 2))
-                pref = area[j] * accv * omega / (np.pi * R * R) / (np.pi * np.pi * rho * rho)
-                if pair_tol > 0.0:
-                    bound = (pref * rho * w0 * spec_max * np.exp(-mu_min * r)
-                             / np.sin(max(th_min, 1e-3)) * (lb - la))
-                    if bound < pair_tol:
-                        skipped[j] += bound
-                        continue
-                pairs += 1
-                total = 0.0
-                p0 = la
-                kk = 0
-                while kk < len(knots) and knots[kk] <= la:
-                    kk += 1
-                while p0 < lb:
-                    p1 = lb
-                    if kk < len(knots) and knots[kk] < lb:
-                        p1 = knots[kk]
-                        kk += 1
-                    span = p1 - p0
-                    end_piece = (p0 == la) or (p1 == lb)
-                    nk = len(end_x) if end_piece else len(inner_x)
-                    for k in range(nk):
-                        if end_piece:
-                            s = 0.5 * (end_x[k] + 1.0)
-                            lam = p0 + span * 0.5 * (1.0 - np.cos(np.pi * s))
-                            jac = span * 0.25 * np.pi * np.sin(np.pi * s) * end_w[k]
-                        else:
-                            lam = p0 + span * 0.5 * (inner_x[k] + 1.0)
-                            jac = span * 0.5 * inner_w[k]
-                        fi = (lam - lam0) / dlam
-                        ii = min(int(fi), last)
-                        tt = fi - ii
-                        n = n_t[ii] + tt * (n_t[ii + 1] - n_t[ii])
-                        cth = 1.0 / (b * n)
-                        if cth >= 1.0:
-                            continue
-                        dev = np.arccos(cth) - alpha
-                        semi2 = rho * rho - dev * dev
-                        if semi2 <= 0.0:
-                            continue
-                        mu = mu_t[ii] + tt * (mu_t[ii + 1] - mu_t[ii])
-                        eg = eg_t[ii] + tt * (eg_t[ii + 1] - eg_t[ii])
-                        val = ((w0 + w2 / (n * n)) / (lam * lam) * eg * np.exp(-mu * r)
-                               * np.sqrt(semi2 / (1.0 - cth * cth))) * jac * pref
-                        total += val
-                        vg = C_VACUUM_M_PER_NS / (ng_t[ii] + tt * (ng_t[ii + 1] - ng_t[ii]))
-                        t_c = te + r / vg - origins[j] - edge0
-                        ib = int(np.floor(t_c / bin_w))
-                        early = 0.0
-                        if t_c - R / vg < ib * bin_w:
-                            s_e = (t_c - ib * bin_w) * vg / R
-                            early = 1.0 - s_e * s_e
-                        if 0 <= ib < n_bins:
-                            bins[j, ib] += val * (1.0 - early)
-                        if 0 <= ib - 1 < n_bins:
-                            bins[j, ib - 1] += val * early
-                    p0 = p1
-                q[j] += total
-    return pairs, tested
+                pairs += sharp_pair(pair=pair, piece=piece, tables=tables, clock=clock, numerics=numerics, sums=sums)
+    return Counts(pairs=pairs, om_tests=tested)
+
+
+@njit(cache=True, nogil=True)
+def ring_of_sharp_step(i: int, steps: Steps, tables: Tables, clock: Clock, numerics: Numerics, sums: Sums,
+                       work: Work) -> Counts:
+    r""":func:`ring_of_step` of a sharp step (:math:`\sigma = 0`): :class:`Counts`.
+
+    Parameters
+    ----------
+    i, steps, tables, clock, numerics, sums, work
+        As :func:`ring_of_step`.
+
+    Returns
+    -------
+    Counts
+        Pairs evaluated and OMs tested.
+
+    Example
+    -------
+    >>> from lighthit.direct_ring import (RingConfig, example_kernel, example_step, ring_numerics, ring_steps,
+    ...                                   ring_tables)
+    >>> tables = ring_tables(example_kernel([[6.65, 0., 7.47]]), RingConfig())
+    >>> clock = Clock(origin_ns=np.zeros(1), first_edge_ns=0.0, bin_width_ns=1.0, bins=99)
+    >>> sums = Sums(charge=np.zeros(1), bins=np.zeros((1, 99)), skipped=np.zeros(1))
+    >>> ring_of_sharp_step(i=0, steps=ring_steps(example_step()), tables=tables, clock=clock,
+    ...                    numerics=ring_numerics(RingConfig()), sums=sums, work=work_arrays(tables))
+    Counts(pairs=1, om_tests=1)
+    """
+    return ring_of_step(i=i, spread=False, steps=steps, tables=tables, clock=clock, numerics=numerics, sums=sums,
+                        work=work)
+
+
+@njit(cache=True, nogil=True)
+def ring_of_spread_step(i: int, steps: Steps, tables: Tables, clock: Clock, numerics: Numerics, sums: Sums,
+                        work: Work) -> Counts:
+    r""":func:`ring_of_step` of a step with a direction spread (:math:`\sigma > 0`): :class:`Counts`.
+
+    Parameters
+    ----------
+    i, steps, tables, clock, numerics, sums, work
+        As :func:`ring_of_step`.
+
+    Returns
+    -------
+    Counts
+        Pairs evaluated and OMs tested.
+
+    Example
+    -------
+    >>> from lighthit.direct_ring import (RingConfig, example_kernel, example_step, ring_numerics, ring_steps,
+    ...                                   ring_tables)
+    >>> tables = ring_tables(example_kernel([[6.65, 0., 7.47]]), RingConfig())
+    >>> clock = Clock(origin_ns=np.zeros(1), first_edge_ns=0.0, bin_width_ns=1.0, bins=99)
+    >>> sums = Sums(charge=np.zeros(1), bins=np.zeros((1, 99)), skipped=np.zeros(1))
+    >>> ring_of_spread_step(i=0, steps=ring_steps(example_step(kappa=1e5)), tables=tables, clock=clock,
+    ...                     numerics=ring_numerics(RingConfig()), sums=sums, work=work_arrays(tables))
+    Counts(pairs=1, om_tests=1)
+    """
+    return ring_of_step(i=i, spread=True, steps=steps, tables=tables, clock=clock, numerics=numerics, sums=sums,
+                        work=work)
+
+
+@njit(cache=True, nogil=True)
+def work_arrays(tables: Tables) -> Work:
+    """Work arrays of one chunk of steps: :class:`Work`.
+
+    Parameters
+    ----------
+    tables : Tables
+        Tables of the kernel.
+
+    Returns
+    -------
+    Work
+        Room for the candidate OMs, the roots of the string search, the
+        breaks of a wavelength interval and the emission point; the largest
+        area and acceptance of the OMs (the reach of a spread step, step 8).
+
+    Example
+    -------
+    >>> from lighthit.direct_ring import RingConfig, example_kernel, ring_tables
+    >>> work = work_arrays(ring_tables(example_kernel([[6.65, 0., 7.47]]), RingConfig()))
+    >>> len(work.candidates), round(work.area_max, 2)
+    (1, 0.15)
+    """
+    return Work(candidates=np.empty(tables.position_m.shape[0], np.int64), heights=np.empty(6),
+                breaks=np.empty(len(tables.knots_nm) + 6), point=np.empty(3),
+                acceptance_max=tables.acceptance.max(), area_max=tables.area_m2.max())
+
+
+@njit(cache=True, nogil=True)
+def ring_of_steps(first: int, last: int, steps: Steps, tables: Tables, clock: Clock, numerics: Numerics,
+                  sums: Sums) -> Counts:
+    """Direct ring of the steps ``first .. last - 1`` added to ``sums`` (steps 1-8).
+
+    Parameters
+    ----------
+    first, last : int
+        The steps.
+    steps : Steps
+        The steps (:func:`lighthit.direct_ring.ring_steps`).
+    tables : Tables
+        Tables of the kernel (:func:`lighthit.direct_ring.ring_tables`).
+    clock : Clock
+        Origins and bins.
+    numerics : Numerics
+        Settings (:func:`lighthit.direct_ring.ring_numerics`).
+    sums : Sums
+        Changed in place.
+
+    Returns
+    -------
+    Counts
+        Pairs evaluated and OMs tested.
+
+    Example
+    -------
+    >>> from lighthit.direct_ring import (RingConfig, example_kernel, example_step, ring_numerics, ring_steps,
+    ...                                   ring_tables)
+    >>> tables = ring_tables(example_kernel([[6.65, 0., 7.47]]), RingConfig())
+    >>> clock = Clock(origin_ns=np.zeros(1), first_edge_ns=0.0, bin_width_ns=1.0, bins=99)
+    >>> sums = Sums(charge=np.zeros(1), bins=np.zeros((1, 99)), skipped=np.zeros(1))
+    >>> ring_of_steps(first=0, last=1, steps=ring_steps(example_step()), tables=tables, clock=clock,
+    ...               numerics=ring_numerics(RingConfig()), sums=sums)
+    Counts(pairs=1, om_tests=1)
+    >>> round(float(sums.charge[0]), 6)
+    0.008456
+    """
+    work = work_arrays(tables)
+    pairs = 0
+    tested = 0
+    for i in range(first, last):
+        if steps.sigma_rad[i] > 0.0:
+            done = ring_of_spread_step(i=i, steps=steps, tables=tables, clock=clock, numerics=numerics, sums=sums,
+                                       work=work)
+        else:
+            done = ring_of_sharp_step(i=i, steps=steps, tables=tables, clock=clock, numerics=numerics, sums=sums,
+                                      work=work)
+        pairs += done.pairs
+        tested += done.om_tests
+    return Counts(pairs=pairs, om_tests=tested)
 
 
 @njit(cache=True, nogil=True, parallel=True)
-def order0(s, t, clock, num):
-    """Charge, bins and skipped bounds of every OM, and the counts of pairs and OM tests, for
-    the elements ``s`` (:class:`Steps`); fixed chunks keep the sums independent of threads."""
-    n_om = t.pos.shape[0]
-    n_steps = s.start.shape[0]
-    n_bins = clock.n_bins
-    chunks = max(1, min(num.chunks, n_steps))
-    q_c = np.zeros((chunks, n_om))
-    b_c = np.zeros((chunks, n_om, n_bins))
-    s_c = np.zeros((chunks, n_om))
+def order0(steps: Steps, tables: Tables, clock: Clock, numerics: Numerics) -> RingSums:
+    """Direct ring of all ``steps`` at all OMs (step 9): :class:`RingSums`.
+
+    The steps are cut into ``numerics.chunks`` fixed parts; each part fills
+    its own arrays (in parallel), and the parts are summed in their order, so
+    the result does not depend on the number of threads.
+
+    Run time on one thread of an Apple M4 Pro: 3.10 s for the 100,662 steps
+    of a Geant4 electron of 100 GeV with their direction spread at the 288
+    OMs of a cluster (10.5 million pairs), 0.20 s for the same steps sharp
+    (``NUMBA_NUM_THREADS=1 python scripts/direct_ring_timing.py 100``).
+
+    Parameters
+    ----------
+    steps : Steps
+        The steps (:func:`lighthit.direct_ring.ring_steps`).
+    tables : Tables
+        Tables of the kernel (:func:`lighthit.direct_ring.ring_tables`).
+    clock : Clock
+        Origins and bins.
+    numerics : Numerics
+        Settings (:func:`lighthit.direct_ring.ring_numerics`).
+
+    Returns
+    -------
+    RingSums
+        Charge, bins and skipped bounds of every OM; pairs and OM tests.
+
+    Example
+    -------
+    >>> from lighthit.direct_ring import (RingConfig, example_kernel, example_step, ring_numerics, ring_steps,
+    ...                                   ring_tables)
+    >>> tables = ring_tables(example_kernel([[6.65, 0., 7.47]]), RingConfig())
+    >>> clock = Clock(origin_ns=np.zeros(1), first_edge_ns=0.0, bin_width_ns=1.0, bins=99)
+    >>> sums = order0(steps=ring_steps(example_step()), tables=tables, clock=clock,
+    ...               numerics=ring_numerics(RingConfig()))
+    >>> round(float(sums.charge_pe[0]), 6), int(sums.pairs)
+    (0.008456, 1)
+    """
+    n_om = tables.position_m.shape[0]
+    n_steps = steps.start_m.shape[0]
+    n_bins = clock.bins
+    chunks = max(1, min(numerics.chunks, n_steps))
+    charge_of_chunk = np.zeros((chunks, n_om))
+    bins_of_chunk = np.zeros((chunks, n_om, n_bins))
+    skipped_of_chunk = np.zeros((chunks, n_om))
     counts = np.zeros((chunks, 2), np.int64)
-    for c in prange(chunks):
-        lo = c * n_steps // chunks
-        hi = (c + 1) * n_steps // chunks
-        pairs, tested = _steps(lo, hi, s, t, clock, num, q_c[c], b_c[c], s_c[c])
-        counts[c, 0] = pairs
-        counts[c, 1] = tested
-    q = np.zeros(n_om)
+    for chunk in prange(chunks):
+        first = chunk * n_steps // chunks
+        last = (chunk + 1) * n_steps // chunks
+        sums = Sums(charge=charge_of_chunk[chunk], bins=bins_of_chunk[chunk], skipped=skipped_of_chunk[chunk])
+        done = ring_of_steps(first=first, last=last, steps=steps, tables=tables, clock=clock, numerics=numerics,
+                             sums=sums)
+        counts[chunk, 0] = done.pairs
+        counts[chunk, 1] = done.om_tests
+    charge = np.zeros(n_om)
     bins = np.zeros((n_om, n_bins))
     skipped = np.zeros(n_om)
-    for c in range(chunks):
-        q += q_c[c]
-        bins += b_c[c]
-        skipped += s_c[c]
-    return q, bins, skipped, counts[:, 0].sum(), counts[:, 1].sum()
+    for chunk in range(chunks):
+        charge += charge_of_chunk[chunk]
+        bins += bins_of_chunk[chunk]
+        skipped += skipped_of_chunk[chunk]
+    return RingSums(charge_pe=charge, bins_pe=bins, skipped_bound_pe=skipped, pairs=counts[:, 0].sum(),
+                    om_tests=counts[:, 1].sum())

@@ -12,7 +12,8 @@ since 2026-11-25:
 Both can be filled while the steps are made, without keeping them
 (`streamed-showers.md`). The ring needs every OM to be a sphere of one radius
 (`DetectorArray.receiver_surface`) and uniform time bins; any other kernel is
-refused with a `ValueError` (`direct_ring.require_ring`). `MuonTransport`
+refused with a `ValueError` (`direct_ring.require_ring`), as are bins narrower
+than `R n_g/c`, the time from the entry into the sphere to its centre plane. `MuonTransport`
 computes its order 0 with the ring as well (`route-speed.md`).
 
 ## Order 0: central ray times the solid angle
@@ -20,8 +21,9 @@ computes its order 0 with the ring as well (`route-speed.md`).
 A step shorter than the window `R/sin(theta)` is a point emitter whose light
 lies on the cone `cos theta(lambda) = 1/(beta n(lambda))`. In the angle
 `alpha` between the step direction and the line to the OM centre the light of
-the step is smooth on the band `[theta(600 nm), theta(350 nm)]` (0.80 degree
-wide at beta = 1 in the BGVD water model):
+the step is smooth on the band `[theta(lambda_max), theta(lambda_min)]` of the
+wavelength range (0.96 degree wide at beta = 1 for n from 1.35 to 1.33, the
+synthetic water of `direct_ring.example_kernel`):
 
     dN/dOmega(alpha) = S(lambda*) / (2 pi |d cos(theta) / d lambda|),   theta(lambda*) = alpha,
     S = (c0 + c2/n^2) / lambda^2.
@@ -42,11 +44,20 @@ ray, as in the other order-0 paths. The arrival time is
 `t_emit + (r - s) n_g / c`, the entry depth `s` distributed as `2 s / R^2` on
 `[0, R]`; its light is split between the two bins it can reach.
 
+Far from the step (`rho` much smaller than the cone band) the cap average is
+the central ray (`direct_ring.central_ray_charge`): `test_far_step_is_the_central_ray`
+checks it at 400 m to 0.1 %.
+Near the step the cap is wider than the band and takes in the whole ring across
+it; the chord integral is then about `2 rho` times the band and `Q` falls as
+`1/r` (figure 3 below).
+
 Numerics (`RingConfig`): steps are divided into points every `piece_m = 0.02`
 m; the wavelength integral is split at the knots of the medium and of the OM
 efficiency tables; the two end pieces use six Gauss-Legendre nodes after
 `lambda = l0 + (l1 - l0)(1 - cos(pi s))/2` (smooth square-root ends), the inner
-pieces two. Tables are tabulated every 0.25 nm.
+pieces two. Tables are tabulated every 0.25 nm. Each default of `RingConfig`
+and `CapBand` is checked by refining it (`scripts/direct_ring_settings.py`); the
+docstrings of the two classes give the changes.
 
 OMs are found through their strings (`DetectorArray.identifiers`
 `cluster_id`, `string_id`), as in NTSim's `SmartRayTracer`: a string is a
@@ -54,11 +65,59 @@ vertical line through the mean position of its OMs; the cone band is widened
 by `(R + d)/(h - d)` (`d` the largest horizontal offset of an OM from the line,
 `h` the horizontal distance); the cone-line intersection is a quadratic in
 height; only OMs inside the resulting height intervals are evaluated. Without
-string identifiers every OM is its own line. A pair is skipped when an upper
-bound of its charge is below `pair_tolerance_pe = 1e-9`; the skipped bounds
-are summed per OM (`metadata["direct"]["skipped_bound_max_pe"]`). The step
+string identifiers every OM is its own line. A pair is skipped when a bound of
+its charge is below `pair_tolerance_pe = 1e-9` (a strict bound for sharp steps
+and the narrow spread; an estimate for a wide spread, near the edges of the
+cone band); the skipped bounds are summed per OM (`metadata["direct"]["skipped_bound_max_pe"]`). The step
 range is split in `chunks = 16` fixed parts summed in order, so the result does
 not depend on the number of threads.
+
+The functions of each step (module docstring of `lighthit.direct_ring`). The
+kernel is in four modules: `_direct_ring_numba` (the loop over the steps, the
+sharp pair, the sums), `_ring_strings_numba` (step 2), `_ring_light_numba`
+(steps 3-6) and `_spread_cone_numba` (steps 7-8 of a spread step).
+
+| Step | Python (`direct_ring.py`) | Numba kernel |
+|---|---|---|
+| 1. pieces | `ring_steps` | `ring_of_steps`, `ring_of_step` |
+| 2. candidate OMs | `string_lines` | `candidate_oms`, `add_oms_in_heights` |
+| 3. central ray and cap | `acceptance_table` | `central_ray`, `cap_solid_angle`, `pair_prefactor`, `acceptance_at` |
+| 4. crossing interval | `medium_on_grid` | `crossing_interval`, `wavelength_of_phase_index` |
+| 5. spectral integral | `entry_factor`, `ring_spectrum`, `central_ray_charge` | `sharp_pair`, `sharp_ring_light`, `end_piece_node`, `inner_piece_node` |
+| 6. arrival time | `entry_time_ns`, `require_ring` | `add_to_bins` |
+| 7. direction spread | `step_spread_angles`, `band_table`, `sub_band_tables` | `spread_pair`, `spread_cone_density`, `smeared_chord`, `spread_cone_cap_mean` |
+| 8. bounds | | `sharp_pair`, `spread_pair`, `spread_peak_density`, `reach_of_spread_step` |
+| 9. chunks | `direct_ring` | `order0` |
+
+The kernel has a plain numpy version of each formula in
+`tests/test_direct_ring.py`: `test_sharp_ring_against_numpy` (the sharp ring
+against an adaptive integral over the wavelength, to 0.1 %),
+`test_spread_ring_against_numpy` (the spread ring against the cap mean of the
+exact density over 1000 wavelengths and 32 x 64 points of the cap: 7.0e-4 for
+kappa = 1e5; 2.9e-3 and 4.0e-3 for kappa = 400 and 40 at beta = 1; 1.8e-3 and
+5.7e-3 at beta = 0.745, where only part of the spectrum radiates),
+`test_bessel_i0_scaled`, `test_spread_cone_density_against_numpy`,
+`test_spread_cone_cap_mean_against_a_dense_cap`,
+`test_smeared_chord_against_the_integral`, `test_bins_split_by_the_entry_depth`,
+`test_sub_band_tables_against_a_dense_sum` (3.3e-7) and
+`test_acceptance_table_is_the_acceptance`. Limits and edge cases:
+`test_far_step_is_the_central_ray`, `test_large_kappa_is_the_sharp_ring`
+(kappa = 1e14 gives the sharp ring to 1e-6),
+`test_cutting_a_step_into_pieces_keeps_the_charge` (a step of 7 cm in pieces of
+1.75 cm, or split at 3 cm, against pieces of 1 mm: 2.4e-4),
+`test_a_step_below_the_threshold_gives_no_light`,
+`test_a_point_inside_a_sphere_gives_that_om_no_light`,
+`test_the_bound_of_a_pair_is_above_its_charge`, `test_reach_of_a_spread_step`,
+`test_the_reach_cuts_the_string_search`,
+`test_bins_narrower_than_the_entry_time_are_refused`.
+
+The C++ sink of lighthit-g4 (`cpp/light_sink.cpp`) follows the kernel line by
+line. Two tests of lighthit-g4 compare it with `lighthit.streamed.stream_elements`:
+`tests/test_light.py::test_sink_equals_lighthit_and_does_not_depend_on_threads_or_blocks`
+(sharp steps of a synthetic shower, to 1e-11) and
+`tests/test_light.py::test_geant4_steps_into_the_sink_equal_lighthit_on_the_written_tracks`
+(spread Geant4 steps, to 1e-10). The plan of the sink holds the tables of
+`direct_ring.Tables` under short keys (`streamed.PLAN_KEYS`).
 
 ## Order 0 of elements with a spread direction
 
@@ -96,14 +155,41 @@ times the peak of `p`, the light of the piece, `Omega(r)/(pi R^2)` and the
 light of all sub-bands at `r`, all decreasing with `r`; `r_cut` is found by
 bisection to the table step. The peak of `p` is the largest of seven samples
 within two sigma of the cone times `spread_peak_margin = 1.2`: the samples lie
-at most 2.6 % below the peak for kappa 0.5-1e5 and cone angles 0.05-1.4 rad
-(`test_sampled_peak_of_the_spread_cone_is_within_the_margin`). Against the cap integral of the exact `p` (2D
-quadrature): at most 0.3 % of the peak for `sigma >= 3` degrees, 0.5 % for
-`rho <= 1.2` degrees, 1.0-1.4 % for `rho = 2.5` degrees and narrow spreads (the flat
-cap of the sharp ring has the same 1.25 %). Six sub-bands against 48: OM charges
-within 0.05 %. Cost on e- showers (VM, one thread): order 0 of e- 10 GeV 0.15 ->
-1.65 s, e- 1 TeV 12 -> 108 s; the spread changes the direct light of the OMs of
-the 1 TeV shower by +3.0 % in total, up to 0.77 Poisson sigma.
+at most 2.19 % below the peak for kappa 0.5-1e5 and cone angles 0.05-1.4 rad
+(`test_sampled_peak_of_the_spread_cone_is_within_the_margin`). Against the cap
+mean of the exact `p` see `test_spread_ring_against_numpy` above; the changes of
+the OM charges when the settings are refined (48 sub-bands instead of 6: 1.25 %
+on one OM, 0.009 % in total; the switch `band_sigma_deg` at 0.25 or 1 degree:
+1.1 %) are in the docstring of `RingConfig` (`scripts/direct_ring_settings.py`).
+Cost on one thread of an Apple M4 Pro (`scripts/direct_ring_timing.py 100`): the
+100,662 steps of a Geant4 electron of 100 GeV at the 288 OMs of a cluster in
+synthetic water take 3.10 s with their spread (10.5 million pairs) and 0.20 s
+sharp; the spread raises the direct light of the cluster from 43.52 to 44.74 pe.
+
+## Step by step
+
+`notebooks/direct_ring.ipynb` runs the method step by step on one step and one
+OM, then on a Geant4 electron of 10 GeV at the OMs of the first cluster of
+Baikal-GVD (their positions; synthetic water and OM response,
+`direct_ring.example_kernel`), and draws every step with
+`lighthit.figures.direct_ring`. Its figures (`scripts/figures.py direct_ring`):
+
+| Step | Figure |
+|---|---|
+| 3-4. the cap and the cones of the crossing interval | ![](figures/direct_ring/01-ring-on-cap.png) |
+| 5. spectral integrand | ![](figures/direct_ring/02-spectral-integrand.png) |
+| 5. charge over its far limit, the central ray, against distance | ![](figures/direct_ring/03-charge-against-distance.png) |
+| 6. arrival time | ![](figures/direct_ring/04-arrival-times.png) |
+| 7. density of a cone with a spread direction | ![](figures/direct_ring/05-spread-density.png) |
+| 7. smeared chord of the cap (narrow spread) | ![](figures/direct_ring/06-chord-table.png) |
+| 7. light of the sub-bands against distance (wide spread) | ![](figures/direct_ring/07-sub-band-light.png) |
+| 5, 7. charge across the cone, sharp and spread | ![](figures/direct_ring/08-charge-against-angle.png) |
+| 8. charge and bound of a pair against distance | ![](figures/direct_ring/09-bounds-against-distance.png) |
+| 2. candidate OMs of the string search | ![](figures/direct_ring/10-string-search.png) |
+| 1-9. a 10 GeV electron at a cluster | ![](figures/direct_ring/11-cluster-charge.png) |
+| 6. arrival time at its brightest OM | ![](figures/direct_ring/12-arrival-times.png) |
+
+Classes and calls of the modules: [diagrams/order0.md](diagrams/order0.md).
 
 ## Emission cells
 
@@ -136,16 +222,22 @@ and the time origins always use the steps. The method step by step with its figu
 at one OM it depends on the step directions on the scale of the OM's angular
 size (0.17-0.31 degree at 40-75 m).
 
-## Measured (2026-11-25, Mac M4 Pro, one thread, glass tables of the kit)
+## Measured
 
-Single step against the former first-entry integrator `first_entry_ballistic`
-(removed since, with the two comparison scripts) on OM 89, the angle scanned
-across the band in 0.05 degree steps: the summed
-charge over the scan agrees within 0.01% at r >= 20 m and within 0.25% (OM
-facing the step) or 1.1% (OM turned sideways) at 2-10 m; the charge-weighted
-L1 of the scan is 0.1-0.55% at r >= 20 m and up to 1.3% at 2 m.
+Near field, one sharp step against the exact first entry, ray by ray over the
+sphere (`scripts/direct_ring_near_field.py`: synthetic water, a curved
+acceptance `(1 + c)^2/4`, OMs scanned across the band in 0.05 degree steps):
 
-Whole events against the former first-entry route on the same steps and clock
+| r | summed charge, OM facing the step | summed charge, OM sideways | charge-weighted L1 |
+|---:|---:|---:|---:|
+| 2 m | -0.05 % | -0.63 % | 2.4 % |
+| 5 m | -0.01 % | -0.10 % | 0.8 % |
+| 10 m | -0.002 % | -0.03 % | 0.3 % |
+| 20 m | +0.0005 % | -0.005 % | 0.07 % |
+| 50 m | +0.002 % | +0.001 % | 0.07 % |
+
+The rest of this section was measured on 2026-11-25 (Mac M4 Pro, one thread,
+glass tables of the kit). Whole events against the former first-entry route on the same steps and clock
 (the first-entry time is a first call):
 
 | Event | Steps | First-entry | ring, `cells=None` | ring + cells (default) |

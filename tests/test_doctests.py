@@ -13,7 +13,9 @@ MODULES = ["constants", "_version", "_memory", "_portable", "medium", "model", "
            "figures.sources", "figures.emission_cells",
            "cache", "rotation", "directional", "_directional_numba", "figures.directional",
            "_receiver_first_numba", "receiver_first", "receiver_first_fold", "receiver_adjoint",
-           "receiver_vertex", "receiver_data", "_table_checkpoint", "figures.receiver_first"]
+           "receiver_vertex", "receiver_data", "_table_checkpoint", "figures.receiver_first",
+           "direct_ring", "_direct_ring_numba", "_ring_light_numba", "_ring_strings_numba",
+           "_spread_cone_numba"]
 
 
 @pytest.mark.parametrize("name", MODULES)
