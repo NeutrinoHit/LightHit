@@ -72,9 +72,12 @@ def scaled_cells(config: PromptConfig, scale: float) -> PromptConfig:
 def charge_and_bins(atlas: FirstEntryAtlas, pencils: dict, receiver: np.ndarray, look: np.ndarray,
                     acceptance: np.ndarray, config: PromptConfig, edges: np.ndarray):
     """Charge, bins and group count of the pencils at one OM."""
-    groups, _ = atlas.pencil_groups(dict(pencils), receiver, look, acceptance, config)
-    charge, bins = atlas.sum_groups(groups.radii, groups.angles, groups.clocks, groups.spreads, groups.moments,
-                                    edges)
+    grouping = atlas.pencil_groups(dict(pencils), receiver, look, acceptance, config)
+    groups = grouping.groups
+    response = atlas.sum_groups(groups.radii, groups.angles, groups.clocks, groups.spreads, groups.moments,
+                                edges)
+    charge = response.charge
+    bins = response.bins
     return charge, bins, len(groups.radii)
 
 
@@ -185,8 +188,10 @@ def segment_charge(atlas: FirstEntryAtlas, pencils_of, receiver: np.ndarray, edg
                        config.max_a_breaks, ax, aw, gx, gw, True)
     moments = np.zeros((len(nodes.radii), 2, 10))
     moments[:, 0, 0] = nodes.weights
-    charge, bins = atlas.sum_groups(nodes.radii, nodes.angles, nodes.clocks, np.zeros(len(nodes.radii)), moments,
-                                    edges)
+    response = atlas.sum_groups(nodes.radii, nodes.angles, nodes.clocks, np.zeros(len(nodes.radii)), moments,
+                                edges)
+    charge = response.charge
+    bins = response.bins
     return charge, bins, len(nodes.radii)
 
 

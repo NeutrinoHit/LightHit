@@ -25,11 +25,13 @@ def test_order1_density_integrates_to_pi_r2_times_the_single_scattering_fluence(
 
 def test_every_step_draws(water_tables):
     pencils = narrow_pencils([[0.6, 0.0, 0.8], [0.0, 0.0, 1.0]])
-    groups, _ = water_tables.pencil_groups(pencils, np.array([0.0, 0.0, 3.0]), np.array([0.0, 0.0, 1.0]),
-                                           np.array([1.0, 0.0, 0.0, 0.0]), PromptConfig())
+    grouping = water_tables.pencil_groups(pencils, np.array([0.0, 0.0, 3.0]), np.array([0.0, 0.0, 1.0]),
+                                          np.array([1.0, 0.0, 0.0, 0.0]), PromptConfig())
+    groups = grouping.groups
     edges = np.arange(10.0, 40.0, 1.0)
-    _, bins = water_tables.sum_groups(groups.radii, groups.angles, groups.clocks, groups.spreads, groups.moments,
-                                      edges)
+    response = water_tables.sum_groups(groups.radii, groups.angles, groups.clocks, groups.spreads, groups.moments,
+                                       edges)
+    bins = response.bins
     drawn = [
         figures.pencils_of_elements(position=pencils["position"], w0=pencils["w0"]),
         figures.scattering_points(3.0, 0.5, synthetic_medium(), radius_m=0.216),

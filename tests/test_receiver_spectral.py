@@ -24,12 +24,20 @@ def test_spectral_time_bound_controls_actual_bin_l1_and_zero_budget(prepared,tmp
     angular=acceptance_moment_weights([.3,.4,np.sqrt(.75)],[1.,.2,.1,.02])
     moments=np.stack([np.array([[w],[-w]])*angular for w in [1.,.4,.2]])
     edges=np.arange(10.,70.,.5);single={k:v[:1] for k,v in t.items()};args=(r,angle,clock,spread,moments,edges)
-    q0,b0,_=fine.sum_groups(*args,tables=single,geometry=geometry,relative_tolerance=1e6)
-    q,b,meta=coarse.sum_groups(*args,tables=single,geometry=geometry,relative_tolerance=.02)
+    response=fine.sum_groups(*args,tables=single,geometry=geometry,relative_tolerance=1e6)
+    q0=response.charge
+    b0=response.bins
+    response=coarse.sum_groups(*args,tables=single,geometry=geometry,relative_tolerance=.02)
+    q=response.charge
+    b=response.bins
+    meta=response.numerics
     assert q==pytest.approx(q0,rel=1e-14)
     assert abs(b-b0).sum()<=meta['bin_l1_bound']+1e-13
     assert meta['bin_l1_bound']<=meta['bin_l1_budget']+1e-14
-    q,b,meta=coarse.sum_groups(*args,tables=single,geometry=geometry,relative_tolerance=0.)
+    response=coarse.sum_groups(*args,tables=single,geometry=geometry,relative_tolerance=0.)
+    q=response.charge
+    b=response.bins
+    meta=response.numerics
     np.testing.assert_allclose(b,b0,rtol=1e-12,atol=1e-14)
     assert b.min()>-1e-13
     coarse.save(tmp_path);loaded=SpectralFirstEntry.load(tmp_path)
@@ -40,11 +48,15 @@ def test_spectral_time_bound_controls_actual_bin_l1_and_zero_budget(prepared,tmp
     np.testing.assert_array_equal(loaded.hit_error,coarse.hit_error)
     coarse.prepare_quadratic(geometry,tmp_path)
     loaded=SpectralFirstEntry.load(tmp_path)
-    q,b,meta=loaded.sum_groups(*args,tables=single,geometry=geometry,relative_tolerance=.02)
+    response=loaded.sum_groups(*args,tables=single,geometry=geometry,relative_tolerance=.02)
+    q=response.charge
+    b=response.bins
+    meta=response.numerics
     assert meta['quadratic_time']
     assert abs(b-b0).sum()<=meta['bin_l1_bound']+1e-13
     assert meta['bin_l1_bound']<=meta['bin_l1_budget']+1e-14
-    _,exact,_=loaded.sum_groups(*args,tables=single,geometry=geometry,relative_tolerance=0.)
+    response=loaded.sum_groups(*args,tables=single,geometry=geometry,relative_tolerance=0.)
+    exact=response.bins
     np.testing.assert_allclose(exact,b0,rtol=1e-12,atol=1e-14)
 
 
@@ -54,9 +66,14 @@ def test_shared_absolute_budget_can_keep_weak_band_coarse_without_dropping_charg
     moments=np.array([[[1e-5],[-1e-5]]])*angular
     args=(np.array([3.1]),np.array([.2]),np.array([0.]),np.array([.5]),moments,np.arange(10.,70.,1.))
     single={k:v[1:] for k,v in t.items()}
-    q,b,meta=coarse.sum_groups(*args,tables=single,geometry=geometry,relative_tolerance=0.,absolute_tolerance=1e-6)
+    response=coarse.sum_groups(*args,tables=single,geometry=geometry,relative_tolerance=0.,absolute_tolerance=1e-6)
+    q=response.charge
+    b=response.bins
+    meta=response.numerics
     assert meta['fine_groups']==0 and q>0
-    q0,b0,_=fine.sum_groups(*args,tables=single,geometry=geometry,relative_tolerance=1e6)
+    response=fine.sum_groups(*args,tables=single,geometry=geometry,relative_tolerance=1e6)
+    q0=response.charge
+    b0=response.bins
     assert q==pytest.approx(q0,rel=1e-14)
     assert abs(b-b0).sum()<=meta['bin_l1_bound']+1e-13
 
@@ -67,14 +84,19 @@ def test_spectral_clock_window_preserves_stationary_charge_and_partial_overlap(p
     r=np.array([3.1]);angle=np.array([.2]);spread=np.array([20.]);edges=np.arange(10.,71.,1.)
     moments=np.zeros((1,2,10));moments[0,0,0]=1.
     options=dict(tables=single,geometry=geometry,relative_tolerance=tolerance)
-    q0,_,_=coarse.sum_groups(r,angle,np.zeros(1),spread,moments,**options)
+    response=coarse.sum_groups(r,angle,np.zeros(1),spread,moments,**options)
+    q0=response.charge
     front=(r[0]-coarse.radius_m)/single['speed'][0]
     for clock in [-1e6,1e6,edges[-1]-front+spread[0]/2]:
-        q,b,_=coarse.sum_groups(r,angle,np.array([clock]),spread,moments,edges,**options)
+        response=coarse.sum_groups(r,angle,np.array([clock]),spread,moments,edges,**options)
+        q=response.charge
+        b=response.bins
         assert q==q0
         np.testing.assert_array_equal(b,0.)
     clock=edges[-1]-front+spread[0]/2-1.
-    q,b,_=coarse.sum_groups(r,angle,np.array([clock]),spread,moments,edges,**options)
+    response=coarse.sum_groups(r,angle,np.array([clock]),spread,moments,edges,**options)
+    q=response.charge
+    b=response.bins
     assert q==q0 and b[-1]>0
 
 
@@ -96,12 +118,17 @@ def test_signed_moment_cancellation_is_checked_before_fast_deposition(prepared,t
     single={k:v[:1] for k,v in t.items()};r=np.array([3.1]);angle=np.array([.2])
     clock=np.zeros(1);spread=np.array([.5]);edges=np.arange(10.,70.,.5)
     m=np.zeros((1,2,10));m[0,0,0]=1.
-    q0,_,_=fine.sum_groups(r,angle,clock,spread,m,tables=single,geometry=geometry)
+    response=fine.sum_groups(r,angle,clock,spread,m,tables=single,geometry=geometry)
+    q0=response.charge
     z=np.zeros_like(m);z[0,0,2]=1.
-    qz,_,_=fine.sum_groups(r,angle,clock,spread,z,tables=single,geometry=geometry)
+    response=fine.sum_groups(r,angle,clock,spread,z,tables=single,geometry=geometry)
+    qz=response.charge
     m[0,0,2]=-q0/qz
-    _,reference,_=fine.sum_groups(r,angle,clock,spread,m,edges,tables=single,geometry=geometry,relative_tolerance=0.)
-    _,actual,meta=coarse.sum_groups(r,angle,clock,spread,m,edges,tables=single,geometry=geometry,
+    response=fine.sum_groups(r,angle,clock,spread,m,edges,tables=single,geometry=geometry,relative_tolerance=0.)
+    reference=response.bins
+    response=coarse.sum_groups(r,angle,clock,spread,m,edges,tables=single,geometry=geometry,
         relative_tolerance=0.,absolute_tolerance=1e-11)
+    actual=response.bins
+    meta=response.numerics
     assert abs(actual-reference).sum()<=meta['bin_l1_bound']+1e-13
     assert meta['guard_refinements']>0 or meta['exact_groups']>0

@@ -54,10 +54,14 @@ def test_batched_screen_matches_individual_coarse_queries(kernel,single_band,thr
     if single_band:tables={key:value[:1] for key,value in tables.items()}
     backend=FirstEntryPrompt(kernel);positions=kernel.detector.positions_m;looks=-kernel.detector.orientations
     origins=np.array([.1,-.3]);polynomial=np.array([.3,.5,.2,-.05]);targets=np.array([1,0])
-    actual,counts,_=backend.screen(pencils,positions,looks,origins,targets,polynomial,config,tables)
+    response=backend.screen(pencils,positions,looks,origins,targets,polynomial,config,tables)
+    actual=response.charge
+    counts=response.groups
     for j,om in enumerate(targets):
-        expected,_,metadata=backend.evaluate(pencils,positions[om],looks[om],origins[om],
+        response=backend.evaluate(pencils,positions[om],looks[om],origins[om],
             polynomial,config,tables,np.empty(0),coarse=True)
+        expected=response.charge
+        metadata=response.metadata
         assert actual[j]==pytest.approx(expected,rel=2e-14)
         assert counts[j]==metadata['groups']
 

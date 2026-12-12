@@ -151,10 +151,10 @@ def main(argv=None):
             return 0
         if args.kind=='geometry':
             from lighthit.receiver_geometry import ReceiverGeometry,ReceiverGeometryConfig
-            from lighthit.receiver_first_atlas import _path_extent
+            from lighthit.receiver_first_rows import miss_path_extent
             config=ReceiverGeometryConfig(hit_nodes=args.hit_nodes,miss_nodes=args.miss_nodes,
                 path_grid_nodes=args.path_grid_nodes,path_nodes=args.path_nodes)
-            excess=max(_path_extent(r,radius,model.medium.g,tables,1e-8)-r for r in radii)/radius
+            excess=max(miss_path_extent(r=r,R=radius,g=model.medium.g,tables=tables,relative=1e-8)-r for r in radii)/radius
             atlas=ReceiverGeometry.build_parallel(radii_unit=radii/radius,g=model.medium.g,max_excess_unit=excess,
                 config=config,output=args.output,jobs=args.jobs,overwrite=args.force,keep_blocks=not args.discard_blocks,
                 progress=lambda i,n:print(json.dumps(dict(radii=i,total=n,seconds=perf_counter()-began)),flush=True))

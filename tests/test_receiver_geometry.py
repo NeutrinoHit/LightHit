@@ -15,7 +15,10 @@ def test_exponential_polynomial_fold_and_positive_clock_ramps():
     curve=PchipInterpolator(paths,cdf,axis=0);edges=np.arange(2.,26.,.3)
     for mu in [.0001,.2,10.]:
         for width in [0.,1e-7,.8,8.]:
-            charge,value=fold_coefficients(paths,curve.c,mu,.02,.22,edges,width)
+            folded=fold_coefficients(path=paths,coeff=curve.c,mu=mu,scatter=.02,speed=.22,edges=edges,
+                clock_width=width)
+            charge=folded.charge
+            value=folded.cdf
             density=lambda s:np.exp(-mu*s)*curve(s,1)*.02
             expected=quad_vec(density,paths[0],paths[-1],points=paths[1:-1],epsabs=1e-14,epsrel=1e-12)[0]
             np.testing.assert_allclose(charge,expected,rtol=2e-12,atol=1e-14)
@@ -42,18 +45,24 @@ def test_geometry_fold_matches_direct_physical_paths_and_radius_scaling(geometry
             max_path_m=extent,path_nodes=256)
         ref=fold_first_entry(direct,extinction_per_m=[.1],scattering_per_m=[.02],speed_m_per_ns=[.22],
             spectral_weights=[[1.,0.]],time_edges_ns=edges)
-        q,f,tail=geometry.fold(r,theta,SphereSurface(R),extinction_per_m=.1,
+        folded=geometry.fold(r,theta,SphereSurface(R),extinction_per_m=.1,
             scattering_per_m=.02,speed_m_per_ns=.22,time_edges_ns=edges)
+        q=folded.charge
+        f=folded.cdf
+        tail=folded.tail_bound
         target=ref.charge[0]@angular
         assert abs(q@angular/target-1)<.03
         assert np.sum(abs(np.diff(f@angular)-np.diff(ref.cumulative[:,0]@angular)))/target<.03
         assert (tail==0)==(theta<=cap)
     geometry.save(tmp_path);loaded=ReceiverGeometry.load(tmp_path)
-    for a,b in zip(loaded.profile(r,.4,SphereSurface(R)),geometry.profile(r,.4,SphereSurface(R))):
-        np.testing.assert_array_equal(a,b)
+    before=geometry.profile(r,.4,SphereSurface(R))
+    after=loaded.profile(r,.4,SphereSurface(R))
+    np.testing.assert_array_equal(after.path_m,before.path_m)
+    np.testing.assert_array_equal(after.cumulative_m_inv,before.cumulative_m_inv)
     # A geometrically similar receiver rescales paths by R and geometry by 1/R.
-    p,a=geometry.profile(r,.4,SphereSurface(R));p2,a2=geometry.profile(2*r,.4,SphereSurface(2*R))
-    np.testing.assert_array_equal(p2,2*p);np.testing.assert_array_equal(a2,a/2)
+    larger=geometry.profile(2*r,.4,SphereSurface(2*R))
+    np.testing.assert_array_equal(larger.path_m,2*before.path_m)
+    np.testing.assert_array_equal(larger.cumulative_m_inv,before.cumulative_m_inv/2)
 
 
 def test_parallel_geometry_uses_one_path_coordinate_for_all_blocks(tmp_path):
@@ -66,10 +75,10 @@ def test_parallel_geometry_uses_one_path_coordinate_for_all_blocks(tmp_path):
 
 
 def test_compiled_scalar_pchip_matches_nonuniform_flat_and_turning_panels():
-    from lighthit._receiver_geometry_lookup import _pchip
+    from lighthit._receiver_geometry_lookup import pchip_coefficients
     path=np.array([1.,1.01,1.7,2.,5.,8.])
     for y in [np.array([0.,.3,.3,.35,.8,1.]),np.array([0.,.3,-.1,.35,.8,.6])]:
-        actual=_pchip(path,y)[:,:,0]
+        actual=pchip_coefficients(path,y)[:,:,0]
         np.testing.assert_allclose(actual,PchipInterpolator(path,y).c,rtol=1e-12,atol=1e-12)
 
 
@@ -81,10 +90,15 @@ def test_compiled_partial_spectrum_matches_readable_moment_folds(geometry):
     t=dict(mut=np.array([.1]),mus=np.array([.02]),speed=np.array([.22]),s0w=np.array([1.]),s2w=np.array([.5]))
     edges=np.arange(10.,70.,.5);q0=0.;f0=np.zeros(len(edges))
     for ri,ai,ci,wi,mi in zip(r,angle,clock,spread,moments):
-        q,f,_=geometry.fold(ri,ai,SphereSurface(R),extinction_per_m=.1,scattering_per_m=.02,
+        folded=geometry.fold(ri,ai,SphereSurface(R),extinction_per_m=.1,scattering_per_m=.02,
             speed_m_per_ns=.22,time_edges_ns=edges-ci,clock_width_ns=wi)
-        coef=mi[0]+.5*mi[1];q0+=q@coef;f0+=f@coef
-    q,b,bound=geometry.sum_groups(r,angle,clock,spread,moments,edges,surface=SphereSurface(R),tables=t)
+        coef=mi[0]+.5*mi[1]
+        q0+=folded.charge@coef
+        f0+=folded.cdf@coef
+    response=geometry.sum_groups(r,angle,clock,spread,moments,edges,surface=SphereSurface(R),tables=t)
+    q=response.charge
+    b=response.bins
+    bound=response.tail_bound
     assert abs(q/q0-1)<.001
     assert np.sum(abs(b-np.diff(f0)))/q0<.003
     assert bound>=0
@@ -96,12 +110,18 @@ def test_orientation_linear_panels_match_refined_moment_folds(geometry):
     r=14.3*.216;theta=.2;edges=np.arange(10.,70.,.5)
     looks=np.array([[0.,0.,1.],[.3,.4,np.sqrt(.75)],[.8,.6,0.]])
     poly=np.array([1.,.2,.1,.03]);R=.216
-    q,b=sum_linear_pencils(np.array([r]),np.array([theta]),np.array([.1]),np.array([1.]),
-        np.array([[0.,0.,1.]]),np.array([[1.,0.,0.]]),looks,poly,edges,R,geometry.g,
-        np.log(geometry.radii_unit*R),geometry.path_u_max,geometry.max_excess_unit,
-        geometry.hit_cdf,geometry.hit_total,geometry.miss_cdf,geometry.miss_total,.1,.02,.22)
-    refq,reff,_=geometry.fold(r,theta,SphereSurface(R),extinction_per_m=.1,scattering_per_m=.02,
+    response=sum_linear_pencils(radii=np.array([r]),angles=np.array([theta]),clocks=np.array([.1]),
+        source_weight=np.array([1.]),direction=np.array([[0.,0.,1.]]),basis_x=np.array([[1.,0.,0.]]),
+        looks=looks,polynomial=poly,edges=edges,R=R,g=geometry.g,log_radii=np.log(geometry.radii_unit*R),
+        maximum=geometry.path_u_max,max_excess=geometry.max_excess_unit,hit_cdf=geometry.hit_cdf,
+        hit_total=geometry.hit_total,miss_cdf=geometry.miss_cdf,miss_total=geometry.miss_total,
+        mu=.1,mus=.02,speed=.22)
+    q=response.charge
+    b=response.bins
+    reference=geometry.fold(r,theta,SphereSurface(R),extinction_per_m=.1,scattering_per_m=.02,
         speed_m_per_ns=.22,time_edges_ns=edges-.1)
+    refq=reference.charge
+    reff=reference.cdf
     for j,look in enumerate(looks):
         weight=acceptance_moment_weights(look,poly);expected=refq@weight
         assert abs(q[j]/expected-1)<.003
@@ -114,9 +134,10 @@ def test_segment_cone_quadrature_preserves_mass_at_glass_grazing():
     axis=np.array([0.,0.,1.]);receiver=np.array([3.2,0.,0.]);cone=1/1.35
     root=3.2*cone/np.sqrt(1-cone*cone)
     ax,aw=np.polynomial.legendre.leggauss(3);gx,gw=np.polynomial.legendre.leggauss(4)
-    rays=segment_pencils(receiver,np.array([0.,0.,-root-.5]),axis,1.,1.,cone,0.,3.4,0.,.216,.22,
-        2.5,.3,1e-4,.5,1.,16,20000,ax,aw,gx,gw)
-    assert np.sum(rays[3])==pytest.approx(1.,rel=3e-8)
-    np.testing.assert_allclose(np.linalg.norm(rays[4],axis=1),1.,atol=1e-14)
-    hit=rays[1]<np.arcsin(.216/rays[0])
+    rays=segment_pencils(receiver=receiver,start=np.array([0.,0.,-root-.5]),axis=axis,length=1.,density=1.,
+        cone=cone,t0=0.,dtda=3.4,origin=0.,R=.216,speed=.22,front_width=2.5,grade_ratio=.3,grade_min=1e-4,
+        max_relative=.5,phi_panel=1.,phi_uniform=16,max_breaks=20000,ax=ax,aw=aw,gx=gx,gw=gw)
+    assert np.sum(rays.weights)==pytest.approx(1.,rel=3e-8)
+    np.testing.assert_allclose(np.linalg.norm(rays.directions,axis=1),1.,atol=1e-14)
+    hit=rays.angles<np.arcsin(.216/rays.radii)
     assert hit.any() and (~hit).any()
