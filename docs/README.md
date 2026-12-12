@@ -17,7 +17,7 @@ documentation is not part of the PyPI package.
 | [green-function.md](green-function.md) | the point solver `PointGreenSolver`: the RTE in frequency and k-space, the angular system and its exact tail, the inverse transform in k, order 1 in coordinate space, readout to time bins; accuracy of the presets, analytic checks |
 | [directional-tables.md](directional-tables.md) | the directional tables `DirectionalCache`: what they hold, how they are built from the angular system, interpolation in log r and its error, the key and the file, the fused apply |
 | `transport-kernel.md` | `TransportKernel` and `KernelConfig`: the glass receiver, tables, cache keys, `build()`, the order >=2 pack, `transport` (flash) and `transport_prompt`, responses, readout |
-| `receiver-first-entry.md` | geometry-only first-scattering profiles at the glass, from which the order-1 glass tables are built |
+| [receiver-first-entry.md](receiver-first-entry.md) | the glass receiver of order 1: first-entry profiles and their fold, the exterior adjoint problem and the boundary vertex, saved tables; analytic checks |
 | `receiver-surface.md` | scattered light at the glass surface: orders, preparation, data contracts and event measurements |
 | [pencil-validation.md](pencil-validation.md) | student laboratory: a directed photon, independent Monte Carlo, RTE, analytic limits, convergence and time diagnostics |
 | [halfspace.md](halfspace.md) | half-space volume reference: normal pencil beam, tissue-air Fresnel optics, external aperture, reciprocal ports, frequency/time readout, absorption sensitivity and independent validation |
@@ -58,10 +58,16 @@ cache.py, directional.py, rotation.py,          tables (docs/diagrams/tables.md)
 _directional_numba.py                          k-space -> cached directional tables
 transport.py (+ _flash_receiver, readout)      TransportKernel: glass receiver, tables,
                                                flash, prompt
-receiver*.py, _receiver_*.py                   first-entry (glass) tables of order 1;
+receiver_first.py, receiver_first_fold.py,     receiver (docs/diagrams/receiver.md): glass
+_receiver_first_numba.py, receiver_adjoint.py, first-entry profiles and their fold,
+receiver_vertex.py, receiver_data.py,          exterior adjoint, boundary vertex,
+_table_checkpoint.py                           saved tables
+receiver_*.py, _receiver_*.py (other)          first-entry (glass) tables of order 1;
                                                order1 (docs/diagrams/order1.md): pencil
                                                groups of one OM and their lookup
-direct_ring.py, _direct_ring_numba.py          order 0 at the OM sphere
+direct_ring.py, _direct_ring_numba.py,         order0 (docs/diagrams/order0.md): order 0
+_ring_strings_numba.py, _ring_light_numba.py,  at the OM sphere, the direct Cherenkov ring
+_spread_cone_numba.py                          of every step
 prompt.py, _prompt_numba.py, ballistic*.py     orders 0 and 1 in physical time
 emission_cells.py                              steps merged into cells
 axial_source.py, axial_fast.py                 axial source of the order >=2 basis

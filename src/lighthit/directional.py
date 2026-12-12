@@ -496,12 +496,12 @@ def angular_rows(k_per_m: np.ndarray, omega_per_ns: float, medium: Medium, *,
     from .receiver_vertex import first_entry_vertex, receiver_rows
     details = {}
     vertex_table, vertex = first_entry_vertex(
-        k=k_per_m, omega=omega_per_ns, medium=medium, surface=receiver.surface,
+        k=k_per_m, omega_per_ns=omega_per_ns, medium=medium, surface=receiver.surface,
         scattering_degree=settings.scattering_degree, acceptance_degree=table.acceptance_degree,
         config=receiver.config, report=details,
         _minimum_return_degree=receiver.minimum_return_degree)
     first, multiple = receiver_rows(
-        k=k_per_m, omega=omega_per_ns, medium=medium, scattering_degree=settings.scattering_degree,
+        k=k_per_m, omega_per_ns=omega_per_ns, medium=medium, scattering_degree=settings.scattering_degree,
         source_degree=table.source_degree, acceptance_degree=table.acceptance_degree,
         vertex=vertex, table=vertex_table, backend=backend)
     details.pop("receiver_contract", None)
