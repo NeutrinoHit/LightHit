@@ -170,7 +170,7 @@ clamp, 0.0013 pe).
 
 Memory of the LightHit process on this event: about 18 GB before the route
 (the sink result and the cell cascade), then order 1 holds the groups of
-every OM in flight (`_receiver_first_groups.prepare`, up to about 1 GB per
+every OM in flight (`_receiver_first_groups.pencil_groups`, up to about 1 GB per
 OM near the shower): peak 69-72 GB with 64 threads (185-198 s), 31.5 GB with 8 threads (478 s)
 (single component, the hadronic cascade). `threads=` of `EventTransport` and
 `ShowerTransport` bounds it. The sink itself held 17 GB (43 million finest

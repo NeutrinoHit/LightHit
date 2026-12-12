@@ -2,8 +2,8 @@
 import math
 import numpy as np
 from numba import njit
-from .._receiver_first_lookup import _geometry
-from .._receiver_first_groups import _second,_third
+from .._receiver_first_lookup import atlas_cell
+from .._receiver_first_groups import second_moment,third_moment
 
 
 @njit(cache=True,nogil=True)
@@ -44,7 +44,7 @@ def cone_first_moments(rho,z,beta,R,g,log_r,hit,miss,mu,ms,speed,s0,s2,phase,gx,
                         if sine>0:ex/=sine;ey/=sine;ez/=sine
                         else:ex=cs;ey=0.;ez=-sn
                         X=np.array([ex,dy*ez-dz*ey,dx]);Z=np.array([ez,dx*ey-dy*ex,dz])
-                        branch,i,j,fr,fa,_,_=_geometry(r,theta,R,log_r,hit.shape[2],miss.shape[2],g,speed[band])
+                        branch,i,j,fr,fa,_,_=atlas_cell(r,theta,R,log_r,hit.shape[2],miss.shape[2],g,speed[band])
                         table=hit if branch else miss
                         for k in range(10):
                             q[k]=((1-fr)*((1-fa)*table[band,i,j,k]+fa*table[band,i,j+1,k])
@@ -55,8 +55,8 @@ def cone_first_moments(rho,z,beta,R,g,log_r,hit,miss,mu,ms,speed,s0,s2,phase,gx,
                         result[iz,0]+=weight*q[0]
                         result[iz,1]+=weight*(X[0]*q[1]+X[2]*q[2])
                         result[iz,2]+=weight*(Z[0]*q[1]+Z[2]*q[2])
-                        result[iz,3]+=weight*_second(raw,X,X);result[iz,4]+=weight*_second(raw,X,Z)
-                        result[iz,5]+=weight*_second(raw,Z,Z);result[iz,6]+=weight*_third(raw,X,X,X)
-                        result[iz,7]+=weight*_third(raw,X,X,Z);result[iz,8]+=weight*_third(raw,X,Z,Z)
-                        result[iz,9]+=weight*_third(raw,Z,Z,Z)
+                        result[iz,3]+=weight*second_moment(raw,X,X);result[iz,4]+=weight*second_moment(raw,X,Z)
+                        result[iz,5]+=weight*second_moment(raw,Z,Z);result[iz,6]+=weight*third_moment(raw,X,X,X)
+                        result[iz,7]+=weight*third_moment(raw,X,X,Z);result[iz,8]+=weight*third_moment(raw,X,Z,Z)
+                        result[iz,9]+=weight*third_moment(raw,Z,Z,Z)
     return result

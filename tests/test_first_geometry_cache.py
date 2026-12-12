@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 
 numba = pytest.importorskip("numba")
-from lighthit import _prompt_numba as kernels
+from lighthit import _receiver_first_groups as kernels
 
 
 def _assert_bits(actual, expected):
@@ -18,7 +18,7 @@ def test_exact_geometry_ids_preserve_signed_zero_clocks_and_order():
                           [0., 0., 0.], [1., 2., 3.], [0., 0., 0.],
                           [1., 2., 3.]])
     clocks = np.array([0., 0., 0., 0., -0., 0., 1e300, -1e300, 1e300, -1e300])
-    ids, representatives = kernels._exact_pencil_geometry_ids(positions, clocks)
+    ids, representatives = kernels.exact_pencil_geometry_ids(positions, clocks)
     np.testing.assert_array_equal(ids, [0, 1, 2, 3, 4, 0, 5, 6, 5, 6])
     np.testing.assert_array_equal(representatives, [0, 1, 2, 3, 4, 6, 7])
 
@@ -29,7 +29,7 @@ def test_geometry_hash_handles_duplicates_and_nonduplicates():
     points = np.concatenate([distinct, distinct[rng.integers(0, 3000, 2000)]])
     # Arrays match the solver's contiguous float64 input contract.
     positions, clocks = np.ascontiguousarray(points[:, :3]), np.ascontiguousarray(points[:, 3])
-    ids, representatives = kernels._exact_pencil_geometry_ids(positions, clocks)
+    ids, representatives = kernels.exact_pencil_geometry_ids(positions, clocks)
     np.testing.assert_array_equal(representatives, np.arange(3000))
     _assert_bits(points, points[representatives[ids]])
     np.testing.assert_array_equal(ids[:3000], np.arange(3000))

@@ -2,7 +2,7 @@
 import math
 import numpy as np
 from numba import njit
-from ._receiver_first_lookup import _geometry
+from ._receiver_first_lookup import atlas_cell
 from ._receiver_geometry_fold import fold_coefficients
 
 
@@ -47,7 +47,7 @@ def sum_geometry_groups(radii,angles,clocks,spreads,moments,edges,R,g,log_radii,
         r=radii[group];theta=angles[group]
         if r<=R or math.log(r)<log_radii[0] or math.log(r)>log_radii[-1]:
             raise ValueError('pencil outside receiver geometry atlas')
-        hit,i,j,fr,fa,_,_= _geometry(r,theta,R,log_radii,hit_total.shape[1],miss_total.shape[1],g,1.)
+        hit,i,j,fr,fa,_,_= atlas_cell(r,theta,R,log_radii,hit_total.shape[1],miss_total.shape[1],g,1.)
         rn=r/R;extent=math.sqrt((rn-1)*(rn+1)) if hit else rn+max_excess
         width=1+.5*rn*abs(math.sin(theta))*(1-abs(g))/(1+abs(g))+.25*rn*(1-math.cos(theta))
         cdf=hit_cdf if hit else miss_cdf;total=hit_total if hit else miss_total
@@ -84,7 +84,7 @@ def sum_geometry_groups(radii,angles,clocks,spreads,moments,edges,R,g,log_radii,
 
 @njit(cache=True)
 def _moment_profile(r,theta,R,g,log_radii,maximum,max_excess,hit_cdf,hit_total,miss_cdf,miss_total):
-    hit,i,j,fr,fa,_,_=_geometry(r,theta,R,log_radii,hit_total.shape[1],miss_total.shape[1],g,1.)
+    hit,i,j,fr,fa,_,_=atlas_cell(r,theta,R,log_radii,hit_total.shape[1],miss_total.shape[1],g,1.)
     rn=r/R;extent=math.sqrt((rn-1)*(rn+1)) if hit else rn+max_excess
     width=1+.5*rn*abs(math.sin(theta))*(1-abs(g))/(1+abs(g))+.25*rn*(1-math.cos(theta))
     cdf=hit_cdf if hit else miss_cdf;total=hit_total if hit else miss_total
@@ -108,7 +108,7 @@ def _moment_profile(r,theta,R,g,log_radii,maximum,max_excess,hit_cdf,hit_total,m
 
 @njit(cache=True)
 def _weighted_profile(r,theta,R,g,log_radii,maximum,max_excess,hit_cdf,hit_total,miss_cdf,miss_total,weights):
-    hit,i,j,fr,fa,_,_=_geometry(r,theta,R,log_radii,hit_total.shape[1],miss_total.shape[1],g,1.)
+    hit,i,j,fr,fa,_,_=atlas_cell(r,theta,R,log_radii,hit_total.shape[1],miss_total.shape[1],g,1.)
     rn=r/R;extent=math.sqrt((rn-1)*(rn+1)) if hit else rn+max_excess
     width=1+.5*rn*abs(math.sin(theta))*(1-abs(g))/(1+abs(g))+.25*rn*(1-math.cos(theta))
     cdf=hit_cdf if hit else miss_cdf;total=hit_total if hit else miss_total

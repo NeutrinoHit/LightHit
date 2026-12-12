@@ -7,8 +7,8 @@ uses a table; no event, angular source truncation or response fitting enters.
 import math
 import numpy as np
 from numba import njit
-from .._receiver_first_lookup import _geometry
-from .._receiver_first_groups import _second,_third
+from .._receiver_first_lookup import atlas_cell
+from .._receiver_first_groups import second_moment,third_moment
 
 
 @njit(cache=True,inline='always')
@@ -32,7 +32,7 @@ def first_tail(dx,dy,dz,sx,sy,sz,band,arguments,out):
         if norm==0.:ex=0.;ey=1.;ez=0.
         else:ex/=norm;ey/=norm;ez/=norm
     X=np.array([ex,sy*ez-sz*ey,sx]);Z=np.array([ez,sx*ey-sy*ex,sz])
-    branch,i,j,fr,fa,_,_=_geometry(r,math.atan2(sine,cosine),R,log_r,hit.shape[2],miss.shape[2],g,speed[band])
+    branch,i,j,fr,fa,_,_=atlas_cell(r,math.atan2(sine,cosine),R,log_r,hit.shape[2],miss.shape[2],g,speed[band])
     table=hit if branch else miss;q=np.empty(10)
     for m in range(10):q[m]=((1-fr)*((1-fa)*table[band,i,j,m]+fa*table[band,i,j+1,m])
         +fr*((1-fa)*table[band,i+1,j,m]+fa*table[band,i+1,j+1,m]))
@@ -40,8 +40,8 @@ def first_tail(dx,dy,dz,sx,sy,sz,band,arguments,out):
     raw[7]=q[0]-q[3]-q[5];raw[9]=q[5];raw[10]=q[6];raw[12]=q[7]
     raw[13]=q[1]-q[6]-q[8];raw[15]=q[8];raw[17]=q[2]-q[7]-q[9];raw[19]=q[9]
     out[0]=q[0];out[1]=X[0]*q[1]+X[2]*q[2];out[2]=Z[0]*q[1]+Z[2]*q[2]
-    out[3]=_second(raw,X,X);out[4]=_second(raw,X,Z);out[5]=_second(raw,Z,Z)
-    out[6]=_third(raw,X,X,X);out[7]=_third(raw,X,X,Z);out[8]=_third(raw,X,Z,Z);out[9]=_third(raw,Z,Z,Z)
+    out[3]=second_moment(raw,X,X);out[4]=second_moment(raw,X,Z);out[5]=second_moment(raw,Z,Z)
+    out[6]=third_moment(raw,X,X,X);out[7]=third_moment(raw,X,X,Z);out[8]=third_moment(raw,X,Z,Z);out[9]=third_moment(raw,Z,Z,Z)
     out*=ms[band]*math.exp(-mu[band]*(r-R))/r
 
 

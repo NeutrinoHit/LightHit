@@ -2,11 +2,11 @@
 import numpy as np
 from scipy.special import erfcx
 from lighthit._receiver_radial_rule import radial_rule
-from lighthit._prompt_numba import _prepare_gauss_inverse,_GAUSS_TAU,_GAUSS_W
+from lighthit._receiver_radial_rule import inverse_angle_rule,GAUSS_TAU,GAUSS_WEIGHTS
 
 
 def test_finite_radial_rule_preserves_mass_and_second_moment():
-    x,w=_prepare_gauss_inverse(_GAUSS_TAU,_GAUSS_W)
+    x,w=inverse_angle_rule(GAUSS_TAU,GAUSS_WEIGHTS)
     for u,v,a,b,cap in [(0.,0.,.03**2,.03**2,.008),(.02,.01,.03**2,.01**2,.008),
                         (0.,0.,.03**2,0.,.008),(.4,.2,.03**2,.02**2,.008),(0.,0.,0.,0.,.01)]:
         p0,t0,p1,t1=radial_rule(u,v,a,b,cap,x,w)
@@ -16,7 +16,7 @@ def test_finite_radial_rule_preserves_mass_and_second_moment():
 
 
 def test_isotropic_importance_moment_matches_analytic_rayleigh_mean():
-    x,w=_prepare_gauss_inverse(_GAUSS_TAU,_GAUSS_W);sigma=.03;cap=.008
+    x,w=inverse_angle_rule(GAUSS_TAU,GAUSS_WEIGHTS);sigma=.03;cap=.008
     p0,t0,p1,t1=radial_rule(0.,0.,sigma*sigma,sigma*sigma,cap,x,w)
     actual=p0/np.hypot(t0,cap)+p1/np.hypot(t1,cap)
     expected=np.sqrt(np.pi/2)/sigma*erfcx(cap/(np.sqrt(2)*sigma))
