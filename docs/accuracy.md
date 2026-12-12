@@ -476,7 +476,7 @@ on the scale of the coarse pixel, so preserving the mean of the singular
 factor alone lost charge. On an independently integrated Gaussian angular
 source the loss is 5-28%; a two-node Gauss rule for the measure
 `dnu = dP / theta` reduces it to 0.3-1.2%. Its four moments are
-`E[1/theta]`, `1`, `E[theta]`, `E[theta^2]` (`_prompt_screen.py`).
+`E[1/theta]`, `1`, `E[theta]`, `E[theta^2]` (`_receiver_screening.py`).
 
 A very broad pixel can also contain angular structure that its covariance
 cannot represent. The corrected screen therefore retains parent pixels away

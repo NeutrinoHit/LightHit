@@ -33,11 +33,11 @@ def main():
     from lighthit.muon._surface_preview_mc import positive_multiple_cell,first_tail
     from lighthit.muon._preview_positivity import observer_bernstein_map,certified_moments
     from lighthit.receiver_first_spectral import SpectralFirstEntry
-    from lighthit.prompt import _spectral_tables
+    from lighthit.prompt import spectral_tables
     from lighthit.band_fold import zero_frequency
     kernel,bundle,metadata=load_optics(args.pack,args.cache,args.model,frequency_nodes=1);bundle=zero_frequency(bundle)
     template=PositiveFluenceAtlas.load(args.template);spectral=SpectralFirstEntry.load(args.first_entry_tables/'q1-bands')
-    R=kernel._receiver_contract()['radius_m'];t=_spectral_tables(kernel)
+    R=kernel._receiver_contract()['radius_m'];t=spectral_tables(kernel)
     if R!=spectral.radius_m or kernel.medium.g!=spectral.g:raise ValueError('Q1 geometry differs from model')
     for key in ('mut','mus','speed','s0w','s2w'):
         if not np.allclose(t[key],spectral.tables[key],rtol=1e-12,atol=0):raise ValueError('Q1 optics differ: '+key)

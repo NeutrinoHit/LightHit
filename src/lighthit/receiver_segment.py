@@ -17,9 +17,10 @@ Notation
 =========================  ===================================  ==================
 symbol                     name in the code                     unit
 =========================  ===================================  ==================
-:math:`q_0,\ q_2`          ``segments.q0``, ``segments.q2``,    photons/m
+:math:`q_0,\ q_2`          ``segments.field0_per_m``,           photons nm/m
+                           ``segments.field2_per_m``,
                            densities of the two fields
-:math:`s_{0,b},\ s_{2,b}`  ``tables['s0w']``, ``tables['s2w']``  1
+:math:`s_{0,b},\ s_{2,b}`  ``tables['s0w']``, ``tables['s2w']``  1/nm
 :math:`\rho_b`             :math:`q_0 s_{0,b} + q_2 s_{2,b}`,   photons/m
                            density of the segment in band
                            :math:`b`
@@ -57,7 +58,7 @@ import numpy as np
 from .receiver_first_rows import QuadratureRule
 
 if TYPE_CHECKING:
-    from .prompt import PromptConfig, _Segments
+    from .prompt import PromptConfig, Segments
     from .receiver_geometry import ReceiverGeometry
     from .transport import TransportKernel
 
@@ -144,7 +145,7 @@ def geometry_for(kernel: TransportKernel) -> ReceiverGeometry:
     return geometry
 
 
-def segment_order1(kernel: TransportKernel, segments: _Segments, positions: np.ndarray, looks: np.ndarray,
+def segment_order1(kernel: TransportKernel, segments: Segments, positions: np.ndarray, looks: np.ndarray,
                    areas: np.ndarray, origins: np.ndarray, work: np.ndarray, tables: dict, polynomial: np.ndarray,
                    edges: np.ndarray,
                    config: PromptConfig, *, compute_bins: bool = True) -> Order1Result:
@@ -154,7 +155,7 @@ def segment_order1(kernel: TransportKernel, segments: _Segments, positions: np.n
     ----------
     kernel : lighthit.transport.TransportKernel
         Kernel with the glass bundle.
-    segments : lighthit.prompt._Segments
+    segments : lighthit.prompt.Segments
         Straight segments with their cone, clock and field densities.
     positions, looks : (N, 3) arrays
         OM centres (m) and unit looks.
@@ -212,17 +213,19 @@ def segment_order1(kernel: TransportKernel, segments: _Segments, positions: np.n
             speed = float(tables['speed'][band])
             if scattering == 0:
                 continue
-            for i in range(len(segments.length)):
+            for i in range(len(segments.length_m)):
                 # 1. the density of the segment in the band
-                density = segments.q0[i] * tables['s0w'][band] + segments.q2[i] * tables['s2w'][band]
+                density = (segments.field0_per_m[i] * tables['s0w'][band]
+                           + segments.field2_per_m[i] * tables['s2w'][band])
                 if density == 0:
                     continue
                 # 2. the pencils
                 pencils = segment_pencils(
-                    receiver=receiver, start=np.ascontiguousarray(segments.start[i]),
-                    axis=np.ascontiguousarray(segments.direction[i]), length=float(segments.length[i]),
-                    density=float(density), cone=float(segments.cone[i]), t0=float(segments.t0[i]),
-                    dtda=float(segments.dtda[i]), origin=origin, R=R, speed=speed,
+                    receiver=receiver, start=np.ascontiguousarray(segments.start_m[i]),
+                    axis=np.ascontiguousarray(segments.direction[i]), length=float(segments.length_m[i]),
+                    density=float(density), cone=float(segments.cone_cosine[i]),
+                    t0=float(segments.start_ns[i]), dtda=float(segments.ns_per_m[i]), origin=origin, R=R,
+                    speed=speed,
                     front_width=float(config.front_width_ns), grade_ratio=float(config.grade_ratio),
                     grade_min=float(config.grade_min), max_relative=float(config.panel_max_relative),
                     phi_panel=float(config.phi_w_panel), phi_uniform=int(config.phi_uniform),

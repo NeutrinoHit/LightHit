@@ -25,7 +25,7 @@ def test_numba_bound_reproduces_combined_python_bound_for_one_band():
         rng.uniform(.05, 4., n), c0, -c0/beta**2, beta, np.zeros(n), np.ones(n),
         np.arange(n), np.arange(n), cone_model='spectral')
     receivers = np.array([[30., 0., 0.], [0., 80., 10.], [-150., 20., -40.], [3., 2., 250.]])
-    tables = prompt._spectral_tables(kernel)
+    tables = prompt.spectral_tables(kernel)
     radius = kernel._receiver_contract()['radius_m']
     fast = packet_first_bounds(source, receivers, np.ones(len(receivers)), tables,
                                bound_constants(kernel), azimuth_nodes=0, receiver_radius_m=radius)
@@ -171,7 +171,7 @@ def test_packet_bounds_exceed_each_packet_q1_on_spectral_kernel(tmp_path, second
     import lighthit as lh
     settings = lh.PromptConfig(element_method='grouped', screen=False, batch_charge_tolerance_pe=0.)
     ids = np.array([1, 0]); origins = np.zeros(2)
-    tables = prompt._spectral_tables(kernel)
+    tables = prompt.spectral_tables(kernel)
     common = source.beta*tables['phase_index'].max() > 1.
     positions = kernel.detector.positions_m[ids]; areas = kernel.detector.effective_area_m2[ids]
     for packet in packets[1:]:
@@ -194,7 +194,7 @@ def test_azimuth_bound_exceeds_independent_single_scattering_integral(receiver,f
     source = replace(source, start_m=np.zeros((1, 3)), length_m=np.array([.2]),
                      coefficient0=np.array([.2]), coefficient2=np.array([-.2]))
     if frozen_phase is not None:source=replace(source,cone_model='frozen',reference_phase_index=frozen_phase)
-    tables = prompt._spectral_tables(kernel)
+    tables = prompt.spectral_tables(kernel)
     mus, mut, g = tables['mus'][0], tables['mut'][0], .9
     photons = .2*tables['s0w'][0]-.2*tables['s2w'][0]
     cone = 1/(1.34 if frozen_phase is None else frozen_phase); sincone = np.sqrt(1-cone**2)

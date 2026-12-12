@@ -143,7 +143,7 @@ def share_pencil_geometry(pencils: dict) -> None:
     Parameters
     ----------
     pencils : dict
-        Pencils of :func:`lighthit.prompt.compress`.
+        Pencils of :func:`lighthit.prompt_pencils.compress`.
 
     Returns
     -------

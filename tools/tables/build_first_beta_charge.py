@@ -31,7 +31,7 @@ def main():
     from lighthit.muon.first_charge_beta_atlas import FirstChargeBetaAtlas
     from lighthit.experimental.spectral_response_basis import ResponseCubature
     from lighthit.muon.primary_polyline import primary_spectral_quadrature
-    from lighthit.prompt import _spectral_tables
+    from lighthit.prompt import spectral_tables
     if numba.get_num_threads()!=1:p.error('one thread required')
     kernel=optical_kernel(args.model,args.first_entry_tables);base=TrackFirstAtlasStore(args.base);base.validate_kernel(kernel)
     if not .99<=args.anchor<1:p.error('anchor must lie in[0.99,1)')
@@ -39,7 +39,7 @@ def main():
     digest=hashlib.sha256((args.base/'manifest.json').read_bytes()).hexdigest()
     rule_digest=hashlib.sha256(args.cubature.read_bytes()).hexdigest()
     full=copy(kernel);full.wavelength=primary_spectral_quadrature(kernel.medium,kernel.detector,order=2)
-    tables=_spectral_tables(full);yield_slope=float(tables['s2w'].sum()/(tables['s0w'].sum()-tables['s2w'].sum()))
+    tables=spectral_tables(full);yield_slope=float(tables['s2w'].sum()/(tables['s0w'].sum()-tables['s2w'].sum()))
     sa=1/args.anchor**2-1;ra=1-sa*yield_slope
     looks,powers,matrix=orientation_nodes();inverse=np.linalg.inv(matrix)
     from build_response_cubature import scenario_kernel,source_for

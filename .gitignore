@@ -59,3 +59,7 @@ notebooks/lighthit-demo-output/
 /docs/figures/muon_preview/*angular-against-scalar.png
 /docs/figures/muon_preview/*selected-oms.png
 /docs/figures/muon_preview/*margin-rounds.png
+
+# Figures of orders 0 and 1 in the private Baikal-GVD water (rendered locally by scripts/figures.py)
+/docs/figures/prompt/*screened-oms.png
+/docs/figures/prompt/*time-profiles.png

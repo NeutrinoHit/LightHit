@@ -10,7 +10,7 @@ from test_prompt import config, spectral_medium
 
 def case(tmp_path, first_entry_tables=None):
     """Three glass OMs and six secondary steps; order 1 needs ``first_entry_tables``
-    (see ``glass_tables``) when it is evaluated."""
+    (see :mod:`lighthit.examples.glass_tables`) when it is evaluated."""
     detector = lh.DetectorArray(np.array([[11., 4., 10.], [-9., 5., 12.], [700., 0., 10.]]),
         np.array([[0., 0., 1.], [1., .5, .3], [.1, -.4, 1.]]), .05,
         lambda c: 1.+.2*c+.1*c**2+.03*c**3,

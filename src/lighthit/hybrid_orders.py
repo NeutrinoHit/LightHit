@@ -63,7 +63,7 @@ from .constants import C_VACUUM_M_PER_NS
 from .readout import inverse_bins
 
 if TYPE_CHECKING:
-    from .prompt import PromptTransportResponse
+    from .prompt_response import PromptTransportResponse
     from .shower_basis import ShowerBasis
     from .sources import SpectralLightElements
 
@@ -240,7 +240,7 @@ def check_prompt_clock(prompt: PromptTransportResponse, relative_time_edges_ns: 
 
     Parameters
     ----------
-    prompt : lighthit.prompt.PromptTransportResponse
+    prompt : lighthit.prompt_response.PromptTransportResponse
     relative_time_edges_ns : (B + 1,) array
         ns.
     time_origin_ns : (D,) array
@@ -359,7 +359,7 @@ def prompt_metadata(prompt: PromptTransportResponse) -> dict:
 
     Parameters
     ----------
-    prompt : lighthit.prompt.PromptTransportResponse
+    prompt : lighthit.prompt_response.PromptTransportResponse
 
     Returns
     -------

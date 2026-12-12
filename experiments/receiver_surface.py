@@ -68,7 +68,7 @@ def main(argv=None):
     from lighthit.green import SolverSettings
     from lighthit.cache import CacheGrid
     from lighthit.transport import KernelConfig
-    from lighthit.prompt import _spectral_tables
+    from lighthit.prompt import spectral_tables
     from lighthit import receiver_adjoint,receiver_first,receiver_first_fold,receiver_first_atlas,receiver_vertex
     model=load_model(args.model);surface=model.detector.receiver_surface
     if not isinstance(surface,SphereSurface):raise ValueError('model must supply spherical glass geometry')
@@ -136,7 +136,7 @@ def main(argv=None):
         record.update(metadata=atlas.coarse.metadata);sidecar=args.output/'run.json'
     else:
         kernel=model.kernel(KernelConfig(wavelength_nodes=args.wavelength_nodes))
-        tables=_spectral_tables(kernel)
+        tables=spectral_tables(kernel)
         if args.kind=='q1-bands':
             from lighthit.receiver_first_spectral import SpectralFirstEntry,SpectralFirstEntryConfig
             if args.geometry is None:raise ValueError('--geometry is required for q1-bands')

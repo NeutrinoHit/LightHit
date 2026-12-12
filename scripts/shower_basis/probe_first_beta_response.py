@@ -57,13 +57,13 @@ def main():
     from build_track_first_atlas import optical_kernel
     from lighthit.muon.track_first_primitive import build_track_first_rows,TrackFirstAtlasStore
     from lighthit.muon.primary_polyline import primary_spectral_quadrature
-    from lighthit.prompt import _spectral_tables
+    from lighthit.prompt import spectral_tables
     if numba.get_num_threads()!=1:p.error('NUMBA_NUM_THREADS=1 required')
     if (args.output/'report.json').exists():p.error('choose unused output')
     kernel=optical_kernel();local=copy(kernel)
     local.wavelength=primary_spectral_quadrature(kernel.medium,kernel.detector,order=2,
         wavelength_range_nm=kernel.config.wavelength_range_nm)
-    tables=_spectral_tables(local);phase=tables['phase_index'];ng=tables['group_index']
+    tables=spectral_tables(local);phase=tables['phase_index'];ng=tables['group_index']
     weighted_yield=np.array([np.sum(tables['s0w']*np.maximum(1-1/(beta*phase)**2,0.)) for beta in BETAS])
     ratio=weighted_yield/weighted_yield[0]
     effective_phase=float(np.sum(phase*tables['s0w']*(1-1/phase**2))/weighted_yield[0])

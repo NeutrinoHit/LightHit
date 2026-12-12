@@ -1,8 +1,10 @@
-"""Prompt transport: the order-1 reference, the controls and the pencil compression.
+"""Prompt orders: the order-1 reference, order 1 in y = tan(chi/2), the settings and the selection of the OMs.
 
 The kernels and helpers here are shared by the first-entry prompt tests
 (``test_receiver_prompt.py``); measured G4/BGVD accuracy is in docs/accuracy.md.
 """
+from dataclasses import replace
+
 import numpy as np
 import pytest
 
@@ -15,7 +17,6 @@ from lighthit.receiver_vertex import ReceiverVertexConfig
 from lighthit.single import single_bins, single_spectrum
 
 pytest.importorskip("numba")
-from lighthit import _prompt_numba as kernels  # noqa: E402
 
 BGVD_LIKE_ALPHA = np.array([4.70363, 2.14654, 0.33227, -0.03527])
 ISOTROPIC_ALPHA = np.array([4 * np.pi])
@@ -69,29 +70,30 @@ def shower():
 # ------------------------------------------------------- order-1 reference
 
 def test_reference_formula_is_the_single_py_directed_limit():
-    medium = Medium(0.05, 0.03, 0.9, 1.37, 450.)
+    medium = Medium(absorption_per_m=0.05, scattering_per_m=0.03, g=0.9, group_index=1.37, wavelength_nm=450.)
     edges = np.arange(-10., 200., 5.)
     for radius, cosine in ((20., 0.3), (15., 0.98), (30., -0.5)):
         theta = np.arccos(cosine)
         charge, bins = pencil_order1_bins(
-            radius, theta, 0.0, 0.0, medium, ISOTROPIC_ALPHA, edges,
+            r=radius, theta=theta, c1=0.0, c3=0.0, medium=medium, alpha=ISOTROPIC_ALPHA, relative_edges_ns=edges,
             time_origin_ns=radius / medium.speed_m_per_ns)
-        reference = single_bins(edges + radius / medium.speed_m_per_ns, radius,
-                                cosine, medium, backend="numpy")
-        spectrum, _ = single_spectrum(np.array([0.]), radius, cosine, medium,
-                                      backend="numpy")
+        reference = single_bins(edges_ns=edges + radius / medium.speed_m_per_ns, radius_m=radius,
+                                cosine=cosine, medium=medium, backend="numpy")
+        spectrum = single_spectrum(omega_per_ns=np.array([0.]), radius_m=radius, cosine=cosine, medium=medium,
+                                   backend="numpy").spectrum
         assert charge == pytest.approx(spectrum[0].real, rel=1e-9)
         np.testing.assert_allclose(bins, reference, rtol=1e-8, atol=1e-12 * charge)
 
 
 def test_reference_directional_acceptance_against_monte_carlo():
-    medium = Medium(0.05, 0.03, 0.9, 1.37, 450.)
+    medium = Medium(absorption_per_m=0.05, scattering_per_m=0.03, g=0.9, group_index=1.37, wavelength_nm=450.)
     receiver, direction, look = [14., -6., 9.], [0.2, 0.3, 0.93], [0.1, -0.8, 0.59]
-    r, theta, c1, c3, _ = pencil_geometry([0, 0, 0], direction, receiver, look)
-    charge, _ = pencil_order1_bins(r, theta, c1, c3, medium, BGVD_LIKE_ALPHA,
-                                   np.array([0., 1.]))
-    mean, error = pencil_order1_monte_carlo([0, 0, 0], direction, receiver, look,
-                                            medium, BGVD_LIKE_ALPHA,
+    r, theta, c1, c3, _ = pencil_geometry(position_m=[0, 0, 0], direction=direction, receiver_m=receiver,
+                                          look=look)
+    charge, _ = pencil_order1_bins(r=r, theta=theta, c1=c1, c3=c3, medium=medium, alpha=BGVD_LIKE_ALPHA,
+                                   relative_edges_ns=np.array([0., 1.]))
+    mean, error = pencil_order1_monte_carlo(position_m=[0, 0, 0], direction=direction, receiver_m=receiver,
+                                            look=look, medium=medium, alpha=BGVD_LIKE_ALPHA,
                                             samples=400_000, seed=4)
     assert abs(charge - mean) < 4 * error
 
@@ -125,43 +127,162 @@ def test_prompt_requires_numba_before_preparing_source(tmp_path, monkeypatch):
         kernel.transport_prompt(track())
 
 
-# ------------------------------------------------------ pencil compression
 
-PENCIL_FIELDS = ("position", "direction", "w0", "w2", "time", "major",
-                 "var_major", "var_minor", "pos_cov")
-
-
-def test_compression_does_not_depend_on_its_cell_ranges(monkeypatch):
+def test_oms_beyond_max_distance_with_light_are_computed_up_to_the_reach_of_the_tables(tmp_path, prompt_glass):
+    # with T = 0 the estimate of every OM beyond max_distance_m reaches the
+    # threshold; the grouped algorithm reads the glass tables up to 200 m, so
+    # the OMs between 20 m and 200 m are computed (extended), and order 1
+    # reaches them
     from lighthit import prompt
-    elements = lh.SyntheticShower.gaussian(
-        lh.SourcePose([12., 3., 0.], [0.3, 0.2, 0.93], 0.),
-        charged_track_length_m=20., elements=400, seed=5).elements
-    segments = prompt._element_segments(elements)
-    settings = PromptConfig(pixel_face=16, ring_nodes=48)
-    whole = prompt.compress(elements, segments, settings)
-    # one cell per range at most: many ranges, run in parallel
-    monkeypatch.setattr(prompt, "_COMPRESS_RANGE_NODES", settings.ring_nodes)
-    split = prompt.compress(elements, segments, settings)
-    for name in PENCIL_FIELDS:
-        np.testing.assert_array_equal(split[name], whole[name])
-    # a single table filled in element order gives the same pencils
-    start = np.ascontiguousarray(elements.start_m, float)
-    direction = np.ascontiguousarray(elements.direction, float)
-    length = np.asarray(elements.length_m, float)
-    ends = start + length[:, None] * direction
-    origin = np.minimum(start.min(0), ends.min(0)) - settings.cell_m
-    high = np.maximum(start.max(0), ends.max(0)) + settings.cell_m
-    dims = np.ceil((high - origin) / settings.cell_m).astype(np.int64) + 1
-    arrays = (start, direction, length, np.asarray(elements.coefficient0, float),
-              np.asarray(elements.coefficient2, float), np.asarray(segments.cone, float),
-              np.asarray(elements.start_ns, float), np.asarray(elements.end_ns, float))
-    a_step = 0.5 * settings.cell_m
-    _, element, sub = kernels.subsegment_cells(start, direction, length, arrays[6], arrays[7],
-                                               settings.cell_m, a_step, origin, dims)
-    keys, rows = kernels.compress_subsegments(
-        *arrays, settings.cell_m, settings.pixel_face, settings.ring_nodes, a_step, origin,
-        dims, element, sub, 1 << 16)
-    single = kernels.finish_pencils(keys, rows, np.argsort(keys))
-    for name, value in zip(PENCIL_FIELDS, single):
-        np.testing.assert_array_equal(whole[name], value)
-    assert np.sum(whole["w0"]) == pytest.approx(np.sum(elements.coefficient0), rel=1e-12)
+    kernel = lh.TransportKernel(spectral_medium(), detector(), config(
+        tmp_path, first_entry_tables=prompt_glass, radial_range_m=(1., 20.)))
+    settings = PromptConfig(element_method="grouped")
+    tables = prompt.spectral_tables(kernel)
+    oms = prompt.PromptOMs.of(kernel)
+    prepared = prompt.prepare_source(kernel, shower(), settings, tables=tables, positions_m=oms.positions_m)
+    selection = prompt.select_oms(kernel, prepared, settings, tables=tables, oms=oms)
+    beyond = selection.distance_m > 20.
+    assert np.any(beyond) and np.all(selection.distance_m < 200.)
+    np.testing.assert_array_equal(selection.extended, beyond)
+    assert np.all(selection.computed)
+    response = kernel.transport_prompt(shower(), settings)
+    assert response.metadata["computed_beyond_max_distance"] == int(beyond.sum())
+    assert np.all(response.charge_orders_pe[beyond, 1] > 0)
+    # the segment algorithm and an explicit max_distance_m do not reach beyond it
+    for refused in (PromptConfig(element_method="segment"), replace(settings, max_distance_m=20.)):
+        with pytest.raises(ValueError, match="increase max_distance_m"):
+            kernel.transport_prompt(shower(), refused)
+
+
+# ------------------------------------------------- order 1 in y = tan(chi/2)
+
+def integral_in_y(*, r_m, theta, medium, look_along=0.0, look_across=0.0, polynomial=(1.0,)):
+    """The integral of prompt.order1_integrand from tan(theta/2) to infinity."""
+    from scipy.integrate import quad
+
+    from lighthit.prompt import order1_integrand
+
+    def integrand(y):
+        return float(order1_integrand(np.array([y]), r_m=r_m, theta=theta, medium=medium,
+                                      look_along=look_along, look_across=look_across,
+                                      polynomial=polynomial)[0])
+
+    start = np.tan(theta / 2)
+    near = quad(integrand, start, start + 1.0, epsabs=0, epsrel=1e-11, limit=400)[0]
+    return near + quad(integrand, start + 1.0, np.inf, epsabs=0, epsrel=1e-11, limit=400)[0]
+
+
+@pytest.mark.parametrize("r_m,theta", [(20.0, 0.3), (15.0, 1.2), (30.0, 2.6)])
+def test_order1_in_y_is_the_directed_single_scattering_fluence(r_m, theta):
+    # both integrate the same fluence to 1e-11; measured within 3e-15
+    medium = Medium(absorption_per_m=0.05, scattering_per_m=0.03, g=0.9, group_index=1.37, wavelength_nm=450.)
+    spectrum = single_spectrum(omega_per_ns=np.array([0.]), radius_m=r_m, cosine=np.cos(theta), medium=medium,
+                               backend="numpy").spectrum
+    assert integral_in_y(r_m=r_m, theta=theta, medium=medium) == pytest.approx(spectrum[0].real, rel=1e-12)
+
+
+def test_order1_in_y_with_acceptance_is_the_reference_in_chi():
+    from lighthit.prompt import acceptance_polynomial
+    medium = Medium(absorption_per_m=0.05, scattering_per_m=0.03, g=0.9, group_index=1.37, wavelength_nm=450.)
+    r, theta, c1, c3, _ = pencil_geometry(position_m=[0, 0, 0], direction=[0.2, 0.3, 0.93],
+                                          receiver_m=[14., -6., 9.], look=[0.1, -0.8, 0.59])
+    charge, _ = pencil_order1_bins(r=r, theta=theta, c1=c1, c3=c3, medium=medium, alpha=BGVD_LIKE_ALPHA,
+                                   relative_edges_ns=np.array([0., 1.]))
+    value = integral_in_y(r_m=r, theta=theta, medium=medium, look_along=c1, look_across=c3,
+                          polynomial=acceptance_polynomial(BGVD_LIKE_ALPHA))
+    # the reference integrates in chi to 1e-10, this in y to 1e-11; measured within 6e-16
+    assert value == pytest.approx(charge, rel=1e-12)
+
+
+def test_acceptance_polynomial_is_the_legendre_series():
+    from lighthit.prompt import acceptance_polynomial
+    x = np.linspace(-1, 1, 11)
+    series = np.polynomial.legendre.legval(
+        x, BGVD_LIKE_ALPHA * (2 * np.arange(4) + 1) / (4 * np.pi))
+    np.testing.assert_allclose(np.polynomial.polynomial.polyval(x, acceptance_polynomial(BGVD_LIKE_ALPHA)),
+                               series, rtol=0, atol=1e-15)
+
+
+# --------------------------------------------- order 1 of a point element
+
+@pytest.fixture(scope="module")
+def point_kernel(tmp_path_factory):
+    """Three OMs with a glass of 1 cm, 2.2-2.5 m from a point element, and their tables.
+
+    R/r < 0.005, so the light entering the glass is the fluence at the OM
+    centre times pi R^2 (tests/test_order1.py); 129 angular nodes as there.
+    """
+    from lighthit.examples.glass_tables import build_first_entry_tables
+    from lighthit.receiver_first_atlas import FirstEntryAtlasConfig
+    from lighthit.receiver_geometry import ReceiverGeometryConfig
+    root = tmp_path_factory.mktemp("point-glass")
+    radius_m = 0.01
+    oms = replace(detector(count=3), positions_m=np.array([[0., 0., 2.5], [2., 0., 1.], [-1.5, 0.5, -1.8]]),
+                  orientations=np.array([[0., 0., 1.], [-1., 0., 0.], [0., 0., -1.]]),
+                  receiver_surface=lh.SphereSurface(radius_m), effective_area_m2=np.full(3, np.pi * radius_m ** 2))
+    # the front of the first OM lies in the middle of a bin: the glass is entered R/v = 0.05 ns early
+    kernel = lh.TransportKernel(spectral_medium(), oms, config(root / "cache", first_entry_tables=root,
+                                                               relative_time_edges_ns=np.arange(-4.5, 60., 1.)))
+    build_first_entry_tables(
+        kernel, root, np.geomspace(1.5, 4.0, 8),
+        atlas=FirstEntryAtlasConfig(hit_nodes=9, miss_nodes=129, time_nodes=129, path_nodes=64),
+        geometry=ReceiverGeometryConfig(hit_nodes=9, miss_nodes=129, path_grid_nodes=129, path_nodes=64))
+    return kernel
+
+
+POINT_LENGTH_M = 0.02
+
+
+def point_element():
+    """One frozen-cone element of 2 cm, one photon nm in each field, at the origin."""
+    direction = np.array([[0.3, 0., 0.954]]) / np.linalg.norm([0.3, 0., 0.954])
+    return lh.SpectralLightElements(
+        start_m=np.array([[0., 0., -POINT_LENGTH_M / 2]]), direction=direction,
+        length_m=np.array([POINT_LENGTH_M]), coefficient0=np.array([1.0]), coefficient2=np.array([-1.0]),
+        beta=np.array([1.0]), start_ns=np.array([0.]), end_ns=np.array([POINT_LENGTH_M / 0.299792458]),
+        row_index=np.array([0]), uid=np.array([0]), cone_model="frozen")
+
+
+def ring_reference(kernel, element, om, *, relative_edges_ns, time_origin_ns, phi_nodes):
+    r"""Order 1 of the element as a point ring at its middle, :math:`A \sum_b (c_0 s_{0,b} + c_2 s_{2,b}) N_{1,b}`."""
+    from lighthit.prompt import spectral_tables
+    from lighthit.prompt_reference import ring_order1_bins
+    tables = spectral_tables(kernel)
+    middle = element.start_m[0] + 0.5 * POINT_LENGTH_M * element.direction[0]
+    charge, bins = 0.0, 0.0
+    for band, wavelength in enumerate(tables["wavelength_nm"]):
+        photons = (element.coefficient0[0] * tables["s0w"][band] + element.coefficient2[0] * tables["s2w"][band])
+        band_charge, band_bins = ring_order1_bins(
+            position_m=middle, axis=element.direction[0], cone_cosine=1 / element.reference_phase_index,
+            receiver_m=kernel.detector.positions_m[om], look=-kernel.detector.orientations[om],
+            medium=kernel.medium.band(float(wavelength)), alpha=kernel.acceptance()["alpha"],
+            relative_edges_ns=relative_edges_ns, emission_time_ns=0.5 * float(element.end_ns[0]),
+            time_origin_ns=time_origin_ns, phi_nodes=phi_nodes)
+        charge = charge + photons * band_charge
+        bins = bins + photons * band_bins
+    area = kernel.detector.effective_area_m2[om]
+    return area * charge, area * bins
+
+
+@pytest.mark.parametrize("algorithm", ["segment", "grouped"])
+def test_order1_of_a_point_element_is_the_ring_reference(point_kernel, algorithm):
+    # measured: charge within 0.6 % of the reference at all three OMs for both
+    # algorithms, bins of the second OM within 2.1 % (segment) and 1.4 %
+    # (grouped) in L1; the bounds are about twice that. The reference is the
+    # ring of a point at the middle of the element, read at the OM centre;
+    # the routes read the tables of the glass, interpolated between 129
+    # angular nodes, for an element of 2 cm and a glass of 1 cm. With 65
+    # nodes the charge differs by up to 2.3 %: the difference is the angular
+    # interpolation of the tables (docs/order1.md, "Checks").
+    element = point_element()
+    response = point_kernel.transport_prompt(element, PromptConfig(element_method=algorithm),
+                                             compute_bins_for_all=True)
+    assert response.metadata["prompt_algorithm"] == algorithm
+    for om in range(3):
+        charge, _ = ring_reference(point_kernel, element, om, relative_edges_ns=np.array([0., 1.]),
+                                   time_origin_ns=0.0, phi_nodes=256)
+        assert response.charge_orders_pe[om, 1] == pytest.approx(charge, rel=0.012)
+    edges = point_kernel.config.relative_time_edges_ns
+    charge, bins = ring_reference(point_kernel, element, 1, relative_edges_ns=edges,
+                                  time_origin_ns=response.time_origin_ns[1], phi_nodes=64)
+    assert np.abs(response.bins_orders_pe[1, :, 1] - bins).sum() < 0.04 * bins.sum()

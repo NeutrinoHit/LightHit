@@ -102,7 +102,7 @@ def infinite_track_first_scattering_bounds(kernel,elements,receiver_m,*,
     kernel's spectral quadrature/QE weights. Detector area and angular maximum
     are applied once. A zero-yield or zero-scattering band contributes zero.
     """
-    from ..prompt import _spectral_tables
+    from ..prompt import spectral_tables
     if convolution_method not in ('elementary','left-rectangle'):
         raise ValueError('choose elementary or left-rectangle convolution bound')
     if elements.cone_model!='spectral':
@@ -119,7 +119,7 @@ def infinite_track_first_scattering_bounds(kernel,elements,receiver_m,*,
                if effective_area_m2 is None else effective_area_m2)
     if not np.isfinite(area) or area<0:
         raise ValueError('finite nonnegative detector area required')
-    tables=_spectral_tables(kernel)
+    tables=spectral_tables(kernel)
     if (np.any(tables['mus']<0) or np.any(tables['mut']<tables['mus'])
             or np.any(tables['weight_nm']<0) or np.any(tables['efficiency']<0)):
         raise ValueError('nonnegative physical rates and spectral weights required')

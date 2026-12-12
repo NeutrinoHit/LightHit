@@ -26,7 +26,7 @@ def stored_g4_file(request):
 def secondary_glass(tmp_path_factory):
     """First-entry tables of the kernel in ``test_secondary_first.case``."""
     import numpy as np
-    from glass_tables import build_first_entry_tables
+    from lighthit.examples.glass_tables import build_first_entry_tables
     from test_secondary_first import case
     root = tmp_path_factory.mktemp("secondary-glass")
     kernel, _, _ = case(tmp_path_factory.mktemp("secondary-cache"), root)
@@ -36,7 +36,7 @@ def secondary_glass(tmp_path_factory):
 def _prompt_glass(tmp_path_factory, name, bands=None, **changes):
     import numpy as np
     import lighthit as lh
-    from glass_tables import build_first_entry_tables
+    from lighthit.examples.glass_tables import build_first_entry_tables
     from lighthit.model import WavelengthQuadrature
     from test_prompt import config, detector, spectral_medium
     root = tmp_path_factory.mktemp(name)

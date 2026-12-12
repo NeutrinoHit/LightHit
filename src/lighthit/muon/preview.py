@@ -536,11 +536,11 @@ def check_atlas_optics(atlas: PositiveFluenceAtlas, kernel: TransportKernel,
     -------
     ``tests/test_receiver_contract.py`` and ``tests/test_wavelength_quadrature.py``.
     """
-    from ..prompt import _spectral_tables
+    from ..prompt import spectral_tables
     stored = atlas.metadata.get('tables')
     if not stored:
         raise ValueError('preview atlas carries no optical tables')
-    tables = _spectral_tables(kernel)
+    tables = spectral_tables(kernel)
     if len(stored['wavelength_nm']) != len(tables['wavelength_nm']):
         raise ValueError(
             f"the muon tables hold {len(stored['wavelength_nm'])} wavelength nodes, the kernel "

@@ -1434,7 +1434,7 @@ def example_kernel(positions_m: ArrayLike, orientations: ArrayLike | None = None
     oms = DetectorArray(positions_m=positions, orientations=np.asarray(orientations, float),
                         effective_area_m2=EXAMPLE_OM["area_m2"],
                         angular_acceptance=lambda cosine: np.ones_like(np.asarray(cosine, float)),
-                        spectral_efficiency=lambda wavelength: np.full(len(wavelength), EXAMPLE_OM["efficiency"]),
+                        spectral_efficiency=lambda wavelength: np.full(np.shape(wavelength), EXAMPLE_OM["efficiency"]),
                         identifiers=identifiers or {}, receiver_surface=SphereSurface(EXAMPLE_OM["radius_m"]))
     config = KernelConfig(omega_per_ns=np.array([0.0]), acceptance_degree=6,
                           relative_time_edges_ns=np.asarray(edges_ns, float))
