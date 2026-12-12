@@ -72,6 +72,20 @@ starts at the forward peak of the HG function and falls with the excess path
 
 ![](figures/prompt/01-order1-in-y.png)
 
+## Steps 1-4 on the synthetic kernel
+
+A track of 10 m along `z` in the synthetic water and OMs from 2 to 500 m, half on the
+Cherenkov cone of the middle of the track and half in its middle plane
+(`notebooks/prompt.ipynb`). Step 1, the optics of the wavelength nodes; step 2, the
+elements of the source; step 3, the estimate `q_est` of the OMs, computed within
+`max_distance_m`; step 4, order 0 (the OMs in the middle plane farther than
+`5 tan(theta_c)` m have their cone root off the track):
+
+| | |
+|---|---|
+| ![](figures/prompt/02-optics.png) | ![](figures/prompt/03-source.png) |
+| ![](figures/prompt/04-selection.png) | ![](figures/prompt/05-order0.png) |
+
 ## Screen
 
 With `selection_extra_charge`, the grouped algorithm and a nonzero threshold, a
@@ -141,7 +155,78 @@ The estimate never fell below the light; the closest it came is a factor 20.
 The largest acceptance of the estimate, sampled on
 `prompt.ACCEPTANCE_SAMPLES` = 257 cosines, equals that on 65537 cosines.
 
+## Settings
+
+What halving and doubling each default of `PromptConfig` changes, measured with
+`python scripts/prompt_settings.py` on the Baikal-GVD kernel (2026-12-12). The
+columns: the relative change of the summed order 1 of the OMs above the threshold
+with the defaults, the largest relative change of one of them, and the time of the
+call relative to the defaults.
+
+Pencils of the grouped algorithm, 10 GeV electron with its cone frozen (5 OMs
+above the threshold, 2.02 pe, 1.17 s):
+
+| setting | value | order 1 | largest OM | time |
+|---|---|---|---|---|
+| `cell_m` = 0.5 | 0.25 | -0.40 % | 1.5 % | 1.30 |
+| | 1 | +0.91 % | 3.4 % | 0.83 |
+| `pixel_face` = 32 | 16 | +5.8 % | 20 % | 0.79 |
+| | 64 | -1.7 % | 4.0 % | 1.64 |
+| `ring_nodes` = 96 | 48 | -0.74 % | 4.5 % | 0.98 |
+| | 192 | -0.67 % | 3.0 % | 1.05 |
+
+The fused unit, the same electron with its spectral cone and `fuse_bands` (5 OMs,
+1.93 pe, 5.48 s):
+
+| setting | value | order 1 | largest OM | time |
+|---|---|---|---|---|
+| `fused_pixel_face` = 64 | 32 | +1.2 % | 2.9 % | 0.89 |
+| | 128 | +0.23 % | 0.91 % | 1.57 |
+| `fused_ring_nodes` = 192 | 96 | +0.004 % | 1.4 % | 1.06 |
+| | 384 | +0.16 % | 0.67 % | 1.17 |
+
+The segment algorithm on a track of 1 m 10 m beside the centre of cluster 0 (one
+OM above the threshold, 0.065 pe, 20.3 s; one call on the 711 OMs it computes
+takes 20 s on 1 m and 140 s on 10 m, so a longer track was not scanned):
+
+| setting | value | order 1 | time |
+|---|---|---|---|
+| `a_gauss` = 3 | 2 | -2.9e-4 | 0.67 |
+| | 6 | -1.3e-4 | 2.03 |
+| `front_width_ns` = 2.5 | 1.25 | 0 | 1.58 |
+| | 5 | 0 | 0.75 |
+| `grade_ratio` = 0.3 | 0.15 | -1.7e-4 | 1.01 |
+| | 0.6 | -1.1e-4 | 1.05 |
+| `grade_min` = 1e-4 | 5e-5, 2e-4 | 0 | 1.03, 1.04 |
+| `panel_max_relative` = 0.5 | 0.25, 1 | 0 | 1.02, 1.03 |
+| `phi_w_panel` = 1 | 0.5 | -6.5e-5 | 1.30 |
+| | 2 | -8.7e-5 | 0.89 |
+| `phi_gauss` = 4 | 2 | -4.2e-5 | 0.85 |
+| | 8 | -1.1e-4 | 1.35 |
+| `phi_uniform` = 16 | 8 | 0 | 0.68 |
+| | 32 | 0 | 1.69 |
+
+The track needs `max_a_breaks` = 8 (the default 20,000 is a guard). The two
+algorithms on the first steps of the 10 GeV electron (frozen cone, no screen):
+
+| steps | segment, s | grouped, s | grouped/segment order 1 - 1 |
+|---|---|---|---|
+| 64 | 766 | 0.18 | +3.2e-4 |
+| 128 | 1508 | 0.19 | -3.0e-3 |
+| 256 | 2890 | 0.24 | -4.0e-3 |
+
+`segment_max_elements` = 256 sends up to 256 elements to the segment algorithm;
+on this kernel the grouped algorithm is faster at every size measured. The value
+is kept because the golden outputs record the algorithm.
+
+`prompt_pencils.compress` on the 100,219 steps of the 100 GeV electron, 14
+threads, median of 5 runs:
+
+| ring nodes per range | 2^16 | 2^17 | 2^18 (default) | 2^19 | 2^20 |
+|---|---|---|---|---|---|
+| s | 0.074 | 0.072 | 0.085 | 0.078 | 0.091 |
+
 Figures (rendered locally from the Baikal-GVD water; not in git): the OMs of the
 10 GeV electron by level against their distance,
-`figures/prompt/02-screened-oms.png`, and orders 0 and 1 of its brightest OM in the
-time bins, `figures/prompt/03-time-profiles.png`.
+`figures/prompt/06-screened-oms.png`, and orders 0 and 1 of its brightest OM in the
+time bins, `figures/prompt/07-time-profiles.png`.

@@ -97,14 +97,14 @@ def electrons(kernel: lh.TransportKernel) -> list:
     return steps
 
 
-def track_beside_cluster(kernel: lh.TransportKernel) -> lh.CherenkovTrack:
-    """A track of :data:`TRACK_LENGTH_M` along :data:`DIRECTION`, centred 10 m beside the centre of cluster 0."""
+def track_beside_cluster(kernel: lh.TransportKernel, *, length_m: float = TRACK_LENGTH_M) -> lh.CherenkovTrack:
+    """A track of ``length_m`` along :data:`DIRECTION`, centred 10 m beside the centre of cluster 0."""
     cluster = np.asarray(kernel.detector.identifiers["cluster_id"]) == 0
     centre = kernel.detector.positions_m[cluster].mean(axis=0)
     direction = np.asarray(DIRECTION, float) / np.linalg.norm(DIRECTION)
     side = np.cross(direction, [0.0, 0.0, 1.0])
     middle = centre + OFFSET_M * side / np.linalg.norm(side)
-    return lh.CherenkovTrack.centered(middle, direction, TRACK_LENGTH_M)
+    return lh.CherenkovTrack.centered(middle, direction, length_m)
 
 
 def screened_row(kernel: lh.TransportKernel, steps: lh.SpectralLightElements, config: object, *,

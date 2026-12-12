@@ -2,8 +2,9 @@
 
 Runs on the Baikal-GVD kernel of the data bundle, with the Geant4 electrons
 of ``scripts/prompt_screen.py`` (10 and 100 GeV, 10 m beside the centre of
-cluster 0) and a straight track of 100 m 10 m beside the same centre, and
-prints one table per section:
+cluster 0) and a straight track of 1 m 10 m beside the same centre (one
+call of the segment algorithm on the 711 OMs it computes takes about 20 s,
+one on a track of 10 m 140 s), and prints one table per section:
 
 1. **Pencils**: ``cell_m``, ``pixel_face`` and ``ring_nodes`` of the grouped
    algorithm, on the 10 GeV electron with its cone frozen at the reference
@@ -31,7 +32,8 @@ bins, ``seconds`` the time of the call (the second of two, compiled).
 Usage::
 
     LIGHTHIT_DATA=... PYTHONPATH=src:<lighthit-g4>/src:<lighthit-g4>/.work/pydeps \\
-        python scripts/prompt_settings.py
+        python scripts/prompt_settings.py          # all sections
+    ... python scripts/prompt_settings.py 3 4       # sections 3 and 4
 """
 from __future__ import annotations
 
@@ -49,7 +51,7 @@ from lighthit.prompt import PromptConfig, Segments, thread_count
 from lighthit.shower import ShowerTransport
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from prompt_screen import TRACK_LENGTH_M, electrons, route_kernel, track_beside_cluster  # noqa: E402
+from prompt_screen import electrons, route_kernel, track_beside_cluster  # noqa: E402
 
 #: Changed values of the pencil settings (section 1).
 PENCILS = {"cell_m": (0.25, 1.0), "pixel_face": (16, 64), "ring_nodes": (48, 192)}
@@ -59,8 +61,10 @@ FUSED = {"fused_pixel_face": (32, 128), "fused_ring_nodes": (96, 384)}
 SEGMENT = {"a_gauss": (2, 6), "front_width_ns": (1.25, 5.0), "grade_ratio": (0.15, 0.6),
            "grade_min": (5e-5, 2e-4), "panel_max_relative": (0.25, 1.0), "phi_w_panel": (0.5, 2.0),
            "phi_gauss": (2, 8), "phi_uniform": (8, 32)}
+#: Length of the track of section 3, m.
+SEGMENT_TRACK_M = 1.0
 #: Steps of the electron in section 4.
-ALGORITHM_STEPS = (64, 128, 256, 512)
+ALGORITHM_STEPS = (64, 128, 256)
 #: Ring nodes of one range in section 5, and the repetitions of each.
 RANGE_NODES = (1 << 16, 1 << 17, 1 << 18, 1 << 19, 1 << 20)
 REPEATS = 5
@@ -87,7 +91,7 @@ def compare(kernel: lh.TransportKernel, source: object, base: PromptConfig, chan
             total = other[bright].sum() / charge[bright].sum() - 1
             worst = np.max(np.abs(other[bright] / charge[bright] - 1))
             l1 = np.abs(other_bins[bright] - bins[bright]).sum() / bins[bright].sum()
-            print(f"{name:20s} {value:7g}  {total:+.2e}  {worst:.2e}  {l1:.2e}  {other_seconds:8.2f}")
+            print(f"{name:20s} {value:7g}  {total:+.2e}  {worst:.2e}  {l1:.2e}  {other_seconds:8.2f}", flush=True)
 
 
 def smallest_breaks(kernel: lh.TransportKernel, track: lh.CherenkovTrack) -> int:
@@ -95,7 +99,7 @@ def smallest_breaks(kernel: lh.TransportKernel, track: lh.CherenkovTrack) -> int
     breaks = 4
     while True:
         try:
-            kernel.transport_prompt(track, PromptConfig(max_a_breaks=breaks))
+            kernel.transport_prompt(track, PromptConfig(element_method="segment", max_a_breaks=breaks))
             return breaks
         except ValueError as error:
             if "max_a_breaks" not in str(error):
@@ -110,7 +114,8 @@ def algorithms(kernel: lh.TransportKernel, steps: lh.SpectralLightElements) -> N
         source = steps.subset(np.arange(len(steps)) < count)
         segment, _, segment_seconds = timed(kernel, source, PromptConfig(element_method="segment", screen=False))
         grouped, _, grouped_seconds = timed(kernel, source, PromptConfig(element_method="grouped", screen=False))
-        print(f"{count:5d}  {segment_seconds:10.2f}  {grouped_seconds:10.2f}  {grouped.sum() / segment.sum() - 1:+.2e}")
+        print(f"{count:5d}  {segment_seconds:10.2f}  {grouped_seconds:10.2f}  {grouped.sum() / segment.sum() - 1:+.2e}",
+              flush=True)
 
 
 def ranges(steps: lh.SpectralLightElements) -> None:
@@ -132,30 +137,31 @@ def ranges(steps: lh.SpectralLightElements) -> None:
     prompt_pencils.COMPRESS_RANGE_NODES = default
 
 
-def main() -> None:
+def main(sections: set[int]) -> None:
     data = Path(os.environ["LIGHTHIT_DATA"]).expanduser()
     # the shower route sets the glass tables of the bundle on its kernel
     kernel = ShowerTransport(route_kernel(data)).kernel
     small, large = electrons(kernel)
     frozen = replace(small, cone_model="frozen")
 
-    print("1. Pencils (10 GeV electron, frozen cone)")
-    compare(kernel, frozen, PromptConfig(screen=False), PENCILS)
-
-    print("\n2. Fused (10 GeV electron, spectral cone)")
-    compare(kernel, small, PromptConfig(screen=False, fuse_bands=True), FUSED)
-
-    print(f"\n3. Segment (track of {TRACK_LENGTH_M:g} m)")
-    track = track_beside_cluster(kernel)
-    compare(kernel, track, PromptConfig(), SEGMENT)
-    print(f"smallest max_a_breaks: {smallest_breaks(kernel, track)}")
-
-    print("\n4. Algorithm (10 GeV electron, frozen cone)")
-    algorithms(kernel, frozen)
-
-    print("\n5. Ranges (100 GeV electron)")
-    ranges(replace(large, cone_model="frozen"))
+    if 1 in sections:
+        print("1. Pencils (10 GeV electron, frozen cone)", flush=True)
+        compare(kernel, frozen, PromptConfig(screen=False), PENCILS)
+    if 2 in sections:
+        print("\n2. Fused (10 GeV electron, spectral cone)", flush=True)
+        compare(kernel, small, PromptConfig(screen=False, fuse_bands=True), FUSED)
+    if 3 in sections:
+        print(f"\n3. Segment (track of {SEGMENT_TRACK_M:g} m)", flush=True)
+        track = track_beside_cluster(kernel, length_m=SEGMENT_TRACK_M)
+        compare(kernel, track, PromptConfig(element_method="segment"), SEGMENT)
+        print(f"smallest max_a_breaks: {smallest_breaks(kernel, track)}", flush=True)
+    if 4 in sections:
+        print("\n4. Algorithm (10 GeV electron, frozen cone)", flush=True)
+        algorithms(kernel, frozen)
+    if 5 in sections:
+        print("\n5. Ranges (100 GeV electron)", flush=True)
+        ranges(replace(large, cone_model="frozen"))
 
 
 if __name__ == "__main__":
-    main()
+    main({int(section) for section in sys.argv[1:]} or {1, 2, 3, 4, 5})

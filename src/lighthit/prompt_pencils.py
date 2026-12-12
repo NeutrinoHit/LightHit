@@ -93,10 +93,11 @@ __all__ = ["RangePencils", "compress", "range_cuts", "pencil_table", "parent_key
 #: Ring nodes of one range of pieces in :func:`compress`. The ranges run in
 #: parallel, so a range must be small against the source; its hash table of
 #: bins has at most :math:`2^{16}` slots (:data:`HASH_BITS_MAX`) and grows
-#: when full. The compress time of a 100 GeV electron changes by less than
-#: the spread of repeated runs from :math:`2^{16}` to :math:`2^{20}` nodes
-#: per range (``python scripts/prompt_settings.py``, "Ranges";
-#: ``docs/prompt.md``, "Settings").
+#: when full. The compress time of a 100 GeV electron (100,219 steps, 14
+#: threads) stays at 0.07-0.09 s (median of 5) from :math:`2^{16}` to
+#: :math:`2^{20}` nodes per range; the value is the middle of that range
+#: (``python scripts/prompt_settings.py``, "Ranges"; ``docs/prompt.md``,
+#: "Settings").
 COMPRESS_RANGE_NODES = 1 << 18
 
 #: The hash table of one range has :math:`2^h` slots with

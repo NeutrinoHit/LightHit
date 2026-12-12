@@ -175,7 +175,7 @@ Method
    stays below the threshold; otherwise it is computed up to the reach of
    the order-1 tables (:func:`order1_reach_m`), or the call fails. The
    estimate is the isotropic light of a point without the scattering loss,
-   times 10 (:data:`BOUND_SAFETY`); it is a heuristic and no bound, since the
+   times 10 (:data:`ESTIMATE_FACTOR`); it is a heuristic and no bound, since the
    light of a cone is focused and that of a long track falls as :math:`1/d`.
    Measured with ``python scripts/prompt_screen.py`` ("Estimate",
    ``docs/prompt.md``).
@@ -284,7 +284,7 @@ __all__ = ["PromptConfig", "transport_prompt", "order1", "spectral_tables", "acc
 #: a 10 and a 100 GeV Geant4 electron and a track of 100 m: no OM got more
 #: light (orders 0 and 1) than its estimate, the largest ratio was 0.05
 #: (``python scripts/prompt_screen.py``, "Estimate"; ``docs/prompt.md``).
-BOUND_SAFETY = 10
+ESTIMATE_FACTOR = 10
 
 #: Cosines, equally spaced on [-1, 1], at which the largest acceptance of
 #: step 3 is sampled. On the Baikal-GVD acceptance the largest value of 257
@@ -320,47 +320,68 @@ class PromptConfig:
     (32, False)
     """
     #: Gauss-Legendre nodes of one panel along a segment
-    #: (:func:`lighthit._receiver_segment_numba.segment_pencils`). Chosen by
-    #: hand; the segment algorithm serves sources of at most
-    #: ``segment_max_elements`` elements and the checks of the muon route.
+    #: (:func:`lighthit._receiver_segment_numba.segment_pencils`). This and
+    #: the seven settings below, each halved and doubled on a track of 1 m
+    #: 10 m beside the centre of Baikal-GVD cluster 0, change the order 1 of
+    #: the OM above the threshold by at most 3e-4; the times are relative to
+    #: 20 s with the defaults (``python scripts/prompt_settings.py``,
+    #: "Segment"; ``docs/prompt.md``, "Settings"). Halved: -2.9e-4 at 0.7
+    #: times the time; doubled: -1.3e-4 at 2.0 times.
     a_gauss: int = 3
     #: Largest change of the front time over one panel along a segment, ns.
-    #: Chosen by hand, as ``a_gauss``.
+    #: No change of the charge on that track; halved at 1.6 times the time.
     front_width_ns: float = 2.5
     #: Panels along a segment shrink by this ratio towards the cone root.
-    #: Chosen by hand, as ``a_gauss``.
+    #: Halved: -1.7e-4, doubled: -1.1e-4, at the same time.
     grade_ratio: float = 0.3
-    #: Smallest panel near the cone root, relative to its scale. Chosen by
-    #: hand, as ``a_gauss``.
+    #: Smallest panel near the cone root, relative to its scale. No change
+    #: of the charge on that track, at the same time.
     grade_min: float = 1e-4
-    #: Longest panel along a segment, relative to the OM distance. Chosen by
-    #: hand, as ``a_gauss``.
+    #: Longest panel along a segment, relative to the OM distance. No change
+    #: of the charge on that track, at the same time.
     panel_max_relative: float = 0.5
     #: Width of a panel of the azimuth of the cone in its ``sinh`` variable.
-    #: Chosen by hand, as ``a_gauss``.
+    #: Halved: -6.5e-5 at 1.3 times the time; doubled: -8.7e-5 at 0.9 times.
     phi_w_panel: float = 1.0
-    #: Gauss-Legendre nodes of one panel of the azimuth. Chosen by hand, as
-    #: ``a_gauss``.
+    #: Gauss-Legendre nodes of one panel of the azimuth. Halved: -4.2e-5 at
+    #: 0.85 times the time; doubled: -1.1e-4 at 1.35 times.
     phi_gauss: int = 4
     #: Equal azimuth nodes when the ring stays more than 0.5 rad from the OM.
-    #: Chosen by hand, as ``a_gauss``.
+    #: No change of the charge on that track; halved at 0.7 times the time,
+    #: doubled at 1.7 times.
     phi_uniform: int = 16
-    #: Largest number of panel edges along one segment; more raises.
+    #: Largest number of panel edges along one segment; more raises. A guard
+    #: against a runaway grading and no accuracy setting: the track of 1 m
+    #: above needs 8 (``python scripts/prompt_settings.py``, "Segment").
     max_a_breaks: int = 20_000
     #: OMs closer than this to an element are refused, m: the point model of
     #: the pencils has no meaning inside the glass.
     min_distance_m: float = 0.1
     #: ``"auto"``, ``"segment"`` or ``"grouped"`` (step 2).
     element_method: str = "auto"
-    #: ``"auto"`` takes the segment algorithm up to this many elements; above
-    #: it the pencils of the grouped algorithm are cheaper. Chosen by hand.
+    #: ``"auto"`` takes the segment algorithm up to this many elements and the
+    #: grouped one above. No measurement supports the value on the Baikal-GVD
+    #: kernel: on the first 64, 128 and 256 steps of a 10 GeV electron the
+    #: segment algorithm took 766, 1508 and 2890 s, the grouped one 0.18-0.24
+    #: s, their order 1 differing by at most 0.4 % (``python
+    #: scripts/prompt_settings.py``, "Algorithm"). It is kept because the
+    #: golden outputs record the algorithm.
     segment_max_elements: int = 256
     #: Cell of the pencils, m (:mod:`lighthit._prompt_numba`); an element is
-    #: cut into pieces of at most ``cell_m/2``.
+    #: cut into pieces of at most ``cell_m/2``. On a 10 GeV electron (frozen
+    #: cone, Baikal-GVD) halving it changes the order 1 of the OMs above the
+    #: threshold by -0.4 % (one OM by 1.5 %) at 1.3 times the time, doubling
+    #: by +0.9 % (one OM 3.4 %). This and ``pixel_face``, ``ring_nodes``:
+    #: ``python scripts/prompt_settings.py``, "Pencils"; ``docs/prompt.md``,
+    #: "Settings".
     cell_m: float = 0.5
     #: Pixels along one face of the direction cube sphere, :math:`6F^2` pixels.
+    #: Halving it changes the order 1 above by +5.8 % (one OM 20 %), doubling
+    #: by -1.7 % (one OM 4 %) at 1.6 times the time.
     pixel_face: int = 32
-    #: Azimuths of the Cherenkov ring of one piece.
+    #: Azimuths of the Cherenkov ring of one piece. Halved or doubled, it
+    #: changes the order 1 above by -0.7 % (one OM 4.5 % and 3.0 %); the time
+    #: changes by at most 5 %.
     ring_nodes: int = 96
     #: A pencil group is wide, and spread by the width cubature, when its
     #: angular variance exceeds :math:`(\theta^2 + (R/r)^2)/f^2` with this
@@ -412,9 +433,15 @@ class PromptConfig:
     #: 5). Changes the grouping; accepted against the segment algorithm on the
     #: original steps (``docs/accuracy.md``).
     fuse_bands: bool = False
-    #: ``pixel_face`` of the fused unit.
+    #: ``pixel_face`` of the fused unit. On a 10 GeV electron (spectral cone)
+    #: halving it changes the order 1 of the OMs above the threshold by
+    #: +1.2 % (one OM 2.9 %), doubling by +0.2 % (one OM 0.9 %) at 1.6 times
+    #: the time (``python scripts/prompt_settings.py``, "Fused";
+    #: ``docs/prompt.md``, "Settings").
     fused_pixel_face: int = 64
-    #: ``ring_nodes`` of the fused unit.
+    #: ``ring_nodes`` of the fused unit. Halving it changes the order 1 above
+    #: by less than 0.01 % (one OM 1.4 %), doubling by +0.2 % (one OM 0.7 %)
+    #: at 1.2 times the time.
     fused_ring_nodes: int = 192
     #: Face of the parent pixels of the fine pass (0: none); it must divide
     #: ``pixel_face`` (``docs/route-speed.md``, "Parent pixels").
@@ -1073,7 +1100,7 @@ def select_oms(kernel: TransportKernel, prepared: PromptSource, config: PromptCo
 
     Notes
     -----
-    :math:`q_{est}` is a heuristic (:data:`BOUND_SAFETY`): the isotropic
+    :math:`q_{est}` is a heuristic (:data:`ESTIMATE_FACTOR`): the isotropic
     light of a point bounds neither a cone nor a long track.
 
     Parameters
@@ -1125,7 +1152,7 @@ def select_oms(kernel: TransportKernel, prepared: PromptSource, config: PromptCo
     peak_acceptance = float(np.max(np.abs(np.asarray(
         kernel.detector.angular_acceptance(np.linspace(-1, 1, ACCEPTANCE_SAMPLES)), float))))
     far_m = np.maximum(distance_m, TINY_DISTANCE_M)
-    estimate_pe = (BOUND_SAFETY * max(emitted, 0.0) * oms.areas_m2 * peak_acceptance
+    estimate_pe = (ESTIMATE_FACTOR * max(emitted, 0.0) * oms.areas_m2 * peak_acceptance
                    * float(np.max(tables["efficiency"]))
                    * np.exp(-float(np.min(tables["mua"])) * far_m) / (4 * np.pi * far_m ** 2))
 
