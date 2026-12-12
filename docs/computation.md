@@ -179,7 +179,7 @@ The `RuntimeWarning`s of the routes are still emitted.
 | Quantity | Wavelength treatment | Code |
 |---|---|---|
 | Order 0, shower and muon event routes | continuous spectrum over the interval where the cone crosses the cap of the OM sphere (`|theta - alpha| < rho`), split at the knots of the medium and of the OM efficiency tables; Gauss-Legendre, the two end pieces in a cosine variable for the square-root ends | `direct_ring.py`, `_direct_ring_numba.py` |
-| Order 1, shower and muon secondaries | `KernelConfig.wavelength_nodes` (32) Gauss-Legendre nodes on the water range (350-600 nm); weights `s0w = w eta / lambda^2`, `s2w = w eta / (lambda^2 n^2)`; steps above threshold in every band form one fused unit with a frozen cone at the `s0w`-weighted mean phase index, each band keeping its own optics, yield and clock; the other steps per band | `prompt.py: _spectral_tables`; `muon/secondary_first.py: _evaluation_units` |
+| Order 1, shower and muon secondaries | `KernelConfig.wavelength_nodes` (32) Gauss-Legendre nodes on the water range (350-600 nm); weights `s0w = w eta / lambda^2`, `s2w = w eta / (lambda^2 n^2)`; steps above threshold in every band form one fused unit with a frozen cone at the `s0w`-weighted mean phase index, each band keeping its own optics, yield and clock; the other steps per band | `prompt.py: spectral_tables`, `prompt.py: band_units` |
 | Order >=2, shower | source compiled in 3 node bands (nodes 10, 16, 21 of 32: 411.6, 481.0, 538.4 nm in the bundle), each with its own threshold, cone and yield, scaled by `w eta`; the other 29 nodes enter through folded kernels `sum_lambda L_l[lambda, j] K_lambda` | `band_fold.py: BandFold.of, fold_bundle`; `shower/ge2.py: node_sources` |
 | Order >=2, muon (primary atlas, beta < 1 tail, secondaries, near field) | all 32 nodes | `muon/track_ge2_primitive.py`, `muon/point_ge2_blas.py`, `near_field.py` |
 | Order >=2, muon primary, direct Filon batch | with the prepared fold (`ge2_band_fold`): the fold's 3 node bands and folded kernels for pieces whose fold residual at their beta is <= 1e-3, all 32 nodes for the others and for single-piece charges; without it all 32 nodes | `muon/universal_primary.py: DirectGe2.many, foldable`; `muon/filon_ge2.py: backward_ge2_filon_many(spectral=)` |
@@ -425,19 +425,13 @@ recomputes nothing (`RuntimeError` after 4 rounds).
 
 **Laser**: no selection; every OM in range is computed in full.
 
-**Parallel blocks of the grouped order 1** (`prompt.py: _grouped_blocks`): the
-OMs of a grouped source are split into blocks computed in parallel; each block
-holds a scratch table per pencil, so the number of blocks running at once is
-limited by `PromptConfig.grouped_scratch_bytes`. The default (None) is a
-minimum of the required array storage and currently available memory
-(`_scratch_budget`; Linux cgroup limits are included). An explicit value caps
-the scratch instead. The block estimate includes geometry, look and shape
-arrays, moment-hash growth, and wavelength/time work arrays. If even one
-block does not fit, the calculation raises `MemoryError` before allocation.
-There is no fraction of installed RAM or fixed GiB range. The budget changes only the time and the peak
-memory, not the charges: every OM is still computed by one block. Earlier measurements with fixed budgets: the 1 TeV
-pion (AMD EPYC 7542, 471 GB) takes 628 s on one thread, and on 16 threads 413 s
-with a 1 GiB budget and 81 s with 16 GiB, with equal charges.
+**Threads of the grouped order 1**: `prompt.compress` cuts the sub-segments
+of the elements into ranges of whole position cells and runs them on
+`prompt.thread_count()` threads (`NUMBA_NUM_THREADS`); a pencil sums its ring
+nodes in element order whatever the ranges, so the pencils do not depend on
+the thread count (`tests/test_prompt.py`). `receiver_prompt.grouped_order1`
+then computes the OMs on the same number of threads, each OM alone, so the
+charges do not depend on it either.
 The muon route parallelises less (Python stages between the compiled ones):
 the 10 TeV muon takes 5814 s on one thread and 2885 s on 16; several events
 in separate processes use the cores better (`MuonTransport(threads=...)`).

@@ -21,6 +21,13 @@ stated. Fixed items are removed from this list.
   not the exact physical-time integral.
 * With `cache_directory=None`, `Ge2KernelStore.bundle` drops the directional
   tables from memory, so later events rebuild them.
+* The time budget of a band in the grouped order 1 adds a share of the last
+  full-spectrum charge of the OM stored on the kernel
+  (`receiver_prompt.COMMON_CHARGE_BUDGET`, `kernel._first_entry_common_charge`).
+  `transport_prompt` resets it per call and `muon.secondary_first` keeps one per
+  packet, but `muon.muon_integral.order1_integrals` with the grouped algorithm
+  keeps the value of earlier calls on the kernel: its bins can depend on what the
+  kernel computed before.
 * `EventTransport` completion: with `max_rounds=4` at most three recomputing
   rounds succeed (a recomputation in the last round raises "did not converge").
 * Source points closer than 3 m to an OM (muon and shower routes): order >=2

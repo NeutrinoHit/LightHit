@@ -26,7 +26,7 @@ divide `pixel_face`). For an OM a parent stands for its children when its
 direction is farther from the OM cone than `fine_parent_smoothing` times its
 angular spread and the emission times of its children spread (rms) by at
 most `fine_parent_time_spread_ns`; otherwise its children are grouped as
-before (`prompt.compress(_parent_pixel_face=...)`,
+before (`prompt.compress(parent_pixel_face=...)`,
 `_prompt_screen.pack_pencils`, the hierarchy branch of `prepare`). The time
 condition matters for hadronic showers: without it the order-1 bins of a
 100 GeV pi+ differed by 0.32% from the converged ones, with it by 0.005%.
