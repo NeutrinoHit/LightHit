@@ -16,7 +16,7 @@ import numpy as np
 from numpy.polynomial.legendre import leggauss
 
 from lighthit.muon.positive_fluence import (
-    PositiveFluenceAtlas, endpoint_histogram, universal_endpoints)
+    PositiveFluenceAtlas, endpoint_histogram, photon_endpoints)
 
 
 def radial_integration(nodes, edges):
@@ -85,8 +85,8 @@ def main():
     # Enough range for real backward light; tail cells remain statistically sparse.
     receiver_r = np.array([0., 2., 5., 10., 20., 40., 80., 160.])
     receiver_z = np.array([-120., -60., -30., 0., 30., 60., 120., 240.])
-    universal_endpoints(2, 1, 1)
-    universal_endpoints(2, 2, 1)
+    photon_endpoints(count=2, order=1, seed=1, g=.9)
+    photon_endpoints(count=2, order=2, seed=1, g=.9)
     start = process_time()
     report = dict(count_per_order_per_sample=args.count, independent_samples_per_order=2,
                   mua=mua, mus=mus, phase_index=phase, beta=1., g=.9,
@@ -97,8 +97,8 @@ def main():
     for order in (1, 2):
         seed = 90261200+10*order
         mass = p/mut if order == 1 else p*p/mua
-        xyz, _ = universal_endpoints(args.count, order, seed, .9, p)
-        ref, _ = universal_endpoints(args.count, order, seed+1, .9, p)
+        xyz, _, _ = photon_endpoints(args.count, order, seed, .9, p)
+        ref, _, _ = photon_endpoints(args.count, order, seed+1, .9, p)
         # Independent source position sampled in the physical track frame.
         c, s = cone, np.sqrt(1-cone*cone)
         ref = ref @ np.array([[c, 0., -s], [0., 1., 0.], [s, 0., c]])/mut

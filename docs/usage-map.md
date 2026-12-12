@@ -415,8 +415,12 @@ Grouped by the set of scenarios that executed them.
 
 ### `lighthit.muon.adaptive_screen`
 
-* **muon, event, event-stopping-muon, event-muon-near-om, ntsim-muon, ntsim-numu-cc**: `AdaptiveScreenConfig.__post_init__`, `detector_groups`, `detector_groups.<locals>.labels`, `adaptive_candidates`
-* **shower, muon, event, event-stopping-muon, event-muon-near-om, ntsim-electron, ntsim-muon, ntsim-nue-cc, ntsim-numu-cc**: `__getattr__`
+Measured before the rewrite of the module; listed under the current names
+(`preview_scores`, `string_sentinels`, `solved_charge` and `round_feedback`
+were split out of `adaptive_candidates`; the module `__getattr__` is
+deleted).
+
+* **muon, event, event-stopping-muon, event-muon-near-om, ntsim-muon, ntsim-numu-cc**: `AdaptiveScreenConfig.__post_init__`, `detector_groups`, `detector_groups.<locals>.first_column`, `adaptive_candidates`
 
 ### `lighthit.muon.api`
 
@@ -484,17 +488,27 @@ Grouped by the set of scenarios that executed them.
 
 ### `lighthit.muon.point_ge2_blas`
 
-* **muon, event, event-stopping-muon, event-muon-near-om, ntsim-muon, ntsim-numu-cc**: `_immutable`, `_coefficient_matrix`, `_supported_pairs` (numba), `_angular_weights` (numba), `_accumulate` (numba), `apply_point_spectral_blas`, `apply_point_spectral_blas_multi`
-* **not executed**: `clear_matrix_cache`, `matrix_cache_info`
+Measured under the names before the rewrite of the module; listed under the
+current names (`supported_pairs` and the helpers of the rewrite were split
+out of the measured functions). `clear_matrix_cache` and `matrix_cache_info`
+were not executed and are deleted.
+
+* **muon, event, event-stopping-muon, event-muon-near-om, ntsim-muon, ntsim-numu-cc**: `is_immutable`, `coefficient_matrix`, `_supported_pairs` (numba), `angular_weights` (numba), `accumulate_pairs` (numba), `apply_point_spectral_blas`, `apply_point_spectral_blas_multi`
 
 ### `lighthit.muon.positive_fluence`
 
-* **muon, event, event-stopping-muon, event-muon-near-om, ntsim-muon, ntsim-numu-cc**: `prefixes`, `PositiveFluenceAtlas.__post_init__`, `PositiveFluenceAtlas.load`
-* **not executed**: `universal_endpoints` (numba), `endpoint_histogram` (numba), `_bracket` (numba), `_prefix` (numba), `segment_queries` (numba), `point_queries` (numba), `PositiveFluenceAtlas.save`, `PositiveFluenceAtlas.segments`, `PositiveFluenceAtlas.points`
+Measured under the names before the rewrite of the module; listed under the
+current names.
+
+* **muon, event, event-stopping-muon, event-muon-near-om, ntsim-muon, ntsim-numu-cc**: `z_prefixes`, `PositiveFluenceAtlas.__post_init__`, `PositiveFluenceAtlas.load`
+* **not executed**: `photon_endpoints` (numba), `endpoint_histogram` (numba), `linear_bracket` (numba), `_prefix_at` (numba), `segment_queries` (numba), `point_queries` (numba), `PositiveFluenceAtlas.save`, `PositiveFluenceAtlas.segments`, `PositiveFluenceAtlas.points`
 
 ### `lighthit.muon.preview`
 
-* **muon, event, event-stopping-muon, event-muon-near-om, ntsim-muon, ntsim-numu-cc**: `group_elements`, `group_elements.<locals>.reduce`, `_screen_points` (numba), `query_groups`, `acceptance_maximum`, `check_atlas_optics`, `independent_preview`
+Measured under the names before the rewrite of the module; listed under the
+current names.
+
+* **muon, event, event-stopping-muon, event-muon-near-om, ntsim-muon, ntsim-numu-cc**: `group_elements`, `group_elements.<locals>.group_sum`, `screen_points` (numba), `query_groups`, `acceptance_maximum`, `check_atlas_optics`, `independent_preview`
 
 ### `lighthit.muon.primary_polyline`
 

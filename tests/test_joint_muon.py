@@ -35,7 +35,7 @@ def composed_case(monkeypatch):
     q0 = np.array([.002, .0001, .015])
     b0 = np.column_stack((q0, np.zeros(3)))
     preview = SimpleNamespace(charge_components_pe=np.array([[0., .005, .002], [.999, .00001, .00001], [0., .005, .002]]),
-        charge_pe=np.array([0., .999, 0.]), unsafe_mask=np.zeros(3, bool),
+        charge_pe=np.array([0., .999, 0.]), forced=np.zeros(3, bool),
         angular_scattered_pe=np.array([[.004, .001], [.000004, .000006], [.003, .001]]))
     calls = dict(ballistic=0, primary=[], secondary=[])
     def ballistic(*args, **kwargs):

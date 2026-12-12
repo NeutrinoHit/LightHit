@@ -1,0 +1,21 @@
+# LIGHTHIT_DATA=<glass bundle> PYTHONPATH=src:experiments python scripts/muon_preview/selection.py | tee scripts/muon_preview/selection.txt
+# run on the code of the commit that adds this file, Apple M4 Pro, 2026-12-12
+photon_endpoints: 0.767 s for 6000000 paths of order >= 2
+[muon-1TeV] 1440 OMs, 293729 elements in 46731 groups
+  selected 76 OMs (forced by the preview 0, sentinels 19); margin after the rounds 2
+  active in the full solve (>= 0.01 pe): 32; missed by the selection: []
+  full / preview scattered charge on 77 OMs above 0.125 T: 0.0381 .. 1.03 (median 0.447)
+  route with audit 582 s; rounds [48.9] s, audit 518 s on 1364 OMs (0.38 s per OM)
+  screen_points: 4.36 s in 2 calls, 134585280 group-OM pairs, 32.4 ns per unit
+  angular_points: 6.46 s in 1 calls, 67292640 group-OM pairs, 96.1 ns per unit
+  angular_weights: 31.4 s in 5896 calls, 6469225 point-OM pairs, 4.85e+03 ns per unit
+  accumulate_pairs: 21 s in 93740 calls, 54465477 point-OM pairs x bands, 386 ns per unit
+[muon-300GeV] 1440 OMs, 205228 elements in 32710 groups
+  selected 84 OMs (forced by the preview 0, sentinels 9); margin after the rounds 2
+  active in the full solve (>= 0.01 pe): 60; missed by the selection: []
+  full / preview scattered charge on 110 OMs above 0.125 T: 0.106 .. 1.03 (median 0.661)
+  route with audit 329 s; rounds [54.8] s, audit 262 s on 1356 OMs (0.19 s per OM)
+  screen_points: 4.54 s in 2 calls, 94204800 group-OM pairs, 48.2 ns per unit
+  angular_points: 6 s in 1 calls, 47102400 group-OM pairs, 127 ns per unit
+  angular_weights: 15.2 s in 2749 calls, 2539875 point-OM pairs, 5.98e+03 ns per unit
+  accumulate_pairs: 10.1 s in 46064 calls, 27530828 point-OM pairs x bands, 368 ns per unit

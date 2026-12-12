@@ -91,7 +91,7 @@ def screen_points(atlas, points, directions, coefficient0, beta, receivers):
 
 
 from numba import njit
-from lighthit.muon.positive_fluence import _bracket
+from lighthit.muon.positive_fluence import linear_bracket
 
 
 @njit(cache=True)
@@ -115,8 +115,8 @@ def _screen_points(points, directions, coefficient0, beta, receivers,
             if rho > rho_nodes[-1] or z < z_edges[0] or z >= z_edges[-1]:
                 outside_pairs[j] += 1
                 continue
-            ir, u = _bracket(rho_nodes, rho)
-            ib, v = _bracket(beta_nodes, beta[i])
+            ir, u = linear_bracket(rho_nodes, rho)
+            ib, v = linear_bracket(beta_nodes, beta[i])
             iz = min(np.searchsorted(z_edges, z, side='right')-1, len(z_edges)-2)
             empty = True
             beta_out = beta[i] < beta_nodes[0] or beta[i] > beta_nodes[-1]
@@ -145,10 +145,10 @@ def query_groups(atlas, groups, receivers):
 
 def screen_primary_segments(atlas, source, receivers):
     from lighthit.muon.primary_polyline import PrimaryPolylineConfig, fit_primary_polyline
-    from lighthit.muon.positive_fluence import segment_queries, prefixes
+    from lighthit.muon.positive_fluence import segment_queries, z_prefixes
     fitted = fit_primary_polyline(source, config=PrimaryPolylineConfig(max_length_m=10.))
     elements = fitted.elements
-    sigma_left, sigma_right = prefixes(atlas.sigma, atlas.z_edges_m)
+    sigma_left, sigma_right = z_prefixes(atlas.sigma, atlas.z_edges_m)
     values = np.zeros((len(receivers), 2))
     errors = np.zeros_like(values)
     outside_pairs = np.zeros(len(receivers), np.int64)
