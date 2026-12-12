@@ -7,7 +7,7 @@ import pytest
 pytest.importorskip('numba')
 import lighthit as lh
 import lighthit.muon.universal_primary as transport
-from lighthit.muon.track_ge2_primitive import track_ge2_optics_metadata
+from lighthit.muon.track_ge2_atlas import track_ge2_optics_metadata
 
 
 def setup():

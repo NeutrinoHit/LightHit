@@ -10,12 +10,14 @@ from lighthit.constants import C_VACUUM_M_PER_NS
 class UniformResponse:
     radii_m=np.array([3.,10.]);x_edges=np.array([-8.5,8.5])
     def __init__(self,beta):self.beta=beta
-    def query(self,rho,orientation,lo,hi,edges,*,coefficient0_per_m):
+    def query(self,rho_m,orientation,u_low_m,u_high_m,tau_edges_ns,*,coefficient0_per_m):
+        rho,lo,hi,edges=rho_m,u_low_m,u_high_m,tau_edges_ns
         # Exact one-band FT yield times a normalized positive time measure.
         charge=coefficient0_per_m*(hi-lo)*(1-.5/self.beta**2)
         cdf=np.clip(np.asarray(edges)/10,0.,1.)
         return charge,charge*np.diff(cdf)
-    def query_many(self,rho,orientation,lo,hi,edges,shift,*,coefficient0_per_m,radial_time_origin_ns=0.):
+    def query_many(self,rho_m,orientation,u_low_m,u_high_m,edges_ns,shift_ns,*,coefficient0_per_m,radial_time_origin_ns=0.):
+        rho,lo,hi,edges,shift=rho_m,u_low_m,u_high_m,edges_ns,shift_ns
         values=[self.query(r,o,a,b,edges-s,coefficient0_per_m=d)
                 for r,o,a,b,s,d in zip(rho,orientation,lo,hi,shift,coefficient0_per_m)]
         q=np.array([v[0] for v in values]);bins=np.array([v[1] for v in values]).reshape(len(rho),len(edges)-1)
@@ -23,10 +25,18 @@ class UniformResponse:
 
 
 def atlas():
-    data=FirstTimeBetaAtlas.__new__(FirstTimeBetaAtlas)
-    data.beta=np.array([.999,1.]);data.stores=[UniformResponse(b) for b in data.beta]
-    data.radii_m=data.stores[0].radii_m
-    return data
+    beta=np.array([.999,1.])
+    return FirstTimeBetaAtlas.from_stores(beta,[UniformResponse(b) for b in beta])
+
+
+def test_at_an_anchor_the_response_is_that_anchor():
+    """w = 0 or 1: the anchor's own query, bit for bit."""
+    data=atlas();edges=np.array([-1.,0.,3.,7.,10.,15.]);look=np.array([0.,0.,1.])
+    for beta,store in zip(data.beta,data.stores):
+        q,b=data.query(4.,look,-2.,3.,edges,beta,coefficient0_per_m=2.)
+        qa,ba=store.query(4.,look,-2.,3.,edges,coefficient0_per_m=2.)
+        assert q==qa
+        np.testing.assert_array_equal(b,ba)
 
 
 def test_beta_parameter_preserves_physical_spectral_yield_and_time_mass():

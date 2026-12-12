@@ -29,7 +29,7 @@ def main():
     from lighthit.muon.track_first_atlas import TrackFirstAtlasStore, orientation_nodes
     from lighthit.muon.first_charge_only import first_scattering_charge_only
     from lighthit.muon.first_charge_beta_atlas import FirstChargeBetaAtlas
-    from lighthit.experimental.spectral_response_basis import ResponseCubature
+    from lighthit.muon.response_cubature import ResponseCubature
     from lighthit.muon.optics_contract import primary_spectral_quadrature
     from lighthit.prompt import spectral_tables
     if numba.get_num_threads()!=1:p.error('one thread required')

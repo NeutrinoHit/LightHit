@@ -10,6 +10,14 @@ from pathlib import Path
 from dataclasses import replace
 from time import process_time,perf_counter
 import numpy as np
+from lighthit.constants import C_VACUUM_M_PER_NS
+
+
+def primary_tail_mask(pieces,*,beta_tolerance=1e-5,clock_tolerance_ns=1e-3):
+    """Pieces whose beta differs from 1, or whose clock drifts over half the piece, by more than the tolerances."""
+    clock=(pieces.end_ns-pieces.start_ns)/pieces.length_m
+    return ((abs(pieces.beta-1)>beta_tolerance)
+            | (abs(clock-1/C_VACUUM_M_PER_NS)*pieces.length_m/2>clock_tolerance_ns))
 
 
 def main():
@@ -26,7 +34,7 @@ def main():
     from ntsim.LightTransport import bgvd_model_from_ntsim
     from lighthit.ge2_kernel_store import Ge2KernelStore
     from lighthit.muon.primary_polyline import fit_primary_polyline
-    from lighthit.muon.ge2_beta_response import transport_ge2_tail_batch,primary_tail_mask
+    from lighthit.muon.ge2_beta_response import transport_ge2_tail_batch
     from lighthit.muon.track_ge2_primitive import cone_point_evaluator
     from lighthit.readout import inverse_bins
     from scipy.interpolate import CubicSpline

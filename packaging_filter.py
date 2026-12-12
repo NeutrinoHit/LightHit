@@ -1,9 +1,8 @@
 """What goes into the distribution, in one place that both setup.py and a test import.
 
 The package ships a fixed allowlist of experimental modules and no others:
-``spectral_response_basis``, which the muon route needs, and the P_N eigenmode
-references ``stationary_modes`` and ``plane_parallel``, used outside this
-repository. Other experimental reference,
+the P_N eigenmode references ``stationary_modes`` and ``plane_parallel``,
+used outside this repository. Other experimental reference,
 Monte-Carlo cross-check and research modules stay in the repository;
 top-level modules are not filtered.
 
@@ -28,8 +27,7 @@ PACKAGE = "lighthit"
 FILTERED_SUBPACKAGE = "lighthit.experimental"
 
 REQUIRED_EXPERIMENTAL = frozenset({
-    "__init__", "plane_parallel",
-    "spectral_response_basis", "stationary_modes",
+    "__init__", "plane_parallel", "stationary_modes",
 })
 
 

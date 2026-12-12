@@ -28,6 +28,7 @@ documentation is not part of the PyPI package.
 | `muon-route.md` | `lighthit.muon.MuonTransport`, end to end, and `muon-data.json` |
 | [muon-preview.md](muon-preview.md) | muon route: fluence atlas, preview of the scattered light and the choice of the OMs for the full solve; figures |
 | [muon-primary.md](muon-primary.md) | order 1 of the primary muon: polyline of the steps, order 1 of a straight piece, the finite-track atlas, the bound of dark pieces; figures |
+| [muon-ge2.md](muon-ge2.md) | order >= 2 of the primary muon: primitive along the track, disk atlas, beta < 1 modes of order >= 2 and order 1, order-1 time between beta anchors, OM cubature; figures |
 | [prompt.md](prompt.md) | orders 0 and 1 in physical time (`transport_prompt`): the steps, order 1 of one pencil in `tan(chi/2)`, the screen of the OMs and its measurement, figures |
 | [order1.md](order1.md) | order 1 through pencil groups: pencils of the elements, groups of one OM, glass-table lookup and time bins; formulas, errors, figures |
 | [order1-tables.md](order1-tables.md) | order-1 tables of the glass: rows, atlas, coarse time grid, geometry of the unit sphere and its band fold; errors, figures |

@@ -5,6 +5,13 @@
   pieces of 0.2-2 times the distance inside the cells, 100 bins of 1 ns;
 * ``ge2_bracket``: ``DiskTrackGe2Atlas.segment_many`` of 2,000 pairs at
   distances 10-12 m, pieces of 5 m around the closest approach;
+* ``charge_pairs``: ``DiskTrackGe2Atlas.segment_charge_many`` of the same
+  pairs (the compiled ``charge_pairs`` and ``_charge_prefix_at``);
+* ``cone_many_looks``: the point response of ``cone_point_evaluator`` with
+  ``backend='fused-looks'`` at the ten basis looks and 1,000 points
+  :math:`u` from -50 to 50 m at 10 m, on ``uniform_ge2_bundle`` with two
+  wavelength nodes, 64 frequencies and degrees 2 and 3 (synthetic: the
+  pack of the bundle is not part of the data);
 
 each the best mean of 5 repeats of 5 calls, after one call that compiles and
 reads the rows. The pairs are drawn with seed 1.
@@ -22,7 +29,8 @@ from pathlib import Path
 import numpy as np
 
 from lighthit.muon.track_first_atlas import TrackFirstAtlasStore
-from lighthit.muon.track_ge2_primitive import DiskTrackGe2Atlas
+from lighthit.muon.track_ge2_atlas import DiskTrackGe2Atlas
+from lighthit.muon.track_ge2_primitive import cone_point_evaluator, orientation_basis_looks, uniform_ge2_bundle
 
 PAIRS = 2000
 REPEATS, CALLS = 5, 5
@@ -56,6 +64,19 @@ def main() -> None:
     start = rng.uniform(0.0, 5.0, PAIRS)
     ge2_ms = best_ms(lambda: ge2.segment_many(impact_m=rho, look=look, u_start_m=start, u_end_m=start - 5.0))
     print(f"ge2_bracket: {ge2_ms:.2f} ms for {PAIRS} pairs")
+    charge_ms = best_ms(lambda: ge2.segment_charge_many(impact_m=rho, look=look, u_start_m=start,
+                                                        u_end_m=start - 5.0))
+    print(f"charge_pairs: {charge_ms:.2f} ms for {PAIRS} pairs")
+
+    bundle = uniform_ge2_bundle(absorption_per_m=np.array([0.05, 0.03]), speed_m_per_ns=np.array([0.22, 0.225]),
+                                omega_per_ns=np.linspace(0.0, 1.2, 64))
+    evaluate = cone_point_evaluator(bundle, impact_m=10.0, look=orientation_basis_looks(),
+                                    alpha=np.array([4.0, 2.0, 0.3, -0.04]), wavelength_nm=[400.0, 500.0],
+                                    wavelength_weight_nm=[100.0, 100.0], phase_index=[1.35, 1.33],
+                                    efficiency=[0.2, 0.1], backend="fused-looks")
+    points = np.linspace(-50.0, 50.0, 1000)
+    cone_ms = best_ms(lambda: evaluate(points))
+    print(f"cone_many_looks: {cone_ms:.2f} ms for {len(points)} points and 10 looks")
 
 
 if __name__ == "__main__":

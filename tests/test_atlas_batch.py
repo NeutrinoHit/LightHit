@@ -6,8 +6,8 @@ import pytest
 
 pytest.importorskip('numba')
 from lighthit.muon.track_first_atlas import TrackFirstAtlas, orientation_nodes
-from lighthit.muon.track_ge2_primitive import (DiskTrackGe2Atlas, build_track_ge2_orientation_row,
-    orientation_basis_looks, look_polynomials)
+from lighthit.muon.track_ge2_atlas import DiskTrackGe2Atlas
+from lighthit.muon.track_ge2_primitive import build_track_ge2_orientation_row, look_polynomials, orientation_basis_looks
 
 
 def random_first_atlas(seed=3, causal=False, nt=40):

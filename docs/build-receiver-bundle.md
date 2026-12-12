@@ -81,8 +81,9 @@ lighthit-tables pack --bundle lighthit-glass-data --output reduced --deflate \
 and `lighthit-tables compare --reference A --candidate B --report r.json`
 lists the largest array differences between two runtimes.
 
-LightHit 0.3.0a5 omits `spectral_response_basis`, which the muon route
-needs; use 0.3.0a6 or later for the full form and 0.3.0a7 or later for the
+LightHit 0.3.0a5 omits the learned wavelength cubature (then
+`lighthit.experimental.spectral_response_basis`, now
+`lighthit.muon.response_cubature`), which the muon route needs; use 0.3.0a6 or later for the full form and 0.3.0a7 or later for the
 compact forms.
 
 Legacy cubature files may contain only an exact optical fingerprint. Across
