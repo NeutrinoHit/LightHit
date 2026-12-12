@@ -62,3 +62,38 @@ independent integral over the scattering site and visible surface cap. It
 also checks first-entry termination, near-glass and far-forward geometry,
 and the physical-radius scaling. These row checks do not establish the
 accuracy or speed of a future interpolated table in an event route.
+
+## Analytic checks
+
+- Head on (`direction_cosine = 1`) with isotropic scattering, the total
+  `F_1(∞)` is the solid angle `Ω(D) = 2π(1 - sqrt(1 - R²/D²))` of the sphere
+  seen from the pencil at distance `D`, integrated along it:
+  `[(r - R) - sqrt(r² - R²) + R arccos(R/r)] / (2πR²)`. With the HG phase
+  function the same holds with the share of the phase function on the
+  visible cap (`tests/test_receiver_first.py`).
+- The fold of a flat angular response weighs the moment `1` only; its charge
+  is the integral of the profile, `mu_s ∫ exp(-mu_t S) dF_1`
+  (`tests/test_receiver_first_fold.py`).
+- Order 0 of the exterior importance (`lighthit.receiver_adjoint`) is the
+  solid angle of the glass with attenuation; order 1 at distance r is the
+  folded profile of the pencil started there with source and receiver
+  exchanged (reciprocity, `tests/test_receiver_adjoint.py`).
+
+The default resolutions of the profile, the fold, the exterior solve and the
+vertex are measured by `scripts/glass_entry_settings.py`; the numbers are in
+the docstrings of the classes that hold them.
+
+## Step by step
+
+`notebooks/glass_entry.ipynb` goes through the steps in the synthetic medium
+with a glass radius of 0.216 m. Its figures (`scripts/figures.py glass_entry`):
+
+| Step | Figure |
+|---|---|
+| first entry 1-2. pencil, path grid (hits the glass) | ![](figures/glass_entry/01-pencil.png) |
+| first entry 1-2. pencil, path grid (misses the glass) | ![](figures/glass_entry/02-pencil.png) |
+| first entry 3-4. profiles F_1(S) | ![](figures/glass_entry/03-entry-profiles.png) |
+| first entry 4. ten moments over the directions | ![](figures/glass_entry/04-profile-over-directions.png) |
+| fold 1. path density | ![](figures/glass_entry/05-path-density.png) |
+| fold 3-4. cumulative light of three responses | ![](figures/glass_entry/06-fold-in-time.png) |
+| adjoint 4-6. exterior importance by order | ![](figures/glass_entry/07-exterior-orders.png) |
