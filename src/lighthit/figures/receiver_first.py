@@ -5,8 +5,10 @@ One function per step that has an intermediate result:
 ==================================  ==============================================
 step                                figure
 ==================================  ==============================================
-first 1-2. pencil and path grid     :func:`pencil`: the glass, the pencil, its
-                                    entry, tangent point and path nodes
+first 1. pencil                     :func:`pencil`: the glass, the pencil, the
+                                    front, the tangents and the entry
+first 2. path grid                  :func:`path_grid_nodes`: the nodes
+                                    :math:`S_n`
 first 3-4. profile                  :func:`entry_profiles`: :math:`F_1(S)` for a
                                     few directions of the pencil
 first 4. over the sphere            :func:`profile_over_directions`: the ten
@@ -16,8 +18,12 @@ fold 1. path density                :func:`path_density`: :math:`dF_1/dS` and th
                                     attenuated density
 fold 3-4. charge in time            :func:`fold_in_time`: :math:`C(t)/Q` of the
                                     flat and of a directional response
-adjoint 4-6. exterior importance    :func:`exterior_orders`: :math:`|h_{00}|` of
+adjoint 3-7. exterior importance    :func:`exterior_orders`: :math:`|h_{00}|` of
                                     the orders against :math:`r`
+vertex 2-4. on the glass            :func:`local_vertex`: :math:`|\ell_{j,(00),n}|`
+                                    of the three orders against :math:`j`
+vertex 5. in the frame of k         :func:`wave_frame_vertex`:
+                                    :math:`|V_{j,(00),n}(k)|` against :math:`k`
 ==================================  ==============================================
 """
 from __future__ import annotations
@@ -37,25 +43,46 @@ if TYPE_CHECKING:
     from ..receiver_adjoint import ExteriorSolution
     from ..receiver_first import FirstEntryProfile
     from ..receiver_first_fold import FoldedFirstEntry
+    from ..receiver_vertex import BoundaryVertex
+
+#: Values below this fraction of the largest one are round-off of zeros and
+#: are not drawn on the logarithmic axes of the vertex.
+ROUND_OFF = 1e-12
 
 #: Names of the orders of scattering, in the order of ``components``.
 ORDER_NAMES = ("order 0", "order 1", r"order $\geq 2$")
 
 
 def moment_name(i: int, j: int) -> str:
-    """TeX label of the moment :math:`d_x^i d_z^j`."""
+    """TeX label of the moment :math:`d_x^i d_z^j`.
+
+    Parameters
+    ----------
+    i, j : int
+        Powers of :math:`d_x` and :math:`d_z`.
+
+    Returns
+    -------
+    str
+
+    Example
+    -------
+    >>> moment_name(0, 0), moment_name(1, 2)
+    ('$1$', '$d_xd_z^2$')
+    """
     x = "" if i == 0 else ("d_x" if i == 1 else f"d_x^{i}")
     z = "" if j == 0 else ("d_z" if j == 1 else f"d_z^{j}")
     return f"${x}{z}$" if x or z else "$1$"
 
 
-def pencil(r: float, *, direction_cosine: float, g: float, maximum: float, path_nodes: int = 32,
-           ax: "Axes | None" = None) -> "Figure":
-    r"""First entry steps 1-2: the unit glass, the pencil and its path grid.
+def pencil(r: float, *, direction_cosine: float, ax: "Axes | None" = None) -> "Figure":
+    r"""First entry step 1: the unit glass, the pencil and the lengths that split its path grid.
 
-    The pencil starts at :math:`(0, r)` in glass radii; the dots
-    are the nodes of :func:`lighthit.receiver_first.path_grid`, the cross the
-    entry (if the pencil hits) and the ring the tangent point.
+    The pencil starts at :math:`(0, r)` in glass radii at the angle
+    :math:`\theta` to the direction of the centre. The dotted line is the
+    front :math:`s_f = r - 1`, the shortest path from the start to the glass;
+    the dashed lines are the two tangents of length :math:`s_t = \sqrt{r^2-1}`;
+    the cross is the entry :math:`s_e` of a pencil that hits.
 
     Parameters
     ----------
@@ -63,12 +90,59 @@ def pencil(r: float, *, direction_cosine: float, g: float, maximum: float, path_
         Distance of the pencil start from the centre, glass radii.
     direction_cosine : float
         :math:`\cos\theta` between the pencil and the direction to the centre.
+    ax : matplotlib axes, optional
+
+    Returns
+    -------
+    matplotlib.figure.Figure
+
+    Example
+    -------
+    >>> len(pencil(3.0, direction_cosine=0.95).axes)
+    1
+    """
+    figure, ax = new_axes(ax, size=(6.0, 6.0))
+    geometry = pencil_geometry(r, direction_cosine=direction_cosine, maximum=2 * r)
+    start = np.array([0.0, r])
+    direction = np.array([np.sin(geometry.theta), -direction_cosine])
+    angle = np.linspace(0.0, 2 * np.pi, 200)
+    ax.plot(np.cos(angle), np.sin(angle), color="C0", label="glass")
+    ax.plot(*np.transpose([start, start + 2 * r * direction]), color="0.4", label="pencil")
+    ax.plot([0.0, 0.0], [r, 1.0], ":", color="C1", label=rf"front $s_f = {geometry.front:.2f}$")
+    touch = np.arcsin(1 / r)
+    for sign in (-1, 1):
+        point = np.array([sign * np.cos(touch), np.sin(touch)])
+        ax.plot(*np.transpose([start, point]), "--", color="C2",
+                label=rf"tangents $s_t = {geometry.tangent:.2f}$" if sign < 0 else None)
+    if geometry.hits:
+        ax.plot(*(start + geometry.entry * direction), "x", color="C3", markersize=10,
+                label=rf"entry $s_e = {geometry.entry:.2f}$")
+    ax.set_aspect("equal")
+    ax.set_xlim(-1.5, max(1.5, 1.2 * r))
+    ax.set_ylim(-1.5, 1.2 * r)
+    ax.set_xlabel(r"$x/R$")
+    ax.set_ylabel(r"$z/R$")
+    ax.set_title(rf"Pencil at $r = {r:g}R$, $\cos\theta = {direction_cosine:g}$")
+    ax.legend(loc="lower right")
+    return figure
+
+
+def path_grid_nodes(r: float, *, direction_cosine: float, g: float, maximum: float,
+                    path_nodes: int = 32, ax: "Axes | None" = None) -> "Figure":
+    r"""First entry step 2: the nodes :math:`S_n` of the path grid and the lengths that split it.
+
+    Parameters
+    ----------
+    r : float
+        Distance of the pencil start from the centre, glass radii.
+    direction_cosine : float
+        :math:`\cos\theta`.
     g : float
         Mean cosine of the scattering.
     maximum : float
-        Path of the pencil drawn, glass radii.
+        Table extent :math:`s_{max}`, glass radii.
     path_nodes : int
-        Base nodes of the path grid; the default 32 keeps the dots apart
+        Intervals per piece of the grid; the default 32 keeps the dots apart
         (the profiles use 256).
     ax : matplotlib axes, optional
 
@@ -78,28 +152,23 @@ def pencil(r: float, *, direction_cosine: float, g: float, maximum: float, path_
 
     Example
     -------
-    >>> len(pencil(3.0, direction_cosine=0.95, g=0.9, maximum=8.0).axes)
+    >>> len(path_grid_nodes(3.0, direction_cosine=0.95, g=0.9, maximum=30.0).axes)
     1
     """
-    figure, ax = new_axes(ax, size=(6.0, 6.0))
+    figure, ax = new_axes(ax)
     geometry = pencil_geometry(r, direction_cosine=direction_cosine, maximum=maximum)
     nodes = path_grid(geometry, g=g, path_nodes=path_nodes)
-    start = np.array([0.0, r])
-    direction = np.array([np.sin(geometry.theta), -direction_cosine])
-    angle = np.linspace(0.0, 2 * np.pi, 200)
-    ax.plot(np.cos(angle), np.sin(angle), color="C0", label="glass")
-    ax.plot(*np.transpose([start, start + maximum * direction]), color="0.6", label="pencil")
-    points = start + nodes[:, None] * direction
-    ax.plot(points[:, 0], points[:, 1], ".", color="C1", label="path nodes")
-    tangent = start + geometry.tangent * direction
-    ax.plot(*tangent, "o", markerfacecolor="none", color="C2", label="tangent point")
+    ax.plot(np.arange(len(nodes)), nodes - geometry.front, ".", color="C0", label="nodes $S_n$")
+    marks = [("tangent $s_t$", geometry.tangent, "--")]
     if geometry.hits:
-        ax.plot(*(start + geometry.entry * direction), "x", color="C3", label="entry")
-    ax.set_aspect("equal")
-    ax.set_xlabel(r"$x/R$")
-    ax.set_ylabel(r"$z/R$")
-    ax.set_title(rf"Pencil at $r = {r:g}R$, $\cos\theta = {direction_cosine:g}$")
-    ax.legend(loc="upper right")
+        marks.append(("entry $s_e$", geometry.entry, ":"))
+    for label, length, style in marks:
+        ax.axhline(length - geometry.front, linestyle=style, color="0.4", label=label)
+    ax.set_yscale("log")
+    ax.set_xlabel("node $n$")
+    ax.set_ylabel(r"$S_n - s_f$, glass radii")
+    ax.set_title("Path grid of the total path")
+    ax.legend()
     return figure
 
 
@@ -132,7 +201,7 @@ def entry_profiles(profiles: "list[FirstEntryProfile]", labels: list[str], *,
     for profile, label in zip(profiles, labels, strict=True):
         ax.plot(profile.path_m, profile.cumulative_m_inv[:, 0], label=label)
     ax.set_xscale("log")
-    ax.set_xlabel(r"path $S$ from the scattering point to the entry, m")
+    ax.set_xlabel(r"total path $S$ from the pencil start to the entry, m")
     ax.set_ylabel(r"$F_1(S)$, 1/m")
     ax.set_title("First entry profiles")
     ax.legend()
@@ -265,7 +334,7 @@ def fold_in_time(folded: "FoldedFirstEntry", weights: dict[str, np.ndarray], *,
 
 
 def exterior_orders(solution: "ExteriorSolution", *, ax: "Axes | None" = None) -> "Figure":
-    r"""Adjoint steps 4-6: :math:`|h_{00}|` of each order of the exterior importance against :math:`r`.
+    r"""Adjoint steps 3-7: :math:`|h_{00}|` of each order of the exterior importance against :math:`r`.
 
     A dip marks a change of sign: next to the glass the truncated Legendre
     expansion of the boundary jump makes :math:`h_{00}` of orders 1 and
@@ -301,4 +370,91 @@ def exterior_orders(solution: "ExteriorSolution", *, ax: "Axes | None" = None) -
     ax.set_ylabel(r"$|h_{00}|$, 1/m$^2$")
     ax.set_title("Exterior importance of the glass")
     ax.legend()
+    return figure
+
+
+def local_vertex(local: np.ndarray, *, ax: "Axes | None" = None) -> "Figure":
+    r"""Vertex steps 2-4: :math:`|\ell_{j,(00),n}|` on the glass against the velocity degree :math:`j`.
+
+    Order 0 is the inward vertex :math:`D`, order 1 the geometric first return
+    :math:`B_1`, order :math:`\ge 2` the outward flux of the exterior solve
+    :math:`B_{\ge2}` (:mod:`lighthit.receiver_vertex`).
+
+    Parameters
+    ----------
+    local : (j_max + 1, pairs, 3) complex array
+        Vertex in the frame of the glass normal; the first pair
+        :math:`(\lambda, m) = (0, 0)` is drawn.
+    ax : matplotlib axes, optional
+
+    Returns
+    -------
+    matplotlib.figure.Figure
+
+    Example
+    -------
+    >>> local = np.zeros((5, 1, 3), complex)
+    >>> local[:, 0, 0], local[:, 0, 1] = 1.0, 0.1
+    >>> len(local_vertex(local).axes)
+    1
+    """
+    figure, ax = new_axes(ax)
+    degree = np.arange(local.shape[0])
+    for order, (name, marker) in enumerate(zip(ORDER_NAMES, ("o", "s", "^"))):
+        values = np.abs(local[:, 0, order])
+        # moments that vanish analytically (odd j > 1 of order 0) stay at round-off
+        shown = values > ROUND_OFF * values.max()
+        ax.plot(degree[shown], values[shown], marker=marker, linestyle="", label=name)
+    ax.set_yscale("log")
+    ax.set_xlabel(r"velocity degree $j$")
+    ax.set_ylabel(r"$|\ell_{j,(00),n}|$, 1/m$^2$")
+    ax.set_title("Vertex on the glass")
+    ax.legend()
+    return figure
+
+
+def wave_frame_vertex(vertex: "BoundaryVertex", k_per_m: np.ndarray, *, degrees: tuple[int, ...] = (0, 1, 2),
+                      ax: "Axes | None" = None) -> "Figure":
+    r"""Vertex step 5: :math:`|V_{j,(00),n}(k)|` against :math:`k` for a few degrees :math:`j`.
+
+    One colour per degree, one line style per order (solid 0, dashed 1,
+    dotted :math:`\ge 2`).
+
+    Parameters
+    ----------
+    vertex : lighthit.receiver_vertex.BoundaryVertex
+        Vertex of :func:`lighthit.receiver_vertex.first_entry_vertex`.
+    k_per_m : (K,) array
+        Its wave numbers, 1/m.
+    degrees : tuple of int
+        Velocity degrees :math:`j` drawn; the default shows the three lowest,
+        which carry most of the light.
+    ax : matplotlib axes, optional
+
+    Returns
+    -------
+    matplotlib.figure.Figure
+
+    Example
+    -------
+    >>> from lighthit.receiver_vertex import incoming_vertex
+    >>> k = np.linspace(0.0, 10.0, 21)
+    >>> len(wave_frame_vertex(incoming_vertex(k, 0.2, 0, spatial_degree=4), k).axes)
+    1
+    """
+    figure, ax = new_axes(ax)
+    for colour, j in enumerate(degrees):
+        if j >= vertex.vertex.shape[1]:
+            continue
+        for order, style in enumerate(("-", "--", ":")):
+            values = np.abs(vertex.vertex[:, j, 0, order])
+            if np.any(values > 0):
+                values = np.where(values > ROUND_OFF * values.max(), values, np.nan)
+                ax.plot(k_per_m, values, linestyle=style, color=f"C{colour}",
+                        label=f"j = {j}, {ORDER_NAMES[order]}")
+    ax.set_yscale("log")
+    ax.set_xlabel(r"wave number $k$, 1/m")
+    ax.set_ylabel(r"$|V_{j,(00),n}(k)|$")
+    ax.set_title(r"Vertex in the frame of $\hat k$")
+    ax.legend(fontsize="small")
     return figure

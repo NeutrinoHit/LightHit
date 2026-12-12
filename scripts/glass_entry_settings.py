@@ -28,7 +28,7 @@ from scipy.interpolate import CubicSpline
 from lighthit.cache import CacheGrid
 from lighthit.directional import DirectionalCache
 from lighthit.green import SolverSettings
-from lighthit.medium import synthetic_medium
+from lighthit.medium import Medium, synthetic_medium
 from lighthit.receiver import SphereSurface
 from lighthit.receiver_adjoint import (ballistic_moments, galerkin_operators, normalized_legendre,
                                        solve_exterior)
@@ -93,9 +93,9 @@ def glass_table(config: ReceiverVertexConfig) -> np.ndarray:
     """Directional table of the glass at 3, 10 and 30 m, omega = 0 and 0.1 rad/ns, lambda <= 1."""
     settings = SolverSettings(scattering_degree=96, spatial_degree=8, k_max_per_m=6.0,
                               k_panel_per_m=0.04, k_order=8)
-    cache = DirectionalCache.build(synthetic_medium(), settings,
-                                   CacheGrid(np.array([3.0, 10.0, 30.0]), np.array([0.0, 0.1])), 1,
-                                   receiver_surface=SphereSurface(RADIUS_M), receiver_config=config,
+    cache = DirectionalCache.build(medium=synthetic_medium(), settings=settings,
+                                   grid=CacheGrid(np.array([3.0, 10.0, 30.0]), np.array([0.0, 0.1])),
+                                   acceptance_degree=1, receiver_surface=SphereSurface(RADIUS_M), receiver_config=config,
                                    radial_phase="flight")
     return cache.coefficients
 
@@ -119,15 +119,16 @@ def vertex() -> None:
     medium = synthetic_medium()
     k = np.linspace(0.0, 12.0, 200)
     began = perf_counter()
-    first_entry_vertex(k, 0.0, medium, SphereSurface(RADIUS_M), scattering_degree=96, acceptance_degree=3,
-                       config=replace(base, angular_pairs=96))
+    first_entry_vertex(k=k, omega_per_ns=0.0, medium=medium, surface=SphereSurface(RADIUS_M),
+                       scattering_degree=96, acceptance_degree=3, config=replace(base, angular_pairs=96))
     print(f"vertex of one frequency (96 pairs, lambda <= 3, 200 k nodes): {perf_counter() - began:.1f} s")
 
 
-def forward_moments(medium, distance_m: float, degrees: int) -> np.ndarray:
-    """Moments int P_j(mu) Q1(mu) dmu of order 1 by forward pencils, split at the edge of the glass cone."""
+def forward_moments(medium: Medium, distance_m: float, degrees: int, *, nodes: int = 64) -> np.ndarray:
+    """Moments int P_j(mu) Q1(mu) dmu of order 1 by forward pencils, ``nodes`` Gauss nodes on each side of the
+    edge of the glass cone (64 against 128 nodes: 0.01-0.12 %, printed by :func:`adjoint`)."""
     edge = -np.sqrt(1 - (RADIUS_M / distance_m) ** 2)
-    x, w = np.polynomial.legendre.leggauss(24)
+    x, w = np.polynomial.legendre.leggauss(nodes)
     mu = np.concatenate([(edge + 1) / 2 * x + (edge - 1) / 2, (1 - edge) / 2 * x + (1 + edge) / 2])
     weights = np.concatenate([w * (edge + 1) / 2, w * (1 - edge) / 2])
     charge = []
@@ -159,7 +160,10 @@ def adjoint() -> None:
     for g in (0.0, 0.5, 0.9):
         medium = replace(synthetic_medium(), g=g)
         forward = forward_moments(medium, distance_m, 4)
-        for pairs, nodes in ((24, 300), (96, 600)):
+        finer = forward_moments(medium, distance_m, 4, nodes=128)
+        print(f"forward pencils, g = {g}, 64 -> 128 nodes per side: {np.abs(forward / finer - 1).min():.1e} .. "
+              f"{np.abs(forward / finer - 1).max():.1e}")
+        for pairs, nodes in ((24, 300), (96, 600), (192, 600)):
             solution = solve_exterior(medium, RADIUS_M, 0, angular_pairs=pairs, radial_nodes=nodes,
                                       farthest_m=distance_m, omega_per_ns=0.0, exterior_relative_bound=1e-10)
             h1 = CubicSpline(np.log(solution.radii_m), solution.components[:, :, 1], axis=0)(np.log(distance_m))

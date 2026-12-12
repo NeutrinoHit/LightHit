@@ -78,6 +78,9 @@ accuracy or speed of a future interpolated table in an event route.
   solid angle of the glass with attenuation; order 1 at distance r is the
   folded profile of the pencil started there with source and receiver
   exchanged (reciprocity, `tests/test_receiver_adjoint.py`).
+- The first return of the boundary vertex (`lighthit.receiver_vertex`) with
+  isotropic scattering is the attenuated solid angle of the glass seen from
+  every point of a ray that leaves it (`tests/test_receiver_vertex.py`).
 
 The default resolutions of the profile, the fold, the exterior solve and the
 vertex are measured by `scripts/glass_entry_settings.py`; the numbers are in
@@ -90,10 +93,12 @@ with a glass radius of 0.216 m. Its figures (`scripts/figures.py glass_entry`):
 
 | Step | Figure |
 |---|---|
-| first entry 1-2. pencil, path grid (hits the glass) | ![](figures/glass_entry/01-pencil.png) |
-| first entry 1-2. pencil, path grid (misses the glass) | ![](figures/glass_entry/02-pencil.png) |
+| first entry 1. pencil, front, tangents, entry | ![](figures/glass_entry/01-pencil.png) |
+| first entry 2. nodes of the path grid | ![](figures/glass_entry/02-path-grid-nodes.png) |
 | first entry 3-4. profiles F_1(S) | ![](figures/glass_entry/03-entry-profiles.png) |
 | first entry 4. ten moments over the directions | ![](figures/glass_entry/04-profile-over-directions.png) |
 | fold 1. path density | ![](figures/glass_entry/05-path-density.png) |
 | fold 3-4. cumulative light of three responses | ![](figures/glass_entry/06-fold-in-time.png) |
-| adjoint 4-6. exterior importance by order | ![](figures/glass_entry/07-exterior-orders.png) |
+| adjoint 3-7. exterior importance by order | ![](figures/glass_entry/07-exterior-orders.png) |
+| vertex 2-4. vertex on the glass by order | ![](figures/glass_entry/08-local-vertex.png) |
+| vertex 5. vertex in the frame of k | ![](figures/glass_entry/09-wave-frame-vertex.png) |

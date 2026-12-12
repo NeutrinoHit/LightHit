@@ -190,7 +190,6 @@ flowchart LR
   receiver_adjoint_solve_exterior --> receiver_adjoint_radial_grid
   receiver_data_decode_settings --> receiver_vertex_ReceiverVertexConfig
   receiver_data_manifest_settings --> receiver_data_decode_settings
-  receiver_first_first_entry_profile --> _receiver_first_numba_cumulative_entry_moments
   receiver_first_first_entry_profile --> receiver_first_path_grid
   receiver_first_first_entry_profile --> receiver_first_pencil_geometry
   receiver_first_first_entry_profile --> receiver_first_physical_profile
