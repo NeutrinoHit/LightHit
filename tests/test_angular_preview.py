@@ -151,3 +151,52 @@ def test_angular_atlas_roundtrip_and_zeroth_moment_contract(tmp_path):
         PositiveFluenceAtlas(rho_edges_m=atlas.rho_edges_m, z_edges_m=atlas.z_edges_m, beta_nodes=atlas.beta_nodes,
                              density=atlas.density, sigma=atlas.sigma, metadata={},
                              angular_moments=atlas.angular_moments)
+
+
+def test_lookups_are_the_same_on_one_thread_and_on_all():
+    # the OMs run in parallel, each OM's sum over the groups in order: the bytes do not change
+    import numba
+    from lighthit.muon.preview import query_groups
+    rng = np.random.default_rng(11)
+    atlas = directional_atlas()
+    groups = SimpleNamespace(points=rng.uniform(-1., 1., (300, 3)),
+                             directions=np.tile([0., 0., 1.], (300, 1)),
+                             coefficient0=rng.uniform(.5, 2., 300), beta=rng.uniform(.8, 1., 300),
+                             radius=np.full(300, .1))
+    receivers = rng.uniform(-2., 2., (37, 3))
+    looks = rng.normal(size=(37, 3))
+    detector = SimpleNamespace(positions_m=receivers, effective_area_m2=np.ones(37),
+                               orientations=looks/np.linalg.norm(looks, axis=1)[:, None])
+    alpha = 4*np.pi*np.array([1., .5/3])
+
+    def lookups():
+        estimate = query_groups(atlas, groups, receivers)
+        return [*vars(estimate).values(),
+                query_angular_groups(atlas=atlas, groups=groups, detector=detector, alpha=alpha)]
+
+    threads = numba.get_num_threads()
+    try:
+        numba.set_num_threads(1)
+        one = lookups()
+    finally:
+        numba.set_num_threads(threads)
+    for a, b in zip(one, lookups()):
+        assert a.dtype == b.dtype and a.tobytes() == b.tobytes()
+
+
+def test_a_negative_contracted_response_is_refused():
+    # A(c) = 1 + 1.5 c on photons all along -z: the OM looking along +z gets 1 - 1.5 < 0
+    atlas = directional_atlas()
+    moments = atlas.angular_moments.copy()
+    moments[..., :] = 0.
+    moments[..., [0, 5]] = 1.
+    moments[..., [2, 9]] = -1.
+    atlas = PositiveFluenceAtlas(rho_edges_m=atlas.rho_edges_m, z_edges_m=atlas.z_edges_m,
+                                 beta_nodes=atlas.beta_nodes, density=moments[..., 0].copy(),
+                                 sigma=np.zeros(moments.shape[:-1]), metadata={}, angular_moments=moments)
+    groups = SimpleNamespace(points=np.zeros((1, 3)), directions=np.array([[0., 0., 1.]]),
+                             coefficient0=np.ones(1), beta=np.array([.9]))
+    detector = SimpleNamespace(positions_m=np.array([[.5, 0., 0.5]]), orientations=np.array([[0., 0., -1.]]),
+                               effective_area_m2=np.ones(1))
+    with pytest.raises(ValueError, match='negative angular fluence response'):
+        query_angular_groups(atlas=atlas, groups=groups, detector=detector, alpha=4*np.pi*np.array([1., .5]))

@@ -103,7 +103,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 import numpy as np
-from numba import njit
+from numba import njit, prange
 
 from .angular_preview import acceptance_legendre, query_angular_groups
 from .positive_fluence import PositiveFluenceAtlas, linear_bracket
@@ -403,7 +403,7 @@ def group_elements(source: SpectralLightElements, *, primary_uid: int = 0, cell_
                   counts=np.bincount(member_of, minlength=count))
 
 
-@njit(cache=True)
+@njit(cache=True, parallel=True)
 def screen_points(points: np.ndarray, directions: np.ndarray, coefficient0: np.ndarray,
                   beta: np.ndarray, radius: np.ndarray, receivers: np.ndarray, rho_nodes: np.ndarray,
                   z_edges: np.ndarray, beta_nodes: np.ndarray, density: np.ndarray,
@@ -432,8 +432,18 @@ def screen_points(points: np.ndarray, directions: np.ndarray, coefficient0: np.n
 
     Notes
     -----
-    Time: 32 and 48 ns per group-OM pair on the golden 1 TeV and 300 GeV
-    muons (4.4 and 4.5 s for the two atlases of the route, ``scripts/muon_preview/selection.txt``).
+    The OMs are independent: each OM's sums run over the groups in their
+    order on one thread, so the result does not depend on the number of
+    threads. ``prange`` splits the OMs into ``numba.get_num_threads()``
+    blocks of equal size; every OM visits all groups, so equal blocks
+    balance the threads.
+
+    Time: the three preview lookups of the route (two of
+    :func:`screen_points`, one of
+    :func:`lighthit.muon.angular_preview.angular_points`) on the golden
+    1 TeV and 300 GeV muons, 68.5 and 48.8 million group-OM pairs each:
+    8.07 and 7.00 s on one thread, 2.15 and 2.06 s on four (x3.76 and
+    x3.40), equal byte for byte (``scripts/muon_preview/preview_threads.txt``).
 
     Example
     -------
@@ -445,7 +455,7 @@ def screen_points(points: np.ndarray, directions: np.ndarray, coefficient0: np.n
     empty_pairs = np.zeros(len(receivers), np.int64)
     beta_clipped_charge = np.zeros_like(charge)
     nearest_clearance_m = np.full(len(receivers), np.inf)
-    for j in range(len(receivers)):
+    for j in prange(len(receivers)):
         for i in range(len(points)):
             # the OM about the group axis: z along it, rho from it
             dx = receivers[j, 0] - points[i, 0]
