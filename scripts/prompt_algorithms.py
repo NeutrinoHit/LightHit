@@ -590,19 +590,15 @@ def disc_rule(cosines: int, azimuths: int, refinement: int) -> tuple:
     return nodes, weights, counts, np.array([azimuths, refinement * azimuths])
 
 
-def reference(kernel: lh.TransportKernel, elements: lh.SpectralLightElements, work: np.ndarray, *,
-              step_nodes: int = STEP_NODES, cosines: int = DISC_COSINES, azimuths: int = DISC_AZIMUTHS,
-              radius_m: float | None = None, tolerance: float = RELATIVE_TOLERANCE,
-              peak_refinement: int = PEAK_REFINEMENT, peak_cap_ratio: float = PEAK_CAP_RATIO,
-              panel_ratio: float = PANEL_RATIO) -> tuple:
-    """:math:`q_{ref}` of the OMs ``work``, pe, and the count of unconverged intervals (step 3).
+def emitters(kernel: lh.TransportKernel, elements: lh.SpectralLightElements) -> tuple:
+    """The elements that emit, their photons per node and their cone cosines (step 3).
 
-    ``radius_m`` replaces the glass radius of the kernel; the other keywords
-    replace the constants of the same name.
+    The elements are those that step 2 of :func:`lighthit.prompt.transport_prompt`
+    keeps; the photons are :math:`N_{ib}`, the cone cosines (elements, 1)
+    for a frozen cone and (elements, nodes) for a spectral one, > 1 where an
+    element emits nothing.
     """
     tables = prompt.spectral_tables(kernel)
-    optics = node_optics(kernel)
-    # the elements that emit, as step 2 of transport_prompt keeps them
     elements = prompt.prepare_source(kernel, elements, PromptConfig(), tables=tables,
                                      positions_m=kernel.detector.positions_m).elements
     phase = tables["phase_index"]
@@ -615,18 +611,40 @@ def reference(kernel: lh.TransportKernel, elements: lh.SpectralLightElements, wo
         photons = np.where(cone_cosine < 1, photons, 0.0)
     else:
         cone_cosine = (1 / (elements.beta * elements.reference_phase_index))[:, None]
+    return elements, photons, cone_cosine
+
+
+def reference_of(kernel: lh.TransportKernel, starts_m: np.ndarray, directions: np.ndarray, lengths_m: np.ndarray,
+                 cone_cosine: np.ndarray, photons: np.ndarray, work: np.ndarray, *, step_nodes: int = STEP_NODES,
+                 cosines: int = DISC_COSINES, azimuths: int = DISC_AZIMUTHS, radius_m: float | None = None,
+                 tolerance: float = RELATIVE_TOLERANCE, peak_refinement: int = PEAK_REFINEMENT,
+                 peak_cap_ratio: float = PEAK_CAP_RATIO, panel_ratio: float = PANEL_RATIO) -> tuple:
+    """:math:`q_{ref}` of the OMs ``work`` from straight emitters, pe, and the unconverged intervals (step 3)."""
+    optics = node_optics(kernel)
     x, w = np.polynomial.legendre.leggauss(step_nodes)
     disc_t, disc_w, disc_count, azimuths = disc_rule(cosines, azimuths, peak_refinement)
     detector = kernel.detector
     radius_m = float(detector.receiver_surface.radii(len(detector))[0]) if radius_m is None else radius_m
     n1, unconverged = reference_pairs(
-        np.ascontiguousarray(elements.start_m, float), np.ascontiguousarray(elements.direction, float),
-        np.asarray(elements.length_m, float), np.ascontiguousarray(cone_cosine),
+        np.ascontiguousarray(starts_m, float), np.ascontiguousarray(directions, float),
+        np.asarray(lengths_m, float), np.ascontiguousarray(cone_cosine),
         np.ascontiguousarray(detector.positions_m[work], float),
         np.ascontiguousarray(-detector.orientations[work], float), radius_m, disc_t, disc_w, disc_count, azimuths,
         optics["mus"], optics["mut"], optics["g"], np.asarray(kernel.acceptance()["alpha"], float), x, w,
         KRONROD_NODES, KRONROD_WEIGHTS, GAUSS_WEIGHTS, tolerance, peak_cap_ratio, panel_ratio)
     return detector.effective_area_m2[work] * np.einsum("ib,ijb->j", photons, n1), int(unconverged.sum())
+
+
+def reference(kernel: lh.TransportKernel, elements: lh.SpectralLightElements, work: np.ndarray,
+              **settings) -> tuple:
+    """:math:`q_{ref}` of the OMs ``work``, pe, and the count of unconverged intervals (step 3).
+
+    ``settings`` go to :func:`reference_of`: ``radius_m`` replaces the glass
+    radius of the kernel, the other keywords the constants of the same name.
+    """
+    elements, photons, cone_cosine = emitters(kernel, elements)
+    return reference_of(kernel, elements.start_m, elements.direction, elements.length_m, cone_cosine, photons,
+                        work, **settings)
 
 
 # ---------------------------------------------------------------------------
