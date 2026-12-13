@@ -1,17 +1,16 @@
 """Numba-fused unscattered (ballistic) response -- same closed form, no arrays.
 
-``lighthit.experimental.effective_segments.vectorised_ballistic`` already evaluates the
-exact, closed-form order-0 fluence of straight radiating elements -- no
-cache lookup, no angular sum, one root per (element, receiver) pair -- as a
-numpy reduction over all elements *per receiver*, which allocates and reads
-back several element-length arrays for every receiver.
+The exact, closed-form order-0 fluence of straight radiating elements -- no
+cache lookup, no angular sum, one root per (element, receiver) pair -- is
+written as a numpy reduction over all elements per receiver in
+``tests/test_ballistic_fast.py`` (``_reference_ballistic``), which allocates
+and reads back several element-length arrays for every receiver.
 
 This module is that formula as one fused loop: the running sum for a receiver
 lives in a scalar accumulator, nothing indexed by (element, receiver) is ever
 materialised, and both loops (receivers, elements) are compiled so neither is
-a Python-level iteration. Requires numba; there is no numpy fallback here on
-purpose, because a numpy fallback would just be ``vectorised_ballistic``
-again under a different name.
+a Python-level iteration. Requires numba; the numpy form of the formula is
+the reference of the test, not a fallback.
 
 The physics is untouched -- same root ``a*``, same ``1/(2 pi b sin theta_C)``,
 same ``exp(-mu_t d*)`` -- only where the intermediate numbers live changes.
@@ -26,12 +25,95 @@ try:
 except ImportError as exc:  # pragma: no cover - exercised only without numba
     raise ImportError(
         "ballistic_fast needs numba (pip install 'lighthit[accelerate]'); "
-        "the uncompiled formula lives in "
-        "lighthit.experimental.effective_segments.vectorised_ballistic"
+        "the uncompiled formula is the reference of tests/test_ballistic_fast.py"
     ) from exc
 
 __all__ = ["vectorised_ballistic_fast", "vectorised_ballistic_bins_fast",
            "ballistic_directional_fast"]
+
+
+@njit(cache=True, nogil=True, inline="always")
+def cone_point(dx: float, dy: float, dz: float, direction: np.ndarray, cone_cosine: float,
+               sine: float) -> tuple[float, float, float]:
+    r"""Where an element's cone reaches a receiver: root :math:`a^*`, impact :math:`b`, distance :math:`d`.
+
+    With :math:`\mathbf r` the receiver relative to the element start,
+    :math:`a = \mathbf r\cdot\hat u`, :math:`b = \sqrt{|\mathbf r|^2 - a^2}`
+    (at least :math:`10^{-150}`, so that :math:`b > 0`),
+
+    .. math::
+        a^* = a - b\,\frac{\cos\theta_C}{\sin\theta_C}, \qquad
+        d = \frac{b}{\sin\theta_C} .
+
+    Inlined into the three kernels below (``inline="always"``), so each
+    keeps its own compiled loop: the kernels give the same bytes as with the
+    lines written out in each, in the same time (charge, bins, directional:
+    3.38, 3.64, 3.63 and 3.34, 3.51, 3.54 ms against 3.35, 3.60, 3.61 and
+    3.34, 3.61, 3.51 ms, two alternating pairs, 2026-12-13,
+    ``NUMBA_NUM_THREADS=4 PYTHONPATH=src python scripts/time_ballistic_fast.py``).
+
+    Parameters
+    ----------
+    dx, dy, dz : float
+        :math:`\mathbf r`, m.
+    direction : (3,) array
+        :math:`\hat u`, unit.
+    cone_cosine, sine : float
+        :math:`\cos\theta_C`, :math:`\sin\theta_C > 0`.
+
+    Returns
+    -------
+    tuple of float
+        :math:`a^*` (m, along the element from its start), :math:`b` (m),
+        :math:`d` (m).
+
+    Example
+    -------
+    A receiver 1 m beside the start of an element along z, cone at 45 degrees:
+
+    >>> root, impact, distance = cone_point(dx=1.0, dy=0.0, dz=0.0, direction=np.array([0.0, 0.0, 1.0]),
+    ...                                     cone_cosine=np.sqrt(0.5), sine=np.sqrt(0.5))
+    >>> round(root, 12), impact, round(distance, 12)
+    (-1.0, 1.0, 1.414213562373)
+    """
+    along = dx * direction[0] + dy * direction[1] + dz * direction[2]
+    impact2 = dx * dx + dy * dy + dz * dz - along * along
+    if impact2 < 1e-300:
+        impact2 = 1e-300
+    impact = np.sqrt(impact2)
+    return along - impact * cone_cosine / sine, impact, impact / sine
+
+
+@njit(cache=True, nogil=True, inline="always")
+def bin_index(edges: np.ndarray, arrival: float) -> int:
+    """``searchsorted(edges, arrival, side="right") - 1``, without a temporary array.
+
+    Parameters
+    ----------
+    edges : (B + 1,) array
+        Increasing bin edges, ns.
+    arrival : float
+        Arrival time, ns.
+
+    Returns
+    -------
+    int
+        The bin of ``arrival``; -1 before the first edge, ``B`` from the last.
+
+    Example
+    -------
+    >>> bin_index(np.array([0.0, 1.0, 2.0]), 1.0), bin_index(np.array([0.0, 1.0, 2.0]), -0.5)
+    (1, -1)
+    """
+    left = 0
+    right = len(edges)
+    while left < right:
+        middle = (left + right) // 2
+        if arrival < edges[middle]:
+            right = middle
+        else:
+            left = middle + 1
+    return left - 1
 
 
 @njit(parallel=True, cache=True, fastmath=False)
@@ -51,22 +133,12 @@ def _ballistic_kernel(receivers, start, direction, length, photons,
             dx = rx - start[i, 0]
             dy = ry - start[i, 1]
             dz = rz - start[i, 2]
-            ux = direction[i, 0]
-            uy = direction[i, 1]
-            uz = direction[i, 2]
-            along = dx * ux + dy * uy + dz * uz
-            dot = dx * dx + dy * dy + dz * dz
-            impact2 = dot - along * along
-            if impact2 < 1e-300:
-                impact2 = 1e-300
-            impact = np.sqrt(impact2)
+            root, impact, distance = cone_point(dx=dx, dy=dy, dz=dz, direction=direction[i],
+                                                cone_cosine=cone_cosine[i], sine=sine[i])
             s = sine[i]
-            mu = cone_cosine[i]
-            root = along - impact * mu / s
             len_i = length[i]
             if root < 0.0 or root >= len_i:
                 continue
-            distance = impact / s
             safe_len = len_i if len_i > 1e-300 else 1e-300
             acc += (photons[i] / safe_len
                     * np.exp(-extinction_per_m * distance)
@@ -95,22 +167,12 @@ def _ballistic_bins_kernel(receivers, start, direction, length, photons,
             dx = rx - start[i, 0]
             dy = ry - start[i, 1]
             dz = rz - start[i, 2]
-            ux = direction[i, 0]
-            uy = direction[i, 1]
-            uz = direction[i, 2]
-            along = dx * ux + dy * uy + dz * uz
-            dot = dx * dx + dy * dy + dz * dz
-            impact2 = dot - along * along
-            if impact2 < 1e-300:
-                impact2 = 1e-300
-            impact = np.sqrt(impact2)
+            root, impact, distance = cone_point(dx=dx, dy=dy, dz=dz, direction=direction[i],
+                                                cone_cosine=cone_cosine[i], sine=sine[i])
             s = sine[i]
-            mu = cone_cosine[i]
-            root = along - impact * mu / s
             len_i = length[i]
             if root < 0.0 or root >= len_i:
                 continue
-            distance = impact / s
             safe_len = len_i if len_i > 1e-300 else 1e-300
             weight = (photons[i] / safe_len
                       * np.exp(-extinction_per_m * distance)
@@ -119,17 +181,7 @@ def _ballistic_bins_kernel(receivers, start, direction, length, photons,
             fraction = root / safe_len
             arrival = (start_ns[i] + fraction * (end_ns[i] - start_ns[i])
                        + distance / speed_m_per_ns - origins[r])
-            # searchsorted(edges, arrival, side="right") - 1, written here so
-            # no temporary arrival array or atomic histogram is needed.
-            left = 0
-            right = len(edges)
-            while left < right:
-                middle = (left + right) // 2
-                if arrival < edges[middle]:
-                    right = middle
-                else:
-                    left = middle + 1
-            index = left - 1
+            index = bin_index(edges, arrival)
             if 0 <= index < n_bins:
                 bins[r, index] += weight
         total[r] = acc
@@ -237,27 +289,17 @@ def _ballistic_directional_kernel(receivers, looks, start, direction, length,
             dx = rx - start[i, 0]
             dy = ry - start[i, 1]
             dz = rz - start[i, 2]
-            ux = direction[i, 0]
-            uy = direction[i, 1]
-            uz = direction[i, 2]
-            along = dx * ux + dy * uy + dz * uz
-            dot = dx * dx + dy * dy + dz * dz
-            impact2 = dot - along * along
-            if impact2 < 1e-300:
-                impact2 = 1e-300
-            impact = np.sqrt(impact2)
+            root, impact, distance = cone_point(dx=dx, dy=dy, dz=dz, direction=direction[i],
+                                                cone_cosine=cone_cosine[i], sine=sine[i])
             s = sine[i]
-            mu = cone_cosine[i]
-            root = along - impact * mu / s
             len_i = length[i]
             if root < 0.0 or root >= len_i:
                 continue
-            distance = impact / s
             safe_len = len_i if len_i > 1e-300 else 1e-300
             # exact incoming direction of this element's cone photon
-            sx = (dx - root * ux) / distance
-            sy = (dy - root * uy) / distance
-            sz = (dz - root * uz) / distance
+            sx = (dx - root * direction[i, 0]) / distance
+            sy = (dy - root * direction[i, 1]) / distance
+            sz = (dz - root * direction[i, 2]) / distance
             cosine = sx * nx + sy * ny + sz * nz
             if cosine > 1.0:
                 cosine = 1.0
@@ -272,15 +314,7 @@ def _ballistic_directional_kernel(receivers, looks, start, direction, length,
                 fraction = root / safe_len
                 arrival = (start_ns[i] + fraction * (end_ns[i] - start_ns[i])
                            + distance / speed_m_per_ns - origins[r])
-                left = 0
-                right = len(edges)
-                while left < right:
-                    middle = (left + right) // 2
-                    if arrival < edges[middle]:
-                        right = middle
-                    else:
-                        left = middle + 1
-                index = left - 1
+                index = bin_index(edges, arrival)
                 if 0 <= index < n_bins:
                     bins[r, index] += weight
         total[r] = acc
