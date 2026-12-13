@@ -18,7 +18,7 @@ export PYTHONPATH="$PWD/src${PYTHONPATH:+:$PYTHONPATH}"
   --q1-response-cubature "$work/joint-response-20261010/basis-rank16.npz" \
   --ge2-beta-charge "$LIGHTHIT_DATA/tables/muon/ge2-beta-charge.npz" \
   --q1-beta-charge "$LIGHTHIT_DATA/tables/muon/first-beta-charge.npz" \
-  --direct-ge2-quadrature "${LH_GE2_METHOD:-adaptive}" \
+  --direct-ge2-quadrature "${LH_GE2_METHOD:-fixed12}" \
   --fallback-pack "${LH_FALLBACK_PACK:-$LIGHTHIT_DATA/tables/ge2-pack}" \
   --q1-charge-gauss-order "${LH_Q1_GAUSS_ORDER:-0}"
 "$python_bin" scripts/shower_basis/compare_universal_primary.py \

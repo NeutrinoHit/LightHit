@@ -78,6 +78,7 @@ from typing import NamedTuple
 import numpy as np
 
 from ..constants import C_VACUUM_M_PER_NS
+from .primary_polyline import BETA_CONSISTENCY_RTOL
 from .track_first_atlas import TrackFirstAtlasStore
 
 __all__ = ["SCHEMA", "CLOCK_ULPS", "RESIDUAL_CLOCK_NS", "PHYSICAL_RTOL", "AnchorBracket", "TimeBetaQuery", "TimePart",
@@ -98,9 +99,14 @@ CLOCK_ULPS = 1
 #: to measure").
 RESIDUAL_CLOCK_NS = 1e-3
 
-#: Relative tolerance of :math:`-c_2\beta^2 = c_0` (step 3): roundoff of
-#: the source fit. Not derived (``docs/muon-ge2.md``, "Numbers to measure").
-PHYSICAL_RTOL = 1e-10
+#: Relative tolerance of :math:`-c_2\beta^2 = c_0` (step 3). The original
+#: step check allows four epsilons (primary_polyline.BETA_CONSISTENCY_RTOL).
+#: A fitted chord uses sqrt(-c0/c2), whose division and square root cost
+#: at most 1.5 epsilons after squaring, within the same allowance including
+#: the check. Cutting once for the base atlas and once for the beta mode
+#: scales both coefficients by a common rounded fraction. Each cut adds
+#: two independent multiplication errors of half an epsilon each.
+PHYSICAL_RTOL = BETA_CONSISTENCY_RTOL + 2 * np.finfo(float).eps
 
 
 class AnchorBracket(NamedTuple):

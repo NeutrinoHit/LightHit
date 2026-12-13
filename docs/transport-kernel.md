@@ -179,6 +179,9 @@ the reason otherwise.
 
 ## Near passes (`near_field.py`)
 
+See [Primary transport](muon-primary-transport.md#near-passes) for the point
+error at the table boundary and the quadrature check.
+
 The order >=2 tables start at `radial_range_m[0]` (3 m). The muon and shower
 routes leave source points closer than that out of their order >=2 sums and
 `near_field.add_near_field` adds them back with an explicit approximation, the

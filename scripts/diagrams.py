@@ -42,7 +42,7 @@ LAYERS: dict[str, list[str]] = {
     "order2": ["axial_source", "axial_fast", "band_fold", "axial_slices", "transverse_stencil",
                "slice_channels", "basis_response", "basis_screen", "shower_basis", "ge2_kernel_store",
                "radial_tail", "hybrid_orders", "hybrid_basis", "spectral_hybrid", "spectral_bands",
-               "shower.ge2"],
+               "shower.ge2", "near_field"],
     "receiver": ["receiver_first", "_receiver_first_numba", "receiver_first_fold", "receiver_adjoint",
                  "receiver_vertex", "receiver_data", "_table_checkpoint"],
     "order1": ["_prompt_numba", "prompt_pencils", "_receiver_angle_cells", "_receiver_emission_geometry",
@@ -58,7 +58,8 @@ LAYERS: dict[str, list[str]] = {
              "muon.ge2_charge_beta_atlas", "muon.first_charge_beta_atlas", "muon.first_time_beta",
              "muon.response_cubature", "muon.point_ge2_blas", "muon.positive_fluence", "muon.angular_preview",
              "muon.preview", "muon.adaptive_screen",
-             "muon.muon_packets", "muon.secondary_first", "muon.joint_source"],
+             "muon.muon_packets", "muon.secondary_first", "muon.joint_source",
+             "muon.filon_ge2", "muon.first_charge_only", "muon.universal_primary"],
 }
 
 

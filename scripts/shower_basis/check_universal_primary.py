@@ -30,8 +30,8 @@ def main():
     p.add_argument('--q1-response-cubature',type=Path,help='Explicit experimental reduced spectral rule for Q1 charge only')
     p.add_argument('--ge2-beta-charge',type=Path,help='Explicit stationary >=2 Taylor-response payload')
     p.add_argument('--q1-beta-charge',type=Path,help='Explicit near-beta-one Q1 stationary shape correction')
-    p.add_argument('--direct-ge2-quadrature',choices=['fixed12','adaptive','filon'],default='fixed12',
-        help='Experimental short-interval rule for the actual-beta/time RTE fallback')
+    p.add_argument('--direct-ge2-quadrature',choices=['fixed12','filon'],default='fixed12',
+        help='Spatial Gauss rule or batched Filon spectra for the actual-beta/time RTE fallback')
     args=p.parse_args()
     if (args.output/'response.npz').exists() and not args.controls_only:p.error('choose a fresh output path')
     import lighthit as lh,ntsim,numba
@@ -75,8 +75,6 @@ def main():
             np.zeros(1),kernel.config.relative_time_edges_ns)
         from lighthit.muon.first_charge_only import first_scattering_charge_only
         first_scattering_charge_only(subset_kernel(kernel,[0]),source.subset(np.arange(len(source))==0))
-        from lighthit.muon.filon_ge2 import warm_direct_rte
-        warm_direct_rte()
         rho=float(first.radii_m[len(first.radii_m)//2]);orientation=np.array([[0.,0.,1.]])
         first.query_charge_many([rho],orientation,[0.],[rho],coefficient0_per_m=[1.])
         rho=float(ge2.impact_nodes_m[len(ge2.impact_nodes_m)//2])
@@ -96,7 +94,7 @@ def main():
         if args.q1_beta_charge:
             from lighthit.muon.first_charge_beta_atlas import FirstChargeBetaAtlas
             first_beta=FirstChargeBetaAtlas(args.q1_beta_charge,first)
-        result=transport_universal_primary(kernel,source,first,ge2,progress=progress,
+        result=transport_universal_primary(kernel,source,first_store=first,ge2_store=ge2,progress=progress,
             batch_beta_charge=not args.no_batch_beta_charge,beta_cell_m=args.beta_cell_m,first_cubature=cubature,
             ge2_beta_atlas=beta_atlas,first_beta_atlas=first_beta,direct_ge2_quadrature=args.direct_ge2_quadrature,
             fallback_pack=args.fallback_pack)
@@ -152,7 +150,8 @@ def main():
                 ex=radial/rho;ey=np.cross(axis,ex);normal=-model.detector.orientations[om]
                 look=np.array([normal@ex,normal@ey,normal@axis]);clock=(pieces.end_ns[i]-pieces.start_ns[i])/pieces.length_m[i]
                 closest=pieces.start_ns[i]+z*clock-result.time_origin_ns[om]
-                spectrum+=direct(rho,look,float(pieces.beta[i]),clock,b,a,pieces.coefficient0[i]/pieces.length_m[i],closest,True)
+                spectrum += direct(rho=rho, look=look, beta=float(pieces.beta[i]), clock=clock, lo=b, hi=a,
+                                   density=pieces.coefficient0[i] / pieces.length_m[i], closest=closest, full=True)
             b2=inverse_bins(np.linspace(0,1.2,321),CubicSpline(ge2.omega_per_ns,spectrum)(np.linspace(0,1.2,321))[:,None],result.relative_time_edges_ns)[0]
             refq=np.array([result.charge_orders_pe[om,0],q1[0],spectrum[0].real])
             refb=np.column_stack((result.bins_orders_pe[om,:,0],b1[0],b2))

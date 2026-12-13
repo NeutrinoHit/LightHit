@@ -1,96 +1,132 @@
-#!/usr/bin/env python3
-"""One-core, same-quadrature comparison of two direct RTE contractions.
+"""Direct multiple scattering on exactly the intervals requested by two muons.
 
-Saved G4 primary, actual beta and emission clock. Both methods use the same
-finite RTE pack; this is an implementation check, not independent physics.
+NUMBA_NUM_THREADS=4 PYTHONPATH=src python scripts/shower_basis/probe_direct_ge2_backend.py INPUTS
+
+INPUTS holds bundle-muon-1TeV.pkl and g4-muon-300GeV.pkl (trusted event
+inputs as in check_primary_bounds.py, with rows and particles for Geant4).
+LIGHTHIT_DATA selects the glass bundle. Only aggregate diagnostics are
+written. The reference doubles the order of the fixed rule, on the same
+RTE pack. The relative error is sum |S-Sref| / sum |Sref| over all
+intervals and frequencies. Each rule is warmed on the first interval.
 """
-import paths  # inputs and outputs: scripts/shower_basis/paths.py
-import argparse,json
+from __future__ import annotations
+
+import logging
+import pickle
+import sys
+from dataclasses import replace
 from pathlib import Path
-from time import process_time,perf_counter
+from time import perf_counter
+from unittest.mock import patch
+
 import numpy as np
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from check_primary_bounds import stored_muon
+from harness.context import Context
+import lighthit as lh
+from lighthit.muon.filon_ge2 import RULE, TrackIntegral, gauss_points
+from lighthit.muon.primary_polyline import fit_primary_polyline
+from lighthit.muon.universal_primary import DirectGe2, LIMITS
+from lighthit.streamed import particle_ancestry
 
-def main():
-    p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument('--output',type=Path,required=True)
-    p.add_argument('--energy',type=int,default=300)
-    p.add_argument('--oms',type=int,nargs='+',default=[197,195,1208])
-    p.add_argument('--pairs-per-om',type=int,default=8)
-    args=p.parse_args()
-    if args.output.exists():p.error('fresh output required')
-    import lighthit as lh,ntsim,numba
-    from ntsim.LightTransport import bgvd_model_from_ntsim
-    from lighthit.muon.universal_primary import DirectGe2
-    from lighthit.muon.primary_polyline import fit_primary_polyline
-    from lighthit.readout import inverse_bins
-    from scipy.interpolate import CubicSpline
-    if numba.get_num_threads()!=1:p.error('one core required')
-    with np.load(paths.muon_source(args.energy)) as z:
-        source=lh.SpectralLightElements(**{k:z[k] for k in z.files if k!='metadata'},cone_model='spectral')
-    model=bgvd_model_from_ntsim(ntsim.bgvd.Telescope(n_clusters=(1,2,3,4,5)),ntsim.bgvd.Water())
-    kernel=model.kernel(lh.KernelConfig(omega_per_ns=np.linspace(0,1.2,65),cache_policy='require',
-        cache_directory=str(paths.RTE_CACHE.path())))
-    pieces=fit_primary_polyline(source.subset(source.uid==0),phase_indices=kernel.medium.phase_index).elements
-    pack=str(paths.GE2_PACK.path())
-    methods={name:DirectGe2(kernel,pack,backend=backend,quadrature=quadrature)
-        for name,backend,quadrature in [('generic','generic','fixed12'),('fused-looks','fused-looks','fixed12'),
-            ('adaptive','fused-looks','adaptive'),('refined','fused-looks','fixed24')]}
-    with np.load(str(paths.work(f'primary-universal-20261009/results/seed42-{args.energy}/response.npz'))) as z:
-        origins=z['time_origin_ns']
-    rows=[];arguments=[]
-    for om in args.oms:
-        pairs=[]
-        for i in range(len(pieces)):
-            axis=pieces.direction[i];d=kernel.detector.positions_m[om]-pieces.start_m[i]
-            z=float(d@axis);rad=d-z*axis;rho=float(np.linalg.norm(rad))
-            if not 3.01<=rho<300:continue
-            reach=np.sqrt(300**2-rho**2);a=min(z,reach);b=max(z-pieces.length_m[i],-reach)
-            if a<=b:continue
-            ex=rad/rho;ey=np.cross(axis,ex);normal=-kernel.detector.orientations[om]
-            look=np.array([normal@ex,normal@ey,normal@axis]);clock=(pieces.end_ns[i]-pieces.start_ns[i])/pieces.length_m[i]
-            pairs.append((i,(rho,look,float(pieces.beta[i]),clock,b,a,pieces.coefficient0[i]/pieces.length_m[i],
-                float(pieces.start_ns[i]+z*clock-origins[om]),True)))
-        # Include early/middle/stopping sources, including below-threshold bands.
-        count=min(len(pairs),args.pairs_per_om) if args.pairs_per_om>0 else len(pairs)
-        for j in np.unique(np.linspace(0,len(pairs)-1,count).astype(int)):
-            i,aa=pairs[j];arguments.append(aa)
-            rows.append(dict(om=om,piece=i,beta=aa[2],rho_m=aa[0],span_m=aa[5]-aa[4]))
-    if not arguments:raise ValueError('no supported source/receiver pairs')
-    for method in methods.values():method(*arguments[0])
-    outputs={};times={}
-    for name,method in methods.items():
-        cpu,wall=process_time(),perf_counter()
-        outputs[name]=np.stack([method(*aa) for aa in arguments])
-        times[name]=dict(cpu_seconds=process_time()-cpu,wall_seconds=perf_counter()-wall)
-    a=outputs['generic'];b=outputs['fused-looks'];delta=abs(a-b)
-    for j,row in enumerate(rows):
-        row['max_relative_spectral_error']=float(delta[j].max()/max(abs(a[j]).max(),1e-30))
-        row['charge_absolute_error_pe']=float(abs(a[j,0].real-b[j,0].real))
-    outomega=np.linspace(0,1.2,321);edges=kernel.config.relative_time_edges_ns
-    bins={name:inverse_bins(outomega,CubicSpline(np.linspace(0,1.2,65),value.T,axis=0)(outomega),edges)
-        for name,value in outputs.items()}
-    ba=bins['generic'];bb=bins['fused-looks']
-    aggregate=[]
-    for om in args.oms:
-        mask=np.array([r['om']==om for r in rows]);item=dict(om=om,pairs=int(mask.sum()),variants={})
-        q=outputs['refined'][mask].sum(0)[0].real;br=bins['refined'][mask].sum(0)
-        for name,value in outputs.items():
-            value=value[mask].sum(0);bi=bins[name][mask].sum(0)
-            item['variants'][name]=dict(charge_pe=float(value[0].real),
-                charge_relative_error=float(abs(value[0].real-q)/max(abs(q),1e-30)),
-                bins_relative_l1=float(abs(bi-br).sum()/max(abs(br).sum(),1e-30)))
-        aggregate.append(item)
-    report=dict(primary_only=True,energy_GeV=args.energy,threads=1,measurements=times,pairs=rows,
-        max_relative_spectral_error=max(r['max_relative_spectral_error'] for r in rows),
-        max_relative_bins_l1=float(np.max(abs(ba-bb).sum(1)/np.maximum(abs(ba).sum(1),1e-30))),
-        aggregate=aggregate,
-        cpu_speedup=times['generic']['cpu_seconds']/times['fused-looks']['cpu_seconds'],
-        adaptive_cpu_speedup=times['generic']['cpu_seconds']/times['adaptive']['cpu_seconds'])
-    args.output.mkdir(parents=True)
-    np.savez_compressed(args.output/'spectra.npz',**outputs)
-    (args.output/'report.json').write_text(json.dumps(report,indent=2))
-    print(json.dumps(report,indent=2))
+log = logging.getLogger(__name__)
 
 
-if __name__=='__main__':main()
+def gauss_spectra(direct, queries, *, order, backend):
+    """Apply the reference point contraction on the same panels as the direct rule."""
+    from lighthit.muon.track_ge2_primitive import cone_point_evaluator
+    kernel = direct.kernel
+    wave = kernel.wavelength
+    bundle = direct.bundle
+    omega = bundle["omega"]
+    spectra = []
+    for piece in queries:
+        sample = kernel.medium.sample(wave.wavelength_nm)
+        evaluate = cone_point_evaluator(
+            bundle, impact_m=piece.rho_m, look=piece.look, beta=piece.beta,
+            alpha=kernel.acceptance()["alpha"], wavelength_nm=wave.wavelength_nm,
+            wavelength_weight_nm=wave.weight_nm, phase_index=sample["phase_index"],
+            efficiency=kernel.detector.spectral_weight(wave.wavelength_nm),
+            effective_area_m2=float(kernel.detector.effective_area_m2[0]), backend=backend)
+        points = gauss_points(piece.low_m, piece.high_m, order)
+        values = evaluate(points.u_m)
+        phase = np.exp(-1j * points.u_m[:, None] * piece.clock_ns_per_m * omega)
+        integral = (points.weights_m[:, None] * values * phase).sum(0)
+        spectra.append(integral * piece.density * np.exp(1j * piece.closest_ns * omega))
+    return np.stack(spectra)
+
+
+def compare(route, queries):
+    """Wall time in seconds after loading and warming, and complex spectral error."""
+    if not queries:
+        log.info("No direct intervals")
+        return
+    direct = DirectGe2(route.kernel, route.data.ge2_pack, quadrature="filon")
+    folded = DirectGe2(route.kernel, route.data.ge2_pack, quadrature="filon", folded=route.data.ge2_band_fold)
+    direct.many(queries[:1])
+    reference = None
+    for backend in ("fused-looks", "generic"):
+        for order in (2 * RULE.fixed_order, RULE.fixed_order, None):
+            gauss_spectra(direct, queries[:1], order=order, backend=backend)
+            start = perf_counter()
+            spectra = gauss_spectra(direct, queries, order=order, backend=backend)
+            seconds = perf_counter() - start
+            if reference is None:
+                reference = spectra
+            log.info("%s %s %.4g %.4g s", backend, order or "adaptive",
+                     abs(spectra - reference).sum() / abs(reference).sum(), seconds)
+    for name, method in (("Filon", direct), ("Filon folded", folded)):
+        method.many(queries[:1])
+        start = perf_counter()
+        spectra = method.many(queries)
+        seconds = perf_counter() - start
+        log.info("%s %.4g %.4g s", name, abs(spectra - reference).sum() / abs(reference).sum(), seconds)
+        work = method.timings["full_batch_work"]
+        if "filon_queries" in work:
+            log.info("Filon %d Gauss %d", work["filon_queries"], work["gauss_queries"])
+
+
+def measure(route, source, ancestry, *, uid):
+    """Capture all time guards and unsupported spectra, counting charge-only calls separately."""
+    kernel = route.kernel
+    phases = kernel.medium.phase_index
+    pieces = fit_primary_polyline(source.subset(source.uid == uid), phase_indices=phases).elements
+    defect = abs(-pieces.coefficient2 * pieces.beta**2 / pieces.coefficient0 - 1)
+    angles = np.arccos(np.clip(1 / (pieces.beta[:, None] * phases), -1, 1))
+    shift = abs(angles - np.arccos(1 / phases)).max(axis=1)
+    log.info("%d chords, largest coefficient defect %.3g, cone and beta cuts reject %d and %d",
+             len(pieces), defect.max(), (shift > LIMITS.cone_rad).sum(), (abs(pieces.beta - 1) > LIMITS.beta_gap).sum())
+    queries = []
+    many = DirectGe2.many
+
+    def record(direct, batch):
+        queries.extend(q if isinstance(q, TrackIntegral) else TrackIntegral(*q) for q in batch)
+        return many(direct, batch)
+
+    with patch.object(DirectGe2, "many", record):
+        result = route(source, ancestry, primary_uid=uid)
+    counts = [batch["primary"] for batch in result.metadata["batches"]]
+    log.info("%d direct charge and %d spectral intervals, largest omitted bound %.3g pe",
+             sum(c["ge2_direct_charge_pairs"] for c in counts), len(queries),
+             max(max(c["q1_omitted_bound_pe"]) for c in counts))
+    compare(route, queries)
+
+
+def main(folder: Path) -> None:
+    """Run the stored and Geant4 muons with their own primary identifiers."""
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
+    log.info("muon-1TeV")
+    measure(*stored_muon(folder / "bundle-muon-1TeV.pkl"), uid=0)
+    log.info("muon-300GeV")
+    with (folder / "g4-muon-300GeV.pkl").open("rb") as stream:
+        event = pickle.load(stream)
+    steps = replace(lh.G4Shower.from_rows(event["rows"]).elements, cone_model="spectral", direction_kappa=None)
+    ancestry = particle_ancestry(event["particles"], steps.uid, 1)
+    selected = ancestry["element_family"] >= 0
+    measure(lh.MuonTransport(Context().kernel()), steps.subset(selected),
+            dict(ancestry, element_family=ancestry["element_family"][selected]), uid=1)
+
+
+if __name__ == "__main__":
+    main(Path(sys.argv[1]))

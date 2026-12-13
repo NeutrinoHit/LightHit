@@ -28,14 +28,15 @@ class First:
     metadata={'speed_m_per_ns':.299792458};resident_bytes=0;time_row_loads=0
     def __init__(self,value):self.value=value;self.time_calls=0
     def validate_kernel(self,k):return True
-    def query_charge_many(self,rho,*a,**kw):return np.full(len(rho),self.value)
+    def query_charge_many(self,rho_m,*a,**kw):return np.full(len(rho_m),self.value)
     def query(self,rho,look,lo,hi,t,**kw):
         self.time_calls+=1
         return self.value,np.full(len(t)-1,self.value/(len(t)-1))
-    def query_many(self,rho,look,lo,hi,edges,shift,**kw):
-        self.time_calls+=1
-        return (np.full(len(rho),self.value),np.full((len(rho),len(edges)-1),self.value/(len(edges)-1)),
-                np.ones(len(rho),bool))
+    def query_many(self,rho_m,orientation,u_low_m,u_high_m,edges_ns,shift_ns,**kw):
+        self.time_calls += 1
+        count = len(rho_m)
+        bins = len(edges_ns) - 1
+        return (np.full(count, self.value), np.full((count, bins), self.value / bins), np.ones(count, bool))
 
 
 class Ge2:
@@ -45,13 +46,13 @@ class Ge2:
         self.metadata=track_ge2_optics_metadata(k);self.value=value;self.time_calls=0
     def query_supported(self,*a,**kw):return True
     def query_supported_many(self,rho,*a,**kw):return np.ones(len(rho),bool)
-    def segment_charge_many(self,rho,*a,**kw):return np.full(len(rho),self.value)
+    def segment_charge_many(self,impact_m,*a,**kw):return np.full(len(impact_m),self.value)
     def segment(self,*a,**kw):
         self.time_calls+=1
         return self.value*np.exp(-self.omega_per_ns)
-    def segment_many(self,rho,*a,**kw):
-        self.time_calls+=1
-        return np.tile(self.value*np.exp(-self.omega_per_ns),(len(rho),1))
+    def segment_many(self,impact_m,*a,**kw):
+        self.time_calls += 1
+        return np.tile(self.value * np.exp(-self.omega_per_ns), (len(impact_m), 1))
 
 
 @pytest.mark.parametrize('level,expected_active',[(.2,True),(0.,False)])
@@ -59,7 +60,7 @@ def test_charge_then_selected_time_profiles(monkeypatch,level,expected_active):
     k,s=setup();first=First(level);ge2=Ge2(k,level)
     def zero(k,s,*a,**kw):return np.zeros(1),np.zeros((1,len(k.config.relative_time_edges_ns)-1)),{}
     monkeypatch.setattr(transport,'direct_ring',zero)
-    r=transport.transport_universal_primary(k,s,first,ge2)
+    r=transport.transport_universal_primary(k, s, first_store=first, ge2_store=ge2)
     np.testing.assert_allclose(r.charge_orders_pe,[[0.,level,level]])
     assert r.active.tolist()==[expected_active]
     assert first.time_calls==int(expected_active) and ge2.time_calls==int(expected_active)
@@ -72,9 +73,9 @@ def test_optical_mismatch_and_missing_primary_rejected():
     k,s=setup();first=First(.2);ge2=Ge2(k,.2)
     ge2.metadata['optics_fingerprint']='different'
     with pytest.raises(ValueError,match='optical contract'):
-        transport.transport_universal_primary(k,s,first,ge2)
+        transport.transport_universal_primary(k, s, first_store=first, ge2_store=ge2)
     with pytest.raises(ValueError,match='primary UID'):
-        transport.transport_universal_primary(k,replace(s,uid=np.array([9])),first,Ge2(k,.2))
+        transport.transport_universal_primary(k, replace(s, uid=np.array([9])), first_store=first, ge2_store=Ge2(k, .2))
 
 
 def test_batched_geometry_preserves_independent_track_receiver_frames(monkeypatch):
@@ -92,11 +93,11 @@ def test_batched_geometry_preserves_independent_track_receiver_frames(monkeypatc
         return np.zeros(n),np.zeros((n,len(k.config.relative_time_edges_ns)-1)),{}
     monkeypatch.setattr(transport,'direct_ring',zero)
     first=First(0.);captured=[]
-    def query(rho,look,lo,hi,**kw):
-        captured.append((rho.copy(),look.copy(),lo.copy(),hi.copy()))
-        return np.zeros(len(rho))
+    def query(rho_m,orientation,u_low_m,u_high_m,**kw):
+        captured.append((rho_m.copy(), orientation.copy(), u_low_m.copy(), u_high_m.copy()))
+        return np.zeros(len(rho_m))
     first.query_charge_many=query
-    transport.transport_universal_primary(k,s,first,Ge2(k,0.))
+    transport.transport_universal_primary(k, s, first_store=first, ge2_store=Ge2(k,0.))
     expected=[]
     for pos,normal in zip(positions,normals):
         for start,axis,length in zip(starts,directions,s.length_m):
@@ -123,7 +124,7 @@ def test_weak_beta_tail_has_one_charge_pass_and_no_time_pass(monkeypatch):
     def forbidden(*a,**kw):pytest.fail('weak OM must not trigger time or per-pair charge transport')
     monkeypatch.setattr(transport,'order1_integrals',forbidden)
     monkeypatch.setattr(transport.DirectGe2,'__call__',forbidden)
-    result=transport.transport_universal_primary(k,s,First(0.),Ge2(k,0.))
+    result=transport.transport_universal_primary(k, s, first_store=First(0.), ge2_store=Ge2(k,0.))
     assert calls==[1]
     np.testing.assert_allclose(result.charge_orders_pe,[[0.,.001,.002]])
     assert result.metadata['ge2_direct_charge_pairs']==0
@@ -137,7 +138,7 @@ def test_charge_atlas_does_not_depend_on_clock(monkeypatch):
     def forbidden(*a,**kw):pytest.fail('stationary charge must not fall back because of clock')
     monkeypatch.setattr(transport,'first_scattering_charge_only',forbidden)
     monkeypatch.setattr(transport.DirectGe2,'__call__',forbidden)
-    result=transport.transport_universal_primary(k,s,First(.001),Ge2(k,.002))
+    result=transport.transport_universal_primary(k, s, first_store=First(.001), ge2_store=Ge2(k,.002))
     np.testing.assert_allclose(result.charge_orders_pe,[[0.,.001,.002]])
 
 
@@ -163,8 +164,8 @@ def test_reduced_charge_preserves_beta_and_requires_separate_time_validation(mon
         return np.array([.02]),np.zeros((1,len(local.config.relative_time_edges_ns)-1)),{}
     monkeypatch.setattr(transport,'first_scattering_charge_only',stationary)
     monkeypatch.setattr(transport,'order1_integrals',timed)
-    monkeypatch.setattr(transport.DirectGe2,'__call__',lambda *a,**kw:np.zeros(65,complex) if a[-1] else np.zeros(1,complex))
-    result=transport.transport_universal_primary(k,s,First(0.),Ge2(k,0.),batch_beta_charge=False,first_cubature=cube)
+    monkeypatch.setattr(transport.DirectGe2,'__call__',lambda *a,**kw:np.zeros(65,complex) if kw["full"] else np.zeros(1,complex))
+    result=transport.transport_universal_primary(k, s, first_store=First(0.), ge2_store=Ge2(k,0.),batch_beta_charge=False,first_cubature=cube)
     assert result.active.tolist()==[True]
     assert [c[0] for c in calls]==[1,2]
     np.testing.assert_array_equal(calls[0][1],[.99])
@@ -187,15 +188,15 @@ def test_selected_batch_integrates_unsupported_q1_only_once(monkeypatch):
     monkeypatch.setattr(transport,'combined_first_scattering_segment_bounds',lambda k,s,*a,**kw:(np.ones(len(s)),{}))
     def forbidden(*a,**kw):pytest.fail('selected receivers must not duplicate the direct charge integral')
     monkeypatch.setattr(transport,'first_scattering_charge_only',forbidden)
-    monkeypatch.setattr(transport.DirectGe2,'__call__',lambda *a,**kw:np.zeros(65,complex) if a[-1] else np.zeros(1,complex))
-    monkeypatch.setattr(time_beta,'supported_time_part',lambda kernel,part,pos,normal,origin,edges,atlas:
+    monkeypatch.setattr(transport.DirectGe2,'__call__',lambda *a,**kw:np.zeros(65,complex) if kw["full"] else np.zeros(1,complex))
+    monkeypatch.setattr(time_beta,'supported_time_part',lambda kernel,part,position,normal,origin,edges,atlas:
         (0.,np.zeros(len(edges)-1),(np.arange(len(part)),np.zeros(len(part)),part.length_m),0))
     calls=[]
     def timed(local,part,**kw):
         calls.append(len(part));return np.array([.02]),np.zeros((1,len(local.config.relative_time_edges_ns)-1)),{}
     monkeypatch.setattr(transport,'order1_integrals',timed)
     cache=SimpleNamespace(validate_kernel=lambda k:True)
-    result=transport.transport_universal_primary(k,s,First(0.),Ge2(k,0.),batch_beta_charge=False,first_time_beta_atlas=cache)
+    result=transport.transport_universal_primary(k, s, first_store=First(0.), ge2_store=Ge2(k,0.),batch_beta_charge=False,first_time_beta_atlas=cache)
     assert calls==[1]
     np.testing.assert_allclose(result.charge_orders_pe,[[0.,.02,0.]])
     assert result.metadata['q1_charge_deferred_to_time']
@@ -206,7 +207,7 @@ def test_beta_charge_modes_replace_charge_fallback_but_keep_actual_beta_time(mon
     k,s=setup();s=replace(s,beta=np.array([.995]),coefficient2=-s.coefficient0/.995**2)
     calls=[]
     beta_atlas=SimpleNamespace(metadata={'beta_min':.99},resident_bytes=100,
-        validate_kernel=lambda k:True,supports=lambda *a:True,supports_many=lambda rho,*a:np.ones(len(rho),bool),
+        validate_kernel=lambda k:True,supports=lambda *a:True,supports_many=lambda rho,*a,**kw:np.ones(len(rho),bool),
         segment_charge_many=lambda rho,*a,**kw:np.full(len(rho),beta_charge))
     def zero(k,s,*a,**kw):return np.zeros(1),np.zeros((1,len(k.config.relative_time_edges_ns)-1)),{}
     monkeypatch.setattr(transport,'direct_ring',zero)
@@ -218,7 +219,7 @@ def test_beta_charge_modes_replace_charge_fallback_but_keep_actual_beta_time(mon
         calls.append(beta)
         return np.zeros(65,complex)
     monkeypatch.setattr(transport.DirectGe2,'__call__',direct)
-    result=transport.transport_universal_primary(k,s,First(0.),Ge2(k,0.),ge2_beta_atlas=beta_atlas)
+    result=transport.transport_universal_primary(k, s, first_store=First(0.), ge2_store=Ge2(k,0.),ge2_beta_atlas=beta_atlas)
     np.testing.assert_allclose(result.charge_orders_pe,[[0.,.03,beta_charge]])
     assert result.metadata['ge2_beta_charge_pairs']==1
     assert result.metadata['ge2_direct_charge_pairs']==0
@@ -234,7 +235,7 @@ def test_relativistic_source_automatically_skips_unneeded_beta_modes(monkeypatch
         validate_kernel=lambda k:True,supports=forbidden,supports_many=forbidden,segment_charge_many=forbidden)
     def zero(k,s,*a,**kw):return np.zeros(1),np.zeros((1,len(k.config.relative_time_edges_ns)-1)),{}
     monkeypatch.setattr(transport,'direct_ring',zero)
-    result=transport.transport_universal_primary(k,s,First(.001),Ge2(k,.002),ge2_beta_atlas=beta_atlas)
+    result=transport.transport_universal_primary(k, s, first_store=First(.001), ge2_store=Ge2(k,.002),ge2_beta_atlas=beta_atlas)
     np.testing.assert_allclose(result.charge_orders_pe,[[0.,.001,.002]])
     assert result.metadata['ge2_beta_charge_requested'] is True
     assert result.metadata['ge2_beta_charge_active'] is False
@@ -248,7 +249,7 @@ def test_q1_beta_charge_partition_and_selected_exact_refinement(monkeypatch,bad)
     def cache(rho,look,lo,hi,beta,**kw):
         return np.full(len(rho),-.001) if bad else .03*np.asarray(kw['coefficient0_per_m'])*(hi-lo)/total
     beta_atlas=SimpleNamespace(metadata={'beta_min':.999},resident_bytes=100,
-        validate_kernel=lambda k:True,supports=lambda *a:True,supports_many=lambda rho,*a:np.ones(len(rho),bool),query_charge_many=cache)
+        validate_kernel=lambda k:True,supports=lambda *a:True,supports_many=lambda rho,*a,**kw:np.ones(len(rho),bool),query_charge_many=cache)
     def zero(k,s,*a,**kw):return np.zeros(1),np.zeros((1,len(k.config.relative_time_edges_ns)-1)),{}
     monkeypatch.setattr(transport,'direct_ring',zero)
     monkeypatch.setattr(transport,'combined_first_scattering_segment_bounds',lambda k,s,*a,**kw:(np.ones(len(s)),{}))
@@ -260,8 +261,8 @@ def test_q1_beta_charge_partition_and_selected_exact_refinement(monkeypatch,bad)
         return np.array([.02]),np.zeros((1,len(k.config.relative_time_edges_ns)-1)),{}
     monkeypatch.setattr(transport,'first_scattering_charge_only',stationary)
     monkeypatch.setattr(transport,'order1_integrals',timed)
-    monkeypatch.setattr(transport.DirectGe2,'__call__',lambda *a,**kw:np.zeros(65,complex) if a[-1] else np.zeros(1,complex))
-    result=transport.transport_universal_primary(k,s,First(0.),Ge2(k,0.),batch_beta_charge=False,first_beta_atlas=beta_atlas)
+    monkeypatch.setattr(transport.DirectGe2,'__call__',lambda *a,**kw:np.zeros(65,complex) if kw["full"] else np.zeros(1,complex))
+    result=transport.transport_universal_primary(k, s, first_store=First(0.), ge2_store=Ge2(k,0.),batch_beta_charge=False,first_beta_atlas=beta_atlas)
     np.testing.assert_allclose(result.charge_orders_pe,[[0.,.02,0.]])
     assert result.metadata['q1_beta_failed_pairs']==int(bad)
     assert result.metadata['q1_beta_charge_pairs']==int(not bad)
@@ -275,7 +276,7 @@ def test_relativistic_source_skips_q1_shape_mode(monkeypatch):
         validate_kernel=lambda k:True,supports=forbidden,supports_many=forbidden,query_charge_many=forbidden)
     def zero(k,s,*a,**kw):return np.zeros(1),np.zeros((1,len(k.config.relative_time_edges_ns)-1)),{}
     monkeypatch.setattr(transport,'direct_ring',zero)
-    r=transport.transport_universal_primary(k,s,First(.001),Ge2(k,.002),first_beta_atlas=mode)
+    r=transport.transport_universal_primary(k, s, first_store=First(.001), ge2_store=Ge2(k,.002),first_beta_atlas=mode)
     assert r.metadata['q1_beta_charge_requested'] is True
     assert r.metadata['q1_beta_charge_active'] is False
 
@@ -305,7 +306,7 @@ def test_line_passing_an_om_far_from_the_piece_is_not_near_field(monkeypatch):
     def direct(self,rho,look,beta,clock,lo,hi,density,closest,full):
         calls.append((rho,lo,hi));return np.zeros(65,complex)
     monkeypatch.setattr(transport.DirectGe2,'__call__',direct)
-    result=transport.transport_universal_primary(k,s,First(0.),Ge2(k,0.))
+    result=transport.transport_universal_primary(k, s, first_store=First(0.), ge2_store=Ge2(k,0.))
     assert result.metadata['ge2_fallback_pairs']==1
     (rho,lo,hi),=calls
     assert rho==pytest.approx(.5) and lo==pytest.approx(99.95) and hi==pytest.approx(100.)
@@ -321,7 +322,7 @@ def test_part_of_a_piece_inside_the_inner_radius_is_left_to_the_near_field(monke
     def direct(self,rho,look,beta,clock,lo,hi,density,closest,full):
         calls.append((lo,hi));return np.zeros(65,complex)
     monkeypatch.setattr(transport.DirectGe2,'__call__',direct)
-    result=transport.transport_universal_primary(k,s,First(0.),Ge2(k,0.))
+    result=transport.transport_universal_primary(k, s, first_store=First(0.), ge2_store=Ge2(k,0.))
     inner=np.sqrt(8.)
     np.testing.assert_allclose(sorted(calls),[(-5.,-inner),(inner,5.)])
     assert result.metadata['ge2_near_field_oms']==[0]
@@ -340,3 +341,46 @@ def test_cone_evaluator_accepts_small_impact_only_outside_the_radial_minimum():
     assert np.isfinite(evaluate(np.array([-100.,-50.]))).all()
     with pytest.raises(ValueError,match='radial minimum'):
         evaluate(np.array([-100.,-1.]))
+
+
+def test_piece_inside_atlas_agrees_with_direct_charge(tmp_path):
+    """Check the builder's 1% charge target between nodes against spatial Gauss quadrature."""
+    from test_track_ge2_disk_atlas import OPTICS, cone_atlas
+    from lighthit.muon.track_ge2_primitive import cone_point_evaluator
+    from lighthit.muon.filon_ge2 import gauss_points
+
+    atlas, bundle = cone_atlas(tmp_path)
+    look = np.array([.6, 0., .8])
+    points = gauss_points(-20., 20., order=24)
+    for impact_m in (5., 7.5, 11.):
+        evaluate = cone_point_evaluator(bundle, impact_m=impact_m, look=look, **OPTICS)
+        direct = points.weights_m @ evaluate(points.u_m)[:, 0].real
+        cached = atlas.segment_charge(impact_m, look, u_start_m=20., u_end_m=-20.)
+        assert cached == pytest.approx(direct, rel=.01)
+
+
+def test_omitted_prefix_bounds_the_measured_tail():
+    """Compare a nonempty, proper omitted prefix with the explicit positive spectral integral."""
+    from lighthit.examples.glass_tables import example_glass_kernel
+    from lighthit.muon.optics_contract import primary_spectral_quadrature
+
+    kernel = example_glass_kernel(np.array([[12., 0., 0.]]))
+    kernel.wavelength = primary_spectral_quadrature(kernel.medium, kernel.detector, efficiency_knots_nm=[])
+    source = lh.CherenkovTrack([0., 0., -15.], [0., 0., 1.], 30., cone_model="spectral").to_elements(step_m=5.)
+    bounds = transport.combined_first_scattering_segment_bounds(
+        kernel, source, kernel.detector.positions_m[0], effective_area_m2=kernel.detector.effective_area_m2[0]).bounds_pe
+    budget = np.sort(bounds)[:2].sum()
+    omit = transport._omitted(bounds, budget)
+    assert omit.sum() == 2
+    measured = transport.first_scattering_charge_only(kernel, source.subset(omit)).charge_pe[0]
+    assert 0 < measured <= bounds[omit].sum() <= budget
+
+
+def test_physical_tolerance_after_two_splits():
+    """A common fraction changes the ratio of the coefficients by roundoff only."""
+    from lighthit.direct_ring import example_step
+    piece = example_step(beta=.995, length_m=1.)
+    for divisor in (3, 7):
+        piece = transport.split_source(piece, [(0, 0., piece.length_m[0] / divisor)])
+    assert transport._physical(piece).all()
+    assert not transport._physical(replace(piece, coefficient2=piece.coefficient2 * (1 + 2 * transport.PHYSICAL_RTOL))).any()

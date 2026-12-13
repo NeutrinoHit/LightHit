@@ -91,6 +91,12 @@ gives 4.5538 pe against 4.551 pe of direct order 1; the bins of 1 ns differ by
 1.02e-1 in L1, because the coarse anchors (time cells of 0.1 ns/m, 0.8 ns at
 8 m) smear the peak (last figure).
 
+The [primary transport](muon-primary-transport.md) combines these tables.
+For the mode check, `PHYSICAL_RTOL` in `first_time_beta.py` is the
+four-epsilon tolerance of the [polyline](muon-primary.md) plus one epsilon
+for each of two cuts. Each cut multiplies both coefficients by a common
+fraction, with up to half an epsilon of relative rounding on each product.
+
 ## Numbers to measure
 
 Derived in the docstrings of their constants: `CLOCK_ULPS`, `RADIAL_ROUNDOFF`
@@ -113,7 +119,6 @@ and prints a table of the number against its error.
 | `TAIL_CELL_M` = 0.25, `TAIL_AZIMUTHAL_DEGREE` = 4, `TAIL_TIME_STEP_NS` = 0.02, `TAIL_RADIAL_TOLERANCE_PE` = 1e-4 | `ge2_beta_response.py` | order >= 2 of the stopping tail of the golden muons with each halved and doubled: `measure_muon_ge2.py tail --case muon-300GeV --factors 0.5 1 2` |
 | `minimum_span_over_rho` = 0.05 | `tools/tables/build_first_beta_charge.py` | error of the mode against direct order 1 on short cuts: `measure_muon_ge2.py first-span --spans 0.01 0.02 0.05 0.1 0.2` |
 | `RESIDUAL_CLOCK_NS` = 1e-3 | `first_time_beta.py` | largest clock residual of the pieces of the golden muons and the bin error it causes: `measure_muon_ge2.py clock-residual --case muon-300GeV --case muon-1TeV` |
-| `PHYSICAL_RTOL` = 1e-10 | `first_time_beta.py` | largest relative roundoff of `-c2 beta^2 - c0` of the Geant4 pieces of the golden muons: `measure_muon_ge2.py physical --case muon-300GeV --case muon-1TeV` |
 | `MOMENT_DEFECT_TOLERANCE` = 1e-7 | `response_cubature.py` | largest moment defect of the HiGHS vertex and the charge error of the bundle rule: `measure_muon_ge2.py cubature --ranks 16 20 24 28` |
 
 Classes and calls of the modules: [diagrams/muon.md](diagrams/muon.md).

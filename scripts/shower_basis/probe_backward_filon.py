@@ -57,12 +57,15 @@ def main():
             closest=float(pieces.start_ns[i]+z*clock-origins[om])
             queries.append((rho,local,beta,clock,b,a,density,closest));labels.append(dict(om=int(om),piece=i))
     if not queries:raise ValueError('no backward fallback intervals')
-    direct=DirectGe2(kernel,str(paths.GE2_PACK.path()),quadrature='adaptive')
-    aa=lambda q:(*q,True)
-    direct(*aa(queries[0]))
+    direct=DirectGe2(kernel,str(paths.GE2_PACK.path()))
+    def reference_spectrum(query):
+        rho, look, beta, clock, low, high, density, closest = query
+        return direct(rho=rho, look=look, beta=beta, clock=clock, lo=low, hi=high,
+                      density=density, closest=closest, full=True)
+    reference_spectrum(queries[0])
     backward_ge2_filon_many(kernel,direct.bundle,queries[:1],order=6)
     cpu,wall=process_time(),perf_counter()
-    reference=np.stack([direct(*aa(q)) for q in queries]);refcpu=process_time()-cpu;refwall=perf_counter()-wall
+    reference=np.stack([reference_spectrum(q) for q in queries]);refcpu=process_time()-cpu;refwall=perf_counter()-wall
     outomega=np.linspace(0,1.2,321);edges=kernel.config.relative_time_edges_ns
     def bins(spectra):return inverse_bins(outomega,CubicSpline(direct.bundle['omega'],spectra.T,axis=0)(outomega),edges)
     bref=bins(reference);args.output.mkdir(parents=True)
