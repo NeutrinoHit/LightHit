@@ -255,7 +255,8 @@ from the directional tables. The routes take manifests from
 `muon-data.json` in the cache directory or its parent (`shower/data.py:
 ShowerData.find`, `muon/data.py: MuonData.find`), and force the kernel to
 65 table and 321 readout frequencies on that cache with `cache_policy="require"`
-(`shower/api.py: shower_kernel`, `muon/api.py: muon_kernel`).
+(`transport.py: kernel_on_prepared_cache`, called by `shower/api.py: shower_kernel`
+and `muon/api.py: muon_kernel`).
 
 ### Checks on load
 
