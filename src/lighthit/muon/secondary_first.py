@@ -399,7 +399,9 @@ def packet_part(full_source: SpectralLightElements, packet: SourcePacket, unit: 
     unit : lighthit.prompt_units.BandUnit
         The unit :math:`u`.
     selected : (K,) int array
-        :math:`E_{p,u}`: the steps of the packet in ``unit.valid``, sorted.
+        :math:`E_{p,u}`: the steps of the packet in ``unit.valid``, in any
+        order (:meth:`lighthit.muon.muon_packets.SourcePacket.source` sorts
+        them).
     receivers : SecondaryReceivers
         The OMs of the call.
     spectrum : SecondarySpectrum
@@ -536,7 +538,7 @@ def packets_in_turn(kernel: TransportKernel, full_source: SpectralLightElements,
         touched = np.zeros(len(receivers.indices), bool)
         for unit in spectrum.units:
             # 2. the part of the packet in this unit
-            selected = np.sort(np.asarray(packet.indices)[unit.valid[packet.indices]])
+            selected = np.asarray(packet.indices)[unit.valid[packet.indices]]
             if not len(selected):
                 continue
             started = process_time()
@@ -678,7 +680,7 @@ def skip_plan(call: SkipCall) -> SkipPlan:
     for packet_row, number in enumerate(secondary):
         packet = packets[number]
         for unit_index, unit in enumerate(units):
-            selected = np.sort(np.asarray(packet.indices)[unit.valid[packet.indices]])
+            selected = np.asarray(packet.indices)[unit.valid[packet.indices]]
             if not len(selected):
                 continue
             part = packet_part(call.full_source, packet, unit, selected, receivers=receivers, spectrum=spectrum,
@@ -691,7 +693,7 @@ def skip_plan(call: SkipCall) -> SkipPlan:
             targets = np.flatnonzero(reach[unit_indices, packet_row].any(0))
             if not len(targets):
                 continue
-            selected = np.sort(np.asarray(packet.indices)[pool[packet.indices]])
+            selected = np.asarray(packet.indices)[pool[packet.indices]]
             pooled = SourcePacket(packet.kind, selected).source(call.full_source)
             if units[unit_indices[0]].fused:
                 pooled = replace(pooled, cone_model='frozen',

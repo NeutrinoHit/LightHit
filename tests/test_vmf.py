@@ -132,8 +132,19 @@ def test_miller_start_is_converged(monkeypatch):
 
 def test_log_density_error_for_small_kappa():
     # exact f = kappa e^{kappa (x - 1)} / (2 pi (1 - e^{-2 kappa})), with expm1
-    x = 0.3
-    for kappa in np.geomspace(1e-9, 1e-3, 25):
-        exact = kappa * np.exp(kappa * (x - 1)) / (2 * np.pi * -np.expm1(-2 * kappa))
-        relative = abs(np.exp(vmf.log_density(kappa, x)) / exact - 1)
-        assert relative <= 5e-17 / kappa
+    for x in (-1.0, 0.3, 1.0):
+        for kappa in np.geomspace(1e-300, 1.0, 301):
+            exact = kappa * np.exp(kappa * (x - 1)) / (2 * np.pi * -np.expm1(-2 * kappa))
+            relative = abs(np.exp(vmf.log_density(kappa, x)) / exact - 1)
+            assert relative <= 2 * np.finfo(float).eps
+
+
+def test_log_density_tends_to_the_isotropic_value():
+    # kappa -> 0: f -> 1/(4 pi) at every cosine, without loss of digits
+    cosine = np.linspace(-1, 1, 5)
+    for kappa in (1e-18, 1e-100, 1e-300):
+        np.testing.assert_allclose(vmf.log_density(kappa, cosine), -np.log(4 * np.pi), rtol=2e-16, atol=0)
+    # both forms agree at the switch 2 kappa = ln 2
+    kappa = vmf.LOG1MEXP_SWITCH / 2
+    large = np.log(kappa) - np.log(2 * np.pi) - kappa - np.log1p(-np.exp(-2 * kappa))
+    assert float(vmf.log_density(kappa, 0.0)) == pytest.approx(large, rel=4e-16)

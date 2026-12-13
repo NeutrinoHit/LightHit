@@ -1,0 +1,4 @@
+# NUMBA_NUM_THREADS=4 LIGHTHIT_DATA=<glass bundle> PYTHONPATH=src:experiments python scripts/muon_preview/preview_threads.py | tee scripts/muon_preview/preview_threads.txt
+# Apple M4 Pro, 2026-12-13, other jobs running on the machine
+[muon-1TeV] 68513760 group-OM pairs per lookup; three lookups: 1 thread 8.074 s, 4 threads 2.146 s (x3.76); 13 arrays byte-equal: True
+[muon-300GeV] 48790080 group-OM pairs per lookup; three lookups: 1 thread 6.997 s, 4 threads 2.059 s (x3.40); 13 arrays byte-equal: True

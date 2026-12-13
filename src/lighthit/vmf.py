@@ -112,6 +112,12 @@ from numpy.typing import ArrayLike
 #: (``tests/test_vmf.py::test_miller_start_is_converged``).
 MILLER_START_FACTOR = 3
 MILLER_START_OFFSET = 10
+#: :math:`\ln(1 - e^{-a})` is taken as ``log(-expm1(-a))`` for
+#: :math:`a \le \ln 2` and as ``log1p(-exp(-a))`` above: each form is
+#: accurate to a few rounding errors on its side of :math:`\ln 2`
+#: (M. Mächler, "Accurately computing log(1 - exp(-|a|))", Rmpfr package
+#: vignette, 2012). In :func:`log_density`, :math:`a = 2\kappa`.
+LOG1MEXP_SWITCH = np.log(2.0)
 
 
 class DirectionMoments(NamedTuple):
@@ -132,7 +138,18 @@ def log_density(kappa: ArrayLike, cosine: ArrayLike) -> np.ndarray:
                 + \kappa\cos\alpha ,
 
     the logarithm of step 1 of the module docstring, written so that it
-    does not overflow for large :math:`\kappa`.
+    does not overflow for large :math:`\kappa`. For
+    :math:`2\kappa \le \ln 2` (:data:`LOG1MEXP_SWITCH`) the first terms are
+    taken together,
+
+    .. math::
+        \ln f = -\ln 2\pi - \kappa - \ln\frac{1 - e^{-2\kappa}}{\kappa}
+                + \kappa\cos\alpha ,
+
+    with ``-expm1(-2 kappa) / kappa`` (near 2 as :math:`\kappa \to 0`),
+    so that :math:`\ln\kappa` cancels before rounding and :math:`\kappa
+    \to 0` gives :math:`-\ln 4\pi`; above, the term
+    :math:`\ln(1 - e^{-2\kappa})` is ``log1p(-exp(-2 kappa))``.
 
     Parameters
     ----------
@@ -148,21 +165,29 @@ def log_density(kappa: ArrayLike, cosine: ArrayLike) -> np.ndarray:
 
     Notes
     -----
-    ``log1p(-exp(-2 kappa))`` loses digits for small :math:`\kappa`: the
-    relative error of :math:`f` stays below :math:`5\times 10^{-17}/\kappa`
-    for :math:`10^{-9} \le \kappa \le 10^{-3}`
+    For :math:`10^{-300} \le \kappa \le 1` and :math:`\cos\alpha = -1,
+    0.3, 1` :math:`f` differs from
+    :math:`\kappa e^{\kappa(\cos\alpha - 1)}/(2\pi(1 - e^{-2\kappa}))`,
+    evaluated with ``expm1``, by at most 2 rounding errors
     (``tests/test_vmf.py::test_log_density_error_for_small_kappa``).
 
     Example
     -------
-    Nearly isotropic, :math:`f \approx 1/(4\pi)`:
+    Nearly isotropic, :math:`f \approx 1/(4\pi)`; at :math:`\kappa =
+    10^{-18}` the limit :math:`-\ln 4\pi` itself:
 
     >>> round(float(np.exp(log_density(1e-6, 0.3)) * 4 * np.pi), 6)
     1.0
+    >>> bool(log_density(1e-18, 0.3) == -np.log(4 * np.pi))
+    True
     """
     kappa = np.asarray(kappa, float)
-    return (np.log(kappa) - np.log(2.0 * np.pi) - kappa - np.log1p(-np.exp(-2.0 * kappa))
-            + kappa * np.asarray(cosine, float))
+    cosine = np.asarray(cosine, float)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        small = -np.log(2.0 * np.pi) - kappa - np.log(-np.expm1(-2.0 * kappa) / kappa) + kappa * cosine
+        large = (np.log(kappa) - np.log(2.0 * np.pi) - kappa - np.log1p(-np.exp(-2.0 * kappa))
+                 + kappa * cosine)
+    return np.where(2.0 * kappa <= LOG1MEXP_SWITCH, small, large)
 
 
 def mean_resultant(kappa: ArrayLike) -> np.ndarray:

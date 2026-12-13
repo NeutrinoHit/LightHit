@@ -143,7 +143,9 @@ def bin_kernel(omega_per_ns: ArrayLike, edges_ns: ArrayLike, sigma_ns: float = 0
     Returns
     -------
     (B, W) complex array
-        ns.
+        :math:`K_{ji}`, dimensionless: the bin width :math:`\Delta_j` (ns)
+        times the frequency weight :math:`w_i/\pi` (rad/ns), so that
+        :math:`u_j` has the unit of :math:`U` (pe for a spectrum in pe).
 
     Example
     -------

@@ -56,13 +56,19 @@ Method
    true path :math:`\ell`:
    :math:`\gamma(\ell) = \gamma_0 + (\gamma_1 - \gamma_0)\,\ell/t`. The
    particle radiates while :math:`\beta n > 1`, i.e.
-   :math:`\gamma > \gamma_{th}`; the radiating share of the step is
+   :math:`\gamma > \gamma_{th}`; with
+   :math:`\gamma_> = \max(\gamma_0, \gamma_1)` and
+   :math:`\gamma_< = \min(\gamma_0, \gamma_1)` the radiating share of the
+   step is
 
    .. math::
-       f = \begin{cases} 1, & \gamma_1 \ge \gamma_{th},\\
-                         0, & \gamma_0 \le \gamma_{th},\\
-           (\gamma_0 - \gamma_{th})/(\gamma_0 - \gamma_1), & \text{otherwise.}
+       f = \begin{cases} 0, & \gamma_> \le \gamma_{th},\\
+                         1, & \gamma_< \ge \gamma_{th},\\
+           (\gamma_> - \gamma_{th})/(\gamma_> - \gamma_<), & \text{otherwise,}
            \end{cases}
+
+   at the start of a slowing step (:math:`\gamma_1 < \gamma_0`) and at the
+   end of a rising one.
 
 3. **Light** (:func:`step_light`). The Frank-Tamm number of photons per
    unit path and wavelength of a particle of charge one is (I. M. Frank,
@@ -85,12 +91,15 @@ Method
 
    .. math::
        \langle\beta^{-2}\rangle = \frac{1}{L}\int_0^L \frac{d\ell}{1 - 1/\gamma(\ell)^2}
-       = \frac{1}{\gamma_e - \gamma_0}\int_{\gamma_0}^{\gamma_e}
+       = \frac{1}{\gamma_e - \gamma_s}\int_{\gamma_s}^{\gamma_e}
            \frac{\gamma^2\, d\gamma}{\gamma^2 - 1}
-       = 1 + \frac{1}{\gamma_e - \gamma_0}
-           \left[\frac12 \ln\frac{\gamma - 1}{\gamma + 1}\right]_{\gamma_0}^{\gamma_e},
+       = 1 + \frac{1}{\gamma_e - \gamma_s}
+           \left[\frac12 \ln\frac{\gamma - 1}{\gamma + 1}\right]_{\gamma_s}^{\gamma_e},
 
-   :math:`\gamma_e = \gamma_0 + (\gamma_1 - \gamma_0) f` the Lorentz factor
+   :math:`\gamma_s` the Lorentz factor at the radiating end of the step
+   (:math:`\gamma_0`, or :math:`\gamma_1` for a rising step),
+   :math:`\gamma_o` that at the other end and
+   :math:`\gamma_e = \gamma_s + (\gamma_o - \gamma_s) f` the Lorentz factor
    where the radiation stops. The code takes the integral with 16
    Gauss-Legendre nodes on [0, 1] (:data:`STEP_NODES`) in place of the closed
    form; the error is measured in
@@ -325,13 +334,28 @@ def radiating_fraction(gamma_before: np.ndarray, gamma_after: np.ndarray,
                        gamma_threshold: float) -> np.ndarray:
     r"""Share :math:`f` of the true path on which a step radiates.
 
-    With :math:`\gamma` linear in the true path between :math:`\gamma_0` and
-    :math:`\gamma_1` (step 2 of the method):
+    With :math:`\gamma(\ell) = \gamma_0 + (\gamma_1 - \gamma_0)\,\ell/t`
+    linear in the true path (step 2 of the method), :math:`f` is the
+    length of :math:`\{\ell \in [0, t] : \gamma(\ell) > \gamma_{th}\}`
+    over :math:`t`. With :math:`\gamma_> = \max(\gamma_0, \gamma_1)` and
+    :math:`\gamma_< = \min(\gamma_0, \gamma_1)`:
 
     .. math::
-        f = 1 \ (\gamma_1 \ge \gamma_{th}), \qquad
-        f = 0 \ (\gamma_0 \le \gamma_{th}), \qquad
-        f = \frac{\gamma_0 - \gamma_{th}}{\gamma_0 - \gamma_1} \ \text{otherwise}.
+        f = 0 \ (\gamma_> \le \gamma_{th}), \qquad
+        f = 1 \ (\gamma_< \ge \gamma_{th}), \qquad
+        f = \frac{\gamma_> - \gamma_{th}}{\gamma_> - \gamma_<} \ \text{otherwise}.
+
+    Derivation: for :math:`\gamma_0 \ne \gamma_1` the path crosses the
+    threshold at :math:`\ell^*/t = (\gamma_{th} - \gamma_0)/(\gamma_1 -
+    \gamma_0)`. A slowing step radiates on :math:`[0, \ell^*]`, so
+    :math:`f = (\gamma_0 - \gamma_{th})/(\gamma_0 - \gamma_1)`; a rising
+    step radiates on :math:`[\ell^*, t]`, so :math:`f = (\gamma_1 -
+    \gamma_{th})/(\gamma_1 - \gamma_0)`. Both are the formula above.
+
+    At equality the condition is strict, :math:`\gamma > \gamma_{th}`: a
+    step that reaches the threshold only at one end takes the share of the
+    rest of the path (1 if the other end is above, 0 if not), and a step
+    with :math:`\gamma_0 = \gamma_1 = \gamma_{th}` radiates nothing.
 
     Parameters
     ----------
@@ -348,15 +372,19 @@ def radiating_fraction(gamma_before: np.ndarray, gamma_after: np.ndarray,
     Example
     -------
     A particle slowing from :math:`\gamma = 3` to 1 crosses
-    :math:`\gamma_{th} = 2` half way:
+    :math:`\gamma_{th} = 2` half way, as one rising from 1.5 to 2.5; a step
+    at :math:`\gamma = \gamma_{th}` throughout radiates nothing:
 
-    >>> radiating_fraction(np.array([3.0, 3.0, 1.5]), np.array([1.0, 2.5, 1.2]), 2.0).tolist()
-    [0.5, 1.0, 0.0]
+    >>> radiating_fraction(np.array([3.0, 3.0, 1.5, 1.5, 2.0]), np.array([1.0, 2.5, 1.2, 2.5, 2.0]),
+    ...                    2.0).tolist()
+    [0.5, 1.0, 0.0, 0.5, 0.0]
     """
+    high = np.maximum(gamma_before, gamma_after)
+    low = np.minimum(gamma_before, gamma_after)
     with np.errstate(divide="ignore", invalid="ignore"):
-        return np.where(gamma_after >= gamma_threshold, 1.0,
-                        np.where(gamma_before <= gamma_threshold, 0.0,
-                                 (gamma_before - gamma_threshold) / (gamma_before - gamma_after)))
+        return np.where(high <= gamma_threshold, 0.0,
+                        np.where(low >= gamma_threshold, 1.0,
+                                 (high - gamma_threshold) / (high - low)))
 
 
 @dataclass(frozen=True)
@@ -396,14 +424,14 @@ def step_light(beta_before: np.ndarray, beta_after: np.ndarray, true_path_m: np.
     .. math::
         \langle\beta^{-2}\rangle = \sum_{k=1}^{16} w_k\,
             \frac{1}{1 - 1/\gamma_k^2}, \qquad
-        \gamma_k = \gamma_0 + (\gamma_e - \gamma_0)\, x_k,
+        \gamma_k = \gamma_s + (\gamma_e - \gamma_s)\, x_k,
 
     :math:`x_k, w_k` = :data:`STEP_NODES`, :data:`STEP_WEIGHTS`, in place of
     the closed form
 
     .. math::
-        \langle\beta^{-2}\rangle = 1 + \frac{1}{\gamma_e - \gamma_0}
-            \left[\frac12 \ln\frac{\gamma - 1}{\gamma + 1}\right]_{\gamma_0}^{\gamma_e}
+        \langle\beta^{-2}\rangle = 1 + \frac{1}{\gamma_e - \gamma_s}
+            \left[\frac12 \ln\frac{\gamma - 1}{\gamma + 1}\right]_{\gamma_s}^{\gamma_e}
 
     (low by up to 6.8e-4 for steps that cross the threshold; module
     docstring, step 3). The spectral coefficients of a step are then
@@ -429,7 +457,11 @@ def step_light(beta_before: np.ndarray, beta_after: np.ndarray, true_path_m: np.
     Notes
     -----
     The C++ light sink of lighthit-g4 computes the same light
-    (``cpp/light_sink.cpp``, ``step_light``). The test that keeps both equal is
+    (``cpp/light_sink.cpp``, ``step_light``) on slowing and flat steps; it
+    takes every step as slowing, which the steps of Geant4 are: the charged
+    particle loses energy along a step, and :math:`\beta` rises in none of
+    the 317309 steps of three Geant4 events (e- 10 and 100 GeV, mu- 300
+    GeV, :func:`steps_of_rows`, 2026-12-13). The test that keeps both equal is
     ``tests/test_light.py::test_geant4_steps_into_the_sink_equal_lighthit_on_the_written_tracks``
     of lighthit-g4: the sink filled during a Geant4 run against
     :func:`lighthit.streamed.stream_elements` on the steps
@@ -457,13 +489,16 @@ def step_light(beta_before: np.ndarray, beta_after: np.ndarray, true_path_m: np.
     gamma_after = lorentz_factor(beta_after)
     gamma_threshold = 1.0 / np.sqrt(1.0 - 1.0 / (n * n))
 
-    # 2. radiating share f and the Lorentz factor gamma_e where it stops
+    # 2. radiating share f, from the radiating end gamma_s to gamma_e where it stops
     fraction = radiating_fraction(gamma_before, gamma_after, gamma_threshold)
+    rising = gamma_after > gamma_before
+    gamma_start = np.where(rising, gamma_after, gamma_before)
+    gamma_other = np.where(rising, gamma_before, gamma_after)
     with np.errstate(divide="ignore", invalid="ignore"):
-        gamma_end = gamma_before + (gamma_after - gamma_before) * fraction
+        gamma_end = gamma_start + (gamma_other - gamma_start) * fraction
 
         # 3. <1/beta^2> = sum_k w_k / (1 - 1/gamma_k^2) on the radiating part
-        gamma = gamma_before[..., None] + (gamma_end - gamma_before)[..., None] * STEP_NODES
+        gamma = gamma_start[..., None] + (gamma_end - gamma_start)[..., None] * STEP_NODES
         inverse_beta2 = 1.0 / (1.0 - 1.0 / (gamma * gamma))
         mean_inverse_beta2 = np.sum(inverse_beta2 * STEP_WEIGHTS, axis=-1)
     path_m = true_path_m * fraction

@@ -35,13 +35,17 @@ lighthit-g4). The method is in the docstring of `lighthit.g4_source`:
    its true path `t`.
 2. *Radiating part* (`g4_source.radiating_fraction`): the Lorentz factor is
    linear in the true path between the values given by the betas of the two
-   rows; the step radiates up to the point where `beta * reference_phase_index`
-   reaches 1. A step whose start is below the threshold gives no light.
+   rows; the step radiates where `beta * reference_phase_index > 1`: from its
+   start up to the threshold when it slows down, from the threshold to its end
+   when it speeds up (`f = (gamma_max - gamma_th)/(gamma_max - gamma_min)`).
+   A step that is nowhere above the threshold, also one at the threshold
+   throughout, gives no light.
 3. *Light* (`g4_source.step_light`): `C0 = K x radiating path`
    (`K = 2 pi alpha 1e9`, `constants.FRANK_TAMM_PREFACTOR_NM_PER_M`),
    `C2 = -C0 <1/beta^2>` over it; the step's beta is `<1/beta^2>^(-1/2)`.
    `<1/beta^2>` has the closed form
-   `1 + [1/2 ln((gamma - 1)/(gamma + 1))] from gamma0 to gamma_e, over gamma_e - gamma0`;
+   `1 + [1/2 ln((gamma - 1)/(gamma + 1))] from gamma_s to gamma_e, over gamma_e - gamma_s`
+   (`gamma_s` at the radiating end, `gamma_e` where the radiation stops);
    the code takes it with 16 Gauss-Legendre nodes, which for steps that cross
    the threshold of n = 1.30-1.40 give it low by less than 2e-7 for
    gamma0 <= 10, by 1.8e-5 at gamma0 = 30 and by up to 6.8e-4 at

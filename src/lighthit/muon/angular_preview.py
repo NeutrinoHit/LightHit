@@ -84,7 +84,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 import numpy as np
-from numba import njit
+from numba import njit, prange
 
 from .positive_fluence import MOMENT_COUNT, linear_bracket, onto_cone
 
@@ -307,7 +307,7 @@ def axial_average(row: np.ndarray) -> np.ndarray:
 # Step 5: charge
 # ---------------------------------------------------------------------------
 
-@njit(cache=True)
+@njit(cache=True, parallel=True)
 def angular_points(points: np.ndarray, directions: np.ndarray, coefficient0: np.ndarray,
                    beta: np.ndarray, receivers: np.ndarray, looks: np.ndarray, areas: np.ndarray,
                    rho_nodes: np.ndarray, z_edges: np.ndarray, beta_nodes: np.ndarray,
@@ -345,16 +345,27 @@ def angular_points(points: np.ndarray, directions: np.ndarray, coefficient0: np.
 
     Notes
     -----
-    Time: 96 and 127 ns per group-OM pair on the golden 1 TeV and 300 GeV
-    muons (6.5 and 6.0 s, ``scripts/muon_preview/selection.txt``).
+    The OMs run in parallel as in :func:`lighthit.muon.preview.screen_points`:
+    ``numba.get_num_threads()`` equal blocks of OMs, the groups of one OM
+    summed in their order on one thread. A negative contracted response
+    beyond the round-off bound :data:`NEGATIVE_ROUND_OFF` marks its OM, and
+    the call raises after the loop.
+
+    Time: the three preview lookups of the route (two of
+    :func:`lighthit.muon.preview.screen_points`, one of
+    :func:`angular_points`) on the golden
+    1 TeV and 300 GeV muons, 68.5 and 48.8 million group-OM pairs each:
+    8.07 and 7.00 s on one thread, 2.15 and 2.06 s on four (x3.76 and
+    x3.40), equal byte for byte (``scripts/muon_preview/preview_threads.txt``).
 
     Example
     -------
     See :func:`query_angular_groups`.
     """
     charge = np.zeros((len(receivers), 2))
+    negative = np.zeros(len(receivers), np.bool_)
     largest = np.max(np.abs(polynomial))
-    for j in range(len(receivers)):
+    for j in prange(len(receivers)):
         for i in range(len(points)):
             dx = receivers[j, 0] - points[i, 0]
             dy = receivers[j, 1] - points[i, 1]
@@ -382,8 +393,10 @@ def angular_points(points: np.ndarray, directions: np.ndarray, coefficient0: np.
                         value = cubic_response(row=row, radial=radial, axial=axial,
                                                azimuthal_squared=azimuthal_squared, polynomial=polynomial)
                         if value < -NEGATIVE_ROUND_OFF * largest * max(row[0], np.finfo(np.float64).tiny):
-                            raise ValueError('negative angular fluence response')
+                            negative[j] = True
                         charge[j, order] += weight * max(value, 0.)
+    if negative.any():
+        raise ValueError('negative angular fluence response')
     return charge
 
 

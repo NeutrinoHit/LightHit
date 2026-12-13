@@ -111,10 +111,15 @@ def test_first_return_of_isotropic_scattering_is_the_attenuated_solid_angle():
 
     def returned(mu_u):
         def cap(ell):
+            # with s = sqrt(1 - D^2 (1 - c^2)) in [0, 1], c = sqrt(1 - (1 - s^2)/D^2) and
+            # dc = s ds / (D^2 c): the square root at the edge of the cone becomes smooth
             D = np.sqrt(1 + ell*ell + 2*ell*mu_u)
-            edge = np.sqrt(1 - 1/(D*D))
-            back = quad(lambda c: np.exp(-tau*(D*c - np.sqrt(max(0., 1 - D*D*(1 - c*c)))))/2, edge, 1.,
-                        epsabs=0., epsrel=1e-11)[0]
+
+            def integrand(s):
+                c = np.sqrt(1 - (1 - s*s)/(D*D))
+                return np.exp(-tau*(D*c - s))/2*s/(D*D*c)
+
+            back = quad(integrand, 0., 1., epsabs=0., epsrel=1e-11)[0]
             return np.exp(-tau*ell)*back
         return sum(quad(cap, lo, hi, epsabs=0., epsrel=1e-11, limit=200)[0]
                    for lo, hi in [(0., 1.), (1., 10.), (10., 100.), (100., np.inf)])/np.pi
