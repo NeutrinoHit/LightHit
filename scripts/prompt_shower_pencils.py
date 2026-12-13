@@ -42,6 +42,15 @@ Method
    with :data:`prompt_algorithms.FINER_PENCILS` on it: the time of the
    second of two calls and its ``prompt_seconds``.
 
+5. **Refinements**: the grouped algorithm with the pencils of
+   :class:`lighthit.prompt.PromptConfig` refined by :data:`REFINEMENTS`
+   (all three settings by 2 and by 4, and each alone by 4) against the
+   stored references of both showers and against the frozen-cone
+   references of the electrons of :data:`prompt_algorithms.ELECTRONS`
+   (tolerance :data:`SHOWER_TOLERANCE`, stored too), on the OMs of each;
+   ``max OM`` over the OMs with :math:`q_{ref} \ge T`, or over all when none
+   reaches it (10 and 30 MeV); and the route with the pencils refined by 2.
+
 The references are computed in chunks of :data:`CHUNK_STEPS` emitters and
 stored under ``--cache``; a run stops after :data:`RUN_BUDGET_S` and the next
 run with the same arguments continues from the stored chunks.
@@ -53,6 +62,7 @@ Usage::
     ... reference --energy {10,100} --merge {none,fine,coarse}
     ... tolerance          # SHOWER_TOLERANCE against prompt_algorithms.RELATIVE_TOLERANCE
     ... algorithms         # sections 3 and 4 against the stored references
+    ... refinements        # section 5 (needs --events)
 
 Output
 ------
@@ -95,6 +105,61 @@ the references were stored per OM and print their time::
       grouped, finer pencils bias -3.04e-03  max OM 3.37e-03 at 10.2 m  L1 3.05e-03     3.52 s
       route, default pencils: 6.17 s, prompt 4.28 s, 37 OMs >= T
       route, finer pencils: 12.06 s, prompt 10.20 s, 37 OMs >= T
+
+Section 5, 2026-12-13, ``refinements`` on 4 threads under ``nice``::
+
+    10 MeV electron: reference 8.135733e-04 pe in 11 s, 0 unconverged intervals
+    30 MeV electron: reference 3.010416e-03 pe in 11 s, 0 unconverged intervals
+    100 MeV electron: reference 1.847669e-02 pe in 18 s, 0 unconverged intervals
+    300 MeV electron: reference 1.055044e-01 pe in 60 s, 0 unconverged intervals
+    1000 MeV electron: reference 1.691809e-01 pe in 185 s, 0 unconverged intervals
+    source    pencils           bias    max OM       s
+    10 GeV    defaults     +1.62e-02  1.74e-02    0.06
+    10 GeV    x2           -5.59e-03  6.46e-03    0.21
+    10 GeV    cell x4      +5.65e-03  4.00e-02    0.14
+    10 GeV    pixel x4     -2.29e-03  3.13e-03    0.20
+    10 GeV    ring x4      +8.50e-03  2.46e-02    0.08
+    10 GeV    x4           -2.53e-03  2.60e-03    0.67
+    100 GeV   defaults     +1.03e-02  4.90e-02    0.20
+    100 GeV   x2           -4.25e-03  5.88e-03    0.73
+    100 GeV   cell x4      +3.17e-03  2.31e-02    0.53
+    100 GeV   pixel x4     -2.79e-03  5.29e-03    0.69
+    100 GeV   ring x4      +4.84e-03  3.94e-02    0.35
+    100 GeV   x4           -3.04e-03  3.37e-03    3.52
+    10 MeV    defaults     -7.29e-03  3.08e-01    0.01
+    10 MeV    x2           -1.51e-03  8.45e-02    0.01
+    10 MeV    cell x4      -7.29e-03  3.08e-01    0.00
+    10 MeV    pixel x4     -1.34e-02  2.02e-01    0.01
+    10 MeV    ring x4      -1.03e-02  1.22e-01    0.01
+    10 MeV    x4           +2.86e-03  1.01e-01    0.01
+    30 MeV    defaults     -2.13e-02  1.38e-01    0.01
+    30 MeV    x2           -5.79e-03  1.30e-01    0.01
+    30 MeV    cell x4      -2.13e-02  1.38e-01    0.01
+    30 MeV    pixel x4     -2.05e-02  1.37e-01    0.01
+    30 MeV    ring x4      +3.33e-02  5.11e-01    0.01
+    30 MeV    x4           -1.79e-03  1.61e-02    0.01
+    100 MeV   defaults     -1.26e-02  3.23e-03    0.01
+    100 MeV   x2           -4.41e-03  2.97e-03    0.02
+    100 MeV   cell x4      -1.19e-02  3.02e-03    0.01
+    100 MeV   pixel x4     -8.47e-03  5.76e-03    0.01
+    100 MeV   ring x4      -7.81e-03  1.88e-03    0.01
+    100 MeV   x4           +8.08e-04  3.01e-04    0.03
+    300 MeV   defaults     -5.91e-03  4.05e-03    0.02
+    300 MeV   x2           +3.56e-05  1.85e-03    0.09
+    300 MeV   cell x4      -8.67e-03  5.78e-03    0.02
+    300 MeV   pixel x4     -5.42e-03  5.04e-03    0.03
+    300 MeV   ring x4      -4.44e-03  9.16e-04    0.02
+    300 MeV   x4           -2.13e-03  2.47e-03    0.07
+    1000 MeV  defaults     +4.36e-03  2.84e-02    0.04
+    1000 MeV  x2           -5.54e-03  6.69e-03    0.08
+    1000 MeV  cell x4      -1.08e-02  1.44e-02    0.06
+    1000 MeV  pixel x4     +7.26e-04  1.47e-02    0.08
+    1000 MeV  ring x4      -3.45e-03  3.71e-02    0.04
+    1000 MeV  x4           -1.85e-03  3.45e-03    0.18
+    10 GeV route, defaults pencils: 1.09 s, prompt 0.77 s
+    10 GeV route, x2 pencils: 1.18 s, prompt 0.86 s
+    100 GeV route, defaults pencils: 6.15 s, prompt 4.29 s
+    100 GeV route, x2 pencils: 8.12 s, prompt 6.25 s
 """
 from __future__ import annotations
 
@@ -141,6 +206,11 @@ CHUNK_STEPS = 256
 #: A run of the reference stops after this many seconds, to stay under
 #: 45 min with the last chunk.
 RUN_BUDGET_S = 2400.0
+#: Refinements of the pencils of section 5: name, factor and the settings
+#: refined (:func:`refinements`); "x4" is :data:`prompt_algorithms.FINER_PENCILS`.
+REFINEMENTS = (("defaults", 1, ()), ("x2", 2, ("cell_m", "pixel_face", "ring_nodes")),
+               ("cell x4", 4, ("cell_m",)), ("pixel x4", 4, ("pixel_face",)), ("ring x4", 4, ("ring_nodes",)),
+               ("x4", 4, ("cell_m", "pixel_face", "ring_nodes")))
 #: The merges of :func:`merge_steps`: none, :data:`MERGE_CELL_M` and
 #: :data:`MERGE_PIXEL_RAD`, and twice as coarse.
 MERGES = {"none": None, "fine": (MERGE_CELL_M, MERGE_PIXEL_RAD), "coarse": (2 * MERGE_CELL_M, 2 * MERGE_PIXEL_RAD)}
@@ -379,6 +449,67 @@ def part_algorithms(kernel: lh.TransportKernel, showers: dict, cache: Path) -> N
                   f"{int(np.sum(response.charge_pe >= threshold_pe))} OMs >= T", flush=True)
 
 
+def refinements() -> dict:
+    """Settings of section 5: the pencils of :class:`lighthit.prompt.PromptConfig` refined by :data:`REFINEMENTS`.
+
+    A refinement :math:`k` divides ``cell_m`` and multiplies ``pixel_face``
+    and ``ring_nodes`` by :math:`k`.
+    """
+    defaults = PromptConfig()
+    settings = {}
+    for name, factor, knobs in REFINEMENTS:
+        changes = {}
+        if "cell_m" in knobs:
+            changes["cell_m"] = defaults.cell_m / factor
+        if "pixel_face" in knobs:
+            changes["pixel_face"] = defaults.pixel_face * factor
+        if "ring_nodes" in knobs:
+            changes["ring_nodes"] = defaults.ring_nodes * factor
+        settings[name] = PromptConfig(element_method="grouped", screen=False, **changes)
+    return settings
+
+
+def part_refinements(kernel: lh.TransportKernel, showers: dict, cache: Path) -> None:
+    """Section 5: every refinement of :func:`refinements` against the stored references, and the route."""
+    threshold_pe = kernel.config.threshold_pe
+    settings = refinements()
+    sources = []
+    for energy_gev, steps in showers.items():
+        work, _ = shower_oms(kernel, steps, energy_gev)
+        sources.append((f"{energy_gev:g} GeV", replace(steps, cone_model="frozen"), work,
+                        stored(cache, energy_gev, "none", work)))
+    for (energy_gev, _), steps in zip(algorithms.ELECTRONS, algorithms.electrons(kernel)):
+        work, _ = algorithms.nearest_oms(kernel, steps)
+        path = cache / f"small-{energy_gev * 1000:g}MeV-frozen-{SHOWER_TOLERANCE:g}.npz"
+        if not path.exists():
+            began = perf_counter()
+            charge, unconverged = algorithms.reference(kernel, steps, work, tolerance=SHOWER_TOLERANCE)
+            np.savez(path, work=work, charge=charge, unconverged=unconverged, seconds=perf_counter() - began)
+        with np.load(path) as values:
+            print(f"{energy_gev * 1000:g} MeV electron: reference {values['charge'].sum():.6e} pe in "
+                  f"{float(values['seconds']):.0f} s, {int(values['unconverged'])} unconverged intervals", flush=True)
+            sources.append((f"{energy_gev * 1000:g} MeV", steps, work, values["charge"]))
+    print(f"{'source':9s} {'pencils':12s} {'bias':>9s} {'max OM':>9s} {'s':>7s}", flush=True)
+    for label, steps, work, q_ref in sources:
+        # the OMs that reach T, or all of them when none does
+        lit = q_ref >= threshold_pe if np.any(q_ref >= threshold_pe) else np.ones(len(q_ref), bool)
+        for name, config in settings.items():
+            algorithms.order1_charge(kernel, steps, config, work)
+            q, seconds = algorithms.order1_charge(kernel, steps, config, work)
+            ratio = np.abs(q / q_ref - 1)
+            print(f"{label:9s} {name:12s} {q.sum() / q_ref.sum() - 1:+9.2e} {ratio[lit].max():9.2e} {seconds:7.2f}",
+                  flush=True)
+    for energy_gev, steps in showers.items():
+        for name in ("defaults", "x2"):
+            pencils = {key: getattr(settings[name], key) for key in ("cell_m", "pixel_face", "ring_nodes")}
+            route = ShowerTransport(kernel, config=ShowerConfig(prompt=replace(ShowerConfig().prompt, **pencils)))
+            route(steps)
+            began = perf_counter()
+            response = route(steps)
+            print(f"{energy_gev:g} GeV route, {name} pencils: {perf_counter() - began:.2f} s, prompt "
+                  f"{response.metadata['timings']['prompt_seconds']:.2f} s", flush=True)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--events", type=Path, help="directory of the stored Geant4 rows")
@@ -389,7 +520,11 @@ def main() -> None:
     one.add_argument("--merge", choices=list(MERGES), required=True)
     commands.add_parser("tolerance")
     commands.add_parser("algorithms")
+    commands.add_parser("refinements")
     args = parser.parse_args()
+    if args.part == "refinements" and args.events is None:
+        # Geant4 allows one simulation per process: the small electrons take it
+        parser.error("refinements needs --events")
     data = Path(os.environ["LIGHTHIT_DATA"]).expanduser()
     # the shower route sets the glass tables of the bundle on its kernel
     kernel = ShowerTransport(route_kernel(data)).kernel
@@ -397,6 +532,9 @@ def main() -> None:
         part_reference(kernel, shower(kernel, args.energy, args.events), args.energy, args.merge, args.cache)
     elif args.part == "tolerance":
         part_tolerance(kernel, shower(kernel, 10.0, args.events), args.cache)
+    elif args.part == "refinements":
+        part_refinements(kernel, {energy: shower(kernel, energy, args.events) for energy, _ in ELECTRONS},
+                         args.cache)
     else:
         part_algorithms(kernel, {energy: shower(kernel, energy, args.events) for energy, _ in ELECTRONS}, args.cache)
 

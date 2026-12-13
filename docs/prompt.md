@@ -278,6 +278,38 @@ The whole shower route (all OMs, its screen, spectral cone) takes 1.03 s
 100 GeV with `ShowerConfig().prompt`, and 1.46 s (1.14 s) and 12.06 s (10.20 s)
 with the finer pencils on it.
 
+Which setting carries the error (`refinements` of the same script, 2026-12-13,
+on the stored references; the electrons of 10 MeV to 1 GeV as in the first table,
+frozen cone, their references at the tolerance of the showers). Each cell is
+bias, max OM in %; max OM over the OMs with q_ref >= T, over all OMs for 10 and
+30 MeV where none reaches T. x2 and x4 refine `cell_m`, `pixel_face` and
+`ring_nodes` together (x4 is the finer pencils above), the others one of them:
+
+| source | defaults | x2 | cell x4 | pixel x4 | ring x4 | x4 |
+|---|---|---|---|---|---|---|
+| 10 MeV | -0.73, 30.80 | -0.15, 8.45 | -0.73, 30.80 | -1.34, 20.20 | -1.03, 12.20 | +0.29, 10.10 |
+| 30 MeV | -2.13, 13.80 | -0.58, 13.00 | -2.13, 13.80 | -2.05, 13.70 | +3.33, 51.10 | -0.18, 1.61 |
+| 100 MeV | -1.26, 0.32 | -0.44, 0.30 | -1.19, 0.30 | -0.85, 0.58 | -0.78, 0.19 | +0.08, 0.03 |
+| 300 MeV | -0.59, 0.40 | +0.00, 0.18 | -0.87, 0.58 | -0.54, 0.50 | -0.44, 0.09 | -0.21, 0.25 |
+| 1 GeV | +0.44, 2.84 | -0.55, 0.67 | -1.08, 1.44 | +0.07, 1.47 | -0.34, 3.71 | -0.18, 0.34 |
+| 10 GeV | +1.62, 1.74 | -0.56, 0.65 | +0.56, 4.00 | -0.23, 0.31 | +0.85, 2.46 | -0.25, 0.26 |
+| 100 GeV | +1.03, 4.90 | -0.43, 0.59 | +0.32, 2.31 | -0.28, 0.53 | +0.48, 3.94 | -0.30, 0.34 |
+
+Time of the grouped order 1 on the OMs of the showers, s:
+
+| shower | defaults | x2 | cell x4 | pixel x4 | ring x4 | x4 |
+|---|---|---|---|---|---|---|
+| 10 GeV | 0.06 | 0.21 | 0.14 | 0.20 | 0.08 | 0.67 |
+| 100 GeV | 0.20 | 0.73 | 0.53 | 0.69 | 0.35 | 3.52 |
+
+With the pencils refined by 2 the whole route takes 1.18 s (prompt step 0.86 s)
+at 10 GeV and 8.12 s (6.25 s) at 100 GeV, against 1.09 s (0.77 s) and 6.15 s
+(4.29 s) with the defaults in the same run. Refining by 2 keeps the bias within
+0.58 % on all seven sources, refining by 4 within 0.30 %. No setting refined
+alone does that: `pixel_face` alone brings the showers within 0.28 % and leaves
+-2.05 % at 30 MeV, `cell_m` alone does not change the 10 and 30 MeV electrons,
+and `ring_nodes` alone gives +3.33 % at 30 MeV.
+
 `prompt_pencils.compress` on the 100,219 steps of the 100 GeV electron, 14
 threads, median of 5 runs:
 
