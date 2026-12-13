@@ -258,6 +258,26 @@ the shower route (`ShowerConfig().prompt`, last column) give biases from -2.2 to
 within 0.32 % and every OM within 10.1 %. `auto` therefore keeps the segment algorithm for
 small sources.
 
+The same on the Geant4 electrons of 10 and 100 GeV of the shower route
+(`python scripts/prompt_shower_pencils.py`, 2026-12-13; the output is in its
+docstring), frozen cone, against the same reference on every step. The
+reference covers the 10 OMs nearest to the 10 GeV shower (9.9-50 m) and, at
+100 GeV, the 7 of the 10 nearest (9.7-48.5 m) whose grouped order 1 reaches the
+threshold T; all 10 would take 3.3 h. Merging steps into point emitters per cube
+and direction pixel loses 11-35 % of the order 1 and is not used. Bias as above,
+max OM over the OMs with q_ref >= T, s the time of the second of two calls on
+these OMs, all on 4 threads:
+
+| shower | grouped: bias, max OM, s | shower route settings: bias, max OM, s | finer pencils: bias, max OM, s |
+|---|---|---|---|
+| 10 GeV | +1.62, 1.74, 0.06 | +2.58, 2.64, 0.06 | -0.25, 0.26, 0.67 |
+| 100 GeV | +1.03, 4.90, 0.20 | +2.01, 5.68, 0.21 | -0.30, 0.34, 3.52 |
+
+The whole shower route (all OMs, its screen, spectral cone) takes 1.03 s
+(order 1 and 0 of the prompt step 0.70 s) at 10 GeV and 6.17 s (4.28 s) at
+100 GeV with `ShowerConfig().prompt`, and 1.46 s (1.14 s) and 12.06 s (10.20 s)
+with the finer pencils on it.
+
 `prompt_pencils.compress` on the 100,219 steps of the 100 GeV electron, 14
 threads, median of 5 runs:
 
