@@ -139,11 +139,18 @@ def secondary_joint_transport(kernel, source, ancestry, receiver_indices, *,
                               progress=None, ge2_fold_directory=None):
     """Stream every secondary packet, without a per-family charge threshold.
 
-    Secondary order 1 is the grouped first-entry solver per packet. Source
-    geometry supports each family; receivers beyond the explicit prompt radius
-    are omitted consistently with the previous packet solver. >=2 retains the
-    supplied finite L/M/frequency RTE pack and its radial window. The caller must
-    select receivers independently and label uncomputed OMs.
+    Secondary order 1 is the grouped first-entry solver: with
+    ``config.first_source='packets'`` one call per packet, with weak
+    packet-OM pairs omitted under ``first_skip_epsilon``; with
+    ``first_source='axial'`` one call per shower or hadronic packet whose
+    family root has ``first_axial_family_GeV`` and one per ``first_axial_m``
+    piece of all other secondary steps along the muon, nothing omitted
+    (:func:`lighthit.muon.muon_packets.axial_packets`). Source geometry
+    supports each family; receivers beyond the explicit prompt radius are
+    omitted consistently with the previous packet solver. >=2 runs per packet
+    in either case and retains the supplied finite L/M/frequency RTE pack and
+    its radial window. The caller must select receivers independently and
+    label uncomputed OMs.
     """
     from .muon_packets import partition_muon, support_sphere
     from .joint_source import compile_joint_source
@@ -405,7 +412,7 @@ def transport_joint_muon(kernel,source,ancestry,*,preview,primary_first_store,
                          primary_ge2_store,ge2_store,
                          config=None,primary_options=None,screen_config=None,progress=None,
                          time_origin_ns=None,selection_extra_charge=None,ge2_fold_directory=None,
-                         direct=None):
+                         direct=None,direct_metadata=None):
     """Compose all orders and all source families on independently selected OMs.
 
     The empirical preview/sentinels/reopening controller is shared with the
@@ -418,8 +425,15 @@ def transport_joint_muon(kernel,source,ancestry,*,preview,primary_first_store,
     of other sources of the event to every threshold decision (see
     :func:`lighthit.muon.adaptive_screen.adaptive_candidates`). The returned
     ``active`` then refers to the event sum; bins exist for every evaluated OM.
-    ``direct`` (charge, bins) on ``time_origin_ns`` replaces order 0 (a
-    streamed muon: the direct ring filled while the steps were made).
+    ``direct`` (charge, bins) on ``time_origin_ns`` replaces order 0: a
+    streamed muon's direct ring filled while the steps were made, or the
+    direct ring of stored steps before their families went into emission
+    cells. ``direct_metadata`` says which (``metadata['ballistic']``); without
+    it a supplied order 0 is labelled as streamed.
+
+    Secondary order 1 runs per packet or per axial piece by
+    ``config.first_source`` (:func:`secondary_joint_transport`);
+    ``metadata['source_representation']`` names the choice.
     """
     from copy import copy
     from dataclasses import asdict
@@ -458,7 +472,8 @@ def transport_joint_muon(kernel,source,ancestry,*,preview,primary_first_store,
         q,bins=np.asarray(direct[0],float),np.asarray(direct[1],float)
         if q.shape!=(n,) or bins.shape!=(n,len(kernel.config.relative_time_edges_ns)-1):
             raise ValueError('the supplied order 0 needs one charge and one bin row per OM')
-        ring=dict(method='direct ring filled while the steps were made (streamed)')
+        ring=(dict(method='direct ring filled while the steps were made (streamed)')
+              if direct_metadata is None else dict(direct_metadata))
     else:
         q,bins,ring=direct_ring(kernel,elements,origins,kernel.config.relative_time_edges_ns)
     ballistic=SimpleNamespace(charge_pe=q,bins_pe=bins,metadata=ring)
@@ -518,7 +533,11 @@ def transport_joint_muon(kernel,source,ancestry,*,preview,primary_first_store,
         inactive_scattered_estimate='first-entry cone fluence with arrival-direction moments',
         prompt_order1_level=np.where(evaluated,2,1).tolist(),
         computed_orders=[0,1,'>=2'],ge2_backend=config.ge2_backend,
-        source_representation=('original grouped secondary Q1; joint harmonic bins for >=2'
+        source_representation=((
+            'grouped secondary Q1 per packet' if config.first_source=='packets' else
+            'grouped secondary Q1 per shower or hadronic packet from first_axial_family_GeV '
+            'and per first_axial_m piece of the other secondary steps along the muon')
+            +'; joint harmonic bins for >=2 per packet'
             if config.ge2_backend=='joint' else
             'explicit local source representations, recorded separately by collision order'),
         primary_uid=config.primary_uid,
