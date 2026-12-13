@@ -28,22 +28,9 @@ def muon_kernel(kernel, data):
     and cache; otherwise a sibling kernel keeps its bins, threshold and other
     settings. The cache itself is never built here (policy 'require').
     """
-    from ..transport import TransportKernel
-    from pathlib import Path
-    config = kernel.config
-    settings=data.kernel_settings
-    if settings:config=replace(config,**settings)
-    same = (config.cache_directory is not None
-            and Path(config.cache_directory).expanduser().resolve() == Path(data.rte_cache).resolve()
-            and np.array_equal(np.asarray(config.omega_per_ns), FREQUENCIES_PER_NS)
-            and config.readout_omega_per_ns is not None
-            and np.array_equal(np.asarray(config.readout_omega_per_ns), READOUT_PER_NS))
-    if same and not settings:
-        return kernel
-    return TransportKernel(kernel.medium, kernel.detector,
-                           replace(config, omega_per_ns=FREQUENCIES_PER_NS,
-                                   readout_omega_per_ns=READOUT_PER_NS,
-                                   cache_directory=data.rte_cache, cache_policy='require'))
+    from ..transport import kernel_on_prepared_cache
+    return kernel_on_prepared_cache(kernel, data.kernel_settings, cache_directory=data.rte_cache,
+                                    omega_per_ns=FREQUENCIES_PER_NS, readout_omega_per_ns=READOUT_PER_NS)
 
 
 def route_config():
@@ -185,7 +172,7 @@ class MuonTransport:
             kernel.config = replace(kernel.config, threshold_pe=0.)
             if streamed is not None:
                 streamed = streamed.restricted(receivers)
-        direct = None
+        direct = direct_metadata = None
         if streamed is not None:
             # order 0 and the clock were filled while the steps were made
             if time_origin_ns is None:
@@ -197,6 +184,10 @@ class MuonTransport:
         if streamed is None and self.cells is not None:
             source, ancestry, time_origin_ns, direct, cell_info = self._stored_cells(
                 kernel, source, ancestry, primary_uid, time_origin_ns)
+            if direct is not None:
+                direct, ring = direct[:2], direct[2]
+                direct_metadata = dict(ring, steps='stored steps, before their families went into '
+                                                   'emission cells')
         preview = independent_preview(kernel, source, tables['preview'], primary_uid=primary_uid,
             proposal=tables.get('preview_proposal'))
         config = replace(self.config, primary_uid=int(primary_uid))
@@ -206,6 +197,7 @@ class MuonTransport:
             primary_first_store=tables['first'], primary_ge2_store=tables['ge2'],
             ge2_store=tables['ge2_store'], config=config, screen_config=self.screen,
             progress=progress, ge2_fold_directory=self.data.ge2_band_fold, direct=direct,
+            direct_metadata=direct_metadata,
             primary_options=dict(ge2_beta_atlas=tables['ge2_beta'],
                                  first_beta_atlas=tables['first_beta'],
                                  first_time_beta_atlas=tables.get('first_time_beta'),
@@ -228,7 +220,8 @@ class MuonTransport:
 
     def _stored_cells(self, kernel, source, ancestry, primary_uid, time_origin_ns):
         """Stored steps: (source, ancestry, clock, order 0, information) with
-        the families in cells, or the steps unchanged when cells do not apply."""
+        the families in cells, or the steps unchanged when cells do not apply.
+        Order 0 is (charge, bins, metadata) of the direct ring on the steps."""
         from ..basis_response import earliest_element_arrival
         from ..direct_ring import direct_ring, ring_unavailable
         from ..streamed import muon_cells
@@ -250,8 +243,8 @@ class MuonTransport:
                 np.ascontiguousarray(kernel.detector.positions_m), steps.start_m, steps.direction,
                 steps.length_m, steps.start_ns, float(np.min(sample['group_index'])))
         origins = np.asarray(time_origin_ns, float)
-        q, bins, _ = direct_ring(kernel, steps, origins, kernel.config.relative_time_edges_ns)
-        return elements, table, origins, (q, bins), dict(info, used=True)
+        q, bins, ring = direct_ring(kernel, steps, origins, kernel.config.relative_time_edges_ns)
+        return elements, table, origins, (q, bins, ring), dict(info, used=True)
 
 
 def transport_muon(kernel, source, ancestry, *, primary_uid=0, data=None, progress=None):

@@ -124,21 +124,9 @@ def shower_kernel(kernel, data):
     The given kernel is reused when it already matches; otherwise a sibling
     keeps its medium, detector, bins and threshold (cache policy 'require').
     """
-    from ..transport import TransportKernel
-    config = kernel.config
-    settings=data.kernel_settings
-    if settings:config=replace(config,**settings)
-    same = (config.cache_directory is not None
-            and Path(config.cache_directory).expanduser().resolve() == Path(data.rte_cache).resolve()
-            and np.array_equal(np.asarray(config.omega_per_ns), FREQUENCIES_PER_NS)
-            and config.readout_omega_per_ns is not None
-            and np.array_equal(np.asarray(config.readout_omega_per_ns), READOUT_PER_NS))
-    if same and not settings:
-        return kernel
-    return TransportKernel(kernel.medium, kernel.detector,
-                           replace(config, omega_per_ns=FREQUENCIES_PER_NS,
-                                   readout_omega_per_ns=READOUT_PER_NS,
-                                   cache_directory=str(data.rte_cache), cache_policy="require"))
+    from ..transport import kernel_on_prepared_cache
+    return kernel_on_prepared_cache(kernel, data.kernel_settings, cache_directory=str(data.rte_cache),
+                                    omega_per_ns=FREQUENCIES_PER_NS, readout_omega_per_ns=READOUT_PER_NS)
 
 
 class ShowerTransport:
@@ -304,7 +292,6 @@ def transport_shower(kernel, source, *, config=None, store=None, fold=None, fold
     if elements.cone_model != "spectral":
         raise ValueError("the shower route requires spectral cones (cone_model='spectral')")
     wavelengths = np.asarray(kernel.wavelength.wavelength_nm, float)
-    weights = np.asarray(kernel.wavelength.weight_nm, float)
     sample = kernel.medium.sample(wavelengths)
     max_phase = float(np.max(sample["phase_index"]))
     valid = elements.beta * max_phase > 1

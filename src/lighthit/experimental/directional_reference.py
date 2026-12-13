@@ -59,17 +59,6 @@ def spherical_quadrature(polar_order=32, azimuth_count=None):
     return nodes, weights
 
 
-def _frame_from_axis(axis):
-    """An orthonormal frame whose third vector is ``axis``."""
-    axis = np.asarray(axis, float)
-    axis = axis / np.linalg.norm(axis, axis=-1, keepdims=True)
-    helper = np.where(np.abs(axis[..., 2:3]) > 0.9,
-                      np.array([1.0, 0.0, 0.0]), np.array([0.0, 0.0, 1.0]))
-    first = np.cross(helper, axis)
-    first = first / np.linalg.norm(first, axis=-1, keepdims=True)
-    return first, np.cross(axis, first), axis
-
-
 def khat_quadrature_response(medium, settings, omega_per_ns, source_moments,
                              displacement_m, look_direction, alpha, *,
                              acceptance_degree=None, polar_order=40,
@@ -190,7 +179,6 @@ def dense_angular_reference(medium, settings, omega_per_ns, source_moments,
     total = np.zeros(len(MOMENT_ORDERS), complex)
     free_diag = np.diag(d0 * np.ones(len(moments))).astype(complex)
     full_diag = np.diag(d0 - gamma).astype(complex)
-    identity = np.eye(len(moments))
     for index, node in enumerate(nodes):
         streaming = np.einsum("a,aij->ij", node, operator)
         phase = np.exp(1j * k * float(node @ displacement))

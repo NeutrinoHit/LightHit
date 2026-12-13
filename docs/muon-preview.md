@@ -130,6 +130,25 @@ exceeds a quarter of its estimate and the estimate plus four spreads
 reaches an eighth of the threshold. The preview with the real acceptance
 and orientation (`angular_preview`) is kept for the OMs left out.
 
+The lookups (`preview.screen_points`, `angular_preview.angular_points`) run
+over the OMs in parallel, in `numba.get_num_threads()` blocks of OMs; each
+OM sums its groups in their order on one thread, so the result is the same
+bit for bit on any number of threads
+(`tests/test_angular_preview.py::test_lookups_are_the_same_on_one_thread_and_on_all`).
+The three lookups of the route (the atlas, the selection-only proposal atlas
+and the lookup with the OM orientation) on the golden muons
+(`NUMBA_NUM_THREADS=4 LIGHTHIT_DATA=... PYTHONPATH=src:experiments python
+scripts/muon_preview/preview_threads.py`, stored in
+`scripts/muon_preview/preview_threads.txt`):
+
+| muon | group-OM pairs per lookup | 1 thread, s | 4 threads, s | speed-up |
+|---|---|---|---|---|
+| 1 TeV | 68 513 760 | 8.07 | 2.15 | 3.76 |
+| 300 GeV | 48 790 080 | 7.00 | 2.06 | 3.40 |
+
+Times are the three lookups together, median of three calls, measured on
+2026-12-13 with other jobs running on the machine.
+
 ### Selection (`adaptive_screen`)
 
 The OMs with $Q^{(0)} + m P \ge T$ (step 1), the forced ones and one

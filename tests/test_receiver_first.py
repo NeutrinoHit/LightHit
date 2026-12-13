@@ -178,9 +178,12 @@ def test_azimuth_integrals_match_direct_quadrature_on_both_branches(gap, b):
     # also on both sides of the switch SERIES_ETA_LIMIT
     from scipy.integrate import quad
     from lighthit._receiver_first_numba import hg_azimuth_integrals
+    # |J_k| <= J_0 (|cos^k| <= 1), and J_1 nearly cancels for small |b|: the reference asks for
+    # an absolute error 1e-14 J_0, ten times below the tolerance checked, so that quad converges
     a = gap + abs(b)
+    j0 = quad(lambda phi: (a - b*np.cos(phi))**-1.5, 0., np.pi, epsabs=0., epsrel=1e-13, limit=200)[0]
     expected = [quad(lambda phi: np.cos(phi)**k / (a - b*np.cos(phi))**1.5, 0., np.pi,
-                     epsabs=0., epsrel=1e-13, limit=200)[0] for k in range(4)]
+                     epsabs=1e-14*j0, epsrel=1e-13, limit=200)[0] for k in range(4)]
     np.testing.assert_allclose(hg_azimuth_integrals(gap, b), expected, rtol=0., atol=1e-13*max(expected))
 
 

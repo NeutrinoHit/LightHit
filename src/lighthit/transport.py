@@ -236,29 +236,30 @@ class detail_threshold:
         return response
 
 
-@dataclass
-class TransportResponse:
-    """Detector response already folded over wavelength and OM efficiency."""
-    detector: DetectorArray
-    omega_per_ns: np.ndarray
-    relative_time_edges_ns: np.ndarray
-    spectrum_pe: np.ndarray
-    components_pe: np.ndarray
+class OrderSums:
+    """Charge and bins of a response summed over its orders 0, 1 and >=2.
+
+    Shared by :class:`TransportResponse` and :class:`HybridTransportResponse`:
+    both store ``charge_components_pe`` (OMs, 3) and ``components_pe``
+    (OMs, bins, 3) with the orders on the last axis.
+    """
     charge_components_pe: np.ndarray
+    components_pe: np.ndarray
     time_origin_ns: np.ndarray
+    relative_time_edges_ns: np.ndarray
     active: np.ndarray
-    method: str
-    metadata: dict
 
     @property
-    def charge_pe(self):
+    def charge_pe(self) -> np.ndarray:
+        """Charge of every OM summed over the orders, pe."""
         return self.charge_components_pe.sum(axis=1)
 
     @property
-    def bins_pe(self):
+    def bins_pe(self) -> np.ndarray:
+        """Bins of every OM summed over the orders, pe."""
         return self.components_pe.sum(axis=2)
 
-    def select(self, component="all"):
+    def select(self, component: int | str = "all") -> TransportComponent:
         """Select 0, 1, >=2, 0+1 or all from an already computed response.
 
         Selection is exact arithmetic on stored components, not a faster
@@ -274,6 +275,21 @@ class TransportResponse:
         return TransportComponent(charge, bins, self.time_origin_ns,
                                   self.relative_time_edges_ns, self.active)
 
+
+@dataclass
+class TransportResponse(OrderSums):
+    """Detector response already folded over wavelength and OM efficiency."""
+    detector: DetectorArray
+    omega_per_ns: np.ndarray
+    relative_time_edges_ns: np.ndarray
+    spectrum_pe: np.ndarray
+    components_pe: np.ndarray
+    charge_components_pe: np.ndarray
+    time_origin_ns: np.ndarray
+    active: np.ndarray
+    method: str
+    metadata: dict
+
     def save(self, path):
         path = Path(path); path.parent.mkdir(parents=True, exist_ok=True)
         np.savez_compressed(
@@ -287,7 +303,7 @@ class TransportResponse:
 
 
 @dataclass
-class HybridTransportResponse:
+class HybridTransportResponse(OrderSums):
     """Physical-time orders 0+1 and frequency-domain order >=2.
 
     Only the >=2 spectrum is available.  Keeping it separate prevents the
@@ -304,25 +320,6 @@ class HybridTransportResponse:
     method: str
     metadata: dict
     computed_orders: tuple = (0, 1, 2)
-
-    @property
-    def charge_pe(self):
-        return self.charge_components_pe.sum(axis=1)
-
-    @property
-    def bins_pe(self):
-        return self.components_pe.sum(axis=2)
-
-    def select(self, component="all"):
-        choices = {0: (0,), 1: (1,), 2: (2,), "0": (0,), "1": (1,),
-                   ">=2": (2,), "0+1": (0, 1), "all": (0, 1, 2)}
-        if component not in choices:
-            raise ValueError("component must be 0, 1, >=2, 0+1 or all")
-        selected = choices[component]
-        return TransportComponent(
-            self.charge_components_pe[:, selected].sum(axis=1),
-            self.components_pe[:, :, selected].sum(axis=2),
-            self.time_origin_ns, self.relative_time_edges_ns, self.active)
 
     def save(self, path):
         path = Path(path)
@@ -808,6 +805,58 @@ class TransportKernel:
                         "SpectralLightElements or CherenkovTrack")
 
 
+def kernel_on_prepared_cache(kernel: TransportKernel, settings: dict | None, *, cache_directory,
+                             omega_per_ns: np.ndarray, readout_omega_per_ns: np.ndarray) -> TransportKernel:
+    """The kernel of a route on its prepared RTE cache and frequency grids.
+
+    The route's ``settings`` (``kernel_settings`` of its data manifest)
+    replace fields of the kernel's configuration. The given kernel is
+    returned when there are no settings and it already reads
+    ``cache_directory`` with both frequency grids; otherwise a sibling
+    keeps its medium, detector, bins, threshold and other settings, on that
+    cache with the policy ``"require"`` (the cache is never built here).
+
+    Parameters
+    ----------
+    kernel : TransportKernel
+    settings : dict or None
+        Configuration fields of the route.
+    cache_directory : str or Path
+        The prepared RTE cache; its type is kept in the configuration.
+    omega_per_ns, readout_omega_per_ns : arrays
+        The frequency grids of the tables and of the readout, rad/ns.
+
+    Returns
+    -------
+    TransportKernel
+
+    Example
+    -------
+    >>> from lighthit.direct_ring import example_kernel
+    >>> grid = np.linspace(0.0, 1.2, 65)
+    >>> sibling = kernel_on_prepared_cache(example_kernel([[3.0, 0.0, 0.0]]), None, cache_directory="rte",
+    ...                                    omega_per_ns=grid, readout_omega_per_ns=grid)
+    >>> sibling.config.cache_policy
+    'require'
+    >>> kernel_on_prepared_cache(sibling, None, cache_directory="rte", omega_per_ns=grid,
+    ...                          readout_omega_per_ns=grid) is sibling
+    True
+    """
+    config = kernel.config
+    if settings:
+        config = replace(config, **settings)
+    same = (config.cache_directory is not None
+            and Path(config.cache_directory).expanduser().resolve() == Path(cache_directory).resolve()
+            and np.array_equal(np.asarray(config.omega_per_ns), omega_per_ns)
+            and config.readout_omega_per_ns is not None
+            and np.array_equal(np.asarray(config.readout_omega_per_ns), readout_omega_per_ns))
+    if same and not settings:
+        return kernel
+    return TransportKernel(kernel.medium, kernel.detector,
+                           replace(config, omega_per_ns=omega_per_ns, readout_omega_per_ns=readout_omega_per_ns,
+                                   cache_directory=cache_directory, cache_policy="require"))
+
+
 __all__ = ["KernelConfig", "CacheProgress", "CacheBuildEntry",
            "CacheBuildReport", "TransportComponent", "TransportResponse",
-           "TransportKernel"]
+           "TransportKernel", "kernel_on_prepared_cache"]

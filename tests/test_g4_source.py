@@ -200,6 +200,37 @@ def test_the_radiating_fraction_is_where_gamma_reaches_the_threshold():
     assert lorentz_factor(np.array([0.6]))[0] == pytest.approx(1.25, rel=1e-15)
 
 
+def test_the_radiating_fraction_of_rising_and_flat_steps():
+    # gamma linear in the path: the share above the threshold, f = (max - th) / (max - min)
+    gamma_threshold = 2.0
+    before = np.array([3.0, 1.0, 1.5, 2.5, 2.0, 2.0, 2.0, 1.0, 3.0, 2.0, 2.5])
+    after = np.array([1.0, 3.0, 2.5, 1.5, 2.0, 2.5, 1.0, 2.0, 2.0, 3.0, 2.5])
+    expected = [0.5, 0.5, 0.5, 0.5, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 1.0]
+    assert radiating_fraction(before, after, gamma_threshold).tolist() == expected
+    # the fraction does not depend on the direction in which gamma runs
+    rng = np.random.default_rng(5)
+    gamma0, gamma1 = rng.uniform(1.0, 4.0, size=(2, 1000))
+    np.testing.assert_array_equal(radiating_fraction(gamma0, gamma1, gamma_threshold),
+                                  radiating_fraction(gamma1, gamma0, gamma_threshold))
+
+
+def test_a_rising_step_has_the_light_of_the_same_step_run_backwards():
+    n = 1.35
+    beta0 = np.array([0.70, 0.73, 0.95])
+    beta1 = np.array([0.80, 0.99, 0.97])
+    path = np.array([0.002, 0.001, 0.003])
+    rising = step_light(beta_before=beta0, beta_after=beta1, true_path_m=path, phase_index=n)
+    slowing = step_light(beta_before=beta1, beta_after=beta0, true_path_m=path, phase_index=n)
+    np.testing.assert_array_equal(rising.path_m, slowing.path_m)
+    np.testing.assert_array_equal(rising.mean_inverse_beta2, slowing.mean_inverse_beta2)
+    # the radiating part of the first step runs from the threshold up to gamma_1:
+    # <1/beta^2> = 1 + [ln((g - 1)/(g + 1))/2] / (g_1 - g_th) between g_th and g_1
+    g_th = 1 / np.sqrt(1 - 1 / n ** 2)
+    g1 = lorentz_factor(beta1[:1])[0]
+    closed = 1 + 0.5 * (np.log((g1 - 1) / (g1 + 1)) - np.log((g_th - 1) / (g_th + 1))) / (g1 - g_th)
+    assert rising.mean_inverse_beta2[0] == pytest.approx(closed, rel=1e-12)
+
+
 def test_the_spread_vanishes_for_a_straight_step_and_follows_its_formula():
     assert np.isinf(STEP_SPREAD.kappa(np.array([1.0, 1.2]))).all()
     u = np.array([1e-4, 0.0055, 0.02, 0.055, 0.3])
