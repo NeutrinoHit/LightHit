@@ -626,6 +626,16 @@ def cone_moments(source: SpectralLightElements, nodes: ChordNodes, cells: JointC
     -------
     ConeMoments
 
+    Notes
+    -----
+    :math:`\beta`, :math:`C_0`, :math:`C_2` and the node weights of a block
+    are taken once per block, outside the loop over bands. With
+    :func:`compile_joint_source` on the 2349-step packet at 32 bands:
+    36.3 and 37.7 ms against 38.0 and 37.2 ms when they were taken per band
+    (chunk 4096; 44.2 and 44.3 against 45.1 and 47.7 ms at 512), same bytes,
+    two alternating pairs (``NUMBA_NUM_THREADS=1 python
+    scripts/time_joint_source.py --chunk 512 4096``, 2026-12-13).
+
     Example
     -------
     One step of the muon of the example event, 2 m at :math:`\beta = 1`,
@@ -662,14 +672,15 @@ def cone_moments(source: SpectralLightElements, nodes: ChordNodes, cells: JointC
                                         layout.recurrence_a, layout.recurrence_b, max_m)
         cones = np.empty((bands, hi - lo))
         light = np.empty_like(cones)
+        beta = source.beta[take]
+        c0, c2 = source.coefficient0[take], source.coefficient2[take]
+        weight = nodes.weight[lo:hi]
         for band, (wavelength, index) in enumerate(zip(wavelength_nm, phase_index)):
             # x_b = 1/(beta n_b) and S_b above the threshold beta n_b > 1
-            beta = source.beta[take]
             active = beta * index > 1
             cones[band] = np.where(active, 1 / (beta * index), 1.)
-            band_light = np.where(active, np.maximum(0., source.coefficient0[take]
-                                                     + source.coefficient2[take] / index ** 2), 0.)
-            band_light *= nodes.weight[lo:hi] / wavelength ** 2
+            band_light = np.where(active, np.maximum(0., c0 + c2 / index ** 2), 0.)
+            band_light *= weight / wavelength ** 2
             light[band] = band_light
         accumulate_cone_moments(harmonics, cones, light, np.ascontiguousarray(cells.cell[lo:hi]), starts,
                                 angular, photons)

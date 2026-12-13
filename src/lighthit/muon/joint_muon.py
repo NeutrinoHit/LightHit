@@ -173,10 +173,10 @@ def secondary_joint_transport(kernel, source, ancestry, receiver_indices, *,
     fold_points=0
     scale=wave.weight_nm[:,None]*np.asarray(kernel.detector.spectral_weight(wave.wavelength_nm))[:,None]*area[None,:]
     edges=np.asarray(kernel.config.relative_time_edges_ns)
-    q1=np.zeros(len(ids));b1=np.zeros((len(ids),len(edges)-1));s2=np.zeros((len(omega),len(ids)),complex)
+    s2=np.zeros((len(omega),len(ids)),complex)
     packets=partition_muon(source,ancestry,primary_uid=config.primary_uid)
     cpu,wall=process_time(),perf_counter();details=[]
-    first_metadata=None;first_rows={}
+    first_rows={}
     from .secondary_first import evaluate_secondary_first
     from .muon_packets import axial_packets
     one=config.first_source=='axial'
@@ -198,6 +198,10 @@ def secondary_joint_transport(kernel, source, ancestry, receiver_indices, *,
             ge2_store,bundle,sample,wave,config)
     ge2_batch,ge2_batch_count,ge2_batch_cpu=[],0,0.
     fold_batch,fold_batch_count=[],0
+    if fold is not None:
+        # residual of the fold against beta, for np.interp in increasing beta
+        fold_order=np.argsort(fold.residual_beta)
+        fold_beta,fold_residual=fold.residual_beta[fold_order],fold.residual[fold_order]
     def flush_ge2():
         """Apply the collected packets to all OMs in one batched call."""
         nonlocal ge2_batch,ge2_batch_count,ge2_batch_cpu
@@ -238,8 +242,7 @@ def secondary_joint_transport(kernel, source, ancestry, receiver_indices, *,
             target=target[ge2_keep[number][target]]
         if len(target) and fold is not None and np.any(part.beta*sample['phase_index'].max()>1):
             # foldable elements go to the node bands; the rest stays below
-            order=np.argsort(fold.residual_beta)
-            good=np.interp(part.beta,fold.residual_beta[order],fold.residual[order])<=config.ge2_fold_tolerance
+            good=np.interp(part.beta,fold_beta,fold_residual)<=config.ge2_fold_tolerance
             if np.any(good):
                 t=process_time()
                 frame=AxisFrame.of(part.field(0,phase_index=float(sample['phase_index'].max())))
