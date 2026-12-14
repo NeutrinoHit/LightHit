@@ -630,3 +630,77 @@ def test_the_table_key_ignores_labels_backend_and_om_positions(tmp_path):
                    lh.TransportKernel(spectral_medium(), other_detector, base.config),
                    directional_kernel(tmp_path, angular_backend="numba")):
         assert kernel.directional_cache_key(wave) == key
+
+
+def small_settings():
+    return SolverSettings(scattering_degree=4, spatial_degree=3, k_max_per_m=1.0,
+                          k_panel_per_m=0.25, k_order=4)
+
+
+def test_a_medium_without_scattering_gives_a_zero_table():
+    """Limit mu_s -> 0: both scattered orders vanish and steps 2 to 5 are skipped."""
+    clear = Medium(0.02, 0.0, 0.9, 1.35, 450.0, "clear")
+    cache = DirectionalCache.build(clear, small_settings(),
+                                   CacheGrid.geometric(2.0, 20.0, n_radii=4, omega_per_ns=[0.0, 0.2]),
+                                   acceptance_degree=1)
+    assert not cache.coefficients.any()
+    assert cache.timings_s["bessel_block_bytes"] == 0
+
+
+def test_bessel_blocks_on_disk_give_the_table_of_blocks_in_memory(tmp_path):
+    """The block size fixes only where the weights live, not the table."""
+    grid = CacheGrid.geometric(2.0, 20.0, n_radii=5, omega_per_ns=[0.0])
+    whole = DirectionalCache.build(medium(), small_settings(), grid, acceptance_degree=1)
+    split = DirectionalCache.build(medium(), small_settings(), grid, acceptance_degree=1,
+                                   radius_chunk=2, scratch_dir=tmp_path)
+    assert whole.timings_s["temporary_disk_bytes"] == 0
+    assert split.timings_s["temporary_disk_bytes"] > 0
+    assert np.array_equal(whole.coefficients, split.coefficients)
+
+
+def test_the_build_report_names_the_steps_and_the_sizes():
+    grid = CacheGrid.geometric(2.0, 20.0, n_radii=4, omega_per_ns=[0.0])
+    report = DirectionalCache.build(medium(), small_settings(), grid, 1).timings_s
+    for step in ("spatial_weights", "angular_solve", "contraction"):
+        assert 0.0 <= report[step] <= report["total"]
+    assert report["radii"] == 4 and report["frequencies"] == 1
+    assert report["output_bytes"] == 1 * 4 * 4 * 3 * 2 * 16
+
+
+def test_om_pair_weights_put_both_signs_of_mu_in_their_columns():
+    """t_(l lam |mu|) is shared by +mu and -mu; Y_(lam mu) is column lam^2 + lam + mu."""
+    table = CouplingTable.build(source_degree=1, acceptance_degree=1)
+    coefficients = np.arange(1 * 2 * 2 * table.pairs * 2, dtype=complex).reshape(
+        1, 2, 2, table.pairs, 2) + 1.0
+    harmonics = np.arange(2 * 4, dtype=float).reshape(2, 4) + 1.0
+    alpha_pair = np.array([2.0, 3.0, 3.0])
+    weight = lh.directional.om_pair_weights(coefficients, harmonics, alpha_pair, table=table)
+    assert weight.shape == (1, 2, 2, 3, 2)
+    # pair 2 is (lam, mu) = (1, 1): columns mu = +1 (index 2) and -1 (index 0)
+    assert np.allclose(weight[:, :, :, 2], 3.0 * harmonics[:, 3][None, :, None, None]
+                       * coefficients[:, :, :, 2])
+    assert np.allclose(weight[:, :, :, 0], 3.0 * harmonics[:, 1][None, :, None, None]
+                       * coefficients[:, :, :, 2])
+    # pair 1 is (1, 0): column mu = 0 (index 1)
+    assert np.allclose(weight[:, :, :, 1], 3.0 * harmonics[:, 2][None, :, None, None]
+                       * coefficients[:, :, :, 1]
+                       + 2.0 * harmonics[:, 0][None, :, None, None] * coefficients[:, :, :, 0])
+
+
+def test_response_inputs_are_checked_with_clear_messages():
+    from types import SimpleNamespace
+    grid = CacheGrid.geometric(2.0, 20.0, n_radii=4, omega_per_ns=[0.0])
+    cache = DirectionalCache.build(medium(), small_settings(), grid, 0)
+    source = SimpleNamespace(degree=3, channels=np.zeros((1, 1, 1)))
+    good = dict(receivers_m=[[5.0, 0.0, 0.0]], look_directions=[[0.0, 0.0, 1.0]], alpha=[1.0],
+                source_omega_per_ns=[0.0], frequency_indices=None, cell_chunk=4)
+    inputs = lh.directional.check_response_inputs(cache, source, **good)
+    assert inputs.frequency_indices.tolist() == [0]
+    for change, message in (
+            (dict(look_directions=[[0.0, 0.0, 2.0]]), "unit vectors"),
+            (dict(receivers_m=[[1.0, 2.0]]), "receivers"),
+            (dict(cell_chunk=0), "cell_chunk"),
+            (dict(alpha=[]), "alpha"),
+            (dict(source_omega_per_ns=[0.5]), "frequency grids")):
+        with pytest.raises(ValueError, match=message):
+            lh.directional.check_response_inputs(cache, source, **{**good, **change})
