@@ -142,3 +142,122 @@ def test_segment_cone_quadrature_preserves_mass_at_glass_grazing():
     np.testing.assert_allclose(np.linalg.norm(rays.directions,axis=1),1.,atol=1e-14)
     hit=rays.angles<np.arcsin(.216/rays.radii)
     assert hit.any() and (~hit).any()
+
+
+# ---------------------------------------------------------------------------
+# Steps of the readable and the compiled reading of the geometry
+# ---------------------------------------------------------------------------
+
+def test_end_slope_is_zero_against_the_secant_and_limited_to_three_secants():
+    from lighthit._receiver_geometry_lookup import end_slope
+    # equal panels, secants 1 and 1: the three-point value (3 * 1 - 1 * 1) / 2 = 1
+    assert end_slope(h_near=1., h_far=1., delta_near=1., delta_far=1.) == 1.
+    # the three-point value (3 - 10) / 2 < 0 points against the secant 1
+    assert end_slope(h_near=1., h_far=1., delta_near=1., delta_far=10.) == 0.
+    # secants change sign and (3 + 10) / 2 = 6.5 exceeds 3 * 1
+    assert end_slope(h_near=1., h_far=1., delta_near=1., delta_far=-10.) == 3.
+
+
+def test_look_weights_equal_the_acceptance_averaged_over_the_pencil_azimuth():
+    """Points in pairs d_y = +-sqrt(1 - d_x^2 - d_z^2): the odd powers of d_y cancel exactly."""
+    from lighthit._receiver_geometry_lookup import look_weights
+    from lighthit.receiver_first import MOMENT_POWERS
+    rng = np.random.default_rng(7)
+    look = rng.normal(size=3)
+    look /= np.linalg.norm(look)
+    basis_x = np.array([1., 0., 0.])
+    direction = np.array([0., 0., 1.])
+    # the look in the frame of the pencil: x = look . basis_x, z = look . direction
+    polynomial = np.array([.7, -.3, .5, .2])
+    weights = look_weights(look=look, basis_x=basis_x, direction=direction, polynomial=polynomial, weight=1.5)
+    for d_x, d_z in [(.3, .5), (-.6, .2), (.1, -.8)]:
+        d_y = np.sqrt(1 - d_x ** 2 - d_z ** 2)
+        eta = [look @ np.array([d_x, sign * d_y, d_z]) for sign in (1, -1)]
+        acceptance = 1.5 * np.mean([np.polynomial.polynomial.polyval(e, polynomial) for e in eta])
+        monomials = [d_x ** i * d_z ** j for i, j in MOMENT_POWERS]
+        assert weights @ np.array(monomials) == pytest.approx(acceptance, rel=1e-13)
+
+
+def test_numpy_and_compiled_tail_bounds_agree_and_a_hit_has_none():
+    from lighthit._receiver_geometry_lookup import unit_tail_bound
+    from lighthit.receiver_geometry import tail_bound
+    R, g = .216, .7
+    miss = tail_bound(r_m=3., theta=1., R=R, g=g, scattering_per_m=.02, extinction_per_m=.1, path_end_m=40.)
+    compiled = unit_tail_bound(weight=1., g=g, R=R, scattering=.02, extinction=.1, path_end=40.)
+    assert miss == pytest.approx(compiled, rel=1e-14)
+    # the bound is mu_s 2 pi p_max exp(-mu_t R S_end) / R with p_max = (1 + g) / (4 pi (1 - g)^2)
+    p_max = (1 + g) / (4 * np.pi * (1 - g) ** 2)
+    assert miss == pytest.approx(.02 * 2 * np.pi * p_max * np.exp(-.1 * 40.) / R, rel=1e-14)
+    assert tail_bound(r_m=3., theta=.01, R=R, g=g, scattering_per_m=.02, extinction_per_m=.1, path_end_m=40.) == 0.
+
+
+def test_entry_path_from_the_angle_and_from_the_cosine_agree_and_solve_the_sphere_equation():
+    from lighthit.receiver_geometry import entry_path, row_entry_path
+    rho, theta = 5., .1
+    entry = entry_path(rho, theta)
+    assert row_entry_path(rho, np.cos(theta)) == pytest.approx(entry, rel=1e-13)
+    # the point at the path S_e is on the unit sphere: |rho e_z - S_e d|^2 = 1
+    point = np.array([-entry * np.sin(theta), 0., rho - entry * np.cos(theta)])
+    assert np.linalg.norm(point) == pytest.approx(1., rel=1e-12)
+
+
+def test_path_end_is_the_tangent_for_a_hit_and_rho_plus_excess_for_a_miss():
+    from lighthit.receiver_geometry import path_end
+    assert path_end(5., True, 50.) == pytest.approx(np.sqrt(24.))
+    assert path_end(5., False, 50.) == 55.
+
+
+def test_coincident_nodes_keep_the_last_value_and_the_first_node_its_own():
+    from lighthit._receiver_geometry_lookup import merge_coincident_nodes as compiled_merge
+    from lighthit.receiver_geometry import GeometryProfile, merge_coincident_nodes
+    path = np.array([0., 0., 1., 1., 1., 2.])
+    values = np.array([1., 2., 3., 4., 5., 6.])
+    merged = merge_coincident_nodes(GeometryProfile(path_m=path, cumulative_m_inv=values[:, None]))
+    kept = compiled_merge(path.copy(), values.copy(), len(path))
+    expected_path = [0., 1., 2.]
+    expected_values = [1., 5., 6.]   # the first node keeps 1, not 2
+    assert merged.path_m.tolist() == expected_path
+    assert merged.cumulative_m_inv[:, 0].tolist() == expected_values
+    assert kept == 3
+
+
+def test_a_pencil_outside_the_radial_rows_is_refused(geometry):
+    R = .216
+    angle, clock, spread = np.array([.3]), np.array([0.]), np.array([0.])
+    moments = np.zeros((1, 2, 10))
+    tables = dict(mut=np.array([.1]), mus=np.array([.02]), speed=np.array([.22]), s0w=np.array([1.]),
+                  s2w=np.array([0.]))
+    for r in (.9 * R, 100 * R):
+        with pytest.raises(ValueError, match='outside receiver geometry atlas'):
+            geometry.sum_groups(np.array([r]), angle, clock, spread, moments, surface=SphereSurface(R), tables=tables)
+        with pytest.raises(ValueError, match='outside unit-sphere atlas'):
+            geometry.profile(r, .3, SphereSurface(R))
+
+
+def test_toy_geometry_without_attenuation_gives_the_total_of_the_last_row():
+    """Rows 0 below the end and 1 at the end: the charge is mu_s c_0 / (rho R)."""
+    from lighthit._receiver_geometry_lookup import sum_geometry_groups
+    moments = np.zeros((1, 2, 10))
+    moments[0, 0, 0] = 3.
+    result = sum_geometry_groups(radii=np.array([11.]), angles=np.array([2.]), clocks=np.zeros(1),
+        spreads=np.zeros(1), moments=moments, edges=np.zeros(0), R=1., g=0.,
+        log_radii=np.log(np.array([10., 12.])), maximum=float(np.arcsinh(62.)), max_excess=50.,
+        hit_cdf=np.zeros((2, 3, 5, 10)), hit_total=np.zeros((2, 3, 10)), hit_entry=np.zeros((2, 3, 10)),
+        miss_cdf=np.zeros((2, 3, 5, 10)), miss_total=np.ones((2, 3, 10)), extinction_per_m=np.zeros(1),
+        scattering_per_m=np.array([.02]), speed_m_per_ns=np.array([.22]), weight_field0=np.ones(1),
+        weight_field2=np.zeros(1))
+    assert result.charge == pytest.approx(.02 * 3. / 11., rel=1e-12)
+    assert result.tail_bound == pytest.approx(3. * .02 / 2., rel=1e-12)
+
+
+def test_geometry_rejects_each_invalid_input_with_its_own_message():
+    config = ReceiverGeometryConfig(hit_nodes=3, miss_nodes=3, path_grid_nodes=9, path_nodes=8)
+    options = dict(radii_unit=np.array([10., 12.]), g=.5, max_excess_unit=50., config=config)
+    with pytest.raises(ValueError, match='radii'):
+        ReceiverGeometry.build(**dict(options, radii_unit=np.array([.5, 12.])))
+    with pytest.raises(ValueError, match='asymmetry'):
+        ReceiverGeometry.build(**dict(options, g=1.))
+    with pytest.raises(ValueError, match='excess'):
+        ReceiverGeometry.build(**dict(options, max_excess_unit=0.))
+    with pytest.raises(ValueError, match='too short'):
+        ReceiverGeometry.build(**options, path_u_max=1.)

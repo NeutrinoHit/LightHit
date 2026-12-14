@@ -27,15 +27,19 @@ symbol                     name in the code                     unit
 :math:`D(S)`               :math:`\rho F(S)`, stored            1
 :math:`S_k`                :math:`\rho - 1 + w\sinh u_k`,       glass radii
                            path grid
-:math:`w`                  path scale                           glass radii
-                           (:func:`lighthit._receiver_geometry_lookup.unit_path_width`)
+:math:`w`                  path scale, :func:`geometry_path_width`  glass radii
+                           (compiled twin:
+                           :func:`lighthit._receiver_geometry_lookup.unit_path_width`)
 :math:`u_{max}`            ``path_u_max``                       1
 :math:`\epsilon_{max}`     ``max_excess_unit``, longest         glass radii
                            excess path of a missing pencil
 :math:`S_e`                path to the glass entry of a         glass radii
                            hitting pencil
 :math:`S_{end}`            :math:`\sqrt{\rho^2 - 1}` (hit),     glass radii
-                           :math:`\rho + \epsilon_{max}` (miss)
+                           :math:`\rho + \epsilon_{max}` (miss),
+                           :func:`path_end`
+:math:`R S_{end}`          the path in metres, where              m
+                           :math:`\mu_t` acts
 =========================  ===================================  ==================
 
 Method
@@ -49,7 +53,16 @@ angular row :math:`x_j` of each branch:
    end one float beyond the tangent, so that the tangent node is inside).
 3. **Path grid**: :math:`u_k` uniform on :math:`[0, u_{max}]`,
    :math:`u_{max} \ge \operatorname{asinh}(\rho_{max} + \epsilon_{max})`, so
-   that :math:`S_k` reaches :math:`S_{end}` for every row (:math:`w \ge 1`).
+   that :math:`S_k` reaches :math:`S_{end}` for every row (:math:`w \ge 1`),
+   with the path scale
+
+   .. math::
+       w = 1 + \frac\rho2|\sin\theta|\frac{1 - |g|}{1 + |g|}
+           + \frac\rho4(1 - \cos\theta)
+
+   (:func:`geometry_path_width`): the crossing of the glass, the path
+   beside the straight line that a scattering of the typical angle
+   :math:`1 - |g|` adds, and the detour of a pencil turned away from the OM.
 4. **Rows**: :math:`D(S_k)` from the PCHIP of :math:`F` (clipped to the
    profile), the total :math:`D(S_{end})` and, for a hitting pencil,
    :math:`D(S_e)`, :math:`S_e = \rho\cos\theta - \sqrt{1 - \rho^2\sin^2\theta}`,
@@ -62,13 +75,16 @@ Reading, for a pencil at :math:`r, \theta` and a glass radius :math:`R`
    (:func:`lighthit.receiver_first_rows.angular_coordinate`).
 6. **Profile**: :math:`D/\rho` at the nodes below :math:`S_{end}`, then the
    total, with :math:`S_e` inserted; in metres :math:`S R` and
-   :math:`F/R`. Nodes that coincide in metres keep the last value.
+   :math:`F/R`. Nodes that coincide in metres keep the last value, except
+   the first node of the profile, which keeps its own value
+   (:func:`merge_coincident_nodes`).
 7. **Fold** (:meth:`ReceiverGeometry.fold`): the PCHIP of the profile
    folded with :math:`\mu_t, \mu_s, v` of one band and a clock window
    (:func:`lighthit._receiver_geometry_fold.fold_coefficients`). A
    missing pencil has light beyond :math:`S_{end}`; it is at most
-   :math:`\mu_s\,2\pi p_{max}\,e^{-\mu_t S_{end}}/R` per unit moment, with
-   :math:`p_{max} = (1 + |g|)/(4\pi(1 - |g|)^2)` the largest HG value.
+   :math:`\mu_s\,2\pi p_{max}\,e^{-\mu_t R S_{end}}/R` per unit moment, with
+   :math:`p_{max} = (1 + |g|)/(4\pi(1 - |g|)^2)` the largest HG value
+   (derivation: :func:`tail_bound`).
 8. **Groups** (:meth:`ReceiverGeometry.sum_groups`): steps 5-7 compiled for
    the groups of one OM and every band
    (:func:`lighthit._receiver_geometry_lookup.sum_geometry_groups`).
@@ -126,6 +142,8 @@ class ReceiverGeometryConfig:
         bundle builds with ``path_nodes=256``, the measurement of 128
         against 256 is quoted at
         :class:`lighthit.receiver_first_atlas.FirstEntryAtlasConfig`.
+        ``path_order=8`` and ``scatter_order=16`` are the defaults of that
+        class too.
     """
     hit_nodes: int = 33
     miss_nodes: int = 97
@@ -162,24 +180,197 @@ class GeometryFold:
     Attributes
     ----------
     charge : (10,) array
-        Charge per moment, before yield, acceptance and area.
+        :math:`\\mu_s\\int e^{-\\mu_t S}\\,dF_m` per moment, before yield,
+        acceptance and area; entries per photon per m\\ :sup:`2` of the
+        collection area (:class:`lighthit.receiver_first.FirstEntryProfile`).
     cdf : (T, 10) array
-        Cumulative charge at the time edges.
+        The same up to :math:`S = vt` at the time edges.
     tail_bound : float
-        Bound per unit moment of the light beyond :math:`S_{end}` (0 for a
-        hitting pencil).
+        Bound per unit moment of the light beyond :math:`S_{end}`, m\\ :sup:`-2`
+        per photon (0 for a hitting pencil).
     """
     charge: np.ndarray
     cdf: np.ndarray
     tail_bound: float
 
 
+@dataclass(frozen=True)
+class GeometryRow:
+    """Rows of one radial and angular position of a branch (:func:`build_row`).
+
+    Attributes
+    ----------
+    cdf : (K, 10) array
+        :math:`D(S_k)` on the path grid.
+    total : (10,) array
+        :math:`D(S_{end})`.
+    entry : (10,) array
+        :math:`D(S_e)` for a hitting row, 0 for a missing one.
+    """
+    cdf: np.ndarray
+    total: np.ndarray
+    entry: np.ndarray
+
+
+@dataclass(frozen=True)
+class UnitProfile:
+    """Cumulative profile of one pencil in glass radii (:meth:`ReceiverGeometry.unit_profile`).
+
+    Attributes
+    ----------
+    path : (P,) array
+        Path nodes :math:`S`, glass radii.
+    cumulative : (P, 10) array
+        :math:`D/\\rho = F`, 1/glass radius.
+    """
+    path: np.ndarray
+    cumulative: np.ndarray
+
+
+@dataclass(frozen=True)
+class PencilGroups:
+    """Validated pencil groups of one OM (:func:`check_groups`).
+
+    Attributes
+    ----------
+    radii : (G,) array
+        Distance, m.
+    angles : (G,) array
+        Angle, rad, in :math:`[0, \\pi]`.
+    clocks : (G,) array
+        Clock, ns.
+    spreads : (G,) array
+        Width of the uniform clock, ns, not negative.
+    moments : (G, 2, 10) array
+        Arrival moments of the two Cherenkov fields with the acceptance.
+    """
+    radii: np.ndarray
+    angles: np.ndarray
+    clocks: np.ndarray
+    spreads: np.ndarray
+    moments: np.ndarray
+
+
+def check_unit_radii(radii_unit: np.ndarray) -> np.ndarray:
+    r"""The radial rows :math:`\rho_i` as a float array: increasing, finite, above 1.
+
+    Parameters
+    ----------
+    radii_unit : (I,) array_like
+        :math:`\rho_i`.
+
+    Returns
+    -------
+    (I,) array
+        With at least two rows.
+
+    Example
+    -------
+    >>> check_unit_radii([10, 12]).tolist()
+    [10.0, 12.0]
+    """
+    radii = np.asarray(radii_unit, float)
+    if (radii.ndim != 1 or len(radii) < 2 or not np.isfinite(radii).all()
+            or np.any(np.diff(radii) <= 0) or radii[0] <= 1):
+        raise ValueError(f'increasing unit-sphere radii >1 required, got radii of shape {radii.shape}')
+    return radii
+
+
+def check_hg_parameters(g: float, max_excess_unit: float) -> None:
+    r"""Reject :math:`|g| \ge 1`, a non-finite :math:`g` and a non-positive :math:`\epsilon_{max}`.
+
+    Parameters
+    ----------
+    g : float
+        HG asymmetry.
+    max_excess_unit : float
+        :math:`\epsilon_{max}`, glass radii.
+
+    Returns
+    -------
+    None
+
+    Example
+    -------
+    >>> check_hg_parameters(g=0.9, max_excess_unit=50.0)
+    """
+    if not np.isfinite(g) or abs(g) >= 1:
+        raise ValueError(f'HG asymmetry g must be finite with |g| < 1, got {g}')
+    if not np.isfinite(max_excess_unit) or max_excess_unit <= 0:
+        raise ValueError(f'excess-path extent must be finite and positive, got {max_excess_unit}')
+
+
+def required_u_max(radii: np.ndarray, max_excess_unit: float) -> float:
+    r"""The smallest :math:`u_{max} = \operatorname{asinh}(\rho_{max} + \epsilon_{max})` of the path grid.
+
+    With :math:`w \ge 1`, :math:`S_{K-1} = \rho - 1 + w\sinh u_{max} \ge
+    \rho + \epsilon_{max} \ge S_{end}` for every row.
+
+    Parameters
+    ----------
+    radii : (I,) array
+        :math:`\rho_i`.
+    max_excess_unit : float
+        :math:`\epsilon_{max}`.
+
+    Returns
+    -------
+    float
+
+    Example
+    -------
+    :math:`\sinh u_{max} = \rho_{max} + \epsilon_{max}`:
+
+    >>> bool(abs(np.sinh(required_u_max(np.array([10.0, 12.0]), 50.0)) - 62.0) < 1e-12)
+    True
+    """
+    return float(np.arcsinh(radii[-1] + max_excess_unit))
+
+
+def array_shapes(rows: int, config: ReceiverGeometryConfig) -> dict:
+    """Shapes of the six geometry arrays except ``radii_unit``, by name.
+
+    Parameters
+    ----------
+    rows : int
+        Radial rows :math:`I`.
+    config : ReceiverGeometryConfig
+        Resolution.
+
+    Returns
+    -------
+    dict
+        Name to shape: ``(I, J, K, 10)`` for the ``*_cdf``, ``(I, J, 10)``
+        for the ``*_total`` and ``hit_entry``.
+
+    Example
+    -------
+    >>> shapes = array_shapes(2, ReceiverGeometryConfig(hit_nodes=3, miss_nodes=5, path_grid_nodes=9))
+    >>> shapes['hit_cdf'], shapes['miss_total'], shapes['hit_entry']
+    ((2, 3, 9, 10), (2, 5, 10), (2, 3, 10))
+    """
+    shapes = {}
+    for branch in BRANCHES:
+        count = config.hit_nodes if branch == 'hit' else config.miss_nodes
+        shapes[branch + '_cdf'] = (rows, count, config.path_grid_nodes, MOMENTS)
+        shapes[branch + '_total'] = (rows, count, MOMENTS)
+    shapes['hit_entry'] = (rows, config.hit_nodes, MOMENTS)
+    return shapes
+
+
 def geometry_path_width(rho: float, theta: float, g: float) -> float:
     r"""Step 3: the path scale :math:`w` of a row, in glass radii (numpy).
 
-    The formula of
+    .. math:: w = 1 + \frac\rho2|\sin\theta|\frac{1 - |g|}{1 + |g|} + \frac\rho4(1 - \cos\theta),
+
+    the formula of
     :func:`lighthit._receiver_geometry_lookup.unit_path_width`, in the same
-    order of operations.
+    order of operations. The first term is the crossing of the glass (it
+    keeps :math:`w \ge 1`, which the path grid needs); the second is the
+    path beside the straight line that a scattering of the typical angle
+    :math:`1 - |g|` adds at the broadside; the third is the detour of a
+    pencil turned away from the OM. The coefficients 1/2 and 1/4 set a
+    scale of the path grid, not a result.
 
     Parameters
     ----------
@@ -196,16 +387,53 @@ def geometry_path_width(rho: float, theta: float, g: float) -> float:
 
     Example
     -------
+    A pencil at :math:`\rho = 10` pointing away from the OM
+    (:math:`\theta = \pi`, :math:`\sin\theta = 0`, :math:`\cos\theta = -1`):
+    :math:`w = 1 + 10/4 \cdot 2 = 6`:
+
     >>> float(geometry_path_width(10.0, np.pi, 0.9))
     6.0
     """
     return 1 + .5 * rho * abs(np.sin(theta)) * (1 - abs(g)) / (1 + abs(g)) + .25 * rho * (1 - np.cos(theta))
 
 
+def path_end(rho: float, hit: bool, max_excess_unit: float) -> float:
+    r""":math:`S_{end}`, the end of the profile of a pencil, glass radii.
+
+    .. math::
+        S_{end} = \sqrt{(\rho - 1)(\rho + 1)} \ (\text{hit}, \text{ the tangent}), \qquad
+        S_{end} = \rho + \epsilon_{max} \ (\text{miss}) .
+
+    Parameters
+    ----------
+    rho : float
+        :math:`\rho = r/R`.
+    hit : bool
+        Whether the pencil hits the glass.
+    max_excess_unit : float
+        :math:`\epsilon_{max}`, glass radii.
+
+    Returns
+    -------
+    float
+
+    Example
+    -------
+    The tangent at :math:`\rho = 1.25` is :math:`\sqrt{0.25 \cdot 2.25} = 0.75`;
+    a missing pencil ends at :math:`\rho + \epsilon_{max}`:
+
+    >>> float(path_end(1.25, True, 50.0)), float(path_end(10.0, False, 50.0))
+    (0.75, 60.0)
+    """
+    return np.sqrt((rho - 1) * (rho + 1)) if hit else rho + max_excess_unit
+
+
 def entry_path(rho: float, theta: float) -> float:
     r"""Step 4: :math:`S_e = \rho\cos\theta - \sqrt{1 - \rho^2\sin^2\theta}`, the path to the glass entry.
 
-    In numpy; the compiled lookup has its twin
+    The near root of :math:`|{\rm pencil}(S)|^2 = 1` for a pencil at the
+    distance :math:`\rho` and the angle :math:`\theta`. In numpy; the
+    compiled lookup has its twin
     (:func:`lighthit._receiver_geometry_lookup.unit_entry_path`), because
     ``np.sin`` and ``math.sin`` may differ in the last bit.
 
@@ -222,6 +450,9 @@ def entry_path(rho: float, theta: float) -> float:
 
     Example
     -------
+    A pencil aimed at the centre from :math:`\rho = 3` enters after
+    :math:`3 - 1 = 2` glass radii:
+
     >>> float(entry_path(3.0, 0.0))
     2.0
     """
@@ -229,9 +460,47 @@ def entry_path(rho: float, theta: float) -> float:
     return rho * np.cos(theta) - np.sqrt(max(0., 1 - impact * impact))
 
 
+def row_entry_path(rho: float, cosine: float) -> float:
+    r"""Step 4: :math:`S_e` of a row from :math:`\cos\theta`, :math:`\rho\cos\theta - \sqrt{1 - \rho^2(1 - \cos^2\theta)}`.
+
+    The same :math:`S_e` as :func:`entry_path`, computed from the cosine
+    of the row, which puts it on its side of the edge of the glass; the
+    reading of a pencil takes it from the angle (:func:`entry_path`).
+
+    Parameters
+    ----------
+    rho : float
+        :math:`\rho_i` of the row.
+    cosine : float
+        :math:`\cos\theta` of the row.
+
+    Returns
+    -------
+    float
+
+    Example
+    -------
+    >>> float(row_entry_path(3.0, 1.0))
+    2.0
+    """
+    impact = rho * np.sqrt((1 - cosine) * (1 + cosine))
+    return rho * cosine - np.sqrt(max(0., 1 - impact * impact))
+
+
 def tail_bound(r_m: float, theta: float, R: float, g: float, scattering_per_m: float, extinction_per_m: float,
                path_end_m: float) -> float:
-    r"""Step 7: :math:`\mu_s\,2\pi p_{max}\,e^{-\mu_t S_{end}}/R` for a missing pencil, 0 for a hitting one.
+    r"""Step 7: :math:`\mu_s\,2\pi p_{max}\,e^{-\mu_t R S_{end}}/R` for a missing pencil, 0 for a hitting one.
+
+    For every moment :math:`|d_x^i d_z^j| \le 1`, so the light beyond
+    :math:`S_{end}` is at most :math:`\mu_s e^{-\mu_t R S_{end}}\,F_{00}(\infty)`,
+    and :math:`F_{00}(\infty) \le 2\pi p_{max}/R`: the visible cap of the
+    sphere from a distance :math:`D` has the solid angle
+    :math:`2\pi(1 - \sqrt{1 - R^2/D^2}) \le 2\pi R^2/D^2`, so per collection
+    area :math:`\pi R^2` at most :math:`2/D^2`, and along the pencil up to
+    its entry :math:`\int d\ell/D^2 \le \pi/R`; :math:`p_{max}` is the
+    largest value of the HG phase function (the same bound as
+    :func:`lighthit.receiver_first_fold.tail_bound`). The exponent uses the
+    path in metres, :math:`R S_{end}`, because :math:`\mu_t` is in 1/m.
 
     In numpy, with :math:`p_{max}` of
     :func:`lighthit.receiver_first_rows.hg_phase_extremes`; the compiled
@@ -247,21 +516,211 @@ def tail_bound(r_m: float, theta: float, R: float, g: float, scattering_per_m: f
     scattering_per_m, extinction_per_m : float
         :math:`\mu_s` and :math:`\mu_t`, 1/m.
     path_end_m : float
-        :math:`S_{end}`, m.
+        :math:`R S_{end}`, m.
 
     Returns
     -------
     float
+        Per unit moment, per photon, m\ :sup:`-2`.
 
     Example
     -------
+    A pencil aimed near the glass hits it, and has no tail:
+
     >>> tail_bound(r_m=1.0, theta=0.1, R=0.2, g=0.9, scattering_per_m=0.02, extinction_per_m=0.1, path_end_m=10.0)
     0.0
+
+    A missing pencil with :math:`g = 0` (:math:`2\pi p_{max} = 1/2`),
+    :math:`R = 1`: the bound is :math:`\mu_s e^{-\mu_t R S_{end}}/2`:
+
+    >>> bound = tail_bound(r_m=10.0, theta=1.0, R=1.0, g=0.0, scattering_per_m=0.1, extinction_per_m=0.1,
+    ...     path_end_m=10.0)
+    >>> bool(abs(bound - 0.05 * np.exp(-1.0)) < 1e-15)
+    True
     """
     alpha = np.arcsin(R / r_m)
     phase_max = hg_phase_extremes(g).maximum
     return (0. if theta <= alpha
             else scattering_per_m * 2 * np.pi * phase_max / R * np.exp(-extinction_per_m * path_end_m))
+
+
+def merge_coincident_nodes(profile: GeometryProfile) -> GeometryProfile:
+    r"""Drop the nodes of a profile that coincide in metres.
+
+    Of a group of equal nodes the last survives with its own value; the
+    first node of the profile keeps its own value, because it is the start
+    of the profile.
+
+    Parameters
+    ----------
+    profile : GeometryProfile
+        Nodes, non-decreasing.
+
+    Returns
+    -------
+    GeometryProfile
+        Strictly increasing nodes.
+
+    Example
+    -------
+    The nodes 0, 1, 1, 2 with values 0, 1, 5, 7 become 0, 1, 2 with values 0, 5, 7:
+
+    >>> merged = merge_coincident_nodes(GeometryProfile(path_m=np.array([0.0, 1.0, 1.0, 2.0]),
+    ...     cumulative_m_inv=np.array([[0.0], [1.0], [5.0], [7.0]])))
+    >>> merged.path_m.tolist(), merged.cumulative_m_inv[:, 0].tolist()
+    ([0.0, 1.0, 2.0], [0.0, 5.0, 7.0])
+    """
+    path_m = profile.path_m
+    if not np.any(np.diff(path_m) == 0):
+        return profile
+    _, first = np.unique(path_m, return_index=True)
+    keep = np.r_[first[1:] - 1, len(path_m) - 1]
+    keep[0] = 0
+    return GeometryProfile(path_m=path_m[keep], cumulative_m_inv=profile.cumulative_m_inv[keep])
+
+
+def check_band_optics(extinction: float, scattering: float, speed: float, clock_width: float) -> None:
+    r"""Reject optics that are not finite, :math:`\mu_t \le 0`, :math:`\mu_s` outside :math:`[0, \mu_t]`, :math:`v \le 0`, or a negative clock width.
+
+    Parameters
+    ----------
+    extinction, scattering : float
+        :math:`\mu_t` and :math:`\mu_s`, 1/m.
+    speed : float
+        :math:`v`, m/ns.
+    clock_width : float
+        Width of a uniform clock, ns.
+
+    Returns
+    -------
+    None
+
+    Example
+    -------
+    >>> check_band_optics(extinction=0.1, scattering=0.02, speed=0.22, clock_width=0.0)
+    """
+    if (not np.isfinite([extinction, scattering, speed, clock_width]).all() or extinction <= 0
+            or not 0 <= scattering <= extinction or speed <= 0 or clock_width < 0):
+        raise ValueError('positive extinction/speed, valid scattering and nonnegative clock width required')
+
+
+def check_time_edges(edges_ns: np.ndarray) -> np.ndarray:
+    """The time edges as a float array: none, or at least two, finite and increasing.
+
+    Parameters
+    ----------
+    edges_ns : (T,) array_like
+        Time edges, ns; empty for the charge only.
+
+    Returns
+    -------
+    (T,) array
+
+    Example
+    -------
+    >>> check_time_edges([0, 1, 3]).tolist(), check_time_edges(()).tolist()
+    ([0.0, 1.0, 3.0], [])
+    """
+    edges = np.asarray(edges_ns, float)
+    if edges.ndim != 1 or not np.isfinite(edges).all() or (len(edges) and (len(edges) < 2
+                                                                           or np.any(np.diff(edges) <= 0))):
+        raise ValueError('increasing finite time edges required')
+    return edges
+
+
+def check_groups(radii: np.ndarray, angles: np.ndarray, clocks: np.ndarray, spreads: np.ndarray,
+                 moments: np.ndarray) -> PencilGroups:
+    r"""The groups of one OM as float arrays of one length, finite, with angles in :math:`[0, \pi]`.
+
+    Parameters
+    ----------
+    radii, angles, clocks, spreads : (G,) array_like
+        Distance (m), angle (rad), clock (ns) and width of the uniform clock (ns, not negative).
+    moments : (G, 2, 10) array_like
+        Arrival moments of the two Cherenkov fields with the acceptance.
+
+    Returns
+    -------
+    PencilGroups
+
+    Example
+    -------
+    >>> groups = check_groups([3.0], [0.5], [0.0], [0.0], np.zeros((1, 2, 10)))
+    >>> groups.radii.tolist(), groups.moments.shape
+    ([3.0], (1, 2, 10))
+    """
+    groups = PencilGroups(radii=np.asarray(radii, float), angles=np.asarray(angles, float),
+                          clocks=np.asarray(clocks, float), spreads=np.asarray(spreads, float),
+                          moments=np.asarray(moments, float))
+    shape = groups.radii.shape
+    if (groups.radii.ndim != 1 or groups.angles.shape != shape or groups.clocks.shape != shape
+            or groups.spreads.shape != shape or groups.moments.shape != (len(groups.radii), 2, MOMENTS)
+            or any(not np.isfinite(x).all() for x in (groups.radii, groups.angles, groups.clocks,
+                                                      groups.spreads, groups.moments))
+            or np.any(groups.spreads < 0) or np.any(groups.angles < 0) or np.any(groups.angles > np.pi)):
+        raise ValueError('finite group geometry, clocks and two-field moments required')
+    return groups
+
+
+def build_row(*, r: float, branch: str, x: float, g: float, max_excess_unit: float, u: np.ndarray,
+              config: ReceiverGeometryConfig) -> GeometryRow:
+    r"""Steps 1-4 for one row :math:`(\rho_i, x_j)` of a branch.
+
+    Parameters
+    ----------
+    r : float
+        :math:`\rho_i`, glass radii.
+    branch : str
+        ``'hit'`` or ``'miss'``.
+    x : float
+        Angular coordinate of the row, :math:`[0, 1]`.
+    g : float
+        HG asymmetry.
+    max_excess_unit : float
+        :math:`\epsilon_{max}`, glass radii.
+    u : (K,) array
+        The grid :math:`u_k`.
+    config : ReceiverGeometryConfig
+        Resolution of the profile.
+
+    Returns
+    -------
+    GeometryRow
+
+    Example
+    -------
+    The first node of the path grid is :math:`S_0 = \rho - 1`, where the
+    stored :math:`D` is 0:
+
+    >>> config = ReceiverGeometryConfig(hit_nodes=3, miss_nodes=3, path_grid_nodes=9, path_nodes=8)
+    >>> row = build_row(r=10.0, branch='miss', x=0.5, g=0.9, max_excess_unit=50.0,
+    ...     u=np.linspace(0.0, float(np.arcsinh(62.0)), 9), config=config)
+    >>> row.cdf.shape, float(row.cdf[0].max())
+    ((9, 10), 0.0)
+    """
+    hit = branch == 'hit'
+    # 1. the direction of the row
+    direction = row_direction(r=r, R=1., branch=branch, x=x)
+    # 2. the profile to the end of the path; the hit end is one float beyond
+    # the tangent, so that the tangent node is inside
+    end = path_end(r, hit, max_excess_unit)
+    if hit:
+        end = np.nextafter(end, np.inf)
+    profile = first_entry_profile(SphereSurface(1.), distance_m=r, direction_cosine=direction.cosine,
+                                  g=g, max_path_m=end, path_nodes=config.path_nodes,
+                                  path_order=config.path_order, scatter_order=config.scatter_order)
+    curve = PchipInterpolator(profile.path_m, profile.cumulative_m_inv, axis=0)
+    # 3. the path grid
+    width = geometry_path_width(r, direction.theta, g)
+    nodes = np.clip(r - 1 + width * np.sinh(u), profile.path_m[0], profile.path_m[-1])
+    # 4. the rows D = rho F: at the grid, at the end, at the entry
+    cdf = curve(nodes) * r
+    total = profile.cumulative_m_inv[-1] * r
+    entry = np.zeros_like(total)
+    if hit:
+        entry_node = np.clip(row_entry_path(r, direction.cosine), profile.path_m[0], profile.path_m[-1])
+        entry = curve(entry_node) * r
+    return GeometryRow(cdf=cdf, total=total, entry=entry)
 
 
 @dataclass
@@ -299,26 +758,22 @@ class ReceiverGeometry:
     miss_total: np.ndarray
 
     def __post_init__(self):
-        r = np.asarray(self.radii_unit, float)
-        if (r.ndim != 1 or len(r) < 2 or not np.isfinite(r).all() or np.any(np.diff(r) <= 0) or r[0] <= 1
-                or not np.isfinite(self.g) or abs(self.g) >= 1
-                or not np.isfinite(self.max_excess_unit) or self.max_excess_unit <= 0
-                or not np.isfinite(self.path_u_max)
-                or self.path_u_max < np.arcsinh(r[-1] + self.max_excess_unit)):
-            raise ValueError('invalid unit-sphere geometry contract')
-        for branch in BRANCHES:
-            count = self.config.hit_nodes if branch == 'hit' else self.config.miss_nodes
-            if (getattr(self, branch + '_cdf').shape != (len(r), count, self.config.path_grid_nodes, MOMENTS)
-                    or getattr(self, branch + '_total').shape != (len(r), count, MOMENTS)):
-                raise ValueError('invalid geometry array shape')
-        if self.hit_entry.shape != (len(r), self.config.hit_nodes, MOMENTS):
-            raise ValueError('invalid hit-entry shape')
+        radii = np.asarray(self.radii_unit, float)
+        check_unit_radii(radii)
+        check_hg_parameters(self.g, self.max_excess_unit)
+        required = required_u_max(radii, self.max_excess_unit)
+        if not np.isfinite(self.path_u_max) or self.path_u_max < required:
+            raise ValueError(f'path_u_max must be finite and >= asinh(rho_max + epsilon_max) = {required}, '
+                             f'got {self.path_u_max}')
+        for name, shape in array_shapes(len(radii), self.config).items():
+            if getattr(self, name).shape != shape:
+                raise ValueError(f'{name} must have shape {shape}, got {getattr(self, name).shape}')
 
     @classmethod
     def build(cls, *, radii_unit: np.ndarray, g: float, max_excess_unit: float,
               config: ReceiverGeometryConfig | None = None, path_u_max: float | None = None,
               progress: Callable[[int, int], None] | None = None) -> ReceiverGeometry:
-        """Profiles of every row (steps 1-4).
+        """Profiles of every row (steps 1-4, one :func:`build_row` per row).
 
         Parameters
         ----------
@@ -331,7 +786,8 @@ class ReceiverGeometry:
         config : ReceiverGeometryConfig, optional
             Resolution.
         path_u_max : float, optional
-            :math:`u_{max}`; the smallest allowed by default.
+            :math:`u_{max}`; the smallest allowed by default
+            (:func:`required_u_max`).
         progress : callable, optional
             Called with (rows done, rows).
 
@@ -348,16 +804,12 @@ class ReceiverGeometry:
         (2, 3, 9, 10)
         """
         config = config or ReceiverGeometryConfig()
-        radii = np.asarray(radii_unit, float)
-        if (radii.ndim != 1 or len(radii) < 2 or not np.isfinite(radii).all()
-                or np.any(np.diff(radii) <= 0) or radii[0] <= 1):
-            raise ValueError('increasing unit-sphere radii >1 required')
-        if not np.isfinite(g) or abs(g) >= 1 or not np.isfinite(max_excess_unit) or max_excess_unit <= 0:
-            raise ValueError('finite HG g and positive declared excess-path extent required')
-        required = float(np.arcsinh(radii[-1] + max_excess_unit))
+        radii = check_unit_radii(radii_unit)
+        check_hg_parameters(g, max_excess_unit)
+        required = required_u_max(radii, max_excess_unit)
         maximum = required if path_u_max is None else float(path_u_max)
         if not np.isfinite(maximum) or maximum < required:
-            raise ValueError('shared path grid too short')
+            raise ValueError(f'shared path grid too short: u_max = {maximum}, required {required}')
         u = np.linspace(0., maximum, config.path_grid_nodes)
         rows = len(radii) * (config.hit_nodes + config.miss_nodes)
         data = {}
@@ -369,28 +821,11 @@ class ReceiverGeometry:
             entry = np.zeros_like(total)
             for i, r in enumerate(radii):
                 for j, x in enumerate(np.linspace(0., 1., count)):
-                    # 1. the direction of the row
-                    direction = row_direction(r=r, R=1., branch=branch, x=x)
-                    # 2. the profile to the end of the path
-                    extent = (np.nextafter(np.sqrt((r - 1) * (r + 1)), np.inf) if branch == 'hit'
-                              else r + max_excess_unit)
-                    profile = first_entry_profile(SphereSurface(1.), distance_m=r, direction_cosine=direction.cosine,
-                                                  g=g, max_path_m=extent, path_nodes=config.path_nodes,
-                                                  path_order=config.path_order, scatter_order=config.scatter_order)
-                    curve = PchipInterpolator(profile.path_m, profile.cumulative_m_inv, axis=0)
-                    # 3. the path grid
-                    width = geometry_path_width(r, direction.theta, g)
-                    nodes = np.clip(r - 1 + width * np.sinh(u), profile.path_m[0], profile.path_m[-1])
-                    # 4. the rows
-                    cdf[i, j] = curve(nodes) * r
-                    total[i, j] = profile.cumulative_m_inv[-1] * r
-                    if branch == 'hit':
-                        # S_e from the cosine of the row, which puts it on its side of the
-                        # edge; entry_path reads it from the angle of a pencil
-                        cosine = direction.cosine
-                        impact = r * np.sqrt((1 - cosine) * (1 + cosine))
-                        hit_path = r * cosine - np.sqrt(max(0., 1 - impact * impact))
-                        entry[i, j] = curve(np.clip(hit_path, profile.path_m[0], profile.path_m[-1])) * r
+                    row = build_row(r=r, branch=branch, x=x, g=g, max_excess_unit=max_excess_unit, u=u,
+                                    config=config)
+                    cdf[i, j] = row.cdf
+                    total[i, j] = row.total
+                    entry[i, j] = row.entry
                     done += 1
                     if progress is not None:
                         progress(done, rows)
@@ -400,6 +835,96 @@ class ReceiverGeometry:
                 data['hit_entry'] = entry
         return cls(radii_unit=radii.copy(), g=float(g), max_excess_unit=float(max_excess_unit), config=config,
                    path_u_max=maximum, **data)
+
+    def geometry_cell(self, rho: float, theta: float) -> TableCell:
+        r"""Step 5: the cell of a pencil, bilinear in :math:`\ln\rho` and :math:`x`.
+
+        The branch is ``'hit'`` for :math:`\theta \le \arcsin(1/\rho)`. The
+        angular coordinate :math:`x` is that of
+        :func:`lighthit.receiver_first_rows.angular_coordinate`; the radial
+        row is the one below :math:`\ln\rho`, clipped to the table.
+
+        Parameters
+        ----------
+        rho : float
+            :math:`\rho = r/R`, inside the radial rows.
+        theta : float
+            Angle, rad.
+
+        Returns
+        -------
+        lighthit.receiver_first_rows.TableCell
+
+        Example
+        -------
+        :math:`\rho = 12` is the upper row of the table, so the cell is the
+        first with the radial fraction 1:
+
+        >>> config = ReceiverGeometryConfig(hit_nodes=3, miss_nodes=3, path_grid_nodes=9, path_nodes=8)
+        >>> geometry = ReceiverGeometry.build(radii_unit=np.array([10.0, 12.0]), g=0.9, max_excess_unit=50.0,
+        ...     config=config)
+        >>> cell = geometry.geometry_cell(12.0, 0.0)
+        >>> cell.branch, int(cell.i), int(cell.j), float(cell.radial_fraction)
+        ('hit', 0, 0, 1.0)
+        """
+        hit = theta <= np.arcsin(1 / rho)
+        branch = 'hit' if hit else 'miss'
+        x = angular_coordinate(r=rho, R=1., theta=theta, branch=branch)
+        grid = np.log(self.radii_unit)
+        i = np.clip(np.searchsorted(grid, np.log(rho)) - 1, 0, len(grid) - 2)
+        values = getattr(self, branch + '_cdf')
+        coordinate = x * (values.shape[1] - 1)
+        j = min(int(coordinate), values.shape[1] - 2)
+        return TableCell(branch=branch, i=i, j=j,
+                         radial_fraction=np.clip((np.log(rho) - grid[i]) / (grid[i + 1] - grid[i]), 0., 1.),
+                         angular_fraction=coordinate - j)
+
+    def unit_profile(self, rho: float, theta: float, cell: TableCell) -> UnitProfile:
+        r"""Step 6: the interpolated profile :math:`D/\rho` of a pencil in glass radii.
+
+        The nodes are the :math:`S_k` below :math:`S_{end}`, then
+        :math:`S_{end}` with the total; for a hitting pencil the node
+        :math:`S_e` is inserted in order, where the profile has a kink.
+
+        Parameters
+        ----------
+        rho : float
+            :math:`\rho = r/R`.
+        theta : float
+            Angle, rad.
+        cell : TableCell
+            From :meth:`geometry_cell`.
+
+        Returns
+        -------
+        UnitProfile
+
+        Example
+        -------
+        A missing pencil ends at :math:`S_{end} = \rho + \epsilon_{max}`:
+
+        >>> config = ReceiverGeometryConfig(hit_nodes=3, miss_nodes=3, path_grid_nodes=9, path_nodes=8)
+        >>> geometry = ReceiverGeometry.build(radii_unit=np.array([10.0, 12.0]), g=0.9, max_excess_unit=50.0,
+        ...     config=config)
+        >>> float(geometry.unit_profile(11.0, 2.0, geometry.geometry_cell(11.0, 2.0)).path[-1])
+        61.0
+        """
+        hit = cell.branch == 'hit'
+        cumulative = bilinear_rows(getattr(self, cell.branch + '_cdf'), cell) / rho
+        total = bilinear_rows(getattr(self, cell.branch + '_total'), cell) / rho
+        width = geometry_path_width(rho, theta, self.g)
+        paths = rho - 1 + width * np.sinh(np.linspace(0., self.path_u_max, self.config.path_grid_nodes))
+        end = path_end(rho, hit, self.max_excess_unit)
+        interior = paths < end
+        paths = np.r_[paths[interior], end]
+        cumulative = np.concatenate((cumulative[interior], total[None, :]), axis=0)
+        if hit:
+            entry = entry_path(rho, theta)
+            if paths[0] < entry < paths[-1]:
+                index = np.searchsorted(paths, entry)
+                paths = np.insert(paths, index, entry)
+                cumulative = np.insert(cumulative, index, bilinear_rows(self.hit_entry, cell) / rho, axis=0)
+        return UnitProfile(path=paths, cumulative=cumulative)
 
     def profile(self, distance_m: float, theta: float, surface: SphereSurface, *, receiver: int = 0) -> GeometryProfile:
         """The interpolated profile of one pencil in metres (steps 5-6).
@@ -431,48 +956,17 @@ class ReceiverGeometry:
         if not isinstance(surface, SphereSurface):
             raise ValueError('SphereSurface required')
         R = glass_radius(surface, receiver)
-        r = float(distance_m) / R
+        rho = float(distance_m) / R
         theta = float(theta)
-        if not self.radii_unit[0] <= r <= self.radii_unit[-1] or not 0 <= theta <= np.pi:
+        if not self.radii_unit[0] <= rho <= self.radii_unit[-1] or not 0 <= theta <= np.pi:
             raise ValueError('source geometry outside unit-sphere atlas')
 
         # 5. the cell
-        hit = theta <= np.arcsin(1 / r)
-        branch = 'hit' if hit else 'miss'
-        x = angular_coordinate(r=r, R=1., theta=theta, branch=branch)
-        grid = np.log(self.radii_unit)
-        i = np.clip(np.searchsorted(grid, np.log(r)) - 1, 0, len(grid) - 2)
-        values = getattr(self, branch + '_cdf')
-        coordinate = x * (values.shape[1] - 1)
-        j = min(int(coordinate), values.shape[1] - 2)
-        cell = TableCell(branch=branch, i=i, j=j,
-                         radial_fraction=np.clip((np.log(r) - grid[i]) / (grid[i + 1] - grid[i]), 0., 1.),
-                         angular_fraction=coordinate - j)
-
-        # 6. the nodes below the end, the total, the entry
-        cumulative = bilinear_rows(values, cell) / r
-        total = bilinear_rows(getattr(self, branch + '_total'), cell) / r
-        width = geometry_path_width(r, theta, self.g)
-        paths = r - 1 + width * np.sinh(np.linspace(0., self.path_u_max, self.config.path_grid_nodes))
-        extent = np.sqrt((r - 1) * (r + 1)) if hit else r + self.max_excess_unit
-        interior = paths < extent
-        paths = np.r_[paths[interior], extent]
-        cumulative = np.concatenate((cumulative[interior], total[None, :]), axis=0)
-        if hit:
-            entry = entry_path(r, theta)
-            if paths[0] < entry < paths[-1]:
-                index = np.searchsorted(paths, entry)
-                paths = np.insert(paths, index, entry)
-                cumulative = np.insert(cumulative, index, bilinear_rows(self.hit_entry, cell) / r, axis=0)
-        physical = paths * R
-        if np.any(np.diff(physical) == 0):
-            # nodes that coincide in metres keep the last value
-            _, first = np.unique(physical, return_index=True)
-            keep = np.r_[first[1:] - 1, len(paths) - 1]
-            keep[0] = 0
-            physical = physical[keep]
-            cumulative = cumulative[keep]
-        return GeometryProfile(path_m=physical, cumulative_m_inv=cumulative / R)
+        cell = self.geometry_cell(rho, theta)
+        # 6. the nodes below the end, the total, the entry; in metres S R and F / R
+        unit = self.unit_profile(rho, theta, cell)
+        in_metres = GeometryProfile(path_m=unit.path * R, cumulative_m_inv=unit.cumulative / R)
+        return merge_coincident_nodes(in_metres)
 
     def fold(self, distance_m: float, theta: float, surface: SphereSurface, *, extinction_per_m: float,
              scattering_per_m: float, speed_m_per_ns: float, time_edges_ns: np.ndarray = (),
@@ -510,14 +1004,9 @@ class ReceiverGeometry:
         extinction = float(extinction_per_m)
         scattering = float(scattering_per_m)
         speed = float(speed_m_per_ns)
-        times = np.asarray(time_edges_ns, float)
         width = float(clock_width_ns)
-        if (not np.isfinite([extinction, scattering, speed, width]).all() or extinction <= 0
-                or not 0 <= scattering <= extinction or speed <= 0 or width < 0):
-            raise ValueError('positive extinction/speed, valid scattering and nonnegative clock width required')
-        if times.ndim != 1 or not np.isfinite(times).all() or (len(times) and (len(times) < 2
-                                                                             or np.any(np.diff(times) <= 0))):
-            raise ValueError('increasing finite time edges required')
+        check_band_optics(extinction=extinction, scattering=scattering, speed=speed, clock_width=width)
+        times = check_time_edges(time_edges_ns)
         profile = self.profile(distance_m, theta, surface, receiver=receiver)
         coefficients = np.ascontiguousarray(PchipInterpolator(profile.path_m, profile.cumulative_m_inv, axis=0).c)
         folded = fold_coefficients(path=profile.path_m, coeff=coefficients, extinction_per_m=extinction,
@@ -535,13 +1024,18 @@ class ReceiverGeometry:
         Parameters
         ----------
         radii, angles, clocks, spreads, moments
-            Groups, as in :meth:`lighthit.receiver_first_atlas.FirstEntryAtlas.sum_groups`.
+            Groups, as in :meth:`lighthit.receiver_first_atlas.FirstEntryAtlas.sum_groups`:
+            distance (m), angle (rad), clock (ns), width of the uniform
+            clock (ns) and the arrival moments of the two Cherenkov fields
+            with the acceptance, shape ``(G, 2, 10)``.
         time_edges_ns : (E,) array
             Bin edges, ns; none for the charge only.
         surface : SphereSurface
             One glass radius.
         tables : dict
-            Optics of the bands (:func:`lighthit.receiver_first_rows.optical_tables`).
+            Optics of the bands (:func:`lighthit.receiver_first_rows.optical_tables`):
+            ``mut``, ``mus`` (1/m), ``speed`` (m/ns) and the weights ``s0w``,
+            ``s2w`` of the two fields in each band.
 
         Returns
         -------
@@ -554,30 +1048,19 @@ class ReceiverGeometry:
         """
         from ._receiver_geometry_lookup import sum_geometry_groups
         optics = optical_tables(tables)
-        r = np.asarray(radii, float)
-        angles = np.asarray(angles, float)
-        clocks = np.asarray(clocks, float)
-        spreads = np.asarray(spreads, float)
-        moments = np.asarray(moments, float)
-        edges = np.asarray(time_edges_ns, float)
-        if (r.ndim != 1 or angles.shape != r.shape or clocks.shape != r.shape or spreads.shape != r.shape
-                or moments.shape != (len(r), 2, MOMENTS)
-                or any(not np.isfinite(x).all() for x in (r, angles, clocks, spreads, moments))
-                or np.any(spreads < 0) or np.any(angles < 0) or np.any(angles > np.pi)):
-            raise ValueError('finite group geometry, clocks and two-field moments required')
+        groups = check_groups(radii, angles, clocks, spreads, moments)
         if not isinstance(surface, SphereSurface) or surface.radius_m.ndim != 0:
             raise ValueError('one explicit sphere radius required')
-        if edges.ndim != 1 or not np.isfinite(edges).all() or (len(edges) and (len(edges) < 2
-                                                                             or np.any(np.diff(edges) <= 0))):
-            raise ValueError('increasing finite time edges required')
+        edges = check_time_edges(time_edges_ns)
         R = float(surface.radius_m)
-        return sum_geometry_groups(radii=r, angles=angles, clocks=clocks, spreads=spreads, moments=moments,
+        return sum_geometry_groups(radii=groups.radii, angles=groups.angles, clocks=groups.clocks,
+                                   spreads=groups.spreads, moments=groups.moments,
                                    edges=edges, R=R, g=self.g, log_radii=np.log(self.radii_unit * R),
                                    maximum=self.path_u_max, max_excess=self.max_excess_unit, hit_cdf=self.hit_cdf,
                                    hit_total=self.hit_total, hit_entry=self.hit_entry, miss_cdf=self.miss_cdf,
                                    miss_total=self.miss_total, extinction_per_m=optics['mut'],
-                                   scattering_per_m=optics['mus'], speed_m_per_ns=optics['speed'], s0w=optics['s0w'],
-                                   s2w=optics['s2w'])
+                                   scattering_per_m=optics['mus'], speed_m_per_ns=optics['speed'],
+                                   weight_field0=optics['s0w'], weight_field2=optics['s2w'])
 
     def save(self, directory: str | Path) -> None:
         """Write one ``.npy`` per array and ``manifest.json``.
@@ -590,6 +1073,11 @@ class ReceiverGeometry:
         Returns
         -------
         None
+
+        Notes
+        -----
+        The manifest records ``convergence_verified=False``: the build does
+        not measure the convergence of the stored resolution.
 
         Example
         -------
@@ -623,7 +1111,9 @@ class ReceiverGeometry:
         jobs : int
             Worker processes.
         overwrite : bool
-            Continue an interrupted build in ``output``.
+            Continue an interrupted build in ``output`` (one with
+            ``build-progress.json``); a finished geometry is never
+            overwritten.
         progress : callable, optional
             Called with (radii done, radii) after every job.
         keep_blocks : bool
@@ -641,9 +1131,7 @@ class ReceiverGeometry:
         """
         from ._table_checkpoint import JoinedArrays, radial_blocks, run_blocks
         config = config or ReceiverGeometryConfig()
-        r = np.asarray(radii_unit, float)
-        if r.ndim != 1 or len(r) < 2 or np.any(np.diff(r) <= 0) or r[0] <= 1 or not np.isfinite(r).all():
-            raise ValueError('increasing unit-sphere radii >1 required')
+        r = check_unit_radii(radii_unit)
         if isinstance(jobs, (bool, np.bool_)) or not isinstance(jobs, (int, np.integer)) or jobs < 1:
             raise ValueError('positive integer worker count required')
         output = Path(output)
@@ -653,17 +1141,11 @@ class ReceiverGeometry:
             if not overwrite:
                 raise FileExistsError(str(manifest))
             if not (output / 'build-progress.json').exists():
-                raise ValueError('legacy completed atlas needs a new output directory')
-        maximum = float(np.arcsinh(r[-1] + max_excess_unit))
+                raise ValueError('output holds a finished geometry without build-progress.json; choose a new output directory')
+        maximum = required_u_max(r, max_excess_unit)
         blocks = radial_blocks(len(r))
         workers = min(jobs, len(blocks))
-        shapes = {}
-        for branch in BRANCHES:
-            count = config.hit_nodes if branch == 'hit' else config.miss_nodes
-            shapes[branch + '_cdf'] = (len(r), count, config.path_grid_nodes, MOMENTS)
-            shapes[branch + '_total'] = (len(r), count, MOMENTS)
-        shapes['hit_entry'] = (len(r), config.hit_nodes, MOMENTS)
-        joined = JoinedArrays(output, shapes, dict(radii=r.tolist(), g=g, excess=max_excess_unit,
+        joined = JoinedArrays(output, array_shapes(len(r), config), dict(radii=r.tolist(), g=g, excess=max_excess_unit,
                                                    config=asdict(config), maximum=maximum,
                                                    builder=builder_fingerprint()))
         arrays = joined.arrays
@@ -674,7 +1156,7 @@ class ReceiverGeometry:
                      for number, block in enumerate(blocks)]
         complete = sum(len(blocks[number]) for number in range(len(blocks)) if joined.contains(number, blocks[number]))
 
-        def merge(number: int, result: None) -> None:
+        def merge(number: int, _result: None) -> None:
             """Copy the rows of a finished job into the joined geometry (the job returns nothing)."""
             nonlocal complete
             block = cls.load(arguments[number]['output'])
