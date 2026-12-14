@@ -286,3 +286,43 @@ def test_order1_of_a_point_element_is_the_ring_reference(point_kernel, algorithm
     charge, bins = ring_reference(point_kernel, element, 1, relative_edges_ns=edges,
                                   time_origin_ns=response.time_origin_ns[1], phi_nodes=64)
     assert np.abs(response.bins_orders_pe[1, :, 1] - bins).sum() < 0.04 * bins.sum()
+
+
+def test_clock_origins_of_elements_are_the_earliest_group_flight():
+    from lighthit.direct_ring import example_kernel
+    from lighthit.prompt import clock_origins
+
+    kernel = example_kernel([[3.0, 0.0, 0.0]])
+    track = lh.CherenkovTrack.centered([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], 2.0, time_ns=7.0)
+    elements = track.to_elements(step_m=1.0)
+    positions_m = np.array([[3.0, 0.0, 0.0]])
+    origins = clock_origins(kernel, elements, elements, positions_m=positions_m,
+                            fastest_group_index=1.36)
+    first_start_m = elements.start_m[np.argmin(elements.start_ns)]
+    expected_ns = float(elements.start_ns.min()) + np.linalg.norm(positions_m[0] - first_start_m) * 1.36 / 0.299792458
+    assert origins.description == "earliest element start and fastest group flight"
+    assert origins.origins_ns[0] == pytest.approx(expected_ns, rel=1e-12)
+
+
+def test_clock_origins_given_by_the_caller_must_be_finite_per_om():
+    from lighthit.direct_ring import example_kernel
+    from lighthit.prompt import clock_origins
+
+    kernel = example_kernel([[3.0, 0.0, 0.0]])
+    track = lh.CherenkovTrack.centered([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], 2.0)
+    with pytest.raises(ValueError, match="one value per OM"):
+        clock_origins(kernel, track, track.to_elements(step_m=1.0), positions_m=np.zeros((1, 3)),
+                      fastest_group_index=1.36, time_origin_ns=np.array([0.0, 1.0]))
+
+
+def test_near_threshold_is_off_without_tolerance_or_threshold():
+    from lighthit.direct_ring import example_kernel
+    from lighthit.prompt import PromptOMs, near_threshold
+
+    oms = PromptOMs.of(example_kernel([[3.0, 0.0, 0.0]]))
+    charge = np.array([[4.0, 0.9]])
+    tolerance = PromptConfig(batch_charge_tolerance_pe=0.2)
+    assert near_threshold(charge, replace(oms, threshold_pe=5.0), tolerance)
+    assert not near_threshold(charge, replace(oms, threshold_pe=5.0), PromptConfig())
+    assert not near_threshold(charge, replace(oms, threshold_pe=0.0), tolerance)
+    assert not near_threshold(charge, replace(oms, threshold_pe=6.0), tolerance)
