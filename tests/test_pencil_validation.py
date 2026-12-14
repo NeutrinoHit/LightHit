@@ -320,3 +320,37 @@ def test_histogram_spectrum_is_the_sum_of_bin_phases():
     spectrum = histogram_spectrum(np.array([0., .2]), bins, np.array([5., 10.]))
     np.testing.assert_allclose(spectrum[0], [4., 0., 2.])
     np.testing.assert_allclose(spectrum[1], [np.exp(1j)+3*np.exp(2j), 0., 2*np.exp(1j)])
+
+
+def _clean_report():
+    return dict(no_scattering_maximum_absolute_error=0.0,
+                global_check=dict(maximum_pull=1.0, rte_zero_k_relative_error=0.0),
+                first_order_independent_quadrature=[dict(relative_difference=0.0)],
+                status_counts=dict(discrepancy=0, insufficient_histories=0,
+                                   statistics_limited=0, resolution_limited=0))
+
+
+def test_strict_status_is_zero_for_a_clean_report():
+    from lighthit.examples.pencil_validation import strict_status
+    assert strict_status(_clean_report()) == 0
+
+
+def test_strict_status_returns_one_for_each_failed_check():
+    from lighthit.examples.pencil_validation import strict_status
+    for change in (lambda r: r.update(no_scattering_maximum_absolute_error=1e-9),
+                   lambda r: r["global_check"].update(maximum_pull=6.5),
+                   lambda r: r["global_check"].update(rte_zero_k_relative_error=1e-9),
+                   lambda r: r["first_order_independent_quadrature"].append(dict(relative_difference=-1e-6)),
+                   lambda r: r["status_counts"].update(discrepancy=1)):
+        report = _clean_report()
+        change(report)
+        assert strict_status(report) == 1
+
+
+def test_strict_status_returns_two_for_unresolved_precision_only():
+    from lighthit.examples.pencil_validation import strict_status
+    report = _clean_report()
+    report["status_counts"]["statistics_limited"] = 3
+    assert strict_status(report) == 2
+    report["status_counts"]["discrepancy"] = 1
+    assert strict_status(report) == 1

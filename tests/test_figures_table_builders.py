@@ -35,3 +35,15 @@ def test_orientation_charge():
     assert "(certified)" in figure.axes[0].get_title()
     mesh = figure.axes[0].collections[0].get_array().reshape(len(axis), len(axis))
     np.testing.assert_allclose(mesh[:, len(axis)//2], 1. + axis/2.)
+
+
+def test_orientation_charge_transverse_dipole_follows_the_x_component():
+    arrival = np.zeros(10)
+    arrival[[0, 1, 3, 6]] = 1.
+    axis = np.linspace(-1., 1., 9)
+    figure = table_builders.orientation_charge(
+        arrival, acceptance=np.array([1., .5]), look_axis=axis,
+    )
+    FigureCanvasAgg(figure).draw()
+    mesh = figure.axes[0].collections[0].get_array().reshape(len(axis), len(axis))
+    np.testing.assert_allclose(mesh[len(axis)//2, :], 1. + axis/2.)

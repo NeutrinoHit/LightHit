@@ -1,4 +1,4 @@
-"""Synthetic order-1 tables for the glass of an optical module (OM).
+r"""Synthetic order-1 tables for the glass of an optical module (OM).
 
 Why
 ---
@@ -11,8 +11,23 @@ kernel reads the tables of its data bundle.
 
 Notation
 --------
-``radii_m`` are the source-to-OM distances in metres. The sphere radius
-``radius_m`` also sets the unit of length for the straight-segment geometry.
+=======================  ====================  ================================
+symbol                   code                  meaning
+=======================  ====================  ================================
+:math:`r`                ``radii_m``           source-to-OM distances, m
+:math:`a`                ``radius_m``          radius of the OM glass sphere, m
+:math:`\rho = r/a`       ``radii_unit``        distances in sphere radii, 1
+:math:`g`                ``g``                 mean scattering cosine, 1
+:math:`\epsilon_{max}`   ``max_excess_unit``   longest excess path of a missing
+                                               pencil, sphere radii; the excess
+                                               is the path length beyond the
+                                               source-to-OM distance
+tables                   ``tables``            water and detector response at
+                                               each wavelength node
+=======================  ====================  ================================
+
+The sphere radius :math:`a` is also the unit of length of the
+straight-segment geometry.
 
 Method
 ------
@@ -31,33 +46,45 @@ from collections.abc import Callable
 from functools import lru_cache
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import TYPE_CHECKING
 
 import numpy as np
 
+from ..direct_ring import example_kernel
 from ..prompt import spectral_tables
 from ..receiver_first_adaptive import AdaptiveFirstEntry
 from ..receiver_first_atlas import FirstEntryAtlas, FirstEntryAtlasConfig
 from ..receiver_first_spectral import SpectralFirstEntry, SpectralFirstEntryConfig
 from ..receiver_geometry import ReceiverGeometry, ReceiverGeometryConfig
+from ..transport import TransportKernel
 
-if TYPE_CHECKING:
-    from ..transport import TransportKernel
+__all__ = ["ATLAS", "GEOMETRY", "BAND_NODES", "EXAMPLE_RADII_M", "ACCEPTANCE_DEGREE",
+           "EXAMPLE_ATLAS", "EXAMPLE_GEOMETRY", "MAX_EXCESS_OVER_RADIUS",
+           "build_first_entry_tables", "example_tables", "example_glass_kernel"]
 
-__all__ = ["ATLAS", "GEOMETRY", "BAND_NODES", "EXAMPLE_RADII_M", "build_first_entry_tables",
-           "example_glass_kernel"]
-
-#: Nodes of the atlases of grouped pencils; coarse, for synthetic checks.
+#: Nodes of the atlases of grouped pencils; about half of the full grids of
+#: :func:`lighthit.examples.synthetic.prepare_demo_cache` (hit 9, miss 33,
+#: time 65, path 64), for synthetic checks. Their accuracy against the full
+#: grids has not been measured.
 ATLAS = FirstEntryAtlasConfig(hit_nodes=9, miss_nodes=33, time_nodes=65, path_nodes=64)
 
-#: Nodes of the geometry of straight segments; coarse, for synthetic checks.
+#: Nodes of the geometry of straight segments, on the scale of :data:`ATLAS`,
+#: for synthetic checks. Their accuracy against the full grids has not been
+#: measured.
 GEOMETRY = ReceiverGeometryConfig(hit_nodes=9, miss_nodes=33, path_grid_nodes=129, path_nodes=64)
 
 #: Nodes of the band tables (:class:`lighthit.receiver_first_spectral.SpectralFirstEntryConfig`).
 BAND_NODES = 33
 
-#: OM distances of the tables of :func:`example_glass_kernel`, m: from just
-#: outside the glass to the OMs of the examples.
+#: Longest excess path of the straight-segment geometry, in units of the
+#: largest OM distance: :math:`\epsilon_{max} = 10\,\rho_{max}`, where the
+#: excess path is the path length beyond the source-to-OM distance. A missing
+#: pencil is followed up to :math:`\rho + \epsilon_{max}` sphere radii.
+#: The factor is a choice of the tables, not a measured convergence.
+MAX_EXCESS_OVER_RADIUS = 10
+
+#: OM distances of the tables of :func:`example_glass_kernel`, m: ten
+#: logarithmically spaced nodes from 0.5 m, just outside the glass of the
+#: example kernel, to 40 m, beyond the farthest OM of the examples.
 EXAMPLE_RADII_M = np.geomspace(0.5, 40.0, 10)
 
 #: Degree of the acceptance of :func:`example_glass_kernel`: the order-1
@@ -65,9 +92,13 @@ EXAMPLE_RADII_M = np.geomspace(0.5, 40.0, 10)
 #: (``docs/order1.md``, "Groups of one OM").
 ACCEPTANCE_DEGREE = 3
 
-#: Coarser nodes of :func:`example_glass_kernel`: the tables build in about
-#: a second.
+#: Coarser pencil nodes of :func:`example_glass_kernel`, about half of
+#: :data:`ATLAS` (hit 5, miss 17, time 33, path 32); the tables build in
+#: about a second.
 EXAMPLE_ATLAS = FirstEntryAtlasConfig(hit_nodes=5, miss_nodes=17, time_nodes=33, path_nodes=32)
+
+#: Coarser geometry nodes of :func:`example_glass_kernel`, about half of
+#: :data:`GEOMETRY`.
 EXAMPLE_GEOMETRY = ReceiverGeometryConfig(hit_nodes=5, miss_nodes=17, path_grid_nodes=65, path_nodes=32)
 
 
@@ -85,13 +116,18 @@ def build_first_entry_tables(kernel: TransportKernel, root: Path, radii_m: np.nd
     Parameters
     ----------
     kernel : lighthit.transport.TransportKernel
+        Gives the water, the OM glass sphere and the wavelength nodes of
+        the tables.
     root : Path
         The folder of the bundle.
     radii_m : (R,) array
         OM distances of the atlases, m, increasing.
     atlas : lighthit.receiver_first_atlas.FirstEntryAtlasConfig
+        Nodes of the atlas of grouped pencils (hit, miss, time, path).
     geometry : lighthit.receiver_geometry.ReceiverGeometryConfig
+        Nodes of the geometry of straight segments.
     bands : lighthit.receiver_first_spectral.SpectralFirstEntryConfig
+        Nodes of the band tables.
     progress : callable, optional
         Receives the table name, number of completed rows and total rows.
 
@@ -107,42 +143,63 @@ def build_first_entry_tables(kernel: TransportKernel, root: Path, radii_m: np.nd
     >>> (Path(example_tables().name) / "q1-bands" / "manifest.json").is_file()
     True
     """
-    # 1. Resolve the optical bands and lengths.
     root = Path(root)
-    surface = kernel.detector.receiver_surface
-    radius_m = float(surface.radii(1)[0])
     radii_m = np.asarray(radii_m, float)
-    tables = spectral_tables(kernel)
+    surface = kernel.detector.receiver_surface
+    radius_m = _glass_radius_m(surface)
     g = kernel.medium.g
-    # 2. Prepare both pencil atlases.
+    # 1. Sample the kernel water and detector response at its wavelength nodes.
+    tables = spectral_tables(kernel)
+    # 2. Integrate the first-entry CDFs of grouped pencils and build their
+    #    coarser interpolation atlas.
     _build_pencil_tables(root, radii_m=radii_m, surface=surface, g=g,
                          tables=tables, config=atlas, progress=progress)
-    # 3. Integrate straight paths in sphere radii.
-    paths = ReceiverGeometry.build(
+    # 3. Integrate the geometry CDFs of straight segments, in sphere radii.
+    segment_geometry = ReceiverGeometry.build(
         radii_unit=radii_m / radius_m, g=g,
-        max_excess_unit=10 * radii_m[-1] / radius_m, config=geometry,
+        max_excess_unit=MAX_EXCESS_OVER_RADIUS * radii_m[-1] / radius_m, config=geometry,
         progress=_table_progress(progress, "geometry"))
-    paths.save(root / "geometry")
-    # 4. Fold the geometry with each optical band.
-    SpectralFirstEntry.build(geometry=paths, radius_m=radius_m, tables=tables, config=bands,
-                             progress=_table_progress(progress, "q1-bands")).save(root / "q1-bands")
+    segment_geometry.save(root / "geometry")
+    # 4. Fold those CDFs with the optics of each wavelength band.
+    SpectralFirstEntry.build(
+        geometry=segment_geometry, radius_m=radius_m, tables=tables, config=bands,
+        progress=_table_progress(progress, "q1-bands")).save(root / "q1-bands")
     return root
 
 
-def _table_progress(progress, name):
+def _glass_radius_m(surface) -> float:
+    """Radius of the glass sphere, m: the radius that ``surface`` gives for one OM.
+
+    All OMs of a kernel share one surface; ``surface.radii(1)`` is the array
+    of the radii of one OM, which holds the sphere radius.
+    """
+    return float(surface.radii(1)[0])
+
+
+def _table_progress(progress: Callable[[str, int, int], None] | None,
+                    name: str) -> Callable[[int, int], None] | None:
+    """Progress callback of one table: ``progress(name, done, total)`` with the name fixed."""
     if progress is None:
         return None
     return lambda done, total: progress(name, done, total)
 
 
-def _build_pencil_tables(root, *, radii_m, surface, g, tables, config, progress):
-    fine = FirstEntryAtlas.build(
+def _build_pencil_tables(root: Path, *, radii_m: np.ndarray, surface, g: float, tables: dict,
+                         config: FirstEntryAtlasConfig,
+                         progress: Callable[[str, int, int], None] | None) -> None:
+    """Method step 2: write ``q1-reference`` and, interpolated from it, ``q1-adaptive``.
+
+    ``q1-reference`` holds the integrated first-entry CDFs of grouped
+    pencils. ``q1-adaptive`` is the coarser atlas that
+    :meth:`AdaptiveFirstEntry.of` derives from the reference atlas.
+    """
+    reference_atlas = FirstEntryAtlas.build(
         radii_m=radii_m, surface=surface, g=g, tables=tables, config=config,
         progress=_table_progress(progress, "q1-reference"))
-    fine.save(root / "q1-reference")
+    reference_atlas.save(root / "q1-reference")
     if progress is not None:
         progress("q1-adaptive", 0, 1)
-    AdaptiveFirstEntry.of(fine).save(root / "q1-adaptive")
+    AdaptiveFirstEntry.of(reference_atlas).save(root / "q1-adaptive")
     if progress is not None:
         progress("q1-adaptive", 1, 1)
 
@@ -161,7 +218,6 @@ def example_tables() -> TemporaryDirectory:
     >>> (Path(example_tables().name) / "q1-adaptive").exists()
     True
     """
-    from ..direct_ring import example_kernel
     folder = TemporaryDirectory(prefix="lighthit-example-glass-")
     build_first_entry_tables(example_kernel(np.zeros((1, 3))), Path(folder.name), EXAMPLE_RADII_M,
                              atlas=EXAMPLE_ATLAS, geometry=EXAMPLE_GEOMETRY)
@@ -192,8 +248,6 @@ def example_glass_kernel(positions_m: np.ndarray, *, edges_ns: np.ndarray | None
     >>> kernel.config.threshold_pe, Path(kernel.config.first_entry_tables).exists()
     (0.01, True)
     """
-    from ..direct_ring import example_kernel
-    from ..transport import TransportKernel
     kernel = example_kernel(positions_m, edges_ns=edges_ns)
     return TransportKernel(medium=kernel.medium, detector=kernel.detector,
                            config=replace(kernel.config, acceptance_degree=ACCEPTANCE_DEGREE,
