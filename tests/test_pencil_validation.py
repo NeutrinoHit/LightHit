@@ -381,3 +381,21 @@ def test_refining_a_cell_over_all_cosines_gives_a_backward_cap(factor):
     assert refined.mu_min == -1.
     assert refined.mu_max == pytest.approx(-1. + 2.*factor)
     assert refined.r_min_m < refined.r_max_m
+
+
+def test_strict_status_fails_a_check_that_is_not_a_number():
+    from lighthit.examples.pencil_validation import strict_status
+    for change in (lambda r: r.update(no_scattering_maximum_absolute_error=float("nan")),
+                   lambda r: r["global_check"].update(maximum_pull=float("nan")),
+                   lambda r: r["global_check"].update(rte_zero_k_relative_error=float("nan")),
+                   lambda r: r["first_order_independent_quadrature"].append(dict(relative_difference=float("nan")))):
+        report = _clean_report()
+        change(report)
+        assert strict_status(report) == 1
+
+
+def test_strict_status_limit_is_inclusive():
+    from lighthit.examples.pencil_validation import StrictTolerances, strict_status
+    report = _clean_report()
+    report["global_check"]["maximum_pull"] = StrictTolerances().maximum_pull
+    assert strict_status(report) == 0
