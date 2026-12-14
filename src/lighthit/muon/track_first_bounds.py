@@ -26,6 +26,8 @@ symbol                     name in the code              meaning                
 :math:`b`                  node index                    wavelength node of the kernel   1
 :math:`\mu_s,\ \mu_t`      ``tables["mus"]``,            scattering, extinction at       1/m
                            ``tables["mut"]``             :math:`b`
+                           (``mu_s``, ``mu_t`` in the
+                           functions)
 :math:`n_b`                ``n_phase``                   phase refractive index at       1
                                                          :math:`b`
 :math:`g`                  ``g``                         HG anisotropy,                  1
@@ -67,6 +69,7 @@ symbol                     name in the code              meaning                
                                                          \pi/2)`, least second flight
 :math:`\mu_1,\ \mu_2`      ``mu_1``, ``mu_2``            the two decay rates of the      1/m
                                                          convolution :math:`I`
+:math:`Q^{line}_b`         ``line_response``             line bound of node :math:`b`    1/m\ :sup:`2`
 :math:`K_0,\ I_0`          ``scipy`` Bessel functions    modified Bessel functions       1
 =========================  ============================  ==============================  ==========
 
@@ -112,8 +115,8 @@ Order 1 of one photon direction (*pencil*) :math:`\hat s_0` at distance
    pencil of the cone:
 
    .. math::
-       \delta = \max(0,\ \theta_- - \theta_c,\ \theta_c - \theta_+) -
-       \arcsin(a/r_{min}) .
+       \delta = \max\bigl(0,\ \max(0,\ \theta_- - \theta_c,\ \theta_c - \theta_+) -
+       \arcsin(a/r_{min})\bigr) .
 
    For :math:`\delta > 0` the smaller of two bounds per pencil:
 
@@ -168,12 +171,18 @@ Order 1 of one photon direction (*pencil*) :math:`\hat s_0` at distance
 
    .. math::
        q_1 \le 4 A_{OM} A_{max}\,\min\!\left(\sum_b N_b R^{ray}_b,\
-       \sum_b N_b R^{line}_b\right),
+       \sum_b Q^{line}_b\right),
+       \qquad Q^{line}_b = \frac{Y_b\mu_s p_{max}}{2\sin\theta_c}\,I ,
 
-   with :math:`R^{ray}_b` and :math:`R^{line}_b` the bounds per photon of
-   steps 2 and 3 (for the line, :math:`N_b R^{line}_b = Y_b\mu_s
-   p_{max}\,I/(2\sin\theta_c)`). Each sum is a bound by itself, so the
+   with :math:`R^{ray}_b` the bound per photon of step 2 and
+   :math:`Q^{line}_b` the bound of node :math:`b` of step 3, which has the
+   photons per metre :math:`Y_b` in it already (:math:`Q^{line}_b = N_b
+   R^{line}_b` with :math:`R^{line}_b = Q^{line}_b/N_b` per photon, a
+   ratio the code does not form). Each sum is a bound by itself, so the
    minimum of the sums is one too; it is not the sum of per-node minima.
+
+The step comments of the functions use these numbers: ``# 1. optics``,
+``# 2. ray``, ``# 3. line``, ``# 4. combine``.
 
 ``tests/test_track_first_bounds.py`` checks every bound against an
 independent quadrature of the same integral, and against the order-1
@@ -197,7 +206,9 @@ __all__ = ["SegmentBounds", "PieceGeometry", "ConeSeparation", "RECEIVER_AREA_FA
            "yukawa_convolution_elementary_upper", "first_scattering_segment_bounds",
            "infinite_track_first_scattering_bounds", "combined_first_scattering_segment_bounds",
            "receiver_surface_factor", "checked_receiver", "checked_area_m2", "piece_geometry", "photons_at_nodes", "round_up", "cone_separation",
-           "ray_response", "ray_metadata", "line_response"]
+           "ray_response", "ray_metadata", "line_response", "line_metadata", "ConvolutionArguments",
+           "checked_ray_inputs", "checked_line_inputs", "BoundInputs", "BoundOptics", "bound_optics",
+           "check_nonnegative_rates", "hg_phase_max", "ray_bounds_pe", "line_bounds_pe"]
 
 #: The factor 4 of :math:`4 A_{OM}` (step 1), derived in the Method: at most
 #: :math:`4\pi a^2 \Phi_{max}` photons enter the glass, against :math:`\pi a^2`
@@ -231,9 +242,14 @@ CONE_CROSSING_RAD = 1e-12
 #: :math:`8\epsilon\pi = 5.6\times 10^{-15}`. The finite-ray bound decreases
 #: with :math:`\delta`, so evaluated at :math:`\delta -` this angle it holds
 #: for every true angle the computed one may stand for. The roundoff of the
-#: positions that give :math:`\rho` and :math:`z_\pm` is not included: it
-#: moves the angles by about :math:`\epsilon(|\mathbf{p}| + |\mathbf{s}|)/r_{min}`,
-#: below this angle while :math:`|\mathbf{p}| + |\mathbf{s}| \le 8\pi r_{min}`.
+#: positions that give :math:`\rho` and :math:`z_\pm` is not included.
+#: :func:`piece_geometry` subtracts the piece start :math:`\mathbf{s}` from
+#: the OM centre :math:`\mathbf{p}` first, so the positions enter as the
+#: difference: the angles move by about
+#: :math:`\epsilon|\mathbf{p} - \mathbf{s}|/r_{min}`, below this angle while
+#: :math:`|\mathbf{p} - \mathbf{s}| \le 8\pi r_{min}`. The code does not
+#: check this condition; it holds for pieces whose start is within about
+#: 25 :math:`r_{min}` of the OM, as for the pieces of a track at one OM.
 DELTA_ROUNDOFF_RAD = 8 * np.finfo(float).eps * np.pi
 
 #: Angle :math:`x = \pi - \theta` below which :math:`x/\sin\theta` is taken
@@ -257,7 +273,10 @@ ANTIPODAL_SERIES_RAD = (15120 / 31 * np.finfo(float).eps) ** (1 / 7)
 #: :math:`N` or wavelength nodes), and ``nextafter`` the last rounding.
 #: :math:`\sin\theta_c = \sqrt{1 - \cos^2\theta_c}` has the relative error
 #: :math:`\epsilon\cot^2\theta_c`, within the margin for
-#: :math:`\sin^2\theta_c \gtrsim 0.02`.
+#: :math:`\sin^2\theta_c \gtrsim 0.02`, that is :math:`\beta n_b \gtrsim
+#: 1.01`. The code does not check this: a node with :math:`\beta n_b` closer
+#: to 1 than that is covered by the margin only in part (``sin_theta_c`` of
+#: :func:`line_response`).
 BOUND_ROUNDOFF = 128 * np.finfo(float).eps
 
 #: Relative roundoff margin of the infinite-line bound (step 3): it
@@ -267,9 +286,10 @@ BOUND_ROUNDOFF = 128 * np.finfo(float).eps
 LINE_BOUND_ROUNDOFF = 64 * np.finfo(float).eps
 
 #: Default number of rectangles of :func:`yukawa_convolution_upper`.
-#: Any number gives a bound; more give a tighter one. Not measured: the
-#: default route uses the elementary bound; the gain of more rectangles
-#: needs a scan (``docs/muon-primary.md``, "Numbers to measure").
+#: Any number gives a bound; more give a tighter one. 32 is a choice, not a
+#: measurement: the default route uses the elementary bound, and the gain of
+#: more rectangles needs a scan of the bound against :math:`N`
+#: (``docs/muon-primary.md``, "Numbers to measure").
 CONVOLUTION_RECTANGLES = 32
 
 
@@ -282,8 +302,24 @@ class SegmentBounds(NamedTuple):
         Upper bound of the order-1 charge of every piece, pe; ``inf`` where
         the method has no finite bound.
     metadata : dict
-        The constants used (``acceptance_upper``, ``receiver_radius_m``,
-        ...) and ``unsupported_pieces``, the number of infinite bounds.
+        The constants used and ``unsupported_pieces``, the number of
+        infinite bounds. Keys of the finite-ray bound (:func:`ray_metadata`):
+        ``acceptance_upper``, ``spectral_nodes``, ``receiver_radius_m``,
+        ``receiver_surface_factor``, ``angular_integral_bound``,
+        ``bound_scope``, ``continuum_spectral_error_included``,
+        ``phase_function``, ``unsupported_pieces``. Keys of the
+        infinite-line bound (:func:`line_metadata`): ``bound_scope``,
+        ``receiver_radius_m``, ``receiver_surface_factor``,
+        ``continuum_spectral_error_included``,
+        ``infinite_uniform_track_extension``, ``convolution_method``,
+        ``convolution_left_rectangles``, ``K0_bound``, ``spectral_nodes``,
+        ``acceptance_upper``, ``HG_upper``, ``unsupported_pieces``. Keys of
+        the combined bound: ``bound_scope``,
+        ``continuum_spectral_error_included``, ``ray``, ``infinite_line``
+        (the two records), ``line_tighter_pieces``, ``unsupported_pieces``.
+
+    The class stays a ``NamedTuple``: callers unpack it as
+    ``bounds, metadata = ...``.
     """
     bounds_pe: np.ndarray
     metadata: dict
@@ -314,6 +350,28 @@ def acceptance_upper(alpha: np.ndarray) -> float:
     1.0
     """
     return float(np.sum(abs(alpha) * (2 * np.arange(len(alpha)) + 1)) / (4 * np.pi))
+
+
+def round_up(value: np.ndarray, margin: float) -> np.ndarray:
+    r"""The next double above :math:`\text{value}\,(1 + \text{margin})`: a bound that holds after roundoff (steps 2-4).
+
+    Parameters
+    ----------
+    value : array_like
+        A computed bound, nonnegative.
+    margin : float
+        :data:`BOUND_ROUNDOFF` or :data:`LINE_BOUND_ROUNDOFF`.
+
+    Returns
+    -------
+    array
+
+    Example
+    -------
+    >>> bool(round_up(1.0, 0.0) > 1.0)
+    True
+    """
+    return np.nextafter(value * (1 + margin), np.inf)
 
 
 def hg_angle_integral_over_sine_upper(theta: np.ndarray, g: float) -> np.ndarray:
@@ -378,12 +436,28 @@ def hg_angle_integral_over_sine_upper(theta: np.ndarray, g: float) -> np.ndarray
     d1 = 1 + g
     norm = (1 - g * g) / (4 * np.pi)
     value = norm * ratio * (1 + v) / (d1 * d0 * (d0 + v * d1))
-    value = np.nextafter(value * (1 + BOUND_ROUNDOFF), np.inf)
+    value = round_up(value, BOUND_ROUNDOFF)
     return np.where(theta > 0, value, np.inf)
 
 
+@dataclass(frozen=True)
+class ConvolutionArguments:
+    r"""The checked arguments of :math:`I(\rho; \mu_1, \mu_2)`, broadcast to one shape.
+
+    Attributes
+    ----------
+    rho_m : array
+        :math:`\rho \ge 0`, m.
+    mu_1_per_m, mu_2_per_m : arrays
+        :math:`\mu_1 \ge \mu_2 > 0`, 1/m.
+    """
+    rho_m: np.ndarray
+    mu_1_per_m: np.ndarray
+    mu_2_per_m: np.ndarray
+
+
 def checked_convolution_arguments(impact_m: np.ndarray, first_extinction_per_m: np.ndarray,
-                                  extinction_per_m: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+                                  extinction_per_m: np.ndarray) -> ConvolutionArguments:
     r"""Broadcast :math:`\rho, \mu_1, \mu_2` and check :math:`\rho \ge 0`, :math:`\mu_1 \ge \mu_2 > 0`, finite (step 3).
 
     Parameters
@@ -393,13 +467,14 @@ def checked_convolution_arguments(impact_m: np.ndarray, first_extinction_per_m: 
 
     Returns
     -------
-    rho, mu_1, mu_2 : arrays
+    ConvolutionArguments
         Broadcast to one shape.
 
     Example
     -------
-    >>> [x.tolist() for x in checked_convolution_arguments(10.0, [0.2, 0.1], 0.1)]
-    [[10.0, 10.0], [0.2, 0.1], [0.1, 0.1]]
+    >>> arguments = checked_convolution_arguments(10.0, [0.2, 0.1], 0.1)
+    >>> arguments.rho_m.tolist(), arguments.mu_1_per_m.tolist(), arguments.mu_2_per_m.tolist()
+    ([10.0, 10.0], [0.2, 0.1], [0.1, 0.1])
     >>> checked_convolution_arguments(10.0, 0.05, 0.1)
     Traceback (most recent call last):
     ...
@@ -410,7 +485,7 @@ def checked_convolution_arguments(impact_m: np.ndarray, first_extinction_per_m: 
     if (not all(np.isfinite(x).all() for x in (rho, mu_1, mu_2)) or np.any(rho < 0)
             or np.any(mu_2 <= 0) or np.any(mu_1 < mu_2)):
         raise ValueError("finite rho>=0 and mu_1>=mu_2>0 required")
-    return rho, mu_1, mu_2
+    return ConvolutionArguments(rho_m=rho, mu_1_per_m=mu_1, mu_2_per_m=mu_2)
 
 
 def yukawa_convolution_upper(impact_m: np.ndarray, first_extinction_per_m: np.ndarray,
@@ -455,7 +530,8 @@ def yukawa_convolution_upper(impact_m: np.ndarray, first_extinction_per_m: np.nd
     """
     if isinstance(nodes, bool) or not isinstance(nodes, (int, np.integer)) or nodes < 1:
         raise ValueError("nodes must be a positive integer")
-    rho, mu_1, mu_2 = checked_convolution_arguments(impact_m, first_extinction_per_m, extinction_per_m)
+    arguments = checked_convolution_arguments(impact_m, first_extinction_per_m, extinction_per_m)
+    rho, mu_1, mu_2 = arguments.rho_m, arguments.mu_1_per_m, arguments.mu_2_per_m
     positive = rho > 0
     result = np.zeros_like(rho)
     safe_rho = np.where(positive, rho, 1.)
@@ -465,7 +541,7 @@ def yukawa_convolution_upper(impact_m: np.ndarray, first_extinction_per_m: np.nd
         x = safe_rho * scale
         result += np.sqrt(np.pi / (2 * x)) * np.exp(-x)
     result *= 2 * np.pi / nodes
-    result = np.nextafter(result * (1 + BOUND_ROUNDOFF), np.inf)
+    result = round_up(result, BOUND_ROUNDOFF)
     return np.where(positive, result, np.inf)
 
 
@@ -505,13 +581,14 @@ def yukawa_convolution_elementary_upper(impact_m: np.ndarray, first_extinction_p
     >>> bool(yukawa_convolution_elementary_upper(10.0, 0.1, 0.1) >= 2 * np.pi * k0(1.0))
     True
     """
-    rho, mu_1, mu_2 = checked_convolution_arguments(impact_m, first_extinction_per_m, extinction_per_m)
-    radius = np.where(rho > 0, rho, 1.)
-    c = radius * (mu_1 + mu_2) / 2
-    d = radius * (mu_1 - mu_2) / 2
+    arguments = checked_convolution_arguments(impact_m, first_extinction_per_m, extinction_per_m)
+    rho, mu_1, mu_2 = arguments.rho_m, arguments.mu_1_per_m, arguments.mu_2_per_m
+    safe_rho = np.where(rho > 0, rho, 1.)
+    c = safe_rho * (mu_1 + mu_2) / 2
+    d = safe_rho * (mu_1 - mu_2) / 2
     angular = np.minimum(1., np.sqrt(np.pi / (8 * np.maximum(d, np.finfo(float).tiny))))
-    result = 2 * np.pi * np.exp(-radius * mu_2) * np.sqrt(np.pi / (2 * c)) * angular
-    result = np.nextafter(result * (1 + BOUND_ROUNDOFF), np.inf)
+    result = 2 * np.pi * np.exp(-safe_rho * mu_2) * np.sqrt(np.pi / (2 * c)) * angular
+    result = round_up(result, BOUND_ROUNDOFF)
     return np.where(rho > 0, result, np.inf)
 
 
@@ -722,28 +799,6 @@ def photons_at_nodes(coefficient0: np.ndarray, coefficient2: np.ndarray, tables:
     return coefficient0[:, None] * tables["s0w"][None, :] + coefficient2[:, None] * tables["s2w"][None, :]
 
 
-def round_up(value: np.ndarray, margin: float) -> np.ndarray:
-    r"""The next double above :math:`\text{value}\,(1 + \text{margin})`: a bound that holds after roundoff (steps 2-4).
-
-    Parameters
-    ----------
-    value : array_like
-        A computed bound, nonnegative.
-    margin : float
-        :data:`BOUND_ROUNDOFF` or :data:`LINE_BOUND_ROUNDOFF`.
-
-    Returns
-    -------
-    array
-
-    Example
-    -------
-    >>> bool(round_up(1.0, 0.0) > 1.0)
-    True
-    """
-    return np.nextafter(value * (1 + margin), np.inf)
-
-
 def cone_separation(geometry: PieceGeometry, *, beta: np.ndarray, n_phase: np.ndarray,
                     glass_radius_m: float) -> ConeSeparation:
     r"""The nodes that emit, and the angle :math:`\delta` between the cone and the directions to the glass (step 2).
@@ -797,7 +852,7 @@ def cone_separation(geometry: PieceGeometry, *, beta: np.ndarray, n_phase: np.nd
 
 
 def ray_response(separation: ConeSeparation, *, glass_distance_m: np.ndarray, tables: dict, g: float) -> np.ndarray:
-    r"""Finite-ray bound per photon of every piece at every node, :math:`\mu_s e^{-\mu_t r}\min(\cdot,\cdot)` (step 2).
+    r"""Finite-ray bound :math:`R^{ray}_b` per photon of every piece at every node (step 2).
 
     .. math::
         R^{ray}_b = \mu_s e^{-\mu_t r}\,
@@ -840,18 +895,32 @@ def ray_response(separation: ConeSeparation, *, glass_distance_m: np.ndarray, ta
     ...                         glass_distance_m=np.array([10.0, 10.0]), tables=tables, g=0.9)
     >>> response.tolist()
     [[0.0], [inf]]
+
+    At :math:`g = 0`, :math:`\delta = \pi/2`, :math:`r = 10` m,
+    :math:`\mu_s = 0.01`/m, :math:`\mu_t = 0.05`/m: :math:`H(\pi/2) = 1/8`, so
+    :math:`H/r = 0.0125`/m against :math:`p/(\mu_t d_{min}^2) = (1/4\pi)/(0.05
+    \cdot 100) = 0.0159`/m, and the first is smaller. The bound is
+    :math:`\mu_s e^{-0.5}\cdot 0.0125 = 7.58\times 10^{-5}`/m\ :sup:`2`
+    (:math:`\delta` is taken less :data:`DELTA_ROUNDOFF_RAD`, below the digits shown):
+
+    >>> response = ray_response(ConeSeparation(emitting=np.array([[True]]), delta=np.array([[np.pi / 2]])),
+    ...                         glass_distance_m=np.array([10.0]), tables=tables, g=0.0)
+    >>> float(round(float(response[0, 0]) / (0.01 * np.exp(-0.5) * 0.0125), 9))
+    1.0
     """
     # the smallest true angle the computed delta may stand for
     delta = np.maximum(separation.delta - DELTA_ROUNDOFF_RAD, 0.)
     emitting = separation.emitting
-    distance_to_glass_m = glass_distance_m[:, None]
-    d_min_m = distance_to_glass_m * np.sin(np.minimum(delta, np.pi / 2))
-    known = (delta > CONE_CROSSING_RAD) & (distance_to_glass_m > 0) & emitting
+    r_m = glass_distance_m[:, None]
+    mu_s = tables["mus"][None, :]
+    mu_t = tables["mut"][None, :]
+    d_min_m = r_m * np.sin(np.minimum(delta, np.pi / 2))
+    known = (delta > CONE_CROSSING_RAD) & (r_m > 0) & emitting
+    # no emission: 0; a cone through the glass or r = 0: no finite bound
     response = np.full_like(d_min_m, np.inf)
     response[~emitting] = 0.
     safe_d_min_m = np.where(known, d_min_m, 1.)
-    safe_r_m = np.maximum(distance_to_glass_m, np.finfo(float).tiny)
-    mu_t = tables["mut"][None, :]
+    safe_r_m = np.maximum(r_m, np.finfo(float).tiny)
 
     # 2b. mu_s p(cos delta) e^{-mu_t r} / (mu_t (1 - cos delta) d_min^2), 1 - cos delta = 2 sin^2(delta/2);
     # no bound (inf) where mu_t = 0
@@ -859,10 +928,10 @@ def ray_response(separation: ConeSeparation, *, glass_distance_m: np.ndarray, ta
     phase_at_delta = (1 - g * g) / (4 * np.pi * (1 + g * g - 2 * g * np.cos(delta)) ** 1.5)
     safe_mu_t = np.where(mu_t > 0, mu_t, 1.)
     path_factor = np.exp(-mu_t * safe_r_m) / (safe_mu_t * one_minus_cos_delta * safe_d_min_m ** 2)
-    pencil_bound = np.where(mu_t > 0, tables["mus"][None, :] * phase_at_delta * path_factor, np.inf)
+    pencil_bound = np.where(mu_t > 0, mu_s * phase_at_delta * path_factor, np.inf)
     # 2a. mu_s e^{-mu_t r}/r H(delta); the smaller of the two
     angular = hg_angle_integral_over_sine_upper(np.where(known, delta, 1.), g)
-    angle_bound = tables["mus"][None, :] * np.exp(-mu_t * safe_r_m) / safe_r_m * angular
+    angle_bound = mu_s * np.exp(-mu_t * safe_r_m) / safe_r_m * angular
     pencil_bound = np.minimum(pencil_bound, angle_bound)
     response[known] = pencil_bound[known]
     return response
@@ -891,6 +960,13 @@ def ray_metadata(*, acceptance_max: float, tables: dict, glass_radius_m: float, 
     ``receiver_surface_factor`` is the factor the bound applies to the
     area (:func:`receiver_surface_factor`): 4 for a glass of positive
     radius, 1 for a point OM.
+
+    Example
+    -------
+    >>> record = ray_metadata(acceptance_max=0.5, tables=dict(wavelength_nm=np.array([400.0, 500.0])),
+    ...                       glass_radius_m=0.2, bounds=np.array([1.0, np.inf]))
+    >>> record["spectral_nodes"], record["receiver_surface_factor"], record["unsupported_pieces"]
+    (2, 4.0, 1)
     """
     return dict(
         acceptance_upper=acceptance_max, spectral_nodes=len(tables["wavelength_nm"]),
@@ -899,6 +975,304 @@ def ray_metadata(*, acceptance_max: float, tables: dict, glass_radius_m: float, 
         bound_scope="all-time q1 for supplied positive spectral quadrature",
         continuum_spectral_error_included=False, phase_function="HG",
         unsupported_pieces=int(np.count_nonzero(~np.isfinite(bounds))))
+
+
+def line_metadata(*, acceptance_max: float, phase_max: float, tables: dict, glass_radius_m: float,
+                  convolution_method: str, quadrature_nodes: int, bounds: np.ndarray) -> dict:
+    """The record of the constants of the infinite-line bound.
+
+    Parameters
+    ----------
+    acceptance_max : float
+        :math:`A_{max}`.
+    phase_max : float
+        :math:`p_{max}`, 1/sr.
+    tables : dict
+        ``spectral_tables`` of the kernel.
+    glass_radius_m : float
+        :math:`a`, m.
+    convolution_method : str
+        ``"elementary"`` or ``"left-rectangle"``.
+    quadrature_nodes : int
+        :math:`N` of :func:`yukawa_convolution_upper`; recorded for
+        ``"left-rectangle"`` only.
+    bounds : (P,) array
+        The bounds, to count the infinite ones.
+
+    Returns
+    -------
+    dict
+
+    Example
+    -------
+    >>> record = line_metadata(acceptance_max=0.5, phase_max=1.0, tables=dict(wavelength_nm=np.array([400.0])),
+    ...                        glass_radius_m=0.2, convolution_method="elementary", quadrature_nodes=32,
+    ...                        bounds=np.array([1.0, 2.0]))
+    >>> record["convolution_method"], record["convolution_left_rectangles"], record["unsupported_pieces"]
+    ('elementary', None, 0)
+    """
+    return dict(
+        bound_scope="all-time q1 for supplied positive spectral quadrature",
+        receiver_radius_m=glass_radius_m, receiver_surface_factor=receiver_surface_factor(glass_radius_m),
+        continuum_spectral_error_included=False, infinite_uniform_track_extension=True,
+        convolution_method=convolution_method,
+        convolution_left_rectangles=int(quadrature_nodes) if convolution_method == "left-rectangle" else None,
+        K0_bound="exp(-x)*sqrt(pi/(2*x))", spectral_nodes=len(tables["wavelength_nm"]),
+        acceptance_upper=acceptance_max, HG_upper=phase_max,
+        unsupported_pieces=int(np.count_nonzero(~np.isfinite(bounds))))
+
+
+@dataclass(frozen=True)
+class BoundInputs:
+    """The checked arguments shared by the bounds.
+
+    Attributes
+    ----------
+    receiver : (3,) array
+        Centre of the OM, m.
+    g : float
+        HG anisotropy of the medium.
+    area_m2 : float
+        :math:`A_{OM}`, m\\ :sup:`2` (before the factor of :func:`receiver_surface_factor`).
+    """
+    receiver: np.ndarray
+    g: float
+    area_m2: float
+
+
+@dataclass(frozen=True)
+class BoundOptics:
+    r"""Step 1 of the Method: what the kernel gives to every bound.
+
+    Attributes
+    ----------
+    tables : dict
+        ``spectral_tables`` of the kernel: ``mus``, ``mut`` (1/m),
+        ``phase_index`` (:math:`n_b`), ``s0w``, ``s2w``, ``wavelength_nm``,
+        ``weight_nm``, ``efficiency``.
+    acceptance_max : float
+        :math:`A_{max}`.
+    glass_radius_m : float
+        :math:`a`, m.
+    area_m2 : float
+        :math:`4 A_{OM}`, or :math:`A_{OM}` for a point OM, m\ :sup:`2`.
+    """
+    tables: dict
+    acceptance_max: float
+    glass_radius_m: float
+    area_m2: float
+
+
+def checked_ray_inputs(kernel: TransportKernel, elements: SpectralLightElements, receiver_m: np.ndarray,
+                       effective_area_m2: float | None) -> BoundInputs:
+    """The checks of :func:`first_scattering_segment_bounds`: spectral cone, HG :math:`0 \\le g < 1`, receiver, area.
+
+    Parameters
+    ----------
+    kernel : lighthit.transport.TransportKernel
+        Gives :math:`g` and the default area.
+    elements : lighthit.sources.SpectralLightElements
+        The pieces; ``cone_model`` must be ``"spectral"``.
+    receiver_m : (3,) array
+        Centre of the OM, m.
+    effective_area_m2 : float or None
+        :math:`A_{OM}`, m\\ :sup:`2`.
+
+    Returns
+    -------
+    BoundInputs
+
+    Example
+    -------
+    >>> from types import SimpleNamespace
+    >>> from lighthit.examples.glass_tables import example_glass_kernel
+    >>> kernel = example_glass_kernel([[30.0, 0.0, 0.0]])
+    >>> checked_ray_inputs(kernel, SimpleNamespace(cone_model="spectral"), [30.0, 0.0, 0.0], 2.0).area_m2
+    2.0
+    >>> checked_ray_inputs(kernel, SimpleNamespace(cone_model="fixed"), [30.0, 0.0, 0.0], 2.0)
+    Traceback (most recent call last):
+    ...
+    ValueError: bounds require a spectral cone
+    """
+    if elements.cone_model != "spectral":
+        raise ValueError("bounds require a spectral cone")
+    g = float(kernel.medium.g)
+    if not 0 <= g < 1:
+        raise ValueError("the finite-ray bound requires 0 <= g < 1: HG must decrease with the scattering angle")
+    receiver = checked_receiver(receiver_m, "finite receiver required")
+    area_m2 = checked_area_m2(kernel, effective_area_m2, "nonnegative finite detector area required")
+    return BoundInputs(receiver=receiver, g=g, area_m2=area_m2)
+
+
+def checked_line_inputs(kernel: TransportKernel, elements: SpectralLightElements, receiver_m: np.ndarray,
+                        effective_area_m2: float | None, convolution_method: str) -> BoundInputs:
+    """The checks of :func:`infinite_track_first_scattering_bounds`: method, spectral cone, lengths, :math:`|g| < 1`, receiver, area.
+
+    Parameters
+    ----------
+    kernel, elements, receiver_m, effective_area_m2
+        As :func:`checked_ray_inputs`; the pieces need positive finite lengths.
+    convolution_method : str
+        ``"elementary"`` or ``"left-rectangle"``.
+
+    Returns
+    -------
+    BoundInputs
+
+    Example
+    -------
+    >>> from types import SimpleNamespace
+    >>> from lighthit.examples.glass_tables import example_glass_kernel
+    >>> kernel = example_glass_kernel([[30.0, 0.0, 0.0]])
+    >>> pieces = SimpleNamespace(cone_model="spectral", length_m=np.array([0.0]))
+    >>> checked_line_inputs(kernel, pieces, [30.0, 0.0, 0.0], None, "elementary")
+    Traceback (most recent call last):
+    ...
+    ValueError: positive finite segment lengths required
+    """
+    if convolution_method not in ("elementary", "left-rectangle"):
+        raise ValueError("choose elementary or left-rectangle convolution bound")
+    if elements.cone_model != "spectral":
+        raise ValueError("bounds require wavelength-dependent Cherenkov cones")
+    if not np.isfinite(elements.length_m).all() or np.any(elements.length_m <= 0):
+        raise ValueError("positive finite segment lengths required")
+    g = float(kernel.medium.g)
+    if not np.isfinite(g) or abs(g) >= 1:
+        raise ValueError("HG bound requires finite |g|<1")
+    receiver = checked_receiver(receiver_m, "one finite receiver required")
+    area_m2 = checked_area_m2(kernel, effective_area_m2, "finite nonnegative detector area required")
+    return BoundInputs(receiver=receiver, g=g, area_m2=area_m2)
+
+
+def bound_optics(kernel: TransportKernel, area_m2: float) -> BoundOptics:
+    r"""Step 1: the optics of the nodes, :math:`A_{max}`, the glass radius and the area :math:`4 A_{OM}`.
+
+    Parameters
+    ----------
+    kernel : lighthit.transport.TransportKernel
+        Optics, acceptance, glass radius.
+    area_m2 : float
+        :math:`A_{OM}`, m\ :sup:`2`.
+
+    Returns
+    -------
+    BoundOptics
+        With ``area_m2`` multiplied by :func:`receiver_surface_factor`.
+
+    Example
+    -------
+    >>> from lighthit.examples.glass_tables import example_glass_kernel
+    >>> kernel = example_glass_kernel([[30.0, 0.0, 0.0]])
+    >>> optics = bound_optics(kernel, 2.0)
+    >>> optics.area_m2 == 2.0 * receiver_surface_factor(optics.glass_radius_m)
+    True
+    """
+    from ..prompt import spectral_tables
+    tables = spectral_tables(kernel)
+    glass_radius_m = kernel.receiver_contract()["radius_m"]
+    return BoundOptics(tables=tables,
+                       acceptance_max=acceptance_upper(np.asarray(kernel.acceptance()["alpha"], float)),
+                       glass_radius_m=glass_radius_m,
+                       area_m2=area_m2 * receiver_surface_factor(glass_radius_m))
+
+
+def check_nonnegative_rates(tables: dict) -> None:
+    """Raise a ``ValueError`` unless :math:`0 \\le \\mu_s \\le \\mu_t` and the spectral weights and efficiencies are nonnegative (step 1 of the line bound).
+
+    Parameters
+    ----------
+    tables : dict
+        ``spectral_tables`` of the kernel.
+
+    Example
+    -------
+    >>> check_nonnegative_rates(dict(mus=np.array([0.01]), mut=np.array([0.05]),
+    ...                              weight_nm=np.array([1.0]), efficiency=np.array([0.2])))
+    >>> check_nonnegative_rates(dict(mus=np.array([0.1]), mut=np.array([0.05]),
+    ...                              weight_nm=np.array([1.0]), efficiency=np.array([0.2])))
+    Traceback (most recent call last):
+    ...
+    ValueError: nonnegative physical rates and spectral weights required
+    """
+    if (np.any(tables["mus"] < 0) or np.any(tables["mut"] < tables["mus"])
+            or np.any(tables["weight_nm"] < 0) or np.any(tables["efficiency"] < 0)):
+        raise ValueError("nonnegative physical rates and spectral weights required")
+
+
+def hg_phase_max(g: float) -> float:
+    r""":math:`p_{max} = p(1) = (1 + |g|)/(4\pi(1 - |g|)^2)`, the largest value of the HG phase function (step 1).
+
+    Parameters
+    ----------
+    g : float
+        HG anisotropy, :math:`|g| < 1`.
+
+    Returns
+    -------
+    float
+        :math:`p_{max}`, 1/sr.
+
+    Example
+    -------
+    Isotropic, :math:`g = 0`, gives :math:`1/(4\pi)`; :math:`g = 0.5` gives
+    :math:`1.5/(4\pi \cdot 0.25) = 6/(4\pi)`:
+
+    >>> round(hg_phase_max(0.0) * 4 * np.pi, 12), round(hg_phase_max(0.5) * 4 * np.pi, 12)
+    (1.0, 6.0)
+    """
+    return (1 + abs(g)) / (4 * np.pi * (1 - abs(g)) ** 2)
+
+
+def ray_bounds_pe(elements: SpectralLightElements, geometry: PieceGeometry, *, optics: BoundOptics,
+                  g: float) -> np.ndarray:
+    r"""Step 2: :math:`4A_{OM}A_{max}\sum_b N_b R^{ray}_b` of every piece, rounded up.
+
+    Parameters
+    ----------
+    elements : lighthit.sources.SpectralLightElements
+        The pieces.
+    geometry : PieceGeometry
+        From :func:`piece_geometry`.
+    optics : BoundOptics
+        From :func:`bound_optics`.
+    g : float
+        HG anisotropy, :math:`0 \le g < 1`.
+
+    Returns
+    -------
+    (P,) array
+        Bounds, pe; ``inf`` where a node that emits has no finite bound.
+
+    Example
+    -------
+    A piece that cannot emit (:math:`\beta n_b < 1`) has the bound 0:
+
+    >>> from types import SimpleNamespace
+    >>> tables = dict(mus=np.array([0.01]), mut=np.array([0.05]), phase_index=np.array([1.3]),
+    ...               s0w=np.array([1.0]), s2w=np.array([0.0]))
+    >>> optics = BoundOptics(tables=tables, acceptance_max=0.1, glass_radius_m=0.2, area_m2=0.5)
+    >>> geometry = PieceGeometry(z_plus_m=np.array([3.0]), z_minus_m=np.array([3.0]), rho_m=np.array([3.0]),
+    ...                          r_min_m=np.array([np.sqrt(18.0)]), theta_minus=np.array([np.pi / 4]),
+    ...                          theta_plus=np.array([np.pi / 4]))
+    >>> slow = SimpleNamespace(beta=np.array([0.5]), coefficient0=np.array([1.0]), coefficient2=np.array([0.0]))
+    >>> ray_bounds_pe(slow, geometry, optics=optics, g=0.9).tolist()
+    [0.0]
+    """
+    tables = optics.tables
+    # 2. delta between the cone and the glass, r = r_min - a
+    separation = cone_separation(geometry, beta=elements.beta, n_phase=tables["phase_index"][None, :],
+                                 glass_radius_m=optics.glass_radius_m)
+    glass_distance_m = np.maximum(0., geometry.r_min_m - optics.glass_radius_m)
+    # 2a, 2b. R^ray_b per photon
+    response = ray_response(separation, glass_distance_m=glass_distance_m, tables=tables, g=g)
+    # sum_b N_b R^ray_b. N_b <= 0 brings no light, and 0 photons times an infinite response is 0, not nan.
+    photons = np.maximum(photons_at_nodes(elements.coefficient0, elements.coefficient2, tables), 0.)
+    weighted = np.zeros_like(response)
+    np.multiply(photons, response, out=weighted, where=photons > 0)
+    bounds = optics.area_m2 * optics.acceptance_max * weighted.sum(axis=1)
+    positive = bounds > 0
+    bounds[positive] = round_up(bounds[positive], BOUND_ROUNDOFF)
+    return bounds
 
 
 def first_scattering_segment_bounds(kernel: TransportKernel, elements: SpectralLightElements,
@@ -912,7 +1286,7 @@ def first_scattering_segment_bounds(kernel: TransportKernel, elements: SpectralL
         \frac{p(\cos\delta)}{\mu_t(1 - \cos\delta)\, r^2\sin^2\min(\delta, \pi/2)}\right)
 
     for the nodes with :math:`\beta n_b > 1`;
-    :math:`\delta = \max(0, \theta_- - \theta_c, \theta_c - \theta_+) - \arcsin(a/r_{min})`
+    :math:`\delta = \max\bigl(0, \max(0, \theta_- - \theta_c, \theta_c - \theta_+) - \arcsin(a/r_{min})\bigr)`
     with :math:`\theta_-` at the start and :math:`\theta_+` at the end of
     the piece, :math:`r = r_{min} - a`, :math:`a` the glass radius.
 
@@ -953,53 +1327,30 @@ def first_scattering_segment_bounds(kernel: TransportKernel, elements: SpectralL
     >>> bool(np.isfinite(bounds[0])), bool(np.isinf(bounds[1]))
     (True, True)
     """
-    from ..prompt import spectral_tables
-    if elements.cone_model != "spectral":
-        raise ValueError("bounds require a spectral cone")
-    g = float(kernel.medium.g)
-    if not 0 <= g < 1:
-        raise ValueError("phase bound currently requires HG 0<=g<1")
-    receiver = checked_receiver(receiver_m, "finite receiver required")
-
-    # 1. optics, A_max, the area 4 A_OM (A_OM for a point OM)
-    tables = spectral_tables(kernel)
-    acceptance_max = acceptance_upper(np.asarray(kernel.acceptance()["alpha"]))
-    area_m2 = checked_area_m2(kernel, effective_area_m2, "nonnegative finite detector area required")
-    glass_radius_m = kernel.receiver_contract()["radius_m"]
-    area_m2 *= receiver_surface_factor(glass_radius_m)
-
-    # 2. geometry, the angle delta between the cone and the glass, r = r_min - a
-    geometry = piece_geometry(elements, receiver)
-    separation = cone_separation(geometry, beta=elements.beta, n_phase=tables["phase_index"][None, :],
-                                 glass_radius_m=glass_radius_m)
-    glass_distance_m = np.maximum(0., geometry.r_min_m - glass_radius_m)
-
-    # 3. the response of a photon: mu_s e^{-mu_t r} min(H(delta)/r, p/(mu_t (1 - cos delta) d_min^2))
-    response = ray_response(separation, glass_distance_m=glass_distance_m, tables=tables, g=g)
-
-    # 4. 4 A_OM A_max sum_b N_b R_b
-    photons = np.maximum(photons_at_nodes(elements.coefficient0, elements.coefficient2, tables), 0.)
-    weighted = np.zeros_like(response)
-    np.multiply(photons, response, out=weighted, where=photons > 0)
-    bounds = area_m2 * acceptance_max * weighted.sum(axis=1)
-    positive = bounds > 0
-    bounds[positive] = round_up(bounds[positive], BOUND_ROUNDOFF)
+    inputs = checked_ray_inputs(kernel, elements, receiver_m, effective_area_m2)
+    # 1. optics, A_max, the area 4 A_OM
+    optics = bound_optics(kernel, inputs.area_m2)
+    geometry = piece_geometry(elements, inputs.receiver)
+    # 2. 4 A_OM A_max sum_b N_b R^ray_b
+    bounds = ray_bounds_pe(elements, geometry, optics=optics, g=inputs.g)
     return SegmentBounds(bounds_pe=bounds, metadata=ray_metadata(
-        acceptance_max=acceptance_max, tables=tables, glass_radius_m=glass_radius_m, bounds=bounds))
+        acceptance_max=optics.acceptance_max, tables=optics.tables, glass_radius_m=optics.glass_radius_m,
+        bounds=bounds))
 
 
 def line_response(geometry: PieceGeometry, elements: SpectralLightElements, *, tables: dict, n_phase: np.ndarray,
                   glass_radius_m: float, phase_max: float, convolution_method: str,
                   quadrature_nodes: int) -> np.ndarray:
-    r"""Infinite-line bound per piece and node, :math:`Y_b\mu_s p_{max}\,I/(2\sin\theta_c)` (step 3).
+    r"""Infinite-line bound :math:`Q^{line}_b` per piece and node (step 3).
 
     .. math::
-        R^{line}_b = \frac{Y_b\,\mu_s\, p_{max}}{2\sin\theta_c}\,
+        Q^{line}_b = \frac{Y_b\,\mu_s\, p_{max}}{2\sin\theta_c}\,
         I\!\left(\rho - a;\ \frac{\mu_t}{\sin\theta_c},\ \mu_t\right),
         \qquad Y_b = \frac{N_b}{L},
 
     for the nodes with :math:`\beta n_b > 1`, :math:`\mu_s > 0` and
-    :math:`Y_b > 0`; 0 elsewhere.
+    :math:`Y_b > 0`; 0 elsewhere. :math:`Q^{line}_b` has the photons per
+    metre :math:`Y_b` in it already.
 
     Parameters
     ----------
@@ -1023,16 +1374,39 @@ def line_response(geometry: PieceGeometry, elements: SpectralLightElements, *, t
     Returns
     -------
     (P, B) array
-        Photons (not yet multiplied by the factor :math:`4A_{OM}A_{max}`).
+        :math:`Q^{line}_b`, 1/m\ :sup:`2` (not yet multiplied by the factor
+        :math:`4A_{OM}A_{max}`).
+
+    Example
+    -------
+    A piece of :math:`L = 10` m with :math:`N = 100` photons (:math:`Y = 10`/m)
+    at :math:`\beta = 1`, :math:`n = 1.5` (:math:`\sin\theta_c = \sqrt5/3`), the
+    OM line at :math:`\rho = 20` m, a point OM (:math:`a = 0`), isotropic
+    (:math:`p_{max} = 1/4\pi`), :math:`\mu_s = 0.01`, :math:`\mu_t = 0.05`:
+
+    >>> from types import SimpleNamespace
+    >>> piece = SimpleNamespace(beta=np.array([1.0]), length_m=np.array([10.0]),
+    ...                         coefficient0=np.array([100.0]), coefficient2=np.array([0.0]))
+    >>> geometry = PieceGeometry(z_plus_m=np.array([5.0]), z_minus_m=np.array([-5.0]), rho_m=np.array([20.0]),
+    ...                          r_min_m=np.array([20.0]), theta_minus=np.array([0.0]), theta_plus=np.array([0.0]))
+    >>> tables = dict(mus=np.array([0.01]), mut=np.array([0.05]), s0w=np.array([1.0]), s2w=np.array([0.0]))
+    >>> response = line_response(geometry, piece, tables=tables, n_phase=np.array([[1.5]]), glass_radius_m=0.0,
+    ...                          phase_max=1 / (4 * np.pi), convolution_method="elementary", quadrature_nodes=32)
+    >>> sin_theta_c = np.sqrt(5) / 3
+    >>> bound_I = yukawa_convolution_elementary_upper(20.0, 0.05 / sin_theta_c, 0.05)
+    >>> expected = 10.0 * 0.01 / (4 * np.pi) / (2 * sin_theta_c) * bound_I
+    >>> bool(np.isclose(response[0, 0], expected, rtol=1e-12))
+    True
     """
+    mu_s = tables["mus"][None, :]
     # 3. distance rho - a of the glass from the line
-    rho_m = np.maximum(0., geometry.rho_m - glass_radius_m)
+    glass_rho_m = np.maximum(0., geometry.rho_m - glass_radius_m)
     # Y_b = N_b / L at the nodes that emit and scatter
-    active = (elements.beta[:, None] * n_phase > 1) & (tables["mus"][None, :] > 0)
+    emitting = elements.beta[:, None] * n_phase > 1
     photons_per_m = photons_at_nodes(elements.coefficient0 / elements.length_m,
                                      elements.coefficient2 / elements.length_m, tables)
-    active &= photons_per_m > 0
-    # Y mu_s p_max / (2 sin theta_c) I(rho; mu_t/sin theta_c, mu_t)
+    active = emitting & (mu_s > 0) & (photons_per_m > 0)
+    # Q^line_b = Y_b mu_s p_max / (2 sin theta_c) I(rho - a; mu_t/sin theta_c, mu_t)
     response = np.zeros_like(photons_per_m)
     if np.any(active):
         cos_theta_c = 1 / (elements.beta[:, None] * n_phase)
@@ -1040,12 +1414,59 @@ def line_response(geometry: PieceGeometry, elements: SpectralLightElements, *, t
         pieces, nodes = np.nonzero(active)
         mu_2 = tables["mut"][nodes]
         mu_1 = mu_2 / sin_theta_c[pieces, nodes]
-        path_integral = (yukawa_convolution_elementary_upper(rho_m[pieces], mu_1, mu_2)
+        path_integral = (yukawa_convolution_elementary_upper(glass_rho_m[pieces], mu_1, mu_2)
                          if convolution_method == "elementary" else
-                         yukawa_convolution_upper(rho_m[pieces], mu_1, mu_2, nodes=quadrature_nodes))
+                         yukawa_convolution_upper(glass_rho_m[pieces], mu_1, mu_2, nodes=quadrature_nodes))
         response[pieces, nodes] = (photons_per_m[pieces, nodes] * tables["mus"][nodes] * phase_max
                                    / (2 * sin_theta_c[pieces, nodes]) * path_integral)
     return response
+
+
+def line_bounds_pe(elements: SpectralLightElements, geometry: PieceGeometry, *, optics: BoundOptics, g: float,
+                   convolution_method: str, quadrature_nodes: int) -> np.ndarray:
+    r"""Step 3: :math:`4A_{OM}A_{max}\sum_b Q^{line}_b` of every piece, rounded up.
+
+    Parameters
+    ----------
+    elements : lighthit.sources.SpectralLightElements
+        The pieces, of positive length.
+    geometry : PieceGeometry
+        From :func:`piece_geometry`.
+    optics : BoundOptics
+        From :func:`bound_optics`.
+    g : float
+        HG anisotropy, :math:`|g| < 1`.
+    convolution_method : str
+        ``"elementary"`` or ``"left-rectangle"``.
+    quadrature_nodes : int
+        :math:`N` of :func:`yukawa_convolution_upper`.
+
+    Returns
+    -------
+    (P,) array
+        Bounds, pe; 0 where the area or the acceptance is 0.
+
+    Example
+    -------
+    A zero area gives zero bounds without computing the response:
+
+    >>> optics = BoundOptics(tables=dict(mus=np.array([0.01])), acceptance_max=0.1, glass_radius_m=0.2, area_m2=0.0)
+    >>> geometry = PieceGeometry(*[np.zeros(2)] * 6)
+    >>> line_bounds_pe(None, geometry, optics=optics, g=0.9, convolution_method="elementary",
+    ...                quadrature_nodes=32).tolist()
+    [0.0, 0.0]
+    """
+    tables = optics.tables
+    response = np.zeros((len(geometry.rho_m), len(tables["mus"])))
+    if optics.area_m2 > 0 and optics.acceptance_max > 0:
+        response = line_response(
+            geometry, elements, tables=tables, n_phase=tables["phase_index"][None, :],
+            glass_radius_m=optics.glass_radius_m, phase_max=hg_phase_max(g),
+            convolution_method=convolution_method, quadrature_nodes=quadrature_nodes)
+    bounds = optics.area_m2 * optics.acceptance_max * response.sum(axis=1)
+    positive = bounds > 0
+    bounds[positive] = round_up(bounds[positive], LINE_BOUND_ROUNDOFF)
+    return bounds
 
 
 def infinite_track_first_scattering_bounds(kernel: TransportKernel, elements: SpectralLightElements,
@@ -1055,7 +1476,8 @@ def infinite_track_first_scattering_bounds(kernel: TransportKernel, elements: Sp
     r"""Infinite-line upper bound of order 1 of every piece at one OM (step 3).
 
     .. math::
-        q_1 \le 4A_{OM}A_{max}\sum_b \frac{Y_b\,\mu_s\, p_{max}}{2\sin\theta_c}\,
+        q_1 \le 4A_{OM}A_{max}\sum_b Q^{line}_b, \qquad
+        Q^{line}_b = \frac{Y_b\,\mu_s\, p_{max}}{2\sin\theta_c}\,
         I\!\left(\rho - a;\ \frac{\mu_t}{\sin\theta_c},\ \mu_t\right)
 
     with :math:`a` the glass radius, over the nodes with :math:`\beta n_b >
@@ -1099,49 +1521,18 @@ def infinite_track_first_scattering_bounds(kernel: TransportKernel, elements: Sp
     >>> bool(np.isclose(a.bounds_pe[0], b.bounds_pe[0], rtol=1e-14))
     True
     """
-    from ..prompt import spectral_tables
-    if convolution_method not in ("elementary", "left-rectangle"):
-        raise ValueError("choose elementary or left-rectangle convolution bound")
-    if elements.cone_model != "spectral":
-        raise ValueError("bounds require wavelength-dependent Cherenkov cones")
-    if not np.isfinite(elements.length_m).all() or np.any(elements.length_m <= 0):
-        raise ValueError("positive finite segment lengths required")
-    g = float(kernel.medium.g)
-    if not np.isfinite(g) or abs(g) >= 1:
-        raise ValueError("HG bound requires finite |g|<1")
-    receiver = checked_receiver(receiver_m, "one finite receiver required")
-    area_m2 = checked_area_m2(kernel, effective_area_m2, "finite nonnegative detector area required")
-
+    inputs = checked_line_inputs(kernel, elements, receiver_m, effective_area_m2, convolution_method)
     # 1. optics, A_max, p_max, the area 4 A_OM
-    tables = spectral_tables(kernel)
-    if (np.any(tables["mus"] < 0) or np.any(tables["mut"] < tables["mus"])
-            or np.any(tables["weight_nm"] < 0) or np.any(tables["efficiency"] < 0)):
-        raise ValueError("nonnegative physical rates and spectral weights required")
-    acceptance_max = acceptance_upper(np.asarray(kernel.acceptance()["alpha"], float))
-    phase_max = (1 + abs(g)) / (4 * np.pi * (1 - abs(g)) ** 2)
-    glass_radius_m = kernel.receiver_contract()["radius_m"]
-    area_m2 *= receiver_surface_factor(glass_radius_m)
-
-    # 3. the response of every piece and node, and the sum over the nodes
-    geometry = piece_geometry(elements, receiver)
-    response = np.zeros((len(elements), len(tables["mus"])))
-    if area_m2 > 0 and acceptance_max > 0:
-        response = line_response(
-            geometry, elements, tables=tables, n_phase=tables["phase_index"][None, :],
-            glass_radius_m=glass_radius_m, phase_max=phase_max, convolution_method=convolution_method,
-            quadrature_nodes=quadrature_nodes)
-    bounds = area_m2 * acceptance_max * response.sum(axis=1)
-    positive = bounds > 0
-    bounds[positive] = round_up(bounds[positive], LINE_BOUND_ROUNDOFF)
-    return SegmentBounds(bounds_pe=bounds, metadata=dict(
-        bound_scope="all-time q1 for supplied positive spectral quadrature",
-        receiver_radius_m=glass_radius_m, receiver_surface_factor=receiver_surface_factor(glass_radius_m),
-        continuum_spectral_error_included=False, infinite_uniform_track_extension=True,
-        convolution_method=convolution_method,
-        convolution_left_rectangles=int(quadrature_nodes) if convolution_method == "left-rectangle" else None,
-        K0_bound="exp(-x)*sqrt(pi/(2*x))", spectral_nodes=len(tables["wavelength_nm"]),
-        acceptance_upper=acceptance_max, HG_upper=phase_max,
-        unsupported_pieces=int(np.count_nonzero(~np.isfinite(bounds)))))
+    optics = bound_optics(kernel, inputs.area_m2)
+    check_nonnegative_rates(optics.tables)
+    geometry = piece_geometry(elements, inputs.receiver)
+    # 3. 4 A_OM A_max sum_b Q^line_b
+    bounds = line_bounds_pe(elements, geometry, optics=optics, g=inputs.g,
+                            convolution_method=convolution_method, quadrature_nodes=quadrature_nodes)
+    return SegmentBounds(bounds_pe=bounds, metadata=line_metadata(
+        acceptance_max=optics.acceptance_max, phase_max=hg_phase_max(inputs.g), tables=optics.tables,
+        glass_radius_m=optics.glass_radius_m, convolution_method=convolution_method,
+        quadrature_nodes=quadrature_nodes, bounds=bounds))
 
 
 def combined_first_scattering_segment_bounds(kernel: TransportKernel, elements: SpectralLightElements,
@@ -1153,10 +1544,11 @@ def combined_first_scattering_segment_bounds(kernel: TransportKernel, elements: 
     .. math::
         q_1 \le \min\!\left(\text{ray},\ \text{line}\right), \qquad
         \text{ray} = 4A_{OM}A_{max}\sum_b N_b R^{ray}_b, \quad
-        \text{line} = 4A_{OM}A_{max}\sum_b R^{line}_b .
+        \text{line} = 4A_{OM}A_{max}\sum_b Q^{line}_b .
 
     Each sum over the nodes is a bound by itself; the minimum is taken after
-    the sums, not per node.
+    the sums, not per node. The optics and the geometry are computed once
+    for both bounds.
 
     Parameters
     ----------
@@ -1184,13 +1576,26 @@ def combined_first_scattering_segment_bounds(kernel: TransportKernel, elements: 
     >>> bool(np.isfinite(result.bounds_pe[0])), result.metadata["line_tighter_pieces"]
     (True, 1)
     """
-    ray = first_scattering_segment_bounds(kernel, elements, receiver_m, effective_area_m2=effective_area_m2)
-    ray_pe = ray.bounds_pe
-    line = infinite_track_first_scattering_bounds(
-        kernel, elements, receiver_m, effective_area_m2=effective_area_m2,
-        quadrature_nodes=quadrature_nodes, convolution_method=convolution_method)
-    value = np.minimum(ray_pe, line.bounds_pe)
-    return SegmentBounds(bounds_pe=value, metadata=dict(
-        bound_scope=line.metadata["bound_scope"], continuum_spectral_error_included=False,
-        ray=ray.metadata, infinite_line=line.metadata, line_tighter_pieces=int(np.count_nonzero(line.bounds_pe < ray_pe)),
-        unsupported_pieces=int(np.count_nonzero(~np.isfinite(value)))))
+    ray_inputs = checked_ray_inputs(kernel, elements, receiver_m, effective_area_m2)
+    line_inputs = checked_line_inputs(kernel, elements, receiver_m, effective_area_m2, convolution_method)
+    # 1. optics, A_max, p_max, the area 4 A_OM; the geometry of the pieces
+    optics = bound_optics(kernel, ray_inputs.area_m2)
+    check_nonnegative_rates(optics.tables)
+    geometry = piece_geometry(elements, ray_inputs.receiver)
+    # 2. finite ray
+    ray_pe = ray_bounds_pe(elements, geometry, optics=optics, g=ray_inputs.g)
+    # 3. infinite line
+    line_pe = line_bounds_pe(elements, geometry, optics=optics, g=line_inputs.g,
+                             convolution_method=convolution_method, quadrature_nodes=quadrature_nodes)
+    # 4. the smaller of the two sums
+    bounds_pe = np.minimum(ray_pe, line_pe)
+    return SegmentBounds(bounds_pe=bounds_pe, metadata=dict(
+        bound_scope="all-time q1 for supplied positive spectral quadrature", continuum_spectral_error_included=False,
+        ray=ray_metadata(acceptance_max=optics.acceptance_max, tables=optics.tables,
+                         glass_radius_m=optics.glass_radius_m, bounds=ray_pe),
+        infinite_line=line_metadata(
+            acceptance_max=optics.acceptance_max, phase_max=hg_phase_max(line_inputs.g), tables=optics.tables,
+            glass_radius_m=optics.glass_radius_m, convolution_method=convolution_method,
+            quadrature_nodes=quadrature_nodes, bounds=line_pe),
+        line_tighter_pieces=int(np.count_nonzero(line_pe < ray_pe)),
+        unsupported_pieces=int(np.count_nonzero(~np.isfinite(bounds_pe)))))
