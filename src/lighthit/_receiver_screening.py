@@ -277,8 +277,8 @@ def radial_rule(u: float, v: float, var_u: float, var_v: float, cap: float, tang
     Raises
     ------
     ValueError
-        When the moments allow no rule with a positive lower weight, a
-        nonnegative upper weight and :math:`\rho_\pm \ge \alpha`, or when
+        When a variance is negative. When the moments allow no rule with a
+        positive lower weight, a nonnegative upper weight and :math:`\rho_\pm \ge \alpha`, or when
         :math:`\theta_+ > \pi`. The caller then uses the full cubature.
 
     Example
@@ -292,12 +292,14 @@ def radial_rule(u: float, v: float, var_u: float, var_v: float, cap: float, tang
     ...             tangent=rule.tangent, weighted_sec2=rule.weighted_sec2)
     RadialNodes(p0=1.0, theta0=0.5, p1=0.0, theta1=0.0)
     """
+    # A variance is a second moment and cannot be negative; such input used to
+    # be replaced silently by one node of weight 1 on the axis.
+    if var_u < 0 or var_v < 0:
+        raise ValueError('radial quadrature requires nonnegative variances var_u and var_v')
     if var_u == 0 and var_v == 0:
         return RadialNodes(1., math.hypot(u, v), 0., 0.)
     alpha_rad = cap
     scale_rad2 = 2 * (var_u + var_v) + u * u + v * v + alpha_rad * alpha_rad
-    if scale_rad2 <= 0:
-        return RadialNodes(1., 0., 0., 0.)
 
     # 1-2. Integrate nu0 = <1/rho> and <rho> with t = s0 tan(eta).
     s0 = 1 / math.sqrt(scale_rad2)

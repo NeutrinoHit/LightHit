@@ -55,7 +55,6 @@ def test_string_search_equals_testing_every_om():
     assert a[0].sum() > 0
 
 
-@pytest.mark.xfail(raises=AssertionError, strict=True, reason="Height padding can overlap disjoint cone intervals")
 def test_string_search_returns_each_candidate_once():
     from lighthit._ring_strings_numba import STRING_HEIGHT_CAPACITY, candidate_oms
 

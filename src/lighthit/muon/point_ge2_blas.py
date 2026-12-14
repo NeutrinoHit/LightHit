@@ -1132,6 +1132,9 @@ def checked_window(bundle: dict, radial_window_m: tuple[float, float]) -> tuple[
     logarithm and the exponential, :math:`(2 + |\ln r|)\,\epsilon` relative
     (the error :math:`\epsilon \ln r` of :math:`\ln r` grows by the factor
     :math:`r` in :math:`e^{\ln r}`), which the window may exceed.
+    The window must also start above 0: :math:`r = 0` has no :math:`\ln r`,
+    and a point on an OM would give a spectrum that is not a number. The
+    grid alone does not exclude it when :math:`e^{\ln r_0}` underflows to 0.
 
     Parameters
     ----------
@@ -1161,7 +1164,7 @@ def checked_window(bundle: dict, radial_window_m: tuple[float, float]) -> tuple[
     log_r = np.asarray(bundle['log_r'])
     ends = np.exp(log_r[[0, -1]])
     slack = (2 + np.abs(log_r[[0, -1]])) * np.finfo(float).eps * ends
-    if (not np.isfinite([low, high]).all() or low < ends[0] - slack[0]
+    if (not np.isfinite([low, high]).all() or not low > 0 or low < ends[0] - slack[0]
             or high > ends[1] + slack[1] or not low < high):
         raise ValueError('radial window outside cache')
     return low, high

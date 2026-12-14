@@ -39,8 +39,9 @@ Method
     :math:`A=d_z^2-c_e^2`, :math:`B=2k_hd_z` and
     :math:`C=k_h^2-c_e^2 h^2`.
 2d. Test the midpoint between each pair of consecutive heights against
-    the unsquared cosine. Merge adjacent accepted intervals, pad them
-    by the height margin, then read OMs by height.
+    the unsquared cosine. Pad accepted intervals by the height margin,
+    merge those whose padded ranges overlap, then read OMs by height, so
+    that each OM is read once.
 
 The angular widening and height padding form a candidate search.
 :mod:`lighthit._direct_ring_numba` tests the geometry of each candidate
@@ -250,7 +251,14 @@ def _append_band_interval(string: _StringHeights, point_z_m: float, z_rel_low_m:
 def _add_band_intervals(string: _StringHeights, projection: _StringProjection, band: _BandCosines,
                         point_z_m: float, heights: np.ndarray, n_heights: int, candidates: np.ndarray,
                         found: int) -> int:
-    """Keep intervals whose midpoint lies within the cone, merging neighbours (step 2d)."""
+    """Keep intervals whose midpoint lies within the cone, merging neighbours (step 2d).
+
+    Two kept intervals are merged when their padded ranges overlap, that is
+    when the gap between them is at most ``2 * STRING_MARGIN_M``. Merging
+    only touching intervals let an OM inside both padded ranges be read twice.
+    The merged range adds no OM: each point of such a gap is within the margin
+    of one of the two intervals.
+    """
     low_kept_m = 0.0
     high_kept_m = 0.0
     open_interval = False
@@ -264,7 +272,7 @@ def _add_band_intervals(string: _StringHeights, projection: _StringProjection, b
         cos_psi = (projection.k_h_m + middle_m * projection.d_z) / np.sqrt(h_m * h_m + middle_m * middle_m)
         if not band.low <= cos_psi <= band.high:
             continue
-        if open_interval and low_m <= high_kept_m:
+        if open_interval and low_m - STRING_MARGIN_M <= high_kept_m + STRING_MARGIN_M:
             high_kept_m = high_m
             continue
         if open_interval:
