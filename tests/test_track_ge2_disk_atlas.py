@@ -155,3 +155,71 @@ def test_weak_backward_region_falls_back_without_disabling_charge(tmp_path):
     with pytest.raises(ValueError, match='region failed validation'):
         atlas.segment(5.5, look, -1., -3.)
     assert np.isfinite(atlas.segment_charge(5.5, look, -1., -3.))
+
+
+def test_charge_pairs_example_runs_and_equals_the_reference(tmp_path):
+    """The compiled kernel's docstring example gives its answer, and the kernel equals segment_charge."""
+    import doctest
+
+    from lighthit.muon.track_ge2_atlas import charge_pairs
+    parser = doctest.DocTestParser()
+    namespace = dict(np=np, DiskTrackGe2Atlas=DiskTrackGe2Atlas, write_example_atlas=write_example_atlas,
+                     charge_pairs=charge_pairs)
+    test = parser.get_doctest(charge_pairs.py_func.__doc__, namespace, 'charge_pairs', None, 0)
+    assert doctest.DocTestRunner().run(test).failed == 0
+
+    atlas, _ = cone_atlas(tmp_path)
+    rng = np.random.default_rng(3)
+    rho = rng.uniform(RADII[0], RADII[-1], 6)
+    looks = rng.normal(size=(6, 3))
+    looks /= np.linalg.norm(looks, axis=1)[:, None]
+    end = rng.uniform(-8., 4., 6)
+    start = end + rng.uniform(0.5, 6., 6)
+    density = rng.uniform(0.5, 2., 6)
+    many = atlas.segment_charge_many(rho, looks, start, end, coefficient0_per_m=density)
+    scalar = [atlas.segment_charge(r, v, a, b, coefficient0_per_m=d)
+              for r, v, a, b, d in zip(rho, looks, start, end, density)]
+    np.testing.assert_allclose(many, scalar, rtol=1e-11, atol=1e-14)
+
+
+def test_bracket_start_clamps_at_both_ends():
+    """Below the first node the bracket starts at 0; above the last node at R - 3."""
+    from lighthit.muon.track_ge2_atlas import bracket_start
+    nodes = np.array([1., 2., 4., 8., 16.])
+    assert bracket_start(nodes, np.array([0.1, 1.0, 3.0, 16.0, 20.0])).tolist() == [0, 0, 1, 2, 2]
+
+
+def test_example_atlas_charge_is_length_times_response(tmp_path):
+    """Example atlas, look z: h = 1 + 3 + 6 + 10 = 20, so the charge of [u_e, u_s] is 20 (u_s - u_e) at any rho."""
+    atlas = DiskTrackGe2Atlas(write_example_atlas(tmp_path))
+    for rho in (4.0, 5.3, 7.9):
+        charge = atlas.segment_charge(rho, np.array([0., 0., 1.]), 3.0, -2.0)
+        assert charge == pytest.approx(100.0, rel=1e-12)
+
+
+def test_atlas_rejects_bad_queries_and_settings(tmp_path):
+    """Too few loaded rows, reversed endpoints, a look that is not unit, an unknown alignment."""
+    directory = write_example_atlas(tmp_path)
+    with pytest.raises(ValueError, match='max_loaded_rows must be at least'):
+        DiskTrackGe2Atlas(directory, max_loaded_rows=2)
+    atlas = DiskTrackGe2Atlas(directory)
+    unit = np.array([0., 0., 1.])
+    with pytest.raises(ValueError, match='reversed endpoints'):
+        atlas.segment_charge(5.0, unit, -2.0, 3.0)
+    with pytest.raises(ValueError, match='look must be unit'):
+        atlas.segment_charge(5.0, 2 * unit, 3.0, -2.0)
+    with pytest.raises(ValueError, match='unknown alignment'):
+        atlas.segment_charge(5.0, unit, 3.0, -2.0, alignment='other')
+    with pytest.raises(ValueError, match='only alignment'):
+        atlas.segment_charge_many(np.array([5.0]), unit[None], np.array([3.0]), np.array([-2.0]), alignment='raw')
+
+
+def test_io_statistics_count_the_full_row_reads(tmp_path):
+    """A spectrum reads three full rows; the statistics and the log count them, a charge reads none."""
+    atlas = DiskTrackGe2Atlas(write_example_atlas(tmp_path))
+    unit = np.array([0., 0., 1.])
+    atlas.segment_charge(5.0, unit, 3.0, -2.0)
+    assert atlas.io_statistics['read_bytes'] == 0
+    atlas.segment(5.0, unit, 3.0, -2.0)
+    assert atlas.full_row_loads == len(atlas.row_io_log) == 3
+    assert atlas.io_statistics['read_bytes'] == sum(item['read_bytes'] for item in atlas.row_io_log) > 0
