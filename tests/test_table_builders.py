@@ -1,4 +1,6 @@
 """Small optical table builds run from their CLI entry points."""
+import doctest
+import importlib
 import json
 import runpy
 import sys
@@ -11,6 +13,7 @@ import pytest
 
 from lighthit import DetectorArray, KernelConfig, OMResponse, SphereSurface
 from lighthit.bgvd import _example_model
+from lighthit.constants import C_VACUUM_M_PER_NS
 from lighthit.directional import DirectionalCache
 from lighthit.muon.positive_fluence import PositiveFluenceAtlas
 from lighthit.prompt import spectral_tables
@@ -232,3 +235,44 @@ def test_surface_preview_publishes_stationary_moments(tmp_path, build, optics, f
     np.testing.assert_array_equal(preview.density, preview.angular_moments[..., 0])
     assert np.any(preview.density[:, 0] > 0.)
     assert np.any(preview.density[:, 1] > 0.)
+
+
+SCRIPTS = Path(__file__).resolve().parents[1] / "tools/tables"
+
+
+@pytest.mark.parametrize("script", sorted(path.stem for path in SCRIPTS.glob("*.py")))
+def test_builder_docstring_examples_run(script, monkeypatch):
+    monkeypatch.syspath_prepend(str(SCRIPTS))
+    module = importlib.import_module(script)
+    result = doctest.testmod(module)
+    assert result.failed == 0
+
+
+def test_builder_formulas_reach_their_limits(monkeypatch):
+    monkeypatch.syspath_prepend(str(SCRIPTS))
+    ge2 = importlib.import_module("build_track_ge2_atlas")
+    ge2_beta = importlib.import_module("build_ge2_beta_charge")
+    preview = importlib.import_module("build_surface_preview")
+    bundle = importlib.import_module("build_receiver_bundle")
+
+    # n_g = 1 and beta = 1: light and muon travel together, the front has no slope.
+    assert ge2.front_slope_ns_per_m(1., 1. / C_VACUUM_M_PER_NS) == 0.
+    # A dark piece is judged against the bright scale.
+    dark = ge2.cut_errors(atlas_spectrum=np.array([1e-9 + 0j]), reference_spectrum=np.array([0j]),
+                          atlas_bins=np.zeros(2), reference_bins=np.zeros(2), bright_charge_pe=1e-5)
+    assert dark.charge_scaled_error == pytest.approx(1e-4) and dark.bins_scaled_l1 == 0.
+    # The weights of the reference quadrature add up to the length of the piece.
+    u, weights = ge2_beta.gauss_panels(-3., 4.)
+    assert weights.sum() == pytest.approx(7.) and u.min() > -3. and u.max() < 4.
+    # At the Cherenkov threshold beta n = 1 a band gives no light.
+    tables = dict(phase_index=np.array([1.25]), s0w=np.array([1.]), s2w=np.array([.64]))
+    weights, cosines = preview.cherenkov_band_weights(.8, tables)
+    assert weights.tolist() == [0.] and cosines.tolist() == [1.]
+    # An acceptance above degree 3 has no exact representation by ten moments.
+    with pytest.raises(ValueError, match="degree <= 3"):
+        preview.acceptance_power_polynomial(np.ones(5))
+    # The area average of a ring puts its single node at the root mean square radius.
+    assert preview.radial_nodes(np.array([0., 2.]), np.array([0.])).tolist() == [np.sqrt(2.)]
+    # The radial grid has no node on or inside the glass and ends at the requested radius.
+    nodes = bundle._grids(.25, 500.)
+    assert nodes[0] > .25 and nodes[-1] == 500. and np.all(np.diff(nodes) > 0)

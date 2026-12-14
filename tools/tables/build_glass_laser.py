@@ -1,5 +1,14 @@
 #!/usr/bin/env python3
-"""Build the first-entry (glass) table of a monochromatic calibration flash.
+r"""Build the first-entry (glass) table of a monochromatic calibration flash.
+
+Why
+---
+Prepare the scattered response of one laser line to a spherical receiver. A
+calibration flash is compared with the same optical modules as showers and
+muons, so its scattered light has to be counted at the same glass sphere. The
+flash is isotropic and has one wavelength: of the directional table of the
+shower routes it needs only source degree 0 at one wavelength, which is a
+small table that this script builds on its own.
 
 The isotropic flash is a pure l = 0 source, so the glass table is the
 directional first-entry table of the shower routes restricted to source
@@ -15,7 +24,8 @@ the same command to resume. The output directory receives
 * ``directional-<key>.npz``  the table under the key the laser kernel asks for;
 * ``laser-data.json``        the kernel settings that select it (read by
   ``lighthit.event.laser_config``);
-* ``cache-manifest.json``    the usual cache manifest;
+* ``cache-manifest.json``    the list of the tables of the directory with
+  their keys, written by the cache layer of the kernel (``lighthit.cache``);
 * ``build.json``             wall time, workers and the receiver contract.
 
 Example (repository root)::
@@ -24,22 +34,54 @@ Example (repository root)::
         --model MODEL.npz --settings DATA/tables/shower-data.json \\
         --output OUT/laser-glass-532 --wavelength 532 --jobs 3
 
-Why
----
-Prepare the scattered response of one laser line to a spherical receiver.
-
 Notation
 --------
+===============================  ======================  =========
+symbol                           code                    unit
+===============================  ======================  =========
+:math:`l`                        ``source_degree``;      1
+                                 0 for the isotropic
+                                 flash
+:math:`\lambda`                  acceptance degree,      1
+                                 0 to
+                                 ``acceptance_degree``
+:math:`t_{l\lambda m}(r,\omega)`  the directional table:  see
+                                 source degree           ``lighthit.directional``
+                                 :math:`l`, acceptance
+                                 degree :math:`\lambda`,
+                                 azimuthal order
+                                 :math:`m`
+:math:`r`                        radial grid on          m
+                                 ``radial_range_m``:
+                                 separation between
+                                 source and glass centre
+:math:`\omega`                   ``omega_per_ns``:       1/ns
+                                 angular frequency
+wavelength of the line           ``wavelength_nm``       nm
+===============================  ======================  =========
+
 The isotropic source has degree l = 0. The radius r is the separation
-between source and glass centre and omega is the angular frequency.
+between source and glass centre and omega is the angular frequency. The
+letter lambda is the acceptance degree here; the wavelength of the line is
+always written ``wavelength_nm``.
 
 Method
 ------
-Read the serialized model and the receiver settings from the shower manifest.
-Use ``lighthit.receiver_bank.prepare_receiver_bank`` to build the frequency blocks
-and publish ``directional-<key>.npz``, ``laser-data.json`` and the two build
-manifests. Reload with the declared laser configuration and check the source
-degree and the receiver contract.
+1. Read the serialized model and the receiver settings from the shower
+   manifest (:func:`receiver_settings`).
+2. Make the kernel of the flash on the frequency grid
+   :math:`\omega_j` uniform on :math:`[0, \omega_{\max}]`
+   (:func:`flash_kernel`); it names the table ``directional-<key>.npz``.
+3. If the table is missing, use
+   ``lighthit.receiver_bank.prepare_receiver_bank`` to build the frequency
+   blocks (:func:`build_table`) and publish ``directional-<key>.npz`` and
+   ``build.json``.
+4. Publish ``laser-data.json`` (:func:`write_laser_manifest`).
+5. Reload with the declared laser configuration and check the source degree
+   and the receiver contract (:func:`check_written_table`). Building the
+   kernel on that directory with ``cache_policy="require"`` also writes
+   ``cache-manifest.json``.
+
 See the table builders README for reference-machine timings.
 """
 from dataclasses import asdict
@@ -48,16 +90,72 @@ from time import perf_counter
 import argparse
 import json
 import shutil
-import sys
 
 import numpy as np
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _atomic import write_json  # noqa: E402
+import lighthit as lh
+from _atomic import report_line, write_json
+from lighthit.cache import CacheGrid
+from lighthit.event import LASER_DATA, LASER_DATA_SCHEMA, laser_config
+from lighthit.receiver import SphereSurface
+from lighthit.receiver_bank import prepare_receiver_bank
+
+#: Largest table frequency :math:`\omega_{\max}`, 1/ns: the end of the default
+#: grid of ``lighthit.transport.KernelConfig.omega_per_ns``,
+#: ``linspace(0, 1.2, 321)``.
+OMEGA_MAX_PER_NS = 1.2
+
+#: Default number of frequencies: the length of the same default grid.
+DEFAULT_FREQUENCIES = 321
+
+#: Default wavelength, nm: the 532 nm flash of ``docs/event-and-laser.md``.
+DEFAULT_WAVELENGTH_NM = 532.0
+
+#: Default time bin, ns: the default ``bin_ns`` of
+#: ``lighthit.event.laser_config``.
+DEFAULT_BIN_NS = 5.0
+
+#: Default frequencies per block: the default ``frequency_block`` of
+#: ``lighthit.receiver_bank.prepare_receiver_bank``.
+DEFAULT_FREQUENCY_BLOCK = 8
+
+#: Name under which ``prepare_receiver_bank`` leaves the table of the first
+#: (here the only) band in the bank directory.
+BANK_FIRST_BAND = "directional-band-000.npz"
 
 
-def receiver_settings(path):
-    """Scattering degree and vertex numerics of a glass bundle manifest."""
+def receiver_settings(path: str | Path) -> dict:
+    """Scattering degree and vertex numerics of a glass bundle manifest (step 1).
+
+    Parameters
+    ----------
+    path : str or Path
+        ``shower-data.json`` of a glass bundle.
+
+    Returns
+    -------
+    dict
+        ``scattering_degree`` and ``receiver_vertex`` of the manifest and
+        ``source_degree = 0``: the isotropic flash has only :math:`l = 0`.
+        The dict is passed to ``laser_config`` as ``kernel_settings`` and
+        written into ``laser-data.json``.
+
+    Raises
+    ------
+    SystemExit
+        If the manifest does not declare the first-entry receiver.
+
+    Examples
+    --------
+    >>> from tempfile import TemporaryDirectory
+    >>> manifest = dict(kernel_settings=dict(scattered_receiver="first-entry", scattering_degree=4,
+    ...                                      receiver_vertex=dict(angular_pairs=8)))
+    >>> with TemporaryDirectory() as directory:
+    ...     path = Path(directory) / "shower-data.json"
+    ...     _ = path.write_text(json.dumps(manifest))
+    ...     receiver_settings(path)
+    {'scattering_degree': 4, 'source_degree': 0, 'receiver_vertex': {'angular_pairs': 8}}
+    """
     settings = json.loads(Path(path).read_text(encoding="utf-8")).get("kernel_settings") or {}
     if settings.get("scattered_receiver") != "first-entry":
         raise SystemExit(f"{path} declares no first-entry receiver")
@@ -66,81 +164,194 @@ def receiver_settings(path):
                 receiver_vertex=dict(settings["receiver_vertex"]))
 
 
-def main(argv=None):
+def frequency_grid(frequencies: int) -> np.ndarray:
+    r"""Table frequencies :math:`\omega_j = j\,\omega_{\max}/(J - 1)`, 1/ns (step 2).
+
+    Parameters
+    ----------
+    frequencies : int
+        :math:`J`, the number of frequencies.
+
+    Returns
+    -------
+    (J,) array
+        Uniform grid on :math:`[0, \omega_{\max}]`, ``OMEGA_MAX_PER_NS``. One
+        frequency gives :math:`\omega = 0`, the time-integrated table.
+
+    Examples
+    --------
+    >>> frequency_grid(4).round(12).tolist()
+    [0.0, 0.4, 0.8, 1.2]
+    >>> frequency_grid(1).tolist()
+    [0.0]
+    """
+    return np.linspace(0.0, OMEGA_MAX_PER_NS, frequencies)
+
+
+def flash_kernel(model, *, output: Path, bin_ns: float, omega_per_ns: np.ndarray,
+                 settings: dict | None) -> "lh.TransportKernel":
+    """The transport kernel of the flash on the tables of ``output`` (steps 2 and 5).
+
+    Parameters
+    ----------
+    model : lighthit model
+        Water and detector.
+    output : Path
+        Directory of the table.
+    bin_ns : float
+        Time bin of the readout, ns.
+    omega_per_ns : (J,) array
+        Table frequencies, 1/ns.
+    settings : dict or None
+        Kernel settings of :func:`receiver_settings`. None: the settings are
+        read from ``laser-data.json`` in ``output``, as a user of the table
+        reads them.
+
+    Returns
+    -------
+    lighthit.TransportKernel
+    """
+    declared = {} if settings is None else dict(cache_policy="require", kernel_settings=settings)
+    config = laser_config(model.detector, cache_directory=output, bin_ns=bin_ns,
+                          omega_per_ns=omega_per_ns, **declared)
+    return lh.TransportKernel(model.medium, model.detector, config)
+
+
+def build_table(kernel, *, wavelength_nm: float, target: Path, bank: Path, jobs: int,
+                frequency_block: int, began: float) -> None:
+    """Build the frequency blocks of one wavelength and move the table to its place (step 3).
+
+    Parameters
+    ----------
+    kernel : lighthit.TransportKernel
+        Kernel of the flash (:func:`flash_kernel`).
+    wavelength_nm : float
+        Wavelength of the line, nm.
+    target : Path
+        ``directional-<key>.npz``.
+    bank : Path
+        Directory of the checkpointed frequency blocks.
+    jobs : int
+        Worker processes.
+    frequency_block : int
+        Frequencies per block.
+    began : float
+        ``perf_counter`` at the start of the run, for the progress lines.
+    """
+    config = kernel.config
+    r_min_m, r_max_m = config.radial_range_m
+    grid = CacheGrid.geometric(r_min_m, r_max_m, config.radial_nodes, config.omega_per_ns)
+
+    def progress(done, total):
+        report_line(json.dumps(dict(blocks=done, total=total,
+                                    seconds=round(perf_counter() - began, 1))))
+
+    prepare_receiver_bank(
+        media=[kernel.medium.band(wavelength_nm)], settings=kernel.solver_settings(),
+        grid=grid, surface=SphereSurface(kernel.receiver_contract()["radius_m"]),
+        acceptance_degree=kernel.acceptance()["degree"], output=bank,
+        config=config.receiver_vertex, jobs=jobs,
+        frequency_block=frequency_block, progress=progress,
+    )
+    (bank / BANK_FIRST_BAND).replace(target)
+
+
+def write_build_record(kernel, *, output: Path, wavelength_nm: float, target: Path,
+                       args: argparse.Namespace, wall_seconds: float) -> None:
+    """Write ``build.json``: wall time, workers, grids and the receiver contract (step 3)."""
+    config = kernel.config
+    write_json(output / "build.json", dict(
+        schema="lighthit/laser-glass-build/1", wavelength_nm=wavelength_nm,
+        table=target.name, wall_seconds=wall_seconds, jobs=args.jobs,
+        frequency_block=args.frequency_block, frequencies=len(config.omega_per_ns),
+        radial_range_m=list(config.radial_range_m), radial_nodes=config.radial_nodes,
+        solver_settings=asdict(kernel.solver_settings()),
+        acceptance_degree=kernel.acceptance()["degree"], receiver_contract=kernel.receiver_contract(),
+        package_version=lh.__version__))
+
+
+def write_laser_manifest(output: Path, *, wavelength_nm: float, settings: dict) -> None:
+    """Write ``laser-data.json``, the settings that select the table (step 4)."""
+    write_json(output / LASER_DATA, dict(
+        schema=LASER_DATA_SCHEMA, wavelength_nm=[wavelength_nm],
+        kernel_settings=settings,
+        note="isotropic flash: scattered light at the first entry into the glass sphere"))
+
+
+def check_written_table(model, *, output: Path, wavelength_nm: float, bin_ns: float,
+                        omega_per_ns: np.ndarray) -> None:
+    """Find the table as a user would and check what it declares (step 5).
+
+    The kernel is made from ``laser-data.json`` alone. The table found under
+    its key must have source degree 0 and the receiver contract of that
+    kernel. The kernel is then built for the wavelength with the table
+    required: this proves that the declared settings load it, and writes
+    ``cache-manifest.json``. ``ge2=False``: the order >= 2 pack that
+    ``TransportKernel.build`` can prepare from the tables is a separate
+    product and is not part of this output.
+
+    Raises
+    ------
+    SystemExit
+        If the degree or the contract differ.
+    """
+    check = flash_kernel(model, output=output, bin_ns=bin_ns, omega_per_ns=omega_per_ns, settings=None)
+    cache = check.directional_cache_for(wavelength_nm)
+    if cache.degree != 0 or not check.receiver_matches(cache.receiver_contract):
+        raise SystemExit("the written table does not match the declared laser settings")
+    check.build(wavelengths_nm=[wavelength_nm], ge2=False)
+
+
+def parse_arguments(argv: list[str] | None) -> argparse.Namespace:
+    """Read the command line."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--model", type=Path, required=True)
+    parser.add_argument("--model", type=Path, required=True, help="serialized model (.npz)")
     parser.add_argument("--settings", type=Path, required=True,
                         help="shower-data.json of a glass bundle (receiver numerics)")
-    parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--wavelength", type=float, default=532.0)
-    parser.add_argument("--frequencies", type=int, default=321,
+    parser.add_argument("--output", type=Path, required=True, help="directory of the table")
+    parser.add_argument("--wavelength", type=float, default=DEFAULT_WAVELENGTH_NM,
+                        help="wavelength of the line, nm")
+    parser.add_argument("--frequencies", type=int, default=DEFAULT_FREQUENCIES,
                         help="table frequencies on [0, 1.2] /ns (laser default 321)")
-    parser.add_argument("--bin-ns", type=float, default=5.0)
-    parser.add_argument("--jobs", type=int, default=1)
-    parser.add_argument("--frequency-block", type=int, default=8)
-    parser.add_argument("--keep-blocks", action="store_true")
-    args = parser.parse_args(argv)
+    parser.add_argument("--bin-ns", type=float, default=DEFAULT_BIN_NS, help="time bin of the readout, ns")
+    parser.add_argument("--jobs", type=int, default=1, help="worker processes")
+    parser.add_argument("--frequency-block", type=int, default=DEFAULT_FREQUENCY_BLOCK,
+                        help="frequencies per checkpointed block")
+    parser.add_argument("--keep-blocks", action="store_true", help="keep the frequency blocks after the build")
+    return parser.parse_args(argv)
 
-    import lighthit as lh
-    from lighthit.cache import CacheGrid
-    from lighthit.event import LASER_DATA, LASER_DATA_SCHEMA, laser_config
-    from lighthit.receiver import SphereSurface
-    from lighthit.receiver_bank import prepare_receiver_bank
 
+def main(argv: list[str] | None = None) -> int:
+    """Build the table named on the command line (steps 1 to 5 of the module docstring)."""
+    args = parse_arguments(argv)
     began = perf_counter()
+    # 1. model and receiver settings
     model = lh.load_model(args.model)
     settings = receiver_settings(args.settings)
     output = args.output.expanduser().resolve()
     output.mkdir(parents=True, exist_ok=True)
-    omega = np.linspace(0.0, 1.2, args.frequencies)
-    config = laser_config(model.detector, cache_directory=output, bin_ns=args.bin_ns,
-                          cache_policy="require", omega_per_ns=omega, kernel_settings=settings)
-    kernel = lh.TransportKernel(model.medium, model.detector, config)
-    wavelength = float(args.wavelength)
-    target = kernel.table_path("directional", kernel.directional_cache_key(wavelength))
-    contract = kernel.receiver_contract()
+    # 2. the kernel of the flash and the name of its table
+    omega_per_ns = frequency_grid(args.frequencies)
+    kernel = flash_kernel(model, output=output, bin_ns=args.bin_ns, omega_per_ns=omega_per_ns,
+                          settings=settings)
+    wavelength_nm = float(args.wavelength)
+    target = kernel.table_path("directional", kernel.directional_cache_key(wavelength_nm))
+    # 3. the table, if it is not there yet
     bank = output / ".bank"
     if not target.is_file():
-        low, high = config.radial_range_m
-        grid = CacheGrid.geometric(low, high, config.radial_nodes, config.omega_per_ns)
-
-        def progress(done, total):
-            print(json.dumps(dict(blocks=done, total=total,
-                                  seconds=round(perf_counter() - began, 1))), flush=True)
-
-        prepare_receiver_bank(
-            media=[kernel.medium.band(wavelength)], settings=kernel.solver_settings(),
-            grid=grid, surface=SphereSurface(contract["radius_m"]),
-            acceptance_degree=kernel.acceptance()["degree"], output=bank,
-            config=config.receiver_vertex, jobs=args.jobs,
-            frequency_block=args.frequency_block, progress=progress,
-        )
-        (bank / "directional-band-000.npz").replace(target)
-        seconds = perf_counter() - began
-        write_json(output / "build.json", dict(
-            schema="lighthit/laser-glass-build/1", wavelength_nm=wavelength,
-            table=target.name, wall_seconds=seconds, jobs=args.jobs,
-            frequency_block=args.frequency_block, frequencies=len(omega),
-            radial_range_m=list(config.radial_range_m), radial_nodes=config.radial_nodes,
-            solver_settings=asdict(kernel.solver_settings()),
-            acceptance_degree=kernel.acceptance()["degree"], receiver_contract=contract,
-            package_version=lh.__version__))
+        build_table(kernel, wavelength_nm=wavelength_nm, target=target, bank=bank, jobs=args.jobs,
+                    frequency_block=args.frequency_block, began=began)
+        write_build_record(kernel, output=output, wavelength_nm=wavelength_nm, target=target,
+                           args=args, wall_seconds=perf_counter() - began)
         if not args.keep_blocks:
             shutil.rmtree(bank)
-    write_json(output / LASER_DATA, dict(
-        schema=LASER_DATA_SCHEMA, wavelength_nm=[wavelength],
-        kernel_settings=settings,
-        note="isotropic flash: scattered light at the first entry into the glass sphere"))
-    # The table must now be found under the settings the manifest declares.
-    check = lh.TransportKernel(model.medium, model.detector,
-                               laser_config(model.detector, cache_directory=output,
-                                            bin_ns=args.bin_ns, omega_per_ns=omega))
-    cache = check.directional_cache_for(wavelength)
-    if cache.degree != 0 or not check.receiver_matches(cache.receiver_contract):
-        raise SystemExit("the written table does not match the declared laser settings")
-    check.build(wavelengths_nm=[wavelength], ge2=False)
-    print(json.dumps(dict(finished=True, table=str(target),
-                          seconds=round(perf_counter() - began, 1))), flush=True)
+    # 4. the manifest that selects the table
+    write_laser_manifest(output, wavelength_nm=wavelength_nm, settings=settings)
+    # 5. the table must now be found under the settings the manifest declares
+    check_written_table(model, output=output, wavelength_nm=wavelength_nm, bin_ns=args.bin_ns,
+                        omega_per_ns=omega_per_ns)
+    report_line(json.dumps(dict(finished=True, table=str(target),
+                                seconds=round(perf_counter() - began, 1))))
     return 0
 
 
