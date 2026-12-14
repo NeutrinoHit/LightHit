@@ -597,3 +597,103 @@ def test_pair_screen_bound_holds_for_the_bins(tmp_path, prompt_glass):
     difference = np.abs(screened.components_pe[:, :, 2] - exact.components_pe[:, :, 2])
     assert difference.max() <= bound
     assert np.abs(screened.spectrum_ge2_pe - exact.spectrum_ge2_pe).max() <= 0.1 * scale
+
+
+# ---------------------------------------------------------------------------
+# The steps of the frozen-cone route, each against its formula
+# ---------------------------------------------------------------------------
+
+def test_the_yield_scales_are_one_over_lambda_squared_and_one_over_lambda_n_squared():
+    from lighthit.hybrid_basis import YieldScales
+    scales = YieldScales.of(wavelength_nm=np.array([400.0, 500.0]), phase_index=np.array([1.25, 1.5]),
+                            weight_nm=np.array([2.0, 4.0]), efficiency=np.array([0.5, 0.25]),
+                            area_m2=np.array([3.0, 5.0]))
+    np.testing.assert_allclose(scales.inverse_wavelength_sq_per_nm2, [1 / 400 ** 2, 1 / 500 ** 2], rtol=1e-15)
+    np.testing.assert_allclose(scales.inverse_wavelength_index_sq_per_nm2,
+                               [1 / (400 * 1.25) ** 2, 1 / (500 * 1.5) ** 2], rtol=1e-15)
+    np.testing.assert_allclose(scales.out_scale_m2, [[3.0, 5.0], [3.0, 5.0]])  # w eta S: 1 * S, 1 * S
+    assert scales.out_scale_m2.shape == (2, 2)
+
+
+def test_the_two_field_weights_make_the_frank_tamm_yield_and_vanish_at_threshold():
+    # (c0 + c2 / n^2) / lambda^2 with c2 = -c0 / beta^2 is zero at beta n = 1 and positive above it
+    from lighthit.hybrid_basis import YieldScales
+    wavelength_nm = np.array([400.0])
+    for beta_n, sign in ((1.0, 0.0), (1.2, 1.0)):
+        phase_index = np.array([1.35])
+        beta = beta_n / 1.35
+        scales = YieldScales.of(wavelength_nm=wavelength_nm, phase_index=phase_index,
+                                weight_nm=np.ones(1), efficiency=np.ones(1), area_m2=np.ones(1))
+        c0, minus_c2 = 1.0, 1.0 / beta ** 2
+        yield_per_nm = (c0 * scales.inverse_wavelength_sq_per_nm2
+                        - minus_c2 * scales.inverse_wavelength_index_sq_per_nm2)[0]
+        assert (abs(yield_per_nm) < 1e-18) if sign == 0.0 else yield_per_nm > 0
+
+
+def test_the_route_needs_omega_zero_first():
+    from lighthit.hybrid_basis import check_zero_frequency_first
+    check_zero_frequency_first(np.array([0.0, 0.5]))
+    with pytest.raises(ValueError, match="first table frequency must be omega = 0"):
+        check_zero_frequency_first(np.array([0.1, 0.5]))
+
+
+def test_the_stage_timer_records_each_stage_and_the_total():
+    from lighthit.hybrid_basis import StageTimer
+    timer = StageTimer()
+    timer.start()
+    timer.stop("first")
+    timer.start()
+    timer.stop("second")
+    assert list(timer.seconds) == ["first", "second"]
+    assert timer.elapsed() >= timer.seconds["first"] + timer.seconds["second"]
+
+
+def test_elements_below_threshold_at_the_smallest_index_are_dropped_and_counted():
+    from types import SimpleNamespace
+    from lighthit.hybrid_basis import select_pieces
+    elements = shower(elements=60).elements
+    beta = np.linspace(0.6, 1.0, len(elements))
+    elements = replace(elements, beta=beta)
+    kernel = SimpleNamespace(config=SimpleNamespace(azimuthal_degree=2, source_degree=6))
+    n_min = 1.0 / 0.8  # beta n_min > 1 keeps the elements with beta > 0.8
+    selected = select_pieces(kernel, elements, basis=lh.ShowerBasis(), smallest_phase_index=n_min)
+    assert len(selected.elements) == int(np.count_nonzero(beta * n_min > 1))
+    assert 0.0 < selected.coefficient_fraction_dropped < 1.0
+    np.testing.assert_allclose(
+        selected.coefficient_fraction_dropped,
+        1 - elements.coefficient0[beta * n_min > 1].sum() / elements.coefficient0.sum(), rtol=1e-12)
+    assert selected.degree == 6
+    with pytest.raises(ValueError, match="below Cherenkov threshold"):
+        select_pieces(kernel, elements, basis=lh.ShowerBasis(), smallest_phase_index=1.0)
+
+
+def test_the_bins_take_orders_0_and_1_from_the_prompt_and_the_charge_at_omega_zero():
+    from types import SimpleNamespace
+    from lighthit.hybrid_basis import hybrid_bins
+    from lighthit.hybrid_orders import ReadoutOrigins
+    omega = np.array([0.0, 0.5])
+    edges = np.array([0.0, 1.0, 2.0])
+    active = np.array([True, False])
+    prompt = SimpleNamespace(computed=np.array([True, False]),
+                             bins_orders_pe=np.array([[[1.0, 2.0], [3.0, 4.0]], [[9.0, 9.0], [9.0, 9.0]]]))
+    origins = ReadoutOrigins(time_origin_ns=np.zeros(2), local=False, source_extent_m=0.0,
+                             source_time_span_ns=0.0)
+    spectrum = np.array([[7.0, 7.0], [0.0, 0.0]], complex)
+    charge = np.array([[1.0, 2.0, 5.0], [0.0, 0.0, 8.0]])
+    components = hybrid_bins(spectrum, charge, prompt, active=active, omega_per_ns=omega,
+                             readout_omega_per_ns=omega, origins=origins,
+                             relative_time_edges_ns=edges)
+    assert components.shape == (2, 2, 3)
+    np.testing.assert_array_equal(components[0, :, :2], [[1.0, 2.0], [3.0, 4.0]])
+    np.testing.assert_array_equal(components[1], 0.0)  # an OM that is not active has no bins
+    np.testing.assert_array_equal(spectrum[0], charge[:, 2])  # the zero-frequency row is the step 5 charge
+    with pytest.raises(ValueError, match="prompt did not compute"):
+        hybrid_bins(spectrum, charge, prompt, active=np.array([True, True]), omega_per_ns=omega,
+                    readout_omega_per_ns=omega, origins=origins, relative_time_edges_ns=edges)
+
+
+def test_the_basis_route_names_the_argument_that_it_refuses():
+    from lighthit.ge2_kernel_store import example_ge2_kernel
+    from lighthit.hybrid_basis import transport_hybrid_basis
+    with pytest.raises(TypeError, match="basis must be a ShowerBasis"):
+        transport_hybrid_basis(example_ge2_kernel(), shower(elements=10), "basis")
