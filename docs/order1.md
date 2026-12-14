@@ -164,6 +164,9 @@ to the length and every node lies on the cone
 the grading (`CONE_GRADING_ANGLE`, `ROOT_OUTSIDE_STEP`, `FAR_FROM_CONE`), halved or
 doubled, change the order 1 of a 6 m segment at OMs 0.5-3 m from it by at most
 4.2e-4 in the charge and 1.3e-3 in the bins (`scripts/order1_accuracy.py`, section 5).
+The steps are separate functions (`axis_frame`, `segment_panel_edges`, `azimuth_rule`,
+`azimuth_nodes`, `emit_point_pencils`); their limits (an OM on the axis, a cone far from the
+OM, the storage bound of the nodes) are tested in `tests/test_receiver_segment_numba.py`.
 
 ## Step by step
 

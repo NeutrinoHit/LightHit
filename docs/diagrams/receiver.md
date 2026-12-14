@@ -86,12 +86,20 @@ classDiagram
     table : CouplingTable
     vertex : np.ndarray
   }
+  class ExteriorReturn {
+    local : np.ndarray
+    reports : list
+  }
   class ReturnGeometry {
     outward_cosine : np.ndarray
     weights : np.ndarray
     paths : np.ndarray
     density : np.ndarray
     polynomials : np.ndarray
+  }
+  class FitDirections {
+    directions : np.ndarray
+    design : np.ndarray
   }
   class JoinedArrays {
     digest()
@@ -140,13 +148,23 @@ flowchart LR
     receiver_adjoint_first_entry_cache[first_entry_cache]
   end
   subgraph receiver_vertex [receiver_vertex]
+    receiver_vertex_harmonic_norm[harmonic_norm]
+    receiver_vertex_complex_extinction_per_m[complex_extinction_per_m]
+    receiver_vertex_checked_wave_numbers[checked_wave_numbers]
+    receiver_vertex_sphere_radius_m[sphere_radius_m]
     receiver_vertex_plane_wave_degree[plane_wave_degree]
     receiver_vertex_wave_frame_vertex[wave_frame_vertex]
     receiver_vertex_inward_moments[inward_moments]
     receiver_vertex_incoming_vertex[incoming_vertex]
     receiver_vertex_outgoing_flux[outgoing_flux]
+    receiver_vertex_exterior_return[exterior_return]
+    receiver_vertex_fit_directions[fit_directions]
+    receiver_vertex_harmonic_fit[harmonic_fit]
+    receiver_vertex_path_density[path_density]
+    receiver_vertex_build_return_geometry[build_return_geometry]
     receiver_vertex_return_geometry[return_geometry]
     receiver_vertex_first_return[first_return]
+    receiver_vertex_receiver_contract[receiver_contract]
     receiver_vertex_first_entry_vertex[first_entry_vertex]
     receiver_vertex_receiver_rows[receiver_rows]
   end
@@ -172,6 +190,7 @@ flowchart LR
   angular_solve_tail_system_m([angular.solve_tail_system_m])
   axial_source_real_spherical_harmonics([axial_source.real_spherical_harmonics])
   directional_DirectionalCache([directional.DirectionalCache])
+  directional_first_entry_contract([directional.first_entry_contract])
   receiver_SphereSurface([receiver.SphereSurface])
   receiver_vertex_ReceiverVertexConfig([receiver_vertex.ReceiverVertexConfig])
   _receiver_first_numba_cumulative_entry_moments --> _receiver_first_numba_entry_density
@@ -199,21 +218,34 @@ flowchart LR
   receiver_first_fold_fold_first_entry --> receiver_first_fold_attenuated_prefix
   receiver_first_fold_fold_first_entry --> receiver_first_fold_path_density
   receiver_first_fold_fold_first_entry --> receiver_first_fold_tail_bound
-  receiver_vertex_first_entry_vertex --> receiver_adjoint_solve_exterior
+  receiver_vertex_build_return_geometry --> receiver_vertex_fit_directions
+  receiver_vertex_build_return_geometry --> receiver_vertex_harmonic_fit
+  receiver_vertex_build_return_geometry --> receiver_vertex_path_density
+  receiver_vertex_exterior_return --> receiver_adjoint_solve_exterior
+  receiver_vertex_exterior_return --> receiver_vertex_harmonic_norm
+  receiver_vertex_exterior_return --> receiver_vertex_outgoing_flux
+  receiver_vertex_first_entry_vertex --> receiver_vertex_checked_wave_numbers
+  receiver_vertex_first_entry_vertex --> receiver_vertex_exterior_return
   receiver_vertex_first_entry_vertex --> receiver_vertex_first_return
   receiver_vertex_first_entry_vertex --> receiver_vertex_inward_moments
-  receiver_vertex_first_entry_vertex --> receiver_vertex_outgoing_flux
   receiver_vertex_first_entry_vertex --> receiver_vertex_plane_wave_degree
+  receiver_vertex_first_entry_vertex --> receiver_vertex_receiver_contract
+  receiver_vertex_first_entry_vertex --> receiver_vertex_sphere_radius_m
   receiver_vertex_first_entry_vertex --> receiver_vertex_wave_frame_vertex
   receiver_vertex_first_return --> receiver_adjoint_normalized_legendre
+  receiver_vertex_first_return --> receiver_vertex_complex_extinction_per_m
+  receiver_vertex_first_return --> receiver_vertex_harmonic_norm
   receiver_vertex_first_return --> receiver_vertex_return_geometry
+  receiver_vertex_harmonic_fit --> axial_source_real_spherical_harmonics
   receiver_vertex_incoming_vertex --> receiver_vertex_inward_moments
   receiver_vertex_incoming_vertex --> receiver_vertex_wave_frame_vertex
   receiver_vertex_inward_moments --> receiver_adjoint_normalized_legendre
+  receiver_vertex_path_density --> receiver_SphereSurface
+  receiver_vertex_path_density --> receiver_first_first_entry_profile
+  receiver_vertex_receiver_contract --> directional_first_entry_contract
   receiver_vertex_receiver_rows --> angular_ResolventRows
   receiver_vertex_receiver_rows --> angular_free_tail_ratios_m
   receiver_vertex_receiver_rows --> angular_solve_tail_system_m
-  receiver_vertex_return_geometry --> axial_source_real_spherical_harmonics
-  receiver_vertex_return_geometry --> receiver_SphereSurface
-  receiver_vertex_return_geometry --> receiver_first_first_entry_profile
+  receiver_vertex_receiver_rows --> receiver_vertex_complex_extinction_per_m
+  receiver_vertex_return_geometry --> receiver_vertex_build_return_geometry
 ```

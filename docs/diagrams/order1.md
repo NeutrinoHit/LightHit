@@ -218,6 +218,34 @@ classDiagram
     directions : np.ndarray
     basis_x : np.ndarray
   }
+  class AxisFrame {
+    along : float
+    across : float
+    e1 : np.ndarray
+    e2 : np.ndarray
+  }
+  class EmissionPoint {
+    a : float
+    weight : float
+    radius : float
+    ray_to_om : np.ndarray
+    gamma : float
+    clock_ns : float
+  }
+  class AzimuthRule {
+    uniform : bool
+    sigma : float
+    intervals : np.ndarray
+  }
+  class AzimuthNodes {
+    phi : np.ndarray
+    weight : np.ndarray
+  }
+  class NodeNormal {
+    x_hat : np.ndarray
+    cos_theta : float
+    sin_theta : float
+  }
   class QuadratureRule {
     nodes : np.ndarray
     weights : np.ndarray
@@ -735,7 +763,18 @@ flowchart LR
     receiver_time_time_levels[time_levels]
   end
   subgraph _receiver_segment_numba [_receiver_segment_numba]
+    _receiver_segment_numba_cone_root[cone_root]
     _receiver_segment_numba_segment_panel_edges[segment_panel_edges]
+    _receiver_segment_numba_graded_edges[graded_edges]
+    _receiver_segment_numba_cut_panels[cut_panels]
+    _receiver_segment_numba_add_glass_edge_cuts[add_glass_edge_cuts]
+    _receiver_segment_numba_axis_frame[axis_frame]
+    _receiver_segment_numba_node_capacity[node_capacity]
+    _receiver_segment_numba_azimuth_rule[azimuth_rule]
+    _receiver_segment_numba_azimuth_nodes[azimuth_nodes]
+    _receiver_segment_numba_normal_towards[normal_towards]
+    _receiver_segment_numba_emission_point[emission_point]
+    _receiver_segment_numba_emit_point_pencils[emit_point_pencils]
     _receiver_segment_numba_segment_pencils[segment_pencils]
   end
   subgraph receiver_first_rows [receiver_first_rows]
@@ -1014,6 +1053,18 @@ flowchart LR
   _receiver_geometry_lookup_weighted_profile --> _receiver_first_lookup_atlas_cell
   _receiver_geometry_lookup_weighted_profile --> _receiver_first_lookup_bilinear
   _receiver_geometry_lookup_weighted_profile --> _receiver_geometry_lookup_unit_path_width
+  _receiver_segment_numba_emit_point_pencils --> _receiver_segment_numba_normal_towards
+  _receiver_segment_numba_segment_panel_edges --> _receiver_segment_numba_cone_root
+  _receiver_segment_numba_segment_panel_edges --> _receiver_segment_numba_cut_panels
+  _receiver_segment_numba_segment_panel_edges --> _receiver_segment_numba_graded_edges
+  _receiver_segment_numba_segment_pencils --> _receiver_segment_numba_add_glass_edge_cuts
+  _receiver_segment_numba_segment_pencils --> _receiver_segment_numba_axis_frame
+  _receiver_segment_numba_segment_pencils --> _receiver_segment_numba_azimuth_nodes
+  _receiver_segment_numba_segment_pencils --> _receiver_segment_numba_azimuth_rule
+  _receiver_segment_numba_segment_pencils --> _receiver_segment_numba_cone_root
+  _receiver_segment_numba_segment_pencils --> _receiver_segment_numba_emission_point
+  _receiver_segment_numba_segment_pencils --> _receiver_segment_numba_emit_point_pencils
+  _receiver_segment_numba_segment_pencils --> _receiver_segment_numba_node_capacity
   _receiver_segment_numba_segment_pencils --> _receiver_segment_numba_segment_panel_edges
   prompt_order0_order0_bins --> prompt_order0_order0_per_band
   prompt_order0_order0_charge --> prompt_order0_order0_per_band
