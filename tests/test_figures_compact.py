@@ -38,3 +38,13 @@ def test_zero_row_is_drawn_with_scale_one():
     figure = compact.encoding_error([[0., 0.]], [[0., 0.5]], tolerance=1.)
     np.testing.assert_allclose(figure.axes[0].collections[0].get_offsets(), [[0., 0.], [0., 0.5]])
     plt.close(figure)
+
+
+def test_row_without_light_is_drawn_as_zeros():
+    figure = synthetic_glass_tables.cumulative_rows(
+        [0., 1.], [0., 0.], [0., 4.], coordinate="Path", title="CDF")
+    empty, lit = figure.axes[0].lines
+    np.testing.assert_array_equal(empty.get_ydata(), [0., 0.])
+    np.testing.assert_array_equal(lit.get_ydata(), [0., 1.])
+    assert synthetic_glass_tables.asymptotic_charge([0., 0.]) == 1.0
+    plt.close(figure)

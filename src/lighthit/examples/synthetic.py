@@ -1,4 +1,4 @@
-"""Optical demonstration on a synthetic array of identical modules.
+r"""Optical demonstration on a synthetic array of identical modules.
 
 Why
 ---
@@ -8,8 +8,32 @@ refractive-index curves define the synthetic water over a visible band.
 
 Notation
 --------
-``r`` is the source-to-module distance in metres, ``x`` the arrival cosine,
-and ``λ`` the wavelength in nm. An OM is an optical module.
+===========================  ========================  ===================
+symbol                       code                      unit
+===========================  ========================  ===================
+:math:`r`                    source-to-module          m
+                             distance
+:math:`x`                    ``cosine``, arrival       1
+                             cosine at the module
+:math:`\lambda`              ``wavelength_nm``         nm
+:math:`A(x)`                 ``angular_acceptance``    1
+:math:`\eta(\lambda)`        ``spectral_efficiency``   1
+:math:`a`                    ``OM_RADIUS_M``, radius   m
+                             of the glass sphere
+:math:`g`                    mean cosine of the HG     1
+                             scattering law
+===========================  ========================  ===================
+
+An OM is an optical module. The module response is
+
+.. math::
+    A(x) = 0.45 + 0.45\,x + 0.10\,x^2, \qquad
+    \eta(\lambda) = \eta_0 \exp\left[-\frac{(\lambda - \lambda_{flash})^2}
+    {2\sigma_\eta^2}\right],
+
+with :math:`A(1) = 1`, :math:`A(0) = 0.45`, :math:`A(-1) = 0.10`,
+:math:`\eta_0 =` ``PEAK_EFFICIENCY`` and :math:`\sigma_\eta =`
+``EFFICIENCY_SIGMA_NM``.
 
 Method
 ------
@@ -24,7 +48,7 @@ Method
 See ``docs/synthetic-demo.md`` for the model and numerical settings.
 """
 from collections.abc import Sequence
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 from pathlib import Path
 import argparse
 import json
@@ -34,6 +58,7 @@ import sys
 from time import perf_counter
 
 import numpy as np
+from numpy.typing import ArrayLike
 
 import lighthit as lh
 
@@ -46,7 +71,23 @@ from ..receiver_geometry import ReceiverGeometry, ReceiverGeometryConfig
 from ..shower.api import FREQUENCIES_PER_NS, READOUT_PER_NS
 from .glass_tables import build_first_entry_tables
 
+#: Wavelength of the flash, nm, and centre of the spectral efficiency.
 FLASH_WAVELENGTH_NM = 450.0
+#: Height of the flash above the centre of the array, m (``docs/synthetic-demo.md``).
+FLASH_HEIGHT_M = 30.0
+#: Photons emitted by the flash (``docs/synthetic-demo.md``).
+FLASH_PHOTONS = 1e10
+#: Radius of the glass sphere of an OM, m; the effective area is
+#: :math:`\pi a^2` (``docs/synthetic-demo.md``).
+OM_RADIUS_M = 0.20
+#: Peak of the spectral efficiency, at the flash wavelength.
+PEAK_EFFICIENCY = 0.20
+#: Gaussian width :math:`\sigma_\eta` of the spectral efficiency, nm.
+EFFICIENCY_SIGMA_NM = 90.0
+#: Window of the time bins relative to the direct arrival, ns. A chosen
+#: window: the readout starts 60 ns before the direct light and ends 740 ns
+#: after it; its origin is not recorded.
+TIME_WINDOW_NS = (-60.0, 740.0)
 # The interpolation study in docs/order1-tables.md uses r_next / r = exp(0.05).
 LOG_RADIAL_STEP = 0.05
 
@@ -74,16 +115,85 @@ def synthetic_medium_model() -> lh.SpectralMedium:
         provenance="synthetic Baikal-like demo; not a calibration")
 
 
+def angular_acceptance(cosine: ArrayLike) -> np.ndarray:
+    """Acceptance :math:`A(x) = 0.45 + 0.45x + 0.10x^2` at the arrival cosine ``x``.
+
+    The coefficients are the definition of the synthetic fixture
+    (``docs/synthetic-demo.md``). Limits: :math:`A(1) = 1` head-on,
+    :math:`A(0) = 0.45` transverse, :math:`A(-1) = 0.10` from the rear.
+
+    Example
+    -------
+    >>> angular_acceptance([1.0, 0.0, -1.0]).tolist()
+    [1.0, 0.45, 0.1]
+    """
+    x = np.asarray(cosine, float)
+    return .45 + .45 * x + .10 * x * x
+
+
+def spectral_efficiency(wavelength_nm: ArrayLike) -> np.ndarray:
+    r"""Efficiency :math:`\eta(\lambda) = \eta_0 \exp[-(\lambda - \lambda_{flash})^2 / (2\sigma_\eta^2)]`.
+
+    Parameters
+    ----------
+    wavelength_nm : array_like
+        Wavelength :math:`\lambda`, nm.
+
+    Returns
+    -------
+    ndarray
+        :math:`\eta` of the same shape: :data:`PEAK_EFFICIENCY` at
+        :data:`FLASH_WAVELENGTH_NM`, and times :math:`e^{-1/2}` at one
+        :data:`EFFICIENCY_SIGMA_NM` away.
+
+    Example
+    -------
+    >>> float(spectral_efficiency(450.0))
+    0.2
+    """
+    wavelength = np.asarray(wavelength_nm, float)
+    return PEAK_EFFICIENCY * np.exp(
+        -0.5 * ((wavelength - FLASH_WAVELENGTH_NM) / EFFICIENCY_SIGMA_NM) ** 2)
+
+
 def baikal_like_detector(*, clusters: int = 1, strings: int = 8, modules: int = 6,
                          cluster_pitch_m: float = 180., string_radius_m: float = 25.,
                          vertical_spacing_m: float = 15.) -> lh.DetectorArray:
-    """Return a small deterministic array inspired by Baikal-GVD.
+    r"""Return a small deterministic array inspired by Baikal-GVD.
 
     The down-looking OMs occupy a regular polygon, using the dimensions
     in ``docs/synthetic-demo.md``. Their effective area is π times the
-    squared sphere radius. The angular polynomial has unit head-on
-    acceptance, zero rear acceptance and a transverse acceptance of 0.45.
-    The spectral response is Gaussian, with its maximum at the flash line.
+    squared sphere radius :data:`OM_RADIUS_M`. The position of OM
+    :math:`m` of string :math:`s` of cluster :math:`c` is
+
+    .. math::
+        \mathbf r_{c,s,m} = \mathbf R_c + \boldsymbol\rho_s + z_m \hat z,
+
+    with the cluster centre :math:`\mathbf R_c` at :math:`c` times the
+    cluster pitch along :math:`x`, the string offset :math:`\boldsymbol\rho_s`
+    on a polygon of ``string_radius_m`` at azimuth :math:`2\pi s / N_s`, and
+    :math:`z_m = (m - (N_m - 1)/2)` times the vertical spacing.
+
+    The angular polynomial :math:`A(x) = 0.45 + 0.45x + 0.10x^2` has unit
+    head-on acceptance :math:`A(1) = 1`, a rear acceptance :math:`A(-1) = 0.10`
+    and a transverse acceptance :math:`A(0) = 0.45`. The spectral response
+    :math:`\eta(\lambda) = \eta_0 \exp[-(\lambda - \lambda_{flash})^2 /
+    (2\sigma_\eta^2)]` is Gaussian, with its maximum at the flash line.
+
+    Parameters
+    ----------
+    clusters : int
+        Number of clusters, placed along :math:`x`.
+    strings : int
+        Strings per cluster, on a regular polygon.
+    modules : int
+        OMs per string.
+    cluster_pitch_m : float
+        Distance between cluster centres, m.
+    string_radius_m : float
+        Radius of the polygon of strings, m.
+    vertical_spacing_m : float
+        Distance between OMs on a string, m.
 
     Returns
     -------
@@ -94,6 +204,13 @@ def baikal_like_detector(*, clusters: int = 1, strings: int = 8, modules: int = 
     -------
     >>> len(baikal_like_detector())
     48
+
+    The acceptance at the rear is 0.10 and the efficiency at the flash line
+    is its peak:
+
+    >>> detector = baikal_like_detector()
+    >>> float(detector.angular_acceptance(-1.0)), float(detector.spectral_efficiency(450.0))
+    (0.1, 0.2)
     """
     cluster_centres = np.zeros((clusters, 3))
     cluster_centres[:, 0] = np.arange(clusters) * cluster_pitch_m
@@ -102,25 +219,18 @@ def baikal_like_detector(*, clusters: int = 1, strings: int = 8, modules: int = 
                                       string_radius_m * np.sin(azimuth),
                                       np.zeros(strings)))
     heights = (np.arange(modules) - (modules - 1) / 2) * vertical_spacing_m
+    module_offsets = np.column_stack((np.zeros(modules), np.zeros(modules), heights))
+    # r_{c,s,m} = R_c + rho_s + z_m e_z, ordered cluster, string, module.
     positions = (cluster_centres[:, None, None, :]
                  + string_offsets[None, :, None, :]
-                 + np.column_stack((np.zeros(modules), np.zeros(modules), heights))
-                 [None, None, :, :]).reshape(-1, 3)
+                 + module_offsets[None, None, :, :]).reshape(-1, 3)
     count = len(positions)
     orientations = np.tile([0., 0., -1.], (count, 1))
-
-    def angular_acceptance(cosine):
-        x = np.asarray(cosine, float)
-        return .45 + .45 * x + .10 * x * x
-
-    def spectral_efficiency(wavelength_nm):
-        wavelength = np.asarray(wavelength_nm, float)
-        return .20 * np.exp(-0.5 * ((wavelength - FLASH_WAVELENGTH_NM) / 90.) ** 2)
-
     return lh.DetectorArray(
-        positions_m=positions, orientations=orientations, effective_area_m2=np.pi * .20 ** 2,
+        positions_m=positions, orientations=orientations,
+        effective_area_m2=np.pi * OM_RADIUS_M ** 2,
         angular_acceptance=angular_acceptance, spectral_efficiency=spectral_efficiency,
-        receiver_surface=lh.SphereSurface(.20),
+        receiver_surface=lh.SphereSurface(OM_RADIUS_M),
         identifiers={
             "cluster_id": np.repeat(np.arange(clusters), strings * modules),
             "string_id": np.tile(np.repeat(np.arange(strings), modules), clusters),
@@ -138,6 +248,16 @@ def standard_config(cache_directory: str | Path, *, require: bool = False,
     standard transport grids described in ``docs/synthetic-demo.md``.
     The spatial and scattering grids use :class:`lighthit.KernelConfig` defaults.
 
+    Parameters
+    ----------
+    cache_directory : str or Path
+        Folder of the directional and first-entry tables.
+    require : bool
+        If true the cache policy is ``"require"`` (existing tables only),
+        otherwise ``"build"``.
+    bin_ns : float
+        Width of the time bins, ns, over :data:`TIME_WINDOW_NS`.
+
     Returns
     -------
     lighthit.KernelConfig
@@ -150,7 +270,7 @@ def standard_config(cache_directory: str | Path, *, require: bool = False,
     """
     cache_directory = Path(cache_directory).expanduser()
     return lh.KernelConfig(
-        relative_time_edges_ns=np.arange(-60., 740. + bin_ns, bin_ns),
+        relative_time_edges_ns=np.arange(TIME_WINDOW_NS[0], TIME_WINDOW_NS[1] + bin_ns, bin_ns),
         omega_per_ns=FREQUENCIES_PER_NS, readout_omega_per_ns=READOUT_PER_NS,
         source_degree=0, azimuthal_degree=0, wavelength_nodes=1,
         cache_directory=cache_directory,
@@ -160,6 +280,10 @@ def standard_config(cache_directory: str | Path, *, require: bool = False,
 
 def example_sources(detector: lh.DetectorArray) -> dict[str, lh.IsotropicFlash]:
     """The demonstration sources: a 450 nm laser flash 30 m above the array centre.
+
+    The flash emits :data:`FLASH_PHOTONS` = 1e10 photons at
+    :data:`FLASH_WAVELENGTH_NM`, at :data:`FLASH_HEIGHT_M` above the centroid
+    of ``detector``.
 
     Showers and muons need the prepared route tables of a data bundle
     (:class:`lighthit.shower.ShowerTransport`, :class:`lighthit.muon.MuonTransport`).
@@ -175,22 +299,37 @@ def example_sources(detector: lh.DetectorArray) -> dict[str, lh.IsotropicFlash]:
     ['laser']
     """
     centre = lh.describe_geometry(detector).centroid_m
+    position_m = centre + np.array([0., 0., FLASH_HEIGHT_M])
     return {"laser": lh.IsotropicFlash.monochromatic(
-        centre + np.array([0., 0., 30.]), 1e10, FLASH_WAVELENGTH_NM)}
+        position_m=position_m, photons=FLASH_PHOTONS, wavelength_nm=FLASH_WAVELENGTH_NM)}
 
 
 def _demo_kernel(cache: str | Path, detector: lh.DetectorArray, *, require: bool) -> lh.TransportKernel:
+    """Kernel of the synthetic water and ``detector`` with the cache in ``cache``."""
     return lh.TransportKernel(synthetic_medium_model(), detector,
                               standard_config(cache, require=require))
 
 
 def _demo_radii_m(kernel: lh.TransportKernel) -> np.ndarray:
+    r"""OM distances of the full tables: log-spaced nodes over the radial range of the kernel.
+
+    The number of nodes is :math:`N = \lceil \ln(r_{max}/r_{min}) / \Delta \rceil + 1`
+    with :math:`\Delta` = ``LOG_RADIAL_STEP``. ``geomspace`` then spaces the
+    nodes by :math:`\ln(r_{max}/r_{min})/(N-1) \le \Delta`.
+    """
     r_min_m, r_max_m = kernel.config.radial_range_m
     radial_nodes = int(np.ceil(np.log(r_max_m / r_min_m) / LOG_RADIAL_STEP)) + 1
     return np.geomspace(r_min_m, r_max_m, radial_nodes)
 
 
 def _first_entry_ready(kernel: lh.TransportKernel) -> bool:
+    """Whether the four first-entry products of ``kernel`` are stored and match its inputs.
+
+    The products are ``q1-reference``, ``q1-adaptive``, ``geometry`` and
+    ``q1-bands``. They must load, carry the default full grids, and agree
+    with the kernel on the sphere radius, ``g``, the radial nodes, the
+    optical tables and the geometry signature of the bands.
+    """
     root = kernel.config.first_entry_tables
     g = kernel.medium.g
     radius_m = float(kernel.detector.receiver_surface.radii(1)[0])
@@ -218,12 +357,20 @@ def _first_entry_ready(kernel: lh.TransportKernel) -> bool:
 
 
 def _cache_ready(kernel: lh.TransportKernel) -> bool:
+    """Whether the directional table of the flash and the first-entry products are stored."""
     return (kernel.stored_table("directional", FLASH_WAVELENGTH_NM) is not None
             and _first_entry_ready(kernel))
 
 
 def load_demo_kernel(cache: str | Path, detector: lh.DetectorArray) -> lh.TransportKernel:
     """Open the synthetic kernel with a prepared cache.
+
+    Parameters
+    ----------
+    cache : str or Path
+        Folder written by :func:`prepare_demo_cache`.
+    detector : lighthit.DetectorArray
+        The array whose cache is read, normally :func:`baikal_like_detector`.
 
     Returns
     -------
@@ -247,21 +394,32 @@ def load_demo_kernel(cache: str | Path, detector: lh.DetectorArray) -> lh.Transp
 
 
 def _log_rows(table: str, done: int, total: int) -> None:
+    """Log the progress of ``table`` about every tenth of its ``total`` rows."""
     if done == total or done % max(1, total // 10) == 0:
         logger.info("%s: %d/%d rows", table, done, total)
 
 
 def _build_demo_first_entry(kernel: lh.TransportKernel) -> None:
-    geometry = ReceiverGeometryConfig()
+    """Write the four first-entry products on the default full grids."""
+    geometry_config = ReceiverGeometryConfig()
     build_first_entry_tables(
         kernel, kernel.config.first_entry_tables, _demo_radii_m(kernel),
-        atlas=FirstEntryAtlasConfig(path_nodes=geometry.path_nodes),
-        geometry=geometry, bands=SpectralFirstEntryConfig(), progress=_log_rows)
+        atlas=FirstEntryAtlasConfig(path_nodes=geometry_config.path_nodes),
+        geometry=geometry_config, bands=SpectralFirstEntryConfig(), progress=_log_rows)
 
 
 def prepare_demo_cache(cache: str | Path, detector: lh.DetectorArray, *,
                        force: bool = False) -> lh.TransportKernel:
     """Prepare the full first-entry tables and the RTE solution of the flash.
+
+    Parameters
+    ----------
+    cache : str or Path
+        Folder of the tables.
+    detector : lighthit.DetectorArray
+        The array whose tables are built.
+    force : bool
+        Rebuild the tables even when a compatible cache exists.
 
     Returns
     -------
@@ -283,8 +441,8 @@ def prepare_demo_cache(cache: str | Path, detector: lh.DetectorArray, *,
 
     start = perf_counter()
     logger.info("Integrating the full glass tables and solving the flash RTE. "
-                "A first build took about 20 minutes and used 1.48 GiB with four threads "
-                "(docs/synthetic-demo.md).")
+                "The build takes about 20 minutes and 1.48 GiB with four threads "
+                "(measured with scripts/synthetic_measurements.py, docs/synthetic-demo.md).")
     # 1. Integrate the glass time profiles and fold the optics.
     if force or not _first_entry_ready(kernel):
         _build_demo_first_entry(kernel)
@@ -295,6 +453,7 @@ def prepare_demo_cache(cache: str | Path, detector: lh.DetectorArray, *,
 
 
 def _json_default(value):
+    """``json.dumps`` fallback: arrays become lists and paths become strings."""
     if isinstance(value, np.ndarray):
         return value.tolist()
     if isinstance(value, Path):
@@ -312,68 +471,105 @@ def _cache_command(arguments: argparse.Namespace) -> None:
     prepare_demo_cache(arguments.cache, detector, force=arguments.force)
 
 
-def _run_command(arguments: argparse.Namespace) -> None:
-    detector = baikal_like_detector(clusters=arguments.clusters)
-    kernel = load_demo_kernel(arguments.cache, detector)
-    config = kernel.config
-    output = Path(arguments.output).expanduser().resolve()
-    output.mkdir(parents=True, exist_ok=True)
-    selected = example_sources(detector)
-    payloads = []
-    rows = []
-    for name, source in selected.items():
-        logger.info("Transport %s", name)
-        response = kernel.transport(source)
-        active = int(response.active.sum())
-        if active == 0 and not arguments.allow_empty:
-            raise RuntimeError(
-                f"{name}: no active modules; inspect the explicit source pose, "
-                "threshold and detector bounds, or pass --allow-empty")
-        response_path = response.save(output / f"{name}-response.npz")
-        payloads.append(lh.viewer_payload(
-            response, source=source, event_id=name, label=name,
-            detector_label="synthetic Baikal-like detector"))
-        rows.append({"event": name, "active_modules": active,
-                     "total_charge_pe": float(response.charge_pe.sum()),
-                     "response": str(response_path)})
-    payload = lh.merge_event_viewers(*payloads)
-    viewer = lh.write_event_viewer(payload, output / "viewer.html")
+@dataclass(frozen=True)
+class EventSummary:
+    """The result of one transported source, as written to the manifest.
+
+    Attributes
+    ----------
+    event : str
+        Label of the source.
+    active_modules : int
+        Number of OMs with a response above the threshold.
+    total_charge_pe : float
+        Charge summed over the OMs, pe.
+    response : str
+        Path of the saved response file.
+    """
+    event: str
+    active_modules: int
+    total_charge_pe: float
+    response: str
+
+
+def _transport_and_save(kernel: lh.TransportKernel, name: str, source: lh.IsotropicFlash,
+                        output: Path, *, allow_empty: bool) -> tuple[EventSummary, dict]:
+    """Transport ``source``, save its response and return its summary and viewer payload."""
+    logger.info("Transport %s", name)
+    response = kernel.transport(source)
+    active = int(response.active.sum())
+    if active == 0 and not allow_empty:
+        raise RuntimeError(
+            f"{name}: no active modules; inspect the explicit source pose, "
+            "threshold and detector bounds, or pass --allow-empty")
+    response_path = response.save(output / f"{name}-response.npz")
+    payload = lh.viewer_payload(
+        response, source=source, event_id=name, label=name,
+        detector_label="synthetic Baikal-like detector")
+    summary = EventSummary(event=name, active_modules=active,
+                           total_charge_pe=float(response.charge_pe.sum()),
+                           response=str(response_path))
+    return summary, payload
+
+
+def _write_manifest(output: Path, *, kernel: lh.TransportKernel, detector: lh.DetectorArray,
+                    profile: str, events: list[EventSummary], viewer: Path) -> None:
+    """Write ``manifest.json``: version, geometry, kernel configuration, events and viewer."""
     manifest = {
         "schema": "lighthit/synthetic-demo/1",
-        "version": lh.__version__, "profile": arguments.profile,
+        "version": lh.__version__, "profile": profile,
         "geometry": lh.describe_geometry(detector).as_dict(),
-        "config": asdict(config), "events": rows, "viewer": str(viewer),
+        "config": asdict(kernel.config), "events": [asdict(event) for event in events],
+        "viewer": str(viewer),
     }
     (output / "manifest.json").write_text(
         json.dumps(manifest, indent=2, default=_json_default), encoding="utf-8")
-    sys.stdout.write(json.dumps(rows, indent=2) + "\n")
+
+
+def _run_command(arguments: argparse.Namespace) -> None:
+    """Method step 3: transport the flash and write the responses, the viewer and the manifest."""
+    detector = baikal_like_detector(clusters=arguments.clusters)
+    # 1. Read the prepared cache.
+    kernel = load_demo_kernel(arguments.cache, detector)
+    output = Path(arguments.output).expanduser().resolve()
+    output.mkdir(parents=True, exist_ok=True)
+    # 2. Transport every source and save its response.
+    events = []
+    payloads = []
+    for name, source in example_sources(detector).items():
+        summary, payload = _transport_and_save(kernel, name, source, output,
+                                               allow_empty=arguments.allow_empty)
+        events.append(summary)
+        payloads.append(payload)
+    # 3. Write the viewer and the manifest.
+    viewer = lh.write_event_viewer(lh.merge_event_viewers(*payloads), output / "viewer.html")
+    _write_manifest(output, kernel=kernel, detector=detector, profile=arguments.profile,
+                    events=events, viewer=viewer)
+    sys.stdout.write(json.dumps([asdict(event) for event in events], indent=2) + "\n")
     logger.info("Viewer: %s", viewer)
 
 
 def _parser() -> argparse.ArgumentParser:
-    value = argparse.ArgumentParser(description=__doc__)
-    sub = value.add_subparsers(dest="command", required=True)
-    geometry = sub.add_parser("geometry", help="print explicit array bounds and centres")
+    """Command line with the subcommands ``geometry``, ``cache`` and ``run``."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    subcommands = parser.add_subparsers(dest="command", required=True)
+    geometry = subcommands.add_parser("geometry", help="print explicit array bounds and centres")
     geometry.add_argument("--clusters", type=int, default=1)
     geometry.set_defaults(function=_geometry_command)
-    cache = sub.add_parser("cache", help="build or validate reusable transport tables")
+    cache = subcommands.add_parser("cache", help="build or validate reusable transport tables")
     cache.add_argument("--cache", required=True)
-    cache.add_argument("--profile", choices=("standard",), default="standard")
     cache.add_argument("--clusters", type=int, default=1)
-    cache.add_argument("--sources", nargs="+", choices=("all", "laser"),
-                       default=["all"])
     cache.add_argument("--force", action="store_true")
     cache.set_defaults(function=_cache_command)
-    run = sub.add_parser("run", help="transport events using an already prepared cache")
+    run = subcommands.add_parser("run", help="transport events using an already prepared cache")
     run.add_argument("--cache", required=True)
     run.add_argument("--output", required=True)
-    run.add_argument("--profile", choices=("standard",), default="standard")
+    run.add_argument("--profile", choices=("standard",), default="standard",
+                     help="written to the manifest")
     run.add_argument("--clusters", type=int, default=1)
-    run.add_argument("--sources", nargs="+", choices=("all", "laser"),
-                     default=["all"])
     run.add_argument("--allow-empty", action="store_true")
     run.set_defaults(function=_run_command)
-    return value
+    return parser
 
 
 def main(argv: Sequence[str] | None = None) -> None:

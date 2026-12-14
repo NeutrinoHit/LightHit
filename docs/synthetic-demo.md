@@ -44,8 +44,7 @@ The default detector has one cluster. Eight strings sit at azimuth
 and centred vertically. Additional clusters use a 180 m pitch along x.
 
 The 0.20 m glass radius gives the projected area πR². A quadratic arrival
-acceptance uses the conditions `A(−1)=0`, `A(0)=0.45`, and `A(1)=1`,
-giving `A(x)=0.45 + 0.45x + 0.10x²`. The spectral efficiency is a Gaussian
+acceptance `A(x)=0.45 + 0.45x + 0.10x²` has `A(−1)=0.10`, `A(0)=0.45`, and `A(1)=1`. The spectral efficiency is a Gaussian
 centred at the flash line with peak 0.20 and width 90 nm. The flash emits
 10¹⁰ photons. The inputs and pose are the definitions of the synthetic
 fixture in `examples/synthetic.py`.
