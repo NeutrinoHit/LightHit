@@ -434,12 +434,12 @@ def test_building_for_a_monochromatic_flash_builds_its_one_line(tmp_path):
     kernel.transport(laser)
     # the transport must find the table already there, not build a third one
     assert sorted(path.name for path in tmp_path.glob("*.npz")) == built
-    assert len(kernel._directional_caches) == 1
+    assert len(kernel.directional_caches) == 1
 
     # an explicit wavelength list still wins over what the source implies
     explicit = directional_kernel(tmp_path)
     explicit.build([420.0, 470.0], source=laser)
-    assert len(explicit._directional_caches) == 2
+    assert len(explicit.directional_caches) == 2
 
 
 def test_clebsch_gordan_survives_a_large_source_degree():
@@ -604,7 +604,7 @@ def test_the_table_key_ignores_labels_backend_and_om_positions(tmp_path):
     """The kernel's key: same physics under another label, backend, OMs or efficiency."""
     base = directional_kernel(tmp_path)
     wave = float(base.wavelength.wavelength_nm[0])
-    key = base._directional_cache_key(wave)
+    key = base.directional_cache_key(wave)
     # recorded with the code before the rewrite: the file names of existing tables
     assert key == "21020163218af0995884"
     relabelled = replace(spectral_medium(), provenance="another label")
@@ -616,4 +616,4 @@ def test_the_table_key_ignores_labels_backend_and_om_positions(tmp_path):
     for kernel in (lh.TransportKernel(relabelled, base.detector, base.config),
                    lh.TransportKernel(spectral_medium(), other_detector, base.config),
                    directional_kernel(tmp_path, angular_backend="numba")):
-        assert kernel._directional_cache_key(wave) == key
+        assert kernel.directional_cache_key(wave) == key

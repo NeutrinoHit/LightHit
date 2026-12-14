@@ -49,7 +49,7 @@ def main(argv=None):
     config=KernelConfig(omega_per_ns=first.grid.omega_per_ns,readout_omega_per_ns=None if args.stationary_only else READOUT_PER_NS,
         cache_directory=args.output/'rte-cache',cache_policy='require',**settings)
     kernel=load_model(args.model).kernel(config)
-    if not kernel._receiver_matches(first.receiver_contract):raise ValueError('bank glass differs from model')
+    if not kernel.receiver_matches(first.receiver_contract):raise ValueError('bank glass differs from model')
     if not np.allclose(kernel.wavelength.wavelength_nm,[b['wavelength_nm'] for b in bank['bands']],rtol=1e-12,atol=0):
         raise ValueError('bank wavelengths differ from model quadrature')
     (args.output/'rte-cache').mkdir(parents=True,exist_ok=True);first=None
@@ -58,10 +58,10 @@ def main(argv=None):
         if digest(source)!=entry['sha256']:raise ValueError('bank checksum mismatch: '+entry['file'])
         with np.load(source,allow_pickle=False) as data:m=json.loads(str(data['metadata']))
         band=dict(m['medium']);band.pop('provenance',None)
-        if (not kernel._receiver_matches(m.get('receiver_contract') or {})
-                or not same_values(band,kernel._band_key(float(wave))) or m['settings']!=asdict(kernel._solver_settings())):
+        if (not kernel.receiver_matches(m.get('receiver_contract') or {})
+                or not same_values(band,kernel.band_key(float(wave))) or m['settings']!=asdict(kernel.solver_settings())):
             raise ValueError('bank optical or numerical contract differs')
-        target=kernel._table_path('directional',kernel._directional_cache_key(float(wave)))
+        target=kernel.table_path('directional',kernel.directional_cache_key(float(wave)))
         if target.exists():
             if digest(target)!=entry['sha256']:raise FileExistsError('different cache at '+str(target))
         else:os.link(source,target)
@@ -83,7 +83,7 @@ def main(argv=None):
         manifest=dict(rte_cache='rte-cache',ge2_pack='ge2-pack',kernel_settings=encode_settings(settings,args.output))
         (args.output/'kernel-data.json').write_text(json.dumps(manifest,indent=2)+'\n')
         report=dict(model_sha256=digest(args.model),bank_manifest_sha256=digest(args.bank/'manifest.json'),
-            receiver_contract=kernel._receiver_contract(),ge2_pack_bytes=store.nbytes,
+            receiver_contract=kernel.receiver_contract(),ge2_pack_bytes=store.nbytes,
             source_degree=s.spatial_degree,frequency_nodes=1,shower_route=False)
         (args.output/'preparation.json').write_text(json.dumps(report,indent=2)+'\n')
         print(json.dumps(report),flush=True)
@@ -99,7 +99,7 @@ def main(argv=None):
                   kernel_settings=encode_settings(settings,args.output))
     (args.output/args.manifest_name).write_text(json.dumps(manifest,indent=2)+'\n')
     report=dict(model_sha256=digest(args.model),bank_manifest_sha256=digest(args.bank/'manifest.json'),
-        receiver_contract=kernel._receiver_contract(),ge2_pack_bytes=store.nbytes,folded_bytes=folded['coefficients'].nbytes,
+        receiver_contract=kernel.receiver_contract(),ge2_pack_bytes=store.nbytes,folded_bytes=folded['coefficients'].nbytes,
         band_nodes=list(nodes),event_validation_complete=False)
     (args.output/'preparation.json').write_text(json.dumps(report,indent=2)+'\n')
     print(json.dumps(report),flush=True)

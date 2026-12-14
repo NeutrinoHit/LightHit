@@ -30,7 +30,7 @@ def composed_case(monkeypatch):
         threshold_pe=.01, cache_policy='require'))
     source = SimpleNamespace(start_m=np.zeros((2, 3)), direction=np.tile([0., 0., 1.], (2, 1)),
         length_m=np.ones(2), start_ns=np.zeros(2))
-    kernel._source_elements = lambda value: value
+    kernel.source_elements = lambda value: value
     origins = np.array([100., 101., 102.])
     q0 = np.array([.002, .0001, .015])
     b0 = np.column_stack((q0, np.zeros(3)))

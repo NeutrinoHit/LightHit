@@ -62,8 +62,8 @@ angular.py, green.py, single.py, readout.py    rte (docs/diagrams/rte.md): RTE i
                                                point Green function, single scattering, time bins
 cache.py, directional.py, rotation.py,          tables (docs/diagrams/tables.md): RTE in
 _directional_numba.py                          k-space -> cached directional tables
-transport.py (+ _flash_receiver, readout)      TransportKernel: glass receiver, tables,
-                                               flash, prompt
+transport.py, _flash_receiver.py              routes (docs/diagrams/routes.md): table
+                                               store, laser flash and prompt entry point
 receiver_first.py, receiver_first_fold.py,     receiver (docs/diagrams/receiver.md): glass
 _receiver_first_numba.py, receiver_adjoint.py, first-entry profiles and their fold,
 receiver_vertex.py, receiver_data.py,          exterior adjoint, boundary vertex,

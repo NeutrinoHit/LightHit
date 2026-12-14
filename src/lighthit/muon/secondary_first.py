@@ -670,7 +670,7 @@ def skip_plan(call: SkipCall) -> SkipPlan:
     bounds = np.zeros((n_unit, n_packet, n_receiver))
     cost = np.zeros((n_unit, n_packet))
     constants = bound_constants(call.kernel)
-    receiver_radius = call.kernel._receiver_contract()['radius_m']
+    receiver_radius = call.kernel.receiver_contract()['radius_m']
     if units[0].fused:
         bound_pools = [([0], units[0].valid),
                        (list(range(1, n_unit)), spectrum.common_valid & ~units[0].valid)]

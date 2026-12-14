@@ -21,7 +21,7 @@ def main():
     complete_anchor=TrackFirstAtlasStore(args.anchor) if manifest['status']=='complete' else None
     looks=np.array([[.23,.61,np.sqrt(1-.23**2-.61**2)],[.8,0.,.6],[0.,0.,-1.]])
     records=[];scale=2*np.pi/137.035999084*1e9
-    origin=(kernel._receiver_contract()['radius_m']/max(base.metadata['spectral_tables']['speed'])
+    origin=(kernel.receiver_contract()['radius_m']/max(base.metadata['spectral_tables']['speed'])
         if args.align_glass_front else 0.)
     for radius in args.radii:
         row=None

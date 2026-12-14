@@ -10,7 +10,7 @@ accuracy is in `accuracy.md`, the route walk-throughs in `shower-route.md`,
 Default routes: `ShowerTransport` (`shower/api.py`), `MuonTransport`
 (`muon/api.py`, `muon/joint_muon.py`, `muon/universal_primary.py`),
 `EventTransport` (`event.py`) and its calibration flash (the laser,
-`TransportKernel._transport_isotropic` in `transport.py`).
+`TransportKernel.transport` in `transport.py`).
 
 Units: pe (expected photoelectrons), ns, m, nm, rad/ns. OM index `i` is the
 row of `kernel.detector`.
@@ -132,7 +132,7 @@ detailed in every source`, with the detail threshold when it is set;
 `threshold_pe` (`detail_threshold.report`). One source: the route's response
 is returned unchanged (plus `event_components`, `route_fallbacks`).
 
-**Laser** (`transport.py: TransportKernel._transport_isotropic`): no
+**Laser** (`_flash_receiver.py: transport_flash_first_entry`): no
 estimates. OMs whose distance to the flash lies in the table range get all
 orders; outside it, only the analytic order 0 (charge and bin), orders 1 and
 >=2 zero (the call raises if `10 *` an absorption-only estimate reaches the
@@ -186,7 +186,7 @@ The `RuntimeWarning`s of the routes are still emitted.
 | Order 1, muon primary | its own composite rule: 2-point Gauss-Legendre on every interval between water-table and efficiency knots (70 nodes on the bundle model), independent of `wavelength_nodes`; used by the atlas build, its optical contract and the direct segment fallback | `muon/optics_contract.py: primary_spectral_quadrature, track_first_optical_contract` |
 | Order 1, muon primary, beta < 1 pieces | `first-beta-charge.npz`: a correction mode fitted at build time with a 17-node learned cubature (`cubature_sha256` in its metadata) and normalised by the 70-node yield; at run time a table lookup | `muon/first_charge_beta_atlas.py`; `tools/tables/build_first_beta_charge.py` |
 | Preview (muon) | atlas built on the kernel's 32-node tables | `muon/preview.py: check_atlas_optics` |
-| Laser | the flash line only (532 nm); a flash with a spectral shape uses the kernel's 32 nodes | `transport.py: _flash_nodes` |
+| Laser | the flash line only (532 nm); a flash with a spectral shape uses the kernel's 32 nodes | `transport.py: flash_nodes` |
 
 The runtime learned cubature of the primary's order 1
 (`transport_universal_primary(first_cubature=...)`) is not used by
@@ -200,7 +200,7 @@ files lack them and must be refreshed. Every order is counted at the first
 entry into that sphere, and the routes need one common radius: order 0 is
 the direct ring (`direct-ring.md`), orders 1 and >=2 the first-entry tables
 (`receiver-first-entry.md`). A detector without a sphere, or with several
-radii, is refused (`direct_ring.require_ring`, `TransportKernel._receiver_contract`).
+radii, is refused (`direct_ring.require_ring`, `TransportKernel.receiver_contract`).
 
 ## 4. Tables
 
@@ -222,22 +222,22 @@ radii, is refused (`direct_ring.require_ring`, `TransportKernel._receiver_contra
 
 ### Names and keys
 
-* **RTE tables** (`transport.py: _cache_key, _directional_cache_key,
-  _band_key`): `<kind>-<first 20 hex digits of sha256>` of the JSON of
+* **RTE tables** (`transport.py: directional_cache_key,
+  band_key`): `<kind>-<first 20 hex digits of sha256>` of the JSON of
   `medium` = the band at the node wavelength without its provenance label
   (`wavelength_nm`, `absorption_per_m`, `scattering_per_m`, `g`,
   `group_index`; `model.py: SpectralMedium.band`), `settings` =
   `SolverSettings` (`scattering_degree` 96, `spatial_degree` =
   `source_degree` 32, `k_max_per_m` 8, `k_panel_per_m` 0.04, `k_order` 10,
   `taper`), the omega list, `radial_range_m`, `radial_nodes`, `"flight"`; the
-  directional key adds `acceptance_degree` (3 for BGVD) and
-  `"directional_m_blocks"`. The phase index, the OM efficiency, area,
+  directional key adds `acceptance_degree`, the first-entry boundary contract
+  and `"directional_m_blocks"`. The phase index, the OM efficiency, area,
   acceptance coefficients and positions are in no RTE key.
 * **>=2 pack** (`ge2_kernel_store.py: Ge2KernelStore.key`): the tuple of the
   directional keys of all kernel wavelengths, `source_degree`, the frequency
-  indices. `adopt_earlier_names` re-keys a stored bundle when each of its wavelength keys is
-  an alias of this kernel's table (the legacy key or the file name found by
-  `_stored_table`).
+  indices. `adopt_earlier_names` re-keys a stored bundle when each wavelength
+  key agrees with the current physics key or with the directional filename
+  found by `stored_table`.
 * **Band fold**: no key; the shower route matches it by rank, subdivision
   and frequencies, the muon primary by frequencies and degree (below).
 * **Muon atlases**: no key; directory names come from `muon-data.json`; each
@@ -245,10 +245,9 @@ radii, is refused (`direct_ring.require_ring`, `TransportKernel._receiver_contra
 
 ### How a kernel finds a table
 
-`transport.py: _stored_table`: in memory; the file of the physics key; the
-file of the legacy key (LightHit <= 0.3.0a1, provenance included); then every
-`<kind>-*.npz` of the cache directory whose stored metadata pass
-`_table_matches`. `Ge2KernelStore.bundle` returns the bundle of its key, or a
+`directional_cache_for` first checks open tables in memory. Then
+`stored_table` tries the physics-key filename and scans the cache directory
+for a table with matching metadata if that file is absent. `Ge2KernelStore.bundle` returns the bundle of its key, or a
 slice of a denser bundle with the same wavelength keys and degree, or builds it
 from the directional tables. The routes take manifests from
 `$LIGHTHIT_SHOWER_DATA` / `$LIGHTHIT_MUON_DATA`, else `shower-data.json` or

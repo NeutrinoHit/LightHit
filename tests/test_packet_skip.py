@@ -26,7 +26,7 @@ def test_numba_bound_reproduces_combined_python_bound_for_one_band():
         np.arange(n), np.arange(n), cone_model='spectral')
     receivers = np.array([[30., 0., 0.], [0., 80., 10.], [-150., 20., -40.], [3., 2., 250.]])
     tables = prompt.spectral_tables(kernel)
-    radius = kernel._receiver_contract()['radius_m']
+    radius = kernel.receiver_contract()['radius_m']
     fast = packet_first_bounds(source, receivers, np.ones(len(receivers)), tables,
                                bound_constants(kernel), azimuth_nodes=0, receiver_radius_m=radius)
     refined = packet_first_bounds(source, receivers, np.ones(len(receivers)), tables,
@@ -179,7 +179,7 @@ def test_packet_bounds_exceed_each_packet_q1_on_spectral_kernel(tmp_path, second
         selected = np.sort(packet.indices[common[packet.indices]])
         bound = packet_first_bounds(source.subset(np.isin(np.arange(len(source)), selected)),
                                     positions, areas, tables, bound_constants(kernel),
-                                    receiver_radius_m=kernel._receiver_contract()['radius_m']).sum(0)
+                                    receiver_radius_m=kernel.receiver_contract()['radius_m']).sum(0)
         assert np.all(q <= bound)
 
 

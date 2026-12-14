@@ -873,7 +873,7 @@ def prepare_source(kernel: TransportKernel, source: object, config: PromptConfig
     >>> prepared.algorithm, len(prepared.elements)
     ('segment', 40)
     """
-    elements = kernel._source_elements(source)
+    elements = kernel.source_elements(source)
     spectral_cone = elements.cone_model == "spectral"
     original_elements = len(elements)
     original_coefficient = float(elements.coefficient0.sum())

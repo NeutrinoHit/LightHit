@@ -51,10 +51,10 @@ for name, index in grids.items():
                          sample["phase_index"]):
         # one wavelength at a time: a 321-node spline for all nine at once
         # does not fit in 15 GB
-        cache = kernel._directional_cache_for(float(w))
+        cache = kernel.directional_cache_for(float(w))
         prepared = PreparedDirectionalKernel.from_cache(
             cache, degree=kernel.config.source_degree, frequency_indices=index)
-        kernel._directional_caches.clear()
+        kernel.directional_caches.clear()
         cache = None
         r = prepared.apply(s0, positions, looks, alpha, source_omega_per_ns=omega,
                            receiver_block=1, second_source=s2, first_scale=1 / w ** 2,

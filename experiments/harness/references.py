@@ -56,7 +56,7 @@ def with_ring_order0(kernel, source, response):
     charge = np.array(response.charge_orders_pe, float)
     bins = np.array(response.bins_orders_pe, float)
     charge[:, 0], bins[:, :, 0], _ = direct_ring(
-        kernel, kernel._source_elements(source), response.time_origin_ns,
+        kernel, kernel.source_elements(source), response.time_origin_ns,
         response.relative_time_edges_ns, config=RingConfig(pair_tolerance_pe=0.0))
     return SimpleNamespace(charge_orders_pe=charge, bins_orders_pe=bins)
 

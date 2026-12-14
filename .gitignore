@@ -65,3 +65,7 @@ notebooks/lighthit-demo-output/
 # Figures of orders 0 and 1 in the private Baikal-GVD water (rendered locally by scripts/figures.py)
 /docs/figures/prompt/*screened-oms.png
 /docs/figures/prompt/*time-profiles.png
+
+# Transport figures from the calibration bundle
+/docs/figures/transport_kernel/01-table-store.png
+/docs/figures/transport_kernel/02-flash-orders.png

@@ -111,7 +111,7 @@ def secondary_fold(kernel, directory, bundle):
     prepared = load_folded(directory)
     bands = [int(b) for b in prepared['band_fold']['bands']]
     reason = None
-    if not kernel._bundle_matches(prepared):
+    if not kernel.bundle_matches(prepared):
         reason = 'folded for another receiver boundary'
     elif (prepared['omega'].shape != bundle['omega'].shape
             or not np.allclose(prepared['omega'], bundle['omega'], rtol=0, atol=1e-12)
@@ -444,7 +444,7 @@ def transport_joint_muon(kernel,source,ancestry,*,preview,primary_first_store,
     from ..direct_ring import direct_ring,require_ring
     from ..transport import HybridTransportResponse
     config=config or JointMuonConfig()
-    elements=kernel._source_elements(source)
+    elements=kernel.source_elements(source)
     n=len(kernel.detector.positions_m);omega=kernel.config.omega_per_ns
     if not np.array_equal(np.asarray(primary_ge2_store.omega_per_ns),omega):
         raise ValueError('primary atlas and joint RTE frequency grids differ')

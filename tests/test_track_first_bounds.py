@@ -72,7 +72,7 @@ def case():
     kernel=SimpleNamespace(medium=SimpleNamespace(g=.9,sample=sample),
         wavelength=SimpleNamespace(wavelength_nm=np.array([480.]),weight_nm=np.array([1.])),
         detector=SimpleNamespace(spectral_weight=lambda w:1.,effective_area_m2=np.array([1.])),
-        acceptance=lambda:{'alpha':np.array([4*np.pi])},_receiver_contract=lambda:{'radius_m':.216})
+        acceptance=lambda:{'alpha':np.array([4*np.pi])},receiver_contract=lambda:{'radius_m':.216})
     source=SpectralLightElements(np.array([[0.,0.,-70.]]),np.array([[0.,0.,1.]]),
         np.array([60.]),np.array([60.]),np.array([-60.]),np.array([1.]),
         np.array([0.]),np.array([60/.299792458]),np.array([0]),np.array([0]),cone_model='spectral')
@@ -170,7 +170,7 @@ def bound_case(start_z=-400.,length=100.):
     kernel=SimpleNamespace(medium=SimpleNamespace(g=.9,sample=sample),
         wavelength=SimpleNamespace(wavelength_nm=np.array([480.]),weight_nm=np.array([1.])),
         detector=SimpleNamespace(spectral_weight=lambda w:1.,effective_area_m2=np.array([1.])),
-        acceptance=lambda:{'alpha':np.array([4*np.pi])},_receiver_contract=lambda:{'radius_m':.216})
+        acceptance=lambda:{'alpha':np.array([4*np.pi])},receiver_contract=lambda:{'radius_m':.216})
     source=SpectralLightElements(np.array([[0.,0.,start_z]]),np.array([[0.,0.,1.]]),
         np.array([length]),np.array([length]),np.array([-length]),np.array([1.]),
         np.array([0.]),np.array([length/.299792458]),np.array([0]),np.array([0]),cone_model='spectral')

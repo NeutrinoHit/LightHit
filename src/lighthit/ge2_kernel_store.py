@@ -265,19 +265,17 @@ class Ge2KernelStore:
         >>> len(names), degree, kept
         (2, 2, (0, 2))
         """
-        return (tuple(kernel._directional_cache_key(float(w))
+        return (tuple(kernel.directional_cache_key(float(w))
                       for w in kernel.wavelength.wavelength_nm),
                 int(kernel.config.source_degree), tuple(int(i) for i in indices))
 
     def adopt_earlier_names(self, kernel: TransportKernel) -> None:
         """Step 1: move bundles saved under earlier names of this kernel's tables to the current key.
 
-        Packs written by LightHit <= 0.3.0a1 name each wavelength by a
-        directional key that also hashed the provenance of the medium. A
-        bundle whose every name is one of the names of this kernel's table
-        (``TransportKernel._directional_cache_aliases``: the legacy key, or
-        the name of the directional table found for it) is moved to the
-        current key; each kernel is looked at once.
+        Roundoff can change directional filenames between platforms. Match
+        every band against the current physics key or the filename of its
+        metadata-matched table (``TransportKernel.directional_cache_names``).
+        Index the matching bundle by the current keys once per kernel.
 
         Parameters
         ----------
@@ -294,7 +292,7 @@ class Ge2KernelStore:
         >>> len(store)
         0
         """
-        aliases = getattr(kernel, "_directional_cache_aliases", None)
+        aliases = getattr(kernel, "directional_cache_names", None)
         if aliases is None or not self.bundles:
             return
         current = self.key(kernel, ())[0]
@@ -310,7 +308,7 @@ class Ge2KernelStore:
     @staticmethod
     def _check_receiver_boundary(kernel: TransportKernel, bundle: dict) -> None:
         """Refuse a bundle made for another receiver boundary than the kernel's."""
-        matches = getattr(kernel, "_bundle_matches", None)
+        matches = getattr(kernel, "bundle_matches", None)
         if matches is None or not matches(bundle):
             raise ValueError("order >=2 pack has another receiver boundary")
 
@@ -427,12 +425,12 @@ class Ge2KernelStore:
         wavelengths = kernel.wavelength.wavelength_nm
         coefficients, absorption, speed = None, [], []
         for band, wavelength in enumerate(wavelengths):
-            cache = kernel._directional_cache_for(float(wavelength))
+            cache = kernel.directional_cache_for(float(wavelength))
             full = PreparedDirectionalKernel.from_cache(
                 cache, degree=int(kernel.config.source_degree),
                 frequency_indices=np.asarray(indices))
-            kernel._directional_caches.pop(
-                kernel._directional_cache_key(float(wavelength)), None)
+            kernel.directional_caches.pop(
+                kernel.directional_cache_key(float(wavelength)), None)
             # order index 1 of the prepared kernel: order >= 2
             if coefficients is None:
                 coefficients = np.empty((len(wavelengths),)
@@ -451,7 +449,7 @@ class Ge2KernelStore:
         coefficients.setflags(write=False)
         bundle = dict(shared, coefficients=coefficients, _norm_cache={},
                       absorption=np.asarray(absorption, float), speed=np.asarray(speed, float))
-        bundle["receiver_contract"] = kernel._receiver_contract()
+        bundle["receiver_contract"] = kernel.receiver_contract()
         bundle["kernel_keys"] = list(key[0])
         return bundle
 

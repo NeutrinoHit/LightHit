@@ -80,7 +80,7 @@ def test_muon_preview_refuses_other_scattering_anisotropy():
     from lighthit.muon.preview import check_atlas_optics
     k = kernel()
     atlas = SimpleNamespace(metadata={'tables': spectral_tables(k), 'g': k.medium.g,
-                                      'angular_receiver_contract': k._receiver_contract()})
+                                      'angular_receiver_contract': k.receiver_contract()})
     check_atlas_optics(atlas, k)
     atlas.metadata['g'] = k.medium.g + .01
     with pytest.raises(ValueError, match=r'kernel \(g\)'):

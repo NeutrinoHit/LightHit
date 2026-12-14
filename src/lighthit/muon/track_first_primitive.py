@@ -471,7 +471,7 @@ def build_track_first_rows(kernel: TransportKernel, *, rho_m: float, orientation
     local.detector = replace(
         detector, positions_m=np.tile([rho, 0., 0.], (count, 1)), orientations=directions,
         effective_area_m2=np.repeat(detector.effective_area_m2[:1], count),
-        receiver_surface=SphereSurface(kernel._receiver_contract()["radius_m"]),
+        receiver_surface=SphereSurface(kernel.receiver_contract()["radius_m"]),
         identifiers={key: np.repeat(value[:1], count, axis=0) for key, value in detector.identifiers.items()})
     local.config = replace(kernel.config, relative_time_edges_ns=t)
     local.wavelength = primary_spectral_quadrature(kernel.medium, detector, order=spectral_order,
@@ -514,7 +514,7 @@ def build_track_first_rows(kernel: TransportKernel, *, rho_m: float, orientation
         source_coverage_m=[float(u[0]), float(u[-1])], time_coverage_ns=[float(t[0]), float(t[-1])],
         source_interpolation="piecewise constant; cumulative linear",
         time_interpolation="piecewise linear cumulative", certified_accuracy=False)
-    metadata["receiver_contract"] = kernel._receiver_contract()
+    metadata["receiver_contract"] = kernel.receiver_contract()
 
     # negative bins: roundoff down to -N eps q_k, else an error
     charge, bins = np.asarray(charge), np.asarray(bins)

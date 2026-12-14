@@ -26,16 +26,16 @@ _PREPARED = {}
 def prepared(k, lam, degree, indices):
     key = (lam, degree, tuple(indices))
     if key not in _PREPARED:
-        cache = k._directional_cache_for(float(k.wavelength.wavelength_nm[lam]))
+        cache = k.directional_cache_for(float(k.wavelength.wavelength_nm[lam]))
         _PREPARED[key] = PreparedDirectionalKernel.from_cache(
             cache, degree=degree, frequency_indices=np.asarray(indices))
-        k._directional_caches.clear()
+        k.directional_caches.clear()
     return _PREPARED[key]
 
 
 def fields(k, source):
     sample = k.medium.sample(k.wavelength.wavelength_nm)
-    el = k._source_elements(source)
+    el = k.source_elements(source)
     valid = el.beta * float(np.min(sample["phase_index"])) > 1
     if not np.all(valid):
         el = el.subset(valid)

@@ -6,7 +6,7 @@ transfer tables and transports an isotropic flash. The shower and muon routes
 build sibling kernels from it (same medium and detector, their own frequency
 grids). Scattered light is counted where it first enters the glass sphere of
 an OM: the detector needs `receiver_surface=SphereSurface(R)` with one common
-radius (`_receiver_contract`), otherwise the kernel raises.
+radius (`receiver_contract`), otherwise the kernel raises.
 
 ## KernelConfig (`transport.py`, frozen dataclass)
 
@@ -70,30 +70,31 @@ coefficients divided by `exp(-mu_a r)/(4 pi r^2)`, with the flight phase
 1 at finite L, and >=2). Order 1 of the event routes reads the glass tables of
 `first_entry_tables` instead (`receiver-first-entry.md`).
 
-**Cache keys** (`_cache_key`, `_directional_cache_key`, which calls
+**Cache keys** (`directional_cache_key`, which calls
 `directional.table_key`; `directional-tables.md`). `sha256` (first 20
 hex digits) of: the band's medium constants without the provenance label
-(`_band_key`: the node wavelength, absorption, scattering, g, group index),
+(`band_key`: the node wavelength, absorption, scattering, g, group index),
 the solver settings, the omega list, radial range and node count,
 `phase="flight"`; directional keys add the acceptance degree and the receiver
 contract (radius, vertex numerics, scattering degree). Each table
 belongs to one wavelength node, and the >=2 pack key lists the directional
 keys of all nodes, so changing `wavelength_nodes` or `wavelength_range_nm`
-moves the nodes and changes every key. Not in any key: the angular backend,
-the detector geometry (except the directional acceptance degree), the OM
-efficiency and area, `cell_m`, `azimuthal_degree`.
+moves the nodes and changes every key. The angular backend, detector
+positions, OM efficiency and area, `cell_m` and `azimuthal_degree` are
+outside the hash.
 
-**Lookup** (`_stored_table`): in memory, the file of the physics key, the file
-of the LightHit <= 0.3.0a1 key (which included the provenance), then a scan of
-every `<kind>-*.npz` of the directory (`_table_matches`): the stored band
-coefficients agree with this kernel's within relative 1e-9 per value
-(`_portable.py: same_values`), the solver settings and the omega grid are
-exactly equal, `radial_phase` is `"flight"`, the radii agree within relative
-1e-12, and a directional table has `exact_m_blocks` and the same acceptance
-degree. The tolerance on the band exists because the coefficients are
-interpolated from the water table: a table built on another CPU or maths
-library reproduces them only to the last bits, so its file name (the hash)
-differs while the physics is the same. The muon atlases use the same
+`directional_cache_for` first checks open tables in memory. Then
+`stored_table` tries the physics-key filename and scans the metadata of
+`<kind>-*.npz` in the directory if that file is absent. A match requires
+the stored band coefficients to agree with this kernel's within relative
+1e-9 per value
+(`_portable.py: same_values`). The solver settings and frequency grid must
+be identical, the radii must agree within relative 1e-12, and the table must
+have the flight phase, the same receiver boundary and acceptance degree,
+and `exact_m_blocks` angular storage. The tolerance on the band allows
+for roundoff in interpolating the water table. A table built on another CPU or maths
+library can reproduce the coefficients to all but the last bits, which
+changes its filename. The muon atlases use the same
 tolerance for their optical contracts (`muon/optics_contract.py:
 contract_matches`, `muon-route.md`).
 
@@ -102,6 +103,10 @@ contract_matches`, `muon-route.md`).
 `kernel.build(wavelengths_nm=None, *, source=None, force=False,
 progress=None, ge2=True)` builds the tables a transport will read, regardless of
 `cache_policy`, writes them atomically and writes `cache-manifest.json`.
+A progress callback receives `CacheProgress` events; `progress="console"`
+writes those events through the `lighthit.transport` logger at INFO level.
+`last_build_report` counts tables built and reused, with one
+`CacheBuildEntry` per band.
 
 * `source=` decides the wavelengths exactly (a monochromatic flash needs its
   own line; other sources the kernel's wavelength quadrature).
@@ -128,6 +133,8 @@ stored bundle (memory-mapped view for regular strides), or builds it from the
 directional tables. `save(dir)` writes `<n>.npy` per bundle plus `pack.json`;
 `load(dir)` memory-maps them. `kernel.ge2_kernel_store(path)` loads a pack onto
 the kernel; without a path it returns the kernel's store.
+`directional_cache_names` lets the pack match each band by the current
+physics key or the filename found by metadata lookup.
 
 ## Transport paths
 
@@ -142,6 +149,40 @@ the kernel; without a path it returns the kernel's store.
   Its order 0 is the point-module quadrature, or none with
   `ballistic_method="external"` (the shower route adds the direct ring);
   order 1 is counted at the first entry into the glass.
+
+## Inspect a table store and a flash
+
+[Open the transport kernel notebook](../notebooks/transport_kernel.ipynb)
+to bind a kernel to a prepared cache, inspect the stored wavelengths and
+radii, and see the charge of one flash along a line of modules. The figures
+below use synthetic water and optical modules.
+
+![Synthetic directional table radii and wavelengths](figures/transport_kernel/03-table-store.png)
+
+![Synthetic flash charge by collision order and distance](figures/transport_kernel/04-flash-orders.png)
+
+The direct flash uses 24 Gauss–Legendre nodes in the angle that parametrises
+the impact parameter and 16 equally spaced azimuths. For smooth synthetic
+acceptance $a(x)=e^x$, the maximum complex spectrum error over the measured
+sweep was $1.52\times10^{-10}$ times the reference DC charge. The 12 × 16
+and 24 × 8 rules gave $2.17\times10^{-6}$ and $5.36\times10^{-8}$,
+respectively. The reference integrates the azimuth analytically and uses
+a 96-node polar rule. Run the comparison with
+`PYTHONPATH=src python scripts/measure_flash_quadrature.py`.
+
+```mermaid
+flowchart TD
+    A[Flash wavelength and photon count] --> B[Resolve bands and receiver geometry]
+    B --> C[Integrate direct entry paths]
+    B --> D[Find first-entry directional table]
+    D --> E[Contract isotropic source channel]
+    C --> F[Sum band charge and bin direct arrivals]
+    E --> G[Sum band spectra and invert scattered orders]
+    F --> H[Response by collision order]
+    G --> H
+```
+
+[Route diagrams](diagrams/routes.md)
 
 ## Responses and readout
 

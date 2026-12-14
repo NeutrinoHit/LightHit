@@ -499,7 +499,7 @@ def direct_ring(kernel: TransportKernel, source: object, time_origin_ns: ArrayLi
     began = perf_counter()
 
     # input of steps 1 and 7: the light elements, their spectral cones and direction spread
-    elements = kernel._source_elements(source)
+    elements = kernel.source_elements(source)
     steps = ring_steps(elements)
 
     # input of steps 2-7: the tables of the kernel (strings; OMs; medium, efficiency;

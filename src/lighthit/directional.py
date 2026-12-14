@@ -1299,7 +1299,7 @@ def table_key(*, band: dict, settings: SolverSettings, omega_per_ns: ArrayLike,
     ----------
     band : dict
         The medium of the band without its provenance label
-        (``TransportKernel._band_key``).
+        (``TransportKernel.band_key``).
     settings : SolverSettings
     omega_per_ns : (W,) array
         Frequencies, rad/ns.

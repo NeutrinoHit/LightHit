@@ -6,8 +6,8 @@ from lighthit.ge2_kernel_store import Ge2KernelStore
 
 def test_prepared_kernel_frequency_selection_prefers_compact_bundle():
     kernel=SimpleNamespace(wavelength=SimpleNamespace(wavelength_nm=np.array([400.,500.])),
-        config=SimpleNamespace(source_degree=3),_directional_cache_key=lambda w:str(w),
-        _bundle_matches=lambda bundle:True)
+        config=SimpleNamespace(source_degree=3),directional_cache_key=lambda w:str(w),
+        bundle_matches=lambda bundle:True)
     store=Ge2KernelStore();indices=np.arange(3)
     coefficients=(np.arange(2*2*4*3*4*3).reshape(2,2,4,3,4,3)+1j).astype(np.complex64)
     coefficients.setflags(write=False)

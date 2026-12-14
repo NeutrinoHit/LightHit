@@ -1,7 +1,6 @@
-"""Physics-only table keys, legacy-key fallback and the portable model file."""
+"""Physics-only table keys and the portable model file."""
 from dataclasses import replace
 from pathlib import Path
-import json
 import os
 
 import numpy as np
@@ -58,30 +57,21 @@ def config(directory, **changes):
 FLASH = lh.IsotropicFlash.monochromatic([0., 0., 0.], 1e5, 450.)
 
 
-def as_legacy(kernel, kind):
-    """Rename this kernel's tables to the names LightHit 0.3.0a1 gave them."""
-    prefix = kernel._TABLE_PREFIX[kind]
-    for wavelength in kernel.wavelength.wavelength_nm:
-        new = kernel._table_path(kind, kernel._table_key(kind, wavelength))
-        old = kernel._table_path(kind, kernel._table_key(kind, wavelength, legacy=True))
-        if new.is_file():
-            new.replace(old)
-    return sorted(Path(kernel.config.cache_directory).glob(f"{prefix}-*.npz"))
-
-
-def test_table_keys_ignore_labels_but_not_physics(tmp_path):
-    first = model("private-bgvd-model:sha256:abc").kernel(config(tmp_path))
-    second = model("ntsim.bgvd.Water + installed bgvd_model").kernel(config(tmp_path))
+def test_table_keys_ignore_labels_paths_and_progress_but_depend_on_physics(tmp_path):
+    first = model("first water label").kernel(config(tmp_path / "a"))
+    second = model("second water label").kernel(config(tmp_path / "b"))
     for wavelength in first.wavelength.wavelength_nm:
-        assert (first._directional_cache_key(wavelength)
-                == second._directional_cache_key(wavelength))
-        assert (first._directional_cache_key(wavelength, legacy=True)
-                != second._directional_cache_key(wavelength, legacy=True))
-        assert (first._directional_cache_key(wavelength)
-                != first._directional_cache_key(wavelength, legacy=True))
+        assert first.directional_cache_key(wavelength) == second.directional_cache_key(wavelength)
+    events = []
+    first.build(source=FLASH, progress=events.append)
+    second.build(source=FLASH)
+    assert events[-1].action == "built"
+    assert next((tmp_path / "a").glob("directional-*.npz")).name == next(
+        (tmp_path / "b").glob("directional-*.npz")).name
+
     murkier = replace(medium(), absorption_per_m=np.array([.041, .05]))
     other = lh.TransportKernel(murkier, first.detector, first.config)
-    assert other._directional_cache_key(450.) != first._directional_cache_key(450.)
+    assert other.directional_cache_key(450.) != first.directional_cache_key(450.)
 
 
 def test_load_bgvd_model_and_relabelled_copy_share_keys(tmp_path):
@@ -90,7 +80,7 @@ def test_load_bgvd_model_and_relabelled_copy_share_keys(tmp_path):
     relabelled = replace(loaded, medium=replace(loaded.medium, provenance="ntsim water"))
     a, b = loaded.kernel(config(tmp_path)), relabelled.kernel(config(tmp_path))
     for wavelength in a.wavelength.wavelength_nm:
-        assert a._directional_cache_key(wavelength) == b._directional_cache_key(wavelength)
+        assert a.directional_cache_key(wavelength) == b.directional_cache_key(wavelength)
 
 
 def test_tables_of_another_platform_are_found_by_their_band_coefficients(tmp_path):
@@ -99,13 +89,13 @@ def test_tables_of_another_platform_are_found_by_their_band_coefficients(tmp_pat
     # the same water reproduced only to the last bits (another CPU or maths library)
     close = replace(medium(), absorption_per_m=np.array([.04, .05]) * (1 + 1e-13))
     other = lh.TransportKernel(close, builder.detector, config(tmp_path, cache_policy="require"))
-    assert other._directional_cache_key(450.) != builder._directional_cache_key(450.)
-    assert other._stored_table("directional", 450.) is not None
+    assert other.directional_cache_key(450.) != builder.directional_cache_key(450.)
+    assert other.stored_table("directional", 450.) is not None
     np.testing.assert_allclose(other.transport(FLASH).spectrum_pe, expected.spectrum_pe, rtol=1e-9)
     # another water is not taken for it
     murkier = replace(medium(), absorption_per_m=np.array([.04, .05]) * (1 + 1e-6))
     far = lh.TransportKernel(murkier, builder.detector, config(tmp_path, cache_policy="require"))
-    assert far._stored_table("directional", 450.) is None
+    assert far.stored_table("directional", 450.) is None
 
 
 def test_other_settings_never_match_a_stored_table(tmp_path):
@@ -113,43 +103,32 @@ def test_other_settings_never_match_a_stored_table(tmp_path):
     for changes in (dict(radial_nodes=9), dict(scattering_degree=5),
                     dict(omega_per_ns=np.array([0., .05]))):
         kernel = model("another label").kernel(config(tmp_path, cache_policy="require", **changes))
-        assert kernel._stored_table("directional", 450.) is None
+        assert kernel.stored_table("directional", 450.) is None
         with pytest.raises(FileNotFoundError, match="required directional cache is missing"):
             kernel.transport(FLASH)
     water = replace(medium("another label"), scattering_per_m=np.array([.02, .019]))
     kernel = lh.TransportKernel(water, model().detector, config(tmp_path, cache_policy="require"))
-    assert kernel._stored_table("directional", 450.) is None
+    assert kernel.stored_table("directional", 450.) is None
 
 
-def test_legacy_directional_tables_and_ge2_pack_are_adopted(tmp_path):
+def test_order_ge2_pack_uses_directional_filenames_from_another_platform(tmp_path):
     pytest.importorskip("numba")
     builder = model().kernel(config(tmp_path, angular_backend="auto"))
     store = builder.ge2_kernel_store()
-    store.bundle(builder, [0, 1])
+    original = store.bundle(builder, [0, 1])
     store.save(tmp_path / "pack")
-    legacy = as_legacy(builder, "directional")
-    assert len(legacy) == 2
-    header = json.loads((tmp_path / "pack" / "pack.json").read_text())
-    for item in header["bundles"]:
-        item["key"][0] = [builder._directional_cache_key(w, legacy=True)
-                          for w in builder.wavelength.wavelength_nm]
-    (tmp_path / "pack" / "pack.json").write_text(json.dumps(header))
 
-    reader = model("another label").kernel(
-        config(tmp_path, angular_backend="auto", cache_policy="require"))
+    close = replace(medium(), absorption_per_m=np.array([.04, .05]) * (1 + 1e-13))
+    reader = lh.TransportKernel(
+        close, builder.detector, config(tmp_path, angular_backend="auto", cache_policy="require"))
     for wavelength in reader.wavelength.wavelength_nm:
-        np.testing.assert_array_equal(
-            reader._directional_cache_for(float(wavelength)).coefficients,
-            builder._directional_cache_for(float(wavelength)).coefficients)
+        current, stored = reader.directional_cache_names(wavelength)
+        assert current != stored == builder.directional_cache_key(wavelength)
     loaded = reader.ge2_kernel_store(tmp_path / "pack")
     bundle = loaded.bundle(reader, [0, 1])
     assert isinstance(bundle["coefficients"], np.memmap)
-    assert list(loaded.bundles) == [ge2_key(reader, [0, 1])]
-    assert sorted(tmp_path.glob("directional-*.npz")) == legacy
-
-
-def ge2_key(kernel, indices):
-    return lh.Ge2KernelStore.key(kernel, indices)
+    np.testing.assert_array_equal(bundle["coefficients"], original["coefficients"])
+    assert list(loaded.bundles) == [lh.Ge2KernelStore.key(reader, [0, 1])]
 
 
 def test_model_file_round_trip_is_bit_identical(tmp_path):

@@ -245,8 +245,8 @@ def track_ge2_optics_metadata(kernel: TransportKernel) -> dict:
                 g=float(kernel.medium.g), alpha=np.asarray(kernel.acceptance()['alpha']).tolist(),
                 efficiency=np.asarray(kernel.detector.spectral_weight(wavelength.wavelength_nm)).tolist(),
                 effective_area_m2=float(areas[0]), beta=1., clock_ns_per_m=1 / C_VACUUM_M_PER_NS)
-    data['receiver_contract'] = kernel._receiver_contract()
-    data['transport_settings'] = asdict(kernel._solver_settings())
+    data['receiver_contract'] = kernel.receiver_contract()
+    data['transport_settings'] = asdict(kernel.solver_settings())
     data['cache_omega_per_ns'] = kernel.config.omega_per_ns.tolist()
     data['radial_grid'] = dict(range_m=list(kernel.config.radial_range_m), nodes=kernel.config.radial_nodes)
     data['optics_fingerprint'] = hashlib.sha256(json.dumps(data, sort_keys=True, separators=(',', ':'))

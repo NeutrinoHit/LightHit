@@ -229,7 +229,7 @@ class MuonTransport:
         reason = ring_unavailable(kernel)
         if reason is not None:
             return (*unchanged, dict(used=False, reason=reason))
-        steps = kernel._source_elements(source)
+        steps = kernel.source_elements(source)
         if steps.cone_model != 'spectral':
             return (*unchanged, dict(used=False, reason='cells need spectral cones'))
         sample = kernel.medium.sample(np.asarray(kernel.wavelength.wavelength_nm, float))

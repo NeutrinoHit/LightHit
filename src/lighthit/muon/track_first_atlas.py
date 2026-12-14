@@ -1027,7 +1027,7 @@ def build_track_first_atlas(kernel: TransportKernel, *, radii_m: np.ndarray, x_e
                             phase_index=kernel.medium.phase_index.tolist(),
                             group_index=kernel.medium.group_index.tolist(), g=float(kernel.medium.g)),
         certified_accuracy=False)
-    metadata["receiver_contract"] = kernel._receiver_contract()
+    metadata["receiver_contract"] = kernel.receiver_contract()
     return TrackFirstAtlas(radii_m=radii, x_edges=x, time_over_rho_edges=t, powers=basis.powers,
                            charge_left=np.array(tables["charge_left"]), charge_right=np.array(tables["charge_right"]),
                            cdf_left=np.array(tables["cdf_left"]), cdf_right=np.array(tables["cdf_right"]),

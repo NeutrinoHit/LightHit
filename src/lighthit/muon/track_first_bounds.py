@@ -523,7 +523,7 @@ def first_scattering_segment_bounds(kernel: TransportKernel, elements: SpectralL
     emitting = elements.beta[:, None] * phase > 1
     cone = np.arccos(np.clip(1 / (elements.beta[:, None] * phase), -1., 1.))
     separation = np.maximum(0., np.maximum(theta_minus[:, None] - cone, cone - theta_plus[:, None]))
-    surface_radius = kernel._receiver_contract()["radius_m"]
+    surface_radius = kernel.receiver_contract()["radius_m"]
     cap = np.arcsin(np.minimum(1., surface_radius / np.maximum(r_min, np.finfo(float).tiny)))
     separation = np.maximum(0., separation - cap[:, None])
     # r = r_min - a, the distance of the glass
@@ -648,7 +648,7 @@ def infinite_track_first_scattering_bounds(kernel: TransportKernel, elements: Sp
     from_start_m = receiver - elements.start_m
     z = np.sum(from_start_m * elements.direction, axis=1)
     rho = np.linalg.norm(from_start_m - z[:, None] * elements.direction, axis=1)
-    surface_radius = kernel._receiver_contract()["radius_m"]
+    surface_radius = kernel.receiver_contract()["radius_m"]
     rho = np.maximum(0., rho - surface_radius)
     area *= 4.     # 4 A_OM (step 1)
 

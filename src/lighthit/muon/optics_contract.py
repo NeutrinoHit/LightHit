@@ -217,7 +217,7 @@ def track_first_optical_contract(kernel: TransportKernel, *,
                   effective_area_m2=float(kernel.detector.effective_area_m2[0]), g=float(kernel.medium.g),
                   spectral_order=int(spectral_order), spectral_nodes=len(local.wavelength.wavelength_nm),
                   spectral_tables={key: np.asarray(value).tolist() for key, value in tables.items()})
-    values["receiver_contract"] = kernel._receiver_contract()
+    values["receiver_contract"] = kernel.receiver_contract()
     text = json.dumps(values, sort_keys=True, separators=(",", ":"), allow_nan=False)
     return values, sha256(text.encode()).hexdigest()
 

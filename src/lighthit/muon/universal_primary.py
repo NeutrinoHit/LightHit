@@ -128,7 +128,7 @@ class DirectGe2:
             wall,cpu=perf_counter(),process_time()
             store = Ge2KernelStore.load(self.directory)
             self.bundle = store.bundle(self.kernel,np.arange(len(self.kernel.config.omega_per_ns)))
-            if not self.kernel._receiver_matches(self.bundle.get('receiver_contract') or {}):
+            if not self.kernel.receiver_matches(self.bundle.get('receiver_contract') or {}):
                 raise ValueError('primary >=2 pack has another receiver boundary')
             self.charge_bundle=next((b for b in store.bundles.values() if len(b['omega'])==1 and b['omega'][0]==0),None)
             self.timings['load_wall_seconds']+=perf_counter()-wall
@@ -144,7 +144,7 @@ class DirectGe2:
         prepared = load_folded(self.folded_directory)
         bands = [int(b) for b in prepared['band_fold']['bands']]
         reason = None
-        if not self.kernel._bundle_matches(prepared):
+        if not self.kernel.bundle_matches(prepared):
             reason = 'folded for another receiver boundary'
         elif (prepared['omega'].shape != self.bundle['omega'].shape
                 or not np.allclose(prepared['omega'], self.bundle['omega'], rtol=0, atol=1e-12)

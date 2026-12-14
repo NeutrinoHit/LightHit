@@ -602,5 +602,5 @@ def check_atlas_optics(atlas: PositiveFluenceAtlas, kernel: TransportKernel,
     if selection_only:
         return
     boundary = atlas.metadata.get('angular_receiver_contract')
-    if boundary is None or not kernel._receiver_matches(boundary):
+    if boundary is None or not kernel.receiver_matches(boundary):
         raise ValueError('preview arrival moments belong to another receiver boundary')

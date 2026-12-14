@@ -242,7 +242,7 @@ def test_order1_reach_is_the_atlas_range_on_the_first_entry_grouped_path():
     from types import SimpleNamespace
     from lighthit.prompt import order1_reach_m
     backend=SimpleNamespace(radius_range=(.216216,1000.))
-    first=SimpleNamespace(_first_entry_prompt=backend)
+    first=SimpleNamespace(first_entry_prompt=backend)
     assert order1_reach_m(first,'grouped',300.)==1000.
     assert order1_reach_m(first,'segment',300.)==300.
 
@@ -300,7 +300,7 @@ def test_prompt_never_touches_the_rte_tables(kernel,monkeypatch):
         raise AssertionError('transport_prompt must not use the RTE tables')
     monkeypatch.setattr(directional.DirectionalCache,'build',forbidden)
     monkeypatch.setattr(directional.DirectionalCache,'load',forbidden)
-    monkeypatch.setattr(transport.TransportKernel,'_directional_cache_for',forbidden)
+    monkeypatch.setattr(transport.TransportKernel,'directional_cache_for',forbidden)
     monkeypatch.setattr(transport.TransportKernel,'transport',forbidden)
     monkeypatch.setattr(transport.TransportKernel,'build',forbidden)
     response=kernel.transport_prompt(_source())

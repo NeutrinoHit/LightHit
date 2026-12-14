@@ -131,7 +131,7 @@ def geometry_for(kernel: TransportKernel) -> ReceiverGeometry:
     ``tests/test_track_first_primitive.py`` loads it from the glass bundle.
     """
     from .receiver_geometry import ReceiverGeometry
-    geometry = getattr(kernel, '_first_entry_geometry', None)
+    geometry = getattr(kernel, 'first_entry_geometry', None)
     if geometry is None:
         if kernel.config.first_entry_tables is None:
             raise FileNotFoundError('first_entry_tables geometry required')
@@ -139,7 +139,7 @@ def geometry_for(kernel: TransportKernel) -> ReceiverGeometry:
         primary = root / 'geometry-primary'
         directory = primary if (primary / 'manifest.json').exists() else root / 'geometry'
         geometry = ReceiverGeometry.load(directory)
-        kernel._first_entry_geometry = geometry
+        kernel.first_entry_geometry = geometry
     if not np.isclose(geometry.g, kernel.medium.g, rtol=0, atol=PHASE_FUNCTION_TOLERANCE):
         raise ValueError('geometry CDF belongs to another phase function')
     return geometry
@@ -188,7 +188,7 @@ def segment_order1(kernel: TransportKernel, segments: Segments, positions: np.nd
     from ._receiver_geometry_lookup import sum_linear_pencils
     from ._receiver_segment_numba import segment_pencils
     geometry = geometry_for(kernel)
-    R = kernel._receiver_contract()['radius_m']
+    R = kernel.receiver_contract()['radius_m']
     edges = np.asarray(edges, float) if compute_bins else np.empty(0)
     count = len(positions)
     charge = np.zeros(count)

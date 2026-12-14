@@ -212,7 +212,7 @@ class FirstEntryPrompt:
         if directory is None:
             raise FileNotFoundError('first-entry Q1 needs a prepared first_entry_tables directory')
         self.directory = Path(directory)
-        self.surface = SphereSurface(kernel._receiver_contract()['radius_m'])
+        self.surface = SphereSurface(kernel.receiver_contract()['radius_m'])
         self.fine = FirstEntryAtlas.load(self.directory / 'q1-reference')
         self.fine.validate(tables=spectral_tables(kernel), surface=self.surface, g=kernel.medium.g)
         self.adaptive = AdaptiveFirstEntry.load(self.directory / 'q1-adaptive', fine=self.fine)
@@ -442,10 +442,10 @@ def first_entry_backend(kernel: TransportKernel) -> FirstEntryPrompt:
     -------
     ``tests/test_receiver_prompt.py`` runs events through it.
     """
-    backend = getattr(kernel, '_first_entry_prompt', None)
+    backend = getattr(kernel, 'first_entry_prompt', None)
     if backend is None:
         backend = FirstEntryPrompt(kernel)
-        kernel._first_entry_prompt = backend
+        kernel.first_entry_prompt = backend
     return backend
 
 

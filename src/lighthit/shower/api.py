@@ -167,7 +167,7 @@ class ShowerTransport:
                 prepared = load_folded(path)
                 omega = self.kernel.config.omega_per_ns[indices]
                 if (prepared["band_fold"]["rank"] == rank
-                        and self.kernel._bundle_matches(prepared)
+                        and self.kernel.bundle_matches(prepared)
                         and int(prepared.get("subdivide", 1)) == subdivide
                         and prepared["omega"].shape == omega.shape
                         and np.allclose(prepared["omega"], omega, rtol=0, atol=1e-12)):
@@ -288,7 +288,7 @@ def transport_shower(kernel, source, *, config=None, store=None, fold=None, fold
                     if kernel.config.readout_omega_per_ns is not None else omega)
     from ..streamed import StreamedShower
     streamed = isinstance(source, StreamedShower)
-    elements = source.elements if streamed else kernel._source_elements(source)
+    elements = source.elements if streamed else kernel.source_elements(source)
     if elements.cone_model != "spectral":
         raise ValueError("the shower route requires spectral cones (cone_model='spectral')")
     wavelengths = np.asarray(kernel.wavelength.wavelength_nm, float)

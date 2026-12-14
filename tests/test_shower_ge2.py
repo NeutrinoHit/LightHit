@@ -163,7 +163,7 @@ def test_the_predictor_of_a_point_like_shower_is_the_directional_kernel_of_a_poi
     # the same point through the directional tables, without the store
     direct = 0.0
     for band, item in zip(fold.bands, points):
-        cache = kernel._directional_cache_for(float(kernel.wavelength.wavelength_nm[band]))
+        cache = kernel.directional_cache_for(float(kernel.wavelength.wavelength_nm[band]))
         table = PreparedDirectionalKernel.from_cache(cache, degree=int(kernel.config.source_degree),
                                                      frequency_indices=[0])
         direct = direct + np.asarray(detector_.effective_area_m2, float) * table.apply(

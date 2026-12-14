@@ -57,7 +57,9 @@ def test_contraction_is_the_generic_directional_response_of_an_l0_source(glass_t
     # a photon arriving head-on travels along +look
     cosines = np.sum(looks * receivers, axis=1) / radii
     got = first_entry_contraction(glass_table, radii, cosines, ALPHA)
-    assert np.max(np.abs(got - want)) / np.max(np.abs(want)) < 1e-12
+    for order in range(2):
+        scale = np.max(np.abs(want[..., order]))
+        assert np.max(np.abs(got[..., order] - want[..., order])) / scale < 1e-12
 
 
 def test_glass_table_is_not_the_centre_table(glass_table, grid):
@@ -80,8 +82,8 @@ def acceptance(x):
 @pytest.mark.parametrize("distance,cosine", [(0.5, 0.7), (3.0, -0.2), (40.0, 1.0)])
 def test_direct_flux_matches_an_independent_polar_integral(distance, cosine):
     R, mu = 0.216, 0.08
-    paths, weights = direct_nodes(np.array([distance]), np.array([cosine]), R, acceptance)
-    got = float(np.sum(weights * np.exp(-mu * paths)))
+    nodes = direct_nodes(np.array([distance]), np.array([cosine]), R, acceptance)
+    got = float(np.sum(nodes.weights * np.exp(-mu * nodes.paths_m)))
     cap = np.arcsin(R / distance)
     s = np.sqrt(1 - cosine * cosine)
 
@@ -97,12 +99,21 @@ def test_direct_flux_matches_an_independent_polar_integral(distance, cosine):
 
 def test_direct_flux_tends_to_the_centre_formula_for_a_small_sphere():
     d, c, mu = np.array([30.0, 80.0]), np.array([0.4, -0.9]), 0.07
-    paths, weights = direct_nodes(d, c, 1e-4, acceptance)
-    got = np.sum(weights * np.exp(-mu * paths), axis=1) / (np.pi * 1e-8)
-    want = acceptance(c) * np.exp(-mu * d) / (4 * np.pi * d * d)
-    np.testing.assert_allclose(got, want, rtol=1e-5)
-    # the leading finite-sphere term: the mean entry path is shorter by 2R/3
-    np.testing.assert_allclose(got, want * np.exp(mu * 2e-4 / 3), rtol=1e-8)
+    photons, efficiency = 1e9, 0.25
+    # The measured 24 × 16 quadrature error bounds the finite-radius correction.
+    relative_error = 1.52e-10
+    radius = relative_error / mu
+    nodes = direct_nodes(d, c, radius, acceptance)
+    area = np.pi * radius**2
+    got = photons * efficiency * np.sum(nodes.weights * np.exp(-mu * nodes.paths_m), axis=1)
+    want = photons * efficiency * area * acceptance(c) * np.exp(-mu * d) / (4 * np.pi * d**2)
+    np.testing.assert_allclose(got, want, rtol=relative_error)
+    # The leading finite-sphere term is a mean path shortening of 2R/3.
+    radius = 1e-4
+    nodes = direct_nodes(d, c, radius, acceptance)
+    got = np.sum(nodes.weights * np.exp(-mu * nodes.paths_m), axis=1) / (np.pi * radius**2)
+    centre = want / (photons * efficiency * area)
+    np.testing.assert_allclose(got, centre * np.exp(mu * 2 * radius / 3), rtol=1e-8)
 
 
 # ---------------------------------------------------------------- the route
@@ -149,7 +160,7 @@ def glass_route(tmp_path_factory, flash):
 def test_the_glass_flash_builds_and_reads_only_its_directional_table(glass_route):
     directory, kernel, response = glass_route
     assert [p.name.split("-")[0] for p in directory.glob("*.npz")] == ["directional"]
-    table = kernel._directional_cache_for(450.0)
+    table = kernel.directional_cache_for(450.0)
     assert table.degree == 0 and table.receiver_contract["radius_m"] == 0.216
     assert response.metadata["scattered_receiver"] == "first-entry"
     assert response.charge_components_pe.shape == (5, 3)

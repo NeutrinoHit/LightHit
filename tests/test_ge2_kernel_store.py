@@ -24,7 +24,7 @@ def test_the_store_holds_the_directional_table_at_every_grid_node(kernel):
     every = np.arange(len(kernel.config.omega_per_ns))
     bundle = Ge2KernelStore(dtype=np.complex128).bundle(kernel, every)
     for band, wavelength in enumerate(kernel.wavelength.wavelength_nm):
-        cache = kernel._directional_cache_for(float(wavelength))
+        cache = kernel.directional_cache_for(float(wavelength))
         radii = np.asarray(cache.grid.radii_m, float)
         # t / s, flight phase divided out
         table = (cache.coefficients[:, :, :bundle["degree"] + 1, :, 1]

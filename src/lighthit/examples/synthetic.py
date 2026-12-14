@@ -3,6 +3,7 @@ from dataclasses import asdict
 from pathlib import Path
 import argparse
 import json
+import logging
 
 import numpy as np
 
@@ -105,6 +106,7 @@ def geometry_command(arguments):
 
 
 def cache_command(arguments):
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
     detector = baikal_like_detector(clusters=arguments.clusters)
     kernel = lh.TransportKernel(
         synthetic_medium_model(), detector,

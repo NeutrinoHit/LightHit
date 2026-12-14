@@ -44,10 +44,10 @@ def first_store(kernel, directory):
         began = perf_counter()
         coefficients, absorption, speed = None, [], []
         for lam, wavelength in enumerate(kernel.wavelength.wavelength_nm):
-            cache = kernel._directional_cache_for(float(wavelength))
+            cache = kernel.directional_cache_for(float(wavelength))
             full = PreparedDirectionalKernel.from_cache(cache, degree=kernel.config.source_degree,
                                                         frequency_indices=indices)
-            kernel._directional_caches.pop(kernel._directional_cache_key(float(wavelength)), None)
+            kernel.directional_caches.pop(kernel.directional_cache_key(float(wavelength)), None)
             one = full.coefficients[:, :, :, :, 0, :]
             if coefficients is None:
                 coefficients = np.lib.format.open_memmap(directory / "first-collision.npy",

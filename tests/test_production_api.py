@@ -1,6 +1,7 @@
 from pathlib import Path
 from dataclasses import replace
 import json
+import logging
 
 import numpy as np
 import pytest
@@ -118,13 +119,13 @@ def test_build_convenience_returns_an_explicit_reusable_kernel(tmp_path):
     kernel = lh.build(spectral_medium(), detector(), source,
                       config=config(tmp_path))
     assert isinstance(kernel, lh.TransportKernel)
-    assert len(kernel._directional_caches) == 1
+    assert len(kernel.directional_caches) == 1
     response = kernel.transport(source)
     assert response.method == "isotropic"
-    assert len(kernel._directional_caches) == 1
+    assert len(kernel.directional_caches) == 1
 
 
-def test_explicit_cache_build_reports_build_load_reuse_and_force(tmp_path, capsys):
+def test_explicit_cache_build_reports_build_load_reuse_and_force(tmp_path, caplog):
     source = lh.IsotropicFlash.monochromatic([0, 0, 0], 1e5, 450.)
     cfg = config(tmp_path)
     events = []
@@ -142,10 +143,11 @@ def test_explicit_cache_build_reports_build_load_reuse_and_force(tmp_path, capsy
         path.name for path in sorted(tmp_path.glob("directional-*.npz"))]
 
     second = lh.TransportKernel(spectral_medium(), detector(), cfg)
-    second.build(source=source, progress="console")
+    with caplog.at_level(logging.INFO, logger="lighthit.transport"):
+        second.build(source=source, progress="console")
     assert second.last_build_report.built == 0
     assert second.last_build_report.loaded == 1
-    assert "Nothing to build" in capsys.readouterr().out
+    assert "Nothing to build" in caplog.text
 
     second.build(source=source, force=True)
     assert second.last_build_report.built == 1
