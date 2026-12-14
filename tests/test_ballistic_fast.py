@@ -17,8 +17,8 @@ def _reference_ballistic(elements, receivers, medium, cone_cosine):
     for index, receiver in enumerate(receivers):
         relative = receiver[None, :] - elements.start_m
         along = np.einsum("ij,ij->i", relative, elements.direction)
-        impact = np.sqrt(np.maximum(np.einsum("ij,ij->i", relative, relative)
-                                    - along ** 2, 1e-300))
+        across = relative - along[:, None] * elements.direction
+        impact = np.sqrt(np.maximum(np.einsum("ij,ij->i", across, across), 1e-300))
         root = along - impact * cone_cosine / sine
         distance = impact / sine
         lit = (root >= 0) & (root < elements.length_m)
@@ -109,3 +109,29 @@ def test_time_bin_inputs_are_validated(medium):
     with pytest.raises(ValueError):
         vectorised_ballistic_bins_fast(elements, receivers, medium,
                                        elements.cone_cosine, [0.0, 0.0], [1.0, 0.0])
+
+
+def test_receiver_close_to_the_line_of_an_element_keeps_its_distance(medium):
+    # An OM 1 nm from the line of an element in a general direction: rho is
+    # computed from the perpendicular vector, not from |o|^2 - a^2, whose
+    # cancellation loses rho below sqrt(eps) |o| (here all of it, and the
+    # floor of rho^2 then gives 1e151 photons/m^2). With A = 1 and
+    # mu_t d_* ~ 1e-10: Q = (N/L) / (2 pi rho sin(theta_c)).
+    from lighthit.ballistic import acceptance_from_coefficients, ballistic_directional
+    from lighthit.ballistic_fast import ballistic_directional_fast
+    u = np.array([1.0, 1.0, 1.0]) / np.sqrt(3.0)
+    side = np.array([1.0, -1.0, 0.0]) / np.sqrt(2.0)
+    rho, cosine, sine = 1e-9, 0.6, 0.8
+    one, index = np.ones(1), np.arange(1)
+    elements = LightElements(np.zeros((1, 3)), u[None], 10.0 * one, 1000.0 * one, cosine * one,
+                              0.0 * one, 50.0 * one, index, index, None, {})
+    receiver = (5.0 * u + rho * side)[None]
+    alpha = np.array([4 * np.pi, 2.0, 1.0, 0.5])
+    # the photon arrives along cos(theta_c) u + sin(theta_c) side; the OM looks along side
+    expected = (100.0 * np.exp(-medium.extinction_per_m * rho / sine) / (2 * np.pi * rho * sine)
+                * acceptance_from_coefficients(alpha, np.array([sine]))[0])
+    for route in (ballistic_directional, ballistic_directional_fast):
+        charge = route(elements, receiver, side[None], medium, elements.cone_cosine, alpha).charge
+        np.testing.assert_allclose(charge, [expected], rtol=1e-6)
+    plain = vectorised_ballistic_fast(elements, receiver, medium, elements.cone_cosine)
+    np.testing.assert_allclose(plain, [100.0 / (2 * np.pi * rho * sine)], rtol=1e-6)

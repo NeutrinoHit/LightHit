@@ -371,3 +371,13 @@ def test_report_quotes_the_target_of_the_run():
                   control_checks=dict(analog=check), target_relative_error=.05)
     text = _markdown(report)
     assert 'основной допуск 5%' in text and '3%' not in text
+
+
+@pytest.mark.parametrize("factor", [1.0, 0.5, 0.25, 1e-3])
+def test_refining_a_cell_over_all_cosines_gives_a_backward_cap(factor):
+    # a cell that touches both poles is refined as a backward cap: its bounds
+    # stay ordered and its width in mu is the old one times the factor
+    refined = AxisymmetricCell(1., 2., -1., 1.).refined(factor)
+    assert refined.mu_min == -1.
+    assert refined.mu_max == pytest.approx(-1. + 2.*factor)
+    assert refined.r_min_m < refined.r_max_m

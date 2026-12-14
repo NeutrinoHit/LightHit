@@ -18,7 +18,7 @@ symbol                 name in the code    meaning
 :math:`x, y`           ``actual``,         numbers of one leaf (one key path)
                        ``expected``
 :math:`\epsilon`       ``rtol``            relative tolerance
-:math:`S`              ``scale``           :math:`\max|y|` over the leaf
+:math:`S`              ``scale``           :math:`\max|y|` over the finite y
 =====================  ==================  ====================================
 
 Method
@@ -34,7 +34,10 @@ Method
        |x - y| \le \epsilon S + \epsilon |y| ,
 
    with NaN equal to NaN. The term :math:`\epsilon S` lets an element near
-   zero differ by round-off of the largest element of its leaf.
+   zero differ by round-off of the largest element of its leaf. :math:`S`
+   is taken over the finite elements of the leaf: a NaN would make every
+   tolerance NaN, so that only exact equality passed, and an infinity
+   would make it infinite, so that any values passed.
 """
 from __future__ import annotations
 
@@ -118,11 +121,11 @@ def same_values(actual: Mapping, expected: Mapping, *, rtol: float = RTOL) -> bo
                 return False
             continue
 
-        # numbers: same shape, |x - y| <= rtol S + rtol |y|
+        # numbers: same shape, |x - y| <= rtol S + rtol |y|, S over the finite y
         x, y = np.asarray(x, float), np.asarray(y, float)
         if x.shape != y.shape:
             return False
-        scale = float(np.max(np.abs(y), initial=0.0))
+        scale = float(np.max(np.abs(y), initial=0.0, where=np.isfinite(y)))
         if not np.allclose(x, y, rtol=rtol, atol=rtol * scale, equal_nan=True):
             return False
     return True

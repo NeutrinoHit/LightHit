@@ -40,3 +40,18 @@ def test_extending_acceptance_reuses_exact_lower_degrees():
     reused=DirectionalCache.build(medium,settings,grid,1,reuse_receiver_cache=low,**kwargs)
     np.testing.assert_allclose(reused.coefficients,direct.coefficients,rtol=2e-13,atol=1e-18)
     assert reused.timings_s['reused_acceptance_degree']==0
+
+
+def test_blocks_with_different_receiver_contracts_are_not_joined(tmp_path):
+    import pytest
+    medium=synthetic_medium();grid=CacheGrid(np.array([3.,4.]),np.array([0.,.03,.1]))
+    settings=SolverSettings(4,2,2.,.2,4);surface=SphereSurface(.216)
+    config=ReceiverVertexConfig(angular_pairs=8,radial_nodes=32,return_angle_nodes=8,return_path_nodes=16)
+    prepare_receiver_bank([medium],settings,grid,surface,0,tmp_path,config=config,jobs=1,frequency_block=2)
+    (tmp_path/'manifest.json').unlink()
+    # The second block keeps its signature but claims another glass radius.
+    block=tmp_path/'blocks/band-000/omega-0002.npz'
+    stored=DirectionalCache.load(block)
+    replace(stored,receiver_contract=dict(stored.receiver_contract,radius_m=.3)).save(block)
+    with pytest.raises(ValueError,match='receiver contract'):
+        prepare_receiver_bank([medium],settings,grid,surface,0,tmp_path,config=config,jobs=1,frequency_block=2)

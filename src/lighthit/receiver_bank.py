@@ -492,16 +492,28 @@ def _join_bands(*, blocks: list[_FrequencyBlock], media: tuple[Medium, ...], gri
 
     The blocks of a band were generated in increasing frequency, so the
     concatenation along axis 0 restores the order of ``grid.omega_per_ns``.
-    The coupling table and the receiver contract of a band are those of its
-    first block. The manifest records the contract of the last band: all
-    bands are built with the same glass radius, vertex numerics and solver
-    settings, and the contract depends on nothing else.
+    The coupling table of a band is that of its first block. All blocks of
+    all bands are built with the same glass radius, vertex numerics and
+    solver settings, and the receiver contract depends on nothing else; it
+    is therefore required to be the same in every block, so that a stored
+    block written for another glass boundary is refused instead of being
+    joined under the contract of its neighbours.
+
+    Raises
+    ------
+    ValueError
+        A block whose receiver contract differs from that of the first block.
     """
     entries = []
+    receiver_contract = None
     for band, medium in enumerate(media):
         parts = [DirectionalCache.load(block.options['output']) for block in blocks
                  if block.band == band]
         first = parts[0]
+        if receiver_contract is None:
+            receiver_contract = first.receiver_contract
+        if any(part.receiver_contract != receiver_contract for part in parts):
+            raise ValueError('blocks of the bank differ in their receiver contract')
         joined = DirectionalCache(
             grid=grid, medium=medium, settings=settings, table=first.table,
             coefficients=np.concatenate([part.coefficients for part in parts], axis=0),
@@ -513,7 +525,6 @@ def _join_bands(*, blocks: list[_FrequencyBlock], media: tuple[Medium, ...], gri
         _save_atomically(joined, path)
         entries.append(dict(wavelength_nm=medium.wavelength_nm, file=path.name,
                             sha256=hashlib.sha256(path.read_bytes()).hexdigest()))
-        receiver_contract = first.receiver_contract
 
     metadata = dict(
         schema=BANK_SCHEMA, bands=entries, builder_sha256=builder,

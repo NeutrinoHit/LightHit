@@ -826,7 +826,9 @@ def pair_screen_bin_bound(omega_per_ns: np.ndarray, output_omega_per_ns: np.ndar
     the induced norm of :math:`G` acting on complex values. The origin
     factor :math:`e^{-i\omega t_d}` has modulus 1 and changes nothing. The
     bound is linear in :math:`\varepsilon`: it is zero for
-    :math:`\varepsilon = 0`.
+    :math:`\varepsilon = 0`. As in :func:`~lighthit.hybrid_orders.ge2_bins`,
+    the interpolation enters whenever the two grids differ in any frequency,
+    not only in length.
 
     Parameters
     ----------
@@ -861,7 +863,7 @@ def pair_screen_bin_bound(omega_per_ns: np.ndarray, output_omega_per_ns: np.ndar
     True
     """
     interpolation = np.eye(len(omega_per_ns))
-    if len(omega_per_ns) != len(output_omega_per_ns):
+    if not np.array_equal(omega_per_ns, output_omega_per_ns):
         from scipy.interpolate import CubicSpline
         interpolation = CubicSpline(omega_per_ns, interpolation, axis=0)(output_omega_per_ns)
     real_map = inverse_bins(output_omega_per_ns, interpolation, relative_time_edges_ns)

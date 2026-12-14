@@ -48,7 +48,8 @@ Method
    :math:`\vec x_0 + a\,\hat u` under the angle :math:`\theta_c` to
    :math:`\hat u` reaches the OM when the OM, seen from that point, is at the
    angle :math:`\theta_c` to the axis. With
-   :math:`\rho = \sqrt{|\vec o|^2 - (\vec o\cdot\hat u)^2}`:
+   :math:`\rho = |\vec o - (\vec o\cdot\hat u)\,\hat u|`, the length of
+   the part of :math:`\vec o` across the element:
 
    .. math::
        \frac{\rho}{\vec o\cdot\hat u - a_*} = \tan\theta_c
@@ -90,7 +91,14 @@ is at :math:`-\infty` and the element lights nothing. :math:`\rho \to 0` (the
 OM on the line of the element): the fluence of step 3 diverges as
 :math:`1/\rho`; the code bounds :math:`\rho` from below by
 :math:`10^{-150}` m, which keeps the numbers finite and has no physical
-meaning.
+meaning. :math:`\rho` is the length of the perpendicular vector and not
+:math:`\sqrt{|\vec o|^2 - a^2}`: that difference cancels and loses
+:math:`\rho` below :math:`\sqrt{\epsilon}\,|\vec o|` (about
+:math:`10^{-8}|\vec o|`, :math:`\epsilon = 2.2\times 10^{-16}`), so that
+an OM within a few nanometres of the line was given the floor
+:math:`10^{-150}` m and about :math:`10^{151}` photons/m^2. The perpendicular
+vector is accurate to :math:`\epsilon\,|\vec o|`; only an OM exactly on the
+line reaches the floor.
 
 The order-0 route that sums this over the wavelengths is described in
 ``docs/prompt.md`` (:mod:`lighthit.prompt_order0`).
@@ -330,7 +338,7 @@ def cone_roots(*, offset: np.ndarray, u: np.ndarray, cos_theta_c: np.ndarray,
     r"""Where the cones of the elements reach one OM (steps 1 and 2).
 
     .. math::
-        a = \vec o\cdot\hat u,\quad \rho = \sqrt{|\vec o|^2 - a^2},\quad
+        a = \vec o\cdot\hat u,\quad \rho = |\vec o - a\,\hat u|,\quad
         a_* = a - \rho\,\frac{\cos\theta_c}{\sin\theta_c},\quad
         d_* = \frac{\rho}{\sin\theta_c},\quad
         \hat s = \frac{\vec o - a_*\hat u}{d_*},
@@ -370,8 +378,9 @@ def cone_roots(*, offset: np.ndarray, u: np.ndarray, cos_theta_c: np.ndarray,
     array([False])
     """
     along = np.einsum("ij,ij->i", offset, u)
-    rho_squared = np.maximum(np.einsum("ij,ij->i", offset, offset)
-                             - along ** 2, TINY)
+    # rho from the part of o across the element: |o|^2 - a^2 would cancel
+    across = offset - along[:, None] * u
+    rho_squared = np.maximum(np.einsum("ij,ij->i", across, across), TINY)
     rho = np.sqrt(rho_squared)
     a_star = along - rho * cos_theta_c / sin_theta_c
     lit = (a_star >= 0.0) & (a_star < length)
