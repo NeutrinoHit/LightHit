@@ -126,12 +126,6 @@ DEFAULT_BETA_MIN = .99
 DEFAULT_CHECK_RADII_M = (3.5, 14., 40., 80., 200., 290.)
 DEFAULT_CHECK_BETAS = (1., .9999, .999, .9975, .995, .9925, .99, .98, .95)
 
-#: Upper end of the radial window of the kernel, m
-#: (``lighthit.transport.KernelConfig.radial_range_m`` = (3.0, 300.0)): a
-#: check piece at impact radius :math:`\rho` is clipped to
-#: :math:`|u| \le \sqrt{300^2 - \rho^2}`.
-RADIAL_MAX_M = 300
-
 #: Gauss-Legendre nodes per panel and longest panel, m, of the reference
 #: quadrature of the validation. Choices of the check, open.
 REFERENCE_NODES_PER_PANEL = 14
@@ -335,7 +329,11 @@ def validation_details(model: Ge2ChargeBetaAtlas, *, inputs: BuildInputs, radii_
     selected piece of ``build_track_ge2_atlas.validation_cuts``, clipped to
     the radial window, the three charges of the module docstring are
     computed for the three looks of the base atlas check. A piece that the
-    clip leaves empty is skipped.
+    clip leaves empty is skipped. The window ends at :math:`r_{\max}` of the
+    pack (``radius_window_m`` of the optics), as in the base atlas: a piece
+    at impact radius :math:`\rho` is clipped to
+    :math:`|u| \le \sqrt{r_{\max}^2 - \rho^2}`. A fixed 300 m would integrate
+    the reference beyond the tables of a pack with a shorter window.
 
     Returns
     -------
@@ -348,9 +346,10 @@ def validation_details(model: Ge2ChargeBetaAtlas, *, inputs: BuildInputs, radii_
     count = len(looks)
     harmonics = inputs.harmonics
     scale = FRANK_TAMM_PREFACTOR_NM_PER_M
+    radius_max_m = float(inputs.optics['radius_window_m'][1])
     details = []
     for rho in radii_m:
-        reach = np.sqrt(RADIAL_MAX_M**2 - rho * rho)
+        reach = np.sqrt(radius_max_m**2 - rho * rho)
         clipped_cuts = np.clip(validation_cuts(rho, reach), -reach, reach)
         for beta in betas:
             exact = cone_point_evaluator(inputs.bundle, impact_m=rho, look=looks, beta=beta,

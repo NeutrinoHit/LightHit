@@ -69,6 +69,7 @@ Q1_BETA = _Lazy("tables", "muon", "first-beta-charge.npz")   # was first-charge-
 GE2_BETA = _Lazy("tables", "muon", "ge2-beta-charge.npz")    # was ge2-charge-beta-20261010/beta-charge.npz
 PREVIEW_ATLAS = _Lazy("tables", "muon", "preview-atlas.npz")  # was positive-map-20261009/atlas-seed81-fine.npz
 MODEL = _Lazy("model", "bgvd-model.npz")
+FIRST_ENTRY = _Lazy("tables", "first-entry")    # first-entry tables of the order-1 kernel
 ELECTRON_100GEV = _Lazy("events", "geant4-electron-100GeV.h5")
 
 

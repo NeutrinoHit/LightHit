@@ -87,12 +87,16 @@ MUON_FAST_INPUTS = (
 def time_atlas_name(beta: float) -> str:
     """Directory of the time atlas of one anchor: ``time-beta`` and the digits of beta without the point.
 
+    A whole beta is written without its fractional part, so the names are
+    the ones ``build_receiver_bundle`` gives the time atlases
+    (``time-beta1``, ``time-beta0999``).
+
     Examples
     --------
-    >>> time_atlas_name(0.999), time_atlas_name(1.0)
-    ('time-beta0999', 'time-beta10')
+    >>> time_atlas_name(0.999), time_atlas_name(1.0), time_atlas_name(0.99999)
+    ('time-beta0999', 'time-beta1', 'time-beta099999')
     """
-    return 'time-beta' + str(beta).replace('.', '')
+    return 'time-beta' + str(beta).removesuffix('.0').replace('.', '')
 
 
 class Export:

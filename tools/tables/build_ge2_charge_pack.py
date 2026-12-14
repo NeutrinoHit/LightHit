@@ -38,7 +38,9 @@ Method
 ------
 1. Open the existing full pack: read ``pack.json`` of the source directory.
 2. Keep the bundles on the full frequency grid (``FULL_FREQUENCY_NODES``
-   nodes). Bundles on any other grid are left out of the new pack.
+   nodes). Bundles on any other grid are left out of the new pack and
+   listed in the audit (``skipped``), so that a pack whose grid is not the
+   expected one does not lose bundles unnoticed.
 3. For each kept bundle, open its tensor as a memory map and take its
    zero-frequency slice, the first plane of the last axis.
 4. Write the slice as ``charge-*.npy`` with a companion entry in ``pack.json``,
@@ -55,7 +57,7 @@ import copy
 import hashlib
 import json
 import os
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 import numpy as np
@@ -127,12 +129,17 @@ class PackAudit:
         True: every saved slice equals the source slice element by element.
     audit : list of BundleAudit
         One record per kept bundle.
+    skipped : list of dict
+        One record per bundle left out because its frequency grid has not
+        ``FULL_FREQUENCY_NODES`` nodes: its index in the source pack, its
+        file and its number of frequencies.
     """
     source_pack_sha256: str
     source: str
     event_input: bool
     exact_slice: bool
     audit: list
+    skipped: list = field(default_factory=list)
 
 
 def stationary_slice(full: np.ndarray) -> np.ndarray:
@@ -373,9 +380,11 @@ def build_charge_pack(source: Path, output: Path) -> PackAudit:
     result = copy.deepcopy(header)
     result['bundles'] = []
     audit = []
+    skipped = []
     for index, bundle in enumerate(header['bundles']):
-        # 2. only the bundles on the full frequency grid
+        # 2. only the bundles on the full frequency grid; the others are recorded
         if len(bundle['meta']['omega']) != FULL_FREQUENCY_NODES:
+            skipped.append(dict(index=index, file=bundle['file'], frequencies=len(bundle['meta']['omega'])))
             continue
         # 3. the zero-frequency slice
         original = source / bundle['file']
@@ -394,7 +403,7 @@ def build_charge_pack(source: Path, output: Path) -> PackAudit:
     (output / 'pack.json').write_text(json.dumps(result, indent=2))
     report = PackAudit(
         source_pack_sha256=sha256_of_file(source / 'pack.json'),
-        source=str(source), event_input=False, exact_slice=True, audit=audit,
+        source=str(source), event_input=False, exact_slice=True, audit=audit, skipped=skipped,
     )
     (output / 'charge-pack-audit.json').write_text(json.dumps(asdict(report), indent=2))
     return report
