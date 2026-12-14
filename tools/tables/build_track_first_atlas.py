@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-r"""Build q1 track-response rows from optical properties only; no G4/event input.
+r"""Build the order-1 atlas of a straight track: single-scattered light at one OM over impact radius, source position and arrival time.
 
 Why
 ---
@@ -12,46 +12,41 @@ in place of integrating order 1 for every piece of track and every OM
 
 The synthetic single OM supplies response functions and area; its position and
 orientation are excluded from the cache contract. Every radius is resumable and
-checksummed. Charge prefixes stay small/eager; time CDF rows load lazily.
+checksummed. The charges of all radii are read at once; the time CDF of a
+row is read only when queried. The input is the optics of the model and the
+first-entry geometry; no event or detector position enters.
 
 Notation
 --------
-===============================  ==========================  =========
-symbol                           code                        unit
-===============================  ==========================  =========
-:math:`\rho`                     ``radius``, ``radii``:      m
-                                 impact radius, distance of
-                                 the OM centre from the
-                                 line of the track
-:math:`u`                        position of the emitter     m
-                                 before the OM along the
-                                 track
-:math:`x = u/\rho`               ``x``, ``x_edges``          1
-:math:`\tau`                     canonical arrival time:     ns
-                                 the emitter at :math:`u`
-                                 emits at :math:`-u/v`
-:math:`t = \tau/\rho`            ``t``,                      ns/m
-                                 ``time_over_rho_edges``
-:math:`\beta`, :math:`v=\beta c`  ``beta``,                   1, m/ns
-                                 ``speed_m_per_ns``
-:math:`n,\ n_g`                  ``phase_index``,            1
-                                 ``group_index`` of the
-                                 wavelength nodes
-:math:`\theta_c`                 Cherenkov angle,            rad
-                                 :math:`\cos\theta_c =
-                                 1/(\beta n)`
-:math:`x_c`                      ``x_cone``: the cone point  1
-:math:`t_f`                      ``front_over_rho``: the     ns/m
-                                 first-arrival front
-:math:`R`                        ``glass_radius_m``          m
-:math:`\rho_{\rm ref}`           ``reference_rho``           m
-:math:`\rho_{\min}`              ``min_radius``: the first   m
-                                 radius of the axis
-:math:`C_0,\ C_2`                Cherenkov coefficients of   photons nm
-                                 the source per metre
-                                 (``lighthit.sources``);
-                                 light :math:`C_0 + C_2/n^2`
-===============================  ==========================  =========
+==========================  ===========================  =========  ====================================
+symbol                      code                         unit       meaning
+==========================  ===========================  =========  ====================================
+:math:`\rho`                ``radius``, ``radii``        m          impact radius: distance of the OM
+                                                                    centre from the line of the track
+:math:`u`                   ``u_edges_m``                m          position of the emitter before the
+                                                                    OM along the track
+:math:`x = u/\rho`          ``x``, ``x_edges``           1          axial distance in units of
+                                                                    :math:`\rho`
+:math:`\tau`                ``tau_edges_ns``             ns         canonical arrival time: the emitter
+                                                                    at :math:`u` emits at :math:`-u/v`
+:math:`t = \tau/\rho`       ``t``,                       ns/m       arrival time in units of
+                            ``time_over_rho_edges``                 :math:`\rho`
+:math:`\beta`,              ``beta``,                    1, m/ns    speed of the source
+:math:`v=\beta c`           ``speed_m_per_ns``
+:math:`n,\ n_g`             ``phase_index``,             1          indices of the wavelength nodes
+                            ``group_index``
+:math:`\theta_c`            not stored                   rad        Cherenkov angle,
+                                                                    :math:`\cos\theta_c = 1/(\beta n)`
+:math:`x_c`                 ``x_cone``                   1          the cone point
+:math:`t_f`                 ``front_over_rho``           ns/m       the first-arrival front
+:math:`R`                   ``glass_radius_m``           m          radius of the glass sphere of the OM
+:math:`\rho_{\rm ref}`      ``reference_rho``            m          radius at which the time settings
+                                                                    in ns are given
+:math:`\rho_{\min}`         ``min_radius``               m          the first radius of the axis
+:math:`C_0,\ C_2`           (unit source)                photons    Cherenkov coefficients of the source
+                                                        nm per m   (``lighthit.sources``); light
+                                                                    :math:`C_0 + C_2/n^2`
+==========================  ===========================  =========  ====================================
 
 rho is the impact radius, x is axial distance in units of rho, and the
 arrival-time grid is referred to the radius-dependent first-entry front. The
@@ -110,8 +105,9 @@ Method
    per radius. With ``--check-rows``, check selected segments against direct
    quadrature (:func:`check_geometry`).
 3. **Charges and held-out radii.** When every radius is present, write
-   ``charges.npz`` in the Q1 or beta-time atlas directory and check held-out
-   radial midpoints against direct quadrature.
+   ``charges.npz`` in the atlas directory (the base of the speed tables of
+   ``lighthit.muon.first_time_beta``) and check held-out radial midpoints
+   against direct quadrature.
 
 See the table builders README for reference-machine timings.
 """
@@ -130,6 +126,7 @@ from time import perf_counter, process_time
 from types import SimpleNamespace
 from typing import Callable
 
+import numba
 import numpy as np
 
 import lighthit as lh
@@ -138,7 +135,7 @@ from lighthit.constants import C_VACUUM_M_PER_NS
 from lighthit.muon import track_first_primitive
 from lighthit.muon.optics_contract import primary_spectral_quadrature, track_first_optical_contract
 from lighthit.muon.track_first_atlas import (
-    TrackFirstAtlas, TrackFirstAtlasStore, monomial_coefficients, orientation_nodes)
+    AtlasQuery, TrackFirstAtlas, TrackFirstAtlasStore, monomial_coefficients, orientation_nodes)
 from lighthit.prompt import spectral_tables
 from lighthit.receiver_vertex import ReceiverVertexConfig
 
@@ -199,6 +196,15 @@ class TrackGridSettings:
         Lowest edge of :math:`t`, ns/m. It is below zero: no light arrives
         before :math:`\tau = 0` (``lighthit.muon.track_first_primitive``,
         step 1), so the CDF is zero on this edge.
+    cells : int
+        Default number of source cells in :math:`x = u/\rho`
+        (``--cells``).
+    time_step_ns : float
+        Default step of the uniform part of the time grid at
+        :math:`\rho_{\rm ref}`, ns (``--time-step``).
+    max_time_ns : float
+        Default largest arrival time at the smallest radius, ns
+        (``--max-time-ns``).
     """
     axial_half_width: float = 8.5
     axial_sinh_scale: float = .1
@@ -207,6 +213,9 @@ class TrackGridSettings:
     early_margin_ns: float = 2.
     tail_edges: int = 240
     first_time_edge: float = -5.
+    cells: int = 96
+    time_step_ns: float = .1
+    max_time_ns: float = 900.
 
 
 @dataclass(frozen=True)
@@ -245,8 +254,8 @@ class RowCheckSettings:
 DEFAULT_RADII_M = (3, 5, 8, 12, 18, 25, 35, 50, 70, 100, 150, 220, 300)
 
 #: Smallest impact radius, m: the lower end of
-#: ``lighthit.transport.KernelConfig.radial_range_m``, ``(3.0, 300.0)``.
-MIN_RADIUS_M = 3
+#: ``lighthit.transport.KernelConfig.radial_range_m``.
+MIN_RADIUS_M = lh.KernelConfig().radial_range_m[0]
 
 #: Fewest source cells accepted from the command line. A guard against
 #: typing errors; a usable atlas has many more.
@@ -477,14 +486,13 @@ def time_over_rho_edges(fronts: np.ndarray, *, glass_advance: float, time_step_n
     (-5.0, 0.1, 300.0)
     """
     reference_rho = GRID.reference_rho_m
-    front = float(fronts.min())
-    fine_end = float(fronts.max() + GRID.fine_window_ns / reference_rho)
-    front -= glass_advance
-    dt = time_step_ns / reference_rho
-    maximum = max_time_ns / min_radius
-    early = np.arange(front - GRID.early_margin_ns / reference_rho, fine_end, dt)
-    tail = front + np.geomspace(fine_end - front, maximum - front, GRID.tail_edges)
-    return np.unique(np.r_[GRID.first_time_edge, early, tail, maximum])
+    t_1 = float(fronts.max() + GRID.fine_window_ns / reference_rho)
+    t_0 = float(fronts.min()) - glass_advance
+    delta_t = time_step_ns / reference_rho
+    t_max = max_time_ns / min_radius
+    uniform = np.arange(t_0 - GRID.early_margin_ns / reference_rho, t_1, delta_t)
+    tail = t_0 + np.geomspace(t_1 - t_0, t_max - t_0, GRID.tail_edges)
+    return np.unique(np.r_[GRID.first_time_edge, uniform, tail, t_max])
 
 
 @dataclass(frozen=True)
@@ -555,6 +563,30 @@ def physics_record(kernel: "lh.TransportKernel", *, beta: float, speed_m_per_ns:
     The source is one unit of :math:`C_0` per metre with
     :math:`C_2 = -C_0/\beta^2`; the wavelength nodes are those of
     ``primary_spectral_quadrature`` of order ``NUMERICS.spectral_order``.
+
+    Parameters
+    ----------
+    kernel : lighthit.TransportKernel
+        Kernel of :func:`optical_kernel`.
+    beta : float
+        :math:`\beta`.
+    speed_m_per_ns : float
+        :math:`v = \beta c`, m/ns.
+
+    Returns
+    -------
+    dict
+        JSON values: ``beta``, ``speed_m_per_ns``, ``scattering_order``,
+        ``acceptance_alpha``, ``effective_area_m2``, ``g``, the wavelength
+        rule (``spectral_nodes``, ``spectral_order``), ``spectral_tables``,
+        the description of the source and of the inputs, and the
+        ``receiver_contract`` of the kernel.
+
+    Notes
+    -----
+    The spectral tables are evaluated on a shallow copy of the kernel whose
+    wavelength rule is replaced by the nodes of
+    ``primary_spectral_quadrature``; ``kernel`` itself is not changed.
     """
     local = copy(kernel)
     local.wavelength = primary_spectral_quadrature(
@@ -642,7 +674,7 @@ def build_row(kernel: "lh.TransportKernel", radius: float, x: np.ndarray, t: np.
 
 def row_query(row: dict, radius: float, x: np.ndarray, t: np.ndarray, powers: np.ndarray,
               look: np.ndarray, lo: float, hi: float, edges: np.ndarray, *,
-              radial_time_origin_ns: float = 0.):
+              radial_time_origin_ns: float = 0.) -> AtlasQuery:
     r"""Order 1 of the source :math:`[u_1, u_2]` read from one row, before the atlas is complete.
 
     ``TrackFirstAtlas.query`` interpolates between two stored radii. Here
@@ -696,8 +728,8 @@ def check_look() -> np.ndarray:
     return np.array([n_x, n_y, np.sqrt(1 - n_x**2 - n_y**2)])
 
 
-def check_intervals(root: float) -> list:
-    r"""The source intervals of the row checks in :math:`x`, placed at the cone point ``root``.
+def check_intervals(x_cone: float) -> list:
+    r"""The source intervals of the row checks in :math:`x`, placed at the cone point ``x_cone``.
 
     Examples
     --------
@@ -705,10 +737,10 @@ def check_intervals(root: float) -> list:
     [(-1.0, 4.0), (0.75, 1.2), (1.6, 4.0)]
     """
     through, across, after = ROW_CHECK.intervals_x
-    return [through, (root + across[0], root + across[1]), (root + after[0], root + after[1])]
+    return [through, (x_cone + across[0], x_cone + across[1]), (x_cone + after[0], x_cone + after[1])]
 
 
-def check_geometry(kernel, query: Callable, radius: float, root: float, *, full: bool = True,
+def check_geometry(kernel: "lh.TransportKernel", query: Callable, radius: float, x_cone: float, *,
                    beta: float = 1.) -> list:
     r"""Compare atlas queries of a few source intervals with direct quadrature (steps 2 and 3).
 
@@ -733,10 +765,8 @@ def check_geometry(kernel, query: Callable, radius: float, root: float, *, full:
         charge and the bins of the atlas.
     radius : float
         :math:`\rho`, m.
-    root : float
+    x_cone : float
         The cone point :math:`x_c` (:func:`cone_axial_point`).
-    full : bool
-        False: only the first interval.
     beta : float
         :math:`\beta`.
 
@@ -752,17 +782,17 @@ def check_geometry(kernel, query: Callable, radius: float, root: float, *, full:
         If the atlas predicts light where the reference has none.
     """
     look = check_look()
-    intervals = check_intervals(root)
+    intervals = check_intervals(x_cone)
     start, stop, step = ROW_CHECK.time_edges_ns
     result = []
-    for j, (a, b) in enumerate(intervals if full else intervals[:1]):
-        lo = a * radius
-        hi = b * radius
+    for j, (x_1, x_2) in enumerate(intervals):
+        u_1_m = x_1 * radius
+        u_2_m = x_2 * radius
         edges = np.arange(start, stop, step) + ROW_CHECK.time_offset_ns * j
         direct = track_first_primitive.build_track_first_rows(
             kernel, rho_m=radius, orientations=[look], beta=beta, speed_m_per_ns=beta * C_VACUUM_M_PER_NS,
-            u_edges_m=[lo, hi], tau_edges_ns=edges)[0]
-        charge, bins = query(radius, look, lo, hi, edges)
+            u_edges_m=[u_1_m, u_2_m], tau_edges_ns=edges)[0]
+        charge, bins = query(radius, look, u_1_m, u_2_m, edges)
         reference_charge = direct.charge_cells[0]
         reference_bins = direct.bins_cells[0]
         # A distant interval may have no support in this finite time window.
@@ -773,7 +803,7 @@ def check_geometry(kernel, query: Callable, radius: float, root: float, *, full:
         bins_l1_relative = (float(abs(bins - reference_bins).sum() / reference_bins.sum())
                             if np.any(reference_bins) else 0.)
         result.append(dict(
-            rho_m=radius, interval_x=[a, b], orientation=look.tolist(), charge=charge,
+            rho_m=radius, interval_x=[x_1, x_2], orientation=look.tolist(), charge=charge,
             reference_charge=reference_charge, charge_relative_error=charge_relative_error,
             bins_l1_relative=bins_l1_relative, reference_cpu_s=direct.metadata['build_cpu_s']))
     return result
@@ -793,7 +823,7 @@ def link_or_copy(source: Path, target: Path) -> None:
 
 
 def _write_row(path: Path, row: dict, storage: str) -> None:
-    """Retain identical NPY members; choose whether ZIP inflation is needed.
+    """Write one row of the atlas as an ``.npz`` archive, deflated or stored, in one rename.
 
     Parameters
     ----------
@@ -809,10 +839,7 @@ def _write_row(path: Path, row: dict, storage: str) -> None:
     if storage not in ('compressed', 'stored'):
         raise ValueError('unknown row storage')
     save = np.savez if storage == 'stored' else np.savez_compressed
-    temporary = path.with_suffix('.tmp')
-    with temporary.open('wb') as stream:
-        save(stream, **row)
-    os.replace(temporary, path)
+    publish(path, write=lambda temporary: save(temporary, **row), suffix='.npz')
 
 
 @dataclass(frozen=True)
@@ -841,8 +868,7 @@ def radius_command(args: argparse.Namespace, *, script: Path, radii: np.ndarray,
         '--build-radii', str(radius), '--beta', str(args.beta), '--cells', str(args.cells),
         '--time-step', str(args.time_step), '--max-time-ns', str(args.max_time_ns),
         '--workers', str(args.workers),
-        # a caller that drives this function directly may leave the storage unset
-        '--row-storage', getattr(args, 'row_storage', 'compressed')]
+        '--row-storage', args.row_storage]
     command.extend(['--model', str(args.model), '--first-entry-tables', str(args.first_entry_tables)])
     if args.check_rows:
         command.append('--check-rows')
@@ -897,7 +923,14 @@ def join_row(built: ParallelRow, output: Path) -> None:
     os.replace(temporary, target)
 
 
-def _parallel_rows(args, radii, selected, digest, manifest, records, manifest_path, *, script=None):
+def save_rows(manifest: dict, records: dict, manifest_path: Path) -> None:
+    """Write ``manifest`` with the rows of ``records`` (by radius, m) in increasing radius."""
+    manifest['rows'] = [records[radius] for radius in sorted(records)]
+    atomic_json(manifest_path, manifest)
+
+
+def _parallel_rows(args: argparse.Namespace, radii: np.ndarray, selected: np.ndarray, digest: str,
+                   manifest: dict, records: dict, manifest_path: Path, *, script: Path | None = None) -> None:
     """Build independent radius checkpoints; only the parent joins manifests.
 
     Each missing radius is built by a child process of this script into
@@ -954,8 +987,7 @@ def _parallel_rows(args, radii, selected, digest, manifest, records, manifest_pa
             records[radius] = built.record
             if built.checks is not None:
                 manifest['row_checks'][str(radius)] = built.checks
-            manifest['rows'] = [records[r] for r in sorted(records)]
-            atomic_json(manifest_path, manifest)
+            save_rows(manifest, records, manifest_path)
             report_line(json.dumps(dict(radius_completed=built.record, checks=built.checks)))
         if errors:
             raise errors[0]
@@ -1006,10 +1038,10 @@ def _argument_parser() -> argparse.ArgumentParser:
                         help='impact radii of the atlas, increasing, m')
     parser.add_argument('--build-radii', type=float, nargs='+',
                         help='Build only this subset, leaving a resumable incomplete store')
-    parser.add_argument('--cells', type=int, default=96, help='source cells in x = u/rho')
-    parser.add_argument('--time-step', type=float, default=.1,
-                        help='time step near the front at the 30 m reference radius, ns')
-    parser.add_argument('--max-time-ns', type=float, default=900.,
+    parser.add_argument('--cells', type=int, default=GRID.cells, help='source cells in x = u/rho')
+    parser.add_argument('--time-step', type=float, default=GRID.time_step_ns,
+                        help=f'time step near the front at the {GRID.reference_rho_m:g} m reference radius, ns')
+    parser.add_argument('--max-time-ns', type=float, default=GRID.max_time_ns,
                         help='largest arrival time at the smallest radius, ns')
     parser.add_argument('--check-rows', action='store_true',
                         help='compare segments of every row with direct quadrature')
@@ -1044,18 +1076,23 @@ def _optical_inputs(parser: argparse.ArgumentParser, args: argparse.Namespace) -
     The speed must be above threshold at every wavelength node,
     :math:`\beta n > 1`: below it a node has no cone and
     :math:`x_c = 1/\sqrt{\beta^2 n^2 - 1}` is undefined.
+
+    Notes
+    -----
+    ``NUMBA_NUM_THREADS`` must be 1. The parallelism of the build is set
+    by ``--workers`` (threads over source cells) and ``--radius-workers``
+    (processes over radii); Numba threads would multiply it.
     """
     if args.workers < 1 or args.radius_workers < 1:
         parser.error('positive worker counts required')
-    import numba
     if numba.get_num_threads() != 1:
         parser.error('NUMBA_NUM_THREADS=1 required')
     radii = np.asarray(args.radii, float)
     increasing = np.isfinite(radii).all() and len(radii) >= 2 and not np.any(np.diff(radii) <= 0)
     if not increasing or radii[0] < MIN_RADIUS_M:
-        parser.error('increasing positive radii >=3m required')
+        parser.error(f'increasing radii >= {MIN_RADIUS_M:g} m required')
     if args.cells < MIN_CELLS or args.time_step <= 0:
-        parser.error('positive time step and at least 16 source cells required')
+        parser.error(f'positive time step and at least {MIN_CELLS} source cells required')
     selected = radii if args.build_radii is None else np.asarray(args.build_radii, float)
     if any(not np.any(radii == radius) for radius in selected):
         parser.error('build radii must occur in full radius axis')
@@ -1064,7 +1101,7 @@ def _optical_inputs(parser: argparse.ArgumentParser, args: argparse.Namespace) -
     except ValueError as error:
         parser.error(str(error))
     if not 0 < args.beta <= 1 or np.any(args.beta * kernel.medium.phase_index <= 1):
-        parser.error('beta must emit throughout the atlas spectrum')
+        parser.error('beta must satisfy 0 < beta <= 1 and beta n > 1 at every wavelength node (Cherenkov threshold)')
     return _OpticalInputs(kernel=kernel, radii=radii, selected=selected)
 
 
@@ -1124,9 +1161,9 @@ def _open_atlas(*, args, parser, kernel, radii, selected, grid) -> "_AtlasBuild"
         manifest = {**grid.settings, 'status': 'building', 'rows': [], 'row_checks': {}}
         atomic_json(manifest_path, manifest)
     records = {float(row['rho_m']): row for row in manifest['rows']}
-    root = cone_axial_point(kernel.medium.phase_index, args.beta)
+    x_cone = cone_axial_point(kernel.medium.phase_index, args.beta)
     return _AtlasBuild(args=args, kernel=kernel, radii=radii, selected=selected,
-                       grid=grid, root=root, manifest=manifest, records=records,
+                       grid=grid, x_cone=x_cone, manifest=manifest, records=records,
                        manifest_path=manifest_path)
 
 
@@ -1144,7 +1181,7 @@ class _AtlasBuild:
         Full radius axis and the radii of this run, m.
     grid : _TrackGrid
         Scaled grid and contract.
-    root : float
+    x_cone : float
         Cone point :math:`x_c`, the centre of the row checks.
     manifest : dict
         Content of ``manifest.json``.
@@ -1158,7 +1195,7 @@ class _AtlasBuild:
     radii: np.ndarray
     selected: np.ndarray
     grid: _TrackGrid
-    root: float
+    x_cone: float
     manifest: dict
     records: dict
     manifest_path: Path
@@ -1209,14 +1246,14 @@ class _AtlasBuild:
 
     def _save_rows(self) -> None:
         """Write the manifest with the rows present, in increasing radius."""
-        self.manifest['rows'] = [self.records[radius] for radius in sorted(self.records)]
-        atomic_json(self.manifest_path, self.manifest)
+        save_rows(self.manifest, self.records, self.manifest_path)
 
     def _check_row(self, row: dict, radius: float) -> list:
         """Row checks of one radius against direct quadrature (:func:`check_geometry`)."""
         def query(rho, look, lo, hi, edges):
-            return row_query(row, rho, self.grid.x, self.grid.t, self.grid.powers, look, lo, hi, edges)
-        return check_geometry(self.kernel, query, radius, self.root, beta=self.args.beta)
+            return row_query(row, rho, self.grid.x, self.grid.t, self.grid.powers,
+                             look=look, lo=lo, hi=hi, edges=edges)
+        return check_geometry(self.kernel, query, radius, self.x_cone, beta=self.args.beta)
 
     def _verify_present_row(self, radius: float) -> None:
         """Verify the checksum of a row built earlier; add its row checks if they are missing."""
@@ -1252,10 +1289,9 @@ class _AtlasBuild:
             direct_cpu_s=built.metadata['build_cpu_s'],
             bytes_arrays=sum(value.nbytes for value in row.values()), bytes_file=path.stat().st_size)
         self.records[radius] = record
-        self.manifest['rows'] = [self.records[r] for r in sorted(self.records)]
         if self.args.check_rows:
             self.manifest['row_checks'][str(radius)] = self._check_row(row, radius)
-        atomic_json(self.manifest_path, self.manifest)
+        self._save_rows()
         report_line(json.dumps(dict(radius_completed=record,
                                     checks=self.manifest['row_checks'].get(str(radius)))))
 
@@ -1278,10 +1314,8 @@ class _AtlasBuild:
                 charge_left.append(data['charge_left'])
                 charge_right.append(data['charge_right'])
         path = self.args.output / 'charges.npz'
-        temporary = path.with_suffix('.tmp')
-        with temporary.open('wb') as stream:
-            np.savez_compressed(stream, charge_left=np.array(charge_left), charge_right=np.array(charge_right))
-        os.replace(temporary, path)
+        publish(path, write=lambda temporary: np.savez_compressed(
+            temporary, charge_left=np.array(charge_left), charge_right=np.array(charge_right)), suffix='.npz')
         self.manifest['charge_file'] = dict(file=path.name, sha256=sha256_of_file(path))
         self.manifest['status'] = 'complete'
         self.manifest['rows'] = [self.records[float(radius)] for radius in self.radii]
@@ -1300,7 +1334,7 @@ class _AtlasBuild:
         store = TrackFirstAtlasStore(self.args.output)
         checks = []
         for radius in midpoints:
-            found = check_geometry(self.kernel, store.query, float(radius), self.root, beta=self.args.beta)
+            found = check_geometry(self.kernel, store.query, float(radius), self.x_cone, beta=self.args.beta)
             checks.extend(found)
             report_line(json.dumps(dict(held_out_rho_m=radius, checks=found)))
         atomic_json(self.args.output / 'midpoint-checks.json', dict(
