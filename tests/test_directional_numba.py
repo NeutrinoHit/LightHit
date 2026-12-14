@@ -241,3 +241,139 @@ def test_harmonics_and_frames_match_the_numpy_twins():
         real_harmonics_full_into(*vector, degree, out)
         np.testing.assert_allclose(out, real_spherical_harmonics(degree, vector[None, :])[0],
                                    rtol=0, atol=1e-13)
+
+
+# ------------------------------------------- the named steps and their limits
+
+from lighthit._directional_numba import (  # noqa: E402
+    N_ORDERS, ORDER_1, ORDER_GE2, cell_windows, packed_degree_starts, radial_interval,
+    radial_table_value, scale_and_phase_into, source_channel, with_time_origin)
+from lighthit.directional import reference_amplitude  # noqa: E402
+
+
+def test_scale_of_the_kernel_is_the_reference_amplitude_divided_out_of_the_table():
+    """s(r) multiplied back in the kernel is the s(r) that from_cache divided out."""
+    radii = np.geomspace(2.0, 40.0, 9)
+    absorption = 0.047
+    for flight in (False, True):
+        for radius, want in zip(radii, reference_amplitude(radii, absorption)):
+            out = np.empty(1, complex)
+            scale_and_phase_into(out, radius, absorption, 0.2, np.array([0.0]), flight)
+            assert out[0] == pytest.approx(want, rel=1e-15)
+
+
+@pytest.mark.parametrize("cosine", [-0.9, 0.0, 0.3, 1.0])
+def test_wigner_d_with_zero_indices_is_the_legendre_polynomial(cosine):
+    """d^l_00(theta) = P_l(cos theta), the case l = 0 -> 1 divides by l and is special-cased."""
+    degree = 9
+    out = np.empty((degree + 1, 1, 1))
+    wigner_d_into(degree, 0, 0, cosine, wigner_start_norms(0), 0, out)
+    np.testing.assert_allclose(out[:, 0, 0], eval_legendre(np.arange(degree + 1), cosine),
+                               rtol=0, atol=1e-14)
+
+
+def test_wigner_d_start_value_with_the_swap_and_the_reflection():
+    """d^1_(m nu) at theta = pi/2 by hand: d^1_10 = -1/sqrt2, d^1_01 = +1/sqrt2, d^1_(1,-1) = 1/2.
+
+    (m, nu) = (0, 1) needs the swap of the indices; (1, -1) is the start with nu = -j.
+    """
+    out = np.empty((2, 3, 2))
+    wigner_d_into(1, 1, 1, 0.0, wigner_start_norms(1), 1, out)
+    table = lambda m, nu: out[1, nu + 1, m]  # noqa: E731
+    assert table(1, 0) == pytest.approx(-(0.5 ** 0.5), abs=1e-15)
+    assert table(0, 1) == pytest.approx(0.5 ** 0.5, abs=1e-15)
+    assert table(1, -1) == pytest.approx(0.5, abs=1e-15)
+    assert table(1, 1) == pytest.approx(0.5, abs=1e-15)
+
+
+def test_radial_table_value_is_the_cubic_with_the_highest_power_first():
+    rng = np.random.default_rng(1)
+    coefficients = rng.normal(size=(2, 3, 4, 4, 2, 3)) + 1j * rng.normal(size=(2, 3, 4, 4, 2, 3))
+    tau = 0.37
+    for order in (ORDER_1, ORDER_GE2):
+        got = radial_table_value(coefficients, 1, 2, 3, order, 2, tau)
+        want = np.polyval(coefficients[1, 2, 3, :, order, 2], tau)
+        assert got == pytest.approx(want, rel=1e-14)
+
+
+def test_radial_interval_takes_the_first_and_the_last_interval_outside_the_grid():
+    log_r = np.log(np.array([1.0, 2.0, 4.0]))
+    below = radial_interval(log_r, 0.5)
+    above = radial_interval(log_r, 8.0)
+    assert below.interval == 0 and below.offset == pytest.approx(-np.log(2.0))
+    assert above.interval == 1 and above.offset == pytest.approx(np.log(4.0))
+
+
+def test_source_channel_combines_two_fields_and_skips_the_second_without_a_weight():
+    one = np.full((2, 3, 2), 3.0 + 1.0j)
+    two = np.full((2, 3, 2), np.nan + 0.0j)                    # must not be read
+    assert source_channel(one, two, 2.0, 0.0, 1, 2, 1) == 6.0 + 2.0j
+    two[:] = 1.0 - 1.0j
+    assert source_channel(one, two, 2.0, 0.5, 1, 2, 1) == 5.5 + 2.5j
+
+
+@pytest.mark.parametrize("azimuthal_degree", [0, 1, 3, 6])
+def test_packed_degree_starts_equal_the_layout_of_the_channel_index(azimuthal_degree):
+    degree = 6
+    starts = packed_degree_starts(degree, azimuthal_degree)
+    layout = channel_index(degree, azimuthal_degree)
+    assert starts[-1] == len(layout.flat_index)
+    for ell in range(degree + 1):
+        assert starts[ell] == np.flatnonzero(layout.degree == ell)[0]
+
+
+def test_pair_geometry_on_the_polar_axis_and_for_a_zero_vector():
+    on_axis = pair_geometry(0.0, 0.0, -2.0)
+    assert tuple(on_axis) == (2.0, -1.0, 0.0, 1.0, 0.0)
+    with pytest.raises(ZeroDivisionError):                 # r = 0 has no direction
+        pair_geometry(0.0, 0.0, 0.0)
+    tilted = pair_geometry(1e-9, 0.0, 3.0)
+    assert -1.0 <= tilted.cos_theta <= 1.0 and tilted.cos_phi == 1.0
+
+
+def test_order_indices_name_the_last_axis():
+    assert (ORDER_1, ORDER_GE2, N_ORDERS) == (0, 1, 2)
+
+
+def test_cell_windows_refuse_half_a_window_and_a_window_outside_the_cells():
+    with pytest.raises(ValueError, match="together"):
+        cell_windows([0], None, n_receivers=1, n_cells=3)
+    with pytest.raises(ValueError, match="one pair per receiver"):
+        cell_windows([0, 0], [1, 1], n_receivers=1, n_cells=3)
+    with pytest.raises(ValueError, match="0 <= begin <= end <= 3"):
+        cell_windows([0], [4], n_receivers=1, n_cells=3)
+    with pytest.raises(ValueError, match="0 <= begin <= end <= 3"):
+        cell_windows([2], [1], n_receivers=1, n_cells=3)
+
+
+def test_with_time_origin_puts_frequency_first_and_applies_the_carrier():
+    result = np.arange(2 * 3 * 2, dtype=complex).reshape(2, 3, 2)
+    omega = np.array([0.0, 0.5, 1.0])
+    got = with_time_origin(result, omega, 2.0)
+    assert got.shape == (3, 2, 2)
+    np.testing.assert_allclose(got[1], result[:, 1] * np.exp(1j * 0.5 * 2.0), rtol=1e-15)
+
+
+def test_arguments_that_do_not_fit_the_kernel_are_refused_with_the_offending_values():
+    omega = np.array([0.0, 0.07])
+    cache = DirectionalCache.build(medium(), settings(), CacheGrid(np.geomspace(4.0, 30.0, 8), omega),
+                                   1)
+    prepared = PreparedDirectionalKernel.from_cache(cache)
+    source = build_source(omega)
+    receivers = source.points_m().mean(axis=0)[None, :] + np.array([[9.0, 4.0, -7.0]])
+    looks = np.array([[0.0, 0.0, 1.0]])
+    with pytest.raises(ValueError, match="frequency grids differ"):
+        prepared.apply(source, receivers, looks, ALPHA, source_omega_per_ns=[0.0, 0.08])
+    with pytest.raises(ValueError, match="receiver_block must be a positive integer, got 0"):
+        prepared.apply(source, receivers, looks, ALPHA, source_omega_per_ns=omega, receiver_block=0)
+    with pytest.raises(ValueError, match="unit vectors"):
+        prepared.apply(source, receivers, 2 * looks, ALPHA, source_omega_per_ns=omega)
+    with pytest.raises(ValueError, match="alpha must cover the acceptance degree 1"):
+        prepared.apply(source, receivers, looks, ALPHA[:1], source_omega_per_ns=omega)
+    with pytest.raises(ValueError, match="require a second source"):
+        prepared.apply(source, receivers, looks, ALPHA, source_omega_per_ns=omega, second_scale=0.5)
+    far = receivers + 1e4
+    with pytest.raises(ValueError, match="outside the table 4-30 m"):
+        prepared.apply(source, far, looks, ALPHA, source_omega_per_ns=omega)
+    with pytest.raises(ValueError, match="radial_phase must be"):
+        PreparedDirectionalKernel.from_cache(replace(cache, radial_phase="other"))
