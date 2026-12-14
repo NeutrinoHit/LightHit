@@ -205,3 +205,91 @@ def test_clamp_error_bound_vanishes_at_radial_minimum():
     assert np.any(abs(exact) > 0)
     np.testing.assert_array_equal(clamped, exact)
     assert not near_field.near_portions(np.array([[radius_m, 0., 0.]]), _track(4.), radius_m)
+
+
+def _step_source(beta=1., c0=1., c2=-1., cone_model="spectral"):
+    return SimpleNamespace(beta=[beta], coefficient0=[c0], coefficient2=[c2], cone_model=cone_model,
+                           reference_phase_index=1.36)
+
+
+def test_cone_harmonics_are_frank_tamm_times_legendre_and_close_below_threshold():
+    from scipy.special import eval_legendre
+    wavelength, phase = np.array([400., 500.]), np.array([1.34, 1.30])
+    beta, c0, c2 = .9, 2., -2. / .9 ** 2
+    h = near_field._harmonics(_step_source(beta, c0, c2), 0, wavelength, phase, degree=3)[0]
+    ell = np.arange(4)
+    for band in range(2):
+        yield_ = (1 + c2 / c0 / phase[band] ** 2) / wavelength[band] ** 2
+        expected = np.sqrt((2 * ell + 1) / (4 * np.pi)) * eval_legendre(ell, 1 / (beta * phase[band])) * yield_
+        np.testing.assert_allclose(h[band], expected, rtol=1e-14)
+    # beta n <= 1: no cone, no light
+    assert not np.any(near_field._harmonics(_step_source(.7), 0, wavelength, phase, 2))
+    # c0 = 0: no division by zero; the ratio c2/c0 is taken as 0, the harmonics are those of c2 = 0
+    with np.errstate(all="raise"):
+        dark = near_field._harmonics(_step_source(c0=0., c2=0.), 0, wavelength, phase, 2)
+    np.testing.assert_array_equal(dark, near_field._harmonics(_step_source(c0=1., c2=0.), 0, wavelength, phase, 2))
+
+
+def test_frozen_cone_uses_the_reference_index_in_both_factors():
+    frozen = near_field._harmonics(_step_source(cone_model="frozen"), 0, np.array([400.]), np.array([1.5]), 1)
+    reference = near_field._harmonics(_step_source(), 0, np.array([400.]), np.array([1.36]), 1)
+    np.testing.assert_array_equal(frozen, reference)
+
+
+def test_portions_are_clipped_to_the_element_and_a_grazing_line_has_none():
+    source = lh.SpectralLightElements(
+        np.array([[0., 0., 0.]]), np.array([[0., 0., 1.]]), np.array([4.]), np.ones(1), -np.ones(1),
+        np.ones(1), np.zeros(1), np.ones(1), np.zeros(1, int), np.zeros(1, int), cone_model="spectral")
+    near_end = near_field.near_portions(np.array([[0., 0., 3.5]]), source, 1.)[0][0]
+    assert (near_end.start_m, near_end.end_m) == (2.5, 4.)
+    assert not near_field.near_portions(np.array([[1., 0., 2.]]), source, 1.)
+
+
+def test_the_frame_of_a_line_through_the_om_is_displaced_by_the_axial_limit():
+    kernel, _ = _kernel_and_bundle()
+    source = _track(4.)
+    rows = near_field._Radiating(om=np.zeros(2, int), element=np.zeros(2, int), start_m=np.zeros(2),
+                                 end_m=np.ones(2), harmonics=np.zeros((2, 1, 1)))
+    detector = SimpleNamespace(positions_m=np.array([[0., 0., 1.]]), orientations=np.array([[0., 0., -1.]]))
+    frame = near_field._frame(rows, source, detector)
+    np.testing.assert_allclose(frame.z_m, 3.)
+    np.testing.assert_allclose(frame.rho_m, near_field.RULE.axial_m)
+    np.testing.assert_allclose(np.linalg.norm(frame.looks, axis=1), 1.)
+    np.testing.assert_allclose(frame.looks, [[0., 0., 1.]] * 2, atol=1e-15)
+
+
+def test_the_gauss_panels_integrate_a_polynomial_over_the_portion_exactly():
+    rows = near_field._Radiating(om=np.zeros(1, int), element=np.zeros(1, int), start_m=np.array([.3]),
+                                 end_m=np.array([1.1]), harmonics=np.zeros((1, 1, 1)))
+    z_m = np.array([2.])
+    nodes = near_field._nodes(rows, z_m, panel_m=.25, order=4)
+    # 0.8 m in panels of at most 0.25 m: 4 panels of 4 nodes
+    assert nodes.first.tolist() == [0, 16]
+    u, w = nodes.u_m, nodes.weights_m
+    # the integral of u^5 over u in [z - s1, z - s0]
+    exact = ((z_m[0] - .3) ** 6 - (z_m[0] - 1.1) ** 6) / 6
+    np.testing.assert_allclose((w * u ** 5).sum(), exact, rtol=1e-13)
+    np.testing.assert_allclose(w.sum(), .8, rtol=1e-14)
+
+
+def test_input_checks_name_the_problem():
+    kernel, bundle = _kernel_and_bundle()
+    with pytest.raises(ValueError, match="one finite time origin per OM"):
+        near_field.near_field_ge2(kernel, _track(4.), bundle, time_origin_ns=np.zeros(2))
+    with pytest.raises(ValueError, match="one finite time origin per OM"):
+        near_field.near_field_ge2(kernel, _track(4.), bundle, time_origin_ns=np.array([np.nan]))
+    short = dict(bundle, absorption=bundle["absorption"][:1])
+    with pytest.raises(ValueError, match="do not match cache"):
+        near_field.near_field_ge2(kernel, _track(4.), short, time_origin_ns=np.zeros(1))
+    with pytest.raises(ValueError, match="orientations must be unit vectors"):
+        near_field._frame(near_field._Radiating(np.zeros(1, int), np.zeros(1, int), np.zeros(1), np.ones(1),
+                                                np.zeros((1, 1, 1))), _track(4.),
+                          SimpleNamespace(positions_m=np.array([[1., 0., 0.]]),
+                                          orientations=np.array([[0., 0., -2.]])))
+
+
+def test_the_charge_is_the_real_part_of_the_spectrum_at_zero_frequency():
+    kernel, bundle = _kernel_and_bundle()
+    near = near_field.near_field_ge2(kernel, _track(4.), bundle, time_origin_ns=np.zeros(1))
+    assert bundle["omega"][0] == 0.
+    np.testing.assert_array_equal(near.charge_pe, near.spectrum_pe[0].real)
