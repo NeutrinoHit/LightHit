@@ -289,3 +289,94 @@ def test_multi_source_blas_equals_sum_of_single_calls():
         multi = apply_point_spectral_blas_multi(bundle, items, receivers, looks, alpha, scale, azimuthal_degree=2,
                                                 radial_window_m=(3., 300.), precision=precision)
         assert np.abs(multi-total).max() <= tol*np.abs(total).max()
+
+
+@pytest.mark.parametrize('g', [0., .5, .9])
+def test_scalar_kernels_equal_the_numpy_bounds_of_track_first_bounds(g):
+    from lighthit.muon.packet_skip import _hg_angle_upper, _yukawa_upper
+    from lighthit.muon.track_first_bounds import (hg_angle_integral_over_sine_upper,
+                                                  yukawa_convolution_elementary_upper)
+    theta = np.array([1e-3, .3, 1.2, np.pi / 2, 3., np.pi - 1e-6, np.pi - 1e-9])
+    expected = hg_angle_integral_over_sine_upper(theta, g)
+    for t, e in zip(theta, expected):
+        np.testing.assert_allclose(_hg_angle_upper(t, g), e, rtol=1e-9)
+    assert _hg_angle_upper(0., g) == np.inf
+    for rho in (.5, 3., 40.):
+        np.testing.assert_allclose(
+            _yukawa_upper(rho, .15, .05),
+            yukawa_convolution_elementary_upper(np.array(rho), np.array(.15), np.array(.05)),
+            rtol=1e-12)
+    assert _yukawa_upper(0., .15, .05) == np.inf
+
+
+def test_ray_bound_has_both_candidates_and_closes_at_the_cone():
+    from lighthit.muon.packet_skip import _hg_angle_upper, _ray_bound
+    g, mu_s, mu_t, delta, r = .9, .02, .06, .4, 25.
+    kappa = 1 - np.cos(delta)
+    distance = r * np.sin(delta)
+    phase = (1 - g * g) / (4 * np.pi * (1 + g * g - 2 * g * np.cos(delta)) ** 1.5)
+    first = mu_s * phase * np.exp(-mu_t * r) / (mu_t * kappa * distance ** 2)
+    second = mu_s * np.exp(-mu_t * r) / r * _hg_angle_upper(delta, g)
+    np.testing.assert_allclose(_ray_bound(delta, r, mu_s, mu_t, g), min(first, second), rtol=1e-14)
+    assert _ray_bound(1e-13, r, mu_s, mu_t, g) == np.inf
+    assert _ray_bound(delta, 0., mu_s, mu_t, g) == np.inf
+
+
+def test_frozen_cone_factors_reproduce_the_ray_bound_to_rounding():
+    from lighthit.muon.packet_skip import (_element_seen_from_receiver, _frozen_cone,
+                                           _ray_bound)
+    g, mu_s, mu_t = .9, .02, .06
+    seen = _element_seen_from_receiver(np.zeros(3), np.array([0., 0., 1.]), 2.,
+                                       np.array([30., 0., 4.]), .2)
+    frozen = _frozen_cone(1.34, g, seen)
+    assert frozen.separation > 0
+    band = mu_s * np.exp(-mu_t * seen.surface_r_min_m) * min(frozen.ray_a / mu_t, frozen.ray_b)
+    np.testing.assert_allclose(band, _ray_bound(frozen.separation, seen.surface_r_min_m,
+                                                mu_s, mu_t, g), rtol=1e-12)
+    assert _frozen_cone(.9, g, seen) == (0., 0., 0., 0., 0.)
+
+
+def test_element_geometry_of_an_om_beside_and_beyond_the_element():
+    from lighthit.muon.packet_skip import _element_seen_from_receiver
+    along = np.array([0., 0., 1.])
+    beside = _element_seen_from_receiver(np.zeros(3), along, 2., np.array([3., 0., 1.]), 0.)
+    assert (beside.rho_m, beside.r_min_m, beside.cap) == (3., 3., 0.)
+    beyond = _element_seen_from_receiver(np.zeros(3), along, 2., np.array([3., 0., 6.]), 1.)
+    np.testing.assert_allclose(beyond.r_min_m, 5.)
+    np.testing.assert_allclose(beyond.surface_r_min_m, 4.)
+    np.testing.assert_allclose(beyond.cap, np.arcsin(1 / 5))
+    np.testing.assert_allclose(beyond.theta_low, np.arctan2(3., 6.))
+    np.testing.assert_allclose(beyond.theta_high, np.arctan2(3., 4.))
+
+
+def test_bound_constants_and_azimuth_partition():
+    from types import SimpleNamespace
+    from lighthit.muon.packet_skip import azimuth_partition
+    kernel = SimpleNamespace(medium=SimpleNamespace(g=.9),
+                             acceptance=lambda: {'alpha': [1., -2., .5]})
+    constants = bound_constants(kernel)
+    np.testing.assert_allclose(constants.acceptance_max, (1 + 3 * 2 + 5 * .5) / (4 * np.pi))
+    np.testing.assert_allclose(constants.phase_max, 1.9 / (4 * np.pi * .01))
+    for bad in (-.1, 1.):
+        with pytest.raises(ValueError, match='0<=g<1'):
+            bound_constants(SimpleNamespace(medium=SimpleNamespace(g=bad),
+                                            acceptance=lambda: {'alpha': [1.]}))
+    partition = azimuth_partition(8)
+    np.testing.assert_allclose(partition.weight.sum(), 1.)
+    assert len(azimuth_partition(0).cos_phi) == 0
+
+
+def test_a_receiver_on_the_line_of_the_element_has_no_bound_and_input_is_checked():
+    from lighthit.sources import SpectralLightElements
+    element = SpectralLightElements(np.zeros((1, 3)), np.array([[0., 0., 1.]]), np.ones(1),
+        np.ones(1), -np.ones(1), np.ones(1), np.zeros(1), np.ones(1), np.zeros(1, int),
+        np.zeros(1, int), cone_model='spectral')
+    tables = dict(wavelength_nm=np.array([450.]), phase_index=np.array([1.34]),
+                  mus=np.array([.02]), mut=np.array([.05]), s0w=np.ones(1), s2w=np.array([.5]))
+    constants = (.9, 1 / (4 * np.pi), 190 / (4 * np.pi))
+    bound = packet_first_bounds(element, [[0., 0., 3.]], [1.], tables, constants)
+    assert np.isfinite(bound).all()
+    on_line = packet_first_bounds(element, [[0., 0., .5]], [1.], tables, constants)
+    assert on_line[0, 0] == np.inf
+    with pytest.raises(ValueError, match='radii'):
+        packet_first_bounds(element, [[3., 0., 0.]], [1.], tables, constants, receiver_radius_m=-1.)

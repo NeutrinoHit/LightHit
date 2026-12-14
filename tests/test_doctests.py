@@ -35,6 +35,9 @@ MODULES = ["constants", "_version", "_memory", "_portable", "medium", "model", "
            "muon.adaptive_screen", "figures.muon_preview",
            "muon.muon_packets", "muon.secondary_first", "muon.joint_source", "figures.muon_secondaries",
            "muon.api", "muon.joint_muon", "muon.data", "figures.muon_route",
+           "muon.packet_skip", "muon.first_charge_only", "muon.ge2_beta_response",
+           "muon._atlas_batch_numba", "muon.universal_primary", "muon.muon_integral",
+           "muon.response_cubature",
            "experimental.stationary_modes"]
 
 

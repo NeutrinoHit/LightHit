@@ -2,85 +2,139 @@ r"""The light of a primary muon at the optical modules (OMs).
 
 Why
 ---
-A primary can illuminate many OMs over a long path. The atlases store
-integrals of straight pieces for the medium and the receiver. A new event
-needs only its own geometry and light. No earlier event enters either
-selection or evaluation. Charge over the complete source selects the OMs
-that need time profiles.
+A muon of hundreds of metres lights many OMs. Integrating its steps one by
+one at every OM costs a full transport per pair (piece, OM). The atlases
+(:mod:`lighthit.muon.track_first_atlas`, :mod:`lighthit.muon.track_ge2_atlas`)
+store the response of one straight piece of the medium and the receiver in
+the frame of the piece, so the light of a long track at an OM is a sum of
+differences of stored primitives. This module cuts the track into straight
+pieces, finds the part of each piece an atlas covers at each OM, adds the
+atlas answers, and integrates directly only the rest. The atlases hold
+the medium and the receiver, not the event: a new event needs only its own
+geometry and light. The charge over the whole source selects the OMs that
+get time profiles; the other OMs get a charge only.
+
+The measured cost and accuracy of the pieces are in
+``docs/muon-primary-transport.md`` ("Direct rules", "Primary limits").
 
 Notation
 --------
-=====================  ===============================================  ======
-symbol                 name                                             unit
-=====================  ===============================================  ======
-:math:`\hat a,L`       direction and length of a fitted piece           1, m
-:math:`z,\rho`         axial projection and impact of the OM            m
-:math:`s,u=z-s`        distance from start, distance before closest     m
-:math:`\alpha,d`       clock (end-start)/L, density coefficient0/L      ns/m, nm/m
-:math:`t_c`            time at closest approach relative to OM origin   ns
-:math:`q_j,B_j`        order-1 charge and bound for interval j          pe
-=====================  ===============================================  ======
+=========================  ===========================  ===============================================  ======
+symbol                     name in the code             meaning                                          unit
+=========================  ===========================  ===============================================  ======
+:math:`\hat a,\ L`         ``direction``, ``length_m``  direction and length of a fitted piece           1, m
+:math:`z,\ \rho`           ``z_m``, ``rho_m``           axial projection and impact of the OM            m
+:math:`s,\ u = z - s`      ``low_m``, ``high_m``        distance from the start, distance before the     m
+                                                        closest point (:math:`u > 0` before it)
+:math:`\alpha`             ``clock_ns_per_m``           clock :math:`(t_{end} - t_{start})/L`            ns/m
+:math:`c_0'`               ``density``                  :math:`c_0/L`, with :math:`c_0` of               photons nm/m
+                                                        ``coefficient0`` in photons nm
+:math:`t_c`               ``closest_ns``               time at the closest approach, relative to the    ns
+                                                        OM origin
+:math:`\delta`             ``1/beta - 1``               change of the speed of a slow piece              1
+:math:`h_0, h_1, h_2`      ``modes``                    charge of order :math:`\ge 2` as the series      pe
+                                                        :math:`h_0 + h_1\delta + h_2\delta^2`
+:math:`q_i,\ B_i`          ``bounds``                   order-1 charge and bound of interval :math:`i`   pe
+:math:`\omega`             ``omega_per_ns``             angular frequency of the order :math:`\ge 2`     rad/ns
+                                                        spectra
+=========================  ===========================  ===============================================  ======
 
 Method
 ------
 1. **Source and direct ring**. Fit a connected polyline to the primary
-   steps. For order 0, :func:`lighthit.direct_ring.direct_ring` integrates
-   the original steps over the solid angle of the glass sphere unless
-   the joint muon already computed the ring and selected the OMs. The
-   ring supplies the all-time order-0 charge for that selection and
-   deposits its arrival times on the same receiver clock as scattering.
-2. **Geometry and support**. In each piece frame clip order 1 to the
-   tabulated u/rho and radii. Require an open cone and
-   :math:`\max_n|\arccos(1/(\beta n))-\arccos(1/n)|\le` cone_rad.
-   Order >=2 intersects the finite radial shell, leaving inner points
-   for lighthit.near_field. The base row requires
-   :math:`|1-\beta|\le` beta_gap and a validated radius bracket.
-3. **Atlas charge**. Take differences of the primitives at the endpoints.
-   A slower physical cone can use the order-1 yield and shape correction,
-   or two order >=2 modes in delta = 1/beta - 1. A negative or nonfinite
-   order-1 correction goes to direct integration. Finite signed RTE terms
-   remain signed, including those of the beta expansion. The modes give
-   :math:`q_0+\delta q_1+\delta^2 q_2`, where the subscripts here denote
-   powers of delta within order >=2.
-4. **Direct charge**. Integrate the remaining spectral cones, batching
-   slow order >=2 tails. For order 1 omit only a bounded tail (below).
-   With the time anchors and threshold zero the time integral supplies
-   the direct order-1 charge too.
-5. **Selected times**. Shift each primitive to match the piece clock at
-   its midpoint. The largest endpoint residual is
-   :math:`|\alpha-\alpha_{\rm row}|(u_h-u_l)/2`. Failed clock or domain
-   tests require the actual segment integral. Order 1 can interpolate
-   between two beta anchors in :math:`1/\beta^2-1`. Order >=2 uses the actual cone and clock
-   for the direct spectrum, by Gauss or Filon quadrature.
-6. **Sum and readout**. Replace provisional charges where the time
-   integral refines them, recompute the active mask and put the sampled
-   spectrum on the global clock for composition with secondaries.
+   steps (:func:`lighthit.muon.primary_polyline.fit_primary_polyline`).
+   Order 0 is the direct ring of the original steps
+   (:func:`lighthit.direct_ring.direct_ring`) unless the joint muon
+   already computed it and selected the OMs. The ring supplies the all-time
+   order-0 charge for the selection and the arrival times on the same
+   receiver clock as scattering.
+2. **Geometry and support** (:func:`piece_frame`). For an OM at
+   :math:`\vec r` and a piece from :math:`\vec r_0` along :math:`\hat a`,
+
+   .. math::
+       z = (\vec r - \vec r_0)\cdot\hat a, \qquad
+       \rho = |\vec r - \vec r_0 - z\hat a|, \qquad
+       u = z - s \in [z - L, z] .
+
+   Order 1 is clipped to the tabulated :math:`u/\rho` and radii
+   (:func:`_first_cut`). An open cone is required and
+   :math:`\max_n|\arccos(1/(\beta n)) - \arccos(1/n)|\le` ``cone_rad``.
+   Order :math:`\ge 2` intersects the finite radial shell
+   :math:`r_{min}^2 \le \rho^2 + u^2 \le r_{max}^2`, that is
+
+   .. math::
+       u \in [-\sqrt{r_{max}^2 - \rho^2},\ -\sqrt{r_{min}^2 - \rho^2}]
+       \cup [\sqrt{r_{min}^2 - \rho^2},\ \sqrt{r_{max}^2 - \rho^2}]
+
+   (:func:`_radial_shell`), leaving the points inside :math:`r_{min}` to
+   :mod:`lighthit.near_field`. The base row needs
+   :math:`|1 - \beta|\le` ``beta_gap`` and a validated radius bracket. The
+   closest-approach time is :math:`t_c = t_{start} + \alpha z - t_{OM}`.
+3. **Atlas charge**. The charge of an interval is the difference of the
+   primitives of the atlas at the two ends, times :math:`c_0'`. A slower
+   physical cone (:func:`_physical`, derivation there) uses either the
+   order-1 yield and shape correction or two modes of order
+   :math:`\ge 2` in :math:`\delta = 1/\beta - 1`,
+   :math:`h_0 + h_1\delta + h_2\delta^2` (:mod:`lighthit.muon.ge2_beta_response`).
+   A negative or non-finite order-1 correction goes to direct integration.
+   Finite signed RTE terms stay signed, including those of the beta
+   expansion.
+4. **Direct charge**. Integrate the remaining spectral cones, batching the
+   slow order :math:`\ge 2` tails (:func:`~lighthit.muon.ge2_beta_response.transport_ge2_tail_batch`).
+   For order 1 omit only a bounded tail (below). With the time anchors and
+   threshold zero the time integral supplies the direct order-1 charge too.
+5. **Selected times**. For the selected OMs the stored profile is shifted to
+   match the piece clock at the midpoint of the interval,
+
+   .. math::
+       t_c' = t_c + (\alpha_{ref} - \alpha)\,\frac{u_l + u_h}{2}, \qquad
+       \text{largest endpoint residual } |\alpha - \alpha_{ref}|\,\frac{u_h - u_l}{2}
+       \le \text{RESIDUAL\_CLOCK\_NS},
+
+   so that the clock :math:`t = t_c - \alpha u` of the piece agrees with the
+   one of the row at the midpoint (:meth:`_Pairs.shift`). Failed clock or
+   domain tests require the actual segment integral. Order 1 can interpolate
+   between two beta anchors in :math:`1/\beta^2 - 1`. Order :math:`\ge 2`
+   uses the actual cone and clock for the direct spectrum, by Gauss or Filon
+   quadrature (:class:`DirectGe2`).
+6. **Sum and readout**. Replace provisional charges where the time integral
+   refines them, recompute the active mask and put the sampled spectrum on
+   the global clock for the composition with secondaries,
+
+   .. math::
+       S^{abs}(\omega) = S(\omega)\, e^{i\omega t_{OM}},
+
+   where :math:`t_{OM}` is the time origin of the OM (the sign follows
+   :func:`lighthit.readout.inverse_bins`: a flash at :math:`t_0` has
+   :math:`U = e^{i\omega t_0}`).
 
 Omitted order 1
 ---------------
-At node b let the finite-ray and infinite-line bounds of track_first_bounds
-majorise the same nonnegative segment response. Multiplication by positive
-spectral weights and summation preserve either inequality. Their smaller
-total is still an upper bound B_j. Sorting by B_j and dropping the longest
-prefix D within budget therefore gives
+At node :math:`b` the finite-ray and infinite-line bounds of
+:mod:`lighthit.muon.track_first_bounds` majorise the same nonnegative
+segment response. Multiplication by positive spectral weights and summation
+preserve either inequality. Their smaller total is still an upper bound
+:math:`B_i`. Sorting by :math:`B_i` and dropping the longest prefix
+:math:`D` within the budget therefore gives
 
 .. math::
-    0\le\sum_{j\in D}q_j\le\sum_{j\in D}B_j\le Q_{\rm budget}.
+    0\le\sum_{i\in D}q_i\le\sum_{i\in D}B_i\le Q_{\rm budget}.
 
-The same inequality bounds any time window of that positive response.
-It is rigorous for the positive spectral quadrature under the glass
-acceptance assumption of track_first_bounds, in exact arithmetic. It
-does not certify continuous wavelength integration, roundoff, atlas
-interpolation, the finite RTE kernel or light beyond the outer radius.
-See docs/muon-primary-transport.md.
+The same inequality bounds any time window of that positive response. It is
+rigorous for the positive spectral quadrature under the glass acceptance
+assumption of ``track_first_bounds``, in exact arithmetic. It does not
+certify continuous wavelength integration, roundoff, atlas interpolation,
+the finite RTE kernel or light beyond the outer radius.
+See ``docs/muon-primary-transport.md``.
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
 from copy import copy
 from dataclasses import dataclass, field
 from pathlib import Path
 from time import perf_counter, process_time
-from typing import Callable, Sequence
+from typing import Callable, Iterator, Sequence
 
 import numpy as np
 from scipy.interpolate import CubicSpline
@@ -110,20 +164,32 @@ from .track_ge2_atlas import DiskTrackGe2Atlas, track_ge2_optics_match
 
 @dataclass(frozen=True)
 class PrimaryLimits:
-    """Limits of the queries, measured in docs/muon-primary-transport.md.
+    """Limits of the queries (``docs/muon-primary-transport.md``, "Primary limits").
 
-    cone_rad bounds the change of the order-1 cone, beta_gap the speed
-    change for the order >=2 atlas. tail_pe bounds the missing charge per
-    OM. margin multiplies the nonnegative score for time selection.
-    fold_residual bounds the largest relative cone interpolation residual
-    over degrees. Frequency agreement uses the pack precision in
-    docs/computation.md, the band fold contract.
+    Every field is a setting of a method, not a measured constant; the
+    measurement that supports each value is named in its comment.
     """
+    #: Largest change of the order-1 cone from beta = 1, rad: the atlas
+    #: holds the cone of beta = 1. At 1e-6 rad the cut leaves out 0 of 35
+    #: fitted chords at 1 TeV and 15 of 33 at 300 GeV (doc above).
     cone_rad: float = 1e-6
+    #: Largest speed change :math:`|1 - \beta|` for the order >= 2 base row,
+    #: from the same measurement: it leaves out 0 and 2 of the chords.
     beta_gap: float = 1e-5
+    #: Budget of the order-1 charge left out per OM, pe. The largest omitted
+    #: bounds of the 1 TeV and 300 GeV samples were 3.98e-7 and 9.71e-7 pe,
+    #: below it.
     tail_pe: float = 1e-6
+    #: Factor on the nonnegative charge score that selects the OMs for time
+    #: profiles. A score short of the final charge by the fraction
+    #: :math:`1 - 1/\text{margin}` (4.76 % for 1.05) still reaches the
+    #: threshold; the charge changes after the selection by the time refinements.
     margin: float = 1.05
+    #: Largest relative residual of the band fold over the degrees (the
+    #: fold of the prepared pack, ``docs/computation.md``, "band fold").
     fold_residual: float = 1e-3
+    #: Agreement of the pack frequencies with the fold, rad/ns: at the
+    #: precision of the pack (``docs/computation.md``, the band fold contract).
     frequency_atol_per_ns: float = 1e-12
 
 
@@ -178,6 +244,16 @@ class _Light:
         if self.progress:
             self.progress(message, values)
 
+    @contextmanager
+    def timed(self, key: str, *, add: bool = False) -> Iterator[None]:
+        """Record the wall time of a block in ``timings[key]`` (added to the old value if ``add``)."""
+        start = perf_counter()
+        try:
+            yield
+        finally:
+            elapsed = perf_counter() - start
+            self.timings[key] = self.timings.get(key, 0.) + elapsed if add else elapsed
+
 
 def transport_universal_primary(
     kernel: TransportKernel, source: SpectralLightElements, first_store: TrackFirstAtlasStore,
@@ -190,7 +266,7 @@ def transport_universal_primary(
     direct_ge2_quadrature: str = "fixed12", first_time_beta_atlas: FirstTimeBetaAtlas | None = None,
     skip_ballistic: bool = False,
 ) -> UniversalPrimaryResult:
-    """Compute primary charges, then time bins on selected OMs only.
+    """Compute primary charges, then time bins on selected OMs only (steps 1-6).
 
     Parameters
     ----------
@@ -216,14 +292,26 @@ def transport_universal_primary(
     ge2_beta_atlas, first_beta_atlas, first_time_beta_atlas : optional
         Two charge corrections and the order-1 time anchors.
     direct_ge2_quadrature : str
-        "fixed12" for individual integrals or "filon" for the route batch.
+        Quadrature of the direct order >=2 integrals: ``"fixed12"`` is a
+        Gauss rule of ``RULE.fixed_order`` = 12 points per panel for each
+        integral (relative error 3.3e-7 against 24 points); ``"filon"`` is
+        the route batch of :meth:`DirectGe2.many`.
+        Measured in ``docs/muon-primary-transport.md``, "Direct rules".
     skip_ballistic : bool
-        The joint route supplies order 0 externally at zero threshold.
+        The joint route supplies order 0 (the direct ring) externally at
+        zero threshold; the order-0 charge is then zero here.
 
     Returns
     -------
     UniversalPrimaryResult
         The three orders, charges, bins, absolute spectrum and work counts.
+
+    Raises
+    ------
+    ValueError
+        For an optical contract of an atlas that differs from the kernel, an
+        invalid budget or margin, a missing primary UID, or ``skip_ballistic``
+        with a nonzero threshold.
 
     Notes
     -----
@@ -233,13 +321,21 @@ def transport_universal_primary(
 
     Example
     -------
+    One 50 m piece and one OM, with stand-in atlases that answer 0.2 pe in
+    order 1 and in order >=2 for every interval (and order 0 left to the
+    joint route): the charges pass through unchanged,
+
+    >>> kernel, muon, first_store, ge2_store = _example_inputs()
+    >>> result = transport_universal_primary(kernel, muon, first_store=first_store,
+    ...                                      ge2_store=ge2_store, skip_ballistic=True)
+    >>> result.charge_orders_pe.tolist(), result.active.tolist()
+    ([[0.0, 0.2, 0.2]], [True])
+
     Order 0 cannot be omitted when it affects OM selection.
 
-    >>> from lighthit.direct_ring import example_kernel, example_step
-    >>> kernel = example_kernel([[10., 0., 0.]])
     >>> from dataclasses import replace
     >>> kernel.config = replace(kernel.config, threshold_pe=1.)
-    >>> transport_universal_primary(kernel, example_step(), first_store=None, ge2_store=None,
+    >>> transport_universal_primary(kernel, muon, first_store=None, ge2_store=None,
     ...                             skip_ballistic=True)
     Traceback (most recent call last):
     ...
@@ -251,34 +347,73 @@ def transport_universal_primary(
     _validate(kernel, requested, budget_pe=tail_budget_pe, margin=selection_margin, skip_ring=skip_ballistic)
     primary = _primary_light(kernel, source, requested, uid=primary_uid, origins_ns=time_origin_ns,
                              progress=progress, skip=skip_ballistic)
-    light, pieces = primary.light, primary.track.pieces
+    light, track = primary.light, primary.track
 
     # 2. For each OM project the pieces, then separate atlas intervals and tails.
-    track = primary.track
     atlas = _needed_modes(requested, track)
-    first = _DirectFirst(kernel, first_store, first_cubature)
-    multiple = DirectGe2(kernel, fallback_pack, quadrature=direct_ge2_quadrature, folded=fallback_fold)
-    paths = _paths_at_receivers(track, atlas, light, kernel=first.full, budget_pe=tail_budget_pe)
+    direct_order1 = _DirectFirst(kernel, first_store, first_cubature)
+    direct_ge2 = DirectGe2(kernel, fallback_pack, quadrature=direct_ge2_quadrature, folded=fallback_fold)
+    paths = _paths_at_receivers(track, atlas, light, kernel=direct_order1.full, budget_pe=tail_budget_pe)
 
     # 3. Accumulate the primitive differences and the available beta corrections.
     slow = _slow_tail(track, atlas.ge2_modes, batch_beta_charge)
-    single = _first_atlas_charge(paths, atlas, light, detector=kernel.detector)
+    order1 = _first_atlas_charge(paths, atlas, light, detector=kernel.detector)
     corrected = _multiple_atlas_charge(paths, atlas, light, track=track, slow=slow)
 
     # 4. Complete the all-time charge on the unsupported intervals.
-    _direct_charge(light, paths, single=single, first=first, multiple=multiple, slow=slow,
-                   corrected=corrected, track=track, cell_m=beta_cell_m, atlas=atlas)
+    _direct_charge(light, paths, order1=order1, direct_order1=direct_order1, direct_ge2=direct_ge2,
+                   slow=slow, corrected=corrected, track=track, cell_m=beta_cell_m, atlas=atlas)
 
     # 5. The charge selects receivers for time profiles and clock refinements.
     compute = _time_selection(light, kernel.config.threshold_pe, selection_margin)
-    _first_profiles(paths, atlas, light, first=first, single=single, compute=compute, pieces=pieces)
-    _multiple_profiles(paths, atlas, light, direct=multiple, compute=compute)
+    _first_profiles(paths, atlas, light, direct_order1=direct_order1, order1=order1, compute=compute,
+                    pieces=track.pieces)
+    _multiple_profiles(paths, atlas, light, direct=direct_ge2, compute=compute)
 
     # 6. Read out the sum on the OM clock and restore the global spectrum.
     _readout(light, compute, kernel=kernel, omega=ge2_store.omega_per_ns)
-    return _result(light, paths, requested=requested, atlas=atlas, direct=multiple, compute=compute,
-                   steps=primary.steps, pieces=len(pieces), margin=selection_margin,
+    return _result(light, paths, requested=requested, atlas=atlas, direct=direct_ge2, compute=compute,
+                   steps=primary.steps, pieces=len(track.pieces), margin=selection_margin,
                    budget_pe=tail_budget_pe, cubature=first_cubature)
+
+
+def _example_inputs() -> tuple:
+    """Synthetic kernel, muon and stand-in atlases of the examples: every interval gives 0.2 pe.
+
+    The muon is one 50 m piece of coefficient :math:`c_0 = 10^8` along
+    :math:`z`, the OM sits at :math:`(10, 0, 25)` m. The stand-in order-1 and
+    order >=2 atlases return 0.2 pe for the charge of every interval and a
+    flat profile for the time.
+    """
+    from types import SimpleNamespace
+    from .track_ge2_atlas import track_ge2_optics_metadata
+    import lighthit as lh
+
+    def efficiency(wavelength_nm):
+        return np.full_like(wavelength_nm, 0.2)
+    efficiency.wavelength_knots_nm = np.array([350., 610.])
+    omega_per_ns = np.linspace(0, 1.2, 65)
+    medium = lh.SpectralMedium([350., 610.], [.05, .05], [0., 0.], [1.35, 1.35], [1.4, 1.4])
+    detector = lh.DetectorArray([[10., 0., 25.]], [[0., 0., -1.]], .05, lambda x: np.ones_like(x), efficiency,
+                                receiver_surface=lh.SphereSurface(.216))
+    kernel = lh.TransportKernel(medium, detector, lh.KernelConfig(omega_per_ns=omega_per_ns, threshold_pe=0.))
+    first_store = SimpleNamespace(
+        radii_m=np.array([3., 300.]), x_edges=np.array([-8.5, 8.5]), metadata={'speed_m_per_ns': .299792458},
+        resident_bytes=0, time_row_loads=0, validate_kernel=lambda kernel: True,
+        query_charge_many=lambda rho_m, **kw: np.full(len(rho_m), 0.2),
+        query_many=lambda rho_m, edges_ns, **kw: (
+            np.full(len(rho_m), 0.2), np.full((len(rho_m), len(edges_ns) - 1), 0.2 / (len(edges_ns) - 1)),
+            np.ones(len(rho_m), bool)))
+    ge2_store = SimpleNamespace(
+        impact_nodes_m=np.array([3.01, 300.]), omega_per_ns=omega_per_ns, metadata=track_ge2_optics_metadata(kernel),
+        resident_bytes=0, full_row_loads=0, query_supported_many=lambda rho, *a, **kw: np.ones(len(rho), bool),
+        segment_charge_many=lambda impact_m, **kw: np.full(len(impact_m), 0.2),
+        segment_many=lambda impact_m, **kw: np.tile(0.2 * np.exp(-omega_per_ns), (len(impact_m), 1)))
+    muon = lh.SpectralLightElements(
+        np.zeros((1, 3)), np.array([[0., 0., 1.]]), np.array([50.]), np.array([1e8]), np.array([-1e8]),
+        np.ones(1), np.zeros(1), np.array([50 / .299792458]), np.zeros(1, int), np.zeros(1, int),
+        cone_model='spectral')
+    return kernel, muon, first_store, ge2_store
 
 
 def subset_kernel(kernel: TransportKernel, ids: Sequence[int] | np.ndarray) -> TransportKernel:
@@ -366,13 +501,12 @@ def _initial_light(kernel, original, atlas, *, origins_ns, progress, begin, cpu)
 
 
 def _ring(kernel, original, light, *, skip):
-    """Keep the full step geometry for order 0, unless already in the joint response."""
-    start = perf_counter()
-    if not skip:
-        require_ring(kernel)
-        light.charge[:, 0], light.bins[:, :, 0], _ = direct_ring(
-            kernel, original, time_origin_ns=light.origins_ns, relative_edges_ns=light.edges_ns)
-    light.timings["ballistic_seconds"] = perf_counter() - start
+    """Order 0 is the direct ring of the full step geometry, unless it is already in the joint response."""
+    with light.timed("ballistic_seconds"):
+        if not skip:
+            require_ring(kernel)
+            light.charge[:, 0], light.bins[:, :, 0], _ = direct_ring(
+                kernel, original, time_origin_ns=light.origins_ns, relative_edges_ns=light.edges_ns)
     light.report("ballistic complete", seconds=light.timings["ballistic_seconds"])
 
 
@@ -388,12 +522,30 @@ class _Track:
 
 
 def _physical(pieces):
-    """The beta modes require the spectral identity -c2 beta^2 = c0."""
+    r"""True for pieces of one particle at one speed: :math:`-c_2\beta^2 = c_0` (the beta modes need it).
+
+    The Frank-Tamm yield of a charge-one particle is
+    :math:`dN/dx \propto 1 - 1/(\beta^2 n^2) = c_0 + c_2/n^2` with
+    :math:`c_0 = K` and :math:`c_2 = -K/\beta^2`, so
+    :math:`-c_2\beta^2 = c_0` holds for one particle of speed :math:`\beta`
+    and fails for merged or rescaled pieces. Compared with the relative
+    tolerance :data:`~lighthit.muon.first_time_beta.PHYSICAL_RTOL`.
+    """
     return np.isclose(-pieces.coefficient2 * pieces.beta**2, pieces.coefficient0, rtol=PHYSICAL_RTOL, atol=0.)
 
 
 def _track_properties(pieces, phases):
-    """Maximum shift of acos(1/(beta n)) from beta one, infinite for any closed cone."""
+    r"""OM-independent properties of each piece (step 2).
+
+    .. math::
+        \alpha = \frac{t_{end} - t_{start}}{L}, \quad c_0' = \frac{c_0}{L}, \quad
+        \Delta\theta = \max_n\left|\arccos\frac{1}{\beta n} - \arccos\frac{1}{n}\right|,
+
+    the clock, the density and the largest shift of the cone from
+    :math:`\beta = 1` over the wavelength nodes (infinite if the cone is
+    closed at any node), plus the flags ``physical`` (:func:`_physical`)
+    and ``relativistic`` :math:`|1 - \beta| \le` ``beta_gap``.
+    """
     product = pieces.beta[:, None] * phases[None, :]
     angles = np.arccos(np.clip(1 / product, -1, 1))
     change = np.max(abs(angles - np.arccos(1 / phases)[None, :]), axis=1)
@@ -405,68 +557,99 @@ def _track_properties(pieces, phases):
 
 def _needed_modes(atlas, track):
     """Read beta rows only if a piece needs the correction and lies above its speed floor."""
-    first, multiple = atlas.first_mode, atlas.ge2_modes
+    first_mode, ge2_modes = atlas.first_mode, atlas.ge2_modes
     beta = track.pieces.beta
-    if first is not None:
-        needs = (beta >= first.metadata["beta_min"]) & np.isfinite(track.cone_rad) & (track.cone_rad > LIMITS.cone_rad)
+    if first_mode is not None:
+        needs = ((beta >= first_mode.metadata["beta_min"]) & np.isfinite(track.cone_rad)
+                 & (track.cone_rad > LIMITS.cone_rad))
         if not needs.any():
-            first = None
-    if multiple is not None:
-        needs = ~track.relativistic & (beta >= multiple.metadata["beta_min"]) & track.physical
+            first_mode = None
+    if ge2_modes is not None:
+        needs = ~track.relativistic & (beta >= ge2_modes.metadata["beta_min"]) & track.physical
         if not needs.any():
-            multiple = None
-    return _Atlases(first=atlas.first, ge2=atlas.ge2, first_mode=first, ge2_modes=multiple, time=atlas.time)
+            ge2_modes = None
+    return _Atlases(first=atlas.first, ge2=atlas.ge2, first_mode=first_mode, ge2_modes=ge2_modes, time=atlas.time)
 
 
 @dataclass(frozen=True)
-class _Intervals:
-    """Piece indices and increasing endpoints in m, either in s or in u."""
+class PieceIntervals:
+    """Intervals of pieces: piece indices and increasing endpoints in m.
+
+    The endpoints are distances ``s`` from the start of the piece, or signed
+    distances ``u = z - s`` in the frame of an OM, as the caller says.
+
+    Attributes
+    ----------
+    index : (M,) int array
+        Piece of each interval.
+    low_m, high_m : (M,) arrays
+        Endpoints, ``low_m <= high_m``.
+    """
     index: np.ndarray
     low_m: np.ndarray
     high_m: np.ndarray
 
-    def __len__(self):
+    def __len__(self) -> int:
         return len(self.index)
+
+    @classmethod
+    def from_rows(cls, rows: Sequence[tuple[int, float, float]]) -> PieceIntervals:
+        """Intervals of the rows ``(piece, low, high)``.
+
+        Example
+        -------
+        >>> len(PieceIntervals.from_rows([(0, 0.25, 0.75), (1, 0.0, 2.0)])), len(PieceIntervals.from_rows([]))
+        (2, 0)
+        """
+        columns = list(zip(*rows)) if rows else ([], [], [])
+        return cls.from_columns(columns)
+
+    @classmethod
+    def from_columns(cls, columns: Sequence) -> PieceIntervals:
+        """Intervals of the three columns ``(piece, low, high)``."""
+        return cls(np.asarray(columns[0], int), np.asarray(columns[1], float), np.asarray(columns[2], float))
 
 
 def _ordered(*groups):
     """Stable piece order preserves the two sides of each cut and the order of summation."""
     index = np.concatenate([part.index for part in groups])
     order = np.argsort(index, kind="stable")
-    return _Intervals(index[order], np.concatenate([part.low_m for part in groups])[order],
-                      np.concatenate([part.high_m for part in groups])[order])
+    return PieceIntervals(index[order], np.concatenate([part.low_m for part in groups])[order],
+                          np.concatenate([part.high_m for part in groups])[order])
 
 
-def split_source(source: SpectralLightElements, parts: _Intervals | list | tuple) -> SpectralLightElements:
-    r"""Cut uniform chords without changing either spectral density (step 2).
+def split_source(source: SpectralLightElements, parts: PieceIntervals) -> SpectralLightElements:
+    r"""Cut uniform chords without changing either spectral density (steps 2-5).
+
+    The piece :math:`i` cut to :math:`[s_1, s_2]` has length :math:`s_2 - s_1`,
+    both coefficients multiplied by :math:`(s_2 - s_1)/L` and the times
+    interpolated linearly at the new ends, :math:`t = t_{start} + (s/L)
+    (t_{end} - t_{start})`, which keeps the emission clock
+    :math:`\alpha` and the density :math:`c_0' = c_0/L`.
 
     Parameters
     ----------
     source : SpectralLightElements
         Fitted pieces.
-    parts : list or tuple or _Intervals
-        Rows (piece, start, stop) or three arrays with those columns.
-        Distances s in m from the piece start.
+    parts : PieceIntervals
+        Intervals of the pieces, in distances ``s`` in m from the piece
+        start.
 
     Returns
     -------
     SpectralLightElements
-        Both coefficients scaled by (stop-start)/L. Times interpolate
-        linearly at the new endpoints, preserving the emission clock.
+        One element per interval, in the order of ``parts``.
 
     Example
     -------
+    The half of a piece keeps half of each coefficient:
+
     >>> from lighthit.muon.primary_polyline import example_track
-    >>> part = split_source(example_track(), [(0, 0.25, 0.75)])
+    >>> part = split_source(example_track(), PieceIntervals.from_rows([(0, 0.25, 0.75)]))
     >>> part.coefficient0.tolist(), part.coefficient2.tolist()
     ([0.5], [-0.5])
     """
-    if isinstance(parts, _Intervals):
-        index, low, high = parts.index, parts.low_m, parts.high_m
-    else:
-        columns = parts if isinstance(parts, tuple) else list(zip(*parts)) if parts else ([], [], [])
-        index = np.asarray(columns[0], int)
-        low, high = np.asarray(columns[1], float), np.asarray(columns[2], float)
+    index, low, high = parts.index, parts.low_m, parts.high_m
     fraction = (high - low) / source.length_m[index]
     duration_ns = source.end_ns[index] - source.start_ns[index]
     return SpectralLightElements(
@@ -516,7 +699,14 @@ def piece_frame(pieces: SpectralLightElements, position_m: np.ndarray) -> PieceF
 
 
 def _orientations(frame, axes, normal, *, rows=slice(None)):
-    """OM normal in the right-handed basis (radial/rho, axis cross radial/rho, axis)."""
+    r"""OM normal :math:`\hat n` in the right-handed basis of the piece (step 2).
+
+    With :math:`\hat e_\rho` the unit transverse vector from the axis to the
+    OM (zero if :math:`\rho = 0`) and :math:`\hat a` the axis, the basis is
+    :math:`(\hat e_\rho,\ \hat a\times\hat e_\rho,\ \hat a)` and the result
+    :math:`(\hat n\cdot\hat e_\rho,\ \hat n\cdot(\hat a\times\hat e_\rho),\
+    \hat n\cdot\hat a)`, shape ``(N, 3)``.
+    """
     radial = frame.radial_m[rows]
     rho = frame.rho_m[rows, None]
     transverse = np.divide(radial, rho, out=np.zeros_like(radial), where=rho > 0)
@@ -540,9 +730,9 @@ class _ChargePairs:
     def __len__(self):
         return len(self.om)
 
-    def parts(self, rows: np.ndarray | slice) -> _Intervals:
+    def parts(self, rows: np.ndarray | slice) -> PieceIntervals:
         """Back to increasing distance along the piece, s = z - u."""
-        return _Intervals(self.index[rows], self.z_m[rows] - self.high_m[rows],
+        return PieceIntervals(self.index[rows], self.z_m[rows] - self.high_m[rows],
                           self.z_m[rows] - self.low_m[rows])
 
 
@@ -557,7 +747,11 @@ class _Pairs(_ChargePairs):
         return _Pairs(**{name: value[rows] for name, value in vars(self).items()})
 
     def shift(self, reference: float) -> np.ndarray:
-        """Match t_c - alpha u at the midpoint of each interval."""
+        r"""Closest time :math:`t_c' = t_c + (\alpha_{ref} - \alpha)(u_l + u_h)/2` (step 5), ns.
+
+    Matches the clock :math:`t_c - \alpha u` of the interval to that of the
+    row, ``reference`` = :math:`\alpha_{ref}`, at the midpoint of the interval.
+    """
         return self.closest_ns + (reference - self.clock_ns_per_m) * (self.low_m + self.high_m) / 2
 
     def query(self, i: int) -> TrackIntegral:
@@ -586,12 +780,20 @@ def _pairs(track, frame, intervals, *, om, normal, closest_ns):
 @dataclass(frozen=True)
 class _FirstCut:
     """Inside in atlas coordinates u, outside in distance s from the start."""
-    inside: _Intervals
-    outside: _Intervals
+    inside: PieceIntervals
+    outside: PieceIntervals
 
 
 def _first_cut(frame, pieces, store, *, cone_rad=None, mode=None):
-    """Intersect [z-L,z] with rho times the order-1 x grid, then test radius and cone."""
+    r"""Intersect :math:`[z - L, z]` with :math:`\rho` times the order-1 :math:`x` grid, then test radius and cone (step 2).
+
+    ``inside`` holds the intervals in the atlas coordinate :math:`u` that the
+    base atlas (or, with ``mode``, the beta mode) answers: :math:`\rho > 0`,
+    :math:`\rho` in the radii of the table, a nonempty overlap and
+    :math:`\Delta\theta \le` ``cone_rad``. ``outside`` holds the ends of the
+    pieces that no table covers, and the whole of the pieces that are not
+    usable, in distance :math:`s` from the start.
+    """
     z, rho, length = frame.z_m, frame.rho_m, pieces.length_m
     low = np.maximum(z - length, store.x_edges[0] * rho)
     high = np.minimum(z, store.x_edges[-1] * rho)
@@ -607,10 +809,10 @@ def _first_cut(frame, pieces, store, *, cone_rad=None, mode=None):
     whole = np.flatnonzero(~usable)
     before = np.flatnonzero(usable & (z - high > 0))
     after = np.flatnonzero(usable & (z - low < length))
-    outside = _ordered(_Intervals(whole, np.zeros(len(whole)), length[whole]),
-                       _Intervals(before, np.zeros(len(before)), (z - high)[before]),
-                       _Intervals(after, (z - low)[after], length[after]))
-    return _FirstCut(_Intervals(inside, low[inside], high[inside]), outside)
+    outside = _ordered(PieceIntervals(whole, np.zeros(len(whole)), length[whole]),
+                       PieceIntervals(before, np.zeros(len(before)), (z - high)[before]),
+                       PieceIntervals(after, (z - low)[after], length[after]))
+    return _FirstCut(PieceIntervals(inside, low[inside], high[inside]), outside)
 
 
 @dataclass(frozen=True)
@@ -665,10 +867,15 @@ def first_coverage(pieces: SpectralLightElements, frame: PieceFrame, phases: np.
 
 
 def _radial_shell(frame, length, window_m, *, om, near_oms):
-    """Intersect [z-L,z] with r_min^2 <= rho^2 + u^2 <= r_max^2.
+    r"""Intersect :math:`[z - L, z]` with :math:`r_{min}^2 \le \rho^2 + u^2 \le r_{max}^2` (step 2).
 
-    Only an overlap of the finite piece with the open inner ball counts
-    as near. A line passing near the OM far beyond the piece is harmless.
+    The shell is :math:`u \in [-\sqrt{r_{max}^2 - \rho^2}, -\sqrt{r_{min}^2 -
+    \rho^2}] \cup [\sqrt{r_{min}^2 - \rho^2}, \sqrt{r_{max}^2 - \rho^2}]`
+    (one interval where :math:`\rho \ge r_{min}`). Only an overlap of the
+    finite piece with the open inner ball counts as near (the OM is then
+    recorded in ``near_oms``). A line passing near the OM far beyond the
+    piece is harmless. A piece on the axis through the inner ball raises
+    ``ValueError``: the near-field solver is separate.
     """
     low, high = window_m
     z, rho = frame.z_m, frame.rho_m
@@ -685,13 +892,26 @@ def _radial_shell(frame, length, window_m, *, om, near_oms):
     plain = np.flatnonzero(candidate & ~split)
     back = np.flatnonzero(split & (np.minimum(top, -inner) > bottom))
     ahead = np.flatnonzero(split & (top > np.maximum(bottom, inner)))
-    return _ordered(_Intervals(plain, bottom[plain], top[plain]),
-                    _Intervals(back, bottom[back], np.minimum(top, -inner)[back]),
-                    _Intervals(ahead, np.maximum(bottom, inner)[ahead], top[ahead]))
+    return _ordered(PieceIntervals(plain, bottom[plain], top[plain]),
+                    PieceIntervals(back, bottom[back], np.minimum(top, -inner)[back]),
+                    PieceIntervals(ahead, np.maximum(bottom, inner)[ahead], top[ahead]))
 
 
 def _omitted(bounds, budget_pe):
-    """Longest increasing-bound prefix whose cumulative upper bound fits the OM budget."""
+    r"""Mask of the longest increasing-bound prefix whose cumulative upper bound fits the budget.
+
+    Sorting the bounds :math:`B_i` ascending, the pieces :math:`i \in D` with
+    :math:`\sum_{i \in D} B_i \le Q_{budget}` (the prefix sums stay below
+    the budget).
+
+    Example
+    -------
+    Bounds 0.4, 0.1, 0.3 and budget 0.5: ascending 0.1, 0.3 (sum 0.4), then
+    0.4 would give 0.8,
+
+    >>> _omitted(np.array([0.4, 0.1, 0.3]), 0.5).tolist()
+    [False, True, True]
+    """
     ranked = np.argsort(bounds)
     omit = np.zeros(len(bounds), bool)
     omit[ranked[np.cumsum(bounds[ranked]) <= budget_pe]] = True
@@ -725,41 +945,50 @@ def _supported(store, pairs, mask, *, charge_only):
     return mask
 
 
+def _order1_tail(part, position, area_m2, *, kernel, budget_pe):
+    """Bound the order 1 of the intervals outside the atlas and omit the longest prefix in budget.
+
+    Returns the sum of the omitted bounds (pe) and the intervals kept, or
+    ``None`` if all are omitted (:func:`_omitted`).
+    """
+    bounds, _ = combined_first_scattering_segment_bounds(kernel, part, position, effective_area_m2=area_m2)
+    omit = _omitted(bounds, budget_pe)
+    return float(bounds[omit].sum()), (None if omit.all() else part.subset(~omit))
+
+
 def _paths_at_receivers(track, atlas, light, *, kernel, budget_pe):
     """Step 2. Geometry is vectorised over pieces, atlas queries over all receivers."""
-    start = perf_counter()
-    window = atlas.ge2.metadata.get("radius_window_m", kernel.config.radial_range_m)
-    detector = kernel.detector
-    pieces = track.pieces
-    first, multiple, tails = [], [], []
-    bounds_pe = np.zeros(len(light.origins_ns))
-    near_oms = set()
-    for om, position in enumerate(detector.positions_m):
-        frame = piece_frame(pieces, position)
-        normal = _orientations(frame, pieces.direction, detector.orientations[om])
-        closest = pieces.start_ns + frame.z_m * track.clock_ns_per_m - light.origins_ns[om]
-        cut = _first_cut(frame, pieces, atlas.first, cone_rad=track.cone_rad)
-        shell = _radial_shell(frame, pieces.length_m, window, om=om, near_oms=near_oms)
-        first.append(_pairs(track, frame, cut.inside, om=om, normal=normal, closest_ns=closest))
-        multiple.append(_pairs(track, frame, shell, om=om, normal=normal, closest_ns=closest))
-        if len(cut.outside):
-            part = split_source(pieces, cut.outside)
-            bounds, _ = combined_first_scattering_segment_bounds(
-                kernel, part, position, effective_area_m2=float(detector.effective_area_m2[om]))
-            omit = _omitted(bounds, budget_pe)
-            bounds_pe[om] = float(bounds[omit].sum())
-            if not omit.all():
-                tails.append(_Segments(om, part.subset(~omit)))
-    pairs = _join(multiple)
-    radii = atlas.ge2.impact_nodes_m
-    accepted = (radii[0] <= pairs.rho_m) & (pairs.rho_m <= radii[-1]) & track.relativistic[pairs.index]
-    if accepted.any():
-        accepted = _supported(atlas.ge2, pairs, accepted, charge_only=True)
-    paths = _Paths(first=_join(first), remainder=tails, multiple=pairs.take(accepted),
-                   fallback=pairs.take(~accepted), bounds_pe=bounds_pe, near_oms=near_oms,
-                   minimum_m=float(window[0]))
-    light.timings["geometry_bounds_seconds"] = perf_counter() - start
-    return paths
+    with light.timed("geometry_bounds_seconds"):
+        window = atlas.ge2.metadata.get("radius_window_m", kernel.config.radial_range_m)
+        detector = kernel.detector
+        pieces = track.pieces
+        order1_pairs, ge2_pairs, tails = [], [], []
+        bounds_pe = np.zeros(len(light.origins_ns))
+        near_oms = set()
+        for om, position in enumerate(detector.positions_m):
+            # z, rho of the OM in the frame of every piece; t_c = t_start + alpha z - t_OM
+            frame = piece_frame(pieces, position)
+            normal = _orientations(frame, pieces.direction, detector.orientations[om])
+            closest = pieces.start_ns + frame.z_m * track.clock_ns_per_m - light.origins_ns[om]
+            cut = _first_cut(frame, pieces, atlas.first, cone_rad=track.cone_rad)
+            shell = _radial_shell(frame, pieces.length_m, window, om=om, near_oms=near_oms)
+            order1_pairs.append(_pairs(track, frame, cut.inside, om=om, normal=normal, closest_ns=closest))
+            ge2_pairs.append(_pairs(track, frame, shell, om=om, normal=normal, closest_ns=closest))
+            if len(cut.outside):
+                omitted_pe, kept = _order1_tail(
+                    split_source(pieces, cut.outside), position, float(detector.effective_area_m2[om]),
+                    kernel=kernel, budget_pe=budget_pe)
+                bounds_pe[om] = omitted_pe
+                if kept is not None:
+                    tails.append(_Segments(om, kept))
+        pairs = _join(ge2_pairs)
+        radii = atlas.ge2.impact_nodes_m
+        accepted = (radii[0] <= pairs.rho_m) & (pairs.rho_m <= radii[-1]) & track.relativistic[pairs.index]
+        if accepted.any():
+            accepted = _supported(atlas.ge2, pairs, accepted, charge_only=True)
+        return _Paths(first=_join(order1_pairs), remainder=tails, multiple=pairs.take(accepted),
+                      fallback=pairs.take(~accepted), bounds_pe=bounds_pe, near_oms=near_oms,
+                      minimum_m=float(window[0]))
 
 
 @dataclass
@@ -796,38 +1025,36 @@ def _first_modes(segments, atlas, detector, direct):
 
 def _first_atlas_charge(paths, atlas, light, *, detector):
     """Step 3. Add base rows and nonnegative finite shape reconstructions."""
-    start = perf_counter()
-    single = _FirstCharge([], np.zeros(len(light.charge)))
+    order1 = _FirstCharge([], np.zeros(len(light.charge)))
     blocks = []
-    if atlas.first_mode is None:
-        single.direct.extend(paths.remainder)
-    else:
-        blocks = _first_modes(paths.remainder, atlas, detector, direct=single.direct)
-    light.timings["q1_beta_partition_seconds"] = perf_counter() - start
-    start = perf_counter()
-    if len(paths.first):
-        np.add.at(light.charge[:, 1], paths.first.om, _first_charge(atlas.first, paths.first))
-    accepted = failed = 0
-    if any(map(len, blocks)):
-        pairs = _join(blocks)
-        values = atlas.first_mode.query_charge_many(
-            rho=pairs.rho_m, look=pairs.normal, lo=pairs.low_m, hi=pairs.high_m, beta=pairs.beta,
-            coefficient0_per_m=pairs.density)
-        valid = np.isfinite(values) & (values >= 0)
-        accepted, failed = int(valid.sum()), int((~valid).sum())
-        np.add.at(light.charge[:, 1], pairs.om[valid], values[valid])
-        np.add.at(single.outside_pe, pairs.om[valid], values[valid])
-        # Append refused intervals after the geometrical remainders.
-        offset = 0
-        for segment, block in zip(paths.remainder, blocks):
-            bad = ~valid[offset:offset + len(block)]
-            offset += len(block)
-            if bad.any():
-                single.direct.append(_Segments(segment.om, split_source(segment.source, block.parts(bad))))
-    light.counts.update(q1_beta_charge_pairs=accepted, q1_beta_failed_pairs=failed,
-                        q1_direct_charge_oms=len(single.direct))
-    light.timings["atlas_charge_seconds"] = perf_counter() - start
-    return single
+    with light.timed("q1_beta_partition_seconds"):
+        if atlas.first_mode is None:
+            order1.direct.extend(paths.remainder)
+        else:
+            blocks = _first_modes(paths.remainder, atlas, detector, direct=order1.direct)
+    with light.timed("atlas_charge_seconds"):
+        if len(paths.first):
+            np.add.at(light.charge[:, 1], paths.first.om, _first_charge(atlas.first, paths.first))
+        accepted = failed = 0
+        if any(map(len, blocks)):
+            pairs = _join(blocks)
+            values = atlas.first_mode.query_charge_many(
+                rho=pairs.rho_m, look=pairs.normal, lo=pairs.low_m, hi=pairs.high_m, beta=pairs.beta,
+                coefficient0_per_m=pairs.density)
+            valid = np.isfinite(values) & (values >= 0)
+            accepted, failed = int(valid.sum()), int((~valid).sum())
+            np.add.at(light.charge[:, 1], pairs.om[valid], values[valid])
+            np.add.at(order1.outside_pe, pairs.om[valid], values[valid])
+            # Append refused intervals after the geometrical remainders.
+            offset = 0
+            for segment, block in zip(paths.remainder, blocks):
+                bad = ~valid[offset:offset + len(block)]
+                offset += len(block)
+                if bad.any():
+                    order1.direct.append(_Segments(segment.om, split_source(segment.source, block.parts(bad))))
+        light.counts.update(q1_beta_charge_pairs=accepted, q1_beta_failed_pairs=failed,
+                            q1_direct_charge_oms=len(order1.direct))
+    return order1
 
 
 def _slow_tail(track, modes, enabled):
@@ -839,7 +1066,13 @@ def _slow_tail(track, modes, enabled):
 
 
 def _multiple_charge(atlas, pairs):
-    """Evaluate the same primitive difference for screening and later replacement."""
+    """Evaluate the same primitive difference for screening and later replacement.
+
+    The order >=2 atlas integrates along the flight, where ``s`` grows and
+    ``u = z - s`` falls, so the start of an interval is ``u_high`` and its end
+    ``u_low``. Its look is the OM normal reversed (:class:`_Pairs`; the same
+    convention as :attr:`lighthit.prompt.PromptOMs.looks`).
+    """
     if atlas.ge2_modes is None:
         return atlas.ge2.segment_charge_many(
             impact_m=pairs.rho_m, look=-pairs.normal, u_start_m=pairs.high_m, u_end_m=pairs.low_m,
@@ -856,32 +1089,31 @@ def _multiple_atlas_charge(paths, atlas, light, *, track, slow):
     even in the base or direct solver. Only nonfinite beta results fail.
     Charge coverage is recorded by (OM, piece), including split pieces.
     """
-    start = perf_counter()
-    if len(paths.multiple):
-        np.add.at(light.charge[:, 2], paths.multiple.om, _multiple_charge(atlas, paths.multiple))
     rest = paths.fallback
     corrected = np.zeros(len(rest), bool)
     mass = np.zeros(len(light.charge))
     negative_count = failed = count = 0
-    if atlas.ge2_modes is not None and len(rest):
-        candidate = track.physical[rest.index] & ~slow[rest.index]
-        candidate[candidate] = atlas.ge2_modes.supports_many(
-            rho=rest.rho_m[candidate], beta=rest.beta[candidate],
-            a=rest.high_m[candidate], b=rest.low_m[candidate])
-        if candidate.any():
-            pairs = rest.take(candidate)
-            values = _multiple_charge(atlas, pairs)
-            valid = np.isfinite(values)
-            negative = valid & (values < 0)
-            negative_count, failed = int(negative.sum()), int((~valid).sum())
-            np.add.at(mass, pairs.om[negative], abs(values[negative]))
-            np.add.at(light.charge[:, 2], pairs.om[valid], values[valid])
-            codes = rest.om * len(track.pieces) + rest.index
-            charged = np.unique(codes[candidate][valid])
-            corrected, count = np.isin(codes, charged), len(charged)
-    light.counts.update(ge2_beta_charge_pairs=count, ge2_beta_negative_reconstructions=negative_count,
-                        ge2_beta_negative_pair_mass_pe=mass.tolist(), ge2_beta_nonfinite_fallbacks=failed)
-    light.timings["atlas_charge_seconds"] += perf_counter() - start
+    with light.timed("atlas_charge_seconds", add=True):
+        if len(paths.multiple):
+            np.add.at(light.charge[:, 2], paths.multiple.om, _multiple_charge(atlas, paths.multiple))
+        if atlas.ge2_modes is not None and len(rest):
+            candidate = track.physical[rest.index] & ~slow[rest.index]
+            candidate[candidate] = atlas.ge2_modes.supports_many(
+                rho=rest.rho_m[candidate], beta=rest.beta[candidate],
+                a=rest.high_m[candidate], b=rest.low_m[candidate])
+            if candidate.any():
+                pairs = rest.take(candidate)
+                values = _multiple_charge(atlas, pairs)
+                valid = np.isfinite(values)
+                negative = valid & (values < 0)
+                negative_count, failed = int(negative.sum()), int((~valid).sum())
+                np.add.at(mass, pairs.om[negative], abs(values[negative]))
+                np.add.at(light.charge[:, 2], pairs.om[valid], values[valid])
+                codes = rest.om * len(track.pieces) + rest.index
+                charged = np.unique(codes[candidate][valid])
+                corrected, count = np.isin(codes, charged), len(charged)
+        light.counts.update(ge2_beta_charge_pairs=count, ge2_beta_negative_reconstructions=negative_count,
+                            ge2_beta_negative_pair_mass_pe=mass.tolist(), ge2_beta_nonfinite_fallbacks=failed)
     light.report("charge atlas pass", q1_pairs=len(paths.first), ge2_pairs=len(paths.multiple),
                  q1_fallback_oms=len(paths.remainder), ge2_fallback_pairs=len(rest))
     return corrected
@@ -922,7 +1154,7 @@ class _DirectFirst:
             if selected.any():
                 yield _SegmentsAtOM(subset_kernel(kernel, [om]), part.subset(selected))
 
-    def _charge(self, segment):
+    def charge(self, segment):
         """Stationary integral on the two disjoint wavelength-rule groups."""
         total = 0.
         for group in self._groups(segment.om, segment.source, False):
@@ -930,7 +1162,7 @@ class _DirectFirst:
             total += charge[0]
         return total
 
-    def _profile(self, om, part, light):
+    def profile(self, om, part, light):
         """Time integral of all refused intervals at one OM, using its own origin."""
         result = _Profile(0., np.zeros(len(light.edges_ns) - 1))
         for group in self._groups(om, part, True):
@@ -948,7 +1180,7 @@ class _SegmentsAtOM:
     source: SpectralLightElements
 
 
-def _direct_charge(light, paths, *, single, first, multiple, slow, corrected, track, cell_m, atlas):
+def _direct_charge(light, paths, *, order1, direct_order1, direct_ge2, slow, corrected, track, cell_m, atlas):
     """Step 4. Integrate only terms with no atlas charge or later joint integral.
 
     Only the stationary slow tail is batched. On a few selected receivers
@@ -956,28 +1188,28 @@ def _direct_charge(light, paths, *, single, first, multiple, slow, corrected, tr
     batch has threshold zero and the time pass already integrates the
     same order-1 charge, so those explicit pieces are deferred.
     """
-    start = perf_counter()
-    kernel = multiple.kernel
-    single.deferred = atlas.time is not None and kernel.config.threshold_pe == 0
-    if not single.deferred:
-        for i, segment in enumerate(single.direct):
-            charge = first._charge(segment)
-            light.charge[segment.om, 1] += charge
-            single.outside_pe[segment.om] += charge
-            light.report("q1 fallback", done=i + 1, total=len(single.direct))
-    rest = paths.fallback
-    rows = np.flatnonzero(~slow[rest.index] & ~corrected)
-    for i in rows:
-        light.charge[rest.om[i], 2] += multiple(**_arguments(rest.query(i)), full=False)[0].real
-    metadata = None
-    if slow.any():
-        batch = ge2_beta_response.transport_ge2_tail_batch(
-            kernel, track.pieces.subset(slow), multiple.directory, cell_m=cell_m, time_origin_ns=light.origins_ns)
-        light.charge[:, 2] += batch.charge_pe
-        metadata = batch.metadata
-    light.counts.update(ge2_direct_charge_pairs=len(rows), beta_charge_batch=metadata,
-                        q1_charge_deferred_to_time=single.deferred)
-    light.timings["fallback_charge_seconds"] = perf_counter() - start
+    with light.timed("fallback_charge_seconds"):
+        kernel = direct_ge2.kernel
+        order1.deferred = atlas.time is not None and kernel.config.threshold_pe == 0
+        if not order1.deferred:
+            for i, segment in enumerate(order1.direct):
+                charge = direct_order1.charge(segment)
+                light.charge[segment.om, 1] += charge
+                order1.outside_pe[segment.om] += charge
+                light.report("q1 fallback", done=i + 1, total=len(order1.direct))
+        rest = paths.fallback
+        rows = np.flatnonzero(~slow[rest.index] & ~corrected)
+        for i in rows:
+            light.charge[rest.om[i], 2] += direct_ge2(**_arguments(rest.query(i)), full=False)[0].real
+        metadata = None
+        if slow.any():
+            batch = ge2_beta_response.transport_ge2_tail_batch(
+                kernel, track.pieces.subset(slow), direct_ge2.directory, cell_m=cell_m,
+                time_origin_ns=light.origins_ns)
+            light.charge[:, 2] += batch.charge_pe
+            metadata = batch.metadata
+        light.counts.update(ge2_direct_charge_pairs=len(rows), beta_charge_batch=metadata,
+                            q1_charge_deferred_to_time=order1.deferred)
 
 
 def _time_selection(light, threshold_pe, margin):
@@ -988,13 +1220,18 @@ def _time_selection(light, threshold_pe, margin):
     return compute
 
 
-def _first_profiles(paths, atlas, light, *, first, single, compute, pieces):
-    """Step 5a. First cover the tails by time anchors and direct integration, then the base rows."""
-    start = perf_counter()
-    light.profile_start = start
+def _tail_profiles(paths, atlas, light, *, direct_order1, order1, compute):
+    """Order-1 time profiles of the tails outside the base atlas, on the selected OMs.
+
+    The time anchors answer what they support; the leftover intervals are
+    integrated directly. The charge of a tail that the atlas charge did not
+    cover is refined by the time integral. Returns the number of OMs
+    integrated directly, the number of pieces the anchors answered and the
+    refinement of the charge per OM (pe).
+    """
     refinement = np.zeros(len(compute))
     direct_count = cached_count = 0
-    detector = first.full.detector
+    detector = direct_order1.full.detector
     for segment in paths.remainder:
         om, part = segment.om, segment.source
         if not compute[om]:
@@ -1003,31 +1240,45 @@ def _first_profiles(paths, atlas, light, *, first, single, compute, pieces):
         cached = 0
         if atlas.time is not None:
             charge, bins, leftover, cached = first_time_beta.supported_time_part(
-                first.full, part, position=detector.positions_m[om], normal=detector.orientations[om],
+                direct_order1.full, part, position=detector.positions_m[om], normal=detector.orientations[om],
                 origin=float(light.origins_ns[om]), edges=light.edges_ns, atlas=atlas.time)
             cached_count += cached
-            part = split_source(part, leftover) if len(leftover[0]) else None
+            part = split_source(part, PieceIntervals.from_columns(leftover)) if len(leftover[0]) else None
         if part is not None:
-            profile = first._profile(om, part, light)
+            profile = direct_order1.profile(om, part, light)
             charge += profile.charge_pe
             bins += profile.bins_pe
             direct_count += 1
-        if atlas.first_mode is not None or cached or single.deferred:
-            refinement[om] = charge - single.outside_pe[om]
+        if atlas.first_mode is not None or cached or order1.deferred:
+            refinement[om] = charge - order1.outside_pe[om]
             light.charge[om, 1] += refinement[om]
         light.bins[om, :, 1] += bins
-    light.timings["q1_direct_time_seconds"] = perf_counter() - start
-    start = perf_counter()
-    pairs = paths.first.take(compute[paths.first.om])
-    light.counts.update(q1_fallback_time_oms=direct_count, q1_time_beta_cached_pieces=cached_count,
-                        q1_beta_selected_charge_refinement_pe=refinement.tolist(), q1_time_fallback_pairs=0)
-    if len(pairs):
-        _first_row_times(pairs, atlas, light, first=first, pieces=pieces)
-    light.timings["q1_atlas_time_seconds"] = perf_counter() - start
+    return direct_count, cached_count, refinement
 
 
-def _first_row_times(pairs, atlas, light, *, first, pieces):
-    """Align row clocks at the midpoint and replace failed profiles by exact segments."""
+def _first_profiles(paths, atlas, light, *, direct_order1, order1, compute, pieces):
+    """Step 5a. First cover the tails by time anchors and direct integration, then the base rows."""
+    light.profile_start = perf_counter()
+    with light.timed("q1_direct_time_seconds"):
+        direct_count, cached_count, refinement = _tail_profiles(
+            paths, atlas, light, direct_order1=direct_order1, order1=order1, compute=compute)
+    with light.timed("q1_atlas_time_seconds"):
+        pairs = paths.first.take(compute[paths.first.om])
+        light.counts.update(q1_fallback_time_oms=direct_count, q1_time_beta_cached_pieces=cached_count,
+                            q1_beta_selected_charge_refinement_pe=refinement.tolist(), q1_time_fallback_pairs=0)
+        if len(pairs):
+            _first_row_times(pairs, atlas, light, direct_order1=direct_order1, pieces=pieces)
+
+
+def _first_row_times(pairs, atlas, light, *, direct_order1, pieces):
+    r"""Order-1 time profiles of the base rows, with clocks aligned at the midpoint (step 5).
+
+    The row clock is ``base`` = :math:`1/v` of the table, or :math:`1/(\beta
+    c)` with the beta anchors. A pair whose largest endpoint residual
+    :math:`|\alpha - \alpha_{ref}|(u_h - u_l)/2` exceeds
+    :data:`~lighthit.muon.first_time_beta.RESIDUAL_CLOCK_NS`, and a pair the
+    table refuses, is integrated as an exact segment, one call per OM.
+    """
     base = 1 / atlas.first.metadata["speed_m_per_ns"]
     reference = 1 / (pairs.beta * C_VACUUM_M_PER_NS) if atlas.time is not None else base
     residual = abs(pairs.clock_ns_per_m - reference) * (pairs.high_m - pairs.low_m) / 2
@@ -1058,7 +1309,7 @@ def _first_row_times(pairs, atlas, light, *, first, pieces):
     for om in np.unique(failed.om):
         block = failed.take(failed.om == om)
         part = split_source(pieces, block.parts(slice(None)))
-        profile = first._profile(om, part, light)
+        profile = direct_order1.profile(om, part, light)
         light.charge[om, 1] += profile.charge_pe - _first_charge(atlas.first, block).sum()
         light.bins[om, :, 1] += profile.bins_pe
 
@@ -1070,7 +1321,15 @@ def _arguments(query):
 
 
 def _multiple_profiles(paths, atlas, light, *, direct, compute):
-    """Step 5b. Query spectra, then integrate guards before ordinary fallback pairs."""
+    r"""Step 5b. Order :math:`\ge 2` spectra of the selected OMs.
+
+    The atlas answers :math:`S(\omega)` for the intervals whose clock agrees
+    with the row to :data:`~lighthit.muon.first_time_beta.RESIDUAL_CLOCK_NS`
+    (:meth:`_Pairs.shift` gives the closest time); the other intervals
+    ("guards") and the ordinary fallback pairs are integrated by
+    :class:`DirectGe2`. A guard replaces the charge the atlas gave before:
+    :math:`q \mathrel{+}= \mathrm{Re}\,S_{direct}(0) - q_{atlas}`.
+    """
     start = perf_counter()
     pairs = paths.multiple.take(compute[paths.multiple.om])
     reference = float(atlas.ge2.metadata["clock_ns_per_m"])
@@ -1127,23 +1386,44 @@ def _direct_spectra(pairs, direct, light, *, previous=None):
 
 def _readout(light, compute, *, kernel, omega):
     """Spline the summed spectrum to the readout grid and integrate relative time bins."""
-    start = perf_counter()
-    grid = getattr(kernel.config, "readout_omega_per_ns", None)
-    grid = omega if grid is None else np.asarray(grid)
-    if compute.any():
-        values = CubicSpline(omega, light.spectra[compute].T, axis=0)(grid)
-        light.bins[compute, :, 2] = inverse_bins(grid, values, light.edges_ns)
-    light.bins[~compute, :, 1:] = 0
-    light.timings["ge2_readout_seconds"] = perf_counter() - start
+    with light.timed("ge2_readout_seconds"):
+        grid = getattr(kernel.config, "readout_omega_per_ns", None)
+        grid = omega if grid is None else np.asarray(grid)
+        if compute.any():
+            values = CubicSpline(omega, light.spectra[compute].T, axis=0)(grid)
+            light.bins[compute, :, 2] = inverse_bins(grid, values, light.edges_ns)
+        light.bins[~compute, :, 1:] = 0
     light.timings["atlas_time_and_fallback_seconds"] = perf_counter() - light.profile_start
 
 
-def _result(light, paths, *, requested, atlas, direct, compute, steps, pieces, margin, budget_pe, cubature):
-    """Step 6. Report the refined charges and change from relative to absolute time."""
-    active = np.maximum(light.charge, 0).sum(1) >= direct.kernel.config.threshold_pe
+def _active_mask(charge_orders_pe, threshold_pe):
+    """OMs whose summed nonnegative charge over the three orders reaches the threshold."""
+    return np.maximum(charge_orders_pe, 0).sum(1) >= threshold_pe
+
+
+def _absolute_spectrum(spectra, omega_per_ns, origins_ns):
+    r""":math:`S^{abs}(\omega) = S(\omega)\,e^{i\omega t_{OM}}`, shape ``(F, N)`` (step 6).
+
+    ``spectra`` is ``(N, F)`` relative to the time origin of each OM.
+
+    Example
+    -------
+    A flash at the origin of the OM, :math:`S = 1`, arrives at
+    :math:`t_{OM} = 5` ns:
+
+    >>> omega = np.array([0.0, 0.3])
+    >>> absolute = _absolute_spectrum(np.ones((1, 2), complex), omega, np.array([5.0]))
+    >>> bool(np.allclose(absolute[:, 0], np.exp(1j * omega * 5.0)))
+    True
+    """
+    return spectra.T * np.exp(1j * omega_per_ns[:, None] * origins_ns[None, :])
+
+
+def _metadata(light, paths, *, requested, atlas, direct, compute, active, steps, pieces, margin, budget_pe, cubature):
+    """The record of the work: counts, timings, settings and the limits of the answer."""
     resident = sum(table.resident_bytes for table in
                    (requested.first, requested.ge2, requested.ge2_modes, requested.first_mode) if table is not None)
-    metadata = dict(
+    return dict(
         primary_only=True, computed_orders=[0, 1, ">=2"], secondaries_computed=False,
         source_steps=steps, source_pieces=pieces, modules=len(active), active=int(active.sum()),
         time_computed_mask=compute.tolist(), timings=light.timings, elapsed_seconds=perf_counter() - light.begin,
@@ -1164,7 +1444,15 @@ def _result(light, paths, *, requested, atlas, direct, compute, steps, pieces, m
         limits=[">=2 inherits finite radial window and original RTE spectral/angular errors",
                 "atlas interpolation is validated numerically, not a certified transport error bound",
                 "time profiles outside the computed mask are not evaluated"])
-    absolute = light.spectra.T * np.exp(1j * atlas.ge2.omega_per_ns[:, None] * light.origins_ns[None, :])
+
+
+def _result(light, paths, *, requested, atlas, direct, compute, steps, pieces, margin, budget_pe, cubature):
+    """Step 6. Report the refined charges and change from relative to absolute time."""
+    active = _active_mask(light.charge, direct.kernel.config.threshold_pe)
+    metadata = _metadata(light, paths, requested=requested, atlas=atlas, direct=direct, compute=compute,
+                         active=active, steps=steps, pieces=pieces, margin=margin, budget_pe=budget_pe,
+                         cubature=cubature)
+    absolute = _absolute_spectrum(light.spectra, atlas.ge2.omega_per_ns, light.origins_ns)
     return UniversalPrimaryResult(charge_orders_pe=light.charge, bins_orders_pe=light.bins,
                                   time_origin_ns=light.origins_ns, relative_time_edges_ns=light.edges_ns,
                                   active=active, metadata=metadata, spectrum_ge2_pe=absolute)
@@ -1328,6 +1616,16 @@ class DirectGe2:
                  density: float, closest: float, full: bool) -> np.ndarray:
         r"""Direct spectrum or charge of one interval (steps 4-5).
 
+        .. math::
+            S(\omega) = c_0'\, e^{i\omega t_c} \sum_k w_k\, g(u_k)\,
+            e^{-i\omega\alpha u_k},
+
+        with the Gauss points :math:`u_k` and weights :math:`w_k` of the
+        interval :math:`[lo, hi]` (:func:`~lighthit.muon.filon_ge2.gauss_points`)
+        and :math:`g(u)` the point evaluator of the cone at the actual
+        :math:`\beta`; it includes the flight, so the extra phase is
+        :math:`e^{i\omega(t_c - \alpha u)}`.
+
         Parameters
         ----------
         rho, look, beta, clock : float, (3,) array, float, float
@@ -1340,8 +1638,8 @@ class DirectGe2:
         Returns
         -------
         (F,) or (1,) array
-            Complex pe. The point evaluator includes flight, so the extra
-            phase is exp(i omega (closest - u clock)).
+            Complex pe, :math:`S(\omega)` for all frequencies, or its
+            zero-frequency value (the charge) alone.
 
         Example
         -------

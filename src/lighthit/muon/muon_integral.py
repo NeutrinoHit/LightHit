@@ -17,16 +17,30 @@ As in :mod:`lighthit.prompt`:
 =========================  ===================================  ==========
 symbol                     name in the code                     unit
 =========================  ===================================  ==========
-:math:`b,\ B`              wavelength node, their number        1
-:math:`n_b`                phase index at node :math:`b`        1
-:math:`\mu_{s,b}`          scattering at node :math:`b`         1/m
-:math:`s_{0,b},\ s_{2,b}`  ``s0w``, ``s2w`` of                  1/nm
-                           :func:`lighthit.prompt.spectral_tables`
-:math:`\beta_e`            velocity of element :math:`e`        1
-:math:`E_b`                elements with :math:`\beta_e n_b>1`  --
+:math:`b,\ B`              ``b``, ``len(n_phase_b)``:           1
+                           wavelength node, their number
+:math:`n_b`                ``n_phase``: phase index at node     1
+                           :math:`b`
+:math:`\mu_{s,b}`          ``tables["mus"]``: scattering at     1/m
+                           node :math:`b`
+:math:`s_{0,b},\ s_{2,b}`  ``tables["s0w"]``, ``["s2w"]``:      1/nm
+                           :math:`w_b\eta_b/\lambda_b^2` and
+                           :math:`w_b\eta_b/(\lambda_b^2 n_b^2)`
+                           (quadrature weight, OM efficiency;
+                           :func:`lighthit.prompt.spectral_tables`)
+:math:`\beta_e`            ``elements.beta``: velocity of       1
+                           element :math:`e`
+:math:`E_b`                ``elements_with_open_cone``:         --
+                           elements with :math:`\beta_e n_b>1`
 :math:`q_{1,b},\ h_{1,b}`  order 1 and its time bins of the     pe
                            elements :math:`E_b` at node
                            :math:`b`
+:math:`\alpha_\ell`        ``alpha``: Legendre coefficients     1
+                           of the OM acceptance
+:math:`\hat l_j`           ``looks``: look of OM :math:`j`,     1
+                           the inward normal :math:`-` its
+                           ``orientation``
+:math:`A_j`                ``areas_m2``: collection area        m\ :sup:`2`
 :math:`\epsilon`           ``batch_charge_tolerance_pe``        pe
 =========================  ===================================  ==========
 
@@ -61,7 +75,7 @@ earlier calls stored on the kernel (``docs/known-issues.md``). Docs:
 """
 from __future__ import annotations
 
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from time import perf_counter
 from typing import TYPE_CHECKING, NamedTuple
 
@@ -73,7 +87,7 @@ if TYPE_CHECKING:
     from ..prompt import PromptConfig
     from ..transport import TransportKernel
 
-__all__ = ["Order1Integrals", "order1_integrals"]
+__all__ = ["Order1Integrals", "order1_integrals", "node_is_dark", "elements_with_open_cone"]
 
 
 class Order1Integrals(NamedTuple):
@@ -92,6 +106,110 @@ class Order1Integrals(NamedTuple):
     charge_pe: np.ndarray
     bins_pe: np.ndarray
     metadata: dict
+
+
+@dataclass(frozen=True)
+class KernelOptics:
+    """Optics, OMs and bins of a kernel as :func:`lighthit.prompt.order1` takes them (step 1).
+
+    Attributes
+    ----------
+    tables : dict
+        :func:`lighthit.prompt.spectral_tables`.
+    polynomial : (K,) array
+        :func:`lighthit.prompt.acceptance_polynomial` of ``alpha``.
+    positions_m : (J, 3) array
+        OM centres, m.
+    looks : (J, 3) array
+        Looks: the inward normals, the negative of ``detector.orientations``
+        (which point outward).
+    areas_m2 : (J,) array
+        Collection areas.
+    origins_ns : (J,) array
+        Clock origin of every OM, ns.
+    edges_ns : (E,) array
+        Time bin edges relative to the origins, ns.
+    """
+    tables: dict
+    polynomial: np.ndarray
+    positions_m: np.ndarray
+    looks: np.ndarray
+    areas_m2: np.ndarray
+    origins_ns: np.ndarray
+    edges_ns: np.ndarray
+
+
+def node_is_dark(tables: dict, b: int) -> bool:
+    r"""True if node ``b`` gives zero order 1: :math:`\mu_{s,b} = 0` or :math:`s_{0,b} = s_{2,b} = 0`.
+
+    Example
+    -------
+    >>> tables = dict(mus=np.array([0.02, 0.0]), s0w=np.ones(2), s2w=np.ones(2))
+    >>> node_is_dark(tables, 0), node_is_dark(tables, 1)
+    (False, True)
+    """
+    return bool(tables["mus"][b] == 0 or (tables["s0w"][b] == 0 and tables["s2w"][b] == 0))
+
+
+def elements_with_open_cone(elements: SpectralLightElements, n_phase: float) -> SpectralLightElements | None:
+    r"""The elements :math:`E_b = \{e : \beta_e n_b > 1\}` with the cone frozen at :math:`n_b` (step 2).
+
+    The cone of an element at node :math:`b` has
+    :math:`\cos\theta_c = 1/(\beta_e n_b)`; the returned elements carry
+    ``cone_model="frozen"`` and ``reference_phase_index`` :math:`= n_b`.
+
+    Returns
+    -------
+    SpectralLightElements or None
+        ``None`` if every cone is closed.
+
+    Example
+    -------
+    >>> from lighthit.direct_ring import example_step
+    >>> elements_with_open_cone(example_step(beta=0.5), 1.34) is None
+    True
+    >>> frozen = elements_with_open_cone(example_step(beta=0.9), 1.34)
+    >>> frozen.cone_model, frozen.reference_phase_index
+    ('frozen', 1.34)
+    """
+    open_cone = elements.beta * n_phase > 1
+    if not np.any(open_cone):
+        return None
+    source = elements if np.all(open_cone) else elements.subset(open_cone)
+    return replace(source, reference_phase_index=float(n_phase), cone_model="frozen")
+
+
+def _order1_config(config: PromptConfig | None) -> PromptConfig:
+    """The settings of the call: segment or grouped, without screen."""
+    from .. import prompt
+    config = config or prompt.PromptConfig(element_method="segment", screen=False)
+    if config.element_method not in ("segment", "grouped"):
+        raise ValueError(f"element_method must be 'segment' or 'grouped', got {config.element_method!r}")
+    return replace(config, screen=False)
+
+
+def _kernel_optics(kernel: TransportKernel, time_origin_ns: np.ndarray) -> KernelOptics:
+    """The optics, OMs and bins of ``kernel`` (step 1); one finite time origin per OM."""
+    from .. import prompt
+    detector = kernel.detector
+    positions_m = np.ascontiguousarray(detector.positions_m, float)
+    origins_ns = np.asarray(time_origin_ns, float)
+    if origins_ns.shape != (len(positions_m),) or not np.isfinite(origins_ns).all():
+        raise ValueError("provide one finite time origin per receiver")
+    alpha = np.ascontiguousarray(kernel.acceptance()["alpha"], float)
+    return KernelOptics(
+        tables=prompt.spectral_tables(kernel), polynomial=prompt.acceptance_polynomial(alpha),
+        positions_m=positions_m,
+        looks=np.ascontiguousarray(-detector.orientations, float),
+        areas_m2=np.asarray(detector.effective_area_m2, float), origins_ns=origins_ns,
+        edges_ns=np.asarray(kernel.config.relative_time_edges_ns, float))
+
+
+def _cone_phase_index(tables: dict, elements: SpectralLightElements) -> np.ndarray:
+    """:math:`n_b` of the cone at every node: the node's own (spectral) or the reference index (frozen)."""
+    if elements.cone_model == "spectral":
+        return tables["phase_index"]
+    return np.full_like(tables["phase_index"], elements.reference_phase_index)
 
 
 def order1_integrals(kernel: TransportKernel, elements: SpectralLightElements, *,
@@ -124,7 +242,10 @@ def order1_integrals(kernel: TransportKernel, elements: SpectralLightElements, *
     -----
     Raises ``ValueError`` if a piece comes closer to an OM than the
     ``min_distance_m`` of the order-1 tables: the near field is the
-    caller's (:mod:`lighthit.near_field`).
+    caller's (:mod:`lighthit.near_field`). Limits: elements below the
+    Cherenkov threshold at every node, or a medium without scattering, give
+    exactly zero (tests/test_muon_integral.py). The charge of the example
+    is that of the synthetic water and glass of ``example_glass_kernel``.
 
     Example
     -------
@@ -141,49 +262,40 @@ def order1_integrals(kernel: TransportKernel, elements: SpectralLightElements, *
     from .. import prompt
 
     # 1. optics, OMs and bins of the kernel
-    config = config or prompt.PromptConfig(element_method="segment", screen=False)
-    if config.element_method not in ("segment", "grouped"):
-        raise ValueError("choose an explicit element method")
-    config = replace(config, screen=False)
-    tables = prompt.spectral_tables(kernel)
-    alpha = np.ascontiguousarray(kernel.acceptance()["alpha"], float)
-    polynomial = prompt.acceptance_polynomial(alpha)
-    detector = kernel.detector
-    positions_m = np.ascontiguousarray(detector.positions_m, float)
-    origins_ns = np.asarray(time_origin_ns, float)
-    if origins_ns.shape != (len(positions_m),) or not np.isfinite(origins_ns).all():
-        raise ValueError("provide one finite time origin per receiver")
-    looks = np.ascontiguousarray(-detector.orientations, float)
-    areas_m2 = np.asarray(detector.effective_area_m2, float)
-    edges_ns = np.asarray(kernel.config.relative_time_edges_ns, float)
-    charge_pe, bins_pe = np.zeros(len(positions_m)), np.zeros((len(positions_m), len(edges_ns) - 1))
+    config = _order1_config(config)
+    optics = _kernel_optics(kernel, time_origin_ns)
+    n_oms = len(optics.positions_m)
+    n_bins = len(optics.edges_ns) - 1
+    charge_pe = np.zeros(n_oms)
+    bins_pe = np.zeros((n_oms, n_bins))
     began = perf_counter()
     per_node = []
 
     # 2. one wavelength node at a time, the cone frozen at n_b; epsilon/B per node
-    phases = (tables["phase_index"] if elements.cone_model == "spectral" else
-              np.full_like(tables["phase_index"], elements.reference_phase_index))
-    config = replace(config, batch_charge_tolerance_pe=config.batch_charge_tolerance_pe / len(phases))
-    for b, phase in enumerate(phases):
-        if tables["mus"][b] == 0 or (tables["s0w"][b] == 0 and tables["s2w"][b] == 0):
+    n_phase_b = _cone_phase_index(optics.tables, elements)
+    config = replace(config, batch_charge_tolerance_pe=config.batch_charge_tolerance_pe / len(n_phase_b))
+    for b, n_phase in enumerate(n_phase_b):
+        if node_is_dark(optics.tables, b):
             continue
-        above = elements.beta * phase > 1
-        if not np.any(above):
+        source = elements_with_open_cone(elements, n_phase)
+        if source is None:
             continue
-        source = elements if np.all(above) else elements.subset(above)
-        source = replace(source, reference_phase_index=float(phase), cone_model="frozen")
 
-        # 3. order 1 of node b at every OM
+        # 3. order 1 of node b at every OM: no order 0 here (the caller adds
+        #    it, so the order-0 charge the driver reads for its budget is
+        #    zero), and no selection (work = every OM).
         result = prompt.order1(
             algorithm=config.element_method, kernel=kernel, elements=source,
-            segments=prompt.Segments.of_elements(source), positions_m=positions_m, looks=looks,
-            areas_m2=areas_m2, origins_ns=origins_ns, work=np.arange(len(positions_m)),
-            tables={key: value[b:b + 1] for key, value in tables.items()}, polynomial=polynomial,
-            edges_ns=edges_ns, config=config, order0_charge=np.zeros(len(positions_m)))
+            segments=prompt.Segments.of_elements(source), positions_m=optics.positions_m,
+            looks=optics.looks, areas_m2=optics.areas_m2, origins_ns=optics.origins_ns,
+            work=np.arange(n_oms), tables={key: value[b:b + 1] for key, value in optics.tables.items()},
+            polynomial=optics.polynomial, edges_ns=optics.edges_ns, config=config,
+            order0_charge=np.zeros(n_oms))
         if result.metadata.get("order1_segments_too_close", 0):
-            raise ValueError("a fitted segment comes inside min_distance_m of an OM")
+            raise ValueError("a piece comes closer to an OM than min_distance_m of the order-1 tables; "
+                             "the near field is computed by lighthit.near_field")
 
-        # 4. q_1 = sum_b q_{1,b}
+        # 4. q_1 = sum_b q_{1,b}, h_1 = sum_b h_{1,b}
         charge_pe += result.charge
         bins_pe += result.bins
         per_node.append(result.metadata)

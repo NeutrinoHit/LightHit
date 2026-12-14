@@ -16,19 +16,28 @@ clock as it is.
 
 Notation
 --------
-=========================  ===================================  ==========
-symbol                     name in the code                     unit
-=========================  ===================================  ==========
-:math:`\delta`             :math:`1/\beta - 1`                  1
-:math:`\delta_{max}`       :math:`1/\beta_{min} - 1`            1
-:math:`n_b,\ \lambda_b`    phase index and wavelength of node   1, nm
-                           :math:`b`
-:math:`x_b`                :math:`\cos\theta_c = (1 +           1
-                           \delta)/n_b`
-:math:`h_{b\ell}(\delta)`  axial harmonics of the cone per      1/nm^2
-                           unit :math:`c_0`
-:math:`h^{(k)}_{b\ell}`    coefficient of :math:`\delta^k`      1/nm^2
-=========================  ===================================  ==========
+============================  ===============================  ==========
+symbol                        name in the code                 unit
+============================  ===============================  ==========
+:math:`\delta`                ``delta`` = :math:`1/\beta - 1`  1
+:math:`\delta_{max}`          ``delta_max`` =                  1
+                              :math:`1/\beta_{min} - 1`
+:math:`n_b,\ \lambda_b`       ``n``, ``wavelength_nm``: phase  1, nm
+                              index and wavelength of node
+                              :math:`b`
+:math:`x_b`                   ``x``, :math:`\cos\theta_c =    1
+                              (1 + \delta)/n_b`
+:math:`h_{b\ell}(\delta)`     axial harmonics of the cone      1/nm^2
+                              per unit :math:`c_0`
+:math:`h^{(k)}_{b\ell}`       ``h0``, ``h1``, ``h2``:          1/nm^2
+                              coefficient of :math:`\delta^k`
+:math:`c_0,\ c_2`             ``coefficient0``,                nm
+                              ``coefficient2``
+:math:`\omega_w`              ``omega_per_ns``                 rad/ns
+:math:`t_{0,m}`               ``time_origin_ns`` of OM         ns
+                              :math:`m`
+:math:`n_{g,min}`             ``group_index_min``              1
+============================  ===============================  ==========
 
 Method
 ------
@@ -42,49 +51,78 @@ Method
 2. **Taylor** (:func:`cone_beta_taylor`): with :math:`dx/d\delta = 1/n`,
    :math:`P_\ell' = \frac{\ell + 1}{2} P^{(1,1)}_{\ell-1}` and
    :math:`P_\ell'' = \frac{(\ell + 1)(\ell + 2)}{4} P^{(2,2)}_{\ell-2}`
-   (Jacobi polynomials),
+   (Jacobi polynomials), at :math:`\delta = 0`, :math:`x_b = 1/n_b`, with
+   the factor :math:`f_{b\ell} = \sqrt{(2\ell + 1)/4\pi}/\lambda_b^2`,
 
    .. math::
-       h^{(1)} \propto \frac{(1 - x^2)P_\ell' - 2xP_\ell}{n}, \qquad
-       h^{(2)} \propto \frac{(1 - x^2)P_\ell'' - 4xP_\ell' - 2P_\ell}{2n^2},
+       h^{(1)}_{b\ell} = f_{b\ell}\,
+           \frac{(1 - x^2)P_\ell' - 2xP_\ell}{n_b}, \qquad
+       h^{(2)}_{b\ell} = f_{b\ell}\,
+           \frac{(1 - x^2)P_\ell'' - 4xP_\ell' - 2P_\ell}{2n_b^2},
 
-   at :math:`\delta = 0`; the remainder is :math:`O(\delta^3)`.
+   the remainder is :math:`O(\delta^3)`.
 3. **Quadratic through three cones** (:func:`cone_beta_quadratic`): the
-   parabola through the exact :math:`h` at :math:`0`,
-   :math:`\delta_{max}/2` and :math:`\delta_{max}`. With the slopes
+   parabola :math:`h(0) + h^{(1)}\delta + h^{(2)}\delta^2` through the exact
+   :math:`h` at :math:`0`, :math:`\delta_{max}/2` and :math:`\delta_{max}`.
+   With the slopes
    :math:`m_{1/2} = (h(\delta_{max}/2) - h(0))/(\delta_{max}/2)` and
-   :math:`m_1 = (h(\delta_{max}) - h(0))/\delta_{max}`,
+   :math:`m_1 = (h(\delta_{max}) - h(0))/\delta_{max}`
+   (``slope_half``, ``slope_end``),
 
    .. math::
        h^{(2)} = \frac{m_1 - m_{1/2}}{\delta_{max}/2}, \qquad
-       h^{(1)} = m_{1/2} - \frac{\delta_{max}}{2} h^{(2)} .
+       h^{(1)} = m_{1/2} - \frac{\delta_{max}}{2} h^{(2)},
+
+   since :math:`m_{1/2} = h^{(1)} + h^{(2)}\delta_{max}/2` and
+   :math:`m_1 = h^{(1)} + h^{(2)}\delta_{max}`.
 
    Over the whole range its error is several times below that of the
    Taylor series (``tests/test_ge2_beta_response.py``). Valid only while
    :math:`x_b < 1` for every node and :math:`\delta \le \delta_{max}`: at
    a threshold :math:`h` stops being smooth.
-4. **Tail batch** (:func:`transport_ge2_tail_batch`): the slow pieces cut
-   into pieces no longer than half a cell, those above the threshold for
-   the largest :math:`n_b`, through
-   :func:`lighthit.hybrid_basis.transport_hybrid_basis` with orders 0 and 1
-   left out; the charge of every OM, and on request the spectrum and the
-   bins of the OMs given. Points closer than :math:`r_{min}` are left to
-   :mod:`lighthit.near_field`.
+4. **Tail batch** (:func:`transport_ge2_tail_batch`), in the steps of its
+   body:
+
+   a. cut the slow pieces into parts no longer than half a cell
+      (:func:`subdivide_tail_elements`);
+   b. keep the parts above the threshold for the largest :math:`n_b`,
+      :math:`\beta\, n_{max} > 1`;
+   c. compile and transport them through
+      :func:`lighthit.hybrid_basis.transport_hybrid_basis` with orders 0
+      and 1 left out (``_prompt_off``); the charge of every OM is the
+      order-2 component. Points closer than :math:`r_{min}` are left to
+      :mod:`lighthit.near_field`;
+   d. on request, refer the spectrum to the time origin of every OM,
+
+      .. math::
+          S_m(\omega_w) = S^{abs}_m(\omega_w)\, e^{-i\omega_w t_{0,m}},
+          \qquad
+          t_{0,m} = t_1 + |\vec r_m - \vec r_1|\,\frac{n_{g,min}}{c_0},
+
+      with piece 1 the one that starts first and :math:`n_{g,min}` the
+      smallest group index of the nodes. This is a time origin, not the
+      earliest arrival. The sign follows
+      :func:`lighthit.readout.inverse_bins`, where a flash at :math:`t_0`
+      has :math:`U = e^{i\omega t_0}`; :math:`S^{abs}` is the spectrum in
+      absolute time. Then the bins are read from the spectrum
+      (``readout_omega_per_ns`` of the kernel; the spectrum is interpolated
+      onto it by a cubic spline in :math:`\omega` when the grids differ).
 
 On the 103 m, 224-piece stopping tail of the 300 GeV muon the batch and the
 direct primitive differ by :math:`4.2\cdot 10^{-5}` and
-:math:`5.3\cdot 10^{-5}` in charge and 0.09 % and 0.25 % in the L1 of the
-bins on the two OMs it reaches (``experiments/ideas/ge2-beta-atlas.toml``).
+:math:`5.3\cdot 10^{-5}` (relative, in charge) and 0.09 % and 0.25 % in the
+L1 of the bins on the two OMs it reaches
+(``experiments/ideas/ge2-beta-atlas.toml``, run with
+``PYTHONPATH=src python experiments/run.py run 'ge2-beta-atlas/*'``).
 Docs: ``docs/muon-ge2.md``.
 """
 from __future__ import annotations
 
 from copy import copy
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from pathlib import Path
 from time import perf_counter, process_time
-from types import SimpleNamespace
-from typing import TYPE_CHECKING, NamedTuple
+from typing import TYPE_CHECKING, NamedTuple, Callable
 
 import numpy as np
 from scipy.special import eval_jacobi, eval_legendre
@@ -132,9 +170,17 @@ class Ge2TailBatch(NamedTuple):
     bins_pe : (M, T) array or None
         Bins per OM, when asked.
     omega_per_ns : (W,) array
+        Angular frequency nodes of ``spectrum_pe``, rad/ns.
     time_origin_ns : (M,) array
+        Time origin :math:`t_{0,m}` of each OM, to which ``spectrum_pe`` and
+        ``bins_pe`` refer, ns.
     metadata : dict
-        Counts, settings and times.
+        Counts (``source_elements``, ``subdivided_elements``,
+        ``above_threshold_elements``, ``modules``), the settings
+        (``cell_m``, ``azimuthal_degree``, ``max_substep_m``,
+        ``source_beta_range``, ``full``), ``cpu_seconds`` and
+        ``wall_seconds`` of the compilation and transport, the metadata of the
+        compiler and the description of the approximation.
     """
     charge_pe: np.ndarray
     spectrum_pe: np.ndarray | None
@@ -144,8 +190,41 @@ class Ge2TailBatch(NamedTuple):
     metadata: dict
 
 
+def _checked_cone_inputs(wavelength_nm, phase_index) -> tuple[np.ndarray, np.ndarray]:
+    """The nodes as float arrays: one dimension, finite, :math:`\\lambda > 0` and :math:`n > 1`."""
+    wavelength = np.asarray(wavelength_nm, float)
+    n = np.asarray(phase_index, float)
+    if (wavelength.ndim != 1 or wavelength.shape != n.shape or not len(wavelength)
+            or not np.isfinite(wavelength).all() or np.any(wavelength <= 0)
+            or not np.isfinite(n).all() or np.any(n <= 1)):
+        raise ValueError('invalid optical arrays')
+    return wavelength, n
+
+
+def _cone_factor(wavelength: np.ndarray, degree: int) -> np.ndarray:
+    r""":math:`f_{b\ell} = \sqrt{(2\ell + 1)/4\pi}/\lambda_b^2`, shape ``(B, degree + 1)``, 1/nm^2.
+
+    The normalisation of :func:`lighthit.muon.track_ge2_primitive.cone_harmonics`.
+    """
+    ell = np.arange(degree + 1)
+    return np.sqrt((2 * ell + 1) / (4 * np.pi))[None, :] / wavelength[:, None]**2
+
+
 def cone_beta_taylor(wavelength_nm: np.ndarray, phase_index: np.ndarray, degree: int, order: int = 2) -> np.ndarray:
     r"""Taylor coefficients :math:`h^{(k)}_{b\ell}` of the cone at :math:`\delta = 0`, :math:`k \le 2` (step 2).
+
+    With :math:`x = 1/n_b`, :math:`f_{b\ell} = \sqrt{(2\ell + 1)/4\pi}/\lambda_b^2`:
+
+    .. math::
+        h^{(0)} = f\,(1 - x^2)P_\ell, \quad
+        h^{(1)} = f\,\frac{(1 - x^2)P_\ell' - 2xP_\ell}{n_b}, \quad
+        h^{(2)} = f\,\frac{(1 - x^2)P_\ell'' - 4xP_\ell' - 2P_\ell}{2n_b^2},
+
+    all at :math:`x = 1/n_b`. Derivation: :math:`h = f(1 - x^2)P_\ell(x)` with
+    :math:`x = (1 + \delta)/n`; :math:`dx/d\delta = 1/n` and
+    :math:`d[(1 - x^2)P_\ell]/dx = (1 - x^2)P_\ell' - 2xP_\ell`,
+    :math:`d^2[\ldots]/dx^2 = (1 - x^2)P_\ell'' - 4xP_\ell' - 2P_\ell`, and
+    :math:`h^{(2)}` carries the factor :math:`1/2` of the Taylor series.
 
     Parameters
     ----------
@@ -163,19 +242,21 @@ def cone_beta_taylor(wavelength_nm: np.ndarray, phase_index: np.ndarray, degree:
 
     Example
     -------
-    :math:`h^{(0)}` is the cone of :math:`\beta = 1`:
+    :math:`h^{(0)}` is the cone of :math:`\beta = 1`; for :math:`\ell = 0`,
+    :math:`n = 1.35`, :math:`\lambda = 400` nm it is
+    :math:`(1 - 1/n^2)/(\sqrt{4\pi}\lambda^2) = 0.451303/(3.544908
+    \cdot 160000) = 7.957\cdot 10^{-7}` 1/nm^2:
 
-    >>> from lighthit.muon.track_ge2_primitive import cone_harmonics
     >>> taylor = cone_beta_taylor(np.array([400.0]), np.array([1.35]), 4)
+    >>> float(round(taylor[0, 0, 0] * 1e7, 3))
+    7.957
+    >>> from lighthit.muon.track_ge2_primitive import cone_harmonics
     >>> bool(np.allclose(taylor[0], cone_harmonics(np.array([400.0]), np.array([1.35]), beta=1.0, degree=4)))
     True
     """
     if order not in (0, 1, 2):
         raise ValueError('Taylor orders 0, 1 and 2 only')
-    wavelength = np.asarray(wavelength_nm, float)
-    n = np.asarray(phase_index, float)
-    if wavelength.shape != n.shape or wavelength.ndim != 1 or np.any(n <= 1):
-        raise ValueError('invalid optical arrays')
+    wavelength, n = _checked_cone_inputs(wavelength_nm, phase_index)
     x = 1 / n
     ell = np.arange(degree + 1)
     p = eval_legendre(ell[None, :], x[:, None])
@@ -186,7 +267,7 @@ def cone_beta_taylor(wavelength_nm: np.ndarray, phase_index: np.ndarray, degree:
         dp[:, 1:] = (ell[None, 1:] + 1) / 2 * eval_jacobi(ell[None, 1:] - 1, 1, 1, x[:, None])
     if degree >= 2:
         ddp[:, 2:] = (ell[None, 2:] + 1) * (ell[None, 2:] + 2) / 4 * eval_jacobi(ell[None, 2:] - 2, 2, 2, x[:, None])
-    factor = np.sqrt((2 * ell + 1) / (4 * np.pi))[None, :] / wavelength[:, None]**2
+    factor = _cone_factor(wavelength, degree)
     values = [(1 - x[:, None]**2) * p]
     if order >= 1:
         values.append(((1 - x[:, None]**2) * dp - 2 * x[:, None] * p) / n[:, None])
@@ -198,6 +279,17 @@ def cone_beta_taylor(wavelength_nm: np.ndarray, phase_index: np.ndarray, degree:
 def cone_beta_quadratic(wavelength_nm: np.ndarray, phase_index: np.ndarray, degree: int,
                         beta_min: float) -> np.ndarray:
     r"""The parabola in :math:`\delta` through the exact cones at :math:`0, \delta_{max}/2, \delta_{max}` (step 3).
+
+    .. math::
+        h(\delta) \approx h_0 + h^{(1)}\delta + h^{(2)}\delta^2, \qquad
+        h^{(2)} = \frac{m_1 - m_{1/2}}{\delta_{max}/2}, \quad
+        h^{(1)} = m_{1/2} - \frac{\delta_{max}}{2}h^{(2)},
+
+    with the exact cone :math:`h(\delta) = f_{b\ell}(1 - x^2)P_\ell(x)`,
+    :math:`x = (1 + \delta)/n_b`, and the slopes :math:`m_{1/2}`, :math:`m_1`
+    of step 3 of the module. It is exact at the three nodes, and below the
+    Cherenkov threshold of no node (:math:`x_b < 1` for
+    :math:`\delta \le \delta_{max}`).
 
     Parameters
     ----------
@@ -213,7 +305,15 @@ def cone_beta_quadratic(wavelength_nm: np.ndarray, phase_index: np.ndarray, degr
     (3, B, degree + 1) array
         :math:`h(0)`, :math:`h^{(1)}`, :math:`h^{(2)}`, 1/nm^2. For
         :math:`\delta_{max} \le \sqrt{\epsilon}` (machine :math:`\epsilon`),
+        where the slopes lose their digits, the output of
         :func:`cone_beta_taylor`.
+
+    Raises
+    ------
+    ValueError
+        For non-finite or non-positive input, :math:`n \le 1`, a
+        :math:`\beta_{min}` outside :math:`(0, 1]` or one for which a node is
+        at or below its threshold.
 
     Example
     -------
@@ -221,35 +321,31 @@ def cone_beta_quadratic(wavelength_nm: np.ndarray, phase_index: np.ndarray, degr
 
     >>> from lighthit.muon.track_ge2_primitive import cone_harmonics
     >>> modes = cone_beta_quadratic(np.array([400.0]), np.array([1.35]), 4, 0.99)
-    >>> delta = 1 / 0.99 - 1
+    >>> delta_max = 1 / 0.99 - 1
     >>> exact = cone_harmonics(np.array([400.0]), np.array([1.35]), beta=0.99, degree=4)
-    >>> bool(np.allclose(modes[0] + delta * modes[1] + delta**2 * modes[2], exact, rtol=1e-12))
+    >>> bool(np.allclose(modes[0] + delta_max * modes[1] + delta_max**2 * modes[2], exact, rtol=1e-12))
     True
     """
-    wavelength = np.asarray(wavelength_nm, float)
-    n = np.asarray(phase_index, float)
-    if (wavelength.ndim != 1 or wavelength.shape != n.shape or not len(wavelength)
-            or not np.isfinite(wavelength).all() or np.any(wavelength <= 0)
-            or not np.isfinite(n).all() or np.any(n <= 1)
-            or not np.isfinite(beta_min) or not 0 < beta_min <= 1
-            or np.any(beta_min * n <= 1)):
+    wavelength, n = _checked_cone_inputs(wavelength_nm, phase_index)
+    if not np.isfinite(beta_min) or not 0 < beta_min <= 1 or np.any(beta_min * n <= 1):
         raise ValueError('finite above-threshold beta interval and optical arrays required')
-    delta = 1 / float(beta_min) - 1
-    if delta <= np.sqrt(np.finfo(float).eps):
+    delta_max = 1 / float(beta_min) - 1
+    if delta_max <= np.sqrt(np.finfo(float).eps):
         return cone_beta_taylor(wavelength, n, degree)
     ell = np.arange(degree + 1)
-    factor = np.sqrt((2 * ell + 1) / (4 * np.pi))[None, :] / wavelength[:, None]**2
+    factor = _cone_factor(wavelength, degree)
 
-    def exact_cone(delta_node: float) -> np.ndarray:
-        """h(delta_node) of step 1."""
-        x = (1 + delta_node) / n[:, None]
+    def exact_cone(delta: float) -> np.ndarray:
+        """h(delta) of step 1."""
+        x = (1 + delta) / n[:, None]
         return (1 - x * x) * eval_legendre(ell[None, :], x) * factor
 
-    base = exact_cone(0.)
-    slope_half = (exact_cone(delta / 2) - base) / (delta / 2)
-    slope_end = (exact_cone(delta) - base) / delta
-    second = (slope_end - slope_half) / (delta / 2)
-    return np.stack((base, slope_half - delta / 2 * second, second))
+    h0 = exact_cone(0.)
+    slope_half = (exact_cone(delta_max / 2) - h0) / (delta_max / 2)
+    slope_end = (exact_cone(delta_max) - h0) / delta_max
+    h2 = (slope_end - slope_half) / (delta_max / 2)
+    h1 = slope_half - delta_max / 2 * h2
+    return np.stack((h0, h1, h2))
 
 
 def subdivide_tail_elements(source: SpectralLightElements, max_length_m: float) -> SpectralLightElements:
@@ -298,6 +394,150 @@ def subdivide_tail_elements(source: SpectralLightElements, max_length_m: float) 
         uid=source.uid[indices], cone_model=source.cone_model)
 
 
+@dataclass(frozen=True)
+class _ZeroPromptResponse:
+    """Orders 0 and 1 as zero for :func:`lighthit.hybrid_basis.transport_hybrid_basis`.
+
+    The fields are those the compiler reads from the prompt response of the
+    kernel: the bin edges, the time origins of the OMs, the charges and bins
+    of orders 0 and 1 (zeros, shape ``(M, 2)`` and ``(M, T, 2)``), the
+    computed mask (all OMs) and the metadata.
+    """
+    relative_time_edges_ns: np.ndarray
+    time_origin_ns: np.ndarray
+    charge_orders_pe: np.ndarray
+    charge_pe: np.ndarray
+    computed: np.ndarray
+    bins_orders_pe: np.ndarray
+    metadata: dict
+
+
+def _default_time_origin_ns(kernel: TransportKernel, source: SpectralLightElements) -> np.ndarray:
+    r""":math:`t_{0,m} = t_1 + |\vec r_m - \vec r_1|\, n_{g,min}/c_0`, shape ``(M,)``, ns.
+
+    Piece 1 is the one of ``source`` that starts first; :math:`n_{g,min}` is
+    the smallest group index of the wavelength nodes. A time origin, not the
+    earliest arrival.
+    """
+    first = int(np.argmin(source.start_ns))
+    group_index_min = float(np.min(kernel.medium.sample(kernel.wavelength.wavelength_nm)['group_index']))
+    distance_m = np.linalg.norm(kernel.detector.positions_m - source.start_m[first], axis=1)
+    return source.start_ns[first] + distance_m * group_index_min / C_VACUUM_M_PER_NS
+
+
+def _prompt_off(kernel: TransportKernel, source: SpectralLightElements) -> Callable:
+    """A replacement of ``kernel.transport_prompt`` that returns orders 0 and 1 as zero (step 4c).
+
+    The batch is order :math:`\\ge 2` alone; the compiler asks the kernel
+    for the prompt orders, and gets zeros with the time origins of
+    :func:`_default_time_origin_ns` unless it passes its own
+    ``time_origin_ns``.
+    """
+    edges = np.asarray(kernel.config.relative_time_edges_ns)
+    n_oms = len(kernel.detector.positions_m)
+
+    def transport_prompt(*unused, **kwargs) -> _ZeroPromptResponse:
+        origins = kwargs.get('time_origin_ns')
+        if origins is None:
+            origins = _default_time_origin_ns(kernel, source)
+        return _ZeroPromptResponse(
+            relative_time_edges_ns=edges, time_origin_ns=np.asarray(origins),
+            charge_orders_pe=np.zeros((n_oms, 2)), charge_pe=np.zeros(n_oms),
+            computed=np.ones(n_oms, bool), bins_orders_pe=np.zeros((n_oms, len(edges) - 1, 2)),
+            metadata=dict(prompt_algorithm='not calculated: isolated >=2 tail',
+                          order1_level=[0] * n_oms))
+    return transport_prompt
+
+
+def _tail_kernel(kernel: TransportKernel, store: Ge2KernelStore | str | Path, *, full: bool,
+                 azimuthal_degree: int) -> TransportKernel:
+    """A copy of ``kernel`` with the order >= 2 pack and the settings of the tail.
+
+    Without ``full`` the threshold of the charge pass is
+    :data:`NO_OM_THRESHOLD_PE`, so that no OM is selected for the time pass.
+    ``_ge2_store`` is the attribute the compiler reads the pack from.
+    """
+    from ..ge2_kernel_store import Ge2KernelStore
+    if azimuthal_degree < 0 or azimuthal_degree > kernel.config.source_degree:
+        raise ValueError('invalid angular band')
+    local = copy(kernel)
+    local.config = replace(kernel.config, threshold_pe=0. if full else NO_OM_THRESHOLD_PE,
+                           azimuthal_degree=int(azimuthal_degree))
+    if isinstance(store, (str, bytes)) or hasattr(store, '__fspath__'):
+        store = Ge2KernelStore.load(store)
+    local._ge2_store = store
+    return local
+
+
+def _above_threshold(kernel: TransportKernel, source: SpectralLightElements) -> SpectralLightElements:
+    r"""The pieces with :math:`\beta\, n_{max} > 1` (step 4b); an error if there are none."""
+    phase_index = kernel.medium.sample(kernel.wavelength.wavelength_nm)['phase_index']
+    valid = source.beta * np.max(phase_index) > 1
+    filtered = source if valid.all() else source.subset(valid)
+    if not len(filtered):
+        raise ValueError('tail has no above-threshold source')
+    return filtered
+
+
+def _spectrum_relative_to_origin(omega_per_ns: np.ndarray, spectrum_abs_pe: np.ndarray,
+                                 origins_ns: np.ndarray) -> np.ndarray:
+    r""":math:`S_m(\omega_w) = S^{abs}_m(\omega_w)\, e^{-i\omega_w t_{0,m}}` (step 4d).
+
+    Parameters
+    ----------
+    omega_per_ns : (W,) array
+    spectrum_abs_pe : (W, M) complex array
+        The spectrum in absolute time.
+    origins_ns : (M,) array
+        :math:`t_{0,m}`.
+
+    Example
+    -------
+    A flash at :math:`t = 5` ns has :math:`S^{abs} = e^{i\omega\cdot 5}`
+    (:func:`lighthit.readout.inverse_bins`); relative to :math:`t_0 = 5` it
+    is 1:
+
+    >>> omega = np.array([0.0, 0.3])
+    >>> relative = _spectrum_relative_to_origin(omega, np.exp(5j * omega)[:, None], np.array([5.0]))
+    >>> bool(np.allclose(relative, 1.0))
+    True
+    """
+    return spectrum_abs_pe * np.exp(-1j * omega_per_ns[:, None] * origins_ns[None, :])
+
+
+def _bins_from_spectrum(kernel: TransportKernel, omega_per_ns: np.ndarray, spectrum_pe: np.ndarray,
+                        edges_ns: np.ndarray) -> np.ndarray:
+    """Time bins of the spectrum on the readout frequencies of the kernel (cubic spline if they differ)."""
+    from scipy.interpolate import CubicSpline
+    from ..readout import inverse_bins
+    readout = kernel.config.readout_omega_per_ns
+    if readout is None:
+        readout = omega_per_ns
+    if np.array_equal(readout, omega_per_ns):
+        relative = spectrum_pe
+    else:
+        relative = CubicSpline(omega_per_ns, spectrum_pe, axis=0)(readout)
+    return inverse_bins(readout, relative, edges_ns)
+
+
+def _tail_metadata(*, original_count: int, source: SpectralLightElements,
+                   filtered: SpectralLightElements, n_oms: int, cpu_seconds: float,
+                   wall_seconds: float, full: bool, cell_m: float, azimuthal_degree: int,
+                   compiler_metadata: dict) -> dict:
+    """The metadata of :class:`Ge2TailBatch`."""
+    return dict(
+        source_elements=original_count, subdivided_elements=len(source),
+        max_substep_m=float(np.max(source.length_m)), above_threshold_elements=len(filtered),
+        modules=n_oms, cpu_seconds=cpu_seconds, wall_seconds=wall_seconds, full=bool(full),
+        cell_m=float(cell_m), azimuthal_degree=int(azimuthal_degree),
+        compiler_metadata=compiler_metadata,
+        source_beta_range=[float(source.beta.min()), float(source.beta.max())],
+        approximation=('cubic axial slices, transverse stencil, azimuthal degree '
+                       f'{azimuthal_degree}, time lattice {TAIL_TIME_STEP_NS} ns'),
+        source_policy='Cherenkov cone at the true beta of each piece and each wavelength node',
+        prompt_computed=False)
+
+
 def transport_ge2_tail_batch(kernel: TransportKernel, source: SpectralLightElements,
                              store: Ge2KernelStore | str | Path, *, full: bool = False, cell_m: float = TAIL_CELL_M,
                              azimuthal_degree: int = TAIL_AZIMUTHAL_DEGREE,
@@ -306,7 +546,10 @@ def transport_ge2_tail_batch(kernel: TransportKernel, source: SpectralLightEleme
 
     Give only the pieces the route assigns to the tail, and nothing of them
     elsewhere. For ``full=True`` give a kernel of the OMs the charge pass
-    selected.
+    selected. The steps are those of step 4 of the module: cut, threshold,
+    compile and transport with orders 0 and 1 left out, then (``full``) the
+    spectrum relative to the time origins
+    :math:`t_{0,m} = t_1 + |\vec r_m - \vec r_1|\,n_{g,min}/c_0` and the bins.
 
     Parameters
     ----------
@@ -322,11 +565,19 @@ def transport_ge2_tail_batch(kernel: TransportKernel, source: SpectralLightEleme
     azimuthal_degree : int
         Highest azimuthal harmonic, at most the source degree.
     time_origin_ns : (M,) array or None
-        Time origin per OM; None: that of the compiler.
+        Time origin per OM; None: that of the compiler,
+        :func:`_default_time_origin_ns`.
 
     Returns
     -------
     Ge2TailBatch
+
+    Raises
+    ------
+    ValueError
+        For an empty source, no piece above the threshold, an azimuthal
+        degree outside zero to the source degree, or time origins of
+        the wrong shape.
 
     Example
     -------
@@ -336,47 +587,23 @@ def transport_ge2_tail_batch(kernel: TransportKernel, source: SpectralLightEleme
         batch = transport_ge2_tail_batch(kernel, tail, pack, cell_m=0.25)
         batch.charge_pe  # one charge per OM
     """
-    from ..ge2_kernel_store import Ge2KernelStore
     from ..hybrid_basis import transport_hybrid_basis
-    from ..readout import inverse_bins
     from ..shower_basis import ShowerBasis
-    from scipy.interpolate import CubicSpline
     if not len(source):
         raise ValueError('tail source must be nonempty')
     original_count = len(source)
+
+    # 1. Cut the pieces to half a cell (step 4a).
     source = subdivide_tail_elements(source, cell_m / 2)
-    if azimuthal_degree < 0 or azimuthal_degree > kernel.config.source_degree:
-        raise ValueError('invalid angular band')
-    local = copy(kernel)
-    # no OM is selected for the time pass unless full
-    local.config = replace(kernel.config, threshold_pe=0. if full else NO_OM_THRESHOLD_PE,
-                           azimuthal_degree=int(azimuthal_degree))
-    if isinstance(store, (str, bytes)) or hasattr(store, '__fspath__'):
-        store = Ge2KernelStore.load(store)
-    local._ge2_store = store
-    count = len(local.detector.positions_m)
+    local = _tail_kernel(kernel, store, full=full, azimuthal_degree=azimuthal_degree)
+    n_oms = len(local.detector.positions_m)
     edges = np.asarray(local.config.relative_time_edges_ns)
-    phase_index = local.medium.sample(local.wavelength.wavelength_nm)['phase_index']
-    valid = source.beta * np.max(phase_index) > 1
-    filtered = source if valid.all() else source.subset(valid)
-    if not len(filtered):
-        raise ValueError('tail has no above-threshold source')
 
-    def no_prompt(*unused, **kwargs):
-        """Orders 0 and 1 as zero: this batch is order >= 2 alone."""
-        origins = kwargs.get('time_origin_ns')
-        if origins is None:
-            first = int(np.argmin(filtered.start_ns))
-            fastest = float(np.min(local.medium.sample(local.wavelength.wavelength_nm)['group_index']))
-            origins = (filtered.start_ns[first] + np.linalg.norm(local.detector.positions_m - filtered.start_m[first],
-                                                                  axis=1) * fastest / C_VACUUM_M_PER_NS)
-        return SimpleNamespace(relative_time_edges_ns=edges, time_origin_ns=np.asarray(origins),
-                               charge_orders_pe=np.zeros((count, 2)), charge_pe=np.zeros(count),
-                               computed=np.ones(count, bool), bins_orders_pe=np.zeros((count, len(edges) - 1, 2)),
-                               metadata=dict(prompt_algorithm='not calculated: isolated >=2 tail',
-                                             order1_level=[0] * count))
+    # 2. Keep the pieces above the threshold (step 4b).
+    filtered = _above_threshold(local, source)
 
-    local.transport_prompt = no_prompt
+    # 3. Compile and transport order >= 2 alone (step 4c).
+    local.transport_prompt = _prompt_off(local, filtered)
     basis = ShowerBasis(cell_m=cell_m, track_uid=None, spectral_fusion=True, transverse='stencil',
                         time_step_ns=TAIL_TIME_STEP_NS, radial_high_m=local.config.radial_range_m[1],
                         radial_tail_tolerance_pe=TAIL_RADIAL_TOLERANCE_PE)
@@ -386,26 +613,19 @@ def transport_ge2_tail_batch(kernel: TransportKernel, source: SpectralLightEleme
                                       store=store, near_points='exclude')
     cpu = process_time() - cpu
     wall = perf_counter() - wall
+
+    # 4. Spectrum and bins relative to the time origins (step 4d).
     origins = response.time_origin_ns if time_origin_ns is None else np.asarray(time_origin_ns, float)
-    if origins.shape != (count,) or not np.isfinite(origins).all():
+    if origins.shape != (n_oms,) or not np.isfinite(origins).all():
         raise ValueError('invalid receiver time origins')
     spectrum = None
     bins = None
     if full:
-        spectrum = response.spectrum_ge2_pe * np.exp(-1j * response.omega_per_ns[:, None] * origins[None, :])
-        readout = local.config.readout_omega_per_ns
-        if readout is None:
-            readout = response.omega_per_ns
-        relative = spectrum if np.array_equal(readout, response.omega_per_ns) else \
-            CubicSpline(response.omega_per_ns, spectrum, axis=0)(readout)
-        bins = inverse_bins(readout, relative, edges)
-    metadata = dict(source_elements=original_count, subdivided_elements=len(source),
-                    max_substep_m=float(np.max(source.length_m)), above_threshold_elements=len(filtered),
-                    modules=count, cpu_seconds=cpu, wall_seconds=wall, full=bool(full), cell_m=float(cell_m),
-                    azimuthal_degree=int(azimuthal_degree), compiler_metadata=response.metadata,
-                    source_beta_range=[float(source.beta.min()), float(source.beta.max())],
-                    approximation='existing cubic axial slices, transverse stencil, angular band and0.02ns time lattice',
-                    source_policy='actual beta and wavelength-dependent cone; no beta1 approximation',
-                    prompt_computed=False)
+        spectrum = _spectrum_relative_to_origin(response.omega_per_ns, response.spectrum_ge2_pe, origins)
+        bins = _bins_from_spectrum(local, response.omega_per_ns, spectrum, edges)
+    metadata = _tail_metadata(
+        original_count=original_count, source=source, filtered=filtered, n_oms=n_oms,
+        cpu_seconds=cpu, wall_seconds=wall, full=full, cell_m=cell_m,
+        azimuthal_degree=azimuthal_degree, compiler_metadata=response.metadata)
     return Ge2TailBatch(charge_pe=response.charge_components_pe[:, 2].copy(), spectrum_pe=spectrum, bins_pe=bins,
                         omega_per_ns=response.omega_per_ns.copy(), time_origin_ns=origins.copy(), metadata=metadata)

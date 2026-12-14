@@ -104,3 +104,51 @@ def test_ge2_segment_many_matches_scalar(tmp_path, alignment, front):
                        for r, l, x, y, c, d in zip(rho, look, a, b, closest, density)])
     scale = np.abs(scalar).max()
     np.testing.assert_allclose(many, scalar, rtol=1e-12, atol=1e-13*scale)
+
+
+def test_ge2_monomials_equal_the_look_polynomials_of_the_primitive():
+    from lighthit.muon._atlas_batch_numba import GE2_MONOMIALS, _ge2_look_monomials
+    look = np.array([.6, 0., .8])
+    angular = np.empty(GE2_MONOMIALS)
+    _ge2_look_monomials(look[0], look[2], angular)
+    np.testing.assert_allclose(angular, look_polynomials(look), rtol=1e-15)
+
+
+def test_front_time_is_continuous_at_the_stationary_point_and_minimal_beyond_it():
+    from lighthit.muon._atlas_batch_numba import _front_at
+    kappa, phi, radius = 3.3, .5, 4.
+    slowness = np.hypot(kappa, phi)
+    u_star = radius * kappa / phi
+    args = dict(radius=radius, lo=-1e3, hi=1e3, clock=kappa, front=phi, slowness=slowness)
+    np.testing.assert_allclose(_front_at(u=u_star * (1 - 1e-9), **args), radius * phi, rtol=1e-12)
+    assert _front_at(u=u_star * 3, **args) == radius * phi
+    # the branch before the stationary point decreases towards it
+    assert _front_at(u=0., **args) > _front_at(u=u_star / 2, **args) > radius * phi
+    assert _front_at(u=1e9, **args) == radius * phi
+
+
+def test_prefix_difference_takes_the_side_that_cancels_less():
+    from lighthit.muon._atlas_batch_numba import _prefix_difference
+    assert _prefix_difference(1., 3., 100., 98.) == 2.
+    assert _prefix_difference(100., 103., 5., 2.) == 3.
+
+
+def test_radial_mix_returns_the_nodes_at_w_zero_and_one():
+    from lighthit.muon._atlas_batch_numba import _mix_radial_nodes
+    a = np.array([2., 8.]); v = np.array([3., 5.])
+    np.testing.assert_allclose(_mix_radial_nodes(0., a, v), 3.)
+    np.testing.assert_allclose(_mix_radial_nodes(1., a, v), 5.)
+    np.testing.assert_allclose(_mix_radial_nodes(.5, a, v), 4. * (.5 * 3 / 2 + .5 * 5 / 8))
+
+
+def test_source_range_is_clipped_within_roundoff_and_refused_beyond_it():
+    from lighthit.muon._atlas_batch_numba import _source_cells
+    x_edges = np.linspace(-3., 3., 13)
+    cells = np.empty(2, np.int64); fractions = np.empty(2)
+    assert _source_cells(-3. * 2., 1. * 2., 2., x_edges, cells, fractions)
+    assert cells.tolist() == [0, 8] and fractions.tolist() == [0., 0.]
+    assert _source_cells(-6. * (1 + 1e-15), 6., 2., x_edges, cells, fractions)
+    assert cells.tolist() == [0, 11] and fractions[1] == 1.
+    assert not _source_cells(-8., 2., 2., x_edges, cells, fractions)
+    assert not _source_cells(2., -2., 2., x_edges, cells, fractions)
+    assert not _source_cells(np.nan, 2., 2., x_edges, cells, fractions)

@@ -103,3 +103,43 @@ def test_cone_modes_agree_with_the_cone_of_the_point_response():
     half = (1 / .99 - 1) / 2
     np.testing.assert_allclose(series(modes, half), cone_harmonics(WAVELENGTH_NM, PHASE_INDEX, beta=1 / (1 + half),
                                                                    degree=8), rtol=1e-11, atol=1e-21)
+
+
+def test_taylor_h0_of_degree_zero_is_the_yield_over_sqrt_four_pi():
+    n, wavelength = 1.35, 400.
+    h0 = cone_beta_taylor(np.array([wavelength]), np.array([n]), 0, order=0)
+    np.testing.assert_allclose(h0[0, 0, 0], (1 - 1 / n**2) / (np.sqrt(4 * np.pi) * wavelength**2), rtol=1e-14)
+
+
+def test_cone_inputs_are_checked_the_same_way_in_both_functions():
+    for bad in ([np.nan], [-400.]):
+        with pytest.raises(ValueError, match='optical'):
+            cone_beta_taylor(bad, [1.35], 4)
+        with pytest.raises(ValueError, match='optical|above-threshold'):
+            cone_beta_quadratic(bad, [1.35], 4, .99)
+    with pytest.raises(ValueError, match='optical'):
+        cone_beta_taylor([400.], [1.], 4)
+
+
+def test_spectrum_is_referred_to_the_time_origin_with_the_readout_sign():
+    from lighthit.muon.ge2_beta_response import _spectrum_relative_to_origin
+    from lighthit.readout import inverse_bins
+    omega = np.linspace(0., 5., 2001)
+    absolute = np.exp(12j * omega)[:, None]
+    relative = _spectrum_relative_to_origin(omega, absolute, np.array([9.5]))
+    edges = np.array([0., 1., 2., 3.])
+    bins = inverse_bins(omega, relative, edges, sigma_ns=.2)
+    assert np.argmax(bins[0]) == 2 and bins[0, 2] > .9 * bins[0].sum()  # flash at 12 - 9.5 = 2.5 ns
+
+
+def test_default_time_origin_is_the_slowest_light_from_the_first_piece():
+    from types import SimpleNamespace
+    from lighthit.muon.ge2_beta_response import _default_time_origin_ns
+    from lighthit.constants import C_VACUUM_M_PER_NS
+    kernel = SimpleNamespace(
+        medium=SimpleNamespace(sample=lambda w: dict(group_index=np.array([1.38, 1.36]))),
+        wavelength=SimpleNamespace(wavelength_nm=np.array([400., 500.])),
+        detector=SimpleNamespace(positions_m=np.array([[3., 4., 0.], [0., 0., 10.]])))
+    source = SimpleNamespace(start_ns=np.array([7., 2.]), start_m=np.array([[9., 9., 9.], [0., 0., 0.]]))
+    origins = _default_time_origin_ns(kernel, source)
+    np.testing.assert_allclose(origins, 2. + np.array([5., 10.]) * 1.36 / C_VACUUM_M_PER_NS)

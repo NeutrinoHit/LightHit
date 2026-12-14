@@ -69,3 +69,26 @@ def test_legacy_cubature_accepts_only_verified_portable_contract():
     changed=replace(kernel.medium,absorption_per_m=kernel.medium.absorption_per_m*1.01)
     with pytest.raises(ValueError,match='optical contract'):
         portable.validate_optics(lh.TransportKernel(changed,kernel.detector,kernel.config))
+
+
+def test_modes_are_orthonormal_in_the_weighted_product_and_constant_is_integrated():
+    from lighthit.muon.response_cubature import weighted_pod
+    reference=WavelengthQuadrature.gauss_legendre(350.,610.,30)
+    x=(reference.wavelength_nm-480.)/130.
+    train=np.random.default_rng(2).normal(size=(12,3))@np.array([np.ones(30),x,x*x])
+    pod=weighted_pod(train,reference.weight_nm,3)
+    gram=(pod.modes*reference.weight_nm)@pod.modes.T
+    np.testing.assert_allclose(gram,np.eye(3),atol=1e-12)
+    model=fit_response_cubature(reference,train,3)
+    np.testing.assert_allclose(evaluate_cubature(model,np.ones(30)),reference.weight_nm.sum(),rtol=1e-12)
+    assert model.metadata['omitted_pod_energy_fraction']<1e-24 and model.metadata['moment_defect']<1e-7
+
+
+def test_energy_fraction_of_a_rank_one_family_and_dimension_check():
+    from lighthit.muon.response_cubature import _omitted_energy_fraction
+    np.testing.assert_allclose(_omitted_energy_fraction(np.array([3.,4.]),1),16/25)
+    assert _omitted_energy_fraction(np.zeros(2),1)==0.
+    reference=WavelengthQuadrature.gauss_legendre(350.,610.,9)
+    model=fit_response_cubature(reference,np.stack([np.ones(9)+f*reference.wavelength_nm for f in (.1,.2,.3)]),1)
+    with pytest.raises(ValueError,match='dimension'):
+        evaluate_cubature(model,np.ones(8))

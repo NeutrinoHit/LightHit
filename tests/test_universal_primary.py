@@ -381,6 +381,39 @@ def test_physical_tolerance_after_two_splits():
     from lighthit.direct_ring import example_step
     piece = example_step(beta=.995, length_m=1.)
     for divisor in (3, 7):
-        piece = transport.split_source(piece, [(0, 0., piece.length_m[0] / divisor)])
+        piece = transport.split_source(piece, transport.PieceIntervals.from_rows([(0, 0., piece.length_m[0] / divisor)]))
     assert transport._physical(piece).all()
     assert not transport._physical(replace(piece, coefficient2=piece.coefficient2 * (1 + 2 * transport.PHYSICAL_RTOL))).any()
+
+
+def test_example_inputs_pass_the_atlas_charge_through_in_orders_one_and_two():
+    kernel,muon,first,ge2=transport._example_inputs()
+    r=transport.transport_universal_primary(kernel,muon,first_store=first,ge2_store=ge2,skip_ballistic=True)
+    np.testing.assert_allclose(r.charge_orders_pe,[[0.,.2,.2]])
+    np.testing.assert_allclose(r.bins_orders_pe[0,:,1].sum(),.2)
+    assert r.spectrum_ge2_pe.shape==(65,1)
+
+
+def test_closest_approach_and_axial_frame_of_a_piece():
+    from lighthit.muon.primary_polyline import example_track
+    frame=transport.piece_frame(example_track(),np.array([3.,4.,1.]))
+    np.testing.assert_allclose(frame.rho_m,5.)
+    one=transport.piece_frame(transport.split_source(example_track(),transport.PieceIntervals.from_rows([(0,0.,1.)])),
+                              np.array([0.,0.,.5]))
+    assert one.rho_m.tolist()==[0.]
+
+
+def test_piece_intervals_from_columns_and_empty_rows():
+    empty=transport.PieceIntervals.from_rows([])
+    assert len(empty)==0 and empty.low_m.dtype==float
+    columns=transport.PieceIntervals.from_columns((np.array([2,0]),np.array([0.,1.]),np.array([1.,2.])))
+    assert columns.index.tolist()==[2,0] and len(columns)==2
+
+
+def test_absolute_spectrum_has_the_readout_sign_and_active_mask_uses_nonnegative_charge():
+    omega=np.array([0.,.5])
+    spectra=np.array([[1.,1.]],complex)
+    np.testing.assert_allclose(transport._absolute_spectrum(spectra,omega,np.array([4.]))[:,0],np.exp(1j*omega*4.))
+    charge=np.array([[0.,-5.,1.],[.2,.2,.2]])
+    assert transport._active_mask(charge,.5).tolist()==[True,True]
+    assert transport._active_mask(charge,.7).tolist()==[True,False]

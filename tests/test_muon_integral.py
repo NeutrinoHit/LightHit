@@ -87,3 +87,36 @@ def test_polyline_checks_every_internal_endpoint_not_only_midpoints():
         largest = max(largest, np.linalg.norm(delta - coordinate[:, None] * axis, axis=1).max())
     assert largest <= tolerance
     assert fit.largest("position_m") == pytest.approx(largest, abs=1e-14)
+
+
+def test_closed_cone_at_every_node_gives_exactly_zero_order1():
+    pytest.importorskip("numba")
+    from lighthit.examples.glass_tables import example_glass_kernel
+    kernel = example_glass_kernel([[3., 0., 0.]])
+    slow = lh.CherenkovTrack([0., 0., -10.], [0., 0., 1.], 20., beta=.5,
+                             cone_model="spectral").to_elements(step_m=20.)
+    result = order1_integrals(kernel, slow, time_origin_ns=np.zeros(1))
+    np.testing.assert_array_equal(result.charge_pe, 0.)
+    np.testing.assert_array_equal(result.bins_pe, 0.)
+    assert result.metadata["wavelengths"] == []
+
+
+def test_inputs_are_checked_with_the_received_values():
+    pytest.importorskip("numba")
+    from lighthit.examples.glass_tables import example_glass_kernel
+    kernel = example_glass_kernel([[3., 0., 0.]])
+    piece = lh.CherenkovTrack([0., 0., -10.], [0., 0., 1.], 20., cone_model="spectral").to_elements(step_m=20.)
+    with pytest.raises(ValueError, match="got 'auto'"):
+        order1_integrals(kernel, piece, time_origin_ns=np.zeros(1),
+                         config=lh.PromptConfig(element_method="auto"))
+    with pytest.raises(ValueError, match="one finite time origin"):
+        order1_integrals(kernel, piece, time_origin_ns=np.zeros(2))
+
+
+def test_open_cone_helpers_follow_the_threshold_beta_n():
+    from lighthit.muon.muon_integral import elements_with_open_cone, node_is_dark
+    piece = lh.CherenkovTrack([0., 0., 0.], [0., 0., 1.], 1., cone_model="spectral").to_elements(step_m=.5)
+    assert elements_with_open_cone(piece, 1.34).cone_model == "frozen"
+    assert elements_with_open_cone(piece, 1.34).reference_phase_index == 1.34
+    assert elements_with_open_cone(piece, .99) is None
+    assert node_is_dark(dict(mus=np.array([0.]), s0w=np.ones(1), s2w=np.ones(1)), 0)

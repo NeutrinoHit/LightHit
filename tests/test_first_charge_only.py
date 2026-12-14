@@ -84,3 +84,29 @@ def test_uniform_segmentation_preserves_stationary_response(case):
         np.array([10/.28,20/.28]),np.array([0,1]),np.array([0,0]),cone_model='spectral')
     qp,_=first_scattering_charge_only(kernel,parts)
     np.testing.assert_allclose(q,qp,rtol=3e-3,atol=1e-16)
+
+
+def test_charge_is_the_sum_over_wavelength_nodes_of_the_node_charges(case):
+    kernel,source=case()
+    q,meta=first_scattering_charge_only(kernel,source)
+    assert len(meta['wavelengths'])==meta['wavelength_nodes']==1 and meta['receivers']==3
+    assert meta['computed_order']==1 and meta['source_grouping'] is False
+
+
+def test_dark_node_and_closed_cone_helpers():
+    from lighthit.muon.muon_integral import elements_with_open_cone as _elements_with_open_cone,node_is_dark as _node_is_dark
+    tables=dict(mus=np.array([.02,0.,.02,.02]),s0w=np.array([1.,1.,0.,0.]),s2w=np.array([1.,1.,0.,1.]))
+    assert [_node_is_dark(tables,b) for b in range(4)]==[False,True,True,False]
+    source=SpectralLightElements(np.zeros((2,3)),np.tile([0.,0.,1.],(2,1)),np.ones(2),np.ones(2),
+        -np.ones(2),np.array([.7,.95]),np.zeros(2),np.ones(2),np.arange(2),np.arange(2),cone_model='spectral')
+    assert _elements_with_open_cone(source,1.34).beta.tolist()==[.95]
+    assert _elements_with_open_cone(source,1.34).cone_model=='frozen'
+    assert _elements_with_open_cone(source,1.0) is None
+
+
+def test_wrong_input_is_refused_with_the_received_values(case):
+    kernel,source=case()
+    with pytest.raises(ValueError,match='spectral cones'):
+        first_scattering_charge_only(kernel,replace(source,cone_model='frozen'))
+    with pytest.raises(ValueError,match="screen=True"):
+        first_scattering_charge_only(kernel,source,config=PromptConfig(element_method='segment',screen=True))
