@@ -122,6 +122,16 @@ kernel with other optics (`optics_contract.contract_matches`).
 `query_many` repeats the scalar query in a compiled kernel
 (`_atlas_batch_numba.first_bracket`).
 
+A query is four steps (module docstring, 3a-3d): the scaled ends and edges
+`x = u/rho`, `y = tau/rho`; the monomials, the cells and the radius bracket
+(`acceptance_features`, `source_cells`, `radius_bracket`); the charge and the
+bins at the two radius nodes (`charge_at_radius` for the charge, shared by
+`query`, `query_charge` and `query_charge_many`); the mix of the two nodes
+(`radius_mix`). A reconstructed charge or bin below `-N eps a_j`
+(`NEGATIVE_RECONSTRUCTION_ULPS`) is refused and the piece is computed
+directly. `write_atlas_store` writes an in-memory atlas in the layout of the
+store, which is how the examples and tests read a store without the bundle.
+
 ## Bound
 
 `track_first_bounds` bounds the all-time order 1 of a piece at an OM from

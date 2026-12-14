@@ -192,3 +192,98 @@ def test_helpers_reproduce_a_cubic_row_and_a_power_law_in_rho():
     assert bracket.bracket == 1
     np.testing.assert_allclose(mix.amplitude, 2.**-2 * (4. / 2.)**(-2 * bracket.weight), rtol=1e-15)
     np.testing.assert_allclose(mix.shape, 1. / 2.**-2 * (1 - bracket.weight) + 1. / 4.**-2 * bracket.weight)
+
+
+def test_charge_at_radius_clips_roundoff_and_refuses_a_negative_response():
+    from lighthit.muon.track_first_atlas import (NEGATIVE_RECONSTRUCTION_RTOL, SourceCells, charge_at_radius)
+    ends = SourceCells(cells=np.array([0, 1]), fractions=np.array([0., 1.]))
+    features = np.eye(10)[0]
+    # constant monomial, charge prefix 0, 2, 3 at the edges: the whole track has a_j = 3
+    left = np.zeros((1, 3, 10)); left[0, :, 0] = [0., 2., 3.]
+    right = left[:, -1:, :] - left
+    node = charge_at_radius(left, right, radius=0, ends=ends, features=features)
+    assert (node.charge_pe, node.total_pe) == (3., 3.)
+    # a charge below zero by less than N eps a_j is roundoff: clipped to 0
+    tiny = np.zeros((1, 3, 10)); tiny[0, :, 0] = [0., 1., 1. - 0.5 * NEGATIVE_RECONSTRUCTION_RTOL]
+    assert charge_at_radius(tiny, tiny[:, -1:] - tiny, radius=0, ends=ends, features=features).charge_pe >= 0.
+    # by more than that: refused, as is a_j <= 0
+    for sign in (-1., 0.):
+        with pytest.raises(ValueError, match='negative physical'):
+            charge_at_radius(sign * left, sign * right, radius=0, ends=ends, features=features)
+
+
+def test_charge_at_radius_of_many_pieces_equals_the_scalar_one():
+    from lighthit.muon.track_first_atlas import charge_at_radius, source_cells
+    rng = np.random.default_rng(17)
+    left = np.zeros((2, 4, 10)); left[:, :, 0] = np.array([0., 1., 2., 4.]) * np.array([[1.], [2.]])
+    right = left[:, -1:, :] - left
+    ends = source_cells(np.array([-2., -1., 0., 2.]), np.sort(rng.uniform(-2., 2., (6, 2)), axis=1))
+    features = np.tile(np.eye(10)[0], (6, 1))
+    radius = np.array([0, 1, 0, 1, 1, 0])
+    many = charge_at_radius(left, right, radius=radius, ends=ends, features=features)
+    for p in range(6):
+        one = charge_at_radius(left, right, radius=radius[p], features=features[p],
+                               ends=type(ends)(cells=ends.cells[p], fractions=ends.fractions[p]))
+        np.testing.assert_allclose([many.charge_pe[p], many.total_pe[p]], [one.charge_pe, one.total_pe], rtol=1e-15)
+
+
+def test_monomial_prefixes_are_a_mapping_of_the_four_tables():
+    from lighthit.muon.track_first_atlas import MonomialPrefixes
+    table = np.zeros((2, 10))
+    prefixes = MonomialPrefixes(charge_left=table, charge_right=table, cdf_left=table, cdf_right=table)
+    assert list(prefixes) == ['charge_left', 'charge_right', 'cdf_left', 'cdf_right']
+    assert prefixes['cdf_left'] is prefixes.cdf_left and len(dict(prefixes)) == 4
+    with pytest.raises(KeyError):prefixes['powers']
+
+
+def test_written_store_answers_as_the_atlas_in_memory(tmp_path):
+    from lighthit.muon.track_first_atlas import example_atlas, write_atlas_store
+    atlas = example_atlas()
+    store = TrackFirstAtlasStore(write_atlas_store(atlas, tmp_path))
+    look = np.array([0., 0., 1.])
+    piece = dict(rho_m=2.7, orientation=look, u_low_m=-3., u_high_m=2.5, tau_edges_ns=np.array([0., 2., 5.]))
+    in_memory, on_disk = atlas.query(**piece), store.query(**piece)
+    assert on_disk.charge_pe == in_memory.charge_pe
+    np.testing.assert_array_equal(on_disk.bins_pe, in_memory.bins_pe)
+    assert store.query_charge(rho_m=2.7, orientation=look, u_low_m=-3., u_high_m=2.5) == in_memory.charge_pe
+    assert store.resident_bytes > store.charge_left.nbytes
+    assert store.time_row_loads == 2
+
+
+def test_orientation_basis_matches_the_monomials_of_its_looks():
+    from lighthit.muon.track_first_atlas import acceptance_features
+    basis = orientation_nodes()
+    np.testing.assert_array_equal(basis.matrix, acceptance_features(basis.looks, basis.powers))
+    np.testing.assert_allclose(np.linalg.norm(basis.looks, axis=1), 1.)
+    assert np.all(basis.looks[:, 1] >= 0.)
+
+
+def test_query_many_matches_the_scalar_query_and_marks_a_refused_piece():
+    from lighthit.muon.track_first_atlas import example_atlas
+    atlas = example_atlas()
+    look = np.tile([0., 0., 1.], (3, 1))
+    rho = np.array([2.5, 3.5, 9.])  # the last radius is outside the atlas
+    edges = np.array([0., 2., 4.])
+    many = atlas.query_many(rho_m=rho, orientation=look, u_low_m=-2., u_high_m=2., edges_ns=edges, shift_ns=0.,
+                            coefficient0_per_m=2.)
+    assert list(many.ok) == [True, True, False]
+    assert many.charge_pe[2] == 0. and not many.bins_pe[2].any()
+    for p in range(2):
+        one = atlas.query(rho_m=rho[p], orientation=look[p], u_low_m=-2., u_high_m=2., tau_edges_ns=edges,
+                          coefficient0_per_m=2.)
+        np.testing.assert_allclose(many.charge_pe[p], one.charge_pe, rtol=1e-14)
+        np.testing.assert_allclose(many.bins_pe[p], one.bins_pe, rtol=1e-14)
+    with pytest.raises(ValueError, match='radius outside'):
+        atlas.query(rho_m=9., orientation=look[0], u_low_m=-2., u_high_m=2., tau_edges_ns=edges)
+
+
+def test_charge_scales_linearly_with_c0_and_is_zero_for_an_empty_source():
+    from lighthit.muon.track_first_atlas import example_atlas
+    atlas = example_atlas()
+    look = np.array([0., 0., 1.])
+    one = atlas.query_charge(rho_m=3., orientation=look, u_low_m=-3., u_high_m=3.)
+    three = atlas.query_charge(rho_m=3., orientation=look, u_low_m=-3., u_high_m=3., coefficient0_per_m=3.)
+    assert three == pytest.approx(3. * one, rel=1e-15)
+    assert atlas.query_charge(rho_m=3., orientation=look, u_low_m=1., u_high_m=1.) == 0.
+    with pytest.raises(ValueError, match='radius outside'):
+        atlas.query_charge(rho_m=3., orientation=look, u_low_m=-3., u_high_m=3., coefficient0_per_m=-1.)
