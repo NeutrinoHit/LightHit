@@ -45,8 +45,14 @@ MODULES = ["constants", "_version", "_memory", "_portable", "medium", "model", "
            "experimental.segment_reference"]
 
 
+#: Modules whose examples write their files with another package, and what they need.
+NEEDS = {"hdf5_minimal": "h5py"}
+
+
 @pytest.mark.parametrize("name", MODULES)
 def test_docstring_examples(name):
+    if name in NEEDS:
+        pytest.importorskip(NEEDS[name])
     module = importlib.import_module(f"lighthit.{name}")
     result = doctest.testmod(module, optionflags=doctest.NORMALIZE_WHITESPACE)
     assert result.failed == 0

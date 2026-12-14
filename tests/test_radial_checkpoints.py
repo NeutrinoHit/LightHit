@@ -74,3 +74,32 @@ def test_completed_spectral_substage_can_resume_after_quadratic_addition(tmp_pat
     resumed=SpectralFirstEntry.build_parallel(**args,overwrite=True)
     assert resumed.metadata['quadratic_time']
     assert (tmp_path/'spectral/hit_cdf.npy').stat().st_mtime_ns==stamp
+
+
+def test_radial_jobs_refuse_no_radius_and_keep_one_radius_in_one_job():
+    assert [block.tolist() for block in radial_blocks(1)] == [[0]]
+    with pytest.raises(ValueError, match='at least 1 radius'):
+        radial_blocks(0)
+
+
+def test_npy_file_bytes_is_the_size_of_the_file_written(tmp_path):
+    from lighthit._table_checkpoint import npy_file_bytes
+    for shape in [(4, 2), (2, 5, 2), (1000, 3)]:
+        path = tmp_path / ('a%d.npy' % len(shape) + str(shape[0]))
+        array = np.lib.format.open_memmap(path, mode='w+', dtype=float, shape=shape)
+        array.flush()
+        assert npy_file_bytes(shape) == path.stat().st_size
+
+
+def test_errors_name_the_job_and_the_array(tmp_path):
+    shapes = {'a': (4, 2)}
+    store = JoinedArrays(tmp_path, shapes, {'physics': 1})
+    store.merge(0, [0, 1], {'a': np.ones((2, 2))})
+    with pytest.raises(ValueError, match=r'job 0 is recorded with indices \[0, 1\], requested \[0, 1, 2\]'):
+        store.contains(0, [0, 1, 2])
+    with pytest.raises(ValueError, match="array 'a' .* has shape"):
+        JoinedArrays(tmp_path, shapes, {'physics': 1})._open_existing({'a': (4, 3)}, store.progress.signature)
+    store.arrays['a'][0, 0] = 5.0
+    store.arrays['a'].flush()
+    with pytest.raises(ValueError, match=r'checksum differs for job 0 \(indices \[0, 1\]\)'):
+        JoinedArrays(tmp_path, shapes, {'physics': 1})
