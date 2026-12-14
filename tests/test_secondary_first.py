@@ -154,7 +154,7 @@ def test_grouped_settings_reject_other_element_methods_and_switch_the_screen_off
 
 
 def test_certificate_limits_zero_seed_charge_and_slack():
-    from lighthit.muon.secondary_first import CERTIFICATE_ROUNDOFF, check_certificate
+    from lighthit.muon.secondary_skip import CERTIFICATE_ROUNDOFF, check_certificate
     seed = np.array([10., 0.])
     assert check_certificate(np.array([1., 0.]), seed, epsilon=.1) == pytest.approx(.1)
     # exactly at the bound the roundoff slack lets the check pass; beyond the slack it fails
@@ -173,3 +173,20 @@ def test_part_budget_of_all_the_light_of_a_unit_is_epsilon_over_bands(tmp_path):
         whole = source.subset(unit.valid)
         assert part_budget_pe(whole, unit, spectrum, batch_charge_tolerance_pe=1e-6) == pytest.approx(
             1e-6 / spectrum.bands)
+
+
+def test_metadata_lists_charges_without_changing_the_sums_and_keeps_one_entry_format(tmp_path):
+    from lighthit.muon.secondary_first import example_secondary_case
+    from lighthit.muon.secondary_skip import units_with_skips
+    case = example_secondary_case()
+    result = evaluate_secondary_first(case.kernel, case.event, case.packets, np.arange(2), np.zeros(2))
+    assert isinstance(result.metadata['wavelengths'][0]['charge_pe_per_om'], list)
+    assert 'wavelength_yield_applied_twice' not in result.metadata
+    skipped = example_secondary_case()
+    outcome = units_with_skips(skipped.kernel, skipped.event, skipped.packets, receivers=skipped.receivers,
+                               spectrum=skipped.spectrum, config=skipped.config, radius_m=skipped.radius_m,
+                               sums=skipped.sums, epsilon=0., seed_fraction=.5)
+    plain = [entry for record in result.metadata['packets'] for entry in record['wavelengths']]
+    staged = [entry for record in outcome.rows for entry in record['wavelengths']]
+    assert all('stage' not in entry for entry in plain) and all(entry['stage'] == 'seed' or entry['stage'] == 'rest' for entry in staged)
+    assert {key for entry in plain for key in entry} - {'prompt_metadata'} == {key for entry in staged for key in entry} - {'prompt_metadata', 'stage'}

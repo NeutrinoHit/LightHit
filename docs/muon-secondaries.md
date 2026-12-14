@@ -11,6 +11,7 @@ computes order 1 and orders >= 2 packet by packet. Three modules do it:
 |---|---|---|
 | packets | `muon/muon_packets.py` | the steps grouped by ancestry, every step exactly once |
 | order 1 | `muon/secondary_first.py` | order 1 of every packet by the grouped order-1 algorithm, summed |
+| order 1 with omission | `muon/secondary_skip.py` | the same parts, weak packets left out under a certificate |
 | source of orders >= 2 | `muon/joint_source.py` | the steps of a packet in sparse cells with the exact moments of their Cherenkov cones |
 
 The formulas of every step are in the module docstrings (Why, Notation,
@@ -94,7 +95,7 @@ packet.
 
 With `skip_epsilon > 0` (`first_source='packets'`, the default of
 `JointMuonConfig` but not of `MuonTransport`) weak packets are left out
-under a certified bound (`muon/packet_skip.py`): unit by unit, the packets
+under a certified bound (`muon/secondary_skip.py`, bounds in `muon/packet_skip.py`): unit by unit, the packets
 with the largest bounds covering `skip_seed_fraction` of the sum of the
 bounds of an OM are computed first, others are left out while the sum of
 their bounds stays below `skip_epsilon` times that computed charge.
@@ -204,7 +205,7 @@ of `scripts/shower_basis/paths.py`.
 | `PacketConfig.prompt_delay_ns` = 10 | `muon_packets.py` | `python S --vary prompt_delay_ns --values 5 10 20 40 --energy 0.3` (a stopping muon and its decay electron) |
 | `PacketConfig.late_cell_ns` = 20 | `muon_packets.py` | `python S --vary late_cell_ns --values 5 10 20 40 --energy 0.3` |
 | `radius_m` = 400 (`JointMuonConfig.prompt_radius_m`) | `secondary_first.py`, `joint_muon.py` | `python S --vary radius_m --values 50 100 200 400` |
-| `skip_seed_fraction` = 0.5 (`JointMuonConfig.first_skip_seed_fraction`) | `secondary_first.py`, `joint_muon.py` | `python S --vary skip_seed_fraction --values 0.1 0.3 0.5 0.7 0.9` (the certificate holds for any value; the time changes) |
+| `skip_seed_fraction` = 0.5 (`JointMuonConfig.first_skip_seed_fraction`) | `secondary_first.py`, `secondary_skip.py`, `joint_muon.py` | `python S --vary skip_seed_fraction --values 0.1 0.3 0.5 0.7 0.9` (the certificate holds for any value; the time changes) |
 | `batch_charge_tolerance_pe` = 1e-6, the default `PromptConfig` of `evaluate_secondary_first` | `secondary_first.py` | `python S --vary batch_charge_tolerance_pe --values 1e-4 1e-5 1e-6 1e-7` |
 | `first_axial_family_GeV` = 1 | `joint_muon.py` (`JointMuonConfig`) | `python S --vary first_axial_family_GeV --values 0.3 1 3 10`; the pencil memory of the 10 TeV muon: `docs/route-speed.md` |
 | `first_axial_m` = 100 | `joint_muon.py` (`JointMuonConfig`) | `python S --vary first_axial_m --values 25 50 100 200` |

@@ -63,7 +63,7 @@ LAYERS: dict[str, list[str]] = {
              "muon.ge2_charge_beta_atlas", "muon.first_charge_beta_atlas", "muon.first_time_beta",
              "muon.response_cubature", "muon.point_ge2", "muon.point_ge2_blas", "muon.positive_fluence", "muon.angular_preview",
              "muon.preview", "muon.adaptive_screen",
-             "muon.muon_packets", "muon.secondary_first", "muon.joint_source",
+             "muon.muon_packets", "muon.secondary_first", "muon.secondary_skip", "muon.joint_source",
              "muon.filon_ge2", "muon.first_charge_only", "muon.universal_primary"],
     "builders": ["receiver_bank", "muon._surface_preview", "muon._surface_preview_mc",
                  "muon._preview_positivity"],
