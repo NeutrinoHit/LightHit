@@ -39,3 +39,9 @@ def test_every_step_draws(water_tables):
         figures.time_profile(edges, bins, reference=bins),
     ]
     assert all(len(f.axes) >= 1 for f in drawn)
+
+
+def test_distance_to_the_om_is_the_law_of_cosines():
+    along = np.array([0.0, 1.0, 4.0])
+    assert figures.distance_to_om_m(along, 3.0, np.pi / 2) == pytest.approx([3.0, np.sqrt(10.0), 5.0])
+    assert figures.distance_to_om_m(along, 3.0, 0.0) == pytest.approx([3.0, 2.0, 1.0])
