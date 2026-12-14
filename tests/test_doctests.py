@@ -43,7 +43,7 @@ MODULES = ["constants", "_version", "_memory", "_portable", "medium", "model", "
            "experimental.halfspace", "experimental.crossing_mc", "experimental.directional_reference",
            "experimental.halfspace_boundary", "experimental.plane_parallel",
            "experimental.segment_reference",
-           "bgvd", "cli", "event"]
+           "bgvd", "cli", "event", "compact", "figures.compact"]
 
 
 #: Modules whose examples write their files with another package, and what they need.

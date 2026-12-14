@@ -1,4 +1,4 @@
-"""Prepared runtime tables: file check and compact transport (``lighthit-tables``).
+r"""Prepared runtime tables: file check and compact transport (``lighthit-tables``).
 
 Why
 ---
@@ -18,16 +18,42 @@ distributed in three forms, all read by the same loaders once installed:
 Notation
 --------
 A row runs along the encoded axis: typically time for a CDF and frequency
-for an RTE field. With row samples ``x``, the scale is ``s = max(abs(x))``
-(or 1 for a zero row), and the error is ``max(abs(x_decoded - x)) / s``.
+for an RTE field.
+
+==================  ====================  ========================================
+symbol              code                  meaning
+==================  ====================  ========================================
+:math:`x`           ``rows``              samples of one row
+:math:`s`           ``scale``             :math:`\max|x|`, or 1 for a zero row
+:math:`\hat x`      ``restored``          row after encoding and decoding
+:math:`\varepsilon` ``max_row_error``     :math:`\max|\hat x - x| / s`, over rows
+:math:`r`           ``rank``              number of POD vectors kept
+:math:`\tau`        ``tolerance``         largest accepted :math:`\varepsilon`
+==================  ====================  ========================================
+
+Q1 is the light scattered exactly once; its tables are read from the
+first-entry directory (``tables/first-entry``). POD is the proper orthogonal
+decomposition: each normalised row :math:`x/s` is projected on the leading
+right singular vectors of all rows of the group. A CDF is a cumulative
+distribution of arrival time; a field is a complex RTE coefficient table.
+
+The coefficients of the RTE cache have the layout ``coefficients[..., order]``:
+``order = 0`` (``RTE_ORDER1``) is exactly one scattering, ``order = 1``
+(``RTE_ORDER_GE2``) is two or more scatterings.
 
 Method
 ------
 1. Catalogue and copy the primary tables.
 2. In reduced form, encode normalized rows and measure their reconstruction.
 3. Seal the transport with file hashes.
-4. On unpack, restore the copied and reduced arrays, rebuild derived arrays,
-   and verify the exact files against the original hashes.
+4. On unpack:
+
+   4.1. check the transport against its hashes;
+   4.2. copy the exactly transported files;
+   4.3. decode the reduced rows;
+   4.4. rebuild the derived arrays;
+   4.5. mark the omitted order-1 moments, then verify the exact files against
+        the original hashes.
 
 ``pack`` keeps the primary arrays and drops every array that LightHit
 rebuilds from them with its own builders: the Q1 time integrals, the coarse
@@ -43,6 +69,14 @@ monotone or nonnegative are projected back onto that set, which cannot
 increase the maximum error. The muon atlases pin each row file by SHA256
 and are always kept exact. The recorded error is the maximum over rows of
 the absolute error divided by the row's largest magnitude.
+
+The codec of a group (``_encoding``): POD is tried with the smallest rank
+that meets :math:`\tau`, first in single and then in double precision. POD
+is kept only if it stores fewer bytes per row than row-scaled single
+precision does, :math:`r \cdot \mathrm{itemsize} < n \cdot
+\mathrm{itemsize}_{\mathrm{single}}` (:math:`n` is the row length);
+otherwise the row-scaled single-precision form is used, if it meets
+:math:`\tau`.
 
 For the analytic CDF family in ``notebooks/compact.ipynb``, a tolerance of
 ``1e-6`` gives a rank-five single-precision POD with maximum normalized
@@ -62,56 +96,122 @@ unchanged. It refuses to finish if an exactly transported file differs from
 its recorded SHA256. ``compare`` reports array differences between two
 runtimes. Pack and unpack record time, peak memory and file SHA256 against
 the source.
+
+Block sizes
+-----------
+The block sizes below only bound the peak memory of a pass over large
+arrays; they do not change any result. They were chosen by hand and not
+measured.
 """
 from __future__ import annotations
 
 import argparse
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from concurrent.futures import ProcessPoolExecutor
+from contextlib import contextmanager
+from dataclasses import asdict, dataclass, field
+import functools
 import hashlib
 import io
 import json
 import os
+from pathlib import Path
 import resource
 import shutil
 import sys
 import time
+from typing import Any, NamedTuple
 import zipfile
 import zlib
-from concurrent.futures import ProcessPoolExecutor
-from pathlib import Path
-from typing import Any, NamedTuple
 
 import numpy as np
+from numpy.linalg import qr, svd
 
-SCHEMA='lighthit/compact-bundle/1'
-FIRST='tables/first-entry/'
-DERIVED={
-    'q1-integral':[FIRST+'q1-reference/'+b+'_integral.npy' for b in ('hit','miss')],
-    'q1-adaptive':[FIRST+'q1-adaptive/'+b+'_'+n+'.npy' for b in ('hit','miss')
-                   for n in ('cdf','integral','charge','time_error','quad_coarse','quad_fine')],
-    'q1-bands':[FIRST+'q1-bands/'+b+'_'+n+'.npy' for b in ('hit','miss')
-                for n in ('cdf','charge','error','quad_coarse','quad_fine')],
-    'ge2':['tables/ge2-pack/array-000.npy','tables/ge2-pack/array-001.npy','tables/ge2-band-fold/folded.npy']}
-ORDER=('q1-integral','q1-adaptive','q1-bands','ge2')
-# (group, glob, npz members or None, row axis, codec, kind); kind 'cdf' keeps endpoints.
-GROUPS=[
-    ('geometry-hit',FIRST+'geometry/hit_cdf.npy',None,2,'pod','cdf'),
-    ('geometry-primary-hit',FIRST+'geometry-primary/hit_cdf.npy',None,2,'pod','cdf'),
-    ('q1-reference-hit',FIRST+'q1-reference/hit_cdf.npy',None,2,'pod','cdf'),
-    ('geometry-miss',FIRST+'geometry/miss_cdf.npy',None,2,'scaled32','cdf'),
-    ('geometry-primary-miss',FIRST+'geometry-primary/miss_cdf.npy',None,2,'scaled32','cdf'),
-    ('q1-reference-miss',FIRST+'q1-reference/miss_cdf.npy',None,2,'pod','cdf'),
-    # The muon atlases are absent on purpose: their manifests pin every row
-    # file by SHA256 and the loaders verify it, so they travel exactly.
-    ('rte-cache','tables/rte-cache/directional-*.npz',('coefficients',),0,'scaled32','field')]
-SIDE = ('scale', 'first', 'last', 'flags')
+SCHEMA = 'lighthit/compact-bundle/1'
+FIRST = 'tables/first-entry/'
+DERIVED = {
+    'q1-integral': [FIRST + 'q1-reference/' + b + '_integral.npy' for b in ('hit', 'miss')],
+    'q1-adaptive': [FIRST + 'q1-adaptive/' + b + '_' + n + '.npy' for b in ('hit', 'miss')
+                    for n in ('cdf', 'integral', 'charge', 'time_error', 'quad_coarse', 'quad_fine')],
+    'q1-bands': [FIRST + 'q1-bands/' + b + '_' + n + '.npy' for b in ('hit', 'miss')
+                 for n in ('cdf', 'charge', 'error', 'quad_coarse', 'quad_fine')],
+    'ge2': ['tables/ge2-pack/array-000.npy', 'tables/ge2-pack/array-001.npy',
+            'tables/ge2-band-fold/folded.npy']}
+ORDER = ('q1-integral', 'q1-adaptive', 'q1-bands', 'ge2')
+
+RTE_GROUP = 'rte-cache'
+RTE_ORDER1 = 0
+RTE_ORDER_GE2 = 1
+
+#: Bytes read per block when hashing a file.
+DIGEST_BLOCK_BYTES = 1 << 22
+#: Bytes of one shuffled-deflate block (``shz_write``).
+SHZ_BLOCK_BYTES = 1 << 26
+#: Level of zlib's default compression (``Z_DEFAULT_COMPRESSION`` is level 6).
+ZLIB_DEFAULT_LEVEL = 6
+#: Rows per block of the error check.
+ERROR_BLOCK_ROWS = 1 << 15
+#: Rows per block of the QR reduction of the POD basis.
+POD_BLOCK_ROWS = 1 << 16
+#: Rows per block of ``compare``, so that memory-mapped tables stay on disk.
+DIFFERENCE_BLOCK_ROWS = 16
+#: Leading singular values written to the report of a POD group.
+SINGULAR_VALUES_REPORTED = 128
+#: Files listed in the error of a failed transport check.
+FILES_LISTED = 10
+#: An ``.npy`` file smaller than this is copied instead of deflated.
+DEFLATE_MIN_BYTES = 1 << 20
+
+
+class CodedGroup(NamedTuple):
+    """A set of tables that share one row codec.
+
+    A plain tuple of the same six fields is accepted wherever a group is
+    read by position, but the code reads the fields by name.
+    """
+
+    name: str
+    """Group name; also the name of its factor directory."""
+    glob: str
+    """Files of the group, as a glob relative to the bundle root."""
+    npz_members: tuple[str, ...] | None
+    """Members to code when the files are ``.npz`` archives; ``None`` for ``.npy``."""
+    row_axis: int
+    """Axis along which a row runs."""
+    codec: str
+    """``'pod'`` or ``'scaled32'``."""
+    kind: str
+    """``'cdf'`` keeps the endpoints and the monotone and nonnegative flags;
+    ``'field'`` keeps only the row scale."""
+
+
+# The muon atlases are absent on purpose: their manifests pin every row
+# file by SHA256 and the loaders verify it, so they travel exactly.
+GROUPS = [
+    CodedGroup('geometry-hit', FIRST + 'geometry/hit_cdf.npy', None, 2, 'pod', 'cdf'),
+    CodedGroup('geometry-primary-hit', FIRST + 'geometry-primary/hit_cdf.npy', None, 2, 'pod', 'cdf'),
+    CodedGroup('q1-reference-hit', FIRST + 'q1-reference/hit_cdf.npy', None, 2, 'pod', 'cdf'),
+    CodedGroup('geometry-miss', FIRST + 'geometry/miss_cdf.npy', None, 2, 'scaled32', 'cdf'),
+    CodedGroup('geometry-primary-miss', FIRST + 'geometry-primary/miss_cdf.npy', None, 2, 'scaled32', 'cdf'),
+    CodedGroup('q1-reference-miss', FIRST + 'q1-reference/miss_cdf.npy', None, 2, 'pod', 'cdf'),
+    CodedGroup(RTE_GROUP, 'tables/rte-cache/directional-*.npz', ('coefficients',), 0, 'scaled32', 'field')]
+
+#: Keys of the factors stored for each array (the file names of the factors).
+FACTOR_COEFFICIENTS = 'coef'
+ROW_CONSTRAINT_KEYS = ('scale', 'first', 'last', 'flags')
 MONOTONE = 1 << 0
 NONNEGATIVE = 1 << 1
 
 
+# ---------------------------------------------------------------- files and memory
+
 def digest(path: str | Path) -> str:
     """Return the SHA256 hex digest, streaming the file in blocks.
+
+    Parameters
+    ----------
+    path : str or Path
+        File to hash.
 
     Returns
     -------
@@ -129,7 +229,7 @@ def digest(path: str | Path) -> str:
     """
     checksum = hashlib.sha256()
     with open(path, 'rb') as stream:
-        for block in iter(lambda: stream.read(1 << 22), b''):
+        for block in iter(lambda: stream.read(DIGEST_BLOCK_BYTES), b''):
             checksum.update(block)
     return checksum.hexdigest()
 
@@ -154,18 +254,94 @@ def peak_bytes() -> dict[str, int]:
     return dict(self=int(own), largest_child=int(children))
 
 
-# Shuffled deflate store.
+@contextmanager
+def _timed(timings: dict[str, float], name: str) -> Iterator[None]:
+    """Record in ``timings[name]`` the seconds spent in the ``with`` body.
+
+    Example
+    -------
+    >>> timings = {}
+    >>> with _timed(timings, "step"):
+    ...     pass
+    >>> timings["step"] >= 0.0
+    True
+    """
+    start = time.perf_counter()
+    try:
+        yield
+    finally:
+        timings[name] = time.perf_counter() - start
+
+
+def _parallel(function: Callable, pairs: Sequence[tuple], jobs: int) -> None:
+    """Call ``function(*pair)`` for every pair in worker processes.
+
+    The results are discarded; an exception raised in a worker is raised here.
+    """
+    if not pairs:
+        return
+    with ProcessPoolExecutor(max_workers=max(1, min(jobs, len(pairs)))) as pool:
+        for _ in pool.map(function, *zip(*pairs)):
+            pass
+
+
+def _write_json_line(value: Any, *, indent: int | None = None) -> None:
+    """Write ``value`` as JSON to standard output, the output of the command."""
+    sys.stdout.write(json.dumps(value, indent=indent) + "\n")
+    sys.stdout.flush()
+
+
+# ---------------------------------------------------------------- shuffled deflate store
+
 MAGIC = b'LHSHZ1\n'
-CHUNK = 1 << 26
 
 
-def shz_write(path: str | Path, array: np.ndarray, prefix: bytes = b'', level: int = 6) -> None:
+class NpyHeader(NamedTuple):
+    """Header of an NPY file."""
+
+    shape: tuple[int, ...]
+    size_bytes: int
+    """Offset of the first data byte: the length of magic and header."""
+
+
+def _npy_header(stream) -> NpyHeader:
+    """Read the NPY header at the start of an open binary ``stream``.
+
+    Example
+    -------
+    >>> buffer = io.BytesIO()
+    >>> np.save(buffer, np.zeros((2, 3)))
+    >>> _ = buffer.seek(0)
+    >>> header = _npy_header(buffer)
+    >>> header.shape, header.size_bytes == len(buffer.getvalue()) - 48
+    ((2, 3), True)
+    """
+    version = np.lib.format.read_magic(stream)
+    read_header = (np.lib.format.read_array_header_1_0 if version == (1, 0)
+                   else np.lib.format.read_array_header_2_0)
+    shape = read_header(stream)[0]
+    return NpyHeader(shape=shape, size_bytes=stream.tell())
+
+
+def shz_write(path: str | Path, array: np.ndarray, prefix: bytes = b'',
+              level: int = ZLIB_DEFAULT_LEVEL) -> None:
     """Shuffle bytes of C-order array elements and deflate each block.
 
     A block groups the first byte of each element, then the second, and
     so on. The trailer records the lengths of the compressed blocks and
-    the input shape and type. Set ``prefix`` to retain an original NPY
-    header verbatim. ``level`` is the default compression level of zlib.
+    the input shape and type.
+
+    Parameters
+    ----------
+    path : str or Path
+        Output file; its directory is created. The file appears only when
+        complete.
+    array : ndarray
+        Array to store.
+    prefix : bytes
+        Set to retain an original NPY header verbatim.
+    level : int
+        zlib compression level; the default is the default level of zlib.
 
     Returns
     -------
@@ -184,7 +360,7 @@ def shz_write(path: str | Path, array: np.ndarray, prefix: bytes = b'', level: i
     array = np.asarray(array)
     flat = array.reshape(-1)
     item_bytes = array.dtype.itemsize
-    step = max(1, CHUNK // item_bytes)
+    step = max(1, SHZ_BLOCK_BYTES // item_bytes)
     sizes = []
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -206,6 +382,11 @@ def shz_write(path: str | Path, array: np.ndarray, prefix: bytes = b'', level: i
 
 def shz_meta(path: str | Path) -> dict:
     """Read the JSON trailer of a shuffled array.
+
+    Parameters
+    ----------
+    path : str or Path
+        File written by :func:`shz_write`.
 
     Returns
     -------
@@ -231,6 +412,14 @@ def shz_meta(path: str | Path) -> dict:
 def shz_read(path: str | Path, out: np.ndarray | None = None) -> np.ndarray:
     """Inflate each block and restore the original element byte order.
 
+    Parameters
+    ----------
+    path : str or Path
+        File written by :func:`shz_write`.
+    out : ndarray, optional
+        C-order array of the stored shape and type to fill, for example a
+        memory map; a new array is made if omitted.
+
     Returns
     -------
     ndarray
@@ -252,15 +441,22 @@ def shz_read(path: str | Path, out: np.ndarray | None = None) -> np.ndarray:
     with open(path, 'rb') as stream:
         if stream.read(len(MAGIC)) != MAGIC:
             raise ValueError('not a shuffled array file: ' + str(path))
-        for i, size in enumerate(metadata['sizes']):
+        for block, size in enumerate(metadata['sizes']):
             raw = np.frombuffer(zlib.decompress(stream.read(size)), np.uint8).reshape(dtype.itemsize, -1)
-            start = i * metadata['step']
+            start = block * metadata['step']
             flat[start:start + raw.shape[1]] = np.ascontiguousarray(raw.T).view(dtype).reshape(-1)
     return array
 
 
 def npy_to_shz(source: str | Path, target: str | Path) -> str:
     """Compress an NPY array while retaining its header.
+
+    Parameters
+    ----------
+    source : str or Path
+        NPY file.
+    target : str or Path
+        Shuffled compressed file to write.
 
     Returns
     -------
@@ -278,19 +474,22 @@ def npy_to_shz(source: str | Path, target: str | Path) -> str:
     [0, 1, 2]
     """
     with open(source, 'rb') as stream:
-        version = np.lib.format.read_magic(stream)
-        read_header = (np.lib.format.read_array_header_1_0 if version == (1, 0)
-                       else np.lib.format.read_array_header_2_0)
-        read_header(stream)
-        offset = stream.tell()
+        header = _npy_header(stream)
         stream.seek(0)
-        prefix = stream.read(offset)
+        prefix = stream.read(header.size_bytes)
     shz_write(target, np.load(source, mmap_mode='r'), prefix=prefix)
     return str(target)
 
 
 def shz_to_npy(source: str | Path, target: str | Path) -> str:
     """Restore a compressed NPY file with its original header.
+
+    Parameters
+    ----------
+    source : str or Path
+        File written by :func:`npy_to_shz`.
+    target : str or Path
+        NPY file to write.
 
     Returns
     -------
@@ -329,6 +528,15 @@ def shz_to_npy(source: str | Path, target: str | Path) -> str:
 def save_factors(directory: Path, payload: dict[str, np.ndarray], deflate: bool) -> None:
     """Store NumPy factors as NPY or shuffled deflate files.
 
+    Parameters
+    ----------
+    directory : Path
+        Directory to create; it must not exist.
+    payload : dict of str to ndarray
+        Factors by name; ``/`` in a name becomes ``-`` in the file name.
+    deflate : bool
+        Write ``.shz`` files instead of ``.npy`` files.
+
     Returns
     -------
     None
@@ -355,6 +563,11 @@ def save_factors(directory: Path, payload: dict[str, np.ndarray], deflate: bool)
 def load_factors(directory: Path) -> dict[str, np.ndarray]:
     """Read the factors from a coded table group.
 
+    Parameters
+    ----------
+    directory : Path
+        Directory written by :func:`save_factors`.
+
     Returns
     -------
     dict of str to ndarray
@@ -376,27 +589,82 @@ def load_factors(directory: Path) -> dict[str, np.ndarray]:
     return factors
 
 
-def _parallel(function,pairs,jobs):
-    if not pairs:
-        return
-    with ProcessPoolExecutor(max_workers=max(1,min(jobs,len(pairs)))) as pool:
-        for result in pool.map(function,*zip(*pairs)):
-            pass
-
-
 # ---------------------------------------------------------------- row codecs
 
-def _rows(array, axis):
+class RowPart(NamedTuple):
+    """The rows of one array and their constraints."""
+
+    constraints: dict[str, np.ndarray]
+    """Output of :func:`_row_constraints`."""
+    rows: np.ndarray
+    """Samples, shape ``(rows, row_length)``."""
+
+
+class PodBasis(NamedTuple):
+    """Right singular vectors of the normalised rows of a group."""
+
+    basis: np.ndarray
+    """Shape ``(row_length, row_length)``; columns ordered by singular value."""
+    singular_values: np.ndarray
+
+
+class CodecChoice(NamedTuple):
+    """The codec chosen for a group."""
+
+    report: dict
+    """Codec, rank, storage type and measured ``max_row_error``."""
+    basis: np.ndarray | None
+    """Leading ``rank`` POD vectors, or ``None`` for ``scaled32``."""
+    dtype: type | None
+    """Storage type of the coefficients; ``None`` for the single precision of the rows."""
+
+
+class EncodedRows(NamedTuple):
+    """One codec report and basis, with a factor array for each input."""
+
+    metadata: dict
+    basis: np.ndarray | None
+    parts: list[dict[str, np.ndarray]]
+
+
+def _rows(array: np.ndarray, axis: int) -> np.ndarray:
+    """Rows of ``array`` along ``axis``, shape ``(rows, array.shape[axis])``.
+
+    Example
+    -------
+    >>> _rows(np.arange(6).reshape(2, 3), 0).tolist()
+    [[0, 3], [1, 4], [2, 5]]
+    """
     return np.moveaxis(np.asarray(array), axis, -1).reshape(-1, array.shape[axis])
 
 
-def _unrows(rows, shape, axis):
+def _unrows(rows: np.ndarray, shape: Sequence[int], axis: int) -> np.ndarray:
+    """Inverse of :func:`_rows`: an array of ``shape`` whose rows run along ``axis``.
+
+    Example
+    -------
+    >>> array = np.arange(6).reshape(2, 3)
+    >>> np.array_equal(_unrows(_rows(array, 0), array.shape, 0), array)
+    True
+    """
     moved = list(shape)
     moved.append(moved.pop(axis))
     return np.ascontiguousarray(np.moveaxis(rows.reshape(moved), -1, axis))
 
 
-def _side(rows, kind):
+def _row_constraints(rows: np.ndarray, kind: str) -> dict[str, np.ndarray]:
+    """The scale :math:`s = \\max|x|` of each row and, for a CDF, its constraints.
+
+    A zero row has scale 1. For ``kind == 'cdf'`` the result also holds the
+    exact first and last values and ``flags``, the bits ``MONOTONE``
+    (nondecreasing row) and ``NONNEGATIVE`` (no negative sample).
+
+    Example
+    -------
+    >>> constraints = _row_constraints(np.array([[0., 2., 4.], [0., 0., 0.]]), "cdf")
+    >>> constraints["scale"].tolist(), constraints["last"].tolist(), constraints["flags"].tolist()
+    ([4.0, 1.0], [4.0, 0.0], [3, 3])
+    """
     scale = np.abs(rows).max(axis=1)
     scale = np.where(scale > 0, scale, 1.)
     if kind != 'cdf':
@@ -407,12 +675,19 @@ def _side(rows, kind):
     return dict(scale=scale, first=rows[:, 0].copy(), last=rows[:, -1].copy(), flags=flags)
 
 
-def _finish(normal, side):
-    """Scaled rows with exact CDF endpoints and monotone/nonnegative projection."""
-    rows = normal * side['scale'][:, None]
-    if 'flags' not in side:
+def _rescale_and_project(normalized_rows: np.ndarray, constraints: dict[str, np.ndarray]) -> np.ndarray:
+    """Rows :math:`s\\,(\\hat x/s)` with the exact CDF endpoints and shape restored.
+
+    The first and last samples are set to their stored values. A row that
+    was monotone is made nondecreasing (running maximum) and clipped to
+    ``[first, last]``; a row that was nonnegative is clipped at zero. Each
+    projection is onto a set that contains the original row, so it cannot
+    increase the error.
+    """
+    rows = normalized_rows * constraints['scale'][:, None]
+    if 'flags' not in constraints:
         return rows
-    first, last, flags = side['first'], side['last'], side['flags']
+    first, last, flags = constraints['first'], constraints['last'], constraints['flags']
     rows[:, 0] = first
     rows[:, -1] = last
     monotone = (flags & MONOTONE).astype(bool)
@@ -425,63 +700,74 @@ def _finish(normal, side):
     return rows
 
 
-def _decode(entry, basis):
-    coefficients = entry['coef']
-    normal = coefficients.astype(np.complex128 if coefficients.dtype.kind == 'c' else float)
+def _decode(factors: Mapping[str, np.ndarray], basis: np.ndarray | None) -> np.ndarray:
+    """Rows from the factors of one array: coefficients, constraints and the shared basis."""
+    coefficients = factors[FACTOR_COEFFICIENTS]
+    normalized_rows = coefficients.astype(np.complex128 if coefficients.dtype.kind == 'c' else float)
     if basis is not None:
-        normal = normal @ basis.T
-    return _finish(normal, {name: entry[name] for name in SIDE if name in entry})
+        normalized_rows = normalized_rows @ basis.T
+    constraints = {name: factors[name] for name in ROW_CONSTRAINT_KEYS if name in factors}
+    return _rescale_and_project(normalized_rows, constraints)
 
 
-def _slice(side, block):
-    return {name: value[block] for name, value in side.items()}
+def _constraints_of_block(constraints: dict[str, np.ndarray], block: slice) -> dict[str, np.ndarray]:
+    """The constraints of the rows in ``block``."""
+    return {name: value[block] for name, value in constraints.items()}
 
 
-def _single(rows):
+def _single_precision_dtype(rows: np.ndarray) -> type:
+    """``complex64`` for complex rows, ``float32`` for real rows."""
     return np.complex64 if np.iscomplexobj(rows) else np.float32
 
 
-def _error(parts, basis, rank, dtype):
-    """Maximum normalized error after restoring endpoint and shape constraints."""
+def _error(parts: Sequence[RowPart], basis: np.ndarray | None, rank: int | None,
+           dtype: type | None) -> float:
+    r"""Maximum normalised error :math:`\varepsilon` after restoring the constraints.
+
+    Each row is normalised, projected on the first ``rank`` columns of
+    ``basis`` (if any), stored as ``dtype`` (single precision if ``None``),
+    decoded and compared with the original, divided by its scale.
+    """
     worst = 0.
     projection = None if basis is None else basis[:, :rank]
-    for side, rows in parts:
-        storage_dtype = dtype or _single(rows)
-        for start in range(0, len(rows), 1 << 15):
-            block = slice(start, start + (1 << 15))
-            row_data = _slice(side, block)
-            normal = rows[block] / row_data["scale"][:, None]
-            coefficients = normal if projection is None else normal @ projection
-            restored = _decode(dict(row_data, coef=coefficients.astype(storage_dtype)), projection)
-            worst = max(worst, float(np.max(np.abs(restored - rows[block]) / row_data["scale"][:, None])))
+    for constraints, rows in parts:
+        storage_dtype = dtype or _single_precision_dtype(rows)
+        for start in range(0, len(rows), ERROR_BLOCK_ROWS):
+            block = slice(start, start + ERROR_BLOCK_ROWS)
+            block_constraints = _constraints_of_block(constraints, block)
+            scale = block_constraints["scale"][:, None]
+            normalized_rows = rows[block] / scale
+            coefficients = normalized_rows if projection is None else normalized_rows @ projection
+            restored = _decode(dict(block_constraints, coef=coefficients.astype(storage_dtype)), projection)
+            worst = max(worst, float(np.max(np.abs(restored - rows[block]) / scale)))
     return worst
 
 
-class EncodedRows(NamedTuple):
-    """One codec report and basis, with a factor array for each input."""
+def _pod_basis(parts: Sequence[RowPart]) -> PodBasis:
+    """Shared POD basis of the normalised rows of all ``parts``.
 
-    metadata: dict
-    basis: np.ndarray | None
-    parts: list[dict[str, np.ndarray]]
-
-
-def _pod_basis(parts):
-    """Accumulate QR factors in bounded blocks before taking the shared SVD."""
-    from numpy.linalg import qr, svd
-
+    The right singular vectors of the stacked matrix :math:`X = [x/s]`
+    follow from its triangular factor, :math:`X = QR`, :math:`R = U \\Sigma V^T`.
+    Blocks of rows are reduced to their :math:`R` first, so the stack never
+    exceeds a few blocks of memory.
+    """
     factors = []
-    for side, rows in parts:
-        for start in range(0, len(rows), 1 << 16):
-            block = slice(start, start + (1 << 16))
-            chunk = rows[block] / side["scale"][block, None]
+    for constraints, rows in parts:
+        for start in range(0, len(rows), POD_BLOCK_ROWS):
+            block = slice(start, start + POD_BLOCK_ROWS)
+            chunk = rows[block] / constraints["scale"][block, None]
             factors.append(qr(chunk, mode="r") if len(chunk) > chunk.shape[1] else chunk)
     stacked = np.vstack(factors)
     triangular = qr(stacked, mode="r") if len(stacked) > stacked.shape[1] else stacked
     singular_values, right_vectors = svd(triangular, full_matrices=False)[1:]
-    return np.ascontiguousarray(right_vectors.T), singular_values
+    return PodBasis(np.ascontiguousarray(right_vectors.T), singular_values)
 
 
-def _pod_rank(parts, basis, tolerance, dtype):
+def _pod_rank(parts: Sequence[RowPart], basis: np.ndarray, tolerance: float, dtype: type) -> int | None:
+    """Smallest rank whose error :math:`\\varepsilon \\le \\tau`; ``None`` if even full rank fails.
+
+    The error decreases with the rank, so the rank is found by bisection.
+    """
     columns = basis.shape[0]
     if _error(parts, basis, columns, dtype=dtype) > tolerance:
         return None
@@ -495,32 +781,50 @@ def _pod_rank(parts, basis, tolerance, dtype):
     return lower
 
 
-def _encoding(parts, *, codec, tolerance):
-    single = _single(parts[0][1])
-    scaled_error = None
+def _pod_choice(parts: Sequence[RowPart], tolerance: float,
+                scaled32_error: Callable[[], float]) -> CodecChoice | None:
+    """POD at the smallest rank, in single or else in double precision.
+
+    Returns ``None`` when POD would not store fewer bytes per row than the
+    row-scaled single precision form, and that form meets the tolerance.
+    Raises ``ValueError`` if no precision reaches the tolerance.
+    """
+    single = _single_precision_dtype(parts[0].rows)
+    pod = _pod_basis(parts)
+    row_length = pod.basis.shape[0]
+    for dtype in (single, np.float64):
+        rank = _pod_rank(parts, pod.basis, tolerance, dtype=dtype)
+        if rank is None:
+            continue
+        pod_bytes = rank * np.dtype(dtype).itemsize
+        scaled32_bytes = row_length * np.dtype(single).itemsize
+        if pod_bytes >= scaled32_bytes and scaled32_error() <= tolerance:
+            return None
+        projection = np.ascontiguousarray(pod.basis[:, :rank])
+        report = dict(codec="pod", rank=int(rank), dtype=np.dtype(dtype).name,
+                      singular_values=pod.singular_values[:SINGULAR_VALUES_REPORTED].tolist(),
+                      max_row_error=_error(parts, projection, rank, dtype=dtype))
+        return CodecChoice(report, projection, dtype)
+    raise ValueError("tolerance is below the representable row error")
+
+
+def _encoding(parts: Sequence[RowPart], *, codec: str, tolerance: float) -> CodecChoice:
+    r"""Choose the codec of a group and measure its error.
+
+    ``codec == "pod"`` tries POD first (:func:`_pod_choice`) and falls back to
+    the row-scaled single precision form (``scaled32``) when POD is not
+    smaller. ``scaled32`` must meet :math:`\varepsilon \le \tau`, otherwise
+    the group cannot be reduced and ``ValueError`` is raised.
+    """
+    scaled32_error = functools.lru_cache(maxsize=None)(lambda: _error(parts, None, None, dtype=None))
     if codec == "pod":
-        basis, singular_values = _pod_basis(parts)
-        for dtype in (single, np.float64):
-            rank = _pod_rank(parts, basis, tolerance, dtype=dtype)
-            if rank is None:
-                continue
-            if rank * np.dtype(dtype).itemsize >= basis.shape[0] * np.dtype(single).itemsize:
-                if scaled_error is None:
-                    scaled_error = _error(parts, None, None, dtype=None)
-                if scaled_error <= tolerance:
-                    break
-            projection = np.ascontiguousarray(basis[:, :rank])
-            report = dict(codec="pod", rank=int(rank), dtype=np.dtype(dtype).name,
-                          singular_values=singular_values[:128].tolist(),
-                          max_row_error=_error(parts, projection, rank, dtype=dtype))
-            return report, projection, dtype
-        else:
-            raise ValueError("tolerance is below the representable row error")
-    if scaled_error is None:
-        scaled_error = _error(parts, None, None, dtype=None)
-    if scaled_error > tolerance:
+        choice = _pod_choice(parts, tolerance, scaled32_error)
+        if choice is not None:
+            return choice
+    if scaled32_error() > tolerance:
         raise ValueError("tolerance is below the representable scaled32 row error; use exact packing")
-    return dict(codec="scaled32", rank=None, dtype="single", max_row_error=scaled_error), None, None
+    report = dict(codec="scaled32", rank=None, dtype="single", max_row_error=scaled32_error())
+    return CodecChoice(report, None, None)
 
 
 def encode(arrays: Sequence[np.ndarray], axis: int, codec: str,
@@ -531,6 +835,21 @@ def encode(arrays: Sequence[np.ndarray], axis: int, codec: str,
     The stored coefficients are single precision where that meets the
     tolerance, and double precision where the POD requires it. A CDF
     retains its exact endpoints and its monotonicity or nonnegativity.
+
+    Parameters
+    ----------
+    arrays : sequence of ndarray
+        Tables with the same row length along ``axis``.
+    axis : int
+        Axis along which a row runs.
+    codec : {'pod', 'scaled32'}
+        Preferred codec; ``'pod'`` falls back to ``'scaled32'`` when POD is
+        not smaller.
+    kind : {'cdf', 'field'}
+        ``'cdf'`` keeps the endpoints and the monotone and nonnegative flags
+        of each row; ``'field'`` keeps only its scale.
+    tolerance : float
+        Largest accepted normalised row error :math:`\\varepsilon`.
 
     Returns
     -------
@@ -547,18 +866,29 @@ def encode(arrays: Sequence[np.ndarray], axis: int, codec: str,
     parts = []
     for array in arrays:
         rows = _rows(array, axis)
-        parts.append((_side(rows, kind), rows))
+        parts.append(RowPart(_row_constraints(rows, kind), rows))
     metadata, basis, dtype = _encoding(parts, codec=codec, tolerance=tolerance)
     factors = []
-    for side, rows in parts:
-        normal = rows / side["scale"][:, None]
-        coefficients = normal if basis is None else normal @ basis
-        factors.append(dict(side, coef=coefficients.astype(dtype or _single(rows))))
+    for constraints, rows in parts:
+        normalized_rows = rows / constraints["scale"][:, None]
+        coefficients = normalized_rows if basis is None else normalized_rows @ basis
+        factors.append(dict(constraints, coef=coefficients.astype(dtype or _single_precision_dtype(rows))))
     return EncodedRows(metadata, basis, factors)
 
 
 def decode_rows(encoded: EncodedRows, index: int, *, shape: Sequence[int], axis: int) -> np.ndarray:
     """Reconstruct one encoded array with its original axis order.
+
+    Parameters
+    ----------
+    encoded : EncodedRows
+        Result of :func:`encode`.
+    index : int
+        Position of the array among those passed to :func:`encode`.
+    shape : sequence of int
+        Shape of that array.
+    axis : int
+        The row axis given to :func:`encode`.
 
     Returns
     -------
@@ -575,21 +905,15 @@ def decode_rows(encoded: EncodedRows, index: int, *, shape: Sequence[int], axis:
     return _unrows(_decode(encoded.parts[index], encoded.basis), shape, axis)
 
 
-# ---------------------------------------------------------------- pack
+# ---------------------------------------------------------------- pack (steps 1-3)
 
-def _npy_shape(path):
-    with open(path,'rb') as f:
-        version=np.lib.format.read_magic(f)
-        reader=np.lib.format.read_array_header_1_0 if version==(1,0) else np.lib.format.read_array_header_2_0
-        return reader(f)[0]
-
-
-def _member(path,name,drop_order1):
-    with np.load(path,allow_pickle=False) as d:
-        a=d[name]
-    if drop_order1 and 'rte-cache' in str(path):
-        a=a[...,1]
-    return a
+def _member(path: Path, name: str, group: str, drop_order1: bool) -> np.ndarray:
+    """Array ``name`` of an ``.npz`` file; for the RTE cache without order 1 if ``drop_order1``."""
+    with np.load(path, allow_pickle=False) as archive:
+        array = archive[name]
+    if drop_order1 and group == RTE_GROUP:
+        array = array[..., RTE_ORDER_GE2]
+    return array
 
 
 @dataclass
@@ -601,7 +925,11 @@ class PackCatalogue:
     deflate_paths: list[tuple[Path, Path]] = field(default_factory=list)
 
 
-def _source_record(source, args):
+def _source_record(source: Path, args: argparse.Namespace) -> tuple[dict, dict[str, str]]:
+    """Check the arguments and the source bundle; return its files and the derived paths.
+
+    The derived paths map each rebuilt file to the name of its recipe.
+    """
     if args.output.exists():
         raise FileExistsError("fresh output directory required")
     record = json.loads((source / "bundle.json").read_text())
@@ -617,17 +945,18 @@ def _source_record(source, args):
     return files, derived
 
 
-def _coded_paths(source, args):
+def _coded_paths(source: Path, args: argparse.Namespace) -> dict[str, CodedGroup]:
+    """Files to code (reduced form only), each with its group."""
     if args.tolerance is None:
         return {}
     return {
-        str(path.relative_to(source)): spec
-        for spec in GROUPS if not args.groups or spec[0] in args.groups
-        for path in sorted(source.glob(spec[1]))
+        str(path.relative_to(source)): group
+        for group in GROUPS if not args.groups or group.name in args.groups
+        for path in sorted(source.glob(group.glob))
     }
 
 
-def _copy_npz_metadata(path, target, members):
+def _copy_npz_metadata(path: Path, target: Path, members: Sequence[str]) -> list[tuple[str, int]]:
     """Keep archive order, compression method and the bytes of uncoded members."""
     with zipfile.ZipFile(path) as original, zipfile.ZipFile(target, "w") as copy:
         order = [(info.filename, info.compress_type) for info in original.infolist()]
@@ -637,24 +966,34 @@ def _copy_npz_metadata(path, target, members):
     return order
 
 
-def _catalogue_coded(path, target, info, spec, *, drop_order1, groups):
-    group, _, members, axis, _, _ = spec
-    items = groups.setdefault(group, [])
-    if members is None:
-        shape = list(_npy_shape(path))
+def _catalogue_coded(path: Path, target: Path, info: dict, group: CodedGroup, *,
+                     drop_order1: bool, groups: dict[str, list]) -> dict:
+    """Manifest entry of a coded file; queue its arrays for encoding in ``groups``."""
+    items = groups.setdefault(group.name, [])
+    if group.npz_members is None:
+        shape = list(_npy_header_of(path).shape)
         items.append((info["path"], None))
-        return dict(info, kind="coded", group=group, shape=shape, axis=axis % len(shape))
+        return dict(info, kind="coded", group=group.name, shape=shape,
+                    axis=group.row_axis % len(shape))
 
     target.parent.mkdir(parents=True, exist_ok=True)
-    order = _copy_npz_metadata(path, target, members)
+    order = _copy_npz_metadata(path, target, group.npz_members)
     with np.load(path, allow_pickle=False) as archive:
-        shapes = {member: list(archive[member].shape) for member in members}
-    items.extend((info["path"], member) for member in members)
-    return dict(info, kind="npz", members=order, coded=list(members), shapes=shapes,
-                group=group, axis=axis, order1="nan" if drop_order1 and group == "rte-cache" else None)
+        shapes = {member: list(archive[member].shape) for member in group.npz_members}
+    items.extend((info["path"], member) for member in group.npz_members)
+    return dict(info, kind="npz", members=order, coded=list(group.npz_members), shapes=shapes,
+                group=group.name, axis=group.row_axis,
+                order1="nan" if drop_order1 and group.name == RTE_GROUP else None)
 
 
-def _catalogue(source, args) -> PackCatalogue:
+def _npy_header_of(path: Path) -> NpyHeader:
+    """Header of the NPY file at ``path``."""
+    with open(path, 'rb') as stream:
+        return _npy_header(stream)
+
+
+def _catalogue(source: Path, args: argparse.Namespace) -> PackCatalogue:
+    """Step 1: list every file of the bundle, copy the primary ones, queue the rest."""
     files, derived = _source_record(source, args)
     coded = _coded_paths(source, args)
     catalogue = PackCatalogue()
@@ -669,9 +1008,9 @@ def _catalogue(source, args) -> PackCatalogue:
         if rel in derived:
             entry = dict(info, kind="derived", recipe=derived[rel])
         elif rel in coded:
-            entry = _catalogue_coded(path, target, info, spec=coded[rel],
+            entry = _catalogue_coded(path, target, info, group=coded[rel],
                                      drop_order1=args.drop_rte_order1, groups=catalogue.groups)
-        elif args.deflate and rel.endswith(".npy") and info["size"] > (1 << 20):
+        elif args.deflate and rel.endswith(".npy") and info["size"] > DEFLATE_MIN_BYTES:
             catalogue.deflate_paths.append((path, Path(str(target) + ".shz")))
             entry = dict(info, kind="file", stored="shz")
         else:
@@ -682,37 +1021,34 @@ def _catalogue(source, args) -> PackCatalogue:
     return catalogue
 
 
-def _encode_group(source, args, spec, items):
+def _encode_group(source: Path, args: argparse.Namespace, group: CodedGroup, items: list) -> dict:
+    """Step 2 for one group: encode its arrays, store the factors, return and print its report."""
     start = time.perf_counter()
-    group, _, _, axis, codec, kind = spec
     arrays = [
         np.load(source / rel, allow_pickle=False) if member is None
-        else _member(source / rel, member, args.drop_rte_order1)
+        else _member(source / rel, member, group.name, args.drop_rte_order1)
         for rel, member in items
     ]
-    meta, basis, parts = encode(arrays, axis % arrays[0].ndim, codec=codec,
-                                kind=kind, tolerance=args.tolerance)
+    meta, basis, parts = encode(arrays, group.row_axis % arrays[0].ndim, codec=group.codec,
+                                kind=group.kind, tolerance=args.tolerance)
     payload = {} if basis is None else {"basis": basis}
     payload.update({f"{i}/{key}": value for i, part in enumerate(parts) for key, value in part.items()})
-    folder = args.output / "factors" / group
+    folder = args.output / "factors" / group.name
     save_factors(folder, payload, args.deflate)
-    report = dict(meta, items=items, row_length=int(arrays[0].shape[axis]),
+    report = dict(meta, items=items, row_length=int(arrays[0].shape[group.row_axis]),
                   source_bytes=int(sum(array.nbytes for array in arrays)),
                   stored_bytes=sum(path.stat().st_size for path in folder.iterdir()),
                   seconds=time.perf_counter() - start)
-    _write_json_line(dict(group=group, codec=meta["codec"], rank=meta["rank"], dtype=meta["dtype"],
+    _write_json_line(dict(group=group.name, codec=meta["codec"], rank=meta["rank"], dtype=meta["dtype"],
                           max_row_error=meta["max_row_error"],
                           ratio=report["stored_bytes"] / report["source_bytes"],
                           seconds=report["seconds"]))
     return report
 
 
-def _write_json_line(value, *, indent=None):
-    sys.stdout.write(json.dumps(value, indent=indent) + "\n")
-    sys.stdout.flush()
-
-
-def _seal_pack(source, args, *, catalogue, groups, deflate_seconds, start):
+def _seal_pack(source: Path, args: argparse.Namespace, *, catalogue: PackCatalogue,
+               groups: dict[str, dict], deflate_seconds: float, start: float) -> None:
+    """Step 3: write ``compact.json`` with the hashes of every transport file."""
     output = args.output
     entries = catalogue.entries
     stored = sum(path.stat().st_size for path in output.rglob("*") if path.is_file())
@@ -732,6 +1068,12 @@ def _seal_pack(source, args, *, catalogue, groups, deflate_seconds, start):
 def pack(args: argparse.Namespace) -> int:
     """Write the primary tables and a manifest of their reconstruction.
 
+    Parameters
+    ----------
+    args : argparse.Namespace
+        ``bundle``, ``output``, ``tolerance``, ``drop_rte_order1``,
+        ``groups``, ``deflate`` and ``jobs`` of the ``pack`` command.
+
     Returns
     -------
     int
@@ -744,24 +1086,29 @@ def pack(args: argparse.Namespace) -> int:
     """
     start = time.perf_counter()
     source = args.bundle.resolve()
+    timings = {}
     # 1. Catalogue and copy the primary tables.
     catalogue = _catalogue(source, args)
-    began_deflate = time.perf_counter()
-    _parallel(npy_to_shz, catalogue.deflate_paths, args.jobs)
-    deflate_seconds = time.perf_counter() - began_deflate
+    with _timed(timings, "deflate"):
+        _parallel(npy_to_shz, catalogue.deflate_paths, args.jobs)
     # 2. Encode and check each group of shared rows.
     groups = {
-        spec[0]: _encode_group(source, args, spec, items=catalogue.groups[spec[0]])
-        for spec in GROUPS if spec[0] in catalogue.groups
+        group.name: _encode_group(source, args, group, items=catalogue.groups[group.name])
+        for group in GROUPS if group.name in catalogue.groups
     }
     # 3. Record the file hashes and the measured encoding errors.
     _seal_pack(source, args, catalogue=catalogue, groups=groups,
-               deflate_seconds=deflate_seconds, start=start)
+               deflate_seconds=timings["deflate"], start=start)
     return 0
 
 
 def seal(out: Path) -> dict[str, str]:
     """SHA256 of every stored transport file, checked before unpack.
+
+    Parameters
+    ----------
+    out : Path
+        Transport directory; ``compact.json`` itself is not hashed.
 
     Returns
     -------
@@ -782,12 +1129,20 @@ def seal(out: Path) -> dict[str, str]:
 
 
 def check_transport(source: Path, manifest: Mapping[str, Any]) -> None:
-    """Verify that the stored transport files match their manifest digests.
+    """Verify that the stored transport files match their manifest digests (step 4.1).
+
+    Parameters
+    ----------
+    source : Path
+        Transport directory.
+    manifest : mapping
+        Content of ``compact.json``.
 
     Returns
     -------
     None
-        Raise ``ValueError`` if any recorded file is missing or changed.
+        Raise ``ValueError`` if any recorded file is missing or changed, or
+        if the manifest has no file digests.
 
     Example
     -------
@@ -802,16 +1157,17 @@ def check_transport(source: Path, manifest: Mapping[str, Any]) -> None:
     bad = [rel for rel, sha in stored.items()
            if not (source / rel).is_file() or digest(source / rel) != sha]
     if bad:
-        raise ValueError('transport files missing or changed: '+', '.join(bad[:10]))
+        raise ValueError('transport files missing or changed: ' + ', '.join(bad[:FILES_LISTED]))
 
 
-# ---------------------------------------------------------------- derived recipes
+# ---------------------------------------------------------------- derived recipes (step 4.4)
 
-def _save(path,array):
-    path.parent.mkdir(parents=True,exist_ok=True)
-    tmp=path.with_suffix('.tmp.npy')
-    np.save(tmp,np.ascontiguousarray(array),allow_pickle=False)
-    tmp.replace(path)
+def _save(path: Path, array: np.ndarray) -> None:
+    """Write ``array`` to ``path`` as NPY; the file appears only when complete."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix('.tmp.npy')
+    np.save(temporary, np.ascontiguousarray(array), allow_pickle=False)
+    temporary.replace(path)
 
 
 def rebuild_q1_integral(root: Path, jobs: int) -> None:
@@ -819,6 +1175,13 @@ def rebuild_q1_integral(root: Path, jobs: int) -> None:
 
     The primitive integrates each piecewise-linear time CDF in transformed
     time. See :func:`lighthit.receiver_first_rows.time_primitive`.
+
+    Parameters
+    ----------
+    root : Path
+        Runtime directory being unpacked.
+    jobs : int
+        Unused; every recipe takes it so that :data:`RECIPES` has one signature.
 
     Returns
     -------
@@ -844,20 +1207,27 @@ def rebuild_q1_integral(root: Path, jobs: int) -> None:
 
     directory = root / FIRST / 'q1-reference'
     metadata = json.loads((directory / 'manifest.json').read_text())
-    for branch in ('hit','miss'):
+    for branch in ('hit', 'miss'):
         cdf = np.load(directory / f'{branch}_cdf.npy', mmap_mode='r')
         target = directory / f'{branch}_integral.npy'
         temporary = target.with_suffix('.tmp.npy')
-        out = np.lib.format.open_memmap(temporary, mode='w+', dtype=cdf.dtype, shape=cdf.shape)
-        for i in range(len(cdf)):
-            out[i:i + 1] = time_primitive(np.asarray(cdf[i:i + 1]), metadata['time_u_max'])
-        out.flush()
-        del out
+        integral = np.lib.format.open_memmap(temporary, mode='w+', dtype=cdf.dtype, shape=cdf.shape)
+        for row in range(len(cdf)):
+            integral[row:row + 1] = time_primitive(np.asarray(cdf[row:row + 1]), metadata['time_u_max'])
+        integral.flush()
+        del integral
         temporary.replace(target)
 
 
 def rebuild_q1_adaptive(root: Path, jobs: int) -> None:
     """Restore the adaptive CDF and its error bounds from the fine atlas.
+
+    Parameters
+    ----------
+    root : Path
+        Runtime directory being unpacked.
+    jobs : int
+        Unused; every recipe takes it so that :data:`RECIPES` has one signature.
 
     Returns
     -------
@@ -902,6 +1272,13 @@ def rebuild_q1_bands(root: Path, jobs: int) -> None:
     The manifest selects the geometry rows, optical tables, spectral grid
     and whether to prepare the optional quadratic time profiles.
 
+    Parameters
+    ----------
+    root : Path
+        Runtime directory being unpacked.
+    jobs : int
+        Worker processes of the spectral build.
+
     Returns
     -------
     None
@@ -925,6 +1302,7 @@ def rebuild_q1_bands(root: Path, jobs: int) -> None:
     from lighthit.receiver_first_spectral import SpectralFirstEntry, SpectralFirstEntryConfig
     from lighthit.receiver_geometry import ReceiverGeometry
     from lighthit.receiver_first_rows import optical_tables
+
     directory = root / FIRST
     bands = directory / 'q1-bands'
     geometry = directory / 'geometry'
@@ -932,8 +1310,9 @@ def rebuild_q1_bands(root: Path, jobs: int) -> None:
     work = root / '.unpack/q1-bands'
     shutil.rmtree(work, ignore_errors=True)
     atlas = SpectralFirstEntry.build_parallel(
-        geometry_directory=geometry, radius_m=metadata['radius_m'], tables=optical_tables(metadata['tables']),
-        output=work, jobs=jobs, config=SpectralFirstEntryConfig(**metadata['config']),
+        geometry_directory=geometry, radius_m=metadata['radius_m'],
+        tables=optical_tables(metadata['tables']), output=work, jobs=jobs,
+        config=SpectralFirstEntryConfig(**metadata['config']),
         geometry_indices=np.load(bands / 'geometry_indices.npy'), keep_blocks=False)
     quadratic = metadata.get('quadratic_time')
     if quadratic:
@@ -944,12 +1323,65 @@ def rebuild_q1_bands(root: Path, jobs: int) -> None:
     shutil.rmtree(work)
 
 
+def _ge2_kernel(root: Path, tables: Path, manifest: Mapping[str, Any]):
+    """Transport kernel of the runtime's order >=2 model; the RTE cache must be present."""
+    from lighthit import load_model
+    from lighthit.transport import KernelConfig
+    from lighthit.receiver_data import decode_settings
+    from lighthit.shower.api import FREQUENCIES_PER_NS, READOUT_PER_NS
+
+    settings = decode_settings(manifest['kernel_settings'], tables)
+    config = KernelConfig(omega_per_ns=FREQUENCIES_PER_NS, readout_omega_per_ns=READOUT_PER_NS,
+                          cache_directory=tables / manifest['rte_cache'], cache_policy='require',
+                          **settings)
+    return load_model(root / 'model/bgvd-model.npz').kernel(config)
+
+
+def _matching_bundle(shipped: Mapping[str, Any], written: Sequence[Mapping[str, Any]]) -> Mapping[str, Any]:
+    """The rebuilt bundle that corresponds to a shipped one.
+
+    A bundle key is ``(fingerprints, *settings)``: ``fingerprints`` names the
+    wavelengths by their optical tables. The last bit of a table can differ
+    between platforms and rename one fingerprint (the loader adopts such
+    aliases), so bundles match on the settings and on the number of
+    wavelengths. Exactly one must match.
+    """
+    shipped_fingerprints, *shipped_settings = shipped['key']
+    candidates = [bundle for bundle in written
+                  if bundle['key'][1:] == shipped_settings and len(bundle['key'][0]) == len(shipped_fingerprints)]
+    if len(candidates) != 1:
+        raise ValueError('rebuilt order >=2 pack does not match the shipped pack')
+    return candidates[0]
+
+
+def _install_ge2_pack(work: Path, tables: Path, manifest: Mapping[str, Any]) -> None:
+    """Move each rebuilt spline bundle onto the file name the shipped pack uses."""
+    pack_directory = tables / manifest['ge2_pack']
+    shipped = json.loads((pack_directory / 'pack.json').read_text())
+    written = json.loads((work / 'pack/pack.json').read_text())
+    for item in shipped['bundles']:
+        match = _matching_bundle(item, written['bundles'])
+        renamed = [[shipped_name, rebuilt_name]
+                   for shipped_name, rebuilt_name in zip(item['key'][0], match['key'][0])
+                   if shipped_name != rebuilt_name]
+        if renamed:
+            _write_json_line(dict(ge2_fingerprint_aliases=renamed))
+        (work / 'pack' / match['file']).replace(pack_directory / item['file'])
+
+
 def rebuild_ge2(root: Path, jobs: int) -> None:
     """Regenerate the order ≥2 spline packs and spectral fold from RTE moments.
 
     The runtime's shower manifest selects the model settings and the RTE
     cache. Both the frequency-dependent and stationary packs are restored,
     then the same band weights and quadrature fold the spectrum.
+
+    Parameters
+    ----------
+    root : Path
+        Runtime directory being unpacked.
+    jobs : int
+        Unused; every recipe takes it so that :data:`RECIPES` has one signature.
 
     Returns
     -------
@@ -965,68 +1397,66 @@ def rebuild_ge2(root: Path, jobs: int) -> None:
     ...
     FileNotFoundError: ...shower-data.json'
     """
-    from lighthit import load_model
-    from lighthit.transport import KernelConfig
-    from lighthit.receiver_data import decode_settings
-    from lighthit.band_fold import BandFold,fold_bundle,save_folded
-    from lighthit.shower.api import FREQUENCIES_PER_NS,READOUT_PER_NS
-    tables=root/'tables'
-    manifest=json.loads((tables/'shower-data.json').read_text())
-    settings=decode_settings(manifest['kernel_settings'],tables)
-    config=KernelConfig(omega_per_ns=FREQUENCIES_PER_NS,readout_omega_per_ns=READOUT_PER_NS,
-        cache_directory=tables/manifest['rte_cache'],cache_policy='require',**settings)
-    kernel=load_model(root/'model/bgvd-model.npz').kernel(config)
-    store=kernel.ge2_kernel_store()
-    indices=np.arange(len(kernel.config.omega_per_ns))
-    bundle=store.bundle(kernel,indices)
-    stationary=store.bundle(kernel,indices[:1])
-    stationary['coefficients']=np.ascontiguousarray(stationary['coefficients'])
-    work=root/'.unpack/ge2'
-    shutil.rmtree(work,ignore_errors=True)
-    store.save(work/'pack')
-    shipped=json.loads((tables/manifest['ge2_pack']/'pack.json').read_text())
-    written=json.loads((work/'pack/pack.json').read_text())
-    for item in shipped['bundles']:
-        # Wavelength names are optical fingerprints; last-bit platform differences
-        # may rename one, and the loader adopts such aliases. Match by basis.
-        match=[w for w in written['bundles'] if w['key'][1:]==item['key'][1:] and len(w['key'][0])==len(item['key'][0])]
-        if len(match)!=1:
-            raise ValueError('rebuilt order >=2 pack does not match the shipped pack')
-        renamed=[[a,b] for a,b in zip(item['key'][0],match[0]['key'][0]) if a!=b]
-        if renamed:
-            _write_json_line(dict(ge2_fingerprint_aliases=renamed))
-        (work/'pack'/match[0]['file']).replace(tables/manifest['ge2_pack']/item['file'])
-    meta=json.loads((tables/manifest['ge2_band_fold']/'folded.json').read_text())
-    fold=BandFold.of(kernel,rank=meta['band_fold']['rank'],bands=tuple(meta['band_fold']['bands']))
-    folded=fold_bundle(bundle,fold,subdivide=meta['subdivide'])
-    save_folded(folded,work/'fold')
-    (work/'fold/folded.npy').replace(tables/manifest['ge2_band_fold']/'folded.npy')
+    from lighthit.band_fold import BandFold, fold_bundle, save_folded
+
+    tables = root / 'tables'
+    manifest = json.loads((tables / 'shower-data.json').read_text())
+    # 1. The kernel of the runtime's model.
+    kernel = _ge2_kernel(root, tables, manifest)
+    # 2. The frequency-dependent bundle and the stationary one (first frequency only);
+    #    the store keeps both, and saves them in step 3.
+    store = kernel.ge2_kernel_store()
+    indices = np.arange(len(kernel.config.omega_per_ns))
+    bundle = store.bundle(kernel, indices)
+    stationary = store.bundle(kernel, indices[:1])
+    stationary['coefficients'] = np.ascontiguousarray(stationary['coefficients'])
+    # 3. Write the packs and put them where the shipped pack has its files.
+    work = root / '.unpack/ge2'
+    shutil.rmtree(work, ignore_errors=True)
+    store.save(work / 'pack')
+    _install_ge2_pack(work, tables, manifest)
+    # 4. Fold the spectrum with the shipped band rank and bands.
+    fold_directory = tables / manifest['ge2_band_fold']
+    meta = json.loads((fold_directory / 'folded.json').read_text())
+    fold = BandFold.of(kernel, rank=meta['band_fold']['rank'], bands=tuple(meta['band_fold']['bands']))
+    folded = fold_bundle(bundle, fold, subdivide=meta['subdivide'])
+    save_folded(folded, work / 'fold')
+    (work / 'fold/folded.npy').replace(fold_directory / 'folded.npy')
     shutil.rmtree(work)
 
 
-RECIPES=dict(zip(ORDER,(rebuild_q1_integral,rebuild_q1_adaptive,rebuild_q1_bands,rebuild_ge2)))
+RECIPES = dict(zip(ORDER, (rebuild_q1_integral, rebuild_q1_adaptive, rebuild_q1_bands, rebuild_ge2)))
 
 
-# ---------------------------------------------------------------- unpack
+# ---------------------------------------------------------------- unpack (step 4)
 
-def _write_npz(target,packed,entry,arrays):
-    target.parent.mkdir(parents=True,exist_ok=True)
-    tmp=target.with_suffix('.tmp.npz')
-    with zipfile.ZipFile(packed) as z,zipfile.ZipFile(tmp,'w') as w:
-        for name,method in entry['members']:
+def _write_npz(target: Path, packed: Path, entry: Mapping[str, Any], arrays: Mapping[str, np.ndarray]) -> None:
+    """Write an ``.npz`` with the members in ``arrays`` replaced by the given arrays.
+
+    The other members keep their bytes, order and compression method, taken
+    from the archive ``packed``; a replaced member is stored as NPY with a
+    fixed time stamp.
+    """
+    target.parent.mkdir(parents=True, exist_ok=True)
+    temporary = target.with_suffix('.tmp.npz')
+    with zipfile.ZipFile(packed) as packed_archive, zipfile.ZipFile(temporary, 'w') as restored_archive:
+        for name, method in entry['members']:
             if name[:-4] in arrays:
-                buffer=io.BytesIO()
-                np.save(buffer,arrays[name[:-4]],allow_pickle=False)
-                info=zipfile.ZipInfo(name,date_time=(1980,1,1,0,0,0))
-                info.compress_type=method
-                w.writestr(info,buffer.getvalue())
-            else:w.writestr(z.getinfo(name),z.read(name),compress_type=method)
-    tmp.replace(target)
+                buffer = io.BytesIO()
+                np.save(buffer, arrays[name[:-4]], allow_pickle=False)
+                info = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
+                info.compress_type = method
+                restored_archive.writestr(info, buffer.getvalue())
+            else:
+                restored_archive.writestr(packed_archive.getinfo(name), packed_archive.read(name),
+                                          compress_type=method)
+    temporary.replace(target)
 
 
-def _restore_files(source, root, entries, jobs):
-    expand = [(source / "files" / (e["path"] + ".shz"), root / e["path"])
-              for e in entries if e.get("stored") == "shz"]
+def _restore_files(source: Path, root: Path, entries: Sequence[Mapping[str, Any]], jobs: int) -> None:
+    """Step 4.2: copy the exactly transported files, inflating the deflated ones."""
+    expand = [(source / "files" / (entry["path"] + ".shz"), root / entry["path"])
+              for entry in entries if entry.get("stored") == "shz"]
     _parallel(shz_to_npy, expand, jobs)
     for entry in entries:
         if entry["kind"] != "file" or entry.get("stored") == "shz":
@@ -1048,6 +1478,17 @@ class RowDecoder:
     def decoded(self, rel: str, member: str | None, shape: list[int], axis: int) -> np.ndarray:
         """Restore the normalized rows, then return the original axis order.
 
+        Parameters
+        ----------
+        rel : str
+            Path of the table in the runtime.
+        member : str or None
+            Member of an ``.npz`` file, or ``None`` for an ``.npy`` file.
+        shape : list of int
+            Shape of the decoded array.
+        axis : int
+            Row axis.
+
         Returns
         -------
         numpy.ndarray
@@ -1066,30 +1507,37 @@ class RowDecoder:
             self.factors = load_factors(self.source / "factors" / group)
             self.group = group
         basis = self.factors.get("basis")
-        entry = {key: self.factors[f"{index}/{key}"] for key in SIDE + ("coef",)
+        entry = {key: self.factors[f"{index}/{key}"]
+                 for key in ROW_CONSTRAINT_KEYS + (FACTOR_COEFFICIENTS,)
                  if f"{index}/{key}" in self.factors}
         return _unrows(_decode(entry, basis), shape, axis)
 
 
-def _decode_members(decoder, entry):
+def _decode_members(decoder: RowDecoder, entry: Mapping[str, Any]) -> dict[str, np.ndarray]:
+    """Decode the coded members of an ``.npz`` entry.
+
+    With the order-1 moments omitted, the stored array holds order >=2 only;
+    it is put back at ``[..., RTE_ORDER_GE2]`` of a zero array.
+    """
     arrays = {}
     for member in entry["coded"]:
         shape = entry["shapes"][member]
         if entry.get("order1"):
             full = np.zeros(shape, np.complex128)
-            full[..., 1] = decoder.decoded(entry["path"], member, shape=shape[:-1],
-                                            axis=entry["axis"] % (len(shape) - 1))
+            full[..., RTE_ORDER_GE2] = decoder.decoded(entry["path"], member, shape=shape[:-1],
+                                                      axis=entry["axis"] % (len(shape) - 1))
             arrays[member] = full
         else:
             arrays[member] = decoder.decoded(entry["path"], member, shape=shape,
-                                              axis=entry["axis"] % len(shape))
+                                             axis=entry["axis"] % len(shape))
     return arrays
 
 
-def _restore_coded(source, root, manifest):
-    index = {(rel, member): (group, i)
+def _restore_coded(source: Path, root: Path, manifest: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+    """Step 4.3: decode the reduced rows; return the entries whose order 1 was omitted."""
+    index = {(rel, member): (group, position)
              for group, info in manifest["groups"].items()
-             for i, (rel, member) in enumerate(info["items"])}
+             for position, (rel, member) in enumerate(info["items"])}
     decoder = RowDecoder(source, index)
     omitted = []
     for entry in manifest["entries"]:
@@ -1104,52 +1552,88 @@ def _restore_coded(source, root, manifest):
     return omitted
 
 
-def _rebuild_products(root, entries, jobs, timings):
+def _rebuild_products(root: Path, entries: Sequence[Mapping[str, Any]], jobs: int,
+                      timings: dict[str, float]) -> None:
+    """Step 4.4: run the recipe of every derived product that the manifest lists."""
     for name in ORDER:
         if not any(entry.get("recipe") == name for entry in entries):
             continue
-        start = time.perf_counter()
-        RECIPES[name](root, jobs)
-        timings[name] = time.perf_counter() - start
+        with _timed(timings, name):
+            RECIPES[name](root, jobs)
         _write_json_line(dict(recipe=name, seconds=timings[name], peak=peak_bytes()))
 
 
-def _mark_missing_order1(root, omitted):
-    # Mark omitted order-1 moments only after the ≥2 pack has been rebuilt.
+def _mark_missing_order1(root: Path, omitted: Sequence[Mapping[str, Any]]) -> None:
+    """Step 4.5: set the omitted order-1 coefficients to NaN.
+
+    This is done only after the order >=2 pack has been rebuilt.
+    """
     for entry in omitted:
         path = root / entry["path"]
         with np.load(path, allow_pickle=False) as archive:
             arrays = {member: archive[member] for member in entry["coded"]}
         for array in arrays.values():
-            array[..., 0] = np.nan
+            array[..., RTE_ORDER1] = np.nan
         _write_npz(path, path, entry, arrays=arrays)
 
 
-def _unpack_report(root, m, *, timings, began, jobs):
-    t = time.perf_counter()
-    check=[]
-    for e in m['entries']:
-        check.append(dict(path=e['path'],kind=e['kind'],identical=digest(root/e['path'])==e['sha256']))
-    timings['sha256']=time.perf_counter()-t
-    corrupt=[c['path'] for c in check if c['kind']=='file' and not c['identical']]
-    report=dict(schema=SCHEMA,form=m.get('form','reduced' if m['tolerance'] is not None else 'exact'),
-        source_bundle_sha256=m['source_bundle_sha256'],tolerance=m['tolerance'],
-        drop_rte_order1=m['drop_rte_order1'],seconds=time.perf_counter()-began,
-        timings=timings,peak=peak_bytes(),jobs=jobs,files=check,
-        identical={k:[sum(c['identical'] for c in check if c['kind']==k),sum(c['kind']==k for c in check)]
-                   for k in ('file','coded','npz','derived')},
-        differing=[c['path'] for c in check if not c['identical']],corrupt=corrupt,
-        runtime_bytes=int(sum((root/e['path']).stat().st_size for e in m['entries'])))
-    (root/'unpack-report.json').write_text(json.dumps(report,indent=1)+'\n')
+@dataclass
+class FileCheck:
+    """Whether an unpacked file has the hash recorded in the manifest."""
+
+    path: str
+    kind: str
+    identical: bool
+
+
+def _check_unpacked_files(root: Path, entries: Sequence[Mapping[str, Any]]) -> list[FileCheck]:
+    """Hash every unpacked file and compare it with the manifest."""
+    return [FileCheck(path=entry['path'], kind=entry['kind'],
+                      identical=digest(root / entry['path']) == entry['sha256'])
+            for entry in entries]
+
+
+def _count_identical(checks: Sequence[FileCheck]) -> dict[str, list[int]]:
+    """For each kind of entry, ``[identical files, files]``.
+
+    Example
+    -------
+    >>> _count_identical([FileCheck("a", "file", True), FileCheck("b", "file", False)])["file"]
+    [1, 2]
+    """
+    return {kind: [sum(check.identical for check in checks if check.kind == kind),
+                   sum(check.kind == kind for check in checks)]
+            for kind in ('file', 'coded', 'npz', 'derived')}
+
+
+def _unpack_report(root: Path, manifest: Mapping[str, Any], *, timings: dict[str, float],
+                   began: float, jobs: int) -> None:
+    """Check the unpacked files, write ``unpack-report.json`` and raise if an exact file differs."""
+    with _timed(timings, 'sha256'):
+        checks = _check_unpacked_files(root, manifest['entries'])
+    corrupt = [check.path for check in checks if check.kind == 'file' and not check.identical]
+    form = manifest.get('form', 'reduced' if manifest['tolerance'] is not None else 'exact')
+    report = dict(
+        schema=SCHEMA, form=form, source_bundle_sha256=manifest['source_bundle_sha256'],
+        tolerance=manifest['tolerance'], drop_rte_order1=manifest['drop_rte_order1'],
+        seconds=time.perf_counter() - began, timings=timings, peak=peak_bytes(), jobs=jobs,
+        files=[asdict(check) for check in checks], identical=_count_identical(checks),
+        differing=[check.path for check in checks if not check.identical], corrupt=corrupt,
+        runtime_bytes=int(sum((root / entry['path']).stat().st_size for entry in manifest['entries'])))
+    (root / 'unpack-report.json').write_text(json.dumps(report, indent=1) + '\n')
     _write_json_line({key: report[key] for key in ("form", "seconds", "timings", "peak",
                                                    "identical", "runtime_bytes")})
     if corrupt:
-        raise ValueError('exactly transported files differ from their SHA256: '+', '.join(corrupt))
-
+        raise ValueError('exactly transported files differ from their SHA256: ' + ', '.join(corrupt))
 
 
 def unpack(args: argparse.Namespace) -> int:
     """Restore runtime tables from a sealed compact bundle.
+
+    Parameters
+    ----------
+    args : argparse.Namespace
+        ``input``, ``output`` and ``jobs`` of the ``unpack`` command.
 
     Returns
     -------
@@ -1169,27 +1653,35 @@ def unpack(args: argparse.Namespace) -> int:
     if root.exists():
         raise FileExistsError("fresh output directory required")
 
-    # 4. Verify the transport, restore its primary tables, then rebuild.
+    # 4.1. Check the transport against its hashes.
     check_transport(source, manifest)
     timings = {"transport_sha256": time.perf_counter() - began}
     root.mkdir(parents=True)
-    start = time.perf_counter()
-    _restore_files(source, root, manifest["entries"], jobs=args.jobs)
-    timings["copy"] = time.perf_counter() - start
-    start = time.perf_counter()
-    omitted = _restore_coded(source, root, manifest)
-    timings["decode"] = time.perf_counter() - start
+    # 4.2. Copy the exactly transported files.
+    with _timed(timings, "copy"):
+        _restore_files(source, root, manifest["entries"], jobs=args.jobs)
+    # 4.3. Decode the reduced rows.
+    with _timed(timings, "decode"):
+        omitted = _restore_coded(source, root, manifest)
+    # 4.4. Rebuild the derived arrays.
     _rebuild_products(root, manifest["entries"], args.jobs, timings=timings)
-    start = time.perf_counter()
-    _mark_missing_order1(root, omitted)
-    timings["order1"] = time.perf_counter() - start
+    # 4.5. Mark the omitted order-1 moments, then verify the exact files.
+    with _timed(timings, "order1"):
+        _mark_missing_order1(root, omitted)
     shutil.rmtree(root / ".unpack", ignore_errors=True)
     _unpack_report(root, manifest, timings=timings, began=began, jobs=args.jobs)
     return 0
 
 
+# ---------------------------------------------------------------- verify, compare, command line
+
 def verify(args: argparse.Namespace) -> int:
     """Check runtime files against the bundle and unpack manifests.
+
+    Parameters
+    ----------
+    args : argparse.Namespace
+        ``bundle``: the runtime directory with ``bundle.json``.
 
     Returns
     -------
@@ -1248,20 +1740,30 @@ def verify(args: argparse.Namespace) -> int:
 
 
 def _array_members(path: Path) -> dict[str, np.ndarray]:
+    """Arrays of an ``.npy`` file (member name ``''``) or of an ``.npz`` file."""
     if path.suffix == '.npy':
         return {'': np.load(path, mmap_mode='r')}
     with np.load(path, allow_pickle=False) as archive:
         return {name: archive[name] for name in archive.files}
 
 
-def _array_difference(reference, candidate):
+def _array_difference(reference: np.ndarray, candidate: np.ndarray) -> dict:
+    r"""Largest absolute difference, and relative to the largest magnitude of ``reference``.
+
+    Arrays that are not floating or complex are compared for equality.
+
+    Example
+    -------
+    >>> _array_difference(np.array([1., 4.]), np.array([1., 3.]))
+    {'max_abs': 1.0, 'max_abs_over_max': 0.25, 'nan': 0}
+    """
     if reference.dtype.kind not in 'fc' or reference.ndim == 0:
         return dict(equal=bool(np.array_equal(reference, candidate)))
 
     # Work in small slices so memory-mapped tables stay on disk.
     error, scale, nan = 0., 0., 0
-    for start in range(0, max(len(reference), 1), 16):
-        block = slice(start, start + 16)
+    for start in range(0, max(len(reference), 1), DIFFERENCE_BLOCK_ROWS):
+        block = slice(start, start + DIFFERENCE_BLOCK_ROWS)
         delta = np.abs(reference[block] - candidate[block])
         nan += int(np.isnan(delta).sum())
         error = max(error, float(np.nanmax(delta, initial=0.)))
@@ -1274,6 +1776,11 @@ def compare(args: argparse.Namespace) -> int:
 
     The relative error is the absolute error divided by the largest
     magnitude of the reference. Non-floating arrays are checked for equality.
+
+    Parameters
+    ----------
+    args : argparse.Namespace
+        ``reference`` and ``candidate`` runtime directories and the ``report`` file.
 
     Returns
     -------
@@ -1310,6 +1817,7 @@ def compare(args: argparse.Namespace) -> int:
 
 
 def _parser() -> argparse.ArgumentParser:
+    """Argument parser of ``lighthit-tables`` with the commands verify, pack, unpack and compare."""
     parser = argparse.ArgumentParser(prog='lighthit-tables', description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest='command', required=True)
@@ -1342,6 +1850,11 @@ def _parser() -> argparse.ArgumentParser:
 
 def main(argv: Sequence[str] | None = None) -> int:
     """Run one bundle operation.
+
+    Parameters
+    ----------
+    argv : sequence of str, optional
+        Command line without the program name; ``sys.argv[1:]`` if omitted.
 
     Returns
     -------

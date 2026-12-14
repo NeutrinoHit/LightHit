@@ -32,3 +32,9 @@ def test_adaptive_profile_uses_reference_charge_for_both_grids():
     np.testing.assert_array_equal(reference.get_ydata(), [0., 0.5, 1.])
     np.testing.assert_array_equal(adaptive.get_ydata(), [0., 0.75])
     plt.close(figure)
+
+
+def test_zero_row_is_drawn_with_scale_one():
+    figure = compact.encoding_error([[0., 0.]], [[0., 0.5]], tolerance=1.)
+    np.testing.assert_allclose(figure.axes[0].collections[0].get_offsets(), [[0., 0.], [0., 0.5]])
+    plt.close(figure)
