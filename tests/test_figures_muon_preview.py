@@ -72,3 +72,31 @@ def test_every_step_draws():
     for figure in drawn:
         figure.savefig(BytesIO(), format="png")
     assert all(len(figure.axes) >= 1 for figure in drawn)
+
+
+def test_margins_stay_on_the_bars_of_their_rounds():
+    audit = dict(rounds=[dict(round=0, receivers=5, margin_before=2., margin_after=3.),
+                         dict(round="complete rejected audit", receivers=9),
+                         dict(round=2, receivers=1, margin_before=3., margin_after=4.)])
+    figure = figures.margin_rounds(audit)
+    bars, margins = figure.axes
+    assert [line.get_xdata().tolist() for line in margins.lines] == [[0, 2], [0, 2]]
+    assert [label.get_text() for label in bars.get_xticklabels()] == ["0", "audit", "2"]
+
+
+def test_strings_come_from_the_given_numbers_or_from_the_positions():
+    positions = np.array([[0., 0., 0.], [0.04, 0., 15.], [60., 0., 0.]])
+    by_position_xy, by_position = figures._strings_in_plane(positions, None)
+    assert by_position.tolist() == [0, 0, 1]
+    assert by_position_xy.tolist() == [[0., 0.], [60., 0.]]
+    by_number_xy, by_number = figures._strings_in_plane(positions, np.array([3, 3, 3]))
+    assert by_number.tolist() == [0, 0, 0]
+    assert by_number_xy.tolist() == [[0., 0.]]
+
+
+def test_atlas_helpers_find_the_node_and_the_cell():
+    density = np.ones((2, 2, 2, 3))
+    atlas = PositiveFluenceAtlas(rho_edges_m=np.array([0., 1., 2.]), z_edges_m=np.array([-1., 0., 1., 2.]),
+                                 beta_nodes=np.array([.8, 1.]), density=density, sigma=.1*density, metadata={})
+    assert [figures._beta_node_index(atlas, beta) for beta in (.8, 1., .9, 1.1)] == [0, 1, None, None]
+    assert [figures._z_cell(atlas, z) for z in (-1., -.5, 0., 1.5, 2.)] == [0, 0, 1, 2, 2]
