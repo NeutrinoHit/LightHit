@@ -33,7 +33,9 @@ Method
 3. **File** (:meth:`PromptTransportResponse.save`,
    :meth:`PromptTransportResponse.load`): a compressed ``.npz`` with the
    schema :data:`RESPONSE_SCHEMA` and the record in JSON (:func:`json_value`).
-4. **Record** (:func:`response_metadata`).
+4. **Record** (:func:`response_metadata`): computed orders, source and
+   optics, OM selection, total and in-window charge, run settings and
+   the order-1 record. See ``docs/prompt.md``.
 """
 from __future__ import annotations
 
@@ -64,6 +66,8 @@ LEVEL_LEGEND = {"0": "not computed (beyond max distance)",
 #: Schema of :meth:`PromptTransportResponse.save`.
 RESPONSE_SCHEMA = "lighthit/prompt-response/1"
 
+_COMPUTED_ORDERS = (0, 1)
+
 
 class OrderNotComputedError(ValueError):
     """Raised when a prompt response is asked for an order it never computed."""
@@ -93,7 +97,16 @@ class PromptComponent:
     time_origin_ns: np.ndarray
     relative_time_edges_ns: np.ndarray
     active: np.ndarray
-    orders: tuple
+    orders: tuple[int, ...]
+
+
+@dataclass(frozen=True)
+class _ViewerOrders:
+    """Bins (N, E - 1, 3) and charge (N, 3) in pe, with a third placeholder slot."""
+
+    bins_pe: np.ndarray
+    charge_pe: np.ndarray
+    computed_orders: list[int]
 
 
 @dataclass
@@ -133,6 +146,8 @@ class PromptTransportResponse:
     ...     active=np.ones(1, bool), computed=np.ones(1, bool), method="prompt", metadata={})
     >>> response.charge_pe, response.select("1").charge_pe
     (array([3.]), array([1.]))
+    >>> response.bins_pe
+    array([[2.5]])
     """
     detector: DetectorArray
     relative_time_edges_ns: np.ndarray
@@ -143,19 +158,25 @@ class PromptTransportResponse:
     computed: np.ndarray
     method: str
     metadata: dict
-    computed_orders: tuple = (0, 1)
+    computed_orders: tuple[int, ...] = _COMPUTED_ORDERS
 
     #: What the response says of order >= 2.
     ORDER_GE2 = "not computed"
 
     @property
     def charge_pe(self) -> np.ndarray:
-        """Charge of orders 0 and 1 at all times, pe, shape (N,)."""
+        """Sum the two order columns at each OM, in pe, shape (N,).
+
+        The :class:`PromptTransportResponse` example gives 2 + 1 = 3 pe.
+        """
         return self.charge_orders_pe.sum(axis=1)
 
     @property
     def bins_pe(self) -> np.ndarray:
-        """Charge of orders 0 and 1 per bin, pe, shape (N, E - 1)."""
+        """Sum the two order columns in each bin, in pe, shape (N, E - 1).
+
+        The :class:`PromptTransportResponse` example gives 2 + 0.5 = 2.5 pe.
+        """
         return self.bins_orders_pe.sum(axis=2)
 
     def select(self, component: int | str = "0+1") -> PromptComponent:
@@ -188,16 +209,18 @@ class PromptTransportResponse:
         ...
         lighthit.prompt_response.OrderNotComputedError: order >= 2 was not computed by transport_prompt; use ShowerTransport, MuonTransport or EventTransport for the full response
         """
-        choices = {0: (0,), 1: (1,), "0": (0,), "1": (1,), "0+1": (0, 1), "prompt": (0, 1)}
+        choices = {0: (0,), 1: (1,), "0": (0,), "1": (1,), "0+1": _COMPUTED_ORDERS,
+                   "prompt": _COMPUTED_ORDERS}
         if component in (2, "2", ">=2", "all"):
             raise OrderNotComputedError(
                 "order >= 2 was not computed by transport_prompt; use "
                 "ShowerTransport, MuonTransport or EventTransport for the full response")
         if component not in choices:
-            raise ValueError("component must be 0, 1 or 0+1")
+            raise ValueError(f"component must be 0, 1, '0+1' or 'prompt', got {component!r}")
         selected = choices[component]
-        return PromptComponent(charge_pe=self.charge_orders_pe[:, selected].sum(axis=1),
-                               bins_pe=self.bins_orders_pe[:, :, selected].sum(axis=2),
+        charge_pe = self.charge_orders_pe[:, selected].sum(axis=1)
+        bins_pe = self.bins_orders_pe[:, :, selected].sum(axis=2)
+        return PromptComponent(charge_pe=charge_pe, bins_pe=bins_pe,
                                time_origin_ns=self.time_origin_ns,
                                relative_time_edges_ns=self.relative_time_edges_ns,
                                active=self.active, orders=selected)
@@ -218,6 +241,17 @@ class PromptTransportResponse:
         Example
         -------
         :meth:`load` reads it back.
+
+        >>> from tempfile import TemporaryDirectory
+        >>> response = PromptTransportResponse(
+        ...     detector=None, relative_time_edges_ns=np.array([0.0, 1.0]), time_origin_ns=np.zeros(1),
+        ...     charge_orders_pe=np.array([[2.0, 1.0]]), bins_orders_pe=np.array([[[2.0, 0.5]]]),
+        ...     active=np.ones(1, bool), computed=np.ones(1, bool), method="prompt", metadata={})
+        >>> with TemporaryDirectory() as folder:
+        ...     path = response.save(Path(folder) / "prompt.npz")
+        ...     with np.load(path, allow_pickle=False) as archive:
+        ...         archive["charge_orders_pe"].tolist()
+        [[2.0, 1.0]]
         """
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -265,8 +299,9 @@ class PromptTransportResponse:
             if metadata.get("schema") != RESPONSE_SCHEMA:
                 raise ValueError("not a LightHit prompt response")
             orders = tuple(int(v) for v in archive["computed_orders"])
-            if orders != (0, 1) or metadata.get("order_ge2") != cls.ORDER_GE2:
-                raise ValueError("prompt response must record computed_orders (0, 1)")
+            if orders != _COMPUTED_ORDERS or metadata.get("order_ge2") != cls.ORDER_GE2:
+                raise ValueError("prompt response must record computed_orders (0, 1) "
+                                 "and order_ge2 'not computed'")
             if len(detector) != archive["charge_orders_pe"].shape[0]:
                 raise ValueError("detector does not match the saved response")
             method = metadata.pop("method")
@@ -289,13 +324,28 @@ class PromptTransportResponse:
         computed_orders : list of int
             ``[0, 1]``: tells the viewer that the third column is no
             physical zero.
+
+        Example
+        -------
+        >>> response = PromptTransportResponse(
+        ...     detector=None, relative_time_edges_ns=np.array([0.0, 1.0]), time_origin_ns=np.zeros(1),
+        ...     charge_orders_pe=np.array([[2.0, 1.0]]), bins_orders_pe=np.array([[[2.0, 0.5]]]),
+        ...     active=np.ones(1, bool), computed=np.ones(1, bool), method="prompt", metadata={})
+        >>> bins_pe, charge_pe, computed_orders = response.viewer_components()
+        >>> bins_pe.tolist(), charge_pe.tolist(), computed_orders
+        ([[[2.0, 0.5, 0.0]]], [[2.0, 1.0, 0.0]], [0, 1])
         """
-        count, bins = self.bins_orders_pe.shape[:2]
-        components = np.zeros((count, bins, 3))
-        components[:, :, :2] = self.bins_orders_pe
-        charge = np.zeros((count, 3))
-        charge[:, :2] = self.charge_orders_pe
-        return components, charge, list(self.computed_orders)
+        orders = self._viewer_orders()
+        return orders.bins_pe, orders.charge_pe, orders.computed_orders
+
+    def _viewer_orders(self) -> _ViewerOrders:
+        """Fill the two computed columns in the viewer's three-column layout."""
+        om_count, bin_count = self.bins_orders_pe.shape[:2]
+        bins_pe = np.zeros((om_count, bin_count, 3))
+        bins_pe[:, :, :2] = self.bins_orders_pe
+        charge_pe = np.zeros((om_count, 3))
+        charge_pe[:, :2] = self.charge_orders_pe
+        return _ViewerOrders(bins_pe=bins_pe, charge_pe=charge_pe, computed_orders=list(self.computed_orders))
 
 
 def json_value(value: object) -> object:
@@ -304,10 +354,13 @@ def json_value(value: object) -> object:
     Parameters
     ----------
     value : numpy array, numpy scalar or Path
+        Value to encode.
 
     Returns
     -------
     list, scalar or str
+        Array converted to a nested list, scalar converted to a Python
+        scalar, or path converted to text. Other objects raise TypeError.
 
     Example
     -------
@@ -333,20 +386,29 @@ def response_metadata(kernel: TransportKernel, prepared: PromptSource, config: P
     Parameters
     ----------
     kernel : lighthit.transport.TransportKernel
+        Medium and detector that produced the response.
     prepared : lighthit.prompt.PromptSource
+        Source elements after the spectral threshold, their cone model
+        and the description of the OM clock origins.
     config : lighthit.prompt.PromptConfig
+        Numerical settings and selection tolerances.
     tables : dict
         :func:`lighthit.prompt.spectral_tables`.
     acceptance : dict
         ``kernel.acceptance()``.
     oms : lighthit.prompt.PromptOMs
+        Collection geometry, time bins and threshold in pe.
     selection : lighthit.prompt.OMSelection
+        Computed OMs, including any kept beyond the distance cut, and
+        the charge estimates (pe) used for this decision.
     charge : (N, 2) array
         Orders 0 and 1, pe.
     bins : (N, E - 1, 2) array
-        pe.
+        Charge per relative time bin, pe, for orders 0 and 1.
     active : (N,) bool array
+        OMs that reached the threshold, including the caller's extra charge.
     order1_result : lighthit.prompt_units.Order1Charges
+        Charge and bin results, computation level per OM and algorithm record.
     compute_bins_for_all : bool
         Bins for every computed OM.
     extra_charge_given : bool
@@ -354,11 +416,17 @@ def response_metadata(kernel: TransportKernel, prepared: PromptSource, config: P
     compiled_before : dict of bool
         :func:`lighthit.prompt.jit_state` before the call.
     timings : dict of float
-        s.
+        Wall time by step of :func:`lighthit.prompt.transport_prompt`, s.
 
     Returns
     -------
     dict
+        Computed orders and the status of order >= 2, source counts and
+        cone model, wavelength weights (nm) and optical coefficients (1/m),
+        detector counts and acceptance, selection counts and threshold
+        (pe), all-time and in-window charge totals (pe), run settings and
+        timings (s), and the order-1 record. :data:`LEVEL_LEGEND` defines
+        the per-OM values in ``order1_level``.
 
     Example
     -------
@@ -388,34 +456,42 @@ def response_metadata(kernel: TransportKernel, prepared: PromptSource, config: P
     >>> record["prompt_algorithm"], record["computed_modules"], record["order1_level"]
     ('segment', 1, [2])
     """
-    order1_metadata = dict(order1_result.metadata)
-    omission = order1_metadata.pop("order1_batch_omission", np.zeros((len(oms.positions_m), 2)))
-    order1_metadata["order1_batch_screen"] = {
-        "tolerance_pe_per_om": config.batch_charge_tolerance_pe,
-        "skipped_batches_per_om": omission[:, 0].astype(int).tolist(),
-        "omitted_charge_estimate_pe_per_om": omission[:, 1].tolist(),
-        "scope": "no batch is skipped by the first-entry order 1; the tolerance widens the screen selection"}
-    units = order1_metadata.get("order1_by_wavelength") or [{}]
-    order1_metadata.setdefault("order1_backward_profile", units[0].get("order1_backward_profile"))
-    order1_metadata["order1_level"] = np.asarray(order1_result.level).tolist()
-    order1_metadata["order1_level_legend"] = LEVEL_LEGEND
-    elements = prepared.elements
-    window = bins.sum(axis=1)
-    outside = ~selection.computed
-    ballistic = ("not computed: order 0 supplied by the caller" if config.ballistic_method == "external" else
-                 "point-module quadrature: " + ballistic_backend().__module__ + "." + ballistic_backend().__name__)
+    # 4. Record the source, optics, selection, charge, run and order 1.
     return {
-        "computed_orders": [0, 1],
-        "order_ge2": "not computed",
+        "computed_orders": list(_COMPUTED_ORDERS),
+        "order_ge2": PromptTransportResponse.ORDER_GE2,
+        **_source_record(prepared),
+        **_optics_record(kernel, tables=tables, acceptance=acceptance),
+        "prompt_config": asdict(config),
+        **_selection_record(oms=oms, selection=selection, active=active,
+                            compute_bins_for_all=compute_bins_for_all, extra_charge_given=extra_charge_given),
+        "total_charge_pe": _charge_totals(charge),
+        "window_charge_pe": _charge_totals(bins.sum(axis=1)),
+        **_run_record(time_origin=prepared.time_origin, config=config,
+                      compiled_before=compiled_before, timings=timings),
+        **_order1_record(order1_result, om_count=len(oms.positions_m),
+                         tolerance_pe=config.batch_charge_tolerance_pe),
+    }
+
+
+def _source_record(prepared: PromptSource) -> dict:
+    elements = prepared.elements
+    retained_elements = len(elements)
+    return {
         "prompt_algorithm": prepared.algorithm,
         "source_type": type(prepared.source).__name__,
-        "source_elements": len(elements),
+        "source_elements": retained_elements,
         "source_elements_original": prepared.original_elements,
-        "source_elements_dropped_at_spectral_threshold": prepared.original_elements - len(elements),
+        "source_elements_dropped_at_spectral_threshold": prepared.original_elements - retained_elements,
         "source_coefficient_fraction_dropped": prepared.coefficient_fraction_dropped,
         "reference_phase_index": float(elements.reference_phase_index),
         "cherenkov_cone": ("wavelength-dependent medium phase index" if prepared.spectral_cone
                            else "frozen at reference_phase_index (as the full path)"),
+    }
+
+
+def _optics_record(kernel: TransportKernel, *, tables: dict, acceptance: dict) -> dict:
+    return {
         "medium": {"provenance": kernel.medium.provenance, "g": float(kernel.medium.g)},
         "wavelength_nm": tables["wavelength_nm"].tolist(),
         "wavelength_weight_nm": tables["weight_nm"].tolist(),
@@ -427,7 +503,13 @@ def response_metadata(kernel: TransportKernel, prepared: PromptSource, config: P
                      "acceptance_degree": int(acceptance["degree"]),
                      "acceptance_alpha": np.asarray(acceptance["alpha"], float).tolist(),
                      "acceptance_residual_above_degree": float(acceptance["residual_above_degree"])},
-        "prompt_config": asdict(config),
+    }
+
+
+def _selection_record(*, oms: PromptOMs, selection: OMSelection, active: np.ndarray,
+                      compute_bins_for_all: bool, extra_charge_given: bool) -> dict:
+    outside = ~selection.computed
+    return {
         "threshold_pe": oms.threshold_pe,
         "max_distance_m": selection.max_distance_m,
         "computed_modules": int(selection.computed.sum()),
@@ -437,13 +519,46 @@ def response_metadata(kernel: TransportKernel, prepared: PromptSource, config: P
         "omitted_beyond_max_distance": int(outside.sum()),
         "computed_beyond_max_distance": int(selection.extended.sum()),
         "omitted_estimate_max_pe": float(selection.estimate_pe[outside].max()) if np.any(outside) else 0.0,
-        "total_charge_pe": {"order0": float(charge[:, 0].sum()), "order1": float(charge[:, 1].sum())},
-        "window_charge_pe": {"order0": float(window[:, 0].sum()), "order1": float(window[:, 1].sum())},
-        "time_origin": prepared.time_origin,
+    }
+
+
+def _charge_totals(charge_pe: np.ndarray) -> dict[str, float]:
+    return {"order0": float(charge_pe[:, 0].sum()), "order1": float(charge_pe[:, 1].sum())}
+
+
+def _run_record(*, time_origin: str, config: PromptConfig, compiled_before: dict, timings: dict) -> dict:
+    if config.ballistic_method == "external":
+        ballistic = "not computed: order 0 supplied by the caller"
+    else:
+        backend = ballistic_backend()
+        ballistic = f"point-module quadrature: {backend.__module__}.{backend.__name__}"
+    return {
+        "time_origin": time_origin,
         "ballistic": ballistic,
+        # The order-1 algorithms of transport_prompt require Numba.
         "backend": "numba",
         "threads": thread_count(),
         "jit_warm_before_call": compiled_before,
         "timings": timings,
-        **order1_metadata,
     }
+
+
+def _order1_record(order1_result: Order1Charges, *, om_count: int, tolerance_pe: float) -> dict:
+    record = dict(order1_result.metadata)
+    omission = record.pop("order1_batch_omission", np.zeros((om_count, 2)))
+    skipped_batches = omission[:, 0]
+    omitted_charge_pe = omission[:, 1]
+    record["order1_batch_screen"] = {
+        "tolerance_pe_per_om": tolerance_pe,
+        "skipped_batches_per_om": skipped_batches.astype(int).tolist(),
+        "omitted_charge_estimate_pe_per_om": omitted_charge_pe.tolist(),
+        "scope": "no batch is skipped by the first-entry order 1; the tolerance widens the screen selection",
+    }
+    # Where the aggregate has no profile, use the description from the
+    # first spectral unit. An absent or empty unit list has no description.
+    units = record.get("order1_by_wavelength")
+    first_profile = units[0].get("order1_backward_profile") if units else None
+    record.setdefault("order1_backward_profile", first_profile)
+    record["order1_level"] = np.asarray(order1_result.level).tolist()
+    record["order1_level_legend"] = LEVEL_LEGEND
+    return record

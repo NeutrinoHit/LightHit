@@ -33,6 +33,11 @@ def test_zero_emission_builds_an_empty_hierarchy():
     assert not len(tree['w0']) and not len(tree['next_node'])
 
 
+def test_parent_face_requires_whole_child_pixels():
+    with pytest.raises(ValueError, match="multiple of its parent"):
+        pencils.parent_keys(np.array([0]), face=3, parent_face=2)
+
+
 def test_hierarchy_is_independent_of_compression_ranges(monkeypatch):
     elements = shower().elements
     segments = Segments.of_elements(elements)
