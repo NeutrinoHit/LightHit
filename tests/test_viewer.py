@@ -520,3 +520,38 @@ def test_a_header_that_does_not_match_the_components_is_ignored():
     assert _display_sources(components, {}, dict(header, parts=[{"roots": [0]}])) == fitted
     assert _display_sources(components, {}, dict(header, parts=[{"roots": [0]}, {"roots": [5]}])) == fitted
     assert _display_sources(components, {}, None) == fitted
+
+
+def test_axial_light_profile_sums_the_light_of_each_bin_and_clips_the_ends():
+    from lighthit.viewer import axial_light_profile
+    profile = axial_light_profile([-0.9, 0.1, 5.0, -7.0], [1., 2., 4., 8.], half_m=1., bins=2)
+    assert profile.centres_m.tolist() == [-0.5, 0.5]
+    assert profile.bin_of_step.tolist() == [0, 1, 1, 0]
+    assert profile.light.tolist() == [9., 6.]
+    assert profile.light.sum() == 15.  # nothing is lost beyond the ends
+
+
+def test_weighted_quantiles_of_equal_weights_interpolate_the_values():
+    from lighthit.viewer import _weighted_median, _weighted_quantiles
+    values = np.array([3., 1., 2.])
+    assert _weighted_quantiles(values, np.ones(3), (0., 1.)).tolist() == [1., 3.]
+    assert _weighted_median(values, np.ones(3)) == 2.
+    assert _weighted_median(values, np.array([1., 1., 5.])) == 2.  # weight 5 sits on the value 2
+
+
+@pytest.mark.parametrize("metadata, expected", [
+    ({}, None), (None, None), ({"track_uid": True}, None),
+    ({"ge2_basis": {"track_uid": 4}, "track_uid": 5}, 4),
+    ({"track_uid": 5, "automatic_track_selection": {"uid": 6}}, 5),
+    ({"automatic_track_selection": {"primary_uid": 6, "uid": 7}}, 6)])
+def test_selected_track_uid_follows_its_documented_precedence(metadata, expected):
+    from lighthit.viewer import _display_track_uid
+    assert _display_track_uid(metadata) == expected
+
+
+@pytest.mark.parametrize("roots, valid", [
+    ([[0], [1, 2]], True), ([[]], False), ([None], False), ([[3]], False),
+    ([[-1]], False), ([[1.0]], False)])
+def test_header_roots_must_be_nonempty_lists_of_known_particle_indices(roots, valid):
+    from lighthit.viewer import _valid_roots
+    assert _valid_roots(roots, particle_count=3) is valid
