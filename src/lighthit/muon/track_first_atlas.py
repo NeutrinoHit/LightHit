@@ -41,12 +41,22 @@ n_z)`                      track: :math:`\hat e_\rho` towards
                            ``charge_right``)
 :math:`C^m_{L,R}(r_j,x,y)` time-CDF prefixes (``cdf_left``,     pe
                            ``cdf_right``)
+:math:`x_K`                the last :math:`x` edge: the end of  1
+                           the tabulated track (``x_edges[-1]``)
 :math:`a_j`                all-time charge of the whole row     pe
                            :math:`j` at the look
+:math:`s_k`                fraction of the end :math:`x_k` in   1
+                           its cell (``fractions``)
 :math:`w`                  radial weight                        1
 :math:`T_0`                ``radial_time_origin_ns``            ns
-:math:`c_0'`               :math:`c_0` per metre of the piece   photons nm/m
+:math:`c_0'`               ``coefficient0_per_m``: source       photons nm/m
+                           coefficient :math:`c_0` per metre
 =========================  ===================================  ==========
+
+:math:`c_0` is the coefficient of the photon-nm yield of the source piece, as
+in :mod:`lighthit.muon.track_first_primitive`. The rows are computed for
+:math:`c_0' = 1` (one photon-nm per metre); the charge is linear in
+:math:`c_0'`, so a query multiplies by it.
 
 Method
 ------
@@ -73,19 +83,26 @@ Method
    :math:`Q(\hat n) = \sum_m f_m(\hat n)\, Q^m`, exact for a cubic acceptance.
 3. **Query** (:meth:`TrackFirstQueries.query`) of the source
    :math:`[u_1, u_2]` at :math:`\rho`, look :math:`\hat n`, in the time bins
-   :math:`\tau`: :math:`x = u/\rho`, :math:`y = \tau/\rho`; the bracket
-   :math:`r_j \le \rho \le r_{j+1}`, :math:`w = (\rho - r_j)/(r_{j+1} - r_j)`.
-   At each of the two radii, as in a row,
+   :math:`\tau`, in four steps:
+
+   3a. the scaled ends and edges :math:`x = u/\rho`, :math:`y = \tau/\rho`;
+   3b. the monomials :math:`f_m(\hat n)` (:func:`acceptance_features`), the
+   cells :math:`i_k` and fractions :math:`s_k` of the ends
+   (:func:`source_cells`), the bracket
+   :math:`r_j \le \rho \le r_{j+1}`, :math:`w = (\rho - r_j)/(r_{j+1} - r_j)`
+   (:func:`radius_bracket`);
+   3c. at each of the two radii, as in a row (:func:`charge_at_radius`),
 
    .. math::
        q_j = \sum_m f_m\, [Q^m_L(r_j, x_2) - Q^m_L(r_j, x_1)], \qquad
-       a_j = \sum_m f_m\, Q^m_L(r_j, x_{end}),
+       a_j = \sum_m f_m\, Q^m_L(r_j, x_K),
 
    (or the right prefixes, whichever cancel less), linear in :math:`x`
    inside a cell; the bins from :math:`C` linear in :math:`y` at the aligned
    times :math:`y + T_0(1/\rho - 1/r_j)` (the time :math:`\tau + T_0`
-   scales with the radius). Between the radii the shape is mixed linearly
-   and the scale geometrically:
+   scales with the radius);
+   3d. between the radii the shape is mixed linearly and the scale
+   geometrically (:func:`radius_mix`):
 
    .. math::
        q = A\left((1 - w)\frac{q_j}{a_j} + w\frac{q_{j+1}}{a_{j+1}}\right) c_0',
@@ -93,8 +110,8 @@ Method
 
    and the bins likewise. A query outside the radii, the cells or the time
    window raises; a negative charge or bin from the signed monomials raises
-   too (more than 256 ulp of :math:`a_j`). The caller then computes that
-   piece directly.
+   too (more than :data:`NEGATIVE_RECONSTRUCTION_ULPS` ulp of :math:`a_j`).
+   The caller then computes that piece directly.
 4. **Many pieces** (:meth:`TrackFirstQueries.query_many`): the same, in the
    compiled kernel :func:`lighthit.muon._atlas_batch_numba.first_bracket`,
    one radial bracket at a time; a piece the scalar query would refuse is
@@ -116,10 +133,11 @@ from __future__ import annotations
 import hashlib
 import json
 from collections import OrderedDict
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from time import perf_counter, process_time
-from typing import TYPE_CHECKING, Callable, NamedTuple
+from typing import TYPE_CHECKING, Callable, ClassVar, NamedTuple
 
 import numpy as np
 from scipy.linalg import qr
@@ -133,9 +151,10 @@ if TYPE_CHECKING:
 
 __all__ = ["MONOMIALS", "NEGATIVE_RECONSTRUCTION_ULPS", "NEGATIVE_RECONSTRUCTION_RTOL", "SOURCE_RANGE_ROUNDOFF",
            "OrientationBasis", "AtlasQuery", "ManyQuery", "SourceCells",
-           "RadiusBracket", "RadiusMix", "orientation_nodes", "acceptance_features", "example_atlas",
-           "checked_source_range", "source_cells", "radius_bracket", "prefix_difference", "radius_mix",
-           "monomial_coefficients",
+           "RadiusBracket", "RadiusMix", "RadiusCharge", "RadiusNode", "MonomialPrefixes", "TimeRow",
+           "orientation_nodes", "acceptance_features", "example_atlas",
+           "checked_source_range", "source_cells", "radius_bracket", "prefix_difference", "charge_at_radius",
+           "radius_mix", "monomial_coefficients", "write_atlas_store",
            "TrackFirstQueries", "TrackFirstAtlas", "build_track_first_atlas", "TrackFirstAtlasStore"]
 
 #: Number of monomials :math:`n_x^i n_z^j`, :math:`i + j \le 3` (step 1).
@@ -173,9 +192,14 @@ SOURCE_RANGE_ROUNDOFF = 64 * np.finfo(float).eps
 CANDIDATE_RADII = (1.0, 0.6, 0.3)
 CANDIDATE_AZIMUTHS = 24
 
+_INVALID_PIECE = "invalid rho, orientation or c_0 per metre, or radius outside atlas"
+
 
 class OrientationBasis(NamedTuple):
     r"""The ten looks of the rows and their monomials (step 1).
+
+    A named tuple, not a dataclass: callers unpack it as
+    ``looks, powers, matrix = orientation_nodes()``.
 
     Attributes
     ----------
@@ -194,6 +218,8 @@ class OrientationBasis(NamedTuple):
 class AtlasQuery(NamedTuple):
     """Order 1 of one piece from the atlas (step 3).
 
+    A named tuple: callers unpack it as ``charge, bins = atlas.query(...)``.
+
     Attributes
     ----------
     charge_pe : float
@@ -207,6 +233,8 @@ class AtlasQuery(NamedTuple):
 
 class ManyQuery(NamedTuple):
     """Order 1 of many pieces from the atlas (step 4).
+
+    A named tuple: callers unpack it as ``charge, bins, ok = atlas.query_many(...)``.
 
     Attributes
     ----------
@@ -222,7 +250,8 @@ class ManyQuery(NamedTuple):
     ok: np.ndarray
 
 
-class SourceCells(NamedTuple):
+@dataclass(frozen=True)
+class SourceCells:
     r"""Cells and fractions of the two ends of scaled source ranges (step 3).
 
     Attributes
@@ -230,13 +259,14 @@ class SourceCells(NamedTuple):
     cells : (2,) or (N, 2) int array
         :math:`i_k`, with :math:`x_{i_k} \le x_k \le x_{i_k + 1}`.
     fractions : (2,) or (N, 2) array
-        :math:`f_k = (x_k - x_{i_k})/(x_{i_k + 1} - x_{i_k})`.
+        :math:`s_k = (x_k - x_{i_k})/(x_{i_k + 1} - x_{i_k})`.
     """
     cells: np.ndarray
     fractions: np.ndarray
 
 
-class RadiusBracket(NamedTuple):
+@dataclass(frozen=True)
+class RadiusBracket:
     r"""Radius nodes :math:`r_j \le \rho \le r_{j+1}` and the weight (step 3).
 
     Attributes
@@ -250,7 +280,8 @@ class RadiusBracket(NamedTuple):
     weight: float | np.ndarray
 
 
-class RadiusMix(NamedTuple):
+@dataclass(frozen=True)
+class RadiusMix:
     r"""Scale and shape of a value mixed between two radii (step 3).
 
     Attributes
@@ -258,10 +289,117 @@ class RadiusMix(NamedTuple):
     amplitude : float or array
         :math:`A = a_j^{1 - w} a_{j+1}^w`.
     shape : float or array
-        :math:`(1 - w) q_j/a_j + w q_{j+1}/a_{j+1}`.
+        :math:`S = (1 - w) q_j/a_j + w q_{j+1}/a_{j+1}`.
     """
     amplitude: float | np.ndarray
     shape: float | np.ndarray
+
+
+@dataclass(frozen=True)
+class RadiusCharge:
+    r"""The charge of the source at one radius node (step 3).
+
+    Attributes
+    ----------
+    charge_pe : float or (N,) array
+        :math:`q_j`, pe, at one photon-nm per metre; roundoff below zero
+        clipped to 0.
+    total_pe : float or (N,) array
+        :math:`a_j`, pe, the all-time charge of the whole row at the look.
+    """
+    charge_pe: float | np.ndarray
+    total_pe: float | np.ndarray
+
+
+@dataclass(frozen=True)
+class RadiusNode:
+    r"""The charge and the time bins of the source at one radius node (step 3).
+
+    Attributes
+    ----------
+    charge_pe : float
+        :math:`q_j`, pe.
+    bins_pe : (M,) array
+        The charge in the query bins at the aligned times, pe; roundoff
+        below zero clipped to 0.
+    total_pe : float
+        :math:`a_j`, pe.
+    """
+    charge_pe: float
+    bins_pe: np.ndarray
+    total_pe: float
+
+
+@dataclass(frozen=True)
+class MonomialPrefixes(Mapping):
+    r"""The four prefix tables of one radius as monomial coefficients (step 2).
+
+    Also a read-only mapping from the four names to the arrays, so that
+    ``dict(prefixes)``, ``prefixes["cdf_left"]`` and ``np.savez(**prefixes)``
+    work for the builder tools that read the result as a dict.
+
+    Attributes
+    ----------
+    charge_left, charge_right : (K + 1, 10) arrays
+        :math:`Q^m_{L,R}(r_j, x)`, pe.
+    cdf_left, cdf_right : (K + 1, M + 1, 10) arrays
+        :math:`C^m_{L,R}(r_j, x, y)`, pe.
+    """
+    charge_left: np.ndarray
+    charge_right: np.ndarray
+    cdf_left: np.ndarray
+    cdf_right: np.ndarray
+
+    NAMES: ClassVar[tuple[str, ...]] = ("charge_left", "charge_right", "cdf_left", "cdf_right")
+
+    def __getitem__(self, name: str) -> np.ndarray:
+        if name not in self.NAMES:
+            raise KeyError(name)
+        return getattr(self, name)
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self.NAMES)
+
+    def __len__(self) -> int:
+        return len(self.NAMES)
+
+
+@dataclass(frozen=True)
+class TimeRow:
+    """The time-CDF prefixes of one radius of a store (step 5).
+
+    Attributes
+    ----------
+    cdf_left, cdf_right : (K + 1, M + 1, 10) arrays
+        :math:`C^m_{L,R}(r_j, x, y)`, pe.
+    """
+    cdf_left: np.ndarray
+    cdf_right: np.ndarray
+
+
+def acceptance_features(look: np.ndarray, powers: np.ndarray) -> np.ndarray:
+    r"""Monomials :math:`f_m(\hat n) = n_x^{i_m} n_z^{j_m}` of one look or of many (steps 1, 3).
+
+    Parameters
+    ----------
+    look : (3,) or (N, 3) array
+        Unit looks :math:`\hat n`.
+    powers : (10, 2) int array
+        :math:`(i_m, j_m)`.
+
+    Returns
+    -------
+    (10,) or (N, 10) array
+
+    Example
+    -------
+    The look :math:`(0.6, 0, 0.8)` gives :math:`f = 1,\ n_z,\ n_x, \dots`
+    (:math:`i + j = 0`, then 1):
+
+    >>> acceptance_features(np.array([0.6, 0.0, 0.8]), orientation_nodes().powers)[:3]
+    array([1. , 0.8, 0.6])
+    """
+    return look[..., 0, None] ** powers[:, 0] * look[..., 2, None] ** powers[:, 1]
 
 
 def orientation_nodes() -> OrientationBasis:
@@ -284,38 +422,16 @@ def orientation_nodes() -> OrientationBasis:
     ((10, 3), True)
     """
     powers = np.array([(i, degree - i) for degree in range(4) for i in range(degree + 1)])
-    angles = np.arange(CANDIDATE_AZIMUTHS) * 2 * np.pi / CANDIDATE_AZIMUTHS
-    radius_1, radius_2, radius_3 = CANDIDATE_RADII
-    x = np.r_[0., radius_1 * np.cos(angles), radius_2 * np.cos(angles), radius_3 * np.cos(angles)]
-    z = np.r_[0., radius_1 * np.sin(angles), radius_2 * np.sin(angles), radius_3 * np.sin(angles)]
-    candidates = np.column_stack((x, np.sqrt(np.maximum(0., 1 - x * x - z * z)), z))
-    design = x[:, None] ** powers[:, 0] * z[:, None] ** powers[:, 1]
+    azimuths = np.arange(CANDIDATE_AZIMUTHS) * 2 * np.pi / CANDIDATE_AZIMUTHS
+    n_x = np.concatenate([[0.], *[radius * np.cos(azimuths) for radius in CANDIDATE_RADII]])
+    n_z = np.concatenate([[0.], *[radius * np.sin(azimuths) for radius in CANDIDATE_RADII]])
+    n_y = np.sqrt(np.maximum(0., 1 - n_x * n_x - n_z * n_z))
+    candidates = np.column_stack((n_x, n_y, n_z))
+    design = acceptance_features(candidates, powers)
     _, _, pivot = qr(design.T, pivoting=True, mode="economic")
     looks = candidates[pivot[:MONOMIALS]]
-    matrix = looks[:, 0, None] ** powers[:, 0] * looks[:, 2, None] ** powers[:, 1]
+    matrix = acceptance_features(looks, powers)
     return OrientationBasis(looks=looks, powers=powers, matrix=matrix)
-
-
-def acceptance_features(look: np.ndarray, powers: np.ndarray) -> np.ndarray:
-    r"""Monomials :math:`f_m(\hat n) = n_x^{i_m} n_z^{j_m}` of one look or of many (step 3).
-
-    Parameters
-    ----------
-    look : (3,) or (N, 3) array
-        Unit looks :math:`\hat n`.
-    powers : (10, 2) int array
-        :math:`(i_m, j_m)`.
-
-    Returns
-    -------
-    (10,) or (N, 10) array
-
-    Example
-    -------
-    >>> acceptance_features(np.array([0.6, 0.0, 0.8]), orientation_nodes().powers)[:3]
-    array([1. , 0.8, 0.6])
-    """
-    return look[..., 0, None] ** powers[:, 0] * look[..., 2, None] ** powers[:, 1]
 
 
 def checked_source_range(bounds: np.ndarray, edges: np.ndarray) -> np.ndarray:
@@ -351,8 +467,11 @@ def checked_source_range(bounds: np.ndarray, edges: np.ndarray) -> np.ndarray:
     return np.clip(bounds, low, high)
 
 
-def monomial_coefficients(rows: list[TrackFirstPrimitive], basis: OrientationBasis) -> dict:
+def monomial_coefficients(rows: list[TrackFirstPrimitive], basis: OrientationBasis) -> MonomialPrefixes:
     r"""Prefixes of the ten looks as monomial coefficients, :math:`Q^m = \sum_k (M^{-1})_{mk} Q_{\hat n_k}` (step 2).
+
+    The same inversion is applied to the four prefix tables: the charge and
+    the time CDF, each from the left and from the right.
 
     Parameters
     ----------
@@ -362,7 +481,7 @@ def monomial_coefficients(rows: list[TrackFirstPrimitive], basis: OrientationBas
 
     Returns
     -------
-    dict
+    MonomialPrefixes
         ``charge_left``, ``charge_right`` of shape (K + 1, 10) and
         ``cdf_left``, ``cdf_right`` of shape (K + 1, M + 1, 10).
 
@@ -375,19 +494,19 @@ def monomial_coefficients(rows: list[TrackFirstPrimitive], basis: OrientationBas
     ...                           charge_cells=np.array([2.0]), bins_cells=np.array([[1.0]]),
     ...                           speed_m_per_ns=0.3, metadata={})
     >>> coefficients = monomial_coefficients([row] * 10, basis)
-    >>> coefficients["charge_left"][-1].round(12) + 0.0
+    >>> coefficients.charge_left[-1].round(12) + 0.0
     array([2., 0., 0., 0., 0., 0., 0., 0., 0., 0.])
     """
     inverse = np.linalg.inv(basis.matrix)
-    result = {}
-    for name in ("charge_left", "charge_right", "cdf_left", "cdf_right"):
-        values = np.stack([getattr(row, name) for row in rows])
-        result[name] = np.moveaxis(np.tensordot(inverse, values, axes=(1, 0)), 0, -1)
-    return result
+    tables = {}
+    for name in MonomialPrefixes.NAMES:
+        per_look = np.stack([getattr(row, name) for row in rows])
+        tables[name] = np.moveaxis(np.tensordot(inverse, per_look, axes=(1, 0)), 0, -1)
+    return MonomialPrefixes(**tables)
 
 
 def source_cells(edges: np.ndarray, bounds: np.ndarray) -> SourceCells:
-    r"""Cells :math:`i_k` and fractions :math:`f_k` of the ends :math:`x_1, x_2` (step 3).
+    r"""Cells :math:`i_k` and fractions :math:`s_k` of the ends :math:`x_1, x_2` (step 3).
 
     Parameters
     ----------
@@ -402,6 +521,8 @@ def source_cells(edges: np.ndarray, bounds: np.ndarray) -> SourceCells:
 
     Example
     -------
+    The end 0.5 is the middle of the cell [0, 1], the end 2.0 the middle of [1, 3]:
+
     >>> source_cells(np.array([0.0, 1.0, 3.0]), np.array([0.5, 2.0]))
     SourceCells(cells=array([0, 1]), fractions=array([0.5, 0.5]))
     """
@@ -426,6 +547,8 @@ def radius_bracket(radii_m: np.ndarray, rho_m: float | np.ndarray) -> RadiusBrac
 
     Example
     -------
+    :math:`\rho = 3` is in the middle of the nodes 2 and 4:
+
     >>> radius_bracket(np.array([1.0, 2.0, 4.0]), 3.0)
     RadiusBracket(bracket=1, weight=0.5)
     """
@@ -436,6 +559,19 @@ def radius_bracket(radii_m: np.ndarray, rho_m: float | np.ndarray) -> RadiusBrac
     return RadiusBracket(bracket=bracket, weight=float(weight) if np.ndim(weight) == 0 else weight)
 
 
+def _prefix_at_end(prefix: np.ndarray, *, radius: int | np.ndarray, ends: SourceCells, features: np.ndarray,
+                   k: int) -> np.ndarray:
+    r""":math:`P(x_k) = \sum_m f_m\big((1 - s_k) P^m_{j, i_k} + s_k P^m_{j, i_k + 1}\big)`, linear in :math:`x` inside the cell."""
+    if features.ndim == 1:
+        i = ends.cells[k]
+        s = ends.fractions[k]
+        return ((1 - s) * prefix[radius][i] + s * prefix[radius][i + 1]) @ features
+    i = ends.cells[:, k]
+    s = ends.fractions[:, k, None]
+    values = (1 - s) * prefix[radius, i] + s * prefix[radius, i + 1]
+    return np.einsum("ij,ij->i", values, features)
+
+
 def prefix_difference(left: np.ndarray, right: np.ndarray, *, radius: int | np.ndarray, ends: SourceCells,
                       features: np.ndarray) -> np.ndarray:
     r"""Prefix difference over :math:`[x_1, x_2]` at one radius, from the left or the right prefixes (step 3).
@@ -444,7 +580,7 @@ def prefix_difference(left: np.ndarray, right: np.ndarray, *, radius: int | np.n
     contracted with the monomials,
 
     .. math::
-        P(x_k) = \sum_m f_m \big((1 - f_k) P^m_{j, i_k} + f_k P^m_{j, i_k + 1}\big),
+        P(x_k) = \sum_m f_m \big((1 - s_k) P^m_{j, i_k} + s_k P^m_{j, i_k + 1}\big),
 
     and of the two differences the one that cancels less,
 
@@ -460,7 +596,7 @@ def prefix_difference(left: np.ndarray, right: np.ndarray, *, radius: int | np.n
     radius : int or (N,) int array
         :math:`j`; an array only with ``features`` of shape (N, 10).
     ends : SourceCells
-        :math:`i_k, f_k` of the two ends, (2,) or (N, 2).
+        :math:`i_k, s_k` of the two ends, (2,) or (N, 2).
     features : (10,) or (N, 10) array
         :math:`f_m(\hat n)`.
 
@@ -471,7 +607,9 @@ def prefix_difference(left: np.ndarray, right: np.ndarray, *, radius: int | np.n
 
     Example
     -------
-    Prefixes of the constant monomial only, 0, 2, 3 at the edges:
+    Prefixes of the constant monomial only, 0, 2, 3 at the edges (left) and
+    3, 1, 0 (right); the ends are the middles of the two cells, 1 and 2.5
+    in the left prefix, so :math:`L(x_2) - L(x_1) = 2.5 - 1 = 1.5`:
 
     >>> left = np.zeros((1, 3, 10)); left[0, :, 0] = [0.0, 2.0, 3.0]
     >>> right = np.zeros((1, 3, 10)); right[0, :, 0] = [3.0, 1.0, 0.0]
@@ -479,21 +617,72 @@ def prefix_difference(left: np.ndarray, right: np.ndarray, *, radius: int | np.n
     >>> float(prefix_difference(left, right, radius=0, ends=ends, features=np.eye(10)[0]))
     1.5
     """
-    def at_end(prefix: np.ndarray, k: int) -> np.ndarray:
-        """P(x_k), linear in x inside the cell."""
-        if features.ndim == 1:
-            i = ends.cells[k]
-            f = ends.fractions[k]
-            return ((1 - f) * prefix[radius][i] + f * prefix[radius][i + 1]) @ features
-        i = ends.cells[:, k]
-        f = ends.fractions[:, k, None]
-        values = (1 - f) * prefix[radius, i] + f * prefix[radius, i + 1]
-        return np.einsum("ij,ij->i", values, features)
-
-    left_low, left_high = at_end(left, 0), at_end(left, 1)
-    right_low, right_high = at_end(right, 0), at_end(right, 1)
+    left_low = _prefix_at_end(left, radius=radius, ends=ends, features=features, k=0)
+    left_high = _prefix_at_end(left, radius=radius, ends=ends, features=features, k=1)
+    right_low = _prefix_at_end(right, radius=radius, ends=ends, features=features, k=0)
+    right_high = _prefix_at_end(right, radius=radius, ends=ends, features=features, k=1)
     return np.where(abs(left_low) + abs(left_high) <= abs(right_low) + abs(right_high),
                     left_high - left_low, right_low - right_high)
+
+
+def _negative_response_message() -> str:
+    return ("negative physical response: order 1 reconstructed from the ten looks is below "
+            f"-{NEGATIVE_RECONSTRUCTION_ULPS} eps a_j (or a_j <= 0) at a radius node; "
+            "compute this piece directly")
+
+
+def charge_at_radius(charge_left: np.ndarray, charge_right: np.ndarray, *, radius: int | np.ndarray,
+                     ends: SourceCells, features: np.ndarray) -> RadiusCharge:
+    r"""The charge :math:`q_j` of the source and the row total :math:`a_j` at one radius node (step 3).
+
+    .. math::
+        q_j = \text{prefix\_difference}(Q_L, Q_R), \qquad
+        a_j = \sum_m f_m\, Q^m_L(r_j, x_K).
+
+    The monomials are signed, so a reconstructed charge may be a few
+    roundoff below zero; :math:`q_j \ge -N\epsilon a_j` with
+    :math:`N` = :data:`NEGATIVE_RECONSTRUCTION_ULPS` is clipped to 0, a more
+    negative :math:`q_j` or :math:`a_j \le 0` is refused with
+    ``ValueError`` and the piece must be computed directly.
+
+    Parameters
+    ----------
+    charge_left, charge_right : (R, K + 1, 10) arrays
+        :math:`Q^m_{L,R}`, pe.
+    radius : int or (N,) int array
+        :math:`j`; an array only with ``features`` of shape (N, 10).
+    ends : SourceCells
+        :math:`i_k, s_k` of the two ends, (2,) or (N, 2).
+    features : (10,) or (N, 10) array
+        :math:`f_m(\hat n)`.
+
+    Returns
+    -------
+    RadiusCharge
+
+    Example
+    -------
+    The constant monomial only, charge prefix 0, 2, 3 at the edges: from the
+    middle of the first cell (1) to the end of the second cell (3) the
+    charge is 2, the whole row is :math:`a_j = 3`:
+
+    >>> left = np.zeros((1, 3, 10)); left[0, :, 0] = [0.0, 2.0, 3.0]
+    >>> right = np.zeros((1, 3, 10)); right[0, :, 0] = [3.0, 1.0, 0.0]
+    >>> ends = SourceCells(cells=np.array([0, 1]), fractions=np.array([0.5, 1.0]))
+    >>> charge_at_radius(left, right, radius=0, ends=ends, features=np.eye(10)[0])
+    RadiusCharge(charge_pe=2.0, total_pe=3.0)
+    """
+    charge = prefix_difference(charge_left, charge_right, radius=radius, ends=ends, features=features)
+    if features.ndim == 1:
+        total = float(charge_left[radius][-1] @ features)
+        charge = float(charge)
+    else:
+        total = np.einsum("ij,ij->i", charge_left[radius, -1], features)
+    if np.any(total <= 0) or np.any(charge < -NEGATIVE_RECONSTRUCTION_RTOL * total):
+        raise ValueError(_negative_response_message())
+    # only roundoff reaches this clip
+    clipped = max(charge, 0.) if features.ndim == 1 else np.maximum(charge, 0.)
+    return RadiusCharge(charge_pe=clipped, total_pe=total)
 
 
 def radius_mix(weight: float | np.ndarray, value_low: float | np.ndarray, total_low: float | np.ndarray,
@@ -504,7 +693,8 @@ def radius_mix(weight: float | np.ndarray, value_low: float | np.ndarray, total_
         A = \exp\big((1 - w)\ln a_j + w \ln a_{j+1}\big), \qquad
         S = (1 - w)\frac{q_j}{a_j} + w\frac{q_{j+1}}{a_{j+1}};
 
-    the value at :math:`\rho` is :math:`A S`.
+    the value at :math:`\rho` is :math:`A S`. For :math:`a(\rho) \propto
+    \rho^{-p}` sampled at nodes in geometric progression :math:`A` is exact.
 
     Parameters
     ----------
@@ -521,6 +711,9 @@ def radius_mix(weight: float | np.ndarray, value_low: float | np.ndarray, total_
 
     Example
     -------
+    In the middle (:math:`w = 1/2`), :math:`A = \sqrt{2 \cdot 8} = 4` and
+    :math:`S = (1/2)(1/2) + (1/2)(4/8) = 1/2`:
+
     >>> mix = radius_mix(0.5, 1.0, 2.0, 4.0, 8.0)
     >>> float(mix.amplitude), float(mix.shape)
     (4.0, 0.5)
@@ -528,6 +721,39 @@ def radius_mix(weight: float | np.ndarray, value_low: float | np.ndarray, total_
     amplitude = np.exp((1 - weight) * np.log(total_low) + weight * np.log(total_high))
     shape = (1 - weight) * value_low / total_low + weight * value_high / total_high
     return RadiusMix(amplitude=amplitude, shape=shape)
+
+
+@dataclass(frozen=True)
+class PreparedPieces:
+    """N pieces of :meth:`TrackFirstQueries.query_many` as contiguous arrays, with the accepted ones marked (step 4).
+
+    Attributes
+    ----------
+    rho_m : (N,) array
+        :math:`\\rho`, m.
+    look : (N, 3) array
+        Unit looks.
+    u_low_m, u_high_m : (N,) arrays
+        :math:`u_1, u_2`, m.
+    shift_ns : (N,) array
+        Time shift of every piece, ns.
+    c0_per_m : (N,) array
+        :math:`c_0'`.
+    accepted : (N,) bool array
+        True where the input is finite, :math:`c_0' \\ge 0`, the radius is
+        inside the atlas and the look is a unit vector; the others are
+        returned as refused.
+    bracket : (N,) int array
+        :math:`j` of every piece.
+    """
+    rho_m: np.ndarray
+    look: np.ndarray
+    u_low_m: np.ndarray
+    u_high_m: np.ndarray
+    shift_ns: np.ndarray
+    c0_per_m: np.ndarray
+    accepted: np.ndarray
+    bracket: np.ndarray
 
 
 class TrackFirstQueries:
@@ -543,6 +769,8 @@ class TrackFirstQueries:
               tau_edges_ns: np.ndarray, *, coefficient0_per_m: float = 1.,
               radial_time_origin_ns: float = 0.) -> AtlasQuery:
         r"""Order 1 of the source :math:`[u_1, u_2]` at :math:`\rho` in canonical time bins (step 3).
+
+        The four steps 3a-3d of the module docstring, one line each.
 
         Parameters
         ----------
@@ -567,63 +795,36 @@ class TrackFirstQueries:
         -------
         See :class:`TrackFirstAtlas`.
         """
-        rho = float(rho_m)
-        look = np.asarray(orientation, float)
-        density = float(coefficient0_per_m)
-        if not np.isfinite(radial_time_origin_ns):
-            raise ValueError("finite radial time origin required")
-        if (not np.isfinite([rho, density]).all() or density < 0 or rho < self.radii_m[0]
-                or rho > self.radii_m[-1] or look.shape != (3,) or not np.isfinite(look).all()
-                or not unit_looks(look)):
-            raise ValueError("invalid rho/orientation/density or radius outside atlas")
-        # x = u/rho, y = tau/rho
-        bounds = np.array([u_low_m, u_high_m], float) / rho
-        time = np.asarray(tau_edges_ns, float) / rho
-        bounds = checked_source_range(bounds, self.x_edges)
-        causal = self.metadata.get("causal_zero_before_tau0", False)
-        if (time.ndim != 1 or len(time) < 2 or not np.isfinite(time).all() or np.any(np.diff(time) <= 0)
-                or (time[0] < self.time_over_rho_edges[0] and not (causal and self.time_over_rho_edges[0] <= 0))
-                or time[-1] > self.time_over_rho_edges[-1]):
-            raise ValueError("time edges outside atlas")
+        self._check_radial_time_origin(radial_time_origin_ns)
+        rho, look, c0_per_m = self._checked_piece(rho_m, orientation, coefficient0_per_m)
+        # 3a. x = u/rho, y = tau/rho
+        x_ends = checked_source_range(np.array([u_low_m, u_high_m], float) / rho, self.x_edges)
+        y_edges = self._checked_time_edges(np.asarray(tau_edges_ns, float) / rho)
+        # 3b. f_m(n), the cells i_k and fractions s_k of the ends, the bracket j and the weight w
         features = acceptance_features(look, self.powers)
-        ends = source_cells(self.x_edges, bounds)
+        ends = source_cells(self.x_edges, x_ends)
         bracket = radius_bracket(self.radii_m, rho)
-
-        def at_radius(j: int) -> tuple[float, np.ndarray, float]:
-            """q_j, the bins and a_j at the radius node j."""
-            q = float(prefix_difference(self.charge_left, self.charge_right, radius=j, ends=ends,
-                                        features=features))
-            cdf = prefix_difference(self.cdf_left, self.cdf_right, radius=j, ends=ends, features=features)
-            # aligned time y + T_0 (1/rho - 1/r_j)
-            aligned_time = time + float(radial_time_origin_ns) * (1 / rho - 1 / self.radii_m[j])
-            if aligned_time[-1] > self.time_over_rho_edges[-1]:
-                raise ValueError("aligned time edges outside atlas")
-            if aligned_time[0] < self.time_over_rho_edges[0] and not causal:
-                raise ValueError("aligned time edges outside atlas")
-            bins = np.diff(np.interp(aligned_time, self.time_over_rho_edges, cdf))
-            total = float(self.charge_left[j][-1] @ features)
-            if total <= 0:
-                raise ValueError("angular reconstruction produced a negative physical response; refine/fallback")
-            tolerance = NEGATIVE_RECONSTRUCTION_RTOL * total
-            if q < -tolerance or np.min(bins) < -tolerance:
-                raise ValueError("angular reconstruction produced a negative physical response; refine/fallback")
-            # only roundoff reaches these clips
-            return max(q, 0.), np.maximum(bins, 0.), total
-
-        # A = a_j^(1-w) a_{j+1}^w; shapes mixed linearly
-        q0, bins0, total0 = at_radius(bracket.bracket)
-        q1, bins1, total1 = at_radius(bracket.bracket + 1)
-        charge = radius_mix(bracket.weight, q0, total0, q1, total1)
-        bins = radius_mix(bracket.weight, bins0, total0, bins1, total1)
-        return AtlasQuery(charge_pe=float(charge.amplitude * charge.shape * density),
-                          bins_pe=bins.amplitude * bins.shape * density)
+        # 3c. q_j, the bins and a_j at r_j and r_{j+1}
+        node_low, node_high = (
+            self._time_node(j, ends=ends, features=features, y_edges=y_edges, rho_m=rho,
+                            radial_time_origin_ns=radial_time_origin_ns)
+            for j in (bracket.bracket, bracket.bracket + 1))
+        # 3d. A, S between the radii; the value is A S c_0'
+        charge = radius_mix(weight=bracket.weight, value_low=node_low.charge_pe, total_low=node_low.total_pe,
+                            value_high=node_high.charge_pe, total_high=node_high.total_pe)
+        bins = radius_mix(weight=bracket.weight, value_low=node_low.bins_pe, total_low=node_low.total_pe,
+                          value_high=node_high.bins_pe, total_high=node_high.total_pe)
+        return AtlasQuery(charge_pe=float(charge.amplitude * charge.shape * c0_per_m),
+                          bins_pe=bins.amplitude * bins.shape * c0_per_m)
 
     def query_many(self, rho_m: np.ndarray, orientation: np.ndarray, u_low_m: np.ndarray, u_high_m: np.ndarray,
                    edges_ns: np.ndarray, shift_ns: np.ndarray, *, coefficient0_per_m: np.ndarray = 1.,
                    radial_time_origin_ns: float = 0.) -> ManyQuery:
         r""":meth:`query` of N pieces with the time edges ``edges_ns - shift_ns`` (step 4).
 
-        The time CDFs of a radius are read once per radial bracket.
+        The time CDFs of a radius are read once per radial bracket: one call
+        of the compiled kernel :func:`lighthit.muon._atlas_batch_numba.first_bracket`
+        for all the pieces of the bracket.
 
         Parameters
         ----------
@@ -650,56 +851,50 @@ class TrackFirstQueries:
         -------
         See :class:`TrackFirstAtlas`.
         """
+        # imported here: the kernel module imports the constants of this module
         from ._atlas_batch_numba import first_bracket
-        rho = np.ascontiguousarray(rho_m, float)
-        look = np.ascontiguousarray(orientation, float)
-        if rho.ndim != 1 or look.shape != (len(rho), 3):
-            raise ValueError("rho[N], orientations[N,3] required")
-        n = len(rho)
-        edges = np.ascontiguousarray(edges_ns, float)
-        if edges.ndim != 1 or len(edges) < 2 or not np.isfinite(edges).all() or np.any(np.diff(edges) <= 0):
-            raise ValueError("increasing finite time edges required")
-        if not np.isfinite(radial_time_origin_ns):
-            raise ValueError("finite radial time origin required")
-        low = np.ascontiguousarray(np.broadcast_to(np.asarray(u_low_m, float), (n,)))
-        high = np.ascontiguousarray(np.broadcast_to(np.asarray(u_high_m, float), (n,)))
-        shift = np.ascontiguousarray(np.broadcast_to(np.asarray(shift_ns, float), (n,)))
-        density = np.ascontiguousarray(np.broadcast_to(np.asarray(coefficient0_per_m, float), (n,)))
-        q = np.zeros(n)
-        bins = np.zeros((n, len(edges) - 1))
-        ok = np.zeros(n, bool)
-        accepted = (np.isfinite(rho) & np.isfinite(density) & (density >= 0) & (rho >= self.radii_m[0])
-                    & (rho <= self.radii_m[-1]) & np.isfinite(look).all(1) & np.isfinite(shift))
-        accepted[accepted] &= unit_looks(look[accepted])
-        bracket = np.clip(np.searchsorted(self.radii_m, rho, side="right") - 1, 0, len(self.radii_m) - 2)
+        pieces = self._prepared_pieces(rho_m=rho_m, orientation=orientation, u_low_m=u_low_m, u_high_m=u_high_m,
+                                       shift_ns=shift_ns, coefficient0_per_m=coefficient0_per_m)
+        edges = self._checked_bin_edges(edges_ns)
+        self._check_radial_time_origin(radial_time_origin_ns)
         causal = bool(self.metadata.get("causal_zero_before_tau0", False))
-        powers = np.ascontiguousarray(self.powers, np.int64)
-        charge_left = np.ascontiguousarray(self.charge_left, float)
-        charge_right = np.ascontiguousarray(self.charge_right, float)
-        for j in np.unique(bracket[accepted]):
-            rows = np.flatnonzero(accepted & (bracket == j))
-            part_q = np.zeros(len(rows))
+        grid = dict(
+            x_edges=np.ascontiguousarray(self.x_edges, float),
+            t_edges=np.ascontiguousarray(self.time_over_rho_edges, float),
+            radii=np.ascontiguousarray(self.radii_m, float),
+            powers=np.ascontiguousarray(self.powers, np.int64),
+            charge_left=np.ascontiguousarray(self.charge_left, float),
+            charge_right=np.ascontiguousarray(self.charge_right, float))
+        n_pieces = len(pieces.rho_m)
+        charge_pe = np.zeros(n_pieces)
+        bins_pe = np.zeros((n_pieces, len(edges) - 1))
+        ok = np.zeros(n_pieces, bool)
+        for j in np.unique(pieces.bracket[pieces.accepted]):
+            rows = np.flatnonzero(pieces.accepted & (pieces.bracket == j))
+            part_charge = np.zeros(len(rows))
             part_bins = np.zeros((len(rows), len(edges) - 1))
             part_ok = np.zeros(len(rows), bool)
             first_bracket(
-                rho=rho[rows], look=look[rows], lo=low[rows], hi=high[rows], shift=shift[rows],
-                density=density[rows], edges=edges, x_edges=np.ascontiguousarray(self.x_edges, float),
-                t_edges=np.ascontiguousarray(self.time_over_rho_edges, float),
-                radii=np.ascontiguousarray(self.radii_m, float), powers=powers, charge_left=charge_left,
-                charge_right=charge_right, cdf_left0=np.ascontiguousarray(self.cdf_left[j], float),
+                rho=pieces.rho_m[rows], look=pieces.look[rows], lo=pieces.u_low_m[rows],
+                hi=pieces.u_high_m[rows], shift=pieces.shift_ns[rows], density=pieces.c0_per_m[rows],
+                edges=edges, **grid,
+                cdf_left0=np.ascontiguousarray(self.cdf_left[j], float),
                 cdf_right0=np.ascontiguousarray(self.cdf_right[j], float),
                 cdf_left1=np.ascontiguousarray(self.cdf_left[j + 1], float),
                 cdf_right1=np.ascontiguousarray(self.cdf_right[j + 1], float), j0=int(j),
-                radial_origin=float(radial_time_origin_ns), causal_zero=causal, q_out=part_q, bins_out=part_bins,
-                ok_out=part_ok)
-            q[rows] = part_q
-            bins[rows] = part_bins
+                radial_origin=float(radial_time_origin_ns), causal_zero=causal,
+                q_out=part_charge, bins_out=part_bins, ok_out=part_ok)
+            charge_pe[rows] = part_charge
+            bins_pe[rows] = part_bins
             ok[rows] = part_ok
-        return ManyQuery(charge_pe=q, bins_pe=bins, ok=ok)
+        return ManyQuery(charge_pe=charge_pe, bins_pe=bins_pe, ok=ok)
 
     def query_charge(self, rho_m: float, orientation: np.ndarray, u_low_m: float, u_high_m: float, *,
                      coefficient0_per_m: float = 1.) -> float:
         r"""All-time charge of the source :math:`[u_1, u_2]` at :math:`\rho`, without the time CDFs (step 3).
+
+        Steps 3a-3d of :meth:`query` for the charge alone, so that no time
+        row of a store is read.
 
         Parameters
         ----------
@@ -721,40 +916,22 @@ class TrackFirstQueries:
         -------
         See :class:`TrackFirstAtlas`.
         """
-        rho = float(rho_m)
-        look = np.asarray(orientation, float)
-        density = float(coefficient0_per_m)
-        if (not np.isfinite([rho, density]).all() or density < 0 or rho < self.radii_m[0]
-                or rho > self.radii_m[-1] or look.shape != (3,) or not np.isfinite(look).all()
-                or not unit_looks(look)):
-            raise ValueError("invalid rho/orientation/density or radius outside atlas")
-        bounds = np.array([u_low_m, u_high_m], float) / rho
-        bounds = checked_source_range(bounds, self.x_edges)
-        features = acceptance_features(look, self.powers)
-        ends = source_cells(self.x_edges, bounds)
-        bracket = radius_bracket(self.radii_m, rho)
-
-        def at_radius(j: int) -> tuple[float, float]:
-            """q_j and a_j at the radius node j."""
-            q = prefix_difference(self.charge_left, self.charge_right, radius=j, ends=ends, features=features)
-            total = float(self.charge_left[j][-1] @ features)
-            if total <= 0 or q < -NEGATIVE_RECONSTRUCTION_RTOL * total:
-                raise ValueError("angular reconstruction produced a negative physical charge")
-            return max(float(q), 0.), total
-
-        q0, total0 = at_radius(bracket.bracket)
-        q1, total1 = at_radius(bracket.bracket + 1)
-        charge = radius_mix(bracket.weight, q0, total0, q1, total1)
-        return float(density * charge.amplitude * charge.shape)
+        rho, look, c0_per_m = self._checked_piece(rho_m, orientation, coefficient0_per_m)
+        x_ends = checked_source_range(np.array([u_low_m, u_high_m], float) / rho, self.x_edges)
+        mix = self._charge_mix(rho_m=rho, x_ends=x_ends, features=acceptance_features(look, self.powers))
+        return float(c0_per_m * mix.amplitude * mix.shape)
 
     def query_charge_many(self, rho_m: np.ndarray, orientation: np.ndarray, u_low_m: np.ndarray,
                           u_high_m: np.ndarray, *, coefficient0_per_m: np.ndarray = 1.) -> np.ndarray:
-        """:meth:`query_charge` of N pieces at once (step 4).
+        r""":meth:`query_charge` of N pieces at once (step 4).
+
+        Unlike :meth:`query_many` a piece the scalar query would refuse
+        raises ``ValueError`` for the whole call.
 
         Parameters
         ----------
         rho_m : (N,) array
-            :math:`\\rho`, m.
+            :math:`\rho`, m.
         orientation : (N, 3) array
             Unit looks.
         u_low_m, u_high_m : (N,) arrays or floats
@@ -775,32 +952,128 @@ class TrackFirstQueries:
         look = np.asarray(orientation, float)
         if rho.ndim != 1 or look.shape != (len(rho), 3):
             raise ValueError("rho[N], orientations[N,3] required")
-        n = len(rho)
-        low = np.broadcast_to(np.asarray(u_low_m, float), (n,))
-        high = np.broadcast_to(np.asarray(u_high_m, float), (n,))
-        density = np.broadcast_to(np.asarray(coefficient0_per_m, float), (n,))
-        if (not np.isfinite(rho).all() or not np.isfinite(look).all() or not np.isfinite(density).all()
-                or np.any(density < 0) or np.any(rho < self.radii_m[0]) or np.any(rho > self.radii_m[-1])
+        n_pieces = len(rho)
+        u_low = np.broadcast_to(np.asarray(u_low_m, float), (n_pieces,))
+        u_high = np.broadcast_to(np.asarray(u_high_m, float), (n_pieces,))
+        c0_per_m = np.broadcast_to(np.asarray(coefficient0_per_m, float), (n_pieces,))
+        self._check_pieces(rho=rho, look=look, c0_per_m=c0_per_m)
+        x_ends = checked_source_range(np.column_stack((u_low, u_high)) / rho[:, None], self.x_edges)
+        mix = self._charge_mix(rho_m=rho, x_ends=x_ends, features=acceptance_features(look, self.powers))
+        return c0_per_m * mix.amplitude * mix.shape
+
+    # ------------------------------------------------------------------
+    # Steps of the query, shared by the three charge queries
+
+    def _charge_mix(self, *, rho_m: float | np.ndarray, x_ends: np.ndarray, features: np.ndarray) -> RadiusMix:
+        r"""Steps 3b-3d for the charge: the cells and the bracket, :math:`q_j, a_j` at both radii, :math:`A` and :math:`S`."""
+        ends = source_cells(self.x_edges, x_ends)
+        bracket = radius_bracket(self.radii_m, rho_m)
+        node_low, node_high = (
+            charge_at_radius(self.charge_left, self.charge_right, radius=j, ends=ends, features=features)
+            for j in (bracket.bracket, bracket.bracket + 1))
+        return radius_mix(weight=bracket.weight, value_low=node_low.charge_pe, total_low=node_low.total_pe,
+                          value_high=node_high.charge_pe, total_high=node_high.total_pe)
+
+    def _time_node(self, j: int, *, ends: SourceCells, features: np.ndarray, y_edges: np.ndarray, rho_m: float,
+                   radial_time_origin_ns: float) -> RadiusNode:
+        r"""Step 3c at the radius node :math:`j`: :math:`q_j`, the bins and :math:`a_j`.
+
+        The bins are the differences of :math:`C` (as :func:`prefix_difference`)
+        interpolated linearly in :math:`y` at the aligned times
+        :math:`y + T_0(1/\rho - 1/r_j)`.
+        """
+        aligned_y = y_edges + float(radial_time_origin_ns) * (1 / rho_m - 1 / self.radii_m[j])
+        self._check_aligned_time_edges(aligned_y)
+        node = charge_at_radius(self.charge_left, self.charge_right, radius=j, ends=ends, features=features)
+        cdf = prefix_difference(self.cdf_left, self.cdf_right, radius=j, ends=ends, features=features)
+        bins = np.diff(np.interp(aligned_y, self.time_over_rho_edges, cdf))
+        if np.min(bins) < -NEGATIVE_RECONSTRUCTION_RTOL * node.total_pe:
+            raise ValueError(_negative_response_message())
+        # only roundoff reaches this clip
+        return RadiusNode(charge_pe=node.charge_pe, bins_pe=np.maximum(bins, 0.), total_pe=node.total_pe)
+
+    # ------------------------------------------------------------------
+    # Input checks
+
+    def _check_pieces(self, *, rho: np.ndarray, look: np.ndarray, c0_per_m: np.ndarray) -> None:
+        r"""Refuse non-finite input, :math:`c_0' < 0`, :math:`\rho` outside the radii or a look that is not a unit vector."""
+        if (not np.isfinite(rho).all() or not np.isfinite(look).all() or not np.isfinite(c0_per_m).all()
+                or np.any(c0_per_m < 0) or np.any(rho < self.radii_m[0]) or np.any(rho > self.radii_m[-1])
                 or not np.all(unit_looks(look))):
-            raise ValueError("invalid rho/orientation/density or radius outside atlas")
-        bounds = np.column_stack((low, high)) / rho[:, None]
-        bounds = checked_source_range(bounds, self.x_edges)
-        features = acceptance_features(look, self.powers)
-        ends = source_cells(self.x_edges, bounds)
-        bracket = radius_bracket(self.radii_m, rho)
+            raise ValueError(_INVALID_PIECE)
 
-        def at_radius(j: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-            """q_j and a_j of every piece at its radius node j."""
-            q = prefix_difference(self.charge_left, self.charge_right, radius=j, ends=ends, features=features)
-            total = np.einsum("ij,ij->i", self.charge_left[j, -1], features)
-            if np.any(total <= 0) or np.any(q < -NEGATIVE_RECONSTRUCTION_RTOL * total):
-                raise ValueError("angular reconstruction produced a negative physical charge")
-            return np.maximum(q, 0.), total
+    def _checked_piece(self, rho_m: float, orientation: np.ndarray,
+                       coefficient0_per_m: float) -> tuple[float, np.ndarray, float]:
+        r"""The checked :math:`\rho`, :math:`\hat n` and :math:`c_0'` of one piece."""
+        rho = float(rho_m)
+        look = np.asarray(orientation, float)
+        c0_per_m = float(coefficient0_per_m)
+        if look.shape != (3,):
+            raise ValueError(_INVALID_PIECE)
+        self._check_pieces(rho=np.array([rho]), look=look[None, :], c0_per_m=np.array([c0_per_m]))
+        return rho, look, c0_per_m
 
-        q0, total0 = at_radius(bracket.bracket)
-        q1, total1 = at_radius(bracket.bracket + 1)
-        charge = radius_mix(bracket.weight, q0, total0, q1, total1)
-        return density * charge.amplitude * charge.shape
+    @staticmethod
+    def _check_radial_time_origin(radial_time_origin_ns: float) -> None:
+        if not np.isfinite(radial_time_origin_ns):
+            raise ValueError("finite radial time origin required")
+
+    @staticmethod
+    def _checked_bin_edges(edges_ns: np.ndarray) -> np.ndarray:
+        edges = np.ascontiguousarray(edges_ns, float)
+        if edges.ndim != 1 or len(edges) < 2 or not np.isfinite(edges).all() or np.any(np.diff(edges) <= 0):
+            raise ValueError("increasing finite time edges required")
+        return edges
+
+    def _causal(self) -> bool:
+        """Whether the atlas has no light before :math:`\\tau = 0` (``causal_zero_before_tau0``)."""
+        return self.metadata.get("causal_zero_before_tau0", False)
+
+    def _checked_time_edges(self, y_edges: np.ndarray) -> np.ndarray:
+        r"""The scaled time edges :math:`y`, if increasing and inside the atlas, or ``ValueError``.
+
+        Edges before the first :math:`y` are allowed only for a causal atlas
+        whose first :math:`y` is :math:`\le 0` (no light before
+        :math:`\tau = 0`).
+        """
+        first_y, last_y = self.time_over_rho_edges[0], self.time_over_rho_edges[-1]
+        if (y_edges.ndim != 1 or len(y_edges) < 2 or not np.isfinite(y_edges).all() or np.any(np.diff(y_edges) <= 0)
+                or (y_edges[0] < first_y and not (self._causal() and first_y <= 0))
+                or y_edges[-1] > last_y):
+            raise ValueError("time edges outside atlas")
+        return y_edges
+
+    def _check_aligned_time_edges(self, aligned_y: np.ndarray) -> None:
+        r"""The aligned times :math:`y + T_0(1/\rho - 1/r_j)` must end inside the atlas.
+
+        Before the first :math:`y` they may start only for a causal atlas.
+        """
+        if aligned_y[-1] > self.time_over_rho_edges[-1]:
+            raise ValueError("aligned time edges outside atlas")
+        if aligned_y[0] < self.time_over_rho_edges[0] and not self._causal():
+            raise ValueError("aligned time edges outside atlas")
+
+    def _prepared_pieces(self, *, rho_m: np.ndarray, orientation: np.ndarray, u_low_m: np.ndarray,
+                         u_high_m: np.ndarray, shift_ns: np.ndarray,
+                         coefficient0_per_m: np.ndarray) -> PreparedPieces:
+        r"""The N pieces of :meth:`query_many` as contiguous arrays, and the mask of those the atlas can answer."""
+        rho = np.ascontiguousarray(rho_m, float)
+        look = np.ascontiguousarray(orientation, float)
+        if rho.ndim != 1 or look.shape != (len(rho), 3):
+            raise ValueError("rho[N], orientations[N,3] required")
+        n_pieces = len(rho)
+
+        def per_piece(values: np.ndarray) -> np.ndarray:
+            return np.ascontiguousarray(np.broadcast_to(np.asarray(values, float), (n_pieces,)))
+
+        u_low, u_high, shift = per_piece(u_low_m), per_piece(u_high_m), per_piece(shift_ns)
+        c0_per_m = per_piece(coefficient0_per_m)
+        accepted = (np.isfinite(rho) & np.isfinite(c0_per_m) & (c0_per_m >= 0) & (rho >= self.radii_m[0])
+                    & (rho <= self.radii_m[-1]) & np.isfinite(look).all(1) & np.isfinite(shift))
+        accepted[accepted] &= unit_looks(look[accepted])
+        bracket = np.clip(np.searchsorted(self.radii_m, rho, side="right") - 1, 0, len(self.radii_m) - 2)
+        return PreparedPieces(rho_m=rho, look=look, u_low_m=u_low, u_high_m=u_high, shift_ns=shift,
+                              c0_per_m=c0_per_m, accepted=accepted, bracket=bracket)
 
 
 @dataclass(frozen=True)
@@ -829,7 +1102,10 @@ class TrackFirstAtlas(TrackFirstQueries):
     Example
     -------
     A toy atlas whose charge grows linearly in :math:`x` and does not
-    depend on the look (:func:`example_atlas`):
+    depend on the look (:func:`example_atlas`); the source :math:`[-3, 3]`
+    at :math:`\rho = 3` is :math:`x \in [-1, 1]`, half of the track
+    :math:`x \in [-2, 2]` whose charge is 4, so the charge is 2, one in each
+    time bin:
 
     >>> atlas = example_atlas()
     >>> look = np.array([0.0, 0.0, 1.0])
@@ -852,14 +1128,14 @@ class TrackFirstAtlas(TrackFirstQueries):
     metadata: dict
 
     def __post_init__(self) -> None:
-        r, x, t = map(np.asarray, (self.radii_m, self.x_edges, self.time_over_rho_edges))
-        for axis in (r, x, t):
+        radii, x_edges, y_edges = map(np.asarray, (self.radii_m, self.x_edges, self.time_over_rho_edges))
+        for axis in (radii, x_edges, y_edges):
             if axis.ndim != 1 or len(axis) < 2 or not np.isfinite(axis).all() or np.any(np.diff(axis) <= 0):
                 raise ValueError("atlas axes must be increasing finite vectors")
-        if r[0] <= 0:
+        if radii[0] <= 0:
             raise ValueError("radii must be positive")
-        charge_shape = (len(r), len(x), MONOMIALS)
-        cdf_shape = (len(r), len(x), len(t), MONOMIALS)
+        charge_shape = (len(radii), len(x_edges), MONOMIALS)
+        cdf_shape = (len(radii), len(x_edges), len(y_edges), MONOMIALS)
         for name, shape in [("charge_left", charge_shape), ("charge_right", charge_shape),
                             ("cdf_left", cdf_shape), ("cdf_right", cdf_shape)]:
             values = np.asarray(getattr(self, name))
@@ -932,6 +1208,62 @@ def example_atlas() -> TrackFirstAtlas:
                            cdf_left=cdf, cdf_right=cdf[:, -1:] - cdf, metadata={"beta": 1.0})
 
 
+class _BuildClock:
+    """CPU and wall time since its creation, for the metadata of a build."""
+
+    def __init__(self) -> None:
+        self._wall_start = perf_counter()
+        self._cpu_start = process_time()
+
+    def wall_s(self) -> float:
+        return perf_counter() - self._wall_start
+
+    def cpu_s(self) -> float:
+        return process_time() - self._cpu_start
+
+
+def _checked_acceptance_alpha(kernel: TransportKernel) -> np.ndarray:
+    """The acceptance coefficients of the kernel; the ten monomials hold a polynomial of degree 3 at most."""
+    alpha = np.asarray(kernel.acceptance()["alpha"])
+    if len(alpha) > 4:
+        raise ValueError("ten-component atlas requires acceptance degree <=3")
+    return alpha
+
+
+def _checked_radii(radii_m: np.ndarray) -> np.ndarray:
+    radii = np.asarray(radii_m, float)
+    if radii.ndim != 1 or len(radii) < 2 or np.any(np.diff(radii) <= 0) or radii[0] <= 0:
+        raise ValueError("increasing radius axis required")
+    return radii
+
+
+def _radius_record(radius: float, rows: list[TrackFirstPrimitive]) -> dict:
+    """``rho_m`` and the build times of one radius, for the metadata and the progress callback."""
+    return dict(rho_m=float(radius), build_cpu_s=rows[0].metadata["build_cpu_s"],
+                build_wall_s=rows[0].metadata["build_wall_s"])
+
+
+def _atlas_metadata(kernel: TransportKernel, basis: OrientationBasis, *, alpha: np.ndarray, beta: float,
+                    speed_m_per_ns: float, spectral_order: int, spectral_nodes: int, per_radius: list[dict],
+                    clock: _BuildClock) -> dict:
+    """What an atlas records about its optics, grid and build: the contract a store is checked against."""
+    medium = kernel.medium
+    return dict(
+        format_version=1, beta=float(beta), speed_m_per_ns=float(speed_m_per_ns), acceptance_alpha=alpha.tolist(),
+        effective_area_m2=float(kernel.detector.effective_area_m2[0]), spectral_order=spectral_order,
+        spectral_nodes=spectral_nodes, orientation_nodes=basis.looks.tolist(),
+        orientation_condition_number=float(np.linalg.cond(basis.matrix)),
+        radius_interpolation="positive normalized CDF mix with log global amplitude",
+        source_and_time_variables=["u/rho", "tau/rho"], build_wall_s=clock.wall_s(),
+        build_cpu_s=clock.cpu_s(), per_radius=per_radius,
+        optical_tables=dict(wavelength_nm=medium.wavelength_nm.tolist(),
+                            absorption_per_m=medium.absorption_per_m.tolist(),
+                            scattering_per_m=medium.scattering_per_m.tolist(),
+                            phase_index=medium.phase_index.tolist(),
+                            group_index=medium.group_index.tolist(), g=float(medium.g)),
+        certified_accuracy=False, receiver_contract=kernel.receiver_contract())
+
+
 def build_track_first_atlas(kernel: TransportKernel, *, radii_m: np.ndarray, x_edges: np.ndarray,
                             time_over_rho_edges: np.ndarray, beta: float, speed_m_per_ns: float,
                             spectral_order: int = PRIMARY_SPECTRAL_ORDER,
@@ -973,7 +1305,11 @@ def build_track_first_atlas(kernel: TransportKernel, *, radii_m: np.ndarray, x_e
 
     Example
     -------
-    Two radii, two cells, on the example kernel (a few seconds):
+    Two radii, two cells, on the example kernel (a few seconds). The
+    efficiency of the example kernel is given no wavelength knots, so the
+    spectral rule samples only its own nodes and the rows are built in
+    seconds; the atlas then holds one charge row per radius over the
+    three :math:`x` edges, and one time row over eleven :math:`y` edges:
 
     >>> from lighthit.constants import C_VACUUM_M_PER_NS
     >>> from lighthit.examples.glass_tables import example_glass_kernel
@@ -985,53 +1321,89 @@ def build_track_first_atlas(kernel: TransportKernel, *, radii_m: np.ndarray, x_e
     >>> atlas.charge_left.shape, atlas.cdf_left.shape
     ((2, 3, 10), (2, 3, 11, 10))
     """
-    alpha = np.asarray(kernel.acceptance()["alpha"])
-    if len(alpha) > 4:
-        raise ValueError("ten-component atlas requires acceptance degree <=3")
-    radii = np.asarray(radii_m, float)
+    alpha = _checked_acceptance_alpha(kernel)
+    radii = _checked_radii(radii_m)
     x = np.asarray(x_edges, float)
-    t = np.asarray(time_over_rho_edges, float)
-    if radii.ndim != 1 or len(radii) < 2 or np.any(np.diff(radii) <= 0) or radii[0] <= 0:
-        raise ValueError("increasing radius axis required")
+    y_edges = np.asarray(time_over_rho_edges, float)
+    clock = _BuildClock()
 
     # 1. the ten looks
     basis = orientation_nodes()
-    tables = {name: [] for name in ("charge_left", "charge_right", "cdf_left", "cdf_right")}
-    per_radius = []
-    began, cpu = perf_counter(), process_time()
 
     # 2. rows at every radius, as monomial coefficients
-    for radius in radii:
+    prefixes = []
+    per_radius = []
+    for j, radius in enumerate(radii):
         rows = build_track_first_rows(kernel, rho_m=radius, orientations=basis.looks, beta=beta,
                                       speed_m_per_ns=speed_m_per_ns, u_edges_m=radius * x,
-                                      tau_edges_ns=radius * t, spectral_order=spectral_order,
+                                      tau_edges_ns=radius * y_edges, spectral_order=spectral_order,
                                       prompt_config=prompt_config)
-        for name, value in monomial_coefficients(rows, basis).items():
-            tables[name].append(value)
-        info = dict(rho_m=float(radius), build_cpu_s=rows[0].metadata["build_cpu_s"],
-                    build_wall_s=rows[0].metadata["build_wall_s"])
-        per_radius.append(info)
+        prefixes.append(monomial_coefficients(rows, basis))
+        record = _radius_record(radius, rows)
+        per_radius.append(record)
+        if j == 0:
+            spectral_nodes = rows[0].metadata["spectral_nodes"]
         if progress is not None:
-            progress(info)
-    metadata = dict(
-        format_version=1, beta=float(beta), speed_m_per_ns=float(speed_m_per_ns), acceptance_alpha=alpha.tolist(),
-        effective_area_m2=float(kernel.detector.effective_area_m2[0]), spectral_order=spectral_order,
-        spectral_nodes=rows[0].metadata["spectral_nodes"], orientation_nodes=basis.looks.tolist(),
-        orientation_condition_number=float(np.linalg.cond(basis.matrix)),
-        radius_interpolation="positive normalized CDF mix with log global amplitude",
-        source_and_time_variables=["u/rho", "tau/rho"], build_wall_s=perf_counter() - began,
-        build_cpu_s=process_time() - cpu, per_radius=per_radius,
-        optical_tables=dict(wavelength_nm=kernel.medium.wavelength_nm.tolist(),
-                            absorption_per_m=kernel.medium.absorption_per_m.tolist(),
-                            scattering_per_m=kernel.medium.scattering_per_m.tolist(),
-                            phase_index=kernel.medium.phase_index.tolist(),
-                            group_index=kernel.medium.group_index.tolist(), g=float(kernel.medium.g)),
-        certified_accuracy=False)
-    metadata["receiver_contract"] = kernel.receiver_contract()
-    return TrackFirstAtlas(radii_m=radii, x_edges=x, time_over_rho_edges=t, powers=basis.powers,
-                           charge_left=np.array(tables["charge_left"]), charge_right=np.array(tables["charge_right"]),
-                           cdf_left=np.array(tables["cdf_left"]), cdf_right=np.array(tables["cdf_right"]),
-                           metadata=metadata)
+            progress(record)
+    metadata = _atlas_metadata(kernel, basis, alpha=alpha, beta=beta, speed_m_per_ns=speed_m_per_ns,
+                               spectral_order=spectral_order, spectral_nodes=spectral_nodes,
+                               per_radius=per_radius, clock=clock)
+    return TrackFirstAtlas(
+        radii_m=radii, x_edges=x, time_over_rho_edges=y_edges, powers=basis.powers,
+        charge_left=np.array([row.charge_left for row in prefixes]),
+        charge_right=np.array([row.charge_right for row in prefixes]),
+        cdf_left=np.array([row.cdf_left for row in prefixes]),
+        cdf_right=np.array([row.cdf_right for row in prefixes]), metadata=metadata)
+
+
+def _sha256_of_file(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def write_atlas_store(atlas: TrackFirstAtlas, directory: str | Path) -> Path:
+    """Write an in-memory atlas as the directory a :class:`TrackFirstAtlasStore` reads (step 5).
+
+    The files are ``charges.npz`` (the charge prefixes of all radii),
+    ``row-<j>.npz`` (the time-CDF prefixes of radius ``j``) and
+    ``manifest.json`` with the grid, ``atlas.metadata`` as ``physics`` and
+    the SHA-256 of every file. The directory must exist.
+
+    Parameters
+    ----------
+    atlas : TrackFirstAtlas
+    directory : str or Path
+
+    Returns
+    -------
+    Path
+        ``directory``, to pass to :class:`TrackFirstAtlasStore`.
+
+    Example
+    -------
+    The store answers as the atlas does:
+
+    >>> import tempfile
+    >>> atlas = example_atlas()
+    >>> look = np.array([0.0, 0.0, 1.0])
+    >>> with tempfile.TemporaryDirectory() as directory:
+    ...     store = TrackFirstAtlasStore(write_atlas_store(atlas, directory))
+    ...     store.query_charge(rho_m=3.0, orientation=look, u_low_m=-3.0, u_high_m=3.0)
+    2.0
+    """
+    directory = Path(directory)
+    charge_path = directory / "charges.npz"
+    np.savez_compressed(charge_path, charge_left=atlas.charge_left, charge_right=atlas.charge_right)
+    records = []
+    for j in range(len(atlas.radii_m)):
+        path = directory / f"row-{j}.npz"
+        np.savez_compressed(path, cdf_left=atlas.cdf_left[j], cdf_right=atlas.cdf_right[j])
+        records.append(dict(rho_m=float(atlas.radii_m[j]), file=path.name, sha256=_sha256_of_file(path)))
+    manifest = dict(status="complete", physics=atlas.metadata, radii_m=atlas.radii_m.tolist(),
+                    x_edges=atlas.x_edges.tolist(), time_over_rho_edges=atlas.time_over_rho_edges.tolist(),
+                    powers=atlas.powers.tolist(), rows=records,
+                    charge_file=dict(file=charge_path.name, sha256=_sha256_of_file(charge_path)))
+    (directory / "manifest.json").write_text(json.dumps(manifest))
+    return directory
 
 
 class LazyTimeRows:
@@ -1050,7 +1422,7 @@ class LazyTimeRows:
 
     def __getitem__(self, j: int) -> np.ndarray:
         """Table ``name`` of the radius ``j``."""
-        return self.store.time_row(int(j))[self.name]
+        return getattr(self.store.time_row(int(j)), self.name)
 
 
 class TrackFirstAtlasStore(TrackFirstQueries):
@@ -1078,10 +1450,22 @@ class TrackFirstAtlasStore(TrackFirstQueries):
 
     Example
     -------
-    >>> import os
-    >>> data = os.environ.get("LIGHTHIT_DATA")
-    >>> store = TrackFirstAtlasStore(Path(data) / "tables" / "muon" / "q1-atlas") if data else None
-    >>> store is None or store.charge_left.shape[-1] == MONOMIALS
+    A store written from the toy atlas (:func:`write_atlas_store`) returns
+    the same :class:`AtlasQuery` as the atlas in memory; the first time
+    query reads the two time rows of the bracket:
+
+    >>> import tempfile
+    >>> atlas = example_atlas()
+    >>> piece = dict(rho_m=3.0, orientation=np.array([0.0, 0.0, 1.0]), u_low_m=-3.0, u_high_m=3.0,
+    ...              tau_edges_ns=np.array([0.0, 3.0, 6.0]))
+    >>> with tempfile.TemporaryDirectory() as directory:
+    ...     store = TrackFirstAtlasStore(write_atlas_store(atlas, directory))
+    ...     answer = store.query(**piece)
+    ...     answer
+    AtlasQuery(charge_pe=2.0, bins_pe=array([1., 1.]))
+    >>> store.time_row_loads
+    2
+    >>> bool(np.array_equal(answer.bins_pe, atlas.query(**piece).bins_pe))
     True
     """
 
@@ -1101,7 +1485,7 @@ class TrackFirstAtlasStore(TrackFirstQueries):
         self.time_over_rho_edges = np.asarray(self.manifest["time_over_rho_edges"], float)
         self.powers = np.asarray(self.manifest["powers"], int)
         path = self.directory / self.manifest["charge_file"]["file"]
-        if hashlib.sha256(path.read_bytes()).hexdigest() != self.manifest["charge_file"]["sha256"]:
+        if _sha256_of_file(path) != self.manifest["charge_file"]["sha256"]:
             raise ValueError("charge cache checksum mismatch")
         with np.load(path, allow_pickle=False) as data:
             self.charge_left = data["charge_left"]
@@ -1112,7 +1496,7 @@ class TrackFirstAtlasStore(TrackFirstQueries):
         self.cdf_left = LazyTimeRows(self, "cdf_left")
         self.cdf_right = LazyTimeRows(self, "cdf_right")
 
-    def time_row(self, j: int) -> dict:
+    def time_row(self, j: int) -> TimeRow:
         """The time-CDF prefixes of radius ``j``, read and checked on first use.
 
         Parameters
@@ -1122,7 +1506,7 @@ class TrackFirstAtlasStore(TrackFirstQueries):
 
         Returns
         -------
-        dict
+        TimeRow
             ``cdf_left``, ``cdf_right``: (K + 1, M + 1, 10) arrays.
 
         Example
@@ -1134,12 +1518,12 @@ class TrackFirstAtlasStore(TrackFirstQueries):
             return self._rows[j]
         record = self.manifest["rows"][j]
         path = self.directory / record["file"]
-        if hashlib.sha256(path.read_bytes()).hexdigest() != record["sha256"]:
+        if _sha256_of_file(path) != record["sha256"]:
             raise ValueError("time row checksum mismatch")
         with np.load(path, allow_pickle=False) as data:
-            row = {key: data[key] for key in ("cdf_left", "cdf_right")}
+            row = TimeRow(cdf_left=data["cdf_left"], cdf_right=data["cdf_right"])
         expected = (len(self.x_edges), len(self.time_over_rho_edges), MONOMIALS)
-        if any(table.shape != expected or not np.isfinite(table).all() for table in row.values()):
+        if any(table.shape != expected or not np.isfinite(table).all() for table in (row.cdf_left, row.cdf_right)):
             raise ValueError("invalid time row dimensions or nonfinite data")
         self._rows[j] = row
         self.time_row_loads += 1
@@ -1174,4 +1558,4 @@ class TrackFirstAtlasStore(TrackFirstQueries):
     def resident_bytes(self) -> int:
         """Memory of the charge prefixes and the resident time rows, bytes."""
         return (self.charge_left.nbytes + self.charge_right.nbytes
-                + sum(table.nbytes for row in self._rows.values() for table in row.values()))
+                + sum(row.cdf_left.nbytes + row.cdf_right.nbytes for row in self._rows.values()))
