@@ -24,3 +24,19 @@ def test_packet_batches_preserve_call_order_and_band_queues():
     full, folded = ax.collections
     np.testing.assert_array_equal(full.get_offsets(), [[3, 2], [4, 2]])
     np.testing.assert_array_equal(folded.get_offsets(), [[1, 1], [3, 1]])
+
+
+def test_light_converts_lists_and_rejects_wrong_shapes():
+    light = figures.MuonOrderLight(receivers=('a',), edges_ns=[0., 1.], primary_charge_pe=[[1., 2., 3.]],
+                                   secondary_charge_pe=[[0., 0., 0.]], primary_bins_pe=[[[1.], [2.], [3.]]],
+                                   secondary_bins_pe=[[[0.], [0.], [0.]]])
+    assert light.primary_bins_pe.shape == (1, 3, 1)
+    with pytest.raises(ValueError, match='primary_bins_pe must have shape'):
+        figures.MuonOrderLight(receivers=('a',), edges_ns=[0., 1., 2.], primary_charge_pe=[[1., 2., 3.]],
+                               secondary_charge_pe=[[0., 0., 0.]], primary_bins_pe=[[[1.], [2.], [3.]]],
+                               secondary_bins_pe=[[[0.], [0.], [0.]]])
+
+
+def test_point_batch_rejects_unknown_band_queue():
+    with pytest.raises(ValueError, match='bands must be one of'):
+        figures.MuonPointBatch((1,), 'half')
