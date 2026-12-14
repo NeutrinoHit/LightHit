@@ -24,10 +24,13 @@ symbol                     name in the code                     unit
 =========================  ===================================  ==========
 :math:`\rho_r`             radius nodes of the rows             m
                            (``impact_nodes_m``)
-:math:`\tilde P_r(u,       primitive of row :math:`r`, ten      m^3/nm
+:math:`\tilde P_r(u,       primitive of row :math:`r`, ten      1
 \omega)`                   monomials, divided by :math:`N_r`
+                           (the quotient is dimensionless)
 :math:`N_r`                normalisation of row :math:`r`       m^3/nm
                            (``normalization``)
+:math:`c_0'`               coefficient of the piece             1/m
+                           (``coefficient0_per_m``)
 :math:`L_r(\rho)`          Lagrange weight of row :math:`r`     1
                            among three
 :math:`\sigma_r`           scale :math:`\rho_r/\rho` of ``u``   1
@@ -94,6 +97,16 @@ Method
 
    the earliest arrival of the part :math:`u' \le u` (the minimum
    :math:`R\phi` is at :math:`u' = R\kappa/\phi`).
+
+   The argument ``alignment`` selects how the rows are mixed: ``"scaled"``
+   (the formula above), ``"front"`` (the front shift :math:`\Delta_r(u) =
+   T(u; \rho) - T(u; \rho_r)` without the scale, :math:`\sigma_r = 1`) and
+   ``"raw"`` (plain interpolation of :math:`\tilde P_r(u)` in :math:`\rho`
+   at fixed :math:`u`, no shift). The two variants exist to measure how much
+   each step of the alignment gains (``scripts/shower_basis/probe_track_ge2_primitive.py``
+   and ``tests/test_atlas_batch.py`` compare all three); the route uses
+   ``"scaled"``, and
+   :meth:`DiskTrackGe2Atlas.segment_charge_many` refuses the others.
 4. **Charge** (:meth:`DiskTrackGe2Atlas.segment_charge`, the reference;
    :meth:`DiskTrackGe2Atlas.segment_charge_many` in :func:`charge_pairs`):
    the same at :math:`\omega = 0` from the charge rows, which stay in
@@ -105,7 +118,8 @@ Method
    of the track and three looks, within 1 % in charge and in L1 of the
    bins on cuts brighter than :math:`10^{-5}` pe and within
    :math:`10^{-7}` pe on weaker ones (``validation_settings`` of the
-   manifest), and records three flags per interval: charge, front (time of the
+   manifest, set by the builder ``tools/tables/build_track_ge2_atlas.py``;
+   the accuracy target of the route is in ``docs/muon-ge2.md``), and records three flags per interval: charge, front (time of the
    cuts that reach the closest point) and backward (time of a piece wholly
    past the OM, :math:`u_s \le 0`). A query at a radius node is always
    answered; between nodes only where its flag holds. Otherwise the route
@@ -118,7 +132,12 @@ Method
 The rows hold :math:`\beta = 1`, the clock :math:`1/c`, one OM area and the
 wavelength nodes of the tables. The rows cover the window :math:`|u| \le
 \sqrt{r_{max}^2 - \rho^2}`, the points of the track within :math:`r_{max}`
-of the OM; the light of points beyond :math:`r_{max}` is not computed. The data
+of the OM; the light of points beyond :math:`r_{max}` is not computed.
+Between nodes the scaled row :math:`r` ends at :math:`|u| =
+(\rho/\rho_r)\sqrt{r_{max}^2 - \rho_r^2}`, not at
+:math:`\sqrt{r_{max}^2 - \rho^2}`, so the window of an interpolated query
+equals :math:`r_{max}` only up to the interpolation error that the
+validation of step 5 includes. The data
 bundle's atlas has 38 rows from 3.01 to 299 m; charge is validated on
 every interval, the time spectra from 14.7 m (``manifest.json``). Slower
 pieces take the correction of :mod:`lighthit.muon.ge2_charge_beta_atlas`.
@@ -129,7 +148,7 @@ from __future__ import annotations
 import hashlib
 import json
 from collections import OrderedDict
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from time import perf_counter, process_time
 from typing import TYPE_CHECKING, BinaryIO, NamedTuple
@@ -144,8 +163,8 @@ from .track_ge2_primitive import MONOMIALS, SegmentPrimitive, look_polynomials
 if TYPE_CHECKING:
     from ..transport import TransportKernel
 
-__all__ = ["MANIFEST_SCHEMA", "ROW_BRACKET", "MIN_LOADED_ROWS", "RowBracket", "PackedChargeRows",
-           "track_ge2_optics_metadata", "track_ge2_optics_match", "row_bracket", "lagrange_weights",
+__all__ = ["MANIFEST_SCHEMA", "ALIGNMENTS", "ROW_BRACKET", "MIN_LOADED_ROWS", "RowBracket", "PackedChargeRows", "RowIoStatistics",
+           "track_ge2_optics_metadata", "track_ge2_optics_match", "row_bracket", "bracket_start", "lagrange_weights",
            "front_time", "DiskTrackGe2Atlas", "charge_pairs", "row_normalization", "write_disk_atlas",
            "write_example_atlas"]
 
@@ -161,6 +180,9 @@ ROW_BRACKET = 3
 
 #: Fewest full rows the store keeps: one bracket.
 MIN_LOADED_ROWS = ROW_BRACKET
+
+#: The variants of the interpolation of step 3 (see the Method).
+ALIGNMENTS = ('raw', 'front', 'scaled')
 
 #: Bytes read per step while hashing a row file; any size gives the same digest.
 HASH_CHUNK_BYTES = 1 << 20
@@ -280,6 +302,32 @@ def track_ge2_optics_match(kernel: TransportKernel, metadata: dict) -> bool:
     return contract_matches(actual, metadata, metadata.get('optics_fingerprint'))
 
 
+def bracket_start(nodes_m: np.ndarray, rho_m: float | np.ndarray) -> np.ndarray:
+    r"""Index of the first of the three rows around :math:`\rho` (step 2).
+
+    The node below :math:`\rho`, moved down so that :data:`ROW_BRACKET` rows
+    exist, and not below 0.
+
+    Parameters
+    ----------
+    nodes_m : (R,) array
+        :math:`\rho_r`, increasing, m.
+    rho_m : float or array
+        :math:`\rho`, m.
+
+    Returns
+    -------
+    int or int array
+        Index of the first row; at most ``R - 3``.
+
+    Example
+    -------
+    >>> bracket_start(np.array([1.0, 2.0, 4.0, 8.0]), np.array([0.5, 3.0, 7.0])).tolist()
+    [0, 1, 1]
+    """
+    return np.clip(np.searchsorted(nodes_m, rho_m) - 1, 0, max(0, len(nodes_m) - ROW_BRACKET))
+
+
 def row_bracket(nodes_m: np.ndarray, rho_m: float) -> RowBracket:
     r"""The three rows around :math:`\rho` and their Lagrange weights (step 2).
 
@@ -303,7 +351,7 @@ def row_bracket(nodes_m: np.ndarray, rho_m: float) -> RowBracket:
     >>> bracket.rows.tolist(), bracket.weights.round(4).tolist()
     ([1, 2, 3], [0.4167, 0.625, -0.0417])
     """
-    begin = int(np.clip(np.searchsorted(nodes_m, rho_m) - 1, 0, max(0, len(nodes_m) - ROW_BRACKET)))
+    begin = int(bracket_start(nodes_m, rho_m))
     rows = np.arange(begin, min(begin + ROW_BRACKET, len(nodes_m)))
     nodes = nodes_m[rows]
     return RowBracket(rows=rows, nodes_m=nodes, weights=lagrange_weights(nodes, rho_m))
@@ -399,6 +447,58 @@ class _ReadMeter:
         return getattr(self.stream, name)
 
 
+@dataclass
+class RowIoStatistics:
+    """Times and bytes of hashing and reading the row files of the store (step 6).
+
+    Attributes
+    ----------
+    verify_wall_seconds, verify_cpu_seconds : float
+        Hashing of row files.
+    verified_bytes : int
+        Bytes hashed.
+    row_wall_seconds, row_cpu_seconds : float
+        Whole reads of full rows (``np.load`` included).
+    read_wall_seconds, read_cpu_seconds : float
+        The part of the reads spent in the file object.
+    read_bytes : int
+        Bytes read.
+
+    Example
+    -------
+    >>> statistics = RowIoStatistics()
+    >>> statistics.add_row_read(wall_s=0.5, cpu_s=0.25, meter=_ReadMeter(None))
+    >>> statistics.row_wall_seconds, statistics.read_bytes
+    (0.5, 0)
+    """
+    verify_wall_seconds: float = 0.
+    verify_cpu_seconds: float = 0.
+    verified_bytes: int = 0
+    row_wall_seconds: float = 0.
+    row_cpu_seconds: float = 0.
+    read_wall_seconds: float = 0.
+    read_cpu_seconds: float = 0.
+    read_bytes: int = 0
+
+    def add_verification(self, *, wall_s: float, cpu_s: float, size_bytes: int) -> None:
+        """Add one hashed file."""
+        self.verify_wall_seconds += wall_s
+        self.verify_cpu_seconds += cpu_s
+        self.verified_bytes += size_bytes
+
+    def add_row_read(self, *, wall_s: float, cpu_s: float, meter: _ReadMeter) -> None:
+        """Add one full row read: its total times and what ``meter`` counted."""
+        self.row_wall_seconds += wall_s
+        self.row_cpu_seconds += cpu_s
+        self.read_wall_seconds += meter.wall
+        self.read_cpu_seconds += meter.cpu
+        self.read_bytes += meter.bytes
+
+    def as_dict(self) -> dict:
+        """The counters as a plain dict (the ``io_statistics`` of the store)."""
+        return asdict(self)
+
+
 class DiskTrackGe2Atlas:
     r"""The order :math:`\ge 2` atlas of the data bundle on disk (steps 2-6).
 
@@ -424,7 +524,8 @@ class DiskTrackGe2Atlas:
     full_row_loads : int
         Full rows read so far.
     io_statistics : dict
-        Times and bytes of hashing and reading.
+        Times and bytes of hashing and reading, the fields of
+        :class:`RowIoStatistics` (a snapshot).
     row_io_log : list of dict
         One entry per full row read.
     """
@@ -461,13 +562,11 @@ class DiskTrackGe2Atlas:
         self.front_ns_per_m = float(self.manifest['front_ns_per_m'])
         self.max_loaded_rows = int(max_loaded_rows)
         if self.max_loaded_rows < MIN_LOADED_ROWS:
-            raise ValueError('LRU requires at least3rows')
+            raise ValueError(f'max_loaded_rows must be at least ROW_BRACKET = {ROW_BRACKET} (one bracket of rows)')
         self._cache = OrderedDict()
         self._packed_charge = None
         self.full_row_loads = 0
-        self.io_statistics = dict(verify_wall_seconds=0., verify_cpu_seconds=0., verified_bytes=0,
-                                  row_wall_seconds=0., row_cpu_seconds=0., read_wall_seconds=0.,
-                                  read_cpu_seconds=0., read_bytes=0)
+        self._io = RowIoStatistics()
         self.row_io_log = []
         self.charge_rows = []
         for item in self.manifest['rows']:
@@ -498,9 +597,13 @@ class DiskTrackGe2Atlas:
         if digest.hexdigest() != expected:
             raise ValueError('atlas row checksum mismatch: ' + item[file_key])
         self._verified[item[file_key]] = stamp
-        self.io_statistics['verify_wall_seconds'] += perf_counter() - wall
-        self.io_statistics['verify_cpu_seconds'] += process_time() - cpu
-        self.io_statistics['verified_bytes'] += stat.st_size
+        self._io.add_verification(wall_s=perf_counter() - wall, cpu_s=process_time() - cpu,
+                                  size_bytes=stat.st_size)
+
+    @property
+    def io_statistics(self) -> dict:
+        """Times and bytes of hashing and reading so far, as a dict."""
+        return self._io.as_dict()
 
     def validate_kernel(self, kernel: TransportKernel) -> bool:
         """Refuse a kernel with other optics (step 6).
@@ -617,6 +720,17 @@ class DiskTrackGe2Atlas:
         self._verify_file(item, 'file', 'sha256')
         while len(self._cache) >= self.max_loaded_rows:
             self._cache.popitem(last=False)
+        row, elapsed_s, cpu_s, meter = self._read_full_row(item)
+        self._io.add_row_read(wall_s=elapsed_s, cpu_s=cpu_s, meter=meter)
+        self.row_io_log.append(dict(index=int(index), wall_seconds=elapsed_s, cpu_seconds=cpu_s,
+                                    read_wall_seconds=meter.wall, read_cpu_seconds=meter.cpu,
+                                    read_bytes=meter.bytes))
+        self._cache[index] = row
+        self.full_row_loads += 1
+        return row
+
+    def _read_full_row(self, item: dict) -> tuple[SegmentPrimitive, float, float, _ReadMeter]:
+        """Read the full row file of a manifest ``item``; with the wall and CPU seconds and the read meter."""
         wall, cpu = perf_counter(), process_time()
         with (self.directory / item['file']).open('rb') as stream:
             meter = _ReadMeter(stream)
@@ -625,20 +739,7 @@ class DiskTrackGe2Atlas:
                                        integrated_coefficients=data['integrated_coefficients'].copy(),
                                        prefix=data['prefix'].copy(), omega_per_ns=np.tile(self.omega_per_ns, MONOMIALS),
                                        clock_ns_per_m=float(self.metadata['clock_ns_per_m']))
-        elapsed = perf_counter() - wall
-        used = process_time() - cpu
-        self.io_statistics['row_wall_seconds'] += elapsed
-        self.io_statistics['row_cpu_seconds'] += used
-        self.io_statistics['read_wall_seconds'] += meter.wall
-        self.io_statistics['read_cpu_seconds'] += meter.cpu
-        self.io_statistics['read_bytes'] += meter.bytes
-        self.row_io_log.append(dict(index=int(index), wall_seconds=elapsed, cpu_seconds=used,
-                                    read_wall_seconds=meter.wall, read_cpu_seconds=meter.cpu, read_bytes=meter.bytes))
-        self._cache[index] = row
-        self.full_row_loads += 1
-        while len(self._cache) > self.max_loaded_rows:
-            self._cache.popitem(last=False)
-        return row
+        return row, perf_counter() - wall, process_time() - cpu, meter
 
     @property
     def packed_charge(self) -> PackedChargeRows:
@@ -668,50 +769,82 @@ class DiskTrackGe2Atlas:
 
     # -- steps 3-4: the queries
 
-    def _segment(self, rho: float, look: np.ndarray, u_start: np.ndarray, u_end: np.ndarray, *,
-                 charge_only: bool, alignment: str = 'scaled') -> np.ndarray:
-        r"""The interpolated row difference of a piece, without :math:`c_0'` and :math:`t_c` (steps 2-4)."""
-        rho = float(rho)
-        look = np.asarray(look, float)
+    def _check_spectrum_query(self, rho: float, look: np.ndarray, u_start: np.ndarray, u_end: np.ndarray, *,
+                              charge_only: bool, alignment: str) -> None:
+        """Refuse a piece the atlas cannot answer: outside the nodes, a look that is not unit, a failed
+        validation (step 5), an unknown alignment, or :math:`u_s < u_e`."""
         if not self.impact_nodes_m[0] <= rho <= self.impact_nodes_m[-1]:
             raise ValueError('impact outside atlas; direct fallback required')
         if look.shape != (3,) or not np.isclose(np.linalg.norm(look), 1.):
             raise ValueError('look must be unit')
         if self.require_validated and not self.query_supported(rho, u_start, u_end, charge_only=charge_only):
             raise ValueError('impact/endpoint region failed validation; direct fallback required')
-        if alignment not in ('raw', 'front', 'scaled'):
+        if alignment not in ALIGNMENTS:
             raise ValueError('unknown alignment')
-        start, end = np.broadcast_arrays(np.asarray(u_start, float), np.asarray(u_end, float))
-        if np.any(start < end):
+        if np.any(np.asarray(u_start, float) < np.asarray(u_end, float)):
             raise ValueError('reversed endpoints')
+
+    @staticmethod
+    def _look_sum(primitive: np.ndarray, angular: np.ndarray, *, shape: tuple, omega_count: int) -> np.ndarray:
+        r""":math:`\sum_m f_m \tilde P^m_r(u)` from the ten monomials of a row at the points ``primitive``."""
+        return np.einsum('...af,a->...f', primitive.reshape(shape + (MONOMIALS, omega_count)), angular)
+
+    def _front_phase(self, u: np.ndarray, *, rho: float, node: float, scale: float,
+                     row: SegmentPrimitive, omega: np.ndarray) -> np.ndarray:
+        r""":math:`e^{i\omega\Delta_r(u)}`, :math:`\Delta_r(u) = T(u; \rho) - T(u\sigma_r; \rho_r)` (step 3).
+
+        The target :math:`T(u; \rho)` is clamped to the window :math:`|u| \le \sqrt{r_{max}^2 - \rho^2}`
+        (the light beyond it is not computed), the native :math:`T(u\sigma_r; \rho_r)` to the edges of the row.
+        """
+        clock = float(self.metadata['clock_ns_per_m'])
+        reach = np.sqrt(max(0., float(self.metadata['radius_window_m'][1]) ** 2 - rho * rho))
+        target = front_time(u, radius_m=rho, low_m=-reach, high_m=reach, clock_ns_per_m=clock,
+                            front_ns_per_m=self.front_ns_per_m)
+        native = front_time(u * scale, radius_m=node, low_m=row.edges_m[0], high_m=row.edges_m[-1],
+                            clock_ns_per_m=clock, front_ns_per_m=self.front_ns_per_m)
+        return np.exp(1j * (target - native)[..., None] * omega)
+
+    def _log_normalization(self, row_index: int) -> float:
+        r""":math:`\ln N_r` of row ``row_index``."""
+        return np.log(self.manifest['rows'][row_index]['normalization'])
+
+    def _segment(self, rho: float, look: np.ndarray, u_start: np.ndarray, u_end: np.ndarray, *,
+                 charge_only: bool, alignment: str = 'scaled') -> np.ndarray:
+        r"""The interpolated row difference of a piece, without :math:`c_0'` and :math:`t_c` (steps 2-4).
+
+        .. math::
+            \exp\Big(\sum_r L_r \ln N_r\Big) \sum_r L_r \sum_m f_m \Big[
+            \tilde P^m_r(u_s\sigma_r) e^{i\omega\Delta_r(u_s)}
+            - \tilde P^m_r(u_e\sigma_r) e^{i\omega\Delta_r(u_e)}\Big],
+
+        with :math:`\sigma_r = 1` for ``alignment="front"`` and ``"raw"``, and
+        :math:`\Delta_r = 0` for ``"raw"``, for the charge (:math:`\omega = 0`)
+        and when the atlas has no front shift.
+        """
+        rho = float(rho)
+        look = np.asarray(look, float)
+        self._check_spectrum_query(rho, look, u_start, u_end, charge_only=charge_only, alignment=alignment)
+        start, end = np.broadcast_arrays(np.asarray(u_start, float), np.asarray(u_end, float))
+        shift_front = alignment != 'raw' and not charge_only and self.front_ns_per_m > 0
         # step 2: three rows and L_r
         bracket = row_bracket(self.impact_nodes_m, rho)
         omega = np.array([0.]) if charge_only else self.omega_per_ns
-        result = np.zeros(start.shape + (len(omega),), complex)
         angular = look_polynomials(look)
+        result = np.zeros(start.shape + (len(omega),), complex)
         log_normalization = 0.
         for index, node, weight in zip(bracket.rows, bracket.nodes_m, bracket.weights):
             row = self._row(int(index), charge_only)
             scale = node / rho if alignment == 'scaled' else 1.
-            # sum_m f_m P~^m_r(u sigma_r) at both ends
-            value_start = np.einsum('...af,a->...f',
-                                    row.primitive(start * scale).reshape(start.shape + (MONOMIALS, len(omega))), angular)
-            value_end = np.einsum('...af,a->...f',
-                                  row.primitive(end * scale).reshape(start.shape + (MONOMIALS, len(omega))), angular)
-            if alignment != 'raw' and not charge_only and self.front_ns_per_m > 0:
-                # e^{i omega Delta_r(u)}, Delta_r(u) = T(u; rho) - T(u sigma_r; rho_r)
-                clock = float(self.metadata['clock_ns_per_m'])
-                # the window |u| <= reach; the light beyond it is not computed
-                reach = np.sqrt(max(0., float(self.metadata['radius_window_m'][1]) ** 2 - rho * rho))
-                for value, endpoint in ((value_start, start), (value_end, end)):
-                    target = front_time(endpoint, radius_m=rho, low_m=-reach, high_m=reach, clock_ns_per_m=clock,
-                                        front_ns_per_m=self.front_ns_per_m)
-                    native = front_time(endpoint * scale, radius_m=node, low_m=row.edges_m[0],
-                                        high_m=row.edges_m[-1], clock_ns_per_m=clock,
-                                        front_ns_per_m=self.front_ns_per_m)
-                    value *= np.exp(1j * (target - native)[..., None] * omega)
+            # step 3: sum_m f_m P~^m_r(u sigma_r) e^{i omega Delta_r(u)} at both ends
+            ends = []
+            for u in (start, end):
+                value = self._look_sum(row.primitive(u * scale), angular, shape=start.shape, omega_count=len(omega))
+                if shift_front:
+                    value *= self._front_phase(u, rho=rho, node=node, scale=scale, row=row, omega=omega)
+                ends.append(value)
+            value_start, value_end = ends
             result += weight * (value_start - value_end)
-            log_normalization += weight * np.log(self.manifest['rows'][int(index)]['normalization'])
+            log_normalization += weight * self._log_normalization(int(index))
         return result * np.exp(log_normalization)
 
     def segment(self, impact_m: float, look: np.ndarray, u_start_m: float | np.ndarray,
@@ -743,6 +876,10 @@ class DiskTrackGe2Atlas:
 
         Example
         -------
+        For the example atlas the charge is :math:`(u_s - u_e)\, h(\hat n)`; at
+        :math:`\hat n = \hat z` :math:`h = 1 + 3 + 6 + 10 = 20`, so
+        :math:`5 \times 20 = 100` at :math:`\omega = 0`:
+
         >>> import tempfile
         >>> with tempfile.TemporaryDirectory() as directory:
         ...     atlas = DiskTrackGe2Atlas(write_example_atlas(directory))
@@ -773,6 +910,9 @@ class DiskTrackGe2Atlas:
 
         Example
         -------
+        :math:`(u_s - u_e)\, h = 5 \times 20 = 100` as in :meth:`segment`, and no
+        full row is read:
+
         >>> import tempfile
         >>> with tempfile.TemporaryDirectory() as directory:
         ...     atlas = DiskTrackGe2Atlas(write_example_atlas(directory))
@@ -798,6 +938,7 @@ class DiskTrackGe2Atlas:
         u_start_m, u_end_m, closest_time_ns, coefficient0_per_m : (N,) arrays or floats
             As in :meth:`segment`; the light of the part beyond the radial window is not computed.
         alignment : str
+            ``"scaled"``, ``"front"`` or ``"raw"``, as in :meth:`segment`.
 
         Returns
         -------
@@ -822,7 +963,7 @@ class DiskTrackGe2Atlas:
                                         for v in (u_start_m, u_end_m, closest_time_ns, coefficient0_per_m))
         if rho.ndim != 1 or looks.shape != (count, 3) or not np.allclose(np.linalg.norm(looks, axis=1), 1.):
             raise ValueError('one unit look per pair required')
-        if alignment not in ('raw', 'front', 'scaled'):
+        if alignment not in ALIGNMENTS:
             raise ValueError('unknown alignment')
         if np.any(rho < self.impact_nodes_m[0]) or np.any(rho > self.impact_nodes_m[-1]):
             raise ValueError('impact outside atlas; direct fallback required')
@@ -831,11 +972,11 @@ class DiskTrackGe2Atlas:
         if np.any(start < end):
             raise ValueError('reversed endpoints')
         out = np.zeros((count, len(self.omega_per_ns)), complex)
-        begin = np.clip(np.searchsorted(self.impact_nodes_m, rho) - 1, 0, max(0, len(self.impact_nodes_m) - ROW_BRACKET))
+        begin = bracket_start(self.impact_nodes_m, rho)
         clock = float(self.metadata['clock_ns_per_m'])
         # r_max of the window; the light of points beyond it is not computed
-        high = float(self.metadata['radius_window_m'][1])
-        align = alignment != 'raw' and self.front_ns_per_m > 0
+        radius_window_max_m = float(self.metadata['radius_window_m'][1])
+        align_front = alignment != 'raw' and self.front_ns_per_m > 0
         # one bracket of three rows at a time
         for first in np.unique(begin):
             pairs = np.flatnonzero(begin == first)
@@ -855,8 +996,8 @@ class DiskTrackGe2Atlas:
                         edges2=np.ascontiguousarray(rows[2].edges_m, float),
                         coefficients2=np.ascontiguousarray(rows[2].integrated_coefficients, complex),
                         prefix2=np.ascontiguousarray(rows[2].prefix, complex),
-                        scaled=alignment == 'scaled', align_front=align, clock=clock,
-                        front=float(self.front_ns_per_m), radius_high=high, out=part)
+                        scaled=alignment == 'scaled', align_front=align_front, clock=clock,
+                        front=float(self.front_ns_per_m), radius_high=radius_window_max_m, out=part)
             out[pairs] = part
         return out
 
@@ -881,6 +1022,8 @@ class DiskTrackGe2Atlas:
 
         Example
         -------
+        Two pieces at :math:`\hat n = \hat z`, each :math:`5 \times 20 = 100` pe as in :meth:`segment`:
+
         >>> import tempfile
         >>> with tempfile.TemporaryDirectory() as directory:
         ...     atlas = DiskTrackGe2Atlas(write_example_atlas(directory))
@@ -890,7 +1033,7 @@ class DiskTrackGe2Atlas:
         [100.0, 100.0]
         """
         if alignment != 'scaled':
-            raise ValueError('batch charge currently uses scaled coordinates')
+            raise ValueError('segment_charge_many supports only alignment="scaled"')
         rho, start, end, density = np.broadcast_arrays(np.asarray(impact_m, float), np.asarray(u_start_m, float),
                                                        np.asarray(u_end_m, float),
                                                        np.asarray(coefficient0_per_m, float))
@@ -927,7 +1070,7 @@ def _charge_prefix_at(u: float, angular: np.ndarray, row: int, rows: PackedCharg
     edge = start + local
     xi = 2 * (u - edges[edge]) / (edges[edge + 1] - edges[edge]) - 1
     total = 0.
-    for m in range(10):
+    for m in range(MONOMIALS):
         # sum_n c_n P_n(xi), the Legendre recurrence upwards
         p0 = 1.
         p1 = xi
@@ -956,6 +1099,17 @@ def charge_pairs(rho: np.ndarray, looks: np.ndarray, a: np.ndarray, b: np.ndarra
 
     three rows around :math:`\rho_p`, :math:`\sigma_r = \rho_r/\rho_p`.
 
+    Notes
+    -----
+    A compiled copy of :func:`row_bracket` (the bracket and :math:`L_r`),
+    :func:`~lighthit.muon.track_ge2_primitive.look_polynomials` (the ten
+    monomials :math:`f_m`: 1, x, z, x^2, xz, z^2, x^3, x^2 z, x z^2, z^3) and
+    the primitive of :meth:`DiskTrackGe2Atlas.segment_charge`; the reference
+    is :meth:`DiskTrackGe2Atlas.segment_charge`, against which
+    ``tests/test_track_ge2_disk_atlas.py`` compares it. The piece ends and
+    :math:`c_0'` keep the keyword names ``a``, ``b`` and ``density`` of the
+    callers.
+
     Parameters
     ----------
     rho, a, b, density : (N,) arrays
@@ -971,15 +1125,33 @@ def charge_pairs(rho: np.ndarray, looks: np.ndarray, a: np.ndarray, b: np.ndarra
     -------
     (N,) array
         Charges, pe.
+
+    Example
+    -------
+    The example atlas has the response :math:`h(\hat n) = \sum_m (m + 1) f_m(\hat n)`
+    at every point. At :math:`\hat n = \hat z` the monomials 1, z, z^2, z^3 are 1
+    and the others 0, so :math:`h = 1 + 3 + 6 + 10 = 20` and the piece
+    :math:`[-2, 3]` m has the charge :math:`5 \times 20 = 100` pe at every
+    :math:`\rho`:
+
+    >>> import tempfile
+    >>> with tempfile.TemporaryDirectory() as directory:
+    ...     atlas = DiskTrackGe2Atlas(write_example_atlas(directory))
+    ...     charge = charge_pairs(rho=np.array([5.0]), looks=np.array([[0.0, 0.0, 1.0]]),
+    ...                           a=np.array([3.0]), b=np.array([-2.0]), density=np.array([1.0]),
+    ...                           nodes=atlas.impact_nodes_m, rows=atlas.packed_charge)
+    >>> round(float(charge[0]), 6)
+    100.0
     """
     output = np.zeros(len(rho))
     for pair in range(len(rho)):
         radius = rho[pair]
         x = looks[pair, 0]
         z = looks[pair, 2]
+        # the order of look_polynomials: 1, x, z, x^2, xz, z^2, x^3, x^2 z, x z^2, z^3
         angular = np.array([1., x, z, x * x, x * z, z * z, x * x * x, x * x * z, x * z * z, z * z * z])
-        begin = min(max(np.searchsorted(nodes, radius) - 1, 0), max(0, len(nodes) - 3))
-        count = min(3, len(nodes) - begin)
+        begin = min(max(np.searchsorted(nodes, radius) - 1, 0), max(0, len(nodes) - ROW_BRACKET))
+        count = min(ROW_BRACKET, len(nodes) - begin)
         value = 0.
         scale_log = 0.
         for position in range(count):
@@ -1104,11 +1276,13 @@ def write_example_atlas(directory: str | Path, *, radii_m: tuple = (4.0, 5.0, 6.
                         omega_per_ns: tuple = (0.0, 0.1)) -> Path:
     r"""A small atlas whose rows are known in closed form (for examples and tests).
 
-    Every row is the response :math:`g = \sum_m (m + 1) f_m(\hat n)` at every
+    Every row is the response :math:`h(\hat n) = \sum_m (m + 1) f_m(\hat n)` at every
     point and frequency, on edges from -10 to 10 m: a piece
     :math:`[u_e, u_s]` inside the edges at the look :math:`\hat n` has the
-    charge :math:`(u_s - u_e) \sum_m (m + 1) f_m(\hat n)` at every
-    :math:`\rho` (the emission clock :math:`1/c` turns the higher frequencies).
+    charge :math:`(u_s - u_e)\, h(\hat n)` at every :math:`\rho`. At
+    :math:`\omega > 0` the emission phase :math:`e^{i\omega u/c}` of the clock
+    :math:`1/c` makes the spectrum complex; only :math:`\omega = 0` has this
+    closed form. At :math:`\hat n = \hat z`, :math:`h = 1 + 3 + 6 + 10 = 20`.
     The radii, frequencies, edges and the window :math:`[3, 12]` m are
     example values.
 
