@@ -97,3 +97,27 @@ def test_water_provider_interpolates_explicit_checkout(tmp_path, monkeypatch):
     np.testing.assert_allclose([explicit.absorption_per_m, explicit.scattering_per_m, explicit.group_index],
                                [0.03, 0.04, 1.35])
     assert len(explicit.provenance.rsplit(":", 1)[1]) == 64
+
+
+def test_frequency_grid_step_and_period_exceed_the_default_window():
+    omega = cli.FrequencyGrid().omega_per_ns()
+    step = omega[1] - omega[0]
+    assert step == pytest.approx(0.005)
+    window = cli.ReadoutWindow()
+    assert 2 * np.pi / step > window.stop_relative_front_ns - window.start_relative_front_ns
+
+
+def test_default_observation_is_20_m_from_the_source_at_60_degrees():
+    displacement = np.array(cli.DEFAULT_DISPLACEMENT_M)
+    assert np.linalg.norm(displacement) == pytest.approx(20.0)
+    assert displacement[2] / np.linalg.norm(displacement) == pytest.approx(np.cos(np.pi / 3))
+
+
+def test_readout_window_edges_include_the_stop_edge():
+    window = cli.ReadoutWindow(bin_width_ns=2.0, start_relative_front_ns=-4, stop_relative_front_ns=4)
+    assert window.edges_ns(front_time_ns=10.0).tolist() == [6., 8., 10., 12., 14.]
+
+
+def test_readout_window_refuses_a_nonpositive_bin_width():
+    with pytest.raises(ValueError, match="bin_width_ns"):
+        cli.ReadoutWindow(bin_width_ns=0.0)
