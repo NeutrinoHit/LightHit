@@ -103,3 +103,49 @@ def test_frequency_indices_cover_the_stated_range():
         frequency_indices(omega, MIN_FREQUENCY_NODES - 1)
     with pytest.raises(ValueError):
         frequency_indices(omega, 66)
+
+
+def test_key_is_a_named_tuple_equal_to_the_plain_tuple(kernel):
+    from lighthit.ge2_kernel_store import Ge2BundleKey
+    key = Ge2KernelStore.key(kernel, [0, 4, 8])
+    assert isinstance(key, Ge2BundleKey)
+    assert key == (key.table_names, 4, (0, 4, 8))
+    assert key.source_degree == kernel.config.source_degree
+    assert len(key.table_names) == len(kernel.wavelength.wavelength_nm)
+
+
+def test_a_wavelength_that_is_not_a_node_is_refused_by_name(kernel):
+    every = np.arange(len(kernel.config.omega_per_ns))
+    with pytest.raises(ValueError, match="not a wavelength node"):
+        Ge2KernelStore().kernel(kernel, 12345.0, every)
+
+
+def test_the_order_axis_of_a_prepared_kernel_repeats_the_stored_order(kernel):
+    from lighthit.ge2_kernel_store import ORDER_GE2_SLOT
+    every = np.arange(len(kernel.config.omega_per_ns))
+    store = Ge2KernelStore()
+    bundle = store.bundle(kernel, every)
+    prepared = store.kernel(kernel, kernel.wavelength.wavelength_nm[0], every)
+    assert prepared.coefficients.strides[4] == 0
+    assert not prepared.coefficients.flags.writeable
+    np.testing.assert_array_equal(prepared.coefficients[..., ORDER_GE2_SLOT, :], bundle["coefficients"][0])
+
+
+def test_frequency_nodes_outside_the_range_say_what_was_received():
+    omega = np.linspace(0., 1.2, 9)
+    with pytest.raises(ValueError, match="got 3"):
+        frequency_indices(omega, 3)
+    with pytest.raises(TypeError):
+        frequency_indices(omega, 5.0)
+
+
+def test_a_pack_survives_its_own_json(kernel, tmp_path):
+    import json
+    every = np.arange(len(kernel.config.omega_per_ns))
+    store = Ge2KernelStore()
+    store.bundle(kernel, every)
+    store.save(tmp_path / "pack")
+    header = json.loads((tmp_path / "pack" / "pack.json").read_text())
+    assert header["bundles"][0]["key"][2] == list(every)
+    assert "_norm_cache" not in header["bundles"][0]["meta"]
+    assert list(Ge2KernelStore.load(tmp_path / "pack").bundles) == [Ge2KernelStore.key(kernel, every)]

@@ -13,9 +13,31 @@ The combination of orders is that of :mod:`lighthit.hybrid_orders`.
 
 Notation
 --------
-As in :mod:`lighthit.spectral_bands` (:math:`b`, :math:`Q_{b,i}`,
-:math:`\varepsilon`, :math:`C`, :math:`B`), :mod:`lighthit.hybrid_orders` and
+More symbols, for the bands and the combination of orders, are defined in
+:mod:`lighthit.spectral_bands`, :mod:`lighthit.hybrid_orders` and
 :mod:`lighthit.basis_response`.
+
+==========================================  ===============================  =========
+symbol                                      name in the code                 unit
+==========================================  ===============================  =========
+:math:`b`                                   wavelength band, ``band``        1
+:math:`B`                                   number of bands                  1
+:math:`C`                                   ``setup.pieces``, pieces         1
+:math:`d`                                   OM, ``receivers_m[d]``           1
+:math:`w_b`                                 ``setup.weight_nm[band]``        nm
+:math:`\eta_b`                              ``setup.efficiency[band]``       1
+:math:`S_d`                                 ``setup.area_m2[d]``             m\ :sup:`2`
+:math:`A_{p,c}(\omega)`                     ``compiled.channels[p, c]``      1
+:math:`Q_p`                                 source block of point :math:`p`  1
+:math:`K_b(\omega)`                         kernel of band :math:`b`         1
+:math:`N_p`                                 ``photons[p]``                   1
+:math:`r_{min}, r_{max}`                    ``r_min_m``, ``r_max_m``         m
+:math:`\varepsilon`                         ``basis.apply_tolerance_pe``     pe
+:math:`q^{(\ge 2)}_d`                       ``charge[d, ORDER_GE2]``         pe
+:math:`N_d(\omega)`                         ``spectrum_pe[w, d]``            pe
+:math:`G_{ji}`                              map from spectrum to bins        1
+:math:`t_d`                                 ``origins.time_origin_ns[d]``    ns
+==========================================  ===============================  =========
 
 Method
 ------
@@ -24,26 +46,47 @@ several bands are those of :mod:`lighthit.spectral_bands`.
 :func:`transport_spectral_hybrid`:
 
 1. **Pieces and frames**: elements above threshold at the largest phase
-   index, the pieces of :func:`lighthit.hybrid_orders.source_pieces`, the
-   axis frame of each piece at that index.
+   index (:func:`emitting_elements`), the pieces of
+   :func:`lighthit.hybrid_orders.source_pieces`, the axis frame of each piece
+   at that index, the radial window :math:`(r_{min}, r_{max})` and the
+   shared setup of every band application (:func:`band_application`).
 2. **Charge pass** (:func:`zero_frequency_pass`): for every band and piece
    the basis at :math:`\omega = 0`, the radial window of every OM
    (:func:`lighthit.radial_tail.radial_window_counts`) and its order
-   :math:`\ge 2` charge, :math:`w_b \eta_b S_d \sum_p Q \cdot K_b(0)`.
+   :math:`\ge 2` charge,
+
+   .. math::
+       q_d = w_b \eta_b S_d \sum_p Q_p \cdot K_b(0),
+
+   added over the bands and the pieces (:func:`apply_band`).
 3. **Far-light screen and readout origins**
    (:func:`lighthit.radial_tail.screen_radial_tail`,
    :func:`lighthit.hybrid_orders.readout_origins`).
 4. **Orders 0 and 1** by the prompt, with :math:`q^{(\ge 2)} + \varepsilon`
    in its selection; when a threshold decision lies within
-   :math:`\varepsilon` the route is repeated with :math:`\varepsilon = 0`.
-   Then the active OMs.
+   :math:`\varepsilon` (:func:`threshold_is_ambiguous`) the first pass is
+   discarded and the route is repeated with :math:`\varepsilon = 0`. Then the
+   active OMs.
 5. **Points of the spectrum** (:func:`full_point_selection`): the basis
    points within :math:`r_{max}` of an active OM.
 6. **Spectrum pass** (:func:`full_frequency_pass`): the basis of every band
-   and piece on those points at all frequencies, applied to the active OMs.
+   and piece on those points at all frequencies, applied to the active OMs,
+
+   .. math::
+       N_d(\omega) = w_b \eta_b S_d \sum_p Q_p \cdot K_b(\omega),
+
+   added over the bands and the pieces (:func:`apply_band`).
 7. **Bins** (:func:`lighthit.hybrid_orders.ge2_bins`) and, with
    :math:`\varepsilon > 0`, the bound of the bins left out by the pair screen
    (:func:`pair_screen_bin_bound`).
+
+The pair screen of :func:`apply_band` omits the pairs whose contribution is
+below a tolerance. The tolerance of the whole spectrum is :math:`\varepsilon`
+per frequency; it is split equally over the :math:`C` pieces and the
+:math:`B` bands, each application omitting at most
+:math:`\varepsilon/(C B)` (:func:`pair_tolerance_pe`), so that the omitted
+pairs of all applications add up to at most :math:`\varepsilon`, the value
+:func:`pair_screen_bin_bound` assumes.
 
 With ``ShowerBasis.spectral_fusion`` consecutive bands whose points coincide
 are applied together (:func:`lighthit.spectral_bands.apply_band_group`).
@@ -55,7 +98,7 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field, replace
 from time import perf_counter
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Iterator, NamedTuple
 
 import numpy as np
 
@@ -71,15 +114,22 @@ from .spectral_bands import (BandApplication, BandSource, FusionCounts,
                              consecutive_band_groups)
 
 if TYPE_CHECKING:
+    from .axial_source import AxialSource
     from .ge2_kernel_store import Ge2KernelStore
+    from .hybrid_orders import ReadoutOrigins
     from .prompt import PromptConfig
+    from .prompt_response import PromptTransportResponse
     from .shower_basis import ShowerBasis
+    from .g4_source import LightElements
     from .sources import G4Shower, SpectralLightElements, SyntheticShower
     from .transport import HybridTransportResponse, TransportKernel
 
-__all__ = ["FUSED_BANDS", "FUSED_BANDS_AXIAL", "SELECTION_SLACK_M", "SpectrumPass",
-           "ZeroFrequencyPass", "full_frequency_pass", "full_point_selection",
-           "pair_screen_bin_bound", "transport_spectral_hybrid", "zero_frequency_pass"]
+__all__ = ["FUSED_BANDS", "FUSED_BANDS_AXIAL", "ORDER_0", "ORDER_1", "ORDER_GE2",
+           "SELECTION_SLACK_M", "BandSummary", "PieceKey", "PointSetKey", "RouteTimings",
+           "SpectrumPass", "Stopwatch", "ZeroFrequencyPass", "apply_band", "emitting_elements",
+           "full_frequency_pass", "full_point_selection", "pair_screen_bin_bound",
+           "pair_tolerance_pe", "threshold_is_ambiguous", "transport_spectral_hybrid",
+           "zero_frequency_pass"]
 
 #: Bands fused at most in the spectrum pass, which holds the source blocks
 #: of a whole run at all frequencies: two for a piece with :math:`M > 0`;
@@ -93,8 +143,110 @@ FUSED_BANDS_AXIAL = 9
 
 #: Slack, m, of the test :math:`r \le r_{max}` in :func:`full_point_selection`:
 #: the apply rotates each pair to the frame of the point, whose round-off at
-#: the window edge must not drop a point that the charge pass used.
+#: the window edge must not drop a point that the charge pass used. Round-off
+#: of a rotation is a few units of :math:`2.2 \times 10^{-16}` of the
+#: distance, about :math:`10^{-14}` m at 50 m; the slack is six orders of
+#: magnitude larger and shifts the window edge by 10 nm, far below any
+#: physical scale. The value is a guard chosen by hand, not a measurement.
 SELECTION_SLACK_M = 1e-8
+
+#: Columns of the order-resolved charge ``charge[d, order]``: the orders 0 and
+#: 1 come from the prompt (:mod:`lighthit.prompt`), the order :math:`\ge 2`
+#: from the basis of this module.
+ORDER_0, ORDER_1, ORDER_GE2 = 0, 1, 2
+
+#: The columns of the orders 0 and 1 in ``charge``.
+PROMPT_ORDERS = slice(ORDER_0, ORDER_GE2)
+
+
+class PieceKey(NamedTuple):
+    """Key of a band of a piece: the band :math:`b` and the label of the piece."""
+    band: int
+    label: str
+
+
+class PointSetKey(NamedTuple):
+    """Key of a set of points: the label of the piece and the number of its points.
+
+    Bands of a piece with the same number of points have the same points, so
+    they share one selection.
+    """
+    label: str
+    n_points: int
+
+
+class Stopwatch:
+    """Wall time, s, accumulated over the ``with`` blocks it wraps.
+
+    Attributes
+    ----------
+    seconds : float
+        Sum of the durations of the finished blocks.
+
+    Example
+    -------
+    >>> clock = Stopwatch()
+    >>> with clock:
+    ...     pass
+    >>> clock.seconds >= 0.0
+    True
+    """
+
+    def __init__(self) -> None:
+        self.seconds = 0.0
+        self._started = 0.0
+
+    def __enter__(self) -> Stopwatch:
+        self._started = perf_counter()
+        return self
+
+    def __exit__(self, *exception) -> None:
+        self.seconds += perf_counter() - self._started
+
+
+@dataclass(frozen=True)
+class BandSummary:
+    """What one band of one piece compiled to (an entry of the metadata).
+
+    Attributes
+    ----------
+    wavelength_nm : float
+        Wavelength of the band, nm.
+    name : str
+        Label of the piece.
+    elements : int
+        Elements of the piece that emit in the band.
+    cells : int
+        Slices of the axis of the basis.
+    azimuthal_degree : int
+        :math:`M` of the piece.
+    """
+    wavelength_nm: float
+    name: str
+    elements: int
+    cells: int
+    azimuthal_degree: int
+
+
+@dataclass(frozen=True)
+class RouteTimings:
+    """Wall time of the parts of one route call, s.
+
+    Attributes
+    ----------
+    prepare_seconds : float
+        The order :math:`\\ge 2` bundle of the store.
+    prompt_seconds : float
+        Orders 0 and 1.
+    readout_seconds : float
+        Step 7.
+    elapsed_seconds : float
+        The whole call.
+    """
+    prepare_seconds: float
+    prompt_seconds: float
+    readout_seconds: float
+    elapsed_seconds: float
 
 
 @dataclass
@@ -105,30 +257,219 @@ class ZeroFrequencyPass:
     ----------
     charge_pe : (D,) array
         :math:`q^{(\ge 2)}_d`, pe.
-    used, far, near : (D,) int arrays
+    points_used, points_far, points_near : (D,) int arrays
         Points in, beyond and below the radial window, summed over bands and
         pieces.
     tail_pe : (D,) array
         Far-light estimate, pe.
-    used_by_band : dict
-        ``(band, label)`` to the ``used`` counts of that band and piece.
+    points_used_by_band : dict
+        :class:`PieceKey` to the ``points_used`` counts of that band and piece.
     points_by_band : dict
-        ``(band, label)`` to the points of that band and piece, m.
-    summaries : list of dict
-        Per band and piece: wavelength, name, elements, cells, azimuthal degree.
+        :class:`PieceKey` to the points of that band and piece, m.
+    summaries : list of BandSummary
+        Per band and piece.
     compile_seconds, apply_seconds : float
         Wall time, s.
     """
     charge_pe: np.ndarray
-    used: np.ndarray
-    far: np.ndarray
-    near: np.ndarray
+    points_used: np.ndarray
+    points_far: np.ndarray
+    points_near: np.ndarray
     tail_pe: np.ndarray
-    used_by_band: dict = field(default_factory=dict)
+    points_used_by_band: dict = field(default_factory=dict)
     points_by_band: dict = field(default_factory=dict)
     summaries: list = field(default_factory=list)
     compile_seconds: float = 0.0
     apply_seconds: float = 0.0
+
+
+@dataclass(frozen=True)
+class SpectrumPass:
+    r"""The result of the spectrum pass (step 6).
+
+    Attributes
+    ----------
+    spectrum_pe : (W, D) complex array
+        :math:`N_d(\omega)`, pe; zero for inactive OMs.
+    compile_seconds, apply_seconds : float
+        Wall time, s.
+    """
+    spectrum_pe: np.ndarray
+    compile_seconds: float
+    apply_seconds: float
+
+
+@dataclass(frozen=True)
+class BandLight:
+    """The light of one band of one piece (the source of one band application).
+
+    Attributes
+    ----------
+    band : int
+        Wavelength band :math:`b`.
+    piece_index : int
+        Position of the piece in the list of pieces (the frame and the
+        reference of the piece are at the same position).
+    piece : lighthit.hybrid_orders.SourcePiece
+    wavelength_nm : float
+    light : lighthit.sources.LightElements
+        :func:`lighthit.spectral_bands.band_field` of the piece.
+    """
+    band: int
+    piece_index: int
+    piece: SourcePiece
+    wavelength_nm: float
+    light: LightElements
+
+    @property
+    def key(self) -> PieceKey:
+        """The band and the label of the piece."""
+        return PieceKey(self.band, self.piece.label)
+
+
+# ---------------------------------------------------------------------------
+# Pieces of the band applications shared by the two passes
+# ---------------------------------------------------------------------------
+
+
+def lit_band_pieces(kernel: TransportKernel, pieces: list[SourcePiece]) -> Iterator[BandLight]:
+    """Every (band, piece) pair whose piece emits in the band, band by band.
+
+    Parameters
+    ----------
+    kernel : lighthit.transport.TransportKernel
+    pieces : list of lighthit.hybrid_orders.SourcePiece
+
+    Yields
+    ------
+    BandLight
+        Pairs in which no element is above the threshold of the band are
+        skipped.
+    """
+    wavelengths = kernel.wavelength.wavelength_nm
+    phase_index = kernel.medium.sample(wavelengths)["phase_index"]
+    for band, (wavelength, phase) in enumerate(zip(wavelengths, phase_index, strict=True)):
+        for piece_index, piece in enumerate(pieces):
+            light = band_field(piece.elements, float(wavelength), float(phase))
+            if light is not None:
+                yield BandLight(band=band, piece_index=piece_index, piece=piece,
+                                wavelength_nm=float(wavelength), light=light)
+
+
+def compile_piece_band(kernel: TransportKernel, entry: BandLight, *, frames: list[AxisFrame],
+                       references: list, basis: ShowerBasis, omega_per_ns: np.ndarray,
+                       representation: str,
+                       point_selection: np.ndarray | None = None) -> AxialSource:
+    r"""The basis of one band of one piece at the frequencies ``omega_per_ns``.
+
+    A call of :func:`lighthit.spectral_bands.compile_band` with the degree,
+    the cell size and the frame the kernel and the piece set.
+
+    Parameters
+    ----------
+    kernel : lighthit.transport.TransportKernel
+    entry : BandLight
+    frames : list of lighthit.axial_source.AxisFrame
+        One per piece.
+    references : list
+        Per piece the field of its centroid stencils, or None.
+    basis : lighthit.shower_basis.ShowerBasis
+    omega_per_ns : (W,) array
+        rad/ns.
+    representation : str
+        ``"basis"`` or ``"cells"``.
+    point_selection : (n,) bool array, optional
+        Points to keep; all by default.
+
+    Returns
+    -------
+    lighthit.axial_source.AxialSource
+    """
+    return compile_band(entry.light, entry.piece, frame=frames[entry.piece_index], basis=basis,
+                        degree=int(kernel.config.source_degree), omega_per_ns=omega_per_ns,
+                        representation=representation, lattice_cell_m=kernel.config.cell_m,
+                        point_selection=point_selection,
+                        geometry_reference=references[entry.piece_index])
+
+
+def as_fusable(compiled: AxialSource) -> AxialSource:
+    """``compiled`` with its channels contiguous in ``complex64``, the form band fusion needs."""
+    return replace(compiled, channels=np.ascontiguousarray(compiled.channels, dtype=np.complex64))
+
+
+def pair_tolerance_pe(*, tolerance_pe: float, pieces: int, bands: int) -> float:
+    r"""The tolerance of one band application: :math:`\varepsilon/(C B)`, pe.
+
+    The tolerance :math:`\varepsilon` of the spectrum is split equally over
+    the :math:`C` pieces and the :math:`B` bands; the pairs omitted by the
+    :math:`C B` applications add up to at most :math:`\varepsilon`.
+
+    Parameters
+    ----------
+    tolerance_pe : float
+        :math:`\varepsilon`, pe.
+    pieces : int
+        :math:`C`.
+    bands : int
+        :math:`B`.
+
+    Returns
+    -------
+    float
+        pe.
+
+    Example
+    -------
+    >>> pair_tolerance_pe(tolerance_pe=0.06, pieces=2, bands=3)
+    0.01
+    """
+    return tolerance_pe * (1. / pieces) / bands
+
+
+def apply_band(setup: BandApplication, compiled: AxialSource, *, band: int, reached: np.ndarray,
+               tolerance_pe: float, frequencies: slice | None = None) -> np.ndarray:
+    r"""The order :math:`\ge 2` response of the OMs ``reached`` to one band of one piece.
+
+    .. math::
+        N_d(\omega) = w_b \eta_b S_d \sum_p Q_p \cdot K_b(\omega),
+
+    with :math:`K_b` the kernel of the bundle at band :math:`b` and
+    :math:`Q_p` the source blocks of ``compiled``
+    (:func:`lighthit.basis_response.response_two_fields`, with the second
+    field at zero). Pairs of a point and an OM that add less than
+    ``tolerance_pe`` are omitted.
+
+    Parameters
+    ----------
+    setup : BandApplication
+    compiled : lighthit.axial_source.AxialSource
+        :func:`compile_piece_band`.
+    band : int
+        :math:`b`.
+    reached : (D',) int array
+        Indices of the OMs to apply to.
+    tolerance_pe : float
+        Pairs adding less than this are omitted (:func:`pair_tolerance_pe`), pe.
+    frequencies : slice, optional
+        Frequencies to compute; all of ``setup.omega_per_ns`` by default.
+
+    Returns
+    -------
+    (W, D') complex array
+        :math:`N_d(\omega)`, pe.
+    """
+    out_scale = (setup.weight_nm[band] * setup.efficiency[band] * setup.area_m2[reached])[None, :]
+    return response_two_fields(
+        band_bundle(setup.bundle, band), compiled, compiled, receivers_m=setup.receivers_m[reached],
+        look_directions=setup.look_directions[reached], alpha=setup.alpha,
+        first_scale=np.ones(1), second_scale=np.zeros(1), out_scale=out_scale,
+        frequencies=frequencies, radial_window_m=setup.radial_window_m,
+        absolute_tolerance_pe=tolerance_pe)
+
+
+# ---------------------------------------------------------------------------
+# Step 2: charge pass
+# ---------------------------------------------------------------------------
 
 
 def zero_frequency_pass(kernel: TransportKernel, pieces: list[SourcePiece], *, frames: list[AxisFrame],
@@ -142,7 +483,7 @@ def zero_frequency_pass(kernel: TransportKernel, pieces: list[SourcePiece], *, f
     absorption of band :math:`b`. With ``basis.spectral_fusion`` the bands of
     each piece are applied after all are compiled, in runs of consecutive
     bands with equal points (:func:`consecutive_band_groups`); otherwise
-    each band at once.
+    each band at once (:func:`apply_band`).
 
     Parameters
     ----------
@@ -154,8 +495,13 @@ def zero_frequency_pass(kernel: TransportKernel, pieces: list[SourcePiece], *, f
         Per piece the field of its centroid stencils, or None.
     basis : lighthit.shower_basis.ShowerBasis
     setup : BandApplication
+        The shared data of the applications; the charge is at
+        ``setup.omega_per_ns[0]``, which must be 0.
     counts : FusionCounts
+        Filled in place: the points the fused applications share and the
+        points they apply separately.
     representation : str
+        ``"basis"`` or ``"cells"``.
     near_points : str
         ``"raise"`` refuses points closer than :math:`r_{min}`.
 
@@ -163,10 +509,21 @@ def zero_frequency_pass(kernel: TransportKernel, pieces: list[SourcePiece], *, f
     -------
     ZeroFrequencyPass
 
+    Notes
+    -----
+    A point closer to an OM than :math:`r_{min}` (below the radial range of
+    the tables) with ``near_points="raise"`` raises ``ValueError`` as soon as
+    its band and piece are counted; with ``"exclude"`` it is left out of the
+    charge and counted in ``points_near``.
+
     Example
     -------
-    A 2 m track of spectral cones, one OM 10 m away (:func:`lighthit.ge2_kernel_store.example_ge2_kernel`):
-    the 11 basis points of each band lie in the window of the OM.
+    A 2 m track of spectral cones in four elements of 0.5 m, one OM 10 m away
+    (:func:`lighthit.ge2_kernel_store.example_ge2_kernel`): the 11 basis
+    points of each band lie in the radial window (2 to 20 m) of the OM. The
+    charge, 0.0526 pe, is a regression value of this example; at
+    :math:`\omega = 0` it equals the spectrum of :func:`full_frequency_pass`
+    (the example there).
 
     >>> from dataclasses import replace
     >>> from lighthit.ge2_kernel_store import example_ge2_kernel
@@ -190,77 +547,73 @@ def zero_frequency_pass(kernel: TransportKernel, pieces: list[SourcePiece], *, f
     >>> zero = zero_frequency_pass(kernel, pieces, frames=frames, references=[None], basis=basis,
     ...                            setup=setup, counts=FusionCounts(), representation="basis",
     ...                            near_points="raise")
-    >>> zero.used_by_band[(0, "whole source")].tolist(), round(float(zero.charge_pe[0]), 4)
+    >>> zero.points_used_by_band[(0, "whole source")].tolist(), round(float(zero.charge_pe[0]), 4)
     ([11], 0.0526)
     """
     wavelengths = kernel.wavelength.wavelength_nm
-    sample = kernel.medium.sample(wavelengths)
-    positions = setup.receivers_m
-    low, high = setup.radial_window_m
-    result = ZeroFrequencyPass(charge_pe=np.zeros(len(positions)),
-                               used=np.zeros(len(positions), np.int64),
-                               far=np.zeros(len(positions), np.int64),
-                               near=np.zeros(len(positions), np.int64),
-                               tail_pe=np.zeros(len(positions), float))
+    absorption_per_m = kernel.medium.sample(wavelengths)["absorption_per_m"]
+    r_min_m, r_max_m = setup.radial_window_m
+    n_oms = len(setup.receivers_m)
+    result = ZeroFrequencyPass(charge_pe=np.zeros(n_oms),
+                               points_used=np.zeros(n_oms, np.int64),
+                               points_far=np.zeros(n_oms, np.int64),
+                               points_near=np.zeros(n_oms, np.int64),
+                               tail_pe=np.zeros(n_oms, float))
+    tolerance_pe = pair_tolerance_pe(tolerance_pe=basis.apply_tolerance_pe, pieces=setup.pieces,
+                                     bands=len(wavelengths))
+    compile_clock, apply_clock = Stopwatch(), Stopwatch()
     fused = {piece.label: [] for piece in pieces}
-    for band, (wavelength, phase) in enumerate(zip(wavelengths, sample["phase_index"], strict=True)):
-        for number, piece in enumerate(pieces):
-            light = band_field(piece.elements, float(wavelength), float(phase))
-            if light is None:
-                continue
-            stage = perf_counter()
-            compiled = compile_band(light, piece, frame=frames[number], basis=basis,
-                                    degree=int(kernel.config.source_degree),
-                                    omega_per_ns=setup.omega_per_ns[:1], representation=representation,
-                                    lattice_cell_m=kernel.config.cell_m,
-                                    geometry_reference=references[number])
-            result.compile_seconds += perf_counter() - stage
-            # N_p = sqrt(4 pi) max_c |A_pc(0)| w_b
-            photons = (np.sqrt(4 * np.pi) * np.max(np.abs(compiled.channels[:, :, 0]), axis=1)
-                       * setup.weight_nm[band])
-            points = compiled.points_m()
-            window = radial_window_counts(
-                kernel, points_m=points, photons=photons, receivers_m=positions,
-                radial_window_m=(low, high), attenuation=float(sample["absorption_per_m"][band]),
-                efficiency=float(setup.efficiency[band]))
-            result.used_by_band[(band, piece.label)] = window.used
-            result.points_by_band[(band, piece.label)] = points
-            result.used += window.used
-            result.far += window.far
-            result.near += window.near
-            result.tail_pe += window.tail_pe
-            if np.any(window.near) and near_points == "raise":
-                raise ValueError(
-                    f"{int(np.count_nonzero(window.near))} OMs have source points closer than "
-                    f"the validated radial minimum {low:g} m")
-            result.summaries.append({"wavelength_nm": float(wavelength), "name": piece.label,
-                                     "elements": len(light), "cells": len(compiled.z_m),
-                                     "azimuthal_degree": piece.azimuthal_degree})
-            if basis.spectral_fusion:
-                compiled = replace(compiled, channels=np.ascontiguousarray(
-                    compiled.channels, dtype=np.complex64))
-                fused[piece.label].append(BandSource(band, compiled, window.used))
-                continue
-            work = np.flatnonzero(window.used > 0)
-            if len(work):
-                stage = perf_counter()
-                detector_scale = (setup.weight_nm[band] * setup.efficiency[band]
-                                  * setup.area_m2[work])[None, :]
-                result.charge_pe[work] += response_two_fields(
-                    band_bundle(setup.bundle, band), compiled, compiled, receivers_m=positions[work],
-                    look_directions=setup.look_directions[work], alpha=setup.alpha,
-                    first_scale=np.ones(1), second_scale=np.zeros(1), out_scale=detector_scale,
-                    frequencies=slice(0, 1), radial_window_m=(low, high),
-                    absolute_tolerance_pe=basis.apply_tolerance_pe * (1. / setup.pieces)
-                    / len(wavelengths))[0].real
-                result.apply_seconds += perf_counter() - stage
+    for entry in lit_band_pieces(kernel, pieces):
+        band = entry.band
+        with compile_clock:
+            compiled = compile_piece_band(kernel, entry, frames=frames, references=references,
+                                          basis=basis, omega_per_ns=setup.omega_per_ns[:1],
+                                          representation=representation)
+        # N_p = sqrt(4 pi) max_c |A_pc(0)| w_b
+        photons = (np.sqrt(4 * np.pi) * np.max(np.abs(compiled.channels[:, :, 0]), axis=1)
+                   * setup.weight_nm[band])
+        points = compiled.points_m()
+        window = radial_window_counts(
+            kernel, points_m=points, photons=photons, receivers_m=setup.receivers_m,
+            radial_window_m=(r_min_m, r_max_m), attenuation=float(absorption_per_m[band]),
+            efficiency=float(setup.efficiency[band]))
+        result.points_used_by_band[entry.key] = window.used
+        result.points_by_band[entry.key] = points
+        result.points_used += window.used
+        result.points_far += window.far
+        result.points_near += window.near
+        result.tail_pe += window.tail_pe
+        if np.any(window.near) and near_points == "raise":
+            raise ValueError(
+                f"{int(np.count_nonzero(window.near))} OMs have source points closer than "
+                f"the validated radial minimum {r_min_m:g} m")
+        result.summaries.append(BandSummary(
+            wavelength_nm=entry.wavelength_nm, name=entry.piece.label, elements=len(entry.light),
+            cells=len(compiled.z_m), azimuthal_degree=entry.piece.azimuthal_degree))
+        if basis.spectral_fusion:
+            fused[entry.piece.label].append(
+                BandSource(band, as_fusable(compiled), window.used))
+            continue
+        reached = np.flatnonzero(window.used > 0)
+        if len(reached):
+            with apply_clock:
+                result.charge_pe[reached] += apply_band(
+                    setup, compiled, band=band, reached=reached, tolerance_pe=tolerance_pe,
+                    frequencies=slice(0, 1))[0].real
     if basis.spectral_fusion:
         for entries in fused.values():
             for group in consecutive_band_groups(entries, len(entries)):
-                stage = perf_counter()
-                apply_band_group(group, result.charge_pe, setup=setup, counts=counts, active=None)
-                result.apply_seconds += perf_counter() - stage
+                with apply_clock:
+                    apply_band_group(group, result.charge_pe, setup=setup, counts=counts,
+                                     active=None)
+    result.compile_seconds = compile_clock.seconds
+    result.apply_seconds = apply_clock.seconds
     return result
+
+
+# ---------------------------------------------------------------------------
+# Step 5: points of the spectrum
+# ---------------------------------------------------------------------------
 
 
 def full_point_selection(points_by_band: dict, receivers_m: np.ndarray,
@@ -272,12 +625,13 @@ def full_point_selection(points_by_band: dict, receivers_m: np.ndarray,
 
     :math:`\delta` = :data:`SELECTION_SLACK_M`. Bands of a piece with the same
     number of points share one mask (the union over them), so that their
-    points stay equal and their fusion is kept.
+    points stay equal and their fusion is kept. With no active OM no point
+    is selected.
 
     Parameters
     ----------
     points_by_band : dict
-        ``(band, label)`` to the points of the charge pass, m.
+        :class:`PieceKey` to the points of the charge pass, (n, 3) m.
     receivers_m : (D', 3) array
         The active OMs, m.
     radial_high_m : float
@@ -286,37 +640,48 @@ def full_point_selection(points_by_band: dict, receivers_m: np.ndarray,
     Returns
     -------
     dict
-        ``(label, number of points)`` to a bool mask.
+        :class:`PointSetKey` to a bool mask.
 
     Example
     -------
-    >>> points = {(0, "whole source"): np.array([[0.0, 0.0, 0.0], [50.0, 0.0, 0.0]])}
+    A point at the origin and one 50 m away; the OM is at 10 m and
+    :math:`r_{max} = 30` m, so the first point (10 m from the OM) is kept
+    and the second (40 m) is not:
+
+    >>> points = {PieceKey(0, "whole source"): np.array([[0.0, 0.0, 0.0], [50.0, 0.0, 0.0]])}
     >>> full_point_selection(points, np.array([[10.0, 0.0, 0.0]]), 30.0)
-    {('whole source', 2): array([ True, False])}
+    {PointSetKey(label='whole source', n_points=2): array([ True, False])}
     """
     selection = {}
     for (_, label), points in points_by_band.items():
-        key = (label, len(points))
+        key = PointSetKey(label, len(points))
         selected = selection.setdefault(key, np.zeros(len(points), bool))
         for receiver in receivers_m:
             selected |= np.sum((points - receiver) ** 2, axis=1) <= (radial_high_m + SELECTION_SLACK_M) ** 2
     return selection
 
 
-@dataclass(frozen=True)
-class SpectrumPass:
-    r"""The result of the spectrum pass (step 6).
+# ---------------------------------------------------------------------------
+# Step 6: spectrum pass
+# ---------------------------------------------------------------------------
 
-    Attributes
-    ----------
-    spectrum_pe : (W, D) complex array
-        :math:`N_d(\omega)`, pe; zero for inactive OMs.
-    compile_seconds, apply_seconds : float
-        Wall time, s.
+
+def run_is_closed(pending: list[BandSource], *, band: int, n_points: int, max_bands: int) -> bool:
+    """Whether the band ``band`` with ``n_points`` points cannot join the run ``pending``.
+
+    A run of fused bands is closed when it holds ``max_bands`` bands, when
+    ``band`` does not follow its last band, or when its points differ in
+    number from those of ``band``.
+
+    Example
+    -------
+    >>> run_is_closed([], band=3, n_points=5, max_bands=2)
+    False
     """
-    spectrum_pe: np.ndarray
-    compile_seconds: float
-    apply_seconds: float
+    if not pending:
+        return False
+    return (len(pending) >= max_bands or band != pending[-1].band + 1
+            or n_points != len(pending[0].source.z_m))
 
 
 def full_frequency_pass(kernel: TransportKernel, pieces: list[SourcePiece], *, frames: list[AxisFrame],
@@ -338,15 +703,26 @@ def full_frequency_pass(kernel: TransportKernel, pieces: list[SourcePiece], *, f
     basis : lighthit.shower_basis.ShowerBasis
     setup : BandApplication
     counts : FusionCounts
+        Filled in place, as in :func:`zero_frequency_pass`.
     representation : str
+        ``"basis"`` or ``"cells"``.
     zero : ZeroFrequencyPass
+        The charge pass: its points and its reach decide where the spectrum
+        is applied.
     selection : dict
         :func:`full_point_selection`.
     active : (D,) bool array
+        The OMs whose spectrum is computed.
 
     Returns
     -------
     SpectrumPass
+
+    Notes
+    -----
+    The points of a band must equal those of the charge pass restricted to
+    the selection; otherwise ``ValueError`` is raised, since the counts of
+    the charge pass would not describe the points applied.
 
     Example
     -------
@@ -383,72 +759,57 @@ def full_frequency_pass(kernel: TransportKernel, pieces: list[SourcePiece], *, f
     ...                                         rtol=1e-12))
     ((3, 1), True)
     """
-    wavelengths = kernel.wavelength.wavelength_nm
-    sample = kernel.medium.sample(wavelengths)
-    positions = setup.receivers_m
-    spectrum = np.zeros((len(setup.omega_per_ns), len(positions)), complex)
-    compile_seconds = apply_seconds = 0.0
+    n_bands = len(kernel.wavelength.wavelength_nm)
+    spectrum = np.zeros((len(setup.omega_per_ns), len(setup.receivers_m)), complex)
+    tolerance_pe = pair_tolerance_pe(tolerance_pe=basis.apply_tolerance_pe, pieces=setup.pieces,
+                                     bands=n_bands)
+    compile_clock, apply_clock = Stopwatch(), Stopwatch()
     pending_by_label = {piece.label: [] for piece in pieces}
-    for band, (wavelength, phase) in enumerate(zip(wavelengths, sample["phase_index"], strict=True)):
-        for number, piece in enumerate(pieces):
-            light = band_field(piece.elements, float(wavelength), float(phase))
-            if light is None:
-                continue
-            stage = perf_counter()
-            zero_points = zero.points_by_band[(band, piece.label)]
-            selected_points = selection[(piece.label, len(zero_points))]
-            if not np.any(selected_points):
-                continue
-            if basis.spectral_fusion:
-                pending = pending_by_label[piece.label]
-                max_bands = FUSED_BANDS_AXIAL if piece.azimuthal_degree == 0 else FUSED_BANDS
-                if pending and (len(pending) >= max_bands
-                                or band != pending[-1].band + 1
-                                or int(selected_points.sum()) != len(pending[0].source.z_m)):
-                    # apply the run before the next band's block is allocated
-                    stage_apply = perf_counter()
-                    apply_band_group(pending, spectrum, setup=setup, counts=counts, active=active)
-                    apply_seconds += perf_counter() - stage_apply
-                    pending_by_label[piece.label] = []
-                stage = perf_counter()
-            compiled = compile_band(light, piece, frame=frames[number], basis=basis,
-                                    degree=int(kernel.config.source_degree),
-                                    omega_per_ns=setup.omega_per_ns, representation=representation,
-                                    lattice_cell_m=kernel.config.cell_m,
-                                    point_selection=selected_points,
-                                    geometry_reference=references[number])
-            compile_seconds += perf_counter() - stage
-            if not np.array_equal(compiled.points_m(), zero_points[selected_points]):
-                raise ValueError("spectral source points differ between zero and full frequency passes")
-            if basis.spectral_fusion:
-                compiled = replace(compiled, channels=np.ascontiguousarray(
-                    compiled.channels, dtype=np.complex64))
-                pending_by_label[piece.label].append(
-                    BandSource(band, compiled, zero.used_by_band[(band, piece.label)]))
-                continue
-            if not np.any(active):
-                continue
-            work = np.flatnonzero(active & (zero.used_by_band[(band, piece.label)] > 0))
-            if len(work):
-                stage = perf_counter()
-                detector_scale = (setup.weight_nm[band] * setup.efficiency[band]
-                                  * setup.area_m2[work])[None, :]
-                spectrum[:, work] += response_two_fields(
-                    band_bundle(setup.bundle, band), compiled, compiled, receivers_m=positions[work],
-                    look_directions=setup.look_directions[work], alpha=setup.alpha,
-                    first_scale=np.ones(1), second_scale=np.zeros(1), out_scale=detector_scale,
-                    radial_window_m=setup.radial_window_m,
-                    absolute_tolerance_pe=basis.apply_tolerance_pe * (1. / setup.pieces)
-                    / len(wavelengths))
-                apply_seconds += perf_counter() - stage
+    for entry in lit_band_pieces(kernel, pieces):
+        band, piece = entry.band, entry.piece
+        zero_points = zero.points_by_band[entry.key]
+        selected_points = selection[PointSetKey(piece.label, len(zero_points))]
+        if not np.any(selected_points):
+            continue
+        if basis.spectral_fusion:
+            max_bands = FUSED_BANDS_AXIAL if piece.azimuthal_degree == 0 else FUSED_BANDS
+            if run_is_closed(pending_by_label[piece.label], band=band,
+                             n_points=int(selected_points.sum()), max_bands=max_bands):
+                # apply the run before the next band's block is allocated
+                with apply_clock:
+                    apply_band_group(pending_by_label[piece.label], spectrum, setup=setup,
+                                     counts=counts, active=active)
+                pending_by_label[piece.label] = []
+        with compile_clock:
+            compiled = compile_piece_band(kernel, entry, frames=frames, references=references,
+                                          basis=basis, omega_per_ns=setup.omega_per_ns,
+                                          representation=representation,
+                                          point_selection=selected_points)
+        if not np.array_equal(compiled.points_m(), zero_points[selected_points]):
+            raise ValueError("spectral source points differ between zero and full frequency passes")
+        if basis.spectral_fusion:
+            pending_by_label[piece.label].append(
+                BandSource(band, as_fusable(compiled), zero.points_used_by_band[entry.key]))
+            continue
+        if not np.any(active):
+            continue
+        reached = np.flatnonzero(active & (zero.points_used_by_band[entry.key] > 0))
+        if len(reached):
+            with apply_clock:
+                spectrum[:, reached] += apply_band(
+                    setup, compiled, band=band, reached=reached, tolerance_pe=tolerance_pe)
     if basis.spectral_fusion:
         for pending in pending_by_label.values():
             if pending:
-                stage = perf_counter()
-                apply_band_group(pending, spectrum, setup=setup, counts=counts, active=active)
-                apply_seconds += perf_counter() - stage
-    return SpectrumPass(spectrum_pe=spectrum, compile_seconds=compile_seconds,
-                        apply_seconds=apply_seconds)
+                with apply_clock:
+                    apply_band_group(pending, spectrum, setup=setup, counts=counts, active=active)
+    return SpectrumPass(spectrum_pe=spectrum, compile_seconds=compile_clock.seconds,
+                        apply_seconds=apply_clock.seconds)
+
+
+# ---------------------------------------------------------------------------
+# Step 7: the bound of the pair screen
+# ---------------------------------------------------------------------------
 
 
 def pair_screen_bin_bound(omega_per_ns: np.ndarray, output_omega_per_ns: np.ndarray, *,
@@ -463,13 +824,19 @@ def pair_screen_bin_bound(omega_per_ns: np.ndarray, output_omega_per_ns: np.ndar
         |\delta q_j| \le \varepsilon \sum_i \bigl|(G_{ji}^{re}, G_{ji}^{im})\bigr|,
 
     the induced norm of :math:`G` acting on complex values. The origin
-    factor :math:`e^{-i\omega t_d}` has modulus 1 and changes nothing.
+    factor :math:`e^{-i\omega t_d}` has modulus 1 and changes nothing. The
+    bound is linear in :math:`\varepsilon`: it is zero for
+    :math:`\varepsilon = 0`.
 
     Parameters
     ----------
     omega_per_ns : (W,) array
+        The computed frequencies, rad/ns.
     output_omega_per_ns : (W',) array
+        The frequencies of the readout, rad/ns; the spectrum is interpolated
+        from the computed to these when they differ.
     relative_time_edges_ns : (B + 1,) array
+        Edges of the time bins, ns.
     tolerance_pe : float
         :math:`\varepsilon`, pe.
 
@@ -485,6 +852,13 @@ def pair_screen_bin_bound(omega_per_ns: np.ndarray, output_omega_per_ns: np.ndar
     ...                               tolerance_pe=1e-3)
     >>> bound.shape, bool(np.all(bound > 0))
     ((2,), True)
+
+    The bound is proportional to :math:`\varepsilon`:
+
+    >>> double = pair_screen_bin_bound(omega, omega, relative_time_edges_ns=np.array([0.0, 10.0, 20.0]),
+    ...                                tolerance_pe=2e-3)
+    >>> bool(np.allclose(double, 2 * bound, rtol=1e-12))
+    True
     """
     interpolation = np.eye(len(omega_per_ns))
     if len(omega_per_ns) != len(output_omega_per_ns):
@@ -493,6 +867,332 @@ def pair_screen_bin_bound(omega_per_ns: np.ndarray, output_omega_per_ns: np.ndar
     real_map = inverse_bins(output_omega_per_ns, interpolation, relative_time_edges_ns)
     imag_map = inverse_bins(output_omega_per_ns, 1j * interpolation, relative_time_edges_ns)
     return tolerance_pe * np.hypot(real_map, imag_map).sum(axis=0)
+
+
+# ---------------------------------------------------------------------------
+# Step 1: the source, the window and the setup of the band applications
+# ---------------------------------------------------------------------------
+
+
+def emitting_elements(elements: SpectralLightElements, max_phase: float) -> SpectralLightElements:
+    r"""The elements that emit at the largest phase index: :math:`\beta\, n_{max} > 1`.
+
+    An element below the Cherenkov threshold at the largest phase index of
+    the wavelength range emits in no band and is dropped.
+
+    Parameters
+    ----------
+    elements : lighthit.sources.SpectralLightElements
+    max_phase : float
+        :math:`n_{max}`, the largest phase index of the wavelength quadrature.
+
+    Returns
+    -------
+    lighthit.sources.SpectralLightElements
+        ``elements`` itself when all emit.
+
+    Raises
+    ------
+    ValueError
+        When no element is above threshold.
+
+    Example
+    -------
+    A source at :math:`\beta = 0.7` is below threshold for :math:`n = 1.35`,
+    since :math:`0.7 \times 1.35 = 0.945`:
+
+    >>> from lighthit.sources import CherenkovTrack
+    >>> slow = CherenkovTrack([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], 2.0, beta=0.7).to_elements(step_m=0.5)
+    >>> emitting_elements(slow, 1.35)
+    Traceback (most recent call last):
+    ...
+    ValueError: source is below Cherenkov threshold over the wavelength range
+    """
+    above_threshold = elements.beta * max_phase > 1
+    if not np.any(above_threshold):
+        raise ValueError("source is below Cherenkov threshold over the wavelength range")
+    return elements if np.all(above_threshold) else elements.subset(above_threshold)
+
+
+def stencil_references(pieces: list[SourcePiece], *, basis: ShowerBasis, max_phase: float,
+                       track_stencil_center: str) -> list:
+    """Per piece the field of its centroid stencils, or None.
+
+    Only the piece that is the straight track ``basis.track_uid``, and only
+    with ``track_stencil_center="centroid"``, has a reference.
+
+    Parameters
+    ----------
+    pieces : list of lighthit.hybrid_orders.SourcePiece
+    basis : lighthit.shower_basis.ShowerBasis
+    max_phase : float
+        Largest phase index, at which the reference field is taken.
+    track_stencil_center : str
+        ``"axis"`` or ``"centroid"``.
+
+    Returns
+    -------
+    list
+        One entry per piece.
+    """
+    centroid = track_stencil_center == "centroid" and basis.track_uid is not None
+    return [piece.elements.field(0, phase_index=max_phase)
+            if centroid and np.all(piece.elements.uid == basis.track_uid) else None
+            for piece in pieces]
+
+
+def radial_window(kernel: TransportKernel, basis: ShowerBasis) -> tuple[float, float]:
+    r"""The radial window :math:`(r_{min}, r_{max})` of the route, m.
+
+    :math:`r_{min}` is the first radius of the tables; :math:`r_{max}` is
+    ``basis.radial_high_m`` or, without it, the last radius of the tables.
+
+    Parameters
+    ----------
+    kernel : lighthit.transport.TransportKernel
+    basis : lighthit.shower_basis.ShowerBasis
+
+    Returns
+    -------
+    (float, float)
+        :math:`(r_{min}, r_{max})`, m.
+
+    Raises
+    ------
+    ValueError
+        Unless :math:`r_{min} < r_{max} \le` the last radius of the tables.
+
+    Example
+    -------
+    >>> from lighthit.ge2_kernel_store import example_ge2_kernel
+    >>> from lighthit.shower_basis import ShowerBasis
+    >>> radial_window(example_ge2_kernel(), ShowerBasis(radial_high_m=15.0))
+    (2.0, 15.0)
+    """
+    r_min_m, cache_r_max_m = kernel.config.radial_range_m
+    r_max_m = cache_r_max_m if basis.radial_high_m is None else basis.radial_high_m
+    if not r_min_m < r_max_m <= cache_r_max_m:
+        raise ValueError("basis radial_high_m must lie inside the kernel radial range")
+    return r_min_m, r_max_m
+
+
+def band_application(kernel: TransportKernel, *, bundle: dict, zero_bundle: dict | None,
+                     omega_per_ns: np.ndarray, radial_window_m: tuple[float, float],
+                     tolerance_pe: float, pieces: int) -> BandApplication:
+    r"""What every band application of the route shares: bundle, detector, window.
+
+    Parameters
+    ----------
+    kernel : lighthit.transport.TransportKernel
+    bundle : dict
+        The order :math:`\ge 2` bundle at the computed frequencies
+        (:meth:`lighthit.ge2_kernel_store.Ge2KernelStore.bundle`).
+    zero_bundle : dict or None
+        The bundle stored at :math:`\omega = 0` alone; ``bundle`` when None.
+    omega_per_ns : (W,) array
+        Computed frequencies, rad/ns.
+    radial_window_m : (float, float)
+        :math:`(r_{min}, r_{max})`, m.
+    tolerance_pe : float
+        :math:`\varepsilon`, pe.
+    pieces : int
+        :math:`C`.
+
+    Returns
+    -------
+    lighthit.spectral_bands.BandApplication
+    """
+    detector = kernel.detector
+    return BandApplication(
+        bundle=bundle, zero_bundle=bundle if zero_bundle is None else zero_bundle,
+        omega_per_ns=omega_per_ns, receivers_m=np.asarray(detector.positions_m, float),
+        look_directions=np.ascontiguousarray(-detector.orientations, float),
+        alpha=np.ascontiguousarray(kernel.acceptance()["alpha"], float),
+        area_m2=np.asarray(detector.effective_area_m2, float),
+        weight_nm=kernel.wavelength.weight_nm,
+        efficiency=np.asarray(detector.spectral_weight(kernel.wavelength.wavelength_nm), float),
+        radial_window_m=radial_window_m, tolerance_pe=tolerance_pe, pieces=pieces)
+
+
+# ---------------------------------------------------------------------------
+# Steps 4 and 7: decisions and the bins of order >= 2
+# ---------------------------------------------------------------------------
+
+
+def threshold_is_ambiguous(charge: np.ndarray, *, threshold_pe: float, tolerance_pe: float) -> bool:
+    r"""Whether an OM lies so close to the threshold that :math:`\varepsilon` can decide it.
+
+    An OM is ambiguous when :math:`|\sum_{o} q^{(o)}_d - q_{thr}| \le \varepsilon`,
+    the sum over the orders; then the pair screen, which changes the charge
+    by up to :math:`\varepsilon`, could change whether the OM fires. With
+    :math:`\varepsilon = 0` no OM is ambiguous.
+
+    Parameters
+    ----------
+    charge : (D, 3) array
+        Charge of the orders 0, 1 and :math:`\ge 2` (:data:`ORDER_0`,
+        :data:`ORDER_1`, :data:`ORDER_GE2`), pe.
+    threshold_pe : float
+        :math:`q_{thr}`, pe.
+    tolerance_pe : float
+        :math:`\varepsilon`, pe.
+
+    Returns
+    -------
+    bool
+
+    Example
+    -------
+    Two OMs with 0.30 and 0.45 pe in all orders; the threshold is 0.5 pe and
+    :math:`\varepsilon` = 0.1 pe. The second is 0.05 pe from it:
+
+    >>> charge = np.array([[0.1, 0.1, 0.1], [0.2, 0.2, 0.05]])
+    >>> threshold_is_ambiguous(charge, threshold_pe=0.5, tolerance_pe=0.1)
+    True
+    >>> threshold_is_ambiguous(charge, threshold_pe=0.5, tolerance_pe=0.01)
+    False
+    >>> threshold_is_ambiguous(charge, threshold_pe=0.5, tolerance_pe=0.0)
+    False
+    """
+    if not tolerance_pe:
+        return False
+    return bool(np.any(np.abs(charge.sum(axis=1) - threshold_pe) <= tolerance_pe))
+
+
+def hybrid_components(*, prompt: PromptTransportResponse, spectrum_pe: np.ndarray, charge: np.ndarray, active: np.ndarray,
+                      omega_per_ns: np.ndarray, output_omega_per_ns: np.ndarray,
+                      origins: ReadoutOrigins, relative_time_edges_ns: np.ndarray) -> np.ndarray:
+    r"""The bins of every order, (D, bins, 3), pe: orders 0 and 1 from the prompt, order :math:`\ge 2` from the spectrum.
+
+    The spectrum at :math:`\omega = 0` is set to the charge pass (every
+    reachable OM; the spectrum pass covers the active OMs only), so the bins
+    and the reported charge of order :math:`\ge 2` agree for every OM. The
+    spectrum is changed in place.
+
+    Parameters
+    ----------
+    prompt : lighthit.prompt_response.PromptTransportResponse
+        Orders 0 and 1.
+    spectrum_pe : (W, D) complex array
+        :math:`N_d(\omega)`; row 0 is overwritten.
+    charge : (D, 3) array
+        Charge by order, pe.
+    active : (D,) bool array
+    omega_per_ns, output_omega_per_ns : (W,), (W',) arrays
+        Computed and readout frequencies, rad/ns.
+    origins : lighthit.hybrid_orders.ReadoutOrigins
+    relative_time_edges_ns : (B + 1,) array
+        ns.
+
+    Returns
+    -------
+    (D, B, 3) array
+        pe; zero for inactive OMs.
+
+    Raises
+    ------
+    ValueError
+        When the prompt did not compute an active OM.
+    """
+    spectrum_pe[0] = charge[:, ORDER_GE2]
+    if not np.all(prompt.computed[active]):
+        raise ValueError("prompt did not compute every hybrid-active OM")
+    components = np.zeros((len(charge), len(relative_time_edges_ns) - 1, 3))
+    components[active, :, PROMPT_ORDERS] = prompt.bins_orders_pe[active]
+    if np.any(active):
+        components[active, :, ORDER_GE2] = ge2_bins(
+            spectrum_pe[:, active], omega_per_ns=omega_per_ns,
+            output_omega_per_ns=output_omega_per_ns, time_origin_ns=origins.time_origin_ns[active],
+            relative_time_edges_ns=relative_time_edges_ns)
+    return components
+
+
+def route_metadata(*, kernel: TransportKernel, basis: ShowerBasis, store: Ge2KernelStore,
+                   elements: SpectralLightElements, emitting: SpectralLightElements,
+                   pieces: list[SourcePiece], track_stencil_center: str, selection: dict,
+                   zero: ZeroFrequencyPass, full: SpectrumPass, counts: FusionCounts,
+                   origins: ReadoutOrigins, prompt: PromptTransportResponse, active: np.ndarray, radial_tail: dict,
+                   radial_window_m: tuple[float, float], omega_per_ns: np.ndarray,
+                   output_omega_per_ns: np.ndarray, bin_error_bound: np.ndarray,
+                   timings: RouteTimings) -> dict:
+    """The metadata of the response: what was computed, with which settings, how long it took.
+
+    Parameters
+    ----------
+    kernel, basis, store, elements, emitting, pieces, track_stencil_center, selection, zero, full, counts, origins, prompt, active, radial_tail
+        The objects of :func:`transport_spectral_hybrid` of the same name;
+        ``elements`` is the source before the threshold cut, ``emitting``
+        after it, ``radial_tail`` the result of
+        :func:`lighthit.radial_tail.screen_radial_tail`.
+    radial_window_m : (float, float)
+        :math:`(r_{min}, r_{max})`, m.
+    omega_per_ns, output_omega_per_ns : arrays
+        Computed and readout frequencies, rad/ns.
+    bin_error_bound : (B,) array
+        :func:`pair_screen_bin_bound`, pe; zero without the pair screen.
+    timings : RouteTimings
+
+    Returns
+    -------
+    dict
+        The ``metadata`` of :class:`lighthit.transport.HybridTransportResponse`.
+    """
+    return {
+        "elapsed_seconds": timings.elapsed_seconds,
+        "rte_elapsed_seconds": timings.elapsed_seconds - timings.prompt_seconds,
+        "apply_spectrum_absolute_error_bound_pe": basis.apply_tolerance_pe,
+        "apply_bin_absolute_error_bound_pe": float(bin_error_bound.max()),
+        "apply_bins_l1_error_bound_pe": float(bin_error_bound.sum()),
+        "apply_bound_scope": "omitted pairs at computed frequencies, same numerical cache; "
+                             "floating-roundoff guard",
+        "spectral_geometry_shared_points": counts.shared_points,
+        "spectral_geometry_separate_points": counts.separate_points,
+        "full_source_points_available": sum(len(mask) for mask in selection.values()),
+        "full_source_points_kept": sum(int(mask.sum()) for mask in selection.values()),
+        "ge2_source": "wavelength-dependent axial-slice shower basis",
+        "source_partition_components": len(pieces),
+        "track_stencil_center": track_stencil_center,
+        "cone_model": "spectral", "ge2_basis": asdict(basis),
+        "ge2_basis_summary": {"max_cells_per_band": max(
+            (item.cells for item in zero.summaries), default=0),
+            "bands": [asdict(item) for item in zero.summaries]},
+        "ge2_kernel_store_bytes": store.nbytes,
+        "ge2_prepare_seconds": timings.prepare_seconds,
+        "compile_zero_seconds": zero.compile_seconds,
+        "zero_apply_seconds": zero.apply_seconds,
+        "compile_full_seconds": full.compile_seconds,
+        "full_apply_seconds": full.apply_seconds,
+        "prompt_elapsed_seconds": timings.prompt_seconds,
+        "readout_seconds": timings.readout_seconds,
+        "radial_window_m": [float(radial_window_m[0]), float(radial_window_m[1])],
+        "radial_windowed_modules": int(np.count_nonzero(zero.points_far)),
+        "radial_source_points_skipped": int(zero.points_far.sum()),
+        "radial_tail_estimate_max_pe": float(zero.tail_pe.max()),
+        "radial_tail_tolerance_pe": basis.radial_tail_tolerance_pe,
+        "radial_tail": radial_tail,
+        "time_origin": ("earliest local segment and fastest group flight"
+                        if origins.local else "earliest element start and fastest group flight"),
+        "source_extent_m": origins.source_extent_m,
+        "source_time_span_ns": origins.source_time_span_ns,
+        "source_elements": len(emitting),
+        "source_coefficient_fraction_dropped":
+            1 - float(emitting.coefficient0.sum()) / float(elements.coefficient0.sum()),
+        "active_modules": int(active.sum()),
+        "threshold_pe": kernel.config.threshold_pe,
+        "wavelength_nodes": len(kernel.wavelength.wavelength_nm),
+        "azimuthal_degree": int(kernel.config.azimuthal_degree),
+        "source_degree": int(kernel.config.source_degree),
+        "spectrum_computed_orders": [ORDER_GE2],
+        "frequency_nodes_computed": len(omega_per_ns),
+        "frequency_nodes_readout": len(output_omega_per_ns),
+        "frequency_interpolation": "cubic after OM time-origin demodulation",
+        **prompt_metadata(prompt),
+    }
+
+
+# ---------------------------------------------------------------------------
+# The route
+# ---------------------------------------------------------------------------
 
 
 def transport_spectral_hybrid(kernel: TransportKernel,
@@ -513,8 +1213,13 @@ def transport_spectral_hybrid(kernel: TransportKernel,
         The elements of ``source``.
     basis : lighthit.shower_basis.ShowerBasis
     frequency_nodes : int
+        Number of angular frequencies computed, a subset of
+        ``kernel.config.omega_per_ns`` spread evenly
+        (:func:`lighthit.ge2_kernel_store.frequency_indices`).
     prompt_config : lighthit.prompt.PromptConfig or None
+        Settings of the prompt (orders 0 and 1); its defaults when None.
     store : lighthit.ge2_kernel_store.Ge2KernelStore
+        Serves the order :math:`\ge 2` bundle.
     representation : str
         ``"basis"`` or ``"cells"``.
     track_stencil_center : str
@@ -525,6 +1230,16 @@ def transport_spectral_hybrid(kernel: TransportKernel,
     Returns
     -------
     lighthit.transport.HybridTransportResponse
+
+    Raises
+    ------
+    ValueError
+        When the source is below the Cherenkov threshold in every band
+        (:func:`emitting_elements`), when ``basis.track_uid`` is used with
+        another representation than ``"basis"``, when ``basis.radial_high_m``
+        lies outside the radial range of the kernel
+        (:func:`radial_window`), or when a point lies closer to an OM than
+        :math:`r_{min}` and ``near_points="raise"``.
 
     Example
     -------
@@ -548,41 +1263,24 @@ def transport_spectral_hybrid(kernel: TransportKernel,
     output_omega = (kernel.config.readout_omega_per_ns
                     if kernel.config.readout_omega_per_ns is not None else omega)
     edges = kernel.config.relative_time_edges_ns
-    wavelengths = kernel.wavelength.wavelength_nm
-    sample = kernel.medium.sample(wavelengths)
+    sample = kernel.medium.sample(kernel.wavelength.wavelength_nm)
 
-    # 1. elements above threshold at the largest phase index, pieces, frames
+    # 1. elements above threshold at the largest phase index, pieces, frames, window, setup
     max_phase = float(np.max(sample["phase_index"]))
-    valid = elements.beta * max_phase > 1
-    if not np.any(valid):
-        raise ValueError("source is below Cherenkov threshold over the wavelength range")
-    original_coefficient = float(elements.coefficient0.sum())
-    emitting = elements if np.all(valid) else elements.subset(valid)
+    emitting = emitting_elements(elements, max_phase)
     if basis.track_uid is not None and representation != "basis":
         raise ValueError("track_uid is supported only by the shower basis")
     pieces = source_pieces(emitting, basis, int(kernel.config.azimuthal_degree))
     frames = [AxisFrame.of(piece.elements.field(0, phase_index=max_phase)) for piece in pieces]
-    references = [piece.elements.field(0, phase_index=max_phase)
-                  if (track_stencil_center == "centroid" and basis.track_uid is not None
-                      and np.all(piece.elements.uid == basis.track_uid)) else None
-                  for piece in pieces]
-    low, cache_high = kernel.config.radial_range_m
-    high = cache_high if basis.radial_high_m is None else basis.radial_high_m
-    if not low < high <= cache_high:
-        raise ValueError("basis radial_high_m must lie inside the kernel radial range")
-    stage = perf_counter()
-    bundle = store.bundle(kernel, indices)
-    prepare_seconds = perf_counter() - stage
-    zero_bundle = store.find(kernel, indices[:1])
-    setup = BandApplication(
-        bundle=bundle, zero_bundle=bundle if zero_bundle is None else zero_bundle,
-        omega_per_ns=omega, receivers_m=np.asarray(kernel.detector.positions_m, float),
-        look_directions=np.ascontiguousarray(-kernel.detector.orientations, float),
-        alpha=np.ascontiguousarray(kernel.acceptance()["alpha"], float),
-        area_m2=np.asarray(kernel.detector.effective_area_m2, float),
-        weight_nm=kernel.wavelength.weight_nm,
-        efficiency=np.asarray(kernel.detector.spectral_weight(wavelengths), float),
-        radial_window_m=(low, high), tolerance_pe=basis.apply_tolerance_pe, pieces=len(pieces))
+    references = stencil_references(pieces, basis=basis, max_phase=max_phase,
+                                    track_stencil_center=track_stencil_center)
+    r_min_m, r_max_m = radial_window(kernel, basis)
+    prepare_clock = Stopwatch()
+    with prepare_clock:
+        bundle = store.bundle(kernel, indices)
+    setup = band_application(kernel, bundle=bundle, zero_bundle=store.find(kernel, indices[:1]),
+                             omega_per_ns=omega, radial_window_m=(r_min_m, r_max_m),
+                             tolerance_pe=basis.apply_tolerance_pe, pieces=len(pieces))
     counts = FusionCounts()
     positions = setup.receivers_m
 
@@ -592,113 +1290,64 @@ def transport_spectral_hybrid(kernel: TransportKernel,
                                near_points=near_points)
 
     # 3. far-light screen and readout origins
-    if np.any(zero.near) and near_points == "raise":
-        raise ValueError(
-            f"{int(np.count_nonzero(zero.near))} OMs have source points closer than "
-            f"the validated radial minimum {low:g} m")
-    radial_tail = screen_radial_tail(zero.tail_pe, basis, high)
+    radial_tail = screen_radial_tail(zero.tail_pe, basis, r_max_m)
     origins = readout_origins(emitting, positions, group_index=float(np.min(sample["group_index"])),
-                              radial_high_m=high, relative_time_edges_ns=edges)
+                              radial_high_m=r_max_m, relative_time_edges_ns=edges)
 
     # 4. orders 0 and 1, the screen's ambiguous decisions, active OMs
     charge = np.zeros((len(positions), 3))
-    charge[:, 2] = zero.charge_pe
-    stage = perf_counter()
-    prompt = kernel.transport_prompt(
-        source, prompt_config, selection_extra_charge=charge[:, 2] + basis.apply_tolerance_pe,
-        time_origin_ns=origins.time_origin_ns if origins.local else None)
-    prompt_seconds = perf_counter() - stage
+    charge[:, ORDER_GE2] = zero.charge_pe
+    prompt_clock = Stopwatch()
+    with prompt_clock:
+        prompt = kernel.transport_prompt(
+            source, prompt_config,
+            selection_extra_charge=charge[:, ORDER_GE2] + basis.apply_tolerance_pe,
+            time_origin_ns=origins.time_origin_ns if origins.local else None)
     check_prompt_clock(prompt, edges, origins.time_origin_ns)
-    charge[:, :2] = prompt.charge_orders_pe
-    if basis.apply_tolerance_pe and np.any(
-            np.abs(charge.sum(axis=1) - kernel.config.threshold_pe) <= basis.apply_tolerance_pe):
+    charge[:, PROMPT_ORDERS] = prompt.charge_orders_pe
+    if threshold_is_ambiguous(charge, threshold_pe=kernel.config.threshold_pe,
+                              tolerance_pe=basis.apply_tolerance_pe):
         # a threshold decision within the tolerance: the route again without the pair screen
         return transport_spectral_hybrid(
             kernel, source, elements=elements, basis=replace(basis, apply_tolerance_pe=0.),
             frequency_nodes=frequency_nodes, prompt_config=prompt_config, store=store,
             representation=representation, track_stencil_center=track_stencil_center,
             near_points=near_points)
-    active = active_modules(charge, reachable=zero.used > 0, prompt_charge_pe=prompt.charge_pe,
+    active = active_modules(charge, reachable=zero.points_used > 0,
+                            prompt_charge_pe=prompt.charge_pe,
                             threshold_pe=kernel.config.threshold_pe)
 
-    # 5. points of the spectrum; 6. spectrum pass
-    selection = full_point_selection(zero.points_by_band, positions[active], high)
+    # 5. points of the spectrum
+    selection = full_point_selection(zero.points_by_band, positions[active], r_max_m)
+
+    # 6. spectrum pass
     full = full_frequency_pass(kernel, pieces, frames=frames, references=references, basis=basis,
                                setup=setup, counts=counts, representation=representation,
                                zero=zero, selection=selection, active=active)
     spectrum = full.spectrum_pe
 
     # 7. bins and the bound of the pair screen
-    stage = perf_counter()
-    # omega = 0: the charge pass of step 2 (every reachable OM; the spectrum
-    # pass covers the active OMs only), so the bins and the reported charge
-    # of order >= 2 agree for every OM
-    spectrum[0] = charge[:, 2]
-    if not np.all(prompt.computed[active]):
-        raise ValueError("prompt did not compute every hybrid-active OM")
-    components = np.zeros((len(positions), len(edges) - 1, 3))
-    components[active, :, :2] = prompt.bins_orders_pe[active]
-    if np.any(active):
-        components[active, :, 2] = ge2_bins(spectrum[:, active], omega_per_ns=omega,
-                                            output_omega_per_ns=output_omega,
-                                            time_origin_ns=origins.time_origin_ns[active],
-                                            relative_time_edges_ns=edges)
-    bin_error_bound = np.zeros(len(edges) - 1)
-    if basis.apply_tolerance_pe:
-        bin_error_bound = pair_screen_bin_bound(omega, output_omega, relative_time_edges_ns=edges,
-                                                tolerance_pe=basis.apply_tolerance_pe)
-    readout_seconds = perf_counter() - stage
-    elapsed = perf_counter() - began
-    metadata = {
-        "elapsed_seconds": elapsed, "rte_elapsed_seconds": elapsed - prompt_seconds,
-        "apply_spectrum_absolute_error_bound_pe": basis.apply_tolerance_pe,
-        "apply_bin_absolute_error_bound_pe": float(bin_error_bound.max()),
-        "apply_bins_l1_error_bound_pe": float(bin_error_bound.sum()),
-        "apply_bound_scope": "omitted pairs at computed frequencies, same numerical cache; "
-                             "floating-roundoff guard",
-        "spectral_geometry_shared_points": counts.shared_points,
-        "spectral_geometry_separate_points": counts.separate_points,
-        "full_source_points_available": sum(len(mask) for mask in selection.values()),
-        "full_source_points_kept": sum(int(mask.sum()) for mask in selection.values()),
-        "ge2_source": "wavelength-dependent axial-slice shower basis",
-        "source_partition_components": len(pieces),
-        "track_stencil_center": track_stencil_center,
-        "cone_model": "spectral", "ge2_basis": asdict(basis),
-        "ge2_basis_summary": {"max_cells_per_band": max(
-            (item["cells"] for item in zero.summaries), default=0),
-            "bands": zero.summaries},
-        "ge2_kernel_store_bytes": store.nbytes,
-        "ge2_prepare_seconds": prepare_seconds,
-        "compile_zero_seconds": zero.compile_seconds,
-        "zero_apply_seconds": zero.apply_seconds,
-        "compile_full_seconds": full.compile_seconds,
-        "full_apply_seconds": full.apply_seconds,
-        "prompt_elapsed_seconds": prompt_seconds,
-        "readout_seconds": readout_seconds,
-        "radial_window_m": [float(low), float(high)],
-        "radial_windowed_modules": int(np.count_nonzero(zero.far)),
-        "radial_source_points_skipped": int(zero.far.sum()),
-        "radial_tail_estimate_max_pe": float(zero.tail_pe.max()),
-        "radial_tail_tolerance_pe": basis.radial_tail_tolerance_pe,
-        "radial_tail": radial_tail,
-        "time_origin": ("earliest local segment and fastest group flight"
-                        if origins.local else "earliest element start and fastest group flight"),
-        "source_extent_m": origins.source_extent_m,
-        "source_time_span_ns": origins.source_time_span_ns,
-        "source_elements": len(emitting),
-        "source_coefficient_fraction_dropped":
-            1 - float(emitting.coefficient0.sum()) / original_coefficient,
-        "active_modules": int(active.sum()),
-        "threshold_pe": kernel.config.threshold_pe,
-        "wavelength_nodes": len(wavelengths),
-        "azimuthal_degree": int(kernel.config.azimuthal_degree),
-        "source_degree": int(kernel.config.source_degree),
-        "spectrum_computed_orders": [2],
-        "frequency_nodes_computed": len(omega),
-        "frequency_nodes_readout": len(output_omega),
-        "frequency_interpolation": "cubic after OM time-origin demodulation",
-        **prompt_metadata(prompt),
-    }
+    readout_clock = Stopwatch()
+    with readout_clock:
+        components = hybrid_components(
+            prompt=prompt, spectrum_pe=spectrum, charge=charge, active=active,
+            omega_per_ns=omega, output_omega_per_ns=output_omega, origins=origins,
+            relative_time_edges_ns=edges)
+        bin_error_bound = np.zeros(len(edges) - 1)
+        if basis.apply_tolerance_pe:
+            bin_error_bound = pair_screen_bin_bound(
+                omega, output_omega, relative_time_edges_ns=edges,
+                tolerance_pe=basis.apply_tolerance_pe)
+    timings = RouteTimings(prepare_seconds=prepare_clock.seconds,
+                           prompt_seconds=prompt_clock.seconds,
+                           readout_seconds=readout_clock.seconds,
+                           elapsed_seconds=perf_counter() - began)
+    metadata = route_metadata(
+        kernel=kernel, basis=basis, store=store, elements=elements, emitting=emitting,
+        pieces=pieces, track_stencil_center=track_stencil_center, selection=selection,
+        zero=zero, full=full, counts=counts, origins=origins, prompt=prompt, active=active,
+        radial_tail=radial_tail, radial_window_m=(r_min_m, r_max_m), omega_per_ns=omega,
+        output_omega_per_ns=output_omega, bin_error_bound=bin_error_bound, timings=timings)
     return HybridTransportResponse(
         detector=kernel.detector, omega_per_ns=omega.copy(), relative_time_edges_ns=edges.copy(),
         spectrum_ge2_pe=spectrum.copy(), components_pe=components, charge_components_pe=charge,
