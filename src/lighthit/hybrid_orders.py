@@ -314,7 +314,9 @@ def ge2_bins(spectrum_pe: np.ndarray, *, omega_per_ns: np.ndarray, output_omega_
     parts separately) at the readout frequencies :math:`\omega'` when they
     differ from the computed ones, and :math:`K` the bin kernel of
     :func:`lighthit.readout.inverse_bins`. The origin is removed first so
-    that the spline interpolates a slowly varying function.
+    that the spline interpolates a slowly varying function. The two grids
+    are compared value by value: a readout grid of the same length but with
+    other frequencies is interpolated too, not read as the computed one.
 
     Parameters
     ----------
@@ -347,7 +349,7 @@ def ge2_bins(spectrum_pe: np.ndarray, *, omega_per_ns: np.ndarray, output_omega_
     [[0.0, 1.0, 0.0]]
     """
     relative = spectrum_pe * np.exp(-1j * omega_per_ns[:, None] * time_origin_ns[None, :])
-    if len(omega_per_ns) != len(output_omega_per_ns):
+    if not np.array_equal(omega_per_ns, output_omega_per_ns):
         from scipy.interpolate import CubicSpline
         relative = (CubicSpline(omega_per_ns, relative.real, axis=0)(output_omega_per_ns)
                     + 1j * CubicSpline(omega_per_ns, relative.imag, axis=0)(output_omega_per_ns))

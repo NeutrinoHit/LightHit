@@ -320,3 +320,13 @@ def test_histogram_spectrum_is_the_sum_of_bin_phases():
     spectrum = histogram_spectrum(np.array([0., .2]), bins, np.array([5., 10.]))
     np.testing.assert_allclose(spectrum[0], [4., 0., 2.])
     np.testing.assert_allclose(spectrum[1], [np.exp(1j)+3*np.exp(2j), 0., 2*np.exp(1j)])
+
+
+@pytest.mark.parametrize("factor", [1.0, 0.5, 0.25, 1e-3])
+def test_refining_a_cell_over_all_cosines_gives_a_backward_cap(factor):
+    # a cell that touches both poles is refined as a backward cap: its bounds
+    # stay ordered and its width in mu is the old one times the factor
+    refined = AxisymmetricCell(1., 2., -1., 1.).refined(factor)
+    assert refined.mu_min == -1.
+    assert refined.mu_max == pytest.approx(-1. + 2.*factor)
+    assert refined.r_min_m < refined.r_max_m

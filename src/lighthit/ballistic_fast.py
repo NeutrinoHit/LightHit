@@ -75,7 +75,10 @@ Limits. :math:`\sin\theta_C = 0` (no cone): the root is at :math:`-\infty`
 and the element lights nothing. :math:`b \to 0` (the OM on the line of the
 element): the fluence diverges as :math:`1/b`; :math:`b` is bounded from
 below by :math:`10^{-150}` m, which keeps the numbers finite and has no
-physical meaning. An element of zero length fails the test of step 1.
+physical meaning. :math:`b` is the length of :math:`\mathbf r - a\hat u`;
+:math:`\sqrt{|\mathbf r|^2 - a^2}` would cancel and lose :math:`b` below
+:math:`\sqrt{\epsilon}\,|\mathbf r| \approx 10^{-8}|\mathbf r|`
+(:mod:`lighthit.ballistic`, limits). An element of zero length fails the test of step 1.
 
 The module needs numba. The order-0 route that sums these kernels over the
 wavelengths is described in ``docs/prompt.md`` (:mod:`lighthit.prompt_order0`).
@@ -161,8 +164,9 @@ def cone_point(dx: float, dy: float, dz: float, direction: np.ndarray, cone_cosi
     r"""Where an element's cone reaches a receiver: root :math:`a^*`, impact :math:`b`, distance :math:`d` (step 1).
 
     With :math:`\mathbf r` the receiver relative to the element start,
-    :math:`a = \mathbf r\cdot\hat u`, :math:`b = \sqrt{|\mathbf r|^2 - a^2}`
-    (at least :math:`10^{-150}`, so that :math:`b > 0`),
+    :math:`a = \mathbf r\cdot\hat u`, :math:`b = |\mathbf r - a\hat u|`
+    (at least :math:`10^{-150}`, so that :math:`b > 0`; the length of the
+    perpendicular vector does not cancel as :math:`\sqrt{|\mathbf r|^2 - a^2}` does),
 
     .. math::
         a^* = a - b\,\frac{\cos\theta_C}{\sin\theta_C}, \qquad
@@ -196,7 +200,10 @@ def cone_point(dx: float, dy: float, dz: float, direction: np.ndarray, cone_cosi
     (-1.0, 1.0, 1.414213562373)
     """
     along = dx * direction[0] + dy * direction[1] + dz * direction[2]
-    impact2 = dx * dx + dy * dy + dz * dz - along * along
+    across_x = dx - along * direction[0]
+    across_y = dy - along * direction[1]
+    across_z = dz - along * direction[2]
+    impact2 = across_x * across_x + across_y * across_y + across_z * across_z
     if impact2 < TINY:
         impact2 = TINY
     impact = np.sqrt(impact2)

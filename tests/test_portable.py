@@ -22,7 +22,14 @@ def test_numbers_agree_within_the_tolerance_of_their_scale():
 
 
 
-@pytest.mark.filterwarnings("ignore::RuntimeWarning")
 def test_nan_equals_nan():
-    # the scale of a leaf with NaN is NaN; numpy warns and compares NaN as equal
     assert same_values({"x": [np.nan, 1.0]}, {"x": [np.nan, 1.0]})
+
+
+def test_nan_and_infinity_do_not_change_the_tolerance_of_the_other_elements():
+    # the scale S is the largest finite |y|: a NaN would make every tolerance
+    # NaN (only exact equality passes), an infinity would make it infinite
+    assert same_values({"x": [np.nan, 1.0 + 1e-12]}, {"x": [np.nan, 1.0]})
+    assert same_values({"x": [np.nan, 1.0, 1e-20]}, {"x": [np.nan, 1.0, 0.0]})
+    assert not same_values({"x": [np.inf, 1.0]}, {"x": [np.inf, 2.0]})
+    assert same_values({"x": [np.inf, 1.0 + 1e-12]}, {"x": [np.inf, 1.0]})
