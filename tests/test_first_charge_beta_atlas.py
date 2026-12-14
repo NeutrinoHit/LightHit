@@ -57,6 +57,18 @@ def test_radial_stencil_reproduces_quadratic_and_selects_exact_nodes():
     )
 
 
+def test_positive_subnormal_node_charge_is_kept(tmp_path, monkeypatch):
+    """A positive charge below the smallest normal number is a valid charge, not the floor."""
+    model = example_first_beta_atlas(tmp_path)
+    subnormal = 1e-310
+    assert 0 < subnormal < np.finfo(float).tiny
+    monkeypatch.setattr(model, '_charge_at_node', lambda left, right, *, node, cuts: np.full(len(node), subnormal))
+    # At the node rho = 5 m the stencil weights are (1, 0, 0), and beta = 1 gives r = 1, s = 0.
+    charge = model.query_charge_many(rho=np.array([5.]), look=np.array([[0., 0., 1.]]), lo=np.array([-5.]),
+                                     hi=np.array([10.]), beta=np.ones(1))
+    np.testing.assert_allclose(charge, [subnormal], rtol=1e-9)
+
+
 def test_outside_the_range_is_refused(tmp_path):
     model = example_first_beta_atlas(tmp_path)
     inside = model.supports_many(rho=np.array([4., 4., 4., 2., 4.]), beta=np.array([.999, .998, 1., 1., 1.0001]),

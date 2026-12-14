@@ -30,6 +30,19 @@ def test_one_plane_mapping_is_exact_readonly_and_closed(tmp_path):
     assert not full._mmap.closed
 
 
+def test_contiguous_slice_of_mapping_reads_its_own_plane(tmp_path):
+    """A memmap slice inherits the parent's file offset; the plane must follow the data."""
+    data=(np.arange(96).reshape(4,3,8)+1j).astype(np.complex64)
+    path=tmp_path/'coefficients.npy';np.save(path,data)
+    full=np.load(path,mmap_mode='r')
+    for start in range(4):
+        tail=full[start:]
+        assert tail.flags.c_contiguous
+        for band in range(4-start):
+            with wavelength_plane(tail,band) as plane:
+                np.testing.assert_array_equal(plane,data[start+band:start+band+1])
+
+
 def test_no_flight_spectrum_at_or_below_cherenkov_threshold():
     from lighthit.ge2_kernel_store import Ge2KernelStore, example_ge2_kernel
     from lighthit.muon.filon_ge2 import TrackIntegral

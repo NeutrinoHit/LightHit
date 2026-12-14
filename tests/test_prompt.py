@@ -85,6 +85,14 @@ def test_reference_formula_is_the_single_py_directed_limit():
         np.testing.assert_allclose(bins, reference, rtol=1e-8, atol=1e-12 * charge)
 
 
+@pytest.mark.parametrize("direction, message", [([0, 0, 1], "exactly at the module"),
+                                                ([0, 0, -1], "exactly away from the module")])
+def test_aimed_pencil_message_names_its_side(direction, message):
+    """theta = 0 and theta = pi are refused with different reasons."""
+    with pytest.raises(ValueError, match=message):
+        pencil_geometry(position_m=[0, 0, 0], direction=direction, receiver_m=[0, 0, 5.], look=[0, 0, 1])
+
+
 def test_reference_directional_acceptance_against_monte_carlo():
     medium = Medium(absorption_per_m=0.05, scattering_per_m=0.03, g=0.9, group_index=1.37, wavelength_nm=450.)
     receiver, direction, look = [14., -6., 9.], [0.2, 0.3, 0.93], [0.1, -0.8, 0.59]

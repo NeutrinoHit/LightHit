@@ -356,9 +356,12 @@ def _hash_capacity(node_count: int) -> int:
 
 
 def _ring_nodes_deposited(elements: SpectralLightElements, *, config: PromptConfig) -> np.ndarray:
-    """Count from the input precision and settings used by the table's diagnostic."""
+    """Count from the input precision and settings used by the table's diagnostic.
+
+    The nodes per piece are ``int(config.ring_nodes)``, the count the kernel bins.
+    """
     pieces_per_element = np.maximum(1, np.ceil(np.asarray(elements.length_m) / _piece_length_m(config.cell_m)))
-    return np.array(int(pieces_per_element.sum() * config.ring_nodes))
+    return np.array(int(pieces_per_element.sum()) * int(config.ring_nodes))
 
 
 def range_cuts(cells: np.ndarray, *, per_range: int) -> list[int]:

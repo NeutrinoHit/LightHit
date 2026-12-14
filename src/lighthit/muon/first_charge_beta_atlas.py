@@ -512,7 +512,11 @@ class FirstChargeBetaAtlas:
             q_j_beta = ratio * (q_j + s * d_j)
             used = abs(weight) > NEGLIGIBLE_RADIAL_WEIGHT
             valid &= (~used) | (np.isfinite(q_j_beta) & (q_j_beta > 0))
-            log_q += weight * np.log(np.maximum(q_j_beta, np.finfo(float).tiny))
+            # A used node keeps any positive charge, subnormal included; only a
+            # negligible node is floored at tiny, which bounds its factor (see
+            # NEGLIGIBLE_RADIAL_WEIGHT).
+            floored = np.maximum(q_j_beta, np.finfo(float).tiny)
+            log_q += weight * np.log(np.where(used & (q_j_beta > 0), q_j_beta, floored))
         return np.where(valid, coefficient0_per_m * np.exp(log_q), np.nan)
 
 
