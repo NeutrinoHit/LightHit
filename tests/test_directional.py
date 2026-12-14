@@ -167,6 +167,19 @@ def test_production_matches_the_khat_quadrature_reference(cache):
         assert (np.max(np.abs(got[index, 0] - want)) / np.max(np.abs(want))) < 1e-11
 
 
+@pytest.mark.xfail(strict=True, raises=IndexError,
+                   reason="The dense detector vector has only the source degree")
+def test_dense_reference_rejects_acceptance_outside_its_basis():
+    radial_rule = SolverSettings(scattering_degree=0, k_max_per_m=0.5,
+                                 k_panel_per_m=0.5, k_order=2)
+    with pytest.raises(ValueError, match="acceptance"):
+        ref.dense_angular_reference(
+            medium=medium(), settings=radial_rule, omega_per_ns=0.,
+            source_moments=[1.], displacement_m=[0., 0., 1.],
+            look_direction=[0., 0., 1.], alpha=[1., 0.5],
+            acceptance_degree=1, polar_order=2, quadrature_order=2)
+
+
 def test_khat_reference_agrees_with_a_dense_lab_frame_solve():
     """Neither route below knows that the problem separates in m."""
     strong = Medium(0.30, 0.06, 0.9, 1.35, 450.0, "strongly attenuating")

@@ -38,7 +38,10 @@ MODULES = ["constants", "_version", "_memory", "_portable", "medium", "model", "
            "muon.packet_skip", "muon.first_charge_only", "muon.ge2_beta_response",
            "muon._atlas_batch_numba", "muon.universal_primary", "muon.muon_integral",
            "muon.response_cubature",
-           "experimental.stationary_modes"]
+           "experimental.stationary_modes", "experimental.shell_mc", "experimental.halfspace_mc",
+           "experimental.halfspace", "experimental.crossing_mc", "experimental.directional_reference",
+           "experimental.halfspace_boundary", "experimental.plane_parallel",
+           "experimental.segment_reference"]
 
 
 @pytest.mark.parametrize("name", MODULES)
