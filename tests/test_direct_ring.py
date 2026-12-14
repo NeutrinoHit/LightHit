@@ -55,6 +55,20 @@ def test_string_search_equals_testing_every_om():
     assert a[0].sum() > 0
 
 
+@pytest.mark.xfail(raises=AssertionError, strict=True, reason="Height padding can overlap disjoint cone intervals")
+def test_string_search_returns_each_candidate_once():
+    from lighthit._ring_strings_numba import STRING_HEIGHT_CAPACITY, candidate_oms
+
+    # A horizontal cone band crosses this string both above and below the emitter.
+    kernel = kernel_with([[10., 0., 0.5]], [[0., 0., -1.]])
+    tables = ring_tables(kernel, RingConfig())
+    candidates = np.full(2, -1, dtype=np.int64)  # Room for both writes from one OM.
+    found = candidate_oms(point_m=np.zeros(3), direction=np.array([1., 0., 0.]),
+                          theta_min=0.05, theta_max=0.1, radius_m=tables.radius_m, tables=tables,
+                          candidates=candidates, heights=np.empty(STRING_HEIGHT_CAPACITY), r_cut_m=np.inf)
+    np.testing.assert_array_equal(candidates[:found], [0])
+
+
 def test_bins_hold_the_charge_and_chunks_do_not_change_it():
     kernel = kernel_with([[0., 0., 0.], [5., 0., 0.]], [[0., 0., -1.], [0., 0., -1.]])
     shower = lh.SyntheticShower.gaussian(lh.SourcePose([0., 0., -30.], [0., 0.1, 1.], 0.),

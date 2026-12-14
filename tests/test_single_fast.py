@@ -10,6 +10,25 @@ from lighthit.single import (spheroid_rule, single_scattering_rate,
 from lighthit.single_fast import single_scattering_path_rate
 
 
+def test_backward_photon_path_and_front():
+    radius_m = 20.0
+    path_m = 25.0
+    medium = synthetic_medium()
+    nodes, weights = spheroid_rule()
+    geometry = dict(radius_m=radius_m, cosine=-1.0, speed_m_per_ns=medium.speed_m_per_ns,
+                    scattering_per_m=medium.scattering_per_m, extinction_per_m=medium.extinction_per_m,
+                    g=medium.g, nodes=nodes, weights=weights)
+
+    # The photon reverses direction at a=(S-r)/2 and travels b=(S+r)/2 to the receiver.
+    b_m = (path_m + radius_m) / 2.0
+    phase_per_sr = (1.0 - medium.g) / (4.0 * np.pi * (1.0 + medium.g) ** 2)
+    attenuation = np.exp(-medium.extinction_per_m * path_m)
+    expected = (medium.scattering_per_m * medium.speed_m_per_ns * phase_per_sr * attenuation
+                / (b_m * (path_m + radius_m)))
+    assert single_scattering_path_rate(path_m=path_m, **geometry) == pytest.approx(expected, rel=1e-14)
+    assert single_scattering_path_rate(path_m=radius_m, **geometry) == 0.0
+
+
 @pytest.mark.parametrize("cosine", [None, -1.0, -0.3, 0.5, 0.9])
 def test_scalar_kernel_matches_public_rate(cosine):
     medium = synthetic_medium()
