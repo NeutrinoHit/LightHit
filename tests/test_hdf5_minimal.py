@@ -79,7 +79,7 @@ def _compound_message(reader, name):
     """Position and size of the datatype message of the dataset ``name`` in the root group."""
     from lighthit.hdf5_minimal import MESSAGE_DATATYPE
     entry = reader._group_links(reader.root)[name]
-    return reader._object_header(entry["header"]).one(MESSAGE_DATATYPE)
+    return reader._object_header(entry.header_address).one(MESSAGE_DATATYPE)
 
 
 def _recode_compound(raw, position, version):
@@ -133,3 +133,40 @@ def test_compound_datatype_versions_2_and_3(tmp_path, version):
     values = File(recoded).dataset("tracks")
     assert values.dtype == expected.dtype
     np.testing.assert_array_equal(values, expected)
+
+
+def test_a_chunk_stored_without_its_filters_is_read_as_stored(tmp_path):
+    """Bit i of the filter mask of a chunk marks the filter i of the pipeline as not applied:
+    two chunks of a gzip dataset written raw (mask 1), one deflated (mask 0)."""
+    path = tmp_path / "masked.h5"
+    expected = np.arange(15.0)
+    with h5py.File(path, "w", libver="earliest") as f:
+        dataset = f.create_dataset("x", shape=(15,), dtype="<f8", chunks=(5,), compression="gzip")
+        dataset.id.write_direct_chunk((0,), expected[:5].tobytes(), filter_mask=1)
+        dataset.id.write_direct_chunk((5,), __import__("zlib").compress(expected[5:10].tobytes()), filter_mask=0)
+        dataset.id.write_direct_chunk((10,), expected[10:].tobytes(), filter_mask=1)
+    with h5py.File(path, "r") as f:
+        np.testing.assert_array_equal(f["x"][()], expected)
+    np.testing.assert_array_equal(File(path).dataset("x"), expected)
+
+
+def test_a_dataset_is_not_a_group(stored):
+    path, _ = stored
+    reader = File(path)
+    with pytest.raises(KeyError, match="is not a group"):
+        reader.groups("event_0/energy")
+    with pytest.raises(KeyError, match="is not a group"):
+        reader.dataset("event_0/energy/x")
+
+
+def test_compact_datasets_of_more_than_one_dimension_are_read(tmp_path):
+    """Compact storage holds the data inside the header; shape and values come back."""
+    path = tmp_path / "compact.h5"
+    expected = np.arange(12.0).reshape(3, 4)
+    with h5py.File(path, "w", libver="earliest") as f:
+        plist = h5py.h5p.create(h5py.h5p.DATASET_CREATE)
+        plist.set_layout(h5py.h5d.COMPACT)
+        space = h5py.h5s.create_simple(expected.shape)
+        dataset = h5py.h5d.create(f.id, b"compact", h5py.h5t.IEEE_F64LE, space, plist)
+        dataset.write(h5py.h5s.ALL, h5py.h5s.ALL, expected)
+    np.testing.assert_array_equal(File(path).dataset("compact"), expected)
