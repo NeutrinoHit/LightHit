@@ -81,6 +81,15 @@ def test_photons_leaving_the_origin(degree):
     assert 4 * np.pi * radius**2 * current[0] == pytest.approx(1 - zero_weight, rel=1e-10)
 
 
+def test_default_degree_keeps_every_photon_off_the_origin():
+    """An even N leaves a zero mode, a term at the origin (0.94 % on the synthetic
+    medium at N = 128); the default must send every photon out: 4 pi r^2 F -> 1."""
+    modes = StationaryModes.build(synthetic_medium())
+    radius = 1e-6 * modes.lengths_m.min()
+    _, current = modes.scalar_current([radius])
+    assert 4 * np.pi * radius**2 * current[0] == pytest.approx(1.0, rel=1e-10)
+
+
 @pytest.mark.parametrize('degree', [127, 128, 255, 256])
 def test_zero_eigenvalue_is_separated(degree):
     """A zero eigenvalue lies far below the threshold of step 2, the others far above."""

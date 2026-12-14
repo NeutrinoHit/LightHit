@@ -258,7 +258,18 @@ def dense_angular_reference(medium: Medium, settings: SolverSettings, omega_per_
     r"""Full lab-frame dense solve from quadrature of the streaming operator.
 
     Only for small degrees: the cost is one dense solve per (k, k_hat) node
-    of size (degree+1)**2. The receiver expansion must fit in that space.
+    of size (N+1)**2. The basis keeps the degrees up to
+    \(N=\max(L, J)\), the scattering degree and the source degree, so
+    that every scattered degree and the receiver expansion fit in it; the
+    acceptance degree must not exceed \(L\), as in
+    :func:`~lighthit.angular.resolvent_rows`. Streaming above \(N\) is
+    truncated here, while the blocks carry it exactly by their free tail
+    ratios; to raise \(N\), pad ``source_moments`` with zeros. For a source
+    of degree 1 with \(L=4\), \(L_A=3\) (``test_directional.py``), the two
+    scattered orders differ from the blocks by 4 % and 20 % at \(N=1\)
+    (\(L_A=1\)), by \(1.4\cdot10^{-4}\) at \(N=4\),
+    \(2.5\cdot10^{-6}\) at 6, \(4.9\cdot10^{-8}\) at 8 and
+    \(1.0\cdot10^{-9}\) at 10 (largest difference over the largest value).
 
     With \(D_0=(\mu_t-i\omega/v)I+ik\,\hat k\cdot S\) and diagonal
     scattering matrix \(\Gamma\), solve \(G_0=D_0^{-1}M\),
@@ -279,19 +290,27 @@ def dense_angular_reference(medium: Medium, settings: SolverSettings, omega_per_
     inputs = _prepare_angular(settings=settings, source_moments=source_moments,
                               displacement_m=displacement_m, look_direction=look_direction,
                               alpha=alpha, acceptance_degree=acceptance_degree)
-    # 2. Integrate each Cartesian streaming matrix element.
-    operator = _direction_operator(inputs.source_degree, quadrature_order)
+    L = settings.scattering_degree
+    if inputs.acceptance_degree > L:
+        raise ValueError("acceptance_degree must not exceed scattering_degree")
+    basis_degree = max(L, inputs.source_degree)
+    # 2. Integrate each Cartesian streaming matrix element in the basis N = max(L, J).
+    operator = _direction_operator(basis_degree, quadrature_order)
     nodes, node_weights = spherical_quadrature(polar_order)
     # 3. Solve and contract in the lab frame for each node.
     return _integrate_dense(inputs=inputs, medium=medium, settings=settings,
                             omega_per_ns=omega_per_ns, operator=operator,
-                            nodes=nodes, node_weights=node_weights)
+                            nodes=nodes, node_weights=node_weights,
+                            basis_degree=basis_degree)
 
 
-def _integrate_dense(inputs, medium, settings, omega_per_ns, operator, nodes, node_weights):
+def _integrate_dense(inputs, medium, settings, omega_per_ns, operator, nodes, node_weights,
+                     basis_degree):
     k = inputs.k_per_m
-    degree, L_A = inputs.source_degree, inputs.acceptance_degree
-    moments = inputs.moments
+    degree, L_A = basis_degree, inputs.acceptance_degree
+    # The source has no moments above its own degree J.
+    moments = np.zeros((degree + 1) ** 2)
+    moments[:len(inputs.moments)] = inputs.moments
     d0 = medium.extinction_per_m - 1j * omega_per_ns / medium.speed_m_per_ns
     ell = np.concatenate([np.full(2 * l + 1, l) for l in range(degree + 1)])
     gamma = np.where(ell <= settings.scattering_degree,

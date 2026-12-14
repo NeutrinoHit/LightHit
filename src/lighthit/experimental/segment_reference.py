@@ -165,7 +165,8 @@ def directed_first_order(omega: ArrayLike, sources_m: ArrayLike, directions: Arr
     ``cos theta`` the turn angle there. The ``1/l**2`` spreading factor is the
     only singular feature. For an off-ray receiver, the quadrature is told
     where each ray's closest approach sits. A receiver within 1e-12 m of the
-    forward ray triggers ValueError because the on-ray integral diverges.
+    forward ray, its emission point included, triggers ValueError because
+    the on-ray integral diverges.
     The tail is cut 40 extinction lengths beyond the last closest approach.
 
     Sources and directions broadcast against each other, so one call can carry
@@ -190,7 +191,13 @@ def directed_first_order(omega: ArrayLike, sources_m: ArrayLike, directions: Arr
 
 
 def _directed_rays(*, sources_m, directions, detector_m):
-    """Project each displacement along the ray and reject a singular hit."""
+    """Project each displacement along the ray and reject a singular hit.
+
+    The distance to the forward half-ray is the impact parameter in front of
+    the source and the distance to the source behind it; at the emission
+    point itself, ``l = d`` and the integrand is ``1/d**2``, as divergent as
+    on the ray.
+    """
     starts = np.asarray(sources_m, float)
     rays = np.asarray(directions, float)
     single = starts.ndim == 1 and rays.ndim == 1
@@ -205,7 +212,8 @@ def _directed_rays(*, sources_m, directions, detector_m):
     along = np.einsum("ij,ij->i", relative, rays)
     impact = np.sqrt(np.maximum(np.einsum("ij,ij->i", relative, relative)
                                 - along ** 2, 0.0))
-    if np.any((impact < _ON_RAY_M) & (along > 0)):
+    to_half_ray = np.where(along > 0, impact, np.sqrt(np.einsum("ij,ij->i", relative, relative)))
+    if np.any(to_half_ray < _ON_RAY_M):
         raise ValueError("A receiver sits on an emission ray; the 1/l**2 "
                          "integrand is not integrable there")
     return _DirectedRays(starts_m=starts, unit_vectors=rays, detector_m=det,
@@ -368,7 +376,10 @@ def segment_ballistic_field(points_m: ArrayLike, segment: _ConeSegment,
     Returns ``(fluence, incoming_direction, arrival_time)``: the unscattered
     fluence at a point receiver, written as a field so that it can be
     scattered once more.
-    Points the cone never reaches get zero fluence. The emission root, the
+    Points the cone never reaches get zero fluence, and so does every point
+    when the cone is closed (``beta * phase_index <= 1``, no Cherenkov light;
+    there ``sin(theta_C) = 0`` would divide); the direction and time of an
+    unlit point are finite placeholders that carry no weight. The emission root, the
     flight distance, the incoming direction and the time all follow the exact
     straight segment. At transverse radius rho, the flight length is
     rho/sin(theta_C). Uniform azimuth contributes 1/(2π rho), and
@@ -387,6 +398,9 @@ def segment_ballistic_field(points_m: ArrayLike, segment: _ConeSegment,
     mu = geometry.cone_cosine
     sine = np.sqrt(max(1 - mu * mu, 0.0))
     relative = x - x0
+    if sine == 0.0:
+        unlit = np.zeros(len(x))
+        return BallisticField(unlit, np.zeros_like(x), unlit + geometry.start_time_ns)
     along = relative @ u
     impact = np.linalg.norm(relative - along[:, None] * u, axis=1)
     safe = np.maximum(impact, _MIN_RADIUS_M)
@@ -639,8 +653,9 @@ def ballistic_by_ray_counting(segment: _ConeSegment, detector_m: ArrayLike,
     part of the answer assumes it, and the returned ``edge_fraction`` says how
     close the accepted rays came to either sampling rim. If a window clips
     rays that would otherwise hit the sphere, the expected count is a lower
-    bound. A nonzero edge fraction also occurs at a physical segment endpoint,
-    where there is no emission beyond the rim to miss.
+    bound. A physical segment endpoint is not such a rim: there is no
+    emission beyond it to miss, so hits next to it are not counted as edge
+    hits.
 
     >>> segment = SegmentGeometry((0., 0., 0.), (0., 0., 1.), 2., 1., 2., 1.)
     >>> counted = ballistic_by_ray_counting(segment=segment, detector_m=[0., 0., -1.],
@@ -673,10 +688,12 @@ def ballistic_by_ray_counting(segment: _ConeSegment, detector_m: ArrayLike,
     scale = (geometry.photons_per_m * (high - low)
              * (azimuth_window / np.pi) / (np.pi * acceptance_radius_m ** 2))
     if np.any(hit):
+        # Distance to the nearer rim of the sampling interval, in units of
+        # half its length; an end at 0 or at the segment length is physical.
+        to_low = a[hit] - low if low > 0.0 else np.inf
+        to_high = high - a[hit] if high < geometry.length_m else np.inf
         edge = np.maximum(np.abs(offset[hit]) / azimuth_window,
-                          np.where((a[hit] - low) < (high - a[hit]),
-                                   1 - 2 * (a[hit] - low) / max(high - low, 1e-30),
-                                   1 - 2 * (high - a[hit]) / max(high - low, 1e-30)))
+                          1 - 2 * np.minimum(to_low, to_high) / max(high - low, 1e-30))
         edge_fraction = float(np.mean(edge > 0.9))
     else:
         edge_fraction = 0.0

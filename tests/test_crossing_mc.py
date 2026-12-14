@@ -69,3 +69,12 @@ def test_invalid_inputs_are_refused(kwargs):
     arguments.update(kwargs)
     with pytest.raises(ValueError):
         crossing_estimate(**arguments)
+
+
+def test_collision_cap_with_live_photons_is_refused():
+    """A history cut by the collision cap loses its later crossings; refuse rather than bias."""
+    with pytest.raises(RuntimeError, match="max_collisions"):
+        crossing_estimate(scattering_per_m=MEDIUM.scattering_per_m, g=MEDIUM.g,
+                          absorptions=[MEDIUM.absorption_per_m], radii_m=[20.0],
+                          photons_per_batch=100, batches=1, max_path_m=1200.0,
+                          max_collisions=2)
