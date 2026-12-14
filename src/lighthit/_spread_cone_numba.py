@@ -524,28 +524,32 @@ def sub_band_pair_bound(pair: Pair, piece: Piece, light_all: float, theta_low: f
 
     .. math::
         Q \le P\,\pi^2\rho^2\, \min\!\big(p_{max}(\gamma),\, p_{peak}\big)\,
-              w_0\, L_0(r), \qquad
-        \gamma = \max(|\alpha - \theta_c| - \rho,\ 0),
+              \big(w_0 + \max(w_2, 0)\big)\, L_0(r), \qquad
+        \gamma = \max(|\alpha - \theta_c| - \Delta/2 - \rho,\ 0),
 
-    :math:`\theta_c = (\theta_{low} + \theta_{high})/2` the middle of the band
-    and :math:`L_0 = \sum_k L_{0k}` the light of all sub-bands. The code takes
-    the angle to the farthest edge, :math:`|\alpha - \theta_c| + \Delta/2` with
-    :math:`\Delta = |\theta_{high} - \theta_{low}|`, and subtracts
-    :math:`\Delta/2` again, which is :math:`|\alpha - \theta_c|`.
+    :math:`\theta_c = (\theta_{low} + \theta_{high})/2` the middle of the band,
+    :math:`\Delta = |\theta_{high} - \theta_{low}|` its width and
+    :math:`L_0 = \sum_k L_{0k}` the light of all sub-bands. :math:`\gamma` is
+    the angle from the cap to the nearest cone of the band: every sub-band
+    cone lies between :math:`\theta_{low}` and :math:`\theta_{high}`, so for an
+    OM outside the band the nearest edge, not the middle, sets the largest
+    density. The angle to the middle cone would be an estimate, below the
+    charge near the band edges.
 
-    The term :math:`w_2 L_{2k}` of :func:`spread_pair_in_sub_bands` is left out:
-    :math:`w_2 = -w_0/\beta^2` is negative (:mod:`lighthit.direct_ring`) and
-    :math:`L_{2k}` is taken as non-negative, so :math:`w_0 L_{0k}` bounds the sum.
-    For an OM outside the band the cones of the nearer half lie up to
-    :math:`\Delta/2` closer to the cap than the middle one, so near the band
-    edges this is an estimate and no strict upper bound.
+    The term :math:`w_2 L_{2k}` of :func:`spread_pair_in_sub_bands` enters as
+    :math:`\max(w_2, 0)\,L_{0k}`: :math:`L_{2k}` is :math:`L_{0k}` with
+    :math:`1/n^2 \le 1` inside the same non-negative sum
+    (:func:`lighthit.direct_ring.sub_band_tables`), so
+    :math:`w_2 L_{2k} \le \max(w_2, 0)\,L_{0k}`. For the Frank-Tamm light
+    :math:`w_2 = -w_0/\beta^2 < 0` (:mod:`lighthit.direct_ring`) and the
+    term is zero.
 
     Parameters
     ----------
     pair : Pair
         The OM, :math:`r`, :math:`\alpha`, :math:`\rho` and the prefactor :math:`P`.
     piece : Piece
-        The point emitter (:math:`\kappa`, ``peak_density``, :math:`w_0`).
+        The point emitter (:math:`\kappa`, ``peak_density``, :math:`w_0`, :math:`w_2`).
     light_all : float
         :math:`L_0(r)`, the sum of the sub-bands in the last row of the table.
     theta_low, theta_high : float
@@ -569,11 +573,12 @@ def sub_band_pair_bound(pair: Pair, piece: Piece, light_all: float, theta_low: f
     >>> round(float(bound / (np.pi ** 2 * 0.02 ** 2 * 0.5 * 2.0 * 3.0)), 9)
     1.0
     """
-    far_edge_rad = max(max(theta_low, theta_high) - pair.alpha_rad, pair.alpha_rad - min(theta_low, theta_high), 0.0)
-    gamma = max(far_edge_rad - pair.rho_rad - 0.5 * abs(theta_high - theta_low), 0.0)
+    theta_c = 0.5 * (theta_low + theta_high)
+    gamma = max(abs(pair.alpha_rad - theta_c) - 0.5 * abs(theta_high - theta_low) - pair.rho_rad, 0.0)
     p_upper = min(vmf_normalisation(piece.kappa) * np.exp(-piece.kappa * (1.0 - np.cos(gamma))),
                   piece.peak_density)
-    return pair.prefactor * np.pi * np.pi * pair.rho_rad * pair.rho_rad * p_upper * piece.w0 * light_all
+    return (pair.prefactor * np.pi * np.pi * pair.rho_rad * pair.rho_rad * p_upper
+            * (piece.w0 + max(piece.w2, 0.0)) * light_all)
 
 
 @njit(cache=True, nogil=True, inline="always")

@@ -152,6 +152,16 @@ def test_pod_falls_back_to_scaled32_when_it_is_not_smaller():
     assert encoded.metadata['codec'] == 'scaled32' and encoded.basis is None
 
 
+def test_pod_of_complex_rows_falls_back_to_complex_double_precision():
+    """Below the single-precision round-off the coefficients of complex rows are complex128, not float64."""
+    u = np.linspace(0., 1., 40)
+    rows = np.outer(np.linspace(1., 2., 30), np.exp(-3. * u) * np.exp(2j * u))
+    encoded = compact.encode([rows], 1, codec='pod', kind='field', tolerance=1e-12)
+    assert encoded.metadata['codec'] == 'pod' and encoded.metadata['dtype'] == 'complex128'
+    back = compact.decode_rows(encoded, 0, shape=rows.shape, axis=1)
+    np.testing.assert_allclose(back, rows, rtol=0, atol=1e-12 * np.abs(rows).max())
+
+
 def test_tolerance_below_round_off_is_refused():
     rows = np.random.default_rng(1).normal(size=(50, 8))
     with pytest.raises(ValueError, match='representable'):

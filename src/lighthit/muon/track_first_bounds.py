@@ -96,6 +96,10 @@ Order 1 of one photon direction (*pencil*) :math:`\hat s_0` at distance
        q \le \frac{A_{OM} A_{max}}{\pi a^2}\, 4\pi a^2\, \Phi_{max}
          = 4 A_{OM} A_{max} \Phi_{max} .
 
+   A point OM (:math:`a = 0`) sees the fluence itself,
+   :math:`q \le A_{OM} A_{max} \Phi_{max}`, and takes the factor 1
+   (:func:`receiver_surface_factor`).
+
    :math:`\Phi_{max}` is bounded at the distance :math:`r = r_{min} - a`
    of the nearest point of the glass, with the angles widened by the cap
    :math:`\arcsin(a/r_{min})` seen from the piece. The PMT of a real OM
@@ -187,17 +191,19 @@ from ..sources import SpectralLightElements
 if TYPE_CHECKING:
     from ..transport import TransportKernel
 
-__all__ = ["SegmentBounds", "PieceGeometry", "ConeSeparation", "RECEIVER_AREA_FACTOR", "CONE_CROSSING_RAD", "ANTIPODAL_SERIES_RAD", "BOUND_ROUNDOFF",
+__all__ = ["SegmentBounds", "PieceGeometry", "ConeSeparation", "RECEIVER_AREA_FACTOR", "CONE_CROSSING_RAD", "DELTA_ROUNDOFF_RAD", "ANTIPODAL_SERIES_RAD", "BOUND_ROUNDOFF",
            "LINE_BOUND_ROUNDOFF", "CONVOLUTION_RECTANGLES", "acceptance_upper",
            "hg_angle_integral_over_sine_upper", "yukawa_convolution_upper",
            "yukawa_convolution_elementary_upper", "first_scattering_segment_bounds",
            "infinite_track_first_scattering_bounds", "combined_first_scattering_segment_bounds",
-           "checked_receiver", "checked_area_m2", "piece_geometry", "photons_at_nodes", "round_up", "cone_separation",
+           "receiver_surface_factor", "checked_receiver", "checked_area_m2", "piece_geometry", "photons_at_nodes", "round_up", "cone_separation",
            "ray_response", "ray_metadata", "line_response"]
 
 #: The factor 4 of :math:`4 A_{OM}` (step 1), derived in the Method: at most
 #: :math:`4\pi a^2 \Phi_{max}` photons enter the glass, against :math:`\pi a^2`
-#: in the probability of detection.
+#: in the probability of detection. A point OM (:math:`a = 0`) takes the
+#: factor 1: its charge is :math:`A_{OM}\int A\,d\Phi \le A_{OM} A_{max}
+#: \Phi_{max}` (:func:`receiver_surface_factor`).
 RECEIVER_AREA_FACTOR = 4.
 
 #: Smallest angle :math:`\delta` between the cone and the directions to the
@@ -210,10 +216,25 @@ RECEIVER_AREA_FACTOR = 4.
 #: 1400\,\epsilon\pi` this is :math:`f/700`; below it the computed
 #: :math:`\delta` has no correct digit. The value sets the angle where the
 #: finite-ray bound is replaced by ``inf`` (and the infinite-line bound
-#: takes over); near it the roundoff of :math:`\delta` exceeds the margin
-#: :data:`BOUND_ROUNDOFF`, which is listed in ``docs/muon-primary.md``,
-#: "Numbers to measure".
+#: takes over). Near it this relative error is far above the margin
+#: :data:`BOUND_ROUNDOFF`, so the bound does not rely on that margin for
+#: :math:`\delta`: it is evaluated at :math:`\delta` less its absolute
+#: roundoff, :data:`DELTA_ROUNDOFF_RAD`.
 CONE_CROSSING_RAD = 1e-12
+
+#: Absolute roundoff of the computed :math:`\delta`, rad (step 2):
+#: :math:`8\epsilon\pi`. Error balance: :math:`\delta` comes from four
+#: angles in :math:`[0, \pi]` (two ``arctan2``, ``arccos``, ``arcsin``), each
+#: within one ulp, at most :math:`2\epsilon \le \epsilon\pi`, and three
+#: differences, each rounded by half an ulp of a value up to :math:`\pi`,
+#: at most :math:`\epsilon\pi/2`: together :math:`5.5\,\epsilon\pi`, below
+#: :math:`8\epsilon\pi = 5.6\times 10^{-15}`. The finite-ray bound decreases
+#: with :math:`\delta`, so evaluated at :math:`\delta -` this angle it holds
+#: for every true angle the computed one may stand for. The roundoff of the
+#: positions that give :math:`\rho` and :math:`z_\pm` is not included: it
+#: moves the angles by about :math:`\epsilon(|\mathbf{p}| + |\mathbf{s}|)/r_{min}`,
+#: below this angle while :math:`|\mathbf{p}| + |\mathbf{s}| \le 8\pi r_{min}`.
+DELTA_ROUNDOFF_RAD = 8 * np.finfo(float).eps * np.pi
 
 #: Angle :math:`x = \pi - \theta` below which :math:`x/\sin\theta` is taken
 #: from its series :math:`1 + x^2/6 + 7x^4/360`, rad (step 2a). Error
@@ -535,6 +556,32 @@ class ConeSeparation:
     delta: np.ndarray
 
 
+def receiver_surface_factor(glass_radius_m: float) -> float:
+    r"""The factor of :math:`A_{OM}` in the bounds: :data:`RECEIVER_AREA_FACTOR` for a glass, 1 for a point OM (step 1).
+
+    A glass of radius :math:`a > 0` takes in at most :math:`4\pi a^2
+    \Phi_{max}` photons against the :math:`\pi a^2` of the detection
+    probability (Method, step 1). A point OM sees the fluence directly,
+    :math:`q = A_{OM}\int A\,d\Phi \le A_{OM} A_{max}\Phi_{max}`, so the
+    factor 4 would make its bound 4 times looser than recorded.
+
+    Parameters
+    ----------
+    glass_radius_m : float
+        :math:`a`, m.
+
+    Returns
+    -------
+    float
+
+    Example
+    -------
+    >>> receiver_surface_factor(0.216), receiver_surface_factor(0.0)
+    (4.0, 1.0)
+    """
+    return RECEIVER_AREA_FACTOR if glass_radius_m > 0 else 1.
+
+
 def checked_receiver(receiver_m: np.ndarray, message: str) -> np.ndarray:
     """The OM centre as a float array of shape (3,), or a ``ValueError`` with ``message``.
 
@@ -759,9 +806,13 @@ def ray_response(separation: ConeSeparation, *, glass_distance_m: np.ndarray, ta
         \qquad d_{min} = r\sin\min(\delta, \pi/2),
 
     with :math:`1 - \cos\delta = 2\sin^2(\delta/2)` and
-    :math:`p(\cos\delta) = (1 - g^2)/(4\pi(1 + g^2 - 2g\cos\delta)^{3/2})`.
-    A node that does not emit gives 0; one with :math:`\delta \le`
-    :data:`CONE_CROSSING_RAD` or :math:`r = 0` gives ``inf``.
+    :math:`p(\cos\delta) = (1 - g^2)/(4\pi(1 + g^2 - 2g\cos\delta)^{3/2})`,
+    at :math:`\delta` less its roundoff :data:`DELTA_ROUNDOFF_RAD` (the
+    bound decreases with :math:`\delta`). A node that does not emit gives 0;
+    one with :math:`\delta \le` :data:`CONE_CROSSING_RAD` or :math:`r = 0`
+    gives ``inf``. Where :math:`\mu_t = 0` the second form is no bound
+    (division by zero) and the first one alone is taken; it is 0 where
+    :math:`\mu_s = 0`.
 
     Parameters
     ----------
@@ -790,7 +841,8 @@ def ray_response(separation: ConeSeparation, *, glass_distance_m: np.ndarray, ta
     >>> response.tolist()
     [[0.0], [inf]]
     """
-    delta = separation.delta
+    # the smallest true angle the computed delta may stand for
+    delta = np.maximum(separation.delta - DELTA_ROUNDOFF_RAD, 0.)
     emitting = separation.emitting
     distance_to_glass_m = glass_distance_m[:, None]
     d_min_m = distance_to_glass_m * np.sin(np.minimum(delta, np.pi / 2))
@@ -801,11 +853,13 @@ def ray_response(separation: ConeSeparation, *, glass_distance_m: np.ndarray, ta
     safe_r_m = np.maximum(distance_to_glass_m, np.finfo(float).tiny)
     mu_t = tables["mut"][None, :]
 
-    # 2b. mu_s p(cos delta) e^{-mu_t r} / (mu_t (1 - cos delta) d_min^2), 1 - cos delta = 2 sin^2(delta/2)
+    # 2b. mu_s p(cos delta) e^{-mu_t r} / (mu_t (1 - cos delta) d_min^2), 1 - cos delta = 2 sin^2(delta/2);
+    # no bound (inf) where mu_t = 0
     one_minus_cos_delta = np.where(known, 2 * np.sin(delta / 2) ** 2, 1.)
     phase_at_delta = (1 - g * g) / (4 * np.pi * (1 + g * g - 2 * g * np.cos(delta)) ** 1.5)
-    path_factor = np.exp(-mu_t * safe_r_m) / (mu_t * one_minus_cos_delta * safe_d_min_m ** 2)
-    pencil_bound = tables["mus"][None, :] * phase_at_delta * path_factor
+    safe_mu_t = np.where(mu_t > 0, mu_t, 1.)
+    path_factor = np.exp(-mu_t * safe_r_m) / (safe_mu_t * one_minus_cos_delta * safe_d_min_m ** 2)
+    pencil_bound = np.where(mu_t > 0, tables["mus"][None, :] * phase_at_delta * path_factor, np.inf)
     # 2a. mu_s e^{-mu_t r}/r H(delta); the smaller of the two
     angular = hg_angle_integral_over_sine_upper(np.where(known, delta, 1.), g)
     angle_bound = tables["mus"][None, :] * np.exp(-mu_t * safe_r_m) / safe_r_m * angular
@@ -834,12 +888,13 @@ def ray_metadata(*, acceptance_max: float, tables: dict, glass_radius_m: float, 
 
     Notes
     -----
-    ``receiver_surface_factor`` is 4 for a glass of positive radius and 1
-    for a point OM, but the bound multiplies the area by 4 for both.
+    ``receiver_surface_factor`` is the factor the bound applies to the
+    area (:func:`receiver_surface_factor`): 4 for a glass of positive
+    radius, 1 for a point OM.
     """
     return dict(
         acceptance_upper=acceptance_max, spectral_nodes=len(tables["wavelength_nm"]),
-        receiver_radius_m=glass_radius_m, receiver_surface_factor=4. if glass_radius_m else 1.,
+        receiver_radius_m=glass_radius_m, receiver_surface_factor=receiver_surface_factor(glass_radius_m),
         angular_integral_bound="HG sine-half-angle concavity chord; monotone pencil response",
         bound_scope="all-time q1 for supplied positive spectral quadrature",
         continuum_spectral_error_included=False, phase_function="HG",
@@ -881,8 +936,8 @@ def first_scattering_segment_bounds(kernel: TransportKernel, elements: SpectralL
     Notes
     -----
     Needs :math:`0 \le g < 1` (step 2a). For :math:`\mu_t = 0` in a band the
-    expression is 0/0 and the bound is NaN; the combined bound replaces it by
-    ``inf`` (:func:`combined_first_scattering_segment_bounds`).
+    second form is no bound and the first one is taken
+    (:func:`ray_response`); a band without scattering gives 0.
 
     Example
     -------
@@ -906,12 +961,12 @@ def first_scattering_segment_bounds(kernel: TransportKernel, elements: SpectralL
         raise ValueError("phase bound currently requires HG 0<=g<1")
     receiver = checked_receiver(receiver_m, "finite receiver required")
 
-    # 1. optics, A_max, the area 4 A_OM
+    # 1. optics, A_max, the area 4 A_OM (A_OM for a point OM)
     tables = spectral_tables(kernel)
     acceptance_max = acceptance_upper(np.asarray(kernel.acceptance()["alpha"]))
     area_m2 = checked_area_m2(kernel, effective_area_m2, "nonnegative finite detector area required")
-    area_m2 *= RECEIVER_AREA_FACTOR
     glass_radius_m = kernel.receiver_contract()["radius_m"]
+    area_m2 *= receiver_surface_factor(glass_radius_m)
 
     # 2. geometry, the angle delta between the cone and the glass, r = r_min - a
     geometry = piece_geometry(elements, receiver)
@@ -1065,7 +1120,7 @@ def infinite_track_first_scattering_bounds(kernel: TransportKernel, elements: Sp
     acceptance_max = acceptance_upper(np.asarray(kernel.acceptance()["alpha"], float))
     phase_max = (1 + abs(g)) / (4 * np.pi * (1 - abs(g)) ** 2)
     glass_radius_m = kernel.receiver_contract()["radius_m"]
-    area_m2 *= RECEIVER_AREA_FACTOR
+    area_m2 *= receiver_surface_factor(glass_radius_m)
 
     # 3. the response of every piece and node, and the sum over the nodes
     geometry = piece_geometry(elements, receiver)
@@ -1080,7 +1135,7 @@ def infinite_track_first_scattering_bounds(kernel: TransportKernel, elements: Sp
     bounds[positive] = round_up(bounds[positive], LINE_BOUND_ROUNDOFF)
     return SegmentBounds(bounds_pe=bounds, metadata=dict(
         bound_scope="all-time q1 for supplied positive spectral quadrature",
-        receiver_radius_m=glass_radius_m, receiver_surface_factor=4. if glass_radius_m else 1.,
+        receiver_radius_m=glass_radius_m, receiver_surface_factor=receiver_surface_factor(glass_radius_m),
         continuum_spectral_error_included=False, infinite_uniform_track_extension=True,
         convolution_method=convolution_method,
         convolution_left_rectangles=int(quadrature_nodes) if convolution_method == "left-rectangle" else None,
@@ -1116,11 +1171,6 @@ def combined_first_scattering_segment_bounds(kernel: TransportKernel, elements: 
         Bounds in pe; the metadata keep those of both bounds (``ray``,
         ``infinite_line``) and ``line_tighter_pieces``.
 
-    Notes
-    -----
-    In a band with :math:`\mu_t = 0` the finite-ray formula gives 0/0; such
-    a NaN is no bound and is replaced by ``inf`` before the minimum.
-
     Example
     -------
     A piece through the cone has no finite-ray bound, but a finite one from the line:
@@ -1134,9 +1184,8 @@ def combined_first_scattering_segment_bounds(kernel: TransportKernel, elements: 
     >>> bool(np.isfinite(result.bounds_pe[0])), result.metadata["line_tighter_pieces"]
     (True, 1)
     """
-    with np.errstate(divide="ignore", invalid="ignore"):
-        ray = first_scattering_segment_bounds(kernel, elements, receiver_m, effective_area_m2=effective_area_m2)
-    ray_pe = np.where(np.isnan(ray.bounds_pe), np.inf, ray.bounds_pe)
+    ray = first_scattering_segment_bounds(kernel, elements, receiver_m, effective_area_m2=effective_area_m2)
+    ray_pe = ray.bounds_pe
     line = infinite_track_first_scattering_bounds(
         kernel, elements, receiver_m, effective_area_m2=effective_area_m2,
         quadrature_nodes=quadrature_nodes, convolution_method=convolution_method)

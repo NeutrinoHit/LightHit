@@ -105,3 +105,31 @@ def test_row_inputs_are_checked():
     for bad in (0,True,1.5):
         with pytest.raises(ValueError):
             check_workers(bad)
+
+
+def test_earliest_glass_arrival_is_the_minimum_over_the_track_and_the_group_indices():
+    """tau_min = min over u and n_g of -u/v + (sqrt(rho^2 + u^2) - R) n_g/c, by brute force."""
+    from lighthit.constants import C_VACUUM_M_PER_NS as c
+    from lighthit.examples.glass_tables import example_glass_kernel
+    from lighthit.muon.track_first_primitive import earliest_glass_arrival_ns
+    kernel=example_glass_kernel([[3.,0.,0.]])
+    radius=kernel.receiver_contract()['radius_m']
+    u=np.linspace(-5.,5.,200001)
+    for rho in (.25,.5,3.):
+        brute=min(float(np.min(-u/c+(np.hypot(rho,u)-radius)*n/c)) for n in kernel.medium.group_index)
+        # the grid in u (step 5e-5 m) finds the minimum to about 1e-9 ns, from above
+        tau_min=earliest_glass_arrival_ns(kernel,rho_m=rho,speed_m_per_ns=c)
+        assert brute-1e-8<=tau_min<=brute
+
+
+def test_a_time_grid_that_starts_after_the_glass_front_is_refused():
+    """At rho = 0.25 m light reaches the glass before tau = 0 (39 % of the charge of a 1 m track with the
+    example optics); a grid from tau = 0 would leave it in no bin, so the builder refuses it."""
+    from lighthit.constants import C_VACUUM_M_PER_NS as c
+    from lighthit.examples.glass_tables import example_glass_kernel
+    from lighthit.muon.track_first_primitive import build_track_first_rows,earliest_glass_arrival_ns
+    kernel=example_glass_kernel([[.25,0.,0.]])
+    assert earliest_glass_arrival_ns(kernel,rho_m=.25,speed_m_per_ns=c)<0
+    with pytest.raises(ValueError,match='earliest arrival at the glass'):
+        build_track_first_rows(kernel,rho_m=.25,orientations=[[-1.,0.,0.]],beta=1.,speed_m_per_ns=c,
+                               u_edges_m=[-.5,0.,.5],tau_edges_ns=np.arange(0.,41.,.25))

@@ -125,10 +125,9 @@ The kernel functions of each step are in :mod:`lighthit._direct_ring_numba`
 8. **Bounds** (``sharp_pair``, ``spread_pair``, ``reach_of_spread_step``).
    A pair is skipped when a bound of its charge is below
    ``pair_tolerance_pe``; the skipped bounds are summed per OM. The bound is
-   strict for sharp steps and for the narrow spread
-   (``test_the_bound_of_a_pair_is_above_its_charge``); for a wide spread it
-   is an estimate, in the sub-bands near the edges of the cone band
-   (``spread_pair_in_sub_bands``). A spread step tests only OMs within the
+   strict for sharp steps, the narrow spread and the wide spread, where it
+   takes the cone of the band nearest to the cap (``sub_band_pair_bound``,
+   ``test_the_bound_of_a_pair_is_above_its_charge``). A spread step tests only OMs within the
    distance beyond which no pair can reach the tolerance.
 9. **Chunks** (``order0``). The steps are cut into ``chunks`` fixed parts
    summed in order: the result does not depend on the number of threads.

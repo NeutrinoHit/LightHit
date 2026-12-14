@@ -705,14 +705,23 @@ def test_time_cdf_rows_are_the_rows_of_the_cells_that_the_window_test_keeps():
     assert not late.any()
 
 
-@pytest.mark.xfail(strict=True, reason="cdf_at_edge compares only the end nodes of a window: a profile that "
-                                       "returns to its value inside the window is read as constant")
 def test_cdf_at_edge_of_a_window_over_a_profile_that_returns_to_its_end_value_is_the_window_mean():
-    """Suspected defect: the shortcut ``cdf[k_lo] == cdf[k_hi + 1]`` returns 0 where the mean is 0.88."""
+    """Every node of the window is compared: a profile that returns to its end value is not constant.
+
+    Comparing only the end nodes ``cdf[k_lo] == cdf[k_hi + 1]`` returned 0 here, where the mean is 0.88.
+    """
     from lighthit._receiver_first_lookup import cdf_at_edge
     cdf = np.array([0.0, 1.0, 1.0, 1.0, 1.0, 0.0])
+    maximum = 5.0
+    # I_k / w at the nodes, summed panel by panel from the formula of the module docstring
+    u = np.linspace(0.0, maximum, len(cdf))
+    step = u[1] - u[0]
+    panels = (cdf[:-1] * (np.sinh(u[1:]) - np.sinh(u[:-1]))
+              + np.diff(cdf) / step * (step * np.sinh(u[1:]) - np.cosh(u[1:]) + np.cosh(u[:-1])))
+    integral = np.concatenate([[0.0], np.cumsum(panels)])
     lo, hi = 1.0, 1.0 + np.sinh(4.5)
-    kwargs = dict(front=1.0, width=1.0, maximum=5.0, cdf=cdf)
+    kwargs = dict(front=1.0, width=1.0, maximum=maximum, cdf=cdf)
     mean = local_cdf_average(lo=lo, hi=hi, **kwargs)
-    value = cdf_at_edge(time=(lo + hi) / 2, clock=0.0, spread=hi - lo, integral=np.zeros(6), **kwargs)
+    value = cdf_at_edge(time=(lo + hi) / 2, clock=0.0, spread=hi - lo, integral=integral, **kwargs)
+    assert mean == pytest.approx(0.881, abs=1e-3)
     assert value == pytest.approx(mean, rel=1e-9)

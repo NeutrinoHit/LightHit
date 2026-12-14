@@ -757,10 +757,10 @@ def cdf_at_edge(time: float, clock: float, spread: float, front: float, width: f
     (module docstring) and the last term the constant profile after
     :math:`u_{max}`; ``integral`` stores :math:`I_k/w`. A window that covers at
     most three panels is averaged directly (:func:`local_cdf_average`). A
-    window whose two end nodes carry the same value gives that value; this
-    shortcut is exact for a profile that only rises, and a profile of fields
-    or moments of opposite sign that returns to its value inside the window
-    is not read exactly there (``tests/test_order1.py`` does not cover it).
+    window whose nodes all carry the same value gives that value. Every node
+    of the window is compared, not only the two ends: a profile of fields or
+    moments of opposite sign can leave its end value and return to it inside
+    the window, and its mean there differs from the end value.
 
     Parameters
     ----------
@@ -801,7 +801,15 @@ def cdf_at_edge(time: float, clock: float, spread: float, front: float, width: f
     upper = math.asinh(max(0., hi - front) / width)
     k_lo = min(int(min(lower, maximum) / step), len(cdf) - 2)
     k_hi = min(int(min(upper, maximum) / step), len(cdf) - 2)
-    if cdf[k_lo] == cdf[k_hi + 1]:
+    # a profile equal at every node of the window is constant there; comparing
+    # only the two end nodes would read a profile that leaves and returns to
+    # its value inside the window as constant
+    constant = True
+    for k in range(k_lo + 1, k_hi + 2):
+        if cdf[k] != cdf[k_lo]:
+            constant = False
+            break
+    if constant:
         return cdf[k_lo]
     if k_hi - k_lo <= 2:
         return local_cdf_average(lo=lo, hi=hi, front=front, width=width, maximum=maximum, cdf=cdf)

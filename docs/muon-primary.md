@@ -184,7 +184,8 @@ in charge: within 3.8e-3 on the four (OM, piece) pairs above 4 pe, and from
 
 The tolerances of roundoff are derived in the docstrings of their constants
 (`JOIN_ROUNDOFF`, `BETA_CONSISTENCY_RTOL`, `SOURCE_RANGE_ROUNDOFF`,
-`BOUND_ROUNDOFF`, `LINE_BOUND_ROUNDOFF`, `ANTIPODAL_SERIES_RAD`). The numbers
+`BOUND_ROUNDOFF`, `LINE_BOUND_ROUNDOFF`, `ANTIPODAL_SERIES_RAD`,
+`DELTA_ROUNDOFF_RAD`). The numbers
 below need a measurement or a scan; each keeps its value until it is done,
 and a new value is taken only if the golden cases stay bit for bit.
 
@@ -197,6 +198,6 @@ and a new value is taken only if the golden cases stay bit for bit.
 | `PRIMARY_SPECTRAL_ORDER` = 2 | `optics_contract.py` | order 1 of the pieces of the golden muons with orders 2, 3 and 4 against order 8 (`order1_integrals` with `primary_spectral_quadrature(order=p)`) |
 | `CONVOLUTION_RECTANGLES` = 32 | `track_first_bounds.py` | the left-rectangle bound over `N` against the elementary bound (the default) on the pieces of the golden muons |
 | `CANDIDATE_RADII`, `CANDIDATE_AZIMUTHS` | `track_first_atlas.py` | condition number of `M` over sets of radii and azimuth counts; a new set needs a new atlas |
-| `CONE_CROSSING_RAD` = 1e-12 | `track_first_bounds.py` | the smallest `delta` of the pieces of the golden muons; near the threshold the roundoff of `delta`, `2 f eps pi / delta`, exceeds `BOUND_ROUNDOFF` |
+| `CONE_CROSSING_RAD` = 1e-12 | `track_first_bounds.py` | the smallest `delta` of the pieces of the golden muons; the bound is strict above it, since it takes `delta` less its roundoff `DELTA_ROUNDOFF_RAD` |
 
 Classes and calls of the modules: [diagrams/muon.md](diagrams/muon.md).
