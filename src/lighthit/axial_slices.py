@@ -12,8 +12,9 @@ rms against 0.06-0.07 m across it. The cloud-in-cell lattice of
 dimensions; the basis here puts the light on slices of the axis 0.25 m apart
 and on five points per slice. Against the 0.12 m lattice the basis reached
 order :math:`\ge 2` L1 0.81 % and total L1 0.18 % on a 100 GeV electron, and
-on a new pose it took 46.6 s against 336.0 s
-(``experiments/ideas/shower-basis-study.toml``).
+for a shower placed at a new position and direction in the detector it took
+46.6 s against 336.0 s (``experiments/ideas/shower-basis-study.toml``,
+case ``pose``).
 
 The source is
 
@@ -42,12 +43,12 @@ symbol                                 name in the code            meaning, unit
 :math:`h`                              ``cell_m``                  slice spacing, m
 :math:`z_0`                            ``z_origin_m``              :math:`z` of slice 0, m
 :math:`z_r = z_0 + r h`                ``z_centres_m``             slice :math:`r`, m
-:math:`w_r(z)`                         ``weights``                 axial Lagrange weight of slice :math:`r`
+:math:`w_r(z)`                         ``axial_weights``           axial Lagrange weight of slice :math:`r`
 :math:`\Delta t`                       ``time_step_ns``            tick of the time lattice, ns
 :math:`t_{ref}`                        ``reference_ns``            time of tick 0, ns
-:math:`u_k(t)`                         ``weights``                 time weight of tick :math:`k`
+:math:`u_k(t)`                         ``tick_weights``            time weight of tick :math:`k`
 :math:`\kappa`                         ``axial_clock_ns_per_m``    slope of the travelling clock, ns/m
-:math:`s`                              ``stencil_m``               arm of the stencil, m
+:math:`a`                              ``stencil_m``               arm of the stencil, m
 :math:`\rho_{thin}`                    ``stencil_threshold_m``     a slice within it keeps one point, m
 :math:`A_{p,\ell m}(\omega)`           ``channels``                channel of point :math:`p`
 =====================================  ==========================  ================================================
@@ -57,11 +58,12 @@ Method
 The coefficients are moments of the chord points,
 
 .. math::
-    A_{r,\ell m}^{(j)}(\omega) = \sum_i Q_i \sum_q w_q\, P_\ell(\mu_i)\, Y_{\ell m}(\hat u'_i)\,
+    A_{r,\ell m}^{(f,j)}(\omega) = \sum_i Q^{(f)}_i \sum_q w_q\, P_\ell(\mu_i)\, Y_{\ell m}(\hat u'_i)\,
         w_r(z_i(s_q))\, f_j(\mathbf x_i(s_q))\, e^{i\omega (t_i(s_q) - t_{ref})},
 
-with :math:`f_j = 1, x, y, x^2, y^2`; then the stencil turns the five moments
-:math:`j` of a slice into the channels of its five points.
+with :math:`f_j = 1, x, y, x^2, y^2`, for every field :math:`f`; then the
+stencil turns the five moments :math:`j` of a slice into the channels of its
+five points.
 
 1. **Frame** (:class:`lighthit.axial_source.AxisFrame`): centre and principal
    axis of the light, or of ``geometry_reference``
@@ -161,13 +163,15 @@ from .transverse_stencil import (CENTRES, MOMENTS_COLLAPSE, MOMENTS_STENCIL, Sli
                                  translate_moments, transverse_moment_factors)
 
 if TYPE_CHECKING:
+    from .axial_fast import HarmonicLayout
     from .axial_source import AxisCoordinates
     from .g4_source import LightElements
+    from .slice_channels import ChannelDeposit
 
-__all__ = ["AlignedFields", "LagrangeWeights", "RowSelection", "TimeLattice", "TimeRows",
-           "align_to_geometry_reference", "axial_origin", "compile_axial_slices",
-           "lagrange_weights", "point_channels", "select_rows", "slice_tick_links", "time_lattice",
-           "time_rows", "travelling_carrier"]
+__all__ = ["AlignedFields", "ChordLinks", "LagrangeWeights", "RowSelection", "TimeLattice",
+           "TimeRows", "align_to_geometry_reference", "axial_origin", "chord_order",
+           "chord_point_factors", "compile_axial_slices", "lagrange_weights", "point_channels",
+           "select_rows", "slice_tick_links", "time_lattice", "time_rows", "travelling_carrier"]
 
 #: Kinds of time deposit and the ticks each uses.
 TIME_TICKS = {"nearest": 1, "linear": 2, "cubic": 4}
@@ -179,9 +183,14 @@ AXIAL_SLICES = {1: 2, 3: 4}
 TRANSVERSE = ("collapse", "stencil")
 
 #: A chord is integrated by its midpoint (``element_order="auto"``) when it
-#: is shorter than this fraction of the slice spacing; then the error of the
-#: midpoint rule, of second order in the chord, stays far below that of the
-#: axial weights (second or fourth order in the spacing).
+#: is at most this fraction of the slice spacing :math:`h`. The error of the
+#: midpoint rule is :math:`\ell^2 K''/24` for a chord of length :math:`\ell`;
+#: that of the linear axial weights is :math:`h^2 K''/8`, so at
+#: :math:`\ell = 0.1 h` the midpoint error is 1/300 of it. Against the cubic
+#: weights (:math:`3 h^4 K^{(4)}/128`) the comparison depends on the scale
+#: :math:`\lambda` of the kernel: the midpoint error is the smaller while
+#: :math:`\lambda` is below about :math:`7.5 h`. The value 0.1 itself is a
+#: choice; no measurement of it is recorded (open).
 MIDPOINT_CHORD_FRACTION = 0.1
 
 #: Chord nodes of ``element_order="auto"`` for longer chords: the two-point
@@ -190,7 +199,10 @@ LONG_CHORD_ORDER = 2
 
 #: Largest dense key space (slices times ticks) of :func:`time_rows`: above
 #: it, or above 8 keys per link, the keys are sorted instead
-#: (:func:`numpy.unique`). :math:`2^{28}` booleans are 268 MB.
+#: (:func:`numpy.unique`). The dense path holds a boolean occupancy array and
+#: an int64 prefix sum, :math:`2^{28} \times (1 + 8)` bytes = 2.4 GB at the
+#: largest key space. The values :math:`2^{28}` and 8 are choices; no
+#: measurement of them is recorded (open).
 DENSE_KEYS = 1 << 28
 DENSE_KEYS_PER_LINK = 8
 
@@ -208,10 +220,15 @@ DIRECTION_ROUNDOFF = 1e-14
 
 def _check_settings(*, cell_m: float, time_step_ns: float, stencil_m: float,
                     stencil_threshold_m: float, axial_order: int, time_deposit: str,
-                    transverse: str, stencil_center: str) -> None:
-    """Refuse settings outside their ranges."""
-    if not (cell_m > 0 and time_step_ns > 0 and stencil_m > 0 and stencil_threshold_m >= 0):
-        raise ValueError("cell_m, time_step_ns and stencil_m must be positive")
+                    transverse: str, stencil_center: str, channel_dtype: np.dtype,
+                    axial_clock_ns_per_m: float, geometry_reference_used: bool) -> None:
+    """Refuse settings of :func:`compile_axial_slices` outside their ranges."""
+    for name, value in (("cell_m", cell_m), ("time_step_ns", time_step_ns),
+                        ("stencil_m", stencil_m)):
+        if not value > 0:
+            raise ValueError(f"{name} must be positive, got {value}")
+    if not stencil_threshold_m >= 0:
+        raise ValueError(f"stencil_threshold_m must be >= 0, got {stencil_threshold_m}")
     if axial_order not in AXIAL_SLICES:
         raise ValueError("axial_order must be 1 or 3")
     if time_deposit not in TIME_TICKS:
@@ -220,6 +237,64 @@ def _check_settings(*, cell_m: float, time_step_ns: float, stencil_m: float,
         raise ValueError("transverse must be 'collapse' or 'stencil'")
     if stencil_center not in CENTRES:
         raise ValueError("stencil_center must be 'axis' or 'centroid'")
+    if channel_dtype not in (np.dtype(np.complex64), np.dtype(np.complex128)):
+        raise ValueError("channel_dtype must be complex64 or complex128")
+    if not np.isfinite(axial_clock_ns_per_m):
+        raise ValueError("axial_clock_ns_per_m must be finite")
+    if geometry_reference_used and (stencil_center != "centroid" or transverse != "stencil"):
+        raise ValueError("geometry_reference requires stencil_center='centroid' "
+                         "and transverse='stencil'")
+
+
+#: The chords, times and identifiers a field must share with the geometry reference.
+GEOMETRY_NAMES = ("start_m", "direction", "length_m", "start_ns", "end_ns", "uid")
+
+
+def _has_unique_integer_rows(row_index: np.ndarray, count: int) -> bool:
+    """Whether ``row_index`` is ``count`` distinct integers."""
+    rows = np.asarray(row_index)
+    return (rows.shape == (count,) and np.issubdtype(rows.dtype, np.integer)
+            and len(np.unique(rows)) == count)
+
+
+def _checked_reference_photons(reference: LightElements) -> np.ndarray:
+    """The photons of the geometry reference, after checking its rows and weights."""
+    count = len(reference)
+    if not _has_unique_integer_rows(reference.row_index, count):
+        raise ValueError("geometry_reference must have unique integer row_index values")
+    geometry_photons = np.asarray(reference.photons, float)
+    if (geometry_photons.shape != (count,) or not np.isfinite(geometry_photons).all()
+            or np.any(geometry_photons < 0.) or not np.any(geometry_photons > 0.)):
+        raise ValueError("geometry_reference photon weights must be finite, nonnegative and nonzero")
+    return geometry_photons
+
+
+def _reference_indices(field: LightElements, *, sorted_rows: np.ndarray,
+                       order: np.ndarray) -> np.ndarray:
+    """The position in the reference of every element of ``field``, found by its ``row_index``."""
+    rows = np.asarray(field.row_index)
+    if not _has_unique_integer_rows(rows, len(field)):
+        raise ValueError("source fields must have unique integer row_index values")
+    positions = np.searchsorted(sorted_rows, rows)
+    if np.any(positions >= len(sorted_rows)) or not np.array_equal(sorted_rows[positions], rows):
+        raise ValueError("source field rows are absent from geometry_reference")
+    return order[positions]
+
+
+def _check_geometry_matches(field: LightElements, reference: LightElements,
+                            indices: np.ndarray) -> None:
+    """Refuse a field whose chords or clocks differ from those of the reference rows.
+
+    A direction may carry the round-off of a second normalisation by
+    ``SpectralLightElements.subset``; every other attribute must be equal.
+    """
+    for name in GEOMETRY_NAMES:
+        actual = np.asarray(getattr(field, name))
+        expected = np.asarray(getattr(reference, name))[indices]
+        matches = (np.allclose(actual, expected, rtol=0., atol=DIRECTION_ROUNDOFF)
+                   if name == "direction" else np.array_equal(actual, expected))
+        if not matches:
+            raise ValueError(f"source field {name} differs from geometry_reference")
 
 
 @dataclass(frozen=True)
@@ -285,49 +360,25 @@ def align_to_geometry_reference(fields: list[LightElements],
     >>> (aligned.fields[0].photons > 0).tolist()
     [True, True, False, False]
     """
-    reference_rows = np.asarray(reference.row_index)
+    geometry_photons = _checked_reference_photons(reference)
     count = len(reference)
-    if (reference_rows.shape != (count,) or not np.issubdtype(reference_rows.dtype, np.integer)
-            or len(np.unique(reference_rows)) != count):
-        raise ValueError("geometry_reference must have unique integer row_index values")
-    geometry_photons = np.asarray(reference.photons, float)
-    if (geometry_photons.shape != (count,) or not np.isfinite(geometry_photons).all()
-            or np.any(geometry_photons < 0.) or not np.any(geometry_photons > 0.)):
-        raise ValueError("geometry_reference photon weights must be finite, nonnegative and nonzero")
-    order = np.argsort(reference_rows)
-    sorted_rows = reference_rows[order]
-    geometry_names = ("start_m", "direction", "length_m", "start_ns", "end_ns", "uid")
+    order = np.argsort(reference.row_index)
+    sorted_rows = np.asarray(reference.row_index)[order]
     aligned = []
     for field in fields:
-        # the rows of the field in the reference
-        rows = np.asarray(field.row_index)
-        if (rows.shape != (len(field),) or not np.issubdtype(rows.dtype, np.integer)
-                or len(np.unique(rows)) != len(rows)):
-            raise ValueError("source fields must have unique integer row_index values")
-        positions = np.searchsorted(sorted_rows, rows)
-        if np.any(positions >= count) or not np.array_equal(sorted_rows[positions], rows):
-            raise ValueError("source field rows are absent from geometry_reference")
-        indices = order[positions]
-
-        # the same chords and clocks; a direction may carry the round-off of a
-        # second normalisation by SpectralLightElements.subset
-        for name in geometry_names:
-            actual = np.asarray(getattr(field, name))
-            expected = np.asarray(getattr(reference, name))[indices]
-            matches = (np.allclose(actual, expected, rtol=0., atol=DIRECTION_ROUNDOFF)
-                       if name == "direction" else np.array_equal(actual, expected))
-            if not matches:
-                raise ValueError(f"source field {name} differs from geometry_reference")
+        indices = _reference_indices(field, sorted_rows=sorted_rows, order=order)
+        _check_geometry_matches(field, reference, indices)
 
         # the light on the reference rows, zero elsewhere
         photons = np.zeros(count)
-        cones = np.ones(count)
+        cone_cosine = np.ones(count)
         photons[indices] = field.photons
-        cones[indices] = field.cone_cosine
+        cone_cosine[indices] = field.cone_cosine
         if np.any((photons != 0.) & (geometry_photons == 0.)):
             raise ValueError("geometry_reference must cover every emitting source row")
-        aligned.append(replace(field, **{name: getattr(reference, name) for name in geometry_names},
-                               row_index=reference.row_index, photons=photons, cone_cosine=cones))
+        aligned.append(replace(field, **{name: getattr(reference, name) for name in GEOMETRY_NAMES},
+                               row_index=reference.row_index, photons=photons,
+                               cone_cosine=cone_cosine))
     return AlignedFields(fields=aligned, geometry_photons=geometry_photons)
 
 
@@ -340,7 +391,8 @@ def axial_origin(frame: AxisFrame, elements: LightElements, *, cell_m: float,
     r""":math:`z_0`: one slice (linear) or two (cubic) below the lowest chord midpoint.
 
     .. math::
-        z_0 = \min_i z_i(1/2) - \beta h, \qquad \beta = 1\ \text{(linear)},\ 2\ \text{(cubic)},
+        z_0 = \min_i z_i(1/2) - n_{margin}\, h, \qquad
+        n_{margin} = 1\ \text{(linear)},\ 2\ \text{(cubic)},
 
     so that the slices of the chord midpoints and the neighbour :math:`b - 1`
     of the cubic weights have nonnegative indices. A chord node lies off its
@@ -377,8 +429,8 @@ def axial_origin(frame: AxisFrame, elements: LightElements, *, cell_m: float,
     >>> axial_origin(AxisFrame.of(elements), elements, cell_m=0.25, axial_order=3)
     -2.0
     """
-    margin = 1 if axial_order == 1 else 2
-    return float(frame.coordinates(elements).z_m.min()) - margin * cell_m
+    margin_slices = 1 if axial_order == 1 else 2
+    return float(frame.coordinates(elements).z_m.min()) - margin_slices * cell_m
 
 
 @dataclass(frozen=True)
@@ -445,22 +497,21 @@ def time_lattice(coordinates: list[AxisCoordinates], *, start_ns: np.ndarray, z_
     >>> lattice.reference_ns, lattice.ticks
     (0.0, 8)
     """
-    cubic = time_deposit == "cubic" and not charge_only
-    reference = float(np.asarray(start_ns).min())
-    if cubic:
-        # one tick to the left of the earliest emission: tick k - 1 must not
-        # wrap into the preceding slice of the combined key
-        reference -= time_step_ns
     clock = ([c.time_ns - axial_clock_ns_per_m * (c.z_m - z_origin_m) for c in coordinates]
              if axial_clock_ns_per_m else [c.time_ns for c in coordinates])
     if axial_clock_ns_per_m:
-        reference = min(float(np.min(t)) for t in clock)
-        if cubic:
-            reference -= time_step_ns
-    time_max = max(float(np.max(t)) for t in clock)
+        earliest_ns = min(float(np.min(t)) for t in clock)
+    else:
+        earliest_ns = float(np.asarray(start_ns).min())
+    # cubic: one tick to the left of the earliest time, so that tick k - 1
+    # does not wrap into the preceding slice of the combined key
+    cubic = time_deposit == "cubic" and not charge_only
+    reference_ns = earliest_ns - time_step_ns if cubic else earliest_ns
+    time_max_ns = max(float(np.max(t)) for t in clock)
     # at omega = 0 the emission time drops out: one tick
-    ticks = 1 if charge_only else int(np.floor((time_max - reference) / time_step_ns)) + 3
-    return TimeLattice(reference_ns=reference, ticks=ticks, clock_ns=clock,
+    ticks = (1 if charge_only
+             else int(np.floor((time_max_ns - reference_ns) / time_step_ns)) + 3)
+    return TimeLattice(reference_ns=reference_ns, ticks=ticks, clock_ns=clock,
                        charge_only=charge_only)
 
 
@@ -513,6 +564,11 @@ def lagrange_weights(fraction: np.ndarray, order: int) -> LagrangeWeights:
     -------
     LagrangeWeights
 
+    Raises
+    ------
+    ValueError
+        ``order`` is not 1 or 3.
+
     Example
     -------
     >>> weights = lagrange_weights(np.array([0.5]), 3)
@@ -522,6 +578,8 @@ def lagrange_weights(fraction: np.ndarray, order: int) -> LagrangeWeights:
     xi = fraction
     if order == 1:
         return LagrangeWeights(shifts=(0, 1), weights=(1 - xi, xi))
+    if order != 3:
+        raise ValueError(f"Lagrange order must be 1 or 3, got {order}")
     return LagrangeWeights(shifts=(-1, 0, 1, 2),
                            weights=(-xi * (xi - 1) * (xi - 2) / 6,
                                     (xi + 1) * (xi - 1) * (xi - 2) / 2,
@@ -595,15 +653,17 @@ def slice_tick_links(point: AxisCoordinates, clock_ns: np.ndarray, *, z_origin_m
     ([[2, 3]], [[0.75, 0.25]])
     """
     count = len(point.z_m)
-    ticks = 1 if lattice.charge_only else TIME_TICKS[time_deposit]
+    # at omega = 0 every point is on tick 0, as with the nearest tick
+    deposit = "nearest" if lattice.charge_only else time_deposit
+    ticks_per_link = TIME_TICKS[deposit]
 
     # the ticks and their weights
     tick_position = (np.zeros(count) if lattice.charge_only else
                      (np.asarray(clock_ns, float) - lattice.reference_ns) / time_step_ns)
-    if ticks == 4:
+    if deposit == "cubic":
         tick_base = np.floor(tick_position).astype(np.int64)
         tick_weights = lagrange_weights(tick_position - tick_base, 3)
-    elif ticks == 2:
+    elif deposit == "linear":
         tick_base = np.floor(tick_position).astype(np.int64)
         tick_weights = lagrange_weights(tick_position - tick_base, 1)
     else:
@@ -618,7 +678,7 @@ def slice_tick_links(point: AxisCoordinates, clock_ns: np.ndarray, *, z_origin_m
              for shift, weight in zip(axial_weights.shifts, axial_weights.weights)]
 
     # the key and the weight of every (slice, tick) link
-    links = AXIAL_SLICES[axial_order] * ticks
+    links = AXIAL_SLICES[axial_order] * ticks_per_link
     keys = np.empty((count, links), np.int64)
     weights = np.empty((count, links))
     j = 0
@@ -730,7 +790,7 @@ class RowSelection:
     pruned: bool
 
 
-def select_rows(rows: TimeRows, layout: StencilLayout, point_selection: np.ndarray | None, *,
+def select_rows(rows: TimeRows, point_layout: StencilLayout, point_selection: np.ndarray | None, *,
                 prune: bool) -> RowSelection:
     r"""Keep the rows of the slices that have a wanted point (step 6).
 
@@ -744,7 +804,7 @@ def select_rows(rows: TimeRows, layout: StencilLayout, point_selection: np.ndarr
     ----------
     rows : TimeRows
         Step 4.
-    layout : StencilLayout
+    point_layout : StencilLayout
         Step 5.
     point_selection : (P,) bool array or None
         The wanted points; all if None.
@@ -764,13 +824,13 @@ def select_rows(rows: TimeRows, layout: StencilLayout, point_selection: np.ndarr
     -------
     >>> from lighthit.transverse_stencil import StencilLayout
     >>> rows = time_rows(np.array([[0, 1]]), ticks=1)
-    >>> layout = StencilLayout(wide=np.zeros(2, bool), centroid_m=np.zeros((2, 2)),
+    >>> point_layout = StencilLayout(wide=np.zeros(2, bool), centroid_m=np.zeros((2, 2)),
     ...                        needed=np.ones((2, 1), bool), wide_index=np.array([-1, -1]))
-    >>> select_rows(rows, layout, np.array([False, True]), prune=True).kept.tolist()
+    >>> select_rows(rows, point_layout, np.array([False, True]), prune=True).kept.tolist()
     [False, True]
     """
     slices = len(rows.slices)
-    wide = layout.wide
+    wide = point_layout.wide
     count_wide = int(wide.sum())
     points = slices + 4 * count_wide
     selected = (np.ones(points, bool) if point_selection is None
@@ -802,7 +862,7 @@ def select_rows(rows: TimeRows, layout: StencilLayout, point_selection: np.ndarr
 
 
 def node_links(rows: TimeRows, selection: RowSelection, *, node: int, links: int,
-               weights: np.ndarray, factors: np.ndarray, vectors: np.ndarray, cones: np.ndarray,
+               weights: np.ndarray, factors: np.ndarray, vectors: np.ndarray, cone_cosine: np.ndarray,
                emitting: np.ndarray) -> NodeLinks:
     r"""The points of chord node :math:`q` with their rows, for the sum of step 7.
 
@@ -826,7 +886,7 @@ def node_links(rows: TimeRows, selection: RowSelection, *, node: int, links: int
         :math:`Q^{(f)}_i w_q f_j`.
     vectors : (N, 3) array
         :math:`\hat u'_i`.
-    cones : (N,) array
+    cone_cosine : (N,) array
         :math:`\mu_i`.
     emitting : (N,) bool array
         Elements with light in some field.
@@ -839,11 +899,12 @@ def node_links(rows: TimeRows, selection: RowSelection, *, node: int, links: int
     -------
     >>> from lighthit.transverse_stencil import StencilLayout
     >>> rows = time_rows(np.array([[0, 1]]), ticks=1)
-    >>> layout = StencilLayout(wide=np.zeros(2, bool), centroid_m=np.zeros((2, 2)),
+    >>> point_layout = StencilLayout(wide=np.zeros(2, bool), centroid_m=np.zeros((2, 2)),
     ...                        needed=np.ones((2, 1), bool), wide_index=np.array([-1, -1]))
-    >>> selection = select_rows(rows, layout, np.array([False, True]), prune=True)
+    >>> selection = select_rows(rows, point_layout, np.array([False, True]), prune=True)
     >>> node = node_links(rows, selection, node=0, links=2, weights=np.array([[0.5, 0.5]]),
-    ...     factors=np.ones((1, 1)), vectors=np.array([[0.0, 0.0, 1.0]]), cones=np.zeros(1),
+    ...     factors=np.ones((1, 1)), vectors=np.array([[0.0, 0.0, 1.0]]),
+    ...     cone_cosine=np.zeros(1),
     ...     emitting=np.array([True]))
     >>> node.rows.tolist(), node.weights.tolist()
     ([[0, 0]], [[0.0, 0.5]])
@@ -851,21 +912,21 @@ def node_links(rows: TimeRows, selection: RowSelection, *, node: int, links: int
     node_rows = rows.rows[:, node * links:(node + 1) * links]
     if not selection.pruned:
         return NodeLinks(rows=node_rows, group_key=node_rows[:, 0], weights=weights,
-                         factors=factors, vectors=vectors, cones=cones)
+                         factors=factors, vectors=vectors, cones=cone_cosine)
     live = selection.kept[node_rows]
     points = np.flatnonzero(np.any(live & (weights != 0.), axis=1) & emitting)
     node_live = live[points]
     return NodeLinks(rows=selection.new_row[node_rows[points]], group_key=node_rows[points, 0],
                      weights=weights[points] * node_live, factors=factors[points],
                      vectors=np.ascontiguousarray(vectors[points]),
-                     cones=np.ascontiguousarray(cones[points]), live=node_live)
+                     cones=np.ascontiguousarray(cone_cosine[points]), live=node_live)
 
 
 # ---------------------------------------------------------------------------
 # 8-9. Points and the travelling clock
 # ---------------------------------------------------------------------------
 
-def point_channels(deposit: np.ndarray, *, selection: RowSelection, layout: StencilLayout,
+def point_channels(deposit: np.ndarray, *, selection: RowSelection, point_layout: StencilLayout,
                    omega_per_ns: np.ndarray, time_step_ns: float, fields: int, moments: int,
                    stencil_m: float, stencil_center: str, channel_dtype: type) -> list[np.ndarray]:
     r"""The channels :math:`A_{p,\ell m}(\omega)` of every wanted point, one table per field (step 8).
@@ -885,7 +946,7 @@ def point_channels(deposit: np.ndarray, *, selection: RowSelection, layout: Sten
         :math:`D` of :func:`lighthit.slice_channels.accumulate_channels`.
     selection : RowSelection
         Step 6.
-    layout : lighthit.transverse_stencil.StencilLayout
+    point_layout : lighthit.transverse_stencil.StencilLayout
         Step 5.
     omega_per_ns : (W,) array
         :math:`\omega`, rad/ns.
@@ -911,10 +972,10 @@ def point_channels(deposit: np.ndarray, *, selection: RowSelection, layout: Sten
 
     >>> from lighthit.transverse_stencil import StencilLayout
     >>> rows = time_rows(np.array([[0]]), ticks=1)
-    >>> layout = StencilLayout(wide=np.zeros(1, bool), centroid_m=np.zeros((1, 2)),
+    >>> point_layout = StencilLayout(wide=np.zeros(1, bool), centroid_m=np.zeros((1, 2)),
     ...                        needed=np.ones((1, 1), bool), wide_index=np.array([-1]))
-    >>> selection = select_rows(rows, layout, None, prune=True)
-    >>> point_channels(np.full((1, 1, 1), 2.0), selection=selection, layout=layout,
+    >>> selection = select_rows(rows, point_layout, None, prune=True)
+    >>> point_channels(np.full((1, 1, 1), 2.0), selection=selection, point_layout=point_layout,
     ...     omega_per_ns=np.zeros(1), time_step_ns=0.02, fields=1, moments=1, stencil_m=0.2,
     ...     stencil_center="axis", channel_dtype=np.complex128)[0].tolist()
     [[[(2+0j)]]]
@@ -925,19 +986,21 @@ def point_channels(deposit: np.ndarray, *, selection: RowSelection, layout: Sten
     tables = [np.zeros((int(selected.sum()), channels, frequencies), channel_dtype)
               for _ in range(fields)]
     times = selection.tick_of_row * time_step_ns
-    for slice_row in range(len(layout.wide)):
-        ids = layout.point_ids(slice_row)
+    for slice_row in range(len(point_layout.wide)):
+        ids = point_layout.point_ids(slice_row)
         if not np.any(selected[ids]):
             continue
 
         # Fourier sum over the ticks of the slice, the needed columns only
         span = slice(selection.row_start[slice_row], selection.row_start[slice_row + 1])
-        keep = np.flatnonzero(layout.needed[slice_row])
+        keep = np.flatnonzero(point_layout.needed[slice_row])
         values = fourier_sum(deposit[span][:, keep].reshape(-1, len(keep) * channels),
                              times[span], omega_per_ns).reshape(len(keep), channels, frequencies)
 
-        # a thin slice: the light of every field to its one point
-        if moments == MOMENTS_COLLAPSE or not layout.wide[slice_row]:
+        # one point per slice (collapse, or a thin slice): the M_0 column of
+        # every field. Among the needed columns ``keep``, the column of field
+        # f with moment j = 0 is at the position of f * J.
+        if moments == MOMENTS_COLLAPSE or not point_layout.wide[slice_row]:
             for f in range(fields):
                 column = f if moments == MOMENTS_COLLAPSE else list(keep).index(f * moments)
                 tables[f][selection.output_row[slice_row]] = values[column]
@@ -949,7 +1012,7 @@ def point_channels(deposit: np.ndarray, *, selection: RowSelection, layout: Sten
             moments_f = TransverseMoments(m0=values[f, 0], mx=values[f, 1], my=values[f, 2],
                                           mxx=values[f, 3], myy=values[f, 4])
             if stencil_center == "centroid":
-                moments_f = translate_moments(moments_f, layout.centroid_m[slice_row])
+                moments_f = translate_moments(moments_f, point_layout.centroid_m[slice_row])
             for point, value in zip(ids, five_point_values(moments_f, stencil_m)):
                 if selected[point]:
                     tables[f][selection.output_row[point]] = value
@@ -985,6 +1048,226 @@ def travelling_carrier(z_m: np.ndarray, *, z_origin_m: float, axial_clock_ns_per
 
 
 # ---------------------------------------------------------------------------
+# The basis: input checks and plumbing of :func:`compile_axial_slices`
+# ---------------------------------------------------------------------------
+
+def _check_shared_elements(fields: list[LightElements]) -> None:
+    """Refuse fields that do not share the chords and the times of field 0.
+
+    The compilation takes the chords, the times and the cone cosine from field
+    0 and only the photons from every field, so every other field must carry
+    the same chords and times; its cone cosine is not read.
+    """
+    first = fields[0]
+    for other in fields[1:]:
+        if len(other) != len(first):
+            raise ValueError("fields must share their elements: "
+                             f"{len(other)} elements against {len(first)}")
+        for name in ("start_m", "direction", "length_m", "start_ns", "end_ns"):
+            if not np.array_equal(getattr(other, name), getattr(first, name)):
+                raise ValueError(f"fields must share their elements: {name} differs")
+
+
+def chord_order(elements: LightElements, *, cell_m: float, element_order: int | str) -> int:
+    r"""The number :math:`q` of Gauss-Legendre nodes of every chord (step 2).
+
+    An integer is taken as it is. ``"auto"`` gives 1, the midpoint, when the
+    longest chord is at most :data:`MIDPOINT_CHORD_FRACTION` of :math:`h`, and
+    :data:`LONG_CHORD_ORDER` otherwise.
+
+    Parameters
+    ----------
+    elements : lighthit.g4_source.LightElements
+        The elements; ``length_m`` is read.
+    cell_m : float
+        :math:`h`, m.
+    element_order : int or "auto"
+        :math:`q`, or the rule above.
+
+    Returns
+    -------
+    int
+        :math:`q`.
+
+    Raises
+    ------
+    ValueError
+        :math:`q < 1`.
+
+    Example
+    -------
+    Chords of 0.1 m with 0.25 m slices: 0.1 > 0.1 x 0.25, so two nodes.
+
+    >>> from lighthit.sources import CherenkovTrack
+    >>> elements = CherenkovTrack([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], 1.0).to_elements(
+    ...     step_m=0.1).field(0)
+    >>> chord_order(elements, cell_m=0.25, element_order="auto")
+    2
+    >>> chord_order(elements, cell_m=2.0, element_order="auto")
+    1
+    """
+    if element_order == "auto":
+        short = float(np.max(elements.length_m)) <= cell_m * MIDPOINT_CHORD_FRACTION
+        return 1 if short else LONG_CHORD_ORDER
+    if int(element_order) < 1:
+        raise ValueError("element_order must be 'auto' or a positive integer")
+    return int(element_order)
+
+
+def chord_point_factors(photons: np.ndarray, transverse_factors: np.ndarray,
+                        chord_weight: float) -> np.ndarray:
+    r"""The weights :math:`Q^{(f)}_i\, w_q\, f_j(\mathbf x_i(s_q))` of the chord points of one node.
+
+    Column :math:`f J + j` holds the field :math:`f` and the transverse moment
+    :math:`j` (:math:`J` moments per field); :func:`point_channels` reads the
+    columns with this order.
+
+    Parameters
+    ----------
+    photons : (F, N) array
+        :math:`Q^{(f)}_i`.
+    transverse_factors : (N, J) array
+        :math:`f_j` of the chord points of the node
+        (:func:`lighthit.transverse_stencil.transverse_moment_factors`).
+    chord_weight : float
+        :math:`w_q`.
+
+    Returns
+    -------
+    (N, F * J) array
+
+    Example
+    -------
+    Two fields with light 1 and 3, moments 1 and x, chord weight 0.5, one
+    element at x = 2:
+
+    >>> chord_point_factors(np.array([[1.0], [3.0]]), np.array([[1.0, 2.0]]), 0.5).tolist()
+    [[0.5, 1.0, 1.5, 3.0]]
+    """
+    count = photons.shape[1]
+    per_field = photons.T[:, :, None] * transverse_factors[:, None, :]
+    return per_field.reshape(count, -1) * chord_weight
+
+
+@dataclass(frozen=True)
+class ChordLinks:
+    r"""The chord points of every node linked to slices and ticks (step 4).
+
+    Attributes
+    ----------
+    node_keys : list of NodeKeys
+        The (slice, tick) links of every chord node :math:`q`.
+    factors : list of (N, F * J) arrays
+        :math:`Q^{(f)}_i w_q f_j` of every node (:func:`chord_point_factors`).
+    geometry_factors : list of (N, J) arrays
+        The same with the photons of the geometry reference in place of the
+        photons of the fields; empty without a geometry reference.
+    """
+    node_keys: list
+    factors: list
+    geometry_factors: list
+
+
+def _link_chord_points(coordinates: list[AxisCoordinates], *, frame: AxisFrame,
+                       chord_weights: np.ndarray, photons: np.ndarray,
+                       geometry_photons: np.ndarray | None, moments: int, z_origin_m: float,
+                       cell_m: float, axial_order: int, lattice: TimeLattice,
+                       time_step_ns: float, time_deposit: str) -> ChordLinks:
+    """Links and weights of the chord points of every node (step 4)."""
+    node_keys, factors, geometry_factors = [], [], []
+    for point, clock_ns, chord_weight in zip(coordinates, lattice.clock_ns, chord_weights):
+        transverse_factors = transverse_moment_factors(point.offset_m, frame, moments)
+        factors.append(chord_point_factors(photons, transverse_factors, chord_weight))
+        if geometry_photons is not None:
+            geometry_factors.append(chord_point_factors(geometry_photons[None, :],
+                                                        transverse_factors, chord_weight))
+        node_keys.append(slice_tick_links(point, clock_ns, z_origin_m=z_origin_m, cell_m=cell_m,
+                                          axial_order=axial_order, lattice=lattice,
+                                          time_step_ns=time_step_ns, time_deposit=time_deposit))
+    return ChordLinks(node_keys=node_keys, factors=factors, geometry_factors=geometry_factors)
+
+
+def _compilation_summary(*, count: int, degree: int, azimuthal_degree: int, cell_m: float,
+                         axial_order: int, transverse: str, stencil_m: float,
+                         stencil_threshold_m: float, time_step_ns: float, time_deposit: str,
+                         axial_clock_ns_per_m: float, element_order: int, stencil_center: str,
+                         geometry_reference_used: bool, physical_counts: list[int],
+                         moments: int, rows: TimeRows, selection: RowSelection,
+                         point_layout: StencilLayout, harmonic: HarmonicLayout,
+                         deposit: ChannelDeposit) -> dict:
+    """The numbers of one compilation, stored in :attr:`AxialSource.summary`.
+
+    ``cells`` and ``unselected_cells`` count the returned and the dropped
+    points; ``slices`` and ``stencil_slices`` the occupied and the wide
+    slices; ``time_rows`` and ``unpruned_time_rows`` the summed and all
+    (slice, tick) rows; ``early_point_selection`` tells that rows were
+    dropped; ``angular_elements_per_node`` and ``threads`` come from
+    :func:`lighthit.slice_channels.accumulate_channels`. With ``"centroid"``
+    the thin slices are chosen by the radius of the contributing nodes
+    (``thin_criterion``). With a geometry reference ``physical_field_elements``
+    holds the number of elements of every field before the alignment.
+    """
+    selected = selection.selected_points
+    summary = dict(elements=count, degree=degree, cells=int(selected.sum()),
+                   unselected_cells=int((~selected).sum()),
+                   slices=len(rows.slices), stencil_slices=int(point_layout.wide.sum()),
+                   cell_m=float(cell_m), transverse=transverse, axial_order=int(axial_order),
+                   stencil_m=float(stencil_m) if moments > 1 else None,
+                   stencil_threshold_m=float(stencil_threshold_m),
+                   azimuthal_degree=azimuthal_degree, channels=len(harmonic.kept),
+                   time_step_ns=float(time_step_ns), time_deposit=time_deposit,
+                   time_rows=len(selection.tick_of_row), unpruned_time_rows=len(rows.slice_of_row),
+                   angular_elements_per_node=deposit.points_per_node,
+                   early_point_selection=bool(selection.pruned),
+                   axial_clock_ns_per_m=float(axial_clock_ns_per_m),
+                   element_order=element_order, threads=deposit.blocks,
+                   compiler="axial_slices")
+    if stencil_center == "centroid":
+        summary.update(stencil_center="centroid", thin_criterion="contributing_node_radius")
+    if geometry_reference_used:
+        summary.update(geometry_reference="fixed photon-weighted chords",
+                       physical_field_elements=physical_counts)
+    return summary
+
+
+def _slice_layout(chord_links: ChordLinks, *, coordinates: list[AxisCoordinates],
+                  frame: AxisFrame, rows: TimeRows, photons: np.ndarray,
+                  geometry_photons: np.ndarray | None, moments: int, transverse: str,
+                  stencil_center: str, stencil_threshold_m: float) -> StencilLayout:
+    """The stencil layout of the slices from the time-free light of field 0, or of the geometry reference (step 5)."""
+    axial_links = [node.axial for node in chord_links.node_keys]
+    if geometry_photons is None:
+        light_factors = chord_links.factors
+        emitting = np.any(photons != 0., axis=0)
+    else:
+        light_factors = chord_links.geometry_factors
+        emitting = geometry_photons > 0.
+    light_moments = slice_light_moments(axial_links, light_factors, slices=rows.slices,
+                                        moments=moments)
+    return stencil_layout(light_moments, transverse=transverse, stencil_center=stencil_center,
+                          links=axial_links, factors=light_factors,
+                          offsets_m=[point.offset_m for point in coordinates], frame=frame,
+                          slices=rows.slices, emitting=emitting, threshold_m=stencil_threshold_m,
+                          fields=photons.shape[0])
+
+
+def _sum_channels(chord_links: ChordLinks, *, rows: TimeRows, selection: RowSelection,
+                  frame: AxisFrame, elements: LightElements, photons: np.ndarray, moments: int,
+                  harmonic: HarmonicLayout, max_m: int) -> ChannelDeposit:
+    """The sum over the chord points into every (slice, tick) row, for every field, moment and channel (step 7)."""
+    vectors = np.ascontiguousarray(frame.rotate(elements.direction))
+    cone_cosine = np.ascontiguousarray(elements.cone_cosine, dtype=float)
+    links = chord_links.node_keys[0].keys.shape[1]
+    emits_light = np.any(photons != 0., axis=0)
+    nodes = [node_links(rows, selection, node=q, links=links, weights=node.weights,
+                        factors=chord_links.factors[q], vectors=vectors,
+                        cone_cosine=cone_cosine, emitting=emits_light)
+             for q, node in enumerate(chord_links.node_keys)]
+    return accumulate_channels(nodes, rows=int(selection.kept.sum()),
+                               columns=photons.shape[0] * moments, layout=harmonic, max_m=max_m)
+
+
+# ---------------------------------------------------------------------------
 # The basis
 # ---------------------------------------------------------------------------
 
@@ -1007,7 +1290,9 @@ def compile_axial_slices(fields: LightElements | list[LightElements], degree: in
     ----------
     fields : LightElements or list of LightElements
         One element set, or several that differ only in their photons (the
-        two Cherenkov yield fields :math:`c_0, c_2`): same chords and times.
+        two Cherenkov yield fields :math:`c_0, c_2`): same chords and times,
+        checked by :func:`_check_shared_elements`; the cone cosine is that of
+        the first field.
     degree : int
         :math:`L`.
     omega_per_ns : (W,) array
@@ -1029,7 +1314,7 @@ def compile_axial_slices(fields: LightElements | list[LightElements], degree: in
         ``"stencil"`` (five moments, :mod:`lighthit.transverse_stencil`) or
         ``"collapse"`` (every point on the axis).
     stencil_m : float
-        :math:`s`, m. 0.2 m, ``ShowerBasis.stencil_m``
+        :math:`a`, m. 0.2 m, ``ShowerBasis.stencil_m``
         (``experiments/ideas/shower-basis-transverse.toml``).
     stencil_threshold_m : float
         :math:`\rho_{thin}`, m; no default, because the routes choose
@@ -1045,9 +1330,9 @@ def compile_axial_slices(fields: LightElements | list[LightElements], degree: in
         ``"nearest"``, ``"linear"`` (default, ``ShowerBasis.time_deposit``) or
         ``"cubic"``; error bounds in the module docstring.
     element_order : int or "auto"
-        Chord nodes :math:`q`. ``"auto"``: the midpoint when every chord is
-        shorter than :data:`MIDPOINT_CHORD_FRACTION` of :math:`h`, else
-        :data:`LONG_CHORD_ORDER`.
+        Chord nodes :math:`q` (:func:`chord_order`). ``"auto"``: the midpoint
+        when every chord is at most :data:`MIDPOINT_CHORD_FRACTION` of
+        :math:`h`, else :data:`LONG_CHORD_ORDER`.
     frame : lighthit.axial_source.AxisFrame, optional
         :meth:`AxisFrame.of` the first field (or the reference) if omitted.
     point_selection : (P,) bool array, optional
@@ -1095,49 +1380,34 @@ def compile_axial_slices(fields: LightElements | list[LightElements], degree: in
     True
     """
     single = not isinstance(fields, (list, tuple))
-    channel_dtype = np.dtype(channel_dtype)
-    if channel_dtype not in (np.dtype(np.complex64), np.dtype(np.complex128)):
-        raise ValueError("channel_dtype must be complex64 or complex128")
-    if not np.isfinite(axial_clock_ns_per_m):
-        raise ValueError("axial_clock_ns_per_m must be finite")
     fields = [fields] if single else list(fields)
     physical_counts = [len(item) for item in fields]
+    channel_dtype = np.dtype(channel_dtype)
+    _check_settings(cell_m=cell_m, time_step_ns=time_step_ns, stencil_m=stencil_m,
+                    stencil_threshold_m=stencil_threshold_m, axial_order=axial_order,
+                    time_deposit=time_deposit, transverse=transverse,
+                    stencil_center=stencil_center, channel_dtype=channel_dtype,
+                    axial_clock_ns_per_m=axial_clock_ns_per_m,
+                    geometry_reference_used=geometry_reference is not None)
+    omega = np.atleast_1d(np.asarray(omega_per_ns, float))
+    charge_only = len(omega) == 1 and omega[0] == 0
+    max_m = min(int(degree), int(azimuthal_degree))
+    harmonic = harmonic_layout(int(degree), max_m)
+    moments = MOMENTS_COLLAPSE if transverse == "collapse" else MOMENTS_STENCIL
 
     # 1. frame: the fields on the rows of the geometry reference, its centre and axis
     geometry_photons = None
     if geometry_reference is not None:
-        if stencil_center != "centroid" or transverse != "stencil":
-            raise ValueError("geometry_reference requires stencil_center='centroid' "
-                             "and transverse='stencil'")
         aligned = align_to_geometry_reference(fields, geometry_reference)
-        fields = aligned.fields
-        geometry_photons = aligned.geometry_photons
+        fields, geometry_photons = aligned.fields, aligned.geometry_photons
+    _check_shared_elements(fields)
     elements = fields[0]
-    _check_settings(cell_m=cell_m, time_step_ns=time_step_ns, stencil_m=stencil_m,
-                    stencil_threshold_m=stencil_threshold_m, axial_order=axial_order,
-                    time_deposit=time_deposit, transverse=transverse,
-                    stencil_center=stencil_center)
-    for other in fields[1:]:
-        if (len(other) != len(elements)
-                or not np.array_equal(other.start_m, elements.start_m)
-                or not np.array_equal(other.direction, elements.direction)):
-            raise ValueError("fields must share their elements")
-    frame = frame or AxisFrame.of(elements if geometry_reference is None else geometry_reference)
-    omega = np.atleast_1d(np.asarray(omega_per_ns, float))
-    charge_only = len(omega) == 1 and omega[0] == 0
     photons = np.stack([np.asarray(f.photons, float) for f in fields])
-    count = len(elements)
-    max_m = min(int(degree), int(azimuthal_degree))
-    layout = harmonic_layout(int(degree), max_m)
-    moments = MOMENTS_COLLAPSE if transverse == "collapse" else MOMENTS_STENCIL
+    frame = frame or AxisFrame.of(elements if geometry_reference is None else geometry_reference)
 
     # 2. chord points
-    if element_order == "auto":
-        short = float(np.max(elements.length_m)) <= cell_m * MIDPOINT_CHORD_FRACTION
-        element_order = 1 if short else LONG_CHORD_ORDER
-    if int(element_order) < 1:
-        raise ValueError("element_order must be 'auto' or a positive integer")
-    chord = chord_quadrature(int(element_order))
+    order = chord_order(elements, cell_m=cell_m, element_order=element_order)
+    chord = chord_quadrature(order)
     coordinates = [frame.coordinates(elements, fraction) for fraction in chord.fraction]
 
     # 3. slices and the time lattice
@@ -1147,51 +1417,36 @@ def compile_axial_slices(fields: LightElements | list[LightElements], degree: in
                            charge_only=charge_only, axial_clock_ns_per_m=axial_clock_ns_per_m)
 
     # 4. links of every chord point; its light times 1, x, y, x^2, y^2
-    node_keys, factors, geometry_factors = [], [], []
-    for point, clock, chord_weight in zip(coordinates, lattice.clock_ns, chord.weight):
-        transverse_factors = transverse_moment_factors(point.offset_m, frame, moments)
-        factors.append((photons.T[:, :, None] * transverse_factors[:, None, :]).reshape(count, -1)
-                       * chord_weight)
-        if geometry_photons is not None:
-            geometry_factors.append(geometry_photons[:, None] * transverse_factors * chord_weight)
-        node_keys.append(slice_tick_links(point, clock, z_origin_m=z_origin, cell_m=cell_m,
-                                          axial_order=axial_order, lattice=lattice,
-                                          time_step_ns=time_step_ns, time_deposit=time_deposit))
-    rows = time_rows(np.concatenate([node.keys for node in node_keys], axis=1), lattice.ticks)
+    chord_links = _link_chord_points(
+        coordinates, frame=frame, chord_weights=chord.weight, photons=photons,
+        geometry_photons=geometry_photons, moments=moments, z_origin_m=z_origin, cell_m=cell_m,
+        axial_order=axial_order, lattice=lattice, time_step_ns=time_step_ns,
+        time_deposit=time_deposit)
+    rows = time_rows(np.concatenate([node.keys for node in chord_links.node_keys], axis=1),
+                     lattice.ticks)
 
-    # 5. stencil layout from the time-free light of field 0 (or of the reference)
-    axial_links = [node.axial for node in node_keys]
-    layout_factors = factors if geometry_photons is None else geometry_factors
-    emitting = (np.any(photons != 0., axis=0) if geometry_photons is None
-                else geometry_photons > 0.)
-    stencil = stencil_layout(
-        slice_light_moments(axial_links, layout_factors, slices=rows.slices, moments=moments),
-        transverse=transverse, stencil_center=stencil_center, links=axial_links,
-        factors=layout_factors, offsets_m=[point.offset_m for point in coordinates], frame=frame,
-        slices=rows.slices, emitting=emitting, threshold_m=stencil_threshold_m,
-        fields=len(fields))
+    # 5. stencil layout of the slices
+    point_layout = _slice_layout(
+        chord_links, coordinates=coordinates, frame=frame, rows=rows, photons=photons,
+        geometry_photons=geometry_photons, moments=moments, transverse=transverse,
+        stencil_center=stencil_center, stencil_threshold_m=stencil_threshold_m)
 
     # 6. the rows of the wanted points
-    selection = select_rows(rows, stencil, point_selection, prune=prune_selected)
+    selection = select_rows(rows, point_layout, point_selection, prune=prune_selected)
 
     # 7. channels of every row
-    vectors = np.ascontiguousarray(frame.rotate(elements.direction))
-    cones = np.ascontiguousarray(elements.cone_cosine, dtype=float)
-    links = node_keys[0].keys.shape[1]
-    emits_light = np.any(photons != 0., axis=0)
-    deposit = accumulate_channels(
-        [node_links(rows, selection, node=q, links=links, weights=node.weights,
-                    factors=factors[q], vectors=vectors, cones=cones, emitting=emits_light)
-         for q, node in enumerate(node_keys)],
-        rows=int(selection.kept.sum()), columns=len(fields) * moments, layout=layout, max_m=max_m)
+    deposit = _sum_channels(chord_links, rows=rows, selection=selection, frame=frame,
+                            elements=elements, photons=photons, moments=moments,
+                            harmonic=harmonic, max_m=max_m)
 
     # 8. channels of the points
-    tables = point_channels(deposit.deposit, selection=selection, layout=stencil,
+    tables = point_channels(deposit.deposit, selection=selection, point_layout=point_layout,
                             omega_per_ns=omega, time_step_ns=time_step_ns, fields=len(fields),
                             moments=moments, stencil_m=float(stencil_m),
                             stencil_center=stencil_center, channel_dtype=channel_dtype)
-    points = stencil_points(z_origin + rows.slices * cell_m, stencil, stencil_m=float(stencil_m),
-                            stencil_center=stencil_center, transverse=transverse)
+    points = stencil_points(z_origin + rows.slices * cell_m, point_layout,
+                            stencil_m=float(stencil_m), stencil_center=stencil_center,
+                            transverse=transverse)
     selected = selection.selected_points
 
     # 9. the travelling clock
@@ -1202,29 +1457,20 @@ def compile_axial_slices(fields: LightElements | list[LightElements], degree: in
         for table in tables:
             table *= carrier[:, None, :]
 
-    summary = dict(elements=count, degree=int(degree), cells=int(selected.sum()),
-                   unselected_cells=int((~selected).sum()),
-                   slices=len(rows.slices), stencil_slices=int(stencil.wide.sum()),
-                   cell_m=float(cell_m), transverse=transverse, axial_order=int(axial_order),
-                   stencil_m=float(stencil_m) if moments > 1 else None,
-                   stencil_threshold_m=float(stencil_threshold_m),
-                   azimuthal_degree=int(azimuthal_degree), channels=len(layout.kept),
-                   time_step_ns=float(time_step_ns), time_deposit=time_deposit,
-                   time_rows=len(selection.tick_of_row), unpruned_time_rows=len(rows.slice_of_row),
-                   angular_elements_per_node=deposit.points_per_node,
-                   early_point_selection=bool(selection.pruned),
-                   axial_clock_ns_per_m=float(axial_clock_ns_per_m),
-                   element_order=int(element_order), threads=deposit.blocks,
-                   compiler="axial_slices")
-    if stencil_center == "centroid":
-        summary.update(stencil_center="centroid", thin_criterion="contributing_node_radius")
-    if geometry_reference is not None:
-        summary.update(geometry_reference="fixed photon-weighted chords",
-                       physical_field_elements=physical_counts)
-    out = [AxialSource(frame=frame, z_m=points.z_m[selected],
-                       transverse_m=points.transverse_m[selected], channels=table,
-                       kept=layout.kept, channel_degree=layout.channel_degree, degree=int(degree),
-                       azimuthal_degree=int(azimuthal_degree), reference_ns=lattice.reference_ns,
-                       summary={**summary, "photons": float(photons[f].sum())})
-           for f, table in enumerate(tables)]
-    return out[0] if single else out
+    summary = _compilation_summary(
+        count=len(elements), degree=int(degree), azimuthal_degree=int(azimuthal_degree),
+        cell_m=cell_m, axial_order=axial_order, transverse=transverse, stencil_m=stencil_m,
+        stencil_threshold_m=stencil_threshold_m, time_step_ns=time_step_ns,
+        time_deposit=time_deposit, axial_clock_ns_per_m=axial_clock_ns_per_m,
+        element_order=order, stencil_center=stencil_center,
+        geometry_reference_used=geometry_reference is not None, physical_counts=physical_counts,
+        moments=moments, rows=rows, selection=selection, point_layout=point_layout,
+        harmonic=harmonic, deposit=deposit)
+    sources = [AxialSource(frame=frame, z_m=points.z_m[selected],
+                           transverse_m=points.transverse_m[selected], channels=table,
+                           kept=harmonic.kept, channel_degree=harmonic.channel_degree,
+                           degree=int(degree), azimuthal_degree=int(azimuthal_degree),
+                           reference_ns=lattice.reference_ns,
+                           summary={**summary, "photons": float(photons[f].sum())})
+               for f, table in enumerate(tables)]
+    return sources[0] if single else sources

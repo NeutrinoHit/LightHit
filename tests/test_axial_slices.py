@@ -8,8 +8,8 @@ import pytest
 pytest.importorskip("numba")
 
 from lighthit.axial_slices import (TimeLattice, align_to_geometry_reference,  # noqa: E402
-                                   compile_axial_slices, lagrange_weights, slice_tick_links,
-                                   time_lattice, time_rows)
+                                   chord_order, chord_point_factors, compile_axial_slices,
+                                   lagrange_weights, slice_tick_links, time_lattice, time_rows)
 from lighthit.axial_source import AxisCoordinates  # noqa: E402
 
 REFERENCE = Path(__file__).parent / "data" / "centroid_stencil_reference.npz"
@@ -214,3 +214,66 @@ def test_a_long_chord_reaches_a_negative_slice():
     # the light of the chord is that of the basis
     light = np.sqrt(4 * np.pi) * source.channels[:, 0, 0].real.sum()
     np.testing.assert_allclose(light, elements.photons.sum(), rtol=1e-12)
+
+
+def test_lagrange_weights_refuse_an_order_other_than_1_or_3():
+    with pytest.raises(ValueError, match="1 or 3, got 2"):
+        lagrange_weights(np.array([0.5]), 2)
+
+
+def test_the_cubic_lattice_starts_one_tick_before_the_earliest_time():
+    """t_ref = min(start) - dt for the cubic deposit; with kappa != 0 the earliest clock replaces it."""
+    point = coordinates([0.0, 1.0], [2.0, 3.0])
+    cubic = time_lattice([point], start_ns=np.array([2.0, 3.0]), z_origin_m=0.0, time_step_ns=0.5,
+                         time_deposit="cubic", charge_only=False, axial_clock_ns_per_m=0.0)
+    assert cubic.reference_ns == 1.5
+    # (t_max - t_ref) / dt = (3 - 1.5) / 0.5 = 3 ticks, and two to spare
+    assert cubic.ticks == 3 + 3
+    # clock = t - kappa z = (2, 3 - 2) with kappa = 2: the earliest clock is 1
+    travelling = time_lattice([point], start_ns=np.array([2.0, 3.0]), z_origin_m=0.0,
+                              time_step_ns=0.5, time_deposit="linear", charge_only=False,
+                              axial_clock_ns_per_m=2.0)
+    assert travelling.reference_ns == 1.0
+
+
+def test_the_midpoint_is_taken_for_short_chords_only():
+    from lighthit.sources import CherenkovTrack
+    elements = CherenkovTrack([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], 1.0).to_elements(
+        step_m=0.1).field(0)
+    # the chords are 0.1 m: 0.1 <= 0.1 * 1.0 is a midpoint, 0.1 > 0.1 * 0.5 is not
+    assert chord_order(elements, cell_m=1.0, element_order="auto") == 1
+    assert chord_order(elements, cell_m=0.5, element_order="auto") == 2
+    assert chord_order(elements, cell_m=0.5, element_order=3) == 3
+    with pytest.raises(ValueError, match="element_order"):
+        chord_order(elements, cell_m=0.5, element_order=0)
+
+
+def test_chord_point_factors_order_the_columns_by_field_then_moment():
+    photons = np.array([[1.0, 2.0], [10.0, 20.0]])
+    moments = np.array([[1.0, 5.0], [1.0, 7.0]])
+    factors = chord_point_factors(photons, moments, 0.5)
+    np.testing.assert_array_equal(factors, 0.5 * np.array([[1.0, 5.0, 10.0, 50.0],
+                                                           [2.0, 14.0, 20.0, 140.0]]))
+
+
+@pytest.mark.parametrize("name", ["length_m", "start_ns", "end_ns", "direction", "start_m"])
+def test_fields_with_other_chords_or_times_are_refused(name):
+    from lighthit.sources import CherenkovTrack
+    elements = CherenkovTrack([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], 1.0).to_elements(
+        step_m=0.25).field(0)
+    other = replace(elements, **{name: getattr(elements, name) * 1.01})
+    with pytest.raises(ValueError, match=name):
+        compile_axial_slices([elements, other], 2, [0.0], stencil_threshold_m=0.0)
+
+
+def test_a_setting_out_of_range_is_named_with_its_value():
+    from lighthit.sources import CherenkovTrack
+    elements = CherenkovTrack([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], 1.0).to_elements(
+        step_m=0.25).field(0)
+    with pytest.raises(ValueError, match="stencil_threshold_m must be >= 0, got -0.1"):
+        compile_axial_slices(elements, 2, [0.0], stencil_threshold_m=-0.1)
+    with pytest.raises(ValueError, match="cell_m must be positive, got 0"):
+        compile_axial_slices(elements, 2, [0.0], stencil_threshold_m=0.0, cell_m=0.0)
+    with pytest.raises(ValueError, match="requires stencil_center='centroid'"):
+        compile_axial_slices(elements, 2, [0.0], stencil_threshold_m=0.0,
+                             geometry_reference=elements)
