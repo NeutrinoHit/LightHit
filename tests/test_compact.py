@@ -43,8 +43,9 @@ def _bundle(root):
 def groups(monkeypatch):
     monkeypatch.setattr(compact, 'DERIVED', {})
     monkeypatch.setattr(compact, 'GROUPS', [
-        ('cdf', 'tables/cdf/hit_cdf.npy', None, 2, 'pod', 'cdf'),
-        ('rte-cache', 'tables/rte-cache/directional-*.npz', ('coefficients',), 0, 'scaled32', 'field')])
+        compact.CodedGroup('cdf', 'tables/cdf/hit_cdf.npy', None, 2, 'pod', 'cdf'),
+        compact.CodedGroup('rte-cache', 'tables/rte-cache/directional-*.npz', ('coefficients',), 0,
+                           'scaled32', 'field')])
 
 
 def _pack(source, output, *extra):
@@ -135,3 +136,52 @@ def test_exact_round_trip_rebuilds_first_entry_products(tmp_path, monkeypatch):
     for paths in recipes.values():
         for rel in paths:
             np.testing.assert_array_equal(np.load(runtime / rel), np.load(source / rel))
+
+
+def test_pod_is_kept_when_it_is_smaller():
+    u = np.linspace(0., 1., 40)
+    rows = np.outer(np.linspace(1., 2., 30), 1. - np.exp(-3. * u))
+    encoded = compact.encode([rows], 1, codec='pod', kind='cdf', tolerance=1e-6)
+    assert encoded.metadata['codec'] == 'pod' and encoded.metadata['rank'] == 1
+    assert encoded.metadata['max_row_error'] <= 1e-6
+
+
+def test_pod_falls_back_to_scaled32_when_it_is_not_smaller():
+    rows = np.random.default_rng(1).normal(size=(50, 8))
+    encoded = compact.encode([rows], 1, codec='pod', kind='field', tolerance=1e-6)
+    assert encoded.metadata['codec'] == 'scaled32' and encoded.basis is None
+
+
+def test_tolerance_below_round_off_is_refused():
+    rows = np.random.default_rng(1).normal(size=(50, 8))
+    with pytest.raises(ValueError, match='representable'):
+        compact.encode([rows], 1, codec='scaled32', kind='field', tolerance=1e-12)
+
+
+def test_cdf_endpoints_and_monotonicity_survive_decoding():
+    u = np.linspace(0., 1., 33)
+    rows = 1. - np.exp(-np.outer(np.linspace(.5, 4., 20), u))
+    encoded = compact.encode([rows], 1, codec='scaled32', kind='cdf', tolerance=1e-6)
+    back = compact.decode_rows(encoded, 0, shape=rows.shape, axis=1)
+    assert np.array_equal(back[:, [0, -1]], rows[:, [0, -1]])
+    assert np.all(np.diff(back, axis=1) >= 0)
+
+
+def test_zero_row_has_scale_one_and_no_division_by_zero():
+    constraints = compact._row_constraints(np.zeros((1, 4)), 'cdf')
+    assert constraints['scale'].tolist() == [1.0]
+    encoded = compact.encode([np.zeros((1, 4))], 1, codec='scaled32', kind='cdf', tolerance=1e-6)
+    assert encoded.metadata['max_row_error'] == 0.0
+
+
+def test_rows_and_unrows_are_inverse_on_every_axis():
+    array = np.random.default_rng(2).normal(size=(2, 3, 4))
+    for axis in range(3):
+        assert np.array_equal(compact._unrows(compact._rows(array, axis), array.shape, axis), array)
+
+
+def test_npy_header_matches_the_file_layout(tmp_path):
+    np.save(tmp_path / 'a.npy', np.zeros((2, 3)))
+    header = compact._npy_header_of(tmp_path / 'a.npy')
+    assert header.shape == (2, 3)
+    assert (tmp_path / 'a.npy').stat().st_size == header.size_bytes + 6 * 8

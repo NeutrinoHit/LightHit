@@ -42,7 +42,8 @@ MODULES = ["constants", "_version", "_memory", "_portable", "medium", "model", "
            "experimental.stationary_modes", "experimental.shell_mc", "experimental.halfspace_mc",
            "experimental.halfspace", "experimental.crossing_mc", "experimental.directional_reference",
            "experimental.halfspace_boundary", "experimental.plane_parallel",
-           "experimental.segment_reference"]
+           "experimental.segment_reference",
+           "compact", "figures.compact"]
 
 
 @pytest.mark.parametrize("name", MODULES)
