@@ -417,3 +417,38 @@ def test_absolute_spectrum_has_the_readout_sign_and_active_mask_uses_nonnegative
     charge=np.array([[0.,-5.,1.],[.2,.2,.2]])
     assert transport._active_mask(charge,.5).tolist()==[True,True]
     assert transport._active_mask(charge,.7).tolist()==[True,False]
+
+
+def test_result_carries_time_mask_omitted_bounds_and_near_field_oms_as_fields(monkeypatch):
+    k,s=setup();first=First(.2);ge2=Ge2(k,.2)
+    def zero(k,s,*a,**kw):return np.zeros(1),np.zeros((1,len(k.config.relative_time_edges_ns)-1)),{}
+    monkeypatch.setattr(transport,'direct_ring',zero)
+    result=transport.transport_universal_primary(k, s, first_store=first, ge2_store=ge2)
+    assert result.time_computed.tolist()==result.metadata['time_computed_mask']
+    assert result.omitted_order1_bound_pe.tolist()==result.metadata['q1_omitted_bound_pe']
+    assert list(result.near_field_oms)==result.metadata['ge2_near_field_oms']
+
+
+def test_stopwatch_records_wall_and_cpu_and_adds_on_request():
+    timings={}
+    with transport._stopwatch(timings,'a'):pass
+    first=dict(timings)
+    with transport._stopwatch(timings,'a',add=True):pass
+    assert sorted(first)==['a_cpu_seconds','a_wall_seconds']
+    assert all(timings[key]>=first[key]>=0. for key in first)
+
+
+def test_omitted_tail_keeps_the_intervals_outside_the_budget():
+    bounds=np.array([.4,.1,.3])
+    assert transport._omitted(bounds,.05).tolist()==[False,False,False]
+    assert transport._omitted(bounds,1.).tolist()==[True,True,True]
+
+
+def test_input_errors_name_the_wrong_value():
+    k,s=setup()
+    with pytest.raises(ValueError,match='uid 0'):
+        transport.transport_universal_primary(k, replace(s,uid=np.array([9])), first_store=First(.2), ge2_store=Ge2(k,.2))
+    with pytest.raises(ValueError,match='got shape'):
+        transport.transport_universal_primary(k, s, first_store=First(.2), ge2_store=Ge2(k,.2), time_origin_ns=np.zeros(3))
+    with pytest.raises(ValueError,match="'bad'"):
+        transport.DirectGe2(k,None,quadrature='bad')
