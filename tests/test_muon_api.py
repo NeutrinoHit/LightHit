@@ -39,3 +39,25 @@ def test_event_clock_keeps_a_given_origin_and_uses_the_fastest_light_otherwise(m
                         lambda **options: seen.update(options) or np.zeros(2))
     api._event_clock_ns(kernel, steps, sample, None)
     assert seen['group_index'] == 1.36
+
+
+def test_tables_are_opened_once_and_reused():
+    opened = object()
+    calls = []
+    stub = SimpleNamespace(_tables=None, _open_tables=lambda: calls.append(1) or opened)
+    assert api.MuonTransport.tables(stub) is opened
+    assert api.MuonTransport.tables(stub) is opened
+    assert len(calls) == 1
+
+
+def test_table_spacing_is_the_cutoff_over_the_intervals():
+    assert api.FREQUENCIES_PER_NS[1] == api.OMEGA_MAX_PER_NS / 64
+    assert api.READOUT_PER_NS[1] == api.OMEGA_MAX_PER_NS / 320
+
+
+def test_streamed_direct_light_is_a_named_pair_and_goes_to_the_joint_call_as_a_tuple():
+    charge, bins = np.ones(2), np.ones((2, 3))
+    light = api._DirectLight(charge_pe=charge, bins_pe=bins, metadata={'ring': 1})
+    event = api._EventSource(elements=None, ancestry={}, origins_ns=None, direct=light)
+    assert event.direct.charge_pe is charge and event.direct.bins_pe is bins
+    assert event.direct.metadata == {'ring': 1}
