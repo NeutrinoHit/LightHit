@@ -9,7 +9,8 @@ from lighthit.axial_fast import harmonic_layout
 from lighthit.axial_source import AxisFrame, real_spherical_harmonics
 from lighthit.constants import C_VACUUM_M_PER_NS
 from lighthit.muon.joint_source import (ChordNodes, JointCells, accumulate_cone_moments, cell_centroids,
-                                        chord_nodes, compile_joint_source, direction_harmonics, joint_cells)
+                                        chord_nodes, compile_joint_source, direction_harmonics, joint_cells,
+                                        payload_bytes)
 from lighthit.sources import SpectralLightElements
 
 #: A fine grid of cells for the tests (cells of 0.5 m, 0.1 in cosine, 0.1 ns, 5 cm).
@@ -160,6 +161,21 @@ def test_payload_budget_prevents_dense_source_allocation():
     with pytest.raises(ValueError, match='payload'):
         compile_joint_source(source(), [450.], [1.35], frame=frame(), degree=4, azimuthal_degree=2,
                              max_payload_bytes=1, **GRID)
+
+
+def test_the_payload_is_the_size_of_the_fields_of_the_cells():
+    joint = compile_joint_source(source(), [450., 500.], [1.35, 1.34], frame=frame(), degree=4, azimuthal_degree=2,
+                                 **GRID)
+    fields = [joint.angular, joint.photons_per_nm, joint.keys, joint.points_m, joint.times_ns,
+              joint.local_covariance_m2, joint.residual_variance_ns2, joint.coefficient0_weight]
+    assert joint.summary.payload_bytes == sum(field.nbytes for field in fields)
+    assert joint.summary['payload_bytes'] == payload_bytes(count=len(joint.keys), bands=2, channels=len(joint.kept))
+
+
+def test_a_quotient_above_two_to_the_52_is_refused():
+    nodes = chord_nodes(source(), np.arange(1), frame=frame(), reference_ns=0., chord_order=2)
+    with pytest.raises(ValueError, match='integer capacity'):
+        joint_cells(nodes, np.array([1e-20, np.inf, 1., np.inf, np.inf]))
 
 
 @pytest.mark.parametrize('degree,m', [(5, 0), (11, 4), (11, 11)])
