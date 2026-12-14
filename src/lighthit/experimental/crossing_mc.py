@@ -9,36 +9,54 @@ a shell-width bias that has to be refined away. Here every crossing of an
 infinitely thin sphere is found analytically, and the classical surface
 estimators are accumulated:
 
-    scalar fluence   Q(r) = (1 / 4 pi r**2) sum_c w_c / |mu_c|
-    outward current  F(r) = (1 / 4 pi r**2) sum_c w_c sign(mu_c)
+    scalar fluence   Q(r) = (1 / (4 pi r**2 N)) sum_c w_c / |mu_c|
+    outward current  F(r) = (1 / (4 pi r**2 N)) sum_c w_c sign(mu_c)
 
-with ``mu_c`` the cosine between the photon direction and the outward normal at
-the crossing. Both inward and outward crossings count. A photon that
+with ``N`` the number of emitted photons, the sum over all crossings ``c`` of
+all ``N`` histories, ``w_c = exp(-mu_a S_c)`` the survival weight at the path
+``S_c`` of the crossing, and ``mu_c`` the cosine between the photon direction
+and the outward normal at the crossing. Both inward and outward crossings count. A photon that
 re-enters contributes again. For an isotropic flash the surface average equals
 the radial scalar fluence, which is the thin-shell limit of the volume average.
 First-entry probabilities would miss repeated contributions.
 
-Absorption is carried as the weight ``exp(-a S)`` on the accumulated path ``S``,
-so one set of trajectories serves several absorption coefficients and the
-derivative identity ``d<f>/da = -Cov(f, S)`` can be checked on the same paths
-rather than across independent runs. Flights are sampled with the scattering
+Absorption is carried as the weight ``exp(-mu_a S)`` on the accumulated path
+``S``, so one set of trajectories serves several absorption coefficients and
+the derivative identity ``d<f>/d mu_a = -Cov(f, S)`` can be checked on the same
+paths rather than across independent runs. Here ``<f> = sum f w / sum w`` is
+the weight-normalised mean of an observable ``f`` and
+``Cov(f, S) = <f S> - <f><S>`` is taken under the same weight; the tallied
+sums ``weight``, ``weight_cosine``, ``weight_path`` and ``weight_cosine_path``
+give ``<f>`` and ``Cov`` for ``f = mu_c``. (The fluence itself has the
+derivative ``-sum w S``, not ``-Cov``.) Flights are sampled with the scattering
 coefficient alone, and directions turn with the Henyey-Greenstein kernel by
 exact inversion.
 
 Nothing here imports the angular solver, the cache, the eigenmodes or Numba.
 The ``1/|mu|`` weight has a heavy tail at grazing crossings, so batch spreads
 can underestimate uncertainty when rare near-tangent events are absent.
+Crossings with ``|mu_c| <= 1e-12`` are dropped to avoid dividing by a round-off
+zero. The crossing density is proportional to ``|mu_c|``, so ``w / |mu_c|`` is
+uniform in ``mu_c`` and the dropped part is a fraction of about ``1e-12`` of
+the fluence.
 
 Notation
 --------
-===================  =================================  ====================================
-Symbol               Code                               Meaning
-===================  =================================  ====================================
-:math:`r,S,t`        ``radius_m, path_m, distance_m``   Radius and path lengths, m
-:math:`\mu_s,\mu_a`  ``scattering_per_m, absorptions``  Coefficients, 1/m
-:math:`\mu_c`        ``cosine``                         Outward radial cosine
-:math:`w`            ``weight``                         Attenuation before the cosine factor
-===================  =================================  ====================================
+===================  ===================================  ====================================
+Symbol               Code                                 Meaning
+===================  ===================================  ====================================
+:math:`r,S,t`        ``radius_m, path_m, distance_m``     Radius and path lengths, m
+:math:`\mu_s,\mu_a`  ``scattering_per_m, absorptions``    Coefficients, 1/m (``absorptions``
+                                                          is the public argument; inside it is
+                                                          ``absorptions_per_m``)
+:math:`\mu_c`        ``cosine``                           Outward radial cosine at a crossing
+:math:`\mu`          ``cosines``                          Cosine of the scattering angle
+:math:`w`            ``weight``                           Attenuation before the cosine factor
+:math:`N`            ``photons_per_batch``                Emitted photons per batch
+===================  ===================================  ====================================
+
+The coefficients :math:`\mu_s,\mu_a`, the crossing cosine :math:`\mu_c` and the
+scattering cosine :math:`\mu` are three different quantities.
 
 Method
 ------
@@ -53,25 +71,47 @@ Method
 See ``docs/experimental.md``.
 """
 from dataclasses import dataclass
-from typing import NamedTuple
+from typing import Iterator, NamedTuple
 
 import numpy as np
 from numpy.typing import ArrayLike
 
-__all__ = ["crossing_estimate", "mean_cosine", "ORDER_LABELS", "OBSERVABLES"]
+__all__ = ["crossing_estimate", "mean_cosine", "MeanCosine", "ORDER_LABELS", "OBSERVABLES"]
 
 ORDER_LABELS = ("zero", "one", "two_or_more")
 OBSERVABLES = ("weight", "weight_cosine", "weight_path", "weight_cosine_path")
 
 
 _MULTIPLE_SCATTERING = ORDER_LABELS.index("two_or_more")
+# Below this |g| the HG inverse is replaced by the isotropic 2u - 1. Just above
+# it, 1 + g^2 - z^2 is a difference of nearly equal numbers and the cosine has
+# an error of about eps/|g| (eps = 2.2e-16), i.e. 2e-4 at g = 1e-12.
 _ISOTROPIC_LIMIT = 1e-12
+# Crossings with |mu_c| at or below this are dropped from the 1/|mu_c| tally.
+# The tallied w/|mu_c| is uniform in mu_c, so the dropped share of the fluence
+# is about this value; the cut only avoids dividing by a round-off zero.
 _MIN_CROSSING_COSINE = 1e-12
+# The helper axis is z when |d_z| < 0.9, else x. Then |d x helper| >= sqrt(1 - 0.9**2)
+# = 0.44 in both branches, so the cross product never vanishes. Any value in
+# (0, 1) works; 0.9 keeps the cross product well away from zero.
 _TANGENT_AXIS_SWITCH = 0.9
 
 
 @dataclass
 class _Photons:
+    """The live photons at the start of a flight.
+
+    Attributes
+    ----------
+    position_m : ndarray, shape (N, 3)
+        Position in m.
+    direction : ndarray, shape (N, 3)
+        Unit direction.
+    path_m : ndarray, shape (N,)
+        Accumulated path ``S`` in m.
+    order : ndarray, shape (N,)
+        Number of scatterings before the current flight.
+    """
     position_m: np.ndarray
     direction: np.ndarray
     path_m: np.ndarray
@@ -80,12 +120,23 @@ class _Photons:
 
 @dataclass(frozen=True)
 class _Crossings:
+    """Crossings of one sphere found for one root of the flight equation.
+
+    Attributes
+    ----------
+    photon : ndarray, shape (K,)
+        Index into the live photons.
+    distance_m : ndarray, shape (K,)
+        Distance ``t`` along the current flight in m.
+    cosine : ndarray, shape (K,)
+        Outward radial cosine ``mu_c``.
+    """
     photon: np.ndarray
     distance_m: np.ndarray
     cosine: np.ndarray
 
 
-def _henyey_greenstein_cosines(rng, g, size):
+def _henyey_greenstein_cosines(rng: np.random.Generator, g: float, size: int) -> np.ndarray:
     """HG inverse: mu = (1 + g*g - z*z)/(2*g), z = (1 - g*g)/(1 - g + 2*g*u).
 
     Use the isotropic limit 2*u - 1 near g = 0, where the difference loses
@@ -98,7 +149,7 @@ def _henyey_greenstein_cosines(rng, g, size):
     return np.clip((1 + g * g - z * z) / (2 * g), -1.0, 1.0)
 
 
-def _turn(rng, directions, g):
+def _turn(rng: np.random.Generator, directions: np.ndarray, g: float) -> np.ndarray:
     """Rotate each unit direction by an HG polar angle and a uniform azimuth.
 
     d' = mu d + sqrt(1 - mu**2) (cos(phi) e1 + sin(phi) e2), where
@@ -122,9 +173,10 @@ def _turn(rng, directions, g):
 
 def _crossing_inputs(absorptions, radii_m, scattering_per_m, g, max_path_m,
                      photons_per_batch, batches, max_collisions):
-    absorption = np.atleast_1d(np.asarray(absorptions, float))
+    """Check the inputs and return absorptions (1/m) and radii (m) as 1-D arrays."""
+    absorptions_per_m = np.atleast_1d(np.asarray(absorptions, float))
     radii = np.atleast_1d(np.asarray(radii_m, float))
-    if (not np.isfinite(absorption).all() or np.any(absorption < 0)
+    if (not np.isfinite(absorptions_per_m).all() or np.any(absorptions_per_m < 0)
             or not np.isfinite(radii).all() or np.any(radii <= 0)):
         raise ValueError("Absorptions must be nonnegative and radii positive")
     if not np.isfinite(scattering_per_m) or scattering_per_m <= 0 or not -1 < g < 1:
@@ -134,10 +186,10 @@ def _crossing_inputs(absorptions, radii_m, scattering_per_m, g, max_path_m,
     for value in (photons_per_batch, batches, max_collisions):
         if not isinstance(value, (int, np.integer)) or value < 1:
             raise ValueError("Counts must be positive integers")
-    return absorption, radii
+    return absorptions_per_m, radii
 
 
-def _sphere_crossings(photons, flight_m, radius_m, p_dot_d, p_squared):
+def _sphere_crossings(photons, flight_m, radius_m, p_dot_d, p_squared) -> Iterator[_Crossings]:
     """Yield the two roots t = -p.d +/- sqrt((p.d)^2 - |p|^2 + r^2).
 
     The right endpoint of the flight belongs to the next flight. A tangent
@@ -178,6 +230,7 @@ def _tally(sums, crossings, photons, absorptions_per_m):
 
 
 def _advance_and_turn(photons, flight_m, max_path_m, rng, g):
+    """Step 5: move by the flight, drop paths at the cap, turn the rest by HG."""
     position_m = photons.position_m + flight_m[:, None] * photons.direction
     path_m = photons.path_m + flight_m
     alive = path_m < max_path_m
@@ -190,6 +243,12 @@ def _advance_and_turn(photons, flight_m, max_path_m, rng, g):
 
 def _sample_batch(sums, *, rng, count, scattering_per_m, g, absorptions_per_m, radii_m,
                   max_path_m, max_collisions):
+    """Run one batch of histories (method steps 1-5).
+
+    Adds the unnormalised crossing sums into ``sums``, shape
+    (absorptions, radii, orders, observables), in place. Raises RuntimeError
+    if a photon is alive after ``max_collisions`` flights.
+    """
     # 1. Emit along z, using spherical symmetry.
     photons = _Photons(position_m=np.zeros((count, 3)),
                        direction=np.tile(np.array([0.0, 0.0, 1.0]), (count, 1)),
@@ -228,15 +287,21 @@ def crossing_estimate(*, scattering_per_m: float = 0.022, g: float = 0.9,
     """Per-batch crossing sums. Axes: batch, absorption, radius, order, observable.
 
     The observables are the four sums the fluence, the current and the
-    path-covariance identity need: ``w``, ``w mu``, ``w S`` and ``w mu S``,
-    each already divided by ``|mu|`` and by ``4 pi r**2 photons``. The scalar
-    fluence of order ``o`` is therefore ``sum[..., 0]`` and its flux-weighted
-    mean radial cosine is ``sum[..., 1] / sum[..., 0]``.
+    path-covariance identity need: ``w``, ``w mu_c``, ``w S`` and ``w mu_c S``,
+    each already divided by ``|mu_c|`` and by ``4 pi r**2 N`` (``N`` =
+    ``photons_per_batch``). For ``sum = crossing_estimate(...)``, the scalar
+    fluence of order ``o`` is therefore ``sum[..., o, 0]`` and its
+    flux-weighted mean radial cosine is ``sum[..., o, 1] / sum[..., o, 0]``.
 
     Parameters
     ----------
     scattering_per_m, absorptions : float, array_like
-        Scattering (positive) and absorption (nonnegative), in 1/m.
+        Scattering (positive) and absorption (nonnegative), in 1/m. The
+        defaults are the public test water of :func:`lighthit.synthetic_medium`
+        (:math:`\\mu_s = 0.022` /m, :math:`g = 0.9`) with the absorptions
+        0.02 and 0.07 /m: the first is the value at 450 nm of the synthetic
+        spectral fixture (``docs/synthetic-demo.md``), the second that of
+        ``synthetic_medium``. They are no calibration.
     g : float
         Mean scattering cosine in (-1, 1).
     radii_m : array_like
@@ -248,9 +313,14 @@ def crossing_estimate(*, scattering_per_m: float = 0.022, g: float = 0.9,
         omitted, and the surviving weight there is exp(-mu_a * max_path_m),
         unity at zero absorption. ``max_collisions`` bounds the number of
         flights; a photon still alive at it raises RuntimeError instead of
-        being dropped.
+        being dropped. Default ``max_path_m = 1000``: the weight left at the
+        cap is exp(-0.02 * 1000) = 2e-9 for the smaller default absorption,
+        negligible. Default ``max_collisions = 4000``: a history of 1000 m has
+        on average mu_s * 1000 = 22 flights, so 4000 is far in the Poisson
+        tail and serves as a guard only.
     seed : int
-        Initial seed, incremented for each batch.
+        Initial seed, incremented for each batch. The value is arbitrary but
+        fixed, so that runs reproduce.
 
     Returns
     -------
@@ -262,23 +332,34 @@ def crossing_estimate(*, scattering_per_m: float = 0.022, g: float = 0.9,
     -------
     The order-zero current equals the fluence because every primary ray
     crosses head on.
+
     >>> sums = crossing_estimate(radii_m=[1.], photons_per_batch=4, batches=2,
     ...                          max_path_m=2.)
     >>> np.array_equal(sums[..., 0, 0], sums[..., 0, 1])
     True
+
+    With negligible scattering every photon crosses r = 1 m unscattered, so
+    the order-zero fluence per photon is exp(-0.02 * 1) / (4 pi) = 0.078002
+    per m^2:
+
+    >>> sums = crossing_estimate(scattering_per_m=1e-9, absorptions=[0.02],
+    ...                          radii_m=[1.], photons_per_batch=4, batches=1)
+    >>> round(float(sums[0, 0, 0, 0, 0]), 6)
+    0.078002
     """
-    absorption, radii = _crossing_inputs(
+    absorptions_per_m, radii = _crossing_inputs(
         absorptions=absorptions, radii_m=radii_m, scattering_per_m=scattering_per_m, g=g,
         max_path_m=max_path_m, photons_per_batch=photons_per_batch, batches=batches,
         max_collisions=max_collisions,
     )
-    sums = np.zeros((int(batches), len(absorption), len(radii),
+    sums = np.zeros((int(batches), len(absorptions_per_m), len(radii),
                      len(ORDER_LABELS), len(OBSERVABLES)))
     area_m2 = 4 * np.pi * radii ** 2
     for b, batch_sums in enumerate(sums):
+        # Steps 1-5: one batch of histories (_sample_batch).
         _sample_batch(
             batch_sums, rng=np.random.default_rng(int(seed) + b), count=int(photons_per_batch),
-            scattering_per_m=scattering_per_m, g=g, absorptions_per_m=absorption,
+            scattering_per_m=scattering_per_m, g=g, absorptions_per_m=absorptions_per_m,
             radii_m=radii, max_path_m=max_path_m, max_collisions=int(max_collisions),
         )
         # 6. Normalize in the order photon count, then area.
@@ -288,7 +369,18 @@ def crossing_estimate(*, scattering_per_m: float = 0.022, g: float = 0.9,
 
 
 class MeanCosine(NamedTuple):
-    """Mean radial cosine and its paired-batch standard error."""
+    """Mean radial cosine and its paired-batch standard error.
+
+    A tuple, so that ``mean, error = mean_cosine(...)`` unpacks.
+
+    Attributes
+    ----------
+    mean : ndarray
+        Flux-weighted mean radial cosine, dimensionless, shape of the axes
+        between the batch axis and the (order, observable) axes.
+    standard_error : ndarray
+        Its standard error, same shape.
+    """
     mean: np.ndarray
     standard_error: np.ndarray
 
@@ -298,9 +390,28 @@ def mean_cosine(batch_data: np.ndarray, order: int = _MULTIPLE_SCATTERING) -> Me
 
     The ratio of ensemble means is formed first, then the batch spread of the
     residual gives the standard error: the two sums are strongly correlated, so
-    a naive error on each separately would be wrong. In formulas,
-    mean = mean(C)/mean(W), and the sample standard deviation of
-    C - mean * W is divided by sqrt(batches) * mean(W).
+    a naive error on each separately would be wrong. In formulas, with
+    ``W`` the ``weight`` sum and ``C`` the ``weight_cosine`` sum of each batch,
+    ``B`` batches and ``<.>`` the mean over batches,
+
+        mean = <C> / <W>
+        SE   = std_{ddof=1}(C - mean W) / (sqrt(B) <W>)
+
+    the delta-method error of a ratio estimator.
+
+    Parameters
+    ----------
+    batch_data : ndarray, shape (batches, ..., 3, 4)
+        The result of :func:`crossing_estimate`.
+    order : int
+        Scattering order 0, 1 or 2 (2 = two or more scatterings); default 2.
+
+    Returns
+    -------
+    MeanCosine
+        ``mean`` and ``standard_error``, arrays of shape (...). Order 0 gives
+        mean 1 and error 0, since primary rays cross head on. A batch sum
+        ``W = 0`` gives nan.
 
     Example
     -------
@@ -314,4 +425,4 @@ def mean_cosine(batch_data: np.ndarray, order: int = _MULTIPLE_SCATTERING) -> Me
     residual = weighted_cosine - mean[None, ...] * weight
     error = residual.std(axis=0, ddof=1) / (np.sqrt(len(weight))
                                             * weight.mean(axis=0))
-    return MeanCosine(mean, error)
+    return MeanCosine(mean=mean, standard_error=error)
