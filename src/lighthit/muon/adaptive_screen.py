@@ -46,6 +46,7 @@ Method
    ``sentinel_fraction`` :math:`T`; if no OM would be solved at all, the
    largest one is.
 3. **Rounds**, at most ``max_rounds`` + 1: the OMs with the score
+   (:meth:`PreviewScores.score`, chosen by :func:`wanted_oms`)
 
    .. math::
        Q^{(0)}_j + m P_j \ge T,
@@ -59,14 +60,18 @@ Method
      :math:`F_j \ge` ``REACH_FRACTION`` :math:`T`
      (:data:`lighthit.muon.preview.REACH_FRACTION`), the margin grows to
      :math:`m \leftarrow \max\big(m,\ s \max_j F^s_j/P_j\big)`;
-   * if that exceeds ``maximum_margin``, or an informative OM had no preview
-     (:math:`P_j \le` ``BLIND_FRACTION`` :math:`T`) but
-     :math:`F^s_j >` ``REACH_FRACTION`` :math:`T`, every OM is forced.
+   * if that exceeds ``maximum_margin`` (:data:`FALLBACK_MARGIN`), or an
+     informative OM had no preview (:math:`P_j \le` ``BLIND_FRACTION``
+     :math:`T`) but :math:`F^s_j >` ``REACH_FRACTION`` :math:`T`
+     (:data:`FALLBACK_BLIND`), every OM is forced.
 
    The rounds stop when a round adds no OM. In the last allowed round, or at
-   :math:`T = 0`, every OM is solved if any is still wanted.
-4. **Audit** (``audit_all_rejected``): every OM left out is solved too, and
-   those above :math:`T` are recorded; for measurements of the screen.
+   :math:`T = 0`, every OM is solved if any is still wanted
+   (:data:`FALLBACK_LIMIT`).
+4. **Audit** (``audit_all_rejected``, :func:`solve_rejected`): every OM left
+   out is solved too, and those above :math:`T` are recorded; for
+   measurements of the screen. The record of the whole screen is made by
+   :func:`screen_audit`.
 
 Measurements on the golden muons: ``scripts/muon_preview/selection.py``;
 documentation: ``docs/muon-preview.md``.
@@ -86,30 +91,38 @@ if TYPE_CHECKING:
     from .preview import Preview
 
 #: A preview scattered charge at or below this part of the threshold counts
-#: as no preview at all (step 3). It only guards the ratio
-#: :math:`F^s_j / P_j` against a division by a vanishing :math:`P_j`. Its
-#: value does not change which OMs are solved: an informative OM has
-#: :math:`F^s_j >` ``REACH_FRACTION`` :math:`T`, so with
-#: :math:`P_j \le T/`\ ``maximum_margin`` \ :math:`\cdot` ``REACH_FRACTION``
-#: (1/1024 for the defaults) the ratio already exceeds ``maximum_margin``
-#: and the same fallback, every OM, is taken. The value 1e-8 is far below
-#: that bound and was chosen by hand.
+#: as no preview at all (step 3). It guards the ratio :math:`F^s_j / P_j`
+#: against a division by a vanishing :math:`P_j`. The value does not change
+#: the *blind* test for an informative OM with :math:`F^s_j >`
+#: ``REACH_FRACTION`` :math:`T`: if :math:`P_j \le T\,` ``REACH_FRACTION``
+#: ``/ maximum_margin`` (1/1024 :math:`T` for the defaults) the ratio would
+#: exceed ``maximum_margin`` and force the same fallback, every OM. It does
+#: decide for an informative OM with :math:`F^s_j \le` ``REACH_FRACTION``
+#: :math:`T` and :math:`P_j` between ``BLIND_FRACTION`` :math:`T` and that
+#: bound: such an OM enters the ratio. The value 1e-8 is far below the bound
+#: and was chosen by hand (open: no measurement fixes it).
 BLIND_FRACTION = 1e-8
 
-FALLBACK_LIMIT = 'all OMs: threshold zero or refinement limit'
-FALLBACK_BLIND = 'all OMs: observed blind scattered predictor'
-FALLBACK_MARGIN = 'all OMs: observed predictor error exceeds allowed margin'
+#: Step 3, last round or :math:`T = 0`: OMs are still wanted.
+FALLBACK_LIMIT = 'all OMs: threshold zero or last round reached'
+#: Step 3, third rule: an informative OM above ``REACH_FRACTION`` :math:`T`
+#: had no preview scattered charge.
+FALLBACK_BLIND = 'all OMs: an OM above REACH_FRACTION T had no preview scattered charge'
+#: Step 3, third rule: the margin :math:`s \max_j F^s_j / P_j` exceeds
+#: ``maximum_margin``.
+FALLBACK_MARGIN = 'all OMs: the required margin exceeds maximum_margin'
 
 
 @dataclass(frozen=True)
 class AdaptiveScreenConfig:
     """Margins of the preview-driven OM selection and its rounds.
 
-    Every default was chosen by hand; no measurement fixes any of them. The
-    selection with them is measured on the golden muons
-    (``scripts/muon_preview/selection.py``, results in
-    ``docs/muon-preview.md``, section Selection); the route passes
-    ``scatter_margin=2`` (:class:`lighthit.muon.MuonTransport`).
+    Every default was chosen by hand (open: no recorded run fixes any of
+    them). The selection is measured on the golden muons with
+    ``scatter_margin=2``, the value that :class:`lighthit.muon.MuonTransport`
+    passes (``scripts/muon_preview/selection.py``, results in
+    ``docs/muon-preview.md``, section Selection); the default 4 starts more
+    cautiously, with a wider selection.
 
     Attributes
     ----------
@@ -123,14 +136,16 @@ class AdaptiveScreenConfig:
         worst preview seen.
     sentinel_fraction : float
         Part of the threshold that the brightest OM of a string must reach
-        to be solved as a sentinel; 1/64 solves one OM of a string that
-        carries a few per cent of the threshold.
+        to be solved as a sentinel; 1/64 is 1.6 % of :math:`T`, so one OM of
+        a string that carries a few per cent of the threshold is solved.
     max_rounds : int
         Rounds after the first; the last one solves every OM if any is still
         wanted.
     maximum_margin : float
-        A margin above this forces every OM: past :math:`m = 128` the
-        selection would solve nearly every OM that has any preview charge.
+        A margin above this forces every OM: an OM with :math:`Q^{(0)}_j = 0`
+        is solved when :math:`P_j \\ge T/m`, which at :math:`m = 128` is 0.8 %
+        of :math:`T`. That this solves nearly every OM with any preview charge
+        is an estimate, not a measurement.
     audit_all_rejected : bool
         Solve the OMs left out too (step 4).
     """
@@ -142,13 +157,20 @@ class AdaptiveScreenConfig:
     audit_all_rejected: bool = False
 
     def __post_init__(self):
-        if not np.isfinite([self.scatter_margin, self.feedback_safety,
-                            self.sentinel_fraction, self.maximum_margin]).all():
-            raise ValueError("screen parameters must be finite")
-        if (self.scatter_margin < 1 or self.feedback_safety < 1
-                or not 0 <= self.sentinel_fraction <= 1
-                or self.maximum_margin < self.scatter_margin or self.max_rounds < 1):
-            raise ValueError("invalid adaptive screen parameters")
+        for name in ('scatter_margin', 'feedback_safety', 'sentinel_fraction', 'maximum_margin'):
+            if not np.isfinite(getattr(self, name)):
+                raise ValueError(f"{name} must be finite, got {getattr(self, name)}")
+        if self.scatter_margin < 1:
+            raise ValueError(f"scatter_margin must be >= 1, got {self.scatter_margin}")
+        if self.feedback_safety < 1:
+            raise ValueError(f"feedback_safety must be >= 1, got {self.feedback_safety}")
+        if not 0 <= self.sentinel_fraction <= 1:
+            raise ValueError(f"sentinel_fraction must be in [0, 1], got {self.sentinel_fraction}")
+        if self.maximum_margin < self.scatter_margin:
+            raise ValueError(f"maximum_margin must be >= scatter_margin ({self.scatter_margin}), "
+                             f"got {self.maximum_margin}")
+        if self.max_rounds < 1:
+            raise ValueError(f"max_rounds must be >= 1, got {self.max_rounds}")
 
 
 @dataclass(frozen=True)
@@ -166,7 +188,7 @@ class DetectorGroups:
     strings: np.ndarray
 
     def __iter__(self):
-        """Unpack as ``clusters, strings``, the pair the function returned before."""
+        """Iterate as ``clusters, strings``, so that the pair can be unpacked."""
         return iter((self.clusters, self.strings))
 
 
@@ -193,6 +215,37 @@ class PreviewScores:
     known: np.ndarray
     forced: np.ndarray
 
+    def score(self, margin: float) -> np.ndarray:
+        r"""The score of step 3 of every OM,
+
+        .. math::
+            Q^{(0)}_j + m P_j .
+
+        An OM whose score is :math:`\ge T` is solved.
+
+        Parameters
+        ----------
+        margin : float
+            :math:`m \ge 1`.
+
+        Returns
+        -------
+        (R,) array
+            pe.
+
+        Example
+        -------
+        :math:`Q^{(0)} = (0.2,\ 0)`, :math:`P = (0.1,\ 0.05)` and :math:`m = 4`
+        give :math:`0.2 + 0.4 = 0.6` and :math:`0.2`:
+
+        >>> scores = PreviewScores(charge=np.zeros((2, 3)), order0_pe=np.array([0.2, 0.0]),
+        ...                        scattered=np.array([0.1, 0.05]), known=np.zeros(2),
+        ...                        forced=np.zeros(2, bool))
+        >>> scores.score(4.0).round(12).tolist()
+        [0.6, 0.2]
+        """
+        return self.order0_pe + margin * self.scattered
+
 
 @dataclass(frozen=True)
 class RoundFeedback:
@@ -201,7 +254,8 @@ class RoundFeedback:
     Attributes
     ----------
     surprises : (S,) int array
-        Solved OMs with a score below the threshold that are above it.
+        Solved OMs with :math:`Q^{(0)}_j + m P_j < T` but solved charge
+        :math:`F_j \\ge T`.
     reopened_clusters : (C,) array
         Their clusters.
     margin : float
@@ -227,11 +281,11 @@ class SolvedRound:
         OMs solved in this round.
     receivers : int
         Their number.
-    fine_seconds : float
+    solve_seconds : float
         Wall time of the solve and the feedback, s.
     active_in_batch : int
         Solved OMs with :math:`F_j \\ge T`.
-    sentinel_surprises : list of int
+    surprises : list of int
         The surprises of :class:`RoundFeedback`.
     reopened_clusters : list
         Clusters forced by the surprises.
@@ -241,9 +295,9 @@ class SolvedRound:
     round: int
     indices: list
     receivers: int
-    fine_seconds: float
+    solve_seconds: float
     active_in_batch: int
-    sentinel_surprises: list
+    surprises: list
     reopened_clusters: list
     margin_before: float
     margin_after: float
@@ -259,7 +313,7 @@ class RejectedAudit:
         OMs that the rounds left out and step 4 solved.
     receivers : int
         Their number.
-    fine_seconds : float
+    solve_seconds : float
         Wall time of the solve, s.
     recovered_active : list of int
         Those with solved charge :math:`\\ge T`.
@@ -268,7 +322,7 @@ class RejectedAudit:
     """
     indices: list
     receivers: int
-    fine_seconds: float
+    solve_seconds: float
     recovered_active: list
     round: str = 'complete rejected audit'
 
@@ -289,12 +343,13 @@ class ScreenAudit:
     initial_score_candidates : int
         OMs with :math:`Q^{(0)}_j + m P_j \\ge T` at the starting margin.
     forced_by_preview : int
-        OMs forced by the preview itself.
+        OMs with ``forced`` set in the preview; OMs forced only by a
+        non-finite preview value are not counted.
     sentinel_oms : list of int
         The sentinels of step 2.
-    fine_receivers : int
+    solved_receivers : int
         Number of solved OMs.
-    coarse_only_receivers : int
+    preview_only_receivers : int
         Number of OMs that keep their preview charge.
     fallback : str or None
         Why every OM was forced, if it was.
@@ -303,7 +358,9 @@ class ScreenAudit:
     inactivity_certified : bool
         Always False: an OM left out is not certified dark.
     guarantee_scope : str
-        What the selection does and does not guarantee.
+        What the selection guarantees: a preview estimate, sentinels and
+        reopening of clusters by the solved OMs; an OM above :math:`T` that
+        none of them points to can be missed.
     """
     config: dict
     rounds: list
@@ -311,21 +368,56 @@ class ScreenAudit:
     initial_score_candidates: int
     forced_by_preview: int
     sentinel_oms: list
-    fine_receivers: int
-    coarse_only_receivers: int
+    solved_receivers: int
+    preview_only_receivers: int
     fallback: str | None
     all_rejections_audited: bool
     inactivity_certified: bool = False
-    guarantee_scope: str = ('empirical preview with sentinels and observed-error reopening; '
-                            'no unseen-peak guarantee')
+    guarantee_scope: str = ('preview estimate with sentinels and reopening of clusters by the '
+                            'solved OMs; no guarantee that an unseen peak is found')
 
     def as_dict(self) -> dict:
         """The audit as plain dicts and lists, for metadata files."""
         return asdict(self)
 
 
+@dataclass(frozen=True)
+class WantedRound:
+    """The OMs of one round (step 3).
+
+    Attributes
+    ----------
+    score : (R,) array
+        :math:`Q^{(0)}_j + m P_j` of this round, pe.
+    indices : (S,) int array
+        OMs to solve now: wanted and not yet solved.
+    fallback : str or None
+        :data:`FALLBACK_LIMIT` if every OM was made wanted, else None.
+    """
+    score: np.ndarray
+    indices: np.ndarray
+    fallback: str | None
+
+
+@dataclass(frozen=True)
+class RoundOutcome:
+    """What :func:`solve_round` returns.
+
+    Attributes
+    ----------
+    record : SolvedRound
+        The round, for the audit.
+    feedback : RoundFeedback
+        What the round tells for the next one.
+    """
+    record: SolvedRound
+    feedback: RoundFeedback
+
+
 class ScreenResult(NamedTuple):
-    """Result of :func:`adaptive_candidates`; it unpacks as ``charge, evaluated, audit``.
+    """Result of :func:`adaptive_candidates`; a tuple that unpacks as ``charge_pe, evaluated, audit``.
+
+    It stays a tuple because the route unpacks it into its own record.
 
     Attributes
     ----------
@@ -335,7 +427,8 @@ class ScreenResult(NamedTuple):
     evaluated : (R,) bool array
         Solved OMs.
     audit : dict
-        :meth:`ScreenAudit.as_dict`: configuration, rounds, final margin,
+        :meth:`ScreenAudit.as_dict`, a plain dict because it is written to the
+        metadata of the response: configuration, rounds, final margin,
         counts, fallback.
     """
     charge_pe: np.ndarray
@@ -391,8 +484,7 @@ def adaptive_candidates(preview: Preview, detector: DetectorArray, threshold: fl
     """
     config = config or AdaptiveScreenConfig()
     count = len(detector.positions_m)
-    if count == 0 or not np.isfinite(threshold) or threshold < 0:
-        raise ValueError("invalid preview shape or threshold")
+    check_detector_and_threshold(count, threshold)
     groups = detector_groups(detector)
 
     # 1. scores
@@ -410,35 +502,96 @@ def adaptive_candidates(preview: Preview, detector: DetectorArray, threshold: fl
     history: list = []
     fallback = None
     for iteration in range(config.max_rounds + 1):
-        score = scores.order0_pe + margin * scores.scattered
-        wanted = (score >= threshold) | scores.forced | sentinel
-        if threshold == 0 or iteration == config.max_rounds:
-            if np.any(wanted & ~evaluated):
-                wanted[:] = True
-                fallback = FALLBACK_LIMIT
-        new = np.flatnonzero(wanted & ~evaluated)
-        if not len(new):
+        wanted = wanted_oms(scores, margin=margin, sentinel=sentinel, threshold=threshold,
+                            evaluated=evaluated, last_round=iteration == config.max_rounds)
+        fallback = wanted.fallback or fallback
+        if not len(wanted.indices):
             break
-        record, feedback = solve_round(evaluate, new, iteration=iteration, scores=scores,
-                                       evaluated=evaluated, score=score, clusters=groups.clusters,
-                                       threshold=threshold, margin=margin, config=config)
-        fallback = feedback.fallback or fallback
-        history.append(record)
-        margin = feedback.margin
+        outcome = solve_round(evaluate, wanted.indices, iteration=iteration, scores=scores,
+                              evaluated=evaluated, score=wanted.score, clusters=groups.clusters,
+                              threshold=threshold, margin=margin, config=config)
+        fallback = outcome.feedback.fallback or fallback
+        history.append(outcome.record)
+        margin = outcome.feedback.margin
 
     # 4. audit of the OMs left out
     if config.audit_all_rejected and np.any(~evaluated):
         history.append(solve_rejected(evaluate, scores, evaluated, threshold=threshold))
 
-    audit = ScreenAudit(
-        config=asdict(config), rounds=history, margin=margin,
-        initial_score_candidates=int(np.sum(
-            scores.order0_pe + config.scatter_margin * scores.scattered >= threshold)),
-        forced_by_preview=int(np.sum(preview.forced)),
-        sentinel_oms=np.flatnonzero(sentinel).tolist(),
-        fine_receivers=int(evaluated.sum()), coarse_only_receivers=int((~evaluated).sum()),
-        fallback=fallback, all_rejections_audited=bool(evaluated.all()))
+    audit = screen_audit(config=config, history=history, scores=scores, preview=preview,
+                         sentinel=sentinel, evaluated=evaluated, margin=margin,
+                         fallback=fallback, threshold=threshold)
     return ScreenResult(charge_pe=scores.charge, evaluated=evaluated, audit=audit.as_dict())
+
+
+def check_detector_and_threshold(count: int, threshold: float) -> None:
+    """Refuse a detector without OMs and a threshold that is negative or not finite.
+
+    Example
+    -------
+    >>> check_detector_and_threshold(3, 0.5)
+    >>> check_detector_and_threshold(0, 0.5)
+    Traceback (most recent call last):
+    ValueError: the detector has no OMs
+    """
+    if count == 0:
+        raise ValueError("the detector has no OMs")
+    if not np.isfinite(threshold) or threshold < 0:
+        raise ValueError(f"threshold must be finite and >= 0, got {threshold}")
+
+
+def wanted_oms(scores: PreviewScores, *, margin: float, sentinel: np.ndarray, threshold: float,
+               evaluated: np.ndarray, last_round: bool) -> WantedRound:
+    r"""The OMs to solve in a round: the score, the forced ones and the sentinels (step 3).
+
+    An OM is wanted if :math:`Q^{(0)}_j + m P_j \ge T`, or it is forced, or
+    it is a sentinel. In the last allowed round, or at :math:`T = 0`, if any
+    OM is wanted that is not solved yet, every OM is wanted
+    (:data:`FALLBACK_LIMIT`). Solved OMs are never returned again.
+
+    Parameters
+    ----------
+    scores : PreviewScores
+        Step 1; ``forced`` includes the clusters reopened by earlier rounds.
+    margin : float
+        :math:`m` of this round.
+    sentinel : (R,) bool array
+        Sentinels of step 2.
+    threshold : float
+        :math:`T`, pe.
+    evaluated : (R,) bool array
+        Solved OMs.
+    last_round : bool
+        This is round ``max_rounds``.
+
+    Returns
+    -------
+    WantedRound
+
+    Example
+    -------
+    :math:`Q^{(0)} + 4P = (0.2 + 0.4,\ 0.1)` against :math:`T = 0.5`: only OM 0.
+    In the last round the same state wants every OM that is not solved:
+
+    >>> scores = PreviewScores(charge=np.zeros((2, 3)), order0_pe=np.array([0.2, 0.0]),
+    ...                        scattered=np.array([0.1, 0.025]), known=np.zeros(2),
+    ...                        forced=np.zeros(2, bool))
+    >>> wanted = wanted_oms(scores, margin=4.0, sentinel=np.zeros(2, bool), threshold=0.5,
+    ...                     evaluated=np.zeros(2, bool), last_round=False)
+    >>> wanted.indices.tolist(), wanted.fallback
+    ([0], None)
+    >>> wanted = wanted_oms(scores, margin=4.0, sentinel=np.zeros(2, bool), threshold=0.5,
+    ...                     evaluated=np.zeros(2, bool), last_round=True)
+    >>> wanted.indices.tolist(), wanted.fallback
+    ([0, 1], 'all OMs: threshold zero or last round reached')
+    """
+    score = scores.score(margin)
+    wanted = (score >= threshold) | scores.forced | sentinel
+    fallback = None
+    if (threshold == 0 or last_round) and np.any(wanted & ~evaluated):
+        wanted[:] = True
+        fallback = FALLBACK_LIMIT
+    return WantedRound(score=score, indices=np.flatnonzero(wanted & ~evaluated), fallback=fallback)
 
 
 def ensure_one_solved(scores: PreviewScores, *, margin: float, threshold: float,
@@ -467,7 +620,7 @@ def ensure_one_solved(scores: PreviewScores, *, margin: float, threshold: float,
     >>> sentinel.tolist()
     [False, True]
     """
-    score = scores.order0_pe + margin * scores.scattered
+    score = scores.score(margin)
     if not np.any((score >= threshold) | scores.forced | sentinel):
         sentinel[int(np.argmax(scores.order0_pe + scores.scattered))] = True
 
@@ -475,7 +628,7 @@ def ensure_one_solved(scores: PreviewScores, *, margin: float, threshold: float,
 def solve_round(evaluate: Callable[[np.ndarray], np.ndarray], new: np.ndarray, *, iteration: int,
                 scores: PreviewScores, evaluated: np.ndarray, score: np.ndarray,
                 clusters: np.ndarray, threshold: float, margin: float,
-                config: AdaptiveScreenConfig) -> tuple[SolvedRound, RoundFeedback]:
+                config: AdaptiveScreenConfig) -> RoundOutcome:
     r"""Solve the OMs ``new``, learn from them and force what the feedback asks for (step 3).
 
     Writes the solved charge into ``scores.charge`` and ``evaluated``, and
@@ -505,26 +658,29 @@ def solve_round(evaluate: Callable[[np.ndarray], np.ndarray], new: np.ndarray, *
 
     Returns
     -------
-    SolvedRound, RoundFeedback
+    RoundOutcome
 
     Example
     -------
+    One OM with :math:`P = 0.2` is solved to :math:`F^s = 0.8`, a ratio 4; the
+    margin becomes :math:`s \cdot 4 = 6`:
+
     >>> scores = PreviewScores(charge=np.zeros((2, 3)), order0_pe=np.zeros(2),
     ...                        scattered=np.array([0.2, 0.0]), known=np.zeros(2),
     ...                        forced=np.zeros(2, bool))
     >>> evaluated = np.zeros(2, bool)
-    >>> record, feedback = solve_round(lambda ids: np.array([[0.0, 0.8, 0.0]]), np.array([0]),
+    >>> outcome = solve_round(lambda ids: np.array([[0.0, 0.8, 0.0]]), np.array([0]),
     ...     iteration=0, scores=scores, evaluated=evaluated, score=np.array([0.8, 0.0]),
     ...     clusters=np.zeros(2, int), threshold=1.0, margin=4.0, config=AdaptiveScreenConfig())
-    >>> evaluated.tolist(), record.margin_before, feedback.margin
+    >>> evaluated.tolist(), outcome.record.margin_before, outcome.feedback.margin
     ([True, False], 4.0, 6.0)
     """
     began = perf_counter()
-    fine = solved_charge(evaluate, new)
-    scores.charge[new] = fine
+    solved_pe = solved_charge(evaluate, new)
+    scores.charge[new] = solved_pe
     evaluated[new] = True
-    total = fine.sum(1) + scores.known[new]
-    feedback = round_feedback(new, fine=fine, total=total, score=score, order0_pe=scores.order0_pe,
+    total = solved_pe.sum(1) + scores.known[new]
+    feedback = round_feedback(new, solved_pe=solved_pe, total=total, score=score, order0_pe=scores.order0_pe,
                               scattered=scores.scattered, clusters=clusters, threshold=threshold,
                               margin=margin, config=config)
     for cluster in feedback.reopened_clusters:
@@ -532,12 +688,12 @@ def solve_round(evaluate: Callable[[np.ndarray], np.ndarray], new: np.ndarray, *
     if feedback.fallback is not None:
         scores.forced[:] = True
     record = SolvedRound(round=iteration, indices=new.tolist(), receivers=len(new),
-                         fine_seconds=perf_counter() - began,
+                         solve_seconds=perf_counter() - began,
                          active_in_batch=int(np.sum(total >= threshold)),
-                         sentinel_surprises=feedback.surprises.tolist(),
+                         surprises=feedback.surprises.tolist(),
                          reopened_clusters=feedback.reopened_clusters.tolist(),
                          margin_before=margin, margin_after=feedback.margin)
-    return record, feedback
+    return RoundOutcome(record=record, feedback=feedback)
 
 
 def solve_rejected(evaluate: Callable[[np.ndarray], np.ndarray], scores: PreviewScores,
@@ -572,12 +728,69 @@ def solve_rejected(evaluate: Callable[[np.ndarray], np.ndarray], scores: Preview
     """
     remaining = np.flatnonzero(~evaluated)
     began = perf_counter()
-    fine = solved_charge(evaluate, remaining)
-    scores.charge[remaining] = fine
+    solved_pe = solved_charge(evaluate, remaining)
+    scores.charge[remaining] = solved_pe
     evaluated[remaining] = True
     return RejectedAudit(indices=remaining.tolist(), receivers=len(remaining),
-                         fine_seconds=perf_counter() - began,
-                         recovered_active=remaining[fine.sum(1) >= threshold].tolist())
+                         solve_seconds=perf_counter() - began,
+                         recovered_active=remaining[solved_pe.sum(1) >= threshold].tolist())
+
+
+def screen_audit(*, config: AdaptiveScreenConfig, history: list, scores: PreviewScores,
+                 preview: Preview, sentinel: np.ndarray, evaluated: np.ndarray, margin: float,
+                 fallback: str | None, threshold: float) -> ScreenAudit:
+    r"""The record of the whole screen, for the measurements of the selection (after step 4).
+
+    ``initial_score_candidates`` counts the OMs with
+    :math:`Q^{(0)}_j + m_0 P_j \ge T` at the starting margin
+    :math:`m_0` = ``config.scatter_margin``, before any round.
+
+    Parameters
+    ----------
+    config : AdaptiveScreenConfig
+    history : list
+        :class:`SolvedRound` of step 3, then :class:`RejectedAudit` if step 4 ran.
+    scores : PreviewScores
+        Step 1.
+    preview : Preview
+        With ``forced``.
+    sentinel : (R,) bool array
+        Sentinels of step 2.
+    evaluated : (R,) bool array
+        Solved OMs.
+    margin : float
+        :math:`m` after the last round.
+    fallback : str or None
+        Why every OM was forced, if it was.
+    threshold : float
+        :math:`T`, pe.
+
+    Returns
+    -------
+    ScreenAudit
+
+    Example
+    -------
+    Two OMs, one sentinel, one solved; at :math:`m_0 = 4` the score of OM 0 is
+    :math:`0.2 + 4 \cdot 0.1 = 0.6 \ge 0.5`:
+
+    >>> from types import SimpleNamespace
+    >>> scores = PreviewScores(charge=np.zeros((2, 3)), order0_pe=np.array([0.2, 0.0]),
+    ...                        scattered=np.array([0.1, 0.0]), known=np.zeros(2),
+    ...                        forced=np.zeros(2, bool))
+    >>> audit = screen_audit(config=AdaptiveScreenConfig(), history=[], scores=scores,
+    ...     preview=SimpleNamespace(forced=np.zeros(2, bool)), sentinel=np.array([True, False]),
+    ...     evaluated=np.array([True, False]), margin=4.0, fallback=None, threshold=0.5)
+    >>> audit.initial_score_candidates, audit.sentinel_oms, audit.solved_receivers, audit.preview_only_receivers
+    (1, [0], 1, 1)
+    """
+    return ScreenAudit(
+        config=asdict(config), rounds=history, margin=margin,
+        initial_score_candidates=int(np.sum(scores.score(config.scatter_margin) >= threshold)),
+        forced_by_preview=int(np.sum(preview.forced)),
+        sentinel_oms=np.flatnonzero(sentinel).tolist(),
+        solved_receivers=int(evaluated.sum()), preview_only_receivers=int((~evaluated).sum()),
+        fallback=fallback, all_rejections_audited=bool(evaluated.all()))
 
 
 def detector_groups(detector: DetectorArray) -> DetectorGroups:
@@ -645,20 +858,19 @@ def preview_scores(preview: Preview, extra_charge: np.ndarray | None, count: int
     """
     charge = np.asarray(preview.charge_components_pe, float).copy()
     if charge.shape != (count, 3):
-        raise ValueError("invalid preview shape or threshold")
+        raise ValueError(f"preview charge must have shape ({count}, 3), got {charge.shape}")
     finite = np.nan_to_num(charge, nan=0., posinf=0., neginf=0.)
     scattered = np.maximum(finite[:, 1:], 0.).sum(1)
     order0_pe = np.maximum(finite[:, 0], 0.)
     known = np.zeros(count) if extra_charge is None else np.maximum(np.asarray(extra_charge, float), 0.)
     if known.shape != (count,) or not np.isfinite(known).all():
-        raise ValueError("extra_charge must be finite with one value per OM")
+        raise ValueError(f"extra_charge must be finite with shape ({count},), got {known.shape}")
     order0_pe = order0_pe + known
     forced = np.asarray(preview.forced, bool).copy()
     if forced.shape != (count,):
-        raise ValueError("unsafe mask must match detector")
+        raise ValueError(f"preview.forced must have shape ({count},), got {forced.shape}")
     forced |= ~np.isfinite(charge).all(1)
     return PreviewScores(charge=charge, order0_pe=order0_pe, scattered=scattered, known=known, forced=forced)
-
 
 
 def string_sentinels(order0_pe: np.ndarray, scattered: np.ndarray, *, clusters: np.ndarray,
@@ -716,13 +928,16 @@ def solved_charge(evaluate: Callable[[np.ndarray], np.ndarray], indices: np.ndar
     >>> solved_charge(lambda ids: np.ones((len(ids), 3)), np.array([4, 7])).shape
     (2, 3)
     """
-    fine = np.asarray(evaluate(indices), float)
-    if fine.shape != (len(indices), 3) or not np.isfinite(fine).all():
-        raise ValueError("fine evaluator must return finite three-order charges")
-    return fine
+    solved_pe = np.asarray(evaluate(indices), float)
+    if solved_pe.shape != (len(indices), 3):
+        raise ValueError(f"evaluate must return charge of shape ({len(indices)}, 3), "
+                         f"got {solved_pe.shape}")
+    if not np.isfinite(solved_pe).all():
+        raise ValueError("evaluate must return finite charge")
+    return solved_pe
 
 
-def round_feedback(new: np.ndarray, *, fine: np.ndarray, total: np.ndarray, score: np.ndarray,
+def round_feedback(new: np.ndarray, *, solved_pe: np.ndarray, total: np.ndarray, score: np.ndarray,
                    order0_pe: np.ndarray, scattered: np.ndarray, clusters: np.ndarray, threshold: float,
                    margin: float, config: AdaptiveScreenConfig) -> RoundFeedback:
     r"""Surprises, reopened clusters and the new margin after one solved round (step 3).
@@ -731,14 +946,30 @@ def round_feedback(new: np.ndarray, *, fine: np.ndarray, total: np.ndarray, scor
         m' = \max\Big(m,\ s \max_{j\ \text{informative}} \frac{F^s_j}{P_j}\Big)
 
     over the informative OMs with a preview, :math:`P_j >`
-    ``BLIND_FRACTION`` :math:`T`.
+    ``BLIND_FRACTION`` :math:`T`; :math:`F^s_j` is the solved scattered charge
+    clipped at 0. The ratio is compared only on OMs with
+    :math:`Q^{(0)}_j < T`: it compares the sums of orders 1 and
+    :math:`\ge 2` of the solved and the preview charge, so an error of one
+    order that the other order compensates does not count.
+
+    Two cases force every OM and leave :math:`m' = m`:
+
+    * :math:`s \max_j F^s_j/P_j >` ``maximum_margin``: ``fallback`` is
+      :data:`FALLBACK_MARGIN`;
+    * an informative OM with :math:`P_j \le` ``BLIND_FRACTION`` :math:`T` and
+      :math:`F^s_j >` ``REACH_FRACTION`` :math:`T`: ``fallback`` is
+      :data:`FALLBACK_BLIND`. If the ratio also exceeds ``maximum_margin``,
+      :data:`FALLBACK_MARGIN` replaces it.
+
+    An OM is a *surprise* if its score is below :math:`T` but
+    :math:`F_j \ge T`; the clusters of the surprises are reopened.
 
     Parameters
     ----------
     new : (S,) int array
         OMs solved in this round.
-    fine : (S, 3) array
-        Their solved charge, pe.
+    solved_pe : (S, 3) array
+        Their solved charge of orders 0, 1, :math:`\ge 2`, pe.
     total : (S,) array
         :math:`F_j`, pe.
     score, order0_pe, scattered : (R,) arrays
@@ -760,7 +991,7 @@ def round_feedback(new: np.ndarray, *, fine: np.ndarray, total: np.ndarray, scor
     A preview four times too low on an informative OM raises the margin to
     :math:`1.5 \cdot 4`:
 
-    >>> feedback = round_feedback(np.array([0]), fine=np.array([[0.0, 0.8, 0.0]]),
+    >>> feedback = round_feedback(np.array([0]), solved_pe=np.array([[0.0, 0.8, 0.0]]),
     ...     total=np.array([0.8]), score=np.array([0.8]), order0_pe=np.zeros(1),
     ...     scattered=np.array([0.2]), clusters=np.zeros(1, int), threshold=1.0, margin=4.0,
     ...     config=AdaptiveScreenConfig())
@@ -770,10 +1001,11 @@ def round_feedback(new: np.ndarray, *, fine: np.ndarray, total: np.ndarray, scor
     surprises = new[(score[new] < threshold) & (total >= threshold)]
     reopened = np.unique(clusters[surprises])
 
-    # Calibrate the scattered predictor only where order0_pe alone does not
-    # already retain the OM; a poor order-1 estimate can be rescued by order >= 2.
+    # Only OMs that Q^(0) < T does not already keep measure the preview: their
+    # ratio F^s_j / P_j compares the solved and preview sums of orders 1 and
+    # >= 2, so an error of one order compensated by the other does not count.
     informative = (order0_pe[new] < threshold) & (total >= threshold * REACH_FRACTION)
-    solved_scattered = np.maximum(fine[:, 1:].sum(1), 0.)
+    solved_scattered = np.maximum(solved_pe[:, 1:].sum(1), 0.)
     has_preview = scattered[new] > threshold * BLIND_FRACTION
     blind = (informative & ~has_preview & (solved_scattered > threshold * REACH_FRACTION))
     fallback = FALLBACK_BLIND if np.any(blind) else None
