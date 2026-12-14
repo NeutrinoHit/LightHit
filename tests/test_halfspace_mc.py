@@ -85,3 +85,74 @@ def test_cell_sensitivity_at_frequency_weights_each_history_by_its_flight_time()
     value = -sample.cell_path_m*(sample._weights(.7)*gaussian*phase)[:, None]/volume
     np.testing.assert_allclose(actual.mean.sum(axis=1), value.mean(axis=0), rtol=1e-12)
     assert np.all(np.abs(actual.mean[:, 2].imag) > 0) and not actual.mean[:, 0].any()
+
+
+def test_interface_normal_incidence_total_reflection_and_matched_limits():
+    from lighthit.experimental.halfspace_mc import _interface
+    ratio = 1.4
+    assert _interface(1., ratio).reflectance == pytest.approx(((ratio-1)/(ratio+1))**2)
+    assert _interface(1., ratio).transmitted_cosine == pytest.approx(1.)
+    assert _interface(.3, 1.) == (0., .3)
+    # Beyond the critical angle, sin(theta_c) = 1/ratio, the light is reflected totally.
+    critical_cosine = np.sqrt(1-1/ratio**2)
+    assert _interface(.9*critical_cosine, ratio) == (1., 0.)
+    # Snell's law: ratio sin(theta_i) = sin(theta_t).
+    incidence = _interface(.8, 1/ratio)
+    assert (1/ratio)*np.sqrt(1-.8**2) == pytest.approx(np.sqrt(1-incidence.transmitted_cosine**2))
+
+
+def test_hg_cosine_has_mean_g_and_isotropic_limit():
+    from lighthit.experimental.halfspace_mc import _hg_cosine
+    np.random.seed(3)
+    for g in (.9, -.5, 0., 1e-14):
+        draws = np.array([_hg_cosine(g) for _ in range(200000)])
+        assert abs(draws.mean()-g) < 5*draws.std()/np.sqrt(len(draws))
+        assert np.all(abs(draws) <= 1)
+
+
+def test_turn_direction_keeps_unit_length_and_polar_cosine():
+    from lighthit.experimental.halfspace_mc import _turn_direction
+    for u in ((0., 0., 1.), (.6, 0., .8), (0., 0., -1.), (.36, .48, .8)):
+        for phi in (0., 1., 4.):
+            new = np.array(_turn_direction(*u, .3, phi))
+            assert np.linalg.norm(new) == pytest.approx(1.)
+            assert new @ np.array(u) == pytest.approx(.3)
+
+
+def test_segment_cells_slab_lengths():
+    from lighthit.experimental.halfspace_mc import _segment_cells
+    cells = np.array([[[0., 0., 0.], [1., 1., 1.]],       # crossed along the diagonal
+                      [[5., 5., 5.], [6., 6., 6.]],       # never reached
+                      [[-1., 2., 0.], [1., 3., 1.]]])     # parallel to the x axis, y outside
+    track = np.zeros(3)
+    direction = np.ones(3)/np.sqrt(3)
+    _segment_cells(-1., 0., 0., 1., 0., 0., 10., cells, track)
+    assert track.tolist() == [1., 0., 0.]
+    track = np.zeros(3)
+    _segment_cells(0., 0., 0., *direction, 0.5, cells, track)
+    assert track[0] == pytest.approx(.5)
+    track = np.zeros(3)
+    _segment_cells(0., 0., 0., *direction, 100., cells, track)
+    assert track[0] == pytest.approx(np.sqrt(3))
+
+
+@pytest.mark.parametrize("call, message", [
+    (lambda s: s.spectrum([[0., 0., 0.]], [0.]), "finite two-vectors"),
+    (lambda s: s.spectrum([0., 0.], [0.], absorption_offset_per_m=-1.), "nonnegative"),
+    (lambda s: s.radial_density([-1.], detector_sigma_m=1.), "radii"),
+    (lambda s: s.time_bins([1., 1.]), "strictly increasing"),
+    (lambda s: s.time_bins([0., 1.], half_angle_rad=0.), "half-angle"),
+    (lambda s: s.cell_absorption_sensitivity(detector_sigma_m=0.), "detector"),
+])
+def test_estimators_reject_invalid_input(call, message):
+    sample = sample_halfspace(Medium(1., 0., 0., 1.4), HalfSpaceBoundary(), SurfacePort.pencil(), photons=2)
+    with pytest.raises(ValueError, match=message):
+        call(sample)
+
+
+@pytest.mark.parametrize("kwargs", [dict(photons=1), dict(photons=True), dict(max_events=0),
+                                    dict(seed=-1), dict(source_sigma_m=-1.),
+                                    dict(sensitivity_cells_m=[[[1., 1., 1.], [0., 0., 0.]]])])
+def test_sample_halfspace_rejects_invalid_input(kwargs):
+    with pytest.raises(ValueError):
+        sample_halfspace(Medium(1., 0., 0., 1.4), HalfSpaceBoundary(), SurfacePort.pencil(), **kwargs)
