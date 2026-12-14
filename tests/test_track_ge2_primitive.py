@@ -128,3 +128,19 @@ def test_axial_edges_reach_the_radial_window():
         np.testing.assert_allclose(rho * rho + edges[[0, -1]]**2, 300.**2, rtol=2e-15)
     with pytest.raises(ValueError):
         track_ge2_axial_edges(300., 300.)
+
+
+def test_row_primitive_equals_build_per_monomial_and_row_refuses_bad_clock():
+    """Column m W + w of the row is SegmentPrimitive.build of g^m; the row applies the same checks as build."""
+    omega = np.array([0., .3])
+    edges = np.array([-1., 0.5, 2.])
+    looks = orientation_basis_looks()
+    inverse = np.linalg.inv(look_polynomials(looks))
+    values = lambda u: np.exp(1j * omega[None, :] * u[:, None]) * (1 + looks[:, 0, None, None] * u[None, :, None])
+    row = build_track_ge2_orientation_row(values, edges, omega, order=6, clock_ns_per_m=3.3)
+    monomial = lambda m: (lambda u: np.einsum('k,kpf->pf', inverse[m], values(u)))
+    for m in (0, 3):
+        single = SegmentPrimitive.build(monomial(m), edges, omega, order=6, clock_ns_per_m=3.3)
+        np.testing.assert_allclose(row.prefix[:, m * 2:(m + 1) * 2], single.prefix, rtol=1e-12, atol=1e-13)
+    with pytest.raises(ValueError):
+        build_track_ge2_orientation_row(values, edges, omega, clock_ns_per_m=-1.)
