@@ -82,3 +82,26 @@ def test_parallel_preparation_compiles_first_real_cell_before_worker_calls(monke
         speed_m_per_ns=.299792458,u_edges_m=[-3.,-1.,1.,3.],tau_edges_ns=[-1.,0.,1.],workers=3)
     assert calls[0]==main and all(t!=main for t in calls[1:]) and len(calls)==3
     np.testing.assert_array_equal(result[0].charge_cells,[2.,2.,2.])
+
+
+def test_negative_roundoff_is_clipped_and_a_real_negative_raises():
+    import pytest
+    from lighthit.muon.track_first_primitive import clip_negative_roundoff
+    clip=clip_negative_roundoff(np.array([[1.]]),np.array([[[.5,-1e-17]]]))
+    assert clip.bins_pe.tolist()==[[[.5,0.]]] and clip.mass_removed_pe==1e-17 and clip.bins_clipped==1
+    with pytest.raises(ValueError,match='negative bins beyond roundoff'):
+        clip_negative_roundoff(np.array([[1.]]),np.array([[[.5,-1e-3]]]))
+
+
+def test_row_inputs_are_checked():
+    import pytest
+    from lighthit.muon.track_first_primitive import check_row_parameters,check_workers
+    good=dict(rho_m=3.,beta=1.,speed_m_per_ns=.3,orientations=[[0.,0.,1.]])
+    assert check_row_parameters(**good).orientations.shape==(1,3)
+    for change in (dict(rho_m=0.),dict(beta=1.1),dict(speed_m_per_ns=-1.),dict(orientations=[[0.,0.,2.]])):
+        with pytest.raises(ValueError):
+            check_row_parameters(**{**good,**change})
+    assert check_workers(np.int64(3))==3
+    for bad in (0,True,1.5):
+        with pytest.raises(ValueError):
+            check_workers(bad)

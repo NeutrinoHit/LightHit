@@ -95,3 +95,33 @@ def test_many_matches_scalar_between_and_at_anchors():
         qs,bs=data.query(rho[p],look[p],lo[p],hi[p],edges-shift[p],beta[p],coefficient0_per_m=2.)
         assert q[p]==qs
         np.testing.assert_array_equal(b[p],bs)
+
+
+def test_leftover_intervals_cover_each_piece_once_with_the_answered_range():
+    """Answered range [z - u_2, z - u_1] plus the leftovers is the whole piece; whole pieces come back [0, L]."""
+    from lighthit.muon.first_time_beta import PieceFrame,leftover_intervals
+    length=np.array([4.,4.,6.]);z=np.array([2.,2.,5.])
+    frame=PieceFrame(z_m=z,radial_m=np.zeros((3,3)),rho_m=np.ones(3),u_low_m=np.array([-2.,-1.,0.]),
+                     u_high_m=np.array([2.,1.,3.]))
+    cached=np.array([1,2])
+    left=leftover_intervals(length,frame,cached)
+    assert left.piece.tolist()==[0,1,1,2,2]
+    for piece in (1,2):
+        rows=left.piece==piece
+        answered=(z[piece]-frame.u_high_m[piece])-(z[piece]-frame.u_low_m[piece])
+        assert np.isclose((left.high_m[rows]-left.low_m[rows]).sum()-answered,length[piece])
+    assert (left.low_m[0],left.high_m[0])==(0.,4.)
+
+
+def test_piece_clocks_and_shift_at_the_ideal_clock():
+    """kappa = kappa_beta gives the shift t_c = t_start + kappa z - origin."""
+    from lighthit.muon.first_time_beta import PieceFrame,anchor_time_shift,piece_clocks
+    beta=.9995;length=4.;clock=1/(beta*C_VACUUM_M_PER_NS)
+    piece=SimpleNamespace(start_ns=np.array([5.]),end_ns=np.array([5.+length*clock]),length_m=np.array([length]),
+                          beta=np.array([beta]))
+    kappa,kappa_beta=piece_clocks(piece)
+    np.testing.assert_allclose(kappa,kappa_beta,rtol=1e-14)
+    frame=PieceFrame(z_m=np.array([2.]),radial_m=np.zeros((1,3)),rho_m=np.ones(1),u_low_m=np.array([-1.]),
+                     u_high_m=np.array([3.]))
+    shift=anchor_time_shift(piece,frame,origin=1.,index=np.array([0]))
+    np.testing.assert_allclose(shift,5.+2*clock-1.,rtol=1e-14)
