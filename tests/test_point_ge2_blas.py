@@ -303,3 +303,184 @@ def test_isotropic_point_with_constant_coefficients_is_the_attenuated_inverse_sq
     expected = (root * scale * np.exp(-.04 * radius) / (4 * np.pi * radius ** 2)
                 * np.exp(1j * omega[:, None] * (5. + radius / .22)))
     _check(expected, actual)
+
+
+# ---------------------------------------------------------------------------
+# The named steps of the module
+# ---------------------------------------------------------------------------
+
+def _axis_frame(centre=(0., 0., 0.)):
+    return AxisFrame(np.array(centre), np.array([0., 0., 1.]), np.array([1., 0., 0.]),
+                     np.array([0., 1., 0.]))
+
+
+def test_defaults_are_the_kernel_configuration_of_the_route():
+    from lighthit.transport import KernelConfig
+    config = KernelConfig()
+    assert blas.SINGLE_SOURCE.azimuthal_degree == config.azimuthal_degree
+    assert blas.SINGLE_SOURCE.radial_window_m == config.radial_range_m
+    assert blas.MULTI_SOURCE.azimuthal_degree == config.azimuthal_degree
+    assert blas.MULTI_SOURCE.radial_window_m == config.radial_range_m
+
+
+def test_pair_inventory_is_five_eight_byte_arrays_rounded_up_to_a_power_of_two():
+    assert blas.PAIR_BYTES == 64
+
+
+def test_chunk_of_points_follows_the_budget_and_its_limits():
+    one_pair = blas.PAIR_BYTES
+    assert blas.points_per_chunk(n_receivers=1000, pair_budget_bytes=one_pair) == 1
+    assert blas.points_per_chunk(n_receivers=10, pair_budget_bytes=100 * 10 * one_pair) == 100
+    assert blas.points_per_chunk(n_receivers=1, pair_budget_bytes=10 ** 12) == blas.MAX_POINT_CHUNK
+
+
+def test_system_in_table_frame_shifts_the_clock_by_the_earliest_point():
+    framed = blas.system_in_table_frame(
+        _axis_frame((0., 0., 1.)), points_m=np.zeros((2, 3)), angular=np.stack([np.ones((2, 1)), np.zeros((2, 1))]),
+        times_ns=np.array([9., 4.]), receivers_m=np.array([[0., 0., 3.]]), looks=np.array([[0., 0., 1.]]),
+        out_scale=np.ones((2, 1)))
+    assert framed.t0_ns == 4.
+    np.testing.assert_array_equal(framed.system.times_ns, [5., 0.])
+    np.testing.assert_array_equal(framed.system.points[:, 2], [-1., -1.])
+    np.testing.assert_array_equal(framed.system.emitting, [[True, True], [False, False]])
+
+
+def test_stacked_sources_shift_the_point_and_receiver_indices():
+    log_r = np.log([1., 100.])
+    def source(index, targets, t0):
+        framed = blas.system_in_table_frame(
+            _axis_frame(), points_m=np.zeros((2, 3)), angular=np.ones((1, 2, 1)), times_ns=np.array([t0, t0 + 1.]),
+            receivers_m=np.tile([10., 0., 0.], (len(targets), 1)), looks=np.tile([0., 0., 1.], (len(targets), 1)),
+            out_scale=np.ones((1, len(targets))))
+        return blas.FramedSource(framed=framed, targets=np.array(targets), source_index=index)
+    stacked = blas.stack_sources([source(0, [4], 3.), source(1, [2, 5], 8.)], log_r=log_r, window=(2., 50.))
+    # source 0: 2 points x 1 OM; source 1: 2 points x 2 OMs, shifted by 2 points and 1 row
+    assert len(stacked.pairs) == 2 + 4
+    np.testing.assert_array_equal(stacked.pairs.points[2:], [2, 3, 2, 3])
+    np.testing.assert_array_equal(stacked.pairs.receivers[2:], [1, 1, 2, 2])
+    np.testing.assert_array_equal(stacked.row_target, [4, 2, 5])
+    np.testing.assert_array_equal(stacked.row_t0_ns, [3., 8., 8.])
+    np.testing.assert_array_equal(stacked.row_source, [0, 1, 1])
+    assert stacked.system.points.shape == (4, 3) and stacked.system.receivers.shape == (3, 3)
+
+
+def test_stack_without_pairs_is_empty():
+    assert len(blas.stack_sources([], log_r=np.log([1., 100.]), window=(2., 50.)).pairs) == 0
+
+
+def test_multi_skips_sources_without_points_or_targets():
+    from lighthit.muon.point_ge2_blas import apply_point_spectral_blas_multi
+    bundle, frame, points, angular, times, receivers, looks, alpha, scales = _case(4, 2, 2)
+    full = (frame, points, angular, times, np.array([0, 1, 2]))
+    empty_points = (frame, points[:0], angular[:, :0], times[:0], np.array([1]))
+    no_target = (frame, points, angular, times, np.array([], int))
+    kwargs = dict(azimuthal_degree=2, precision='float64')
+    expected = apply_point_spectral_blas_multi(bundle, [full], receivers, looks, alpha, scales, **kwargs)
+    actual = apply_point_spectral_blas_multi(bundle, [empty_points, full, no_target], receivers, looks,
+                                             alpha, scales, **kwargs)
+    np.testing.assert_array_equal(actual, expected)
+    nothing = apply_point_spectral_blas_multi(bundle, [empty_points, no_target], receivers, looks, alpha,
+                                              scales, **kwargs)
+    np.testing.assert_array_equal(nothing, np.zeros_like(expected))
+
+
+def test_multi_refuses_angular_shape_that_does_not_fit_the_table():
+    from lighthit.muon.point_ge2_blas import apply_point_spectral_blas_multi
+    bundle, frame, points, angular, times, receivers, looks, alpha, scales = _case(4, 2, 2)
+    bad = (frame, points, angular[:, :, :-1], times, np.array([0]))
+    with pytest.raises(ValueError, match='incompatible'):
+        apply_point_spectral_blas_multi(bundle, [bad], receivers, looks, alpha, scales, azimuthal_degree=2)
+
+
+@pytest.mark.parametrize('change,message', [
+    (dict(angular=lambda a: a * (1 + 1j)), 'real'),
+    (dict(angular=lambda a: a[:, :, :-1]), 'incompatible'),
+    (dict(times_ns=lambda t: np.append(t, 0.)), 'incompatible'),
+    (dict(points_m=lambda p: np.where(np.arange(p.size).reshape(p.shape) == 0, np.nan, p)), 'finite'),
+    (dict(points_m=lambda p: p[:, :2]), 'three coordinates'),
+    (dict(block_size=lambda b: True), 'block_size'),
+])
+def test_checked_point_inputs_refuses_what_does_not_fit(change, message):
+    bundle, _, points, angular, times, receivers, looks, _, scales = _case(4, 2, 2)
+    inputs = dict(points_m=points, angular=angular, times_ns=times, receivers_m=receivers, looks=looks,
+                  out_scale=scales, azimuthal_degree=2, block_size=8, pair_budget_bytes=1024,
+                  precision='float64')
+    for name, function in change.items():
+        inputs[name] = function(inputs[name])
+    with pytest.raises(ValueError, match=message):
+        blas.checked_point_inputs(bundle, **inputs)
+
+
+def test_pairs_at_the_edges_of_the_window_are_kept_and_outside_dropped():
+    receivers = np.array([[r, 0., 0.] for r in (2.9, 3., 100., 100.5)])
+    system = blas.PointSystem(points=np.zeros((1, 3)), receivers=receivers, looks=np.zeros((4, 3)),
+                              angular=np.ones((1, 1, 1)), times_ns=np.zeros(1), out_scale=np.ones((1, 4)),
+                              emitting=np.ones((1, 1), bool))
+    pairs = blas.supported_pairs(system, log_r=np.log([1., 1000.]), low=3., high=100., begin=0, end=1)
+    assert pairs.receivers.tolist() == [1, 2]
+
+
+def test_pair_with_every_band_dark_at_the_om_is_dropped():
+    system = blas.PointSystem(points=np.zeros((1, 3)), receivers=np.array([[10., 0., 0.]]), looks=np.zeros((1, 3)),
+                              angular=np.ones((2, 1, 1)), times_ns=np.zeros(1), out_scale=np.zeros((2, 1)),
+                              emitting=np.ones((2, 1), bool))
+    assert len(blas.supported_pairs(system, log_r=np.log([1., 1000.]), low=3., high=100., begin=0, end=1)) == 0
+
+
+def test_isotropic_weight_does_not_depend_on_where_the_om_is():
+    r""":math:`W = \alpha_0 Y_{00} S_{00}` for :math:`L = L_A = 0`, whatever the direction of :math:`\mathbf r`."""
+    rng = np.random.default_rng(3)
+    directions = rng.normal(size=(6, 3))
+    directions /= np.linalg.norm(directions, axis=1)[:, None]
+    system = blas.PointSystem(points=np.zeros((1, 3)), receivers=5. * directions, looks=directions[::-1].copy(),
+                              angular=np.full((1, 1, 1), 3.), times_ns=np.zeros(1), out_scale=np.ones((1, 6)),
+                              emitting=np.ones((1, 1), bool))
+    layout = blas.operator_layout(dict(degree=0, acceptance_degree=0, pair_lambda=np.array([0]),
+                                       pair_mu=np.array([0])), azimuthal_degree=0,
+                                  alpha=np.array([np.sqrt(4 * np.pi)]))
+    pairs = blas.supported_pairs(system, log_r=np.log([1., 100.]), low=2., high=8., begin=0, end=1)
+    block = next(blas.pair_blocks(pairs, block_size=10))
+    weights = blas.block_weights(block, system=system, layout=layout)
+    np.testing.assert_allclose(weights, 3., rtol=1e-14)
+
+
+def test_blocks_hold_one_interval_and_keep_the_order_inside_it():
+    pairs = blas.PointPairs(points=np.arange(7), receivers=np.zeros(7, int), radius_m=np.ones(7),
+                            interval=np.array([2, 0, 1, 0, 2, 1, 0]), tau=np.linspace(0., .6, 7))
+    blocks = list(blas.pair_blocks(pairs, block_size=2))
+    assert [b.interval for b in blocks] == [0, 0, 1, 2]
+    assert [b.points.tolist() for b in blocks] == [[1, 3], [6], [2, 5], [0, 4]]
+    tau = pairs.tau[[1, 3]]
+    np.testing.assert_allclose(blocks[0].powers, desired=np.column_stack((tau ** 3, tau ** 2, tau, np.ones(2))))
+
+
+def test_phase_of_absolute_tables_has_no_flight_term():
+    r"""``flight`` adds :math:`e^{i\omega r/v}` to the factor and nothing else."""
+    omega, radius, velocity, t_shift = np.array([0.3]), 12., 0.22, 4.
+    rows = np.array([[1., 2.]])
+    kwargs = dict(values=rows, point_ids=np.array([0]), receiver_ids=np.array([0]), radius=np.array([radius]),
+                  times=np.array([t_shift]), out_scale=np.ones((1, 1)), absorption=np.zeros(1),
+                  velocity=np.array([velocity]), omega=omega, band=0)
+    absolute, flight = np.zeros((1, 1), complex), np.zeros((1, 1), complex)
+    blas.accumulate_pairs(result=absolute, flight=False, **kwargs)
+    blas.accumulate_pairs(result=flight, flight=True, **kwargs)
+    np.testing.assert_allclose(flight, absolute * np.exp(1j * omega * radius / velocity), rtol=1e-13)
+    expected = (1 + 2j) / (4 * np.pi * radius ** 2) * np.exp(1j * omega * t_shift)
+    np.testing.assert_allclose(absolute[0], expected, rtol=1e-13)
+
+
+def test_single_precision_product_agrees_with_double_to_float32_accuracy():
+    rng = np.random.default_rng(5)
+    pack = (rng.normal(size=(2, 3, 2, 3, 4, 5)) + 1j * rng.normal(size=(2, 3, 2, 3, 4, 5))).astype(np.complex64)
+    weights, powers = rng.normal(size=(6, 6)), rng.normal(size=(6, 4))
+    kwargs = dict(coefficients=pack, band=1, interval=2, local_cache=OrderedDict())
+    double = blas.product_with_coefficients(weights, powers, precision='float64', **kwargs)
+    single = blas.product_with_coefficients(weights, powers, precision='float32', **kwargs)
+    assert np.max(np.abs(single - double)) < 1e-5 * np.max(np.abs(double))
+
+
+def test_restore_clock_is_the_phase_of_the_earliest_time():
+    omega = np.array([0., 0.5, 2.])
+    spectrum = np.ones((3, 2), complex)
+    restored = blas.restore_clock(spectrum, omega=omega, t0_ns=3.)
+    np.testing.assert_allclose(restored[:, 1], np.exp(1j * omega * 3.))
