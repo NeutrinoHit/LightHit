@@ -22,7 +22,10 @@ one viewer.
 
 A response with a muon `track_uid` in its metadata and no explicit muon source
 shows that muon as a track. Timing is a weighted straight-line fit of the
-steps' emission times (`viewer.source_timing`).
+steps' emission times (`viewer.source_timing`); the formulas of the axis, the
+extent and the clock are in the module docstring of `viewer.py` (step 2a).
+The display settings (bins, quantiles, minimum half-length) are the fields of
+`viewer.ViewerDisplaySettings`.
 
 ## The page
 
@@ -44,7 +47,7 @@ MIT notice in the file and in `vendor/three.LICENSE`; rebuilt by
 * Module tab: the signed waveform of one OM by order; Movie tab: frame-exact
   MP4 rendering; PNG stills.
 
-`legacy=True` writes the previous Plotly viewer (`assets/legacy/`, needs
+`legacy=True` writes the alternative Plotly viewer (`assets/legacy/`, needs
 `lighthit[viewer]`).
 
 ## Tests
