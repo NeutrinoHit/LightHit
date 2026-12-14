@@ -309,6 +309,21 @@ def test_scalar_kernels_equal_the_numpy_bounds_of_track_first_bounds(g):
     assert _yukawa_upper(0., .15, .05) == np.inf
 
 
+@pytest.mark.parametrize('backward', [1.0001e-5, 3e-5, 1e-4, 1e-3, 1e-2])
+def test_hg_angle_bound_near_the_antipode_is_within_the_rounding_margin(backward):
+    """x/sin(x) with x = pi - theta taken exactly: pi - fl(pi) = sin(fl(pi)) to double precision.
+    ``math.pi - theta`` alone misses it and puts H low by 1.2e-16/x relative."""
+    from lighthit.muon.packet_skip import ROUNDING_MARGIN, _hg_angle_upper
+    g = .9
+    theta = np.pi - backward
+    x = (np.pi - theta) + np.sin(np.pi)
+    v = np.sin(theta / 2)
+    d0 = np.sqrt((1 - g) ** 2 + 4 * g * v * v)
+    d1 = 1 + g
+    exact = (1 - g * g) / (4 * np.pi) * x / np.sin(x) * (1 + v) / (d1 * d0 * (d0 + v * d1))
+    assert abs(_hg_angle_upper(theta, g) / exact - 1) < 0.1 * ROUNDING_MARGIN
+
+
 def test_ray_bound_has_both_candidates_and_closes_at_the_cone():
     from lighthit.muon.packet_skip import _hg_angle_upper, _ray_bound
     g, mu_s, mu_t, delta, r = .9, .02, .06, .4, 25.

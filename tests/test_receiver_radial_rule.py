@@ -25,7 +25,6 @@ def test_isotropic_importance_moment_matches_analytic_rayleigh_mean():
     np.testing.assert_allclose(actual,expected,rtol=2e-8)
 
 
-@pytest.mark.xfail(strict=True, reason="A nonpositive scale silently substitutes an axis node")
 def test_radial_rule_rejects_a_negative_variance():
     rule = inverse_angle_rule(eta=GAUSS_ETA, weight=GAUSS_WEIGHTS)
     with pytest.raises(ValueError):

@@ -147,3 +147,46 @@ def test_no_points_give_a_zero_spectrum():
                                  receivers_m=np.zeros((2, 3)), looks=np.zeros((2, 3)),
                                  alpha=np.ones(1), out_scale=np.ones((1, 2)))
     np.testing.assert_array_equal(empty, np.zeros((2, 2), complex))
+
+
+def coincident_pair(*, log_r, window, backend):
+    """One isotropic point on an OM (r = 0) with the constant radial coefficient 1."""
+    coefficients = np.zeros((1, 1, 1, len(log_r) - 1, 4, 2), complex)
+    coefficients[..., 3, :] = 1.
+    bundle = dict(degree=0, acceptance_degree=0, omega=np.array([0., .3]), log_r=np.asarray(log_r),
+                  pair_lambda=np.array([0]), pair_mu=np.array([0]), coefficients=coefficients,
+                  absorption=np.zeros(1), speed=np.array([.2]), phase='flight')
+    return apply_point_spectral(
+        bundle, IDENTITY, points_m=np.zeros((1, 3)), angular=np.full((1, 1, 1), 2.),
+        times_ns=np.zeros(1), receivers_m=np.zeros((1, 3)), looks=np.array([[1., 0., 0.]]),
+        alpha=np.ones(1), out_scale=np.ones((1, 1)), radial_window_m=window, backend=backend)
+
+
+@pytest.mark.parametrize('backend', ['scalar', 'blas'])
+@pytest.mark.parametrize('log_r', [np.log([1e-10, 4.]), np.array([-800., np.log(4.)])])
+def test_a_window_from_zero_is_refused_and_a_point_on_the_om_is_skipped(backend, log_r):
+    """r = 0 has no ln r: a window that starts at 0 is refused, also when the first grid
+    radius exp(ln r_0) is below 1e-9 m or underflows to 0; inside the grid the pair is skipped."""
+    with pytest.raises(ValueError, match='radial window'):
+        coincident_pair(log_r=log_r, window=(0., 4.), backend=backend)
+    spectrum = coincident_pair(log_r=np.log([1e-10, 4.]), window=(1e-10, 4.), backend=backend)
+    np.testing.assert_array_equal(spectrum, 0)
+
+
+@pytest.mark.parametrize('side', [0, 1])
+def test_both_backends_refuse_the_same_windows(side):
+    """The scalar and BLAS backends share one window check: just inside the grid ends
+    both accept, a relative 1e-12 outside both refuse."""
+    log_r = np.log([.5, 4.])
+    ends = np.exp(log_r)
+    for factor, accepted in [(1., True), (1 + 1e-12 * (1 if side else -1), False)]:
+        window = [ends[0], ends[1]]
+        window[side] = ends[side] * factor
+        outcomes = []
+        for backend in ('scalar', 'blas'):
+            try:
+                coincident_pair(log_r=log_r, window=tuple(window), backend=backend)
+                outcomes.append(True)
+            except ValueError:
+                outcomes.append(False)
+        assert outcomes == [accepted, accepted]

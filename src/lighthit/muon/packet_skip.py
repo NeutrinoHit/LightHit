@@ -160,6 +160,14 @@ from typing import NamedTuple
 import numpy as np
 from numba import njit, prange
 
+#: Angle x = pi - theta below which x/sin(theta) is taken from its series
+#: 1 + x^2/6 + 7 x^4/360, rad: the value derived in
+#: :data:`lighthit.muon.track_first_bounds.ANTIPODAL_SERIES_RAD`, 1.4e-2,
+#: where the left-out term and the error eps/x of ``math.pi - theta`` are
+#: both 1.6e-14. The earlier 1e-5 balanced only the series: there
+#: ``(math.pi - theta)/sin(theta)`` was 1.2e-11 low, above ``ROUNDING_MARGIN``.
+from .track_first_bounds import ANTIPODAL_SERIES_RAD
+
 #: Relative margin that covers the rounding of the bounds and of the sums
 #: over the elements of a packet. Every term is a product and quotient of at
 #: most about 20 factors with relative error at most ``eps`` each
@@ -174,11 +182,6 @@ ROUNDING_MARGIN = 1e-12
 #: 1/delta^2); the same value is
 #: :data:`lighthit.muon.track_first_bounds.CONE_CROSSING_RAD`.
 CONE_CROSSING_RAD = 1e-12
-
-#: Angle x = pi - theta below which x/sin(theta) is taken from its series
-#: 1 + x^2/6 + 7 x^4/360 + 31 x^6/15120, rad. At x = 1e-5 the first term left
-#: out is 2e-33 relative, far below double precision.
-ANTIPODAL_SERIES_RAD = 1e-5
 
 #: Floor of the argument d of the Yukawa bound, so that d = 0 (equal decay
 #: rates) does not divide by zero; sqrt(pi/(8 * 1e-300)) is above 1, where
