@@ -70,7 +70,7 @@ import math
 import numpy as np
 from numba import njit
 
-from .track_first_atlas import MONOMIALS, NEGATIVE_RECONSTRUCTION_RTOL, SOURCE_RANGE_ROUNDOFF
+from .track_first_atlas import NEGATIVE_RECONSTRUCTION_RTOL, SOURCE_RANGE_ROUNDOFF
 
 #: Number of monomials :math:`g_m` of the look in the order :math:`\ge 2`
 #: tables: :math:`n_x^i n_z^j`, :math:`i + j \le 3`, that is
@@ -212,7 +212,7 @@ def _time_cdf_at_edges(y_aligned, t_edges, cdf_left, cdf_right, cells, fractions
 
 
 @njit(cache=True, nogil=True)
-def _radial_node(p, node, j, r, y_edges, t_edges, radii, radial_origin, causal_zero, charge_left,
+def _radial_node(p, node, j, r, y_edges, t_edges, radii, radial_origin, early_edges_allowed, charge_left,
                  charge_right, cdf_left, cdf_right, cells, fractions, features, y_aligned, cdf, stamp,
                  values, q_node, a_nodes, bins_node):
     r"""Charge, bins and :math:`a_j` of one pair at the radius node :math:`j` (step 3).
@@ -221,9 +221,8 @@ def _radial_node(p, node, j, r, y_edges, t_edges, radii, radial_origin, causal_z
     :math:`y'_e = y_e + T_0 (1/\rho - 1/r_j)`; the bins
     :math:`B_{j,e} = C(y'_{e+1}) - C(y'_e)` from :func:`_time_cdf_at_edges`;
     :math:`a_j = \sum_m f_m Q^m_L(r_j, x_{end})`. The checks of the scalar
-    query: the aligned edges inside the window (``early_edges_allowed =
-    causal_zero``, which the caller passes only for a first knot
-    :math:`\le 0`); :math:`a_j > 0`; :math:`q_j` and every bin not below
+    query: the aligned edges inside the window (before the first knot only if
+    ``early_edges_allowed``); :math:`a_j > 0`; :math:`q_j` and every bin not below
     :math:`-\text{rtol}\,a_j`
     (:data:`~lighthit.muon.track_first_atlas.NEGATIVE_RECONSTRUCTION_RTOL`),
     where only roundoff reaches the clips :math:`\max(\cdot, 0)`. Returns
@@ -239,10 +238,11 @@ def _radial_node(p, node, j, r, y_edges, t_edges, radii, radial_origin, causal_z
     radial_shift = radial_origin * (1 / r - 1 / radii[j])
     for e in range(len(y_edges)):
         y_aligned[e] = y_edges[e] + radial_shift
-    if not _edges_inside_window(y_aligned, t_edges, causal_zero):
+    if not _edges_inside_window(y_aligned, t_edges, early_edges_allowed):
         return False
-    _time_cdf_at_edges(y_aligned, t_edges, cdf_left, cdf_right, cells, fractions, features,
-                       cdf, stamp, 2 * p + node, values)
+    _time_cdf_at_edges(y_aligned=y_aligned, t_edges=t_edges, cdf_left=cdf_left, cdf_right=cdf_right,
+                       cells=cells, fractions=fractions, features=features,
+                       cdf=cdf, stamp=stamp, tag=2 * p + node, values=values)
     a_j = 0.
     for m in range(len(features)):
         a_j += charge_left[j, x_end, m] * features[m]
@@ -274,9 +274,12 @@ def _mix_radial_nodes(w, a_nodes, value_nodes):
 # 22 ms for 2,000 pairs of one radial bracket with 100 time bins (one thread, 2026-12-12,
 # loaded machine): NUMBA_NUM_THREADS=1 LIGHTHIT_DATA=... python scripts/time_atlas_batch.py
 @njit(cache=True, nogil=True)
-def first_bracket(rho, look, lo, hi, shift, density, edges, x_edges, t_edges, radii, powers,
-                  charge_left, charge_right, cdf_left0, cdf_right0, cdf_left1, cdf_right1, j0,
-                  radial_origin, causal_zero, q_out, bins_out, ok_out):
+def first_bracket(rho: np.ndarray, look: np.ndarray, lo: np.ndarray, hi: np.ndarray, shift: np.ndarray,
+                  density: np.ndarray, edges: np.ndarray, x_edges: np.ndarray, t_edges: np.ndarray,
+                  radii: np.ndarray, powers: np.ndarray, charge_left: np.ndarray, charge_right: np.ndarray,
+                  cdf_left0: np.ndarray, cdf_right0: np.ndarray, cdf_left1: np.ndarray, cdf_right1: np.ndarray,
+                  j0: int, radial_origin: float, causal_zero: bool, q_out: np.ndarray, bins_out: np.ndarray,
+                  ok_out: np.ndarray) -> None:
     r"""Order 1 of the pairs whose :math:`\rho` lies in :math:`[r_{j_0}, r_{j_0+1}]`.
 
     For every pair, with :math:`x_{1,2} = u_{1,2}/\rho`, the time edges
@@ -313,7 +316,11 @@ def first_bracket(rho, look, lo, hi, shift, density, edges, x_edges, t_edges, ra
     Parameters
     ----------
     rho, lo, hi, shift, density : (N,) arrays
-        :math:`\rho` (m), :math:`u_1, u_2` (m), :math:`s_p` (ns), :math:`c_0'`.
+        :math:`\rho` (m), :math:`u_1, u_2` (m), :math:`s_p` (ns), :math:`c_0'`
+        (photons nm/m, as in the Notation table: the atlas prefixes are
+        normalised to a unit :math:`c_0`, defined in
+        :mod:`lighthit.muon.track_first_atlas`, so that :math:`c_0'` times the
+        mixed prefix is the charge in pe).
     look : (N, 3) array
         Unit looks.
     edges : (E,) array
@@ -324,11 +331,12 @@ def first_bracket(rho, look, lo, hi, shift, density, edges, x_edges, t_edges, ra
         Knots of the scaled time :math:`y`, ns/m.
     radii : (R,) array
         Radius nodes :math:`r_j`, m.
-    powers : (10, 2) int array
-        Monomial powers :math:`(i_m, j_m)` of :math:`n_x^i n_z^j`.
-    charge_left, charge_right : (R, K + 1, 10) arrays
+    powers : (MONOMIALS, 2) int array
+        Monomial powers :math:`(i_m, j_m)` of :math:`n_x^i n_z^j`;
+        ``MONOMIALS`` = 10 is defined in :mod:`lighthit.muon.track_first_atlas`.
+    charge_left, charge_right : (R, K + 1, MONOMIALS) arrays
         Charge prefixes of all radii.
-    cdf_left0, cdf_right0, cdf_left1, cdf_right1 : (K + 1, M + 1, 10) arrays
+    cdf_left0, cdf_right0, cdf_left1, cdf_right1 : (K + 1, M + 1, MONOMIALS) arrays
         Time-CDF prefixes of the radii :math:`j_0` and :math:`j_0 + 1`.
     j0 : int
         Index of the lower radius node, :math:`r_{j_0} \le \rho \le r_{j_0+1}`.
@@ -364,27 +372,27 @@ def first_bracket(rho, look, lo, hi, shift, density, edges, x_edges, t_edges, ra
         ok_out[p] = False
         r = rho[p]
         # 1. f_m = n_x^i n_z^j
-        _look_monomials(look[p, 0], look[p, 2], powers, features)
+        _look_monomials(n_x=look[p, 0], n_z=look[p, 2], powers=powers, features=features)
         # 2. x_1, x_2 inside the cells (roundoff clipped); y_e = (t_e - s_p)/rho inside the window
-        if not _source_cells(lo[p], hi[p], r, x_edges, cells, fractions):
+        if not _source_cells(u_1_m=lo[p], u_2_m=hi[p], rho_m=r, x_edges=x_edges, cells=cells, fractions=fractions):
             continue
         for e in range(edge_count):
             y_edges[e] = (edges[e] - shift[p]) / r
         if not _edges_inside_window(y_edges, t_edges, early_edges_allowed):
             continue
-        # 3. q_j, B_{j,e}, a_j at the two radius nodes
-        good = True
-        for node in range(2):
-            if node == 0:
-                good = _radial_node(p, node, j0, r, y_edges, t_edges, radii, radial_origin,
-                                    early_edges_allowed, charge_left, charge_right, cdf_left0, cdf_right0, cells, fractions,
-                                    features, y_aligned, cdf, stamp, values, q_node, a_nodes, bins_node)
-            else:
-                good = _radial_node(p, node, j0 + 1, r, y_edges, t_edges, radii, radial_origin,
-                                    early_edges_allowed, charge_left, charge_right, cdf_left1, cdf_right1, cells, fractions,
-                                    features, y_aligned, cdf, stamp, values, q_node, a_nodes, bins_node)
-            if not good:
-                break
+        # 3. q_j, B_{j,e}, a_j at the two radius nodes j0 and j0 + 1, with their checks
+        good = _radial_node(
+            p=p, node=0, j=j0, r=r, y_edges=y_edges, t_edges=t_edges, radii=radii,
+            radial_origin=radial_origin, early_edges_allowed=early_edges_allowed,
+            charge_left=charge_left, charge_right=charge_right, cdf_left=cdf_left0, cdf_right=cdf_right0,
+            cells=cells, fractions=fractions, features=features, y_aligned=y_aligned, cdf=cdf,
+            stamp=stamp, values=values, q_node=q_node, a_nodes=a_nodes, bins_node=bins_node)
+        good = good and _radial_node(
+            p=p, node=1, j=j0 + 1, r=r, y_edges=y_edges, t_edges=t_edges, radii=radii,
+            radial_origin=radial_origin, early_edges_allowed=early_edges_allowed,
+            charge_left=charge_left, charge_right=charge_right, cdf_left=cdf_left1, cdf_right=cdf_right1,
+            cells=cells, fractions=fractions, features=features, y_aligned=y_aligned, cdf=cdf,
+            stamp=stamp, values=values, q_node=q_node, a_nodes=a_nodes, bins_node=bins_node)
         if not good:
             continue
         # 4. A = a_j^(1-w) a_{j+1}^w, shapes mixed linearly, times c_0'
@@ -480,12 +488,25 @@ def _front_at(u, radius, lo, hi, clock, front, slowness):
     -------
     At the stationary point the two branches meet at :math:`R\phi`:
 
+    (:math:`\kappa = 3.3` ns/m is close to :math:`1/c = 3.336` ns/m.)
+
     >>> kappa, phi = 3.3, 0.5
     >>> s = math.hypot(kappa, phi)
     >>> R = 4.0
     >>> u = R * kappa / phi
     >>> round(s * math.hypot(R, u) - kappa * u, 12), R * phi
     (2.0, 2.0)
+
+    The function itself gives :math:`R\phi` at and beyond the stationary
+    point, and the first branch before it (at :math:`u = 0` that is
+    :math:`sR`):
+
+    >>> round(_front_at(u=u, radius=R, lo=-100.0, hi=100.0, clock=kappa, front=phi, slowness=s), 12)
+    2.0
+    >>> _front_at(u=2 * u, radius=R, lo=-100.0, hi=100.0, clock=kappa, front=phi, slowness=s)
+    2.0
+    >>> round(_front_at(u=0.0, radius=R, lo=-100.0, hi=100.0, clock=kappa, front=phi, slowness=s) / s, 12)
+    4.0
     """
     u = min(max(u, lo), hi)
     if u < radius * clock / front:
@@ -534,9 +555,13 @@ def _add_ge2_row(row, r, nodes, a, b, scaled, align_front, edges, coefficients, 
 # 55 ms for 2,000 pairs of 5 m pieces at 10-12 m (one thread, 2026-12-12, loaded machine):
 # NUMBA_NUM_THREADS=1 LIGHTHIT_DATA=... python scripts/time_atlas_batch.py
 @njit(cache=True, nogil=True)
-def ge2_bracket(rho, look, a, b, closest, density, nodes, log_norms, omega,
-                edges0, coefficients0, prefix0, edges1, coefficients1, prefix1, edges2, coefficients2, prefix2,
-                scaled, align_front, clock, front, radius_high, out):
+def ge2_bracket(rho: np.ndarray, look: np.ndarray, a: np.ndarray, b: np.ndarray, closest: np.ndarray,
+                density: np.ndarray, nodes: np.ndarray, log_norms: np.ndarray, omega: np.ndarray,
+                edges0: np.ndarray, coefficients0: np.ndarray, prefix0: np.ndarray,
+                edges1: np.ndarray, coefficients1: np.ndarray, prefix1: np.ndarray,
+                edges2: np.ndarray, coefficients2: np.ndarray, prefix2: np.ndarray,
+                scaled: bool, align_front: bool, clock: float, front: float, radius_high: float,
+                out: np.ndarray) -> None:
     r"""Order :math:`\ge 2` spectra of the pairs that share the three radial rows ``nodes``.
 
     .. math::
@@ -550,6 +575,10 @@ def ge2_bracket(rho, look, a, b, closest, density, nodes, log_norms, omega,
     :math:`N_r` (``log_norms`` = :math:`\ln N_r`), the closest-approach time
     :math:`t_c` and, with ``align_front``, the front shift
     :math:`\Delta_r(u) = t(u; \rho) - t(u\sigma_r; \rho_r)` of :func:`_front_at`.
+    In :math:`t(u; \rho)`, :math:`u` is clamped to
+    :math:`[-\sqrt{R_{high}^2 - \rho^2}, \sqrt{R_{high}^2 - \rho^2}]`; in
+    :math:`t(u\sigma_r; \rho_r)`, :math:`u\sigma_r` is clamped to the first and
+    last panel edges of row :math:`r`.
     The three rows are added in order by :func:`_add_ge2_row`. For
     :math:`\rho` equal to a node :math:`\rho_r` its weight is 1 and the
     others 0.
@@ -591,21 +620,35 @@ def ge2_bracket(rho, look, a, b, closest, density, nodes, log_norms, omega,
     slowness = math.hypot(clock, front) if front > 0 else 0.
     for p in range(len(rho)):
         r = rho[p]
+        # 1. g_m = n_x^i n_z^j
         _ge2_look_monomials(look[p, 0], look[p, 2], angular)
+        # reach: u in [-sqrt(R^2 - rho^2), sqrt(R^2 - rho^2)]
         reach = math.sqrt(max(0., radius_high * radius_high - r * r))
         for f in range(frequencies):
             result[f] = 0.
-        scale_log = 0.
-        weight = _add_ge2_row(0, r, nodes, a[p], b[p], scaled, align_front, edges0, coefficients0, prefix0,
-                              angular, omega, clock, front, slowness, reach, value_a, value_b, result)
-        scale_log += weight * log_norms[0]
-        weight = _add_ge2_row(1, r, nodes, a[p], b[p], scaled, align_front, edges1, coefficients1, prefix1,
-                              angular, omega, clock, front, slowness, reach, value_a, value_b, result)
-        scale_log += weight * log_norms[1]
-        weight = _add_ge2_row(2, r, nodes, a[p], b[p], scaled, align_front, edges2, coefficients2, prefix2,
-                              angular, omega, clock, front, slowness, reach, value_a, value_b, result)
-        scale_log += weight * log_norms[2]
-        amplitude = math.exp(scale_log) * density[p]
+        # 4. result = sum_r L_r [P_r(a sigma_r) e^{i omega Delta_r(a)} - P_r(b sigma_r) e^{i omega Delta_r(b)}]
+        #    and ln_scale = sum_r L_r ln N_r
+        ln_scale = 0.
+        weight = _add_ge2_row(
+            row=0, r=r, nodes=nodes, a=a[p], b=b[p], scaled=scaled, align_front=align_front,
+            edges=edges0, coefficients=coefficients0, prefix=prefix0, angular=angular, omega=omega,
+            clock=clock, front=front, slowness=slowness, reach=reach,
+            value_a=value_a, value_b=value_b, result=result)
+        ln_scale += weight * log_norms[0]
+        weight = _add_ge2_row(
+            row=1, r=r, nodes=nodes, a=a[p], b=b[p], scaled=scaled, align_front=align_front,
+            edges=edges1, coefficients=coefficients1, prefix=prefix1, angular=angular, omega=omega,
+            clock=clock, front=front, slowness=slowness, reach=reach,
+            value_a=value_a, value_b=value_b, result=result)
+        ln_scale += weight * log_norms[1]
+        weight = _add_ge2_row(
+            row=2, r=r, nodes=nodes, a=a[p], b=b[p], scaled=scaled, align_front=align_front,
+            edges=edges2, coefficients=coefficients2, prefix=prefix2, angular=angular, omega=omega,
+            clock=clock, front=front, slowness=slowness, reach=reach,
+            value_a=value_a, value_b=value_b, result=result)
+        ln_scale += weight * log_norms[2]
+        # 4. S_p = c_0' exp(ln_scale) e^{i omega t_c} result
+        amplitude = math.exp(ln_scale) * density[p]
         for f in range(frequencies):
             phase = closest[p] * omega[f]
             out[p, f] = result[f] * amplitude * complex(math.cos(phase), math.sin(phase))
