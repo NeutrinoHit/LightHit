@@ -729,3 +729,54 @@ def test_response_inputs_are_checked_with_clear_messages():
             (dict(source_omega_per_ns=[0.5]), "frequency grids")):
         with pytest.raises(ValueError, match=message):
             lh.directional.check_response_inputs(cache, source, **{**good, **change})
+
+
+# ------------------------------------------------- reference quadratures
+
+def test_spherical_rule_integrates_monomials_and_unpacks():
+    rule = ref.spherical_quadrature(polar_order=4)
+    nodes, solid_angles = rule
+    assert nodes is rule.directions and solid_angles is rule.solid_angle_sr
+    assert np.isclose(solid_angles.sum(), 4 * np.pi)
+    assert np.allclose(np.linalg.norm(nodes, axis=1), 1.0)
+    # integral of z^2 is 4 pi / 3 and of x^2 y^2 is 4 pi / 15
+    assert np.isclose(solid_angles @ nodes[:, 2] ** 2, 4 * np.pi / 3)
+    assert np.isclose(solid_angles @ (nodes[:, 0] * nodes[:, 1]) ** 2, 4 * np.pi / 15)
+    assert np.isclose(solid_angles @ nodes[:, 0], 0.0, atol=1e-14)
+
+
+def test_spherical_rule_rejects_empty_rules():
+    with pytest.raises(ValueError, match="polar_order"):
+        ref.spherical_quadrature(polar_order=0)
+    with pytest.raises(ValueError, match="azimuth_count"):
+        ref.spherical_quadrature(polar_order=2, azimuth_count=0)
+
+
+def test_direction_operator_is_the_recurrence_of_the_harmonics():
+    """<Y_lm| z |Y_l'm> = a with a_{l+1,m} = sqrt(((l+1)^2 - m^2) / (4 (l+1)^2 - 1))."""
+    operator = ref._direction_operator(degree=3, quadrature_order=8)
+    assert np.allclose(operator, operator.transpose(0, 2, 1))
+    for l in range(3):
+        for m in range(-l, l + 1):
+            want = np.sqrt(((l + 1) ** 2 - m * m) / (4 * (l + 1) ** 2 - 1))
+            assert np.isclose(operator[2, l * l + l + m, (l + 1) ** 2 + (l + 1) + m], want)
+
+
+def test_direction_operator_refuses_a_degree_its_rule_cannot_integrate():
+    with pytest.raises(ValueError, match="quadrature_order"):
+        ref._direction_operator(degree=4, quadrature_order=4)
+    ref._direction_operator(degree=3, quadrature_order=4)
+
+
+def test_isotropic_source_on_the_axis_is_the_same_in_the_line_and_general_routes():
+    scattering = Medium(0.1, 0.5, 0.0, 1.0, 450.0, "isotropic")
+    radial_rule = SolverSettings(scattering_degree=0, k_max_per_m=0.5,
+                                 k_panel_per_m=0.5, k_order=2)
+    on_axis = ref.axisymmetric_reference(
+        medium=scattering, settings=radial_rule, omega_per_ns=0.,
+        moments_m0=[1.], radius_m=1., alpha=[1.], polar_order=8)
+    general = ref.khat_quadrature_response(
+        medium=scattering, settings=radial_rule, omega_per_ns=0.,
+        source_moments=[1.], displacement_m=[0., 0., 1.],
+        look_direction=[0., 0., 1.], alpha=[1.], polar_order=8)
+    assert np.allclose(on_axis, general, rtol=1e-10, atol=0)

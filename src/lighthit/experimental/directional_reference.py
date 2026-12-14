@@ -27,162 +27,370 @@ None of these is a production path and none is optimised.
 
 Notation
 --------
-========================  ======================  ==============
-Symbol                    Code                    Unit
-========================  ======================  ==============
-\(k\)                     ``k_per_m``             inverse metre
-\(\hat k\)                ``nodes``               unit vector
-\(\mathbf r\)             ``displacement_m``      metre
-\(S_{\ell m}\)            ``moments``             dimensionless
-\(\alpha_\lambda\)        ``alpha``               dimensionless
-\(d\hat k\)               ``node_weights``        steradian
-========================  ======================  ==============
+========================  ======================  ==============  =====================================
+Symbol                    Code                    Unit            Meaning
+========================  ======================  ==============  =====================================
+\(k\)                     ``k_per_m``             inverse metre   wave number of the Fourier transform
+\(\hat k\)                ``nodes``               unit vector     direction of the wave vector
+\(d\hat k\)               ``node_weights``        steradian       weight of one direction node
+\(\mathbf r\)             ``displacement_m``      metre           receiver minus source
+\(\omega\)                ``omega_per_ns``        radian/ns       modulation frequency of the source
+\(v\)                     ``speed_m_per_ns``      metre/ns        group speed of light in the medium
+\(\mu_t,\ \mu_s\)         ``extinction_per_m``,   inverse metre   extinction and scattering coefficients
+                          ``scattering_per_m``
+\(g\)                     ``g``                   dimensionless   Henyey-Greenstein anisotropy
+\(L\)                     ``scattering_degree``   dimensionless   highest Legendre degree of scattering
+\(J\)                     ``source_degree``       dimensionless   highest degree of the source moments
+\(L_A\)                   ``acceptance_degree``   dimensionless   highest degree of the module acceptance
+\(S_{\ell m}\)            ``moments``             dimensionless   real lab-frame moments of the emission
+\(\alpha_\lambda\)        ``alpha``               dimensionless   Legendre coefficients of the module
+                                                                  acceptance in the angle to its axis
+\(\hat d\)                ``look_direction``      unit vector     axis of the module (direction it looks)
+\(\nu\)                   ``nu``                  dimensionless   signed azimuthal order in a node frame
+\(B_{|\nu|\lambda\ell}\)  ``block``               metre           row \(\lambda\) of the resolvent block
+                                                                  of order \(|\nu|\), from
+                                                                  :func:`~lighthit.angular.resolvent_rows`
+\(M_{\ell 0}\)            ``moments_m0``          dimensionless   axial moments of the emission
+========================  ======================  ==============  =====================================
 
 Method
 ------
-1. Prepare source and receiver moments and the radial Fourier rule.
+The response of a module at displacement \(\mathbf r\) is, for each of the two
+scattered orders (the first finite-\(L\) order and all higher orders),
+
+.. math::
+    R = \int \frac{k^2\,dk}{(2\pi)^3} \int d\hat k\; e^{+ik\,\hat k\cdot\mathbf r}
+        \sum_{\lambda\mu} \alpha_\lambda\, Y_{\lambda\mu}(\hat d)\,
+        G^{\rm order}_{\lambda\mu}(k,\hat k),
+
+with \(G\) the angular resolvent applied to the source moments \(M = S\).
+The three routes differ in how \(G\) is obtained at one \((k,\hat k)\).
+
+1. Prepare source and receiver moments and the radial Fourier rule
+   \(k_i, dk_i\) of ``SolverSettings.quadrature``; the radial weight is
+   \(dk\,k^2/(2\pi)^3\).
 2. Form either the rotated azimuthal blocks or the dense streaming matrices.
-3. Contract the first-order and multiple-scattering solutions with the
-   receiver moments and integrate with \(k^2\,dk\,d\hat k / (2\pi)^3\).
+
+   (a) Blocks: rotate \(S_{\ell m}\) and \(Y_{\lambda\mu}(\hat d)\) into the
+       frame whose polar axis is \(\hat k\); the order-\(\nu\) part of
+       \(G\) is then \(\sum_\ell B_{|\nu|\lambda\ell}(k)\, S'_{\ell\nu}\).
+   (b) Dense: \(D_0 = (\mu_t - i\omega/v)\,I + ik\,\hat k\cdot\mathbf S\), with
+       \(\mathbf S\) the streaming operator and
+       \(\Gamma_{\ell m,\ell m} = \mu_s g^\ell\) for \(\ell \le L\), else 0.
+       Solve \(G_0 = D_0^{-1}M\), \(G_1 = D_0^{-1}\Gamma G_0\) and
+       \(G = (D_0-\Gamma)^{-1}M\).
+3. Contract with the receiver moments \(\alpha_\lambda Y_{\lambda\mu}(\hat d)\)
+   and integrate with \(k^2\,dk\,d\hat k / (2\pi)^3\): order one uses
+   \(G_1\), the higher orders \(G - G_0 - G_1\).
+
+Quadrature sizes
+----------------
+The defaults of ``polar_order`` (40, 24 and 400 in the three routes) and of
+``quadrature_order`` (64) are working values, not derived. Gauss-Legendre of
+order \(P\) is exact for polynomials of degree \(2P-1\); the integrand in
+\(\hat k\) is the plane wave \(e^{ik\hat k\cdot\mathbf r}\), whose harmonic
+content grows like \(k_{\max}|\mathbf r|\), times harmonics up to degree
+\(J + L_A\). Doubling ``polar_order`` and comparing the answers is the
+check; ``tests/test_directional.py`` uses 24 to 30 and
+``scripts/probe_bipolar_identity.py`` takes ``polar_order`` as an argument.
 
 See the directional checks in ``docs/experimental.md``.
 """
 from dataclasses import dataclass
+from typing import Iterator
 
 import numpy as np
 from numpy.typing import ArrayLike
 from scipy.special import roots_legendre
 
-from ..angular import check_degree, resolvent_rows
+from ..angular import ResolventRows, check_degree, resolvent_rows
 from ..cache import MOMENT_ORDERS
 from ..axial_source import real_spherical_harmonics
 from ..green import SolverSettings
 from ..medium import Medium
 from ..rotation import components_in_frame, real_rotation_rows
 
-__all__ = ["spherical_quadrature", "khat_quadrature_response",
+__all__ = ["SphericalRule", "spherical_quadrature", "khat_quadrature_response",
            "dense_angular_reference", "axisymmetric_reference"]
 
 
+@dataclass(frozen=True)
+class SphericalRule:
+    """Nodes and weights of a quadrature on the unit sphere.
+
+    ``rule`` unpacks as ``directions, solid_angle_sr = rule``.
+
+    Attributes
+    ----------
+    directions : (n, 3) array
+        Unit vectors of the nodes.
+    solid_angle_sr : (n,) array
+        Weight of each node, steradian; the weights sum to :math:`4\\pi`.
+    """
+    directions: np.ndarray
+    solid_angle_sr: np.ndarray
+
+    def __iter__(self) -> Iterator[np.ndarray]:
+        yield self.directions
+        yield self.solid_angle_sr
+
+
+@dataclass(frozen=True)
+class NodeAngles:
+    """Polar axis of a node frame.
+
+    Attributes
+    ----------
+    cos_theta : (n,) array
+        Cosine of the angle to +z.
+    phi : (n,) array
+        Azimuth from +x toward +y, radian.
+    """
+    cos_theta: np.ndarray
+    phi: np.ndarray
+
+
+@dataclass(frozen=True)
+class NodeFrameMoments:
+    r"""Source and receiver expressed in the frame of each node.
+
+    Attributes
+    ----------
+    rotated_source : (n, J + 1, 2 L_A + 1) array
+        :math:`S'_{\ell\nu}` at node ``i``, index ``[i, l, nu + L_A]``.
+    receiver_harmonics : (n, (L_A + 1)**2) array
+        :math:`Y_{\lambda\nu}(\hat d')` of the module axis in the same frame,
+        index ``[i, lam*lam + lam + nu]``.
+    """
+    rotated_source: np.ndarray
+    receiver_harmonics: np.ndarray
+
+
 def spherical_quadrature(polar_order: int = 32,
-                         azimuth_count: int | None = None) -> tuple[np.ndarray, np.ndarray]:
-    """Gauss-Legendre in cos(theta) times the uniform rule in azimuth.
+                         azimuth_count: int | None = None) -> SphericalRule:
+    r"""Gauss-Legendre in cos(theta) times the uniform rule in azimuth.
+
+    The nodes are :math:`\hat k_{ij} = (\sin\theta_i\cos\varphi_j,
+    \sin\theta_i\sin\varphi_j, x_i)` with :math:`x_i=\cos\theta_i` the
+    Gauss-Legendre roots of order ``polar_order`` and
+    :math:`\varphi_j = 2\pi(j+\tfrac12)/n_\varphi`; the weights are
+    :math:`w_i\,2\pi/n_\varphi`.
 
     The midpoint azimuth rule integrates the constant and annihilates Fourier
     modes with 0 < |m| < azimuth_count. The remaining m = 0 harmonics are
     Legendre polynomials, exact through degree 2*polar_order - 1. The default
-    azimuth count resolves all their orders. A tabulated Lebedev rule could
-    use fewer nodes for a given degree, but the reference can afford the
-    product rule.
+    azimuth count, ``2 * polar_order + 1``, resolves all their orders. A
+    tabulated Lebedev rule could use fewer nodes for a given degree, but the
+    reference can afford the product rule.
 
+    Parameters
+    ----------
+    polar_order : int
+        Number of Gauss-Legendre nodes in cos(theta), at least 1. The default
+        32 integrates polynomials of the direction through degree 63 exactly;
+        it is the size used for the rotation of source moments in the tests.
+    azimuth_count : int, optional
+        Number of azimuth nodes, at least 1; default ``2 * polar_order + 1``.
+
+    Returns
+    -------
+    SphericalRule
+        ``polar_order * azimuth_count`` unit vectors and their weights, sr.
+
+    Limits
+    ------
+    The weights always sum to :math:`4\pi`; the sum of
+    :math:`w\,z^2` is :math:`4\pi/3`.
+
+    Example
+    -------
     >>> nodes, solid_angles = spherical_quadrature(polar_order=2)
     >>> nodes.shape
     (10, 3)
     >>> bool(np.isclose(solid_angles.sum(), 4 * np.pi))
     True
+    >>> bool(np.isclose(solid_angles @ nodes[:, 2] ** 2, 4 * np.pi / 3))
+    True
     """
     polar_order = check_degree(polar_order, "polar_order")
     if polar_order < 1:
         raise ValueError("polar_order must be positive")
-    azimuth = 2 * polar_order + 1 if azimuth_count is None else int(azimuth_count)
-    if azimuth < 1:
+    azimuth_nodes = 2 * polar_order + 1 if azimuth_count is None else int(azimuth_count)
+    if azimuth_nodes < 1:
         raise ValueError("azimuth_count must be positive")
-    x, w = roots_legendre(polar_order)
-    phi = 2 * np.pi * (np.arange(azimuth) + 0.5) / azimuth
-    sine = np.sqrt(np.clip(1 - x * x, 0, None))
-    nodes = np.stack(
-        (np.outer(sine, np.cos(phi)).ravel(),
-         np.outer(sine, np.sin(phi)).ravel(),
-         np.repeat(x, azimuth)), axis=1)
-    weights = np.repeat(w, azimuth) * (2 * np.pi / azimuth)
-    return nodes, weights
+    cos_theta, polar_weights = roots_legendre(polar_order)
+    phi = 2 * np.pi * (np.arange(azimuth_nodes) + 0.5) / azimuth_nodes
+    sin_theta = np.sqrt(np.clip(1 - cos_theta * cos_theta, 0, None))
+    directions = np.stack(
+        (np.outer(sin_theta, np.cos(phi)).ravel(),
+         np.outer(sin_theta, np.sin(phi)).ravel(),
+         np.repeat(cos_theta, azimuth_nodes)), axis=1)
+    solid_angle_sr = np.repeat(polar_weights, azimuth_nodes) * (2 * np.pi / azimuth_nodes)
+    return SphericalRule(directions=directions, solid_angle_sr=solid_angle_sr)
+
+
+def _radial_weights(k_per_m: np.ndarray, dk_per_m: np.ndarray) -> np.ndarray:
+    r"""Weights :math:`dk\,k^2/(2\pi)^3` of the radial Fourier rule."""
+    return (dk_per_m * k_per_m * k_per_m) / (2 * np.pi) ** 3
+
+
+def _signed_orders(m: int) -> tuple[int, ...]:
+    r"""Orders :math:`\nu = \pm m` of the block :math:`|\nu| = m` (one for ``m = 0``)."""
+    return (0,) if m == 0 else (+m, -m)
 
 
 @dataclass(frozen=True)
 class _AngularInput:
+    """Validated input of the block and dense routes.
+
+    Attributes
+    ----------
+    moments : (n,) array
+        Real lab-frame source moments :math:`S_{\\ell m}`, flat in the
+        ``l*l + l + m`` order, ``n = (source_degree + 1)**2``.
+    source_degree : int
+        :math:`J`.
+    acceptance_degree : int
+        :math:`L_A`.
+    alpha : (>= L_A + 1,) array
+        :math:`\\alpha_\\lambda`, dimensionless.
+    displacement_m : (3,) array
+        Receiver minus source, metre.
+    look_direction : (3,) array
+        Unit vector along the module axis.
+    k_per_m, dk_per_m : (K,) arrays
+        Nodes and weights of the radial rule, 1/m.
+    """
     moments: np.ndarray
     source_degree: int
     acceptance_degree: int
     alpha: np.ndarray
     displacement_m: np.ndarray
-    look: np.ndarray
+    look_direction: np.ndarray
     k_per_m: np.ndarray
     dk_per_m: np.ndarray
 
     @property
     def radial_weights(self) -> np.ndarray:
-        return (self.dk_per_m * self.k_per_m * self.k_per_m) / (2 * np.pi) ** 3
+        return _radial_weights(self.k_per_m, self.dk_per_m)
 
 
-def _prepare_angular(settings, source_moments, displacement_m, look_direction, alpha,
-                     acceptance_degree):
+def _prepare_angular(settings: SolverSettings, source_moments: ArrayLike,
+                     displacement_m: ArrayLike, look_direction: ArrayLike,
+                     alpha: ArrayLike, acceptance_degree: int | None) -> _AngularInput:
     moments = np.asarray(source_moments, float)
     size = int(round(np.sqrt(len(moments))))
     if size * size != len(moments):
         raise ValueError("source_moments must have length (degree+1)**2")
-    degree = size - 1
-    L_A = degree if acceptance_degree is None else check_degree(acceptance_degree,
-                                                           "acceptance_degree")
-    alpha = np.asarray(alpha, float)
-    displacement = np.asarray(displacement_m, float)
+    source_degree = size - 1
+    if acceptance_degree is None:
+        acceptance_degree = source_degree
+    else:
+        acceptance_degree = check_degree(acceptance_degree, "acceptance_degree")
     look = np.asarray(look_direction, float)
-    look = look / np.linalg.norm(look)
     k_per_m, dk_per_m = settings.quadrature()
-    return _AngularInput(moments=moments, source_degree=degree,
-                         acceptance_degree=L_A, alpha=alpha,
-                         displacement_m=displacement, look=look,
+    return _AngularInput(moments=moments, source_degree=source_degree,
+                         acceptance_degree=acceptance_degree,
+                         alpha=np.asarray(alpha, float),
+                         displacement_m=np.asarray(displacement_m, float),
+                         look_direction=look / np.linalg.norm(look),
                          k_per_m=k_per_m, dk_per_m=dk_per_m)
 
 
-def _rotate_moments(inputs, nodes):
-    """Express both source moments and receiver harmonics in each node frame."""
-    # The module axis and the source moments must be expressed in ONE frame per
-    # node -- the sum over nu is invariant under the choice of transverse axes,
-    # but only if both factors use the same choice.
+def _node_angles(nodes: np.ndarray) -> NodeAngles:
+    """Cosine to +z and azimuth from +x toward +y of each node."""
+    radius = np.linalg.norm(nodes, axis=1)
+    cos_theta = np.clip(nodes[:, 2] / radius, -1.0, 1.0)
+    return NodeAngles(cos_theta=cos_theta, phi=np.arctan2(nodes[:, 1], nodes[:, 0]))
+
+
+def _rotate_moments(inputs: _AngularInput, nodes: np.ndarray) -> NodeFrameMoments:
+    r"""Express source moments and receiver harmonics in the frame of each node.
+
+    The module axis and the source moments must be expressed in ONE frame per
+    node: the sum over :math:`\nu` is invariant under the choice of transverse
+    axes, but only if both factors use the same choice. The source moments
+    turn by the rows :math:`E^\ell_{\nu m}` of
+    :func:`~lighthit.rotation.real_rotation_rows`,
+
+    .. math::
+        S'_{\ell\nu} = \sum_m E^\ell_{\nu m}\, S_{\ell m},
+
+    and the module axis by :func:`~lighthit.rotation.components_in_frame`.
+    """
     degree = inputs.source_degree
-    L_A = inputs.acceptance_degree
-    cosine, phi = _node_angles(nodes)
-    look_local = components_in_frame(
-        vectors=np.broadcast_to(inputs.look, (len(nodes), 3)),
-        cos_theta=cosine, phi=phi)
-    look_harmonics = real_spherical_harmonics(L_A, look_local)
-    # rotate the source moments into each node frame: S'_lnu = sum_m E_lnu_m S_lm
-    rows = real_rotation_rows(degree=degree, max_out=L_A, max_in=degree,
-                              cos_theta=cosine, phi=phi)
-    rotated = np.zeros((len(nodes), degree + 1, 2 * L_A + 1))
+    acceptance_degree = inputs.acceptance_degree
+    angles = _node_angles(nodes)
+    look_in_node_frame = components_in_frame(
+        vectors=np.broadcast_to(inputs.look_direction, (len(nodes), 3)),
+        cos_theta=angles.cos_theta, phi=angles.phi)
+    receiver_harmonics = real_spherical_harmonics(acceptance_degree, look_in_node_frame)
+    rows = real_rotation_rows(degree=degree, max_out=acceptance_degree, max_in=degree,
+                              cos_theta=angles.cos_theta, phi=angles.phi)
+    rotated_source = np.zeros((len(nodes), degree + 1, 2 * acceptance_degree + 1))
     for l in range(degree + 1):
-        block = inputs.moments[l * l:(l + 1) * (l + 1)]
-        rotated[:, l] = rows[:, l, :, degree - l:degree + l + 1] @ block
-    return rotated, look_harmonics
+        source_block = inputs.moments[l * l:(l + 1) * (l + 1)]
+        rotated_source[:, l] = rows[:, l, :, degree - l:degree + l + 1] @ source_block
+    return NodeFrameMoments(rotated_source=rotated_source,
+                            receiver_harmonics=receiver_harmonics)
 
 
-def _contract_blocks(inputs, nodes, weights, rotated, look_harmonics, orders):
+def _contract_blocks(orders: ResolventRows, radial_weights: np.ndarray,
+                     direction_weights: np.ndarray, fourier_phase: np.ndarray,
+                     alpha: np.ndarray, node_frame: NodeFrameMoments,
+                     source_degree: int, acceptance_degree: int) -> np.ndarray:
     r"""Sum receiver degree and signed azimuthal orders in each node frame.
 
-    At fixed \(k,\hat k\) the response is
-    \(\sum_{\lambda,\nu} \alpha_\lambda Y_{\lambda\nu}(\hat d')
-    \sum_\ell B_{|\nu|,\lambda,\ell}(k) S'_{\ell\nu}\).
-    Rotation into the same frame gives both factors the same signed order
-    \(\nu\). The block itself depends on \(|\nu|\).
+    For each scattered order the response is
+
+    .. math::
+        R = \sum_{k,\hat k} \frac{dk\,k^2}{(2\pi)^3}\, d\hat k\;
+            e^{+ik\,\hat k\cdot\mathbf r}
+            \sum_{\lambda,\nu} \alpha_\lambda Y_{\lambda\nu}(\hat d')
+            \sum_{\ell\le J} B_{|\nu|\lambda\ell}(k)\, S'_{\ell\nu},
+
+    with :math:`B_{|\nu|\lambda\ell}(k)` the block rows of
+    :func:`~lighthit.angular.resolvent_rows` and :math:`\hat d'` the module
+    axis in the frame of :math:`\hat k`. Rotation into the same frame gives
+    both factors the same signed order :math:`\nu`. The block itself depends
+    on :math:`|\nu|` only, and :math:`|\nu|\le\lambda`.
+
+    Parameters
+    ----------
+    orders : ResolventRows
+        The two scattered orders, ``(m, lam) -> (K, J + 1)`` blocks.
+    radial_weights : (K,) array
+        :math:`dk\,k^2/(2\pi)^3`.
+    direction_weights : (n,) array
+        :math:`d\hat k` of each node, sr (with any trivial azimuth factor).
+    fourier_phase : (K, n) array
+        :math:`e^{ik\,\hat k\cdot\mathbf r}`.
+    alpha : (>= L_A + 1,) array
+        :math:`\alpha_\lambda`.
+    node_frame : NodeFrameMoments
+        Source moments and module harmonics in each node frame.
+    source_degree, acceptance_degree : int
+        :math:`J` and :math:`L_A`.
+
+    Returns
+    -------
+    (2,) complex array
+        The two scattered orders of :data:`~lighthit.cache.MOMENT_ORDERS`.
     """
-    k = inputs.k_per_m
-    degree = inputs.source_degree
-    L_A = inputs.acceptance_degree
-    carrier = np.exp(1j * k[:, None] * (nodes @ inputs.displacement_m)[None, :])
     total = np.zeros(len(MOMENT_ORDERS), complex)
-    weight = inputs.radial_weights
-    for axis, rows_by_block in enumerate(orders):
-        value = np.zeros((len(k), len(nodes)), complex)
+    node_weights = radial_weights[:, None] * direction_weights[None, :]
+    for order_index, rows_by_block in enumerate(orders):
+        integrand = np.zeros(fourier_phase.shape, complex)
         for (m, lam), block in rows_by_block.items():
-            for sign in ((0,) if m == 0 else (+1, -1)):
-                nu = sign * m
+            for nu in _signed_orders(m):
                 if abs(nu) > lam:
                     continue
-                contribution = (block[:, :degree + 1]
-                                @ rotated[:, :, nu + L_A].T)   # (k, nodes)
-                value += (inputs.alpha[lam] * look_harmonics[:, lam * lam + lam + nu]
-                          [None, :] * contribution)
-        total[axis] = np.sum(weight[:, None] * weights[None, :] * carrier * value)
+                source_term = (block[:, :source_degree + 1]
+                               @ node_frame.rotated_source[:, :, nu + acceptance_degree].T)
+                receiver_term = (alpha[lam]
+                                 * node_frame.receiver_harmonics[:, lam * lam + lam + nu])
+                integrand += receiver_term[None, :] * source_term
+        total[order_index] = np.sum(node_weights * fourier_phase * integrand)
     return total
 
 
@@ -197,15 +405,70 @@ def khat_quadrature_response(medium: Medium, settings: SolverSettings, omega_per
     distribution, flat in the ``l*l + l + m`` order of
     :func:`~lighthit.axial_source.real_spherical_harmonics`.
     Returns the two scattered orders of :data:`~lighthit.cache.MOMENT_ORDERS`.
+    The integral is the formula of :func:`_contract_blocks`, summed over
+    :func:`spherical_quadrature` nodes with ``polar_order`` Gauss-Legendre
+    nodes in :math:`\cos\theta`.
 
-    The two scattered orders vanish in a purely absorbing medium.
+    Parameters
+    ----------
+    medium : Medium
+    settings : SolverSettings
+        Radial Fourier rule and scattering degree :math:`L`.
+    omega_per_ns : float
+        Modulation frequency :math:`\omega`, rad/ns.
+    source_moments : ((J + 1)**2,) array
+        :math:`S_{\ell m}`, dimensionless.
+    displacement_m : (3,) array
+        Receiver minus source, metre.
+    look_direction : (3,) array
+        Axis of the module; normalised here.
+    alpha : (>= L_A + 1,) array
+        :math:`\alpha_\lambda`, dimensionless.
+    acceptance_degree : int, optional
+        :math:`L_A \le L`; default :math:`J`.
+    polar_order : int
+        Gauss-Legendre nodes in :math:`\cos\hat k_z` (see the module
+        docstring on quadrature sizes).
+    backend : {"numpy", "numba"}
+        Backend of the free ratios in :func:`~lighthit.angular.resolvent_rows`.
 
+    Returns
+    -------
+    (2,) complex array
+        Order one (finite :math:`L`) and orders two and higher.
+
+    Limits
+    ------
+    The two scattered orders vanish in a purely absorbing medium
+    (:math:`\mu_s = 0`, so :math:`\Gamma = 0`).
+
+    Example
+    -------
     >>> settings = SolverSettings(scattering_degree=0, k_max_per_m=0.5,
     ...                           k_panel_per_m=0.5, k_order=2)
-    >>> kwargs = dict(medium=Medium(1., 0., g=0., group_index=1.), settings=settings, omega_per_ns=0.,
+    >>> absorbing = Medium(absorption_per_m=1., scattering_per_m=0., g=0.,
+    ...                    group_index=1.)
+    >>> kwargs = dict(settings=settings, omega_per_ns=0.,
     ...               source_moments=[1.], displacement_m=[0., 0., 1.],
     ...               look_direction=[0., 0., 1.], alpha=[1.], polar_order=2)
-    >>> np.allclose(khat_quadrature_response(**kwargs), [0., 0.])
+    >>> np.allclose(khat_quadrature_response(medium=absorbing, **kwargs), [0., 0.])
+    True
+
+    With scattering the answer is not zero. The dense route, which shares
+    nothing with the blocks but the physics, truncates streaming at its basis
+    degree, so the isotropic source is padded with zeros to degree 8; then both
+    give the same two numbers (to 3e-9 here):
+
+    >>> scattering = Medium(absorption_per_m=0.1, scattering_per_m=0.5, g=0.,
+    ...                     group_index=1.)
+    >>> padded = np.zeros(9 ** 2)
+    >>> padded[0] = 1.
+    >>> kwargs.update(source_moments=padded, acceptance_degree=0, polar_order=4)
+    >>> by_blocks = khat_quadrature_response(medium=scattering, **kwargs)
+    >>> by_dense = dense_angular_reference(medium=scattering, quadrature_order=16, **kwargs)
+    >>> bool(abs(by_blocks[0]) > 0)
+    True
+    >>> bool(np.allclose(by_blocks, by_dense, rtol=1e-7, atol=0))
     True
     """
     # 1. Prepare the lab moments and radial rule.
@@ -217,37 +480,157 @@ def khat_quadrature_response(medium: Medium, settings: SolverSettings, omega_per
                             medium=medium, scattering_degree=settings.scattering_degree,
                             output_degree=inputs.source_degree,
                             acceptance_degree=inputs.acceptance_degree, backend=backend)
-    nodes, weights = spherical_quadrature(polar_order)
-    rotated, look_harmonics = _rotate_moments(inputs, nodes)
+    rule = spherical_quadrature(polar_order)
+    node_frame = _rotate_moments(inputs, rule.directions)
     # 3. Contract each block and integrate over k and its direction.
-    return _contract_blocks(inputs=inputs, nodes=nodes, weights=weights,
-                            rotated=rotated, look_harmonics=look_harmonics, orders=orders)
+    fourier_phase = np.exp(1j * inputs.k_per_m[:, None]
+                           * (rule.directions @ inputs.displacement_m)[None, :])
+    return _contract_blocks(orders=orders, radial_weights=inputs.radial_weights,
+                            direction_weights=rule.solid_angle_sr,
+                            fourier_phase=fourier_phase, alpha=inputs.alpha,
+                            node_frame=node_frame, source_degree=inputs.source_degree,
+                            acceptance_degree=inputs.acceptance_degree)
 
 
-def _node_angles(nodes):
-    """Return the cosine to +z and the azimuth from +x toward +y."""
-    radius = np.linalg.norm(nodes, axis=1)
-    cosine = np.clip(nodes[:, 2] / radius, -1.0, 1.0)
-    return cosine, np.arctan2(nodes[:, 1], nodes[:, 0])
-
-
-def _batched_solve(matrices, vectors):
+def _batched_solve(matrices: np.ndarray, vectors: ArrayLike) -> np.ndarray:
     """Solve each (..., n, n) matrix against its broadcast (..., n) vector."""
     rhs = np.broadcast_to(np.asarray(vectors, complex),
                           matrices.shape[:-1])[..., None]
     return np.linalg.solve(matrices, rhs)[..., 0]
 
 
-def _direction_operator(degree, quadrature_order=64):
-    """``<Yreal_lm | s_a | Yreal_l'm'>`` for ``a = x, y, z``, by quadrature.
+def _direction_operator(degree: int, quadrature_order: int = 64) -> np.ndarray:
+    r""":math:`\langle Y_{\ell m}|\,\hat s_a\,|Y_{\ell' m'}\rangle` for :math:`a = x, y, z`.
 
-    Built without any recurrence coefficient, so a reference that uses it knows
-    nothing about ``a_lm``.
+    Built by quadrature over the sphere, without any recurrence coefficient, so
+    a reference that uses it knows nothing about :math:`a_{\ell m}`.
+
+    The integrand :math:`Y_{\ell m}\,s_a\,Y_{\ell' m'}` is a polynomial of
+    degree :math:`\le 2N+1` in the direction (:math:`N` = ``degree``).
+    :func:`spherical_quadrature` of order :math:`P` is exact through degree
+    :math:`2P-1`, so the operator is exact for :math:`N \le P-1`; a larger
+    ``degree`` is refused.
+
+    Returns
+    -------
+    (3, (N+1)**2, (N+1)**2) array
+        Index ``[a, i, j]`` with ``i, j`` in the ``l*l + l + m`` order.
+
+    Example
+    -------
+    :math:`\langle Y_{00}|z|Y_{10}\rangle = \frac{\sqrt3}{4\pi}\int\cos^2\theta\,d\Omega
+    = 1/\sqrt3` (``Y_10`` is flat index 2):
+
+    >>> operator = _direction_operator(degree=1, quadrature_order=4)
+    >>> bool(np.isclose(operator[2, 0, 2], 1 / np.sqrt(3)))
+    True
     """
-    nodes, weights = spherical_quadrature(quadrature_order)
-    harmonics = real_spherical_harmonics(degree, nodes)
-    return np.einsum("na,ni,nj->aij", nodes * weights[:, None], harmonics,
-                     harmonics, optimize=True)
+    if degree > quadrature_order - 1:
+        raise ValueError(f"quadrature_order {quadrature_order} is exact only for "
+                         f"degree <= {quadrature_order - 1}, got degree {degree}")
+    rule = spherical_quadrature(quadrature_order)
+    harmonics = real_spherical_harmonics(degree, rule.directions)
+    return np.einsum("na,ni,nj->aij", rule.directions * rule.solid_angle_sr[:, None],
+                     harmonics, harmonics, optimize=True)
+
+
+def _padded_moments(inputs: _AngularInput, basis_degree: int) -> np.ndarray:
+    """Source moments :math:`M`, zero above the source degree, up to ``basis_degree``."""
+    padded = np.zeros((basis_degree + 1) ** 2)
+    padded[:len(inputs.moments)] = inputs.moments
+    return padded
+
+
+def _degree_of_each_moment(basis_degree: int) -> np.ndarray:
+    """The degree :math:`\\ell` of each flat index ``l*l + l + m``."""
+    return np.concatenate([np.full(2 * l + 1, l) for l in range(basis_degree + 1)])
+
+
+def _scattering_diagonal(medium: Medium, scattering_degree: int,
+                         basis_degree: int) -> np.ndarray:
+    r"""Diagonal of :math:`\Gamma`: :math:`\mu_s g^\ell` for :math:`\ell \le L`, else 0.
+
+    :math:`g^\ell` is the Henyey-Greenstein Legendre coefficient of the phase
+    function.
+    """
+    ell = _degree_of_each_moment(basis_degree)
+    return np.where(ell <= scattering_degree,
+                    medium.scattering_per_m * medium.g ** ell, 0.0)
+
+
+def _detector_vector(inputs: _AngularInput, basis_degree: int) -> np.ndarray:
+    r"""Receiver weights :math:`\alpha_\lambda Y_{\lambda\mu}(\hat d)` in the basis, 0 above :math:`L_A`."""
+    acceptance_degree = inputs.acceptance_degree
+    look_harmonics = real_spherical_harmonics(acceptance_degree,
+                                              inputs.look_direction[None, :])[0]
+    detector = np.zeros((basis_degree + 1) ** 2)
+    for lam in range(acceptance_degree + 1):
+        for mu in range(-lam, lam + 1):
+            flat = lam * lam + lam + mu
+            detector[flat] = inputs.alpha[lam] * look_harmonics[flat]
+    return detector
+
+
+@dataclass(frozen=True)
+class _DenseOrders:
+    r"""Resolvents at all :math:`k` for one direction :math:`\hat k`.
+
+    Attributes
+    ----------
+    first : (K, n) complex array
+        :math:`G_1 = D_0^{-1}\Gamma G_0`.
+    multiple : (K, n) complex array
+        :math:`G - G_0 - G_1`, the orders two and higher.
+    """
+    first: np.ndarray
+    multiple: np.ndarray
+
+
+def _dense_orders_at_node(node: np.ndarray, operator: np.ndarray, k_per_m: np.ndarray,
+                          free_diagonal: np.ndarray, scattering: np.ndarray,
+                          moments: np.ndarray) -> _DenseOrders:
+    r"""Solve the three dense systems at one direction :math:`\hat k`, all :math:`k`.
+
+    .. math::
+        D_0 = (\mu_t - i\omega/v) I + ik\,\hat k\cdot\mathbf S, \quad
+        G_0 = D_0^{-1} M, \quad G_1 = D_0^{-1}\Gamma G_0, \quad
+        G = (D_0-\Gamma)^{-1} M .
+
+    ``free_diagonal`` is :math:`\mu_t - i\omega/v` as a matrix and ``scattering``
+    the diagonal of :math:`\Gamma`.
+    """
+    streaming = np.einsum("a,aij->ij", node, operator)
+    streaming_term = 1j * k_per_m[:, None, None] * streaming[None, :, :]
+    free = free_diagonal[None, :, :] + streaming_term
+    full = (free_diagonal - np.diag(scattering).astype(complex))[None, :, :] + streaming_term
+    g0 = _batched_solve(free, moments)
+    first = _batched_solve(free, scattering[None, :] * g0)
+    g = _batched_solve(full, moments)
+    return _DenseOrders(first=first, multiple=g - g0 - first)
+
+
+def _integrate_dense(inputs: _AngularInput, medium: Medium, settings: SolverSettings,
+                     omega_per_ns: float, operator: np.ndarray, rule: SphericalRule,
+                     basis_degree: int) -> np.ndarray:
+    r"""Sum :math:`\sum_{k,\hat k} (dk\,k^2/(2\pi)^3)\,d\hat k\,e^{ik\hat k\cdot\mathbf r}\,
+    (\alpha Y)\cdot G` over the radial and direction nodes."""
+    k_per_m = inputs.k_per_m
+    moments = _padded_moments(inputs, basis_degree)
+    scattering = _scattering_diagonal(medium, settings.scattering_degree, basis_degree)
+    detector = _detector_vector(inputs, basis_degree)
+    free_value = medium.extinction_per_m - 1j * omega_per_ns / medium.speed_m_per_ns
+    free_diagonal = np.diag(free_value * np.ones(len(moments))).astype(complex)
+    radial_weights = inputs.radial_weights
+    total = np.zeros(len(MOMENT_ORDERS), complex)
+    for node, solid_angle_sr in zip(rule.directions, rule.solid_angle_sr):
+        orders = _dense_orders_at_node(node=node, operator=operator, k_per_m=k_per_m,
+                                       free_diagonal=free_diagonal, scattering=scattering,
+                                       moments=moments)
+        phase = np.exp(1j * k_per_m * float(node @ inputs.displacement_m))
+        weight = radial_weights * solid_angle_sr * phase
+        total[0] += np.sum(weight * (orders.first @ detector))
+        total[1] += np.sum(weight * (orders.multiple @ detector))
+    return total
 
 
 def dense_angular_reference(medium: Medium, settings: SolverSettings, omega_per_ns: float,
@@ -265,22 +648,67 @@ def dense_angular_reference(medium: Medium, settings: SolverSettings, omega_per_
     :func:`~lighthit.angular.resolvent_rows`. Streaming above \(N\) is
     truncated here, while the blocks carry it exactly by their free tail
     ratios; to raise \(N\), pad ``source_moments`` with zeros. For a source
-    of degree 1 with \(L=4\), \(L_A=3\) (``test_directional.py``), the two
-    scattered orders differ from the blocks by 4 % and 20 % at \(N=1\)
-    (\(L_A=1\)), by \(1.4\cdot10^{-4}\) at \(N=4\),
+    of degree 1 with \(L=4\), \(L_A=3\)
+    (``tests/test_directional.py::test_dense_basis_reaches_the_scattering_degree``),
+    the two scattered orders differ from the blocks by 4 % and 20 % at
+    \(N=1\) (\(L_A=1\)), by \(1.4\cdot10^{-4}\) at \(N=4\),
     \(2.5\cdot10^{-6}\) at 6, \(4.9\cdot10^{-8}\) at 8 and
     \(1.0\cdot10^{-9}\) at 10 (largest difference over the largest value).
+    The same test makes the \(N=1\) comparison; for \(N\ge4\) repeat its
+    ``dense_angular_reference`` call with ``source_moments`` padded with zeros
+    to ``(N + 1)**2`` entries, ``polar_order=24``, ``quadrature_order=32``,
+    on its ``strongly attenuating`` medium at \(\omega=0\).
 
-    With \(D_0=(\mu_t-i\omega/v)I+ik\,\hat k\cdot S\) and diagonal
-    scattering matrix \(\Gamma\), solve \(G_0=D_0^{-1}M\),
-    \(G_1=D_0^{-1}\Gamma G_0\) and \(G=(D_0-\Gamma)^{-1}M\).
-    The two integrated contributions use \(G_1\) and \(G-G_0-G_1\).
+    With \(D_0=(\mu_t-i\omega/v)I+ik\,\hat k\cdot\mathbf S\) and diagonal
+    scattering matrix \(\Gamma_{\ell m,\ell m}=\mu_s g^\ell\) for
+    \(\ell\le L\) and 0 above (the Henyey-Greenstein Legendre coefficient),
+    solve \(G_0=D_0^{-1}M\), \(G_1=D_0^{-1}\Gamma G_0\) and
+    \(G=(D_0-\Gamma)^{-1}M\). Here
+    \(\mathbf S_{\ell m,\ell'm'}=\langle Y_{\ell m}|\hat{\mathbf s}|Y_{\ell'm'}\rangle\)
+    is the streaming operator of :func:`_direction_operator` and \(M\) the
+    source moments padded with zeros to degree \(N\). The two integrated
+    contributions use \(G_1\) and \(G-G_0-G_1\), contracted with
+    \(\alpha_\lambda Y_{\lambda\mu}(\hat d)\).
 
+    Parameters
+    ----------
+    medium : Medium
+    settings : SolverSettings
+        Radial Fourier rule and scattering degree :math:`L`.
+    omega_per_ns : float
+        Modulation frequency :math:`\omega`, rad/ns.
+    source_moments : ((J + 1)**2,) array
+        :math:`S_{\ell m}`, dimensionless.
+    displacement_m : (3,) array
+        Receiver minus source, metre.
+    look_direction : (3,) array
+        Axis of the module; normalised here.
+    alpha : (>= L_A + 1,) array
+        :math:`\alpha_\lambda`, dimensionless.
+    acceptance_degree : int, optional
+        :math:`L_A \le L`; default :math:`J`. A larger value is refused.
+    polar_order : int
+        Gauss-Legendre nodes of the direction rule of :math:`\hat k`.
+    quadrature_order : int
+        Order of the rule that builds the streaming operator; it must exceed
+        :math:`N` (see :func:`_direction_operator`).
+
+    Returns
+    -------
+    (2,) complex array
+        Order one (finite :math:`L`) and orders two and higher.
+
+    Limits
+    ------
     The two scattered orders vanish in a purely absorbing medium.
 
+    Example
+    -------
     >>> settings = SolverSettings(scattering_degree=0, k_max_per_m=0.5,
     ...                           k_panel_per_m=0.5, k_order=2)
-    >>> kwargs = dict(medium=Medium(1., 0., g=0., group_index=1.), settings=settings, omega_per_ns=0.,
+    >>> kwargs = dict(medium=Medium(absorption_per_m=1., scattering_per_m=0., g=0.,
+    ...                             group_index=1.),
+    ...               settings=settings, omega_per_ns=0.,
     ...               source_moments=[1.], displacement_m=[0., 0., 1.],
     ...               look_direction=[0., 0., 1.], alpha=[1.], polar_order=2)
     >>> np.allclose(dense_angular_reference(quadrature_order=2, **kwargs), [0., 0.])
@@ -290,55 +718,52 @@ def dense_angular_reference(medium: Medium, settings: SolverSettings, omega_per_
     inputs = _prepare_angular(settings=settings, source_moments=source_moments,
                               displacement_m=displacement_m, look_direction=look_direction,
                               alpha=alpha, acceptance_degree=acceptance_degree)
-    L = settings.scattering_degree
-    if inputs.acceptance_degree > L:
+    scattering_degree = settings.scattering_degree
+    if inputs.acceptance_degree > scattering_degree:
         raise ValueError("acceptance_degree must not exceed scattering_degree")
-    basis_degree = max(L, inputs.source_degree)
+    basis_degree = max(scattering_degree, inputs.source_degree)
     # 2. Integrate each Cartesian streaming matrix element in the basis N = max(L, J).
     operator = _direction_operator(basis_degree, quadrature_order)
-    nodes, node_weights = spherical_quadrature(polar_order)
+    rule = spherical_quadrature(polar_order)
     # 3. Solve and contract in the lab frame for each node.
     return _integrate_dense(inputs=inputs, medium=medium, settings=settings,
                             omega_per_ns=omega_per_ns, operator=operator,
-                            nodes=nodes, node_weights=node_weights,
-                            basis_degree=basis_degree)
+                            rule=rule, basis_degree=basis_degree)
 
 
-def _integrate_dense(inputs, medium, settings, omega_per_ns, operator, nodes, node_weights,
-                     basis_degree):
-    k = inputs.k_per_m
-    degree, L_A = basis_degree, inputs.acceptance_degree
-    # The source has no moments above its own degree J.
-    moments = np.zeros((degree + 1) ** 2)
-    moments[:len(inputs.moments)] = inputs.moments
-    d0 = medium.extinction_per_m - 1j * omega_per_ns / medium.speed_m_per_ns
-    ell = np.concatenate([np.full(2 * l + 1, l) for l in range(degree + 1)])
-    gamma = np.where(ell <= settings.scattering_degree,
-                     medium.scattering_per_m * medium.g ** ell, 0.0)
-    look_harmonics = real_spherical_harmonics(L_A, inputs.look[None, :])[0]
-    detector = np.zeros(len(moments))
-    for lam in range(L_A + 1):
-        for mu in range(-lam, lam + 1):
-            detector[lam * lam + lam + mu] = inputs.alpha[lam] * look_harmonics[
-                lam * lam + lam + mu]
-    weight = inputs.radial_weights
-    total = np.zeros(len(MOMENT_ORDERS), complex)
-    free_diag = np.diag(d0 * np.ones(len(moments))).astype(complex)
-    full_diag = np.diag(d0 - gamma).astype(complex)
-    for index, node in enumerate(nodes):
-        streaming = np.einsum("a,aij->ij", node, operator)
-        phase = np.exp(1j * k * float(node @ inputs.displacement_m))
-        stack = 1j * k[:, None, None] * streaming[None, :, :]
-        free = free_diag[None, :, :] + stack
-        full = full_diag[None, :, :] + stack
-        g0 = _batched_solve(free, moments)
-        first = _batched_solve(free, gamma[None, :] * g0)
-        g = _batched_solve(full, moments)
-        rest = g - g0 - first
-        scale = weight * node_weights[index] * phase
-        total[0] += np.sum(scale * (first @ detector))
-        total[1] += np.sum(scale * (rest @ detector))
-    return total
+def _axisymmetric_node_frame(moments_m0: np.ndarray, acceptance_degree: int,
+                             cos_theta: np.ndarray) -> NodeFrameMoments:
+    r"""Rotated source moments and module harmonics for coincident axes.
+
+    The common axis is the lab :math:`z`. Seen from the frame whose polar axis
+    is :math:`\hat k` with :math:`\hat k\cdot\hat z = x`, the lab :math:`z`
+    has components :math:`(-\sqrt{1-x^2}, 0, x)`. The rotated source moment
+    and the module harmonic are
+
+    .. math::
+        S'_{\ell\nu}(x) = M_{\ell 0}\sqrt{\frac{4\pi}{2\ell+1}}\,
+            Y_{\ell\nu}(-\sqrt{1-x^2},0,x), \qquad
+        Y_{\lambda\nu}(\hat d') = Y_{\lambda\nu}(-\sqrt{1-x^2},0,x),
+
+    zero when :math:`\ell < |\nu|`. The factor :math:`\sqrt{4\pi/(2\ell+1)}`
+    turns the real :math:`m=0` moment into the coefficient of the addition
+    theorem.
+    """
+    source_degree = len(moments_m0) - 1
+    sin_theta = np.sqrt(np.clip(1 - cos_theta * cos_theta, 0.0, None))
+    lab_z_in_node_frame = np.stack((-sin_theta, np.zeros_like(cos_theta), cos_theta), axis=1)
+    harmonics = real_spherical_harmonics(max(source_degree, acceptance_degree),
+                                         lab_z_in_node_frame)
+    ell = np.arange(source_degree + 1)
+    scaled_moments = moments_m0 * np.sqrt(4 * np.pi / (2 * ell + 1))
+    rotated_source = np.zeros((len(cos_theta), source_degree + 1, 2 * acceptance_degree + 1))
+    for nu in range(-acceptance_degree, acceptance_degree + 1):
+        by_degree = harmonics[:, ell * ell + ell + nu] * scaled_moments[None, :]
+        by_degree[:, ell < abs(nu)] = 0.0
+        rotated_source[:, :, nu + acceptance_degree] = by_degree
+    receiver_harmonics = harmonics[:, :(acceptance_degree + 1) ** 2]
+    return NodeFrameMoments(rotated_source=rotated_source,
+                            receiver_harmonics=receiver_harmonics)
 
 
 def axisymmetric_reference(medium: Medium, settings: SolverSettings, omega_per_ns: float,
@@ -348,59 +773,104 @@ def axisymmetric_reference(medium: Medium, settings: SolverSettings, omega_per_n
     r"""Source axis, module axis and displacement all along one line.
 
     ``moments_m0[l]`` is the real ``m = 0`` moment of the emission distribution
-    about that common axis, and the module looks along the same axis. Every
-    node frame then differs from the lab frame by a single polar angle, the
-    azimuthal integral over ``k_hat`` is exactly ``2 pi``, and the response
-    becomes a product of two one-dimensional quadratures.
+    about that common axis, and the module looks along the same axis (toward
+    +z of that axis). The receiver sits at ``radius_m`` along +z of the same
+    axis. Every node frame then differs from the lab frame by a single polar
+    angle, the azimuthal integral over ``k_hat`` is exactly ``2 pi``, and the
+    response becomes a product of two one-dimensional quadratures:
+
+    .. math::
+        R = 2\pi \sum_{k,x} \frac{dk\,k^2}{(2\pi)^3}\, w_x\, e^{ikrx}
+            \sum_{\lambda,\nu} \alpha_\lambda Y_{\lambda\nu}(\hat d')
+            \sum_\ell B_{|\nu|\lambda\ell}(k)\, S'_{\ell\nu}(x),
+
+    with \(x = \hat k\cdot\hat z\) on a Gauss-Legendre rule of order
+    ``polar_order`` and \(r\) = ``radius_m``.
 
     Note what does *not* simplify: the azimuthal blocks ``nu != 0`` still
     contribute, because the polar axis of each node frame is ``k_hat`` and not
     the symmetry axis. A reference that dropped them would be wrong, and the
     test that uses this function checks this contribution. The rotated source
     moment at node \(x=\hat{k}\cdot\hat{z}\) is
-    \(M_{\ell 0}\sqrt{4\pi/(2\ell+1)}Y_{\ell
-u}(-\sqrt{1-x^2},0,x)\).
+    \(S'_{\ell\nu}(x) = M_{\ell 0}\sqrt{4\pi/(2\ell+1)}\,
+    Y_{\ell\nu}(-\sqrt{1-x^2},0,x)\).
 
+    Parameters
+    ----------
+    medium : Medium
+    settings : SolverSettings
+        Radial Fourier rule and scattering degree :math:`L`.
+    omega_per_ns : float
+        Modulation frequency :math:`\omega`, rad/ns.
+    moments_m0 : (J + 1,) array
+        :math:`M_{\ell 0}`, dimensionless.
+    radius_m : float
+        Distance of the receiver from the source along the axis, metre.
+    alpha : (>= L_A + 1,) array
+        :math:`\alpha_\lambda`, dimensionless.
+    acceptance_degree : int, optional
+        :math:`L_A \le L`; default :math:`J`.
+    polar_order : int
+        Gauss-Legendre nodes in :math:`x`.
+    backend : {"numpy", "numba"}
+        Backend of the free ratios in :func:`~lighthit.angular.resolvent_rows`.
+
+    Returns
+    -------
+    (2,) complex array
+        Order one (finite :math:`L`) and orders two and higher.
+
+    Limits
+    ------
+    The two scattered orders vanish in a purely absorbing medium. For an
+    isotropic source (``moments_m0 = [1.]``) it equals
+    :func:`khat_quadrature_response` with ``displacement_m = [0, 0, radius_m]``.
+
+    Example
+    -------
     >>> settings = SolverSettings(scattering_degree=0, k_max_per_m=0.5,
     ...                           k_panel_per_m=0.5, k_order=2)
-    >>> orders = axisymmetric_reference(medium=Medium(1., 0., g=0., group_index=1.), settings=settings,
-    ...                                  omega_per_ns=0., moments_m0=[1.], radius_m=1.,
-    ...                                  alpha=[1.], polar_order=2)
+    >>> orders = axisymmetric_reference(
+    ...     medium=Medium(absorption_per_m=1., scattering_per_m=0., g=0., group_index=1.),
+    ...     settings=settings, omega_per_ns=0., moments_m0=[1.], radius_m=1.,
+    ...     alpha=[1.], polar_order=2)
     >>> np.allclose(orders, [0., 0.])
     True
+
+    With scattering, the line route and the general route agree:
+
+    >>> scattering = Medium(absorption_per_m=0.1, scattering_per_m=0.5, g=0.,
+    ...                     group_index=1.)
+    >>> on_axis = axisymmetric_reference(
+    ...     medium=scattering, settings=settings, omega_per_ns=0., moments_m0=[1.],
+    ...     radius_m=1., alpha=[1.], polar_order=8)
+    >>> general = khat_quadrature_response(
+    ...     medium=scattering, settings=settings, omega_per_ns=0., source_moments=[1.],
+    ...     displacement_m=[0., 0., 1.], look_direction=[0., 0., 1.], alpha=[1.],
+    ...     polar_order=8)
+    >>> bool(np.allclose(on_axis, general, rtol=1e-8, atol=0))
+    True
     """
+    # 1. Prepare the moments, the radial rule and the polar rule in x = k_hat . z.
     moments = np.asarray(moments_m0, float)
-    degree = len(moments) - 1
-    L_A = degree if acceptance_degree is None else check_degree(acceptance_degree,
-                                                           "acceptance_degree")
-    alpha = np.asarray(alpha, float)
-    k, kw = settings.quadrature()
-    first, multiple = resolvent_rows(k_per_m=k, omega_per_ns=omega_per_ns,
-                                     medium=medium, scattering_degree=settings.scattering_degree,
-                                     output_degree=degree, acceptance_degree=L_A,
-                                     backend=backend)
-    x, w = roots_legendre(int(polar_order))
-    sine = np.sqrt(np.clip(1 - x * x, 0.0, None))
-    # z of the lab frame, as seen in the node frame: (-sin theta, 0, cos theta)
-    seen = np.stack((-sine, np.zeros_like(x), x), axis=1)
-    harmonics = real_spherical_harmonics(max(degree, L_A), seen)
-    ell = np.arange(degree + 1)
-    scale = np.sqrt(4 * np.pi / (2 * ell + 1))
-    total = np.zeros(len(MOMENT_ORDERS), complex)
-    weight = (kw * k * k) / (2 * np.pi) ** 3
-    phase = np.exp(1j * k[:, None] * radius_m * x[None, :])
-    for axis, rows in enumerate((first, multiple)):
-        value = np.zeros((len(k), len(x)), complex)
-        for (m, lam), block in rows.items():
-            for sign in ((0,) if m == 0 else (+1, -1)):
-                nu = sign * m
-                if abs(nu) > lam:
-                    continue
-                source_nodes = (harmonics[:, ell * ell + ell + nu]
-                                * (moments * scale)[None, :])
-                source_nodes[:, ell < abs(nu)] = 0.0
-                value += (alpha[lam] * harmonics[:, lam * lam + lam + nu][None, :]
-                          * (block[:, :degree + 1] @ source_nodes.T))
-        total[axis] = 2 * np.pi * np.sum(
-            weight[:, None] * w[None, :] * phase * value)
-    return total
+    source_degree = len(moments) - 1
+    if acceptance_degree is None:
+        acceptance_degree = source_degree
+    else:
+        acceptance_degree = check_degree(acceptance_degree, "acceptance_degree")
+    k_per_m, dk_per_m = settings.quadrature()
+    x, polar_weights = roots_legendre(int(polar_order))
+    # 2. Solve the azimuthal blocks and rotate both factors into the node frame.
+    orders = resolvent_rows(k_per_m=k_per_m, omega_per_ns=omega_per_ns,
+                            medium=medium, scattering_degree=settings.scattering_degree,
+                            output_degree=source_degree,
+                            acceptance_degree=acceptance_degree, backend=backend)
+    node_frame = _axisymmetric_node_frame(moments, acceptance_degree, cos_theta=x)
+    # 3. Contract each block; the azimuthal integral over k_hat is 2 pi.
+    fourier_phase = np.exp(1j * k_per_m[:, None] * radius_m * x[None, :])
+    return _contract_blocks(orders=orders,
+                            radial_weights=_radial_weights(k_per_m, dk_per_m),
+                            direction_weights=2 * np.pi * polar_weights,
+                            fourier_phase=fourier_phase, alpha=np.asarray(alpha, float),
+                            node_frame=node_frame, source_degree=source_degree,
+                            acceptance_degree=acceptance_degree)
