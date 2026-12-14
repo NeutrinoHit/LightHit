@@ -161,6 +161,83 @@ def test_shower_route_matches_the_per_band_basis_route(kernel4):
     assert route.metadata["ge2_predictor"]["fallback_to_exact"] is False
 
 
+def test_one_step_is_the_sum_of_the_three_orders(kernel4):
+    from lighthit.axial_source import AxisFrame
+    from lighthit.direct_ring import direct_ring, example_step
+    from lighthit.readout import inverse_bins
+
+    kernel = kernel4
+    omega = kernel.config.omega_per_ns
+    edges = kernel.config.relative_time_edges_ns
+    origins = np.zeros(len(kernel.detector.positions_m))
+    settings = ShowerConfig(cells=None, frequency_nodes=len(omega), band_rank=4,
+                            prompt=lh.PromptConfig(ballistic_method="external", screen=False))
+    fold = BandFold.of(kernel, rank=settings.band_rank)
+
+    # Aim the cone in a node band through the centre of the first receiver.
+    vertex = np.array([12., 3., 0.])
+    ray = kernel.detector.positions_m[0] - vertex
+    ray /= np.linalg.norm(ray)
+    tangent = np.cross(ray, [0., 0., 1.])
+    tangent /= np.linalg.norm(tangent)
+    cosine = 1 / fold.phase_index[fold.bands[0]]
+    direction = cosine * ray + np.sqrt(1 - cosine**2) * tangent
+    step = example_step(vertex, direction)
+
+    direct_pe, direct_bins, _ = direct_ring(
+        kernel, step, time_origin_ns=origins, relative_edges_ns=edges, config=settings.ring)
+    first = kernel.transport_prompt(step, settings.prompt, time_origin_ns=origins,
+                                    compute_bins_for_all=True)
+    store = kernel.ge2_kernel_store()
+    folded = fold_bundle(store.bundle(kernel, np.arange(len(omega))), fold)
+    frame = AxisFrame.of(step.field(0, phase_index=float(fold.phase_index.max())))
+    sources = node_sources(kernel, step, basis=settings.basis, fold=fold,
+                           omega_per_ns=omega, frame=frame)
+    multiple = apply_folded(
+        folded, sources, receivers_m=kernel.detector.positions_m,
+        look_directions=-kernel.detector.orientations, alpha=kernel.acceptance()["alpha"],
+        area_m2=kernel.detector.effective_area_m2, radial_window_m=kernel.config.radial_range_m)
+    multiple_bins = inverse_bins(omega, multiple, edges)
+
+    route = transport_shower(kernel, step, config=settings, time_origin_ns=origins)
+    charge = np.column_stack((direct_pe, first.charge_orders_pe[:, 1], multiple[0].real))
+    bins = np.stack((direct_bins, first.bins_orders_pe[:, :, 1], multiple_bins), axis=2)
+    assert np.all(np.any(charge > 0, axis=0))
+    np.testing.assert_allclose(route.charge_components_pe, charge, rtol=1e-12)
+    np.testing.assert_allclose(route.components_pe, bins, rtol=1e-12, atol=1e-18)
+    np.testing.assert_allclose(route.bins_pe, bins.sum(axis=2), rtol=1e-12, atol=1e-18)
+
+
+def test_pure_electron_stream_matches_the_same_stored_steps(kernel4):
+    from lighthit.constants import C_VACUUM_M_PER_NS
+    from lighthit.g4_source import ROW_COLUMNS
+    from lighthit.streamed import StreamPlan, StreamedMuon, StreamedShower, stream_elements, streamed_sources
+
+    rows = np.zeros(2, dtype=[(name, float) for name in ROW_COLUMNS] + [("pdgid", int)])
+    rows["uid"] = 1
+    rows["pdgid"] = 11
+    rows["x_m"], rows["y_m"] = 12.0, 3.0
+    rows["z_m"] = [0.0, 0.01]
+    rows["beta"] = 1.0
+    rows["t_ns"] = rows["z_m"] / C_VACUUM_M_PER_NS
+    rows["step_length_m"] = [0.0, rows["z_m"][1] - rows["z_m"][0]]
+    steps = replace(lh.G4Shower.from_rows(rows).elements, cone_model="spectral")
+    assert len(steps) == 1
+
+    plan = StreamPlan.of(kernel4, steps.start_m[0], axis=steps.direction[0])
+    streamed, = streamed_sources(plan, stream_elements(plan, steps))
+    assert isinstance(streamed, StreamedShower) and not isinstance(streamed, StreamedMuon)
+    settings = ShowerConfig(cells=None, frequency_nodes=len(kernel4.config.omega_per_ns), band_rank=4,
+                            prompt=lh.PromptConfig(ballistic_method="external", screen=False))
+    plain = transport_shower(kernel4, steps, config=settings, time_origin_ns=streamed.time_origin_ns)
+    result = transport_shower(kernel4, streamed, config=settings)
+    np.testing.assert_array_equal(result.time_origin_ns, plain.time_origin_ns)
+    np.testing.assert_array_equal(result.active, plain.active)
+    # Recovering the centroid and direction from cell moments rounds once more.
+    np.testing.assert_allclose(result.charge_components_pe, plain.charge_components_pe, rtol=1e-10, atol=1e-17)
+    np.testing.assert_allclose(result.components_pe, plain.components_pe, rtol=1e-10, atol=1e-17)
+
+
 def test_predicted_charge_never_activates_an_om(kernel4, monkeypatch):
     import lighthit.shower.ge2 as ge2
     original = ge2.collapse

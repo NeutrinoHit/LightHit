@@ -28,9 +28,10 @@ def muon_kernel(kernel, data):
     and cache; otherwise a sibling kernel keeps its bins, threshold and other
     settings. The cache itself is never built here (policy 'require').
     """
-    from ..transport import kernel_on_prepared_cache
-    return kernel_on_prepared_cache(kernel, data.kernel_settings, cache_directory=data.rte_cache,
-                                    omega_per_ns=FREQUENCIES_PER_NS, readout_omega_per_ns=READOUT_PER_NS)
+    from ..shower.api import prepared_route_kernel
+
+    return prepared_route_kernel(kernel, data, cache_directory=data.rte_cache,
+                                 omega_per_ns=FREQUENCIES_PER_NS, readout_omega_per_ns=READOUT_PER_NS)
 
 
 def route_config():

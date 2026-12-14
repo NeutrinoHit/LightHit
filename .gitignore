@@ -69,3 +69,6 @@ notebooks/lighthit-demo-output/
 # Transport figures from the calibration bundle
 /docs/figures/transport_kernel/01-table-store.png
 /docs/figures/transport_kernel/02-flash-orders.png
+
+# Shower figures from the calibration bundle
+/docs/figures/shower_route/

@@ -12,6 +12,31 @@ with explicit tables. Modules: `shower/api.py`, `shower/ge2.py`,
 prompt orders (`transport_hybrid_basis`): `hybrid_basis.py`,
 `spectral_hybrid.py`, `spectral_bands.py`, `hybrid_orders.py`.
 
+## From steps to photoelectrons
+
+```mermaid
+flowchart TD
+    A["Geant4 steps"] --> B["Frank–Tamm light of the open cones"]
+    B --> C["Original steps or GO1 nodes"]
+    C --> D["Order 0 · direct ring"]
+    B --> E["Steps or merged emission cells"]
+    E --> F["Order 1 · fused pencils"]
+    E --> G["Order ≥2 · axial sources on folded bands"]
+    A --> H["Earliest arrival · OM clock"]
+    D --> I["Sum the orders in each OM time bin"]
+    F --> I
+    G --> I
+    H --> I
+```
+
+The [shower route notebook](../notebooks/shower_route.ipynb) follows a
+10 GeV Geant4 shower through these stages. It draws the light of the steps
+and the three order profiles on the nearest active OMs. Render the local
+figures with `python scripts/figures.py shower_route` and the prepared bundle.
+
+- [Light of the steps](figures/shower_route/01-step-light.png)
+- [OM time profiles by scattering order](figures/shower_route/02-order-profiles.png)
+
 ## Tables
 
 * `data`: a `ShowerData`, a manifest path, or None. With None,
@@ -165,9 +190,24 @@ what was done. Detectors whose OMs are not spheres of one radius, and
 non-uniform time bins, are refused (`direct_ring.require_ring`).
 Formulas, numerics and measurements: `direct-ring.md`.
 
+The merge is kept when
+`N_cell * cells.min_reduction <= N_step`. A retained merge at the default
+factor of two sends at most half as many elements to the scattering solvers.
+Merge cost and scattering cost also depend on the event and detector
+geometry. The speed and accuracy trade-off as a function of
+`min_reduction` remains unmeasured.
+
 `nodes=NodeConfig()` (off by default) gives the direct ring the axial nodes of
 an electromagnetic shower plus the steps they do not represent instead of all
 steps (`shower-nodes.md`); everything else is unchanged.
+
+Repeated calls on the same source object can reuse the compiled axial
+sources. The cache also checks the cell settings, axial basis, node-band
+wavelengths, phase indices and weights, angular degrees, frequency grid
+and parameters that define the delayed groups. The source arrays are
+assumed immutable. The compiled arrays describe the emission, so an OM
+subset, an event clock or extra light from another source can be applied
+without recompiling them.
 
 ## Axial source (`axial_source.py`, `axial_fast.py`)
 

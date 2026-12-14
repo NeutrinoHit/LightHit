@@ -1,8 +1,25 @@
 """Prepared inputs of the shower transport and how they are found.
 
+Why
+---
 The shower route needs the RTE cache (the kernel's) and the order >=2 kernel
-pack of :class:`lighthit.ge2_kernel_store.Ge2KernelStore`. ``shower-data.json``
-names them, optionally with a prepared band-folded pack::
+pack of :class:`lighthit.ge2_kernel_store.Ge2KernelStore`. The bundle builder
+in ``tools/tables/build_receiver_bundle.py`` prepares these tables offline.
+See ``docs/build-receiver-bundle.md`` for the builder's inputs and products.
+
+Notation
+--------
+================  ===============================
+manifest entry    contents
+================  ===============================
+rte_cache         RTE Green functions
+ge2_pack          order >=2 kernels by wavelength
+ge2_band_fold     optional kernels on node bands
+================  ===============================
+
+Method
+------
+``shower-data.json`` supplies paths relative to its directory::
 
     {"rte_cache": "lighthit-cache-standard-freq65",
      "ge2_pack": "ge2-pack-shower-basis-review",
@@ -13,7 +30,9 @@ manifest ``muon-data.json`` are used (same tables). A missing folded pack, or
 one of another rank, subdivision or frequency set, is built in memory from the
 >=2 pack on first use.
 """
-from dataclasses import dataclass,field
+from __future__ import annotations
+
+from dataclasses import dataclass, field
 import json
 import os
 from pathlib import Path
@@ -32,18 +51,59 @@ class ShowerData:
     kernel_settings: dict = field(default_factory=dict)
 
     @classmethod
-    def of(cls, rte_cache, ge2_pack, ge2_band_fold=None):
-        """Tables given directly (no manifest file); paths must exist."""
+    def of(cls, rte_cache: str | Path, ge2_pack: str | Path,
+           ge2_band_fold: str | Path | None = None) -> ShowerData:
+        """Resolve table paths given directly.
+
+        Parameters
+        ----------
+        rte_cache, ge2_pack : str or Path
+            Paths to the required RTE cache and order >=2 pack. Both must exist.
+        ge2_band_fold : str or Path, optional
+            Path to a prepared fold.
+
+        Returns
+        -------
+        ShowerData
+            Absolute table paths with no manifest overrides.
+
+        Example
+        -------
+        >>> data = ShowerData.of(".", ".")
+        >>> data.rte_cache == Path.cwd() and data.manifest is None
+        True
+        """
         paths = [Path(item).expanduser().resolve() for item in (rte_cache, ge2_pack)]
         absent = [str(item) for item in paths if not item.exists()]
         if absent:
             raise FileNotFoundError("shower data incomplete: " + ", ".join(absent))
         fold = None if ge2_band_fold is None else Path(ge2_band_fold).expanduser().resolve()
-        return cls(paths[0], paths[1], fold)
+        return cls(rte_cache=paths[0], ge2_pack=paths[1], ge2_band_fold=fold)
 
     @classmethod
-    def load(cls, path):
-        """Read ``shower-data.json`` (or ``muon-data.json``) or a directory holding one."""
+    def load(cls, path: str | Path) -> ShowerData:
+        """Read a manifest and resolve its table paths and kernel settings.
+
+        Parameters
+        ----------
+        path : str or Path
+            Manifest file or directory containing ``shower-data.json`` or
+            ``muon-data.json``. In a directory the shower manifest takes priority.
+
+        Returns
+        -------
+        ShowerData
+            Absolute table paths and the kernel overrides from the manifest.
+
+        Example
+        -------
+        >>> from tempfile import TemporaryDirectory
+        >>> with TemporaryDirectory() as directory:
+        ...     manifest = Path(directory) / MANIFEST
+        ...     _ = manifest.write_text(json.dumps(dict(rte_cache=".", ge2_pack=".", kernel_settings={})))
+        ...     ShowerData.load(directory).manifest.name
+        'shower-data.json'
+        """
         path = Path(path).expanduser()
         if path.is_dir():
             path = path / MANIFEST if (path / MANIFEST).is_file() else path / "muon-data.json"
@@ -54,17 +114,42 @@ class ShowerData:
         base = path.parent
         from ..receiver_data import manifest_settings
         fold = entries.get("ge2_band_fold")
-        data = cls((base / entries["rte_cache"]).resolve(), (base / entries["ge2_pack"]).resolve(),
-                   None if fold is None else (base / fold).resolve(), path.resolve(),
-                   manifest_settings(entries, path))
+        data = cls(rte_cache=(base / entries["rte_cache"]).resolve(),
+                   ge2_pack=(base / entries["ge2_pack"]).resolve(),
+                   ge2_band_fold=None if fold is None else (base / fold).resolve(),
+                   manifest=path.resolve(), kernel_settings=manifest_settings(entries, path))
         absent = [str(item) for item in (data.rte_cache, data.ge2_pack) if not item.exists()]
         if absent:
             raise FileNotFoundError("shower data incomplete: " + ", ".join(absent))
         return data
 
     @classmethod
-    def find(cls, cache_directory=None):
-        """Environment variable, then next to the RTE cache (shower, then muon manifest)."""
+    def find(cls, cache_directory: str | Path | None = None) -> ShowerData:
+        """Locate the shower tables using the established search order.
+
+        Try ``LIGHTHIT_SHOWER_DATA``, then look for a shower manifest in the
+        RTE cache or its parent, then for a muon manifest in those directories.
+
+        Parameters
+        ----------
+        cache_directory : str or Path, optional
+            RTE cache directory from the kernel.
+
+        Returns
+        -------
+        ShowerData
+            Tables described by the first manifest found.
+
+        Example
+        -------
+        >>> from tempfile import TemporaryDirectory
+        >>> from unittest.mock import patch
+        >>> with TemporaryDirectory() as directory, patch.dict(os.environ, {ENVIRONMENT: ""}):
+        ...     manifest = Path(directory) / MANIFEST
+        ...     _ = manifest.write_text(json.dumps(dict(rte_cache=".", ge2_pack=".", kernel_settings={})))
+        ...     ShowerData.find(Path(directory) / "cache").manifest.name
+        'shower-data.json'
+        """
         candidates = []
         if os.environ.get(ENVIRONMENT):
             candidates.append(Path(os.environ[ENVIRONMENT]))

@@ -17,6 +17,26 @@ needs: the ring tables of the kernel, the clock and the cell frame.
 `stream_elements(plan, steps, component)` is the same sink on stored steps
 (numba, the reference of the C++ sink).
 
+```mermaid
+flowchart TD
+    A["Primary vertices and times"] --> B["Cell frame and provisional OM clocks"]
+    B --> C["Sink"]
+    D["Charged steps with component and family labels"] --> C
+    C --> E["Direct bins and earliest arrival"]
+    C --> F["Shower cell sums"]
+    C --> G["Primary muon steps and family cell sums"]
+    E --> H["Common event clock in whole-bin shifts"]
+    F --> I["Shower transport"]
+    G --> J["Muon transport"]
+    H --> I
+    H --> J
+```
+
+The [shower route notebook](../notebooks/shower_route.ipynb) draws the
+shower cells, primary muon steps and muon family cells of one mixed event.
+See the [streamed parts figure](figures/shower_route/03-stream-parts.png)
+after rendering the local figures.
+
 ```python
 from lighthit.event import EventTransport, SourceComponent
 from lighthit.streamed import StreamPlan, streamed_showers
@@ -96,6 +116,8 @@ polyline and atlases), leaves them out of the cells and adds the family as the
 last (eighth) column of the cell key; `merge_sums` keeps the family at every
 level, so a cell never holds steps of two families, and its elements carry the
 family as `uid`. Family 0 everywhere leaves the cells of a shower as they were.
+The dependence of accuracy and cell count on the soft-family energy cut
+remains unmeasured.
 
 `streamed_sources(plan, result, muons={k: (particles, primary_uid)})` makes
 component `k` a `StreamedMuon` (a `StreamedShower` with `ancestry` and
