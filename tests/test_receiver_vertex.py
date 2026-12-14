@@ -131,3 +131,123 @@ def test_first_return_of_isotropic_scattering_is_the_attenuated_solid_angle():
     # measured: within 1.4e-7 (the path grid of 256 intervals per piece)
     np.testing.assert_allclose(computed[:, 0].real, expected, rtol=3e-7)
     assert np.all(computed[:, 0].imag == 0)
+
+
+def test_inward_moments_are_the_integrals_of_the_flux_weight():
+    from scipy.integrate import quad
+    from lighthit.receiver_adjoint import normalized_legendre
+    from lighthit.receiver_vertex import inward_moments
+    R = .216
+    table = CouplingTable.build(5, 2)
+    local = inward_moments(table, R, velocity_degree=5, acceptance_degree=2)
+    for pair, (lam, m) in enumerate(zip(table.pair_lambda, table.pair_mu)):
+        for j in range(m, 6):
+            def integrand(mu):
+                p_j = normalized_legendre(np.array([mu]), m, np.array([j]))[0, 0]
+                p_lambda = normalized_legendre(np.array([mu]), m, np.array([lam]))[0, 0]
+                return -mu * p_j * p_lambda
+            expected = quad(integrand, -1., 0.)[0] / (np.pi * R * R)
+            assert local[j, pair, 0].real == pytest.approx(expected, rel=1e-11, abs=1e-13)
+    assert np.all(local[..., 1:] == 0) and np.all(local.imag == 0)
+
+
+def test_harmonic_fit_reproduces_the_harmonics_even_in_y_and_zeroes_the_odd_ones():
+    from lighthit.receiver_vertex import fit_directions, harmonic_fit, FIRST_RETURN_DEGREE
+    fit = fit_directions()
+    for mu in (.05, .3, .77, .99):
+        coefficients = harmonic_fit(mu, fit)
+        sine = np.sqrt(1 - mu * mu)
+        rotated = np.stack((mu * fit.directions[:, 0] + sine * fit.directions[:, 2], fit.directions[:, 1],
+                            -sine * fit.directions[:, 0] + mu * fit.directions[:, 2]), axis=-1)
+        harmonics = real_spherical_harmonics(FIRST_RETURN_DEGREE, rotated)
+        flipped_rotated = rotated * np.array([1., -1., 1.])
+        even = np.all(abs(real_spherical_harmonics(FIRST_RETURN_DEGREE, flipped_rotated) - harmonics) < 1e-14, axis=0)
+        assert even.any() and not even.all()
+        np.testing.assert_allclose((fit.design @ coefficients)[:, even], harmonics[:, even], atol=1e-13)
+        np.testing.assert_allclose(coefficients[:, ~even], 0., atol=1e-13)
+
+
+def test_harmonic_fit_rotates_the_pencil_frame_to_the_frame_of_the_glass_normal():
+    from lighthit.receiver_vertex import fit_directions, harmonic_fit
+    # Y_1^0 = sqrt(3/4 pi) z' with z' = -s x + mu z: the direction of the glass normal in the pencil frame
+    # is (-s, 0, mu), s = sqrt(1 - mu^2); the moments x and z are the columns 1 and 2
+    for mu in (.2, .6, .9):
+        s = np.sqrt(1 - mu * mu)
+        coefficients = harmonic_fit(mu, fit_directions())[:, 2]
+        expected = np.zeros(10)
+        expected[1], expected[2] = -s, mu
+        np.testing.assert_allclose(coefficients, np.sqrt(3 / (4 * np.pi)) * expected, atol=1e-13)
+
+
+def test_return_geometry_is_cached_and_equals_the_uncached_build():
+    from lighthit.receiver_vertex import build_return_geometry, return_geometry
+    cached = return_geometry(.9, 12., angle_nodes=3, path_nodes=8)
+    assert cached is return_geometry(.9, 12., angle_nodes=3, path_nodes=8)
+    fresh = build_return_geometry(.9, 12., angle_nodes=3, path_nodes=8)
+    for a, b in zip(cached, fresh):
+        np.testing.assert_array_equal(a, b)
+
+
+def test_complex_extinction_and_harmonic_norm():
+    from lighthit.receiver_vertex import complex_extinction_per_m, harmonic_norm
+    medium = synthetic_medium()
+    assert complex_extinction_per_m(medium, 0.) == medium.extinction_per_m
+    sigma_t = complex_extinction_per_m(medium, .3)
+    assert sigma_t.imag == pytest.approx(-.3 / medium.speed_m_per_ns, rel=1e-15)
+    assert harmonic_norm(0)**2 == pytest.approx(2 * np.pi, rel=1e-15)
+    assert harmonic_norm(2)**2 == pytest.approx(np.pi, rel=1e-15)
+
+
+def test_first_entry_vertex_rejects_bad_input():
+    medium = synthetic_medium()
+    for k in (np.array([]), np.array([-1.]), np.array([np.nan]), np.ones((2, 2))):
+        with pytest.raises(ValueError, match='finite nonnegative wave numbers'):
+            first_entry_vertex(k, 0., medium, SphereSurface(.2), 4, 0)
+    with pytest.raises(ValueError, match='one explicit spherical receiver radius'):
+        first_entry_vertex(np.array([0.]), 0., medium, SphereSurface(np.array([.2, .3])), 4, 0)
+    with pytest.raises(ValueError, match='cover scattering degree'):
+        first_entry_vertex(np.array([0.]), 0., medium, SphereSurface(.2), 40, 0,
+                           config=ReceiverVertexConfig(angular_pairs=4, radial_nodes=32))
+
+
+def test_first_entry_vertex_orders_come_from_their_steps_and_the_report_has_the_contract():
+    from lighthit.receiver_vertex import (
+        exterior_return, first_return, inward_moments, wave_frame_vertex, receiver_contract)
+    medium = synthetic_medium()
+    config = ReceiverVertexConfig(angular_pairs=16, radial_nodes=32, return_angle_nodes=8, return_path_nodes=16)
+    k, R, L, lam_max = np.array([0., .5]), .216, 4, 1
+    report = {}
+    vertex = first_entry_vertex(k, .1, medium, SphereSurface(R), L, lam_max, config=config, report=report)
+    degree = report['receiver_vertex_degree']
+    table = vertex.table
+    local = inward_moments(table, R, velocity_degree=degree + lam_max, acceptance_degree=lam_max)
+    local[:, :, 1] = first_return(.1, medium, glass_radius_m=R, table=table, velocity_degree=degree + lam_max,
+                                  config=config)
+    exterior = exterior_return(medium, glass_radius_m=R, table=table, velocity_degree=degree + lam_max,
+                               omega_per_ns=.1, scattering_degree=L, config=config)
+    local[:, :, 2] = exterior.local
+    expected = wave_frame_vertex(k, R, acceptance_degree=lam_max, vertex_degree=degree, local=local)
+    np.testing.assert_array_equal(vertex.vertex, expected.vertex)
+    assert report['receiver_velocity_degree'] == degree + lam_max
+    assert len(report['boundary_solvers']) == lam_max + 1
+    assert report['receiver_contract'] == receiver_contract(R, config, L)
+    assert report['receiver_contract']['convergence_verified'] is False
+
+
+def test_minimum_return_degree_skips_the_exterior_solves_of_lower_degrees():
+    medium = synthetic_medium()
+    config = ReceiverVertexConfig(angular_pairs=16, radial_nodes=32, return_angle_nodes=8, return_path_nodes=16)
+    kwargs = dict(k=np.array([0., .5]), omega_per_ns=0., medium=medium, surface=SphereSurface(.216),
+                  scattering_degree=4, acceptance_degree=1, config=config)
+    full, skipped = first_entry_vertex(**kwargs), first_entry_vertex(**kwargs, _minimum_return_degree=1)
+    lam0 = np.flatnonzero(full.table.pair_lambda == 0)
+    # the skipped solve only removes the order >= 2 of lambda = 0; the inward and geometric orders stay
+    np.testing.assert_array_equal(full.vertex[..., :2], skipped.vertex[..., :2])
+    assert not np.array_equal(full.vertex[..., 2][:, :, lam0], skipped.vertex[..., 2][:, :, lam0])
+
+
+def test_plane_wave_degree_is_zero_without_a_wave_and_grows_with_the_wave_number():
+    from lighthit.receiver_vertex import plane_wave_degree
+    assert plane_wave_degree(0., 1e-12) == 0
+    degrees = [plane_wave_degree(kr, 1e-12) for kr in (.5, 1., 2., 5., 10.)]
+    assert degrees == sorted(degrees) and len(set(degrees)) == len(degrees)
