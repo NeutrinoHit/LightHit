@@ -150,6 +150,10 @@ def test_model_file_round_trip_is_bit_identical(tmp_path):
     assert loaded.detector.identifiers.keys() == original.detector.identifiers.keys()
     for name, value in original.detector.identifiers.items():
         np.testing.assert_array_equal(loaded.detector.identifiers[name], value)
+    for name in ("angular_parameters", "efficiency_wavelength_nm", "efficiency",
+                 "transmission_wavelength_nm", "transmission"):
+        np.testing.assert_array_equal(getattr(loaded.om_response, name),
+                                      getattr(original.om_response, name))
     np.testing.assert_array_equal(loaded.detector.spectral_efficiency.wavelength_knots_nm,
                                   original.detector.spectral_efficiency.wavelength_knots_nm)
     a = original.kernel(config(tmp_path / "a", angular_backend="auto")).transport(FLASH)

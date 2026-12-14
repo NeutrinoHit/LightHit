@@ -72,3 +72,6 @@ notebooks/lighthit-demo-output/
 
 # Shower figures from the calibration bundle
 /docs/figures/shower_route/
+
+# Event figures from the calibration bundle
+/docs/figures/event_route/

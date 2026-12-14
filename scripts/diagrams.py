@@ -61,6 +61,7 @@ LAYERS: dict[str, list[str]] = {
              "muon.preview", "muon.adaptive_screen",
              "muon.muon_packets", "muon.secondary_first", "muon.joint_source",
              "muon.filon_ge2", "muon.first_charge_only", "muon.universal_primary"],
+    "event": ["event", "bgvd", "viewer", "__init__", "api"],
 }
 
 

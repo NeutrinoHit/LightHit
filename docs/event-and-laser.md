@@ -18,6 +18,18 @@ the source must be `SpectralLightElements` with `cone_model="spectral"`.
 
 ## Several components
 
+```mermaid
+flowchart TD
+    event[Geant4 event] --> steps[Stored or streamed components]
+    steps --> clock[Earliest arrival at each OM]
+    clock --> shower[Shower transport]
+    clock --> muon[Muon transport]
+    shower -->|Screening charge| muon
+    shower --> detail[Complete candidate OMs in each component]
+    muon --> detail
+    detail --> sum[Sum charges and time bins within each scattering order]
+```
+
 1. **One clock.** `common_time_origins`: per OM the earliest possible arrival
    over all steps of all components (fastest group speed). Every route is
    called with these origins and must reproduce them. Streamed showers
@@ -56,6 +68,20 @@ timings, and with a detail threshold `detail_threshold_pe`. The route keys
 `smart_screen`, ...) are not kept; the first run of each source lists their
 names (`event_components[*].runs[0].route_metadata_keys`). The routes'
 `RuntimeWarning`s are still emitted.
+
+## Step by step
+
+[The event notebook](../notebooks/event_route.ipynb) uses one Geant4 event
+with an electron shower and a muon. It follows their ancestry, transports
+both components on the earliest-arrival clock, and checks that the sum of
+their charges agrees with the event response in each scattering order.
+
+[Component geometry](figures/event_route/01-event-components.png) and
+[charge at the nearest OMs](figures/event_route/02-component-charges.png) are
+rendered locally from the prepared detector bundle with
+`python scripts/figures.py event_route`. The
+[event-layer diagram](diagrams/event.md) shows the model, transport and viewer
+entry points.
 
 ## Detail threshold
 

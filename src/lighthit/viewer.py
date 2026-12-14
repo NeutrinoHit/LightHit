@@ -1,28 +1,73 @@
-"""Self-contained interactive viewer for LightHit detector-array events.
+r"""Pack a detector response into a portable event viewer.
 
-The format is deliberately source-agnostic: a stored G4 shower, a fitted
-track, a point flash and a future source model all provide the same three
-response components on the same detector geometry.  Signed Fourier-inversion
-bins are preserved; the viewer applies a signed-log colour transform only for
-display and never changes stored values.
+Why
+---
+A stored Geant4 shower, a fitted track and a point flash share a detector
+geometry and the same three response columns. The payload preserves the
+signed Fourier-inversion bins. The page uses a signed-log colour transform
+for display, leaving the stored values intact.
 
-Axis sources may carry an optional ``timing`` block (emission time along the
-axis on the detector clock, the same clock as ``time_origin_ns``); a point
-source may carry its emission ``time_ns`` on that clock.  The viewer
-uses it to animate a moving track head or a growing shower spindle in step
-with the detector response; older payloads without it stay valid and static.
+Notation
+--------
+====================  ==========================  ==============
+Symbol                Payload field               Unit
+====================  ==========================  ==============
+:math:`\mathbf{x}_d`  ``positions_m``             m
+:math:`t_{0,d}`       ``time_origin_ns``          ns
+:math:`\Delta t_b`    ``relative_time_edges_ns``  ns
+:math:`H_{d,b,o}`     ``components``              photoelectrons
+:math:`Q_{d,o}`       ``charge_components``       photoelectrons
+====================  ==========================  ==============
+
+Method
+------
+1. Record the detector and its shared time edges. The absolute edge of bin
+   :math:`b` on OM :math:`d` is :math:`t_{0,d}+\Delta t_b`.
+2. Put the response on that grid, with direct, single and multiple scattering
+   in separate columns. Add source markers and optional timing on the
+   detector clock. The timing animates a moving track head or growing shower
+   spindle. Older payloads without source timing stay valid and static.
+3. Check geometry, time edges, the dimensions and finiteness of event arrays,
+   and source positions, directions and clocks. Uncomputed order columns
+   carry zero placeholders. A validated payload can be written as JSON or
+   embedded in the standalone page.
+
+Source axes and timing are display approximations. See ``docs/viewer.md``
+for the field layout and display conventions.
 """
+from __future__ import annotations
+
+from dataclasses import dataclass
 from importlib.resources import files
 from pathlib import Path
 from types import SimpleNamespace
+from typing import TYPE_CHECKING
 import json
 
 import numpy as np
+from numpy.typing import ArrayLike
 
 from .constants import C_VACUUM_M_PER_NS
 
 
+if TYPE_CHECKING:
+    from .prompt_response import PromptTransportResponse
+    from .transport import HybridTransportResponse, TransportResponse
+
+
 SCHEMA = "lighthit/event-viewer/1"
+
+AXIAL_DISPLAY_BINS = 48
+TRACK_DISPLAY_SAMPLES = 64
+SPINDLE_LIGHT_QUANTILES = (0.005, 0.995)
+MIN_DISPLAY_HALF_LENGTH_M = 1.0
+MIN_FRONT_SLOPE_NS_PER_M = 1e-6
+MIN_TRACK_VARIANCE_M2 = 1e-24
+DIRECTION_NORM_ATOL = 1e-10
+
+# Slots on the wire represent 0, 1 and 2 or more scatters.
+ORDER_SLOTS = (0, 1, 2)
+
 
 
 def _identifier(detector, *names, default):
@@ -38,7 +83,8 @@ def _weighted_median(values, weights):
     return float(values[order][np.searchsorted(cumulative, 0.5 * cumulative[-1])])
 
 
-def source_timing(elements, centre_m, axis, half_m, bins=48):
+def source_timing(elements: object, centre_m: ArrayLike, axis: ArrayLike, half_m: float,
+                  bins: int = AXIAL_DISPLAY_BINS) -> dict[str, list[float]] | None:
     """Axial emission timing of light elements, for the viewer animation.
 
     Returns ``s_m`` (bin centres along ``axis`` from ``centre_m``), ``t_ns``
@@ -49,28 +95,55 @@ def source_timing(elements, centre_m, axis, half_m, bins=48):
     that front monotonic. Spectral ``coefficient0``
     is already integrated over each step and is used without another length
     factor. Display data only.
+
+    Parameters
+    ----------
+    elements : object
+        Emitting steps with midpoints in m, start and end times in ns,
+        and either photons or the integrated zeroth spectral coefficient.
+    centre_m, axis : (3,) array-like
+        Reference position in m and axial direction.
+    half_m : float
+        Half-length of the displayed axis in m.
+    bins : int
+        Axial histogram resolution shared with the header-based markers.
+
+    Returns
+    -------
+    dict or None
+        Axial coordinates, fitted times and normalized bin weights, or
+        None when the light occupies fewer than two bins.
+
+    Example
+    -------
+    >>> steps = SimpleNamespace(midpoints_m=np.array([[0., 0., 0.], [2., 0., 0.]]),
+    ...     photons=[1., 1.], start_ns=[0., 2.], end_ns=[0., 2.])
+    >>> timing = source_timing(steps, centre_m=[1., 0., 0.], axis=[1., 0., 0.],
+    ...                        half_m=1., bins=2)
+    >>> timing["s_m"], timing["weight"]
+    ([-0.5, 0.5], [1.0, 1.0])
     """
     axis = np.asarray(axis, float)
     axis = axis / np.linalg.norm(axis)
-    s = (elements.midpoints_m - np.asarray(centre_m, float)) @ axis
+    along_m = (elements.midpoints_m - np.asarray(centre_m, float)) @ axis
     photons = (np.asarray(elements.photons, float) if hasattr(elements, "photons")
                else np.asarray(elements.coefficient0, float))
-    time = 0.5 * (np.asarray(elements.start_ns, float) + np.asarray(elements.end_ns, float))
+    time_ns = 0.5 * (np.asarray(elements.start_ns, float) + np.asarray(elements.end_ns, float))
     edges = np.linspace(-half_m, half_m, bins + 1)
-    index = np.clip(np.digitize(s, edges) - 1, 0, bins - 1)
+    index = np.clip(np.digitize(along_m, edges) - 1, 0, bins - 1)
     weight = np.bincount(index, photons, bins)
     if np.count_nonzero(weight) < 2:
         return None
     centres = 0.5 * (edges[1:] + edges[:-1])
     filled = weight > 0
-    mean_s = np.bincount(index, photons * s, bins)[filled] / weight[filled]
+    mean_along_m = np.bincount(index, photons * along_m, bins)[filled] / weight[filled]
     # The median keeps the front on the prompt light: a percent of light emitted
     # microseconds later (decays, slow hadrons, captures) moves a mean by far
     # more than the front itself and can turn the fitted slope around.
-    median_time = np.array([_weighted_median(time[index == b], photons[index == b])
+    median_time_ns = np.array([_weighted_median(time_ns[index == b], photons[index == b])
                             for b in np.flatnonzero(filled)])
-    slope, offset = np.polyfit(mean_s, median_time, 1, w=np.sqrt(weight[filled]))
-    if abs(slope) < 1e-6:  # all light in one instant: fall back to a beta = 1 front
+    slope, offset = np.polyfit(mean_along_m, median_time_ns, 1, w=np.sqrt(weight[filled]))
+    if abs(slope) < MIN_FRONT_SLOPE_NS_PER_M:  # all light in one instant: fall back to a beta = 1 front
         slope = 1.0 / C_VACUUM_M_PER_NS
     return {"s_m": centres.tolist(), "t_ns": (offset + slope * centres).tolist(),
             "weight": (weight / weight.max()).tolist()}
@@ -89,7 +162,7 @@ def _display_source(source):
         direction = np.asarray(source.direction, float)
         direction /= np.linalg.norm(direction)
         half = float(source.length_m) / 2
-        along = np.linspace(-half, half, 64)
+        along = np.linspace(-half, half, TRACK_DISPLAY_SAMPLES)
         return [{"type": "axis", "shape": "track",
                  "position_m": (np.asarray(source.start_m, float)
                                 + half * direction).tolist(),
@@ -106,8 +179,8 @@ def _display_source(source):
                    "extent_m": float(source.extent_m),
                    "label": ("G4 shower" if isinstance(source, G4Shower)
                              else "synthetic shower")}
-        timing = source_timing(source.elements, source.centroid_m,
-                               source.principal_axis, source.extent_m)
+        timing = source_timing(source.elements, centre_m=source.centroid_m,
+                               axis=source.principal_axis, half_m=source.extent_m)
         if timing is not None:
             display["timing"] = timing
         return [display]
@@ -144,46 +217,94 @@ def _display_primary_track(source, track_uid):
     selected = np.asarray(elements.uid) == track_uid
     if not np.any(selected):
         return None
-    starts = np.asarray(elements.start_m, float)[selected]
-    directions = np.asarray(elements.direction, float)[selected]
-    lengths = np.asarray(elements.length_m, float)[selected]
-    ends = starts + lengths[:, None]*directions
-    midpoints = .5*(starts+ends)
-    # C0 already includes the true step length; multiplying by length again
-    # would overweight long steps and distort both the geometry and clock.
+    chords = _track_chords(elements, selected)
+    midpoints_m = chords.midpoints_m()
+    # C0 already includes step length; a second length factor biases the fit.
     weights = (np.asarray(elements.photons, float)[selected] if hasattr(elements, "photons")
                else np.asarray(elements.coefficient0, float)[selected])
     if not np.isfinite(weights).all() or np.any(weights < 0) or weights.sum() <= 0:
         return None
-    share = weights/weights.sum()
-    centre = np.sum(share[:, None]*midpoints, axis=0)
-    offset = midpoints-centre
-    covariance = np.einsum("i,ij,ik->jk", share, offset, offset)
-    eigenvalues, eigenvectors = np.linalg.eigh(covariance)
-    mean_direction = np.sum(share[:, None]*directions, axis=0)
-    axis = (mean_direction if np.max(np.abs(eigenvalues)) <= 1e-24
+    guide = _fit_track_axis(chords, midpoints_m, weights)
+    if guide is None:
+        return None
+    timing = _primary_timing(elements, selected, guide, midpoints_m=midpoints_m, weights=weights)
+    display = {"type": "axis", "shape": "track", "label": "G4 track",
+               "track_uid": int(track_uid), "position_m": guide.centre_m.tolist(),
+               "direction": guide.direction.tolist(), "extent_m": guide.half_m}
+    if timing is not None:
+        display["timing"] = timing
+    return display
+
+
+@dataclass(frozen=True)
+class _TrackChords:
+    starts_m: np.ndarray
+    ends_m: np.ndarray
+    directions: np.ndarray
+
+    def midpoints_m(self):
+        return 0.5 * (self.starts_m + self.ends_m)
+
+    def endpoint_projections_m(self, origin_m, direction):
+        return (np.concatenate((self.starts_m, self.ends_m)) - origin_m) @ direction
+
+
+@dataclass(frozen=True)
+class _AxisGuide:
+    centre_m: np.ndarray
+    direction: np.ndarray
+    half_m: float
+
+
+def _track_chords(elements, selected):
+    """The selected Geant4 track segments, before fitting a straight axis."""
+    starts_m = np.asarray(elements.start_m, float)[selected]
+    directions = np.asarray(elements.direction, float)[selected]
+    lengths_m = np.asarray(elements.length_m, float)[selected]
+    return _TrackChords(starts_m, starts_m + lengths_m[:, None] * directions, directions)
+
+
+def _fit_track_axis(chords, midpoints_m, weights):
+    """Light-weighted principal axis spanning the projected track endpoints."""
+    share = weights / weights.sum()
+    centre_m = np.sum(share[:, None] * midpoints_m, axis=0)
+    offset_m = midpoints_m - centre_m
+    covariance_m2 = np.einsum("i,ij,ik->jk", share, offset_m, offset_m)
+    eigenvalues, eigenvectors = np.linalg.eigh(covariance_m2)
+    mean_direction = np.sum(share[:, None] * chords.directions, axis=0)
+    axis = (mean_direction if np.max(np.abs(eigenvalues)) <= MIN_TRACK_VARIANCE_M2
             else eigenvectors[:, np.argmax(eigenvalues)])
     norm = np.linalg.norm(axis)
     if not np.isfinite(norm) or norm == 0:
         return None
-    axis = axis/norm
+    axis = axis / norm
     if axis @ mean_direction < 0:
         axis = -axis
-    along = (np.concatenate((starts, ends))-centre) @ axis
-    low, high = float(along.min()), float(along.max())
-    half = .5*(high-low)
-    if half <= 0:
+    along_m = chords.endpoint_projections_m(centre_m, axis)
+    low_m, high_m = float(along_m.min()), float(along_m.max())
+    half_m = 0.5 * (high_m - low_m)
+    if half_m <= 0:
         return None
-    # The visible guide spans the projected endpoints, not a symmetric radius
-    # about a potentially asymmetric photon-weighted centroid.
-    centre = centre+.5*(low+high)*axis
-    timing_elements = SimpleNamespace(midpoints_m=midpoints, photons=weights,
-                                      start_ns=np.asarray(elements.start_ns, float)[selected],
-                                      end_ns=np.asarray(elements.end_ns, float)[selected])
-    timing = source_timing(timing_elements, centre, axis, half)
-    display = {"type": "axis", "shape": "track", "label": "G4 track",
-               "track_uid": int(track_uid), "position_m": centre.tolist(),
-               "direction": axis.tolist(), "extent_m": half}
+    # Centre the marker on its projected endpoints, which can be asymmetric.
+    centre_m = centre_m + 0.5 * (low_m + high_m) * axis
+    return _AxisGuide(centre_m, axis, half_m)
+
+
+def _primary_timing(elements, selected, guide, *, midpoints_m, weights):
+    """Fit the emission clock from the primary track's own light."""
+    timing_elements = SimpleNamespace(
+        midpoints_m=midpoints_m, photons=weights,
+        start_ns=np.asarray(elements.start_ns, float)[selected],
+        end_ns=np.asarray(elements.end_ns, float)[selected])
+    return source_timing(timing_elements, centre_m=guide.centre_m,
+                         axis=guide.direction, half_m=guide.half_m)
+
+
+def _axis_marker(guide, *, shape, label, timing):
+    """Encode a straight display marker and its optional emission clock."""
+    display = {"type": "axis", "shape": shape, "label": label,
+               "position_m": guide.centre_m.tolist(), "direction": guide.direction.tolist(),
+               "extent_m": guide.half_m}
     if timing is not None:
         display["timing"] = timing
     return display
@@ -212,12 +333,12 @@ def _display_spindle(elements, label):
     light = light_axis(elements)
     centre, axis = light.centre_m, light.direction
     along = (elements.midpoints_m - centre) @ axis
-    low, high = _weighted_quantiles(along, weights, (0.005, 0.995))
-    half = max(0.5 * float(high - low), 1.0)
+    low, high = _weighted_quantiles(along, weights, SPINDLE_LIGHT_QUANTILES)
+    half = max(0.5 * float(high - low), MIN_DISPLAY_HALF_LENGTH_M)
     centre = centre + 0.5 * float(low + high) * axis
     display = {"type": "axis", "shape": "spindle", "label": str(label),
                "position_m": centre.tolist(), "direction": axis.tolist(), "extent_m": half}
-    timing = source_timing(elements, centre, axis, half)
+    timing = source_timing(elements, centre_m=centre, axis=axis, half_m=half)
     if timing is not None:
         display["timing"] = timing
     return display
@@ -257,61 +378,85 @@ def _header_roots(header, count):
     return roots
 
 
-def _display_from_header(component, roots, header, bins=48):
+def _display_from_header(component, roots, header, bins=AXIAL_DISPLAY_BINS):
     """Display axis of an event component from the event header, without a fit.
 
     The axis starts at the vertex and points along the summed momentum of the
     component's primary particles (energy times direction: they are
     relativistic); its front leaves the vertex at ``vertex_ns`` (default 0,
-    the start of the stored steps) and moves at the speed of light.  The
+    the start of the stored steps) and moves at the speed of light. The
     extent and the light profile along the axis come from the component's own
     steps: a muon track spans the steps of its primary only, a shower the
-    central 99 % of its light.  Display data only.
+    central 99 % of its light. Display data only.
     """
-    particles = header["particles"]
-    vertex = np.asarray(header["vertex_m"], float)
+    vertex_m = np.asarray(header["vertex_m"], float)
     start_ns = float(header.get("vertex_ns", 0.0))
-    axis = np.sum([float(particles[i]["energy_GeV"]) * np.asarray(particles[i]["direction"], float)
-                   for i in roots], axis=0)
-    norm = np.linalg.norm(axis)
+    axis = _primary_momentum_direction(header["particles"], roots)
+    if axis is None:
+        return None
+    light = _project_component_light(component, vertex_m, axis)
+    if light is None:
+        return None
+    half_m = max(0.5 * (float(light.high_m) - light.low_m), MIN_DISPLAY_HALF_LENGTH_M)
+    middle_m = light.low_m + half_m
+    guide = _AxisGuide(vertex_m + middle_m * axis, axis, half_m)
+    timing = _vertex_timing(light, guide, middle_m=middle_m, start_ns=start_ns, bins=bins)
+    is_muon = component.kind == "muon"
+    display = _axis_marker(guide, shape="track" if is_muon else "spindle",
+                           label=str(component.label or component.kind), timing=timing)
+    if is_muon:
+        display["track_uid"] = int(component.primary_uid)
+    return display
+
+
+@dataclass(frozen=True)
+class _ProjectedLight:
+    along_m: np.ndarray
+    weights: np.ndarray
+    low_m: float
+    high_m: float
+
+
+def _primary_momentum_direction(particles, roots):
+    """Direction of the total relativistic momentum of the component roots."""
+    momentum = np.sum([float(particles[i]["energy_GeV"]) * np.asarray(particles[i]["direction"], float)
+                       for i in roots], axis=0)
+    norm = np.linalg.norm(momentum)
     if not np.isfinite(norm) or norm == 0:
         return None
-    axis = axis / norm
+    return momentum / norm
+
+
+def _project_component_light(component, vertex_m, axis):
+    """Project the emitting steps onto the primary direction from the vertex."""
     elements = getattr(component.source, "elements", component.source)
     if component.kind == "muon":
         selected = np.asarray(elements.uid) == int(component.primary_uid)
         if not np.any(selected):
             return None
-        starts = np.asarray(elements.start_m, float)[selected]
-        ends = starts + (np.asarray(elements.length_m, float)[selected][:, None]
-                         * np.asarray(elements.direction, float)[selected])
-        along = (0.5 * (starts + ends) - vertex) @ axis
+        chords = _track_chords(elements, selected)
+        along_m = (chords.midpoints_m() - vertex_m) @ axis
         weights = np.asarray(elements.coefficient0, float)[selected]
-        low = 0.0
-        high = float(np.max((np.concatenate((starts, ends)) - vertex) @ axis))
-    else:
-        along = (np.asarray(elements.midpoints_m, float) - vertex) @ axis
-        weights = np.asarray(elements.coefficient0, float)
-        if weights.sum() <= 0:
-            return None
-        low, high = _weighted_quantiles(along, weights, (0.005, 0.995))
-        low = max(float(low), 0.0)
-    half = max(0.5 * (float(high) - low), 1.0)
-    middle = low + half
-    edges = np.linspace(-half, half, bins + 1)
-    centres = 0.5 * (edges[1:] + edges[:-1])
-    index = np.clip(np.digitize(along - middle, edges) - 1, 0, bins - 1)
-    weight = np.bincount(index, weights, bins)
-    display = {"type": "axis", "shape": "track" if component.kind == "muon" else "spindle",
-               "label": str(component.label or component.kind),
-               "position_m": (vertex + middle * axis).tolist(),
-               "direction": axis.tolist(), "extent_m": half,
-               "timing": {"s_m": centres.tolist(),
-                          "t_ns": (start_ns + (middle + centres) / C_VACUUM_M_PER_NS).tolist(),
-                          "weight": (weight / weight.max()).tolist()}}
-    if component.kind == "muon":
-        display["track_uid"] = int(component.primary_uid)
-    return display
+        high_m = float(np.max(chords.endpoint_projections_m(vertex_m, axis)))
+        return _ProjectedLight(along_m=along_m, weights=weights, low_m=0.0, high_m=high_m)
+    along_m = (np.asarray(elements.midpoints_m, float) - vertex_m) @ axis
+    weights = np.asarray(elements.coefficient0, float)
+    if weights.sum() <= 0:
+        return None
+    low_m, high_m = _weighted_quantiles(along_m, weights, SPINDLE_LIGHT_QUANTILES)
+    return _ProjectedLight(along_m=along_m, weights=weights, low_m=max(float(low_m), 0.0),
+                           high_m=high_m)
+
+
+def _vertex_timing(light, guide, *, middle_m, start_ns, bins):
+    """Assign times to a front moving at c, with axial light as its profile."""
+    edges_m = np.linspace(-guide.half_m, guide.half_m, bins + 1)
+    centres_m = 0.5 * (edges_m[1:] + edges_m[:-1])
+    index = np.clip(np.digitize(light.along_m - middle_m, edges_m) - 1, 0, bins - 1)
+    weight = np.bincount(index, light.weights, bins)
+    return {"s_m": centres_m.tolist(),
+            "t_ns": (start_ns + (middle_m + centres_m) / C_VACUUM_M_PER_NS).tolist(),
+            "weight": (weight / weight.max()).tolist()}
 
 
 def _display_sources(source, metadata, header=None):
@@ -352,60 +497,88 @@ def _display_sources(source, metadata, header=None):
     return _display_item(source)
 
 
-def viewer_payload(response, *, source=None, event_id="event", label=None,
-                   detector_label="detector", header=None):
+def viewer_payload(response: TransportResponse | HybridTransportResponse | PromptTransportResponse,
+                   *, source: object = None, event_id: str = "event", label: str | None = None,
+                   detector_label: str = "detector", header: dict | None = None) -> dict:
     """Convert one :class:`TransportResponse` into portable viewer data.
 
-    ``source`` is one source or a list of them, as transported: a
-    :class:`lighthit.event.SourceComponent` (a muon becomes a straight track
-    fitted to its own steps, a shower a spindle), ``SpectralLightElements``
-    (a spindle), ``CherenkovTrack``, ``G4Shower``, ``SyntheticShower`` or
-    ``IsotropicFlash``.  ``header`` is the event header of stored steps
-    (``vertex_m``, optional ``vertex_ns``, ``particles`` with ``direction``
-    and ``energy_GeV``, and one ``parts`` record with ``roots`` per
-    component, in order): the components are then drawn from their primary
-    particles, starting at the vertex, instead of axes fitted to the steps.
-    Unknown source types remain fully viewable as
-    detector responses; only the optional source marker is omitted. Additional events can be appended to the
-    returned ``events`` list before passing it to :func:`write_event_viewer`.
+    Parameters
+    ----------
+    response : TransportResponse, HybridTransportResponse or PromptTransportResponse
+        Detector response with per-OM clock origins and scattering-order arrays.
+    source : object or list, optional
+        A :class:`lighthit.event.SourceComponent` (a muon becomes a straight
+        track fitted to its own steps, a shower a spindle), spectral light
+        elements (a spindle), a Cherenkov track, a Geant4 or synthetic shower,
+        or an isotropic flash. Unknown source types remain fully viewable as
+        detector responses; only the optional source marker is omitted.
+    event_id, label, detector_label : str, optional
+        Event identifier and display labels. The event label defaults to its
+        identifier. The generic identifiers suit a single-event view.
+    header : dict, optional
+        Event header of stored steps, with ``vertex_m``, optional
+        ``vertex_ns``, ``particles`` with ``direction`` and ``energy_GeV``,
+        and one ``parts`` record with ``roots`` per component, in order.
+        Components are then drawn from their primary particles, starting
+        at the vertex, instead of axes fitted to the steps.
+
+    Returns
+    -------
+    dict
+        Validated payload. Additional events can be appended to the returned
+        ``events`` list before passing it to :func:`write_event_viewer`.
+
+    Example
+    -------
+    >>> viewer_payload(_example_response(), event_id="flash")["events"][0]["label"]
+    'flash'
     """
-    detector = response.detector
-    count = len(detector.positions_m)
-    computed_orders = list(getattr(response, "computed_orders", (0, 1, 2)))
-    if computed_orders != [0, 1, 2]:
-        components, charge_components, computed_orders = response.viewer_components()
-    else:
-        components = response.components_pe
-        charge_components = response.charge_components_pe
-    payload = {
-        "schema": SCHEMA,
-        "units": {"position": "m", "time": "ns", "signal": "photoelectrons"},
-        "detector": {
-            "label": str(detector_label),
-            "positions_m": detector.positions_m.tolist(),
-            "cluster_id": _identifier(detector, "cluster_id", "cluster",
-                                      default=np.zeros(count, int)),
-            "string_id": _identifier(detector, "string_id", "string", "subcluster",
-                                     default=np.zeros(count, int)),
-            "module_id": _identifier(detector, "module_id", "module", "channel",
-                                     default=np.arange(count)),
-        },
-        "readout": {
-            "relative_time_edges_ns": response.relative_time_edges_ns.tolist(),
-        },
-        "events": [{
-            "event_id": str(event_id),
-            "label": str(label if label is not None else event_id),
-            "sources": _display_sources(source, response.metadata, header),
-            "time_origin_ns": response.time_origin_ns.tolist(),
-            "active": response.active.tolist(),
-            "components": np.asarray(components).tolist(),
-            "charge_components": np.asarray(charge_components).tolist(),
-            "computed_orders": computed_orders,
-            "diagnostics": _viewer_diagnostics(response.metadata),
-        }],
-    }
+    # 1. Describe the detector and its shared readout grid.
+    detector = _detector_payload(response.detector, detector_label)
+    readout = {"relative_time_edges_ns": response.relative_time_edges_ns.tolist()}
+
+    # 2. Record the event's bins, charges and source markers.
+    event = _event_payload(response, source=source, event_id=event_id, label=label, header=header)
+    payload = {"schema": SCHEMA,
+               "units": {"position": "m", "time": "ns", "signal": "photoelectrons"},
+               "detector": detector, "readout": readout, "events": [event]}
+
+    # 3. Check the portable representation.
     return validate_event_viewer(payload)
+
+
+def _detector_payload(detector, label):
+    """Encode OM positions and integer identifiers in detector order."""
+    count = len(detector.positions_m)
+    return {
+        "label": str(label),
+        "positions_m": detector.positions_m.tolist(),
+        "cluster_id": _identifier(detector, "cluster_id", "cluster", default=np.zeros(count, int)),
+        "string_id": _identifier(detector, "string_id", "string", "subcluster",
+                                 default=np.zeros(count, int)),
+        "module_id": _identifier(detector, "module_id", "module", "channel", default=np.arange(count)),
+    }
+
+
+def _event_payload(response, *, source, event_id, label, header):
+    """Encode one event in a common three-column scattering-order layout."""
+    orders = list(getattr(response, "computed_orders", ORDER_SLOTS))
+    if orders != list(ORDER_SLOTS):
+        bins, charges, orders = response.viewer_components()
+    else:
+        bins = response.components_pe
+        charges = response.charge_components_pe
+    return {
+        "event_id": str(event_id),
+        "label": str(label if label is not None else event_id),
+        "sources": _display_sources(source, response.metadata, header),
+        "time_origin_ns": response.time_origin_ns.tolist(),
+        "active": response.active.tolist(),
+        "components": np.asarray(bins).tolist(),
+        "charge_components": np.asarray(charges).tolist(),
+        "computed_orders": orders,
+        "diagnostics": _viewer_diagnostics(response.metadata),
+    }
 
 
 #: Route records the page never reads; the per-batch audit of the muon route
@@ -418,11 +591,48 @@ def _viewer_diagnostics(metadata):
     return {key: value for key, value in dict(metadata).items() if key not in BULKY_DIAGNOSTICS}
 
 
-def validate_event_viewer(result):
-    """Validate the portable JSON-compatible event-viewer payload."""
+def validate_event_viewer(result: dict) -> dict:
+    """Validate the portable JSON-compatible event-viewer payload.
+
+    Parameters
+    ----------
+    result : dict
+        Detector geometry and identifiers, a common relative time grid and
+        at least one event with a unique identifier.
+
+    Returns
+    -------
+    dict
+        The supplied object after checking the schema, detector and events.
+        Invalid fields raise ValueError.
+
+    Example
+    -------
+    >>> payload = viewer_payload(_example_response())
+    >>> validate_event_viewer(payload) is payload
+    True
+    """
     if result.get("schema") != SCHEMA:
         raise ValueError(f"Unsupported viewer schema; expected {SCHEMA}")
-    detector = result.get("detector", {})
+    count = _validate_detector(result.get("detector", {}))
+    bins = _validate_readout(result.get("readout", {}))
+    events = result.get("events")
+    if not isinstance(events, list) or not events:
+        raise ValueError("viewer payload needs at least one event")
+    identifiers = set()
+    for event in events:
+        identifier = str(event.get("event_id", ""))
+        if not identifier or identifier in identifiers:
+            raise ValueError("event_id values must be nonempty and unique")
+        identifiers.add(identifier)
+        _validate_signal(event, identifier, count=count, bins=bins)
+        for source in event.get("sources", []):
+            _validate_marker(source, identifier)
+    return result
+
+
+def _validate_detector(detector):
+    """Check detector coordinates and IDs, and return the number of OMs."""
     positions = np.asarray(detector.get("positions_m"), float)
     if (positions.ndim != 2 or positions.shape[1:] != (3,) or not len(positions)
             or not np.isfinite(positions).all()):
@@ -434,59 +644,61 @@ def validate_event_viewer(result):
             raise ValueError(f"detector.{name} must contain one numeric value per module")
         if not np.isfinite(values).all() or np.any(values != np.floor(values)):
             raise ValueError(f"detector.{name} must contain finite integers")
-    edges = np.asarray(result.get("readout", {}).get("relative_time_edges_ns"), float)
-    if (edges.ndim != 1 or len(edges) < 2 or not np.isfinite(edges).all()
-            or np.any(np.diff(edges) <= 0)):
+    return count
+
+
+def _validate_readout(readout):
+    """Check the shared time grid and return its bin count."""
+    edges_ns = np.asarray(readout.get("relative_time_edges_ns"), float)
+    if (edges_ns.ndim != 1 or len(edges_ns) < 2 or not np.isfinite(edges_ns).all()
+            or np.any(np.diff(edges_ns) <= 0)):
         raise ValueError("relative_time_edges_ns must be finite and strictly increasing")
-    bins = len(edges) - 1
-    events = result.get("events")
-    if not isinstance(events, list) or not events:
-        raise ValueError("viewer payload needs at least one event")
-    identifiers = set()
-    for event in events:
-        identifier = str(event.get("event_id", ""))
-        if not identifier or identifier in identifiers:
-            raise ValueError("event_id values must be nonempty and unique")
-        identifiers.add(identifier)
-        components = np.asarray(event.get("components"), float)
-        charge = np.asarray(event.get("charge_components"), float)
-        origin = np.asarray(event.get("time_origin_ns"), float)
-        if components.shape != (count, bins, 3) or not np.isfinite(components).all():
-            raise ValueError(f"event {identifier}: components must have shape {(count, bins, 3)}")
-        if charge.shape != (count, 3) or not np.isfinite(charge).all():
-            raise ValueError(f"event {identifier}: charge_components must have shape {(count, 3)}")
-        if origin.shape != (count,) or not np.isfinite(origin).all():
-            raise ValueError(f"event {identifier}: time_origin_ns must have shape {(count,)}")
-        orders = event.get("computed_orders", [0, 1, 2])
-        if (not isinstance(orders, list) or not orders
-                or sorted(set(orders)) != orders or not set(orders) <= {0, 1, 2}):
-            raise ValueError(f"event {identifier}: computed_orders must be a sorted subset of [0, 1, 2]")
-        for order in {0, 1, 2} - set(orders):
-            # an order that was not computed is a placeholder, never a value
-            if np.any(components[:, :, order] != 0) or np.any(charge[:, order] != 0):
-                raise ValueError(f"event {identifier}: order {order} is not computed "
-                                 "and must carry an exact zero placeholder")
-        active = np.asarray(event.get("active", np.ones(count, bool)))
-        if active.shape != (count,) or active.dtype.kind != "b":
-            raise ValueError(f"event {identifier}: active must contain one boolean per module")
-        for source in event.get("sources", []):
-            if source.get("type") not in ("axis", "point"):
-                raise ValueError(f"event {identifier}: unsupported source display type")
-            position = np.asarray(source.get("position_m"), float)
-            if position.shape != (3,) or not np.isfinite(position).all():
-                raise ValueError(f"event {identifier}: invalid source position")
-            if source.get("time_ns") is not None and not np.isfinite(float(source["time_ns"])):
-                raise ValueError(f"event {identifier}: source time_ns must be finite")
-            if source["type"] == "axis":
-                if source.get("shape", "line") not in ("line", "track", "spindle"):
-                    raise ValueError(f"event {identifier}: invalid source display shape")
-                direction = np.asarray(source.get("direction"), float)
-                if (direction.shape != (3,) or not np.isfinite(direction).all()
-                        or not np.isclose(np.linalg.norm(direction), 1, atol=1e-10)):
-                    raise ValueError(f"event {identifier}: invalid source direction")
-                if source.get("timing") is not None:
-                    _validate_timing(source["timing"], identifier)
-    return result
+    return len(edges_ns) - 1
+
+
+def _validate_signal(event, identifier, *, count, bins):
+    """Check the response arrays and the slots for omitted scattering orders."""
+    components = np.asarray(event.get("components"), float)
+    charge = np.asarray(event.get("charge_components"), float)
+    origins_ns = np.asarray(event.get("time_origin_ns"), float)
+    orders_count = len(ORDER_SLOTS)
+    if components.shape != (count, bins, orders_count) or not np.isfinite(components).all():
+        raise ValueError(f"event {identifier}: components must have shape {(count, bins, orders_count)}")
+    if charge.shape != (count, orders_count) or not np.isfinite(charge).all():
+        raise ValueError(f"event {identifier}: charge_components must have shape {(count, orders_count)}")
+    if origins_ns.shape != (count,) or not np.isfinite(origins_ns).all():
+        raise ValueError(f"event {identifier}: time_origin_ns must have shape {(count,)}")
+    orders = event.get("computed_orders", list(ORDER_SLOTS))
+    if (not isinstance(orders, list) or not orders
+            or sorted(set(orders)) != orders or not set(orders) <= set(ORDER_SLOTS)):
+        raise ValueError(f"event {identifier}: computed_orders must be a sorted subset of [0, 1, 2]")
+    for order in set(ORDER_SLOTS) - set(orders):
+        if np.any(components[:, :, order] != 0) or np.any(charge[:, order] != 0):
+            raise ValueError(f"event {identifier}: order {order} is not computed "
+                             "and must carry an exact zero placeholder")
+    active = np.asarray(event.get("active", np.ones(count, bool)))
+    if active.shape != (count,) or active.dtype.kind != "b":
+        raise ValueError(f"event {identifier}: active must contain one boolean per module")
+
+
+def _validate_marker(source, identifier):
+    """Check point and axial markers on the detector clock."""
+    if source.get("type") not in ("axis", "point"):
+        raise ValueError(f"event {identifier}: unsupported source display type")
+    position_m = np.asarray(source.get("position_m"), float)
+    if position_m.shape != (3,) or not np.isfinite(position_m).all():
+        raise ValueError(f"event {identifier}: invalid source position")
+    if source.get("time_ns") is not None and not np.isfinite(float(source["time_ns"])):
+        raise ValueError(f"event {identifier}: source time_ns must be finite")
+    if source["type"] == "axis":
+        if source.get("shape", "line") not in ("line", "track", "spindle"):
+            raise ValueError(f"event {identifier}: invalid source display shape")
+        direction = np.asarray(source.get("direction"), float)
+        if (direction.shape != (3,) or not np.isfinite(direction).all()
+                or not np.isclose(np.linalg.norm(direction), 1, atol=DIRECTION_NORM_ATOL)):
+            raise ValueError(f"event {identifier}: invalid source direction")
+        if source.get("timing") is not None:
+            _validate_timing(source["timing"], identifier)
 
 
 def _validate_timing(timing, identifier):
@@ -506,12 +718,30 @@ def _validate_timing(timing, identifier):
                          "monotonic t_ns and nonnegative weights")
 
 
-def merge_event_viewers(*payloads):
+def merge_event_viewers(*payloads: dict) -> dict:
     """Combine compatible one- or multi-event payloads into one viewer.
 
     Detector geometry, units and time edges must match exactly.  This keeps a
     multi-pose study honest: only events evaluated on the same readout grid are
     placed behind one selector.
+
+    Parameters
+    ----------
+    *payloads : dict
+        Viewer payloads with identical detector and readout data.
+
+    Returns
+    -------
+    dict
+        A single payload containing all the events in input order.
+
+    Example
+    -------
+    >>> response = _example_response()
+    >>> first = viewer_payload(response, event_id="one")
+    >>> second = viewer_payload(response, event_id="two")
+    >>> [event["event_id"] for event in merge_event_viewers(first, second)["events"]]
+    ['one', 'two']
     """
     if not payloads:
         raise ValueError("at least one viewer payload is required")
@@ -527,8 +757,28 @@ def merge_event_viewers(*payloads):
     return validate_event_viewer(result)
 
 
-def save_event_result(result, path):
-    """Write validated viewer data as portable JSON."""
+def save_event_result(result: dict, path: str | Path) -> Path:
+    """Write validated viewer data as portable JSON.
+
+    Parameters
+    ----------
+    result : dict
+        Event-viewer payload.
+    path : str or Path
+        JSON destination. Parent directories are created if needed.
+
+    Returns
+    -------
+    Path
+        Path of the written JSON file.
+
+    Example
+    -------
+    >>> from tempfile import TemporaryDirectory
+    >>> with TemporaryDirectory() as directory:
+    ...     save_event_result(viewer_payload(_example_response()), Path(directory) / "event.json").name
+    'event.json'
+    """
     validate_event_viewer(result)
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -537,7 +787,27 @@ def save_event_result(result, path):
     return path
 
 
-def load_event_result(path):
+def load_event_result(path: str | Path) -> dict:
+    """Read and validate portable viewer JSON.
+
+    Parameters
+    ----------
+    path : str or Path
+        JSON file containing a viewer payload.
+
+    Returns
+    -------
+    dict
+        Validated event-viewer data.
+
+    Example
+    -------
+    >>> from tempfile import TemporaryDirectory
+    >>> with TemporaryDirectory() as directory:
+    ...     path = save_event_result(viewer_payload(_example_response()), Path(directory) / "event.json")
+    ...     load_event_result(path)["schema"] == SCHEMA
+    True
+    """
     result = json.loads(Path(path).read_text(encoding="utf-8"))
     return validate_event_viewer(result)
 
@@ -553,13 +823,38 @@ def _fill(template, tokens):
     return template
 
 
-def write_event_viewer(result, output_path, *, json_path=None, legacy=False):
+def write_event_viewer(result: dict | str | Path, output_path: str | Path, *,
+                       json_path: str | Path | None = None, legacy: bool = False) -> Path:
     """Build a standalone HTML viewer and its portable JSON companion.
 
     The default viewer is a three.js (WebGL2) scene with analysis panels and
     frame-exact MP4 export; three.js is inlined from the package, so the page
     works offline and needs no Python plotting package.  ``legacy=True`` builds
     the previous Plotly viewer, which requires ``lighthit[viewer]``.
+
+    Parameters
+    ----------
+    result : dict, str or Path
+        Viewer payload or path to its JSON file.
+    output_path : str or Path
+        HTML page destination.
+    json_path : str or Path, optional
+        Companion JSON destination. Defaults to the HTML path with a JSON suffix.
+    legacy : bool
+        Select the Plotly viewer. Defaults to the WebGL2 scene.
+
+    Returns
+    -------
+    Path
+        Path of the written HTML file.
+
+    Example
+    -------
+    >>> from tempfile import TemporaryDirectory
+    >>> with TemporaryDirectory() as directory:
+    ...     path = write_event_viewer(viewer_payload(_example_response()), Path(directory) / "event.html")
+    ...     path.is_file() and path.with_suffix(".json").is_file()
+    True
     """
     get_plotlyjs = None
     if legacy:
@@ -600,6 +895,17 @@ def write_event_viewer(result, output_path, *, json_path=None, legacy=False):
         })
     output.write_text(html, encoding="utf-8")
     return output
+
+
+def _example_response():
+    """A one-OM readout with unit charge in each order for viewer examples."""
+    from .direct_ring import example_kernel
+
+    kernel = example_kernel([[3., 0., 0.]])
+    charge = np.ones((1, len(ORDER_SLOTS)))
+    bins = np.zeros((1, len(kernel.config.relative_time_edges_ns) - 1, len(ORDER_SLOTS)))
+    return kernel.response(spectrum=charge[None], components=bins, charge=charge,
+                           origins=np.zeros(1), active=np.ones(1, bool), method="example", metadata={})
 
 
 __all__ = ["SCHEMA", "source_timing", "viewer_payload", "validate_event_viewer", "merge_event_viewers",
