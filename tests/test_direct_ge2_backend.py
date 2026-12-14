@@ -33,8 +33,7 @@ def test_fused_matches_generic_for_spectral_cones_and_signed_modes(flight):
         np.testing.assert_array_equal(np.concatenate(parts,axis=1),b)
 
 
-@pytest.mark.parametrize('quadrature',['fixed12','fixed24','adaptive'])
-def test_direct_preserves_density_clock_and_partition(monkeypatch,quadrature):
+def test_direct_preserves_density_clock_and_partition(monkeypatch):
     from types import SimpleNamespace
     from lighthit.muon.universal_primary import DirectGe2
     import lighthit.muon.track_ge2_primitive as primitive
@@ -46,11 +45,11 @@ def test_direct_preserves_density_clock_and_partition(monkeypatch,quadrature):
         medium=SimpleNamespace(sample=lambda w:dict(absorption_per_m=np.array([.03]),phase_index=np.array([1.35]))),
         detector=SimpleNamespace(spectral_weight=lambda w:np.ones(1),effective_area_m2=np.ones(1)),
         acceptance=lambda:dict(alpha=np.ones(1)))
-    direct=DirectGe2(kernel,'unused',quadrature=quadrature)
+    direct=DirectGe2(kernel,'unused')
     direct.bundle=dict(omega=omega,coefficients=np.ones((1,1,1,1,4,3)),absorption=np.array([.03]))
-    args=(5.,np.array([0.,0.,1.]),.99,clock)
+    args = dict(rho=5., look=np.array([0., 0., 1.]), beta=.99, clock=clock, density=2.5, closest=7., full=True)
     for length in [.01,.07,.2,.5,.9,3.7]:
-        result=direct(*args,-.2,length-.2,2.5,7.,True)
+        result = direct(**args, lo=-.2, hi=length-.2)
         np.testing.assert_allclose(result,2.5*length*np.exp(7j*omega),rtol=3e-15,atol=3e-15)
-        split=direct(*args,-.2,length/2-.2,2.5,7.,True)+direct(*args,length/2-.2,length-.2,2.5,7.,True)
+        split = direct(**args, lo=-.2, hi=length/2-.2) + direct(**args, lo=length/2-.2, hi=length-.2)
         np.testing.assert_allclose(result,split,rtol=3e-15,atol=3e-15)

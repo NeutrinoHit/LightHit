@@ -12,6 +12,9 @@ returns the response of one muon with all its descendants:
 `MuonConfig` (= `JointMuonConfig`), `transport_muon`, `muon_kernel`,
 `independent_preview`, `write_manifest`, `FREQUENCIES_PER_NS`, `READOUT_PER_NS`.
 
+For the geometry of each piece, the omitted charge bound and a comparison of
+the direct rules, see [Primary transport](muon-primary-transport.md).
+
 ## Inputs
 
 * `steps`: `SpectralLightElements` with `cone_model="spectral"`, all charged
@@ -132,7 +135,7 @@ the steps (cProfile of the route before the batched atlas queries) 2051 s and 19
        efficiencies) to every piece whose fold residual at its beta
        (`BandFold.residual`, worst over degrees) is at most `fold_tolerance`
        = 1e-3; the other pieces, and the single-piece charge evaluations, use
-       every wavelength node. The fold is refused (`ValueError`) when its
+       every wavelength node. The batch records `fold_unused` and uses every node when its
        frequencies, degree or bands do not fit the pack and kernel or its
        design residual recomputed for this kernel differs from the stored one
        by more than relative 1e-9. Without a fold every piece uses every

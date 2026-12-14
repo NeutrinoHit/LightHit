@@ -34,6 +34,9 @@ flowchart LR
 The route (`muon/universal_primary.py`) also has a beta < 1 correction of the
 atlas (`muon/first_charge_beta_atlas.py`); it is on [muon-ge2.md](muon-ge2.md).
 
+For the charge, time selection and direct integrals of both scattered orders,
+see [Primary transport](muon-primary-transport.md).
+
 ## Polyline
 
 `fit_primary_polyline(steps, phase_indices=...)` splits the steps into runs

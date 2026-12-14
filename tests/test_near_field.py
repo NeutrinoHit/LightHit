@@ -192,3 +192,16 @@ def test_batched_portions_equal_one_evaluator_per_element():
             (w[:, None] * values * np.exp(-1j * u[:, None] * clock * omega)).sum(0))
     assert got.metadata["elements"] >= 3
     np.testing.assert_allclose(got.spectrum_pe[:, 0], expected, rtol=1e-11, atol=1e-14 * np.abs(expected).max())
+
+
+def test_clamp_error_bound_vanishes_at_radial_minimum():
+    """At r = R the two radial evaluations coincide, including the phase at every frequency."""
+    bundle = _bundle()
+    radius_m = np.exp(bundle["log_r"][0])
+    look = np.array([0., 0., 1.])
+    point_m = np.zeros(1)
+    exact = _evaluator(bundle, radius_m, look, False)(point_m)
+    clamped = _evaluator(bundle, radius_m, look, True)(point_m)
+    assert np.any(abs(exact) > 0)
+    np.testing.assert_array_equal(clamped, exact)
+    assert not near_field.near_portions(np.array([[radius_m, 0., 0.]]), _track(4.), radius_m)

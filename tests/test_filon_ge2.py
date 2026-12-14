@@ -12,7 +12,7 @@ def test_backward_inverse_including_unit_slowness_ratio(clock):
         for speed in [.205,.22]:
             u=np.array([-500.,-50.,-1.,-1e-5,0.])
             tau=np.hypot(rho,u)/speed-clock*u
-            np.testing.assert_allclose(retarded_inverse(tau,rho,speed,clock),u,rtol=2e-13,atol=2e-11)
+            np.testing.assert_allclose(retarded_inverse(tau, rho=rho, speed=speed, clock=clock),u,rtol=2e-13,atol=2e-11)
 
 
 def test_one_plane_mapping_is_exact_readonly_and_closed(tmp_path):
@@ -63,3 +63,18 @@ def test_filon_exact_for_polynomial_amplitude_with_real_spectral_flight_clocks(m
     np.testing.assert_allclose(result[0],reference,rtol=2e-12,atol=2e-10)
     assert meta['clock_actual'] and meta['beta_actual']
     assert meta['gauss_queries']==int(mixed)
+
+
+def test_every_legendre_mode_up_to_panel_degree_is_exact():
+    """Compare all modes of one panel with independent scalar integration in time."""
+    from lighthit.muon.filon_ge2 import RULE, filon_integral
+    from scipy.special import eval_legendre
+    nodes = np.polynomial.legendre.leggauss(RULE.order)[0]
+    omega = np.array([0., .2, 3.])
+    half, centre = np.array([2.]), np.array([5.])
+    for degree in range(RULE.order):
+        values = np.broadcast_to(eval_legendre(degree, nodes)[None, :, None], (1, len(nodes), len(omega)))
+        actual = filon_integral(values, half, centre, omega=omega)[0]
+        expected = [quad(lambda t: eval_legendre(degree, (t - 5.) / 2.) * np.exp(1j * w * t),
+                         3., 7., complex_func=True)[0] for w in omega]
+        np.testing.assert_allclose(actual, expected, atol=64 * np.finfo(float).eps)
