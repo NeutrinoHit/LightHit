@@ -555,3 +555,24 @@ def test_selected_track_uid_follows_its_documented_precedence(metadata, expected
 def test_header_roots_must_be_nonempty_lists_of_known_particle_indices(roots, valid):
     from lighthit.viewer import _valid_roots
     assert _valid_roots(roots, particle_count=3) is valid
+
+
+def test_track_marker_leaves_the_direction_of_the_caller_unchanged():
+    from lighthit.viewer import _cherenkov_track_marker
+    track = CherenkovTrack([0., 0., 0.], np.array([0., 0., 2.]), 10.)
+    marker = _cherenkov_track_marker(track)
+    np.testing.assert_array_equal(track.direction, [0., 0., 2.])
+    np.testing.assert_array_equal(marker.direction, [0., 0., 1.])
+
+
+def test_header_muon_without_light_has_no_display_axis():
+    from dataclasses import replace
+    from lighthit.event import SourceComponent
+    from lighthit.viewer import _display_from_header
+    components, header = _header_event()
+    muon = components[0].source
+    dark = replace(muon, coefficient0=np.zeros(len(muon)))
+    component = SourceComponent("muon", dark, {"element_family": np.zeros(len(muon), int)},
+                                primary_uid=0, label="muon")
+    with np.errstate(all="raise"):
+        assert _display_from_header(component, [0], header) is None

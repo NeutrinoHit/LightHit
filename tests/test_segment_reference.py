@@ -65,6 +65,19 @@ def test_closed_cone_has_no_ballistic_light():
     np.testing.assert_array_equal(field.fluence_per_m2, [0.])
 
 
+@pytest.mark.parametrize("product_rule", [False, True])
+def test_closed_cone_has_no_once_scattered_light(product_rule):
+    segment = SegmentGeometry(start_m=(0., 0., 0.), direction=(0., 0., 1.),
+                              length_m=2., beta=0.5, phase_index=2., photons_per_m=1.)
+    with np.errstate(divide="raise", invalid="raise"):
+        spectrum = segment_first_order([0.0, 0.3], segment, [1., 0., 1.], MEDIUM, kind="hg",
+                                       product_rule=product_rule, longitudinal_order=8, azimuth_order=8,
+                                       radial_order=8, polar_order=8)
+        root, _ = segment.ballistic_root([1., 0., 1.])
+    np.testing.assert_array_equal(spectrum, [0j, 0j])
+    assert not 0 <= root < segment.length_m
+
+
 def test_product_rule_converges_far_from_a_ballistic_root():
     """With the peak far outside the segment the tensor rule is already exact."""
     coarse = segment_first_order([0.0], SEGMENT, UNLIT, MEDIUM, kind="hg",

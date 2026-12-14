@@ -451,3 +451,14 @@ def test_config_rejects_band_rank_outside_the_limit():
         ShowerConfig(band_rank=10)
     with pytest.raises(ValueError, match="predictor_safety"):
         ShowerConfig(predictor_safety=0.5)
+
+
+def test_relative_spectrum_interpolates_a_readout_grid_of_the_same_length():
+    # S(omega) = omega on 0..1 rad/ns, read on a grid of the same length up to 0.5 rad/ns
+    from lighthit.shower.api import _ShowerTables, _relative_spectrum
+    omega = np.linspace(0.0, 1.0, 5)
+    readout = np.linspace(0.0, 0.5, 5)
+    tables = _ShowerTables(None, None, omega, readout, None, None, None)
+    spectrum = (omega + 0j)[:, None]
+    np.testing.assert_allclose(_relative_spectrum(spectrum, np.zeros(1), tables).real[:, 0], readout,
+                               rtol=0, atol=1e-15)

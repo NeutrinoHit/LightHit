@@ -1382,7 +1382,9 @@ def _relative_spectrum(spectrum, origins_ns, tables):
 
     Demodulate :math:`S_j(\omega)\,e^{-i\omega O_j}`, then interpolate the
     real and imaginary parts in :math:`\omega` by a cubic spline onto the
-    readout grid when it differs from the table grid.
+    readout grid when it differs from the table grid. The grids are compared
+    value by value: two grids of one length can still hold other
+    frequencies, and reading one as the other moves the light in time.
 
     Parameters
     ----------
@@ -1410,7 +1412,7 @@ def _relative_spectrum(spectrum, origins_ns, tables):
     """
     omega, output_omega = tables.omega, tables.output_omega
     relative = spectrum * np.exp(-1j * omega[:, None] * origins_ns[None, :])
-    if len(omega) != len(output_omega):
+    if not np.array_equal(omega, output_omega):
         from scipy.interpolate import CubicSpline
 
         relative = (CubicSpline(omega, relative.real, axis=0)(output_omega)

@@ -65,9 +65,10 @@ RTE_CACHE = _Lazy("tables", "rte-cache")          # was .build/ntsim-check/light
 GE2_PACK = _Lazy("tables", "ge2-pack")            # was ge2-pack-shower-basis-review and ge2-latency-20261010/compact-pack
 Q1_ATLAS = _Lazy("tables", "muon", "q1-atlas")    # was primary-universal-20261009/q1/refined
 GE2_ATLAS = _Lazy("tables", "muon", "ge2-atlas")  # was primary-universal-20261009/ge2/atlas
-Q1_BETA = _Lazy("tables", "muon", "first-beta-charge.npz")   # was first-charge-beta-20261010/first-beta-charge.npz
-GE2_BETA = _Lazy("tables", "muon", "ge2-beta-charge.npz")    # was ge2-charge-beta-20261010/beta-charge.npz
-PREVIEW_ATLAS = _Lazy("tables", "muon", "preview-atlas.npz")  # was positive-map-20261009/atlas-seed81-fine.npz
+Q1_BETA = _Lazy("tables", "muon", "first-beta", "first-beta-charge.npz")  # was first-charge-beta-20261010/first-beta-charge.npz
+GE2_BETA = _Lazy("tables", "muon", "ge2-beta", "beta-charge.npz")  # was ge2-charge-beta-20261010/beta-charge.npz
+# the positive-fluence atlas of tools/tables/build_positive_fluence.py
+PREVIEW_ATLAS = _Lazy("tables", "muon", "preview-proposal.npz")  # was positive-map-20261009/atlas-seed81-fine.npz
 MODEL = _Lazy("model", "bgvd-model.npz")
 FIRST_ENTRY = _Lazy("tables", "first-entry")    # first-entry tables of the order-1 kernel
 ELECTRON_100GEV = _Lazy("events", "geant4-electron-100GeV.h5")

@@ -287,3 +287,21 @@ def test_charge_scales_linearly_with_c0_and_is_zero_for_an_empty_source():
     assert atlas.query_charge(rho_m=3., orientation=look, u_low_m=1., u_high_m=1.) == 0.
     with pytest.raises(ValueError, match='radius outside'):
         atlas.query_charge(rho_m=3., orientation=look, u_low_m=-3., u_high_m=3., coefficient0_per_m=-1.)
+
+
+def test_aligned_times_before_a_positive_first_y_are_refused_as_the_query_edges_are():
+    # causal atlas whose time axis starts at y = 0.5 ns/m: the light between y = 0 and 0.5 is not stored
+    from dataclasses import replace
+    from lighthit.muon.track_first_atlas import example_atlas
+    toy = example_atlas()
+    atlas = replace(toy, time_over_rho_edges=toy.time_over_rho_edges + 0.5,
+                    metadata={"beta": 1.0, "speed_m_per_ns": 0.3, "causal_zero_before_tau0": True})
+    look = np.array([0., 0., 1.])
+    # y = [0.6, 1.5, 2.3] lies inside; T_0 = 1.2 ns aligns it at r = 2 m by 1.2 (1/3 - 1/2) = -0.2 to y = 0.4
+    tau_edges = np.array([1.8, 4.5, 6.9])
+    with pytest.raises(ValueError, match="aligned time edges"):
+        atlas.query(3., look, -3., 3., tau_edges, radial_time_origin_ns=1.2)
+    many = atlas.query_many(np.array([3.]), look[None], -3., 3., tau_edges, 0., radial_time_origin_ns=1.2)
+    assert not many.ok[0] and not many.bins_pe.any()
+    # without the radial shift the edges stay inside and are answered
+    assert atlas.query_many(np.array([3.]), look[None], -3., 3., tau_edges, 0.).ok[0]

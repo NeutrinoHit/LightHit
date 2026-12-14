@@ -1046,11 +1046,15 @@ class TrackFirstQueries:
     def _check_aligned_time_edges(self, aligned_y: np.ndarray) -> None:
         r"""The aligned times :math:`y + T_0(1/\rho - 1/r_j)` must end inside the atlas.
 
-        Before the first :math:`y` they may start only for a causal atlas.
+        Before the first :math:`y` they may start only where the query edges
+        may (:meth:`_checked_time_edges`): a causal atlas whose first :math:`y`
+        is :math:`\le 0`. Above 0 the light between :math:`\tau = 0` and the
+        first :math:`y` is not stored, and :math:`C(y_0)` would drop it silently.
         """
+        first_y = self.time_over_rho_edges[0]
         if aligned_y[-1] > self.time_over_rho_edges[-1]:
             raise ValueError("aligned time edges outside atlas")
-        if aligned_y[0] < self.time_over_rho_edges[0] and not self._causal():
+        if aligned_y[0] < first_y and not (self._causal() and first_y <= 0):
             raise ValueError("aligned time edges outside atlas")
 
     def _prepared_pieces(self, *, rho_m: np.ndarray, orientation: np.ndarray, u_low_m: np.ndarray,

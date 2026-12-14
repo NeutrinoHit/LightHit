@@ -232,3 +232,24 @@ def test_receivers_need_finite_geometry_and_unit_looks(look, position):
     with pytest.raises(ValueError, match="unit propagation looks"):
         check_receivers(np.full((1, 3), position), np.array([look]), np.zeros(1), np.ones(4))
     check_receivers(np.zeros((1, 3)), np.array([[0., 0., 1. + 1e-13]]), np.zeros(1), np.ones(4))
+
+
+@pytest.mark.parametrize("fuse_bands", [True, False])
+def test_unit_tolerances_sum_to_at_most_the_batch_tolerance(fuse_bands):
+    # the example of spectral_units: 300 elements emit on all 32 nodes, 100 slow ones on 14
+    from lighthit import prompt
+    from lighthit.examples.glass_tables import example_glass_kernel
+    from lighthit.prompt_units import spectral_units
+    kernel = example_glass_kernel([[3.0, 0.0, 0.0], [0.0, 25.0, -10.0]])
+    shower = lh.SyntheticShower.gaussian(lh.SourcePose([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], 0.0),
+                                         charged_track_length_m=5.0, elements=400, seed=5)
+    beta = np.where(np.arange(400) % 4 == 0, 0.745, shower.elements.beta)
+    elements = replace(shower.elements, cone_model="spectral", beta=beta)
+    settings = PromptConfig(fuse_bands=fuse_bands, batch_charge_tolerance_pe=0.32)
+    tables = prompt.spectral_tables(kernel)
+    oms = prompt.PromptOMs.of(kernel, np.zeros(2))
+    prepared = prompt.prepare_source(kernel, elements, settings, tables=tables, positions_m=oms.positions_m)
+    units = spectral_units(prepared, settings, tables=tables).units
+    total_pe = sum(unit.config.batch_charge_tolerance_pe for unit in units)
+    # the selection of screen_units adds a single eps for all units together
+    assert total_pe <= 0.32 + 1e-15

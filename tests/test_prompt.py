@@ -334,3 +334,38 @@ def test_near_threshold_is_off_without_tolerance_or_threshold():
     assert not near_threshold(charge, replace(oms, threshold_pe=5.0), PromptConfig())
     assert not near_threshold(charge, replace(oms, threshold_pe=0.0), tolerance)
     assert not near_threshold(charge, replace(oms, threshold_pe=6.0), tolerance)
+
+
+@pytest.mark.parametrize("threshold_pe", [0.01, 0.1])
+def test_frozen_screen_without_extra_charge_leaves_no_active_om_at_the_screen(threshold_pe):
+    # an OM left at the screen has q_0 + m max(q~_1, 0) < T with m >= 1, so q_0 + q~_1 < T:
+    # it cannot be active, and the check of step 7 is not needed without selection_extra_charge
+    from lighthit.examples.glass_tables import example_glass_kernel
+    from lighthit.prompt import transport_prompt
+    from lighthit.receiver_segment import FULL_LEVEL
+    example = example_glass_kernel([[3., 0., 0.], [0., 25., -10.], [0., 12., -4.], [6., 6., 6.],
+                                    [-8., 2., 15.], [2., -18., 3.]])
+    kernel = lh.TransportKernel(medium=example.medium, detector=example.detector,
+                                config=replace(example.config, threshold_pe=threshold_pe))
+    shower = lh.SyntheticShower.gaussian(lh.SourcePose([0., 0., 0.], [0., 0., 1.], 0.),
+                                         charged_track_length_m=5., elements=400, seed=5)
+    response = transport_prompt(kernel, shower, PromptConfig())
+    level = np.asarray(response.metadata["order1_level"])
+    assert np.any(level < FULL_LEVEL)  # the screen left some OMs
+    assert np.all(level[response.active] == FULL_LEVEL)
+
+
+@pytest.mark.parametrize("sine", [1e-6, 1e-11, 1e-13, 2e-14])
+def test_pencil_aimed_almost_away_matches_the_backward_limit(sine):
+    # at theta = pi every scattering turns the photon back: chi = pi, rho = r + l, S = r + 2 l
+    from scipy.integrate import quad
+    from lighthit.single import hg_phase
+    medium = Medium(absorption_per_m=0.02, scattering_per_m=0.03, g=0.9, group_index=1.36)
+    r = 5.0
+    backward = (medium.scattering_per_m * float(hg_phase(-1.0, medium.g))
+                * quad(lambda l: np.exp(-medium.extinction_per_m * (r + 2 * l)) / (r + l) ** 2,
+                       0, np.inf, epsrel=1e-12)[0])
+    theta = np.pi - np.arcsin(sine)
+    charge, bins = pencil_order1_bins(r, theta, 0.0, 1.0, medium, [4 * np.pi], [0.0, 1e5])
+    assert charge == pytest.approx(backward, rel=1e-8)
+    assert bins[0] == pytest.approx(charge, rel=1e-8)

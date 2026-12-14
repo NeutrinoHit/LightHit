@@ -439,10 +439,12 @@ def _cherenkov_track_marker(track: object) -> AxisMarker:
     ``direction``; the centre is ``start_m`` + :math:`(L/2)\hat{\mathbf{d}}`,
     the half-length :math:`h = L/2`. The head moves at :math:`\beta c`:
     :math:`t(s) = t_0 + (s + h)/(\beta c)` at ``track_samples`` points
-    :math:`s\in[-h, h]`, with equal weights.
+    :math:`s\in[-h, h]`, with equal weights. The unit direction is a new
+    array: ``np.asarray`` returns the caller's own float64 array, which an
+    in-place division would rescale.
     """
     direction = np.asarray(track.direction, float)
-    direction /= np.linalg.norm(direction)
+    direction = direction / np.linalg.norm(direction)
     half_m = float(track.length_m) / 2
     along_m = np.linspace(-half_m, half_m, DISPLAY.track_samples)
     timing = AxialTiming(
@@ -734,7 +736,8 @@ def _project_component_light(component: object, vertex_m: np.ndarray,
     :math:`s_i = (\mathbf{x}_i - \mathbf{x}_{\rm v})\cdot\hat{\mathbf{a}}`. A
     muon track spans :math:`[0, \max s]` over the chord ends of its primary's
     steps. A shower spans the weighted light quantiles
-    :math:`[\max(s_{0.005}, 0), s_{0.995}]`.
+    :math:`[\max(s_{0.005}, 0), s_{0.995}]`. A component without light gives
+    None, since its light profile :math:`W_b` cannot be normalised.
     """
     elements = getattr(component.source, "elements", component.source)
     if component.kind == "muon":
@@ -744,6 +747,8 @@ def _project_component_light(component: object, vertex_m: np.ndarray,
         chords = _track_chords(elements, selected)
         along_m = (chords.midpoints_m() - vertex_m) @ axis
         weights = np.asarray(elements.coefficient0, float)[selected]
+        if not _has_light(weights):
+            return None
         high_m = float(np.max(chords.endpoint_projections_m(vertex_m, axis)))
         return _ProjectedLight(along_m=along_m, weights=weights, low_m=0.0, high_m=high_m)
     along_m = (np.asarray(elements.midpoints_m, float) - vertex_m) @ axis

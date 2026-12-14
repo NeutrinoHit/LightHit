@@ -269,8 +269,6 @@ def test_margin_is_ceil_of_the_flight_gap_over_the_bin_width_plus_one_bin():
     assert with_early.margin_bins == int(np.ceil((reach_ns + 10.0) / plan.bin_width_ns)) + 1
 
 
-@pytest.mark.xfail(strict=True, reason="suspected bug: the margin uses the nearest vertex, while "
-                   "P - E is bounded at the vertex that minimises t_v + d/c")
 def test_margin_covers_the_light_front_for_different_vertex_times():
     from lighthit.constants import C_VACUUM_M_PER_NS
     from lighthit.direct_ring import example_kernel

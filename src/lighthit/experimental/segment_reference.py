@@ -352,7 +352,9 @@ class SegmentGeometry:
         free of an interior near-ray peak. With receiver coordinates
         (along, impact) relative to the track, the cone requires
         (along - a) / impact = mu / sin(theta_C). This gives the emission
-        distance a, and the transverse displacement fixes the azimuth.
+        distance a, and the transverse displacement fixes the azimuth. A
+        closed cone (``beta * phase_index <= 1``) reaches no receiver, so its
+        root is ``-inf``, without dividing by ``sin(theta_C) = 0``.
 
         >>> segment = SegmentGeometry((0., 0., 0.), (0., 0., 1.), 2., 1., 2., 1.)
         >>> tuple(map(float, segment.ballistic_root([0., 0., 1.])))
@@ -366,6 +368,8 @@ class SegmentGeometry:
         mu = self.cone_cosine
         sine = np.sqrt(max(1 - mu * mu, 0.0))
         azimuth = float(np.arctan2(across @ e2, across @ e1)) if impact > 0 else 0.0
+        if sine == 0.0:
+            return -np.inf, azimuth
         return along - impact * mu / sine, azimuth
 
 
@@ -502,6 +506,11 @@ def segment_first_order(omega: ArrayLike, segment: _ConeSegment, detector_m: Arr
     The emission measure in polar coordinates is rho d(rho) d(psi) divided
     by 2π times the length used to rescale azimuth.
 
+    A closed cone (``beta * phase_index <= 1``) emits no Cherenkov light, so
+    its spectrum is zero; neither rule is evaluated, since the cone
+    directions of :meth:`SegmentGeometry.cone_directions` are not unit
+    vectors there and the polar rule would divide by ``sin(theta_C) = 0``.
+
     >>> segment = SegmentGeometry((0., 0., 0.), (0., 0., 1.), 2., 1., 2., 1.)
     >>> spectrum = segment_first_order(omega=0., segment=segment, detector_m=[1., 0., -1.],
     ...                                medium=Medium(1., 0., g=0., group_index=1.), product_rule=True,
@@ -514,6 +523,8 @@ def segment_first_order(omega: ArrayLike, segment: _ConeSegment, detector_m: Arr
     det = np.asarray(detector_m, float)
     x0 = np.asarray(geometry.start_m, float)
     u = np.asarray(geometry.direction, float)
+    if geometry.beta * geometry.phase_index <= 1:
+        return np.zeros(len(w), complex)
     root, azimuth = geometry.ballistic_root(det)
 
     def contribution(nodes):
