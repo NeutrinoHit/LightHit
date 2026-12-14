@@ -207,3 +207,24 @@ def test_cone_intersection_is_unsupported_by_far_bound_instead_of_pruned():
     bound,meta=first_scattering_segment_bounds(kernel,source,np.array([30.,0.,0.]))
     assert np.isinf(bound[0])
     assert meta['unsupported_pieces']==1
+
+
+def test_piece_geometry_beside_the_middle_and_beyond_the_end():
+    """z_+ and z_- from the projection, r_min the distance to the nearest point of the piece."""
+    from types import SimpleNamespace
+    from lighthit.muon.track_first_bounds import piece_geometry
+    piece=SimpleNamespace(start_m=np.zeros((2,3)),direction=np.tile([0.,0.,1.],(2,1)),length_m=np.array([4.,4.]))
+    beside=piece_geometry(piece,np.array([3.,0.,2.]))
+    assert beside.z_plus_m[0]==2. and beside.z_minus_m[0]==-2. and beside.r_min_m[0]==3.
+    beyond=piece_geometry(piece,np.array([3.,0.,8.]))
+    np.testing.assert_allclose(beyond.r_min_m,np.hypot(3.,4.))
+    np.testing.assert_allclose(beyond.theta_minus,np.arctan2(3.,8.))
+
+
+def test_ray_response_limits():
+    """A node that does not emit gives 0, the cone through the glass gives inf."""
+    from lighthit.muon.track_first_bounds import ConeSeparation,ray_response
+    tables=dict(mus=np.array([.01]),mut=np.array([.05]))
+    separation=ConeSeparation(emitting=np.array([[False],[True],[True]]),delta=np.array([[.5],[0.],[.5]]))
+    response=ray_response(separation,glass_distance_m=np.array([10.,10.,10.]),tables=tables,g=.9)
+    assert response[0,0]==0. and np.isinf(response[1,0]) and 0.<response[2,0]<np.inf

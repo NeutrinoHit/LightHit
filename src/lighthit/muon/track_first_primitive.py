@@ -10,7 +10,8 @@ position, and its time bins a difference of two time CDFs. This module
 builds such a *row* with the direct order-1 integral
 (:mod:`lighthit.muon.muon_integral`) once per source cell and queries it for
 any piece. The atlas of :mod:`lighthit.muon.track_first_atlas` holds rows
-for many :math:`\rho` and ten looks.
+for many :math:`\rho` and the looks of
+:func:`lighthit.muon.track_first_atlas.orientation_nodes`.
 
 Notation
 --------
@@ -19,12 +20,19 @@ symbol                     name in the code                     unit
 =========================  ===================================  ==========
 :math:`\rho`               distance of the OM centre from the   m
                            line of the track (``rho_m``)
-:math:`\hat n`             look of the OM in the frame          1
+:math:`\hat n`             look of the OM, the direction of     1
+                           its photocathode, in the frame
                            :math:`(\hat e_\rho, \hat e_\perp,
                            \hat e_z)` of the track
+                           (``orientations``)
 :math:`v`                  emission clock speed                 m/ns
                            (``speed_m_per_ns``)
-:math:`\beta`              velocity of the cone                 1
+:math:`\beta`              velocity of the cone (``beta``)      1
+:math:`c_0,\ c_2`          coefficients of the yield per        1/m, 1/m
+                           length, :math:`\propto c_0 + c_2/n^2`
+                           (``coefficient0``, ``coefficient2``)
+:math:`\ell`               length of a source cell              m
+:math:`\epsilon`           double precision, 2.2e-16            1
 :math:`u`                  position of the emitter before the   m
                            OM along the track: the emitter is
                            at :math:`(0, 0, -u)`, the OM at
@@ -49,17 +57,26 @@ Method
 1. **Cells** (:func:`build_track_first_rows`): the source cell
    :math:`[u_k, u_{k+1}]` is one element from :math:`(0, 0, -u_{k+1})`
    along :math:`+\hat z`, of length :math:`\ell = u_{k+1} - u_k`, with
-   :math:`c_0 = \ell` (one per metre), :math:`c_2 = -\ell/\beta^2`, emitting
+   :math:`c_0 = \ell` (one per metre), :math:`c_2 = -\ell/\beta^2` (the
+   Frank-Tamm yield per length :math:`c_0 + c_2/n^2 = \ell(1 - 1/(\beta^2
+   n^2))`, see :class:`lighthit.sources.SpectralLightElements`), emitting
    from :math:`-u_{k+1}/v` to :math:`-u_k/v`. Its order 1 at OMs at
    :math:`(\rho, 0, 0)` with the looks :math:`\hat n` is
    :func:`lighthit.muon.muon_integral.order1_integrals` on the spectral rule
    of :func:`lighthit.muon.optics_contract.primary_spectral_quadrature`,
    with the bins :math:`\tau_m` and the clock origin 0: :math:`q_k` and
    :math:`b_{km}`. For :math:`v` above every group speed :math:`c/n_g` no
-   photon arrives before :math:`\tau = 0`: the arrival time
+   photon arrives before :math:`\tau = 0`: the arrival time at the OM centre
    :math:`-u/v + \sqrt{\rho^2 + u^2}\,n_g/c` has the minimum
    :math:`\rho\sqrt{n_g^2/c^2 - 1/v^2} > 0`. So :math:`\tau_0 \le 0` holds
-   the whole CDF.
+   the whole CDF. The light is counted at the glass sphere of radius
+   :math:`R`, where the earliest arrival is
+   :math:`\rho\sqrt{n_g^2/c^2 - 1/v^2} - R n_g/c`; it is negative when
+   :math:`\rho` is close to :math:`R`, and the light before
+   :math:`\tau_0` then stays in :math:`q_k - \sum_m b_{km}`, as below.
+   :math:`v` and :math:`\beta` are separate inputs: :math:`\beta` sets the
+   cone through :math:`c_2`, :math:`v` sets the clock; :math:`v = \beta c` for
+   a physical muon.
 2. **Prefixes** (:class:`TrackFirstPrimitive`):
 
    .. math::
@@ -107,7 +124,9 @@ if TYPE_CHECKING:
     from ..prompt import PromptConfig
     from ..transport import TransportKernel
 
-__all__ = ["RowQuery", "TrackFirstPrimitive", "cell_element", "build_track_first_rows", "unit_looks",
+__all__ = ["RowQuery", "TrackFirstPrimitive", "RowParameters", "CellIntegrals", "RoundoffClip", "cell_element",
+           "build_track_first_rows", "check_row_parameters", "check_row_grid", "kernel_at_row", "check_workers",
+           "prepare_shared_tables", "cell_integrals", "clip_negative_roundoff", "row_metadata", "unit_looks",
            "NEGATIVE_ROUNDOFF_ULPS", "WINDOW_CHARGE_RTOL", "WINDOW_CHARGE_ATOL_PE", "UNIT_LOOK_RTOL",
            "UNIT_LOOK_ATOL"]
 
@@ -224,30 +243,32 @@ class TrackFirstPrimitive:
     cdf_right: np.ndarray = field(init=False, repr=False)
 
     def __post_init__(self) -> None:
-        u = np.asarray(self.u_edges_m, float)
-        t = np.asarray(self.tau_edges_ns, float)
-        q = np.asarray(self.charge_cells, float)
-        b = np.asarray(self.bins_cells, float)
-        if (u.ndim != 1 or t.ndim != 1 or len(u) < 2 or len(t) < 2
-                or not np.isfinite(u).all() or not np.isfinite(t).all()
-                or np.any(np.diff(u) <= 0) or np.any(np.diff(t) <= 0)):
+        u_edges_m = np.asarray(self.u_edges_m, float)
+        tau_edges_ns = np.asarray(self.tau_edges_ns, float)
+        charge_cells = np.asarray(self.charge_cells, float)
+        bins_cells = np.asarray(self.bins_cells, float)
+        if (u_edges_m.ndim != 1 or tau_edges_ns.ndim != 1 or len(u_edges_m) < 2 or len(tau_edges_ns) < 2
+                or not np.isfinite(u_edges_m).all() or not np.isfinite(tau_edges_ns).all()
+                or np.any(np.diff(u_edges_m) <= 0) or np.any(np.diff(tau_edges_ns) <= 0)):
             raise ValueError("strictly increasing finite source/time edges required")
-        if (q.shape != (len(u) - 1,) or b.shape != (len(u) - 1, len(t) - 1)
-                or not np.isfinite(q).all() or not np.isfinite(b).all()
-                or np.any(q < 0) or np.any(b < 0)):
+        if (charge_cells.shape != (len(u_edges_m) - 1,)
+                or bins_cells.shape != (len(u_edges_m) - 1, len(tau_edges_ns) - 1)
+                or not np.isfinite(charge_cells).all() or not np.isfinite(bins_cells).all()
+                or np.any(charge_cells < 0) or np.any(bins_cells < 0)):
             raise ValueError("nonnegative finite cell charge and time bins required")
         if not np.isfinite(self.speed_m_per_ns) or self.speed_m_per_ns <= 0:
             raise ValueError("positive finite emission speed required")
-        if np.any(b.sum(axis=1) > q * (1 + WINDOW_CHARGE_RTOL) + WINDOW_CHARGE_ATOL_PE):
+        if np.any(bins_cells.sum(axis=1) > charge_cells * (1 + WINDOW_CHARGE_RTOL) + WINDOW_CHARGE_ATOL_PE):
             raise ValueError("time window charge exceeds all-time charge")
         # C(u_k, tau_m) from the left and from the right, Q_L and Q_R
-        cdf = np.pad(np.cumsum(b, axis=1), ((0, 0), (1, 0)))
-        left = np.pad(np.cumsum(cdf, axis=0), ((1, 0), (0, 0)))
-        right = np.pad(np.cumsum(cdf[::-1], axis=0)[::-1], ((0, 1), (0, 0)))
-        charge_left = np.r_[0., np.cumsum(q)]
-        charge_right = np.r_[np.cumsum(q[::-1])[::-1], 0.]
-        for name, value in dict(u_edges_m=u.copy(), tau_edges_ns=t.copy(), charge_cells=q.copy(),
-                                bins_cells=b.copy(), cdf_left=left, cdf_right=right,
+        cdf_cells = np.pad(np.cumsum(bins_cells, axis=1), ((0, 0), (1, 0)))
+        cdf_left = np.pad(np.cumsum(cdf_cells, axis=0), ((1, 0), (0, 0)))
+        cdf_right = np.pad(np.cumsum(cdf_cells[::-1], axis=0)[::-1], ((0, 1), (0, 0)))
+        charge_left = np.r_[0., np.cumsum(charge_cells)]
+        charge_right = np.r_[np.cumsum(charge_cells[::-1])[::-1], 0.]
+        for name, value in dict(u_edges_m=u_edges_m.copy(), tau_edges_ns=tau_edges_ns.copy(),
+                                charge_cells=charge_cells.copy(), bins_cells=bins_cells.copy(),
+                                cdf_left=cdf_left, cdf_right=cdf_right,
                                 charge_left=charge_left, charge_right=charge_right).items():
             value.setflags(write=False)
             object.__setattr__(self, name, value)
@@ -278,20 +299,26 @@ class TrackFirstPrimitive:
         RowQuery(charge_pe=1.5, bins_pe=array([1.25, 0.25]))
         """
         low, high = float(u_low_m), float(u_high_m)
-        t = np.asarray(tau_edges_ns, float)
+        query_tau_ns = np.asarray(tau_edges_ns, float)
         density = float(coefficient0_per_m)
+        self._check_query(low=low, high=high, density=density, query_tau_ns=query_tau_ns)
+        # q = Q_L(u_2) - Q_L(u_1) or Q_R(u_1) - Q_R(u_2)
+        charge = self._interval(low=low, high=high, left=self.charge_left, right=self.charge_right)
+        # the same difference of C, read at the query edges by linear interpolation in tau
+        cdf = self._interval(low=low, high=high, left=self.cdf_left, right=self.cdf_right)
+        bins = np.diff(np.interp(query_tau_ns, self.tau_edges_ns, cdf))
+        # only roundoff is clipped: the cells were checked on construction
+        return RowQuery(charge_pe=float(max(charge, 0.) * density), bins_pe=np.maximum(bins, 0.) * density)
+
+    def _check_query(self, *, low: float, high: float, density: float, query_tau_ns: np.ndarray) -> None:
+        """Reject a source interval or time edges outside the row, and an invalid density."""
         if (not np.isfinite([low, high, density]).all() or density < 0 or high < low
                 or low < self.u_edges_m[0] or high > self.u_edges_m[-1]):
             raise ValueError("source interval outside row or invalid density")
-        if (t.ndim != 1 or len(t) < 2 or not np.isfinite(t).all()
-                or np.any(np.diff(t) <= 0) or t[0] < self.tau_edges_ns[0]
-                or t[-1] > self.tau_edges_ns[-1]):
+        if (query_tau_ns.ndim != 1 or len(query_tau_ns) < 2 or not np.isfinite(query_tau_ns).all()
+                or np.any(np.diff(query_tau_ns) <= 0) or query_tau_ns[0] < self.tau_edges_ns[0]
+                or query_tau_ns[-1] > self.tau_edges_ns[-1]):
             raise ValueError("time edges outside row or not strictly increasing")
-        q = self._interval(low=low, high=high, left=self.charge_left, right=self.charge_right)
-        cdf = self._interval(low=low, high=high, left=self.cdf_left, right=self.cdf_right)
-        bins = np.diff(np.interp(t, self.tau_edges_ns, cdf))
-        # only roundoff is clipped: the cells were checked on construction
-        return RowQuery(charge_pe=float(max(q, 0.) * density), bins_pe=np.maximum(bins, 0.) * density)
 
     def segment(self, z_receiver_from_start_m: float, length_m: float, start_ns: float,
                 absolute_edges_ns: np.ndarray, *, coefficient0_per_m: float = 1.) -> RowQuery:
@@ -333,17 +360,18 @@ class TrackFirstPrimitive:
 
     def _interval(self, low: float, high: float, left: np.ndarray, right: np.ndarray) -> np.ndarray:
         """Difference of the left or the right prefixes over [low, high] (step 3)."""
-        def at(x: float, prefix: np.ndarray) -> np.ndarray:
-            """A prefix table at ``x``, linear in u inside a cell."""
-            i = np.searchsorted(self.u_edges_m, x, side="right") - 1
-            i = np.clip(i, 0, len(self.u_edges_m) - 2)
-            w = (x - self.u_edges_m[i]) / (self.u_edges_m[i + 1] - self.u_edges_m[i])
-            return (1 - w) * prefix[i] + w * prefix[i + 1]
+        def at(u_m: float, prefix: np.ndarray) -> np.ndarray:
+            """A prefix table at ``u_m``, linear in u inside a cell."""
+            cell = np.searchsorted(self.u_edges_m, u_m, side="right") - 1
+            cell = np.clip(cell, 0, len(self.u_edges_m) - 2)
+            weight = (u_m - self.u_edges_m[cell]) / (self.u_edges_m[cell + 1] - self.u_edges_m[cell])
+            return (1 - weight) * prefix[cell] + weight * prefix[cell + 1]
         # the pair of smaller magnitudes cancels less; no accuracy is
         # certified for very weak intervals
-        l0, l1 = at(low, left), at(high, left)
-        r0, r1 = at(low, right), at(high, right)
-        return np.where(abs(l0) + abs(l1) <= abs(r0) + abs(r1), l1 - l0, r0 - r1)
+        left_low, left_high = at(low, left), at(high, left)
+        right_low, right_high = at(low, right), at(high, right)
+        return np.where(abs(left_low) + abs(left_high) <= abs(right_low) + abs(right_high),
+                        left_high - left_low, right_low - right_high)
 
 
 def cell_element(u_low_m: float, u_high_m: float, *, beta: float, speed_m_per_ns: float
@@ -383,12 +411,380 @@ def cell_element(u_low_m: float, u_high_m: float, *, beta: float, speed_m_per_ns
                                  uid=np.array([0]), cone_model="spectral")
 
 
+
+
+@dataclass(frozen=True)
+class RowParameters:
+    r"""The checked inputs of one row (step 1).
+
+    Attributes
+    ----------
+    rho_m : float
+        :math:`\rho > 0`, m.
+    beta : float
+        :math:`0 < \beta \le 1`.
+    speed_m_per_ns : float
+        :math:`v > 0`, m/ns.
+    orientations : (P, 3) array
+        Unit looks :math:`\hat n`.
+    """
+    rho_m: float
+    beta: float
+    speed_m_per_ns: float
+    orientations: np.ndarray
+
+
+@dataclass(frozen=True)
+class CellIntegrals:
+    r"""Order 1 of every source cell at every look, and what the loop cost (step 1).
+
+    Attributes
+    ----------
+    charge_pe : (K, P) array
+        :math:`q_k` at each look, pe.
+    bins_pe : (K, P, M) array
+        :math:`b_{km}` at each look, pe; negative only by roundoff, before
+        :func:`clip_negative_roundoff`.
+    workers : int
+        Threads used.
+    wall_s, cpu_s : float
+        Wall and CPU time of the loop over the cells, s.
+    """
+    charge_pe: np.ndarray
+    bins_pe: np.ndarray
+    workers: int
+    wall_s: float
+    cpu_s: float
+
+
+@dataclass(frozen=True)
+class RoundoffClip:
+    r"""The bins with their negative roundoff set to zero (step 1).
+
+    Attributes
+    ----------
+    bins_pe : (K, P, M) array
+        :math:`b_{km} \ge 0`, pe.
+    mass_removed_pe : float
+        :math:`-\sum \min(b_{km}, 0)`, pe.
+    bins_clipped : int
+        Number of bins that were negative.
+    """
+    bins_pe: np.ndarray
+    mass_removed_pe: float
+    bins_clipped: int
+
+
+def check_row_parameters(*, rho_m: float, beta: float, speed_m_per_ns: float,
+                         orientations: np.ndarray) -> RowParameters:
+    r"""Check :math:`\rho > 0`, :math:`0 < \beta \le 1`, :math:`v > 0` and unit looks (step 1).
+
+    Parameters
+    ----------
+    rho_m, beta, speed_m_per_ns : float
+        :math:`\rho`, :math:`\beta`, :math:`v`.
+    orientations : (P, 3) array_like
+        Looks :math:`\hat n`.
+
+    Returns
+    -------
+    RowParameters
+
+    Example
+    -------
+    >>> check_row_parameters(rho_m=3.0, beta=1.0, speed_m_per_ns=0.3, orientations=[[0.0, 0.0, 1.0]]).rho_m
+    3.0
+    >>> check_row_parameters(rho_m=3.0, beta=1.5, speed_m_per_ns=0.3, orientations=[[0.0, 0.0, 1.0]])
+    Traceback (most recent call last):
+    ...
+    ValueError: valid rho, beta, speed and unit OM orientation required
+    """
+    rho, beta, speed = map(float, (rho_m, beta, speed_m_per_ns))
+    directions = np.asarray(orientations, float)
+    if (not np.isfinite([rho, beta, speed]).all() or rho <= 0 or not 0 < beta <= 1 or speed <= 0
+            or directions.ndim != 2 or directions.shape[1] != 3 or not len(directions)
+            or not np.isfinite(directions).all()
+            or not np.all(unit_looks(directions))):
+        raise ValueError("valid rho, beta, speed and unit OM orientation required")
+    return RowParameters(rho_m=rho, beta=beta, speed_m_per_ns=speed, orientations=directions)
+
+
+def check_row_grid(kernel: TransportKernel, *, u_edges_m: np.ndarray, tau_edges_ns: np.ndarray,
+                   speed_m_per_ns: float) -> None:
+    r"""Check the edges, :math:`\tau_0 \le 0` and :math:`v > c/n_g` before the expensive cells (step 1).
+
+    No photon arrives before :math:`\tau = 0` only when the emission clock is
+    slower than light in the medium, :math:`v > c/n_g` for every group index
+    :math:`n_g`; the builder needs that and :math:`\tau_0 \le 0` to anchor
+    its CDF.
+
+    Parameters
+    ----------
+    kernel : lighthit.transport.TransportKernel
+        Its medium gives the group indices.
+    u_edges_m, tau_edges_ns : (K + 1,), (M + 1,) arrays
+        :math:`u_k` (m) and :math:`\tau_m` (ns).
+    speed_m_per_ns : float
+        :math:`v`, m/ns.
+
+    Example
+    -------
+    >>> from lighthit.examples.glass_tables import example_glass_kernel
+    >>> kernel = example_glass_kernel([[3.2, 0.0, 0.0]])
+    >>> check_row_grid(kernel, u_edges_m=np.array([3.0, 3.4]), tau_edges_ns=np.array([0.0, 4.0]),
+    ...                speed_m_per_ns=0.1)
+    Traceback (most recent call last):
+    ...
+    ValueError: emission speed must exceed every photon group velocity
+    """
+    # the constructor checks the edges
+    TrackFirstPrimitive(u_edges_m=u_edges_m, tau_edges_ns=tau_edges_ns, charge_cells=np.zeros(len(u_edges_m) - 1),
+                        bins_cells=np.zeros((len(u_edges_m) - 1, len(tau_edges_ns) - 1)),
+                        speed_m_per_ns=speed_m_per_ns, metadata={})
+    if tau_edges_ns[0] > 0:
+        raise ValueError("builder needs tau start <=0 to anchor its arrival CDF")
+    # no photon before tau = 0 needs v above every group speed c/n_g
+    fastest_photon_m_per_ns = C_VACUUM_M_PER_NS / kernel.medium.group_index.min()
+    if speed_m_per_ns <= fastest_photon_m_per_ns:
+        raise ValueError("emission speed must exceed every photon group velocity")
+
+
+def kernel_at_row(kernel: TransportKernel, *, rho_m: float, orientations: np.ndarray, tau_edges_ns: np.ndarray,
+                  spectral_order: int) -> TransportKernel:
+    r"""A copy of ``kernel`` with the OMs at :math:`(\rho, 0, 0)` looking along ``orientations`` (step 1).
+
+    The copy counts light in the bins :math:`\tau_m` and uses the spectral
+    rule of the primary muon.
+
+    Parameters
+    ----------
+    kernel : lighthit.transport.TransportKernel
+        Medium, OM response and glass tables.
+    rho_m : float
+        :math:`\rho`, m.
+    orientations : (P, 3) array
+        Looks :math:`\hat n`.
+    tau_edges_ns : (M + 1,) array
+        :math:`\tau_m`, ns.
+    spectral_order : int
+        :math:`p` of :func:`lighthit.muon.optics_contract.primary_spectral_quadrature`.
+
+    Returns
+    -------
+    lighthit.transport.TransportKernel
+        The original kernel is not changed.
+
+    Example
+    -------
+    >>> from lighthit.examples.glass_tables import example_glass_kernel
+    >>> kernel = example_glass_kernel([[3.2, 0.0, 0.0]])
+    >>> kernel.detector.spectral_efficiency.wavelength_knots_nm = np.empty(0)
+    >>> local = kernel_at_row(kernel, rho_m=5.0, orientations=np.array([[0.0, 0.0, 1.0], [1.0, 0.0, 0.0]]),
+    ...                       tau_edges_ns=np.array([0.0, 4.0]), spectral_order=PRIMARY_SPECTRAL_ORDER)
+    >>> local.detector.positions_m.tolist()
+    [[5.0, 0.0, 0.0], [5.0, 0.0, 0.0]]
+    """
+    from ..receiver import SphereSurface
+    from .optics_contract import primary_spectral_quadrature
+    count = len(orientations)
+    local = copy(kernel)
+    detector = kernel.detector
+    local.detector = replace(
+        detector, positions_m=np.tile([rho_m, 0., 0.], (count, 1)), orientations=orientations,
+        effective_area_m2=np.repeat(detector.effective_area_m2[:1], count),
+        receiver_surface=SphereSurface(kernel.receiver_contract()["radius_m"]),
+        identifiers={key: np.repeat(value[:1], count, axis=0) for key, value in detector.identifiers.items()})
+    local.config = replace(kernel.config, relative_time_edges_ns=tau_edges_ns)
+    local.wavelength = primary_spectral_quadrature(kernel.medium, detector, order=spectral_order,
+                                                   wavelength_range_nm=kernel.config.wavelength_range_nm)
+    return local
+
+
+def check_workers(workers: int) -> int:
+    """The worker count as a positive ``int``.
+
+    Parameters
+    ----------
+    workers : int
+        Threads over the cells.
+
+    Returns
+    -------
+    int
+
+    Example
+    -------
+    >>> check_workers(np.int64(2))
+    2
+    >>> check_workers(True)
+    Traceback (most recent call last):
+    ...
+    ValueError: positive integer worker count required
+    """
+    if isinstance(workers, (bool, np.bool_)) or not isinstance(workers, (int, np.integer)) or workers < 1:
+        raise ValueError("positive integer worker count required")
+    return int(workers)
+
+
+def prepare_shared_tables(local: TransportKernel) -> None:
+    """Compute and cache the acceptance and the glass geometry before the threads start.
+
+    The threads over the cells share these tables read-only; building them
+    inside a thread would race.
+
+    Parameters
+    ----------
+    local : lighthit.transport.TransportKernel
+        The kernel of the row, from :func:`kernel_at_row`.
+    """
+    from ..receiver_segment import geometry_for
+    local.acceptance()
+    geometry_for(local)
+
+
+def cell_integrals(local: TransportKernel, *, u_edges_m: np.ndarray, beta: float, speed_m_per_ns: float,
+                   config: PromptConfig, workers: int,
+                   progress: Callable[[int, int], None] | None = None) -> CellIntegrals:
+    r"""Order 1 :math:`q_k` and :math:`b_{km}` of every source cell at every look (step 1).
+
+    Parameters
+    ----------
+    local : lighthit.transport.TransportKernel
+        The kernel of the row, from :func:`kernel_at_row`, with its tables
+        prepared by :func:`prepare_shared_tables`.
+    u_edges_m : (K + 1,) array
+        :math:`u_k`, m.
+    beta, speed_m_per_ns : float
+        :math:`\beta`, :math:`v`.
+    config : lighthit.prompt.PromptConfig
+        Settings of order 1.
+    workers : int
+        Threads; the first cell runs alone first, so the compiled kernels
+        are ready before the threads start.
+    progress : callable, optional
+        Called as ``progress(cells done, cells)``.
+
+    Returns
+    -------
+    CellIntegrals
+    """
+    from .muon_integral import Order1Integrals, order1_integrals
+    count = len(local.detector.orientations)
+    workers = min(workers, len(u_edges_m) - 1)
+    charge, bins = [], []
+    started, cpu = perf_counter(), process_time()
+
+    def cell(bounds: tuple[float, float]) -> Order1Integrals:
+        """q_k and b_km of one cell at every look."""
+        low, high = bounds
+        source = cell_element(low, high, beta=beta, speed_m_per_ns=speed_m_per_ns)
+        return order1_integrals(local, source, time_origin_ns=np.zeros(count), config=config)
+
+    def collect(results) -> None:
+        """Append the cells in their order and report the progress."""
+        for integrals in results:
+            charge.append(integrals.charge_pe)
+            bins.append(integrals.bins_pe)
+            if progress is not None:
+                progress(len(charge), len(u_edges_m) - 1)
+
+    cells = list(zip(u_edges_m[:-1], u_edges_m[1:]))
+    if workers == 1:
+        collect(map(cell, cells))
+    else:
+        collect([cell(cells[0])])
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            collect(pool.map(cell, cells[1:]))
+    return CellIntegrals(charge_pe=np.asarray(charge), bins_pe=np.asarray(bins), workers=workers,
+                         wall_s=perf_counter() - started, cpu_s=process_time() - cpu)
+
+
+def clip_negative_roundoff(charge_pe: np.ndarray, bins_pe: np.ndarray) -> RoundoffClip:
+    r"""Set a negative bin to 0 while it is roundoff, :math:`b_{km} \ge -N\epsilon q_k`, else raise (step 1).
+
+    Here :math:`N` is :data:`NEGATIVE_ROUNDOFF_ULPS`; for :math:`q_k = 0` the
+    scale is the smallest positive normal double.
+
+    Parameters
+    ----------
+    charge_pe : (K, P) array
+        :math:`q_k`, pe.
+    bins_pe : (K, P, M) array
+        :math:`b_{km}`, pe.
+
+    Returns
+    -------
+    RoundoffClip
+
+    Example
+    -------
+    A bin of :math:`-10^{-17}` in a cell of charge 1 is roundoff (:math:`N\epsilon \approx 10^{-13}`):
+
+    >>> clip = clip_negative_roundoff(np.array([[1.0]]), np.array([[[0.5, -1e-17]]]))
+    >>> clip.bins_pe.tolist(), clip.mass_removed_pe, clip.bins_clipped
+    ([[[0.5, 0.0]]], 1e-17, 1)
+    >>> clip_negative_roundoff(np.array([[1.0]]), np.array([[[0.5, -1e-3]]]))
+    Traceback (most recent call last):
+    ...
+    ValueError: direct first-order quadrature has negative bins beyond roundoff: min=-0.001, total negative=0.001, worst relative=-0.001
+    """
+    tiny = np.finfo(float).tiny
+    tolerance = NEGATIVE_ROUNDOFF_ULPS * np.finfo(float).eps * np.maximum(charge_pe[:, :, None], tiny)
+    if np.any(bins_pe < -tolerance):
+        raise ValueError("direct first-order quadrature has negative bins beyond roundoff: "
+                         f"min={bins_pe.min():.6g}, total negative={-np.minimum(bins_pe, 0).sum():.6g}, "
+                         f"worst relative={np.min(bins_pe / np.maximum(charge_pe[:, :, None], tiny)):.6g}")
+    return RoundoffClip(bins_pe=np.maximum(bins_pe, 0.), mass_removed_pe=float(-np.minimum(bins_pe, 0).sum()),
+                        bins_clipped=int(np.count_nonzero(bins_pe < 0)))
+
+
+def row_metadata(kernel: TransportKernel, local: TransportKernel, parameters: RowParameters, integrals: CellIntegrals,
+                 clip: RoundoffClip, *, u_edges_m: np.ndarray, tau_edges_ns: np.ndarray,
+                 spectral_order: int) -> dict:
+    """How the row was built: the record stored with every :class:`TrackFirstPrimitive`.
+
+    Parameters
+    ----------
+    kernel, local : lighthit.transport.TransportKernel
+        The kernel given to the builder and the kernel of the row.
+    parameters : RowParameters
+        The checked inputs.
+    integrals : CellIntegrals
+        The cells, with their timers and worker count.
+    clip : RoundoffClip
+        The roundoff that was set to 0.
+    u_edges_m, tau_edges_ns : arrays
+        Source and time edges.
+    spectral_order : int
+        Order of the spectral rule.
+
+    Returns
+    -------
+    dict
+    """
+    return {
+        **dict(rho_m=parameters.rho_m, beta=parameters.beta, batch_orientations=len(parameters.orientations),
+               spectral_nodes=len(local.wavelength.wavelength_nm), spectral_order=spectral_order,
+               build_wall_s=integrals.wall_s, build_cpu_s=integrals.cpu_s, build_workers=integrals.workers,
+               orientation_specific=True, rho_interpolation=False, truncated_source=False,
+               source_coverage_m=[float(u_edges_m[0]), float(u_edges_m[-1])],
+               time_coverage_ns=[float(tau_edges_ns[0]), float(tau_edges_ns[-1])],
+               source_interpolation="piecewise constant; cumulative linear",
+               time_interpolation="piecewise linear cumulative", certified_accuracy=False),
+        "receiver_contract": kernel.receiver_contract(),
+        "negative_roundoff_mass_removed": clip.mass_removed_pe,
+        "negative_roundoff_bins": clip.bins_clipped}
+
+
 def build_track_first_rows(kernel: TransportKernel, *, rho_m: float, orientations: np.ndarray, beta: float,
                            speed_m_per_ns: float, u_edges_m: np.ndarray, tau_edges_ns: np.ndarray,
                            spectral_order: int = PRIMARY_SPECTRAL_ORDER, prompt_config: PromptConfig | None = None,
                            progress: Callable[[int, int], None] | None = None,
                            workers: int = 1) -> list[TrackFirstPrimitive]:
     r"""Rows of one :math:`\rho` for several looks, from the direct order-1 integral (step 1).
+
+    One element per source cell, the order-1 integral at OMs at
+    :math:`(\rho, 0, 0)`, one row per look.
 
     Parameters
     ----------
@@ -430,7 +826,12 @@ def build_track_first_rows(kernel: TransportKernel, *, rho_m: float, orientation
 
     Example
     -------
-    One cell of 0.4 m at 3.2 m from an OM looking back along the track:
+    One cell of 0.4 m at 3.2 m from an OM looking back along the track. The
+    spectral rule refuses an efficiency without declared breakpoints
+    (``wavelength_knots_nm``); an empty list declares that the efficiency of
+    the example kernel has none. No light arrives before
+    :math:`\tau_\text{min} = \rho\sqrt{n_g^2/c^2 - 1/v^2} - R n_g/c` (with
+    the smallest :math:`n_g`), so every bin that ends before it is empty:
 
     >>> from lighthit.examples.glass_tables import example_glass_kernel
     >>> kernel = example_glass_kernel([[3.2, 0.0, 0.0]])
@@ -440,92 +841,37 @@ def build_track_first_rows(kernel: TransportKernel, *, rho_m: float, orientation
     ...                                 tau_edges_ns=np.arange(0.0, 41.0, 4.0))
     >>> bool(row.charge_cells[0] > 0), bool(row.bins_cells.sum() <= row.charge_cells[0])
     (True, True)
+    >>> n_group = kernel.medium.group_index.min()
+    >>> radius_m = kernel.receiver_contract()["radius_m"]
+    >>> tau_min_ns = 3.2 * np.sqrt(n_group**2 / C_VACUUM_M_PER_NS**2 - 1 / C_VACUUM_M_PER_NS**2) \
+    ...     - radius_m * n_group / C_VACUUM_M_PER_NS
+    >>> before = row.tau_edges_ns[1:] <= tau_min_ns
+    >>> bool(before.any()), bool((row.bins_cells[0][before] == 0).all())
+    (True, True)
     """
     from ..prompt import PromptConfig
-    from ..receiver import SphereSurface
-    from ..receiver_segment import geometry_for
-    from .muon_integral import Order1Integrals, order1_integrals
-    from .optics_contract import primary_spectral_quadrature
-    u, t = np.asarray(u_edges_m, float), np.asarray(tau_edges_ns, float)
-    rho, beta, v = map(float, (rho_m, beta, speed_m_per_ns))
-    directions = np.asarray(orientations, float)
-    if (not np.isfinite([rho, beta, v]).all() or rho <= 0 or not 0 < beta <= 1 or v <= 0
-            or directions.ndim != 2 or directions.shape[1] != 3 or not len(directions)
-            or not np.isfinite(directions).all()
-            or not np.all(unit_looks(directions))):
-        raise ValueError("valid rho, beta, speed and unit OM orientation required")
-    # the constructor checks the edges before the expensive cells
-    TrackFirstPrimitive(u_edges_m=u, tau_edges_ns=t, charge_cells=np.zeros(len(u) - 1),
-                        bins_cells=np.zeros((len(u) - 1, len(t) - 1)), speed_m_per_ns=v, metadata={})
-    if t[0] > 0:
-        raise ValueError("builder needs tau start <=0 to anchor its arrival CDF")
-    # no photon before tau = 0 needs v above every group speed c/n_g
-    fastest_photon = C_VACUUM_M_PER_NS / kernel.medium.group_index.min()
-    if v <= fastest_photon:
-        raise ValueError("emission speed must exceed every photon group velocity")
-
-    # OMs at (rho, 0, 0) with the looks; the spectral rule of the primary; bins tau_m
-    count = len(directions)
-    local = copy(kernel)
-    detector = kernel.detector
-    local.detector = replace(
-        detector, positions_m=np.tile([rho, 0., 0.], (count, 1)), orientations=directions,
-        effective_area_m2=np.repeat(detector.effective_area_m2[:1], count),
-        receiver_surface=SphereSurface(kernel.receiver_contract()["radius_m"]),
-        identifiers={key: np.repeat(value[:1], count, axis=0) for key, value in detector.identifiers.items()})
-    local.config = replace(kernel.config, relative_time_edges_ns=t)
-    local.wavelength = primary_spectral_quadrature(kernel.medium, detector, order=spectral_order,
-                                                   wavelength_range_nm=kernel.config.wavelength_range_nm)
+    # 0. inputs
+    parameters = check_row_parameters(rho_m=rho_m, beta=beta, speed_m_per_ns=speed_m_per_ns,
+                                      orientations=orientations)
+    u_edges_m, tau_edges_ns = np.asarray(u_edges_m, float), np.asarray(tau_edges_ns, float)
+    check_row_grid(kernel, u_edges_m=u_edges_m, tau_edges_ns=tau_edges_ns, speed_m_per_ns=parameters.speed_m_per_ns)
+    # 1. OMs at (rho, 0, 0) with the looks, the primary spectral rule, bins tau_m
+    local = kernel_at_row(kernel, rho_m=parameters.rho_m, orientations=parameters.orientations,
+                          tau_edges_ns=tau_edges_ns, spectral_order=spectral_order)
     config = prompt_config or PromptConfig(element_method="segment", screen=False)
-    if isinstance(workers, (bool, np.bool_)) or not isinstance(workers, (int, np.integer)) or workers < 1:
-        raise ValueError("positive integer worker count required")
-    workers = min(int(workers), len(u) - 1)
-    # the cells share only the read-only geometry and optics
-    local.acceptance()
-    geometry_for(local)
-    charge, bins = [], []
-    started, cpu = perf_counter(), process_time()
-
-    def cell(bounds: tuple[float, float]) -> Order1Integrals:
-        """q_k and b_km of one cell at every look."""
-        low, high = bounds
-        source = cell_element(low, high, beta=beta, speed_m_per_ns=v)
-        return order1_integrals(local, source, time_origin_ns=np.zeros(count), config=config)
-
-    def collect(results) -> None:
-        """Append the cells in their order and report the progress."""
-        for integrals in results:
-            charge.append(integrals.charge_pe)
-            bins.append(integrals.bins_pe)
-            if progress is not None:
-                progress(len(charge), len(u) - 1)
-
-    cells = list(zip(u[:-1], u[1:]))
-    if workers == 1:
-        collect(map(cell, cells))
-    else:
-        collect([cell(cells[0])])
-        with ThreadPoolExecutor(max_workers=workers) as pool:
-            collect(pool.map(cell, cells[1:]))
-    metadata = dict(
-        rho_m=rho, beta=beta, batch_orientations=count, spectral_nodes=len(local.wavelength.wavelength_nm),
-        spectral_order=spectral_order, build_wall_s=perf_counter() - started, build_cpu_s=process_time() - cpu,
-        build_workers=workers, orientation_specific=True, rho_interpolation=False, truncated_source=False,
-        source_coverage_m=[float(u[0]), float(u[-1])], time_coverage_ns=[float(t[0]), float(t[-1])],
-        source_interpolation="piecewise constant; cumulative linear",
-        time_interpolation="piecewise linear cumulative", certified_accuracy=False)
-    metadata["receiver_contract"] = kernel.receiver_contract()
-
-    # negative bins: roundoff down to -N eps q_k, else an error
-    charge, bins = np.asarray(charge), np.asarray(bins)
-    tolerance = NEGATIVE_ROUNDOFF_ULPS * np.finfo(float).eps * np.maximum(charge[:, :, None], np.finfo(float).tiny)
-    if np.any(bins < -tolerance):
-        raise ValueError("direct first-order quadrature has negative bins beyond roundoff: "
-                         f"min={bins.min():.6g}, total negative={-np.minimum(bins, 0).sum():.6g}, "
-                         f"worst relative={np.min(bins / np.maximum(charge[:, :, None], np.finfo(float).tiny)):.6g}")
-    metadata["negative_roundoff_mass_removed"] = float(-np.minimum(bins, 0).sum())
-    metadata["negative_roundoff_bins"] = int(np.count_nonzero(bins < 0))
-    bins = np.maximum(bins, 0.)
-    return [TrackFirstPrimitive(u_edges_m=u, tau_edges_ns=t, charge_cells=charge[:, i], bins_cells=bins[:, i, :],
-                                speed_m_per_ns=v, metadata={**metadata, "orientation": directions[i].tolist()})
-            for i in range(count)]
+    workers = check_workers(workers)
+    prepare_shared_tables(local)
+    # 2. q_k and b_km of every cell at every look
+    integrals = cell_integrals(local, u_edges_m=u_edges_m, beta=parameters.beta,
+                               speed_m_per_ns=parameters.speed_m_per_ns, config=config, workers=workers,
+                               progress=progress)
+    # 3. negative bins: roundoff down to -N eps q_k, else an error
+    clip = clip_negative_roundoff(integrals.charge_pe, integrals.bins_pe)
+    metadata = row_metadata(kernel, local, parameters, integrals, clip, u_edges_m=u_edges_m,
+                            tau_edges_ns=tau_edges_ns, spectral_order=spectral_order)
+    # 4. one row per look
+    return [TrackFirstPrimitive(u_edges_m=u_edges_m, tau_edges_ns=tau_edges_ns,
+                                charge_cells=integrals.charge_pe[:, i], bins_cells=clip.bins_pe[:, i, :],
+                                speed_m_per_ns=parameters.speed_m_per_ns,
+                                metadata={**metadata, "orientation": parameters.orientations[i].tolist()})
+            for i in range(len(parameters.orientations))]
