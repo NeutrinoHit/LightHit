@@ -1,14 +1,52 @@
-"""Muon events to expected photoelectrons, all scattering orders.
+r"""Muon events to expected photoelectrons at each optical module (OM).
 
-This is the route used by default for G4 muon tracks: continuous-spectrum direct light from
-the original steps, finite-track atlases for the primary, grouped physical-time
-first scattering of all secondaries with the spectral bands fused, and point
-RTE sources for multiple scattering, with weak packet–OM pairs omitted.
-Measured accuracy and speed of these choices: docs/accuracy.md.
+Why
+---
+A muon leaves a long track and produces secondary families at many points.
+The primary can reuse finite-track responses, while the secondary families
+need short sources with their own emission times and directions. Direct light
+uses the continuous-spectrum cones of the original steps for both sources.
+
+Notation
+--------
+====================  =======================================================
+:math:`d`            optical module
+:math:`t_d`          local time zero, ``time_origin_ns``, ns
+:math:`j=0,1,\ge 2`  number of scattering collisions
+:math:`H_{j,d}`      photoelectrons per time bin for order :math:`j`
+====================  =======================================================
+
+Method
+------
+1. **Source and clock.** Read a Geant4 event (stored steps or the output of a
+   light sink), separate the primary and descendants, and keep the direct
+   ring on the original steps. Stored secondary steps can be represented as
+   emission cells for scattering.
+2. **Preview and OM selection.** Use an independent preview of scattered
+   charge with the exact direct charge in the threshold decision.
+3. **Scattered light.** The primary uses finite-track tables with direct
+   fallbacks (:mod:`lighthit.muon.universal_primary`). Secondary ancestry
+   packets contribute joint order 1 and orders :math:`\ge 2`
+   (:mod:`lighthit.muon.joint_muon`).
+4. **OM response.** Sum :math:`H_{j,d}=H_{j,d}^{\mu}+H_{j,d}^{\rm sec}` at the
+   same time zero :math:`t_d` for each order and add the near-field response
+   where the multiple-scattering tables start beyond the source distance.
+
+The detector model provider builds the prepared RTE cache, track and beta
+atlases, and preview using the receiver-bundle builders in ``tools/tables``.
+The runtime reads these optical inputs through ``muon-data.json``
+(:mod:`lighthit.muon.data`). See DN's LightHit talk (orders, table details,
+event flow), docs/muon-route.md and docs/accuracy.md.
 """
-from dataclasses import replace
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass, replace
+from pathlib import Path
+from typing import TYPE_CHECKING
 
 import numpy as np
+from numpy.typing import ArrayLike
 
 from ..emission_cells import EmissionCells
 from .adaptive_screen import AdaptiveScreenConfig
@@ -16,17 +54,43 @@ from .data import MuonData
 from .joint_muon import JointMuonConfig, transport_joint_muon
 from .preview import check_atlas_optics, independent_preview
 
+if TYPE_CHECKING:
+    from ..streamed import StreamedMuon
+    from ..transport import HybridTransportResponse, TransportKernel
+
 #: RTE frequency grid of the prepared muon tables and the readout grid.
 FREQUENCIES_PER_NS = np.linspace(0., 1.2, 65)
 READOUT_PER_NS = np.linspace(0., 1.2, 321)
 
 
-def muon_kernel(kernel, data):
+def muon_kernel(kernel: TransportKernel, data: MuonData) -> TransportKernel:
     """Kernel on the prepared muon cache with the same medium and detector.
 
     The given kernel is reused when it already has the muon frequency grids
     and cache; otherwise a sibling kernel keeps its bins, threshold and other
-    settings. The cache itself is never built here (policy 'require').
+    settings. The cache policy is 'require'.
+
+    Parameters
+    ----------
+    kernel : TransportKernel
+        Kernel supplying the medium, detector and readout.
+    data : MuonData
+        Prepared cache and kernel settings.
+
+    Returns
+    -------
+    TransportKernel
+        Kernel bound to the muon tables.
+
+    Example
+    -------
+    >>> from lighthit.direct_ring import example_kernel
+    >>> cache = Path("tables")
+    >>> data = MuonData(rte_cache=cache, ge2_pack=cache, primary_first_atlas=cache,
+    ...                 primary_ge2_atlas=cache, primary_first_beta=cache,
+    ...                 primary_ge2_beta=cache, preview_atlas=cache)
+    >>> muon_kernel(example_kernel([[3., 0., 0.]]), data).config.cache_policy
+    'require'
     """
     from ..shower.api import prepared_route_kernel
 
@@ -34,15 +98,26 @@ def muon_kernel(kernel, data):
                                  omega_per_ns=FREQUENCIES_PER_NS, readout_omega_per_ns=READOUT_PER_NS)
 
 
-def route_config():
-    """Settings of :class:`MuonTransport` (since 2026-11-27).
+def route_config() -> JointMuonConfig:
+    """Default physics settings of :class:`MuonTransport`.
 
     ``JointMuonConfig`` with order 0 from the direct ring, the secondary >=2
     of foldable elements in the prepared band fold and the shower route's
     first-entry Q1 settings (width cubature tolerance 1e-3, parent pixels of
-    face 16); the secondary Q1 of the shower and hadronic families from 1 GeV
-    per packet and of all other secondary steps in 100 m pieces along the
-    muon (``first_source='axial'``; docs/route-speed.md).
+    face 16). It computes secondary Q1 per shower or general packet above the
+    1 GeV root energy threshold and groups all other secondary steps into
+    100 m pieces along the muon (axial mode, see docs/route-speed.md).
+
+    Returns
+    -------
+    JointMuonConfig
+        First-entry prompt and folded multiple-scattering settings.
+
+    Example
+    -------
+    >>> settings = route_config()
+    >>> settings.first_source, settings.ge2_fold
+    ('axial', True)
     """
     from ..prompt import PromptConfig
     return JointMuonConfig(
@@ -66,8 +141,9 @@ class MuonTransport:
     several processes (one event each) scale better than threads.
     """
 
-    def __init__(self, kernel, data=None, *, config=None, screen=None, threads=None,
-                 cells=EmissionCells()):
+    def __init__(self, kernel: TransportKernel, data: MuonData | str | Path | None = None, *,
+                 config: JointMuonConfig | None = None, screen: AdaptiveScreenConfig | None = None,
+                 threads: int | None = None, cells: EmissionCells | None = EmissionCells()) -> None:
         """Find the tables, build the muon kernel; tables are opened on first use.
 
         ``cells``: with an :class:`lighthit.emission_cells.EmissionCells`
@@ -75,6 +151,22 @@ class MuonTransport:
         streamed muon's do (:func:`lighthit.streamed.muon_cells`); the muon's
         own steps, order 0 and the clock stay on the original steps.
         ``cells=None`` keeps every step.
+
+        Parameters
+        ----------
+        kernel : TransportKernel
+            Medium, detector and readout settings.
+        data : MuonData, str, Path or None, optional
+            Prepared tables, a manifest path, or discovery near the kernel cache.
+        config : JointMuonConfig, optional
+            Transport settings. Defaults to :func:`route_config`.
+        screen : AdaptiveScreenConfig, optional
+            OM selection settings. The default doubles the scattered-charge
+            preview in the selection decision.
+        threads : int, optional
+            Thread limit for one event. By default use the active limit.
+        cells : EmissionCells or None, optional
+            Secondary cell settings, or None to keep the original steps.
         """
         if data is None:
             data = MuonData.find(kernel.config.cache_directory)
@@ -88,8 +180,24 @@ class MuonTransport:
         self.cells = cells
         self._tables = None
 
-    def tables(self):
-        """Open the prepared tables once and check them against the kernel."""
+    def tables(self) -> dict:
+        """Open the prepared tables once and check them against the kernel.
+
+        Returns
+        -------
+        dict
+            Primary atlas and correction stores, independent preview atlases,
+            and the point RTE store.
+
+        Example
+        -------
+        Subsequent calls reuse the open stores.
+
+        >>> from types import SimpleNamespace
+        >>> opened = {"first": object()}
+        >>> MuonTransport.tables(SimpleNamespace(_tables=opened)) is opened
+        True
+        """
         if self._tables is None:
             from .first_charge_beta_atlas import FirstChargeBetaAtlas
             from .ge2_charge_beta_atlas import Ge2ChargeBetaAtlas
@@ -101,22 +209,30 @@ class MuonTransport:
             ge2 = DiskTrackGe2Atlas(data.primary_ge2_atlas)
             preview = PositiveFluenceAtlas.load(data.preview_atlas)
             check_atlas_optics(preview, self.kernel)
-            proposal=None if data.preview_proposal_atlas is None else PositiveFluenceAtlas.load(data.preview_proposal_atlas,include_angular=False)
-            if proposal is not None:check_atlas_optics(proposal,self.kernel,selection_only=True)
+            proposal = None
+            if data.preview_proposal_atlas is not None:
+                proposal = PositiveFluenceAtlas.load(data.preview_proposal_atlas, include_angular=False)
+                check_atlas_optics(proposal, self.kernel, selection_only=True)
             from .first_time_beta import FirstTimeBetaAtlas
-            time_beta=None if data.primary_first_time_beta is None else FirstTimeBetaAtlas(data.primary_first_time_beta)
+            time_beta = (None if data.primary_first_time_beta is None
+                         else FirstTimeBetaAtlas(data.primary_first_time_beta))
             from .response_cubature import ResponseCubature
-            cubature=None if data.primary_first_cubature is None else ResponseCubature.load(data.primary_first_cubature)
-            if cubature is not None:cubature.validate_optics(self.kernel,recorded_contract=first.metadata)
+            cubature = None
+            if data.primary_first_cubature is not None:
+                cubature = ResponseCubature.load(data.primary_first_cubature)
+                cubature.validate_optics(self.kernel, recorded_contract=first.metadata)
             self._tables = dict(
-                first=first, ge2=ge2, preview=preview,preview_proposal=proposal,first_time_beta=time_beta,first_cubature=cubature,
+                first=first, ge2=ge2, preview=preview, preview_proposal=proposal,
+                first_time_beta=time_beta, first_cubature=cubature,
                 first_beta=FirstChargeBetaAtlas(data.primary_first_beta, first),
                 ge2_beta=Ge2ChargeBetaAtlas(data.primary_ge2_beta, ge2),
                 ge2_store=self.kernel.ge2_kernel_store(data.ge2_pack))
         return self._tables
 
-    def __call__(self, source, ancestry, *, primary_uid=0, progress=None,
-                 time_origin_ns=None, selection_extra_charge=None, receivers=None):
+    def __call__(self, source: object, ancestry: dict | None, *, primary_uid: int = 0,
+                 progress: Callable | None = None, time_origin_ns: ArrayLike | None = None,
+                 selection_extra_charge: ArrayLike | None = None,
+                 receivers: ArrayLike | None = None) -> HybridTransportResponse:
         """Response for one event (``HybridTransportResponse``).
 
         ``source`` holds all charged G4 steps with spectral cones; ``ancestry``
@@ -135,6 +251,49 @@ class MuonTransport:
         computed in detail, threshold zero); the response then covers only
         ``receivers`` and ``time_origin_ns``/``selection_extra_charge`` refer
         to them. All three default to the single-source behaviour.
+
+        Parameters
+        ----------
+        source : SpectralLightElements or StreamedMuon
+            Charged steps or the light sink's representation.
+        ancestry : dict or None
+            Family table of stored steps. Streamed muons carry their own table.
+        primary_uid : int
+            Particle UID of a stored primary.
+        progress : callable, optional
+            Receives stage names and work counts.
+        time_origin_ns, selection_extra_charge, receivers : (D,) arrays, optional
+            Time zero in ns, additional selection charge in pe and detector
+            indices of the OMs to evaluate.
+
+        Returns
+        -------
+        HybridTransportResponse
+            All three orders on the event clock for each OM.
+
+        Example
+        -------
+        A streamed event supplies its own family table. The route rejects a
+        second table before opening the optical data.
+
+        >>> from lighthit.direct_ring import example_kernel, example_step
+        >>> from lighthit.streamed import StreamedMuon
+        >>> cache = Path('tables')
+        >>> data = MuonData(rte_cache=cache, ge2_pack=cache, primary_first_atlas=cache,
+        ...                 primary_ge2_atlas=cache, primary_first_beta=cache,
+        ...                 primary_ge2_beta=cache, preview_atlas=cache)
+        >>> route = MuonTransport(example_kernel([[3., 0., 0.]]), data)
+        >>> source = StreamedMuon(elements=example_step(), direct_charge=np.zeros(1),
+        ...                       direct_bins_provisional=np.zeros((1, 1)),
+        ...                       provisional_origin_ns=np.zeros(1), bin_width_ns=1.,
+        ...                       margin_bins=0, n_bins=1, time_origin_ns=np.zeros(1),
+        ...                       original_coefficient=0., info={})
+        >>> route(source, {})
+        Traceback (most recent call last):
+        ...
+        ValueError: a streamed muon brings its own ancestry
+
+        See notebooks/muon_route.ipynb for the complete event calculation.
         """
         from ..transport import detail_threshold
         from ..streamed import StreamedMuon
@@ -145,109 +304,172 @@ class MuonTransport:
         options = dict(time_origin_ns=time_origin_ns, selection_extra_charge=selection_extra_charge,
                        receivers=receivers)
         with detail_threshold(self.kernel) as detail:
-            return detail.report(self._threaded(source, ancestry, primary_uid, progress, options),
-                                 selection_extra_charge)
+            response = self._threaded(source, ancestry, primary_uid=primary_uid,
+                                      progress=progress, options=options)
+            return detail.report(response, selection_extra_charge)
 
-    def _threaded(self, source, ancestry, primary_uid, progress, options):
+    def _threaded(self, source, ancestry, *, primary_uid, progress, options):
         """``_event`` with this route's thread setting."""
         if self.threads is not None:
             import numba
             previous = numba.get_num_threads()
             numba.set_num_threads(max(1, min(int(self.threads), numba.config.NUMBA_NUM_THREADS)))
             try:
-                return self._event(source, ancestry, primary_uid, progress, **options)
+                return self._event(source, ancestry, primary_uid=primary_uid, progress=progress, **options)
             finally:
                 numba.set_num_threads(previous)
-        return self._event(source, ancestry, primary_uid, progress, **options)
+        return self._event(source, ancestry, primary_uid=primary_uid, progress=progress, **options)
 
-    def _event(self, source, ancestry, primary_uid, progress, *, time_origin_ns=None,
+    def _event(self, source, ancestry, *, primary_uid, progress, time_origin_ns=None,
                selection_extra_charge=None, receivers=None):
-        """One event with the current thread setting."""
+        """Follow the event from the step source to the OM bins."""
         tables = self.tables()
-        kernel = self.kernel
-        from ..streamed import StreamedMuon
-        streamed = source if isinstance(source, StreamedMuon) else None
-        if receivers is not None:
-            from .universal_primary import subset_kernel
-            kernel = subset_kernel(kernel, receivers)
-            kernel.config = replace(kernel.config, threshold_pe=0.)
-            if streamed is not None:
-                streamed = streamed.restricted(receivers)
-        direct = direct_metadata = None
+
+        # 1. Source and clock, with direct light from the original steps.
+        kernel, streamed = _event_receivers(self.kernel, source, receivers)
+        event = self._event_source(kernel, source, ancestry, streamed=streamed,
+                                   primary_uid=primary_uid, time_origin_ns=time_origin_ns)
+
+        # 2. Independent scattered-charge preview for OM selection.
+        preview = independent_preview(kernel, event.elements, tables['preview'], primary_uid=primary_uid,
+                                      proposal=tables.get('preview_proposal'))
+
+        # 3–4. Transport the primary and secondaries and add the near-field light.
+        response = self._scattered_event(
+            kernel, event, tables, preview=preview, primary_uid=primary_uid,
+            selection_extra_charge=selection_extra_charge, progress=progress)
+        return self._complete_event(kernel, event, response, tables=tables, streamed=streamed)
+
+    def _event_source(self, kernel, source, ancestry, *, streamed, primary_uid, time_origin_ns):
+        """Keep the direct ring and clock on steps while scattering can use cells."""
         if streamed is not None:
-            # order 0 and the clock were filled while the steps were made
             if time_origin_ns is None:
                 time_origin_ns = streamed.time_origin_ns
-            direct = streamed.direct(np.asarray(time_origin_ns, float),
-                                     kernel.config.relative_time_edges_ns)
-            source = streamed.elements
-        cell_info = None
-        if streamed is None and self.cells is not None:
-            source, ancestry, time_origin_ns, direct, cell_info = self._stored_cells(
-                kernel, source, ancestry, primary_uid, time_origin_ns)
-            if direct is not None:
-                direct, ring = direct[:2], direct[2]
-                direct_metadata = dict(ring, steps='stored steps, before their families went into '
-                                                   'emission cells')
-        preview = independent_preview(kernel, source, tables['preview'], primary_uid=primary_uid,
-            proposal=tables.get('preview_proposal'))
+            direct = streamed.direct(np.asarray(time_origin_ns, float), kernel.config.relative_time_edges_ns)
+            return _EventSource(streamed.elements, ancestry, time_origin_ns, direct=direct)
+        if self.cells is None:
+            return _EventSource(source, ancestry, time_origin_ns)
+        return self._stored_cells(kernel, source, ancestry, primary_uid=primary_uid,
+                                  time_origin_ns=time_origin_ns)
+
+    def _scattered_event(self, kernel, event, tables, *, preview, primary_uid, selection_extra_charge, progress):
         config = replace(self.config, primary_uid=int(primary_uid))
-        response = transport_joint_muon(
-            kernel, source, ancestry, preview=preview,
-            time_origin_ns=time_origin_ns, selection_extra_charge=selection_extra_charge,
-            primary_first_store=tables['first'], primary_ge2_store=tables['ge2'],
-            ge2_store=tables['ge2_store'], config=config, screen_config=self.screen,
-            progress=progress, ge2_fold_directory=self.data.ge2_band_fold, direct=direct,
-            direct_metadata=direct_metadata,
-            primary_options=dict(ge2_beta_atlas=tables['ge2_beta'],
-                                 first_beta_atlas=tables['first_beta'],
-                                 first_time_beta_atlas=tables.get('first_time_beta'),
-                                 first_cubature=tables.get('first_cubature'),
-                                 direct_ge2_quadrature='filon',
-                                 fallback_pack=self.data.ge2_pack,
-                                 fallback_fold=self.data.ge2_band_fold))
+        return transport_joint_muon(
+            kernel, event.elements, event.ancestry, preview=preview, time_origin_ns=event.origins_ns,
+            selection_extra_charge=selection_extra_charge, primary_first_store=tables['first'],
+            primary_ge2_store=tables['ge2'], ge2_store=tables['ge2_store'], config=config, screen_config=self.screen,
+            progress=progress, ge2_fold_directory=self.data.ge2_band_fold, direct=event.direct,
+            direct_metadata=event.direct_metadata, primary_options=self._primary_options(tables))
+
+    def _primary_options(self, tables):
+        """Slow-piece corrections and fallback kernels for the finite-track calculation."""
+        return dict(ge2_beta_atlas=tables['ge2_beta'], first_beta_atlas=tables['first_beta'],
+                    first_time_beta_atlas=tables.get('first_time_beta'),
+                    first_cubature=tables.get('first_cubature'), direct_ge2_quadrature='filon',
+                    fallback_pack=self.data.ge2_pack, fallback_fold=self.data.ge2_band_fold)
+
+    def _complete_event(self, kernel, event, response, *, tables, streamed):
+        """Record source provenance and add points inside the radial minimum."""
+        from ..near_field import add_near_field
+
         response.metadata['muon_data'] = str(self.data.manifest)
         if streamed is not None:
             response.metadata['streamed'] = dict(streamed.info)
-        response.metadata['emission_cells'] = cell_info
+        response.metadata['emission_cells'] = event.cell_info
         response.metadata['route'] = 'lighthit.muon'
-        # Source points closer than the radial minimum of the >=2 tables were
-        # left out of the route's >=2 sums; add them with the near-field clamp.
-        from ..near_field import add_near_field
         bundle = tables['ge2_store'].bundle(kernel, np.arange(len(kernel.config.omega_per_ns)))
-        add_near_field(response, kernel, source, bundle, label='muon')
+        add_near_field(response=response, kernel=kernel, source=event.elements, bundle=bundle, label='muon')
         return response
 
-
-    def _stored_cells(self, kernel, source, ancestry, primary_uid, time_origin_ns):
-        """Stored steps: (source, ancestry, clock, order 0, information) with
-        the families in cells, or the steps unchanged when cells do not apply.
-        Order 0 is (charge, bins, metadata) of the direct ring on the steps."""
+    def _stored_cells(self, kernel, source, ancestry, *, primary_uid, time_origin_ns):
+        """Compile the families into cells, if applicable, and integrate their original direct light."""
         from ..basis_response import earliest_element_arrival
         from ..direct_ring import direct_ring, ring_unavailable
         from ..streamed import muon_cells
-        unchanged = source, ancestry, time_origin_ns, None
+
+        unchanged = _EventSource(source, ancestry, time_origin_ns)
         reason = ring_unavailable(kernel)
         if reason is not None:
-            return (*unchanged, dict(used=False, reason=reason))
+            return replace(unchanged, cell_info=dict(used=False, reason=reason))
         steps = kernel.source_elements(source)
         if steps.cone_model != 'spectral':
-            return (*unchanged, dict(used=False, reason='cells need spectral cones'))
+            return replace(unchanged, cell_info=dict(used=False, reason='cells need spectral cones'))
         sample = kernel.medium.sample(np.asarray(kernel.wavelength.wavelength_nm, float))
         made = muon_cells(steps, ancestry, primary_uid, cells=self.cells,
                           max_phase=float(np.max(sample['phase_index'])))
         if made is None:
-            return (*unchanged, dict(used=False, reason='no family steps, or steps not from the muon'))
+            return replace(unchanged, cell_info=dict(used=False, reason='no family steps, or steps not from the muon'))
         elements, table, info = made
         if time_origin_ns is None:
             time_origin_ns = earliest_element_arrival(
-                np.ascontiguousarray(kernel.detector.positions_m), steps.start_m, steps.direction,
-                steps.length_m, steps.start_ns, float(np.min(sample['group_index'])))
-        origins = np.asarray(time_origin_ns, float)
-        q, bins, ring = direct_ring(kernel, steps, origins, kernel.config.relative_time_edges_ns)
-        return elements, table, origins, (q, bins, ring), dict(info, used=True)
+                receivers=np.ascontiguousarray(kernel.detector.positions_m), starts=steps.start_m,
+                directions=steps.direction, lengths=steps.length_m, start_ns=steps.start_ns,
+                group_index=float(np.min(sample['group_index'])))
+        origins_ns = np.asarray(time_origin_ns, float)
+        charge_pe, bins_pe, ring = direct_ring(
+            kernel=kernel, source=steps, time_origin_ns=origins_ns,
+            relative_edges_ns=kernel.config.relative_time_edges_ns)
+        metadata = dict(ring, steps='stored steps, before their families went into emission cells')
+        return _EventSource(elements, table, origins_ns, direct=(charge_pe, bins_pe),
+                            direct_metadata=metadata, cell_info=dict(info, used=True))
 
 
-def transport_muon(kernel, source, ancestry, *, primary_uid=0, data=None, progress=None):
-    """One-call form of :class:`MuonTransport` for a single event."""
+@dataclass(frozen=True)
+class _EventSource:
+    """Scatterers and the original steps' clock and direct response."""
+
+    elements: object
+    ancestry: dict | None
+    origins_ns: ArrayLike | None
+    direct: tuple[ArrayLike, ArrayLike] | None = None
+    direct_metadata: dict | None = None
+    cell_info: dict | None = None
+
+
+def _event_receivers(kernel, source, receivers):
+    """Apply a supplied OM selection, or use the full detector."""
+    from ..streamed import StreamedMuon
+    from .universal_primary import subset_kernel
+
+    streamed = source if isinstance(source, StreamedMuon) else None
+    if receivers is not None:
+        kernel = subset_kernel(kernel, receivers)
+        kernel.config = replace(kernel.config, threshold_pe=0.)
+        if streamed is not None:
+            streamed = streamed.restricted(receivers)
+    return kernel, streamed
+
+
+def transport_muon(kernel: TransportKernel, source: object, ancestry: dict | None, *,
+                   primary_uid: int = 0, data: MuonData | str | Path | None = None,
+                   progress: Callable | None = None) -> HybridTransportResponse:
+    """One-call form of :class:`MuonTransport` for a single event.
+
+    Parameters
+    ----------
+    kernel, source, ancestry : TransportKernel, object, dict or None
+        Detector and medium, event source and its secondary family table.
+        Streamed events carry their own ancestry.
+    primary_uid : int
+        Identifier of the primary muon, independent of its position in the table.
+    data : MuonData, str, Path or None
+        Prepared tables, a manifest path, or automatic manifest discovery.
+    progress : callable, optional
+        Receives stage names and work counts.
+
+    Returns
+    -------
+    HybridTransportResponse
+        Charge and bins by scattering order.
+
+    Example
+    -------
+    A prepared detector can call this function with a stored event:
+
+    >>> from unittest.mock import patch
+    >>> with patch("lighthit.muon.api.MuonTransport") as route:
+    ...     result = transport_muon(None, "steps", {}, primary_uid=1)
+    >>> route.return_value.call_args.kwargs["primary_uid"]
+    1
+    """
     return MuonTransport(kernel, data)(source, ancestry, primary_uid=primary_uid, progress=progress)

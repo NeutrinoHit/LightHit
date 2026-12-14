@@ -683,9 +683,11 @@ def cone_point_evaluator(bundle: dict, *, impact_m: float, look: np.ndarray, alp
 # 8.2 ms for 1,000 points at the ten basis looks, 64 frequencies, two wavelength nodes
 # (one thread, 2026-12-12, loaded machine): `NUMBA_NUM_THREADS=1 LIGHTHIT_DATA=... python scripts/time_atlas_batch.py`.
 @njit(cache=True, nogil=True)
-def cone_many_looks(impact, u, looks, harmonics, weights, alpha, pair_lambda, pair_mu, log_r, coefficients,
-                    absorption, velocity, omega, flight, start_norm, max_out, radial_low, radial_high,
-                    clamp_low):
+def cone_many_looks(impact: float, u: np.ndarray, looks: np.ndarray, harmonics: np.ndarray,
+                    weights: np.ndarray, alpha: np.ndarray, pair_lambda: np.ndarray, pair_mu: np.ndarray,
+                    log_r: np.ndarray, coefficients: np.ndarray, absorption: np.ndarray, velocity: np.ndarray,
+                    omega: np.ndarray, flight: bool, start_norm: np.ndarray, max_out: int,
+                    radial_low: float, radial_high: float, clamp_low: float) -> np.ndarray:
     r"""Point response :math:`g(u, \omega)` of every point for every look (step 2, compiled).
 
     For every point the source part is contracted once,
@@ -701,6 +703,9 @@ def cone_many_looks(impact, u, looks, harmonics, weights, alpha, pair_lambda, pa
     out; points with ``clamp_low`` :math:`\le r < r_{min}` take the spline
     and :math:`s_b` at :math:`r_{min}` and the flight phase at :math:`r`
     (``clamp_low = radial_low`` disables this near-field clamp).
+
+    The point evaluator and the batched near-field calculation name each
+    argument so the geometry, spectral tables and radial limits are explicit.
 
     Parameters
     ----------

@@ -143,6 +143,17 @@ sum. The error of the cells on the OM response (cell centroids against
 direct point sources of the chord nodes) is measured by
 `scripts/shower_basis/probe_joint_ge2.py` (row "cell steps" below).
 
+For each OM, the joint transport predicts multiple-scattered charge from
+the packet centroids. It considers distant packets in order of decreasing
+point count per unit of predicted charge. Each omission must leave the sum
+of absolute omitted estimates, multiplied by `ge2_skip_safety`, within
+`ge2_skip_epsilon` times the magnitude of the total predicted charge.
+This bounds the omitted estimates at that OM. Packets kept by any OM are
+compiled for detailed transport. The retained points share calls in their
+wavelength representation. Foldable points and points that retain all
+their wavelength bands accumulate in separate queues, each flushed when
+its point count reaches the batch target and again after the last packet.
+
 ## Step by step
 
 `notebooks/muon_secondaries.ipynb` runs the steps on a Geant4 muon of 200 GeV
@@ -188,7 +199,7 @@ of `scripts/shower_basis/paths.py`.
 
 | Number | Where | Command |
 |---|---|---|
-| `PacketConfig.shower_energy_GeV` = 0.1 | `muon_packets.py` | `python S --vary shower_energy_GeV --values 0.03 0.1 0.3 1`; `JointMuonConfig` has no `PacketConfig` (adding one changes its metadata), so the route takes the default, the same value as `StreamPlan.of(soft_family_GeV)` |
+| `PacketConfig.shower_energy_GeV` = 0.1 | `muon_packets.py` | `python S --vary shower_energy_GeV --values 0.03 0.1 0.3 1`. The route uses `JointMuonConfig.packet_config`, whose default threshold equals that of `StreamPlan.of(soft_family_GeV)`. |
 | `PacketConfig.soft_cell_m` = 5 | `muon_packets.py` | `python S --vary soft_cell_m --values 2.5 5 10 20`; orders >= 2: `python scripts/shower_basis/probe_joint_ge2.py --energy 1000 --kinds soft --families 5 --output <folder>` |
 | `PacketConfig.prompt_delay_ns` = 10 | `muon_packets.py` | `python S --vary prompt_delay_ns --values 5 10 20 40 --energy 0.3` (a stopping muon and its decay electron) |
 | `PacketConfig.late_cell_ns` = 20 | `muon_packets.py` | `python S --vary late_cell_ns --values 5 10 20 40 --energy 0.3` |

@@ -30,7 +30,8 @@ MODULES = ["constants", "_version", "_memory", "_portable", "medium", "model", "
            "prompt_response", "examples.glass_tables", "figures.prompt",
            "muon.point_ge2_blas", "muon.positive_fluence", "muon.angular_preview", "muon.preview",
            "muon.adaptive_screen", "figures.muon_preview",
-           "muon.muon_packets", "muon.secondary_first", "muon.joint_source", "figures.muon_secondaries"]
+           "muon.muon_packets", "muon.secondary_first", "muon.joint_source", "figures.muon_secondaries",
+           "muon.api", "muon.joint_muon", "muon.data", "figures.muon_route"]
 
 
 @pytest.mark.parametrize("name", MODULES)

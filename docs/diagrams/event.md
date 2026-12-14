@@ -271,4 +271,3 @@ flowchart LR
   viewer_write_event_viewer --> viewer_save_event_result
   viewer_write_event_viewer --> viewer_validate_event_viewer
 ```
-
