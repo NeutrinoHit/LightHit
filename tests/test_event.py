@@ -189,3 +189,48 @@ def test_shower_and_muon_routes_add_on_the_same_clock():
     for name in ("charge_components_pe", "components_pe", "spectrum_ge2_pe"):
         expected = getattr(shower_reference, name) + getattr(muon_reference, name)
         np.testing.assert_array_equal(getattr(mixed, name), expected)
+
+
+def part(charge_pe, detailed):
+    from lighthit.event import _Part
+    return _Part(None, np.asarray(charge_pe, float), None, None, np.asarray(detailed, bool))
+
+
+def test_screening_charge_inflates_only_estimated_scattered_charge():
+    from lighthit.event import _screening_charge
+    exact = part([[1., .5, .5]], [True])
+    estimated = part([[-1., .5, -.5]], [False])
+    # exact: 1 + .5 + .5 = 2;  estimated: max(-1, 0) + 3 (.5 + .5) = 3
+    assert _screening_charge([exact, estimated], n_modules=1, safety=3.).tolist() == [5.]
+
+
+def test_completion_settings_refuse_a_safety_below_one_and_no_rounds():
+    from lighthit.event import CompletionSettings
+    with pytest.raises(ValueError, match="safety"):
+        CompletionSettings(safety=.9)
+    with pytest.raises(ValueError, match="max_rounds"):
+        CompletionSettings(max_rounds=0)
+
+
+def test_zero_threshold_activates_only_detailed_oms_with_light():
+    from lighthit.event import _EventReadout, _sum_responses
+    bins = np.ones((2, 3, 3))
+    parts = [_Part_with(charge=[[1., 0., 0.], [0., 0., 0.]], bins=bins)]
+    readout = _EventReadout(None, np.arange(4.), 0.0, np.zeros(2))
+    signal = _sum_responses(parts, readout)
+    assert signal.active.tolist() == [True, False]
+    assert signal.bins_pe[1].sum() == 0.0
+
+
+def _Part_with(charge, bins):
+    from lighthit.event import _Part
+    return _Part(None, np.asarray(charge, float), bins, np.zeros((1, 2), complex),
+                 np.array([True, True]))
+
+
+def test_sum_refuses_an_om_above_threshold_that_is_not_detailed():
+    from lighthit.event import _EventReadout, _Part, _sum_responses
+    parts = [_Part(None, np.array([[2., 0., 0.]]), np.zeros((1, 3, 3)),
+                   np.zeros((1, 1), complex), np.array([False]))]
+    with pytest.raises(RuntimeError, match="lacks the detailed charge"):
+        _sum_responses(parts, _EventReadout(None, np.arange(4.), 1.0, np.zeros(1)))
