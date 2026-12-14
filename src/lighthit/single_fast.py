@@ -8,7 +8,50 @@ evaluate the rate of order 1 at thousands of single paths chosen by
 compiled scalar kernels remove it: one call of the integrand with 17
 frequencies takes about 1 microsecond (``PYTHONPATH=src python
 scripts/time_green_kernels.py``). The quadratures, their tolerances and the
-48-point spheroid rule are unchanged; only the integrand is compiled.
+48-point spheroid rule are those of :mod:`lighthit.single`. This module
+compiles the integrand.
+
+Notation
+--------
+==================  ======================  ===================================
+symbol              code                    meaning and unit
+==================  ======================  ===================================
+:math:`S`           ``path_m``              total path, m
+:math:`r`           ``radius_m``            source to receiver distance, m
+:math:`c`           ``cosine``              initial direction cosine
+:math:`v`           ``speed_m_per_ns``      photon speed, m/ns
+:math:`\mu_s`       ``scattering_per_m``    scattering coefficient, 1/m
+:math:`\mu_t`       ``extinction_per_m``    extinction coefficient, 1/m
+:math:`g`           ``g``                   mean scattering cosine
+:math:`a,\ b`       ``a_m``, ``b_m``        path before and after scattering, m
+:math:`Y,\ \delta`  ``Y``, ``delta``        spheroid parameters, dimensionless
+:math:`x_i,\ w_i`   ``nodes``, ``weights``  spheroid rule on :math:`[0,1]`
+:math:`\omega`      ``omega_per_ns``        angular frequency, rad/ns
+==================  ======================  ===================================
+
+Method
+------
+1. Directed photon. The first leg ends at :math:`a\hat s_0`, and
+   :math:`b = |\mathbf r-a\hat s_0| = S-a`. Squaring gives
+   :math:`r^2-2arc+a^2=(S-a)^2`, hence
+
+   .. math::
+       a = \frac{(S-r)(S+r)}{2(S-rc)},\qquad
+       b = S-a,\qquad \cos\theta_s = \frac{rc-a}{b}.
+
+   The Jacobian :math:`dS/da=1+(a-rc)/b=(S-rc)/b` combines with
+   the geometric factor :math:`1/b^2` to give :math:`1/[b(S-rc)]`.
+2. Isotropic flash. Scattering points at fixed :math:`S` lie on a
+   spheroid with foci at source and receiver. In its coordinate :math:`y`
+   the phase-function mean from :func:`lighthit.single.spheroid_rule` is
+
+   .. math::
+       Y = \tfrac12\ln\!\left(1+\frac{2r}{S-r}\right) = \operatorname{artanh}(r/S),
+       \qquad \delta = \frac{(S-r)(S+r)}{S^2}, \qquad
+       \langle p\rangle = \sum_i w_i\,p\big(1-2\delta\cosh^2(Y x_i)\big).
+
+3. Spectrum. Convert the rate per unit time to the rate per unit path
+   with :math:`dt/dS=1/v` and multiply by :math:`e^{i\omega S/v}`.
 
 The formulas are those of :func:`lighthit.single.path_rate_numpy` (steps 1-2 of
 :mod:`lighthit.single`); ``tests/test_single_fast.py`` checks the kernels
@@ -22,14 +65,62 @@ from numba import njit
 
 
 @njit(cache=True, fastmath=False, inline="always")
-def _hg_phase_scalar(cosine, g):
-    r"""HG phase function :math:`p(\cos\theta)` per steradian, ``cosine`` clipped to [-1, 1]."""
+def _hg_phase_scalar(cosine: float, g: float) -> float:
+    r"""Henyey–Greenstein phase function :math:`p(\cos\theta)` per steradian.
+
+    .. math::
+        p(\mu) = \frac{1-g^2}{4\pi(1+g^2-2g\mu)^{3/2}}, \qquad \mu = \cos\theta.
+
+    Roundoff in either geometry can place the scattering cosine just
+    outside :math:`[-1,1]`, so clip it to that interval.
+    """
     if cosine < -1.0:
         cosine = -1.0
     elif cosine > 1.0:
         cosine = 1.0
     return ((1.0 - g * g)
             / (4.0 * np.pi * (1.0 + g * g - 2.0 * g * cosine) ** 1.5))
+
+
+@njit(cache=True, fastmath=False, inline="always")
+def _directed_rate(path_m: float, radius_m: float, cosine: float, speed_m_per_ns: float,
+                   scattering_per_m: float, attenuation: float, g: float) -> float:
+    r"""Rate for a photon initially directed along :math:`\hat s_0` (step 1)."""
+    # a + |r - a s0| = S fixes the two legs.
+    path_minus_projection_m = path_m - radius_m * cosine
+    a_m = (path_m - radius_m) * (path_m + radius_m) / (2.0 * path_minus_projection_m)
+    b_m = path_m - a_m
+    scattering_cosine = (radius_m * cosine - a_m) / b_m
+    return (scattering_per_m * speed_m_per_ns
+            * _hg_phase_scalar(scattering_cosine, g) * attenuation
+            / (b_m * path_minus_projection_m))
+
+
+@njit(cache=True, fastmath=False, inline="always")
+def _spheroid_phase_mean(path_m: float, radius_m: float, Y: float, g: float,
+                         nodes: np.ndarray, weights: np.ndarray) -> float:
+    r"""Mean of :math:`p(1-2\delta\cosh^2 y)` on :math:`[0,Y]` (step 2)."""
+    if g == 0.0:
+        return 1.0 / (4.0 * np.pi)
+
+    delta = (path_m - radius_m) * (path_m + radius_m) / (path_m * path_m)
+    average = 0.0
+    for i in range(len(nodes)):
+        cosh_y = np.cosh(Y * nodes[i])
+        scattering_cosine = 1.0 - 2.0 * delta * cosh_y * cosh_y
+        average += _hg_phase_scalar(scattering_cosine, g) * weights[i]
+    return average
+
+
+@njit(cache=True, fastmath=False, inline="always")
+def _isotropic_flash_rate(path_m: float, radius_m: float, speed_m_per_ns: float,
+                           scattering_per_m: float, attenuation: float, g: float,
+                           nodes: np.ndarray, weights: np.ndarray) -> float:
+    r"""Rate :math:`2v\mu_s e^{-\mu_t S}Y\langle p\rangle/(rS)` of a flash (step 2)."""
+    Y = 0.5 * np.log1p(2.0 * radius_m / (path_m - radius_m))
+    average = _spheroid_phase_mean(path_m=path_m, radius_m=radius_m, Y=Y, g=g, nodes=nodes, weights=weights)
+    return (2.0 * speed_m_per_ns * scattering_per_m * attenuation
+            * Y * average / (radius_m * path_m))
 
 
 @njit(cache=True, fastmath=False, inline="always")
@@ -52,9 +143,9 @@ def single_scattering_path_rate(path_m: float, radius_m: float, cosine: float,
     path_m : float
         :math:`S`, m.
     radius_m : float
-        :math:`r`, m.
+        Source to receiver distance :math:`r>0`, m.
     cosine : float
-        :math:`\hat r\cdot\hat s_0`, or NaN.
+        :math:`c=\hat r\cdot\hat s_0` for a directed photon, or NaN for a flash.
     speed_m_per_ns : float
         :math:`v`, m/ns.
     scattering_per_m, extinction_per_m : float
@@ -67,6 +158,16 @@ def single_scattering_path_rate(path_m: float, radius_m: float, cosine: float,
     Returns
     -------
     float
+        Fluence rate, m\ :sup:`-2` ns\ :sup:`-1`.
+
+    Notes
+    -----
+    For isotropic scattering (:math:`g=0`) the mean is exactly
+    :math:`1/(4\pi)` without quadrature. For fixed :math:`r>0` the
+    isotropic-flash rate grows in proportion to the logarithmically
+    divergent :math:`Y` as :math:`S\downarrow r`. A directed photon with
+    :math:`c<1` has :math:`a\to 0` and :math:`b\to r` in that limit. The
+    on-axis case :math:`c=1` has :math:`b=(S-r)/2` and a singular front.
 
     Example
     -------
@@ -83,35 +184,33 @@ def single_scattering_path_rate(path_m: float, radius_m: float, cosine: float,
     >>> rate = single_scattering_path_rate(25.0, **geometry)
     >>> bool(rate == path_rate_numpy(25.0, **geometry)), f"{rate:.4e}"
     (True, '1.3894e-08')
+
+    With isotropic scattering and the same geometry,
+    :math:`Y=\tfrac12\ln((25+20)/(25-20))=\ln 3`.
+    Divide the rate by :math:`\mu_s v e^{-\mu_t S}/(2\pi rS)` to recover it.
+
+    >>> geometry["g"] = 0.0
+    >>> rate = single_scattering_path_rate(path_m=25.0, **geometry)
+    >>> scale = medium.scattering_per_m * medium.speed_m_per_ns * np.exp(-medium.extinction_per_m * 25.0)
+    >>> round(float(rate / (scale / (2 * np.pi * 20 * 25))), 4)
+    1.0986
+    >>> single_scattering_path_rate(path_m=20.0, **geometry)
+    0.0
     """
     if path_m <= radius_m:
         return 0.0
 
     attenuation = np.exp(-extinction_per_m * path_m)
-    if not np.isnan(cosine):
-        # directed photon: scattering at a s0, then the flight b
-        a = ((path_m - radius_m) * (path_m + radius_m)
-             / (2.0 * (path_m - radius_m * cosine)))
-        b = path_m - a
-        scattering_cosine = (radius_m * cosine - a) / b
-        return (scattering_per_m * speed_m_per_ns
-                * _hg_phase_scalar(scattering_cosine, g) * attenuation
-                / (b * (path_m - radius_m * cosine)))
+    is_isotropic_flash = np.isnan(cosine)
+    # 1. Directed photon.
+    if not is_isotropic_flash:
+        return _directed_rate(path_m=path_m, radius_m=radius_m, cosine=cosine, speed_m_per_ns=speed_m_per_ns,
+                              scattering_per_m=scattering_per_m, attenuation=attenuation, g=g)
 
-    # isotropic flash: mean of p over the spheroid, cos(theta_s) = 1 - 2 delta cosh^2 y
-    Y = 0.5 * np.log1p(2.0 * radius_m / (path_m - radius_m))
-    if g == 0.0:
-        average = 1.0 / (4.0 * np.pi)
-    else:
-        delta = ((path_m - radius_m) * (path_m + radius_m)
-                 / (path_m * path_m))
-        average = 0.0
-        for i in range(len(nodes)):
-            value = np.cosh(Y * nodes[i])
-            angle = 1.0 - 2.0 * delta * value * value
-            average += _hg_phase_scalar(angle, g) * weights[i]
-    return (2.0 * speed_m_per_ns * scattering_per_m * attenuation
-            * Y * average / (radius_m * path_m))
+    # 2. Isotropic flash.
+    return _isotropic_flash_rate(path_m=path_m, radius_m=radius_m, speed_m_per_ns=speed_m_per_ns,
+                                  scattering_per_m=scattering_per_m, attenuation=attenuation, g=g,
+                                  nodes=nodes, weights=weights)
 
 
 # Hot loop of single_spectrum: 0.7 (directed) to 1.2 (isotropic) microseconds per call
@@ -139,7 +238,7 @@ def single_spectrum_integrand(path_m: float, radius_m: float, cosine: float,
     Returns
     -------
     (W,) complex array
-        m\ :sup:`-3`.
+        m\ :sup:`-3`. All frequencies give zero at and before the front.
 
     Example
     -------
@@ -156,18 +255,28 @@ def single_spectrum_integrand(path_m: float, radius_m: float, cosine: float,
     >>> value = single_spectrum_integrand(25.0, omega_per_ns=np.array([0.0]), **geometry)[0]
     >>> f"{value.real * medium.speed_m_per_ns:.4e}"
     '1.3894e-08'
+
+    At :math:`\omega = \pi v/(2S)`, the phase factor is :math:`i`.
+
+    >>> quarter_turn_per_ns = np.pi * medium.speed_m_per_ns / (2 * 25.0)
+    >>> spectrum = single_spectrum_integrand(path_m=25.0, omega_per_ns=np.array([quarter_turn_per_ns]), **geometry)
+    >>> complex(np.round(spectrum[0] / value.real, 12))
+    1j
     """
     out = np.empty(len(omega_per_ns), dtype=np.complex128)
+    # Every frequency has zero weight at and before the front.
     if path_m <= radius_m:
         out[:] = 0.0
         return out
-    value = single_scattering_path_rate(
-        path_m, radius_m, cosine, speed_m_per_ns, scattering_per_m,
-        extinction_per_m, g, nodes, weights) / speed_m_per_ns
+    # 3. Rate per unit path and the Fourier phase at t = S/v.
+    rate_per_m = single_scattering_path_rate(
+        path_m=path_m, radius_m=radius_m, cosine=cosine, speed_m_per_ns=speed_m_per_ns,
+        scattering_per_m=scattering_per_m, extinction_per_m=extinction_per_m, g=g, nodes=nodes,
+        weights=weights) / speed_m_per_ns
     time_ns = path_m / speed_m_per_ns
     for i in range(len(omega_per_ns)):
         phase = omega_per_ns[i] * time_ns
-        out[i] = value * (np.cos(phase) + 1j * np.sin(phase))
+        out[i] = rate_per_m * (np.cos(phase) + 1j * np.sin(phase))
     return out
 
 
