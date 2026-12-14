@@ -2,11 +2,15 @@
 import hashlib
 import json
 from pathlib import Path
+import shutil
 
 import numpy as np
 import pytest
 
 from lighthit import compact
+from lighthit.examples.glass_tables import example_tables
+from lighthit.receiver_first_spectral import SpectralFirstEntry
+from lighthit.receiver_geometry import ReceiverGeometry
 
 
 def _digest(path):
@@ -97,3 +101,37 @@ def test_verify_and_unpack_refuse_changed_exact_files(tmp_path, groups):
     (tmp_path / 'exact/files/tables/notes.json').write_text('{"kept": 0}\n')
     with pytest.raises(ValueError, match='transport files missing or changed'):
         _unpack(tmp_path / 'exact', tmp_path / 'runtime')
+
+
+def test_compare_reports_decoding_error(tmp_path, groups):
+    source = tmp_path / 'full'
+    source.mkdir()
+    _bundle(source)
+    reduced, runtime = tmp_path / 'reduced', tmp_path / 'runtime'
+    assert _pack(source, reduced, '--tolerance', '1e-6') == 0
+    assert _unpack(reduced, runtime) == 0
+    path = tmp_path / 'compare.json'
+    assert compact.main(['compare', '--reference', str(source), '--candidate', str(runtime),
+                         '--report', str(path)]) == 0
+    rows = json.loads(path.read_text())
+    cdf = next(row for row in rows if row['path'].endswith('hit_cdf.npy'))
+    assert 0 < cdf['max_abs_over_max'] <= 1e-6
+
+
+def test_exact_round_trip_rebuilds_first_entry_products(tmp_path, monkeypatch):
+    source = tmp_path / 'full'
+    tables = source / compact.FIRST
+    shutil.copytree(example_tables().name, tables)
+    bands = SpectralFirstEntry.load(tables / 'q1-bands')
+    bands.prepare_quadratic(ReceiverGeometry.load(tables / 'geometry'), tables / 'q1-bands')
+    recipes = {name: compact.DERIVED[name] for name in ('q1-integral', 'q1-adaptive', 'q1-bands')}
+    monkeypatch.setattr(compact, 'DERIVED', recipes)
+    files = {str(path.relative_to(source)): dict(size=path.stat().st_size, sha256=_digest(path))
+             for path in source.rglob('*.npy')}
+    (source / 'bundle.json').write_text(json.dumps(dict(complete=True, files=files)))
+    packed, runtime = tmp_path / 'packed', tmp_path / 'runtime'
+    assert compact.main(['pack', '--bundle', str(source), '--output', str(packed), '--jobs', '1']) == 0
+    assert _unpack(packed, runtime) == 0
+    for paths in recipes.values():
+        for rel in paths:
+            np.testing.assert_array_equal(np.load(runtime / rel), np.load(source / rel))

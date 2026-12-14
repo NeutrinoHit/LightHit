@@ -1,16 +1,33 @@
-"""Small order-1 tables of the glass for synthetic kernels: the examples, tests and notebooks.
+"""Synthetic order-1 tables for the glass of an optical module (OM).
 
-Order 1 is counted where a photon first enters the glass sphere of an OM. A
-kernel needs the prepared tables of its optics for that: the q1 atlases of
-grouped pencils (``q1-reference``, ``q1-adaptive``), the geometry CDFs of
-straight segments (``geometry``) and their wavelength bands (``q1-bands``);
-``docs/order1-tables.md`` describes them. The tables built here are coarse
-(:data:`ATLAS`, :data:`GEOMETRY`); they serve synthetic checks only. The
-Baikal-GVD kernel reads the tables of its data bundle.
+Why
+---
+Order 1 is counted where a photon first enters the glass sphere of an OM.
+The kernel reads prepared tables of its optics for grouped pencils and
+straight segments. The reduced grids :data:`ATLAS` and :data:`GEOMETRY`
+serve synthetic checks. The demonstration uses the full grids from
+:func:`lighthit.examples.synthetic.prepare_demo_cache`. The Baikal-GVD
+kernel reads the tables of its data bundle.
+
+Notation
+--------
+``radii_m`` are the source-to-OM distances in metres. The sphere radius
+``radius_m`` also sets the unit of length for the straight-segment geometry.
+
+Method
+------
+1. Sample the kernel water and detector response at its wavelength nodes.
+2. Integrate the first-entry CDFs of grouped pencils (``q1-reference``) and
+   build their coarser interpolation atlas (``q1-adaptive``).
+3. Integrate the geometry CDFs of straight segments (``geometry``).
+4. Fold those CDFs with the optics of each wavelength band (``q1-bands``).
+
+See ``docs/order1-tables.md`` for the branches, approximations and grids.
 """
 from __future__ import annotations
 
 from dataclasses import replace
+from collections.abc import Callable
 from functools import lru_cache
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -56,7 +73,9 @@ EXAMPLE_GEOMETRY = ReceiverGeometryConfig(hit_nodes=5, miss_nodes=17, path_grid_
 
 def build_first_entry_tables(kernel: TransportKernel, root: Path, radii_m: np.ndarray, *,
                              atlas: FirstEntryAtlasConfig = ATLAS,
-                             geometry: ReceiverGeometryConfig = GEOMETRY) -> Path:
+                             geometry: ReceiverGeometryConfig = GEOMETRY,
+                             bands: SpectralFirstEntryConfig = SpectralFirstEntryConfig(BAND_NODES),
+                             progress: Callable[[str, int, int], None] | None = None) -> Path:
     """Write the order-1 tables of ``kernel`` for the OM distances ``radii_m`` into ``root``.
 
     The tables follow the optics, the wavelength nodes and the glass radius
@@ -72,6 +91,9 @@ def build_first_entry_tables(kernel: TransportKernel, root: Path, radii_m: np.nd
         OM distances of the atlases, m, increasing.
     atlas : lighthit.receiver_first_atlas.FirstEntryAtlasConfig
     geometry : lighthit.receiver_geometry.ReceiverGeometryConfig
+    bands : lighthit.receiver_first_spectral.SpectralFirstEntryConfig
+    progress : callable, optional
+        Receives the table name, number of completed rows and total rows.
 
     Returns
     -------
@@ -81,22 +103,48 @@ def build_first_entry_tables(kernel: TransportKernel, root: Path, radii_m: np.nd
     Example
     -------
     :func:`example_glass_kernel` builds a bundle with it.
+
+    >>> (Path(example_tables().name) / "q1-bands" / "manifest.json").is_file()
+    True
     """
+    # 1. Resolve the optical bands and lengths.
     root = Path(root)
     surface = kernel.detector.receiver_surface
     radius_m = float(surface.radii(1)[0])
     radii_m = np.asarray(radii_m, float)
     tables = spectral_tables(kernel)
-    fine = FirstEntryAtlas.build(radii_m=radii_m, surface=surface, g=kernel.medium.g, tables=tables,
-                                 config=atlas)
-    fine.save(root / "q1-reference")
-    AdaptiveFirstEntry.of(fine).save(root / "q1-adaptive")
-    paths = ReceiverGeometry.build(radii_unit=radii_m / radius_m, g=kernel.medium.g,
-                                   max_excess_unit=10 * radii_m[-1] / radius_m, config=geometry)
+    g = kernel.medium.g
+    # 2. Prepare both pencil atlases.
+    _build_pencil_tables(root, radii_m=radii_m, surface=surface, g=g,
+                         tables=tables, config=atlas, progress=progress)
+    # 3. Integrate straight paths in sphere radii.
+    paths = ReceiverGeometry.build(
+        radii_unit=radii_m / radius_m, g=g,
+        max_excess_unit=10 * radii_m[-1] / radius_m, config=geometry,
+        progress=_table_progress(progress, "geometry"))
     paths.save(root / "geometry")
-    SpectralFirstEntry.build(geometry=paths, radius_m=radius_m, tables=tables,
-                             config=SpectralFirstEntryConfig(BAND_NODES)).save(root / "q1-bands")
+    # 4. Fold the geometry with each optical band.
+    SpectralFirstEntry.build(geometry=paths, radius_m=radius_m, tables=tables, config=bands,
+                             progress=_table_progress(progress, "q1-bands")).save(root / "q1-bands")
     return root
+
+
+def _table_progress(progress, name):
+    if progress is None:
+        return None
+    return lambda done, total: progress(name, done, total)
+
+
+def _build_pencil_tables(root, *, radii_m, surface, g, tables, config, progress):
+    fine = FirstEntryAtlas.build(
+        radii_m=radii_m, surface=surface, g=g, tables=tables, config=config,
+        progress=_table_progress(progress, "q1-reference"))
+    fine.save(root / "q1-reference")
+    if progress is not None:
+        progress("q1-adaptive", 0, 1)
+    AdaptiveFirstEntry.of(fine).save(root / "q1-adaptive")
+    if progress is not None:
+        progress("q1-adaptive", 1, 1)
 
 
 @lru_cache(maxsize=1)

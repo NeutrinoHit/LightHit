@@ -17,6 +17,7 @@ Usage::
 
     python scripts/diagrams.py                 # all layers
     python scripts/diagrams.py shower_nodes    # one module, printed
+    python scripts/diagrams.py --layer commands  # write one layer
 """
 from __future__ import annotations
 
@@ -52,6 +53,8 @@ LAYERS: dict[str, list[str]] = {
                "receiver_first_spectral", "receiver_geometry", "_receiver_geometry_lookup",
                "_receiver_geometry_fold", "receiver_segment", "receiver_prompt", "prompt", "prompt_order0",
                "prompt_units", "prompt_response"],
+    "commands": ["cli", "__main__", "providers", "compact", "selftest", "examples",
+                 "examples.glass_tables", "examples.pencil_validation", "examples.synthetic"],
     "routes": ["transport", "_flash_receiver", "shower", "shower.api", "shower.data", "streamed"],
     "muon": ["muon.optics_contract", "muon.primary_polyline", "muon.muon_integral", "muon.track_first_primitive",
              "muon.track_first_atlas", "muon._atlas_batch_numba", "muon.track_first_bounds",
@@ -205,6 +208,11 @@ def layer_page(layer: str, modules: list[str]) -> str:
 
 
 def main(argv: list[str]) -> None:
+    if len(argv) == 2 and argv[0] == "--layer":
+        layer = argv[1]
+        OUT.mkdir(parents=True, exist_ok=True)
+        (OUT / f"{layer}.md").write_text(layer_page(layer, LAYERS[layer]))
+        return
     if argv:
         print(layer_page(argv[0], argv))
         return
