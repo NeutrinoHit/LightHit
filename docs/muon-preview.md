@@ -203,6 +203,8 @@ checked against the complex-field route `lighthit.basis_response.response_per_ba
   (`inactivity_certified=False`).
 * The constants of the grouping (`CELL_M`, `DIRECTION_STEP`), of the forced
   rule (`UNCERTAIN_FRACTION`, `SPREAD_MULTIPLE`, `REACH_FRACTION`) and the
-  screen defaults are the values of the code before the rewrite; the
-  selection with them is measured on the golden muons, the constants
-  themselves were not tuned by a recorded measurement.
+  screen defaults (`AdaptiveScreenConfig`) were chosen by hand and were not
+  tuned by a recorded measurement; the selection with them is measured on
+  the golden muons (table above). `BLIND_FRACTION` does not change the
+  selection: below `REACH_FRACTION / maximum_margin` of the threshold (1/1024
+  for the defaults) the margin bound already forces every OM.

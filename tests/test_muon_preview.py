@@ -194,3 +194,17 @@ def test_golden_selection_misses_no_active_om(case):
     active = record["full_pe"].sum(1) >= record["threshold_pe"]
     assert active.any()
     assert not np.any(active & ~record["selected"])
+
+
+def test_zero_threshold_makes_every_uncertain_om_reachable_and_the_near_ones_forced():
+    from lighthit.muon.preview import ScatteredCharge, forced_oms
+    scattered = ScatteredCharge(charge_pe=np.array([[1., 1.], [1., 1.], [1., 1.]]),
+                                sigma_pe=np.array([[.9, .9], [0., 0.], [0., 0.]]))
+    forced = forced_oms(np.array([9., 9., 1.]), scattered, direct_pe=np.zeros(3), r_min_m=3., threshold_pe=0.)
+    assert forced.tolist() == [True, False, True]
+
+
+def test_a_spread_without_reach_does_not_force():
+    from lighthit.muon.preview import ScatteredCharge, forced_oms
+    scattered = ScatteredCharge(charge_pe=np.full((1, 2), 1e-6), sigma_pe=np.full((1, 2), 1e-6))
+    assert not forced_oms(np.array([9.]), scattered, direct_pe=np.zeros(1), r_min_m=3., threshold_pe=1.).any()

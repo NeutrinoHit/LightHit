@@ -9,12 +9,17 @@ uses the continuous-spectrum cones of the original steps for both sources.
 
 Notation
 --------
-====================  =======================================================
-:math:`d`            optical module
-:math:`t_d`          local time zero, ``time_origin_ns``, ns
-:math:`j=0,1,\ge 2`  number of scattering collisions
-:math:`H_{j,d}`      photoelectrons per time bin for order :math:`j`
-====================  =======================================================
+====================  =====================  =================================
+symbol                name in the code       meaning
+====================  =====================  =================================
+:math:`d`             OM index               optical module
+:math:`t_d`           ``time_origin_ns``     local time zero of OM :math:`d`, ns
+:math:`j=0,1,\ge 2`   charge columns         number of scattering collisions
+                                             (Q1 is :math:`j = 1`)
+:math:`H_{j,d}`       ``bins_pe``            photoelectrons per time bin for
+                                             order :math:`j`
+:math:`T`             ``threshold_pe``       activity threshold, pe
+====================  =====================  =================================
 
 Method
 ------
@@ -28,15 +33,17 @@ Method
    fallbacks (:mod:`lighthit.muon.universal_primary`). Secondary ancestry
    packets contribute joint order 1 and orders :math:`\ge 2`
    (:mod:`lighthit.muon.joint_muon`).
-4. **OM response.** Sum :math:`H_{j,d}=H_{j,d}^{\mu}+H_{j,d}^{\rm sec}` at the
-   same time zero :math:`t_d` for each order and add the near-field response
-   where the multiple-scattering tables start beyond the source distance.
+4. **OM response.** The sum :math:`H_{j,d}=H_{j,d}^{\mu}+H_{j,d}^{\rm sec}` at
+   the same time zero :math:`t_d` for each order is formed inside
+   :func:`lighthit.muon.joint_muon.transport_joint_muon` (step 3); this module
+   then adds the near-field response where the multiple-scattering tables
+   start beyond the source distance (``_near_field_event``).
 
 The detector model provider builds the prepared RTE cache, track and beta
 atlases, and preview using the receiver-bundle builders in ``tools/tables``.
 The runtime reads these optical inputs through ``muon-data.json``
-(:mod:`lighthit.muon.data`). See DN's LightHit talk (orders, table details,
-event flow), docs/muon-route.md and docs/accuracy.md.
+(:mod:`lighthit.muon.data`). See docs/muon-route.md (orders, table details, event flow),
+docs/muon-preview.md (selection) and docs/accuracy.md.
 """
 from __future__ import annotations
 
@@ -55,12 +62,60 @@ from .joint_muon import JointMuonConfig, transport_joint_muon
 from .preview import check_atlas_optics, independent_preview
 
 if TYPE_CHECKING:
+    from ..sources import SpectralLightElements
     from ..streamed import StreamedMuon
+    from .first_charge_beta_atlas import FirstChargeBetaAtlas
+    from .first_time_beta import FirstTimeBetaAtlas
+    from .ge2_charge_beta_atlas import Ge2ChargeBetaAtlas
+    from .positive_fluence import PositiveFluenceAtlas
+    from .response_cubature import ResponseCubature
+    from .track_first_atlas import TrackFirstAtlasStore
+    from .track_ge2_atlas import DiskTrackGe2Atlas
     from ..transport import HybridTransportResponse, TransportKernel
 
-#: RTE frequency grid of the prepared muon tables and the readout grid.
-FREQUENCIES_PER_NS = np.linspace(0., 1.2, 65)
-READOUT_PER_NS = np.linspace(0., 1.2, 321)
+#: Upper end of the grid of the angular frequency :math:`\omega`, rad/ns, of
+#: the RTE tables and of the readout. Doubling the cutoff from 0.6 to 1.2
+#: changed the RTE bins of the synthetic medium by 4.2 %
+#: (``docs/accuracy.md``, Time); the shower route uses the same grids.
+OMEGA_MAX_PER_NS = 1.2
+#: Nodes of the grid of the prepared RTE tables, :math:`\omega_k = 1.2\,k/64`.
+#: The count is fixed by the prepared tables (``rte_cache`` of
+#: ``muon-data.json``, ``docs/muon-route.md``); its origin is not measured here.
+N_OMEGA_NODES = 65
+#: Nodes of the readout grid, :math:`\omega_k = 1.2\,k/320`, five times
+#: finer in spacing than the tables; the bins are inverted from it
+#: (``docs/muon-route.md``, step 6).
+N_READOUT_NODES = 321
+#: RTE frequency grid :math:`\omega` of the prepared muon tables, rad/ns
+#: (the kernel option ``omega_per_ns``).
+FREQUENCIES_PER_NS = np.linspace(0., OMEGA_MAX_PER_NS, N_OMEGA_NODES)
+#: Readout grid :math:`\omega`, rad/ns (the kernel option ``readout_omega_per_ns``).
+READOUT_PER_NS = np.linspace(0., OMEGA_MAX_PER_NS, N_READOUT_NODES)
+
+#: Factor :math:`m` on the preview scattered charge in the selection of the
+#: OMs for the full solve (``AdaptiveScreenConfig.scatter_margin``). Chosen by
+#: hand; on the golden muons no OM above the threshold was missed and the
+#: margin did not grow (``docs/muon-preview.md``, Selection).
+PREVIEW_SCATTER_MARGIN = 2.
+
+#: Settings of the first-entry order 1 of the secondaries
+#: (:class:`lighthit.prompt.PromptConfig`). Origins:
+#: charge tolerance of the order-1 batch screen, pe
+#: (``docs/muon-secondaries.md``, table of numbers, with its command),
+FIRST_BATCH_CHARGE_TOLERANCE_PE = 1e-6
+#: tolerance of the width cubature of the detailed pass,
+#: ``PromptConfig.fine_covariance_tolerance`` (``docs/route-speed.md``,
+#: Width cubature: 1e-3 agrees with 1e-4 within 0.003 %),
+FIRST_COVARIANCE_TOLERANCE = 1e-3
+#: face of the parent pixels (``docs/route-speed.md``, Parent pixels),
+FIRST_PARENT_PIXEL_FACE = 16
+#: parent pixels count for an OM beyond this many angular spreads, 1
+#: (``docs/route-speed.md``, Parent pixels),
+FIRST_PARENT_SMOOTHING = 25.0
+#: and when their children spread in emission time by at most this, ns (the
+#: time condition lowers the 100 GeV pi+ order-1 error from 0.32 % to
+#: 0.005 %, ``docs/route-speed.md``).
+FIRST_PARENT_TIME_SPREAD_NS = 1.0
 
 
 def muon_kernel(kernel: TransportKernel, data: MuonData) -> TransportKernel:
@@ -102,11 +157,13 @@ def route_config() -> JointMuonConfig:
     """Default physics settings of :class:`MuonTransport`.
 
     ``JointMuonConfig`` with order 0 from the direct ring, the secondary >=2
-    of foldable elements in the prepared band fold and the shower route's
-    first-entry Q1 settings (width cubature tolerance 1e-3, parent pixels of
-    face 16). It computes secondary Q1 per shower or general packet above the
-    1 GeV root energy threshold and groups all other secondary steps into
-    100 m pieces along the muon (axial mode, see docs/route-speed.md).
+    of foldable elements in the prepared band fold and the first-entry Q1
+    settings ``FIRST_*`` above (``fine_covariance_tolerance`` 1e-3, parent
+    pixels of face 16). With ``first_source='axial'`` it computes secondary Q1
+    per shower or general packet from the family energy
+    ``JointMuonConfig.first_axial_family_GeV`` (1 GeV) and groups all other
+    secondary steps into pieces of ``JointMuonConfig.first_axial_m`` (100 m)
+    along the muon (``docs/route-speed.md``, ``docs/muon-secondaries.md``).
 
     Returns
     -------
@@ -122,9 +179,48 @@ def route_config() -> JointMuonConfig:
     from ..prompt import PromptConfig
     return JointMuonConfig(
         ge2_fold=True, first_source='axial',
-        first_prompt=PromptConfig(screen=False, batch_charge_tolerance_pe=1e-6,
-                                  fine_covariance_tolerance=1e-3, fine_parent_pixel_face=16,
-                                  fine_parent_smoothing=25.0, fine_parent_time_spread_ns=1.0))
+        first_prompt=PromptConfig(
+            screen=False, batch_charge_tolerance_pe=FIRST_BATCH_CHARGE_TOLERANCE_PE,
+            fine_covariance_tolerance=FIRST_COVARIANCE_TOLERANCE,
+            fine_parent_pixel_face=FIRST_PARENT_PIXEL_FACE,
+            fine_parent_smoothing=FIRST_PARENT_SMOOTHING,
+            fine_parent_time_spread_ns=FIRST_PARENT_TIME_SPREAD_NS))
+
+
+@dataclass(frozen=True)
+class MuonTables:
+    """The opened prepared stores of a muon route, checked against its kernel.
+
+    Attributes
+    ----------
+    first : TrackFirstAtlasStore
+        Finite-track order-1 atlas of the primary (beta = 1).
+    ge2 : DiskTrackGe2Atlas
+        Finite-track order >= 2 atlas of the primary (beta = 1).
+    preview : PositiveFluenceAtlas
+        Positive fluence atlas of the preview (:mod:`lighthit.muon.preview`).
+    preview_proposal : PositiveFluenceAtlas or None
+        Second atlas used only for the OM selection, if the manifest names one.
+    first_time_beta : FirstTimeBetaAtlas or None
+        Beta < 1 correction of the order-1 arrival time, if present.
+    first_cubature : ResponseCubature or None
+        Response cubature of the order-1 atlas, if present.
+    first_beta : FirstChargeBetaAtlas
+        Beta < 1 correction of the order-1 atlas.
+    ge2_beta : Ge2ChargeBetaAtlas
+        Beta < 1 polynomial modes of the order >= 2 charge.
+    ge2_store : Ge2KernelStore
+        Point RTE store of the secondaries (order >= 2).
+    """
+    first: TrackFirstAtlasStore
+    ge2: DiskTrackGe2Atlas
+    preview: PositiveFluenceAtlas
+    preview_proposal: PositiveFluenceAtlas | None
+    first_time_beta: FirstTimeBetaAtlas | None
+    first_cubature: ResponseCubature | None
+    first_beta: FirstChargeBetaAtlas
+    ge2_beta: Ge2ChargeBetaAtlas
+    ge2_store: object
 
 
 class MuonTransport:
@@ -161,8 +257,9 @@ class MuonTransport:
         config : JointMuonConfig, optional
             Transport settings. Defaults to :func:`route_config`.
         screen : AdaptiveScreenConfig, optional
-            OM selection settings. The default doubles the scattered-charge
-            preview in the selection decision.
+            OM selection settings. The default multiplies the scattered-charge
+            preview by :data:`PREVIEW_SCATTER_MARGIN` = 2 in the selection
+            decision.
         threads : int, optional
             Thread limit for one event. By default use the active limit.
         cells : EmissionCells or None, optional
@@ -175,17 +272,17 @@ class MuonTransport:
         self.data = data
         self.kernel = muon_kernel(kernel, data)
         self.config = config or route_config()
-        self.screen = screen or AdaptiveScreenConfig(scatter_margin=2.)
+        self.screen = screen or AdaptiveScreenConfig(scatter_margin=PREVIEW_SCATTER_MARGIN)
         self.threads = threads
         self.cells = cells
         self._tables = None
 
-    def tables(self) -> dict:
+    def tables(self) -> MuonTables:
         """Open the prepared tables once and check them against the kernel.
 
         Returns
         -------
-        dict
+        MuonTables
             Primary atlas and correction stores, independent preview atlases,
             and the point RTE store.
 
@@ -194,42 +291,50 @@ class MuonTransport:
         Subsequent calls reuse the open stores.
 
         >>> from types import SimpleNamespace
-        >>> opened = {"first": object()}
+        >>> opened = object()
         >>> MuonTransport.tables(SimpleNamespace(_tables=opened)) is opened
         True
         """
         if self._tables is None:
-            from .first_charge_beta_atlas import FirstChargeBetaAtlas
-            from .ge2_charge_beta_atlas import Ge2ChargeBetaAtlas
-            from .positive_fluence import PositiveFluenceAtlas
-            from .track_first_atlas import TrackFirstAtlasStore
-            from .track_ge2_atlas import DiskTrackGe2Atlas
-            data = self.data
-            first = TrackFirstAtlasStore(data.primary_first_atlas)
-            ge2 = DiskTrackGe2Atlas(data.primary_ge2_atlas)
-            preview = PositiveFluenceAtlas.load(data.preview_atlas)
-            check_atlas_optics(preview, self.kernel)
-            proposal = None
-            if data.preview_proposal_atlas is not None:
-                proposal = PositiveFluenceAtlas.load(data.preview_proposal_atlas, include_angular=False)
-                check_atlas_optics(proposal, self.kernel, selection_only=True)
-            from .first_time_beta import FirstTimeBetaAtlas
-            time_beta = (None if data.primary_first_time_beta is None
-                         else FirstTimeBetaAtlas(data.primary_first_time_beta))
-            from .response_cubature import ResponseCubature
-            cubature = None
-            if data.primary_first_cubature is not None:
-                cubature = ResponseCubature.load(data.primary_first_cubature)
-                cubature.validate_optics(self.kernel, recorded_contract=first.metadata)
-            self._tables = dict(
-                first=first, ge2=ge2, preview=preview, preview_proposal=proposal,
-                first_time_beta=time_beta, first_cubature=cubature,
-                first_beta=FirstChargeBetaAtlas(data.primary_first_beta, first),
-                ge2_beta=Ge2ChargeBetaAtlas(data.primary_ge2_beta, ge2),
-                ge2_store=self.kernel.ge2_kernel_store(data.ge2_pack))
+            self._tables = self._open_tables()
         return self._tables
 
-    def __call__(self, source: object, ancestry: dict | None, *, primary_uid: int = 0,
+    def _open_tables(self) -> MuonTables:
+        """Open every store named in the manifest and check its optics against the kernel."""
+        from .first_charge_beta_atlas import FirstChargeBetaAtlas
+        from .first_time_beta import FirstTimeBetaAtlas
+        from .ge2_charge_beta_atlas import Ge2ChargeBetaAtlas
+        from .positive_fluence import PositiveFluenceAtlas
+        from .response_cubature import ResponseCubature
+        from .track_first_atlas import TrackFirstAtlasStore
+        from .track_ge2_atlas import DiskTrackGe2Atlas
+
+        data = self.data
+        first = TrackFirstAtlasStore(data.primary_first_atlas)
+        ge2 = DiskTrackGe2Atlas(data.primary_ge2_atlas)
+
+        preview = PositiveFluenceAtlas.load(data.preview_atlas)
+        check_atlas_optics(preview, self.kernel)
+        proposal = None
+        if data.preview_proposal_atlas is not None:
+            proposal = PositiveFluenceAtlas.load(data.preview_proposal_atlas, include_angular=False)
+            check_atlas_optics(proposal, self.kernel, selection_only=True)
+
+        time_beta = (None if data.primary_first_time_beta is None
+                     else FirstTimeBetaAtlas(data.primary_first_time_beta))
+        cubature = None
+        if data.primary_first_cubature is not None:
+            cubature = ResponseCubature.load(data.primary_first_cubature)
+            cubature.validate_optics(self.kernel, recorded_contract=first.metadata)
+
+        return MuonTables(
+            first=first, ge2=ge2, preview=preview, preview_proposal=proposal,
+            first_time_beta=time_beta, first_cubature=cubature,
+            first_beta=FirstChargeBetaAtlas(data.primary_first_beta, first),
+            ge2_beta=Ge2ChargeBetaAtlas(data.primary_ge2_beta, ge2),
+            ge2_store=self.kernel.ge2_kernel_store(data.ge2_pack))
+
+    def __call__(self, source: SpectralLightElements | StreamedMuon, ancestry: dict | None, *, primary_uid: int = 0,
                  progress: Callable | None = None, time_origin_ns: ArrayLike | None = None,
                  selection_extra_charge: ArrayLike | None = None,
                  receivers: ArrayLike | None = None) -> HybridTransportResponse:
@@ -326,19 +431,23 @@ class MuonTransport:
         tables = self.tables()
 
         # 1. Source and clock, with direct light from the original steps.
-        kernel, streamed = _event_receivers(self.kernel, source, receivers)
-        event = self._event_source(kernel, source, ancestry, streamed=streamed,
+        selected = _event_receivers(self.kernel, source, receivers)
+        kernel = selected.kernel
+        event = self._event_source(kernel, source, ancestry, streamed=selected.streamed,
                                    primary_uid=primary_uid, time_origin_ns=time_origin_ns)
 
         # 2. Independent scattered-charge preview for OM selection.
-        preview = independent_preview(kernel, event.elements, tables['preview'], primary_uid=primary_uid,
-                                      proposal=tables.get('preview_proposal'))
+        preview = independent_preview(kernel, event.elements, tables.preview, primary_uid=primary_uid,
+                                      proposal=tables.preview_proposal)
 
-        # 3–4. Transport the primary and secondaries and add the near-field light.
+        # 3. Scattered light of the primary and of the secondary packets, H^mu + H^sec.
         response = self._scattered_event(
             kernel, event, tables, preview=preview, primary_uid=primary_uid,
             selection_extra_charge=selection_extra_charge, progress=progress)
-        return self._complete_event(kernel, event, response, tables=tables, streamed=streamed)
+
+        # 4. OM response: the near-field light of the points inside the radial minimum.
+        self._record_provenance(response, event, streamed=selected.streamed)
+        return self._near_field_event(kernel, event, response, tables)
 
     def _event_source(self, kernel, source, ancestry, *, streamed, primary_uid, time_origin_ns):
         """Keep the direct ring and clock on steps while scattering can use cells."""
@@ -353,38 +462,41 @@ class MuonTransport:
                                   time_origin_ns=time_origin_ns)
 
     def _scattered_event(self, kernel, event, tables, *, preview, primary_uid, selection_extra_charge, progress):
+        """Orders 1 and >= 2 of the primary (finite-track tables, slow-piece corrections) and of the secondary packets, summed on the event clock (step 3)."""
         config = replace(self.config, primary_uid=int(primary_uid))
         return transport_joint_muon(
             kernel, event.elements, event.ancestry, preview=preview, time_origin_ns=event.origins_ns,
-            selection_extra_charge=selection_extra_charge, primary_first_store=tables['first'],
-            primary_ge2_store=tables['ge2'], ge2_store=tables['ge2_store'], config=config, screen_config=self.screen,
+            selection_extra_charge=selection_extra_charge, primary_first_store=tables.first,
+            primary_ge2_store=tables.ge2, ge2_store=tables.ge2_store, config=config, screen_config=self.screen,
             progress=progress, ge2_fold_directory=self.data.ge2_band_fold, direct=event.direct,
             direct_metadata=event.direct_metadata, primary_options=self._primary_options(tables))
 
     def _primary_options(self, tables):
         """Slow-piece corrections and fallback kernels for the finite-track calculation."""
-        return dict(ge2_beta_atlas=tables['ge2_beta'], first_beta_atlas=tables['first_beta'],
-                    first_time_beta_atlas=tables.get('first_time_beta'),
-                    first_cubature=tables.get('first_cubature'), direct_ge2_quadrature='filon',
+        return dict(ge2_beta_atlas=tables.ge2_beta, first_beta_atlas=tables.first_beta,
+                    first_time_beta_atlas=tables.first_time_beta,
+                    first_cubature=tables.first_cubature, direct_ge2_quadrature='filon',
                     fallback_pack=self.data.ge2_pack, fallback_fold=self.data.ge2_band_fold)
 
-    def _complete_event(self, kernel, event, response, *, tables, streamed):
-        """Record source provenance and add points inside the radial minimum."""
-        from ..near_field import add_near_field
-
+    def _record_provenance(self, response, event, *, streamed):
+        """Record in the response metadata where the tables and the source came from."""
         response.metadata['muon_data'] = str(self.data.manifest)
         if streamed is not None:
             response.metadata['streamed'] = dict(streamed.info)
         response.metadata['emission_cells'] = event.cell_info
         response.metadata['route'] = 'lighthit.muon'
-        bundle = tables['ge2_store'].bundle(kernel, np.arange(len(kernel.config.omega_per_ns)))
+
+    def _near_field_event(self, kernel, event, response, tables):
+        """Add the light of the points inside the radial minimum of the order >= 2 tables (step 4)."""
+        from ..near_field import add_near_field
+
+        bundle = tables.ge2_store.bundle(kernel, np.arange(len(kernel.config.omega_per_ns)))
         add_near_field(response=response, kernel=kernel, source=event.elements, bundle=bundle, label='muon')
         return response
 
     def _stored_cells(self, kernel, source, ancestry, *, primary_uid, time_origin_ns):
         """Compile the families into cells, if applicable, and integrate their original direct light."""
-        from ..basis_response import earliest_element_arrival
-        from ..direct_ring import direct_ring, ring_unavailable
+        from ..direct_ring import ring_unavailable
         from ..streamed import muon_cells
 
         unchanged = _EventSource(source, ancestry, time_origin_ns)
@@ -395,23 +507,67 @@ class MuonTransport:
         if steps.cone_model != 'spectral':
             return replace(unchanged, cell_info=dict(used=False, reason='cells need spectral cones'))
         sample = kernel.medium.sample(np.asarray(kernel.wavelength.wavelength_nm, float))
-        made = muon_cells(steps, ancestry, primary_uid, cells=self.cells,
-                          max_phase=float(np.max(sample['phase_index'])))
-        if made is None:
+        families = muon_cells(steps, ancestry, primary_uid, cells=self.cells,
+                              max_phase=float(np.max(sample['phase_index'])))
+        if families is None:
             return replace(unchanged, cell_info=dict(used=False, reason='no family steps, or steps not from the muon'))
-        elements, table, info = made
-        if time_origin_ns is None:
-            time_origin_ns = earliest_element_arrival(
-                receivers=np.ascontiguousarray(kernel.detector.positions_m), starts=steps.start_m,
-                directions=steps.direction, lengths=steps.length_m, start_ns=steps.start_ns,
-                group_index=float(np.min(sample['group_index'])))
-        origins_ns = np.asarray(time_origin_ns, float)
-        charge_pe, bins_pe, ring = direct_ring(
-            kernel=kernel, source=steps, time_origin_ns=origins_ns,
-            relative_edges_ns=kernel.config.relative_time_edges_ns)
-        metadata = dict(ring, steps='stored steps, before their families went into emission cells')
-        return _EventSource(elements, table, origins_ns, direct=(charge_pe, bins_pe),
-                            direct_metadata=metadata, cell_info=dict(info, used=True))
+        origins_ns = _event_clock_ns(kernel, steps, sample, time_origin_ns)
+        direct = _direct_light(kernel, steps, origins_ns)
+        return _EventSource(families.elements, families.ancestry, origins_ns,
+                            direct=(direct.charge_pe, direct.bins_pe), direct_metadata=direct.metadata,
+                            cell_info=dict(families.info, used=True))
+
+
+@dataclass(frozen=True)
+class _DirectLight:
+    """Order-0 light of the original steps.
+
+    Attributes
+    ----------
+    charge_pe : (D,) array
+        Charge at every OM, pe.
+    bins_pe : (D, B) array
+        Photoelectrons per time bin.
+    metadata : dict
+        What the ring computed, and that the steps are those before the cells.
+    """
+
+    charge_pe: np.ndarray
+    bins_pe: np.ndarray
+    metadata: dict
+
+
+def _event_clock_ns(kernel, steps, sample, time_origin_ns):
+    r"""Time zero :math:`t_d` of every OM, ns: the given one, or a lower bound of the arrival of any step.
+
+    .. math::
+        t_d = \min_i \Big( t_i + \frac{n_{g,min}}{c}\,
+        \min_{0 \le s \le h_i} |\mathbf x_d - \mathbf x_i - s\,\hat u_i| \Big)
+
+    (:func:`lighthit.basis_response.earliest_element_arrival`). The smallest
+    group index of the spectrum, ``min(sample['group_index'])``, makes the
+    delay the shortest, so that no light of any wavelength arrives before
+    :math:`t_d`.
+    """
+    from ..basis_response import earliest_element_arrival
+
+    if time_origin_ns is None:
+        time_origin_ns = earliest_element_arrival(
+            receivers=np.ascontiguousarray(kernel.detector.positions_m), starts=steps.start_m,
+            directions=steps.direction, lengths=steps.length_m, start_ns=steps.start_ns,
+            group_index=float(np.min(sample['group_index'])))
+    return np.asarray(time_origin_ns, float)
+
+
+def _direct_light(kernel, steps, origins_ns) -> _DirectLight:
+    """Order 0 of the original steps by the direct ring, on the clock ``origins_ns``."""
+    from ..direct_ring import direct_ring
+
+    charge_pe, bins_pe, ring = direct_ring(
+        kernel=kernel, source=steps, time_origin_ns=origins_ns,
+        relative_edges_ns=kernel.config.relative_time_edges_ns)
+    metadata = dict(ring, steps='stored steps, before their families went into emission cells')
+    return _DirectLight(charge_pe=charge_pe, bins_pe=bins_pe, metadata=metadata)
 
 
 @dataclass(frozen=True)
@@ -426,7 +582,23 @@ class _EventSource:
     cell_info: dict | None = None
 
 
-def _event_receivers(kernel, source, receivers):
+@dataclass(frozen=True)
+class _EventReceivers:
+    """The kernel of the OMs to compute and the streamed muon restricted to them.
+
+    Attributes
+    ----------
+    kernel : TransportKernel
+        The route's kernel, or its subset kernel at threshold zero.
+    streamed : StreamedMuon or None
+        The streamed source restricted to the same OMs, None for stored steps.
+    """
+
+    kernel: TransportKernel
+    streamed: StreamedMuon | None
+
+
+def _event_receivers(kernel, source, receivers) -> _EventReceivers:
     """Apply a supplied OM selection, or use the full detector."""
     from ..streamed import StreamedMuon
     from .universal_primary import subset_kernel
@@ -437,10 +609,11 @@ def _event_receivers(kernel, source, receivers):
         kernel.config = replace(kernel.config, threshold_pe=0.)
         if streamed is not None:
             streamed = streamed.restricted(receivers)
-    return kernel, streamed
+    return _EventReceivers(kernel=kernel, streamed=streamed)
 
 
-def transport_muon(kernel: TransportKernel, source: object, ancestry: dict | None, *,
+def transport_muon(kernel: TransportKernel, source: SpectralLightElements | StreamedMuon,
+                   ancestry: dict | None, *,
                    primary_uid: int = 0, data: MuonData | str | Path | None = None,
                    progress: Callable | None = None) -> HybridTransportResponse:
     """One-call form of :class:`MuonTransport` for a single event.
