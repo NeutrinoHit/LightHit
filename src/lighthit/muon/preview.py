@@ -66,12 +66,13 @@ Method
 
    bilinear in :math:`(\rho, \beta)`, the cell in :math:`z`. The spreads
    add linearly: groups that look up the same cell are not independent.
-3. **Charge** (:func:`acceptance_maximum`):
+3. **Charge** (:func:`acceptance_maximum`, :func:`scattered_charge`):
    :math:`Q_{j,o} = S_j A_{max} F_{j,o}`, :math:`\sigma_{j,o} = S_j A_{max}
    \Sigma_{j,o}`; the largest acceptance makes the estimate independent of
    the OM orientation. With a second, selection-only atlas (``proposal``)
-   the larger of the two estimates and of the two spreads is kept.
-4. **Forced OMs**: an OM goes into the full solve whatever its estimate if
+   the larger of the two estimates and of the two spreads is kept
+   (:func:`larger_estimate`).
+4. **Forced OMs** (:func:`forced_oms`): an OM goes into the full solve whatever its estimate if
    a member of a group may come closer to it than :math:`r_{min}`. The
    members of group :math:`g` lie within :math:`R_g` of :math:`\mathbf x_g`
    (the largest distance of a member midpoint plus half its length; in a
@@ -90,7 +91,9 @@ Method
    ``REACH_FRACTION`` :math:`T`.
 5. **Output charge** (:func:`lighthit.muon.angular_preview.query_angular_groups`):
    the same groups with the OM acceptance in its real orientation; the
-   route keeps it for the OMs that the selection leaves out.
+   route keeps it for the OMs that the selection leaves out. It is skipped
+   (``angular_scattered_pe`` is None) when the atlas carries no
+   arrival-direction moments or the threshold is 0.
 
 Order 0 is not previewed: the route replaces column 0 by the exact direct
 light before the selection. Measurements of the selection on the golden
@@ -114,33 +117,40 @@ if TYPE_CHECKING:
     from ..sources import SpectralLightElements
     from ..transport import TransportKernel
 
-#: Side of the spatial cells of the groups, m. The value of the code before
-#: the rewrite; not measured.
+#: Side of the spatial cells of the groups, m. Chosen by hand, not measured.
+#: A group spans at most :math:`\sqrt3` ``CELL_M`` = 6.9 m, which is why the
+#: forced rule of step 4 keeps the group radius :math:`R_g` and not a point.
 CELL_M = 4.0
 #: Width of the cells of each direction component, 1 (four cells on
-#: [-1, 1]). The value of the code before the rewrite; not measured.
+#: [-1, 1]). Chosen by hand, not measured; it fixes :data:`SHORTEST_AXIS`.
 DIRECTION_STEP = 0.5
 #: Edges of the velocity classes of the groups: the beta nodes of the atlas
 #: builder (``tools/tables/build_positive_fluence.py``) from 0.76 up. Reading
-#: all nodes of the atlas (from 0.735) would split more groups and change the
-#: results (47579 -> 48578 groups on the golden 1 TeV muon).
+#: all nodes of the atlas (from 0.735) would split more groups (a count of
+#: 47579 groups against 48578 was recorded for the golden 1 TeV muon; it is
+#: not the 46731 of the module docstring, which is the count of the current
+#: edges, and the 47579 is not reproduced by a stored script).
 BETA_EDGES = (.76, .8, .9, .97, 1.)
-#: An OM whose spread exceeds this fraction of its estimate is uncertain.
-#: The value of the code before the rewrite; not measured.
+#: An OM whose spread exceeds this fraction of its estimate is uncertain
+#: (step 4). Chosen by hand, not measured.
 UNCERTAIN_FRACTION = .25
-#: Multiple of the spread added to the estimate of an uncertain OM. The value
-#: of the code before the rewrite; not measured.
+#: Multiple of the spread added to the estimate of an uncertain OM (step 4).
+#: Chosen by hand, not measured.
 SPREAD_MULTIPLE = 4
 #: Fraction of the threshold that an OM must be able to reach to matter: here
 #: an uncertain OM is forced, in :mod:`lighthit.muon.adaptive_screen` a solved
-#: OM tells about the preview's error. The value of the code before the
-#: rewrite; not measured.
+#: OM tells about the preview's error. Chosen by hand, not measured; with
+#: these three numbers and the screen defaults the selection missed no OM
+#: above the threshold on the golden muons (``docs/muon-preview.md``,
+#: section Selection).
 REACH_FRACTION = 1 / 8
 #: Relative tolerance of the optical tables of an atlas against the kernel's
-#: (docs/computation.md, "Wavelength quadrature"). Measured on the two atlases
-#: of the glass bundle: at most 3 epsilon for the water and 220 epsilon
-#: (4.9e-14) for ``s0w`` and ``s2w``; the tolerance is the value of the code
-#: before the rewrite.
+#: (docs/computation.md, "Wavelength quadrature"). The atlases of the glass
+#: bundle agree with the kernel to at most 3 epsilon for the water tables and
+#: 220 epsilon (4.9e-14) for ``s0w`` and ``s2w`` (compared by hand with
+#: :func:`check_atlas_optics`; no stored script). The tolerance 1e-9 lies
+#: five orders above that and well below any change of the tables that
+#: matters; it was chosen by hand.
 OPTICS_RTOL = 1e-9
 #: Relative tolerance of :math:`C_2 = -C_0/\beta^2` on the elements: between
 #: the stored :math:`\beta` and :math:`C_2` lie at most seven roundings
@@ -238,7 +248,9 @@ class Preview:
     metadata : dict
         Number of groups and what the preview claims.
     angular_scattered_pe : (R, 2) array or None
-        Orders 1 and :math:`\ge 2` with the real acceptance (step 5), pe.
+        Orders 1 and :math:`\ge 2` with the real acceptance (step 5), pe;
+        None when the atlas carries no arrival-direction moments or the
+        threshold is 0.
     """
     charge_components_pe: np.ndarray
     charge_pe: np.ndarray
@@ -255,7 +267,7 @@ class Preview:
 def independent_preview(kernel: TransportKernel, source: SpectralLightElements,
                         atlas: PositiveFluenceAtlas | str | Path, *, primary_uid: int = 0,
                         proposal: PositiveFluenceAtlas | str | Path | None = None) -> Preview:
-    """Preview of the scattered light of a muon event at every OM of the kernel.
+    r"""Preview of the scattered light of a muon event at every OM of the kernel.
 
     Parameters
     ----------
@@ -264,17 +276,22 @@ def independent_preview(kernel: TransportKernel, source: SpectralLightElements,
         ``config.radial_range_m``.
     source : SpectralLightElements
         All light elements of the event, Cherenkov
-        (:math:`C_2 = -C_0/\\beta^2`).
+        (:math:`C_2 = -C_0/\beta^2`).
     atlas : PositiveFluenceAtlas or path
-        Atlas of the kernel's water and OM spectrum.
+        Atlas of the kernel's water and OM spectrum; its optics are checked
+        against the kernel (:func:`check_atlas_optics`).
     primary_uid : int
         ``uid`` of the muon's own elements.
     proposal : PositiveFluenceAtlas or path, optional
-        Second atlas used only for the selection (step 3).
+        Second atlas used only for the selection (step 3). Its optics are not
+        checked here; the route checks it with ``selection_only=True``
+        (:class:`lighthit.muon.MuonTransport`).
 
     Returns
     -------
     Preview
+        ``angular_scattered_pe`` (step 5) is None when the atlas carries no
+        arrival-direction moments or the threshold is 0.
 
     Notes
     -----
@@ -283,12 +300,40 @@ def independent_preview(kernel: TransportKernel, source: SpectralLightElements,
 
     Example
     -------
-    ``tests/test_angular_preview.py`` builds a preview on a two-cell atlas;
-    the route calls it in :class:`lighthit.muon.MuonTransport`.
+    One group of :math:`C_0 = 4` (the two elements of
+    :func:`group_elements`) on a uniform atlas, :math:`D = 1`,
+    :math:`\sigma = 0.1`, seen by an OM of area :math:`S = 0.5\ \mathrm{m^2}`
+    at :math:`\rho = 1` m, :math:`z = 0`, with the acceptance
+    :math:`A(c) = 1 + c/2`, :math:`A_{max} = 1.5`. Then
+    :math:`Q = S A_{max} C_0 D = 3` pe in each order and
+    :math:`\sigma = S A_{max} C_0 \cdot 0.1 = 0.3` pe. The OM is
+    :math:`1 - R_g = 0.15` m from the group (:math:`R_g = 0.85` m), outside
+    :math:`r_{min} = 0.1` m, and :math:`\sum\sigma = 0.6 < 0.25 \sum Q`, so
+    it is not forced. The check of the optics needs a full kernel
+    (``tests/test_receiver_contract.py``) and is replaced here:
+
+    >>> from types import SimpleNamespace
+    >>> from unittest import mock
+    >>> import lighthit.muon.preview as module
+    >>> beta = np.array([1.0, 1.0])
+    >>> source = SimpleNamespace(coefficient0=np.array([1.0, 3.0]), coefficient2=-np.array([1.0, 3.0]),
+    ...     beta=beta, uid=np.array([0, 0]), midpoints_m=np.array([[0.5, 0.5, 0.5], [1.5, 0.5, 0.5]]),
+    ...     direction=np.array([[0.0, 0.0, 1.0]] * 2), length_m=np.array([0.2, 0.2]))
+    >>> atlas = PositiveFluenceAtlas(rho_edges_m=np.array([0.0, 1.0, 2.0]), z_edges_m=np.array([-2.0, 2.0]),
+    ...     beta_nodes=np.array([0.8, 1.0]), density=np.ones((2, 2, 2, 1)),
+    ...     sigma=np.full((2, 2, 2, 1), 0.1), metadata={})
+    >>> kernel = SimpleNamespace(
+    ...     detector=SimpleNamespace(positions_m=np.array([[2.25, 0.5, 0.5]]), effective_area_m2=[0.5]),
+    ...     acceptance=lambda: dict(alpha=4 * np.pi * np.array([1.0, 0.5 / 3])),
+    ...     config=SimpleNamespace(threshold_pe=1.0, radial_range_m=(0.1, 30.0)))
+    >>> with mock.patch.object(module, 'check_atlas_optics'):
+    ...     preview = independent_preview(kernel, source, atlas)
+    >>> preview.charge_components_pe.round(12).tolist(), preview.sigma_pe.round(12).tolist()
+    ([[0.0, 3.0, 3.0]], [[0.3, 0.3]])
+    >>> preview.forced.tolist(), preview.metadata['groups']
+    ([False], 1)
     """
-    if not isinstance(atlas, PositiveFluenceAtlas):
-        atlas = PositiveFluenceAtlas.load(atlas)
-    check_atlas_optics(atlas, kernel)
+    atlas, proposal = open_atlases(atlas, proposal, kernel)
     receivers = kernel.detector.positions_m
 
     # 1. groups
@@ -297,36 +342,218 @@ def independent_preview(kernel: TransportKernel, source: SpectralLightElements,
     # 2. lookup, per unit area at the largest acceptance
     estimate = query_groups(atlas, groups, receivers)
 
-    # 3. charge: Q = S A_max F; with a proposal atlas the larger estimate
-    factors = np.asarray(kernel.detector.effective_area_m2) * acceptance_maximum(kernel)
-    scattered = estimate.charge * factors[:, None]
-    sigma = estimate.sigma_sum * factors[:, None]
+    # 3. charge: Q = S A_max F, sigma = S A_max Sigma; with a proposal atlas the larger of both
+    area_acceptance_m2 = np.asarray(kernel.detector.effective_area_m2) * acceptance_maximum(kernel)
+    scattered = scattered_charge(estimate, area_acceptance_m2)
     if proposal is not None:
-        if not isinstance(proposal, PositiveFluenceAtlas):
-            proposal = PositiveFluenceAtlas.load(proposal, include_angular=False)
-        proposed = query_groups(proposal, groups, receivers)
-        scattered = np.maximum(scattered, proposed.charge * factors[:, None])
-        sigma = np.maximum(sigma, proposed.sigma_sum * factors[:, None])
+        scattered = larger_estimate(scattered, scattered_charge(
+            query_groups(proposal, groups, receivers), area_acceptance_m2))
     direct = np.zeros(len(receivers))
-    coarse = np.column_stack((direct, scattered))
+    coarse = np.column_stack((direct, scattered.charge_pe))
 
     # 4. forced OMs: a group member may be nearer than r_min, or a large spread on a reachable estimate
     threshold = float(kernel.config.threshold_pe)
-    forced = (estimate.nearest_clearance_m < kernel.config.radial_range_m[0]) | (
-        (sigma.sum(1) > UNCERTAIN_FRACTION * scattered.sum(1))
-        & (direct + scattered.sum(1) + SPREAD_MULTIPLE * sigma.sum(1) >= threshold * REACH_FRACTION))
+    forced = forced_oms(estimate.nearest_clearance_m, scattered, direct_pe=direct,
+                        r_min_m=kernel.config.radial_range_m[0], threshold_pe=threshold)
 
     # 5. output charge with the real acceptance and orientation
     angular = None
     if atlas.angular_moments is not None and threshold > 0:
         angular = query_angular_groups(atlas=atlas, groups=groups, detector=kernel.detector,
                                        alpha=kernel.acceptance()['alpha'])
-    metadata = dict(independent=True, inactivity_certified=False, fine_event_data_loaded=False,
-                    groups=len(groups.points), separate_selection_proposal=proposal is not None,
-                    angular_receiver_reference='first-entry',
-                    angular_moments=atlas.angular_moments is not None)
+    metadata = preview_metadata(groups, atlas, with_proposal=proposal is not None)
     return Preview(charge_components_pe=coarse, charge_pe=coarse.sum(1), forced=forced,
-                   sigma_pe=sigma, metadata=metadata, angular_scattered_pe=angular)
+                   sigma_pe=scattered.sigma_pe, metadata=metadata, angular_scattered_pe=angular)
+
+
+def open_atlases(atlas: PositiveFluenceAtlas | str | Path,
+                 proposal: PositiveFluenceAtlas | str | Path | None,
+                 kernel: TransportKernel) -> tuple[PositiveFluenceAtlas, PositiveFluenceAtlas | None]:
+    """Load the atlas and the selection-only proposal atlas if they are paths; check the atlas against the kernel.
+
+    Parameters
+    ----------
+    atlas : PositiveFluenceAtlas or path
+        Checked with :func:`check_atlas_optics`.
+    proposal : PositiveFluenceAtlas or path or None
+        Loaded without arrival moments; not checked here.
+    kernel : TransportKernel
+
+    Returns
+    -------
+    atlas, proposal : PositiveFluenceAtlas, PositiveFluenceAtlas or None
+
+    Example
+    -------
+    Atlases that are objects pass through; the missing proposal stays None
+    (the check is replaced, it needs a full kernel):
+
+    >>> from unittest import mock
+    >>> import lighthit.muon.preview as module
+    >>> atlas = object.__new__(PositiveFluenceAtlas)
+    >>> with mock.patch.object(module, 'check_atlas_optics'):
+    ...     opened, proposal = open_atlases(atlas, None, kernel=None)
+    >>> opened is atlas, proposal
+    (True, None)
+    """
+    if not isinstance(atlas, PositiveFluenceAtlas):
+        atlas = PositiveFluenceAtlas.load(atlas)
+    check_atlas_optics(atlas, kernel)
+    if proposal is not None and not isinstance(proposal, PositiveFluenceAtlas):
+        proposal = PositiveFluenceAtlas.load(proposal, include_angular=False)
+    return atlas, proposal
+
+
+@dataclass(frozen=True)
+class ScatteredCharge:
+    r"""Preview charge and spread of orders 1 and :math:`\ge 2` at every OM (step 3).
+
+    Attributes
+    ----------
+    charge_pe : (R, 2) array
+        :math:`Q_{j,o} = S_j A_{max} F_{j,o}`, pe.
+    sigma_pe : (R, 2) array
+        :math:`\sigma_{j,o} = S_j A_{max} \Sigma_{j,o}`, pe.
+    """
+    charge_pe: np.ndarray
+    sigma_pe: np.ndarray
+
+
+def scattered_charge(estimate: AtlasEstimate, area_acceptance_m2: np.ndarray) -> ScatteredCharge:
+    r"""Scale the atlas estimate to charge: :math:`Q_{j,o} = S_j A_{max} F_{j,o}`, :math:`\sigma_{j,o} = S_j A_{max} \Sigma_{j,o}` (step 3).
+
+    Parameters
+    ----------
+    estimate : AtlasEstimate
+        Per unit area at :math:`A = 1`.
+    area_acceptance_m2 : (R,) array
+        :math:`S_j A_{max}`, m\ :sup:`2`.
+
+    Returns
+    -------
+    ScatteredCharge
+
+    Example
+    -------
+    :math:`S A_{max} = 2` doubles the estimate:
+
+    >>> estimate = AtlasEstimate(charge=np.array([[1.0, 3.0]]), sigma_sum=np.array([[0.1, 0.2]]),
+    ...     outside_pairs=np.zeros(1, int), empty_pairs=np.zeros(1, int),
+    ...     beta_clipped_charge=np.zeros((1, 2)), nearest_clearance_m=np.array([5.0]))
+    >>> scaled = scattered_charge(estimate, np.array([2.0]))
+    >>> scaled.charge_pe.tolist(), scaled.sigma_pe.tolist()
+    ([[2.0, 6.0]], [[0.2, 0.4]])
+    """
+    factor = np.asarray(area_acceptance_m2)[:, None]
+    return ScatteredCharge(charge_pe=estimate.charge * factor, sigma_pe=estimate.sigma_sum * factor)
+
+
+def larger_estimate(first: ScatteredCharge, second: ScatteredCharge) -> ScatteredCharge:
+    """The larger of two estimates of charge, and the larger of their spreads, at every OM and order (step 3).
+
+    Parameters
+    ----------
+    first, second : ScatteredCharge
+
+    Returns
+    -------
+    ScatteredCharge
+
+    Example
+    -------
+    >>> low = ScatteredCharge(charge_pe=np.array([[1.0, 4.0]]), sigma_pe=np.array([[0.5, 0.1]]))
+    >>> high = ScatteredCharge(charge_pe=np.array([[2.0, 3.0]]), sigma_pe=np.array([[0.2, 0.3]]))
+    >>> kept = larger_estimate(low, high)
+    >>> kept.charge_pe.tolist(), kept.sigma_pe.tolist()
+    ([[2.0, 4.0]], [[0.5, 0.3]])
+    """
+    return ScatteredCharge(charge_pe=np.maximum(first.charge_pe, second.charge_pe),
+                           sigma_pe=np.maximum(first.sigma_pe, second.sigma_pe))
+
+
+def forced_oms(nearest_clearance_m: np.ndarray, scattered: ScatteredCharge, *, direct_pe: np.ndarray,
+               r_min_m: float, threshold_pe: float) -> np.ndarray:
+    r"""The OMs that go into the full solve whatever their estimate (step 4).
+
+    .. math::
+        \text{near}_j = \min_g(|\mathbf r_j - \mathbf x_g| - R_g) < r_{min}, \qquad
+        \text{uncertain}_j = \sum_o \sigma_{j,o} >
+        \texttt{UNCERTAIN\_FRACTION} \sum_o Q_{j,o},
+
+    .. math::
+        \text{reachable}_j = Q_{j,0} + \sum_o (Q_{j,o} +
+        \texttt{SPREAD\_MULTIPLE}\,\sigma_{j,o}) \ge
+        \texttt{REACH\_FRACTION}\,T,
+
+    and the OM is forced if :math:`\text{near} \lor (\text{uncertain}
+    \land \text{reachable})`. At :math:`T = 0` every OM is reachable.
+
+    Parameters
+    ----------
+    nearest_clearance_m : (R,) array
+        :math:`\min_g (|\mathbf r_j - \mathbf x_g| - R_g)`, m.
+    scattered : ScatteredCharge
+        Step 3.
+    direct_pe : (R,) array
+        :math:`Q_{j,0}`, pe; zero in the preview.
+    r_min_m : float
+        :math:`r_{min}`, m.
+    threshold_pe : float
+        :math:`T`, pe.
+
+    Returns
+    -------
+    (R,) bool array
+
+    Example
+    -------
+    Three OMs: one nearer than 3 m, one uncertain and reachable, one
+    certain. With :math:`T = 1`: the second has
+    :math:`\sum\sigma = 1 > 0.25 \cdot 2` and
+    :math:`2 + 4 \cdot 1 \ge 1/8`:
+
+    >>> scattered = ScatteredCharge(charge_pe=np.array([[1.0, 1.0]] * 3),
+    ...                             sigma_pe=np.array([[0.0, 0.0], [0.5, 0.5], [0.1, 0.1]]))
+    >>> forced_oms(np.array([2.0, 9.0, 9.0]), scattered, direct_pe=np.zeros(3),
+    ...            r_min_m=3.0, threshold_pe=1.0).tolist()
+    [True, True, False]
+    """
+    charge_sum = scattered.charge_pe.sum(1)
+    sigma_sum = scattered.sigma_pe.sum(1)
+    near = nearest_clearance_m < r_min_m
+    uncertain = sigma_sum > UNCERTAIN_FRACTION * charge_sum
+    reachable = direct_pe + charge_sum + SPREAD_MULTIPLE * sigma_sum >= threshold_pe * REACH_FRACTION
+    return near | (uncertain & reachable)
+
+
+def preview_metadata(groups: Groups, atlas: PositiveFluenceAtlas, *, with_proposal: bool) -> dict:
+    """What the preview claims about itself: the group count, no event data, nothing certified dark.
+
+    Parameters
+    ----------
+    groups : Groups
+        Step 1.
+    atlas : PositiveFluenceAtlas
+        The atlas of step 2.
+    with_proposal : bool
+        A proposal atlas took part in step 3.
+
+    Returns
+    -------
+    dict
+
+    Example
+    -------
+    >>> from types import SimpleNamespace
+    >>> info = preview_metadata(SimpleNamespace(points=np.zeros((7, 3))),
+    ...                         SimpleNamespace(angular_moments=None), with_proposal=False)
+    >>> info['groups'], info['inactivity_certified'], info['angular_moments']
+    (7, False, False)
+    """
+    return dict(independent=True, inactivity_certified=False, fine_event_data_loaded=False,
+                groups=len(groups.points), separate_selection_proposal=with_proposal,
+                angular_receiver_reference='first-entry',
+                angular_moments=atlas.angular_moments is not None)
 
 
 def group_elements(source: SpectralLightElements, *, primary_uid: int = 0, cell_m: float = CELL_M,
@@ -469,18 +696,20 @@ def screen_points(points: np.ndarray, directions: np.ndarray, coefficient0: np.n
                 outside_pairs[j] += 1
                 continue
             # bilinear in (rho, beta), the cell in z
-            a, u = linear_bracket(rho_nodes, rho)
-            b, v = linear_bracket(beta_nodes, beta[i])
+            rho_index, rho_weight = linear_bracket(rho_nodes, rho)
+            beta_index, beta_weight = linear_bracket(beta_nodes, beta[i])
             cell = min(np.searchsorted(z_edges, z, side='right') - 1, len(z_edges) - 2)
             empty = True
             beta_out = beta[i] < beta_nodes[0] or beta[i] > beta_nodes[-1]
-            for db in range(2):
-                for da in range(2):
-                    w = coefficient0[i] * (v if db else 1 - v) * (u if da else 1 - u)
+            for beta_step in range(2):
+                for rho_step in range(2):
+                    weight = (coefficient0[i] * (beta_weight if beta_step else 1 - beta_weight)
+                              * (rho_weight if rho_step else 1 - rho_weight))
                     for order in range(2):
-                        value = w * density[b + db, order, a + da, cell]
+                        value = weight * density[beta_index + beta_step, order, rho_index + rho_step, cell]
                         charge[j, order] += value
-                        sigma_sum[j, order] += w * sigma[b + db, order, a + da, cell]
+                        sigma_sum[j, order] += weight * sigma[beta_index + beta_step, order,
+                                                              rho_index + rho_step, cell]
                         empty = empty and value == 0
                         if beta_out:
                             beta_clipped_charge[j, order] += value
@@ -582,7 +811,16 @@ def check_atlas_optics(atlas: PositiveFluenceAtlas, kernel: TransportKernel,
 
     Example
     -------
-    ``tests/test_receiver_contract.py`` and ``tests/test_wavelength_quadrature.py``.
+    An atlas without optical tables is refused before the kernel is read
+    (the other mismatches are in ``tests/test_receiver_contract.py`` and
+    ``tests/test_wavelength_quadrature.py``):
+
+    >>> atlas = PositiveFluenceAtlas(rho_edges_m=np.array([0.0, 1.0, 2.0]), z_edges_m=np.array([-2.0, 2.0]),
+    ...     beta_nodes=np.array([0.8, 1.0]), density=np.ones((2, 2, 2, 1)),
+    ...     sigma=np.full((2, 2, 2, 1), 0.1), metadata={})
+    >>> check_atlas_optics(atlas, kernel=None)
+    Traceback (most recent call last):
+    ValueError: preview atlas carries no optical tables
     """
     from ..prompt import spectral_tables
     stored = atlas.metadata.get('tables')
