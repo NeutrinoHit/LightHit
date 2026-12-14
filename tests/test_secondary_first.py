@@ -122,3 +122,54 @@ def test_far_oms_are_outside_the_support_of_every_packet(tmp_path):
         part = packet_part(source, packets[1], spectrum.units[0], np.sort(packets[1].indices), receivers=receivers,
                            spectrum=spectrum, config=settings, radius_m=radius)
         assert part.receivers.tolist() == expected
+
+
+def test_steps_in_unit_keep_the_order_of_the_packet_and_only_valid_steps():
+    from lighthit.muon.secondary_first import steps_in_unit
+    packet = SourcePacket('shower', np.array([5, 1, 3, 0]), 1)
+    valid = np.array([True, False, False, True, False, True])
+    assert steps_in_unit(packet, valid).tolist() == [5, 3, 0]
+    assert steps_in_unit(packet, np.zeros(6, bool)).tolist() == []
+
+
+@pytest.mark.parametrize('changes, message', [
+    (dict(radius_m=0.), 'radius'), (dict(radius_m=np.inf), 'radius'),
+    (dict(skip_epsilon=1.), 'skip_epsilon'), (dict(skip_epsilon=-.1), 'skip_epsilon'),
+    (dict(skip_seed_fraction=0.), 'skip_seed_fraction'), (dict(skip_seed_fraction=1.5), 'skip_seed_fraction')])
+def test_check_call_rejects_values_outside_the_method(tmp_path, changes, message):
+    from lighthit.muon.secondary_first import check_call
+    _, source, _ = case(tmp_path)
+    options = dict(radius_m=400., skip_epsilon=0., skip_seed_fraction=.5)
+    check_call(source, **options)
+    with pytest.raises(ValueError, match=message):
+        check_call(source, **{**options, **changes})
+
+
+def test_grouped_settings_reject_other_element_methods_and_switch_the_screen_off():
+    from lighthit.muon.secondary_first import grouped_config
+    settings = grouped_config(lh.PromptConfig(element_method='auto', screen=True))
+    assert settings.element_method == 'grouped' and not settings.screen
+    with pytest.raises(ValueError, match='grouped'):
+        grouped_config(lh.PromptConfig(element_method='pencils'))
+
+
+def test_certificate_limits_zero_seed_charge_and_slack():
+    from lighthit.muon.secondary_first import CERTIFICATE_ROUNDOFF, check_certificate
+    seed = np.array([10., 0.])
+    assert check_certificate(np.array([1., 0.]), seed, epsilon=.1) == pytest.approx(.1)
+    # exactly at the bound the roundoff slack lets the check pass; beyond the slack it fails
+    assert check_certificate(np.array([1. + 1e-12, 0.]), seed, epsilon=.1) > .1
+    with pytest.raises(RuntimeError):
+        check_certificate(np.array([1. * (1 + 10 * CERTIFICATE_ROUNDOFF), 0.]), seed, epsilon=.1)
+    with pytest.raises(RuntimeError):  # an omitted bound at an OM without a seed charge
+        check_certificate(np.array([0., 1e-30]), seed, epsilon=.1)
+
+
+def test_part_budget_of_all_the_light_of_a_unit_is_epsilon_over_bands(tmp_path):
+    from lighthit.muon.secondary_first import part_budget_pe, secondary_spectrum
+    kernel, source, _ = case(tmp_path)
+    spectrum = secondary_spectrum(kernel, source, fuse_bands=False)
+    for unit in spectrum.units:
+        whole = source.subset(unit.valid)
+        assert part_budget_pe(whole, unit, spectrum, batch_charge_tolerance_pe=1e-6) == pytest.approx(
+            1e-6 / spectrum.bands)
