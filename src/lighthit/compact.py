@@ -24,10 +24,13 @@ for an RTE field.
 symbol              code                  meaning
 ==================  ====================  ========================================
 :math:`x`           ``rows``              samples of one row
+:math:`n`           ``row_length``        samples per row
 :math:`s`           ``scale``             :math:`\max|x|`, or 1 for a zero row
 :math:`\hat x`      ``restored``          row after encoding and decoding
 :math:`\varepsilon` ``max_row_error``     :math:`\max|\hat x - x| / s`, over rows
 :math:`r`           ``rank``              number of POD vectors kept
+itemsize            ``np.dtype(dtype)``   bytes per stored coefficient
+                    ``.itemsize``
 :math:`\tau`        ``tolerance``         largest accepted :math:`\varepsilon`
 ==================  ====================  ========================================
 
@@ -43,7 +46,11 @@ The coefficients of the RTE cache have the layout ``coefficients[..., order]``:
 
 Method
 ------
-1. Catalogue and copy the primary tables.
+1. Catalogue and copy the primary tables:
+
+   1.1. with ``--deflate``, write the large exact ``.npy`` files
+        byte-shuffled and deflated;
+
 2. In reduced form, encode normalized rows and measure their reconstruction.
 3. Seal the transport with file hashes.
 4. On unpack:
@@ -66,7 +73,7 @@ POD factors along their time axis; the remaining CDFs and the complex RTE
 coefficients are row-scaled single precision. Each row keeps its float64
 scale and, for CDFs, its exact first and last values; rows that were
 monotone or nonnegative are projected back onto that set, which cannot
-increase the maximum error. The muon atlases pin each row file by SHA256
+increase the maximum error (the argument is in ``_rescale_and_project``). The muon atlases pin each row file by SHA256
 and are always kept exact. The recorded error is the maximum over rows of
 the absolute error divided by the row's largest magnitude.
 
@@ -101,7 +108,8 @@ Block sizes
 -----------
 The block sizes below only bound the peak memory of a pass over large
 arrays; they do not change any result. They were chosen by hand and not
-measured.
+measured; ``pack`` and ``unpack`` record the resulting time and peak memory
+in their manifests. The size of a block is open: no script measures it.
 """
 from __future__ import annotations
 
@@ -163,12 +171,9 @@ FILES_LISTED = 10
 DEFLATE_MIN_BYTES = 1 << 20
 
 
-class CodedGroup(NamedTuple):
-    """A set of tables that share one row codec.
-
-    A plain tuple of the same six fields is accepted wherever a group is
-    read by position, but the code reads the fields by name.
-    """
+@dataclass(frozen=True)
+class CodedGroup:
+    """A set of tables that share one row codec."""
 
     name: str
     """Group name; also the name of its factor directory."""
@@ -188,19 +193,29 @@ class CodedGroup(NamedTuple):
 # The muon atlases are absent on purpose: their manifests pin every row
 # file by SHA256 and the loaders verify it, so they travel exactly.
 GROUPS = [
-    CodedGroup('geometry-hit', FIRST + 'geometry/hit_cdf.npy', None, 2, 'pod', 'cdf'),
-    CodedGroup('geometry-primary-hit', FIRST + 'geometry-primary/hit_cdf.npy', None, 2, 'pod', 'cdf'),
-    CodedGroup('q1-reference-hit', FIRST + 'q1-reference/hit_cdf.npy', None, 2, 'pod', 'cdf'),
-    CodedGroup('geometry-miss', FIRST + 'geometry/miss_cdf.npy', None, 2, 'scaled32', 'cdf'),
-    CodedGroup('geometry-primary-miss', FIRST + 'geometry-primary/miss_cdf.npy', None, 2, 'scaled32', 'cdf'),
-    CodedGroup('q1-reference-miss', FIRST + 'q1-reference/miss_cdf.npy', None, 2, 'pod', 'cdf'),
-    CodedGroup(RTE_GROUP, 'tables/rte-cache/directional-*.npz', ('coefficients',), 0, 'scaled32', 'field')]
+    CodedGroup(name='geometry-hit', glob=FIRST + 'geometry/hit_cdf.npy',
+               npz_members=None, row_axis=2, codec='pod', kind='cdf'),
+    CodedGroup(name='geometry-primary-hit', glob=FIRST + 'geometry-primary/hit_cdf.npy',
+               npz_members=None, row_axis=2, codec='pod', kind='cdf'),
+    CodedGroup(name='q1-reference-hit', glob=FIRST + 'q1-reference/hit_cdf.npy',
+               npz_members=None, row_axis=2, codec='pod', kind='cdf'),
+    CodedGroup(name='geometry-miss', glob=FIRST + 'geometry/miss_cdf.npy',
+               npz_members=None, row_axis=2, codec='scaled32', kind='cdf'),
+    CodedGroup(name='geometry-primary-miss', glob=FIRST + 'geometry-primary/miss_cdf.npy',
+               npz_members=None, row_axis=2, codec='scaled32', kind='cdf'),
+    CodedGroup(name='q1-reference-miss', glob=FIRST + 'q1-reference/miss_cdf.npy',
+               npz_members=None, row_axis=2, codec='pod', kind='cdf'),
+    CodedGroup(name=RTE_GROUP, glob='tables/rte-cache/directional-*.npz',
+               npz_members=('coefficients',), row_axis=0, codec='scaled32', kind='field')]
 
 #: Keys of the factors stored for each array (the file names of the factors).
 FACTOR_COEFFICIENTS = 'coef'
 ROW_CONSTRAINT_KEYS = ('scale', 'first', 'last', 'flags')
 MONOTONE = 1 << 0
 NONNEGATIVE = 1 << 1
+#: Earliest date of the ZIP format (DOS date). A fixed stamp makes a rewritten
+#: archive byte-reproducible.
+ZIP_EPOCH = (1980, 1, 1, 0, 0, 0)
 
 
 # ---------------------------------------------------------------- files and memory
@@ -682,7 +697,14 @@ def _rescale_and_project(normalized_rows: np.ndarray, constraints: dict[str, np.
     was monotone is made nondecreasing (running maximum) and clipped to
     ``[first, last]``; a row that was nonnegative is clipped at zero. Each
     projection is onto a set that contains the original row, so it cannot
-    increase the error.
+    increase the maximum error.
+
+    Argument for the running maximum. Let :math:`x` be nondecreasing and
+    :math:`|y_j - x_j| \\le e` for all :math:`j`, and :math:`z_i = \\max_{j \\le i} y_j`.
+    Then :math:`z_i = y_j` for some :math:`j \\le i`, so
+    :math:`z_i - x_i \\le y_j - x_j \\le e`, and :math:`z_i \\ge y_i \\ge x_i - e`.
+    Clipping to ``[first, last]`` and at zero moves :math:`z_i` toward an
+    interval that holds :math:`x_i`, so the error does not grow.
     """
     rows = normalized_rows * constraints['scale'][:, None]
     if 'flags' not in constraints:
@@ -720,6 +742,18 @@ def _single_precision_dtype(rows: np.ndarray) -> type:
     return np.complex64 if np.iscomplexobj(rows) else np.float32
 
 
+def _coefficients(normalized_rows: np.ndarray, basis: np.ndarray | None,
+                  dtype: type) -> np.ndarray:
+    r"""Stored coefficients :math:`c = x\,\overline{B} = x V`, as ``dtype``.
+
+    ``basis`` is the stored :math:`B = (V^H)^T`; decoding is :math:`c B^T = x V V^H`,
+    which projects the row. For complex rows :math:`V^H` is not :math:`V^T`, so
+    the conjugate is needed. Without a basis the row itself is stored.
+    """
+    coefficients = normalized_rows if basis is None else normalized_rows @ basis.conj()
+    return coefficients.astype(dtype)
+
+
 def _error(parts: Sequence[RowPart], basis: np.ndarray | None, rank: int | None,
            dtype: type | None) -> float:
     r"""Maximum normalised error :math:`\varepsilon` after restoring the constraints.
@@ -730,45 +764,52 @@ def _error(parts: Sequence[RowPart], basis: np.ndarray | None, rank: int | None,
     """
     worst = 0.
     projection = None if basis is None else basis[:, :rank]
-    for constraints, rows in parts:
+    for part in parts:
+        rows = part.rows
         storage_dtype = dtype or _single_precision_dtype(rows)
         for start in range(0, len(rows), ERROR_BLOCK_ROWS):
             block = slice(start, start + ERROR_BLOCK_ROWS)
-            block_constraints = _constraints_of_block(constraints, block)
+            block_constraints = _constraints_of_block(part.constraints, block)
             scale = block_constraints["scale"][:, None]
             normalized_rows = rows[block] / scale
-            coefficients = normalized_rows if projection is None else normalized_rows @ projection.conj()
-            restored = _decode(dict(block_constraints, coef=coefficients.astype(storage_dtype)), projection)
+            coefficients = _coefficients(normalized_rows, projection, storage_dtype)
+            restored = _decode({**block_constraints, FACTOR_COEFFICIENTS: coefficients}, projection)
             worst = max(worst, float(np.max(np.abs(restored - rows[block]) / scale)))
     return worst
 
 
 def _pod_basis(parts: Sequence[RowPart]) -> PodBasis:
-    """Shared POD basis of the normalised rows of all ``parts``.
+    r"""Shared POD basis of the normalised rows of all ``parts``.
 
     The right singular vectors of the stacked matrix :math:`X = [x/s]`
-    follow from its triangular factor, :math:`X = QR`, :math:`R = U \\Sigma V^T`.
+    follow from its triangular factor, :math:`X = QR`, :math:`R = U \Sigma V^T`.
     Blocks of rows are reduced to their :math:`R` first, so the stack never
     exceeds a few blocks of memory. The basis is stored as :math:`(V^H)^T`:
     a row is coded as :math:`c = x\,\overline{B} = x V` and decoded as
     :math:`c\,B^T = x V V^H`, which for complex rows needs the conjugate.
     """
     factors = []
-    for constraints, rows in parts:
+    for part in parts:
+        rows = part.rows
         for start in range(0, len(rows), POD_BLOCK_ROWS):
             block = slice(start, start + POD_BLOCK_ROWS)
-            chunk = rows[block] / constraints["scale"][block, None]
+            chunk = rows[block] / part.constraints["scale"][block, None]
             factors.append(qr(chunk, mode="r") if len(chunk) > chunk.shape[1] else chunk)
     stacked = np.vstack(factors)
     triangular = qr(stacked, mode="r") if len(stacked) > stacked.shape[1] else stacked
-    singular_values, right_vectors = svd(triangular, full_matrices=False)[1:]
-    return PodBasis(np.ascontiguousarray(right_vectors.T), singular_values)
+    singular_values, v_hermitian = svd(triangular, full_matrices=False)[1:]
+    basis = np.ascontiguousarray(v_hermitian.T)  # (V^H)^T
+    return PodBasis(basis=basis, singular_values=singular_values)
 
 
 def _pod_rank(parts: Sequence[RowPart], basis: np.ndarray, tolerance: float, dtype: type) -> int | None:
-    """Smallest rank whose error :math:`\\varepsilon \\le \\tau`; ``None`` if even full rank fails.
+    r"""A rank :math:`r` with :math:`\varepsilon(r) \le \tau` found by bisection; ``None`` if full rank fails.
 
-    The error decreases with the rank, so the rank is found by bisection.
+    The L2 error of the projection decreases with the rank. The measured
+    :math:`\varepsilon` is a max-norm error after rounding to the storage type
+    and after the CDF projection; it usually decreases too, and then the rank
+    is the smallest one. If it is not monotone, the rank still meets
+    :math:`\tau`, but a smaller one may exist.
     """
     columns = basis.shape[0]
     if _error(parts, basis, columns, dtype=dtype) > tolerance:
@@ -809,7 +850,7 @@ def _pod_choice(parts: Sequence[RowPart], tolerance: float,
         report = dict(codec="pod", rank=int(rank), dtype=np.dtype(dtype).name,
                       singular_values=pod.singular_values[:SINGULAR_VALUES_REPORTED].tolist(),
                       max_row_error=_error(parts, projection, rank, dtype=dtype))
-        return CodecChoice(report, projection, dtype)
+        return CodecChoice(report=report, basis=projection, dtype=dtype)
     raise ValueError("tolerance is below the representable row error")
 
 
@@ -829,7 +870,7 @@ def _encoding(parts: Sequence[RowPart], *, codec: str, tolerance: float) -> Code
     if scaled32_error() > tolerance:
         raise ValueError("tolerance is below the representable scaled32 row error; use exact packing")
     report = dict(codec="scaled32", rank=None, dtype="single", max_row_error=scaled32_error())
-    return CodecChoice(report, None, None)
+    return CodecChoice(report=report, basis=None, dtype=None)
 
 
 def encode(arrays: Sequence[np.ndarray], axis: int, codec: str,
@@ -871,16 +912,15 @@ def encode(arrays: Sequence[np.ndarray], axis: int, codec: str,
     parts = []
     for array in arrays:
         rows = _rows(array, axis)
-        parts.append(RowPart(_row_constraints(rows, kind), rows))
-    metadata, basis, dtype = _encoding(parts, codec=codec, tolerance=tolerance)
+        parts.append(RowPart(constraints=_row_constraints(rows, kind), rows=rows))
+    choice = _encoding(parts, codec=codec, tolerance=tolerance)
     factors = []
-    for constraints, rows in parts:
-        normalized_rows = rows / constraints["scale"][:, None]
-        # c = x conj(B) = x V for the stored basis B = (V^H)^T; decoding c B^T = x V V^H projects
-        # onto the rows (for complex rows V^H is not V^T, so the conjugate is needed)
-        coefficients = normalized_rows if basis is None else normalized_rows @ basis.conj()
-        factors.append(dict(constraints, coef=coefficients.astype(dtype or _single_precision_dtype(rows))))
-    return EncodedRows(metadata, basis, factors)
+    for part in parts:
+        normalized_rows = part.rows / part.constraints["scale"][:, None]
+        storage_dtype = choice.dtype or _single_precision_dtype(part.rows)
+        coefficients = _coefficients(normalized_rows, choice.basis, storage_dtype)
+        factors.append({**part.constraints, FACTOR_COEFFICIENTS: coefficients})
+    return EncodedRows(metadata=choice.report, basis=choice.basis, parts=factors)
 
 
 def decode_rows(encoded: EncodedRows, index: int, *, shape: Sequence[int], axis: int) -> np.ndarray:
@@ -968,7 +1008,7 @@ def _copy_npz_metadata(path: Path, target: Path, members: Sequence[str]) -> list
     with zipfile.ZipFile(path) as original, zipfile.ZipFile(target, "w") as copy:
         order = [(info.filename, info.compress_type) for info in original.infolist()]
         for name, method in order:
-            if name[:-4] not in members:
+            if name.removesuffix('.npy') not in members:
                 copy.writestr(original.getinfo(name), original.read(name), compress_type=method)
     return order
 
@@ -1096,6 +1136,7 @@ def pack(args: argparse.Namespace) -> int:
     timings = {}
     # 1. Catalogue and copy the primary tables.
     catalogue = _catalogue(source, args)
+    # 1.1. Deflate the large exact files.
     with _timed(timings, "deflate"):
         _parallel(npy_to_shz, catalogue.deflate_paths, args.jobs)
     # 2. Encode and check each group of shared rows.
@@ -1416,6 +1457,8 @@ def rebuild_ge2(root: Path, jobs: int) -> None:
     indices = np.arange(len(kernel.config.omega_per_ns))
     bundle = store.bundle(kernel, indices)
     stationary = store.bundle(kernel, indices[:1])
+    # The store holds this very dict; making its coefficients contiguous
+    # changes what the store saves.
     stationary['coefficients'] = np.ascontiguousarray(stationary['coefficients'])
     # 3. Write the packs and put them where the shipped pack has its files.
     work = root / '.unpack/ge2'
@@ -1448,10 +1491,11 @@ def _write_npz(target: Path, packed: Path, entry: Mapping[str, Any], arrays: Map
     temporary = target.with_suffix('.tmp.npz')
     with zipfile.ZipFile(packed) as packed_archive, zipfile.ZipFile(temporary, 'w') as restored_archive:
         for name, method in entry['members']:
-            if name[:-4] in arrays:
+            member = name.removesuffix('.npy')
+            if member in arrays:
                 buffer = io.BytesIO()
-                np.save(buffer, arrays[name[:-4]], allow_pickle=False)
-                info = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
+                np.save(buffer, arrays[member], allow_pickle=False)
+                info = zipfile.ZipInfo(name, date_time=ZIP_EPOCH)
                 info.compress_type = method
                 restored_archive.writestr(info, buffer.getvalue())
             else:
@@ -1475,12 +1519,24 @@ def _restore_files(source: Path, root: Path, entries: Sequence[Mapping[str, Any]
 
 @dataclass
 class RowDecoder:
-    """Decode one factor group at a time to limit peak memory."""
+    """Decode one factor group at a time to limit peak memory.
+
+    Attributes
+    ----------
+    source : Path
+        Transport directory; the factors of a group are in ``factors/<group>``.
+    index : dict
+        ``(path, member)`` to ``(group name, position in the group)``.
+    group : str or None
+        Group whose factors are loaded in ``factors``.
+    factors : dict
+        Factors of ``group``, as read by :func:`load_factors`.
+    """
 
     source: Path
-    index: dict
+    index: dict[tuple[str, str | None], tuple[str, int]]
     group: str | None = None
-    factors: dict = field(default_factory=dict)
+    factors: dict[str, np.ndarray] = field(default_factory=dict)
 
     def decoded(self, rel: str, member: str | None, shape: list[int], axis: int) -> np.ndarray:
         """Restore the normalized rows, then return the original axis order.
@@ -1503,14 +1559,13 @@ class RowDecoder:
 
         Example
         -------
-        >>> rows = RowDecoder(Path("."), {("a.npy", None): ("cdf", 0)}, "cdf",
+        >>> rows = RowDecoder(Path("."), {("a.npy", None): ("geometry-hit", 0)}, "geometry-hit",
         ...                   {"0/coef": np.array([[1.0, 0.5]]), "0/scale": np.array([2.0])})
         >>> rows.decoded("a.npy", None, shape=[1, 2], axis=1).tolist()
         [[2.0, 1.0]]
         """
         group, index = self.index[(rel, member)]
         if group != self.group:
-            self.factors.clear()
             self.factors = load_factors(self.source / "factors" / group)
             self.group = group
         basis = self.factors.get("basis")
