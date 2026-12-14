@@ -158,6 +158,14 @@ classDiagram
     front : float
     width : float
   }
+  class FieldScales {
+    field0 : float
+    field2 : float
+  }
+  class GroupCharge {
+    total : float
+    group : float
+  }
   class ScaledCell {
     cell : AtlasCell
     scale0 : float
@@ -194,6 +202,14 @@ classDiagram
   class BandBins {
     bins : np.ndarray
     guards : int
+  }
+  class TimePanels {
+    sinh_step : np.ndarray
+    linear_step : np.ndarray
+    sinh_u : np.ndarray
+    A : np.ndarray
+    B : np.ndarray
+    total_variation : np.ndarray
   }
   class QuadraticPanels {
     sinh_u : np.ndarray
@@ -706,7 +722,10 @@ flowchart LR
     _receiver_first_lookup__scaled_cell[_scaled_cell]
     _receiver_first_lookup__prepared_cell[_prepared_cell]
     _receiver_first_lookup__check_radius[_check_radius]
+    _receiver_first_lookup__check_group_geometry[_check_group_geometry]
     _receiver_first_lookup__group_charge[_group_charge]
+    _receiver_first_lookup__contract_fields[_contract_fields]
+    _receiver_first_lookup__store_cell[_store_cell]
     _receiver_first_lookup__group_profile[_group_profile]
     _receiver_first_lookup__group_primitive[_group_primitive]
     _receiver_first_lookup_quadratic_bound_holds[quadratic_bound_holds]
@@ -722,9 +741,14 @@ flowchart LR
   subgraph _receiver_band_first [_receiver_band_first]
     _receiver_band_first_node_paths[node_paths]
     _receiver_band_first_fold_row[fold_row]
+    _receiver_band_first__check_inside_table[_check_inside_table]
+    _receiver_band_first__charge_scale[_charge_scale]
+    _receiver_band_first__moment_weight[_moment_weight]
+    _receiver_band_first__contract_moments[_contract_moments]
     _receiver_band_first_charge_only[charge_only]
     _receiver_band_first_charge_bounds[charge_bounds]
     _receiver_band_first__band_profile[_band_profile]
+    _receiver_band_first_profile_primitive[profile_primitive]
     _receiver_band_first_sum_band_groups[sum_band_groups]
   end
   subgraph receiver_time [receiver_time]
@@ -916,12 +940,21 @@ flowchart LR
   _receiver_angle_cells_threshold_theta_index --> _receiver_angle_cells_scalar_theta_index
   _receiver_band_first__band_profile --> _receiver_band_first_fold_row
   _receiver_band_first__band_profile --> _receiver_band_first_node_paths
+  _receiver_band_first__contract_moments --> _receiver_band_first__moment_weight
+  _receiver_band_first__contract_moments --> _receiver_first_lookup_bilinear
+  _receiver_band_first_charge_bounds --> _receiver_band_first__charge_scale
+  _receiver_band_first_charge_bounds --> _receiver_band_first__check_inside_table
+  _receiver_band_first_charge_bounds --> _receiver_band_first__contract_moments
   _receiver_band_first_charge_bounds --> _receiver_first_lookup_atlas_cell
-  _receiver_band_first_charge_bounds --> _receiver_first_lookup_bilinear
+  _receiver_band_first_charge_only --> _receiver_band_first__charge_scale
+  _receiver_band_first_charge_only --> _receiver_band_first__check_inside_table
+  _receiver_band_first_charge_only --> _receiver_band_first__contract_moments
   _receiver_band_first_charge_only --> _receiver_first_lookup_atlas_cell
-  _receiver_band_first_charge_only --> _receiver_first_lookup_bilinear
   _receiver_band_first_node_paths --> _receiver_first_lookup_path_width
   _receiver_band_first_sum_band_groups --> _receiver_band_first__band_profile
+  _receiver_band_first_sum_band_groups --> _receiver_band_first__charge_scale
+  _receiver_band_first_sum_band_groups --> _receiver_band_first__moment_weight
+  _receiver_band_first_sum_band_groups --> _receiver_band_first_profile_primitive
   _receiver_band_first_sum_band_groups --> _receiver_first_lookup_add_profile_to_bins
   _receiver_band_first_sum_band_groups --> _receiver_first_lookup_atlas_cell
   _receiver_band_first_sum_band_groups --> _receiver_first_lookup_outside_time_window
@@ -967,6 +1000,7 @@ flowchart LR
   _receiver_first_groups_pencil_groups --> _receiver_first_groups_angular_spread
   _receiver_first_groups_pencil_groups --> _receiver_first_groups_parent_stands
   _receiver_first_groups_pencil_groups --> _receiver_first_groups_pencil_frame
+  _receiver_first_lookup__contract_fields --> _receiver_first_lookup_bilinear
   _receiver_first_lookup__group_charge --> _receiver_first_lookup_bilinear
   _receiver_first_lookup__group_primitive --> _receiver_first_lookup_bilinear
   _receiver_first_lookup__group_profile --> _receiver_first_lookup_bilinear
@@ -976,13 +1010,15 @@ flowchart LR
   _receiver_first_lookup_atlas_cell --> _receiver_first_lookup_path_width
   _receiver_first_lookup_cdf_at_edge --> _receiver_first_lookup_local_cdf_average
   _receiver_first_lookup_charge_and_time_bounds --> _receiver_first_lookup__check_radius
+  _receiver_first_lookup_charge_and_time_bounds --> _receiver_first_lookup__contract_fields
   _receiver_first_lookup_charge_and_time_bounds --> _receiver_first_lookup__spectral_scale
+  _receiver_first_lookup_charge_and_time_bounds --> _receiver_first_lookup__store_cell
   _receiver_first_lookup_charge_and_time_bounds --> _receiver_first_lookup_atlas_cell
-  _receiver_first_lookup_charge_and_time_bounds --> _receiver_first_lookup_bilinear
   _receiver_first_lookup_charge_groups --> _receiver_first_lookup__check_radius
+  _receiver_first_lookup_charge_groups --> _receiver_first_lookup__contract_fields
   _receiver_first_lookup_charge_groups --> _receiver_first_lookup__spectral_scale
   _receiver_first_lookup_charge_groups --> _receiver_first_lookup_atlas_cell
-  _receiver_first_lookup_charge_groups --> _receiver_first_lookup_bilinear
+  _receiver_first_lookup_sum_groups --> _receiver_first_lookup__check_group_geometry
   _receiver_first_lookup_sum_groups --> _receiver_first_lookup__group_charge
   _receiver_first_lookup_sum_groups --> _receiver_first_lookup__group_primitive
   _receiver_first_lookup_sum_groups --> _receiver_first_lookup__group_profile
@@ -992,8 +1028,8 @@ flowchart LR
   _receiver_first_lookup_sum_groups --> _receiver_first_lookup_outside_time_window
   _receiver_first_lookup_sum_groups --> _receiver_first_lookup_quadratic_bound_holds
   _receiver_first_lookup_sum_groups --> receiver_time_deposit_cdf
+  _receiver_first_lookup_time_cdf_rows --> _receiver_first_lookup_atlas_cell
   _receiver_first_lookup_time_cdf_rows --> _receiver_first_lookup_outside_time_window
-  _receiver_first_lookup_time_cdf_rows --> _receiver_first_lookup_path_width
   _receiver_geometry_fold_fold_coefficients --> _receiver_geometry_fold_panel_integral
   _receiver_geometry_fold_panel_integral --> _receiver_geometry_fold_exponential_moments
   _receiver_geometry_lookup_contracted_row --> _receiver_first_lookup_bilinear
