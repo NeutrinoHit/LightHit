@@ -21,8 +21,26 @@ the same command to resume. The output directory receives
 Example (repository root)::
 
     PYTHONPATH=src python tools/tables/build_glass_laser.py \\
-        --model DATA/model/bgvd-model.npz --settings DATA/tables/shower-data.json \\
+        --model MODEL.npz --settings DATA/tables/shower-data.json \\
         --output OUT/laser-glass-532 --wavelength 532 --jobs 3
+
+Why
+---
+Prepare the scattered response of one laser line to a spherical receiver.
+
+Notation
+--------
+The isotropic source has degree l = 0. The radius r is the separation
+between source and glass centre and omega is the angular frequency.
+
+Method
+------
+Read the serialized model and the receiver settings from the shower manifest.
+Use ``lighthit.receiver_bank.prepare_receiver_bank`` to build the frequency blocks
+and publish ``directional-<key>.npz``, ``laser-data.json`` and the two build
+manifests. Reload with the declared laser configuration and check the source
+degree and the receiver contract.
+See the table builders README for reference-machine timings.
 """
 from dataclasses import asdict
 from pathlib import Path
@@ -34,7 +52,6 @@ import sys
 
 import numpy as np
 
-REPOSITORY = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _atomic import write_json  # noqa: E402
 
@@ -69,7 +86,6 @@ def main(argv=None):
     from lighthit.event import LASER_DATA, LASER_DATA_SCHEMA, laser_config
     from lighthit.receiver import SphereSurface
     from lighthit.receiver_bank import prepare_receiver_bank
-    from lighthit.transport import CacheBuildEntry, CacheBuildReport
 
     began = perf_counter()
     model = lh.load_model(args.model)
@@ -81,8 +97,8 @@ def main(argv=None):
                           cache_policy="require", omega_per_ns=omega, kernel_settings=settings)
     kernel = lh.TransportKernel(model.medium, model.detector, config)
     wavelength = float(args.wavelength)
-    target = kernel._table_path("directional", kernel._directional_cache_key(wavelength))
-    contract = kernel._receiver_contract()
+    target = kernel.table_path("directional", kernel.directional_cache_key(wavelength))
+    contract = kernel.receiver_contract()
     bank = output / ".bank"
     if not target.is_file():
         low, high = config.radial_range_m
@@ -92,10 +108,13 @@ def main(argv=None):
             print(json.dumps(dict(blocks=done, total=total,
                                   seconds=round(perf_counter() - began, 1))), flush=True)
 
-        prepare_receiver_bank([kernel.medium.band(wavelength)], kernel._solver_settings(), grid,
-                              SphereSurface(contract["radius_m"]), kernel.acceptance()["degree"],
-                              bank, config=config.receiver_vertex, jobs=args.jobs,
-                              frequency_block=args.frequency_block, progress=progress)
+        prepare_receiver_bank(
+            media=[kernel.medium.band(wavelength)], settings=kernel.solver_settings(),
+            grid=grid, surface=SphereSurface(contract["radius_m"]),
+            acceptance_degree=kernel.acceptance()["degree"], output=bank,
+            config=config.receiver_vertex, jobs=args.jobs,
+            frequency_block=args.frequency_block, progress=progress,
+        )
         (bank / "directional-band-000.npz").replace(target)
         seconds = perf_counter() - began
         write_json(output / "build.json", dict(
@@ -103,7 +122,7 @@ def main(argv=None):
             table=target.name, wall_seconds=seconds, jobs=args.jobs,
             frequency_block=args.frequency_block, frequencies=len(omega),
             radial_range_m=list(config.radial_range_m), radial_nodes=config.radial_nodes,
-            solver_settings=asdict(kernel._solver_settings()),
+            solver_settings=asdict(kernel.solver_settings()),
             acceptance_degree=kernel.acceptance()["degree"], receiver_contract=contract,
             package_version=lh.__version__))
         if not args.keep_blocks:
@@ -116,13 +135,10 @@ def main(argv=None):
     check = lh.TransportKernel(model.medium, model.detector,
                                laser_config(model.detector, cache_directory=output,
                                             bin_ns=args.bin_ns, omega_per_ns=omega))
-    cache = check._directional_cache_for(wavelength)
-    if cache.degree != 0 or not check._receiver_matches(cache.receiver_contract):
+    cache = check.directional_cache_for(wavelength)
+    if cache.degree != 0 or not check.receiver_matches(cache.receiver_contract):
         raise SystemExit("the written table does not match the declared laser settings")
-    check._write_cache_manifest(
-        method="isotropic", kinds=("directional",), wavelengths=[wavelength],
-        report=CacheBuildReport((CacheBuildEntry("directional", wavelength, "built", str(target),
-                                                 perf_counter() - began),)))
+    check.build(wavelengths_nm=[wavelength], ge2=False)
     print(json.dumps(dict(finished=True, table=str(target),
                           seconds=round(perf_counter() - began, 1))), flush=True)
     return 0

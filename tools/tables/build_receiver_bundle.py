@@ -2,10 +2,29 @@
 """Build a portable first-entry shower/muon cache from one serialized model.
 
 Run once before event calculations. The default recipe retains the production
-32-band source and three-band fold, physical beta-time anchors, and the
+full spectral quadrature and reduced wavelength fold, physical beta-time anchors, and the
 separately checked positive wavelength rule. No charged event enters building.
-Use --plan to inspect the expensive preparation; repeat the same command to
+Use --plan to list the dependencies. Repeat the same command to
 resume. Existing centre-reference bundles are never changed.
+
+Why
+---
+Prepare the complete optical input of the first-entry event routes.
+
+Notation
+--------
+Q1 denotes one scattering, GE2 at least two scatterings, and beta is the
+source speed in units of the vacuum speed of light.
+
+Method
+------
+Prepare first-entry geometry and Q1 CDFs from the model. Build directional
+transport with ``lighthit.receiver_bank.prepare_receiver_bank``, pack the
+stationary and time-dependent coefficients, then assemble preview, primary
+and beta atlases in the order listed in the table builders README. Publish
+``shower-data.json``, ``muon-data.json`` and ``bundle.json`` only after component
+loading succeeds. The read-only check verifies the declared file inventory.
+See the table builders README for reference-machine timings.
 """
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -34,12 +53,14 @@ TIME_CHECK_RADII = [3.5,6.,10.,12.75,13.5,14.25,26.25,27.5,28.75,51.25,53.75,55.
 def digest(path):
     h=hashlib.sha256()
     with Path(path).open('rb') as stream:
-        for block in iter(lambda:stream.read(1<<20),b''):h.update(block)
+        for block in iter(lambda:stream.read(1<<20),b''):
+            h.update(block)
     return h.hexdigest()
 
 
 def atomic_json(path,value):
-    path=Path(path);path.parent.mkdir(parents=True,exist_ok=True)
+    path=Path(path)
+    path.parent.mkdir(parents=True,exist_ok=True)
     temporary=path.with_suffix(path.suffix+'.tmp')
     temporary.write_text(json.dumps(value,indent=2,allow_nan=False)+'\n')
     temporary.replace(path)
@@ -47,32 +68,42 @@ def atomic_json(path,value):
 
 def inventory(root,paths):
     """Hash named products; per-row construction checkpoints are not runtime data."""
-    root=Path(root).resolve();result={};seen={}
+    root=Path(root).resolve()
+    result={}
+    seen={}
     for product in paths:
         product=Path(product)
-        if not product.exists():raise FileNotFoundError(f'missing build product: {product}')
+        if not product.exists():
+            raise FileNotFoundError(f'missing build product: {product}')
         files=sorted(product.rglob('*')) if product.is_dir() else [product]
         for path in files:
             parts=path.relative_to(root).parts
             temporary=(path.name.endswith(('.tmp','.tmp.npz'))
                 or any(p.startswith(('table-','preview-','fluence-')) for p in parts[:-1]))
             if (not path.is_file() or temporary
-                    or any(p in ('blocks','__pycache__') for p in parts)):continue
+                    or any(p in ('blocks','__pycache__') for p in parts)):
+                continue
             resolved=path.resolve()
-            if not resolved.is_relative_to(root):raise ValueError(f'product escapes bundle: {path}')
-            st=path.stat();key=(st.st_dev,st.st_ino,st.st_size,st.st_mtime_ns)
-            if key not in seen:seen[key]=digest(path)
+            if not resolved.is_relative_to(root):
+                raise ValueError(f'product escapes bundle: {path}')
+            st=path.stat()
+            key=(st.st_dev,st.st_ino,st.st_size,st.st_mtime_ns)
+            if key not in seen:
+                seen[key]=digest(path)
             result[str(path.relative_to(root))]=dict(size=st.st_size,sha256=seen[key])
-    if not result:raise ValueError('build stage produced no files')
+    if not result:
+        raise ValueError('build stage produced no files')
     return result
 
 
 def verify_inventory(root,record,*,quick=False):
     root=Path(root).resolve()
-    if not record:raise ValueError('empty product inventory')
+    if not record:
+        raise ValueError('empty product inventory')
     for name,info in record.items():
         path=(root/name).resolve()
-        if not path.is_relative_to(root):raise ValueError('inventory path escapes bundle')
+        if not path.is_relative_to(root):
+            raise ValueError('inventory path escapes bundle')
         if not path.is_file() or path.stat().st_size!=info['size']:
             raise ValueError(f'missing or truncated build product: {name}')
         if not quick and digest(path)!=info['sha256']:
@@ -83,12 +114,17 @@ def verify_inventory(root,record,*,quick=False):
 def build_lock(directory):
     """A process lock is released automatically after interruption or failure."""
     import fcntl
-    path=Path(directory)/'builder.lock';path.parent.mkdir(parents=True,exist_ok=True)
+    path=Path(directory)/'builder.lock'
+    path.parent.mkdir(parents=True,exist_ok=True)
     with path.open('a+') as stream:
-        try:fcntl.flock(stream,fcntl.LOCK_EX|fcntl.LOCK_NB)
-        except BlockingIOError:raise RuntimeError('another builder owns this output') from None
-        try:yield
-        finally:fcntl.flock(stream,fcntl.LOCK_UN)
+        try:
+            fcntl.flock(stream,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise RuntimeError('another builder owns this output') from None
+        try:
+            yield
+        finally:
+            fcntl.flock(stream,fcntl.LOCK_UN)
 
 
 @dataclass
@@ -103,14 +139,17 @@ class Stage:
 
 class Builder:
     def __init__(self,root,identity,*,runner=None):
-        self.root=Path(root).resolve();self.work=self.root/'.prepare'
-        self.identity=identity;self.runner=runner or self.execute
+        self.root=Path(root).resolve()
+        self.work=self.root/'.prepare'
+        self.identity=identity
+        self.runner=runner or self.execute
 
     def execute(self,command,log):
         env=dict(os.environ,NUMBA_NUM_THREADS='1',OPENBLAS_NUM_THREADS='1',OMP_NUM_THREADS='1',
                  PYTHONPATH=str(REPOSITORY/'src')+os.pathsep+os.environ.get('PYTHONPATH',''))
         # Large temporary Bessel blocks belong on the chosen output volume.
-        env['TMPDIR']=str(self.work/'tmp');Path(env['TMPDIR']).mkdir(exist_ok=True)
+        env['TMPDIR']=str(self.work/'tmp')
+        Path(env['TMPDIR']).mkdir(exist_ok=True)
         env['NUMBA_CACHE_DIR']=str(self.work/'numba')
         with Path(log).open('a') as stream:
             subprocess.run(command,cwd=REPOSITORY,env=env,stdout=stream,stderr=subprocess.STDOUT,check=True)
@@ -126,34 +165,44 @@ class Builder:
             else:
                 if any(p.name!='.prepare' for p in self.root.iterdir()):
                     raise FileExistsError('output is not empty and has no matching build record')
-                state=dict(identity=self.identity,completed={});atomic_json(state_path,state)
-            logs=self.work/'logs';logs.mkdir(exist_ok=True)
+                state=dict(identity=self.identity,completed={})
+                atomic_json(state_path,state)
+            logs=self.work/'logs'
+            logs.mkdir(exist_ok=True)
             for stage in stages:
                 normalized=[]
                 for command in stage.commands:
                     command=list(command)
                     for i,value in enumerate(command[:-1]):
-                        if value in ('--workers','--jobs','--radius-workers'):command[i+1]='{workers}'
+                        if value in ('--workers','--jobs','--radius-workers'):
+                            command[i+1]='{workers}'
                     normalized.append(command)
                 signature=hashlib.sha256(json.dumps(normalized,sort_keys=True).replace(str(self.root),'{bundle}').encode()).hexdigest()
                 if stage.name in state['completed']:
                     old=state['completed'][stage.name]
-                    if old['signature']!=signature:raise ValueError('completed stage command changed: '+stage.name)
+                    if old['signature']!=signature:
+                        raise ValueError('completed stage command changed: '+stage.name)
                     verify_inventory(self.root,old['files'])
-                    if stage.validate:stage.validate()
-                    print('REUSED',stage.name,flush=True);continue
+                    if stage.validate:
+                        stage.validate()
+                    print('REUSED',stage.name,flush=True)
+                    continue
                 print('BUILD',stage.name,'log:',logs/(stage.name+'.log'),flush=True)
                 started=time.perf_counter()
                 recovered=stage.recover is not None and stage.recover()
                 if not recovered:
-                    for command in stage.commands:self.runner(command,logs/(stage.name+'.log'))
-                    if stage.action:stage.action()
-                if stage.validate:stage.validate()
+                    for command in stage.commands:
+                        self.runner(command,logs/(stage.name+'.log'))
+                    if stage.action:
+                        stage.action()
+                if stage.validate:
+                    stage.validate()
                 files=inventory(self.root,stage.products)
                 state['completed'][stage.name]=dict(signature=signature,files=files,seconds=time.perf_counter()-started)
                 atomic_json(state_path,state)
                 print('DONE',stage.name,flush=True)
-            if finalize:finalize()
+            if finalize:
+                finalize()
 
 
 def _grids(radius,maximum):
@@ -164,39 +213,50 @@ def _grids(radius,maximum):
 
 
 def _check_beta(path):
-    with np.load(path,allow_pickle=False) as data:m=json.loads(str(data['metadata']))
-    if not m.get('synthetic_validation_passed'):raise ValueError('beta correction failed synthetic checks: '+str(path))
+    with np.load(path,allow_pickle=False) as data:
+        m=json.loads(str(data['metadata']))
+    if not m.get('synthetic_validation_passed'):
+        raise ValueError('beta correction failed synthetic checks: '+str(path))
 
 
 def _recover_bank(directory,degree):
     path=Path(directory)/'manifest.json'
-    if not path.exists():return False
-    try:record=json.loads(path.read_text())
+    if not path.exists():
+        return False
+    try:
+        record=json.loads(path.read_text())
     except json.JSONDecodeError:
-        path.replace(path.with_suffix('.interrupted.json'));return False
+        path.replace(path.with_suffix('.interrupted.json'))
+        return False
     if (record.get('schema')!='lighthit/first-entry-receiver-bank/1'
             or record['settings']['spatial_degree']!=degree or len(record['bands'])!=32):
         raise ValueError('completed directional bank has another recipe')
     for band in record['bands']:
-        if digest(Path(directory)/band['file'])!=band['sha256']:raise ValueError('directional bank checksum differs')
+        if digest(Path(directory)/band['file'])!=band['sha256']:
+            raise ValueError('directional bank checksum differs')
     # The owning build record has already matched the model, code and recipe.
     return True
 
 
 def _finish_bank(directory,degree):
     """Keep completed directional tables, discard only verified build blocks."""
-    if not _recover_bank(directory,degree):raise ValueError('directional bank is incomplete')
+    if not _recover_bank(directory,degree):
+        raise ValueError('directional bank is incomplete')
     blocks=Path(directory)/'blocks'
-    if blocks.exists():shutil.rmtree(blocks)
+    if blocks.exists():
+        shutil.rmtree(blocks)
 
 
 def _time_manifest(root,base,anchor,report):
     validation=json.loads(Path(report).read_text())
-    if not validation['passed']:raise ValueError('physical beta-time interpolation failed validation')
+    if not validation['passed']:
+        raise ValueError('physical beta-time interpolation failed validation')
     nodes=[]
     for beta,path in [(.999,anchor),(1.,base)]:
-        manifest=Path(path)/'manifest.json';m=json.loads(manifest.read_text())
-        if m['status']!='complete' or m['physics']['beta']!=beta:raise ValueError('incomplete physical beta-time anchor')
+        manifest=Path(path)/'manifest.json'
+        m=json.loads(manifest.read_text())
+        if m['status']!='complete' or m['physics']['beta']!=beta:
+            raise ValueError('incomplete physical beta-time anchor')
         nodes.append(dict(beta=beta,directory=os.path.relpath(path,root),manifest_sha256=digest(manifest)))
     atomic_json(root/'first-time-beta.json',dict(schema='lighthit/first-time-beta/1',validation_passed=True,
         nodes=nodes,validation=validation))
@@ -206,16 +266,26 @@ def preparation(model,root,jobs):
     """One fixed numerical recipe; changing jobs does not change the physics."""
     from lighthit import load_model
     from lighthit.receiver import SphereSurface
-    m=load_model(model);surface=m.detector.receiver_surface
-    if not isinstance(surface,SphereSurface):raise ValueError('model must supply spherical glass')
-    radii=surface.radii(len(m.detector));radius=float(radii[0])
+    m=load_model(model)
+    surface=m.detector.receiver_surface
+    if not isinstance(surface,SphereSurface):
+        raise ValueError('model must supply spherical glass')
+    radii=surface.radii(len(m.detector))
+    radius=float(radii[0])
     if not np.allclose(radii,radius,rtol=1e-12,atol=0) or not 0<radius<3:
         raise ValueError('one common positive glass radius below 3 m required')
-    if m.kernel().acceptance()['degree']!=3:raise ValueError('this fast recipe requires cubic OM acceptance')
-    root=Path(root).resolve();work=root/'.prepare';tables=root/'tables';first=tables/'first-entry'
-    model_out=root/'model/bgvd-model.npz';muon=tables/'muon'
-    scripts=REPOSITORY/'tools/tables';experiments=REPOSITORY/'experiments'
-    def command(script,*args):return [sys.executable,str(script),*map(str,args)]
+    if m.kernel().acceptance()['degree']!=3:
+        raise ValueError('this fast recipe requires cubic OM acceptance')
+    root=Path(root).resolve()
+    work=root/'.prepare'
+    tables=root/'tables'
+    first=tables/'first-entry'
+    model_out=root/'model/bgvd-model.npz'
+    muon=tables/'muon'
+    scripts=REPOSITORY/'tools/tables'
+    experiments=REPOSITORY/'experiments'
+    def command(script,*args):
+        return [sys.executable,str(script),*map(str,args)]
     def receiver(kind,output,*args):
         return command(experiments/'receiver_surface.py',kind,'--model',model_out,'--output',output,
                        '--jobs',jobs,'--path-nodes',256,'--radial-nodes',400,*args,'--force','--discard-blocks')
@@ -224,8 +294,10 @@ def preparation(model,root,jobs):
             '--output',output,'--workers',1,'--radius-workers',jobs,'--beta',beta,'--cells',cells,
             '--row-storage',row_storage,'--radii',*axis,'--check-rows',*args)
     def bootstrap():
-        model_out.parent.mkdir(parents=True,exist_ok=True);work.mkdir(exist_ok=True)
-        if Path(model).resolve()!=model_out:shutil.copyfile(model,model_out)
+        model_out.parent.mkdir(parents=True,exist_ok=True)
+        work.mkdir(exist_ok=True)
+        if Path(model).resolve()!=model_out:
+            shutil.copyfile(model,model_out)
         np.save(work/'radii.npy',_grids(radius,1000.),allow_pickle=False)
         maximum=float(np.hypot(300.,300.*8.5))
         # Retain every ordinary geometry node; twenty additional intervals
@@ -267,7 +339,8 @@ def preparation(model,root,jobs):
             command(scripts/'build_track_ge2_atlas.py','--model',model_out,'--pack',tables/'ge2-pack',
                 '--cache',tables/'rte-cache','--output',muon/'ge2-atlas','--workers',jobs)]),
         Stage('charge-cubature',(work/'cubature',),[
-            command(scripts/'build_response_cubature.py','--model',model_out,'--output',work/'cubature')]),
+            command(scripts/'build_response_cubature.py','--model',model_out,
+                '--first-entry-tables',first,'--output',work/'cubature')]),
         Stage('glass-cubature',(muon/'surface-rule.npz',muon/'surface-rule.json'),[
             command(experiments/'validate_receiver_cubature.py','--model',model_out,'--first-entry-tables',first,
                 '--rule',work/'cubature/basis-rank24.npz','--output',muon/'surface-rule.npz','--waveform',
@@ -296,7 +369,9 @@ def publish(root):
     from lighthit.shower import ShowerData,ShowerTransport
     from lighthit.muon import MuonData,MuonTransport,write_manifest
     from lighthit.receiver_prompt import FirstEntryPrompt
-    root=Path(root);tables=root/'tables';muon=tables/'muon'
+    root=Path(root)
+    tables=root/'tables'
+    muon=tables/'muon'
     shower=ShowerData.load(tables/'shower-data.pending.json')
     settings=shower.kernel_settings
     if not Path(settings['first_entry_tables']).resolve().is_relative_to(root.resolve()):
@@ -307,11 +382,15 @@ def publish(root):
         preview_atlas=muon/'surface-preview/surface-preview.npz',preview_proposal_atlas=muon/'preview-proposal.npz',
         primary_first_time_beta=muon/'first-time-beta.json',primary_first_cubature=muon/'surface-rule.npz')
     for key,path in entries.items():
-        if key!='kernel_settings' and not Path(path).resolve().is_relative_to(root.resolve()):raise ValueError('runtime input escapes bundle')
+        if key!='kernel_settings' and not Path(path).resolve().is_relative_to(root.resolve()):
+            raise ValueError('runtime input escapes bundle')
     write_manifest(tables/'muon-data.pending.json',**entries)
     model=load_model(root/'model/bgvd-model.npz')
-    engine=ShowerTransport(model.kernel(),shower);engine.tables();FirstEntryPrompt(engine.kernel)
-    transport=MuonTransport(model.kernel(),MuonData.load(tables/'muon-data.pending.json'));transport.tables()
+    engine=ShowerTransport(model.kernel(),shower)
+    engine.tables()
+    FirstEntryPrompt(engine.kernel)
+    transport=MuonTransport(model.kernel(),MuonData.load(tables/'muon-data.pending.json'))
+    transport.tables()
     for name in ('shower','muon'):
         atomic_json(tables/(name+'-data.json'),json.loads((tables/(name+'-data.pending.json')).read_text()))
 
@@ -326,19 +405,48 @@ def identity(model):
 
 
 def check(root,*,quick=False):
-    root=Path(root).resolve();path=root/'bundle.json'
-    if not path.is_file():raise ValueError('bundle is incomplete: bundle.json has not been published')
+    root=Path(root).resolve()
+    path=root/'bundle.json'
+    if not path.is_file():
+        raise ValueError('bundle is incomplete: bundle.json has not been published')
     record=json.loads(path.read_text())
-    if record.get('schema')!=RECIPE or not record.get('complete'):raise ValueError('incomplete or unsupported bundle')
+    if record.get('schema')!=RECIPE or not record.get('complete'):
+        raise ValueError('incomplete or unsupported bundle')
     verify_inventory(root,record['files'],quick=quick)
     from lighthit.shower import ShowerData
     from lighthit.muon import MuonData
-    ShowerData.load(root/'tables/shower-data.json');MuonData.load(root/'tables/muon-data.json')
+    ShowerData.load(root/'tables/shower-data.json')
+    MuonData.load(root/'tables/muon-data.json')
     print('READY',root,'(sizes and manifests)' if quick else '(SHA256 verified)',flush=True)
     return record
 
 
-def main(argv=None):
+def main(argv: list[str] | None = None) -> int:
+    """Verify an existing bundle or prepare a complete first-entry bundle."""
+    parser = _argument_parser()
+    args = parser.parse_args(argv)
+    _check_arguments(parser, args)
+    try:
+        # 1. Inspect the completed inventory, or resolve the optical inputs.
+        if args.check:
+            check(args.output, quick=args.quick)
+            return 0
+        root = args.output.resolve()
+        stages = preparation(args.model, root, args.jobs)
+        if args.plan:
+            _print_plan(stages)
+            return 0
+
+        # 2. Prepare the first-entry and scattering kernels, then fold the
+        #    stationary and time-resolved muon responses.
+        _prepare_bundle(root, args.model, stages)
+        return 0
+    except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as error:
+        print('Build stopped:', error, file=sys.stderr)
+        return 1
+
+
+def _argument_parser() -> argparse.ArgumentParser:
     parser=argparse.ArgumentParser(description=__doc__,formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--model',type=Path,help='serialized water, OM response and glass geometry')
     parser.add_argument('--output',type=Path,required=True,help='new standalone bundle directory')
@@ -346,35 +454,48 @@ def main(argv=None):
     parser.add_argument('--plan',action='store_true',help='print stages without writing files or building tables')
     parser.add_argument('--check',action='store_true',help='verify a completed, possibly relocated bundle')
     parser.add_argument('--quick',action='store_true',help='with --check, verify existence and sizes instead of reading every array')
-    args=parser.parse_args(argv)
-    if args.jobs<1:parser.error('--jobs must be positive')
-    if args.quick and not args.check:parser.error('--quick requires --check')
-    if args.plan and args.check:parser.error('--plan and --check are mutually exclusive')
-    try:
-        if args.check:check(args.output,quick=args.quick);return 0
-        if args.model is None:parser.error('--model is required for preparation')
-        root=args.output.resolve();stages=preparation(args.model,root,args.jobs)
-        if args.plan:
-            print(json.dumps(dict(schema=RECIPE,stages=[dict(name=s.name,commands=s.commands,products=list(map(str,s.products))) for s in stages]),indent=2));return 0
-        signature=identity(args.model)
-        if (root/'bundle.json').exists():
-            old=check(root)
-            if old['identity']!=signature:raise ValueError('completed bundle has another model, recipe or environment')
-            return 0
-        def finalize():
-            publish(root)
-            atomic_json(root/'bundle.json',dict(schema=RECIPE,complete=True,identity=signature,
-                validation_scope='component and synthetic interpolation checks; full-event benchmark is separate',
-                files=inventory(root,[root/'model',root/'tables'])))
-        Builder(root,signature).run(stages,finalize=finalize)
-        check(root,quick=True)
-        print('Set LIGHTHIT_DATA='+str(root),flush=True)
-        print('Set LIGHTHIT_SHOWER_DATA='+str(root/'tables/shower-data.json'),flush=True)
-        print('Set LIGHTHIT_MUON_DATA='+str(root/'tables/muon-data.json'),flush=True)
-        return 0
-    except (OSError,ValueError,RuntimeError,subprocess.CalledProcessError) as error:
-        print('Build stopped:',error,file=sys.stderr)
-        return 1
+    return parser
 
 
-if __name__=='__main__':raise SystemExit(main())
+def _check_arguments(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
+    if args.jobs<1:
+        parser.error('--jobs must be positive')
+    if args.quick and not args.check:
+        parser.error('--quick requires --check')
+    if args.plan and args.check:
+        parser.error('--plan and --check are mutually exclusive')
+    if not args.check and args.model is None:
+        parser.error('--model is required for preparation')
+
+
+def _print_plan(stages: list[Stage]) -> None:
+    records = [dict(name=stage.name, commands=stage.commands,
+                    products=list(map(str, stage.products))) for stage in stages]
+    print(json.dumps(dict(schema=RECIPE, stages=records), indent=2))
+
+
+def _prepare_bundle(root: Path, model: Path, stages: list[Stage]) -> None:
+    signature = identity(model)
+    if (root / 'bundle.json').exists():
+        old = check(root)
+        if old['identity'] != signature:
+            raise ValueError('completed bundle has another model, recipe or environment')
+        return
+
+    def finalize() -> None:
+        publish(root)
+        atomic_json(root / 'bundle.json', dict(
+            schema=RECIPE, complete=True, identity=signature,
+            validation_scope='component and synthetic interpolation checks; full-event benchmark is separate',
+            files=inventory(root, [root / 'model', root / 'tables']),
+        ))
+
+    Builder(root, signature).run(stages, finalize=finalize)
+    check(root, quick=True)
+    print('Set LIGHTHIT_DATA=' + str(root), flush=True)
+    print('Set LIGHTHIT_SHOWER_DATA=' + str(root / 'tables/shower-data.json'), flush=True)
+    print('Set LIGHTHIT_MUON_DATA=' + str(root / 'tables/muon-data.json'), flush=True)
+
+
+if __name__=='__main__':
+    raise SystemExit(main())

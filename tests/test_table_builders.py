@@ -1,0 +1,234 @@
+"""Small optical table builds run from their CLI entry points."""
+import json
+import runpy
+import sys
+from dataclasses import asdict, replace
+from pathlib import Path
+
+import numba
+import numpy as np
+import pytest
+
+from lighthit import DetectorArray, KernelConfig, OMResponse, SphereSurface
+from lighthit.bgvd import _example_model
+from lighthit.directional import DirectionalCache
+from lighthit.muon.positive_fluence import PositiveFluenceAtlas
+from lighthit.prompt import spectral_tables
+from lighthit.receiver_first_spectral import SpectralFirstEntry, SpectralFirstEntryConfig
+from lighthit.receiver_geometry import ReceiverGeometry, ReceiverGeometryConfig
+from lighthit.receiver_vertex import ReceiverVertexConfig
+
+
+@pytest.fixture
+def build(monkeypatch):
+    scripts = Path(__file__).resolve().parents[1] / "tools/tables"
+    monkeypatch.syspath_prepend(str(scripts))
+
+    def run(script, *arguments):
+        path = scripts / script
+        monkeypatch.setattr(sys, "argv", [str(path), *map(str, arguments)])
+        threads = numba.get_num_threads()
+        try:
+            numba.set_num_threads(1)
+            try:
+                runpy.run_path(str(path), run_name="__main__")
+            except SystemExit as exit_:
+                assert exit_.code == 0
+        finally:
+            numba.set_num_threads(threads)
+
+    return run
+
+
+@pytest.fixture
+def optics(tmp_path):
+    model = _example_model()
+    response = OMResponse(
+        [1., -.2, .1, -.05], [400., 500.], [1., 1.], [400., 500.], [1., 1.],
+    )
+    angular, spectral = response.functions()
+    detector = DetectorArray(
+        positions_m=[[-5., 0., 0.], [5., 0., 0.]], orientations=[[0., 0., -1.]] * 2,
+        effective_area_m2=np.pi * .25**2, angular_acceptance=angular,
+        spectral_efficiency=spectral, receiver_surface=SphereSurface(.25),
+    )
+    model = replace(model, detector=detector, om_response=response)
+    model_path = tmp_path / "model.npz"
+    model.save(model_path)
+    vertex = ReceiverVertexConfig(
+        angular_pairs=8, radial_nodes=32, return_angle_nodes=8, return_path_nodes=16,
+    )
+    return model, model_path, vertex
+
+
+@pytest.fixture
+def first_entry(tmp_path, optics):
+    model, _, _ = optics
+    kernel = model.kernel(KernelConfig(wavelength_nodes=2))
+    geometry = ReceiverGeometry.build(
+        radii_unit=[1.004, 2., 4., 8., 16., 24., 32., 40., 48., 56., 64., 128., 256., 512., 1024.],
+        g=model.medium.g, max_excess_unit=64.,
+        config=ReceiverGeometryConfig(hit_nodes=3, miss_nodes=3, path_grid_nodes=9, path_nodes=8),
+    )
+    root = tmp_path / 'first-entry'
+    geometry.save(root / 'geometry')
+    SpectralFirstEntry.build(
+        geometry=geometry, radius_m=.25, tables=spectral_tables(kernel),
+        config=SpectralFirstEntryConfig(5),
+    ).save(root / 'q1-bands')
+    return root
+
+
+def test_charge_pack_contains_exact_stationary_slice(tmp_path, build):
+    source = tmp_path / "full"
+    source.mkdir()
+    omega = np.linspace(0., 1., 65)
+    full = (1. - 1.j) * np.arange(2 * len(omega)).reshape(2, len(omega))
+    np.save(source / "full.npy", full)
+    item = dict(file="full.npy", key=[["example"], 4, list(range(len(omega)))],
+                meta=dict(omega=omega.tolist()))
+    (source / "pack.json").write_text(json.dumps(dict(bundles=[item])))
+    output = tmp_path / "pack"
+
+    build("build_ge2_charge_pack.py", "--source", source, "--output", output)
+
+    alias, stationary = json.loads((output / "pack.json").read_text())["bundles"]
+    assert (output / alias["file"]).resolve() == source / "full.npy"
+    assert stationary["key"][-1] == [0]
+    assert stationary["meta"]["omega"] == [0.]
+    saved = np.load(output / stationary["file"])
+    assert saved.dtype == full.dtype
+    assert saved.tobytes() == full[..., :1].tobytes()
+
+
+def test_fluence_replay_and_resume(tmp_path, build):
+    rho = np.array([0., 2., 20.])
+    z = np.array([-20., 0., 20.])
+    beta = np.array([.9, 1.])
+    shape = (len(beta), 2, len(rho) - 1, len(z) - 1)
+    tables = dict(wavelength_nm=[500.], mut=[.3], mus=[.2], mua=[.1],
+                  phase_index=[1.5], s0w=[1.])
+    template = tmp_path / "template.npz"
+    PositiveFluenceAtlas(
+        rho_edges_m=rho, z_edges_m=z, beta_nodes=beta, density=np.zeros(shape),
+        sigma=np.zeros(shape), metadata=dict(g=.5, tables=tables, model_fingerprint="test"),
+    ).save(template)
+    output, replay = tmp_path / "first.npz", tmp_path / "replay.npz"
+    command = ("build_positive_fluence.py", "--template", template, "--count", 128)
+    build(*command, "--output", output)
+    build(*command, "--output", replay)
+    a, b = PositiveFluenceAtlas.load(output), PositiveFluenceAtlas.load(replay)
+    assert np.all(a.density.sum(axis=(2, 3)) > 0.)
+    np.testing.assert_allclose(a.angular_moments[..., 0], a.density)
+    for name in ("density", "sigma", "angular_moments"):
+        assert getattr(a, name).tobytes() == getattr(b, name).tobytes()
+    saved = output.read_bytes()
+    build(*command, "--output", output, "--resume")
+    assert output.read_bytes() == saved
+
+
+def test_glass_flash_publishes_matching_directional_table(tmp_path, build, optics):
+    _, model_path, vertex = optics
+    vertex = replace(vertex, angular_pairs=12, return_angle_nodes=64, return_path_nodes=256)
+    settings_path = tmp_path / "shower-data.json"
+    settings_path.write_text(json.dumps(dict(kernel_settings=dict(
+        scattered_receiver="first-entry", scattering_degree=4, receiver_vertex=asdict(vertex),
+    ))))
+    output = tmp_path / "flash"
+    build("build_glass_laser.py", "--model", model_path, "--settings", settings_path,
+          "--output", output, "--wavelength", 450, "--frequencies", 1)
+
+    manifest = json.loads((output / "cache-manifest.json").read_text())
+    assert manifest["last_build"]["loaded"] == 1
+    assert manifest["last_build"]["built"] == 0
+    table = DirectionalCache.load(next(output.glob("directional-*.npz")))
+    assert table.degree == 0
+    np.testing.assert_array_equal(table.grid.omega_per_ns, [0.])
+    assert table.receiver_contract["radius_m"] == .25
+
+
+def test_ge2_track_and_beta_publish_matched_rows(tmp_path, build, optics):
+    model, model_path, vertex = optics
+    cache, pack = tmp_path / "cache", tmp_path / "pack"
+    config = KernelConfig(
+        wavelength_nodes=2, omega_per_ns=np.linspace(0., 1.2, 65),
+        scattering_degree=4, source_degree=4, k_max_per_m=2., k_panel_per_m=.2,
+        k_order=4, radial_range_m=(3., 12.), radial_nodes=8, cache_directory=cache,
+        receiver_vertex=vertex,
+    )
+    model.kernel(config).build().ge2_kernel_store().save(pack)
+    output = tmp_path / "ge2"
+    build("build_track_ge2_atlas.py", "--model", model_path, "--cache", cache, "--pack", pack,
+          "--output", output, "--nodes", 10.7, 11.2, 11.6, "--order", 3,
+          "--passes", 1, "--tolerance", 1, "--bright-charge-pe", 1)
+
+    manifest = json.loads((output / "manifest.json").read_text())
+    assert [row["impact_m"] for row in manifest["rows"]] == [10.7, 11.2, 11.6]
+    assert len(manifest["validation"]) == 2
+    for row in manifest["rows"]:
+        assert (output / row["file"]).is_file()
+        assert (output / row["charge_file"]).is_file()
+
+    beta = tmp_path / 'beta'
+    build("build_ge2_beta_charge.py", "--model", model_path, "--cache", cache, "--pack", pack,
+          "--base", output, "--output", beta, "--check-radii", 11.1,
+          "--check-betas", 1, "--check-cuts", 2)
+    assert (beta / 'beta-charge.npz').is_file()
+    assert len(json.loads((beta / 'report.json').read_text())['details']) == 6
+
+
+def test_q1_track_and_beta_publish_matched_rows(tmp_path, build, optics, first_entry):
+    model, model_path, _ = optics
+    output = tmp_path / 'q1'
+    build('build_track_first_atlas.py', '--model', model_path, '--first-entry-tables', first_entry,
+          '--output', output, '--radii', 3, 4, 5, '--cells', 16, '--time-step', 10, '--max-time-ns', 200)
+
+    from lighthit.muon.track_first_atlas import TrackFirstAtlasStore
+    atlas = TrackFirstAtlasStore(output)
+    np.testing.assert_array_equal(atlas.radii_m, [3., 4., 5.])
+
+    from lighthit.muon.optics_contract import primary_spectral_quadrature, track_first_optical_contract
+    from build_track_first_atlas import optical_kernel
+
+    kernel = optical_kernel(model_path, first_entry)
+    rule = primary_spectral_quadrature(model.medium, model.detector, order=2)
+    _, fingerprint = track_first_optical_contract(kernel)
+    nodes = len(rule.wavelength_nm)
+    rule_path = tmp_path / 'rule.npz'
+    np.savez(rule_path, wavelength_nm=rule.wavelength_nm, weight_nm=rule.weight_nm,
+             selected_indices=np.arange(nodes), modes=np.ones((1, nodes)), singular_values=[1.],
+             metadata=json.dumps(dict(rank=1, reference_nodes=nodes, selected_nodes=nodes,
+                                      optics_fingerprint=fingerprint)))
+    beta = tmp_path / 'beta'
+    build('build_first_beta_charge.py', '--model', model_path, '--first-entry-tables', first_entry,
+          '--base', output, '--cubature', rule_path, '--output', beta,
+          '--check-radii', 3.5, '--check-betas', 1, '--check-cuts', 0)
+    assert (beta / 'first-beta-charge.npz').is_file()
+
+
+def test_surface_preview_publishes_stationary_moments(tmp_path, build, optics, first_entry):
+    model, model_path, vertex = optics
+    cache, pack = tmp_path / 'cache', tmp_path / 'pack'
+    config = KernelConfig(
+        wavelength_nodes=2, omega_per_ns=[0.], scattering_degree=4, source_degree=4,
+        k_max_per_m=2., k_panel_per_m=.2, k_order=4, radial_range_m=(3., 12.),
+        radial_nodes=8, cache_directory=cache, receiver_vertex=vertex,
+    )
+    model.kernel(config).build().ge2_kernel_store().save(pack)
+    shape = (2, 2, 2, 2)
+    template = tmp_path / 'proposal.npz'
+    PositiveFluenceAtlas(
+        rho_edges_m=np.array([0., 8., 18.]), z_edges_m=np.array([-2., 0., 2.]),
+        beta_nodes=np.array([.999, 1.]),
+        density=np.zeros(shape), sigma=np.zeros(shape), angular_moments=np.zeros(shape + (10,)),
+        metadata=dict(g=model.medium.g, tables={}, units='', coefficient_contract=''),
+    ).save(template)
+    output = tmp_path / 'preview'
+    build('build_surface_preview.py', '--model', model_path, '--pack', pack, '--cache', cache,
+          '--first-entry-tables', first_entry, '--template', template, '--output', output,
+          '--phi-panel', 4, '--spatial-order', 1, '--positive-reference-samples', 256)
+
+    preview = PositiveFluenceAtlas.load(output / 'surface-preview.npz')
+    np.testing.assert_array_equal(preview.density, preview.angular_moments[..., 0])
+    assert np.any(preview.density[:, 0] > 0.)
+    assert np.any(preview.density[:, 1] > 0.)

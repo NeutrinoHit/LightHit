@@ -1,5 +1,27 @@
 #!/usr/bin/env python3
-"""Build spectral cone fluence and arrival-direction moments; preserve RTE caches."""
+"""Build spectral cone fluence and arrival-direction moments; preserve RTE caches.
+
+Why
+---
+Estimate the coarse spatial fluence used to propose muon receivers.
+
+Notation
+--------
+rho and z are cylindrical source coordinates. A cell has volume
+pi times the difference of squared radial edges times its axial width.
+
+Method
+------
+Read a serialized model or an existing proposal template. Draw paths with
+``lighthit.muon.positive_fluence.photon_endpoints``, reweight each band by its
+scattering albedo, and bin the cone-rotated endpoints using
+``lighthit.muon.angular_preview.angular_histogram``. Normalize by the
+sample count and cell volume and save ``preview-proposal.npz``. Report
+weighted path mass against its analytic integral, the fraction in the map
+and the sampling uncertainty. Changing the seed changes the finite-sample
+histograms and their estimated uncertainties.
+See the table builders README for reference-machine timings.
+"""
 import argparse
 import json
 from pathlib import Path
@@ -61,7 +83,8 @@ def main():
                 or not all(np.array_equal(a,b) for a,b in [(old.rho_edges_m,rho),(old.z_edges_m,z),(old.beta_nodes,beta)])
                 or any(not np.array_equal(np.asarray(old.metadata['tables'][key]),value) for key,value in tables.items())):
             raise ValueError('completed preview has different inputs')
-        print('REUSED',args.output,flush=True);return
+        print('REUSED',args.output,flush=True)
+        return
     volume = cell_volumes_m3(rho, z)
     density = np.zeros((len(beta), 2, len(rho)-1, len(z)-1))
     sigma = np.zeros_like(density)
@@ -115,7 +138,9 @@ def main():
     from tempfile import TemporaryDirectory
     args.output.parent.mkdir(parents=True,exist_ok=True)
     with TemporaryDirectory(prefix='fluence-',dir=args.output.parent) as directory:
-        temporary=Path(directory)/'atlas.npz';atlas.save(temporary);temporary.replace(args.output)
+        temporary=Path(directory)/'atlas.npz'
+        atlas.save(temporary)
+        temporary.replace(args.output)
     args.output.with_suffix('.json').write_text(json.dumps(metadata, indent=2))
     print(json.dumps({key: metadata[key] for key in ['wall_seconds','cpu_seconds','count_per_order']}, indent=2))
 

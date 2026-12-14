@@ -34,6 +34,9 @@ def test_plan_is_read_only_and_keeps_all_fast_components(model_path,tmp_path,cap
     assert {'time-beta1','time-beta0999','glass-cubature','surface-preview','time-validation'}<=set(names)
     cmd=next(s['commands'][0] for s in plan['stages'] if s['name']=='fast-packs')
     assert cmd[cmd.index('--manifest-name')+1]=='shower-data.pending.json'
+    cubature = next(stage['commands'][0] for stage in plan['stages']
+                    if stage['name'] == 'charge-cubature')
+    assert Path(cubature[cubature.index('--first-entry-tables') + 1]) == root / 'tables/first-entry'
     for stage in plan['stages']:
         for command in stage['commands']:
             assert Path(command[1]).is_file()

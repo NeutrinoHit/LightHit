@@ -8,16 +8,17 @@ the LightHit checkout on Linux or macOS, with accelerated dependencies, run:
 ```sh
 python -m pip install -e '.[accelerate]'
 PYTHONPATH=src python tools/tables/build_receiver_bundle.py \
-  --model data/lighthit-bgvd-data/model/bgvd-model.npz \
-  --output data/lighthit-glass-data \
-  --jobs 8
+  --model "$MODEL" \
+  --output "$BUNDLE" \
+  --jobs "$JOBS"
 ```
 
 The input is one serialized model containing the water, OM response and actual
-spherical glass geometry. This build needs neither Geant4 events nor an
-installed NTSim or `bgvd_model` provider. The example uses the model from the
-existing data bundle; it leaves that bundle unchanged. Use a new output
-folder. The recipe requires cubic OM acceptance and one common glass radius.
+spherical glass geometry. Set `MODEL` to the serialized model path and
+`BUNDLE` to the new output directory. Set `JOBS` to the number of preparation
+processes. The recipe requires cubic OM acceptance and one common glass radius.
+The serialized model supplies the inputs independently of Geant4 events and
+installed NTSim or `bgvd_model` providers.
 
 This is expensive, one-time preparation for a water/OM model, including the
 separate primary-muon tables. `--jobs` controls independent preparation
@@ -104,7 +105,7 @@ first-entry tables, inspect the actual dependency closure first:
 ```sh
 PYTHONPATH=src python tools/tables/export_receiver_bundle.py \
   --source-root "$PWD" \
-  --model data/lighthit-bgvd-data/model/bgvd-model.npz \
+  --model "$MODEL" \
   --shower-data PATH_TO_GLASS/shower-data.json \
   --muon-data PATH_TO_GLASS/muon-data.json \
   --output data/lighthit-glass-runtime --plan
@@ -129,8 +130,8 @@ Inspect the exact commands before allocating resources:
 
 ```sh
 PYTHONPATH=src python tools/tables/build_receiver_bundle.py \
-  --model data/lighthit-bgvd-data/model/bgvd-model.npz \
-  --output data/lighthit-glass-data --jobs 8 --plan
+  --model "$MODEL" \
+  --output "$BUNDLE" --jobs 8 --plan
 ```
 
 `--plan` reads the model and prints the dependency order without creating the
@@ -157,14 +158,14 @@ Verify files and hashes after building or transferring:
 
 ```sh
 PYTHONPATH=src python tools/tables/build_receiver_bundle.py \
-  --output data/lighthit-glass-data --check
+  --output "$BUNDLE" --check
 ```
 
 A shorter installation check avoids reading every large array:
 
 ```sh
 PYTHONPATH=src python tools/tables/build_receiver_bundle.py \
-  --output data/lighthit-glass-data --check --quick
+  --output "$BUNDLE" --check --quick
 ```
 
 The quick check verifies file sizes and route manifests; it does not replace
@@ -177,9 +178,9 @@ workspace is not required by event calculations.
 ## Use the completed cache
 
 ```sh
-export LIGHTHIT_DATA="$PWD/data/lighthit-glass-data"
-export LIGHTHIT_SHOWER_DATA="$PWD/data/lighthit-glass-data/tables/shower-data.json"
-export LIGHTHIT_MUON_DATA="$PWD/data/lighthit-glass-data/tables/muon-data.json"
+export LIGHTHIT_DATA="$BUNDLE"
+export LIGHTHIT_SHOWER_DATA="$BUNDLE/tables/shower-data.json"
+export LIGHTHIT_MUON_DATA="$BUNDLE/tables/muon-data.json"
 ```
 
 `ShowerTransport`, `MuonTransport` and `EventTransport` then find these route
@@ -193,7 +194,43 @@ agree.
 
 ## What the recipe builds and checks
 
-| Products | Recipe |
+The [stage reference](../tools/tables/README.md#build-order) lists the commands,
+products and inputs. This diagram shows which tables feed each preparation step.
+
+```mermaid
+flowchart TD
+    model["Serialized model"] --> geom["First-entry geometry"]
+    geom --> q1["Q1 reference, adaptive CDFs and spectral bands"]
+    model --> bank["Event directional bank"]
+    bank --> pack["Full and stationary GE2 packs and wavelength fold"]
+    model --> point["Stationary point-cone pack"]
+    model --> proposal["Positive fluence proposal"]
+    q1 --> preview["Certified surface preview"]
+    point --> preview
+    proposal --> preview
+    geom --> primary["Primary Q1 atlas"]
+    geom --> time["Two physical Q1 time atlases"]
+    time --> timecheck["Glass-front alignment check"]
+    q1 --> rule["Validated positive wavelength cubature"]
+    rule --> qbeta["Q1 beta charge modes"]
+    primary --> qbeta
+    pack --> ge2["Primary GE2 atlas"]
+    ge2 --> ge2beta["GE2 beta charge modes"]
+    pack --> publish["Checked runtime bundle"]
+    q1 --> publish
+    preview --> publish
+    qbeta --> publish
+    ge2beta --> publish
+    timecheck --> publish
+```
+
+A synthetic example shows the [frequency blocks](figures/table_builders/01-frequency-blocks.png),
+[stationary arrival moments](figures/table_builders/02-stationary-moments.png)
+and [orientation certificate](figures/table_builders/03-orientation-charge.png).
+See the [notebook](../notebooks/table_builders.ipynb) and the
+[builder inputs and products](diagrams/builders.md).
+
+| Products | Resolution and validation |
 |---|---|
 | Q1 reference and adaptive CDFs | Glass-radius-dependent near grid, logarithmic far grid to 1000 m; 33 hit / 97 miss nodes, 257 reference time nodes, 65 adaptive nodes |
 | Shared geometric profiles | 513 path-grid nodes, 256 integration nodes; extended primary geometry covers the existing source domain |

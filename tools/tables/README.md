@@ -1,118 +1,88 @@
 # Table builders
 
-The prepared tables of the data bundle (`$LIGHTHIT_DATA/tables`) are built once
-per water and OM model. The RTE tables and the order >=2 pack come from the
-library (`TransportKernel.build`); the muon tables come from the scripts in this
-folder. Every script takes its inputs and output as arguments; none reads a
-fixed local path. Run them from the repository root with `PYTHONPATH=src`; the
-scripts that read the BGVD water and OM tables directly need the `bgvd_model`
-package installed (`pip install -e $LIGHTHIT_DATA/bgvd-model`).
-
-## One command for the glass-reference cache
-
-From the checkout, build the complete first-entry route inputs before running
-events:
+Prepare the optical tables once per serialized water and optical module (OM)
+model. Run these commands from the checkout with `PYTHONPATH=src`. The complete
+first-entry recipe consumes a model with one common spherical glass radius and
+cubic OM acceptance. Use a fresh output directory or resume a matching build.
 
 ```sh
 PYTHONPATH=src python tools/tables/build_receiver_bundle.py \
-  --model data/lighthit-bgvd-data/model/bgvd-model.npz \
-  --output data/lighthit-glass-data --jobs 8
+  --model "$MODEL" --output "$BUNDLE" --jobs "$JOBS"
+PYTHONPATH=src python tools/tables/build_receiver_bundle.py \
+  --output "$BUNDLE" --check
 ```
 
-This orchestrates the Q1 geometry/CDFs, RTE packs, preview, primary/beta/time
-atlases and checks. It consumes the serialized model without private optical
-provider imports. Repeat the same command to resume, use `--plan` to inspect
-it, or `--output ... --check` to verify a finished bundle. The final manifests
-use relative paths. See [the complete recipe and validation scope](../../docs/build-receiver-bundle.md).
-The individual builders below remain useful for addressed component
-preparation.
+Use `--plan` with the build arguments to list the commands. The check verifies
+the declared inventory and opens the route manifests. See the
+[receiver bundle guide](../../docs/build-receiver-bundle.md) for use and validation.
 
 ## Build order
 
-| Step | Command | Produces (bundle file) | Needs |
+Q1 is single scattering. GE2 covers scattering order two and higher. Paths
+below are relative to the output directory. Under `tables/`, `first-entry/`
+contains the Q1 response and `muon/` contains the track atlases.
+
+| Stage(s) | Inputs | Procedure | Output |
 |---|---|---|---|
-| 1 | `kernel.build(source=...)` and `kernel.ge2_kernel_store().save(...)` (see `docs/transport-kernel.md`) with the 65-frequency `KernelConfig` of the routes (default 32 wavelength nodes) | `tables/rte-cache/directional-*.npz`, the full order >=2 tensor of `tables/ge2-pack` | the BGVD model |
-| 2 | `build_ge2_charge_pack.py --source PACK --output OUT` | `tables/ge2-pack/charge-0.npy` (exact zero-frequency slice) and its `pack.json` entry | step 1 |
-| 3 | `build_track_first_atlas.py --output OUT ...` | `tables/muon/q1-atlas` (order 1 of beta = 1 track pieces) | `bgvd_model` |
-| 4 | `build_track_ge2_atlas.py --pack PACK --cache RTE --output OUT` | `tables/muon/ge2-atlas` (order >=2 of beta = 1 track pieces) | steps 1, `bgvd_model` |
-| 5 | `build_response_cubature.py --output OUT` | `basis-rank16.npz` (not in the bundle; input of step 6) | `bgvd_model` |
-| 6 | `build_first_beta_charge.py --base Q1_ATLAS --cubature OUT/basis-rank16.npz --output OUT` | `tables/muon/first-beta-charge.npz` | steps 3, 5 |
-| 7 | `build_ge2_beta_charge.py --base GE2_ATLAS --pack PACK --cache RTE --output OUT` | `OUT/beta-charge.npz`, copied to `tables/muon/ge2-beta-charge.npz` (OUT is a directory with rows and `report.json`) | steps 1, 4 |
-| 8 | `build_positive_fluence.py --output FILE ...` | `tables/muon/preview-atlas.npz` | the BGVD model (bundle `model/bgvd-model.npz`) |
-| 9 | `lighthit.muon.write_manifest(...)` | `tables/muon-data.json` | all of the above |
-| 10 | `ShowerTransport(kernel).tables()["folded"]` saved by `lighthit.band_fold.save_folded(folded, OUT)`; the manifest gains `"ge2_band_fold": "ge2-band-fold"` | `tables/ge2-band-fold` (the shower route's default fold: rank 3, no subdivision, 65 frequencies) | steps 1, 2, 9 |
+| `inputs` | Serialized model | `build_receiver_bundle.py` copies the model and defines the radial grids and wavelength fold | `model/`, radial grids and fold template under `.prepare/` |
+| `q1-reference`, `q1-adaptive` | Model, radial grid | `experiments/receiver_surface.py q1`, then `q1-time` | `first-entry/q1-reference/`, `q1-adaptive/` |
+| `geometry`, `geometry-primary`, `q1-bands` | Model and both radial grids | `receiver_surface.py geometry`, then `q1-bands` and `q1-band-time` | `first-entry/geometry/`, extended `geometry-primary/`, spectral charge and CDFs in `q1-bands/` |
+| `rte-bank`, `fast-packs` | Model, Q1 tables and fold template | `receiver_surface.py bank` calls `prepare_receiver_bank`, then `prepare_receiver_route.py` saves the route packs | `rte-cache/`, `ge2-pack/`, `ge2-band-fold/` and pending shower manifest |
+| `point-reference-bank`, `point-reference-pack` | Model and Q1 tables | Prepare a separate stationary point-cone bank and pack | `.prepare/point-route/` |
+| `preview-proposal` | Model | `build_positive_fluence.py --model MODEL` samples the proposal | `muon/preview-proposal.npz` |
+| `surface-preview` | Proposal axes, spectral Q1 and stationary point pack | `build_surface_preview.py` integrates arrival moments and checks orientation positivity | `muon/surface-preview/surface-preview.npz` |
+| `primary-q1`, `primary-ge2` | Q1 geometry and spectral tables, full GE2 pack and cache | `build_track_first_atlas.py` and `build_track_ge2_atlas.py` | `muon/q1-atlas/`, `muon/ge2-atlas/` |
+| `charge-cubature`, `glass-cubature` | Model and Q1 tables | `build_response_cubature.py` fits positive wavelength rules, then `validate_receiver_cubature.py` checks the rank-24 candidate independently | `.prepare/cubature/basis-rank*.npz`, `muon/surface-rule.npz` and its report |
+| `first-beta`, `ge2-beta` | Matching primary atlases, Q1 wavelength rule, GE2 pack and cache | `build_first_beta_charge.py` and `build_ge2_beta_charge.py` | `muon/first-beta/first-beta-charge.npz`, `muon/ge2-beta/beta-charge.npz` |
+| `time-beta1`, `time-beta0999`, `time-validation`, `time-manifest` | Model and Q1 tables, then both time atlases | `build_track_first_atlas.py` at the two physical speeds, then `validate_receiver_time_beta.py` checks alignment to the glass front | `muon/time-beta1/`, `muon/time-beta0999/`, `muon/time-validation.json`, `muon/first-time-beta.json` |
+| Publication | Completed and validated tables | `build_receiver_bundle.py` opens route manifests and hashes their products | `tables/shower-data.json`, `tables/muon-data.json`, `bundle.json` |
 
-The model file `model/bgvd-model.npz` is NTSim's `bgvd_model_from_ntsim`
-(clusters 1-5) with the OM response tables attached (`BGVDModel.save`). Every
-table depends on the water: after a change of `bgvd_model` the whole bundle is
-rebuilt (the bundle of 2026-10-19 follows the water grid 350-600 nm in 10 nm
-steps; the earlier bundles used 350-610 nm in 10.4 nm steps).
+### Independent commands
 
-The laser table (`tables/laser-cache`) is built by
-`lighthit.event.laser_kernel(..., cache_policy="build")` followed by
-`kernel.build(source=flash)` (`docs/event-and-laser.md`); that table reads the
-flash at the OM centre. The first-entry (glass) laser table of one line comes
-from
+- `build_ge2_charge_pack.py --source PACK --output OUT` writes
+  `charge-*.npy`, the exact stationary slice, and a `pack.json` with a relative
+  reference to the full tensor. The audit records the stationary SHA256.
+- `build_positive_fluence.py --template OLD.npz --output NEW.npz` reuses
+  the template's optical inputs and cell edges. The atlas stores positive
+  density, ten angular moments for cubic acceptance, and the sampling
+  standard error.
+- `export_receiver_bundle.py --source-root ROOT --model MODEL --shower-data
+  SHOWER --muon-data MUON --output OUT` relocates prepared tables and publishes
+  verified route manifests. Use `--plan` to list the inventory and size.
+- `build_glass_laser.py --model MODEL --settings SHOWER --output OUT` builds a
+  source-degree-zero directional table for the specified line and writes
+  `laser-data.json` and the cache manifest. It uses the glass boundary
+  settings of the shower manifest. See the [flash route](../../docs/event-and-laser.md).
 
-```sh
-PYTHONPATH=src python tools/tables/build_glass_laser.py \
-  --model DATA/model/bgvd-model.npz --settings DATA/tables/shower-data.json \
-  --output OUT/laser-glass-532 --wavelength 532 --jobs 3
-```
+Q1 row manifests record the optical contract, longitudinal and time axes,
+storage layout and row checksums. The GE2 manifest also records per-interval
+checks against direct quadrature. Beta payloads pin their base manifest. Q1
+also pins the wavelength rule. GE2 stores two signed modes obtained from
+quadratic interpolation of the exact cone harmonics at zero, half the maximum,
+and the maximum of `delta = 1/beta - 1`. Its checkpoints pin the cone-mode
+hash. The GE2 loader also accepts legacy Taylor payloads.
 
-(`DATA` a glass bundle: its scattering degree and boundary-vertex numerics are
-reused). It writes the source-degree-0 directional table under the laser
-kernel's key, `laser-data.json` (the settings `laser_kernel` reads), the cache
-manifest and `build.json` (wall time, contract). About 31 s per frequency at
-one thread (70 min for 321 frequencies with `--jobs 3`, 9.3 MB); repeat the
-command to resume.
+## Open numerical choices
 
-## The arguments of the bundle tables
+Each reference below identifies the first line of a setting or group of
+related settings. The formulas explain how the grids, modes, estimates and
+checks use these values. The optimal settings and their convergence budgets
+remain open.
 
-What each bundle file records about its own build (read from its metadata):
+| Component | Choices with open justification |
+|---|---|
+| Full recipe | Primary and time radial nodes, longitudinal cells and holdout radii ([build_receiver_bundle.py:46](build_receiver_bundle.py#L46))<br>geometry spacing and near/far limits ([build_receiver_bundle.py:208](build_receiver_bundle.py#L208))<br>profile and CDF resolutions, extension, fold bands, bank degrees, cubature rank, validation domain and time anchors ([build_receiver_bundle.py:289](build_receiver_bundle.py#L289))<br>frequency block size ([receiver_bank.py:59](../../src/lighthit/receiver_bank.py#L59)) |
+| Q1 track | Cherenkov-centred grid scale and extent, front time grid and tail count ([build_track_first_atlas.py:52](build_track_first_atlas.py#L52))<br>held-out looks, charge floor and segment cuts ([build_track_first_atlas.py:125](build_track_first_atlas.py#L125))<br>default radial nodes, cells, time step and time extent ([build_track_first_atlas.py:262](build_track_first_atlas.py#L262))<br>reference radius for the scaled time axis ([build_track_first_atlas.py:308](build_track_first_atlas.py#L308)) |
+| GE2 track and pack | Frequency grid and optical comparison margins ([build_track_ge2_atlas.py:73](build_track_ge2_atlas.py#L73), [build_track_ge2_atlas.py:103](build_track_ge2_atlas.py#L103))<br>radii, refinement budget, quadrature order and validation thresholds ([build_track_ge2_atlas.py:176](build_track_ge2_atlas.py#L176))<br>validation frequency and time grids and viewing directions ([build_track_ge2_atlas.py:200](build_track_ge2_atlas.py#L200))<br>direct reference panels, order and cuts ([build_track_ge2_atlas.py:316](build_track_ge2_atlas.py#L316))<br>stationary-slice source frequency count ([build_ge2_charge_pack.py:43](build_ge2_charge_pack.py#L43)) |
+| Q1 and GE2 beta | Speed domains and check radii and speeds ([build_first_beta_charge.py:36](build_first_beta_charge.py#L36), [build_ge2_beta_charge.py:39](build_ge2_beta_charge.py#L39))<br>viewing directions, reference cuts, weak-signal scales and validation tolerances ([build_first_beta_charge.py:139](build_first_beta_charge.py#L139), [build_ge2_beta_charge.py:117](build_ge2_beta_charge.py#L117)) |
+| Wavelength cubature | Training and held-out looks, track shapes, radii, speeds, wavelength order, candidate ranks, charge tolerance and waveform grid ([build_response_cubature.py:34](build_response_cubature.py#L34), [build_response_cubature.py:120](build_response_cubature.py#L120)) |
+| Fluence proposal | Sample count and cell resolution ([build_positive_fluence.py:38](build_positive_fluence.py#L38), [build_receiver_bundle.py:332](build_receiver_bundle.py#L332))<br>radial scale, axial grid and speed nodes ([build_positive_fluence.py:73](build_positive_fluence.py#L73)). Changing the seed changes sampled flight lengths, directions and endpoints, and therefore the cell density, angular moments and estimated standard error. The size of that variation for the delivered grid remains open. |
+| Surface preview | Azimuth and spatial panel sizes, sampling count and seed ([build_surface_preview.py:39](build_surface_preview.py#L39))<br>optical comparison tolerances ([build_surface_preview.py:68](build_surface_preview.py#L68))<br>azimuth quadrature order and proposal floor ([build_surface_preview.py:79](build_surface_preview.py#L79))<br>floating-point guards for the certificate ([_preview_positivity.py:128](../../src/lighthit/muon/_preview_positivity.py#L128))<br>isotropic-limit and frame-switch thresholds for prefix sampling ([_surface_preview_mc.py:176](../../src/lighthit/muon/_surface_preview_mc.py#L176)). Changing the reference seed changes the collision prefixes and directions, hence the fallback moments and their standard error. The variation across seeds and its effect on certification remain open. |
+| Glass flash | Default wavelength, frequency and time grids, and solve block size ([build_glass_laser.py:75](build_glass_laser.py#L75), [build_glass_laser.py:95](build_glass_laser.py#L95)) |
 
-* **ge2-pack**: `pack.json` holds the keys (the directional table key of each of the 32 wavelength nodes,
-  source degree 32, 65 frequencies). The bundle names the full tensor
-  `full-0.npy` inside the pack, while step 2 writes a relative path to its
-  source pack: the bundle was repacked after step 2. Only `--source` is a
-  parameter.
-* **q1-atlas**: `manifest.json` holds the whole contract: 96 cells, 0.1 ns
-  near-front step, 900 ns at the smallest radius, reference radius 30 m and the
-  19 radii 3 5 8 12 15 18 21.5 25 30 35 42.5 50 60 70 85 100 150 220 300 m.
-  The bundle of 2026-10-19 built all 19 rows in one store with `--check-rows`
-  except 300 m: its third check interval reaches no time bin of the 806 ns
-  window, so the relative bin error is 0/0 and the row was finished without
-  the check. The held-out radii of `--validate-midpoints 13.5 19.75 27.5 32.5
-  38.75 55 77.5 92.5` are in `midpoint-checks.json`. Build CPU per row: 10-35 s.
-* **ge2-atlas**: `manifest.json` and `report.json` hold the optics (cache keys,
-  source degree 32, acceptance degree 3, radius window 3-300 m), order 10 per
-  row and the validation settings (tolerance 0.01, bright charge 1e-5 pe,
-  backward tolerance 1e-6 pe); 44 rows (42 with the nine-node tables of
-  LightHit <= 0.3.0a4). `--passes`, `--max-nodes` and the initial `--nodes`
-  are not recorded; the 32-node bundle was built with the script defaults (3,
-  65 and the 13 nodes 3.01 ... 299 m) and `NUMBA_NUM_THREADS=1`.
-* **first-beta-charge.npz**: anchor beta 0.999, `base_manifest_sha256` of the
-  q1-atlas, `cubature_sha256` 441c53f7... of `basis-rank16.npz` (49cefe0b... before the water grid fix), 17 spectral
-  nodes. A rebuilt cubature can be checked against that hash before step 6.
-* **ge2-beta-charge.npz**: `beta_min` 0.99 and
-  `base_manifest_sha256` of the ge2-atlas. Existing files contain Taylor
-  order 2. New builds retain the same two signed payloads and event query,
-  using quadratic interpolation of exact cone harmonics at delta 0,
-  half the maximum and the maximum (`delta = 1/beta - 1`). Metadata records
-  the approximation, anchors and mode hash; resumed rows must match that
-  hash. Independent beta checks retain the 0.2% cone and 1% atlas targets.
-* **preview-atlas.npz**: 6,000,000 samples per order, seed 81, HG g 0.9; the
-  bins follow from its edges: `--count 6000000 --seed 81 --rho-bins 96
-  --z-bins 384 --extent-m 500` (the script defaults differ). It also stores
-  ten arrival-direction moments for the cubic OM acceptance; the scalar
-  density and sampling spread retain the same paths and random stream.
-  To extend an existing scalar atlas without changing its optical tables or
-  axes, use `--template OLD.npz --count 6000000 --seed 81 --output NEW.npz`.
-  The old file is never overwritten. Primary track atlases need no rebuild.
+## Reference-machine build times
 
-## Checks
-
-`experiments/run.py` rebuilds two of them and compares with the bundle:
-`ge2-pack-tables/charge-slice-rebuild` (step 2, sha256 of `charge-0.npy`) and
-`positive-fluence-preview/atlas-rebuild` (step 8, every array). The results
-are in `experiments/REPORT.md`.
+A previous complete production build is described in the
+[receiver bundle guide](../../docs/build-receiver-bundle.md). Separate
+reference-machine runtimes for the individual builders and each bank stage
+remain open. Cold and warm runs use different amounts of compilation time.
