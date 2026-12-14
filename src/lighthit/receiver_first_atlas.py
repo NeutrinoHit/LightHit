@@ -24,12 +24,24 @@ symbol                     name in the code                     unit
 :math:`u_k`                time node :math:`k\,u_{max}/(K-1)`   1
 :math:`u_{max}`            ``metadata['time_u_max']``           1
 :math:`f,\ m`              Cherenkov field (0, 2) and arrival   1
-                           moment (10)
+                           moment (10), see below
 :math:`Q_{fm}`             ``*_charge[i, j, f, m]``             1
 :math:`F_{fm}(u_k)`        ``*_cdf[i, j, k, f, m]``             1
 :math:`I_{fm}(u_k)`        ``*_integral[i, j, k, f, m]``        1
 :math:`\sigma_f(r)`        :func:`lighthit.receiver_first_rows.spectral_scale`  1/m\ :sup:`2`
 =========================  ===================================  ==================
+
+Indices. The field :math:`f \in \{0, 2\}` labels the two Cherenkov fields
+whose weights in a band are ``s0w`` and ``s2w`` of the optics. The moment
+:math:`m` runs over the ten powers :math:`d_x^i d_z^j`, :math:`i + j \le 3`,
+of the components of the arrival direction, in the order of
+:data:`lighthit.receiver_first.MOMENT_POWERS`.
+
+Optics. The optics of the bands travel as a dict
+(:func:`lighthit.receiver_first_rows.optical_tables`) with the keys ``mut``
+(total attenuation :math:`\mu_t`, 1/m), ``mus`` (scattering coefficient
+:math:`\mu_s`, 1/m), ``speed`` (group speed, m/ns), ``s0w`` and ``s2w``
+(weights of the fields 0 and 2); one entry per band.
 
 ``*`` is ``hit`` (pencils whose line enters the glass, ``hit_nodes`` rows)
 or ``miss`` (``miss_nodes`` rows). The tables hold the charge, the cumulative
@@ -53,7 +65,26 @@ Building (:meth:`FirstEntryAtlas.build`):
    radius and angular row of both branches, then the time primitive
    (:func:`lighthit.receiver_first_rows.time_primitive`).
 
-Reading: :meth:`FirstEntryAtlas.moments` reads one pencil in numpy
+Reading (the numbers continue the steps 1-6 of
+:mod:`lighthit.receiver_first_rows`):
+
+7. **Cell**: the branch (hit or miss) and the four neighbouring rows in
+   :math:`(\ln r, x)` of a pencil at :math:`(r, \theta)`
+   (:func:`lighthit.receiver_first_rows.table_cell`).
+8. **Charge**: :math:`Q = \sigma_f(r)\,Q_{fm}(\ln r, x(\theta))`, bilinear in
+   the four rows.
+9. **Cumulative charge** at the time :math:`t`: :math:`F = \sigma_f(r)\,
+   F_{fm}(u(t))`, linear in :math:`u`, with :math:`u(t)` from
+   :func:`lighthit.receiver_first_rows.time_map`; for a uniform clock window
+   the average of :math:`F` over the window, from the primitive
+   :math:`I_{fm}`.
+
+For a group :math:`g` of pencils the compiled reading sums
+:math:`\sum_g\sum_{f,m} M_{gfm}\,Q_g`, with the moments :math:`M_{gfm}` of
+the group, and the same for every time bin with the difference of :math:`F`
+between its edges.
+
+:meth:`FirstEntryAtlas.moments` reads one pencil in numpy
 (bilinear in :math:`\ln r` and :math:`x`, linear in :math:`u`);
 :meth:`FirstEntryAtlas.sum_groups` reads the groups of one OM with the
 compiled :func:`lighthit._receiver_first_lookup.sum_groups`, from a
@@ -79,7 +110,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from functools import lru_cache
 from pathlib import Path
 from threading import Lock
@@ -88,7 +119,16 @@ from typing import TYPE_CHECKING, Callable
 
 import numpy as np
 
+from . import _memory
+from ._portable import same_values
+from ._prompt_numba import pencil_shape
+from ._receiver_angle_cells import build_theta_bit_lut, build_theta_thresholds
+from ._receiver_first_groups import pencil_groups
+from ._receiver_first_lookup import sum_groups, time_cdf_rows
+from ._receiver_screening import GAUSS_ETA, GAUSS_WEIGHTS, inverse_angle_rule
+from ._table_checkpoint import JoinedArrays, radial_blocks, run_blocks, source_fingerprint
 from .receiver import SphereSurface
+from .receiver_time import quadratic_rule
 from .receiver_first_rows import (BRANCHES, MOMENTS, QuadratureRule, atlas_row, bilinear_rows, checked_radii,
                                   glass_radius, miss_path_extent, optical_tables, profile_at_times, row_direction,
                                   shared_time_extent, spectral_scale, table_cell, time_map, time_primitive,
@@ -277,8 +317,11 @@ def normal_rule(order: int) -> QuadratureRule:
 def theta_cells(minimum: float, ratio: float) -> ThetaCells:
     r"""Tables of the angle cells of relative width ``ratio`` above ``minimum`` rad.
 
-    :math:`2 + \lfloor\ln(\pi/\theta_{min})/\ln(1 + q)\rfloor` cells up to
-    :math:`\pi` (:mod:`lighthit._receiver_angle_cells`).
+    :math:`N = 2 + \lfloor\ln(\pi/\theta_{min})/\ln(1 + q)\rfloor` cells up to
+    :math:`\pi` (:mod:`lighthit._receiver_angle_cells`). The first cell
+    holds the angles below :math:`\theta_{min}`, starting at 0, and has no
+    threshold; ``thresholds`` holds the smallest angle of each of the other
+    :math:`N - 1` cells.
 
     Parameters
     ----------
@@ -293,16 +336,280 @@ def theta_cells(minimum: float, ratio: float) -> ThetaCells:
 
     Example
     -------
+    :math:`\ln(\pi/0.002) = 7.359`, :math:`\ln 1.08 = 0.07696`, so
+    :math:`N = 2 + \lfloor 95.6\rfloor = 97` cells and 96 thresholds:
+
     >>> cells = theta_cells(2e-3, 0.08)
     >>> len(cells.thresholds)
     96
     """
-    from ._receiver_angle_cells import build_theta_bit_lut, build_theta_thresholds
     log_ratio = math.log1p(ratio)
     bins = 2 + int(math.log(math.pi / minimum) / log_ratio)
     thresholds = build_theta_thresholds(minimum, log_ratio, bins)
     lut, first = build_theta_bit_lut(minimum, thresholds)
     return ThetaCells(thresholds=thresholds, lut=lut, first=first)
+
+
+def _checked_time_edges(time_edges_ns: np.ndarray) -> np.ndarray:
+    """Time edges as a float array: none, or at least two finite increasing values.
+
+    Example
+    -------
+    >>> _checked_time_edges([0.0, 1.0, 2.5]).tolist(), _checked_time_edges(()).tolist()
+    ([0.0, 1.0, 2.5], [])
+    """
+    edges = np.asarray(time_edges_ns, float)
+    if edges.ndim != 1 or not np.isfinite(edges).all():
+        raise ValueError('finite increasing time edges, or none, required')
+    if len(edges) and (len(edges) < 2 or np.any(np.diff(edges) <= 0)):
+        raise ValueError('finite increasing time edges, or none, required')
+    return edges
+
+
+#: A unit vector is accepted when its length differs from 1 by at most this,
+#: about 4.5e3 rounding errors of a double (eps = 2.2e-16) for a sum of three squares.
+UNIT_VECTOR_TOLERANCE = 1e-12
+
+#: Start of the error text of :func:`lighthit._receiver_first_groups.pencil_groups`
+#: when the two-angle screening rule fails on a group; the grouping then falls
+#: back to the cubature (:meth:`FirstEntryAtlas.pencil_groups`).
+RADIAL_RULE_FAILURE = 'finite radial quadrature'
+
+
+def _checked_om(receiver: np.ndarray, look: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """The OM centre and its unit axis as float arrays of shape (3,), or ``ValueError``.
+
+    Example
+    -------
+    >>> centre, axis = _checked_om([1, 0, 2.5], [0, 0, 1])
+    >>> centre.tolist(), axis.tolist()
+    ([1.0, 0.0, 2.5], [0.0, 0.0, 1.0])
+    """
+    receiver = np.asarray(receiver, float)
+    look = np.asarray(look, float)
+    if (receiver.shape != (3,) or look.shape != (3,) or not math.isfinite(receiver.sum())
+            or not math.isfinite(look.sum())
+            or not abs(math.sqrt(float(look @ look)) - 1.) <= UNIT_VECTOR_TOLERANCE):
+        raise ValueError('one finite receiver and unit propagation look required')
+    return receiver, look
+
+
+def _cubic_acceptance(polynomial: np.ndarray) -> np.ndarray:
+    r"""Coefficients :math:`a_0 \ldots a_3` of the acceptance, padded with zeros to four.
+
+    Example
+    -------
+    >>> _cubic_acceptance([1.0, 0.5]).tolist()
+    [1.0, 0.5, 0.0, 0.0]
+    """
+    polynomial = np.asarray(polynomial, float)
+    if polynomial.ndim != 1 or not 1 <= len(polynomial) <= 4 or not math.isfinite(polynomial.sum()):
+        raise ValueError('finite cubic acceptance required')
+    return np.concatenate((polynomial, np.zeros(4 - len(polynomial))))
+
+
+def _check_covariance_rule(order: int, tolerance: float) -> None:
+    """Refuse a Gauss-Hermite order that is not a positive integer or a negative tolerance."""
+    if (isinstance(order, (bool, np.bool_)) or not isinstance(order, (int, np.integer))
+            or order < 1 or not np.isfinite(tolerance) or tolerance < 0):
+        raise ValueError('positive covariance quadrature order and nonnegative tolerance required')
+
+
+def _pencil_shape(pencils: dict):
+    """Shape of the pencils for the grouping, computed once and kept in ``pencils['_first_entry_shape']``."""
+    shape = pencils.get('_first_entry_shape')
+    if shape is None:
+        shape = pencil_shape(pencils['direction'], pencils['major'], pencils['pos_cov'])
+        pencils['_first_entry_shape'] = shape
+    return shape
+
+
+def _width_rule(*, radial_only: bool, covariance_order: int) -> tuple[np.ndarray, np.ndarray]:
+    """Nodes and weights that spread a wide group: the two-angle screening rule, or the Gauss-Hermite rule."""
+    if radial_only:
+        rule = inverse_angle_rule(eta=GAUSS_ETA, weight=GAUSS_WEIGHTS)
+        return rule.tangent, rule.weighted_sec2
+    rule = normal_rule(covariance_order)
+    return rule.nodes, rule.weights
+
+
+@dataclass(frozen=True)
+class BranchTable:
+    """The three arrays of one branch of the atlas, ``hit`` or ``miss``.
+
+    Attributes
+    ----------
+    charge : (I, J, 2, 10) array
+        :math:`Q_{fm}`.
+    cdf : (I, J, K, 2, 10) array
+        :math:`F_{fm}(u_k)`.
+    integral : (I, J, K, 2, 10) array
+        :math:`I_{fm}(u_k)`, the time primitive of ``cdf``.
+    """
+    charge: np.ndarray
+    cdf: np.ndarray
+    integral: np.ndarray
+
+
+@dataclass(frozen=True)
+class TimeExtent:
+    """Longest path of the rows and the time coordinate that covers it (step 2 of the Method).
+
+    Attributes
+    ----------
+    path_extent_m : float
+        Longest path extent of a missing pencil at any radius, m.
+    u_max : float
+        :math:`u_{max}` of the common time grid, 1.
+    """
+    path_extent_m: float
+    u_max: float
+
+
+@dataclass(frozen=True)
+class TimeLayoutCache:
+    """Time-contiguous copies of the ``cdf`` arrays (:meth:`FirstEntryAtlas._time_layout`).
+
+    Attributes
+    ----------
+    identity : tuple
+        ``(id, shape, strides)`` of the source arrays the copy belongs to.
+    arrays : tuple of (I, J, 2, 10, K) arrays or None
+        Copies of ``hit_cdf`` and ``miss_cdf`` with the time axis last;
+        None when the copy was refused (memory).
+    views : tuple of arrays or None
+        Read-only views of ``arrays``, handed to the lookup.
+    ready : (2, I) bool array or None
+        Rows of ``arrays`` already copied.
+    """
+    identity: tuple
+    arrays: tuple | None = None
+    views: tuple | None = None
+    ready: np.ndarray | None = None
+
+
+@dataclass(frozen=True)
+class TimePanels:
+    r"""The panels :math:`u_k \to u_{k+1}` of the quadratic time rule (:func:`lighthit.receiver_time.quadratic_rule`).
+
+    Attributes
+    ----------
+    sinh_u, linear, quadratic, total_variation : arrays
+        :math:`\sinh u_k`, the linear and quadratic coefficients of the
+        panel and its total variation; empty when the exact lookup is used.
+    """
+    sinh_u: np.ndarray
+    linear: np.ndarray
+    quadratic: np.ndarray
+    total_variation: np.ndarray
+
+
+@dataclass
+class RowCounter:
+    """Counts the rows built and reports it to a progress callback.
+
+    Attributes
+    ----------
+    total : int
+        Rows of the atlas.
+    progress : callable, optional
+        Called with ``(rows done, total)`` after every row.
+    done : int
+        Rows built so far.
+    """
+    total: int
+    progress: Callable[[int, int], None] | None = None
+    done: int = 0
+
+    def row_built(self) -> None:
+        """Count one row and report it."""
+        self.done += 1
+        if self.progress is not None:
+            self.progress(self.done, self.total)
+
+
+def angular_rows(config: FirstEntryAtlasConfig, branch: str) -> int:
+    """Angular rows :math:`J` of ``'hit'`` or ``'miss'``.
+
+    Example
+    -------
+    >>> angular_rows(FirstEntryAtlasConfig(), 'hit'), angular_rows(FirstEntryAtlasConfig(), 'miss')
+    (33, 97)
+    """
+    return config.hit_nodes if branch == 'hit' else config.miss_nodes
+
+
+def table_shapes(config: FirstEntryAtlasConfig, radial_rows: int) -> dict[str, tuple]:
+    """Shapes of the six table arrays of an atlas with ``radial_rows`` radii, by array name.
+
+    Example
+    -------
+    >>> shapes = table_shapes(FirstEntryAtlasConfig(hit_nodes=3, miss_nodes=5, time_nodes=9), 2)
+    >>> shapes['hit_charge'], shapes['miss_cdf']
+    ((2, 3, 2, 10), (2, 5, 9, 2, 10))
+    """
+    shapes = {}
+    for branch in BRANCHES:
+        count = angular_rows(config, branch)
+        shapes[branch + '_charge'] = (radial_rows, count, 2, MOMENTS)
+        shapes[branch + '_cdf'] = (radial_rows, count, config.time_nodes, 2, MOMENTS)
+        shapes[branch + '_integral'] = (radial_rows, count, config.time_nodes, 2, MOMENTS)
+    return {name: shapes[name] for name in ARRAY_NAMES[1:]}
+
+
+def common_time_extent(radii: np.ndarray, *, R: float, g: float, tables: dict,
+                       config: FirstEntryAtlasConfig) -> TimeExtent:
+    """Step 2: the path extent of the longest missing pencil over all radii and its :math:`u_{max}`.
+
+    Example
+    -------
+    >>> tables = optical_tables(dict(mut=[0.1], mus=[0.02], speed=[0.22], s0w=[1.0], s2w=[0.5]))
+    >>> extent = common_time_extent(np.array([2.0, 3.0]), R=0.216, g=0.9, tables=tables,
+    ...                             config=FirstEntryAtlasConfig(path_nodes=8))
+    >>> bool(extent.u_max > 0 and extent.path_extent_m > 3.0 - 0.216)
+    True
+    """
+    path_extent_m = max(miss_path_extent(r=r, R=R, g=g, tables=tables, relative=config.tail_relative_bound)
+                        for r in radii)
+    return TimeExtent(path_extent_m=float(path_extent_m),
+                      u_max=shared_time_extent(path_extent_m, R, tables))
+
+
+def _branch_rows(surface: SphereSurface, *, radii: np.ndarray, branch: str, g: float, tables: dict,
+                 config: FirstEntryAtlasConfig, u_grid: np.ndarray, u_max: float, receiver: int,
+                 counter: RowCounter) -> tuple[BranchTable, float]:
+    """Step 3 for one branch: the rows :math:`Q_{fm}`, :math:`F_{fm}(u_k)` at every radius and angular row, then :math:`I_{fm}`.
+
+    Returns
+    -------
+    BranchTable
+        The three arrays of the branch.
+    float
+        Largest scaled tail bound of its rows.
+    """
+    count = angular_rows(config, branch)
+    charge = np.zeros((len(radii), count, 2, MOMENTS))
+    cdf = np.zeros((len(radii), count, config.time_nodes, 2, MOMENTS))
+    largest_tail = 0.
+    for i, r in enumerate(radii):
+        for j, x in enumerate(np.linspace(0., 1., count)):
+            row = atlas_row(surface, r=r, branch=branch, x=x, g=g, tables=tables, config=config,
+                            u_grid=u_grid, receiver=receiver)
+            charge[i, j] = row.charge
+            cdf[i, j] = row.cdf
+            largest_tail = max(largest_tail, row.scaled_tail)
+            counter.row_built()
+    return BranchTable(charge=charge, cdf=cdf, integral=time_primitive(cdf, u_max)), largest_tail
+
+
+def _flat_arrays(branches: dict[str, BranchTable]) -> dict[str, np.ndarray]:
+    """The arrays of both branches under the names of the atlas fields (``hit_charge``, ...)."""
+    arrays = {}
+    for name, table in branches.items():
+        arrays[name + '_charge'] = table.charge
+        arrays[name + '_cdf'] = table.cdf
+        arrays[name + '_integral'] = table.integral
+    return arrays
 
 
 # ---------------------------------------------------------------------------
@@ -335,7 +642,8 @@ class FirstEntryAtlas:
     metadata : dict
         ``schema``, ``time_u_max`` (:math:`u_{max}`),
         ``maximum_path_extent_m``, ``maximum_scaled_tail_bound``, ``rows``,
-        ``seconds`` and, for parallel builds, ``builder_sha256`` and
+        ``seconds``, ``convergence_verified`` (always ``False``: nothing in the
+        package sets it to ``True``) and, for parallel builds, ``builder_sha256`` and
         ``parallel_workers``.
     """
     radii_m: np.ndarray
@@ -350,6 +658,7 @@ class FirstEntryAtlas:
     miss_cdf: np.ndarray
     miss_integral: np.ndarray
     metadata: dict
+    _time_layout_cache: TimeLayoutCache | None = field(default=None, repr=False, compare=False)
 
     @classmethod
     def build(cls, *, radii_m: np.ndarray, surface: SphereSurface, g: float, tables: dict,
@@ -391,55 +700,56 @@ class FirstEntryAtlas:
         >>> atlas.hit_cdf.shape, atlas.miss_charge.shape
         ((2, 3, 9, 2, 10), (2, 3, 2, 10))
         """
+        began = perf_counter()
+        # 1. optics and radii
         config = config or FirstEntryAtlasConfig()
         tables = optical_tables(tables)
         R = glass_radius(surface, receiver)
         radii = checked_radii(radii_m, R)
         if not np.isfinite(g) or abs(g) >= 1:
             raise ValueError('finite HG g in (-1,1) required')
-        # 1. optics and radii (above)
-        began = perf_counter()
-        total = len(radii) * (config.hit_nodes + config.miss_nodes)
-        done = 0
-        largest_tail = 0.
 
         # 2. one time grid for all rows
-        maximum_extent = max(miss_path_extent(r=r, R=R, g=g, tables=tables, relative=config.tail_relative_bound)
-                             for r in radii)
-        required = shared_time_extent(maximum_extent, R, tables)
-        u_max = required if time_u_max is None else float(time_u_max)
-        if not np.isfinite(u_max) or u_max < required:
+        extent = common_time_extent(radii, R=R, g=g, tables=tables, config=config)
+        u_max = extent.u_max if time_u_max is None else float(time_u_max)
+        if not np.isfinite(u_max) or u_max < extent.u_max:
             raise ValueError('shared time coordinate does not cover the declared path extent')
         u_grid = np.linspace(0., u_max, config.time_nodes)
 
         # 3. the folded rows of both branches, then their primitive in u
-        data = {}
+        rows_total = len(radii) * (config.hit_nodes + config.miss_nodes)
+        rows_done = RowCounter(total=rows_total, progress=progress)
+        tails = []
+        branches = {}
         for branch in BRANCHES:
-            count = config.hit_nodes if branch == 'hit' else config.miss_nodes
-            charge = np.zeros((len(radii), count, 2, MOMENTS))
-            cdf = np.zeros((len(radii), count, config.time_nodes, 2, MOMENTS))
-            for i, r in enumerate(radii):
-                for j, x in enumerate(np.linspace(0., 1., count)):
-                    row = atlas_row(surface, r=r, branch=branch, x=x, g=g, tables=tables, config=config,
-                                    u_grid=u_grid, receiver=receiver)
-                    charge[i, j] = row.charge
-                    cdf[i, j] = row.cdf
-                    largest_tail = max(largest_tail, row.scaled_tail)
-                    done += 1
-                    if progress is not None:
-                        progress(done, total)
-            data[branch + '_charge'] = charge
-            data[branch + '_cdf'] = cdf
-            data[branch + '_integral'] = time_primitive(cdf, u_max)
-        metadata = dict(schema=SCHEMA, seconds=perf_counter() - began, rows=total,
-                        maximum_scaled_tail_bound=largest_tail, time_u_max=u_max,
-                        maximum_path_extent_m=float(maximum_extent), convergence_verified=False)
+            table, largest_tail = _branch_rows(surface, radii=radii, branch=branch, g=g, tables=tables,
+                                               config=config, u_grid=u_grid, u_max=u_max, receiver=receiver,
+                                               counter=rows_done)
+            branches[branch] = table
+            tails.append(largest_tail)
+        metadata = dict(schema=SCHEMA, seconds=perf_counter() - began, rows=rows_total,
+                        maximum_scaled_tail_bound=max(tails), time_u_max=u_max,
+                        maximum_path_extent_m=extent.path_extent_m, convergence_verified=False)
         return cls(radii_m=radii.copy(), radius_m=R, g=float(g), tables=tables, config=config,
-                   metadata=metadata, **data)
+                   metadata=metadata, **_flat_arrays(branches))
+
+    def branch(self, name: str) -> BranchTable:
+        """The three arrays of the branch ``'hit'`` or ``'miss'``.
+
+        Example
+        -------
+        >>> atlas = FirstEntryAtlas.build(radii_m=np.array([2.0, 3.0]), surface=SphereSurface(0.216),
+        ...     g=0.9, tables=dict(mut=[0.1], mus=[0.02], speed=[0.22], s0w=[1.0], s2w=[0.5]),
+        ...     config=FirstEntryAtlasConfig(hit_nodes=3, miss_nodes=3, time_nodes=9, path_nodes=8))
+        >>> atlas.branch('hit').charge is atlas.hit_charge
+        True
+        """
+        return BranchTable(charge=getattr(self, name + '_charge'), cdf=getattr(self, name + '_cdf'),
+                           integral=getattr(self, name + '_integral'))
 
     def moments(self, r: float, theta: float, time_edges_ns: np.ndarray = (), *,
                 clock_width_ns: float = 0.) -> AtlasMoments:
-        r"""Charge and cumulative charge of one pencil (steps 7-9), the numpy reference of :meth:`sum_groups`.
+        r"""Charge and cumulative charge of one pencil (steps 7-9 of the module docstring), the numpy reference of :meth:`sum_groups`.
 
         Per photon of each field and per moment, before the collection area
         and the acceptance of the OM.
@@ -472,34 +782,32 @@ class FirstEntryAtlas:
         """
         r = float(r)
         theta = float(theta)
-        time = np.asarray(time_edges_ns, float)
+        time = _checked_time_edges(time_edges_ns)
         if not self.radii_m[0] <= r <= self.radii_m[-1] or not np.isfinite(theta) or not 0 <= theta <= np.pi:
             raise ValueError('query outside atlas geometry')
-        if time.ndim != 1 or not np.isfinite(time).all() or (len(time) and (len(time) < 2
-                                                                           or np.any(np.diff(time) <= 0))):
-            raise ValueError('finite increasing time edges required')
         if not np.isfinite(clock_width_ns) or clock_width_ns < 0:
             raise ValueError('finite nonnegative source clock width required')
 
-        # reading, steps 7-9 of lighthit.receiver_first_rows; 7. the cell
+        # 7. the branch and the four neighbouring rows
         cell = table_cell(radii_m=self.radii_m, R=self.radius_m, r=r, theta=theta,
                           angular_rows=dict(hit=self.hit_charge.shape[1], miss=self.miss_charge.shape[1]))
+        table = self.branch(cell.branch)
         scale = spectral_scale(r, self.radius_m, self.tables)
 
-        # 8. charge
-        charge = bilinear_rows(getattr(self, cell.branch + '_charge'), cell) * scale[:, None]
+        # 8. charge Q = sigma_f(r) Q_fm, bilinear in (ln r, x)
+        charge = bilinear_rows(table.charge, cell) * scale[:, None]
         if not len(time):
             return AtlasMoments(charge=charge, cdf=np.zeros((0, 2, MOMENTS)))
 
-        # 9. the profile at the edges, or averaged over the clock window
+        # 9. cumulative charge sigma_f(r) F_fm(u(t)) at the edges, or averaged over the clock window
         time_axis = time_map(r=r, R=self.radius_m, theta=theta, g=self.g,
                              speed_max=float(np.max(self.tables['speed'])))
-        row = bilinear_rows(getattr(self, cell.branch + '_cdf'), cell)
+        row = bilinear_rows(table.cdf, cell)
         u_max = self.metadata['time_u_max']
         if clock_width_ns == 0:
             cdf = profile_at_times(row=row, times=time, time_axis=time_axis, u_max=u_max) * scale[None, :, None]
         else:
-            prefix = bilinear_rows(getattr(self, cell.branch + '_integral'), cell)
+            prefix = bilinear_rows(table.integral, cell)
             cdf = (window_average(row=row, prefix=prefix, times=time, window_ns=clock_width_ns, time_axis=time_axis,
                                   u_max=u_max)
                    * scale[None, :, None])
@@ -522,37 +830,37 @@ class FirstEntryAtlas:
         if any(array.flags.writeable for array in sources):
             return None
         identity = tuple((id(array), array.shape, array.strides) for array in sources)
-        from ._receiver_first_lookup import time_cdf_rows
         needed = time_cdf_rows(radii=radii, angles=angles, clocks=clocks, spreads=spreads, log_radii=log_radii,
                                R=self.radius_m, g=self.g, speed=float(np.max(self.tables['speed'])),
                                maximum=self.metadata['time_u_max'], edges=edges, prepared=cells)
         if not np.any(needed):
             return None
         with _TIME_LAYOUT_LOCK:
-            cache = getattr(self, '_time_layout_cache', None)
-            if cache is None or cache[0] != identity:
-                self._time_layout_cache = (identity, None)
-                from ._memory import available_bytes
-                try:
-                    if sum(array.nbytes for array in sources) > available_bytes():
-                        return None
-                    arrays = tuple(np.empty(np.moveaxis(array, 2, -1).shape, dtype=array.dtype)
-                                   for array in sources)
-                except (MemoryError, OSError, RuntimeError):
-                    return None
-                views = tuple(array.view() for array in arrays)
-                for view in views:
-                    view.setflags(write=False)
-                cache = (identity, (arrays, views, np.zeros_like(needed)))
+            cache = self._time_layout_cache
+            if cache is None or cache.identity != identity:
+                cache = self._allocate_time_layout(identity, sources, needed)
                 self._time_layout_cache = cache
-            if cache[1] is None:
+            if cache.arrays is None:
                 return None
-            arrays, views, ready = cache[1]
             for branch in range(2):
-                for row in np.flatnonzero(needed[branch] & ~ready[branch]):
-                    arrays[branch][row] = np.moveaxis(sources[branch][row], 1, -1)
-                    ready[branch, row] = True
-            return views
+                for row in np.flatnonzero(needed[branch] & ~cache.ready[branch]):
+                    cache.arrays[branch][row] = np.moveaxis(sources[branch][row], 1, -1)
+                    cache.ready[branch, row] = True
+            return cache.views
+
+    @staticmethod
+    def _allocate_time_layout(identity: tuple, sources: tuple, needed: np.ndarray) -> TimeLayoutCache:
+        """Empty time-last copies of ``sources``, or a cache without arrays when the memory does not hold both."""
+        try:
+            if sum(array.nbytes for array in sources) > _memory.available_bytes():
+                return TimeLayoutCache(identity=identity)
+            arrays = tuple(np.empty(np.moveaxis(array, 2, -1).shape, dtype=array.dtype) for array in sources)
+        except (MemoryError, OSError, RuntimeError):
+            return TimeLayoutCache(identity=identity)
+        views = tuple(array.view() for array in arrays)
+        for view in views:
+            view.setflags(write=False)
+        return TimeLayoutCache(identity=identity, arrays=arrays, views=views, ready=np.zeros_like(needed))
 
     def sum_groups(self, radii: np.ndarray, angles: np.ndarray, clocks: np.ndarray, spreads: np.ndarray,
                    moments: np.ndarray, time_edges_ns: np.ndarray = (), *, quadratic_time: bool = False,
@@ -602,48 +910,47 @@ class FirstEntryAtlas:
         >>> bool(np.isclose(response.charge, atlas.moments(2.5, 1.0).charge[0, 0], rtol=1e-12))
         True
         """
-        from . import _receiver_first_lookup as lookup
-        from .receiver_time import quadratic_rule
         radii = np.asarray(radii, float)
         angles = np.asarray(angles, float)
         clocks = np.asarray(clocks, float)
         spreads = np.asarray(spreads, float)
         moments = np.asarray(moments, float)
-        edges = np.asarray(time_edges_ns, float)
+        edges = _checked_time_edges(time_edges_ns)
         if (radii.ndim != 1 or angles.shape != radii.shape or clocks.shape != radii.shape
                 or spreads.shape != radii.shape or moments.shape != (len(radii), 2, MOMENTS)
                 or any(not np.isfinite(a).all() for a in (radii, angles, clocks, spreads, moments))
                 or np.any(spreads < 0)):
             raise ValueError('one finite geometry/clock and two-field moment row per group required')
-        if edges.ndim != 1 or not np.isfinite(edges).all() or (len(edges) and (len(edges) < 2
-                                                                             or np.any(np.diff(edges) <= 0))):
-            raise ValueError('provide no edges or increasing finite time edges')
-        tables = self.tables
-        if quadratic_time:
-            panels = quadratic_rule(self.config.time_nodes, self.metadata['time_u_max'])
-            if not panels.monotone:
-                raise ValueError('quadratic time panels are not monotone; use exact CDF lookup')
-            sinh_u, linear, quadratic, total_variation = (panels.sinh_u, panels.linear, panels.quadratic,
-                                                          panels.total_variation)
-        else:
-            sinh_u = linear = quadratic = total_variation = np.empty(0)
+        panels = self._time_panels(quadratic_time)
         log_radii = np.log(self.radii_m)
         layout = None
         if contiguous_time and len(edges):
             layout = self._time_layout(radii=radii, angles=angles, clocks=clocks, spreads=spreads, edges=edges,
                                        log_radii=log_radii, cells=cells)
         hit_cdf, miss_cdf = (self.hit_cdf, self.miss_cdf) if layout is None else layout
-        result = lookup.sum_groups(
+        tables = self.tables
+        result = sum_groups(
             radii=radii, angles=angles, clocks=clocks, spreads=spreads, moments=moments, edges=edges,
             log_radii=log_radii, R=self.radius_m, g=self.g, mu=tables['mut'], mus=tables['mus'],
             s0w=tables['s0w'], s2w=tables['s2w'], speed_max=float(np.max(tables['speed'])),
             maximum=self.metadata['time_u_max'], hit_charge=self.hit_charge, hit_cdf=hit_cdf,
             hit_integral=self.hit_integral, miss_charge=self.miss_charge, miss_cdf=miss_cdf,
-            miss_integral=self.miss_integral, quadratic_time=bool(quadratic_time), sinh_u=sinh_u,
-            quadratic_a=linear, quadratic_b=quadratic, quadratic_tv=total_variation,
+            miss_integral=self.miss_integral, quadratic_time=bool(quadratic_time), sinh_u=panels.sinh_u,
+            quadratic_a=panels.linear, quadratic_b=panels.quadratic, quadratic_tv=panels.total_variation,
             time_major=layout is not None, prepared=cells)
         return GroupResponse(charge=result.charge, bins=result.bins, guard_refinements=int(result.guards),
                              contiguous_time=layout is not None)
+
+    def _time_panels(self, quadratic_time: bool) -> TimePanels:
+        """Quadratic panels of the time grid for ``sum_groups``, or empty arrays when they are not used."""
+        if not quadratic_time:
+            nothing = np.empty(0)
+            return TimePanels(sinh_u=nothing, linear=nothing, quadratic=nothing, total_variation=nothing)
+        panels = quadratic_rule(self.config.time_nodes, self.metadata['time_u_max'])
+        if not panels.monotone:
+            raise ValueError('quadratic time panels are not monotone; use exact CDF lookup')
+        return TimePanels(sinh_u=panels.sinh_u, linear=panels.linear, quadratic=panels.quadratic,
+                          total_variation=panels.total_variation)
 
     def pencil_groups(self, pencils: dict, receiver: np.ndarray, look: np.ndarray, polynomial: np.ndarray,
                       config: PromptConfig, *, origin_ns: float = 0., covariance_order: int = 3,
@@ -711,47 +1018,24 @@ class FirstEntryAtlas:
         >>> grouping.metadata['groups'], grouping.groups.radii.round(4).tolist()
         (1, [2.6926])
         """
-        from ._prompt_numba import pencil_shape
-        from ._receiver_first_groups import pencil_groups
-        receiver = np.asarray(receiver, float)
-        look = np.asarray(look, float)
-        polynomial = np.asarray(polynomial, float)
-        if (receiver.shape != (3,) or look.shape != (3,) or not math.isfinite(receiver.sum())
-                or not math.isfinite(look.sum()) or not abs(math.sqrt(float(look @ look)) - 1.) <= 1e-12):
-            raise ValueError('one finite receiver and unit propagation look required')
-        if polynomial.ndim != 1 or not 1 <= len(polynomial) <= 4 or not math.isfinite(polynomial.sum()):
-            raise ValueError('finite cubic acceptance required')
-        if (isinstance(covariance_order, (bool, np.bool_)) or not isinstance(covariance_order, (int, np.integer))
-                or covariance_order < 1 or not np.isfinite(covariance_tolerance) or covariance_tolerance < 0):
-            raise ValueError('positive covariance quadrature order and nonnegative tolerance required')
+        # 1. the inputs
+        receiver, look = _checked_om(receiver, look)
+        polynomial = _cubic_acceptance(polynomial)
+        _check_covariance_rule(covariance_order, covariance_tolerance)
         if not np.isfinite(origin_ns):
             raise ValueError('finite source clock origin required')
-        if len(polynomial) < 4:
-            polynomial = np.concatenate((polynomial, np.zeros(4 - len(polynomial))))
-        shape = pencils.get('_first_entry_shape')
-        if shape is None:
-            shape = pencil_shape(pencils['direction'], pencils['major'], pencils['pos_cov'])
-            pencils['_first_entry_shape'] = shape
-        rule = normal_rule(covariance_order)
-        nodes = rule.nodes
-        weights = rule.weights
+
+        # 2. the pencil shape, the width rule and the radial range of the tables
+        shape = _pencil_shape(pencils)
+        gauss_x, gauss_w = _width_rule(radial_only=radial_only, covariance_order=covariance_order)
+        r_min, r_max = self._radial_range(radius_range)
         cells = theta_cells(float(config.merge_theta_min), float(config.merge_theta_ratio))
         selected_indices = None if selected is None else np.flatnonzero(np.asarray(selected, bool)).astype(np.int64)
         hierarchy = pencils.get('hierarchy_parent') if selected is None else None
-        next_node = pencils.get('next_node') if hierarchy is not None else None
         representatives = pencils.get('_first_entry_geometry_representatives')
         geometry_count = 0 if representatives is None else len(representatives)
-        geometry_ids = None if geometry_count == 0 else pencils['_first_entry_geometry_ids']
-        if radial_only:
-            from ._receiver_screening import GAUSS_ETA, GAUSS_WEIGHTS, inverse_angle_rule
-            rule = inverse_angle_rule(eta=GAUSS_ETA, weight=GAUSS_WEIGHTS)
-            nodes, weights = rule.tangent, rule.weighted_sec2
-        # pencils outside the radial range of the tables that read the groups are skipped
-        if radius_range is None:
-            r_min, r_max = float(self.radii_m[0]), float(self.radii_m[-1])
-        else:
-            r_min, r_max = map(float, radius_range)
-        hierarchy_time_var = pencils.get('hierarchy_time_var') if '_hierarchy_time_spread_ns' in pencils else None
+
+        # 3. the groups
         try:
             groups = pencil_groups(
                 receiver=receiver, look=look, origin=float(origin_ns), position=pencils['position'],
@@ -760,17 +1044,21 @@ class FirstEntryAtlas:
                 shape=shape, polynomial=polynomial, R=self.radius_m, radial_log_step=float(config.merge_log_r),
                 clock_step=float(config.merge_tau_ns), theta_min=float(config.merge_theta_min),
                 theta_ratio=float(config.merge_theta_ratio), speed_ref=float(np.max(self.tables['speed'])),
-                gauss_x=nodes, gauss_w=weights, covariance_tolerance=float(covariance_tolerance),
+                gauss_x=gauss_x, gauss_w=gauss_w, covariance_tolerance=float(covariance_tolerance),
                 selected=selected_indices, radial_only=bool(radial_only), hierarchy_parent=hierarchy,
-                next_node=next_node,
+                next_node=pencils.get('next_node') if hierarchy is not None else None,
                 hierarchy_smoothing=float(pencils.get('_hierarchy_smoothing', config.smoothing_factor)),
                 theta_thresholds=cells.thresholds, theta_lut=cells.lut, theta_first=cells.first,
-                geometry_ids=geometry_ids, geometry_count=geometry_count, hierarchy_time_var=hierarchy_time_var,
+                geometry_ids=None if geometry_count == 0 else pencils['_first_entry_geometry_ids'],
+                geometry_count=geometry_count,
+                hierarchy_time_var=(pencils.get('hierarchy_time_var')
+                                    if '_hierarchy_time_spread_ns' in pencils else None),
                 hierarchy_time_var_max=float(pencils.get('_hierarchy_time_spread_ns', 0.)) ** 2,
                 r_min=r_min, r_max=r_max)
         except ValueError as error:
-            if not radial_only or not str(error).startswith('finite radial quadrature'):
+            if not radial_only or not str(error).startswith(RADIAL_RULE_FAILURE):
                 raise
+            # the two-angle rule failed on a group: the cubature takes over
             refined = self.pencil_groups(pencils=pencils, receiver=receiver, look=look, polynomial=polynomial,
                                          config=config, origin_ns=origin_ns,
                                          covariance_order=covariance_order,
@@ -778,12 +1066,24 @@ class FirstEntryAtlas:
                                          radius_range=radius_range)
             refined.metadata['radial_refined'] = True
             return refined
+
+        # 4. the counts
         metadata = dict(groups=len(groups.radii), source_pencils=len(pencils['w0']),
                         cached_emission_geometries=geometry_count, covariance_samples=int(groups.shape_samples),
                         covariance_order=int(covariance_order), pencils_inside_glass=int(groups.inside),
                         pencils_outside_atlas=int(groups.outside), receiver_reference='first-entry',
                         covariance_rule='finite radial two-node' if radial_only else 'positive tangent cubature')
         return PencilGrouping(groups=groups, metadata=metadata)
+
+    def _radial_range(self, radius_range: tuple | None) -> tuple[float, float]:
+        """:math:`[r_{min}, r_{max}]` in m: ``radius_range``, else the radial rows of the atlas.
+
+        Pencils outside it are not read, because the tables that read the groups do not hold them.
+        """
+        if radius_range is None:
+            return float(self.radii_m[0]), float(self.radii_m[-1])
+        r_min, r_max = map(float, radius_range)
+        return r_min, r_max
 
     def validate(self, *, tables: dict, surface: SphereSurface, g: float, receiver: int = 0) -> None:
         """Refuse optics, a glass radius or a phase function other than those of the atlas.
@@ -813,7 +1113,6 @@ class FirstEntryAtlas:
         ...     g=0.9, tables=tables, config=config)
         >>> atlas.validate(tables=tables, surface=SphereSurface(0.216), g=0.9)
         """
-        from ._portable import same_values
         actual = optical_tables(tables)
         R = glass_radius(surface, receiver)
         if not same_values(actual, self.tables) or not same_values([R, float(g)], [self.radius_m, self.g]):
@@ -898,10 +1197,10 @@ class FirstEntryAtlas:
         if (radii.ndim != 1 or len(radii) < 2 or not np.isfinite(radii).all()
                 or np.any(np.diff(radii) <= 0) or radii[0] <= R):
             raise ValueError('invalid first-entry Q1 radius grid')
+        shapes = table_shapes(config, len(radii))
         for branch in BRANCHES:
-            count = config.hit_nodes if branch == 'hit' else config.miss_nodes
-            if (arrays[branch + '_charge'].shape != (len(radii), count, 2, MOMENTS)
-                    or arrays[branch + '_cdf'].shape != (len(radii), count, config.time_nodes, 2, MOMENTS)):
+            if (arrays[branch + '_charge'].shape != shapes[branch + '_charge']
+                    or arrays[branch + '_cdf'].shape != shapes[branch + '_cdf']):
                 raise ValueError('invalid first-entry Q1 payload dimensions')
             if arrays[branch + '_integral'].shape != arrays[branch + '_cdf'].shape:
                 raise ValueError('invalid first-entry Q1 time primitive')
@@ -945,7 +1244,6 @@ class FirstEntryAtlas:
         ``tests/test_receiver_first_atlas.py`` builds four radii on two
         workers and compares with :meth:`build`.
         """
-        from ._table_checkpoint import JoinedArrays, radial_blocks, run_blocks
         config = config or FirstEntryAtlasConfig()
         tables = optical_tables(tables)
         if not isinstance(surface, SphereSurface) or surface.radius_m.ndim != 0:
@@ -961,73 +1259,107 @@ class FirstEntryAtlas:
             if not overwrite:
                 raise FileExistsError(f'{manifest} already exists')
             if not (output / 'build-progress.json').exists():
-                raise ValueError('legacy completed atlas needs a new output directory')
+                raise ValueError('a finished atlas without build-progress.json cannot be rebuilt in place; choose a new output directory')
         began = perf_counter()
         blocks = radial_blocks(len(radii))
         workers = min(jobs, len(blocks))
 
         # one time coordinate for all jobs
-        extent = max(miss_path_extent(r=r, R=R, g=g, tables=tables, relative=config.tail_relative_bound) for r in radii)
-        u_max = shared_time_extent(extent, R, tables)
+        extent = common_time_extent(radii, R=R, g=g, tables=tables, config=config)
+        u_max = extent.u_max
         arguments = [dict(radii=radii[block], radius=R, g=g, tables=tables, config=asdict(config), maximum=u_max,
                           output=str(output / 'blocks' / f'{number:04d}'))
                      for number, block in enumerate(blocks)]
-        shapes = {}
-        for branch in BRANCHES:
-            count = config.hit_nodes if branch == 'hit' else config.miss_nodes
-            shapes[branch + '_charge'] = (len(radii), count, 2, MOMENTS)
-            shapes[branch + '_cdf'] = (len(radii), count, config.time_nodes, 2, MOMENTS)
-            shapes[branch + '_integral'] = (len(radii), count, config.time_nodes, 2, MOMENTS)
-        shapes = {name: shapes[name] for name in ARRAY_NAMES[1:]}
         contract = dict(radii=radii.tolist(), radius=R, g=g, config=asdict(config), maximum=u_max,
                         tables={name: value.tolist() for name, value in tables.items()},
                         builder=builder_fingerprint())
-        joined = JoinedArrays(output, shapes, contract)
+        joined = JoinedArrays(output, table_shapes(config, len(radii)), contract)
         arrays = joined.arrays
         if manifest.exists():
             manifest.unlink()
-        largest_tail = 0.
-        completed = 0
-        builders = set()
 
-        def account(number: int, metadata: dict) -> None:
-            """Count a finished job and check that all jobs share one builder."""
-            nonlocal largest_tail, completed
-            largest_tail = max(largest_tail, metadata['maximum_scaled_tail_bound'])
-            builders.add(metadata['builder_sha256'])
-            completed += len(blocks[number])
-            if len(builders) != 1:
-                raise ValueError('radial blocks were built by different numerical sources')
-
-        def merge(number: int, metadata: dict) -> None:
-            """Copy the rows of a finished job into the joined atlas."""
-            part = FirstEntryAtlas.load(arguments[number]['output'])
-            joined.merge(number, blocks[number], {name: getattr(part, name) for name in arrays}, metadata=metadata)
-            account(number, metadata)
-            if not keep_blocks:
-                joined.discard(arguments[number]['output'])
-            if progress is not None:
-                progress(completed, len(radii))
-
+        join = RadialJoin(blocks=blocks, arguments=arguments, joined=joined, rows=len(radii), progress=progress,
+                          keep_blocks=keep_blocks)
         pending = []
         for number in range(len(blocks)):
             if joined.contains(number, blocks[number]):
-                account(number, joined.metadata(number))
+                join.account(number, joined.metadata(number))
             else:
                 pending.append(number)
-        run_blocks(build=build_radial_block, arguments=arguments, pending=pending, workers=workers, merge=merge)
+        run_blocks(build=build_radial_block, arguments=arguments, pending=pending, workers=workers,
+                   merge=join.merge)
         for array in arrays.values():
             array.flush()
         np.save(output / 'radii_m.npy', radii, allow_pickle=False)
         metadata = dict(schema=SCHEMA, seconds=perf_counter() - began,
                         rows=len(radii) * (config.hit_nodes + config.miss_nodes), parallel_workers=workers,
-                        maximum_scaled_tail_bound=largest_tail, time_u_max=u_max,
-                        maximum_path_extent_m=float(extent), builder_sha256=next(iter(builders)),
+                        maximum_scaled_tail_bound=join.largest_tail, time_u_max=u_max,
+                        maximum_path_extent_m=extent.path_extent_m, builder_sha256=next(iter(join.builders)),
                         convergence_verified=False)
         atlas = cls(radii_m=radii, radius_m=R, g=float(g), tables=tables, config=config, metadata=metadata,
                     **arrays)
         atlas._save_metadata(output)
         return cls.load(output)
+
+
+class RadialJoin:
+    """Joins the radial jobs of :meth:`FirstEntryAtlas.build_parallel` into one set of arrays.
+
+    Parameters
+    ----------
+    blocks : list of index arrays
+        Radial rows of every job (:func:`lighthit._table_checkpoint.radial_blocks`).
+    arguments : list of dict
+        Arguments of every job (:func:`build_radial_block`).
+    joined : lighthit._table_checkpoint.JoinedArrays
+        The joined arrays.
+    rows : int
+        Radial rows of the atlas.
+    progress : callable, optional
+        Called with (radii done, ``rows``) after every merged job.
+    keep_blocks : bool
+        Keep the folders of the jobs after merging.
+
+    Attributes
+    ----------
+    largest_tail : float
+        Largest ``maximum_scaled_tail_bound`` of the jobs seen.
+    builders : set of str
+        ``builder_sha256`` of the jobs seen; more than one is an error.
+    completed : int
+        Radial rows of the jobs seen.
+    """
+
+    def __init__(self, *, blocks: list, arguments: list, joined, rows: int,
+                 progress: Callable[[int, int], None] | None, keep_blocks: bool):
+        self.blocks = blocks
+        self.arguments = arguments
+        self.joined = joined
+        self.rows = rows
+        self.progress = progress
+        self.keep_blocks = keep_blocks
+        self.largest_tail = 0.
+        self.builders: set[str] = set()
+        self.completed = 0
+
+    def account(self, number: int, metadata: dict) -> None:
+        """Count a finished job and check that all jobs share one builder."""
+        self.largest_tail = max(self.largest_tail, metadata['maximum_scaled_tail_bound'])
+        self.builders.add(metadata['builder_sha256'])
+        self.completed += len(self.blocks[number])
+        if len(self.builders) != 1:
+            raise ValueError('radial blocks were built by different numerical sources')
+
+    def merge(self, number: int, metadata: dict) -> None:
+        """Copy the rows of a finished job into the joined atlas."""
+        part = FirstEntryAtlas.load(self.arguments[number]['output'])
+        self.joined.merge(number, self.blocks[number],
+                          {name: getattr(part, name) for name in self.joined.arrays}, metadata=metadata)
+        self.account(number, metadata)
+        if not self.keep_blocks:
+            self.joined.discard(self.arguments[number]['output'])
+        if self.progress is not None:
+            self.progress(self.completed, self.rows)
 
 
 def builder_fingerprint() -> str:
@@ -1036,7 +1368,7 @@ def builder_fingerprint() -> str:
     It covers the files of :mod:`lighthit.receiver_first`,
     :mod:`lighthit.receiver_first_fold` and
     :mod:`lighthit._receiver_first_numba`, the source of
-    :meth:`FirstEntryAtlas.build` and of the row functions of
+    :meth:`FirstEntryAtlas.build`, of its steps (:func:`common_time_extent`) and of the row functions of
     :mod:`lighthit.receiver_first_rows` (steps 1-6) and the numpy
     version. A radial job is reused only by
     the same fingerprint, so a change of the numbers of a row never mixes
@@ -1053,9 +1385,8 @@ def builder_fingerprint() -> str:
     64
     """
     from . import _receiver_first_numba, receiver_first, receiver_first_fold
-    from ._table_checkpoint import source_fingerprint
     files = [module.__file__ for module in (receiver_first, receiver_first_fold, _receiver_first_numba)]
-    functions = (FirstEntryAtlas.build, atlas_row, row_direction, miss_path_extent, time_map, shared_time_extent,
+    functions = (FirstEntryAtlas.build, _branch_rows, common_time_extent, atlas_row, row_direction, miss_path_extent, time_map, shared_time_extent,
                  spectral_scale, time_primitive)
     return source_fingerprint(files, functions, numpy_version=True)
 
