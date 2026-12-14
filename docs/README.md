@@ -37,6 +37,8 @@ documentation is not part of the PyPI package.
 | `event-and-laser.md` | `lighthit.event.EventTransport`: several sources on one clock, completion, fallbacks, the laser kernel |
 | `sources-and-models.md` | source objects, Geant4 input, the BGVD model loaders and model file, manifests and the data bundle |
 | `viewer.md` | the HTML event viewer and its payload |
+| [command-line.md](command-line.md) | point Green solver, installation check, pencil validation and optical bundles |
+| [synthetic-demo.md](synthetic-demo.md) | full synthetic glass tables, cache requirements and flash transport |
 | `experimental.md` | every module of `lighthit.experimental` with its status |
 | `accuracy.md` | measured accuracy and speed, and what the tests check |
 | `usage-map.md` | measured before the deletions of 2026-12: which functions each default route executed |
@@ -91,6 +93,8 @@ shower/                                        shower route
 muon/                                          muon route
 event.py                                       several sources, laser kernel
 viewer.py, assets/                             HTML viewer
+cli.py, __main__.py, providers.py,             commands (docs/diagrams/commands.md):
+compact.py, selftest.py, examples/              point solver, bundles, checks and demo
 experimental/                                  research variants and references
 ```
 
