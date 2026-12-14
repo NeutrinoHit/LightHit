@@ -25,10 +25,28 @@ in the track frame. With :math:`u = (x + 1)/2`, :math:`v = (z + 1)/2` and
 
 where :math:`b_{kl}` are the Bernstein coefficients, index :math:`4k + l`,
 of :func:`lighthit.muon._preview_positivity.observer_bernstein_map`.
+
+Notation
+--------
+======================  ===================  ==========================================
+symbol                  code                 meaning
+======================  ===================  ==========================================
+:math:`\omega`          ``omega``            angular frequency, ns\ :sup:`-1`
+:math:`Q`               ``charge``           charge of the optical module, in the unit
+                                             of the arrival moments times the acceptance
+:math:`x,\ z`           ``look_axis``        transverse and longitudinal components of
+                                             the look direction, dimensionless
+:math:`u,\ v`           ``u``                :math:`(x + 1)/2`, :math:`(z + 1)/2`; one
+                                             array serves both axes (shared grid)
+:math:`B_k(u)`          ``basis[:, k]``      Bernstein basis of degree ``degree``
+:math:`b_{kl}`          ``coefficients``     Bernstein coefficients, index :math:`4k + l`
+:math:`\langle u_x\rangle`  ``moments``       arrival moments; here :math:`u_x, u_z`
+                                             are components of the arrival direction
+======================  ===================  ==========================================
 """
 from __future__ import annotations
 
-from math import comb
+from math import comb, isqrt
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -75,7 +93,11 @@ def frequency_blocks(omega: np.ndarray, *, block_size: int, ax: Axes | None = No
 
 
 def stationary_moments(z: np.ndarray, moments: np.ndarray, *, ax: Axes | None = None) -> Figure:
-    r"""Draw the mass and in-plane dipole components of Q1 arrivals by emission position.
+    r"""Draw the mass and in-plane dipole components of order-1 arrivals by emission position.
+
+    Order 1 means light scattered exactly once. The moments are stationary,
+    that is time-integrated (:math:`\omega = 0`), and have the unit of the
+    arrival moments of the surface preview; the figure does not rescale them.
 
     Parameters
     ----------
@@ -105,25 +127,90 @@ def stationary_moments(z: np.ndarray, moments: np.ndarray, *, ax: Axes | None = 
     3
     """
     figure, ax = new_axes(ax)
-    for column, label in enumerate((r"$M_0$", r"$M_x$", r"$M_z$")):
+    for column, label in enumerate((r"$\langle 1\rangle$", r"$\langle u_x\rangle$",
+                                    r"$\langle u_z\rangle$")):
         ax.plot(z, moments[:, column], label=label)
-    ax.set(xlabel="Position along track [m]", ylabel="Stationary arrival moment",
+    ax.set(xlabel="Position along track [m]", ylabel="Stationary arrival moment (time-integrated)",
            title="First-scattered arrivals")
     ax.legend()
     return figure
+
+
+def bernstein_basis(u: np.ndarray, *, degree: int) -> np.ndarray:
+    r"""Bernstein polynomials :math:`B_k(u) = \binom nk u^k (1 - u)^{n-k}`, :math:`n` = ``degree``.
+
+    Parameters
+    ----------
+    u : (K,) array
+        Points of the unit interval.
+    degree : int
+        Degree :math:`n`.
+
+    Returns
+    -------
+    (K, n + 1) array
+        ``basis[a, k]`` = :math:`B_k(u_a)`; the rows sum to 1.
+
+    Examples
+    --------
+    At :math:`u = 1/2` the cubic basis is :math:`(1, 3, 3, 1)/8`:
+
+    >>> bernstein_basis(np.array([0.5]), degree=3)
+    array([[0.125, 0.375, 0.375, 0.125]])
+    """
+    return np.stack([comb(degree, k) * u**k * (1. - u)**(degree - k) for k in range(degree + 1)],
+                    axis=1)
+
+
+def charge_on_looks(coefficients: np.ndarray, look_axis: np.ndarray) -> np.ndarray:
+    r"""Charge :math:`Q(x, z) = \sum_{kl} b_{kl} B_k(u) B_l(v)` on the grid of looks.
+
+    The moments up to third order make :math:`Q` a cubic in :math:`(x, z)`:
+    :math:`(3 + 1)^2 = 16` tensor-product coefficients. The degree is read
+    from their number, :math:`n = \sqrt{\text{size}} - 1`.
+
+    Parameters
+    ----------
+    coefficients : (16,) array
+        Bernstein coefficients :math:`b_{kl}`, index :math:`4k + l`.
+    look_axis : (K,) array
+        Look components :math:`x` and :math:`z` in :math:`[-1, 1]`; the same
+        grid on both axes.
+
+    Returns
+    -------
+    (K, K) array
+        ``charge[a, c]`` = :math:`Q(x_a, z_c)`.
+
+    Examples
+    --------
+    All :math:`b_{kl} = 1` is the constant charge 1 (the basis sums to 1):
+
+    >>> charge_on_looks(np.ones(16), np.linspace(-1., 1., 3)).tolist()
+    [[1.0, 1.0, 1.0], [1.0, 1.0, 1.0], [1.0, 1.0, 1.0]]
+    """
+    degree = isqrt(coefficients.size) - 1
+    u = (look_axis + 1.) / 2.
+    basis = bernstein_basis(u, degree=degree)
+    return basis @ coefficients.reshape(degree + 1, degree + 1) @ basis.T
 
 
 def orientation_charge(moments: np.ndarray, *, acceptance: np.ndarray,
                        look_axis: np.ndarray, ax: Axes | None = None) -> Figure:
     r"""Draw the cubic charge and label the all-orientations positivity result.
 
-    The charge is :math:`Q(x, z) = \sum_{k,l=0}^{3} b_{kl} B_k(u_x) B_l(u_z)`
-    with :math:`B_k(u) = \binom 3k u^k (1 - u)^{3-k}`, :math:`u = (x + 1)/2`
-    and the Bernstein coefficients :math:`b_{kl}` (index :math:`4k + l`) of
+    The charge is :math:`Q(x, z) = \sum_{k,l=0}^{3} b_{kl} B_k(u) B_l(v)`
+    with :math:`B_k(u) = \binom 3k u^k (1 - u)^{3-k}`, :math:`u = (x + 1)/2`,
+    :math:`v = (z + 1)/2` and the Bernstein coefficients :math:`b_{kl}` (index :math:`4k + l`) of
     :func:`lighthit.muon._preview_positivity.observer_bernstein_map`. The
     index :math:`k` belongs to the transverse look component :math:`x` and
     :math:`l` to the longitudinal component :math:`z`. The status is
-    "certified" when all :math:`b_{kl} \ge 0` proves :math:`Q \ge 0`.
+    "certified" when all :math:`b_{kl} \ge 0` proves :math:`Q \ge 0`
+    (the Bernstein test of :func:`positive_on_disk` also subdivides, but a
+    negative coefficient alone does not refute positivity). Otherwise the
+    status is "not certified": the test found a negative value or could not
+    decide, and the preview cell is replaced by the positive Monte Carlo
+    reference of :mod:`lighthit.muon._surface_preview_mc`.
 
     Parameters
     ----------
@@ -154,21 +241,13 @@ def orientation_charge(moments: np.ndarray, *, acceptance: np.ndarray,
     >>> figure.axes[0].get_title()
     'Charge over receiver looks (certified)'
     """
-    maps = observer_bernstein_map(acceptance)
-    coefficients = maps.moments @ moments
-    # u = (x + 1)/2 maps the look coordinate to the unit Bernstein interval.
-    u = (look_axis + 1.) / 2.
-    # basis[a, k] = B_k(u_a); the cubic acceptance gives degree 3 and
-    # (degree + 1)^2 = 16 coefficients b_kl in a (4, 4) tensor-product grid.
-    degree = 3
-    basis = np.stack([comb(degree, k) * u**k * (1. - u)**(degree - k) for k in range(degree + 1)],
-                     axis=1)
-    charge = basis @ coefficients.reshape(degree + 1, degree + 1) @ basis.T
+    coefficients = observer_bernstein_map(acceptance).moments @ moments
+    charge = charge_on_looks(coefficients, look_axis)
     outside = look_axis[:, None]**2 + look_axis[None, :]**2 > 1.
     figure, ax = new_axes(ax)
     image = ax.pcolormesh(look_axis, look_axis, np.ma.array(charge.T, mask=outside))
     figure.colorbar(image, ax=ax, label="Charge")
-    status = "certified" if positive_on_disk(coefficients) else "positive reference required"
+    status = "certified" if positive_on_disk(coefficients) else "not certified"
     ax.set(xlabel="Transverse look component", ylabel="Longitudinal look component",
            aspect="equal", title=f"Charge over receiver looks ({status})")
     return figure
