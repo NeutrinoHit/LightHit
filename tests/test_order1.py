@@ -648,3 +648,71 @@ def test_segment_nodes_lie_on_the_cone_and_carry_the_segment_light():
     assert edges[0] == 0.0 and edges[-1] == 2.0 and np.all(np.diff(edges) > 0)
     distance = np.hypot(1.0, 1.0 - edges)
     assert np.all(np.diff(edges) <= 0.2 * np.minimum(distance[:-1], distance[1:]) + 1e-12)
+
+
+def test_fold_row_attenuates_each_panel_by_its_mean_survival_and_keeps_the_limit_without_attenuation():
+    """F_k = sum e^(-mu_t (S_k' - 1 - S_f)) (1 - e^-z)/z dD over the panels, and 1 for mu_t = 0 (step 2)."""
+    paths = np.array([1.0, 1.5, 2.5, 4.0])
+    raw = np.outer(np.array([0.0, 0.2, 0.7, 1.0]), np.arange(1.0, 11.0))
+    mu_t = np.array([0.0, 0.3])
+    folded = fold_row(raw=raw, paths=paths, mu=mu_t, front=1.0)
+    np.testing.assert_allclose(folded[0], raw, rtol=1e-14)
+    expected = np.zeros_like(raw)
+    for k in range(1, len(paths)):
+        z = 0.3 * (paths[k] - paths[k - 1])
+        factor = np.exp(-0.3 * (paths[k - 1] - 1.0)) * (1 - np.exp(-z)) / z
+        expected[k] = expected[k - 1] + factor * (raw[k] - raw[k - 1])
+    np.testing.assert_allclose(folded[1], expected, rtol=1e-13)
+
+
+def test_node_paths_start_at_the_front_and_stop_at_the_tangent_length_or_the_excess():
+    """S_0 = r - R; S_max = sqrt(r^2 - R^2) for a hit row and r + R eps_max for a miss row (step 1)."""
+    r, R = 3.0, 0.216
+    hit = node_paths(r=r, R=R, hit=True, j=2, count=9, g=0.9, maximum=6.0, nodes=40, excess=10.0)
+    miss = node_paths(r=r, R=R, hit=False, j=2, count=33, g=0.9, maximum=6.0, nodes=40, excess=10.0)
+    assert hit[0] == r - R == miss[0]
+    assert hit[-1] == np.sqrt((r - R) * (r + R))
+    assert miss[-1] <= r + R * 10.0
+    assert np.all(np.diff(hit) >= 0.0) and np.all(np.diff(miss) >= 0.0)
+
+
+def test_profile_primitive_is_the_integral_of_the_piecewise_linear_profile_times_cosh_u():
+    """P_k = int_0^u_k F cosh u du for F linear in u on each panel (step 4)."""
+    from lighthit._receiver_band_first import profile_primitive
+    nodes = 6
+    u = np.linspace(0.0, 4.0, nodes)
+    du = u[1] - u[0]
+    profile = np.array([0.0, 0.3, 0.9, 1.2, 1.2, 2.0])
+    sinh_step = np.diff(np.sinh(u))
+    linear_step = (du * np.sinh(u[1:]) - np.cosh(u[1:]) + np.cosh(u[:-1])) / du
+    primitive = np.empty(nodes)
+    profile_primitive(primitive=primitive, profile=profile, nodes=nodes, sinh_step=sinh_step,
+                      linear_step=linear_step)
+    for k in range(1, nodes):
+        value = quad(lambda x: np.interp(x, u, profile) * np.cosh(x), 0.0, u[k], points=list(u[1:k]))[0]
+        assert primitive[k] == pytest.approx(value, rel=1e-10)
+
+
+def test_time_cdf_rows_are_the_rows_of_the_cells_that_the_window_test_keeps():
+    """The rows a group reads are the rows i, i + 1 of its branch; a group beyond the bins reads none."""
+    from lighthit._receiver_first_lookup import time_cdf_rows
+    log_radii = np.log(np.array([2.0, 3.0, 4.0]))
+    kwargs = dict(angles=np.zeros(1), clocks=np.zeros(1), spreads=np.zeros(1), log_radii=log_radii, R=0.216,
+                  g=0.9, speed=0.22, maximum=4.0)
+    near = time_cdf_rows(radii=np.array([3.5]), edges=np.array([0.0, 400.0]), **kwargs)
+    assert near.tolist() == [[False, True, True], [False, False, False]]
+    late = time_cdf_rows(radii=np.array([3.5]), edges=np.array([0.0, 1.0]), **kwargs)
+    assert not late.any()
+
+
+@pytest.mark.xfail(strict=True, reason="cdf_at_edge compares only the end nodes of a window: a profile that "
+                                       "returns to its value inside the window is read as constant")
+def test_cdf_at_edge_of_a_window_over_a_profile_that_returns_to_its_end_value_is_the_window_mean():
+    """Suspected defect: the shortcut ``cdf[k_lo] == cdf[k_hi + 1]`` returns 0 where the mean is 0.88."""
+    from lighthit._receiver_first_lookup import cdf_at_edge
+    cdf = np.array([0.0, 1.0, 1.0, 1.0, 1.0, 0.0])
+    lo, hi = 1.0, 1.0 + np.sinh(4.5)
+    kwargs = dict(front=1.0, width=1.0, maximum=5.0, cdf=cdf)
+    mean = local_cdf_average(lo=lo, hi=hi, **kwargs)
+    value = cdf_at_edge(time=(lo + hi) / 2, clock=0.0, spread=hi - lo, integral=np.zeros(6), **kwargs)
+    assert value == pytest.approx(mean, rel=1e-9)
