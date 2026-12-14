@@ -15,27 +15,66 @@ instead (:func:`radial_rule`): two lookups per group in place of nine.
 
 Notation
 --------
-=======================  =============================  ======================
-symbol                   name in the code               unit
-=======================  =============================  ======================
-:math:`\vec\theta`       angle of a direction to the    rad
-                         OM direction, in the plane
-:math:`(u, v)`           ``u``, ``v``, mean of          rad
-                         :math:`\vec\theta` on the
-                         principal axes
-:math:`\sigma_u^2,       ``var_u``, ``var_v``           rad\ :sup:`2`
-\sigma_v^2`
-:math:`\alpha`           ``cap``, angular radius of     rad
-                         the glass, :math:`\arcsin R/r`
-:math:`\rho`             regularised radius,            rad
-                         :math:`\sqrt{|\vec\theta|^2
-                         + \alpha^2}`
-:math:`p_i,\ \theta_i`   weights and angles of the      1, rad
-                         two nodes
-:math:`\eta`             ``eta``, angle of the          rad
-                         substitution
-                         :math:`t = s_0\tan\eta`
-=======================  =============================  ======================
+.. list-table::
+   :header-rows: 1
+
+   * - Symbol
+     - Name in the code
+     - Unit
+   * - :math:`\vec\theta`
+     - Angle of a direction to the OM direction, in the plane
+     - rad
+   * - :math:`(u, v)`
+     - ``u``, ``v``, mean of :math:`\vec\theta` on the principal axes
+     - rad
+   * - :math:`\sigma_u^2,\ \sigma_v^2`
+     - ``var_u``, ``var_v``
+     - rad\ :sup:`2`
+   * - :math:`r,\ R`
+     - Distance from the group to the OM centre and glass radius
+     - m
+   * - :math:`\alpha`
+     - ``alpha_rad`` (input ``cap``), angular radius of the glass, :math:`\arcsin(R/r)`
+     - rad
+   * - :math:`\rho`
+     - Regularised radius :math:`\sqrt{|\vec\theta|^2 + \alpha^2}`
+     - rad
+   * - :math:`p_i,\ \theta_i`
+     - Weights and angles of the two nodes
+     - 1, rad
+   * - :math:`d\nu`
+     - Measure :math:`dP/\rho`
+     - 1/rad
+   * - :math:`\nu_0`
+     - ``nu0``, mean of :math:`1/\rho`
+     - 1/rad
+   * - :math:`\langle\rho\rangle`
+     - ``mean_rho``
+     - rad
+   * - :math:`t,\ s_0`
+     - ``t``, ``s0``, variable and scale
+     - 1/rad
+   * - :math:`a,\ b`
+     - ``a``, ``b``, Gaussian factors
+     - 1
+   * - :math:`m_k`
+     - ``m1``, ``m2``, ``m3``, moments under :math:`d\nu/\nu_0`
+     - rad\ :sup:`k`
+   * - :math:`\mathrm{var}`
+     - ``var``, variance under that same measure
+     - rad\ :sup:`2`
+   * - :math:`q`
+     - ``q``, second Jacobi diagonal
+     - rad
+   * - :math:`\rho_\pm`
+     - ``rho_minus``, ``rho_plus``
+     - rad
+   * - :math:`\nu_0 w_\pm`
+     - ``nu0_w_minus``, ``nu0_w_plus``
+     - 1/rad
+   * - :math:`\eta`
+     - ``eta``, angle of the substitution :math:`t = s_0\tan\eta`
+     - rad
 
 Method
 ------
@@ -43,6 +82,15 @@ Method
 :math:`\sigma_u^2, \sigma_v^2`. The order-1 charge of a direction varies
 roughly as :math:`1/\rho` near the OM direction, so the rule is built for
 the measure :math:`d\nu = dP/\rho`.
+
+For a small target and a pencil that passes at impact parameter
+:math:`b_\perp = r\sin\theta`, the geometric factor along the pencil is
+:math:`1/(x^2+b_\perp^2)` with :math:`x` measured from closest approach
+(``docs/order1.md``). Integrating through the closest region gives a
+factor proportional to :math:`1/b_\perp` by rescaling :math:`x` by
+:math:`b_\perp`. This describes the geometric enhancement at small
+:math:`\theta` for a pencil passing outside the glass. The angular
+radius supplies a finite scale within the glass cone.
 
 1. **Moments of** :math:`\nu` (:func:`radial_rule`). With
    :math:`1/\sqrt{s} = \tfrac{2}{\sqrt\pi}\int_0^\infty e^{-t^2 s}\,dt` and,
@@ -80,18 +128,31 @@ the measure :math:`d\nu = dP/\rho`.
    .. math::
        \rho_\pm = \tfrac12\Big(m_1 + q \pm \sqrt{(m_1 - q)^2 + 4\,\mathrm{var}}\Big) .
 
+   In the orthonormal basis :math:`1,(\rho-m_1)/\sqrt{\mathrm{var}}`,
+   multiplication by :math:`\rho` has diagonal :math:`(m_1,q)`
+   and off-diagonal :math:`\sqrt{\mathrm{var}}`. The nodes are its
+   eigenvalues. Matching mass and mean gives
+   :math:`\nu_0w_-=\nu_0(\rho_+-m_1)/(\rho_+-\rho_-)` and
+   :math:`\nu_0w_+=\nu_0-\nu_0w_-`.
+
 4. **Photon weights**: :math:`dP = \rho\, d\nu`, so the nodes carry
    :math:`p_\pm = \nu_0 w_\pm \rho_\pm` of the photons, and their angles are
-   :math:`\theta_\pm = \sqrt{\rho_\pm^2 - \alpha^2}`.
+   :math:`\theta_\pm = \sqrt{\rho_\pm^2 - \alpha^2}
+   = \sqrt{(\rho_\pm - \alpha)(\rho_\pm + \alpha)}`.
 5. **Batch** (:func:`screen_batch`): for every OM its groups and their
    charge, in one compiled loop over the OMs.
 
-The rule is exact for the mean of any :math:`f(\theta)` with
-:math:`f\rho` a polynomial of degree 3 in :math:`\rho`; in particular
+With exact input moments, the rule is exact for the mean of any
+:math:`f(\theta)` with :math:`f\rho` a polynomial of degree at most 3
+in :math:`\rho`; in particular
 :math:`p_- + p_+ = 1` and
 :math:`p_-\theta_-^2 + p_+\theta_+^2 = u^2 + v^2 + \sigma_u^2 + \sigma_v^2`
 (``tests/test_receiver_radial_rule.py``). Only the weights of the photons
 are changed; the OM kernel itself is not regularised.
+See ``docs/accuracy.md`` (“Coarse order 1”) for the Gaussian angular
+source comparison and ``docs/prompt.md`` for the end-to-end screen
+measurements (``python scripts/prompt_screen.py``). The latter also
+include changes in pencil grouping and angular resolution.
 """
 from __future__ import annotations
 
@@ -113,12 +174,14 @@ from . import _receiver_first_groups as first_groups
 INVERSE_ANGLE_NODES = 48
 
 _LEGENDRE_NODES, _LEGENDRE_WEIGHTS = np.polynomial.legendre.leggauss(INVERSE_ANGLE_NODES)
+# The affine map of [-1, 1] to [0, pi/2] and its Jacobian.
 #: Nodes :math:`\eta_k` of the Gauss-Legendre rule mapped to [0, pi/2].
 GAUSS_ETA = 0.25 * math.pi * (_LEGENDRE_NODES + 1.0)
 #: Weights of the nodes :math:`\eta_k`.
 GAUSS_WEIGHTS = 0.25 * math.pi * _LEGENDRE_WEIGHTS
 
 
+# Compiled functions return named tuples so the results can travel through Numba.
 class InverseAngleRule(NamedTuple):
     r"""The rule in :math:`t = s_0\tan\eta` without the factor :math:`s_0`.
 
@@ -135,14 +198,14 @@ class InverseAngleRule(NamedTuple):
 
 
 class RadialNodes(NamedTuple):
-    """Two angles and their photon weights (:func:`radial_rule`).
+    r"""Two angles and their photon weights (:func:`radial_rule`).
 
     Attributes
     ----------
     p0, theta0 : float
-        Weight and angle (rad) of the lower node.
+        Weight :math:`p_-` and angle :math:`\theta_-` (rad) of the lower node.
     p1, theta1 : float
-        Weight and angle (rad) of the upper node.
+        Weight :math:`p_+` and angle :math:`\theta_+` (rad) of the upper node.
     """
     p0: float
     theta0: float
@@ -171,13 +234,16 @@ def inverse_angle_rule(eta: np.ndarray, weight: np.ndarray) -> InverseAngleRule:
     >>> rule = inverse_angle_rule(eta=GAUSS_ETA, weight=GAUSS_WEIGHTS)
     >>> len(rule.tangent)
     48
+    >>> at_zero = inverse_angle_rule(eta=np.array([0.0]), weight=np.array([2.0]))
+    >>> at_zero.tangent.tolist(), at_zero.weighted_sec2.tolist()
+    ([0.0], [2.0])
     """
     tangent = np.empty(eta.shape[0])
     weighted_sec2 = np.empty(eta.shape[0])
     for k in range(eta.shape[0]):
-        t = math.tan(eta[k])
-        tangent[k] = t
-        weighted_sec2[k] = weight[k] * (1.0 + t * t)
+        tan_eta = math.tan(eta[k])
+        tangent[k] = tan_eta
+        weighted_sec2[k] = weight[k] * (1.0 + tan_eta * tan_eta)
     return InverseAngleRule(tangent, weighted_sec2)
 
 
@@ -187,14 +253,17 @@ def radial_rule(u: float, v: float, var_u: float, var_v: float, cap: float, tang
     r"""Two angles with photon weights for a Gaussian spread of angles about the OM direction.
 
     Steps 1-4 of the module docstring. A group without spread keeps its own
-    angle, :math:`(1, |(u, v)|, 0, 0)`.
+    angle, :math:`(1, |(u, v)|, 0, 0)`. If the integrated variance
+    :math:`m_2 - m_1^2` is nonpositive in finite precision, the rule uses
+    one node at :math:`\sqrt{(m_1-\alpha)(m_1+\alpha)}` provided
+    :math:`m_1 \ge \alpha`.
 
     Parameters
     ----------
     u, v : float
         Mean angle on the principal axes of the spread, rad.
     var_u, var_v : float
-        Variances on the principal axes, rad\ :sup:`2`.
+        Nonnegative variances on the principal axes, rad\ :sup:`2`.
     cap : float
         Angular radius :math:`\alpha` of the glass, rad.
     tangent, weighted_sec2 : (K,) arrays
@@ -208,9 +277,9 @@ def radial_rule(u: float, v: float, var_u: float, var_v: float, cap: float, tang
     Raises
     ------
     ValueError
-        When the moments allow no two-node rule with positive weights and
-        :math:`\rho_\pm \ge \alpha`, or :math:`\theta_+ > \pi`; the caller
-        then uses the full cubature.
+        When the moments allow no rule with a positive lower weight, a
+        nonnegative upper weight and :math:`\rho_\pm \ge \alpha`, or when
+        :math:`\theta_+ > \pi`. The caller then uses the full cubature.
 
     Example
     -------
@@ -219,60 +288,114 @@ def radial_rule(u: float, v: float, var_u: float, var_v: float, cap: float, tang
     ...     weighted_sec2=rule.weighted_sec2)
     >>> round(nodes.p0 + nodes.p1, 10), round(nodes.p0 * nodes.theta0**2 + nodes.p1 * nodes.theta1**2, 10)
     (1.0, 0.0018)
+    >>> radial_rule(u=0.3, v=0.4, var_u=0.0, var_v=0.0, cap=0.008,
+    ...             tangent=rule.tangent, weighted_sec2=rule.weighted_sec2)
+    RadialNodes(p0=1.0, theta0=0.5, p1=0.0, theta1=0.0)
     """
     if var_u == 0 and var_v == 0:
         return RadialNodes(1., math.hypot(u, v), 0., 0.)
-    scale = 2 * (var_u + var_v) + u * u + v * v + cap * cap
-    if scale <= 0:
+    alpha_rad = cap
+    scale_rad2 = 2 * (var_u + var_v) + u * u + v * v + alpha_rad * alpha_rad
+    if scale_rad2 <= 0:
         return RadialNodes(1., 0., 0., 0.)
 
-    # 1-2. <1/rho> and <rho> by the rule in t = s0 tan(eta)
-    s0 = 1 / math.sqrt(scale)
-    inverse = 0.
-    radial = 0.
+    # 1-2. Integrate nu0 = <1/rho> and <rho> with t = s0 tan(eta).
+    s0 = 1 / math.sqrt(scale_rad2)
+    integrals = _radial_integrals(
+        u=u, v=v, var_u=var_u, var_v=var_v, alpha_rad=alpha_rad, s0=s0,
+        tangent=tangent, weighted_sec2=weighted_sec2,
+    )
+    nu0 = integrals.nu0
+    if nu0 <= 0:
+        raise ValueError('radial quadrature requires nu0 = <1/rho> > 0')
+
+    # 3. Two Gauss nodes for nu, with the point-measure limit.
+    m1 = 1 / nu0
+    m2 = integrals.mean_rho / nu0
+    var = m2 - m1 * m1
+    if var <= 0:
+        if m1 < alpha_rad:
+            raise ValueError('radial quadrature point radius m1 is below the glass angular radius')
+        return RadialNodes(1., _photon_angle(m1, alpha_rad), 0., 0.)
+
+    m3 = (u * u + v * v + var_u + var_v + alpha_rad * alpha_rad) / nu0
+    gauss = _radial_gauss_nodes(nu0=nu0, m1=m1, m2=m2, m3=m3, var=var, alpha_rad=alpha_rad)
+
+    # 4. Recover photon weights and angles.
+    return _photon_nodes(gauss, alpha_rad)
+
+
+class _RadialIntegrals(NamedTuple):
+    """Gaussian means of 1/rho and rho in inverse radians and radians."""
+
+    nu0: float
+    mean_rho: float
+
+
+@njit(cache=True, inline='always')
+def _radial_integrals(
+    u: float, v: float, var_u: float, var_v: float, alpha_rad: float, s0: float,
+    tangent: np.ndarray, weighted_sec2: np.ndarray,
+) -> _RadialIntegrals:
+    """Steps 1-2: integrate the Gaussian means on the transformed t grid."""
+    nu0 = 0.
+    mean_rho = 0.
     for k in range(len(tangent)):
         t = s0 * tangent[k]
         a = 1 + 2 * t * t * var_u
         b = 1 + 2 * t * t * var_v
-        mass = weighted_sec2[k] * math.exp(-t * t * (u * u / a + v * v / b + cap * cap)) / math.sqrt(a * b)
-        inverse += mass
-        radial += mass * (var_u / a + var_v / b + u * u / (a * a) + v * v / (b * b) + cap * cap)
+        exponent = -t * t * (u * u / a + v * v / b + alpha_rad * alpha_rad)
+        mass = weighted_sec2[k] * math.exp(exponent) / math.sqrt(a * b)
+        rho2 = var_u / a + var_v / b + u * u / (a * a) + v * v / (b * b) + alpha_rad * alpha_rad
+        nu0 += mass
+        mean_rho += mass * rho2
     multiplier = 2 / math.sqrt(math.pi) * s0
-    inverse *= multiplier
-    radial *= multiplier
-    if inverse <= 0:
-        raise ValueError('finite radial quadrature has no positive mass')
+    return _RadialIntegrals(nu0 * multiplier, mean_rho * multiplier)
 
-    # moments m1, m2 of rho under nu; a point measure needs one node
-    mean = 1 / inverse
-    second = radial / inverse
-    variance = second - mean * mean
-    if variance <= 0:
-        if mean < cap:
-            raise ValueError('finite radial quadrature has invalid support')
-        return RadialNodes(1., math.sqrt((mean - cap) * (mean + cap)), 0., 0.)
 
-    # 3. two-node Gauss rule of nu from m1, m2, m3
-    third = (u * u + v * v + var_u + var_v + cap * cap) / inverse
-    other = (third - 2 * mean * second + mean ** 3) / variance
-    gap = math.sqrt((mean - other) ** 2 + 4 * variance)
-    low = (mean + other - gap) / 2
-    high = (mean + other + gap) / 2
-    if low < cap or high <= low:
-        raise ValueError('finite radial quadrature has invalid support')
-    first_weight = inverse * (high - mean) / (high - low)
-    second_weight = inverse - first_weight
+class _RadialGaussNodes(NamedTuple):
+    """Radii of the two Gauss nodes and their masses under nu."""
 
-    # 4. photon weights p = nu0 w rho and angles theta = sqrt(rho^2 - alpha^2)
-    p0 = first_weight * low
-    p1 = second_weight * high
-    if p0 <= 0 or p1 < 0:
-        raise ValueError('finite radial quadrature has invalid weights')
-    theta0 = math.sqrt((low - cap) * (low + cap))
-    theta1 = math.sqrt((high - cap) * (high + cap))
-    if theta1 > math.pi:
-        raise ValueError('finite radial quadrature exceeds angular support')
-    return RadialNodes(p0, theta0, p1, theta1)
+    rho_minus: float
+    rho_plus: float
+    nu0_w_minus: float
+    nu0_w_plus: float
+
+
+@njit(cache=True, inline='always')
+def _radial_gauss_nodes(
+    nu0: float, m1: float, m2: float, m3: float, var: float, alpha_rad: float,
+) -> _RadialGaussNodes:
+    """Step 3: solve the quadratic for rho and match the mass and mean."""
+    q = (m3 - 2 * m1 * m2 + m1 ** 3) / var
+    gap = math.sqrt((m1 - q) ** 2 + 4 * var)
+    rho_minus = (m1 + q - gap) / 2
+    rho_plus = (m1 + q + gap) / 2
+    if rho_minus < alpha_rad or rho_plus <= rho_minus:
+        raise ValueError('radial quadrature requires alpha <= rho_minus < rho_plus')
+    nu0_w_minus = nu0 * (rho_plus - m1) / (rho_plus - rho_minus)
+    nu0_w_plus = nu0 - nu0_w_minus
+    return _RadialGaussNodes(rho_minus, rho_plus, nu0_w_minus, nu0_w_plus)
+
+
+@njit(cache=True, inline='always')
+def _photon_angle(rho: float, alpha_rad: float) -> float:
+    """Recover theta = sqrt((rho - alpha)(rho + alpha)) in radians."""
+    return math.sqrt((rho - alpha_rad) * (rho + alpha_rad))
+
+
+@njit(cache=True, inline='always')
+def _photon_nodes(gauss: _RadialGaussNodes, alpha_rad: float) -> RadialNodes:
+    """Step 4: convert the radial masses and nodes to photon weights and angles."""
+    p_minus = gauss.nu0_w_minus * gauss.rho_minus
+    p_plus = gauss.nu0_w_plus * gauss.rho_plus
+    if p_minus <= 0 or p_plus < 0:
+        raise ValueError('radial quadrature requires p_minus > 0 and p_plus >= 0')
+    theta_minus_rad = _photon_angle(gauss.rho_minus, alpha_rad)
+    theta_plus_rad = _photon_angle(gauss.rho_plus, alpha_rad)
+    if theta_plus_rad > math.pi:
+        raise ValueError('radial quadrature requires theta_plus <= pi')
+    return RadialNodes(p_minus, theta_minus_rad, p_plus, theta_plus_rad)
 
 
 class ScreenCharges(NamedTuple):
@@ -283,30 +406,31 @@ class ScreenCharges(NamedTuple):
     charge : (T,) array
         Order-1 charge of every OM, without its area.
     groups : (T,) int64 array
-        Number of groups.
+        Number of groups per OM.
     samples : (T,) int64 array
-        Nodes of the width rules.
+        Number of angular shape samples per OM
+        (``shape_samples`` from :func:`lighthit._receiver_first_groups.pencil_groups`).
     """
     charge: np.ndarray
     groups: np.ndarray
     samples: np.ndarray
 
 
-# not cached: an argument is a compiled function, which the cache cannot key
-# across processes (every process compiled anew and grew the index).
+# The on-disk cache cannot key the compiled lookup argument across processes.
 # 39-40 ms for the 14,116 pencils of notebooks/order1.ipynb at 32 OMs (7,073 groups; one thread,
 # 2026-12-12, loaded machine): NUMBA_NUM_THREADS=1 python scripts/time_order1_kernels.py
 @njit(nogil=True)
 def screen_batch(positions: np.ndarray, looks: np.ndarray, origins: np.ndarray, targets: np.ndarray,
                  source_arguments: tuple, evaluate: Callable, lookup_arguments: tuple) -> ScreenCharges:
-    """Order-1 charge of many OMs on the screening groups, in one compiled loop.
+    r"""Step 5: order-1 charge of many OMs on the screening groups, in one compiled loop.
 
     For each OM ``targets[j]``: its groups
     (:func:`lighthit._receiver_first_groups.pencil_groups` with
     ``source_arguments``), then ``evaluate`` (a charge-only lookup,
     :func:`lighthit._receiver_first_lookup.charge_groups` or
     :func:`lighthit._receiver_band_first.charge_only`) with
-    ``lookup_arguments``.
+    ``lookup_arguments``. The charge per area for OM :math:`j` is the
+    sum :math:`\sum_i Q_{ji}` of the lookup charges of its groups.
 
     Parameters
     ----------
@@ -317,12 +441,29 @@ def screen_batch(positions: np.ndarray, looks: np.ndarray, origins: np.ndarray, 
     targets : (T,) int64 array
         The OMs to screen.
     source_arguments : tuple
-        The arguments of :func:`lighthit._receiver_first_groups.pencil_groups`
-        after ``origin``, in their order; Numba passes a tuple by position.
+        Arguments of :func:`lighthit._receiver_first_groups.pencil_groups`
+        after ``origin``, passed by position in the compiled loop. In order:
+
+        * ``position`` (m), ``direction``, ``w0``, ``w2`` (photons nm),
+          ``clocks`` (ns), ``major``, ``var_major``, ``var_minor`` (rad²),
+          ``shape`` (from :func:`lighthit._prompt_numba.pencil_shape`).
+        * ``polynomial``, ``R`` (m), ``radial_log_step``, ``clock_step`` (ns),
+          ``theta_min`` (rad), ``theta_ratio``, ``speed_ref`` (m/ns),
+          ``gauss_x``, ``gauss_w`` (tangent and weighted secant squared),
+          ``covariance_tolerance``, ``selected``, ``radial_only``.
+        * Optional trailing arguments, with units as in ``pencil_groups``:
+          ``hierarchy_parent``, ``next_node``, ``hierarchy_smoothing``, ``theta_thresholds``,
+          ``theta_lut``, ``theta_first``, ``geometry_ids``, ``geometry_count``,
+          ``hierarchy_time_var`` and ``hierarchy_time_var_max`` (ns²), ``r_min`` and ``r_max`` (m).
     evaluate : compiled function
         Charge of every group.
     lookup_arguments : tuple
-        Its arguments after the radii, angles and moments.
+        Its arguments after the radii, angles and moments. For ``charge_groups``:
+        ``log_radii``, ``R`` (m), ``g``, arrays ``mu`` and ``mus`` (1/m),
+        ``s0w`` and ``s2w`` (1/nm), ``speed_max`` (m/ns), ``hit_charge``,
+        ``miss_charge``. For ``charge_only``: ``R`` (m), ``g``, ``log_radii``,
+        band scalars ``mu`` and ``mus`` (1/m), ``speed`` (m/ns), ``s0`` and
+        ``s2`` (1/nm), ``hit_charge``, ``miss_charge``.
 
     Returns
     -------
@@ -332,17 +473,24 @@ def screen_batch(positions: np.ndarray, looks: np.ndarray, origins: np.ndarray, 
     -------
     The pencil of :func:`lighthit._receiver_first_groups.pencil_groups`,
     screened with the two-angle rule, on tables of ones: the charge is the
-    scale :math:`\\mu_s e^{-\\mu_t(r - R)}/r` at :math:`r = \\sqrt{10}` m:
+    scale :math:`\mu_s e^{-\mu_t(r - R)}/r` at :math:`r = \sqrt{10}` m,
+    or :math:`0.02 \exp[-0.1(\sqrt{10}-0.216)]/\sqrt{10}`:
 
     >>> from lighthit._prompt_numba import pencil_shape
     >>> from lighthit._receiver_first_lookup import charge_groups
     >>> rule = inverse_angle_rule(eta=GAUSS_ETA, weight=GAUSS_WEIGHTS)
     >>> direction, major = np.array([[0.0, 0.0, 1.0]]), np.array([[1.0, 0.0, 0.0]])
+    >>> radius_m, g, speed_m_per_ns = 0.216, 0.9, 0.22
+    >>> extinction_per_m, scattering_per_m = np.array([0.1]), np.array([0.02])
+    >>> radial_log_step, clock_step_ns = 0.02, 0.5
+    >>> theta_min_rad, theta_ratio, covariance_tolerance = 2e-3, 0.08, 1 / 36
+    >>> shape = pencil_shape(direction=direction, major=major, position_covariance=np.zeros((1, 6)))
     >>> source = (np.zeros((1, 3)), direction, np.ones(1), np.zeros(1), np.zeros(1), major, np.zeros(1),
-    ...     np.zeros(1), pencil_shape(direction, major, np.zeros((1, 6))), np.array([1.0, 0.0, 0.0, 0.0]),
-    ...     0.216, 0.02, 0.5, 2e-3, 0.08, 0.22, rule.tangent, rule.weighted_sec2, 1 / 36, None, True)
-    >>> lookup = (np.log(np.array([2.0, 4.0])), 0.216, 0.9, np.array([0.1]), np.array([0.02]), np.ones(1),
-    ...     np.zeros(1), 0.22, np.ones((2, 9, 2, 10)), np.ones((2, 33, 2, 10)))
+    ...     np.zeros(1), shape, np.array([1.0, 0.0, 0.0, 0.0]),
+    ...     radius_m, radial_log_step, clock_step_ns, theta_min_rad, theta_ratio, speed_m_per_ns,
+    ...     rule.tangent, rule.weighted_sec2, covariance_tolerance, None, True)
+    >>> lookup = (np.log(np.array([2.0, 4.0])), radius_m, g, extinction_per_m, scattering_per_m,
+    ...     np.ones(1), np.zeros(1), speed_m_per_ns, np.ones((2, 9, 2, 10)), np.ones((2, 33, 2, 10)))
     >>> screened = screen_batch(positions=np.array([[1.0, 0.0, 3.0]]), looks=np.array([[0.0, 0.0, 1.0]]),
     ...     origins=np.zeros(1), targets=np.zeros(1, np.int64), source_arguments=source,
     ...     evaluate=charge_groups, lookup_arguments=lookup)
@@ -350,12 +498,12 @@ def screen_batch(positions: np.ndarray, looks: np.ndarray, origins: np.ndarray, 
     ([0.004710584], [1])
     """
     charge = np.empty(len(targets))
-    counts = np.empty(len(targets), np.int64)
+    group_counts = np.empty(len(targets), np.int64)
     samples = np.empty(len(targets), np.int64)
     for j in range(len(targets)):
         om = targets[j]
         groups = first_groups.pencil_groups(positions[om], looks[om], origins[om], *source_arguments)
         charge[j] = evaluate(groups.radii, groups.angles, groups.moments, *lookup_arguments).sum()
-        counts[j] = len(groups.radii)
+        group_counts[j] = len(groups.radii)
         samples[j] = groups.shape_samples
-    return ScreenCharges(charge, counts, samples)
+    return ScreenCharges(charge, group_counts, samples)

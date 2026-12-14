@@ -1,5 +1,6 @@
 """Finite radial importance quadrature preserves photons and old moments."""
 import numpy as np
+import pytest
 from scipy.special import erfcx
 from lighthit._receiver_screening import GAUSS_ETA,GAUSS_WEIGHTS,inverse_angle_rule,radial_rule
 
@@ -22,3 +23,13 @@ def test_isotropic_importance_moment_matches_analytic_rayleigh_mean():
     actual=p0/np.hypot(t0,cap)+p1/np.hypot(t1,cap)
     expected=np.sqrt(np.pi/2)/sigma*erfcx(cap/(np.sqrt(2)*sigma))
     np.testing.assert_allclose(actual,expected,rtol=2e-8)
+
+
+@pytest.mark.xfail(strict=True, reason="A nonpositive scale silently substitutes an axis node")
+def test_radial_rule_rejects_a_negative_variance():
+    rule = inverse_angle_rule(eta=GAUSS_ETA, weight=GAUSS_WEIGHTS)
+    with pytest.raises(ValueError):
+        radial_rule(
+            u=0.0, v=0.0, var_u=-1.0, var_v=0.0, cap=0.1,
+            tangent=rule.tangent, weighted_sec2=rule.weighted_sec2,
+        )
