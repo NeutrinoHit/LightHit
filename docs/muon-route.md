@@ -93,6 +93,23 @@ the steps (cProfile of the route before the batched atlas queries) 2051 s and 19
 
 ## One event (`muon/joint_muon.py: transport_joint_muon`)
 
+```mermaid
+flowchart LR
+    Steps["Muon steps and ancestry"] --> Ring["OM clock and order 0"]
+    Steps --> Preview["Preview and OM selection"]
+    Steps --> Primary["Primary track pieces"]
+    Steps --> Families["Secondary packets"]
+    Preview --> Primary
+    Preview --> Families
+    Primary --> First["Order 1"]
+    Primary --> Multiple["Orders ≥2"]
+    Families --> First
+    Families --> Multiple
+    Ring --> Sum["Sum on each OM clock"]
+    First --> Sum
+    Multiple --> Sum
+```
+
 1. **Time origin** per OM: `earliest_element_arrival` over all steps at the
    fastest group speed, or the caller's `time_origin_ns`.
 2. **Order 0 for all OMs**: charge and bins of every OM from `direct_ring`
@@ -170,8 +187,8 @@ the steps (cProfile of the route before the batched atlas queries) 2051 s and 19
        OMs, 0.1% with the 1 GeV cut). Measured in `route-speed.md`.
      * Order >=2: each packet becomes sparse joint source cells
        (`muon/joint_source.py`) applied to the pack with BLAS in float32
-       batches (`muon/point_ge2_blas.py`); weak packet-OM pairs are predicted
-       and omitted (prediction, not a bound). With `ge2_fold` the elements
+       batches (`muon/point_ge2_blas.py`). A per-OM budget bounds the omitted
+       centroid predictions and estimates the charge loss. With `ge2_fold` the elements
        whose beta the band fold represents within `ge2_fold_tolerance` are
        compiled in its three node bands and applied with the folded kernels.
 6. Readout from 65 to 321 frequencies and inversion to bins.
@@ -220,14 +237,33 @@ still raises `ValueError("primary enters unvalidated inner >=2 radius ...")`;
 (`route_fallbacks`). Other near-field errors (`first_charge_only`,
 `muon_integral`) are not caught.
 
+## Step by step
+
+[The muon route notebook](../notebooks/muon_route.ipynb) transports a 300 GeV
+Geant4 muon and its secondaries to the three OMs closest to the incoming ray.
+It runs the full event and the primary alone on the same OM clock. The
+secondary contribution is their difference for each scattering order.
+The point-call plot reads the packet indices from the transport progress.
+
+With `lighthit-g4` and the prepared glass bundle available, run
+`python scripts/figures.py muon_route` to render the local figures.
+
+- [Charge by source and scattering order](figures/muon_route/01-order-charge.png)
+- [Arrival times at the nearest OM](figures/muon_route/02-order-time.png)
+- [Secondary packets sharing a multiple-scattering call](figures/muon_route/03-packet-batches.png)
+
 ## Tests
 
 The building blocks are tested (`test_joint_muon`, `test_universal_primary`,
 `test_adaptive_screen`, `test_packet_skip`, `test_secondary_first`,
 `test_point_ge2*`, `test_track_*`, `test_filon_ge2`, `test_*_beta_atlas`,
 `test_positive_fluence`, `test_primary_polyline`, `test_joint_source`,
-`test_muon_integral`, `test_first_charge_only`). The public entry
-(`MuonTransport`, `transport_muon`, `MuonData`) has no test.
+`test_muon_integral`, `test_first_charge_only`). The analytic route tests
+compare primary-only transport with the universal primary, reproduce one
+packet with separate order-1 and point calls, and check the predicted
+omission budget independently for each OM. For coincident packets, they also
+compare the charge with and without omission. The notebook uses the public
+`MuonTransport` entry point.
 
 Old import names `lighthit.experimental.<module>` of every `lighthit.muon`
 module still work in the repository (aliases), not in the wheel.

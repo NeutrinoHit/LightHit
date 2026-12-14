@@ -2,9 +2,9 @@
 
 ``MuonTransport(kernel)(source, ancestry, primary_uid=uid)`` returns the
 expected photoelectrons of every OM for a G4 muon event. The prepared tables
-are described by ``muon-data.json`` (see :mod:`lighthit.muon.data`).
-The modules of this package are the parts of that route; alternatives that
-were tried and not adopted live in :mod:`lighthit.experimental`.
+are described by ``muon-data.json`` (see :mod:`lighthit.muon.data`). Direct
+light uses the original steps. The primary and secondary families share the
+optical modules' time zeros for scattered light. See docs/muon-route.md.
 """
 from .api import FREQUENCIES_PER_NS, READOUT_PER_NS, MuonTransport, muon_kernel, transport_muon
 from .data import MuonData, write_manifest
