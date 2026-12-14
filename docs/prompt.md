@@ -56,6 +56,34 @@ spectral cones `prompt_units.spectral_order1`: `spectral_units`, `screen_units`,
 tolerance near the threshold, 7 active OMs and the bins of order 0
 (`prompt_order0.order0_bins`), 8 the response (`prompt_response`).
 
+## Order 0
+
+The cone root is the point on an emitting chord from which a photon on the
+Cherenkov cone reaches the centre of the OM. If the root lies on the chord, the
+photon flies a distance `d* = d_perp / sin(theta_c)` to the OM. An emitting chord
+interval `da` illuminates a ring with area `2 pi d_perp sin(theta_c) da` measured
+across the rays. The fluence at the OM is the photons per unit chord length
+divided by this area per metre, with attenuation over `d*` and acceptance at
+the arrival direction.
+
+Every wavelength node evaluates the photon spectrum
+`c0 / lambda^2 + c2 / (lambda^2 n^2)`. For a track element `c2 = -c0 / beta^2`.
+The source's field 2 stores the magnitude `-c2`, so the code subtracts its
+contribution. For a spectral cone the node contributes only where `beta n > 1`.
+The wavelength weight, OM area and efficiency convert each node's fluence to
+photoelectrons. The same sum fills the bins within each OM's time window.
+See [the order-0 tests](../tests/test_prompt_order0.py) for a check against
+the closed form.
+
+## Response
+
+`PromptTransportResponse` stores all-time charges and time bins in columns
+for orders 0 and 1. Its metadata records the source and cone model, optics
+and wavelength quadrature, OM selection, order-1 resolution levels and
+run timings. `save` and `load` carry this record as JSON alongside the
+arrays in a compressed NumPy archive. The viewer pads a third column and
+uses `computed_orders` to mark order ≥ 2 as uncomputed.
+
 ## Order 1 of one pencil
 
 A photon leaves in the direction `s0` at the angle `theta` to the direction of an OM

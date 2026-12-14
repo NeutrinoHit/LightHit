@@ -11,7 +11,7 @@ from lighthit.prompt import PromptConfig
 from test_prompt import config, cubic_acceptance, detector, spectral_medium
 
 pytest.importorskip("numba")
-from lighthit.prompt_order0 import order0_bins, order0_charge  # noqa: E402
+from lighthit.prompt_order0 import ballistic_fields, order0_bins, order0_charge  # noqa: E402
 
 
 def prepared_order0(kernel, source, settings=PromptConfig()):
@@ -55,12 +55,12 @@ def test_order0_of_a_track_is_the_closed_form(tmp_path):
 
 
 def test_order0_is_zero_when_the_cone_root_lies_off_the_element(tmp_path):
-    # the cone of a 1 m element at the origin along z, theta_c = acos(1/1.35),
-    # passes an OM 3 m off the axis at z = -3/tan(theta_c) = -2.71 m, behind
-    # the element: no unscattered light reaches the OM; an OM whose root lies
-    # on the element gets light
-    root_m = 3.0 / np.tan(np.arccos(1 / 1.35))
-    oms = replace(detector(count=2), positions_m=np.array([[3., 0., -root_m], [3., 0., root_m + 0.5]]),
+    # The OMs lie 3 m off the axis. Subtracting 3 m / tan(theta_c) from
+    # their z coordinates gives a negative root and a root at z = 0.5 m,
+    # respectively. The element spans 0 to 1 m along z.
+    axial_offset_m = 3.0 / np.tan(np.arccos(1 / 1.35))
+    oms = replace(detector(count=2),
+                  positions_m=np.array([[3., 0., -axial_offset_m], [3., 0., axial_offset_m + 0.5]]),
                   orientations=np.array([[-1., 0., 0.], [-1., 0., 0.]]))
     kernel = lh.TransportKernel(spectral_medium(), oms, config(tmp_path))
     track = lh.CherenkovTrack.centered([0., 0., 0.5], [0., 0., 1.], 1., beta=1.0)
@@ -94,3 +94,34 @@ def test_order0_of_a_spectral_cone_is_the_sum_of_its_frozen_nodes(tmp_path):
                                alpha=alpha_b)
     assert np.all(spectral > 0)
     np.testing.assert_allclose(spectral, total, rtol=1e-12)
+
+
+def test_spectral_cone_closes_at_threshold(tmp_path):
+    kernel = lh.TransportKernel(spectral_medium(), detector(count=1), config(tmp_path))
+    beta = 0.8
+    track = lh.CherenkovTrack.centered([0., 0., 0.], [0., 0., 1.], 1., beta=beta)
+    _, _, prepared, _ = prepared_order0(kernel, track)
+    prepared = replace(prepared, spectral_cone=True)
+    wavelength_nm = 400.0
+    phase_index = np.array([1.20, 1.0 / beta, 1.50])
+    tables = {"wavelength_nm": np.full(3, wavelength_nm), "phase_index": phase_index}
+    light = ballistic_fields(prepared, tables)
+
+    assert light(0) is None
+    assert light(1) is None
+    emitting = light(2)
+    expected_per_nm = prepared.elements.coefficient0 / wavelength_nm**2 * (1 - 1 / (beta * phase_index[2])**2)
+    np.testing.assert_allclose(emitting.elements.photons, expected_per_nm, rtol=1e-14)
+
+
+def test_order0_without_selected_oms_or_with_external_charge_is_zero(tmp_path):
+    kernel = lh.TransportKernel(spectral_medium(), detector(count=1), config(tmp_path))
+    track = lh.CherenkovTrack.centered([0., 0., 0.], [0., 0., 1.], 1., beta=1.0)
+    settings = PromptConfig()
+    tables, oms, prepared, alpha = prepared_order0(kernel, track, settings)
+    cases = ((settings, np.array([], dtype=int)), (replace(settings, ballistic_method="external"), np.array([0])))
+    for config_for_call, om_indices in cases:
+        charge = order0_charge(kernel, prepared, config_for_call, tables=tables, oms=oms, work=om_indices, alpha=alpha)
+        bins = order0_bins(kernel, prepared, config_for_call, tables=tables, oms=oms, indices=om_indices, alpha=alpha)
+        np.testing.assert_array_equal(charge, np.zeros(1))
+        np.testing.assert_array_equal(bins, np.zeros((1, len(oms.edges_ns) - 1)))
