@@ -26,9 +26,24 @@ symbol                       name in the code                       unit
                              :math:`\tau = \ln r - \ln r_j`
 :math:`c^{(p)}`              spline coefficient of                  1
                              :math:`\tau^{3-p}`, :math:`p = 0..3`
-:math:`E^\ell_{\nu m}`       real rotation rows (``erow``)          1
+:math:`E^\ell_{\nu m}`       real rotation rows                     1
+                             (``rotation_rows``; ``erow`` in
+                             :func:`real_rotation_rows_into`)
 :math:`\hat a`               OM axis in the frame of                1
                              :math:`\hat r` (``a1, a2, a3``)
+:math:`s(r)`                 :math:`e^{-\mu_a r}/(4\pi r^2)`,       1/m\ :sup:`2`
+                             spreading and absorption
+                             (``scale_phase`` without the phase);
+                             equal to
+                             :func:`lighthit.directional.reference_amplitude`
+:math:`L_s`                  source degree (``source_degree``)      1
+:math:`L_A`                  acceptance degree                      1
+                             (``acceptance_degree``)
+:math:`M`                    azimuthal degree of the source         1
+                             (``azimuthal_degree``)
+order index                  last axis of the result: 0 is order 1  1
+                             (:data:`ORDER_1`), 1 is order
+                             :math:`\ge 2` (:data:`ORDER_GE2`)
 ===========================  =====================================  ============
 
 Method
@@ -47,23 +62,42 @@ Method
 3. **OM axis** (:func:`axis_in_pair_frame`, :func:`real_harmonics_full_into`):
    :math:`\hat a = (\hat n\cdot\hat e_1, \hat n\cdot\hat e_2, \hat n\cdot\hat e_3)`
    and :math:`Y_{\lambda\mu}(\hat a)`.
-4. **Rotation** (:func:`wigner_d_into`, :func:`real_rotation_rows_into`):
-   :math:`d^\ell_{m\nu}(\theta)` and the rows :math:`E^\ell_{\nu m}` of
-   :func:`lighthit.rotation.rotation_rows_explicit`; the source channels
+4. **Rotation**: (4a) :func:`wigner_d_into` fills
+   :math:`d^\ell_{m\nu}(\theta)` for all :math:`\ell` before the loop over
+   :math:`\ell`; (4b) inside the loop :func:`real_rotation_rows_into` forms
+   the rows :math:`E^\ell_{\nu m}` of
+   :func:`lighthit.rotation.rotation_rows_explicit`, and the source channels
    in the frame of :math:`\hat r` are
-   :math:`S'_{\ell\nu} = \sum_m E^\ell_{\nu m} S_{\ell m}`.
+   :math:`S'_{\ell\nu} = \sum_m E^\ell_{\nu m} S_{\ell m}`
+   (:func:`source_channel` reads :math:`S_{\ell m}`).
 5. **Table at** :math:`r` (:func:`radial_interval`): in the interval
    :math:`[\ln r_j, \ln r_{j+1}]` with :math:`\tau = \ln r - \ln r_j`,
-   :math:`t\,e^{-i\omega r/v}/s = ((c^{(0)}\tau + c^{(1)})\tau + c^{(2)})\tau + c^{(3)}`,
-   multiplied back by :math:`s(r)\, e^{i\omega r/v}`
-   (:func:`scale_and_phase_into`).
-6. **Sum** :math:`(*)`: :math:`\sum_{\nu}\big(\sum_\lambda \alpha_\lambda
-   t_{\ell\lambda|\nu|} Y_{\lambda\nu}(\hat a)\big) S'_{\ell\nu}`, summed
-   over :math:`\ell`.
+   :math:`t\,e^{-i\omega r/v}/s = ((c^{(0)}\tau + c^{(1)})\tau + c^{(2)})\tau + c^{(3)}`
+   (:func:`radial_table_value`), multiplied back by
+   :math:`s(r)\, e^{i\omega r/v}` (:func:`scale_and_phase_into`). For a
+   table with ``radial_phase = "none"`` the spline is of :math:`t/s` and only
+   :math:`s(r)` is multiplied back.
+6. **Sum** :math:`(*)`: (6a) for every :math:`\ell`,
+   :math:`\sum_\lambda \alpha_\lambda t_{\ell\lambda|\nu|} Y_{\lambda\nu}(\hat a)`
+   for every :math:`\nu`; (6b) its contraction with :math:`S'_{\ell\nu}`,
+   summed over :math:`\ell`.
 
-The source time origin :math:`e^{i\omega t_{ref}}` is applied last. A source
-of azimuthal degree 0 (axisymmetric about its axis) needs only the column
-:math:`m = 0` of the rows; it has its own kernel.
+The source time origin :math:`e^{i\omega t_{ref}}` is applied last
+(:func:`with_time_origin`). A source of azimuthal degree 0 (axisymmetric about
+its axis) needs only the column :math:`m = 0` of the rows; it has its own
+kernel.
+
+:meth:`PreparedDirectionalKernel.apply` is the table of contents of the whole
+call: it checks the frequency grid and the receivers
+(:meth:`~PreparedDirectionalKernel.check_arguments`), reads the source fields
+(:func:`source_fields`), moves cells and OMs into the source frame
+(:func:`to_source_frame`), fixes the window of cells of every OM
+(:func:`cell_windows`), refuses radii outside the table
+(:meth:`~PreparedDirectionalKernel.check_radii`), runs steps 2-6 in the fused
+kernel and applies the time origin.
+
+The scattered orders are the last axis of the result: index
+:data:`ORDER_1` is order 1, index :data:`ORDER_GE2` is order :math:`\ge 2`.
 
 ``tests/test_directional_numba.py`` checks the kernel against
 :func:`lighthit.directional.directional_response` and the helpers against
@@ -74,7 +108,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from math import exp, lgamma
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 import numpy as np
 from numpy.typing import ArrayLike
@@ -94,14 +128,63 @@ if TYPE_CHECKING:
 __all__ = ["PreparedDirectionalKernel", "parity", "wigner_start_norms", "wigner_d_into",
            "legendre_recurrence_coefficients", "recurrence_tables", "real_harmonics_full_into",
            "real_harmonics_kept_into", "real_rotation_rows_into",
-           "pair_geometry", "axis_in_pair_frame", "radial_interval", "scale_and_phase_into"]
+           "pair_geometry", "axis_in_pair_frame", "radial_interval", "scale_and_phase_into",
+           "radial_table_value", "source_channel", "packed_degree_starts", "source_fields",
+           "to_source_frame", "cell_windows", "with_time_origin", "first_order_index",
+           "PairGeometry", "AxisInPairFrame", "RadialInterval", "LegendreRecurrence",
+           "RecurrenceTables", "SourceFields", "SourceFrameGeometry", "CellWindows",
+           "ORDER_1", "ORDER_GE2", "N_ORDERS", "RECEIVER_BLOCK"]
 
-#: OMs per parallel task of :meth:`PreparedDirectionalKernel.apply` by default,
-#: the value of the code before the rewrite. The choice is not timing-critical:
-#: at 64 OMs and 64 cells three runs gave 1.84-2.29 ms for 1 OM per task,
-#: 1.83-1.95 ms for 2, 1.81-1.88 ms for 4 and 1.84-2.13 ms for 8
-#: (``scripts/time_directional.py`` step 3, loaded 14-core Mac, 2026-12-12).
+#: Index of scattering order 1 on the last axis of the result and of the
+#: spline coefficients.
+ORDER_1 = 0
+#: Index of scattering order :math:`\ge 2` on that axis.
+ORDER_GE2 = 1
+#: Number of scattering orders kept on that axis.
+N_ORDERS = 2
+
+#: OMs per parallel task of :meth:`PreparedDirectionalKernel.apply`. The
+#: choice is not timing-critical: at 64 OMs and 64 cells three runs gave
+#: 1.84-2.29 ms for 1 OM per task, 1.83-1.95 ms for 2, 1.81-1.88 ms for 4
+#: and 1.84-2.13 ms for 8 (``scripts/time_directional.py`` step 3, loaded
+#: 14-core Mac, 2026-12-12).
 RECEIVER_BLOCK = 4
+
+
+class PairGeometry(NamedTuple):
+    """Geometry of one (cell, OM) pair: :math:`r` and the polar angles of :math:`\\hat r`."""
+    radius_m: float
+    cos_theta: float
+    sin_theta: float
+    cos_phi: float
+    sin_phi: float
+
+
+class AxisInPairFrame(NamedTuple):
+    """Components :math:`(a_1, a_2, a_3)` of the OM axis along :math:`\\hat e_1, \\hat e_2, \\hat e_3 = \\hat r`."""
+    a1: float
+    a2: float
+    a3: float
+
+
+class RadialInterval(NamedTuple):
+    """Interval :math:`j` of the radial spline and the offset :math:`\\tau = \\ln r - \\ln r_j`."""
+    interval: int
+    offset: float
+
+
+class LegendreRecurrence(NamedTuple):
+    """The coefficients :math:`a_{\\ell m}, b_{\\ell m}` of the recurrence of :math:`\\bar P_{\\ell m}` in :math:`\\ell`."""
+    a_lm: float
+    b_lm: float
+
+
+class RecurrenceTables(NamedTuple):
+    """Tables of :math:`a_{\\ell m}` and :math:`b_{\\ell m}`, both of shape :math:`(L + 1, M + 1)`."""
+    recurrence_a: np.ndarray
+    recurrence_b: np.ndarray
+
+
 
 
 # ---------------------------------------------------------------------------
@@ -159,14 +242,31 @@ def wigner_start_norms(jmax: int) -> np.ndarray:
 
 
 @njit(cache=True, nogil=True)
-def _start_value(j, mu, nu, half_cos, half_sin, start_norm, jmax):
-    """The start value of :func:`lighthit.rotation.wigner_start_value`, with the norm from a table."""
+def _start_value(j, m, nu, half_cos, half_sin, start_norm, jmax):
+    r""":math:`d^j_{m\nu}(\theta)` at :math:`j = \max(|m|, |\nu|)`, the start of the recurrence in :math:`\ell`.
+
+    The value in closed form is that of
+    :func:`lighthit.rotation.wigner_start_value`, with the norm read from the
+    table of :func:`wigner_start_norms`:
+
+    .. math::
+        d^j_{j\nu}(\theta) = \sqrt{\binom{2j}{j+\nu}}\,
+        \cos^{j+\nu}\tfrac\theta2\, \big(-\sin\tfrac\theta2\big)^{j-\nu}.
+
+    A pair :math:`(m, \nu)` with :math:`\max(|m|, |\nu|) = j` is brought to
+    the form :math:`m = j` by two symmetries of :math:`d`, each with its sign:
+
+    1. if :math:`|\nu| = j` and :math:`|m| \ne j`, swap the indices,
+       :math:`d^j_{m\nu} = (-1)^{m-\nu} d^j_{\nu m}`;
+    2. if :math:`m = -j`, reflect both,
+       :math:`d^j_{-j,\nu} = (-1)^{j+\nu} d^j_{j,-\nu}`.
+    """
     sign = 1.0
-    if abs(nu) == j and abs(mu) != j:
-        mu, nu = nu, mu
-        sign *= parity(mu - nu)
-    if mu == -j:
-        mu = j
+    if abs(nu) == j and abs(m) != j:
+        m, nu = nu, m
+        sign *= parity(m - nu)
+    if m == -j:
+        m = j
         nu = -nu
         sign *= parity(j + nu)
     return (sign * start_norm[j, nu + jmax]
@@ -176,10 +276,22 @@ def _start_value(j, mu, nu, half_cos, half_sin, start_norm, jmax):
 @njit(cache=True, nogil=True)
 def wigner_d_into(degree: int, max_out: int, max_in: int, cosine: float, start_norm: np.ndarray,
                   jmax: int, out: np.ndarray) -> None:
-    r"""Fill ``out[l, nu + max_out, m]`` with :math:`d^\ell_{m\nu}(\theta)`, :math:`0 \le m \le` ``max_in`` (step 4).
+    r"""Fill ``out[l, nu + max_out, m]`` with :math:`d^\ell_{m\nu}(\theta)`, :math:`0 \le m \le` ``max_in`` (step 4a).
 
-    The recurrence in :math:`\ell` of :func:`lighthit.rotation.wigner_small_d`;
-    only :math:`m \ge 0` is needed by :func:`real_rotation_rows_into`.
+    The recurrence in :math:`\ell` of :func:`lighthit.rotation.wigner_small_d`,
+    from the start value :math:`d^j_{m\nu}` at :math:`j = \max(|m|, |\nu|)`
+    (:func:`_start_value`):
+
+    .. math::
+        \ell\sqrt{((\ell+1)^2 - m^2)((\ell+1)^2 - \nu^2)}\; d^{\ell+1}_{m\nu}
+        = (2\ell+1)\big(\ell(\ell+1)\cos\theta - m\nu\big)\, d^\ell_{m\nu}
+        - (\ell+1)\sqrt{(\ell^2 - m^2)(\ell^2 - \nu^2)}\; d^{\ell-1}_{m\nu} .
+
+    At :math:`\ell = 0` (only :math:`m = \nu = 0`) the left side has the
+    factor :math:`\ell = 0`; the formula is replaced by
+    :math:`d^1_{00} = \cos\theta\, d^0_{00}`. The root of the lower term is
+    taken as 0 where its argument is not positive. Only :math:`m \ge 0` is
+    needed by :func:`real_rotation_rows_into`.
 
     Parameters
     ----------
@@ -200,6 +312,10 @@ def wigner_d_into(degree: int, max_out: int, max_in: int, cosine: float, start_n
 
     Example
     -------
+    For :math:`m = \nu = 0`, :math:`d^\ell_{00} = P_\ell(\cos\theta)`, so at
+    :math:`\cos\theta = 1/2`: :math:`P_0 = 1`, :math:`P_1 = 1/2`,
+    :math:`P_2 = (3/4 - 1)/2 = -1/8`:
+
     >>> out = np.empty((3, 1, 1))
     >>> wigner_d_into(degree=2, max_out=0, max_in=0, cosine=0.5, start_norm=wigner_start_norms(0),
     ...               jmax=0, out=out)
@@ -213,30 +329,30 @@ def wigner_d_into(degree: int, max_out: int, max_in: int, cosine: float, start_n
     half_cos = np.sqrt((1.0 + cosine) / 2.0)
     half_sin = np.sqrt((1.0 - cosine) / 2.0)
     for nu in range(-max_out, max_out + 1):
-        for mu in range(max_in + 1):
-            start = max(abs(nu), mu)
+        for m in range(max_in + 1):
+            start = max(abs(nu), m)
             if start > degree:
                 continue
             previous = 0.0
-            current = _start_value(j=start, mu=mu, nu=nu, half_cos=half_cos, half_sin=half_sin,
+            current = _start_value(j=start, m=m, nu=nu, half_cos=half_cos, half_sin=half_sin,
                                    start_norm=start_norm, jmax=jmax)
-            out[start, nu + max_out, mu] = current
+            out[start, nu + max_out, m] = current
             for ell in range(start, degree):
                 if ell == 0:
                     value = cosine * current
                 else:
-                    lower = (ell * ell - mu * mu) * (ell * ell - nu * nu)
+                    lower = (ell * ell - m * m) * (ell * ell - nu * nu)
                     lower = np.sqrt(lower) if lower > 0.0 else 0.0
-                    upper = np.sqrt(((ell + 1) ** 2 - mu * mu) * ((ell + 1) ** 2 - nu * nu))
-                    value = (((2 * ell + 1) * (ell * (ell + 1) * cosine - mu * nu) * current
+                    upper = np.sqrt(((ell + 1) ** 2 - m * m) * ((ell + 1) ** 2 - nu * nu))
+                    value = (((2 * ell + 1) * (ell * (ell + 1) * cosine - m * nu) * current
                               - (ell + 1) * lower * previous) / (ell * upper))
                 previous = current
                 current = value
-                out[ell + 1, nu + max_out, mu] = current
+                out[ell + 1, nu + max_out, m] = current
 
 
 @njit(cache=True, nogil=True, inline="always")
-def legendre_recurrence_coefficients(ell: int, m: int) -> tuple[float, float]:
+def legendre_recurrence_coefficients(ell: int, m: int) -> LegendreRecurrence:
     r"""The coefficients of the recurrence in :math:`\ell` of :math:`\bar P_{\ell m}`, :math:`\ell \ge m + 2`.
 
     .. math::
@@ -250,7 +366,8 @@ def legendre_recurrence_coefficients(ell: int, m: int) -> tuple[float, float]:
 
     Returns
     -------
-    a_lm, b_lm : float
+    LegendreRecurrence
+        ``a_lm``, ``b_lm``.
 
     Example
     -------
@@ -263,11 +380,11 @@ def legendre_recurrence_coefficients(ell: int, m: int) -> tuple[float, float]:
     a_lm = np.sqrt((4.0 * ell * ell - 1) / (ell * ell - m * m))
     b_lm = np.sqrt(((2.0 * ell + 1) * ((ell - 1) ** 2 - m * m))
                    / ((2.0 * ell - 3) * (ell * ell - m * m)))
-    return a_lm, b_lm
+    return LegendreRecurrence(a_lm, b_lm)
 
 
 @njit(cache=True, nogil=True)
-def recurrence_tables(degree: int, max_m: int) -> tuple[np.ndarray, np.ndarray]:
+def recurrence_tables(degree: int, max_m: int) -> RecurrenceTables:
     r""":math:`a_{\ell m}, b_{\ell m}` of :func:`legendre_recurrence_coefficients` for :math:`m \le M`, :math:`m + 2 \le \ell \le L`.
 
     Parameters
@@ -277,8 +394,9 @@ def recurrence_tables(degree: int, max_m: int) -> tuple[np.ndarray, np.ndarray]:
 
     Returns
     -------
-    recurrence_a, recurrence_b : (L + 1, M + 1) arrays
-        Zero for :math:`\ell < m + 2`.
+    RecurrenceTables
+        ``recurrence_a``, ``recurrence_b``: (L + 1, M + 1) arrays, zero for
+        :math:`\ell < m + 2`.
 
     Example
     -------
@@ -291,13 +409,14 @@ def recurrence_tables(degree: int, max_m: int) -> tuple[np.ndarray, np.ndarray]:
     for m in range(max_m + 1):
         for ell in range(m + 2, degree + 1):
             recurrence_a[ell, m], recurrence_b[ell, m] = legendre_recurrence_coefficients(ell, m)
-    return recurrence_a, recurrence_b
+    return RecurrenceTables(recurrence_a, recurrence_b)
 
 
 # Hot loop: called once per direction. In a Numba loop over 20000 directions
 # at L = 32, M = 4 it takes 3.7 ms with the tables of recurrence_tables and
 # 6.0 ms with the coefficients computed on the way; the outputs are equal to
-# the bit (on a loaded 14-core Mac, 2026-12-12).
+# the bit (on a loaded 14-core Mac, 2026-12-12; the loop was timed by hand, no
+# script in ``scripts/`` reproduces it).
 @njit(cache=True, nogil=True, inline="always")
 def real_harmonics_kept_into(x: float, y: float, z: float, degree: int, max_m: int,
                              out: np.ndarray, recurrence_a: np.ndarray | None = None,
@@ -441,17 +560,35 @@ def real_harmonics_full_into(x: float, y: float, z: float, degree: int, out: np.
     >>> bool(np.allclose(out, [1, 0, np.sqrt(3), 0] / np.sqrt(4 * np.pi)))
     True
     """
-    return real_harmonics_kept_into(x, y, z, degree, degree, out)
+    return real_harmonics_kept_into(x=x, y=y, z=z, degree=degree, max_m=degree, out=out)
 
 
 @njit(cache=True, nogil=True, inline="always")
 def real_rotation_rows_into(erow: np.ndarray, wigner: np.ndarray, ell: int, max_out: int, max_m: int,
                             cosines: np.ndarray, sines: np.ndarray) -> None:
-    r"""The rows :math:`E^\ell_{\nu m}` of one degree in real arithmetic, into ``erow[nu + max_out, m + max_m]`` (step 4).
+    r"""The rows :math:`E^\ell_{\nu m}` of one degree in real arithmetic, into ``erow[nu + max_out, m + max_m]`` (step 4b).
 
     The formulas of :func:`lighthit.rotation.rotation_rows_explicit`, from
     the Wigner table of :func:`wigner_d_into` and
-    :math:`\cos n\varphi`, :math:`\sin n\varphi`.
+    :math:`\cos n\varphi`, :math:`\sin n\varphi`. With
+    :math:`d_{ab} = d^\ell_{ab}(\theta)` and :math:`p, n > 0`:
+
+    .. math::
+        E_{0,0} = d_{00}, \quad
+        E_{0,\pm n} = \sqrt2\,(-1)^n d_{n0}\,\{\cos n\varphi,\ \sin n\varphi\}, \quad
+        E_{+p,0} = \sqrt2\,(-1)^p d_{0p}, \quad E_{-p,0} = 0,
+
+    with the combinations of the two Wigner entries that pair :math:`\pm p`
+
+    .. math::
+        C_{pn} = (-1)^n \big((-1)^p d_{np} + d_{n,-p}\big), \qquad
+        S_{pn} = (-1)^n \big((-1)^p d_{np} - d_{n,-p}\big),
+
+    named ``even_combination`` and ``odd_combination`` in the code, and
+
+    .. math::
+        E_{+p,+n} = C_{pn}\cos n\varphi, \quad E_{+p,-n} = C_{pn}\sin n\varphi, \quad
+        E_{-p,+n} = -S_{pn}\sin n\varphi, \quad E_{-p,-n} = S_{pn}\cos n\varphi .
 
     Parameters
     ----------
@@ -490,23 +627,23 @@ def real_rotation_rows_into(erow: np.ndarray, wigner: np.ndarray, ell: int, max_
         for b in range(erow.shape[1]):
             erow[a, b] = 0.0
     erow[max_out, max_m] = wigner[ell, max_out, 0]
-    top_n = min(ell, max_m)
-    top_p = min(ell, max_out)
-    for n in range(1, top_n + 1):
+    n_largest = min(ell, max_m)
+    p_largest = min(ell, max_out)
+    for n in range(1, n_largest + 1):
         base = root2 * parity(n) * wigner[ell, max_out, n]
         erow[max_out, max_m + n] = base * cosines[n]
         erow[max_out, max_m - n] = base * sines[n]
-    for p in range(1, top_p + 1):
+    for p in range(1, p_largest + 1):
         erow[max_out + p, max_m] = root2 * parity(p) * wigner[ell, max_out + p, 0]
-        for n in range(1, top_n + 1):
+        for n in range(1, n_largest + 1):
             cross = parity(p) * wigner[ell, max_out + p, n]
             straight = wigner[ell, max_out - p, n]
-            c_pn = parity(n) * (cross + straight)
-            s_pn = parity(n) * (cross - straight)
-            erow[max_out + p, max_m + n] = c_pn * cosines[n]
-            erow[max_out + p, max_m - n] = c_pn * sines[n]
-            erow[max_out - p, max_m + n] = -s_pn * sines[n]
-            erow[max_out - p, max_m - n] = s_pn * cosines[n]
+            even_combination = parity(n) * (cross + straight)
+            odd_combination = parity(n) * (cross - straight)
+            erow[max_out + p, max_m + n] = even_combination * cosines[n]
+            erow[max_out + p, max_m - n] = even_combination * sines[n]
+            erow[max_out - p, max_m + n] = -odd_combination * sines[n]
+            erow[max_out - p, max_m - n] = odd_combination * cosines[n]
 
 
 # ---------------------------------------------------------------------------
@@ -514,10 +651,13 @@ def real_rotation_rows_into(erow: np.ndarray, wigner: np.ndarray, ell: int, max_
 # ---------------------------------------------------------------------------
 
 @njit(cache=True, nogil=True, inline="always")
-def pair_geometry(dx: float, dy: float, dz: float) -> tuple[float, float, float, float, float]:
+def pair_geometry(dx: float, dy: float, dz: float) -> PairGeometry:
     r""":math:`r`, :math:`\cos\theta`, :math:`\sin\theta`, :math:`\cos\varphi`, :math:`\sin\varphi` of :math:`\mathbf r = (d_x, d_y, d_z)` (step 2).
 
-    On the polar axis :math:`\varphi = 0`.
+    On the polar axis :math:`\varphi = 0`. :math:`\cos\theta = d_z/r` is
+    clipped to :math:`[-1, 1]` against rounding. The zero vector has no
+    direction: it raises ``ZeroDivisionError``; the callers keep :math:`r`
+    inside the radial grid of the table.
 
     Parameters
     ----------
@@ -526,35 +666,40 @@ def pair_geometry(dx: float, dy: float, dz: float) -> tuple[float, float, float,
 
     Returns
     -------
-    (radius_m, cos_theta, sin_theta, cos_phi, sin_phi) : floats
+    PairGeometry
+        ``(radius_m, cos_theta, sin_theta, cos_phi, sin_phi)``.
 
     Example
     -------
+    The vector :math:`(0, 3, 4)` has :math:`r = 5`, :math:`\cos\theta = 4/5`,
+    :math:`\sin\theta = 3/5` and points along :math:`+y`:
+
     >>> pair_geometry(0.0, 3.0, 4.0)
-    (5.0, 0.8, 0.6, 0.0, 1.0)
+    PairGeometry(radius_m=5.0, cos_theta=0.8, sin_theta=0.6, cos_phi=0.0, sin_phi=1.0)
     """
     radius = np.sqrt(dx * dx + dy * dy + dz * dz)
-    cosine = dz / radius
-    if cosine > 1.0:
-        cosine = 1.0
-    elif cosine < -1.0:
-        cosine = -1.0
+    cos_theta = dz / radius
+    if cos_theta > 1.0:
+        cos_theta = 1.0
+    elif cos_theta < -1.0:
+        cos_theta = -1.0
     transverse = np.sqrt(dx * dx + dy * dy)
-    sine = transverse / radius
-    cp = 1.0 if transverse == 0.0 else dx / transverse
-    sp = 0.0 if transverse == 0.0 else dy / transverse
-    return radius, cosine, sine, cp, sp
+    sin_theta = transverse / radius
+    cos_phi = 1.0 if transverse == 0.0 else dx / transverse
+    sin_phi = 0.0 if transverse == 0.0 else dy / transverse
+    return PairGeometry(radius, cos_theta, sin_theta, cos_phi, sin_phi)
 
 
 @njit(cache=True, nogil=True, inline="always")
 def axis_in_pair_frame(lx: float, ly: float, lz: float, cosine: float, sine: float, cp: float,
-                       sp: float) -> tuple[float, float, float]:
+                       sp: float) -> AxisInPairFrame:
     r"""The OM axis :math:`\hat n` in the frame of :math:`\hat r` (step 3).
 
     :math:`\hat e_1 = (\cos\theta\cos\varphi, \cos\theta\sin\varphi, -\sin\theta)`,
     :math:`\hat e_2 = (-\sin\varphi, \cos\varphi, 0)`,
     :math:`\hat e_3 = \hat r`, as
-    :func:`lighthit.rotation.components_in_frame`.
+    :func:`lighthit.rotation.components_in_frame`; the result is
+    :math:`a_i = \hat n\cdot\hat e_i`.
 
     Parameters
     ----------
@@ -562,25 +707,30 @@ def axis_in_pair_frame(lx: float, ly: float, lz: float, cosine: float, sine: flo
         :math:`\hat n` in the source frame.
     cosine, sine, cp, sp : float
         :math:`\cos\theta`, :math:`\sin\theta`, :math:`\cos\varphi`,
-        :math:`\sin\varphi` of :func:`pair_geometry`.
+        :math:`\sin\varphi` of :func:`pair_geometry`. The names are those of
+        the callers that pass them by keyword.
 
     Returns
     -------
-    (a1, a2, a3) : floats
+    AxisInPairFrame
+        ``(a1, a2, a3)``.
 
     Example
     -------
+    For :math:`\hat r = \hat x` (:math:`\theta = \pi/2`, :math:`\varphi = 0`)
+    the axis :math:`\hat n = \hat x` is :math:`\hat e_3`:
+
     >>> axis_in_pair_frame(lx=1.0, ly=0.0, lz=0.0, cosine=0.0, sine=1.0, cp=1.0, sp=0.0)
-    (0.0, 0.0, 1.0)
+    AxisInPairFrame(a1=0.0, a2=0.0, a3=1.0)
     """
     a1 = cosine * cp * lx + cosine * sp * ly - sine * lz
     a2 = -sp * lx + cp * ly
     a3 = sine * cp * lx + sine * sp * ly + cosine * lz
-    return a1, a2, a3
+    return AxisInPairFrame(a1, a2, a3)
 
 
 @njit(cache=True, nogil=True, inline="always")
-def radial_interval(log_r: np.ndarray, radius: float) -> tuple[int, float]:
+def radial_interval(log_r: np.ndarray, radius: float) -> RadialInterval:
     r"""Interval :math:`j` of the spline that holds :math:`r`, and the offset :math:`\tau = \ln r - \ln r_j` (step 5).
 
     Radii outside the grid take the first or the last interval; the caller
@@ -595,10 +745,14 @@ def radial_interval(log_r: np.ndarray, radius: float) -> tuple[int, float]:
 
     Returns
     -------
-    (interval, offset) : int, float
+    RadialInterval
+        ``interval``, ``offset``.
 
     Example
     -------
+    The radius 3 m lies in the interval :math:`[2, 4]` m, with
+    :math:`\tau = \ln 3 - \ln 2 = \ln 1.5 = 0.405465\ldots`:
+
     >>> interval, offset = radial_interval(np.log(np.array([1.0, 2.0, 4.0])), 3.0)
     >>> interval, round(offset, 12)
     (1, 0.405465108108)
@@ -609,13 +763,64 @@ def radial_interval(log_r: np.ndarray, radius: float) -> tuple[int, float]:
         j = 0
     if j > len(log_r) - 2:
         j = len(log_r) - 2
-    return j, logr - log_r[j]
+    return RadialInterval(j, logr - log_r[j])
+
+
+@njit(cache=True, nogil=True, inline="always")
+def radial_table_value(coefficients: np.ndarray, interval: int, ell: int, pair: int, order: int,
+                       w: int, tau: float) -> complex:
+    r"""The spline of :math:`t\,e^{-i\omega r/v}/s` at the offset :math:`\tau` in its interval (step 5).
+
+    .. math::
+        ((c^{(0)}\tau + c^{(1)})\tau + c^{(2)})\tau + c^{(3)}
+        = c^{(0)}\tau^3 + c^{(1)}\tau^2 + c^{(2)}\tau + c^{(3)} ,
+
+    with :math:`c^{(p)}` read at ``coefficients[interval, ell, pair, p, order, w]``.
+
+    Parameters
+    ----------
+    coefficients : (R - 1, L_s + 1, P, 4, 2, W) complex array
+        :math:`c^{(p)}` of :meth:`PreparedDirectionalKernel.from_cache`.
+    interval, ell, pair, order, w : int
+        Interval :math:`j`, degree :math:`\ell`, pair index, scattering order
+        index (:data:`ORDER_1`, :data:`ORDER_GE2`) and frequency index.
+    tau : float
+        :math:`\tau = \ln r - \ln r_j`.
+
+    Returns
+    -------
+    complex
+        The value of the spline.
+
+    Example
+    -------
+    The coefficients :math:`(1, 2, 3, 4)` at :math:`\tau = 2` give
+    :math:`8 + 8 + 6 + 4 = 26`:
+
+    >>> table = np.zeros((1, 1, 1, 4, 2, 1), complex)
+    >>> table[0, 0, 0, :, ORDER_1, 0] = [1, 2, 3, 4]
+    >>> radial_table_value(table, 0, 0, 0, ORDER_1, 0, 2.0)
+    (26+0j)
+    """
+    c0 = coefficients[interval, ell, pair, 0, order, w]
+    c1 = coefficients[interval, ell, pair, 1, order, w]
+    c2 = coefficients[interval, ell, pair, 2, order, w]
+    c3 = coefficients[interval, ell, pair, 3, order, w]
+    return ((c0 * tau + c1) * tau + c2) * tau + c3
 
 
 @njit(cache=True, nogil=True, inline="always")
 def scale_and_phase_into(scale_phase: np.ndarray, radius_m: float, absorption_per_m: float,
                          speed_m_per_ns: float, omega_per_ns: np.ndarray, flight: bool) -> None:
     r"""Fill ``scale_phase[w]`` with :math:`s(r)\,e^{i\omega_w r/v}` (without the phase unless ``flight``) (step 5).
+
+    .. math::
+        s(r) = \frac{e^{-\mu_a r}}{4\pi r^2} ,
+
+    the spreading and absorption that
+    :func:`lighthit.directional.reference_amplitude` divides out of the table
+    before the spline is fitted (``from_cache``). This function multiplies it
+    back, so the two must stay the same formula; a test compares them.
 
     Parameters
     ----------
@@ -638,6 +843,9 @@ def scale_and_phase_into(scale_phase: np.ndarray, radius_m: float, absorption_pe
 
     Example
     -------
+    At :math:`r = 1` m without absorption, :math:`s = 1/(4\pi)`; with
+    :math:`\omega r/v = \pi` the phase is :math:`-1`:
+
     >>> out = np.empty(1, complex)
     >>> scale_and_phase_into(scale_phase=out, radius_m=1.0, absorption_per_m=0.0,
     ...                      speed_m_per_ns=1.0, omega_per_ns=np.array([np.pi]), flight=True)
@@ -653,16 +861,74 @@ def scale_and_phase_into(scale_phase: np.ndarray, radius_m: float, absorption_pe
             scale_phase[w] = scale
 
 
+@njit(cache=True, nogil=True, inline="always")
+def source_channel(channels: np.ndarray, second_channels: np.ndarray, first_scale: float,
+                   second_scale: float, cell: int, column: int, w: int) -> complex:
+    r"""The source channel :math:`S_{\ell m}` of one cell and frequency, of one or of two fields (steps 4b, 6).
+
+    The source is ``first_scale`` :math:`S_1 -` ``second_scale`` :math:`S_2`;
+    for ``second_scale == 0`` the second field is not read.
+
+    Parameters
+    ----------
+    channels, second_channels : (C, kept, W) complex arrays
+        The packed channels of the two fields.
+    first_scale, second_scale : float
+        The weights of the two fields.
+    cell, column, w : int
+        Cell, packed channel and frequency index.
+
+    Returns
+    -------
+    complex
+        :math:`S_{\ell m}` of the combined source.
+
+    Example
+    -------
+    :math:`2 \cdot 3 - 0.5 \cdot 4 = 4`:
+
+    >>> one, two = np.full((1, 1, 1), 3 + 0j), np.full((1, 1, 1), 4 + 0j)
+    >>> source_channel(one, two, 2.0, 0.5, 0, 0, 0), source_channel(one, two, 2.0, 0.0, 0, 0, 0)
+    ((4+0j), (6+0j))
+    """
+    if second_scale == 0.0:
+        return first_scale * channels[cell, column, w]
+    return (first_scale * channels[cell, column, w]
+            - second_scale * second_channels[cell, column, w])
+
+
+@njit(cache=True, nogil=True, inline="always")
+def first_order_index(ge2_only: bool) -> int:
+    """The first scattering order to compute: :data:`ORDER_GE2` if ``ge2_only``, else :data:`ORDER_1`.
+
+    Parameters
+    ----------
+    ge2_only : bool
+        Compute only order :math:`\\ge 2`.
+
+    Returns
+    -------
+    int
+        Index of the first order on the last axis of the result.
+
+    Example
+    -------
+    >>> first_order_index(True), first_order_index(False)
+    (1, 0)
+    """
+    return ORDER_GE2 if ge2_only else ORDER_1
+
+
 # ---------------------------------------------------------------------------
-# The fused kernels (step 6)
+# The fused kernels (steps 2-6)
 # ---------------------------------------------------------------------------
 
 @njit(cache=True, nogil=True, parallel=True)
 def _fused_response_axisymmetric(points, receivers, looks, channels, second_channels,
-                                 first_scale, second_scale, starts, degree, max_out,
-                                 alpha, pair_lambda, pair_mu, log_r, coefficients,
-                                 absorption_per_m, speed_m_per_ns, omega_per_ns, flight,
-                                 start_norm, jmax, receiver_block, cell_begin, cell_end,
+                                 first_scale, second_scale, starts, source_degree,
+                                 acceptance_degree, alpha, pair_lambda, pair_mu, log_r,
+                                 coefficients, absorption_per_m, speed_m_per_ns, omega_per_ns,
+                                 flight, start_norm, jmax, receiver_block, cell_begin, cell_end,
                                  ge2_only):
     r"""Equation :math:`(*)` for a source axisymmetric about its axis (channels :math:`m = 0` only), steps 2-6.
 
@@ -690,9 +956,9 @@ def _fused_response_axisymmetric(points, receivers, looks, channels, second_chan
         The source is ``first_scale`` :math:`S_1 -` ``second_scale`` :math:`S_2`.
     starts : (L_s + 2,) int array
         First packed channel of every degree.
-    degree : int
+    source_degree : int
         :math:`L_s`.
-    max_out : int
+    acceptance_degree : int
         :math:`L_A`.
     alpha : (L_A + 1,) array
         :math:`\alpha_\lambda`, sr.
@@ -722,95 +988,94 @@ def _fused_response_axisymmetric(points, receivers, looks, channels, second_chan
     Returns
     -------
     (D, W, 2) complex array
-        Both scattered orders, photons per m\ :sup:`2`, before the time
-        origin of the source.
+        Both scattered orders (last axis: :data:`ORDER_1`, :data:`ORDER_GE2`),
+        photons per m\ :sup:`2`, before the time origin of the source.
 
     Example
     -------
     Called by :meth:`PreparedDirectionalKernel.apply`; see its example.
     """
-    nfreq = len(omega_per_ns)
-    nrec = receivers.shape[0]
-    npair = len(pair_lambda)
-    result = np.zeros((nrec, nfreq, 2), np.complex128)
-    groups = (nrec + receiver_block - 1) // receiver_block
-    width = 2 * max_out + 1
+    n_frequencies = len(omega_per_ns)
+    n_receivers = receivers.shape[0]
+    n_pairs = len(pair_lambda)
+    first_order = first_order_index(ge2_only)
+    result = np.zeros((n_receivers, n_frequencies, N_ORDERS), np.complex128)
+    n_groups = (n_receivers + receiver_block - 1) // receiver_block
+    width = 2 * acceptance_degree + 1
     root2 = np.sqrt(2.0)
-    for group in prange(groups):
+    for group in prange(n_groups):
         group_begin = group * receiver_block
-        count = min(receiver_block, nrec - group_begin)
-        wigner = np.empty((degree + 1, width, 1), np.float64)
-        detector = np.empty((max_out + 1) * (max_out + 1), np.float64)
-        scale_phase = np.empty(nfreq, np.complex128)
-        radial_sum = np.empty((nfreq, 2), np.complex128)
-        for d in range(count):
-            index = group_begin + d
-            for cell in range(cell_begin[index], cell_end[index]):
+        group_size = min(receiver_block, n_receivers - group_begin)
+        wigner = np.empty((source_degree + 1, width, 1), np.float64)
+        detector = np.empty((acceptance_degree + 1) * (acceptance_degree + 1), np.float64)
+        scale_phase = np.empty(n_frequencies, np.complex128)
+        radial_sum = np.empty((n_frequencies, N_ORDERS), np.complex128)
+        for offset in range(group_size):
+            receiver = group_begin + offset
+            for cell in range(cell_begin[receiver], cell_end[receiver]):
                 # 2. geometry of the pair
-                radius, cosine, sine, cp, sp = pair_geometry(
-                    receivers[index, 0] - points[cell, 0], receivers[index, 1] - points[cell, 1],
-                    receivers[index, 2] - points[cell, 2])
+                pair = pair_geometry(
+                    receivers[receiver, 0] - points[cell, 0],
+                    receivers[receiver, 1] - points[cell, 1],
+                    receivers[receiver, 2] - points[cell, 2])
                 # 3. Y_(lam mu) of the OM axis in the frame of r-hat
-                a1, a2, a3 = axis_in_pair_frame(lx=looks[index, 0], ly=looks[index, 1],
-                                                lz=looks[index, 2], cosine=cosine, sine=sine,
-                                                cp=cp, sp=sp)
-                real_harmonics_full_into(x=a1, y=a2, z=a3, degree=max_out, out=detector)
-                # 4. d^l_(0 nu)(theta)
-                wigner_d_into(degree=degree, max_out=max_out, max_in=0, cosine=cosine,
-                              start_norm=start_norm, jmax=jmax, out=wigner)
+                axis = axis_in_pair_frame(lx=looks[receiver, 0], ly=looks[receiver, 1],
+                                          lz=looks[receiver, 2], cosine=pair.cos_theta,
+                                          sine=pair.sin_theta, cp=pair.cos_phi, sp=pair.sin_phi)
+                real_harmonics_full_into(x=axis.a1, y=axis.a2, z=axis.a3,
+                                         degree=acceptance_degree, out=detector)
+                # 4a. d^l_(0 nu)(theta)
+                wigner_d_into(degree=source_degree, max_out=acceptance_degree, max_in=0,
+                              cosine=pair.cos_theta, start_norm=start_norm, jmax=jmax, out=wigner)
                 # 5. spline interval, s(r) and the flight phase
-                j, tau = radial_interval(log_r=log_r, radius=radius)
-                scale_and_phase_into(scale_phase=scale_phase, radius_m=radius,
+                spline = radial_interval(log_r=log_r, radius=pair.radius_m)
+                scale_and_phase_into(scale_phase=scale_phase, radius_m=pair.radius_m,
                                      absorption_per_m=absorption_per_m,
                                      speed_m_per_ns=speed_m_per_ns, omega_per_ns=omega_per_ns,
                                      flight=flight)
 
                 # 6. sum over l of S_l0 sum_(lam, mu) E^l_(mu 0) alpha_lam t_(l lam |mu|) Y_(lam mu)
-                for ell in range(degree + 1):
+                for ell in range(source_degree + 1):
                     source_column = starts[ell]
-                    for w in range(nfreq):
-                        radial_sum[w, 0] = 0.0
-                        radial_sum[w, 1] = 0.0
-                    for p in range(npair):
+                    for w in range(n_frequencies):
+                        radial_sum[w, ORDER_1] = 0.0
+                        radial_sum[w, ORDER_GE2] = 0.0
+                    # 6a. sum over (lam, mu) of the table values
+                    for p in range(n_pairs):
                         lam = pair_lambda[p]
                         mu = pair_mu[p]
-                        if mu > min(ell, max_out):
+                        if mu > min(ell, acceptance_degree):
                             continue
                         if mu == 0:
-                            rotation = wigner[ell, max_out, 0]
+                            rotation = wigner[ell, acceptance_degree, 0]
                         else:
-                            rotation = root2 * parity(mu) * wigner[ell, max_out + mu, 0]
+                            rotation = (root2 * parity(mu)
+                                        * wigner[ell, acceptance_degree + mu, 0])
                         if rotation == 0.0:
                             continue
                         detector_column = lam * lam + lam + mu
                         weight = alpha[lam] * detector[detector_column] * rotation
                         if weight == 0.0:
                             continue
-                        for order in range(1 if ge2_only else 0, 2):
-                            for w in range(nfreq):
-                                c0 = coefficients[j, ell, p, 0, order, w]
-                                c1 = coefficients[j, ell, p, 1, order, w]
-                                c2 = coefficients[j, ell, p, 2, order, w]
-                                c3 = coefficients[j, ell, p, 3, order, w]
-                                radial = ((c0 * tau + c1) * tau + c2) * tau + c3
+                        for order in range(first_order, N_ORDERS):
+                            for w in range(n_frequencies):
+                                radial = radial_table_value(coefficients, spline.interval, ell,
+                                                            p, order, w, spline.offset)
                                 radial_sum[w, order] += weight * radial
-                    for w in range(nfreq):
-                        if second_scale == 0.0:
-                            value = first_scale * channels[cell, source_column, w]
-                        else:
-                            value = (first_scale * channels[cell, source_column, w]
-                                     - second_scale * second_channels[cell, source_column, w])
+                    # 6b. times S_l0 s(r) e^(i omega r / v), summed over l
+                    for w in range(n_frequencies):
+                        value = source_channel(channels, second_channels, first_scale,
+                                               second_scale, cell, source_column, w)
                         value *= scale_phase[w]
-                        if not ge2_only:
-                            result[index, w, 0] += value * radial_sum[w, 0]
-                        result[index, w, 1] += value * radial_sum[w, 1]
+                        for order in range(first_order, N_ORDERS):
+                            result[receiver, w, order] += value * radial_sum[w, order]
     return result
 
 
 @njit(cache=True, nogil=True, parallel=True)
 def _fused_response(points, receivers, looks, channels, second_channels,
-                    first_scale, second_scale, starts, degree, max_m, max_out,
-                    alpha, pair_lambda, pair_mu, log_r, coefficients,
+                    first_scale, second_scale, starts, source_degree, azimuthal_degree,
+                    acceptance_degree, alpha, pair_lambda, pair_mu, log_r, coefficients,
                     absorption_per_m, speed_m_per_ns, omega_per_ns, flight, start_norm, jmax,
                     receiver_block, cell_begin, cell_end, ge2_only):
     r"""Equation :math:`(*)` for every OM and the cells of its window, steps 2-6.
@@ -835,11 +1100,11 @@ def _fused_response(points, receivers, looks, channels, second_channels,
         The source is ``first_scale`` :math:`S_1 -` ``second_scale`` :math:`S_2`.
     starts : (L_s + 2,) int array
         First packed channel of every degree.
-    degree : int
+    source_degree : int
         :math:`L_s`.
-    max_m : int
+    azimuthal_degree : int
         Azimuthal degree :math:`M` of the source, at most :math:`L_s`.
-    max_out : int
+    acceptance_degree : int
         :math:`L_A`.
     alpha : (L_A + 1,) array
         :math:`\alpha_\lambda`, sr.
@@ -869,87 +1134,89 @@ def _fused_response(points, receivers, looks, channels, second_channels,
     Returns
     -------
     (D, W, 2) complex array
-        Both scattered orders, photons per m\ :sup:`2`, before the time
-        origin of the source.
+        Both scattered orders (last axis: :data:`ORDER_1`, :data:`ORDER_GE2`),
+        photons per m\ :sup:`2`, before the time origin of the source.
 
     Example
     -------
     Called by :meth:`PreparedDirectionalKernel.apply`; see its example.
     """
-    nfreq = len(omega_per_ns)
-    nrec = receivers.shape[0]
-    npair = len(pair_lambda)
-    width = 2 * max_out + 1
-    result = np.zeros((nrec, nfreq, 2), np.complex128)
-    groups = (nrec + receiver_block - 1) // receiver_block
-    for group in prange(groups):
-        begin = group * receiver_block
-        count = min(receiver_block, nrec - begin)
-        wigner = np.empty((degree + 1, width, max_m + 1), np.float64)
-        detector = np.empty((max_out + 1) * (max_out + 1), np.float64)
-        erow = np.empty((width, 2 * max_m + 1), np.float64)
-        rotated = np.empty((width, nfreq), np.complex128)
-        channel_sum = np.empty((width, nfreq, 2), np.complex128)
-        cosines = np.empty(max_m + 1, np.float64)
-        sines = np.empty(max_m + 1, np.float64)
-        scale_phase = np.empty(nfreq, np.complex128)
-        for d in range(count):
-            index = begin + d
-            for cell in range(cell_begin[index], cell_end[index]):
-                # 2. geometry of the pair
-                dx = receivers[index, 0] - points[cell, 0]
-                dy = receivers[index, 1] - points[cell, 1]
-                dz = receivers[index, 2] - points[cell, 2]
-                radius, cosine, sine, cp, sp = pair_geometry(dx, dy, dz)
+    n_frequencies = len(omega_per_ns)
+    n_receivers = receivers.shape[0]
+    n_pairs = len(pair_lambda)
+    first_order = first_order_index(ge2_only)
+    width = 2 * acceptance_degree + 1
+    result = np.zeros((n_receivers, n_frequencies, N_ORDERS), np.complex128)
+    n_groups = (n_receivers + receiver_block - 1) // receiver_block
+    for group in prange(n_groups):
+        group_begin = group * receiver_block
+        group_size = min(receiver_block, n_receivers - group_begin)
+        wigner = np.empty((source_degree + 1, width, azimuthal_degree + 1), np.float64)
+        detector = np.empty((acceptance_degree + 1) * (acceptance_degree + 1), np.float64)
+        rotation_rows = np.empty((width, 2 * azimuthal_degree + 1), np.float64)
+        rotated = np.empty((width, n_frequencies), np.complex128)
+        channel_sum = np.empty((width, n_frequencies, N_ORDERS), np.complex128)
+        cosines = np.empty(azimuthal_degree + 1, np.float64)
+        sines = np.empty(azimuthal_degree + 1, np.float64)
+        scale_phase = np.empty(n_frequencies, np.complex128)
+        for offset in range(group_size):
+            receiver = group_begin + offset
+            for cell in range(cell_begin[receiver], cell_end[receiver]):
+                # 2. geometry of the pair; cos n phi, sin n phi for the rows
+                dx = receivers[receiver, 0] - points[cell, 0]
+                dy = receivers[receiver, 1] - points[cell, 1]
+                dz = receivers[receiver, 2] - points[cell, 2]
+                pair = pair_geometry(dx, dy, dz)
                 phi = np.arctan2(dy, dx)
-                for n in range(max_m + 1):
+                for n in range(azimuthal_degree + 1):
                     cosines[n] = np.cos(n * phi)
                     sines[n] = np.sin(n * phi)
                 # 3. Y_(lam mu) of the OM axis in the frame of r-hat
-                a1, a2, a3 = axis_in_pair_frame(lx=looks[index, 0], ly=looks[index, 1],
-                                                lz=looks[index, 2], cosine=cosine, sine=sine,
-                                                cp=cp, sp=sp)
-                real_harmonics_full_into(x=a1, y=a2, z=a3, degree=max_out, out=detector)
-                # 4. d^l_(m nu)(theta)
-                wigner_d_into(degree=degree, max_out=max_out, max_in=max_m, cosine=cosine,
+                axis = axis_in_pair_frame(lx=looks[receiver, 0], ly=looks[receiver, 1],
+                                          lz=looks[receiver, 2], cosine=pair.cos_theta,
+                                          sine=pair.sin_theta, cp=pair.cos_phi, sp=pair.sin_phi)
+                real_harmonics_full_into(x=axis.a1, y=axis.a2, z=axis.a3,
+                                         degree=acceptance_degree, out=detector)
+                # 4a. d^l_(m nu)(theta)
+                wigner_d_into(degree=source_degree, max_out=acceptance_degree,
+                              max_in=azimuthal_degree, cosine=pair.cos_theta,
                               start_norm=start_norm, jmax=jmax, out=wigner)
                 # 5. spline interval, s(r) and the flight phase
-                j, tau = radial_interval(log_r=log_r, radius=radius)
-                scale_and_phase_into(scale_phase=scale_phase, radius_m=radius,
+                spline = radial_interval(log_r=log_r, radius=pair.radius_m)
+                scale_and_phase_into(scale_phase=scale_phase, radius_m=pair.radius_m,
                                      absorption_per_m=absorption_per_m,
                                      speed_m_per_ns=speed_m_per_ns, omega_per_ns=omega_per_ns,
                                      flight=flight)
-                for ell in range(degree + 1):
-                    # 4. rows E^l and the channels S'_(l nu) = sum_m E^l_(nu m) S_(l m)
-                    real_rotation_rows_into(erow=erow, wigner=wigner, ell=ell, max_out=max_out,
-                                            max_m=max_m, cosines=cosines, sines=sines)
-                    keep = min(ell, max_m)
-                    centre = starts[ell] + min(ell, max_m)
+                for ell in range(source_degree + 1):
+                    # 4b. rows E^l and the channels S'_(l nu) = sum_m E^l_(nu m) S_(l m)
+                    real_rotation_rows_into(erow=rotation_rows, wigner=wigner, ell=ell,
+                                            max_out=acceptance_degree, max_m=azimuthal_degree,
+                                            cosines=cosines, sines=sines)
+                    m_kept = min(ell, azimuthal_degree)
+                    centre = starts[ell] + min(ell, azimuthal_degree)
                     for a in range(width):
-                        for w in range(nfreq):
+                        for w in range(n_frequencies):
                             rotated[a, w] = 0.0
-                    for a in range(max_out - min(ell, max_out), max_out + min(ell, max_out) + 1):
-                        for b in range(max_m - keep, max_m + keep + 1):
-                            factor = erow[a, b]
+                    for a in range(acceptance_degree - min(ell, acceptance_degree),
+                                   acceptance_degree + min(ell, acceptance_degree) + 1):
+                        for b in range(azimuthal_degree - m_kept, azimuthal_degree + m_kept + 1):
+                            factor = rotation_rows[a, b]
                             if factor == 0.0:
                                 continue
-                            column = centre + (b - max_m)
-                            for w in range(nfreq):
-                                if second_scale == 0.0:
-                                    value = first_scale * channels[cell, column, w]
-                                else:
-                                    value = (first_scale * channels[cell, column, w]
-                                             - second_scale * second_channels[cell, column, w])
+                            column = centre + (b - azimuthal_degree)
+                            for w in range(n_frequencies):
+                                value = source_channel(channels, second_channels, first_scale,
+                                                       second_scale, cell, column, w)
                                 rotated[a, w] += factor * value
-                    # 5-6. sum over lam of alpha_lam t_(l lam |nu|)(r) Y_(lam nu)
+                    # 6a. sum over lam of alpha_lam t_(l lam |nu|)(r) Y_(lam nu)
                     for a in range(width):
-                        for w in range(nfreq):
-                            channel_sum[a, w, 0] = 0.0
-                            channel_sum[a, w, 1] = 0.0
-                    for p in range(npair):
+                        for w in range(n_frequencies):
+                            channel_sum[a, w, ORDER_1] = 0.0
+                            channel_sum[a, w, ORDER_GE2] = 0.0
+                    for p in range(n_pairs):
                         lam = pair_lambda[p]
                         mu_pair = pair_mu[p]
-                        if mu_pair > min(ell, max_out):
+                        if mu_pair > min(ell, acceptance_degree):
                             continue
                         detector_centre = lam * lam + lam
                         positive = alpha[lam] * detector[detector_centre + mu_pair]
@@ -957,27 +1224,261 @@ def _fused_response(points, receivers, looks, channels, second_channels,
                                     if mu_pair else 0.0)
                         if positive == 0.0 and negative == 0.0:
                             continue
-                        for order in range(1 if ge2_only else 0, 2):
-                            for w in range(nfreq):
-                                c0 = coefficients[j, ell, p, 0, order, w]
-                                c1 = coefficients[j, ell, p, 1, order, w]
-                                c2 = coefficients[j, ell, p, 2, order, w]
-                                c3 = coefficients[j, ell, p, 3, order, w]
-                                radial = ((c0 * tau + c1) * tau + c2) * tau + c3
+                        for order in range(first_order, N_ORDERS):
+                            for w in range(n_frequencies):
+                                radial = radial_table_value(coefficients, spline.interval, ell,
+                                                            p, order, w, spline.offset)
                                 if negative != 0.0:
-                                    channel_sum[max_out - mu_pair, w, order] += negative * radial
+                                    channel_sum[acceptance_degree - mu_pair, w, order] += (
+                                        negative * radial)
                                 if positive != 0.0:
-                                    channel_sum[max_out + mu_pair, w, order] += positive * radial
-                    # 6. contract over nu
+                                    channel_sum[acceptance_degree + mu_pair, w, order] += (
+                                        positive * radial)
+                    # 6b. contract over nu, times s(r) e^(i omega r / v)
                     for a in range(width):
-                        for w in range(nfreq):
+                        for w in range(n_frequencies):
                             value = rotated[a, w]
                             if value == 0.0:
                                 continue
                             phase = scale_phase[w]
-                            for order in range(1 if ge2_only else 0, 2):
-                                result[index, w, order] += value * channel_sum[a, w, order] * phase
+                            for order in range(first_order, N_ORDERS):
+                                result[receiver, w, order] += value * channel_sum[a, w, order] * phase
     return result
+
+
+# ---------------------------------------------------------------------------
+# The arguments of apply: named helpers
+# ---------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class SourceFields:
+    """The packed channels of the source, and of an optional second field, with their weights.
+
+    Attributes
+    ----------
+    channels : (C, kept, W) complex128 array
+        :math:`S_{\\ell m}` of the first field.
+    second_channels : (C, kept, W) complex128 array
+        The second field; the first one again when there is none.
+    first_scale, second_scale : float
+        The source is ``first_scale`` :math:`S_1 -` ``second_scale`` :math:`S_2`.
+    """
+    channels: np.ndarray
+    second_channels: np.ndarray
+    first_scale: float
+    second_scale: float
+
+
+@dataclass(frozen=True)
+class SourceFrameGeometry:
+    """Cells, OM centres and OM axes in the frame of the source.
+
+    Attributes
+    ----------
+    points : (C, 3) array
+        Cell centres, m.
+    receivers : (D, 3) array
+        OM centres, m.
+    looks : (D, 3) array
+        OM axes, unit vectors.
+    """
+    points: np.ndarray
+    receivers: np.ndarray
+    looks: np.ndarray
+
+
+@dataclass(frozen=True)
+class CellWindows:
+    """The cells ``begin[i]:end[i]`` that the OM ``i`` counts light from.
+
+    Attributes
+    ----------
+    begin, end : (D,) int64 arrays
+        First cell and one past the last cell of every OM.
+    """
+    begin: np.ndarray
+    end: np.ndarray
+
+
+def packed_degree_starts(degree: int, azimuthal_degree: int) -> np.ndarray:
+    r"""The first packed channel of every degree, :math:`s_\ell = \sum_{\ell' < \ell} (2\min(\ell', M) + 1)`.
+
+    Parameters
+    ----------
+    degree : int
+        :math:`L_s` of the source.
+    azimuthal_degree : int
+        :math:`M` of the source.
+
+    Returns
+    -------
+    (degree + 2,) int64 array
+        :math:`s_0, \ldots, s_{L_s+1}`; the last one is the number of channels.
+
+    Example
+    -------
+    With :math:`M = 1` the degrees 0, 1, 2 have 1, 3, 3 channels:
+
+    >>> packed_degree_starts(degree=2, azimuthal_degree=1).tolist()
+    [0, 1, 4, 7]
+    """
+    starts = [0]
+    for ell in range(degree + 1):
+        starts.append(starts[-1] + 2 * min(ell, azimuthal_degree) + 1)
+    return np.asarray(starts, np.int64)
+
+
+def source_fields(source: "AxialSource", second_source: "AxialSource | None",
+                  first_scale: float, second_scale: float, n_frequencies: int) -> SourceFields:
+    """The channels of one source, or of two fields of the same cells, with their weights.
+
+    Parameters
+    ----------
+    source : AxialSource
+        The first field.
+    second_source : AxialSource, optional
+        A second field on the same cells, channels and time origin.
+    first_scale, second_scale : float
+        Weights of the two fields; without ``second_source`` they must be 1
+        and 0.
+    n_frequencies : int
+        Number of frequencies :math:`W` of the kernel.
+
+    Returns
+    -------
+    SourceFields
+
+    Raises
+    ------
+    ValueError
+        If the channels are not complex128 ``(cell, channel, frequency)`` with
+        ``n_frequencies`` frequencies, if scales are given without a second
+        source, if the two fields differ in cells, channels or time origin,
+        or if a scale is not finite.
+    """
+    data = np.ascontiguousarray(source.channels)
+    if data.dtype != np.complex128 or data.ndim != 3 or data.shape[2] != n_frequencies:
+        raise ValueError(
+            f"source channels must be complex128 (cell, channel, frequency) with "
+            f"{n_frequencies} frequencies, got dtype {data.dtype} and shape {data.shape}")
+    if second_source is None:
+        if second_scale != 0.0 or first_scale != 1.0:
+            raise ValueError(f"field scales (first {first_scale}, second {second_scale}) "
+                             f"require a second source")
+        second_data = data
+    else:
+        second_data = np.ascontiguousarray(second_source.channels)
+        if (second_data.shape != data.shape
+                or second_source.reference_ns != source.reference_ns
+                or not np.array_equal(second_source.kept, source.kept)
+                or not np.array_equal(second_source.points_m(), source.points_m())):
+            raise ValueError("two source fields must share cells, channels and time origin")
+        if not np.isfinite(first_scale) or not np.isfinite(second_scale):
+            raise ValueError(f"source field scales must be finite, got {first_scale} "
+                             f"and {second_scale}")
+    return SourceFields(channels=data, second_channels=second_data,
+                        first_scale=float(first_scale), second_scale=float(second_scale))
+
+
+def to_source_frame(source: "AxialSource", receivers_m: np.ndarray,
+                    look_directions: np.ndarray) -> SourceFrameGeometry:
+    """Cells, OM centres and OM axes rotated into the frame of the source.
+
+    Parameters
+    ----------
+    source : AxialSource
+        Provides the cells and the frame (centre and axes).
+    receivers_m : (D, 3) array
+        OM centres, m, in the frame of the detector.
+    look_directions : (D, 3) array
+        OM axes, unit vectors, in the frame of the detector.
+
+    Returns
+    -------
+    SourceFrameGeometry
+        C-contiguous arrays; points and centres are measured from the centre
+        of the source, axes are only rotated.
+    """
+    points = np.asarray(source.points_m(), float)
+    centre = np.asarray(source.frame.centre_m, float)
+    return SourceFrameGeometry(
+        points=np.ascontiguousarray(source.frame.rotate(points - centre)),
+        receivers=np.ascontiguousarray(source.frame.rotate(receivers_m - centre)),
+        looks=np.ascontiguousarray(source.frame.rotate(look_directions)))
+
+
+def cell_windows(cell_begin: ArrayLike | None, cell_end: ArrayLike | None, n_receivers: int,
+                 n_cells: int) -> CellWindows:
+    """The window of cells of every OM; all cells by default.
+
+    Parameters
+    ----------
+    cell_begin, cell_end : (D,) int arrays, optional
+        Window of cells ``begin[i]:end[i]`` of the OM ``i``; both or neither.
+    n_receivers : int
+        :math:`D`.
+    n_cells : int
+        :math:`C`, the number of cells of the source.
+
+    Returns
+    -------
+    CellWindows
+
+    Raises
+    ------
+    ValueError
+        If only one of the two is given, if the shapes are not
+        ``(n_receivers,)``, or if a window is not inside ``0 <= begin <= end <= n_cells``.
+
+    Example
+    -------
+    >>> windows = cell_windows(None, None, n_receivers=2, n_cells=5)
+    >>> windows.begin.tolist(), windows.end.tolist()
+    ([0, 0], [5, 5])
+    """
+    if (cell_begin is None) != (cell_end is None):
+        raise ValueError("cell_begin and cell_end must be provided together")
+    if cell_begin is None:
+        return CellWindows(begin=np.zeros(n_receivers, dtype=np.int64),
+                           end=np.full(n_receivers, n_cells, dtype=np.int64))
+    begin = np.ascontiguousarray(cell_begin, dtype=np.int64)
+    end = np.ascontiguousarray(cell_end, dtype=np.int64)
+    if begin.shape != (n_receivers,) or end.shape != (n_receivers,):
+        raise ValueError(f"cell windows must contain one pair per receiver ({n_receivers}), "
+                         f"got shapes {begin.shape} and {end.shape}")
+    if np.any(begin < 0) or np.any(end < begin) or np.any(end > n_cells):
+        raise ValueError(f"source-cell windows must satisfy 0 <= begin <= end <= {n_cells}")
+    return CellWindows(begin=begin, end=end)
+
+
+def with_time_origin(result: np.ndarray, omega_per_ns: np.ndarray, reference_ns: float) -> np.ndarray:
+    r"""Move the response to the time origin of the source, :math:`e^{i\omega t_{ref}}`, and put frequency first.
+
+    Parameters
+    ----------
+    result : (D, W, 2) complex array
+        Output of the fused kernel.
+    omega_per_ns : (W,) array
+        :math:`\omega`, rad/ns.
+    reference_ns : float
+        :math:`t_{ref}`, ns, the time origin of the source.
+
+    Returns
+    -------
+    (W, D, 2) complex array
+        ``result`` transposed, times :math:`e^{i\omega t_{ref}}`.
+
+    Example
+    -------
+    A quarter period of delay, :math:`\omega t_{ref} = \pi/2`, turns 1 into
+    :math:`i`:
+
+    >>> out = with_time_origin(np.ones((1, 1, 2), complex), np.array([np.pi / 2]), 1.0)
+    >>> out.shape, out[0, 0].round(12).tolist()
+    ((1, 1, 2), [1j, 1j])
+    """
+    carrier = np.exp(1j * omega_per_ns * reference_ns)
+    return np.transpose(result, (1, 0, 2)) * carrier[:, None, None]
 
 
 # ---------------------------------------------------------------------------
@@ -1030,6 +1531,12 @@ class PreparedDirectionalKernel:
                    frequency_indices: ArrayLike | None = None) -> "PreparedDirectionalKernel":
         r"""The spline of :meth:`lighthit.directional.DirectionalCache.coefficients_at`, per interval (step 1).
 
+        The table :math:`t_{\ell\lambda|\nu|}(r)` is divided by :math:`s(r)`
+        (:func:`lighthit.directional.reference_amplitude`) and, for a table
+        with ``radial_phase = "flight"``, by :math:`e^{i\omega r/v}`; a cubic
+        spline in :math:`\ln r` of the result gives the coefficients
+        :math:`c^{(p)}` of :func:`radial_table_value`.
+
         Parameters
         ----------
         cache : DirectionalCache
@@ -1059,28 +1566,16 @@ class PreparedDirectionalKernel:
         """
         degree = cache.degree if degree is None else int(degree)
         if not 0 <= degree <= cache.degree:
-            raise ValueError("degree must be an integer within the cache")
-        axis = np.asarray(cache.grid.omega_per_ns, float)
-        if frequency_indices is None:
-            index = np.arange(len(axis))
-        else:
-            index = np.asarray(frequency_indices)
-            if index.ndim != 1 or not len(index) or index.dtype.kind not in "iu":
-                raise ValueError("frequency_indices must be a nonempty integer vector")
-            if np.any(index < 0) or np.any(index >= len(axis)):
-                raise ValueError("frequency index out of range")
-        omega = axis[index].copy()
-        radii = np.asarray(cache.grid.radii_m, float)
-        scale = reference_amplitude(radii, cache.medium.absorption_per_m)
-        if np.any(scale == 0) or not np.isfinite(scale).all():
-            raise ValueError("Radial scale underflow/nonfinite")
-        values = cache.coefficients[index][:, :, :degree + 1] / scale[None, :, None, None, None]
+            raise ValueError(f"degree must be an integer in 0..{cache.degree} (the cache), "
+                             f"got {degree}")
         phase = cache.radial_phase
         if phase not in ("none", "flight"):
-            raise ValueError("Unknown radial_phase")
-        if phase == "flight":
-            values = values * flight_phase(omega, radii, cache.medium.speed_m_per_ns,
-                                           inverse=True)[:, :, None, None, None]
+            raise ValueError(f"radial_phase must be 'none' or 'flight', got {phase!r}")
+        omega_grid_per_ns = np.asarray(cache.grid.omega_per_ns, float)
+        frequency_index = _frequency_selection(omega_grid_per_ns, frequency_indices)
+        omega = omega_grid_per_ns[frequency_index].copy()
+        radii = np.asarray(cache.grid.radii_m, float)
+        values = _scaled_table_values(cache, frequency_index, omega, radii, degree)
         spline = CubicSpline(np.log(radii), values, axis=1)
         # spline.c: (power, interval, frequency, degree, pair, order)
         coefficients = np.ascontiguousarray(np.transpose(spline.c, (1, 3, 4, 0, 5, 2)))
@@ -1090,6 +1585,93 @@ class PreparedDirectionalKernel:
                    omega_per_ns=omega, log_r=np.log(radii), coefficients=coefficients,
                    absorption_per_m=cache.medium.absorption_per_m,
                    speed_m_per_ns=cache.medium.speed_m_per_ns, radial_phase=phase)
+
+    def check_arguments(self, source: "AxialSource", source_omega_per_ns: ArrayLike,
+                        receiver_block: int) -> np.ndarray:
+        """Refuse a source or a block size that does not fit the kernel.
+
+        Parameters
+        ----------
+        source : AxialSource
+            Its degree must be at least :attr:`degree`.
+        source_omega_per_ns : (W,) array
+            Must equal :attr:`omega_per_ns`.
+        receiver_block : int
+            OMs per parallel task, a positive integer.
+
+        Returns
+        -------
+        (W,) array
+            The frequencies of the source, rad/ns.
+
+        Raises
+        ------
+        ValueError
+            If a condition above fails.
+        """
+        omega = np.asarray(source_omega_per_ns, float)
+        if omega.shape != self.omega_per_ns.shape or not np.array_equal(omega, self.omega_per_ns):
+            raise ValueError(
+                f"source and kernel frequency grids differ: "
+                f"{np.array2string(omega, threshold=6)} against "
+                f"{np.array2string(self.omega_per_ns, threshold=6)} rad/ns")
+        if self.degree > source.degree:
+            raise ValueError(f"source degree {source.degree} is below the kernel degree "
+                             f"{self.degree}")
+        if not isinstance(receiver_block, (int, np.integer)) or receiver_block < 1:
+            raise ValueError(f"receiver_block must be a positive integer, got {receiver_block!r}")
+        return omega
+
+    def acceptance_weights(self, alpha: ArrayLike) -> np.ndarray:
+        r"""The weights :math:`\alpha_\lambda` of degrees :math:`0..L_A`, as a contiguous array.
+
+        Parameters
+        ----------
+        alpha : array
+            :math:`\alpha_\lambda`, sr, at least :math:`L_A + 1` of them.
+
+        Returns
+        -------
+        (L_A + 1,) array
+
+        Raises
+        ------
+        ValueError
+            If fewer than :math:`L_A + 1` weights are given.
+        """
+        alpha = np.asarray(alpha, float)
+        if len(alpha) < self.acceptance_degree + 1:
+            raise ValueError(f"alpha must cover the acceptance degree {self.acceptance_degree} "
+                             f"of the cache, got {len(alpha)} weights")
+        return np.ascontiguousarray(alpha[:self.acceptance_degree + 1])
+
+    def check_radii(self, geometry: SourceFrameGeometry, windows: CellWindows) -> None:
+        """Refuse a pair whose distance lies outside the radial grid of the table (no extrapolation).
+
+        Parameters
+        ----------
+        geometry : SourceFrameGeometry
+            Cells and OMs in the source frame.
+        windows : CellWindows
+            The cells of every OM.
+
+        Raises
+        ------
+        ValueError
+            If a distance between an OM and a cell of its window is below the
+            first or above the last radius of the grid.
+        """
+        radial_low = np.exp(self.log_r[0])
+        radial_high = np.exp(self.log_r[-1])
+        for index, receiver in enumerate(geometry.receivers):
+            subset = geometry.points[windows.begin[index]:windows.end[index]]
+            if not len(subset):
+                continue
+            radius = np.linalg.norm(subset - receiver, axis=1)
+            if np.any(radius < radial_low) or np.any(radius > radial_high):
+                raise ValueError(
+                    f"source-receiver distances {radius.min():.3g}-{radius.max():.3g} m "
+                    f"are outside the table {radial_low:.3g}-{radial_high:.3g} m")
 
     def apply(self, source: "AxialSource", receivers_m: ArrayLike, look_directions: ArrayLike,
               alpha: ArrayLike, *, source_omega_per_ns: ArrayLike,
@@ -1131,8 +1713,9 @@ class PreparedDirectionalKernel:
         Returns
         -------
         (W, D, 2) complex array
-            Both scattered orders, photons per m\ :sup:`2` of effective
-            area.
+            Photons per m\ :sup:`2` of effective area. The last axis is the
+            scattering order: ``[..., 0]`` is order 1 (:data:`ORDER_1`),
+            ``[..., 1]`` is order :math:`\ge 2` (:data:`ORDER_GE2`).
 
         Example
         -------
@@ -1166,96 +1749,85 @@ class PreparedDirectionalKernel:
         >>> bool(np.allclose(response[0, 0], cache.coefficients_at([5.0])[0, 0, 0, 0], rtol=1e-12))
         True
         """
-        axis = np.asarray(source_omega_per_ns, float)
-        if axis.shape != self.omega_per_ns.shape or not np.array_equal(axis, self.omega_per_ns):
-            raise ValueError("Source and kernel frequency grids differ")
-        if self.degree > source.degree:
-            raise ValueError("Source degree is insufficient")
-        if not isinstance(receiver_block, (int, np.integer)) or receiver_block < 1:
-            raise ValueError("receiver_block must be a positive integer")
-        receivers = np.atleast_2d(np.asarray(receivers_m, float))
-        looks = np.atleast_2d(np.asarray(look_directions, float))
-        if receivers.ndim != 2 or receivers.shape[1] != 3 or not len(receivers):
-            raise ValueError("receivers must be a nonempty (D,3) array")
-        if looks.shape != receivers.shape:
-            raise ValueError("look_directions must match receivers")
-        if not np.allclose(np.linalg.norm(looks, axis=1), 1.0, rtol=0, atol=UNIT_TOLERANCE):
-            raise ValueError("look_directions must be unit vectors")
-        alpha = np.asarray(alpha, float)
-        if len(alpha) < self.acceptance_degree + 1:
-            raise ValueError("alpha must cover the acceptance degree of the cache")
-        alpha = np.ascontiguousarray(alpha[:self.acceptance_degree + 1])
-        max_m = min(int(source.azimuthal_degree), self.degree)
-
-        # first channel of every degree in the packed channels of the source
-        starts = [0]
-        for ell in range(source.degree + 1):
-            starts.append(starts[-1] + 2 * min(ell, source.azimuthal_degree) + 1)
-        starts = np.asarray(starts, np.int64)
-        data = np.ascontiguousarray(source.channels)
-        if data.dtype != np.complex128 or data.ndim != 3 or data.shape[2] != len(axis):
-            raise ValueError("Expected complex128 (cell,channel,frequency) source")
-        if second_source is None:
-            second_data = data
-            if second_scale != 0.0 or first_scale != 1.0:
-                raise ValueError("field scales require a second source")
-        else:
-            second_data = np.ascontiguousarray(second_source.channels)
-            if (second_data.shape != data.shape
-                    or second_source.reference_ns != source.reference_ns
-                    or not np.array_equal(second_source.kept, source.kept)
-                    or not np.array_equal(second_source.points_m(), source.points_m())):
-                raise ValueError("two source fields must share cells, channels and time origin")
-            if not np.isfinite(first_scale) or not np.isfinite(second_scale):
-                raise ValueError("source field scales must be finite")
-
-        # cells, OMs and axes in the source frame
-        points = np.asarray(source.points_m(), float)
-        centre = np.asarray(source.frame.centre_m, float)
-        local_points = np.ascontiguousarray(source.frame.rotate(points - centre))
-        local_receivers = np.ascontiguousarray(source.frame.rotate(receivers - centre))
-        local_looks = np.ascontiguousarray(source.frame.rotate(looks))
-
-        if (cell_begin is None) != (cell_end is None):
-            raise ValueError("cell_begin and cell_end must be provided together")
-        if cell_begin is None:
-            begin = np.zeros(len(receivers), dtype=np.int64)
-            end = np.full(len(receivers), len(local_points), dtype=np.int64)
-        else:
-            begin = np.ascontiguousarray(cell_begin, dtype=np.int64)
-            end = np.ascontiguousarray(cell_end, dtype=np.int64)
-            if begin.shape != (len(receivers),) or end.shape != (len(receivers),):
-                raise ValueError("cell windows must contain one pair per receiver")
-            if np.any(begin < 0) or np.any(end < begin) or np.any(end > len(local_points)):
-                raise ValueError("invalid source-cell window")
-
-        # no extrapolation of the spline
-        radial_low = np.exp(self.log_r[0])
-        radial_high = np.exp(self.log_r[-1])
-        for index, receiver in enumerate(local_receivers):
-            subset = local_points[begin[index]:end[index]]
-            if not len(subset):
-                continue
-            radius = np.linalg.norm(subset - receiver, axis=1)
-            if np.any(radius < radial_low) or np.any(radius > radial_high):
-                raise ValueError("Source/receiver distances outside the cache")
-
-        jmax = max(max_m, self.acceptance_degree)
-        common = dict(points=local_points, receivers=local_receivers, looks=local_looks,
-                      channels=data, second_channels=second_data,
-                      first_scale=float(first_scale), second_scale=float(second_scale),
-                      starts=starts, degree=int(self.degree),
-                      max_out=int(self.acceptance_degree), alpha=alpha,
+        # arguments that fit the kernel
+        omega = self.check_arguments(source, source_omega_per_ns, receiver_block)
+        receivers, looks = _check_receivers(receivers_m, look_directions)
+        alpha = self.acceptance_weights(alpha)
+        azimuthal_degree = min(int(source.azimuthal_degree), self.degree)
+        starts = packed_degree_starts(degree=source.degree,
+                                      azimuthal_degree=source.azimuthal_degree)
+        fields = source_fields(source, second_source, first_scale, second_scale,
+                               n_frequencies=len(omega))
+        # cells, OMs and axes in the source frame, and the cells of every OM
+        geometry = to_source_frame(source, receivers, looks)
+        windows = cell_windows(cell_begin, cell_end, n_receivers=len(receivers),
+                               n_cells=len(geometry.points))
+        self.check_radii(geometry, windows)
+        # steps 2-6 in the fused kernel
+        jmax = max(azimuthal_degree, self.acceptance_degree)
+        common = dict(points=geometry.points, receivers=geometry.receivers, looks=geometry.looks,
+                      channels=fields.channels, second_channels=fields.second_channels,
+                      first_scale=fields.first_scale, second_scale=fields.second_scale,
+                      starts=starts, source_degree=int(self.degree),
+                      acceptance_degree=int(self.acceptance_degree), alpha=alpha,
                       pair_lambda=self.pair_lambda, pair_mu=self.pair_mu, log_r=self.log_r,
                       coefficients=self.coefficients, absorption_per_m=self.absorption_per_m,
                       speed_m_per_ns=self.speed_m_per_ns, omega_per_ns=self.omega_per_ns,
                       flight=self.radial_phase == "flight", start_norm=wigner_start_norms(jmax),
-                      jmax=int(jmax), receiver_block=int(receiver_block), cell_begin=begin,
-                      cell_end=end, ge2_only=bool(ge2_only))
-        if max_m == 0:
+                      jmax=int(jmax), receiver_block=int(receiver_block),
+                      cell_begin=windows.begin, cell_end=windows.end, ge2_only=bool(ge2_only))
+        if azimuthal_degree == 0:
             result = _fused_response_axisymmetric(**common)
         else:
-            result = _fused_response(max_m=int(max_m), **common)
+            result = _fused_response(azimuthal_degree=int(azimuthal_degree), **common)
         # the time origin of the source
-        carrier = np.exp(1j * self.omega_per_ns * source.reference_ns)
-        return np.transpose(result, (1, 0, 2)) * carrier[:, None, None]
+        return with_time_origin(result, self.omega_per_ns, source.reference_ns)
+
+
+def _frequency_selection(omega_grid_per_ns: np.ndarray,
+                         frequency_indices: ArrayLike | None) -> np.ndarray:
+    """Indices of the frequencies of the table kept: all, or the checked ``frequency_indices``."""
+    if frequency_indices is None:
+        return np.arange(len(omega_grid_per_ns))
+    index = np.asarray(frequency_indices)
+    if index.ndim != 1 or not len(index) or index.dtype.kind not in "iu":
+        raise ValueError(f"frequency_indices must be a nonempty integer vector, got "
+                         f"dtype {index.dtype} and shape {index.shape}")
+    if np.any(index < 0) or np.any(index >= len(omega_grid_per_ns)):
+        raise ValueError(f"frequency index out of range 0..{len(omega_grid_per_ns) - 1}")
+    return index
+
+
+def _scaled_table_values(cache: "DirectionalCache", frequency_index: np.ndarray,
+                         omega_per_ns: np.ndarray, radii_m: np.ndarray, degree: int) -> np.ndarray:
+    r"""The table :math:`t` divided by :math:`s(r)`, and by :math:`e^{i\omega r/v}` for a flight-phase table.
+
+    Returns
+    -------
+    array
+        :math:`t\,e^{-i\omega r/v}/s` (or :math:`t/s`) on the radial grid, the
+        axis of the radii being axis 1.
+    """
+    scale = reference_amplitude(radii_m, cache.medium.absorption_per_m)
+    if np.any(scale == 0) or not np.isfinite(scale).all():
+        raise ValueError(
+            f"the radial scale s(r) underflows or is not finite on {radii_m.min():.3g}-"
+            f"{radii_m.max():.3g} m with absorption {cache.medium.absorption_per_m:.3g} 1/m")
+    values = cache.coefficients[frequency_index][:, :, :degree + 1] / scale[None, :, None, None, None]
+    if cache.radial_phase == "flight":
+        values = values * flight_phase(omega_per_ns, radii_m, cache.medium.speed_m_per_ns,
+                                       inverse=True)[:, :, None, None, None]
+    return values
+
+
+def _check_receivers(receivers_m: ArrayLike, look_directions: ArrayLike) -> tuple[np.ndarray, np.ndarray]:
+    """OM centres and axes as ``(D, 3)`` arrays; the axes must be unit vectors."""
+    receivers = np.atleast_2d(np.asarray(receivers_m, float))
+    looks = np.atleast_2d(np.asarray(look_directions, float))
+    if receivers.ndim != 2 or receivers.shape[1] != 3 or not len(receivers):
+        raise ValueError(f"receivers must be a nonempty (D, 3) array, got shape {receivers.shape}")
+    if looks.shape != receivers.shape:
+        raise ValueError(f"look_directions {looks.shape} must match receivers {receivers.shape}")
+    if not np.allclose(np.linalg.norm(looks, axis=1), 1.0, rtol=0, atol=UNIT_TOLERANCE):
+        raise ValueError(f"look_directions must be unit vectors to {UNIT_TOLERANCE}")
+    return receivers, looks

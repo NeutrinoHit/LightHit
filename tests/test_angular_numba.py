@@ -100,3 +100,38 @@ def test_numba_zero_k_particle_number(L, J):
     np.testing.assert_allclose((b + one + multi)[0, 0],
         np.sqrt(2) / (m.absorption_per_m - 1j * omega / m.speed_m_per_ns), rtol=2e-14)
     np.testing.assert_array_equal((b + one + multi)[0, 1:], 0)
+
+
+@pytest.mark.parametrize("k_per_m", [1e-3, 10.0])
+def test_moments_equal_the_quadrature_of_their_definition_on_both_branches(k_per_m):
+    """b_l = int p_l(mu) dmu/(d0 + i k mu) by Gauss-Legendre, for l = 0..3.
+
+    N = 3 puts k = 1e-3 on the backward branch (eta (N + 3) >= 3) and k = 10 on
+    the forward one, so each kernel is checked against an independent integral.
+    The pole of the integrand, mu = i d0/k, lies 0.01 from the real axis at
+    k = 10, so the rule has 4000 nodes.
+    """
+    from lighthit.angular import FORWARD_DECAY_LIMIT, free_recurrence
+
+    N = 3
+    d0 = 0.1 - 0.2j
+    start = free_recurrence(np.array([k_per_m]), d0, N)
+    backward = start.eta[0] * (N + 3) >= FORWARD_DECAY_LIMIT
+    assert backward == (k_per_m < 1.0)
+
+    nodes, weights = np.polynomial.legendre.leggauss(4000)
+    got, _ = free_moments_and_ratios([k_per_m], d0, N, backend="numba")
+    for ell in range(N + 1):
+        orthonormal = np.sqrt((2 * ell + 1) / 2) * np.polynomial.legendre.legval(
+            nodes, [0] * ell + [1])
+        expected = np.sum(weights * orthonormal / (d0 + 1j * k_per_m * nodes))
+        np.testing.assert_allclose(got[0, ell], expected, rtol=1e-9, atol=1e-10 * abs(got[0, 0]))
+
+
+def test_first_moment_closed_form_and_isotropic_limit_of_the_ratio():
+    """b_0 = sqrt(2) arctan(k/d0)/k; for d0 -> infinity R_l -> 0 (the kernel 1/d0 is flat)."""
+    k = np.array([0.3, 3.0])
+    b, _ = free_moments_and_ratios(k, 0.5 + 0j, 4, backend="numba")
+    np.testing.assert_allclose(b[:, 0], np.sqrt(2) * np.arctan(k / 0.5) / k, rtol=1e-14)
+    _, ratio = free_moments_and_ratios(k, 1e6 + 0j, 4, backend="numba")
+    assert np.max(np.abs(ratio)) < 1e-5

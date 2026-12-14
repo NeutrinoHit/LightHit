@@ -149,7 +149,9 @@ flowchart LR
     angular_resolvent_rows[resolvent_rows]
   end
   subgraph _angular_numba [_angular_numba]
-    _angular_numba__nodewise[_nodewise]
+    _angular_numba__forward_recurrence_node[_forward_recurrence_node]
+    _angular_numba__backward_recurrence_node[_backward_recurrence_node]
+    _angular_numba__free_moments_per_node[_free_moments_per_node]
     _angular_numba_free_moments_numba[free_moments_numba]
   end
   subgraph green [green]
@@ -203,7 +205,9 @@ flowchart LR
     readout_readout_diagnostics[readout_diagnostics]
   end
   angular_FreeMoments([angular.FreeMoments])
-  _angular_numba_free_moments_numba --> _angular_numba__nodewise
+  _angular_numba__free_moments_per_node --> _angular_numba__backward_recurrence_node
+  _angular_numba__free_moments_per_node --> _angular_numba__forward_recurrence_node
+  _angular_numba_free_moments_numba --> _angular_numba__free_moments_per_node
   _angular_numba_free_moments_numba --> angular_FreeMoments
   _angular_numba_free_moments_numba --> angular_free_recurrence
   _angular_numba_free_moments_numba --> angular_legendre_norms

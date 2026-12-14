@@ -65,6 +65,45 @@ classDiagram
   }
   DirectionalCache --> CacheGrid
   DirectionalCache --> CouplingTable
+  class PairGeometry {
+    radius_m : float
+    cos_theta : float
+    sin_theta : float
+    cos_phi : float
+    sin_phi : float
+  }
+  class AxisInPairFrame {
+    a1 : float
+    a2 : float
+    a3 : float
+  }
+  class RadialInterval {
+    interval : int
+    offset : float
+  }
+  class LegendreRecurrence {
+    a_lm : float
+    b_lm : float
+  }
+  class RecurrenceTables {
+    recurrence_a : np.ndarray
+    recurrence_b : np.ndarray
+  }
+  class SourceFields {
+    channels : np.ndarray
+    second_channels : np.ndarray
+    first_scale : float
+    second_scale : float
+  }
+  class SourceFrameGeometry {
+    points : np.ndarray
+    receivers : np.ndarray
+    looks : np.ndarray
+  }
+  class CellWindows {
+    begin : np.ndarray
+    end : np.ndarray
+  }
   class PreparedDirectionalKernel {
     degree : int
     acceptance_degree : int
@@ -77,6 +116,9 @@ classDiagram
     speed_m_per_ns : float
     radial_phase : str
     from_cache()
+    check_arguments()
+    acceptance_weights()
+    check_radii()
     apply()
   }
 ```
@@ -131,6 +173,9 @@ flowchart LR
   end
   subgraph _directional_numba [_directional_numba]
     _directional_numba_PreparedDirectionalKernel_from_cache[PreparedDirectionalKernel.from_cache]
+    _directional_numba_PreparedDirectionalKernel_check_arguments[PreparedDirectionalKernel.check_arguments]
+    _directional_numba_PreparedDirectionalKernel_acceptance_weights[PreparedDirectionalKernel.acceptance_weights]
+    _directional_numba_PreparedDirectionalKernel_check_radii[PreparedDirectionalKernel.check_radii]
     _directional_numba_PreparedDirectionalKernel_apply[PreparedDirectionalKernel.apply]
     _directional_numba_parity[parity]
     _directional_numba_wigner_start_norms[wigner_start_norms]
@@ -144,9 +189,20 @@ flowchart LR
     _directional_numba_pair_geometry[pair_geometry]
     _directional_numba_axis_in_pair_frame[axis_in_pair_frame]
     _directional_numba_radial_interval[radial_interval]
+    _directional_numba_radial_table_value[radial_table_value]
     _directional_numba_scale_and_phase_into[scale_and_phase_into]
+    _directional_numba_source_channel[source_channel]
+    _directional_numba_first_order_index[first_order_index]
     _directional_numba__fused_response_axisymmetric[_fused_response_axisymmetric]
     _directional_numba__fused_response[_fused_response]
+    _directional_numba_packed_degree_starts[packed_degree_starts]
+    _directional_numba_source_fields[source_fields]
+    _directional_numba_to_source_frame[to_source_frame]
+    _directional_numba_cell_windows[cell_windows]
+    _directional_numba_with_time_origin[with_time_origin]
+    _directional_numba__frequency_selection[_frequency_selection]
+    _directional_numba__scaled_table_values[_scaled_table_values]
+    _directional_numba__check_receivers[_check_receivers]
   end
   _portable_same_values([_portable.same_values])
   angular_ResolventRows([angular.ResolventRows])
@@ -157,25 +213,42 @@ flowchart LR
   cache_CacheGrid([cache.CacheGrid])
   green_SolverSettings([green.SolverSettings])
   medium_Medium([medium.Medium])
+  _directional_numba_PreparedDirectionalKernel_apply --> _directional_numba_PreparedDirectionalKernel_acceptance_weights
+  _directional_numba_PreparedDirectionalKernel_apply --> _directional_numba_PreparedDirectionalKernel_check_arguments
+  _directional_numba_PreparedDirectionalKernel_apply --> _directional_numba_PreparedDirectionalKernel_check_radii
+  _directional_numba_PreparedDirectionalKernel_apply --> _directional_numba__check_receivers
   _directional_numba_PreparedDirectionalKernel_apply --> _directional_numba__fused_response
   _directional_numba_PreparedDirectionalKernel_apply --> _directional_numba__fused_response_axisymmetric
+  _directional_numba_PreparedDirectionalKernel_apply --> _directional_numba_cell_windows
+  _directional_numba_PreparedDirectionalKernel_apply --> _directional_numba_packed_degree_starts
+  _directional_numba_PreparedDirectionalKernel_apply --> _directional_numba_source_fields
+  _directional_numba_PreparedDirectionalKernel_apply --> _directional_numba_to_source_frame
   _directional_numba_PreparedDirectionalKernel_apply --> _directional_numba_wigner_start_norms
-  _directional_numba_PreparedDirectionalKernel_from_cache --> directional_flight_phase
-  _directional_numba_PreparedDirectionalKernel_from_cache --> directional_reference_amplitude
+  _directional_numba_PreparedDirectionalKernel_apply --> _directional_numba_with_time_origin
+  _directional_numba_PreparedDirectionalKernel_from_cache --> _directional_numba__frequency_selection
+  _directional_numba_PreparedDirectionalKernel_from_cache --> _directional_numba__scaled_table_values
   _directional_numba__fused_response --> _directional_numba_axis_in_pair_frame
+  _directional_numba__fused_response --> _directional_numba_first_order_index
   _directional_numba__fused_response --> _directional_numba_pair_geometry
   _directional_numba__fused_response --> _directional_numba_radial_interval
+  _directional_numba__fused_response --> _directional_numba_radial_table_value
   _directional_numba__fused_response --> _directional_numba_real_harmonics_full_into
   _directional_numba__fused_response --> _directional_numba_real_rotation_rows_into
   _directional_numba__fused_response --> _directional_numba_scale_and_phase_into
+  _directional_numba__fused_response --> _directional_numba_source_channel
   _directional_numba__fused_response --> _directional_numba_wigner_d_into
   _directional_numba__fused_response_axisymmetric --> _directional_numba_axis_in_pair_frame
+  _directional_numba__fused_response_axisymmetric --> _directional_numba_first_order_index
   _directional_numba__fused_response_axisymmetric --> _directional_numba_pair_geometry
   _directional_numba__fused_response_axisymmetric --> _directional_numba_parity
   _directional_numba__fused_response_axisymmetric --> _directional_numba_radial_interval
+  _directional_numba__fused_response_axisymmetric --> _directional_numba_radial_table_value
   _directional_numba__fused_response_axisymmetric --> _directional_numba_real_harmonics_full_into
   _directional_numba__fused_response_axisymmetric --> _directional_numba_scale_and_phase_into
+  _directional_numba__fused_response_axisymmetric --> _directional_numba_source_channel
   _directional_numba__fused_response_axisymmetric --> _directional_numba_wigner_d_into
+  _directional_numba__scaled_table_values --> directional_flight_phase
+  _directional_numba__scaled_table_values --> directional_reference_amplitude
   _directional_numba__start_value --> _directional_numba_parity
   _directional_numba_real_harmonics_full_into --> _directional_numba_real_harmonics_kept_into
   _directional_numba_real_harmonics_kept_into --> _directional_numba_legendre_recurrence_coefficients

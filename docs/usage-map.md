@@ -177,7 +177,7 @@ Grouped by the set of scenarios that executed them.
 
 ### `lighthit._angular_numba`
 
-* **not executed**: `_nodewise` (numba), `free_moments_and_ratios`
+* **not executed**: `_free_moments_per_node` (numba), `free_moments_and_ratios`
 
 ### `lighthit._ballistic_interval_numba`
 
