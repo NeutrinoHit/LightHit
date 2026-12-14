@@ -228,3 +228,84 @@ def test_ray_response_limits():
     separation=ConeSeparation(emitting=np.array([[False],[True],[True]]),delta=np.array([[.5],[0.],[.5]]))
     response=ray_response(separation,glass_distance_m=np.array([10.,10.,10.]),tables=tables,g=.9)
     assert response[0,0]==0. and np.isinf(response[1,0]) and 0.<response[2,0]<np.inf
+
+
+def test_point_om_bound_takes_the_area_once_and_records_it():
+    """A point OM (glass radius 0) takes A_OM, not 4 A_OM, and the record says 1; the bound still exceeds
+    the independent order-1 integral of a point OM."""
+    from lighthit.muon.track_first_bounds import first_scattering_segment_bounds
+    kernel,source=bound_case();receiver=np.array([30.,0.,0.])
+    glass,glass_meta=first_scattering_segment_bounds(kernel,source,receiver)
+    kernel.receiver_contract=lambda:{'radius_m':0.}
+    point,point_meta=first_scattering_segment_bounds(kernel,source,receiver)
+    line,line_meta=infinite_track_first_scattering_bounds(kernel,source,receiver)
+    assert glass_meta['receiver_surface_factor']==4. and point_meta['receiver_surface_factor']==1.
+    assert line_meta['receiver_surface_factor']==1.
+    # the glass is nearer (r_min - a) and takes 4 A_OM
+    assert point[0]<glass[0]
+    # the point bound is the recorded factor times A_OM A_max sum_b N_b R_b
+    from lighthit.prompt import spectral_tables
+    from lighthit.muon.track_first_bounds import (BOUND_ROUNDOFF,acceptance_upper,cone_separation,
+                                                  photons_at_nodes,piece_geometry,ray_response,round_up)
+    tables=spectral_tables(kernel);geometry=piece_geometry(source,receiver)
+    separation=cone_separation(geometry,beta=source.beta,n_phase=tables['phase_index'][None,:],glass_radius_m=0.)
+    response=ray_response(separation,glass_distance_m=geometry.r_min_m,tables=tables,g=.9)
+    photons=photons_at_nodes(source.coefficient0,source.coefficient2,tables)
+    acceptance_max=acceptance_upper(np.asarray(kernel.acceptance()['alpha']))
+    expected=round_up(point_meta['receiver_surface_factor']*1.*acceptance_max*(photons*response).sum(axis=1),
+                      BOUND_ROUNDOFF)
+    np.testing.assert_allclose(point,expected,rtol=1e-15)
+    # the point integral of test_far_segment_charge_bound_exceeds_independent_positive_ray_integral
+    x,w=np.polynomial.legendre.leggauss(16);positions=-400+(x+1)*50;sw=w*50
+    phi=(np.arange(96)+.5)*2*np.pi/96;cone=1/1.34
+    directions=np.column_stack((np.sqrt(1-cone**2)*np.cos(phi),np.sqrt(1-cone**2)*np.sin(phi),np.full(len(phi),cone)))
+    y,v=np.polynomial.legendre.leggauss(128);t=(y+1)/2
+    ell=30*t/(1-t);lw=v/2*30/(1-t)**2
+    result=0.
+    for z,weight in zip(positions,sw):
+        R=np.array([30.,0.,-z]);last=R-directions[:,None,:]*ell[None,:,None]
+        distance=np.linalg.norm(last,axis=2)
+        cosine=np.sum(last*directions[:,None,:],axis=2)/distance
+        phase=(1-.9**2)/(4*np.pi*(1+.9**2-2*.9*cosine)**1.5)
+        integral=.015*np.exp(-.065*(ell[None,:]+distance))*phase/distance**2
+        result+=weight*np.mean(integral@lw)
+    result*=(1-1/1.34**2)/480**2
+    assert 0<result<point[0]
+
+
+def test_ray_response_covers_the_roundoff_of_delta_near_the_cone_crossing():
+    """Just above CONE_CROSSING_RAD the true angle may be smaller than the computed one by the roundoff of
+    delta (5.5 eps pi, DELTA_ROUNDOFF_RAD); the rounded-up response still bounds the response there."""
+    from lighthit.muon.track_first_bounds import (BOUND_ROUNDOFF,CONE_CROSSING_RAD,ConeSeparation,ray_response,
+                                                  round_up)
+    g,mus,mut,r=.9,.015,.065,10.
+    def closed_form(delta):
+        hg=(1-g*g)/(4*np.pi*(1+g*g-2*g*np.cos(delta))**1.5)
+        pencil=mus*hg*np.exp(-mut*r)/(mut*2*np.sin(delta/2)**2*(r*np.sin(delta))**2)
+        angle=mus*np.exp(-mut*r)/r*float(hg_angle_integral_over_sine_upper(delta,g))
+        return min(pencil,angle)
+    tables=dict(mus=np.array([mus]),mut=np.array([mut]))
+    for delta in (2*CONE_CROSSING_RAD,1e-9,1e-6):
+        response=ray_response(ConeSeparation(emitting=np.array([[True]]),delta=np.array([[delta]])),
+                              glass_distance_m=np.array([r]),tables=tables,g=g)[0,0]
+        true_delta=delta-5.5*np.finfo(float).eps*np.pi
+        assert round_up(response,BOUND_ROUNDOFF)>=closed_form(true_delta)
+
+
+def test_finite_ray_bound_without_extinction_is_zero_not_nan():
+    """mu_t = 0 (and so mu_s = 0) gives no order 1: the finite-ray bound is 0, with no 0/0."""
+    import warnings
+    from lighthit.muon.track_first_bounds import ConeSeparation,first_scattering_segment_bounds,ray_response
+    kernel,source=bound_case();sample=kernel.medium.sample
+    def transparent(w):
+        values=sample(w);values['scattering_per_m'][:]=0.;values['absorption_per_m'][:]=0.
+        return values
+    kernel.medium.sample=transparent
+    with warnings.catch_warnings():
+        warnings.simplefilter('error')
+        bound,_=first_scattering_segment_bounds(kernel,source,np.array([30.,0.,0.]))
+    np.testing.assert_array_equal(bound,[0.])
+    # mu_t = 0 alone: the pencil form is no bound, the angular form is
+    response=ray_response(ConeSeparation(emitting=np.array([[True]]),delta=np.array([[.5]])),
+                          glass_distance_m=np.array([10.]),tables=dict(mus=np.array([.01]),mut=np.array([0.])),g=.9)
+    assert 0<response[0,0]<np.inf

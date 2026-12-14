@@ -67,8 +67,8 @@ by `(R + d)/(h - d)` (`d` the largest horizontal offset of an OM from the line,
 height; only OMs inside the resulting height intervals are evaluated. Without
 string identifiers every OM is its own line. A pair is skipped when a bound of
 its charge is below `pair_tolerance_pe = 1e-9` (a strict bound for sharp steps
-and the narrow spread; an estimate for a wide spread, near the edges of the
-cone band); the skipped bounds are summed per OM (`metadata["direct"]["skipped_bound_max_pe"]`). The step
+and for the narrow and the wide spread; the wide spread takes the cone of the
+band nearest to the cap); the skipped bounds are summed per OM (`metadata["direct"]["skipped_bound_max_pe"]`). The step
 range is split in `chunks = 16` fixed parts summed in order, so the result does
 not depend on the number of threads.
 

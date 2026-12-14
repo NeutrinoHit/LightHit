@@ -457,10 +457,9 @@ def test_a_point_inside_a_sphere_gives_that_om_no_light():
 
 
 def test_the_bound_of_a_pair_is_above_its_charge():
-    """Step 8: the bound of a sharp pair is at least its charge, at every angle across the
-    band and at 2-60 m; the bound of a narrow spread (per wavelength, kappa 1e5) too; and
-    the bound of a wide spread (sub-bands, kappa 400) for an OM at the middle of the band
-    (near the band edges it is an estimate, see spread_pair_in_sub_bands)."""
+    """Step 8: the bound of a pair is at least its charge, at every angle across the band and
+    at 2-60 m: sharp, narrow spread (per wavelength, kappa 1e5) and wide spread (sub-bands,
+    kappa 400)."""
     from lighthit._direct_ring_numba import Pair, Piece, Sums, sharp_pair
     from lighthit.direct_ring import ring_numerics
     alphas = np.radians(np.linspace(40.5, 43.0, 11))
@@ -474,7 +473,7 @@ def test_the_bound_of_a_pair_is_above_its_charge():
     theta_max = np.arccos(1.0 / tables.n_phase_max)
     theta_mid = 0.5 * (theta_min + theta_max)
     checked = 0
-    for kappa, ratio in ((0.0, None), (1e5, None), (400.0, theta_mid)):
+    for kappa, ratio in ((0.0, None), (1e5, None), (400.0, None)):
         sigma = float(step_spread_angles(one_step([0, 0, 0], [0, 0, 1], kappa=kappa or None)).sigma_rad[0])
         peak = (cone_numba.spread_peak_density(kappa=kappa, sigma=sigma, theta_mid=theta_mid, peak_margin=1.2)
                 if kappa else 0.0)
@@ -499,6 +498,39 @@ def test_the_bound_of_a_pair_is_above_its_charge():
                 checked += 1
                 assert bound >= charge, (kappa, j, bound / charge)
     assert checked >= 40
+
+
+def test_sub_band_bound_takes_the_band_edge_nearest_to_the_cap():
+    """The wide-spread bound covers a band whose light sits in the sub-band at its edge.
+
+    An OM just outside a band 0.70-0.77 rad: the angle to the middle cone (0.735 rad)
+    gave a bound 10.5 times below this charge; the nearest edge (0.77 rad) bounds it.
+    """
+    from lighthit._ring_light_numba import Pair, Piece
+    kappa, rho, alpha, theta_low, theta_high, light_all = 1e4, 0.02, 0.80, 0.70, 0.77, 3.0
+    nodes, weights = np.polynomial.legendre.leggauss(8)
+    pair = Pair(om=0, r_m=10.0, alpha_rad=alpha, rho_rad=rho, prefactor=1.0)
+    piece = Piece(beta=1.0, theta_min=theta_low, sigma_rad=0.01, kappa=kappa,
+                  peak_density=cone_numba.vmf_normalisation(kappa), w0=2.0, w2=-2.0, t_emit_ns=0.0)
+    p_edge = cone_numba.spread_cone_cap_mean(kappa=kappa, alpha=alpha, theta=theta_high, rho=rho, cap_nodes=nodes,
+                                             cap_weights=weights)
+    charge = np.pi ** 2 * rho ** 2 * p_edge * piece.w0 * light_all
+    bound = cone_numba.sub_band_pair_bound(pair=pair, piece=piece, light_all=light_all, theta_low=theta_low,
+                                           theta_high=theta_high)
+    assert bound >= charge
+
+
+def test_sub_band_bound_covers_a_positive_w2():
+    """A light coefficient w2 > 0 adds w2 L2 <= w2 L0 (L2 has 1/n^2 <= 1 inside), and the bound covers it."""
+    from lighthit._ring_light_numba import Pair, Piece
+    pair = Pair(om=0, r_m=10.0, alpha_rad=0.7, rho_rad=0.02, prefactor=1.0)
+    piece = Piece(beta=1.0, theta_min=0.7, sigma_rad=0.05, kappa=400.0, peak_density=0.5, w0=2.0, w2=1.0,
+                  t_emit_ns=0.0)
+    light0, light2 = 3.0, 3.0 / 1.33 ** 2
+    charge = np.pi ** 2 * 0.02 ** 2 * piece.peak_density * (piece.w0 * light0 + piece.w2 * light2)
+    bound = cone_numba.sub_band_pair_bound(pair=pair, piece=piece, light_all=light0, theta_low=0.68,
+                                           theta_high=0.72)
+    assert bound >= charge
 
 
 def test_reach_of_a_spread_step():

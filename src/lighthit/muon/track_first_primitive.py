@@ -68,12 +68,13 @@ Method
    :math:`b_{km}`. For :math:`v` above every group speed :math:`c/n_g` no
    photon arrives before :math:`\tau = 0`: the arrival time at the OM centre
    :math:`-u/v + \sqrt{\rho^2 + u^2}\,n_g/c` has the minimum
-   :math:`\rho\sqrt{n_g^2/c^2 - 1/v^2} > 0`. So :math:`\tau_0 \le 0` holds
-   the whole CDF. The light is counted at the glass sphere of radius
-   :math:`R`, where the earliest arrival is
-   :math:`\rho\sqrt{n_g^2/c^2 - 1/v^2} - R n_g/c`; it is negative when
-   :math:`\rho` is close to :math:`R`, and the light before
-   :math:`\tau_0` then stays in :math:`q_k - \sum_m b_{km}`, as below.
+   :math:`\rho\sqrt{n_g^2/c^2 - 1/v^2} > 0`. The light is counted at the
+   glass sphere of radius :math:`R`, where the earliest arrival is lower by
+   :math:`R n_g/c`, :math:`\tau_{min} = \rho\sqrt{n_g^2/c^2 - 1/v^2} - R
+   n_g/c` (:func:`earliest_glass_arrival_ns`); it is negative when
+   :math:`\rho` is close to :math:`R`. The builder refuses
+   :math:`\tau_0 > \tau_{min}`: light before :math:`\tau_0` would fall in no
+   bin, and the CDF anchored at :math:`\tau_0` would miss it.
    :math:`v` and :math:`\beta` are separate inputs: :math:`\beta` sets the
    cone through :math:`c_2`, :math:`v` sets the clock; :math:`v = \beta c` for
    a physical muon.
@@ -125,7 +126,7 @@ if TYPE_CHECKING:
     from ..transport import TransportKernel
 
 __all__ = ["RowQuery", "TrackFirstPrimitive", "RowParameters", "CellIntegrals", "RoundoffClip", "cell_element",
-           "build_track_first_rows", "check_row_parameters", "check_row_grid", "kernel_at_row", "check_workers",
+           "build_track_first_rows", "check_row_parameters", "check_row_grid", "earliest_glass_arrival_ns", "kernel_at_row", "check_workers",
            "prepare_shared_tables", "cell_integrals", "clip_negative_roundoff", "row_metadata", "unit_looks",
            "NEGATIVE_ROUNDOFF_ULPS", "WINDOW_CHARGE_RTOL", "WINDOW_CHARGE_ATOL_PE", "UNIT_LOOK_RTOL",
            "UNIT_LOOK_ATOL"]
@@ -549,6 +550,53 @@ def check_row_grid(kernel: TransportKernel, *, u_edges_m: np.ndarray, tau_edges_
         raise ValueError("emission speed must exceed every photon group velocity")
 
 
+def earliest_glass_arrival_ns(kernel: TransportKernel, *, rho_m: float, speed_m_per_ns: float) -> float:
+    r"""A lower bound of the arrival time at the glass of any light of the row, :math:`\tau_{min}`, ns (step 1).
+
+    The emitter at :math:`u` reaches the glass sphere of radius :math:`R`
+    no earlier than :math:`-u/v + (\sqrt{\rho^2 + u^2} - R)\,n_g/c`; its
+    minimum over :math:`u` is
+
+    .. math::
+        f(n_g) = \rho\sqrt{n_g^2/c^2 - 1/v^2} - R\,n_g/c ,
+
+    for :math:`v > c/n_g`. :math:`f` is concave in :math:`n_g`
+    (:math:`d^2\sqrt{n_g^2/c^2 - 1/v^2}/dn_g^2 < 0`), so its smallest
+    value over the group indices of the medium is at the smallest or the
+    largest one.
+
+    Parameters
+    ----------
+    kernel : lighthit.transport.TransportKernel
+        Its medium gives the group indices, its receiver contract :math:`R`.
+    rho_m : float
+        :math:`\rho`, m.
+    speed_m_per_ns : float
+        :math:`v`, above every group speed, m/ns.
+
+    Returns
+    -------
+    float
+        :math:`\tau_{min}`, ns.
+
+    Example
+    -------
+    At :math:`\rho = R` the glass front comes before :math:`\tau = 0`:
+
+    >>> from lighthit.examples.glass_tables import example_glass_kernel
+    >>> kernel = example_glass_kernel([[3.2, 0.0, 0.0]])
+    >>> radius_m = kernel.receiver_contract()["radius_m"]
+    >>> bool(earliest_glass_arrival_ns(kernel, rho_m=radius_m, speed_m_per_ns=C_VACUUM_M_PER_NS) < 0)
+    True
+    """
+    group_index = np.asarray(kernel.medium.group_index, float)
+    radius_m = float(kernel.receiver_contract()["radius_m"])
+    ends = np.array([group_index.min(), group_index.max()])
+    fronts = (rho_m * np.sqrt((ends / C_VACUUM_M_PER_NS) ** 2 - 1 / speed_m_per_ns ** 2)
+              - radius_m * ends / C_VACUUM_M_PER_NS)
+    return float(fronts.min())
+
+
 def kernel_at_row(kernel: TransportKernel, *, rho_m: float, orientations: np.ndarray, tau_edges_ns: np.ndarray,
                   spectral_order: int) -> TransportKernel:
     r"""A copy of ``kernel`` with the OMs at :math:`(\rho, 0, 0)` looking along ``orientations`` (step 1).
@@ -802,7 +850,9 @@ def build_track_first_rows(kernel: TransportKernel, *, rho_m: float, orientation
     u_edges_m : (K + 1,) array
         :math:`u_k`, m.
     tau_edges_ns : (M + 1,) array
-        :math:`\tau_m` with :math:`\tau_0 \le 0`, ns.
+        :math:`\tau_m` with :math:`\tau_0 \le 0` and :math:`\tau_0` at or
+        before the earliest arrival at the glass
+        (:func:`earliest_glass_arrival_ns`), ns.
     spectral_order : int
         :math:`p` of :func:`lighthit.muon.optics_contract.primary_spectral_quadrature`.
     prompt_config : lighthit.prompt.PromptConfig, optional
@@ -855,6 +905,10 @@ def build_track_first_rows(kernel: TransportKernel, *, rho_m: float, orientation
                                       orientations=orientations)
     u_edges_m, tau_edges_ns = np.asarray(u_edges_m, float), np.asarray(tau_edges_ns, float)
     check_row_grid(kernel, u_edges_m=u_edges_m, tau_edges_ns=tau_edges_ns, speed_m_per_ns=parameters.speed_m_per_ns)
+    # no light reaches the glass before tau_0
+    if tau_edges_ns[0] > earliest_glass_arrival_ns(kernel, rho_m=parameters.rho_m,
+                                                   speed_m_per_ns=parameters.speed_m_per_ns):
+        raise ValueError("builder needs tau start at or before the earliest arrival at the glass")
     # 1. OMs at (rho, 0, 0) with the looks, the primary spectral rule, bins tau_m
     local = kernel_at_row(kernel, rho_m=parameters.rho_m, orientations=parameters.orientations,
                           tau_edges_ns=tau_edges_ns, spectral_order=spectral_order)

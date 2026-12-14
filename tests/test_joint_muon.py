@@ -131,6 +131,17 @@ def test_primary_and_secondary_frequency_grids_cannot_silently_mix(composed_case
     assert not calls['primary'] and not calls['secondary']
 
 
+def test_the_kernel_frequency_grid_starts_at_zero_where_the_spectrum_is_the_charge(composed_case):
+    """Q>=2 is read as the first row of the spectrum (and the skip plan reads index 0); KernelConfig
+    guarantees omega_0 = 0, also when the grid is replaced."""
+    from dataclasses import replace
+    kernel = composed_case[0]
+    assert kernel.config.omega_per_ns[0] == 0
+    shifted = kernel.config.omega_per_ns + .05
+    with pytest.raises(ValueError, match='increase from zero'):
+        replace(kernel.config, omega_per_ns=shifted, readout_omega_per_ns=shifted)
+
+
 def test_threshold_is_applied_after_primary_and_all_secondary_charges(composed_case):
     kernel, source, preview, stores, origins, q0, b0, calls = composed_case
     response = joint_muon.transport_joint_muon(kernel, source, {}, preview=preview, **stores)

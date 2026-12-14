@@ -737,7 +737,7 @@ def _error(parts: Sequence[RowPart], basis: np.ndarray | None, rank: int | None,
             block_constraints = _constraints_of_block(constraints, block)
             scale = block_constraints["scale"][:, None]
             normalized_rows = rows[block] / scale
-            coefficients = normalized_rows if projection is None else normalized_rows @ projection
+            coefficients = normalized_rows if projection is None else normalized_rows @ projection.conj()
             restored = _decode(dict(block_constraints, coef=coefficients.astype(storage_dtype)), projection)
             worst = max(worst, float(np.max(np.abs(restored - rows[block]) / scale)))
     return worst
@@ -749,7 +749,9 @@ def _pod_basis(parts: Sequence[RowPart]) -> PodBasis:
     The right singular vectors of the stacked matrix :math:`X = [x/s]`
     follow from its triangular factor, :math:`X = QR`, :math:`R = U \\Sigma V^T`.
     Blocks of rows are reduced to their :math:`R` first, so the stack never
-    exceeds a few blocks of memory.
+    exceeds a few blocks of memory. The basis is stored as :math:`(V^H)^T`:
+    a row is coded as :math:`c = x\,\overline{B} = x V` and decoded as
+    :math:`c\,B^T = x V V^H`, which for complex rows needs the conjugate.
     """
     factors = []
     for constraints, rows in parts:
@@ -787,12 +789,15 @@ def _pod_choice(parts: Sequence[RowPart], tolerance: float,
 
     Returns ``None`` when POD would not store fewer bytes per row than the
     row-scaled single precision form, and that form meets the tolerance.
-    Raises ``ValueError`` if no precision reaches the tolerance.
+    Raises ``ValueError`` if no precision reaches the tolerance. The double
+    precision of complex rows is ``complex128``: ``float64`` would drop the
+    imaginary part of the coefficients.
     """
     single = _single_precision_dtype(parts[0].rows)
+    double = np.complex128 if np.iscomplexobj(parts[0].rows) else np.float64
     pod = _pod_basis(parts)
     row_length = pod.basis.shape[0]
-    for dtype in (single, np.float64):
+    for dtype in (single, double):
         rank = _pod_rank(parts, pod.basis, tolerance, dtype=dtype)
         if rank is None:
             continue
@@ -871,7 +876,9 @@ def encode(arrays: Sequence[np.ndarray], axis: int, codec: str,
     factors = []
     for constraints, rows in parts:
         normalized_rows = rows / constraints["scale"][:, None]
-        coefficients = normalized_rows if basis is None else normalized_rows @ basis
+        # c = x conj(B) = x V for the stored basis B = (V^H)^T; decoding c B^T = x V V^H projects
+        # onto the rows (for complex rows V^H is not V^T, so the conjugate is needed)
+        coefficients = normalized_rows if basis is None else normalized_rows @ basis.conj()
         factors.append(dict(constraints, coef=coefficients.astype(dtype or _single_precision_dtype(rows))))
     return EncodedRows(metadata, basis, factors)
 
