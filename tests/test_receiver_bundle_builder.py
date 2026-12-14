@@ -211,3 +211,23 @@ def test_real_bootstrap_needs_no_preexisting_cache(model_path,tmp_path):
     np.testing.assert_array_equal(np.load(root/'.prepare/primary-radii.npy')[:308],np.load(root/'.prepare/radii.npy'))
     assert json.loads((root/'.prepare/fold-template.json').read_text())['band_fold']['bands']==[10,16,21]
     assert not (root/'bundle.json').exists()
+
+
+def test_primary_grid_extends_the_ordinary_grid_to_the_farthest_atlas_point(model_path, tmp_path):
+    root = tmp_path / 'new'
+    stage = bundle.preparation(model_path, root, 1)[0]
+    stage.action()
+    ordinary = np.load(root / '.prepare/radii.npy')
+    primary = np.load(root / '.prepare/primary-radii.npy')
+    rho_max = bundle.PRIMARY_RADII[-1]
+    assert np.array_equal(primary[:len(ordinary)], ordinary)
+    assert primary[-1] == pytest.approx(np.hypot(rho_max, rho_max * bundle.PRIMARY_AXIAL_HALF_WIDTH))
+    assert len(primary) == len(ordinary) + bundle.PRIMARY_EXTENSION_INTERVALS
+
+
+def test_the_recipe_refuses_a_glass_radius_beyond_the_near_grid(tmp_path):
+    m = example_model()
+    path = tmp_path / 'large.npz'
+    replace(m, detector=replace(m.detector, receiver_surface=SphereSurface(3.5))).save(path)
+    with pytest.raises(ValueError, match='below 3 m'):
+        bundle._check_model(path)
