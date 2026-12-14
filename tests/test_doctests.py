@@ -19,7 +19,7 @@ MODULES = ["constants", "_version", "_memory", "_portable", "medium", "model", "
            "spectral_hybrid", "spectral_bands", "near_field", "providers", "shower.ge2", "shower.api", "figures.shower_ge2",
            "_receiver_first_numba", "receiver_first", "receiver_first_fold", "receiver_adjoint",
            "receiver_vertex", "receiver_data", "_table_checkpoint", "figures.receiver_first",
-           "direct_ring", "_direct_ring_numba", "_ring_light_numba", "_ring_strings_numba",
+           "direct_ring", "streamed", "_direct_ring_numba", "_ring_light_numba", "_ring_strings_numba",
            "_spread_cone_numba",
            "receiver_bank", "muon._surface_preview", "muon._surface_preview_mc", "muon._preview_positivity",
            "ballistic", "ballistic_fast", "prompt_reference", "validation.cells", "validation.beam_rte",
