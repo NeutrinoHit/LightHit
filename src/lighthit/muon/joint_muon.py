@@ -35,7 +35,8 @@ symbol                     code                        meaning, unit
 
 The all-time charge of orders :math:`\ge 2` is the spectrum at zero frequency,
 :math:`Q_{\ge 2,d} = S_d(\omega = 0)`; this needs ``omega_per_ns[0] = 0``,
-which the frequency grids of the RTE tables satisfy.
+which the frequency grids of the RTE tables satisfy. The route refuses
+another grid (:func:`_require_zero_frequency`).
 
 Method
 ------
@@ -62,11 +63,16 @@ Method
    Elements represented by the prepared band fold share another. Each queue
    is flushed when its point count reaches the batch target, and both are
    drained after the last packet.
-5. **OM clock and sum.** For orders :math:`\ge 2`, invert
-   :math:`S_d(\omega)e^{-i\omega t_d}` on the relative bin edges. Add primary
-   and secondary charge and bins by scattering order.
+5. **OM clock and sum.** (5a) For the secondaries of orders :math:`\ge 2`,
+   invert :math:`S_d(\omega)e^{-i\omega t_d}` on the relative bin edges.
+   (5b) Add primary and secondary charge and bins by scattering order.
 6. **Unselected OMs.** They carry the directional scattered-charge estimates
-   of the preview. The active mask applies the threshold to the event sum.
+   of the preview. The active mask applies the threshold to the event sum of
+   the OMs evaluated in detail,
+   :math:`\mathrm{active}_d = \mathrm{evaluated}_d \wedge
+   (\sum_j Q_{j,d} + Q_{\mathrm{extra},d} \ge \mathrm{threshold})`. A
+   preview-only OM is never active: its charge is an estimate, and the
+   estimate is not allowed to switch an OM on.
 
 The source binning and finite RTE pack set the resolution of the scattered
 light. See docs/muon-route.md and docs/muon-secondaries.md.
@@ -94,12 +100,14 @@ if TYPE_CHECKING:
     from ..band_fold import BandFold
     from ..ge2_kernel_store import Ge2KernelStore
     from ..prompt import PromptConfig
+    from ..g4_source import LightElements
     from ..sources import SpectralLightElements
     from ..transport import HybridTransportResponse, TransportKernel
     from .adaptive_screen import AdaptiveScreenConfig
     from .joint_source import JointSource
     from .muon_packets import SourcePacket
     from .preview import Preview
+    from .secondary_first import SecondaryFirst
     from .track_first_atlas import TrackFirstAtlasStore
     from .track_ge2_atlas import DiskTrackGe2Atlas
 
@@ -116,6 +124,19 @@ CENTROID_PAIR_BLOCK = 128
 
 A performance setting: the block keeps per-packet float64 sums. Measured time
 not recorded (open).
+"""
+
+FOLD_OMEGA_ATOL_PER_NS = 1e-12
+"""Absolute tolerance of the frequency grid of a prepared fold, rad/ns.
+
+It only absorbs the float64 round-off of values written to and read from the
+fold file; a grid that differs by more is another grid.
+"""
+
+FOLD_RESIDUAL_RTOL = 1e-9
+"""Relative tolerance of the design residual of a prepared fold.
+
+Same purpose as :data:`FOLD_OMEGA_ATOL_PER_NS`: round-off of the stored value.
 """
 
 PREDICTION_DENOMINATOR_FLOOR = 1e-300
@@ -338,6 +359,26 @@ def _above_cherenkov_threshold(beta: np.ndarray, phase_index: np.ndarray | float
     return np.asarray(beta) * np.asarray(phase_index) > 1
 
 
+def _require_zero_frequency(kernel: TransportKernel) -> None:
+    r"""Refuse a frequency grid whose first node is not zero.
+
+    The all-time charge of orders :math:`\ge 2` is read as
+    :math:`Q_{\ge 2,d} = S_d(\omega = 0)`, the first row of the spectrum.
+
+    Example
+    -------
+    >>> from types import SimpleNamespace
+    >>> grid = SimpleNamespace(config=SimpleNamespace(omega_per_ns=np.array([0., .1])))
+    >>> _require_zero_frequency(grid)
+    >>> _require_zero_frequency(SimpleNamespace(config=SimpleNamespace(omega_per_ns=np.array([.1, .2]))))
+    Traceback (most recent call last):
+    ...
+    ValueError: omega_per_ns[0] must be 0: Q_{>=2} = S(omega = 0)
+    """
+    if kernel.config.omega_per_ns[0] != 0:
+        raise ValueError('omega_per_ns[0] must be 0: Q_{>=2} = S(omega = 0)')
+
+
 # ----------------------------------------------------------------------------
 # The prepared band fold of the secondary point kernels.
 
@@ -373,7 +414,7 @@ def _check_prepared_fold(kernel: TransportKernel, prepared: dict, bundle: dict) 
     if not kernel.bundle_matches(prepared):
         return SecondaryFold(None, 'folded for another receiver boundary')
     if (prepared['omega'].shape != bundle['omega'].shape
-            or not np.allclose(prepared['omega'], bundle['omega'], rtol=0, atol=1e-12)
+            or not np.allclose(prepared['omega'], bundle['omega'], rtol=0, atol=FOLD_OMEGA_ATOL_PER_NS)
             or int(prepared['degree']) != int(bundle['degree'])
             or int(prepared.get('subdivide', 1)) != 1):
         return SecondaryFold(None, 'folded for other frequencies, degree or subdivision')
@@ -381,7 +422,7 @@ def _check_prepared_fold(kernel: TransportKernel, prepared: dict, bundle: dict) 
         return SecondaryFold(None, 'folded for other wavelength nodes')
     fold = BandFold.of(kernel, rank=len(bands), bands=bands)
     if not np.isclose(fold.metadata()['worst_residual_design'],
-                      prepared['band_fold']['worst_residual_design'], rtol=1e-9, atol=0):
+                      prepared['band_fold']['worst_residual_design'], rtol=FOLD_RESIDUAL_RTOL, atol=0):
         return SecondaryFold(None, 'folded for another medium or detector')
     return SecondaryFold(prepared, fold)
 
@@ -678,6 +719,7 @@ def secondary_joint_transport(
     from .muon_packets import partition_muon
 
     config = config or JointMuonConfig()
+    _require_zero_frequency(kernel)
     optics = _secondary_optics(kernel, receiver_indices, time_origin_ns, ge2_store=ge2_store)
     folded = _folded_batch(kernel, optics, config, directory=ge2_fold_directory, progress=progress)
     packets = partition_muon(source, ancestry, primary_uid=config.primary_uid, config=config.packet_config)
@@ -691,7 +733,7 @@ def secondary_joint_transport(
     multiple = _secondary_ge2(kernel, source, packets, optics=optics, folded=folded, skip=skip,
                               first_metadata=first.metadata, config=config, progress=progress)
 
-    # 5. Read the bins on the same OM clocks as order 1; Q_{>=2} = S(omega = 0).
+    # 5a. OM clock: read the bins on the same clocks as order 1; Q_{>=2} = S(omega = 0).
     bins_pe = _ge2_bins(kernel, multiple.spectrum_pe, optics.origins_ns)
     metadata = _secondary_metadata(first.metadata, multiple, folded, skip=skip,
                                    config=config, cpu=cpu, wall=wall)
@@ -742,7 +784,7 @@ def _folded_batch(kernel: TransportKernel, optics: _SecondaryOptics, config: Joi
 
 
 def _secondary_order1(kernel: TransportKernel, source: SpectralLightElements, packets: list[SourcePacket],
-                      *, optics: _SecondaryOptics, config: JointMuonConfig, progress: Callable | None):
+                      *, optics: _SecondaryOptics, config: JointMuonConfig, progress: Callable | None) -> SecondaryFirst:
     """Solve order 1 on the ancestry packets or axial groups (step 3)."""
     from .muon_packets import axial_packets
     from .secondary_first import evaluate_secondary_first
@@ -847,24 +889,25 @@ def _fold_residual(fold: BandFold | None) -> _FoldResidual | None:
 
 def _foldable_points(kernel: TransportKernel, part: SpectralLightElements, target: np.ndarray,
                      *, optics: _SecondaryOptics, folded: _FoldedBatch, residual: _FoldResidual | None,
-                     spectrum_pe: np.ndarray, row: dict, config: JointMuonConfig):
+                     spectrum_pe: np.ndarray, row: dict,
+                     config: JointMuonConfig) -> SpectralLightElements | None:
     """Queue the foldable elements and return the elements needing every band."""
     n_max = optics.phase_index.max()
     if residual is None or not np.any(_above_cherenkov_threshold(part.beta, n_max)):
         return part
-    good = np.interp(part.beta, residual.beta, residual.residual) <= config.ge2_fold_tolerance
-    if not np.any(good):
+    fold_fits = np.interp(part.beta, residual.beta, residual.residual) <= config.ge2_fold_tolerance
+    if not np.any(fold_fits):
         return part
     with _cpu_timer(row, 'ge2_compile_cpu_s'):
         frame = _packet_frame(part, optics)
-        sub = part if good.all() else part.subset(good)
-        joint = _packet_points(kernel, sub, optics, frame=frame, config=config, bands=list(folded.fold.bands))
+        foldable_part = part if fold_fits.all() else part.subset(fold_fits)
+        joint = _packet_points(kernel, foldable_part, optics, frame=frame, config=config, bands=list(folded.fold.bands))
     if joint is None:
         return part
-    row['ge2_folded_elements'] = int(good.sum())
+    row['ge2_folded_elements'] = int(fold_fits.sum())
     _queue_points(folded.batch, frame, joint, packet=row['packet'], target=target, spectrum_pe=spectrum_pe,
                   optics=optics, kernel=kernel, config=config)
-    return None if good.all() else part.subset(~good)
+    return None if fold_fits.all() else part.subset(~fold_fits)
 
 
 def _packet_frame(part: SpectralLightElements, optics: _SecondaryOptics) -> AxisFrame:
@@ -903,7 +946,9 @@ def _queue_points(batch: _PointBatch, frame: AxisFrame, joint: JointSource, *, p
                   target: np.ndarray, spectrum_pe: np.ndarray, optics: _SecondaryOptics,
                   kernel: TransportKernel, config: JointMuonConfig) -> None:
     """Keep each packet's frame and receiver pairs in the shared apply call."""
-    batch.items.append(_PointItem(frame, joint.points_m, joint.angular, joint.times_ns, target))
+    batch.items.append(_PointItem(
+        frame=frame, points_m=joint.points_m, angular=joint.angular, times_ns=joint.times_ns,
+        receivers=target))
     if batch.progress is not None:
         batch.packets.append(packet)
     batch.points += len(joint.times_ns)
@@ -945,7 +990,7 @@ def _full_band_points(kernel: TransportKernel, part: SpectralLightElements | Non
         if config.ge2_backend != 'basis':
             joint = _packet_points(kernel, part, optics, frame=frame, config=config)
             if joint is None:
-                row['ge2_fallback'] = 'axial basis after histogram payload guard'
+                row['ge2_fallback'] = 'axial basis: the point source exceeds max_payload_bytes'
     if joint is None:
         _axial_band_response(kernel, part, target, optics=optics, frame=frame, spectrum_pe=spectrum_pe,
                              row=row, config=config)
@@ -974,7 +1019,8 @@ def _apply_packet_points(kernel: TransportKernel, joint: JointSource, target: np
             backend=config.ge2_operator, blas_precision=config.ge2_blas_precision)
 
 
-def _band_photon_field(part: SpectralLightElements, n_phase: float, wavelength_nm: float):
+def _band_photon_field(part: SpectralLightElements, n_phase: float,
+                       wavelength_nm: float) -> LightElements:
     r"""Photons per nm of the radiating elements of one band, as one field.
 
     Frank-Tamm gives :math:`d^2N/(dx\,d\lambda) \propto (1 - 1/(\beta^2 n^2))/\lambda^2`.
@@ -990,10 +1036,10 @@ def _band_photon_field(part: SpectralLightElements, n_phase: float, wavelength_n
     """
     radiates = _above_cherenkov_threshold(part.beta, n_phase)
     subset = part if radiates.all() else part.subset(radiates)
-    first = subset.field(0, phase_index=float(n_phase))
-    second = subset.field(2, phase_index=float(n_phase))
-    photons = (first.photons - second.photons / n_phase**2) / wavelength_nm**2
-    return replace(first, photons=np.ascontiguousarray(photons))
+    field_c0 = subset.field(0, phase_index=float(n_phase))
+    field_minus_c2 = subset.field(2, phase_index=float(n_phase))
+    photons = (field_c0.photons - field_minus_c2.photons / n_phase**2) / wavelength_nm**2
+    return replace(field_c0, photons=np.ascontiguousarray(photons))
 
 
 def _axial_band_response(kernel: TransportKernel, part: SpectralLightElements, target: np.ndarray,
@@ -1015,7 +1061,7 @@ def _axial_band_response(kernel: TransportKernel, part: SpectralLightElements, t
 
     geometry = part.field(0, phase_index=float(optics.phase_index.max()))
     bundle = optics.bundle
-    for i, (wavelength_nm, n_phase) in enumerate(zip(optics.wavelength_nm, optics.phase_index)):
+    for b, (wavelength_nm, n_phase) in enumerate(zip(optics.wavelength_nm, optics.phase_index)):
         if not _above_cherenkov_threshold(part.beta, n_phase).any():
             continue
         band_field = _band_photon_field(part, n_phase, wavelength_nm)
@@ -1027,13 +1073,13 @@ def _axial_band_response(kernel: TransportKernel, part: SpectralLightElements, t
                 geometry_reference=geometry, stencil_center='centroid', stencil_threshold_m=0.0,
                 axial_clock_ns_per_m=1 / C_VACUUM_M_PER_NS)
         with _cpu_timer(row, 'ge2_apply_cpu_s'):
-            band = dict(bundle, coefficients=bundle['coefficients'][i:i + 1],
-                        absorption=bundle['absorption'][i:i + 1], speed=bundle['speed'][i:i + 1])
+            band = dict(bundle, coefficients=bundle['coefficients'][b:b + 1],
+                        absorption=bundle['absorption'][b:b + 1], speed=bundle['speed'][b:b + 1])
             spectrum_pe[:, target] += response_two_fields(
                 bundle=band, first_source=compiled, second_source=compiled,
                 receivers_m=optics.positions_m[target], look_directions=optics.looks[target],
                 alpha=optics.alpha, first_scale=np.ones(1), second_scale=np.zeros(1),
-                out_scale=optics.scale[i:i + 1, target], radial_window_m=kernel.config.radial_range_m)
+                out_scale=optics.scale[b:b + 1, target], radial_window_m=kernel.config.radial_range_m)
 
 
 def _ge2_bins(kernel: TransportKernel, spectrum_pe: np.ndarray, origins_ns: np.ndarray) -> np.ndarray:
@@ -1152,7 +1198,7 @@ def _ge2_skip_plan(kernel: TransportKernel, source: SpectralLightElements, packe
     skip, omitted = _greedy_skip(predicted=predicted, candidate=candidate, cost=cost,
                                  budget=config.ge2_skip_epsilon * abs(total),
                                  safety=float(config.ge2_skip_safety))
-    keep = {row.number: ~skip[i] for i, row in enumerate(centroids)}
+    keep = {row.number: ~skip[p] for p, row in enumerate(centroids)}
     metadata = dict(epsilon=config.ge2_skip_epsilon, safety=config.ge2_skip_safety,
                     near_factor=config.ge2_skip_near_factor, predict_cpu_s=process_time() - started,
                     predicted_packets=len(centroids), skipped_pairs=int(skip.sum()),
@@ -1205,7 +1251,8 @@ def _packet_centroid(number: int, joint: JointSource, target: np.ndarray, *, fra
     point_m = (weight[:, None] * joint.points_m).sum(0) / weight.sum()
     candidate = _omission_candidates(positions_m, target, joint.points_m, centroid_m=point_m,
                                      window=window, near_factor=near_factor)
-    item = _PointItem(frame, point_m[None, :], joint.angular.sum(axis=1, keepdims=True), np.zeros(1), target)
+    item = _PointItem(frame=frame, points_m=point_m[None, :], angular=joint.angular.sum(axis=1, keepdims=True),
+                      times_ns=np.zeros(1), receivers=target)
     return _CentroidSource(number=number, item=item, candidate=candidate, cost=float(len(joint.times_ns)))
 
 
@@ -1271,28 +1318,58 @@ def _greedy_skip(predicted, candidate, cost, budget, safety):
     is passed over and the next candidate is tried. Returns the boolean mask
     ``skip`` (P, D) and the omitted predicted charge :math:`u/s` (D,). An OM
     with ``budget <= 0`` omits nothing.
+
+    Parameters
+    ----------
+    predicted : (P, D) array
+        :math:`\widehat Q_{pd}`, pe.
+    candidate : (P, D) bool array
+        Pairs that may be omitted.
+    cost : (P,) array
+        Work saved by omitting packet :math:`p` (points of its source).
+    budget : (D,) array
+        :math:`\epsilon|\sum_p\widehat Q_{pd}|`, pe.
+    safety : float
+        :math:`s`.
+
+    Example
+    -------
+    Two packets at one OM, :math:`s = 1`, budget 3.5 pe. Packet 0 carries 1 pe
+    at cost 10 (ratio 10), packet 1 carries 2 pe at cost 10 (ratio 5). Packet 0
+    is visited first and omitted (:math:`u = 1`); packet 1 fits as well
+    (:math:`1 + 2 = 3 \le 3.5`), so ``skip = [[True], [True]]`` and the omitted
+    charge is 3 pe. With budget 2.5 packet 1 does not fit
+    (:math:`3 > 2.5`) and stays: ``skip = [[True], [False]]``, omitted 1 pe.
+
+    >>> predicted = np.array([[1.], [2.]])
+    >>> candidate = np.ones((2, 1), np.bool_)
+    >>> skip, omitted = _greedy_skip.py_func(predicted, candidate, np.array([10., 10.]),
+    ...                                      np.array([2.5]), 1.)
+    >>> skip.tolist(), omitted.tolist()
+    ([[True], [False]], [1.0])
     """
     packets, receivers = predicted.shape
     skip = np.zeros((packets, receivers), np.bool_)
     omitted = np.zeros(receivers)
-    for j in range(receivers):
-        if not budget[j] > 0:
+    for d in range(receivers):
+        if not budget[d] > 0:
             continue
-        pool = np.flatnonzero(candidate[:, j])
-        if not len(pool):
+        candidate_packets = np.flatnonzero(candidate[:, d])
+        if not len(candidate_packets):
             continue
-        ratio = np.empty(len(pool))
-        for k in range(len(pool)):
-            ratio[k] = cost[pool[k]] / max(safety * abs(predicted[pool[k], j]), PREDICTION_DENOMINATOR_FLOOR)
+        ratio = np.empty(len(candidate_packets))
+        for k in range(len(candidate_packets)):
+            p = candidate_packets[k]
+            ratio[k] = cost[p] / max(safety * abs(predicted[p, d]), PREDICTION_DENOMINATOR_FLOOR)
         order = np.argsort(-ratio, kind='mergesort')
         used = 0.
         for k in order:
-            i = pool[k]
-            charge = safety * abs(predicted[i, j])
-            if used + charge <= budget[j]:
+            p = candidate_packets[k]
+            charge = safety * abs(predicted[p, d])
+            if used + charge <= budget[d]:
                 used += charge
-                skip[i, j] = True
-        omitted[j] = used / safety
+                skip[p, d] = True
+        omitted[d] = used / safety
     return skip, omitted
 
 
@@ -1411,7 +1488,8 @@ def transport_joint_muon(
     The independent preview estimates the scattered charge of every OM. Its
     adaptive selection evaluates the OMs that can reach the threshold in
     detail, and the OMs left unevaluated are labelled estimates. Order 0 is the
-    direct ring on the original charged steps. Histograms serve scattered light.
+    direct ring on the original charged steps. Orders 1 and >=2 are computed
+    from the steps binned into source cells (position, time, direction).
 
     Secondary order 1 runs per packet, or in axial mode per eligible shower
     or general packet and per axial piece of all remaining secondary steps
@@ -1463,6 +1541,7 @@ def transport_joint_muon(
     ValueError: primary atlas and joint RTE frequency grids differ
     """
     config = config or JointMuonConfig()
+    _require_zero_frequency(kernel)
     elements = kernel.source_elements(source)
     _check_event_tables(kernel, primary_ge2_store, preview, screen_config=screen_config)
     origins_ns = _event_clock(kernel, elements, time_origin_ns)
@@ -1493,10 +1572,17 @@ def _check_event_tables(kernel: TransportKernel, primary_ge2_store: DiskTrackGe2
     """Refuse a primary atlas on another frequency grid and a preview without direction moments."""
     if not np.array_equal(np.asarray(primary_ge2_store.omega_per_ns), kernel.config.omega_per_ns):
         raise ValueError('primary atlas and joint RTE frequency grids differ')
-    if (kernel.config.threshold_pe > 0 and not getattr(screen_config, 'audit_all_rejected', False)
-            and getattr(preview, 'angular_scattered_pe', None) is None):
+    if (kernel.config.threshold_pe > 0 and not getattr(screen_config, 'audit_all_rejected', False)):
+        _require_direction_moments(preview)
+
+
+def _require_direction_moments(preview: Preview) -> np.ndarray:
+    """The arrival-direction moments of the preview, or an error asking to rebuild it."""
+    angular = getattr(preview, 'angular_scattered_pe', None)
+    if angular is None:
         raise ValueError('muon preview atlas lacks arrival-direction moments; '
                          'rebuild it with tools/tables/build_positive_fluence.py')
+    return angular
 
 
 def _event_clock(kernel: TransportKernel, elements: SpectralLightElements,
@@ -1581,7 +1667,8 @@ def _select_event_oms(batch: _FineBatch, light: _EventLight, preview: Preview, *
     return _AdaptiveSelection(*selected)
 
 
-def _primary_light(batch: _FineBatch, receiver_indices: np.ndarray, origins_ns: np.ndarray):
+def _primary_light(batch: _FineBatch, receiver_indices: np.ndarray,
+                   origins_ns: np.ndarray) -> HybridTransportResponse:
     """Finite-track primary response on a batch of OM clocks (step 2)."""
     from .universal_primary import subset_kernel, transport_universal_primary
 
@@ -1600,7 +1687,7 @@ def _primary_light(batch: _FineBatch, receiver_indices: np.ndarray, origins_ns: 
 
 
 def _add_orders(light: _EventLight, batch: _FineBatch, receiver_indices: np.ndarray, *,
-                primary, secondary: SecondaryLight) -> np.ndarray:
+                primary: HybridTransportResponse, secondary: SecondaryLight) -> np.ndarray:
     """Sum primary and secondary light by order into the event sum; return the charge (D, 3).
 
     Order 0 is the direct charge of step 1, order 1 is primary plus secondary
@@ -1629,14 +1716,15 @@ def _fine_batch(receiver_indices: np.ndarray, *, batch: _FineBatch, light: _Even
     # 2. Finite-track primary response.
     primary = _primary_light(batch, receiver_indices, origins_ns)
 
-    # 3-4. Joint packet responses on those same OMs.
+    # 3-5a. Joint packet responses on those same OMs, read on their clocks.
     secondary = secondary_joint_transport(
         kernel=batch.kernel, source=batch.elements, ancestry=batch.ancestry, receiver_indices=receiver_indices,
         time_origin_ns=origins_ns,
         ge2_store=batch.ge2_store, config=batch.config, progress=batch.progress,
         ge2_fold_directory=batch.ge2_fold_directory)
 
-    # 5. Sum the contributions of each source in charge, bins and spectrum.
+    # 5b. Sum by order: primary plus secondary in charge, bins and spectrum
+    # (5a, the OM clock of the secondaries, ran inside secondary_joint_transport).
     charge_pe = _add_orders(light, batch, receiver_indices, primary=primary, secondary=secondary)
     light.batches.append(dict(receivers=len(receiver_indices), primary=primary.metadata,
                               secondary=secondary.metadata))
@@ -1650,6 +1738,11 @@ def _event_response(batch: _FineBatch, light: _EventLight, selected: _AdaptiveSe
     For an unevaluated OM the charge of orders 1 and >=2 is the preview's
     arrival-direction estimate, and its spectrum carries the order >=2 charge at
     zero frequency, :math:`S_d(\\omega = 0) = Q_{\\ge 2,d}`.
+
+    The active mask is
+    :math:`\\mathrm{active}_d = \\mathrm{evaluated}_d \\wedge (\\sum_j Q_{j,d} +
+    Q_{\\mathrm{extra},d} \\ge \\mathrm{threshold})`. A preview-only OM is never
+    active: its charge is an estimate, and an estimate may not switch an OM on.
     """
     from ..transport import HybridTransportResponse
 
@@ -1671,11 +1764,7 @@ def _event_response(batch: _FineBatch, light: _EventLight, selected: _AdaptiveSe
 
 def _directional_estimate(preview: Preview, receivers: int) -> np.ndarray:
     """Preview's scattered charge (N, 2) of orders 1 and >=2 from the arrival-direction moments."""
-    angular = getattr(preview, 'angular_scattered_pe', None)
-    if angular is None:
-        raise ValueError('muon preview atlas lacks arrival-direction moments; '
-                         'rebuild it with tools/tables/build_positive_fluence.py')
-    angular = np.asarray(angular, float)
+    angular = np.asarray(_require_direction_moments(preview), float)
     if angular.shape != (receivers, 2) or not np.isfinite(angular).all() or np.any(angular < 0):
         raise ValueError('invalid angular scattered-charge preview')
     return angular
@@ -1698,7 +1787,7 @@ def _source_representation(config: JointMuonConfig) -> str:
     if config.first_source == 'packets':
         order1 = 'grouped secondary Q1 per packet'
     else:
-        order1 = ('grouped secondary Q1 per shower or hadronic packet from first_axial_family_GeV '
+        order1 = ('grouped secondary Q1 per shower or general packet from first_axial_family_GeV '
                   'and per first_axial_m piece of the other secondary steps along the muon')
     return order1 + '; joint harmonic bins for >=2 per packet'
 
