@@ -149,3 +149,23 @@ def test_a_pack_survives_its_own_json(kernel, tmp_path):
     assert header["bundles"][0]["key"][2] == list(every)
     assert "_norm_cache" not in header["bundles"][0]["meta"]
     assert list(Ge2KernelStore.load(tmp_path / "pack").bundles) == [Ge2KernelStore.key(kernel, every)]
+
+
+def test_frequency_indices_are_distinct_at_the_range_limits():
+    grid = np.linspace(0., 1.2, 9)
+    assert frequency_indices(grid, 9).tolist() == list(range(9))
+    assert frequency_indices(grid, MIN_FREQUENCY_NODES).tolist() == [0, 3, 5, 8]
+    for nodes in (MIN_FREQUENCY_NODES - 1, len(grid) + 1):
+        with pytest.raises(ValueError):
+            frequency_indices(grid, nodes)
+
+
+def test_a_node_with_another_radial_grid_is_named_in_the_error():
+    from types import SimpleNamespace
+
+    from lighthit.ge2_kernel_store import _check_same_radial_grid
+    shared = dict(log_r=np.zeros(3), phase="flight")
+    with pytest.raises(ValueError, match="450.0 nm has another radial grid"):
+        _check_same_radial_grid(shared, SimpleNamespace(log_r=np.ones(3), radial_phase="flight"), 450.0)
+    with pytest.raises(ValueError, match="radial_phase='none'"):
+        _check_same_radial_grid(shared, SimpleNamespace(log_r=np.zeros(3), radial_phase="none"), 450.0)
