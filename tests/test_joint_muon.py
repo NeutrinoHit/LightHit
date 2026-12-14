@@ -290,3 +290,54 @@ def test_ge2_skip_keeps_omitted_charge_inside_its_budget_for_coincident_packets(
     assert np.all(lost_charge_pe[:2] > 0)
     assert np.all(settings.ge2_skip_safety * np.abs(lost_charge_pe)
                   <= settings.ge2_skip_epsilon * np.abs(full_charge_pe))
+
+
+def test_greedy_skip_passes_over_a_pair_that_does_not_fit_and_continues():
+    # Costs per charge 10, 5, 2 (safety 1). Budget 2.5: the first pair (charge 1)
+    # fits, the second (1 + 2 = 3 > 2.5) does not, the third (1 + .5 = 1.5) does.
+    predicted = np.array([[1.], [2.], [.5]])
+    skip, omitted = joint_muon._greedy_skip(
+        predicted, np.ones((3, 1), bool), np.array([10., 10., 1.]), np.array([2.5]), 1.)
+    np.testing.assert_array_equal(skip[:, 0], [True, False, True])
+    assert omitted[0] == 1.5
+
+
+def test_greedy_skip_omits_nothing_without_budget_or_candidates():
+    predicted = np.array([[1.], [2.]])
+    cost = np.array([5., 5.])
+    skip, omitted = joint_muon._greedy_skip(predicted, np.ones((2, 1), bool), cost, np.array([0.]), 3.)
+    assert not skip.any() and omitted[0] == 0.
+    skip, omitted = joint_muon._greedy_skip(predicted, np.zeros((2, 1), bool), cost, np.array([9.]), 3.)
+    assert not skip.any() and omitted[0] == 0.
+
+
+def test_greedy_skip_zero_predicted_charge_is_omitted_first_at_no_cost():
+    skip, omitted = joint_muon._greedy_skip(
+        np.array([[0.], [1.]]), np.ones((2, 1), bool), np.array([1., 1.]), np.array([.5]), 1.)
+    np.testing.assert_array_equal(skip[:, 0], [True, False])
+    assert omitted[0] == 0.
+
+
+def test_cpu_timer_adds_to_the_key():
+    row = {'t': 1.}
+    with joint_muon._cpu_timer(row, 't'):
+        sum(range(10000))
+    assert row['t'] > 1.
+
+
+def test_cherenkov_threshold_is_beta_n_above_one():
+    beta = np.array([1 / 1.35 - 1e-9, 1 / 1.35 + 1e-9])
+    np.testing.assert_array_equal(joint_muon._above_cherenkov_threshold(beta, 1.35), [False, True])
+
+
+def test_secondary_fold_without_directory_gives_reason_by_attribute():
+    result = joint_muon.secondary_fold(object(), None, {})
+    assert result.bundle is None and result.fold == 'no prepared band fold'
+
+
+@pytest.mark.parametrize('name, value', [
+    ('ge2_skip_safety', .5), ('ge2_skip_near_factor', .5), ('ge2_skip_epsilon', 1.),
+    ('first_source', 'rings'), ('ge2_fold_tolerance', 0.), ('ge2_z_step_m', 0.)])
+def test_config_refuses_invalid_settings(name, value):
+    with pytest.raises(ValueError, match=name if name != 'ge2_z_step_m' else 'grid'):
+        joint_muon.JointMuonConfig(**{name: value})
