@@ -115,6 +115,18 @@ it at `rho = r/R` and folds it with its extinction: the cubic pieces of the prof
 times the exponential are integrated in closed form (`_receiver_geometry_fold.py`).
 `SpectralFirstEntry` stores that fold for every band of the spectrum.
 
+The path grid of a row is `S_k = rho - 1 + w sinh(u_k)`, with `u_k` uniform on
+`[0, u_max]` and the scale `w = 1 + (rho/2)|sin(theta)|(1 - |g|)/(1 + |g|) +
+(rho/4)(1 - cos(theta))`. A pencil that misses the glass ends at
+`S_end = rho + eps_max`, a pencil that hits it at the tangent,
+`sqrt(rho^2 - 1)`; a hit has the extra node `S_e = rho cos(theta) -
+sqrt(1 - rho^2 sin^2(theta))`, the path to the entry, where the profile has a
+kink. The light of a missing pencil beyond `S_end` is bounded by
+`mu_s 2 pi p_max exp(-mu_t R S_end) / R` per unit moment, with the path `R S_end`
+in metres. The readable reading is `ReceiverGeometry.profile` and `.fold`; the
+compiled reading of many groups is `sum_geometry_groups` for a cubic profile and
+`sum_linear_pencils` for a linear one, both in `_receiver_geometry_lookup.py`.
+
 | Figure | What it shows |
 |---|---|
 | ![](figures/order1_tables/07-geometry-fold.png) | Geometry profile of one pencil before the attenuation at `t = S/v` (black) and its order-1 charge after the attenuation (blue), over their totals, against the time. |
