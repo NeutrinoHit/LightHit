@@ -46,10 +46,26 @@ def test_directed_first_order_matches_the_repository_quadrature(omega):
     assert mine == pytest.approx(theirs, rel=1e-10)
 
 
-def test_receiver_on_the_emission_ray_is_refused():
+@pytest.mark.parametrize("distance_m", [
+    9.0,
+    pytest.param(0.0, marks=pytest.mark.xfail(
+        strict=True, reason="The singularity check excludes the emission point")),
+])
+def test_receiver_on_the_emission_ray_is_refused(distance_m):
     with pytest.raises(ValueError, match="emission ray"):
-        directed_first_order([0.0], np.zeros(3), np.array([0.0, 0.0, 1.0]),
-                             np.array([0.0, 0.0, 9.0]), MEDIUM)
+        directed_first_order(omega=[0.0], sources_m=np.zeros(3),
+                             directions=np.array([0.0, 0.0, 1.0]),
+                             detector_m=np.array([0.0, 0.0, distance_m]), medium=MEDIUM)
+
+
+@pytest.mark.xfail(strict=True, raises=FloatingPointError,
+                   reason="The cone field divides by sin(theta_C) at threshold")
+def test_closed_cone_has_no_ballistic_light():
+    segment = SegmentGeometry(start_m=(0., 0., 0.), direction=(0., 0., 1.),
+                              length_m=2., beta=0.5, phase_index=2., photons_per_m=1.)
+    with np.errstate(divide="raise", invalid="raise"):
+        field = segment_ballistic_field(points_m=[[1., 0., 1.]], segment=segment, medium=MEDIUM)
+    np.testing.assert_array_equal(field.fluence_per_m2, [0.])
 
 
 def test_product_rule_converges_far_from_a_ballistic_root():

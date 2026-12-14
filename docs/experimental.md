@@ -28,6 +28,65 @@ repository. The learned wavelength cubature of the muon route, formerly
 | `plane_parallel` | the same P_N eigenmodes for a collimated plane source in an infinite medium: unscattered beam, E_d, E_u, E_0, radiance, K_d, K_inf (below) | reference, tested, shipped | test_plane_parallel |
 | `directional_reference` | slow independent references of the directional kernel | reference, tested | test_directional |
 
+## Independent checks
+
+```mermaid
+flowchart LR
+    Flash[Isotropic flash] --> Chord[Integrate tracks in a finite shell]
+    Flash --> Crossing[Tally crossings at a fixed radius]
+    Chord --> Radial[Radial fluence and current]
+    Crossing --> Radial
+    Segment[Cone segment] --> Integral[Integrate over emission and first flight]
+    Segment --> Sample[Sample backward from the receiver]
+    Integral --> Signal[Once-scattered signal]
+    Sample --> Signal
+    Segment --> Count[Count rays through a receiver sphere]
+    Count --> Field[Check the unscattered cone field]
+    Field --> Sample
+```
+
+### Shell tracks and sphere crossings
+
+`shell_mc.shell_estimate` intersects each flight with the inner and outer
+shell boundaries and integrates survival along the resulting chords. Dividing
+the chord tallies by shell volume gives a volume average. Its radial
+alignment moments distinguish total fluence, radial current and the second
+angular moment.
+
+`crossing_mc.crossing_estimate` instead intersects the flight with a sphere
+of zero thickness. Each crossing contributes `exp(-mu_a s)/abs(mu)` to
+fluence and `exp(-mu_a s) sign(mu)` to current, with spherical-area
+normalization. Here `s` is cumulative path and `mu` is the direction
+cosine against the outward normal. The unscattered crossing fluence is
+`exp(-mu_a r)/(4 pi r^2)` at radius `r`. The unscattered shell average
+tends to this value as the shell width tends to zero. Both references can
+reuse the same paths across absorption coefficients through the survival
+weights. Check the path cutoff separately from the spread across batches.
+
+### Directional point response
+
+`directional_reference` provides three ways to check the angular contraction.
+The wavevector-direction quadrature rotates the source and acceptance into
+each wavevector's frame before contracting the angular blocks. The dense
+reference quadratures the streaming matrix and solves in the lab frame at
+each wavevector node. Restrict it to small degrees and an acceptance degree
+at most equal to the source degree. The axisymmetric reference uses a single
+polar integral and retains the nonzero azimuthal orders in each wavevector's
+frame. These three checks share the radial Fourier rule, whose resolution and
+cutoff must also be checked.
+
+### Once-scattered cone segment
+
+`segment_reference` first integrates the two flights and the scattering
+turn for each directed ray. The default segment quadrature puts a polar grid
+around the ballistic emission root, keeping the emission time at every node.
+Its radial Jacobian cancels the near-ray peak. The tensor rule offers a check
+away from that peak. The independent Monte Carlo samples the last flight
+backward from the receiver and weights it with the analytic unscattered cone
+field. Ray counting tests that field separately by counting hits on a finite
+sphere. Its sphere radius and sampling windows control additional geometric
+errors.
+
 ## `stationary_modes`: an isotropic flash in an infinite medium
 
 `StationaryModes.build(medium, degree=128)` truncates the angular moments of

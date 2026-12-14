@@ -78,6 +78,45 @@ be regenerated without rerunning transport. Timing measurements depend on
 the machine and library versions; scientific checks use the recorded
 tolerances, not exact runtime or bitwise comparison of MC results.
 
+## Following the transport in code
+
+```mermaid
+flowchart LR
+    Port[Exterior source] --> Beam[Refracted beam]
+    Port --> Direct[Direct reflection]
+    Beam --> Projection[Driven modal field]
+    Modes[Angular eigenmodes] --> Projection
+    Projection --> Match[Match specular reflection at z = 0]
+    Match --> Field[Interior radiance]
+    Field --> Return[Transmitted detector flux]
+    Field --> Pair[Pair with the reversed detector field]
+    Beam --> Pair
+    Pair --> Sensitivity[Local absorption sensitivity]
+```
+
+1. `SurfacePort.internal_rays` refracts the incident rays and assigns a
+   Fresnel flux transmission to each. `HalfSpaceSolution._enter_beam`
+   divides these fluxes by the inward cosines to form beam amplitudes.
+2. `HalfSpaceSolver._modes` solves the angular eigenproblem at one
+   transverse wavevector and temporal frequency. The polar rule splits at
+   the critical cosine so each interval has a smooth Fresnel branch.
+3. `HalfSpaceSolution._project_forcing` projects the beam's first
+   collision into the angular modes. The decaying modes use differences
+   of exponentials, and the growing modes keep only the bounded driven part.
+4. `HalfSpaceSolution._match_surface` solves for the homogeneous
+   amplitudes that satisfy specular reflection. The upward ray integral
+   supplies the exterior detector response after transmission. Orders 1 and
+   ≥2 are returned alongside a zero-order volume return of zero. Direct
+   reflection is counted separately in the photon balance.
+
+The independent sampler `sample_halfspace` weights the same incident
+ports by entry transmission, then traces continuous flights with full HG
+scattering until absorption or escape. At each encounter with the plane
+it samples Fresnel reflection or transmission. A path in a sensitivity
+cell contributes minus its length in that cell times the detector weight,
+divided by the cell volume. This gives a direct test of a volume average of
+the localized absorption derivative.
+
 ## Indices and stages
 
 The boundary parameter is the **phase-index ratio**
