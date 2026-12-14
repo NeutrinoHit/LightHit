@@ -135,7 +135,7 @@ is returned unchanged (plus `event_components`, `route_fallbacks`).
 **Laser** (`_flash_receiver.py: transport_flash_first_entry`): no
 estimates. OMs whose distance to the flash lies in the table range get all
 orders; outside it, only the analytic order 0 (charge and bin), orders 1 and
->=2 zero (the call raises if `10 *` an absorption-only estimate reaches the
+>=2 zero (the call raises if `OUTSIDE_RANGE_SAFETY` (10) times an absorption-only estimate reaches the
 threshold). Bins are filled for every OM; `active = inside range and charge >=
 threshold`.
 
