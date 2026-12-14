@@ -4,17 +4,43 @@ One function per step of the order-1 route (:mod:`lighthit._prompt_numba`,
 :mod:`lighthit._receiver_first_groups`, :mod:`lighthit._receiver_first_lookup`;
 the method in full: ``docs/order1.md``):
 
+Why
+---
+The order-1 light of a pencil reaches an OM after one scattering. The route
+groups pencils that the OM sees alike and sums the time response of the
+groups. The figures show the pencils, the integral over the scattering point
+that each pencil stands for, the groups of one OM, and the time profile of the
+groups against that of the single pencils.
+
+Notation
+--------
+===========================  ===================  =====  ==========================
+symbol                       code                 unit   meaning
+===========================  ===================  =====  ==========================
+:math:`r`                    ``r_m``, ``radii``   m      distance of the pencil start to the OM centre
+:math:`\theta`               ``theta``, ``angles``  rad   angle of the pencil to the OM direction
+:math:`s`                    ``along_m``          m      scattering point along the pencil
+:math:`\rho`                 ``rho_m``            m      distance of the scattering point to the OM centre
+:math:`\chi`                 ``cos_chi``          --     scattering angle (cosine)
+:math:`w_0`                  ``w0``               --     light of a pencil, photons
+:math:`t_e`                  ``clocks``           ns     emission clock of a group
+:math:`v`                    ``speed_m_per_ns``   m/ns   speed of light in the water
+:math:`R`                    ``radius_m``         m      glass radius of the OM
+===========================  ===================  =====  ==========================
+
+Method
+------
 ==========================  ==================================================
 step                        figure
 ==========================  ==================================================
-pencils                     :func:`pencils_of_elements`: the pencils of the
+1. pencils                     :func:`pencils_of_elements`: the pencils of the
                             elements, coloured by light
-order-1 integral            :func:`scattering_points`: where along one
+2. order-1 integral        :func:`scattering_points`: where along one
                             pencil the light that reaches the OM scatters
                             (:func:`order1_density`), and when it arrives
-groups                      :func:`pencil_groups`: the groups of one OM in
+3. groups                  :func:`pencil_groups`: the groups of one OM in
                             the plane (:math:`r`, :math:`\theta`)
-time bins                   :func:`time_profile`: the order-1 time profile of
+4. time bins               :func:`time_profile`: the order-1 time profile of
                             the groups and of the single pencils
 ==========================  ==================================================
 """
@@ -34,6 +60,20 @@ if TYPE_CHECKING:
     from matplotlib.figure import Figure
 
 
+#: Reach of the plot of :func:`scattering_points` in units of :math:`r`. A display range
+#: only: beyond :math:`s = 4r` the factors :math:`e^{-\mu_t(s+\rho)}` and :math:`1/\rho^2`
+#: leave little light, and no result depends on it.
+PLOT_REACH_IN_R = 4.0
+
+#: Points of the plot of :func:`scattering_points`; the first, :math:`s = 0`, is dropped
+#: because the density is drawn on a logarithmic axis.
+PLOT_POINTS = 2000
+
+#: Area, in points squared, of the smallest and of the range up to the largest marker of :func:`pencil_groups`.
+SMALLEST_MARKER_PT2 = 2.0
+MARKER_RANGE_PT2 = 60.0
+
+
 def pencils_of_elements(position: np.ndarray, w0: np.ndarray, *, ax: Axes | None = None) -> Figure:
     r"""Pencils: the mean emission points in the plane (:math:`x`, :math:`z`), coloured by the light :math:`w_0`.
 
@@ -45,6 +85,7 @@ def pencils_of_elements(position: np.ndarray, w0: np.ndarray, *, ax: Axes | None
     w0 : (P,) array
         Light :math:`w_0` of the pencils, photons.
     ax : matplotlib axes, optional
+        Axes to draw into; a new figure is made when ``None``.
 
     Returns
     -------
@@ -65,9 +106,50 @@ def pencils_of_elements(position: np.ndarray, w0: np.ndarray, *, ax: Axes | None
     return figure
 
 
+def distance_to_om_m(along_m: np.ndarray, r_m: float, theta: float) -> np.ndarray:
+    r"""Distance :math:`\rho` from the scattering point :math:`s` of a pencil to the OM centre.
+
+    Law of cosines in the triangle pencil start, scattering point, OM centre:
+
+    .. math::
+        \rho = \sqrt{r^2 + s^2 - 2 r s \cos\theta}.
+
+    Parameters
+    ----------
+    along_m : array
+        Scattering points :math:`s` along the pencil, m.
+    r_m : float
+        Distance :math:`r` of the OM centre, m.
+    theta : float
+        Angle :math:`\theta` of the pencil to the OM direction, rad.
+
+    Returns
+    -------
+    array of the shape of ``along_m``
+        :math:`\rho`, m.
+
+    Example
+    -------
+    The scattering point at the OM direction, :math:`\theta = 0`, at
+    :math:`s = 1` m of :math:`r = 3` m is 2 m from the OM; at a right angle
+    it is :math:`\sqrt{3^2 + 4^2} = 5` m for :math:`s = 4` m:
+
+    >>> [float(x) for x in distance_to_om_m(np.array([1.0]), 3.0, 0.0)]
+    [2.0]
+    >>> [round(float(x), 12) for x in distance_to_om_m(np.array([4.0]), 3.0, np.pi / 2)]
+    [5.0]
+    """
+    return np.sqrt(r_m * r_m + along_m * along_m - 2.0 * r_m * along_m * np.cos(theta))
+
+
 def order1_density(along_m: np.ndarray, r_m: float, theta: float, medium: Medium, *,
                    radius_m: float) -> np.ndarray:
     r"""Light per metre of a unit pencil that scatters once at :math:`s` and enters a small glass.
+
+    :math:`p` is the Henyey-Greenstein phase function per steradian,
+    :math:`\int_{4\pi} p\,d\Omega = 1` (:func:`lighthit.single.hg_phase`), and
+    :math:`\chi` is the scattering angle at :math:`s`; the glass subtends the
+    solid angle :math:`\pi R^2/\rho^2`.
 
     .. math::
         \frac{dN}{ds} = \mu_s\, e^{-\mu_t (s + \rho)}\, p(\cos\chi)\,
@@ -98,13 +180,20 @@ def order1_density(along_m: np.ndarray, r_m: float, theta: float, medium: Medium
 
     Example
     -------
+    For :math:`\theta = 0`, :math:`r = 2` m and :math:`s = 1` m the OM is straight
+    ahead: :math:`\rho = 1` m and :math:`\cos\chi = 1`, so
+    :math:`dN/ds = \mu_s e^{-2\mu_t}\,p(1)\,\pi R^2`:
+
     >>> from lighthit.medium import synthetic_medium
-    >>> density = order1_density(np.array([1.0]), 2.0, 0.0, synthetic_medium(), radius_m=0.1)
-    >>> float(density[0]) > 0
+    >>> water = synthetic_medium()
+    >>> density = order1_density(np.array([1.0]), 2.0, 0.0, water, radius_m=0.1)
+    >>> expected = (water.scattering_per_m * np.exp(-2 * water.extinction_per_m)
+    ...             * hg_phase(1.0, water.g) * np.pi * 0.1 ** 2)
+    >>> bool(np.isclose(density[0], expected, rtol=1e-12))
     True
     """
     along_m = np.asarray(along_m, dtype=float)
-    rho_m = np.sqrt(r_m * r_m + along_m * along_m - 2.0 * r_m * along_m * np.cos(theta))
+    rho_m = distance_to_om_m(along_m, r_m, theta)
     cos_chi = (r_m * np.cos(theta) - along_m) / rho_m
     return (medium.scattering_per_m * np.exp(-medium.extinction_per_m * (along_m + rho_m))
             * hg_phase(cos_chi, medium.g) * np.pi * radius_m ** 2 / rho_m ** 2)
@@ -130,6 +219,7 @@ def scattering_points(r_m: float, theta: float, medium: Medium, *, radius_m: flo
     radius_m : float
         Glass radius :math:`R`, m.
     ax : matplotlib axes, optional
+        Axes to draw into; a new figure is made when ``None``.
 
     Returns
     -------
@@ -142,17 +232,16 @@ def scattering_points(r_m: float, theta: float, medium: Medium, *, radius_m: flo
     2
     """
     figure, ax = new_axes(ax)
-    # points up to 4 r: beyond, e^{-mu_t s} and 1/rho^2 leave little light
-    along_m = np.linspace(0.0, 4.0 * r_m, 2000)[1:]
-    rho_m = np.sqrt(r_m * r_m + along_m * along_m - 2.0 * r_m * along_m * np.cos(theta))
+    along_m = np.linspace(0.0, PLOT_REACH_IN_R * r_m, PLOT_POINTS)[1:]
+    rho_m = distance_to_om_m(along_m, r_m, theta)
     density = order1_density(along_m, r_m, theta, medium, radius_m=radius_m)
     ax.plot(along_m, density, color="tab:blue")
     ax.set_yscale("log")
     ax.set_xlabel(r"scattering point $s$ along the pencil, m")
     ax.set_ylabel(r"$dN/ds$, photons per m", color="tab:blue")
-    time = ax.twinx()
-    time.plot(along_m, (along_m + rho_m) / medium.speed_m_per_ns, color="tab:orange")
-    time.set_ylabel(r"arrival $t = (s + \rho)/v$, ns", color="tab:orange")
+    time_ax = ax.twinx()
+    time_ax.plot(along_m, (along_m + rho_m) / medium.speed_m_per_ns, color="tab:orange")
+    time_ax.set_ylabel(r"arrival $t = (s + \rho)/v$, ns", color="tab:orange")
     ax.set_title(rf"Scattering points of one pencil, $r$ = {r_m:g} m, $\theta$ = {theta:g}")
     return figure
 
@@ -160,14 +249,17 @@ def scattering_points(r_m: float, theta: float, medium: Medium, *, radius_m: flo
 def pencil_groups(groups: PencilGroups, *, ax: Axes | None = None) -> Figure:
     r"""Groups: the groups of one OM in the plane (:math:`r`, :math:`\theta`).
 
-    The area of a point is proportional to the light :math:`|v_1 w|` of the
-    group (moment 1 of field 0), the colour is its emission clock :math:`t_e`.
+    The area of a point is proportional to the light :math:`|\sum w\,v_1|` of
+    the group: ``groups.moments`` has the axes (group, field, monomial), field
+    0 is the light :math:`w_0` and monomial 0 is :math:`v_1`, so the light is
+    ``moments[:, 0, 0]``. The colour is the emission clock :math:`t_e`.
 
     Parameters
     ----------
     groups : lighthit._receiver_first_groups.PencilGroups
         The groups.
     ax : matplotlib axes, optional
+        Axes to draw into; a new figure is made when ``None``.
 
     Returns
     -------
@@ -182,7 +274,9 @@ def pencil_groups(groups: PencilGroups, *, ax: Axes | None = None) -> Figure:
     """
     figure, ax = new_axes(ax)
     light = np.abs(groups.moments[:, 0, 0])
-    size = 2.0 + 60.0 * light / max(light.max(initial=0.0), 1e-300)
+    brightest = light.max(initial=0.0)
+    relative_light = light / brightest if brightest > 0.0 else np.zeros_like(light)
+    size = SMALLEST_MARKER_PT2 + MARKER_RANGE_PT2 * relative_light
     points = ax.scatter(groups.radii, groups.angles, s=size, c=groups.clocks, cmap="plasma", alpha=0.7)
     figure.colorbar(points, ax=ax, label=r"emission clock $t_e$ of a group, ns")
     ax.set_xlabel(r"distance $r$ to the OM, m")
@@ -200,10 +294,11 @@ def time_profile(edges_ns: np.ndarray, bins: np.ndarray, reference: np.ndarray |
     edges_ns : (E,) array
         Bin edges, ns.
     bins : (E - 1,) array
-        Order-1 light of the groups in the bins.
+        Order-1 light of the groups in the bins, photons.
     reference : (E - 1,) array, optional
-        The same of the single pencils.
+        The same of the single pencils, photons.
     ax : matplotlib axes, optional
+        Axes to draw into; a new figure is made when ``None``.
 
     Returns
     -------
@@ -211,14 +306,17 @@ def time_profile(edges_ns: np.ndarray, bins: np.ndarray, reference: np.ndarray |
 
     Example
     -------
-    >>> len(time_profile(np.array([0.0, 1.0, 2.0]), np.array([1.0, 0.5])).axes)
-    1
+    Bins of 1 and 0.5 photons in bins 2 ns wide are 0.5 and 0.25 per ns:
+
+    >>> figure = time_profile(np.array([0.0, 2.0, 4.0]), np.array([1.0, 0.5]))
+    >>> [float(y) for y in figure.axes[0].patches[0].get_data().values]
+    [0.5, 0.25]
     """
     figure, ax = new_axes(ax)
-    width = np.diff(edges_ns)
-    ax.stairs(bins / width, edges_ns, color="tab:blue", label="pencil groups")
+    width_ns = np.diff(edges_ns)
+    ax.stairs(bins / width_ns, edges_ns, color="tab:blue", label="pencil groups")
     if reference is not None:
-        ax.stairs(reference / width, edges_ns, color="black", linestyle=":", label="single pencils")
+        ax.stairs(reference / width_ns, edges_ns, color="black", linestyle=":", label="single pencils")
         ax.legend(loc="upper right")
     ax.set_yscale("log")
     ax.set_xlabel("time, ns")

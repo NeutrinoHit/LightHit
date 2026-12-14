@@ -45,3 +45,23 @@ def test_every_step_draws():
         figures.band_tables(spectral, radius_index=0),
     ]
     assert all(len(figure.axes) >= 1 for figure in drawn)
+
+
+def test_row_angles_cover_the_hit_branch_up_to_the_edge_and_the_miss_branch_from_it():
+    radius_m, r_m = 0.216, 3.0
+    edge = np.arcsin(radius_m / r_m)
+    x = np.array([0.0, 1.0])
+    hit = figures.row_angles_rad(r_m=r_m, radius_m=radius_m, branch="hit", x=x)
+    miss = figures.row_angles_rad(r_m=r_m, radius_m=radius_m, branch="miss", x=x)
+    assert hit[0] == 0.0 and hit[1] == pytest.approx(edge)
+    assert miss[0] == pytest.approx(edge) and miss[1] == pytest.approx(np.pi)
+
+
+def test_direct_path_of_a_hit_pencil_is_the_tangent_length():
+    path = figures.direct_path_extent_m(r_m=5.0, radius_m=3.0, branch="hit", g=0.9, tables={})
+    assert path >= 4.0 and path == pytest.approx(4.0, rel=1e-15)
+
+
+def test_a_branch_other_than_hit_or_miss_is_refused():
+    with pytest.raises(ValueError, match="'hit' or 'miss'"):
+        figures.check_branch("edge")

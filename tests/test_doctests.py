@@ -10,7 +10,7 @@ MODULES = ["constants", "_version", "_memory", "_portable", "medium", "model", "
            "angular", "_angular_numba", "green", "single", "single_fast", "readout",
            "figures.green", "figures.readout",
            "g4_source", "sources", "track_arrival", "emission_cells", "cell_numbering",
-           "figures.sources", "figures.emission_cells",
+           "figures.sources", "figures.emission_cells", "figures.muon_ge2", "figures.muon_primary_transport",
            "cache", "rotation", "directional", "_directional_numba", "figures.directional",
            "axial_source", "axial_fast", "band_fold", "figures.axial",
            "axial_slices", "transverse_stencil", "slice_channels", "basis_response", "basis_screen",

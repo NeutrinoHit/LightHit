@@ -26,3 +26,8 @@ def test_every_step_draws(tmp_path):
     for figure in drawn:
         assert figure.axes[0].has_data()
         figure.canvas.draw()
+
+
+def test_panel_error_is_linear_when_an_error_is_zero():
+    figure = figures.panel_error(np.array([4, 6]), np.array([0.01, 0.0]))
+    assert figure.axes[0].get_yscale() == "linear"
