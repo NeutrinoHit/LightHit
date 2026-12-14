@@ -132,3 +132,23 @@ def test_signed_moment_cancellation_is_checked_before_fast_deposition(prepared,t
     meta=response.numerics
     assert abs(actual-reference).sum()<=meta['bin_l1_bound']+1e-13
     assert meta['guard_refinements']>0 or meta['exact_groups']>0
+
+
+def test_fold_without_attenuation_is_the_geometry_row():
+    # mu_t = 0: G_bm(S_k) = D_m(S_k) - D_m(S_f); optical_tables needs mu_t > 0, so the fold is called directly
+    from lighthit.receiver_first_spectral import fold_geometry_row
+    geometry=ReceiverGeometry.build(radii_unit=np.array([10.,12.]),g=.5,max_excess_unit=50.,
+        config=ReceiverGeometryConfig(hit_nodes=3,miss_nodes=3,path_grid_nodes=9,path_nodes=8))
+    for branch in ('hit','miss'):
+        cdf=getattr(geometry,branch+'_cdf')
+        for i in range(2):
+            for j in range(3):
+                row=fold_geometry_row(geometry=geometry,branch=branch,geometry_row=i,j=j,r_m=[2.16,2.592][i],
+                    radius_m=.216,mu_t_per_m=np.array([0.]),stride=8)
+                assert np.allclose(row.charge[0],cdf[i,j,-1]-cdf[i,j,0],rtol=1e-12,atol=1e-14)
+
+
+def test_pencil_angle_outside_range_is_named_in_the_error():
+    from lighthit.receiver_first_spectral import checked_groups
+    with pytest.raises(ValueError,match=r'angles must lie in \[0, pi\]'):
+        checked_groups([2.],[4.],[0.],[0.],np.zeros((1,2,10)))

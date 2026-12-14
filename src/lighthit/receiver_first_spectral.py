@@ -20,7 +20,8 @@ symbol                     name in the code                     unit
 =========================  ===================================  ==================
 :math:`r,\ \theta`         distance and angle of a pencil       m, rad
 :math:`R`                  ``radius_m``, glass radius           m
-:math:`b`                  band                                 1
+:math:`b`                  band index, :math:`b < n_b`          1
+:math:`n_b`                ``len(tables['mut'])``, bands         1
 :math:`\mu_{t,b},\         ``tables['mut']``, ``tables['mus']``  1/m
 \mu_{s,b}`
 :math:`v_b`                ``tables['speed']``                  m/ns
@@ -40,6 +41,18 @@ symbol                     name in the code                     unit
                            :func:`lighthit.receiver_time.quadratic_rule`)
 :math:`c_m`                ``moments`` of a group,              1/m\ :sup:`2`
                            :math:`m` = 0..9
+:math:`s_0,\ s_2`          ``tables['s0w']``, ``tables['s2w']``  1
+                           (:class:`BandOptics` ``s0``, ``s2``),
+                           spectral weights of the two fields
+                           of the moments (the axes of
+                           ``moments[:, 0]`` and ``moments[:, 1]``;
+                           :mod:`lighthit.receiver_first_rows`)
+:math:`\beta`              coarse bound of a group,             charge
+                           :math:`\sum_m |c_m|\,e_m`
+:math:`u`                  :math:`u_k = u_{max}\,k/(P - 1)`,    1
+                           the grid variable of the path,
+                           :math:`S_k = \min(S_{max},\ S_f + w\sinh u_k)`
+                           (:func:`lighthit._receiver_band_first.node_paths`)
 :math:`q`                  charge of a group                    charge
 :math:`\epsilon`           ``relative_tolerance``               1
 :math:`B_{abs}`            ``absolute_tolerance``               charge
@@ -65,20 +78,30 @@ geometry that is kept (``geometry_indices``) and every angular row:
    of the piecewise linear :math:`D`; the charge is its last value; the
    factor :math:`\mu_{s,b} e^{-\mu_{t,b}(r - R)}/r` is applied when the
    table is read.
+
+   Limit :math:`z \to 0`: :math:`(1 - e^{-z})/z \to 1 - z/2`, and the kernel
+   sets the factor to 1 at :math:`z = 0`. For :math:`\mu_{t,b} = 0` (the
+   optics of the tables require :math:`\mu_t > 0`, but
+   :func:`fold_geometry_row` takes any value) the fold is the geometry itself, :math:`G_{bm}(S_k) = D_m(S_k) - D_m(S_f)`, so the
+   charge is the last value of the geometry row (up to its first node).
 3. **Coarse grid and its error**: every :math:`s`-th node, and
    :math:`e_{bm} = \sum_k |\Delta_k (G - \tilde G)|` with :math:`\tilde G`
    the coarse fold linear between its nodes (as in
    :func:`lighthit.receiver_first_adaptive.time_grid_error`). Linear means
    linear in the node index :math:`k`, that is, uniform in
-   :math:`u = \operatorname{asinh}(\ldots)` (the time variable of the grid),
-   not in :math:`S`; the metadata name it (``clock_interpolation``).
+   :math:`u_k = u_{max} k/(P - 1)`, :math:`S_k - S_f = w\sinh u_k` (the time
+   variable of the grid, :math:`u = \operatorname{asinh}((S - S_f)/w)`), not
+   in :math:`S`; the metadata name it (``clock_interpolation``).
 4. **Quadratic bounds** (:meth:`SpectralFirstEntry.prepare_quadratic`):
    :math:`\sum_k |\Delta_k \tilde G|\,V^c_k` on the coarse grid, and
    :math:`\sum_k |\Delta_k D|\,V^f_k` on the full grid: every panel of
    :math:`G` is a panel of :math:`D` times a factor in [0, 1], so the
    unattenuated geometry bounds every band. They are the arrays of
-   :class:`QuadraticTimeBounds`; reading takes its bounds from the cruder
-   :math:`\max_k V_k\,|q|` (step 7) and tests only that they exist.
+   :class:`QuadraticTimeBounds`, saved with the tables and validated when
+   they are loaded. Reading does not add them up: it takes the cruder
+   :math:`\max_k V_k\,|q|` (step 7), which needs no row of the table, and
+   uses the stored arrays only as the sign that the tables were prepared for
+   quadratic panels (``quadratic_time``).
 
 Reading (:meth:`SpectralFirstEntry.sum_groups`), for the groups of one OM in
 one band:
@@ -88,17 +111,18 @@ one band:
 6. **Charge and bounds**
    (:func:`lighthit._receiver_band_first.charge_bounds`): charges on the
    full path grid, coarse bounds :math:`\sum_m |c_m|\,e_m`.
-7. **Levels**: as in :meth:`lighthit.receiver_first_adaptive.AdaptiveFirstEntry.sum_groups`:
-   groups move to the full grid, largest bound first, until the bounds left
-   fit the budget :math:`B_{abs} + \epsilon|\sum q|`. With quadratic panels a
-   group is on level 0 (coarse grid; bound
-   :math:`\sum_m |c_m|\,e_m + \max_k V^c_k\,|q|`), level 1 (full grid, quadratic
+7. **Levels**, as in :meth:`lighthit.receiver_first_adaptive.AdaptiveFirstEntry.sum_groups`.
+   With quadratic panels a group is on level 0 (coarse grid; bound
+   :math:`\beta + \max_k V^c_k\,|q|`), level 1 (full grid, quadratic
    panels; bound :math:`\max_k V^f_k\,|q|`) or level 2 (full grid, exact
    lookup; no bound). Levels rise, largest bound first
    (:func:`lighthit.receiver_time.time_levels`), until the bound left is at
-   most :math:`B`. A quadratic panel is deposited only while its bound
-   holds for the profile that is read; otherwise the group is read exactly
-   (a *guard refinement*, counted in ``guard_refinements`` and in
+   most the budget :math:`B = B_{abs} + \epsilon\,|\sum q|`. Without
+   quadratic panels the groups move from the coarse to the full grid, largest
+   :math:`\beta` first, until :math:`\sum \beta \le B`. Depositing a
+   quadratic panel means adding it to the bins; it is deposited only while
+   its bound holds for the profile that is read, otherwise the group is read
+   exactly (a *guard refinement*, counted in ``guard_refinements`` and in
    ``exact_groups``).
 8. **Bins** (:func:`lighthit._receiver_band_first.sum_band_groups`).
 
@@ -127,7 +151,7 @@ from numpy.typing import ArrayLike
 
 from . import _receiver_band_first
 from ._portable import same_values
-from ._receiver_band_first import charge_bounds, fold_row, node_paths, sum_band_groups
+from ._receiver_band_first import BandBins, BandCharges, charge_bounds, fold_row, node_paths, sum_band_groups
 from ._table_checkpoint import JoinedArrays, radial_blocks, run_blocks, source_fingerprint
 from .receiver_first_rows import BRANCHES, MOMENTS, optical_tables
 from .receiver_geometry import ReceiverGeometry
@@ -161,9 +185,10 @@ BAND_RELATIVE_MATCH = 2e-9
 #: added on top: :math:`0.004\,Q` in all. :math:`1/\sqrt N = 0.004` for
 #: :math:`N = 6.25\cdot 10^4` pe, so the error stays below the Poisson error
 #: of every OM with fewer photoelectrons. The split of the 0.004 into 0.003
-#: and 0.001 was chosen by hand; 0.003 is 1.5 times
+#: and 0.001 is a choice, not a measurement: the bands get three quarters of
+#: the budget; 0.003 is also 1.5 times
 #: :data:`lighthit.receiver_prompt.COMMON_RELATIVE_TOLERANCE` (0.002).
-BAND_RELATIVE_TOLERANCE = .003
+BAND_RELATIVE_TOLERANCE = 0.003
 
 
 @dataclass(frozen=True)
@@ -177,7 +202,11 @@ class SpectralFirstEntryConfig:
         the :math:`P - 1` intervals of the geometry. 65 of the 513 nodes of
         the glass bundle's geometry is the coarse grid of the full-spectrum
         tables (:class:`lighthit.receiver_first_adaptive.AdaptiveFirstEntry`,
-        257 nodes with stride 4); its error is bounded, not measured.
+        257 nodes). Here :math:`K = 65` gives the stride
+        :math:`s = (513 - 1)/(65 - 1) = 8` on the :math:`P = 513` nodes, twice
+        the stride 4 of that table, so the coarse grid is cruder. The error of
+        the grid is bounded (:math:`e_{bm}`), not measured: a coarse grid that
+        is too crude only sends more groups to the full grid.
     """
     time_nodes: int = 65
 
@@ -279,7 +308,8 @@ class BandOptics:
     speed_m_per_ns : float
         :math:`v` of the stored band, m/ns.
     s0, s2 : float
-        Spectral weights of the two fields, of the caller's optics.
+        Spectral weights :math:`s_0, s_2` of the two fields of the moments
+        (``tables['s0w']``, ``tables['s2w']``), of the caller's optics.
     """
     mu_t_per_m: float
     mu_s_per_m: float
@@ -327,7 +357,7 @@ class QuadraticTimeBounds:
     Attributes
     ----------
     coarse, fine : dict
-        Branch (``'hit'``, ``'miss'``) to a (B, I, J, 10) array.
+        Branch (``'hit'``, ``'miss'``) to a (n_b, I, J, 10) array.
     """
     coarse: dict
     fine: dict
@@ -353,14 +383,60 @@ class BandLevels:
 
 
 @dataclass(frozen=True)
+class QuadraticRules:
+    """The quadratic panels of the two path grids (:meth:`SpectralFirstEntry._quadratic_rules`).
+
+    Attributes
+    ----------
+    coarse, fine : QuadraticPanels
+        Panels of the coarse grid (:math:`K` nodes) and of the full grid (:math:`P` nodes).
+    """
+    coarse: QuadraticPanels
+    fine: QuadraticPanels
+
+
+@dataclass(frozen=True)
+class CheckedInputs:
+    """The groups and the time edges of a call, checked (:meth:`SpectralFirstEntry.sum_groups`).
+
+    Attributes
+    ----------
+    groups : PencilGroups
+        The pencil groups.
+    edges : (E,) array
+        Bin edges, ns; empty for the charge only.
+    """
+    groups: PencilGroups
+    edges: np.ndarray
+
+
+@dataclass(frozen=True)
+class FoldedRow:
+    """One geometry row folded with every band (steps 1-3, :func:`fold_geometry_row`).
+
+    Attributes
+    ----------
+    charge : (n_b, 10) array
+        :math:`G_{bm}` at the end of the path grid.
+    coarse : (n_b, K, 10) array
+        :math:`G_{bm}` on the coarse grid.
+    error : (n_b, 10) array
+        :math:`e_{bm}`.
+    """
+    charge: np.ndarray
+    coarse: np.ndarray
+    error: np.ndarray
+
+
+@dataclass(frozen=True)
 class CoarseFold:
     """The coarse fold of one geometry row and the error of its linear reconstruction (:func:`coarse_fold`).
 
     Attributes
     ----------
-    coarse : (B, K, 10) array
+    coarse : (n_b, K, 10) array
         :math:`G` at every ``stride``-th node.
-    error : (B, 10) array
+    error : (n_b, 10) array
         :math:`e = \\sum_k |\\Delta_k (G - \\tilde G)|`.
     """
     coarse: np.ndarray
@@ -402,7 +478,7 @@ def checked_groups(radii: ArrayLike, angles: ArrayLike, clocks: ArrayLike, sprea
             or any(not np.isfinite(array).all() for array in arrays) or np.any(spreads_ns < 0)):
         raise ValueError('finite group geometry, clocks and two-field moments required')
     if angle_range and (np.any(angles < 0) or np.any(angles > np.pi)):
-        raise ValueError('finite group geometry, clocks and two-field moments required')
+        raise ValueError(f'pencil angles must lie in [0, pi], got min {angles.min()}, max {angles.max()}')
     return PencilGroups(radii_m=radii_m, angles=angles, clocks_ns=clocks_ns, spreads_ns=spreads_ns,
                         moments=moments)
 
@@ -496,9 +572,10 @@ class PrimitiveWeights:
     Attributes
     ----------
     sinh : (K - 1,) array
-        :math:`\sinh u_{k+1} - \sinh u_k`.
+        :math:`\int_{u_k}^{u_{k+1}} \cosh u\,du = \sinh u_{k+1} - \sinh u_k`.
     linear : (K - 1,) array
-        :math:`(\Delta u\sinh u_{k+1} - \cosh u_{k+1} + \cosh u_k)/\Delta u`.
+        :math:`\int_{u_k}^{u_{k+1}} \cosh u\,(u - u_k)/\Delta u\,du
+        = (\Delta u\sinh u_{k+1} - \cosh u_{k+1} + \cosh u_k)/\Delta u`, by parts.
     """
     sinh: np.ndarray
     linear: np.ndarray
@@ -507,6 +584,11 @@ class PrimitiveWeights:
 @lru_cache(maxsize=16)
 def primitive_weights(nodes: int, u_max: float) -> PrimitiveWeights:
     r"""Panel weights of the primitive in :math:`u` (step 6 of :mod:`lighthit.receiver_first_rows`).
+
+    The primitive is the source clock written in :math:`u`: the time of
+    arrival is proportional to :math:`\sinh u`, so :math:`dt \propto \cosh u\,du`.
+    The two weights are the integrals of :math:`\cosh u` against the constant
+    and against the linear basis function of a panel (the second by parts):
 
     .. math::
         \sinh u_{k+1} - \sinh u_k, \qquad
@@ -528,6 +610,8 @@ def primitive_weights(nodes: int, u_max: float) -> PrimitiveWeights:
     >>> weights = primitive_weights(3, 2.0)
     >>> bool(np.allclose(weights.sinh, np.diff(np.sinh([0.0, 1.0, 2.0]))))
     True
+    >>> round(float(weights.linear[0]), 6)  # sinh 1 - cosh 1 + cosh 0, with Delta u = 1
+    0.632121
     """
     u = np.linspace(0., u_max, nodes)
     du = u_max / (nodes - 1)
@@ -563,7 +647,7 @@ def coarse_fold(fine: np.ndarray, stride: int) -> CoarseFold:
 
     Parameters
     ----------
-    fine : (B, P, 10) array
+    fine : (n_b, P, 10) array
         :math:`G_{bm}(S_k)` on the full path grid; ``P - 1`` a multiple of ``stride``.
     stride : int
         :math:`s`.
@@ -575,9 +659,9 @@ def coarse_fold(fine: np.ndarray, stride: int) -> CoarseFold:
     Example
     -------
     A fold linear in :math:`k` has no error; :math:`k^2` on one coarse panel
-    of 8 intervals errs by :math:`2\max|x^2 - 8x| = 32`, with :math:`x = k`
-    (the total variation of the difference of two panels is twice its
-    largest value):
+    of 8 intervals errs by :math:`2\max|k^2 - 8k| = 32`: the difference
+    :math:`k^2 - 8k` vanishes at both ends of the panel and has one extremum,
+    :math:`-16` at :math:`k = 4`, so its total variation is :math:`2 \cdot 16`:
 
     >>> k = np.arange(9.0)[None, :, None] * np.ones((1, 9, 10))
     >>> float(coarse_fold(k, 8).error.max()), float(coarse_fold(k**2, 8).error[0, 0])
@@ -612,7 +696,7 @@ def _geometry_rows(geometry: ReceiverGeometry, geometry_indices: ArrayLike | Non
 
 
 def _table_shapes(geometry: ReceiverGeometry, *, bands: int, rows: int, time_nodes: int) -> dict:
-    """Shapes of the charge, error and coarse-fold arrays of both branches: (B, I, J, 10) and (B, I, J, K, 10)."""
+    """Shapes of the charge, error and coarse-fold arrays of both branches: (n_b, I, J, 10) and (n_b, I, J, K, 10)."""
     shapes = {}
     for branch in BRANCHES:
         shape = (bands, rows, _branch_nodes(geometry, branch))
@@ -620,6 +704,70 @@ def _table_shapes(geometry: ReceiverGeometry, *, bands: int, rows: int, time_nod
         shapes[branch + '_error'] = shape + (MOMENTS,)
         shapes[branch + '_cdf'] = shape + (time_nodes, MOMENTS)
     return shapes
+
+
+def fold_geometry_row(*, geometry: ReceiverGeometry, branch: str, geometry_row: int, j: int, r_m: float,
+                      radius_m: float, mu_t_per_m: np.ndarray, stride: int) -> FoldedRow:
+    r"""Steps 1-3 for one radial row ``geometry_row``, angular row ``j`` and branch of the geometry.
+
+    1. the path grid :math:`S_k` of the row;
+    2. the fold :math:`G_{bm}(S_k)` with the attenuation of every band;
+    3. every ``stride``-th node and the error :math:`e_{bm}` of its reconstruction.
+
+    Parameters
+    ----------
+    geometry : ReceiverGeometry
+    branch : str
+        ``'hit'`` or ``'miss'``.
+    geometry_row, j : int
+        Radial and angular row of the geometry.
+    r_m : float
+        Distance :math:`r` of the row, m.
+    radius_m : float
+        Glass radius :math:`R`, m.
+    mu_t_per_m : (n_b,) array
+        :math:`\mu_{t,b}`, 1/m.
+    stride : int
+        :math:`s`.
+
+    Returns
+    -------
+    FoldedRow
+
+    Example
+    -------
+    One band without attenuation folds to the geometry itself, so the charge
+    is the last value of the geometry row less its first:
+
+    >>> from lighthit.receiver_geometry import ReceiverGeometryConfig
+    >>> config = ReceiverGeometryConfig(hit_nodes=3, miss_nodes=3, path_grid_nodes=9, path_nodes=8)
+    >>> geometry = ReceiverGeometry.build(radii_unit=np.array([10.0, 12.0]), g=0.9, max_excess_unit=50.0,
+    ...     config=config)
+    >>> row = fold_geometry_row(geometry=geometry, branch='hit', geometry_row=0, j=1, r_m=2.16, radius_m=0.216,
+    ...     mu_t_per_m=np.array([0.0]), stride=8)
+    >>> expected = geometry.hit_cdf[0, 1, -1] - geometry.hit_cdf[0, 1, 0]
+    >>> bool(np.allclose(row.charge[0], expected)), row.coarse.shape
+    (True, (1, 2, 10))
+    """
+    count = _branch_nodes(geometry, branch)
+    # 1. the path grid of the row
+    paths = node_paths(r=r_m, R=radius_m, hit=branch == 'hit', j=j, count=count, g=geometry.g,
+                       maximum=geometry.path_u_max, nodes=geometry.config.path_grid_nodes,
+                       excess=geometry.max_excess_unit)
+    # 2. the fold with every band
+    geometry_cdf = getattr(geometry, branch + '_cdf')
+    fine = fold_row(raw=geometry_cdf[geometry_row, j], paths=paths, mu=mu_t_per_m, front=r_m - radius_m)
+    # 3. the coarse grid and the total variation of its error
+    folded = coarse_fold(fine, stride)
+    return FoldedRow(charge=fine[:, -1], coarse=folded.coarse, error=folded.error)
+
+
+def _build_metadata(geometry: ReceiverGeometry) -> dict:
+    """The metadata of freshly folded tables: schema, geometry, grid variable and interpolation."""
+    return dict(schema=SCHEMA, geometry_signature=geometry_signature(geometry),
+                time_u_max=geometry.path_u_max, reference_path_nodes=geometry.config.path_grid_nodes,
+                convergence_verified=False,
+                clock_interpolation='linear CDF in asinh path; positive uniform source-clock convolution')
 
 
 def _checked_jobs(jobs: int) -> None:
@@ -646,11 +794,11 @@ class SpectralFirstEntry:
         Optics of the bands (:func:`lighthit.receiver_first_rows.optical_tables`).
     config : SpectralFirstEntryConfig
         Resolution.
-    hit_charge, miss_charge : (B, I, J, 10) arrays
+    hit_charge, miss_charge : (n_b, I, J, 10) arrays
         :math:`G_{bm}` at the end of the path grid.
-    hit_cdf, miss_cdf : (B, I, J, K, 10) arrays
+    hit_cdf, miss_cdf : (n_b, I, J, K, 10) arrays
         :math:`G_{bm}` on the coarse grid.
-    hit_error, miss_error : (B, I, J, 10) arrays
+    hit_error, miss_error : (n_b, I, J, 10) arrays
         :math:`e_{bm}`.
     metadata : dict
         ``schema``, ``geometry_signature``, ``time_u_max``,
@@ -741,20 +889,12 @@ class SpectralFirstEntry:
             charge = np.empty(shapes[branch + '_charge'])
             cdf = np.empty(shapes[branch + '_cdf'])
             error = np.empty(shapes[branch + '_error'])
-            geometry_cdf = getattr(geometry, branch + '_cdf')
             for i, geometry_row in enumerate(indices):
                 for j in range(_branch_nodes(geometry, branch)):
-                    # 1. the path grid of the row
-                    paths = node_paths(r=radii_m[i], R=radius_m, hit=branch == 'hit', j=j,
-                                       count=_branch_nodes(geometry, branch), g=geometry.g,
-                                       maximum=geometry.path_u_max, nodes=path_nodes,
-                                       excess=geometry.max_excess_unit)
-                    # 2. the fold with every band
-                    fine = fold_row(raw=geometry_cdf[geometry_row, j], paths=paths, mu=tables['mut'],
-                                    front=radii_m[i] - radius_m)
-                    # 3. the coarse grid and the total variation of its error
-                    folded = coarse_fold(fine, stride)
-                    charge[:, i, j] = fine[:, -1]
+                    folded = fold_geometry_row(geometry=geometry, branch=branch, geometry_row=geometry_row, j=j,
+                                               r_m=radii_m[i], radius_m=radius_m, mu_t_per_m=tables['mut'],
+                                               stride=stride)
+                    charge[:, i, j] = folded.charge
                     cdf[:, i, j] = folded.coarse
                     error[:, i, j] = folded.error
                     done += 1
@@ -763,11 +903,8 @@ class SpectralFirstEntry:
             data[branch + '_charge'] = charge
             data[branch + '_cdf'] = cdf
             data[branch + '_error'] = error
-        metadata = dict(schema=SCHEMA, geometry_signature=geometry_signature(geometry),
-                        time_u_max=geometry.path_u_max, reference_path_nodes=path_nodes, convergence_verified=False,
-                        clock_interpolation='linear CDF in asinh path; positive uniform source-clock convolution')
         return cls(radii_m=radii_m, geometry_indices=indices, radius_m=radius_m, g=geometry.g, tables=tables,
-                   config=config, metadata=metadata, **data)
+                   config=config, metadata=_build_metadata(geometry), **data)
 
     def save(self, directory: str | Path) -> None:
         """Write one ``.npy`` per array, the quadratic bounds if prepared, then ``manifest.json``.
@@ -1031,13 +1168,34 @@ class SpectralFirstEntry:
                                              **{name: getattr(self, name)[band] for name in names})
         return self.band_row_cache[band]
 
-    def _resolve_band(self, tables: dict, prepared: PreparedBand | None) -> tuple[int, dict]:
+    def _resolve_band(self, tables: dict, prepared: PreparedBand | None) -> PreparedBand:
         """Step 5: the stored band and the caller's checked optics; ``ValueError`` outside the tables."""
-        band = self.band(tables) if prepared is None else prepared.band
+        if prepared is not None:
+            return prepared
+        band = self.band(tables)
         if band is None:
             raise ValueError('optical band is outside prepared spectral Q1 tables')
-        optics = optical_tables(tables) if prepared is None else prepared.tables
-        return band, optics
+        return PreparedBand(band=band, tables=optical_tables(tables))
+
+    @staticmethod
+    def _checked_inputs(groups: tuple, time_edges_ns: ArrayLike, relative_tolerance: float,
+                        absolute_tolerance: float) -> CheckedInputs:
+        """The groups ``(radii, angles, clocks, spreads, moments)``, the edges and the tolerances, checked."""
+        checked = checked_groups(*groups)
+        edges = checked_edges(time_edges_ns)
+        checked_tolerances(relative_tolerance, absolute_tolerance)
+        return CheckedInputs(groups=checked, edges=edges)
+
+    def _refinement_record(self, *, levels: BandLevels, binned: BandBins, budget: float, rules: QuadraticRules | None,
+                           geometry: ReceiverGeometry) -> SpectralRefinementRecord:
+        """What step 7 and the guards of step 8 did, as the record of the numerics."""
+        return SpectralRefinementRecord(
+            fine_groups=int(levels.fine.sum()), coarse_groups=int((~levels.fine).sum()),
+            bin_l1_bound=max(0., levels.remaining), bin_l1_budget=budget,
+            reference_path_nodes=geometry.config.path_grid_nodes, coarse_time_nodes=self.config.time_nodes,
+            quadratic_time=rules is not None,
+            exact_groups=int(np.sum(levels.fine & ~levels.quadratic)) + binned.guards,
+            guard_refinements=int(binned.guards))
 
     def sum_groups(self, radii: np.ndarray, angles: np.ndarray, clocks: np.ndarray, spreads: np.ndarray,
                    moments: np.ndarray, time_edges_ns: ArrayLike = (), *, tables: dict,
@@ -1080,27 +1238,53 @@ class SpectralFirstEntry:
         SpectralResponse
             ``charge`` in the units of the tables, before the collection area.
 
+        Notes
+        -----
+        The factor :math:`\mu_{s,b} e^{-\mu_{t,b}(r - R)}/r` is applied to the
+        stored fold when it is read. Limit :math:`\mu_t \to 0`: the fold is the
+        geometry, :math:`G_{bm} = D_m(S_{end}) - D_m(S_f)`, and the charge of a
+        group is :math:`\mu_s/r \sum_m c_m\,G_m` (the fold is tested in
+        ``tests/test_receiver_spectral.py``).
+
         Example
         -------
-        ``tests/test_receiver_spectral.py`` reads the band tables against
-        finer ones.
+        One group without edges on the tables of two bands, read in band 1
+        with the moment :math:`c_0 = 1` of the first field (:math:`s_0 = 1`):
+        the charge is :math:`\mu_s e^{-\mu_t (r - R)}/r` times the stored
+        ``hit_charge`` of the row, up to the interpolation between the radial
+        rows; at a stored row (:math:`r = 10R`, an exact node) it is that
+        product itself.
+
+        >>> from lighthit.receiver_geometry import ReceiverGeometryConfig
+        >>> config = ReceiverGeometryConfig(hit_nodes=3, miss_nodes=3, path_grid_nodes=9, path_nodes=8)
+        >>> geometry = ReceiverGeometry.build(radii_unit=np.array([10.0, 12.0]), g=0.9, max_excess_unit=50.0,
+        ...     config=config)
+        >>> optics = dict(mut=[0.1, 0.2], mus=[0.02, 0.03], speed=[0.22, 0.21], s0w=[1.0, 1.0], s2w=[0.5, 0.5])
+        >>> bands = SpectralFirstEntry.build(geometry=geometry, radius_m=0.216, tables=optics,
+        ...     config=SpectralFirstEntryConfig(5))
+        >>> moments = np.zeros((1, 2, 10))
+        >>> moments[0, 0, 0] = 1.0
+        >>> response = bands.sum_groups([2.16], [0.0], [0.0], [0.0], moments, geometry=geometry,
+        ...     tables=dict(mut=[0.2], mus=[0.03], speed=[0.21], s0w=[1.0], s2w=[0.5]))
+        >>> scale = 0.03 * np.exp(-0.2 * (2.16 - 0.216)) / 2.16
+        >>> bool(np.isclose(response.charge, scale * bands.hit_charge[1, 0, 0, 0]))
+        True
         """
         self.check_geometry(geometry)
         # 5. the band
-        band, caller_optics = self._resolve_band(tables, prepared)
-        groups = checked_groups(radii, angles, clocks, spreads, moments)
-        edges = checked_edges(time_edges_ns)
-        checked_tolerances(relative_tolerance, absolute_tolerance)
-        optics = self.band_optics(band, caller_optics)
-        rows = self.band_rows(band)
+        prepared = self._resolve_band(tables, prepared)
+        inputs = self._checked_inputs((radii, angles, clocks, spreads, moments), time_edges_ns, relative_tolerance,
+                                      absolute_tolerance)
+        optics = self.band_optics(prepared.band, prepared.tables)
+        rows = self.band_rows(prepared.band)
 
         # 6. charge on the full path grid, bounds of the coarse grid
-        result = self._charge_and_bounds(groups, optics, rows)
+        result = self._charge_and_bounds(inputs.groups, optics, rows)
         charge = float(result.charges.sum())
         budget = bin_budget(charge=charge, relative_tolerance=relative_tolerance,
                             absolute_tolerance=absolute_tolerance)
-        if not len(edges):
-            record = SpectralRefinementRecord(fine_groups=0, coarse_groups=len(groups), bin_l1_bound=0.,
+        if not len(inputs.edges):
+            record = SpectralRefinementRecord(fine_groups=0, coarse_groups=len(inputs.groups), bin_l1_bound=0.,
                                               bin_l1_budget=budget)
             return SpectralResponse(charge=charge, bins=np.empty(0), numerics=record.as_dict())
 
@@ -1109,17 +1293,12 @@ class SpectralFirstEntry:
         levels = self._band_levels(bounds=result.bounds, charges=result.charges, budget=budget, rules=rules)
 
         # 8. bins
-        binned = self._sum_bins(groups, edges, levels, result.charges, optics, rows, geometry, rules)
-        record = SpectralRefinementRecord(
-            fine_groups=int(levels.fine.sum()), coarse_groups=int((~levels.fine).sum()),
-            bin_l1_bound=max(0., levels.remaining), bin_l1_budget=budget,
-            reference_path_nodes=geometry.config.path_grid_nodes, coarse_time_nodes=self.config.time_nodes,
-            quadratic_time=rules is not None,
-            exact_groups=int(np.sum(levels.fine & ~levels.quadratic)) + binned.guards,
-            guard_refinements=int(binned.guards))
+        binned = self._sum_bins(groups=inputs.groups, edges=inputs.edges, levels=levels, charges=result.charges,
+                                optics=optics, rows=rows, geometry=geometry, rules=rules)
+        record = self._refinement_record(levels=levels, binned=binned, budget=budget, rules=rules, geometry=geometry)
         return SpectralResponse(charge=charge, bins=binned.bins, numerics=record.as_dict())
 
-    def _charge_and_bounds(self, groups: PencilGroups, optics: BandOptics, rows: dict):
+    def _charge_and_bounds(self, groups: PencilGroups, optics: BandOptics, rows: dict) -> BandCharges:
         """Step 6: the charge :math:`q` of every group on the full path grid and its coarse bound :math:`\\sum_m |c_m| e_m`.
 
         The keyword names ``R``, ``mu``, ``mus`` are those of the kernel:
@@ -1131,30 +1310,29 @@ class SpectralFirstEntry:
                              hit_charge=rows['hit_charge'], miss_charge=rows['miss_charge'],
                              hit_error=rows['hit_error'], miss_error=rows['miss_error'])
 
-    def _quadratic_rules(self, geometry: ReceiverGeometry) -> tuple[QuadraticPanels, QuadraticPanels] | None:
+    def _quadratic_rules(self, geometry: ReceiverGeometry) -> QuadraticRules | None:
         """The quadratic panels of the coarse and of the full grid, or None when the tables have no bounds."""
         if self.quadratic_bounds is None:
             return None
         u_max = self.metadata['time_u_max']
-        return (quadratic_rule(self.config.time_nodes, u_max),
-                quadratic_rule(geometry.config.path_grid_nodes, u_max))
+        return QuadraticRules(coarse=quadratic_rule(self.config.time_nodes, u_max),
+                              fine=quadratic_rule(geometry.config.path_grid_nodes, u_max))
 
     def _band_levels(self, *, bounds: np.ndarray, charges: np.ndarray, budget: float,
-                     rules: tuple | None) -> BandLevels:
+                     rules: QuadraticRules | None) -> BandLevels:
         r"""Step 7: the groups that go to the full grid, with the bound that is left.
 
         With quadratic panels (``rules``) :func:`lighthit.receiver_time.time_levels`
-        gets the coarse bound :math:`b + \max_k V^c_k\,|q|` and the fine
+        gets the coarse bound :math:`\beta + \max_k V^c_k\,|q|` and the fine
         bound :math:`\max_k V^f_k\,|q|`. Without them the groups with the
         largest bounds go to the full grid
         (:func:`lighthit.receiver_time.greedy_count`) until
-        :math:`\sum b` falls to :math:`B`; a budget of zero moves every group.
+        :math:`\sum \beta` falls to :math:`B`; a budget of zero moves every group.
         """
         fine = np.zeros(len(bounds), bool)
         if rules is not None:
-            coarse_rule, fine_rule = rules
-            chosen = time_levels(coarse=bounds + np.max(coarse_rule.total_variation) * abs(charges),
-                                 fine=np.max(fine_rule.total_variation) * abs(charges), budget=budget)
+            chosen = time_levels(coarse=bounds + np.max(rules.coarse.total_variation) * abs(charges),
+                                 fine=np.max(rules.fine.total_variation) * abs(charges), budget=budget)
             return BandLevels(fine=chosen.level != 0, quadratic=chosen.level != 2, remaining=chosen.remaining)
         remaining = float(bounds.sum())
         if budget == 0:
@@ -1167,8 +1345,9 @@ class SpectralFirstEntry:
             remaining = greedy.remaining
         return BandLevels(fine=fine, quadratic=np.zeros(len(bounds), bool), remaining=remaining)
 
-    def _sum_bins(self, groups: PencilGroups, edges: np.ndarray, levels: BandLevels, charges: np.ndarray,
-                  optics: BandOptics, rows: dict, geometry: ReceiverGeometry, rules: tuple | None):
+    def _sum_bins(self, *, groups: PencilGroups, edges: np.ndarray, levels: BandLevels, charges: np.ndarray,
+                  optics: BandOptics, rows: dict, geometry: ReceiverGeometry,
+                  rules: QuadraticRules | None) -> BandBins:
         """Step 8: the bins of the groups, the coarse ones from the stored fold, the others folded on the full grid."""
         u_max = self.metadata['time_u_max']
         coarse_weights = primitive_weights(self.config.time_nodes, u_max)
@@ -1297,12 +1476,16 @@ class SpectralFirstEntry:
         return old
 
 
-def _panel_arguments(rules: tuple | None) -> dict:
-    """The quadratic panels as the arguments of the band kernel; empty arrays when the tables have none."""
+def _panel_arguments(rules: QuadraticRules | None) -> dict:
+    """The quadratic panels as the arguments of the band kernel; empty arrays when the tables have none.
+
+    The kernel's names are short: ``*_u`` is :math:`\\sinh u_k` of the panel nodes, ``*_a`` and ``*_b`` the linear
+    and quadratic coefficients of the panel, ``*_tv`` its total variation :math:`V_k`.
+    """
     names = ('coarse_u', 'coarse_a', 'coarse_b', 'fine_u', 'fine_a', 'fine_b', 'coarse_tv', 'fine_tv')
     if rules is None:
         return {name: np.empty(0) for name in names}
-    coarse_rule, fine_rule = rules
+    coarse_rule, fine_rule = rules.coarse, rules.fine
     return dict(coarse_u=coarse_rule.sinh_u, coarse_a=coarse_rule.linear, coarse_b=coarse_rule.quadratic,
                 fine_u=fine_rule.sinh_u, fine_a=fine_rule.linear, fine_b=fine_rule.quadratic,
                 coarse_tv=coarse_rule.total_variation, fine_tv=fine_rule.total_variation)
