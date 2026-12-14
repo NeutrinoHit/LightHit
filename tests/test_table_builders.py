@@ -308,6 +308,12 @@ def test_builder_formulas_reach_their_limits(monkeypatch):
     # The weights of the reference quadrature add up to the length of the piece.
     u, weights = ge2_beta.gauss_panels(-3., 4.)
     assert weights.sum() == pytest.approx(7.) and u.min() > -3. and u.max() < 4.
+    # A check radius at or beyond the window of the pack has no axial extent and is refused.
+    with pytest.raises(ValueError, match="r_max"):
+        ge2_beta.check_radii([5., 12.5], radius_max_m=12.)
+    # A lowest speed at the Cherenkov threshold of the thinnest wavelength node is refused.
+    with pytest.raises(ValueError, match="beta-min"):
+        ge2_beta.check_beta_min(1. / 1.25, np.array([1.25, 1.3]))
     # At the Cherenkov threshold beta n = 1 a band gives no light.
     tables = dict(phase_index=np.array([1.25]), s0w=np.array([1.]), s2w=np.array([.64]))
     weights, cosines = preview.cherenkov_band_weights(.8, tables)

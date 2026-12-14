@@ -1,8 +1,5 @@
 #!/usr/bin/env python3
-r"""Two signed omega-zero beta modes on an existing universal radial atlas.
-
-The existing directional RTE and optical provider are the only build inputs.
-Synthetic held-out beta/interval checks precede event evaluation.
+r"""Two signed beta modes of the order >=2 charge atlas.
 
 Why
 ---
@@ -16,6 +13,10 @@ cone, then give the charge at every speed between :math:`\beta_{\min}` and
 1 as a quadratic in :math:`\delta = 1/\beta - 1`
 (``lighthit.muon.ge2_charge_beta_atlas``).
 
+The inputs are the directional tables, the order >=2 RTE pack and the
+:math:`\beta = 1` atlas; no event enters. The modes are checked against
+direct quadrature at radii and speeds that are not nodes of the atlas.
+
 Notation
 --------
 ===============================  ==========================  =========
@@ -26,10 +27,15 @@ symbol                           code                        unit
 :math:`\delta`                   ``delta``,                  1
                                  :math:`1/\beta - 1`
 :math:`\delta_{\max}`            :math:`1/\beta_{\min} - 1`  1
-:math:`h(0), h^{(1)}, h^{(2)}`   ``harmonics[0..2]``: cone   1/nm^2
+:math:`h(0)`                     ``harmonics[0]``: cone      1/nm^2
                                  harmonics at
-                                 :math:`\beta = 1` and the
-                                 two modes
+                                 :math:`\beta = 1`
+:math:`h^{(1)}, h^{(2)}`         ``harmonics[1]``,           1/nm^2
+                                 ``harmonics[2]``: the
+                                 modes, the coefficients of
+                                 :math:`\delta` and
+                                 :math:`\delta^2` in
+                                 :math:`h(\delta)`
 :math:`\rho`                     ``rho``: impact radius      m
 :math:`u`                        axial position of the OM    m
                                  minus that of the emitter
@@ -40,12 +46,10 @@ symbol                           code                        unit
 :math:`g(u)`                     point response of a cone    see
                                  at :math:`\omega = 0`       ``track_ge2_primitive``
 :math:`K`                        ``FRANK_TAMM_PREFACTOR_     nm/m
-                                 NM_PER_M``
+                                 NM_PER_M``,
+                                 :math:`2\pi\alpha\cdot 10^9`
 :math:`q`                        charge of a piece           pe
 ===============================  ==========================  =========
-
-The two signed modes multiply powers of the change in inverse
-speed, with beta the particle speed divided by the speed of light.
 
 Method
 ------
@@ -61,13 +65,26 @@ Method
    .. math::
        h(\delta) \approx h(0) + \delta\,h^{(1)} + \delta^2 h^{(2)} .
 
-3. **Rows of the modes** (:func:`build_mode_row`). For :math:`h^{(1)}` and
-   :math:`h^{(2)}` in turn, the charge primitive of the point response on
-   the looks of the base atlas; use the base atlas panel boundaries and its
-   panel order. Each row is divided by the :math:`N_r` of its base row, so
-   the atlas adds :math:`\delta^k` times mode :math:`k` to the base
-   coefficients. Store the stationary coefficients and prefixes in
-   ``beta-charge.npz``.
+3. **Rows of the modes** (:func:`build_mode_row`). For :math:`h^{(k)}`,
+   :math:`k = 1, 2` (stored at index :math:`k - 1`, ``MODE_POWERS``), the
+   charge primitive of the point response :math:`g_k` of that harmonic,
+   on the looks of the base atlas, with its panel boundaries and its panel
+   order. Each row is divided by the :math:`N_r` of its base row:
+
+   .. math::
+       \tilde Q_k(\rho, u) = \frac{1}{N_r}\int^{u} g_k(u')\,du' ,
+
+   without :math:`K`, which the atlas applies at the query
+   (``coefficient0_per_m``). The atlas adds the modes to the base
+   coefficients as
+
+   .. math::
+       q(\rho, u; \delta) = K N_r\,[\tilde Q_0 + \delta\,\tilde Q_1
+       + \delta^2 \tilde Q_2] ,
+
+   with :math:`\tilde Q_0` the base row (the atlas interpolates
+   :math:`\ln N_r` between the radius nodes). Store the stationary coefficients
+   and prefixes in ``beta-charge.npz``.
 4. **Validation** (:func:`validation_details`). The report compares segment
    charges with direct source integration at held-out impact radii, speeds
    and cuts. For a piece :math:`[u_e, u_s]`, Gauss-Legendre quadrature of
@@ -87,25 +104,30 @@ Method
 
    The modes pass when, for every :math:`\beta \ge \beta_{\min}`,
    :math:`\epsilon_{\rm cone} \le` ``CONE_TOLERANCE`` and
-   :math:`\epsilon_{\rm atlas} \le` ``ATLAS_TOLERANCE``. Speeds below
-   :math:`\beta_{\min}` are outside the atlas; for them only the error of
-   the parabola is reported.
+   :math:`\epsilon_{\rm atlas} \le` ``ATLAS_TOLERANCE``
+   (:func:`validation_passed`). Speeds below :math:`\beta_{\min}` are
+   outside the atlas; for them only the error of the parabola is reported.
+
+The build runs on one Numba thread, so that the rows are summed in one fixed
+order and a build resumed from its row files gives the same bits.
 
 See the table builders README for reference-machine timings.
 """
 import argparse
 import hashlib
 import json
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from time import perf_counter, process_time
+from typing import NamedTuple
 
 import numba
 import numpy as np
 from numpy.polynomial.legendre import leggauss
 
 from _atomic import report_line, savez
-from build_track_ge2_atlas import FRANK_TAMM_PREFACTOR_NM_PER_M, VALIDATION, load_optics, validation_cuts
+from build_track_ge2_atlas import CUT_NAMES, VALIDATION, load_optics, validation_cuts
+from lighthit.constants import FRANK_TAMM_PREFACTOR_NM_PER_M
 from lighthit.muon.ge2_beta_response import cone_beta_quadratic
 from lighthit.muon.ge2_charge_beta_atlas import Ge2ChargeBetaAtlas, ge2_beta_payload
 from lighthit.muon.track_ge2_atlas import DiskTrackGe2Atlas
@@ -127,7 +149,8 @@ DEFAULT_CHECK_RADII_M = (3.5, 14., 40., 80., 200., 290.)
 DEFAULT_CHECK_BETAS = (1., .9999, .999, .9975, .995, .9925, .99, .98, .95)
 
 #: Gauss-Legendre nodes per panel and longest panel, m, of the reference
-#: quadrature of the validation. Choices of the check, open.
+#: quadrature of the validation. Choices of the check, open: no measurement
+#: of the convergence of :math:`q_{\rm ref}` in them is recorded.
 REFERENCE_NODES_PER_PANEL = 14
 REFERENCE_PANEL_M = 2
 
@@ -165,6 +188,44 @@ def sha256_of_file(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def check_beta_min(beta_min: float, phase_index: np.ndarray) -> None:
+    r"""Refuse a lowest speed outside :math:`1/n_{\min} < \beta_{\min} \le 1`.
+
+    A speed at or below the Cherenkov threshold :math:`\beta n = 1` of some
+    wavelength node would put a threshold inside the range and make
+    :math:`h(\delta)` non-smooth.
+
+    Examples
+    --------
+    >>> check_beta_min(0.99, np.array([1.30, 1.35]))
+    >>> check_beta_min(0.75, np.array([1.30, 1.35]))
+    Traceback (most recent call last):
+    ValueError: beta-min must satisfy 1/min(n_phase) < beta-min <= 1 (above the Cherenkov threshold at every wavelength node)
+    """
+    above_threshold = beta_min * np.min(phase_index) > 1
+    if not np.isfinite(beta_min) or not 0 < beta_min <= 1 or not above_threshold:
+        raise ValueError('beta-min must satisfy 1/min(n_phase) < beta-min <= 1 '
+                         '(above the Cherenkov threshold at every wavelength node)')
+
+
+def check_radii(radii_m: list, radius_max_m: float) -> None:
+    r"""Refuse a check radius outside :math:`0 \le \rho < r_{\max}`.
+
+    At :math:`\rho \ge r_{\max}` the radial window of the pack has no axial
+    extent, :math:`\sqrt{r_{\max}^2 - \rho^2}` is empty or not real.
+
+    Examples
+    --------
+    >>> check_radii([3.5, 11.1], radius_max_m=12.)
+    >>> check_radii([12.], radius_max_m=12.)
+    Traceback (most recent call last):
+    ValueError: check radius 12.0 m must be in [0, r_max) with r_max = 12.0 m of the pack
+    """
+    for rho in radii_m:
+        if not 0 <= rho < radius_max_m:
+            raise ValueError(f'check radius {rho} m must be in [0, r_max) with r_max = {radius_max_m} m of the pack')
+
+
 @dataclass(frozen=True)
 class BuildInputs:
     """What the modes are built from (steps 1 and 2).
@@ -196,19 +257,15 @@ class BuildInputs:
     evaluator_optics: dict
 
 
-def load_inputs(args: argparse.Namespace, parser: argparse.ArgumentParser) -> BuildInputs:
+def load_inputs(args: argparse.Namespace) -> BuildInputs:
     r"""Open the optics and the base atlas and form the modes of the cone (steps 1 and 2).
 
     The lowest speed must be above the Cherenkov threshold at every
-    wavelength node, :math:`\beta_{\min}\, n_b > 1`: a threshold inside the
-    range would make :math:`h(\delta)` non-smooth.
+    wavelength node, :math:`\beta_{\min}\, n_b > 1` (:func:`check_beta_min`).
     """
     prepared = load_optics(args.pack, args.cache, args.model)
     optics = prepared.metadata
-    above_threshold = args.beta_min * np.min(optics['phase_index']) > 1
-    if not np.isfinite(args.beta_min) or not 0 < args.beta_min <= 1 or not above_threshold:
-        parser.error('beta-min must satisfy 1/min(n_phase) < beta-min <= 1 '
-                     '(above the Cherenkov threshold at every wavelength node)')
+    check_beta_min(args.beta_min, optics['phase_index'])
     bundle = stationary_part(prepared.bundle)
     base = DiskTrackGe2Atlas(args.base)
     base.validate_kernel(prepared.kernel)
@@ -227,7 +284,7 @@ class ModeRow:
 
     Attributes
     ----------
-    coefficients : list of two arrays
+    coefficients : list of two (T, order + 1) arrays
         ``integrated_coefficients`` of mode 1 and mode 2, real, divided by
         the base :math:`N_r`.
     prefix : list of two arrays
@@ -235,8 +292,8 @@ class ModeRow:
     cpu_seconds : float
         CPU time of the row, s.
     """
-    coefficients: list
-    prefix: list
+    coefficients: list[np.ndarray]
+    prefix: list[np.ndarray]
     cpu_seconds: float
 
 
@@ -253,7 +310,7 @@ def load_mode_row(path: Path, inputs: BuildInputs) -> ModeRow:
                        cpu_seconds=float(data['cpu_seconds']))
 
 
-def build_mode_row(index: int, rho: float, base_row, inputs: BuildInputs) -> ModeRow:
+def build_mode_row(*, index: int, rho: float, base_row, inputs: BuildInputs) -> ModeRow:
     r"""Charge rows of :math:`h^{(1)}` and :math:`h^{(2)}` at one radius node (step 3).
 
     Parameters
@@ -262,9 +319,10 @@ def build_mode_row(index: int, rho: float, base_row, inputs: BuildInputs) -> Mod
         Index of the radius node in the base atlas.
     rho : float
         Its impact radius, m.
-    base_row
-        Charge row of the base atlas at the node: its panel edges and its
-        panel order are reused.
+    base_row : ChargeRow
+        Charge row of the base atlas at the node (an element of
+        ``DiskTrackGe2Atlas.charge_rows``): its panel edges and its panel
+        order are reused.
     inputs : BuildInputs
         Optics, base atlas and modes.
 
@@ -274,7 +332,7 @@ def build_mode_row(index: int, rho: float, base_row, inputs: BuildInputs) -> Mod
     """
     looks = orientation_basis_looks()
     normalization = inputs.base.manifest['rows'][index]['normalization']
-    cpu = process_time()
+    cpu_begin_s = process_time()
     coefficients = []
     prefix = []
     for power in MODE_POWERS:
@@ -286,10 +344,72 @@ def build_mode_row(index: int, rho: float, base_row, inputs: BuildInputs) -> Mod
                                               order=base_row.integrated_coefficients.shape[1] - 1)
         coefficients.append(row.integrated_coefficients.real / normalization)
         prefix.append(row.prefix.real / normalization)
-    return ModeRow(coefficients=coefficients, prefix=prefix, cpu_seconds=process_time() - cpu)
+    return ModeRow(coefficients=coefficients, prefix=prefix, cpu_seconds=process_time() - cpu_begin_s)
 
 
-def gauss_panels(u_end_m: float, u_start_m: float) -> tuple:
+def build_or_resume_rows(inputs: BuildInputs, *, output_dir: Path) -> list[ModeRow]:
+    """The rows of the modes at every radius node of the base atlas (step 3).
+
+    One file ``rows/NNN.npz`` per node; a node with a file is read back
+    (:func:`load_mode_row`), any other is built and written.
+    """
+    rows_dir = output_dir / 'rows'
+    rows_dir.mkdir(exist_ok=True)
+    rows = []
+    for index, (rho, base_row) in enumerate(zip(inputs.base.impact_nodes_m, inputs.base.charge_rows)):
+        path = rows_dir / f'{index:03d}.npz'
+        if path.exists():
+            rows.append(load_mode_row(path, inputs))
+            continue
+        wall_begin_s = perf_counter()
+        row = build_mode_row(index=index, rho=rho, base_row=base_row, inputs=inputs)
+        rows.append(row)
+        savez(path, coefficients=np.array(row.coefficients), prefix=np.array(row.prefix),
+              base_manifest_sha256=inputs.base_digest, cone_modes_sha256=inputs.cone_digest,
+              cpu_seconds=row.cpu_seconds)
+        report_line('ROW', json.dumps(dict(index=index, rho_m=float(rho), cpu_s=row.cpu_seconds,
+                                           wall_s=perf_counter() - wall_begin_s)))
+    return rows
+
+
+def cone_delta_nodes(beta_min: float) -> list[float]:
+    r"""The nodes :math:`0, \delta_{\max}/2, \delta_{\max}` of the parabola of the cone (step 2).
+
+    These are the nodes that ``cone_beta_quadratic`` fits through the exact
+    cone.
+
+    Examples
+    --------
+    >>> cone_delta_nodes(0.5)
+    [0.0, 0.5, 1.0]
+    """
+    delta_max = 1 / beta_min - 1
+    return [0., delta_max / 2, delta_max]
+
+
+def mode_metadata(inputs: BuildInputs, *, beta_min: float) -> dict:
+    """The description stored in ``beta-charge.npz`` next to the modes."""
+    return dict(
+        optics_fingerprint=inputs.optics['optics_fingerprint'], base_manifest_sha256=inputs.base_digest,
+        beta_min=beta_min, parameter='delta=1/beta-1', polynomial_order=max(MODE_POWERS),
+        cone_approximation='quadratic exact-cone interpolation',
+        cone_delta_nodes=cone_delta_nodes(beta_min), charge_only=True, scattering_order='>=2',
+        event_input=False, cone_modes_sha256=inputs.cone_digest,
+        source_degree=int(inputs.bundle['degree']), wavelength_nodes=len(inputs.optics['wavelength_nm']),
+        threshold_crossings_supported=False, source_clock_used=False, error_certified=False,
+        interpolation='signed modes normalized by frozen base amplitude; same scaled quadratic radial interpolation')
+
+
+class QuadratureRule(NamedTuple):
+    """Points and weights of a quadrature on a piece.
+
+    ``u_m`` : (P,) array, points, m. ``weights_m`` : (P,) array, weights, m.
+    """
+    u_m: np.ndarray
+    weights_m: np.ndarray
+
+
+def gauss_panels(u_end_m: float, u_start_m: float) -> QuadratureRule:
     r"""Gauss-Legendre points and weights on :math:`[u_e, u_s]` in panels of at most ``REFERENCE_PANEL_M`` (step 4).
 
     A panel :math:`[u_k, u_{k+1}]` of half-width :math:`h_k` carries the
@@ -298,10 +418,9 @@ def gauss_panels(u_end_m: float, u_start_m: float) -> tuple:
 
     Returns
     -------
-    u : (P,) array
-        Points, m.
-    weights : (P,) array
-        Weights, m; their sum is :math:`u_s - u_e`.
+    QuadratureRule
+        ``u_m``, the points, m; ``weights_m``, the weights, m, with the sum
+        :math:`u_s - u_e`.
 
     Examples
     --------
@@ -316,13 +435,124 @@ def gauss_panels(u_end_m: float, u_start_m: float) -> tuple:
     panels = max(1, int(np.ceil((u_start_m - u_end_m) / REFERENCE_PANEL_M)))
     edges = np.linspace(u_end_m, u_start_m, panels + 1)
     half = np.diff(edges) / 2
-    u = (edges[:-1, None] + half[:, None] * (nodes + 1)).ravel()
-    weights = (half[:, None] * node_weights).ravel()
-    return u, weights
+    u_m = (edges[:-1, None] + half[:, None] * (nodes + 1)).ravel()
+    weights_m = (half[:, None] * node_weights).ravel()
+    return QuadratureRule(u_m, weights_m)
+
+
+def scaled_error(charge_pe: float, reference_pe: float) -> float:
+    r""":math:`|q - q_{\rm ref}| / \max(|q_{\rm ref}|, q_{\rm floor})`, the error of the validation.
+
+    Examples
+    --------
+    >>> scaled_error(1.01, 1.0)
+    0.010000000000000009
+    >>> scaled_error(2e-5, 0.0)  # a dark reference is judged against the floor, 1e-5 pe
+    2.0
+    """
+    floor_pe = max(abs(reference_pe), CHARGE_FLOOR_PE)
+    return float(abs(charge_pe - reference_pe) / floor_pe)
+
+
+@dataclass(frozen=True)
+class ValidationCharges:
+    """The charges of one piece, one value per look, pe (step 4).
+
+    ``q_ref`` : exact cone; ``q_cone`` : parabola of the cone; ``q_atlas`` :
+    the atlas, ``None`` below :math:`\\beta_{\\min}`.
+    """
+    q_ref: np.ndarray
+    q_cone: np.ndarray
+    q_atlas: np.ndarray | None
+
+
+@dataclass(frozen=True)
+class ValidationRecord:
+    """One line of the report of the validation: a radius, speed, cut and look.
+
+    ``reference_pe`` is :math:`q_{\\rm ref}`; the scaled errors are
+    :math:`\\epsilon_{\\rm cone}` and :math:`\\epsilon_{\\rm atlas}`, the
+    latter ``None`` below :math:`\\beta_{\\min}`.
+    """
+    rho_m: float
+    beta: float
+    cut: int
+    look: int
+    reference_pe: float
+    cone_scaled_error: float
+    atlas_scaled_error: float | None
+
+
+@dataclass(frozen=True)
+class BetaSummary:
+    r"""The largest scaled errors of one speed; ``max_atlas_scaled_error`` is ``None`` below :math:`\beta_{\min}`."""
+    beta: float
+    max_cone_scaled_error: float
+    max_atlas_scaled_error: float | None
+
+
+def piece_charges(model: Ge2ChargeBetaAtlas, *, inputs: BuildInputs, rho: float, beta: float,
+                  evaluators: tuple, piece_m: tuple[float, float], beta_min: float) -> ValidationCharges:
+    r"""The three charges of one piece :math:`[u_e, u_s]` for each look (step 4).
+
+    Parameters
+    ----------
+    evaluators : (exact, parabola)
+        Point responses of the exact cone and of the parabola at ``beta``.
+    piece_m : (u_start_m, u_end_m)
+        The piece, :math:`u_s > u_e`, m.
+    """
+    exact, parabola = evaluators
+    u_start_m, u_end_m = piece_m
+    looks = np.array(VALIDATION.looks)
+    look_count = len(looks)
+    rule = gauss_panels(u_end_m, u_start_m)
+    weights = rule.weights_m * FRANK_TAMM_PREFACTOR_NM_PER_M
+    # axes of a point response: look, point, frequency (the single omega = 0)
+    q_ref = np.einsum('p,lpf->l', weights, exact(rule.u_m)).real
+    q_cone = np.einsum('p,lpf->l', weights, parabola(rule.u_m)).real
+    q_atlas = None
+    if beta >= beta_min:
+        q_atlas = model.segment_charge_many(
+            rho=np.full(look_count, rho), looks=looks, a=np.full(look_count, u_start_m),
+            b=np.full(look_count, u_end_m), beta=np.full(look_count, beta),
+            coefficient0_per_m=FRANK_TAMM_PREFACTOR_NM_PER_M)
+    return ValidationCharges(q_ref=q_ref, q_cone=q_cone, q_atlas=q_atlas)
+
+
+def point_evaluators(inputs: BuildInputs, *, rho: float, beta: float) -> tuple:
+    r"""Point responses of the exact cone and of the parabola of step 2 at one radius and speed.
+
+    The parabola is :math:`h(0) + \delta h^{(1)} + \delta^2 h^{(2)}`
+    with :math:`\delta = 1/\beta - 1`.
+    """
+    looks = np.array(VALIDATION.looks)
+    harmonics = inputs.harmonics
+    exact = cone_point_evaluator(inputs.bundle, impact_m=rho, look=looks, beta=beta,
+                                 backend='fused-looks', **inputs.evaluator_optics)
+    delta = 1 / beta - 1
+    parabola = cone_point_evaluator(
+        inputs.bundle, impact_m=rho, look=looks,
+        source_harmonics=harmonics[0] + delta * harmonics[1] + delta**2 * harmonics[2],
+        backend='fused-looks', **inputs.evaluator_optics)
+    return exact, parabola
+
+
+def validation_records(charges: ValidationCharges, *, rho: float, beta: float, cut: int) -> list[ValidationRecord]:
+    """One record per look of the charges of one piece."""
+    records = []
+    for look, q_ref in enumerate(charges.q_ref):
+        atlas_error = None
+        if charges.q_atlas is not None:
+            atlas_error = scaled_error(charges.q_atlas[look], q_ref)
+        records.append(ValidationRecord(
+            rho_m=rho, beta=beta, cut=cut, look=look, reference_pe=float(q_ref),
+            cone_scaled_error=scaled_error(charges.q_cone[look], q_ref), atlas_scaled_error=atlas_error))
+    return records
 
 
 def validation_details(model: Ge2ChargeBetaAtlas, *, inputs: BuildInputs, radii_m: list, betas: list,
-                       cuts: list, beta_min: float) -> list:
+                       cuts: list, beta_min: float) -> list[ValidationRecord]:
     r"""Charges of the modes against direct quadrature of the exact cone (step 4).
 
     The radii are not nodes of the base atlas. For every radius, speed and
@@ -332,79 +562,83 @@ def validation_details(model: Ge2ChargeBetaAtlas, *, inputs: BuildInputs, radii_
     clip leaves empty is skipped. The window ends at :math:`r_{\max}` of the
     pack (``radius_window_m`` of the optics), as in the base atlas: a piece
     at impact radius :math:`\rho` is clipped to
-    :math:`|u| \le \sqrt{r_{\max}^2 - \rho^2}`. A fixed 300 m would integrate
-    the reference beyond the tables of a pack with a shorter window.
+    :math:`|u| \le u_{\max} = \sqrt{r_{\max}^2 - \rho^2}`. The reference is
+    integrated only where the pack has tables, so :math:`q_{\rm ref}` and
+    :math:`q_{\rm atlas}` see the same source. Every radius must satisfy
+    :math:`\rho < r_{\max}` (:func:`check_radii`).
 
     Returns
     -------
-    list of dict
+    list of ValidationRecord
         One record per radius, speed, cut and look: the reference charge
         and the two scaled errors (``atlas_scaled_error`` is None below
         :math:`\beta_{\min}`).
     """
-    looks = np.array(VALIDATION.looks)
-    count = len(looks)
-    harmonics = inputs.harmonics
-    scale = FRANK_TAMM_PREFACTOR_NM_PER_M
     radius_max_m = float(inputs.optics['radius_window_m'][1])
-    details = []
+    check_radii(radii_m, radius_max_m)
+    records = []
     for rho in radii_m:
-        reach = np.sqrt(radius_max_m**2 - rho * rho)
-        clipped_cuts = np.clip(validation_cuts(rho, reach), -reach, reach)
+        u_max_m = np.sqrt(radius_max_m**2 - rho * rho)
+        clipped_cuts = np.clip(validation_cuts(rho, u_max_m), -u_max_m, u_max_m)
         for beta in betas:
-            exact = cone_point_evaluator(inputs.bundle, impact_m=rho, look=looks, beta=beta,
-                                         backend='fused-looks', **inputs.evaluator_optics)
-            delta = 1 / beta - 1
-            parabola = cone_point_evaluator(
-                inputs.bundle, impact_m=rho, look=looks,
-                source_harmonics=harmonics[0] + delta * harmonics[1] + delta**2 * harmonics[2],
-                backend='fused-looks', **inputs.evaluator_optics)
+            evaluators = point_evaluators(inputs, rho=rho, beta=beta)
             for cut, (u_start_m, u_end_m) in enumerate(clipped_cuts):
-                if cut not in cuts:
+                if cut not in cuts or u_start_m <= u_end_m:
                     continue
-                if u_start_m <= u_end_m:
-                    continue
-                u, weights = gauss_panels(u_end_m, u_start_m)
-                weights = weights * scale
-                # axes of a point response: look, point, frequency (the single omega = 0)
-                charge_reference = np.einsum('p,lpf->l', weights, exact(u)).real
-                charge_cone = np.einsum('p,lpf->l', weights, parabola(u)).real
-                if beta >= beta_min:
-                    charge_atlas = model.segment_charge_many(
-                        np.full(count, rho), looks, np.full(count, u_start_m), np.full(count, u_end_m),
-                        np.full(count, beta), coefficient0_per_m=scale)
-                else:
-                    charge_atlas = np.full(count, np.nan)
-                for look in range(count):
-                    floor = max(abs(charge_reference[look]), CHARGE_FLOOR_PE)
-                    atlas_scaled_error = (None if beta < beta_min
-                                          else float(abs(charge_atlas[look] - charge_reference[look]) / floor))
-                    details.append(dict(
-                        rho_m=rho, beta=beta, cut=cut, look=look, reference_pe=float(charge_reference[look]),
-                        cone_scaled_error=float(abs(charge_cone[look] - charge_reference[look]) / floor),
-                        atlas_scaled_error=atlas_scaled_error))
+                charges = piece_charges(model, inputs=inputs, rho=rho, beta=beta, evaluators=evaluators,
+                                        piece_m=(u_start_m, u_end_m), beta_min=beta_min)
+                records.extend(validation_records(charges, rho=rho, beta=beta, cut=cut))
             report_line('VALIDATION', json.dumps(dict(rho_m=rho, beta=beta)))
-    return details
+    return records
 
 
-def summary_by_beta(details: list, betas: list, beta_min: float) -> list:
+def summary_by_beta(details: list[ValidationRecord], betas: list, beta_min: float) -> list[BetaSummary]:
     """The largest scaled errors of each speed.
 
     Examples
     --------
-    >>> details = [dict(beta=1.0, cone_scaled_error=0.001, atlas_scaled_error=0.004),
-    ...            dict(beta=1.0, cone_scaled_error=0.0015, atlas_scaled_error=0.002)]
+    >>> details = [ValidationRecord(3.5, 1.0, 0, 0, 2.0, 0.001, 0.004),
+    ...            ValidationRecord(3.5, 1.0, 0, 1, 2.0, 0.0015, 0.002)]
     >>> summary_by_beta(details, betas=[1.0], beta_min=0.99)
-    [{'beta': 1.0, 'max_cone_scaled_error': 0.0015, 'max_atlas_scaled_error': 0.004}]
+    [BetaSummary(beta=1.0, max_cone_scaled_error=0.0015, max_atlas_scaled_error=0.004)]
     """
     summary = []
     for beta in betas:
-        rows = [row for row in details if row['beta'] == beta]
-        summary.append(dict(
-            beta=beta, max_cone_scaled_error=max(row['cone_scaled_error'] for row in rows),
-            max_atlas_scaled_error=(None if beta < beta_min
-                                    else max(row['atlas_scaled_error'] for row in rows))))
+        records = [record for record in details if record.beta == beta]
+        max_atlas_error = None
+        if beta >= beta_min:
+            max_atlas_error = max(record.atlas_scaled_error for record in records)
+        summary.append(BetaSummary(
+            beta=beta, max_cone_scaled_error=max(record.cone_scaled_error for record in records),
+            max_atlas_scaled_error=max_atlas_error))
     return summary
+
+
+def validation_passed(summary: list[BetaSummary], *, beta_min: float) -> bool:
+    """Whether both errors stay within their tolerances at every speed from ``beta_min`` to 1.
+
+    Examples
+    --------
+    >>> good = BetaSummary(1.0, max_cone_scaled_error=0.001, max_atlas_scaled_error=0.004)
+    >>> bad = BetaSummary(0.99, max_cone_scaled_error=0.001, max_atlas_scaled_error=0.02)
+    >>> slow = BetaSummary(0.95, max_cone_scaled_error=0.5, max_atlas_scaled_error=None)
+    >>> validation_passed([good, slow], beta_min=0.99), validation_passed([good, bad, slow], beta_min=0.99)
+    (True, False)
+    """
+    inside = [row for row in summary if row.beta >= beta_min]
+    cone_ok = max(row.max_cone_scaled_error for row in inside) <= CONE_TOLERANCE
+    atlas_ok = max(row.max_atlas_scaled_error for row in inside) <= ATLAS_TOLERANCE
+    return bool(cone_ok and atlas_ok)
+
+
+def write_mode_atlas(inputs: BuildInputs, rows: list[ModeRow], *, metadata: dict, path: Path) -> dict:
+    """Write the modes as ``beta-charge.npz`` (step 3); returns the payload, to be rewritten with the validation."""
+    modes = range(len(MODE_POWERS))
+    payload = ge2_beta_payload(
+        inputs.base, coefficients=[[row.coefficients[mode] for row in rows] for mode in modes],
+        prefix=[[row.prefix[mode] for row in rows] for mode in modes], metadata=metadata)
+    savez(path, **payload)
+    return payload
 
 
 def parse_arguments() -> tuple:
@@ -420,12 +654,13 @@ def parse_arguments() -> tuple:
                         help='radii of the validation, between the nodes of the base atlas, m')
     parser.add_argument('--check-betas', type=float, nargs='+', default=list(DEFAULT_CHECK_BETAS),
                         help='speeds of the validation; beta-min is added')
-    parser.add_argument('--check-cuts', type=int, nargs='+', choices=range(5), default=list(range(5)),
+    parser.add_argument('--check-cuts', type=int, nargs='+', choices=range(len(CUT_NAMES)),
+                        default=list(range(len(CUT_NAMES))),
                         help='indices of the validation pieces (build_track_ge2_atlas.CUT_NAMES)')
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
     if numba.get_num_threads() != 1:
-        parser.error('one Numba thread required')
+        parser.error('one Numba thread required: the rows are then summed in a fixed order and reproduce bit for bit')
     return args, parser
 
 
@@ -433,59 +668,32 @@ def main() -> None:
     """Build and validate the two modes (steps 1 to 4 of the module docstring)."""
     args, parser = parse_arguments()
     # 1-2. optics, base atlas and the modes of the cone
-    inputs = load_inputs(args, parser)
-    base = inputs.base
-    begin, cpu = perf_counter(), process_time()
+    try:
+        inputs = load_inputs(args)
+        check_radii(args.check_radii, float(inputs.optics['radius_window_m'][1]))
+    except ValueError as error:
+        parser.error(str(error))
+    wall_begin_s, cpu_begin_s = perf_counter(), process_time()
     # 3. rows of the modes, one resumable file per radius node
-    rows = []
-    (args.output / 'rows').mkdir(exist_ok=True)
-    for index, (rho, base_row) in enumerate(zip(base.impact_nodes_m, base.charge_rows)):
-        path = args.output / f'rows/{index:03d}.npz'
-        if path.exists():
-            rows.append(load_mode_row(path, inputs))
-            continue
-        row_wall = perf_counter()
-        row = build_mode_row(index, rho, base_row, inputs)
-        rows.append(row)
-        savez(path, coefficients=np.array(row.coefficients), prefix=np.array(row.prefix),
-              base_manifest_sha256=inputs.base_digest, cone_modes_sha256=inputs.cone_digest,
-              cpu_seconds=row.cpu_seconds)
-        report_line('ROW', json.dumps(dict(index=index, rho_m=float(rho), cpu_s=row.cpu_seconds,
-                                           wall_s=perf_counter() - row_wall)))
-    delta_max = 1 / args.beta_min - 1
-    metadata = dict(
-        optics_fingerprint=inputs.optics['optics_fingerprint'], base_manifest_sha256=inputs.base_digest,
-        beta_min=args.beta_min, parameter='delta=1/beta-1', polynomial_order=2,
-        cone_approximation='quadratic exact-cone interpolation',
-        cone_delta_nodes=[0., delta_max / 2, delta_max], charge_only=True, scattering_order='>=2',
-        event_input=False, cone_modes_sha256=inputs.cone_digest,
-        source_degree=int(inputs.bundle['degree']), wavelength_nodes=len(inputs.optics['wavelength_nm']),
-        threshold_crossings_supported=False, source_clock_used=False, error_certified=False,
-        interpolation='signed modes normalized by frozen base amplitude; same scaled quadratic radial interpolation')
-    modes = range(len(MODE_POWERS))
-    payload = ge2_beta_payload(
-        base, coefficients=[[row.coefficients[mode] for row in rows] for mode in modes],
-        prefix=[[row.prefix[mode] for row in rows] for mode in modes], metadata=metadata)
+    rows = build_or_resume_rows(inputs, output_dir=args.output)
+    metadata = mode_metadata(inputs, beta_min=args.beta_min)
     path = args.output / 'beta-charge.npz'
-    savez(path, **payload)
+    payload = write_mode_atlas(inputs, rows, metadata=metadata, path=path)
     # 4. independent quadrature at radii not used to build the rows
-    model = Ge2ChargeBetaAtlas(path, base, require_validated=False)
+    model = Ge2ChargeBetaAtlas(path, inputs.base, require_validated=False)
     validation_betas = sorted(set(args.check_betas + [args.beta_min]), reverse=True)
     metadata['synthetic_validation_domain'] = dict(radii_m=args.check_radii, betas=validation_betas,
                                                    cuts=args.check_cuts)
     details = validation_details(model, inputs=inputs, radii_m=args.check_radii, betas=validation_betas,
                                  cuts=args.check_cuts, beta_min=args.beta_min)
     summary = summary_by_beta(details, validation_betas, args.beta_min)
-    inside = [row for row in summary if row['beta'] >= args.beta_min]
-    passed = max(row['max_cone_scaled_error'] for row in inside) <= CONE_TOLERANCE
-    passed &= max(row['max_atlas_scaled_error'] for row in inside) <= ATLAS_TOLERANCE
-    metadata['synthetic_validation_passed'] = bool(passed)
+    metadata['synthetic_validation_passed'] = validation_passed(summary, beta_min=args.beta_min)
     payload['metadata'] = json.dumps(metadata)
     savez(path, **payload)
     report = dict(
-        metadata=metadata, summary=summary, details=details,
+        metadata=metadata, summary=[asdict(row) for row in summary], details=[asdict(row) for row in details],
         build_cpu_seconds=sum(row.cpu_seconds for row in rows),
-        elapsed_seconds=perf_counter() - begin, process_cpu_seconds=process_time() - cpu,
+        elapsed_seconds=perf_counter() - wall_begin_s, process_cpu_seconds=process_time() - cpu_begin_s,
         disk_bytes=path.stat().st_size, resident_bytes=model.resident_bytes)
     (args.output / 'report.json').write_text(json.dumps(report, indent=2))
     report_line('SUMMARY', json.dumps({key: value for key, value in report.items() if key != 'details'}))
