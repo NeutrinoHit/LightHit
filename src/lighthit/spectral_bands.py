@@ -21,6 +21,10 @@ symbol                       name in the code                       unit
 :math:`\lambda_b,\ n_b`      wavelength and phase index of band     nm, 1
                              :math:`b`
 :math:`c_{0,i},\ c_{2,i}`    yield coefficients of step :math:`i`   photons nm
+                             (:math:`c_2 < 0`)
+:math:`F^{(0)},\ F^{(2)}`    photons of field 0 and 2 of step       photons nm
+                             :math:`i`: :math:`F^{(0)} = c_0`,
+                             :math:`F^{(2)} = -c_2`
 :math:`Q_{b,i}`              light of step :math:`i` in band        photons/nm
                              :math:`b`
 :math:`w_b,\ \eta_b`         quadrature weight and OM efficiency    nm, 1
@@ -39,8 +43,9 @@ Method
        \quad \text{for } \beta_i n_b > 1, \qquad 0 \text{ otherwise},
 
    the Frank-Tamm yield :math:`\propto (1 - 1/(\beta n)^2)/\lambda^2` written
-   with the two coefficients of :meth:`lighthit.sources.SpectralLightElements.field`
-   (field 2 holds :math:`-c_2`).
+   with the two coefficients of :meth:`lighthit.sources.SpectralLightElements.field`.
+   Field 2 holds :math:`F^{(2)} = -c_2 \ge 0`, so the code computes the
+   equal form :math:`Q_{b,i} = F^{(0)}_i/\lambda_b^2 - F^{(2)}_i/(\lambda_b^2 n_b^2)`.
 2. **Kernels of a band** (:func:`band_bundle`): the slice of the order
    :math:`\ge 2` bundle at band :math:`b`.
 3. **Basis of a band** (:func:`compile_band`): the axial-slice basis of
@@ -51,8 +56,9 @@ Method
    bands (:func:`consecutive_band_groups`). Points equal in every band of the
    run are applied together (:func:`lighthit.basis_response.response_per_band`)
    on ``complex64`` source blocks; the others band by band. Nothing is
-   approximated beyond the rounding of the channels. The pair screen of each
-   application gets the share :math:`\varepsilon f\, n / (C B)` of the
+   approximated beyond the rounding of the channels and the pair screen,
+   whose omitted light is bounded by its share of the tolerance: the pair
+   screen of each application gets the share :math:`\varepsilon f\, n / (C B)` of the
    tolerance, where :math:`f` is its fraction of the points of its run and
    :math:`n` its number of bands.
 
@@ -86,21 +92,31 @@ __all__ = ["APPLY_POINTS_PER_GROUP", "BandApplication", "BandSource", "FusionCou
 #: only (the sum over the points is the same); not varied in a measurement.
 APPLY_POINTS_PER_GROUP = 2048
 
+#: Order of the cloud-in-cell element of the reference lattice
+#: (``element_order`` of :func:`lighthit.axial_fast.compile_axial_source_fast`,
+#: where 2 is the default of :class:`lighthit.axial_source.AxialGrid`).
+LATTICE_ELEMENT_ORDER = 2
+
 
 def band_field(elements: SpectralLightElements, wavelength_nm: float,
                phase_index: float) -> LightElements | None:
     r"""The light :math:`Q_{b,i}` of the steps in one band: threshold and yield of that band.
 
     .. math::
-        Q_{b,i} = \frac{F^{(0)}_i}{\lambda_b^2} - \frac{F^{(2)}_i}{\lambda_b^2 n_b^2},
+        Q_{b,i} = \frac{c_{0,i}}{\lambda_b^2} + \frac{c_{2,i}}{\lambda_b^2 n_b^2}
+        = \frac{F^{(0)}_i}{\lambda_b^2} - \frac{F^{(2)}_i}{\lambda_b^2 n_b^2},
         \qquad \beta_i n_b > 1,
 
-    with :math:`F^{(0)}, F^{(2)}` the photons of fields 0 and 2 at the phase
-    index :math:`n_b` (their cones are those of band :math:`b`).
+    with :math:`F^{(0)} = c_0` and :math:`F^{(2)} = -c_2 \ge 0` the photons of
+    fields 0 and 2 at the phase index :math:`n_b` (their cones are those of
+    band :math:`b`). The code evaluates the second form. Below the threshold,
+    :math:`\beta n_b \le 1`, there is no cone and no light.
 
     Parameters
     ----------
     elements : lighthit.sources.SpectralLightElements
+        Charged steps with wavelength-dependent cones and the two yield
+        coefficients :math:`c_0`, :math:`c_2`.
     wavelength_nm : float
         :math:`\lambda_b`, nm.
     phase_index : float
@@ -119,6 +135,9 @@ def band_field(elements: SpectralLightElements, wavelength_nm: float,
     ...     step_m=0.5)
     >>> band_field(steps, 400.0, 1.33) is None, len(band_field(steps, 400.0, 1.36))
     (True, 2)
+
+    The threshold is :math:`\beta n = 1`: here :math:`0.74 \cdot 1.33 = 0.984 < 1`
+    (no cone) and :math:`0.74 \cdot 1.36 = 1.006 > 1`.
     """
     mask = elements.beta * phase_index > 1
     if not np.any(mask):
@@ -132,19 +151,27 @@ def band_field(elements: SpectralLightElements, wavelength_nm: float,
         first_scale * first.photons - second_scale * second.photons))
 
 
-def band_bundle(bundle: dict, band: int) -> dict:
-    """The bundle of one band: coefficients, absorption and speed of ``band`` only.
+def band_bundle(bundle: dict, band: int, last_band: int | None = None) -> dict:
+    """The bundle of one band, or of the run ``band`` to ``last_band``: coefficients, absorption and speed.
 
     Parameters
     ----------
     bundle : dict
         A :class:`lighthit.ge2_kernel_store.Ge2KernelStore` bundle.
     band : int
+        Band :math:`b`; the first band of the run.
+    last_band : int, optional
+        Last band of the run, included; ``band`` if omitted.
 
     Returns
     -------
     dict
-        The same keys; ``coefficients`` of shape :math:`(1, J, L_s + 1, P, 4, W)`.
+        The same keys; ``coefficients`` of shape :math:`(B', J, L_s + 1, P, 4, W)`
+        with :math:`B'` the bands of the run (:math:`J` radial nodes,
+        :math:`L_s + 1` source degrees, :math:`P` pair index, 4 coefficients
+        of the radial cubic, :math:`W` frequencies; see
+        :mod:`lighthit.ge2_kernel_store`), ``absorption`` and ``speed`` of
+        shape :math:`(B',)`.
 
     Example
     -------
@@ -152,33 +179,42 @@ def band_bundle(bundle: dict, band: int) -> dict:
     ...           "speed": np.ones(3)}
     >>> band_bundle(bundle, 1)["absorption"].tolist()
     [1.0]
+    >>> band_bundle(bundle, 0, last_band=1)["absorption"].tolist()
+    [0.0, 1.0]
     """
-    return dict(bundle, coefficients=bundle["coefficients"][band:band + 1],
-                absorption=bundle["absorption"][band:band + 1],
-                speed=bundle["speed"][band:band + 1])
+    stop = (band if last_band is None else last_band) + 1
+    return dict(bundle, coefficients=bundle["coefficients"][band:stop],
+                absorption=bundle["absorption"][band:stop],
+                speed=bundle["speed"][band:stop])
 
 
 def compile_band(light: LightElements, piece: SourcePiece, *, frame: AxisFrame, basis: ShowerBasis,
                  degree: int, omega_per_ns: np.ndarray, representation: str, lattice_cell_m: float,
                  point_selection: np.ndarray | None = None,
                  geometry_reference: LightElements | None = None) -> AxialSource:
-    r"""The basis of one band of one piece (steps 2 and 6).
+    r"""The basis of one band of one piece (method, step 3).
+
+    The routes call it in the charge pass and the spectrum pass (steps 2 and 6
+    of :mod:`lighthit.spectral_hybrid`).
 
     Parameters
     ----------
     light : lighthit.sources.LightElements
         :func:`band_field`.
     piece : lighthit.hybrid_orders.SourcePiece
+        The piece the light belongs to: azimuthal degree, cell size and
+        transverse treatment.
     frame : lighthit.axial_source.AxisFrame
         Of the piece, at the largest phase index.
     basis : lighthit.shower_basis.ShowerBasis
+        Settings of the axial-slice basis (stencil, time step, fusion).
     degree : int
         :math:`L_s`.
     omega_per_ns : (W,) array
         rad/ns.
     representation : str
         ``"basis"`` or ``"cells"`` (the cloud-in-cell lattice of cell
-        ``lattice_cell_m``).
+        ``lattice_cell_m``); anything else is refused.
     lattice_cell_m : float
         m.
     point_selection : (P,) bool array, optional
@@ -191,6 +227,11 @@ def compile_band(light: LightElements, piece: SourcePiece, *, frame: AxisFrame, 
     -------
     lighthit.axial_source.AxialSource
         ``complex64`` channels with ``basis.spectral_fusion``.
+
+    Raises
+    ------
+    ValueError
+        ``representation`` is neither ``"basis"`` nor ``"cells"``.
 
     Example
     -------
@@ -206,17 +247,23 @@ def compile_band(light: LightElements, piece: SourcePiece, *, frame: AxisFrame, 
     ...              lattice_cell_m=0.5).channels.dtype
     dtype('complex128')
     """
+    if representation not in ("basis", "cells"):
+        raise ValueError(f"representation must be 'basis' or 'cells', got {representation!r}")
     if representation == "cells":
         from .axial_fast import compile_axial_source_fast
         compiled = compile_axial_source_fast(
             light, degree, omega_per_ns, azimuthal_degree=piece.azimuthal_degree,
-            cell_m=lattice_cell_m, element_order=2, frame=frame)
+            cell_m=lattice_cell_m, element_order=LATTICE_ELEMENT_ORDER, frame=frame)
         if point_selection is not None:
             compiled = replace(compiled, z_m=compiled.z_m[point_selection],
                                transverse_m=compiled.transverse_m[point_selection],
                                channels=compiled.channels[point_selection])
         return compiled
-    centroid = {"geometry_reference": geometry_reference} if geometry_reference is not None else {}
+    # The stencils sit on the axis, or on the centroids of the slices of the reference field.
+    if geometry_reference is None:
+        stencil = dict(stencil_center="axis")
+    else:
+        stencil = dict(stencil_center="centroid", geometry_reference=geometry_reference)
     return compile_axial_slices(
         light, degree, omega_per_ns, azimuthal_degree=piece.azimuthal_degree,
         cell_m=piece.cell_m, axial_order=basis.axial_order,
@@ -224,8 +271,7 @@ def compile_band(light: LightElements, piece: SourcePiece, *, frame: AxisFrame, 
         stencil_threshold_m=basis.stencil_threshold_m,
         time_step_ns=basis.time_step_ns, time_deposit=basis.time_deposit, frame=frame,
         point_selection=point_selection,
-        stencil_center="centroid" if geometry_reference is not None else "axis",
-        channel_dtype=np.complex64 if basis.spectral_fusion else np.complex128, **centroid)
+        channel_dtype=np.complex64 if basis.spectral_fusion else np.complex128, **stencil)
 
 
 @dataclass(frozen=True)
@@ -237,6 +283,7 @@ class BandSource:
     band : int
         Wavelength band :math:`b`.
     source : lighthit.axial_source.AxialSource
+        The basis of the band (:func:`compile_band`).
     used : (D,) int array
         Points in the radial window of every OM (charge pass).
     """
@@ -252,7 +299,10 @@ class BandApplication:
     Attributes
     ----------
     bundle : dict
-        The order :math:`\ge 2` bundle at all route frequencies.
+        The order :math:`\ge 2` bundle at all route frequencies, a
+        :class:`lighthit.ge2_kernel_store.Ge2KernelStore` bundle:
+        ``coefficients`` :math:`(B, J, L_s + 1, P, 4, W)`, ``absorption``
+        (1/m) and ``speed`` (m/ns) :math:`(B,)`, ``omega`` rad/ns.
     zero_bundle : dict
         The bundle stored at :math:`\omega = 0` alone, or ``bundle``.
     omega_per_ns : (W,) array
@@ -309,6 +359,7 @@ def consecutive_band_groups(entries: list[BandSource], max_bands: int) -> list[l
     entries : list of BandSource
         In the order of the bands.
     max_bands : int
+        Longest run fused in one application (memory).
 
     Returns
     -------
@@ -343,6 +394,112 @@ def _point_subset(source: AxialSource, select: slice | np.ndarray, contiguous: b
     channels = source.channels[select]
     return replace(source, z_m=source.z_m[select], transverse_m=source.transverse_m[select],
                    channels=np.ascontiguousarray(channels) if contiguous else channels)
+
+
+@dataclass(frozen=True)
+class _CommonSplit:
+    """The points of a group of bands split into those equal in every band and the others.
+
+    Attributes
+    ----------
+    shared : list of BandSource or None
+        All bands on the points equal in every band; None when there are none.
+    separate : list of BandSource
+        Every band on the remaining points, one entry per band.
+    fraction : float
+        Fraction of the points that are equal in every band.
+    """
+    shared: list[BandSource] | None
+    separate: list[BandSource]
+    fraction: float
+
+
+def _point_blocks(entries: list[BandSource]) -> list[tuple[list[BandSource], int]]:
+    """Blocks of at most :data:`APPLY_POINTS_PER_GROUP` points of the group, with their sizes.
+
+    The blocks are views of the channels, so no source block is copied.
+    """
+    count = len(entries[0].source.z_m)
+    blocks = []
+    for start in range(0, count, APPLY_POINTS_PER_GROUP):
+        stop = min(start + APPLY_POINTS_PER_GROUP, count)
+        block = [BandSource(item.band, _point_subset(item.source, slice(start, stop), False),
+                            item.used) for item in entries]
+        blocks.append((block, stop - start))
+    return blocks
+
+
+def _split_common_points(entries: list[BandSource]) -> _CommonSplit | None:
+    """Split a group of several bands into the points equal in every band and the rest.
+
+    A point is common when its position is the same in every band. Returns
+    None for a single band or when all points are common.
+    """
+    if len(entries) == 1:
+        return None
+    first = entries[0]
+    points = first.source.points_m()
+    common = np.ones(len(points), bool)
+    for item in entries[1:]:
+        common &= np.all(item.source.points_m() == points, axis=1)
+    if np.all(common):
+        return None
+    shared = None
+    if np.any(common):
+        shared = [BandSource(item.band, _point_subset(item.source, common, True), item.used)
+                  for item in entries]
+    separate = [BandSource(item.band, _point_subset(item.source, ~common, True), item.used)
+                for item in entries]
+    return _CommonSplit(shared=shared, separate=separate, fraction=float(common.mean()))
+
+
+def _count_points(entries: list[BandSource], counts: FusionCounts) -> None:
+    """Record the points of a group applied with a shared geometry (several bands) or alone."""
+    if len(entries) > 1:
+        counts.shared_points += len(entries[0].source.points_m()) * len(entries)
+    else:
+        counts.separate_points += len(entries[0].source.z_m)
+
+
+def _group_bundle(setup: BandApplication, entries: list[BandSource], *, charge: bool) -> dict:
+    r"""The kernels of the bands of the group: the charge pass uses :math:`\omega = 0` alone.
+
+    The coefficients come from ``setup.zero_bundle`` (charge) or ``setup.bundle``
+    (spectrum), the absorption and the speed from ``setup.bundle``.
+    """
+    first_band, last_band = entries[0].band, entries[-1].band
+    frequencies = slice(0, 1) if charge else slice(None)
+    prepared = band_bundle(setup.zero_bundle if charge else setup.bundle, first_band, last_band)
+    kernels = band_bundle(setup.bundle, first_band, last_band)
+    return dict(prepared, coefficients=prepared["coefficients"][..., frequencies],
+                absorption=kernels["absorption"], speed=kernels["speed"],
+                omega=setup.omega_per_ns[frequencies])
+
+
+def _reached_oms(entries: list[BandSource], active: np.ndarray | None, n_oms: int) -> np.ndarray:
+    """Indices of the OMs that a point of some band reaches (and that are active, for a spectrum)."""
+    selected = np.zeros(n_oms, bool)
+    for item in entries:
+        selected |= item.used > 0
+    if active is not None:
+        selected &= active
+    return np.flatnonzero(selected)
+
+
+def _detector_scale(setup: BandApplication, entries: list[BandSource], om_indices: np.ndarray) -> np.ndarray:
+    r""":math:`w_b \eta_b S_d` of every band of the group and OM, shape (bands, OMs)."""
+    return np.stack([setup.weight_nm[item.band] * setup.efficiency[item.band]
+                     * setup.area_m2[om_indices] for item in entries])
+
+
+def _pair_tolerance_pe(setup: BandApplication, point_fraction: float, n_bands: int) -> float:
+    r"""Share of the tolerance of the pair screen: :math:`\varepsilon f n/(C B)`, pe.
+
+    :math:`f` is ``point_fraction``, :math:`n` the bands of the group, :math:`C`
+    the pieces and :math:`B` all wavelength bands (``len(setup.weight_nm)``).
+    """
+    return (setup.tolerance_pe * point_fraction * n_bands
+            * (1. / setup.pieces) / len(setup.weight_nm))
 
 
 def apply_band_group(entries: list[BandSource], target: np.ndarray, *, setup: BandApplication,
@@ -381,6 +538,11 @@ def apply_band_group(entries: list[BandSource], target: np.ndarray, *, setup: Ba
     -------
     None
 
+    Raises
+    ------
+    ValueError
+        ``target`` is a spectrum (two-dimensional) and ``active`` is None.
+
     Example
     -------
     The charge of two bands with the same points, fused and one by one (equal
@@ -411,74 +573,47 @@ def apply_band_group(entries: list[BandSource], target: np.ndarray, *, setup: Ba
     >>> bool(np.isclose(fused[0], separate[0], rtol=1e-6)), counts.shared_points == 2 * len(source.z_m)
     (True, True)
     """
-    first = entries[0]
-    count = len(first.source.z_m)
+    if active is None and target.ndim == 2:
+        raise ValueError("active OMs are required for a spectrum target")
+    count = len(entries[0].source.z_m)
     # 1. blocks of points
     if count > APPLY_POINTS_PER_GROUP:
-        for start in range(0, count, APPLY_POINTS_PER_GROUP):
-            stop = min(start + APPLY_POINTS_PER_GROUP, count)
-            part = [BandSource(item.band, _point_subset(item.source, slice(start, stop), False),
-                               item.used) for item in entries]
-            apply_band_group(part, target, setup=setup, counts=counts, active=active,
-                             point_fraction=point_fraction * (stop - start) / count)
+        for block, size in _point_blocks(entries):
+            apply_band_group(block, target, setup=setup, counts=counts, active=active,
+                             point_fraction=point_fraction * size / count)
         return
     # 2. points equal in every band, and the others
-    last_band = entries[-1].band
-    if len(entries) > 1:
-        points = first.source.points_m()
-        common = np.ones(len(points), bool)
-        for item in entries[1:]:
-            common &= np.all(item.source.points_m() == points, axis=1)
-        if not np.all(common):
-            fraction = float(common.mean())
-            if np.any(common):
-                apply_band_group([BandSource(item.band, _point_subset(item.source, common, True),
-                                             item.used) for item in entries],
-                                 target, setup=setup, counts=counts, active=active,
-                                 point_fraction=point_fraction * fraction)
-            for item in entries:
-                apply_band_group([BandSource(item.band, _point_subset(item.source, ~common, True),
-                                             item.used)],
-                                 target, setup=setup, counts=counts, active=active,
-                                 point_fraction=point_fraction * (1 - fraction))
-            return
-        counts.shared_points += len(points) * len(entries)
-    else:
-        counts.separate_points += len(first.source.z_m)
-    # 3. the response of the group
-    is_zero = target.ndim == 1
-    frequencies = slice(0, 1) if is_zero else slice(None)
-    prepared = setup.zero_bundle if is_zero else setup.bundle
-    band = dict(
-        prepared,
-        coefficients=prepared["coefficients"][first.band:last_band + 1][..., frequencies],
-        absorption=setup.bundle["absorption"][first.band:last_band + 1],
-        speed=setup.bundle["speed"][first.band:last_band + 1],
-        omega=setup.omega_per_ns[frequencies])
-    selected = np.zeros(len(setup.receivers_m), bool)
-    for item in entries:
-        selected |= item.used > 0
-    if not is_zero:
-        selected &= active
-    work = np.flatnonzero(selected)
-    if not len(work):
+    split = _split_common_points(entries)
+    if split is not None:
+        if split.shared is not None:
+            apply_band_group(split.shared, target, setup=setup, counts=counts, active=active,
+                             point_fraction=point_fraction * split.fraction)
+        for item in split.separate:
+            apply_band_group([item], target, setup=setup, counts=counts, active=active,
+                             point_fraction=point_fraction * (1 - split.fraction))
         return
-    out_scale = np.stack([setup.weight_nm[item.band] * setup.efficiency[item.band]
-                          * setup.area_m2[work] for item in entries])
-    tolerance = (setup.tolerance_pe * point_fraction * len(entries)
-                 * (1. / setup.pieces) / len(setup.weight_nm))
+    _count_points(entries, counts)
+    # 3. the response of the group on the OMs it reaches
+    charge = target.ndim == 1
+    om_indices = _reached_oms(entries, None if charge else active, len(setup.receivers_m))
+    if not len(om_indices):
+        return
+    kernels = _group_bundle(setup, entries, charge=charge)
+    out_scale = _detector_scale(setup, entries, om_indices)
+    tolerance_pe = _pair_tolerance_pe(setup, point_fraction, len(entries))
+    receivers = dict(receivers_m=setup.receivers_m[om_indices],
+                     look_directions=setup.look_directions[om_indices], alpha=setup.alpha)
     if len(entries) == 1:
+        # one band: the two-field response with field 2 weighted zero is the single-field response
         response = response_two_fields(
-            band, first.source, first.source, receivers_m=setup.receivers_m[work],
-            look_directions=setup.look_directions[work], alpha=setup.alpha,
+            kernels, entries[0].source, entries[0].source, **receivers,
             first_scale=np.ones(1), second_scale=np.zeros(1), out_scale=out_scale,
-            radial_window_m=setup.radial_window_m, absolute_tolerance_pe=tolerance)
+            radial_window_m=setup.radial_window_m, absolute_tolerance_pe=tolerance_pe)
     else:
         response = response_per_band(
-            band, [item.source for item in entries], receivers_m=setup.receivers_m[work],
-            look_directions=setup.look_directions[work], alpha=setup.alpha, out_scale=out_scale,
-            radial_window_m=setup.radial_window_m, absolute_tolerance_pe=tolerance)
-    if is_zero:
-        target[work] += response[0].real
+            kernels, [item.source for item in entries], **receivers, out_scale=out_scale,
+            radial_window_m=setup.radial_window_m, absolute_tolerance_pe=tolerance_pe)
+    if charge:
+        target[om_indices] += response[0].real
     else:
-        target[:, work] += response
+        target[:, om_indices] += response
