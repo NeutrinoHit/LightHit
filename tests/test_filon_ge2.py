@@ -30,6 +30,27 @@ def test_one_plane_mapping_is_exact_readonly_and_closed(tmp_path):
     assert not full._mmap.closed
 
 
+def test_no_flight_spectrum_at_or_below_cherenkov_threshold():
+    from lighthit.ge2_kernel_store import Ge2KernelStore, example_ge2_kernel
+    from lighthit.muon.filon_ge2 import TrackIntegral
+
+    kernel = example_ge2_kernel()
+    bundle = Ge2KernelStore().bundle(kernel, np.arange(3))
+    bands = len(bundle['speed'])
+    spectral = dict(
+        wavelength_nm=np.full(bands, 400.),
+        weight_nm=np.ones(bands),
+        phase_index=np.full(bands, 1.25),
+        efficiency=np.ones(bands),
+    )
+    track = dict(rho_m=5., look=np.array([0., 0., 1.]), clock_ns_per_m=4.,
+                 low_m=-3., high_m=0., density=1., closest_ns=0.)
+    queries = [TrackIntegral(**track, beta=beta) for beta in [0.75, 0.8]]
+    result = backward_ge2_filon_many(kernel, bundle=bundle, queries=queries, spectral=spectral)
+    np.testing.assert_array_equal(result.spectrum_pe, np.zeros((2, 3), complex))
+    assert result.metadata['spectral_point_evaluations'] == 0
+
+
 @pytest.mark.parametrize('mixed',[False,True])
 def test_filon_exact_for_polynomial_amplitude_with_real_spectral_flight_clocks(monkeypatch,mixed):
     import lighthit.muon.track_ge2_primitive as primitive

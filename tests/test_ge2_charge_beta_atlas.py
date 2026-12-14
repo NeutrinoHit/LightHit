@@ -68,7 +68,7 @@ def test_outside_the_range_is_refused(tmp_path):
         [True, False, False, False]
     with pytest.raises(ValueError, match='beta outside'):
         model.segment_charge_many(np.array([5.]), look, np.array([3.]), np.array([-2.]), np.array([.98]))
-    with pytest.raises(ValueError, match='geometry'):
+    with pytest.raises(ValueError, match='impact parameter'):
         model.segment_charge_many(np.array([3.]), look, np.array([3.]), np.array([-2.]), np.array([1.]))
 
 

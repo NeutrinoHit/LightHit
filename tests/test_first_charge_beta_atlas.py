@@ -2,7 +2,12 @@
 import numpy as np
 import pytest
 
-from lighthit.muon.first_charge_beta_atlas import FirstChargeBetaAtlas, example_first_beta_atlas, yield_ratio
+from lighthit.muon.first_charge_beta_atlas import (
+    FirstChargeBetaAtlas,
+    _radial_stencil,
+    example_first_beta_atlas,
+    yield_ratio,
+)
 
 
 def closed_form(rho, beta, density):
@@ -34,6 +39,22 @@ def test_mode_follows_the_closed_form_at_two_betas_and_the_anchor(tmp_path):
     look = np.array([[0., 0., 1.], [.6, 0., .8], [0., 0., -1.], [.6, 0., .8]])
     charge = model.query_charge_many(rho=rho, look=look, lo=-rho, hi=2 * rho, beta=beta, coefficient0_per_m=density)
     np.testing.assert_allclose(charge, closed_form(rho, beta, density), rtol=1e-12)
+
+
+def test_radial_stencil_reproduces_quadratic_and_selects_exact_nodes():
+    radii_m = np.array([3., 5., 8., 12.])
+    impact_m = np.array([3., 4., 5., 8., 10., 12.])
+    stencil = _radial_stencil(impact_m=impact_m, radii_m=radii_m)
+    selected_m = radii_m[stencil.first_node + np.arange(3)[:, None]]
+    node_values = 1 + 3 * selected_m - selected_m**2
+    np.testing.assert_allclose(
+        np.sum(stencil.weights * node_values, axis=0),
+        1 + 3 * impact_m - impact_m**2,
+    )
+    np.testing.assert_array_equal(
+        stencil.weights[:, [0, 2, 3, 5]],
+        [[1., 0., 0., 0.], [0., 1., 1., 0.], [0., 0., 0., 1.]],
+    )
 
 
 def test_outside_the_range_is_refused(tmp_path):

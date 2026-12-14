@@ -6,22 +6,32 @@ A backward source moves away from the OM. Both the emission time and the
 flight time grow along the track. Sampling their rapidly rotating Fourier
 phase by ordinary quadrature can cost many more evaluations than resolving
 the smooth response. A Filon rule interpolates only the amplitude. It uses
-the same finite RTE coefficients, spectral cones and detector acceptance.
+the finite RTE coefficients, spectral cones and detector acceptance of the
+spatial Gauss rule. In the synthetic-water example with a 16 m span it
+uses 42 points versus 96 in the spatial rule. See the measurement command
+for ``scripts/measure_primary_panels.py`` in docs/muon-primary-transport.md.
 No event response enters the tables.
 
 Notation
 --------
-======================  =======================================  =======
-symbol                  name                                     unit
-======================  =======================================  =======
-:math:`\rho,u`          impact, signed distance before closest    m
-:math:`r`               :math:`\sqrt{\rho^2+u^2}`                 m
-:math:`v,\kappa`        band speed, clock of the piece            m/ns, ns/m
-:math:`t_c,d`           closest time, coefficient0 per metre     ns, nm/m
-:math:`\omega`          angular frequency                        rad/ns
-:math:`\tau`            :math:`r/v-\kappa u`                     ns
-:math:`G_b`             point response without flight phase      pe/nm
-======================  =======================================  =======
+===============  =====================  ======  ===============================================
+symbol           name in the code       unit    definition
+===============  =====================  ======  ===============================================
+:math:`\rho`     ``rho_m``              m       impact parameter
+:math:`u`        ``u_m``                m       axial distance, negative after closest approach
+:math:`u_l,u_h`  ``low_m``, ``high_m``  m       increasing integration limits
+:math:`r`        ``radius_m``           m       :math:`\sqrt{\rho^2+u^2}`
+:math:`v`        ``speed``              m/ns    group speed of the band
+:math:`\kappa`   ``clock_ns_per_m``     ns/m    emission time per metre of chord
+:math:`t_c`      ``closest_ns``         ns      emission time at closest approach
+:math:`d`        ``density``            nm/m    Frank–Tamm coefficient per metre
+:math:`\omega`   ``omega``              rad/ns  angular frequency
+:math:`\tau`     ``tau_ns``             ns      :math:`r/v-\kappa u`
+:math:`G_b`      ``evaluate(u_m)``      pe/nm   point response without flight phase
+===============  =====================  ======  ===============================================
+
+The clock is :math:`1/(\beta c)` for a constant-speed particle. The piece
+supplies its actual emission clock and cone speed independently.
 
 Method
 ------
@@ -29,10 +39,12 @@ Method
    rotation of the source and OM. On the backward branch :math:`u\le0`,
    :math:`d\tau/du=u/(vr)-\kappa<0`. Descending u gives ascending time.
    Forward and short intervals can use Gauss quadrature directly in u.
-2. **One wavelength plane at a time** (:func:`wavelength_plane`). Evaluate
+2. **Retarded amplitude** (:func:`_retarded_amplitude`). For one wavelength
+   plane at a time, evaluate
    :math:`G_b(u,\omega)` for the actual cone of every piece with the flight
    phase removed. In retarded time the amplitude to interpolate is
-   :math:`A=G_b/(\kappa-u/(vr))`, including the Jacobian.
+   :math:`A=G_b/(\kappa-u/(vr))`, including the Jacobian. Reversing the
+   integration limits replaces :math:`du/d\tau` by its absolute value.
 3. **Phase integral** (:func:`filon_integral`). Set :math:`\tau=m+hx` on
    each panel and interpolate A in Legendre polynomials at p Gauss nodes.
    Integrate each polynomial times the plane wave exactly. For the
@@ -53,7 +65,7 @@ from __future__ import annotations
 from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import cache
-from typing import TYPE_CHECKING, Iterator, NamedTuple, Sequence
+from typing import TYPE_CHECKING, Callable, Iterator, NamedTuple, Sequence, TypedDict
 
 import numpy as np
 from scipy.special import spherical_jn
@@ -74,10 +86,31 @@ class PanelRule:
     Filon uses order nodes when the span reaches minimum_span_m and its
     point count is at most point_fraction of the Gauss count. Requiring
     clock * v >= 1/2 bounds the backward Jacobian by 2v at every point.
+    The panel widths, orders, span and work budget are described under
+    "Direct rules" in docs/muon-primary-transport.md. The measurements
+    use ``NUMBA_NUM_THREADS=4 PYTHONPATH=src python scripts/measure_primary_panels.py``.
+
+    Attributes
+    ----------
+    panel_m : float
+        Largest spatial Gauss panel width, m.
+    fixed_order : int
+        Gauss nodes per panel beyond the measured short widths.
+    short_rules : tuple of (float, int)
+        Maximum panel width in m and its Gauss node count.
+    order : int
+        Default nodes of the retarded-time Legendre interpolant.
+    minimum_span_m : float
+        Minimum piece span in m when choosing between both rules.
+    point_fraction : float
+        Maximum ratio of Filon to Gauss points, leaving work for the inverse
+        time map and the Bessel moments.
+    minimum_clock_ratio : float
+        Minimum dimensionless clock times band speed, from the Jacobian bound.
     """
     panel_m: float = 2.
     fixed_order: int = 12
-    short_rules: tuple = ((.03, 2), (.1, 3), (.25, 4), (.6, 6), (1., 8))
+    short_rules: tuple[tuple[float, int], ...] = ((.03, 2), (.1, 3), (.25, 4), (.6, 6), (1., 8))
     order: int = 6
     minimum_span_m: float = 8.
     point_fraction: float = .65
@@ -86,10 +119,32 @@ class PanelRule:
 
 RULE = PanelRule()
 
+#: Supported retarded-time interpolation orders (nodes per panel).
+_FILON_ORDERS = (4, 6, 8, 10, 12)
+
 
 @dataclass(frozen=True)
 class TrackIntegral:
-    """One query in the notation above. Look is a unit vector in the track frame."""
+    """One query in the notation above. Look is a unit vector in the track frame.
+
+    Attributes
+    ----------
+    rho_m : float
+        Impact parameter, m.
+    look : (3,) array
+        Unit OM axis in the track frame, with z along the track and x
+        toward the OM at closest approach.
+    beta : float
+        Cone speed in units of the vacuum speed of light, in (0, 1].
+    clock_ns_per_m : float
+        Change in emission time per metre along the chord, ns/m.
+    low_m, high_m : float
+        Axial ends in m, increasing in u. Negative u is after closest approach.
+    density : float
+        Frank–Tamm coefficient per metre of track, nm/m.
+    closest_ns : float
+        Emission time of the piece extrapolated to closest approach, ns.
+    """
     rho_m: float
     look: np.ndarray
     beta: float
@@ -106,6 +161,41 @@ class GaussPoints:
     u_m: np.ndarray
     weights_m: np.ndarray
 
+    @property
+    def points(self) -> int:
+        """Number of spatial quadrature points.
+
+        Example
+        -------
+        >>> gauss_points(low_m=0., high_m=1., order=2).points
+        2
+        """
+        return len(self.u_m)
+
+
+@dataclass(frozen=True)
+class _FilonPanels:
+    """Descending spatial edges and the number of time nodes per panel."""
+
+    u_edges_m: np.ndarray
+    order: int
+
+    @property
+    def panels(self) -> int:
+        return len(self.u_edges_m) - 1
+
+    @property
+    def points(self) -> int:
+        return self.order * self.panels
+
+
+@dataclass(frozen=True)
+class _ReferenceGauss:
+    """Dimensionless Gauss nodes and weights on [-1, 1]."""
+
+    x: np.ndarray
+    w: np.ndarray
+
 
 @dataclass(frozen=True)
 class _Projection:
@@ -120,16 +210,68 @@ class BatchSpectrum(NamedTuple):
     metadata: dict
 
 
-@cache
-def _gauss(order):
-    """One immutable-in-use rule for each requested polynomial order."""
-    return GaussPoints(*np.polynomial.legendre.leggauss(order))
+class _FlightBundle(TypedDict):
+    """Fields used here from the RTE bundle, with other fields passed on intact.
+
+    The coefficient axes are those of ``Ge2KernelStore.bundle``. ``log_r``
+    holds logs of the radial spline knots in m. Source and acceptance degrees
+    are dimensionless. Frequencies are in rad/ns, speeds in m/ns, absorption
+    in inverse m and ``phase`` identifies the time convention.
+    """
+
+    log_r: np.ndarray
+    degree: int
+    acceptance_degree: int
+    omega: np.ndarray
+    speed: np.ndarray
+    absorption: np.ndarray
+    coefficients: np.ndarray
+    phase: str
+
+
+class _SpectralInputs(TypedDict):
+    """Wavelength and quadrature weight in nm, phase index and efficiency in one."""
+
+    wavelength_nm: np.ndarray
+    weight_nm: np.ndarray
+    phase_index: np.ndarray
+    efficiency: np.ndarray
+
+
+@dataclass(frozen=True)
+class _SpectralNodes:
+    """Wavelength nodes and weights in nm, phase indices and OM efficiencies."""
+
+    wavelength_nm: np.ndarray
+    weight_nm: np.ndarray
+    phase_index: np.ndarray
+    efficiency: np.ndarray
+
+    def band(self, row: slice) -> _SpectralNodes:
+        return _SpectralNodes(wavelength_nm=self.wavelength_nm[row], weight_nm=self.weight_nm[row],
+                              phase_index=self.phase_index[row], efficiency=self.efficiency[row])
+
+
+@dataclass(frozen=True)
+class _BandSum:
+    """Unshifted spectra and the work of summing their wavelength bands."""
+
+    spectrum: np.ndarray
+    points: int
+    max_plane_bytes: int
 
 
 @cache
-def _projection(order):
+def _gauss(order: int) -> _ReferenceGauss:
+    """Cached Gauss–Legendre nodes and weights on [-1, 1]."""
+    x, w = np.polynomial.legendre.leggauss(order)
+    return _ReferenceGauss(x, w)
+
+
+@cache
+def _projection(order: int) -> _Projection:
     """Solve V a = A at Gauss nodes once per order, V[j,l] = P_l(x_j)."""
-    nodes = _gauss(order).u_m
+    nodes = _gauss(order).x
     inverse = np.linalg.inv(np.polynomial.legendre.legvander(nodes, order - 1))
     return _Projection(nodes, inverse)
 
@@ -156,13 +298,14 @@ def gauss_points(low_m: float, high_m: float, order: int | None = None) -> Gauss
     """
     count = max(1, int(np.ceil((high_m - low_m) / RULE.panel_m)))
     edges = np.linspace(low_m, high_m, count + 1)
-    half = np.diff(edges) / 2
+    half_m = np.diff(edges) / 2
     if order is None:
-        span_m = float(2 * half.max())
+        span_m = float(2 * half_m.max())
         order = next((n for width, n in RULE.short_rules if span_m <= width), RULE.fixed_order)
     rule = _gauss(order)
-    return GaussPoints((edges[:-1, None] + half[:, None] * (rule.u_m + 1)).ravel(),
-                       (half[:, None] * rule.weights_m).ravel())
+    u_m = edges[:-1, None] + half_m[:, None] * (rule.x + 1)
+    weights_m = half_m[:, None] * rule.w
+    return GaussPoints(u_m.ravel(), weights_m.ravel())
 
 
 def backward_panels(bundle: dict, rho: float, lo: float, hi: float,
@@ -191,26 +334,37 @@ def backward_panels(bundle: dict, rho: float, lo: float, hi: float,
     >>> backward_panels(bundle, rho=3., lo=-5., hi=-3.).round(6).tolist()
     [-3.0, -4.0, -5.0]
     """
-    if not np.isfinite([rho, lo, hi]).all() or rho <= 0 or not lo < hi <= 0:
+    rho_m, low_m, high_m = rho, lo, hi
+    if not np.isfinite([rho_m, low_m, high_m]).all() or rho_m <= 0 or not low_m < high_m <= 0:
         raise ValueError("Filon requires a positive impact and a backward interval")
     if angular_step is None:
         angular_step = 1 / (bundle["degree"] + bundle["acceptance_degree"] + 1)
     if not np.isfinite(angular_step) or angular_step <= 0:
         raise ValueError("positive angular step required")
-    radii = np.exp(bundle["log_r"])
-    knots = radii[(radii > np.hypot(rho, hi)) & (radii < np.hypot(rho, lo))]
-    u_m = -np.sqrt(np.maximum(0., knots * knots - rho * rho))
-    angles = np.arctan2(np.array([hi, lo]), rho)
-    count = max(1, int(np.ceil(abs(angles[1] - angles[0]) / angular_step)))
-    angular = rho * np.tan(np.linspace(angles[1], angles[0], count + 1))
-    return np.unique(np.clip(np.r_[lo, hi, u_m, angular[1:-1]], lo, hi))[::-1]
+    angular_step_rad = angular_step
+    radii_m = np.exp(bundle["log_r"])
+    knots_m = radii_m[(radii_m > np.hypot(rho_m, high_m)) & (radii_m < np.hypot(rho_m, low_m))]
+    knot_u_m = -np.sqrt(np.maximum(0., knots_m * knots_m - rho_m * rho_m))
+    angles_rad = np.arctan2(np.array([high_m, low_m]), rho_m)
+    count = max(1, int(np.ceil(abs(angles_rad[1] - angles_rad[0]) / angular_step_rad)))
+    angular_u_m = rho_m * np.tan(np.linspace(angles_rad[1], angles_rad[0], count + 1))
+    edges_m = np.r_[low_m, high_m, knot_u_m, angular_u_m[1:-1]]
+    return np.unique(np.clip(edges_m, low_m, high_m))[::-1]
 
 
 def retarded_inverse(tau: np.ndarray, rho: float, speed: float, clock: float) -> np.ndarray:
     r"""Stable backward root of :math:`\tau=r/v-\kappa u` (step 2).
 
     Squaring :math:`T+Bu=r` with :math:`T=v\tau,B=v\kappa` and rationalising
-    the negative root removes division by :math:`1-B^2` even at B=1.
+    the backward root removes division by :math:`1-B^2` even at B=1:
+
+    .. math::
+        (1-B^2)u^2 - 2BTu + \rho^2 - T^2 = 0, \qquad
+        u = \frac{\rho^2-T^2}{BT+\sqrt{T^2-(1-B^2)\rho^2}} .
+
+    The reduced discriminant is :math:`T^2-(1-B^2)\rho^2`. At the
+    closest point :math:`T=\rho`, the numerator vanishes and :math:`u=0`
+    for positive :math:`\kappa`.
 
     Parameters
     ----------
@@ -229,16 +383,17 @@ def retarded_inverse(tau: np.ndarray, rho: float, speed: float, clock: float) ->
     >>> retarded_inverse(np.array([9.]), rho=3., speed=1., clock=1.).tolist()
     [-4.0]
     """
-    distance_m = np.asarray(tau) * speed
-    ratio = clock * speed
-    root_m = np.sqrt(np.maximum(0., distance_m * distance_m - (1 - ratio * ratio) * rho * rho))
-    return (rho * rho - distance_m * distance_m) / (ratio * distance_m + root_m)
+    rho_m = rho
+    T_m = np.asarray(tau) * speed
+    B = clock * speed
+    sqrt_discriminant_m = np.sqrt(np.maximum(0., T_m * T_m - (1 - B * B) * rho_m * rho_m))
+    return (rho_m * rho_m - T_m * T_m) / (B * T_m + sqrt_discriminant_m)
 
 
 @contextmanager
 def wavelength_plane(coefficients: np.ndarray, band: int, *,
                      bounded_mapping: bool = True) -> Iterator[np.ndarray]:
-    """Map one spectral plane for synchronous evaluation, then close it (step 2).
+    """Map one spectral plane for synchronous evaluation, then close it (memory handling for steps 2–3).
 
     Parameters
     ----------
@@ -270,6 +425,7 @@ def wavelength_plane(coefficients: np.ndarray, band: int, *,
     try:
         yield mapped
     finally:
+        # Release the plane before opening the next one to bound live mapped data.
         mapped._mmap.close()
 
 
@@ -279,7 +435,13 @@ def filon_integral(values: np.ndarray, half_ns: np.ndarray, centre_ns: np.ndarra
 
     Projecting the plane wave expansion on :math:`P_\ell` gives
     :math:`\int_{-1}^1 P_\ell(x)e^{izx}dx=2i^\ell j_\ell(z)`
-    by orthogonality. Here :math:`z=h\omega`. At zero only degree zero remains.
+    by orthogonality. For :math:`z=h\omega`, the panel integral is
+
+    .. math::
+        h e^{i m\omega}\sum_\ell a_\ell\,2i^\ell j_\ell(z) .
+
+    The coefficients :math:`a_\ell` solve :math:`V a=A` at the Gauss
+    nodes, where :math:`V_{j\ell}=P_\ell(x_j)`. At zero only degree zero remains.
 
     Parameters
     ----------
@@ -302,94 +464,189 @@ def filon_integral(values: np.ndarray, half_ns: np.ndarray, centre_ns: np.ndarra
     """
     order = values.shape[1]
     ell = np.arange(order)[None, :, None]
-    amplitude = np.einsum("kn,pnf->pkf", _projection(order).inverse, values)
-    phase = half_ns[:, None] * omega[None, :]
-    moments = 2 * (1j)**ell * spherical_jn(ell, phase[:, None, :])
-    integral = np.einsum("pnf,pnf->pf", amplitude, moments)
+    a = np.einsum("kn,pnf->pkf", _projection(order).inverse, values)
+    z = half_ns[:, None] * omega[None, :]
+    moments = 2 * (1j)**ell * spherical_jn(ell, z[:, None, :])
+    integral = np.einsum("pnf,pnf->pf", a, moments)
     return half_ns[:, None] * np.exp(1j * centre_ns[:, None] * omega) * integral
 
 
-def _plan(piece, bundle, *, order, allow_gauss):
-    """Use retarded time only on the monotone branch and when it saves work."""
-    if not np.isfinite([piece.rho_m, piece.beta, piece.clock_ns_per_m, piece.low_m, piece.high_m,
-                        piece.density, piece.closest_ns]).all() or not 0 < piece.beta <= 1 or not piece.low_m < piece.high_m:
-        raise ValueError("invalid source integral")
-    stable = piece.clock_ns_per_m * np.min(bundle["speed"]) >= RULE.minimum_clock_ratio
-    if not allow_gauss and not stable:
+def _checked_query(query: TrackIntegral | tuple) -> TrackIntegral:
+    """Normalize the positional query format and check the scalar fields."""
+    piece = query if isinstance(query, TrackIntegral) else TrackIntegral(*query)
+    for name in ("rho_m", "beta", "clock_ns_per_m", "low_m", "high_m", "density", "closest_ns"):
+        if not np.isfinite(getattr(piece, name)):
+            raise ValueError(f"{name} must be finite")
+    if not 0 < piece.beta <= 1:
+        raise ValueError(f"beta must lie in (0, 1], got {piece.beta}")
+    if not piece.low_m < piece.high_m:
+        raise ValueError("low_m must be less than high_m")
+    return piece
+
+
+def _plan(piece: TrackIntegral, bundle: _FlightBundle, *,
+          order: int, allow_gauss: bool) -> GaussPoints | _FilonPanels:
+    """Choose the quadrature for one piece (step 1).
+
+    When allowed, use spatial Gauss if the clock fails the Jacobian bound,
+    the piece extends forward of closest approach, the span is short, or
+    the Filon rule would use too many points relative to Gauss.
+    """
+    jacobian_bounded = piece.clock_ns_per_m * np.min(bundle["speed"]) >= RULE.minimum_clock_ratio
+    if not allow_gauss and not jacobian_bounded:
         raise ValueError("Filon clock too small for the backward branch")
     if allow_gauss:
         points = gauss_points(piece.low_m, piece.high_m)
-        if not stable or piece.high_m > 0 or piece.high_m - piece.low_m < RULE.minimum_span_m:
+        if not jacobian_bounded or piece.high_m > 0 or piece.high_m - piece.low_m < RULE.minimum_span_m:
             return points
-    edges = backward_panels(bundle, rho=piece.rho_m, lo=piece.low_m, hi=piece.high_m)
-    if allow_gauss and order * (len(edges) - 1) > RULE.point_fraction * len(points.u_m):
+    edges_m = backward_panels(bundle, rho=piece.rho_m, lo=piece.low_m, hi=piece.high_m)
+    filon = _FilonPanels(edges_m, order)
+    if allow_gauss and filon.points > RULE.point_fraction * points.points:
         return points
-    return edges
+    return filon
 
 
-def _spectral_nodes(kernel, bundle, spectral):
+def _spectral_nodes(kernel: TransportKernel, bundle: _FlightBundle,
+                    spectral: _SpectralInputs | None) -> _SpectralNodes:
     """Check node counts for a fold, or absorption against the full kernel."""
     if spectral is not None:
-        nodes = {name: np.asarray(spectral[name], float)
-                 for name in ("wavelength_nm", "weight_nm", "phase_index", "efficiency")}
-        if any(len(values) != len(bundle["speed"]) for values in nodes.values()):
+        arrays = {name: np.asarray(spectral[name], float)
+                  for name in ("wavelength_nm", "weight_nm", "phase_index", "efficiency")}
+        if any(len(values) != len(bundle["speed"]) for values in arrays.values()):
             raise ValueError("spectral arrays do not match the bundle bands")
-        return nodes
+        return _SpectralNodes(**arrays)
     wave = kernel.wavelength
     sample = kernel.medium.sample(wave.wavelength_nm)
     if not np.allclose(sample["absorption_per_m"], bundle["absorption"], rtol=RTOL, atol=0):
         raise ValueError("RTE optics differ")
     efficiency = kernel.detector.spectral_weight(wave.wavelength_nm)
-    return dict(wavelength_nm=np.asarray(wave.wavelength_nm, float), weight_nm=np.asarray(wave.weight_nm, float),
-                phase_index=np.asarray(sample["phase_index"], float),
-                efficiency=np.broadcast_to(np.asarray(efficiency), wave.wavelength_nm.shape))
+    return _SpectralNodes(wavelength_nm=np.asarray(wave.wavelength_nm, float),
+                          weight_nm=np.asarray(wave.weight_nm, float),
+                          phase_index=np.asarray(sample["phase_index"], float),
+                          efficiency=np.broadcast_to(np.asarray(efficiency), wave.wavelength_nm.shape))
 
 
-def _band_integral(piece, plan, evaluate, *, speed, omega, order):
+def _retarded_time_ns(u_m: np.ndarray, *, piece: TrackIntegral, speed: float) -> np.ndarray:
+    r"""Retarded flight and emission time :math:`\tau=r/v-\kappa u`."""
+    return np.hypot(piece.rho_m, u_m) / speed - piece.clock_ns_per_m * u_m
+
+
+def _retarded_amplitude(tau_ns: np.ndarray, *, piece: TrackIntegral, speed: float,
+                        evaluate: Callable[[np.ndarray], np.ndarray], frequencies: int) -> np.ndarray:
+    r"""Evaluate :math:`A=G_b/(\kappa-u/(vr))` at the time nodes (step 2)."""
+    u_m = retarded_inverse(tau_ns, rho=piece.rho_m, speed=speed, clock=piece.clock_ns_per_m)
+    radius_m = np.hypot(piece.rho_m, u_m)
+    jacobian = 1 / (piece.clock_ns_per_m - u_m / (speed * radius_m))
+    G_b = evaluate(u_m.ravel()).reshape(*tau_ns.shape, frequencies)
+    return G_b * jacobian[:, :, None]
+
+
+def _band_integral(piece: TrackIntegral, plan: GaussPoints | _FilonPanels,
+                   evaluate: Callable[[np.ndarray], np.ndarray], *, speed: float, omega: np.ndarray) -> np.ndarray:
     """Integrate G exp(i omega tau) in u or A exp(i omega tau) in time."""
-    def time_ns(u_m):
-        return np.hypot(piece.rho_m, u_m) / speed - piece.clock_ns_per_m * u_m
-
     if isinstance(plan, GaussPoints):
-        phase = np.exp(1j * time_ns(plan.u_m)[:, None] * omega)
+        tau_ns = _retarded_time_ns(plan.u_m, piece=piece, speed=speed)
+        phase = np.exp(1j * tau_ns[:, None] * omega)
         return (plan.weights_m[:, None] * evaluate(plan.u_m) * phase).sum(0)
 
-    # The descending u edges give positive time widths.
-    tau = time_ns(plan)
-    half_ns = np.diff(tau) / 2
-    centre_ns = (tau[1:] + tau[:-1]) / 2
-    nodes = centre_ns[:, None] + half_ns[:, None] * _projection(order).nodes
-    u_m = retarded_inverse(nodes, rho=piece.rho_m, speed=speed, clock=piece.clock_ns_per_m)
-    jacobian = 1 / (piece.clock_ns_per_m - u_m / (speed * np.hypot(piece.rho_m, u_m)))
-    values = evaluate(u_m.ravel()).reshape(len(half_ns), order, len(omega)) * jacobian[:, :, None]
-    return filon_integral(values, half_ns, centre_ns, omega=omega).sum(0)
+    # 2. Descending u at the edges gives positive time widths.
+    tau_ns = _retarded_time_ns(plan.u_edges_m, piece=piece, speed=speed)
+    half_ns = np.diff(tau_ns) / 2
+    centre_ns = (tau_ns[1:] + tau_ns[:-1]) / 2
+    nodes_ns = centre_ns[:, None] + half_ns[:, None] * _projection(plan.order).nodes
+    values = _retarded_amplitude(nodes_ns, piece=piece, speed=speed, evaluate=evaluate, frequencies=len(omega))
+    # 3. Integrate the interpolant times the exact flight phase.
+    return filon_integral(values, half_ns=half_ns, centre_ns=centre_ns, omega=omega).sum(0)
 
 
-def _apply_plane(local, pieces, plans, *, nodes, alpha, area_m2, order, output):
-    """One unphased band, shared harmonics for equal beta, no escaping mapped views."""
+def _apply_plane(local: _FlightBundle, pieces: list[TrackIntegral], plans: list[GaussPoints | _FilonPanels],
+                 *, nodes: _SpectralNodes, alpha: np.ndarray, area_m2: float, output: np.ndarray) -> int:
+    r"""Add the unshifted spectrum from one band to every piece (steps 2–3).
+
+    Parameters
+    ----------
+    local : dict
+        One wavelength plane with the flight phase removed in the evaluator.
+    pieces, plans : lists
+        Track queries and their quadrature plans, in matching order.
+    nodes : _SpectralNodes
+        Spectral inputs for this single band.
+    alpha : ndarray
+        Legendre coefficients of the OM acceptance.
+    area_m2 : float
+        Effective area of the OM, m².
+    output : ndarray
+        Running sum, in pe m/nm, before light coefficient and closest phase.
+
+    Returns
+    -------
+    int
+        Number of spectral point evaluations. Cone harmonics are shared by
+        pieces of equal beta. No mapped views leave this function.
+    """
     harmonics = {}
     count = 0
     for i, (piece, plan) in enumerate(zip(pieces, plans)):
-        if piece.beta * nodes["phase_index"][0] <= 1:
+        # At beta n <= 1 there is no Cherenkov cone in this band.
+        if piece.beta * nodes.phase_index[0] <= 1:
             continue
         if piece.beta not in harmonics:
             harmonics[piece.beta] = track_ge2_primitive.cone_harmonics(
-                nodes["wavelength_nm"], nodes["phase_index"], beta=piece.beta, degree=local["degree"])
+                nodes.wavelength_nm, nodes.phase_index, beta=piece.beta, degree=local["degree"])
         evaluate = track_ge2_primitive.cone_point_evaluator(
             local, impact_m=piece.rho_m, look=piece.look, beta=piece.beta, alpha=alpha,
-            wavelength_nm=nodes["wavelength_nm"], wavelength_weight_nm=nodes["weight_nm"],
-            phase_index=nodes["phase_index"], efficiency=nodes["efficiency"], effective_area_m2=area_m2,
+            wavelength_nm=nodes.wavelength_nm, wavelength_weight_nm=nodes.weight_nm,
+            phase_index=nodes.phase_index, efficiency=nodes.efficiency, effective_area_m2=area_m2,
             backend="fused-looks", source_harmonics=harmonics[piece.beta])
-        output[i] += _band_integral(piece, plan, evaluate, speed=local["speed"][0],
-                                    omega=local["omega"], order=order)
-        count += len(plan.u_m) if isinstance(plan, GaussPoints) else order * (len(plan) - 1)
+        output[i] += _band_integral(piece, plan=plan, evaluate=evaluate, speed=local["speed"][0],
+                                    omega=local["omega"])
+        count += plan.points
     return count
 
 
-def backward_ge2_filon_many(kernel: TransportKernel, bundle: dict,
+def _sum_bands(kernel: TransportKernel, bundle: _FlightBundle, *, pieces: list[TrackIntegral],
+               plans: list[GaussPoints | _FilonPanels], nodes: _SpectralNodes,
+               bounded_mapping: bool) -> _BandSum:
+    """Accumulate independent wavelength bands in pack order (steps 2–3)."""
+    output = np.zeros((len(pieces), len(bundle["omega"])), complex)
+    alpha = kernel.acceptance()["alpha"]
+    band_points = plane_bytes = 0
+    for band in range(len(bundle["speed"])):
+        if nodes.efficiency[band] == 0 or nodes.weight_nm[band] == 0:
+            continue
+        row = slice(band, band + 1)
+        with wavelength_plane(bundle["coefficients"], band, bounded_mapping=bounded_mapping) as coefficients:
+            plane_bytes = max(plane_bytes, coefficients.nbytes)
+            local = dict(bundle, coefficients=coefficients, absorption=bundle["absorption"][row],
+                         speed=bundle["speed"][row], phase="unphased")
+            band_points += _apply_plane(local, pieces=pieces, plans=plans, nodes=nodes.band(row),
+                                        alpha=alpha, area_m2=float(kernel.detector.effective_area_m2[0]),
+                                        output=output)
+            # Drop the reference to the plane before its context closes.
+            del local
+    return _BandSum(spectrum=output, points=band_points, max_plane_bytes=plane_bytes)
+
+
+def _restore_source(output: np.ndarray, *, pieces: list[TrackIntegral], omega: np.ndarray) -> None:
+    r"""Apply :math:`d e^{i\omega t_c}` to each wavelength sum (step 4)."""
+    for i, piece in enumerate(pieces):
+        output[i] *= piece.density * np.exp(1j * piece.closest_ns * omega)
+
+
+def _work_metadata(plans: list[GaussPoints | _FilonPanels], *, bands: _BandSum, order: int,
+                   bounded_mapping: bool) -> dict:
+    """Report quadrature counts and mapping size in the batch metadata format."""
+    grids = [plan for plan in plans if isinstance(plan, _FilonPanels)]
+    return dict(filon_order=order, panels=sum(plan.panels for plan in grids),
+                filon_queries=len(grids), gauss_queries=len(plans) - len(grids),
+                spectral_point_evaluations=int(bands.points), max_coefficient_plane_bytes=int(bands.max_plane_bytes),
+                bounded_mapping=bool(bounded_mapping), clock_actual=True, beta_actual=True)
+
+
+def backward_ge2_filon_many(kernel: TransportKernel, bundle: _FlightBundle,
                             queries: Sequence[TrackIntegral | tuple], *, order: int = RULE.order,
                             bounded_mapping: bool = True, allow_gauss: bool = False,
-                            spectral: dict | None = None) -> BatchSpectrum:
+                            spectral: _SpectralInputs | None = None) -> BatchSpectrum:
     r"""Integrate every query over all bands, mapping one wavelength plane at a time.
 
     Parameters
@@ -397,7 +654,10 @@ def backward_ge2_filon_many(kernel: TransportKernel, bundle: dict,
     kernel : TransportKernel
         Acceptance, area and wavelength rule.
     bundle : dict
-        Flight-referenced RTE pack.
+        Flight-referenced RTE pack from :meth:`lighthit.ge2_kernel_store.Ge2KernelStore.bundle`.
+        Contains log radial knots, source and acceptance degrees, angular
+        frequencies (rad/ns), band speeds (m/ns), absorption (1/m), spline
+        coefficients and the phase convention.
     queries : sequence
         TrackIntegral records or (rho, look, beta, clock, lo, hi, density,
         closest) tuples in the units of the module table.
@@ -408,7 +668,7 @@ def backward_ge2_filon_many(kernel: TransportKernel, bundle: dict,
     allow_gauss : bool
         Use spatial quadrature where Filon is inapplicable or costs too much.
         Otherwise require backward intervals and clocks at least 0.5/min(speed)
-        to stay away from a turning point.
+        to bound the backward Jacobian by twice the band speed.
     spectral : dict, optional
         wavelength_nm, weight_nm, phase_index and efficiency per band
         replace the kernel's nodes for a folded bundle with common attenuation
@@ -425,41 +685,27 @@ def backward_ge2_filon_many(kernel: TransportKernel, bundle: dict,
     >>> from lighthit.ge2_kernel_store import example_ge2_kernel, Ge2KernelStore
     >>> kernel = example_ge2_kernel()
     >>> bundle = Ge2KernelStore().bundle(kernel, np.arange(3))
-    >>> query = (5., np.array([0., 0., 1.]), 1., 4., -3., 0., 1., 0.)
-    >>> backward_ge2_filon_many(kernel, bundle, [query]).spectrum_pe.shape
+    >>> query = TrackIntegral(rho_m=5., look=np.array([0., 0., 1.]), beta=1.,
+    ...                       clock_ns_per_m=4., low_m=-3., high_m=0., density=1., closest_ns=0.)
+    >>> filon = backward_ge2_filon_many(kernel, bundle=bundle, queries=[query]).spectrum_pe
+    >>> filon.shape
     (1, 3)
+    >>> gauss = backward_ge2_filon_many(kernel, bundle=bundle, queries=[query], allow_gauss=True).spectrum_pe
+    >>> bool(np.allclose(filon[:, 0], gauss[:, 0], atol=0, rtol=1e-5))
+    True
     """
-    if order not in (4, 6, 8, 10, 12):
+    if order not in _FILON_ORDERS:
         raise ValueError("unsupported Filon order")
     if bundle["phase"] != "flight":
         raise ValueError("Filon needs flight-referenced RTE coefficients")
+    nodes = _spectral_nodes(kernel, bundle=bundle, spectral=spectral)
+    pieces = [_checked_query(query) for query in queries]
+
     # 1. Geometry and quadrature are common to all bands.
-    nodes = _spectral_nodes(kernel, bundle, spectral)
-    pieces = [q if isinstance(q, TrackIntegral) else TrackIntegral(*q) for q in queries]
     plans = [_plan(piece, bundle, order=order, allow_gauss=allow_gauss) for piece in pieces]
-    omega = bundle["omega"]
-    output = np.zeros((len(pieces), len(omega)), complex)
-    alpha = kernel.acceptance()["alpha"]
-    band_points = plane_bytes = 0
-    # 2-3. Remove the flight phase in the evaluator and integrate it once in tau.
-    for band in range(len(bundle["speed"])):
-        if nodes["efficiency"][band] == 0 or nodes["weight_nm"][band] == 0:
-            continue
-        row = slice(band, band + 1)
-        with wavelength_plane(bundle["coefficients"], band, bounded_mapping=bounded_mapping) as coefficients:
-            plane_bytes = max(plane_bytes, coefficients.nbytes)
-            local = dict(bundle, coefficients=coefficients, absorption=bundle["absorption"][row],
-                         speed=bundle["speed"][row], phase="unphased")
-            band_points += _apply_plane(local, pieces, plans, nodes={k: v[row] for k, v in nodes.items()},
-                                        alpha=alpha, area_m2=float(kernel.detector.effective_area_m2[0]),
-                                        order=order, output=output)
-            del local
+    # 2–3. Evaluate the amplitude and integrate it with the flight phase.
+    bands = _sum_bands(kernel, bundle, pieces=pieces, plans=plans, nodes=nodes, bounded_mapping=bounded_mapping)
     # 4. Restore the light per metre and time of closest approach.
-    for i, piece in enumerate(pieces):
-        output[i] *= piece.density * np.exp(1j * piece.closest_ns * omega)
-    grids = [p for p in plans if not isinstance(p, GaussPoints)]
-    return BatchSpectrum(output, dict(
-        filon_order=order, panels=sum(len(p) - 1 for p in grids),
-        filon_queries=len(grids), gauss_queries=len(plans) - len(grids),
-        spectral_point_evaluations=int(band_points), max_coefficient_plane_bytes=int(plane_bytes),
-        bounded_mapping=bool(bounded_mapping), clock_actual=True, beta_actual=True))
+    _restore_source(bands.spectrum, pieces=pieces, omega=bundle["omega"])
+    return BatchSpectrum(bands.spectrum, _work_metadata(plans, bands=bands, order=order,
+                                                        bounded_mapping=bounded_mapping))
