@@ -70,7 +70,7 @@ def test_signed_cones_and_two_shell_crossings_against_dense_ray_sampling(mc):
     axis = np.array([0., 0., 1.])
     for x, direction, cell in cases:
         direction /= np.linalg.norm(direction)
-        bounds, count = mc._intervals(x, direction, axis, 25., np.array([
+        bounds, count = mc.chord_intervals(x, direction, axis, 25., np.array([
             cell.r_min_m, cell.r_max_m, cell.mu_min, cell.mu_max]))
         exact = np.sum(bounds[:count, 1]-bounds[:count, 0])
         n = 200000
@@ -82,16 +82,16 @@ def test_signed_cones_and_two_shell_crossings_against_dense_ray_sampling(mc):
                   & (cosine >= cell.mu_min) & (cosine <= cell.mu_max))
         assert abs(exact-inside.sum()*step) < 10*step
     forward = np.array([9., 11., .9, 1.])
-    bounds, count = mc._intervals(np.zeros(3), axis, axis, np.inf, forward)
+    bounds, count = mc.chord_intervals(np.zeros(3), axis, axis, np.inf, forward)
     np.testing.assert_allclose(bounds[:count], [[9., 11.]])
-    bounds, count = mc._intervals(np.zeros(3), axis, axis, np.inf,
+    bounds, count = mc.chord_intervals(np.zeros(3), axis, axis, np.inf,
                                   np.array([9., 11., .5, .9]))
     assert count == 0
 
 
 def test_weighted_complex_segment_integral_against_quad(mc):
     for rate, frequency in [(0., 0.), (.07, 0.), (.07, .13), (0., .13)]:
-        exact = mc._integral(rate, frequency, .22, 13., 2., 27., 7.)
+        exact = mc.segment_integral(rate, frequency, .22, 13., 2., 27., 7.)
         f = lambda a: np.exp(-rate*a+1j*frequency*(7+(13+a)/.22))
         numeric = quad(lambda x: f(x).real, 2., 27., epsabs=1e-12)[0]
         numeric += 1j*quad(lambda x: f(x).imag, 2., 27., epsabs=1e-12)[0]
@@ -102,12 +102,12 @@ def test_hg_inverse_poles_and_first_two_moments(mc):
     rng = np.random.default_rng(81)
     uniform = rng.random(40000)
     for g in (-.8, 0., 1e-10, .9):
-        cosine = np.array([mc._hg_cosine(u, g) for u in uniform])
+        cosine = np.array([mc.hg_cosine(u, g) for u in uniform])
         p2 = (3*cosine*cosine-1)/2
         for value, expected in [(cosine, g), (p2, g*g)]:
             assert abs(value.mean()-expected) < 6*value.std(ddof=1)/np.sqrt(len(value))
         for axis in (np.array([0., 0., 1.]), np.array([0., 0., -1.]), np.array([1., 0., 0.])):
-            out = mc._turn(axis, .7, .3)
+            out = mc.turn(axis, .7, .3)
             assert np.linalg.norm(out) == pytest.approx(1., abs=2e-15)
             assert np.dot(out, axis) == pytest.approx(.7, abs=2e-15)
 
@@ -227,3 +227,96 @@ def test_cached_rte_rejects_changed_medium(mc, tmp_path):
     b = _cached_rte(tmp_path, 'cache', replace(medium, absorption_per_m=.08),
                     cells, [0.], settings, 2, 2, True)
     assert a.components[0, 0, 0] != b.components[0, 0, 0]
+
+
+def test_roots_of_a_quadratic_inside_an_interval(mc):
+    cuts = np.zeros(4)
+    # t^2 - 6 t + 8 = (t - 2)(t - 4), written as a t^2 + 2 b t + c
+    assert mc.add_roots(cuts, 0, 1., -3., 8., 0., 5.) == 2
+    np.testing.assert_allclose(np.sort(cuts[:2]), [2., 4.], rtol=1e-14)
+    assert mc.add_roots(cuts, 0, 1., -3., 8., 2.5, 3.5) == 0
+    # a tangent, (t - 3)^2, has no path length; a linear equation 2 t - 4 = 0 has one root
+    assert mc.add_roots(cuts, 0, 1., -3., 9., 0., 5.) == 0
+    assert mc.add_roots(cuts, 0, 0., 1., -4., 0., 5.) == 1
+    assert cuts[0] == pytest.approx(2.)
+
+
+def test_roulette_keeps_the_mean_weight(mc):
+    rng = np.random.default_rng(4)
+    weights = np.array([mc.roulette(rng, .2, 1.)[:2] for _ in range(20000)])
+    survived = weights[:, 1] > 0
+    assert set(weights[survived, 0]) == {1.}
+    # binomial error of the surviving fraction: sqrt(0.2 * 0.8 / 20000) = 0.0028
+    assert survived.mean() == pytest.approx(.2, abs=4*.0028)
+    assert mc.roulette(rng, .5, .5) == (.5, True, False)
+
+
+def test_mixture_proposal_weight_is_the_density_ratio(mc):
+    g, fraction = .9, .3
+    rng = np.random.default_rng(5)
+    for _ in range(50):
+        cosine, factor = mc.scattering_cosine(rng, g, fraction)
+        hg = (1-g*g)/(1+g*g-2*g*cosine)**1.5
+        assert factor == pytest.approx(hg/((1-fraction)*hg+fraction), rel=1e-12)
+    assert mc.scattering_cosine(rng, g, 0.)[1] == 1.
+
+
+def test_time_bins_of_a_chord_add_up_to_its_integral(mc):
+    histogram = np.zeros(7)
+    edges = np.linspace(0., 70., 8)
+    mc.score_time_bins(histogram, .5, .07, .22, 1., 2., 9., 3., edges)
+    whole = .5*mc.segment_integral(.07, 0., .22, 1., 2., 9., 3.).real
+    assert histogram.sum() == pytest.approx(whole, rel=1e-13)
+    # the chord is crossed between 3 + 3/0.22 = 16.6 ns and 3 + 10/0.22 = 48.5 ns
+    assert np.flatnonzero(histogram).tolist() == [1, 2, 3, 4]
+
+
+def test_history_moments_square_the_summed_orders(mc):
+    second = np.zeros((1, 1, 4, 2))
+    mc.add_history_moments(second, np.array([[[1.+2.j, 3., -1.j]]]))
+    np.testing.assert_array_equal(second[0, 0, :, 0], [1., 9., 0., 16.])
+    np.testing.assert_array_equal(second[0, 0, :, 1], [4., 0., 1., 1.])
+
+
+def test_row_status_in_the_order_of_its_tests():
+    from lighthit.validation.pencil_experiment import row_status
+    row = dict(observed=1., expected=1.02, sigma=.01, effective=4000., sensitivity=.001, target=.03)
+    assert row_status(**row)[1] == 'consistent'
+    assert row_status(**{**row, 'expected': 1.05}) == (pytest.approx(5.), 'discrepancy')
+    assert row_status(**{**row, 'sensitivity': .05})[1] == 'resolution_limited'
+    assert row_status(**{**row, 'sigma': .05})[1] == 'statistics_limited'
+    assert row_status(**{**row, 'effective': 49.})[1] == 'insufficient_histories'
+    assert row_status(**{**row, 'observed': 0.})[1] == 'insufficient_histories'
+    assert row_status(**{**row, 'observed': 0., 'expected': 0., 'sigma': 0.}) == (None, 'structural_zero')
+
+
+def test_profiles_are_fixed_before_the_run():
+    from lighthit.validation.pencil_experiment import experiment_profile
+    quick, full = experiment_profile('quick'), experiment_profile('full')
+    assert (quick.photons_per_batch, quick.batches, quick.isotropic_fraction) == (5000, 12, 0.)
+    assert (full.photons_per_batch, full.batches, full.isotropic_fraction) == (50000, 32, .25)
+    assert list(full.rte_settings) == ['baseline', 'scattering', 'spatial', 'cutoff', 'panels', 'reference',
+                                       'event_bandwidth', 'verify_scattering', 'verify_spatial', 'verification']
+    assert quick.rte_settings['reference'] == SolverSettings(48, 256, 6., .025, 8)
+    assert full.rte_settings['verification'] == SolverSettings(96, 512, 10., .025, 10)
+    # the period of the frequency grid exceeds the 1000 ns of the time histogram
+    for profile in (quick, full):
+        assert 2*np.pi/np.diff(profile.time_omega_per_ns)[0] > 1000.
+    assert experiment_profile('quick', photons_per_batch=7, batches=3).photons_per_batch == 7
+    with pytest.raises(ValueError):
+        experiment_profile('fast')
+
+
+def test_rte_at_zero_wave_number_is_the_global_spectrum(mc):
+    from lighthit.validation.beam_rte import global_spectra
+    from lighthit.validation.pencil_experiment import rte_global_spectra
+    medium, omega = synthetic_medium(), np.array([0., .03, .1])
+    np.testing.assert_allclose(rte_global_spectra(medium, omega, 24), global_spectra(medium, omega), rtol=1e-9)
+
+
+def test_histogram_spectrum_is_the_sum_of_bin_phases():
+    from lighthit.validation.pencil_experiment import histogram_spectrum
+    bins = np.array([[1., 0., 2.], [3., 0., 0.]])
+    spectrum = histogram_spectrum(np.array([0., .2]), bins, np.array([5., 10.]))
+    np.testing.assert_allclose(spectrum[0], [4., 0., 2.])
+    np.testing.assert_allclose(spectrum[1], [np.exp(1j)+3*np.exp(2j), 0., 2*np.exp(1j)])

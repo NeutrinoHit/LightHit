@@ -40,6 +40,15 @@ classDiagram
     band : int
     options : dict
   }
+  class MomentEstimate {
+    mean : np.ndarray
+    standard_error : np.ndarray
+  }
+  class Prefix {
+    path : np.ndarray
+    directions : np.ndarray
+    flights : np.ndarray
+  }
   class ObserverBernsteinMap {
     moments : np.ndarray
     monomials : np.ndarray
@@ -51,37 +60,60 @@ classDiagram
 ```mermaid
 flowchart LR
   subgraph receiver_bank [receiver_bank]
-    receiver_bank__block[_block]
     receiver_bank_prepare_receiver_bank[prepare_receiver_bank]
     receiver_bank__validate_inputs[_validate_inputs]
     receiver_bank__reuse_manifest[_reuse_manifest]
     receiver_bank__builder_digest[_builder_digest]
+    receiver_bank__signature[_signature]
+    receiver_bank__block_ranges[_block_ranges]
+    receiver_bank__block_file[_block_file]
     receiver_bank__frequency_blocks[_frequency_blocks]
+    receiver_bank__has_signature[_has_signature]
+    receiver_bank__is_complete[_is_complete]
+    receiver_bank__lower_degree_block[_lower_degree_block]
+    receiver_bank__save_atomically[_save_atomically]
+    receiver_bank__solve_frequency_block[_solve_frequency_block]
     receiver_bank__solve_blocks[_solve_blocks]
     receiver_bank__join_bands[_join_bands]
   end
   subgraph muon__surface_preview [muon._surface_preview]
     muon__surface_preview_cone_first_moments[cone_first_moments]
+    muon__surface_preview_point_geometry[point_geometry]
+    muon__surface_preview_band_weight[band_weight]
+    muon__surface_preview_azimuth_map[azimuth_map]
+    muon__surface_preview_pencil_frame[pencil_frame]
+    muon__surface_preview_add_projected_moments[add_projected_moments]
     muon__surface_preview_interpolate_pencil_moments[interpolate_pencil_moments]
     muon__surface_preview_expand_meridian_moments[expand_meridian_moments]
   end
   subgraph muon__surface_preview_mc [muon._surface_preview_mc]
-    muon__surface_preview_mc__rotate[_rotate]
-    muon__surface_preview_mc_first_tail[first_tail]
     muon__surface_preview_mc_positive_multiple_cell[positive_multiple_cell]
-    muon__surface_preview_mc__sample_prefix[_sample_prefix]
+    muon__surface_preview_mc_sample_point_in_cell[sample_point_in_cell]
+    muon__surface_preview_mc_sample_prefix_order[sample_prefix_order]
+    muon__surface_preview_mc_henyey_greenstein_cosine[henyey_greenstein_cosine]
+    muon__surface_preview_mc_perpendicular_axes[perpendicular_axes]
+    muon__surface_preview_mc_sample_prefix[sample_prefix]
+    muon__surface_preview_mc_rotate_onto_cone[rotate_onto_cone]
+    muon__surface_preview_mc_prefix_enters_glass[prefix_enters_glass]
+    muon__surface_preview_mc_pencil_axes[pencil_axes]
+    muon__surface_preview_mc_first_tail[first_tail]
+    muon__surface_preview_mc_mean_and_standard_error[mean_and_standard_error]
   end
   subgraph muon__preview_positivity [muon._preview_positivity]
     muon__preview_positivity_observer_bernstein_map[observer_bernstein_map]
-    muon__preview_positivity__observer_monomials[_observer_monomials]
-    muon__preview_positivity__monomial_to_bernstein[_monomial_to_bernstein]
-    muon__preview_positivity__split[_split]
+    muon__preview_positivity_look_polynomial[look_polynomial]
+    muon__preview_positivity_look_response_matrix[look_response_matrix]
+    muon__preview_positivity_monomial_to_bernstein[monomial_to_bernstein]
+    muon__preview_positivity_split_at_half[split_at_half]
+    muon__preview_positivity_box_misses_disk[box_misses_disk]
+    muon__preview_positivity_value_at_centre[value_at_centre]
     muon__preview_positivity_positive_on_disk[positive_on_disk]
     muon__preview_positivity_certified_moments[certified_moments]
   end
   _receiver_acceptance_moments_second_moment([_receiver_acceptance_moments.second_moment])
   _receiver_acceptance_moments_third_moment([_receiver_acceptance_moments.third_moment])
   _receiver_first_lookup_atlas_cell([_receiver_first_lookup.atlas_cell])
+  _surface_preview_add_projected_moments([_surface_preview.add_projected_moments])
   _surface_preview_expand_meridian_moments([_surface_preview.expand_meridian_moments])
   _surface_preview_interpolate_pencil_moments([_surface_preview.interpolate_pencil_moments])
   cache_CacheGrid([cache.CacheGrid])
@@ -91,27 +123,51 @@ flowchart LR
   receiver_SphereSurface([receiver.SphereSurface])
   receiver_vertex_ReceiverVertexConfig([receiver_vertex.ReceiverVertexConfig])
   muon__preview_positivity_certified_moments --> muon__preview_positivity_positive_on_disk
-  muon__preview_positivity_observer_bernstein_map --> muon__preview_positivity__monomial_to_bernstein
-  muon__preview_positivity_observer_bernstein_map --> muon__preview_positivity__observer_monomials
-  muon__preview_positivity_positive_on_disk --> muon__preview_positivity__split
-  muon__surface_preview_cone_first_moments --> _receiver_acceptance_moments_second_moment
-  muon__surface_preview_cone_first_moments --> _receiver_acceptance_moments_third_moment
+  muon__preview_positivity_look_response_matrix --> muon__preview_positivity_look_polynomial
+  muon__preview_positivity_observer_bernstein_map --> muon__preview_positivity_look_response_matrix
+  muon__preview_positivity_observer_bernstein_map --> muon__preview_positivity_monomial_to_bernstein
+  muon__preview_positivity_positive_on_disk --> muon__preview_positivity_box_misses_disk
+  muon__preview_positivity_positive_on_disk --> muon__preview_positivity_split_at_half
+  muon__preview_positivity_positive_on_disk --> muon__preview_positivity_value_at_centre
+  muon__surface_preview_add_projected_moments --> _receiver_acceptance_moments_second_moment
+  muon__surface_preview_add_projected_moments --> _receiver_acceptance_moments_third_moment
+  muon__surface_preview_cone_first_moments --> muon__surface_preview_add_projected_moments
+  muon__surface_preview_cone_first_moments --> muon__surface_preview_azimuth_map
+  muon__surface_preview_cone_first_moments --> muon__surface_preview_band_weight
   muon__surface_preview_cone_first_moments --> muon__surface_preview_expand_meridian_moments
   muon__surface_preview_cone_first_moments --> muon__surface_preview_interpolate_pencil_moments
+  muon__surface_preview_cone_first_moments --> muon__surface_preview_pencil_frame
+  muon__surface_preview_cone_first_moments --> muon__surface_preview_point_geometry
   muon__surface_preview_interpolate_pencil_moments --> _receiver_first_lookup_atlas_cell
-  muon__surface_preview_mc_first_tail --> _receiver_acceptance_moments_second_moment
-  muon__surface_preview_mc_first_tail --> _receiver_acceptance_moments_third_moment
+  muon__surface_preview_mc_first_tail --> _surface_preview_add_projected_moments
   muon__surface_preview_mc_first_tail --> _surface_preview_expand_meridian_moments
   muon__surface_preview_mc_first_tail --> _surface_preview_interpolate_pencil_moments
-  muon__surface_preview_mc_positive_multiple_cell --> muon__surface_preview_mc__rotate
-  muon__surface_preview_mc_positive_multiple_cell --> muon__surface_preview_mc__sample_prefix
-  receiver_bank__block --> cache_CacheGrid
-  receiver_bank__block --> green_SolverSettings
-  receiver_bank__block --> medium_Medium
-  receiver_bank__block --> receiver_SphereSurface
-  receiver_bank__block --> receiver_vertex_ReceiverVertexConfig
+  muon__surface_preview_mc_first_tail --> muon__surface_preview_mc_pencil_axes
+  muon__surface_preview_mc_positive_multiple_cell --> muon__surface_preview_mc_mean_and_standard_error
+  muon__surface_preview_mc_positive_multiple_cell --> muon__surface_preview_mc_prefix_enters_glass
+  muon__surface_preview_mc_positive_multiple_cell --> muon__surface_preview_mc_rotate_onto_cone
+  muon__surface_preview_mc_positive_multiple_cell --> muon__surface_preview_mc_sample_point_in_cell
+  muon__surface_preview_mc_positive_multiple_cell --> muon__surface_preview_mc_sample_prefix
+  muon__surface_preview_mc_positive_multiple_cell --> muon__surface_preview_mc_sample_prefix_order
+  muon__surface_preview_mc_prefix_enters_glass --> muon__surface_preview_mc_rotate_onto_cone
+  muon__surface_preview_mc_sample_prefix --> muon__surface_preview_mc_henyey_greenstein_cosine
+  muon__surface_preview_mc_sample_prefix --> muon__surface_preview_mc_perpendicular_axes
+  receiver_bank__frequency_blocks --> receiver_bank__block_file
+  receiver_bank__frequency_blocks --> receiver_bank__block_ranges
+  receiver_bank__frequency_blocks --> receiver_bank__signature
+  receiver_bank__is_complete --> receiver_bank__has_signature
   receiver_bank__join_bands --> directional_DirectionalCache
-  receiver_bank__solve_blocks --> receiver_bank__block
+  receiver_bank__join_bands --> receiver_bank__save_atomically
+  receiver_bank__lower_degree_block --> receiver_bank__has_signature
+  receiver_bank__solve_blocks --> receiver_bank__solve_frequency_block
+  receiver_bank__solve_frequency_block --> cache_CacheGrid
+  receiver_bank__solve_frequency_block --> green_SolverSettings
+  receiver_bank__solve_frequency_block --> medium_Medium
+  receiver_bank__solve_frequency_block --> receiver_SphereSurface
+  receiver_bank__solve_frequency_block --> receiver_bank__is_complete
+  receiver_bank__solve_frequency_block --> receiver_bank__lower_degree_block
+  receiver_bank__solve_frequency_block --> receiver_bank__save_atomically
+  receiver_bank__solve_frequency_block --> receiver_vertex_ReceiverVertexConfig
   receiver_bank_prepare_receiver_bank --> receiver_bank__builder_digest
   receiver_bank_prepare_receiver_bank --> receiver_bank__frequency_blocks
   receiver_bank_prepare_receiver_bank --> receiver_bank__join_bands
