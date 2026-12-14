@@ -116,7 +116,10 @@ from build_response_cubature import (
     SEGMENT_CUTS, TEST_LOOKS, cone_root, scenario_kernel, source_for, uniform_segment)
 from build_track_first_atlas import optical_kernel
 from lighthit import TransportKernel
-from lighthit.constants import C_VACUUM_M_PER_NS
+# K = 2 pi alpha 1e9 nm/m: the charges of the atlas are per unit C_0 = K L of a
+# track of length L; taken from lighthit.constants so that the builder and the
+# runtime scale charges by the same number to the last digit
+from lighthit.constants import C_VACUUM_M_PER_NS, FRANK_TAMM_PREFACTOR_NM_PER_M
 from lighthit.muon.first_charge_beta_atlas import FirstChargeBetaAtlas
 from lighthit.muon.first_charge_only import first_scattering_charge_only
 from lighthit.muon.optics_contract import primary_spectral_quadrature
@@ -150,15 +153,6 @@ MINIMUM_SPAN_OVER_RHO = .05
 #: Radius of the state computed once before the timed rows, m. It only has
 #: to run every compiled kernel.
 COMPILE_RHO_M = 10.
-
-#: Frank-Tamm prefactor :math:`K = 2\pi\alpha\cdot 10^9`, nm/m, with
-#: :math:`1/\alpha = 137.035999084` as this builder writes it. The charges of
-#: the atlas are per unit :math:`C_0`; a track of length :math:`L` has
-#: :math:`C_0 = KL` (``lighthit.constants.FRANK_TAMM_PREFACTOR_NM_PER_M``).
-#: The value of ``lighthit.constants`` is the product with
-#: :math:`\alpha = 7.2973525693\cdot 10^{-3}` and differs from this one in
-#: the twelfth digit; this one is kept so that the reports do not change.
-FRANK_TAMM_PREFACTOR_NM_PER_M = 2 * np.pi / 137.035999084 * 1e9
 
 #: :math:`q_{\rm floor}`, pe: below this charge the scaled error is taken
 #: relative to the floor. A choice of the check, open.

@@ -113,7 +113,10 @@ from scipy.interpolate import CubicSpline
 
 import lighthit as lh
 from _atomic import publish, report_line, savez
-from lighthit.constants import C_VACUUM_M_PER_NS
+# K = 2 pi alpha 1e9 nm/m, c_0 per metre of a real track (the checks are in
+# photoelectrons), taken from lighthit.constants so that the builder and the
+# runtime scale charges by the same number to the last digit
+from lighthit.constants import C_VACUUM_M_PER_NS, FRANK_TAMM_PREFACTOR_NM_PER_M
 from lighthit.ge2_kernel_store import Ge2KernelStore
 from lighthit.muon.track_ge2_atlas import DiskTrackGe2Atlas, row_normalization, track_ge2_optics_metadata
 from lighthit.muon.track_ge2_primitive import (
@@ -138,14 +141,6 @@ PROVIDER_G = .9
 #: (``lighthit.muon.track_ge2_primitive``), which span the looks of an
 #: acceptance of degree 3.
 MAX_ACCEPTANCE_DEGREE = 3
-
-#: Frank-Tamm prefactor :math:`K = 2\pi\alpha\cdot 10^9`, nm/m, with
-#: :math:`1/\alpha = 137.035999084` as this builder writes it: :math:`c_0`
-#: per metre of a real track, so the checks are in photoelectrons. It
-#: differs from ``lighthit.constants.FRANK_TAMM_PREFACTOR_NM_PER_M`` in the
-#: twelfth digit (see ``build_first_beta_charge``) and is kept so that the
-#: validation records do not change.
-FRANK_TAMM_PREFACTOR_NM_PER_M = 2 * np.pi / 137.035999084 * 1e9
 
 #: Default impact radii, m: from just inside the lower end to just inside
 #: the upper end of the radial window (3, 300) m of the kernel

@@ -731,7 +731,9 @@ def control_check(sample: BeamMCResult, expected: np.ndarray) -> dict:
     -------
     dict
         ``maximum_pull``, ``maximum_relative_standard_error``,
-        ``precision_scope``.
+        ``precision_scope``. The scope names the requirement it is not held
+        to, ``target_relative_error`` of the run, and not a number: the
+        target is a parameter of :func:`run_experiment`.
     """
     mean = sample.components[0].real
     error = np.maximum(sample.standard_error()[0, ..., 0],
@@ -741,7 +743,7 @@ def control_check(sample: BeamMCResult, expected: np.ndarray) -> dict:
     relative_error = np.divide(error, abs(mean), out=np.zeros_like(mean), where=mean != 0)
     return dict(maximum_pull=float(residual.max()),
                 maximum_relative_standard_error=float(relative_error.max()),
-                precision_scope='supplementary control, not the main 3% precision requirement')
+                precision_scope='supplementary control, not the main precision requirement target_relative_error')
 
 
 # ---------------------------------------------------------------------------
@@ -1096,7 +1098,11 @@ def time_comparison(output: Path, medium, profile: ExperimentProfile, seed: int,
 # ---------------------------------------------------------------------------
 
 def _markdown(report: dict) -> str:
-    """The text of ``REPORT.md``: the comparison table, the checks and how to read them."""
+    """The text of ``REPORT.md``: the comparison table, the checks and how to read them.
+
+    The main tolerance is quoted from ``target_relative_error`` of the
+    report, the target the rows were judged against.
+    """
     lines = ["# Направленный фотон: RTE, аналитика и независимый МК", "",
              "Источник — один фотон в начале координат, направление +z. "
              "В таблице измеряется объёмно усреднённая скалярная флюенсность [м⁻²]. "
@@ -1146,7 +1152,7 @@ def _markdown(report: dict) -> str:
               "(без чувствительности, эффективность=1), единицы — безразмерные."]
     lines += ["", "## Дополнительные оценки МК", "",
               "Это проверки альтернативных оценок и предельных случаев. Их меньшая "
-              "статистика не обязана обеспечивать основной допуск 3%.", "",
+              f"статистика не обязана обеспечивать основной допуск {100*report['target_relative_error']:g}%.", "",
               "| Контроль | Максимальный модуль pull | Максимальная относительная SE |",
               "|---|---:|---:|"]
     for name, check in report['control_checks'].items():

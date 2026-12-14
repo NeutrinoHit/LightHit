@@ -50,6 +50,9 @@ def main():
     p.add_argument('--rho',type=float,required=True)
     p.add_argument('--output',type=Path,required=True)
     p.add_argument('--atlas',type=Path,default=paths.Q1_ATLAS.path())
+    # order 1 is counted at the first entry into the glass: the kernel needs the model and these tables
+    p.add_argument('--model',type=Path,default=paths.MODEL.path())
+    p.add_argument('--first-entry-tables',type=Path,default=paths.FIRST_ENTRY.path())
     args=p.parse_args()
     import numba
     import sys
@@ -61,7 +64,7 @@ def main():
     from lighthit.prompt import spectral_tables
     if numba.get_num_threads()!=1:p.error('NUMBA_NUM_THREADS=1 required')
     if (args.output/'report.json').exists():p.error('choose unused output')
-    kernel=optical_kernel();local=copy(kernel)
+    kernel=optical_kernel(args.model,args.first_entry_tables);local=copy(kernel)
     local.wavelength=primary_spectral_quadrature(kernel.medium,kernel.detector,order=2,
         wavelength_range_nm=kernel.config.wavelength_range_nm)
     tables=spectral_tables(local);phase=tables['phase_index'];ng=tables['group_index']

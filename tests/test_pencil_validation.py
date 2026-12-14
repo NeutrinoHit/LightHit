@@ -354,3 +354,20 @@ def test_strict_status_returns_two_for_unresolved_precision_only():
     assert strict_status(report) == 2
     report["status_counts"]["discrepancy"] = 1
     assert strict_status(report) == 1
+
+
+def test_report_quotes_the_target_of_the_run():
+    from types import SimpleNamespace
+    from lighthit.validation.pencil_experiment import _markdown, control_check
+    mean = np.ones((1, 2, 3))
+    sample = SimpleNamespace(components=mean, standard_error=lambda: np.full((1, 2, 3, 1), .1),
+                             history_standard_error=lambda: np.full((1, 2, 4, 1), .1))
+    check = control_check(sample, mean[0])
+    assert '%' not in check['precision_scope'] and 'target_relative_error' in check['precision_scope']
+    report = dict(profile='quick', mc=dict(photons=1), comparison_reference='reference', comparisons=[],
+                  medium=dict(absorption_per_m=.1, scattering_per_m=.2, g=.9),
+                  global_check=dict(maximum_pull=0., rte_zero_k_relative_error=0.),
+                  first_order_independent_quadrature=[dict(relative_difference=0.)], rte_runs={},
+                  control_checks=dict(analog=check), target_relative_error=.05)
+    text = _markdown(report)
+    assert 'основной допуск 5%' in text and '3%' not in text

@@ -6,6 +6,7 @@ import runpy
 import sys
 from dataclasses import asdict, replace
 from pathlib import Path
+from types import SimpleNamespace
 
 import numba
 import numpy as np
@@ -13,7 +14,7 @@ import pytest
 
 from lighthit import DetectorArray, KernelConfig, OMResponse, SphereSurface
 from lighthit.bgvd import _example_model
-from lighthit.constants import C_VACUUM_M_PER_NS
+from lighthit.constants import C_VACUUM_M_PER_NS, FRANK_TAMM_PREFACTOR_NM_PER_M
 from lighthit.directional import DirectionalCache
 from lighthit.muon.positive_fluence import PositiveFluenceAtlas
 from lighthit.prompt import spectral_tables
@@ -104,6 +105,26 @@ def test_charge_pack_contains_exact_stationary_slice(tmp_path, build):
     assert saved.tobytes() == full[..., :1].tobytes()
 
 
+def test_charge_pack_records_the_bundles_it_leaves_out(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(SCRIPTS))
+    pack = importlib.import_module("build_ge2_charge_pack")
+    source = tmp_path / "full"
+    source.mkdir()
+    omega = np.linspace(0., 1.2, pack.FULL_FREQUENCY_NODES)
+    np.save(source / "full.npy", np.ones((2, len(omega))))
+    np.save(source / "short.npy", np.ones((2, 3)))
+    bundles = [dict(file="full.npy", key=[["a"], 4, list(range(len(omega)))], meta=dict(omega=omega.tolist())),
+               dict(file="short.npy", key=[["a"], 4, [0, 1, 2]], meta=dict(omega=[0., .1, .2]))]
+    (source / "pack.json").write_text(json.dumps(dict(bundles=bundles)))
+
+    audit = pack.build_charge_pack(source, tmp_path / "pack")
+
+    assert len(audit.audit) == 1
+    assert audit.skipped == [dict(index=1, file="short.npy", frequencies=3)]
+    saved = json.loads((tmp_path / "pack" / "charge-pack-audit.json").read_text())
+    assert saved["skipped"] == audit.skipped
+
+
 def test_fluence_replay_and_resume(tmp_path, build):
     rho = np.array([0., 2., 20.])
     z = np.array([-20., 0., 20.])
@@ -175,9 +196,16 @@ def test_ge2_track_and_beta_publish_matched_rows(tmp_path, build, optics):
     beta = tmp_path / 'beta'
     build("build_ge2_beta_charge.py", "--model", model_path, "--cache", cache, "--pack", pack,
           "--base", output, "--output", beta, "--check-radii", 11.1,
-          "--check-betas", 1, "--check-cuts", 2)
+          "--check-betas", 1, "--check-cuts", 0, 1)
     assert (beta / 'beta-charge.npz').is_file()
-    assert len(json.loads((beta / 'report.json').read_text())['details']) == 6
+    details = json.loads((beta / 'report.json').read_text())['details']
+    assert len(details) == 12
+    # The window of the pack ends at 12 m: at rho = 11.1 m the whole track
+    # (cut 0) and |u| <= rho (cut 1) are both clipped to |u| <= sqrt(12^2 - rho^2).
+    reference = {(row['beta'], row['cut'], row['look']): row['reference_pe'] for row in details}
+    for (beta_, cut, look), charge in reference.items():
+        if cut == 0:
+            assert charge == reference[beta_, 1, look]
 
 
 def test_q1_track_and_beta_publish_matched_rows(tmp_path, build, optics, first_entry):
@@ -246,6 +274,22 @@ def test_builder_docstring_examples_run(script, monkeypatch):
     module = importlib.import_module(script)
     result = doctest.testmod(module)
     assert result.failed == 0
+
+
+def test_builders_scale_charges_by_the_frank_tamm_prefactor_of_the_package(monkeypatch):
+    monkeypatch.syspath_prepend(str(SCRIPTS))
+    for script in ("build_track_ge2_atlas", "build_first_beta_charge", "build_ge2_beta_charge"):
+        assert importlib.import_module(script).FRANK_TAMM_PREFACTOR_NM_PER_M == FRANK_TAMM_PREFACTOR_NM_PER_M
+
+
+def test_export_names_the_time_atlases_as_the_build_does(monkeypatch):
+    monkeypatch.syspath_prepend(str(SCRIPTS))
+    export = importlib.import_module("export_receiver_bundle")
+    bundle = importlib.import_module("build_receiver_bundle")
+    recipe = SimpleNamespace(muon=Path("muon"), experiments=Path("experiments"), model_out=None, first=None,
+                             track=lambda *arguments, **options: [], command=lambda *arguments: [])
+    built = {product.name for stage in bundle._time_stages(recipe) for product in stage.products}
+    assert {export.time_atlas_name(1.), export.time_atlas_name(bundle.TIME_BETA_ANCHOR)} <= built
 
 
 def test_builder_formulas_reach_their_limits(monkeypatch):
