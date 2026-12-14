@@ -1,15 +1,49 @@
-"""Runtime adapter for a separately supplied private ``bgvd_model`` checkout.
+r"""Read a Baikal-GVD detector model from supplied input files.
 
-No private table, geometry row or package source is copied into LightHit.  The
-adapter reads the checkout at runtime, records content hashes, and deliberately
-ignores its scattering indicatrix in favour of Henyey--Greenstein with g=0.9.
-:meth:`BGVDModel.save` and :func:`load_model` keep a loaded model in one
-portable ``.npz`` file, so the private checkout is not needed to reuse it.
+Why
+---
+A transport kernel needs the water medium, the positions and orientations of
+the optical modules (OMs), and their response. A portable model makes those
+inputs available from one data file. A separately supplied ``bgvd_model``
+checkout can provide the original inputs. Their content hashes record the
+provenance without embedding the original files or executable code.
+
+Notation
+--------
+========================  ======================  ====================
+Symbol                    Code                    Unit
+========================  ======================  ====================
+:math:`\lambda`           ``wavelength_nm``       nm
+:math:`\mathbf{x}_d`      ``positions_m``         m
+:math:`\hat{u}_d`         ``orientations``        dimensionless
+:math:`A_d`               ``effective_area_m2``   m²
+:math:`g`                 ``g``                   dimensionless
+========================  ======================  ====================
+
+Method
+------
+1. Read the wavelength-dependent water properties from the supplied model
+   and represent them as a :class:`SpectralMedium`. Transport uses the
+   Henyey–Greenstein phase function with the caller's scalar anisotropy.
+2. Read the measured geometry and the supplied OM response. Keep the OM
+   identifiers and use the projected area :math:`A_d=\pi r_d^2` of a
+   spherical receiver of radius :math:`r_d`.
+3. Bind these parts into a :class:`BGVDModel` with content hashes. A model
+   with tabulated response can be saved as an array archive, then loaded
+   with :func:`load_model` independently of the original checkout.
+
+See ``docs/sources-and-models.md`` for the portable model and receiver
+conventions.
 """
+from __future__ import annotations
+
+from collections.abc import Callable
 from dataclasses import dataclass
 from hashlib import sha256
 from importlib.util import find_spec, module_from_spec, spec_from_file_location
 from pathlib import Path
+from tempfile import TemporaryDirectory
+from typing import TYPE_CHECKING, NamedTuple
 
 import numpy as np
 
@@ -17,7 +51,18 @@ from ._version import VERSION
 from .model import DetectorArray, SpectralMedium
 from .receiver import SphereSurface
 
+if TYPE_CHECKING:
+    from types import ModuleType
+
+    from .transport import KernelConfig, TransportKernel
+
 MODEL_SCHEMA = "lighthit/bgvd-model/2"
+
+# Bounds and sample counts of the response equivalence check.
+RESPONSE_WAVELENGTH_RANGE_NM = (250.0, 750.0)
+RESPONSE_WAVELENGTH_SAMPLES = 501
+RESPONSE_COSINE_SAMPLES = 401
+
 
 
 def _package_directory(package_path=None):
@@ -75,15 +120,15 @@ def _vector(values, name, *, increasing=False, positive=False, signed=False):
 
 @dataclass(frozen=True)
 class OMResponse:
-    """Tabulated BGVD optical-module response, evaluated as bgvd_model does.
+    """Tabulated optical-module response and its spectral quadrature knots.
 
-    ``angular_parameters`` are polynomial coefficients in ``x = -cos``, with
-    ``cos`` the :class:`DetectorArray` head-on cosine (bgvd_model counts
-    head-on as -1); the polynomial is clipped at zero. The spectral response is
-    ``efficiency * transmission``: efficiency interpolated linearly
-    (``np.interp``), gel/glass transmission linearly in its logarithm.
-    ``wavelength_knots_nm`` are the breakpoints advertised to the spectral
-    quadratures (both tables' wavelengths by default).
+    The angular response converts from the detector's head-on cosine to the
+    supplied input convention. The spectral response uses both the efficiency
+    and transmission tables, with invariant endpoint values outside their
+    wavelength ranges. The portable model checks that its reconstructed
+    callables reproduce the supplied ones. By default the
+    breakpoints advertised to the spectral quadrature are the union of the
+    tabulated wavelengths.
     """
     angular_parameters: np.ndarray
     efficiency_wavelength_nm: np.ndarray
@@ -118,30 +163,102 @@ class OMResponse:
             object.__setattr__(self, name, value)
 
     @classmethod
-    def from_module(cls, om):
-        """Tables of a loaded ``bgvd_model.OpticalModule``."""
-        return cls(om.angular_parameters, om.eff_wavelengths, om.eff_values,
-                   om.transmission_wavelengths, om.transmission_values)
+    def from_module(cls, om: ModuleType) -> OMResponse:
+        """Construct the response from a loaded ``bgvd_model.OpticalModule``.
 
-    def functions(self):
-        """``(angular_acceptance, spectral_efficiency)`` for :class:`DetectorArray`."""
+        Parameters
+        ----------
+        om : module
+            Module exposing the angular parameters, efficiency and
+            transmission tables.
+
+        Returns
+        -------
+        OMResponse
+            Validated copies of the response tables.
+
+        Example
+        -------
+        >>> from types import ModuleType
+        >>> om = ModuleType("response")
+        >>> om.angular_parameters = [1.]
+        >>> om.eff_wavelengths = om.transmission_wavelengths = [400., 500.]
+        >>> om.eff_values = om.transmission_values = [1., 1.]
+        >>> OMResponse.from_module(om).wavelength_knots_nm
+        array([400., 500.])
+        """
+        return cls(
+            angular_parameters=om.angular_parameters, efficiency_wavelength_nm=om.eff_wavelengths,
+            efficiency=om.eff_values, transmission_wavelength_nm=om.transmission_wavelengths,
+            transmission=om.transmission_values)
+
+    def functions(self) -> _ResponseFunctions:
+        """Build the angular acceptance and spectral efficiency callables.
+
+        Returns
+        -------
+        pair of callables
+            Angular acceptance takes a head-on cosine, spectral efficiency a
+            wavelength in nm. Both return dimensionless arrays of the shape
+            of their input. Spectral efficiency carries the wavelength knots
+            used by :class:`DetectorArray`.
+
+        Example
+        -------
+        >>> response = OMResponse(angular_parameters=[1.],
+        ...     efficiency_wavelength_nm=[400., 500.], efficiency=[1., 1.],
+        ...     transmission_wavelength_nm=[400., 500.], transmission=[1., 1.])
+        >>> angular, spectral = response.functions()
+        >>> angular([0., 1.])
+        array([1., 1.])
+        >>> spectral([450.])
+        array([1.])
+        """
         angular_acceptance = _angular_acceptance(self.angular_parameters)
-        ew, ev = self.efficiency_wavelength_nm, self.efficiency
-        tw, log_t = self.transmission_wavelength_nm, np.log(self.transmission)
+        efficiency_wavelength_nm = self.efficiency_wavelength_nm
+        efficiency = self.efficiency
+        transmission_wavelength_nm = self.transmission_wavelength_nm
+        log_transmission = np.log(self.transmission)
 
         def spectral_efficiency(wavelength_nm):
             wavelength_nm = np.asarray(wavelength_nm, float)
-            return np.interp(wavelength_nm, ew, ev) * np.exp(np.interp(wavelength_nm, tw, log_t))
+            return (np.interp(wavelength_nm, efficiency_wavelength_nm, efficiency)
+                    * np.exp(np.interp(wavelength_nm, transmission_wavelength_nm, log_transmission)))
 
         spectral_efficiency.wavelength_knots_nm = self.wavelength_knots_nm
-        spectral_efficiency.linear_exponential_tables = (ew, ev, tw, log_t)
-        return angular_acceptance, spectral_efficiency
+        spectral_efficiency.linear_exponential_tables = (
+            efficiency_wavelength_nm, efficiency, transmission_wavelength_nm, log_transmission)
+        return _ResponseFunctions(angular_acceptance, spectral_efficiency)
 
-    def check(self, detector):
-        """Fail unless ``detector`` evaluates exactly this response."""
+    def check(self, detector: DetectorArray) -> None:
+        """Require exact agreement on the response grid and advertised knots.
+
+        Parameters
+        ----------
+        detector : DetectorArray
+            Detector whose angular and spectral callables are checked over
+            the cosine grid, wavelength grid and response knots.
+
+        Returns
+        -------
+        None
+            Raises ValueError when the sampled values or advertised knots
+            differ.
+
+        Example
+        -------
+        >>> response = OMResponse(angular_parameters=[1.],
+        ...     efficiency_wavelength_nm=[400., 500.], efficiency=[1., 1.],
+        ...     transmission_wavelength_nm=[400., 500.], transmission=[1., 1.])
+        >>> angular, spectral = response.functions()
+        >>> detector = DetectorArray(positions_m=[[0., 0., 0.]],
+        ...     orientations=[[0., 0., 1.]], effective_area_m2=1.,
+        ...     angular_acceptance=angular, spectral_efficiency=spectral)
+        >>> response.check(detector)
+        """
         angular, spectral = self.functions()
-        cosine = np.linspace(-1.0, 1.0, 401)
-        wavelength = np.unique(np.r_[np.linspace(250.0, 750.0, 501), self.wavelength_knots_nm])
+        cosine = np.linspace(-1.0, 1.0, RESPONSE_COSINE_SAMPLES)
+        wavelength = _response_wavelength_grid(self)
         if not (np.array_equal(detector.angular_acceptance(cosine), angular(cosine))
                 and np.array_equal(detector.spectral_efficiency(wavelength), spectral(wavelength))):
             raise ValueError("the detector response differs from its tabulated om_response")
@@ -149,6 +266,17 @@ class OMResponse:
         if knots is not None and not np.array_equal(np.asarray(knots, float),
                                                     self.wavelength_knots_nm):
             raise ValueError("detector wavelength knots differ from om_response")
+
+
+class _ResponseFunctions(NamedTuple):
+    angular_acceptance: Callable[[np.ndarray], np.ndarray]
+    spectral_efficiency: Callable[[np.ndarray], np.ndarray]
+
+
+def _response_wavelength_grid(response):
+    """Wavelengths for exact comparison, including all quadrature knots."""
+    sampled_nm = np.linspace(*RESPONSE_WAVELENGTH_RANGE_NM, RESPONSE_WAVELENGTH_SAMPLES)
+    return np.unique(np.r_[sampled_nm, response.wavelength_knots_nm])
 
 
 _IDENTIFIER_PREFIX = "identifier_"
@@ -163,63 +291,113 @@ class BGVDModel:
     fingerprint: str
     om_response: OMResponse | None = None
 
-    def kernel(self, config=None):
-        """Create a :class:`TransportKernel` without introducing global state."""
+    def kernel(self, config: KernelConfig | None = None) -> TransportKernel:
+        """Create a :class:`TransportKernel` without introducing global state.
+
+        Parameters
+        ----------
+        config : KernelConfig, optional
+            Table and readout settings. The transport kernel provides its
+            default configuration when omitted.
+
+        Returns
+        -------
+        TransportKernel
+            A kernel for this model's water and detector.
+
+        Example
+        -------
+        >>> from lighthit.direct_ring import example_kernel
+        >>> kernel = example_kernel([[3., 0., 0.]])
+        >>> model = BGVDModel(kernel.medium, kernel.detector, "synthetic", "")
+        >>> model.kernel(kernel.config).detector is model.detector
+        True
+        """
         from .transport import TransportKernel
         return TransportKernel(self.medium, self.detector, config)
 
-    def save(self, path):
+    def save(self, path: str | Path) -> Path:
         """Write the model to one ``.npz`` file; read it with :func:`load_model`.
 
         The file holds the medium arrays, ``g``, positions, orientations,
-        effective areas, receiver surfaces, identifiers, provenance strings and the OM response as
-        tables, and no code. A model without ``om_response`` cannot be saved,
-        because its response functions are opaque callables.
+        effective areas, receiver surfaces, identifiers, provenance strings and
+        the OM response as tables, and no code. A model without ``om_response``
+        cannot be saved, because its response functions are opaque callables.
+
+        Parameters
+        ----------
+        path : str or Path
+            Destination, with ``.npz`` appended if omitted. Parent directories
+            are created as needed.
+
+        Returns
+        -------
+        Path
+            Path of the completed model archive.
+
+        Example
+        -------
+        >>> model = _example_model()
+        >>> with TemporaryDirectory() as directory:
+        ...     model.save(Path(directory) / "model").name
+        'model.npz'
         """
-        response = self.om_response
-        if response is None:
-            raise ValueError("BGVDModel.save needs om_response (the tabulated OM "
-                             "response); load_bgvd_model and load_model provide it")
-        response.check(self.detector)
-        medium, detector = self.medium, self.detector
-        identifiers = {}
-        for name, value in detector.identifiers.items():
-            value = np.asarray(value)
-            if value.dtype == object or value.dtype.kind not in "iufbU":
-                raise ValueError(f"identifier {name!r} must be numeric or text")
-            identifiers[_IDENTIFIER_PREFIX + str(name)] = value
+        # Check the model and prepare portable arrays.
+        arrays = _model_arrays(self)
+
+        # Publish the archive only after it has been written successfully.
         path = Path(path).expanduser()
         if path.suffix != ".npz":
             path = path.with_name(path.name + ".npz")
         path.parent.mkdir(parents=True, exist_ok=True)
-        temporary = path.with_name(f".{path.stem}.tmp.npz")
-        try:
-            np.savez(
-                temporary, schema=np.str_(MODEL_SCHEMA), package_version=np.str_(VERSION),
-                wavelength_nm=medium.wavelength_nm, absorption_per_m=medium.absorption_per_m,
-                scattering_per_m=medium.scattering_per_m, phase_index=medium.phase_index,
-                group_index=medium.group_index, g=np.float64(medium.g),
-                medium_provenance=np.str_(medium.provenance),
-                positions_m=detector.positions_m, orientations=detector.orientations,
-                effective_area_m2=detector.effective_area_m2,
-                receiver_surface=np.str_('point' if detector.receiver_surface is None else 'sphere'),
-                receiver_radius_m=(np.array([], float) if detector.receiver_surface is None else
-                                   detector.receiver_surface.radii(len(detector))),
-                identifier_names=np.array([str(name) for name in detector.identifiers], str),
-                detector_provenance=np.str_(detector.provenance),
-                angular_parameters=response.angular_parameters,
-                efficiency_wavelength_nm=response.efficiency_wavelength_nm,
-                efficiency=response.efficiency,
-                transmission_wavelength_nm=response.transmission_wavelength_nm,
-                transmission=response.transmission,
-                wavelength_knots_nm=response.wavelength_knots_nm,
-                dataset=np.str_(self.dataset), fingerprint=np.str_(self.fingerprint),
-                **identifiers)
+        with TemporaryDirectory(dir=path.parent) as directory:
+            temporary = Path(directory) / path.name
+            np.savez(temporary, **arrays)
             temporary.replace(path)
-        finally:
-            if temporary.exists():
-                temporary.unlink()
         return path
+
+
+def _identifier_arrays(detector):
+    """Reject identifiers whose dtypes require pickling."""
+    identifiers = {}
+    for name, value in detector.identifiers.items():
+        value = np.asarray(value)
+        if value.dtype == object or value.dtype.kind not in "iufbU":
+            raise ValueError(f"identifier {name!r} must be numeric or text")
+        identifiers[_IDENTIFIER_PREFIX + str(name)] = value
+    return identifiers
+
+
+def _model_arrays(model):
+    """Arrays and provenance strings of the portable model schema."""
+    response = model.om_response
+    if response is None:
+        raise ValueError("BGVDModel.save needs om_response (the tabulated OM "
+                         "response); load_bgvd_model and load_model provide it")
+    medium, detector = model.medium, model.detector
+    response.check(detector)
+    identifiers = _identifier_arrays(detector)
+    surface = detector.receiver_surface
+    return dict(
+        schema=np.str_(MODEL_SCHEMA), package_version=np.str_(VERSION),
+        wavelength_nm=medium.wavelength_nm, absorption_per_m=medium.absorption_per_m,
+        scattering_per_m=medium.scattering_per_m, phase_index=medium.phase_index,
+        group_index=medium.group_index, g=np.float64(medium.g),
+        medium_provenance=np.str_(medium.provenance),
+        positions_m=detector.positions_m, orientations=detector.orientations,
+        effective_area_m2=detector.effective_area_m2,
+        receiver_surface=np.str_("point" if surface is None else "sphere"),
+        receiver_radius_m=np.array([], float) if surface is None else surface.radii(len(detector)),
+        identifier_names=np.array([str(name) for name in detector.identifiers], str),
+        detector_provenance=np.str_(detector.provenance),
+        angular_parameters=response.angular_parameters,
+        efficiency_wavelength_nm=response.efficiency_wavelength_nm,
+        efficiency=response.efficiency,
+        transmission_wavelength_nm=response.transmission_wavelength_nm,
+        transmission=response.transmission,
+        wavelength_knots_nm=response.wavelength_knots_nm,
+        dataset=np.str_(model.dataset), fingerprint=np.str_(model.fingerprint),
+        **identifiers)
 
 
 _MODEL_ARRAYS = {
@@ -230,118 +408,242 @@ _MODEL_ARRAYS = {
     "wavelength_knots_nm", "dataset", "fingerprint", "receiver_surface", "receiver_radius_m"}
 
 
-def load_model(path):
+def load_model(path: str | Path) -> BGVDModel:
     """Read a :class:`BGVDModel` written by :meth:`BGVDModel.save`.
 
     Files written before the schema existed (the first ``lighthit-bgvd-data``
     bundle) are accepted: there every other per-OM array is an identifier and
     the wavelength knots are those of both response tables.
+
+    Parameters
+    ----------
+    path : str or Path
+        Path of the portable model archive.
+
+    Returns
+    -------
+    BGVDModel
+        The medium, detector, response tables and their stored provenance.
+
+    Example
+    -------
+    >>> with TemporaryDirectory() as directory:
+    ...     path = _example_model().save(Path(directory) / "model")
+    ...     load_model(path).dataset
+    'synthetic'
     """
-    with np.load(Path(path).expanduser(), allow_pickle=False) as f:
-        schema = str(f["schema"]) if "schema" in f.files else None
-        if schema not in (None, 'lighthit/bgvd-model/1', MODEL_SCHEMA):
+    with np.load(Path(path).expanduser(), allow_pickle=False) as archive:
+        schema = str(archive["schema"]) if "schema" in archive.files else None
+        if schema not in (None, "lighthit/bgvd-model/1", MODEL_SCHEMA):
             raise ValueError(f"unsupported LightHit model file schema {schema!r}")
-        medium = SpectralMedium(
-            f["wavelength_nm"], f["absorption_per_m"], f["scattering_per_m"],
-            f["phase_index"], f["group_index"], g=float(f["g"]),
-            provenance=str(f["medium_provenance"]))
-        response = OMResponse(
-            f["angular_parameters"], f["efficiency_wavelength_nm"], f["efficiency"],
-            f["transmission_wavelength_nm"], f["transmission"],
-            f["wavelength_knots_nm"] if "wavelength_knots_nm" in f.files else None)
-        modules = len(f["positions_m"])
-        if schema is None:
-            identifiers = {name: f[name] for name in f.files
-                           if name not in _MODEL_ARRAYS and f[name].shape == (modules,)}
-        else:
-            identifiers = {str(name): f[_IDENTIFIER_PREFIX + str(name)]
-                           for name in f["identifier_names"]}
-        angular, spectral = response.functions()
-        surface = None
-        if schema == MODEL_SCHEMA and ('receiver_surface' not in f.files
-                                       or 'receiver_radius_m' not in f.files):
-            raise ValueError('model schema 2 needs explicit receiver-surface fields')
-        if 'receiver_surface' in f.files:
-            kind = str(f['receiver_surface'])
-            if kind == 'sphere':
-                surface = SphereSurface(f['receiver_radius_m'])
-            elif kind != 'point':
-                raise ValueError(f'unsupported receiver surface {kind!r}')
-        detector = DetectorArray(
-            f["positions_m"], f["orientations"], f["effective_area_m2"],
-            angular, spectral, identifiers=identifiers,
-            provenance=str(f["detector_provenance"]), receiver_surface=surface)
-        return BGVDModel(medium, detector, str(f["dataset"]), str(f["fingerprint"]),
-                         response)
+        medium = _archived_medium(archive)
+        response = _archived_response(archive)
+        detector = _archived_detector(archive, schema, response)
+        return BGVDModel(medium=medium, detector=detector, dataset=str(archive["dataset"]),
+                         fingerprint=str(archive["fingerprint"]), om_response=response)
 
 
-def load_bgvd_model(package_path=None, *, dataset="2021", clusters="all", g=0.9):
-    """Load water, OM response and measured geometry from private bgvd-model.
+def _archived_medium(archive):
+    """Water tables and their provenance from an array archive."""
+    return SpectralMedium(
+        wavelength_nm=archive["wavelength_nm"], absorption_per_m=archive["absorption_per_m"],
+        scattering_per_m=archive["scattering_per_m"], phase_index=archive["phase_index"],
+        group_index=archive["group_index"], g=float(archive["g"]),
+        provenance=str(archive["medium_provenance"]))
 
-    The OM spectral response is exactly
-    ``efficiency(lambda) * transmission_gel_glass(lambda)``, kept as the tables
-    of :class:`OMResponse` (checked against the private functions).  Geometry
-    directions in the private CSV point along photon propagation for a head-on
-    hit, whereas :class:`DetectorArray` uses +1 towards the source, so the
-    private angular polynomial is evaluated at the negative head-on cosine.
+
+def _archived_response(archive):
+    """Response tables, with implicit default knots for early files."""
+    return OMResponse(
+        angular_parameters=archive["angular_parameters"],
+        efficiency_wavelength_nm=archive["efficiency_wavelength_nm"], efficiency=archive["efficiency"],
+        transmission_wavelength_nm=archive["transmission_wavelength_nm"],
+        transmission=archive["transmission"],
+        wavelength_knots_nm=archive.get("wavelength_knots_nm"))
+
+
+def _archived_surface(archive, schema):
+    """Interpret the receiver surface specified by the model schema."""
+    if schema == MODEL_SCHEMA and ("receiver_surface" not in archive.files
+                                   or "receiver_radius_m" not in archive.files):
+        raise ValueError("model schema 2 needs explicit receiver-surface fields")
+    kind = str(archive.get("receiver_surface", "point"))
+    if kind == "sphere":
+        return SphereSurface(archive["receiver_radius_m"])
+    if kind != "point":
+        raise ValueError(f"unsupported receiver surface {kind!r}")
+    return None
+
+
+def _archived_detector(archive, schema, response):
+    """Geometry, identifiers and response of a stored detector."""
+    modules = len(archive["positions_m"])
+    if schema is None:
+        identifiers = {name: archive[name] for name in archive.files
+                       if name not in _MODEL_ARRAYS and archive[name].shape == (modules,)}
+    else:
+        identifiers = {str(name): archive[_IDENTIFIER_PREFIX + str(name)]
+                       for name in archive["identifier_names"]}
+    angular, spectral = response.functions()
+    return DetectorArray(
+        positions_m=archive["positions_m"], orientations=archive["orientations"],
+        effective_area_m2=archive["effective_area_m2"],
+        angular_acceptance=angular, spectral_efficiency=spectral, identifiers=identifiers,
+        provenance=str(archive["detector_provenance"]), receiver_surface=_archived_surface(archive, schema))
+
+
+def load_bgvd_model(package_path: str | Path | None = None, *, dataset: str = "2021",
+                    clusters: str | int | list[int] | np.ndarray = "all", g: float = 0.9) -> BGVDModel:
+    """Load water, OM response and measured geometry from supplied bgvd_model files.
+
+    The OM response tables are checked against the supplied functions.
+    Geometry directions use the incoming photon convention for a head-on hit.
+    :class:`DetectorArray` uses the head-on cosine towards the source, so the
+    angular evaluation converts between the two conventions.
+
+    Parameters
+    ----------
+    package_path : str or Path, optional
+        Package directory or its parent. Omit it to use the import path
+        lookup in ``src/lighthit/bgvd.py:68``.
+    dataset : str
+        Geometry dataset label in the median OM coordinate filename.
+    clusters : "all", int or array-like of int
+        Cluster IDs to retain. The unfiltered default uses every geometry row (``src/lighthit/bgvd.py:580``).
+    g : float
+        Wavelength-independent anisotropy of the transport phase function.
+        The default follows the transport convention in
+        ``src/lighthit/medium.py:50``.
+
+    Returns
+    -------
+    BGVDModel
+        The supplied model with recorded content hashes. A response supplied
+        only as callables can be used at runtime.
+
+    Example
+    -------
+    >>> with TemporaryDirectory() as directory:
+    ...     load_bgvd_model(Path(directory) / "missing")  # doctest: +ELLIPSIS
+    Traceback (most recent call last):
+    ...
+    FileNotFoundError: No bgvd_model directory at ...
     """
-    directory = _package_directory(package_path)
-    water_path = directory / "BaikalWater.py"
-    om_path = directory / "OpticalModule.py"
-    geometry_path = directory / "data" / f"median_om_coordinates_{dataset}.csv"
-    for path in (water_path, om_path, geometry_path):
+    paths = _model_inputs(_package_directory(package_path), dataset)
+    # 1. Read the water properties.
+    medium = _supplied_medium(paths.water, g)
+
+    # 2. Read the measured geometry and the OM response.
+    geometry = _geometry_rows(paths.geometry, clusters)
+    om = _load_file(paths.om, "_lighthit_bgvd_om")
+    response = _tabulated_response(om)
+
+    # 3. Bind the parts with content provenance.
+    fingerprint = _hash((paths.water, paths.om, paths.geometry))
+    detector = _supplied_detector(
+        geometry, om, response, provenance=f"private-bgvd-model:{dataset}:sha256:{fingerprint}")
+    if response is not None:
+        _check_supplied_response(om, detector, response)
+    return BGVDModel(medium=medium, detector=detector, dataset=str(dataset),
+                     fingerprint=fingerprint, om_response=response)
+
+
+@dataclass(frozen=True)
+class _ModelInputs:
+    water: Path
+    om: Path
+    geometry: Path
+
+
+def _model_inputs(directory, dataset):
+    """Locate the water, optical module and geometry input files."""
+    paths = _ModelInputs(directory / "BaikalWater.py", directory / "OpticalModule.py",
+                         directory / "data" / f"median_om_coordinates_{dataset}.csv")
+    for path in (paths.water, paths.om, paths.geometry):
         if not path.is_file():
             raise FileNotFoundError(f"Required private BGVD input is missing: {path}")
-    water = _load_file(water_path, "_lighthit_bgvd_water").BaikalWater()
-    om = _load_file(om_path, "_lighthit_bgvd_om")
-    wavelength = np.asarray(water.wavelength, float)
-    medium = SpectralMedium(
-        wavelength, np.asarray(water.absorption_inv_length, float),
-        np.asarray(water.scattering_inv_length, float),
-        np.asarray(water.phase_refraction_index, float),
-        np.asarray(water.group_refraction_index, float), g=float(g),
-        provenance="private-bgvd-model:sha256:" + _hash((water_path,)))
-    table = np.genfromtxt(geometry_path, delimiter=",", names=True)
+    return paths
+
+
+def _supplied_medium(path, g):
+    """Read one supplied water model as wavelength-indexed arrays."""
+    water = _load_file(path, "_lighthit_bgvd_water").BaikalWater()
+    return SpectralMedium(
+        wavelength_nm=np.asarray(water.wavelength, float),
+        absorption_per_m=np.asarray(water.absorption_inv_length, float),
+        scattering_per_m=np.asarray(water.scattering_inv_length, float),
+        phase_index=np.asarray(water.phase_refraction_index, float),
+        group_index=np.asarray(water.group_refraction_index, float), g=float(g),
+        provenance="private-bgvd-model:sha256:" + _hash((path,)))
+
+
+def _geometry_rows(path, clusters):
+    """Read the geometry, retaining rows in file order."""
+    table = np.genfromtxt(path, delimiter=",", names=True)
     if not len(table):
         raise ValueError("private BGVD geometry is empty")
     if not isinstance(clusters, str) or clusters != "all":
         selected = np.atleast_1d(np.asarray(clusters, int))
         table = table[np.isin(table["cluster"].astype(int), selected)]
-    positions = np.column_stack((table["mx_m"], table["my_m"], table["mz_m"]))
+    return table
+
+
+def _tabulated_response(om):
+    """Use response tables when the module supplies all their columns."""
+    names = ("eff_wavelengths", "eff_values", "transmission_wavelengths", "transmission_values")
+    return OMResponse.from_module(om) if all(hasattr(om, name) for name in names) else None
+
+
+def _supplied_detector(table, om, response, *, provenance):
+    """Build the detector from geometry rows and the supplied OM response."""
+    positions_m = np.column_stack((table["mx_m"], table["my_m"], table["mz_m"]))
     directions = np.column_stack((table["dir_x"], table["dir_y"], table["dir_z"]))
-    tabulated = all(hasattr(om, name) for name in (
-        "eff_wavelengths", "eff_values", "transmission_wavelengths", "transmission_values"))
-    if tabulated:
-        response = OMResponse.from_module(om)
-        angular_acceptance, spectral_efficiency = response.functions()
-    else:
-        # A module exposing only functions keeps working, but cannot be saved.
-        response = None
+    if response is None:
         angular_acceptance = _angular_acceptance(om.angular_parameters)
 
         def spectral_efficiency(wavelength_nm):
-            wavelength_nm = np.asarray(wavelength_nm, float)
-            return (np.asarray(om.efficiency(wavelength_nm), float)
-                    * np.asarray(om.transmission_gel_glass(wavelength_nm), float))
-
-    fingerprint = _hash((water_path, om_path, geometry_path))
-    detector = DetectorArray(
-        positions, directions, np.pi * float(om.radius) ** 2,
-        angular_acceptance, spectral_efficiency,
+            return _supplied_efficiency(om, np.asarray(wavelength_nm, float))
+    else:
+        angular_acceptance, spectral_efficiency = response.functions()
+    return DetectorArray(
+        positions_m=positions_m, orientations=directions, effective_area_m2=np.pi * float(om.radius) ** 2,
+        angular_acceptance=angular_acceptance, spectral_efficiency=spectral_efficiency,
         receiver_surface=SphereSurface(float(om.radius)),
         identifiers={"cluster": table["cluster"].astype(int),
                      "string": table["subcluster"].astype(int),
                      "channel": table["channel"].astype(int)},
-        provenance=f"private-bgvd-model:{dataset}:sha256:{fingerprint}")
-    if response is not None:
-        # The tables must reproduce the private functions exactly.
-        wavelength = np.unique(np.r_[np.linspace(250.0, 750.0, 501),
-                                     response.wavelength_knots_nm])
-        private = (np.asarray(om.efficiency(wavelength), float)
-                   * np.asarray(om.transmission_gel_glass(wavelength), float))
-        if not np.array_equal(private, spectral_efficiency(wavelength)):
-            raise ValueError("private OM response is not the tabulated bgvd_model interpolation")
-    return BGVDModel(medium, detector, str(dataset), fingerprint, response)
+        provenance=provenance)
+
+
+def _supplied_efficiency(om, wavelength_nm):
+    """Evaluate the two supplied spectral factors at the requested wavelengths."""
+    return (np.asarray(om.efficiency(wavelength_nm), float)
+            * np.asarray(om.transmission_gel_glass(wavelength_nm), float))
+
+
+def _check_supplied_response(om, detector, response):
+    """Require the portable tables to reproduce the supplied interpolation."""
+    wavelength_nm = _response_wavelength_grid(response)
+    expected = _supplied_efficiency(om, wavelength_nm)
+    if not np.array_equal(expected, detector.spectral_efficiency(wavelength_nm)):
+        raise ValueError("private OM response is not the tabulated bgvd_model interpolation")
+
+
+def _example_model():
+    """An idealized one-OM model with unit acceptance and efficiency."""
+    from .direct_ring import example_kernel
+
+    kernel = example_kernel([[3., 0., 0.]])
+    response = OMResponse(angular_parameters=[1.],
+                          efficiency_wavelength_nm=[400., 500.], efficiency=[1., 1.],
+                          transmission_wavelength_nm=[400., 500.], transmission=[1., 1.])
+    angular, spectral = response.functions()
+    detector = DetectorArray(positions_m=kernel.detector.positions_m,
+                             orientations=kernel.detector.orientations,
+                             effective_area_m2=kernel.detector.effective_area_m2,
+                             angular_acceptance=angular, spectral_efficiency=spectral)
+    return BGVDModel(medium=kernel.medium, detector=detector, dataset="synthetic", fingerprint="",
+                     om_response=response)
 
 
 __all__ = ["OMResponse", "BGVDModel", "load_bgvd_model", "load_model"]

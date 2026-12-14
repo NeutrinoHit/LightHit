@@ -1,5 +1,7 @@
 """Several sources in one event (lighthit.event): one clock, one OM selection."""
 from dataclasses import replace
+import os
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
@@ -131,3 +133,59 @@ def test_om_out_of_reach_of_one_source_is_complete(kernel, monkeypatch):
     completions = [(call["label"], call["receivers"]) for call in routes.calls
                    if call["receivers"] is not None]
     assert ("A", [1]) not in completions and ("B", [0]) not in completions
+
+
+def test_shower_and_muon_routes_add_on_the_same_clock():
+    from lighthit.constants import C_VACUUM_M_PER_NS
+    from lighthit.direct_ring import example_step
+    from lighthit.shower import transport_shower
+    from lighthit.streamed import particle_ancestry
+
+    root = os.environ.get("LIGHTHIT_DATA")
+    if not root:
+        pytest.skip("set LIGHTHIT_DATA to the prepared route tables")
+    data = Path(root)
+    model = lh.load_model(data / "model" / "bgvd-model.npz")
+    centre_m = model.detector.positions_m[0]
+    detector = model.detector.subset([0, 1])
+    settings = lh.KernelConfig(cache_directory=data / "tables" / "rte-cache",
+                               cache_policy="require", threshold_pe=0.)
+    event = EventTransport(lh.TransportKernel(model.medium, detector, config=settings))
+
+    # Put both sources off the OM axis. The muon crosses the height of OM 0.
+    shower = example_step(point_m=centre_m + [8., 0., -3.])
+    muon = example_step(point_m=centre_m + [6., 0., -10.], length_m=20.)
+    uid = 1
+    muon = replace(muon, uid=np.array([uid]),
+                   end_ns=muon.start_ns + muon.length_m / C_VACUUM_M_PER_NS)
+    primary = np.zeros(1, dtype=[("uid", int), ("parent_uid", int), ("pdgid", int),
+                                  ("mass_GeV", float), ("e_kin_GeV", float),
+                                  ("x_m", float), ("y_m", float), ("z_m", float),
+                                  ("t_ns", float), ("creator", "U8")])
+    primary["uid"] = uid
+    ancestry = particle_ancestry(primary, muon.uid, uid)
+    shower_component = SourceComponent("shower", shower)
+    muon_component = SourceComponent("muon", muon, ancestry=ancestry, primary_uid=uid)
+
+    shower_route = event.shower_route()
+    origins_ns = common_time_origins(shower_route.kernel, [shower, muon])
+    tables = shower_route.tables()
+    shower_reference = transport_shower(
+        shower_route.kernel, shower, config=shower_route.config, store=tables["store"],
+        fold=tables["fold"], folded=tables["folded"], time_origin_ns=origins_ns)
+    muon_reference = event.muon_route()(muon, ancestry, primary_uid=uid, time_origin_ns=origins_ns)
+    assert np.any(shower_reference.charge_pe > 0.)
+    assert np.any(muon_reference.charge_pe > 0.)
+
+    for component, expected in [(shower_component, shower_reference), (muon_component, muon_reference)]:
+        single = event([component], time_origin_ns=origins_ns)
+        np.testing.assert_array_equal(single.time_origin_ns, origins_ns)
+        for name in ("charge_components_pe", "components_pe", "spectrum_ge2_pe", "active"):
+            np.testing.assert_array_equal(getattr(single, name), getattr(expected, name))
+
+    mixed = event([shower_component, muon_component], time_origin_ns=origins_ns)
+    np.testing.assert_array_equal(mixed.time_origin_ns, origins_ns)
+    np.testing.assert_array_equal(mixed.active, shower_reference.active & muon_reference.active)
+    for name in ("charge_components_pe", "components_pe", "spectrum_ge2_pe"):
+        expected = getattr(shower_reference, name) + getattr(muon_reference, name)
+        np.testing.assert_array_equal(getattr(mixed, name), expected)

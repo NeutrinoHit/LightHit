@@ -1,4 +1,57 @@
-"""LightHit: time-dependent light transport and detector response."""
+"""Public entry points for time-dependent light transport and detector response.
+
+Why
+---
+The package namespace exposes the objects needed to define a detector and
+source, prepare transport and present the resulting optical signal.
+
+Notation
+--------
+================  ========================  ==============
+Quantity          Public field              Unit
+================  ========================  ==============
+Wavelength        ``wavelength_nm``         nm
+OM position       ``positions_m``           m
+OM clock origin   ``time_origin_ns``        ns
+Detector charge   ``charge_pe``             photoelectrons
+================  ========================  ==============
+
+OM is an optical module. Orders 0, 1 and >=2 describe direct, singly
+scattered and multiply scattered light.
+
+Method
+------
+1. Define water with ``Medium``, ``synthetic_medium`` or ``SpectralMedium``.
+   ``WavelengthQuadrature`` specifies the spectral integral. ``DetectorArray``
+   and ``SphereSurface`` describe the OMs and their receiving surface.
+   ``GeometryRegion``, ``DetectorGeometrySummary``, ``describe_geometry`` and
+   ``point_source_radial_range`` describe the detector and table extent.
+   ``load_bgvd_model`` and ``load_model`` supply these inputs together as a
+   ``BGVDModel`` with an optional tabulated ``OMResponse``.
+2. Place a source with ``SourcePose`` and use an ``IsotropicFlash``,
+   ``CherenkovTrack``, ``G4Shower``, ``SyntheticShower`` or the underlying
+   ``SpectralLightElements``. ``ShowerBasis`` describes the angular basis.
+3. Run ``TransportKernel`` with a ``KernelConfig``, or use ``build`` to prepare
+   the tables up front. ``Ge2KernelStore`` holds the reusable multiple-
+   scattering kernels. ``CacheProgress``, ``CacheBuildEntry`` and
+   ``CacheBuildReport`` expose table preparation to callers. For lower-level
+   calculations, ``PointGreenSolver``, ``SolverSettings`` and ``GreenResult``
+   expose the point Green function and ``single_scattering_rate`` gives the
+   one-scatter contribution. ``MuonTransport`` and ``MuonData`` expose the
+   throughgoing-track route and its tables.
+4. Read the order-resolved ``TransportResponse``, ``HybridTransportResponse``
+   and ``TransportComponent``. ``PromptConfig`` and ``PromptTransportResponse``
+   expose the prompt calculation and ``OrderNotComputedError`` signals a
+   request for an unavailable order. ``viewer_payload``, ``merge_event_viewers``
+   and ``write_event_viewer`` prepare one or more events for display.
+"""
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from .muon import MuonData, MuonTransport
+
 from ._version import VERSION as __version__
 from .medium import Medium, synthetic_medium
 from .model import DetectorArray, SpectralMedium, WavelengthQuadrature
@@ -37,8 +90,8 @@ __all__ = [
 ]
 
 
-def __getattr__(name):
-    # The muon route needs Numba; import it only when asked for.
+def __getattr__(name: str) -> type[MuonTransport] | type[MuonData]:
+    """Import the muon route on demand so other routes can load on their own."""
     if name in ("MuonTransport", "MuonData"):
         from . import muon
         return getattr(muon, name)

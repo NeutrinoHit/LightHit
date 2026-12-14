@@ -73,3 +73,6 @@ notebooks/lighthit-demo-output/
 # Route figures from the calibration bundle
 /docs/figures/shower_route/
 /docs/figures/muon_route/
+
+# Event figures from the calibration bundle
+/docs/figures/event_route/

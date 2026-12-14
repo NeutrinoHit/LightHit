@@ -43,9 +43,8 @@ python -m pytest -q tests src/lighthit/tests
 The first run of each route compiles its Numba kernels (a few minutes, once
 per installation; the compiled code is cached on disk).
 
-Quick-start notebook with stored output: `notebooks/lighthit-standalone.ipynb`
-(the example of section 1, then Baikal-GVD with the internal data bundle
-`lighthit-glass-data`). For NTSim see `examples/LightHit/lighthit-in-ntsim.ipynb`
+The quick-start notebook `notebooks/lighthit-standalone.ipynb` transports
+a flash using the prepared synthetic tables. For NTSim see `examples/LightHit/lighthit-in-ntsim.ipynb`
 in the NTSim repository.
 
 ## Documentation
@@ -64,58 +63,22 @@ for every wavelength band); the source classes default to `"frozen"`, hence the
 
 Everything below is artificial (a Baikal-like water and an 8-string, 48-OM
 array of glass spheres shipped with the package) and needs no private data.
-It prepares the first-entry table of a calibration flash (about 20 s) and
-transports the flash. Showers and muons need the prepared glass tables of a
-data bundle (section 2).
+Prepare the directional and first-entry glass tables once, then use them
+to transport the calibration flash.
 
-```python
-import numpy as np
-import lighthit as lh
-from lighthit.examples.synthetic import synthetic_medium_model, baikal_like_detector
-from lighthit.event import EventTransport
-from lighthit.receiver_vertex import ReceiverVertexConfig
-
-medium = synthetic_medium_model()            # artificial Baikal-like water
-detector = baikal_like_detector(clusters=1)  # 8 strings x 6 OMs, glass spheres of 0.20 m
-config = lh.KernelConfig(
-    omega_per_ns=np.linspace(0.0, 1.2, 65),               # RTE frequencies
-    readout_omega_per_ns=np.linspace(0.0, 1.2, 321),      # readout grid
-    relative_time_edges_ns=np.arange(-60.0, 745.0, 5.0),  # 5 ns bins
-    wavelength_nodes=3, scattering_degree=8, source_degree=8, azimuthal_degree=2,
-    radial_range_m=(2.0, 150.0), radial_nodes=48,
-    k_max_per_m=4.0, k_panel_per_m=0.1, k_order=6,
-    threshold_pe=0.01, cache_directory="demo-cache", cache_policy="build",
-    receiver_vertex=ReceiverVertexConfig(angular_pairs=16, radial_nodes=64,   # coarse glass
-                                         return_angle_nodes=16, return_path_nodes=32))
-kernel = lh.TransportKernel(medium, detector, config)
-
-# An isotropic calibration flash (its own monochromatic table, built once).
-centre = lh.describe_geometry(detector).centroid_m
-flash = lh.IsotropicFlash.monochromatic(centre + [0.0, 0.0, 30.0], 1e10, 450.0)
-kernel.build(source=flash)
-response = kernel.transport(flash)
-print("flash", int(response.active.sum()), "active OMs,",
-      response.charge_components_pe.sum(axis=0).round(1), "pe in orders 0, 1, >=2")
-
-# The same flash through the event route.
-laser = EventTransport(kernel, laser_kernel=kernel)(flash)
-print("laser", int(laser.active.sum()), "active OMs,", round(float(laser.charge_pe.sum()), 1), "pe")
-
-# Keep a response and look at it in the browser.
-response.save("flash-response.npz")
-lh.write_event_viewer(lh.viewer_payload(response, source=flash, event_id="flash"),
-                      "viewer.html")
+```sh
+lighthit-demo geometry
+lighthit-demo cache --cache demo-cache
+lighthit-demo run --cache demo-cache --output demo-output
 ```
 
-Expected output (the last digits may differ between platforms):
-
-```text
-flash 48 active OMs, [81459.6 50240.  22524.4] pe in orders 0, 1, >=2
-laser 48 active OMs, 154224.0 pe
-```
-
-`lighthit-demo` (geometry, cache, run) is the same synthetic array as a
-command-line tool.
+The cache command reports progress as it integrates the glass tables and
+solves the radiative transfer equation. The run command writes the
+per-module and per-bin photoelectrons and an offline viewer. For the
+equivalent package calls, model inputs and build time, see the
+[synthetic example](docs/synthetic-demo.md) and the
+[stand-alone notebook](notebooks/lighthit-standalone.ipynb).
+Showers and muons use their prepared route tables (section 2).
 
 ## 2. Baikal-GVD, stand-alone
 

@@ -139,12 +139,10 @@ The classes and calls of these modules: `docs/diagrams/base.md`.
 
 ## Baikal-GVD (`bgvd.py`)
 
-* `lh.load_bgvd_model(package_path, *, dataset="2021", clusters="all", g=0.9)`
-  reads a private `bgvd_model` checkout: `BaikalWater` (HG with `g`), the
-  geometry CSV `data/median_om_coordinates_<dataset>.csv`, effective area
-  `pi r^2`, angular acceptance `max(sum p_n (-cos)^n, 0)`, spectral efficiency
-  `efficiency (linear) x gel/glass transmission (log-linear)`, checked bit for
-  bit against the package's own functions.
+* `lh.load_bgvd_model` reads the water, geometry and optical-module response
+  from the supplied `bgvd_model` package. The geometric collection area comes
+  from the receiving sphere. LightHit checks the portable angular acceptance
+  and spectral efficiency against the supplied package's functions bit for bit.
 * `model.save(path)` writes one `.npz` (arrays and the OM response tables, no
   code); `lh.load_model(path)` reads it without the private package. Models
   from NTSim (`bgvd_model_from_ntsim`) cannot be saved yet (no tabulated
