@@ -11,19 +11,23 @@ See `docs/transport-kernel.md`.
 
 Notation
 --------
-======================  ====================  ====================================
-Symbol                  Name                  Meaning and unit
-======================  ====================  ====================================
-:math:`\lambda_i, w_i`   wavelength            band wavelengths and weights, nm
-:math:`r_j, \omega_j`    radii_m, omega_per_ns  interpolation radius (m), frequency
-                                              (rad/ns)
-:math:`L, L_s, L_A`     scattering_degree,    scattering, source and acceptance
-                        source_degree,        angular truncations
-                        acceptance_degree
-:math:`R`               radius_m              glass sphere radius, m
-:math:`Q_{do}, B_{dbo}`  charge_components_pe, charge and bin contents per order
-                        components_pe         :math:`o` at detector :math:`d`, pe
-======================  ====================  ====================================
+==========================  ===========================  ==================================
+Symbol                      Name                         Meaning and unit
+==========================  ===========================  ==================================
+:math:`\lambda_i, w_i`      wavelength.wavelength_nm,    band wavelengths (nm) and
+                            wavelength.weight_nm         quadrature weights (nm)
+:math:`N, f(\lambda)`       source.photons,              emitted photons and the spectral
+                            source.spectral_shape        shape of a flash
+:math:`N_i`                 FlashBands.photons           photons emitted in band :math:`i`
+:math:`r_j, \omega_j`       radii_m, omega_per_ns        interpolation radius (m) and
+                                                         frequency (rad/ns)
+:math:`L, L_s, L_A`         scattering_degree,           scattering, source and acceptance
+                            source_degree,               angular truncations
+                            acceptance_degree
+:math:`R`                   radius_m                     glass sphere radius, m
+:math:`Q_{do}, B_{dbo}`     charge_components_pe,        charge and bin contents per order
+                            components_pe                :math:`o` at detector :math:`d`, pe
+==========================  ===========================  ==================================
 
 Method
 ------
@@ -43,14 +47,19 @@ Method
 3. Reuse an open directional table or look for its keyed NPZ file. If the
    filename differs due to roundoff, match its physics and grids from the
    file metadata. Build missing tables if the policy permits it, or when
-   explicitly requested by :meth:`TransportKernel.build`. The shower and
-   muon routes can instead read an order ≥2 pack of these radial splines.
-4. Read out the wavelength-folded light. :class:`TransportResponse` stores
+   explicitly requested by :meth:`TransportKernel.build`.
+4. When the tables of the full quadrature are on disk,
+   :meth:`TransportKernel.build` contracts them into the order ≥2 pack
+   (:class:`lighthit.ge2_kernel_store.Ge2KernelStore`), which the shower
+   and muon routes read instead of the directional tables. It then writes
+   the cache manifest.
+5. Read out the wavelength-folded light. :class:`TransportResponse` stores
    all three flash spectra. :class:`HybridTransportResponse` stores only the
    ≥2 spectrum, with prompt orders in physical time. Both store the charge
    and bins separately for orders 0, 1 and ≥2. :class:`OrderSums` reduces
    that last axis, :math:`Q_d=\sum_o Q_{do}`,
-   :math:`B_{db}=\sum_o B_{dbo}`, or selects a subset.
+   :math:`B_{db}=\sum_o B_{dbo}`, or selects a subset. The flash readout
+   itself is :func:`lighthit._flash_receiver.transport_flash_first_entry`.
 
 Medium provenance, cache paths, progress and detector positions are outside
 the hash. Finite multipole truncations and interpolation limit the table's
@@ -94,14 +103,23 @@ if TYPE_CHECKING:
 LightSource = CherenkovTrack | G4Shower | IsotropicFlash | SpectralLightElements | SyntheticShower
 
 logger = logging.getLogger(__name__)
-# Relative grid and radius agreement allows roundoff in the tabulated radii.
+# Relative agreement of two radius grids: a few thousand float64 roundings
+# (eps = 2.2e-16), enough to absorb the platform difference of
+# ``np.geomspace`` and far below any physical difference of two grids.
 _GRID_RTOL = 1e-12
-# The readout and table frequency scales share the same cutoff.
+# Absolute agreement, rad/ns, of the last frequency of the readout grid with
+# that of the table grid (the same float64 argument; the cutoff is 1.2 rad/ns).
 _FREQUENCY_ATOL_PER_NS = 1e-12
 # Resolution floor for the track element fallback (see docs/transport-kernel.md).
 _MIN_TRACK_STEP_M = 0.25
-# Minimum probe degree for low-resolution directional tables.
+# Lowest Legendre degree up to which the acceptance is probed for band limit.
+# The probe is max(2 L, 64) for the scattering degree L, so that a coarse table
+# (small L) is still tested on a range wide enough to expose an acceptance that
+# is not band-limited. The value is a choice; its origin is not recorded
+# in a measurement.
 _ACCEPTANCE_PROBE_MIN_DEGREE = 64
+# Prefix of the file name of a directional table: ``directional-<key>.npz``.
+_DIRECTIONAL_PREFIX = "directional-"
 
 
 @dataclass(frozen=True)
@@ -114,11 +132,14 @@ class KernelConfig:
     spatial Fourier quadrature set the table resolution (see
     `docs/directional-tables.md` and `docs/green-function.md`).
     """
-    # Keep the established 0.00375 ns^-1 spacing (and therefore its long
-    # 2*pi/delta-omega image period), while resolving the physical-time bins
-    # with a substantially wider band.  Increasing only omega_max with the old
-    # 41 nodes would move periodic Fourier images into the readout window.
+    # Frequency grid of the tables, rad/ns: 321 nodes from 0 to 1.2, spacing
+    # d_omega = 1.2/320 = 0.00375 rad/ns. The spacing sets the period of the
+    # Fourier images of the time response, 2 pi/d_omega = 1676 ns, longer than
+    # the 800 ns readout window below, so the images stay outside it.
+    # omega_max = 1.2 rad/ns resolves the 5 ns bins of the readout.
     omega_per_ns: np.ndarray = field(default_factory=lambda: np.linspace(0.0, 1.2, 321))
+    # Readout bins, ns relative to the time origin of each OM: edges from
+    # -60 to 740 in steps of 5 (160 bins, an 800 ns window).
     relative_time_edges_ns: np.ndarray = field(
         default_factory=lambda: np.arange(-60.0, 740.0 + 5.0, 5.0))
     # Scattered light integrates exp(-mu_a(lambda) r) over the detected
@@ -129,19 +150,38 @@ class KernelConfig:
     # “Wavelength quadrature”, for the 32-node rule.
     wavelength_nodes: int = 32
     wavelength_range_nm: tuple[float, float] | None = None
+    # Settings of the RTE solve. Origins are in docs/directional-tables.md and
+    # docs/accuracy.md; the convergence script for each value is not named
+    # there, so these values are listed as open in the module report.
+    # L: Legendre degree of the phase function and of the radiance.
     scattering_degree: int = 96
+    # L_s: Legendre degree of the source direction.
     source_degree: int = 32
+    # Highest azimuthal order m kept around a source direction.
     azimuthal_degree: int = 4
+    # Spatial cell of track discretisation, m (see ``source_elements``).
     cell_m: float = 0.12
+    # Cutoff of the spatial wavenumber quadrature, 1/m.
     k_max_per_m: float = 8.0
+    # Width of one Gauss–Legendre panel of the wavenumber quadrature, 1/m;
+    # ``k_order`` nodes per panel.
     k_panel_per_m: float = 0.04
     k_order: int = 10
+    # Geometric radius grid of the tables: ``radial_nodes`` radii from the
+    # first to the second value, m.
     radial_range_m: tuple[float, float] = (3.0, 300.0)
     radial_nodes: int = 220
+    # "auto", "numpy" or "numba": see ``resolved_angular_backend``.
     angular_backend: str = "auto"
+    # Legendre degree L_A of the acceptance. None: the band limit of the
+    # acceptance, found by ``acceptance_bandwidth``.
     acceptance_degree: int | None = None
+    # Relative size below which Legendre coefficients of the acceptance count
+    # as zero.
     acceptance_tolerance: float = 1e-10
+    # Number of OMs handled together by the receiver routines.
     receiver_block: int = 8
+    # An OM is active when its expected charge reaches this value, pe.
     threshold_pe: float = 0.01
     # OMs whose estimated charge reaches ``detail_threshold_pe`` are computed in
     # detail by the event routes (ShowerTransport, MuonTransport,
@@ -319,6 +359,47 @@ class _StoredTable:
     omega_per_ns: np.ndarray
 
 
+@dataclass(frozen=True)
+class AcceptanceExpansion:
+    r"""Legendre expansion of the OM acceptance :math:`A(\mu)`.
+
+    :math:`A(\mu)=\sum_\ell \alpha_\ell\,\frac{2\ell+1}{4\pi}P_\ell(\mu)`
+    with :math:`\alpha_\ell=2\pi\int_{-1}^{1}A(\mu)P_\ell(\mu)\,d\mu`,
+    so that :math:`\alpha_0` is :math:`4\pi` times the mean of :math:`A`
+    over the sphere (a unit acceptance gives :math:`\alpha_0=4\pi`).
+
+    Attributes
+    ----------
+    degree : int
+        Retained degree :math:`L_A`.
+    alpha : (L_A + 1,) array
+        Retained coefficients :math:`\alpha_0\ldots\alpha_{L_A}`.
+    residual_above_degree : float
+        :math:`\max_{\ell>L_A}|\alpha_\ell| / \max_\ell|\alpha_\ell|`.
+    full_alpha : array
+        All coefficients computed on the probe.
+
+    The fields can also be read as ``expansion["alpha"]``, which the routes
+    and notebooks use.
+
+    Example
+    -------
+    >>> expansion = AcceptanceExpansion(degree=0, alpha=np.array([4 * np.pi]),
+    ...                                 residual_above_degree=0.0, full_alpha=np.array([4 * np.pi]))
+    >>> expansion["degree"], bool(np.isclose(expansion["alpha"][0], 4 * np.pi))
+    (0, True)
+    """
+    degree: int
+    alpha: np.ndarray
+    residual_above_degree: float
+    full_alpha: np.ndarray
+
+    def __getitem__(self, name: str):
+        if name not in ("degree", "alpha", "residual_above_degree", "full_alpha"):
+            raise KeyError(name)
+        return getattr(self, name)
+
+
 @dataclass
 class TransportComponent:
     """One selected signal with the same OM and time axes as its response."""
@@ -342,6 +423,9 @@ class detail_threshold:
     EventTransport only calls ``report`` on the event response and uses the
     detail threshold in its completion rounds. A block entered while the
     kernel is already lowered does nothing.
+
+    The class is named in lower case on purpose: it reads as
+    ``with detail_threshold(kernel):``.
     """
 
     def __init__(self, kernel: TransportKernel | None) -> None:
@@ -561,7 +645,7 @@ class HybridTransportResponse(OrderSums):
     active: np.ndarray
     method: str
     metadata: dict
-    computed_orders: tuple = (0, 1, 2)
+    computed_orders: tuple[int, ...] = (0, 1, 2)
 
     def save(self, path: str | Path) -> Path:
         """Write the ≥2 spectrum, all bins and metadata to a compressed NPZ.
@@ -611,7 +695,7 @@ class TransportKernel:
         self.config = config or KernelConfig()
         low, high = self.config.wavelength_range_nm or self.medium.wavelength_range_nm
         self.wavelength = WavelengthQuadrature.gauss_legendre(low, high, self.config.wavelength_nodes)
-        self._acceptance = None
+        self._acceptance: AcceptanceExpansion | None = None
         self.directional_caches: dict[str, DirectionalCache] = {}
         """Open tables by physics key. Clearing entries releases the kernel's references."""
         self.first_entry_prompt: FirstEntryPrompt | None = None
@@ -749,8 +833,13 @@ class TransportKernel:
             available = False
         return "numba" if available else "numpy"
 
-    def acceptance(self) -> dict:
-        """Measured Legendre coefficients and bandwidth of the module response.
+    def acceptance(self) -> AcceptanceExpansion:
+        r"""Projected Legendre coefficients and bandwidth of the module response.
+
+        :math:`\alpha_\ell=2\pi\int_{-1}^{1}A(\mu)P_\ell(\mu)\,d\mu` for
+        :math:`\ell\le` probe degree; the retained degree :math:`L_A` is the
+        band limit of :math:`A` (or ``acceptance_degree``), and the residual is
+        :math:`\max_{\ell>L_A}|\alpha_\ell|/\max_\ell|\alpha_\ell|`.
 
         Cached on the kernel: the shape is common to every module of a BGVD-like
         array, only the orientation differs, so this is computed once and the
@@ -758,9 +847,14 @@ class TransportKernel:
 
         Returns
         -------
-        dict
+        AcceptanceExpansion
             Degree, retained coefficients, relative residual above the degree,
-            and all coefficients measured on the probe.
+            and all coefficients computed on the probe.
+
+        Notes
+        -----
+        The example detector has a unit acceptance, so :math:`\alpha_0=4\pi`
+        and all other coefficients vanish.
 
         Example
         -------
@@ -792,10 +886,9 @@ class TransportKernel:
                 raise ValueError(
                     f"module acceptance needs degree {bandwidth}, above "
                     f"scattering_degree={self.config.scattering_degree}")
-            self._acceptance = {"degree": int(bandwidth),
-                                "alpha": alpha[:bandwidth + 1].copy(),
-                                "residual_above_degree": float(residual),
-                                "full_alpha": alpha}
+            self._acceptance = AcceptanceExpansion(
+                degree=int(bandwidth), alpha=alpha[:bandwidth + 1].copy(),
+                residual_above_degree=float(residual), full_alpha=alpha)
         return self._acceptance
 
     def band_key(self, wavelength_nm: float) -> dict:
@@ -820,8 +913,6 @@ class TransportKernel:
         band = asdict(self.medium.band(wavelength_nm))
         band.pop("provenance")
         return band
-
-    _TABLE_PREFIX = {"directional": "directional"}
 
     def table_path(self, kind: str, key: str) -> Path | None:
         """Form a cache filename from its table kind and key.
@@ -849,7 +940,7 @@ class TransportKernel:
         if self.config.cache_directory is None:
             return None
         directory = Path(self.config.cache_directory).expanduser().resolve()
-        return directory / f"{self._TABLE_PREFIX[kind]}-{key}.npz"
+        return directory / f"{_DIRECTIONAL_PREFIX}{key}.npz"
 
     def _stored_tables(self, kind: str) -> list[_StoredTable]:
         """Read the metadata and axes of every table of this kind in the directory."""
@@ -869,6 +960,7 @@ class TransportKernel:
         return self._table_index[kind]
 
     def _table_grid(self) -> CacheGrid:
+        """Geometric radius grid and frequency grid of the configured tables."""
         low, high = self.config.radial_range_m
         return CacheGrid.geometric(low, high, n_radii=self.config.radial_nodes,
                                    omega_per_ns=self.config.omega_per_ns)
@@ -959,16 +1051,17 @@ class TransportKernel:
         stored = self.stored_table("directional", wavelength_nm)
         if stored is None:
             return (key,)
-        stored_key = stored.stem.removeprefix("directional-")
+        stored_key = stored.stem.removeprefix(_DIRECTIONAL_PREFIX)
         return (key,) if stored_key == key else (key, stored_key)
 
     @staticmethod
-    def _notify_cache(progress, event):
+    def _notify_cache(progress: Callable[[CacheProgress], None] | None,
+                      event: CacheProgress) -> None:
         if progress is not None:
             progress(event)
 
     @staticmethod
-    def _atomic_cache_save(cache, path):
+    def _atomic_cache_save(cache: DirectionalCache, path: Path) -> None:
         temporary = path.with_name(f".{path.stem}.{os.getpid()}.tmp.npz")
         try:
             cache.save(temporary)
@@ -978,7 +1071,7 @@ class TransportKernel:
                 temporary.unlink()
 
     @staticmethod
-    def _json_value(value):
+    def _json_value(value: object) -> object:
         if isinstance(value, np.ndarray):
             return value.tolist()
         if isinstance(value, Path):
@@ -987,7 +1080,8 @@ class TransportKernel:
             return value.item()
         raise TypeError(type(value).__name__)
 
-    def _write_cache_manifest(self, *, wavelengths, report):
+    def _write_cache_manifest(self, *, wavelengths: np.ndarray,
+                              report: CacheBuildReport) -> Path | None:
         if self.config.cache_directory is None:
             return None
         directory = Path(self.config.cache_directory).expanduser().resolve()
@@ -1078,16 +1172,19 @@ class TransportKernel:
         wavelength_nm = float(wavelength_nm)
         key = self.directional_cache_key(wavelength_nm)
         began = perf_counter()
+        # 3a. An open table of this key.
         cached = None if force else self.directional_caches.get(key)
         path = None
         if cached is not None:
             status = "memory"
         else:
+            # 3b. A table file with this key or with matching physics and grids.
             path = None if force else self.stored_table("directional", wavelength_nm)
             if path is not None:
                 cached = self._load_directional_table(path)
                 status = "loaded"
             else:
+                # 3c. Solve the RTE.
                 path = self.table_path("directional", key)
                 cached = self._build_directional_table(
                     wavelength_nm=wavelength_nm, path=path, allow_build=allow_build,
@@ -1096,16 +1193,13 @@ class TransportKernel:
         entry = CacheBuildEntry(kind="directional", wavelength_nm=wavelength_nm, status=status,
                                 path=None if path is None else str(path),
                                 elapsed_seconds=perf_counter() - began)
-        if entries is not None and status == "memory":
-            entries.append(entry)
-        self._notify_cache(progress, CacheProgress(
-            entry.kind, entry.wavelength_nm, entry.status, path=entry.path,
-            elapsed_seconds=entry.elapsed_seconds))
-        if status == "memory":
-            return self.directional_caches[key]
         if entries is not None:
             entries.append(entry)
-        self.directional_caches[key] = cached
+        self._notify_cache(progress, CacheProgress(
+            kind=entry.kind, wavelength_nm=entry.wavelength_nm, action=entry.status,
+            path=entry.path, elapsed_seconds=entry.elapsed_seconds))
+        if status != "memory":
+            self.directional_caches[key] = cached
         return cached
 
     def _load_directional_table(self, path: Path) -> DirectionalCache:
@@ -1114,7 +1208,8 @@ class TransportKernel:
             raise ValueError("directional cache has another receiver boundary")
         return cache
 
-    def _build_directional_table(self, *, wavelength_nm, path, allow_build, progress, began):
+    def _build_directional_table(self, *, wavelength_nm: float, path: Path | None,
+                                 allow_build: bool | None, progress, began: float) -> DirectionalCache:
         """Solve the RTE and publish the table file atomically when configured."""
         can_build = self.config.cache_policy == "build" if allow_build is None else bool(allow_build)
         if not can_build:
@@ -1215,21 +1310,27 @@ class TransportKernel:
             self.directional_cache_for(float(wavelength), force=force, progress=reporter,
                                        allow_build=True, entries=entries)
         self.last_build_report = CacheBuildReport(tuple(entries))
+        # 4. Contract the tables into the order ≥2 pack, then record the build.
         if ge2:
             self._prepare_ge2_pack(wavelengths)
+        self._finish_build(wavelengths, reporter)
+        return self
+
+    def _finish_build(self, wavelengths: np.ndarray, reporter) -> None:
+        """Write the cache manifest and report the finished build to the console."""
         self._write_cache_manifest(wavelengths=wavelengths, report=self.last_build_report)
         if isinstance(reporter, _ConsoleCacheProgress):
             reporter.complete(self.last_build_report)
-        return self
 
-    def _build_wavelengths(self, wavelengths_nm, source):
+    def _build_wavelengths(self, wavelengths_nm: ArrayLike | None,
+                           source: LightSource | None) -> np.ndarray:
         if wavelengths_nm is not None:
             return np.atleast_1d(np.asarray(wavelengths_nm, float))
         if source is not None:
             return self.source_wavelengths(source)
         return self.wavelength.wavelength_nm
 
-    def _build_reporter(self, progress, wavelengths, force):
+    def _build_reporter(self, progress, wavelengths: np.ndarray, force: bool):
         if progress in (True, "console"):
             reporter = _ConsoleCacheProgress()
             reporter.plan(self, wavelengths, force)
@@ -1240,7 +1341,7 @@ class TransportKernel:
             return progress
         raise ValueError("progress must be None, False, True, 'console' or callable")
 
-    def _prepare_ge2_pack(self, wavelengths):
+    def _prepare_ge2_pack(self, wavelengths: np.ndarray) -> None:
         """Prepare the full frequency pack for a complete on-disk quadrature."""
         if self.config.cache_directory is not None and np.array_equal(
                 np.unique(wavelengths), np.unique(self.wavelength.wavelength_nm)):
@@ -1436,7 +1537,7 @@ class TransportKernel:
         return FlashBands(wavelength_nm=nodes, photons=source.photons * weights * shape / norm)
 
     def source_elements(self, source: LightSource) -> SpectralLightElements:
-        """Read shower elements or discretize a track for the prompt and axial routes.
+        r"""Read shower elements or discretize a track for the prompt and axial routes.
 
         Parameters
         ----------
@@ -1446,8 +1547,12 @@ class TransportKernel:
         Returns
         -------
         SpectralLightElements
-            The existing elements, or track elements split on the configured
-            cell scale with a lower bound on the step (docs/transport-kernel.md).
+            The existing elements, or track elements of step
+            :math:`\max(\mathrm{cell\_m},\,0.25\ \mathrm{m})`
+            (docs/transport-kernel.md). At the default ``cell_m = 0.12`` m the
+            floor of 0.25 m applies, so the configured cell sets the track
+            step only when it exceeds 0.25 m. The floor is a choice; no
+            resolution study of it is recorded.
 
         Example
         -------
@@ -1525,6 +1630,6 @@ def kernel_on_prepared_cache(kernel: TransportKernel, settings: dict | None, *,
 
 
 __all__ = ["KernelConfig", "CacheProgress", "CacheBuildEntry",
-           "CacheBuildReport", "TransportComponent", "TransportResponse",
+           "CacheBuildReport", "AcceptanceExpansion", "TransportComponent", "TransportResponse",
            "HybridTransportResponse", "FlashBands", "OrderSums", "detail_threshold",
            "TransportKernel", "kernel_on_prepared_cache"]
