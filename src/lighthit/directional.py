@@ -104,7 +104,8 @@ The steps of :meth:`DirectionalCache.build`, in the order of the code:
    :math:`|\ell - \lambda| \le J \le \ell + \lambda` and
    :math:`\ell + \lambda + J` even, and :math:`c` by the Racah sum
    (:func:`lighthit.rotation.clebsch_gordan`).
-2. **Bessel weights** (:func:`bessel_weights`), once for all frequencies:
+2. **Bessel weights** (:func:`bessel_weights`, in blocks of radii held by
+   :class:`BesselBlocks`), once for all frequencies:
    :math:`B_J(r, k) = \frac{w_k k^2}{2\pi^2}\, j_J(kr)` on the quadrature
    of :meth:`lighthit.green.SolverSettings.quadrature`.
 
@@ -120,7 +121,8 @@ The steps of :meth:`DirectionalCache.build`, in the order of the code:
    :math:`c(\lambda,\ell,J,-\nu) = c(\lambda,\ell,J,\nu)`, so
    :math:`g_{\lambda\ell J} = \sum_{\nu=0}^{\min(\lambda,\ell)}
    (2 - \delta_{\nu 0})\, c(\lambda,\ell,J,\nu)\, G^{(\nu)}_{\lambda\ell}`.
-5. **Bessel transform and pairs** (:func:`radial_coefficients`):
+5. **Bessel transform and pairs** (:func:`radial_coefficients`, block by block in
+   :meth:`BesselBlocks.transform_into`):
    :math:`T_{\lambda\ell J}(r) = \sum_k B_J(r, k)\, g_{\lambda\ell J}(k)` and
    :math:`t_{\ell\lambda\mu}(r) = \sum_J i^J c(\lambda,\ell,J,\mu)\,
    T_{\lambda\ell J}(r)`.
@@ -147,6 +149,10 @@ The table is then read by
    :math:`(*)` for every (cell, OM) pair, with the source channels turned
    into the frame of :math:`\hat r` by
    :func:`lighthit.rotation.real_rotation_rows`.
+
+Limit :math:`\mu_s \to 0`: no light is scattered, both scattered orders and
+the table vanish; :meth:`DirectionalCache.build` then skips steps 2 to 5 and
+returns zeros (``tests/test_directional.py``).
 
 At :math:`\lambda = 0` the table is the response of an isotropic OM:
 :math:`t_{\ell 0 0} = i^\ell \frac{1}{2\pi^2}\int k^2 j_\ell(kr)\,
@@ -179,12 +185,14 @@ tables and their use.
 from __future__ import annotations
 
 import json
+from collections import defaultdict
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import perf_counter
-from typing import TYPE_CHECKING, Callable, NamedTuple
+from typing import TYPE_CHECKING, Callable, Iterator, NamedTuple
 
 import numpy as np
 from numpy.typing import ArrayLike
@@ -229,10 +237,11 @@ KEY_DIGITS = 20
 #: 1.15 MB per radius and fits in one block of 233 radii, in memory.
 BESSEL_BLOCK_BYTES = 256 * 1024 * 1024
 
-#: Bytes per value counted against :data:`BESSEL_BLOCK_BYTES`: 16, a complex
-#: double, as in the code before the rewrite, although the table is real
-#: (8 bytes) and a block takes half the bound. Kept so that the blocks, and
-#: with them the sizes of the matrix products of step 5, stay as they were.
+#: Bytes per value counted against :data:`BESSEL_BLOCK_BYTES`: 16, the size of
+#: a complex double, although the Bessel table is real (8 bytes), so a block
+#: takes half the bound. The count fixes the number of radii per block, and
+#: with it the sizes of the matrix products of step 5 and the order of their
+#: sums; the tables of the routes are reproduced bit for bit with 16.
 BESSEL_BOUND_BYTES_PER_VALUE = 16
 
 #: Tolerance of :math:`|\hat n| = 1` for the OM axes: an axis normalised in
@@ -242,10 +251,18 @@ BESSEL_BOUND_BYTES_PER_VALUE = 16
 #: normalised is refused.
 UNIT_TOLERANCE = 1e-9
 
-#: Defaults of :func:`acceptance_bandwidth`: probe up to degree 64, call a
-#: coefficient zero below :math:`10^{-10}` of the largest, and integrate with
-#: 2048 Gauss-Legendre nodes, exact for a polynomial acceptance up to degree
-#: :math:`4095 - 64`.
+#: Defaults of :func:`acceptance_bandwidth`. They are conventions, chosen with
+#: the acceptance of the OMs in use, a polynomial of degree 3:
+#:
+#: * ``BANDWIDTH_PROBE_DEGREE = 64``: the highest degree probed, about twenty
+#:   times the degree of that acceptance; a coefficient that is still above the
+#:   tolerance at 64 marks an acceptance that is not band-limited.
+#: * ``BANDWIDTH_TOLERANCE = 1e-10``: a coefficient below this fraction of the
+#:   largest counts as zero, a few orders of magnitude above the rounding of
+#:   the quadrature (:math:`10^{-16}`), far below the accuracy of the tables.
+#: * ``BANDWIDTH_QUADRATURE_ORDER = 2048``: Gauss-Legendre nodes, exact for a
+#:   polynomial acceptance up to degree :math:`4095 - 64`
+#:   (:math:`2n - 1` for :math:`n` nodes, minus the probed degree).
 BANDWIDTH_PROBE_DEGREE = 64
 BANDWIDTH_TOLERANCE = 1e-10
 BANDWIDTH_QUADRATURE_ORDER = 2048
@@ -385,6 +402,11 @@ class AcceptanceBandwidth(NamedTuple):
     residual : float
         Largest :math:`|\alpha_\lambda|` above :math:`L_A`, relative to the
         largest.
+
+    Notes
+    -----
+    A named tuple, not a dataclass: callers unpack it as
+    ``degree, alpha, residual`` or take ``[0]``.
     """
     degree: int
     alpha: np.ndarray
@@ -433,7 +455,7 @@ def acceptance_bandwidth(acceptance: Callable[[np.ndarray], np.ndarray], *,
     degree = int(significant[-1]) if len(significant) else 0
     above = np.abs(alpha[degree + 1:])
     residual = float(np.max(above) / peak) if len(above) else 0.0
-    return AcceptanceBandwidth(degree, alpha, residual)
+    return AcceptanceBandwidth(degree=degree, alpha=alpha, residual=residual)
 
 
 # ---------------------------------------------------------------------------
@@ -474,8 +496,9 @@ def angular_rows(k_per_m: np.ndarray, omega_per_ns: float, medium: Medium, *,
     Returns
     -------
     lighthit.angular.ResolventRows
-        ``first`` and ``multiple``: dicts ``(nu, lam) -> (K, N + 1)``
-        complex arrays indexed by :math:`\ell`, m.
+        ``first`` and ``multiple``: dicts ``(nu, lam) -> (K, L_s + 1)``
+        complex arrays indexed by :math:`\ell`, with :math:`L_s` =
+        ``table.source_degree``, m.
 
     Example
     -------
@@ -494,6 +517,7 @@ def angular_rows(k_per_m: np.ndarray, omega_per_ns: float, medium: Medium, *,
                               acceptance_degree=table.acceptance_degree,
                               backend=backend, report=report)
     from .receiver_vertex import first_entry_vertex, receiver_rows
+    # The boundary vertex of this frequency; its diagnostics go to ``details``.
     details = {}
     vertex_table, vertex = first_entry_vertex(
         k=k_per_m, omega_per_ns=omega_per_ns, medium=medium, surface=receiver.surface,
@@ -504,6 +528,8 @@ def angular_rows(k_per_m: np.ndarray, omega_per_ns: float, medium: Medium, *,
         k=k_per_m, omega_per_ns=omega_per_ns, medium=medium, scattering_degree=settings.scattering_degree,
         source_degree=table.source_degree, acceptance_degree=table.acceptance_degree,
         vertex=vertex, table=vertex_table, backend=backend)
+    # ``receiver_contract`` is the glass boundary, already stored with the
+    # table by :meth:`FirstEntry.contract`; it is not a diagnostic of a run.
     details.pop("receiver_contract", None)
     if report is not None:
         report.setdefault("receiver_boundary_runs", []).append(
@@ -630,6 +656,144 @@ def radial_coefficients(bessel: np.ndarray, g: np.ndarray, table: CouplingTable)
 
 
 @dataclass(frozen=True)
+class BesselBlock:
+    r"""One block of radii of the Bessel weights :math:`B_J(r, k)` of step 2.
+
+    The block is held in memory or, when the table of weights is larger than
+    one block, written to a file and read back for every frequency.
+
+    Attributes
+    ----------
+    first_radius : int
+        Index in the grid of the first radius of the block.
+    values : (R_b, K, J_max + 1) array, optional
+        :func:`bessel_weights` of the block, if it is held in memory.
+    path : Path, optional
+        The ``.npy`` file of the block, if it was written to disk.
+    """
+    first_radius: int
+    values: np.ndarray | None = None
+    path: Path | None = None
+
+    def load(self) -> np.ndarray:
+        r"""The weights of the block, memory-mapped when they are on disk.
+
+        Returns
+        -------
+        (R_b, K, J_max + 1) array
+
+        Example
+        -------
+        >>> block = BesselBlock(first_radius=0, values=np.ones((1, 2, 3)))
+        >>> block.load().shape
+        (1, 2, 3)
+        """
+        if self.values is not None:
+            return self.values
+        return np.load(self.path, mmap_mode="r", allow_pickle=False)
+
+
+@dataclass(frozen=True)
+class BesselBlocks:
+    r"""The Bessel weights of step 2 for all radii of the grid, in blocks of radii.
+
+    Attributes
+    ----------
+    blocks : list of BesselBlock
+        In the order of the radii.
+    max_block_bytes : int
+        Size of the largest block.
+    scratch_bytes : int
+        Bytes written to the temporary folder; zero when all stay in memory.
+
+    Example
+    -------
+    Two radii in blocks of one radius are two blocks:
+
+    >>> import tempfile
+    >>> with tempfile.TemporaryDirectory() as folder:
+    ...     blocks = BesselBlocks.compute(np.array([1.0]), np.array([0.5]),
+    ...         radii_m=np.array([1.0, 2.0]), top_J=1, radius_chunk=1, folder=Path(folder))
+    ...     [b.first_radius for b in blocks.blocks], blocks.scratch_bytes > 0
+    ([0, 1], True)
+    """
+    blocks: list
+    max_block_bytes: int
+    scratch_bytes: int
+
+    @classmethod
+    def compute(cls, k_per_m: np.ndarray, weight_per_m: np.ndarray, *, radii_m: np.ndarray,
+                top_J: int, radius_chunk: int | None, folder: Path) -> "BesselBlocks":
+        r"""Step 2 for every block of radii: :func:`bessel_weights`.
+
+        Parameters
+        ----------
+        k_per_m, weight_per_m : (K,) arrays
+            Nodes and weights of the :math:`k` quadrature, 1/m.
+        radii_m : (R,) array
+            All radii of the grid, m.
+        top_J : int
+            :math:`J_{max}`.
+        radius_chunk : int, optional
+            Radii per block; by default the most that fit
+            :data:`BESSEL_BLOCK_BYTES` counted with
+            :data:`BESSEL_BOUND_BYTES_PER_VALUE` per value.
+        folder : Path
+            Where blocks are written when the radii do not fit one block.
+
+        Returns
+        -------
+        BesselBlocks
+        """
+        if radius_chunk is None:
+            per_radius = max(len(k_per_m) * (top_J + 1) * BESSEL_BOUND_BYTES_PER_VALUE, 1)
+            radius_chunk = max(1, int(BESSEL_BLOCK_BYTES // per_radius))
+        radius_chunk = max(1, int(radius_chunk))
+        blocks = []
+        max_block_bytes = 0
+        scratch_bytes = 0
+        for low in range(0, len(radii_m), radius_chunk):
+            bessel = bessel_weights(k_per_m, weight_per_m,
+                                    radii_m=radii_m[low:low + radius_chunk], top_J=top_J)
+            max_block_bytes = max(max_block_bytes, bessel.nbytes)
+            if len(radii_m) <= radius_chunk:
+                blocks.append(BesselBlock(first_radius=low, values=bessel))
+            else:
+                path = folder / f"{low}.npy"
+                np.save(path, bessel, allow_pickle=False)
+                blocks.append(BesselBlock(first_radius=low, path=path))
+                scratch_bytes += path.stat().st_size
+            del bessel
+        return cls(blocks=blocks, max_block_bytes=max_block_bytes, scratch_bytes=scratch_bytes)
+
+    def transform_into(self, coefficients: np.ndarray, g: np.ndarray, table: CouplingTable) -> None:
+        r"""Step 5 for every block: :func:`radial_coefficients`, written in place.
+
+        Parameters
+        ----------
+        coefficients : (R, L_s + 1, P, 2) complex array
+            The table of one frequency; overwritten.
+        g : (K, T, 2) complex array
+            :func:`fold_azimuthal_blocks`.
+        table : CouplingTable
+
+        Example
+        -------
+        >>> table = CouplingTable.build(0, 0)
+        >>> blocks = BesselBlocks([BesselBlock(0, values=np.full((1, 1, 1), 2.0))], 8, 0)
+        >>> out = np.zeros((1, 1, 1, 2), complex)
+        >>> blocks.transform_into(out, np.ones((1, 1, 2), complex), table)
+        >>> out.real
+        array([[[[2., 2.]]]])
+        """
+        for block in self.blocks:
+            bessel = block.load()
+            coefficients[block.first_radius:block.first_radius + bessel.shape[0]] = (
+                radial_coefficients(bessel, g, table))
+            del bessel
+
+
+@dataclass(frozen=True)
 class FirstEntry:
     r"""The glass sphere at whose first entry a table counts the light.
 
@@ -657,7 +821,13 @@ class FirstEntry:
         Returns
         -------
         dict
-            Schema, radius, solver, vertex numerics, scattering degree.
+            Schema, radius, solver, vertex numerics, scattering degree, and
+            ``convergence_verified``. A table is built with
+            ``convergence_verified=False``: nothing in it records a check of
+            the vertex numerics against finer ones. It is an annotation for
+            the reader of the file; a kernel compares only the keys of its
+            own contract and ignores it
+            (:meth:`lighthit.transport.TransportKernel.receiver_matches`).
 
         Example
         -------
@@ -732,6 +902,51 @@ def first_entry(receiver_surface: SphereSurface, receiver_config: "ReceiverVerte
     if grid.radii_m[0] <= float(receiver_surface.radius_m):
         raise ValueError("cached sources must lie outside the glass")
     return FirstEntry(receiver_surface, receiver_config or ReceiverVertexConfig())
+
+
+@dataclass(frozen=True)
+class GlassBoundary:
+    r"""The glass boundary of a build: the sphere and the contract written with the table.
+
+    Attributes
+    ----------
+    receiver : FirstEntry or None
+        ``None`` for a point OM.
+    contract : dict
+        :meth:`FirstEntry.contract`; empty for a point OM.
+    """
+    receiver: "FirstEntry | None"
+    contract: dict
+
+
+def glass_boundary(receiver_surface: SphereSurface | None,
+                   receiver_config: "ReceiverVertexConfig | None", grid: CacheGrid,
+                   settings: SolverSettings) -> GlassBoundary:
+    r"""The glass boundary of a build, or the point OM if there is no surface.
+
+    Parameters
+    ----------
+    receiver_surface : SphereSurface or None
+        The glass sphere; ``None`` for a point OM.
+    receiver_config : ReceiverVertexConfig or None
+        Numerics of the vertex.
+    grid : CacheGrid
+        Checked by :func:`first_entry`.
+    settings : SolverSettings
+
+    Returns
+    -------
+    GlassBoundary
+
+    Example
+    -------
+    >>> glass_boundary(None, None, CacheGrid([1.0, 2.0], [0.0]), SolverSettings()).contract
+    {}
+    """
+    if receiver_surface is None:
+        return GlassBoundary(receiver=None, contract={})
+    receiver = first_entry(receiver_surface, receiver_config, grid)
+    return GlassBoundary(receiver=receiver, contract=receiver.contract(settings))
 
 
 # ---------------------------------------------------------------------------
@@ -896,6 +1111,9 @@ class DirectionalCache:
               reuse_receiver_cache: "DirectionalCache | None" = None) -> "DirectionalCache":
         r"""Build the table of one medium (steps 1-5 of the module docstring).
 
+        Limit :math:`\mu_s \to 0`: no light is scattered, the table is zero
+        and steps 2 to 5 are skipped.
+
         Parameters
         ----------
         medium : Medium
@@ -934,98 +1152,74 @@ class DirectionalCache:
 
         Example
         -------
-        See the class.
+        See the class. Without scattering the table is zero:
+
+        >>> from dataclasses import replace
+        >>> from lighthit.medium import synthetic_medium
+        >>> settings = SolverSettings(scattering_degree=4, spatial_degree=2, k_max_per_m=1.0,
+        ...                           k_panel_per_m=0.25, k_order=4)
+        >>> clear = replace(synthetic_medium(), scattering_per_m=0.0)
+        >>> cache = DirectionalCache.build(clear, settings,
+        ...                                CacheGrid.geometric(2.0, 20.0, n_radii=4, omega_per_ns=[0.0]),
+        ...                                acceptance_degree=1)
+        >>> bool(np.any(cache.coefficients))
+        False
         """
         check_angular_backend(angular_backend)
-        start = perf_counter()
-        # the glass sphere of step 3, if the light is counted at its first entry
-        receiver = None
-        if receiver_surface is not None:
-            receiver = first_entry(receiver_surface, receiver_config, grid)
-        receiver_contract = {} if receiver is None else receiver.contract(settings)
+        timer = StepTimer()
+        glass = glass_boundary(receiver_surface, receiver_config, grid, settings)
 
         # 1. couplings
         table = CouplingTable.build(settings.spatial_degree, acceptance_degree)
+        receiver = glass.receiver
         if reuse_receiver_cache is not None:
-            check_reusable(reuse_receiver_cache, medium=medium, settings=settings, grid=grid,
-                           table=table, radial_phase=radial_phase,
-                           receiver_contract=receiver_contract)
-            receiver = FirstEntry(receiver.surface, receiver.config,
-                                  minimum_return_degree=reuse_receiver_cache.acceptance_degree + 1)
+            receiver = reused_first_entry(
+                reuse_receiver_cache, receiver=receiver, medium=medium, settings=settings,
+                grid=grid, table=table, radial_phase=radial_phase,
+                receiver_contract=glass.contract)
 
-        radii = grid.radii_m
-        omega = grid.omega_per_ns
         k_per_m, weight_per_m = settings.quadrature()
-        top_J = int(table.triple_J.max()) if table.triples else 0
-        if radius_chunk is None:
-            per_radius = max(len(k_per_m) * (top_J + 1) * BESSEL_BOUND_BYTES_PER_VALUE, 1)
-            radius_chunk = max(1, int(BESSEL_BLOCK_BYTES // per_radius))
-        radius_chunk = max(1, int(radius_chunk))
-
-        coefficients = np.zeros((len(omega), len(radii), table.source_degree + 1,
-                                 table.pairs, len(MOMENT_ORDERS)), complex)
-        bessel_time = angular_time = contract_time = 0.0
-        scratch_bytes = max_block_bytes = 0
+        coefficients = np.zeros((len(grid.omega_per_ns), len(grid.radii_m),
+                                 table.source_degree + 1, table.pairs, len(MOMENT_ORDERS)),
+                                complex)
         solve_report = {}
-        with TemporaryDirectory(prefix="lighthit-bessel-", dir=scratch_dir) as block_folder:
-            if medium.scattering_per_m > 0:
+        sizes = TableSizes()
+        if medium.scattering_per_m > 0:
+            with TemporaryDirectory(prefix="lighthit-bessel-", dir=scratch_dir) as block_folder:
                 # 2. Bessel weights once for all frequencies, in blocks of radii
-                before = perf_counter()
-                blocks = []
-                for low in range(0, len(radii), radius_chunk):
-                    bessel = bessel_weights(k_per_m, weight_per_m,
-                                            radii_m=radii[low:low + radius_chunk], top_J=top_J)
-                    max_block_bytes = max(max_block_bytes, bessel.nbytes)
-                    if len(radii) <= radius_chunk:
-                        blocks.append((low, bessel))
-                    else:
-                        path = Path(block_folder) / f"{low}.npy"
-                        np.save(path, bessel, allow_pickle=False)
-                        blocks.append((low, path))
-                        scratch_bytes += path.stat().st_size
-                    del bessel
-                bessel_time = perf_counter() - before
-
-                for w, frequency in enumerate(omega):
+                with timer.step("spatial_weights"):
+                    blocks = BesselBlocks.compute(
+                        k_per_m, weight_per_m, radii_m=grid.radii_m,
+                        top_J=int(table.triple_J.max()) if table.triples else 0,
+                        radius_chunk=radius_chunk, folder=Path(block_folder))
+                sizes = TableSizes(bessel_block_bytes=blocks.max_block_bytes,
+                                   temporary_disk_bytes=blocks.scratch_bytes)
+                for w, frequency in enumerate(grid.omega_per_ns):
                     # 3. angular rows
-                    before = perf_counter()
-                    rows = angular_rows(k_per_m, frequency, medium, settings=settings, table=table,
-                                        backend=angular_backend, receiver=receiver,
-                                        report=solve_report)
-                    angular_time += perf_counter() - before
-                    # 4. fold of +-nu
-                    # 5. Bessel transform and pairs, block by block
-                    before = perf_counter()
-                    g = fold_azimuthal_blocks(rows, table, len(k_per_m))
-                    for low, block in blocks:
-                        if isinstance(block, Path):
-                            block = np.load(block, mmap_mode="r", allow_pickle=False)
-                        coefficients[w, low:low + block.shape[0]] = radial_coefficients(
-                            block, g, table)
-                        del block
-                    contract_time += perf_counter() - before
+                    with timer.step("angular_solve"):
+                        rows = angular_rows(k_per_m, frequency, medium, settings=settings,
+                                            table=table, backend=angular_backend,
+                                            receiver=receiver, report=solve_report)
+                    with timer.step("contraction"):
+                        # 4. fold of +-nu
+                        g = fold_azimuthal_blocks(rows, table, len(k_per_m))
+                        # 5. Bessel transform and pairs, block by block
+                        blocks.transform_into(coefficients[w], g, table)
                     if progress is not None:
-                        progress(w + 1, len(omega))
+                        progress(w + 1, len(grid.omega_per_ns))
 
-        boundary_runs = solve_report.pop("receiver_boundary_runs", [])
-        timings = dict(spatial_weights=bessel_time, angular_solve=angular_time,
-                       contraction=contract_time, total=perf_counter() - start,
-                       k_nodes=len(k_per_m), radii=len(radii), source_degree=table.source_degree,
-                       acceptance_degree=table.acceptance_degree, triples=table.triples,
-                       pairs=table.pairs, frequencies=len(omega),
-                       bessel_block_bytes=max_block_bytes,
-                       temporary_disk_bytes=scratch_bytes,
-                       output_bytes=coefficients.nbytes, **solve_report)
-        if receiver is not None:
-            timings["receiver_boundary_runs"] = boundary_runs
         if reuse_receiver_cache is not None:
             copy_reused_pairs(coefficients, table=table, old=reuse_receiver_cache)
-            timings["reused_acceptance_degree"] = reuse_receiver_cache.acceptance_degree
+        timings = build_report(
+            timer, sizes=sizes, k_nodes=len(k_per_m), grid=grid, table=table,
+            coefficients=coefficients, solve_report=solve_report, glass=receiver is not None,
+            reused_degree=(None if reuse_receiver_cache is None
+                           else reuse_receiver_cache.acceptance_degree))
         if report is not None:
             report.update(timings)
         return cls(grid=grid, medium=medium, settings=settings, table=table,
                    coefficients=coefficients, timings_s=timings, angular_backend=angular_backend,
-                   radial_phase=radial_phase, receiver_contract=receiver_contract)
+                   radial_phase=radial_phase, receiver_contract=glass.contract)
 
     # -- step 6: interpolation -------------------------------------------------
 
@@ -1279,6 +1473,163 @@ def copy_reused_pairs(coefficients: np.ndarray, *, table: CouplingTable,
             coefficients[:, :, :, p, :] = old.coefficients[:, :, :, indices[0], :]
 
 
+def reused_first_entry(old: DirectionalCache, *, receiver: "FirstEntry | None",
+                       medium: Medium, settings: SolverSettings, grid: CacheGrid,
+                       table: CouplingTable, radial_phase: str,
+                       receiver_contract: dict) -> "FirstEntry":
+    r"""The glass sphere of a build that reuses the pairs of an old first-entry table.
+
+    After :func:`check_reusable` the vertex has to return only the OM degrees
+    above the old :math:`L_A`; the rest is copied by :func:`copy_reused_pairs`.
+
+    Parameters
+    ----------
+    old : DirectionalCache
+        The table to reuse.
+    receiver : FirstEntry or None
+        The glass sphere of the new build.
+    medium, settings, grid, table, radial_phase, receiver_contract
+        Those of the new build (:func:`check_reusable`).
+
+    Returns
+    -------
+    FirstEntry
+        ``receiver`` with ``minimum_return_degree`` = :math:`L_A^{old} + 1`.
+
+    Raises
+    ------
+    ValueError
+        If the old table cannot be reused.
+
+    Example
+    -------
+    >>> from lighthit.medium import synthetic_medium
+    >>> settings = SolverSettings(scattering_degree=4, spatial_degree=4, k_max_per_m=1.0,
+    ...                           k_panel_per_m=0.25, k_order=4)
+    >>> grid = CacheGrid.geometric(2.0, 20.0, n_radii=4, omega_per_ns=[0.0])
+    >>> old = DirectionalCache.build(synthetic_medium(), settings, grid, acceptance_degree=0)
+    >>> reused_first_entry(old, receiver=None, medium=synthetic_medium(), settings=settings,
+    ...                    grid=grid, table=CouplingTable.build(4, 1), radial_phase="none",
+    ...                    receiver_contract={})
+    Traceback (most recent call last):
+    ValueError: reused receiver cache must match physics, numerics and grids at lower acceptance degree
+    """
+    check_reusable(old, medium=medium, settings=settings, grid=grid, table=table,
+                   radial_phase=radial_phase, receiver_contract=receiver_contract)
+    return FirstEntry(receiver.surface, receiver.config,
+                      minimum_return_degree=old.acceptance_degree + 1)
+
+
+class StepTimer:
+    r"""Seconds spent in the named steps of a build.
+
+    Example
+    -------
+    >>> timer = StepTimer()
+    >>> with timer.step("angular_solve"):
+    ...     pass
+    >>> sorted(timer.seconds), timer.total_s() >= timer.seconds["angular_solve"]
+    (['angular_solve'], True)
+    """
+
+    def __init__(self) -> None:
+        self.seconds: dict[str, float] = defaultdict(float)
+        self._start = perf_counter()
+
+    @contextmanager
+    def step(self, name: str) -> Iterator[None]:
+        r"""Add the time of the ``with`` block to the step ``name``.
+
+        Parameters
+        ----------
+        name : str
+            Key of :attr:`seconds`.
+        """
+        before = perf_counter()
+        try:
+            yield
+        finally:
+            self.seconds[name] += perf_counter() - before
+
+    def total_s(self) -> float:
+        r"""Seconds since the timer was made."""
+        return perf_counter() - self._start
+
+
+@dataclass(frozen=True)
+class TableSizes:
+    r"""Sizes of the Bessel blocks of a build, bytes.
+
+    Attributes
+    ----------
+    bessel_block_bytes : int
+        Largest block of :class:`BesselBlocks`.
+    temporary_disk_bytes : int
+        Bytes written to the temporary folder.
+    """
+    bessel_block_bytes: int = 0
+    temporary_disk_bytes: int = 0
+
+
+def build_report(timer: StepTimer, *, sizes: TableSizes, k_nodes: int, grid: CacheGrid,
+                 table: CouplingTable, coefficients: np.ndarray, solve_report: dict,
+                 glass: bool, reused_degree: int | None) -> dict:
+    r"""The record of a build stored in :attr:`DirectionalCache.timings_s`.
+
+    Parameters
+    ----------
+    timer : StepTimer
+        Steps ``spatial_weights`` (step 2), ``angular_solve`` (step 3) and
+        ``contraction`` (steps 4 and 5).
+    sizes : TableSizes
+    k_nodes : int
+        Number of :math:`k` nodes.
+    grid : CacheGrid
+    table : CouplingTable
+    coefficients : (W, R, L_s + 1, P, 2) complex array
+        The table, for its size.
+    solve_report : dict
+        Diagnostics of the angular solve; its ``receiver_boundary_runs`` is
+        kept only for a glass build.
+    glass : bool
+        Whether the light is counted at the first entry into glass.
+    reused_degree : int or None
+        :math:`L_A` of the reused table, if any.
+
+    Returns
+    -------
+    dict
+        Seconds (the times of the steps and ``total``), counts and bytes.
+
+    Example
+    -------
+    >>> timer = StepTimer()
+    >>> table = CouplingTable.build(0, 0)
+    >>> report = build_report(timer, sizes=TableSizes(), k_nodes=3,
+    ...                       grid=CacheGrid([1.0, 2.0], [0.0]), table=table,
+    ...                       coefficients=np.zeros((1, 2, 1, 1, 2), complex),
+    ...                       solve_report={}, glass=False, reused_degree=None)
+    >>> report["radii"], report["triples"], report["output_bytes"]
+    (2, 1, 64)
+    """
+    solve_report = dict(solve_report)
+    boundary_runs = solve_report.pop("receiver_boundary_runs", [])
+    report = dict(spatial_weights=timer.seconds["spatial_weights"],
+                  angular_solve=timer.seconds["angular_solve"],
+                  contraction=timer.seconds["contraction"], total=timer.total_s(),
+                  k_nodes=k_nodes, radii=len(grid.radii_m), source_degree=table.source_degree,
+                  acceptance_degree=table.acceptance_degree, triples=table.triples,
+                  pairs=table.pairs, frequencies=len(grid.omega_per_ns),
+                  bessel_block_bytes=sizes.bessel_block_bytes,
+                  temporary_disk_bytes=sizes.temporary_disk_bytes,
+                  output_bytes=coefficients.nbytes, **solve_report)
+    if glass:
+        report["receiver_boundary_runs"] = boundary_runs
+    if reused_degree is not None:
+        report["reused_acceptance_degree"] = reused_degree
+    return report
+
+
 def table_key(*, band: dict, settings: SolverSettings, omega_per_ns: ArrayLike,
               radial_range_m: tuple, radial_nodes: int, radial_phase: str,
               acceptance_degree: int, receiver_contract: dict) -> str:
@@ -1290,10 +1641,11 @@ def table_key(*, band: dict, settings: SolverSettings, omega_per_ns: ArrayLike,
         \text{glass})\big)[:20].
 
     The radii are geometric (:meth:`lighthit.cache.CacheGrid.geometric`), so
-    the range and their number fix them. The payload of a table with
-    ``radial_phase="flight"`` is the one of the code before
-    ``radial_phase`` entered the key, so existing files keep their names
-    (``tests/test_directional.py``).
+    the range and their number fix them. The hashed payload is the JSON of a
+    dict with the keys ``medium``, ``settings``, ``omega``, ``range``,
+    ``nodes``, ``phase``, ``acceptance_degree``, ``kernel`` and
+    ``receiver_contract``, sorted by name; a change in any value renames the
+    file (``tests/test_directional.py``).
 
     Parameters
     ----------
@@ -1340,6 +1692,160 @@ def table_key(*, band: dict, settings: SolverSettings, omega_per_ns: ArrayLike,
 # ---------------------------------------------------------------------------
 # Step 7: the response, equation (*), in numpy
 # ---------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class ResponseInputs:
+    r"""The checked arguments of :func:`directional_response`.
+
+    Attributes
+    ----------
+    receivers_m : (D, 3) array
+        OM centres, m.
+    look_directions : (D, 3) array
+        OM axes :math:`\hat n`, unit vectors.
+    alpha : (>= L_A + 1,) array
+        :math:`\alpha_\lambda`, sr.
+    omega_per_ns : (W,) array
+        Frequencies of the source, rad/ns.
+    frequency_indices : (W,) int array
+        Their positions in the frequency grid of the table.
+    """
+    receivers_m: np.ndarray
+    look_directions: np.ndarray
+    alpha: np.ndarray
+    omega_per_ns: np.ndarray
+    frequency_indices: np.ndarray
+
+
+def check_response_inputs(cache: DirectionalCache, source: "AxialSource", *,
+                          receivers_m: ArrayLike, look_directions: ArrayLike,
+                          alpha: ArrayLike, source_omega_per_ns: ArrayLike,
+                          frequency_indices: ArrayLike | None,
+                          cell_chunk: int) -> ResponseInputs:
+    r"""Arrays and checks of the arguments of :func:`directional_response`.
+
+    Parameters
+    ----------
+    cache : DirectionalCache
+    source : AxialSource
+        Must carry at least the degree :math:`L_s` of the table and one
+        channel column per frequency.
+    receivers_m : (D, 3) array
+        OM centres, m.
+    look_directions : (D, 3) array
+        OM axes; unit vectors to :data:`UNIT_TOLERANCE`.
+    alpha : array
+        :math:`\alpha_\lambda`, at least :math:`L_A + 1` values.
+    source_omega_per_ns : (W,) array
+        Must equal the table frequencies at ``frequency_indices``.
+    frequency_indices : (W,) int array or None
+        All frequencies of the table if ``None``.
+    cell_chunk : int
+        Positive integer.
+
+    Returns
+    -------
+    ResponseInputs
+
+    Raises
+    ------
+    ValueError
+        For a shape, a norm, an index, a frequency grid or a degree that does
+        not fit.
+
+    Example
+    -------
+    >>> from types import SimpleNamespace
+    >>> from lighthit.medium import synthetic_medium
+    >>> settings = SolverSettings(scattering_degree=2, spatial_degree=2, k_max_per_m=1.0,
+    ...                           k_panel_per_m=0.25, k_order=4)
+    >>> cache = DirectionalCache.build(synthetic_medium(), settings,
+    ...                                CacheGrid.geometric(2.0, 20.0, n_radii=4, omega_per_ns=[0.0]),
+    ...                                acceptance_degree=0)
+    >>> source = SimpleNamespace(degree=2, channels=np.zeros((1, 1, 1)))
+    >>> inputs = check_response_inputs(cache, source, receivers_m=[[5.0, 0.0, 0.0]],
+    ...     look_directions=[[0.0, 0.0, 2.0]], alpha=[1.0], source_omega_per_ns=[0.0],
+    ...     frequency_indices=None, cell_chunk=64)
+    Traceback (most recent call last):
+    ValueError: look_directions must be unit vectors
+    """
+    omega = np.asarray(source_omega_per_ns, float)
+    receivers = np.atleast_2d(np.asarray(receivers_m, float))
+    looks = np.atleast_2d(np.asarray(look_directions, float))
+    alpha = np.asarray(alpha, float)
+    if receivers.ndim != 2 or receivers.shape[1] != 3 or not len(receivers):
+        raise ValueError("receivers must be a nonempty (D,3) array")
+    if looks.shape != receivers.shape:
+        raise ValueError("look_directions must match receivers")
+    if not np.allclose(np.linalg.norm(looks, axis=1), 1.0, rtol=0, atol=UNIT_TOLERANCE):
+        raise ValueError("look_directions must be unit vectors")
+    if not isinstance(cell_chunk, (int, np.integer)) or cell_chunk < 1:
+        raise ValueError("cell_chunk must be a positive integer")
+    table_omega = np.asarray(cache.grid.omega_per_ns, float)
+    if frequency_indices is None:
+        indices = np.arange(len(table_omega))
+    else:
+        indices = np.asarray(frequency_indices)
+        if indices.ndim != 1 or not len(indices) or indices.dtype.kind not in "iu":
+            raise ValueError("frequency_indices must be a nonempty integer vector")
+    if len(indices) != len(omega) or not np.array_equal(table_omega[indices], omega):
+        raise ValueError("source and kernel frequency grids differ")
+    if len(alpha) < cache.acceptance_degree + 1:
+        raise ValueError("alpha must cover the acceptance degree of the cache")
+    if source.degree < cache.degree:
+        raise ValueError("the source carries fewer degrees than the cache")
+    if np.asarray(source.channels).shape[2] != len(omega):
+        raise ValueError("source and kernel frequency grids differ")
+    return ResponseInputs(receivers_m=receivers, look_directions=looks, alpha=alpha,
+                          omega_per_ns=omega, frequency_indices=indices)
+
+
+def om_pair_weights(coefficients: np.ndarray, harmonics: np.ndarray, alpha_pair: np.ndarray, *,
+                    table: CouplingTable) -> np.ndarray:
+    r"""The OM factor of equation :math:`(*)`, :math:`\alpha_\lambda\, t_{\ell\lambda|\mu|}\, Y_{\lambda\mu}(\hat n)`, per signed :math:`\mu`.
+
+    The table holds :math:`|\mu|` only; both signs of :math:`\mu` share
+    :math:`t_{\ell\lambda|\mu|}` and differ in :math:`Y_{\lambda\mu}`.
+    :math:`Y_{\lambda\mu}` is the column :math:`\lambda^2 + \lambda + \mu` of
+    :func:`lighthit.axial_source.real_spherical_harmonics`; the output column of
+    :math:`\mu` is :math:`\mu + L_A`.
+
+    Parameters
+    ----------
+    coefficients : (W, N, L_s + 1, P, 2) complex array
+        The table at the :math:`N` radii.
+    harmonics : (N, (L_A + 1)^2) array
+        :math:`Y_{\lambda\mu}(\hat n)` of the OM axis in the frame of
+        :math:`\hat r`, of every pair.
+    alpha_pair : (P,) array
+        :math:`\alpha_\lambda` of the :math:`\lambda` of every pair, sr.
+    table : CouplingTable
+
+    Returns
+    -------
+    (W, N, L_s + 1, 2 L_A + 1, 2) complex array
+        Weight of the channel :math:`S_{\ell\mu}` for :math:`-L_A \le \mu \le L_A`.
+
+    Example
+    -------
+    With :math:`L_A = 0` the weight is :math:`\alpha_0\, t\, Y_{00}`:
+
+    >>> table = CouplingTable.build(0, 0)
+    >>> weight = om_pair_weights(np.full((1, 1, 1, 1, 2), 2.0 + 0j), np.full((1, 1), 0.5),
+    ...                          np.array([3.0]), table=table)
+    >>> weight.shape, float(weight[0, 0, 0, 0, 0].real)
+    ((1, 1, 1, 1, 2), 3.0)
+    """
+    L_A = table.acceptance_degree
+    weight = np.zeros(coefficients.shape[:3] + (2 * L_A + 1, len(MOMENT_ORDERS)), complex)
+    for p, (lam, mu) in enumerate(zip(table.pair_lambda, table.pair_mu)):
+        for sign in ((0,) if mu == 0 else (+1, -1)):
+            column = sign * mu + L_A
+            factor = alpha_pair[p] * harmonics[:, lam * lam + lam + sign * mu]
+            weight[:, :, :, column, :] += (coefficients[:, :, :, p, :]
+                                           * factor[None, :, None, None])
+    return weight
+
 
 def dense_source_channels(source: "AxialSource", degree: int, max_m: int) -> np.ndarray:
     r"""Source channels :math:`S_{\ell m}(\omega)` as a dense block, :math:`\ell \le` ``degree``, :math:`|m| \le` ``max_m``.
@@ -1388,7 +1894,7 @@ def directional_response(cache: DirectionalCache, source: "AxialSource", receive
                          look_directions: ArrayLike, alpha: ArrayLike, *,
                          source_omega_per_ns: ArrayLike,
                          frequency_indices: ArrayLike | None = None,
-                         pair_chunk: int = 64) -> np.ndarray:
+                         cell_chunk: int = 64) -> np.ndarray:
     r"""Light counted by directional OMs from a source, by equation :math:`(*)` in numpy (step 7).
 
     For every OM and every source cell: :math:`\mathbf r` in the source
@@ -1418,8 +1924,11 @@ def directional_response(cache: DirectionalCache, source: "AxialSource", receive
         ``frequency_indices``.
     frequency_indices : (W,) int array, optional
         Frequencies of the table used; all by default.
-    pair_chunk : int
-        Cells per block; changes only the order of the sums.
+    cell_chunk : int
+        Cells per block of the loop over cells; it bounds the memory of the
+        weights (:func:`om_pair_weights`) to ``W * cell_chunk * (L_s + 1) *
+        (2 L_A + 1) * 2`` complex numbers and changes only the order of the
+        sums. The default 64 is a convention, not a measured optimum.
 
     Returns
     -------
@@ -1455,52 +1964,28 @@ def directional_response(cache: DirectionalCache, source: "AxialSource", receive
     >>> bool(np.allclose(response[0, 0], cache.coefficients_at([5.0])[0, 0, 0, 0], rtol=1e-12))
     True
     """
-    omega = np.asarray(source_omega_per_ns, float)
-    receivers = np.atleast_2d(np.asarray(receivers_m, float))
-    looks = np.atleast_2d(np.asarray(look_directions, float))
-    alpha = np.asarray(alpha, float)
-    if receivers.ndim != 2 or receivers.shape[1] != 3 or not len(receivers):
-        raise ValueError("receivers must be a nonempty (D,3) array")
-    if looks.shape != receivers.shape:
-        raise ValueError("look_directions must match receivers")
-    if not np.allclose(np.linalg.norm(looks, axis=1), 1.0, rtol=0, atol=UNIT_TOLERANCE):
-        raise ValueError("look_directions must be unit vectors")
-    if not isinstance(pair_chunk, (int, np.integer)) or pair_chunk < 1:
-        raise ValueError("pair_chunk must be a positive integer")
-    table_omega = np.asarray(cache.grid.omega_per_ns, float)
-    if frequency_indices is None:
-        indices = np.arange(len(table_omega))
-    else:
-        indices = np.asarray(frequency_indices)
-        if indices.ndim != 1 or not len(indices) or indices.dtype.kind not in "iu":
-            raise ValueError("frequency_indices must be a nonempty integer vector")
-    if len(indices) != len(omega) or not np.array_equal(table_omega[indices], omega):
-        raise ValueError("source and kernel frequency grids differ")
+    inputs = check_response_inputs(
+        cache, source, receivers_m=receivers_m, look_directions=look_directions, alpha=alpha,
+        source_omega_per_ns=source_omega_per_ns, frequency_indices=frequency_indices,
+        cell_chunk=cell_chunk)
     table = cache.table
     L_A = table.acceptance_degree
-    if len(alpha) < L_A + 1:
-        raise ValueError("alpha must cover the acceptance degree of the cache")
-    if source.degree < cache.degree:
-        raise ValueError("the source carries fewer degrees than the cache")
     degree = cache.degree
     max_m = min(int(source.azimuthal_degree), degree)
-    points = np.asarray(source.points_m(), float)
-    if np.asarray(source.channels).shape[2] != len(omega):
-        raise ValueError("source and kernel frequency grids differ")
 
     # cells, OMs and axes in the source frame
     dense = dense_source_channels(source, degree, max_m)
     frame = source.frame
     centre = np.asarray(frame.centre_m, float)
-    local_points = frame.rotate(points - centre)
-    local_receivers = frame.rotate(receivers - centre)
-    local_looks = frame.rotate(looks)
-    alpha_pair = alpha[table.pair_lambda]
+    local_points = frame.rotate(np.asarray(source.points_m(), float) - centre)
+    local_receivers = frame.rotate(inputs.receivers_m - centre)
+    local_looks = frame.rotate(inputs.look_directions)
+    alpha_pair = inputs.alpha[table.pair_lambda]
     cells = len(local_points)
-    total = np.zeros((len(omega), len(receivers), len(MOMENT_ORDERS)), complex)
-    for index in range(len(receivers)):
-        for low in range(0, cells, pair_chunk):
-            chunk = slice(low, min(low + pair_chunk, cells))
+    total = np.zeros((len(inputs.omega_per_ns), len(local_receivers), len(MOMENT_ORDERS)), complex)
+    for index in range(len(local_receivers)):
+        for low in range(0, cells, cell_chunk):
+            chunk = slice(low, min(low + cell_chunk, cells))
             # r of every pair; the source channels turned into the frame of r-hat
             vectors = local_receivers[index][None, :] - local_points[chunk]
             radius, cosine, phi = pair_frame(vectors)
@@ -1511,16 +1996,9 @@ def directional_response(cache: DirectionalCache, source: "AxialSource", receive
                 np.broadcast_to(local_looks[index], vectors.shape), cosine, phi)
             harmonics = real_spherical_harmonics(L_A, axis_local)
             # alpha_lam t_(l lam |mu|)(r) Y_(lam mu)(n-hat), summed over lam
-            coefficients = cache.coefficients_at(radius)[indices]
-            weight = np.zeros((len(omega), len(radius), degree + 1, 2 * L_A + 1,
-                               len(MOMENT_ORDERS)), complex)
-            for p, (lam, mu) in enumerate(zip(table.pair_lambda, table.pair_mu)):
-                for sign in ((0,) if mu == 0 else (+1, -1)):
-                    column = sign * mu + L_A
-                    factor = alpha_pair[p] * harmonics[:, lam * lam + lam + sign * mu]
-                    weight[:, :, :, column, :] += (coefficients[:, :, :, p, :]
-                                                   * factor[None, :, None, None])
+            coefficients = cache.coefficients_at(radius)[inputs.frequency_indices]
+            weight = om_pair_weights(coefficients, harmonics, alpha_pair, table=table)
             # equation (*): the sum over l and mu with the rotated channels
             total[:, index] += np.einsum("wplno,plnw->wo", weight, rotated, optimize=True)
-    carrier = np.exp(1j * omega * source.reference_ns)
+    carrier = np.exp(1j * inputs.omega_per_ns * source.reference_ns)
     return total * carrier[:, None, None]
