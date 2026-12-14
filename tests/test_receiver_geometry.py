@@ -183,7 +183,7 @@ def test_numpy_and_compiled_tail_bounds_agree_and_a_hit_has_none():
     from lighthit.receiver_geometry import tail_bound
     R, g = .216, .7
     miss = tail_bound(r_m=3., theta=1., R=R, g=g, scattering_per_m=.02, extinction_per_m=.1, path_end_m=40.)
-    compiled = unit_tail_bound(weight=1., g=g, R=R, scattering=.02, extinction=.1, path_end=40.)
+    compiled = unit_tail_bound(weight=1., g=g, R=R, scattering_per_m=.02, extinction_per_m=.1, path_end_m=40.)
     assert miss == pytest.approx(compiled, rel=1e-14)
     # the bound is mu_s 2 pi p_max exp(-mu_t R S_end) / R with p_max = (1 + g) / (4 pi (1 - g)^2)
     p_max = (1 + g) / (4 * np.pi * (1 - g) ** 2)
