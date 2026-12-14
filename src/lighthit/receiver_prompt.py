@@ -7,6 +7,9 @@ grouped per OM (:meth:`lighthit.receiver_first_atlas.FirstEntryAtlas.pencil_grou
 and read from the order-1 tables of the glass bundle. Most OMs of an event
 see too little light to pass the threshold; a cheap charge-only screening
 on coarse pencils picks the OMs that need the fine pass with its time bins.
+On the Geant4 electrons of 10 and 100 GeV of ``scripts/prompt_screen.py``
+the screening leaves the smallest ratio :math:`\xi` = 0.91 and misses no OM
+above the threshold (``docs/prompt.md``, "Screen").
 The tables depend on the spectrum: the full spectrum of the kernel reads
 the adaptive atlas (:mod:`lighthit.receiver_first_adaptive`), one band of
 it the band tables (:mod:`lighthit.receiver_first_spectral`), any other
@@ -27,7 +30,10 @@ symbol                     name in the code                     unit
 :math:`A`                  ``areas``, collection area           m\ :sup:`2`
 :math:`Q`                  full-spectrum order 1 of the OM in   pe
                            the last event
-:math:`B`                  wavelengths of the kernel            1
+:math:`B`                  wavelength nodes of the kernel, each 1
+                           one band
+:math:`\delta_{abs}`       ``absolute_time_budget``, the        pe/m\ :sup:`2`
+                           band share of the bin error
 :math:`\xi`                smallest :math:`\tilde q_1/q_1` of   1
                            the fine OMs
 :math:`\epsilon`           ``tolerance_pe`` of                  pe
@@ -48,7 +54,12 @@ Method
 3. **Fine pass** (:meth:`FirstEntryPrompt.evaluate`): the fine pencils,
    optionally with a coarser parent hierarchy, grouped with the full
    settings and read with time bins; the time budget of a band is
-   :math:`\epsilon_{band}\,|q| + 10^{-3}|Q|/(B A)`
+   :math:`\epsilon_{band}\,|q| + \delta_{abs}` with
+
+   .. math::
+       \delta_{abs} = \frac{10^{-3}\,|Q|}{B\,A}
+       \quad\text{(:func:`band_time_budget`)},
+
    (:data:`lighthit.receiver_first_spectral.BAND_RELATIVE_TOLERANCE`,
    :data:`COMMON_CHARGE_BUDGET`).
 4. **Check of the screening** (:func:`check_screen`): if the smallest
@@ -60,10 +71,32 @@ Method
 
 The OMs left at the screening keep :math:`\tilde q_1` and no bins
 (``order1_level`` 1); the fine ones have level 2.
+
+Approximations
+--------------
+Step 4 assumes that an OM left at the screening has a ratio
+:math:`\tilde q_1/q_1` no smaller than the smallest ratio :math:`\xi`
+measured on the fine OMs. The check is a bound on the OMs computed fine,
+not a proof for the others.
+
+State between calls
+-------------------
+The band budget :math:`\delta_{abs}` uses :math:`Q`, the full-spectrum
+charge of each OM kept on the kernel by the last call that computed the
+full spectrum (:func:`full_spectrum_charge_memory`). The bins of a band
+therefore depend on the events the kernel computed before, and the
+budget is 0 for an OM without a full-spectrum charge. Callers that need
+the same bins for the same event set the memory to zero first
+(``kernel._first_entry_common_charge``).
+
+See ``docs/order1-tables.md`` for the tables and ``docs/prompt.md`` for the
+route.
 """
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
+from functools import partial
 from inspect import signature
 from pathlib import Path
 from time import perf_counter
@@ -71,6 +104,7 @@ from typing import TYPE_CHECKING, Callable
 
 import numpy as np
 
+from .prompt_pencils import compress, compress_screen
 from .receiver import SphereSurface
 from .receiver_segment import FULL_LEVEL, PHASE_FUNCTION_TOLERANCE, Order1Result
 
@@ -85,34 +119,181 @@ if TYPE_CHECKING:
 #: depend on the emission time, so one step longer than any clock is
 #: enough. A cell is :math:`\lfloor\tau/\Delta\rfloor`: with
 #: :math:`\Delta = 10^{300}` a clock :math:`\tau < 0` before the origin of
-#: the OM falls in cell :math:`-1` and :math:`\tau \ge 0` in cell 0. With
-#: :math:`\Delta =` ``math.inf``, :math:`\tau/\Delta` is :math:`-0.0` for
-#: :math:`\tau < 0`, :math:`\lfloor -0.0\rfloor = -0.0` counts as cell 0, and
-#: the two cells merge: the groups, and so the screened charges, change.
-#: The value is kept so that the screening stays as it was.
+#: the OM falls in cell :math:`-1` and :math:`\tau \ge 0` in cell 0, so the
+#: screening groups in two emission-time cells, before and after the clock
+#: origin. With :math:`\Delta =` ``math.inf``, :math:`\tau/\Delta` is
+#: :math:`-0.0` for :math:`\tau < 0`, :math:`\lfloor -0.0\rfloor = -0.0`
+#: counts as cell 0, and the two cells merge: the groups, and so the
+#: screened charges, change. The screened charges are those of the
+#: two-cell grouping.
 CHARGE_ONLY_CLOCK_STEP_NS = 1e300
 
 #: Relative width of the angle cells of the screening, against
 #: ``merge_theta_ratio`` = 0.08 of the fine pass: a coarser grouping only for
-#: the selection, guarded by step 4.
+#: the selection, guarded by step 4. Measured with
+#: ``python scripts/prompt_screen.py`` (``docs/prompt.md``, "Screen"): on
+#: Geant4 electrons of 10 and 100 GeV the ratio 0.3 selects the same OMs
+#: as 0.08, with :math:`\xi` = 0.91 for 0.92-0.93, and misses no OM above
+#: the threshold.
 SCREEN_THETA_RATIO = .3
 
 #: Budget of the bin L1 error of the full spectrum, relative to the charge;
 #: :math:`1/\sqrt N = 0.002` for :math:`N = 2.5\cdot 10^5` pe, so it is below
-#: the Poisson error of every OM with fewer photoelectrons.
+#: the Poisson error of every OM with fewer photoelectrons. The size
+#: :math:`N` is chosen by hand, not measured.
 COMMON_RELATIVE_TOLERANCE = .002
 
 #: Share of the full-spectrum charge :math:`Q` added to the budget of every
 #: band, divided among the :math:`B` bands: the bands together get at most
 #: :math:`10^{-3} Q` more, half of :data:`COMMON_RELATIVE_TOLERANCE`.
 #: Chosen by hand. :math:`Q` is the last full-spectrum charge of the OM on
-#: this kernel (``kernel._first_entry_common_charge``): the budget of a band
+#: this kernel (:func:`full_spectrum_charge_memory`): the budget of a band
 #: depends on what the kernel computed before, and is 0 when it computed no
-#: full spectrum for that OM.
+#: full spectrum for that OM. "Common" in the names of this module is the
+#: full spectrum, common to all bands.
 COMMON_CHARGE_BUDGET = .001
+
+#: Largest ``| |look| - 1 |`` of the unit looks of the OMs that the screening
+#: accepts. A look is a unit vector in float64 (an error of a few
+#: :math:`10^{-16}`); :math:`10^{-12}` is a margin of about
+#: :math:`5\cdot10^{3}` epsilons, chosen by hand.
+UNIT_LOOK_TOLERANCE = 1e-12
+
+#: Start of the message of the error that the radial rule of the screening
+#: raises when it is ill-conditioned (:func:`lighthit._receiver_screening.screen_batch`);
+#: :meth:`FirstEntryPrompt.screen` then returns None.
+ILL_CONDITIONED_RULE_MESSAGE = 'finite radial quadrature'
 
 #: Screening level in ``order1_level``.
 SCREEN_LEVEL = 1
+
+
+def covariance_tolerance(smoothing_factor: float) -> float:
+    r"""The tolerance :math:`1/s^2` of the width cubature of the groups.
+
+    A group is wide when its angular covariance :math:`C` exceeds
+    :math:`s^{-2}(\theta^2 + (R/r)^2)`, with :math:`\theta` its angle to the
+    OM look, :math:`R` the radius of the glass and :math:`r` the distance
+    (:func:`lighthit._receiver_first_groups.pencil_groups`); the smoothing
+    factor :math:`s` is the number of spreads a pencil must be away from
+    the cone to count as outside it.
+
+    Parameters
+    ----------
+    smoothing_factor : float
+        :math:`s`, ``PromptConfig.smoothing_factor``.
+
+    Returns
+    -------
+    float
+
+    Example
+    -------
+    The default :math:`s = 6` gives :math:`1/36`:
+
+    >>> covariance_tolerance(6.0) == 1 / 36
+    True
+    """
+    return 1 / float(smoothing_factor) ** 2
+
+
+def band_time_budget(full_spectrum_charge_pe: float, wavelength_count: int, area_m2: float) -> float:
+    r"""The absolute time budget of a band, per unit area (step 3).
+
+    .. math::
+        \delta_{abs} = \frac{10^{-3}\,|Q|}{B\,A},
+
+    with :data:`COMMON_CHARGE_BUDGET` for :math:`10^{-3}`. It is 0 for
+    :math:`A = 0` (an OM without area has no charge to bin) and for
+    :math:`Q = 0` (no full-spectrum charge of the OM on the kernel yet).
+
+    Parameters
+    ----------
+    full_spectrum_charge_pe : float
+        :math:`Q`, pe.
+    wavelength_count : int
+        :math:`B`.
+    area_m2 : float
+        :math:`A`, m\ :sup:`2`.
+
+    Returns
+    -------
+    float
+        :math:`\delta_{abs}`, pe/m\ :sup:`2`.
+
+    Example
+    -------
+    :math:`Q = 100` pe over :math:`B = 32` bands and :math:`A = 0.5` m\ :sup:`2`:
+    :math:`10^{-3}\cdot 100/(32 \cdot 0.5) = 0.00625`:
+
+    >>> band_time_budget(100.0, 32, 0.5)
+    0.00625
+    >>> band_time_budget(100.0, 32, 0.0), band_time_budget(0.0, 32, 0.5)
+    (0.0, 0.0)
+    """
+    if not area_m2 > 0:
+        return 0.
+    return COMMON_CHARGE_BUDGET * abs(full_spectrum_charge_pe) / wavelength_count / area_m2
+
+
+def full_spectrum_charge_memory(kernel: TransportKernel, om_count: int) -> np.ndarray:
+    r"""The charge :math:`Q` of the last full-spectrum order 1 of every OM, kept on the kernel.
+
+    The array lives in ``kernel._first_entry_common_charge`` (set by
+    :func:`lighthit.prompt.transport_prompt`, the muon secondary route and
+    the benchmark scripts); it is created, zero, when the kernel has none
+    or one of another length.
+
+    Parameters
+    ----------
+    kernel : lighthit.transport.TransportKernel
+    om_count : int
+        The number of OMs, N.
+
+    Returns
+    -------
+    (N,) array
+        :math:`Q`, pe; it is updated in place by :func:`grouped_order1`.
+
+    Example
+    -------
+    >>> from types import SimpleNamespace
+    >>> kernel = SimpleNamespace()
+    >>> memory = full_spectrum_charge_memory(kernel, 3)
+    >>> memory[1] = 5.0
+    >>> float(full_spectrum_charge_memory(kernel, 3)[1]), len(full_spectrum_charge_memory(kernel, 4))
+    (5.0, 4)
+    """
+    memory = getattr(kernel, '_first_entry_common_charge', None)
+    if memory is None or len(memory) != om_count:
+        memory = np.zeros(om_count)
+        kernel._first_entry_common_charge = memory
+    return memory
+
+
+def check_receivers(positions: np.ndarray, looks: np.ndarray, origins: np.ndarray, polynomial: np.ndarray) -> None:
+    """Raise ``ValueError`` unless the OM geometry is finite and the looks are unit vectors.
+
+    Parameters
+    ----------
+    positions, looks : (N, 3) arrays
+        OM centres (m) and looks.
+    origins : (N,) array
+        Clock origins, ns.
+    polynomial : (4,) array
+        Cubic acceptance.
+
+    Example
+    -------
+    >>> check_receivers(np.zeros((1, 3)), np.array([[0.0, 0.0, 1.0]]), np.zeros(1), np.ones(4))
+    >>> check_receivers(np.zeros((1, 3)), np.array([[0.0, 0.0, 2.0]]), np.zeros(1), np.ones(4))
+    Traceback (most recent call last):
+    ValueError: finite receiver geometry and unit propagation looks required
+    """
+    finite = all(np.isfinite(values).all() for values in (positions, looks, origins, polynomial))
+    unit_looks = np.allclose(np.linalg.norm(looks, axis=1), 1., rtol=0, atol=UNIT_LOOK_TOLERANCE)
+    if not (finite and unit_looks):
+        raise ValueError('finite receiver geometry and unit propagation looks required')
 
 
 @dataclass(frozen=True)
@@ -144,7 +325,11 @@ class OMOrder1:
     bins : (E - 1,) array
         Time bins, pe; empty for the screening.
     metadata : dict
-        Numerics of the groups and the lookup.
+        Numerics of the groups and the lookup: ``groups``,
+        ``covariance_samples`` (screening) or the counts of the fine
+        grouping, ``group_seconds`` and ``lookup_seconds`` (s), and for the
+        spectra the bound ``bin_l1_bound_pe`` of the bin error and its
+        budget ``bin_l1_budget_pe``, pe.
     """
     index: int
     charge: float
@@ -163,7 +348,8 @@ class OMResponse:
     bins : (E - 1,) array
         Charge per time bin per unit area.
     metadata : dict
-        Counts of groups and pencils, timings and the time-budget record.
+        Counts of groups and pencils, timings (``group_seconds``,
+        ``lookup_seconds``, s) and the time-budget record.
     """
     charge: float
     bins: np.ndarray
@@ -179,7 +365,7 @@ class FirstEntryPrompt:
         The bundle.
     surface : SphereSurface
         The glass.
-    fine : FirstEntryAtlas
+    reference_atlas : FirstEntryAtlas
         ``q1-reference``, the full-spectrum atlas.
     adaptive : AdaptiveFirstEntry
         ``q1-adaptive``.
@@ -200,9 +386,24 @@ class FirstEntryPrompt:
         kernel : lighthit.transport.TransportKernel
             Kernel with a glass bundle.
 
+        Raises
+        ------
+        FileNotFoundError
+            Without ``first_entry_tables``.
+        ValueError
+            If the tables belong to another receiver geometry or phase function.
+
         Example
         -------
-        ``tests/test_receiver_prompt.py`` builds a small bundle and loads it.
+        The example kernel carries a small bundle; its distance range is the
+        overlap of the radii of the tables:
+
+        >>> from lighthit.examples.glass_tables import example_glass_kernel
+        >>> backend = FirstEntryPrompt(example_glass_kernel([[3.0, 0.0, 0.0]]))
+        >>> round(float(backend.surface.radius_m), 4), backend.spectral is not None
+        (0.2159, True)
+        >>> bool(backend.radius_range[0] < backend.radius_range[1])
+        True
         """
         from .prompt import spectral_tables
         from .receiver_first_adaptive import AdaptiveFirstEntry
@@ -213,24 +414,134 @@ class FirstEntryPrompt:
             raise FileNotFoundError('first-entry Q1 needs a prepared first_entry_tables directory')
         self.directory = Path(directory)
         self.surface = SphereSurface(kernel.receiver_contract()['radius_m'])
-        self.fine = FirstEntryAtlas.load(self.directory / 'q1-reference')
-        self.fine.validate(tables=spectral_tables(kernel), surface=self.surface, g=kernel.medium.g)
-        self.adaptive = AdaptiveFirstEntry.load(self.directory / 'q1-adaptive', fine=self.fine)
+        self.reference_atlas = FirstEntryAtlas.load(self.directory / 'q1-reference')
+        self.reference_atlas.validate(tables=spectral_tables(kernel), surface=self.surface, g=kernel.medium.g)
+        self.adaptive = AdaptiveFirstEntry.load(self.directory / 'q1-adaptive', fine=self.reference_atlas)
         self.geometry = ReceiverGeometry.load(self.directory / 'geometry')
-        self.spectral = None
-        if (self.directory / 'q1-bands/manifest.json').exists():
-            from .receiver_first_spectral import SpectralFirstEntry
-            self.spectral = SpectralFirstEntry.load(self.directory / 'q1-bands')
-            if self.spectral.radius_m != self.fine.radius_m or self.spectral.g != self.fine.g:
-                raise ValueError('spectral Q1 tables belong to another receiver geometry')
-            self.spectral.check_geometry(self.geometry)
+        self.spectral = self.load_band_tables()
         if not np.isclose(self.geometry.g, kernel.medium.g, rtol=0, atol=PHASE_FUNCTION_TOLERANCE):
             raise ValueError('geometry CDF belongs to another phase function')
-        R = float(self.fine.radius_m)
-        ranges = [self.fine.radii_m, self.adaptive.coarse.radii_m, np.asarray(self.geometry.radii_unit, float) * R]
+        self.radius_range = self.common_radius_range()
+
+    def load_band_tables(self):
+        """The band tables ``q1-bands`` of the bundle, checked against the atlas and the geometry; None without them."""
+        if not (self.directory / 'q1-bands/manifest.json').exists():
+            return None
+        from .receiver_first_spectral import SpectralFirstEntry
+        spectral = SpectralFirstEntry.load(self.directory / 'q1-bands')
+        if spectral.radius_m != self.reference_atlas.radius_m or spectral.g != self.reference_atlas.g:
+            raise ValueError('spectral Q1 tables belong to another receiver geometry')
+        spectral.check_geometry(self.geometry)
+        return spectral
+
+    def common_radius_range(self) -> tuple[float, float]:
+        """The distances :math:`r` (m) that every table covers: the largest minimum and the smallest maximum."""
+        glass_radius_m = float(self.reference_atlas.radius_m)
+        radii_m = [self.reference_atlas.radii_m, self.adaptive.coarse.radii_m,
+                   np.asarray(self.geometry.radii_unit, float) * glass_radius_m]
         if self.spectral is not None:
-            ranges.append(self.spectral.radii_m)
-        self.radius_range = (max(float(r[0]) for r in ranges), min(float(r[-1]) for r in ranges))
+            radii_m.append(self.spectral.radii_m)
+        return (max(float(r[0]) for r in radii_m), min(float(r[-1]) for r in radii_m))
+
+    def reads_full_spectrum(self, tables: dict) -> bool:
+        """Whether ``tables`` are the full spectrum of the kernel, that the reference atlas holds.
+
+        Example
+        -------
+        >>> from lighthit.examples.glass_tables import example_glass_kernel
+        >>> from lighthit.prompt import spectral_tables
+        >>> kernel = example_glass_kernel([[3.0, 0.0, 0.0]])
+        >>> FirstEntryPrompt(kernel).reads_full_spectrum(spectral_tables(kernel))
+        True
+        """
+        from ._portable import same_values
+        return all(same_values(tables[key], self.reference_atlas.tables[key]) for key in self.reference_atlas.tables)
+
+    def screening_source_arguments(self, pencils: dict, polynomial: np.ndarray, config: PromptConfig) -> tuple:
+        """The arguments of the grouping kernel for the coarse pencils ``pencils``, in its order.
+
+        The keyword names of the dict below are the parameters of
+        :func:`lighthit._receiver_first_groups.pencil_groups` after receiver,
+        look and origin; Numba takes them by position, so they are ordered
+        by its signature. A renamed parameter there raises ``KeyError`` here.
+
+        Parameters
+        ----------
+        pencils : dict
+            Screening pencils with ``_first_entry_shape``.
+        polynomial : (4,) array
+            Cubic acceptance, padded to four coefficients.
+        config : lighthit.prompt.PromptConfig
+            ``merge_theta_min``, ``merge_log_r``, ``smoothing_factor``.
+
+        Returns
+        -------
+        tuple
+        """
+        from . import _receiver_first_groups
+        from ._receiver_screening import GAUSS_ETA, GAUSS_WEIGHTS, inverse_angle_rule
+        from .receiver_first_atlas import theta_cells
+        rule = inverse_angle_rule(eta=GAUSS_ETA, weight=GAUSS_WEIGHTS)
+        cells = theta_cells(float(config.merge_theta_min), SCREEN_THETA_RATIO)
+        source = dict(
+            position=pencils['position'], direction=pencils['direction'], w0=pencils['w0'], w2=pencils['w2'],
+            clocks=pencils['time'], major=pencils['major'], var_major=pencils['var_major'],
+            var_minor=pencils['var_minor'], shape=pencils['_first_entry_shape'], polynomial=polynomial,
+            R=self.reference_atlas.radius_m, radial_log_step=float(config.merge_log_r),
+            clock_step=CHARGE_ONLY_CLOCK_STEP_NS, theta_min=float(config.merge_theta_min),
+            theta_ratio=SCREEN_THETA_RATIO, speed_ref=float(np.max(self.reference_atlas.tables['speed'])),
+            gauss_x=rule.tangent, gauss_w=rule.weighted_sec2,
+            covariance_tolerance=covariance_tolerance(config.smoothing_factor), selected=None, radial_only=True,
+            hierarchy_parent=pencils.get('hierarchy_parent'), next_node=pencils.get('next_node'),
+            hierarchy_smoothing=float(config.smoothing_factor), theta_thresholds=cells.thresholds,
+            theta_lut=cells.lut, theta_first=cells.first, geometry_ids=None, geometry_count=0,
+            hierarchy_time_var=None, hierarchy_time_var_max=0., r_min=self.radius_range[0],
+            r_max=self.radius_range[1])
+        names = list(signature(_receiver_first_groups.pencil_groups.py_func).parameters)[3:]
+        return tuple(source[name] for name in names)
+
+    def full_spectrum_lookup(self) -> tuple:
+        """The charge-only kernel and its table arguments for the full spectrum (the coarse adaptive atlas).
+
+        Returns
+        -------
+        evaluate, lookup : callable, tuple
+            ``charge_groups`` and its arguments: ``log_radii_m``, ``radius_m``
+            (of the glass), ``g``, ``mu_t``, ``mu_s``, ``s0w``, ``s2w``,
+            the largest ``speed``, ``hit_charge``, ``miss_charge``.
+        """
+        from ._receiver_first_lookup import charge_groups
+        atlas = self.adaptive.coarse
+        optics = atlas.tables
+        lookup = (np.log(atlas.radii_m), atlas.radius_m, atlas.g, optics['mut'], optics['mus'], optics['s0w'],
+                  optics['s2w'], float(np.max(optics['speed'])), atlas.hit_charge, atlas.miss_charge)
+        return charge_groups, lookup
+
+    def band_lookup(self, tables: dict, band: int) -> tuple:
+        """The charge-only kernel and its table arguments for one stored band.
+
+        Parameters
+        ----------
+        tables : dict
+            Optics of the band.
+        band : int
+            The stored band.
+
+        Returns
+        -------
+        evaluate, lookup : callable, tuple
+            ``charge_only`` and its arguments: ``radius_m`` (of the glass),
+            ``g``, ``log_radii_m``, ``mu_t``, ``mu_s``, ``speed`` of the band,
+            ``s0w``, ``s2w``, ``hit_charge``, ``miss_charge`` of the band.
+        """
+        from ._receiver_band_first import charge_only
+        from .receiver_first_rows import optical_tables
+        bands = self.spectral
+        optics = optical_tables(tables)
+        lookup = (bands.radius_m, bands.g, np.log(bands.radii_m), float(bands.tables['mut'][band]),
+                  float(bands.tables['mus'][band]), float(bands.tables['speed'][band]), float(optics['s0w'][0]),
+                  float(optics['s2w'][0]), bands.hit_charge[band], bands.miss_charge[band])
+        return charge_only, lookup
 
     def screen(self, pencils: dict, positions: np.ndarray, looks: np.ndarray, origins: np.ndarray,
                targets: np.ndarray, polynomial: np.ndarray, config: PromptConfig, tables: dict) -> ScreenCharges | None:
@@ -265,56 +576,32 @@ class FirstEntryPrompt:
 
         Example
         -------
-        ``tests/test_receiver_prompt.py`` compares it with :meth:`evaluate`.
+        ``tests/test_receiver_prompt.py`` compares it with :meth:`evaluate`;
+        without targets the answer is empty:
+
+        >>> from lighthit.examples.glass_tables import example_glass_kernel
+        >>> from lighthit.prompt import PromptConfig, spectral_tables
+        >>> kernel = example_glass_kernel([[3.0, 0.0, 0.0]])
+        >>> backend = FirstEntryPrompt(kernel)
+        >>> pencils = dict.fromkeys(["position", "direction", "w0", "w2", "time", "major", "var_major",
+        ...                          "var_minor", "_first_entry_shape"], np.zeros((0, 3)))
+        >>> screened = backend.screen(pencils, np.zeros((1, 3)), np.array([[0.0, 0.0, 1.0]]), np.zeros(1),
+        ...                           np.empty(0, dtype=int), np.array([1.0]), PromptConfig(), spectral_tables(kernel))
+        >>> len(screened.charge)
+        0
         """
-        from concurrent.futures import ThreadPoolExecutor
-        from . import _receiver_first_groups
-        from ._portable import same_values
-        from ._receiver_screening import GAUSS_ETA, GAUSS_WEIGHTS, ScreenCharges, inverse_angle_rule, screen_batch
+        from ._receiver_screening import ScreenCharges, screen_batch
         from .prompt import thread_count
-        from .receiver_first_atlas import theta_cells
-        from .receiver_first_rows import optical_tables
-        common = all(same_values(tables[key], self.fine.tables[key]) for key in self.fine.tables)
-        band = None if self.spectral is None else self.spectral.band(tables)
-        if not common and band is None:
+        full_spectrum = self.reads_full_spectrum(tables)
+        band = None
+        if not full_spectrum and self.spectral is not None:
+            band = self.spectral.band(tables)
+        if not full_spectrum and band is None:
             return None
         polynomial = np.pad(np.asarray(polynomial, float), (0, 4 - len(polynomial)))
-        if (not all(np.isfinite(a).all() for a in (positions, looks, origins, polynomial))
-                or not np.allclose(np.linalg.norm(looks, axis=1), 1., rtol=0, atol=1e-12)):
-            raise ValueError('finite receiver geometry and unit propagation looks required')
-        rule = inverse_angle_rule(eta=GAUSS_ETA, weight=GAUSS_WEIGHTS)
-        cells = theta_cells(float(config.merge_theta_min), SCREEN_THETA_RATIO)
-        source = dict(
-            position=pencils['position'], direction=pencils['direction'], w0=pencils['w0'], w2=pencils['w2'],
-            clocks=pencils['time'], major=pencils['major'], var_major=pencils['var_major'],
-            var_minor=pencils['var_minor'], shape=pencils['_first_entry_shape'], polynomial=polynomial,
-            R=self.fine.radius_m, radial_log_step=float(config.merge_log_r), clock_step=CHARGE_ONLY_CLOCK_STEP_NS,
-            theta_min=float(config.merge_theta_min), theta_ratio=SCREEN_THETA_RATIO,
-            speed_ref=float(np.max(self.fine.tables['speed'])), gauss_x=rule.tangent, gauss_w=rule.weighted_sec2,
-            covariance_tolerance=1 / float(config.smoothing_factor) ** 2, selected=None, radial_only=True,
-            hierarchy_parent=pencils.get('hierarchy_parent'), next_node=pencils.get('next_node'),
-            hierarchy_smoothing=float(config.smoothing_factor), theta_thresholds=cells.thresholds,
-            theta_lut=cells.lut, theta_first=cells.first, geometry_ids=None, geometry_count=0,
-            hierarchy_time_var=None, hierarchy_time_var_max=0., r_min=self.radius_range[0],
-            r_max=self.radius_range[1])
-        # Numba passes the arguments by position, after receiver, look and origin
-        names = list(signature(_receiver_first_groups.pencil_groups.py_func).parameters)[3:]
-        source_arguments = tuple(source[name] for name in names)
-        if common:
-            from ._receiver_first_lookup import charge_groups
-            atlas = self.adaptive.coarse
-            optics = atlas.tables
-            evaluate = charge_groups
-            lookup = (np.log(atlas.radii_m), atlas.radius_m, atlas.g, optics['mut'], optics['mus'], optics['s0w'],
-                      optics['s2w'], float(np.max(optics['speed'])), atlas.hit_charge, atlas.miss_charge)
-        else:
-            from ._receiver_band_first import charge_only
-            bands = self.spectral
-            optics = optical_tables(tables)
-            evaluate = charge_only
-            lookup = (bands.radius_m, bands.g, np.log(bands.radii_m), float(bands.tables['mut'][band]),
-                      float(bands.tables['mus'][band]), float(bands.tables['speed'][band]), float(optics['s0w'][0]),
-                      float(optics['s2w'][0]), bands.hit_charge[band], bands.miss_charge[band])
+        check_receivers(positions, looks, origins, polynomial)
+        source_arguments = self.screening_source_arguments(pencils, polynomial, config)
+        evaluate, lookup = self.full_spectrum_lookup() if full_spectrum else self.band_lookup(tables, band)
 
         def block(ids: np.ndarray) -> ScreenCharges:
             """The screened charges of the OMs ``ids``."""
@@ -333,7 +620,7 @@ class FirstEntryPrompt:
             return ScreenCharges(*(np.concatenate([part[field] for part in parts]) for field in range(3)))
         except ValueError as error:
             # an ill-conditioned radial rule: the caller screens OM by OM
-            if not str(error).startswith('finite radial quadrature'):
+            if not str(error).startswith(ILL_CONDITIONED_RULE_MESSAGE):
                 raise
             return None
 
@@ -351,26 +638,35 @@ class FirstEntryPrompt:
 
         Example
         -------
-        ``tests/test_receiver_prompt.py`` evaluates the three kinds.
+        The full spectrum of the kernel reads the adaptive atlas; no band is
+        prepared for it (``tests/test_receiver_prompt.py`` evaluates the three
+        kinds):
+
+        >>> from lighthit.examples.glass_tables import example_glass_kernel
+        >>> from lighthit.prompt import spectral_tables
+        >>> kernel = example_glass_kernel([[3.0, 0.0, 0.0]])
+        >>> unit = FirstEntryPrompt(kernel).optical_unit(spectral_tables(kernel))
+        >>> unit.common, unit.band
+        (True, None)
         """
-        from ._portable import same_values
         from .receiver_first_rows import optical_tables
         from .receiver_first_spectral import PreparedBand
-        common = all(same_values(tables[key], self.fine.tables[key]) for key in self.fine.tables)
-        band = None if common or self.spectral is None else self.spectral.band(tables)
+        full_spectrum = self.reads_full_spectrum(tables)
+        band = None if full_spectrum or self.spectral is None else self.spectral.band(tables)
         if band is None:
-            return OpticalUnit(common=common, band=None)
-        return OpticalUnit(common=common, band=PreparedBand(band=band, tables=optical_tables(tables)))
+            return OpticalUnit(common=full_spectrum, band=None)
+        return OpticalUnit(common=full_spectrum, band=PreparedBand(band=band, tables=optical_tables(tables)))
 
     def evaluate(self, pencils: dict, receiver: np.ndarray, look: np.ndarray, origin: float, polynomial: np.ndarray,
                  config: PromptConfig, tables: dict, edges: np.ndarray, *, coarse: bool = False,
                  absolute_time_budget: float = 0., unit: OpticalUnit | None = None) -> OMResponse:
-        """Order 1 of one OM: its groups, then the tables of the optics.
+        r"""Order 1 of one OM: its groups, then the tables of the optics.
 
         Parameters
         ----------
         pencils : dict
-            Compressed pencils.
+            Compressed pencils; ``_covariance_tolerance`` (if present)
+            replaces :func:`covariance_tolerance` of the smoothing factor.
         receiver, look : (3,) arrays
             OM centre (m) and unit look.
         origin : float
@@ -386,7 +682,8 @@ class FirstEntryPrompt:
         coarse : bool
             The screening grouping of step 1, radial pencil rules only.
         absolute_time_budget : float
-            :math:`B_{abs}` of a band, per unit area.
+            :math:`\delta_{abs}` of a band, per unit area
+            (:func:`band_time_budget`).
         unit : OpticalUnit, optional
             :meth:`optical_unit` of ``tables``, found once by the caller.
 
@@ -396,14 +693,15 @@ class FirstEntryPrompt:
 
         Example
         -------
-        ``tests/test_receiver_prompt.py`` compares it with the screening.
+        ``tests/test_receiver_prompt.py`` compares it with the screening;
+        :meth:`optical_unit` shows the choice of tables.
         """
         merge = (replace(config, merge_tau_ns=CHARGE_ONLY_CLOCK_STEP_NS, merge_theta_ratio=SCREEN_THETA_RATIO)
                  if coarse else config)
         stage = perf_counter()
-        grouping = self.fine.pencil_groups(
+        grouping = self.reference_atlas.pencil_groups(
             pencils=pencils, receiver=receiver, look=look, polynomial=polynomial, config=merge, origin_ns=origin,
-            covariance_tolerance=pencils.get('_covariance_tolerance', 1 / (float(config.smoothing_factor) ** 2)),
+            covariance_tolerance=pencils.get('_covariance_tolerance', covariance_tolerance(config.smoothing_factor)),
             radial_only=coarse, radius_range=self.radius_range)
         groups = grouping.groups
         metadata = grouping.metadata
@@ -440,7 +738,12 @@ def first_entry_backend(kernel: TransportKernel) -> FirstEntryPrompt:
 
     Example
     -------
-    ``tests/test_receiver_prompt.py`` runs events through it.
+    The second call returns the object of the first:
+
+    >>> from lighthit.examples.glass_tables import example_glass_kernel
+    >>> kernel = example_glass_kernel([[3.0, 0.0, 0.0]])
+    >>> first_entry_backend(kernel) is first_entry_backend(kernel)
+    True
     """
     backend = getattr(kernel, 'first_entry_prompt', None)
     if backend is None:
@@ -620,12 +923,276 @@ def check_screen(*, coarse_pe: np.ndarray, fine_pe: np.ndarray, fine: np.ndarray
     return ScreenCheck(smallest_ratio=smallest, widened=widened)
 
 
+@dataclass(frozen=True)
+class OMGeometry:
+    """The OMs and the optics of one call of :func:`grouped_order1`.
+
+    Attributes
+    ----------
+    positions_m, looks : (N, 3) arrays
+        OM centres (m) and unit looks.
+    areas_m2 : (N,) array
+        Collection areas, m\\ :sup:`2`.
+    origins_ns : (N,) array
+        Clock origins, ns.
+    edges_ns : (E,) array
+        Time edges, ns.
+    polynomial : (<=4,) array
+        Cubic acceptance.
+    tables : dict
+        Optics.
+    config : lighthit.prompt.PromptConfig
+        Grouping and screening settings.
+    """
+    positions_m: np.ndarray
+    looks: np.ndarray
+    areas_m2: np.ndarray
+    origins_ns: np.ndarray
+    edges_ns: np.ndarray
+    polynomial: np.ndarray
+    tables: dict
+    config: PromptConfig
+
+
+@dataclass
+class GroupedTotals:
+    """Order 1 of the OMs gathered over the steps of :func:`grouped_order1`.
+
+    Attributes
+    ----------
+    charge_pe : (N,) array
+        :math:`\\tilde q_1` of the OMs at the screening, :math:`q_1` of the fine ones, pe.
+    bins_pe : (N, E - 1) array
+        Bins of the fine OMs, pe.
+    level : (N,) int8 array
+        ``order1_level``.
+    statistics : dict
+        The numerics of each fine OM, by the index as text.
+    timings : dict
+        Run time of each part, s.
+    groups_total : int
+        The groups of all OMs and passes.
+    """
+    charge_pe: np.ndarray
+    bins_pe: np.ndarray
+    level: np.ndarray
+    statistics: dict
+    timings: dict
+    groups_total: int
+
+    @classmethod
+    def empty(cls, om_count: int, bin_count: int) -> GroupedTotals:
+        """Totals of zero for ``om_count`` OMs and ``bin_count`` time bins.
+
+        Example
+        -------
+        >>> totals = GroupedTotals.empty(3, 4)
+        >>> totals.charge_pe.shape, totals.bins_pe.shape, totals.groups_total
+        ((3,), (3, 4), 0)
+        """
+        return cls(charge_pe=np.zeros(om_count), bins_pe=np.zeros((om_count, bin_count)),
+                   level=np.zeros(om_count, np.int8), statistics={}, timings={}, groups_total=0)
+
+    def store_screen(self, orders: list[OMOrder1]) -> None:
+        """Step 1: store the screened OMs, at the screening level, and add their group times."""
+        for om in orders:
+            self.charge_pe[om.index] = om.charge
+            self.level[om.index] = SCREEN_LEVEL
+            self.groups_total += om.metadata['groups']
+            for key, seconds in (('order1_screen_group_seconds', om.metadata['group_seconds']),
+                                 ('order1_screen_lookup_seconds', om.metadata['lookup_seconds'])):
+                self.timings[key] = self.timings.get(key, 0.) + seconds
+
+    def store_fine(self, orders: list[OMOrder1]) -> None:
+        """Steps 3 and 4: store the fine OMs with their bins, at the fine level."""
+        for om in orders:
+            self.charge_pe[om.index] = om.charge
+            self.bins_pe[om.index] = om.bins
+            self.level[om.index] = FULL_LEVEL
+            self.statistics[str(om.index)] = om.metadata
+            self.groups_total += om.metadata['groups']
+
+
+class GroupedOrder1:
+    """The OMs ``work`` of one call of :func:`grouped_order1`: the order 1 of a set of pencils at chosen OMs.
+
+    Parameters
+    ----------
+    kernel : lighthit.transport.TransportKernel
+        Kernel with a glass bundle.
+    oms : OMGeometry
+        The OMs and the optics.
+    reuse_geometry : bool
+        Share the geometry of pencils with equal positions in the fine pass.
+    coarse_only : bool
+        Only the screening: no optics unit is prepared.
+    """
+
+    def __init__(self, kernel: TransportKernel, oms: OMGeometry, *, reuse_geometry: bool, coarse_only: bool) -> None:
+        self.kernel = kernel
+        self.oms = oms
+        self.reuse_geometry = reuse_geometry
+        self.backend = first_entry_backend(kernel)
+        self.optical_unit = None if coarse_only else self.backend.optical_unit(oms.tables)
+        self.full_spectrum_charge_pe = full_spectrum_charge_memory(kernel, len(oms.positions_m))
+
+    def prepare(self, pencils: dict, *, coarse: bool) -> None:
+        """Add to ``pencils`` what the lookups read: the shape, and the shared geometry of the fine pass."""
+        from ._prompt_numba import pencil_shape
+        if '_first_entry_shape' not in pencils:
+            pencils['_first_entry_shape'] = pencil_shape(pencils['direction'], pencils['major'], pencils['pos_cov'])
+        if self.reuse_geometry and not coarse:
+            from ._receiver_emission_geometry import share_pencil_geometry
+            share_pencil_geometry(pencils)
+
+    def screen(self, pencils: dict, targets: np.ndarray, timings: dict) -> list[OMOrder1]:
+        """Step 1: the screened charge of the OMs ``targets``, times the area.
+
+        The batched screening of :meth:`FirstEntryPrompt.screen`; where it does not
+        apply, the OMs are screened one by one (:meth:`evaluate_oms` with ``coarse``).
+        """
+        self.prepare(pencils, coarse=True)
+        oms = self.oms
+        start = perf_counter()
+        screened = self.backend.screen(pencils=pencils, positions=oms.positions_m, looks=oms.looks,
+                                       origins=oms.origins_ns, targets=targets, polynomial=oms.polynomial,
+                                       config=oms.config, tables=oms.tables)
+        if screened is None:
+            return self.evaluate_oms(pencils, targets, coarse=True)
+        timings['order1_screen_group_lookup_seconds'] = perf_counter() - start
+        return [OMOrder1(index=int(index), charge=screened.charge[j] * oms.areas_m2[index], bins=np.empty(0),
+                         metadata=dict(groups=int(screened.groups[j]), covariance_samples=int(screened.samples[j]),
+                                       group_seconds=0., lookup_seconds=0., batched_screen=True))
+                for j, index in enumerate(targets)]
+
+    def fine(self, pencils: dict, targets: np.ndarray) -> list[OMOrder1]:
+        """Steps 3 and 4: the order 1 of the OMs ``targets`` with time bins, times the area."""
+        self.prepare(pencils, coarse=False)
+        return self.evaluate_oms(pencils, targets, coarse=False)
+
+    def check_pass(self, totals: GroupedTotals, pencils: dict, targets: np.ndarray) -> np.ndarray:
+        """Step 4: the fine pass of the OMs ``targets`` that the check adds; returns their :math:`q_1`, pe."""
+        stage = perf_counter()
+        totals.store_fine(self.fine(pencils, targets))
+        totals.timings['order1_eval_seconds'] += perf_counter() - stage
+        return totals.charge_pe[targets]
+
+    def evaluate_oms(self, pencils: dict, targets: np.ndarray, *, coarse: bool) -> list[OMOrder1]:
+        """Order 1 of the OMs ``targets`` one by one, on threads when there are several."""
+        from .prompt import thread_count
+
+        def one(index: int) -> OMOrder1:
+            return self.evaluate_om(pencils, index, coarse=coarse)
+
+        workers = min(len(targets), thread_count())
+        if workers > 1:
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                return list(pool.map(one, targets))
+        return [one(index) for index in targets]
+
+    def evaluate_om(self, pencils: dict, index: int, *, coarse: bool) -> OMOrder1:
+        """Order 1 of one OM, with the time budget of step 3, times the area.
+
+        A full-spectrum fine charge is kept as :math:`Q` of the OM
+        (:func:`full_spectrum_charge_memory`).
+        """
+        oms = self.oms
+        area_m2 = oms.areas_m2[index]
+        budget = 0. if coarse else band_time_budget(self.full_spectrum_charge_pe[index],
+                                                    len(self.kernel.wavelength.wavelength_nm), area_m2)
+        response = self.backend.evaluate(pencils=pencils, receiver=oms.positions_m[index], look=oms.looks[index],
+                                         origin=float(oms.origins_ns[index]), polynomial=oms.polynomial,
+                                         config=oms.config, tables=oms.tables,
+                                         edges=np.empty(0) if coarse else oms.edges_ns, coarse=coarse,
+                                         absolute_time_budget=budget, unit=self.optical_unit)
+        metadata = response.metadata
+        if not coarse and metadata.get('full_spectrum'):
+            self.full_spectrum_charge_pe[index] = response.charge * area_m2
+        if 'bin_l1_bound' in metadata:
+            metadata['bin_l1_bound_pe'] = metadata['bin_l1_bound'] * area_m2
+            metadata['bin_l1_budget_pe'] = metadata.get('bin_l1_budget', 0.) * area_m2
+        return OMOrder1(index=int(index), charge=response.charge * area_m2,
+                        bins=response.bins * area_m2, metadata=metadata)
+
+
+def fine_pencils(elements: SpectralLightElements, segments: Segments, config: PromptConfig) -> dict:
+    """The compressed pencils of the fine pass (step 3), with the grouping options as private keys.
+
+    With ``fine_parent_pixel_face`` a divisor of ``pixel_face`` and smaller
+    than it, the pencils carry a coarser parent hierarchy
+    (``_hierarchy_smoothing``, ``_hierarchy_time_spread_ns``); a
+    ``fine_covariance_tolerance`` is passed as ``_covariance_tolerance``.
+
+    Parameters
+    ----------
+    elements : lighthit.sources.SpectralLightElements
+    segments : lighthit.prompt.Segments
+        Their segments (the cone cosine).
+    config : lighthit.prompt.PromptConfig
+
+    Returns
+    -------
+    dict
+        :func:`lighthit.prompt_pencils.compress`.
+    """
+    parent_pixel_face = int(config.fine_parent_pixel_face)
+    uses_parent_hierarchy = (parent_pixel_face > 0 and int(config.pixel_face) % parent_pixel_face == 0
+                             and parent_pixel_face < int(config.pixel_face))
+    if uses_parent_hierarchy:
+        pencils = compress(elements, cone_cosine=segments.cone_cosine, config=config,
+                           parent_pixel_face=parent_pixel_face)
+        pencils['_hierarchy_smoothing'] = float(config.fine_parent_smoothing)
+        pencils['_hierarchy_time_spread_ns'] = float(config.fine_parent_time_spread_ns)
+    else:
+        pencils = compress(elements, cone_cosine=segments.cone_cosine, config=config)
+    if config.fine_covariance_tolerance is not None:
+        pencils['_covariance_tolerance'] = float(config.fine_covariance_tolerance)
+    return pencils
+
+
+def order1_metadata(totals: GroupedTotals, *, screen: bool) -> dict:
+    """The metadata of :class:`lighthit.receiver_segment.Order1Result` of :func:`grouped_order1`.
+
+    ``order1_batch_omission`` is zero: this route skips no batch of pencils.
+    ``order1_receiver_reference`` and ``order1_backward_profile`` name the
+    table and the profile it reads: the first entry into the glass, a
+    finite-sphere CDF with the full arrival moments.
+
+    Parameters
+    ----------
+    totals : GroupedTotals
+    screen : bool
+        Whether the screening ran.
+
+    Returns
+    -------
+    dict
+
+    Example
+    -------
+    >>> totals = GroupedTotals.empty(2, 3)
+    >>> totals.level[:] = [2, 1]
+    >>> metadata = order1_metadata(totals, screen=True)
+    >>> metadata['order1_screen'], metadata['order1_groups_total']
+    ({'enabled': True, 'fine_modules': 1, 'coarse_only_modules': 1}, 0)
+    """
+    with_sources_inside_glass = sorted(int(key) for key, numerics in totals.statistics.items()
+                                       if numerics.get('pencils_inside_glass', 0))
+    return dict(timings=totals.timings, order1_level=totals.level,
+                order1_batch_omission=np.zeros((len(totals.level), 2)), order1_groups_total=totals.groups_total,
+                order1_receiver_reference='first-entry', order1_surface_numerics=totals.statistics,
+                order1_oms_with_sources_inside_glass=with_sources_inside_glass,
+                order1_screen=dict(enabled=screen, fine_modules=int(np.sum(totals.level == FULL_LEVEL)),
+                                   coarse_only_modules=int(np.sum(totals.level == SCREEN_LEVEL))),
+                order1_backward_profile='finite sphere CDF with full arrival moments')
+
+
 def grouped_order1(kernel: TransportKernel, elements: SpectralLightElements, segments: Segments,
                    positions: np.ndarray, looks: np.ndarray, areas: np.ndarray, origins: np.ndarray,
                    work: np.ndarray, tables: dict, polynomial: np.ndarray, edges: np.ndarray,
                    config: PromptConfig, order0_charge: np.ndarray, *, coarse_only: bool = False,
                    selection_extra_charge: np.ndarray | None = None, reuse_geometry: bool = False) -> Order1Result:
-    """Order 1 of a shower at the OMs ``work``: screening, selection, fine pass and its check (steps 1-4).
+    r"""Order 1 of a shower at the OMs ``work``: screening, selection, fine pass and its check (steps 1-4).
 
     Parameters
     ----------
@@ -636,7 +1203,7 @@ def grouped_order1(kernel: TransportKernel, elements: SpectralLightElements, seg
     positions, looks : (N, 3) arrays
         OM centres (m) and unit looks.
     areas : (N,) array
-        Collection areas, m\\ :sup:`2`.
+        Collection areas, m\ :sup:`2`.
     origins : (N,) array
         Clock origins, ns.
     work : (W,) int array
@@ -662,69 +1229,43 @@ def grouped_order1(kernel: TransportKernel, elements: SpectralLightElements, seg
     -------
     lighthit.receiver_segment.Order1Result
 
+    Notes
+    -----
+    The time budget of a band reads and updates the full-spectrum charges
+    :math:`Q` kept on the kernel (:func:`full_spectrum_charge_memory`).
+
     Example
     -------
-    ``tests/test_receiver_prompt.py`` runs events through it.
+    A shower of 400 elements, one OM 3 m from it and one 27 m away, the
+    threshold of the OMs :math:`T = 0.01` pe and the margin :math:`m = 3`.
+    The OM at 3 m passes the selection and gets bins, whose sum is at most
+    its charge (the bins cover a finite time window; level 2); the far OM
+    has :math:`3\tilde q_1 < T` and stays at the screening (level 1, no
+    bins):
+
+    >>> import lighthit as lh
+    >>> from lighthit import prompt
+    >>> from lighthit.examples.glass_tables import example_glass_kernel
+    >>> kernel = example_glass_kernel([[3.0, 0.0, 0.0], [0.0, 25.0, -10.0]])
+    >>> shower = lh.SyntheticShower.gaussian(lh.SourcePose([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], 0.0),
+    ...                                      charged_track_length_m=5.0, elements=400, seed=5)
+    >>> settings = prompt.PromptConfig()
+    >>> tables = prompt.spectral_tables(kernel)
+    >>> oms = prompt.PromptOMs.of(kernel, np.zeros(2))
+    >>> prepared = prompt.prepare_source(kernel, shower, settings, tables=tables, positions_m=oms.positions_m)
+    >>> polynomial = prompt.acceptance_polynomial(kernel.acceptance()["alpha"])
+    >>> result = grouped_order1(kernel, prepared.elements, prepared.segments, oms.positions_m, oms.looks,
+    ...                         oms.areas_m2, prepared.origins_ns, np.arange(2), tables, polynomial,
+    ...                         oms.edges_ns, settings, np.zeros(2))
+    >>> result.metadata["order1_level"], result.charge.round(4)
+    (array([2, 1], dtype=int8), array([0.7566, 0.0027]))
+    >>> bool(0 < result.bins[0].sum() <= result.charge[0]), float(result.bins[1].sum())
+    (True, 0.0)
     """
-    from concurrent.futures import ThreadPoolExecutor
-    from .prompt_pencils import compress, compress_screen
-    from .prompt import thread_count
-    backend = first_entry_backend(kernel)
-    optical_unit = None if coarse_only else backend.optical_unit(tables)
-    count = len(positions)
-    charge = np.zeros(count)
-    bins = np.zeros((count, len(edges) - 1))
-    level = np.zeros(count, np.int8)
-    common_charge = getattr(kernel, '_first_entry_common_charge', None)
-    if common_charge is None or len(common_charge) != count:
-        common_charge = np.zeros(count)
-        kernel._first_entry_common_charge = common_charge
-    timings = {}
-    statistics = {}
-    groups_total = 0
-
-    def apply(pencils: dict, targets: np.ndarray, coarse: bool) -> list[OMOrder1]:
-        """Order 1 of the OMs ``targets``, times the area."""
-        from ._prompt_numba import pencil_shape
-        if '_first_entry_shape' not in pencils:
-            pencils['_first_entry_shape'] = pencil_shape(pencils['direction'], pencils['major'], pencils['pos_cov'])
-        if reuse_geometry and not coarse:
-            from ._receiver_emission_geometry import share_pencil_geometry
-            share_pencil_geometry(pencils)
-        if coarse:
-            start = perf_counter()
-            screened = backend.screen(pencils=pencils, positions=positions, looks=looks, origins=origins,
-                                      targets=targets, polynomial=polynomial, config=config, tables=tables)
-            if screened is not None:
-                timings['order1_screen_group_lookup_seconds'] = perf_counter() - start
-                return [OMOrder1(index=int(index), charge=screened.charge[j] * areas[index], bins=np.empty(0),
-                                 metadata=dict(groups=int(screened.groups[j]),
-                                               covariance_samples=int(screened.samples[j]),
-                                               group_seconds=0., lookup_seconds=0., batched_screen=True))
-                        for j, index in enumerate(targets)]
-
-        def one(index: int) -> OMOrder1:
-            """Order 1 of one OM, with the time budget of step 3."""
-            budget = (COMMON_CHARGE_BUDGET * abs(common_charge[index]) / len(kernel.wavelength.wavelength_nm)
-                      / areas[index] if not coarse and areas[index] > 0 else 0.)
-            response = backend.evaluate(pencils=pencils, receiver=positions[index], look=looks[index],
-                                        origin=float(origins[index]), polynomial=polynomial, config=config,
-                                        tables=tables, edges=np.empty(0) if coarse else edges, coarse=coarse,
-                                        absolute_time_budget=budget, unit=optical_unit)
-            metadata = response.metadata
-            if not coarse and metadata.get('full_spectrum'):
-                common_charge[index] = response.charge * areas[index]
-            if 'bin_l1_bound' in metadata:
-                metadata['bin_l1_bound_pe'] = metadata['bin_l1_bound'] * areas[index]
-                metadata['bin_l1_budget_pe'] = metadata.get('bin_l1_budget', 0.) * areas[index]
-            return OMOrder1(index=int(index), charge=response.charge * areas[index],
-                            bins=response.bins * areas[index], metadata=metadata)
-
-        workers = min(len(targets), thread_count())
-        if workers > 1:
-            with ThreadPoolExecutor(max_workers=workers) as pool:
-                return list(pool.map(one, targets))
-        return [one(index) for index in targets]
+    geometry = OMGeometry(positions_m=positions, looks=looks, areas_m2=areas, origins_ns=origins,
+                          edges_ns=edges, polynomial=polynomial, tables=tables, config=config)
+    run = GroupedOrder1(kernel, geometry, reuse_geometry=reuse_geometry, coarse_only=coarse_only)
+    totals = GroupedTotals.empty(len(positions), len(edges) - 1)
 
     # 1. screening
     stage = perf_counter()
@@ -732,83 +1273,34 @@ def grouped_order1(kernel: TransportKernel, elements: SpectralLightElements, seg
     fine = work
     if screen:
         pencils = compress_screen(elements, segments, config)
-        timings['order1_screen_compress_seconds'] = perf_counter() - stage
+        totals.timings['order1_screen_compress_seconds'] = perf_counter() - stage
         stage = perf_counter()
-        for om in apply(pencils, work, True):
-            charge[om.index] = om.charge
-            level[om.index] = SCREEN_LEVEL
-            groups_total += om.metadata['groups']
-            timings['order1_screen_group_seconds'] = (timings.get('order1_screen_group_seconds', 0.)
-                                                      + om.metadata['group_seconds'])
-            timings['order1_screen_lookup_seconds'] = (timings.get('order1_screen_lookup_seconds', 0.)
-                                                       + om.metadata['lookup_seconds'])
-        timings['order1_screen_eval_seconds'] = perf_counter() - stage
+        totals.store_screen(run.screen(pencils, work, totals.timings))
+        totals.timings['order1_screen_eval_seconds'] = perf_counter() - stage
 
-        # 2. selection
+        # 2. selection: q_0 + q_e + m max(q~_1, 0) >= T
         if not coarse_only:
-            extra = np.zeros(count) if selection_extra_charge is None else np.asarray(selection_extra_charge, float)
-            fine = work[(order0_charge[work] + extra[work] + config.screen_margin * np.maximum(charge[work], 0.))
-                        >= kernel.config.threshold_pe]
-    coarse_charge = charge.copy()
+            extra_pe = (np.zeros(len(positions)) if selection_extra_charge is None
+                        else np.asarray(selection_extra_charge, float))
+            reach_pe = order0_charge[work] + extra_pe[work] + config.screen_margin * np.maximum(
+                totals.charge_pe[work], 0.)
+            fine = work[reach_pe >= kernel.config.threshold_pe]
+    coarse_pe = totals.charge_pe.copy()
 
     # 3. fine pass
     if not coarse_only and len(fine):
         stage = perf_counter()
-        face = int(getattr(config, 'fine_parent_pixel_face', 0))
-        if face and int(config.pixel_face) % face == 0 and face < int(config.pixel_face):
-            pencils = compress(elements, cone_cosine=segments.cone_cosine, config=config, parent_pixel_face=face)
-            pencils['_hierarchy_smoothing'] = float(config.fine_parent_smoothing)
-            pencils['_hierarchy_time_spread_ns'] = float(config.fine_parent_time_spread_ns)
-        else:
-            pencils = compress(elements, cone_cosine=segments.cone_cosine, config=config)
-        if getattr(config, 'fine_covariance_tolerance', None) is not None:
-            pencils['_covariance_tolerance'] = float(config.fine_covariance_tolerance)
-        timings['order1_compress_seconds'] = perf_counter() - stage
+        pencils = fine_pencils(elements, segments, config)
+        totals.timings['order1_compress_seconds'] = perf_counter() - stage
         stage = perf_counter()
-        for om in apply(pencils, fine, False):
-            charge[om.index] = om.charge
-            bins[om.index] = om.bins
-            level[om.index] = FULL_LEVEL
-            statistics[str(om.index)] = om.metadata
-            groups_total += om.metadata['groups']
-        timings['order1_eval_seconds'] = perf_counter() - stage
+        totals.store_fine(run.fine(pencils, fine))
+        totals.timings['order1_eval_seconds'] = perf_counter() - stage
 
         # 4. check of the screening
         if screen:
-            def fine_pass(targets: np.ndarray) -> np.ndarray:
-                """The fine pass of the OMs ``targets`` that the check adds (step 4).
-
-                Parameters
-                ----------
-                targets : (V,) int array
-                    The OMs left at the screening that the check computes fine.
-
-                Returns
-                -------
-                (V,) array
-                    Their :math:`q_1`, pe; charge, bins, level and statistics
-                    of the call are updated.
-                """
-                nonlocal groups_total
-                stage = perf_counter()
-                for om in apply(pencils, targets, False):
-                    charge[om.index] = om.charge
-                    bins[om.index] = om.bins
-                    level[om.index] = FULL_LEVEL
-                    statistics[str(om.index)] = om.metadata
-                    groups_total += om.metadata['groups']
-                timings['order1_eval_seconds'] += perf_counter() - stage
-                return charge[targets]
-
-            check_screen(coarse_pe=coarse_charge, fine_pe=charge, fine=fine, work=work, level=level,
-                         base_pe=order0_charge + extra, tolerance_pe=0.0, margin=config.screen_margin,
-                         threshold_pe=kernel.config.threshold_pe, fine_pass=fine_pass)
-    metadata = dict(timings=timings, order1_level=level, order1_batch_omission=np.zeros((count, 2)),
-                    order1_groups_total=groups_total, order1_receiver_reference='first-entry',
-                    order1_surface_numerics=statistics,
-                    order1_oms_with_sources_inside_glass=sorted(int(key) for key, numerics in statistics.items()
-                                                                if numerics.get('pencils_inside_glass', 0)),
-                    order1_screen=dict(enabled=screen, fine_modules=int(np.sum(level == FULL_LEVEL)),
-                                       coarse_only_modules=int(np.sum(level == SCREEN_LEVEL))),
-                    order1_backward_profile='finite sphere CDF with full arrival moments')
-    return Order1Result(charge=charge, bins=bins, metadata=metadata)
+            check_screen(coarse_pe=coarse_pe, fine_pe=totals.charge_pe, fine=fine, work=work, level=totals.level,
+                         base_pe=order0_charge + extra_pe, tolerance_pe=0.0, margin=config.screen_margin,
+                         threshold_pe=kernel.config.threshold_pe,
+                         fine_pass=partial(run.check_pass, totals, pencils))
+    return Order1Result(charge=totals.charge_pe, bins=totals.bins_pe,
+                        metadata=order1_metadata(totals, screen=screen))

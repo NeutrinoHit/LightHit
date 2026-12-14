@@ -184,3 +184,51 @@ def test_spectral_check_stores_no_ratio_when_no_fine_om_has_light(tmp_path, prom
     screen = result.metadata["order1_global_screen"]
     assert screen["coarse_over_fine_ratio_min"] is None
     json.dumps(screen, allow_nan=False)
+
+
+def test_without_fusion_every_band_is_its_own_unit_at_its_own_index():
+    tables = dict(wavelength_nm=np.array([400., 500.]), phase_index=np.array([1.35, 1.34]), s0w=np.array([3., 1.]))
+    valid = [np.array([True, False]), np.array([True, True])]
+    units = band_units(tables, valid, fuse=False)
+    assert [unit.bands for unit in units] == [[0], [1]]
+    assert [unit.fused for unit in units] == [False, False]
+    assert [unit.cone_index for unit in units] == [1.35, 1.34]
+    assert [unit.valid.tolist() for unit in units] == [[True, False], [True, True]]
+
+
+def test_order1_level_defaults_to_fine_at_the_computed_oms():
+    from lighthit.prompt_units import order1_level
+    assert order1_level({}, count=4, computed=np.array([1, 3])).tolist() == [0, 2, 0, 2]
+    metadata = {"order1_level": np.array([1, 0, 2], dtype=np.int8)}
+    assert order1_level(metadata, count=3, computed=np.array([0])).tolist() == [1, 0, 2]
+    assert "order1_level" not in metadata
+
+
+def test_screen_record_counts_the_coarse_only_oms_and_the_check_keeps_json_values():
+    from lighthit.prompt_units import add_check_to_record, screen_record
+    from lighthit.receiver_prompt import ScreenCheck
+    record = screen_record(fine_count=2, work_count=5, margin=3.)
+    assert record == {"enabled": True, "fine_modules": 2, "coarse_only_modules": 3, "margin": 3.}
+    add_check_to_record(record, ScreenCheck(smallest_ratio=float("inf"), widened=None), np.array([2, 2, 1]))
+    assert record["coarse_over_fine_ratio_min"] is None and record["fine_modules"] == 2
+
+
+def test_band_time_budget_is_a_thousandth_of_the_full_spectrum_charge_per_band_and_area():
+    from lighthit.receiver_prompt import band_time_budget
+    assert band_time_budget(-100., 32, 0.5) == pytest.approx(1e-3 * 100. / (32 * 0.5), rel=1e-15)
+    assert band_time_budget(100., 32, 0.) == 0.
+    assert band_time_budget(0., 32, 0.5) == 0.
+
+
+def test_covariance_tolerance_is_the_inverse_square_of_the_smoothing_factor():
+    from lighthit.receiver_prompt import covariance_tolerance
+    assert covariance_tolerance(6.) == pytest.approx(1 / 36, rel=1e-15)
+    assert covariance_tolerance(1.) == 1.
+
+
+@pytest.mark.parametrize("look,position", [([0., 0., 1. + 1e-9], 0.), ([0., 0., 1.], np.nan)])
+def test_receivers_need_finite_geometry_and_unit_looks(look, position):
+    from lighthit.receiver_prompt import check_receivers
+    with pytest.raises(ValueError, match="unit propagation looks"):
+        check_receivers(np.full((1, 3), position), np.array([look]), np.zeros(1), np.ones(4))
+    check_receivers(np.zeros((1, 3)), np.array([[0., 0., 1. + 1e-13]]), np.zeros(1), np.ones(4))
