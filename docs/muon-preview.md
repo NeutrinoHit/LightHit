@@ -185,6 +185,14 @@ the formula):
 
 ![point operator](figures/muon_preview/16-point-operator-radial.png)
 
+The same operator one pair at a time, with Horner's rule for the radial
+cubic, is `lighthit.muon.point_ge2.apply_point_spectral` (`backend='scalar'`):
+its docstring writes the operator and its eight steps (frame and clock, pair
+geometry, OM axis, rotation of the source harmonics, angular weight, radial
+table, scale and phase, sum). It is the reference of the BLAS backend and is
+checked against the complex-field route `lighthit.basis_response.response_per_band`
+(`tests/test_point_ge2.py`).
+
 ## Approximations and what is not certified
 
 * The atlas is a Monte Carlo histogram: $\sigma$ is its sampling spread

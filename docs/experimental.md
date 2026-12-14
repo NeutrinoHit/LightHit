@@ -28,6 +28,37 @@ repository. The learned wavelength cubature of the muon route, formerly
 | `plane_parallel` | the same P_N eigenmodes for a collimated plane source in an infinite medium: unscattered beam, E_d, E_u, E_0, radiance, K_d, K_inf (below) | reference, tested, shipped | test_plane_parallel |
 | `directional_reference` | slow independent references of the directional kernel | reference, tested | test_directional |
 
+## `stationary_modes`: an isotropic flash in an infinite medium
+
+`StationaryModes.build(medium, degree=128)` truncates the angular moments of
+the stationary transport equation at degree `N` (the `P_N` method) and
+diagonalizes the symmetric tridiagonal matrix with zero diagonal and
+`S_{l-1,l} = l / sqrt((4 l^2 - 1) A_{l-1} A_l)`, `A_l = mu_t - mu_s g^l`.
+Its positive eigenvalues `lambda_n` are lengths; with the weights
+`w_n = U_{0n}^2` the time-integrated fluence and the outward radial current
+of a flash of one photon are sums of exponentials (the module docstring
+derives them):
+
+* `scalar_current(r)`: `Q(r) = sum_n w_n exp(-r/lambda_n) / (2 pi mu_a r lambda_n^2)`
+  and `F(r) = sum_n mu_a lambda_n (1 + lambda_n/r) Q_n(r)`, which solves the
+  photon balance `r^-2 d(r^2 F)/dr = -mu_a Q`; at `N = 1` the diffusion
+  fluence and Fick's law;
+* `leading_attenuation_per_m` (`1/lambda_max`), `leading_mean_cosine`
+  (`mu_a lambda_max`, the large-`r` limit of `F/Q`) and
+  `isolated_leading_mode` (`1/lambda_max < mu_t`, below the transport
+  continuum);
+* `single_scalar_current(r, medium)`: the once-scattered `Q_1`, `F_1`, an
+  integral in prolate coordinates about the flash and the receiver,
+  independent of the modes;
+* `collision_components(r, modes)`: columns for the orders 0, 1 and `>= 2`,
+  the last one as the difference from the total.
+
+Degrees 128 and 256 agree to 4.1e-9 in the fluence on the synthetic medium;
+convergence is slowest within a few metres of the flash. Tests:
+`test_stationary_modes.py` (diffusion limit, photon balance, the order 1
+against a plain three-dimensional integral and against `lighthit.single`, the
+total against the Fourier route), `test_crossing_mc.py`.
+
 ## `plane_parallel`: a collimated beam in an infinite medium
 
 `PlaneParallelModes.build(medium, degree=255)` diagonalizes the tridiagonal
