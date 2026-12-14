@@ -143,3 +143,56 @@ def test_default_time_origin_is_the_slowest_light_from_the_first_piece():
     source = SimpleNamespace(start_ns=np.array([7., 2.]), start_m=np.array([[9., 9., 9.], [0., 0., 0.]]))
     origins = _default_time_origin_ns(kernel, source)
     np.testing.assert_allclose(origins, 2. + np.array([5., 10.]) * 1.36 / C_VACUUM_M_PER_NS)
+
+
+def test_parabola_is_much_closer_than_taylor_over_the_range():
+    """Maximum error over [0, delta_max], beta_min = .99, degree 8: about 8e-12 against 1.6e-10 (a factor 20)."""
+    degree, beta_min = 8, .99
+    deltas = np.linspace(0., 1 / beta_min - 1, 101)
+    quadratic = cone_beta_quadratic(WAVELENGTH_NM, PHASE_INDEX, degree=degree, beta_min=beta_min)
+    taylor = cone_beta_taylor(WAVELENGTH_NM, PHASE_INDEX, degree)
+    error_quadratic = max(np.max(abs(exact_cone(d, degree=degree) - series(quadratic, d))) for d in deltas)
+    error_taylor = max(np.max(abs(exact_cone(d, degree=degree) - series(taylor, d))) for d in deltas)
+    assert error_taylor / error_quadratic > 15
+
+
+@pytest.mark.parametrize('wavelength, phase_index, message', [
+    ([400., 500.], [1.35], 'shape'),
+    ([np.inf], [1.35], 'finite'),
+    ([-400.], [1.35], 'positive'),
+    ([400.], [1.0], 'exceed 1'),
+])
+def test_cone_input_errors_name_the_failed_condition(wavelength, phase_index, message):
+    with pytest.raises(ValueError, match=message):
+        cone_beta_taylor(wavelength, phase_index, 4)
+
+
+def test_quadratic_errors_name_the_failed_condition():
+    with pytest.raises(ValueError, match=r'in \(0, 1\]'):
+        cone_beta_quadratic([400.], [1.35], 4, 1.5)
+    with pytest.raises(ValueError, match='Cherenkov threshold'):
+        cone_beta_quadratic([400.], [1.35], 4, .7)
+
+
+def test_time_origins_are_checked():
+    from lighthit.muon.ge2_beta_response import _checked_time_origins
+    default = np.array([1., 2.])
+    assert _checked_time_origins(None, default, 2) is default
+    np.testing.assert_array_equal(_checked_time_origins([3, 4], default, 2), [3., 4.])
+    with pytest.raises(ValueError, match=r'shape \(2,\)'):
+        _checked_time_origins([3., 4., 5.], default, 2)
+    with pytest.raises(ValueError, match='finite'):
+        _checked_time_origins([3., np.nan], default, 2)
+
+
+def test_subdivision_parts_follow_the_formula():
+    """Piece of length 1 m cut by 0.3 m: N = 4, part j starts at j/4 and carries 1/4 of the clock."""
+    piece = SpectralLightElements(
+        start_m=np.array([[1., 2., 3.]]), direction=np.array([[0., 0., 1.]]), length_m=np.array([1.]),
+        coefficient0=np.array([2.]), coefficient2=np.array([-2.]), beta=np.array([.9]),
+        start_ns=np.array([10.]), end_ns=np.array([14.]), row_index=np.arange(1), uid=np.zeros(1, int))
+    parts = subdivide_tail_elements(piece, .3)
+    np.testing.assert_allclose(parts.start_m[:, 2], 3. + np.arange(4) / 4)
+    np.testing.assert_allclose(parts.start_ns, [10., 11., 12., 13.])
+    np.testing.assert_allclose(parts.end_ns, [11., 12., 13., 14.])
+    np.testing.assert_allclose(parts.coefficient2, -.5)
