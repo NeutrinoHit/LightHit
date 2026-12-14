@@ -165,6 +165,10 @@ class DetectorGroups:
     clusters: np.ndarray
     strings: np.ndarray
 
+    def __iter__(self):
+        """Unpack as ``clusters, strings``, the pair the function returned before."""
+        return iter((self.clusters, self.strings))
+
 
 @dataclass
 class PreviewScores:
