@@ -10,7 +10,7 @@ pytest.importorskip("numba")
 from lighthit.direct_ring import RingConfig, direct_ring  # noqa: E402
 from lighthit.emission_cells import CellFrame, EmissionCells, cell_sums, merge, merge_sums  # noqa: E402
 from lighthit.event import common_time_origins  # noqa: E402
-from lighthit.streamed import StreamPlan, stream_elements, streamed_showers  # noqa: E402
+from lighthit.streamed import StreamPlan, stream_elements, streamed_clock, streamed_showers  # noqa: E402
 
 from test_direct_ring import kernel_with  # noqa: E402
 
@@ -237,3 +237,92 @@ def test_stored_muon_cells_equal_those_of_the_sink():
     other = dict(ancestry, element_family=np.where(np.arange(len(steps)) == len(steps) - 1, -1,
                                                    ancestry["element_family"]))
     assert muon_cells(steps, other, 1, max_phase=plan.arrays["max_phase"]) is None
+
+
+# ---- clock, constants and soft roots -------------------------------------------------
+
+def example_plan(positions, vertices=(0., 0., 0.), **kwargs):
+    from lighthit.direct_ring import example_kernel
+    return StreamPlan.of(example_kernel(positions), list(vertices), **kwargs)
+
+
+def test_provisional_clock_is_the_group_flight_time_from_the_earliest_vertex():
+    from lighthit.constants import C_VACUUM_M_PER_NS
+    from lighthit.direct_ring import example_kernel
+    plan = example_plan([[3., 0., 0.], [0., 0., 8.]])
+    n_group = plan.min_group_index
+    assert 1.0 < n_group < 1.5
+    np.testing.assert_allclose(plan.provisional_origin_ns, np.array([3., 8.]) * n_group / C_VACUUM_M_PER_NS)
+    # two vertices: the OM takes the earlier of t_v + |y - x_v| n_g / c
+    two = StreamPlan.of(example_kernel([[3., 0., 0.]]), [[0., 0., 0.], [3., 0., 4.]], times_ns=[0., -10.])
+    flight = np.array([3., 4.]) * n_group / C_VACUUM_M_PER_NS
+    assert two.provisional_origin_ns[0] == pytest.approx(np.min(np.array([0., -10.]) + flight), rel=1e-12)
+
+
+def test_margin_is_ceil_of_the_flight_gap_over_the_bin_width_plus_one_bin():
+    from lighthit.constants import C_VACUUM_M_PER_NS
+    plan = example_plan([[3., 0., 0.], [0., 0., 12.]])
+    # m = ceil(max_j |y_j - x| (n_g - 1) / c / w) + 1, here with |y - x| = 12 m
+    reach_ns = 12.0 * (plan.min_group_index - 1.0) / C_VACUUM_M_PER_NS
+    assert plan.margin_bins == int(np.ceil(reach_ns / plan.bin_width_ns)) + 1
+    with_early = example_plan([[3., 0., 0.], [0., 0., 12.]], early_margin_ns=10.0)
+    assert with_early.margin_bins == int(np.ceil((reach_ns + 10.0) / plan.bin_width_ns)) + 1
+
+
+@pytest.mark.xfail(strict=True, reason="suspected bug: the margin uses the nearest vertex, while "
+                   "P - E is bounded at the vertex that minimises t_v + d/c")
+def test_margin_covers_the_light_front_for_different_vertex_times():
+    from lighthit.constants import C_VACUUM_M_PER_NS
+    from lighthit.direct_ring import example_kernel
+    # the OM at the origin is 1 m from the late vertex and 19 m from the early one
+    times = np.array([200., 0.])
+    distance = np.array([1., 19.])
+    plan = StreamPlan.of(example_kernel([[0., 0., 0.]]), [[0., 0., 1.], [0., 0., 19.]], times_ns=times)
+    earliest_possible = np.min(times + distance / C_VACUUM_M_PER_NS)
+    assert plan.provisional_origin_ns[0] - earliest_possible <= plan.margin_bins * plan.bin_width_ns
+
+
+def test_streamed_clock_rounds_down_to_a_bin_edge_and_checks_the_margin():
+    plan = example_plan([[3., 0., 0.]])
+    width = plan.bin_width_ns
+    origin = plan.provisional_origin_ns
+    # E on a bin edge adds no bin; just before it adds one
+    assert streamed_clock(plan, origin - 2 * width).shift_bins.tolist() == [2]
+    assert streamed_clock(plan, origin - 2 * width + 1e-6).shift_bins.tolist() == [2]
+    assert streamed_clock(plan, origin - 2 * width - 1e-6).shift_bins.tolist() == [3]
+    # E after P: no shift; E = inf (no step reaches the OM): no shift
+    assert streamed_clock(plan, origin + 5.0).shift_bins.tolist() == [0]
+    assert streamed_clock(plan, [np.inf]).shift_bins.tolist() == [0]
+    with pytest.raises(ValueError, match="margin"):
+        streamed_clock(plan, origin - (plan.margin_bins + 1) * width)
+
+
+def test_light_per_m_is_the_frank_tamm_prefactor():
+    from lighthit.constants import FINE_STRUCTURE
+    plan = example_plan([[3., 0., 0.]])
+    assert plan.arrays["light_per_m"] == float(2 * np.pi * FINE_STRUCTURE * 1e9)
+
+
+def test_soft_roots_are_low_energy_electromagnetic_daughters_not_from_nuclear_or_decay():
+    from lighthit.streamed import _soft_roots
+    ancestry = dict(
+        uid=np.arange(1, 8), pdgid=np.array([11, -11, 22, 22, 13, 11, 11]),
+        energy_GeV=np.array([0.05, 0.05, 0.05, 0.05, 0.05, 0.5, 0.05]),
+        creator=np.array(["eIoni", "conv", "Decay", "photonNuclear", "muIoni", "eIoni", "compt"]))
+    # 1 e-, 2 e+, 7 e- qualify; 3 decay, 4 nuclear, 5 a muon, 6 above the cut do not
+    np.testing.assert_array_equal(_soft_roots(ancestry, 0.1), [1, 2, 7])
+    assert len(_soft_roots(ancestry, 0.0)) == 0
+
+
+def test_a_muon_component_is_a_tuple_of_the_table_and_the_uid():
+    from lighthit.streamed import MuonComponent
+    table = particle_table([(1, 0, 13, "primary", 50.)])
+    component = MuonComponent(table, 1)
+    particles, primary_uid = component
+    assert particles is table and primary_uid == 1
+
+
+def test_streamed_showers_is_streamed_sources_without_muons():
+    from lighthit.streamed import streamed_sources
+    plan = example_plan([[3., 0., 0.]])
+    assert streamed_showers(plan, plan.empty_result()) == streamed_sources(plan, plan.empty_result()) == [None]

@@ -16,10 +16,10 @@ MODULES = ["constants", "_version", "_memory", "_portable", "medium", "model", "
            "axial_slices", "transverse_stencil", "slice_channels", "basis_response", "basis_screen",
            "figures.shower_basis",
            "ge2_kernel_store", "shower_basis", "radial_tail", "hybrid_orders", "hybrid_basis",
-           "spectral_hybrid", "spectral_bands", "near_field", "providers", "shower.ge2", "figures.shower_ge2",
+           "spectral_hybrid", "spectral_bands", "near_field", "providers", "shower.ge2", "shower.api", "figures.shower_ge2",
            "_receiver_first_numba", "receiver_first", "receiver_first_fold", "receiver_adjoint",
            "receiver_vertex", "receiver_data", "_table_checkpoint", "figures.receiver_first",
-           "direct_ring", "_direct_ring_numba", "_ring_light_numba", "_ring_strings_numba",
+           "direct_ring", "streamed", "_direct_ring_numba", "_ring_light_numba", "_ring_strings_numba",
            "_spread_cone_numba",
            "receiver_bank", "muon._surface_preview", "muon._surface_preview_mc", "muon._preview_positivity",
            "ballistic", "ballistic_fast", "prompt_reference", "validation.cells", "validation.beam_rte",
@@ -35,7 +35,7 @@ MODULES = ["constants", "_version", "_memory", "_portable", "medium", "model", "
            "muon.point_ge2", "muon.point_ge2_blas", "muon.positive_fluence", "muon.angular_preview", "muon.preview",
            "muon.adaptive_screen", "figures.muon_preview",
            "muon.muon_packets", "muon.secondary_first", "muon.joint_source", "figures.muon_secondaries",
-           "muon.api", "muon.joint_muon", "muon.data", "figures.muon_route",
+           "transport", "muon.api", "muon.joint_muon", "muon.data", "figures.muon_route",
            "muon.packet_skip", "muon.first_charge_only", "muon.ge2_beta_response",
            "muon.ge2_charge_beta_atlas", "muon.first_charge_beta_atlas", "muon.filon_ge2",
            "muon._atlas_batch_numba", "muon.track_first_atlas", "muon.universal_primary", "muon.muon_integral", "muon.track_ge2_atlas",
@@ -45,7 +45,7 @@ MODULES = ["constants", "_version", "_memory", "_portable", "medium", "model", "
            "experimental.halfspace", "experimental.crossing_mc", "experimental.directional_reference",
            "experimental.halfspace_boundary", "experimental.plane_parallel",
            "experimental.segment_reference",
-           "bgvd", "cli", "event", "compact", "figures.compact"]
+           "bgvd", "cli", "event", "compact", "figures.compact", "viewer"]
 
 
 #: Modules whose examples write their files with another package, and what they need.

@@ -388,3 +388,66 @@ def test_order0_on_shower_nodes_leaves_the_scattered_orders(kernel4):
                                   config=base.ring)
     np.testing.assert_allclose(nodes.charge_components_pe[:, 0], charge, rtol=1e-12)
     np.testing.assert_allclose(nodes.components_pe[:, :, 0], bins, rtol=1e-12, atol=1e-30)
+
+
+def test_selection_threshold_zero_takes_every_reachable_module():
+    from lighthit.shower.api import _candidates
+
+    used = np.array([True, False, True])
+    zeros = np.zeros(3)
+    candidate = _candidates(used, prompt_charge=zeros, predicted=zeros, late_charge=zeros,
+                            extra=zeros, threshold=0.0, safety=2.0)
+    assert np.array_equal(candidate, used)
+
+
+def test_selection_adds_delayed_and_other_charge_to_the_criterion():
+    from lighthit.shower.api import _candidates
+
+    used = np.array([True, True, True])
+    kwargs = dict(prompt_charge=np.full(3, 0.2), predicted=np.full(3, -0.1),
+                  threshold=1.0, safety=2.0)
+    base = _candidates(used, late_charge=np.zeros(3), extra=np.zeros(3), **kwargs)
+    late = _candidates(used, late_charge=np.array([0.0, 0.6, 0.0]), extra=np.array([0.0, 0.0, 0.6]),
+                       **kwargs)
+    assert not base.any()
+    assert np.array_equal(late, [False, True, True])
+
+
+def test_cherenkov_weight_equals_c0_plus_c2_over_n_squared():
+    from types import SimpleNamespace
+
+    from lighthit.shower.api import _cherenkov_weight
+
+    beta, n, c0 = np.array([0.99, 0.9, 0.6]), 1.34, np.array([3.0, 2.0, 1.0])
+    c2 = -c0 / beta ** 2
+    steps = SimpleNamespace(beta=beta, coefficient0=c0)
+    expected = np.clip(c0 + c2 / n ** 2, 0, None)
+    assert np.allclose(_cherenkov_weight(steps, n), expected, rtol=1e-12, atol=0)
+    assert expected[2] == 0.0
+
+
+def test_charge_level_legend_covers_every_level():
+    from lighthit.shower.api import _CHARGE_LEVEL_LEGEND, _ChargeLevel
+
+    assert set(_CHARGE_LEVEL_LEGEND) == set(_ChargeLevel)
+    assert [int(level) for level in _ChargeLevel] == [0, 1, 2]
+
+
+def test_clock_description_names_its_source():
+    from lighthit.shower.api import _Clock
+
+    origins = np.zeros(1)
+    make = lambda **flags: _Clock(origins, origins, pass_to_prompt=False, **flags).description
+    assert make(local=True, supplied=True, streamed=True).startswith("supplied")
+    assert make(local=True, supplied=False, streamed=True).startswith("streamed")
+    assert make(local=True, supplied=False, streamed=False).startswith("earliest local")
+    assert make(local=False, supplied=False, streamed=False).startswith("earliest element")
+
+
+def test_config_rejects_band_rank_outside_the_limit():
+    import pytest
+
+    with pytest.raises(ValueError, match="band_rank"):
+        ShowerConfig(band_rank=10)
+    with pytest.raises(ValueError, match="predictor_safety"):
+        ShowerConfig(predictor_safety=0.5)

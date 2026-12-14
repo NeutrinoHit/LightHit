@@ -352,3 +352,27 @@ def test_a_source_inside_the_glass_is_left_out_for_that_om_only(atlas):
     assert meta['pencils_inside_glass']==1 and meta1['pencils_inside_glass']==0
     assert q==pytest.approx(q1,rel=1e-12)
     np.testing.assert_allclose(b,b1,rtol=1e-12,atol=1e-15)
+
+
+def test_theta_cells_count_matches_the_formula():
+    import math
+    from lighthit.receiver_first_atlas import theta_cells
+    cells = theta_cells(2e-3, 0.08)
+    expected_cells = 2 + math.floor(math.log(math.pi / 2e-3) / math.log1p(0.08))
+    assert expected_cells == 97
+    assert len(cells.thresholds) == expected_cells - 1
+
+
+def test_time_edges_helper_refuses_a_single_or_decreasing_edge():
+    from lighthit.receiver_first_atlas import _checked_time_edges
+    assert len(_checked_time_edges(())) == 0
+    for bad in ([1.0], [2.0, 1.0], [0.0, float('nan')]):
+        with pytest.raises(ValueError):
+            _checked_time_edges(bad)
+
+
+def test_table_shapes_follow_the_config():
+    from lighthit.receiver_first_atlas import ARRAY_NAMES, FirstEntryAtlasConfig, table_shapes
+    shapes = table_shapes(FirstEntryAtlasConfig(hit_nodes=3, miss_nodes=5, time_nodes=9), 4)
+    assert list(shapes) == list(ARRAY_NAMES[1:])
+    assert shapes['miss_integral'] == (4, 5, 9, 2, 10)

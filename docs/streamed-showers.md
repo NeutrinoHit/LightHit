@@ -75,7 +75,13 @@ before the earliest arrival is known. The sink bins on the provisional origin
 with `margin` extra bins before the window. Light moves no faster than `c`,
 so the earliest arrival `E_j >= t_v + |y_j - x_v| / c` and
 `P_j - E_j <= |y_j - x_v| (n_g - 1) / c`, which `margin` covers
-(`early_margin_ns` adds room). The origin of the event is
+(`early_margin_ns` adds room; the margin is
+`m = ceil((max_j |y_j - x_near| (n_g - 1)/c + early margin) / w) + 1`, the
+last bin absorbing the rounding guard of `ceil`, with `x_near` the vertex
+nearest to `y_j`). The bound holds at the vertex `v*` that minimises
+`t_v + |y_j - x_v|/c`; that is the nearest vertex when the vertex times are
+equal, and for different times the margin may be too small, in which case
+`streamed_clock` raises. The origin of the event is
 `O_j = P_j - k_j w`, `k_j = max(0, ceil((P_j - E_j) / w))`, `w` the bin width:
 a lower bound of the earliest arrival within one bin of it, on which the
 order-0 bins are exact (whole-bin shifts). `common_time_origins` keeps this
