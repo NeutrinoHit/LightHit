@@ -238,6 +238,13 @@ class PromptTransportResponse:
         Path
             The file.
 
+        Raises
+        ------
+        ValueError
+            If ``metadata`` gives another value to a schema key (``schema``,
+            ``method``, ``computed_orders``, ``order_ge2``): :meth:`load`
+            reads these keys, so a replaced one would make the file unreadable.
+
         Example
         -------
         :meth:`load` reads it back.
@@ -253,11 +260,16 @@ class PromptTransportResponse:
         ...         archive["charge_orders_pe"].tolist()
         [[2.0, 1.0]]
         """
+        # The schema keys describe the file and are read back by :meth:`load`;
+        # caller metadata may repeat one of them but never replace it.
+        schema = {"schema": RESPONSE_SCHEMA, "method": self.method,
+                  "computed_orders": list(self.computed_orders), "order_ge2": self.ORDER_GE2}
+        clashes = sorted(key for key in schema if key in self.metadata and self.metadata[key] != schema[key])
+        if clashes:
+            raise ValueError(f"metadata keys {clashes} are reserved for the response schema")
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
-        metadata = {"schema": RESPONSE_SCHEMA, "method": self.method,
-                    "computed_orders": list(self.computed_orders), "order_ge2": self.ORDER_GE2,
-                    **self.metadata}
+        metadata = {**self.metadata, **schema}
         np.savez_compressed(path, relative_time_edges_ns=self.relative_time_edges_ns,
                             time_origin_ns=self.time_origin_ns, charge_orders_pe=self.charge_orders_pe,
                             bins_orders_pe=self.bins_orders_pe, active=self.active, computed=self.computed,

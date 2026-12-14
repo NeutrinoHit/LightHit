@@ -420,8 +420,14 @@ def wavelength_plane(coefficients: np.ndarray, band: int, *,
         yield coefficients[band:band + 1]
         return
     size = int(np.prod(coefficients.shape[1:])) * coefficients.dtype.itemsize
+    # A slice of a memmap keeps the file offset of the mapping it came from, so
+    # the offset of its own first byte is the root offset plus the address shift.
+    root = coefficients
+    while isinstance(root.base, np.memmap):
+        root = root.base
+    start = root.offset + coefficients.ctypes.data - root.ctypes.data
     mapped = np.memmap(coefficients.filename, mode="r", dtype=coefficients.dtype,
-                       offset=coefficients.offset + band * size, shape=(1,) + coefficients.shape[1:])
+                       offset=start + band * size, shape=(1,) + coefficients.shape[1:])
     try:
         yield mapped
     finally:

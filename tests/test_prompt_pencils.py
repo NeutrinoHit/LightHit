@@ -49,6 +49,16 @@ def test_hierarchy_is_independent_of_compression_ranges(monkeypatch):
         np.testing.assert_array_equal(split[name], whole[name])
 
 
+def test_deposited_ring_nodes_count_the_nodes_the_kernel_bins():
+    """A fractional ring_nodes is truncated by the kernel; the diagnostic counts the same nodes."""
+    track = lh.CherenkovTrack.centered([0., 0., 0.], [0., 0., 1.], 2., beta=1.)
+    elements = track.to_elements(step_m=.5)
+    cone_cosine = np.full(len(elements), 1 / elements.reference_phase_index)
+    # four elements of 0.5 m, two pieces each, int(16.5) = 16 nodes per piece
+    table = pencils.compress(elements, cone_cosine=cone_cosine, config=PromptConfig(cell_m=.5, ring_nodes=16.5))
+    assert int(table['ring_nodes_deposited']) == 8 * 16
+
+
 def test_compression_does_not_depend_on_its_cell_ranges(monkeypatch):
     elements = lh.SyntheticShower.gaussian(
         lh.SourcePose([12., 3., 0.], [0.3, 0.2, 0.93], 0.),
