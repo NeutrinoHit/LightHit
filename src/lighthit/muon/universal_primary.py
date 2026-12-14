@@ -631,7 +631,7 @@ def split_source(source: SpectralLightElements, parts: PieceIntervals) -> Spectr
     ----------
     source : SpectralLightElements
         Fitted pieces.
-    parts : PieceIntervals
+    parts : PieceIntervals or sequence of (piece, low, high)
         Intervals of the pieces, in distances ``s`` in m from the piece
         start.
 
@@ -649,6 +649,8 @@ def split_source(source: SpectralLightElements, parts: PieceIntervals) -> Spectr
     >>> part.coefficient0.tolist(), part.coefficient2.tolist()
     ([0.5], [-0.5])
     """
+    if not isinstance(parts, PieceIntervals):  # rows (piece, low, high) of the earlier call form
+        parts = PieceIntervals.from_rows(parts)
     index, low, high = parts.index, parts.low_m, parts.high_m
     fraction = (high - low) / source.length_m[index]
     duration_ns = source.end_ns[index] - source.start_ns[index]

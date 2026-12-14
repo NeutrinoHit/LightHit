@@ -455,7 +455,8 @@ def _tail_kernel(kernel: TransportKernel, store: Ge2KernelStore | str | Path, *,
 
     Without ``full`` the threshold of the charge pass is
     :data:`NO_OM_THRESHOLD_PE`, so that no OM is selected for the time pass.
-    ``_ge2_store`` is the attribute the compiler reads the pack from.
+    ``_ge2_store`` is the attribute the compiler reads the pack from; a path
+    is loaded there, and the loaded store is the one the transport uses.
     """
     from ..ge2_kernel_store import Ge2KernelStore
     if azimuthal_degree < 0 or azimuthal_degree > kernel.config.source_degree:
@@ -610,7 +611,7 @@ def transport_ge2_tail_batch(kernel: TransportKernel, source: SpectralLightEleme
     wall = perf_counter()
     cpu = process_time()
     response = transport_hybrid_basis(local, filtered, basis, frequency_nodes=len(local.config.omega_per_ns),
-                                      store=store, near_points='exclude')
+                                      store=local._ge2_store, near_points='exclude')
     cpu = process_time() - cpu
     wall = perf_counter() - wall
 
