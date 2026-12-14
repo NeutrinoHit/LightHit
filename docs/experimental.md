@@ -89,7 +89,7 @@ errors.
 
 ## `stationary_modes`: an isotropic flash in an infinite medium
 
-`StationaryModes.build(medium, degree=128)` truncates the angular moments of
+`StationaryModes.build(medium, degree=129)` truncates the angular moments of
 the stationary transport equation at degree `N` (the `P_N` method) and
 diagonalizes the symmetric tridiagonal matrix with zero diagonal and
 `S_{l-1,l} = l / sqrt((4 l^2 - 1) A_{l-1} A_l)`, `A_l = mu_t - mu_s g^l`.
@@ -112,8 +112,10 @@ derives them):
 * `collision_components(r, modes)`: columns for the orders 0, 1 and `>= 2`,
   the last one as the difference from the total.
 
-Degrees 128 and 256 agree to 4.1e-9 in the fluence on the synthetic medium;
-convergence is slowest within a few metres of the flash. Tests:
+Degrees 128 and 256 agree to 4.1e-9 in the fluence on the synthetic medium,
+the default 129 and 255 to 3.6e-9; convergence is slowest within a few metres
+of the flash. The default degree is odd: an even one keeps a zero mode that
+holds 0.94 % of the photons at the origin (`N = 128`). Tests:
 `test_stationary_modes.py` (diffusion limit, photon balance, the order 1
 against a plain three-dimensional integral and against `lighthit.single`, the
 total against the Fourier route), `test_crossing_mc.py`.

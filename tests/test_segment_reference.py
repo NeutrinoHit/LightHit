@@ -48,8 +48,7 @@ def test_directed_first_order_matches_the_repository_quadrature(omega):
 
 @pytest.mark.parametrize("distance_m", [
     9.0,
-    pytest.param(0.0, marks=pytest.mark.xfail(
-        strict=True, reason="The singularity check excludes the emission point")),
+    0.0,
 ])
 def test_receiver_on_the_emission_ray_is_refused(distance_m):
     with pytest.raises(ValueError, match="emission ray"):
@@ -58,8 +57,6 @@ def test_receiver_on_the_emission_ray_is_refused(distance_m):
                              detector_m=np.array([0.0, 0.0, distance_m]), medium=MEDIUM)
 
 
-@pytest.mark.xfail(strict=True, raises=FloatingPointError,
-                   reason="The cone field divides by sin(theta_C) at threshold")
 def test_closed_cone_has_no_ballistic_light():
     segment = SegmentGeometry(start_m=(0., 0., 0.), direction=(0., 0., 1.),
                               length_m=2., beta=0.5, phase_index=2., photons_per_m=1.)
@@ -136,3 +133,17 @@ def test_segment_geometry_finds_the_ballistic_root():
     towards = LIT - point
     assert np.dot(towards / np.linalg.norm(towards), ray) == pytest.approx(1.0, abs=1e-12)
     assert geometry.ballistic_root(UNLIT)[0] < 0.0
+
+
+def test_physical_segment_end_is_not_a_sampling_edge():
+    """A cone ray from just after the segment start reaches the sphere; the start
+    is the end of the emission, not a rim of the sampling window."""
+    geometry = SegmentGeometry.of(SEGMENT)
+    sine = np.sqrt(1 - geometry.cone_cosine ** 2)
+    impact = 10.0
+    detector = np.array([impact, 0.0, 0.02 + impact * geometry.cone_cosine / sine])
+    assert geometry.ballistic_root(detector)[0] == pytest.approx(0.02)
+    counted = ballistic_by_ray_counting(SEGMENT, detector, MEDIUM, acceptance_radius_m=0.05,
+                                        samples=20_000, seed=5)
+    assert counted.fluence_per_m2 > 0
+    assert counted.edge_fraction == 0.0

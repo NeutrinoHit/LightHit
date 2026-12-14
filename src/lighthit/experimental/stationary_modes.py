@@ -13,7 +13,8 @@ orders 0, 1 and :math:`\ge 2`. On the synthetic medium the degrees 128 and
 256 give the same fluence to :math:`4.1\cdot10^{-9}` relative (record
 ``directionality`` of ``experiments/ideas/directional-om-kernel.toml``,
 2026-10-16; ``tests/test_stationary_modes.py`` checks :math:`2\cdot10^{-8}`
-at 11-800 m). The result is the fluence and the radial current, not a time
+at 11-800 m), the default 129 and 255 to :math:`3.6\cdot10^{-9}`
+(:data:`DEFAULT_DEGREE`). The result is the fluence and the radial current, not a time
 profile or a full angular distribution.
 
 Notation
@@ -165,6 +166,17 @@ from ..medium import Medium
 #: ``test_zero_eigenvalue_is_separated``). The value 100 itself is not
 #: derived.
 ZERO_EIGENVALUE_FACTOR = 100
+#: Default :math:`N` of :meth:`StationaryModes.build`. Odd, so that the
+#: number of moments is even and there is no zero mode: an even :math:`N`
+#: keeps a term :math:`w_0\,\delta(\mathbf x)/\mu_a` at the origin, and
+#: :math:`4\pi r^2 F \to 1 - w_0` there, with :math:`w_0 = 0.94\,\%` at
+#: :math:`N = 128` on the synthetic medium; at :math:`N = 129` the limit is 1 to
+#: :math:`10^{-14}` (``test_default_degree_keeps_every_photon_off_the_origin``).
+#: At 11-800 m, :math:`N = 129` and :math:`N = 255` give the same fluence to
+#: :math:`3.6\cdot10^{-9}` and current to :math:`7\cdot10^{-11}` relative,
+#: 128 against 256 to :math:`4.1\cdot10^{-9}` and :math:`9.5\cdot10^{-11}`
+#: (both measured with :meth:`StationaryModes.scalar_current`).
+DEFAULT_DEGREE = 129
 #: Relative margin below :math:`\mu_t` of :attr:`StationaryModes.isolated_leading_mode`,
 #: so that an eigenvalue at the edge of the continuum within round-off is not
 #: called isolated. The value is not derived.
@@ -302,16 +314,17 @@ class StationaryModes:
     build_seconds: float
 
     @classmethod
-    def build(cls, medium: Medium, degree: int = 128) -> StationaryModes:
+    def build(cls, medium: Medium, degree: int = DEFAULT_DEGREE) -> StationaryModes:
         r"""Diagonalise :math:`S = M^{-1/2} T M^{-1/2}`, :math:`A_\ell = \mu_t - \mu_s g^\ell` (steps 1-2).
 
         Parameters
         ----------
         medium : Medium
         degree : int
-            :math:`N \ge 1`. The default 128 agrees with 256 to
-            :math:`4.1\cdot10^{-9}` in the fluence on the synthetic medium
-            (module docstring).
+            :math:`N \ge 1`. The default :data:`DEFAULT_DEGREE` = 129 is odd,
+            so no photons stay in a zero mode at the origin, and agrees with
+            255 to :math:`3.6\cdot10^{-9}` in the fluence on the synthetic
+            medium.
 
         Returns
         -------

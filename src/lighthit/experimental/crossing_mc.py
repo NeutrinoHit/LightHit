@@ -46,7 +46,8 @@ Method
 2. Sample a scattering flight of mean length :math:`1/\mu_s` up to the path cap.
 3. Solve :math:`|p+td|^2=r^2` for both roots in the half-open flight.
 4. Tally :math:`e^{-\mu_a S}/|\mu_c|` and its cosine, path and cosine-path moments.
-5. Advance, discard paths at the cap and turn the remaining rays.
+5. Advance, discard paths at the cap and turn the remaining rays; refuse
+   photons still alive after ``max_collisions`` flights.
 6. Normalize by initial photon count and :math:`4\pi r^2`.
 
 See ``docs/experimental.md``.
@@ -212,6 +213,12 @@ def _sample_batch(sums, *, rng, count, scattering_per_m, g, absorptions_per_m, r
         # 5. Advance and turn the live photons.
         photons = _advance_and_turn(photons=photons, flight_m=flight_m, max_path_m=max_path_m,
                                     rng=rng, g=g)
+    # The path cap ends a history with the known weight exp(-mu_a * max_path_m);
+    # the collision cap is a guard only. A photon still alive at it would lose
+    # its later crossings without trace, a bias of unknown size.
+    if len(photons.path_m):
+        raise RuntimeError(f"{len(photons.path_m)} photons are still alive after "
+                           f"max_collisions = {max_collisions} flights; raise max_collisions")
 
 
 def crossing_estimate(*, scattering_per_m: float = 0.022, g: float = 0.9,
@@ -237,10 +244,11 @@ def crossing_estimate(*, scattering_per_m: float = 0.022, g: float = 0.9,
     photons_per_batch, batches : int
         Histories per batch and number of independently seeded batches.
     max_path_m, max_collisions : float, int
-        Stop a history at this path length in m or after processing this
-        many flights. Both caps omit all later crossings. The surviving
-        weight at the path cap is exp(-mu_a * max_path_m), unity at zero
-        absorption. A low collision cap can cut paths earlier.
+        Stop a history at this path length in m; later crossings are
+        omitted, and the surviving weight there is exp(-mu_a * max_path_m),
+        unity at zero absorption. ``max_collisions`` bounds the number of
+        flights; a photon still alive at it raises RuntimeError instead of
+        being dropped.
     seed : int
         Initial seed, incremented for each batch.
 

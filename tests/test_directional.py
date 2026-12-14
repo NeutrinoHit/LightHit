@@ -167,8 +167,6 @@ def test_production_matches_the_khat_quadrature_reference(cache):
         assert (np.max(np.abs(got[index, 0] - want)) / np.max(np.abs(want))) < 1e-11
 
 
-@pytest.mark.xfail(strict=True, raises=IndexError,
-                   reason="The dense detector vector has only the source degree")
 def test_dense_reference_rejects_acceptance_outside_its_basis():
     radial_rule = SolverSettings(scattering_degree=0, k_max_per_m=0.5,
                                  k_panel_per_m=0.5, k_order=2)
@@ -200,6 +198,33 @@ def test_khat_reference_agrees_with_a_dense_lab_frame_solve():
             strong, small, omega, moments, displacement, look, ALPHA,
             acceptance_degree=3, polar_order=24, quadrature_order=32)
         assert np.max(np.abs(blocks - dense)) / np.max(np.abs(dense)) < 1e-8
+
+
+@pytest.mark.parametrize("acceptance_degree", [1, 3])
+def test_dense_basis_reaches_the_scattering_degree(acceptance_degree):
+    """A source of degree 1 scattered with L = 4: the dense basis reaches L, so the
+    module of degree 3 fits in it and all scattered degrees are kept (in the basis
+    of degree 1 the orders were 4 % and 20 % off); padded to degree 10 it agrees
+    with the blocks, which carry the free streaming above L exactly."""
+    strong = Medium(0.30, 0.06, 0.9, 1.35, 450.0, "strongly attenuating")
+    small = SolverSettings(4, 10, 0.4, 0.05, 6, True)
+    moments = np.array([1.0, 0.3, -0.2, 0.5])
+    displacement = np.array([1.7, -0.9, 2.2])
+    look = np.array([0.2, 0.9, -0.39])
+    look /= np.linalg.norm(look)
+    blocks = ref.khat_quadrature_response(
+        strong, small, 0.0, moments, displacement, look, ALPHA[:acceptance_degree + 1],
+        acceptance_degree=acceptance_degree, polar_order=24)
+    dense = ref.dense_angular_reference(
+        strong, small, 0.0, moments, displacement, look, ALPHA[:acceptance_degree + 1],
+        acceptance_degree=acceptance_degree, polar_order=24, quadrature_order=32)
+    assert np.max(np.abs(blocks - dense)) / np.max(np.abs(dense)) < 3e-4
+    padded = np.zeros(11 ** 2)
+    padded[:len(moments)] = moments
+    dense = ref.dense_angular_reference(
+        strong, small, 0.0, padded, displacement, look, ALPHA[:acceptance_degree + 1],
+        acceptance_degree=acceptance_degree, polar_order=24, quadrature_order=32)
+    assert np.max(np.abs(blocks - dense)) / np.max(np.abs(dense)) < 1e-8
 
 
 def test_coincident_axes_match_the_axisymmetric_formula(cache):
