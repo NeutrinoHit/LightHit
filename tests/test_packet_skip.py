@@ -345,7 +345,7 @@ def test_frozen_cone_factors_reproduce_the_ray_bound_to_rounding():
                                        np.array([30., 0., 4.]), .2)
     frozen = _frozen_cone(1.34, g, seen)
     assert frozen.separation > 0
-    band = mu_s * np.exp(-mu_t * seen.surface_r_min_m) * min(frozen.ray_a / mu_t, frozen.ray_b)
+    band = mu_s * np.exp(-mu_t * seen.surface_r_min_m) * min(frozen.ray_near_factor / mu_t, frozen.ray_far_factor)
     np.testing.assert_allclose(band, _ray_bound(frozen.separation, seen.surface_r_min_m,
                                                 mu_s, mu_t, g), rtol=1e-12)
     assert _frozen_cone(.9, g, seen) == (0., 0., 0., 0., 0.)
@@ -373,7 +373,7 @@ def test_bound_constants_and_azimuth_partition():
     np.testing.assert_allclose(constants.acceptance_max, (1 + 3 * 2 + 5 * .5) / (4 * np.pi))
     np.testing.assert_allclose(constants.phase_max, 1.9 / (4 * np.pi * .01))
     for bad in (-.1, 1.):
-        with pytest.raises(ValueError, match='0<=g<1'):
+        with pytest.raises(ValueError, match='0 <= g < 1'):
             bound_constants(SimpleNamespace(medium=SimpleNamespace(g=bad),
                                             acceptance=lambda: {'alpha': [1.]}))
     partition = azimuth_partition(8)

@@ -35,14 +35,21 @@ symbol                       name in the code            unit
                              ``mu_t_per_m``
 :math:`g`                    ``g``, HG anisotropy,       1
                              :math:`0 \le g < 1`
-:math:`p_{max}`              ``phase_max``               1/sr
+:math:`p_{max}`              ``phase_max``, the HG      1/sr
+                             density at angle 0
+:math:`p(\cos\delta)`        ``phase_at_separation``,   1/sr
+                             the HG density at
+                             :math:`\delta`
 :math:`A_{max}`              ``acceptance_max``          1
 :math:`A_{OM},\ a`           ``areas_m2``,               m\ :sup:`2`, m
                              ``receiver_radius_m``
-:math:`N_b`                  ``photons``                 1
+:math:`N_b`                  ``photons``, photons of     1
+                             the element in band
+                             :math:`b` (below)
 :math:`L`                    ``length_m``                m
-:math:`\beta n_b`            ``beta_n``                  1
-:math:`\theta_c`             ``cone``                    rad
+:math:`\beta n_b`            ``cone_beta_n``             1
+:math:`\theta_c`             ``theta_c`` (and            rad
+                             ``sin_theta_c``)
 :math:`\rho`                 ``rho_m``, distance of      m
                              the OM centre from the
                              line of the element
@@ -53,9 +60,13 @@ symbol                       name in the code            unit
                              ``theta_high``, angles
                              between the element and
                              the direction to the OM
-                             centre, at its end and
-                             at its start
+                             centre, seen from its
+                             start (:math:`\theta_-`)
+                             and from its end
+                             (:math:`\theta_+`)
 :math:`\delta`               ``separation``              rad
+:math:`n_b`                  ``n_phase`` (phase index    1
+                             of band :math:`b`)
 :math:`H(\theta)`            ``_hg_angle_upper``         1/sr
 :math:`I(\rho;\mu_1,\mu_2)`  ``_yukawa_upper``           1
 :math:`\epsilon`             ``epsilon``                 1
@@ -63,6 +74,13 @@ symbol                       name in the code            unit
 
 Method
 ------
+The photons of an element in band :math:`b` follow from the Frank-Tamm
+yield (:mod:`lighthit.sources`): :math:`N_b = c_0 s_{0,b} + c_2 s_{2,b}`,
+with :math:`c_0, c_2` the spectral coefficients of the element
+(:math:`c_2 < 0`, from :math:`1 - 1/(\beta^2 n^2)`) and :math:`s_{0,b},
+s_{2,b}` the band weights, :math:`s_{2,b} = s_{0,b}/n_b^2`
+(:func:`lighthit.prompt.spectral_tables`).
+
 For one band :math:`b` the all-time order-1 charge of an element at one OM is
 bounded, with :math:`r_{min}`, :math:`\rho` and the angles reduced for the
 glass sphere of radius :math:`a` (step 5), by
@@ -72,7 +90,9 @@ glass sphere of radius :math:`a` (step 5), by
    and :math:`z_- = z_+ - L` from the end, :math:`\rho = |d - z_+ u|`,
    :math:`r_{min} = \sqrt{\rho^2 + z_{near}^2}` with :math:`z_{near}` the
    distance along the line from the nearest end (0 inside the element),
-   :math:`\theta_- = \arctan(\rho/z_+)`, :math:`\theta_+ = \arctan(\rho/z_-)`.
+   :math:`\theta_- = \operatorname{atan2}(\rho, z_+)`, the angle seen from the
+   start, and :math:`\theta_+ = \operatorname{atan2}(\rho, z_-) \ge
+   \theta_-`, the angle seen from the end.
    The glass is seen under the cap angle
    :math:`\arcsin(a/r_{min})`; for the surface the distances are
    :math:`r_{min} - a` and :math:`\rho - a`.
@@ -80,8 +100,8 @@ glass sphere of radius :math:`a` (step 5), by
    element to the glass lie at least
 
    .. math::
-       \delta = \max(0,\ \theta_- - \theta_c,\ \theta_c - \theta_+) -
-       \arcsin(a/r_{min})
+       \delta = \max\left(0,\ \max(\theta_- - \theta_c,\ \theta_c - \theta_+)
+       - \arcsin(a/r_{min})\right)
 
    from every pencil of the Cherenkov cone, :math:`\cos\theta_c = 1/(\beta
    n_b)`. A frozen cone (one :math:`n` for all bands) has the same
@@ -137,8 +157,9 @@ glass sphere of radius :math:`a` (step 5), by
 6. **Sum** of the elements of the packet, band by band, with the margin
    :data:`ROUNDING_MARGIN` and ``nextafter`` for the rounding of the sums.
    Elements below the Cherenkov threshold in a band
-   (:math:`\beta n_b \le 1`) bring 0; a band whose cone is closed while the
-   others are open is not bounded (``inf``).
+   (:math:`\beta n_b \le 1`) bring 0. For a frozen cone, a band that emits
+   (:math:`\beta n_b > 1`) while the reference cone is closed
+   (:math:`\beta n_{ref} \le 1`) has no bound (``inf``).
 7. **Seeds** (:func:`seed_packets`). At every OM the packets with the
    largest bounds that cover ``seed_fraction`` of the sum of the finite
    bounds are computed in any case, with every packet whose bound is ``inf``.
@@ -155,18 +176,21 @@ Docs: ``docs/muon-secondaries.md``; the derivations of steps 2 to 4:
 from __future__ import annotations
 
 import math
+from collections.abc import Mapping
 from typing import NamedTuple
 
 import numpy as np
+from numpy.typing import ArrayLike
 from numba import njit, prange
 
-#: Angle x = pi - theta below which x/sin(theta) is taken from its series
-#: 1 + x^2/6 + 7 x^4/360, rad: the value derived in
-#: :data:`lighthit.muon.track_first_bounds.ANTIPODAL_SERIES_RAD`, 1.4e-2,
-#: where the left-out term and the error eps/x of ``math.pi - theta`` are
-#: both 1.6e-14. The earlier 1e-5 balanced only the series: there
-#: ``(math.pi - theta)/sin(theta)`` was 1.2e-11 low, above ``ROUNDING_MARGIN``.
-from .track_first_bounds import ANTIPODAL_SERIES_RAD
+# ``ANTIPODAL_SERIES_RAD``: the angle x = pi - theta, rad, below which
+# x/sin(theta) is taken from its series 1 + x^2/6 + 7 x^4/360. Derived in
+# :data:`lighthit.muon.track_first_bounds.ANTIPODAL_SERIES_RAD` (1.4e-2): the
+# left-out term 31 x^6/15120 and the error eps/x of ``math.pi - theta`` are
+# both 1.6e-14 there, below ``ROUNDING_MARGIN``.
+# ``CONE_CROSSING_RAD``: angles below it are treated as no separation from the
+# cone (1e-12 rad), justified there too.
+from .track_first_bounds import ANTIPODAL_SERIES_RAD, CONE_CROSSING_RAD
 
 #: Relative margin that covers the rounding of the bounds and of the sums
 #: over the elements of a packet. Every term is a product and quotient of at
@@ -176,12 +200,6 @@ from .track_first_bounds import ANTIPODAL_SERIES_RAD
 #: N eps/2. With 1e-12 the margin holds for N up to about 9000 elements per
 #: packet and OM; a packet has far fewer.
 ROUNDING_MARGIN = 1e-12
-
-#: Angles below this are treated as no separation from the cone, rad. A
-#: separation below it gives no finite ray bound (the ray bound grows as
-#: 1/delta^2); the same value is
-#: :data:`lighthit.muon.track_first_bounds.CONE_CROSSING_RAD`.
-CONE_CROSSING_RAD = 1e-12
 
 #: Floor of the argument d of the Yukawa bound, so that d = 0 (equal decay
 #: rates) does not divide by zero; sqrt(pi/(8 * 1e-300)) is above 1, where
@@ -221,7 +239,7 @@ class AzimuthPartition(NamedTuple):
 
 
 class ElementSeen(NamedTuple):
-    """One element as seen from one OM (step 1), floats in m and rad.
+    r"""One element as seen from one OM (step 1), floats in m and rad.
 
     Attributes
     ----------
@@ -232,10 +250,12 @@ class ElementSeen(NamedTuple):
     surface_rho_m, surface_r_min_m : float
         The same distances reduced by the glass radius, floored at 0.
     theta_low, theta_high : float
-        Angles between the element and the direction to the OM centre, at
-        the end and at the start of the element.
+        Angles between the element and the direction to the OM centre:
+        :math:`\theta_- = \operatorname{atan2}(\rho, z_+)` seen from the
+        start of the element and :math:`\theta_+ =
+        \operatorname{atan2}(\rho, z_-) \ge \theta_-` seen from its end.
     cap : float
-        :math:`\\arcsin(a/r_{min})`, the angle of the glass; 0 for a point.
+        :math:`\arcsin(a/r_{min})`, the angle of the glass; 0 for a point.
     """
     rho_m: float
     r_min_m: float
@@ -247,25 +267,27 @@ class ElementSeen(NamedTuple):
 
 
 class FrozenCone(NamedTuple):
-    """Cone of the first band, valid for every band when the cone is frozen.
+    r"""Cone of the first band, valid for every band when the cone is frozen.
 
     Attributes
     ----------
-    cone, sine : float
-        :math:`\\theta_c` and :math:`\\sin\\theta_c`, 0 if the cone is closed.
+    theta_c, sin_theta_c : float
+        :math:`\theta_c` and :math:`\sin\theta_c`, 0 if the cone is closed.
     separation : float
-        :math:`\\delta` of step 2, rad.
-    ray_a, ray_b : float
+        :math:`\delta` of step 2, rad.
+    ray_near_factor, ray_far_factor : float
         The two candidates of the ray bound without the band factors:
-        :math:`p(\\cos\\delta)/((1 - \\cos\\delta) d^2)` and
-        :math:`H(\\delta)/r`. The bound of a band is
-        :math:`N_b \\mu_s e^{-\\mu_t r}\\min(a/\\mu_t, b)`.
+        :math:`p(\cos\delta)/((1 - \cos\delta) d^2)` and
+        :math:`H(\delta)/r`. The bound of a band is
+        :math:`N_b \mu_s e^{-\mu_t r}\min(\text{near}/\mu_t, \text{far})`.
+
+    The tuple form is needed by numba.
     """
-    cone: float
-    sine: float
+    theta_c: float
+    sin_theta_c: float
     separation: float
-    ray_a: float
-    ray_b: float
+    ray_near_factor: float
+    ray_far_factor: float
 
 
 @njit(cache=True)
@@ -301,38 +323,48 @@ def _hg_angle_upper(theta, g):
 
 
 @njit(cache=True)
-def _yukawa_upper(rho, a, b):
-    r"""Bound of the 2D Yukawa convolution :math:`I(\rho; a, b)`, :math:`a \ge b`.
+def _hg_density(cos_theta, g):
+    r""":math:`p(\cos\theta) = (1 - g^2)/(4\pi(1 + g^2 - 2g\cos\theta)^{3/2})`, the HG density, 1/sr."""
+    return (1.0 - g * g) / (4.0 * math.pi * (1.0 + g * g - 2.0 * g * cos_theta) ** 1.5)
+
+
+@njit(cache=True)
+def _yukawa_upper(rho, mu_fast_per_m, mu_slow_per_m):
+    r"""Bound of the 2D Yukawa convolution :math:`I(\rho; \mu_1, \mu_2)`, :math:`\mu_1 \ge \mu_2`.
+
+    ``mu_fast_per_m`` :math:`= \mu_1` and ``mu_slow_per_m`` :math:`= \mu_2`
+    are the two decay rates, 1/m (the line bound uses :math:`\mu_t/\sin\theta_c`
+    and :math:`\mu_t`).
 
     .. math::
-        I \le 2\pi\, e^{-\rho b}\sqrt{\frac{\pi}{2c}}\,
+        I \le 2\pi\, e^{-\rho \mu_2}\sqrt{\frac{\pi}{2c}}\,
         \min\left(1, \sqrt{\frac{\pi}{8d}}\right),
-        \qquad c = \rho\,\frac{a + b}{2},\ d = \rho\,\frac{a - b}{2}
+        \qquad c = \rho\,\frac{\mu_1 + \mu_2}{2},\ d = \rho\,\frac{\mu_1 - \mu_2}{2}
 
     (:func:`lighthit.muon.track_first_bounds.yukawa_convolution_elementary_upper`,
     scalar for numba). ``inf`` for :math:`\rho \le 0`.
     """
     if not rho > 0.0:
         return np.inf
-    c = 0.5 * rho * (a + b)
-    d = 0.5 * rho * (a - b)
+    c = 0.5 * rho * (mu_fast_per_m + mu_slow_per_m)
+    d = 0.5 * rho * (mu_fast_per_m - mu_slow_per_m)
     angular = min(1.0, math.sqrt(math.pi / (8.0 * max(d, TINY_YUKAWA_DIFFERENCE))))
-    return 2.0 * math.pi * math.exp(-rho * b) * math.sqrt(math.pi / (2.0 * c)) * angular
+    return 2.0 * math.pi * math.exp(-rho * mu_slow_per_m) * math.sqrt(math.pi / (2.0 * c)) * angular
 
 
 @njit(cache=True)
-def _entry_yukawa_upper(rho, a, b, radius):
+def _entry_yukawa_upper(rho, mu_fast_per_m, mu_slow_per_m, radius):
     r"""The bound of :func:`_yukawa_upper` with the last flight shortened by :math:`a`.
 
-    Same as :func:`_yukawa_upper` with the factor :math:`e^{-\rho b}`
-    replaced by :math:`e^{-b(\rho - R)}`, :math:`R` = ``radius``: the last
+    Same as :func:`_yukawa_upper` with the factor :math:`e^{-\rho \mu_2}`
+    replaced by :math:`e^{-\mu_2(\rho - R)}`, :math:`R` = ``radius``: the last
     path to the glass is at most :math:`R` shorter than to its centre
     (step 5b). The caller guarantees :math:`\rho > 0`.
     """
-    c = 0.5 * rho * (a + b)
-    d = 0.5 * rho * (a - b)
+    c = 0.5 * rho * (mu_fast_per_m + mu_slow_per_m)
+    d = 0.5 * rho * (mu_fast_per_m - mu_slow_per_m)
     angular = min(1.0, math.sqrt(math.pi / (8.0 * max(d, TINY_YUKAWA_DIFFERENCE))))
-    return 2.0 * math.pi * math.exp(-b * (rho - radius)) * math.sqrt(math.pi / (2.0 * c)) * angular
+    return 2.0 * math.pi * math.exp(-mu_slow_per_m * (rho - radius)) * math.sqrt(math.pi / (2.0 * c)) * angular
 
 
 @njit(cache=True)
@@ -356,14 +388,14 @@ def _ray_bound(delta, r_m, mu_s, mu_t, g):
     distance = r_m * math.sin(min(delta, 0.5 * math.pi))
     kappa = 2.0 * math.sin(0.5 * delta) ** 2
     attenuation = math.exp(-mu_t * r_m)
-    phase_max = (1.0 - g * g) / (4.0 * math.pi * (1.0 + g * g - 2.0 * g * math.cos(delta)) ** 1.5)
-    first = mu_s * phase_max * attenuation / (mu_t * kappa * distance * distance)
+    phase_at_separation = _hg_density(math.cos(delta), g)
+    first = mu_s * phase_at_separation * attenuation / (mu_t * kappa * distance * distance)
     second = mu_s * attenuation / r_m * _hg_angle_upper(delta, g)
     return min(first, second)
 
 
 @njit(cache=True)
-def _azimuth_ray_bound(cone, theta_low, theta_high, r_min_m, mu_s, mu_t, g,
+def _azimuth_ray_bound(theta_c, theta_low, theta_high, r_min_m, mu_s, mu_t, g,
                        phi_cos, phi_weight, cap):
     r"""Upper Riemann sum of the cone-azimuth mean of :func:`_ray_bound` (step 3).
 
@@ -374,7 +406,7 @@ def _azimuth_ray_bound(cone, theta_low, theta_high, r_min_m, mu_s, mu_t, g,
     to any of those directions satisfies
 
     .. math::
-        \cos\psi_{max} =
+        \cos\psi =
         \begin{cases}
         \sqrt{\cos^2\theta_c + \sin^2\theta_c\cos^2\phi}
           & \theta_- \le \operatorname{atan2}(\sin\theta_c\cos\phi, \cos\theta_c)
@@ -383,7 +415,7 @@ def _azimuth_ray_bound(cone, theta_low, theta_high, r_min_m, mu_s, mu_t, g,
           (\cos\theta_c\cos\theta + \sin\theta_c\cos\phi\sin\theta) & \text{else,}
         \end{cases}
 
-    and the separation is :math:`\delta = \max(0, \psi) - ` ``cap``.
+    and the separation is :math:`\delta_k = \max(0, \psi_k - \mathrm{cap})`.
     :math:`\psi` increases with :math:`|\phi|` on :math:`[0, \pi]` and
     :func:`_ray_bound` decreases with it, so the left-endpoint values on any
     partition of :math:`[0, \pi]` bound the mean over the uniform azimuth.
@@ -391,20 +423,21 @@ def _azimuth_ray_bound(cone, theta_low, theta_high, r_min_m, mu_s, mu_t, g,
     (interval lengths over :math:`\pi`); ``inf`` as soon as one node has no
     finite bound.
     """
-    cos_cone = math.cos(cone)
-    sin_cone = math.sin(cone)
+    cos_cone = math.cos(theta_c)
+    sin_cone = math.sin(theta_c)
     total = 0.0
     for k in range(phi_cos.shape[0]):
         cos_phi = phi_cos[k]
         amplitude = math.sqrt(cos_cone * cos_cone + sin_cone * sin_cone * cos_phi * cos_phi)
         centre = math.atan2(sin_cone * cos_phi, cos_cone)
         if theta_low <= centre <= theta_high:
-            best = amplitude
+            cos_psi = amplitude
         else:
-            best = max(cos_cone * math.cos(theta_low) + sin_cone * cos_phi * math.sin(theta_low),
+            cos_psi = max(cos_cone * math.cos(theta_low) + sin_cone * cos_phi * math.sin(theta_low),
                        cos_cone * math.cos(theta_high) + sin_cone * cos_phi * math.sin(theta_high))
-        psi = max(0.0, math.acos(min(1.0, max(-1.0, best))) - cap)
-        value = _ray_bound(psi, r_min_m, mu_s, mu_t, g)
+        psi = math.acos(min(1.0, max(-1.0, cos_psi)))
+        separation = max(0.0, psi - cap)
+        value = _ray_bound(separation, r_min_m, mu_s, mu_t, g)
         if not value < np.inf:
             return np.inf
         total += phi_weight[k] * value
@@ -429,35 +462,35 @@ def _element_seen_from_receiver(start, direction, length_m, receiver, radius_m):
     ux = direction[0]
     uy = direction[1]
     uz = direction[2]
-    high = dx * ux + dy * uy + dz * uz
-    low = high - length_m
-    px = dx - high * ux
-    py = dy - high * uy
-    pz = dz - high * uz
+    z_plus_m = dx * ux + dy * uy + dz * uz
+    z_minus_m = z_plus_m - length_m
+    px = dx - z_plus_m * ux
+    py = dy - z_plus_m * uy
+    pz = dz - z_plus_m * uz
     rho = math.sqrt(px * px + py * py + pz * pz)
-    if low > 0.0:
-        nearest = low
-    elif high < 0.0:
-        nearest = -high
+    if z_minus_m > 0.0:
+        z_near_m = z_minus_m
+    elif z_plus_m < 0.0:
+        z_near_m = -z_plus_m
     else:
-        nearest = 0.0
-    r_min = math.hypot(rho, nearest)
+        z_near_m = 0.0
+    r_min = math.hypot(rho, z_near_m)
     if radius_m > 0 and r_min > 0:
         cap = math.asin(min(1.0, radius_m / r_min))
     else:
         cap = 0.0
     return ElementSeen(rho, r_min, max(0.0, rho - radius_m), max(0.0, r_min - radius_m),
-                       math.atan2(rho, high), math.atan2(rho, low), cap)
+                       math.atan2(rho, z_plus_m), math.atan2(rho, z_minus_m), cap)
 
 
 @njit(cache=True)
-def _cone_separation(cone, seen):
+def _cone_separation(theta_c, seen):
     r"""Separation :math:`\delta` of the cone from the glass (step 2), rad.
 
-    :math:`\delta = \max(0, \theta_- - \theta_c, \theta_c - \theta_+) - `
-    cap, floored at 0.
+    :math:`\delta = \max(0,\ \max(\theta_- - \theta_c,\ \theta_c - \theta_+)
+    - \arcsin(a/r_{min}))`, floored at 0 after the cap is subtracted.
     """
-    return max(0.0, max(seen.theta_low - cone, cone - seen.theta_high) - seen.cap)
+    return max(0.0, max(seen.theta_low - theta_c, theta_c - seen.theta_high) - seen.cap)
 
 
 @njit(cache=True)
@@ -468,32 +501,33 @@ def _frozen_cone(beta_n, g, seen):
     :math:`d = r\sin\min(\delta, \pi/2)`, :math:`p(\cos\delta)` and
     :math:`H(\delta)` are the same in every band; only :math:`\mu_s`,
     :math:`\mu_t` change. This is :func:`_ray_bound` split into
-    ``ray_a`` :math:`= p/(\kappa d^2)` and ``ray_b`` :math:`= H/r`, so that
-    the bound of a band is :math:`\mu_s e^{-\mu_t r}\min(a/\mu_t, b)`.
+    ``ray_near_factor`` :math:`= p/(\kappa d^2)` and ``ray_far_factor``
+    :math:`= H/r`, so that the bound of a band is :math:`\mu_s e^{-\mu_t r}
+    \min(\text{near}/\mu_t, \text{far})`.
     The arithmetic is not the same as in :func:`_ray_bound` (a different
     order of the factors), so the two agree to rounding, not bit for bit.
     A closed cone (:math:`\beta n \le 1`) gives zeros.
     """
     if not beta_n > 1.0:
         return FrozenCone(0.0, 0.0, 0.0, 0.0, 0.0)
-    cone = math.acos(min(1.0, 1.0 / beta_n))
-    sine = math.sqrt(max(0.0, 1.0 - 1.0 / (beta_n * beta_n)))
-    separation = _cone_separation(cone, seen)
-    ray_a = 0.0
-    ray_b = 0.0
+    theta_c = math.acos(min(1.0, 1.0 / beta_n))
+    sin_theta_c = math.sqrt(max(0.0, 1.0 - 1.0 / (beta_n * beta_n)))
+    separation = _cone_separation(theta_c, seen)
+    ray_near_factor = 0.0
+    ray_far_factor = 0.0
     if separation > CONE_CROSSING_RAD and seen.surface_r_min_m > 0.0:
         distance = seen.surface_r_min_m * math.sin(min(separation, 0.5 * math.pi))
         kappa = 2.0 * math.sin(0.5 * separation) ** 2
-        peak = (1.0 - g * g) / (4.0 * math.pi * (1.0 + g * g - 2.0 * g * math.cos(separation)) ** 1.5)
-        ray_a = peak / (kappa * distance * distance)
-        ray_b = _hg_angle_upper(separation, g) / seen.surface_r_min_m
-    return FrozenCone(cone, sine, separation, ray_a, ray_b)
+        phase_at_separation = _hg_density(math.cos(separation), g)
+        ray_near_factor = phase_at_separation / (kappa * distance * distance)
+        ray_far_factor = _hg_angle_upper(separation, g) / seen.surface_r_min_m
+    return FrozenCone(theta_c, sin_theta_c, separation, ray_near_factor, ray_far_factor)
 
 
 @njit(cache=True)
-def _line_prefactor(photons, length_m, mu_s, phase_max, sine):
+def _line_prefactor(photons, length_m, mu_s, phase_max, sin_theta_c):
     r""":math:`(N_b/L)\,\mu_s\, p_{max}/(2\sin\theta_c)` of the line bound (step 4)."""
-    return photons / length_m * mu_s * phase_max / (2.0 * sine)
+    return photons / length_m * mu_s * phase_max / (2.0 * sin_theta_c)
 
 
 @njit(cache=True)
@@ -511,35 +545,35 @@ def _band_bound(seen, frozen, same_cone, photons, length_m, mu_s, mu_t,
     if cone_beta_n <= 1.0:
         return np.inf
     if same_cone:
-        cone = frozen.cone
-        sine = frozen.sine
+        theta_c = frozen.theta_c
+        sin_theta_c = frozen.sin_theta_c
         if frozen.separation > CONE_CROSSING_RAD and seen.surface_r_min_m > 0.0:
             ray = (photons * mu_s * math.exp(-mu_t * seen.surface_r_min_m)
-                   * min(frozen.ray_a / mu_t, frozen.ray_b))
+                   * min(frozen.ray_near_factor / mu_t, frozen.ray_far_factor))
         else:
             ray = np.inf
     else:
-        cone = math.acos(min(1.0, 1.0 / cone_beta_n))
-        sine = math.sqrt(max(0.0, 1.0 - 1.0 / (cone_beta_n * cone_beta_n)))
-        separation = _cone_separation(cone, seen)
+        theta_c = math.acos(min(1.0, 1.0 / cone_beta_n))
+        sin_theta_c = math.sqrt(max(0.0, 1.0 - 1.0 / (cone_beta_n * cone_beta_n)))
+        separation = _cone_separation(theta_c, seen)
         ray = photons * _ray_bound(separation, seen.surface_r_min_m, mu_s, mu_t, g)
     if phi_cos.shape[0] > 0:
         ray = min(ray, photons * _azimuth_ray_bound(
-            cone, seen.theta_low, seen.theta_high, seen.surface_r_min_m, mu_s, mu_t, g,
+            theta_c, seen.theta_low, seen.theta_high, seen.surface_r_min_m, mu_s, mu_t, g,
             phi_cos, phi_weight, seen.cap))
     line = np.inf
-    if seen.surface_rho_m > 0.0 and sine > 0.0:
-        line = (_line_prefactor(photons, length_m, mu_s, phase_max, sine)
-                * _yukawa_upper(seen.surface_rho_m, mu_t / sine, mu_t))
+    if seen.surface_rho_m > 0.0 and sin_theta_c > 0.0:
+        line = (_line_prefactor(photons, length_m, mu_s, phase_max, sin_theta_c)
+                * _yukawa_upper(seen.surface_rho_m, mu_t / sin_theta_c, mu_t))
     bound = scale * min(ray, line)
-    if radius_m > 0.0 and seen.r_min_m > radius_m and seen.rho_m > 0.0 and sine > 0.0:
-        bound = min(bound, _visible_cap_line_bound(seen, photons, length_m, mu_s, mu_t, sine,
+    if radius_m > 0.0 and seen.r_min_m > radius_m and seen.rho_m > 0.0 and sin_theta_c > 0.0:
+        bound = min(bound, _visible_cap_line_bound(seen, photons, length_m, mu_s, mu_t, sin_theta_c,
                                                    phase_max, area_m2, acceptance_max, radius_m))
     return bound
 
 
 @njit(cache=True)
-def _visible_cap_line_bound(seen, photons, length_m, mu_s, mu_t, sine, phase_max,
+def _visible_cap_line_bound(seen, photons, length_m, mu_s, mu_t, sin_theta_c, phase_max,
                             area_m2, acceptance_max, radius_m):
     r"""Line bound of the glass sphere through its visible solid angle (step 5b).
 
@@ -548,52 +582,55 @@ def _visible_cap_line_bound(seen, photons, length_m, mu_s, mu_t, sine, phase_max
     flight (:func:`_entry_yukawa_upper`). This tightens the bound of the
     charge only; the charge itself is not changed.
     """
-    shifted = _entry_yukawa_upper(seen.rho_m, mu_t / sine, mu_t, radius_m)
+    shifted = _entry_yukawa_upper(seen.rho_m, mu_t / sin_theta_c, mu_t, radius_m)
     if math.isfinite(shifted):
-        centre = _line_prefactor(photons, length_m, mu_s, phase_max, sine) * shifted
+        centre = _line_prefactor(photons, length_m, mu_s, phase_max, sin_theta_c) * shifted
     else:
         centre = np.inf
     return 2.0 * area_m2 * acceptance_max * centre
 
 
 @njit(cache=True, parallel=True)
-def _packet_bounds(start, direction, length, beta, coefficient0, coefficient2, receivers, areas,
-                   phase, cone_phase, mu_s, mu_t, spectral0, spectral2, g, acceptance_max,
-                   phase_max, phi_cos, phi_weight, receiver_radius, out):
+def _packet_bounds(start_m, direction, length_m, beta, coefficient0, coefficient2, receivers_m,
+                   areas_m2, n_phase, n_cone, mu_s_per_m, mu_t_per_m, s0, s2, g, acceptance_max,
+                   phase_max, phi_cos, phi_weight, receiver_radius_m, out):
     r"""Add the bound of every element at every OM, per band, into ``out`` (steps 1 to 6).
 
     For OM ``j`` and element ``e``: the geometry (step 1) and, for a frozen
     cone, its band-independent part (steps 2, 3); then per band
     :func:`_band_bound` with :math:`N_b = c_0 s_{0,b} + c_2 s_{2,b}`
-    (``spectral0``, ``spectral2`` are :math:`s_{0,b}`, :math:`s_{2,b}`).
+    (``s0``, ``s2`` are :math:`s_{0,b}`, :math:`s_{2,b}`; ``n_phase`` is
+    :math:`n_b` of the emission threshold, ``n_cone`` the index of the cone,
+    equal to ``n_phase`` unless the cone is frozen).
     Bands below the Cherenkov threshold (:math:`\beta n_b \le 1`), without
     scattering or without photons add nothing. ``out`` has shape
     ``(bands, receivers)`` and is parallel over the OMs.
     """
-    n_band = phase.shape[0]
-    same_cone = np.all(cone_phase == cone_phase[0])
-    for j in prange(receivers.shape[0]):
-        radius = receiver_radius[j]
-        scale = areas[j] * acceptance_max * (4.0 if radius > 0 else 1.0)
-        for e in range(start.shape[0]):
-            seen = _element_seen_from_receiver(start[e], direction[e], length[e], receivers[j], radius)
+    n_band = n_phase.shape[0]
+    same_cone = np.all(n_cone == n_cone[0])
+    for j in prange(receivers_m.shape[0]):
+        radius = receiver_radius_m[j]
+        scale = areas_m2[j] * acceptance_max * (4.0 if radius > 0 else 1.0)
+        for e in range(start_m.shape[0]):
+            seen = _element_seen_from_receiver(start_m[e], direction[e], length_m[e],
+                                               receivers_m[j], radius)
             if same_cone:
-                frozen = _frozen_cone(beta[e] * cone_phase[0], g, seen)
+                frozen = _frozen_cone(beta[e] * n_cone[0], g, seen)
             else:
                 frozen = FrozenCone(0.0, 0.0, 0.0, 0.0, 0.0)
             for b in range(n_band):
-                if beta[e] * phase[b] <= 1.0 or mu_s[b] <= 0.0:
+                if beta[e] * n_phase[b] <= 1.0 or mu_s_per_m[b] <= 0.0:
                     continue
-                photons = coefficient0[e] * spectral0[b] + coefficient2[e] * spectral2[b]
+                photons = coefficient0[e] * s0[b] + coefficient2[e] * s2[b]
                 if photons <= 0.0:
                     continue
                 out[b, j] += _band_bound(
-                    seen, frozen, same_cone, photons, length[e], mu_s[b], mu_t[b],
-                    beta[e] * cone_phase[b], g, phase_max, scale, areas[j], acceptance_max,
+                    seen, frozen, same_cone, photons, length_m[e], mu_s_per_m[b], mu_t_per_m[b],
+                    beta[e] * n_cone[b], g, phase_max, scale, areas_m2[j], acceptance_max,
                     radius, phi_cos, phi_weight)
 
 
-def bound_constants(kernel) -> BoundConstants:
+def bound_constants(kernel: object) -> BoundConstants:
     r"""Anisotropy, :math:`A_{max}` and :math:`p_{max}` of the bounds (step 3 to 5).
 
     .. math::
@@ -638,7 +675,8 @@ def bound_constants(kernel) -> BoundConstants:
     """
     g = float(kernel.medium.g)
     if not 0 <= g < 1:
-        raise ValueError('packet bounds require HG 0<=g<1')
+        raise ValueError('packet bounds need the HG mean cosine 0 <= g < 1 '
+                         f'(density decreasing with angle), got {g}')
     alpha = np.asarray(kernel.acceptance()['alpha'], float)
     acceptance_max = float(np.sum(abs(alpha) * (2 * np.arange(len(alpha)) + 1)) / (4 * np.pi))
     phase_max = (1 + g) / (4 * np.pi * (1 - g) ** 2)
@@ -652,7 +690,19 @@ def azimuth_partition(nodes: int) -> AzimuthPartition:
     quadratically, so that the steep side near the cone is resolved. The
     nodes are the cosines of the left edges, the weights the interval
     lengths over :math:`\pi`, so they sum to 1. ``nodes = 0`` switches the
-    azimuth refinement off (only the worst-azimuth bound is used).
+    azimuth refinement off (only the worst-azimuth bound is used). The
+    azimuth :math:`\phi = 0` is that of the smallest separation, where the
+    bound changes fastest, so the fine cells lie there.
+
+    Parameters
+    ----------
+    nodes : int
+        Number of intervals :math:`N`; 0 switches the refinement off.
+
+    Returns
+    -------
+    AzimuthPartition
+        ``cos_phi`` and ``weight``, each of shape ``(N,)`` (empty for 0).
 
     Example
     -------
@@ -669,7 +719,7 @@ def azimuth_partition(nodes: int) -> AzimuthPartition:
     return AzimuthPartition(np.cos(edges[:-1]), np.diff(edges) / np.pi)
 
 
-def _receiver_radii_m(receiver_radius_m, count: int) -> np.ndarray:
+def _receiver_radii_m(receiver_radius_m: ArrayLike | None, count: int) -> np.ndarray:
     """Glass radii, shape ``(count,)``: 0 if ``None``, a scalar repeated, else per OM."""
     if receiver_radius_m is None:
         return np.zeros(count)
@@ -679,7 +729,7 @@ def _receiver_radii_m(receiver_radius_m, count: int) -> np.ndarray:
     return radii
 
 
-def _cone_phase_index(elements, phase: np.ndarray) -> np.ndarray:
+def _cone_phase_index(elements: object, phase: np.ndarray) -> np.ndarray:
     """Phase index of the cone per band: the band's own, or the source's reference if frozen."""
     if getattr(elements, 'cone_model', 'spectral') != 'frozen':
         return phase
@@ -689,8 +739,33 @@ def _cone_phase_index(elements, phase: np.ndarray) -> np.ndarray:
     return np.full_like(phase, reference)
 
 
-def packet_first_bounds(elements, receivers_m, areas, tables, constants, *,
-                        azimuth_nodes: int = 0, receiver_radius_m=None) -> np.ndarray:
+def _kernel_arrays(elements: object, tables: Mapping[str, np.ndarray],
+                   areas_m2: ArrayLike) -> dict[str, np.ndarray]:
+    """Contiguous float arrays of the elements and band optics, keyed by the kernel arguments."""
+    def contiguous(values: ArrayLike) -> np.ndarray:
+        return np.ascontiguousarray(values, float)
+
+    n_phase = contiguous(tables['phase_index'])
+    return dict(
+        start_m=contiguous(elements.start_m),
+        direction=contiguous(elements.direction),
+        length_m=contiguous(elements.length_m),
+        beta=contiguous(elements.beta),
+        coefficient0=contiguous(elements.coefficient0),
+        coefficient2=contiguous(elements.coefficient2),
+        areas_m2=contiguous(areas_m2),
+        n_phase=n_phase,
+        n_cone=_cone_phase_index(elements, n_phase),
+        mu_s_per_m=contiguous(tables['mus']),
+        mu_t_per_m=contiguous(tables['mut']),
+        s0=contiguous(tables['s0w']),
+        s2=contiguous(tables['s2w']))
+
+
+def packet_first_bounds(elements: object, receivers_m: ArrayLike, areas_m2: ArrayLike,
+                        tables: Mapping[str, np.ndarray], constants: BoundConstants, *,
+                        azimuth_nodes: int = 0,
+                        receiver_radius_m: ArrayLike | None = None) -> np.ndarray:
     r"""All-time order-1 upper bounds of one packet, per band and OM (steps 1 to 6).
 
     Every band applies its own Cherenkov threshold to the elements. Frozen
@@ -708,9 +783,9 @@ def packet_first_bounds(elements, receivers_m, areas, tables, constants, *,
         The elements of one packet, positive lengths.
     receivers_m : array_like
         OM centres, shape ``(M, 3)``, m.
-    areas : array_like
+    areas_m2 : array_like
         Collection areas :math:`A_{OM}`, shape ``(M,)``, m\ :sup:`2`.
-    tables : dict
+    tables : mapping of str to ndarray
         ``lighthit.prompt.spectral_tables(kernel)``: ``wavelength_nm``,
         ``phase_index``, ``mus``, ``mut`` (1/m), ``s0w``, ``s2w``, one entry
         per band.
@@ -737,9 +812,10 @@ def packet_first_bounds(elements, receivers_m, areas, tables, constants, *,
 
     >>> from lighthit.sources import SpectralLightElements
     >>> element = SpectralLightElements(
-    ...     np.zeros((1, 3)), np.array([[0., 0., 1.]]), np.ones(1), np.ones(1),
-    ...     -np.ones(1), np.ones(1), np.zeros(1), np.ones(1),
-    ...     np.zeros(1, int), np.zeros(1, int), cone_model='spectral')
+    ...     start_m=np.zeros((1, 3)), direction=np.array([[0., 0., 1.]]),
+    ...     length_m=np.ones(1), beta=np.ones(1), coefficient0=np.ones(1),
+    ...     coefficient2=-np.ones(1), start_ns=np.zeros(1), end_ns=np.ones(1),
+    ...     row_index=np.zeros(1, int), uid=np.zeros(1, int), cone_model='spectral')
     >>> tables = dict(wavelength_nm=np.array([400., 450.]), phase_index=np.array([0.7, 1.34]),
     ...               mus=np.full(2, 0.02), mut=np.full(2, 0.05),
     ...               s0w=np.ones(2), s2w=np.ones(2) / 1.34 ** 2)
@@ -751,27 +827,18 @@ def packet_first_bounds(elements, receivers_m, areas, tables, constants, *,
     constants = BoundConstants(*constants)
     if np.any(np.asarray(elements.length_m) <= 0):
         raise ValueError('positive segment lengths required')
-    receivers = np.ascontiguousarray(receivers_m, float)
-    radii = _receiver_radii_m(receiver_radius_m, len(receivers))
-    out = np.zeros((len(tables['wavelength_nm']), len(receivers)))
-    phase = np.ascontiguousarray(tables['phase_index'], float)
-    cone_phase = _cone_phase_index(elements, phase)
-    if len(receivers) and len(elements):
+    receivers_m = np.ascontiguousarray(receivers_m, float)
+    out = np.zeros((len(tables['wavelength_nm']), len(receivers_m)))
+    if len(receivers_m) and len(elements):
         partition = azimuth_partition(int(azimuth_nodes))
-        _packet_bounds(np.ascontiguousarray(elements.start_m, float),
-                       np.ascontiguousarray(elements.direction, float),
-                       np.ascontiguousarray(elements.length_m, float),
-                       np.ascontiguousarray(elements.beta, float),
-                       np.ascontiguousarray(elements.coefficient0, float),
-                       np.ascontiguousarray(elements.coefficient2, float),
-                       receivers, np.ascontiguousarray(areas, float),
-                       phase, cone_phase,
-                       np.ascontiguousarray(tables['mus'], float),
-                       np.ascontiguousarray(tables['mut'], float),
-                       np.ascontiguousarray(tables['s0w'], float),
-                       np.ascontiguousarray(tables['s2w'], float),
-                       constants.g, constants.acceptance_max, constants.phase_max,
-                       partition.cos_phi, partition.weight, radii, out)
+        _packet_bounds(
+            **_kernel_arrays(elements, tables, areas_m2),
+            receivers_m=receivers_m,
+            g=constants.g, acceptance_max=constants.acceptance_max,
+            phase_max=constants.phase_max,
+            phi_cos=partition.cos_phi, phi_weight=partition.weight,
+            receiver_radius_m=_receiver_radii_m(receiver_radius_m, len(receivers_m)),
+            out=out)
     # Absorb the rounding of the sums; the bounds stay upper bounds.
     return np.nextafter(out * (1 + ROUNDING_MARGIN), np.inf)
 
@@ -851,8 +918,8 @@ def select_skips(bounds, cost, seed, computed_seed_charge, epsilon: float) -> np
     Example
     -------
     Budget :math:`0.1 \times 10 = 1`. Bounds 0.6, 0.5, 0.3 at equal cost:
-    the largest ``cost/bound`` is 0.3, then 0.5 (0.8 in total); adding 0.6
-    would give 1.4 > 1. The seed is the last packet, of bound 9.
+    the largest ``cost/bound`` is that of the packet with bound 0.3 (ratio
+    3.3), then 0.5 (ratio 2), 0.8 in total; adding 0.6 would give 1.4 > 1. The seed is the last packet, of bound 9.
 
     >>> bounds = np.array([[0.6], [0.5], [0.3], [9.0]])
     >>> seed = np.array([[False], [False], [False], [True]])
