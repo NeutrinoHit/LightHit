@@ -30,7 +30,7 @@ symbol                   code                              meaning
 :math:`\theta`           ``theta``                         angle between :math:`\hat s_0` and :math:`\hat r`
 :math:`\hat e_\perp`     ``e_perp``                        :math:`(\hat r - \cos\theta\,\hat s_0)/\sin\theta`
 :math:`\chi`             ``chi``                           scattering angle, :math:`\theta < \chi < \pi`
-:math:`l`                (not in the code)                 path from :math:`\vec x` to the scattering, m
+:math:`l`                ``l``                             path from :math:`\vec x` to the scattering, m
 :math:`\rho`             ``rho``                           path from the scattering to the module, m
 :math:`S`                ``path``                          total path :math:`l + \rho`, m
 :math:`\hat s_1`         ``s1``                            direction after the scattering
@@ -96,7 +96,22 @@ Method
        \qquad S = v\,(t - t_{emit}),
 
    and no light arrives before :math:`S = r`. Each interval is integrated
-   by adaptive quadrature.
+   by adaptive quadrature. A pencil pointing away from the module
+   (:math:`\cos\theta < 0`) is integrated in :math:`l` instead
+   (:func:`order1_integrand_of_l`): there :math:`\chi` spans only
+   :math:`[\theta, \pi]`, the factor :math:`1/\sin\theta` grows without
+   bound, and the quadrature in :math:`\chi` loses accuracy as
+   :math:`\theta \to \pi` (relative error 1e-6 at :math:`\sin\theta =`
+   1e-11 and 1.6e-3 at 1e-13 for :math:`g = 0.9`, :math:`r = 5` m, against
+   the limit :math:`\theta = \pi`; ``tests/test_prompt.py``). In :math:`l`
+
+   .. math::
+       \rho^2 = r^2 + l^2 - 2rl\cos\theta,\qquad
+       \cos\chi = \frac{r\cos\theta - l}{\rho},\qquad
+       \hat s_1\cdot\hat n = \frac{r(c_1\cos\theta + c_3\sin\theta) - l\,c_1}{\rho},
+
+   and the bin edges are :math:`l(S) = (S^2 - r^2)/(2(S - r\cos\theta))`,
+   the root of :math:`S = l + \rho`.
 
 4. **Monte Carlo** (:func:`pencil_order1_monte_carlo`): :math:`l` is drawn
    from :math:`\mu_t e^{-\mu_t l}` and the integrand of step 1 divided by
@@ -389,6 +404,88 @@ def order1_integrand(chi: float, r: float, theta: float, c1: float, c3: float, m
 # Step 3: quadrature over the scattering angle, total and by time bin
 # ---------------------------------------------------------------------------
 
+def order1_integrand_of_l(l: float, r: float, theta: float, c1: float, c3: float, medium,
+                          alpha: ArrayLike) -> float:
+    r"""Density of :math:`N_1` in the path :math:`l` to the scattering (step 3, pencils pointing away).
+
+    .. math::
+        \frac{dN_1}{dl} = \mu_s\,e^{-\mu_t (l + \rho)}\,p(\cos\chi)\,
+        A(\hat s_1\cdot\hat n)\,\frac{1}{\rho^2},
+
+    with :math:`\rho`, :math:`\cos\chi` and :math:`\hat s_1\cdot\hat n`
+    of step 3; unlike :func:`order1_integrand` it holds at :math:`\theta = \pi`.
+
+    Parameters
+    ----------
+    l : float
+        Path from the emission point to the scattering, m.
+    r, theta, c1, c3 : float
+        Geometry of the pencil (:class:`PencilGeometry`).
+    medium : lighthit.medium.Medium
+        Read: ``scattering_per_m``, ``extinction_per_m``, ``g``.
+    alpha : (L,) array
+        Legendre coefficients of the acceptance.
+
+    Returns
+    -------
+    float
+        1/m^3, times the unit of the acceptance.
+
+    Example
+    -------
+    At :math:`\theta = \pi` the photon scatters straight back: with
+    :math:`l = 1` m and :math:`r = 1` m, :math:`\rho = 2` m and
+    :math:`S = 3` m; isotropic scattering and :math:`A = 1` give
+    :math:`\mu_s e^{-3\mu_t}/(4\pi \cdot 4)`.
+
+    >>> from lighthit.medium import Medium
+    >>> medium = Medium(absorption_per_m=0.02, scattering_per_m=0.03, g=0.0, group_index=1.36)
+    >>> value = order1_integrand_of_l(1.0, 1.0, np.pi, 0.0, 1.0, medium, [4 * np.pi])
+    >>> round(float(value / (0.03 * np.exp(-0.15) / (16 * np.pi))), 12)
+    1.0
+    """
+    cosine, sine = np.cos(theta), np.sin(theta)
+    rho = np.sqrt(r * r + l * l - 2 * r * l * cosine)
+    cos_chi = (r * cosine - l) / rho
+    cos_arrival_look = (r * (c1 * cosine + c3 * sine) - l * c1) / rho
+    acceptance = float(acceptance_from_coefficients(alpha, np.clip([cos_arrival_look], -1, 1))[0])
+    return (medium.scattering_per_m * np.exp(-medium.extinction_per_m * (l + rho))
+            * float(hg_phase(np.clip(cos_chi, -1, 1), medium.g)) * acceptance / (rho * rho))
+
+
+def l_of_path(path: float, r: float, theta: float) -> float:
+    r"""Path to the scattering :math:`l(S) = (S^2 - r^2)/(2(S - r\cos\theta))` of a total path :math:`S \ge r` (step 3).
+
+    The root of :math:`S = l + \sqrt{r^2 + l^2 - 2rl\cos\theta}`.
+
+    Example
+    -------
+    :math:`\theta = \pi`: :math:`S = r + 2l`, so :math:`S = 5` m and
+    :math:`r = 3` m give :math:`l = 1` m.
+
+    >>> float(l_of_path(5.0, 3.0, np.pi))
+    1.0
+    """
+    return (path * path - r * r) / (2 * (path - r * np.cos(theta)))
+
+
+def _backward_charges(args: tuple, *, r: float, theta: float, edges_ns: np.ndarray, emission_time_ns: float,
+                      speed_m_per_ns: float, epsrel: float) -> OrderOneBins:
+    r""":math:`N_1` and its bins by quadrature in :math:`l` from 0 to :math:`\infty`, between :math:`l(S_k)` and :math:`l(S_{k+1})`."""
+    charge = quad(order1_integrand_of_l, 0, np.inf, args=args, epsrel=epsrel, epsabs=0,
+                  limit=CHI_SUBINTERVALS)[0]
+    bins = np.zeros(len(edges_ns) - 1)
+    for k in range(len(bins)):
+        low_path = speed_m_per_ns * (edges_ns[k] - emission_time_ns)
+        high_path = speed_m_per_ns * (edges_ns[k + 1] - emission_time_ns)
+        if high_path <= r:
+            continue
+        low = 0.0 if low_path <= r else l_of_path(low_path, r, theta)
+        bins[k] = quad(order1_integrand_of_l, low, l_of_path(high_path, r, theta), args=args,
+                       epsrel=epsrel, epsabs=0, limit=CHI_SUBINTERVALS)[0]
+    return OrderOneBins(charge, bins)
+
+
 def forward_peak_break(theta: float, g: float) -> float:
     r"""Where the quadrature in :math:`\chi` is split: one width of the forward peak above :math:`\theta`.
 
@@ -469,7 +566,10 @@ def pencil_order1_bins(r: float, theta: float, c1: float, c3: float, medium, alp
               e^{-\mu_t S(\chi)}\,p(\cos\chi)\,A(c_1\cos\chi + c_3\sin\chi)\,d\chi,
 
     and for a bin the same integral between :math:`\chi(S_k)` and
-    :math:`\chi(S_{k+1})`, :math:`S_k = v\,(t_k - t_{emit})`.
+    :math:`\chi(S_{k+1})`, :math:`S_k = v\,(t_k - t_{emit})`. A pencil
+    pointing away from the module (:math:`\cos\theta < 0`) is integrated
+    in :math:`l` (:func:`order1_integrand_of_l`), which stays accurate as
+    :math:`\theta \to \pi`.
 
     Parameters
     ----------
@@ -521,6 +621,9 @@ def pencil_order1_bins(r: float, theta: float, c1: float, c3: float, medium, alp
     """
     edges = np.asarray(relative_edges_ns, float) + float(time_origin_ns)
     args = (r, theta, c1, c3, medium, alpha)
+    if np.cos(theta) < 0:
+        return _backward_charges(args, r=r, theta=theta, edges_ns=edges, emission_time_ns=emission_time_ns,
+                                 speed_m_per_ns=medium.speed_m_per_ns, epsrel=epsrel)
     forward = forward_peak_break(theta, medium.g)
     charge = _total_charge(args, theta, forward, epsrel)
     bins = _bin_charges(args, r=r, theta=theta, forward=forward, edges_ns=edges,

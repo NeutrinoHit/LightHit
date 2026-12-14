@@ -69,12 +69,12 @@ minimises :math:`t_v + |y_j - x_v|/c`
     \;\Rightarrow\;
     P_j - E_j \le |y_j - x_{v^*}|\,(n_g - 1)/c .
 
-The code bounds the distance by that of the vertex nearest to ``y_j``. For
-one vertex time, or equal vertex times, the nearest vertex is ``v*`` and the
-bound is exact. For different vertex times ``v*`` may be another vertex; see
-``_provisional_clock``. The margin is
+The code takes the distance of ``v*`` itself; for one vertex time, or
+equal vertex times, ``v*`` is the nearest vertex, and for different times
+a later vertex can be nearer than ``v*`` (``_provisional_clock``). The
+margin is
 
-.. math:: m = \left\lceil \frac{\max_j |y_j - x_{near}|\,(n_g - 1)/c + \text{early margin}}{w} \right\rceil + 1,
+.. math:: m = \left\lceil \frac{\max_j |y_j - x_{v^*}|\,(n_g - 1)/c + \text{early margin}}{w} \right\rceil + 1,
 
 the last bin absorbing the rounding tolerance of ``ceil`` in
 :func:`streamed_clock`. The origin of a streamed event is
@@ -414,15 +414,16 @@ def _provisional_clock(kernel, tables, primaries, *, early_margin_ns):
     .. math::
 
         P_j = \min_v\left(t_v + |y_j - x_v|\, n_g/c\right), \qquad
-        m = \left\lceil \frac{\max_j |y_j - x_{near}|\,(n_g - 1)/c
+        m = \left\lceil \frac{\max_j |y_j - x_{v^*}|\,(n_g - 1)/c
             + \text{early margin}}{w} \right\rceil + 1,
 
-    with :math:`x_{near}` the vertex nearest to :math:`y_j`. The bound
-    :math:`P_j - E_j \le |y_j - x_{v^*}|(n_g - 1)/c` holds for the vertex
-    :math:`v^*` that minimises :math:`t_v + |y_j - x_v|/c` (module
-    docstring, Clock). :math:`v^*` is the nearest vertex only when the vertex
-    times are equal, so for different times the margin may be too small
-    and :func:`streamed_clock` then raises.
+    with :math:`v^*` the vertex that minimises :math:`t_v + |y_j - x_v|/c`.
+    No light reaches :math:`y_j` before :math:`E_j \ge t_{v^*} + |y_j -
+    x_{v^*}|/c`, and :math:`P_j \le t_{v^*} + |y_j - x_{v^*}|\,n_g/c`, so
+    :math:`P_j - E_j \le |y_j - x_{v^*}|(n_g - 1)/c` (module docstring,
+    Clock). :math:`v^*` is the nearest vertex only when the vertex times are
+    equal; the nearest vertex of a late vertex would give too small a margin,
+    and :func:`streamed_clock` would then raise.
     """
     vertices, times = primaries.positions_m, primaries.times_ns
     # n_g and n_max of the kernel's wavelength nodes
@@ -433,10 +434,13 @@ def _provisional_clock(kernel, tables, primaries, *, early_margin_ns):
     positions = np.ascontiguousarray(tables.position_m)
     distance = np.linalg.norm(positions[:, None, :] - vertices[None, :, :], axis=2)
     provisional = np.min(times[None, :] + distance * group_index / C_VACUUM_M_PER_NS, axis=1)
-    # m = ceil((max_j |y_j - x_near| (n_g - 1)/c + early margin) / w) + 1
+    # v* = argmin_v (t_v + |y_j - x_v| / c)
+    first_light = np.argmin(times[None, :] + distance / C_VACUUM_M_PER_NS, axis=1)
+    first_distance = distance[np.arange(len(positions)), first_light]
+    # m = ceil((max_j |y_j - x_v*| (n_g - 1)/c + early margin) / w) + 1
     edges = np.asarray(kernel.config.relative_time_edges_ns, float)
     width = float(edges[1] - edges[0])
-    reach = float(np.max(np.min(distance, axis=1))) * max(group_index - 1.0, 0.0) / C_VACUUM_M_PER_NS
+    reach = float(np.max(first_distance)) * max(group_index - 1.0, 0.0) / C_VACUUM_M_PER_NS
     margin = int(np.ceil((reach + float(early_margin_ns)) / width)) + 1
     return _ProvisionalClock(
         provisional_ns=provisional, edges_ns=edges, width_ns=width, margin_bins=margin,

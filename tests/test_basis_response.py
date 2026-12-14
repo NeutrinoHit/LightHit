@@ -211,3 +211,14 @@ def test_the_readout_origin_is_start_plus_slowness_times_the_distance_to_the_cho
     np.testing.assert_allclose(beside, [5.0 + 2.0 * 3.0], rtol=1e-12)
     np.testing.assert_allclose(beyond, [5.0 + 2.0 * 3.0], rtol=1e-12)  # nearest point: the end, z = 2
     np.testing.assert_allclose(behind, [5.0 + 2.0 * 5.0], rtol=1e-12)  # nearest point: the start
+
+
+def test_the_readout_origin_bounds_every_wavelength_only_with_the_smallest_group_index():
+    # light of the fastest wavelength (n_g = 1.34) reaches an OM 3 m from the chord at 5 + 1.34 * 3 / c
+    common = dict(receivers=np.array([[3.0, 0.0, 1.0]]), starts=np.zeros((1, 3)),
+                  directions=np.array([[0.0, 0.0, 1.0]]), lengths=np.array([2.0]),
+                  start_ns=np.array([5.0]))
+    group_index = np.array([1.34, 1.38])
+    fastest_ns = 5.0 + group_index.min() * 3.0 / 0.299792458
+    assert earliest_element_arrival(group_index=group_index.min(), **common)[0] <= fastest_ns
+    assert earliest_element_arrival(group_index=group_index.max(), **common)[0] > fastest_ns

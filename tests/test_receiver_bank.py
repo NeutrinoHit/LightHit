@@ -55,3 +55,21 @@ def test_blocks_with_different_receiver_contracts_are_not_joined(tmp_path):
     replace(stored,receiver_contract=dict(stored.receiver_contract,radius_m=.3)).save(block)
     with pytest.raises(ValueError,match='receiver contract'):
         prepare_receiver_bank([medium],settings,grid,surface,0,tmp_path,config=config,jobs=1,frequency_block=2)
+
+
+def test_a_refused_late_band_leaves_no_band_table_written(tmp_path):
+    import pytest
+    media=[synthetic_medium(),replace(synthetic_medium(),wavelength_nm=500.)];grid=CacheGrid(np.array([3.,4.]),np.array([0.,.1]))
+    settings=SolverSettings(4,2,2.,.2,4);surface=SphereSurface(.216)
+    config=ReceiverVertexConfig(angular_pairs=8,radial_nodes=32,return_angle_nodes=8,return_path_nodes=16)
+    prepare_receiver_bank(media,settings,grid,surface,0,tmp_path,config=config,jobs=1,frequency_block=2)
+    (tmp_path/'manifest.json').unlink()
+    for table in tmp_path.glob('directional-band-*.npz'):
+        table.unlink()
+    # the block of the second band claims another glass radius
+    block=tmp_path/'blocks/band-001/omega-0000.npz'
+    stored=DirectionalCache.load(block)
+    replace(stored,receiver_contract=dict(stored.receiver_contract,radius_m=.3)).save(block)
+    with pytest.raises(ValueError,match='receiver contract'):
+        prepare_receiver_bank(media,settings,grid,surface,0,tmp_path,config=config,jobs=1,frequency_block=2)
+    assert not list(tmp_path.glob('directional-band-*.npz')) and not (tmp_path/'manifest.json').exists()

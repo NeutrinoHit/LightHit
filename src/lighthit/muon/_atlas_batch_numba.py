@@ -222,7 +222,8 @@ def _radial_node(p, node, j, r, y_edges, t_edges, radii, radial_origin, causal_z
     :math:`B_{j,e} = C(y'_{e+1}) - C(y'_e)` from :func:`_time_cdf_at_edges`;
     :math:`a_j = \sum_m f_m Q^m_L(r_j, x_{end})`. The checks of the scalar
     query: the aligned edges inside the window (``early_edges_allowed =
-    causal_zero``); :math:`a_j > 0`; :math:`q_j` and every bin not below
+    causal_zero``, which the caller passes only for a first knot
+    :math:`\le 0`); :math:`a_j > 0`; :math:`q_j` and every bin not below
     :math:`-\text{rtol}\,a_j`
     (:data:`~lighthit.muon.track_first_atlas.NEGATIVE_RECONSTRUCTION_RTOL`),
     where only roundoff reaches the clips :math:`\max(\cdot, 0)`. Returns
@@ -304,9 +305,10 @@ def first_bracket(rho, look, lo, hi, shift, density, edges, x_edges, t_edges, ra
     :math:`-\text{rtol}\,a_j` refuses the pair; one within roundoff of zero is
     set to 0. The edges :math:`y_e` must lie in the window of ``t_edges``
     (before its first knot only if ``causal_zero`` and the first knot is
-    :math:`\le 0`); the aligned edges :math:`y'_e` only need ``causal_zero``
-    for the first one, as in
-    :meth:`~lighthit.muon.track_first_atlas.TrackFirstAtlas.query`.
+    :math:`\le 0`), and so must the aligned edges :math:`y'_e`, as in
+    :meth:`~lighthit.muon.track_first_atlas.TrackFirstAtlas.query`: with a
+    first knot above 0 the light between :math:`\tau = 0` and that knot is not
+    stored, and clamping to it would drop that light silently.
 
     Parameters
     ----------
@@ -357,6 +359,7 @@ def first_bracket(rho, look, lo, hi, shift, density, edges, x_edges, t_edges, ra
     bins_node = np.empty((2, edge_count - 1))
     cells = np.empty(2, np.int64)
     fractions = np.empty(2)
+    early_edges_allowed = causal_zero and t_edges[0] <= 0
     for p in range(len(rho)):
         ok_out[p] = False
         r = rho[p]
@@ -367,18 +370,18 @@ def first_bracket(rho, look, lo, hi, shift, density, edges, x_edges, t_edges, ra
             continue
         for e in range(edge_count):
             y_edges[e] = (edges[e] - shift[p]) / r
-        if not _edges_inside_window(y_edges, t_edges, causal_zero and t_edges[0] <= 0):
+        if not _edges_inside_window(y_edges, t_edges, early_edges_allowed):
             continue
         # 3. q_j, B_{j,e}, a_j at the two radius nodes
         good = True
         for node in range(2):
             if node == 0:
-                good = _radial_node(p, node, j0, r, y_edges, t_edges, radii, radial_origin, causal_zero,
-                                    charge_left, charge_right, cdf_left0, cdf_right0, cells, fractions,
+                good = _radial_node(p, node, j0, r, y_edges, t_edges, radii, radial_origin,
+                                    early_edges_allowed, charge_left, charge_right, cdf_left0, cdf_right0, cells, fractions,
                                     features, y_aligned, cdf, stamp, values, q_node, a_nodes, bins_node)
             else:
-                good = _radial_node(p, node, j0 + 1, r, y_edges, t_edges, radii, radial_origin, causal_zero,
-                                    charge_left, charge_right, cdf_left1, cdf_right1, cells, fractions,
+                good = _radial_node(p, node, j0 + 1, r, y_edges, t_edges, radii, radial_origin,
+                                    early_edges_allowed, charge_left, charge_right, cdf_left1, cdf_right1, cells, fractions,
                                     features, y_aligned, cdf, stamp, values, q_node, a_nodes, bins_node)
             if not good:
                 break

@@ -250,13 +250,17 @@ def spectral_units(prepared: PromptSource, config: PromptConfig, *, tables: dict
     faces and rings.
 
     The batch tolerance :math:`\epsilon` of ``config`` is shared by the
-    bands: a unit of the bands :math:`\mathcal B_u` gets
+    units: a unit of the bands :math:`\mathcal B_u` gets
 
     .. math::
-        \epsilon_u = \epsilon\,\frac{|\mathcal B_u|}{B},
+        \epsilon_u = \epsilon\,\frac{|\mathcal B_u|}{F B},
 
-    so the :math:`B` units of one band sum to :math:`\epsilon`, and the
-    fused unit, which holds all :math:`B` bands, gets :math:`\epsilon`.
+    with :math:`F = 2` when there is a fused unit and :math:`F = 1`
+    otherwise. The single-band units hold at most :math:`B` bands and the
+    fused unit all :math:`B`, so :math:`\sum_u \epsilon_u \le \epsilon`, the
+    single :math:`\epsilon` that the selection of :func:`screen_units` adds;
+    with :math:`F = 1` the fused unit alone would take :math:`\epsilon` and
+    the sum could reach :math:`2\epsilon`.
 
     Parameters
     ----------
@@ -302,8 +306,10 @@ def spectral_units(prepared: PromptSource, config: PromptConfig, *, tables: dict
     elements = prepared.elements
     node_count = len(tables["wavelength_nm"])
     is_track = isinstance(prepared.source, CherenkovTrack)
-    band_config = replace(config, batch_charge_tolerance_pe=config.batch_charge_tolerance_pe / node_count)
     fuse = config.fuse_bands and prepared.algorithm == "grouped" and not is_track
+    # eps_u = eps |B_u| / (F B): F = 2 shares eps between the fused unit and the single bands
+    shares = 2 if fuse else 1
+    band_config = replace(config, batch_charge_tolerance_pe=config.batch_charge_tolerance_pe / (shares * node_count))
     # band b holds the elements above the Cherenkov threshold there: beta n_b > 1
     band_valid = [elements.beta * n_b > 1 for n_b in tables["phase_index"]]
     planned = band_units(tables, band_valid, fuse=fuse)
@@ -323,7 +329,7 @@ def spectral_units(prepared: PromptSource, config: PromptConfig, *, tables: dict
             unit_config = replace(band_config, pixel_face=int(config.fused_pixel_face),
                                   ring_nodes=int(config.fused_ring_nodes),
                                   batch_charge_tolerance_pe=(config.batch_charge_tolerance_pe
-                                                             * len(plan.bands) / node_count))
+                                                             * len(plan.bands) / (shares * node_count)))
         units.append(SpectralUnit(bands=plan.bands, fused=plan.fused, elements=subset, segments=segments,
                                   tables=plan.tables, config=unit_config))
     fused_record = None

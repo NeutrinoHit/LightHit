@@ -197,8 +197,8 @@ def earliest_element_arrival(receivers: np.ndarray, starts: np.ndarray, directio
     start_ns : (N,) array
         :math:`t_i`, ns.
     group_index : float
-        :math:`n_g`; the routes pass the largest over the spectrum, so that
-        the bound holds for every wavelength.
+        :math:`n_g`; the routes pass the smallest over the spectrum, the
+        fastest light, so that the bound holds for every wavelength.
 
     Returns
     -------

@@ -497,23 +497,25 @@ def _join_bands(*, blocks: list[_FrequencyBlock], media: tuple[Medium, ...], gri
     solver settings, and the receiver contract depends on nothing else; it
     is therefore required to be the same in every block, so that a stored
     block written for another glass boundary is refused instead of being
-    joined under the contract of its neighbours.
+    joined under the contract of its neighbours. The contracts of all
+    blocks are compared before the first band table is written, so that a
+    refused late band leaves no band tables of a bank without a manifest.
 
     Raises
     ------
     ValueError
         A block whose receiver contract differs from that of the first block.
     """
+    # every block carries the receiver contract of the first one
+    contracts = [DirectionalCache.load(block.options['output']).receiver_contract for block in blocks]
+    receiver_contract = contracts[0]
+    if any(contract != receiver_contract for contract in contracts):
+        raise ValueError('blocks of the bank differ in their receiver contract')
     entries = []
-    receiver_contract = None
     for band, medium in enumerate(media):
         parts = [DirectionalCache.load(block.options['output']) for block in blocks
                  if block.band == band]
         first = parts[0]
-        if receiver_contract is None:
-            receiver_contract = first.receiver_contract
-        if any(part.receiver_contract != receiver_contract for part in parts):
-            raise ValueError('blocks of the bank differ in their receiver contract')
         joined = DirectionalCache(
             grid=grid, medium=medium, settings=settings, table=first.table,
             coefficients=np.concatenate([part.coefficients for part in parts], axis=0),
