@@ -43,6 +43,40 @@ def test_free_ray_moments_obey_streaming_and_orientation_rotation(lam):
     assert np.max(abs(residual[:, low]) / abs(h).max(axis=1)[:, None]) < 2e-8
 
 
+@pytest.mark.parametrize('lam', [1, 3])
+def test_free_rays_fix_the_signs_of_the_m_to_m_plus_minus_one_couplings(lam):
+    # The rotation terms K[m, m +- 1] are about a tenth of |h| / r in the free-ray
+    # balance M h' + B h / r = sigma (M + 1) h, so the balance decides their sign:
+    # with the signs of rotation_coupling it holds to round-off, with the opposite
+    # signs it misses by twice the rotation term.
+    operators = galerkin_operators(lam, 8)
+    modes, streaming = operators.modes, operators.streaming
+    other_m = modes[:, 0, None] != modes[None, :, 0]
+    rotation = np.where(other_m, operators.angular, 0)
+    r = np.array([1., 3., 30.])
+    step = r * 1e-5
+    sigma = .12 - .07j
+
+    def moments(radii):
+        return ballistic_moments(radii, glass_radius_m=.216, sigma_t_per_m=sigma,
+                                 acceptance_degree=lam, modes=modes)
+
+    h = moments(r)
+    derivative = (moments(r + step) - moments(r - step)) / (2 * step[:, None])
+    low = modes[:, 1] < 8
+    scale = abs(h).max(axis=1)[:, None]
+
+    def relative_residual(angular):
+        residual = (derivative @ streaming.T + h @ angular.T / r[:, None]
+                    - sigma * h @ (streaming + np.eye(len(modes))).T)
+        return np.max(abs(residual[:, low]) / scale)
+
+    rotation_size = np.max(abs(h @ rotation.T / r[:, None])[:, low] / scale)
+    assert rotation_size > .05
+    assert relative_residual(operators.angular) < 2e-8
+    assert relative_residual(operators.angular - 2 * rotation) > rotation_size
+
+
 @pytest.mark.parametrize('lam', [1, 2, 3])
 def test_angular_matrix_couples_components_with_the_signs_of_the_rotation_term(lam):
     # B[(m, i), (m', j)] = K[m, m'] int sqrt(1 - mu^2) P_i^m P_j^m' dmu for m' = m +- 1
