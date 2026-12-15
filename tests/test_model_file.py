@@ -104,7 +104,7 @@ def test_other_settings_never_match_a_stored_table(tmp_path):
                     dict(omega_per_ns=np.array([0., .05]))):
         kernel = model("another label").kernel(config(tmp_path, cache_policy="require", **changes))
         assert kernel.stored_table("directional", 450.) is None
-        with pytest.raises(FileNotFoundError, match="required directional cache is missing"):
+        with pytest.raises(FileNotFoundError, match="directional table .* is missing"):
             kernel.transport(FLASH)
     water = replace(medium("another label"), scattering_per_m=np.array([.02, .019]))
     kernel = lh.TransportKernel(water, model().detector, config(tmp_path, cache_policy="require"))

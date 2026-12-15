@@ -415,7 +415,16 @@ class _ConsoleCacheProgress:
 
 @dataclass(frozen=True)
 class FlashBands:
-    """Wavelengths (nm) and emitted photons of the bands of an isotropic flash."""
+    """Wavelengths (nm) and emitted photons of the bands of an isotropic flash.
+
+    Attributes
+    ----------
+    wavelength_nm : (W,) array
+        Band wavelengths :math:`\\lambda_i`, nm.
+    photons : (W,) array
+        Photons :math:`N_i` emitted in each band; they add up to the photon
+        count :math:`N` of the flash.
+    """
     wavelength_nm: np.ndarray
     photons: np.ndarray
 
@@ -472,9 +481,36 @@ class AcceptanceExpansion:
         return getattr(self, name)
 
 
+@dataclass(frozen=True)
+class RetainedDegree:
+    r"""Legendre degree :math:`L_A` kept for the acceptance, with its residual.
+
+    Example
+    -------
+    >>> RetainedDegree(degree=3, residual_above_degree=0.0).degree
+    3
+    """
+    degree: int
+    residual_above_degree: float
+
+
 @dataclass
 class TransportComponent:
-    """One selected signal with the same OM and time axes as its response."""
+    """One selected signal with the same OM and time axes as its response.
+
+    Attributes
+    ----------
+    charge_pe : (D,) array
+        All-time charge of the selected orders at each of D OMs, pe.
+    bins_pe : (D, B) array
+        Charge of the selected orders in each of B time bins, pe.
+    time_origin_ns : (D,) array
+        Time origin of each OM, ns; the bin edges are relative to it.
+    relative_time_edges_ns : (B + 1,) array
+        Bin edges relative to the time origin, ns.
+    active : (D,) bool array
+        OMs whose charge reaches the activity threshold.
+    """
     charge_pe: np.ndarray
     bins_pe: np.ndarray
     time_origin_ns: np.ndarray
@@ -559,6 +595,9 @@ class OrderSums:
     Shared by :class:`TransportResponse` and :class:`HybridTransportResponse`:
     both store ``charge_components_pe`` (OMs, 3) and ``components_pe``
     (OMs, bins, 3) with the orders on the last axis.
+
+    This is a mixin: it has no constructor, and its subclasses supply the
+    annotated fields below (see :class:`TransportResponse` for their shapes).
     """
     charge_components_pe: np.ndarray
     components_pe: np.ndarray
@@ -607,7 +646,9 @@ class OrderSums:
         """Select 0, 1, >=2, 0+1 or all from an already computed response.
 
         Selection is exact arithmetic on stored components, not a faster
-        transport solve. ``0+1`` is the prompt signal often useful to callers.
+        transport solve. ``0+1`` is the prompt light: unscattered plus
+        scattered once. It arrives first and carries the direction of the
+        source.
 
         Parameters
         ----------
@@ -657,7 +698,33 @@ class OrderSums:
 
 @dataclass
 class TransportResponse(OrderSums):
-    """Detector response already folded over wavelength and OM efficiency."""
+    """Detector response already folded over wavelength and OM efficiency.
+
+    Attributes
+    ----------
+    detector : DetectorArray
+        The D OMs that produced the response.
+    omega_per_ns : (F,) array
+        Frequency grid of ``spectrum_pe``, rad/ns.
+    relative_time_edges_ns : (B + 1,) array
+        Bin edges relative to the time origin of each OM, ns.
+    spectrum_pe : (F, D, 3) complex array
+        Frequency-domain photoelectrons on ``omega_per_ns``. The last axis
+        holds the collision orders 0, 1 and >=2.
+    components_pe : (D, B, 3) array
+        Charge in each time bin by order, pe.
+    charge_components_pe : (D, 3) array
+        All-time charge by order, pe.
+    time_origin_ns : (D,) array
+        Time origin of each OM, ns.
+    active : (D,) bool array
+        OMs at or above the activity threshold.
+    method : str
+        Name of the transport method that produced the response, for example
+        ``"isotropic"`` for :meth:`TransportKernel.transport`.
+    metadata : dict
+        Numerical and physical details of the calculation.
+    """
     detector: DetectorArray
     omega_per_ns: np.ndarray
     relative_time_edges_ns: np.ndarray
@@ -706,6 +773,31 @@ class HybridTransportResponse(OrderSums):
 
     Only the >=2 spectrum is available.  Keeping it separate prevents the
     prompt bins from being mistaken for an RTE approximation to order 1.
+
+    Attributes
+    ----------
+    detector : DetectorArray
+        The D OMs that produced the response.
+    omega_per_ns : (F,) array
+        Frequency grid of ``spectrum_ge2_pe``, rad/ns.
+    relative_time_edges_ns : (B + 1,) array
+        Bin edges relative to the time origin of each OM, ns.
+    spectrum_ge2_pe : (F, D) complex array
+        Frequency-domain photoelectrons of the orders >=2 on ``omega_per_ns``.
+    components_pe : (D, B, 3) array
+        Charge in each time bin by order 0, 1, >=2, pe.
+    charge_components_pe : (D, 3) array
+        All-time charge by order 0, 1, >=2, pe.
+    time_origin_ns : (D,) array
+        Time origin of each OM, ns.
+    active : (D,) bool array
+        OMs at or above the activity threshold.
+    method : str
+        Name of the method that produced the response.
+    metadata : dict
+        Numerical and physical details of the calculation.
+    computed_orders : tuple of int
+        Orders present in the response, from 0, 1, 2 (2 means >=2).
     """
     detector: DetectorArray
     omega_per_ns: np.ndarray
@@ -874,8 +966,8 @@ class TransportKernel:
         keys = bundle.get("kernel_keys")
         wavelengths = self.wavelength.wavelength_nm
         return (keys is not None and len(keys) == len(wavelengths)
-                and all(key in self.directional_cache_names(float(wave))
-                        for key, wave in zip(keys, wavelengths)))
+                and all(key in self.directional_cache_names(float(wavelength_nm))
+                        for key, wavelength_nm in zip(keys, wavelengths)))
 
     def resolved_angular_backend(self) -> str:
         """Concrete angular backend selected by the configuration.
@@ -957,14 +1049,14 @@ class TransportKernel:
                     "A response clipped at zero inside [-1, 1] does this. Set "
                     "KernelConfig.acceptance_degree explicitly to accept a "
                     "truncation, and read the reported residual.")
-            bandwidth, residual = self._retained_degree(bandwidth, alpha, residual)
-            if bandwidth > self.config.scattering_degree:
+            retained = self._retained_degree(bandwidth, alpha, residual)
+            if retained.degree > self.config.scattering_degree:
                 raise ValueError(
-                    f"module acceptance needs degree {bandwidth}, above "
+                    f"module acceptance needs degree {retained.degree}, above "
                     f"scattering_degree={self.config.scattering_degree}")
             self._acceptance = AcceptanceExpansion(
-                degree=int(bandwidth), alpha=alpha[:bandwidth + 1].copy(),
-                residual_above_degree=float(residual), full_alpha=alpha)
+                degree=int(retained.degree), alpha=alpha[:retained.degree + 1].copy(),
+                residual_above_degree=float(retained.residual_above_degree), full_alpha=alpha)
         return self._acceptance
 
     def _acceptance_probe_degree(self) -> int:
@@ -972,7 +1064,7 @@ class TransportKernel:
         return max(2 * self.config.scattering_degree, _ACCEPTANCE_PROBE_MIN_DEGREE)
 
     def _retained_degree(self, bandwidth: int, alpha: np.ndarray,
-                         residual: float) -> tuple[int, float]:
+                         residual: float) -> RetainedDegree:
         r"""Apply ``acceptance_degree`` and recompute the residual above a lower degree.
 
         Parameters
@@ -986,17 +1078,17 @@ class TransportKernel:
 
         Returns
         -------
-        tuple of (int, float)
+        RetainedDegree
             Retained degree :math:`L_A` and the residual
             :math:`\max_{\ell>L_A}|\alpha_\ell|/\max_\ell|\alpha_\ell|`.
         """
         requested = self.config.acceptance_degree
         if requested is None:
-            return bandwidth, residual
+            return RetainedDegree(degree=bandwidth, residual_above_degree=residual)
         requested = int(requested)
         if requested < bandwidth:
             residual = float(np.max(np.abs(alpha[requested + 1:])) / np.max(np.abs(alpha)))
-        return requested, residual
+        return RetainedDegree(degree=requested, residual_above_degree=residual)
 
     def band_key(self, wavelength_nm: float) -> dict:
         """Band properties used by the table key and portable file matching.
@@ -1120,8 +1212,8 @@ class TransportKernel:
         True
         """
         wavelength_nm = float(wavelength_nm)
-        memo = (kind, wavelength_nm)
-        known = self._table_files.get(memo)
+        table_file_key = (kind, wavelength_nm)
+        known = self._table_files.get(table_file_key)
         if known is not None and known.is_file():
             return known
         if self.config.cache_directory is None:
@@ -1131,7 +1223,7 @@ class TransportKernel:
             path = next((stored.path for stored in self._stored_tables(kind)
                          if self._table_matches(wavelength_nm, stored)), None)
         if path is not None:
-            self._table_files[memo] = path
+            self._table_files[table_file_key] = path
         return path
 
     def directional_cache_names(self, wavelength_nm: float) -> tuple[str, ...]:
@@ -1274,40 +1366,47 @@ class TransportKernel:
         >>> kernel.directional_cache_for(450.0, allow_build=False)
         Traceback (most recent call last):
         ...
-        FileNotFoundError: required directional cache is missing: a configured cache directory; run kernel.build(...) before transport or use cache_policy='build'
+        FileNotFoundError: no cache_directory is configured and cache_policy forbids solving the RTE; run kernel.build(...) before transport or use cache_policy='build'
         """
         wavelength_nm = float(wavelength_nm)
         key = self.directional_cache_key(wavelength_nm)
-        began = perf_counter()
+        start_seconds = perf_counter()
         # 3a. An open table of this key.
-        cached = None if force else self.directional_caches.get(key)
+        table = None if force else self.directional_caches.get(key)
         path = None
-        if cached is not None:
+        if table is not None:
             status = "memory"
         else:
             # 3b. A table file with this key or with matching physics and grids.
             path = None if force else self.stored_table(_DIRECTIONAL_KIND, wavelength_nm)
             if path is not None:
-                cached = self._load_directional_table(path)
+                table = self._load_directional_table(path)
                 status = "loaded"
             else:
                 # 3c. Solve the RTE.
                 path = self.table_path(_DIRECTIONAL_KIND, key)
-                cached = self._build_directional_table(
+                table = self._build_directional_table(
                     wavelength_nm=wavelength_nm, path=path, allow_build=allow_build,
-                    progress=progress, began=began)
+                    progress=progress, start_seconds=start_seconds)
                 status = "built"
+        self._record_table_status(wavelength_nm=wavelength_nm, status=status, path=path,
+                                  start_seconds=start_seconds, entries=entries, progress=progress)
+        if status != "memory":
+            self.directional_caches[key] = table
+        return table
+
+    def _record_table_status(self, *, wavelength_nm: float, status: str, path: Path | None,
+                             start_seconds: float, entries: list[CacheBuildEntry] | None,
+                             progress: Callable[[CacheProgress], None] | None) -> None:
+        """Append the final status of a band to ``entries`` and send it to ``progress``."""
         entry = CacheBuildEntry(kind=_DIRECTIONAL_KIND, wavelength_nm=wavelength_nm, status=status,
                                 path=None if path is None else str(path),
-                                elapsed_seconds=perf_counter() - began)
+                                elapsed_seconds=perf_counter() - start_seconds)
         if entries is not None:
             entries.append(entry)
         self._notify_cache(progress, CacheProgress(
             kind=entry.kind, wavelength_nm=entry.wavelength_nm, action=entry.status,
             path=entry.path, elapsed_seconds=entry.elapsed_seconds))
-        if status != "memory":
-            self.directional_caches[key] = cached
-        return cached
 
     def _load_directional_table(self, path: Path) -> DirectionalCache:
         cache = DirectionalCache.load(path)
@@ -1318,13 +1417,16 @@ class TransportKernel:
     def _build_directional_table(self, *, wavelength_nm: float, path: Path | None,
                                  allow_build: bool | None,
                                  progress: Callable[[CacheProgress], None] | None,
-                                 began: float) -> DirectionalCache:
+                                 start_seconds: float) -> DirectionalCache:
         """Solve the RTE and publish the table file atomically when configured."""
         can_build = self.config.cache_policy == "build" if allow_build is None else bool(allow_build)
         if not can_build:
-            expected = str(path) if path is not None else "a configured cache directory"
+            if path is None:
+                raise FileNotFoundError(
+                    "no cache_directory is configured and cache_policy forbids solving the RTE; "
+                    "run kernel.build(...) before transport or use cache_policy='build'")
             raise FileNotFoundError(
-                f"required directional cache is missing: {expected}; "
+                f"directional table {path} is missing; "
                 "run kernel.build(...) before transport or use cache_policy='build'")
         if path is not None:
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -1333,7 +1435,7 @@ class TransportKernel:
             self._notify_cache(progress, CacheProgress(
                 kind=_DIRECTIONAL_KIND, wavelength_nm=wavelength_nm, action="frequency",
                 completed=done, total=total, path=None if path is None else str(path),
-                elapsed_seconds=perf_counter() - began))
+                elapsed_seconds=perf_counter() - start_seconds))
 
         cache = DirectionalCache.build(
             medium=self.medium.band(wavelength_nm), settings=self.solver_settings(),
@@ -1485,7 +1587,7 @@ class TransportKernel:
         >>> kernel.transport(flash)
         Traceback (most recent call last):
         ...
-        FileNotFoundError: required directional cache is missing: a configured cache directory; run kernel.build(...) before transport or use cache_policy='build'
+        FileNotFoundError: no cache_directory is configured and cache_policy forbids solving the RTE; run kernel.build(...) before transport or use cache_policy='build'
         """
         if not isinstance(source, IsotropicFlash):
             raise TypeError("kernel.transport takes an IsotropicFlash; showers, muons and "
@@ -1575,8 +1677,9 @@ class TransportKernel:
 
         Parameters
         ----------
-        spectrum : (W, D, 3) complex array
-            Frequency-domain photoelectrons by order.
+        spectrum : (F, D, 3) complex array
+            Frequency-domain photoelectrons by order on ``omega_per_ns``,
+            with F = len(omega_per_ns) frequencies.
         components : (D, B, 3) array
             Binned charge by order, pe.
         charge : (D, 3) array
@@ -1705,7 +1808,8 @@ def kernel_on_prepared_cache(kernel: TransportKernel, settings: dict | None, *,
     settings : dict or None
         Configuration fields of the route.
     cache_directory : str or Path
-        The prepared RTE cache; its type is kept in the configuration.
+        Directory of the prepared RTE cache; stored unchanged (str or Path)
+        in ``KernelConfig.cache_directory``.
     omega_per_ns, readout_omega_per_ns : arrays
         The frequency grids of the tables and of the readout, rad/ns.
 
@@ -1735,9 +1839,10 @@ def kernel_on_prepared_cache(kernel: TransportKernel, settings: dict | None, *,
             and np.array_equal(np.asarray(config.readout_omega_per_ns), readout_omega_per_ns))
     if same and not settings:
         return kernel
-    return TransportKernel(kernel.medium, kernel.detector,
-                           replace(config, omega_per_ns=omega_per_ns, readout_omega_per_ns=readout_omega_per_ns,
-                                   cache_directory=cache_directory, cache_policy="require"))
+    sibling_config = replace(config, omega_per_ns=omega_per_ns,
+                             readout_omega_per_ns=readout_omega_per_ns,
+                             cache_directory=cache_directory, cache_policy="require")
+    return TransportKernel(medium=kernel.medium, detector=kernel.detector, config=sibling_config)
 
 
 __all__ = ["KernelConfig", "CacheProgress", "CacheBuildEntry",

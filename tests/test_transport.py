@@ -40,3 +40,50 @@ def test_memory_hit_adds_one_entry_and_returns_the_open_table():
 def test_empty_build_reports_nothing(tmp_path):
     kernel = example_kernel([[3.0, 0.0, 0.0]]).build(wavelengths_nm=[])
     assert kernel.last_build_report.entries == ()
+
+
+def test_missing_table_without_cache_directory_names_the_cause():
+    """Without a cache directory the error says that none is configured."""
+    kernel = example_kernel([[3.0, 0.0, 0.0]])
+    with pytest.raises(FileNotFoundError, match="no cache_directory is configured"):
+        kernel.directional_cache_for(450.0, allow_build=False)
+
+
+def test_missing_table_with_cache_directory_names_the_file(tmp_path):
+    from dataclasses import replace
+    kernel = example_kernel([[3.0, 0.0, 0.0]])
+    kernel.config = replace(kernel.config, cache_directory=tmp_path)
+    with pytest.raises(FileNotFoundError, match=r"directional table .*directional-.*\.npz is missing"):
+        kernel.directional_cache_for(450.0, allow_build=False)
+
+
+def test_retained_degree_follows_the_probe_without_a_request():
+    from dataclasses import replace
+    from lighthit.transport import RetainedDegree
+    kernel = example_kernel([[3.0, 0.0, 0.0]])
+    kernel.config = replace(kernel.config, acceptance_degree=None)
+    alpha = np.array([4 * np.pi, 0.0, 0.0])
+    assert kernel._retained_degree(0, alpha, 0.0) == RetainedDegree(0, 0.0)
+
+
+def test_requested_degree_below_the_band_limit_reports_the_residual():
+    """alpha = (1, 0.5, 0.25), keep L_A = 0: residual = max(0.5, 0.25) / 1 = 0.5."""
+    from dataclasses import replace
+    from lighthit.transport import RetainedDegree
+    kernel = example_kernel([[3.0, 0.0, 0.0]])
+    kernel.config = replace(kernel.config, acceptance_degree=0)
+    kept = kernel._retained_degree(2, np.array([1.0, 0.5, 0.25]), 0.0)
+    assert kept == RetainedDegree(0, 0.5)
+
+
+@pytest.mark.xfail(strict=True, reason="kernel_on_prepared_cache expands '~' in the kernel's "
+                   "directory but not in the given one, so a '~' path never matches and a "
+                   "sibling kernel is built again (transport.py, kernel_on_prepared_cache)")
+def test_prepared_cache_with_home_path_reuses_the_kernel():
+    from lighthit.transport import kernel_on_prepared_cache
+    grid = np.linspace(0.0, 1.2, 65)
+    first = kernel_on_prepared_cache(example_kernel([[3.0, 0.0, 0.0]]), None, cache_directory="~/rte",
+                                     omega_per_ns=grid, readout_omega_per_ns=grid)
+    again = kernel_on_prepared_cache(first, None, cache_directory="~/rte",
+                                     omega_per_ns=grid, readout_omega_per_ns=grid)
+    assert again is first
