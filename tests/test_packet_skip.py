@@ -111,12 +111,12 @@ def test_skipping_route_is_certified_against_full_secondary_q1(tmp_path, epsilon
 
 def test_remainder_bounds_do_not_depend_on_brightness_of_the_fused_source(tmp_path,monkeypatch, secondary_glass):
     from dataclasses import replace
-    import lighthit.muon.packet_skip as skip_module
+    import lighthit.muon.secondary_skip as skip_module
     kernel,source,packets=secondary_case(tmp_path, secondary_glass)
     recorded=[];select=skip_module.select_skips
-    def capture(bounds,*args):
+    def capture(*,bounds,**arguments):
         recorded.append(bounds.copy())
-        return select(bounds,*args)
+        return select(bounds=bounds,**arguments)
     monkeypatch.setattr(skip_module,'select_skips',capture)
     options=dict(fuse_bands=True,skip_epsilon=.001)
     evaluate_secondary_first(kernel,source,[packets[1]],np.array([0]),np.zeros(1),**options)
