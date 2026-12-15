@@ -76,3 +76,8 @@ notebooks/lighthit-demo-output/
 
 # Event figures from the calibration bundle
 /docs/figures/event_route/
+
+# Book build: output, executed notebooks, generated module pages, local paths
+/docs/_build/
+/docs/api/
+/docs/local.mk

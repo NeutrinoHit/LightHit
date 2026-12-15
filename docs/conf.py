@@ -1,0 +1,146 @@
+"""Sphinx settings of the LightHit textbook.
+
+The book is built from the repository root, so that the top-level README, the
+pages of ``docs/`` and the notebooks of ``notebooks/`` keep their relative
+links::
+
+    make -C docs html          # result: docs/_build/html/index.html
+
+Every module of ``src/lighthit`` gets its page from its docstrings; the pages
+are written anew at every build (``docs/api/``), so a new module appears
+without editing this file. Notebooks are executed once and kept in
+``docs/_build/.jupyter_cache``; a later build runs only the notebooks whose
+code changed.
+"""
+import pkgutil
+import re
+import sys
+from pathlib import Path
+
+DOCS = Path(__file__).resolve().parent
+ROOT = DOCS.parent
+SRC = ROOT / "src"
+sys.path.insert(0, str(SRC))
+
+import lighthit  # noqa: E402
+
+project = "LightHit"
+version = release = lighthit.__version__
+root_doc = "docs/index"
+language = "en"
+
+extensions = [
+    "myst_nb",
+    "sphinx.ext.autodoc",
+    "sphinx.ext.autosummary",
+    "sphinx.ext.napoleon",
+    "sphinx.ext.mathjax",
+    "sphinx.ext.viewcode",
+    "sphinxcontrib.mermaid",
+]
+
+# The source directory is the repository root; only these files are pages.
+include_patterns = ["README.md", "docs/**.md", "docs/api/*.rst", "notebooks/*.ipynb"]
+exclude_patterns = ["docs/_build", "**/.ipynb_checkpoints"]
+
+# Markdown pages: $...$ math, ```mermaid fences as diagrams, heading anchors.
+myst_enable_extensions = ["dollarmath", "amsmath", "colon_fence"]
+myst_fence_as_directive = ["mermaid"]
+myst_heading_anchors = 3
+
+# Notebooks: run once, then only when their code changes.
+nb_execution_mode = "cache"
+nb_execution_cache_path = str(DOCS / "_build" / ".jupyter_cache")
+nb_execution_timeout = 1200          # s per cell, as in tests/test_notebooks.py
+nb_execution_raise_on_error = False  # a failing notebook shows its error on the page
+nb_execution_show_tb = True
+
+# Docstrings: numpy style; members in source order.
+napoleon_numpy_docstring = True
+napoleon_google_docstring = False
+napoleon_use_ivar = True             # "Attributes" as fields: no second entry per field
+autodoc_member_order = "bysource"
+autodoc_typehints = "description"
+autodoc_default_options = {"members": True, "show-inheritance": True}
+
+# A name such as ``array`` or ``path`` is a field of several classes; the first
+# target is taken, which is the one the reader expects in its module.
+suppress_warnings = ["ref.python"]
+
+html_theme = "sphinx_book_theme"
+html_title = "LightHit"
+html_static_path = []
+html_theme_options = {
+    "show_toc_level": 2,
+    "navigation_with_keys": False,
+}
+
+_SKIP = ("lighthit.tests", "lighthit.assets", "lighthit.figures")
+
+
+def _modules():
+    """Names of all modules of the package, tests and data folders left out."""
+    names = ["lighthit"]
+    for info in pkgutil.walk_packages([str(SRC / "lighthit")], prefix="lighthit."):
+        if not info.name.startswith(_SKIP) and info.name != "lighthit.__main__":
+            names.append(info.name)
+    return sorted(names, key=lambda n: (n.rsplit(".", 1)[-1].startswith("_"), n))
+
+
+def _write_api_pages(app):
+    """Write ``docs/api/<module>.rst`` for every module and the index of them."""
+    api = DOCS / "api"
+    api.mkdir(exist_ok=True)
+    for old in api.glob("*.rst"):
+        old.unlink()
+    names = _modules()
+    for name in names:
+        title = f"``{name}``"
+        # a package lists what it re-exports in __all__; those objects have
+        # their page in their own module, so a package shows only its own
+        package = (SRC / name.replace(".", "/") / "__init__.py").is_file()
+        option = "   :ignore-module-all:\n" if package else ""
+        (api / f"{name}.rst").write_text(
+            f"{title}\n{'=' * len(title)}\n\n.. automodule:: {name}\n{option}")
+    lines = ["API", "===", "",
+             "One page per module, written from its docstrings. Modules whose",
+             "name starts with ``_`` are the compiled kernels and helpers of the",
+             "public ones.", "", ".. toctree::", "   :maxdepth: 1", ""]
+    lines += [f"   {name}" for name in names]
+    (api / "index.rst").write_text("\n".join(lines) + "\n")
+
+
+_HEADING = re.compile(r"^(\s*)(\S.*?)\s*$")
+
+
+def _headings_to_rubrics(app, what, name, obj, options, lines):
+    """Turn the free headings of a docstring (``Why``, ``Method``, ...) into rubrics.
+
+    A docstring cannot hold section titles; napoleon converts the sections it
+    knows (``Parameters``, ``Returns``, ...) and leaves the rest, which this
+    hook rewrites as ``.. rubric:: <title>``.
+    """
+    i = 0
+    while i < len(lines) - 1:
+        head, under = lines[i], lines[i + 1]
+        match = _HEADING.match(head)
+        if (match and under.strip() and set(under.strip()) <= set("-=~")
+                and len(under.strip()) == len(head.strip())):
+            indent = match.group(1)
+            lines[i:i + 2] = [f"{indent}.. rubric:: {head.strip()}", ""]
+        i += 1
+
+
+def _write_root_redirect(app, exception):
+    """Write ``index.html`` at the top of the output, leading to the contents."""
+    if exception is None and app.builder.format == "html":
+        Path(app.outdir, "index.html").write_text(
+            '<!DOCTYPE html><meta charset="utf-8">'
+            '<meta http-equiv="refresh" content="0; url=docs/index.html">'
+            '<a href="docs/index.html">LightHit</a>\n')
+
+
+def setup(app):
+    app.connect("build-finished", _write_root_redirect)
+    app.connect("builder-inited", _write_api_pages)
+    app.connect("autodoc-process-docstring", _headings_to_rubrics, priority=600)
