@@ -8,7 +8,8 @@ per OM
 
 * the direct light (order 0) of :mod:`lighthit.direct_ring`, charge and bins,
   on a provisional clock ``P`` with ``margin`` extra bins before the window;
-* the earliest-arrival bound ``E`` of :func:`lighthit.event.common_time_origins`;
+* the earliest-arrival bound ``E`` of :func:`lighthit.basis_response.earliest_element_arrival`
+  (the bound of :func:`lighthit.event.common_time_origins`);
 * the sums of the finest-level emission cells (:class:`lighthit.emission_cells.CellSums`)
   in a frame fixed before the event (vertex, direction, time of the primaries);
 
@@ -29,11 +30,11 @@ symbol            code                     unit  meaning
 :math:`y_j`       position_m               m     centre of OM ``j``
 :math:`x_v`       vertices_m               m     primary vertex ``v``
 :math:`t_v`       times_ns                 ns    emission time of primary ``v``
-:math:`n_g`       group_index              1     smallest group index of the kernel's
+:math:`n_g`       min_group_index          1     smallest group index of the kernel's
                                                  wavelength nodes
-:math:`n_{max}`   max_phase                1     largest phase index of those nodes
+:math:`n_{max}`   max_phase_index          1     largest phase index of those nodes
 :math:`c`         C_VACUUM_M_PER_NS        m/ns  speed of light in vacuum
-:math:`P_j`       origins                  ns    provisional clock of OM ``j``
+:math:`P_j`       provisional_origin_ns    ns    provisional clock of OM ``j``
 :math:`E_j`       earliest_ns              ns    earliest arrival at OM ``j``
 :math:`O_j`       time_origin_ns           ns    event clock of OM ``j``
 :math:`w`         bin_width_ns             ns    width of one time bin
@@ -109,8 +110,13 @@ families, and the muon route partitions them with its family table
 steps.
 
 The soft-family cut ``soft_family_GeV = 0.1`` is a provisional choice: the
-accuracy and cost as a function of the cut have not been measured. See
-docs/streamed-showers.md for the sink layout and clock.
+accuracy and cost as a function of the cut have not been measured (open).
+See docs/streamed-showers.md for the sink layout and clock.
+
+Muon cells outside the sink. :func:`muon_cells` builds the same elements from
+stored steps; its frame equals the frame of the sink only when
+:meth:`StreamPlan.of` was called with ``vertices_m`` the start of the muon,
+``axis`` its direction and ``times_ns`` its start time.
 """
 from __future__ import annotations
 
@@ -120,6 +126,7 @@ from typing import TYPE_CHECKING, NamedTuple
 import numpy as np
 from numpy.typing import ArrayLike
 
+from .basis_response import earliest_element_arrival
 from .constants import C_VACUUM_M_PER_NS, FRANK_TAMM_PREFACTOR_NM_PER_M
 from .direct_ring import (Clock, RingConfig, Steps, Tables, order0, ring_numerics, ring_tables, ring_unavailable,
                           step_spread_angles)
@@ -161,11 +168,20 @@ SHIFT_ROUNDING_BINS = 1e-12
 
 #: A shift read by :meth:`StreamedShower.shifts` is whole when ``(P - O)/w`` is
 #: within this of an integer, in bins; ``O`` is given by the caller in ns, so
-#: this is looser than :data:`SHIFT_ROUNDING_BINS`.
+#: this is looser than :data:`SHIFT_ROUNDING_BINS`. Derivation: a clock of up
+#: to 1e5 ns in double precision (relative 2.2e-16) carries an absolute error
+#: of about 2e-11 ns per operation, below 1e-9 ns after a few operations
+#: (:data:`EDGE_TOLERANCE_NS`); divided by a bin width ``w >= 1e-3 ns`` this
+#: is below 1e-6 bins.
 WHOLE_SHIFT_TOLERANCE_BINS = 1e-6
 
-#: Two time edges are the same when they differ by less than this, in ns.
+#: Two time edges are the same when they differ by less than this, in ns (the
+#: absolute rounding error of a clock of up to 1e5 ns, see above).
 EDGE_TOLERANCE_NS = 1e-9
+
+#: Columns of a cell key: the seven integer coordinates of
+#: :func:`lighthit.emission_cells.cell_keys` and the family.
+CELL_KEY_COLUMNS = 8
 
 #: Decimals of the edges (ns) kept in :attr:`StreamPlan.signature`.
 SIGNATURE_DECIMALS = 9
@@ -185,14 +201,32 @@ PLAN_KEYS = dict(
 #: Columns of a sink's ``kept_steps`` (the steps of family -1).
 KEPT_COLUMNS = ("x", "y", "z", "dx", "dy", "dz", "length", "c0", "c2", "beta", "t0", "t1")
 
+#: Column groups of ``kept_steps`` that are read as one block: start (m) and direction.
+KEPT_GROUPS = dict(start=("x", "y", "z"), direction=("dx", "dy", "dz"))
+
+
+def _kept_column(kept: np.ndarray, name: str) -> np.ndarray:
+    """The column ``name`` of :data:`KEPT_COLUMNS`, or the block of a :data:`KEPT_GROUPS` name.
+
+    Example
+    -------
+    >>> kept = np.arange(12.0).reshape(1, 12)
+    >>> _kept_column(kept, "c0").tolist(), _kept_column(kept, "start").tolist()
+    ([7.0], [[0.0, 1.0, 2.0]])
+    """
+    if name in KEPT_GROUPS:
+        return kept[:, [KEPT_COLUMNS.index(column) for column in KEPT_GROUPS[name]]]
+    return kept[:, KEPT_COLUMNS.index(name)]
+
 
 @dataclass(frozen=True)
 class StreamPlan:
     """The settings and tables a light sink needs for one kernel and one event geometry.
 
     ``arrays`` is the flat dictionary handed to the sink (numpy arrays and
-    numbers, documented in :meth:`of`); its keys are the names of the C++ sink
-    of lighthit-g4. Python code reads it through the named properties.
+    numbers, keys tabulated in :func:`_sink_arrays`); its keys are the names
+    of the C++ sink of lighthit-g4. Python code reads it through the named
+    properties.
 
     Attributes
     ----------
@@ -240,6 +274,11 @@ class StreamPlan:
     def bin_width_ns(self) -> float:
         """The width ``w`` of one time bin, in ns."""
         return float(self.arrays["bin_w"])
+
+    @property
+    def om_position_m(self) -> np.ndarray:
+        """The OM centres ``y_j`` in m, shape ``(M, 3)``."""
+        return self.arrays["pos"]
 
     @property
     def n_bins(self) -> int:
@@ -302,7 +341,8 @@ class StreamPlan:
 
         Example
         -------
-        One OM 3 m from a vertex at ``t = 0``: ``P = 3 n_g / c``.
+        One OM 3 m from a vertex at ``t = 0``: ``P = 3 n_g / c``. The kernel
+        of the example has ``n_g = 1.3601``, so ``P = 3 * 1.3601 / 0.29979 = 13.61 ns``.
 
         >>> from lighthit.direct_ring import example_kernel
         >>> plan = StreamPlan.of(example_kernel([[3., 0., 0.]]), [0., 0., 0.])
@@ -348,7 +388,7 @@ class StreamPlan:
             skipped by the ring), ``earliest_ns`` (ns). Per component:
             ``steps``, ``ring_steps``, ``pairs``, ``tested`` (counts),
             ``light`` and ``ring_light`` (sum of ``c0`` of the steps and of
-            the ring steps), ``cell_key`` (``(K, 8)``, int), ``cell_sums``
+            the ring steps), ``cell_key`` (``(K, CELL_KEY_COLUMNS)``, int), ``cell_sums``
             (``(K, len(SUM_COLUMNS))``) and ``kept_steps`` (``(S,
             len(KEPT_COLUMNS))``). Zero charges, bins and moments; the
             arrival bounds start at infinity.
@@ -361,13 +401,13 @@ class StreamPlan:
         [[inf]]
         """
         components = self.components
-        shape = (components, len(self.arrays["pos"]))
-        bins = self.arrays["n_bins"]
+        shape = (components, len(self.om_position_m))
+        bins = self.n_bins
         return dict(charge=np.zeros(shape), bins=np.zeros((*shape, bins)), skipped=np.zeros(shape),
                     earliest_ns=np.full(shape, np.inf), pairs=np.zeros(components, np.int64),
                     tested=np.zeros(components, np.int64), steps=np.zeros(components, np.int64),
                     ring_steps=np.zeros(components, np.int64), light=np.zeros(components),
-                    ring_light=np.zeros(components), cell_key=[np.zeros((0, 8), np.int64)] * components,
+                    ring_light=np.zeros(components), cell_key=[np.zeros((0, CELL_KEY_COLUMNS), np.int64)] * components,
                     cell_sums=[np.zeros((0, len(SUM_COLUMNS)))] * components,
                     kept_steps=[np.zeros((0, len(KEPT_COLUMNS)))] * components)
 
@@ -422,8 +462,9 @@ def _provisional_clock(kernel, tables, primaries, *, early_margin_ns):
     x_{v^*}|/c`, and :math:`P_j \le t_{v^*} + |y_j - x_{v^*}|\,n_g/c`, so
     :math:`P_j - E_j \le |y_j - x_{v^*}|(n_g - 1)/c` (module docstring,
     Clock). :math:`v^*` is the nearest vertex only when the vertex times are
-    equal; the nearest vertex of a late vertex would give too small a margin,
-    and :func:`streamed_clock` would then raise.
+    equal. With different vertex times a later vertex can be nearer to
+    :math:`y_j` than :math:`v^*`; using its distance would underestimate
+    :math:`P_j - E_j`, and :func:`streamed_clock` would raise.
     """
     vertices, times = primaries.positions_m, primaries.times_ns
     # n_g and n_max of the kernel's wavelength nodes
@@ -451,7 +492,45 @@ def _sink_arrays(tables, clock, frame, *, ring, cells, components, reference_pha
     r"""Pack the shared ring tables, clock and cell lattice for the sink ABI.
 
     The keys are those the C++ sink of lighthit-g4 reads; the plain names are
-    in :class:`StreamPlan` properties. ``light_per_m`` is the Frank-Tamm
+    in :class:`StreamPlan` properties. The ring-table keys are tabulated in
+    :data:`PLAN_KEYS` (field of :class:`lighthit.direct_ring.Tables` to key).
+    The other keys (shape; unit):
+
+    ========================  ==========================================================
+    key                       meaning
+    ========================  ==========================================================
+    components                number of light components of the event
+    reference_phase_index     phase index of the generator's radiating path
+    soft_family_GeV           energy cut of the soft family (GeV)
+    max_phase                 ``n_max``, largest phase index of the wavelength nodes
+    light_per_m               Frank-Tamm prefactor (nm/m), below
+    flight_ns_per_m           ``n_g / c`` (ns/m)
+    origins                   ``P_j``, provisional clock, ``(M,)`` ns
+    edge0, bin_w              first edge (ns) and width (ns) of the provisional bins
+    n_bins                    kernel bins plus ``margin_bins``
+    end_x, end_w              nodes and weights of the end-point quadrature
+                              (``RingNumerics.end_nodes``, ``end_weights``)
+    inner_x, inner_w          nodes and weights of the inner quadrature
+    piece_m                   length of one step piece (m)
+    pair_tol                  pair tolerance (pe)
+    chunks                    number of fixed chunks of the steps
+    band_cols, sub_cols       columns of the chord table and of the sub-band tables
+    spread_*                  direction-spread settings of ``RingNumerics`` and the
+                              generator's ``STEP_SPREAD`` (base, slope, onset, decades)
+    spread_x, spread_w        nodes and weights of the spread average
+    cap_mid_y                 ``y = sigma/rho`` below which the mid cap rule is used
+    cap0_*, cap2_*, cap6_*    nodes and weights of the wide, mid and narrow cap
+                              rules (``RingNumerics.wide_cap_*``, ``mid_cap_*``,
+                              ``narrow_cap_*``; the digits 0, 2, 6 only label the
+                              three rules in the C++ sink)
+    band_sigma                angular width of the chord band (rad)
+    frame_*                   the cell frame: centre (m), axis, u, v (orthonormal)
+    delay_origin              delay origin of the cell frame (ns)
+    cell_size                 axial (m), transverse (m), angle (rad), inverse beta
+                              and delay (ns) of the finest cell
+    ========================  ==========================================================
+
+    ``light_per_m`` is the Frank-Tamm
     prefactor :math:`2\pi\alpha \cdot 10^9` in nm/m (``dN/dx = 2 pi alpha
     \int d\lambda/\lambda^2 (1 - 1/(\beta n)^2)`` with ``lambda`` in nm).
     ``flight_ns_per_m`` is :math:`n_g/c`, ``edge0`` the first edge of the
@@ -532,6 +611,12 @@ def stream_elements(plan: StreamPlan, elements: SpectralLightElements,
     >>> result = stream_elements(plan, example_step())
     >>> result["steps"].tolist(), result["earliest_ns"].shape
     ([1], (1, 1))
+
+    The step is a point at the origin and the OM is 3 m away, so the earliest
+    arrival is ``3 n_g / c``, the provisional clock:
+
+    >>> bool(np.isclose(result["earliest_ns"][0, 0], plan.provisional_origin_ns[0]))
+    True
     """
     arrays = plan.arrays
     tables = Tables(**{name: arrays[key] for name, key in PLAN_KEYS.items()})
@@ -548,7 +633,7 @@ def stream_elements(plan: StreamPlan, elements: SpectralLightElements,
         families = tags.family[mask]
 
         # 2. Keep primary muon steps and record the earliest arrival of all steps.
-        _record_steps(out, k, part, families=families, arrays=arrays)
+        _record_steps(out, k, part, families=families, plan=plan)
         valid = part.beta * plan.max_phase_index > 1
         if not np.any(valid):
             continue
@@ -577,15 +662,14 @@ def _step_tags(count, components, *, component, family):
     return _StepTags(component, family)
 
 
-def _record_steps(out, k, part, *, families, arrays):
+def _record_steps(out, k, part, *, families, plan):
     r"""Step 2 for component ``k``: keep the muon's steps, sum ``c0``, bound ``E_j``.
 
     Writes ``kept_steps`` (the steps of family -1, columns
     :data:`KEPT_COLUMNS`), ``steps`` and ``light`` (:math:`\sum c_0`) and
-    ``earliest_ns``, the earliest arrival of the steps at each OM.
+    ``earliest_ns``, the earliest arrival :math:`E_j` of the steps at each OM
+    (:func:`lighthit.basis_response.earliest_element_arrival`).
     """
-    from .basis_response import earliest_element_arrival
-
     kept = families < 0
     if np.any(kept):
         primary = part.subset(kept)
@@ -595,10 +679,10 @@ def _record_steps(out, k, part, *, families, arrays):
     out["steps"][k] = len(part.length_m)
     out["light"][k] = float(part.coefficient0.sum())
     out["earliest_ns"][k] = earliest_element_arrival(
-        receivers=arrays["pos"], starts=np.ascontiguousarray(part.start_m),
+        receivers=plan.om_position_m, starts=np.ascontiguousarray(part.start_m),
         directions=np.ascontiguousarray(part.direction), lengths=np.ascontiguousarray(part.length_m),
         start_ns=np.ascontiguousarray(part.start_ns),
-        group_index=arrays["flight_ns_per_m"] * C_VACUUM_M_PER_NS)
+        group_index=plan.min_group_index)
 
 
 def _record_ring(out, k, part, *, tables, clock, numerics):
@@ -942,9 +1026,8 @@ def streamed_sources(plan: StreamPlan, result: dict, *, labels: list[str] | None
 
     # 5. Merge each component's cells and attach any primary muon steps.
     muons = dict(muons or {})
-    return [_streamed_component(
-        plan, result, k, clock=clock, labels=labels, muon=muons.get(k),
-        is_muon=k in muons) for k in range(plan.components)]
+    return [_streamed_component(plan, result, k, clock=clock, labels=labels, muon=muons.get(k))
+            for k in range(plan.components)]
 
 
 class MuonComponent(NamedTuple):
@@ -964,26 +1047,39 @@ class StreamClock(NamedTuple):
     shift_bins: np.ndarray
 
 
-def _streamed_component(plan, result, k, *, clock, labels, muon, is_muon):
-    """Reconstitute component ``k`` from the sink's sufficient statistics (step 5).
+def _streamed_component(plan, result, k, *, clock, labels, muon):
+    """Component ``k`` from the sink's sufficient statistics (step 5).
 
-    A shower: the merged cells. A muon: its kept steps and the merged cells,
-    with the family table. None: no cell and no kept step.
+    None without cells and kept steps; a :class:`StreamedMuon` if ``muon`` is
+    given, otherwise a :class:`StreamedShower`.
     """
     kept = _kept_steps(result, k)
-    if is_muon and not len(kept):
-        raise ValueError(f"component {k}: the sink kept no muon steps (run with families)")
-    if is_muon:
-        particles, primary_uid = muon
-    elif len(kept):
-        raise ValueError(f"component {k} kept steps but is not a muon of ``muons``")
+    _check_kept_steps(kept, muon, k)
     cells = _merged_cells(plan, result, k)
     if cells.elements is None and not len(kept):
         return None
+    if muon is None:
+        return _streamed_shower(plan, result, k, clock=clock, labels=labels, cells=cells)
+    return _streamed_muon(plan, result, k, clock=clock, labels=labels, cells=cells, kept=kept, muon=muon)
 
-    if not is_muon:
-        fields = _streamed_fields(plan, result, k, clock=clock, cell_info=cells.info, labels=labels)
-        return StreamedShower(elements=cells.elements, **fields)
+
+def _check_kept_steps(kept, muon, k):
+    """A muon component needs kept steps, any other component must have none."""
+    if muon is not None and not len(kept):
+        raise ValueError(f"component {k}: the sink kept no muon steps (run with families)")
+    if muon is None and len(kept):
+        raise ValueError(f"component {k} kept steps but is not a muon of ``muons``")
+
+
+def _streamed_shower(plan, result, k, *, clock, labels, cells):
+    """A shower component: the merged cells and the common fields."""
+    fields = _streamed_fields(plan, result, k, clock=clock, cell_info=cells.info, labels=labels)
+    return StreamedShower(elements=cells.elements, **fields)
+
+
+def _streamed_muon(plan, result, k, *, clock, labels, cells, kept, muon):
+    """A muon component: its kept steps and merged cells, with the family table."""
+    particles, primary_uid = muon
     muon_light = _streamed_muon_light(plan, kept, cells.elements, particles=particles,
                                       primary_uid=primary_uid, component=k)
     cell_info = dict(cells.info, kept_steps=len(kept))
@@ -1049,15 +1145,16 @@ def _streamed_muon_light(plan, kept, cells, *, particles, primary_uid, component
     families, and attach their family table (:func:`_cell_ancestry`)."""
     count = len(kept)
     primary = SpectralLightElements(
-        start_m=kept[:, 0:3], direction=kept[:, 3:6], length_m=kept[:, 6],
-        coefficient0=kept[:, 7], coefficient2=kept[:, 8], beta=kept[:, 9],
-        start_ns=kept[:, 10], end_ns=kept[:, 11], row_index=np.arange(count, dtype=np.int64),
+        start_m=_kept_column(kept, "start"), direction=_kept_column(kept, "direction"),
+        length_m=_kept_column(kept, "length"), coefficient0=_kept_column(kept, "c0"),
+        coefficient2=_kept_column(kept, "c2"), beta=_kept_column(kept, "beta"),
+        start_ns=_kept_column(kept, "t0"), end_ns=_kept_column(kept, "t1"), row_index=np.arange(count, dtype=np.int64),
         uid=np.full(count, int(primary_uid), np.int64), reference_phase_index=plan.reference_phase_index,
         provenance={"streamed": True, "component": component, "kept_steps": count}, cone_model="spectral")
     elements = primary if cells is None else SpectralLightElements.joined(primary, cells)
     try:
         ancestry = _cell_ancestry(family_roots(particles, primary_uid), elements, count,
-                                  start_m=kept[0, 0:3], start_ns=kept[0, 10])
+                                  start_m=_kept_column(kept, "start")[0], start_ns=_kept_column(kept, "t0")[0])
     except ValueError as error:
         raise ValueError(f"component {component}: {error} of uid {primary_uid} "
                          "in the particle table") from None
@@ -1097,8 +1194,10 @@ def muon_cells(steps: SpectralLightElements, ancestry: dict, primary_uid: int, *
     per step: ``primary_uid`` for the muon's own steps, otherwise the daughter of
     the muon the step descends from). Families as :func:`stream_families`: the
     soft e+-/gamma daughters below ``soft_family_GeV`` (not nuclear, not decay)
-    share :data:`SOFT_FAMILY`. The cell frame is that of the sink: the start,
-    direction and time of the muon's first step. Steps with
+    share :data:`SOFT_FAMILY`. The cell frame is built from the start,
+    direction and time of the muon's first step; it equals the frame of the
+    sink when :meth:`StreamPlan.of` got ``vertices_m`` = that start, ``axis`` =
+    that direction and ``times_ns`` = that time. Steps with
     ``beta * max_phase <= 1`` give no cells (as the sink). Order 0 is not
     computed from the result: it belongs on the original steps.
 
@@ -1198,6 +1297,13 @@ def family_roots(particles: np.ndarray, primary_uid: int) -> dict:
     ``family_uid`` (the same), ``pdgid``, ``energy_GeV`` (total energy),
     ``start_m``, ``start_ns``, ``creator``.
 
+    Parameters
+    ----------
+    particles : structured array
+        The particle table above.
+    primary_uid : int
+        ``uid`` of the muon whose daughters are the roots.
+
     Returns
     -------
     dict
@@ -1236,6 +1342,19 @@ def stream_families(particles: np.ndarray, element_uid: ArrayLike, primary_uid: 
     generator moves to separate components get family 0 in the sink, so
     compare only with runs without ``decay_components``.
 
+    Parameters
+    ----------
+    particles : structured array
+        Particle table with ``uid``, ``parent_uid``, ``pdgid``, ``mass_GeV``,
+        ``e_kin_GeV``, ``x_m``, ``y_m``, ``z_m``, ``t_ns`` and ``creator``.
+    element_uid : (N,) int array
+        ``uid`` of the particle of each stored step.
+    primary_uid : int
+        ``uid`` of the muon.
+    soft_family_GeV : float
+        Total-energy cut in GeV below which e+-/gamma daughters share
+        :data:`SOFT_FAMILY`.
+
     Returns
     -------
     ndarray
@@ -1263,6 +1382,15 @@ def particle_ancestry(particles: np.ndarray, element_uid: ArrayLike, primary_uid
     descends from (``primary_uid`` for the muon's own steps, -1 for a particle
     that does not descend from it). ``particles`` must list every particle
     (lighthit-g4 ``particles="all"``).
+
+    Parameters
+    ----------
+    particles : structured array
+        Particle table as in :func:`family_roots`, one row per particle.
+    element_uid : (N,) int array
+        ``uid`` of the particle of each stored step.
+    primary_uid : int
+        ``uid`` of the muon.
 
     Returns
     -------
