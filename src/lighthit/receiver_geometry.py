@@ -24,6 +24,13 @@ symbol                     name in the code                     unit
 :math:`F(S)`               cumulative profile of the unit       1/glass radius
                            sphere, ten moments
                            (:func:`lighthit.receiver_first.first_entry_profile`)
+:math:`d_x^i d_z^j`        the ten moments of the arrival       1
+                           direction :math:`d` in the frame of the
+                           pencil, powers :math:`(i, j)` of
+                           :data:`lighthit.receiver_first.MOMENT_POWERS`
+:math:`f \in \{0, 2\}`     the two Cherenkov fields, with the   1
+                           weights ``s0w`` and ``s2w`` of a band
+                           (:mod:`lighthit.receiver_first_atlas`)
 :math:`D(S)`               :math:`\rho F(S)`, stored            1
 :math:`S_k`                :math:`\rho - 1 + w\sinh u_k`,       glass radii
                            path grid
@@ -61,18 +68,29 @@ angular row :math:`x_j` of each branch:
            + \frac\rho4(1 - \cos\theta)
 
    (:func:`geometry_path_width`): the crossing of the glass, the path
-   beside the straight line that a scattering of the typical angle
-   :math:`1 - |g|` adds, and the detour of a pencil turned away from the OM.
+   beside the straight line that a scattering adds, which shrinks as
+   :math:`(1 - |g|)/(1 + |g|)` when the scattering is more forward, and the
+   detour of a pencil turned away from the OM.
 4. **Rows**: :math:`D(S_k)` from the PCHIP of :math:`F` (clipped to the
    profile), the total :math:`D(S_{end})` and, for a hitting pencil,
    :math:`D(S_e)`, :math:`S_e = \rho\cos\theta - \sqrt{1 - \rho^2\sin^2\theta}`,
-   where the profile has a kink.
+   where the profile has a kink. :math:`D = \rho F` is stored because the
+   light that a pencil sends to the sphere falls as :math:`1/\rho` (the solid
+   angle :math:`\pi R^2/r^2` of the glass times a path of the order of
+   :math:`r`), so :math:`\rho F` varies slowly with :math:`\rho` and the
+   interpolation in :math:`\ln\rho` of step 5 is accurate.
 
 Reading, for a pencil at :math:`r, \theta` and a glass radius :math:`R`
 (:meth:`ReceiverGeometry.profile`):
 
 5. **Cell**: bilinear in :math:`\ln\rho` and :math:`x`
-   (:func:`lighthit.receiver_first_rows.angular_coordinate`).
+   (:func:`lighthit.receiver_first_rows.angular_coordinate`). The rows are
+   interpolated at fixed :math:`k`, that is, at fixed :math:`u_k`, not at
+   fixed :math:`S`: each row has its own grid
+   :math:`S_k = \rho_i - 1 + w_{ij}\sinh u_k`, and the node :math:`k` of the
+   pencil is placed at :math:`S_k = \rho - 1 + w(\rho, \theta)\sinh u_k` with
+   the :math:`w` of the pencil. The nodes follow the scale of the profile,
+   so the same :math:`k` is the same stage of the profile in neighbouring rows.
 6. **Profile**: :math:`D/\rho` at the nodes below :math:`S_{end}`, then the
    total, with :math:`S_e` inserted; in metres :math:`S R` and
    :math:`F/R`. Nodes that coincide in metres keep the last value, except
@@ -88,6 +106,16 @@ Reading, for a pencil at :math:`r, \theta` and a glass radius :math:`R`
 8. **Groups** (:meth:`ReceiverGeometry.sum_groups`): steps 5-7 compiled for
    the groups of one OM and every band
    (:func:`lighthit._receiver_geometry_lookup.sum_geometry_groups`).
+
+Limits:
+
+* At the edge :math:`\theta = \arcsin(1/\rho)` the pencil is tangent:
+  :math:`S_e = \rho\cos\theta = \sqrt{\rho^2 - 1} = S_{end}`, so the hit
+  and the miss branches meet; the hit end is moved one float beyond the
+  tangent.
+* As :math:`\rho \to 1`, :math:`S_{end} = \sqrt{\rho^2 - 1} \to 0` for a hit.
+* With :math:`\mu_s = 0` the charge and the tail bound are 0.
+* With :math:`g = 0`, :math:`2\pi p_{max} = 1/2`.
 
 ``tests/test_receiver_geometry.py`` checks the fold against direct
 profiles (charge and bins within 3 %) and the compiled sum of step 8
@@ -107,6 +135,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Callable
 
 import numpy as np
+from numpy.typing import ArrayLike
 from scipy.interpolate import PchipInterpolator
 
 from .receiver import SphereSurface
@@ -494,10 +523,11 @@ def tail_bound(r_m: float, theta: float, R: float, g: float, scattering_per_m: f
     For every moment :math:`|d_x^i d_z^j| \le 1`, so the light beyond
     :math:`S_{end}` is at most :math:`\mu_s e^{-\mu_t R S_{end}}\,F_{00}(\infty)`,
     and :math:`F_{00}(\infty) \le 2\pi p_{max}/R`: the visible cap of the
-    sphere from a distance :math:`D` has the solid angle
-    :math:`2\pi(1 - \sqrt{1 - R^2/D^2}) \le 2\pi R^2/D^2`, so per collection
-    area :math:`\pi R^2` at most :math:`2/D^2`, and along the pencil up to
-    its entry :math:`\int d\ell/D^2 \le \pi/R`; :math:`p_{max}` is the
+    sphere from a distance :math:`d` has the solid angle
+    :math:`2\pi(1 - \sqrt{1 - R^2/d^2}) \le 2\pi R^2/d^2`, so per collection
+    area :math:`\pi R^2` at most :math:`2/d^2`. A missing pencil never enters;
+    its line has the impact parameter :math:`b = r\sin\theta > R` and
+    :math:`\int d\ell/d^2 = \pi/b \le \pi/R` over the whole line; :math:`p_{max}` is the
     largest value of the HG phase function (the same bound as
     :func:`lighthit.receiver_first_fold.tail_bound`). The exponent uses the
     path in metres, :math:`R S_{end}`, because :math:`\mu_t` is in 1/m.
@@ -601,10 +631,12 @@ def check_band_optics(extinction: float, scattering: float, speed: float, clock_
     """
     if (not np.isfinite([extinction, scattering, speed, clock_width]).all() or extinction <= 0
             or not 0 <= scattering <= extinction or speed <= 0 or clock_width < 0):
-        raise ValueError('positive extinction/speed, valid scattering and nonnegative clock width required')
+        raise ValueError('positive extinction/speed, valid scattering and nonnegative clock width required, got '
+                         f'extinction = {extinction}, scattering = {scattering}, speed = {speed}, '
+                         f'clock width = {clock_width}')
 
 
-def check_time_edges(edges_ns: np.ndarray) -> np.ndarray:
+def check_time_edges(edges_ns: ArrayLike) -> np.ndarray:
     """The time edges as a float array: none, or at least two, finite and increasing.
 
     Parameters
@@ -624,11 +656,11 @@ def check_time_edges(edges_ns: np.ndarray) -> np.ndarray:
     edges = np.asarray(edges_ns, float)
     if edges.ndim != 1 or not np.isfinite(edges).all() or (len(edges) and (len(edges) < 2
                                                                            or np.any(np.diff(edges) <= 0))):
-        raise ValueError('increasing finite time edges required')
+        raise ValueError(f'increasing finite time edges required, got {edges.tolist()}')
     return edges
 
 
-def check_groups(radii: np.ndarray, angles: np.ndarray, clocks: np.ndarray, spreads: np.ndarray,
+def check_groups(*, radii: np.ndarray, angles: np.ndarray, clocks: np.ndarray, spreads: np.ndarray,
                  moments: np.ndarray) -> PencilGroups:
     r"""The groups of one OM as float arrays of one length, finite, with angles in :math:`[0, \pi]`.
 
@@ -645,7 +677,7 @@ def check_groups(radii: np.ndarray, angles: np.ndarray, clocks: np.ndarray, spre
 
     Example
     -------
-    >>> groups = check_groups([3.0], [0.5], [0.0], [0.0], np.zeros((1, 2, 10)))
+    >>> groups = check_groups(radii=[3.0], angles=[0.5], clocks=[0.0], spreads=[0.0], moments=np.zeros((1, 2, 10)))
     >>> groups.radii.tolist(), groups.moments.shape
     ([3.0], (1, 2, 10))
     """
@@ -658,17 +690,20 @@ def check_groups(radii: np.ndarray, angles: np.ndarray, clocks: np.ndarray, spre
             or any(not np.isfinite(x).all() for x in (groups.radii, groups.angles, groups.clocks,
                                                       groups.spreads, groups.moments))
             or np.any(groups.spreads < 0) or np.any(groups.angles < 0) or np.any(groups.angles > np.pi)):
-        raise ValueError('finite group geometry, clocks and two-field moments required')
+        raise ValueError('finite group geometry, clocks and two-field moments required: got shapes radii '
+                         f'{groups.radii.shape}, angles {groups.angles.shape}, clocks {groups.clocks.shape}, '
+                         f'spreads {groups.spreads.shape}, moments {groups.moments.shape}; angles must lie in '
+                         '[0, pi] and spreads must not be negative')
     return groups
 
 
-def build_row(*, r: float, branch: str, x: float, g: float, max_excess_unit: float, u: np.ndarray,
+def build_row(*, rho: float, branch: str, x: float, g: float, max_excess_unit: float, u: np.ndarray,
               config: ReceiverGeometryConfig) -> GeometryRow:
     r"""Steps 1-4 for one row :math:`(\rho_i, x_j)` of a branch.
 
     Parameters
     ----------
-    r : float
+    rho : float
         :math:`\rho_i`, glass radii.
     branch : str
         ``'hit'`` or ``'miss'``.
@@ -693,33 +728,33 @@ def build_row(*, r: float, branch: str, x: float, g: float, max_excess_unit: flo
     stored :math:`D` is 0:
 
     >>> config = ReceiverGeometryConfig(hit_nodes=3, miss_nodes=3, path_grid_nodes=9, path_nodes=8)
-    >>> row = build_row(r=10.0, branch='miss', x=0.5, g=0.9, max_excess_unit=50.0,
+    >>> row = build_row(rho=10.0, branch='miss', x=0.5, g=0.9, max_excess_unit=50.0,
     ...     u=np.linspace(0.0, float(np.arcsinh(62.0)), 9), config=config)
     >>> row.cdf.shape, float(row.cdf[0].max())
     ((9, 10), 0.0)
     """
     hit = branch == 'hit'
     # 1. the direction of the row
-    direction = row_direction(r=r, R=1., branch=branch, x=x)
+    direction = row_direction(r=rho, R=1., branch=branch, x=x)
     # 2. the profile to the end of the path; the hit end is one float beyond
     # the tangent, so that the tangent node is inside
-    end = path_end(r, hit, max_excess_unit)
+    end = path_end(rho, hit, max_excess_unit)
     if hit:
         end = np.nextafter(end, np.inf)
-    profile = first_entry_profile(SphereSurface(1.), distance_m=r, direction_cosine=direction.cosine,
+    profile = first_entry_profile(SphereSurface(1.), distance_m=rho, direction_cosine=direction.cosine,
                                   g=g, max_path_m=end, path_nodes=config.path_nodes,
                                   path_order=config.path_order, scatter_order=config.scatter_order)
     curve = PchipInterpolator(profile.path_m, profile.cumulative_m_inv, axis=0)
     # 3. the path grid
-    width = geometry_path_width(r, direction.theta, g)
-    nodes = np.clip(r - 1 + width * np.sinh(u), profile.path_m[0], profile.path_m[-1])
+    width = geometry_path_width(rho, direction.theta, g)
+    nodes = np.clip(rho - 1 + width * np.sinh(u), profile.path_m[0], profile.path_m[-1])
     # 4. the rows D = rho F: at the grid, at the end, at the entry
-    cdf = curve(nodes) * r
-    total = profile.cumulative_m_inv[-1] * r
+    cdf = curve(nodes) * rho
+    total = profile.cumulative_m_inv[-1] * rho
     entry = np.zeros_like(total)
     if hit:
-        entry_node = np.clip(row_entry_path(r, direction.cosine), profile.path_m[0], profile.path_m[-1])
-        entry = curve(entry_node) * r
+        entry_node = np.clip(row_entry_path(rho, direction.cosine), profile.path_m[0], profile.path_m[-1])
+        entry = curve(entry_node) * rho
     return GeometryRow(cdf=cdf, total=total, entry=entry)
 
 
@@ -807,10 +842,10 @@ class ReceiverGeometry:
         radii = check_unit_radii(radii_unit)
         check_hg_parameters(g, max_excess_unit)
         required = required_u_max(radii, max_excess_unit)
-        maximum = required if path_u_max is None else float(path_u_max)
-        if not np.isfinite(maximum) or maximum < required:
-            raise ValueError(f'shared path grid too short: u_max = {maximum}, required {required}')
-        u = np.linspace(0., maximum, config.path_grid_nodes)
+        u_max = required if path_u_max is None else float(path_u_max)
+        if not np.isfinite(u_max) or u_max < required:
+            raise ValueError(f'shared path grid too short: u_max = {u_max}, required {required}')
+        u = np.linspace(0., u_max, config.path_grid_nodes)
         rows = len(radii) * (config.hit_nodes + config.miss_nodes)
         data = {}
         done = 0
@@ -819,9 +854,9 @@ class ReceiverGeometry:
             cdf = np.zeros((len(radii), count, len(u), MOMENTS))
             total = np.zeros((len(radii), count, MOMENTS))
             entry = np.zeros_like(total)
-            for i, r in enumerate(radii):
+            for i, rho in enumerate(radii):
                 for j, x in enumerate(np.linspace(0., 1., count)):
-                    row = build_row(r=r, branch=branch, x=x, g=g, max_excess_unit=max_excess_unit, u=u,
+                    row = build_row(rho=rho, branch=branch, x=x, g=g, max_excess_unit=max_excess_unit, u=u,
                                     config=config)
                     cdf[i, j] = row.cdf
                     total[i, j] = row.total
@@ -834,7 +869,7 @@ class ReceiverGeometry:
             if branch == 'hit':
                 data['hit_entry'] = entry
         return cls(radii_unit=radii.copy(), g=float(g), max_excess_unit=float(max_excess_unit), config=config,
-                   path_u_max=maximum, **data)
+                   path_u_max=u_max, **data)
 
     def geometry_cell(self, rho: float, theta: float) -> TableCell:
         r"""Step 5: the cell of a pencil, bilinear in :math:`\ln\rho` and :math:`x`.
@@ -959,7 +994,8 @@ class ReceiverGeometry:
         rho = float(distance_m) / R
         theta = float(theta)
         if not self.radii_unit[0] <= rho <= self.radii_unit[-1] or not 0 <= theta <= np.pi:
-            raise ValueError('source geometry outside unit-sphere atlas')
+            raise ValueError(f'source geometry outside unit-sphere atlas: rho = {rho} outside the radial rows '
+                             f'[{self.radii_unit[0]}, {self.radii_unit[-1]}] or theta = {theta} outside [0, pi]')
 
         # 5. the cell
         cell = self.geometry_cell(rho, theta)
@@ -969,7 +1005,7 @@ class ReceiverGeometry:
         return merge_coincident_nodes(in_metres)
 
     def fold(self, distance_m: float, theta: float, surface: SphereSurface, *, extinction_per_m: float,
-             scattering_per_m: float, speed_m_per_ns: float, time_edges_ns: np.ndarray = (),
+             scattering_per_m: float, speed_m_per_ns: float, time_edges_ns: ArrayLike = (),
              clock_width_ns: float = 0., receiver: int = 0) -> GeometryFold:
         """Order 1 of one pencil in one band, before yield, acceptance and area (step 7).
 
@@ -1000,24 +1036,25 @@ class ReceiverGeometry:
         >>> bool(np.allclose(folded.cdf[-1], folded.charge)), folded.tail_bound > 0
         (True, True)
         """
+        # deferred: the compiled fold is imported only when a fold is asked for (Numba compile time)
         from ._receiver_geometry_fold import fold_coefficients
         extinction = float(extinction_per_m)
         scattering = float(scattering_per_m)
         speed = float(speed_m_per_ns)
-        width = float(clock_width_ns)
-        check_band_optics(extinction=extinction, scattering=scattering, speed=speed, clock_width=width)
+        clock_width = float(clock_width_ns)
+        check_band_optics(extinction=extinction, scattering=scattering, speed=speed, clock_width=clock_width)
         times = check_time_edges(time_edges_ns)
         profile = self.profile(distance_m, theta, surface, receiver=receiver)
         coefficients = np.ascontiguousarray(PchipInterpolator(profile.path_m, profile.cumulative_m_inv, axis=0).c)
         folded = fold_coefficients(path=profile.path_m, coeff=coefficients, extinction_per_m=extinction,
                                    scattering_per_m=scattering, speed_m_per_ns=speed,
-                                   edges=times, clock_width=width)
+                                   edges=times, clock_width=clock_width)
         bound = tail_bound(r_m=distance_m, theta=theta, R=glass_radius(surface, receiver), g=self.g,
                            scattering_per_m=scattering, extinction_per_m=extinction, path_end_m=profile.path_m[-1])
         return GeometryFold(charge=folded.charge, cdf=folded.cdf, tail_bound=float(bound))
 
     def sum_groups(self, radii: np.ndarray, angles: np.ndarray, clocks: np.ndarray, spreads: np.ndarray,
-                   moments: np.ndarray, time_edges_ns: np.ndarray = (), *, surface: SphereSurface,
+                   moments: np.ndarray, time_edges_ns: ArrayLike = (), *, surface: SphereSurface,
                    tables: dict) -> GeometryBins:
         """Charge, time bins and tail bound of the groups of one OM over the given bands (step 8).
 
@@ -1043,12 +1080,28 @@ class ReceiverGeometry:
 
         Example
         -------
-        ``tests/test_receiver_geometry.py`` compares it with :meth:`fold`
-        group by group.
+        One group of a unit moment 1 in the first moment of the field 0, at
+        :math:`r = 2.3` m, :math:`\\theta = 2` and a glass radius 0.2 m; the
+        charge of the one band equals that of :meth:`fold` of the same pencil
+        weighted by the moments, within the 0.1 % quoted above
+        (``tests/test_receiver_geometry.py`` compares every moment and bin):
+
+        >>> config = ReceiverGeometryConfig(hit_nodes=3, miss_nodes=3, path_grid_nodes=9, path_nodes=8)
+        >>> geometry = ReceiverGeometry.build(radii_unit=np.array([10.0, 12.0]), g=0.9, max_excess_unit=50.0,
+        ...     config=config)
+        >>> moments = np.zeros((1, 2, 10))
+        >>> moments[0, 0, 0] = 1.0
+        >>> bands = dict(mut=[0.1], mus=[0.02], speed=[0.22], s0w=[1.0], s2w=[0.0])
+        >>> bins = geometry.sum_groups([2.3], [2.0], [0.0], [0.0], moments, surface=SphereSurface(0.2), tables=bands)
+        >>> folded = geometry.fold(2.3, 2.0, SphereSurface(0.2), extinction_per_m=0.1, scattering_per_m=0.02,
+        ...     speed_m_per_ns=0.22)
+        >>> bool(abs(float(bins.charge) / folded.charge[0] - 1) < 1e-3)
+        True
         """
+        # deferred: importing the lookup module compiles Numba kernels
         from ._receiver_geometry_lookup import sum_geometry_groups
         optics = optical_tables(tables)
-        groups = check_groups(radii, angles, clocks, spreads, moments)
+        groups = check_groups(radii=radii, angles=angles, clocks=clocks, spreads=spreads, moments=moments)
         if not isinstance(surface, SphereSurface) or surface.radius_m.ndim != 0:
             raise ValueError('one explicit sphere radius required')
         edges = check_time_edges(time_edges_ns)
@@ -1087,9 +1140,8 @@ class ReceiverGeometry:
         directory.mkdir(parents=True, exist_ok=True)
         for name in ARRAY_NAMES:
             np.save(directory / (name + '.npy'), getattr(self, name), allow_pickle=False)
-        metadata = dict(schema=SCHEMA, g=self.g, max_excess_unit=self.max_excess_unit, config=asdict(self.config),
-                        path_u_max=self.path_u_max, convergence_verified=False)
-        (directory / 'manifest.json').write_text(json.dumps(metadata, indent=2) + '\n')
+        write_manifest(directory, g=self.g, max_excess_unit=self.max_excess_unit, config=self.config,
+                       path_u_max=self.path_u_max)
 
     @classmethod
     def build_parallel(cls, *, radii_unit: np.ndarray, g: float, max_excess_unit: float, output: str | Path,
@@ -1131,7 +1183,7 @@ class ReceiverGeometry:
         """
         from ._table_checkpoint import JoinedArrays, radial_blocks, run_blocks
         config = config or ReceiverGeometryConfig()
-        r = check_unit_radii(radii_unit)
+        radii = check_unit_radii(radii_unit)
         if isinstance(jobs, (bool, np.bool_)) or not isinstance(jobs, (int, np.integer)) or jobs < 1:
             raise ValueError('positive integer worker count required')
         output = Path(output)
@@ -1142,17 +1194,17 @@ class ReceiverGeometry:
                 raise FileExistsError(str(manifest))
             if not (output / 'build-progress.json').exists():
                 raise ValueError('output holds a finished geometry without build-progress.json; choose a new output directory')
-        maximum = required_u_max(r, max_excess_unit)
-        blocks = radial_blocks(len(r))
+        u_max = required_u_max(radii, max_excess_unit)
+        blocks = radial_blocks(len(radii))
         workers = min(jobs, len(blocks))
-        joined = JoinedArrays(output, array_shapes(len(r), config), dict(radii=r.tolist(), g=g, excess=max_excess_unit,
-                                                   config=asdict(config), maximum=maximum,
+        joined = JoinedArrays(output, array_shapes(len(radii), config), dict(radii=radii.tolist(), g=g, excess=max_excess_unit,
+                                                   config=asdict(config), u_max=u_max,
                                                    builder=builder_fingerprint()))
         arrays = joined.arrays
         if manifest.exists():
             manifest.unlink()
-        arguments = [dict(radii_unit=r[block], g=g, max_excess_unit=max_excess_unit, config=asdict(config),
-                          path_u_max=maximum, output=str(output / 'blocks' / f'{number:04d}'))
+        arguments = [dict(radii_unit=radii[block], g=g, max_excess_unit=max_excess_unit, config=asdict(config),
+                          path_u_max=u_max, output=str(output / 'blocks' / f'{number:04d}'))
                      for number, block in enumerate(blocks)]
         complete = sum(len(blocks[number]) for number in range(len(blocks)) if joined.contains(number, blocks[number]))
 
@@ -1165,17 +1217,16 @@ class ReceiverGeometry:
                 joined.discard(arguments[number]['output'])
             complete += len(block.radii_unit)
             if progress is not None:
-                progress(complete, len(r))
+                progress(complete, len(radii))
 
         pending = [number for number in range(len(blocks)) if not joined.contains(number, blocks[number])]
         run_blocks(build=build_geometry_block, arguments=arguments, pending=pending, workers=workers, merge=merge)
         for array in arrays.values():
             array.flush()
         # the joined arrays are written; only the manifest is left
-        np.save(output / 'radii_unit.npy', r, allow_pickle=False)
-        metadata = dict(schema=SCHEMA, g=float(g), max_excess_unit=float(max_excess_unit), config=asdict(config),
-                        path_u_max=maximum, convergence_verified=False, builder_sha256=builder_fingerprint())
-        manifest.write_text(json.dumps(metadata, indent=2) + '\n')
+        np.save(output / 'radii_unit.npy', radii, allow_pickle=False)
+        write_manifest(output, g=float(g), max_excess_unit=float(max_excess_unit), config=config, path_u_max=u_max,
+                       builder_sha256=builder_fingerprint())
         return cls.load(output)
 
     @classmethod
@@ -1205,6 +1256,44 @@ class ReceiverGeometry:
                   for name in ARRAY_NAMES}
         return cls(g=metadata['g'], max_excess_unit=metadata['max_excess_unit'],
                    config=ReceiverGeometryConfig(**metadata['config']), path_u_max=metadata['path_u_max'], **arrays)
+
+
+def write_manifest(directory: Path, *, g: float, max_excess_unit: float, config: ReceiverGeometryConfig,
+                   path_u_max: float, builder_sha256: str | None = None) -> None:
+    """Write ``manifest.json`` of a geometry; ``builder_sha256`` only for a geometry of :meth:`ReceiverGeometry.build_parallel`.
+
+    Parameters
+    ----------
+    directory : Path
+        Existing folder of the geometry.
+    g, max_excess_unit, config, path_u_max
+        The attributes of :class:`ReceiverGeometry` of the same names.
+    builder_sha256 : str, optional
+        :func:`builder_fingerprint` of the build.
+
+    Returns
+    -------
+    None
+
+    Notes
+    -----
+    The manifest records ``convergence_verified=False``: the build does not
+    measure the convergence of the stored resolution.
+
+    Example
+    -------
+    >>> import tempfile
+    >>> with tempfile.TemporaryDirectory() as folder:
+    ...     write_manifest(Path(folder), g=0.9, max_excess_unit=50.0, config=ReceiverGeometryConfig(),
+    ...                    path_u_max=4.8)
+    ...     json.loads((Path(folder) / 'manifest.json').read_text())['schema']
+    'lighthit/first-entry-geometry/1'
+    """
+    metadata = dict(schema=SCHEMA, g=g, max_excess_unit=max_excess_unit, config=asdict(config),
+                    path_u_max=path_u_max, convergence_verified=False)
+    if builder_sha256 is not None:
+        metadata['builder_sha256'] = builder_sha256
+    (directory / 'manifest.json').write_text(json.dumps(metadata, indent=2) + '\n')
 
 
 def builder_fingerprint() -> str:
@@ -1260,8 +1349,6 @@ def build_geometry_block(arguments: dict) -> None:
             return
     geometry = ReceiverGeometry.build(**options, config=config)
     geometry.save(output)
-    path = output / 'manifest.json'
-    metadata = json.loads(path.read_text())
-    metadata['builder_sha256'] = fingerprint
-    path.write_text(json.dumps(metadata, indent=2) + '\n')
+    write_manifest(output, g=geometry.g, max_excess_unit=geometry.max_excess_unit, config=geometry.config,
+                   path_u_max=geometry.path_u_max, builder_sha256=fingerprint)
 
