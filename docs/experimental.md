@@ -122,7 +122,8 @@ total against the Fourier route), `test_crossing_mc.py`.
 
 ## `plane_parallel`: a collimated beam in an infinite medium
 
-`PlaneParallelModes.build(medium, degree=255)` diagonalizes the tridiagonal
+`PlaneParallelModes.build(medium, degree=255)` (`DEFAULT_DEGREE`; degrees 127
+and 255 agree to 2e-7 in E_d, E_u, E_0 at 3-1000 m) diagonalizes the tridiagonal
 matrix of `stationary_modes` (`A_l = mu_t - mu_s g^l`) and projects the
 first-collision source of a beam crossing `z = 0` along `+z` onto its modes.
 In plane geometry every mode is an explicit exponential, so the field is a sum
@@ -140,7 +141,8 @@ projection and the closed forms, with references). Per unit injected flux:
   `asymptotic_radiance(mu)`, `asymptotic_mean_cosine`;
 * `integrated_scalar()`: analytic `int E_0 dz` over all z and the part at
   `z < 0`; `mu_a` times the first is 1 (energy balance);
-* `cancellation(z)`: `sum|term| / |sum|` of the mode sums;
+* `cancellation(z)`: `ModeCancellation` with the `sum|term| / |sum|` of the
+  mode sums for `downward`, `upward` and `scalar`;
 * `single_scattered_radiance(z, mu, medium)`: exact once-scattered radiance,
   independent of the modes.
 
