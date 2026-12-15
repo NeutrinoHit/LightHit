@@ -179,7 +179,7 @@ def test_cdf_endpoints_and_monotonicity_survive_decoding():
 
 def test_zero_row_has_scale_one_and_no_division_by_zero():
     constraints = compact._row_constraints(np.zeros((1, 4)), 'cdf')
-    assert constraints['scale'].tolist() == [1.0]
+    assert constraints.scale.tolist() == [1.0]
     encoded = compact.encode([np.zeros((1, 4))], 1, codec='scaled32', kind='cdf', tolerance=1e-6)
     assert encoded.metadata['max_row_error'] == 0.0
 
@@ -195,3 +195,33 @@ def test_npy_header_matches_the_file_layout(tmp_path):
     header = compact._npy_header_of(tmp_path / 'a.npy')
     assert header.shape == (2, 3)
     assert (tmp_path / 'a.npy').stat().st_size == header.size_bytes + 6 * 8
+
+
+def test_row_constraints_of_a_field_hold_only_the_scale():
+    constraints = compact._row_constraints(np.array([[1., -3.]]), 'field')
+    assert constraints.scale.tolist() == [3.0]
+    assert constraints.flags is None and list(constraints.factors()) == ['scale']
+
+
+def test_row_constraints_block_selects_rows():
+    rows = np.array([[0., 1.], [0., 2.], [0., 4.]])
+    block = compact._row_constraints(rows, 'cdf').block(slice(1, 3))
+    assert block.last.tolist() == [2.0, 4.0]
+
+
+def test_pod_rank_never_exceeds_the_vectors_of_the_basis_when_rows_are_fewer_than_samples():
+    """Three rows of length 40 span at most three POD vectors."""
+    u = np.linspace(0., 1., 40)
+    rows = np.array([1. - np.exp(-k * u) for k in (1., 2., 3.)])
+    encoded = compact.encode([rows], 1, codec='pod', kind='cdf', tolerance=1e-6)
+    assert encoded.metadata['codec'] == 'pod'
+    assert encoded.metadata['rank'] <= 3
+    assert encoded.basis.shape == (40, encoded.metadata['rank'])
+
+
+def test_pod_of_complex_rows_decodes_with_the_conjugate_basis():
+    u = np.linspace(0., 1., 40)
+    rows = np.outer(np.linspace(1., 2., 30), np.exp(-3. * u) * np.exp(2j * u))
+    encoded = compact.encode([rows], 1, codec='pod', kind='field', tolerance=1e-6)
+    back = compact.decode_rows(encoded, 0, shape=rows.shape, axis=1)
+    assert np.abs(back - rows).max() <= 1e-6 * np.abs(rows).max()
