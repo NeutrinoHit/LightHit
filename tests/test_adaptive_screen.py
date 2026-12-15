@@ -208,8 +208,6 @@ def test_blind_fallback_margin_above_current_is_taken():
     assert feedback.fallback == FALLBACK_BLIND and feedback.margin == pytest.approx(3.)
 
 
-@pytest.mark.xfail(strict=True, reason="step 4 compares the solved charge alone with T; "
-                   "F_j = solved + known (step 3) would record this OM as recovered")
 def test_rejected_audit_counts_the_light_of_other_sources_like_step_3():
     from lighthit.muon.adaptive_screen import PreviewScores, solve_rejected
     scores = PreviewScores(charge_pe=np.zeros((2, 3)), direct_and_known_pe=np.array([0., .6]),

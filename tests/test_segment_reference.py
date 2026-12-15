@@ -193,9 +193,6 @@ def test_particle_speed_is_beta_times_the_vacuum_light_speed():
     assert SEGMENT.particle_speed_m_per_ns != MEDIUM.speed_m_per_ns
 
 
-@pytest.mark.xfail(strict=True, reason="ballistic_by_ray_counting does not treat the closed "
-                   "cone (beta * phase_index <= 1): it counts non-unit 'rays' and returns a "
-                   "positive fluence where the unscattered fluence is zero")
 def test_ray_counting_of_a_closed_cone_is_zero():
     segment = SegmentGeometry(start_m=(0., 0., 0.), direction=(0., 0., 1.),
                               length_m=2., beta=0.4, phase_index=1., photons_per_m=1.)
