@@ -83,12 +83,13 @@ Method
        \min_g \big(|\mathbf r_j - \mathbf x_g| - R_g\big) < r_{min}:
 
    closer than :math:`r_{min}` the route treats the light by its near-field
-   passes (``docs/muon-route.md``, Near passes), and a group is no point
-   source. An OM is also forced if its spread is large,
+   passes (``docs/muon-route.md``, Near passes), and at such distances a
+   group cannot be treated as a point source of the atlas. An OM is also forced if its spread is large,
    :math:`\sum_o \sigma_{j,o} >` ``UNCERTAIN_FRACTION`` :math:`\sum_o Q_{j,o}`,
    and the estimate can reach a fraction of the threshold,
-   :math:`\sum_o (Q_{j,o} +` ``SPREAD_MULTIPLE`` :math:`\sigma_{j,o}) \ge`
-   ``REACH_FRACTION`` :math:`T`.
+   :math:`Q_{j,0} + \sum_o (Q_{j,o} +` ``SPREAD_MULTIPLE``
+   :math:`\sigma_{j,o}) \ge` ``REACH_FRACTION`` :math:`T`, with the direct
+   charge :math:`Q_{j,0} = 0` in the preview (:func:`forced_oms`).
 5. **Output charge** (:func:`lighthit.muon.angular_preview.query_angular_groups`):
    the same groups with the OM acceptance in its real orientation; the
    route keeps it for the OMs that the selection leaves out. It is skipped
@@ -166,6 +167,32 @@ CHERENKOV_RTOL = 8 * np.finfo(float).eps
 #: :math:`|\sum C_0 \hat u|/\sum C_0 \ge \sqrt{1 - 3h^2/2}` (0.79 at
 #: :math:`h = 0.5`). A shorter axis is an error of the grouping.
 SHORTEST_AXIS = np.sqrt(1 - 1.5 * DIRECTION_STEP ** 2)
+
+
+def shortest_axis(direction_step: float) -> float:
+    r"""Shortest summed direction :math:`\sqrt{1 - 3h^2/2}` of a group for the cell width :math:`h` (step 1).
+
+    The derivation is at :data:`SHORTEST_AXIS`. For :math:`h > \sqrt{2/3}` the
+    bound is 0: the cells then allow opposite directions in one group and
+    every axis passes.
+
+    Parameters
+    ----------
+    direction_step : float
+        :math:`h`, the width of the cells of each direction component.
+
+    Returns
+    -------
+    float
+
+    Example
+    -------
+    :math:`h = 0.5` gives :math:`\sqrt{1 - 0.375} = 0.79`, :math:`h = 1` gives 0:
+
+    >>> round(shortest_axis(0.5), 4), shortest_axis(1.0)
+    (0.7906, 0.0)
+    """
+    return float(np.sqrt(max(0.0, 1 - 1.5 * direction_step ** 2)))
 
 
 # ---------------------------------------------------------------------------
@@ -346,23 +373,25 @@ def independent_preview(kernel: TransportKernel, source: SpectralLightElements,
     area_acceptance_m2 = np.asarray(kernel.detector.effective_area_m2) * acceptance_maximum(kernel)
     scattered = scattered_charge(estimate, area_acceptance_m2)
     if proposal is not None:
-        scattered = larger_estimate(scattered, scattered_charge(
-            query_groups(proposal, groups, receivers), area_acceptance_m2))
-    direct = np.zeros(len(receivers))
-    coarse = np.column_stack((direct, scattered.charge_pe))
+        proposal_estimate = query_groups(proposal, groups, receivers)
+        proposal_scattered = scattered_charge(proposal_estimate, area_acceptance_m2)
+        scattered = larger_estimate(scattered, proposal_scattered)
+    direct_pe = np.zeros(len(receivers))
+    charge_components_pe = np.column_stack((direct_pe, scattered.charge_pe))
 
     # 4. forced OMs: a group member may be nearer than r_min, or a large spread on a reachable estimate
-    threshold = float(kernel.config.threshold_pe)
-    forced = forced_oms(estimate.nearest_clearance_m, scattered, direct_pe=direct,
-                        r_min_m=kernel.config.radial_range_m[0], threshold_pe=threshold)
+    threshold_pe = float(kernel.config.threshold_pe)
+    forced = forced_oms(estimate.nearest_clearance_m, scattered, direct_pe=direct_pe,
+                        r_min_m=kernel.config.radial_range_m[0], threshold_pe=threshold_pe)
 
     # 5. output charge with the real acceptance and orientation
     angular = None
-    if atlas.angular_moments is not None and threshold > 0:
+    if atlas.angular_moments is not None and threshold_pe > 0:
         angular = query_angular_groups(atlas=atlas, groups=groups, detector=kernel.detector,
                                        alpha=kernel.acceptance()['alpha'])
     metadata = preview_metadata(groups, atlas, with_proposal=proposal is not None)
-    return Preview(charge_components_pe=coarse, charge_pe=coarse.sum(1), forced=forced,
+    return Preview(charge_components_pe=charge_components_pe,
+                   charge_pe=charge_components_pe.sum(1), forced=forced,
                    sigma_pe=scattered.sigma_pe, metadata=metadata, angular_scattered_pe=angular)
 
 
@@ -556,6 +585,43 @@ def preview_metadata(groups: Groups, atlas: PositiveFluenceAtlas, *, with_propos
                 angular_moments=atlas.angular_moments is not None)
 
 
+def check_cherenkov_elements(source: SpectralLightElements, *, cell_m: float, direction_step: float) -> None:
+    r"""Refuse cell sizes that are not positive and elements that are not Cherenkov, :math:`C_2 \ne -C_0/\beta^2` (step 1).
+
+    Parameters
+    ----------
+    source : SpectralLightElements
+        With ``coefficient0``, ``coefficient2`` and ``beta``.
+    cell_m : float
+        Side of the spatial cells, m.
+    direction_step : float
+        Width of the cells of each direction component.
+
+    Returns
+    -------
+    None
+        Raises ``ValueError`` on a violation. The tolerance is
+        :data:`CHERENKOV_RTOL`.
+
+    Example
+    -------
+    Elements with :math:`C_2 = -C_0/\beta^2` pass; a wrong :math:`C_2` is refused:
+
+    >>> from types import SimpleNamespace
+    >>> good = SimpleNamespace(coefficient0=np.array([2.0]), coefficient2=np.array([-2.0]), beta=np.array([1.0]))
+    >>> check_cherenkov_elements(good, cell_m=4.0, direction_step=0.5)
+    >>> bad = SimpleNamespace(coefficient0=np.array([2.0]), coefficient2=np.array([-1.0]), beta=np.array([1.0]))
+    >>> check_cherenkov_elements(bad, cell_m=4.0, direction_step=0.5)
+    Traceback (most recent call last):
+    ValueError: atlas assumes Cherenkov coefficient2=-coefficient0/beta²
+    """
+    if cell_m <= 0 or direction_step <= 0:
+        raise ValueError('cell and direction sizes must be positive')
+    c0, c2 = np.asarray(source.coefficient0), np.asarray(source.coefficient2)
+    if not np.allclose(c2, -c0 / source.beta ** 2, rtol=CHERENKOV_RTOL, atol=0):
+        raise ValueError('atlas assumes Cherenkov coefficient2=-coefficient0/beta²')
+
+
 def group_elements(source: SpectralLightElements, *, primary_uid: int = 0, cell_m: float = CELL_M,
                    direction_step: float = DIRECTION_STEP,
                    beta_edges: tuple[float, ...] = BETA_EDGES) -> Groups:
@@ -593,11 +659,8 @@ def group_elements(source: SpectralLightElements, *, primary_uid: int = 0, cell_
     >>> groups.points.tolist(), groups.coefficient0.tolist(), groups.beta.tolist()
     ([[1.25, 0.5, 0.5]], [4.0], [1.0])
     """
-    if cell_m <= 0 or direction_step <= 0:
-        raise ValueError('cell and direction sizes must be positive')
+    check_cherenkov_elements(source, cell_m=cell_m, direction_step=direction_step)
     c0, c2 = np.asarray(source.coefficient0), np.asarray(source.coefficient2)
-    if not np.allclose(c2, -c0 / source.beta ** 2, rtol=CHERENKOV_RTOL, atol=0):
-        raise ValueError('atlas assumes Cherenkov coefficient2=-coefficient0/beta²')
     primary = np.asarray(source.uid) == primary_uid
     midpoint = source.midpoints_m
 
@@ -618,9 +681,10 @@ def group_elements(source: SpectralLightElements, *, primary_uid: int = 0, cell_
     points = np.column_stack([group_sum(c0 * midpoint[:, i]) / light for i in range(3)])
     directions = np.column_stack([group_sum(c0 * source.direction[:, i]) / light for i in range(3)])
     norm = np.linalg.norm(directions, axis=1)
-    if np.any(norm < SHORTEST_AXIS):
+    if np.any(norm < shortest_axis(direction_step)):
         raise ValueError('direction bins permitted cancelling directions')
     directions /= norm[:, None]
+    # R_g: largest distance of a member midpoint from x_g, plus half its length
     radius = np.zeros(count)
     np.maximum.at(radius, member_of,
                   np.linalg.norm(midpoint - points[member_of], axis=1) + source.length_m / 2)
@@ -746,21 +810,24 @@ def query_groups(atlas: PositiveFluenceAtlas, groups: Groups, receivers: np.ndar
     >>> estimate.charge.tolist(), estimate.sigma_sum.tolist(), estimate.nearest_clearance_m.tolist()
     ([[2.0, 2.0]], [[0.2, 0.2]], [0.75])
     """
-    return AtlasEstimate(*screen_points(points=groups.points, directions=groups.directions,
-                                        coefficient0=groups.coefficient0, beta=groups.beta,
-                                        radius=groups.radius,
-                                        receivers=np.ascontiguousarray(receivers),
-                                        rho_nodes=atlas.rho_nodes, z_edges=atlas.z_edges_m,
-                                        beta_nodes=atlas.beta_nodes, density=atlas.density,
-                                        sigma=atlas.sigma))
+    (charge, sigma_sum, outside_pairs, empty_pairs, beta_clipped_charge,
+     nearest_clearance_m) = screen_points(
+        points=groups.points, directions=groups.directions, coefficient0=groups.coefficient0,
+        beta=groups.beta, radius=groups.radius, receivers=np.ascontiguousarray(receivers),
+        rho_nodes=atlas.rho_nodes, z_edges=atlas.z_edges_m, beta_nodes=atlas.beta_nodes,
+        density=atlas.density, sigma=atlas.sigma)
+    return AtlasEstimate(charge=charge, sigma_sum=sigma_sum, outside_pairs=outside_pairs,
+                         empty_pairs=empty_pairs, beta_clipped_charge=beta_clipped_charge,
+                         nearest_clearance_m=nearest_clearance_m)
 
 
 def acceptance_maximum(kernel: TransportKernel) -> float:
     r"""Largest value :math:`A_{max}` of the OM acceptance over all directions (step 3).
 
-    The maximum of the Legendre series
-    (:func:`lighthit.muon.angular_preview.acceptance_legendre`) on
-    :math:`[-1, 1]` lies at an end or at a real root of its derivative.
+    The acceptance is the Legendre series
+    :math:`A(c) = \sum_l a_l P_l(c)` with :math:`a_l = (2l+1)\alpha_l/(4\pi)`
+    (:func:`lighthit.muon.angular_preview.acceptance_legendre`, which holds the
+    convention). Its maximum on :math:`[-1, 1]` lies at an end or at a real root of its derivative.
 
     Parameters
     ----------
@@ -773,7 +840,9 @@ def acceptance_maximum(kernel: TransportKernel) -> float:
 
     Example
     -------
-    :math:`A(c) = 1 + c/2` is largest at :math:`c = 1`:
+    :math:`\alpha = 4\pi\,[1, 0.5/3]` gives :math:`a_0 = 1`,
+    :math:`a_1 = 3 \cdot 0.5/3 = 0.5`, so :math:`A(c) = 1 + c/2`, largest at
+    :math:`c = 1`:
 
     >>> from types import SimpleNamespace
     >>> kernel = SimpleNamespace(acceptance=lambda: dict(alpha=4 * np.pi * np.array([1.0, 0.5 / 3])))
@@ -791,7 +860,7 @@ def acceptance_maximum(kernel: TransportKernel) -> float:
 
 def check_atlas_optics(atlas: PositiveFluenceAtlas, kernel: TransportKernel,
                        rtol: float = OPTICS_RTOL, *, selection_only: bool = False) -> None:
-    """Refuse an atlas built for other water optics, OM spectrum or receiver boundary.
+    r"""Refuse an atlas built for other water optics, OM spectrum or receiver boundary.
 
     Parameters
     ----------
@@ -808,6 +877,21 @@ def check_atlas_optics(atlas: PositiveFluenceAtlas, kernel: TransportKernel,
     -------
     None
         Raises ``ValueError`` on a mismatch.
+
+    Notes
+    -----
+    The tables compared, on the wavelength nodes (``docs/computation.md``,
+    "Wavelength quadrature"):
+
+    =================  ============================================================
+    ``wavelength_nm``  the nodes :math:`\lambda`, nm
+    ``mus``            scattering coefficient :math:`\mu_s`, m\ :sup:`-1`
+    ``mut``            attenuation coefficient :math:`\mu_t`, m\ :sup:`-1`
+    ``phase_index``    phase index :math:`n`, 1
+    ``s0w``, ``s2w``   spectral weights of :math:`C_0` and :math:`C_2` on the nodes
+    =================  ============================================================
+
+    The scattering asymmetry :math:`g` is compared separately.
 
     Example
     -------
