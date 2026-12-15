@@ -178,7 +178,7 @@ def test_atlas_rejects_unsupported_geometry_and_negative_angular_reconstruction(
         broken.query(3.,[0.,0.,1.],-1.,1.,[-.5,.5])
 
 
-def test_helpers_reproduce_a_cubic_row_and_a_power_law_in_rho():
+def test_helpers_reproduce_a_cubic_row_and_the_geometric_amplitude():
     # one monomial (constant), prefixes linear in x: the difference is the length of [x_1, x_2]
     left = np.zeros((2, 4, 10)); left[:, :, 0] = [0., 1., 2., 4.]
     right = left[:, -1:, :] - left
@@ -186,11 +186,14 @@ def test_helpers_reproduce_a_cubic_row_and_a_power_law_in_rho():
     features = np.zeros((1, 10)); features[0, 0] = 1.
     q = prefix_difference(left, right, radius=np.array([0]), ends=ends, features=features)
     np.testing.assert_allclose(q, [2.5], rtol=1e-15)
-    # A = a_0^(1-w) a_1^w is exact for a power law a(rho) = rho^-2 with logarithmic nodes
+    # A = a_0^(1-w) a_1^w with a_j = r_j^-2 at the nodes 2 and 4 and w = 1/2 + ...: the formula itself
     bracket = radius_bracket(np.array([1., 2., 4.]), 2.**1.5)
-    mix = radius_mix(bracket.weight, 1., 2.**-2, 1., 4.**-2)
+    mix = radius_mix(weight=bracket.weight, value_low=1., total_low=2.**-2, value_high=1., total_high=4.**-2)
     assert bracket.bracket == 1
     np.testing.assert_allclose(mix.amplitude, 2.**-2 * (4. / 2.)**(-2 * bracket.weight), rtol=1e-15)
+    # exact for an exponential: a = exp(-rho/L) has ln a linear in rho
+    exponential = radius_mix(weight=0.3, value_low=1., total_low=np.exp(-1.), value_high=1., total_high=np.exp(-2.))
+    np.testing.assert_allclose(exponential.amplitude, np.exp(-(1. + 0.3)), rtol=1e-15)
     np.testing.assert_allclose(mix.shape, 1. / 2.**-2 * (1 - bracket.weight) + 1. / 4.**-2 * bracket.weight)
 
 
