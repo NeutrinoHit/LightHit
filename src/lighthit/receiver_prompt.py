@@ -23,8 +23,12 @@ symbol                     name in the code                     unit
 :math:`q_0`                ``order0_charge``, order 0 of an OM  pe
 :math:`\tilde q_1`         coarse (screening) order 1           pe
 :math:`q_1`                fine order 1                         pe
-:math:`q_e`                ``selection_extra_charge``, other    pe
-                           light counted for the selection
+:math:`q_e`                ``selection_extra_charge``, light    pe
+                           of other orders that the caller
+                           counts for the selection (the order
+                           >= 2 estimate of the hybrid route,
+                           :func:`lighthit.prompt_units.spectral_order1`
+                           shares the rule); 0 without it
 :math:`m`                  ``config.screen_margin``             1
 :math:`T`                  ``kernel.config.threshold_pe``       pe
 :math:`A`                  ``areas``, collection area           m\ :sup:`2`
@@ -68,11 +72,11 @@ Method
    :math:`\epsilon_{band}\,|q| + \delta_{abs}` with
 
    .. math::
-       \delta_{abs} = \frac{10^{-3}\,|Q|}{B\,A}
-       \quad\text{(:func:`band_time_budget`)},
+       \delta_{abs} = \frac{10^{-3}\,|Q|}{B\,A},
 
-   (:data:`lighthit.receiver_first_spectral.BAND_RELATIVE_TOLERANCE`,
-   :data:`COMMON_CHARGE_BUDGET`).
+   computed by :func:`band_time_budget` with :data:`COMMON_CHARGE_BUDGET`
+   for :math:`10^{-3}`; :math:`\epsilon_{band}` is
+   :data:`lighthit.receiver_first_spectral.BAND_RELATIVE_TOLERANCE`.
 4. **Check of the screening** (:func:`check_screen`): if the smallest
    :math:`\tilde q_1/q_1` of the selected OMs, :math:`\xi`, gives
    :math:`\xi m < 1`, the screening may have missed OMs; those with
@@ -110,28 +114,42 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from functools import partial
-from inspect import signature
 from pathlib import Path
 from time import perf_counter
 from typing import TYPE_CHECKING, Callable
 
 import numpy as np
 
+from ._portable import same_values
+from ._prompt_numba import pencil_shape
+from ._receiver_band_first import charge_only
+from ._receiver_emission_geometry import share_pencil_geometry
+from ._receiver_first_lookup import charge_groups
+from ._receiver_screening import (GAUSS_ETA, GAUSS_WEIGHTS, ScreenCharges, inverse_angle_rule,
+                                  screen_batch)
+from .prompt import spectral_tables, thread_count
 from .prompt_pencils import compress, compress_screen
 from .receiver import SphereSurface
+from .receiver_first_adaptive import AdaptiveFirstEntry
+from .receiver_first_atlas import RADIAL_RULE_FAILURE, FirstEntryAtlas, theta_cells
+from .receiver_first_rows import optical_tables
+from .receiver_first_spectral import PreparedBand, SpectralFirstEntry
+from .receiver_geometry import ReceiverGeometry
 from .receiver_segment import FULL_LEVEL, PHASE_FUNCTION_TOLERANCE, Order1Result
 
 if TYPE_CHECKING:
-    from ._receiver_screening import ScreenCharges
+    from ._receiver_first_groups import PencilGroups
     from .prompt import PromptConfig, Segments
-    from .receiver_first_spectral import PreparedBand, SpectralFirstEntry
     from .sources import SpectralLightElements
     from .transport import TransportKernel
 
 #: Emission-time cell of the screening groups, ns. The screening groups
 #: pencils by the sign of the emission clock, :math:`\tau < 0` and
-#: :math:`\tau \ge 0`; the charge does not depend on the emission time, so one
-#: step longer than any clock realises it. A cell is :math:`\lfloor\tau/\Delta\rfloor`: with
+#: :math:`\tau \ge 0`. The charge itself does not depend on the emission
+#: time, but the screened charges, :math:`\xi = 0.91` among them, were
+#: measured with these two cells (``scripts/prompt_screen.py``), and merging
+#: them changes the groups and so the charges. One step longer than any
+#: clock realises the split. A cell is :math:`\lfloor\tau/\Delta\rfloor`: with
 #: :math:`\Delta = 10^{300}` a clock :math:`\tau < 0` before the origin of
 #: the OM falls in cell :math:`-1` and :math:`\tau \ge 0` in cell 0, so the
 #: screening groups in two emission-time cells, before and after the clock
@@ -154,7 +172,9 @@ SCREEN_THETA_RATIO = .3
 #: Budget of the bin L1 error of the full spectrum, relative to the charge;
 #: :math:`1/\sqrt N = 0.002` for :math:`N = 2.5\cdot 10^5` pe, so it is below
 #: the Poisson error of every OM with fewer photoelectrons. The size
-#: :math:`N` is chosen by hand, not measured.
+#: :math:`N` is chosen by hand, not measured: the origin of this number is
+#: open (a requirement from the largest OM charge of the reference events
+#: is not recorded).
 COMMON_RELATIVE_TOLERANCE = .002
 
 #: Share of the full-spectrum charge :math:`Q` added to the budget of every
@@ -163,8 +183,9 @@ COMMON_RELATIVE_TOLERANCE = .002
 #: Chosen by hand. :math:`Q` is the last full-spectrum charge of the OM on
 #: this kernel (:func:`full_spectrum_charge_memory`): the budget of a band
 #: depends on what the kernel computed before, and is 0 when it computed no
-#: full spectrum for that OM. "Common" in the names of this module is the
-#: full spectrum, common to all bands.
+#: full spectrum for that OM. The value is chosen by hand; its origin is
+#: open. "Common" in the names of this module is the full spectrum, common
+#: to all bands; other modules read these names, so they stay.
 COMMON_CHARGE_BUDGET = .001
 
 #: Largest ``| |look| - 1 |`` of the unit looks of the OMs that the screening
@@ -172,11 +193,6 @@ COMMON_CHARGE_BUDGET = .001
 #: :math:`10^{-16}`); :math:`10^{-12}` is a margin of about
 #: :math:`5\cdot10^{3}` epsilons, chosen by hand.
 UNIT_LOOK_TOLERANCE = 1e-12
-
-#: Start of the message of the error that the radial rule of the screening
-#: raises when it is ill-conditioned (:func:`lighthit._receiver_screening.screen_batch`);
-#: :meth:`FirstEntryPrompt.screen` then returns None.
-ILL_CONDITIONED_RULE_MESSAGE = 'finite radial quadrature'
 
 #: Screening level in ``order1_level``.
 SCREEN_LEVEL = 1
@@ -329,6 +345,46 @@ def check_receivers(positions: np.ndarray, looks: np.ndarray, origins: np.ndarra
         raise ValueError('finite receiver geometry and unit propagation looks required')
 
 
+def screen_on_threads(block: Callable[[np.ndarray], ScreenCharges], targets: np.ndarray) -> ScreenCharges:
+    """The screened charges of ``targets``: ``block`` on chunks of OMs, one chunk per thread.
+
+    The chunks are consecutive, so the concatenated answer follows the
+    order of ``targets``. With no target the answer is empty; with one
+    thread (``thread_count()`` or a single target) ``block`` runs here.
+
+    Parameters
+    ----------
+    block : callable
+        Maps an int array of OMs to their :class:`ScreenCharges`.
+    targets : (M,) int array
+        OMs to screen.
+
+    Returns
+    -------
+    lighthit._receiver_screening.ScreenCharges
+
+    Example
+    -------
+    >>> def block(ids):
+    ...     return ScreenCharges(charge=ids * 0.5, groups=ids, samples=ids)
+    >>> screen_on_threads(block, np.array([4, 2, 6])).charge
+    array([2., 1., 3.])
+    >>> len(screen_on_threads(block, np.empty(0, dtype=int)).charge)
+    0
+    """
+    count = min(len(targets), thread_count())
+    if count == 0:
+        return ScreenCharges(charge=np.empty(0), groups=np.empty(0, dtype=int), samples=np.empty(0, dtype=int))
+    chunks = np.array_split(np.asarray(targets, np.int64), count)
+    if count == 1:
+        return block(chunks[0])
+    with ThreadPoolExecutor(max_workers=count) as pool:
+        parts = list(pool.map(block, chunks))
+    return ScreenCharges(charge=np.concatenate([part.charge for part in parts]),
+                         groups=np.concatenate([part.groups for part in parts]),
+                         samples=np.concatenate([part.samples for part in parts]))
+
+
 @dataclass(frozen=True)
 class OpticalUnit:
     """The tables an optics reads (:meth:`FirstEntryPrompt.optical_unit`).
@@ -343,6 +399,23 @@ class OpticalUnit:
     """
     full_spectrum: bool
     band: PreparedBand | None
+
+
+@dataclass(frozen=True)
+class ChargeLookup:
+    """A compiled charge-only kernel and the table arguments it takes, in its order.
+
+    Attributes
+    ----------
+    evaluate : callable
+        ``charge_groups`` (full spectrum) or ``charge_only`` (one band).
+    arguments : tuple
+        Table arguments of ``evaluate``; the order is in the docstring of
+        :meth:`FirstEntryPrompt.full_spectrum_lookup` and
+        :meth:`FirstEntryPrompt.band_lookup`.
+    """
+    evaluate: Callable
+    arguments: tuple
 
 
 @dataclass(frozen=True)
@@ -438,10 +511,6 @@ class FirstEntryPrompt:
         >>> bool(backend.radius_range[0] < backend.radius_range[1])
         True
         """
-        from .prompt import spectral_tables
-        from .receiver_first_adaptive import AdaptiveFirstEntry
-        from .receiver_first_atlas import FirstEntryAtlas
-        from .receiver_geometry import ReceiverGeometry
         directory = kernel.config.first_entry_tables
         if directory is None:
             raise FileNotFoundError('first-entry Q1 needs a prepared first_entry_tables directory')
@@ -460,7 +529,6 @@ class FirstEntryPrompt:
         """The band tables ``q1-bands`` of the bundle, checked against the atlas and the geometry; None without them."""
         if not (self.directory / 'q1-bands/manifest.json').exists():
             return None
-        from .receiver_first_spectral import SpectralFirstEntry
         spectral = SpectralFirstEntry.load(self.directory / 'q1-bands')
         if spectral.radius_m != self.reference_atlas.radius_m or spectral.g != self.reference_atlas.g:
             raise ValueError('spectral Q1 tables belong to another receiver geometry')
@@ -487,16 +555,16 @@ class FirstEntryPrompt:
         >>> FirstEntryPrompt(kernel).reads_full_spectrum(spectral_tables(kernel))
         True
         """
-        from ._portable import same_values
         return all(same_values(tables[key], self.reference_atlas.tables[key]) for key in self.reference_atlas.tables)
 
     def screening_source_arguments(self, pencils: dict, polynomial: np.ndarray, config: PromptConfig) -> tuple:
         r"""The arguments of the grouping kernel for the coarse pencils ``pencils``, in its order.
 
-        The keyword names of the dict below are the parameters of
+        They are the parameters of
         :func:`lighthit._receiver_first_groups.pencil_groups` after receiver,
-        look and origin; Numba takes them by position, so they are ordered
-        by its signature. A renamed parameter there raises ``KeyError`` here.
+        look and origin, written here in the order of that signature (Numba
+        takes them by position; ``tests/test_receiver_prompt.py`` compares
+        the order with the signature).
 
         Parameters
         ----------
@@ -510,47 +578,49 @@ class FirstEntryPrompt:
         Returns
         -------
         tuple
+            ``position, direction, w0, w2, clocks, major, var_major,
+            var_minor, shape, polynomial, R, radial_log_step, clock_step,
+            theta_min, theta_ratio, speed_ref, gauss_x, gauss_w,
+            covariance_tolerance, selected, radial_only, hierarchy_parent,
+            next_node, hierarchy_smoothing, theta_thresholds, theta_lut,
+            theta_first, geometry_ids, geometry_count, hierarchy_time_var,
+            hierarchy_time_var_max, r_min, r_max``.
         """
-        from . import _receiver_first_groups
-        from ._receiver_screening import GAUSS_ETA, GAUSS_WEIGHTS, inverse_angle_rule
-        from .receiver_first_atlas import theta_cells
         rule = inverse_angle_rule(eta=GAUSS_ETA, weight=GAUSS_WEIGHTS)
         cells = theta_cells(float(config.merge_theta_min), SCREEN_THETA_RATIO)
-        source = dict(
-            position=pencils['position'], direction=pencils['direction'], w0=pencils['w0'], w2=pencils['w2'],
-            clocks=pencils['time'], major=pencils['major'], var_major=pencils['var_major'],
-            var_minor=pencils['var_minor'], shape=pencils['_first_entry_shape'], polynomial=polynomial,
-            R=self.reference_atlas.radius_m, radial_log_step=float(config.merge_log_r),
-            clock_step=CHARGE_ONLY_CLOCK_STEP_NS, theta_min=float(config.merge_theta_min),
-            theta_ratio=SCREEN_THETA_RATIO, speed_ref=float(np.max(self.reference_atlas.tables['speed'])),
-            gauss_x=rule.tangent, gauss_w=rule.weighted_sec2,
-            covariance_tolerance=covariance_tolerance(config.smoothing_factor), selected=None, radial_only=True,
-            hierarchy_parent=pencils.get('hierarchy_parent'), next_node=pencils.get('next_node'),
-            hierarchy_smoothing=float(config.smoothing_factor), theta_thresholds=cells.thresholds,
-            theta_lut=cells.lut, theta_first=cells.first, geometry_ids=None, geometry_count=0,
-            hierarchy_time_var=None, hierarchy_time_var_max=0., r_min=self.radius_range[0],
-            r_max=self.radius_range[1])
-        names = list(signature(_receiver_first_groups.pencil_groups.py_func).parameters)[3:]
-        return tuple(source[name] for name in names)
+        return (
+            pencils['position'], pencils['direction'], pencils['w0'], pencils['w2'],
+            pencils['time'], pencils['major'], pencils['var_major'], pencils['var_minor'],
+            pencils['_first_entry_shape'], polynomial,
+            self.reference_atlas.radius_m, float(config.merge_log_r), CHARGE_ONLY_CLOCK_STEP_NS,
+            float(config.merge_theta_min), SCREEN_THETA_RATIO,
+            float(np.max(self.reference_atlas.tables['speed'])),
+            rule.tangent, rule.weighted_sec2, covariance_tolerance(config.smoothing_factor),
+            None,  # selected: every pencil
+            True,  # radial_only
+            pencils.get('hierarchy_parent'), pencils.get('next_node'), float(config.smoothing_factor),
+            cells.thresholds, cells.lut, cells.first,
+            None, 0,  # geometry_ids, geometry_count: no shared geometry
+            None, 0.,  # hierarchy_time_var, hierarchy_time_var_max: no time spread
+            self.radius_range[0], self.radius_range[1])
 
-    def full_spectrum_lookup(self) -> tuple:
+    def full_spectrum_lookup(self) -> ChargeLookup:
         """The charge-only kernel and its table arguments for the full spectrum (the coarse adaptive atlas).
 
         Returns
         -------
-        evaluate, lookup : callable, tuple
+        ChargeLookup
             ``charge_groups`` and its arguments: ``log_radii_m``, ``radius_m``
             (of the glass), ``g``, ``mu_t``, ``mu_s``, ``s0w``, ``s2w``,
             the largest ``speed``, ``hit_charge``, ``miss_charge``.
         """
-        from ._receiver_first_lookup import charge_groups
         atlas = self.adaptive.coarse
         optics = atlas.tables
-        lookup = (np.log(atlas.radii_m), atlas.radius_m, atlas.g, optics['mut'], optics['mus'], optics['s0w'],
-                  optics['s2w'], float(np.max(optics['speed'])), atlas.hit_charge, atlas.miss_charge)
-        return charge_groups, lookup
+        arguments = (np.log(atlas.radii_m), atlas.radius_m, atlas.g, optics['mut'], optics['mus'], optics['s0w'],
+                     optics['s2w'], float(np.max(optics['speed'])), atlas.hit_charge, atlas.miss_charge)
+        return ChargeLookup(evaluate=charge_groups, arguments=arguments)
 
-    def band_lookup(self, tables: dict, band: int) -> tuple:
+    def band_lookup(self, tables: dict, band: int) -> ChargeLookup:
         """The charge-only kernel and its table arguments for one stored band.
 
         Parameters
@@ -562,19 +632,18 @@ class FirstEntryPrompt:
 
         Returns
         -------
-        evaluate, lookup : callable, tuple
+        ChargeLookup
             ``charge_only`` and its arguments: ``radius_m`` (of the glass),
             ``g``, ``log_radii_m``, ``mu_t``, ``mu_s``, ``speed`` of the band,
             ``s0w``, ``s2w``, ``hit_charge``, ``miss_charge`` of the band.
         """
-        from ._receiver_band_first import charge_only
-        from .receiver_first_rows import optical_tables
         bands = self.spectral
         optics = optical_tables(tables)
-        lookup = (bands.radius_m, bands.g, np.log(bands.radii_m), float(bands.tables['mut'][band]),
-                  float(bands.tables['mus'][band]), float(bands.tables['speed'][band]), float(optics['s0w'][0]),
-                  float(optics['s2w'][0]), bands.hit_charge[band], bands.miss_charge[band])
-        return charge_only, lookup
+        arguments = (bands.radius_m, bands.g, np.log(bands.radii_m), float(bands.tables['mut'][band]),
+                     float(bands.tables['mus'][band]), float(bands.tables['speed'][band]),
+                     float(optics['s0w'][0]), float(optics['s2w'][0]), bands.hit_charge[band],
+                     bands.miss_charge[band])
+        return ChargeLookup(evaluate=charge_only, arguments=arguments)
 
     def screen(self, pencils: dict, positions: np.ndarray, looks: np.ndarray, origins: np.ndarray,
                targets: np.ndarray, polynomial: np.ndarray, config: PromptConfig, tables: dict) -> ScreenCharges | None:
@@ -594,7 +663,7 @@ class FirstEntryPrompt:
             OM centres (m) and unit looks.
         origins : (N,) array
             Clock origins, ns.
-        targets : (T,) int array
+        targets : (M,) int array
             OMs to screen.
         polynomial : (<=4,) array
             Acceptance :math:`p_0 \dots p_3` (module docstring, Notation).
@@ -624,39 +693,25 @@ class FirstEntryPrompt:
         >>> len(screened.charge)
         0
         """
-        from ._receiver_screening import ScreenCharges, screen_batch
-        from .prompt import thread_count
-        full_spectrum = self.reads_full_spectrum(tables)
-        band = None
-        if not full_spectrum and self.spectral is not None:
-            band = self.spectral.band(tables)
-        if not full_spectrum and band is None:
+        unit = self.optical_unit(tables)
+        if not unit.full_spectrum and unit.band is None:
             return None
         polynomial = np.pad(np.asarray(polynomial, float), (0, 4 - len(polynomial)))
         check_receivers(positions, looks, origins, polynomial)
         source_arguments = self.screening_source_arguments(pencils, polynomial, config)
-        evaluate, lookup = self.full_spectrum_lookup() if full_spectrum else self.band_lookup(tables, band)
+        lookup = self.full_spectrum_lookup() if unit.full_spectrum else self.band_lookup(tables, unit.band.band)
 
         def block(ids: np.ndarray) -> ScreenCharges:
             """The screened charges of the OMs ``ids``."""
             return screen_batch(positions=positions, looks=looks, origins=origins, targets=ids,
-                                source_arguments=source_arguments, evaluate=evaluate, lookup_arguments=lookup)
+                                source_arguments=source_arguments, evaluate=lookup.evaluate,
+                                lookup_arguments=lookup.arguments)
 
-        count = min(len(targets), thread_count())
-        if count == 0:
-            return ScreenCharges(charge=np.empty(0), groups=np.empty(0, dtype=int), samples=np.empty(0, dtype=int))
-        chunks = np.array_split(np.asarray(targets, np.int64), count)
         try:
-            if count == 1:
-                return block(chunks[0])
-            with ThreadPoolExecutor(max_workers=count) as pool:
-                parts = list(pool.map(block, chunks))
-            return ScreenCharges(charge=np.concatenate([part.charge for part in parts]),
-                                 groups=np.concatenate([part.groups for part in parts]),
-                                 samples=np.concatenate([part.samples for part in parts]))
+            return screen_on_threads(block, targets)
         except ValueError as error:
             # an ill-conditioned radial rule: the caller screens OM by OM
-            if not str(error).startswith(ILL_CONDITIONED_RULE_MESSAGE):
+            if not str(error).startswith(RADIAL_RULE_FAILURE):
                 raise
             return None
 
@@ -686,8 +741,6 @@ class FirstEntryPrompt:
         >>> unit.full_spectrum, unit.band
         (True, None)
         """
-        from .receiver_first_rows import optical_tables
-        from .receiver_first_spectral import PreparedBand
         full_spectrum = self.reads_full_spectrum(tables)
         band = None if full_spectrum or self.spectral is None else self.spectral.band(tables)
         if band is None:
@@ -734,18 +787,43 @@ class FirstEntryPrompt:
         ``tests/test_receiver_prompt.py`` compares it with the screening;
         :meth:`optical_unit` shows the choice of tables.
         """
-        merge = (replace(config, merge_tau_ns=CHARGE_ONLY_CLOCK_STEP_NS, merge_theta_ratio=SCREEN_THETA_RATIO)
-                 if coarse else config)
-        stage = perf_counter()
-        grouping = self.reference_atlas.pencil_groups(
-            pencils=pencils, receiver=receiver, look=look, polynomial=polynomial, config=merge, origin_ns=origin,
-            covariance_tolerance=pencils.get('_covariance_tolerance', covariance_tolerance(config.smoothing_factor)),
-            radial_only=coarse, radius_range=self.radius_range)
-        groups = grouping.groups
-        metadata = grouping.metadata
-        metadata['group_seconds'] = perf_counter() - stage
-        stage = perf_counter()
+        grouping_config = (replace(config, merge_tau_ns=CHARGE_ONLY_CLOCK_STEP_NS,
+                                   merge_theta_ratio=SCREEN_THETA_RATIO) if coarse else config)
         unit = self.optical_unit(tables) if unit is None else unit
+        timings = {}
+
+        # 1. the groups of the pencils seen from the OM
+        with timed(timings, 'group_seconds'):
+            grouping = self.reference_atlas.pencil_groups(
+                pencils=pencils, receiver=receiver, look=look, polynomial=polynomial, config=grouping_config,
+                origin_ns=origin, covariance_tolerance=pencils.get(
+                    '_covariance_tolerance', covariance_tolerance(config.smoothing_factor)),
+                radial_only=coarse, radius_range=self.radius_range)
+        metadata = grouping.metadata
+        metadata['group_seconds'] = timings['group_seconds']
+
+        # 2. the groups read from the tables of the optics
+        with timed(timings, 'lookup_seconds'):
+            response = self.read_tables(grouping.groups, edges=edges, tables=tables, unit=unit,
+                                        absolute_time_budget=absolute_time_budget, metadata=metadata)
+        metadata['lookup_seconds'] = timings['lookup_seconds']
+        return OMResponse(charge=response.charge, bins=response.bins, metadata=metadata)
+
+    def read_tables(self, groups: PencilGroups, *, edges: np.ndarray, tables: dict, unit: OpticalUnit,
+                    absolute_time_budget: float, metadata: dict):
+        """Step 2 of :meth:`evaluate`: the charge and bins of ``groups`` from the tables ``unit`` names.
+
+        The full spectrum reads the adaptive atlas with
+        :data:`COMMON_RELATIVE_TOLERANCE`, a stored band the band tables with the
+        absolute budget ``absolute_time_budget``, any other spectrum the glass
+        geometry. The numerics of the lookup are added to ``metadata``
+        (``full_spectrum``, ``partial_spectrum``, ``prepared_band``,
+        ``absolute_tail_bound``).
+
+        Returns
+        -------
+        The response of the tables: ``charge``, ``bins`` (per unit area).
+        """
         lookup = dict(radii=groups.radii, angles=groups.angles, clocks=groups.clocks, spreads=groups.spreads,
                       moments=groups.moments, time_edges_ns=edges)
         if unit.full_spectrum:
@@ -759,8 +837,7 @@ class FirstEntryPrompt:
         else:
             response = self.geometry.sum_groups(**lookup, surface=self.surface, tables=tables)
             metadata.update(partial_spectrum=True, absolute_tail_bound=response.tail_bound)
-        metadata['lookup_seconds'] = perf_counter() - stage
-        return OMResponse(charge=response.charge, bins=response.bins, metadata=metadata)
+        return response
 
 
 def first_entry_backend(kernel: TransportKernel) -> FirstEntryPrompt:
@@ -1077,11 +1154,9 @@ class GroupedOrder1:
 
     def prepare(self, pencils: dict, *, coarse: bool) -> None:
         """Add to ``pencils`` what the lookups read: the shape, and the shared geometry of the fine pass."""
-        from ._prompt_numba import pencil_shape
         if '_first_entry_shape' not in pencils:
             pencils['_first_entry_shape'] = pencil_shape(pencils['direction'], pencils['major'], pencils['pos_cov'])
         if self.reuse_geometry and not coarse:
-            from ._receiver_emission_geometry import share_pencil_geometry
             share_pencil_geometry(pencils)
 
     def screen(self, pencils: dict, targets: np.ndarray, timings: dict) -> list[OMOrder1]:
@@ -1092,17 +1167,38 @@ class GroupedOrder1:
         """
         self.prepare(pencils, coarse=True)
         oms = self.oms
-        start = perf_counter()
-        screened = self.backend.screen(pencils=pencils, positions=oms.positions_m, looks=oms.looks,
-                                       origins=oms.origins_ns, targets=targets, polynomial=oms.polynomial,
-                                       config=oms.config, tables=oms.tables)
+        batch_timing = {}
+        with timed(batch_timing, 'seconds'):
+            screened = self.backend.screen(pencils=pencils, positions=oms.positions_m, looks=oms.looks,
+                                           origins=oms.origins_ns, targets=targets, polynomial=oms.polynomial,
+                                           config=oms.config, tables=oms.tables)
         if screened is None:
             return self.evaluate_oms(pencils, targets, coarse=True)
-        timings['order1_screen_group_lookup_seconds'] = perf_counter() - start
+        timings['order1_screen_group_lookup_seconds'] = batch_timing['seconds']
         return [OMOrder1(index=int(index), charge=screened.charge[j] * oms.areas_m2[index], bins=np.empty(0),
                          metadata=dict(groups=int(screened.groups[j]), covariance_samples=int(screened.samples[j]),
                                        group_seconds=0., lookup_seconds=0., batched_screen=True))
                 for j, index in enumerate(targets)]
+
+    def screen_step(self, elements: SpectralLightElements, segments: Segments, targets: np.ndarray,
+                    totals: GroupedTotals) -> None:
+        """Step 1: compress the coarse pencils, screen the OMs ``targets`` and store them in ``totals``."""
+        with timed(totals.timings, 'order1_screen_compress_seconds'):
+            pencils = compress_screen(elements, segments, self.oms.config)
+        with timed(totals.timings, 'order1_screen_eval_seconds'):
+            totals.store_screen(self.screen(pencils, targets, totals.timings))
+
+    def fine_step(self, elements: SpectralLightElements, segments: Segments, targets: np.ndarray,
+                  totals: GroupedTotals) -> dict:
+        """Step 3: compress the fine pencils, compute the OMs ``targets`` with bins and store them in ``totals``.
+
+        Returns the fine pencils, which step 4 reuses for the OMs it adds.
+        """
+        with timed(totals.timings, 'order1_compress_seconds'):
+            pencils = fine_pencils(elements, segments, self.oms.config)
+        with timed(totals.timings, 'order1_eval_seconds'):
+            totals.store_fine(self.fine(pencils, targets))
+        return pencils
 
     def fine(self, pencils: dict, targets: np.ndarray) -> list[OMOrder1]:
         """Steps 3 and 4: the order 1 of the OMs ``targets`` with time bins, times the area."""
@@ -1111,14 +1207,14 @@ class GroupedOrder1:
 
     def check_pass(self, totals: GroupedTotals, pencils: dict, targets: np.ndarray) -> np.ndarray:
         """Step 4: the fine pass of the OMs ``targets`` that the check adds; returns their :math:`q_1`, pe."""
-        stage = perf_counter()
-        totals.store_fine(self.fine(pencils, targets))
-        totals.timings['order1_eval_seconds'] += perf_counter() - stage
+        pass_timing = {}
+        with timed(pass_timing, 'seconds'):
+            totals.store_fine(self.fine(pencils, targets))
+        totals.timings['order1_eval_seconds'] += pass_timing['seconds']
         return totals.charge_pe[targets]
 
     def evaluate_oms(self, pencils: dict, targets: np.ndarray, *, coarse: bool) -> list[OMOrder1]:
         """Order 1 of the OMs ``targets`` one by one, on threads when there are several."""
-        from .prompt import thread_count
 
         def one(index: int) -> OMOrder1:
             return self.evaluate_om(pencils, index, coarse=coarse)
@@ -1357,9 +1453,9 @@ def grouped_order1(kernel: TransportKernel, *, elements: SpectralLightElements, 
     >>> bool(0 < result.bins[0].sum() <= result.charge[0]), float(result.bins[1].sum())
     (True, 0.0)
     """
-    geometry = OMGeometry(positions_m=positions, looks=looks, areas_m2=areas, origins_ns=origins,
-                          edges_ns=edges, polynomial=polynomial, tables=tables, config=config)
-    run = GroupedOrder1(kernel, geometry, reuse_geometry=reuse_geometry, coarse_only=coarse_only)
+    oms = OMGeometry(positions_m=positions, looks=looks, areas_m2=areas, origins_ns=origins,
+                     edges_ns=edges, polynomial=polynomial, tables=tables, config=config)
+    run = GroupedOrder1(kernel, oms, reuse_geometry=reuse_geometry, coarse_only=coarse_only)
     totals = GroupedTotals.empty(len(positions), len(edges) - 1)
 
     base_pe = order0_charge + (0. if selection_extra_charge is None else np.asarray(selection_extra_charge, float))
@@ -1370,10 +1466,7 @@ def grouped_order1(kernel: TransportKernel, *, elements: SpectralLightElements, 
 
     # 1. screening
     if screen:
-        with timed(totals.timings, 'order1_screen_compress_seconds'):
-            pencils = compress_screen(elements, segments, config)
-        with timed(totals.timings, 'order1_screen_eval_seconds'):
-            totals.store_screen(run.screen(pencils, work, totals.timings))
+        run.screen_step(elements, segments, work, totals)
 
         # 2. selection: q_0 + q_e + m max(q~_1, 0) >= T
         if not coarse_only:
@@ -1383,10 +1476,7 @@ def grouped_order1(kernel: TransportKernel, *, elements: SpectralLightElements, 
 
     # 3. fine pass
     if not coarse_only and len(fine):
-        with timed(totals.timings, 'order1_compress_seconds'):
-            pencils = fine_pencils(elements, segments, config)
-        with timed(totals.timings, 'order1_eval_seconds'):
-            totals.store_fine(run.fine(pencils, fine))
+        pencils = run.fine_step(elements, segments, fine, totals)
 
         # 4. check of the screening
         if screen:

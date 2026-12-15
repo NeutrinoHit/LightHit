@@ -307,3 +307,21 @@ def test_prompt_never_touches_the_rte_tables(kernel,monkeypatch):
     assert response.charge_orders_pe[:,1].sum()>0
     cache=kernel.config.cache_directory
     assert not cache.exists() or not any(cache.iterdir())
+
+
+def test_screening_source_arguments_follow_the_signature_of_the_grouping_kernel(kernel):
+    from inspect import signature
+    from lighthit import _receiver_first_groups
+    from lighthit.prompt import PromptConfig
+    from lighthit.receiver_prompt import FirstEntryPrompt
+    backend = FirstEntryPrompt(kernel)
+    pencils = dict.fromkeys(['position', 'direction', 'w0', 'w2', 'time', 'major', 'var_major', 'var_minor',
+                             '_first_entry_shape'], np.zeros((1, 3)))
+    config = PromptConfig()
+    arguments = backend.screening_source_arguments(pencils, np.ones(4), config)
+    names = list(signature(_receiver_first_groups.pencil_groups.py_func).parameters)[3:]
+    assert len(arguments) == len(names)
+    by_name = dict(zip(names, arguments))
+    assert by_name['clock_step'] == 1e300 and by_name['radial_only'] is True and by_name['selected'] is None
+    assert by_name['theta_min'] == float(config.merge_theta_min) and by_name['r_max'] == backend.radius_range[1]
+    assert by_name['covariance_tolerance'] == 1 / float(config.smoothing_factor) ** 2
