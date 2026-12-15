@@ -28,3 +28,30 @@ def test_cone_point_at_the_threshold_speed_is_refused():
 def test_spectral_order_is_the_one_of_the_order1_atlas():
     from build_track_first_atlas import NUMERICS
     assert builder.SPECTRAL_ORDER == NUMERICS.spectral_order
+
+
+def test_docstring_examples_of_the_builder():
+    import doctest
+    result = doctest.testmod(builder, optionflags=doctest.NORMALIZE_WHITESPACE)
+    assert result.attempted >= 6
+    assert result.failed == 0
+
+
+def test_cuts_at_the_cone_are_shifted_and_absolute_cuts_are_not():
+    assert builder.cut_interval('edge', root=2.0) == (1.0, 2.03)
+    assert builder.cut_interval('back', root=2.0) == (-6.0, -2.0)
+
+
+def test_bins_error_is_zero_for_equal_bins_and_finite_for_empty_reference():
+    bins = np.array([[1.0, 2.0]])
+    assert builder.bins_relative_l1(bins, bins).tolist() == [0.0]
+    assert np.isfinite(builder.bins_relative_l1(bins, np.zeros((1, 2)))).all()
+
+
+def test_select_candidate_takes_the_last_rank_when_none_passes():
+    def check(error):
+        return builder.RankCheck(rank=0, nodes=0, max_relative_charge_error=error, p95_relative_charge_error=0.,
+                                 max_absolute_charge_error=0., worst_state=None, metadata={})
+    assert builder.select_candidate([check(1.0), check(0.5)]) == 1
+    assert builder.select_candidate([check(1.0), check(builder.CHARGE_TOLERANCE)]) == 1
+    assert builder.select_candidate([check(builder.CHARGE_TOLERANCE), check(0.0)]) == 0

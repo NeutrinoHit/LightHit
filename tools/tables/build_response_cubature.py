@@ -10,8 +10,9 @@ Reduce the number of wavelength evaluations needed for first-scattering
 charge. The order-1 charge of a piece of track sums the transport over the
 nodes of the primary wavelength rule (``lighthit.muon.response_cubature``,
 "Why"); charge is the target of the fit because the wavelength loop is the
-bottleneck of the order-1 route (the measured share is not recorded in the
-repository; see the table builders README for reference-machine timings). The
+bottleneck of the order-1 route (the share of the loop in the route time is
+not measured in this repository; ``tools/tables/README.md``, section
+"Reference-machine build times", lists the timings that are open). The
 responses of all pieces, radii and speeds are smooth in the wavelength, so a
 rule with fewer nodes and positive weights integrates them as well. This
 script computes the training responses, fits rules of several ranks and
@@ -34,10 +35,10 @@ symbol                         code                            unit
 :math:`u`                      position of the emitter         m
                                before the OM along the
                                track
-:math:`a,\ b`                  ``cut_interval``: bounds of     1
-                               a segment in :math:`u/\rho`;
+:math:`x_{\rm near},`          ``cut_interval``: bounds of     1
+:math:`x_{\rm far}`            a segment in :math:`u/\rho`;
                                the segment is
-                               :math:`[a\rho, b\rho]`
+                               :math:`[x_{\rm near}\rho,\ x_{\rm far}\rho]`
 :math:`\ell`                   ``length_m``                    m
 :math:`C_0,\ C_2`              ``coefficient0``,               m, m
                                ``coefficient2``
@@ -51,10 +52,10 @@ symbol                         code                            unit
                                the charge with the
                                reference rule
 :math:`f_{ib}`                 ``features``                    1/nm
-:math:`x_b`                    ``model.quadrature.weight_nm``  nm
+:math:`v_b`                    ``model.quadrature.weight_nm``  nm
                                weights of the fitted rule
 :math:`\epsilon`               ``relative_error``              1
-:math:`b_m`                    ``bins``: charge in time        pe
+:math:`q_m`                    ``bins``: charge in time        pe
                                bin :math:`m`
 =============================  ==============================  =========
 
@@ -86,11 +87,11 @@ Method
    weights to response modes: the modes :math:`\phi_{kb}` are the weighted
    proper orthogonal decomposition (POD) of :math:`f` (the weighting is
    defined in ``lighthit.muon.response_cubature``, "Method"). On the
-   selected nodes :math:`B'` it finds :math:`x_b \ge 0` with
+   selected nodes :math:`B'` it finds :math:`v_b \ge 0` with
 
    .. math::
-       \sum_{b \in B'} x_b = \sum_b w_b, \qquad
-       \sum_{b \in B'} x_b\,\phi_{kb} = \sum_b w_b\,\phi_{kb},
+       \sum_{b \in B'} v_b = \sum_b w_b, \qquad
+       \sum_{b \in B'} v_b\,\phi_{kb} = \sum_b w_b\,\phi_{kb},
        \quad k = 1, \dots, K,
 
    so the fitted rule integrates the constant and the first :math:`K` modes
@@ -110,8 +111,8 @@ Method
    evaluated with the full wavelength rule and the candidate:
 
    .. math::
-       \epsilon_{\rm bins} = \frac{\sum_m |b_{{\rm rule},m} - b_{{\rm ref},m}|}
-                                  {\sum_m |b_{{\rm ref},m}|} .
+       \epsilon_{\rm bins} = \frac{\sum_m |q_{{\rm rule},m} - q_{{\rm ref},m}|}
+                                  {\sum_m |q_{{\rm ref},m}|} .
 
 6. **Report** (:func:`write_report`): ``report.json`` with the states, the
    summaries of the ranks and the waveform checks.
@@ -120,7 +121,11 @@ The script needs one Numba thread: the CPU and wall times that it records for
 every snapshot and for both rules are then times of the same single-threaded
 work.
 
-See the table builders README for reference-machine timings.
+Timings of the builders on a reference machine are open:
+``tools/tables/README.md``, section "Reference-machine build times".
+The numerical choices without a derived origin (looks, segment bounds,
+ranks, charge tolerance, time bins, training and held-out grids) are listed
+in the same file, section "Open numerical choices".
 """
 import argparse
 import json
@@ -148,7 +153,11 @@ from lighthit.receiver import SphereSurface
 #: snapshots: one in the plane transverse to the track, one off every
 #: symmetry axis, one along the track. Choices of the build; their
 #: justification is open (README, "Open numerical choices").
-TRAIN_LOOKS = np.array([[-.68, np.sqrt(1 - .68**2), 0.], [.23, .61, np.sqrt(1 - .23**2 - .61**2)], [0., 0., 1.]])
+TRAIN_LOOKS = np.array([
+    [-.68, np.sqrt(1 - .68**2), 0.],                # transverse to the track
+    [.23, .61, np.sqrt(1 - .23**2 - .61**2)],       # off every symmetry axis
+    [0., 0., 1.],                                   # along the track
+])
 
 #: Unit looks of the held-out states and of the waveform checks; none of
 #: them is a training look. :math:`(0.8, 0, 0.6)` and
@@ -161,7 +170,7 @@ TEST_LOOKS = np.array([[.8, 0., .6], [-.3, .4, np.sqrt(.75)], [0., 0., -1.]])
 #: choice of the build; its origin is open.
 CONE_REFERENCE_WAVELENGTH_NM = 480.
 
-#: The four segments :math:`[a, b]` of a state, in :math:`x = u/\rho`.
+#: The four segments :math:`[x_{\rm near}, x_{\rm far}]` of a state, in :math:`x = u/\rho`.
 #: ``'wide'`` and ``'back'`` are absolute; ``'root'`` and ``'edge'`` are
 #: offsets from the cone point :math:`x_c`:
 #:
@@ -170,6 +179,9 @@ CONE_REFERENCE_WAVELENGTH_NM = 480.
 #: * ``edge``: a segment that ends just after the cone point;
 #: * ``back``: a segment the particle has left behind the OM (:math:`u < 0`):
 #:   no unscattered cone light reaches the OM from it.
+#:
+#: ``'root'`` is called ``root`` here and in the cache files of the
+#: snapshots; it is the segment across the cone point :math:`x_c`.
 #:
 #: The bounds are choices of the build; their justification is open (README,
 #: "Open numerical choices").
@@ -369,18 +381,36 @@ def cone_root(kernel: TransportKernel, beta: float) -> float:
     return cone_point(beta, reference_phase_index(kernel))
 
 
-def cut_interval(cut: str, root: float) -> tuple:
-    r"""The segment :math:`[a, b]` of a cut in :math:`x = u/\rho`, placed at the cone point ``root``.
+def cut_interval(cut: str, root: float) -> tuple[float, float]:
+    r"""The segment :math:`[x_{\rm near}, x_{\rm far}]` of a cut in :math:`x = u/\rho`.
+
+    The absolute cuts ``wide`` and ``back`` are returned as listed in
+    :data:`SEGMENT_CUTS`; the cuts of :data:`CUTS_AT_CONE` are shifted by the
+    cone point :math:`x_c`, which this function takes as ``root``.
+
+    Parameters
+    ----------
+    cut : str
+        Name of :data:`SEGMENT_CUTS`.
+    root : float
+        The cone point :math:`x_c` (:func:`cone_point`), dimensionless.
+
+    Returns
+    -------
+    tuple of float
+        :math:`(x_{\rm near}, x_{\rm far})` in units of :math:`\rho`; the
+        segment is the part of the track :math:`u \in
+        [x_{\rm near}\rho,\ x_{\rm far}\rho]` before the OM.
 
     Examples
     --------
     >>> cut_interval('wide', root=1.0), cut_interval('root', root=1.0)
     ((-1.0, 4.0), (0.6, 1.5))
     """
-    a, b = SEGMENT_CUTS[cut]
+    x_near, x_far = SEGMENT_CUTS[cut]
     if cut in CUTS_AT_CONE:
-        return (root + a, root + b)
-    return (a, b)
+        return (root + x_near, root + x_far)
+    return (x_near, x_far)
 
 
 def uniform_segment(u_far_m: float, length_m: float, beta: float, *, start_ns: float,
@@ -431,10 +461,11 @@ def uniform_segment(u_far_m: float, length_m: float, beta: float, *, start_ns: f
 def source_for(kernel: TransportKernel, rho_m: float, beta: float, cut: str) -> SpectralLightElements:
     r"""The uniform segment of a state: cut ``cut`` at radius ``rho_m`` and speed ``beta`` (step 1).
 
-    The segment is :math:`u \in [a\rho, b\rho]` with :math:`[a, b]` of
-    :func:`cut_interval`. The emitter at :math:`u` emits at
-    :math:`-u/(\beta c)`, so the element emits from
-    :math:`-b\rho/(\beta c)` to :math:`-a\rho/(\beta c)`.
+    The segment is :math:`u \in [x_{\rm near}\rho,\ x_{\rm far}\rho]` with
+    :math:`[x_{\rm near}, x_{\rm far}]` of :func:`cut_interval`. The emitter
+    at :math:`u` emits at :math:`-u/(\beta c)`, so the element emits from
+    :math:`-x_{\rm far}\rho/(\beta c)` to
+    :math:`-x_{\rm near}\rho/(\beta c)`.
 
     Parameters
     ----------
@@ -452,11 +483,11 @@ def source_for(kernel: TransportKernel, rho_m: float, beta: float, cut: str) -> 
     lighthit.SpectralLightElements
     """
     x_c = cone_root(kernel, beta)
-    a, b = cut_interval(cut, root=x_c)
-    u_near_m = a * rho_m
-    u_far_m = b * rho_m
+    x_near, x_far = cut_interval(cut, root=x_c)
+    u_near_m = x_near * rho_m
+    u_far_m = x_far * rho_m
     return uniform_segment(
-        u_far_m, u_far_m - u_near_m, beta,
+        u_far_m, length_m=u_far_m - u_near_m, beta=beta,
         start_ns=-u_far_m / (beta * C_VACUUM_M_PER_NS), end_ns=-u_near_m / (beta * C_VACUUM_M_PER_NS))
 
 
@@ -516,7 +547,7 @@ def spectral_response(kernel: TransportKernel, reference: WavelengthQuadrature, 
         1 nm).
     """
     local = scenario_kernel(kernel, state.rho_m, looks)
-    source = source_for(kernel, state.rho_m, state.beta, state.cut)
+    source = source_for(kernel, rho_m=state.rho_m, beta=state.beta, cut=state.cut)
     response = np.zeros((len(looks), len(reference.wavelength_nm)))
     for node, wavelength_nm in enumerate(reference.wavelength_nm):
         local.wavelength = WavelengthQuadrature(np.array([wavelength_nm]), np.array([1.]))
@@ -579,7 +610,7 @@ def snapshots(kernel: TransportKernel, reference: WavelengthQuadrature, states: 
         response = load_snapshot(path, state)
         if response is None:
             wall_start, cpu_start = perf_counter(), process_time()
-            response = spectral_response(kernel, reference, state, looks)
+            response = spectral_response(kernel, reference=reference, state=state, looks=looks)
             store_snapshot(path, state, response)
             report_line('SNAPSHOT', json.dumps(dict(
                 index=index, total=len(states), **asdict(state),
@@ -604,6 +635,7 @@ def normalised_features(training: np.ndarray, reference: WavelengthQuadrature) -
     Returns
     -------
     (S N, B) array
+        :math:`f_{ib}`: the rows of all states and looks, 1/nm.
 
     Raises
     ------
@@ -743,9 +775,24 @@ def save_rule(model: ResponseCubature, reference: WavelengthQuadrature, path: Pa
           reference_wavelength_nm=reference.wavelength_nm, reference_weight_nm=reference.weight_nm)
 
 
+@dataclass(frozen=True)
+class FittedRank:
+    """The rule of one rank and its held-out check (steps 3 and 4).
+
+    Attributes
+    ----------
+    model : ResponseCubature
+        The fitted rule.
+    check : RankCheck
+        Its errors on the held-out states.
+    """
+    model: ResponseCubature
+    check: RankCheck
+
+
 def fit_rank(rank: int, *, kernel: TransportKernel, reference: WavelengthQuadrature, features: np.ndarray,
              holdout: np.ndarray, holdout_states: list[SegmentState], optical_contract: dict, fingerprint: str,
-             output: Path) -> tuple[ResponseCubature, RankCheck]:
+             output: Path) -> FittedRank:
     """Fit the rule of one rank, check it on the held-out charges and save it (steps 3 and 4).
 
     Parameters
@@ -769,15 +816,14 @@ def fit_rank(rank: int, *, kernel: TransportKernel, reference: WavelengthQuadrat
 
     Returns
     -------
-    model : ResponseCubature
-    check : RankCheck
+    FittedRank
     """
     model = fit_rule(rank, kernel=kernel, reference=reference, features=features,
                      optical_contract=optical_contract, fingerprint=fingerprint)
     check = holdout_check(model, reference=reference, holdout=holdout, holdout_states=holdout_states,
                           rank=rank)
     save_rule(model, reference, output / f'basis-rank{rank}.npz')
-    return model, check
+    return FittedRank(model=model, check=check)
 
 
 def select_candidate(checks: list[RankCheck]) -> int:
@@ -831,6 +877,12 @@ def timed_order1(local: TransportKernel, source: SpectralLightElements,
         The segment of the state.
     quadrature : WavelengthQuadrature
         The wavelength rule to use.
+
+    Returns
+    -------
+    TimedOrder1
+        ``charge`` (N,) in pe, ``bins`` (N, M) in pe, ``cpu_s`` and
+        ``wall_s`` in s.
     """
     local.wavelength = quadrature
     cpu_start = process_time()
@@ -848,7 +900,7 @@ class WaveformCheck:
     Attributes
     ----------
     rho_m, beta, cut
-        The state.
+        The state (the fields of :class:`SegmentState`).
     charge_relative : list of float
         :math:`\\epsilon` of the all-time charge per look.
     bins_relative_l1 : list of float
@@ -867,16 +919,57 @@ class WaveformCheck:
     candidate_wall_s: float
 
 
-def waveform_check(kernel: TransportKernel, *, reference: WavelengthQuadrature, candidate: ResponseCubature,
-                   rho_m: float, beta: float, cut: str, output: Path) -> WaveformCheck:
-    r"""Compare the time bins of the candidate rule with the reference rule for one state (step 5).
+def waveform_kernel(kernel: TransportKernel, rho_m: float) -> TransportKernel:
+    """The kernel of :func:`scenario_kernel` with the looks ``TEST_LOOKS`` and the time bins of the check."""
+    local = scenario_kernel(kernel, rho_m, TEST_LOOKS)
+    local.config = replace(local.config,
+                           relative_time_edges_ns=np.arange(*WAVEFORM_EDGES_NS) + WAVEFORM_OFFSET_NS)
+    return local
+
+
+def bins_relative_l1(candidate_bins: np.ndarray, reference_bins: np.ndarray) -> np.ndarray:
+    r"""Relative L1 error of the time bins per look.
 
     .. math::
-        \epsilon_{\rm bins} = \frac{\sum_m |b_{{\rm rule},m} - b_{{\rm ref},m}|}
-                                   {\sum_m |b_{{\rm ref},m}|}
+        \epsilon_{\rm bins} = \frac{\sum_m |q_{{\rm rule},m} - q_{{\rm ref},m}|}
+                                   {\max(\sum_m |q_{{\rm ref},m}|,\ \text{ZERO\_GUARD})}
 
-    per look, with the looks ``TEST_LOOKS``. The charges and bins of both
-    rules are saved in ``wave-<rho_m>-<beta>-<cut>.npz``.
+    Parameters
+    ----------
+    candidate_bins, reference_bins : (N, M) array
+        Charge of the rule and of the reference rule in M bins for N
+        looks, pe.
+
+    Returns
+    -------
+    (N,) array
+        :math:`\epsilon_{\rm bins}` per look.
+
+    Examples
+    --------
+    One look with bins (1, 3) for the reference and (1.5, 2.5) for the
+    rule: :math:`(0.5 + 0.5)/4 = 0.25`.
+
+    >>> bins_relative_l1(np.array([[1.5, 2.5]]), np.array([[1.0, 3.0]])).tolist()
+    [0.25]
+    """
+    return abs(candidate_bins - reference_bins).sum(1) / np.maximum(abs(reference_bins).sum(1), ZERO_GUARD)
+
+
+def save_waveform(path: Path, *, reference: TimedOrder1, candidate: TimedOrder1) -> None:
+    """Write the charges and the bins of both rules to ``path``."""
+    savez(path, reference_charge=reference.charge, candidate_charge=candidate.charge,
+          reference_bins=reference.bins, candidate_bins=candidate.bins)
+
+
+def waveform_check(kernel: TransportKernel, *, reference: WavelengthQuadrature, candidate: ResponseCubature,
+                   state: SegmentState, output: Path) -> WaveformCheck:
+    r"""Compare the time bins of the candidate rule with the reference rule for one state (step 5).
+
+    The charge error :math:`\epsilon` (:func:`relative_error`) and the bin
+    error :math:`\epsilon_{\rm bins}` (:func:`bins_relative_l1`) per look,
+    with the looks ``TEST_LOOKS``. The charges and bins of both rules are
+    saved in ``wave-<rho_m>-<beta>-<cut>.npz``.
 
     Parameters
     ----------
@@ -886,8 +979,8 @@ def waveform_check(kernel: TransportKernel, *, reference: WavelengthQuadrature, 
         Reference rule.
     candidate : ResponseCubature
         The rule to check.
-    rho_m, beta, cut
-        The state: radius in m, speed, name of :data:`SEGMENT_CUTS`.
+    state : SegmentState
+        Radius, speed and cut.
     output : Path
         Directory of the archive.
 
@@ -895,18 +988,14 @@ def waveform_check(kernel: TransportKernel, *, reference: WavelengthQuadrature, 
     -------
     WaveformCheck
     """
-    local = scenario_kernel(kernel, rho_m, TEST_LOOKS)
-    source = source_for(kernel, rho_m, beta, cut)
-    local.config = replace(local.config,
-                           relative_time_edges_ns=np.arange(*WAVEFORM_EDGES_NS) + WAVEFORM_OFFSET_NS)
+    local = waveform_kernel(kernel, state.rho_m)
+    source = source_for(kernel, rho_m=state.rho_m, beta=state.beta, cut=state.cut)
     full = timed_order1(local, source, reference)
     fitted = timed_order1(local, source, candidate.quadrature)
-    bins_relative_l1 = abs(fitted.bins - full.bins).sum(1) / np.maximum(abs(full.bins).sum(1), ZERO_GUARD)
-    savez(output / f'wave-{rho_m}-{beta}-{cut}.npz', reference_charge=full.charge, candidate_charge=fitted.charge,
-          reference_bins=full.bins, candidate_bins=fitted.bins)
+    save_waveform(output / f'wave-{state.rho_m}-{state.beta}-{state.cut}.npz', reference=full, candidate=fitted)
     return WaveformCheck(
-        rho_m=rho_m, beta=beta, cut=cut, charge_relative=relative_error(fitted.charge, full.charge).tolist(),
-        bins_relative_l1=bins_relative_l1.tolist(),
+        **asdict(state), charge_relative=relative_error(fitted.charge, full.charge).tolist(),
+        bins_relative_l1=bins_relative_l1(fitted.bins, full.bins).tolist(),
         reference_cpu_s=full.cpu_s, candidate_cpu_s=fitted.cpu_s,
         reference_wall_s=full.wall_s, candidate_wall_s=fitted.wall_s)
 
@@ -914,7 +1003,7 @@ def waveform_check(kernel: TransportKernel, *, reference: WavelengthQuadrature, 
 def compile_kernels(kernel: TransportKernel) -> None:
     """Run one order-1 charge before the timed snapshots, so their times exclude compilation."""
     first_scattering_charge_only(scenario_kernel(kernel, COMPILE_RHO_M, TRAIN_LOOKS[:1]),
-                                 source_for(kernel, COMPILE_RHO_M, 1., 'root'))
+                                 source_for(kernel, rho_m=COMPILE_RHO_M, beta=1., cut='root'))
 
 
 def write_report(output: Path, *, fingerprint: str, reference: WavelengthQuadrature,
@@ -955,6 +1044,32 @@ def parse_arguments() -> argparse.Namespace:
     return args
 
 
+def fit_all_ranks(*, kernel: TransportKernel, reference: WavelengthQuadrature, features: np.ndarray,
+                  holdout: np.ndarray, holdout_states: list[SegmentState], optical_contract: dict,
+                  fingerprint: str, output: Path) -> list[FittedRank]:
+    """The rule and the held-out check of every rank of ``RANKS``, logged one line per rank (steps 3 and 4)."""
+    fitted = []
+    for rank in RANKS:
+        item = fit_rank(
+            rank, kernel=kernel, reference=reference, features=features, holdout=holdout,
+            holdout_states=holdout_states, optical_contract=optical_contract, fingerprint=fingerprint,
+            output=output)
+        fitted.append(item)
+        report_line('BASIS', json.dumps(asdict(item.check)))
+    return fitted
+
+
+def waveform_checks(kernel: TransportKernel, *, reference: WavelengthQuadrature, candidate: ResponseCubature,
+                    output: Path) -> list[WaveformCheck]:
+    """The time-bin check of the candidate for every state of ``WAVEFORM_STATES``, logged (step 5)."""
+    checks = []
+    for state in WAVEFORM_STATES:
+        item = waveform_check(kernel, reference=reference, candidate=candidate, state=state, output=output)
+        checks.append(item)
+        report_line('WAVEFORM', json.dumps(asdict(item)))
+    return checks
+
+
 def main() -> None:
     """Fit and check the wavelength rules (steps 0 to 6 of the module docstring)."""
     args = parse_arguments()
@@ -967,33 +1082,27 @@ def main() -> None:
     # 1. snapshots of the training and of the held-out states
     training_states = TRAIN_GRID.states()
     holdout_states = HOLDOUT_GRID.states()
-    training = snapshots(kernel, reference, training_states, TRAIN_LOOKS, args.output / 'train')
-    holdout = snapshots(kernel, reference, holdout_states, TEST_LOOKS, args.output / 'holdout')
+    training = snapshots(kernel, reference=reference, states=training_states, looks=TRAIN_LOOKS,
+                         directory=args.output / 'train')
+    holdout = snapshots(kernel, reference=reference, states=holdout_states, looks=TEST_LOOKS,
+                        directory=args.output / 'holdout')
     # 2. spectra at unit charge
     features = normalised_features(training, reference)
-    # 3-4. one rule per rank, checked on the held-out charges; the candidate
-    models = []
-    checks = []
-    for rank in RANKS:
-        model, check = fit_rank(
-            rank, kernel=kernel, reference=reference, features=features, holdout=holdout,
-            holdout_states=holdout_states, optical_contract=optical_contract, fingerprint=fingerprint,
-            output=args.output)
-        models.append(model)
-        checks.append(check)
-        report_line('BASIS', json.dumps(asdict(check)))
+    # 3. one rule per rank, with its check on the held-out charges (step 4)
+    fitted = fit_all_ranks(
+        kernel=kernel, reference=reference, features=features, holdout=holdout,
+        holdout_states=holdout_states, optical_contract=optical_contract, fingerprint=fingerprint,
+        output=args.output)
+    checks = [item.check for item in fitted]
+    # 4. the candidate
     selected = select_candidate(checks)
     # 5. time bins with the candidate
-    waveform_checks = []
-    for state in WAVEFORM_STATES:
-        item = waveform_check(kernel, reference=reference, candidate=models[selected], rho_m=state.rho_m,
-                              beta=state.beta, cut=state.cut, output=args.output)
-        waveform_checks.append(item)
-        report_line('WAVEFORM', json.dumps(asdict(item)))
+    waveforms = waveform_checks(kernel, reference=reference, candidate=fitted[selected].model,
+                                output=args.output)
     # 6. report
     write_report(args.output, fingerprint=fingerprint, reference=reference, training_states=training_states,
                  holdout_states=holdout_states, checks=checks, selected=selected,
-                 waveform_checks=waveform_checks)
+                 waveform_checks=waveforms)
 
 
 if __name__ == '__main__':
