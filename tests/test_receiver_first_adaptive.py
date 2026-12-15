@@ -85,7 +85,7 @@ def test_group_inputs_are_checked():
         checked_groups(**bad_moments)
     with pytest.raises(ValueError, match='finite group geometry'):
         checked_groups(**dict(good, spreads=np.array([0.0, -1.0])))
-    with pytest.raises(ValueError, match='finite group geometry'):
+    with pytest.raises(ValueError, match=r'pencil angles must lie in \[0, pi\]'):
         checked_groups(**dict(good, angles=np.array([0.0, 4.0])))
     assert len(checked_groups(**dict(good, angles=np.array([0.0, 4.0])), angle_range=False)) == 2
 

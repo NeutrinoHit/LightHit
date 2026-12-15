@@ -1367,8 +1367,9 @@ def _first_row_times(pairs, atlas, light, *, direct_order1, pieces):
             # floating-point sum of the golden outputs does not change.
             shift += (reference[rows] - base) * (selected.low_m + selected.high_m) / 2
             charge, profiles[rows], accepted[rows] = atlas.time.query_many(
-                rho=selected.rho_m, orientation=selected.normal, lo=selected.low_m, hi=selected.high_m,
-                edges=light.edges_ns, shift=shift, beta=selected.beta, coefficient0_per_m=selected.density)
+                rho_m=selected.rho_m, orientation=selected.normal, u_low_m=selected.low_m,
+                u_high_m=selected.high_m, tau_edges_ns=light.edges_ns, shift_ns=shift, beta=selected.beta,
+                coefficient0_per_m=selected.density)
             done = accepted[rows]
             previous = _first_charge(atlas.first, selected.take(done))
             np.add.at(light.charge[:, 1], selected.om[done], charge[done] - previous)

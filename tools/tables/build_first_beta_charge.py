@@ -606,7 +606,7 @@ def compile_kernels(inputs: BuildInputs, looks: np.ndarray) -> None:
     """Run one order-1 charge before the timed rows, so their times exclude compilation."""
     local = scenario_kernel(inputs.kernel, COMPILE_RHO_M, looks)
     local.wavelength = inputs.cubature.quadrature
-    source = source_for(inputs.kernel, rho=COMPILE_RHO_M, beta=1., cut='root')
+    source = source_for(inputs.kernel, rho_m=COMPILE_RHO_M, beta=1., cut='root')
     first_scattering_charge_only(local, source)
 
 

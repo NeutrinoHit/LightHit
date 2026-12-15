@@ -288,7 +288,7 @@ def plan_bounds(call: SkipCall, plan: SkipPlan, packet_row: int, *, pools: list[
         if first_unit.fused:
             pooled = replace(pooled, cone_model='frozen', reference_phase_index=float(first_unit.cone_index))
         per_band = packet_first_bounds(pooled, receivers_m=receivers.positions_m[targets],
-                                       areas=receivers.areas_m2[targets], tables=spectrum.tables,
+                                       areas_m2=receivers.areas_m2[targets], tables=spectrum.tables,
                                        constants=constants, receiver_radius_m=receiver_radius_m)
         for unit_index in pool.unit_indices:
             plan.bounds[unit_index, packet_row, targets] = per_band[units[unit_index].bands].sum(0)
