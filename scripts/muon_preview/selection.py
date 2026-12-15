@@ -187,7 +187,7 @@ def measure(name: str, inputs: Path) -> dict:
                 kernel_names=np.array([name for _, name, _, _ in KERNELS]),
                 kernel_units=np.array([unit for _, _, unit, _ in KERNELS]),
                 kernel_totals=np.array([clock.totals[name] for _, name, _, _ in KERNELS]),
-                fine_seconds=np.array([entry["fine_seconds"] for entry in audit["rounds"]]))
+                fine_seconds=np.array([entry["solve_seconds"] for entry in audit["rounds"]]))
 
 
 def summary(record: dict) -> str:

@@ -206,5 +206,8 @@ checked against the complex-field route `lighthit.basis_response.response_per_ba
   screen defaults (`AdaptiveScreenConfig`) were chosen by hand and were not
   tuned by a recorded measurement; the selection with them is measured on
   the golden muons (table above). `BLIND_FRACTION` does not change the
-  selection: below `REACH_FRACTION / maximum_margin` of the threshold (1/1024
-  for the defaults) the margin bound already forces every OM.
+  blind test of an informative OM with solved scattered charge above
+  `REACH_FRACTION` $T$: below `REACH_FRACTION / maximum_margin` of the
+  threshold (1/1024 for the defaults) the margin bound already forces every
+  OM. For an informative OM with less solved scattered charge it decides
+  whether the OM enters the ratio.
