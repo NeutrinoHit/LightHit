@@ -131,6 +131,26 @@ def _headings_to_rubrics(app, what, name, obj, options, lines):
         i += 1
 
 
+#: Words that belong to the history or the making of the code, not to the book.
+BOOK_BANNED = re.compile(
+    r"\b(?:19|20)\d\d-\d\d-\d\d\b|\bgolden\b|\brewrit|\breview|\bformer(?:ly)?\b"
+    r"|\bwas (?:removed|replaced|deleted)\b|\bdefault since\b|experiments/"
+    r"|known-issues|route-speed|usage-map|code-style|(?-i:\bDN\b)",
+    re.IGNORECASE)
+
+
+def _check_book_words(app, docname, source):
+    """Warn on dates, process words and internal page names in ``docs/book/``."""
+    if not docname.startswith("docs/book/"):
+        return
+    from sphinx.util import logging
+    log = logging.getLogger(__name__)
+    for number, line in enumerate(source[0].splitlines(), start=1):
+        for match in BOOK_BANNED.finditer(line):
+            log.warning("book: %r does not belong in a chapter", match.group(),
+                        location=(docname, number))
+
+
 def _write_root_redirect(app, exception):
     """Write ``index.html`` at the top of the output, leading to the contents."""
     if exception is None and app.builder.format == "html":
@@ -142,5 +162,6 @@ def _write_root_redirect(app, exception):
 
 def setup(app):
     app.connect("build-finished", _write_root_redirect)
+    app.connect("source-read", _check_book_words)
     app.connect("builder-inited", _write_api_pages)
     app.connect("autodoc-process-docstring", _headings_to_rubrics, priority=600)

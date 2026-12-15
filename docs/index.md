@@ -7,6 +7,14 @@ the description of every method, the notebooks that show each step, and one
 page per module written from its docstrings.
 
 ```{toctree}
+:caption: Book
+:maxdepth: 2
+:glob:
+
+book/*
+```
+
+```{toctree}
 :caption: User guide
 :maxdepth: 1
 
