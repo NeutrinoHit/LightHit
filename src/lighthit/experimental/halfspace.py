@@ -17,17 +17,34 @@ Spatial transform: integral exp(-i q.rho) I d rho. Temporal inverse:
 exp(-i omega t). No depth truncation or depth mesh is used. Only decaying
 homogeneous modes are retained; the driven solution is integrated exactly
 in depth. The scattering phase is the explicitly configured finite HG
-Legendre expansion. Angular and transverse inversion convergence remain
-independent accuracy requirements.
+Legendre expansion. The angular error is set by ``polar_nodes``,
+``azimuth_nodes`` and ``phase_degree``; the inversion error is set by
+``q_max_per_m`` and ``q_nodes``. Each is checked independently, see the
+convergence section of ``docs/halfspace.md``.
 
 Notation
 --------
-* :math:`q, \omega` (``q_per_m, omega_per_ns``) are transverse wavevector
-  in rad/m and temporal angular frequency in rad/ns.
-* :math:`\mu, z` (``mu, depths_m``) are the signed inward cosine and depth in m.
-* :math:`W` (``weight``) is the angular quadrature weight.
-* :math:`\lambda, r` (``lam, rate``) are modal and beam inverse depths in 1/m.
-* :math:`U` is scattered radiance times :math:`\sqrt W`.
+=====================  ==========================  ==========================================
+Symbol                 Code                        Meaning
+=====================  ==========================  ==========================================
+:math:`q`              ``q_per_m``                 transverse wavevector, rad/m
+:math:`\omega`         ``omega_per_ns``            temporal angular frequency, rad/ns
+:math:`v`              ``medium.speed_m_per_ns``   group speed, m/ns
+:math:`\mu_t`          ``extinction_per_m``        extinction coefficient, 1/m
+:math:`\mu`            ``mu``                      signed inward cosine of each direction
+:math:`z`              ``depths_m``                depth, m
+:math:`W`              ``weight``                  angular quadrature weight
+:math:`S`              ``scatter``                 weighted scattering matrix, 1/m
+:math:`R`              ``reflection``              Fresnel reflectance of each downward cosine
+:math:`U`              ``sqrt_weight * radiance``  scattered radiance times :math:`\sqrt W`
+:math:`U_+, U_-`       ``U[:half], U[half:]``      inward (:math:`\mu>0`) and outward halves
+:math:`V`              ``stable, unstable``        eigenvectors, decaying modes first
+:math:`\lambda`        ``lam``                     modal inverse depth, 1/m
+:math:`r`              ``rate``                    beam inverse depth, 1/m
+:math:`F`              ``forcing``                 collision source of the beam
+:math:`f`              ``forcing_stable/_unstable``  modal coordinates of :math:`F/\mu`
+:math:`c`              ``stable_amplitudes``       homogeneous amplitudes of the decaying modes
+=====================  ==========================  ==========================================
 
 Method
 ------
@@ -38,11 +55,12 @@ Method
    with :math:`A=\operatorname{diag}(\mu_t-i\omega/v+i\Omega_\perp\cdot q)-S`
    and :math:`S` the weighted scattering matrix. Sort decaying modes first.
 3. Project the exponential forcing :math:`F` onto the modal coordinates
-   :math:`g=V^{-1}(F/\mu)`. A stable mode uses the difference of exponentials.
-   An unstable mode keeps just the driven coefficient :math:`g/(\lambda-r)`.
+   :math:`f=V^{-1}(F/\mu)`. A stable mode uses the difference of exponentials,
+   :math:`f\,(e^{-rz}-e^{-\lambda z})/(\lambda-r)`. An unstable mode keeps
+   just the driven coefficient :math:`f/(\lambda-r)`.
 4. At the surface, impose :math:`U_+=R U_-` on the scattered field to find
-   stable homogeneous amplitudes. Reconstruct the field, or integrate along
-   an upward ray and collect its transmitted flux.
+   the stable homogeneous amplitudes :math:`c`. Reconstruct the field, or
+   integrate along an upward ray and collect its transmitted flux.
 
 The quadrature and Fourier inversions, including both angular representations,
 are described in ``docs/halfspace.md``.
@@ -62,6 +80,25 @@ from scipy.special import eval_legendre, j0, jv, roots_legendre
 from ..medium import Medium
 from ..readout import inverse_bins
 from .halfspace_boundary import HalfSpaceBoundary
+
+#: Largest accepted eigenpair residual
+#: ``|A V - diag(mu) V lambda| / max(1, |A|)`` of the angular pencil.
+#: Measured on the test grids of ``tests/test_halfspace.py``: roundoff,
+#: about 1e-13; the bound leaves three orders of margin for large pencils.
+EIGEN_RESIDUAL_TOLERANCE = 1e-10
+#: Largest accepted ``|sum_k p(Omega . Omega_k) W_k - 1|``: the quadrature
+#: must integrate the finite HG phase to unity. Measured roundoff is below 1e-14.
+PHASE_NORMALIZATION_TOLERANCE = 2e-12
+#: Most negative accepted value of the finite HG series; truncation of a
+#: forward-peaked phase can dip below zero by more than roundoff.
+PHASE_MINIMUM_TOLERANCE = -1e-13
+#: A root of dp/dx counts as real if its imaginary part is below this.
+PHASE_ROOT_IMAGINARY_TOLERANCE = 1e-10
+#: Unit-norm and direction-match tolerance of ports and rays, set by roundoff
+#: of a sum of a few thousand ``float64`` terms.
+DIRECTION_TOLERANCE = 1e-12
+#: Equality tolerance of the flux weights of mirror ray pairs.
+MIRROR_WEIGHT_TOLERANCE = 1e-14
 
 
 def _integer(value, name, minimum):
@@ -84,6 +121,28 @@ def _phase(cosine, g, degree):
     for ell in range(degree + 1):
         result += (2 * ell + 1) * g**ell * eval_legendre(ell, x)
     return result / (4 * np.pi)
+
+
+def _hg_legendre_coefficients(g, degree):
+    r"""Coefficients :math:`(2\ell+1)g^\ell/(4\pi)` of the finite HG series, :math:`\ell=0..L`."""
+    ell = np.arange(degree + 1)
+    return (2 * ell + 1) * g**ell / (4 * np.pi)
+
+
+def _hankel_footprint_weight(q, quadrature_weight, variance_m2):
+    r"""Hankel inversion weight :math:`w\,q/(2\pi)\,e^{-\sigma^2q^2/2}` of one transverse node, with :math:`\sigma^2` = ``variance_m2``.
+
+    :math:`q\,dq/(2\pi)` comes from the azimuth integral
+    :math:`\int e^{iqr\cos\phi}d\phi=2\pi J_0(qr)`; the exponential is the
+    Fourier transform of a normalized Gaussian footprint of width
+    :math:`\sigma`, m. Footprints multiply, so variances add.
+
+    Example
+    -------
+    >>> round(float(_hankel_footprint_weight(2., 0.5, 0.)), 12)
+    0.159154943092
+    """
+    return quadrature_weight * q / (2 * np.pi) * np.exp(-q*q * variance_m2 / 2)
 
 
 def _complex_eig(matrix):
@@ -134,13 +193,26 @@ def _normalized_legendre(x, degree, order):
 
 
 def _driven_exponential(lam, rate, z):
-    """(exp(-rate*z)-exp(-lam*z))/(lam-rate), including equal rates."""
+    r"""Driven depth profile :math:`(e^{-rz}-e^{-\lambda z})/(\lambda-r)`, including equal rates.
+
+    Axes of the result: mode, beam ray, depth. At :math:`\lambda=r` the limit
+    is :math:`z\,e^{-rz}`.
+
+    Example
+    -------
+    >>> value = _driven_exponential(np.array([2. + 0j]), np.array([1. + 0j]), np.array([1.]))
+    >>> bool(np.isclose(value[0, 0, 0], np.exp(-1.) - np.exp(-2.)))
+    True
+    >>> bool(np.isclose(_driven_exponential(np.array([1. + 0j]), np.array([1. + 0j]),
+    ...                                     np.array([2.]))[0, 0, 0], 2 * np.exp(-2.)))
+    True
+    """
     # Factor out the more slowly decaying exponential. This leaves
     # expm1 with a nonpositive real argument, including at large depth.
-    a, b = lam[:, None, None], rate[None, :, None]
-    difference = a - b
+    lam_mode, rate_beam = lam[:, None, None], rate[None, :, None]
+    difference = lam_mode - rate_beam
     positive = difference.real >= 0
-    base = np.where(positive, b, a)
+    base = np.where(positive, rate_beam, lam_mode)
     argument = np.where(positive, -difference, difference) * z
     numerator = np.where(positive, -1., 1.) * np.exp(-base * z) * np.expm1(argument)
     limit = np.array(z * np.exp(-base * z), dtype=complex, copy=True)
@@ -156,6 +228,12 @@ class InternalRays(NamedTuple):
 
 @dataclass(frozen=True)
 class _AngularPencil:
+    """Eigenpairs of the angular pencil A V = diag(mu) V lambda, decaying modes first.
+
+    ``diagonal`` is mu_t - i omega/v + i Omega_perp.q per ordinate, ``lam`` the
+    modal inverse depths, ``vectors`` the eigenvectors V and ``residual`` the
+    relative eigenpair residual.
+    """
     diagonal: np.ndarray
     lam: np.ndarray
     vectors: np.ndarray
@@ -164,6 +242,8 @@ class _AngularPencil:
 
 @dataclass(frozen=True)
 class _Modes:
+    """Cached modal solution at one (q, omega): V split into stable and unstable
+    halves, LU factors of V and of the surface matrix V_stable,+ - R V_stable,-."""
     diagonal: np.ndarray
     lam: np.ndarray
     stable: np.ndarray
@@ -195,8 +275,8 @@ class SurfacePort:
         if (direction.ndim != 2 or direction.shape[1] != 3 or not len(direction)
                 or weight.shape != (len(direction),) or not np.isfinite(direction).all()
                 or not np.isfinite(weight).all() or np.any(weight < 0)
-                or not np.isclose(weight.sum(), 1., rtol=0, atol=1e-12)
-                or not np.allclose(np.linalg.norm(direction, axis=1), 1., rtol=0, atol=1e-12)
+                or not np.isclose(weight.sum(), 1., rtol=0, atol=DIRECTION_TOLERANCE)
+                or not np.allclose(np.linalg.norm(direction, axis=1), 1., rtol=0, atol=DIRECTION_TOLERANCE)
                 or np.any(direction[:, 2] <= 0) or not math.isfinite(factor) or factor <= 0):
             raise ValueError("a port needs unit inward directions, nonnegative unit-sum flux weights and positive collection_factor")
         direction.setflags(write=False)
@@ -219,18 +299,31 @@ class SurfacePort:
 
     @classmethod
     def aperture(cls, half_angle_rad: float = np.pi / 2, *,
-                 #: Positive-cosine Gauss nodes per interval.
-    polar_nodes: int = 6, azimuth_nodes: int = 12) -> SurfacePort:
-        r"""Exterior cone of half-angle in radians, with quadrature in projected solid angle.
+                 polar_nodes: int = 6, azimuth_nodes: int = 12) -> SurfacePort:
+        r"""Exterior cone of half-angle :math:`\alpha` with projected-solid-angle quadrature.
 
-        Normalize the quadrature weights for :math:`\mu\,d\mu\,d\phi` by
-        their sum. Its continuum integral is
-        :math:`2\pi\int_{\coslpha}^1\mu\,d\mu=\pi\sin^2lpha`.
+        The quadrature weights for :math:`\mu\,d\mu\,d\phi` are normalized by
+        their sum. Their continuum integral is
+        :math:`2\pi\int_{\cos\alpha}^1\mu\,d\mu=\pi\sin^2\alpha`; this value
+        is the ``collection_factor``. Here :math:`\alpha` is ``half_angle_rad``.
+
+        Parameters
+        ----------
+        half_angle_rad
+            Cone half-angle :math:`\alpha` in rad, in :math:`(0, \pi/2]`.
+        polar_nodes
+            Gauss-Legendre nodes in :math:`\mu\in[\cos\alpha, 1]`, at least 1.
+        azimuth_nodes
+            Uniform azimuth nodes on :math:`[0, 2\pi)`, at least 2.
 
         Example
         -------
+        The full hemisphere has :math:`\pi\sin^2(\pi/2)=\pi`:
+
         >>> SurfacePort.aperture().collection_factor == np.pi
         True
+        >>> round(SurfacePort.aperture(np.pi / 6).collection_factor, 12)
+        0.785398163397
         """
         angle = float(half_angle_rad)
         if not math.isfinite(angle) or not 0 < angle <= np.pi / 2:
@@ -279,7 +372,10 @@ class HalfSpaceSettings:
     ``azimuth_nodes`` is only the uniform readout grid used to interpolate
     the beam/diffuse cross terms of ``banana()``.
     """
-    #: Positive-cosine Gauss nodes per interval.
+    #: Positive-cosine Gauss nodes per interval (two intervals when the
+    #: interface has n > 1). The defaults 6, 12 and 8 are the working point
+    #: of the convergence study in ``docs/halfspace.md``; the phase must
+    #: normalize to 1e-12 (``PHASE_NORMALIZATION_TOLERANCE``) on this grid.
     polar_nodes: int = 6
     #: Uniform azimuth count, including reversed directions.
     azimuth_nodes: int = 12
@@ -287,7 +383,9 @@ class HalfSpaceSettings:
     phase_degree: int = 8
     #: Maximum number of recent Fourier mode systems to retain.
     mode_cache_size: int = 8
+    #: Keep only the azimuthal mean (q = 0, axisymmetric ports); one azimuth node.
     plane_parallel: bool = False
+    #: Highest cosine moment M of the volume field; ``None`` selects discrete ordinates.
     azimuth_harmonics: int | None = None
 
     def __post_init__(self) -> None:
@@ -316,6 +414,8 @@ class HalfSpaceSettings:
 
 @dataclass(frozen=True)
 class _UpwardReadout:
+    """Directions of the readout azimuth grid at each exit cosine, with the
+    row of the grid and the azimuth (rad) of every requested ray."""
     grid: np.ndarray
     polar_index: np.ndarray
     azimuth_rad: np.ndarray
@@ -323,6 +423,8 @@ class _UpwardReadout:
 
 @dataclass(frozen=True)
 class _SensitivityGeometry:
+    """Validated map points (N, 3) m, port centers (2,) m, footprint widths
+    (source, detector) m and the transverse cutoff, rad/m."""
     points_m: np.ndarray
     source_xy_m: np.ndarray
     detector_xy_m: np.ndarray
@@ -332,6 +434,8 @@ class _SensitivityGeometry:
 
 @dataclass(frozen=True)
 class _SensitivityReadout:
+    """Azimuth grid ``phi``, cosine orders ``degree``, projection ``basis``
+    (degree, phi) onto cosine moments, unique depths and each point's depth row."""
     phi: np.ndarray
     degree: np.ndarray
     basis: np.ndarray
@@ -340,13 +444,31 @@ class _SensitivityReadout:
 
 
 @dataclass(frozen=True)
+class _SensitivityBuffers:
+    """Accumulators of the transverse sum in ``banana`` and the upward grids of both ports.
+
+    ``forward``/``adjoint`` hold the diffuse fields of the source and detector
+    ports; ``forward_up``/``adjoint_up`` hold their radiance along the reversed
+    rays of the other port, with a leading axis for (once-scattered, all) orders.
+    """
+    forward: np.ndarray
+    adjoint: np.ndarray
+    forward_up: np.ndarray
+    adjoint_up: np.ndarray
+    cross_s: _UpwardReadout
+    cross_d: _UpwardReadout
+
+
+@dataclass(frozen=True)
 class _SensitivityLeg:
+    """Inverted diffuse field and upward radiance of one port at one transverse node."""
     diffuse: np.ndarray
     upward: np.ndarray
 
 
 @dataclass(frozen=True)
 class _UpwardRadiance:
+    """Upward radiance (depth, direction): once-scattered ``first`` and all-orders ``total``."""
     first: np.ndarray
     total: np.ndarray | None
 
@@ -399,7 +521,7 @@ class HalfSpaceSolver:
         self.reverse = np.concatenate([phi_reverse + self.half, phi_reverse])
         phase = self.angular_phase(self.direction, self.direction)
         self.phase_normalization_error = float(np.max(np.abs(phase @ self.weight - 1)))
-        if self.phase_normalization_error > 2e-12:
+        if self.phase_normalization_error > PHASE_NORMALIZATION_TOLERANCE:
             raise ValueError("angular quadrature does not normalize the configured phase function")
         self._check_phase_minimum()
         self.scatter = self.medium.scattering_per_m * (self.sqrt_weight[:, None] * phase
@@ -409,12 +531,12 @@ class HalfSpaceSolver:
 
     def _check_phase_minimum(self):
         medium = self.medium
-        ell = np.arange(self.settings.phase_degree+1)
-        polynomial = np.polynomial.legendre.Legendre((2*ell+1)*medium.g**ell/(4*np.pi))
+        coefficient = _hg_legendre_coefficients(medium.g, self.settings.phase_degree)
+        polynomial = np.polynomial.legendre.Legendre(coefficient)
         roots = polynomial.deriv().roots()
-        roots = roots.real[(np.abs(roots.imag) < 1e-10) & (roots.real >= -1) & (roots.real <= 1)]
+        roots = roots.real[(np.abs(roots.imag) < PHASE_ROOT_IMAGINARY_TOLERANCE) & (roots.real >= -1) & (roots.real <= 1)]
         self.phase_minimum = float(np.min(polynomial(np.r_[-1., roots, 1.])))
-        if medium.scattering_per_m > 0 and self.phase_minimum < -1e-13:
+        if medium.scattering_per_m > 0 and self.phase_minimum < PHASE_MINIMUM_TOLERANCE:
             raise ValueError("the finite HG phase is negative; increase phase_degree and angular quadrature")
 
     def _init_harmonics(self, mu, weight):
@@ -453,7 +575,7 @@ class HalfSpaceSolver:
         kernel = 2*np.pi*np.einsum('mlu,l,mlv->muv', self._node_legendre,
                                    self._legendre_scale, self._node_legendre)
         self.phase_normalization_error = float(np.max(np.abs(kernel[0] @ self.polar_weight - 1)))
-        if self.phase_normalization_error > 2e-12:
+        if self.phase_normalization_error > PHASE_NORMALIZATION_TOLERANCE:
             raise ValueError("angular quadrature does not normalize the configured phase function")
         self._check_phase_minimum()
         root = np.sqrt(self.polar_weight)
@@ -494,8 +616,8 @@ class HalfSpaceSolver:
         mirror = np.column_stack([c*rays[:, 0] + s*rays[:, 1], s*rays[:, 0] - c*rays[:, 1], rays[:, 2]])
         distance = np.linalg.norm(mirror[:, None, :] - rays[None, :, :], axis=2)
         partner = np.argmin(distance, axis=1)
-        if (np.max(distance[np.arange(len(rays)), partner]) > 1e-12
-                or np.max(np.abs(weights[partner] - weights)) > 1e-14):
+        if (np.max(distance[np.arange(len(rays)), partner]) > DIRECTION_TOLERANCE
+                or np.max(np.abs(weights[partner] - weights)) > MIRROR_WEIGHT_TOLERANCE):
             raise ValueError("azimuth_harmonics requires a port mirror-symmetric about the wavevector")
 
     def basis_phase(self, directions: ArrayLike, axis: float = 0.) -> np.ndarray:
@@ -505,7 +627,7 @@ class HalfSpaceSolver:
         K_m(mu_d, mu_u) c_m(phi_d - axis) sqrt(w_u) for cosine moments.
         Directions are rows of unit vectors and axis is an azimuth in radians.
 
-        >>> solver = HalfSpaceSolver(Medium(1., 0., g=0., group_index=1.))
+        >>> solver = HalfSpaceSolver(Medium(absorption_per_m=1., scattering_per_m=0., g=0., group_index=1.))
         >>> np.allclose(solver.basis_phase([[0., 0., 1.]]) * (4 * np.pi), solver.sqrt_weight)
         True
         """
@@ -526,7 +648,7 @@ class HalfSpaceSolver:
 
         Example
         -------
-        >>> float(HalfSpaceSolver(Medium(1., 0., g=0., group_index=1.)).phase(1.) * (4 * np.pi))
+        >>> float(HalfSpaceSolver(Medium(absorption_per_m=1., scattering_per_m=0., g=0., group_index=1.)).phase(1.) * (4 * np.pi))
         1.0
         """
         return _phase(cosine, self.medium.g, self.settings.phase_degree)
@@ -539,7 +661,7 @@ class HalfSpaceSolver:
         of Legendre polynomials of the two normal cosines. No isotropic
         source replacement or reduced-scattering substitution is involved.
 
-        >>> solver = HalfSpaceSolver(Medium(1., 0., g=0., group_index=1.))
+        >>> solver = HalfSpaceSolver(Medium(absorption_per_m=1., scattering_per_m=0., g=0., group_index=1.))
         >>> normal = np.array([[0., 0., 1.]])
         >>> np.allclose(solver.angular_phase(normal, -normal), 1 / (4 * np.pi))
         True
@@ -547,10 +669,9 @@ class HalfSpaceSolver:
         if not self.settings.plane_parallel:
             return self.phase(outgoing @ incoming.T)
         degree = self.settings.phase_degree
-        ell = np.arange(degree+1)
         left = np.polynomial.legendre.legvander(outgoing[:, 2], degree)
         right = np.polynomial.legendre.legvander(incoming[:, 2], degree)
-        return (left*((2*ell+1)*self.medium.g**ell/(4*np.pi))) @ right.T
+        return (left * _hg_legendre_coefficients(self.medium.g, degree)) @ right.T
 
     def _order_modes(self, lam, vectors):
         if not np.isfinite(lam).all() or not np.isfinite(vectors).all():
@@ -573,7 +694,7 @@ class HalfSpaceSolver:
         else:
             pencil = self._harmonic_pencil(base=base, q=q, omega=omega)
         diagonal, lam, vectors, residual = pencil.diagonal, pencil.lam, pencil.vectors, pencil.residual
-        if not np.isfinite(residual) or residual > 1e-10:
+        if not np.isfinite(residual) or residual > EIGEN_RESIDUAL_TOLERANCE:
             raise ArithmeticError("half-space eigenmode residual exceeds tolerance")
         stable, unstable = vectors[:, :self.half], vectors[:, self.half:]
         match = stable[:self.half] - self.reflection[:, None] * stable[self.half:]
@@ -595,11 +716,18 @@ class HalfSpaceSolver:
         return _AngularPencil(diagonal=diagonal, lam=lam, vectors=vectors, residual=residual)
 
     def _harmonic_pencil(self, *, base, q, omega):
-        """Solve the same pencil in the rotated cosine-moment basis."""
-        # A' = D^-1 A D is real up to the scalar -i omega/v for D=diag(i^m).
-        # The pencil (A', M) has the eigenvalues of (A, M); eigenvectors
-        # map back by D. M^-1 A' is solved as a standard problem: real at
-        # omega=0, complex otherwise.
+        r"""Solve the same pencil in the rotated cosine-moment basis.
+
+        With :math:`D=\operatorname{diag}(i^m)`, :math:`A'=D^{-1}AD` is real
+        up to the scalar :math:`-i\omega/v`: the streaming term
+        :math:`i q\sin\theta\,\langle c_m|\cos\phi|c_{m\pm1}\rangle`
+        becomes :math:`+q\sin\theta\langle\cdot\rangle` below the diagonal
+        and :math:`-q\sin\theta\langle\cdot\rangle` above it, because
+        :math:`i^{-(m+1)}\,i\,i^{m}=1` and :math:`i^{-m}\,i\,i^{m+1}=-1`.
+        The pencil :math:`(A', M)` has the eigenvalues of :math:`(A, M)`;
+        eigenvectors map back by :math:`D`. :math:`M^{-1}A'` is solved as a
+        standard problem: real at :math:`\omega=0`, complex otherwise.
+        """
         _, along = self._axis(q)
         diagonal = np.full(len(self.mu), base)
         stream = along*(np.tril(self._stream) - np.triu(self._stream))
@@ -607,6 +735,7 @@ class HalfSpaceSolver:
             operator = self.medium.extinction_per_m*np.eye(len(self.mu)) - self.scatter + stream
             lam, vectors = eig(operator / self.mu[:, None], check_finite=False)
             lam, vectors = self._order_modes(lam, vectors)
+            # The operator is real: apply it to the parts separately, in real arithmetic.
             image = operator @ vectors.real + 1j*(operator @ vectors.imag)
         else:
             operator = base*np.eye(len(self.mu)) - self.scatter + stream
@@ -614,18 +743,40 @@ class HalfSpaceSolver:
             lam, vectors = self._order_modes(lam, vectors)
             image = operator @ vectors
         residual = np.linalg.norm(image - self.mu[:, None] * vectors * lam) / max(1., np.linalg.norm(operator))
-        vectors = np.array([1., 1j, -1., -1j])[self.harmonic % 4][:, None] * vectors
+        i_power = np.array([1., 1j, -1., -1j])[self.harmonic % 4]  # D = i^m, exact
+        vectors = i_power[:, None] * vectors
         return _AngularPencil(diagonal=diagonal, lam=lam, vectors=vectors, residual=residual)
 
     def solve(self, source: SurfacePort | None = None, *, q_per_m: ArrayLike = (0., 0.),
               omega_per_ns: float = 0.) -> HalfSpaceSolution:
         """Solve for an exterior source at one transverse and temporal frequency.
 
+        Parameters
+        ----------
+        source
+            Exterior port; ``None`` is a normal pencil.
+        q_per_m
+            Transverse wavevector (2,), rad/m.
+        omega_per_ns
+            Temporal angular frequency, rad/ns.
+
+        Returns
+        -------
+        HalfSpaceSolution
+            Beam, modes and surface amplitudes at this (q, omega).
+
         Example
         -------
         A normal pencil enters a matched interface with unit flux.
-        >>> HalfSpaceSolver(Medium(1., 0., g=0., group_index=1.)).solve().entered_fraction
+        >>> HalfSpaceSolver(Medium(absorption_per_m=1., scattering_per_m=0., g=0., group_index=1.)).solve().entered_fraction
         1.0
+
+        A mismatched interface reflects :math:`((n-1)/(n+1))^2` at normal incidence:
+
+        >>> solver = HalfSpaceSolver(Medium(absorption_per_m=.1, scattering_per_m=.9, g=.5, group_index=1.),
+        ...                          boundary=HalfSpaceBoundary(n=1.33))
+        >>> bool(np.isclose(solver.solve().entered_fraction, 1 - (.33 / 2.33)**2))
+        True
         """
         q = np.asarray(q_per_m, float)
         omega = float(omega_per_ns)
@@ -642,11 +793,26 @@ class HalfSpaceSolver:
                  q_per_m: ArrayLike = (0., 0.), omega_per_ns: float = 0.) -> np.ndarray:
         """Collect escaped flux at a Fourier node in volume orders 0, 1 and >=2.
 
+        Parameters
+        ----------
+        source, detector
+            Exterior ports of the incident beam and of the receiver.
+        q_per_m
+            Transverse wavevector (2,), rad/m.
+        omega_per_ns
+            Temporal angular frequency, rad/ns.
+
+        Returns
+        -------
+        ndarray, shape (3,), complex
+            Escaped flux per surface area, per incident photon, at (q, omega):
+            volume orders 0, 1 and >=2.
+
         Example
         -------
         Pure absorption has no upward volume return.
         >>> port = SurfacePort.pencil()
-        >>> HalfSpaceSolver(Medium(1., 0., g=0., group_index=1.)).response(port, port)
+        >>> HalfSpaceSolver(Medium(absorption_per_m=1., scattering_per_m=0., g=0., group_index=1.)).response(port, port)
         array([0.+0.j, 0.+0.j, 0.+0.j])
         """
         return self.solve(source, q_per_m=q_per_m, omega_per_ns=omega_per_ns).response(detector)
@@ -661,7 +827,7 @@ class HalfSpaceSolver:
         emitted at exterior surface entry, at t=0. An optional Gaussian
         timing response has standard deviation sigma_ns.
 
-        >>> solver = HalfSpaceSolver(Medium(1., 0., g=0., group_index=1.))
+        >>> solver = HalfSpaceSolver(Medium(absorption_per_m=1., scattering_per_m=0., g=0., group_index=1.))
         >>> port = SurfacePort.pencil()
         >>> counts = solver.time_bins(port, port, omega_per_ns=[0., 1., 2.], edges_ns=[0., 1.])
         >>> float(counts.sum())
@@ -677,17 +843,27 @@ class HalfSpaceSolver:
     def depth_sensitivity(self, source: SurfacePort, detector: SurfacePort, depths_m: ArrayLike,
                           *, q_per_m: ArrayLike = (0., 0.),
                           omega_per_ns: float = 0.) -> np.ndarray:
-        """Absorption derivative per depth for a laterally uniform perturbation.
+        r"""Absorption derivative per depth for a laterally uniform perturbation.
 
         Returns d(response)/d(mu_a(z)), including the two analytic
-        beam/diffuse cross terms. This is the depth projection of the banana,
+        beam/diffuse cross terms:
+
+        .. math::
+
+           \frac{\partial D}{\partial\mu_a(z)} = -\frac{C}{n^2}\Big[
+           \int I(z,\Omega)\,I^\dagger(z,-\Omega)\,d\Omega
+           +\sum_b B_b(z)\,I^\dagger(z,-\Omega_b)
+           +\sum_b B^\dagger_b(z)\,I(z,-\Omega_b)\Big],
+
+        with :math:`C` the detector ``collection_factor``, :math:`B` the
+        uncollided beams and :math:`I^\dagger` the reversed detector field. This is the depth projection of the banana,
         not a spatially localized three-dimensional sensitivity map.
         Direction reversal pairs the forward field at q with the reciprocal
         detector field at -q. Absorption enters the transport operator as
         +mu_a, so its derivative gives minus this pairing. The detector's
         conversion to exterior flux contributes collection_factor/n².
 
-        >>> solver = HalfSpaceSolver(Medium(1., 0., g=0., group_index=1.))
+        >>> solver = HalfSpaceSolver(Medium(absorption_per_m=1., scattering_per_m=0., g=0., group_index=1.))
         >>> port = SurfacePort.pencil()
         >>> np.allclose(solver.depth_sensitivity(port, port, depths_m=[0., 1.]), 0.)
         True
@@ -720,7 +896,7 @@ class HalfSpaceSolver:
         q dq/(2π). The product of the two Fourier Gaussian footprints is
         exp(-q² (source_sigma_m² + detector_sigma_m²)/2).
 
-        >>> solver = HalfSpaceSolver(Medium(1., 0., g=0., group_index=1.))
+        >>> solver = HalfSpaceSolver(Medium(absorption_per_m=1., scattering_per_m=0., g=0., group_index=1.))
         >>> port = SurfacePort.pencil()
         >>> np.allclose(solver.radial_response(port, port, radii_m=[0., 1.],
         ...                                    q_max_per_m=1., q_nodes=4), 0.)
@@ -743,7 +919,7 @@ class HalfSpaceSolver:
         q, weight = (x + 1) * qmax / 2, w * qmax / 2
         spectrum = np.array([self.response(source, detector, q_per_m=(k, 0.),
                                           omega_per_ns=omega_per_ns) for k in q])
-        factor = weight * q / (2 * np.pi) * np.exp(-q*q * np.sum(sigmas**2) / 2)
+        factor = _hankel_footprint_weight(q, weight, np.sum(sigmas**2))
         return (j0(radius[:, None] * q) * factor) @ spectrum
 
     def banana(self, source: SurfacePort, detector: SurfacePort, points_m: ArrayLike, *,
@@ -768,7 +944,7 @@ class HalfSpaceSolver:
         3. Pair the forward and direction-reversed detector radiances at
            each point, adding the ballistic cross terms in physical space.
 
-        >>> solver = HalfSpaceSolver(Medium(1., 0., g=0., group_index=1.), settings=HalfSpaceSettings(
+        >>> solver = HalfSpaceSolver(Medium(absorption_per_m=1., scattering_per_m=0., g=0., group_index=1.), settings=HalfSpaceSettings(
         ...     polar_nodes=2, azimuth_nodes=4, phase_degree=0))
         >>> port = SurfacePort.pencil()
         >>> np.allclose(solver.banana(port, port, points_m=[[0., 0., 1.]],
@@ -782,38 +958,30 @@ class HalfSpaceSolver:
             source_xy_m=source_xy_m, detector_xy_m=detector_xy_m,
             source_sigma_m=source_sigma_m, detector_sigma_m=detector_sigma_m,
             q_max_per_m=q_max_per_m)
-        point, qmax = geometry.points_m, geometry.q_max_per_m
-        xy_s, xy_d = geometry.source_xy_m, geometry.detector_xy_m
+        point, q_max = geometry.points_m, geometry.q_max_per_m
+        source_xy, detector_xy = geometry.source_xy_m, geometry.detector_xy_m
         sigmas = geometry.sigma_m
         readout = self._sensitivity_readout(point)
         x, w = roots_legendre(_integer(q_nodes, "q_nodes", 4))
-        waves, weights = (x+1)*qmax/2, w*qmax/2
-        rays_s = source.internal_rays(self.boundary).directions
-        rays_d = detector.internal_rays(self.boundary).directions
-        if self.harmonics is not None:
-            volume_degree = np.arange(self.harmonics + 1)
-            forward = np.zeros((len(point), len(self.polar_cosine), len(volume_degree)), complex)
-        else:
-            forward = np.zeros((len(point), len(self.mu)), complex)
-        adjoint = np.zeros_like(forward)
-        parts = 2 if by_order else 1
-        forward_up = np.zeros((parts, len(point), len(rays_d)), complex)
-        adjoint_up = np.zeros((parts, len(point), len(rays_s)), complex)
-        cross_s = self._upward_readout_grid(-rays_s, readout.phi)
-        cross_d = self._upward_readout_grid(-rays_d, readout.phi)
+        waves, weights = (x+1)*q_max/2, w*q_max/2
+        buffers = self._sensitivity_buffers(source=source, detector=detector,
+                                            n_points=len(point), readout=readout, by_order=by_order)
+        forward, adjoint = buffers.forward, buffers.adjoint
+        forward_up, adjoint_up = buffers.forward_up, buffers.adjoint_up
+        cross_s, cross_d = buffers.cross_s, buffers.cross_d
 
         # 2. Invert the two ports at every transverse node.
         for q, weight in zip(waves, weights):
             forward_solution = self.solve(source, q_per_m=(q, 0.), omega_per_ns=omega_per_ns)
             adjoint_solution = self.solve(detector, q_per_m=(q, 0.), omega_per_ns=omega_per_ns)
             forward_leg = self._invert_sensitivity_leg(
-                solution=forward_solution, center=xy_s, cross=cross_d, q=q,
+                solution=forward_solution, center=source_xy, cross=cross_d, q=q,
                 point=point, readout=readout, by_order=by_order)
             adjoint_leg = self._invert_sensitivity_leg(
-                solution=adjoint_solution, center=xy_d, cross=cross_s, q=q,
+                solution=adjoint_solution, center=detector_xy, cross=cross_s, q=q,
                 point=point, readout=readout, by_order=by_order)
-            factor_s = weight*q/(2*np.pi)*np.exp(-sigmas[0]**2*q*q/2)
-            factor_d = weight*q/(2*np.pi)*np.exp(-sigmas[1]**2*q*q/2)
+            factor_s = _hankel_footprint_weight(q, weight, sigmas[0]**2)
+            factor_d = _hankel_footprint_weight(q, weight, sigmas[1]**2)
             forward += factor_s*forward_leg.diffuse
             forward_up += factor_s*forward_leg.upward
             adjoint += factor_d*adjoint_leg.diffuse
@@ -824,6 +992,23 @@ class HalfSpaceSolver:
             source=source, detector=detector, geometry=geometry,
             forward=forward, adjoint=adjoint, forward_up=forward_up,
             adjoint_up=adjoint_up, omega_per_ns=omega_per_ns, by_order=by_order)
+
+    def _sensitivity_buffers(self, *, source, detector, n_points, readout, by_order):
+        """Zeroed transverse-sum accumulators and the upward readout grids of both ports."""
+        rays_s = source.internal_rays(self.boundary).directions
+        rays_d = detector.internal_rays(self.boundary).directions
+        if self.harmonics is not None:
+            moments = self.harmonics + 1
+            forward = np.zeros((n_points, len(self.polar_cosine), moments), complex)
+        else:
+            forward = np.zeros((n_points, len(self.mu)), complex)
+        parts = 2 if by_order else 1
+        return _SensitivityBuffers(
+            forward=forward, adjoint=np.zeros_like(forward),
+            forward_up=np.zeros((parts, n_points, len(rays_d)), complex),
+            adjoint_up=np.zeros((parts, n_points, len(rays_s)), complex),
+            cross_s=self._upward_readout_grid(-rays_s, readout.phi),
+            cross_d=self._upward_readout_grid(-rays_d, readout.phi))
 
     def _sensitivity_geometry(self, *, source, detector, points_m, source_xy_m,
                               detector_xy_m, source_sigma_m, detector_sigma_m, q_max_per_m):
@@ -854,9 +1039,8 @@ class HalfSpaceSolver:
         degree = np.arange(nphi//2)
         basis = np.cos(degree[:, None]*phi)
         basis *= np.where(degree == 0, 1., 2.)[:, None]/nphi
-
         return _SensitivityReadout(phi=phi, degree=degree, basis=basis,
-                                      depths_m=z, depth_index=inverse)
+                                   depths_m=z, depth_index=inverse)
 
     def _pair_sensitivity_legs(self, *, source, detector, geometry, forward,
                                adjoint, forward_up, adjoint_up, omega_per_ns, by_order):
@@ -932,7 +1116,20 @@ class HalfSpaceSolver:
         return _SensitivityLeg(diffuse=field, upward=np.array(upward))
 
     def _ballistic_on_map(self, *, port, xy, sigma, point, base):
-        # Uncollided interior beam; no angular modes are needed.
+        r"""Uncollided interior beam of a Gaussian footprint at map points, per ray.
+
+        .. math::
+
+           B_b(\mathbf r) = \frac{w_b T_b}{\mu_b}\,
+           \frac{1}{2\pi\sigma^2}
+           \exp\!\Big(-\frac{|\boldsymbol\rho-\boldsymbol\rho_0
+           -z\,\Omega_{b\perp}/\mu_b|^2}{2\sigma^2}\Big)\,
+           e^{-z(\mu_t-i\omega/v)/\mu_b}
+
+        ``base`` is :math:`\mu_t-i\omega/v`; the shift :math:`z\Omega_\perp/\mu`
+        is the lateral drift of the refracted ray. Shape (point, ray).
+        No angular modes are needed.
+        """
         internal = port.internal_rays(self.boundary)
         rays = internal.directions
         amplitude = internal.flux_weights * internal.transmission / rays[:, 2]
@@ -991,35 +1188,42 @@ class HalfSpaceSolution:
             self.forcing = (solver.medium.scattering_per_m
                             * solver.basis_phase(self.rays, self.axis).T * self.amplitude)
         projected = lu_solve(modes.vector_lu, self.forcing / solver.mu[:, None])
-        self.gs = projected[:solver.half]
-        self.gu = projected[solver.half:]
-        self.part_u = self.gu / (self.lam[solver.half:, None] - self.rate)
+        self.forcing_stable = projected[:solver.half]
+        self.forcing_unstable = projected[solver.half:]
+        self.driven_unstable = self.forcing_unstable / (self.lam[solver.half:, None] - self.rate)
 
     def _match_surface(self, modes: _Modes) -> None:
         """Solve B c = -mismatch with B = V_stable,+ - R V_stable,-."""
         solver = self.solver
-        driven_boundary = self.unstable @ self.part_u.sum(axis=1)
+        driven_boundary = self.unstable @ self.driven_unstable.sum(axis=1)
         mismatch = (driven_boundary[:solver.half]
                     - solver.reflection * driven_boundary[solver.half:])
-        self.c = lu_solve(modes.boundary_lu, -mismatch)
-        self.surface_weighted = self.stable @ self.c + driven_boundary
+        self.stable_amplitudes = lu_solve(modes.boundary_lu, -mismatch)
+        self.surface_weighted = self.stable @ self.stable_amplitudes + driven_boundary
 
     def beam(self, depths_m: ArrayLike) -> np.ndarray:
-        """Uncollided beam amplitudes times exp(-depth * rate), indexed by depth and ray.
+        r"""Uncollided beam amplitudes times exp(-depth * rate), indexed by depth and ray.
 
         Example
         -------
-        >>> HalfSpaceSolver(Medium(1., 0., g=0., group_index=1.)).solve().beam([0.])
+        >>> HalfSpaceSolver(Medium(absorption_per_m=1., scattering_per_m=0., g=0., group_index=1.)).solve().beam([0.])
         array([[1.+0.j]])
+
+        A normal pencil decays as :math:`e^{-\mu_t z}` with :math:`\mu_t=1` /m:
+
+        >>> solution = HalfSpaceSolver(Medium(absorption_per_m=.1, scattering_per_m=.9, g=.5, group_index=1.)).solve()
+        >>> round(float(solution.beam([1.])[0, 0].real), 12)
+        0.367879441171
         """
         z = _depths(depths_m)
         return np.exp(-z[:, None] * self.rate) * self.amplitude
 
     def _coordinates(self, z):
-        h = self.solver.half
-        stable = np.exp(-self.lam[:h, None] * z) * self.c[:, None]
-        stable += np.sum(self.gs[:, :, None] * _driven_exponential(self.lam[:h], self.rate, z), axis=1)
-        unstable = self.part_u @ np.exp(-self.rate[:, None] * z)
+        """Modal coordinates (stable, unstable) at depths ``z``: homogeneous plus driven parts."""
+        half = self.solver.half
+        stable = np.exp(-self.lam[:half, None] * z) * self.stable_amplitudes[:, None]
+        stable += np.sum(self.forcing_stable[:, :, None] * _driven_exponential(self.lam[:half], self.rate, z), axis=1)
+        unstable = self.driven_unstable @ np.exp(-self.rate[:, None] * z)
         return stable, unstable
 
     def field(self, depths_m: ArrayLike) -> np.ndarray:
@@ -1032,7 +1236,7 @@ class HalfSpaceSolution:
         After recombining the stable and unstable modes, dividing by
         sqrt(W) converts the ordinate state back to radiance.
 
-        >>> solution = HalfSpaceSolver(Medium(1., 0., g=0., group_index=1.)).solve()
+        >>> solution = HalfSpaceSolver(Medium(absorption_per_m=1., scattering_per_m=0., g=0., group_index=1.)).solve()
         >>> np.allclose(solution.field([0., 1.]), 0.)
         True
         """
@@ -1050,22 +1254,22 @@ class HalfSpaceSolution:
         surface amplitude to the downward driven solution. For cosine
         moments this implementation requires q=0.
 
-        >>> solution = HalfSpaceSolver(Medium(1., 0., g=0., group_index=1.)).solve()
+        >>> solution = HalfSpaceSolver(Medium(absorption_per_m=1., scattering_per_m=0., g=0., group_index=1.)).solve()
         >>> np.allclose(solution.first_field([0., 1.]), 0.)
         True
         """
         if self.solver.harmonics is not None and np.any(self.q != 0):
             raise ValueError("first_field with azimuth_harmonics requires q=0")
         z = _depths(depths_m)
-        s, h = self.solver, self.solver.half
-        up = np.zeros((h, len(z)), complex)
+        solver, half = self.solver, self.solver.half
+        upward = np.zeros((half, len(z)), complex)
         for k, rate in enumerate(self.rate):
-            up += (self.forcing[h:, k] / (self.diagonal[h:] - s.mu[h:] * rate))[:, None] * np.exp(-rate * z)
-        down = np.sum((self.forcing[:h] / s.mu[:h, None])[:, :, None]
-                      * _driven_exponential(self.diagonal[:h] / s.mu[:h], self.rate, z), axis=1)
-        up0 = np.sum(self.forcing[h:] / (self.diagonal[h:, None] - s.mu[h:, None] * self.rate), axis=1)
-        down += (s.reflection * up0)[:, None] * np.exp(-(self.diagonal[:h] / s.mu[:h])[:, None] * z)
-        return (np.concatenate([down, up]) / s.sqrt_weight[:, None]).T
+            upward += (self.forcing[half:, k] / (self.diagonal[half:] - solver.mu[half:] * rate))[:, None] * np.exp(-rate * z)
+        downward = np.sum((self.forcing[:half] / solver.mu[:half, None])[:, :, None]
+                      * _driven_exponential(self.diagonal[:half] / solver.mu[:half], self.rate, z), axis=1)
+        upward_at_surface = np.sum(self.forcing[half:] / (self.diagonal[half:, None] - solver.mu[half:, None] * self.rate), axis=1)
+        downward += (solver.reflection * upward_at_surface)[:, None] * np.exp(-(self.diagonal[:half] / solver.mu[:half])[:, None] * z)
+        return (np.concatenate([downward, upward]) / solver.sqrt_weight[:, None]).T
 
     def upward_field(self, directions: ArrayLike, depths_m: ArrayLike, *,
                      first_only: bool = False) -> np.ndarray:
@@ -1073,10 +1277,10 @@ class HalfSpaceSolution:
 
         Evaluated from the collision integral, without angular interpolation.
         Along an upward ray with normal cosine -mu, the Laplace depth rate
-        is b = (mu_t - i omega/v + i direction_xy.q)/mu. Each exponential
+        is b = (mu_t - i omega/v + i direction_xy.q)/mu (``ray_rate``). Each exponential
         with rate r contributes 1/(b+r) times its value at the query depth.
 
-        >>> solution = HalfSpaceSolver(Medium(1., 0., g=0., group_index=1.)).solve()
+        >>> solution = HalfSpaceSolver(Medium(absorption_per_m=1., scattering_per_m=0., g=0., group_index=1.)).solve()
         >>> np.allclose(solution.upward_field([[0., 0., -1.]], [0., 1.]), 0.)
         True
         """
@@ -1088,28 +1292,28 @@ class HalfSpaceSolution:
         direction = np.asarray(directions, float)
         if (direction.ndim != 2 or direction.shape[1] != 3
                 or not np.isfinite(direction).all() or np.any(direction[:, 2] >= 0)
-                or not np.allclose(np.linalg.norm(direction, axis=1), 1., rtol=0, atol=1e-12)):
+                or not np.allclose(np.linalg.norm(direction, axis=1), 1., rtol=0, atol=DIRECTION_TOLERANCE)):
             raise ValueError("directions must be upward unit vectors")
         z = _depths(depths_m)
-        s, h = self.solver, self.solver.half
+        solver, half = self.solver, self.solver.half
         mu = -direction[:, 2]
         attenuation = self.base + 1j * direction[:, :2] @ self.q
-        b = attenuation / mu
-        beam_phase = s.angular_phase(direction, self.rays)
+        ray_rate = attenuation / mu
+        beam_phase = solver.angular_phase(direction, self.rays)
         exponent = np.exp(-self.rate[:, None] * z)
-        first = s.medium.scattering_per_m * (
+        first = solver.medium.scattering_per_m * (
             (beam_phase * self.amplitude / (attenuation[:, None] + mu[:, None] * self.rate)) @ exponent).T
         if first_only:
             return _UpwardRadiance(first=first, total=None)
         # Laplace transforms of the modal coordinates along each upward ray,
         # contracted with the collision kernel before the depth sum.
         stable_coord, _ = self._coordinates(z)
-        phase = s.basis_phase(direction, self.axis)
-        ps = (phase @ self.stable) / (b[:, None] + self.lam[None, :h])
-        pu = phase @ self.unstable
-        rates = (ps @ self.gs + pu @ self.part_u) / (b[:, None] + self.rate[None, :])
-        laplace = ps @ stable_coord + rates @ exponent
-        total = first + (s.medium.scattering_per_m / mu[:, None] * laplace).T
+        phase = solver.basis_phase(direction, self.axis)
+        phase_stable = (phase @ self.stable) / (ray_rate[:, None] + self.lam[None, :half])
+        phase_unstable = phase @ self.unstable
+        rates = (phase_stable @ self.forcing_stable + phase_unstable @ self.driven_unstable) / (ray_rate[:, None] + self.rate[None, :])
+        laplace = phase_stable @ stable_coord + rates @ exponent
+        total = first + (solver.medium.scattering_per_m / mu[:, None] * laplace).T
         return _UpwardRadiance(first=first, total=total)
 
     def response(self, detector: SurfacePort) -> np.ndarray:
@@ -1121,9 +1325,13 @@ class HalfSpaceSolution:
         zero. The collection factor of each ray is flux weight times its
         transmission times collection_factor/n**2.
 
+        The factor 1/n**2 follows from conservation of the basic radiance
+        L/n**2 across the interface: the exterior radiance is
+        T L_inside/n**2, with n the inside/outside phase-index ratio.
+
         Example
         -------
-        >>> HalfSpaceSolver(Medium(1., 0., g=0., group_index=1.)).solve().response(SurfacePort.pencil())
+        >>> HalfSpaceSolver(Medium(absorption_per_m=1., scattering_per_m=0., g=0., group_index=1.)).solve().response(SurfacePort.pencil())
         array([0.+0.j, 0.+0.j, 0.+0.j])
         """
         if self.solver.settings.plane_parallel and not detector.axisymmetric:
@@ -1148,24 +1356,30 @@ class HalfSpaceSolution:
 
         Example
         -------
-        >>> HalfSpaceSolver(Medium(1., 0., g=0., group_index=1.)).solve().photon_balance()["absorbed"]
+        >>> HalfSpaceSolver(Medium(absorption_per_m=1., scattering_per_m=0., g=0., group_index=1.)).solve().photon_balance()["absorbed"]
         1.0
+
+        With scattering (albedo 0.9) absorbed plus escaped equals entered:
+
+        >>> balance = HalfSpaceSolver(Medium(absorption_per_m=.1, scattering_per_m=.9, g=.5, group_index=1.)).solve().photon_balance()
+        >>> abs(balance["residual"]) < 1e-12
+        True
         """
         if np.any(self.q != 0) or self.omega != 0:
             raise ValueError("photon balance requires q=0 and omega=0")
-        s, h = self.solver, self.solver.half
-        integral_s = self.c / self.lam[:h] + np.sum(self.gs / self.rate / self.lam[:h, None], axis=1)
-        integral_u = np.sum(self.part_u / self.rate, axis=1)
-        integral = self.stable @ integral_s + self.unstable @ integral_u
-        if s.harmonics is None:
-            fluence = np.sum(self.amplitude / self.rate) + s.sqrt_weight @ integral
-            outgoing = self.surface_weighted[h:] / s.sqrt_weight[h:]
-            escaped = np.sum(s.weight[h:] * (-s.mu[h:]) * s.transmission * outgoing)
+        solver, half = self.solver, self.solver.half
+        integral_stable = self.stable_amplitudes / self.lam[:half] + np.sum(self.forcing_stable / self.rate / self.lam[:half, None], axis=1)
+        integral_unstable = np.sum(self.driven_unstable / self.rate, axis=1)
+        integral = self.stable @ integral_stable + self.unstable @ integral_unstable
+        if solver.harmonics is None:
+            fluence = np.sum(self.amplitude / self.rate) + solver.sqrt_weight @ integral
+            outgoing = self.surface_weighted[half:] / solver.sqrt_weight[half:]
+            escaped = np.sum(solver.weight[half:] * (-solver.mu[half:]) * solver.transmission * outgoing)
         else:
-            fluence = np.sum(self.amplitude / self.rate) + s.integral_weight @ integral
-            escaped = np.sum(s.integral_weight[h:] * (-s.mu[h:]) * s.transmission
-                             * self.surface_weighted[h:])
-        absorbed = s.medium.absorption_per_m * fluence
+            fluence = np.sum(self.amplitude / self.rate) + solver.integral_weight @ integral
+            escaped = np.sum(solver.integral_weight[half:] * (-solver.mu[half:]) * solver.transmission
+                             * self.surface_weighted[half:])
+        absorbed = solver.medium.absorption_per_m * fluence
         return {"specular": self.specular_fraction, "entered": self.entered_fraction,
                 "absorbed": float(absorbed.real), "escaped": float(escaped.real),
                 "residual": float((absorbed + escaped).real - self.entered_fraction)}
