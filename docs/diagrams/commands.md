@@ -30,7 +30,7 @@ classDiagram
     factors : dict
     decoded()
   }
-  class _FlashCalculation {
+  class FlashCalculation {
     kernel : lh.TransportKernel
     source : lh.IsotropicFlash
   }
