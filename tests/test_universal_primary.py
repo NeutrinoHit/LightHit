@@ -464,3 +464,14 @@ def test_axial_piece_raises_inside_the_outer_radius_not_only_the_inner_ball():
 def test_axial_piece_beyond_the_outer_radius_is_left_out_without_error():
     frame=transport.PieceFrame(z_m=np.array([40.]),radial_m=np.zeros((1,3)),rho_m=np.array([0.]))
     assert len(transport._radial_shell(frame,np.array([10.]),(1.,20.),om=0,near_oms=set()))==0
+
+
+def test_om_areas_that_differ_are_refused_before_any_direct_charge():
+    # DirectGe2 and the packs carry one area (the first OM's); the optics
+    # contract of the packs and of the atlas refuses a detector whose areas
+    # differ, so no charge is ever computed with another OM's area.
+    k,_=setup()
+    k.detector=replace(k.detector,positions_m=np.array([[.5,0.,100.],[-.5,0.,100.]]),
+        orientations=np.array([[0.,0.,-1.],[0.,0.,-1.]]),effective_area_m2=np.array([.05,.15]))
+    with pytest.raises(ValueError,match='one shared OM area'):
+        track_ge2_optics_metadata(k)

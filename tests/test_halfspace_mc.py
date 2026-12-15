@@ -169,18 +169,20 @@ def test_hg_cosine_from_uniform_median_and_isotropic_limit():
     assert _hg_cosine_from_uniform(0., .25) == -.5
 
 
-@pytest.mark.xfail(strict=True, reason="below g = 3e-8 the HG inverse loses digits to the cancellation "
-                   "1 + g^2 - q (error eps/(2 g) = 1.4e-6 at g = 1e-10); the isotropic branch "
-                   "starts only at 1e-12")
 def test_hg_cosine_near_the_isotropic_threshold():
+    # Reference: 60-digit arithmetic of the textbook inverse; no cancellation error for small g.
+    for g, uniform in ((1e-10, .3), (1e-12, .7), (-1e-9, .2), (1e-6, .9)):
+        _check_hg(g, uniform)
+
+
+def _check_hg(g, uniform):
     from decimal import Decimal, getcontext
     from lighthit.experimental.halfspace_mc import _hg_cosine_from_uniform
     getcontext().prec = 60
-    g, uniform = 1e-10, .3
     G, X = Decimal(g), Decimal(uniform)
     sqrt_q = (1 - G*G) / (1 - G + 2*G*X)
     exact = (1 + G*G - sqrt_q*sqrt_q) / (2*G)
-    assert abs(_hg_cosine_from_uniform(g, uniform) - float(exact)) < 1e-8
+    assert abs(_hg_cosine_from_uniform(g, uniform) - float(exact)) < 1e-14
 
 
 def test_draw_ray_index_follows_the_weights():

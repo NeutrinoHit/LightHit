@@ -434,7 +434,13 @@ def _flash_geometry(kernel, source, *, receiver_contract: dict) -> _FlashGeometr
 
 def _flash_spectra(*, kernel, source, bands: FlashBands, geometry: _FlashGeometry,
                    nodes: DirectNodes, alpha) -> _FlashSpectra:
-    """Sum the band spectra in quadrature order and keep direct arrivals for binning."""
+    r"""Sum the band spectra in quadrature order and keep direct arrivals for binning.
+
+    The table spectra of orders 1 and ≥2 are for a flash at :math:`t=0`; the
+    direct spectrum already carries :math:`e^{i\omega t_e}` through the arrival
+    times. The scattered orders get the same factor, so that all orders share
+    the origin :math:`t_e + d\,n_{g,\min}/c_0` of :func:`_flash_origins`.
+    """
     detector = kernel.detector
     omega = kernel.config.omega_per_ns
     spectrum = np.zeros((len(omega), len(detector), 3), complex)
@@ -456,6 +462,7 @@ def _flash_spectra(*, kernel, source, bands: FlashBands, geometry: _FlashGeometr
         direct_arrivals.append(arrivals)
         outside_estimate_pe += _absorption_estimate(
             detector, geometry, medium.absorption_per_m, photons_eta_area_m2=photons_eta_area_m2)
+    spectrum[:, :, 1:] *= np.exp(1j * omega * source.time_ns)[:, None, None]
     return _FlashSpectra(spectrum_pe=spectrum, direct_arrivals=direct_arrivals,
                          outside_estimate_pe=outside_estimate_pe)
 

@@ -121,13 +121,6 @@ from .halfspace_boundary import HalfSpaceBoundary
 #: clamp acts only when it returns exactly 0, with probability 2**-53 = 1.1e-16.
 _MIN_FLIGHT_UNIFORM = 1e-300
 
-#: Below |g| = 1e-12 the HG inverse divides by g, whose rounding error grows
-#: as 1/g, while the isotropic formula mu = 2 xi - 1 differs from the HG
-#: cosine only by O(g) = O(1e-12). Measured with 60-digit arithmetic, the HG
-#: branch is off by 1.4e-4 at g = 1e-12 and 1.4e-6 at g = 1e-10, and the two
-#: errors meet near g = 3e-8; see ``test_hg_cosine_near_the_isotropic_threshold``.
-_ISOTROPIC_G_THRESHOLD = 1e-12
-
 #: The transverse frame of a direction u is built from u x e_z when
 #: |u_z| < 0.9 and from u x e_x otherwise. Then the cross product keeps
 #: |a|^2 >= 1 - 0.9^2 = 0.19 and its normalisation never divides by zero.
@@ -332,11 +325,17 @@ def _hg_cosine_from_uniform(g, uniform):
     With :math:`q = 1 + g^2 - 2 g \mu`, the cumulative distribution
     :math:`F(\mu)` of the HG cosine is inverted by
 
-    .. math:: \sqrt q = \frac{1 - g^2}{1 - g + 2 g \xi}, \qquad
-              \mu = \frac{1 + g^2 - q}{2 g},
+    .. math:: \sqrt q = \frac{1 - g^2}{D}, \quad D = 1 + g m, \quad m = 2\xi - 1, \qquad
+              \mu = \frac{1 + g^2 - q}{2 g}.
 
-    and :math:`\mu = 2\xi - 1` for :math:`|g| < 10^{-12}`
-    (:data:`_ISOTROPIC_G_THRESHOLD`). The result is clipped to [-1, 1].
+    The difference :math:`1 + g^2 - q` loses its digits to cancellation as
+    :math:`g \to 0` (error :math:`\varepsilon/2g`). Substituting :math:`q` and
+    expanding in :math:`g` cancels the factor :math:`g` analytically:
+
+    .. math:: \mu = \frac{m + g (m^2 + 3)/2 + g^2 m + g^3 (m^2 - 1)/2}{D^2},
+
+    which is exact at :math:`g = 0` (:math:`\mu = m`) and at :math:`m = \pm 1`
+    (:math:`\mu = \pm 1`). The result is clipped to [-1, 1].
 
     Example
     -------
@@ -348,10 +347,10 @@ def _hg_cosine_from_uniform(g, uniform):
     >>> _hg_cosine_from_uniform(0., .25)
     -0.5
     """
-    if abs(g) < _ISOTROPIC_G_THRESHOLD:
-        return 2 * uniform - 1
-    sqrt_q = (1 - g*g) / (1 - g + 2*g*uniform)
-    return max(-1., min(1., (1 + g*g - sqrt_q*sqrt_q) / (2*g)))
+    m = 2*uniform - 1
+    denominator = 1 + g*m
+    numerator = m + g*(m*m + 3)/2 + g*g*m + g**3*(m*m - 1)/2
+    return max(-1., min(1., numerator / (denominator*denominator)))
 
 
 @njit(cache=True)

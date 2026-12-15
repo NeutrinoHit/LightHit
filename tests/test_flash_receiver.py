@@ -200,10 +200,6 @@ def test_a_missing_glass_table_is_refused(flash, tmp_path):
         glass.transport(flash)
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "the table spectra of orders 1 and >=2 carry no exp(i omega t_e), while the direct "
-    "spectrum and the time origin do: a flash emitted at t_e != 0 shifts the scattered "
-    "bins by -t_e relative to the direct bins"))
 def test_emission_time_leaves_the_bins_relative_to_the_origin_unchanged(glass_route, flash):
     _, kernel, response = glass_route
     later = lh.IsotropicFlash.monochromatic([0.0, 0.0, 0.0], 1e9, 450.0, time_ns=10.0)
