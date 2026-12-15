@@ -24,7 +24,9 @@ symbol                        name in the code                                  
 :math:`w_b,\ n_b`             weight and phase index of the spectral yield rule             nm, 1
 :math:`Y'`                    ``yield_slope``                                               1
 :math:`r(s)`                  ``ratio``, yield ratio :math:`1 - sY'`                        1
+:math:`Q^m_{L,R}(\rho_j, x)`  base prefixes (``base.charge_left``, ``base.charge_right``)     pe
 :math:`D^m_{L,R}(\rho_j, x)`  prefixes of the mode (``left``, ``right``)                    pe
+:math:`f_m`                   look monomials of the OM direction (``cuts.features``)         1
 :math:`q_j,\ d_j`             base and mode charge of a piece at radius :math:`\rho_j`      pe
 :math:`\rho_j`                radius node (``radii_m[node]``)                               m
 :math:`c_0, c_2`              Frank–Tamm coefficients                                       nm
@@ -34,10 +36,10 @@ symbol                        name in the code                                  
 Method
 ------
 1. **Yield.** The Frank–Tamm yield per unit wavelength is
-   :math:`c_0 + c_2/n_b^2`, with the cone factor :math:`1-1/(\beta n_b)^2`
-   giving :math:`c_2 = -c_0/\beta^2`. A piece with :math:`c_2 = -c_0/\beta^2` emits at node
-   :math:`b` the yield :math:`c_0(1 - 1/(\beta n_b)^2) = c_0(1 - 1/n_b^2)
-   - c_0 s/n_b^2`, linear in :math:`s`. Summed over the rule,
+   :math:`c_0(1 - 1/(\beta n_b)^2) = c_0 + c_2/n_b^2` at node :math:`b`,
+   with :math:`c_2 = -c_0/\beta^2`. With :math:`1/\beta^2 = 1 + s` this is
+   :math:`c_0(1 - 1/n_b^2) - c_0 s/n_b^2`, linear in :math:`s`. Summed over
+   the rule,
 
    .. math::
        r(s) = \frac{Y(s)}{Y(0)} = 1 - sY', \qquad
@@ -74,11 +76,12 @@ Method
 4. **Validity** (:meth:`FirstChargeBetaAtlas.supports_many`):
    :math:`\beta \in [\beta_a, 1]`, :math:`\rho` inside the radius nodes,
    the piece inside the :math:`x` edges and not shorter than
-   ``minimum_span_over_rho`` times :math:`\rho` (narrower pieces fall
-   inside one cell of the base grid, where its error is larger).
-   The setting is ``MINIMUM_SPAN_OVER_RHO`` in
-   ``tools/tables/build_first_beta_charge.py``. See "Numbers to measure"
-   in ``docs/muon-ge2.md`` for the short-cut comparison.
+   ``minimum_span_over_rho`` times :math:`\rho`. Such a narrow piece lies
+   inside one cell of the :math:`x` grid, where the PCHIP error of the prefix
+   difference is largest. The setting is ``MINIMUM_SPAN_OVER_RHO`` in
+   ``tools/tables/build_first_beta_charge.py``; the measured error against
+   direct order-1 integrals is in ``docs/muon-ge2.md``, section "Numbers to
+   measure".
 
 The builder checks the charge against direct order-1 integrals at six radii,
 three looks, the anchor and three values of :math:`\beta` between it and 1
@@ -105,7 +108,7 @@ from .track_first_atlas import acceptance_features, checked_source_range, orient
 if TYPE_CHECKING:
     from ..transport import TransportKernel
 
-__all__ = ["SCHEMA", "RADIAL_NODES", "NEGLIGIBLE_RADIAL_WEIGHT", "FirstChargeBetaAtlas", "yield_ratio",
+__all__ = ["SCHEMA", "RADIAL_NODES", "NEGLIGIBLE_RADIAL_WEIGHT", "FirstChargeBetaAtlas", "yield_ratio", "s_from_beta",
            "example_first_beta_atlas"]
 
 #: Schema of the file of the mode.
@@ -126,6 +129,29 @@ RADIAL_NODES = 3
 #: :math:`|L_j| \le \epsilon/|\ln \text{tiny}|` that factor is 1 within
 #: :math:`\epsilon`. At a node the other weights are exactly 0.
 NEGLIGIBLE_RADIAL_WEIGHT = np.finfo(float).eps / abs(np.log(np.finfo(float).tiny))
+
+
+def s_from_beta(beta: ArrayLike) -> np.ndarray:
+    r"""The variable of the mode, :math:`s = 1/\beta^2 - 1`.
+
+    Parameters
+    ----------
+    beta : array
+        :math:`\beta > 0`.
+
+    Returns
+    -------
+    array
+        :math:`s`; zero at :math:`\beta = 1`, positive below.
+
+    Example
+    -------
+    At :math:`\beta = 0.5`, :math:`s = 1/0.25 - 1 = 3`:
+
+    >>> float(s_from_beta(0.5))
+    3.0
+    """
+    return 1 / np.asarray(beta, float)**2 - 1
 
 
 def yield_ratio(beta: ArrayLike, yield_slope: float) -> np.ndarray:
@@ -154,8 +180,7 @@ def yield_ratio(beta: ArrayLike, yield_slope: float) -> np.ndarray:
     >>> bool(np.isclose(yield_ratio(0.99, slope), (1 - 1 / (0.99 * 1.35)**2) / (1 - 1 / 1.35**2), rtol=1e-14))
     True
     """
-    s = 1 / np.asarray(beta, float)**2 - 1
-    return 1 - s * yield_slope
+    return 1 - s_from_beta(beta) * yield_slope
 
 
 class _FirstAtlasBase(Protocol):
@@ -199,13 +224,25 @@ class _RadialStencil:
     weights: np.ndarray
 
 
+@dataclass(frozen=True)
+class _PrefixCubics:
+    """PCHIP cubics of the left and right prefixes (see :func:`_pchip_cubic`)."""
+
+    left: np.ndarray
+    right: np.ndarray
+
+    @property
+    def nbytes(self) -> int:
+        return self.left.nbytes + self.right.nbytes
+
+
 def _pchip_cubic(x_edges: np.ndarray, prefix: np.ndarray) -> np.ndarray:
     """Fit each prefix in x. Axes are radius, descending power, cell, monomial."""
     cubic = PchipInterpolator(x_edges, prefix, axis=1).c
     return np.moveaxis(cubic, 2, 0)
 
 
-def _radial_stencil(impact_m: np.ndarray, radii_m: np.ndarray) -> _RadialStencil:
+def _radial_stencil(rho_m: np.ndarray, radii_m: np.ndarray) -> _RadialStencil:
     r"""Three consecutive nodes and weights :math:`L_j` (step 3).
 
     Start one node before the insertion point, clipped to keep the full
@@ -216,14 +253,14 @@ def _radial_stencil(impact_m: np.ndarray, radii_m: np.ndarray) -> _RadialStencil
 
     At a node its weight is one and the other two are zero.
     """
-    first_node = np.clip(np.searchsorted(radii_m, impact_m) - 1, 0, len(radii_m) - RADIAL_NODES)
-    weights = np.ones((RADIAL_NODES, len(impact_m)))
+    first_node = np.clip(np.searchsorted(radii_m, rho_m) - 1, 0, len(radii_m) - RADIAL_NODES)
+    weights = np.ones((RADIAL_NODES, len(rho_m)))
     for j in range(RADIAL_NODES):
         rho_j_m = radii_m[first_node + j]
         for k in range(RADIAL_NODES):
             if k != j:
                 rho_k_m = radii_m[first_node + k]
-                weights[j] *= (impact_m - rho_k_m) / (rho_j_m - rho_k_m)
+                weights[j] *= (rho_m - rho_k_m) / (rho_j_m - rho_k_m)
     return _RadialStencil(first_node, weights)
 
 
@@ -239,6 +276,9 @@ class FirstChargeBetaAtlas:
         ``beta_min``, ``anchor``, ``yield_slope``, ``minimum_span_over_rho``,
         ``base_manifest_sha256``, ``synthetic_validation_passed`` and the
         build record.
+    minimum_span_over_rho : float
+        Shortest accepted piece in units of :math:`\rho` (step 4); 0 when
+        the file records none.
     left, right : (J, K + 1, M) arrays
         :math:`D^m_L`, :math:`D^m_R`. There are M look monomials, given
         by ``len(base.powers)``, and K cells per radius.
@@ -268,12 +308,10 @@ class FirstChargeBetaAtlas:
         self.base = base
         self._read_mode(path)
         self._check_payload(require_validated=require_validated)
-        self._cubic = {
-            'mode_left': _pchip_cubic(base.x_edges, self.left),
-            'mode_right': _pchip_cubic(base.x_edges, self.right),
-            'base_left': _pchip_cubic(base.x_edges, base.charge_left),
-            'base_right': _pchip_cubic(base.x_edges, base.charge_right),
-        }
+        self._mode_cubics = _PrefixCubics(left=_pchip_cubic(base.x_edges, self.left),
+                                          right=_pchip_cubic(base.x_edges, self.right))
+        self._base_cubics = _PrefixCubics(left=_pchip_cubic(base.x_edges, base.charge_left),
+                                          right=_pchip_cubic(base.x_edges, base.charge_right))
 
     def _read_mode(self, path: str | Path) -> None:
         """Read the two prefixes and settings from the order-1 mode file."""
@@ -281,6 +319,7 @@ class FirstChargeBetaAtlas:
             if str(data['schema']) != SCHEMA:
                 raise ValueError(f'''unsupported order-1 beta mode schema {data['schema']}, expected {SCHEMA}''')
             self.metadata: _ModeMetadata = json.loads(str(data['metadata']))
+            self.minimum_span_over_rho = self.metadata.get('minimum_span_over_rho', 0.)
             self.left = data['left'].copy()
             self.right = data['right'].copy()
 
@@ -312,14 +351,18 @@ class FirstChargeBetaAtlas:
         >>> model.resident_bytes == 8 * radii * monomials * (2 * edges + 4 * 4 * (edges - 1))
         True
         """
-        return self.left.nbytes + self.right.nbytes + sum(a.nbytes for a in self._cubic.values())
+        return self.left.nbytes + self.right.nbytes + self._mode_cubics.nbytes + self._base_cubics.nbytes
 
     def validate_kernel(self, kernel: TransportKernel) -> None:
-        """The optics check of the base atlas.
+        """Raise ValueError if the optics of ``kernel`` differ from those the base atlas was built with.
+
+        The check is the one of the base atlas
+        (:func:`lighthit.muon.optics_contract.contract_matches`).
 
         Parameters
         ----------
         kernel : lighthit.transport.TransportKernel
+            Transport kernel whose optics are compared.
 
         Example
         -------
@@ -359,39 +402,42 @@ class FirstChargeBetaAtlas:
         >>> inside.tolist()
         [True, False, False]
         """
-        impact_m, beta, low_m, high_m = np.broadcast_arrays(
+        rho_m, beta, u1_m, u2_m = np.broadcast_arrays(
             np.asarray(rho, float), np.asarray(beta, float), np.asarray(lo, float), np.asarray(hi, float),
         )
         with np.errstate(divide='ignore', invalid='ignore'):
-            return (self._beta_in_range(beta) & self._radius_in_range(impact_m)
-                    & (self._span_over_rho(low_m=low_m, high_m=high_m, impact_m=impact_m)
-                       >= self.metadata.get('minimum_span_over_rho', 0.))
-                    & (low_m < high_m) & (low_m / impact_m >= self.base.x_edges[0])
-                    & (high_m / impact_m <= self.base.x_edges[-1]))
+            return (self._beta_in_range(beta) & self._radius_in_range(rho_m)
+                    & (self._span_over_rho(u1_m=u1_m, u2_m=u2_m, rho_m=rho_m)
+                       >= self.minimum_span_over_rho)
+                    & (u1_m < u2_m) & (u1_m / rho_m >= self.base.x_edges[0])
+                    & (u2_m / rho_m <= self.base.x_edges[-1]))
 
     def _beta_in_range(self, beta: np.ndarray) -> np.ndarray:
         return (self.metadata['beta_min'] <= beta) & (beta <= 1)
 
-    def _radius_in_range(self, impact_m: np.ndarray) -> np.ndarray:
-        return (self.base.radii_m[0] <= impact_m) & (impact_m <= self.base.radii_m[-1])
+    def _radius_in_range(self, rho_m: np.ndarray) -> np.ndarray:
+        return (self.base.radii_m[0] <= rho_m) & (rho_m <= self.base.radii_m[-1])
 
     @staticmethod
-    def _span_over_rho(*, low_m: np.ndarray, high_m: np.ndarray, impact_m: np.ndarray) -> np.ndarray:
-        return (high_m - low_m) / impact_m
+    def _span_over_rho(*, u1_m: np.ndarray, u2_m: np.ndarray, rho_m: np.ndarray) -> np.ndarray:
+        return (u2_m - u1_m) / rho_m
 
-    def _prefix_at_end(self, name: str, *, node: np.ndarray, cuts: _SourceCuts, end: int) -> np.ndarray:
+    def _prefix_at_end(self, cubic: np.ndarray, *, node: np.ndarray, cuts: _SourceCuts, end: int) -> np.ndarray:
         r"""Evaluate :math:`\sum_m f_m Q^m(x_{end})` at one end of each cut.
 
-        The PCHIP cubic is :math:`Q^m = ((c_3t+c_2)t+c_1)t+c_0`,
-        where :math:`t = x_{end} - x_i` and :math:`i` is its cell.
+        The PCHIP cubic is :math:`Q^m = ((c_0t+c_1)t+c_2)t+c_3`, with
+        :math:`c_k` the coefficient of :math:`t^{3-k}` (descending powers, the
+        order of the stored table), :math:`t = x_{end} - x_i` and :math:`i`
+        the cell of the end.
         """
         cell = cuts.cells[:, end]
         t = (cuts.bounds[:, end] - self.base.x_edges[cell])[:, None]
-        c = self._cubic[name][node, :, cell, :]
-        prefix = ((c[:, 0] * t + c[:, 1]) * t + c[:, 2]) * t + c[:, 3]
+        c = cubic[node, :, cell, :]
+        c_0, c_1, c_2, c_3 = c[:, 0], c[:, 1], c[:, 2], c[:, 3]
+        prefix = ((c_0 * t + c_1) * t + c_2) * t + c_3
         return np.einsum('ij,ij->i', prefix, cuts.features)
 
-    def _charge_at_node(self, left: str, right: str, *, node: np.ndarray, cuts: _SourceCuts) -> np.ndarray:
+    def _charge_at_node(self, cubics: _PrefixCubics, *, node: np.ndarray, cuts: _SourceCuts) -> np.ndarray:
         r"""Charge at one radius node per piece, using the less cancelling side.
 
         .. math::
@@ -400,8 +446,9 @@ class FirstChargeBetaAtlas:
 
         Parameters
         ----------
-        left, right : str
-            Names of the cubic prefix tables of the base or of the mode.
+        cubics : _PrefixCubics
+            Cubic prefix tables of the base (:math:`q_j`) or of the mode
+            (:math:`d_j`).
         node : (N,) int array
             Radius node for each piece.
         cuts : _SourceCuts
@@ -413,10 +460,10 @@ class FirstChargeBetaAtlas:
         (N,) array
             Charge, pe, for a unit source coefficient per metre.
         """
-        left_low = self._prefix_at_end(left, node=node, cuts=cuts, end=0)
-        left_high = self._prefix_at_end(left, node=node, cuts=cuts, end=1)
-        right_low = self._prefix_at_end(right, node=node, cuts=cuts, end=0)
-        right_high = self._prefix_at_end(right, node=node, cuts=cuts, end=1)
+        left_low = self._prefix_at_end(cubics.left, node=node, cuts=cuts, end=0)
+        left_high = self._prefix_at_end(cubics.left, node=node, cuts=cuts, end=1)
+        right_low = self._prefix_at_end(cubics.right, node=node, cuts=cuts, end=0)
+        right_high = self._prefix_at_end(cubics.right, node=node, cuts=cuts, end=1)
         return np.where(abs(left_low) + abs(left_high) <= abs(right_low) + abs(right_high),
                         left_high - left_low, right_low - right_high)
 
@@ -463,40 +510,38 @@ class FirstChargeBetaAtlas:
         >>> bool(np.isclose(ratio[0], yield_ratio(0.999, 0.8) * (1 + 0.2 * s), rtol=1e-12))
         True
         """
-        # 4. Check the inputs and locate the ends of each scaled source cut.
-        impact_m = np.asarray(rho, float)
-        beta = np.broadcast_to(np.asarray(beta, float), impact_m.shape)
-        coefficient0_per_m = np.broadcast_to(np.asarray(coefficient0_per_m, float), impact_m.shape)
-        cuts = self._checked_cuts(impact_m=impact_m, look=np.asarray(look, float), low_m=lo, high_m=hi,
+        # 4. The piece, beta and rho lie in the validated region; 3. locate the ends in the x cells.
+        rho_m = np.asarray(rho, float)
+        beta = np.broadcast_to(np.asarray(beta, float), rho_m.shape)
+        coefficient0_per_m = np.broadcast_to(np.asarray(coefficient0_per_m, float), rho_m.shape)
+        cuts = self._checked_cuts(rho_m=rho_m, look=np.asarray(look, float), u1_m=lo, u2_m=hi,
                                   beta=beta, coefficient0_per_m=coefficient0_per_m, enforce_span=enforce_span)
-        # 1. Separate the exact change of yield from the shape change.
-        s = 1 / beta**2 - 1
+        # 1. The exact yield ratio r(s), separated from the change of shape.
+        s = s_from_beta(beta)
         ratio = yield_ratio(beta, self.metadata['yield_slope'])
-        # 3. Interpolate the corrected charge on the three radius nodes.
-        stencil = _radial_stencil(impact_m, self.base.radii_m)
+        # 3. Lagrange weights of the three radius nodes, then the sum of ln[r (q_j + s d_j)].
+        stencil = _radial_stencil(rho_m, self.base.radii_m)
         return self._radial_charge(stencil=stencil, cuts=cuts, s=s, ratio=ratio,
                                    coefficient0_per_m=coefficient0_per_m)
 
-    def _checked_cuts(self, *, impact_m: np.ndarray, look: np.ndarray, low_m: ArrayLike, high_m: ArrayLike,
+    def _checked_cuts(self, *, rho_m: np.ndarray, look: np.ndarray, u1_m: ArrayLike, u2_m: ArrayLike,
                       beta: np.ndarray, coefficient0_per_m: np.ndarray, enforce_span: bool) -> _SourceCuts:
         """Check each piece and locate its two ends in the base prefix grid."""
         if not (np.isfinite(beta) & self._beta_in_range(beta)).all():
             beta_min = self.metadata['beta_min']
             raise ValueError(f'beta outside validated interval [{beta_min}, 1]')
-        if impact_m.ndim != 1 or not self._radius_in_range(impact_m).all():
+        if rho_m.ndim != 1 or not self._radius_in_range(rho_m).all():
             low, high = self.base.radii_m[0], self.base.radii_m[-1]
             raise ValueError(f'impact parameters must be a vector in [{low}, {high}] m')
-        if look.shape != (len(impact_m), 3) or not np.allclose(np.linalg.norm(look, axis=1), 1.):
+        if look.shape != (len(rho_m), 3) or not np.allclose(np.linalg.norm(look, axis=1), 1.):
             raise ValueError('one unit look of shape (3,) per piece required')
         if not np.all(np.isfinite(coefficient0_per_m) & (coefficient0_per_m >= 0)):
             raise ValueError('coefficient0_per_m must be finite and nonnegative')
         if enforce_span:
-            span = self._span_over_rho(low_m=np.asarray(low_m), high_m=np.asarray(high_m), impact_m=impact_m)
-            # A missing setting in older files means no minimum span.
-            minimum_span = self.metadata.get('minimum_span_over_rho', 0.)
-            if np.any(span < minimum_span):
-                raise ValueError(f'piece narrower than {minimum_span} times its impact parameter')
-        bounds = checked_source_range(np.column_stack((low_m, high_m)) / impact_m[:, None], self.base.x_edges)
+            span = self._span_over_rho(u1_m=np.asarray(u1_m), u2_m=np.asarray(u2_m), rho_m=rho_m)
+            if np.any(span < self.minimum_span_over_rho):
+                raise ValueError(f'piece narrower than {self.minimum_span_over_rho} times its impact parameter')
+        bounds = checked_source_range(np.column_stack((u1_m, u2_m)) / rho_m[:, None], self.base.x_edges)
         cells = source_cells(self.base.x_edges, bounds).cells
         return _SourceCuts(bounds=bounds, cells=cells, features=acceptance_features(look, self.base.powers))
 
@@ -507,8 +552,8 @@ class FirstChargeBetaAtlas:
         valid = np.ones(len(s), bool)
         for j, weight in enumerate(stencil.weights):
             node = stencil.first_node + j
-            d_j = self._charge_at_node('mode_left', 'mode_right', node=node, cuts=cuts)
-            q_j = self._charge_at_node('base_left', 'base_right', node=node, cuts=cuts)
+            d_j = self._charge_at_node(self._mode_cubics, node=node, cuts=cuts)
+            q_j = self._charge_at_node(self._base_cubics, node=node, cuts=cuts)
             q_j_beta = ratio * (q_j + s * d_j)
             used = abs(weight) > NEGLIGIBLE_RADIAL_WEIGHT
             valid &= (~used) | (np.isfinite(q_j_beta) & (q_j_beta > 0))
