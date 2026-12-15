@@ -452,3 +452,15 @@ def test_input_errors_name_the_wrong_value():
         transport.transport_universal_primary(k, s, first_store=First(.2), ge2_store=Ge2(k,.2), time_origin_ns=np.zeros(3))
     with pytest.raises(ValueError,match="'bad'"):
         transport.DirectGe2(k,None,quadrature='bad')
+
+
+def test_axial_piece_raises_inside_the_outer_radius_not_only_the_inner_ball():
+    """rho = 0 with u in [2, 12]: outside r_min = 1, inside r_max = 20, so the shell refuses it."""
+    frame=transport.PieceFrame(z_m=np.array([12.]),radial_m=np.zeros((1,3)),rho_m=np.array([0.]))
+    with pytest.raises(ValueError,match='unvalidated inner'):
+        transport._radial_shell(frame,np.array([10.]),(1.,20.),om=0,near_oms=set())
+
+
+def test_axial_piece_beyond_the_outer_radius_is_left_out_without_error():
+    frame=transport.PieceFrame(z_m=np.array([40.]),radial_m=np.zeros((1,3)),rho_m=np.array([0.]))
+    assert len(transport._radial_shell(frame,np.array([10.]),(1.,20.),om=0,near_oms=set()))==0
