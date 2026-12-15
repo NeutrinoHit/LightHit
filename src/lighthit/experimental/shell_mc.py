@@ -10,14 +10,21 @@ matrices or Bessel integrals. This experimental module requires Numba.
 
 Notation
 --------
-===================  =================================  =================================
-Symbol               Code                               Meaning
-===================  =================================  =================================
-:math:`\mu_s,\mu_a`  ``scattering_per_m, absorptions``  Interaction rates, 1/m
-:math:`d,b^2`        ``along_m, impact_sq_m2``          Projection and squared impact
-:math:`L,a`          ``path_m, distance_m``             Path before and along a flight, m
-:math:`\mu`          ``cosine``                         Outward radial cosine
-===================  =================================  =================================
+=============================  =================================  ========================================
+Symbol                         Code                               Meaning
+=============================  =================================  ========================================
+:math:`\mu_s,\mu_a`            ``scattering_per_m, absorptions``  Scattering and absorption coefficients, 1/m
+:math:`x`                      ``position_m``                     Photon position, m
+:math:`s`                      ``direction``                      Unit direction of the photon
+:math:`d,b^2`                  ``along_m, impact_sq_m2``          Projection :math:`x\cdot s`, m, and squared impact, m^2
+:math:`L,a`                    ``path_m, distance_m``             Path before and along a flight, m
+:math:`R,R_{\rm in/out}`       ``radius_m, inner_m, outer_m``     Shell centre and boundaries, :math:`R\mp w/2`, m
+:math:`w`                      ``widths_m``                       Full shell width, m
+:math:`g`                      ``g``                              Mean cosine of the Henyey-Greenstein phase function
+:math:`u`                      ``uniform``                        Uniform random number in [0, 1)
+:math:`\mu`                    ``cosine``                         Outward radial cosine
+order                          ``order_bin``                      Collisions so far: 0, 1 or >= 2
+=============================  =================================  ========================================
 
 Method
 ------
@@ -35,9 +42,22 @@ Method
 5. Divide each tally by photon count times shell volume,
    :math:`4\pi(R_{\rm out}^3-R_{\rm in}^3)/3`. Separate order 0, 1 and >=2.
 
+Order-0 limit
+-------------
+An unscattered photon from the origin crosses the shell radially. Its
+expected fluence per photon, averaged over the shell volume
+:math:`V=4\pi(R_{\rm out}^3-R_{\rm in}^3)/3`, is
+
+.. math:: \phi_0=\frac1V\int_{R_{\rm in}}^{R_{\rm out}}
+          4\pi r^2\,\frac{e^{-(\mu_a+\mu_s)r}}{4\pi r^2}\,dr
+          =\frac1V\int_{R_{\rm in}}^{R_{\rm out}} e^{-(\mu_a+\mu_s)r}\,dr,
+
+and the radial current of order 0 equals it.
+
 See ``docs/experimental.md`` for the relation to the surface estimator.
 """
 from dataclasses import dataclass
+from enum import IntEnum
 from typing import NamedTuple
 
 import numpy as np
@@ -51,13 +71,32 @@ except ImportError as exc:
 
 # Keep log(u) finite if the uniform generator returns zero.
 _MIN_UNIFORM = 1e-300
-# Below this |g| the numerator of the inverse HG CDF loses digits by subtraction.
+# Below this |g| the numerator of the inverse HG CDF loses digits by subtraction;
+# the isotropic form 2u - 1 differs from it by O(g), below double precision here.
 _ISOTROPIC_LIMIT = 1e-12
-# Use an alternative tangent axis before the first axis becomes parallel.
+# For |s_z| < 0.9 use e_1 = (-s_y, s_x, 0), of norm sqrt(1 - s_z^2) > 0.43; otherwise
+# e_1 = (0, -s_z, s_y), of norm sqrt(s_y^2 + s_z^2) >= |s_z| >= 0.9. Both avoid a
+# vanishing e_1 before it is normalized.
 _TANGENT_AXIS_SWITCH = 0.9
 
-_FLUENCE, _CURRENT, _SECOND_MOMENT, _PATH_MOMENT, _CURRENT_PATH_MOMENT = range(5)
-_MULTIPLE_SCATTERING = 2
+
+class Observable(IntEnum):
+    """Index of the last axis of a ``shell_estimate`` result."""
+    FLUENCE = 0                # 1, per photon, 1/m^2
+    CURRENT = 1                # radial cosine, 1/m^2
+    SECOND_MOMENT = 2          # radial cosine squared, 1/m^2
+    PATH_MOMENT = 3            # cumulative path, 1/m
+    CURRENT_PATH_MOMENT = 4    # radial cosine times cumulative path, 1/m
+
+
+_FLUENCE = int(Observable.FLUENCE)
+_CURRENT = int(Observable.CURRENT)
+_SECOND_MOMENT = int(Observable.SECOND_MOMENT)
+_PATH_MOMENT = int(Observable.PATH_MOMENT)
+_CURRENT_PATH_MOMENT = int(Observable.CURRENT_PATH_MOMENT)
+_OBSERVABLES = len(Observable)
+_MULTIPLE_SCATTERING = 2                      # order bin of two or more collisions
+_ORDER_BINS = _MULTIPLE_SCATTERING + 1        # orders 0, 1 and >= 2
 
 
 class _FlightInterval(NamedTuple):
@@ -156,11 +195,20 @@ def _scatter_direction(direction, g):
 
 
 @njit(cache=True)
+def _shell_volume_m3(radius_m, width_m):
+    r"""Volume :math:`4\pi(R_{\rm out}^3-R_{\rm in}^3)/3` of a shell of centre R and width w.
+
+    Example: R = 1.5, w = 1 gives 4 pi (8 - 1) / 3 = 28 pi / 3 m^3.
+    """
+    return 4 * np.pi / 3 * ((radius_m + width_m / 2)**3 - (radius_m - width_m / 2)**3)
+
+
+@njit(cache=True)
 def _walk(photons, seed, scattering_per_m, g, absorptions_per_m, radii_m, widths_m,
           max_path_m, gauss_nodes, gauss_weights):
     """Trace one batch and normalize its shell track-length tallies."""
     np.random.seed(seed)
-    moments = np.zeros((len(absorptions_per_m), len(radii_m), 3, 5))
+    moments = np.zeros((len(absorptions_per_m), len(radii_m), _ORDER_BINS, _OBSERVABLES))
     for _ in range(photons):
         position_m = np.zeros(3)
         direction = np.array([0.0, 0.0, 1.0])
@@ -195,23 +243,41 @@ def _walk(photons, seed, scattering_per_m, g, absorptions_per_m, radii_m, widths
             order += 1
     # 5. Normalize the volume average.
     for i, radius_m in enumerate(radii_m):
-        volume_m3 = 4 * np.pi / 3 * ((radius_m + widths_m[i] / 2)**3
-                                     - (radius_m - widths_m[i] / 2)**3)
-        moments[:, i, :, :] /= photons * volume_m3
+        moments[:, i, :, :] /= photons * _shell_volume_m3(radius_m, widths_m[i])
     return moments
 
 
-def _shell_inputs(absorptions, radii_m, widths_m):
+def _checked_inputs(*, scattering_per_m, g, absorptions, radii_m, widths_m, max_path_m,
+                    photons_per_batch, batches, quadrature_order) -> _ShellInputs:
+    """Validate the run parameters and return the shell arrays as float arrays."""
     absorptions_per_m = np.atleast_1d(np.asarray(absorptions, float))
     radii = np.atleast_1d(np.asarray(radii_m, float))
     widths = np.broadcast_to(np.asarray(widths_m, float), radii.shape).copy()
     if not np.isfinite(absorptions_per_m).all() or np.any(absorptions_per_m <= 0):
-        raise ValueError("absorption coefficients must be finite and positive")
+        raise ValueError(f"absorption coefficients must be finite and positive, got {absorptions_per_m}")
     if not np.isfinite(radii).all() or np.any(radii <= 0):
-        raise ValueError("shell radii must be finite and positive")
+        raise ValueError(f"shell radii must be finite and positive, got {radii}")
     if not np.isfinite(widths).all() or np.any(widths <= 0) or np.any(widths >= 2 * radii):
-        raise ValueError("shell widths must be finite and lie in (0, 2 * radius)")
+        raise ValueError(f"shell widths must be finite and lie in (0, 2 * radius), got {widths}")
+    if not np.isfinite(scattering_per_m) or scattering_per_m <= 0:
+        raise ValueError(f"scattering_per_m must be finite and positive, got {scattering_per_m}")
+    if not -1 < g < 1:
+        raise ValueError(f"g must lie in (-1, 1), got {g}")
+    outermost_m = np.max(radii + widths / 2)
+    if not np.isfinite(max_path_m) or max_path_m <= outermost_m:
+        raise ValueError(f"max_path_m must exceed the outer radius {outermost_m} m, got {max_path_m}")
+    for name, value in (("photons_per_batch", photons_per_batch), ("batches", batches),
+                        ("quadrature_order", quadrature_order)):
+        if not isinstance(value, (int, np.integer)) or value < 2:
+            raise ValueError(f"{name} must be an integer >= 2, got {value}")
     return _ShellInputs(absorptions_per_m=absorptions_per_m, radii_m=radii, widths_m=widths)
+
+
+def _unit_interval_rule(quadrature_order):
+    """Gauss-Legendre nodes and weights mapped from [-1, 1] to fractions of a chord."""
+    nodes, weights = roots_legendre(quadrature_order)
+    # t = (x+1)/2 and dt = dx/2 map the rule onto fractions of the chord.
+    return (nodes + 1) / 2, weights / 2
 
 
 def shell_estimate(*, scattering_per_m: float = 0.022, g: float = 0.9,
@@ -221,8 +287,18 @@ def shell_estimate(*, scattering_per_m: float = 0.022, g: float = 0.9,
                    quadrature_order: int = 8) -> np.ndarray:
     """Return batch estimates. Axes: batch, absorption, radius, order, observable.
 
-    Observables: (1, radial_cosine, radial_cosine**2, path, cosine*path).
-    Missing tracks beyond max_path must be checked by a second max_path run.
+    Observables, indexed by :class:`Observable`: (1, radial_cosine,
+    radial_cosine**2, path, cosine*path).
+    Track length after the path cap is not tallied; its weight is at most
+    exp(-mu_a * max_path_m). Check the truncation by repeating the run with a
+    larger max_path_m.
+
+    The defaults are illustrative values for a water-like medium (scattering
+    0.022/m, g = 0.9, absorption 0.02 and 0.07 /m, shells at 20 and 80 m);
+    they are not tied to a measurement.
+
+    The order-0 part obeys the closed form of the module docstring,
+    phi_0 = (1/V) integral of exp(-(mu_a+mu_s) r) dr over the shell.
 
     Parameters
     ----------
@@ -246,7 +322,7 @@ def shell_estimate(*, scattering_per_m: float = 0.022, g: float = 0.9,
     Returns
     -------
     ndarray
-        Shape (batches, absorptions, radii, 3, 5). Orders are zero, one
+        Shape (batches, absorptions, radii, _ORDER_BINS = 3, _OBSERVABLES = 5). Orders are zero, one
         and two or more collisions. The first three observables are per
         emitted photon in 1/m^2, and the last two in 1/m.
 
@@ -257,20 +333,26 @@ def shell_estimate(*, scattering_per_m: float = 0.022, g: float = 0.9,
     ...                        batches=2, max_path_m=2., quadrature_order=2)
     >>> np.array_equal(batch[..., 0, 0], batch[..., 0, 1])
     True
-    """
-    inputs = _shell_inputs(absorptions, radii_m, widths_m)
-    if not np.isfinite(scattering_per_m) or scattering_per_m <= 0 or not -1 < g < 1:
-        raise ValueError("Require positive scattering and -1<g<1")
-    if not np.isfinite(max_path_m) or max_path_m <= np.max(inputs.radii_m + inputs.widths_m / 2):
-        raise ValueError("max_path_m must extend beyond every shell")
-    for value in (photons_per_batch, batches, quadrature_order):
-        if not isinstance(value, (int, np.integer)) or value < 2:
-            raise ValueError("Batch sizes and quadrature order must be integers >=2")
 
-    # t = (x+1)/2 and dt = dx/2 map the rule onto fractions of the chord.
-    nodes, weights = roots_legendre(quadrature_order)
-    gauss_nodes = (nodes + 1) / 2
-    gauss_weights = weights / 2
+    Order-0 fluence against its closed form, for mu_a = 0.07/m, mu_s = 0.5/m
+    and a shell of centre 2 m and width 1 m. The Monte Carlo value agrees
+    with the integral to 1 %:
+    >>> mu_a, mu_s = 0.07, 0.5
+    >>> batch = shell_estimate(scattering_per_m=mu_s, absorptions=[mu_a], radii_m=[2.],
+    ...                        widths_m=1., photons_per_batch=20000, batches=4,
+    ...                        max_path_m=60.)
+    >>> mc = batch[:, 0, 0, 0, Observable.FLUENCE].mean()
+    >>> volume_m3 = 4 * np.pi / 3 * (2.5**3 - 1.5**3)
+    >>> exact = (np.exp(-(mu_a + mu_s) * 1.5) - np.exp(-(mu_a + mu_s) * 2.5)) / (mu_a + mu_s) / volume_m3
+    >>> bool(abs(mc / exact - 1) < 0.01)
+    True
+    """
+    inputs = _checked_inputs(
+        scattering_per_m=scattering_per_m, g=g, absorptions=absorptions, radii_m=radii_m,
+        widths_m=widths_m, max_path_m=max_path_m, photons_per_batch=photons_per_batch,
+        batches=batches, quadrature_order=quadrature_order,
+    )
+    gauss_nodes, gauss_weights = _unit_interval_rule(quadrature_order)
     return np.array([
         _walk(photons=photons_per_batch, seed=seed + b, scattering_per_m=scattering_per_m, g=g,
               absorptions_per_m=inputs.absorptions_per_m, radii_m=inputs.radii_m, widths_m=inputs.widths_m,
@@ -285,7 +367,8 @@ class RatioEstimate(NamedTuple):
     standard_error: np.ndarray
 
 
-def ratio_with_standard_error(batch_data: ArrayLike, numerator: int = _CURRENT) -> RatioEstimate:
+def ratio_with_standard_error(batch_data: ArrayLike,
+                              numerator: int = Observable.CURRENT) -> RatioEstimate:
     r"""Ratio of ensemble means, with paired-batch delta-method standard error.
 
     For numerator :math:`f_b` and fluence :math:`q_b` in batch :math:`b`,
@@ -294,6 +377,19 @@ def ratio_with_standard_error(batch_data: ArrayLike, numerator: int = _CURRENT) 
     The default numerator is radial current. Empty fluence bins give an
     undefined ratio and error.
 
+    Parameters
+    ----------
+    batch_data : array_like
+        Shape (B, ..., 5) with batch first and observable last, as returned
+        by :func:`shell_estimate`; B is at least two.
+    numerator : int or Observable
+        Observable divided by the fluence.
+
+    Returns
+    -------
+    RatioEstimate
+        ``ratio`` and ``standard_error``, each of shape (...).
+
     Example
     -------
     >>> ratio = ratio_with_standard_error(np.array([[2., 1.], [4., 2.]]))
@@ -301,7 +397,7 @@ def ratio_with_standard_error(batch_data: ArrayLike, numerator: int = _CURRENT) 
     (0.5, 0.0)
     """
     data = np.asarray(batch_data)
-    fluence = data[..., _FLUENCE]
+    fluence = data[..., Observable.FLUENCE]
     moment = data[..., numerator]
     mean_fluence = fluence.mean(axis=0)
     mean_moment = moment.mean(axis=0)
