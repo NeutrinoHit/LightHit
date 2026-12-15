@@ -18,22 +18,29 @@ for the active ones. Three economies make it fast:
 
 Notation
 --------
-=================================  ======================================  ==================
-symbol                             name in the code                        unit
-=================================  ======================================  ==================
-:math:`b`                          node band (``fold.bands``)              1
-:math:`a_b`                        ``fold.scale[b]``, :math:`w_b\eta_b`     nm
-:math:`\tilde K_b`                 folded kernel of node :math:`b`, per    m\ :sup:`-2`
-                                   photon and unit area
-:math:`A_{b,p}`                    channels of point :math:`p`, times      photons
-                                   :math:`a_b`
-:math:`S_d`                        effective area of OM :math:`d`          m\ :sup:`2`
-:math:`h_c`                        ``cell_m`` of :func:`collapse`          m
-:math:`(\mathbf x_0, t_0)`         start of the earliest step              m, ns
-:math:`\delta_i`                   delay of step :math:`i`                 ns
-:math:`n_{g,max}`                  largest group index                     1
-:math:`e_B`                        end of the readout window               ns
-=================================  ======================================  ==================
+==========================  ================================================================  ============
+symbol                      name in the code                                                  unit
+==========================  ================================================================  ============
+:math:`b`                   node band (``fold.bands``)                                        1
+:math:`a_b`                 ``fold.scale[b]`` = :math:`w_b\eta_b`                             nm
+                            :math:`w_b`: wavelength quadrature weight of node band :math:`b`
+                            (nm); :math:`\eta_b`: OM spectral efficiency there (1);
+                            see :class:`lighthit.band_fold.BandFold`
+:math:`\tilde K_b`          folded kernel of node :math:`b`, per photon and unit area         m\ :sup:`-2`
+:math:`A_{b,p}`             channels of point :math:`p` (photons per nm) times :math:`a_b`    photons
+:math:`S_d`                 effective area of OM :math:`d`                                    m\ :sup:`2`
+:math:`\mathbf n_d`         look direction of OM :math:`d`                                    1
+:math:`\alpha`              acceptance coefficients of the OM                                 1
+:math:`(r_{min}, r_{max})`  ``radial_window_m`` of the kernels                                m
+:math:`\omega`              ``omega_per_ns``, angular frequency                               rad/ns
+:math:`N_d(\omega)`         result of :func:`apply_folded`                                    pe
+:math:`h_c`                 ``cell_m`` of :func:`collapse`                                    m
+:math:`(\mathbf x_0, t_0)`  start of the earliest step                                        m, ns
+:math:`\delta_i`            delay of step :math:`i`                                           ns
+:math:`n_{g,max}`           largest group index                                               1
+:math:`e_B`                 end of the readout window                                         ns
+readout origin              :math:`t_0 + n_g|\mathbf x_d - \mathbf x_0|/c` for OM :math:`d`   ns
+==========================  ================================================================  ============
 
 Method
 ------
@@ -46,7 +53,11 @@ Method
    the steps with :math:`\delta_i` up to ``prompt_delay_ns`` are prompt,
    the later ones are grouped in cells of ``cell_ns``, each with its own
    clock shift, and the steps whose light cannot reach the window add only
-   to the charge.
+   to the charge. The route sets ``prompt_delay_ns`` =
+   ``ShowerConfig.prompt_delay_ns`` (20 ns) and ``cell_ns`` =
+   ``ShowerConfig.delayed_cell_ns`` (20 ns), both chosen by hand and not
+   measured, and ``window_end_ns`` = the last readout bin edge
+   :math:`e_B`.
 2. **Node sources** (:func:`node_sources`): the basis of each node band
    :math:`b`, compiled as in the per-band route (threshold, cone and yield of
    band :math:`b`, :func:`lighthit.spectral_bands.band_field`; stencils on
@@ -59,10 +70,13 @@ Method
 4. **Response** (:func:`apply_folded`):
 
    .. math::
-       N_d(\omega) = S_d \sum_b \sum_p \tilde K_b(\mathbf x_d - \mathbf x_p,
-       \omega) \cdot A_{b,p}(\omega),
+       N_d(\omega) = S_d \sum_b
+       \sum_{p:\ r_{min} \le |\mathbf x_d - \mathbf x_p| \le r_{max}}
+       \tilde K_b(\mathbf x_d - \mathbf x_p, \mathbf n_d; \alpha, \omega)
+       \cdot A_{b,p}(\omega),
 
-   one geometry per pair when the node bands share their points.
+   one geometry per pair when the node bands share their points. Points
+   nearer than :math:`r_{min}` are computed by :mod:`lighthit.near_field`.
 
 The route (:func:`lighthit.shower.api.transport_shower`) applies step 4 to
 the collapsed sources for every OM in reach, adds the light that
@@ -85,6 +99,7 @@ The effect of :math:`\rho_{thin}` is given at
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
@@ -97,6 +112,8 @@ from ..constants import C_VACUUM_M_PER_NS
 from ..spectral_bands import band_field
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
+
     from ..axial_source import AxialSource, AxisFrame
     from ..band_fold import BandFold
     from ..shower_basis import ShowerBasis
@@ -109,8 +126,9 @@ __all__ = ["ELEMENTS_PER_THREAD", "DelayGroups", "DelayedGroup", "apply_folded",
 #: :func:`node_sources` compiles on at most one Numba thread per this many
 #: elements: a delayed group of a few hundred steps does not pay for waking
 #: every thread. With this rule the basis compile of a 1 TeV pi+ on 64
-#: threads took 14 s instead of 21 s (docs/route-speed.md); the value was not
-#: varied. The compiled sources do not depend on the thread count
+#: threads took 14 s instead of 21 s (docs/route-speed.md); only this rule
+#: and all threads were timed, the value 20000 itself was chosen by hand and
+#: not varied. The compiled sources do not depend on the thread count
 #: (``tests/test_shower_ge2.py``).
 ELEMENTS_PER_THREAD = 20000
 
@@ -155,8 +173,9 @@ def delay_groups(elements: SpectralLightElements, *, prompt_delay_ns: float, cel
     .. math::
         \delta_i = t_i - t_0 - \frac{|\mathbf x_i - \mathbf x_0|}{c},
 
-    with :math:`(\mathbf x_0, t_0)` the start of the earliest step. A later
-    step lies in cell :math:`\lfloor \delta_i/\Delta \rfloor` of width
+    with :math:`(\mathbf x_0, t_0)` the start of the earliest step. A step
+    with :math:`\delta_i` up to ``prompt_delay_ns`` is prompt. A later step
+    lies in cell :math:`\lfloor \delta_i/\Delta \rfloor` of width
     :math:`\Delta` = ``cell_ns``. Its light arrives at an OM, counted from
     that OM's readout origin, not before
 
@@ -165,17 +184,34 @@ def delay_groups(elements: SpectralLightElements, *, prompt_delay_ns: float, cel
 
     so a step for which this exceeds :math:`e_B` is ``beyond``.
 
+    The bound follows from the triangle inequality. The readout origin of
+    OM :math:`d` is :math:`t_0 + n_g |\mathbf x_d - \mathbf x_0|/c`
+    (:func:`lighthit.hybrid_orders.readout_origins`, :math:`n_g` the group
+    index of the fastest light) and the light of step :math:`i` arrives at
+    :math:`t_i + n_g |\mathbf x_d - \mathbf x_i|/c` at the earliest. With
+    :math:`|\mathbf x_d - \mathbf x_0| \le |\mathbf x_d - \mathbf x_i| +
+    |\mathbf x_i - \mathbf x_0|`, the arrival minus the origin is at least
+
+    .. math::
+        t_i - t_0 - n_g \frac{|\mathbf x_i - \mathbf x_0|}{c}
+        = \delta_i - (n_g - 1) \frac{|\mathbf x_i - \mathbf x_0|}{c}
+        \ge \delta_i - (n_{g,max} - 1) \frac{|\mathbf x_i - \mathbf x_0|}{c},
+
+    for every OM and for :math:`n_g \le n_{g,max}`.
+
     Parameters
     ----------
     elements : lighthit.sources.SpectralLightElements
+        The steps of the shower, with ``start_m`` and ``start_ns``.
     prompt_delay_ns : float
-        ns.
+        Largest delay :math:`\delta_i` of a step that keeps the clock of the
+        source, ns (``ShowerConfig.prompt_delay_ns``).
     cell_ns : float
-        :math:`\Delta`, ns.
+        :math:`\Delta`, width of a delay cell, ns (``ShowerConfig.delayed_cell_ns``).
     window_end_ns : float
-        :math:`e_B`, ns.
+        :math:`e_B`, end of the readout window, ns.
     group_index_max : float
-        :math:`n_{g,max}`.
+        :math:`n_{g,max}`, the largest group index of the spectrum.
 
     Returns
     -------
@@ -195,69 +231,46 @@ def delay_groups(elements: SpectralLightElements, *, prompt_delay_ns: float, cel
     ([True, False, False], [[False, True, False]], [False, False, True])
     """
     first = int(np.argmin(elements.start_ns))
-    distance = np.linalg.norm(elements.start_m - elements.start_m[first], axis=1)
-    # delta_i = t_i - t_0 - |x_i - x_0| / c
-    delay = elements.start_ns - elements.start_ns[first] - distance / C_VACUUM_M_PER_NS
-    prompt = delay <= prompt_delay_ns
-    beyond = ~prompt & (delay - (group_index_max - 1.0) * distance / C_VACUUM_M_PER_NS
-                        > window_end_ns)
+    distance_m = np.linalg.norm(elements.start_m - elements.start_m[first], axis=1)
+    flight_ns = distance_m / C_VACUUM_M_PER_NS
+    delay_ns = elements.start_ns - elements.start_ns[first] - flight_ns
+    prompt = delay_ns <= prompt_delay_ns
+    earliest_arrival_ns = delay_ns - (group_index_max - 1.0) * flight_ns
+    beyond = ~prompt & (earliest_arrival_ns > window_end_ns)
     within = ~prompt & ~beyond
     delayed = []
     if np.any(within):
-        cells = np.floor(delay / cell_ns).astype(np.int64)
+        cells = np.floor(delay_ns / cell_ns).astype(np.int64)
         for cell in np.unique(cells[within]):
             mask = within & (cells == cell)
-            delayed.append(DelayedGroup(mask=mask, shift_ns=float(delay[mask].min())))
+            delayed.append(DelayedGroup(mask=mask, shift_ns=float(delay_ns[mask].min())))
     return DelayGroups(prompt=prompt, delayed=delayed, beyond=beyond)
 
 
-def node_sources(kernel: TransportKernel, elements: SpectralLightElements, *, basis: ShowerBasis,
-                 fold: BandFold, omega_per_ns: np.ndarray, frame: AxisFrame) -> list[AxialSource]:
-    r"""Step 2: the axial-slice basis of every node band :math:`b`, times :math:`a_b`.
+@contextmanager
+def _numba_threads_for(element_count: int) -> Iterator[None]:
+    """Run the block on at most one Numba thread per :data:`ELEMENTS_PER_THREAD` elements.
 
-    Each band has its own threshold, cone, yield and thin-slice centroids,
-    so the point sets of the bands may differ slightly; the stencils sit on
-    the axis of ``frame``. A node band in which no step emits gets zero
-    channels on the points of another band.
-
-    Parameters
-    ----------
-    kernel : lighthit.transport.TransportKernel
-        Wavelengths, source degree :math:`L_s` and :math:`M`.
-    elements : lighthit.sources.SpectralLightElements
-    basis : lighthit.shower_basis.ShowerBasis
-    fold : lighthit.band_fold.BandFold
-    omega_per_ns : (W,) array
-        rad/ns.
-    frame : lighthit.axial_source.AxisFrame
-
-    Returns
-    -------
-    list of lighthit.axial_source.AxialSource
-        One per node band, in the order of ``fold.bands``.
-
-    Example
-    -------
-    >>> from lighthit.axial_source import AxisFrame
-    >>> from lighthit.band_fold import BandFold
-    >>> from lighthit.ge2_kernel_store import example_ge2_kernel
-    >>> from lighthit.shower_basis import ShowerBasis
-    >>> from lighthit.sources import CherenkovTrack
-    >>> kernel = example_ge2_kernel()
-    >>> steps = CherenkovTrack([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], 2.0).to_elements(step_m=0.5)
-    >>> fold = BandFold.of(kernel, rank=1)
-    >>> sources = node_sources(kernel, steps, basis=ShowerBasis(), fold=fold, omega_per_ns=np.zeros(1),
-    ...                        frame=AxisFrame.of(steps.field(0)))
-    >>> len(sources) == len(fold.bands)
-    True
+    The thread count of the caller is restored on exit, also after an error.
     """
-    wavelength = np.asarray(kernel.wavelength.wavelength_nm, float)
     previous = numba.get_num_threads()
-    numba.set_num_threads(max(1, min(previous, len(elements) // ELEMENTS_PER_THREAD)))
+    numba.set_num_threads(max(1, min(previous, element_count // ELEMENTS_PER_THREAD)))
     try:
-        compiled = {}
+        yield
+    finally:
+        numba.set_num_threads(previous)
+
+
+def _compile_emitting_bands(kernel: TransportKernel, elements: SpectralLightElements, *,
+                            basis: ShowerBasis, fold: BandFold, omega_per_ns: np.ndarray,
+                            frame: AxisFrame) -> dict[int, AxialSource]:
+    """The axial-slice basis of every node band in which a step emits, not yet scaled."""
+    wavelength_nm = np.asarray(kernel.wavelength.wavelength_nm, float)
+    compiled = {}
+    with _numba_threads_for(len(elements)):
         for band in fold.bands:
-            field = band_field(elements, float(wavelength[band]), float(fold.phase_index[band]))
+            field = band_field(elements, float(wavelength_nm[band]),
+                               float(fold.phase_index[band]))
             if field is None:
                 continue
             compiled[band] = compile_axial_slices(
@@ -266,18 +279,107 @@ def node_sources(kernel: TransportKernel, elements: SpectralLightElements, *, ba
                 axial_order=basis.axial_order, transverse=basis.transverse,
                 stencil_m=basis.stencil_m, stencil_threshold_m=basis.stencil_threshold_m,
                 time_step_ns=basis.time_step_ns, time_deposit=basis.time_deposit, frame=frame)
-    finally:
-        numba.set_num_threads(previous)
+    return compiled
+
+
+def node_sources(kernel: TransportKernel, elements: SpectralLightElements, *, basis: ShowerBasis,
+                 fold: BandFold, omega_per_ns: np.ndarray, frame: AxisFrame) -> list[AxialSource]:
+    r"""Step 2: the axial-slice basis of every node band :math:`b`, times :math:`a_b`.
+
+    1. The light field of band :math:`b` (:func:`lighthit.spectral_bands.band_field`).
+    2. Its axial-slice basis on the axis of ``frame``
+       (:func:`lighthit.axial_slices.compile_axial_slices`).
+    3. A node band in which no step emits gets zero channels on the points
+       of another band.
+    4. The channels are multiplied by :math:`a_b` = ``fold.scale[b]``.
+
+    Each band has its own threshold, cone, yield and thin-slice centroids,
+    so the point sets of the bands may differ slightly. The channel
+    :math:`(\ell, m) = (0, 0)` at :math:`\omega = 0` is the photon yield of
+    the band per nm times :math:`Y_{00} = 1/\sqrt{4\pi}`.
+
+    Parameters
+    ----------
+    kernel : lighthit.transport.TransportKernel
+        Wavelengths of the node bands, source degree :math:`L_s` and :math:`M`.
+    elements : lighthit.sources.SpectralLightElements
+        The steps of the shower (or of one delay group).
+    basis : lighthit.shower_basis.ShowerBasis
+        Cells, stencils and time deposit of the compilation.
+    fold : lighthit.band_fold.BandFold
+        The node bands, their phase index and the scale :math:`a_b`.
+    omega_per_ns : (W,) array
+        Angular frequencies of the spectrum, rad/ns.
+    frame : lighthit.axial_source.AxisFrame
+        Axis frame of the shower, on which the stencils sit.
+
+    Returns
+    -------
+    list of lighthit.axial_source.AxialSource
+        One per node band, in the order of ``fold.bands``.
+
+    Raises
+    ------
+    ValueError
+        No step emits in any node band.
+
+    Example
+    -------
+    A 2 m track: the 00 channel at :math:`\omega = 0`, divided by :math:`a_b`
+    and :math:`Y_{00}`, is the photon yield of the band.
+
+    >>> from lighthit.axial_source import AxisFrame
+    >>> from lighthit.band_fold import BandFold
+    >>> from lighthit.ge2_kernel_store import example_ge2_kernel
+    >>> from lighthit.shower_basis import ShowerBasis
+    >>> from lighthit.sources import CherenkovTrack
+    >>> from lighthit.spectral_bands import band_field
+    >>> kernel = example_ge2_kernel()
+    >>> steps = CherenkovTrack([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], 2.0).to_elements(step_m=0.5)
+    >>> fold = BandFold.of(kernel, rank=1)
+    >>> sources = node_sources(kernel, steps, basis=ShowerBasis(), fold=fold, omega_per_ns=np.zeros(1),
+    ...                        frame=AxisFrame.of(steps.field(0)))
+    >>> len(sources) == len(fold.bands)
+    True
+    >>> band = fold.bands[0]
+    >>> yield_per_nm = band_field(steps, float(kernel.wavelength.wavelength_nm[band]),
+    ...                           float(fold.phase_index[band])).photons.sum()
+    >>> channel_00 = sources[0].channels[:, 0, 0].sum().real
+    >>> round(float(channel_00 * np.sqrt(4 * np.pi) / fold.scale[band] / yield_per_nm), 6)
+    1.0
+    """
+    compiled = _compile_emitting_bands(kernel, elements, basis=basis, fold=fold,
+                                       omega_per_ns=omega_per_ns, frame=frame)
     if not compiled:
         raise ValueError("no element emits in any node band")
     template = next(iter(compiled.values()))
+    dark = replace(template, channels=np.zeros_like(template.channels))
     sources = []
     for band in fold.bands:
-        item = compiled.get(band)
-        if item is None:
-            item = replace(template, channels=np.zeros_like(template.channels))
+        item = compiled.get(band, dark)
         sources.append(replace(item, channels=item.channels * fold.scale[band]))
     return sources
+
+
+def _collapse_one(item: AxialSource, cell_m: float) -> AxialSource:
+    r"""One source reduced to one point per cube of side ``cell_m``, at :math:`\omega = 0`."""
+    weight = np.abs(item.channels[:, 0, 0])
+    coordinates = np.column_stack((item.z_m, item.transverse_m))
+    keys = np.floor(coordinates / float(cell_m)).astype(np.int64)
+    _, inverse = np.unique(keys, axis=0, return_inverse=True)
+    inverse = np.asarray(inverse).ravel()
+    cubes = [np.flatnonzero(inverse == cube) for cube in range(int(inverse.max()) + 1)]
+    z_m, transverse_m = [], []
+    for cube in cubes:
+        total = weight[cube].sum()
+        share = (weight[cube] / total if total > 0
+                 else np.full(len(cube), 1.0 / len(cube)))
+        z_m.append(np.sum(share * item.z_m[cube]))
+        transverse_m.append(share @ item.transverse_m[cube])
+    channels_per_cube = np.ascontiguousarray(
+        [item.channels[cube, :, :1].sum(axis=0) for cube in cubes])
+    return replace(item, z_m=np.asarray(z_m), transverse_m=np.asarray(transverse_m),
+                   channels=channels_per_cube)
 
 
 def collapse(sources: list[AxialSource], cell_m: float) -> list[AxialSource]:
@@ -292,6 +394,11 @@ def collapse(sources: list[AxialSource], cell_m: float) -> list[AxialSource]:
     Parameters
     ----------
     sources : list of lighthit.axial_source.AxialSource
+        Node sources (:func:`node_sources`). The first frequency of every
+        source must be :math:`\omega = 0`: the weights are taken from
+        frequency index 0 and only that frequency is kept. (An
+        ``AxialSource`` does not store its frequencies, so this is not
+        checked.)
     cell_m : float
         :math:`h_c`, m.
 
@@ -312,25 +419,14 @@ def collapse(sources: list[AxialSource], cell_m: float) -> list[AxialSource]:
     >>> bool(np.allclose(reduced.channels.sum(axis=0), source.channels.sum(axis=0)))
     True
     """
-    reduced = []
-    for item in sources:
-        weight = np.abs(item.channels[:, 0, 0])
-        coordinates = np.column_stack((item.z_m, item.transverse_m))
-        keys = np.floor(coordinates / float(cell_m)).astype(np.int64)
-        _, inverse = np.unique(keys, axis=0, return_inverse=True)
-        inverse = np.asarray(inverse).ravel()
-        cubes = [np.flatnonzero(inverse == cube) for cube in range(int(inverse.max()) + 1)]
-        z, transverse = [], []
-        for cube in cubes:
-            total = weight[cube].sum()
-            share = (weight[cube] / total if total > 0
-                     else np.full(len(cube), 1.0 / len(cube)))
-            z.append(np.sum(share * item.z_m[cube]))
-            transverse.append(share @ item.transverse_m[cube])
-        reduced.append(replace(item, z_m=np.asarray(z), transverse_m=np.asarray(transverse),
-                               channels=np.ascontiguousarray(np.asarray(
-                                   [item.channels[cube, :, :1].sum(axis=0) for cube in cubes]))))
-    return reduced
+    return [_collapse_one(item, cell_m) for item in sources]
+
+
+def _one_band(folded: dict, band: int) -> dict:
+    """The folded bundle restricted to the band at position ``band`` of its node bands."""
+    keep = slice(band, band + 1)
+    return dict(folded, coefficients=folded["coefficients"][keep],
+                absorption=folded["absorption"][keep], speed=folded["speed"][keep])
 
 
 def apply_folded(folded: dict, sources: list[AxialSource], *, receivers_m: np.ndarray,
@@ -339,11 +435,14 @@ def apply_folded(folded: dict, sources: list[AxialSource], *, receivers_m: np.nd
     r"""Step 4: the order :math:`\ge 2` spectrum of the node sources with the folded kernels.
 
     .. math::
-        N_d(\omega) = S_d \sum_b \sum_p \tilde K_b(\mathbf x_d - \mathbf x_p, \omega)
+        N_d(\omega) = S_d \sum_b
+        \sum_{p:\ r_{min} \le |\mathbf x_d - \mathbf x_p| \le r_{max}}
+        \tilde K_b(\mathbf x_d - \mathbf x_p, \mathbf n_d; \alpha, \omega)
         \cdot A_{b,p}(\omega),
 
-    the sources already carrying :math:`a_b`. When all node bands have the
-    same points, one geometry per pair serves them
+    the sources already carrying :math:`a_b`. Points nearer than
+    :math:`r_{min}` are computed by :mod:`lighthit.near_field`. When all node
+    bands have the same points, one geometry per pair serves them
     (:func:`lighthit.basis_response.response_per_band`); otherwise each band
     is applied alone.
 
@@ -351,11 +450,12 @@ def apply_folded(folded: dict, sources: list[AxialSource], *, receivers_m: np.nd
     ----------
     folded : dict
         Folded bundle (:func:`lighthit.band_fold.fold_bundle`), one band per
-        node band.
+        node band. Besides the kernel coefficients it holds ``omega`` (the
+        frequencies), ``absorption`` and ``speed`` (per band).
     sources : list of lighthit.axial_source.AxialSource
         :func:`node_sources` or :func:`collapse`.
     receivers_m, look_directions : (D, 3) arrays
-        OM centres (m) and the directions they look into.
+        OM centres (m) and the directions :math:`\mathbf n_d` they look into.
     alpha : (L_A + 1,) array
         Acceptance coefficients.
     area_m2 : (D,) array
@@ -366,7 +466,7 @@ def apply_folded(folded: dict, sources: list[AxialSource], *, receivers_m: np.nd
     Returns
     -------
     (W, D) complex array
-        :math:`N_d(\omega)`, pe.
+        :math:`N_d(\omega)`, pe. No OM gives an array with ``D = 0``.
 
     Example
     -------
@@ -399,18 +499,16 @@ def apply_folded(folded: dict, sources: list[AxialSource], *, receivers_m: np.nd
     if not len(receivers_m):
         return np.zeros((len(folded["omega"]), 0), complex)
     out_scale = np.repeat(np.asarray(area_m2, float)[None, :], len(sources), axis=0)
-    points = sources[0].points_m()
-    if all(np.array_equal(item.points_m(), points) for item in sources[1:]):
+    points_m = sources[0].points_m()
+    shared_points = all(np.array_equal(item.points_m(), points_m) for item in sources[1:])
+    if shared_points:
         return response_per_band(folded, sources, receivers_m=receivers_m,
                                  look_directions=look_directions, alpha=alpha,
                                  out_scale=out_scale, radial_window_m=radial_window_m)
     total = 0
     for band, item in enumerate(sources):
-        one_band = dict(folded, coefficients=folded["coefficients"][band:band + 1],
-                        absorption=folded["absorption"][band:band + 1],
-                        speed=folded["speed"][band:band + 1])
-        total = total + response_per_band(one_band, [item], receivers_m=receivers_m,
-                                          look_directions=look_directions, alpha=alpha,
-                                          out_scale=out_scale[band:band + 1],
-                                          radial_window_m=radial_window_m)
+        total = total + response_per_band(
+            _one_band(folded, band), [item], receivers_m=receivers_m,
+            look_directions=look_directions, alpha=alpha, out_scale=out_scale[band:band + 1],
+            radial_window_m=radial_window_m)
     return total
