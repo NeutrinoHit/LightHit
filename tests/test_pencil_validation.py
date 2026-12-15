@@ -205,15 +205,15 @@ def test_invalid_monte_carlo_options_are_explicit(mc, option):
 def test_cached_histories_reject_changed_inputs_and_interrupted_files(mc, tmp_path):
     from lighthit.validation.pencil_experiment import _cached_mc
     cells = [AxisymmetricCell(8., 12., .8, 1.)]
-    options = (tmp_path, 'cache', synthetic_medium(), cells, [0.], 20, 2)
-    first = _cached_mc(*options, 310, False)
-    repeated = _cached_mc(*options, 310, True)
+    options = dict(medium=synthetic_medium(), cells=cells, omega=[0.], photons=20, batches=2)
+    first = _cached_mc(tmp_path, 'cache', **options, seed=310, resume=False)
+    repeated = _cached_mc(tmp_path, 'cache', **options, seed=310, resume=True)
     np.testing.assert_array_equal(first.batch_components, repeated.batch_components)
     assert repeated.diagnostics['cache_reused'] is True
-    changed = _cached_mc(*options, 311, True)
+    changed = _cached_mc(tmp_path, 'cache', **options, seed=311, resume=True)
     assert not np.array_equal(first.batch_components, changed.batch_components)
     (tmp_path/'mc-cache.npz').write_bytes(b'interrupted')
-    recovered = _cached_mc(*options, 310, True)
+    recovered = _cached_mc(tmp_path, 'cache', **options, seed=310, resume=True)
     np.testing.assert_array_equal(first.batch_components, recovered.batch_components)
     assert recovered.diagnostics['cache_reused'] is False
 
@@ -223,9 +223,10 @@ def test_cached_rte_rejects_changed_medium(mc, tmp_path):
     medium = replace(synthetic_medium(), scattering_per_m=0.)
     cells = [AxisymmetricCell(8., 12., .8, 1.)]
     settings = SolverSettings(0, 0, 1., .1, 4)
-    a = _cached_rte(tmp_path, 'cache', medium, cells, [0.], settings, 2, 2, False)
-    b = _cached_rte(tmp_path, 'cache', replace(medium, absorption_per_m=.08),
-                    cells, [0.], settings, 2, 2, True)
+    options = dict(cells=cells, omega=[0.], settings=settings, radial=2, polar=2)
+    a = _cached_rte(tmp_path, 'cache', medium=medium, **options, resume=False)
+    b = _cached_rte(tmp_path, 'cache', medium=replace(medium, absorption_per_m=.08),
+                    **options, resume=True)
     assert a.components[0, 0, 0] != b.components[0, 0, 0]
 
 
@@ -381,3 +382,17 @@ def test_refining_a_cell_over_all_cosines_gives_a_backward_cap(factor):
     assert refined.mu_min == -1.
     assert refined.mu_max == pytest.approx(-1. + 2.*factor)
     assert refined.r_min_m < refined.r_max_m
+
+
+def test_control_checks_select_the_reference_cells_by_label():
+    from types import SimpleNamespace
+    from lighthit.validation.pencil_experiment import control_checks
+    near, far = AxisymmetricCell(9., 11., .5, .9, "near"), AxisymmetricCell(99., 101., .5, .9, "far")
+    components = np.zeros((1, 2, 3))
+    components[0, 0], components[0, 1] = 1., 5.
+    reference = SimpleNamespace(omega_per_ns=np.array([0.]), cells=(far, near), components=components + 0j)
+    # the control has only the cell "near", which is the second cell of the reference
+    sample = SimpleNamespace(cells=(near,), components=np.full((1, 1, 3), 5.),
+                             standard_error=lambda: np.full((1, 1, 3, 1), .1),
+                             history_standard_error=lambda: np.full((1, 1, 4, 1), .1))
+    assert control_checks(dict(analog=sample), {}, reference)['analog']['maximum_pull'] == 0.

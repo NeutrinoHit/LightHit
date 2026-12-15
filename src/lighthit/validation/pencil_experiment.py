@@ -115,7 +115,7 @@ import scipy
 from .. import __version__
 from ..angular import angular_components
 from ..green import PointGreenSolver, SolverSettings
-from ..medium import synthetic_medium
+from ..medium import Medium, synthetic_medium
 from ..prompt_reference import pencil_order1_bins
 from ..readout import inverse_bins
 from .beam_mc import BeamMCResult, estimate_cells
@@ -153,7 +153,9 @@ VERIFICATION_QUADRATURE = (12, 32)
 AVERAGING_QUADRATURE = (16, 48)
 
 #: A row with fewer effective histories has no usable normal error estimate
-#: (:func:`row_status`).
+#: (:func:`row_status`). The relative error of an estimated standard error is
+#: :math:`\approx 1/\sqrt{2(n_{eff} - 1)}`, 10 % at 50: the pull is then still
+#: known to a tenth of its value. The threshold is a choice of this module.
 MINIMUM_EFFECTIVE_HISTORIES = 50
 
 #: Pull beyond which one row is reported as a discrepancy.
@@ -162,8 +164,37 @@ PULL_LIMIT = 3
 #: Smallest positive float used as a denominator when both compared numbers are zero.
 TINY = 1e-300
 
-#: Radius of the sphere of :func:`sphere_controls`, m.
+#: Radius of the sphere of :func:`sphere_controls`, m: the radius of the glass
+#: sphere of an optical module, the geometry of :mod:`lighthit.receiver`
+#: (``SphereSurface(0.216)``).
 SPHERE_RADIUS_M = .216
+
+#: The sphere control uses at least this many histories (a choice of this
+#: module): the binomial standard error :math:`\sqrt{p(1-p)/N}` of a hit
+#: probability is then below 0.5 %, absolute.
+MINIMUM_SPHERE_PHOTONS = 10000
+
+#: Roulette weight of the main Monte Carlo and of the estimator controls, and
+#: the 100 times higher weight of the ``roulette`` control (step 6).
+ROULETTE_WEIGHT = 1e-5
+CONTROL_ROULETTE_WEIGHT = 1e-3
+
+#: Smallest statistics of the estimator controls: histories per batch and
+#: batches. Fewer batches give a standard error of the batch spread with too
+#: few degrees of freedom.
+MINIMUM_CONTROL_PHOTONS = 1000
+MINIMUM_CONTROL_BATCHES = 8
+
+#: Statistics of the Monte Carlo of the time check: at least this many
+#: histories per batch, and the isotropic fraction of its proposal.
+MINIMUM_TIME_PHOTONS = 2000
+TIME_ISOTROPIC_FRACTION = .25
+
+#: The no-scattering Monte Carlo (step 5): with :math:`\mu_s = 0` every history
+#: follows the same attenuated ray, so the estimate is exact for any number of
+#: histories. Two batches are the least for which a standard error exists.
+NO_SCATTERING_PHOTONS = 4
+NO_SCATTERING_BATCHES = 2
 
 #: Positions of the sphere of :func:`sphere_controls`: along the ray at the
 #: two shell radii and behind the source, m.
@@ -177,11 +208,14 @@ SEED_OFFSETS = dict(controls=10, isotropic_source=20, isotropic_scattering=21, s
 #: Label of the cell of the time check: off the ray, so that all its light is scattered.
 TIME_CELL = "30m-forward"
 
-#: Edges of the Monte Carlo time histogram of the time check, ns.
-TIME_HISTOGRAM_EDGES_NS = (0., 1000.5, .5)
+#: Bins of the Monte Carlo time histogram of the time check, ns: 2000 bins of
+#: 0.5 ns from 0 to 1000 ns.
+TIME_HISTOGRAM_START_NS, TIME_HISTOGRAM_STOP_NS, TIME_HISTOGRAM_BIN_NS = 0., 1000., .5
 
-#: Edges of the compared time bins, ns (start, stop, step).
-TIME_VIEW_EDGES_NS = (90., 500.1, 5.)
+#: Bins of the compared time spectra, ns: 82 bins of 5 ns from 90 to 500 ns.
+#: The window starts before the first possible arrival :math:`r_{min}/v`
+#: of the cell :data:`TIME_CELL`.
+TIME_VIEW_START_NS, TIME_VIEW_STOP_NS, TIME_VIEW_BIN_NS = 90., 500., 5.
 
 
 # ---------------------------------------------------------------------------
@@ -251,21 +285,24 @@ class ExperimentProfile:
         ns (quick, 0.6/96 rad/ns) and 2011 ns (full, 1.2/384 rad/ns), longer
         than the histogram of 1000 ns.
     time_settings : SolverSettings
-        Resolution of the RTE of the time check.
+        Resolution of the RTE of the time check: the reference in the quick
+        profile; in the full profile :math:`L = 64`, :math:`J = 384`,
+        :math:`k_{max} = 12`/m, panels of 0.025/m with 10 nodes. The higher
+        cutoff follows the frequency grid, which reaches 1.2 rad/ns.
     time_radial_order : int
         Radial order of the cell average of the time check.
     """
     name: str
-    cells: tuple
+    cells: tuple[AxisymmetricCell, ...]
     photons_per_batch: int
     batches: int
     isotropic_fraction: float
     omega_per_ns: np.ndarray
     baseline: SolverSettings
     reference: SolverSettings
-    rte_settings: dict
+    rte_settings: dict[str, SolverSettings]
     comparison_reference: str
-    fine_runs: tuple
+    fine_runs: tuple[str, ...]
     time_omega_per_ns: np.ndarray
     time_settings: SolverSettings
     time_radial_order: int
@@ -417,8 +454,9 @@ def _save_arrays(path: Path, *, metadata: dict, **arrays) -> None:
         temporary.unlink(missing_ok=True)
 
 
-def _cached_rte(output, label, medium, cells, omega, settings, radial, polar,
-                resume, source="beam", progress=None) -> BeamRTEResult:
+def _cached_rte(output: Path, label: str, *, medium: Medium, cells: Sequence[AxisymmetricCell],
+                omega: Sequence[float], settings: SolverSettings, radial: int, polar: int,
+                resume: bool, source: str = "beam", progress=None) -> BeamRTEResult:
     """RTE cell averages (:func:`lighthit.validation.beam_rte.cell_spectra`), saved as ``rte-<label>.npz``.
 
     With ``resume`` a saved file is returned in place of the calculation when
@@ -445,9 +483,10 @@ def _cached_rte(output, label, medium, cells, omega, settings, radial, polar,
     return result
 
 
-def _cached_mc(output, label, medium, cells, omega, photons, batches, seed,
-               resume, *, edges=(), fraction=0., mode="implicit", roulette=1e-5,
-               source="beam", progress=None) -> BeamMCResult:
+def _cached_mc(output: Path, label: str, *, medium: Medium, cells: Sequence[AxisymmetricCell],
+               omega: Sequence[float], photons: int, batches: int, seed: int, resume: bool,
+               edges=(), fraction: float = 0., mode: str = "implicit", roulette: float = 1e-5,
+               source: str = "beam", progress=None) -> BeamMCResult:
     """Monte Carlo of the cells (:func:`lighthit.validation.beam_mc.estimate_cells`), saved as ``mc-<label>.npz``.
 
     ``photons`` is the number of histories of a batch, ``edges`` the time
@@ -492,19 +531,22 @@ def _cached_mc(output, label, medium, cells, omega, photons, batches, seed,
 # Step 3: the RTE at every resolution
 # ---------------------------------------------------------------------------
 
-def _rte_runs(output: Path, medium, profile: ExperimentProfile, resume: bool, note: Callable) -> dict:
+def _rte_runs(output: Path, medium: Medium, profile: ExperimentProfile, resume: bool,
+              note: Callable) -> dict[str, BeamRTEResult]:
     """The RTE on the cells of the profile at each of its resolutions: label -> BeamRTEResult (step 3)."""
     results = {}
     for label, settings in profile.rte_settings.items():
         note(f"RTE: {label}")
         radial, polar = VERIFICATION_QUADRATURE if label == 'verification' else CELL_QUADRATURE
-        results[label] = _cached_rte(output, label, medium, profile.cells, profile.omega_per_ns,
-                                     settings, radial, polar, resume)
+        results[label] = _cached_rte(output, label, medium=medium, cells=profile.cells,
+                                     omega=profile.omega_per_ns, settings=settings,
+                                     radial=radial, polar=polar, resume=resume)
     if profile.name == "full":
         note("RTE: independent volume-quadrature refinement")
         radial, polar = AVERAGING_QUADRATURE
-        results['averaging'] = _cached_rte(output, 'averaging', medium, profile.cells,
-                                           profile.omega_per_ns, profile.baseline, radial, polar, resume)
+        results['averaging'] = _cached_rte(output, 'averaging', medium=medium, cells=profile.cells,
+                                           omega=profile.omega_per_ns, settings=profile.baseline,
+                                           radial=radial, polar=polar, resume=resume)
     return results
 
 
@@ -512,8 +554,8 @@ def _rte_runs(output: Path, medium, profile: ExperimentProfile, resume: bool, no
 # Step 6: other estimators and limits
 # ---------------------------------------------------------------------------
 
-def _control_runs(output: Path, medium, profile: ExperimentProfile, seed: int, resume: bool,
-                  note: Callable) -> tuple[dict, dict]:
+def _control_runs(output: Path, medium: Medium, profile: ExperimentProfile, seed: int, resume: bool,
+                  note: Callable) -> tuple[dict[str, BeamMCResult], dict[str, BeamRTEResult]]:
     r"""Monte Carlo with other estimators, and limits with their own RTE, on the near cells (step 6).
 
     ``analog``: absorption drawn once for the history. ``physical-hg``:
@@ -532,30 +574,42 @@ def _control_runs(output: Path, medium, profile: ExperimentProfile, seed: int, r
     near = tuple(c for c in profile.cells if c.r_max_m <= NEAR_R_MAX_M)
     photons, batches = profile.photons_per_batch, profile.batches
     radial, polar = CELL_QUADRATURE
+    # The controls have a quarter of the histories of the main run (at least
+    # MINIMUM_CONTROL_PHOTONS for the estimator controls) and half of its
+    # batches (at least MINIMUM_CONTROL_BATCHES): their pulls have a larger
+    # standard error, which only has to be small enough to see a bias of the
+    # estimator.
+    control_photons = photons//4
+    control_batches = max(MINIMUM_CONTROL_BATCHES, batches//2)
     controls = {}
     control_rte = {}
-    for label, mode, proposal, roulette in [('analog', 'analog', 0., 1e-5),
-                                            ('physical-hg', 'implicit', 0., 1e-5),
-                                            ('roulette', 'implicit', profile.isotropic_fraction, .001)]:
-        controls[label] = _cached_mc(output, label, medium, near, [0.],
-                                     max(1000, photons//4), max(8, batches//2),
-                                     seed+SEED_OFFSETS['controls']+len(controls),
-                                     resume, fraction=proposal, mode=mode, roulette=roulette)
+    for label, mode, proposal, roulette in [('analog', 'analog', 0., ROULETTE_WEIGHT),
+                                            ('physical-hg', 'implicit', 0., ROULETTE_WEIGHT),
+                                            ('roulette', 'implicit', profile.isotropic_fraction,
+                                             CONTROL_ROULETTE_WEIGHT)]:
+        controls[label] = _cached_mc(output, label, medium=medium, cells=near, omega=[0.],
+                                     photons=max(MINIMUM_CONTROL_PHOTONS, control_photons),
+                                     batches=control_batches,
+                                     seed=seed+SEED_OFFSETS['controls']+len(controls),
+                                     resume=resume, fraction=proposal, mode=mode, roulette=roulette)
     if profile.name == "full":
         note("Limits: isotropic source and isotropic scattering")
         controls['isotropic-source'] = _cached_mc(
-            output, 'isotropic-source', medium, near, [0.], photons//4, max(8, batches//2),
-            seed+SEED_OFFSETS['isotropic_source'], resume, source='isotropic')
+            output, 'isotropic-source', medium=medium, cells=near, omega=[0.],
+            photons=control_photons, batches=control_batches,
+            seed=seed+SEED_OFFSETS['isotropic_source'], resume=resume, source='isotropic')
         control_rte['isotropic-source'] = _cached_rte(
-            output, 'isotropic-source', medium, near, [0.], profile.baseline, radial, polar, resume,
-            source='isotropic')
+            output, 'isotropic-source', medium=medium, cells=near, omega=[0.],
+            settings=profile.baseline, radial=radial, polar=polar, resume=resume, source='isotropic')
         isotropic_medium = replace(medium, g=0.)
         controls['isotropic-scattering'] = _cached_mc(
-            output, 'isotropic-scattering', isotropic_medium, near, [0.], photons//4,
-            max(8, batches//2), seed+SEED_OFFSETS['isotropic_scattering'], resume)
+            output, 'isotropic-scattering', medium=isotropic_medium, cells=near, omega=[0.],
+            photons=control_photons, batches=control_batches,
+            seed=seed+SEED_OFFSETS['isotropic_scattering'], resume=resume)
         control_rte['isotropic-scattering'] = _cached_rte(
-            output, 'isotropic-scattering', isotropic_medium, near, [0.],
-            replace(profile.baseline, scattering_degree=0), radial, polar, resume)
+            output, 'isotropic-scattering', medium=isotropic_medium, cells=near, omega=[0.],
+            settings=replace(profile.baseline, scattering_degree=0), radial=radial, polar=polar,
+            resume=resume)
     return controls, control_rte
 
 
@@ -682,9 +736,11 @@ def compare_orders(cells: Sequence[AxisymmetricCell], reference: BeamRTEResult, 
         ``observed_rte_spread``, ``pull``, ``status``, ``coarse_rte_spread``.
     """
     zero = int(np.flatnonzero(mc.omega_per_ns == 0.)[0])
+    # last axes: (cell, order, real/imaginary part); the history error carries
+    # a fourth entry, the total over the orders, which the rows do not use
     batch_se = mc.standard_error()[zero, ..., 0]
     history_se = mc.history_standard_error()[zero, ..., :3, 0]
-    # Predeclared conservative diagnostic, not a posterior change of criterion.
+    # sigma = max(sigma_batch, sigma_history): the larger of the two standard errors
     error = np.maximum(batch_se, history_se)
     mean = mc.components[zero].real
     effective = mc.effective_histories()
@@ -750,7 +806,7 @@ def control_check(sample: BeamMCResult, expected: np.ndarray) -> dict:
 # Step 9: the whole of space
 # ---------------------------------------------------------------------------
 
-def rte_global_spectra(medium, omega_per_ns: Sequence[float], scattering_degree: int) -> np.ndarray:
+def rte_global_spectra(medium: Medium, omega_per_ns: Sequence[float], scattering_degree: int) -> np.ndarray:
     r"""Fluence of each order over all space from the angular solution at :math:`k = 0` (step 9).
 
     At :math:`k = 0` the transform of the fluence is its integral over
@@ -785,12 +841,18 @@ def rte_global_spectra(medium, omega_per_ns: Sequence[float], scattering_degree:
     >>> round(float(q[0, 1].real), 9), round(medium.scattering_per_m / medium.extinction_per_m ** 2, 9)
     (2.599243856, 2.599243856)
     """
-    return np.array([[v[0, 0]/np.sqrt(2) for v in angular_components(
-        np.array([0.]), w, medium, scattering_degree, 0, backend='numba')] for w in omega_per_ns])
+    k_zero = np.array([0.])
+    spectra = np.zeros((len(omega_per_ns), 3), dtype=complex)
+    for i, omega in enumerate(omega_per_ns):
+        orders = angular_components(k_zero, omega, medium, scattering_degree, output_degree=0,
+                                    backend='numba')
+        for order, h in enumerate(orders):
+            spectra[i, order] = h[0, 0]/np.sqrt(2)  # Q_n = h_0^(n) p_0, p_0 = 1/sqrt(2)
+    return spectra
 
 
-def global_check(medium, mc: BeamMCResult, scattering_degree: int) -> dict:
-    r"""The fluence over all space: Monte Carlo and RTE against :math:`Q_n = \mu_s^n/d^{n+1}` (step 9).
+def global_check(medium: Medium, mc: BeamMCResult, scattering_degree: int) -> dict:
+    r"""The fluence over all space: Monte Carlo and RTE against :math:`Q_0 = 1/d`, :math:`Q_1 = \mu_s/d^2`, :math:`Q_{\ge2} = \mu_s^2/(a d^2)` (step 9).
 
     For the Monte Carlo the pull of the real and of the imaginary part of
     each order and frequency, with
@@ -830,7 +892,7 @@ def global_check(medium, mc: BeamMCResult, scattering_degree: int) -> dict:
 # Step 10: order 1 by another quadrature
 # ---------------------------------------------------------------------------
 
-def first_order_checks(cells: Sequence[AxisymmetricCell], medium, point_order1: np.ndarray) -> list[dict]:
+def first_order_checks(cells: Sequence[AxisymmetricCell], medium: Medium, point_order1: np.ndarray) -> list[dict]:
     r"""Order 1 of the point solver at the cell centres against the integral over the scattering angle (step 10).
 
     The reference is :func:`lighthit.prompt_reference.pencil_order1_bins`
@@ -872,7 +934,9 @@ def first_order_checks(cells: Sequence[AxisymmetricCell], medium, point_order1: 
         centre = cell.centre_m
         radius = float(np.linalg.norm(centre))
         theta = float(np.arccos(centre[2]/radius))
-        charge, _ = pencil_order1_bins(radius, theta, 1., 0., medium, np.array([4*np.pi]), np.array([0., 1.]))
+        charge, _ = pencil_order1_bins(
+            r=radius, theta=theta, c1=1., c3=0., medium=medium,
+            alpha=np.array([4*np.pi]), relative_edges_ns=np.array([0., 1.]))
         rows.append(dict(cell=cell.label, chi_quadrature=float(charge),
                          point_solver=float(point_order1[ic]),
                          relative_difference=float(point_order1[ic]/charge-1)))
@@ -883,10 +947,10 @@ def first_order_checks(cells: Sequence[AxisymmetricCell], medium, point_order1: 
 # Step 11: first entry into a sphere
 # ---------------------------------------------------------------------------
 
-def sphere_controls(medium, photons: int, seed: int) -> list[dict]:
+def sphere_controls(medium: Medium, photons: int, seed: int) -> list[dict]:
     r"""Probability that the unscattered photon enters a sphere, counted and analytic (step 11).
 
-    Physical Q0 hit counter, independent of the volume-density experiment.
+    An independent counter of order 0 at a finite sphere: a probability, not a cell fluence.
     The ray along :math:`+z` meets a sphere of radius :math:`R` centred at
     :math:`(\rho, 0, z)`, :math:`\rho < R`, :math:`z > 0`, after
 
@@ -982,6 +1046,17 @@ def histogram_spectrum(omega_per_ns: np.ndarray, bins: np.ndarray, centres_ns: n
     return np.einsum('to,wt->wo', bins, np.exp(1j*omega_per_ns[:, None]*centres_ns))
 
 
+def _bin_edges(start_ns: float, stop_ns: float, width_ns: float) -> np.ndarray:
+    """Bin edges from ``start_ns`` to ``stop_ns`` inclusive in steps of ``width_ns``.
+
+    Example
+    -------
+    >>> _bin_edges(0.0, 1.0, 0.5).tolist()
+    [0.0, 0.5, 1.0]
+    """
+    return np.arange(start_ns, stop_ns+width_ns/10, width_ns)
+
+
 def _view_bins(omega_per_ns: np.ndarray, spectrum: np.ndarray, view_edges_ns: np.ndarray) -> np.ndarray:
     """Time bins of each order from its spectrum (:func:`lighthit.readout.inverse_bins`): (B, 3) array.
 
@@ -991,8 +1066,8 @@ def _view_bins(omega_per_ns: np.ndarray, spectrum: np.ndarray, view_edges_ns: np
                      for order in range(3)], axis=-1)
 
 
-def time_comparison(output: Path, medium, profile: ExperimentProfile, seed: int, resume: bool,
-               note: Callable) -> tuple[dict, float]:
+def time_comparison(output: Path, medium: Medium, profile: ExperimentProfile, seed: int, resume: bool,
+                    note: Callable) -> tuple[dict, float]:
     r"""The arrival times in one cell: RTE through the frequency grid against the Monte Carlo histogram (step 12).
 
     1. RTE of the cell :data:`TIME_CELL` on the frequency grid of the profile.
@@ -1039,57 +1114,62 @@ def time_comparison(output: Path, medium, profile: ExperimentProfile, seed: int,
     photons, batches = profile.photons_per_batch, profile.batches
 
     # 1. RTE on the frequency grid
-    time_rte = _cached_rte(output, 'time', medium, [cell], grid,
-                           profile.time_settings, profile.time_radial_order, CELL_QUADRATURE[1], resume,
+    time_rte = _cached_rte(output, 'time', medium=medium, cells=[cell], omega=grid,
+                           settings=profile.time_settings, radial=profile.time_radial_order,
+                           polar=CELL_QUADRATURE[1], resume=resume,
                            progress=lambda i, n: note(f"Time RTE frequency {i}/{n}") if i % 16 == 0 else None)
 
     # 2. Monte Carlo histogram
-    edges = np.arange(*TIME_HISTOGRAM_EDGES_NS)
-    time_mc = _cached_mc(output, 'time', medium, [cell], profile.omega_per_ns,
-                         max(2000, photons//2), max(8, batches//2), seed+SEED_OFFSETS['time'], resume,
-                         fraction=.25, edges=edges)
+    edges = _bin_edges(TIME_HISTOGRAM_START_NS, TIME_HISTOGRAM_STOP_NS, TIME_HISTOGRAM_BIN_NS)
+    time_mc = _cached_mc(output, 'time', medium=medium, cells=[cell], omega=profile.omega_per_ns,
+                         photons=max(MINIMUM_TIME_PHOTONS, photons//2),
+                         batches=max(MINIMUM_CONTROL_BATCHES, batches//2),
+                         seed=seed+SEED_OFFSETS['time'], resume=resume,
+                         fraction=TIME_ISOTROPIC_FRACTION, edges=edges)
     mean_bins = time_mc.batch_bins.mean(0)[0]
-    centers = (edges[:-1]+edges[1:])/2
+    centres_ns = (edges[:-1]+edges[1:])/2
 
     # 3. spectra of the histogram and of its coarser copy
     # A fine raw histogram supplies an independent Fourier approximation;
     # coarsening it quantifies this additional numerical approximation.
-    fourier = histogram_spectrum(grid, mean_bins, centers)
-    coarse = mean_bins.reshape(-1, 2, 3).sum(1)
-    coarse_time = centers.reshape(-1, 2).mean(1)
-    coarse_fourier = histogram_spectrum(grid, coarse, coarse_time)
+    mc_spectrum = histogram_spectrum(grid, mean_bins, centres_ns)
+    merged_bins = mean_bins.reshape(-1, 2, 3).sum(1)
+    merged_centres_ns = centres_ns.reshape(-1, 2).mean(1)
+    merged_mc_spectrum = histogram_spectrum(grid, merged_bins, merged_centres_ns)
 
     # 4. everything in the same time bins
-    view_edges = np.arange(*TIME_VIEW_EDGES_NS)
+    view_edges = _bin_edges(TIME_VIEW_START_NS, TIME_VIEW_STOP_NS, TIME_VIEW_BIN_NS)
     locations = np.searchsorted(edges, view_edges)
     raw_view = np.stack([time_mc.batch_bins[:, 0, a:b].sum(1)
                          for a, b in zip(locations[:-1], locations[1:])], axis=1)
     raw_view_mean = raw_view.mean(0)
     raw_view_error = raw_view.std(0, ddof=1)/np.sqrt(len(raw_view))
-    values = _view_bins(grid, time_rte.components, view_edges)
-    filtered = _view_bins(grid, fourier[:, None, :], view_edges)
-    coarser = _view_bins(grid, coarse_fourier[:, None, :], view_edges)
-    frequency_coarse = _view_bins(grid[::2], time_rte.components[::2], view_edges)
+    rte_bins = _view_bins(grid, time_rte.components, view_edges)
+    filtered_mc_bins = _view_bins(grid, mc_spectrum[:, None, :], view_edges)
+    filtered_merged_mc_bins = _view_bins(grid, merged_mc_spectrum[:, None, :], view_edges)
+    rte_bins_double_step = _view_bins(grid[::2], time_rte.components[::2], view_edges)
     half = (len(grid)+1)//2
-    cutoff_coarse = _view_bins(grid[:half], time_rte.components[:half], view_edges)
+    rte_bins_half_cutoff = _view_bins(grid[:half], time_rte.components[:half], view_edges)
 
     # 5. normalised L1 differences
-    norm = max(abs(values).sum(), TINY)
+    norm = max(abs(rte_bins).sum(), TINY)
     report = dict(
         cell=cell.label, period_ns=float(2*np.pi/(grid[1]-grid[0])),
         omega_max_per_ns=float(grid[-1]), frequencies=len(grid),
         settings=asdict(profile.time_settings),
         window_fraction=float(mean_bins.sum()/time_mc.components[0, 0].real.sum()),
-        rte_filtered_mc_l1=float(abs(values-filtered).sum()/norm),
-        raw_filtered_mc_l1=float(abs(raw_view_mean-filtered).sum()/max(abs(raw_view_mean).sum(), TINY)),
-        histogram_fourier_l1_change=float(abs(filtered-coarser).sum()/max(abs(filtered).sum(), TINY)),
-        frequency_grid_l1_change=float(abs(frequency_coarse-values).sum()/norm),
-        half_cutoff_l1_change=float(abs(cutoff_coarse-values).sum()/norm),
+        rte_filtered_mc_l1=float(abs(rte_bins-filtered_mc_bins).sum()/norm),
+        raw_filtered_mc_l1=float(abs(raw_view_mean-filtered_mc_bins).sum()
+                                 / max(abs(raw_view_mean).sum(), TINY)),
+        histogram_fourier_l1_change=float(abs(filtered_mc_bins-filtered_merged_mc_bins).sum()
+                                          / max(abs(filtered_mc_bins).sum(), TINY)),
+        frequency_grid_l1_change=float(abs(rte_bins_double_step-rte_bins).sum()/norm),
+        half_cutoff_l1_change=float(abs(rte_bins_half_cutoff-rte_bins).sum()/norm),
         causal_front_ns=float(cell.r_min_m/medium.speed_m_per_ns),
         histogram_edges_ns=edges.tolist(), raw_mc_bins=mean_bins.tolist(),
         view_edges_ns=view_edges.tolist(), raw_mc_view=raw_view_mean.tolist(),
         raw_mc_view_se=raw_view_error.tolist(),
-        rte_bins=values.tolist(), filtered_mc_bins=filtered.tolist())
+        rte_bins=rte_bins.tolist(), filtered_mc_bins=filtered_mc_bins.tolist())
     return report, time_rte.diagnostics['seconds']+time_mc.diagnostics['seconds']
 
 
@@ -1168,7 +1248,7 @@ def _markdown(report: dict) -> str:
                   f"Гистограмма покрывает {100*time['window_fraction']:.4f}% измеренного "
                   "МК-заряда. Контроль дополнительного укрупнения гистограммы: "
                   f"{time['histogram_fourier_l1_change']:.3g} по нормированной L1. "
-                  f"Уточнение шага частоты: {time['frequency_grid_l1_change']:.3g}; "
+                  f"Шаг частоты вдвое крупнее: {time['frequency_grid_l1_change']:.3g}; "
                   f"изменение верхнего среза вдвое: {time['half_cutoff_l1_change']:.3g}. "
                   f"L1 RTE против МК на одинаковой частотной сетке: {time['rte_filtered_mc_l1']:.3g}; "
                   f"МК до/после частотного ограничения: {time['raw_filtered_mc_l1']:.3g}. "
@@ -1192,10 +1272,57 @@ def write_report(output: Path, report: dict) -> None:
 
 
 # ---------------------------------------------------------------------------
+# Step 8 and the assembly of the report
+# ---------------------------------------------------------------------------
+
+def control_checks(controls: dict[str, BeamMCResult], control_rte: dict[str, BeamRTEResult],
+                   reference: BeamRTEResult) -> dict[str, dict]:
+    """:func:`control_check` of every control against its expected cell averages (step 8).
+
+    A control with its own RTE (the two limits) is compared with it. The
+    estimator controls are compared with the reference RTE of the profile at
+    :math:`\\omega = 0`, on the cells they share with it, selected by label.
+    """
+    zero = int(np.flatnonzero(reference.omega_per_ns == 0.)[0])
+    reference_index = {cell.label: ic for ic, cell in enumerate(reference.cells)}
+    checks = {}
+    for name, sample in controls.items():
+        if name in control_rte:
+            expected = control_rte[name].components[0].real
+        else:
+            rows = [reference_index[cell.label] for cell in sample.cells]
+            expected = reference.components[zero, rows].real
+        checks[name] = control_check(sample, expected)
+    return checks
+
+
+def _numerical_work_seconds(*, results: dict[str, BeamRTEResult], controls: dict[str, BeamMCResult],
+                            mc: BeamMCResult, refined: BeamRTEResult, no_scatter: BeamMCResult,
+                            point, time_seconds: float) -> float:
+    """Seconds of all calculations of the run, without the files and the checks."""
+    return (sum(x.diagnostics['seconds'] for x in results.values())
+            + sum(x.diagnostics['seconds'] for x in controls.values())
+            + mc.diagnostics['seconds'] + refined.diagnostics['seconds']
+            + no_scatter.diagnostics['seconds'] + point.timings_s['total'] + time_seconds)
+
+
+def _control_mc_report(controls: dict[str, BeamMCResult], control_rte: dict[str, BeamRTEResult]) -> dict:
+    """The section ``control_mc`` of the report: every control with its errors and its RTE."""
+    return {name: dict(diagnostics=x.diagnostics,
+                       global_measured=_complex(x.batch_global.mean(0)),
+                       cells=[asdict(c) for c in x.cells],
+                       components=_complex(x.components),
+                       standard_error=x.standard_error().tolist(),
+                       history_standard_error=x.history_standard_error().tolist(),
+                       rte=_complex(control_rte[name].components) if name in control_rte else None)
+            for name, x in controls.items()}
+
+
+# ---------------------------------------------------------------------------
 # The experiment
 # ---------------------------------------------------------------------------
 
-def run_experiment(output, *, profile: str = "quick", medium=None, photons_per_batch: int | None = None,
+def run_experiment(output: str | Path, *, profile: str = "quick", medium: Medium | None = None, photons_per_batch: int | None = None,
                    batches: int | None = None, seed: int = 78123, target_relative_error: float = .03,
                    resume: bool = False, time_check: bool | None = None,
                    progress: Callable[[str], None] | None = print) -> dict:
@@ -1251,8 +1378,6 @@ def run_experiment(output, *, profile: str = "quick", medium=None, photons_per_b
         report = run_experiment("results/pencil-quick", profile="quick")
         report["status_counts"]
     """
-    if profile not in ("quick", "full"):
-        raise ValueError("profile must be quick or full")
     if not np.isfinite(target_relative_error) or target_relative_error <= 0:
         raise ValueError("target_relative_error must be positive")
     output = Path(output)
@@ -1264,26 +1389,26 @@ def run_experiment(output, *, profile: str = "quick", medium=None, photons_per_b
         if progress is not None:
             progress(value)
 
-    # 1. the profile
-    settings = experiment_profile(profile, photons_per_batch=photons_per_batch, batches=batches)
-    cells, omega, base = settings.cells, settings.omega_per_ns, settings.baseline
-    photons, batches = settings.photons_per_batch, settings.batches
+    # 1. the profile (it also checks the name)
+    experiment = experiment_profile(profile, photons_per_batch=photons_per_batch, batches=batches)
+    cells, omega, base = experiment.cells, experiment.omega_per_ns, experiment.baseline
+    photons, batches = experiment.photons_per_batch, experiment.batches
 
     # 2. Monte Carlo of the directed photon
     note("Monte Carlo: directed source, independent batches")
-    mc = _cached_mc(output, 'main', medium, cells, omega, photons, batches, seed,
-                    resume, fraction=settings.isotropic_fraction,
+    mc = _cached_mc(output, 'main', medium=medium, cells=cells, omega=omega, photons=photons,
+                    batches=batches, seed=seed, resume=resume, fraction=experiment.isotropic_fraction,
                     progress=lambda i, n: note(f"MC batch {i}/{n}") if i == n or i % 4 == 0 else None)
 
     # 3. RTE at every resolution
-    results = _rte_runs(output, medium, settings, resume, note)
+    results = _rte_runs(output, medium, experiment, resume, note)
 
     # 4. the point limit: smaller cells and the cell centres
     note("Finite-cell versus regular point limit")
-    refined_cells = tuple(c.refined(.5) for c in cells)
     radial, polar = CELL_QUADRATURE
-    refined = _cached_rte(output, 'cell-refinement', medium, refined_cells, omega,
-                          base, radial, polar, resume)
+    refined = _cached_rte(output, 'cell-refinement', medium=medium,
+                          cells=tuple(c.refined(.5) for c in cells), omega=omega,
+                          settings=base, radial=radial, polar=polar, resume=resume)
     # The point output is diagnostic: it must not replace the cell average
     # when comparing with volume-track-length Monte Carlo.
     point = PointGreenSolver(medium, base, angular_backend='numba').solve(
@@ -1292,69 +1417,63 @@ def run_experiment(output, *, profile: str = "quick", medium=None, photons_per_b
 
     # 5. no scattering: the attenuated ray
     zero_medium = replace(medium, scattering_per_m=0.)
-    no_scatter = _cached_mc(output, 'no-scattering', zero_medium, cells, omega,
-                            4, 2, seed+SEED_OFFSETS['no_scattering'], resume)
-    expected_zero = cell_spectra(zero_medium, cells, omega).components
-    ballistic_error = float(np.max(abs(no_scatter.components-expected_zero)))
+    no_scatter = _cached_mc(output, 'no-scattering', medium=zero_medium, cells=cells, omega=omega,
+                            photons=NO_SCATTERING_PHOTONS, batches=NO_SCATTERING_BATCHES,
+                            seed=seed+SEED_OFFSETS['no_scattering'], resume=resume)
+    attenuated_ray = cell_spectra(zero_medium, cells, omega).components
+    ballistic_error = float(np.max(abs(no_scatter.components-attenuated_ray)))
 
     # 6. other estimators and limits
     note("Controls: analog absorption, HG proposal and roulette")
-    controls, control_rte = _control_runs(output, medium, settings, seed, resume, note)
+    controls, control_rte = _control_runs(output, medium, experiment, seed, resume, note)
 
     # 7. the comparison by cell and order
-    reference = results[settings.comparison_reference]
-    refinements = [results[k] for k in settings.fine_runs] if settings.fine_runs else list(results.values())
+    reference = results[experiment.comparison_reference]
+    refinements = [results[k] for k in experiment.fine_runs] if experiment.fine_runs else list(results.values())
     rows = compare_orders(cells, reference, mc, refinements, target_relative_error,
                           coarse_refinements=list(results.values()))
 
     # 8. checks of the other estimators
-    control_checks = {}
-    for name, sample in controls.items():
-        expected = (control_rte[name].components[0].real if name in control_rte
-                    else reference.components[0, :len(sample.cells)].real)
-        control_checks[name] = control_check(sample, expected)
+    checks = control_checks(controls, control_rte, reference)
 
+    # 9. the whole of space
+    whole_space = global_check(medium, mc, base.scattering_degree)
+
+    # 10. order 1 by another quadrature
+    order1 = first_order_checks(cells, medium, point.components[0, :, 1].real)
+
+    # 11. first entry into a sphere
+    spheres = sphere_controls(medium, max(MINIMUM_SPHERE_PHOTONS, photons*batches),
+                              seed+SEED_OFFSETS['sphere'])
+
+    # 12. time
+    time_seconds = 0.
+    time_report = None
+    if time_check is None:
+        time_check = profile == "full"
+    if time_check:
+        time_report, time_seconds = time_comparison(output, medium, experiment, seed, resume, note)
+
+    # 13. the report and the files
     report = dict(
         profile=profile, medium=asdict(medium), cells=[asdict(c) for c in cells],
         omega_per_ns=omega.tolist(), package_version=__version__, code_sha256=_code_hash(),
         machine=dict(platform=platform.platform(), numpy=np.__version__),
         mc=mc.diagnostics, seed=seed, batches=batches, photons_per_batch=photons,
         target_relative_error=target_relative_error, comparisons=rows,
-        comparison_reference=settings.comparison_reference,
-        # 9. the whole of space
-        global_check=global_check(medium, mc, base.scattering_degree),
-        # 10. order 1 by another quadrature
-        first_order_independent_quadrature=first_order_checks(cells, medium, point.components[0, :, 1].real),
-        no_scattering_maximum_absolute_error=ballistic_error,
-        # 11. first entry into a sphere
-        sphere_controls=sphere_controls(medium, max(10000, photons*batches), seed+SEED_OFFSETS['sphere']),
+        comparison_reference=experiment.comparison_reference,
+        global_check=whole_space, first_order_independent_quadrature=order1,
+        no_scattering_maximum_absolute_error=ballistic_error, sphere_controls=spheres,
         rte_runs={name: dict(settings=asdict(x.settings), seconds=x.diagnostics['seconds'],
                              components=_complex(x.components)) for name, x in results.items()},
         cell_refinement=_complex(refined.components), point_centres=_complex(point.components),
-        control_checks=control_checks,
-        control_mc={name: dict(diagnostics=x.diagnostics,
-                               global_measured=_complex(x.batch_global.mean(0)),
-                               cells=[asdict(c) for c in x.cells],
-                               components=_complex(x.components),
-                               standard_error=x.standard_error().tolist(),
-                               history_standard_error=x.history_standard_error().tolist(),
-                               rte=_complex(control_rte[name].components) if name in control_rte else None)
-                    for name, x in controls.items()})
-
-    # 12. time
-    time_seconds = 0.
-    if time_check is None:
-        time_check = profile == "full"
-    if time_check:
-        report['time'], time_seconds = time_comparison(output, medium, settings, seed, resume, note)
-
-    # 13. timings, counts and files
+        control_checks=checks, control_mc=_control_mc_report(controls, control_rte))
+    if time_report is not None:
+        report['time'] = time_report
     report['seconds'] = perf_counter()-began
-    report['numerical_work_seconds'] = sum(x.diagnostics['seconds'] for x in results.values())
-    report['numerical_work_seconds'] += sum(x.diagnostics['seconds'] for x in controls.values())
-    report['numerical_work_seconds'] += (mc.diagnostics['seconds']+refined.diagnostics['seconds']
-                                         + no_scatter.diagnostics['seconds']+point.timings_s['total'])
-    report['numerical_work_seconds'] += time_seconds
+    report['numerical_work_seconds'] = _numerical_work_seconds(
+        results=results, controls=controls, mc=mc, refined=refined, no_scatter=no_scatter,
+        point=point, time_seconds=time_seconds)
     report['status_counts'] = {label: sum(r['status'] == label for r in rows) for label in STATUSES}
     write_report(output, report)
     note(f"Finished: {report['status_counts']}")
