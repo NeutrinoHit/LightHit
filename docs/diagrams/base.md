@@ -147,7 +147,7 @@ flowchart LR
   end
   subgraph vmf [vmf]
     vmf_log_density[log_density]
-    vmf_mean_resultant[mean_resultant]
+    vmf_mean_cosine[mean_cosine]
     vmf_moments[moments]
     vmf_kappa_of_spread[kappa_of_spread]
     vmf_legendre[legendre]
@@ -167,6 +167,6 @@ flowchart LR
   model_DetectorArray_angular_weight --> model_DetectorArray_head_on_cosine
   model_SpectralMedium_band --> medium_Medium
   model_SpectralMedium_band --> model_SpectralMedium_sample
-  vmf_legendre --> vmf_mean_resultant
-  vmf_moments --> vmf_mean_resultant
+  vmf_legendre --> vmf_mean_cosine
+  vmf_moments --> vmf_mean_cosine
 ```

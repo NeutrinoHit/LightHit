@@ -34,15 +34,15 @@ def test_density_limits():
     np.testing.assert_allclose(np.exp(vmf.log_density(kappa, np.cos(alpha))), gauss, rtol=1e-5)
 
 
-def test_mean_resultant_is_mean_cosine_and_its_limits():
+def test_mean_cosine_is_mean_cosine_and_its_limits():
     for kappa in [0.2, 2.0, 30.0]:
         mean = quad(lambda x: x * np.exp(vmf.log_density(kappa, x)) * 2 * np.pi, -1, 1,
                     epsabs=0, epsrel=1e-13)[0]
-        assert float(vmf.mean_resultant(kappa)) == pytest.approx(mean, rel=1e-11)
+        assert float(vmf.mean_cosine(kappa)) == pytest.approx(mean, rel=1e-11)
     # kappa -> 0: kappa / 3; kappa -> inf: 1 - 1/kappa; kappa = inf: 1
-    assert float(vmf.mean_resultant(1e-3)) == pytest.approx(1e-3 / 3, rel=1e-6)
-    assert float(vmf.mean_resultant(1e4)) == pytest.approx(1 - 1e-4, rel=1e-14)
-    assert float(vmf.mean_resultant(np.inf)) == 1.0
+    assert float(vmf.mean_cosine(1e-3)) == pytest.approx(1e-3 / 3, rel=1e-6)
+    assert float(vmf.mean_cosine(1e4)) == pytest.approx(1 - 1e-4, rel=1e-14)
+    assert float(vmf.mean_cosine(np.inf)) == 1.0
 
 
 def test_transverse_moment_is_half_of_sine_squared():
@@ -53,7 +53,7 @@ def test_transverse_moment_is_half_of_sine_squared():
 
 
 def test_kappa_of_spread_inverts_the_mean_cosine():
-    kappa = vmf.kappa_of_spread(1 - vmf.mean_resultant(KAPPAS[1:]))
+    kappa = vmf.kappa_of_spread(1 - vmf.mean_cosine(KAPPAS[1:]))
     np.testing.assert_allclose(kappa, KAPPAS[1:], rtol=1e-10)
     assert np.isinf(vmf.kappa_of_spread(0.0))
 
@@ -110,11 +110,11 @@ def test_kappa_of_spread_range_and_steps():
     spread = np.linspace(0.0, 0.98, 2001)
     for s in spread[1:]:
         kappa = vmf.kappa_of_spread(s, max_iterations=5)
-        assert abs(1 - float(vmf.mean_resultant(kappa)) - s) <= (1e-15 if s <= 0.65 else 5e-15)
+        assert abs(1 - float(vmf.mean_cosine(kappa)) - s) <= (1e-15 if s <= 0.65 else 5e-15)
     # an array of spreads converges together up to 0.9
     many = np.linspace(0.0, 0.9, 100_001)
     kappa = vmf.kappa_of_spread(many)
-    assert np.max(np.abs(1 - vmf.mean_resultant(kappa[1:]) - many[1:])) <= 5e-15
+    assert np.max(np.abs(1 - vmf.mean_cosine(kappa[1:]) - many[1:])) <= 5e-15
     # above about 0.984 the round-off of h(kappa) exceeds rtol
     with pytest.raises(RuntimeError):
         vmf.kappa_of_spread(0.99)
@@ -148,3 +148,9 @@ def test_log_density_tends_to_the_isotropic_value():
     kappa = vmf.LOG1MEXP_SWITCH / 2
     large = np.log(kappa) - np.log(2 * np.pi) - kappa - np.log1p(-np.exp(-2 * kappa))
     assert float(vmf.log_density(kappa, 0.0)) == pytest.approx(large, rel=4e-16)
+
+
+@pytest.mark.parametrize("spread", [-0.1, np.nan, 1.0, 2.0])
+def test_kappa_of_spread_rejects_a_spread_outside_zero_one(spread):
+    with pytest.raises(ValueError, match="must lie in"):
+        vmf.kappa_of_spread(spread)

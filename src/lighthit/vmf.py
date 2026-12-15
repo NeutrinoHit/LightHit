@@ -22,7 +22,7 @@ symbol                 name in the code        meaning
 :math:`x`              ``cosine``              :math:`\cos\alpha`
 :math:`\kappa`         ``kappa``               concentration, :math:`\ge 0`
 :math:`f`              density                 per steradian, 1/sr
-:math:`r'`             ``mean_resultant``      :math:`\langle\cos\alpha\rangle`
+:math:`r'`             ``mean_cosine``         :math:`\langle\cos\alpha\rangle`
 :math:`s`              ``spread``              :math:`1 - r'`
 :math:`A_\ell`         ``legendre``            :math:`\langle P_\ell(\cos\alpha)\rangle`
 :math:`I_\nu`          Bessel function         modified, of the first kind
@@ -43,10 +43,10 @@ Method
    :math:`\kappa \to \infty` it concentrates at :math:`\hat m`, with
    :math:`f \approx (\kappa/2\pi)\, e^{-\kappa\alpha^2/2}`, a Gaussian of
    variance :math:`1/\kappa` per transverse axis. ``kappa = inf`` is the
-   sharp direction itself. :func:`mean_resultant`, :func:`moments`,
+   sharp direction itself. :func:`mean_cosine`, :func:`moments`,
    :func:`legendre` and :func:`sample_cosine` accept it and return its
    limits; :func:`log_density` needs a finite :math:`\kappa`.
-2. **Mean cosine** (:func:`mean_resultant`).
+2. **Mean cosine** (:func:`mean_cosine`).
 
    .. math::
        r' = \langle\cos\alpha\rangle = \coth\kappa - \frac{1}{\kappa},
@@ -106,10 +106,12 @@ import numpy as np
 from numpy.typing import ArrayLike
 
 #: The downward recurrence of :func:`legendre` starts at the degree
-#: ``MILLER_START_FACTOR * L + MILLER_START_OFFSET``. Starting at
-#: :math:`6L + 40` gives the same coefficients bit for bit for
-#: :math:`L = 20, 40` and :math:`10^{-3} \le \kappa < 2L + 1`
-#: (``tests/test_vmf.py::test_miller_start_is_converged``).
+#: ``MILLER_START_FACTOR * L + MILLER_START_OFFSET`` = :math:`3L + 10`.
+#: Starting at :math:`3L + 10` gives the same coefficients bit for bit as a
+#: start at :math:`6L + 40` for :math:`L = 20, 40` and 400 values of
+#: :math:`\kappa` spaced geometrically from :math:`10^{-3}` to 80
+#: (``tests/test_vmf.py::test_miller_start_is_converged``), so the downward
+#: recurrence has converged at :math:`3L + 10`.
 MILLER_START_FACTOR = 3
 MILLER_START_OFFSET = 10
 #: :math:`\ln(1 - e^{-a})` is taken as ``log(-expm1(-a))`` for
@@ -190,7 +192,7 @@ def log_density(kappa: ArrayLike, cosine: ArrayLike) -> np.ndarray:
     return np.where(2.0 * kappa <= LOG1MEXP_SWITCH, small, large)
 
 
-def mean_resultant(kappa: ArrayLike) -> np.ndarray:
+def mean_cosine(kappa: ArrayLike) -> np.ndarray:
     r"""Mean cosine :math:`r' = \langle\cos\alpha\rangle = \coth\kappa - 1/\kappa`.
 
     Parameters
@@ -210,7 +212,9 @@ def mean_resultant(kappa: ArrayLike) -> np.ndarray:
 
     Example
     -------
-    >>> round(float(mean_resultant(1.0)), 12), float(mean_resultant(np.inf))
+    At :math:`\kappa = 1`, :math:`\coth 1 - 1 = 1.313035 - 1 = 0.313035`:
+
+    >>> round(float(mean_cosine(1.0)), 12), float(mean_cosine(np.inf))
     (0.313035285499, 1.0)
     """
     kappa = np.asarray(kappa, float)
@@ -243,10 +247,18 @@ def moments(kappa: ArrayLike) -> DirectionMoments:
     ([0.9, 1.0], [0.09, 0.0])
     """
     kappa = np.asarray(kappa, float)
-    mean_cosine = mean_resultant(kappa)
+    r_prime = mean_cosine(kappa)
     with np.errstate(divide="ignore", invalid="ignore"):
-        return DirectionMoments(mean_cosine,
-                                np.where(np.isfinite(kappa), mean_cosine / kappa, 0.0))
+        transverse = np.where(np.isfinite(kappa), r_prime / kappa, 0.0)
+    return DirectionMoments(mean_cosine=r_prime, transverse_second_moment=transverse)
+
+
+def _checked_spread(spread: ArrayLike) -> np.ndarray:
+    """``spread`` as a float array; ValueError unless every value lies in [0, 1)."""
+    spread = np.asarray(spread, float)
+    if not np.all((spread >= 0.0) & (spread < 1.0)):
+        raise ValueError(f"spread s = 1 - <cos alpha> must lie in [0, 1), got {spread}")
+    return spread
 
 
 def kappa_of_spread(spread: ArrayLike, *, rtol: float = 1e-13,
@@ -293,6 +305,15 @@ def kappa_of_spread(spread: ArrayLike, *, rtol: float = 1e-13,
     array
         :math:`\kappa`, of the shape of ``spread``; ``inf`` where :math:`s = 0`.
 
+    Raises
+    ------
+    ValueError
+        If a spread is NaN, negative or at least 1 (:math:`r' \le 0`, no
+        :math:`\kappa \ge 0`).
+    RuntimeError
+        If the iteration does not stop within ``max_iterations`` (spreads
+        above about 0.984).
+
     Notes
     -----
     The range, the accuracy and the number of steps are checked by
@@ -301,22 +322,23 @@ def kappa_of_spread(spread: ArrayLike, *, rtol: float = 1e-13,
     Example
     -------
     >>> kappa = kappa_of_spread(np.array([0.1, 0.0]))
-    >>> kappa.round(6).tolist(), round(float(1 - mean_resultant(kappa[0])), 15)
+    >>> kappa.round(6).tolist(), round(float(1 - mean_cosine(kappa[0])), 15)
     ([10.0, inf], 0.1)
     """
-    spread = np.asarray(spread, float)
+    spread = _checked_spread(spread)
     has_spread = spread > 0
     spread_kept = spread[has_spread]
-    mean_cosine = 1.0 - spread_kept
+    r = 1.0 - spread_kept
 
-    # start: kappa_0 = r (3 - r^2) / (1 - r^2), r = 1 - s, 1 - r^2 = s (1 + r)
-    kappa = mean_cosine * (3.0 - mean_cosine * mean_cosine) / (spread_kept * (1.0 + mean_cosine))
+    # start: kappa_0 = r (3 - r^2) / (1 - r^2), with 1 - r^2 = s (1 + r)
+    kappa = r * (3.0 - r * r) / (spread_kept * (1.0 + r))
 
     # Newton steps on h(kappa) = 1/kappa - 2 q / (1 - q) - s, q = e^{-2 kappa}
     for _ in range(max_iterations):
         q = np.exp(-2.0 * kappa)
-        h = 1.0 / kappa - 2.0 * q / -np.expm1(-2.0 * kappa) - spread_kept
-        dh_dkappa = -1.0 / (kappa * kappa) + 4.0 * q / np.expm1(-2.0 * kappa) ** 2
+        one_minus_q = -np.expm1(-2.0 * kappa)
+        h = 1.0 / kappa - 2.0 * q / one_minus_q - spread_kept
+        dh_dkappa = -1.0 / (kappa * kappa) + 4.0 * q / one_minus_q ** 2
         step = h / dh_dkappa
         kappa = np.maximum(kappa - step, 0.5 * kappa)
         if np.all(np.abs(step) <= rtol * kappa):
@@ -355,7 +377,8 @@ def legendre(kappa: ArrayLike, degree: int) -> np.ndarray:
 
     Against the Bessel ratios of ``scipy.special.ive`` the result agrees to
     :math:`10^{-14}` for :math:`L = 20` and :math:`10^{-12}` for
-    :math:`L = 40` (``tests/test_vmf.py``).
+    :math:`L = 40`
+    (``tests/test_vmf.py::test_legendre_against_bessel_ratios``).
 
     Parameters
     ----------
@@ -371,6 +394,10 @@ def legendre(kappa: ArrayLike, degree: int) -> np.ndarray:
 
     Example
     -------
+    At :math:`\kappa = 2`: :math:`A_1 = \coth 2 - 1/2 = 0.537315` and
+    :math:`A_2 = A_0 - (3/2) A_1 = 0.194028`; for :math:`\kappa = \infty`
+    every :math:`A_\ell = 1`:
+
     >>> legendre(np.array([2.0, np.inf]), 2).round(6).tolist()
     [[1.0, 1.0], [0.537315, 1.0], [0.194028, 1.0]]
     """
@@ -380,26 +407,38 @@ def legendre(kappa: ArrayLike, degree: int) -> np.ndarray:
     if degree == 0:
         return coefficients
 
-    # upward recurrence where kappa >= 2 L + 1
     upward = kappa >= 2 * degree + 1
-    kappa_up = kappa[upward]
-    rows = [np.ones_like(kappa_up), mean_resultant(kappa_up)]
-    for ell in range(1, degree):
-        # A_{l+1} = A_{l-1} - (2 l + 1) / kappa A_l
-        rows.append(rows[ell - 1] - (2 * ell + 1) / kappa_up * rows[ell])
-    coefficients[:, upward] = np.array(rows)
-
-    # downward recurrence of the ratios below
-    kappa_down = kappa[~upward]
-    ratio = np.zeros_like(kappa_down)
-    ratios = np.empty((degree + 1,) + kappa_down.shape)
-    for ell in range(MILLER_START_FACTOR * degree + MILLER_START_OFFSET, 0, -1):
-        # rho_l = kappa / (2 l + 1 + kappa rho_{l+1})
-        ratio = kappa_down / (2 * ell + 1 + kappa_down * ratio)
-        if ell <= degree:
-            ratios[ell] = ratio
-    coefficients[1:, ~upward] = np.cumprod(ratios[1:], axis=0)
+    coefficients[:, upward] = _legendre_upward(kappa[upward], degree)
+    coefficients[:, ~upward] = _legendre_downward(kappa[~upward], degree)
     return coefficients
+
+
+def _legendre_upward(kappa: np.ndarray, degree: int) -> np.ndarray:
+    r""":math:`A_0..A_L` by :math:`A_{\ell+1} = A_{\ell-1} - (2\ell+1)/\kappa\, A_\ell`.
+
+    Starts at :math:`A_0 = 1`, :math:`A_1 = r'`; ``degree`` :math:`\ge 1`.
+    Shape ``(degree + 1,) + kappa.shape``.
+    """
+    rows = [np.ones_like(kappa), mean_cosine(kappa)]
+    for ell in range(1, degree):
+        rows.append(rows[ell - 1] - (2 * ell + 1) / kappa * rows[ell])
+    return np.array(rows)
+
+
+def _legendre_downward(kappa: np.ndarray, degree: int) -> np.ndarray:
+    r""":math:`A_0..A_L` by Miller's downward recurrence of the ratios
+    :math:`\rho_\ell = \kappa/(2\ell + 1 + \kappa\rho_{\ell+1})` and
+    :math:`A_\ell = \rho_1\cdots\rho_\ell`; ``degree`` :math:`\ge 1`.
+    Shape ``(degree + 1,) + kappa.shape``.
+    """
+    rho = np.zeros_like(kappa)
+    ratios = np.empty((degree + 1,) + kappa.shape)
+    for ell in range(MILLER_START_FACTOR * degree + MILLER_START_OFFSET, 0, -1):
+        rho = kappa / (2 * ell + 1 + kappa * rho)
+        if ell <= degree:
+            ratios[ell] = rho
+    ratios[0] = 1.0
+    return np.cumprod(ratios, axis=0)
 
 
 def sample_cosine(kappa: ArrayLike, uniform: ArrayLike) -> np.ndarray:
@@ -430,7 +469,9 @@ def sample_cosine(kappa: ArrayLike, uniform: ArrayLike) -> np.ndarray:
 
     Example
     -------
-    The median of :math:`\cos\alpha` for :math:`\kappa = 10`:
+    The median of :math:`\cos\alpha` for :math:`\kappa = 10`; with
+    :math:`e^{-20}` negligible, :math:`x = 1 + \ln(1/2)/10 = 1 - 0.0693147
+    = 0.930685`:
 
     >>> round(float(sample_cosine(10.0, 0.5)), 6)
     0.930685
