@@ -27,7 +27,7 @@ symbol                         name in the code                       unit
 \ \ell_i,\ t_i,\ t'_i`         ``length_m``, ``start_ns``,
                                ``end_ns``
 :math:`c_{0,i},\ c_{2,i}`      ``coefficient0``, ``coefficient2``     ph nm
-:math:`b`                      a wavelength node, ``band``            --
+:math:`b`                      a wavelength band, ``band``            --
 :math:`\lambda_b,\ n_b`        ``wavelength_nm``, ``phase_index``     nm, 1
 :math:`q,\ s_q,\ w_q`          Gauss-Legendre node on the chord,      1
                                its position and weight on
@@ -48,10 +48,18 @@ symbol                         name in the code                       unit
                                ``transverse_step_m``
 :math:`L,\ M`                  ``degree``, ``azimuthal_degree``       1
 :math:`Y_{\ell m}`             real orthonormal harmonics             1
-:math:`N_{bk}`                 light of cell :math:`k` at node        ph/nm
+:math:`\beta_i`                  velocity of step :math:`i`,            1
+                               ``beta``
+:math:`x_{b,i}`                cone cosine :math:`1/(\beta_i n_b)`    1
+                               (``cones``)
+:math:`P_\ell`                 Legendre polynomial                    1
+:math:`Q`                      ``chord_order``                        1
+:math:`g_{iq},\ G_k`           centroid weights of a node and of      ph nm
+                               a cell, ``coefficient0_weight``
+:math:`N_{bk}`                 light of cell :math:`k` in band        ph/nm
                                :math:`b`, ``photons_per_nm``
-:math:`S_{b,iq}`               light of node :math:`q` of step        ph/nm
-                               :math:`i` at node :math:`b`
+:math:`S_{b,iq}`               light of chord node :math:`q` of       ph/nm
+                               step :math:`i` in band :math:`b`
 :math:`A_{bk,\ell m}`          its angular moments, ``angular``       ph/nm
 =============================  =====================================  ======
 
@@ -90,8 +98,8 @@ Method
 
    and the covariance of :math:`\boldsymbol\xi` and the variance of
    :math:`\tau` in the cell (recorded and left unused).
-5. **Cone moments** (:func:`cone_moments`): the light of a node at node
-   :math:`b` and its cone cosine,
+5. **Cone moments** (:func:`cone_moments`): the light of chord node
+   :math:`iq` in band :math:`b` and its cone cosine,
 
    .. math::
        S_{b,iq} = w_q\,\frac{\max(0,\ c_{0,i} + c_{2,i}/n_b^2)}{\lambda_b^2}\,
@@ -124,7 +132,17 @@ angular moments up to :math:`L, M` at the node's own direction and cone; the
 :math:`\mu` cells are labels and never replace a direction. Binned: the
 position and the clock of every node are moved to the centroid of its cell;
 this is the approximation of the source, and the cell steps set its size.
-No source tail is clipped. Docs: ``docs/muon-secondaries.md``.
+No source tail is clipped. The within-cell covariance of position, direction
+and time is not applied, and the azimuth of the photons about a step is
+integrated exactly, never assumed symmetric.
+
+Limits: :math:`\Delta \to 0` gives one node per cell and the exact sum of
+point sources (no binning error); :math:`\Delta \to \infty` gives one cell
+at the light centroid of the packet; a packet with no emitting step gives
+zero cells and needs an explicit frame. ``tests/test_joint_source.py`` checks
+the cell labels (``test_a_cell_is_the_nearest_integer_of_every_coordinate_over_its_step``),
+the conservation of light by the cells and the empty source.
+Docs: ``docs/muon-secondaries.md``.
 """
 from __future__ import annotations
 
@@ -138,9 +156,10 @@ from ..axial_source import AxisFrame
 from ..constants import C_VACUUM_M_PER_NS
 from ..sources import SpectralLightElements
 
-__all__ = ["JointSource", "ChordNodes", "JointCells", "CellCentroids", "ConeMoments", "emitting_steps",
+__all__ = ["JointSource", "JointSourceSummary", "ChordNodes", "JointCells", "CellCentroids", "ConeMoments", "emitting_steps",
            "chord_nodes", "joint_cells", "cell_centroids", "cone_moments", "direction_harmonics",
-           "accumulate_cone_moments", "compile_joint_source", "CHORD_ORDER", "FRAME_ROUNDOFF"]
+           "accumulate_cone_moments", "compile_joint_source", "payload_bytes", "CHORD_ORDER", "FRAME_ROUNDOFF",
+           "MAX_PAYLOAD_BYTES", "MAX_CELL_QUOTIENT", "FLOAT_BYTES"]
 
 #: :math:`Q` of the chord nodes: the smallest Gauss-Legendre order that
 #: integrates the light (degree 0), the centroid (degree 1) and the
@@ -156,6 +175,22 @@ CHORD_ORDER = 2
 #: :class:`~lighthit.axial_source.AxisFrame` always passes and a frame off
 #: by more than round-off is refused.
 FRAME_ROUNDOFF = 1e-12
+
+#: Largest ``|coordinate / cell step|`` of :func:`joint_cells`. The key of a
+#: node is :math:`\lfloor q + 1/2 \rfloor` with :math:`q` the quotient. Below
+#: :math:`2^{52}` the spacing of float64 is at most 1/2, so :math:`q + 1/2` is
+#: exact and the key is exact and fits in int64; from :math:`2^{52}` on the
+#: sum :math:`q + 1/2` is rounded and the key may be off by one.
+MAX_CELL_QUOTIENT = 2.0 ** 52
+
+#: Bytes of a float64 or an int64, the unit of the size of the cells.
+FLOAT_BYTES = np.dtype(np.float64).itemsize
+
+#: Default ``max_payload_bytes`` of :func:`compile_joint_source`: 512 MiB. A
+#: cap on memory chosen by hand, not derived and not measured; for scale,
+#: the 98 cells of the largest shower packet of the notebook take
+#: :func:`payload_bytes` of a few hundred kB.
+MAX_PAYLOAD_BYTES = 512 * 2 ** 20
 
 
 # ---------------------------------------------------------------------------
@@ -189,8 +224,16 @@ def direction_harmonics(vectors: np.ndarray, starts: np.ndarray, recurrence_a: n
 
     Example
     -------
-    ``tests/test_joint_source.py`` compares it with
+    For :math:`\hat u' = \hat z`, :math:`L = 1`, :math:`M = 0` the row is
+    :math:`(Y_{00}, Y_{10}) = (1/\sqrt{4\pi},\ \sqrt{3/(4\pi)})`;
+    ``tests/test_joint_source.py`` compares the general case with
     :func:`lighthit.axial_source.real_spherical_harmonics`.
+
+    >>> layout = harmonic_layout(1, 0)
+    >>> row = direction_harmonics(vectors=np.array([[0.0, 0.0, 1.0]]), starts=layout.degree_start,
+    ...                           recurrence_a=layout.recurrence_a, recurrence_b=layout.recurrence_b, max_m=0)
+    >>> row.round(6).tolist()
+    [[0.282095, 0.488603]]
     """
     out = np.empty((len(vectors), starts[-1]))
     for row in prange(len(vectors)):
@@ -239,7 +282,21 @@ def accumulate_cone_moments(harmonics: np.ndarray, cones: np.ndarray, light: np.
 
     Example
     -------
-    ``tests/test_joint_source.py`` compares it with a numpy sum.
+    One node of weight 1 at :math:`x = 1/2` in the :math:`\ell \le 2`,
+    :math:`m = 0` layout, direction :math:`\hat z`: the moments are
+    :math:`P_\ell(1/2) Y_{\ell 0}(\hat z)`, with :math:`P_2(1/2) =
+    (3/4 - 1)/2 = -1/8` and :math:`Y_{20}(\hat z) = \sqrt{5/(4\pi)}`, so
+    the last channel is :math:`-0.125 \cdot 0.630783 = -0.078848`.
+    ``tests/test_joint_source.py`` compares the general case with a numpy sum.
+
+    >>> layout = harmonic_layout(2, 0)
+    >>> harmonics = direction_harmonics(vectors=np.array([[0.0, 0.0, 1.0]]), starts=layout.degree_start,
+    ...                                 recurrence_a=layout.recurrence_a, recurrence_b=layout.recurrence_b, max_m=0)
+    >>> angular, photons = np.zeros((1, 1, 3)), np.zeros((1, 1))
+    >>> accumulate_cone_moments(harmonics=harmonics, cones=np.array([[0.5]]), light=np.array([[1.0]]),
+    ...                         cell=np.array([0]), starts=layout.degree_start, angular=angular, photons=photons)
+    >>> photons.tolist(), angular.round(6).tolist()
+    ([[1.0]], [[[0.282095, 0.244301, -0.078848]]])
     """
     for band in prange(len(cones)):
         for row in range(len(cell)):
@@ -266,6 +323,58 @@ def accumulate_cone_moments(harmonics: np.ndarray, cones: np.ndarray, light: np.
 # ---------------------------------------------------------------------------
 # Results
 # ---------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class JointSourceSummary:
+    r"""Metadata of a :class:`JointSource`: sizes of the compilation and spreads of its cells.
+
+    Attributes
+    ----------
+    source_rows, emitting_rows : int
+        Steps of the packet, and those that emit (step 1).
+    quadrature_points : int
+        Chord nodes, :math:`Q` per emitting step (step 2).
+    occupied_cells : int
+        :math:`K` (step 3).
+    point_compression_ratio : float
+        ``quadrature_points / max(occupied_cells, 1)``.
+    z_step_m, mu_step, tau_step_ns, transverse_step_m : float
+        :math:`\Delta_z`, m, :math:`\Delta_\mu`, :math:`\Delta_\tau`, ns,
+        :math:`\Delta_\perp`, m.
+    transverse_rms_max_m : float
+        :math:`\max_k \sqrt{\mathrm{Cov}_k(\xi_x, \xi_x) + \mathrm{Cov}_k(\xi_y, \xi_y)}`, m;
+        0 without cells.
+    residual_rms_max_ns : float
+        :math:`\max_k \sqrt{\mathrm{Var}_k(\tau)}`, ns; 0 without cells.
+    azimuth_symmetry_assumed : bool
+        Always False: the azimuth of the cone is integrated, not assumed.
+    spectral_beta_threshold_exact : bool
+        Always True: every band has its own threshold :math:`\beta_i n_b > 1`.
+    payload_bytes : int
+        Size of the cells, :func:`payload_bytes`.
+    """
+    source_rows: int
+    emitting_rows: int
+    quadrature_points: int
+    occupied_cells: int
+    point_compression_ratio: float
+    z_step_m: float
+    mu_step: float
+    tau_step_ns: float
+    transverse_step_m: float
+    transverse_rms_max_m: float
+    residual_rms_max_ns: float
+    azimuth_symmetry_assumed: bool
+    spectral_beta_threshold_exact: bool
+    payload_bytes: int
+
+    def __getitem__(self, name: str):
+        """Field by name, so that ``summary['occupied_cells']`` keeps working."""
+        try:
+            return getattr(self, name)
+        except AttributeError:
+            raise KeyError(name) from None
+
 
 @dataclass(frozen=True)
 class JointSource:
@@ -299,8 +408,9 @@ class JointSource:
         :math:`L` and :math:`\min(L, M)`.
     reference_ns : float
         :math:`t_{ref}`, ns.
-    summary : dict
-        Counts, steps and the largest spreads of the cells.
+    summary : JointSourceSummary
+        Counts, cell steps and the largest spreads of the cells; also read
+        by name as ``summary['occupied_cells']``.
     """
     frame: AxisFrame
     keys: np.ndarray
@@ -317,7 +427,7 @@ class JointSource:
     degree: int
     azimuthal_degree: int
     reference_ns: float
-    summary: dict
+    summary: JointSourceSummary
 
 
 @dataclass(frozen=True)
@@ -418,13 +528,21 @@ def emitting_steps(source: SpectralLightElements, phase_index: np.ndarray) -> np
     Returns
     -------
     (N,) bool array
+        True where step :math:`i` emits in at least one band.
 
     Example
     -------
+    The last two steps of the example event have :math:`\beta = 0.9`, and
+    :math:`0.9 \cdot 1.1 = 0.99 \le 1`: they are below the threshold in
+    every band, while the first nine (:math:`\beta \ge 0.95`,
+    :math:`0.95 \cdot 1.1 = 1.045 > 1`) emit:
+
     >>> from lighthit.muon.muon_packets import example_muon_event
     >>> event, _ = example_muon_event()
     >>> emitting_steps(event, np.array([1.1, 1.0])).tolist()
     [True, True, True, True, True, True, True, True, True, False, False]
+    >>> event.beta[8:].tolist()
+    [0.95, 0.9, 0.9]
     """
     return (np.asarray(source.beta) * np.max(phase_index) > 1) & (np.asarray(source.coefficient0) > 0)
 
@@ -461,8 +579,10 @@ def chord_nodes(source: SpectralLightElements, rows: np.ndarray, *, frame: AxisF
 
     Example
     -------
-    A step of 1 m along the axis from the origin, emitting from 0 to
-    :math:`1/c`:
+    Step 0 of the example event: 2 m along the axis from the origin,
+    emitting from 0 to :math:`2/c`. The nodes sit at
+    :math:`s_q \ell = (1 \mp 1/\sqrt 3)` m = 0.4226, 1.5774 m, each with
+    weight 1/2, and :math:`\tau = 0` on the front:
 
     >>> from lighthit.muon.muon_packets import example_muon_event
     >>> event, _ = example_muon_event()
@@ -485,7 +605,7 @@ def chord_nodes(source: SpectralLightElements, rows: np.ndarray, *, frame: AxisF
                       direction=np.ascontiguousarray(frame.rotate(source.direction[node_rows])))
 
 
-def joint_cells(nodes: ChordNodes, steps: np.ndarray) -> JointCells:
+def joint_cells(nodes: ChordNodes, cell_steps: np.ndarray) -> JointCells:
     r"""The occupied cells of the nodes (step 3).
 
     .. math::
@@ -497,7 +617,7 @@ def joint_cells(nodes: ChordNodes, steps: np.ndarray) -> JointCells:
     ----------
     nodes : ChordNodes
         Step 2.
-    steps : (5,) array
+    cell_steps : (5,) array
         :math:`\Delta_z, \Delta_\mu, \Delta_\tau, \Delta_\perp, \Delta_\perp`.
 
     Returns
@@ -506,8 +626,8 @@ def joint_cells(nodes: ChordNodes, steps: np.ndarray) -> JointCells:
 
     Notes
     -----
-    Raises ``ValueError`` when a quotient exceeds a quarter of the int64
-    range, where the nearest integer is no longer exact.
+    Raises ``ValueError`` when a quotient exceeds :data:`MAX_CELL_QUOTIENT`
+    (:math:`2^{52}`), where the nearest integer is no longer exact.
 
     Example
     -------
@@ -515,14 +635,14 @@ def joint_cells(nodes: ChordNodes, steps: np.ndarray) -> JointCells:
     >>> event, _ = example_muon_event()
     >>> frame = AxisFrame(np.zeros(3), np.array([0.0, 0.0, 1.0]), np.array([1.0, 0.0, 0.0]), np.array([0.0, 1.0, 0.0]))
     >>> nodes = chord_nodes(event, np.arange(5), frame=frame, reference_ns=0.0, chord_order=2)
-    >>> cells = joint_cells(nodes, np.array([2.0, np.inf, 0.5, np.inf, np.inf]))
+    >>> cells = joint_cells(nodes, cell_steps=np.array([2.0, np.inf, 0.5, np.inf, np.inf]))
     >>> cells.keys[:, 0].tolist(), cells.cell.tolist()
     ([0, 1, 2, 3, 4, 5], [0, 1, 1, 2, 2, 3, 3, 4, 4, 5])
     """
     labels = np.stack((nodes.local_m[:, 2], nodes.direction[:, 2], nodes.tau_ns, nodes.local_m[:, 0],
                        nodes.local_m[:, 1]), axis=1)
-    quotient = labels / steps
-    if np.any(np.abs(quotient) > np.iinfo(np.int64).max / 4):
+    quotient = labels / cell_steps
+    if np.any(np.abs(quotient) > MAX_CELL_QUOTIENT):
         raise ValueError('bin coordinates exceed integer capacity')
     keys, cell = np.unique(np.floor(quotient + 0.5).astype(np.int64), axis=0, return_inverse=True)
     return JointCells(keys=keys, cell=cell)
@@ -561,34 +681,37 @@ def cell_centroids(source: SpectralLightElements, nodes: ChordNodes, cells: Join
     >>> event, _ = example_muon_event()
     >>> frame = AxisFrame(np.zeros(3), np.array([0.0, 0.0, 1.0]), np.array([1.0, 0.0, 0.0]), np.array([0.0, 1.0, 0.0]))
     >>> nodes = chord_nodes(event, np.array([0]), frame=frame, reference_ns=0.0, chord_order=2)
-    >>> centroids = cell_centroids(event, nodes, joint_cells(nodes, np.array([4.0, np.inf, 1.0, np.inf, np.inf])))
+    >>> centroids = cell_centroids(event, nodes, joint_cells(nodes, cell_steps=np.array([4.0, np.inf, 1.0, np.inf, np.inf])))
     >>> centroids.local_m.round(12).tolist(), round(float(centroids.covariance_m2[0, 2, 2]), 6)
     ([[0.0, 0.0, 1.0]], 0.333333)
     """
     count = len(cells.keys)
     weight = source.coefficient0[nodes.rows] * nodes.weight
     total = np.bincount(cells.cell, weights=weight, minlength=count)
-    local = nodes.local_m
     local_mean = np.zeros((count, 3))
     clock_mean = np.zeros(count)
-    tau_mean = np.zeros(count)
-    if count:
-        for component in range(3):
-            local_mean[:, component] = np.bincount(cells.cell, weights=weight * local[:, component],
-                                                   minlength=count) / total
-        clock_mean = np.bincount(cells.cell, weights=weight * nodes.clock_ns, minlength=count) / total
-        tau_mean = np.bincount(cells.cell, weights=weight * nodes.tau_ns, minlength=count) / total
     covariance = np.zeros((count, 3, 3))
     tau_variance = np.zeros(count)
-    offset = local - local_mean[cells.cell]
-    if count:
-        for first in range(3):
-            for second in range(first, 3):
-                value = np.bincount(cells.cell, weights=weight * offset[:, first] * offset[:, second],
-                                    minlength=count) / total
-                covariance[:, first, second] = covariance[:, second, first] = value
-        tau_variance = np.bincount(cells.cell, weights=weight * (nodes.tau_ns - tau_mean[cells.cell]) ** 2,
-                                   minlength=count) / total
+    if count == 0:
+        return CellCentroids(weight=total, local_m=local_mean, clock_ns=clock_mean, covariance_m2=covariance,
+                             tau_variance_ns2=tau_variance)
+
+    def cell_mean(values: np.ndarray) -> np.ndarray:
+        """Weighted mean of ``values`` over the nodes of every cell."""
+        return np.bincount(cells.cell, weights=weight * values, minlength=count) / total
+
+    for component in range(3):
+        local_mean[:, component] = cell_mean(nodes.local_m[:, component])
+    clock_mean = cell_mean(nodes.clock_ns)
+    tau_mean = cell_mean(nodes.tau_ns)
+    offset = nodes.local_m - local_mean[cells.cell]
+    for first in range(3):
+        for second in range(first, 3):
+            value = cell_mean(offset[:, first] * offset[:, second])
+            # the covariance matrix is symmetric
+            covariance[:, first, second] = value
+            covariance[:, second, first] = value
+    tau_variance = cell_mean((nodes.tau_ns - tau_mean[cells.cell]) ** 2)
     return CellCentroids(weight=total, local_m=local_mean, clock_ns=clock_mean, covariance_m2=covariance,
                          tau_variance_ns2=tau_variance)
 
@@ -628,13 +751,12 @@ def cone_moments(source: SpectralLightElements, nodes: ChordNodes, cells: JointC
 
     Notes
     -----
-    :math:`\beta`, :math:`C_0`, :math:`C_2` and the node weights of a block
+    :math:`\beta`, :math:`c_0`, :math:`c_2` and the node weights of a block
     are taken once per block, outside the loop over bands. With
-    :func:`compile_joint_source` on the 2349-step packet at 32 bands:
-    36.3 and 37.7 ms against 38.0 and 37.2 ms when they were taken per band
-    (chunk 4096; 44.2 and 44.3 against 45.1 and 47.7 ms at 512), same bytes,
-    two alternating pairs (``NUMBA_NUM_THREADS=1 python
-    scripts/time_joint_source.py --chunk 512 4096``, 2026-12-13).
+    :func:`compile_joint_source` on the 2349-step packet at 32 bands the
+    call takes 36-38 ms at chunk 4096 and 44-48 ms at chunk 512
+    (``NUMBA_NUM_THREADS=1 python scripts/time_joint_source.py --chunk 512 4096``,
+    measured 2026-12-13).
 
     Example
     -------
@@ -650,7 +772,7 @@ def cone_moments(source: SpectralLightElements, nodes: ChordNodes, cells: JointC
     >>> event, _ = example_muon_event()
     >>> frame = AxisFrame(np.zeros(3), np.array([0.0, 0.0, 1.0]), np.array([1.0, 0.0, 0.0]), np.array([0.0, 1.0, 0.0]))
     >>> nodes = chord_nodes(event, np.array([0]), frame=frame, reference_ns=0.0, chord_order=2)
-    >>> cells = joint_cells(nodes, np.array([4.0, np.inf, 1.0, np.inf, np.inf]))
+    >>> cells = joint_cells(nodes, cell_steps=np.array([4.0, np.inf, 1.0, np.inf, np.inf]))
     >>> moments = cone_moments(event, nodes, cells, wavelength_nm=np.array([400.0]), phase_index=np.array([1.35]),
     ...                        layout=harmonic_layout(1, 0), max_m=0, chunk=64)
     >>> from lighthit.constants import FRANK_TAMM_PREFACTOR_NM_PER_M
@@ -668,31 +790,119 @@ def cone_moments(source: SpectralLightElements, nodes: ChordNodes, cells: JointC
     for lo in range(0, len(nodes.rows), chunk):
         hi = min(lo + chunk, len(nodes.rows))
         take = nodes.rows[lo:hi]
-        harmonics = direction_harmonics(np.ascontiguousarray(nodes.direction[lo:hi]), starts,
-                                        layout.recurrence_a, layout.recurrence_b, max_m)
+        harmonics = direction_harmonics(vectors=np.ascontiguousarray(nodes.direction[lo:hi]), starts=starts,
+                                        recurrence_a=layout.recurrence_a, recurrence_b=layout.recurrence_b,
+                                        max_m=max_m)
         cones = np.empty((bands, hi - lo))
         light = np.empty_like(cones)
         beta = source.beta[take]
-        c0, c2 = source.coefficient0[take], source.coefficient2[take]
+        c_0, c_2 = source.coefficient0[take], source.coefficient2[take]
         weight = nodes.weight[lo:hi]
-        for band, (wavelength, index) in enumerate(zip(wavelength_nm, phase_index)):
+        for band, (wavelength_b_nm, n_b) in enumerate(zip(wavelength_nm, phase_index)):
             # x_b = 1/(beta n_b) and S_b above the threshold beta n_b > 1
-            active = beta * index > 1
-            cones[band] = np.where(active, 1 / (beta * index), 1.)
-            band_light = np.where(active, np.maximum(0., c0 + c2 / index ** 2), 0.)
-            band_light *= weight / wavelength ** 2
+            active = beta * n_b > 1
+            cones[band] = np.where(active, 1 / (beta * n_b), 1.)
+            band_light = np.where(active, np.maximum(0., c_0 + c_2 / n_b ** 2), 0.)
+            band_light *= weight / wavelength_b_nm ** 2
             light[band] = band_light
-        accumulate_cone_moments(harmonics, cones, light, np.ascontiguousarray(cells.cell[lo:hi]), starts,
-                                angular, photons)
+        accumulate_cone_moments(harmonics=harmonics, cones=cones, light=light,
+                                cell=np.ascontiguousarray(cells.cell[lo:hi]), starts=starts, angular=angular,
+                                photons=photons)
     return ConeMoments(angular=angular, photons_per_nm=photons)
 
 
-def _positive(value: float, name: str, allow_inf: bool = False) -> float:
+def _positive(value: float, name: str, *, allow_inf: bool = False) -> float:
     """``value`` as a positive float (infinite if ``allow_inf``), or a ValueError naming it."""
     value = float(value)
     if value <= 0 or np.isnan(value) or (not allow_inf and not np.isfinite(value)):
         raise ValueError(f'{name} must be positive and finite')
     return value
+
+
+def _cell_steps(*, z_step_m: float, mu_step: float, tau_step_ns: float, transverse_step_m: float) -> np.ndarray:
+    r"""The (5,) array :math:`(\Delta_z, \Delta_\mu, \Delta_\tau, \Delta_\perp, \Delta_\perp)` of the cell steps."""
+    transverse = _positive(transverse_step_m, 'transverse_step_m', allow_inf=True)
+    return np.array([_positive(z_step_m, 'z_step_m'),
+                     _positive(mu_step, 'mu_step', allow_inf=True),
+                     _positive(tau_step_ns, 'tau_step_ns'),
+                     transverse,
+                     transverse])
+
+
+def _check_settings(*, degree: int, azimuthal_degree: int, chord_order: int, chunk: int,
+                    max_payload_bytes: int) -> None:
+    """Raise ``ValueError`` unless every integer setting is an integer above its lower bound."""
+    for value, name, lower in [(degree, 'degree', 0), (azimuthal_degree, 'azimuthal_degree', 0),
+                               (chord_order, 'chord_order', 1), (chunk, 'chunk', 1),
+                               (max_payload_bytes, 'max_payload_bytes', 1)]:
+        if isinstance(value, (bool, np.bool_)) or not isinstance(value, (int, np.integer)) or value < lower:
+            raise ValueError(f'{name} must be an integer >= {lower}')
+
+
+def _spectral_nodes(wavelength_nm: np.ndarray, phase_index: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """:math:`\\lambda_b`, :math:`n_b` as float vectors of the same length, positive and finite."""
+    wavelengths = np.atleast_1d(np.asarray(wavelength_nm, float))
+    phase = np.atleast_1d(np.asarray(phase_index, float))
+    if (wavelengths.ndim != 1 or not len(wavelengths) or phase.shape != wavelengths.shape
+            or not np.isfinite(wavelengths).all() or not np.isfinite(phase).all()
+            or np.any(wavelengths <= 0) or np.any(phase <= 0)):
+        raise ValueError('positive finite wavelength and phase-index vectors required')
+    return wavelengths, phase
+
+
+def _reference_time(source: SpectralLightElements, reference_ns: float | None) -> float:
+    """:math:`t_{ref}`: ``reference_ns``, or the earliest start time of the steps."""
+    reference = float(np.min(source.start_ns) if reference_ns is None else reference_ns)
+    if not np.isfinite(reference):
+        raise ValueError('reference_ns must be finite')
+    return reference
+
+
+def _frame_basis(frame: AxisFrame) -> np.ndarray:
+    """Rows :math:`(\\hat e_1, \\hat e_2, \\hat a)` of ``frame``; ``ValueError`` unless right-handed orthonormal."""
+    basis = np.stack((frame.first, frame.second, frame.axis))
+    if (np.asarray(frame.centre_m).shape != (3,) or not np.isfinite(frame.centre_m).all()
+            or not np.isfinite(basis).all() or not np.allclose(basis @ basis.T, np.eye(3), atol=FRAME_ROUNDOFF)
+            or not np.isclose(np.linalg.det(basis), 1., atol=FRAME_ROUNDOFF)):
+        raise ValueError('frame must be a finite right-handed orthonormal basis')
+    return basis
+
+
+def payload_bytes(*, count: int, bands: int, channels: int) -> int:
+    r"""Size of ``count`` cells of :class:`JointSource`, bytes.
+
+    Per cell, in float64 or int64 (:data:`FLOAT_BYTES`): ``angular``
+    :math:`B C`, ``photons_per_nm`` :math:`B`, ``keys`` 5, ``points_m`` 3,
+    ``times_ns`` 1, ``local_covariance_m2`` 9, ``residual_variance_ns2`` 1 and
+    ``coefficient0_weight`` 1:
+
+    .. math::
+        8\,K\,\big(B(C + 1) + 20\big).
+
+    Example
+    -------
+    One cell, 2 bands, 3 channels: :math:`8 (2 \cdot 4 + 20) = 224`.
+
+    >>> payload_bytes(count=1, bands=2, channels=3)
+    224
+    """
+    return count * FLOAT_BYTES * (bands * (channels + 1) + 5 + 3 + 1 + 9 + 1 + 1)
+
+
+def _summary(*, source: SpectralLightElements, rows: np.ndarray, nodes: ChordNodes, cells: JointCells,
+             centroids: CellCentroids, cell_steps: np.ndarray, payload: int) -> JointSourceSummary:
+    """The metadata of the compilation."""
+    count = len(cells.keys)
+    covariance = centroids.covariance_m2
+    transverse_rms_max_m = float(np.sqrt(np.max(covariance[:, 0, 0] + covariance[:, 1, 1]))) if count else 0.
+    residual_rms_max_ns = float(np.sqrt(centroids.tau_variance_ns2.max())) if count else 0.
+    return JointSourceSummary(
+        source_rows=int(len(source)), emitting_rows=int(len(rows)), quadrature_points=int(len(nodes.rows)),
+        occupied_cells=int(count), point_compression_ratio=float(len(nodes.rows) / max(count, 1)),
+        z_step_m=float(cell_steps[0]), mu_step=float(cell_steps[1]), tau_step_ns=float(cell_steps[2]),
+        transverse_step_m=float(cell_steps[3]), transverse_rms_max_m=transverse_rms_max_m,
+        residual_rms_max_ns=residual_rms_max_ns, azimuth_symmetry_assumed=False,
+        spectral_beta_threshold_exact=True, payload_bytes=int(payload))
 
 
 # ---------------------------------------------------------------------------
@@ -703,7 +913,7 @@ def compile_joint_source(source: SpectralLightElements, wavelength_nm: np.ndarra
                          z_step_m: float, mu_step: float, tau_step_ns: float, transverse_step_m: float,
                          degree: int, azimuthal_degree: int, chord_order: int = CHORD_ORDER,
                          frame: AxisFrame | None = None, reference_ns: float | None = None, chunk: int = 4096,
-                         max_payload_bytes: int = 512 * 2 ** 20) -> JointSource:
+                         max_payload_bytes: int = MAX_PAYLOAD_BYTES) -> JointSource:
     r"""Joint source of the steps of a packet (steps 1-6 of the module docstring).
 
     Parameters
@@ -738,7 +948,7 @@ def compile_joint_source(source: SpectralLightElements, wavelength_nm: np.ndarra
     max_payload_bytes : int
         Largest size of the cells, bytes; above it ``ValueError`` names
         ``max_payload_bytes`` and the route takes the axial basis for that
-        packet. 512 MiB, not measured.
+        packet. :data:`MAX_PAYLOAD_BYTES`.
 
     Returns
     -------
@@ -746,9 +956,7 @@ def compile_joint_source(source: SpectralLightElements, wavelength_nm: np.ndarra
 
     Notes
     -----
-    The size of a cell is :math:`8\,(B(C + 1) + 5 + 3 + 1 + 9 + 1 + 1)`
-    bytes: moments and light per band, key, point, clock, covariance,
-    variance and weight, :math:`C` channels.
+    The size of the cells is given by :func:`payload_bytes`.
 
     Example
     -------
@@ -759,31 +967,18 @@ def compile_joint_source(source: SpectralLightElements, wavelength_nm: np.ndarra
     >>> shower = event.subset(event.uid >= 5)
     >>> joint = compile_joint_source(shower, [400.0], [1.35], z_step_m=0.5, mu_step=np.inf, tau_step_ns=0.5,
     ...                              transverse_step_m=np.inf, degree=4, azimuthal_degree=2)
+    >>> joint.summary.occupied_cells, joint.summary['emitting_rows']
+    (3, 3)
     >>> joint.angular.shape, bool(np.isclose(joint.photons_per_nm.sum(), np.sum(
     ...     (shower.coefficient0 + shower.coefficient2 / 1.35 ** 2) / 400.0 ** 2)))
     ((1, 3, 19), True)
     """
-    # settings
-    steps = np.array([_positive(z_step_m, 'z_step_m'),
-                      _positive(mu_step, 'mu_step', True),
-                      _positive(tau_step_ns, 'tau_step_ns'),
-                      _positive(transverse_step_m, 'transverse_step_m', True),
-                      _positive(transverse_step_m, 'transverse_step_m', True)])
-    for value, name, lower in [(degree, 'degree', 0),
-                               (azimuthal_degree, 'azimuthal_degree', 0),
-                               (chord_order, 'chord_order', 1), (chunk, 'chunk', 1),
-                               (max_payload_bytes, 'max_payload_bytes', 1)]:
-        if isinstance(value, (bool, np.bool_)) or not isinstance(value, (int, np.integer)) or value < lower:
-            raise ValueError(f'{name} must be an integer >= {lower}')
-    wavelengths = np.atleast_1d(np.asarray(wavelength_nm, float))
-    phase = np.atleast_1d(np.asarray(phase_index, float))
-    if (wavelengths.ndim != 1 or not len(wavelengths) or phase.shape != wavelengths.shape
-            or not np.isfinite(wavelengths).all() or not np.isfinite(phase).all()
-            or np.any(wavelengths <= 0) or np.any(phase <= 0)):
-        raise ValueError('positive finite wavelength and phase-index vectors required')
-    reference = float(np.min(source.start_ns) if reference_ns is None else reference_ns)
-    if not np.isfinite(reference):
-        raise ValueError('reference_ns must be finite')
+    cell_steps = _cell_steps(z_step_m=z_step_m, mu_step=mu_step, tau_step_ns=tau_step_ns,
+                             transverse_step_m=transverse_step_m)
+    _check_settings(degree=degree, azimuthal_degree=azimuthal_degree, chord_order=chord_order, chunk=chunk,
+                    max_payload_bytes=max_payload_bytes)
+    wavelengths, phase = _spectral_nodes(wavelength_nm, phase_index)
+    reference = _reference_time(source, reference_ns)
     max_m = min(degree, azimuthal_degree)
     layout = harmonic_layout(degree, max_m)
 
@@ -794,24 +989,17 @@ def compile_joint_source(source: SpectralLightElements, wavelength_nm: np.ndarra
         if not len(rows):
             raise ValueError('an explicit frame is required for an empty/dark source')
         frame = AxisFrame.of(source.subset(emitting).field(0, phase_index=float(phase.max())))
-    basis = np.stack((frame.first, frame.second, frame.axis))
-    if (np.asarray(frame.centre_m).shape != (3,) or not np.isfinite(frame.centre_m).all()
-            or not np.isfinite(basis).all() or not np.allclose(basis @ basis.T, np.eye(3), atol=FRAME_ROUNDOFF)
-            or not np.isclose(np.linalg.det(basis), 1., atol=FRAME_ROUNDOFF)):
-        raise ValueError('frame must be a finite right-handed orthonormal basis')
+    basis = _frame_basis(frame)
 
     # 2. chord nodes
     nodes = chord_nodes(source, rows, frame=frame, reference_ns=reference, chord_order=chord_order)
 
     # 3. occupied cells, within the payload
-    cells = joint_cells(nodes, steps)
-    count, bands = len(cells.keys), len(wavelengths)
-    # float64 and int64 of the fields of JointSource per cell: angular (B C), photons_per_nm (B), keys (5),
-    # points_m (3), times_ns (1), local_covariance_m2 (9), residual_variance_ns2 (1), coefficient0_weight (1)
-    payload = count * (bands * (len(layout.kept) + 1) * 8 + 5 * 8 + 3 * 8 + 8 + 9 * 8 + 8 + 8)
+    cells = joint_cells(nodes, cell_steps)
+    payload = payload_bytes(count=len(cells.keys), bands=len(wavelengths), channels=len(layout.kept))
     if payload > max_payload_bytes:
         raise ValueError(f'joint source payload {payload} exceeds max_payload_bytes={max_payload_bytes}; '
-                         'use local families or coarser bins')
+                         'use coarser cell steps or the axial-slice basis for this packet')
 
     # 4. centroids
     centroids = cell_centroids(source, nodes, cells)
@@ -821,23 +1009,13 @@ def compile_joint_source(source: SpectralLightElements, wavelength_nm: np.ndarra
                            max_m=max_m, chunk=chunk)
 
     # 6. points of the cells
-    world = frame.centre_m + centroids.local_m @ basis
-    covariance = centroids.covariance_m2
-    summary = dict(source_rows=int(len(source)), emitting_rows=int(len(rows)),
-                   quadrature_points=int(len(nodes.rows)), occupied_cells=int(count),
-                   point_compression_ratio=float(len(nodes.rows) / max(count, 1)),
-                   z_step_m=float(steps[0]), charged_mu_step=float(steps[1]),
-                   tau_step_ns=float(steps[2]), transverse_step_m=float(steps[3]),
-                   transverse_rms_max_m=(float(np.sqrt(np.max(covariance[:, 0, 0] + covariance[:, 1, 1])))
-                                         if count else 0.),
-                   residual_rms_max_ns=float(np.sqrt(centroids.tau_variance_ns2.max())) if count else 0.,
-                   angular_binning='exact cone harmonics conditioned on charged-mu bins',
-                   geometry_approximation='positive C0 centroids; within-cell position-angle-time covariance not applied',
-                   azimuth_symmetry_assumed=False, spectral_beta_threshold_exact=True,
-                   payload_bytes=int(payload))
-    return JointSource(frame=frame, keys=cells.keys, points_m=world, times_ns=centroids.clock_ns,
+    points_m = frame.centre_m + centroids.local_m @ basis
+    summary = _summary(source=source, rows=rows, nodes=nodes, cells=cells, centroids=centroids,
+                       cell_steps=cell_steps, payload=payload)
+    return JointSource(frame=frame, keys=cells.keys, points_m=points_m, times_ns=centroids.clock_ns,
                        angular=moments.angular, photons_per_nm=moments.photons_per_nm,
-                       local_covariance_m2=covariance, residual_variance_ns2=centroids.tau_variance_ns2,
+                       local_covariance_m2=centroids.covariance_m2,
+                       residual_variance_ns2=centroids.tau_variance_ns2,
                        coefficient0_weight=centroids.weight, wavelength_nm=wavelengths, phase_index=phase,
                        kept=layout.kept, degree=degree, azimuthal_degree=max_m, reference_ns=reference,
                        summary=summary)
