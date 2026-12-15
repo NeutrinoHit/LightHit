@@ -394,7 +394,8 @@ classDiagram
   }
   class SecondaryFold {
     bundle : dict | None
-    fold : BandFold | str
+    fold : BandFold | None
+    reason : str | None
   }
   class SecondaryLight {
     first_charge_pe : np.ndarray
@@ -456,7 +457,7 @@ classDiagram
     metadata : dict
     seconds : float
   }
-  class _FineBatch {
+  class _EventInputs {
     kernel : TransportKernel
     elements : SpectralLightElements
     ancestry : dict
@@ -475,8 +476,8 @@ classDiagram
     spectrum_pe : np.ndarray
     batches : list[dict]
   }
-  _FineBatch --> JointMuonConfig
-  _FineBatch --> TransportKernel
+  _EventInputs --> JointMuonConfig
+  _EventInputs --> TransportKernel
   class MuonData {
     rte_cache : Path
     ge2_pack : Path
@@ -635,7 +636,7 @@ flowchart LR
     muon_joint_muon__packet_metadata[_packet_metadata]
     muon_joint_muon__packet_receivers[_packet_receivers]
     muon_joint_muon__fold_residual[_fold_residual]
-    muon_joint_muon__foldable_points[_foldable_points]
+    muon_joint_muon__queue_folded_elements[_queue_folded_elements]
     muon_joint_muon__packet_frame[_packet_frame]
     muon_joint_muon__packet_points[_packet_points]
     muon_joint_muon__queue_points[_queue_points]
@@ -736,9 +737,9 @@ flowchart LR
   muon_joint_muon__event_response --> muon_joint_muon__directional_estimate
   muon_joint_muon__event_response --> muon_joint_muon__event_metadata
   muon_joint_muon__fine_batch --> muon_joint_muon_secondary_joint_transport
-  muon_joint_muon__foldable_points --> muon_joint_muon__packet_frame
-  muon_joint_muon__foldable_points --> muon_joint_muon__packet_points
-  muon_joint_muon__foldable_points --> muon_joint_muon__queue_points
+  muon_joint_muon__queue_folded_elements --> muon_joint_muon__packet_frame
+  muon_joint_muon__queue_folded_elements --> muon_joint_muon__packet_points
+  muon_joint_muon__queue_folded_elements --> muon_joint_muon__queue_points
   muon_joint_muon__folded_batch --> muon_joint_muon_secondary_fold
   muon_joint_muon__full_band_points --> muon_joint_muon__apply_packet_points
   muon_joint_muon__full_band_points --> muon_joint_muon__axial_band_response
@@ -752,7 +753,7 @@ flowchart LR
   muon_joint_muon__queue_points --> muon_joint_muon__flush_points
   muon_joint_muon__secondary_ge2 --> muon_joint_muon__flush_points
   muon_joint_muon__secondary_ge2 --> muon_joint_muon__fold_residual
-  muon_joint_muon__secondary_ge2 --> muon_joint_muon__foldable_points
+  muon_joint_muon__secondary_ge2 --> muon_joint_muon__queue_folded_elements
   muon_joint_muon__secondary_ge2 --> muon_joint_muon__full_band_points
   muon_joint_muon__secondary_ge2 --> muon_joint_muon__packet_metadata
   muon_joint_muon__secondary_ge2 --> muon_joint_muon__packet_receivers

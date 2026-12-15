@@ -368,7 +368,8 @@ def test_cherenkov_threshold_is_beta_n_above_one():
 
 def test_secondary_fold_without_directory_gives_reason_by_attribute():
     result = joint_muon.secondary_fold(object(), None, {})
-    assert result.bundle is None and result.fold == 'no prepared band fold'
+    assert result.bundle is None and result.fold is None
+    assert result.reason == 'no prepared band fold'
 
 
 @pytest.mark.parametrize('name, value', [

@@ -16,22 +16,29 @@ carry directional scattered-charge estimates.
 
 Notation
 --------
-=========================  ==========================  ==============================================
-symbol                     code                        meaning, unit
-=========================  ==========================  ==============================================
-:math:`d`                  OM index                    optical module
-:math:`p`                  packet index                secondary packet (ancestry partition)
-:math:`b`                  wavelength node             band of the spectral quadrature
-:math:`Q_{j,d}`            ``charge_pe``               all-time charge of scattering order :math:`j`, pe
-:math:`S_d(\omega)`        ``spectrum_pe`` (F, D)      absolute-time spectrum of orders :math:`\ge 2`, pe
-:math:`t_d`                ``time_origin_ns``          per-OM time origin, ns
-:math:`W_{bd}`             ``scale`` (W, D)            quadrature weight, spectral efficiency, area
-:math:`n`                  ``phase_index``             phase index of the medium
-:math:`\widehat Q_{pd}`    ``predicted``               centroid prediction of secondary charge, pe
-:math:`\epsilon`           ``ge2_skip_epsilon``        omitted fraction of the predicted charge
-:math:`s`                  ``ge2_skip_safety``         safety factor of the prediction
-:math:`f`                  ``ge2_skip_near_factor``    nearness factor of the centroid approximation
-=========================  ==========================  ==============================================
+================================  ==========================  ==============================================
+symbol                            code                        meaning, unit
+================================  ==========================  ==============================================
+:math:`d`                         OM index                    optical module
+:math:`p`                         packet index                secondary packet (ancestry partition)
+:math:`b`                         wavelength node             band of the spectral quadrature
+:math:`j`                         column of ``charge_pe``     scattering order: 0, 1 or >=2
+:math:`Q_{j,d}`                   ``charge_pe``               all-time charge of scattering order :math:`j`, pe
+:math:`\omega`                    ``omega_per_ns``            angular frequency of the RTE grid, rad/ns
+:math:`S_d(\omega)`               ``spectrum_pe`` (F, D)      absolute-time spectrum of orders :math:`\ge 2`, pe
+:math:`t_d`                       ``time_origin_ns``          per-OM time origin, ns
+:math:`W_{bd}`                    ``scale`` (W, D)            quadrature weight, spectral efficiency, area
+:math:`n`                         ``phase_index``             phase index of the medium
+:math:`Q_{\mathrm{extra},d}`      ``selection_extra_charge``  charge of other event sources, pe
+threshold                         ``threshold_pe``            charge that switches an OM on, pe
+:math:`A_{b,k,l}`                 ``joint.angular``           angular coefficients of a point source
+:math:`r_{lo}, r_{hi}`            ``window``                  radial window of the receiver boundary, m
+:math:`\widehat Q_{pd}`           ``predicted``               centroid prediction of secondary charge, pe
+cost                              ``cost``                    points of a packet source
+:math:`\epsilon`                  ``ge2_skip_epsilon``        omitted fraction of the predicted charge
+:math:`s`                         ``ge2_skip_safety``         safety factor of the prediction
+:math:`f`                         ``ge2_skip_near_factor``    nearness factor of the centroid approximation
+================================  ==========================  ==============================================
 
 The all-time charge of orders :math:`\ge 2` is the spectrum at zero frequency,
 :math:`Q_{\ge 2,d} = S_d(\omega = 0)`; this needs ``omega_per_ns[0] = 0``,
@@ -115,8 +122,8 @@ if TYPE_CHECKING:
 AXIAL_BASIS_TIME_STEP_NS = .1
 """Time grid of the axial fallback response (``basis`` backend), ns.
 
-Origin: not recorded (open). The route's own time cell is
-``JointMuonConfig.ge2_tau_step_ns``.
+Origin: not recorded (open); no convergence check names this value. The
+route's own time cell is ``JointMuonConfig.ge2_tau_step_ns`` = 0.5 ns.
 """
 
 CENTROID_PAIR_BLOCK = 128
@@ -331,6 +338,7 @@ class JointMuonConfig:
 
 # ----------------------------------------------------------------------------
 # Plumbing shared by the physics steps: CPU timers of the packet rows.
+# Conditions of the physics follow: the Cherenkov threshold and omega = 0.
 
 
 @contextmanager
@@ -383,19 +391,23 @@ def _require_zero_frequency(kernel: TransportKernel) -> None:
 # The prepared band fold of the secondary point kernels.
 
 
-class SecondaryFold(NamedTuple):
-    """Prepared folded bundle and its weights, or the reason it cannot be used.
+@dataclass(frozen=True)
+class SecondaryFold:
+    """Prepared folded bundle and its band fold, or the reason it cannot be used.
 
     Attributes
     ----------
     bundle : dict or None
         Folded kernel bundle; ``None`` when the fold cannot be used.
-    fold : BandFold or str
-        The band fold when ``bundle`` is present, otherwise the reason (str).
+    fold : BandFold or None
+        The band fold; ``None`` exactly when ``bundle`` is ``None``.
+    reason : str or None
+        Why the fold cannot be used; ``None`` when it can.
     """
 
-    bundle: dict | None
-    fold: BandFold | str
+    bundle: dict | None = None
+    fold: BandFold | None = None
+    reason: str | None = None
 
 
 _FOLD_CACHE: dict = {}
@@ -412,19 +424,19 @@ def _check_prepared_fold(kernel: TransportKernel, prepared: dict, bundle: dict) 
 
     bands = [int(b) for b in prepared['band_fold']['bands']]
     if not kernel.bundle_matches(prepared):
-        return SecondaryFold(None, 'folded for another receiver boundary')
+        return SecondaryFold(reason='folded for another receiver boundary')
     if (prepared['omega'].shape != bundle['omega'].shape
             or not np.allclose(prepared['omega'], bundle['omega'], rtol=0, atol=FOLD_OMEGA_ATOL_PER_NS)
             or int(prepared['degree']) != int(bundle['degree'])
             or int(prepared.get('subdivide', 1)) != 1):
-        return SecondaryFold(None, 'folded for other frequencies, degree or subdivision')
+        return SecondaryFold(reason='folded for other frequencies, degree or subdivision')
     if max(bands) >= len(kernel.wavelength.wavelength_nm):
-        return SecondaryFold(None, 'folded for other wavelength nodes')
+        return SecondaryFold(reason='folded for other wavelength nodes')
     fold = BandFold.of(kernel, rank=len(bands), bands=bands)
     if not np.isclose(fold.metadata()['worst_residual_design'],
                       prepared['band_fold']['worst_residual_design'], rtol=FOLD_RESIDUAL_RTOL, atol=0):
-        return SecondaryFold(None, 'folded for another medium or detector')
-    return SecondaryFold(prepared, fold)
+        return SecondaryFold(reason='folded for another medium or detector')
+    return SecondaryFold(bundle=prepared, fold=fold)
 
 
 def secondary_fold(kernel: TransportKernel, directory: str | Path | None, bundle: dict) -> SecondaryFold:
@@ -451,13 +463,18 @@ def secondary_fold(kernel: TransportKernel, directory: str | Path | None, bundle
 
     Example
     -------
-    >>> secondary_fold(None, None, {}).fold
+    Without a prepared directory there is no fold, and the reason says so.
+
+    >>> result = secondary_fold(None, None, {})
+    >>> result.bundle is None and result.fold is None
+    True
+    >>> result.reason
     'no prepared band fold'
     """
     from ..band_fold import load_folded
 
     if directory is None:
-        return SecondaryFold(None, 'no prepared band fold')
+        return SecondaryFold(reason='no prepared band fold')
     key = (str(directory), id(kernel))
     if key in _FOLD_CACHE:
         return _FOLD_CACHE[key][1]
@@ -467,7 +484,8 @@ def secondary_fold(kernel: TransportKernel, directory: str | Path | None, bundle
     return result
 
 
-class SecondaryLight(NamedTuple):
+@dataclass(frozen=True)
+class SecondaryLight:
     """Secondary charges (pe), relative time bins (pe) and absolute spectrum (pe).
 
     Attributes
@@ -774,7 +792,7 @@ def _folded_batch(kernel: TransportKernel, optics: _SecondaryOptics, config: Joi
         return _FoldedBatch()
     prepared = secondary_fold(kernel, directory, optics.bundle)
     if prepared.bundle is None:
-        return _FoldedBatch(reason=prepared.fold)
+        return _FoldedBatch(reason=prepared.reason)
     coefficients = np.asarray(prepared.bundle['coefficients'])
     if config.ge2_blas_precision == 'float32' and coefficients.dtype != np.complex64:
         return _FoldedBatch(reason='folded coefficients are not complex64')
@@ -825,7 +843,7 @@ def _secondary_ge2(kernel: TransportKernel, source: SpectralLightElements, packe
                                first=first_rows.get(number), config=config)
         target = _packet_receivers(kernel, distance_m, skip.keep.get(number), row=row)
         if len(target):
-            part = _foldable_points(kernel, part, target, optics=optics, folded=folded,
+            part = _queue_folded_elements(kernel, part, target, optics=optics, folded=folded,
                                     residual=residual, spectrum_pe=spectrum_pe, row=row, config=config)
             _full_band_points(kernel, part, target, optics=optics, batch=full, spectrum_pe=spectrum_pe,
                               row=row, config=config)
@@ -887,11 +905,17 @@ def _fold_residual(fold: BandFold | None) -> _FoldResidual | None:
     return _FoldResidual(fold.residual_beta[order], fold.residual[order])
 
 
-def _foldable_points(kernel: TransportKernel, part: SpectralLightElements, target: np.ndarray,
+def _queue_folded_elements(kernel: TransportKernel, part: SpectralLightElements, target: np.ndarray,
                      *, optics: _SecondaryOptics, folded: _FoldedBatch, residual: _FoldResidual | None,
                      spectrum_pe: np.ndarray, row: dict,
                      config: JointMuonConfig) -> SpectralLightElements | None:
-    """Queue the foldable elements and return the elements needing every band."""
+    """Queue the elements that the band fold represents; return those that need every band.
+
+    Three cases: no element can use the fold (no fold prepared, no radiating
+    element, none within ``ge2_fold_tolerance``, or the payload limit) and the
+    whole packet is returned; every element is folded and ``None`` is returned;
+    part of the packet is folded and the rest is returned.
+    """
     n_max = optics.phase_index.max()
     if residual is None or not np.any(_above_cherenkov_threshold(part.beta, n_max)):
         return part
@@ -920,7 +944,10 @@ def _packet_frame(part: SpectralLightElements, optics: _SecondaryOptics) -> Axis
 def _packet_points(kernel: TransportKernel, part: SpectralLightElements, optics: _SecondaryOptics,
                    *, frame: AxisFrame, config: JointMuonConfig,
                    bands: list[int] | None = None) -> JointSource | None:
-    """Compile the joint source or defer a packet beyond the payload limit.
+    """Compile the joint point source of a packet; return None above ``max_payload_bytes``.
+
+    The caller then uses the axial basis for that packet (:func:`_full_band_points`)
+    or keeps its pairs unpredicted (:func:`_centroid_sources`).
 
     ``mu_step = inf`` makes one direction cell: the angular distribution of the
     source is carried by its harmonic coefficients up to ``degree``.
@@ -1033,6 +1060,23 @@ def _band_photon_field(part: SpectralLightElements, n_phase: float,
 
     in the cone geometry of field 0 at the phase index :math:`n` of the band.
     Elements with :math:`\beta n \le 1` do not radiate and are dropped.
+
+    Limits: at :math:`\beta = 1` the photons are
+    :math:`c_0(1 - 1/n^2)/\lambda^2`; as :math:`\beta n \to 1` from above,
+    :math:`-c_2 = c_0/\beta^2 \to c_0 n^2` and :math:`N \to 0`.
+
+    Example
+    -------
+    The first step of the example event has :math:`\beta = 1`. At
+    :math:`n = 1.35` and :math:`\lambda = 400` nm its photons are
+    :math:`c_0 (1 - 1/1.35^2)/400^2`.
+
+    >>> from lighthit.muon.muon_packets import example_muon_event
+    >>> event, _ = example_muon_event()
+    >>> field = _band_photon_field(event.subset(np.arange(len(event)) == 0), 1.35, 400.)
+    >>> expected = event.coefficient0[0] * (1 - 1 / 1.35**2) / 400.**2
+    >>> bool(np.isclose(field.photons[0], expected, rtol=1e-12))
+    True
     """
     radiates = _above_cherenkov_threshold(part.beta, n_phase)
     subset = part if radiates.all() else part.subset(radiates)
@@ -1121,7 +1165,8 @@ def _secondary_metadata(first: dict, multiple: _MultipleScattering, folded: _Fol
         apply_cpu_s += folded.batch.apply_cpu_s
     return dict(cpu_s=process_time() - cpu, wall_s=perf_counter() - wall, packets=multiple.packets,
                 orders=[1, '>=2'], scope='all secondary families on supplied receivers',
-                waveform_scope='>=2 retains sampled RTE frequency/readout; first order physical time',
+                waveform_scope=('orders >=2 are sampled on the frequency grid of the RTE tables and inverted on the '
+                                'readout bins; order 1 is computed directly in physical time'),
                 prompt_radius_m=config.prompt_radius_m, first_metadata=first,
                 ge2_batched_apply_cpu_s=apply_cpu_s, ge2_batch_points=config.ge2_batch_points,
                 ge2_blas_precision=config.ge2_blas_precision,
@@ -1400,7 +1445,7 @@ class _DirectLight:
 
 
 @dataclass(frozen=True)
-class _FineBatch:
+class _EventInputs:
     """Everything the detailed evaluation of a batch of OMs reads (steps 2 to 5).
 
     Attributes
@@ -1456,7 +1501,8 @@ class _EventLight:
     batches: list[dict]
 
 
-class _AdaptiveSelection(NamedTuple):
+@dataclass(frozen=True)
+class _AdaptiveSelection:
     """What the adaptive OM selection returns.
 
     Attributes
@@ -1545,7 +1591,7 @@ def transport_joint_muon(
     elements = kernel.source_elements(source)
     _check_event_tables(kernel, primary_ge2_store, preview, screen_config=screen_config)
     origins_ns = _event_clock(kernel, elements, time_origin_ns)
-    extra = _extra_charge(kernel, selection_extra_charge)
+    extra_charge_pe = _extra_charge_pe(kernel, selection_extra_charge)
     began, cpu = perf_counter(), process_time()
 
     # 1. Direct light on the event clock.
@@ -1554,17 +1600,17 @@ def transport_joint_muon(
 
     # 2-5. Adaptive selection: scattered light of the primary and secondaries
     # on each batch of OMs it proposes (_fine_batch).
-    batch = _FineBatch(kernel=kernel, elements=elements, ancestry=ancestry, origins_ns=origins_ns,
-                       ballistic=ballistic, primary_first_store=primary_first_store,
-                       primary_ge2_store=primary_ge2_store, ge2_store=ge2_store, config=config,
-                       primary_options={} if primary_options is None else dict(primary_options),
-                       ge2_fold_directory=ge2_fold_directory, progress=progress)
+    event = _EventInputs(kernel=kernel, elements=elements, ancestry=ancestry, origins_ns=origins_ns,
+                         ballistic=ballistic, primary_first_store=primary_first_store,
+                         primary_ge2_store=primary_ge2_store, ge2_store=ge2_store, config=config,
+                         primary_options={} if primary_options is None else dict(primary_options),
+                         ge2_fold_directory=ge2_fold_directory, progress=progress)
     light = _empty_event_light(kernel, ballistic)
-    selected = _select_event_oms(batch, light, preview, screen_config=screen_config,
-                                 extra=None if selection_extra_charge is None else extra)
+    selected = _select_event_oms(event, light, preview, screen_config=screen_config,
+                                 extra_charge_pe=None if selection_extra_charge is None else extra_charge_pe)
 
     # 6. Estimates for the unselected OMs, the event sum and the active mask.
-    return _event_response(batch, light, selected, preview=preview, extra=extra, began=began, cpu=cpu)
+    return _event_response(event, light, selected, preview=preview, extra_charge_pe=extra_charge_pe, began=began, cpu=cpu)
 
 
 def _check_event_tables(kernel: TransportKernel, primary_ge2_store: DiskTrackGe2Atlas, preview: Preview,
@@ -1602,13 +1648,14 @@ def _event_clock(kernel: TransportKernel, elements: SpectralLightElements,
     return origins_ns
 
 
-def _extra_charge(kernel: TransportKernel, selection_extra_charge: ArrayLike | None) -> np.ndarray:
-    """Threshold contribution of the other sources, in pe per OM."""
+def _extra_charge_pe(kernel: TransportKernel, selection_extra_charge: ArrayLike | None) -> np.ndarray:
+    """Threshold contribution :math:`Q_{\\mathrm{extra},d}` of the other sources, pe per OM."""
     receivers = len(kernel.detector.positions_m)
-    extra = np.zeros(receivers) if selection_extra_charge is None else np.asarray(selection_extra_charge, float)
-    if extra.shape != (receivers,) or not np.isfinite(extra).all():
+    extra_charge_pe = (np.zeros(receivers) if selection_extra_charge is None
+                       else np.asarray(selection_extra_charge, float))
+    if extra_charge_pe.shape != (receivers,) or not np.isfinite(extra_charge_pe).all():
         raise ValueError('selection_extra_charge must hold one finite value per OM')
-    return extra
+    return extra_charge_pe
 
 
 def _direct_light(kernel: TransportKernel, elements: SpectralLightElements, origins_ns: np.ndarray,
@@ -1645,9 +1692,9 @@ def _empty_event_light(kernel: TransportKernel, ballistic: _DirectLight) -> _Eve
     return _EventLight(bins_pe, spectrum_pe, [])
 
 
-def _select_event_oms(batch: _FineBatch, light: _EventLight, preview: Preview, *,
+def _select_event_oms(event: _EventInputs, light: _EventLight, preview: Preview, *,
                       screen_config: AdaptiveScreenConfig | None,
-                      extra: np.ndarray | None) -> _AdaptiveSelection:
+                      extra_charge_pe: np.ndarray | None) -> _AdaptiveSelection:
     """Include exact direct charge in every preview threshold decision.
 
     The preview estimates all orders; its order 0 is replaced by the exact
@@ -1658,35 +1705,36 @@ def _select_event_oms(batch: _FineBatch, light: _EventLight, preview: Preview, *
 
     coarse = copy(preview)
     coarse.charge_components_pe = np.asarray(preview.charge_components_pe).copy()
-    coarse.charge_components_pe[:, 0] = batch.ballistic.charge_pe
+    coarse.charge_components_pe[:, 0] = event.ballistic.charge_pe
     coarse.charge_pe = coarse.charge_components_pe.sum(1)
-    selected = adaptive_candidates(preview=coarse, detector=batch.kernel.detector,
-                                   threshold=batch.kernel.config.threshold_pe,
-                                   evaluate=partial(_fine_batch, batch=batch, light=light),
-                                   config=screen_config, extra_charge=extra)
-    return _AdaptiveSelection(*selected)
+    selected = adaptive_candidates(preview=coarse, detector=event.kernel.detector,
+                                   threshold=event.kernel.config.threshold_pe,
+                                   evaluate=partial(_fine_batch, event=event, light=light),
+                                   config=screen_config, extra_charge=extra_charge_pe)
+    return _AdaptiveSelection(charge_pe=selected.charge_pe, evaluated=selected.evaluated,
+                              audit=selected.audit)
 
 
-def _primary_light(batch: _FineBatch, receiver_indices: np.ndarray,
+def _primary_light(event: _EventInputs, receiver_indices: np.ndarray,
                    origins_ns: np.ndarray) -> HybridTransportResponse:
     """Finite-track primary response on a batch of OM clocks (step 2)."""
     from .universal_primary import subset_kernel, transport_universal_primary
 
-    local = subset_kernel(batch.kernel, receiver_indices)
-    local.config = replace(batch.kernel.config, threshold_pe=0.)
+    local = subset_kernel(event.kernel, receiver_indices)
+    local.config = replace(event.kernel.config, threshold_pe=0.)
     primary = transport_universal_primary(
-        kernel=local, source=batch.elements, first_store=batch.primary_first_store,
-        ge2_store=batch.primary_ge2_store,
-        primary_uid=batch.config.primary_uid, time_origin_ns=origins_ns,
-        skip_ballistic=True, **batch.primary_options)
-    if batch.progress:
-        batch.progress('primary complete', dict(receivers=len(receiver_indices),
+        kernel=local, source=event.elements, first_store=event.primary_first_store,
+        ge2_store=event.primary_ge2_store,
+        primary_uid=event.config.primary_uid, time_origin_ns=origins_ns,
+        skip_ballistic=True, **event.primary_options)
+    if event.progress:
+        event.progress('primary complete', dict(receivers=len(receiver_indices),
                                                 cpu_seconds=primary.metadata['cpu_seconds'],
                                                 elapsed_seconds=primary.metadata['elapsed_seconds']))
     return primary
 
 
-def _add_orders(light: _EventLight, batch: _FineBatch, receiver_indices: np.ndarray, *,
+def _add_orders(light: _EventLight, event: _EventInputs, receiver_indices: np.ndarray, *,
                 primary: HybridTransportResponse, secondary: SecondaryLight) -> np.ndarray:
     """Sum primary and secondary light by order into the event sum; return the charge (D, 3).
 
@@ -1697,42 +1745,43 @@ def _add_orders(light: _EventLight, batch: _FineBatch, receiver_indices: np.ndar
     light.bins_pe[receiver_indices, :, 2] = primary.bins_orders_pe[:, :, 2] + secondary.ge2_bins_pe
     light.spectrum_pe[:, receiver_indices] = primary.spectrum_ge2_pe + secondary.spectrum_ge2_pe
     return np.column_stack((
-        batch.ballistic.charge_pe[receiver_indices],
+        event.ballistic.charge_pe[receiver_indices],
         primary.charge_orders_pe[:, 1] + secondary.first_charge_pe,
         primary.charge_orders_pe[:, 2] + secondary.ge2_charge_pe))
 
 
-def _fine_batch(receiver_indices: np.ndarray, *, batch: _FineBatch, light: _EventLight) -> np.ndarray:
+def _fine_batch(receiver_indices: np.ndarray, *, event: _EventInputs, light: _EventLight) -> np.ndarray:
     """Add the primary and secondary scattered light on a batch of OM clocks.
 
     Called by the adaptive selection for each batch of OMs it proposes. It
     performs steps 2 to 5 of the module docstring and returns the charge by
     order, shape (D, 3), of the batch.
     """
-    if batch.progress:
-        batch.progress('fine batch started', dict(receivers=len(receiver_indices)))
-    origins_ns = batch.origins_ns[receiver_indices]
+    if event.progress:
+        event.progress('fine batch started', dict(receivers=len(receiver_indices)))
+    origins_ns = event.origins_ns[receiver_indices]
 
     # 2. Finite-track primary response.
-    primary = _primary_light(batch, receiver_indices, origins_ns)
+    primary = _primary_light(event, receiver_indices, origins_ns)
 
     # 3-5a. Joint packet responses on those same OMs, read on their clocks.
     secondary = secondary_joint_transport(
-        kernel=batch.kernel, source=batch.elements, ancestry=batch.ancestry, receiver_indices=receiver_indices,
+        kernel=event.kernel, source=event.elements, ancestry=event.ancestry, receiver_indices=receiver_indices,
         time_origin_ns=origins_ns,
-        ge2_store=batch.ge2_store, config=batch.config, progress=batch.progress,
-        ge2_fold_directory=batch.ge2_fold_directory)
+        ge2_store=event.ge2_store, config=event.config, progress=event.progress,
+        ge2_fold_directory=event.ge2_fold_directory)
 
     # 5b. Sum by order: primary plus secondary in charge, bins and spectrum
     # (5a, the OM clock of the secondaries, ran inside secondary_joint_transport).
-    charge_pe = _add_orders(light, batch, receiver_indices, primary=primary, secondary=secondary)
+    charge_pe = _add_orders(light, event, receiver_indices, primary=primary, secondary=secondary)
     light.batches.append(dict(receivers=len(receiver_indices), primary=primary.metadata,
                               secondary=secondary.metadata))
     return charge_pe
 
 
-def _event_response(batch: _FineBatch, light: _EventLight, selected: _AdaptiveSelection, *,
-                    preview: Preview, extra: np.ndarray, began: float, cpu: float) -> HybridTransportResponse:
+def _event_response(event: _EventInputs, light: _EventLight, selected: _AdaptiveSelection, *,
+                    preview: Preview, extra_charge_pe: np.ndarray, began: float,
+                    cpu: float) -> HybridTransportResponse:
     """Use directional estimates for OMs outside the detailed calculation (step 6).
 
     For an unevaluated OM the charge of orders 1 and >=2 is the preview's
@@ -1743,23 +1792,27 @@ def _event_response(batch: _FineBatch, light: _EventLight, selected: _AdaptiveSe
     :math:`\\mathrm{active}_d = \\mathrm{evaluated}_d \\wedge (\\sum_j Q_{j,d} +
     Q_{\\mathrm{extra},d} \\ge \\mathrm{threshold})`. A preview-only OM is never
     active: its charge is an estimate, and an estimate may not switch an OM on.
+
+    For an unevaluated OM only :math:`S_d(0)` is set;
+    :math:`S_d(\\omega \\ne 0) = 0` and its time bins hold no scattered light, so
+    the spectrum of such an OM carries the charge but no time profile.
     """
     from ..transport import HybridTransportResponse
 
-    kernel = batch.kernel
+    kernel = event.kernel
     evaluated = selected.evaluated
-    charge = np.asarray(selected.charge_pe, float).copy()
+    charge_pe = np.asarray(selected.charge_pe, float).copy()
     if np.any(~evaluated):
-        charge[~evaluated, 1:] = _directional_estimate(preview, len(charge))[~evaluated]
-    active = evaluated & (charge.sum(1) + extra >= kernel.config.threshold_pe)
-    light.spectrum_pe[0, ~evaluated] = charge[~evaluated, 2]
-    metadata = _event_metadata(batch, light, evaluated, active=active, audit=selected.audit,
+        charge_pe[~evaluated, 1:] = _directional_estimate(preview, len(charge_pe))[~evaluated]
+    active = evaluated & (charge_pe.sum(1) + extra_charge_pe >= kernel.config.threshold_pe)
+    light.spectrum_pe[0, ~evaluated] = charge_pe[~evaluated, 2]
+    metadata = _event_metadata(event, light, evaluated, active=active, audit=selected.audit,
                                began=began, cpu=cpu)
     return HybridTransportResponse(
         detector=kernel.detector, omega_per_ns=kernel.config.omega_per_ns,
         relative_time_edges_ns=kernel.config.relative_time_edges_ns,
-        spectrum_ge2_pe=light.spectrum_pe, components_pe=light.bins_pe, charge_components_pe=charge,
-        time_origin_ns=batch.origins_ns, active=active, method='joint-muon', metadata=metadata)
+        spectrum_ge2_pe=light.spectrum_pe, components_pe=light.bins_pe, charge_components_pe=charge_pe,
+        time_origin_ns=event.origins_ns, active=active, method='joint-muon', metadata=metadata)
 
 
 def _directional_estimate(preview: Preview, receivers: int) -> np.ndarray:
@@ -1780,10 +1833,10 @@ def _source_representation(config: JointMuonConfig) -> str:
     >>> _source_representation(JointMuonConfig(ge2_backend='basis', ge2_operator='scalar',
     ...                                        ge2_batch_points=0, ge2_blas_precision='float64',
     ...                                        ge2_skip_epsilon=0.))
-    'explicit local source representations, recorded separately by collision order'
+    'local point sources built from the steps, with each scattering order recorded separately'
     """
     if config.ge2_backend != 'joint':
-        return 'explicit local source representations, recorded separately by collision order'
+        return 'local point sources built from the steps, with each scattering order recorded separately'
     if config.first_source == 'packets':
         order1 = 'grouped secondary Q1 per packet'
     else:
@@ -1792,10 +1845,10 @@ def _source_representation(config: JointMuonConfig) -> str:
     return order1 + '; joint harmonic bins for >=2 per packet'
 
 
-def _event_metadata(batch: _FineBatch, light: _EventLight, evaluated: np.ndarray, *,
+def _event_metadata(event: _EventInputs, light: _EventLight, evaluated: np.ndarray, *,
                     active: np.ndarray, audit: dict, began: float, cpu: float) -> dict:
     """Timers, settings, labels of the estimates and limitations of the event response."""
-    config = batch.config
+    config = event.config
     # The response configuration records every field of JointMuonConfig
     # except the packet partition.
     settings = asdict(config)
@@ -1804,11 +1857,11 @@ def _event_metadata(batch: _FineBatch, light: _EventLight, evaluated: np.ndarray
     return dict(
         elapsed_seconds=perf_counter() - began,
         cpu_seconds=process_time() - cpu,
-        ballistic_seconds=batch.ballistic.seconds,
+        ballistic_seconds=event.ballistic.seconds,
         config=settings,
         batches=light.batches,
         smart_screen=audit,
-        ballistic=batch.ballistic.metadata,
+        ballistic=event.ballistic.metadata,
         receiver_reference_by_order={'0': 'first-entry', '1': 'first-entry', '>=2': 'first-entry'},
         fine_charge_mask=evaluated.tolist(),
         active_modules=int(active.sum()),
