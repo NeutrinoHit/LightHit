@@ -184,3 +184,21 @@ def test_ballistic_field_matches_the_hand_value_with_flight_survival():
     field = segment_ballistic_field(points_m=[[0., np.sqrt(3) / 2, 1.5]], segment=segment,
                                     medium=medium)
     assert field.fluence_per_m2[0] == pytest.approx(np.exp(-1) / (1.5 * np.pi), rel=1e-12)
+
+
+def test_particle_speed_is_beta_times_the_vacuum_light_speed():
+    """The particle speed is not the group speed of light in the water."""
+    from lighthit.constants import C_VACUUM_M_PER_NS
+    assert SEGMENT.particle_speed_m_per_ns == pytest.approx(0.99 * C_VACUUM_M_PER_NS, rel=1e-15)
+    assert SEGMENT.particle_speed_m_per_ns != MEDIUM.speed_m_per_ns
+
+
+@pytest.mark.xfail(strict=True, reason="ballistic_by_ray_counting does not treat the closed "
+                   "cone (beta * phase_index <= 1): it counts non-unit 'rays' and returns a "
+                   "positive fluence where the unscattered fluence is zero")
+def test_ray_counting_of_a_closed_cone_is_zero():
+    segment = SegmentGeometry(start_m=(0., 0., 0.), direction=(0., 0., 1.),
+                              length_m=2., beta=0.4, phase_index=1., photons_per_m=1.)
+    counted = ballistic_by_ray_counting(segment=segment, detector_m=[0., 0., 1.],
+                                        medium=MEDIUM, samples=2000)
+    assert counted.fluence_per_m2 == 0.0
