@@ -18,10 +18,10 @@ pencils that hit, 97 that miss).
 
 Why the glass
 -------------
-The older tables counted light at a point at the centre of the OM. Light
-that crosses the sphere region was then counted wherever it went, including
-photons that had already entered the glass, left it and returned, and the
-clock ran to the centre, about :math:`R/v` later than the entry. At the
+A table that counts light at a point at the centre of the OM counts light
+that crosses the sphere region wherever it goes, including photons that
+have already entered the glass, left it and returned, and its clock runs to
+the centre, about :math:`R/v` later than the entry. At the
 glass a photon is counted once, at its first entry, with the clock of that
 entry: :math:`t = t_e + n_g S/c`. A pencil that hits the sphere stops there:
 its first flight is cut at the entry, so it gives no order 1 after the

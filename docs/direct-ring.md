@@ -14,7 +14,7 @@ Both can be filled while the steps are made, without keeping them
 (`DetectorArray.receiver_surface`) and uniform time bins; any other kernel is
 refused with a `ValueError` (`direct_ring.require_ring`), as are bins narrower
 than `R n_g/c`, the time from the entry into the sphere to its centre plane. `MuonTransport`
-computes its order 0 with the ring as well (`route-speed.md`).
+computes its order 0 with the ring as well.
 
 ## Order 0: central ray times the solid angle
 

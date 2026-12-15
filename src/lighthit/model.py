@@ -152,8 +152,9 @@ class WavelengthQuadrature:
         nodes : int
             Number of nodes :math:`N`. It has no default: it sets the
             accuracy of the spectral integral. The routes take
-            ``KernelConfig.wavelength_nodes`` (32; nine nodes lose 6 % of the
-            scattered light at 50 m, ``docs/known-issues.md``).
+            ``KernelConfig.wavelength_nodes`` (32; with nine nodes the attenuated
+            light at 100 m falls below 0.85 of the converged sum,
+            ``tests/test_wavelength_quadrature.py``).
 
         Returns
         -------

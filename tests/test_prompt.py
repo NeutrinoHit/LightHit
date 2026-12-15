@@ -1,7 +1,7 @@
 """Prompt orders: the order-1 reference, order 1 in y = tan(chi/2), the settings and the selection of the OMs.
 
 The kernels and helpers here are shared by the first-entry prompt tests
-(``test_receiver_prompt.py``); measured G4/BGVD accuracy is in docs/accuracy.md.
+(``test_receiver_prompt.py``).
 """
 from dataclasses import replace
 

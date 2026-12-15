@@ -159,8 +159,7 @@ in :math:`\rho`; in particular
 :math:`p_-\theta_-^2 + p_+\theta_+^2 = u^2 + v^2 + \sigma_u^2 + \sigma_v^2`
 (``tests/test_receiver_radial_rule.py``). Only the weights of the photons
 are changed; the OM kernel itself is not regularised.
-See ``docs/accuracy.md`` (“Coarse order 1”) for the Gaussian angular
-source comparison and ``docs/prompt.md`` for the end-to-end screen
+See ``docs/prompt.md`` for the end-to-end screen
 measurements (``python scripts/prompt_screen.py``). The latter also
 include changes in pencil grouping and angular resolution.
 """

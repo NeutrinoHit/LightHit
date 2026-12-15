@@ -6,9 +6,8 @@ Order :math:`\ge 2` (light scattered at least twice) is computed with kernels
 that depend on the vector from a source point to an OM, on the emission
 direction and on the readout frequency :math:`\omega`
 (:mod:`lighthit.directional`). An event of 100 GeV has tens of thousands of
-radiating elements or more: 42,194 steps for the NTSim 100 GeV electron
-(docs/accuracy.md, "Default event routes: four particle checks"), 32,883 for
-the 100 GeV muon (docs/route-speed.md), about 220,000 for a stored Geant4
+radiating elements or more: 42,194 steps for the NTSim 100 GeV electron, 32,883 for
+the 100 GeV muon (``scripts/route_speed/muon_split.py``), about 220,000 for a stored Geant4
 100 GeV electron (``experiments/ideas/shower-source-structure.toml``).
 Applying the kernel to each of them costs elements times OMs. The transport
 is linear in the source, so the elements are summed into cells of a lattice
@@ -106,8 +105,7 @@ Approximations.
   exactly up to the degree :math:`L`.
 * The expansion is cut at the degree :math:`L`. Raising the source degree to
   128 (and the scattering degree to 96) changed the brightest OM of the
-  100 GeV electron at 20-50 m by about -1.4 to -1.6 % in the three node bands
-  (docs/accuracy.md, "Independent follow-up of order >=2 at 20-50 m").
+  100 GeV electron at 20-50 m by about -1.4 to -1.6 % in the three node bands.
 * Keeping :math:`|m| \le M < L` drops the azimuthal structure of the emission
   directions about the axis above :math:`M`; :math:`M = 0` is exactly the
   average over that azimuth (``tests/test_axial_source.py``).
@@ -1141,7 +1139,7 @@ class AxialSource:
         budget_bytes : int
             Largest block payload of :func:`cell_channels`, bytes. 192 MiB: a
             memory choice; at the 277 channels and 65 frequencies of the
-            shower route (docs/route-speed.md) it is a block of 698 elements
+            shower route it is a block of 698 elements
             (:func:`block_size`).
 
         Returns

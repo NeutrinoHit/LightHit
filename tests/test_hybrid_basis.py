@@ -1,7 +1,7 @@
 """Prompt orders 0 and 1 with order >=2 on the axial-slice basis (lighthit.hybrid_basis,
 lighthit.spectral_hybrid, lighthit.spectral_bands, lighthit.hybrid_orders).
 
-Synthetic inputs only; measured Geant4 accuracy is in docs/accuracy.md.
+Synthetic inputs only.
 """
 from dataclasses import replace
 

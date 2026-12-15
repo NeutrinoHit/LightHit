@@ -11,7 +11,8 @@ as a table :math:`t_{\ell\lambda|\mu|}(r, \omega)` of one variable, the
 distance :math:`r` between the cell and the OM; the directions of the source,
 of the OM axis and of the line between them enter only through rotations,
 which are exact. The table of the routes holds 220 radii from 3 to 300 m,
-65 frequencies, source degrees :math:`\ell \le 32` and the 10 pairs
+the frequencies of ``KernelConfig.omega_per_ns`` (the shower and muon routes
+use 65 from 0 to 1.2 rad/ns), source degrees :math:`\ell \le 32` and the 10 pairs
 :math:`(\lambda, |\mu|)` of an acceptance of degree 3, per wavelength node
 (``docs/computation.md``, section "Tables").
 

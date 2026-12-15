@@ -2,7 +2,7 @@ r"""Pencils of one emission point and clock, found once for all OMs.
 
 Why
 ---
-The parent pixels of a shower (``docs/route-speed.md``) and the pencils of one
+The parent pixels of a shower and the pencils of one
 cell often share their emission point and clock exactly. The geometry of a
 pencil seen from an OM (its distance, the direction to the OM, its clocks and
 cells, :mod:`lighthit._receiver_first_groups`) depends only on these, so every

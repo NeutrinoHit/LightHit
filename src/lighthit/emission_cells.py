@@ -47,7 +47,7 @@ Method
    (:func:`lighthit.sources.light_axis`), two transverse unit vectors
    (:func:`transverse_basis`), and the earliest delay
    :math:`\tau_0 = \min_i (t_i - z_i/c)` as the origin of the delay.
-2. **Coordinates** (:func:`cell_coordinates`): of every step, the midpoint
+2. **Coordinates** (:func:`step_coordinates`): of every step, the midpoint
    :math:`(z, x_u, x_v)`, the angles :math:`\theta, \varphi` of its direction,
    :math:`1/\beta` and the delay :math:`\tau = t - z/c - \tau_0` (the time
    behind a front moving along the axis at :math:`c`).

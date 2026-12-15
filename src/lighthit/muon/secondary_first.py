@@ -130,7 +130,7 @@ in another order and leaves out packets under a bound. It lives in
 .units_with_skips`).
 
 Docs: ``docs/muon-secondaries.md``; the settings of the route in
-``docs/muon-route.md`` and ``docs/route-speed.md``.
+``docs/muon-route.md``.
 """
 from __future__ import annotations
 

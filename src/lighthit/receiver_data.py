@@ -17,8 +17,8 @@ Method
 1. **Decode** (:func:`decode_settings`, :func:`manifest_settings`): a dict
    back into ``ReceiverVertexConfig``, the folder made absolute; the key
    ``scattered_receiver`` of earlier bundles must say ``"first-entry"`` and is
-   dropped. A manifest without ``kernel_settings`` belongs to the superseded
-   bundles referred to the OM centre and is refused.
+   dropped. A manifest without ``kernel_settings`` describes tables referred to the
+   OM centre and is refused.
 2. **Encode** (:func:`encode_settings`): the reverse.
 """
 from __future__ import annotations

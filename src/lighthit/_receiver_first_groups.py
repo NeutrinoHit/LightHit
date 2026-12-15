@@ -53,8 +53,8 @@ Method
    clock (:mod:`lighthit._receiver_emission_geometry`) compute it once and
    keep it in a store (:func:`_find_geometry`).
 2. **Parent pixels** (:func:`parent_stands`): a coarse pencil far from the
-   cone of the glass stands for the finer pencils of its pixel
-   (``docs/route-speed.md``), which are then skipped.
+   cone of the glass stands for the finer pencils of its pixel,
+   which are then skipped.
 3. **Frame** (:func:`pencil_frame`): :math:`\theta`, the axis :math:`\hat x`
    (the part of :math:`\hat h` normal to :math:`\hat s`) and the OM axis in
    the frame.
@@ -133,7 +133,7 @@ but not steadily: the factor per halving goes from 1.3 to 65 (2.9-18 at
 the default). The order-1 kernel is convex in :math:`\theta`; without the
 width cubature a wide group carries too little light (0.31-0.40% of the
 order 1 of the showers checked at the tolerance 1/36,
-``docs/route-speed.md``).
+``scripts/route_speed/order1_settings.py``).
 """
 from __future__ import annotations
 

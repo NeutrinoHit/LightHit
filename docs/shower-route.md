@@ -107,8 +107,7 @@ a supplied one that differs from it by whole bins.
    `PromptConfig(ballistic_method="external", fuse_bands=True,
    fused_pixel_face=96, fused_ring_nodes=192, fine_covariance_tolerance=1e-3,
    fine_parent_pixel_face=12, fine_parent_smoothing=25,
-   fine_parent_time_spread_ns=1)` (the last four since 2026-11-26:
-   `route-speed.md`):
+   fine_parent_time_spread_ns=1)`:
    * order 0: `lighthit.direct_ring` on the original steps, computed for every
      OM before this step: central ray times the solid angle of the OM sphere,
      continuous spectrum, light counted at the first glass entry
@@ -124,10 +123,10 @@ a supplied one that differs from it by whole bins.
      two positive radial nodes retain the curvature of the HG profile.
      Charge-only batches merge by distance, independently of emission time.
      Unselected charges are kept without event-dependent rescaling. The
-     detailed grid and bins are unchanged (`accuracy.md`, Coarse order 1).
+     detailed grid and bins are unchanged.
      On the glass route the detailed groups integrate their angular width
      from 1e-3 of `theta^2 + (R/r)^2` and far from an OM's cone use parent
-     pixels of face 12 (`route-speed.md`).
+     pixels of face 12 (`scripts/route_speed/order1_settings.py`).
 6. **Exact zero-frequency order >=2** for OMs whose threshold decision depends
    on it. If any exact value exceeds twice the prediction, all reachable OMs
    are computed exactly (`ge2_predictor.fallback_to_exact`). A predicted value
@@ -164,14 +163,14 @@ and bins with `active` false. None (default) or a value at or above
   (axial interpolation, transverse stencil, time lattice); node-band
   interpolation of the kernels, cubic refit of the folded kernels, `complex64`
   storage; predicted order >=2 charge of inactive OMs; the 65 -> 321 frequency
-  interpolation. Measured sizes: `accuracy.md`.
+  interpolation.
 
 ## ShowerConfig defaults
 
 `basis=ShowerBasis()`, `prompt` as above, `frequency_nodes=65`,
 `band_rank=3`, `fold_subdivide=1`, `predictor_cell_m=2.0`,
 `predictor_safety=2.0`, `prompt_delay_ns=20`, `delayed_cell_ns=20`,
-`ring=RingConfig()`, `cells=EmissionCells()` (both since 2026-11-25),
+`ring=RingConfig()`, `cells=EmissionCells()`,
 `nodes=None`. A `ShowerBasis` with `track_uid` or `apply_tolerance_pe`
 is refused.
 
@@ -326,8 +325,8 @@ exact at the node bands and without dispersion; a constant kernel folds to
 `K sum_lambda T_l[lambda, j]` and a cubic one with equal attenuation and speed
 to the exact sum (`tests/test_band_fold.py`). Against all 32 bands, order >=2
 changed by 4e-8 relative on the fifteen OMs at 20-50 m of the 100 GeV electron
-and by +3.61e-7 on the 76 OMs at 50-100 m of the 100 GeV pion
-([accuracy.md](accuracy.md)). The chosen bands depend on the beta grid of
+and by +3.61e-7 on the 76 OMs at 50-100 m of the 100 GeV pion.
+The chosen bands depend on the beta grid of
 `cherenkov_columns` (`scripts/band_fold_grid.py`).
 
 ## Step by step

@@ -52,8 +52,7 @@ in the NTSim repository.
 `docs/` describes the code as it is, module by module (not shipped on PyPI):
 `docs/README.md` (map and layers), `transport-kernel.md`, `shower-route.md`,
 `muon-route.md`, `event-and-laser.md`, `sources-and-models.md`, `viewer.md`,
-`experimental.md` (status of every experimental module), `accuracy.md`
-(measured accuracy and what the tests check), `known-issues.md`.
+and `experimental.md` (status of every experimental module).
 
 All event routes need sources with `cone_model="spectral"` (a separate cone
 for every wavelength band); the source classes default to `"frozen"`, hence the
@@ -106,6 +105,7 @@ PYTHONPATH=src python tools/tables/build_receiver_bundle.py \
   --output data/lighthit-glass-data --jobs 8
 PYTHONPATH=src python tools/tables/build_receiver_bundle.py \
   --output data/lighthit-glass-data --check
+export LIGHTHIT_DATA="$PWD/data/lighthit-glass-data"
 export LIGHTHIT_SHOWER_DATA="$PWD/data/lighthit-glass-data/tables/shower-data.json"
 export LIGHTHIT_MUON_DATA="$PWD/data/lighthit-glass-data/tables/muon-data.json"
 ```
@@ -459,8 +459,7 @@ atlases for order >=2 give the scattered orders. The times above and the
 totals below were measured when the scattered orders were still counted at
 the OM centre; all three orders now use the first entry into the glass.
 On this exact event, the total is 6.273 pe against 6.341 pe in 16 saved
-photon-Monte-Carlo runs, a ratio of 0.9893 ± 0.0099. Accuracy by distance,
-other particles, numerical controls and limitations: `docs/accuracy.md`.
+photon-Monte-Carlo runs, a ratio of 0.9893 ± 0.0099.
 
 ## Limitations
 
@@ -469,7 +468,7 @@ other particles, numerical controls and limitations: `docs/accuracy.md`.
 * Order >=2 tables start at 3 m from an OM. Closer source points are added by
   an explicit near-field clamp (their order >=2 contribution taken as at 3 m),
   and the OMs that used it are listed in `metadata["near_field"]`; it was
-  checked on one event against the photon Monte Carlo (`docs/accuracy.md`).
+  checked on one event against the photon Monte Carlo.
   A primary muon line through the very centre of an OM still raises in
   `MuonTransport`; `EventTransport` then uses the shower route
   (`route_fallbacks`).

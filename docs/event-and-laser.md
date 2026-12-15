@@ -147,14 +147,12 @@ numerics, so the flash sees the same glass) and writes `laser-data.json`
 beside it. The boundary vertex dominates the cost: about 31 s per frequency
 at one thread; the 321-frequency 532 nm table took 70 min with three worker
 processes (frequency blocks are checkpointed; repeat the command to resume).
-A flash on it takes 0.31 s at one thread (0.10 s on the former centre table), most
-of it the order-0 quadrature.
+A flash on it takes 0.31 s at one thread, most of it the order-0 quadrature.
 
 Against the photon MC of the same 532 nm flash (1e8 photons, hits counted at
 the sphere; `photon-mc-matrix/laser-532nm@glass-laser`) the glass table gives
-0.975 +- 0.018 of the total charge (0.967 on the former centre table), orders 0/1/>=2
-at 0.962/0.957/1.009. The scattering degree is not the cause: a former centre table
-at degree 96 reproduces the degree-24 one to 4e-10. The glass also moves the
+0.975 +- 0.018 of the total charge, orders 0/1/>=2 at 0.962/0.957/1.009. The glass
+moves the
 direct light and the early scattered light about 1 ns earlier, onto the MC's
 clock at the sphere: the share of order 1 within the 5 ns before the centre
 arrival at 50-150 m rises from 0.21-0.24 to 0.37-0.42 (MC 0.46-0.52), of order
@@ -174,5 +172,4 @@ selection, completion, the out-of-reach case) and a real laser flash;
 `tests/test_geometry_and_pose.py` for `laser_config`;
 `tests/test_flash_receiver.py` for the glass flash (contraction against the
 generic directional kernel, direct flux against an independent
-polar integral and the small-sphere limit, the route, `laser-data.json`, a missing table). The
-route fallback has no test.
+polar integral and the small-sphere limit, the route, `laser-data.json`, a missing table).

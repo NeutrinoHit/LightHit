@@ -801,8 +801,7 @@ def load_event(path: str | Path, event: int = 5, contract: SourceContract = Sour
         HDF5 file of lighthit-g4.
     event : int
         Event number; the dataset is ``event_<event>/tracks``. Event 5 is the
-        100 GeV electron of the usage map (docs/usage-map.md, scenario
-        ``shower``).
+        100 GeV electron.
     contract : SourceContract
         The band and the phase index.
     max_elements : int, optional

@@ -400,7 +400,7 @@ class PromptConfig:
     #: angular variance exceeds :math:`(\theta^2 + (R/r)^2)/f^2` with this
     #: :math:`f`; also the distance of a parent pixel from the OM, in its
     #: angular extents, beyond which it stands for its children in the
-    #: screen (``docs/route-speed.md``).
+    #: screen.
     smoothing_factor: float = 6.0
     #: Smallest angle cell of the groups, rad (``docs/order1.md``).
     merge_theta_min: float = 2e-3
@@ -445,8 +445,8 @@ class PromptConfig:
     #: One shared unit for the elements above threshold in every band (step
     #: 5). The elements above threshold at every node form one frozen-cone
     #: unit for all bands, so the grouping differs from that of the bands
-    #: taken one by one; the difference to the segment algorithm is in
-    #: ``docs/accuracy.md``.
+    #: taken one by one; the difference to the segment algorithm is
+    #: measured in ``docs/prompt.md``.
     fuse_bands: bool = False
     #: ``pixel_face`` of the fused unit. On a 10 GeV electron (spectral cone)
     #: halving it changes the order 1 of the OMs above the threshold by
@@ -459,17 +459,18 @@ class PromptConfig:
     #: at 1.2 times the time.
     fused_ring_nodes: int = 192
     #: Face of the parent pixels of the fine pass (0: none); it must divide
-    #: ``pixel_face`` (``docs/route-speed.md``, "Parent pixels").
+    #: ``pixel_face`` (``scripts/route_speed/order1_settings.py``).
     fine_parent_pixel_face: int = 0
     #: A parent pixel of the fine pass stands for its children for an OM when
     #: its direction is farther from the OM cone than this many angular
-    #: spreads (``docs/route-speed.md``).
+    #: spreads.
     fine_parent_smoothing: float = 6.0
     #: ... and when the emission times of its children spread (rms) by at most
-    #: this, ns (``docs/route-speed.md``).
+    #: this, ns.
     fine_parent_time_spread_ns: float = 1.0
     #: Tolerance of the width cubature of the fine pass; None:
-    #: ``1/smoothing_factor**2`` (``docs/route-speed.md``, "Width cubature").
+    #: ``1/smoothing_factor**2``
+    #: (``scripts/route_speed/order1_settings.py``).
     fine_covariance_tolerance: float | None = None
 
     def __post_init__(self) -> None:

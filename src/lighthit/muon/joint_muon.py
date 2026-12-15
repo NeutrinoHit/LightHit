@@ -168,7 +168,7 @@ class JointMuonConfig:
     Source grid steps, prompt radius, seed fraction and axial piece scale
     follow the convergence checks in docs/muon-secondaries.md (table
     "numbers of the route"). The batch size, point precision and fold
-    tolerance are discussed in docs/route-speed.md.
+    tolerance are speed settings.
     The skip fractions give the budget relative to computed charge for order 1
     and predicted charge for orders >=2. PacketConfig supplies the ancestry
     partition scales. The event route passes the UID of the incoming muon.
@@ -241,8 +241,8 @@ class JointMuonConfig:
 
     ge2_batch_points: int = 2000
     """Point count at which a queue of packet sources is applied in one call.
-    ``0`` applies every packet alone. Origin: speed setting, discussed in
-    docs/route-speed.md (measured value not recorded, open)."""
+    ``0`` applies every packet alone. Origin: speed setting (measured value
+    not recorded, open)."""
 
     ge2_blas_precision: str = 'float32'
     """Precision of the BLAS apply, ``'float32'`` or ``'float64'``."""
@@ -279,7 +279,8 @@ class JointMuonConfig:
     first_axial_family_GeV: float = 1.
     """Root energy from which a family keeps its own call in axial mode, GeV.
     Fixed by ``python S --vary first_axial_family_GeV --values 0.3 1 3 10``; the
-    pencil memory of the 10 TeV muon is in docs/route-speed.md."""
+    pencil memory of the 10 TeV muon is measured by
+    ``scripts/route_speed/muon_split.py``."""
 
     ge2_fold: bool = False
     """Orders >=2 of elements whose :math:`\\beta` the prepared band fold
@@ -290,7 +291,7 @@ class JointMuonConfig:
     ge2_fold_tolerance: float = 1e-2
     """Relative column residual of the band fold (``BandFold.residual``) up
     to which an element uses the fold. It exceeds this value only below
-    :math:`\\beta = 0.76` (docs/route-speed.md)."""
+    :math:`\\beta = 0.76`."""
 
     packet_config: PacketConfig = field(default_factory=PacketConfig)
     """Scales of the ancestry partition."""

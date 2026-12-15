@@ -55,8 +55,7 @@ e. **Certificate**: the inequality of c is checked at every OM with the slack
    :math:`\epsilon_s` times the computed charge.
 f. **OMs computed per packet** are counted in the row of the packet.
 
-Docs: ``docs/muon-secondaries.md``; the settings in ``docs/muon-route.md``
-and ``docs/route-speed.md``.
+Docs: ``docs/muon-secondaries.md``; the settings in ``docs/muon-route.md``.
 """
 from __future__ import annotations
 

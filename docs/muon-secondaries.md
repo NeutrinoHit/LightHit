@@ -60,7 +60,7 @@ For order 1 the route (`first_source='axial'`) regroups the packets
 (`axial_packets`): the shower and general packets whose root has at least
 `first_axial_family_GeV` = 1 GeV stay, every other secondary step is cut
 into pieces of `first_axial_m` = 100 m along the muon (`axial_pieces`).
-The reasons and measurements are in `route-speed.md`. In the notebook this
+The measurements are made by `scripts/route_speed/muon_split.py`. In the notebook this
 leaves 2 showers and 2 pieces.
 
 ## Order 1
@@ -103,8 +103,8 @@ their bounds stays below `skip_epsilon` times that computed charge.
 Accuracy: on 4 OMs of the 1 TeV muon, the packets reproduce the order 1 of
 the secondaries computed element by element within 0.68 % in charge and
 1.35 % in bin L1 (`experiments/ideas/muon-packets.toml`, measured with the
-former per-node packet sum `order1_packets`). The grouping itself converges:
-`route-speed.md`, "Order 1 converged in the grouping itself".
+former per-node packet sum `order1_packets`). The grouping itself converges
+(`scripts/route_speed/muon_split.py`).
 
 ## Joint source of orders >= 2
 
@@ -207,7 +207,7 @@ of `scripts/shower_basis/paths.py`.
 | `radius_m` = 400 (`JointMuonConfig.prompt_radius_m`) | `secondary_first.py`, `joint_muon.py` | `python S --vary radius_m --values 50 100 200 400` |
 | `skip_seed_fraction` = 0.5 (`JointMuonConfig.first_skip_seed_fraction`) | `secondary_first.py`, `secondary_skip.py`, `joint_muon.py` | `python S --vary skip_seed_fraction --values 0.1 0.3 0.5 0.7 0.9` (the certificate holds for any value; the time changes) |
 | `batch_charge_tolerance_pe` = 1e-6, the default `PromptConfig` of `evaluate_secondary_first` | `secondary_first.py` | `python S --vary batch_charge_tolerance_pe --values 1e-4 1e-5 1e-6 1e-7` |
-| `first_axial_family_GeV` = 1 | `joint_muon.py` (`JointMuonConfig`) | `python S --vary first_axial_family_GeV --values 0.3 1 3 10`; the pencil memory of the 10 TeV muon: `docs/route-speed.md` |
+| `first_axial_family_GeV` = 1 | `joint_muon.py` (`JointMuonConfig`) | `python S --vary first_axial_family_GeV --values 0.3 1 3 10`; the pencil memory of the 10 TeV muon: `scripts/route_speed/muon_split.py` |
 | `first_axial_m` = 100 | `joint_muon.py` (`JointMuonConfig`) | `python S --vary first_axial_m --values 25 50 100 200` |
 | cell steps 0.25 m, 0.5 ns, 0.1 m (`JointMuonConfig.ge2_*_step_*`) | `joint_muon.py` | `python scripts/shower_basis/probe_joint_ge2.py --energy 1000 --kinds shower --resolutions .25,.5,.1,inf .5,.5,.1,inf .25,.25,.1,inf --output <folder>` |
 | `max_payload_bytes` = 512 MiB | `joint_source.py` | `python S --payload --energy 10000` (the largest payload of the packets of a 10 TeV muon, against the memory of the machine) |

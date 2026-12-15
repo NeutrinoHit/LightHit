@@ -66,11 +66,10 @@ check their base atlas, the preview atlas its optical tables within relative
 
 ## Settings
 
-`MuonTransport` uses `muon.api.route_config()` (since 2026-11-26): order 0
+`MuonTransport` uses `muon.api.route_config()` order 0
 from the direct ring, the secondary >=2 of foldable elements in the band fold and the
-first-entry Q1 settings of the shower route with parent pixels of face 16
-(`route-speed.md`).
-`JointMuonConfig()` keeps the former choices; the steps below describe both,
+first-entry Q1 settings of the shower route with parent pixels of face 16.
+`JointMuonConfig()` keeps its own choices; the steps below describe both,
 with the differences noted.
 
 Emission cells for stored steps (since 2026-12-01): `MuonTransport(cells=EmissionCells())`
@@ -184,7 +183,7 @@ flowchart LR
        100 m piece of a 10 TeV muon that also holds its large families 7 GB.
        Large families inside a piece also coarsen the time bins of nearby OMs
        (10 TeV, families from 10 GeV kept: bin L1 up to 1.6% on the nearest
-       OMs, 0.1% with the 1 GeV cut). Measured in `route-speed.md`.
+       OMs, 0.1% with the 1 GeV cut). Measured by `scripts/route_speed/muon_split.py`.
      * Order >=2: each packet becomes sparse joint source cells
        (`muon/joint_source.py`) applied to the pack with BLAS in float32
        batches (`muon/point_ge2_blas.py`). A per-OM budget bounds the omitted

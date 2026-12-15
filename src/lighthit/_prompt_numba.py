@@ -89,8 +89,9 @@ nearest element; the route uses it to choose the OMs it computes.
 
 The pencils of one bin are summed in the order of the sub-segments listed,
 whatever the number of threads (:func:`lighthit.prompt_pencils.compress` cuts the list into
-ranges of whole cells). Settings and their measurements: ``PromptConfig``
-in :mod:`lighthit.prompt` and ``docs/route-speed.md``; the method in full:
+ranges of whole cells). Settings: ``PromptConfig``
+in :mod:`lighthit.prompt`; their measurements:
+``scripts/route_speed/order1_settings.py``; the method in full:
 ``docs/order1.md``.
 """
 from __future__ import annotations

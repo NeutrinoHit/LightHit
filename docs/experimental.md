@@ -157,5 +157,4 @@ Each module above belongs to an idea of the registry `experiments/ideas/`
 (for example `flash-references`), which records its status (default, used by default, tool,
 superseded, rejected, open, not reproducible, removed), how to run it and its measured
 result; `experiments/REPORT.md` is the table. Decisions about keeping or
-retiring a module start from that record. Which functions the default routes
-execute is measured in `usage-map.md`.
+retiring a module start from that record.

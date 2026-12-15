@@ -279,7 +279,7 @@ a loaded machine:
 `pixel_face` and `ring_nodes` four times finer (0.125 m, 128, 384) and takes at
 most 2.3 s. The segment algorithm is within 0.21 % of the reference in the sum
 and within 1.1 % on every OM. The grouped one with the defaults misses the bias of
-0.6 % stated for it against the original steps (`accuracy.md`) on 6 of the 9
+0.6 % stated for it against the original steps on 6 of the 9
 sources, by up to 2.2 %, and single OMs by up to 34 %; the order-1 settings of
 the shower route (`ShowerConfig().prompt`, last column) give biases from -2.2 to
 +1.6 %. The error comes from the pencils: four times finer pencils bring the bias

@@ -5,8 +5,8 @@ Why
 :meth:`lighthit.axial_source.AxialSource.of` multiplies every element by its
 channels and frequencies before the sum over the cells: a payload of
 elements x channels x frequencies complex numbers, 5.8 GB for 20000 elements
-at the 277 channels and 65 frequencies of the shower route
-(docs/route-speed.md), so it works in blocks of a few hundred elements and
+at the 277 channels and 65 frequencies of the shower route,
+so it works in blocks of a few hundred elements and
 computes the harmonics of every block once per chord node. Here the same sum
 is done one cell at a time as a small dense matrix product, so that no
 payload larger than one cell's links is made. Nothing is approximated: the lattice, the deposit,

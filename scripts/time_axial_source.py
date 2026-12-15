@@ -3,7 +3,7 @@
 A synthetic needle of 20000 elements (1.2 m along the axis, 0.08 m across,
 directions spread by 0.4 about it) at the source degree L = 32 with |m| <= 4
 (277 channels) and 65 frequencies up to 1.2 rad/ns, the setting of the shower
-route (docs/route-speed.md), on cells of 0.12 m. Best of ``REPEATS`` after
+route, on cells of 0.12 m. Best of ``REPEATS`` after
 one call that compiles the Numba kernels:
 
 1. ``cone_harmonics_fast`` (``real_harmonics_kept_into`` in a Numba loop) against

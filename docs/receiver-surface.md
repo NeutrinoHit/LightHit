@@ -161,7 +161,7 @@ carries 0.3973% of the MC event charge; its total excess corresponds to
 0.0402% of the full event charge. The complete 1 TeV muon total and all
 integrated collision orders pass. The tail remains a separate accuracy
 limitation; no fitted correction is applied. The addressed monochromatic
-and spectral-fold controls are recorded in [accuracy.md](accuracy.md).
+and spectral-fold controls are not recorded here.
 
 The 1 TeV check also exposed `infinity * false` in the packet-certificate
 sum for a pair that must be computed. The omission sum now selects only

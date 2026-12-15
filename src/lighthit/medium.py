@@ -82,7 +82,7 @@ from .constants import C_VACUUM_M_PER_NS
 #: Wavelength recorded for a one-band :class:`Medium` when none is given, nm.
 #: The one-band transport uses only :math:`\mu_a, \mu_s, g, n_g`; the
 #: wavelength labels the band and enters the keys of the stored tables.
-#: 450 nm lies inside the 350-600 nm of the Baikal tables (step 4).
+#: 450 nm is the label used when the caller gives none.
 DEFAULT_WAVELENGTH_NM = 450.0
 
 

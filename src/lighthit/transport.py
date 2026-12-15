@@ -168,14 +168,13 @@ class KernelConfig:
     # spectrum. A narrow transparency window in a piecewise-interpolated
     # absorption curve can fall between the nodes of a coarse rule. The
     # integral then underestimates scattered light, especially at long
-    # distances. See the convergence study in docs/accuracy.md,
-    # “Wavelength quadrature”, for the 32-node rule.
+    # distances. The 32-node rule resolves the window.
     wavelength_nodes: int = 32
     # Interval (low, high), nm, of the Gauss–Legendre wavelength nodes.
     # None: the wavelength range of the medium.
     wavelength_range_nm: tuple[float, float] | None = None
-    # Settings of the RTE solve; see docs/directional-tables.md and
-    # docs/accuracy.md. These defaults are chosen values: no convergence
+    # Settings of the RTE solve; see docs/directional-tables.md. These
+    # defaults are chosen values: no convergence
     # script that produced them is recorded (open numbers).
     # L: Legendre degree of the phase function and of the radiance.
     scattering_degree: int = 96

@@ -14,7 +14,7 @@ radius (`receiver_contract`), otherwise the kernel raises.
 |---|---|---|
 | `omega_per_ns` | `linspace(0, 1.2, 321)` | table frequency grid; must start at 0 and increase |
 | `relative_time_edges_ns` | `arange(-60, 745, 5)` | 5 ns bins relative to each OM's time origin |
-| `wavelength_nodes` | 32 | Gauss-Legendre wavelength nodes of orders 1 and >=2 and of the tables (nine until 0.3.0a4: `accuracy.md`, Wavelength quadrature) |
+| `wavelength_nodes` | 32 | Gauss-Legendre wavelength nodes of orders 1 and >=2 and of the tables |
 | `wavelength_range_nm` | None | None: the medium's full range |
 | `scattering_degree` | 96 | Henyey-Greenstein (HG) truncation L |
 | `source_degree` | 32 | source/output multipole degree (`SolverSettings.spatial_degree`) |
@@ -200,8 +200,8 @@ integration of `exp(-i omega t)` over each bin, optionally with a Gaussian
 factor. It never clips or renormalises, so finite-band ringing stays visible.
 
 A sum over frequencies spaced by `d_omega` repeats in time every
-`2 pi / d_omega`: 335 ns for the 65 route frequencies up to 1.2 rad/ns, shorter
-than the default 805 ns window. `readout.readout_bins`, used by
+`2 pi / d_omega`: 335 ns for the 65 frequencies up to 1.2 rad/ns of the shower
+and muon routes, shorter than their 805 ns window. `readout.readout_bins`, used by
 `kernel.transport` for the Fourier-derived orders, therefore interpolates the
 demodulated spectrum onto `readout_omega_per_ns` (cubic spline of the real and
 imaginary parts, as the shower and muon routes do for order >=2) and warns

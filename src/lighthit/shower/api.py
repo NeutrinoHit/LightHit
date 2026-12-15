@@ -85,8 +85,7 @@ OMs. The source and its arrays must be treated as immutable while cached.
 The ring, pencils, receiver screening and folded sums are evaluated for each
 call.
 
-See docs/shower-route.md for the algorithm and docs/accuracy.md for accuracy
-and speed against original-step and finer-basis controls.
+See docs/shower-route.md for the algorithm.
 """
 from __future__ import annotations
 
@@ -144,7 +143,7 @@ FOLD_RESIDUAL_RTOL = 1e-9
 
 #: Largest ``ShowerConfig.band_rank`` accepted (the number of node bands that
 #: carry the order >=2 source, see :class:`lighthit.band_fold.BandFold`).
-#: 9 is the largest rank of the spectral-rank study of docs/accuracy.md
+#: 9 is the largest rank of the spectral-rank study
 #: (2, 4, 9 and 3 bands, ``experiments/ideas/shower-band-fold-rank.toml``); a
 #: rank above the number of wavelength nodes is refused by ``BandFold.of``.
 MAX_BAND_RANK = 9
@@ -155,16 +154,14 @@ def _default_prompt() -> PromptConfig:
 
     96/192 (pixels per face / ring nodes) was more accurate than the muon
     route's 64/192 against original steps on all three controls (worst bin
-    L1 3.3/2.2/3.1% and bias <= 0.6%) at about 1.4 times its order-1 cost
-    (docs/accuracy.md).
+    L1 3.3/2.2/3.1% and bias <= 0.6%) at about 1.4 times its order-1 cost.
 
     For first-entry order 1, the angular width of a pencil group is integrated
     by a cubature once its variance exceeds ``fine_covariance_tolerance = 1e-3``
     times :math:`\\theta^2 + (R/r)^2`, with :math:`\\theta` the angle of the
     group to the OM, :math:`R` the OM radius and :math:`r` its distance. A
     looser tolerance of 1/36 leaves the order 1 of every shower checked
-    0.31-0.40% below the converged value (docs/route-speed.md,
-    docs/accuracy.md, "Width cubature of the detailed first-entry order 1"),
+    0.31-0.40% below the converged value (``scripts/route_speed/order1_settings.py``),
     which is why 1e-3 is used. Pencils are also summed into
     parent pixels of face 12, used for an OM beyond 25 times their angular
     spread from its cone when their children's emission times spread by at

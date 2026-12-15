@@ -3,14 +3,13 @@
 These pages describe the code of this repository as it is, module by module:
 what each part computes, how, with which defaults, who calls it and what tests
 it. Nothing here describes earlier designs. Where a statement is a measurement
-rather than a property of the code, it says so (see `accuracy.md`).
+rather than a property of the code, it says so.
 
 The user guide with runnable examples is the top-level `README.md`. The
 documentation is not part of the PyPI package.
 
 | Page | Content |
 |---|---|
-| [code-style.md](code-style.md) | how the code is written: module and function docstrings with formulas, names, tests, figures, notebooks, diagrams; acceptance of a rewritten module |
 | `diagrams/` | classes and calls of every layer, drawn from the code by `scripts/diagrams.py` |
 | `figures/` | figures of the steps of every method, rendered from `notebooks/` by `scripts/figures.py` |
 | `computation.md` | what each number of a response means and how it is computed: orders, inactive OMs, wavelengths, tables and their checks, radial range, OM selection, the photon Monte-Carlo comparison |
@@ -33,16 +32,12 @@ documentation is not part of the PyPI package.
 | [prompt.md](prompt.md) | orders 0 and 1 in physical time (`transport_prompt`): the steps, order 1 of one pencil in `tan(chi/2)`, the screen of the OMs and its measurement, figures |
 | [order1.md](order1.md) | order 1 through pencil groups: pencils of the elements, groups of one OM, glass-table lookup and time bins; formulas, errors, figures |
 | [order1-tables.md](order1-tables.md) | order-1 tables of the glass: rows, atlas, coarse time grid, geometry of the unit sphere and its band fold; errors, figures |
-| `route-speed.md` | first-entry order 1 (width cubature tolerance, parent pixels) and the `MuonTransport` settings of 2026-11-26, with measurements |
 | `event-and-laser.md` | `lighthit.event.EventTransport`: several sources on one clock, completion, fallbacks, the laser kernel |
 | `sources-and-models.md` | source objects, Geant4 input, the BGVD model loaders and model file, manifests and the data bundle |
 | `viewer.md` | the HTML event viewer and its payload |
 | [command-line.md](command-line.md) | point Green solver, installation check, pencil validation and optical bundles |
 | [synthetic-demo.md](synthetic-demo.md) | full synthetic glass tables, cache requirements and flash transport |
 | `experimental.md` | every module of `lighthit.experimental` with its status |
-| `accuracy.md` | measured accuracy and speed, and what the tests check |
-| `usage-map.md` | measured before the deletions of 2026-12: which functions each default route executed |
-| `known-issues.md` | defects and inconsistencies found in the code, to fix |
 
 Every idea tried in LightHit (routes, options, research modules and scripts),
 with its status, how to run it and its measured result, is registered in

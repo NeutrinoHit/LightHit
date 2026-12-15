@@ -1,6 +1,6 @@
 """Shower route (lighthit.shower) and band-folded order >=2 kernels.
 
-Synthetic inputs only; measured G4/BGVD accuracy is in docs/accuracy.md.
+Synthetic inputs only.
 """
 from dataclasses import replace
 

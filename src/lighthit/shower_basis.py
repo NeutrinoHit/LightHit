@@ -53,7 +53,7 @@ choose among their options:
 Measured on the shower route against a finer reference (order :math:`\ge 2`
 bin L1 of the default basis 0.309 % on a 100 GeV electron and 0.044 % on a
 100 GeV pion): each field below names its measurement. Documentation:
-docs/shower-route.md, "Axial-slice basis"; docs/accuracy.md.
+docs/shower-route.md, "Axial-slice basis".
 """
 from __future__ import annotations
 

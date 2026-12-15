@@ -3,9 +3,9 @@
 This page is a reference for reading a LightHit response: for every field of
 the default routes it says what the number is, which code computes it, from
 which estimate, and with which tables. Every statement is taken from the code
-(cited as `file.py: function`, paths below `src/lighthit/`); measured
-accuracy is in `accuracy.md`, the route walk-throughs in `shower-route.md`,
-`muon-route.md` and `event-and-laser.md`.
+(cited as `file.py: function`, paths below `src/lighthit/`); the route
+walk-throughs are in `shower-route.md`, `muon-route.md` and
+`event-and-laser.md`.
 
 Default routes: `ShowerTransport` (`shower/api.py`), `MuonTransport`
 (`muon/api.py`, `muon/joint_muon.py`, `muon/universal_primary.py`),
@@ -373,7 +373,7 @@ In this section "threshold" is the detail threshold when
    use distance and angle, with `merge_log_r` (0.02), independently of emission
    time; `path_step` applies over the full charge integral. No charge is scaled
    from another OM. With at most 256 steps every OM within 300 m gets the full
-   order 1. The coarse/fine ratios remain diagnostics (`accuracy.md`).
+   order 1. The coarse/fine ratios remain diagnostics.
 
 3. Exact >=2 charge for the candidates `q0 + q1 + 2 |predicted| + delayed +
    other >= threshold` (all reachable OMs at threshold 0). If any exact charge

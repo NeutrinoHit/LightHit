@@ -1,11 +1,11 @@
 """The default wavelength quadrature resolves a narrow transparency window.
 
 Scattered orders integrate ``exp(-mu(lambda) r)`` over the detected Cherenkov
-spectrum. With a piecewise-linear absorption that has a narrow minimum (as the
-Baikal water has near 496 nm) nine Gauss-Legendre nodes miss the window and
-lose 6 % of the light at 50 m and 20 % at 100 m; the photon Monte Carlo of
-NTSim, which samples the continuous spectrum, showed that deficit in orders 1
-and >=2. The medium below is synthetic but has the same features.
+spectrum. With a piecewise-linear absorption that has a narrow minimum, nine
+Gauss-Legendre nodes miss the window: at 100 m they keep less than 0.85 of the
+light of a converged sum (``test_nine_nodes_miss_the_transparency_window``),
+while the 32 nodes of the routes keep it within 1 % up to 100 m. The medium
+below is synthetic.
 """
 import numpy as np
 import pytest

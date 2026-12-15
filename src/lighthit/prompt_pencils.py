@@ -15,8 +15,8 @@ sphere, and a parent stands for its children for an OM when it lies far from
 the OM cone (:func:`lighthit._receiver_first_groups.pencil_groups`). The
 screen of the OMs (step 5a of :mod:`lighthit.prompt`) reads such a hierarchy
 of coarse pencils; the fine pass reads one with
-``PromptConfig.fine_parent_pixel_face`` (``docs/route-speed.md``, "Parent
-pixels").
+``PromptConfig.fine_parent_pixel_face`` (:mod:`lighthit.prompt`;
+``scripts/route_speed/order1_settings.py``).
 
 Notation
 --------

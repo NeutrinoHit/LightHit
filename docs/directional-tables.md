@@ -140,7 +140,7 @@ numbers:
 The angular backend, the OM positions, efficiency and area do not enter.
 `tests/test_directional.py` checks that the key changes with every entry and
 not with the provenance label, the backend or the detector, and that it
-equals the key of the code before the rewrite (the names of existing
+equals a fixed reference key (the names of existing
 files). How a kernel finds a stored table and what it checks on load is in
 `computation.md` section "Tables".
 

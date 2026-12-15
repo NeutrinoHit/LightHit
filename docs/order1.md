@@ -117,7 +117,8 @@ notebook source its 14,116 pencils. From `s = 4` to `s = 0.25` the error falls a
 least as fast as the square of the cells on average (by 2.5e4 and 5.2e3 for the
 blob, 570 and 280 for the notebook source, against 256), but not steadily: the
 factor per halving goes from 1.3 to 65. Without the width cubature the convexity
-of the kernel in `theta` makes a wide group 0.31-0.40 % too dark (`route-speed.md`).
+of the kernel in `theta` makes a wide group 0.31-0.40 % too dark
+(`scripts/route_speed/order1_settings.py`).
 
 ## Lookup and time bins
 

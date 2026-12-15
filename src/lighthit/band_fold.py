@@ -11,8 +11,7 @@ light of all nodes lie close to the span of their values at a few nodes: the
 source is compiled at three node bands and the kernels of all nodes are folded
 onto them.
 
-The fold against the sum of all 32 bands, order :math:`\ge 2`, as measured
-(docs/accuracy.md):
+The fold against the sum of all 32 bands, order :math:`\ge 2`, as measured:
 
 * showers: 4e-8 relative on the fifteen OMs at 20-50 m of the 100 GeV
   electron ("Independent follow-up of order >=2 at 20-50 m"), +3.61e-7 on the
@@ -88,8 +87,8 @@ where :math:`G_\ell` holds everything that does not depend on the wavelength
 The fold is exact at the node bands (:math:`T_\ell[j, j'] = \delta_{jj'}`)
 and for a phase index that does not depend on the wavelength (then all
 columns are proportional and one band suffices). Its errors are the residual
-:math:`\rho`, the cubic refit of step 4 and the ``complex64`` storage; the
-measurements are in docs/accuracy.md. Documentation: docs/shower-route.md,
+:math:`\rho`, the cubic refit of step 4 and the ``complex64`` storage.
+Documentation: docs/shower-route.md,
 "Band fold".
 """
 from __future__ import annotations
@@ -397,7 +396,7 @@ class BandFold:
             :math:`\beta_{design}`. 0.8: above the Cherenkov threshold
             :math:`1/\max_\lambda n_\lambda`, near which the residual grows
             to 1; in the Baikal water it exceeds 1e-2 only below
-            :math:`\beta = 0.76` (docs/route-speed.md).
+            :math:`\beta = 0.76`.
             The route reports the residual of each source
             (:meth:`source_residual`).
         bands : tuple of int, optional

@@ -70,7 +70,7 @@ cone with the segment algorithm (one unit per node,
 :func:`lighthit.prompt_units.band_units`), without its selection of OMs;
 ``tests/test_muon_integral.py`` checks that both give the same order 1.
 With the grouped algorithm the time budget of a band reads the charge of
-earlier calls stored on the kernel (``docs/known-issues.md``). Docs:
+earlier calls stored on the kernel. Docs:
 ``docs/muon-primary.md``.
 """
 from __future__ import annotations

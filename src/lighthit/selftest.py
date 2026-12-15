@@ -1,4 +1,4 @@
-"""Installed-package check using a synthetic isotropic flash.
+r"""Installed-package check using a synthetic isotropic flash.
 
 Why
 ---

@@ -184,8 +184,7 @@ def spectral_attenuation(kernel: TransportKernel) -> Callable[[ArrayLike], np.nd
     At large :math:`r` the least absorbing nodes dominate with their share of
     the spectrum. The smallest absorption applied to the whole spectrum, as
     the screen did before, overstated the far light 16 times at 300 m with
-    the 32 nodes of the data bundle (docs/accuracy.md, "Directed-photon
-    laboratory").
+    the 32 nodes of the data bundle.
 
     Example
     -------

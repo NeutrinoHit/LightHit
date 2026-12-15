@@ -58,7 +58,7 @@ The detector model provider builds the prepared RTE cache, track and beta
 atlases, and preview using the receiver-bundle builders in ``tools/tables``.
 The runtime reads these optical inputs through ``muon-data.json``
 (:mod:`lighthit.muon.data`). See docs/muon-route.md (orders, table details, event flow),
-docs/muon-preview.md (selection) and docs/accuracy.md.
+docs/muon-preview.md (selection).
 """
 from __future__ import annotations
 
@@ -91,8 +91,8 @@ if TYPE_CHECKING:
 
 #: Upper end of the grid of the angular frequency :math:`\omega`, rad/ns, of
 #: the RTE tables and of the readout. Doubling the cutoff from 0.6 to 1.2
-#: changed the RTE bins of the synthetic medium by 4.2 %
-#: (``docs/accuracy.md``, Time); the shower route uses the same grids.
+#: changed the RTE bins of the synthetic medium by 4.2 %.
+#: The shower route uses the same grids.
 OMEGA_MAX_PER_NS = 1.2
 #: Nodes of the grid of the prepared RTE tables, :math:`\omega_k = 1.2\,k/64`,
 #: spacing :math:`\Delta\omega = 1.2/64 = 0.01875` rad/ns, which resolves time
@@ -124,18 +124,18 @@ PREVIEW_SCATTER_MARGIN = 2.
 #: (``docs/muon-secondaries.md``, table of numbers, with its command).
 FIRST_BATCH_CHARGE_TOLERANCE_PE = 1e-6
 #: Tolerance of the width cubature of the detailed pass, dimensionless
-#: (``PromptConfig.fine_covariance_tolerance``; ``docs/route-speed.md``, Width
-#: cubature: 1e-3 agrees with 1e-4 within 0.003 %).
+#: (``PromptConfig.fine_covariance_tolerance``; 1e-3 agrees with 1e-4 within
+#: 0.003 %, ``scripts/route_speed/order1_settings.py``).
 FIRST_COVARIANCE_TOLERANCE = 1e-3
 #: Face of the parent pixels, in pixels per cube edge
-#: (``docs/route-speed.md``, Parent pixels).
+#: (``scripts/route_speed/order1_settings.py``).
 FIRST_PARENT_PIXEL_FACE = 16
 #: Parent pixels are used for an OM farther than this many angular spreads of
-#: the pencil, dimensionless (``docs/route-speed.md``, Parent pixels).
+#: the pencil, dimensionless.
 FIRST_PARENT_SMOOTHING = 25.0
 #: Parent pixels are used when their children spread in emission time by at
 #: most this, ns; the time condition lowers the 100 GeV pi+ order-1 error from
-#: 0.32 % to 0.005 % (``docs/route-speed.md``).
+#: 0.32 % to 0.005 % (``scripts/route_speed/order1_settings.py``).
 FIRST_PARENT_TIME_SPREAD_NS = 1.0
 
 
@@ -184,7 +184,7 @@ def route_config() -> JointMuonConfig:
     per shower or general packet from the family energy
     ``JointMuonConfig.first_axial_family_GeV`` (1 GeV) and groups all other
     secondary steps into pieces of ``JointMuonConfig.first_axial_m`` (100 m)
-    along the muon (``docs/route-speed.md``, ``docs/muon-secondaries.md``).
+    along the muon (``docs/muon-secondaries.md``).
 
     Returns
     -------

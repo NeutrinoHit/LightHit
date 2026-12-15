@@ -85,7 +85,7 @@ The timings of the stages and the record of the run are plumbing, kept out of
 the steps: :class:`StageTimer` and :func:`hybrid_metadata`.
 
 Approximations: those of the basis (:mod:`lighthit.shower_basis`), of the
-tables and of the frequency interpolation; measured in docs/accuracy.md.
+tables and of the frequency interpolation.
 """
 from __future__ import annotations
 
