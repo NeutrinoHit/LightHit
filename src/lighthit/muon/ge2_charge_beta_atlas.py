@@ -428,8 +428,9 @@ class Ge2ChargeBetaAtlas:
 
     def _row_charge(self, pieces: _ChargePieces, rows: PackedChargeRows) -> np.ndarray:
         """Integrate one set of normalized rows with the base radial interpolation."""
-        return charge_pairs(rho=pieces.impact_m, looks=pieces.looks, a=pieces.u_start_m, b=pieces.u_end_m,
-                            density=pieces.coefficient0_per_m, nodes=self.nodes, rows=rows).reshape(pieces.beta.shape)
+        return charge_pairs(rho=pieces.impact_m, looks=pieces.looks, u_start_m=pieces.u_start_m,
+                            u_end_m=pieces.u_end_m, coefficient0_per_m=pieces.coefficient0_per_m,
+                            nodes=self.nodes, rows=rows).reshape(pieces.beta.shape)
 
     def _quadratic_charge(self, pieces: _ChargePieces) -> np.ndarray:
         r"""Evaluate :math:`q = q^{(0)} + \sum_{i=1}^2 \delta^i q^{(i)}` in that order."""

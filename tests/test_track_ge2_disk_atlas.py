@@ -223,3 +223,43 @@ def test_io_statistics_count_the_full_row_reads(tmp_path):
     atlas.segment(5.0, unit, 3.0, -2.0)
     assert atlas.full_row_loads == len(atlas.row_io_log) == 3
     assert atlas.io_statistics['read_bytes'] == sum(item['read_bytes'] for item in atlas.row_io_log) > 0
+
+
+def test_many_queries_refuse_what_the_scalar_queries_refuse(tmp_path):
+    """segment_many and segment_charge_many share one input check: look, range, endpoints, validation."""
+    atlas = DiskTrackGe2Atlas(write_example_atlas(tmp_path))
+    unit = np.array([[0., 0., 1.]])
+    rho, start, end = np.array([5.0]), np.array([3.0]), np.array([-2.0])
+    for many, kwargs in ((atlas.segment_many, {}), (atlas.segment_charge_many, {})):
+        with pytest.raises(ValueError, match='one unit look'):
+            many(rho, 2 * unit, start, end, **kwargs)
+        with pytest.raises(ValueError, match='impact outside'):
+            many(np.array([3.5]), unit, start, end, **kwargs)
+        with pytest.raises(ValueError, match='reversed endpoints'):
+            many(rho, unit, end, start, **kwargs)
+        with pytest.raises(ValueError, match='invalid endpoints'):
+            many(rho, unit, np.array([np.nan]), end, **kwargs)
+    with pytest.raises(ValueError, match='unknown alignment'):
+        atlas.segment_many(rho, unit, start, end, alignment='other')
+
+
+def test_lagrange_weights_reproduce_a_quadratic_exactly():
+    """Three-point interpolation is exact for a quadratic: sum_r L_r f(rho_r) = f(rho)."""
+    nodes = np.array([1.0, 2.5, 4.0])
+    rho = 3.2
+    weights = lagrange_weights(nodes, rho)
+    for f in (lambda x: 1 + 0 * x, lambda x: x, lambda x: x * x):
+        assert weights @ f(nodes) == pytest.approx(f(rho), rel=1e-14)
+
+
+def test_store_keeps_the_cache_bounded_and_counts_reads(tmp_path):
+    """The store reads a full row once while it is resident, and drops the least recently used."""
+    from lighthit.muon.track_ge2_atlas import TrackGe2RowStore
+    store = TrackGe2RowStore(write_example_atlas(tmp_path), max_loaded_rows=3)
+    for index in (0, 1, 2, 0, 3):
+        store.row(index, charge_only=False)
+    assert store.full_row_loads == 4
+    store.row(1, charge_only=False)
+    assert store.full_row_loads == 5
+    assert store.row(2, charge_only=True) is store.charge_rows[2]
+    assert store.full_row_loads == 5
