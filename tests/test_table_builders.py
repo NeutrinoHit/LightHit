@@ -379,3 +379,28 @@ def test_first_beta_charge_yield_slope_and_mode_reach_their_limits(monkeypatch):
     assert weak.scaled[0] == pytest.approx(1e-20 * FRANK_TAMM_PREFACTOR_NM_PER_M / beta.CHARGE_FLOOR_PE)
     # The speed of the base atlas and of the builder use one spectral order.
     assert beta.SPECTRAL_ORDER == importlib.import_module("build_track_first_atlas").NUMERICS.spectral_order
+
+
+def test_ge2_atlas_judges_the_piece_behind_the_om_by_bins_but_refines_on_its_charge(monkeypatch):
+    monkeypatch.syspath_prepend(str(SCRIPTS))
+    ge2 = importlib.import_module("build_track_ge2_atlas")
+    # A good time-bin error behind the OM, a 50 % charge error.
+    errors = ge2.CutErrors(charge_error_pe=.5, bins_l1_error_pe=5e-3, charge_scaled_error=.5,
+                           bins_scaled_l1=5e-3, reference_bins_sum_pe=1.)
+    verdict = ge2.cut_verdict(errors, is_backward=True, tolerance=.01, bright_charge_pe=1e-5,
+                              backward_absolute_pe=1e-6)
+    assert verdict.backward_passed and verdict.front_passed and not verdict.charge_passed
+    detail = ge2.CutDetail(orientation=0, cut=ge2.BACKWARD_CUT, charge_pe=1., charge_error_pe=.5,
+                           bins_l1_error_pe=5e-3, charge_scaled_error=.5, bins_scaled_l1=5e-3,
+                           bins_l1_over_whole_track=0., passed=False)
+    assert ge2.interval_check([detail], [verdict], impact_m=6., low_m=5., high_m=8.).refine
+
+
+def test_ge2_atlas_settings_follow_the_command_line(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(SCRIPTS))
+    ge2 = importlib.import_module("build_track_ge2_atlas")
+    args = ge2._argument_parser().parse_args(
+        ["--pack", "p", "--cache", "c", "--output", str(tmp_path), "--nodes", "5", "10", "--order", "8"])
+    settings = ge2.AtlasBuildSettings.from_arguments(args)
+    assert settings.nodes == (5., 10.) and settings.order == 8
+    assert (settings.tolerance, settings.passes, settings.max_nodes) == (.01, 3, 65)

@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-r"""Build event-independent beta=1 >=2 finite-track optical response rows.
+r"""Build the atlas of order >= 2 light from a straight muon track at one OM.
 
 Why
 ---
 The atlas depends on the water and the OM only: it is built from a
 serialized model (or the installed optical provider) and the directional RTE
-tables, with no event input. The
-light scattered two and more times (order :math:`\ge 2`, "GE2") that an
+tables, with no event input. Its rows are primitives over the impact radius
+for a track with :math:`\beta = 1`. The
+light scattered two and more times (order :math:`\ge 2`) that an
 optical module counts from a straight piece of a muon is an integral of the
 point response of the Cherenkov cone along the piece
 (``lighthit.muon.track_ge2_primitive``). The route has thousands of
@@ -49,6 +50,9 @@ symbol                         code                        unit
 :math:`q,\ b_m`                its charge :math:`S(0)`     pe
                                and its time bins
 :math:`N_r`                    ``normalization`` of a row  pe
+:math:`G(u, \omega)`           ``_point_response``: point  pe/m
+                               response of the cone at
+                               :math:`\rho` for one look
 =============================  ==========================  =========
 
 The source clock for :math:`\beta = 1` advances by the inverse vacuum light
@@ -67,7 +71,7 @@ Method
    :math:`e^{-i\omega\kappa u}`, for the ten monomials of the look. The row
    is divided by its normalisation :math:`N_r`
    (``lighthit.muon.track_ge2_atlas.row_normalization``). Store frequency
-   and stationary rows in the GE2 atlas with their manifest.
+   and stationary rows in the atlas with their manifest.
 3. **Check and refine** (:meth:`_AtlasBuild.validate_interpolation`). Test
    charge and reconstructed time bins at geometric radial midpoints
    :math:`\rho = \sqrt{\rho_j\rho_{j+1}}` against finer direct quadrature
@@ -101,7 +105,8 @@ Method
 
    and an interval passes when both are within ``--tolerance``
    (:func:`cut_errors`). Add nodes where front or charge accuracy fails, and
-   repeat.
+   repeat. A piece behind the OM is judged by an absolute bound on its time
+   bins (:func:`cut_verdict`); its charge still counts for the refinement.
 4. **Publish** (:meth:`_AtlasBuild.finish`): the checksums of the full and
    stationary rows, the manifest and ``report.json``.
 
@@ -136,14 +141,10 @@ from lighthit.readout import inverse_bins
 from lighthit.receiver import SphereSurface
 from lighthit.receiver_vertex import ReceiverVertexConfig
 
-#: Number of nodes of the full frequency axis, ``linspace(0, OMEGA_MAX_PER_NS,
-#: FULL_FREQUENCY_NODES)`` = ``lighthit.muon.api.FREQUENCIES_PER_NS``, the
-#: stored spectrum of the routes (largest frequency 1.2 1/ns).
-FULL_FREQUENCY_NODES = N_OMEGA_NODES
-
 #: Henyey-Greenstein asymmetry given to the medium of an installed optical
-#: provider, which does not supply one: the default of
-#: ``lighthit.SpectralMedium``. Its origin is open; ``check_cached_medium``
+#: provider, which does not supply one: the value LightHit takes for Baikal
+#: water (``lighthit.medium``, where the chosen-by-hand status of the default
+#: medium is stated). Its measured origin is open; ``check_cached_medium``
 #: requires it to equal the value the directional tables were solved with.
 PROVIDER_G = .9
 
@@ -207,8 +208,9 @@ CUT_NAMES = ('whole track', 'through the closest point', 'before the OM', 'narro
              'behind the OM')
 
 #: Index of the piece the muon has left behind the OM. Its light is weak and
-#: all scattered backward, so it is judged by an absolute bound
-#: (``--backward-absolute-pe``) and reported as ``backward_passed``.
+#: all scattered backward, so its time bins are judged by an absolute bound
+#: (``--backward-absolute-pe``) and reported as ``backward_passed``; its
+#: charge is judged like that of the other pieces (see :func:`cut_verdict`).
 BACKWARD_CUT = CUT_NAMES.index('behind the OM')
 
 
@@ -368,7 +370,9 @@ class CutVerdict:
         :math:`\epsilon_q \le` tolerance.
     front_passed : bool
         ``passed`` for a piece that is not behind the OM; true for the piece
-        behind the OM.
+        behind the OM. ("front" here is "in front of the OM", not the
+        first-light front :math:`f`; the name is the manifest key that
+        ``lighthit.muon.track_ge2_atlas`` reads.)
     backward_passed : bool
         For the piece behind the OM, the time-bin error is within
         :math:`\max(`\ ``backward_absolute_pe``,
@@ -388,7 +392,10 @@ def cut_verdict(errors: CutErrors, *, is_backward: bool, tolerance: float, brigh
     The piece behind the OM (``is_backward``) holds weak light, all
     scattered backward: its time bins are judged by the absolute bound
     ``backward_absolute_pe`` or ``tolerance`` times the reference bins,
-    whichever is larger. The other pieces are judged by ``tolerance``.
+    whichever is larger. The other pieces are judged by ``tolerance``. The
+    charge of every piece, the one behind the OM included, sets
+    ``charge_passed``, and :attr:`IntervalCheck.refine` reads it; the absolute
+    bound applies to the time bins only.
 
     Examples
     --------
@@ -400,14 +407,15 @@ def cut_verdict(errors: CutErrors, *, is_backward: bool, tolerance: float, brigh
     ...             backward_absolute_pe=1e-6)
     CutVerdict(passed=False, charge_passed=False, front_passed=False, backward_passed=True)
 
-    Behind the OM only the time bins count: a bin error 5e-3 pe of 1 pe is
-    within :math:`0.01 \cdot 1` pe:
+    Behind the OM the time bins are judged by the absolute bound: a bin
+    error 5e-3 pe of 1 pe is within :math:`0.01 \cdot 1` pe (the charge error
+    0.5 still fails ``charge_passed``):
 
     >>> errors = CutErrors(charge_error_pe=0.5, bins_l1_error_pe=5e-3, charge_scaled_error=0.5,
     ...                    bins_scaled_l1=5e-3, reference_bins_sum_pe=1.0)
     >>> cut_verdict(errors, is_backward=True, tolerance=0.01, bright_charge_pe=1e-5,
-    ...             backward_absolute_pe=1e-6).backward_passed
-    True
+    ...             backward_absolute_pe=1e-6)
+    CutVerdict(passed=False, charge_passed=False, front_passed=True, backward_passed=True)
     """
     passed = bool(max(errors.charge_scaled_error, errors.bins_scaled_l1) <= tolerance)
     if is_backward:
@@ -484,6 +492,47 @@ class IntervalCheck:
         return not self.front_passed or not self.charge_passed
 
 
+def bins_over_whole_track(*, bins_l1_error_pe: float, whole_bins: np.ndarray, bright_charge_pe: float) -> float:
+    r"""Bin error of a piece against the bins of the whole track of the same look (step 3).
+
+    .. math::
+        \frac{\sum_m |b_m - b_{{\rm ref},m}|}{\max(\sum_m |b_{\rm whole}|, q_{\rm bright})}
+
+    Examples
+    --------
+    An error of 0.1 pe against whole-track bins of 2 and 3 pe:
+
+    >>> ratio = bins_over_whole_track(bins_l1_error_pe=0.1, whole_bins=np.array([2.0, -3.0]),
+    ...                               bright_charge_pe=1e-5)
+    >>> round(float(ratio), 12)
+    0.02
+    """
+    return bins_l1_error_pe / max(abs(whole_bins).sum(), bright_charge_pe)
+
+
+def interval_check(details: list[CutDetail], verdicts: list[CutVerdict], *, impact_m: float, low_m: float,
+                   high_m: float) -> IntervalCheck:
+    """The verdicts of one interval: each flag holds when it holds on every look and piece (step 3).
+
+    Examples
+    --------
+    >>> good = CutVerdict(passed=True, charge_passed=True, front_passed=True, backward_passed=True)
+    >>> bad = CutVerdict(passed=False, charge_passed=True, front_passed=False, backward_passed=True)
+    >>> detail = CutDetail(orientation=0, cut=0, charge_pe=1.0, charge_error_pe=0.0, bins_l1_error_pe=0.0,
+    ...                    charge_scaled_error=0.0, bins_scaled_l1=0.0, bins_l1_over_whole_track=0.0, passed=True)
+    >>> check = interval_check([detail], [good, bad], impact_m=6.0, low_m=5.0, high_m=8.0)
+    >>> check.passed, check.charge_passed, check.refine
+    (False, True, True)
+    """
+    return IntervalCheck(
+        impact_m=impact_m, passed=all(v.passed for v in verdicts),
+        front_passed=all(v.front_passed for v in verdicts), charge_passed=all(v.charge_passed for v in verdicts),
+        backward_passed=all(v.backward_passed for v in verdicts),
+        max_charge_scaled=max(detail.charge_scaled_error for detail in details),
+        max_bins_scaled=max(detail.bins_scaled_l1 for detail in details), details=details,
+        low_m=low_m, high_m=high_m)
+
+
 @dataclass(frozen=True)
 class ReferenceSpectra:
     r"""Spectra of the five pieces at one radius by the finer direct quadrature (step 3).
@@ -525,7 +574,7 @@ class ReferenceSpectra:
 # ---------------------------------------------------------------------------
 
 class PreparedOptics(NamedTuple):
-    """Model kernel, matching directional coefficients, and their optical contract.
+    r"""Model kernel, matching directional coefficients, and their optical contract.
 
     A named tuple: callers also unpack it as ``kernel, bundle, metadata``.
 
@@ -539,6 +588,11 @@ class PreparedOptics(NamedTuple):
     metadata : dict
         ``lighthit.muon.track_ge2_atlas.track_ge2_optics_metadata`` of the
         kernel, with the cache keys, degrees and radial window of the bank.
+        It stays a dict because the other table builders read it by key.
+        Keys read here: ``group_index`` (:math:`n_g` of each wavelength node),
+        ``clock_ns_per_m`` (:math:`\kappa`), ``radius_window_m``
+        (:math:`[r_{\min}, r_{\max}]`), ``optics_fingerprint``, and the
+        evaluator keys of :func:`evaluator_arguments`.
     """
 
     kernel: "lh.TransportKernel"
@@ -550,8 +604,10 @@ def provider_acceptance(parameters: np.ndarray) -> Callable[[np.ndarray], np.nda
     r"""Angular acceptance of the installed provider, :math:`a(x) = \max(\sum_k p_k (-x)^k, 0)`.
 
     :math:`x` is the cosine that LightHit passes to an acceptance and
-    :math:`p_k` are the angular parameters of the provider, whose polynomial
-    is evaluated at :math:`-x`. Negative values are set to zero.
+    :math:`p_k` are the angular parameters of the provider. The provider's
+    polynomial variable is the cosine of the opposite sign to the one
+    LightHit uses, so the polynomial is evaluated at :math:`-x`. Negative
+    values are set to zero.
 
     Examples
     --------
@@ -651,8 +707,29 @@ def check_cached_medium(cache: Path, cache_names: tuple, metadata: dict) -> None
         raise ValueError(f"mean cosine g of the directional tables {recorded_g} differs from the model {metadata['g']}")
 
 
+def atlas_limitations(*, wavelength_nodes: int, radius_max_m: float) -> dict:
+    """The descriptive manifest fields: what the atlas normalises, assumes and leaves out.
+
+    Examples
+    --------
+    >>> atlas_limitations(wavelength_nodes=4, radius_max_m=299.0)['physical_limitations'][2]
+    'the radial cutoff at 299 m is not a bound on the light left out'
+    """
+    return dict(
+        normalization=('positive orientation-average charge of the local infinite track; '
+                       'the absolute channel norm where that is not positive'),
+        physical_limitations=[
+            f'{wavelength_nodes} Gauss-Legendre wavelength nodes of the RTE cache (the kernel quadrature)',
+            'the finite angular and frequency truncation of the RTE cache',
+            f'the radial cutoff at {radius_max_m:.0f} m is not a bound on the light left out',
+            'fixed beta = 1 and clock 1/c; sources with beta well below 1 need the direct calculation'],
+        source_dependency='none: water and OM response only',
+        interpolation_phase='cumulative endpoint of each row at its causal front, with the scaled coordinate u/rho',
+        runtime_source_guard='beta = 1 reference; a clock that differs slightly from 1/c needs an explicit bound or the direct calculation')
+
+
 def load_optics(
-    pack: Path, cache: Path, model_path: Path | None = None, *, frequency_nodes: int = FULL_FREQUENCY_NODES,
+    pack: Path, cache: Path, model_path: Path | None = None, *, frequency_nodes: int = N_OMEGA_NODES,
 ) -> PreparedOptics:
     """Pair the model's optics with a directional bank on its recorded grid.
 
@@ -663,8 +740,10 @@ def load_optics(
     model_path : pathlib.Path, optional
         Serialized optical model. If omitted, use the installed optical provider.
     frequency_nodes : int
-        Select the matching frequency axis. The stationary pack uses one node;
-        the time-dependent pack uses the full frequency axis.
+        Select the matching frequency axis,
+        ``linspace(0, OMEGA_MAX_PER_NS, frequency_nodes)``. The stationary
+        pack uses one node; the time-dependent pack uses the full axis of
+        ``lighthit.muon.api.N_OMEGA_NODES`` nodes, largest frequency 1.2 1/ns.
 
     Returns
     -------
@@ -693,19 +772,62 @@ def load_optics(
     radius_window_m = np.exp(bundle['log_r'][[0, -1]]).tolist()
     metadata.update(
         cache_keys=list(cache_names), source_degree=int(bundle['degree']),
-        acceptance_degree=int(bundle['acceptance_degree']),
-        radius_window_m=radius_window_m,
-        normalization=('positive orientation-average charge of the local infinite track; '
-                       'the absolute channel norm where that is not positive'),
-        physical_limitations=[
-            f'{len(cache_names)} Gauss-Legendre wavelength nodes of the RTE cache (the kernel quadrature)',
-            'the same finite angular and frequency RTE approximation; no new independent transport solver',
-            f'the radial cutoff at {radius_window_m[1]:.0f} m is not a bound on the light left out',
-            'fixed beta = 1 and clock 1/c; sources with beta well below 1 need the direct calculation'],
-        source_dependency='none: water and OM response only',
-        interpolation_phase='cumulative endpoint of each row at its causal front, with the scaled coordinate u/rho',
-        runtime_source_guard='beta = 1 reference; a clock that differs slightly from 1/c needs an explicit bound or the direct calculation')
+        acceptance_degree=int(bundle['acceptance_degree']), radius_window_m=radius_window_m,
+        **atlas_limitations(wavelength_nodes=len(cache_names), radius_max_m=radius_window_m[1]))
     return PreparedOptics(kernel=kernel, bundle=bundle, metadata=metadata)
+
+
+@dataclass(frozen=True)
+class AtlasBuildSettings:
+    r"""The settings of the method that decide which rows exist and how they are judged.
+
+    Their defaults are the command-line defaults; the justification of each
+    is open (README, "Open numerical choices") and is not claimed here.
+
+    Attributes
+    ----------
+    output : pathlib.Path
+        Directory of the atlas.
+    nodes : tuple of float
+        Impact radii of the first pass, m.
+    order : int
+        Gauss-Legendre nodes per panel of a row.
+    tolerance : float
+        Largest scaled error :math:`\epsilon_q`, :math:`\epsilon_b` of an
+        interval at its midpoint (default 0.01).
+    bright_charge_pe : float
+        :math:`q_{\rm bright}`: charge below which errors are relative to
+        this value, pe (default 1e-5).
+    backward_absolute_pe : float
+        Absolute bound of the time-bin error of the piece behind the OM, pe
+        (default 1e-6).
+    passes : int
+        Most rounds of check and refinement (default 3).
+    max_nodes : int
+        Most impact radii after refinement (default 65).
+    workers : int
+        Rows built at the same time.
+    build_only : bool
+        Build the rows without the midpoint check.
+    """
+    output: Path
+    nodes: tuple
+    order: int
+    tolerance: float
+    bright_charge_pe: float
+    backward_absolute_pe: float
+    passes: int
+    max_nodes: int
+    workers: int
+    build_only: bool
+
+    @classmethod
+    def from_arguments(cls, args: argparse.Namespace) -> "AtlasBuildSettings":
+        """The settings of a parsed command line."""
+        return cls(output=args.output, nodes=tuple(args.nodes), order=args.order, tolerance=args.tolerance,
+                   bright_charge_pe=args.bright_charge_pe, backward_absolute_pe=args.backward_absolute_pe,
+                   passes=args.passes, max_nodes=args.max_nodes, workers=args.workers,
+                   build_only=args.build_only)
 
 
 # ---------------------------------------------------------------------------
@@ -717,10 +839,11 @@ def main(argv: list[str] | None = None) -> None:
     parser = _argument_parser()
     args = parser.parse_args(argv)
     _check_workers(parser, args)
+    settings = AtlasBuildSettings.from_arguments(args)
 
     # 1. Read the directional bank and fix the radial and frequency domains.
     optics = load_optics(args.pack, args.cache, args.model)
-    atlas = _open_atlas(args, optics.bundle, optics.metadata)
+    atlas = _open_atlas(settings, optics.bundle, optics.metadata)
 
     # 2. Integrate the angular response into a primitive at each impact radius.
     atlas.build_nodes()
@@ -770,7 +893,24 @@ def _check_workers(parser: argparse.ArgumentParser, args: argparse.Namespace) ->
         parser.error('requires NUMBA_NUM_THREADS=1')
 
 
-def _open_atlas(args: argparse.Namespace, bundle: dict, metadata: dict) -> "_AtlasBuild":
+def evaluator_arguments(metadata: dict) -> dict:
+    r"""The optical arguments of ``cone_point_evaluator`` taken from the contract.
+
+    Acceptance (``alpha``), the wavelength nodes and weights, the phase index,
+    the efficiency, the effective area and :math:`\beta`.
+
+    Examples
+    --------
+    >>> sorted(evaluator_arguments(dict.fromkeys(['alpha', 'wavelength_nm', 'wavelength_weight_nm',
+    ...     'phase_index', 'efficiency', 'effective_area_m2', 'beta', 'clock_ns_per_m'])))
+    ['alpha', 'beta', 'effective_area_m2', 'efficiency', 'phase_index', 'wavelength_nm', 'wavelength_weight_nm']
+    """
+    return {key: metadata[key] for key in [
+        'alpha', 'wavelength_nm', 'wavelength_weight_nm', 'phase_index', 'efficiency', 'effective_area_m2',
+        'beta']}
+
+
+def _open_atlas(settings: AtlasBuildSettings, bundle: dict, metadata: dict) -> "_AtlasBuild":
     """Open the manifest of the output directory, or start one.
 
     An existing manifest must have the optics fingerprint of this build;
@@ -779,13 +919,10 @@ def _open_atlas(args: argparse.Namespace, bundle: dict, metadata: dict) -> "_Atl
     omega = bundle['omega']
     clock_ns_per_m = metadata['clock_ns_per_m']
     front_ns_per_m = front_slope_ns_per_m(middle_group_index(metadata), clock_ns_per_m)
-    evaluator_optics = {key: metadata[key] for key in [
-        'alpha', 'wavelength_nm', 'wavelength_weight_nm', 'phase_index', 'efficiency', 'effective_area_m2',
-        'beta']}
-    args.output.mkdir(parents=True, exist_ok=True)
-    (args.output / 'rows').mkdir(exist_ok=True)
-    (args.output / 'references').mkdir(exist_ok=True)
-    manifest_path = args.output / 'manifest.json'
+    settings.output.mkdir(parents=True, exist_ok=True)
+    (settings.output / 'rows').mkdir(exist_ok=True)
+    (settings.output / 'references').mkdir(exist_ok=True)
+    manifest_path = settings.output / 'manifest.json'
     if manifest_path.exists():
         manifest = json.loads(manifest_path.read_text())
         if manifest['metadata']['optics_fingerprint'] != metadata['optics_fingerprint']:
@@ -798,11 +935,11 @@ def _open_atlas(args: argparse.Namespace, bundle: dict, metadata: dict) -> "_Atl
         manifest = dict(schema='lighthit/track-ge2-disk-atlas/1', status='building', metadata=metadata,
                         omega_per_ns=omega.tolist(), front_ns_per_m=front_ns_per_m, rows=[], validation=[])
     return _AtlasBuild(
-        args=args, bundle=bundle, metadata=metadata, omega=omega, clock_ns_per_m=clock_ns_per_m,
+        settings=settings, bundle=bundle, metadata=metadata, omega=omega, clock_ns_per_m=clock_ns_per_m,
         radius_max_m=metadata['radius_window_m'][1], front_ns_per_m=front_ns_per_m,
         output_omega=np.linspace(0, omega[-1], VALIDATION.output_frequencies),
         time_edges_ns=np.arange(*VALIDATION.time_edges_ns), looks=np.array(VALIDATION.looks),
-        evaluator_optics=evaluator_optics, manifest_path=manifest_path, manifest=manifest, rows=rows,
+        evaluator_optics=evaluator_arguments(metadata), manifest_path=manifest_path, manifest=manifest, rows=rows,
         began=perf_counter(), cpu_began=process_time())
 
 
@@ -831,8 +968,8 @@ class _AtlasBuild:
 
     Attributes
     ----------
-    args : argparse.Namespace
-        Command line.
+    settings : AtlasBuildSettings
+        Method settings and the output directory.
     bundle : dict
         Entry of the pack on the full frequency axis.
     metadata : dict
@@ -863,7 +1000,7 @@ class _AtlasBuild:
     began, cpu_began : float
         ``perf_counter`` and ``process_time`` at the start of the build.
     """
-    args: argparse.Namespace
+    settings: AtlasBuildSettings
     bundle: dict
     metadata: dict
     omega: np.ndarray
@@ -881,7 +1018,7 @@ class _AtlasBuild:
     cpu_began: float
 
     def _point_response(self, rho: float, look: np.ndarray) -> Callable[[np.ndarray], np.ndarray]:
-        r"""The point response :math:`g(u, \omega)` of the cone at ``rho`` for the given looks."""
+        r"""The point response :math:`G(u, \omega)` of the cone at ``rho`` for the given looks."""
         return cone_point_evaluator(self.bundle, impact_m=float(rho), look=look,
                                     backend='fused-looks', **self.evaluator_optics)
 
@@ -901,12 +1038,12 @@ class _AtlasBuild:
         """Build the rows of the requested radii that are not present (step 2)."""
         # Compile before the rows are timed.
         self._point_response(VALIDATION.compile_rho_m, self.looks[:1])(np.array([0., 1.]))
-        pending = [float(rho) for rho in sorted(set(self.args.nodes)) if float(rho) not in self.rows]
-        if self.args.workers == 1:
+        pending = [float(rho) for rho in sorted(set(self.settings.nodes)) if float(rho) not in self.rows]
+        if self.settings.workers == 1:
             for rho in pending:
                 self._build(rho)
         elif pending:
-            with ThreadPoolExecutor(max_workers=min(self.args.workers, len(pending))) as pool:
+            with ThreadPoolExecutor(max_workers=min(self.settings.workers, len(pending))) as pool:
                 futures = {pool.submit(self._compute, rho): rho for rho in pending}
                 for future in as_completed(futures):
                     self._save_row(futures[future], future.result())
@@ -929,7 +1066,7 @@ class _AtlasBuild:
         wall = perf_counter()
         row = build_track_ge2_orientation_row(
             self._point_response(rho, orientation_basis_looks()), edges, self.omega,
-            order=self.args.order, clock_ns_per_m=self.clock_ns_per_m)
+            order=self.settings.order, clock_ns_per_m=self.clock_ns_per_m)
         normalization = row_normalization(row)
         row.integrated_coefficients /= normalization
         row.prefix /= normalization
@@ -950,11 +1087,11 @@ class _AtlasBuild:
         cpu = thread_time()
         wall = perf_counter()
         stem = f'rows/rho-{rho:.9f}'
-        savez(self.args.output / (stem + '.npz'), edges_m=row.edges_m,
+        savez(self.settings.output / (stem + '.npz'), edges_m=row.edges_m,
               integrated_coefficients=row.integrated_coefficients, prefix=row.prefix)
-        coefficients = row.integrated_coefficients.reshape(panels, self.args.order + 1, MONOMIALS, frequencies)
+        coefficients = row.integrated_coefficients.reshape(panels, self.settings.order + 1, MONOMIALS, frequencies)
         prefix = row.prefix.reshape(panels + 1, MONOMIALS, frequencies)
-        savez(self.args.output / (stem + '-charge.npz'), edges_m=row.edges_m,
+        savez(self.settings.output / (stem + '-charge.npz'), edges_m=row.edges_m,
               integrated_coefficients=coefficients[..., 0].real.copy(), prefix=prefix[..., 0].real.copy())
         full_bytes = row.integrated_coefficients.nbytes + row.prefix.nbytes
         item = dict(
@@ -962,9 +1099,9 @@ class _AtlasBuild:
             normalization=built.normalization,
             cpu_seconds=built.cpu_seconds + thread_time() - cpu,
             wall_seconds=built.wall_seconds + perf_counter() - wall, panels=panels,
-            full_bytes=full_bytes, charge_bytes=full_bytes // (2 * frequencies), order=self.args.order,
-            sha256=sha256_of_file(self.args.output / (stem + '.npz')),
-            charge_sha256=sha256_of_file(self.args.output / (stem + '-charge.npz')))
+            full_bytes=full_bytes, charge_bytes=full_bytes // (2 * frequencies), order=self.settings.order,
+            sha256=sha256_of_file(self.settings.output / (stem + '.npz')),
+            charge_sha256=sha256_of_file(self.settings.output / (stem + '-charge.npz')))
         self.rows[rho] = item
         self._save_manifest()
         report_line(json.dumps(dict(event='row', **item)))
@@ -990,7 +1127,7 @@ class _AtlasBuild:
         handed the stored values (and refuses other points). The result is
         saved and reused.
         """
-        path = self.args.output / f'references/rho-{rho:.9f}.npz'
+        path = self.settings.output / f'references/rho-{rho:.9f}.npz'
         if path.exists():
             return ReferenceSpectra.load(path)
         cpu = process_time()
@@ -1007,7 +1144,8 @@ class _AtlasBuild:
         spectra = []
         for look_values in values:
             def stored_values(u: np.ndarray) -> np.ndarray:
-                np.testing.assert_allclose(u, nodes_u, rtol=1e-12, atol=1e-12)
+                if not np.allclose(u, nodes_u, rtol=1e-12, atol=1e-12):
+                    raise ValueError('SegmentPrimitive.build asked for points other than the stored Gauss nodes')
                 return look_values
 
             row = SegmentPrimitive.build(stored_values, edges, self.omega, order=order,
@@ -1023,8 +1161,8 @@ class _AtlasBuild:
         r"""Compare the atlas with the reference at the held-out radius ``rho`` of an interval (step 3).
 
         For each look and piece: :func:`cut_errors` and :func:`cut_verdict`.
-        The verdicts of the interval hold on every look and piece (see
-        :class:`CutVerdict`).
+        The verdicts of the interval hold on every look and piece
+        (:func:`interval_check`).
         """
         reference = self._reference(rho)
         details = []
@@ -1039,24 +1177,21 @@ class _AtlasBuild:
                 errors = cut_errors(
                     atlas_spectrum=atlas_spectrum, reference_spectrum=reference_spectrum,
                     atlas_bins=self._to_bins(atlas_spectrum), reference_bins=self._to_bins(reference_spectrum),
-                    bright_charge_pe=self.args.bright_charge_pe)
+                    bright_charge_pe=self.settings.bright_charge_pe)
                 verdict = cut_verdict(
-                    errors, is_backward=j == BACKWARD_CUT, tolerance=self.args.tolerance,
-                    bright_charge_pe=self.args.bright_charge_pe, backward_absolute_pe=self.args.backward_absolute_pe)
+                    errors, is_backward=j == BACKWARD_CUT, tolerance=self.settings.tolerance,
+                    bright_charge_pe=self.settings.bright_charge_pe,
+                    backward_absolute_pe=self.settings.backward_absolute_pe)
                 verdicts.append(verdict)
-                whole_relative = errors.bins_l1_error_pe / max(abs(whole_bins).sum(), self.args.bright_charge_pe)
                 details.append(CutDetail(
                     orientation=i, cut=j, charge_pe=float(reference_spectrum[0].real),
                     charge_error_pe=errors.charge_error_pe, bins_l1_error_pe=errors.bins_l1_error_pe,
                     charge_scaled_error=errors.charge_scaled_error, bins_scaled_l1=errors.bins_scaled_l1,
-                    bins_l1_over_whole_track=whole_relative, passed=verdict.passed))
-        check = IntervalCheck(
-            impact_m=float(rho), passed=all(v.passed for v in verdicts),
-            front_passed=all(v.front_passed for v in verdicts), charge_passed=all(v.charge_passed for v in verdicts),
-            backward_passed=all(v.backward_passed for v in verdicts),
-            max_charge_scaled=max(detail.charge_scaled_error for detail in details),
-            max_bins_scaled=max(detail.bins_scaled_l1 for detail in details), details=details,
-            low_m=low_m, high_m=high_m)
+                    bins_l1_over_whole_track=bins_over_whole_track(
+                        bins_l1_error_pe=errors.bins_l1_error_pe, whole_bins=whole_bins,
+                        bright_charge_pe=self.settings.bright_charge_pe),
+                    passed=verdict.passed))
+        check = interval_check(details, verdicts, impact_m=float(rho), low_m=low_m, high_m=high_m)
         summary = {key: value for key, value in asdict(check).items() if key not in ('details', 'low_m', 'high_m')}
         report_line(json.dumps(summary))
         return check
@@ -1069,40 +1204,56 @@ class _AtlasBuild:
         charge verdict failed become new rows, up to ``--max-nodes`` rows in
         all, and the pass is repeated, at most ``--passes`` times.
         """
-        if self.args.build_only:
+        if self.settings.build_only:
             return
-        for iteration in range(self.args.passes):
-            nodes = np.array(sorted(self.rows))
-            atlas = DiskTrackGe2Atlas(self.args.output, require_complete=False, require_validated=False)
-            checks = [self._validate(float(np.sqrt(low_m * high_m)), atlas, low_m=float(low_m), high_m=float(high_m))
-                      for low_m, high_m in zip(nodes[:-1], nodes[1:])]
+        for iteration in range(self.settings.passes):
+            checks = self._check_intervals()
+            self._record_validation(checks, iteration=iteration)
             failed = [check.impact_m for check in checks if check.refine]
-            self.manifest['validation'] = [asdict(check) for check in checks]
-            self.manifest['validation_settings'] = dict(
-                tolerance=self.args.tolerance, bright_charge_pe=self.args.bright_charge_pe,
-                meaning=('errors relative to the reference on bright pieces; relative to bright_charge_pe '
-                         'on weak pieces, with the same tolerance'),
-                reference='direct quadrature over the source with the same RTE cache; generic cuts, three look directions',
-                iteration=iteration, backward_absolute_tolerance_pe=self.args.backward_absolute_pe,
-                unsupported_region='a piece wholly behind the OM, u_start <= 0, when backward_passed of the interval is false',
-                strict_results_retained=True, production_approved=False)
-            self._save_manifest()
-            if not failed or iteration + 1 >= self.args.passes:
+            last_pass = iteration + 1 >= self.settings.passes
+            if not failed or last_pass or not self._refine(failed):
                 break
-            allowance = max(0, self.args.max_nodes - len(self.rows))
-            if allowance == 0:
-                break
-            for rho in failed[:allowance]:
-                self._build(rho)
+
+    def _check_intervals(self) -> list[IntervalCheck]:
+        """The check at the geometric midpoint of every interval between neighbouring rows."""
+        nodes = np.array(sorted(self.rows))
+        atlas = DiskTrackGe2Atlas(self.settings.output, require_complete=False, require_validated=False)
+        return [self._validate(float(np.sqrt(low_m * high_m)), atlas, low_m=float(low_m), high_m=float(high_m))
+                for low_m, high_m in zip(nodes[:-1], nodes[1:])]
+
+    def _record_validation(self, checks: list[IntervalCheck], *, iteration: int) -> None:
+        """Write the checks of a pass and the settings they were made with into the manifest."""
+        self.manifest['validation'] = [asdict(check) for check in checks]
+        self.manifest['validation_settings'] = dict(
+            tolerance=self.settings.tolerance, bright_charge_pe=self.settings.bright_charge_pe,
+            meaning=('errors relative to the reference on bright pieces; relative to bright_charge_pe '
+                     'on weak pieces, with the same tolerance'),
+            reference='direct quadrature over the source with the same RTE cache; generic cuts, three look directions',
+            scope='midpoints of each radial interval, five pieces, three looks',
+            iteration=iteration, backward_absolute_tolerance_pe=self.settings.backward_absolute_pe,
+            unsupported_region='a piece wholly behind the OM, u_start <= 0, when backward_passed of the interval is false')
+        self._save_manifest()
+
+    def _refine(self, failed: list[float]) -> bool:
+        """Build the rows at the failed midpoints, as many as ``--max-nodes`` allows; False if none fits."""
+        allowance = max(0, self.settings.max_nodes - len(self.rows))
+        for rho in failed[:allowance]:
+            self._build(rho)
+        return allowance > 0
 
     # -- step 4: publish -----------------------------------------------------
 
     def finish(self) -> None:
-        """Record the checksums and the measured stationary size of every row and close the manifest (step 4)."""
+        """Record the checksums and the measured stationary size of every row and close the manifest (step 4).
+
+        The checksums are read again from the files on disk, so that rows kept
+        from an earlier build are verified against what is stored, not against
+        what the manifest of that build recorded.
+        """
         for item in self.rows.values():
             for file_key, hash_key in [('file', 'sha256'), ('charge_file', 'charge_sha256')]:
-                item[hash_key] = sha256_of_file(self.args.output / item[file_key])
-            with np.load(self.args.output / item['charge_file']) as charge:
+                item[hash_key] = sha256_of_file(self.settings.output / item[file_key])
+            with np.load(self.settings.output / item['charge_file']) as charge:
                 item['charge_bytes'] = charge['integrated_coefficients'].real.nbytes + charge['prefix'].real.nbytes
         self.manifest['status'] = 'complete'
         self._save_manifest()
@@ -1114,15 +1265,15 @@ class _AtlasBuild:
         report = dict(
             rows=len(self.rows), build_cpu_seconds=sum(row['cpu_seconds'] for row in rows),
             process_cpu_seconds=process_time() - self.cpu_began, wall_seconds=perf_counter() - self.began,
-            full_disk_bytes=sum((self.args.output / row['file']).stat().st_size for row in rows),
+            full_disk_bytes=sum((self.settings.output / row['file']).stat().st_size for row in rows),
             charge_preload_bytes=sum(row['charge_bytes'] for row in rows),
             largest3rows_ram_bytes=sum(sorted([row['full_bytes'] for row in rows], reverse=True)[:3]),
             passed_intervals=sum(check['passed'] for check in validation),
-            front_passed_intervals=sum(check.get('front_passed', check['passed']) for check in validation),
-            charge_passed_intervals=sum(check.get('charge_passed', check['passed']) for check in validation),
-            backward_passed_intervals=sum(check.get('backward_passed', check['passed']) for check in validation),
+            front_passed_intervals=sum(check['front_passed'] for check in validation),
+            charge_passed_intervals=sum(check['charge_passed'] for check in validation),
+            backward_passed_intervals=sum(check['backward_passed'] for check in validation),
             total_intervals=len(validation), optics_fingerprint=self.metadata['optics_fingerprint'])
-        (self.args.output / 'report.json').write_text(json.dumps(report, indent=2))
+        (self.settings.output / 'report.json').write_text(json.dumps(report, indent=2))
         report_line(json.dumps(report, indent=2))
 
 
