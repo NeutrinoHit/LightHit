@@ -329,6 +329,31 @@ def test_greedy_skip_zero_predicted_charge_is_omitted_first_at_no_cost():
     assert omitted[0] == 0.
 
 
+def test_greedy_skip_docstring_example_and_numpy_reference():
+    predicted = np.array([[1.], [2.]])
+    candidate = np.ones((2, 1), bool)
+    cost = np.array([10., 10.])
+    skip, omitted = joint_muon._greedy_skip(predicted, candidate, cost, np.array([3.5]), 1.)
+    np.testing.assert_array_equal(skip[:, 0], [True, True])
+    assert omitted[0] == 3.
+    skip, omitted = joint_muon._greedy_skip(predicted, candidate, cost, np.array([2.5]), 1.)
+    np.testing.assert_array_equal(skip[:, 0], [True, False])
+    assert omitted[0] == 1.
+
+
+def test_require_zero_frequency_refuses_a_grid_not_starting_at_zero():
+    from types import SimpleNamespace
+    bad = SimpleNamespace(config=SimpleNamespace(omega_per_ns=np.array([.1, .2])))
+    with pytest.raises(ValueError, match='omega_per_ns'):
+        joint_muon._require_zero_frequency(bad)
+
+
+def test_require_direction_moments_refuses_a_preview_without_them():
+    from types import SimpleNamespace
+    with pytest.raises(ValueError, match='arrival-direction moments'):
+        joint_muon._require_direction_moments(SimpleNamespace())
+
+
 def test_cpu_timer_adds_to_the_key():
     row = {'t': 1.}
     with joint_muon._cpu_timer(row, 't'):
