@@ -47,3 +47,16 @@ def test_orientation_charge_transverse_dipole_follows_the_x_component():
     FigureCanvasAgg(figure).draw()
     mesh = figure.axes[0].collections[0].get_array().reshape(len(axis), len(axis))
     np.testing.assert_allclose(mesh[len(axis)//2, :], 1. + axis/2.)
+
+
+def test_charge_on_looks_reproduces_linear_function():
+    # b_kl of Q = x: coefficients -1, -1/3, 1/3, 1 along k, constant along l.
+    coefficients = np.repeat(np.array([-1., -1/3, 1/3, 1.]), 4)
+    axis = np.linspace(-1., 1., 5)
+    charge = table_builders.charge_on_looks(coefficients, axis)
+    np.testing.assert_allclose(charge, np.repeat(axis[:, None], 5, axis=1), atol=1e-14)
+
+
+def test_bernstein_basis_sums_to_one():
+    basis = table_builders.bernstein_basis(np.linspace(0., 1., 7), degree=3)
+    np.testing.assert_allclose(basis.sum(axis=1), 1.)
