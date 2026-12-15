@@ -10,9 +10,11 @@ from lighthit.ge2_kernel_store import example_ge2_kernel
 from lighthit.hybrid_orders import source_pieces
 from lighthit.shower_basis import ShowerBasis
 from lighthit.spectral_bands import BandApplication, FusionCounts
-from lighthit.spectral_hybrid import (ORDER_GE2, SELECTION_SLACK_M, PieceKey, PointSetKey, Stopwatch,
-                                      emitting_elements, full_point_selection, pair_screen_bin_bound,
-                                      pair_tolerance_pe, point_photons, run_is_closed,
+from lighthit.spectral_hybrid import (FUSED_BANDS, FUSED_BANDS_AXIAL, N_ORDERS, ORDER_0, ORDER_1,
+                                      ORDER_GE2, SELECTION_SLACK_M, PieceKey, PointSetKey, Stopwatch,
+                                      charge_by_order, check_points_match, emitting_elements,
+                                      full_point_selection, fused_band_limit, pair_screen_bin_bound,
+                                      pair_tolerance_pe, point_photons, readout_bins, run_is_closed,
                                       spectrum_with_charge, threshold_is_ambiguous,
                                       zero_frequency_pass)
 from lighthit.sources import CherenkovTrack
@@ -140,3 +142,44 @@ def test_the_charge_of_the_zero_frequency_pass_scales_with_the_area_of_the_om():
         return zero.charge_pe[0]
 
     assert charge(0.30) == pytest.approx(2. * charge(0.15), rel=1e-12)
+
+
+def test_the_charge_by_order_puts_the_prompt_orders_before_the_basis_order():
+    charge = charge_by_order(np.array([0.5, 0.25]), np.array([[0.1, 0.2], [0.3, 0.4]]))
+    assert charge.shape == (2, N_ORDERS)
+    np.testing.assert_array_equal(charge[:, ORDER_0], [0.1, 0.3])
+    np.testing.assert_array_equal(charge[:, ORDER_1], [0.2, 0.4])
+    np.testing.assert_array_equal(charge[:, ORDER_GE2], [0.5, 0.25])
+
+
+def test_an_axial_piece_fuses_more_bands_than_a_piece_with_azimuthal_harmonics():
+    axial = SimpleNamespace(azimuthal_degree=0)
+    harmonic = SimpleNamespace(azimuthal_degree=2)
+    assert fused_band_limit(axial) == FUSED_BANDS_AXIAL
+    assert fused_band_limit(harmonic) == FUSED_BANDS
+
+
+def test_points_that_differ_from_the_charge_pass_are_refused():
+    zero_points = np.array([[0., 0., 0.], [1., 0., 0.], [2., 0., 0.]])
+    selected = np.array([True, False, True])
+    same = SimpleNamespace(points_m=lambda: zero_points[selected])
+    check_points_match(same, zero_points=zero_points, selected_points=selected)
+    shifted = SimpleNamespace(points_m=lambda: zero_points[selected] + 1e-9)
+    with pytest.raises(ValueError, match="differ between zero and full"):
+        check_points_match(shifted, zero_points=zero_points, selected_points=selected)
+
+
+def test_the_readout_bound_is_the_pair_screen_bound_and_zero_without_a_tolerance():
+    omega = np.linspace(0., 1.2, 9)
+    edges = np.array([0., 10., 20.])
+    prompt = SimpleNamespace(computed=np.ones(1, bool), bins_orders_pe=np.zeros((1, 2, 2)))
+    origins = SimpleNamespace(time_origin_ns=np.zeros(1))
+    common = dict(prompt=prompt, spectrum_pe=np.zeros((9, 1), complex), charge=np.zeros((1, 3)),
+                  active=np.zeros(1, bool), omega_per_ns=omega, output_omega_per_ns=omega,
+                  origins=origins, relative_time_edges_ns=edges)
+    screened = readout_bins(**common, tolerance_pe=1e-3)
+    np.testing.assert_array_equal(
+        screened.bin_error_bound_pe,
+        pair_screen_bin_bound(omega, omega, relative_time_edges_ns=edges, tolerance_pe=1e-3))
+    assert screened.components_pe.shape == (1, 2, N_ORDERS)
+    np.testing.assert_array_equal(readout_bins(**common, tolerance_pe=0.).bin_error_bound_pe, 0.)
