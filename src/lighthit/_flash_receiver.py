@@ -20,6 +20,7 @@ Symbol                    Name                      Meaning and unit
                           effective_area_m2         effective area (m²)
 :math:`\mu_t, v`          extinction_per_m,         extinction (m⁻¹) and speed (m/ns)
                           speed_m_per_ns
+:math:`c_0`               C_VACUUM_M_PER_NS         speed of light in vacuum, m/ns
 :math:`\mu_a, n_g`        absorption_per_m,         absorption (m⁻¹) and group index
                           group_index
 :math:`\omega`            omega_per_ns              angular frequency, rad/ns
@@ -33,7 +34,9 @@ Symbol                    Name                      Meaning and unit
                                                     cosine, dimensionless
 :math:`\alpha_\lambda`    alpha                     Legendre coefficients of :math:`a`
 :math:`t_{0\lambda0,o}`   coefficients_at           first-entry table entries of order
-                                                    :math:`o`
+                                                    :math:`o`, source channel
+                                                    :math:`\ell=0`, azimuthal order
+                                                    :math:`m=0`
 :math:`t_e`               source.time_ns            emission time, ns
 ========================  ========================  ===================================
 
@@ -62,8 +65,9 @@ Method
    leading mean path shortening is :math:`2R/3`: the entry depth
    :math:`\sqrt{R^2-b^2}` is averaged with projected disk weight
    :math:`2b\,db/R^2`.
-3. At each band, give each direct ray its arrival time
-   :math:`t_e+s/v`. For orders 1 and ≥2, use the first-entry directional
+3. At each band, form the three spectra. The direct rays get their
+   arrival time :math:`t_e+s/v` and the phase :math:`e^{i\omega(t_e+s/v)}`. For
+   orders 1 and ≥2, use the first-entry directional
    table (:class:`lighthit.directional.DirectionalCache` built with a
    ``receiver_surface``). Only the :math:`\ell=0` source channel of a
    point flash is populated, so for either scattered order :math:`o`,
@@ -73,9 +77,13 @@ Method
        {4\pi}\, t_{0\lambda 0,o}(d,\omega) P_\lambda(c),
 
    and the scattered charge spectrum of one band is
-   :math:`q_o=N\eta A\,G_o`.
-4. Sum over bands. Bin direct rays by their entry times and Fourier-invert
-   the two scattered spectra in time relative to the fastest centre flight.
+   :math:`q_o=N\eta A\,G_o`. The bands are summed. The table spectra
+   :math:`G_o` depend on :math:`d` only; they carry no phase of :math:`t_e`.
+4. Check the coverage (paragraph "Coverage" below).
+5. Read out in time relative to the origin :math:`t_e+d\,n_{g,\min}/c_0`, the
+   fastest centre flight: bin the direct rays by their entry times and
+   Fourier-invert the two scattered spectra after the factor
+   :math:`e^{-i\omega(t_e+d\,n_{g,\min}/c_0)}`.
 
 The default node counts are the doubled rules (12 → 24 polar, 8 → 16
 azimuthal) tested by ``PYTHONPATH=src python scripts/measure_flash_quadrature.py``.
@@ -97,9 +105,9 @@ absorption-only estimate
 satisfies ``OUTSIDE_RANGE_SAFETY`` :math:`\times E \ge` threshold. :math:`E` is
 the flux of a medium without scattering at the nearest point of the sphere;
 the factor 10 is a hand-chosen margin (see ``docs/computation.md``), not a
-measured bound.
+measured bound or a derived one.
 
-With a single frequency node only the charge exists: the two scattered
+Single frequency node. With a single frequency node only the charge exists: the two scattered
 orders are not Fourier-inverted and their time bins stay zero. The charge is
 the :math:`\omega=0` entry, the first of ``omega_per_ns``.
 """
@@ -133,7 +141,14 @@ OUTSIDE_RANGE_SAFETY = 10
 
 @dataclass(frozen=True)
 class DirectNodes:
-    """First-entry paths (m) and weighted solid angles, both (OM, polar node)."""
+    r"""Direct-flux nodes of the cap, both arrays (D, polar node).
+
+    ``paths_m`` is the first-entry path :math:`s`, m. ``weights`` is the fraction
+    of isotropic photons through each polar ring, weighted by the acceptance
+    :math:`a`:
+    :math:`\frac{1}{4\pi}(R/d)^2 w_\psi\sin\psi\cos\psi/\cos\theta
+    \int_0^{2\pi} a\,d\phi`, with :math:`w_\psi` the Gauss weight.
+    """
     paths_m: np.ndarray
     weights: np.ndarray
 
@@ -154,15 +169,12 @@ class _FlashGeometry:
         :math:`A/(\\pi R^2)`, the entry weight per photon entering the sphere, dimensionless.
     radius_m : float
         Sphere radius :math:`R`, m.
-    receiver_contract : dict
-        The receiver description of the kernel, copied into the metadata.
     """
     distance_m: np.ndarray
     head_on_cosine: np.ndarray
     inside_table: np.ndarray
     entry_weight: np.ndarray
     radius_m: float
-    receiver_contract: dict
 
 
 @dataclass(frozen=True)
@@ -224,6 +236,15 @@ def direct_nodes(distance_m: ArrayLike, head_on_cosine: ArrayLike, radius_m: Arr
     ...                      acceptance=np.ones_like)
     >>> round(float(nodes.weights.sum()), 4)
     0.067
+
+    As :math:`R\to0` with :math:`a=1` the weights sum to
+    :math:`\pi R^2/(4\pi d^2)`; for :math:`R=0.01` m and :math:`d=10` m this is
+    :math:`2.5\times10^{-7}`:
+
+    >>> small = direct_nodes(distance_m=10.0, head_on_cosine=1.0, radius_m=0.01,
+    ...                      acceptance=np.ones_like)
+    >>> round(float(small.weights.sum()) / 2.5e-7, 5)
+    1.0
     """
     d = np.atleast_1d(np.asarray(distance_m, float))
     c = np.clip(np.atleast_1d(np.asarray(head_on_cosine, float)), -1.0, 1.0)
@@ -247,24 +268,29 @@ def direct_nodes(distance_m: ArrayLike, head_on_cosine: ArrayLike, radius_m: Arr
     return DirectNodes(paths_m=paths_m, weights=polar_weight * angular)
 
 
-def _azimuth_integral(c, sin_theta, cos_theta, *, acceptance, azimuth_nodes):
-    """Integrate acceptance around each ring of the cap."""
+def _azimuth_integral(cosine, sin_theta, cos_theta, *, acceptance, azimuth_nodes):
+    r"""Acceptance integral around each ring of the cap.
+
+    Returns :math:`\int_0^{2\pi} a(c\cos\theta+\sqrt{1-c^2}\sin\theta\cos\phi)\,d\phi`
+    by the periodic trapezoid with ``azimuth_nodes`` points, shape (D, polar node).
+    """
     phi = 2 * np.pi * np.arange(int(azimuth_nodes)) / int(azimuth_nodes)
     phi_weight = 2 * np.pi / int(azimuth_nodes)
-    perpendicular = np.sqrt((1 - c) * (1 + c))
-    argument = (c[:, None, None] * cos_theta[:, :, None]
-                + perpendicular[:, None, None] * sin_theta[:, :, None] * np.cos(phi)[None, None, :])
-    values = np.asarray(acceptance(np.clip(argument, -1.0, 1.0).ravel()), float)
-    if values.shape != argument.ravel().shape or not np.isfinite(values).all():
+    sin_om_angle = np.sqrt((1 - cosine) * (1 + cosine))
+    cos_to_om_axis = (cosine[:, None, None] * cos_theta[:, :, None]
+                      + sin_om_angle[:, None, None] * sin_theta[:, :, None]
+                      * np.cos(phi)[None, None, :])
+    values = np.asarray(acceptance(np.clip(cos_to_om_axis, -1.0, 1.0).ravel()), float)
+    if values.shape != cos_to_om_axis.ravel().shape or not np.isfinite(values).all():
         raise ValueError("acceptance must map cosines to finite values")
-    return values.reshape(argument.shape).sum(axis=2) * phi_weight
+    return values.reshape(cos_to_om_axis.shape).sum(axis=2) * phi_weight
 
 
 def first_entry_contraction(table: DirectionalCache, distance_m: ArrayLike,
                             head_on_cosine: ArrayLike, alpha: ArrayLike) -> np.ndarray:
     r"""Orders 1 and ≥2 of a unit isotropic flash from the first-entry table.
 
-    Only :math:`\ell=0, \mu=0` coefficients enter the sum of step 3, so any
+    Only :math:`\ell=0, m=0` coefficients enter the sum of step 3, so any
     source degree serves.
 
     Parameters
@@ -285,12 +311,19 @@ def first_entry_contraction(table: DirectionalCache, distance_m: ArrayLike,
 
     Example
     -------
+    A table of one pair :math:`(\lambda,m)=(0,0)` at one frequency and one
+    :math:`D`, with first-order entry :math:`t=2` and second-order entry
+    :math:`t=3`. For a unit acceptance :math:`a=1` the only coefficient is
+    :math:`\alpha_0=4\pi` (since :math:`\int a\,d\Omega=4\pi`), so
+    :math:`G_o=t_o\,\alpha_0/(4\pi)=t_o`:
+
     >>> from types import SimpleNamespace
     >>> pairs = SimpleNamespace(acceptance_degree=0, pair_lambda=[0], pair_mu=[0])
-    >>> table = SimpleNamespace(table=pairs, coefficients_at=lambda r: np.ones((1, 1, 1, 1, 2)))
+    >>> coefficients = np.array([2.0, 3.0]).reshape(1, 1, 1, 1, 2)
+    >>> table = SimpleNamespace(table=pairs, coefficients_at=lambda r: coefficients)
     >>> first_entry_contraction(table=table, distance_m=[2.0], head_on_cosine=[1.0],
     ...                         alpha=[4 * np.pi]).real
-    array([[[1., 1.]]])
+    array([[[2., 3.]]])
     """
     distance = np.atleast_1d(np.asarray(distance_m, float))
     c = np.atleast_1d(np.asarray(head_on_cosine, float))
@@ -298,14 +331,16 @@ def first_entry_contraction(table: DirectionalCache, distance_m: ArrayLike,
     pairs = table.table
     if len(alpha) < pairs.acceptance_degree + 1:
         raise ValueError("alpha must cover the acceptance degree of the table")
-    coefficients = table.coefficients_at(distance)[:, :, 0]
-    spectrum = np.zeros((coefficients.shape[0], len(distance), 2), complex)
+    # coefficients_at(d) has axes (frequency, D, source channel, (lambda, mu) pair,
+    # order 1/>=2); keep the source channel l = 0 of a point flash.
+    source_l0_coefficients = table.coefficients_at(distance)[:, :, 0]
+    spectrum = np.zeros((source_l0_coefficients.shape[0], len(distance), 2), complex)
     for j, (degree, azimuthal_order) in enumerate(zip(pairs.pair_lambda, pairs.pair_mu)):
         if azimuthal_order:
             continue
         legendre_factor = (alpha[degree] * np.sqrt(2 * degree + 1)
                            * eval_legendre(degree, c) / (4 * np.pi))
-        spectrum += coefficients[:, :, j, :] * legendre_factor[None, :, None]
+        spectrum += source_l0_coefficients[:, :, j, :] * legendre_factor[None, :, None]
     return spectrum
 
 
@@ -327,10 +362,13 @@ def transport_flash_first_entry(kernel: TransportKernel, source: IsotropicFlash,
     TransportResponse
         Wavelength-folded spectra, charge and bins of orders 0, 1 and ≥2. With
         a single frequency node the bins of orders 1 and ≥2 stay zero (module
-        docstring, "Coverage"). The charge is the :math:`\\omega=0` spectrum.
+        docstring, "Single frequency node"). The charge is the :math:`\\omega=0`
+        spectrum.
 
     Raises
     ------
+    TypeError
+        If ``source`` is not an :class:`IsotropicFlash`.
     ValueError
         If the flash lies inside an OM sphere, or if an OM beyond the table
         has a coverage estimate above threshold.
@@ -339,7 +377,8 @@ def transport_flash_first_entry(kernel: TransportKernel, source: IsotropicFlash,
     -------
     >>> from lighthit.direct_ring import example_kernel
     >>> kernel = example_kernel([[3.0, 0.0, 0.0]])
-    >>> flash = IsotropicFlash.monochromatic([3.0, 0.0, 0.0], 1.0, 450.0)
+    >>> flash = IsotropicFlash.monochromatic(position_m=[3.0, 0.0, 0.0], photons=1.0,
+    ...                                      wavelength_nm=450.0)
     >>> transport_flash_first_entry(kernel, flash, method="isotropic")
     Traceback (most recent call last):
     ...
@@ -349,35 +388,37 @@ def transport_flash_first_entry(kernel: TransportKernel, source: IsotropicFlash,
         raise TypeError("isotropic method requires IsotropicFlash")
     began = perf_counter()
 
-    # 1. Sphere geometry, receiver directions and radial domain.
-    geometry = _flash_geometry(kernel, source)
-    # 2. Direct entry paths and solid-angle weights.
+    # 1. Sphere geometry: distances, head-on cosines, radial domain.
+    contract = kernel.receiver_contract()
+    geometry = _flash_geometry(kernel, source, receiver_contract=contract)
+    # 2. Direct cap integral: entry paths and weights.
     nodes = direct_nodes(distance_m=geometry.distance_m, head_on_cosine=geometry.head_on_cosine,
                          radius_m=geometry.radius_m,
                          acceptance=kernel.detector.angular_acceptance)
-    # 3. Band-dependent direct and scattered spectra, then the coverage check.
+    # 3. Band spectra: direct clock, scattered contraction, band sum.
     bands = kernel.flash_nodes(source)
     acceptance = kernel.acceptance()
     signals = _flash_spectra(kernel=kernel, source=source, bands=bands, geometry=geometry,
                              nodes=nodes, alpha=acceptance["alpha"])
+    # 4. Coverage check of the OMs outside the table.
     _check_table_coverage(kernel, geometry, signals.outside_estimate_pe)
-    # 4. Read out the band sum and report the collision orders separately.
+    # 5. Read out the band sum and report the collision orders separately.
     origins = _flash_origins(kernel=kernel, source=source, bands=bands, geometry=geometry)
     orders = _inverted_orders(kernel)
     components = _flash_bins(kernel=kernel, signals=signals, origins=origins, orders=orders)
     charge = signals.spectrum_pe[0].real
     active = _active_oms(kernel, geometry, charge)
     metadata = _flash_metadata(kernel=kernel, geometry=geometry, bands=bands,
-                               degree=acceptance["degree"], orders=orders, began=began)
+                               receiver_contract=contract, degree=acceptance["degree"],
+                               orders=orders, began=began)
     return kernel.response(spectrum=signals.spectrum_pe, components=components, charge=charge,
                            origins=origins, active=active, method=method, metadata=metadata)
 
 
-def _flash_geometry(kernel, source) -> _FlashGeometry:
+def _flash_geometry(kernel, source, *, receiver_contract: dict) -> _FlashGeometry:
     """Centre distances and direction cosines, with the sphere's area conversion."""
     detector = kernel.detector
-    contract = kernel.receiver_contract()
-    radius_m = float(contract["radius_m"])
+    radius_m = float(receiver_contract["radius_m"])
     distance_m = np.linalg.norm(detector.positions_m - source.position_m[None, :], axis=1)
     if np.any(distance_m <= radius_m):
         raise ValueError("isotropic point source lies inside an OM sphere")
@@ -388,7 +429,7 @@ def _flash_geometry(kernel, source) -> _FlashGeometry:
     entry = np.broadcast_to(np.asarray(detector.effective_area_m2, float),
                             distance_m.shape) / (np.pi * radius_m * radius_m)
     return _FlashGeometry(distance_m=distance_m, head_on_cosine=cosines, inside_table=inside,
-                          entry_weight=entry, radius_m=radius_m, receiver_contract=contract)
+                          entry_weight=entry, radius_m=radius_m)
 
 
 def _flash_spectra(*, kernel, source, bands: FlashBands, geometry: _FlashGeometry,
@@ -396,7 +437,6 @@ def _flash_spectra(*, kernel, source, bands: FlashBands, geometry: _FlashGeometr
     """Sum the band spectra in quadrature order and keep direct arrivals for binning."""
     detector = kernel.detector
     omega = kernel.config.omega_per_ns
-    inside = geometry.inside_table
     spectrum = np.zeros((len(omega), len(detector), 3), complex)
     direct_arrivals = []
     outside_estimate_pe = np.zeros(len(detector))
@@ -406,26 +446,44 @@ def _flash_spectra(*, kernel, source, bands: FlashBands, geometry: _FlashGeometr
         efficiency = float(detector.spectral_weight(float(wavelength)))
         photons_eta_area_m2 = photons * detector.effective_area_m2 * efficiency
 
-        # Scattered light: q_o = N eta A G_o, with G_o the table contraction.
-        if np.any(inside):
-            scattered_per_m2 = first_entry_contraction(
-                table=table, distance_m=geometry.distance_m[inside],
-                head_on_cosine=geometry.head_on_cosine[inside], alpha=alpha)
-            spectrum[:, inside, 1:] += (scattered_per_m2
-                                        * photons_eta_area_m2[inside][None, :, None])
-
-        # Direct light: q_0,node = N eta A/(pi R^2) w_node exp(-mu_t s_node), with
-        # the Fourier phase exp(i omega t_node) of its arrival time.
-        survival = np.exp(-medium.extinction_per_m * nodes.paths_m)
-        node_charge = photons * efficiency * geometry.entry_weight[:, None] * nodes.weights * survival
-        arrival = source.time_ns + nodes.paths_m / medium.speed_m_per_ns
-        spectrum[:, :, 0] += np.einsum("dq,wdq->wd", node_charge,
-                                       np.exp(1j * omega[:, None, None] * arrival[None]))
-        direct_arrivals.append(_DirectArrivals(charge_pe=node_charge, time_ns=arrival))
+        if np.any(geometry.inside_table):
+            spectrum[:, geometry.inside_table, 1:] += _scattered_band_spectrum(
+                table, geometry, alpha=alpha, photons_eta_area_m2=photons_eta_area_m2)
+        arrivals = _direct_band_arrivals(medium, geometry, nodes, photons=photons,
+                                         efficiency=efficiency, time_ns=source.time_ns)
+        spectrum[:, :, 0] += np.einsum("dq,wdq->wd", arrivals.charge_pe,
+                                       np.exp(1j * omega[:, None, None] * arrivals.time_ns[None]))
+        direct_arrivals.append(arrivals)
         outside_estimate_pe += _absorption_estimate(
             detector, geometry, medium.absorption_per_m, photons_eta_area_m2=photons_eta_area_m2)
     return _FlashSpectra(spectrum_pe=spectrum, direct_arrivals=direct_arrivals,
                          outside_estimate_pe=outside_estimate_pe)
+
+
+def _scattered_band_spectrum(table: DirectionalCache, geometry: _FlashGeometry, *, alpha,
+                             photons_eta_area_m2) -> np.ndarray:
+    r"""Orders 1 and ≥2 of one band for the OMs inside the table, (frequency, D_inside, 2).
+
+    :math:`q_o = N\eta A\,G_o(d,\omega)` with :math:`G_o` the table contraction.
+    """
+    inside = geometry.inside_table
+    scattered_per_m2 = first_entry_contraction(
+        table=table, distance_m=geometry.distance_m[inside],
+        head_on_cosine=geometry.head_on_cosine[inside], alpha=alpha)
+    return scattered_per_m2 * photons_eta_area_m2[inside][None, :, None]
+
+
+def _direct_band_arrivals(medium, geometry: _FlashGeometry, nodes: DirectNodes, *, photons,
+                          efficiency: float, time_ns: float) -> _DirectArrivals:
+    r"""Order 0 of one band: node charges and arrival times, both (D, polar node).
+
+    :math:`q_{0,\rm node} = N\eta\,\frac{A}{\pi R^2}\,w_{\rm node}
+    e^{-\mu_t s_{\rm node}}` and :math:`t_{\rm node} = t_e + s_{\rm node}/v`.
+    """
+    survival = np.exp(-medium.extinction_per_m * nodes.paths_m)
+    node_charge = photons * efficiency * geometry.entry_weight[:, None] * nodes.weights * survival
+    arrival = time_ns + nodes.paths_m / medium.speed_m_per_ns
+    return _DirectArrivals(charge_pe=node_charge, time_ns=arrival)
 
 
 def _absorption_estimate(detector, geometry: _FlashGeometry, absorption_per_m, *,
@@ -459,7 +517,7 @@ def _check_table_coverage(kernel, geometry: _FlashGeometry, estimate_pe) -> None
 
 
 def _flash_origins(*, kernel, source, bands, geometry: _FlashGeometry) -> np.ndarray:
-    """Time origin per OM: :math:`t_e + d\\,n_{g,\\min}/c`, the fastest centre flight."""
+    """Time origin per OM: :math:`t_e + d\\,n_{g,\\min}/c_0`, the fastest centre flight."""
     group_index_min = min(kernel.medium.band(float(wavelength_nm)).group_index
                           for wavelength_nm in bands.wavelength_nm)
     return source.time_ns + geometry.distance_m / (C_VACUUM_M_PER_NS / group_index_min)
@@ -475,7 +533,8 @@ def _inverted_orders(kernel) -> tuple[int, ...]:
 
 
 def _active_oms(kernel, geometry: _FlashGeometry, charge_pe) -> np.ndarray:
-    """OMs inside the table whose total charge reaches the threshold (all, if it is 0)."""
+    """OMs inside the table whose total charge reaches the threshold (every OM inside the
+    table when the threshold is 0)."""
     threshold = kernel.config.threshold_pe
     if threshold == 0:
         return geometry.inside_table
@@ -501,16 +560,16 @@ def _flash_bins(*, kernel, signals, origins, orders):
     return components
 
 
-def _flash_metadata(*, kernel, geometry, bands, degree, orders, began):
+def _flash_metadata(*, kernel, geometry, bands, receiver_contract, degree, orders, began):
     """Describe the receiver, approximations and readout in the response."""
     return {"elapsed_seconds": perf_counter() - began,
             "wavelength_nm": np.asarray(bands.wavelength_nm).tolist(),
             "scattered_receiver": "first-entry",
-            "receiver_contract": geometry.receiver_contract,
+            "receiver_contract": receiver_contract,
             "orders_receiver": {"0": "first-entry", "1": "first-entry", ">=2": "first-entry"},
             "detector_angular_model": "exact l=0 contraction of the first-entry directional table",
             "order0": "direct flux into the glass sphere, entry-path extinction and clock",
-            "first_order": "finite-L first-entry table spectrum and Fourier bins",
+            "first_order": "first-entry table spectrum truncated at the harmonic degree of the table, read out by Fourier bins",
             "fourier_inverted_orders": list(orders),
             "acceptance_degree": int(degree),
             "radial_range_m": list(kernel.config.radial_range_m),
