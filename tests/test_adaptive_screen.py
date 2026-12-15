@@ -1,5 +1,6 @@
 from types import SimpleNamespace
 import numpy as np
+import pytest
 from lighthit.muon.adaptive_screen import adaptive_candidates, AdaptiveScreenConfig
 
 
@@ -81,7 +82,7 @@ def test_a_preview_ratio_beyond_the_maximum_margin_forces_every_om():
 def test_a_vanishing_preview_below_blind_fraction_and_one_far_below_the_margin_bound_agree():
     from lighthit.muon.adaptive_screen import BLIND_FRACTION, round_feedback
     options=dict(solved_pe=np.array([[0,.05,0]]),total=np.array([.05]),score=np.array([0.]),
-                 order0_pe=np.zeros(1),clusters=np.zeros(1,int),threshold=.1,margin=2.,
+                 direct_and_known_pe=np.zeros(1),clusters=np.zeros(1,int),threshold=.1,margin=2.,
                  config=AdaptiveScreenConfig())
     first=round_feedback(np.array([0]),scattered=np.array([.1*BLIND_FRACTION/10]),**options)
     second=round_feedback(np.array([0]),scattered=np.array([.1/1024/2]),**options)
@@ -105,7 +106,7 @@ def test_invalid_screen_parameters_are_refused():
 def scores_of(order0, scattered, forced=None):
     from lighthit.muon.adaptive_screen import PreviewScores
     n = len(order0)
-    return PreviewScores(charge=np.zeros((n, 3)), order0_pe=np.array(order0, float),
+    return PreviewScores(charge_pe=np.zeros((n, 3)), direct_and_known_pe=np.array(order0, float),
                          scattered=np.array(scattered, float), known=np.zeros(n),
                          forced=np.zeros(n, bool) if forced is None else np.array(forced, bool))
 
@@ -130,7 +131,7 @@ def test_wanted_oms_never_returns_a_solved_om_and_marks_the_last_round_fallback(
 def test_surprise_reopens_its_cluster_only():
     from lighthit.muon.adaptive_screen import round_feedback
     feedback = round_feedback(np.array([0]), solved_pe=np.array([[.02, 0., 0.]]), total=np.array([.02]),
-                              score=np.array([0.]), order0_pe=np.zeros(1), scattered=np.zeros(1),
+                              score=np.array([0.]), direct_and_known_pe=np.zeros(1), scattered=np.zeros(1),
                               clusters=np.array([3]), threshold=.01, margin=2.,
                               config=AdaptiveScreenConfig())
     assert feedback.surprises.tolist() == [0] and feedback.reopened_clusters.tolist() == [3]
@@ -142,7 +143,7 @@ def test_informative_om_with_small_solved_scatter_enters_the_ratio_whatever_the_
     from lighthit.muon.adaptive_screen import FALLBACK_MARGIN, round_feedback
     threshold = .1
     feedback = round_feedback(np.array([0]), solved_pe=np.array([[0., 1e-4, 0.]]), total=np.array([.0125]),
-                              score=np.array([0.]), order0_pe=np.zeros(1),
+                              score=np.array([0.]), direct_and_known_pe=np.zeros(1),
                               scattered=np.array([2e-8*threshold]), clusters=np.zeros(1, int),
                               threshold=threshold, margin=2., config=AdaptiveScreenConfig())
     assert feedback.fallback == FALLBACK_MARGIN
@@ -182,3 +183,37 @@ def test_audit_counts_solved_and_preview_only_oms():
     _, mask, meta = adaptive_candidates(p, d, .01, lambda ids: truth[ids])
     assert meta['solved_receivers'] == int(mask.sum()) and meta['preview_only_receivers'] == int((~mask).sum())
     assert meta['initial_score_candidates'] == 1 and meta['sentinel_oms'] == [0]
+
+
+def test_blind_fallback_still_grows_the_margin_over_the_oms_with_a_preview():
+    """FALLBACK_BLIND forces every OM and sets m' = max(m, s max F^s/P) over the OMs with a preview."""
+    from lighthit.muon.adaptive_screen import FALLBACK_BLIND, round_feedback
+    threshold = .1
+    feedback = round_feedback(np.array([0, 1]), solved_pe=np.array([[0., .05, 0.], [0., .02, 0.]]),
+                              total=np.array([.05, .02]), score=np.array([0., 0.]),
+                              direct_and_known_pe=np.zeros(2), scattered=np.array([0., .02]),
+                              clusters=np.zeros(2, int), threshold=threshold, margin=2.,
+                              config=AdaptiveScreenConfig())
+    assert feedback.fallback == FALLBACK_BLIND
+    assert feedback.margin == 2.  # s F^s/P = 1.5 * 1 < m = 2
+
+
+def test_blind_fallback_margin_above_current_is_taken():
+    from lighthit.muon.adaptive_screen import FALLBACK_BLIND, round_feedback
+    feedback = round_feedback(np.array([0, 1]), solved_pe=np.array([[0., .05, 0.], [0., .02, 0.]]),
+                              total=np.array([.05, .02]), score=np.array([0., 0.]),
+                              direct_and_known_pe=np.zeros(2), scattered=np.array([0., .01]),
+                              clusters=np.zeros(2, int), threshold=.1, margin=2.,
+                              config=AdaptiveScreenConfig())
+    assert feedback.fallback == FALLBACK_BLIND and feedback.margin == pytest.approx(3.)
+
+
+@pytest.mark.xfail(strict=True, reason="step 4 compares the solved charge alone with T; "
+                   "F_j = solved + known (step 3) would record this OM as recovered")
+def test_rejected_audit_counts_the_light_of_other_sources_like_step_3():
+    from lighthit.muon.adaptive_screen import PreviewScores, solve_rejected
+    scores = PreviewScores(charge_pe=np.zeros((2, 3)), direct_and_known_pe=np.array([0., .6]),
+                           scattered=np.zeros(2), known=np.array([0., .6]), forced=np.zeros(2, bool))
+    evaluated = np.array([True, False])
+    audit = solve_rejected(lambda ids: np.array([[0., .5, 0.]]), scores, evaluated, threshold=1.)
+    assert audit.recovered_active == [1]

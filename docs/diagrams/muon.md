@@ -317,8 +317,8 @@ classDiagram
     strings : np.ndarray
   }
   class PreviewScores {
-    charge : np.ndarray
-    order0_pe : np.ndarray
+    charge_pe : np.ndarray
+    direct_and_known_pe : np.ndarray
     scattered : np.ndarray
     known : np.ndarray
     forced : np.ndarray
