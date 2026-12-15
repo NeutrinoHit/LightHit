@@ -22,6 +22,18 @@ symbol                     name in the code                     unit
 =========================  ===================================  ==========
 :math:`\rho,\ r_j`         distance of the OM centre from the   m
                            line; the radius nodes ``radii_m``
+:math:`u`                  position of the emitter before     m
+                           the foot of the perpendicular from
+                           the OM, at :math:`(0, 0, -u)`
+                           (``u_low_m``, ``u_high_m``)
+:math:`\tau`               canonical time: the emitter at       ns
+                           :math:`u` emits at :math:`-u/v`
+                           (``tau_edges_ns``)
+:math:`\beta, v`           speed of the piece in units of c     1, m/ns
+                           (1 in the rows), emission clock
+                           speed (``speed_m_per_ns``)
+:math:`\hat e_\perp`       :math:`\hat e_z \times \hat e_\rho`,  1
+                           normal to the plane of track and OM
 :math:`x = u/\rho`         scaled source position               1
                            (``x_edges``)
 :math:`y = \tau/\rho`      scaled canonical time                ns/m
@@ -608,8 +620,11 @@ def prefix_difference(left: np.ndarray, right: np.ndarray, *, radius: int | np.n
     Example
     -------
     Prefixes of the constant monomial only, 0, 2, 3 at the edges (left) and
-    3, 1, 0 (right); the ends are the middles of the two cells, 1 and 2.5
-    in the left prefix, so :math:`L(x_2) - L(x_1) = 2.5 - 1 = 1.5`:
+    3, 1, 0 (right); the ends are the middles of the two cells. The left
+    prefixes at the ends are 1 and 2.5, the right ones 2 and 0.5. The right
+    ones cancel less (:math:`2 + 0.5 = 2.5 < 1 + 2.5 = 3.5`), so
+    :math:`q_j = R(x_1) - R(x_2) = 2 - 0.5 = 1.5`, equal to
+    :math:`L(x_2) - L(x_1)`:
 
     >>> left = np.zeros((1, 3, 10)); left[0, :, 0] = [0.0, 2.0, 3.0]
     >>> right = np.zeros((1, 3, 10)); right[0, :, 0] = [3.0, 1.0, 0.0]
@@ -685,7 +700,7 @@ def charge_at_radius(charge_left: np.ndarray, charge_right: np.ndarray, *, radiu
     return RadiusCharge(charge_pe=clipped, total_pe=total)
 
 
-def radius_mix(weight: float | np.ndarray, value_low: float | np.ndarray, total_low: float | np.ndarray,
+def radius_mix(*, weight: float | np.ndarray, value_low: float | np.ndarray, total_low: float | np.ndarray,
                value_high: float | np.ndarray, total_high: float | np.ndarray) -> RadiusMix:
     r"""Scale mixed geometrically and shape linearly between the radii :math:`r_j, r_{j+1}` (step 3).
 
@@ -693,8 +708,14 @@ def radius_mix(weight: float | np.ndarray, value_low: float | np.ndarray, total_
         A = \exp\big((1 - w)\ln a_j + w \ln a_{j+1}\big), \qquad
         S = (1 - w)\frac{q_j}{a_j} + w\frac{q_{j+1}}{a_{j+1}};
 
-    the value at :math:`\rho` is :math:`A S`. For :math:`a(\rho) \propto
-    \rho^{-p}` sampled at nodes in geometric progression :math:`A` is exact.
+    the value at :math:`\rho` is :math:`A S`. The weight :math:`w` is linear
+    in :math:`\rho`, so :math:`\ln A` is linear in :math:`\rho` and :math:`A`
+    is exact for :math:`a(\rho) \propto e^{-\rho/L}` (attenuation
+    dominated). For a power law :math:`\rho^{-p}` it is not exact, whatever
+    the node spacing: at :math:`r = 1, 2` and :math:`\rho = 1.5` it gives
+    :math:`2^{-p/2}` against :math:`1.5^{-p}`; it would be exact with the
+    weight taken in :math:`\ln\rho`. The error between the nodes is part of
+    the radial interpolation error measured in Why.
 
     Parameters
     ----------
@@ -714,7 +735,8 @@ def radius_mix(weight: float | np.ndarray, value_low: float | np.ndarray, total_
     In the middle (:math:`w = 1/2`), :math:`A = \sqrt{2 \cdot 8} = 4` and
     :math:`S = (1/2)(1/2) + (1/2)(4/8) = 1/2`:
 
-    >>> mix = radius_mix(0.5, 1.0, 2.0, 4.0, 8.0)
+    >>> mix = radius_mix(weight=0.5, value_low=1.0, total_low=2.0,
+    ...                  value_high=4.0, total_high=8.0)
     >>> float(mix.amplitude), float(mix.shape)
     (4.0, 0.5)
     """
@@ -857,7 +879,7 @@ class TrackFirstQueries:
                                        shift_ns=shift_ns, coefficient0_per_m=coefficient0_per_m)
         edges = self._checked_bin_edges(edges_ns)
         self._check_radial_time_origin(radial_time_origin_ns)
-        causal = bool(self.metadata.get("causal_zero_before_tau0", False))
+        causal = self._causal()
         grid = dict(
             x_edges=np.ascontiguousarray(self.x_edges, float),
             t_edges=np.ascontiguousarray(self.time_over_rho_edges, float),
@@ -980,7 +1002,9 @@ class TrackFirstQueries:
 
         The bins are the differences of :math:`C` (as :func:`prefix_difference`)
         interpolated linearly in :math:`y` at the aligned times
-        :math:`y + T_0(1/\rho - 1/r_j)`.
+        :math:`y + T_0(1/\rho - 1/r_j)`. The time :math:`\tau + T_0` scales
+        with the radius, :math:`(\tau + T_0)/\rho = (\tau_j + T_0)/r_j`, hence
+        :math:`y_j = \tau_j/r_j = y + T_0(1/\rho - 1/r_j)`.
         """
         aligned_y = y_edges + float(radial_time_origin_ns) * (1 / rho_m - 1 / self.radii_m[j])
         self._check_aligned_time_edges(aligned_y)
@@ -1027,7 +1051,7 @@ class TrackFirstQueries:
 
     def _causal(self) -> bool:
         """Whether the atlas has no light before :math:`\\tau = 0` (``causal_zero_before_tau0``)."""
-        return self.metadata.get("causal_zero_before_tau0", False)
+        return bool(self.metadata.get("causal_zero_before_tau0", False))
 
     def _checked_time_edges(self, y_edges: np.ndarray) -> np.ndarray:
         r"""The scaled time edges :math:`y`, if increasing and inside the atlas, or ``ValueError``.
@@ -1038,7 +1062,7 @@ class TrackFirstQueries:
         """
         first_y, last_y = self.time_over_rho_edges[0], self.time_over_rho_edges[-1]
         if (y_edges.ndim != 1 or len(y_edges) < 2 or not np.isfinite(y_edges).all() or np.any(np.diff(y_edges) <= 0)
-                or (y_edges[0] < first_y and not (self._causal() and first_y <= 0))
+                or not self._time_start_allowed(y_edges[0])
                 or y_edges[-1] > last_y):
             raise ValueError("time edges outside atlas")
         return y_edges
@@ -1051,11 +1075,18 @@ class TrackFirstQueries:
         is :math:`\le 0`. Above 0 the light between :math:`\tau = 0` and the
         first :math:`y` is not stored, and :math:`C(y_0)` would drop it silently.
         """
+        if aligned_y[-1] > self.time_over_rho_edges[-1] or not self._time_start_allowed(aligned_y[0]):
+            raise ValueError("aligned time edges outside atlas")
+
+    def _time_start_allowed(self, first_edge: float) -> bool:
+        r"""Whether a time grid may start at ``first_edge`` (:math:`y`, ns/m).
+
+        True at or after the first :math:`y` of the atlas. Before it only for
+        a causal atlas whose first :math:`y` is :math:`\le 0`: there the light
+        before the first :math:`y` is zero, so :math:`C` is 0 below it.
+        """
         first_y = self.time_over_rho_edges[0]
-        if aligned_y[-1] > self.time_over_rho_edges[-1]:
-            raise ValueError("aligned time edges outside atlas")
-        if aligned_y[0] < first_y and not (self._causal() and first_y <= 0):
-            raise ValueError("aligned time edges outside atlas")
+        return bool(first_edge >= first_y or (self._causal() and first_y <= 0))
 
     def _prepared_pieces(self, *, rho_m: np.ndarray, orientation: np.ndarray, u_low_m: np.ndarray,
                          u_high_m: np.ndarray, shift_ns: np.ndarray,
@@ -1075,7 +1106,7 @@ class TrackFirstQueries:
         accepted = (np.isfinite(rho) & np.isfinite(c0_per_m) & (c0_per_m >= 0) & (rho >= self.radii_m[0])
                     & (rho <= self.radii_m[-1]) & np.isfinite(look).all(1) & np.isfinite(shift))
         accepted[accepted] &= unit_looks(look[accepted])
-        bracket = np.clip(np.searchsorted(self.radii_m, rho, side="right") - 1, 0, len(self.radii_m) - 2)
+        bracket = np.clip(np.searchsorted(self.radii_m, rho, side="right") - 1, 0, len(self.radii_m) - 2)  # as radius_bracket
         return PreparedPieces(rho_m=rho, look=look, u_low_m=u_low, u_high_m=u_high, shift_ns=shift,
                               c0_per_m=c0_per_m, accepted=accepted, bracket=bracket)
 
