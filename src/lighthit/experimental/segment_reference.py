@@ -13,7 +13,9 @@ photon, the same normalisation :mod:`lighthit.cache` uses.
 Two phase functions are provided. ``"hg"`` is the full Henyey-Greenstein
 kernel; ``"truncated"`` keeps only degrees ``0..L`` of its Legendre series,
 
-    p_L(x) = sum_{l<=L} (2l+1)/(4 pi) g**l P_l(x),
+.. math::
+
+    p_L(x) = \sum_{l=0}^{L} \frac{2l+1}{4\pi}\, g^l P_l(x),
 
 which is the kernel a finite-``L`` angular solve actually applies at first
 order. Comparing a cache against ``"hg"`` therefore mixes angular truncation
@@ -32,54 +34,80 @@ own azimuth rather than replaced by an average direction.
 
 Notation
 --------
-=========================  ====================  ==========  =============================
-symbol                     code                  unit        meaning
-=========================  ====================  ==========  =============================
-:math:`\omega`             ``omega``             rad/ns      angular frequency
-:math:`\mu_s`              ``scattering_per_m``  1/m         scattering coefficient
-:math:`\mu_t`              ``extinction_per_m``  1/m         extinction (absorption + scattering)
-:math:`v`                  ``speed_m_per_ns``    m/ns        group speed of light in water
-:math:`g`                  ``medium.g``          1           Henyey-Greenstein anisotropy
-:math:`a`                  ``distance_m``        m           distance from the segment start
-:math:`d`                  ``flight_m``          m           distance from emission to scatter
-:math:`l`                  ``ell``               m           distance from scatter to receiver
-:math:`\rho`               ``impact``            m           transverse distance of receiver
-:math:`\phi`               ``azimuth_rad``       rad         azimuth around the segment axis
-:math:`\mu`                ``cone_cosine``       1           :math:`\cos\theta_C = 1/(\beta n)`
-:math:`\sin\theta_C`       ``sin_theta_c``       1           sine of the Cherenkov angle
-:math:`\beta`              ``beta``              1           particle speed over :math:`c`
-:math:`n`                  ``phase_index``       1           phase refractive index
-:math:`N'`                 ``photons_per_m``     1/m         Cherenkov photons per metre
-:math:`p_L`                ``phase_function``    1/sr        phase function (degree :math:`L`)
-:math:`K_1`                result                1/m²        once-scattered spectrum of one ray
-:math:`F`                  ``fluence_per_m2``    1/m²        unscattered fluence
-:math:`t`                  ``arrival_time_ns``   ns          arrival time of the unscattered light
-=========================  ====================  ==========  =============================
+====================  ===========================  ======  =============================================
+symbol                code                         unit    meaning
+====================  ===========================  ======  =============================================
+:math:`\omega`        ``omega``                    rad/ns  angular frequency
+:math:`\mu_s`         ``scattering_per_m``         1/m     scattering coefficient
+:math:`\mu_t`         ``extinction_per_m``         1/m     extinction (absorption + scattering)
+:math:`v`             ``medium.speed_m_per_ns``    m/ns    group speed of light in water
+:math:`\beta c`       ``particle_speed_m_per_ns``  m/ns    speed of the emitting particle
+:math:`g`             ``medium.g``                 1       Henyey-Greenstein anisotropy
+:math:`L_{\rm seg}`   ``length_m``                 m       length of the track segment
+:math:`L`             ``degree``                   1       Legendre degree of the truncated kernel
+:math:`a`             ``distance_m``               m       distance from the segment start
+:math:`d`             ``flight_m``                 m       distance from emission to scatter
+:math:`l`             ``ell``                      m       distance from scatter to receiver
+:math:`\rho`          ``impact``                   m       transverse distance of receiver
+:math:`\varrho`       ``rho``                      m       polar radius in the emission plane
+:math:`\phi`          ``azimuth_rad``              rad     azimuth around the segment axis
+:math:`\cos\theta_C`  ``cone_cosine``              1       :math:`1/(\beta n)`
+:math:`\sin\theta_C`  ``sin_theta_c``              1       sine of the Cherenkov angle
+:math:`\beta`         ``beta``                     1       particle speed over :math:`c`
+:math:`n`             ``phase_index``              1       phase refractive index
+:math:`\hat n(\phi)`  ``cone_directions``          1       emission direction on the cone
+:math:`s`             ``incoming_direction``       1       direction of the unscattered ray at the scatter
+:math:`N'`            ``photons_per_m``            1/m     Cherenkov photons per metre
+:math:`p_L`           ``phase_function``           1/sr    phase function (degree :math:`L`)
+:math:`K_1`           ``directed_first_order``     1/m²    once-scattered spectrum of one ray
+:math:`K_{\rm seg}`   ``segment_first_order``      1/m²    once-scattered spectrum of the segment
+:math:`F`             ``fluence_per_m2``           1/m²    unscattered fluence
+:math:`t`             ``arrival_time_ns``          ns      arrival time of the unscattered light
+====================  ===========================  ======  =============================================
 
 Method
 ------
-1. Project a receiver onto each ray and locate its closest approach
-   (:func:`directed_first_order`).
-2. Integrate the two flights and one scattering turn along that ray.
-3. For a segment, build emission nodes in distance and cone azimuth, polar
-   around the ballistic root or as a product rule (:func:`segment_first_order`).
-4. Sum the ray kernel over the nodes, retaining the emission time of each.
-   Independently, sample the last flight from the receiver
-   (:func:`segment_first_order_mc`) or count cone rays through a small sphere
-   (:func:`ballistic_by_ray_counting`) to check the ballistic geometry.
+Route A, :func:`segment_first_order` (quadrature over the emission domain):
+
+A1. Locate the ballistic root of the receiver, the emission point and azimuth
+    whose cone ray reaches it (:meth:`SegmentGeometry.ballistic_root`). A closed
+    cone (:math:`\beta n \le 1`) emits no Cherenkov light and the spectrum is
+    zero; this is a limit, not a step.
+A2. Build emission nodes :math:`(a_k, \phi_k)` with weights, polar around the
+    root or as a product rule.
+A3. For each node, project the receiver on its cone ray and integrate the two
+    flights and one scattering turn (:func:`directed_first_order`).
+A4. Sum :math:`N' w_k e^{i\omega t_k} K_1` over the nodes, with the emission
+    time :math:`t_k` of each.
+
+Route B, :func:`segment_first_order_mc` (sampling of arrival directions):
+
+B1. Sample the arrival direction :math:`\hat n` and the last flight :math:`l`.
+B2. Evaluate the unscattered field :math:`F, t, s` at :math:`x' = R - l\hat n`
+    (:func:`segment_ballistic_field`).
+B3. Turn the ray from :math:`s` to :math:`\hat n` with the phase function.
+B4. Average the weights over the samples and batches.
+
+Route C, :func:`ballistic_by_ray_counting` (check of the unscattered fluence):
+
+C1. Find the emission stretch whose cone passes near the receiver.
+C2. Sample emission points and cone azimuths in a window around the aim.
+C3. Count the rays through a small sphere around the receiver, attenuated by
+    :math:`e^{-\mu_t s}`.
+C4. Scale by :math:`N' (a_{\rm high} - a_{\rm low}) (W/\pi)/(\pi r^2)`.
 
 The finite segment integrates (``a`` along the track, ``phi`` the cone azimuth)
 
 .. math::
 
-    K_{\rm seg}(\omega) = N' \int_0^L \mathrm{d}a\,
+    K_{\rm seg}(\omega) = N' \int_0^{L_{\rm seg}} \mathrm{d}a\,
         \frac{1}{2\pi}\int_0^{2\pi} \mathrm{d}\phi\;
         e^{i\omega (t_0 + a/(\beta c))}\,
-        K_1\bigl(\omega;\, x_0 + a u,\; n(\phi)\bigr),
+        K_1\bigl(\omega;\, x_0 + a u,\; \hat n(\phi)\bigr),
     \qquad
-    n(\phi) = \mu u + \sin\theta_C(\cos\phi\, e_1 + \sin\phi\, e_2),
+    \hat n(\phi) = \cos\theta_C\, u + \sin\theta_C(\cos\phi\, e_1 + \sin\phi\, e_2),
 
-where ``K_1`` is the once-scattered spectrum of a single directed ray.
+where :math:`K_1` is the once-scattered spectrum of a single directed ray.
 
 See the segment checks in ``docs/experimental.md``.
 """
@@ -104,6 +132,9 @@ __all__ = ["phase_function", "directed_first_order", "segment_first_order",
 # the rest are chosen values that no measurement in the repository justifies.
 # Their effect is bounded by the convergence tests in
 # ``tests/test_segment_reference.py`` (orders raised, results compared).
+_UNIT_NORM_TOLERANCE = 1e-12
+"""A direction is a unit vector when its norm differs from 1 by less than this:
+the rounding of a normalised double-precision vector (chosen)."""
 _ON_RAY_M = 1e-12
 """Receiver closer than this to an emission ray is refused: 1/l² diverges (chosen)."""
 _TAIL_EXTINCTION_LENGTHS = 40
@@ -132,11 +163,17 @@ _EDGE_THRESHOLD = 0.9
 _MIN_INTERVAL_M = 1e-30
 """Floor of the sampled emission interval, only to avoid 0/0 (chosen)."""
 
-# Defaults of the flight quadrature (``quad_vec``); chosen, not measured.
+# Defaults of the flight quadrature (``quad_vec``); chosen, not measured. No
+# convergence study of them is kept in the repository (open).
 _DEFAULT_EPSABS = 1e-32
+"""Absolute tolerance far below any signal, so that ``epsrel`` alone controls
+the flight integral (chosen)."""
 _DEFAULT_EPSREL = 1e-10
+"""Relative tolerance of one adaptive panel of the flight integral (chosen)."""
 _DEFAULT_LIMIT = 400
+"""Subdivision limit of one adaptive panel (chosen)."""
 _DEFAULT_PANELS = 16
+"""Closest-approach panels per call; see :func:`_integrate_flights` (chosen)."""
 
 
 class _ConeSegment(Protocol):
@@ -211,7 +248,7 @@ class BallisticRoot(NamedTuple):
     Attributes
     ----------
     distance_m : float
-        Distance :math:`a` from the segment start, m; outside ``[0, L)`` the
+        Distance :math:`a` from the segment start, m; outside ``[0, L_seg)`` the
         ray starts off the segment. ``-inf`` for a closed cone.
     azimuth_rad : float
         Cone azimuth :math:`\\phi` of that ray, rad.
@@ -273,7 +310,17 @@ class _EmissionNodes:
 
 @dataclass(frozen=True)
 class _FlightQuadrature:
-    """Settings of the adaptive flight integral (see :func:`directed_first_order`)."""
+    """Settings of the adaptive flight integral (see :func:`directed_first_order`).
+
+    Attributes
+    ----------
+    epsabs, epsrel : float
+        Absolute and relative tolerance of one adaptive panel.
+    limit : int
+        Subdivision limit of one adaptive panel.
+    panels : int
+        Number of closest-approach panels.
+    """
 
     epsabs: float
     epsrel: float
@@ -320,6 +367,12 @@ def phase_function(cosine: ArrayLike, medium: Medium, *, kind: str = "hg",
     >>> bool(np.isclose(phase_function(1., medium), 6 / (4 * np.pi)))
     True
     >>> bool(np.isclose(phase_function(0., Medium(1., 1., g=0., group_index=1.)), 1 / (4 * np.pi)))
+    True
+
+    The truncated kernel at :math:`L = 1` and :math:`x = 1` is
+    :math:`(1 + 3g)/(4\pi) = 2.5/(4\pi)`, since :math:`P_0 = P_1 = 1`:
+
+    >>> bool(np.isclose(phase_function(1., medium, kind="truncated", degree=1), 2.5 / (4 * np.pi)))
     True
     """
     x = np.asarray(cosine, float)
@@ -436,24 +489,24 @@ def _directed_rays(*, sources_m, directions, detector_m) -> _DirectedRays:
     on the ray.
     """
     starts = np.asarray(sources_m, float)
-    rays = np.asarray(directions, float)
-    single = starts.ndim == 1 and rays.ndim == 1
-    starts, rays = np.atleast_2d(starts), np.atleast_2d(rays)
-    starts, rays = np.broadcast_arrays(starts, rays)
+    unit_vectors = np.asarray(directions, float)
+    single = starts.ndim == 1 and unit_vectors.ndim == 1
+    starts, unit_vectors = np.atleast_2d(starts), np.atleast_2d(unit_vectors)
+    starts, unit_vectors = np.broadcast_arrays(starts, unit_vectors)
     receiver = np.asarray(detector_m, float)
-    if receiver.shape != (3,) or starts.shape[1:] != (3,) or rays.shape[1:] != (3,):
+    if receiver.shape != (3,) or starts.shape[1:] != (3,) or unit_vectors.shape[1:] != (3,):
         raise ValueError("sources, directions and detector must be 3-vectors")
-    if not np.allclose(np.linalg.norm(rays, axis=1), 1, atol=1e-12):
+    if not np.allclose(np.linalg.norm(unit_vectors, axis=1), 1, atol=_UNIT_NORM_TOLERANCE):
         raise ValueError("directions must be unit vectors")
     relative = receiver[None, :] - starts
-    along = np.einsum("ij,ij->i", relative, rays)
+    along = np.einsum("ij,ij->i", relative, unit_vectors)
     impact = np.sqrt(np.maximum(np.einsum("ij,ij->i", relative, relative)
                                 - along ** 2, 0.0))
     to_half_ray = np.where(along > 0, impact, np.sqrt(np.einsum("ij,ij->i", relative, relative)))
     if np.any(to_half_ray < _ON_RAY_M):
         raise ValueError("A receiver sits on an emission ray; the 1/l**2 "
                          "integrand is not integrable there")
-    return _DirectedRays(starts_m=starts, unit_vectors=rays, detector_m=receiver,
+    return _DirectedRays(starts_m=starts, unit_vectors=unit_vectors, detector_m=receiver,
                          closest_flight_m=np.maximum(along, 0.0), single=single)
 
 
@@ -477,9 +530,10 @@ def _integrate_flights(*, integrand, rays, n_omega, extinction_per_m, quadrature
     """Integrate the flight kernel over ``d`` in panels at the closest approaches.
 
     The integrand of each ray peaks at its closest approach. One panel per ray
-    would mean thousands of adaptive calls on a batch this size, so the peaks
-    are summarised by ``quadrature.panels`` quantiles and the adaptive rule is
-    left to find the rest; ``panels`` trades cost against that reliance. The
+    would cost one adaptive call per emission node (``M`` of them in
+    :func:`segment_first_order`), so the peaks are summarised by
+    ``quadrature.panels`` quantiles and the adaptive rule is left to find the
+    rest; ``panels`` trades cost against that reliance. The
     range stops ``_TAIL_EXTINCTION_LENGTHS`` extinction lengths past the last
     peak.
 
@@ -517,7 +571,7 @@ class SegmentGeometry:
     direction : tuple of float
         Unit vector :math:`u` along the track.
     length_m : float
-        Track length :math:`L`, m.
+        Track length :math:`L_{\rm seg}`, m.
     beta : float
         Particle speed over :math:`c`.
     phase_index : float
@@ -574,12 +628,15 @@ class SegmentGeometry:
         return np.sqrt(max(1 - self.cone_cosine * self.cone_cosine, 0.0))
 
     @property
-    def speed_m_per_ns(self) -> float:
+    def particle_speed_m_per_ns(self) -> float:
         """Speed of the emitting particle, beta times the vacuum light speed.
+
+        Not the group speed :math:`v` of light in the water, which is
+        ``medium.speed_m_per_ns``.
 
         >>> segment = SegmentGeometry(start_m=(0., 0., 0.), direction=(0., 0., 1.),
         ...                           length_m=2., beta=1., phase_index=2., photons_per_m=1.)
-        >>> segment.speed_m_per_ns == C_VACUUM_M_PER_NS
+        >>> segment.particle_speed_m_per_ns == C_VACUUM_M_PER_NS
         True
         """
         return self.beta * C_VACUUM_M_PER_NS
@@ -605,7 +662,7 @@ class SegmentGeometry:
     def cone_directions(self, azimuths: ArrayLike) -> np.ndarray:
         r"""Return a unit emission vector at each azimuth in radians.
 
-        .. math:: n(\phi) = \mu u + \sin\theta_C (\cos\phi\, e_1 + \sin\phi\, e_2).
+        .. math:: \hat n(\phi) = \cos\theta_C\, u + \sin\theta_C (\cos\phi\, e_1 + \sin\phi\, e_2).
 
         For an open cone each vector projects onto the segment axis with
         cosine ``cone_cosine``, regardless of azimuth. For a closed cone
@@ -626,9 +683,9 @@ class SegmentGeometry:
         r"""Emission point whose cone ray reaches the receiver, and its azimuth.
 
         With receiver coordinates (along, impact) relative to the track, the
-        cone requires :math:`(\text{along} - a)/\text{impact} = \mu/\sin\theta_C`,
-        so :math:`a = \text{along} - \text{impact}\,\mu/\sin\theta_C`; the
-        transverse displacement fixes the azimuth. ``a`` outside ``[0, L)``
+        cone requires :math:`(\text{along} - a)/\text{impact} = \cos\theta_C/\sin\theta_C`,
+        so :math:`a = \text{along} - \text{impact}\,\cos\theta_C/\sin\theta_C`; the
+        transverse displacement fixes the azimuth. ``a`` outside ``[0, L_seg)``
         means the cone never reaches that receiver, and the once-scattered
         integrand is then free of an interior near-ray peak. A closed cone
         (``beta * phase_index <= 1``) reaches no receiver, so its root is
@@ -682,7 +739,7 @@ def segment_ballistic_field(points_m: ArrayLike, segment: _ConeSegment,
     .. math::
 
         F(x) = \frac{N'\, e^{-\mu_t \rho/\sin\theta_C}}{2\pi\,\rho\,\sin\theta_C},
-        \qquad a = \text{along} - \rho\,\mu/\sin\theta_C \in [0, L),
+        \qquad a = \text{along} - \rho\,\cos\theta_C/\sin\theta_C \in [0, L_{\rm seg}),
 
     .. math::
 
@@ -734,28 +791,30 @@ def segment_ballistic_field(points_m: ArrayLike, segment: _ConeSegment,
     x = np.atleast_2d(np.asarray(points_m, float))
     x0 = np.asarray(geometry.start_m, float)
     u = np.asarray(geometry.direction, float)
-    mu = geometry.cone_cosine
+    cone_cosine = geometry.cone_cosine
     sin_theta_c = geometry.sin_theta_c
     relative = x - x0
     if sin_theta_c == 0.0:
         unlit = np.zeros(len(x))
-        return BallisticField(unlit, np.zeros_like(x), unlit + geometry.start_time_ns)
+        return BallisticField(fluence_per_m2=unlit, incoming_direction=np.zeros_like(x),
+                              arrival_time_ns=unlit + geometry.start_time_ns)
     along = relative @ u
-    impact = np.linalg.norm(relative - along[:, None] * u, axis=1)
-    safe = np.maximum(impact, _MIN_RADIUS_M)
-    root = along - safe * mu / sin_theta_c
-    distance = safe / sin_theta_c
-    lit = (root >= 0) & (root < geometry.length_m) & (impact > 0)
+    impact_m = np.linalg.norm(relative - along[:, None] * u, axis=1)
+    clamped_impact_m = np.maximum(impact_m, _MIN_RADIUS_M)
+    root = along - clamped_impact_m * cone_cosine / sin_theta_c
+    distance = clamped_impact_m / sin_theta_c
+    lit = (root >= 0) & (root < geometry.length_m) & (impact_m > 0)
     fluence = np.where(lit, geometry.photons_per_m
                        * np.exp(-medium.extinction_per_m * distance)
-                       / (2 * np.pi * safe * sin_theta_c), 0.0)
+                       / (2 * np.pi * clamped_impact_m * sin_theta_c), 0.0)
     incoming = (x - (x0 + root[:, None] * u)) / np.maximum(distance, _MIN_RADIUS_M)[:, None]
-    time = (geometry.start_time_ns + root / geometry.speed_m_per_ns
+    time = (geometry.start_time_ns + root / geometry.particle_speed_m_per_ns
             + distance / medium.speed_m_per_ns)
-    return BallisticField(fluence, incoming, time)
+    return BallisticField(fluence_per_m2=fluence, incoming_direction=incoming,
+                          arrival_time_ns=time)
 
 
-def _polar_sectors(root, length, half_width):
+def _polar_sectors(*, root, length, half_width):
     """Polar-angle ranges in which the emission rectangle is visible.
 
     The emission domain is ``a`` in ``[0, length]`` and one full turn of the
@@ -783,7 +842,7 @@ def _polar_sectors(root, length, half_width):
     return [(float(lo), float(hi)) for lo, hi in zip(shifted, shifted[1:]) if hi > lo]
 
 
-def _polar_extent(psi, root, length, half_width):
+def _polar_extent(*, psi, root, length, half_width):
     """Entry and exit radii of the rectangle along each direction ``psi``.
 
     Slab clipping, so it works whether the centre is inside the rectangle
@@ -833,14 +892,20 @@ def segment_first_order(omega: ArrayLike, segment: _ConeSegment, detector_m: Arr
 
     .. math::
 
-        N' \int_0^L \mathrm{d}a\, \frac{1}{2\pi}\int_0^{2\pi} \mathrm{d}\phi\;
-        e^{i\omega (t_0 + a/(\beta c))}\, K_1(\omega;\, x_0 + a u,\; n(\phi)),
-        \qquad n(\phi) = \mu u + \sin\theta_C(\cos\phi\, e_1 + \sin\phi\, e_2).
+        N' \int_0^{L_{\rm seg}} \mathrm{d}a\, \frac{1}{2\pi}\int_0^{2\pi} \mathrm{d}\phi\;
+        e^{i\omega (t_0 + a/(\beta c))}\, K_1(\omega;\, x_0 + a u,\; \hat n(\phi)),
+        \qquad \hat n(\phi) = \cos\theta_C\, u + \sin\theta_C(\cos\phi\, e_1 + \sin\phi\, e_2).
 
     When the cone reaches the receiver ballistically, the once-scattered
-    integrand has an integrable ``1/rho`` peak at that emission point and
-    azimuth: photons scattered by a vanishing angle just before the receiver
-    arrive from rays passing arbitrarily close to it. A product rule in
+    integrand has an integrable :math:`1/\varrho` peak at that emission point
+    and azimuth: photons scattered by a vanishing angle just before the receiver
+    arrive from rays passing arbitrarily close to it. Near the root, a ray
+    that passes the receiver at distance :math:`\varrho` contributes a flight
+    integral close to :math:`\int \mathrm{d}s/(s^2 + \varrho^2) = \pi/\varrho`.
+    The emission measure in polar coordinates is
+    :math:`\varrho\,\mathrm{d}\varrho\,\mathrm{d}\psi/(2\pi\lambda)`, with
+    :math:`\lambda` the length that rescales the azimuth, so the factor
+    :math:`\varrho` cancels the peak. A product rule in
     ``(a, phi)`` converges very slowly against such a peak, and it converges
     slowly again when the peak sits just *outside* the segment, which happens
     whenever the cone almost reaches the receiver. Both cases are handled by
@@ -854,10 +919,7 @@ def segment_first_order(omega: ArrayLike, segment: _ConeSegment, detector_m: Arr
     an independent second discretisation, not as the default: for geometries
     far from any ballistic root the two agree to many digits, and where they
     do not the polar rule is the one that converges. Convergence must be
-    checked by raising the orders, never assumed. Locally the ray kernel
-    contains an integral proportional to int ds/(s²+rho²), hence 1/rho.
-    The emission measure in polar coordinates is rho d(rho) d(psi) divided
-    by 2π times the length used to rescale azimuth.
+    checked by raising the orders, never assumed.
 
     A closed cone (``beta * phase_index <= 1``) emits no Cherenkov light, so
     its spectrum is zero; neither rule is evaluated, since the cone
@@ -893,10 +955,10 @@ def segment_first_order(omega: ArrayLike, segment: _ConeSegment, detector_m: Arr
 
     Example
     -------
-    The receiver lies behind the cone, so the spectrum is checked against the
-    product rule of the same integrand (``longitudinal_order`` and
-    ``azimuth_order`` raised from 2 to 8 change it by under 1 %), and with no
-    scattering it is exactly zero:
+    The receiver lies behind the cone. With no scattering the spectrum is
+    exactly zero. With scattering, the product rule is run at
+    ``longitudinal_order`` 4 and 8 (``azimuth_order`` 8 and 16); the two agree
+    to 1 %, which shows the convergence of the rule on this geometry:
 
     >>> segment = SegmentGeometry(start_m=(0., 0., 0.), direction=(0., 0., 1.),
     ...                           length_m=2., beta=1., phase_index=2., photons_per_m=1.)
@@ -912,16 +974,27 @@ def segment_first_order(omega: ArrayLike, segment: _ConeSegment, detector_m: Arr
     ...                 for order in (4, 8))
     >>> bool(abs(coarse - fine) < 0.01 * fine)
     True
+
+    The polar rule and the product rule discretise the same integral; at a
+    receiver far from the cone they agree:
+
+    >>> polar, product = (segment_first_order(omega=0., segment=segment,
+    ...                                       detector_m=[1., 0., -1.], medium=scattering,
+    ...                                       product_rule=flag, longitudinal_order=16,
+    ...                                       azimuth_order=32)[0].real
+    ...                   for flag in (False, True))
+    >>> bool(abs(polar - product) < 0.01 * product)
+    True
     """
     omega_rad_per_ns = np.atleast_1d(np.asarray(omega, float))
     geometry = SegmentGeometry.of(segment)
     receiver_m = np.asarray(detector_m, float)
-    # 1. A closed cone emits no Cherenkov light.
+    # Limit: a closed cone emits no Cherenkov light.
     if geometry.beta * geometry.phase_index <= 1:
         return np.zeros(len(omega_rad_per_ns), complex)
-    # 2. Ballistic root of the receiver: where the integrand peaks.
+    # A1. Ballistic root of the receiver: where the integrand peaks.
     root = geometry.ballistic_root(receiver_m)
-    # 3. Emission nodes (a, phi) with weights of da dphi / (2 pi).
+    # A2. Emission nodes (a, phi) with weights of da dphi / (2 pi).
     if product_rule:
         batches = iter([_product_nodes(length_m=geometry.length_m,
                                        longitudinal_order=longitudinal_order,
@@ -929,7 +1002,7 @@ def segment_first_order(omega: ArrayLike, segment: _ConeSegment, detector_m: Arr
     else:
         batches = _polar_nodes(geometry=geometry, receiver_m=receiver_m, root=root,
                                polar_order=polar_order, radial_order=radial_order)
-    # 4. Sum N' w exp(i omega t_emit) K_1 over the nodes.
+    # A3-A4. Sum N' w exp(i omega t_k) K_1 over the nodes.
     quadrature = _FlightQuadrature(epsabs=epsabs, epsrel=epsrel, limit=limit, panels=panels)
     total = np.zeros(len(omega_rad_per_ns), complex)
     for nodes in batches:
@@ -954,7 +1027,7 @@ def _segment_contribution(*, nodes: _EmissionNodes, geometry: SegmentGeometry,
                                  epsrel=quadrature.epsrel, limit=quadrature.limit,
                                  panels=quadrature.panels)
     phase = np.exp(1j * omega[None, :] * (geometry.start_time_ns
-                                          + a[:, None] / geometry.speed_m_per_ns))
+                                          + a[:, None] / geometry.particle_speed_m_per_ns))
     return (weight[:, None] * geometry.photons_per_m * phase * inner).sum(axis=0)
 
 
@@ -990,10 +1063,12 @@ def _polar_nodes(*, geometry: SegmentGeometry, receiver_m, root: BallisticRoot,
     half_width = np.pi * lever
     psi_nodes, psi_weights = roots_legendre(int(polar_order))
     rho_nodes, rho_weights = roots_legendre(int(radial_order))
-    for lo, hi in _polar_sectors(root.distance_m, geometry.length_m, half_width):
+    for lo, hi in _polar_sectors(root=root.distance_m, length=geometry.length_m,
+                                  half_width=half_width):
         half = (hi - lo) / 2
         psi = lo + half * (psi_nodes + 1)
-        near, far = _polar_extent(psi, root.distance_m, geometry.length_m, half_width)
+        near, far = _polar_extent(psi=psi, root=root.distance_m, length=geometry.length_m,
+                                  half_width=half_width)
         span = far - near
         rho = near[:, None] + span[:, None] * (rho_nodes[None, :] + 1) / 2
         # The polar Jacobian rho is what removes the 1/rho peak; the 1/lever
@@ -1014,16 +1089,18 @@ def segment_first_order_mc(omega: ArrayLike, segment: _ConeSegment, detector_m: 
                            batches: int = 16) -> SpectrumEstimate:
     r"""Once-scattered segment spectrum from arrival directions, by sampling.
 
-    Writing the last scattering point as :math:`x' = R - l\,n` turns the volume
+    Writing the last scattering point as :math:`x' = R - l\,\hat n` turns the volume
     element into :math:`l^2\,\mathrm{d}l\,\mathrm{d}\Omega_n`, which cancels the
     :math:`1/l^2` spreading factor of the final flight. What is left,
 
     .. math::
 
-        K_1 = \int \mathrm{d}\Omega_n \int \mathrm{d}l\; \mu_s\, p(s\cdot n)\,
-              F(x')\, e^{-\mu_t l}\, e^{i\omega (t(x') + l/v)},
+        K_{\rm seg} = \int \mathrm{d}\Omega_n \int \mathrm{d}l\; \mu_s\,
+              p(s\cdot \hat n)\, F(x')\, e^{-\mu_t l}\, e^{i\omega (t(x') + l/v)},
 
-    is sampled with :math:`n` uniform on the sphere and :math:`l` exponential
+    where :math:`\hat n` is the unit vector from :math:`x'` to the receiver
+    :math:`R` and :math:`s` the incoming direction of the unscattered ray at
+    :math:`x'`, is sampled with :math:`\hat n` uniform on the sphere and :math:`l` exponential
     with rate :math:`\mu_t`, which gives the weight
     :math:`4\pi\,\mu_s\, p\, F/\mu_t` per sample. :math:`F` and :math:`t` come
     from :func:`segment_ballistic_field`, so this route shares no variable,
@@ -1072,26 +1149,26 @@ def segment_first_order_mc(omega: ArrayLike, segment: _ConeSegment, detector_m: 
     geometry = SegmentGeometry.of(segment)
     receiver_m = np.asarray(detector_m, float)
     rng = np.random.default_rng(seed)
-    speed = medium.speed_m_per_ns
+    speed_m_per_ns = medium.speed_m_per_ns
     extinction_per_m = medium.extinction_per_m
     estimates = np.zeros((int(batches), len(omega_rad_per_ns)), complex)
     for batch in range(int(batches)):
-        # 1. Sample the arrival direction n and the last flight l.
+        # B1. Sample the arrival direction n and the last flight l.
         toward_receiver = rng.normal(size=(int(samples), 3))
         toward_receiver /= np.linalg.norm(toward_receiver, axis=1)[:, None]
         ell = rng.exponential(1 / extinction_per_m, int(samples))
         points = receiver_m[None, :] - ell[:, None] * toward_receiver
-        # 2. Unscattered field F, t and incoming direction s at x' = R - l n.
+        # B2. Unscattered field F, t and incoming direction s at x' = R - l n.
         field = segment_ballistic_field(points_m=points, segment=geometry, medium=medium)
-        # 3. Turn s -> n.
+        # B3. Turn s -> n.
         kernel = phase_function(np.einsum("ij,ij->i", field.incoming_direction, toward_receiver),
                                 medium, kind=kind, degree=degree)
-        # 4. Uniform sphere density 1/(4 pi) and exponential density mu_t e^{-mu_t l}
+        # B4. Uniform sphere density 1/(4 pi) and exponential density mu_t e^{-mu_t l}
         # divide out; the exponential exactly cancels the flight attenuation.
         weight = 4 * np.pi * medium.scattering_per_m * kernel * field.fluence_per_m2 / extinction_per_m
         estimates[batch] = (weight[:, None]
                             * np.exp(1j * omega_rad_per_ns[None, :]
-                                     * (field.arrival_time_ns[:, None] + ell[:, None] / speed))
+                                     * (field.arrival_time_ns[:, None] + ell[:, None] / speed_m_per_ns))
                             ).mean(axis=0)
     mean = estimates.mean(axis=0)
     error = (estimates.real.std(axis=0, ddof=1) + 1j * estimates.imag.std(axis=0, ddof=1))
@@ -1182,11 +1259,11 @@ def ballistic_by_ray_counting(segment: _ConeSegment, detector_m: ArrayLike,
     receiver_m = np.asarray(detector_m, float)
     x0 = np.asarray(geometry.start_m, float)
     u, e1, e2 = geometry.frame()
-    # 1. Emission stretch whose cone can pass near the sphere.
+    # C1. Emission stretch whose cone can pass near the sphere.
     interval = _ray_count_interval(geometry=geometry, receiver_m=receiver_m,
                                    acceptance_radius_m=acceptance_radius_m)
     low, high = interval.low_m, interval.high_m
-    # 2. Sample emission points a and cone azimuths phi around the aimed one.
+    # C2. Sample emission points a and cone azimuths phi around the aimed one.
     a = rng.uniform(low, high, int(samples))
     gap = receiver_m[None, :] - (x0[None, :] + a[:, None] * u[None, :])
     distance = np.linalg.norm(gap, axis=1)
@@ -1195,13 +1272,13 @@ def ballistic_by_ray_counting(segment: _ConeSegment, detector_m: ArrayLike,
         azimuth_window = _default_azimuth_window(acceptance_radius_m=acceptance_radius_m,
                                                  nearest_distance_m=distance.min())
     offset = azimuth_window * (2 * rng.random(int(samples)) - 1)
-    rays = geometry.cone_directions(aim + offset)
-    # 3. Test passage through the sphere and attenuate by e^{-mu_t s}.
-    along = np.einsum("ij,ij->i", gap, rays)
-    impact2 = np.einsum("ij,ij->i", gap, gap) - along ** 2
-    hit = (along > 0) & (impact2 < acceptance_radius_m ** 2)
+    unit_vectors = geometry.cone_directions(aim + offset)
+    # C3. Test passage through the sphere and attenuate by e^{-mu_t s}.
+    along = np.einsum("ij,ij->i", gap, unit_vectors)
+    impact_squared_m2 = np.einsum("ij,ij->i", gap, gap) - along ** 2
+    hit = (along > 0) & (impact_squared_m2 < acceptance_radius_m ** 2)
     weight = np.where(hit, np.exp(-medium.extinction_per_m * np.abs(along)), 0.0)
-    # 4. Scale by N' (a_high - a_low) (W / pi) / (pi r^2).
+    # C4. Scale by N' (a_high - a_low) (W / pi) / (pi r^2).
     scale = (geometry.photons_per_m * (high - low)
              * (azimuth_window / np.pi) / (np.pi * acceptance_radius_m ** 2))
     edge_fraction = _edge_fraction(a=a[hit], offset=offset[hit], interval=interval,
