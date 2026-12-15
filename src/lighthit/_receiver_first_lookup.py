@@ -24,6 +24,8 @@ symbol                 name in the code                 unit
 :math:`u`              time coordinate,                 1
                        :math:`\operatorname{asinh}((t
                        - t_e - t_f)/w)`
+:math:`u_{max}`       ``maximum``, the last node of    1
+                       the uniform grid in :math:`u`
 :math:`F(u)`           cumulative arrival profile       charge
 :math:`I(u)/w`         ``integral``, the primitive      charge
                        :math:`\int_0^u F\cosh u'\,du'`
@@ -42,8 +44,11 @@ symbol                 name in the code                 unit
                        of them: 1, x, z, xx, xz, zz,
                        xxx, xxz, xzz, zzz
                        (:mod:`lighthit._receiver_acceptance_moments`)
-:math:`c_{fm}`         coefficient of moment            1/m^2
-                       :math:`m` of field :math:`f`
+:math:`c_{fm}`         ``coefficients[f, m]``:          1/m^2
+                       moment :math:`m` of field
+                       :math:`f` times its scale
+:math:`q_{fm}`         table value of moment :math:`m`  charge
+                       of field :math:`f` at the group
 =====================  ===============================  ==================
 
 Method
@@ -73,7 +78,8 @@ Method
 2. **Scale** (:func:`_spectral_scale`): the tables store the charge divided
    by :math:`\sum_b s_b\,\mu_{s,b}\,e^{-\mu_{t,b}(r - R)}/r` at their node
    radii; it is restored at the radius of the group.
-3. **Charge** (:func:`charge_groups`, :func:`_group_charge`):
+3. **Charge** (:func:`charge_groups`, :func:`_coefficients`,
+   :func:`_group_charge`):
    :math:`\sum_{f,m} c_{fm}\,q_{fm}`, :math:`c_{fm}` = moment :math:`m` of
    field :math:`f` of the group times the scale of the field, :math:`q` the
    interpolated table.
@@ -83,7 +89,8 @@ Method
    \bar F(e_b)` (:func:`add_profile_to_bins`, :func:`cdf_at_edge`),
    :math:`\bar F` the profile averaged over the clock window, or the
    quadratic panels of :mod:`lighthit.receiver_time` when their bound
-   allows (:func:`quadratic_bound_holds`).
+   allows (:func:`_deposit_quadratic`, step 4a); a group whose panels fail
+   the bound is read edge by edge (step 4b).
 5. **Bounds** (:func:`charge_and_time_bounds`): the bound of the bins of a
    group on the coarse time grid, :math:`\sum |c_{fm}|\,e_{fm}`, with the
    stored total variation :math:`e` of the coarse grid against the fine one.
@@ -175,18 +182,17 @@ class GroupCharge(NamedTuple):
 
 
 class ScaledCell(NamedTuple):
-    """Cell and scales of one group (:func:`_scaled_cell`).
+    """Cell and field scales of one group (:func:`_scaled_cell`).
 
     Attributes
     ----------
     cell : AtlasCell
         The cell.
-    scale0, scale2 : float
-        Scales of fields 0 and 2, 1/m^2.
+    scales : FieldScales
+        Scales of the fields 0 and 2, 1/m^2.
     """
     cell: AtlasCell
-    scale0: float
-    scale2: float
+    scales: FieldScales
 
 
 class GroupCells(NamedTuple):
@@ -202,7 +208,7 @@ class GroupCells(NamedTuple):
         Interpolation fractions.
     front, width : (G,) arrays
         :math:`t_f` and :math:`w`, ns.
-    scale0, scale2 : (G,) arrays
+    scale_field0, scale_field2 : (G,) arrays
         Scales of fields 0 and 2, 1/m^2.
     """
     hit: np.ndarray
@@ -212,8 +218,8 @@ class GroupCells(NamedTuple):
     angular_fraction: np.ndarray
     front: np.ndarray
     width: np.ndarray
-    scale0: np.ndarray
-    scale2: np.ndarray
+    scale_field0: np.ndarray
+    scale_field2: np.ndarray
 
     def select(self, mask: np.ndarray) -> GroupCells:
         """The cells of the groups chosen by ``mask``."""
@@ -271,8 +277,10 @@ def path_width(r: float, theta: float, R: float, g: float) -> float:
     adds at the broadside; the third the detour of a pencil turned away
     from the OM. The factors 1/2 and 1/4 and the ratio
     :math:`(1 - |g|)/(1 + |g|)` (``forward_ratio``) are not derived here and
-    their origin is not recorded; they place the time nodes of the tables
-    (``docs/order1.md``, section "Lookup and time bins").
+    their origin is open: no derivation and no script that chose them against
+    the fine time grid is recorded. They place the time nodes of the tables
+    (``docs/order1.md``, section "Lookup and time bins"), so the table
+    accuracy depends on them.
 
     Parameters
     ----------
@@ -397,22 +405,22 @@ def _spectral_scale(r, R, mu, mus, s0w, s2w) -> FieldScales:
     FieldScales
         Scales of fields 0 and 2, 1/m^2.
     """
-    first = 0.
-    second = 0.
+    scale_field0 = 0.
+    scale_field2 = 0.
     for band in range(len(mu)):
-        factor = mus[band] * math.exp(-mu[band] * (r - R)) / r
-        first += s0w[band] * factor
-        second += s2w[band] * factor
-    return FieldScales(first, second)
+        band_factor = mus[band] * math.exp(-mu[band] * (r - R)) / r
+        scale_field0 += s0w[band] * band_factor
+        scale_field2 += s2w[band] * band_factor
+    return FieldScales(scale_field0, scale_field2)
 
 
 @njit(cache=True, inline='always')
 def _scaled_cell(r, theta, R, log_radii, hit_nodes, miss_nodes, g, speed_max, mu, mus, s0w, s2w):
-    """Steps 1-2 of one group."""
+    """Steps 1-2 of one group: its cell in the tables and the scales of its fields."""
     cell = atlas_cell(r=r, theta=theta, R=R, log_radii=log_radii, hit_nodes=hit_nodes, miss_nodes=miss_nodes, g=g,
                       speed_max=speed_max)
     scales = _spectral_scale(r=r, R=R, mu=mu, mus=mus, s0w=s0w, s2w=s2w)
-    return ScaledCell(cell, scales.field0, scales.field2)
+    return ScaledCell(cell, scales)
 
 
 @njit(cache=True, inline='always')
@@ -420,14 +428,7 @@ def _prepared_cell(cells, group):
     """Steps 1-2 of group ``group`` from :class:`GroupCells`."""
     cell = AtlasCell(cells.hit[group], cells.i[group], cells.j[group], cells.radial_fraction[group],
                      cells.angular_fraction[group], cells.front[group], cells.width[group])
-    return ScaledCell(cell, cells.scale0[group], cells.scale2[group])
-
-
-@njit(cache=True, inline='always')
-def _check_radius(r, R, log_radii):
-    """Groups inside the glass or outside the radial rows of the tables cannot be read."""
-    if r <= R or math.log(r) < log_radii[0] or math.log(r) > log_radii[-1]:
-        raise ValueError('pencil geometry outside the order-1 tables: need R < r within the radial rows')
+    return ScaledCell(cell, FieldScales(cells.scale_field0[group], cells.scale_field2[group]))
 
 
 @njit(cache=True, inline='always')
@@ -448,25 +449,47 @@ def _check_group_geometry(r, theta, R, log_radii, rows_known):
 # ---------------------------------------------------------------------------
 
 @njit(cache=True, inline='always')
-def _group_charge(total, coefficients, moments, scaled, table) -> GroupCharge:
-    r"""Step 3: the coefficients :math:`c_{fm}` of a group and its charge.
+def _field_scale(scales: FieldScales, field: int) -> float:
+    """The scale of field 0 or 2 (array index ``field`` = 0 or 1)."""
+    return scales.field0 if field == 0 else scales.field2
+
+
+@njit(cache=True, inline='always')
+def _in_cell(table, cell, tail):
+    """Bilinear reading of ``table`` in the cell of a group at the remaining indices ``tail``."""
+    return bilinear(table=table, i=cell.i, j=cell.j, tail=tail, radial_fraction=cell.radial_fraction,
+                    angular_fraction=cell.angular_fraction)
+
+
+@njit(cache=True, inline='always')
+def _coefficients(coefficients, moments, scales) -> None:
+    r"""Step 3: :math:`c_{fm}` = ``moments[f, m]`` times the scale of field :math:`f`, written into ``coefficients``."""
+    for field in range(2):
+        scale = _field_scale(scales, field)
+        for m in range(MOMENTS):
+            coefficients[field, m] = moments[field, m] * scale
+
+
+@njit(cache=True, inline='always')
+def _group_charge(total, coefficients, cell, table) -> GroupCharge:
+    r"""Step 3: the charge :math:`\sum_{f,m} c_{fm}\,q_{fm}` of a group.
 
     Every term :math:`c_{fm}\,q_{fm}` is added to the running ``total`` and
-    to the group's own charge in the same order. Returns both.
+    to the group's own charge in the same order: adding the finished charge
+    of the group to ``total`` instead rounds differently and would change
+    the recorded sums in the last bits. Terms with :math:`c_{fm} = 0` are
+    skipped. Returns both.
     """
-    cell = scaled.cell
-    local = 0.
+    group = 0.
     for field in range(2):
-        scale = scaled.scale0 if field == 0 else scaled.scale2
         for m in range(MOMENTS):
-            coefficient = moments[field, m] * scale
-            coefficients[field, m] = coefficient
+            coefficient = coefficients[field, m]
             if coefficient == 0.:
                 continue
-            value = bilinear(table, cell.i, cell.j, (field, m), cell.radial_fraction, cell.angular_fraction)
-            total += coefficient * value
-            local += coefficient * value
-    return GroupCharge(total, local)
+            term = coefficient * _in_cell(table, cell, (field, m))
+            total += term
+            group += term
+    return GroupCharge(total, group)
 
 
 @njit(cache=True, inline='always')
@@ -480,10 +503,10 @@ def _contract_fields(table, cell, moments, scales, absolute):
     """
     total = 0.
     for field in range(2):
-        scale = scales.field0 if field == 0 else scales.field2
+        scale = _field_scale(scales, field)
         for m in range(MOMENTS):
             coefficient = moments[field, m] * scale
-            value = bilinear(table, cell.i, cell.j, (field, m), cell.radial_fraction, cell.angular_fraction)
+            value = _in_cell(table, cell, (field, m))
             total += (abs(coefficient) if absolute else coefficient) * value
     return total
 
@@ -499,51 +522,63 @@ def _store_cell(cells, group, scaled):
     cells.angular_fraction[group] = cell.angular_fraction
     cells.front[group] = cell.front
     cells.width[group] = cell.width
-    cells.scale0[group] = scaled.scale0
-    cells.scale2[group] = scaled.scale2
+    cells.scale_field0[group] = scaled.scales.field0
+    cells.scale_field2[group] = scaled.scales.field2
 
 
 @njit(cache=True, inline='always')
-def _group_profile(profile, primitive, coefficients, cell, cdf, integral, time_major, need_integral):
-    r"""Step 4: :math:`F_k = \sum_{f,m} c_{fm} F_{fm,k}` and, if needed, the primitive, from the four corners."""
+def _profile_time_major(profile, primitive, coefficients, cell, cdf, integral, need_integral):
+    r"""Step 4 for the time-contiguous layout ``(I, J, 2, 10, K)`` of the profiles.
+
+    The nodes are independent lanes of the inner loop; the sum over
+    :math:`(f, m)` keeps its order.
+    """
     nodes = len(profile)
-    profile[:] = 0.
-    primitive[:] = 0.
-    i = cell.i
-    j = cell.j
-    radial = cell.radial_fraction
-    angular = cell.angular_fraction
-    if time_major:
-        # independent time lanes: the sum over the moments keeps its order
+    for field in range(2):
+        for m in range(MOMENTS):
+            coefficient = coefficients[field, m]
+            if coefficient == 0.:
+                continue
+            for k in range(nodes):
+                profile[k] += coefficient * _in_cell(cdf, cell, (field, m, k))
+    if not need_integral:
+        return
+    for k in range(nodes):
+        value = 0.
         for field in range(2):
             for m in range(MOMENTS):
                 coefficient = coefficients[field, m]
-                if coefficient == 0.:
-                    continue
-                for k in range(nodes):
-                    profile[k] += coefficient * bilinear(cdf, i, j, (field, m, k), radial, angular)
-        if need_integral:
-            for k in range(nodes):
-                value = 0.
-                for field in range(2):
-                    for m in range(MOMENTS):
-                        coefficient = coefficients[field, m]
-                        if coefficient != 0.:
-                            value += coefficient * bilinear(integral, i, j, (k, field, m), radial, angular)
-                primitive[k] = value
-        return
-    for k in range(nodes):
+                if coefficient != 0.:
+                    value += coefficient * _in_cell(integral, cell, (k, field, m))
+        primitive[k] = value
+
+
+@njit(cache=True, inline='always')
+def _profile_node_major(profile, primitive, coefficients, cell, cdf, integral, need_integral):
+    r"""Step 4 for the layout ``(I, J, K, 2, 10)`` of the profiles: one node at a time."""
+    for k in range(len(profile)):
         value = 0.
         antiderivative = 0.
         for field in range(2):
             for m in range(MOMENTS):
                 coefficient = coefficients[field, m]
                 if coefficient != 0.:
-                    value += coefficient * bilinear(cdf, i, j, (k, field, m), radial, angular)
+                    value += coefficient * _in_cell(cdf, cell, (k, field, m))
                     if need_integral:
-                        antiderivative += coefficient * bilinear(integral, i, j, (k, field, m), radial, angular)
+                        antiderivative += coefficient * _in_cell(integral, cell, (k, field, m))
         profile[k] = value
         primitive[k] = antiderivative
+
+
+@njit(cache=True, inline='always')
+def _group_profile(profile, primitive, coefficients, cell, cdf, integral, time_major, need_integral):
+    r"""Step 4: :math:`F_k = \sum_{f,m} c_{fm} F_{fm,k}` and, if needed, the primitive, from the four corners."""
+    profile[:] = 0.
+    primitive[:] = 0.
+    if time_major:
+        _profile_time_major(profile, primitive, coefficients, cell, cdf, integral, need_integral)
+    else:
+        _profile_node_major(profile, primitive, coefficients, cell, cdf, integral, need_integral)
 
 
 @njit(cache=True, inline='always')
@@ -553,8 +588,7 @@ def _group_primitive(primitive, coefficients, cell, integral):
         value = 0.
         for field in range(2):
             for m in range(MOMENTS):
-                value += coefficients[field, m] * bilinear(integral, cell.i, cell.j, (k, field, m),
-                                                            cell.radial_fraction, cell.angular_fraction)
+                value += coefficients[field, m] * _in_cell(integral, cell, (k, field, m))
         primitive[k] = value
 
 
@@ -593,6 +627,38 @@ def quadratic_bound_holds(cdf: np.ndarray, total_variation: np.ndarray, charge: 
 # ---------------------------------------------------------------------------
 # 4. Time: the profile at a bin edge
 # ---------------------------------------------------------------------------
+
+@njit(cache=True, inline='always')
+def profile_at(u: float, step: float, cdf: np.ndarray) -> float:
+    r"""The profile :math:`F` at :math:`u`, linear between the nodes :math:`u_k = k\,\Delta u`.
+
+    ``u`` must lie in :math:`[0, u_{max}]`; the caller clips it. At the last
+    node the last panel is read, so the value is :math:`F_{last}`.
+
+    Parameters
+    ----------
+    u : float
+        Time coordinate, :math:`0 \le u \le u_{max}`.
+    step : float
+        :math:`\Delta u = u_{max}/(K - 1)`.
+    cdf : (K,) array
+        :math:`F_k`.
+
+    Returns
+    -------
+    float
+
+    Example
+    -------
+    Halfway between the nodes 1 and 2 of a profile rising by 0.25 per node:
+
+    >>> profile_at(u=0.75, step=0.5, cdf=np.linspace(0.0, 1.0, 5))
+    0.375
+    """
+    k = min(int(u / step), len(cdf) - 2)
+    fraction = u / step - k
+    return (1 - fraction) * cdf[k] + fraction * cdf[k + 1]
+
 
 @njit(cache=True, inline='always')
 def outside_time_window(clock: float, spread: float, front: float, width: float, maximum: float,
@@ -683,13 +749,11 @@ def local_cdf_average(lo: float, hi: float, front: float, width: float, maximum:
     >>> local_cdf_average(lo=10.0, hi=12.0, front=5.0, width=1.0, maximum=4.0, cdf=np.ones(5))
     1.0
     """
-    if hi == lo:
-        u = min(math.asinh(max(0., lo - front) / width), maximum)
-        k = min(int(u / maximum * (len(cdf) - 1)), len(cdf) - 2)
-        fraction = u / maximum * (len(cdf) - 1) - k
-        return (1 - fraction) * cdf[k] + fraction * cdf[k + 1]
-    length = hi - lo
     step = maximum / (len(cdf) - 1)
+    if hi == lo:
+        u_point = min(math.asinh(max(0., lo - front) / width), maximum)
+        return profile_at(u=u_point, step=step, cdf=cdf)
+    length = hi - lo
     if hi <= front:
         return 0.
     start = max(lo, front)
@@ -698,9 +762,7 @@ def local_cdf_average(lo: float, hi: float, front: float, width: float, maximum:
         return cdf[-1]
 
     # the value at the lower end, and the part of the window before the front
-    initial = min(int(u / step), len(cdf) - 2)
-    fraction = u / step - initial
-    baseline = (1 - fraction) * cdf[initial] + fraction * cdf[initial + 1]
+    baseline = profile_at(u=u, step=step, cdf=cdf)
     total = baseline * length
     if lo < front:
         total -= baseline * (min(hi, front) - lo)
@@ -791,10 +853,8 @@ def cdf_at_edge(time: float, clock: float, spread: float, front: float, width: f
     t = time - clock
     step = maximum / (len(cdf) - 1)
     if spread == 0.:
-        u = min(math.asinh(max(0., t - front) / width), maximum)
-        k = min(int(u / step), len(cdf) - 2)
-        fraction = u / step - k
-        return (1 - fraction) * cdf[k] + fraction * cdf[k + 1]
+        u_edge = min(math.asinh(max(0., t - front) / width), maximum)
+        return profile_at(u=u_edge, step=step, cdf=cdf)
     lo = t - spread / 2
     hi = t + spread / 2
     lower = math.asinh(max(0., lo - front) / width)
@@ -910,24 +970,24 @@ def time_cdf_rows(radii: np.ndarray, angles: np.ndarray, clocks: np.ndarray, spr
     [[True, True], [False, False]]
     """
     needed = np.zeros((2, len(log_radii)), np.bool_)
-    for p in range(len(radii)):
+    for group in range(len(radii)):
         if prepared is not None:
-            if outside_time_window(clock=clocks[p], spread=spreads[p], front=prepared.front[p],
-                                   width=prepared.width[p], maximum=maximum, edges=edges):
+            if outside_time_window(clock=clocks[group], spread=spreads[group], front=prepared.front[group],
+                                   width=prepared.width[group], maximum=maximum, edges=edges):
                 continue
-            branch = 0 if prepared.hit[p] else 1
-            i = prepared.i[p]
+            branch = 0 if prepared.hit[group] else 1
+            i = prepared.i[group]
             needed[branch, i] = True
             needed[branch, i + 1] = True
             continue
-        r = radii[p]
-        theta = angles[p]
+        r = radii[group]
+        theta = angles[group]
         if not math.isfinite(r) or r <= R or not 0 <= theta <= math.pi:
             continue
         # the nodes of the angular grids do not matter here: only the branch, the radial row, t_f and w are read
         cell = atlas_cell(r=r, theta=theta, R=R, log_radii=log_radii, hit_nodes=2, miss_nodes=2, g=g,
                           speed_max=speed)
-        if outside_time_window(clock=clocks[p], spread=spreads[p], front=cell.front, width=cell.width,
+        if outside_time_window(clock=clocks[group], spread=spreads[group], front=cell.front, width=cell.width,
                                maximum=maximum, edges=edges):
             continue
         branch = 0 if cell.hit else 1
@@ -939,6 +999,25 @@ def time_cdf_rows(radii: np.ndarray, angles: np.ndarray, clocks: np.ndarray, spr
 # ---------------------------------------------------------------------------
 # 3-5. Charge, bins and bounds of the groups of one OM
 # ---------------------------------------------------------------------------
+
+@njit(cache=True, inline='always')
+def _deposit_quadratic(bins, edges, clock, spread, cell, profile, charge, rule_sinh_u, rule_a, rule_b,
+                       rule_total_variation) -> bool:
+    r"""Step 4a: deposit the quadratic panels of the profile when :func:`quadratic_bound_holds`.
+
+    Returns
+    -------
+    bool
+        ``True`` if the panels were deposited into ``bins``; ``False`` if the
+        profile varies more than its ``charge`` allows and nothing was added,
+        so the group must be read edge by edge (step 4b).
+    """
+    if not quadratic_bound_holds(cdf=profile, total_variation=rule_total_variation, charge=charge):
+        return False
+    deposit_cdf(cdf=profile, clock=clock, spread=spread, front=cell.front, width=cell.width, edges=edges,
+                sinh_u=rule_sinh_u, A=rule_a, B=rule_b, bins=bins)
+    return True
+
 
 # 13.9 ms for the 2,178 groups and 79 bins of notebooks/order1.ipynb, with the checks of
 # FirstEntryAtlas.sum_groups (one thread, 2026-12-12, loaded machine):
@@ -1005,7 +1084,10 @@ def sum_groups(radii: np.ndarray, angles: np.ndarray, clocks: np.ndarray, spread
     Example
     -------
     Tables of ones and a profile rising linearly in :math:`u`: the charge
-    is the scale :math:`\mu_s e^{-\mu_t(r - R)}/r` and the bins hold it:
+    is the scale :math:`\mu_s e^{-\mu_t(r - R)}/r` of one band,
+    :math:`0.02\,e^{-0.1\,(3 - 0.216)}/3 = 0.02 \cdot 0.75697 / 3 = 0.0050466`.
+    The profile reaches 1 before the last edge at 1000 ns, so the bins hold
+    the whole charge:
 
     >>> log_radii = np.log(np.array([2.0, 4.0]))
     >>> moments = np.zeros((1, 2, 10))
@@ -1043,11 +1125,11 @@ def sum_groups(radii: np.ndarray, angles: np.ndarray, clocks: np.ndarray, spread
             scaled = _prepared_cell(cells=prepared, group=group)
         cell = scaled.cell
 
-        # 3. charge
-        added = _group_charge(total=charge, coefficients=coefficients, moments=moments[group], scaled=scaled,
+        # 3. coefficients and charge
+        _coefficients(coefficients=coefficients, moments=moments[group], scales=scaled.scales)
+        added = _group_charge(total=charge, coefficients=coefficients, cell=cell,
                               table=hit_charge if cell.hit else miss_charge)
         charge = added.total
-        local_charge = added.group
         if not len(edges):
             continue
         clock = clocks[group]
@@ -1064,16 +1146,16 @@ def sum_groups(radii: np.ndarray, angles: np.ndarray, clocks: np.ndarray, spread
                        cdf=hit_cdf if cell.hit else miss_cdf, integral=integral, time_major=time_major,
                        need_integral=need_integral)
 
-        # quadratic panels when their bound allows
+        # 4a. quadratic panels when their bound allows
         if quadratic_time:
-            if quadratic_bound_holds(cdf=profile, total_variation=quadratic_tv, charge=local_charge):
-                deposit_cdf(cdf=profile, clock=clock, spread=spread, front=cell.front, width=cell.width,
-                            edges=edges, sinh_u=sinh_u, A=quadratic_a, B=quadratic_b, bins=bins)
+            if _deposit_quadratic(bins=bins, edges=edges, clock=clock, spread=spread, cell=cell, profile=profile,
+                                  charge=added.group, rule_sinh_u=sinh_u, rule_a=quadratic_a, rule_b=quadratic_b,
+                                  rule_total_variation=quadratic_tv):
                 continue
             guards += 1
             _group_primitive(primitive=primitive, coefficients=coefficients, cell=cell, integral=integral)
 
-        # the profile at every edge
+        # 4b. the profile at every edge
         add_profile_to_bins(bins=bins, edges=edges, clock=clock, spread=spread, front=cell.front, width=cell.width,
                             maximum=maximum, cdf=profile, integral=primitive)
     return GroupSum(charge, bins, guards)
@@ -1099,7 +1181,8 @@ def charge_groups(radii: np.ndarray, angles: np.ndarray, moments: np.ndarray, lo
 
     Example
     -------
-    Tables of ones give the scale :math:`\mu_s e^{-\mu_t(r - R)}/r`:
+    Tables of ones give the scale :math:`\mu_s e^{-\mu_t(r - R)}/r`,
+    :math:`0.02\,e^{-0.1\,(3 - 0.216)}/3 = 0.02 \cdot 0.75697 / 3 = 0.0050466`:
 
     >>> log_radii = np.log(np.array([2.0, 4.0]))
     >>> moments = np.zeros((1, 2, 10))
@@ -1113,12 +1196,12 @@ def charge_groups(radii: np.ndarray, angles: np.ndarray, moments: np.ndarray, lo
     charges = np.zeros(len(radii))
     for group in range(len(radii)):
         r = radii[group]
-        _check_radius(r, R, log_radii)
-        cell = atlas_cell(r=r, theta=angles[group], R=R, log_radii=log_radii, hit_nodes=hit_charge.shape[1],
-                          miss_nodes=miss_charge.shape[1], g=g, speed_max=speed_max)
-        scales = _spectral_scale(r=r, R=R, mu=mu, mus=mus, s0w=s0w, s2w=s2w)
-        charges[group] = _contract_fields(table=hit_charge if cell.hit else miss_charge, cell=cell,
-                                          moments=moments[group], scales=scales, absolute=False)
+        _check_group_geometry(r=r, theta=angles[group], R=R, log_radii=log_radii, rows_known=False)
+        scaled = _scaled_cell(r=r, theta=angles[group], R=R, log_radii=log_radii, hit_nodes=hit_charge.shape[1],
+                              miss_nodes=miss_charge.shape[1], g=g, speed_max=speed_max, mu=mu, mus=mus,
+                              s0w=s0w, s2w=s2w)
+        charges[group] = _contract_fields(table=hit_charge if scaled.cell.hit else miss_charge, cell=scaled.cell,
+                                          moments=moments[group], scales=scaled.scales, absolute=False)
     return charges
 
 
@@ -1133,7 +1216,10 @@ def charge_and_time_bounds(radii: np.ndarray, angles: np.ndarray, moments: np.nd
     The bound is :math:`\sum_{f,m} |c_{fm}|\,e_{fm}`, :math:`e` the stored
     total variation of the difference between the coarse and the fine
     profile (:class:`lighthit.receiver_first_adaptive.AdaptiveFirstEntry`),
-    interpolated like the charge. A positive clock window cannot raise it.
+    interpolated like the charge. A positive clock window cannot raise it:
+    the averaged profile is a mean of shifted copies of the profile, and the
+    total variation of a mean of functions is at most the mean of their
+    total variations.
 
     Parameters
     ----------
@@ -1148,7 +1234,9 @@ def charge_and_time_bounds(radii: np.ndarray, angles: np.ndarray, moments: np.nd
 
     Example
     -------
-    A negative coefficient gives a negative charge and a positive bound:
+    A negative coefficient gives a negative charge and a positive bound;
+    with tables of ones both have the magnitude of the scale
+    :math:`0.02\,e^{-0.1\,(3 - 0.216)}/3 = 0.0050466`:
 
     >>> log_radii = np.log(np.array([2.0, 4.0]))
     >>> moments = np.zeros((1, 2, 10))
@@ -1166,16 +1254,17 @@ def charge_and_time_bounds(radii: np.ndarray, angles: np.ndarray, moments: np.nd
     bounds = np.zeros(count)
     cells = GroupCells(hit=np.empty(count, np.bool_), i=np.empty(count, np.int64), j=np.empty(count, np.int64),
                        radial_fraction=np.empty(count), angular_fraction=np.empty(count), front=np.empty(count),
-                       width=np.empty(count), scale0=np.empty(count), scale2=np.empty(count))
+                       width=np.empty(count), scale_field0=np.empty(count), scale_field2=np.empty(count))
     for group in range(count):
         r = radii[group]
-        _check_radius(r, R, log_radii)
-        cell = atlas_cell(r=r, theta=angles[group], R=R, log_radii=log_radii, hit_nodes=hit_charge.shape[1],
-                          miss_nodes=miss_charge.shape[1], g=g, speed_max=speed_max)
-        scales = _spectral_scale(r=r, R=R, mu=mu, mus=mus, s0w=s0w, s2w=s2w)
-        _store_cell(cells=cells, group=group, scaled=ScaledCell(cell, scales.field0, scales.field2))
+        _check_group_geometry(r=r, theta=angles[group], R=R, log_radii=log_radii, rows_known=False)
+        scaled = _scaled_cell(r=r, theta=angles[group], R=R, log_radii=log_radii, hit_nodes=hit_charge.shape[1],
+                              miss_nodes=miss_charge.shape[1], g=g, speed_max=speed_max, mu=mu, mus=mus,
+                              s0w=s0w, s2w=s2w)
+        cell = scaled.cell
+        _store_cell(cells=cells, group=group, scaled=scaled)
         charges[group] = _contract_fields(table=hit_charge if cell.hit else miss_charge, cell=cell,
-                                          moments=moments[group], scales=scales, absolute=False)
+                                          moments=moments[group], scales=scaled.scales, absolute=False)
         bounds[group] = _contract_fields(table=hit_error if cell.hit else miss_error, cell=cell,
-                                         moments=moments[group], scales=scales, absolute=True)
+                                         moments=moments[group], scales=scaled.scales, absolute=True)
     return ChargeBounds(charges, bounds, cells)

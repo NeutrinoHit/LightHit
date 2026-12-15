@@ -725,3 +725,27 @@ def test_cdf_at_edge_of_a_window_over_a_profile_that_returns_to_its_end_value_is
     value = cdf_at_edge(time=(lo + hi) / 2, clock=0.0, spread=hi - lo, integral=integral, **kwargs)
     assert mean == pytest.approx(0.881, abs=1e-3)
     assert value == pytest.approx(mean, rel=1e-9)
+
+
+def _unit_tables_call(radius, theta):
+    moments = np.zeros((1, 2, 10))
+    moments[0, 0, 0] = 1.0
+    return dict(radii=np.array([radius]), angles=np.array([theta]), moments=moments,
+                log_radii=np.log(np.array([2.0, 4.0])), R=0.216, g=0.9, mu=np.array([0.1]),
+                mus=np.array([0.02]), s0w=np.ones(1), s2w=np.zeros(1), speed_max=0.22,
+                hit_charge=np.ones((2, 9, 2, 10)), miss_charge=np.ones((2, 33, 2, 10)))
+
+
+@pytest.mark.parametrize("radius, theta", [(float("nan"), 0.5), (3.0, -0.1), (3.0, 3.2), (0.1, 0.5), (5.0, 0.5)])
+def test_charge_groups_refuses_geometry_outside_the_tables(radius, theta):
+    """A NaN radius, an angle outside [0, pi], a radius inside the glass or beyond the rows raise."""
+    with pytest.raises(ValueError, match="outside the order-1 tables"):
+        charge_groups(**_unit_tables_call(radius, theta))
+
+
+def test_profile_at_clips_at_last_node():
+    """At u_max the last panel is read with fraction 1: the value is the last node."""
+    from lighthit._receiver_first_lookup import profile_at
+    cdf = np.linspace(0.0, 1.0, 5)
+    assert profile_at(u=2.0, step=0.5, cdf=cdf) == 1.0
+    assert profile_at(u=0.0, step=0.5, cdf=cdf) == 0.0
