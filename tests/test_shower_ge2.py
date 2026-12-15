@@ -170,3 +170,45 @@ def test_the_predictor_of_a_point_like_shower_is_the_directional_kernel_of_a_poi
             item, detector_.positions_m, -detector_.orientations, kernel.acceptance()["alpha"],
             source_omega_per_ns=np.zeros(1), ge2_only=True)[0, :, 1].real
     np.testing.assert_allclose(direct, point, rtol=1e-6)
+
+
+def test_thread_budget_is_one_thread_per_block_of_elements_and_is_restored():
+    import numba
+    before = numba.get_num_threads()
+    with ge2._numba_threads_for(ge2.ELEMENTS_PER_THREAD * 3):
+        assert numba.get_num_threads() == min(before, 3)
+    assert numba.get_num_threads() == before
+    with pytest.raises(RuntimeError):
+        with ge2._numba_threads_for(0):
+            assert numba.get_num_threads() == 1
+            raise RuntimeError
+    assert numba.get_num_threads() == before
+
+
+def test_collapse_of_vanishing_channels_takes_the_plain_mean_of_the_points(kernel):
+    steps = replace(lh.CherenkovTrack([12.0, 3.0, 0.0], [0.0, 0.0, 1.0], 2.0).to_elements(
+        step_m=0.5), cone_model="spectral")
+    fold = BandFold.of(kernel, rank=1)
+    source = node_sources(kernel, steps, basis=lh.ShowerBasis(), fold=fold, omega_per_ns=np.zeros(1),
+                          frame=AxisFrame.of(steps.field(0)))[0]
+    dark = replace(source, z_m=np.array([0.0, 1.0]), transverse_m=np.zeros((2, 2)),
+                   channels=np.zeros_like(source.channels[:2]))
+    reduced = collapse([dark], cell_m=4.0)[0]
+    np.testing.assert_allclose(reduced.z_m, [0.5])
+
+
+def test_one_band_of_a_folded_bundle_keeps_that_band_only():
+    folded = {"omega": np.zeros(2), "coefficients": np.arange(3.0)[:, None],
+              "absorption": np.array([1.0, 2.0, 3.0]), "speed": np.array([4.0, 5.0, 6.0])}
+    one = ge2._one_band(folded, 1)
+    np.testing.assert_array_equal(one["coefficients"], [[1.0]])
+    np.testing.assert_array_equal(one["absorption"], [2.0])
+    np.testing.assert_array_equal(one["speed"], [5.0])
+    assert one["omega"] is folded["omega"]
+
+
+def test_apply_folded_without_receivers_is_empty():
+    folded = {"omega": np.zeros(4)}
+    empty = apply_folded(folded, [], receivers_m=np.zeros((0, 3)), look_directions=np.zeros((0, 3)),
+                         alpha=np.ones(1), area_m2=np.zeros(0), radial_window_m=(1.0, 10.0))
+    assert empty.shape == (4, 0)
