@@ -1,13 +1,11 @@
 #!/usr/bin/env python3
 r"""Build event-independent beta=1 >=2 finite-track optical response rows.
 
-The optical input is a serialized model or an installed optical provider,
-together with existing directional RTE splines. The segment geometry uses
-a generic straight source and test receivers. Saved events are unnecessary.
-
 Why
 ---
-Integrate multiple-scattering spectra along a finite straight track. The
+The atlas depends on the water and the OM only: it is built from a
+serialized model (or the installed optical provider) and the directional RTE
+tables, with no event input. The
 light scattered two and more times (order :math:`\ge 2`, "GE2") that an
 optical module counts from a straight piece of a muon is an integral of the
 point response of the Cherenkov cone along the piece
@@ -41,8 +39,11 @@ symbol                         code                        unit
                                of the muon at the closest
                                point
 :math:`K`                      ``FRANK_TAMM_PREFACTOR_     nm/m
-                               NM_PER_M``: :math:`c_0`
-                               per metre of a real track
+                               NM_PER_M``: the
+                               Frank-Tamm coefficient
+                               :math:`c_0` per metre of
+                               track, :math:`K = 2\pi\alpha\cdot 10^9`
+                               nm/m
 :math:`S(\omega)`              spectrum of a piece at the  pe
                                OM
 :math:`q,\ b_m`                its charge :math:`S(0)`     pe
@@ -50,8 +51,8 @@ symbol                         code                        unit
 :math:`N_r`                    ``normalization`` of a row  pe
 =============================  ==========================  =========
 
-rho is impact radius and omega is angular frequency. The source clock
-for beta=1 advances by the inverse vacuum light speed per metre.
+The source clock for :math:`\beta = 1` advances by the inverse vacuum light
+speed per metre.
 
 Method
 ------
@@ -80,7 +81,16 @@ Method
        f = \sqrt{\frac{n_g^2}{c^2} - \kappa^2},
 
    so :math:`t_c = -\rho f` puts the first light at :math:`t = 0`
-   (:func:`front_slope_ns_per_m`). With the scale
+   (:func:`front_slope_ns_per_m`). :math:`f` is computed with :math:`n_g` of
+   the middle wavelength node (:func:`middle_group_index`); light of nodes
+   with a smaller :math:`n_g` arrives up to :math:`\rho (f - f_{\min})`
+   before :math:`t = 0`, inside the -60 ns margin of the time bins. The
+   spectrum of a piece :math:`u_e \le u \le u_s` of the reference is
+   :math:`S(\omega) = K\,e^{i\omega t_c}\,[P(u_s) - P(u_e)]`, with
+   :math:`P` the primitive of the point response
+   (``SegmentPrimitive.segment``, ``coefficient0_per_m`` = :math:`K`), so
+   that the charge is in photoelectrons; the atlas gives the same
+   :math:`S` from its rows, which hold :math:`P/N_r`. With the scale
    :math:`q_{\rm bright}` = ``--bright-charge-pe`` the errors are
 
    .. math::
@@ -101,10 +111,10 @@ import argparse
 import hashlib
 import json
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from time import perf_counter, process_time, thread_time
-from typing import NamedTuple
+from typing import Callable, NamedTuple
 
 import numba
 import numpy as np
@@ -113,11 +123,11 @@ from scipy.interpolate import CubicSpline
 
 import lighthit as lh
 from _atomic import publish, report_line, savez
-# K = 2 pi alpha 1e9 nm/m, c_0 per metre of a real track (the checks are in
-# photoelectrons), taken from lighthit.constants so that the builder and the
-# runtime scale charges by the same number to the last digit
+# K = 2 pi alpha 1e9 nm/m (see the Notation table) comes from lighthit.constants,
+# so that the builder and the runtime scale charges by the same number
 from lighthit.constants import C_VACUUM_M_PER_NS, FRANK_TAMM_PREFACTOR_NM_PER_M
 from lighthit.ge2_kernel_store import Ge2KernelStore
+from lighthit.muon.api import N_OMEGA_NODES, N_READOUT_NODES, OMEGA_MAX_PER_NS
 from lighthit.muon.track_ge2_atlas import DiskTrackGe2Atlas, row_normalization, track_ge2_optics_metadata
 from lighthit.muon.track_ge2_primitive import (
     ASINH_STEP, MAX_PANEL_M, MONOMIALS, SegmentPrimitive, build_track_ge2_orientation_row,
@@ -126,14 +136,15 @@ from lighthit.readout import inverse_bins
 from lighthit.receiver import SphereSurface
 from lighthit.receiver_vertex import ReceiverVertexConfig
 
-#: Largest frequency of the pack, 1/ns, and the number of nodes of the full
-#: frequency axis: the stored spectrum of the routes is
-#: ``lighthit.shower.api.FREQUENCIES_PER_NS = linspace(0, 1.2, 65)``.
-OMEGA_MAX_PER_NS = 1.2
-FULL_FREQUENCY_NODES = 65
+#: Number of nodes of the full frequency axis, ``linspace(0, OMEGA_MAX_PER_NS,
+#: FULL_FREQUENCY_NODES)`` = ``lighthit.muon.api.FREQUENCIES_PER_NS``, the
+#: stored spectrum of the routes (largest frequency 1.2 1/ns).
+FULL_FREQUENCY_NODES = N_OMEGA_NODES
 
 #: Henyey-Greenstein asymmetry given to the medium of an installed optical
-#: provider, which does not supply one. Its origin is open.
+#: provider, which does not supply one: the default of
+#: ``lighthit.SpectralMedium``. Its origin is open; ``check_cached_medium``
+#: requires it to equal the value the directional tables were solved with.
 PROVIDER_G = .9
 
 #: Highest acceptance degree the atlas represents: its rows hold the
@@ -162,7 +173,7 @@ class ValidationSettings:
     output_frequencies : int
         Number of frequencies the spectra are interpolated to before the
         time bins are formed: the length of the readout grid of the
-        kernel, ``lighthit.transport.KernelConfig.omega_per_ns``,
+        routes, ``lighthit.muon.api.READOUT_PER_NS`` =
         ``linspace(0, 1.2, 321)``.
     time_edges_ns : (start, stop, step)
         Arguments of ``numpy.arange`` for the time bins, ns from the first
@@ -181,7 +192,7 @@ class ValidationSettings:
     compile_rho_m : float
         Radius of the point response evaluated once before the timed rows.
     """
-    output_frequencies: int = 321
+    output_frequencies: int = N_READOUT_NODES
     time_edges_ns: tuple = (-60., 745., 5.)
     looks: tuple = ((0., 0., 1.), (.6, 0., .8), (-.5, np.sqrt(.5), .5))
     reference_order: int = 14
@@ -234,6 +245,21 @@ def front_slope_ns_per_m(group_index: float, clock_ns_per_m: float) -> float:
     True
     """
     return float(np.sqrt((group_index / C_VACUUM_M_PER_NS)**2 - clock_ns_per_m**2))
+
+
+def middle_group_index(metadata: dict) -> float:
+    r"""The group index :math:`n_g` of the middle wavelength node, which sets the front slope (step 3).
+
+    One node stands for the spectrum; see :func:`front_slope_ns_per_m` and
+    the Method for the early light of the other nodes.
+
+    Examples
+    --------
+    >>> middle_group_index(dict(group_index=[1.3, 1.4, 1.5]))
+    1.4
+    """
+    group_index = metadata['group_index']
+    return group_index[len(group_index) // 2]
 
 
 def validation_cuts(rho: float, reach: float) -> np.ndarray:
@@ -330,6 +356,170 @@ def cut_errors(*, atlas_spectrum: np.ndarray, reference_spectrum: np.ndarray, at
         reference_bins_sum_pe=reference_bins_sum_pe)
 
 
+@dataclass(frozen=True)
+class CutVerdict:
+    r"""Verdicts on one piece and one look (step 3).
+
+    Attributes
+    ----------
+    passed : bool
+        :math:`\max(\epsilon_q, \epsilon_b) \le` tolerance.
+    charge_passed : bool
+        :math:`\epsilon_q \le` tolerance.
+    front_passed : bool
+        ``passed`` for a piece that is not behind the OM; true for the piece
+        behind the OM.
+    backward_passed : bool
+        For the piece behind the OM, the time-bin error is within
+        :math:`\max(`\ ``backward_absolute_pe``,
+        tolerance :math:`\cdot \max(\sum_m|b_{{\rm ref},m}|, q_{\rm bright}))`;
+        true for the other pieces.
+    """
+    passed: bool
+    charge_passed: bool
+    front_passed: bool
+    backward_passed: bool
+
+
+def cut_verdict(errors: CutErrors, *, is_backward: bool, tolerance: float, bright_charge_pe: float,
+                backward_absolute_pe: float) -> CutVerdict:
+    r"""Verdicts of :class:`CutVerdict` from the errors of one piece (step 3).
+
+    The piece behind the OM (``is_backward``) holds weak light, all
+    scattered backward: its time bins are judged by the absolute bound
+    ``backward_absolute_pe`` or ``tolerance`` times the reference bins,
+    whichever is larger. The other pieces are judged by ``tolerance``.
+
+    Examples
+    --------
+    A charge 2 % off fails a tolerance of 1 % on a piece in front of the OM:
+
+    >>> errors = CutErrors(charge_error_pe=0.02, bins_l1_error_pe=0.0, charge_scaled_error=0.02,
+    ...                    bins_scaled_l1=0.0, reference_bins_sum_pe=1.0)
+    >>> cut_verdict(errors, is_backward=False, tolerance=0.01, bright_charge_pe=1e-5,
+    ...             backward_absolute_pe=1e-6)
+    CutVerdict(passed=False, charge_passed=False, front_passed=False, backward_passed=True)
+
+    Behind the OM only the time bins count: a bin error 5e-3 pe of 1 pe is
+    within :math:`0.01 \cdot 1` pe:
+
+    >>> errors = CutErrors(charge_error_pe=0.5, bins_l1_error_pe=5e-3, charge_scaled_error=0.5,
+    ...                    bins_scaled_l1=5e-3, reference_bins_sum_pe=1.0)
+    >>> cut_verdict(errors, is_backward=True, tolerance=0.01, bright_charge_pe=1e-5,
+    ...             backward_absolute_pe=1e-6).backward_passed
+    True
+    """
+    passed = bool(max(errors.charge_scaled_error, errors.bins_scaled_l1) <= tolerance)
+    if is_backward:
+        backward_bound_pe = max(backward_absolute_pe,
+                                tolerance * max(errors.reference_bins_sum_pe, bright_charge_pe))
+        backward_passed = bool(errors.bins_l1_error_pe <= backward_bound_pe)
+    else:
+        backward_passed = True
+    return CutVerdict(passed=passed, charge_passed=bool(errors.charge_scaled_error <= tolerance),
+                      front_passed=passed or is_backward, backward_passed=backward_passed)
+
+
+@dataclass(frozen=True)
+class CutDetail:
+    r"""The record of one look and one piece in the manifest (step 3).
+
+    Attributes
+    ----------
+    orientation, cut : int
+        Index of the look and of the piece (``CUT_NAMES``).
+    charge_pe : float
+        Reference charge :math:`q_{\rm ref}`.
+    charge_error_pe, bins_l1_error_pe, charge_scaled_error, bins_scaled_l1 : float
+        Fields of :class:`CutErrors`.
+    bins_l1_over_whole_track : float
+        :math:`\sum_m |b_m - b_{{\rm ref},m}|` over
+        :math:`\max(\sum_m |b_{\rm whole}|, q_{\rm bright})`, the bin error of
+        the piece against the bins of the whole track of the same look.
+    passed : bool
+        :attr:`CutVerdict.passed`.
+    """
+    orientation: int
+    cut: int
+    charge_pe: float
+    charge_error_pe: float
+    bins_l1_error_pe: float
+    charge_scaled_error: float
+    bins_scaled_l1: float
+    bins_l1_over_whole_track: float
+    passed: bool
+
+
+@dataclass(frozen=True)
+class IntervalCheck:
+    r"""The check of one interval at its geometric midpoint (step 3).
+
+    Attributes
+    ----------
+    impact_m : float
+        :math:`\rho = \sqrt{\rho_j\rho_{j+1}}`.
+    passed, front_passed, charge_passed, backward_passed : bool
+        :class:`CutVerdict` over all looks and pieces.
+    max_charge_scaled, max_bins_scaled : float
+        Largest :math:`\epsilon_q` and :math:`\epsilon_b`.
+    details : list of CutDetail
+        Every look and piece.
+    low_m, high_m : float
+        The nodes :math:`\rho_j`, :math:`\rho_{j+1}` of the interval.
+    """
+    impact_m: float
+    passed: bool
+    front_passed: bool
+    charge_passed: bool
+    backward_passed: bool
+    max_charge_scaled: float
+    max_bins_scaled: float
+    details: list[CutDetail]
+    low_m: float
+    high_m: float
+
+    @property
+    def refine(self) -> bool:
+        """The interval gets a new row: its front or its charge failed."""
+        return not self.front_passed or not self.charge_passed
+
+
+@dataclass(frozen=True)
+class ReferenceSpectra:
+    r"""Spectra of the five pieces at one radius by the finer direct quadrature (step 3).
+
+    Attributes
+    ----------
+    spectra : (looks, cuts, W) complex array
+        :math:`S(\omega)` of each look and piece.
+    looks : (3, 3) array
+        The looks.
+    cuts : (5, 2) array
+        :func:`validation_cuts`.
+    rho : float
+        Impact radius, m.
+    cpu_seconds : float
+        Cost of the quadrature, s.
+    """
+    spectra: np.ndarray
+    looks: np.ndarray
+    cuts: np.ndarray
+    rho: float
+    cpu_seconds: float
+
+    @classmethod
+    def load(cls, path: Path) -> "ReferenceSpectra":
+        """Read a reference saved by :meth:`save`."""
+        with np.load(path, allow_pickle=False) as saved:
+            return cls(spectra=saved['spectra'].copy(), looks=saved['looks'].copy(), cuts=saved['cuts'].copy(),
+                       rho=float(saved['rho']), cpu_seconds=float(saved['cpu_seconds']))
+
+    def save(self, path: Path) -> None:
+        """Write the reference, atomically."""
+        savez(path, spectra=self.spectra, looks=self.looks, cuts=self.cuts, rho=np.array(self.rho),
+              cpu_seconds=np.array(self.cpu_seconds))
+
+
 # ---------------------------------------------------------------------------
 # Step 1: optics
 # ---------------------------------------------------------------------------
@@ -356,7 +546,7 @@ class PreparedOptics(NamedTuple):
     metadata: dict
 
 
-def provider_acceptance(parameters: np.ndarray):
+def provider_acceptance(parameters: np.ndarray) -> Callable[[np.ndarray], np.ndarray]:
     r"""Angular acceptance of the installed provider, :math:`a(x) = \max(\sum_k p_k (-x)^k, 0)`.
 
     :math:`x` is the cosine that LightHit passes to an acceptance and
@@ -368,7 +558,7 @@ def provider_acceptance(parameters: np.ndarray):
     >>> provider_acceptance(np.array([0.5, 0.5]))(np.array([-1.0, 0.0, 1.0])).tolist()
     [1.0, 0.5, 0.0]
     """
-    def angular(x):
+    def angular(x: np.ndarray) -> np.ndarray:
         return np.maximum(sum(parameters[k] * (-np.asarray(x))**k for k in range(len(parameters))), 0.)
     return angular
 
@@ -384,16 +574,20 @@ def provider_kernel(config: "lh.KernelConfig") -> "lh.TransportKernel":
     from bgvd_model import OpticalModule
     water = BaikalWater()
     medium = lh.SpectralMedium(
-        np.asarray(water.wavelength), np.asarray(water.absorption_inv_length),
-        np.asarray(water.scattering_inv_length), np.asarray(water.phase_refraction_index),
-        np.asarray(water.group_refraction_index), g=PROVIDER_G, provenance='installed optical provider only')
+        wavelength_nm=np.asarray(water.wavelength), absorption_per_m=np.asarray(water.absorption_inv_length),
+        scattering_per_m=np.asarray(water.scattering_inv_length),
+        phase_index=np.asarray(water.phase_refraction_index),
+        group_index=np.asarray(water.group_refraction_index), g=PROVIDER_G,
+        provenance='installed optical provider only')
 
-    def efficiency(wavelength_nm):
+    def efficiency(wavelength_nm: np.ndarray) -> np.ndarray:
         return OpticalModule.efficiency(wavelength_nm) * OpticalModule.transmission_gel_glass(wavelength_nm)
 
     detector = lh.DetectorArray(
-        np.zeros((1, 3)), np.array([[0., 0., 1.]]), np.pi * OpticalModule.radius**2,
-        provider_acceptance(np.asarray(OpticalModule.angular_parameters, float)), efficiency)
+        positions_m=np.zeros((1, 3)), orientations=np.array([[0., 0., 1.]]),
+        effective_area_m2=np.pi * OpticalModule.radius**2,
+        angular_acceptance=provider_acceptance(np.asarray(OpticalModule.angular_parameters, float)),
+        spectral_efficiency=efficiency)
     return lh.TransportKernel(medium, detector, config)
 
 
@@ -422,7 +616,7 @@ def kernel_on_bank_contract(kernel: "lh.TransportKernel", *, bundle: dict, cache
         same_glass = isinstance(surface, SphereSurface) and np.allclose(
             surface.radii(len(kernel.detector)), boundary['radius_m'], rtol=1e-12, atol=0)
         if not same_glass:
-            raise ValueError('model glass differs from prepared bank')
+            raise ValueError(f"glass radius of the model differs from the {boundary['radius_m']} m recorded by the bank")
     detector = replace(kernel.detector.subset(np.array([0])), receiver_surface=SphereSurface(boundary['radius_m']))
     config = replace(
         kernel.config, cache_directory=cache, wavelength_nodes=len(cache_names),
@@ -433,7 +627,7 @@ def kernel_on_bank_contract(kernel: "lh.TransportKernel", *, bundle: dict, cache
         radial_range_m=(float(radii_m[0]), float(radii_m[-1])), radial_nodes=len(radii_m))
     rebuilt = lh.TransportKernel(kernel.medium, detector, config)
     if not rebuilt.bundle_matches(bundle):
-        raise ValueError('bank source/receiver contract differs')
+        raise ValueError('the kernel rebuilt on the bank contract cannot evaluate the bundle of the pack')
     return rebuilt
 
 
@@ -447,12 +641,14 @@ def check_cached_medium(cache: Path, cache_names: tuple, metadata: dict) -> None
     recorded = [directional_metadata(cache, name)['medium'] for name in cache_names]
     wavelengths = np.array([medium['wavelength_nm'] for medium in recorded])
     if not np.array_equal(wavelengths, np.asarray(metadata['wavelength_nm'])):
-        raise ValueError('cached wavelength mismatch')
+        raise ValueError(f"wavelengths of the directional tables {wavelengths.tolist()} differ from "
+                         f"those of the model {list(metadata['wavelength_nm'])}")
     for field in ('absorption_per_m', 'scattering_per_m', 'group_index'):
         if not np.allclose([medium[field] for medium in recorded], metadata[field], rtol=1e-12, atol=0):
             raise ValueError('cached optical coefficients mismatch: ' + field)
-    if not np.allclose([medium['g'] for medium in recorded], metadata['g'], rtol=0, atol=1e-14):
-        raise ValueError('HG mismatch')
+    recorded_g = [medium['g'] for medium in recorded]
+    if not np.allclose(recorded_g, metadata['g'], rtol=0, atol=1e-14):
+        raise ValueError(f"mean cosine g of the directional tables {recorded_g} differs from the model {metadata['g']}")
 
 
 def load_optics(
@@ -493,20 +689,22 @@ def load_optics(
     metadata = track_ge2_optics_metadata(kernel)
     check_cached_medium(cache, cache_names, metadata)
     if kernel.acceptance()['degree'] > MAX_ACCEPTANCE_DEGREE:
-        raise ValueError('ten-component atlas requires acceptance degree<=3')
+        raise ValueError(f'the ten-component atlas requires acceptance degree <= {MAX_ACCEPTANCE_DEGREE}')
+    radius_window_m = np.exp(bundle['log_r'][[0, -1]]).tolist()
     metadata.update(
         cache_keys=list(cache_names), source_degree=int(bundle['degree']),
         acceptance_degree=int(bundle['acceptance_degree']),
-        radius_window_m=np.exp(bundle['log_r'][[0, -1]]).tolist(),
-        normalization='positive orientation-average local-infinite-track charge; fallback absolute channel norm',
+        radius_window_m=radius_window_m,
+        normalization=('positive orientation-average charge of the local infinite track; '
+                       'the absolute channel norm where that is not positive'),
         physical_limitations=[
             f'{len(cache_names)} Gauss-Legendre wavelength nodes of the RTE cache (the kernel quadrature)',
-            'same finite angular/frequency RTE approximation; no new independent transport solver',
-            'local radial cutoff300m is not a bound on omitted physical light',
-            'fixed beta=1 and clock1/c; nonrelativistic sources need direct fallback'],
+            'the same finite angular and frequency RTE approximation; no new independent transport solver',
+            f'the radial cutoff at {radius_window_m[1]:.0f} m is not a bound on the light left out',
+            'fixed beta = 1 and clock 1/c; sources with beta well below 1 need the direct calculation'],
         source_dependency='none: water and OM response only',
-        interpolation_phase='individual cumulative endpoint causal front, with scaled u/rho',
-        runtime_source_guard='beta=1 reference; near-beta1 clock mismatch needs explicit bound/fallback')
+        interpolation_phase='cumulative endpoint of each row at its causal front, with the scaled coordinate u/rho',
+        runtime_source_guard='beta = 1 reference; a clock that differs slightly from 1/c needs an explicit bound or the direct calculation')
     return PreparedOptics(kernel=kernel, bundle=bundle, metadata=metadata)
 
 
@@ -580,9 +778,7 @@ def _open_atlas(args: argparse.Namespace, bundle: dict, metadata: dict) -> "_Atl
     """
     omega = bundle['omega']
     clock_ns_per_m = metadata['clock_ns_per_m']
-    # One node stands for the spectrum: the middle node of the wavelength rule.
-    group_index = metadata['group_index'][len(metadata['group_index']) // 2]
-    front_ns_per_m = front_slope_ns_per_m(group_index, clock_ns_per_m)
+    front_ns_per_m = front_slope_ns_per_m(middle_group_index(metadata), clock_ns_per_m)
     evaluator_optics = {key: metadata[key] for key in [
         'alpha', 'wavelength_nm', 'wavelength_weight_nm', 'phase_index', 'efficiency', 'effective_area_m2',
         'beta']}
@@ -593,7 +789,7 @@ def _open_atlas(args: argparse.Namespace, bundle: dict, metadata: dict) -> "_Atl
     if manifest_path.exists():
         manifest = json.loads(manifest_path.read_text())
         if manifest['metadata']['optics_fingerprint'] != metadata['optics_fingerprint']:
-            raise ValueError('resume optics mismatch')
+            raise ValueError('the optics of the existing manifest differ from the optics of this build')
         rows = {float(item['impact_m']): item for item in manifest['rows']}
         manifest['status'] = 'building'
         manifest['metadata'] = metadata
@@ -684,7 +880,7 @@ class _AtlasBuild:
     began: float
     cpu_began: float
 
-    def _point_response(self, rho: float, look: np.ndarray):
+    def _point_response(self, rho: float, look: np.ndarray) -> Callable[[np.ndarray], np.ndarray]:
         r"""The point response :math:`g(u, \omega)` of the cone at ``rho`` for the given looks."""
         return cone_point_evaluator(self.bundle, impact_m=float(rho), look=look,
                                     backend='fused-looks', **self.evaluator_optics)
@@ -781,7 +977,7 @@ class _AtlasBuild:
 
     # -- step 3: check and refine --------------------------------------------
 
-    def _reference(self, rho: float) -> dict:
+    def _reference(self, rho: float) -> ReferenceSpectra:
         r"""Spectra of the five pieces at ``rho`` by a finer direct quadrature (step 3).
 
         The panels are ``VALIDATION.reference_refinement`` times shorter
@@ -791,18 +987,12 @@ class _AtlasBuild:
         :math:`h_k` the half-width of panel :math:`k` and :math:`\xi` the
         Gauss nodes on :math:`[-1, 1]`; ``SegmentPrimitive.build`` of the
         same order asks for the integrand at exactly these points, so it is
-        handed the stored values. The result is saved and reused.
-
-        Returns
-        -------
-        dict
-            ``spectra`` (looks, cuts, W), ``looks``, ``cuts``, ``rho`` and
-            ``cpu_seconds``.
+        handed the stored values (and refuses other points). The result is
+        saved and reused.
         """
         path = self.args.output / f'references/rho-{rho:.9f}.npz'
         if path.exists():
-            with np.load(path, allow_pickle=False) as saved:
-                return {key: saved[key].copy() for key in saved.files}
+            return ReferenceSpectra.load(path)
         cpu = process_time()
         order = VALIDATION.reference_order
         edges = track_ge2_axial_edges(rho, self.radius_max_m,
@@ -810,80 +1000,66 @@ class _AtlasBuild:
                                       asinh_step=ASINH_STEP / VALIDATION.reference_refinement)
         nodes, _ = leggauss(order)
         half = np.diff(edges) / 2
-        u = (edges[:-1, None] + half[:, None] * (nodes + 1)).ravel()
-        values = self._point_response(rho, self.looks)(u)
+        nodes_u = (edges[:-1, None] + half[:, None] * (nodes + 1)).ravel()
+        values = self._point_response(rho, self.looks)(nodes_u)
         reach = float(np.sqrt(self.radius_max_m * self.radius_max_m - rho * rho))
         cuts = validation_cuts(rho, reach)
         spectra = []
-        for i in range(len(self.looks)):
-            row = SegmentPrimitive.build(lambda x: values[i], edges, self.omega, order=order,
+        for look_values in values:
+            def stored_values(u: np.ndarray) -> np.ndarray:
+                np.testing.assert_allclose(u, nodes_u, rtol=1e-12, atol=1e-12)
+                return look_values
+
+            row = SegmentPrimitive.build(stored_values, edges, self.omega, order=order,
                                          clock_ns_per_m=self.clock_ns_per_m)
             spectra.append(row.segment(cuts[:, 0], cuts[:, 1], closest_time_ns=-rho * self.front_ns_per_m,
                                        coefficient0_per_m=FRANK_TAMM_PREFACTOR_NM_PER_M))
-        data = dict(spectra=np.asarray(spectra), looks=self.looks, cuts=cuts, rho=np.array(rho),
-                    cpu_seconds=np.array(process_time() - cpu))
-        savez(path, **data)
-        return data
+        reference = ReferenceSpectra(spectra=np.asarray(spectra), looks=self.looks, cuts=cuts, rho=rho,
+                                     cpu_seconds=process_time() - cpu)
+        reference.save(path)
+        return reference
 
-    def _validate(self, rho: float, atlas: DiskTrackGe2Atlas) -> dict:
-        r"""Compare the atlas with the reference at a held-out radius (step 3).
+    def _validate(self, rho: float, atlas: DiskTrackGe2Atlas, *, low_m: float, high_m: float) -> IntervalCheck:
+        r"""Compare the atlas with the reference at the held-out radius ``rho`` of an interval (step 3).
 
-        For each look and piece: :func:`cut_errors`. The verdicts of the
-        interval are
-
-        * ``passed``: :math:`\max(\epsilon_q, \epsilon_b) \le` tolerance on
-          every piece;
-        * ``charge_passed``: :math:`\epsilon_q \le` tolerance on every piece;
-        * ``front_passed``: the same as ``passed`` without the piece behind
-          the OM;
-        * ``backward_passed``: on the piece behind the OM the time-bin error
-          is within :math:`\max(` ``--backward-absolute-pe``,
-          tolerance :math:`\cdot \max(\sum_m|b_{{\rm ref},m}|, q_{\rm bright}))`.
-
-        ``bins_l1_over_whole_track`` relates the time-bin error of a piece
-        to the time bins of the whole track of the same look.
+        For each look and piece: :func:`cut_errors` and :func:`cut_verdict`.
+        The verdicts of the interval hold on every look and piece (see
+        :class:`CutVerdict`).
         """
-        tolerance = self.args.tolerance
-        bright_charge_pe = self.args.bright_charge_pe
         reference = self._reference(rho)
         details = []
-        passed = True
-        front_ok = True
-        charge_ok = True
-        back_ok = True
+        verdicts = []
         for i, look in enumerate(self.looks):
-            whole_bins = self._to_bins(reference['spectra'][i, 0])
-            for j, (u_start_m, u_end_m) in enumerate(reference['cuts']):
+            whole_bins = self._to_bins(reference.spectra[i, 0])
+            for j, (u_start_m, u_end_m) in enumerate(reference.cuts):
                 atlas_spectrum = atlas.segment(
                     rho, look, u_start_m, u_end_m, closest_time_ns=-rho * self.front_ns_per_m,
                     coefficient0_per_m=FRANK_TAMM_PREFACTOR_NM_PER_M)
-                reference_spectrum = reference['spectra'][i, j]
+                reference_spectrum = reference.spectra[i, j]
                 errors = cut_errors(
                     atlas_spectrum=atlas_spectrum, reference_spectrum=reference_spectrum,
                     atlas_bins=self._to_bins(atlas_spectrum), reference_bins=self._to_bins(reference_spectrum),
-                    bright_charge_pe=bright_charge_pe)
-                ok = max(errors.charge_scaled_error, errors.bins_scaled_l1) <= tolerance
-                passed &= ok
-                charge_ok &= errors.charge_scaled_error <= tolerance
-                if j == BACKWARD_CUT:
-                    backward_bound_pe = max(self.args.backward_absolute_pe,
-                                            tolerance * max(errors.reference_bins_sum_pe, bright_charge_pe))
-                    back_ok &= errors.bins_l1_error_pe <= backward_bound_pe
-                else:
-                    front_ok &= max(errors.charge_scaled_error, errors.bins_scaled_l1) <= tolerance
-                whole_relative = errors.bins_l1_error_pe / max(abs(whole_bins).sum(), bright_charge_pe)
-                details.append(dict(
+                    bright_charge_pe=self.args.bright_charge_pe)
+                verdict = cut_verdict(
+                    errors, is_backward=j == BACKWARD_CUT, tolerance=self.args.tolerance,
+                    bright_charge_pe=self.args.bright_charge_pe, backward_absolute_pe=self.args.backward_absolute_pe)
+                verdicts.append(verdict)
+                whole_relative = errors.bins_l1_error_pe / max(abs(whole_bins).sum(), self.args.bright_charge_pe)
+                details.append(CutDetail(
                     orientation=i, cut=j, charge_pe=float(reference_spectrum[0].real),
                     charge_error_pe=errors.charge_error_pe, bins_l1_error_pe=errors.bins_l1_error_pe,
                     charge_scaled_error=errors.charge_scaled_error, bins_scaled_l1=errors.bins_scaled_l1,
-                    bins_l1_over_whole_track=whole_relative, passed=bool(ok)))
-        result = dict(
-            impact_m=float(rho), passed=bool(passed), front_passed=bool(front_ok),
-            charge_passed=bool(charge_ok), backward_passed=bool(back_ok),
-            max_charge_scaled=max(detail['charge_scaled_error'] for detail in details),
-            max_bins_scaled=max(detail['bins_scaled_l1'] for detail in details), details=details)
-        report_line(json.dumps({key: value for key, value in result.items() if key != 'details'}))
-        return result
+                    bins_l1_over_whole_track=whole_relative, passed=verdict.passed))
+        check = IntervalCheck(
+            impact_m=float(rho), passed=all(v.passed for v in verdicts),
+            front_passed=all(v.front_passed for v in verdicts), charge_passed=all(v.charge_passed for v in verdicts),
+            backward_passed=all(v.backward_passed for v in verdicts),
+            max_charge_scaled=max(detail.charge_scaled_error for detail in details),
+            max_bins_scaled=max(detail.bins_scaled_l1 for detail in details), details=details,
+            low_m=low_m, high_m=high_m)
+        summary = {key: value for key, value in asdict(check).items() if key not in ('details', 'low_m', 'high_m')}
+        report_line(json.dumps(summary))
+        return check
 
     def validate_interpolation(self) -> None:
         r"""Check every interval at its geometric midpoint and add rows where it fails (step 3).
@@ -898,22 +1074,17 @@ class _AtlasBuild:
         for iteration in range(self.args.passes):
             nodes = np.array(sorted(self.rows))
             atlas = DiskTrackGe2Atlas(self.args.output, require_complete=False, require_validated=False)
-            checks = []
-            failed = []
-            for low_m, high_m in zip(nodes[:-1], nodes[1:]):
-                rho = float(np.sqrt(low_m * high_m))
-                result = self._validate(rho, atlas)
-                result.update(low_m=float(low_m), high_m=float(high_m))
-                checks.append(result)
-                if not result['front_passed'] or not result['charge_passed']:
-                    failed.append(rho)
-            self.manifest['validation'] = checks
+            checks = [self._validate(float(np.sqrt(low_m * high_m)), atlas, low_m=float(low_m), high_m=float(high_m))
+                      for low_m, high_m in zip(nodes[:-1], nodes[1:])]
+            failed = [check.impact_m for check in checks if check.refine]
+            self.manifest['validation'] = [asdict(check) for check in checks]
             self.manifest['validation_settings'] = dict(
                 tolerance=self.args.tolerance, bright_charge_pe=self.args.bright_charge_pe,
-                meaning='relative charge/L1bins on bright cuts; absolute tolerance=tolerance*bright_charge_pe on weak cuts',
-                reference='direct source quadrature same RTE cache; generic cuts,3look directions',
+                meaning=('errors relative to the reference on bright pieces; relative to bright_charge_pe '
+                         'on weak pieces, with the same tolerance'),
+                reference='direct quadrature over the source with the same RTE cache; generic cuts, three look directions',
                 iteration=iteration, backward_absolute_tolerance_pe=self.args.backward_absolute_pe,
-                unsupported_region='fully backward segment u_start<=0 when interval.backward_passed isfalse',
+                unsupported_region='a piece wholly behind the OM, u_start <= 0, when backward_passed of the interval is false',
                 strict_results_retained=True, production_approved=False)
             self._save_manifest()
             if not failed or iteration + 1 >= self.args.passes:
