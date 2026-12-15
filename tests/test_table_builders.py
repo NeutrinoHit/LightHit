@@ -120,9 +120,24 @@ def test_charge_pack_records_the_bundles_it_leaves_out(tmp_path, monkeypatch):
     audit = pack.build_charge_pack(source, tmp_path / "pack")
 
     assert len(audit.audit) == 1
-    assert audit.skipped == [dict(index=1, file="short.npy", frequencies=3)]
+    skipped = pack.SkippedBundle(index=1, file="short.npy", frequencies=3, first_frequency_per_ns=0.)
+    assert audit.skipped == [skipped]
     saved = json.loads((tmp_path / "pack" / "charge-pack-audit.json").read_text())
-    assert saved["skipped"] == audit.skipped
+    assert saved["skipped"] == [asdict(skipped)]
+
+
+def test_charge_pack_leaves_out_a_full_length_grid_that_does_not_start_at_zero(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(SCRIPTS))
+    pack = importlib.import_module("build_ge2_charge_pack")
+    source = tmp_path / "full"
+    source.mkdir()
+    omega = np.linspace(0.1, 1.2, pack.FULL_FREQUENCY_NODES)
+    np.save(source / "shifted.npy", np.ones((2, len(omega))))
+    bundle = dict(file="shifted.npy", key=[["a"], 4, list(range(len(omega)))], meta=dict(omega=omega.tolist()))
+    (source / "pack.json").write_text(json.dumps(dict(bundles=[bundle])))
+
+    with pytest.raises(ValueError, match="full"):
+        pack.build_charge_pack(source, tmp_path / "pack")
 
 
 def test_fluence_replay_and_resume(tmp_path, build):
