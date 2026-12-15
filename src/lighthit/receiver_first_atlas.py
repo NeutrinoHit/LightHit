@@ -62,6 +62,19 @@ per photon of each field and per moment, divided by :math:`\sigma_f` at the
 row radius; the steps and formulas of a row are in
 :mod:`lighthit.receiver_first_rows`.
 
+The scale of the radius is, with the band weight :math:`s_{f,b}` of the
+field (``s0w``, ``s2w``), :math:`\mu_{s,b}` and :math:`\mu_{t,b}` of the band
+:math:`b`,
+
+.. math:: \sigma_f(r) = \frac1r\sum_b s_{f,b}\,\mu_{s,b}\,e^{-\mu_{t,b}(r - R)},
+   \qquad [\sigma_f] = 1/\mathrm{m}^2 .
+
+It carries the attenuation of the light on its way to the glass and the
+factor :math:`1/r` of the solid angle of the glass, the two factors that
+make the charge vary over many decades in :math:`r`; what is left in the
+stored rows changes slowly in :math:`\ln r`, which is why the bilinear
+reading in :math:`(\ln r, x)` is accurate on a coarse grid.
+
 Method
 ------
 Building (:meth:`FirstEntryAtlas.build`; steps B1-B3):
@@ -69,17 +82,24 @@ Building (:meth:`FirstEntryAtlas.build`; steps B1-B3):
 B1. **Optics and radii**: the bands as arrays
    (:func:`lighthit.receiver_first_rows.optical_tables`); radii outside the
    glass, increasing.
-B2. **Common time grid**: :math:`u_{max}` from the longest path extent of a
-   missing pencil at any radius
+B2. **Common time grid**: :math:`u_{max}` from the longest path extent
+   :math:`S_{max}` of a missing pencil at any radius
    (:func:`lighthit.receiver_first_rows.miss_path_extent`,
-   :func:`lighthit.receiver_first_rows.shared_time_extent`).
+   :func:`lighthit.receiver_first_rows.shared_time_extent`). Every row has
+   :math:`w \ge R/v_{max}` and the light of path :math:`S` arrives by
+   :math:`S/v_{min}`, so the grid :math:`t = t_f + w\sinh u` covers it up to
+
+   .. math:: u_{max} = \operatorname{asinh}\frac{S_{max}\,v_{max}}{v_{min}\,R},
+
+   with :math:`v_{min}, v_{max}` the slowest and the fastest group speed
+   of the bands.
 B3. **Rows**: :func:`lighthit.receiver_first_rows.atlas_row` for every
    radius and angular row of both branches, then the time primitive
    (:func:`lighthit.receiver_first_rows.time_primitive`).
 
 Reading (the steps 1-6 of :mod:`lighthit.receiver_first_rows` are the
 steps of one row; the reading steps are numbered 7-9 after them, and the
-build steps below are numbered B1-B3 so that no number names two steps):
+build steps above are numbered B1-B3 so that no number names two steps):
 
 7. **Cell**: the branch (hit or miss) and the four neighbouring rows in
    :math:`(\ln r, x)` of a pencil at :math:`(r, \theta)`
@@ -114,6 +134,22 @@ water by ``python scripts/order1_tables.py`` (section 2, numbers in
 :class:`FirstEntryAtlasConfig`). The light beyond the path extent of a row
 is at most ``maximum_scaled_tail_bound`` of the metadata (times
 :math:`\sigma_f`).
+
+Grouping (:meth:`FirstEntryAtlas.pencil_groups`; steps G1-G4, numbered
+apart from the steps above because the grouping is a separate part of the
+reading):
+
+G1. **Inputs**: the OM centre and axis, the pencils and the settings are
+    checked.
+G2. **Shape and range**: the shape of the pencils, the width rule of the
+    groups and the radial range of the tables.
+G3. **Groups**: pencils in the same cell of :math:`(\ln r,` clock,
+    :math:`\theta)` form one group; a group whose angular variance exceeds
+    ``covariance_tolerance`` :math:`(\theta^2 + (R/r)^2)` is spread by the
+    Gauss-Hermite rule (:func:`normal_rule`) or, with ``radial_only``, by the
+    two-angle screening rule; when that rule fails, the cubature is used.
+G4. **Counts**: groups, pencils and width nodes, for the metadata of the
+    route.
 
 Files: one ``.npy`` per array (memory-mapped on reading) and
 ``manifest.json`` with the settings, the optics and the SHA-256
@@ -234,7 +270,9 @@ class AtlasMoments:
         Charge per field and moment, per photon of the field, 1/m\\ :sup:`2`
         before the collection area.
     cdf : (T, 2, 10) array
-        Charge arrived by every time edge.
+        Charge arrived by every time edge, per photon of the field,
+        1/m\\ :sup:`2` before the collection area; with a clock window, its
+        average over :math:`[t - \\text{window}, t]`.
     """
     charge: np.ndarray
     cdf: np.ndarray
@@ -247,9 +285,9 @@ class GroupResponse:
     Attributes
     ----------
     charge : float
-        Charge, before the collection area.
+        Charge, 1/m\\ :sup:`2` per photon, before the collection area.
     bins : (E - 1,) array
-        Charge per time bin.
+        Charge per time bin, same unit.
     guard_refinements : int
         Groups whose quadratic time panels failed their bound and were read
         exactly.
@@ -332,8 +370,8 @@ def normal_rule(order: int) -> QuadratureRule:
 
 
 @lru_cache(maxsize=8)
-def theta_cells(minimum: float, ratio: float) -> ThetaCells:
-    r"""Tables of the angle cells of relative width ``ratio`` above ``minimum`` rad.
+def theta_cells(theta_min_rad: float, q: float) -> ThetaCells:
+    r"""Tables of the angle cells of relative width ``q`` above ``theta_min_rad``.
 
     :math:`N = 2 + \lfloor\ln(\pi/\theta_{min})/\ln(1 + q)\rfloor` cells up to
     :math:`\pi` (:mod:`lighthit._receiver_angle_cells`). The first cell
@@ -343,10 +381,10 @@ def theta_cells(minimum: float, ratio: float) -> ThetaCells:
 
     Parameters
     ----------
-    minimum : float
+    theta_min_rad : float
         :math:`\theta_{min}`, rad (``merge_theta_min``).
-    ratio : float
-        :math:`q` (``merge_theta_ratio``).
+    q : float
+        Relative width of a cell (``merge_theta_ratio``).
 
     Returns
     -------
@@ -361,10 +399,10 @@ def theta_cells(minimum: float, ratio: float) -> ThetaCells:
     >>> len(cells.thresholds)
     96
     """
-    log_ratio = math.log1p(ratio)
-    bins = 2 + int(math.log(math.pi / minimum) / log_ratio)
-    thresholds = build_theta_thresholds(minimum, log_ratio, bins)
-    lut, first = build_theta_bit_lut(minimum, thresholds)
+    log_ratio = math.log1p(q)
+    bins = 2 + int(math.log(math.pi / theta_min_rad) / log_ratio)
+    thresholds = build_theta_thresholds(theta_min_rad, log_ratio, bins)
+    lut, first = build_theta_bit_lut(theta_min_rad, thresholds)
     return ThetaCells(thresholds=thresholds, lut=lut, first=first)
 
 
@@ -590,14 +628,23 @@ def table_shapes(config: FirstEntryAtlasConfig, radial_rows: int) -> dict[str, t
 
 def common_time_extent(radii: np.ndarray, *, R: float, g: float, tables: dict,
                        config: FirstEntryAtlasConfig) -> TimeExtent:
-    """Step B2: the path extent of the longest missing pencil over all radii and its :math:`u_{max}`.
+    r"""Step B2: the path extent of the longest missing pencil over all radii and its :math:`u_{max}`.
+
+    :math:`S_{max} = \max_r S(r)` over the radii, then
+    :math:`u_{max} = \operatorname{asinh}(S_{max}\,v_{max}/(v_{min}\,R))`
+    (:func:`lighthit.receiver_first_rows.shared_time_extent`).
 
     Example
     -------
+    With one band :math:`v_{min} = v_{max}`, so :math:`u_{max} =
+    \operatorname{asinh}(S_{max}/R)`:
+
     >>> tables = optical_tables(dict(mut=[0.1], mus=[0.02], speed=[0.22], s0w=[1.0], s2w=[0.5]))
     >>> extent = common_time_extent(np.array([2.0, 3.0]), R=0.216, g=0.9, tables=tables,
     ...                             config=FirstEntryAtlasConfig(path_nodes=8))
     >>> bool(extent.u_max > 0 and extent.path_extent_m > 3.0 - 0.216)
+    True
+    >>> bool(np.isclose(extent.u_max, np.arcsinh(extent.path_extent_m / 0.216)))
     True
     """
     path_extent_m = max(miss_path_extent(r=r, R=R, g=g, tables=tables, relative=config.tail_relative_bound)
