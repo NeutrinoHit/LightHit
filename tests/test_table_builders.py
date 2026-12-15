@@ -343,6 +343,31 @@ def test_builder_formulas_reach_their_limits(monkeypatch):
     assert nodes[0] > .25 and nodes[-1] == 500. and np.all(np.diff(nodes) > 0)
 
 
+def test_surface_preview_helpers_reach_their_limits(monkeypatch):
+    monkeypatch.syspath_prepend(str(SCRIPTS))
+    preview = importlib.import_module("build_surface_preview")
+    # An isotropic acceptance cannot separate the ten moments: the design has rank 1 and is refused.
+    with pytest.raises(ValueError, match="nondegenerate"):
+        preview.ge2_orientation_design(np.array([4. * np.pi]))
+    # A cubic acceptance gives an invertible design, and D^-1 D = 1.
+    cubic = preview.ge2_orientation_design(4. * np.pi * np.array([1., .5 / 3., .1, .05]))
+    np.testing.assert_allclose(cubic.inverse @ cubic.design, np.eye(10), atol=1e-8)
+    # The light of a band is S_0 (1 - 1 / (beta n)^2), the cone cosine is 1 / (beta n).
+    n, speed = 1.35, .999
+    tables = dict(phase_index=np.array([n]), s0w=np.array([2.]), s2w=np.array([2. / n**2]))
+    light, cosines = preview.cherenkov_band_weights(speed, tables)
+    assert light[0] == pytest.approx(2. * (1. - 1. / (speed * n)**2), rel=1e-14)
+    assert cosines[0] == pytest.approx(1. / (speed * n), rel=1e-14)
+    # z nodes: the nodes of each cell are its centre plus half its width times the rule nodes.
+    rule = preview.cell_average_rule(2)
+    z = preview.cell_z_nodes(np.array([0., 2., 6.]), rule)
+    np.testing.assert_allclose(z, [1. + rule.nodes[0], 1. + rule.nodes[1], 4. + 2. * rule.nodes[0],
+                                   4. + 2. * rule.nodes[1]])
+    # A band that does not absorb has no convergent Neumann series.
+    with pytest.raises(ValueError, match="absorbing"):
+        preview.reference_proposal_of(dict(mus=np.array([1.]), mut=np.array([1.])))
+
+
 def test_first_beta_charge_yield_slope_and_mode_reach_their_limits(monkeypatch):
     monkeypatch.syspath_prepend(str(SCRIPTS))
     beta = importlib.import_module("build_first_beta_charge")
