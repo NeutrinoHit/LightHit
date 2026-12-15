@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
 r"""First-entry arrival moments on the existing coarse muon preview grid.
 
-This table contains deterministic finite-kernel moments for output charges,
-with the same source groups and interpolation layout as the Monte Carlo
-preview of ``build_positive_fluence.py``, which is retained separately as
-an OM-selection proposal. No event enters preparation.
+Arrival-direction moments at the glass of an OM from a stationary Cherenkov
+cone, averaged over the cells of the coarse :math:`(\rho, z, \beta)` grid of
+the muon preview, separately for exactly one scattering (Q1) and for two or
+more (GE2). The moments are deterministic; only the cells that need a
+positive reference carry a Monte Carlo error. No event enters preparation.
+The grid, the source groups and the interpolation layout are those of the
+Monte Carlo preview of ``build_positive_fluence.py``, which is retained
+separately as an OM-selection proposal.
 
 Why
 ---
@@ -15,6 +19,24 @@ stationary Cherenkov cone of speed :math:`\beta` the light arriving at an OM
 at cylindrical position :math:`(\rho, z)` is described by ten moments of its
 arrival direction; the charge for any look is a contraction of these with
 the cubic angular acceptance (``lighthit.muon.angular_preview``).
+
+A moment is the light that arrives at the glass weighted by a monomial of
+the arrival direction :math:`\hat d` (components :math:`d_\rho, d_\varphi,
+d_z` in the meridian frame of the track), integrated over the arrival
+directions,
+
+.. math::
+    M_k = \int m_k(\hat d)\, dQ(\hat d) ,
+
+with :math:`dQ` the charge arriving from :math:`d\Omega` and :math:`m_k` the
+monomials of the Notation table; :math:`M_0` is the total charge. A look
+:math:`\hat n` counts the charge
+
+.. math::
+    Q(\hat n) = \sum_k C_k(\hat n;\, a_0..a_3)\, M_k ,
+
+where :math:`C_k` is the response of ``cubic_response`` to a unit
+:math:`M_k`. In step 4 this is the matrix :math:`D_{ik} = C_k(\hat n_i)`.
 
 Notation
 --------
@@ -65,7 +87,7 @@ Method
            \int_{z_0}^{z_1}\!\!\int_{\rho_0^2}^{\rho_1^2} f\; d(\rho^2)\, dz ,
 
    by Gauss-Legendre rules in :math:`\rho^2` and in :math:`z`.
-3. **Q1.** Integrate Q1 with
+3. **Q1** (:meth:`_PreviewBuild._q1_moments`). Integrate Q1 with
    ``lighthit.muon._surface_preview.cone_first_moments``, which gives the
    ten moments at a point directly.
 4. **GE2** (:func:`orientation_design`). Recover GE2 moments from
@@ -74,7 +96,7 @@ Method
    :math:`q_i = \sum_k D_{ik} M_k`, with :math:`D_{ik}` the cubic response
    of a unit moment vector, so :math:`M = D^{-1} q`. Beyond the radial
    window of the bank the GE2 moments are left zero.
-5. **Positivity** (:meth:`_PreviewBuild.row`). Check the cubic over the
+5. **Positivity** (:meth:`_PreviewBuild._replace_failed_cells`). Check the cubic over the
    full unit disk of looks (``lighthit.muon._preview_positivity``). Where
    the cell needs a positive reference (negative total charge or a failed
    certificate), use ``positive_multiple_cell`` from
@@ -85,6 +107,10 @@ Method
 6. **Join** (:meth:`_PreviewBuild.join`). Join the row checkpoints into
    ``surface-preview.npz``.
 
+The numerical settings (azimuth order, panel width, cell order, number of
+reference samples, proposal floor) have no convergence study yet; they are
+marked open at their definitions.
+
 See the table builders README for reference-machine timings.
 """
 import argparse
@@ -93,17 +119,18 @@ import json
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from pathlib import Path
+from typing import NamedTuple
 
 import numpy as np
 
 from _atomic import publish, report_line, savez
 from build_track_ge2_atlas import load_optics
-from lighthit import _receiver_acceptance_moments, _receiver_first_lookup
+from lighthit import TransportKernel, _receiver_acceptance_moments, _receiver_first_lookup
 from lighthit.band_fold import zero_frequency
 from lighthit.muon import _preview_positivity, _surface_preview, _surface_preview_mc
 from lighthit.muon._preview_positivity import certified_moments, observer_bernstein_map
 from lighthit.muon._surface_preview import cone_first_moments
-from lighthit.muon._surface_preview_mc import first_tail, positive_multiple_cell
+from lighthit.muon._surface_preview_mc import MomentEstimate, first_tail, positive_multiple_cell
 from lighthit.muon.angular_preview import cubic_response
 from lighthit.muon.positive_fluence import PositiveFluenceAtlas
 from lighthit.muon.track_ge2_primitive import cone_point_evaluator, orientation_basis_looks
@@ -192,7 +219,13 @@ def orientation_design(looks: np.ndarray, polynomial: np.ndarray) -> np.ndarray:
                       for k in range(MOMENTS)] for look in looks])
 
 
-def cell_average_rule(order: int) -> tuple:
+class AverageRule(NamedTuple):
+    """Gauss-Legendre rule of an average: nodes on [-1, 1] and weights summing to 1."""
+    nodes: np.ndarray
+    weights: np.ndarray
+
+
+def cell_average_rule(order: int) -> AverageRule:
     r"""Gauss-Legendre nodes on :math:`[-1, 1]` and weights of an average (step 2).
 
     The weights are :math:`w_i/2` and sum to 1:
@@ -206,7 +239,7 @@ def cell_average_rule(order: int) -> tuple:
     ([-0.57735, 0.57735], [0.5, 0.5])
     """
     nodes, weights = np.polynomial.legendre.leggauss(order)
-    return nodes, weights / 2
+    return AverageRule(nodes, weights / 2)
 
 
 def radial_nodes(rho_edges_m: np.ndarray, nodes: np.ndarray) -> np.ndarray:
@@ -229,22 +262,35 @@ def radial_nodes(rho_edges_m: np.ndarray, nodes: np.ndarray) -> np.ndarray:
     return np.sqrt((low + high) / 2 + (high - low) / 2 * nodes)
 
 
-def cherenkov_band_weights(beta: float, tables: dict) -> tuple:
+class BandLight(NamedTuple):
+    """Cherenkov light of every band: weight :math:`w_b` and cone cosine :math:`\\cos\\theta_b`."""
+    weights: np.ndarray
+    cosines: np.ndarray
+
+
+def cherenkov_band_weights(beta: float, tables: dict) -> BandLight:
     r"""Light and cone cosine of every band at speed :math:`\beta` (step 5).
 
-    With the band sums :math:`S_0, S_2` of the Frank-Tamm light
-    :math:`\propto 1 - 1/(\beta n)^2`:
+    A band :math:`b` is one wavelength node with the Frank-Tamm light per
+    path :math:`\propto w_b\,\eta_b\,\lambda_b^{-2}\,(1 - 1/(\beta n_b)^2)`
+    (weight :math:`w_b`, efficiency :math:`\eta_b`). The band sums
+    :math:`S_{0,b} = w_b\eta_b/\lambda_b^2` and
+    :math:`S_{2,b} = S_{0,b}/n_b^2` (``lighthit.prompt.spectral_tables``)
+    split it, :math:`S_0 (1 - 1/(\beta n)^2) = S_0 - S_2/\beta^2`:
 
     .. math::
         w_b = \max\!\left(0,\ S_{0,b} - \frac{S_{2,b}}{\beta^2}\right),\qquad
         \cos\theta_b = \frac{1}{\beta n_b} .
 
     A band below the threshold, :math:`\beta n_b \le 1`, gives no light;
-    its weight is 0 and its cosine is set to 1.
+    its weight is 0 and its cosine is set to 1. Above the threshold the
+    difference is positive; the ``max`` only guards against a negative
+    rounding residue at :math:`\beta n_b \approx 1`.
 
     Returns
     -------
     weights, cosines : (B,) arrays
+        Named fields of :class:`BandLight`.
 
     Examples
     --------
@@ -256,7 +302,7 @@ def cherenkov_band_weights(beta: float, tables: dict) -> tuple:
     active = beta * tables['phase_index'] > 1
     weights = np.where(active, np.maximum(0., tables['s0w'] - tables['s2w'] / beta**2), 0.)
     cosines = np.where(active, 1 / (beta * tables['phase_index']), 1.)
-    return weights, cosines
+    return BandLight(weights, cosines)
 
 
 def cell_seed(reference_seed: int, i_rho: int, i_beta: int, i_z: int) -> int:
@@ -266,7 +312,13 @@ def cell_seed(reference_seed: int, i_rho: int, i_beta: int, i_z: int) -> int:
 
     Examples
     --------
-    >>> cell_seed(41, 0, 0, 0) == int(hashlib.sha256(b'41/0/0/0').hexdigest()[:8], 16)
+    The same cell always gets the same seed; neighbouring cells differ:
+
+    >>> cell_seed(41, 1, 2, 3) == cell_seed(41, 1, 2, 3)
+    True
+    >>> cell_seed(41, 0, 0, 0) != cell_seed(41, 0, 0, 1)
+    True
+    >>> 0 <= cell_seed(41, 0, 0, 0) < 2**32
     True
     """
     return int(hashlib.sha256(f'{reference_seed}/{i_rho}/{i_beta}/{i_z}'.encode()).hexdigest()[:8], 16)
@@ -298,6 +350,59 @@ class PreviewRow:
     moments: np.ndarray
     sigma: np.ndarray
     reference_cells: np.ndarray
+
+
+@dataclass(frozen=True)
+class ConeFirstOptics:
+    r"""Optics and quadrature of ``cone_first_moments``, by name.
+
+    Attributes
+    ----------
+    radius_m : float
+        Glass radius :math:`R`.
+    g : float
+        Scattering asymmetry of the water.
+    log_radii : (n,) array
+        Logarithm of the radii of the first-entry tables.
+    hit_charge, miss_charge : arrays
+        The two Q1 charge tables.
+    mu_t, mu_s : (B,) arrays
+        Attenuation and scattering coefficients of the bands, 1/m.
+    group_speed : (B,) array
+        Group speed of the bands, m/ns.
+    s0, s2 : (B,) arrays
+        Band sums :math:`S_0, S_2` of the Frank-Tamm light.
+    phase_index : (B,) array
+        Phase index :math:`n` of the bands.
+    azimuth_nodes, azimuth_weights : arrays
+        Gauss-Legendre rule of the azimuth.
+    phi_panel : float
+        Largest transformed azimuthal panel.
+    """
+    radius_m: float
+    g: float
+    log_radii: np.ndarray
+    hit_charge: np.ndarray
+    miss_charge: np.ndarray
+    mu_t: np.ndarray
+    mu_s: np.ndarray
+    group_speed: np.ndarray
+    s0: np.ndarray
+    s2: np.ndarray
+    phase_index: np.ndarray
+    azimuth_nodes: np.ndarray
+    azimuth_weights: np.ndarray
+    phi_panel: float
+
+    def tail_arguments(self) -> tuple:
+        """The first eight fields, in the order ``first_tail`` takes them."""
+        return (self.radius_m, self.g, self.log_radii, self.hit_charge, self.miss_charge, self.mu_t, self.mu_s,
+                self.group_speed)
+
+    def arguments(self) -> tuple:
+        """All fields, in the order ``cone_first_moments`` takes them after ``(rho, z, beta)``."""
+        return self.tail_arguments() + (self.s0, self.s2, self.phase_index, self.azimuth_nodes,
+                                        self.azimuth_weights, self.phi_panel)
 
 
 @dataclass
@@ -333,13 +438,8 @@ class _PreviewBuild:
         Rule of the cell average.
     z_m : array
         :math:`z` of the nodes of all cells, m.
-    q1_arguments : tuple
-        Arguments of ``cone_first_moments`` after ``(rho, z, beta)``:
-        :math:`R`, :math:`g`, log radii, the two charge tables,
-        :math:`\mu_t`, :math:`\mu_s`, group speed, :math:`S_0`, :math:`S_2`,
-        :math:`n`, azimuth nodes and weights, panel width.
-    tail_arguments : tuple
-        The first eight of them, for ``first_tail``.
+    optics : ConeFirstOptics
+        Arguments of ``cone_first_moments`` and ``first_tail``.
     evaluator_optics : dict
         Arguments of ``cone_point_evaluator``; the point response is
         evaluated with an effective area of 1 m^2.
@@ -355,7 +455,7 @@ class _PreviewBuild:
         Row checkpoints and the joined table.
     """
     args: argparse.Namespace
-    kernel: object
+    kernel: TransportKernel
     bundle: dict
     metadata: dict
     template: PositiveFluenceAtlas
@@ -369,8 +469,7 @@ class _PreviewBuild:
     cell_nodes: np.ndarray
     cell_weights: np.ndarray
     z_m: np.ndarray
-    q1_arguments: tuple
-    tail_arguments: tuple
+    optics: ConeFirstOptics
     evaluator_optics: dict
     reference_proposal: float
     identity: dict
@@ -384,6 +483,15 @@ class _PreviewBuild:
         """Number of cells in :math:`z`."""
         return len(self.template.z_edges_m) - 1
 
+    @property
+    def radial_window_end_m(self) -> float:
+        """Radius beyond which the bank has no GE2 response."""
+        return self.metadata['radius_window_m'][1]
+
+    def _q1_moments(self, rho: float, z_m: np.ndarray, beta: float) -> np.ndarray:
+        """Q1 moments, shape (len(z_m), 10), at the radius ``rho`` (step 3)."""
+        return cone_first_moments(float(rho), z_m, float(beta), *self.optics.arguments())
+
     def _ge2_evaluator(self, rho: float, beta: float):
         """Point response of the bank at ``rho`` for the ten looks, with the near field."""
         return cone_point_evaluator(self.bundle, impact_m=float(rho), look=self.looks, beta=float(beta),
@@ -391,7 +499,7 @@ class _PreviewBuild:
 
     def compile_kernels(self) -> None:
         """Call the shared read-only kernels once before worker threads enter them."""
-        cone_first_moments(COMPILE_Q1_RHO_M, np.array([0.]), 1., *self.q1_arguments)
+        self._q1_moments(COMPILE_Q1_RHO_M, np.array([0.]), 1.)
         self._ge2_evaluator(COMPILE_GE2_RHO_M, 1.)(np.array([0.]))
 
     def _average_over_z(self, point_moments: np.ndarray) -> np.ndarray:
@@ -399,21 +507,27 @@ class _PreviewBuild:
         order = self.args.spatial_order
         return np.einsum('zsm,s->zm', point_moments.reshape(self.z_cells, order, MOMENTS), self.cell_weights)
 
+    def _ge2_moments(self, rho: float, beta: float) -> np.ndarray:
+        r"""GE2 moments, shape (len(z_m), 10), at the radius ``rho`` (step 4).
+
+        The point response of the ten looks is :math:`q = D M` at every
+        point (:math:`\omega = 0`), so :math:`M = D^{-1} q`.
+        """
+        q_looks = self._ge2_evaluator(rho, beta)(self.z_m)[..., 0].real
+        return (self.inverse @ q_looks).T
+
     def _integrate(self, i_rho: int) -> np.ndarray:
         """Cell averages of the Q1 and GE2 moments of one radial row (steps 2 to 4)."""
         template = self.template
         result = np.zeros((len(template.beta_nodes), 2, self.z_cells, MOMENTS))
         rho = radial_nodes(template.rho_edges_m[i_rho:i_rho + 2], self.cell_nodes)
-        radial_window_end_m = self.metadata['radius_window_m'][1]
         for i_beta, beta in enumerate(template.beta_nodes):
             for radial, radial_weight in zip(rho, self.cell_weights):
-                first = cone_first_moments(float(radial), self.z_m, float(beta), *self.q1_arguments)
-                result[i_beta, 0] += radial_weight * self._average_over_z(first)
-                if radial < radial_window_end_m:
-                    # q = D M at every point, omega = 0: M = D^-1 q
-                    values = self._ge2_evaluator(radial, beta)(self.z_m)[..., 0].real
-                    raw = (self.inverse @ values).T
-                    result[i_beta, 1] += radial_weight * self._average_over_z(raw)
+                q1 = self._q1_moments(radial, self.z_m, beta)
+                result[i_beta, 0] += radial_weight * self._average_over_z(q1)
+                if radial < self.radial_window_end_m:
+                    ge2 = self._ge2_moments(radial, beta)
+                    result[i_beta, 1] += radial_weight * self._average_over_z(ge2)
         return result
 
     def _certified(self, moments: np.ndarray) -> np.ndarray:
@@ -421,77 +535,108 @@ class _PreviewBuild:
         flat = np.ascontiguousarray(moments[:, 1]).reshape(-1, MOMENTS)
         return certified_moments(flat, self.positivity)
 
-    def _positive_reference(self, i_rho: int, i_beta: int, i_z: int) -> tuple:
+    def _positive_reference(self, i_rho: int, i_beta: int, i_z: int) -> MomentEstimate:
         """Positive Monte Carlo moments of one cell and their standard errors (step 5)."""
         template = self.template
-        tables = self.tables
-        weights, cosines = cherenkov_band_weights(float(template.beta_nodes[i_beta]), tables)
-        seed = cell_seed(self.args.reference_seed, i_rho, i_beta, i_z)
+        light = cherenkov_band_weights(float(template.beta_nodes[i_beta]), self.tables)
         return positive_multiple_cell(
-            self.args.positive_reference_samples, seed, template.rho_edges_m[i_rho:i_rho + 2],
-            template.z_edges_m[i_z:i_z + 2], self.radius_m, self.spectral.g, tables['mut'], tables['mus'],
-            weights, cosines, first_tail, self.tail_arguments, proposal=self.reference_proposal,
-            radial_high=self.metadata['radius_window_m'][1])
+            samples=self.args.positive_reference_samples,
+            seed=cell_seed(self.args.reference_seed, i_rho, i_beta, i_z),
+            rho_bounds=template.rho_edges_m[i_rho:i_rho + 2], z_bounds=template.z_edges_m[i_z:i_z + 2],
+            R=self.radius_m, g=self.spectral.g, mu=self.tables['mut'], ms=self.tables['mus'],
+            source_weights=light.weights, cones=light.cosines,
+            evaluate=first_tail, arguments=self.optics.tail_arguments(),
+            proposal=self.reference_proposal, radial_high=self.radial_window_end_m)
+
+    def _read_checkpoint(self, path: Path) -> PreviewRow:
+        """Read a finished row, which must come from the same inputs."""
+        i_rho = int(path.stem)
+        with np.load(path, allow_pickle=False) as data:
+            if str(data['fingerprint']) != self.fingerprint:
+                raise ValueError('preview resume inputs differ')
+            return PreviewRow(i_rho, data['moments'].copy(), data['sigma'].copy(), data['reference_cells'].copy())
+
+    def _initial_row(self, i_rho: int) -> tuple:
+        """Moments, sigma and replaced cells of a row before step 5: integrated, or taken from the parent."""
+        if self.parent is None:
+            moments = self._integrate(i_rho)
+            return moments, np.zeros(moments.shape[:-1]), []
+        parent_row = self.args.refine_from.parent / 'rows' / f'{i_rho:03d}.npz'
+        with np.load(parent_row, allow_pickle=False) as data:
+            references = data['reference_cells'].tolist()
+        return (self.parent.angular_moments[:, :, i_rho].copy(), self.parent.sigma[:, :, i_rho].copy(),
+                references)
+
+    def _replace_failed_cells(self, i_rho: int, moments: np.ndarray, sigma: np.ndarray, references: list) -> None:
+        """Replace the GE2 cells with a negative charge or no certificate by the positive reference (step 5).
+
+        Changes ``moments``, ``sigma`` and ``references`` in place.
+        """
+        certified = self._certified(moments).reshape(len(self.template.beta_nodes), self.z_cells)
+        failed = (moments[:, 1, :, 0] < 0) | ~certified
+        if not np.any(failed):
+            return
+        # keep the rejected deterministic moments for inspection
+        savez(self.rows_dir / f'invalid-{i_rho:03d}.npz', moments=moments, fingerprint=self.fingerprint)
+        for i_beta, i_z in np.argwhere(failed):
+            estimate = self._positive_reference(i_rho, i_beta, i_z)
+            moments[i_beta, 1, i_z] = estimate.mean
+            sigma[i_beta, 1, i_z] = estimate.standard_error[0]
+            references.append((int(i_beta), int(i_z), self.args.positive_reference_samples))
+
+    def _check_row(self, i_rho: int, moments: np.ndarray) -> None:
+        """Raise unless the row is finite, has positive charges and passes the certificate everywhere."""
+        if np.any(moments[:, 0, :, 0] < 0):
+            raise ValueError(f'negative Q1 charge in row {i_rho}')
+        if np.any(moments[:, 1, :, 0] < 0):
+            raise ValueError('positive reference failed')
+        if not self._certified(moments).all():
+            raise ValueError('positive reference failed the all-orientation certificate')
 
     def row(self, i_rho: int) -> PreviewRow:
         """Build, certify and checkpoint one radial row, or read its checkpoint (steps 2 to 5)."""
         path = self.rows_dir / f'{i_rho:03d}.npz'
         if path.exists():
-            with np.load(path, allow_pickle=False) as data:
-                if str(data['fingerprint']) != self.fingerprint:
-                    raise ValueError('preview resume inputs differ')
-                return PreviewRow(i_rho, data['moments'].copy(), data['sigma'].copy(),
-                                  data['reference_cells'].copy())
-        if self.parent is None:
-            result = self._integrate(i_rho)
-            sigma = np.zeros(result.shape[:-1])
-            references = []
-        else:
-            result = self.parent.angular_moments[:, :, i_rho].copy()
-            sigma = self.parent.sigma[:, :, i_rho].copy()
-            parent_row = self.args.refine_from.parent / 'rows' / f'{i_rho:03d}.npz'
-            with np.load(parent_row, allow_pickle=False) as data:
-                references = data['reference_cells'].tolist()
-        if not np.isfinite(result).all():
+            return self._read_checkpoint(path)
+        moments, sigma, references = self._initial_row(i_rho)
+        if not np.isfinite(moments).all():
             raise ValueError('nonfinite preview kernel')
-        certified = self._certified(result).reshape(len(self.template.beta_nodes), self.z_cells)
-        failed = (result[:, 1, :, 0] < 0) | ~certified
-        if np.any(failed):
-            # keep the rejected deterministic moments for inspection
-            savez(self.rows_dir / f'invalid-{i_rho:03d}.npz', moments=result, fingerprint=self.fingerprint)
-            for i_beta, i_z in np.argwhere(failed):
-                mean, standard_error = self._positive_reference(i_rho, i_beta, i_z)
-                result[i_beta, 1, i_z] = mean
-                sigma[i_beta, 1, i_z] = standard_error[0]
-                references.append((int(i_beta), int(i_z), self.args.positive_reference_samples))
-        if np.any(result[..., 0] < 0):
-            raise ValueError('positive reference failed')
-        if not self._certified(result).all():
-            raise ValueError('positive reference failed the all-orientation certificate')
+        self._replace_failed_cells(i_rho, moments, sigma, references)
+        self._check_row(i_rho, moments)
         references = np.asarray(references, dtype=np.int64).reshape(-1, 3)
-        savez(path, moments=result, sigma=sigma, reference_cells=references, fingerprint=self.fingerprint)
-        return PreviewRow(i_rho, result, sigma, references)
+        savez(path, moments=moments, sigma=sigma, reference_cells=references, fingerprint=self.fingerprint)
+        return PreviewRow(i_rho, moments, sigma, references)
 
     def table_metadata(self, reference_count: int) -> dict:
         """The record stored with the joined table."""
         template = self.template
         kernel = self.kernel
-        meta = dict(
-            {key: template.metadata[key] for key in ('g', 'tables', 'units', 'coefficient_contract')},
-            kind='first-entry angular preview with independent positive local references',
-            angular_moments=True, angular_receiver_contract=kernel.receiver_contract(),
-            angular_kernel_keys=self.bundle['kernel_keys'], preparation=self.identity,
-            preparation_fingerprint=self.fingerprint, source_input='synthetic stationary cones; no event',
-            error_scope='quadrature and coarse source/interpolation errors require controls; sigma covers positive-reference sampling only',
-            count_per_order=0, inactivity_certified=False, proposal_atlas_sha256=self.identity['template'],
-            angular_design_condition=float(np.linalg.cond(self.design)),
-            radial_window_m=self.metadata['radius_window_m'])
-        meta.update(angular_source_degree=int(kernel.config.source_degree),
-                    angular_scattering_degree=int(kernel.config.scattering_degree))
-        meta.update(positive_reference_cells=reference_count,
-                    positive_reference_method='unbounded collision-prefix Neumann series with analytic first-entry Q1 tail')
-        meta['observer_positivity'] = 'Bernstein subdivision certificate over the complete propagation-look unit disk'
-        return meta
+        return {
+            # grid and units, from the template
+            **{key: template.metadata[key] for key in ('g', 'tables', 'units', 'coefficient_contract')},
+            'kind': 'first-entry angular preview with independent positive local references',
+            'angular_moments': True,
+            # angular kernel
+            'angular_receiver_contract': kernel.receiver_contract(),
+            'angular_kernel_keys': self.bundle['kernel_keys'],
+            'preparation': self.identity,
+            'preparation_fingerprint': self.fingerprint,
+            'source_input': 'synthetic stationary cones; no event',
+            'error_scope': ('quadrature and coarse source/interpolation errors require controls; '
+                            'sigma covers positive-reference sampling only'),
+            'count_per_order': 0,
+            'inactivity_certified': False,
+            'proposal_atlas_sha256': self.identity['template'],
+            'angular_design_condition': float(np.linalg.cond(self.design)),
+            'radial_window_m': self.metadata['radius_window_m'],
+            'angular_source_degree': int(kernel.config.source_degree),
+            'angular_scattering_degree': int(kernel.config.scattering_degree),
+            # positive reference and certificate
+            'positive_reference_cells': reference_count,
+            'positive_reference_method':
+                'unbounded collision-prefix Neumann series with analytic first-entry Q1 tail',
+            'observer_positivity': 'Bernstein subdivision certificate over the complete propagation-look unit disk',
+        }
 
     def join(self, moments: np.ndarray, uncertainty: np.ndarray, reference_count: int) -> None:
         """Write ``surface-preview.npz`` from the rows, in one rename (step 6)."""
@@ -509,7 +654,7 @@ def preparation_identity(args: argparse.Namespace, *, ge2_optics: str, reference
     identity.
     """
     q1 = args.first_entry_tables / 'q1-bands'
-    identity = dict(
+    return dict(
         model=sha256_of_file(args.model), template=sha256_of_file(args.template),
         q1_manifest=sha256_of_file(q1 / 'manifest.json'),
         q1_charge_files={name: sha256_of_file(q1 / (name + '.npy')) for name in ('hit_charge', 'miss_charge')},
@@ -520,45 +665,66 @@ def preparation_identity(args: argparse.Namespace, *, ge2_optics: str, reference
         lookup_implementation=sha256_of_file(_receiver_first_lookup.__file__),
         positive_reference_samples=args.positive_reference_samples,
         positive_reference_seed=args.reference_seed, positive_reference_proposal=reference_proposal,
-        positive_reference_implementation=sha256_of_file(_surface_preview_mc.__file__))
-    identity['observer_certificate_implementation'] = sha256_of_file(_preview_positivity.__file__)
-    return identity
+        positive_reference_implementation=sha256_of_file(_surface_preview_mc.__file__),
+        observer_certificate_implementation=sha256_of_file(_preview_positivity.__file__))
+
+
+def check_q1_matches_model(kernel: TransportKernel, spectral: SpectralFirstEntry, tables: dict) -> None:
+    """Raise unless the Q1 tables were built for the glass and the water of the model."""
+    if kernel.receiver_contract()['radius_m'] != spectral.radius_m or kernel.medium.g != spectral.g:
+        raise ValueError('Q1 geometry differs from model')
+    for key in ('mut', 'mus', 'speed', 's0w', 's2w'):
+        if not np.allclose(tables[key], spectral.tables[key], rtol=1e-12, atol=0):
+            raise ValueError('Q1 optics differ: ' + key)
+
+
+def reference_proposal_of(tables: dict) -> float:
+    r"""Continuation probability of the positive reference: :math:`\max(1/2, \varpi_{max})`.
+
+    The albedo is :math:`\varpi = \mu_s/\mu_t` (0 where :math:`\mu_t = 0`).
+    The Neumann series of the reference converges only if every band
+    absorbs, :math:`\varpi < 1`.
+
+    Examples
+    --------
+    >>> reference_proposal_of(dict(mus=np.array([0.5, 0.75]), mut=np.array([1.0, 1.0])))
+    0.75
+    >>> reference_proposal_of(dict(mus=np.array([0.0]), mut=np.array([0.0])))
+    0.5
+    """
+    albedo = np.divide(tables['mus'], tables['mut'], out=np.zeros_like(tables['mus']), where=tables['mut'] > 0)
+    if np.any(albedo >= 1):
+        raise ValueError('the positive Neumann reference requires absorbing bands')
+    return max(MIN_REFERENCE_PROPOSAL, float(albedo.max()))
 
 
 def load_inputs(args: argparse.Namespace) -> _PreviewBuild:
     """Open the optics, the Q1 tables and the grid, and set up the quadrature (step 1)."""
     optics = load_optics(args.pack, args.cache, args.model, frequency_nodes=1)
     kernel, metadata = optics.kernel, optics.metadata
-    bundle = zero_frequency(optics.bundle)
     template = PositiveFluenceAtlas.load(args.template)
     spectral = SpectralFirstEntry.load(args.first_entry_tables / 'q1-bands')
     radius_m = kernel.receiver_contract()['radius_m']
     tables = spectral_tables(kernel)
-    if radius_m != spectral.radius_m or kernel.medium.g != spectral.g:
-        raise ValueError('Q1 geometry differs from model')
-    for key in ('mut', 'mus', 'speed', 's0w', 's2w'):
-        if not np.allclose(tables[key], spectral.tables[key], rtol=1e-12, atol=0):
-            raise ValueError('Q1 optics differ: ' + key)
+    check_q1_matches_model(kernel, spectral, tables)
     polynomial = acceptance_power_polynomial(np.asarray(metadata['alpha']))
     looks = orientation_basis_looks()
     design = orientation_design(looks, polynomial)
     if np.linalg.matrix_rank(design) != MOMENTS:
         raise ValueError('raw moments require a nondegenerate cubic acceptance')
     azimuth_nodes, azimuth_weights = np.polynomial.legendre.leggauss(AZIMUTH_GAUSS_ORDER)
-    cell_nodes, cell_weights = cell_average_rule(args.spatial_order)
+    cone_optics = ConeFirstOptics(
+        radius_m=radius_m, g=spectral.g, log_radii=np.log(spectral.radii_m), hit_charge=spectral.hit_charge,
+        miss_charge=spectral.miss_charge, mu_t=tables['mut'], mu_s=tables['mus'], group_speed=tables['speed'],
+        s0=tables['s0w'], s2=tables['s2w'], phase_index=tables['phase_index'], azimuth_nodes=azimuth_nodes,
+        azimuth_weights=azimuth_weights, phi_panel=args.phi_panel)
+    cell_rule = cell_average_rule(args.spatial_order)
     z_centre_m = (template.z_edges_m[:-1] + template.z_edges_m[1:]) / 2
     z_half_width_m = np.diff(template.z_edges_m) / 2
     evaluator_optics = {key: metadata[key] for key in ('alpha', 'wavelength_nm', 'wavelength_weight_nm',
                                                        'phase_index', 'efficiency')}
     evaluator_optics['effective_area_m2'] = 1.
-    tail_arguments = (radius_m, spectral.g, np.log(spectral.radii_m), spectral.hit_charge, spectral.miss_charge,
-                      tables['mut'], tables['mus'], tables['speed'])
-    q1_arguments = tail_arguments + (tables['s0w'], tables['s2w'], tables['phase_index'], azimuth_nodes,
-                                     azimuth_weights, args.phi_panel)
-    albedo = np.divide(tables['mus'], tables['mut'], out=np.zeros_like(tables['mus']), where=tables['mut'] > 0)
-    if np.any(albedo >= 1):
-        raise ValueError('the positive Neumann reference requires absorbing bands')
-    reference_proposal = max(MIN_REFERENCE_PROPOSAL, float(albedo.max()))
+    reference_proposal = reference_proposal_of(tables)
     identity = preparation_identity(args, ge2_optics=metadata['optics_fingerprint'],
                                     reference_proposal=reference_proposal)
     parent = None
@@ -570,12 +736,13 @@ def load_inputs(args: argparse.Namespace) -> _PreviewBuild:
         identity['parent_preview_sha256'] = sha256_of_file(args.refine_from)
     fingerprint = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
     return _PreviewBuild(
-        args=args, kernel=kernel, bundle=bundle, metadata=metadata, template=template, spectral=spectral,
-        tables=tables, radius_m=radius_m, looks=looks, design=design, inverse=np.linalg.inv(design),
-        positivity=observer_bernstein_map(polynomial).moments, cell_nodes=cell_nodes, cell_weights=cell_weights,
-        z_m=(z_centre_m[:, None] + z_half_width_m[:, None] * cell_nodes).ravel(), q1_arguments=q1_arguments,
-        tail_arguments=tail_arguments, evaluator_optics=evaluator_optics, reference_proposal=reference_proposal,
-        identity=identity, fingerprint=fingerprint, parent=parent, rows_dir=args.output / 'rows',
+        args=args, kernel=kernel, bundle=zero_frequency(optics.bundle), metadata=metadata, template=template,
+        spectral=spectral, tables=tables, radius_m=radius_m, looks=looks, design=design,
+        inverse=np.linalg.inv(design), positivity=observer_bernstein_map(polynomial).moments,
+        cell_nodes=cell_rule.nodes, cell_weights=cell_rule.weights,
+        z_m=(z_centre_m[:, None] + z_half_width_m[:, None] * cell_rule.nodes).ravel(), optics=cone_optics,
+        evaluator_optics=evaluator_optics, reference_proposal=reference_proposal, identity=identity,
+        fingerprint=fingerprint, parent=parent, rows_dir=args.output / 'rows',
         final_path=args.output / 'surface-preview.npz')
 
 
@@ -602,6 +769,50 @@ def parse_arguments() -> tuple:
     return args, parser
 
 
+def finished_table_exists(build: _PreviewBuild) -> bool:
+    """Whether the joined table is already there; it must come from the same inputs."""
+    if not build.final_path.exists():
+        return False
+    with np.load(build.final_path, allow_pickle=False) as data:
+        finished = json.loads(str(data['metadata']))
+    if finished.get('preparation_fingerprint') != build.fingerprint:
+        raise FileExistsError('completed preview has different inputs')
+    return True
+
+
+def selected_rows(requested: list | None, row_count: int, parser: argparse.ArgumentParser) -> list:
+    """Sorted, distinct radial rows to prepare; all rows if none are requested."""
+    selected = list(range(row_count)) if requested is None else sorted(set(requested))
+    if any(i_rho < 0 or i_rho >= row_count for i_rho in selected):
+        parser.error('row index outside template')
+    return selected
+
+
+@dataclass
+class RowsResult:
+    """Moments and sigma of the prepared rows, and the number of cells with a positive reference."""
+    moments: np.ndarray
+    uncertainty: np.ndarray
+    reference_count: int = 0
+
+
+def build_rows(build: _PreviewBuild, selected: list) -> RowsResult:
+    """Prepare the selected rows, one per worker thread (steps 2 to 5), and report each."""
+    template = build.template
+    row_count = len(template.rho_nodes)
+    result = RowsResult(moments=np.empty_like(template.angular_moments), uncertainty=np.zeros_like(template.sigma))
+    with ThreadPoolExecutor(max_workers=min(build.args.workers, len(selected))) as pool:
+        futures = [pool.submit(build.row, i_rho) for i_rho in selected]
+        for future in as_completed(futures):
+            row = future.result()
+            result.moments[:, :, row.i_rho] = row.moments
+            result.uncertainty[:, :, row.i_rho] = row.sigma
+            result.reference_count += len(row.reference_cells)
+            report_line(json.dumps(dict(row=row.i_rho, rows=row_count,
+                                        positive_reference_cells=len(row.reference_cells))))
+    return result
+
+
 def main() -> None:
     """Build the surface-preview table (steps 1 to 6 of the module docstring)."""
     args, parser = parse_arguments()
@@ -609,36 +820,17 @@ def main() -> None:
     build = load_inputs(args)
     args.output.mkdir(parents=True, exist_ok=True)
     build.rows_dir.mkdir(exist_ok=True)
-    if build.final_path.exists():
-        with np.load(build.final_path, allow_pickle=False) as data:
-            finished = json.loads(str(data['metadata']))
-        if finished.get('preparation_fingerprint') != build.fingerprint:
-            raise FileExistsError('completed preview has different inputs')
+    if finished_table_exists(build):
         report_line(json.dumps(dict(complete=True, reused=True, fingerprint=build.fingerprint)))
         return
     build.compile_kernels()
-    template = build.template
-    row_count = len(template.rho_nodes)
-    selected = list(range(row_count)) if args.rows is None else sorted(set(args.rows))
-    if any(i_rho < 0 or i_rho >= row_count for i_rho in selected):
-        parser.error('row index outside template')
+    selected = selected_rows(args.rows, len(build.template.rho_nodes), parser)
     # 2-5. one radial row per task: integrate, certify, replace failed cells
-    moments = np.empty_like(template.angular_moments)
-    uncertainty = np.zeros_like(template.sigma)
-    reference_count = 0
-    with ThreadPoolExecutor(max_workers=min(args.workers, len(selected))) as pool:
-        futures = [pool.submit(build.row, i_rho) for i_rho in selected]
-        for future in as_completed(futures):
-            row = future.result()
-            moments[:, :, row.i_rho] = row.moments
-            uncertainty[:, :, row.i_rho] = row.sigma
-            reference_count += len(row.reference_cells)
-            report_line(json.dumps(dict(row=row.i_rho, rows=row_count,
-                                        positive_reference_cells=len(row.reference_cells))))
-    if len(set(selected)) != row_count:
+    rows = build_rows(build, selected)
+    if len(selected) != len(build.template.rho_nodes):
         return
     # 6. join the rows
-    build.join(moments, uncertainty, reference_count)
+    build.join(rows.moments, rows.uncertainty, rows.reference_count)
     report_line(json.dumps(dict(complete=True, fingerprint=build.fingerprint)))
 
 
