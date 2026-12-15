@@ -38,6 +38,8 @@ symbol                           code                   unit
                                                         the sum of orders 2 and up
 :math:`O_j`                      origins_ns             ns; clock origin of OM :math:`j`
 :math:`\omega`                   omega                  rad/ns
+:math:`r_{\rm low}, r_{\rm high}`  radial_window_m        m; lowest and highest source-OM
+                                                        distance of the order >=2 tables
 :math:`Q_{\rm thr}`              threshold_pe           pe
 ===============================  =====================  ==================================
 
@@ -57,19 +59,22 @@ Method
    With axial nodes for order 0 (``ShowerConfig.nodes``, docs/shower-nodes.md),
    use the axial nodes and the steps they do not represent. The OM clock
    :math:`O_j` is still set by the steps.
-3. Order 1 uses the grouped physical-time solver with the spectral bands
-   fused into one pencil set (``PromptConfig.fuse_bands``). A collapsed
-   order >=2 source predicts the zero-frequency charge for selecting OMs.
-4. Order >=2 uses an axial shower basis compiled in the node bands and
-   integrated with band-folded RTE kernels (:mod:`lighthit.band_fold`).
-   Refine the zero-frequency charge where the threshold decision depends
-   on it, then compute the full spectra on the active OMs. Source points
-   inside the lower table radius :math:`r_{\rm low}` of the cache add their
-   order >=2 light by :func:`lighthit.near_field.add_near_field`
-   (step 4b, after the response is built).
-5. Integrate each order over the bins on the OM clock :math:`O_j` and add
+3. Compile the order >=2 axial shower basis in the node bands, screen its
+   radial reach on each OM and predict its zero-frequency charge from
+   collapsed source points.
+4. Order 1 uses the grouped physical-time solver with the spectral bands
+   fused into one pencil set (``PromptConfig.fuse_bands``). The predicted
+   order >=2 charge selects the OMs.
+5. Order >=2 integrates the axial basis with band-folded RTE kernels
+   (:mod:`lighthit.band_fold`). Refine the zero-frequency charge where the
+   threshold decision depends on it, then compute the full spectra on the
+   active OMs.
+6. Integrate each order over the bins on the OM clock :math:`O_j` and add
    their charges, :math:`Q_j = Q_{j0}+Q_{j1}+Q_{j,\ge 2}`. Demodulate the
    multiple-scattering spectrum by :math:`e^{-i\omega O_j}` before readout.
+7. Source points inside the lower table radius :math:`r_{\rm low}` of the
+   cache add their order >=2 light to the built response by
+   :func:`lighthit.near_field.add_near_field`.
 
 The route holds the prepared tables and, on repeat calls, the compiled axial
 sources for prompt and delayed multiple scattering from the same source
@@ -129,6 +134,14 @@ if TYPE_CHECKING:
 FREQUENCIES_PER_NS = np.linspace(0., 1.2, 65)
 READOUT_PER_NS = np.linspace(0., 1.2, 321)
 
+#: Tolerances of the consistency checks. float64 rounding of times of order
+#: 1e4 ns is below 1e-11 ns, of the linspace frequency nodes below 1e-15
+#: rad/ns; the limits are set three to four orders above that.
+ORIGIN_MATCH_NS = 1e-10
+FREQUENCY_MATCH_PER_NS = 1e-12
+#: Relative agreement of the stored and the recomputed fold residual.
+FOLD_RESIDUAL_RTOL = 1e-9
+
 #: Largest ``ShowerConfig.band_rank`` accepted (the number of node bands that
 #: carry the order >=2 source, see :class:`lighthit.band_fold.BandFold`).
 #: 9 is the largest rank of the spectral-rank study of docs/accuracy.md
@@ -148,10 +161,11 @@ def _default_prompt() -> PromptConfig:
     For first-entry order 1, the angular width of a pencil group is integrated
     by a cubature once its variance exceeds ``fine_covariance_tolerance = 1e-3``
     times :math:`\\theta^2 + (R/r)^2`, with :math:`\\theta` the angle of the
-    group to the OM, :math:`R` the OM radius and :math:`r` its distance. The
-    former tolerance 1/36 left the order 1 of every shower checked 0.31-0.40%
-    low against the converged value (docs/route-speed.md, docs/accuracy.md,
-    "Width cubature of the detailed first-entry order 1"). Pencils are also summed into
+    group to the OM, :math:`R` the OM radius and :math:`r` its distance. A
+    looser tolerance of 1/36 leaves the order 1 of every shower checked
+    0.31-0.40% below the converged value (docs/route-speed.md,
+    docs/accuracy.md, "Width cubature of the detailed first-entry order 1"),
+    which is why 1e-3 is used. Pencils are also summed into
     parent pixels of face 12, used for an OM beyond 25 times their angular
     spread from its cone when their children's emission times spread by at
     most 1 ns (docs/shower-route.md, Order 1 on the glass route).
@@ -450,7 +464,7 @@ class ShowerTransport:
                 and self.kernel.bundle_matches(prepared)
                 and int(prepared.get("subdivide", 1)) == subdivide
                 and prepared["omega"].shape == omega.shape
-                and np.allclose(prepared["omega"], omega, rtol=0, atol=1e-12)):
+                and np.allclose(prepared["omega"], omega, rtol=0, atol=FREQUENCY_MATCH_PER_NS)):
             return prepared
         return None
 
@@ -462,7 +476,7 @@ class ShowerTransport:
             raise ValueError(f"{path} was folded for other wavelength nodes")
         fold = BandFold.of(self.kernel, rank=rank, bands=bands)
         stored = prepared["band_fold"]["worst_residual_design"]
-        if not np.isclose(fold.metadata()["worst_residual_design"], stored, rtol=1e-9, atol=0):
+        if not np.isclose(fold.metadata()["worst_residual_design"], stored, rtol=FOLD_RESIDUAL_RTOL, atol=0):
             raise ValueError(f"{path} was folded for another medium or detector")
         return fold
 
@@ -713,7 +727,16 @@ class _Receivers:
 
 @dataclass(frozen=True)
 class _Clock:
-    """Per-OM origins and common relative bin edges."""
+    """Per-OM origins and common relative bin edges.
+
+    ``origins_ns`` (M,) are the clock origins :math:`O_j` in ns and
+    ``edges_ns`` the relative bin edges in ns. ``local`` says that the origins
+    are per-OM local arrivals, ``supplied`` that the event clock was given by
+    the caller, ``streamed`` that the source is a streamed shower, and
+    ``pass_to_prompt`` that the origins must be handed to the pencil solver
+    because its source (cells, or a local clock) cannot reproduce the clock of
+    the steps.
+    """
 
     origins_ns: np.ndarray
     edges_ns: np.ndarray
@@ -883,9 +906,10 @@ def transport_shower(
     """Calculate the order-resolved response of one shower.
 
     The steps follow the Method of the module docstring: 1 the radiating
-    steps, 2 order 0, 3 order 1 with the zero-frequency prediction, 4 order >=2
-    on the folded bands, 5 the bins of all orders, then 4b the near-field
-    light of source points inside the lower table radius.
+    steps, 2 order 0, 3 the order >=2 axial source with its zero-frequency
+    prediction, 4 order 1, 5 order >=2 on the folded bands, 6 the bins of all
+    orders, 7 the near-field light of source points inside the lower table
+    radius.
 
     Parameters
     ----------
@@ -942,19 +966,21 @@ def transport_shower(
     # 2. Direct photons on the OM clock.
     direct = _direct_light(kernel, source, setup.light, clock=setup.clock, config=config, timings=timings)
 
-    # 3. Once-scattered pencils, screened with a zero-frequency order >=2 estimate.
+    # 3. Order >=2 axial source: compile, screen its radial reach, predict its zero-frequency charge.
     axial = _scattering_source(kernel, source, setup, config=config, compiled=compiled, timings=timings)
+
+    # 4. Once-scattered pencils, screened with the zero-frequency order >=2 estimate.
     with timings.stage("prompt_seconds"):
         prompt = _first_scattering(
             kernel, setup.light, direct, prediction=axial.prediction, clock=setup.clock,
             receivers=setup.receivers, config=config)
 
-    # 4. Multiple scattering on the folded bands.
+    # 5. Multiple scattering on the folded bands.
     scattering = _multiple_scattering(
         direct, prompt, axial.node_light, tables=setup.tables, receivers=setup.receivers, radial=axial.radial,
         prediction=axial.prediction, config=config, timings=timings)
 
-    # 5. Integrate all orders in the same OM bins and form the response.
+    # 6. Integrate all orders in the same OM bins and form the response.
     with timings.stage("readout_seconds"):
         bins = _shower_bins(
             kernel, setup.light, direct, prompt=prompt, scattering=scattering, tables=setup.tables,
@@ -963,7 +989,7 @@ def transport_shower(
         kernel, setup, bins, direct=direct, prompt=prompt, scattering=scattering,
         axial=axial, config=config, timings=timings.finish())
 
-    # 4b. Source points inside the lower table radius add their order >=2 light.
+    # 7. Source points inside the lower table radius add their order >=2 light.
     return _add_near_field_light(response, kernel, setup, radial=axial.radial)
 
 
@@ -1084,7 +1110,7 @@ def _shower_tables(kernel, config, *, store, fold, folded):
         fold = BandFold.of(kernel, rank=int(config.band_rank))
     if folded is None:
         folded = fold_bundle(store.bundle(kernel, indices), fold, subdivide=int(config.fold_subdivide))
-    if not np.allclose(folded["omega"], omega, rtol=0, atol=1e-12):
+    if not np.allclose(folded["omega"], omega, rtol=0, atol=FREQUENCY_MATCH_PER_NS):
         raise ValueError("folded >=2 kernels and route frequencies differ")
     return _ShowerTables(store=store, indices=indices, omega=omega, output_omega=output_omega,
                          fold=fold, folded=folded, zero=zero_frequency(folded))
@@ -1093,7 +1119,7 @@ def _shower_tables(kernel, config, *, store, fold, folded):
 def _om_clock(kernel, source, light, *, receivers, origins_ns):
     """Take the earliest arrival of the steps, or use the common event clock."""
     edges = np.asarray(kernel.config.relative_time_edges_ns, float)
-    fastest = float(np.min(light.sample["group_index"]))
+    n_group_min = float(np.min(light.sample["group_index"]))
     if light.streamed:
         origins = np.asarray(source.time_origin_ns if origins_ns is None else origins_ns, float)
         local = True
@@ -1104,7 +1130,7 @@ def _om_clock(kernel, source, light, *, receivers, origins_ns):
         local = True
     else:
         readout = readout_origins(
-            light.steps, receivers.positions_m, group_index=fastest,
+            light.steps, receivers.positions_m, group_index=n_group_min,
             radial_high_m=receivers.radial_window_m[1], relative_time_edges_ns=kernel.config.relative_time_edges_ns)
         origins, local = readout.time_origin_ns, readout.local
     return _Clock(origins_ns=origins, edges_ns=edges, local=local, supplied=origins_ns is not None,
@@ -1151,7 +1177,7 @@ def _compile_part(kernel, elements, mask, *, phase_index, frequencies, basis, fo
                         frame=AxisFrame.of(reference))
 
 
-def _compilation_key(kernel, light, config, *, tables, clock, group_index_max):
+def _compilation_key(kernel, light, config, *, tables, clock, n_group_max):
     """What the compiled axial sources depend on: the source's cells, bands and basis settings.
 
     The axial fields depend on the source, its cell merge, the chosen bands
@@ -1162,7 +1188,7 @@ def _compilation_key(kernel, light, config, *, tables, clock, group_index_max):
     wavelength_nm = np.asarray(kernel.wavelength.wavelength_nm)
     return (fold.bands, tuple(wavelength_nm[bands]), tuple(fold.phase_index[bands]), tuple(fold.scale[bands]),
             config.basis, config.cells, tuple(tables.omega), kernel.config.source_degree,
-            kernel.config.azimuthal_degree, light.max_phase, group_index_max,
+            kernel.config.azimuthal_degree, light.max_phase, n_group_max,
             config.prompt_delay_ns, config.delayed_cell_ns, float(clock.edges_ns[-1]))
 
 
@@ -1183,12 +1209,12 @@ def _compile_folded_source(kernel, light, delays, *, tables, config):
 
 def _node_band_light(kernel, source, light, *, config, tables, clock, compiled):
     """Compile or reuse separate on-time and delayed spectra on the folded bands."""
-    group_index_max = float(np.max(light.sample["group_index"]))
+    n_group_max = float(np.max(light.sample["group_index"]))
     delays = delay_groups(
         light.elements, prompt_delay_ns=float(config.prompt_delay_ns), cell_ns=float(config.delayed_cell_ns),
-        window_end_ns=float(clock.edges_ns[-1]), group_index_max=group_index_max)
+        window_end_ns=float(clock.edges_ns[-1]), group_index_max=n_group_max)
     key = _compilation_key(kernel, light, config, tables=tables, clock=clock,
-                           group_index_max=group_index_max)
+                           n_group_max=n_group_max)
     if compiled is not None and compiled.get("source") is source and compiled.get("key") == key:
         node_light = compiled["sources"]
     else:
@@ -1252,6 +1278,7 @@ def _zero_charge(receivers, folded, sources, *, rows):
     """Real zero-frequency charge in pe at the given receiver rows."""
     charge = np.zeros(len(receivers.positions_m))
     if len(rows):
+        # Row 0 is omega = 0, where S(0) is the time-integrated charge.
         charge[rows] = receivers.apply(folded, sources, rows)[0].real
     return charge
 
@@ -1287,7 +1314,10 @@ def _scattering_source(kernel, source, setup, *, config, compiled, timings):
 
 
 def _prompt_config(config):
-    """The pencil solver handles the once-scattered light."""
+    """Pencil-solver settings with order 0 left to the direct ring.
+
+    ``ballistic_method="external"`` makes the solver compute order 1 only.
+    """
     return replace(config.prompt, ballistic_method="external")
 
 
@@ -1314,7 +1344,7 @@ def _first_scattering(kernel, light, direct, *, prediction, clock, receivers, co
         time_origin_ns=clock.prompt_origins_ns)
     if not np.array_equal(prompt.relative_time_edges_ns, kernel.config.relative_time_edges_ns):
         raise ValueError("prompt and RTE time-bin edges differ")
-    if not np.allclose(prompt.time_origin_ns, clock.origins_ns, rtol=0, atol=1e-10):
+    if not np.allclose(prompt.time_origin_ns, clock.origins_ns, rtol=0, atol=ORIGIN_MATCH_NS):
         raise ValueError("prompt and RTE time origins differ")
     return prompt
 
@@ -1354,7 +1384,7 @@ def _candidates(used, *, prompt_charge, predicted, late_charge, extra, threshold
     return used & (prompt_charge + safety * np.abs(predicted) + late_charge + extra >= threshold)
 
 
-def _exact_or_fallback(receivers, tables, zero_sources, candidate, *, used, predicted, safety):
+def _exact_or_fallback(receivers, tables, *, zero_sources, candidate, used, predicted, safety):
     r"""Exact zero-frequency charge on the candidates; on every reachable OM if the prediction fails.
 
     The prediction fails when some exact charge exceeds :math:`s` times its
@@ -1421,11 +1451,10 @@ def _charge_selection(direct, prompt, sources, *, radial, receivers, prediction,
     # 2. Candidates.
     candidate = _candidates(used, prompt_charge=prompt_charge, predicted=predicted,
                             late_charge=late_charge, extra=extra, threshold=threshold, safety=safety)
-    zero_sources = [replace(item, channels=np.ascontiguousarray(item.channels[:, :, :1]))
-                    for item in sources]
+    zero_sources = _zero_frequency_sources(sources)
     level = np.where(used, _ChargeLevel.PREDICTED, _ChargeLevel.OUTSIDE_WINDOW).astype(np.int8)
     # 3. Exact zero-frequency charge or fallback.
-    exact = _exact_or_fallback(receivers, tables, zero_sources, candidate,
+    exact = _exact_or_fallback(receivers, tables, zero_sources=zero_sources, candidate=candidate,
                                used=used, predicted=predicted, safety=safety)
     # 4. Active OMs and consistency checks.
     candidate = exact.candidate
@@ -1440,6 +1469,22 @@ def _charge_selection(direct, prompt, sources, *, radial, receivers, prediction,
     return _ChargeSelection(
         charge_pe=charge, active=active, fallback=exact.fallback, level=level,
         metadata=_predictor_metadata(exact, prediction=prediction, config=config))
+
+
+def _zero_frequency_sources(sources):
+    """The axial sources cut to their first frequency, omega = 0 (time-integrated light).
+
+    Example
+    -------
+    >>> from dataclasses import dataclass
+    >>> @dataclass
+    ... class Item:
+    ...     channels: np.ndarray
+    >>> _zero_frequency_sources([Item(np.ones((4, 1, 65)))])[0].channels.shape
+    (4, 1, 1)
+    """
+    return [replace(item, channels=np.ascontiguousarray(item.channels[:, :, :1]))
+            for item in sources]
 
 
 def _folded_spectrum(receivers, tables, points, *, rows):
