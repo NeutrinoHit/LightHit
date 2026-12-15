@@ -743,9 +743,8 @@ def solve_rejected(evaluate: Callable[[np.ndarray], np.ndarray], scores: Preview
 
     Writes the solved charge into ``scores.charge_pe`` and ``evaluated``.
 
-    An OM is recorded when its solved charge alone is :math:`\ge T`; the light
-    of the other sources ``scores.known`` is not added here, unlike
-    :math:`F_j` in step 3 (see ``test_adaptive_screen.py``, the strict xfail).
+    An OM is recorded when its solved charge plus the light of the other
+    sources ``scores.known`` is :math:`\ge T`, the same :math:`F_j` as in step 3.
 
     Parameters
     ----------
@@ -778,7 +777,7 @@ def solve_rejected(evaluate: Callable[[np.ndarray], np.ndarray], scores: Preview
     evaluated[remaining] = True
     return RejectedAudit(indices=remaining.tolist(), receivers=len(remaining),
                          solve_seconds=perf_counter() - began,
-                         recovered_active=remaining[solved_pe.sum(1) >= threshold].tolist())
+                         recovered_active=remaining[solved_pe.sum(1) + scores.known[remaining] >= threshold].tolist())
 
 
 def screen_audit(*, config: AdaptiveScreenConfig, history: list, scores: PreviewScores,

@@ -1833,7 +1833,7 @@ def kernel_on_prepared_cache(kernel: TransportKernel, settings: dict | None, *,
     if settings:
         config = replace(config, **settings)
     same = (config.cache_directory is not None
-            and Path(config.cache_directory).expanduser().resolve() == Path(cache_directory).resolve()
+            and Path(config.cache_directory).expanduser().resolve() == Path(cache_directory).expanduser().resolve()
             and np.array_equal(np.asarray(config.omega_per_ns), omega_per_ns)
             and config.readout_omega_per_ns is not None
             and np.array_equal(np.asarray(config.readout_omega_per_ns), readout_omega_per_ns))

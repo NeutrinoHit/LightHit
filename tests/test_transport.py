@@ -76,9 +76,6 @@ def test_requested_degree_below_the_band_limit_reports_the_residual():
     assert kept == RetainedDegree(0, 0.5)
 
 
-@pytest.mark.xfail(strict=True, reason="kernel_on_prepared_cache expands '~' in the kernel's "
-                   "directory but not in the given one, so a '~' path never matches and a "
-                   "sibling kernel is built again (transport.py, kernel_on_prepared_cache)")
 def test_prepared_cache_with_home_path_reuses_the_kernel():
     from lighthit.transport import kernel_on_prepared_cache
     grid = np.linspace(0.0, 1.2, 65)

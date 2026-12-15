@@ -1257,6 +1257,10 @@ def ballistic_by_ray_counting(segment: _ConeSegment, detector_m: ArrayLike,
     rng = np.random.default_rng(seed)
     geometry = SegmentGeometry.of(segment)
     receiver_m = np.asarray(detector_m, float)
+    if geometry.sin_theta_c == 0.0:
+        # A closed cone (beta * phase_index <= 1) emits no Cherenkov ray, as in
+        # segment_ballistic_field; its cosine is not a direction cosine.
+        return RayCountEstimate(fluence_per_m2=0.0, standard_error_per_m2=0.0, edge_fraction=0.0)
     x0 = np.asarray(geometry.start_m, float)
     u, e1, e2 = geometry.frame()
     # C1. Emission stretch whose cone can pass near the sphere.
