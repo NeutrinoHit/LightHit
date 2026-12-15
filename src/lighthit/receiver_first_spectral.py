@@ -47,13 +47,20 @@ symbol                     name in the code                     unit
                            of the moments (the axes of
                            ``moments[:, 0]`` and ``moments[:, 1]``;
                            :mod:`lighthit.receiver_first_rows`)
-:math:`\beta`              coarse bound of a group,             charge
+:math:`\eta_q`             coarse bound of a group,             charge
                            :math:`\sum_m |c_m|\,e_m`
 :math:`u`                  :math:`u_k = u_{max}\,k/(P - 1)`,    1
                            the grid variable of the path,
                            :math:`S_k = \min(S_{max},\ S_f + w\sinh u_k)`
                            (:func:`lighthit._receiver_band_first.node_paths`)
 :math:`q`                  charge of a group                    charge
+:math:`w`                  width of the sinh path grid          m
+                           (``ReceiverGeometry`` path grid)
+:math:`S_{max}`            largest path of the grid             m
+:math:`u_{max}`            ``time_u_max``, the end of the       1
+                           :math:`u` grid (``geometry.path_u_max``)
+:math:`I,\ J,\ N,\ E`      kept radial rows, angular rows of    1
+                           one branch, groups, bin edges
 :math:`\epsilon`           ``relative_tolerance``               1
 :math:`B_{abs}`            ``absolute_tolerance``               charge
 :math:`B`                  budget of the bin error              charge
@@ -82,8 +89,10 @@ geometry that is kept (``geometry_indices``) and every angular row:
    Limit :math:`z \to 0`: :math:`(1 - e^{-z})/z \to 1 - z/2`, and the kernel
    sets the factor to 1 at :math:`z = 0`. For :math:`\mu_{t,b} = 0` (the
    optics of the tables require :math:`\mu_t > 0`, but
-   :func:`fold_geometry_row` takes any value) the fold is the geometry itself, :math:`G_{bm}(S_k) = D_m(S_k) - D_m(S_f)`, so the
-   charge is the last value of the geometry row (up to its first node).
+   :func:`fold_geometry_row` takes any value) the fold is the geometry
+   itself, :math:`G_{bm}(S_k) = D_m(S_k) - D_m(S_f)`, so the charge is
+   :math:`D_m(S_{P-1}) - D_m(S_0)`: the last value of the geometry row minus
+   its first, with :math:`S_0 = S_f` because :math:`u_0 = 0`.
 3. **Coarse grid and its error**: every :math:`s`-th node, and
    :math:`e_{bm} = \sum_k |\Delta_k (G - \tilde G)|` with :math:`\tilde G`
    the coarse fold linear between its nodes (as in
@@ -113,13 +122,13 @@ one band:
    full path grid, coarse bounds :math:`\sum_m |c_m|\,e_m`.
 7. **Levels**, as in :meth:`lighthit.receiver_first_adaptive.AdaptiveFirstEntry.sum_groups`.
    With quadratic panels a group is on level 0 (coarse grid; bound
-   :math:`\beta + \max_k V^c_k\,|q|`), level 1 (full grid, quadratic
+   :math:`\eta_q + \max_k V^c_k\,|q|`), level 1 (full grid, quadratic
    panels; bound :math:`\max_k V^f_k\,|q|`) or level 2 (full grid, exact
    lookup; no bound). Levels rise, largest bound first
    (:func:`lighthit.receiver_time.time_levels`), until the bound left is at
    most the budget :math:`B = B_{abs} + \epsilon\,|\sum q|`. Without
    quadratic panels the groups move from the coarse to the full grid, largest
-   :math:`\beta` first, until :math:`\sum \beta \le B`. Depositing a
+   :math:`\eta_q` first, until :math:`\sum \eta_q \le B`. Depositing a
    quadratic panel means adding it to the bins; it is deposited only while
    its bound holds for the profile that is read, otherwise the group is read
    exactly (a *guard refinement*, counted in ``guard_refinements`` and in
@@ -186,8 +195,7 @@ BAND_RELATIVE_MATCH = 2e-9
 #: :math:`N = 6.25\cdot 10^4` pe, so the error stays below the Poisson error
 #: of every OM with fewer photoelectrons. The split of the 0.004 into 0.003
 #: and 0.001 is a choice, not a measurement: the bands get three quarters of
-#: the budget; 0.003 is also 1.5 times
-#: :data:`lighthit.receiver_prompt.COMMON_RELATIVE_TOLERANCE` (0.002).
+#: the budget.
 BAND_RELATIVE_TOLERANCE = 0.003
 
 
@@ -199,12 +207,12 @@ class SpectralFirstEntryConfig:
     ----------
     time_nodes : int
         Nodes :math:`K` of the coarse path grid; :math:`K - 1` must divide
-        the :math:`P - 1` intervals of the geometry. 65 of the 513 nodes of
-        the glass bundle's geometry is the coarse grid of the full-spectrum
-        tables (:class:`lighthit.receiver_first_adaptive.AdaptiveFirstEntry`,
-        257 nodes). Here :math:`K = 65` gives the stride
-        :math:`s = (513 - 1)/(65 - 1) = 8` on the :math:`P = 513` nodes, twice
-        the stride 4 of that table, so the coarse grid is cruder. The error of
+        the :math:`P - 1` intervals of the geometry. The full-spectrum tables
+        (:class:`lighthit.receiver_first_adaptive.AdaptiveFirstEntry`) use
+        :math:`K = 65` coarse nodes on :math:`P = 257`, stride 4. The glass
+        bundle's geometry has :math:`P = 513`, so :math:`K = 65` gives the
+        stride :math:`s = (513 - 1)/(65 - 1) = 8`, twice that stride: a
+        cruder coarse grid. The error of
         the grid is bounded (:math:`e_{bm}`), not measured: a coarse grid that
         is too crude only sends more groups to the full grid.
     """
@@ -1080,7 +1088,7 @@ class SpectralFirstEntry:
                                                  * fine_rule.total_variation[:, None], axis=0)[None, :]
                 done += 1
                 if progress is not None:
-                    progress(done, 2 * len(self.radii_m))
+                    progress(done, len(BRANCHES) * len(self.radii_m))
             coarse_bounds[branch] = coarse_bound
             fine_bounds[branch] = fine_bound
         return QuadraticTimeBounds(coarse=coarse_bounds, fine=fine_bounds)
@@ -1178,13 +1186,12 @@ class SpectralFirstEntry:
         return PreparedBand(band=band, tables=optical_tables(tables))
 
     @staticmethod
-    def _checked_inputs(groups: tuple, time_edges_ns: ArrayLike, relative_tolerance: float,
+    def _checked_inputs(groups: PencilGroups, time_edges_ns: ArrayLike, relative_tolerance: float,
                         absolute_tolerance: float) -> CheckedInputs:
-        """The groups ``(radii, angles, clocks, spreads, moments)``, the edges and the tolerances, checked."""
-        checked = checked_groups(*groups)
+        """The edges and the tolerances checked, with the already checked ``groups``."""
         edges = checked_edges(time_edges_ns)
         checked_tolerances(relative_tolerance, absolute_tolerance)
-        return CheckedInputs(groups=checked, edges=edges)
+        return CheckedInputs(groups=groups, edges=edges)
 
     def _refinement_record(self, *, levels: BandLevels, binned: BandBins, budget: float, rules: QuadraticRules | None,
                            geometry: ReceiverGeometry) -> SpectralRefinementRecord:
@@ -1273,8 +1280,8 @@ class SpectralFirstEntry:
         self.check_geometry(geometry)
         # 5. the band
         prepared = self._resolve_band(tables, prepared)
-        inputs = self._checked_inputs((radii, angles, clocks, spreads, moments), time_edges_ns, relative_tolerance,
-                                      absolute_tolerance)
+        groups = checked_groups(radii, angles, clocks, spreads, moments)
+        inputs = self._checked_inputs(groups, time_edges_ns, relative_tolerance, absolute_tolerance)
         optics = self.band_optics(prepared.band, prepared.tables)
         rows = self.band_rows(prepared.band)
 
@@ -1323,11 +1330,11 @@ class SpectralFirstEntry:
         r"""Step 7: the groups that go to the full grid, with the bound that is left.
 
         With quadratic panels (``rules``) :func:`lighthit.receiver_time.time_levels`
-        gets the coarse bound :math:`\beta + \max_k V^c_k\,|q|` and the fine
+        gets the coarse bound :math:`\eta_q + \max_k V^c_k\,|q|` and the fine
         bound :math:`\max_k V^f_k\,|q|`. Without them the groups with the
         largest bounds go to the full grid
         (:func:`lighthit.receiver_time.greedy_count`) until
-        :math:`\sum \beta` falls to :math:`B`; a budget of zero moves every group.
+        :math:`\sum \eta_q` falls to :math:`B`; a budget of zero moves every group.
         """
         fine = np.zeros(len(bounds), bool)
         if rules is not None:
@@ -1415,50 +1422,35 @@ class SpectralFirstEntry:
                                         radius_m=radius_m, indices=indices, tables=tables)
         blocks = [indices[block] for block in radial_blocks(len(indices))]
         workers = min(jobs, len(blocks))
-        arguments = [dict(geometry_directory=str(geometry_directory), radius_m=radius_m, tables=tables,
-                          geometry_indices=block, config=asdict(config),
-                          output=str(output / 'blocks' / f'{number:04d}'))
-                     for number, block in enumerate(blocks)]
+        arguments = _block_arguments(blocks, geometry_directory=geometry_directory, radius_m=radius_m, tables=tables,
+                                     config=config, output=output)
         shapes = _table_shapes(geometry, bands=len(tables['mut']), rows=len(indices), time_nodes=config.time_nodes)
-        contract = dict(geometry=geometry_signature(geometry), indices=indices.tolist(), radius=radius_m,
-                        config=asdict(config), tables={name: value.tolist() for name, value in tables.items()},
-                        builder=builder_digest())
+        contract = _build_contract(geometry, indices=indices, radius_m=radius_m, config=config, tables=tables)
         joined = JoinedArrays(output, shapes, contract, axis=1)
         arrays = joined.arrays
-        completed = 0
-        block_metadata = None
+        done = _RowsDone(rows=len(indices), progress=progress)
+        pending = _pending_blocks(joined, blocks, indices, done)
 
         def merge(number: int, result: None) -> None:
-            """Copy the rows of a finished job into the joined tables (the job returns nothing)."""
-            nonlocal completed, block_metadata
+            """Copy the rows of the finished job ``number`` into the joined tables (the job returns nothing)."""
             part = cls.load(arguments[number]['output'])
             locations = np.searchsorted(indices, part.geometry_indices)
             joined.merge(number, locations, {name: getattr(part, name) for name in arrays}, metadata=part.metadata)
-            block_metadata = part.metadata
-            completed += len(locations)
+            done.metadata = part.metadata
+            done.add(len(locations))
             if not keep_blocks:
                 joined.discard(arguments[number]['output'])
-            if progress is not None:
-                progress(completed, len(indices))
 
-        pending = []
-        for number, block in enumerate(blocks):
-            locations = np.searchsorted(indices, block)
-            if joined.contains(number, locations):
-                block_metadata = joined.metadata(number)
-                completed += len(block)
-            else:
-                pending.append(number)
         run_blocks(build=build_spectral_block, arguments=arguments, pending=pending, workers=workers, merge=merge)
         for array in arrays.values():
             array.flush()
         radii_m = geometry.radii_unit[indices] * radius_m
         np.save(output / 'radii_m.npy', radii_m, allow_pickle=False)
         np.save(output / 'geometry_indices.npy', indices, allow_pickle=False)
-        atlas = cls(radii_m=radii_m, geometry_indices=indices, radius_m=float(radius_m), g=geometry.g,
-                    tables=tables, config=config, metadata=dict(block_metadata, parallel_workers=workers),
-                    **arrays)
-        atlas._save_metadata(output)
+        band_tables = cls(radii_m=radii_m, geometry_indices=indices, radius_m=float(radius_m), g=geometry.g,
+                          tables=tables, config=config, metadata=dict(done.metadata, parallel_workers=workers),
+                          **arrays)
+        band_tables._save_metadata(output)
         return cls.load(output)
 
     @classmethod
@@ -1467,13 +1459,65 @@ class SpectralFirstEntry:
                          tables: dict) -> SpectralFirstEntry:
         """The finished tables in ``output`` when ``overwrite`` and their inputs are those given; else an error."""
         if not overwrite:
-            raise FileExistsError('completed spectral Q1 atlas exists')
+            raise FileExistsError('completed spectral first-entry tables exist')
         old = cls.load(output)
-        if (old.metadata['geometry_signature'] != geometry_signature(geometry) or old.config != config
-                or old.radius_m != radius_m or not np.array_equal(old.geometry_indices, indices)
-                or not same_values(old.tables, tables)):
+        if not _same_inputs(old, geometry=geometry, indices=indices, radius_m=radius_m, config=config, tables=tables):
             raise ValueError('completed spectral Q1 has different inputs')
         return old
+
+
+@dataclass
+class _RowsDone:
+    """Radial rows joined so far, the metadata of the last joined job, and the ``progress`` callback."""
+    rows: int
+    progress: Callable[[int, int], None] | None = None
+    completed: int = 0
+    metadata: dict | None = None
+
+    def add(self, count: int) -> None:
+        """Count ``count`` more joined rows and report ``(completed, rows)``."""
+        self.completed += count
+        if self.progress is not None:
+            self.progress(self.completed, self.rows)
+
+
+def _block_arguments(blocks: list[np.ndarray], *, geometry_directory: str | Path, radius_m: float, tables: dict,
+                     config: SpectralFirstEntryConfig, output: Path) -> list[dict]:
+    """The arguments of :func:`build_spectral_block` for every radial job, its folder ``output/blocks/NNNN``."""
+    return [dict(geometry_directory=str(geometry_directory), radius_m=radius_m, tables=tables,
+                 geometry_indices=block, config=asdict(config), output=str(output / 'blocks' / f'{number:04d}'))
+            for number, block in enumerate(blocks)]
+
+
+def _build_contract(geometry: ReceiverGeometry, *, indices: np.ndarray, radius_m: float,
+                    config: SpectralFirstEntryConfig, tables: dict) -> dict:
+    """The inputs and the builder of the joined tables; jobs joined under another contract are not reused."""
+    return dict(geometry=geometry_signature(geometry), indices=indices.tolist(), radius=radius_m,
+                config=asdict(config), tables={name: value.tolist() for name, value in tables.items()},
+                builder=builder_digest())
+
+
+def _pending_blocks(joined: JoinedArrays, blocks: list[np.ndarray], indices: np.ndarray,
+                    done: _RowsDone) -> list[int]:
+    """The numbers of the jobs not yet joined; the joined ones are counted in ``done`` without a progress report."""
+    pending = []
+    for number, block in enumerate(blocks):
+        locations = np.searchsorted(indices, block)
+        if joined.contains(number, locations):
+            done.metadata = joined.metadata(number)
+            done.completed += len(block)
+        else:
+            pending.append(number)
+    return pending
+
+
+def _same_inputs(old: SpectralFirstEntry, *, geometry: ReceiverGeometry, indices: np.ndarray, radius_m: float,
+                 config: SpectralFirstEntryConfig, tables: dict) -> bool:
+    """Whether the stored tables ``old`` were folded from exactly these inputs."""
+    return (old.metadata['geometry_signature'] == geometry_signature(geometry)
+            and np.array_equal(old.geometry_indices, indices)
+            and old.radius_m == radius_m and old.config == config
+            and same_values(old.tables, tables))
 
 
 def _panel_arguments(rules: QuadraticRules | None) -> dict:
@@ -1515,12 +1559,10 @@ def build_spectral_block(arguments: dict) -> None:
     builder = builder_digest()
     if (output / 'manifest.json').exists():
         old = SpectralFirstEntry.load(output)
-        if (old.metadata.get('builder_sha256') == builder
-                and old.metadata['geometry_signature'] == geometry_signature(geometry)
-                and np.array_equal(old.geometry_indices, options['geometry_indices'])
-                and old.radius_m == options['radius_m'] and old.config == config
-                and same_values(old.tables, options['tables'])):
+        if old.metadata.get('builder_sha256') == builder and _same_inputs(
+                old, geometry=geometry, indices=options['geometry_indices'], radius_m=options['radius_m'],
+                config=config, tables=options['tables']):
             return
-    atlas = SpectralFirstEntry.build(geometry=geometry, config=config, **options)
-    atlas.metadata['builder_sha256'] = builder
-    atlas.save(output)
+    block_tables = SpectralFirstEntry.build(geometry=geometry, config=config, **options)
+    block_tables.metadata['builder_sha256'] = builder
+    block_tables.save(output)
