@@ -37,56 +37,56 @@ draws the flow.
 
 Notation
 --------
-=========================  ===================================  ==================
-symbol                     name in the code                     unit
-=========================  ===================================  ==================
-:math:`\hat s_0`           direction of a pencil (one photon    1
+=========================  ====================================  ==================
+symbol                     name in the code                      unit
+=========================  ====================================  ==================
+:math:`\hat s_0`           direction of a pencil (one photon     1
                            direction of a Cherenkov ring)
-:math:`r,\ \theta`         distance from the pencil to the OM   m, rad
+:math:`r,\ \theta`         distance from the pencil to the OM    m, rad
                            centre, angle between
                            :math:`\hat s_0` and the OM
                            direction
-:math:`a,\ \rho`           first and second flight              m
-:math:`S = a + \rho`       ``path_m``, total path               m
-:math:`\chi`               scattering angle                     rad
-:math:`y`                  :math:`\tan(\chi/2)`                 1
-:math:`\mu_s,\ \mu_a`      scattering, absorption               1/m, 1/m
-:math:`\mu_t,\ g`          extinction, HG anisotropy            1/m, 1
-:math:`p(\cos\chi)`        HG phase function                    1/sr
-:math:`A(x)`               acceptance of the OM at the arrival  1
+:math:`a,\ \rho`           first and second flight               m
+:math:`S = a + \rho`       ``path_m``, total path                m
+:math:`\chi`               scattering angle                      rad
+:math:`y`                  :math:`\tan(\chi/2)`                  1
+:math:`\mu_s,\ \mu_a`      scattering, absorption                1/m, 1/m
+:math:`\mu_t,\ g`          extinction, HG anisotropy             1/m, 1
+:math:`p(\cos\chi)`        HG phase function                     1/sr
+:math:`A(x)`               acceptance of the OM at the arrival   1
                            cosine :math:`x`,
                            :math:`A = \sum_k a_k x^k`
-:math:`\alpha_\ell`        Legendre coefficients of             sr
+:math:`\alpha_\ell`        Legendre coefficients of              sr
                            :math:`A`, degree :math:`\ell`
-:math:`v_b`                group speed :math:`c/n_{g,b}`        m/ns
-:math:`\lambda_b,\ w_b`    wavelength node, its weight          nm, nm
-:math:`\eta_b,\ n_b`       spectral efficiency, phase index     1, 1
-:math:`\beta`              speed of an element over c           1
-:math:`\theta_c`           Cherenkov angle,                     rad
+:math:`v_b`                group speed :math:`c/n_{g,b}`         m/ns
+:math:`\lambda_b,\ w_b`    wavelength node, its weight           nm, nm
+:math:`\eta_b,\ n_b`       spectral efficiency, phase index      1, 1
+:math:`\beta`              speed of an element over c            1
+:math:`\theta_c`           Cherenkov angle,                      rad
                            :math:`\cos\theta_c = 1/(\beta n)`
-:math:`c_0,\ c_2`          Cherenkov coefficients of an         photons nm
+:math:`c_0,\ c_2`          Cherenkov coefficients of an          photons nm
                            element: :math:`dN/d\lambda =
                            c_0/\lambda^2 + c_2/(\lambda^2 n^2)`
-:math:`N_\lambda`          :math:`dN/d\lambda` of an element    1/nm
+:math:`N_\lambda`          :math:`dN/d\lambda` of an element     1/nm
                            at :math:`\lambda_b`
-:math:`L_e`                length of an element                 m
-:math:`s_{0,b},\ s_{2,b}`  ``s0w``, ``s2w``                     1/nm
-:math:`N_{em}`             photons emitted on the nodes         1
-:math:`A_{OM}`             collection area of an OM             m\ :sup:`2`
-:math:`d`                  distance of an OM from the nearest   m
+:math:`L_e`                length of an element                  m
+:math:`s_{0,b},\ s_{2,b}`  ``s0w``, ``s2w``                      1/nm
+:math:`N_{em}`             photons emitted on the nodes          1
+:math:`A_{OM}`             collection area of an OM              m\ :sup:`2`
+:math:`d`                  distance of an OM from the nearest    m
                            element
-:math:`d_\perp,\ d_*`      distance of an OM from the line of   m
+:math:`d_\perp,\ d_*`      distance of an OM from the line of    m
                            an element, flight from its cone
                            root to the OM
-:math:`q_0,\ q_1`          order 0 and 1 of an OM               pe
-:math:`\tilde q_1`         order 1 of the screen                pe
-:math:`q_{est}`            estimate of step 3                   pe
-:math:`q_e`                ``selection_extra_charge``           pe
-:math:`T,\ m`              threshold, ``screen_margin``         pe, 1
-:math:`\epsilon`           ``batch_charge_tolerance_pe``        pe
-:math:`\xi`                smallest :math:`\tilde q_1/q_1` of   1
+:math:`q_0,\ q_1`          order 0 and 1 of an OM                pe
+:math:`\tilde q_1`         order 1 of the screen                 pe
+:math:`q_{est}`            estimate of step 3                    pe
+:math:`q_e`                ``selection_extra_charge``            pe
+:math:`T,\ m`              threshold, ``screen_margin``          pe, 1
+:math:`\epsilon`           ``batch_charge_tolerance_pe``         pe
+:math:`\xi`                smallest :math:`\tilde q_1/q_1` of    1
                            the fine OMs
-=========================  ===================================  ==================
+=========================  ====================================  ==================
 
 Order 1 of one pencil in :math:`y = \tan(\chi/2)`
 --------------------------------------------------

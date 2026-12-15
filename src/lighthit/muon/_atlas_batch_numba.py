@@ -15,30 +15,30 @@ Notation
 As in :mod:`lighthit.muon.track_first_atlas` (order 1) and
 :mod:`lighthit.muon.track_ge2_atlas` (order :math:`\ge 2`):
 
-============================  ====================================  ==========
-symbol                        name in the code                      unit
-============================  ====================================  ==========
-:math:`p`                     pair (piece, OM)                      --
-:math:`\rho`                  ``rho``: distance of the OM from      m
+============================  =====================================  ============
+symbol                        name in the code                       unit
+============================  =====================================  ============
+:math:`p`                     pair (piece, OM)                       --
+:math:`\rho`                  ``rho``: distance of the OM from       m
                               the line of the piece
-:math:`\hat n`                ``look``: look of the OM in the       1
+:math:`\hat n`                ``look``: look of the OM in the        1
                               frame of the track
-:math:`u_1,\ u_2`             ``lo``, ``hi``: ends of the piece     m
+:math:`u_1,\ u_2`             ``lo``, ``hi``: ends of the piece      m
                               along the line, :math:`u_1 \le u_2`
-:math:`a,\ b`                 ``a``, ``b``: ends of the piece,      m
+:math:`a,\ b`                 ``a``, ``b``: ends of the piece,       m
                               :math:`a \ge b` (order :math:`\ge 2`)
-:math:`s_p`                   ``shift``: time shift of the pair     ns
-:math:`r_j`                   ``radii``, radius nodes of the atlas  m
-:math:`w`                     ``w`` = :math:`(\rho - r_{j_0})/`     1
+:math:`s_p`                   ``shift``: time shift of the pair      ns
+:math:`r_j`                   ``radii``, radius nodes of the atlas   m
+:math:`w`                     ``w`` = :math:`(\rho - r_{j_0})/`      1
                               :math:`(r_{j_0+1} - r_{j_0})`
-:math:`x = u/\rho`            ``x_edges``: scaled source position   1
-:math:`y`                     ``t_edges``: scaled time              ns/m
-:math:`f_m(\hat n)`           ``features``: monomials of the look   1
-:math:`c_0'`                  ``density``: :math:`c_0` per metre    photons nm/m
-:math:`T_0`                   ``radial_origin``                     ns
-:math:`\omega`                ``omega``: frequencies of the         1/ns
+:math:`x = u/\rho`            ``x_edges``: scaled source position    1
+:math:`y`                     ``t_edges``: scaled time               ns/m
+:math:`f_m(\hat n)`           ``features``: monomials of the look    1
+:math:`c_0'`                  ``density``: :math:`c_0` per metre     photons nm/m
+:math:`T_0`                   ``radial_origin``                      ns
+:math:`\omega`                ``omega``: frequencies of the          1/ns
                               order :math:`\ge 2` spectra
-============================  ====================================  ==========
+============================  =====================================  ============
 
 Method
 ------

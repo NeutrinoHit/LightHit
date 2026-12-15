@@ -12,23 +12,23 @@ above the threshold.
 
 Notation
 --------
-=====================  ==============================  =====  ============================
-symbol                 code                            unit   meaning
-=====================  ==============================  =====  ============================
-:math:`\theta`         ``theta``, ``angles``           rad    angle between the pencil and the direction from the pencil to the OM
-:math:`\chi`           --                              rad    scattering angle, :math:`y = \tan(\chi/2)`
-:math:`r`              ``r_m``                         m      distance of the OM from the pencil
-:math:`S`              --                              m      path pencil to scattering point to OM
-:math:`\mu_s,\ \mu_a,\ \mu_t`  ``mus``, ``mua``, ``mut``  1/m    scattering, absorption, extinction
-:math:`s_{0,b}`        ``s0w``                         1/nm   weight of the first Cherenkov field on the wavelength node :math:`b`, :math:`w_b\eta_b/\lambda_b^2`
-:math:`s_{2,b}`        ``s2w``                         1/nm   weight of the second field, :math:`s_{0,b}/n_b^2`
-:math:`q_{est}`        ``estimate_pe``                 pe     estimate of the charge of an OM that selects it
-:math:`T`              ``threshold_pe``                pe     threshold of the selection
-:math:`q_0`            ``order0_pe``                   pe     order 0
-:math:`q_e`            ``base_pe`` minus :math:`q_0`   pe     the other term of the base charge
-:math:`\tilde q_1`     ``coarse_pe``                   pe     coarse order 1 of the screen
-:math:`m,\ \epsilon`   ``margin``, ``tolerance_pe``    --, pe margin and tolerance of the screen
-=====================  ==============================  =====  ============================
+=============================  ==============================  =========================================  ===================================================================================================
+symbol                         code                            unit                                       meaning
+=============================  ==============================  =========================================  ===================================================================================================
+:math:`\theta`                 ``theta``, ``angles``           rad                                        angle between the pencil and the direction from the pencil to the OM
+:math:`\chi`                   --                              rad                                        scattering angle, :math:`y = \tan(\chi/2)`
+:math:`r`                      ``r_m``                         m                                          distance of the OM from the pencil
+:math:`S`                      --                              m                                          path pencil to scattering point to OM
+:math:`\mu_s,\ \mu_a,\ \mu_t`  ``mus``, ``mua``, ``mut``       1/m                                        scattering, absorption, extinction
+:math:`s_{0,b}`                ``s0w``                         1/nm                                       weight of the first Cherenkov field on the wavelength node :math:`b`, :math:`w_b\eta_b/\lambda_b^2`
+:math:`s_{2,b}`                ``s2w``                         1/nm                                       weight of the second field, :math:`s_{0,b}/n_b^2`
+:math:`q_{est}`                ``estimate_pe``                 pe                                         estimate of the charge of an OM that selects it
+:math:`T`                      ``threshold_pe``                pe                                         threshold of the selection
+:math:`q_0`                    ``order0_pe``                   pe                                         order 0
+:math:`q_e`                    ``base_pe`` minus :math:`q_0`   pe                                         the other term of the base charge
+:math:`\tilde q_1`             ``coarse_pe``                   pe                                         coarse order 1 of the screen
+:math:`m,\ \epsilon`           ``margin``, ``tolerance_pe``    --, pe margin and tolerance of the screen
+=============================  ==============================  =========================================  ===================================================================================================
 
 Method
 ------

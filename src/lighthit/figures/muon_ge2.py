@@ -12,31 +12,31 @@ what the table stores (``docs/muon-ge2.md``).
 
 Notation
 --------
-==================  ==============================  ==========================
-symbol              code                            meaning
-==================  ==============================  ==========================
-:math:`u`           ``edges_m``                     position along the track of
-                                                    the OM minus the emitter, m
-:math:`\rho_r`      ``impact_m`` (manifest)         impact distance of row
-                                                    :math:`r`, m
-:math:`N_r`         ``normalization`` (manifest)    normalisation of row
-                                                    :math:`r`
-:math:`\hat n`      ``look``                        unit look of the OM
-:math:`f_m`         ``look_weights``                look polynomials
-                                                    (:func:`~lighthit.muon.track_ge2_primitive.look_polynomials`)
-:math:`\tilde\Pi^m_k`  ``row.prefix``                 cumulative primitive of
-                                                    mode :math:`m` at edge
-                                                    :math:`u_k`
-:math:`c_0'`        --                              source unit of the atlas
-                                                    (``docs/muon-ge2.md``)
-:math:`\delta`      ``1 / beta - 1``                slowness of the modes
-                                                    (:mod:`lighthit.muon.ge2_charge_beta_atlas`)
-:math:`s`           ``1 / beta**2 - 1``             abscissa of the line
-                                                    between anchors
-                                                    (:mod:`lighthit.muon.first_time_beta`)
-:math:`w`           --                              weight of the upper anchor,
-                                                    :math:`(s - s_k)/(s_{k+1} - s_k)`
-==================  ==============================  ==========================
+=====================  ==============================  =============================================================
+symbol                 code                            meaning
+=====================  ==============================  =============================================================
+:math:`u`              ``edges_m``                     position along the track of
+                                                       the OM minus the emitter, m
+:math:`\rho_r`         ``impact_m`` (manifest)         impact distance of row
+                                                       :math:`r`, m
+:math:`N_r`            ``normalization`` (manifest)    normalisation of row
+                                                       :math:`r`
+:math:`\hat n`         ``look``                        unit look of the OM
+:math:`f_m`            ``look_weights``                look polynomials
+                                                       (:func:`~lighthit.muon.track_ge2_primitive.look_polynomials`)
+:math:`\tilde\Pi^m_k`  ``row.prefix``                  cumulative primitive of
+                                                       mode :math:`m` at edge
+                                                       :math:`u_k`
+:math:`c_0'`           --                              source unit of the atlas
+                                                       (``docs/muon-ge2.md``)
+:math:`\delta`         ``1 / beta - 1``                slowness of the modes
+                                                       (:mod:`lighthit.muon.ge2_charge_beta_atlas`)
+:math:`s`              ``1 / beta**2 - 1``             abscissa of the line
+                                                       between anchors
+                                                       (:mod:`lighthit.muon.first_time_beta`)
+:math:`w`              --                              weight of the upper anchor,
+                                                       :math:`(s - s_k)/(s_{k+1} - s_k)`
+=====================  ==============================  =============================================================
 
 Method
 ------

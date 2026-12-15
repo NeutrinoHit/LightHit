@@ -19,26 +19,26 @@ profile or a full angular distribution.
 
 Notation
 --------
-=================================  ======================  ===========================
-symbol                             name in the code        meaning, unit
-=================================  ======================  ===========================
-:math:`r`                          ``r``, ``radius_m``     distance from the flash, m
-:math:`\mu_a,\ \mu_s,\ \mu_t`      ``medium``              absorption, scattering,
-                                                           extinction, 1/m
-:math:`g`                          ``g``                   mean scattering cosine
-:math:`N`                          ``degree``              highest Legendre degree kept
-:math:`A_\ell`                     ``a_l``                 :math:`\mu_t - \mu_s g^\ell`, 1/m
-:math:`S`                          ``off_diagonal``        symmetric moment matrix, m
-:math:`\lambda_n`                  ``lengths_m``           positive eigenvalues of
-                                                           :math:`S`, m
-:math:`w_n`                        ``weights``             :math:`U_{0n}^2`, 1
-:math:`Q(r)`                       ``fluence_per_m2``      time-integrated fluence per
-                                                           emitted photon, m\ :sup:`-2`
-:math:`F(r)`                       ``current_per_m2``      outward radial current per
-                                                           emitted photon, m\ :sup:`-2`
-:math:`Q_k,\ F_k`                  columns of              order :math:`k` of collisions
+=================================  ============================  =================================
+symbol                             name in the code              meaning, unit
+=================================  ============================  =================================
+:math:`r`                          ``r``, ``radius_m``           distance from the flash, m
+:math:`\mu_a,\ \mu_s,\ \mu_t`      ``medium``                    absorption, scattering,
+                                                                 extinction, 1/m
+:math:`g`                          ``g``                         mean scattering cosine
+:math:`N`                          ``degree``                    highest Legendre degree kept
+:math:`A_\ell`                     ``a_l``                       :math:`\mu_t - \mu_s g^\ell`, 1/m
+:math:`S`                          ``off_diagonal``              symmetric moment matrix, m
+:math:`\lambda_n`                  ``lengths_m``                 positive eigenvalues of
+                                                                 :math:`S`, m
+:math:`w_n`                        ``weights``                   :math:`U_{0n}^2`, 1
+:math:`Q(r)`                       ``fluence_per_m2``            time-integrated fluence per
+                                                                 emitted photon, m\ :sup:`-2`
+:math:`F(r)`                       ``current_per_m2``            outward radial current per
+                                                                 emitted photon, m\ :sup:`-2`
+:math:`Q_k,\ F_k`                  columns of                    order :math:`k` of collisions
                                    :func:`collision_components`
-=================================  ======================  ===========================
+=================================  ============================  =================================
 
 For a stationary source of one photon per second the same numbers are the
 fluence rate and the current density, in m\ :sup:`-2` s\ :sup:`-1`.

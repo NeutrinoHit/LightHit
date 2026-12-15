@@ -13,35 +13,35 @@ its OM.
 
 Notation
 --------
-=====================  ================================  ================
-symbol                 name in the code                  unit
-=====================  ================================  ================
-:math:`\mathbf o`      ``receiver``, OM centre           m
-:math:`\hat\ell`       ``look``, OM axis (unit)          1
-:math:`R`              ``R``, glass radius               m
-:math:`\mathbf d`      :math:`\mathbf o - \mathbf p`,    m
-                       pencil to OM
-:math:`r,\ \hat h`     :math:`|\mathbf d|`,              m, 1
-                       :math:`\mathbf d/r`
-:math:`\hat s`         pencil direction                  1
-:math:`\theta`         angle of :math:`\hat s` to        rad
-                       :math:`\hat h`
-:math:`\alpha`         ``cap``, :math:`\arcsin(R/r)`     rad
-:math:`t_e`            ``t_emit``, emission clock from   ns
-                       the clock origin of the OM
-:math:`\tau`           arrival clock,                    ns
-                       :math:`t_e + r/v_{ref}`
-:math:`v_{ref}`        ``speed_ref``, fastest group      m/ns
-                       speed
-:math:`(\hat x,\hat y, frame of a pencil: :math:`\hat z`  1
-\hat z)`               = :math:`\hat s`, :math:`\hat h`
-                       in the :math:`xz` plane
-:math:`v_m`            coefficients of the ten arrival   1
-                       moments for the OM axis
-                       (:mod:`lighthit._receiver_acceptance_moments`)
-:math:`C`              angular covariance of a pencil    rad^2
-                       seen from the OM
-=====================  ================================  ================
+========================================================  ==============================================  ================
+symbol                                                    name in the code                                unit
+========================================================  ==============================================  ================
+:math:`\mathbf o`                                         ``receiver``, OM centre                         m
+:math:`\hat\ell`                                          ``look``, OM axis (unit)                        1
+:math:`R`                                                 ``R``, glass radius                             m
+:math:`\mathbf d`                                         :math:`\mathbf o - \mathbf p`,                  m
+                                                          pencil to OM
+:math:`r,\ \hat h`                                        :math:`|\mathbf d|`,                            m, 1
+                                                          :math:`\mathbf d/r`
+:math:`\hat s`                                            pencil direction                                1
+:math:`\theta`                                            angle of :math:`\hat s` to                      rad
+                                                          :math:`\hat h`
+:math:`\alpha`                                            ``cap``, :math:`\arcsin(R/r)`                   rad
+:math:`t_e`                                               ``t_emit``, emission clock from                 ns
+                                                          the clock origin of the OM
+:math:`\tau`                                              arrival clock,                                  ns
+                                                          :math:`t_e + r/v_{ref}`
+:math:`v_{ref}`                                           ``speed_ref``, fastest group                    m/ns
+                                                          speed
+:math:`(\hat x,\hat y, frame of a pencil: :math:`\hat z`                                                  1
+\hat z)`                                                  = :math:`\hat s`, :math:`\hat h`
+                                                          in the :math:`xz` plane
+:math:`v_m`                                               coefficients of the ten arrival                 1
+                                                          moments for the OM axis
+                                                          (:mod:`lighthit._receiver_acceptance_moments`)
+:math:`C`                                                 angular covariance of a pencil                  rad^2
+                                                          seen from the OM
+========================================================  ==============================================  ================
 
 Method
 ------

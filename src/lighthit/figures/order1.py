@@ -14,19 +14,19 @@ groups against that of the single pencils.
 
 Notation
 --------
-===========================  ===================  =====  ==========================
-symbol                       code                 unit   meaning
-===========================  ===================  =====  ==========================
-:math:`r`                    ``r_m``, ``radii``   m      distance of the pencil start to the OM centre
-:math:`\theta`               ``theta``, ``angles``  rad   angle of the pencil to the OM direction
-:math:`s`                    ``along_m``          m      scattering point along the pencil
-:math:`\rho`                 ``rho_m``            m      distance of the scattering point to the OM centre
-:math:`\chi`                 ``cos_chi``          --     scattering angle (cosine)
-:math:`w_0`                  ``w0``               --     light of a pencil, photons
-:math:`t_e`                  ``clocks``           ns     emission clock of a group
-:math:`v`                    ``speed_m_per_ns``   m/ns   speed of light in the water
-:math:`R`                    ``radius_m``         m      glass radius of the OM
-===========================  ===================  =====  ==========================
+===========================  =====================  =====  =================================================
+symbol                       code                   unit   meaning
+===========================  =====================  =====  =================================================
+:math:`r`                    ``r_m``, ``radii``     m      distance of the pencil start to the OM centre
+:math:`\theta`               ``theta``, ``angles``  rad    angle of the pencil to the OM direction
+:math:`s`                    ``along_m``            m      scattering point along the pencil
+:math:`\rho`                 ``rho_m``              m      distance of the scattering point to the OM centre
+:math:`\chi`                 ``cos_chi``            --     scattering angle (cosine)
+:math:`w_0`                  ``w0``                 --     light of a pencil, photons
+:math:`t_e`                  ``clocks``             ns     emission clock of a group
+:math:`v`                    ``speed_m_per_ns``     m/ns   speed of light in the water
+:math:`R`                    ``radius_m``           m      glass radius of the OM
+===========================  =====================  =====  =================================================
 
 Method
 ------

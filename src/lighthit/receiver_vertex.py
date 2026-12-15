@@ -52,46 +52,46 @@ The acceptance is :math:`Y_\lambda^m` with the order :math:`m` (the azimuthal
 index) everywhere; :math:`\nu` is the summation index of step 5 and
 :math:`\mu` always the cosine :math:`\hat s\cdot\hat n`.
 
-==============================  ===========================  ========================
-symbol                          name in the code             unit
-==============================  ===========================  ========================
-:math:`k`                       ``k``                        1/m
-:math:`R`                       ``glass_radius_m``           m
-:math:`\omega`                  ``omega_per_ns``             rad/ns
-:math:`\lambda,\ m`             ``table.pair_lambda``,       1
+==============================  ===============================  ==============================
+symbol                          name in the code                 unit
+==============================  ===============================  ==============================
+:math:`k`                       ``k``                            1/m
+:math:`R`                       ``glass_radius_m``               m
+:math:`\omega`                  ``omega_per_ns``                 rad/ns
+:math:`\lambda,\ m`             ``table.pair_lambda``,           1
                                 ``table.pair_mu``
-:math:`\mu`                     cosine to the glass normal   1
-:math:`j`                       velocity degree              1
-:math:`J`                       degree of the position on    1
+:math:`\mu`                     cosine to the glass normal       1
+:math:`j`                       velocity degree                  1
+:math:`J`                       degree of the position on        1
                                 the glass
-:math:`J_{max}`                 ``vertex_degree`` (argument  1
+:math:`J_{max}`                 ``vertex_degree`` (argument      1
                                 ``spatial_degree`` of
                                 :func:`incoming_vertex`)
-:math:`j_{max}`                 ``velocity_degree``,         1
+:math:`j_{max}`                 ``velocity_degree``,             1
                                 :math:`J_{max} + \lambda_{max}`
-:math:`\ell_{j,(\lambda m),n}`  ``local``: vertex in the     m\ :sup:`-2`
+:math:`\ell_{j,(\lambda m),n}`  ``local``: vertex in the         m\ :sup:`-2`
                                 frame of the glass normal,
                                 order :math:`n`
-:math:`V_{j,(\lambda m),n}(k)`  ``vertex``: vertex in the    m\ :sup:`-2`
+:math:`V_{j,(\lambda m),n}(k)`  ``vertex``: vertex in the        m\ :sup:`-2`
                                 frame of :math:`\hat k`
-:math:`c(\lambda,j,J,m)`        ``CouplingTable``            1
-:math:`w_\nu`                   1 at :math:`\nu = 0`, 2      1
+:math:`c(\lambda,j,J,m)`        ``CouplingTable``                1
+:math:`w_\nu`                   1 at :math:`\nu = 0`, 2          1
                                 otherwise
-:math:`N_m`                     ``harmonic_norm``:           1
+:math:`N_m`                     ``harmonic_norm``:               1
                                 :math:`\sqrt{2\pi}` at
                                 :math:`m = 0`, else
                                 :math:`\sqrt\pi`
-:math:`\alpha_\lambda`          :math:`4\pi/(2\lambda+1)`    1
-:math:`h_{mj}`                  solution of the exterior     m\ :sup:`-2`
+:math:`\alpha_\lambda`          :math:`4\pi/(2\lambda+1)`        1
+:math:`h_{mj}`                  solution of the exterior         m\ :sup:`-2`
                                 problem
-:math:`\epsilon`                ``exterior_relative_bound``  1
-:math:`\sigma_t`                ``sigma_t``                  :math:`\mu_t - i\omega/v`, 1/m
-:math:`\gamma_\ell`             ``gamma``                    :math:`\mu_s g^\ell`
-                                                             for :math:`\ell \le L`,
-                                                             0 above, 1/m
-:math:`\rho_\ell`               ``ratios``: free ratios      1
+:math:`\epsilon`                ``exterior_relative_bound``      1
+:math:`\sigma_t`                ``sigma_t``                      :math:`\mu_t - i\omega/v`, 1/m
+:math:`\gamma_\ell`             ``gamma``                        :math:`\mu_s g^\ell`
+                                                                 for :math:`\ell \le L`,
+                                                                 0 above, 1/m
+:math:`\rho_\ell`               ``ratios``: free ratios          1
                                 :math:`h_{\ell+1}/h_\ell`
-==============================  ===========================  ========================
+==============================  ===============================  ==============================
 
 Method
 ------

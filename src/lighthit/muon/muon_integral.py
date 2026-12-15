@@ -14,35 +14,35 @@ Notation
 --------
 As in :mod:`lighthit.prompt`:
 
-=========================  ===================================  ==========
-symbol                     name in the code                     unit
-=========================  ===================================  ==========
-:math:`b,\ B`              ``b``, ``len(n_phase_b)``:           1
+=========================  ========================================  ===========
+symbol                     name in the code                          unit
+=========================  ========================================  ===========
+:math:`b,\ B`              ``b``, ``len(n_phase_b)``:                1
                            wavelength node, their number
-:math:`n_b`                ``n_phase``: phase index at node     1
+:math:`n_b`                ``n_phase``: phase index at node          1
                            :math:`b`
-:math:`\mu_{s,b}`          ``tables["mus"]``: scattering at     1/m
+:math:`\mu_{s,b}`          ``tables["mus"]``: scattering at          1/m
                            node :math:`b`
-:math:`s_{0,b},\ s_{2,b}`  ``tables["s0w"]``, ``["s2w"]``:      1/nm
+:math:`s_{0,b},\ s_{2,b}`  ``tables["s0w"]``, ``["s2w"]``:           1/nm
                            :math:`w_b\eta_b/\lambda_b^2` and
                            :math:`w_b\eta_b/(\lambda_b^2 n_b^2)`
                            (quadrature weight, OM efficiency;
                            :func:`lighthit.prompt.spectral_tables`)
-:math:`\beta_e`            ``elements.beta``: velocity of       1
+:math:`\beta_e`            ``elements.beta``: velocity of            1
                            element :math:`e`
-:math:`E_b`                ``elements_with_open_cone``:         --
+:math:`E_b`                ``elements_with_open_cone``:              --
                            elements with :math:`\beta_e n_b>1`
-:math:`q_{1,b},\ h_{1,b}`  order 1 and its time bins of the     pe
+:math:`q_{1,b},\ h_{1,b}`  order 1 and its time bins of the          pe
                            elements :math:`E_b` at node
                            :math:`b`
-:math:`\alpha_\ell`        ``alpha``: Legendre coefficients     1
+:math:`\alpha_\ell`        ``alpha``: Legendre coefficients          1
                            of the OM acceptance
-:math:`\hat l_j`           ``looks``: look of OM :math:`j`,     1
+:math:`\hat l_j`           ``looks``: look of OM :math:`j`,          1
                            the inward normal :math:`-` its
                            ``orientation``
-:math:`A_j`                ``areas_m2``: collection area        m\ :sup:`2`
-:math:`\epsilon`           ``batch_charge_tolerance_pe``        pe
-=========================  ===================================  ==========
+:math:`A_j`                ``areas_m2``: collection area             m\ :sup:`2`
+:math:`\epsilon`           ``batch_charge_tolerance_pe``             pe
+=========================  ========================================  ===========
 
 Method
 ------

@@ -9,24 +9,24 @@ uses the continuous-spectrum cones of the original steps for both sources.
 
 Notation
 --------
-====================  =====================  =================================
-symbol                name in the code       meaning
-====================  =====================  =================================
-:math:`d`             OM index               optical module
-:math:`t_d`           ``time_origin_ns``     local time zero of OM :math:`d`, ns
-:math:`j=0,1,\ge 2`   charge columns         number of scattering collisions
-                                             (Q1 is :math:`j = 1`)
-:math:`H_{j,d}`       ``bins_pe``            photoelectrons per time bin for
-                                             order :math:`j`
-:math:`T`             ``threshold_pe``       activity threshold, pe
-:math:`m`             ``scatter_margin``     factor on the preview scattered
-                                             charge in the selection
-                                             (``PREVIEW_SCATTER_MARGIN``)
-:math:`Q^{\rm extra}_d` ``selection_extra_charge``  light of other sources of the
-                                             event at OM :math:`d`, pe
-:math:`Q^{\rm prev}_{\ge1,d}`  ``preview``       preview of the scattered charge
-                                             (orders :math:`\ge 1`), pe
-====================  =====================  =================================
+==================================================  =====================  ===================================
+symbol                                              name in the code       meaning
+==================================================  =====================  ===================================
+:math:`d`                                           OM index               optical module
+:math:`t_d`                                         ``time_origin_ns``     local time zero of OM :math:`d`, ns
+:math:`j=0,1,\ge 2`                                 charge columns         number of scattering collisions
+                                                                           (Q1 is :math:`j = 1`)
+:math:`H_{j,d}`                                     ``bins_pe``            photoelectrons per time bin for
+                                                                           order :math:`j`
+:math:`T`                                           ``threshold_pe``       activity threshold, pe
+:math:`m`                                           ``scatter_margin``     factor on the preview scattered
+                                                                           charge in the selection
+                                                                           (``PREVIEW_SCATTER_MARGIN``)
+:math:`Q^{\rm extra}_d` ``selection_extra_charge``                         light of other sources of the
+                                                                           event at OM :math:`d`, pe
+:math:`Q^{\rm prev}_{\ge1,d}`                       ``preview``            preview of the scattered charge
+                                                                           (orders :math:`\ge 1`), pe
+==================================================  =====================  ===================================
 
 Method
 ------

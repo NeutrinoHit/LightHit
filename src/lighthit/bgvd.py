@@ -10,23 +10,23 @@ provenance without embedding the original files or executable code.
 
 Notation
 --------
-==========================  ==========================  ====================
-Symbol                      Code                        Unit
-==========================  ==========================  ====================
-:math:`\lambda`             ``wavelength_nm``           nm
-:math:`\mathbf{x}_d`        ``positions_m``             m
-:math:`\hat{u}_d`           ``orientations``            dimensionless
-:math:`r_d`                 ``om.radius``               m
-:math:`A_d`                 ``effective_area_m2``       m²
-:math:`\eta`                ``head_on_cosine``          dimensionless
-:math:`x`                   ``x``                       dimensionless
-:math:`p_n`                 ``angular_parameters``      dimensionless
-:math:`a(\eta)`             ``angular_acceptance``      dimensionless
-:math:`E(\lambda)`          ``efficiency``              dimensionless
-:math:`T(\lambda)`          ``transmission``            dimensionless
-:math:`\varepsilon(\lambda)` ``spectral_efficiency``     dimensionless
-:math:`g`                   ``g``                       dimensionless
-==========================  ==========================  ====================
+====================================================  ==========================  ====================
+Symbol                                                Code                        Unit
+====================================================  ==========================  ====================
+:math:`\lambda`                                       ``wavelength_nm``           nm
+:math:`\mathbf{x}_d`                                  ``positions_m``             m
+:math:`\hat{u}_d`                                     ``orientations``            dimensionless
+:math:`r_d`                                           ``om.radius``               m
+:math:`A_d`                                           ``effective_area_m2``       m²
+:math:`\eta`                                          ``head_on_cosine``          dimensionless
+:math:`x`                                             ``x``                       dimensionless
+:math:`p_n`                                           ``angular_parameters``      dimensionless
+:math:`a(\eta)`                                       ``angular_acceptance``      dimensionless
+:math:`E(\lambda)`                                    ``efficiency``              dimensionless
+:math:`T(\lambda)`                                    ``transmission``            dimensionless
+:math:`\varepsilon(\lambda)` ``spectral_efficiency``                              dimensionless
+:math:`g`                                             ``g``                       dimensionless
+====================================================  ==========================  ====================
 
 :math:`\hat{u}_d` is the axis the photocathode of OM :math:`d` faces, as the
 detector array takes it. :math:`\eta=\hat{u}_d\cdot\hat{s}` is the cosine

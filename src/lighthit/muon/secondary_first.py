@@ -17,59 +17,59 @@ Notation
 --------
 As in :mod:`lighthit.prompt`:
 
-=========================  =====================================  ======
-symbol                     name in the code                       unit
-=========================  =====================================  ======
-:math:`p`                  a secondary packet, ``packets[p]``     --
+=========================  ===========================================  ======
+symbol                     name in the code                             unit
+=========================  ===========================================  ======
+:math:`p`                  a secondary packet, ``packets[p]``           --
                            (``packet_number``)
-:math:`j`                  an OM of ``receiver_indices``          --
-:math:`b,\ B`              wavelength node, their number          1
-:math:`n_b,\ n_{max}`      phase index at node :math:`b`, its     1
+:math:`j`                  an OM of ``receiver_indices``                --
+:math:`b,\ B`              wavelength node, their number                1
+:math:`n_b,\ n_{max}`      phase index at node :math:`b`, its           1
                            largest value
-:math:`i`                  a step of the event, primary included  --
+:math:`i`                  a step of the event, primary included        --
 :math:`V_b`                steps with :math:`\beta_i n_{max} > 1`
                            and :math:`\beta_i n_b > 1`,
                            ``band_valid[b]``
-:math:`u`                  a unit of bands computed together      --
+:math:`u`                  a unit of bands computed together            --
                            (:func:`lighthit.prompt_units
                            .band_units`)
-:math:`n_u`                phase index of the frozen cone of      1
+:math:`n_u`                phase index of the frozen cone of            1
                            unit :math:`u`, ``cone_index``
-:math:`E_{p,u}`            steps of packet :math:`p` that emit    --
+:math:`E_{p,u}`            steps of packet :math:`p` that emit          --
                            in unit :math:`u`
-:math:`C_{0,b}`            :math:`\sum_{i \in V_b} c_{0,i}`,      ph nm
+:math:`C_{0,b}`            :math:`\sum_{i \in V_b} c_{0,i}`,            ph nm
                            ``light_c0[b]``
-:math:`\epsilon`           ``batch_charge_tolerance_pe``          pe
-:math:`\epsilon_s`         ``skip_epsilon``, the relative         1
+:math:`\epsilon`           ``batch_charge_tolerance_pe``                pe
+:math:`\epsilon_s`         ``skip_epsilon``, the relative               1
                            omission of weak packets
-:math:`U_{p,j}`            upper bound of packet :math:`p` at     pe
+:math:`U_{p,j}`            upper bound of packet :math:`p` at           pe
                            OM :math:`j`
                            (:mod:`lighthit.muon.secondary_skip`)
-:math:`s_{0,b}`            spectral weight of band :math:`b`,     1/nm
+:math:`s_{0,b}`            spectral weight of band :math:`b`,           1/nm
                            ``tables["s0w"]``; the cone index of
                            the fused unit is
                            :math:`\sum_b s_{0,b} n_b / \sum_b s_{0,b}`
                            (:func:`lighthit.prompt_units
                            .band_units`)
-:math:`\epsilon_{p,u}`     budget of a part, ``budget_pe``        pe
-:math:`R`                  ``radius_m``                           m
-:math:`J_{p,u}`            OMs of a part                          --
-:math:`q_{1,p,u,j}`        order 1 of a part at OM :math:`j`      pe
-:math:`Q_{p,j}`            full-spectrum charge of packet         pe
+:math:`\epsilon_{p,u}`     budget of a part, ``budget_pe``              pe
+:math:`R`                  ``radius_m``                                 m
+:math:`J_{p,u}`            OMs of a part                                --
+:math:`q_{1,p,u,j}`        order 1 of a part at OM :math:`j`            pe
+:math:`Q_{p,j}`            full-spectrum charge of packet               pe
                            :math:`p` at OM :math:`j` (common
                            charge), ``sums.common_charge[p]``
-:math:`c_{0,i}`            light of step :math:`i`,               ph nm
+:math:`c_{0,i}`            light of step :math:`i`,                     ph nm
                            ``full_source.coefficient0``
-:math:`\beta_i`            velocity of step :math:`i`,            1
+:math:`\beta_i`            velocity of step :math:`i`,                  1
                            ``full_source.beta``
-:math:`\mathbf x_j`        centre of OM :math:`j`,                m
+:math:`\mathbf x_j`        centre of OM :math:`j`,                      m
                            ``receivers.positions_m``
-:math:`\mathbf c_{p,u}`    centre of the support sphere of a      m
+:math:`\mathbf c_{p,u}`    centre of the support sphere of a            m
                            part, ``support_sphere(part)``
-:math:`r_{p,u}`            its radius                             m
-:math:`h_{1,j}`            order 1 of the OM :math:`j` per        pe
+:math:`r_{p,u}`            its radius                                   m
+:math:`h_{1,j}`            order 1 of the OM :math:`j` per              pe
                            time bin, ``bins_pe``
-=========================  =====================================  ======
+=========================  ===========================================  ======
 
 Method
 ------

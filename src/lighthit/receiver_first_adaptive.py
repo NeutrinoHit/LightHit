@@ -16,36 +16,36 @@ fine grid.
 
 Notation
 --------
-=========================  ===================================  ==================
-symbol                     name in the code                     unit
-=========================  ===================================  ==================
-:math:`u_k`                fine time nodes,                     1
+=========================  ===============================================  ==================
+symbol                     name in the code                                 unit
+=========================  ===============================================  ==================
+:math:`u_k`                fine time nodes,                                 1
                            :math:`k\,u_{max}/(K - 1)`
-:math:`s`                  ``stride``                           1
-:math:`F_{fm}(u_k)`        fine profile of a row                1
-:math:`\tilde F_{fm}(u)`   coarse profile: :math:`F` at         1
+:math:`s`                  ``stride``                                       1
+:math:`F_{fm}(u_k)`        fine profile of a row                            1
+:math:`\tilde F_{fm}(u)`   coarse profile: :math:`F` at                     1
                            :math:`u_{sk}`, linear between
-:math:`e_{fm}`             ``*_error``, total variation of      1
+:math:`e_{fm}`             ``*_error``, total variation of                  1
                            :math:`F - \tilde F`
-:math:`V^c_k,\ V^f_k`      bounds of the quadratic panels       1
+:math:`V^c_k,\ V^f_k`      bounds of the quadratic panels                   1
                            (:func:`lighthit.receiver_time.quadratic_rule`,
                            ``total_variation``: the error of a
                            positive quadratic panel per unit of
                            CDF increment) of the coarse and
                            fine grids
-:math:`c_{fm}`             coefficient of a group               1/m\ :sup:`2`
+:math:`c_{fm}`             coefficient of a group                           1/m\ :sup:`2`
                            (moment times scale)
-:math:`q`                  charge of a group                    charge
-:math:`B`                  budget of the bin error              charge
-:math:`B_{abs}`            ``absolute_tolerance``               charge
-:math:`\epsilon`           ``relative_tolerance``               1
-:math:`\mu_t,\ \mu_s`      ``tables['mut']``, ``tables['mus']``  1/m
+:math:`q`                  charge of a group                                charge
+:math:`B`                  budget of the bin error                          charge
+:math:`B_{abs}`            ``absolute_tolerance``                           charge
+:math:`\epsilon`           ``relative_tolerance``                           1
+:math:`\mu_t,\ \mu_s`      ``tables['mut']``, ``tables['mus']``             1/m
                            (``mu``, ``mus`` in the kernels)
-:math:`s_0,\ s_2`          ``tables['s0w']``, ``tables['s2w']``  1
+:math:`s_0,\ s_2`          ``tables['s0w']``, ``tables['s2w']``             1
                            (spectral weights of the two fields)
-:math:`v`                  ``tables['speed']``                  m/ns
-:math:`R`                  ``radius_m`` (``R`` in the kernels)  m
-=========================  ===================================  ==================
+:math:`v`                  ``tables['speed']``                              m/ns
+:math:`R`                  ``radius_m`` (``R`` in the kernels)              m
+=========================  ===============================================  ==================
 
 Method
 ------

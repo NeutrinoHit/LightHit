@@ -11,14 +11,14 @@ with the same formulas.
 
 Notation
 --------
-=========================  ===================================  ==================
-symbol                     name in the code                     unit
-=========================  ===================================  ==================
-:math:`r,\ \theta`         ``r``, ``theta``: distance and       m, rad
+=========================  =============================================  ==================
+symbol                     name in the code                               unit
+=========================  =============================================  ==================
+:math:`r,\ \theta`         ``r``, ``theta``: distance and                 m, rad
                            angle of a pencil
-:math:`R`                  ``R``, glass radius                  m
-:math:`\rho`               ``rho``, :math:`r/R`                 1
-:math:`D_m(S)`             the m-th moment of the arrival       1
+:math:`R`                  ``R``, glass radius                            m
+:math:`\rho`               ``rho``, :math:`r/R`                           1
+:math:`D_m(S)`             the m-th moment of the arrival                 1
                            direction of the first entries into
                            the unit glass sphere of the light
                            scattered up to the path :math:`S`,
@@ -27,29 +27,29 @@ symbol                     name in the code                     unit
                            geometry); :math:`m = 0 \ldots 9`
                            in the order of
                            :data:`lighthit.receiver_first.MOMENT_POWERS`
-:math:`u_k`                :math:`u_{max} k/(K - 1)`,           1
+:math:`u_k`                :math:`u_{max} k/(K - 1)`,                     1
                            :math:`k = 0 \ldots K - 1`
-:math:`u_{max}`            ``maximum`` (``u_max`` in the         1
+:math:`u_{max}`            ``maximum`` (``u_max`` in the                  1
                            internal helpers)
-:math:`\epsilon_{max}`     ``max_excess``, longest excess       glass radii
+:math:`\epsilon_{max}`     ``max_excess``, longest excess                 glass radii
                            path of a missing pencil
-:math:`S_k`                :math:`\rho - 1 + w\sinh u_k`,       glass radii
+:math:`S_k`                :math:`\rho - 1 + w\sinh u_k`,                 glass radii
                            path grid
-:math:`w`                  :func:`unit_path_width`              glass radii
-:math:`S_e`                path to the glass entry of a         glass radii
+:math:`w`                  :func:`unit_path_width`                        glass radii
+:math:`S_e`                path to the glass entry of a                   glass radii
                            hitting pencil
-:math:`S_{end}`            ``path_end``:                        glass radii
+:math:`S_{end}`            ``path_end``:                                  glass radii
                            :math:`\sqrt{\rho^2 - 1}` (hit),
                            :math:`\rho + \epsilon_{max}` (miss)
-:math:`R S_{end}`          the path in metres, as passed        m
+:math:`R S_{end}`          the path in metres, as passed                  m
                            to the folds
-:math:`c_m`                weights of the moments of a group:   1
+:math:`c_m`                weights of the moments of a group:             1
                            acceptance times the field
                            weights of the band,
                            :math:`c_m = M_{0m} s_0 + M_{2m} s_2`
                            (``weight_field0``, ``weight_field2``
                            are :math:`s_0, s_2` of the band)
-=========================  ===================================  ==================
+=========================  =============================================  ==================
 
 The paths of the geometry rows are in glass radii; the folds read metres.
 With the profile of the unit sphere :math:`F = D/\rho` in 1/(glass radius),

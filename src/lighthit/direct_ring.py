@@ -13,32 +13,32 @@ and speed against the former first-entry integrator: docs/direct-ring.md.
 
 Notation
 --------
-=============================  =========================  ==============================================
-symbol                         name in the code           meaning
-=============================  =========================  ==============================================
-:math:`\mathbf{x}`             ``point``                  emission point of a piece of a step, m
-:math:`\hat d`                 ``direction``              direction of the step
-:math:`\beta`                  ``beta``                   effective velocity of the step, v/c
-:math:`c_0, c_2`               ``c0``, ``c2``             light coefficients of the step, nm
-:math:`w_0, w_2`               ``w0``, ``w2``             the same for one piece, :math:`c_{0,2}/N_p`
-:math:`S(\lambda)`             ``light_per_nm``           photons per nm, :math:`(w_0 + w_2/n^2)/\lambda^2`
-:math:`n,\ n_g`                ``n_phase``, ``n_group``   phase and group index of the water
-:math:`\theta(\lambda)`        ``theta``                  Cherenkov angle, :math:`\cos\theta = 1/(\beta n)`
-:math:`\mu_t`                  ``mu_per_m``               attenuation, absorption plus scattering, 1/m
+=============================  ============================  ============================================================================
+symbol                         name in the code              meaning
+=============================  ============================  ============================================================================
+:math:`\mathbf{x}`             ``point``                     emission point of a piece of a step, m
+:math:`\hat d`                 ``direction``                 direction of the step
+:math:`\beta`                  ``beta``                      effective velocity of the step, v/c
+:math:`c_0, c_2`               ``c0``, ``c2``                light coefficients of the step, nm
+:math:`w_0, w_2`               ``w0``, ``w2``                the same for one piece, :math:`c_{0,2}/N_p`
+:math:`S(\lambda)`             ``light_per_nm``              photons per nm, :math:`(w_0 + w_2/n^2)/\lambda^2`
+:math:`n,\ n_g`                ``n_phase``, ``n_group``      phase and group index of the water
+:math:`\theta(\lambda)`        ``theta``                     Cherenkov angle, :math:`\cos\theta = 1/(\beta n)`
+:math:`\mu_t`                  ``mu_per_m``                  attenuation, absorption plus scattering, 1/m
 :math:`\mathbf{y},\ R`         ``position_m``, ``radius_m``  centre and radius of the OM sphere, m
-:math:`r`                      ``r_m``                    distance from :math:`\mathbf{x}` to the centre, m
-:math:`\alpha`                 ``alpha_rad``              angle between :math:`\hat d` and :math:`\mathbf{y} - \mathbf{x}`
-:math:`\rho`                   ``rho_rad``                angular radius of the sphere, :math:`\arcsin(R/r)`
-:math:`\Omega`                 ``cap_solid_angle``        solid angle of the sphere, sr
-:math:`A,\ a(c)`               ``area_m2``, ``acceptance``  effective area (m^2) and acceptance of the OM
-:math:`\varepsilon(\lambda)`   ``efficiency_g``           spectral efficiency of the OM (with :math:`g`)
-:math:`g(\mu_t R)`             ``entry_factor``           attenuation from the centre plane to the entry
-:math:`t_e`                    ``t_emit_ns``              emission time of a piece, ns
-:math:`\kappa,\ \sigma`        ``kappa``, ``sigma_rad``   vMF spread of the step direction, its transverse angle (rad)
-:math:`r'`                     ``vmf.moments``            mean resultant length of vMF(:math:`\kappa`), :math:`\coth\kappa - 1/\kappa`
-:math:`p(\alpha)`              ``spread_cone_density``    photon directions per sr of a spread cone
-:math:`y`                      ``y``                      :math:`\sigma/\rho`, the spread in cap radii
-=============================  =========================  ==============================================
+:math:`r`                      ``r_m``                       distance from :math:`\mathbf{x}` to the centre, m
+:math:`\alpha`                 ``alpha_rad``                 angle between :math:`\hat d` and :math:`\mathbf{y} - \mathbf{x}`
+:math:`\rho`                   ``rho_rad``                   angular radius of the sphere, :math:`\arcsin(R/r)`
+:math:`\Omega`                 ``cap_solid_angle``           solid angle of the sphere, sr
+:math:`A,\ a(c)`               ``area_m2``, ``acceptance``   effective area (m^2) and acceptance of the OM
+:math:`\varepsilon(\lambda)`   ``efficiency_g``              spectral efficiency of the OM (with :math:`g`)
+:math:`g(\mu_t R)`             ``entry_factor``              attenuation from the centre plane to the entry
+:math:`t_e`                    ``t_emit_ns``                 emission time of a piece, ns
+:math:`\kappa,\ \sigma`        ``kappa``, ``sigma_rad``      vMF spread of the step direction, its transverse angle (rad)
+:math:`r'`                     ``vmf.moments``               mean resultant length of vMF(:math:`\kappa`), :math:`\coth\kappa - 1/\kappa`
+:math:`p(\alpha)`              ``spread_cone_density``       photon directions per sr of a spread cone
+:math:`y`                      ``y``                         :math:`\sigma/\rho`, the spread in cap radii
+=============================  ============================  ============================================================================
 
 Method
 ------

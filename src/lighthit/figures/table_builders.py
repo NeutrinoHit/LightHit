@@ -28,21 +28,21 @@ of :func:`lighthit.muon._preview_positivity.observer_bernstein_map`.
 
 Notation
 --------
-======================  ===================  ==========================================
-symbol                  code                 meaning
-======================  ===================  ==========================================
-:math:`\omega`          ``omega``            angular frequency, ns\ :sup:`-1`
-:math:`Q`               ``charge``           charge of the optical module, in the unit
-                                             of the arrival moments times the acceptance
-:math:`x,\ z`           ``look_axis``        transverse and longitudinal components of
-                                             the look direction, dimensionless
-:math:`u,\ v`           ``u``                :math:`(x + 1)/2`, :math:`(z + 1)/2`; one
-                                             array serves both axes (shared grid)
-:math:`B_k(u)`          ``basis[:, k]``      Bernstein basis of degree ``degree``
-:math:`b_{kl}`          ``coefficients``     Bernstein coefficients, index :math:`4k + l`
-:math:`\langle u_x\rangle`  ``moments``       arrival moments; here :math:`u_x, u_z`
-                                             are components of the arrival direction
-======================  ===================  ==========================================
+==========================  ===================  ============================================
+symbol                      code                 meaning
+==========================  ===================  ============================================
+:math:`\omega`              ``omega``            angular frequency, ns\ :sup:`-1`
+:math:`Q`                   ``charge``           charge of the optical module, in the unit
+                                                 of the arrival moments times the acceptance
+:math:`x,\ z`               ``look_axis``        transverse and longitudinal components of
+                                                 the look direction, dimensionless
+:math:`u,\ v`               ``u``                :math:`(x + 1)/2`, :math:`(z + 1)/2`; one
+                                                 array serves both axes (shared grid)
+:math:`B_k(u)`              ``basis[:, k]``      Bernstein basis of degree ``degree``
+:math:`b_{kl}`              ``coefficients``     Bernstein coefficients, index :math:`4k + l`
+:math:`\langle u_x\rangle`  ``moments``          arrival moments; here :math:`u_x, u_z`
+                                                 are components of the arrival direction
+==========================  ===================  ============================================
 """
 from __future__ import annotations
 

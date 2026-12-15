@@ -10,38 +10,38 @@ order-0 nodes (``NUMBA_NUM_THREADS=4 python scripts/shower_nodes/compare_route.p
 
 Notation
 --------
-===============================  =====================  ==================================
-symbol                           code                   unit
-===============================  =====================  ==================================
-:math:`\beta_i`                  steps.beta             fraction of c
-:math:`c_{0i}, c_{2i}`           coefficient0/2         photons nm; the light of step
-                                                        :math:`i` at wavelength
-                                                        :math:`\lambda` is
-                                                        :math:`(c_{0i}+c_{2i}/n^2)/\lambda^2`
-                                                        photons per nm of wavelength
-:math:`\lambda`                  wavelength_nm          nm
-:math:`n_{\rm phase}`            phase_index            1; ``max_phase`` is its maximum
-                                                        over the wavelength quadrature
-:math:`N_{\rm step}`             len(steps)             1
-:math:`N_{\rm cell}`             len(merged)            1; emission cells of the merge
-:math:`r_{\rm min}`              cells.min_reduction    1; least reduction to use cells
-:math:`n_g`                      group_index            1
-:math:`w_b`                      fold.scale             quadrature weight of band :math:`b`
-:math:`\eta_b`                   efficiency             detected fraction of band
-                                                        :math:`b`
-:math:`s`                        predictor_safety       1; margin of the predictor (a
-                                                        different quantity from the weight
-                                                        :math:`w_b`)
-:math:`Q_{jk}`                   charge_pe              pe; expected charge on OM
-                                                        :math:`j` of scattering order
-                                                        :math:`k`; :math:`Q_{j,\ge 2}` is
-                                                        the sum of orders 2 and up
-:math:`O_j`                      origins_ns             ns; clock origin of OM :math:`j`
-:math:`\omega`                   omega                  rad/ns
+=================================  =====================  =====================================
+symbol                             code                   unit
+=================================  =====================  =====================================
+:math:`\beta_i`                    steps.beta             fraction of c
+:math:`c_{0i}, c_{2i}`             coefficient0/2         photons nm; the light of step
+                                                          :math:`i` at wavelength
+                                                          :math:`\lambda` is
+                                                          :math:`(c_{0i}+c_{2i}/n^2)/\lambda^2`
+                                                          photons per nm of wavelength
+:math:`\lambda`                    wavelength_nm          nm
+:math:`n_{\rm phase}`              phase_index            1; ``max_phase`` is its maximum
+                                                          over the wavelength quadrature
+:math:`N_{\rm step}`               len(steps)             1
+:math:`N_{\rm cell}`               len(merged)            1; emission cells of the merge
+:math:`r_{\rm min}`                cells.min_reduction    1; least reduction to use cells
+:math:`n_g`                        group_index            1
+:math:`w_b`                        fold.scale             quadrature weight of band :math:`b`
+:math:`\eta_b`                     efficiency             detected fraction of band
+                                                          :math:`b`
+:math:`s`                          predictor_safety       1; margin of the predictor (a
+                                                          different quantity from the weight
+                                                          :math:`w_b`)
+:math:`Q_{jk}`                     charge_pe              pe; expected charge on OM
+                                                          :math:`j` of scattering order
+                                                          :math:`k`; :math:`Q_{j,\ge 2}` is
+                                                          the sum of orders 2 and up
+:math:`O_j`                        origins_ns             ns; clock origin of OM :math:`j`
+:math:`\omega`                     omega                  rad/ns
 :math:`r_{\rm low}, r_{\rm high}`  radial_window_m        m; lowest and highest source-OM
-                                                        distance of the order >=2 tables
-:math:`Q_{\rm thr}`              threshold_pe           pe
-===============================  =====================  ==================================
+                                                          distance of the order >=2 tables
+:math:`Q_{\rm thr}`                threshold_pe           pe
+=================================  =====================  =====================================
 
 Method
 ------

@@ -29,24 +29,24 @@ against the per-band reference changes in its fourth digit (100 GeV electron:
 
 Notation
 --------
-==================================  ======================  ========================================================
-symbol                              name in the code        meaning, unit
-==================================  ======================  ========================================================
-:math:`\lambda`                     ``wavelength_nm``       a wavelength node and its wavelength, nm; ``band`` is its index
-:math:`a_\lambda`                   ``scale``               :math:`w_\lambda\eta_\lambda`, quadrature weight times OM spectral efficiency
-:math:`n_\lambda`                   ``phase_index``         phase index of the water
-:math:`\beta,\ \epsilon`            ``beta``, ``epsilon``   velocity of an element, :math:`\epsilon = 1/\beta - 1`
-:math:`\mu_\lambda(\beta)`          ``cosine``              :math:`1/(\beta n_\lambda)`
-:math:`F_\ell(\lambda; \beta)`      ``values``              detector-weighted Cherenkov column of degree :math:`\ell`
-:math:`J`, :math:`j`                ``bands``               node bands, one of them
-:math:`L`                           ``degree``              highest degree :math:`\ell`
-:math:`T_\ell[\lambda, j]`          ``interpolation``       interpolation of node :math:`\lambda` from the node bands
-:math:`\rho(\beta)`                 ``residual``            relative residual of the interpolation
-:math:`r`                           ``radius``              distance from the source point, m
-:math:`\mu_{a,\lambda},\ v_\lambda` ``absorption, speed``   absorption, 1/m, and group speed, m/ns, of node :math:`\lambda`
-:math:`S_{\lambda\ell}(x)`          ``coefficients``        cubic of the kernel on a radial interval, :math:`x = \log r - \log r_k`
-:math:`\omega`                      ``omega``               angular frequency, rad/ns
-==================================  ======================  ========================================================
+=========================================================  ======================  =============================================================================
+symbol                                                     name in the code        meaning, unit
+=========================================================  ======================  =============================================================================
+:math:`\lambda`                                            ``wavelength_nm``       a wavelength node and its wavelength, nm; ``band`` is its index
+:math:`a_\lambda`                                          ``scale``               :math:`w_\lambda\eta_\lambda`, quadrature weight times OM spectral efficiency
+:math:`n_\lambda`                                          ``phase_index``         phase index of the water
+:math:`\beta,\ \epsilon`                                   ``beta``, ``epsilon``   velocity of an element, :math:`\epsilon = 1/\beta - 1`
+:math:`\mu_\lambda(\beta)`                                 ``cosine``              :math:`1/(\beta n_\lambda)`
+:math:`F_\ell(\lambda; \beta)`                             ``values``              detector-weighted Cherenkov column of degree :math:`\ell`
+:math:`J`, :math:`j`                                       ``bands``               node bands, one of them
+:math:`L`                                                  ``degree``              highest degree :math:`\ell`
+:math:`T_\ell[\lambda, j]`                                 ``interpolation``       interpolation of node :math:`\lambda` from the node bands
+:math:`\rho(\beta)`                                        ``residual``            relative residual of the interpolation
+:math:`r`                                                  ``radius``              distance from the source point, m
+:math:`\mu_{a,\lambda},\ v_\lambda` ``absorption, speed``                          absorption, 1/m, and group speed, m/ns, of node :math:`\lambda`
+:math:`S_{\lambda\ell}(x)`                                 ``coefficients``        cubic of the kernel on a radial interval, :math:`x = \log r - \log r_k`
+:math:`\omega`                                             ``omega``               angular frequency, rad/ns
+=========================================================  ======================  =============================================================================
 
 Method
 ------

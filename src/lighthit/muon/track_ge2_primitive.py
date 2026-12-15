@@ -17,49 +17,49 @@ then a difference of two primitives. Rows of ten OM looks
 
 Notation
 --------
-=========================  ===================================  ==========
-symbol                     name in the code                     unit
-=========================  ===================================  ==========
-:math:`\rho`               distance of the OM from the line     m
+=========================  ====================================  ============
+symbol                     name in the code                      unit
+=========================  ====================================  ============
+:math:`\rho`               distance of the OM from the line      m
                            (``impact_m``)
-:math:`u`                  axial position of the OM minus that  m
+:math:`u`                  axial position of the OM minus that   m
                            of the emitter (``u_m``); the
                            emitter is at :math:`(0, 0, -u)`
                            in the frame of the OM
-:math:`r = \sqrt{\rho^2    distance of the emitter from the     m
+:math:`r = \sqrt{\rho^2    distance of the emitter from the      m
 + u^2}`                    OM
-:math:`\kappa`             emission clock, ns per metre of      ns/m
+:math:`\kappa`             emission clock, ns per metre of       ns/m
                            track (``clock_ns_per_m``),
                            :math:`1/(\beta c)`
-:math:`t_c`                time of the muon at the closest      ns
+:math:`t_c`                time of the muon at the closest       ns
                            point (``closest_time_ns``)
-:math:`\omega`             frequency (``omega_per_ns``)         rad/ns
-:math:`\hat n`             look of the OM in the frame of the   1
+:math:`\omega`             frequency (``omega_per_ns``)          rad/ns
+:math:`\hat n`             look of the OM in the frame of the    1
                            track: :math:`\hat e_x` towards the
                            OM, :math:`\hat e_z` along the track
-:math:`b,\ \lambda_b,      wavelength node, its wavelength and  nm, nm, 1
+:math:`b,\ \lambda_b,      wavelength node, its wavelength and   nm, nm, 1
 \ w_b,\ \eta_b`            weight, OM efficiency
-:math:`n_b`                phase index                          1
-:math:`A`                  effective area of the OM             m^2
-:math:`h_{b\ell}`          axial harmonics of the cone per      1/nm^2
+:math:`n_b`                phase index                           1
+:math:`A`                  effective area of the OM              m^2
+:math:`h_{b\ell}`          axial harmonics of the cone per       1/nm^2
                            unit :math:`c_0` (``harmonics``)
-:math:`t_{b,\ell\lambda    order :math:`\ge 2` directional      1/m^2
+:math:`t_{b,\ell\lambda    order :math:`\ge 2` directional       1/m^2
 |\mu|}(r, \omega)`         table of node :math:`b`
-:math:`\alpha_\lambda`     Legendre coefficients of the         1
+:math:`\alpha_\lambda`     Legendre coefficients of the          1
                            acceptance
-:math:`g(u, \omega)`       point response: spectrum at the OM   1/nm
+:math:`g(u, \omega)`       point response: spectrum at the OM    1/nm
                            per unit :math:`c_0` of a point at
                            :math:`u`, relative to its emission
-:math:`f_m(\hat n)`        the ten monomials                    1
+:math:`f_m(\hat n)`        the ten monomials                     1
                            :math:`n_x^i n_z^j`, :math:`i + j
                            \le 3` (:func:`look_polynomials`)
-:math:`[u_k, u_{k+1}]`     panel :math:`k` of the track         m
+:math:`[u_k, u_{k+1}]`     panel :math:`k` of the track          m
                            (``edges_m``)
-:math:`P(u, \omega)`       primitive (:meth:`SegmentPrimitive.  m/nm
+:math:`P(u, \omega)`       primitive (:meth:`SegmentPrimitive.   m/nm
                            primitive`)
-:math:`c_0'`               :math:`c_0` per metre of the piece   photons nm/m
+:math:`c_0'`               :math:`c_0` per metre of the piece    photons nm/m
                            (``coefficient0_per_m``)
-=========================  ===================================  ==========
+=========================  ====================================  ============
 
 Method
 ------

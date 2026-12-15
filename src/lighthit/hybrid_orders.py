@@ -19,17 +19,17 @@ the order :math:`\ge 2` half of the directional tables (order index 1 of
 
 Notation
 --------
-==========================  ================================  ======
-symbol                      name in the code                  unit
-==========================  ================================  ======
-:math:`d`                   OM                                1
+==========================  =================================  ======
+symbol                      name in the code                   unit
+==========================  =================================  ======
+:math:`d`                   OM                                 1
 :math:`q^{(k)}_d`           ``charge[d, k]``, order :math:`k`  pe
 :math:`N_d(\omega)`         order :math:`\ge 2` spectrum       pe
-:math:`t_d`                 readout origin of OM :math:`d`    ns
-:math:`[e_0, e_B]`          ``relative_time_edges_ns``        ns
-:math:`n_g`                 group index                       1
-:math:`q_{thr}`             ``threshold_pe``                  pe
-==========================  ================================  ======
+:math:`t_d`                 readout origin of OM :math:`d`     ns
+:math:`[e_0, e_B]`          ``relative_time_edges_ns``         ns
+:math:`n_g`                 group index                        1
+:math:`q_{thr}`             ``threshold_pe``                   pe
+==========================  =================================  ======
 
 Method
 ------

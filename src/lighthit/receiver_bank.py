@@ -109,22 +109,22 @@ class _FrequencyBlock:
         What the block is built from. It contains only numbers, strings and
         lists, so it goes to another process and into the signature as it is:
 
-        ====================  ==================================================
-        key                   meaning
-        ====================  ==================================================
-        ``medium``            fields of the :class:`Medium` of the band
-        ``settings``          fields of the :class:`SolverSettings`
-        ``radii``             :math:`r_i`, m
-        ``omega``             the :math:`\\omega_j` of this block, 1/ns
+        =================================  ==================================================
+        key                                meaning
+        =================================  ==================================================
+        ``medium``                         fields of the :class:`Medium` of the band
+        ``settings``                       fields of the :class:`SolverSettings`
+        ``radii``                          :math:`r_i`, m
+        ``omega``                          the :math:`\\omega_j` of this block, 1/ns
         ``acceptance_degree`` :math:`L_A`
-        ``radius``            :math:`R`, m
-        ``vertex``            fields of the :class:`ReceiverVertexConfig`
-        ``builder_sha256``    digest of the builder sources
-        ``signature``         SHA256 of the keys above
-        ``output``            file of the block
-        ``reuse``             optional: ``signature`` and ``file`` of the same
-                              block in a bank of lower :math:`L_A`
-        ====================  ==================================================
+        ``radius``                         :math:`R`, m
+        ``vertex``                         fields of the :class:`ReceiverVertexConfig`
+        ``builder_sha256``                 digest of the builder sources
+        ``signature``                      SHA256 of the keys above
+        ``output``                         file of the block
+        ``reuse``                          optional: ``signature`` and ``file`` of the same
+                                           block in a bank of lower :math:`L_A`
+        =================================  ==================================================
     """
     band: int
     options: dict

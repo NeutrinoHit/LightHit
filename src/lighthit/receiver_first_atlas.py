@@ -13,27 +13,27 @@ groups. The atlas stores the folded rows once, on a grid of :math:`r` and
 
 Notation
 --------
-=========================  ===================================  ==================
-symbol                     name in the code                     unit
-=========================  ===================================  ==================
-:math:`r_i`                ``radii_m[i]``, radial rows,         m
+=========================  ===================================================  ==================
+symbol                     name in the code                                     unit
+=========================  ===================================================  ==================
+:math:`r_i`                ``radii_m[i]``, radial rows,                         m
                            logarithmic in practice
-:math:`R`                  ``radius_m``, glass radius           m
-:math:`x_j`                angular row ``j`` of a branch,       1
+:math:`R`                  ``radius_m``, glass radius                           m
+:math:`x_j`                angular row ``j`` of a branch,                       1
                            :math:`j/(J - 1)`
-:math:`u_k`                time node :math:`k\,u_{max}/(K-1)`   1
-:math:`u_{max}`            ``metadata['time_u_max']``           1
-:math:`t_f`                :math:`(r - R)/v_{max}`, earliest    ns
+:math:`u_k`                time node :math:`k\,u_{max}/(K-1)`                   1
+:math:`u_{max}`            ``metadata['time_u_max']``                           1
+:math:`t_f`                :math:`(r - R)/v_{max}`, earliest                    ns
                            arrival of a row
-:math:`w`                  time scale of the sinh grid,         ns
+:math:`w`                  time scale of the sinh grid,                         ns
                            :func:`lighthit.receiver_first_rows.time_map`
-:math:`f,\ m`              Cherenkov field (0, 2) and arrival   1
+:math:`f,\ m`              Cherenkov field (0, 2) and arrival                   1
                            moment (10), see below
-:math:`Q_{fm}`             ``*_charge[i, j, f, m]``             1
-:math:`F_{fm}(u_k)`        ``*_cdf[i, j, k, f, m]``             1
-:math:`I_{fm}(u_k)`        ``*_integral[i, j, k, f, m]``        1
+:math:`Q_{fm}`             ``*_charge[i, j, f, m]``                             1
+:math:`F_{fm}(u_k)`        ``*_cdf[i, j, k, f, m]``                             1
+:math:`I_{fm}(u_k)`        ``*_integral[i, j, k, f, m]``                        1
 :math:`\sigma_f(r)`        :func:`lighthit.receiver_first_rows.spectral_scale`  1/m\ :sup:`2`
-=========================  ===================================  ==================
+=========================  ===================================================  ==================
 
 Indices. The field :math:`f \in \{0, 2\}` labels the two Cherenkov fields
 whose weights in a band are ``s0w`` and ``s2w`` of the optics. The moment

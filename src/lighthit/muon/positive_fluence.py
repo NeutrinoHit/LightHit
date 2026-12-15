@@ -14,37 +14,37 @@ small spread does not certify that an OM is dark.
 
 Notation
 --------
-===========================  =================================  ==================
-symbol                       name in the code                   unit
-===========================  =================================  ==================
-:math:`\mu_s,\ \mu_a`        ``mus``, ``mua``                   1/m
-:math:`\mu_t`                ``mut``, :math:`\mu_s + \mu_a`     1/m
-:math:`p`                    single-scattering albedo           1
+===========================  ===================================================  ==================
+symbol                       name in the code                                     unit
+===========================  ===================================================  ==================
+:math:`\mu_s,\ \mu_a`        ``mus``, ``mua``                                     1/m
+:math:`\mu_t`                ``mut``, :math:`\mu_s + \mu_a`                       1/m
+:math:`p`                    single-scattering albedo                             1
                              :math:`\mu_s/\mu_t`
-:math:`g`                    HG asymmetry ``g``                 1
-:math:`n`                    scatterings of a photon            1
+:math:`g`                    HG asymmetry ``g``                                   1
+:math:`n`                    scatterings of a photon                              1
                              (``scatterings``)
-:math:`q`                    ``proposal_p``, ratio of the       1
+:math:`q`                    ``proposal_p``, ratio of the                         1
                              proposal of :math:`n \ge 2`
-:math:`\theta_c`             Cherenkov angle,                   rad
+:math:`\theta_c`             Cherenkov angle,                                     rad
                              :math:`\cos\theta_c = 1/(\beta n_\lambda)`
-:math:`\rho,\ z`             distance from the source axis and  m
+:math:`\rho,\ z`             distance from the source axis and                    m
                              position along it
-:math:`V_{ab}`               volume of the cell                 m\ :sup:`3`
+:math:`V_{ab}`               volume of the cell                                   m\ :sup:`3`
                              :math:`\pi(\rho_{a+1}^2 - \rho_a^2)(z_{b+1} - z_b)`
-:math:`s_\lambda`            ``s0w``: quadrature weight times   nm\ :sup:`-1`
+:math:`s_\lambda`            ``s0w``: quadrature weight times                     nm\ :sup:`-1`
                              OM efficiency over :math:`\lambda^2`
-:math:`C_0,\ C_2`            Cherenkov coefficients of an       photons nm
+:math:`C_0,\ C_2`            Cherenkov coefficients of an                         photons nm
                              element (:mod:`lighthit.sources`),
                              light :math:`C_0 + C_2/n^2`
-:math:`\Phi_{ab}`            fluence of one wavelength node     m\ :sup:`-2`
+:math:`\Phi_{ab}`            fluence of one wavelength node                       m\ :sup:`-2`
                              per emitted photon (step 3)
-:math:`D_1,\ D_{\ge2}`       atlas of order 1 and :math:`\ge 2`  m\ :sup:`-2`
-                             (``density``, step 4);             nm\ :sup:`-1`
+:math:`D_1,\ D_{\ge2}`       atlas of order 1 and :math:`\ge 2`                   m\ :sup:`-2`
+                             (``density``, step 4);                               nm\ :sup:`-1`
                              :math:`C_0 D` is photoelectrons
                              per m\ :sup:`2` of OM area at
                              acceptance 1
-===========================  =================================  ==================
+===========================  ===================================================  ==================
 
 Method
 ------

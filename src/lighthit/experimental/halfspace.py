@@ -32,36 +32,36 @@ convergence section of ``docs/halfspace.md``.
 
 Notation
 --------
-=====================  ==========================  ==========================================
-Symbol                 Code                        Meaning
-=====================  ==========================  ==========================================
-:math:`q`              ``q_per_m``                 transverse wavevector, rad/m
-:math:`\omega`         ``omega_per_ns``            temporal angular frequency, rad/ns
-:math:`v`              ``medium.speed_m_per_ns``   group speed, m/ns
-:math:`\mu_t`          ``extinction_per_m``        extinction coefficient, 1/m
-:math:`\mu_s`          ``scattering_per_m``        scattering coefficient, 1/m
+=======================  ============================  ==================================================
+Symbol                   Code                          Meaning
+=======================  ============================  ==================================================
+:math:`q`                ``q_per_m``                   transverse wavevector, rad/m
+:math:`\omega`           ``omega_per_ns``              temporal angular frequency, rad/ns
+:math:`v`                ``medium.speed_m_per_ns``     group speed, m/ns
+:math:`\mu_t`            ``extinction_per_m``          extinction coefficient, 1/m
+:math:`\mu_s`            ``scattering_per_m``          scattering coefficient, 1/m
 :math:`\mu_t-i\omega/v`  ``complex_extinction_per_m``  complex attenuation per unit path, 1/m
-:math:`p`              ``phase``                   finite HG phase density, 1/sr
-:math:`n`              ``boundary.n``              inside / outside phase-index ratio
-:math:`\Omega`         ``direction``               unit direction; :math:`\Omega_\perp` its x, y part
-:math:`\rho`           ``radius``, ``points_m``    transverse position, m
-:math:`\sigma`         ``*_sigma_m``               Gaussian footprint width of a port, m
-:math:`C`              ``collection_factor``       detector factor, mean radiance to flux
-:math:`B`              ``beam``                    uncollided beam of one refracted ray
-:math:`\mu`            ``mu``                      signed inward cosine of each direction
-:math:`z`              ``depths_m``                depth, m
-:math:`W`              ``weight``                  angular quadrature weight
-:math:`S`              ``scatter``                 weighted scattering matrix, 1/m
-:math:`R`              ``reflection``              Fresnel reflectance of each downward cosine
-:math:`U`              ``sqrt_weight * radiance``  scattered radiance times :math:`\sqrt W`
-:math:`U_+, U_-`       ``U[:half], U[half:]``      inward (:math:`\mu>0`) and outward halves
-:math:`V`              ``stable, unstable``        eigenvectors, decaying modes first
-:math:`\lambda`        ``lam``                     modal inverse depth, 1/m
-:math:`r`              ``rate``                    beam inverse depth, 1/m
-:math:`F`              ``forcing``                 collision source of the beam
-:math:`f`              ``forcing_stable/_unstable``  modal coordinates of :math:`F/\mu`
-:math:`c`              ``stable_amplitudes``       homogeneous amplitudes of the decaying modes
-=====================  ==========================  ==========================================
+:math:`p`                ``phase``                     finite HG phase density, 1/sr
+:math:`n`                ``boundary.n``                inside / outside phase-index ratio
+:math:`\Omega`           ``direction``                 unit direction; :math:`\Omega_\perp` its x, y part
+:math:`\rho`             ``radius``, ``points_m``      transverse position, m
+:math:`\sigma`           ``*_sigma_m``                 Gaussian footprint width of a port, m
+:math:`C`                ``collection_factor``         detector factor, mean radiance to flux
+:math:`B`                ``beam``                      uncollided beam of one refracted ray
+:math:`\mu`              ``mu``                        signed inward cosine of each direction
+:math:`z`                ``depths_m``                  depth, m
+:math:`W`                ``weight``                    angular quadrature weight
+:math:`S`                ``scatter``                   weighted scattering matrix, 1/m
+:math:`R`                ``reflection``                Fresnel reflectance of each downward cosine
+:math:`U`                ``sqrt_weight * radiance``    scattered radiance times :math:`\sqrt W`
+:math:`U_+, U_-`         ``U[:half], U[half:]``        inward (:math:`\mu>0`) and outward halves
+:math:`V`                ``stable, unstable``          eigenvectors, decaying modes first
+:math:`\lambda`          ``lam``                       modal inverse depth, 1/m
+:math:`r`                ``rate``                      beam inverse depth, 1/m
+:math:`F`                ``forcing``                   collision source of the beam
+:math:`f`                ``forcing_stable/_unstable``  modal coordinates of :math:`F/\mu`
+:math:`c`                ``stable_amplitudes``         homogeneous amplitudes of the decaying modes
+=======================  ============================  ==================================================
 
 Method
 ------

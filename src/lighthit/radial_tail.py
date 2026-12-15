@@ -13,26 +13,26 @@ reported (``ShowerBasis.radial_tail_policy``).
 
 Notation
 --------
-=========================  =================================  =========
-symbol                     name in the code                   unit
-=========================  =================================  =========
-:math:`p`                  source point, ``points_m[p]``      m
-:math:`d`                  OM, ``receivers_m[d]``             m
-:math:`r_{pd}`             distance of point and OM           m
-:math:`N_p`                photons of point :math:`p`         photons
-:math:`b`                  wavelength node                    1
-:math:`w_b`                quadrature weight                  nm
-:math:`\eta_b`             OM efficiency at node :math:`b`    1
-:math:`\mu_{a,b}`          absorption at node :math:`b`       1/m
-:math:`s_b`                weight of node :math:`b` in the    1/nm
+=========================  =====================================  ===========
+symbol                     name in the code                       unit
+=========================  =====================================  ===========
+:math:`p`                  source point, ``points_m[p]``          m
+:math:`d`                  OM, ``receivers_m[d]``                 m
+:math:`r_{pd}`             distance of point and OM               m
+:math:`N_p`                photons of point :math:`p`             photons
+:math:`b`                  wavelength node                        1
+:math:`w_b`                quadrature weight                      nm
+:math:`\eta_b`             OM efficiency at node :math:`b`        1
+:math:`\mu_{a,b}`          absorption at node :math:`b`           1/m
+:math:`s_b`                weight of node :math:`b` in the        1/nm
                            detected Cherenkov spectrum
-:math:`A(r)`               absorption factor of that          1
+:math:`A(r)`               absorption factor of that              1
                            spectrum at distance :math:`r`
-:math:`S_d`                ``effective_area_m2[d]``           m\ :sup:`2`
-:math:`a_{max}`            largest angular acceptance         1
-:math:`F`                  :data:`TAIL_MARGIN`                1
+:math:`S_d`                ``effective_area_m2[d]``               m\ :sup:`2`
+:math:`a_{max}`            largest angular acceptance             1
+:math:`F`                  :data:`TAIL_MARGIN`                    1
 :math:`T_d`                far-light estimate of OM :math:`d` pe
-=========================  =================================  =========
+=========================  =====================================  ===========
 
 Method
 ------

@@ -14,42 +14,42 @@ of the prepared bands on a coarse grid).
 
 Notation
 --------
-==========================  ================================================  ======
-symbol                      name in the code                                  unit
-==========================  ================================================  ======
-:math:`S`                   total optical path                                m
-:math:`S_f`                 ``front``, :math:`r - R`                          m
-:math:`S_{max}`             ``extent``, largest path                          m
-:math:`R`                   glass radius                                      m
-:math:`\alpha`              ``alpha``, :math:`\arcsin(R/r)`, the half-angle   rad
+==========================  ==================================================  ======
+symbol                      name in the code                                    unit
+==========================  ==================================================  ======
+:math:`S`                   total optical path                                  m
+:math:`S_f`                 ``front``, :math:`r - R`                            m
+:math:`S_{max}`             ``extent``, largest path                            m
+:math:`R`                   glass radius                                        m
+:math:`\alpha`              ``alpha``, :math:`\arcsin(R/r)`, the half-angle     rad
                             of the glass seen from the distance :math:`r`
-:math:`K`                   ``nodes``, nodes of the path grid                 1
-:math:`J`                   ``count``, angular rows of a branch               1
-:math:`u_{max}`             ``maximum``, largest :math:`u =                   1
+:math:`K`                   ``nodes``, nodes of the path grid                   1
+:math:`J`                   ``count``, angular rows of a branch                 1
+:math:`u_{max}`             ``maximum``, largest :math:`u =                     1
                             \operatorname{asinh}((S - S_f)/w)`
-:math:`w`                   ``width``, path scale of                          m
+:math:`w`                   ``width``, path scale of                            m
                             :func:`lighthit._receiver_first_lookup.path_width`
-:math:`\epsilon_{max}`      ``excess`` (``max_excess_unit`` of the            1
+:math:`\epsilon_{max}`      ``excess`` (``max_excess_unit`` of the              1
                             geometry): largest path beyond :math:`r`, in
                             glass radii
-:math:`D_m(S)`              ``raw``: cumulative arrival moment :math:`m` of   1
+:math:`D_m(S)`              ``raw``: cumulative arrival moment :math:`m` of     1
                             the geometry, unattenuated, over the scale
                             :math:`\mu_s e^{-\mu_t(r - R)}/r` (1/m^2) of the
                             charge
-:math:`\mu_t,\ \mu_s`       ``mu``, ``mus`` of the band                       1/m
-:math:`v`                   ``speed`` of the band                             m/ns
-:math:`s_0,\ s_2`           weights of the two Cherenkov fields in the band   1
-:math:`M_{0m},\ M_{2m}`     ``moments[:, 0, m]``, ``moments[:, 1, m]``:       1
+:math:`\mu_t,\ \mu_s`       ``mu``, ``mus`` of the band                         1/m
+:math:`v`                   ``speed`` of the band                               m/ns
+:math:`s_0,\ s_2`           weights of the two Cherenkov fields in the band     1
+:math:`M_{0m},\ M_{2m}`     ``moments[:, 0, m]``, ``moments[:, 1, m]``:         1
                             moment :math:`m` of the arrival direction of
                             field 0 and of field 2, with the OM acceptance;
                             the ten moments are 1, x, z, xx, xz, zz, xxx,
                             xxz, xzz, zzz
                             (:mod:`lighthit._receiver_acceptance_moments`)
-:math:`F_{m,k}`             ``hit_cdf``, ``miss_cdf`` of the band and the     1
+:math:`F_{m,k}`             ``hit_cdf``, ``miss_cdf`` of the band and the       1
                             output of :func:`fold_row`: attenuated
                             cumulative moment
-:math:`q_m`                 interpolated :math:`F_{m,K-1}`                    1
-==========================  ================================================  ======
+:math:`q_m`                 interpolated :math:`F_{m,K-1}`                      1
+==========================  ==================================================  ======
 
 Method
 ------

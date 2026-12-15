@@ -10,18 +10,18 @@ readers and the table builders; they live here, apart from the tables.
 
 Notation
 --------
-=========================  ==========================  ==================
-symbol                     name in the code            unit
-=========================  ==========================  ==================
-:math:`r_i`                ``CacheGrid.radii_m``       m
-:math:`\omega_w`           ``CacheGrid.omega_per_ns``  rad/ns
-:math:`x`                  cosine between the photon   1
+=========================  ===========================  ==================
+symbol                     name in the code             unit
+=========================  ===========================  ==================
+:math:`r_i`                ``CacheGrid.radii_m``        m
+:math:`\omega_w`           ``CacheGrid.omega_per_ns``   rad/ns
+:math:`x`                  cosine between the photon    1
                            direction of travel and the
                            OM axis :math:`\hat n`
-:math:`A(x)`               ``acceptance``              1
+:math:`A(x)`               ``acceptance``               1
 :math:`\alpha_\lambda`     ``acceptance_coefficients``  sr
-:math:`P_\lambda`          Legendre polynomial         1
-=========================  ==========================  ==================
+:math:`P_\lambda`          Legendre polynomial          1
+=========================  ===========================  ==================
 
 Method
 ------

@@ -30,28 +30,28 @@ slices; :math:`Y_{\ell m}` are the real harmonics in the axis frame,
 
 Notation
 --------
-=====================================  ==========================  ================================================
-symbol                                 name in the code            meaning, unit
-=====================================  ==========================  ================================================
-:math:`\bar{\mathbf x}, \hat a`        ``frame``                   photon-weighted centre and principal axis
-                                                                   (:class:`lighthit.axial_source.AxisFrame`)
-:math:`\hat e_1, \hat e_2`             ``frame.first, .second``    transverse unit vectors
-:math:`Q^{(f)}_i`                      ``photons``                 light of element :math:`i` in field :math:`f`
-:math:`\mu_i,\ \hat u'_i`              ``cone_cosine``, vectors    Cherenkov cosine; direction in the axis frame
+=====================================  =======================================================================  ================================================
+symbol                                 name in the code                                                         meaning, unit
+=====================================  =======================================================================  ================================================
+:math:`\bar{\mathbf x}, \hat a`        ``frame``                                                                photon-weighted centre and principal axis
+                                                                                                                (:class:`lighthit.axial_source.AxisFrame`)
+:math:`\hat e_1, \hat e_2`             ``frame.first, .second``                                                 transverse unit vectors
+:math:`Q^{(f)}_i`                      ``photons``                                                              light of element :math:`i` in field :math:`f`
+:math:`\mu_i,\ \hat u'_i`              ``cone_cosine``, vectors                                                 Cherenkov cosine; direction in the axis frame
 :math:`s_q, w_q`                       ``chord.fraction, .weight`` Gauss-Legendre chord rule on :math:`[0, 1]`
-:math:`z, x, y`                        ``z_m``, ``x``, ``y``       coordinates of a chord point in the frame, m
-:math:`h`                              ``cell_m``                  slice spacing, m
-:math:`z_0`                            ``z_origin_m``              :math:`z` of slice 0, m
-:math:`z_r = z_0 + r h`                ``z_centres_m``             slice :math:`r`, m
-:math:`w_r(z)`                         ``axial_weights``           axial Lagrange weight of slice :math:`r`
-:math:`\Delta t`                       ``time_step_ns``            tick of the time lattice, ns
-:math:`t_{ref}`                        ``reference_ns``            time of tick 0, ns
-:math:`u_k(t)`                         ``tick_weights``            time weight of tick :math:`k`
-:math:`\kappa`                         ``axial_clock_ns_per_m``    slope of the travelling clock, ns/m
-:math:`a`                              ``stencil_m``               arm of the stencil, m
-:math:`\rho_{thin}`                    ``stencil_threshold_m``     a slice within it keeps one point, m
-:math:`A_{p,\ell m}(\omega)`           ``channels``                channel of point :math:`p`
-=====================================  ==========================  ================================================
+:math:`z, x, y`                        ``z_m``, ``x``, ``y``                                                    coordinates of a chord point in the frame, m
+:math:`h`                              ``cell_m``                                                               slice spacing, m
+:math:`z_0`                            ``z_origin_m``                                                           :math:`z` of slice 0, m
+:math:`z_r = z_0 + r h`                ``z_centres_m``                                                          slice :math:`r`, m
+:math:`w_r(z)`                         ``axial_weights``                                                        axial Lagrange weight of slice :math:`r`
+:math:`\Delta t`                       ``time_step_ns``                                                         tick of the time lattice, ns
+:math:`t_{ref}`                        ``reference_ns``                                                         time of tick 0, ns
+:math:`u_k(t)`                         ``tick_weights``                                                         time weight of tick :math:`k`
+:math:`\kappa`                         ``axial_clock_ns_per_m``                                                 slope of the travelling clock, ns/m
+:math:`a`                              ``stencil_m``                                                            arm of the stencil, m
+:math:`\rho_{thin}`                    ``stencil_threshold_m``                                                  a slice within it keeps one point, m
+:math:`A_{p,\ell m}(\omega)`           ``channels``                                                             channel of point :math:`p`
+=====================================  =======================================================================  ================================================
 
 Method
 ------

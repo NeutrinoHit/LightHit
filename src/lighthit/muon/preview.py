@@ -16,31 +16,31 @@ where it is uncertain are forced into the full solve.
 
 Notation
 --------
-===========================  =================================  ==================
-symbol                       name in the code                   unit
-===========================  =================================  ==================
-:math:`C_0,\ C_2`            Cherenkov coefficients of an       photons nm
-                             element (``coefficient0``,
-                             ``coefficient2``)
-:math:`\mathbf x_g,\ \hat u_g`  position and axis of group        m, 1
-                             :math:`g`
-:math:`\beta_g`              velocity of the group,             1
-                             :math:`\sqrt{-\sum C_0/\sum C_2}`
-:math:`\rho,\ z`             OM position about the group axis   m
-:math:`D_o,\ \sigma_o`       atlas of order :math:`o \in \{1,    m\ :sup:`-2`
-                             \ge 2\}` and its spread            nm\ :sup:`-1`
-                             (:mod:`lighthit.muon.positive_fluence`,
-                             step 4)
-:math:`R_g`                  extent of group :math:`g`          m
-:math:`r_{min}`              near end of the order              m
-                             :math:`\ge 2` tables,
-                             ``KernelConfig.radial_range_m[0]``
-:math:`S_j`                  effective area of OM :math:`j`     m\ :sup:`2`
-:math:`A_{max}`              largest value of the acceptance    1
-:math:`Q_{j,o},\ \sigma_{j,o}`  preview charge and spread          pe
-:math:`T`                    activity threshold                 pe
-                             ``threshold_pe``
-===========================  =================================  ==================
+==============================  =======================================  ==================
+symbol                          name in the code                         unit
+==============================  =======================================  ==================
+:math:`C_0,\ C_2`               Cherenkov coefficients of an             photons nm
+                                element (``coefficient0``,
+                                ``coefficient2``)
+:math:`\mathbf x_g,\ \hat u_g`  position and axis of group               m, 1
+                                :math:`g`
+:math:`\beta_g`                 velocity of the group,                   1
+                                :math:`\sqrt{-\sum C_0/\sum C_2}`
+:math:`\rho,\ z`                OM position about the group axis         m
+:math:`D_o,\ \sigma_o`          atlas of order :math:`o \in \{1,         m\ :sup:`-2`
+                                \ge 2\}` and its spread                  nm\ :sup:`-1`
+                                (:mod:`lighthit.muon.positive_fluence`,
+                                step 4)
+:math:`R_g`                     extent of group :math:`g`                m
+:math:`r_{min}`                 near end of the order                    m
+                                :math:`\ge 2` tables,
+                                ``KernelConfig.radial_range_m[0]``
+:math:`S_j`                     effective area of OM :math:`j`           m\ :sup:`2`
+:math:`A_{max}`                 largest value of the acceptance          1
+:math:`Q_{j,o},\ \sigma_{j,o}`  preview charge and spread                pe
+:math:`T`                       activity threshold                       pe
+                                ``threshold_pe``
+==============================  =======================================  ==================
 
 Method
 ------

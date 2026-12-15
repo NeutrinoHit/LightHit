@@ -15,32 +15,32 @@ within 2.3e-4 and their time bins within 9.9e-4 in L1
 
 Notation
 --------
-=========================  ===================================  ==========
-symbol                     name in the code                     unit
-=========================  ===================================  ==========
-:math:`i`                  step of the primary, in time order   --
-:math:`\mathbf x_i,\ \hat u_i,\ \ell_i`  start, direction,      m, 1, m
-                           length of step :math:`i`
-:math:`\mathbf e_i`        end, :math:`\mathbf x_i + \ell_i     m
-                           \hat u_i` (``ends``)
-:math:`t_i,\ t'_i`         emission times at start and end      ns
-:math:`\beta_i`            velocity of step :math:`i` over c    1
-:math:`c_{0,i},\ c_{2,i}`  Cherenkov coefficients,              photons nm
-                           :math:`dN/d\lambda = (c_0 + c_2/n^2)
-                           /\lambda^2`
-:math:`[a, b)`             steps of one piece (``lo``, ``hi``)  --
-:math:`L,\ \hat v`         length and direction of the chord    m, 1
-                           from :math:`\mathbf x_a` to
-                           :math:`\mathbf e_{b-1}`
-:math:`s(\mathbf p)`       coordinate of a point along the      m
-                           chord, clipped to :math:`[0, L]`
-:math:`w_i`                light share :math:`c_{0,i}/C_0`      1
-:math:`C_0,\ C_2`          sums of :math:`c_0,\ c_2` over the   photons nm
-                           piece
-:math:`\beta_{eff}`        velocity of the piece                1
-:math:`n_b`                phase indices of the wavelength      1
-                           nodes (``phase_indices``)
-=========================  ===================================  ==========
+=======================================  ====================================  ==========
+symbol                                   name in the code                      unit
+=======================================  ====================================  ==========
+:math:`i`                                step of the primary, in time order    --
+:math:`\mathbf x_i,\ \hat u_i,\ \ell_i`  start, direction,                     m, 1, m
+                                         length of step :math:`i`
+:math:`\mathbf e_i`                      end, :math:`\mathbf x_i + \ell_i      m
+                                         \hat u_i` (``ends``)
+:math:`t_i,\ t'_i`                       emission times at start and end       ns
+:math:`\beta_i`                          velocity of step :math:`i` over c     1
+:math:`c_{0,i},\ c_{2,i}`                Cherenkov coefficients,               photons nm
+                                         :math:`dN/d\lambda = (c_0 + c_2/n^2)
+                                         /\lambda^2`
+:math:`[a, b)`                           steps of one piece (``lo``, ``hi``)   --
+:math:`L,\ \hat v`                       length and direction of the chord     m, 1
+                                         from :math:`\mathbf x_a` to
+                                         :math:`\mathbf e_{b-1}`
+:math:`s(\mathbf p)`                     coordinate of a point along the       m
+                                         chord, clipped to :math:`[0, L]`
+:math:`w_i`                              light share :math:`c_{0,i}/C_0`       1
+:math:`C_0,\ C_2`                        sums of :math:`c_0,\ c_2` over the    photons nm
+                                         piece
+:math:`\beta_{eff}`                      velocity of the piece                 1
+:math:`n_b`                              phase indices of the wavelength       1
+                                         nodes (``phase_indices``)
+=======================================  ====================================  ==========
 
 Method
 ------

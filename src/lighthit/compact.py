@@ -20,19 +20,19 @@ Notation
 A row runs along the encoded axis: typically time for a CDF and frequency
 for an RTE field.
 
-==================  ====================  ========================================
-symbol              code                  meaning
-==================  ====================  ========================================
-:math:`x`           ``rows``              samples of one row
-:math:`n`           ``row_length``        samples per row
-:math:`s`           ``scale``             :math:`\max|x|`, or 1 for a zero row
-:math:`\hat x`      ``restored``          row after encoding and decoding
-:math:`\varepsilon` ``max_row_error``     :math:`\max|\hat x - x| / s`, over rows
-:math:`r`           ``rank``              number of POD vectors kept
-itemsize            ``np.dtype(dtype)``   bytes per stored coefficient
-                    ``.itemsize``
-:math:`\tau`        ``tolerance``         largest accepted :math:`\varepsilon`
-==================  ====================  ========================================
+=====================================  ====================  ========================================
+symbol                                 code                  meaning
+=====================================  ====================  ========================================
+:math:`x`                              ``rows``              samples of one row
+:math:`n`                              ``row_length``        samples per row
+:math:`s`                              ``scale``             :math:`\max|x|`, or 1 for a zero row
+:math:`\hat x`                         ``restored``          row after encoding and decoding
+:math:`\varepsilon` ``max_row_error``                        :math:`\max|\hat x - x| / s`, over rows
+:math:`r`                              ``rank``              number of POD vectors kept
+itemsize                               ``np.dtype(dtype)``   bytes per stored coefficient
+                                       ``.itemsize``
+:math:`\tau`                           ``tolerance``         largest accepted :math:`\varepsilon`
+=====================================  ====================  ========================================
 
 Q1 is the light scattered exactly once; its tables are read from the
 first-entry directory (``tables/first-entry``). POD is the proper orthogonal

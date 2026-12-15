@@ -8,13 +8,13 @@ plots show how each order contributes.
 
 Notation
 --------
-=====     ==================  ====
-symbol    code                unit
-=====     ==================  ====
-t         time_ns             ns
-Q_s       charge_pe           pe
-x, z      start_m             m
-=====     ==================  ====
+======  ==================  ====
+symbol  code                unit
+======  ==================  ====
+t       time_ns             ns
+Q_s     charge_pe           pe
+x, z    start_m             m
+======  ==================  ====
 
 Method
 ------

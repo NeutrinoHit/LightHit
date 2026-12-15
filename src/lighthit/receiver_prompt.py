@@ -17,32 +17,32 @@ spectrum the glass geometry (:mod:`lighthit.receiver_geometry`).
 
 Notation
 --------
-=========================  ===================================  ==================
-symbol                     name in the code                     unit
-=========================  ===================================  ==================
-:math:`q_0`                ``order0_charge``, order 0 of an OM  pe
-:math:`\tilde q_1`         coarse (screening) order 1           pe
-:math:`q_1`                fine order 1                         pe
-:math:`q_e`                ``selection_extra_charge``, light    pe
+=========================  =============================================  ==================
+symbol                     name in the code                               unit
+=========================  =============================================  ==================
+:math:`q_0`                ``order0_charge``, order 0 of an OM            pe
+:math:`\tilde q_1`         coarse (screening) order 1                     pe
+:math:`q_1`                fine order 1                                   pe
+:math:`q_e`                ``selection_extra_charge``, light              pe
                            of other orders that the caller
                            counts for the selection (the order
                            >= 2 estimate of the hybrid route,
                            :func:`lighthit.prompt_units.spectral_order1`
                            shares the rule); 0 without it
-:math:`m`                  ``config.screen_margin``             1
-:math:`T`                  ``kernel.config.threshold_pe``       pe
-:math:`A`                  ``areas``, collection area           m\ :sup:`2`
-:math:`Q`                  full-spectrum order 1 of the OM in   pe
+:math:`m`                  ``config.screen_margin``                       1
+:math:`T`                  ``kernel.config.threshold_pe``                 pe
+:math:`A`                  ``areas``, collection area                     m\ :sup:`2`
+:math:`Q`                  full-spectrum order 1 of the OM in             pe
                            the last event
 :math:`B`                  wavelength nodes of the kernel, each 1
                            one band
-:math:`\delta_{abs}`       ``absolute_time_budget``, the        pe/m\ :sup:`2`
+:math:`\delta_{abs}`       ``absolute_time_budget``, the                  pe/m\ :sup:`2`
                            band share of the bin error
-:math:`\xi`                smallest :math:`\tilde q_1/q_1` of   1
+:math:`\xi`                smallest :math:`\tilde q_1/q_1` of             1
                            the fine OMs
-:math:`\epsilon`           ``tolerance_pe`` of                  pe
+:math:`\epsilon`           ``tolerance_pe`` of                            pe
                            :func:`check_screen`; 0 here
-=========================  ===================================  ==================
+=========================  =============================================  ==================
 
 In step 3 :math:`\epsilon_{band}` is
 :data:`lighthit.receiver_first_spectral.BAND_RELATIVE_TOLERANCE` (1) and

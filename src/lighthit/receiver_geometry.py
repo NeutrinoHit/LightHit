@@ -13,41 +13,41 @@ once here and folded with each band by closed formulas
 
 Notation
 --------
-=========================  ===================================  ==================
-symbol                     name in the code                     unit
-=========================  ===================================  ==================
-:math:`\rho_i`             ``radii_unit[i]``, radial rows       glass radii
-:math:`x_j`                angular coordinate of row ``j``      1
+=========================  ===========================================================  ==================
+symbol                     name in the code                                             unit
+=========================  ===========================================================  ==================
+:math:`\rho_i`             ``radii_unit[i]``, radial rows                               glass radii
+:math:`x_j`                angular coordinate of row ``j``                              1
                            (:func:`lighthit.receiver_first_rows.row_direction`)
-:math:`g`                  ``g``, HG asymmetry                  1
-:math:`S`                  photon path from the pencil start    glass radii
-:math:`F(S)`               cumulative profile of the unit       1/glass radius
+:math:`g`                  ``g``, HG asymmetry                                          1
+:math:`S`                  photon path from the pencil start                            glass radii
+:math:`F(S)`               cumulative profile of the unit                               1/glass radius
                            sphere, ten moments
                            (:func:`lighthit.receiver_first.first_entry_profile`)
-:math:`d_x^i d_z^j`        the ten moments of the arrival       1
+:math:`d_x^i d_z^j`        the ten moments of the arrival                               1
                            direction :math:`d` in the frame of the
                            pencil, powers :math:`(i, j)` of
                            :data:`lighthit.receiver_first.MOMENT_POWERS`
-:math:`f \in \{0, 2\}`     the two Cherenkov fields, with the   1
+:math:`f \in \{0, 2\}`     the two Cherenkov fields, with the                           1
                            weights ``s0w`` and ``s2w`` of a band
                            (:mod:`lighthit.receiver_first_atlas`)
-:math:`D(S)`               :math:`\rho F(S)`, stored            1
-:math:`S_k`                :math:`\rho - 1 + w\sinh u_k`,       glass radii
+:math:`D(S)`               :math:`\rho F(S)`, stored                                    1
+:math:`S_k`                :math:`\rho - 1 + w\sinh u_k`,                               glass radii
                            path grid
-:math:`w`                  path scale, :func:`geometry_path_width`  glass radii
+:math:`w`                  path scale, :func:`geometry_path_width`                      glass radii
                            (compiled twin:
                            :func:`lighthit._receiver_geometry_lookup.unit_path_width`)
-:math:`u_{max}`            ``path_u_max``                       1
-:math:`\epsilon_{max}`     ``max_excess_unit``, longest         glass radii
+:math:`u_{max}`            ``path_u_max``                                               1
+:math:`\epsilon_{max}`     ``max_excess_unit``, longest                                 glass radii
                            excess path of a missing pencil
-:math:`S_e`                path to the glass entry of a         glass radii
+:math:`S_e`                path to the glass entry of a                                 glass radii
                            hitting pencil
-:math:`S_{end}`            :math:`\sqrt{\rho^2 - 1}` (hit),     glass radii
+:math:`S_{end}`            :math:`\sqrt{\rho^2 - 1}` (hit),                             glass radii
                            :math:`\rho + \epsilon_{max}` (miss),
                            :func:`path_end`
-:math:`R S_{end}`          the path in metres, where              m
+:math:`R S_{end}`          the path in metres, where                                    m
                            :math:`\mu_t` acts
-=========================  ===================================  ==================
+=========================  ===========================================================  ==================
 
 Method
 ------

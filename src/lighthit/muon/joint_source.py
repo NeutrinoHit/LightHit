@@ -19,49 +19,49 @@ with the step's own velocity and threshold.
 
 Notation
 --------
-=============================  =====================================  ======
-symbol                         name in the code                       unit
-=============================  =====================================  ======
-:math:`i`                      a step of the packet                   --
+==============================  =====================================  ======
+symbol                          name in the code                       unit
+==============================  =====================================  ======
+:math:`i`                       a step of the packet                   --
 :math:`\mathbf x_i,\ \hat u_i,  ``start_m``, ``direction``,            m, ns
-\ \ell_i,\ t_i,\ t'_i`         ``length_m``, ``start_ns``,
-                               ``end_ns``
-:math:`c_{0,i},\ c_{2,i}`      ``coefficient0``, ``coefficient2``     ph nm
-:math:`b`                      a wavelength band, ``band``            --
-:math:`\lambda_b,\ n_b`        ``wavelength_nm``, ``phase_index``     nm, 1
-:math:`q,\ s_q,\ w_q`          Gauss-Legendre node on the chord,      1
-                               its position and weight on
-                               :math:`[0, 1]`
-:math:`\mathbf c,\ R`          centre and rows                        m, 1
-                               :math:`(\hat e_1, \hat e_2, \hat a)`
-                               of the frame (``frame``)
-:math:`\boldsymbol\xi`         :math:`R(\mathbf x - \mathbf c)`,      m
-                               position in the frame,
-                               ``local_m``
-:math:`\hat u'`                :math:`R\hat u`, direction in the      1
-                               frame
-:math:`t_{ref}`                ``reference_ns``                       ns
-:math:`\tau`                   :math:`t - t_{ref} - \xi_z/c`,         ns
-                               clock after the front
-:math:`\Delta`                 the cell steps ``z_step_m``,           m, 1,
-                               ``mu_step``, ``tau_step_ns``,          ns
-                               ``transverse_step_m``
-:math:`L,\ M`                  ``degree``, ``azimuthal_degree``       1
-:math:`Y_{\ell m}`             real orthonormal harmonics             1
-:math:`\beta_i`                  velocity of step :math:`i`,            1
-                               ``beta``
-:math:`x_{b,i}`                cone cosine :math:`1/(\beta_i n_b)`    1
-                               (``cones``)
-:math:`P_\ell`                 Legendre polynomial                    1
-:math:`Q`                      ``chord_order``                        1
-:math:`g_{iq},\ G_k`           centroid weights of a node and of      ph nm
-                               a cell, ``coefficient0_weight``
-:math:`N_{bk}`                 light of cell :math:`k` in band        ph/nm
-                               :math:`b`, ``photons_per_nm``
-:math:`S_{b,iq}`               light of chord node :math:`q` of       ph/nm
-                               step :math:`i` in band :math:`b`
-:math:`A_{bk,\ell m}`          its angular moments, ``angular``       ph/nm
-=============================  =====================================  ======
+\ \ell_i,\ t_i,\ t'_i`          ``length_m``, ``start_ns``,
+                                ``end_ns``
+:math:`c_{0,i},\ c_{2,i}`       ``coefficient0``, ``coefficient2``     ph nm
+:math:`b`                       a wavelength band, ``band``            --
+:math:`\lambda_b,\ n_b`         ``wavelength_nm``, ``phase_index``     nm, 1
+:math:`q,\ s_q,\ w_q`           Gauss-Legendre node on the chord,      1
+                                its position and weight on
+                                :math:`[0, 1]`
+:math:`\mathbf c,\ R`           centre and rows                        m, 1
+                                :math:`(\hat e_1, \hat e_2, \hat a)`
+                                of the frame (``frame``)
+:math:`\boldsymbol\xi`          :math:`R(\mathbf x - \mathbf c)`,      m
+                                position in the frame,
+                                ``local_m``
+:math:`\hat u'`                 :math:`R\hat u`, direction in the      1
+                                frame
+:math:`t_{ref}`                 ``reference_ns``                       ns
+:math:`\tau`                    :math:`t - t_{ref} - \xi_z/c`,         ns
+                                clock after the front
+:math:`\Delta`                  the cell steps ``z_step_m``,           m, 1,
+                                ``mu_step``, ``tau_step_ns``,          ns
+                                ``transverse_step_m``
+:math:`L,\ M`                   ``degree``, ``azimuthal_degree``       1
+:math:`Y_{\ell m}`              real orthonormal harmonics             1
+:math:`\beta_i`                 velocity of step :math:`i`,            1
+                                ``beta``
+:math:`x_{b,i}`                 cone cosine :math:`1/(\beta_i n_b)`    1
+                                (``cones``)
+:math:`P_\ell`                  Legendre polynomial                    1
+:math:`Q`                       ``chord_order``                        1
+:math:`g_{iq},\ G_k`            centroid weights of a node and of      ph nm
+                                a cell, ``coefficient0_weight``
+:math:`N_{bk}`                  light of cell :math:`k` in band        ph/nm
+                                :math:`b`, ``photons_per_nm``
+:math:`S_{b,iq}`                light of chord node :math:`q` of       ph/nm
+                                step :math:`i` in band :math:`b`
+:math:`A_{bk,\ell m}`           its angular moments, ``angular``       ph/nm
+==============================  =====================================  ======
 
 Method
 ------

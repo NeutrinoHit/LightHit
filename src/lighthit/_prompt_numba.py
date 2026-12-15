@@ -15,28 +15,28 @@ spread. A pencil keeps the spread (second moments) so that the grouping of
 
 Notation
 --------
-=====================  ===============================  ==================
-symbol                 name in the code                 unit
-=====================  ===============================  ==================
-:math:`\mathbf x_0`    ``start``, element start         m
-:math:`\hat u`         ``direction`` of the element     1
-:math:`\ell`           ``length`` of the element        m
-:math:`c_0,\ c_2`      ``coefficient0``,                photons nm
+=====================  ==================================  ==================
+symbol                 name in the code                    unit
+=====================  ==================================  ==================
+:math:`\mathbf x_0`    ``start``, element start            m
+:math:`\hat u`         ``direction`` of the element        1
+:math:`\ell`           ``length`` of the element           m
+:math:`c_0,\ c_2`      ``coefficient0``,                   photons nm
                        ``coefficient2``: light
                        :math:`c_0 + c_2/n^2`
-:math:`\cos\theta_c`   ``cone_cosine`` of the element   1
-:math:`n_a`            sub-segments of an element,      1
+:math:`\cos\theta_c`   ``cone_cosine`` of the element      1
+:math:`n_a`            sub-segments of an element,         1
                        :math:`\lceil \ell/\Delta a\rceil`
-:math:`N`              ``ring_nodes``, azimuths         1
-:math:`\mathbf p,\ t`  centre and time of a             m, ns
+:math:`N`              ``ring_nodes``, azimuths            1
+:math:`\mathbf p,\ t`  centre and time of a                m, ns
                        sub-segment
-:math:`\hat s`         direction of a ring node         1
-:math:`w_0,\ w_2`      shares of :math:`c_0,\ c_2`      photons nm
+:math:`\hat s`         direction of a ring node            1
+:math:`w_0,\ w_2`      shares of :math:`c_0,\ c_2`         photons nm
                        of a node
-:math:`\Delta`         ``cell_m``, cell size            m
-:math:`F`              ``face_pixels``, pixels along    1
+:math:`\Delta`         ``cell_m``, cell size               m
+:math:`F`              ``face_pixels``, pixels along       1
                        a cube face
-=====================  ===============================  ==================
+=====================  ==================================  ==================
 
 Method
 ------

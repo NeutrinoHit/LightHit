@@ -17,34 +17,34 @@ Notation
 --------
 As in :mod:`lighthit.directional`; in addition
 
-===========================  =====================================  ============
-symbol                       name in the code                       unit
-===========================  =====================================  ============
-:math:`(\theta, \varphi)`    polar angles of :math:`\hat r` in the  rad
+===========================  ================================================  =============
+symbol                       name in the code                                  unit
+===========================  ================================================  =============
+:math:`(\theta, \varphi)`    polar angles of :math:`\hat r` in the             rad
                              source frame
-:math:`j,\ \tau`             interval of the grid and offset        1
+:math:`j,\ \tau`             interval of the grid and offset                   1
                              :math:`\tau = \ln r - \ln r_j`
-:math:`c^{(p)}`              spline coefficient of                  1
+:math:`c^{(p)}`              spline coefficient of                             1
                              :math:`\tau^{3-p}`, :math:`p = 0..3`
-:math:`E^\ell_{\nu m}`       real rotation rows                     1
+:math:`E^\ell_{\nu m}`       real rotation rows                                1
                              (``rotation_rows``; ``erow`` in
                              :func:`real_rotation_rows_into`)
-:math:`\hat a`               OM axis in the frame of                1
+:math:`\hat a`               OM axis in the frame of                           1
                              :math:`\hat r` (``a1, a2, a3``)
-:math:`s(r)`                 :math:`e^{-\mu_a r}/(4\pi r^2)`,       1/m\ :sup:`2`
+:math:`s(r)`                 :math:`e^{-\mu_a r}/(4\pi r^2)`,                  1/m\ :sup:`2`
                              spreading and absorption
                              (``scale_phase`` without the phase);
                              equal to
                              :func:`lighthit.directional.reference_amplitude`
-:math:`L_s`                  source degree (``source_degree``)      1
-:math:`L_A`                  acceptance degree                      1
+:math:`L_s`                  source degree (``source_degree``)                 1
+:math:`L_A`                  acceptance degree                                 1
                              (``acceptance_degree``)
-:math:`M`                    azimuthal degree of the source         1
+:math:`M`                    azimuthal degree of the source                    1
                              (``azimuthal_degree``)
-order index                  last axis of the result: 0 is order 1  1
+order index                  last axis of the result: 0 is order 1             1
                              (:data:`ORDER_1`), 1 is order
                              :math:`\ge 2` (:data:`ORDER_GE2`)
-===========================  =====================================  ============
+===========================  ================================================  =============
 
 Method
 ------

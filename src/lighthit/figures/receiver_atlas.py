@@ -11,26 +11,26 @@ step.
 
 Notation
 --------
-===================  ===================  =====  =================================
-symbol               code                 unit   meaning
-===================  ===================  =====  =================================
-:math:`r`            ``r_m``              m      distance of the pencil to the glass centre
-:math:`R`            ``radius_m``         m      glass radius
-:math:`\theta`       ``theta``            rad    angle of the pencil to the direction of the OM
-:math:`x`            ``x``                --     angular coordinate of a row, :math:`x_j = j/(N - 1)`
-:math:`\alpha`       --                   rad    edge angle :math:`\arcsin(R/r)` at which a pencil grazes the glass;
-                                                 ``hit`` rows lie below it, ``miss`` rows above
-``hit``, ``miss``    ``branch``           --     the pencil enters the glass, or only passes it
-:math:`t_f`          ``front``            ns     front of the time map, :math:`(r - R)/v_{max}`
-:math:`w`            ``width``            ns     width of the time map
-:math:`u`            ``u``                --     time coordinate, :math:`t = t_f + w\sinh u`
-:math:`F_{00}`       ``cdf[..., 0, 0]``   --     cumulative charge, field 0 (``s0w``), moment 0
-:math:`Q_{00}`       ``charge[..., 0, 0]`` --    charge, field 0, moment 0
-:math:`\sigma_0`     ``scale``            1/m\ :sup:`2`  :math:`\sum_b s_{0,b}\mu_{s,b}e^{-\mu_{t,b}(r - R)}/r`
-                                                 (:func:`~lighthit.receiver_first_rows.spectral_scale`)
-:math:`e/Q`          ``error``            --     error bound of a coarse grid over the charge
-:math:`G_{b0}`       --                   --     folded geometry charge of band :math:`b`
-===================  ===================  =====  =================================
+===================  ========================  =============  ===================================================================
+symbol               code                      unit           meaning
+===================  ========================  =============  ===================================================================
+:math:`r`            ``r_m``                   m              distance of the pencil to the glass centre
+:math:`R`            ``radius_m``              m              glass radius
+:math:`\theta`       ``theta``                 rad            angle of the pencil to the direction of the OM
+:math:`x`            ``x``                     --             angular coordinate of a row, :math:`x_j = j/(N - 1)`
+:math:`\alpha`       --                        rad            edge angle :math:`\arcsin(R/r)` at which a pencil grazes the glass;
+                                                              ``hit`` rows lie below it, ``miss`` rows above
+``hit``, ``miss``    ``branch``                --             the pencil enters the glass, or only passes it
+:math:`t_f`          ``front``                 ns             front of the time map, :math:`(r - R)/v_{max}`
+:math:`w`            ``width``                 ns             width of the time map
+:math:`u`            ``u``                     --             time coordinate, :math:`t = t_f + w\sinh u`
+:math:`F_{00}`       ``cdf[..., 0, 0]``        --             cumulative charge, field 0 (``s0w``), moment 0
+:math:`Q_{00}`       ``charge[..., 0, 0]`` --                 charge, field 0, moment 0
+:math:`\sigma_0`     ``scale``                 1/m\ :sup:`2`  :math:`\sum_b s_{0,b}\mu_{s,b}e^{-\mu_{t,b}(r - R)}/r`
+                                                              (:func:`~lighthit.receiver_first_rows.spectral_scale`)
+:math:`e/Q`          ``error``                 --             error bound of a coarse grid over the charge
+:math:`G_{b0}`       --                        --             folded geometry charge of band :math:`b`
+===================  ========================  =============  ===================================================================
 
 Method
 ------

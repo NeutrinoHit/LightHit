@@ -5,42 +5,42 @@ the module docstrings of :mod:`lighthit.muon.positive_fluence` (PF),
 :mod:`lighthit.muon.preview` (P) and :mod:`lighthit.muon.adaptive_screen`
 (S):
 
-=====  ========================================================================
-step   figure
-=====  ========================================================================
-PF 1   :func:`photon_paths`: scatterings of the order :math:`\ge 2` paths
-       against the proposal :math:`P(n)`, and the distances of the endpoints
-PF 2   :func:`weight_means`: running mean of the weights against the exact
-       :math:`\int\Phi\,dV`
-PF 3   :func:`fluence_map`: :math:`\Phi_1` or :math:`\Phi_{\geq2}` of one beta
-       node in (:math:`z`, :math:`\rho`), and the relative spread
-       :math:`\sigma/\Phi`
-PF 5   :func:`atlas_lookup`: point lookups across :math:`\rho` against the
-       cell values
-AP 1   :func:`arrival_moments`: mean arrival direction
-       :math:`M_{10}/M_{00}`, :math:`M_{01}/M_{00}` along a ring
-AP 2   :func:`acceptance_curve`: the Legendre series of the acceptance and
-       its power form
+=======================================================================  ========================================================================
+step                                                                     figure
+=======================================================================  ========================================================================
+PF 1                                                                     :func:`photon_paths`: scatterings of the order :math:`\ge 2` paths
+                                                                         against the proposal :math:`P(n)`, and the distances of the endpoints
+PF 2                                                                     :func:`weight_means`: running mean of the weights against the exact
+                                                                         :math:`\int\Phi\,dV`
+PF 3                                                                     :func:`fluence_map`: :math:`\Phi_1` or :math:`\Phi_{\geq2}` of one beta
+                                                                         node in (:math:`z`, :math:`\rho`), and the relative spread
+                                                                         :math:`\sigma/\Phi`
+PF 5                                                                     :func:`atlas_lookup`: point lookups across :math:`\rho` against the
+                                                                         cell values
+AP 1                                                                     :func:`arrival_moments`: mean arrival direction
+                                                                         :math:`M_{10}/M_{00}`, :math:`M_{01}/M_{00}` along a ring
+AP 2                                                                     :func:`acceptance_curve`: the Legendre series of the acceptance and
+                                                                         its power form
 AP 3-4 :func:`orientation_response`: :math:`\langle A\rangle/M_{00}` of
-       cells against the tilt of the OM, on the axis averaged over the
-       meridian
-P 1    :func:`source_groups`: the elements and their groups, sized by
-       :math:`C_0`
-P 3    :func:`preview_against_full`: preview scattered charge against the
-       full solve of every OM, with the threshold and the margin; selected,
-       forced and missed OMs marked
-P 5    :func:`angular_against_scalar`: preview with the real acceptance
-       against the preview at the largest acceptance
-S 1    :func:`preview_scores`: :math:`Q^{(0)}_j` against :math:`P_j` with
-       the line :math:`Q^{(0)} + m P = T`
-S 2    :func:`string_sentinels`: the brightest OM of every string against
-       the sentinel level
-S 3    :func:`selected_oms`: the OMs seen from above, selected, forced,
-       sentinels and active in the full solve
-S 3    :func:`margin_rounds`: OMs solved and the margin in every round
-B 5    :func:`point_operator_radial`: the order :math:`\ge 2` operator of
-       an isotropic point against the attenuated inverse square
-=====  ========================================================================
+                                                                         cells against the tilt of the OM, on the axis averaged over the
+                                                                         meridian
+P 1                                                                      :func:`source_groups`: the elements and their groups, sized by
+                                                                         :math:`C_0`
+P 3                                                                      :func:`preview_against_full`: preview scattered charge against the
+                                                                         full solve of every OM, with the threshold and the margin; selected,
+                                                                         forced and missed OMs marked
+P 5                                                                      :func:`angular_against_scalar`: preview with the real acceptance
+                                                                         against the preview at the largest acceptance
+S 1                                                                      :func:`preview_scores`: :math:`Q^{(0)}_j` against :math:`P_j` with
+                                                                         the line :math:`Q^{(0)} + m P = T`
+S 2                                                                      :func:`string_sentinels`: the brightest OM of every string against
+                                                                         the sentinel level
+S 3                                                                      :func:`selected_oms`: the OMs seen from above, selected, forced,
+                                                                         sentinels and active in the full solve
+S 3                                                                      :func:`margin_rounds`: OMs solved and the margin in every round
+B 5                                                                      :func:`point_operator_radial`: the order :math:`\ge 2` operator of
+                                                                         an isotropic point against the attenuated inverse square
+=======================================================================  ========================================================================
 
 AP is :mod:`lighthit.muon.angular_preview`, B
 :mod:`lighthit.muon.point_ge2_blas`.

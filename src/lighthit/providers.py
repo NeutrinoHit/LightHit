@@ -10,19 +10,19 @@ a :class:`lighthit.medium.Medium`, with the SHA256 of the file as provenance.
 
 Notation
 --------
-========================  ===================================  =====
-symbol                    name in the code                     unit
-========================  ===================================  =====
-:math:`\lambda`           ``wavelength_nm``                    nm
-:math:`a`                 ``absorption_per_m``                 1/m
+========================  ======================================  =====
+symbol                    name in the code                        unit
+========================  ======================================  =====
+:math:`\lambda`           ``wavelength_nm``                       nm
+:math:`a`                 ``absorption_per_m``                    1/m
                           (provider: ``absorption_inv_length``)
-:math:`b`                 ``scattering_per_m``                 1/m
+:math:`b`                 ``scattering_per_m``                    1/m
                           (provider: ``scattering_inv_length``)
-:math:`n_g`               ``group_index``                      1
+:math:`n_g`               ``group_index``                         1
                           (provider: ``group_refraction_index``)
-:math:`g`                 ``g``, the Henyey-Greenstein mean    1
+:math:`g`                 ``g``, the Henyey-Greenstein mean       1
                           cosine; not in the provider tables
-========================  ===================================  =====
+========================  ======================================  =====
 
 Method
 ------
