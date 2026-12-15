@@ -1,4 +1,4 @@
-r"""Screening: the order-1 charge of many OMs on coarse groups, two angles per wide group.
+r"""Screening: the order-1 charge of many OMs on coarse groups, two angles per group with an angular spread.
 
 Why
 ---
@@ -108,7 +108,12 @@ radius supplies a finite scale within the glass cone.
          \Big(\frac{\sigma_u^2}{a} + \frac{\sigma_v^2}{b}
               + \frac{u^2}{a^2} + \frac{v^2}{b^2} + \alpha^2\Big)\,dt ,
 
-   with :math:`b = 1 + 2t^2\sigma_v^2`, and
+   with :math:`b = 1 + 2t^2\sigma_v^2`. The bracket of :math:`\langle\rho\rangle`
+   follows from the same tilt: under the weight :math:`e^{-t^2x^2}` a Gaussian
+   component has mean :math:`\mu/a` and variance :math:`\sigma^2/a`, so
+   :math:`\langle x^2 e^{-t^2x^2}\rangle
+   = (\sigma^2/a + \mu^2/a^2)\,e^{-t^2\mu^2/a}/\sqrt a`. The
+   second moment needs no integral:
    :math:`\langle\rho^2\rangle = u^2 + v^2 + \sigma_u^2 + \sigma_v^2 + \alpha^2`.
    Normalised by :math:`\nu_0`, the moments of :math:`\rho` under
    :math:`\nu` are :math:`m_1 = 1/\nu_0`,
@@ -117,7 +122,12 @@ radius supplies a finite scale within the glass cone.
 2. **Integral over** :math:`t` (:func:`inverse_angle_rule`): with
    :math:`t = s_0 \tan\eta`, :math:`s_0 = (2(\sigma_u^2 + \sigma_v^2) + u^2
    + v^2 + \alpha^2)^{-1/2}`, the integrals run over
-   :math:`\eta \in [0, \pi/2]` with a 48-point Gauss-Legendre rule.
+   :math:`\eta \in [0, \pi/2]` with a 48-point Gauss-Legendre rule. Any
+   :math:`s_0 > 0` gives the same integrals; :math:`s_0^{-2}` is of the order
+   of :math:`\langle\rho^2\rangle`, so the integrand
+   :math:`e^{-t^2\rho^2}` falls off at :math:`\eta` of order :math:`\pi/4` and
+   48 nodes resolve it (the 2e-8 accuracy of ``INVERSE_ANGLE_NODES`` is checked
+   with this scale in ``tests/test_receiver_radial_rule.py``).
 3. **Two nodes**: the Gauss rule of :math:`\nu` with two nodes
    :math:`\rho_\pm` is exact for polynomials of degree 3 in :math:`\rho`. Its
    nodes are the roots of
@@ -292,8 +302,7 @@ def radial_rule(u: float, v: float, var_u: float, var_v: float, cap: float, tang
     ...             tangent=rule.tangent, weighted_sec2=rule.weighted_sec2)
     RadialNodes(p0=1.0, theta0=0.5, p1=0.0, theta1=0.0)
     """
-    # A variance is a second moment and cannot be negative; such input used to
-    # be replaced silently by one node of weight 1 on the axis.
+    # A variance is a second moment; a negative one is an input error, not a point spread.
     if var_u < 0 or var_v < 0:
         raise ValueError('radial quadrature requires nonnegative variances var_u and var_v')
     if var_u == 0 and var_v == 0:
@@ -348,9 +357,9 @@ def _radial_integrals(
         b = 1 + 2 * t * t * var_v
         exponent = -t * t * (u * u / a + v * v / b + alpha_rad * alpha_rad)
         mass = weighted_sec2[k] * math.exp(exponent) / math.sqrt(a * b)
-        rho2 = var_u / a + var_v / b + u * u / (a * a) + v * v / (b * b) + alpha_rad * alpha_rad
+        tilted_mean_rho2 = var_u / a + var_v / b + u * u / (a * a) + v * v / (b * b) + alpha_rad * alpha_rad
         nu0 += mass
-        mean_rho += mass * rho2
+        mean_rho += mass * tilted_mean_rho2
     multiplier = 2 / math.sqrt(math.pi) * s0
     return _RadialIntegrals(nu0 * multiplier, mean_rho * multiplier)
 
@@ -406,7 +415,8 @@ class ScreenCharges(NamedTuple):
     Attributes
     ----------
     charge : (T,) array
-        Order-1 charge of every OM, without its area.
+        Order-1 charge per unit area of every OM, in the units of the charge
+        tables (their entries are charge per area); the OM area is not applied.
     groups : (T,) int64 array
         Number of groups per OM.
     samples : (T,) int64 array
@@ -470,13 +480,19 @@ def screen_batch(positions: np.ndarray, looks: np.ndarray, origins: np.ndarray, 
     Returns
     -------
     ScreenCharges
+        ``charge`` per unit area of each OM in ``targets``, the number of
+        ``groups`` of each, and the angular shape ``samples`` of each.
 
     Example
     -------
     The pencil of :func:`lighthit._receiver_first_groups.pencil_groups`,
     screened with the two-angle rule, on tables of ones: the charge is the
     scale :math:`\mu_s e^{-\mu_t(r - R)}/r` at :math:`r = \sqrt{10}` m,
-    or :math:`0.02 \exp[-0.1(\sqrt{10}-0.216)]/\sqrt{10}`:
+    or :math:`0.02 \exp[-0.1(\sqrt{10}-0.216)]/\sqrt{10}`. The tables are ones,
+    so the lookup returns this prefactor for a single group of weight 1. The hit
+    table has axes (radius, angle, moment, time bin) and shape (2, 9, 2, 10):
+    2 radii (``log_radii``), 9 angle nodes, 2 moments, 10 time bins; the miss
+    table has 33 angle nodes in place of 9.
 
     >>> from lighthit._prompt_numba import pencil_shape
     >>> from lighthit._receiver_first_lookup import charge_groups
