@@ -1,5 +1,5 @@
 """Geometry, units, unbiased weights and equal-observable Green comparisons."""
-from dataclasses import replace
+from dataclasses import asdict, replace
 import numpy as np
 import pytest
 from scipy.integrate import quad
@@ -223,7 +223,7 @@ def test_cached_rte_rejects_changed_medium(mc, tmp_path):
     medium = replace(synthetic_medium(), scattering_per_m=0.)
     cells = [AxisymmetricCell(8., 12., .8, 1.)]
     settings = SolverSettings(0, 0, 1., .1, 4)
-    options = dict(cells=cells, omega=[0.], settings=settings, radial=2, polar=2)
+    options = dict(cells=cells, omega=[0.], settings=settings, radial_order=2, polar_order=2)
     a = _cached_rte(tmp_path, 'cache', medium=medium, **options, resume=False)
     b = _cached_rte(tmp_path, 'cache', medium=replace(medium, absorption_per_m=.08),
                     **options, resume=True)
@@ -363,8 +363,8 @@ def test_report_quotes_the_target_of_the_run():
     mean = np.ones((1, 2, 3))
     sample = SimpleNamespace(components=mean, standard_error=lambda: np.full((1, 2, 3, 1), .1),
                              history_standard_error=lambda: np.full((1, 2, 4, 1), .1))
-    check = control_check(sample, mean[0])
-    assert '%' not in check['precision_scope'] and 'target_relative_error' in check['precision_scope']
+    check = asdict(control_check(sample, mean[0]))
+    assert set(check) == {'maximum_pull', 'maximum_relative_standard_error'}
     report = dict(profile='quick', mc=dict(photons=1), comparison_reference='reference', comparisons=[],
                   medium=dict(absorption_per_m=.1, scattering_per_m=.2, g=.9),
                   global_check=dict(maximum_pull=0., rte_zero_k_relative_error=0.),
@@ -413,4 +413,4 @@ def test_control_checks_select_the_reference_cells_by_label():
     sample = SimpleNamespace(cells=(near,), components=np.full((1, 1, 3), 5.),
                              standard_error=lambda: np.full((1, 1, 3, 1), .1),
                              history_standard_error=lambda: np.full((1, 1, 4, 1), .1))
-    assert control_checks(dict(analog=sample), {}, reference)['analog']['maximum_pull'] == 0.
+    assert control_checks(dict(analog=sample), {}, reference)['analog'].maximum_pull == 0.
