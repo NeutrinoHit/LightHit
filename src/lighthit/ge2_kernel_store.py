@@ -31,19 +31,28 @@ symbol                             name in the code                unit
 :math:`\ln r_j`                    ``log_r[j]``                    :math:`\ln` (m)
 :math:`\mu_{a,b}`                  ``absorption[b]``               1/m
 :math:`v_b`                        ``speed[b]``                    m/ns
+:math:`\phi_b`                     phase factor, ``phase``         1
 =================================  ==============================  =========================
 
 The spline of interval :math:`j` is, with :math:`\tau = \ln r - \ln r_j`,
 
 .. math::
-    \frac{t_{b,\ell P}(r, \omega_w)\, e^{-i\omega_w r/v_b}}{s_b(r)}
+    \frac{t_{b,\ell P}(r, \omega_w)\, \phi_b(r, \omega_w)}{s_b(r)}
         = \sum_{q=0}^{3} c^{(q)}_{b,j\ell P w}\, \tau^{3-q}, \qquad
     s_b(r) = \frac{e^{-\mu_{a,b} r}}{4\pi r^2},
 
 where :math:`t_{b,\ell P}` is the order :math:`\ge 2` table of
-:class:`lighthit.directional.DirectionalCache` (the flight phase is divided
-out only for tables with ``radial_phase="flight"``). At a grid node,
-:math:`\tau = 0`, the spline is :math:`c^{(3)}`: the table itself.
+:class:`lighthit.directional.DirectionalCache` and :math:`\phi_b` removes the
+flight phase: :math:`\phi_b = e^{-i\omega_w r/v_b}` for tables with
+``radial_phase="flight"``, :math:`\phi_b = 1` otherwise. At a grid node,
+:math:`\tau = 0`, the spline is
+
+.. math::
+    c^{(3)}_{b,j\ell P w}
+        = \frac{t_{b,\ell P}(r_j, \omega_w)\, \phi_b(r_j, \omega_w)}{s_b(r_j)},
+
+the table multiplied by :math:`\phi_b` and divided by the point-source
+attenuation :math:`s_b(r_j)`.
 
 Method
 ------
@@ -69,9 +78,10 @@ the directional tables of the kernel's wavelength nodes, the source degree
 :math:`L_s` and the frequency indices of the kernel's grid
 (:func:`frequency_indices`). :meth:`Ge2KernelStore.bundle`:
 
-1. **Earlier names** (:meth:`Ge2KernelStore.adopt_earlier_names`): bundles
-   saved under an earlier name of the same tables are moved to the current
-   key.
+1. **Equivalent names** (:meth:`Ge2KernelStore.adopt_equivalent_names`):
+   bundles stored under another accepted name of the same tables (the last
+   digit of a name derived from floats depends on the platform) are moved to
+   the current key.
 2. **Stored bundle**: a bundle of the key is returned as it is, after its
    receiver boundary is checked against the kernel.
 3. **Frequency subset**: a stored bundle of the same tables and degree whose
@@ -96,6 +106,7 @@ entries of the bundle. Documentation: docs/transport-kernel.md, "The order
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple
 
@@ -107,7 +118,7 @@ if TYPE_CHECKING:
     from .transport import TransportKernel
 
 __all__ = ["DEFAULT_DTYPE", "Ge2BundleKey", "Ge2KernelStore", "MIN_FREQUENCY_NODES", "ORDER_GE2_SLOT",
-           "PACK_SCHEMA", "example_ge2_kernel", "frequency_indices"]
+           "PACK_SCHEMA", "WAVELENGTH_MATCH_NM", "example_ge2_kernel", "frequency_indices"]
 
 #: A bundle of the store (module docstring, "Method"): a dictionary of the
 #: stacked coefficients and their grids.
@@ -118,9 +129,11 @@ PACK_SCHEMA = "lighthit/ge2-kernel-pack/1"
 
 #: Storage type of the coefficients: half the memory of ``complex128``; the
 #: response evaluates in double precision. Against ``complex128`` it changed
-#: the order :math:`\ge 2` bins of a 10 GeV Geant4 electron by 6.0e-7 (L1)
-#: and the charge of an OM by at most 5.7e-6 (nine OMs with a positive charge of at
-#: least 1e-2 of the largest, ``scripts/shower_ge2_settings.py``).
+#: the order :math:`\ge 2` bins of a 10 GeV Geant4 electron by 6.0e-7 (relative
+#: L1 difference, :math:`\sum|b_{64} - b_{128}| / \sum|b_{128}|`) and the charge
+#: of an OM by at most 5.7e-6 (relative; nine OMs with a positive charge of at
+#: least 1e-2 of the largest), both measured with
+#: ``scripts/shower_ge2_settings.py``.
 DEFAULT_DTYPE = np.complex64
 
 #: Fewest frequencies a route may take: the readout interpolates the spectrum
@@ -138,6 +151,12 @@ _INTEGER_ARRAYS = ("pair_lambda", "pair_mu")
 
 #: Entries of a bundle that are float arrays other than the coefficients.
 _FLOAT_ARRAYS = ("omega", "log_r", "absorption", "speed")
+
+#: Tolerance of the match of a wavelength to a node of the kernel, nm. The
+#: nodes are passed back unchanged from ``kernel.wavelength.wavelength_nm``, so
+#: it only absorbs float round trips (a JSON file, say) and lies far below
+#: any spacing of the nodes.
+WAVELENGTH_MATCH_NM = 1e-9
 
 
 class Ge2BundleKey(NamedTuple):
@@ -166,6 +185,8 @@ class ServingBundle(NamedTuple):
     Attributes
     ----------
     bundle : dict
+        The stored bundle that holds the requested frequencies (module
+        docstring, "Method").
     positions : array_like or None
         Positions within the bundle's frequencies to take; None when the
         bundle holds exactly the requested frequencies.
@@ -181,7 +202,8 @@ def frequency_indices(omega_per_ns: ArrayLike, frequency_nodes: int) -> np.ndarr
         i_k = \operatorname{round}\Bigl(k\, \frac{N - 1}{F - 1}\Bigr), \qquad k = 0, \dots, F - 1,
 
     for a grid of :math:`N` frequencies; the first and the last frequency are
-    always kept.
+    always kept. Only the length :math:`N` of the grid enters: the indices are
+    even in the index, not in :math:`\omega`.
 
     Parameters
     ----------
@@ -198,8 +220,9 @@ def frequency_indices(omega_per_ns: ArrayLike, frequency_nodes: int) -> np.ndarr
     Notes
     -----
     Raises ``TypeError`` for a non-integer :math:`F` and ``ValueError`` for
-    :math:`F` outside its range or when two :math:`i_k` coincide.
-    :math:`F = N` gives every index.
+    :math:`F` outside its range. :math:`F = N` gives every index. Within the
+    range the spacing :math:`(N - 1)/(F - 1) \ge 1`, so the rounded
+    :math:`i_k` are distinct.
 
     Example
     -------
@@ -217,10 +240,7 @@ def frequency_indices(omega_per_ns: ArrayLike, frequency_nodes: int) -> np.ndarr
     if not MIN_FREQUENCY_NODES <= frequency_nodes <= len(grid):
         raise ValueError(f"frequency_nodes must lie between {MIN_FREQUENCY_NODES} and "
                          f"the cache grid size {len(grid)}, got {frequency_nodes}")
-    indices = np.unique(np.rint(np.linspace(0, len(grid) - 1, frequency_nodes)).astype(int))
-    if len(indices) != frequency_nodes:
-        raise ValueError("frequency_nodes exceed distinct cache frequencies")
-    return indices
+    return np.rint(np.linspace(0, len(grid) - 1, frequency_nodes)).astype(int)
 
 
 def example_ge2_kernel() -> TransportKernel:
@@ -230,6 +250,9 @@ def example_ge2_kernel() -> TransportKernel:
     10 m from the origin), two wavelength nodes, three frequencies up to
     0.2 rad/ns, degrees :math:`L = L_s = 2`, :math:`M = 0`, acceptance
     degree 0 (an isotropic OM), six radii from 2 to 20 m, tables in memory.
+    The :math:`k` quadrature runs up to 1 /m in panels of 0.25 /m with 4
+    nodes each: a coarse choice only so that the example fits in about a
+    second; the tables are not accurate.
 
     Returns
     -------
@@ -241,8 +264,6 @@ def example_ge2_kernel() -> TransportKernel:
     >>> len(kernel.wavelength.wavelength_nm), kernel.config.omega_per_ns.tolist()
     (2, [0.0, 0.1, 0.2])
     """
-    from dataclasses import replace
-
     from .direct_ring import example_kernel
     from .transport import TransportKernel
     base = example_kernel([[10.0, 0.0, 0.0]])
@@ -283,7 +304,7 @@ def _refuse_pack_of_other_quadrature(kernel: TransportKernel, key: Ge2BundleKey,
     Fitting would fail on the first missing directional table; the message
     names the cause instead.
     """
-    stored = {len(table_names) for table_names, _, _ in bundles}
+    stored = {len(stored_key.table_names) for stored_key in map(_as_key, bundles)}
     if (stored and len(key.table_names) not in stored
             and kernel.config.cache_policy == "require"):
         raise ValueError(
@@ -292,13 +313,35 @@ def _refuse_pack_of_other_quadrature(kernel: TransportKernel, key: Ge2BundleKey,
             "for this quadrature or set wavelength_nodes to the pack's")
 
 
+def _as_key(stored_key: tuple) -> Ge2BundleKey:
+    """The named key of a stored key, which may be a plain tuple of its three parts."""
+    return Ge2BundleKey(*stored_key)
+
+
 def _band_of_wavelength(kernel: TransportKernel, wavelength_nm: float) -> int:
-    """Index :math:`b` of the wavelength node of ``kernel`` that equals ``wavelength_nm`` to 1e-9 nm."""
+    """Index :math:`b` of the wavelength node of ``kernel`` within :data:`WAVELENGTH_MATCH_NM` of ``wavelength_nm``."""
     nodes_nm = kernel.wavelength.wavelength_nm
-    matches = np.flatnonzero(np.isclose(nodes_nm, float(wavelength_nm), rtol=0, atol=1e-9))
+    matches = np.flatnonzero(np.isclose(nodes_nm, float(wavelength_nm), rtol=0, atol=WAVELENGTH_MATCH_NM))
     if not len(matches):
         raise ValueError(f"{wavelength_nm} nm is not a wavelength node of the kernel: {nodes_nm}")
     return int(matches[0])
+
+
+def _shared_entries(first: PreparedDirectionalKernel) -> dict:
+    """The entries of a bundle that every wavelength node shares, taken from the first node."""
+    return dict(omega=first.omega_per_ns, log_r=first.log_r, degree=first.degree,
+                acceptance_degree=first.acceptance_degree, pair_lambda=first.pair_lambda,
+                pair_mu=first.pair_mu, phase=first.radial_phase)
+
+
+def _check_same_radial_grid(shared: dict, node: PreparedDirectionalKernel, wavelength_nm: float) -> None:
+    """Refuse a wavelength node whose radial grid or flight-phase convention differs from the first node's."""
+    if not np.array_equal(node.log_r, shared["log_r"]):
+        raise ValueError(f"the directional table at {wavelength_nm} nm has another radial grid "
+                         "log_r than the first node")
+    if node.radial_phase != shared["phase"]:
+        raise ValueError(f"the directional table at {wavelength_nm} nm has radial_phase="
+                         f"{node.radial_phase!r}, the first node {shared['phase']!r}")
 
 
 def _with_two_order_slots(coefficients: np.ndarray) -> np.ndarray:
@@ -462,8 +505,8 @@ class Ge2KernelStore:
             source_degree=int(kernel.config.source_degree),
             frequency_indices=tuple(int(i) for i in indices))
 
-    def adopt_earlier_names(self, kernel: TransportKernel) -> None:
-        """Step 1: move bundles saved under earlier names of this kernel's tables to the current key.
+    def adopt_equivalent_names(self, kernel: TransportKernel) -> None:
+        """Step 1: move bundles stored under other accepted names of this kernel's tables to the current key.
 
         The names of the directional tables are derived from floating-point
         parameters and can differ in the last digit between platforms. A
@@ -475,7 +518,8 @@ class Ge2KernelStore:
         Parameters
         ----------
         kernel : lighthit.transport.TransportKernel
-            A kernel without ``directional_cache_names`` adopts nothing.
+            A kernel object without ``directional_cache_names`` (a stand-in
+            of a test) adopts nothing.
 
         Returns
         -------
@@ -484,7 +528,7 @@ class Ge2KernelStore:
         Example
         -------
         >>> store = Ge2KernelStore()
-        >>> store.adopt_earlier_names(example_ge2_kernel())
+        >>> store.adopt_equivalent_names(example_ge2_kernel())
         >>> len(store)
         0
         """
@@ -498,7 +542,7 @@ class Ge2KernelStore:
         accepted_names_per_band = [accepted_names_of(float(w))
                                    for w in kernel.wavelength.wavelength_nm]
         for stored_key in list(self.bundles):
-            key = Ge2BundleKey(*stored_key)
+            key = _as_key(stored_key)
             if key.table_names != current and _same_tables(key.table_names, accepted_names_per_band):
                 moved = key._replace(table_names=current)
                 self.bundles.setdefault(moved, self.bundles.pop(stored_key))
@@ -554,8 +598,8 @@ class Ge2KernelStore:
         >>> bool(np.shares_memory(sparse["coefficients"], store.find(kernel, [0, 1, 2])["coefficients"]))
         True
         """
-        # 1. earlier names of the same tables
-        self.adopt_earlier_names(kernel)
+        # 1. equivalent names of the same tables
+        self.adopt_equivalent_names(kernel)
         key = self.key(kernel, indices)
         # 2. a stored bundle of the key
         if key in self.bundles:
@@ -578,11 +622,12 @@ class Ge2KernelStore:
         Evenly spaced positions in the stored bundle give a strided view (a
         memory-mapped pack stays mapped); other positions a compact copy.
         """
-        for (*old_tables_and_degree, old_indices), prepared in list(self.bundles.items()):
-            if tuple(old_tables_and_degree) != key[:2]:
+        for stored_key, prepared in list(self.bundles.items()):
+            stored = _as_key(stored_key)
+            if (stored.table_names, stored.source_degree) != (key.table_names, key.source_degree):
                 continue
             _check_receiver_boundary(kernel, prepared)
-            positions = _locate_frequencies(old_indices, indices)
+            positions = _locate_frequencies(stored.frequency_indices, indices)
             if positions is None:
                 continue
             select = _slice_or_positions(positions)
@@ -612,31 +657,25 @@ class Ge2KernelStore:
         Each table leaves the kernel's memory after its fit; only its order
         >=2 coefficients stay, in :attr:`dtype`.
         """
-        wavelengths = kernel.wavelength.wavelength_nm
-        coefficients, absorption, speed = None, [], []
-        for band, wavelength in enumerate(wavelengths):
-            full = self._fit_band(kernel, float(wavelength), indices)
-            if coefficients is None:
-                coefficients = np.empty((len(wavelengths),)
-                                        + full.coefficients[..., ORDER_GE2_SLOT, :].shape, self.dtype)
-                shared = dict(degree=full.degree, acceptance_degree=full.acceptance_degree,
-                              pair_lambda=full.pair_lambda, pair_mu=full.pair_mu,
-                              omega=full.omega_per_ns, log_r=full.log_r,
-                              phase=full.radial_phase)
-            elif (not np.array_equal(full.log_r, shared["log_r"])
-                  or full.radial_phase != shared["phase"]):
-                raise ValueError("wavelength caches differ in their radial grid")
-            coefficients[band] = full.coefficients[..., ORDER_GE2_SLOT, :]
-            absorption.append(full.absorption_per_m)
-            speed.append(full.speed_m_per_ns)
-            # drop the full table so that only one is in memory at a time
-            del full
+        wavelengths_nm = [float(w) for w in kernel.wavelength.wavelength_nm]
+        node = self._fit_band(kernel, wavelengths_nm[0], indices)
+        shared = _shared_entries(node)
+        order_ge2_shape = node.coefficients[..., ORDER_GE2_SLOT, :].shape
+        coefficients = np.empty((len(wavelengths_nm),) + order_ge2_shape, self.dtype)
+        absorption_per_m, speed_m_per_ns = [], []
+        for band, wavelength_nm in enumerate(wavelengths_nm):
+            if band > 0:
+                node = self._fit_band(kernel, wavelength_nm, indices)
+                _check_same_radial_grid(shared, node, wavelength_nm)
+            coefficients[band] = node.coefficients[..., ORDER_GE2_SLOT, :]
+            absorption_per_m.append(node.absorption_per_m)
+            speed_m_per_ns.append(node.speed_m_per_ns)
+        node = None  # only one directional table is in memory at a time
         coefficients.setflags(write=False)
-        bundle = dict(shared, coefficients=coefficients, _norm_cache={},
-                      absorption=np.asarray(absorption, float), speed=np.asarray(speed, float))
-        bundle["receiver_contract"] = kernel.receiver_contract()
-        bundle["kernel_keys"] = list(key.table_names)
-        return bundle
+        return dict(shared, coefficients=coefficients, _norm_cache={},
+                    absorption=np.asarray(absorption_per_m, float),
+                    speed=np.asarray(speed_m_per_ns, float),
+                    receiver_contract=kernel.receiver_contract(), kernel_keys=list(key.table_names))
 
     def _serving_bundle(self, kernel: TransportKernel, indices: ArrayLike,
                         frequencies: ArrayLike | None) -> ServingBundle:
@@ -681,7 +720,7 @@ class Ge2KernelStore:
         ((5, 3, 1, 4, 2, 3), 0)
         """
         from ._directional_numba import PreparedDirectionalKernel
-        self.adopt_earlier_names(kernel)
+        self.adopt_equivalent_names(kernel)
         bundle, positions = self._serving_bundle(kernel, indices, frequencies)
         band = _band_of_wavelength(kernel, wavelength_nm)
         coefficients = bundle["coefficients"][band]
