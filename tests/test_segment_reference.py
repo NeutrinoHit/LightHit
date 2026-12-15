@@ -160,3 +160,27 @@ def test_physical_segment_end_is_not_a_sampling_edge():
                                         samples=20_000, seed=5)
     assert counted.fluence_per_m2 > 0
     assert counted.edge_fraction == 0.0
+
+
+def test_sin_theta_c_is_zero_for_a_closed_cone_and_exact_for_an_open_one():
+    closed = SegmentGeometry(start_m=(0., 0., 0.), direction=(0., 0., 1.),
+                             length_m=2., beta=0.5, phase_index=2., photons_per_m=1.)
+    opened = SegmentGeometry(start_m=(0., 0., 0.), direction=(0., 0., 1.),
+                             length_m=2., beta=1., phase_index=2., photons_per_m=1.)
+    assert closed.sin_theta_c == 0.0
+    assert opened.sin_theta_c == pytest.approx(np.sqrt(3) / 2, rel=1e-15)
+
+
+def test_henyey_greenstein_needs_no_special_case_at_zero_anisotropy():
+    isotropic = Medium(absorption_per_m=1., scattering_per_m=1., g=0., group_index=1.)
+    x = np.linspace(-1, 1, 5)
+    np.testing.assert_allclose(phase_function(x, isotropic), 1 / (4 * np.pi), rtol=1e-15)
+
+
+def test_ballistic_field_matches_the_hand_value_with_flight_survival():
+    segment = SegmentGeometry(start_m=(0., 0., 0.), direction=(0., 0., 1.),
+                              length_m=2., beta=1., phase_index=2., photons_per_m=1.)
+    medium = Medium(absorption_per_m=1., scattering_per_m=0., g=0., group_index=1.)
+    field = segment_ballistic_field(points_m=[[0., np.sqrt(3) / 2, 1.5]], segment=segment,
+                                    medium=medium)
+    assert field.fluence_per_m2[0] == pytest.approx(np.exp(-1) / (1.5 * np.pi), rel=1e-12)
