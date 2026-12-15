@@ -133,3 +133,30 @@ def test_a_time_grid_that_starts_after_the_glass_front_is_refused():
     with pytest.raises(ValueError,match='earliest arrival at the glass'):
         build_track_first_rows(kernel,rho_m=.25,orientations=[[-1.,0.,0.]],beta=1.,speed_m_per_ns=c,
                                u_edges_m=[-.5,0.,.5],tau_edges_ns=np.arange(0.,41.,.25))
+
+
+def test_earliest_glass_arrival_refuses_a_clock_not_faster_than_light_in_the_medium():
+    """For v <= c/n_g the square root of tau_min has no real value; the call raises instead of returning nan."""
+    from lighthit.constants import C_VACUUM_M_PER_NS as c
+    from lighthit.examples.glass_tables import example_glass_kernel
+    from lighthit.muon.track_first_primitive import earliest_glass_arrival_ns
+    kernel=example_glass_kernel([[3.,0.,0.]])
+    slowest_allowed=c/kernel.medium.group_index.min()
+    with pytest.raises(ValueError,match='exceed every photon group velocity'):
+        earliest_glass_arrival_ns(kernel,rho_m=3.,speed_m_per_ns=slowest_allowed)
+
+
+def test_map_cells_timed_keeps_the_order_and_reports_every_cell():
+    from lighthit.muon.track_first_primitive import map_cells_timed
+    done=[]
+    timed=map_cells_timed(lambda bounds:bounds[0]*10,[(1.,2.),(2.,3.),(3.,4.)],workers=8,
+                          progress=lambda finished,total:done.append((finished,total)))
+    assert timed.results==[10.,20.,30.] and timed.workers==3
+    assert done==[(1,3),(2,3),(3,3)]
+
+
+def test_prefix_sums_are_the_sums_below_and_above_each_edge():
+    from lighthit.muon.track_first_primitive import prefix_sums
+    prefixes=prefix_sums(np.array([2.,1.]),np.array([[2.,0.],[.5,.5]]))
+    np.testing.assert_array_equal(prefixes.cdf_left,[[0,0,0],[0,2,2],[0,2.5,3]])
+    np.testing.assert_array_equal(prefixes.cdf_right,[[0,2.5,3],[0,.5,1],[0,0,0]])

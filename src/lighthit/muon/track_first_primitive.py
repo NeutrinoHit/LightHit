@@ -28,8 +28,8 @@ symbol                     name in the code                     unit
 :math:`v`                  emission clock speed                 m/ns
                            (``speed_m_per_ns``)
 :math:`\beta`              velocity of the cone (``beta``)      1
-:math:`c_0,\ c_2`          coefficients of the yield per        1/m, 1/m
-                           length, :math:`\propto c_0 + c_2/n^2`
+:math:`c_0,\ c_2`          coefficients of the yield per        photon nm/m,
+                           length, :math:`\propto c_0 + c_2/n^2`  photon nm/m
                            (``coefficient0``, ``coefficient2``)
 :math:`\ell`               length of a source cell              m
 :math:`\epsilon`           double precision, 2.2e-16            1
@@ -40,8 +40,8 @@ symbol                     name in the code                     unit
 :math:`\tau`               canonical time: the emitter at       ns
                            :math:`u` emits at :math:`-u/v`
 :math:`u_k,\ \tau_m`       cell and time edges                  m, ns
-:math:`q_k`                order 1 of cell :math:`k` at one     pe
-                           photon-nm of :math:`c_0` per metre
+:math:`q_k`                order 1 of cell :math:`k` for        pe
+                           :math:`c_0 = 1` photon nm/m
 :math:`b_{km}`             its time bins                        pe
 :math:`Q_L(u),\ Q_R(u)`    charge of the source before and      pe
                            after :math:`u`
@@ -54,10 +54,11 @@ C_R(u, \tau_m)`            parts
 
 Method
 ------
-1. **Cells** (:func:`build_track_first_rows`): the source cell
+1. **Cells** (:func:`build_track_first_rows`, in the substeps 1a-1e below): the source cell
    :math:`[u_k, u_{k+1}]` is one element from :math:`(0, 0, -u_{k+1})`
    along :math:`+\hat z`, of length :math:`\ell = u_{k+1} - u_k`, with
-   :math:`c_0 = \ell` (one per metre), :math:`c_2 = -\ell/\beta^2` (the
+   :math:`c_0 = \ell \cdot (1\ \text{photon nm/m})`, so :math:`q_k` is the charge for
+   :math:`c_0 = 1` photon nm/m, :math:`c_2 = -\ell/\beta^2` (the
    Frank-Tamm yield per length :math:`c_0 + c_2/n^2 = \ell(1 - 1/(\beta^2
    n^2))`, see :class:`lighthit.sources.SpectralLightElements`), emitting
    from :math:`-u_{k+1}/v` to :math:`-u_k/v`. Its order 1 at OMs at
@@ -77,7 +78,18 @@ Method
    bin, and the CDF anchored at :math:`\tau_0` would miss it.
    :math:`v` and :math:`\beta` are separate inputs: :math:`\beta` sets the
    cone through :math:`c_2`, :math:`v` sets the clock; :math:`v = \beta c` for
-   a physical muon.
+   a physical muon. The substeps of the builder are
+
+   * 1a: check the inputs, the edges, :math:`v > c/n_g` and
+     :math:`\tau_0 \le \tau_{min}` (:func:`check_row_parameters`,
+     :func:`check_row_grid`, :func:`check_time_window_start`);
+   * 1b: the kernel with the OMs at :math:`(\rho, 0, 0)`
+     (:func:`kernel_at_row`);
+   * 1c: :math:`q_k` and :math:`b_{km}` of every cell (:func:`cell_integrals`);
+   * 1d: negative bins are roundoff and are set to 0
+     (:func:`clip_negative_roundoff`);
+   * 1e: one :class:`TrackFirstPrimitive` per look, whose construction is
+     step 2.
 2. **Prefixes** (:class:`TrackFirstPrimitive`):
 
    .. math::
@@ -113,7 +125,7 @@ from concurrent.futures import ThreadPoolExecutor
 from copy import copy
 from dataclasses import dataclass, field, replace
 from time import perf_counter, process_time
-from typing import TYPE_CHECKING, Callable, NamedTuple
+from typing import TYPE_CHECKING, Any, Callable, NamedTuple
 
 import numpy as np
 
@@ -127,7 +139,8 @@ if TYPE_CHECKING:
 
 __all__ = ["RowQuery", "TrackFirstPrimitive", "RowParameters", "CellIntegrals", "RoundoffClip", "cell_element",
            "build_track_first_rows", "check_row_parameters", "check_row_grid", "earliest_glass_arrival_ns", "kernel_at_row", "check_workers",
-           "prepare_shared_tables", "cell_integrals", "clip_negative_roundoff", "row_metadata", "unit_looks",
+           "prepare_shared_tables", "cell_integrals", "map_cells_timed", "TimedCells", "check_edges", "check_time_window_start",
+           "clip_negative_roundoff", "row_metadata", "unit_looks",
            "NEGATIVE_ROUNDOFF_ULPS", "WINDOW_CHARGE_RTOL", "WINDOW_CHARGE_ATOL_PE", "UNIT_LOOK_RTOL",
            "UNIT_LOOK_ATOL"]
 
@@ -156,7 +169,8 @@ WINDOW_CHARGE_ATOL_PE = 1e-25
 #: Tolerance of a look of unit length, :math:`|\,|\hat n| - 1| \le`
 #: ``UNIT_LOOK_ATOL + UNIT_LOOK_RTOL`` (the defaults of ``numpy.isclose``).
 #: A look normalised in single precision (error about :math:`6\times10^{-8}`)
-#: passes; the monomials are of degree 3 at most, so a length error
+#: passes; the monomials of :math:`\hat n` used by the atlas of
+#: :mod:`lighthit.muon.track_first_atlas` are of degree 3 at most, so a length error
 #: :math:`\eta` changes them by at most :math:`3\eta`, below
 #: :math:`3\times10^{-5}` relative for an accepted look, far below the
 #: accuracy of the atlas
@@ -185,6 +199,118 @@ def unit_looks(looks: np.ndarray) -> np.ndarray:
     return np.isclose(np.linalg.norm(looks, axis=-1), 1., rtol=UNIT_LOOK_RTOL, atol=UNIT_LOOK_ATOL)
 
 
+def check_edges(u_edges_m: np.ndarray, tau_edges_ns: np.ndarray) -> None:
+    r"""Raise unless the source edges :math:`u_k` and the time edges :math:`\tau_m` are finite, increasing, at least two.
+
+    Parameters
+    ----------
+    u_edges_m, tau_edges_ns : (K + 1,), (M + 1,) arrays
+        :math:`u_k` (m) and :math:`\tau_m` (ns).
+
+    Example
+    -------
+    >>> check_edges(np.array([0.0, 1.0]), np.array([0.0, 1.0, 2.0]))
+    >>> check_edges(np.array([0.0, 0.0]), np.array([0.0, 1.0]))
+    Traceback (most recent call last):
+    ...
+    ValueError: strictly increasing finite source/time edges required
+    """
+    u_edges_m, tau_edges_ns = np.asarray(u_edges_m, float), np.asarray(tau_edges_ns, float)
+    if (u_edges_m.ndim != 1 or tau_edges_ns.ndim != 1 or len(u_edges_m) < 2 or len(tau_edges_ns) < 2
+            or not np.isfinite(u_edges_m).all() or not np.isfinite(tau_edges_ns).all()
+            or np.any(np.diff(u_edges_m) <= 0) or np.any(np.diff(tau_edges_ns) <= 0)):
+        raise ValueError("strictly increasing finite source/time edges required")
+
+
+def check_cells(charge_cells: np.ndarray, bins_cells: np.ndarray, *, n_cells: int, n_bins: int,
+                speed_m_per_ns: float) -> None:
+    r"""Raise unless :math:`q_k \ge 0`, :math:`b_{km} \ge 0`, :math:`\sum_m b_{km} \le q_k` and :math:`v > 0`.
+
+    The sum is tested with :data:`WINDOW_CHARGE_RTOL` and :data:`WINDOW_CHARGE_ATOL_PE`.
+
+    Parameters
+    ----------
+    charge_cells : (K,) array
+        :math:`q_k`, pe.
+    bins_cells : (K, M) array
+        :math:`b_{km}`, pe.
+    n_cells, n_bins : int
+        :math:`K` and :math:`M` of the edges.
+    speed_m_per_ns : float
+        :math:`v`, m/ns.
+
+    Example
+    -------
+    >>> check_cells(np.array([2.0]), np.array([[1.0, 1.0]]), n_cells=1, n_bins=2, speed_m_per_ns=0.3)
+    >>> check_cells(np.array([1.0]), np.array([[1.0, 1.0]]), n_cells=1, n_bins=2, speed_m_per_ns=0.3)
+    Traceback (most recent call last):
+    ...
+    ValueError: time window charge exceeds all-time charge
+    """
+    if (charge_cells.shape != (n_cells,) or bins_cells.shape != (n_cells, n_bins)
+            or not np.isfinite(charge_cells).all() or not np.isfinite(bins_cells).all()
+            or np.any(charge_cells < 0) or np.any(bins_cells < 0)):
+        raise ValueError("nonnegative finite cell charge and time bins required")
+    if not np.isfinite(speed_m_per_ns) or speed_m_per_ns <= 0:
+        raise ValueError("positive finite emission speed required")
+    if np.any(bins_cells.sum(axis=1) > charge_cells * (1 + WINDOW_CHARGE_RTOL) + WINDOW_CHARGE_ATOL_PE):
+        raise ValueError("time window charge exceeds all-time charge")
+
+
+class Prefixes(NamedTuple):
+    r"""The four prefix tables of step 2.
+
+    Attributes
+    ----------
+    charge_left, charge_right : (K + 1,) arrays
+        :math:`Q_L(u_k)`, :math:`Q_R(u_k)`, pe.
+    cdf_left, cdf_right : (K + 1, M + 1) arrays
+        :math:`C_L(u_k, \tau_m)`, :math:`C_R(u_k, \tau_m)`, pe.
+    """
+    charge_left: np.ndarray
+    charge_right: np.ndarray
+    cdf_left: np.ndarray
+    cdf_right: np.ndarray
+
+
+def prefix_sums(charge_cells: np.ndarray, bins_cells: np.ndarray) -> Prefixes:
+    r"""The prefix sums of step 2.
+
+    .. math::
+        Q_L(u_k) = \sum_{k' < k} q_{k'}, \qquad
+        Q_R(u_k) = \sum_{k' \ge k} q_{k'}, \qquad
+        C_L(u_k, \tau_m) = \sum_{k' < k}\sum_{m' < m} b_{k'm'},
+
+    and :math:`C_R(u_k, \tau_m)` the same with :math:`k' \ge k`.
+
+    Parameters
+    ----------
+    charge_cells : (K,) array
+        :math:`q_k`, pe.
+    bins_cells : (K, M) array
+        :math:`b_{km}`, pe.
+
+    Returns
+    -------
+    Prefixes
+
+    Example
+    -------
+    >>> prefixes = prefix_sums(np.array([2.0, 1.0]), np.array([[2.0, 0.0], [0.5, 0.5]]))
+    >>> prefixes.charge_left, prefixes.charge_right
+    (array([0., 2., 3.]), array([3., 1., 0.]))
+    >>> prefixes.cdf_left[2], prefixes.cdf_right[0]
+    (array([0. , 2.5, 3. ]), array([0. , 2.5, 3. ]))
+    """
+    # the time CDF of every cell, C(u_k, tau_0) = 0
+    cdf_cells = np.pad(np.cumsum(bins_cells, axis=1), ((0, 0), (1, 0)))
+    return Prefixes(
+        charge_left=np.r_[0., np.cumsum(charge_cells)],
+        charge_right=np.r_[np.cumsum(charge_cells[::-1])[::-1], 0.],
+        cdf_left=np.pad(np.cumsum(cdf_cells, axis=0), ((1, 0), (0, 0))),
+        cdf_right=np.pad(np.cumsum(cdf_cells[::-1], axis=0)[::-1], ((0, 1), (0, 0))))
+
+
 class RowQuery(NamedTuple):
     """Order 1 of one piece from one row (steps 3-4).
 
@@ -210,7 +336,7 @@ class TrackFirstPrimitive:
     tau_edges_ns : (M + 1,) array
         :math:`\tau_m`, increasing, ns.
     charge_cells : (K,) array
-        :math:`q_k \ge 0`, pe at one photon-nm of :math:`c_0` per metre.
+        :math:`q_k \ge 0`, pe for :math:`c_0 = 1` photon nm/m.
     bins_cells : (K, M) array
         :math:`b_{km} \ge 0`, :math:`\sum_m b_{km} \le q_k`, pe.
     speed_m_per_ns : float
@@ -248,29 +374,14 @@ class TrackFirstPrimitive:
         tau_edges_ns = np.asarray(self.tau_edges_ns, float)
         charge_cells = np.asarray(self.charge_cells, float)
         bins_cells = np.asarray(self.bins_cells, float)
-        if (u_edges_m.ndim != 1 or tau_edges_ns.ndim != 1 or len(u_edges_m) < 2 or len(tau_edges_ns) < 2
-                or not np.isfinite(u_edges_m).all() or not np.isfinite(tau_edges_ns).all()
-                or np.any(np.diff(u_edges_m) <= 0) or np.any(np.diff(tau_edges_ns) <= 0)):
-            raise ValueError("strictly increasing finite source/time edges required")
-        if (charge_cells.shape != (len(u_edges_m) - 1,)
-                or bins_cells.shape != (len(u_edges_m) - 1, len(tau_edges_ns) - 1)
-                or not np.isfinite(charge_cells).all() or not np.isfinite(bins_cells).all()
-                or np.any(charge_cells < 0) or np.any(bins_cells < 0)):
-            raise ValueError("nonnegative finite cell charge and time bins required")
-        if not np.isfinite(self.speed_m_per_ns) or self.speed_m_per_ns <= 0:
-            raise ValueError("positive finite emission speed required")
-        if np.any(bins_cells.sum(axis=1) > charge_cells * (1 + WINDOW_CHARGE_RTOL) + WINDOW_CHARGE_ATOL_PE):
-            raise ValueError("time window charge exceeds all-time charge")
-        # C(u_k, tau_m) from the left and from the right, Q_L and Q_R
-        cdf_cells = np.pad(np.cumsum(bins_cells, axis=1), ((0, 0), (1, 0)))
-        cdf_left = np.pad(np.cumsum(cdf_cells, axis=0), ((1, 0), (0, 0)))
-        cdf_right = np.pad(np.cumsum(cdf_cells[::-1], axis=0)[::-1], ((0, 1), (0, 0)))
-        charge_left = np.r_[0., np.cumsum(charge_cells)]
-        charge_right = np.r_[np.cumsum(charge_cells[::-1])[::-1], 0.]
+        check_edges(u_edges_m, tau_edges_ns)
+        check_cells(charge_cells, bins_cells, n_cells=len(u_edges_m) - 1, n_bins=len(tau_edges_ns) - 1,
+                    speed_m_per_ns=self.speed_m_per_ns)
+        prefixes = prefix_sums(charge_cells, bins_cells)
         for name, value in dict(u_edges_m=u_edges_m.copy(), tau_edges_ns=tau_edges_ns.copy(),
                                 charge_cells=charge_cells.copy(), bins_cells=bins_cells.copy(),
-                                cdf_left=cdf_left, cdf_right=cdf_right,
-                                charge_left=charge_left, charge_right=charge_right).items():
+                                cdf_left=prefixes.cdf_left, cdf_right=prefixes.cdf_right,
+                                charge_left=prefixes.charge_left, charge_right=prefixes.charge_right).items():
             value.setflags(write=False)
             object.__setattr__(self, name, value)
 
@@ -285,7 +396,7 @@ class TrackFirstPrimitive:
         tau_edges_ns : (M' + 1,) array
             Bin edges in :math:`\tau`, increasing, inside the stored window, ns.
         coefficient0_per_m : float
-            :math:`c_0` per metre of the source, photons nm per m.
+            :math:`c_0` of the source, photon nm/m.
 
         Returns
         -------
@@ -299,22 +410,22 @@ class TrackFirstPrimitive:
         >>> row.query(0.5, 1.5, np.array([0.0, 1.0, 2.0]))
         RowQuery(charge_pe=1.5, bins_pe=array([1.25, 0.25]))
         """
-        low, high = float(u_low_m), float(u_high_m)
+        u_1_m, u_2_m = float(u_low_m), float(u_high_m)
         query_tau_ns = np.asarray(tau_edges_ns, float)
-        density = float(coefficient0_per_m)
-        self._check_query(low=low, high=high, density=density, query_tau_ns=query_tau_ns)
+        c0_per_m = float(coefficient0_per_m)
+        self._check_query(u_1_m=u_1_m, u_2_m=u_2_m, c0_per_m=c0_per_m, query_tau_ns=query_tau_ns)
         # q = Q_L(u_2) - Q_L(u_1) or Q_R(u_1) - Q_R(u_2)
-        charge = self._interval(low=low, high=high, left=self.charge_left, right=self.charge_right)
+        charge = self._interval(u_1_m=u_1_m, u_2_m=u_2_m, left=self.charge_left, right=self.charge_right)
         # the same difference of C, read at the query edges by linear interpolation in tau
-        cdf = self._interval(low=low, high=high, left=self.cdf_left, right=self.cdf_right)
+        cdf = self._interval(u_1_m=u_1_m, u_2_m=u_2_m, left=self.cdf_left, right=self.cdf_right)
         bins = np.diff(np.interp(query_tau_ns, self.tau_edges_ns, cdf))
         # only roundoff is clipped: the cells were checked on construction
-        return RowQuery(charge_pe=float(max(charge, 0.) * density), bins_pe=np.maximum(bins, 0.) * density)
+        return RowQuery(charge_pe=float(max(charge, 0.) * c0_per_m), bins_pe=np.maximum(bins, 0.) * c0_per_m)
 
-    def _check_query(self, *, low: float, high: float, density: float, query_tau_ns: np.ndarray) -> None:
-        """Reject a source interval or time edges outside the row, and an invalid density."""
-        if (not np.isfinite([low, high, density]).all() or density < 0 or high < low
-                or low < self.u_edges_m[0] or high > self.u_edges_m[-1]):
+    def _check_query(self, *, u_1_m: float, u_2_m: float, c0_per_m: float, query_tau_ns: np.ndarray) -> None:
+        """Reject a source interval or time edges outside the row, and an invalid :math:`c_0`."""
+        if (not np.isfinite([u_1_m, u_2_m, c0_per_m]).all() or c0_per_m < 0 or u_2_m < u_1_m
+                or u_1_m < self.u_edges_m[0] or u_2_m > self.u_edges_m[-1]):
             raise ValueError("source interval outside row or invalid density")
         if (query_tau_ns.ndim != 1 or len(query_tau_ns) < 2 or not np.isfinite(query_tau_ns).all()
                 or np.any(np.diff(query_tau_ns) <= 0) or query_tau_ns[0] < self.tau_edges_ns[0]
@@ -339,7 +450,7 @@ class TrackFirstPrimitive:
         absolute_edges_ns : (M' + 1,) array
             Bin edges :math:`t`, ns.
         coefficient0_per_m : float
-            :math:`c_0` per metre, photons nm per m.
+            :math:`c_0`, photon nm/m.
 
         Returns
         -------
@@ -359,8 +470,8 @@ class TrackFirstPrimitive:
         tau = np.asarray(absolute_edges_ns, float) - t0 - z / self.speed_m_per_ns
         return self.query(z - length, z, tau, coefficient0_per_m=coefficient0_per_m)
 
-    def _interval(self, low: float, high: float, left: np.ndarray, right: np.ndarray) -> np.ndarray:
-        """Difference of the left or the right prefixes over [low, high] (step 3)."""
+    def _interval(self, *, u_1_m: float, u_2_m: float, left: np.ndarray, right: np.ndarray) -> np.ndarray:
+        """Difference of the left or the right prefixes over [u_1, u_2] (step 3)."""
         def at(u_m: float, prefix: np.ndarray) -> np.ndarray:
             """A prefix table at ``u_m``, linear in u inside a cell."""
             cell = np.searchsorted(self.u_edges_m, u_m, side="right") - 1
@@ -369,17 +480,17 @@ class TrackFirstPrimitive:
             return (1 - weight) * prefix[cell] + weight * prefix[cell + 1]
         # the pair of smaller magnitudes cancels less; no accuracy is
         # certified for very weak intervals
-        left_low, left_high = at(low, left), at(high, left)
-        right_low, right_high = at(low, right), at(high, right)
-        return np.where(abs(left_low) + abs(left_high) <= abs(right_low) + abs(right_high),
-                        left_high - left_low, right_low - right_high)
+        left_1, left_2 = at(u_1_m, left), at(u_2_m, left)
+        right_1, right_2 = at(u_1_m, right), at(u_2_m, right)
+        return np.where(abs(left_1) + abs(left_2) <= abs(right_1) + abs(right_2),
+                        left_2 - left_1, right_1 - right_2)
 
 
 def cell_element(u_low_m: float, u_high_m: float, *, beta: float, speed_m_per_ns: float
                  ) -> SpectralLightElements:
-    r"""The source cell :math:`[u_k, u_{k+1}]` as one element of one photon-nm per metre (step 1).
+    r"""The source cell :math:`[u_k, u_{k+1}]` as one element of :math:`c_0 = \ell` photon nm/m (step 1c).
 
-    From :math:`(0, 0, -u_{k+1})` along :math:`+\hat z`, :math:`c_0 = \ell`,
+    From :math:`(0, 0, -u_{k+1})` along :math:`+\hat z`, :math:`c_0 = \ell \cdot (1` photon nm/m :math:`)`,
     :math:`c_2 = -\ell/\beta^2`, emitting from :math:`-u_{k+1}/v` to
     :math:`-u_k/v`.
 
@@ -412,11 +523,9 @@ def cell_element(u_low_m: float, u_high_m: float, *, beta: float, speed_m_per_ns
                                  uid=np.array([0]), cone_model="spectral")
 
 
-
-
 @dataclass(frozen=True)
 class RowParameters:
-    r"""The checked inputs of one row (step 1).
+    r"""The checked inputs of one row (step 1a).
 
     Attributes
     ----------
@@ -437,7 +546,7 @@ class RowParameters:
 
 @dataclass(frozen=True)
 class CellIntegrals:
-    r"""Order 1 of every source cell at every look, and what the loop cost (step 1).
+    r"""Order 1 of every source cell at every look, and what the loop cost (step 1c).
 
     Attributes
     ----------
@@ -459,8 +568,27 @@ class CellIntegrals:
 
 
 @dataclass(frozen=True)
+class TimedCells:
+    """The results of a loop over the source cells and what it cost (step 1c).
+
+    Attributes
+    ----------
+    results : list
+        One result per cell, in the order of the cells.
+    workers : int
+        Threads used.
+    wall_s, cpu_s : float
+        Wall and CPU time of the loop, s.
+    """
+    results: list
+    workers: int
+    wall_s: float
+    cpu_s: float
+
+
+@dataclass(frozen=True)
 class RoundoffClip:
-    r"""The bins with their negative roundoff set to zero (step 1).
+    r"""The bins with their negative roundoff set to zero (step 1d).
 
     Attributes
     ----------
@@ -478,7 +606,7 @@ class RoundoffClip:
 
 def check_row_parameters(*, rho_m: float, beta: float, speed_m_per_ns: float,
                          orientations: np.ndarray) -> RowParameters:
-    r"""Check :math:`\rho > 0`, :math:`0 < \beta \le 1`, :math:`v > 0` and unit looks (step 1).
+    r"""Check :math:`\rho > 0`, :math:`0 < \beta \le 1`, :math:`v > 0` and unit looks (step 1a).
 
     Parameters
     ----------
@@ -512,10 +640,10 @@ def check_row_parameters(*, rho_m: float, beta: float, speed_m_per_ns: float,
 
 def check_row_grid(kernel: TransportKernel, *, u_edges_m: np.ndarray, tau_edges_ns: np.ndarray,
                    speed_m_per_ns: float) -> None:
-    r"""Check the edges, :math:`\tau_0 \le 0` and :math:`v > c/n_g` before the expensive cells (step 1).
+    r"""Check the edges, :math:`\tau_0 \le 0` and :math:`v > c/n_g` before the expensive cells (step 1a).
 
     No photon arrives before :math:`\tau = 0` only when the emission clock is
-    slower than light in the medium, :math:`v > c/n_g` for every group index
+    faster than light in the medium, :math:`v > c/n_g` for every group index
     :math:`n_g`; the builder needs that and :math:`\tau_0 \le 0` to anchor
     its CDF.
 
@@ -538,20 +666,75 @@ def check_row_grid(kernel: TransportKernel, *, u_edges_m: np.ndarray, tau_edges_
     ...
     ValueError: emission speed must exceed every photon group velocity
     """
-    # the constructor checks the edges
-    TrackFirstPrimitive(u_edges_m=u_edges_m, tau_edges_ns=tau_edges_ns, charge_cells=np.zeros(len(u_edges_m) - 1),
-                        bins_cells=np.zeros((len(u_edges_m) - 1, len(tau_edges_ns) - 1)),
-                        speed_m_per_ns=speed_m_per_ns, metadata={})
+    check_edges(u_edges_m, tau_edges_ns)
     if tau_edges_ns[0] > 0:
         raise ValueError("builder needs tau start <=0 to anchor its arrival CDF")
-    # no photon before tau = 0 needs v above every group speed c/n_g
+    check_speed_above_group_speeds(kernel, speed_m_per_ns=speed_m_per_ns)
+
+
+def check_speed_above_group_speeds(kernel: TransportKernel, *, speed_m_per_ns: float) -> None:
+    r"""Raise unless :math:`v > c/n_g` for every group index :math:`n_g` of the medium.
+
+    The fastest light has the smallest :math:`n_g`, so it is enough to test
+    :math:`v > c/\min n_g`.
+
+    Parameters
+    ----------
+    kernel : lighthit.transport.TransportKernel
+        Its medium gives the group indices.
+    speed_m_per_ns : float
+        :math:`v`, m/ns.
+
+    Example
+    -------
+    >>> from lighthit.examples.glass_tables import example_glass_kernel
+    >>> kernel = example_glass_kernel([[3.2, 0.0, 0.0]])
+    >>> check_speed_above_group_speeds(kernel, speed_m_per_ns=C_VACUUM_M_PER_NS)
+    >>> check_speed_above_group_speeds(kernel, speed_m_per_ns=0.1)
+    Traceback (most recent call last):
+    ...
+    ValueError: emission speed must exceed every photon group velocity
+    """
     fastest_photon_m_per_ns = C_VACUUM_M_PER_NS / kernel.medium.group_index.min()
     if speed_m_per_ns <= fastest_photon_m_per_ns:
         raise ValueError("emission speed must exceed every photon group velocity")
 
 
+def check_time_window_start(kernel: TransportKernel, *, rho_m: float, speed_m_per_ns: float,
+                            tau_edges_ns: np.ndarray) -> None:
+    r"""Raise if :math:`\tau_0 > \tau_{min}`: light before :math:`\tau_0` would fall in no bin (step 1a).
+
+    Parameters
+    ----------
+    kernel : lighthit.transport.TransportKernel
+        Its medium and receiver contract give :math:`\tau_{min}`.
+    rho_m : float
+        :math:`\rho`, m.
+    speed_m_per_ns : float
+        :math:`v`, above every group speed, m/ns.
+    tau_edges_ns : (M + 1,) array
+        :math:`\tau_m`, ns.
+
+    Example
+    -------
+    At :math:`\rho = 0.25` m the glass front comes before :math:`\tau = 0`:
+
+    >>> from lighthit.examples.glass_tables import example_glass_kernel
+    >>> kernel = example_glass_kernel([[3.2, 0.0, 0.0]])
+    >>> check_time_window_start(kernel, rho_m=0.25, speed_m_per_ns=C_VACUUM_M_PER_NS,
+    ...                         tau_edges_ns=np.array([-100.0, 4.0]))
+    >>> check_time_window_start(kernel, rho_m=0.25, speed_m_per_ns=C_VACUUM_M_PER_NS,
+    ...                         tau_edges_ns=np.array([0.0, 4.0]))
+    Traceback (most recent call last):
+    ...
+    ValueError: builder needs tau start at or before the earliest arrival at the glass
+    """
+    if tau_edges_ns[0] > earliest_glass_arrival_ns(kernel, rho_m=rho_m, speed_m_per_ns=speed_m_per_ns):
+        raise ValueError("builder needs tau start at or before the earliest arrival at the glass")
+
+
 def earliest_glass_arrival_ns(kernel: TransportKernel, *, rho_m: float, speed_m_per_ns: float) -> float:
-    r"""A lower bound of the arrival time at the glass of any light of the row, :math:`\tau_{min}`, ns (step 1).
+    r"""A lower bound of the arrival time at the glass of any light of the row, :math:`\tau_{min}`, ns (step 1a).
 
     The emitter at :math:`u` reaches the glass sphere of radius :math:`R`
     no earlier than :math:`-u/v + (\sqrt{\rho^2 + u^2} - R)\,n_g/c`; its
@@ -572,7 +755,7 @@ def earliest_glass_arrival_ns(kernel: TransportKernel, *, rho_m: float, speed_m_
     rho_m : float
         :math:`\rho`, m.
     speed_m_per_ns : float
-        :math:`v`, above every group speed, m/ns.
+        :math:`v`, above every group speed, m/ns; otherwise ``ValueError``.
 
     Returns
     -------
@@ -591,6 +774,7 @@ def earliest_glass_arrival_ns(kernel: TransportKernel, *, rho_m: float, speed_m_
     """
     group_index = np.asarray(kernel.medium.group_index, float)
     radius_m = float(kernel.receiver_contract()["radius_m"])
+    check_speed_above_group_speeds(kernel, speed_m_per_ns=speed_m_per_ns)
     ends = np.array([group_index.min(), group_index.max()])
     fronts = (rho_m * np.sqrt((ends / C_VACUUM_M_PER_NS) ** 2 - 1 / speed_m_per_ns ** 2)
               - radius_m * ends / C_VACUUM_M_PER_NS)
@@ -599,7 +783,7 @@ def earliest_glass_arrival_ns(kernel: TransportKernel, *, rho_m: float, speed_m_
 
 def kernel_at_row(kernel: TransportKernel, *, rho_m: float, orientations: np.ndarray, tau_edges_ns: np.ndarray,
                   spectral_order: int) -> TransportKernel:
-    r"""A copy of ``kernel`` with the OMs at :math:`(\rho, 0, 0)` looking along ``orientations`` (step 1).
+    r"""A copy of ``kernel`` with the OMs at :math:`(\rho, 0, 0)` looking along ``orientations`` (step 1b).
 
     The copy counts light in the bins :math:`\tau_m` and uses the spectral
     rule of the primary muon.
@@ -649,7 +833,7 @@ def kernel_at_row(kernel: TransportKernel, *, rho_m: float, orientations: np.nda
 
 
 def check_workers(workers: int) -> int:
-    """The worker count as a positive ``int``.
+    """The worker count as a positive ``int`` (step 1a).
 
     Parameters
     ----------
@@ -675,7 +859,7 @@ def check_workers(workers: int) -> int:
 
 
 def prepare_shared_tables(local: TransportKernel) -> None:
-    """Compute and cache the acceptance and the glass geometry before the threads start.
+    """Compute and cache the acceptance and the glass geometry before the threads start (step 1b).
 
     The threads over the cells share these tables read-only; building them
     inside a thread would race.
@@ -693,7 +877,7 @@ def prepare_shared_tables(local: TransportKernel) -> None:
 def cell_integrals(local: TransportKernel, *, u_edges_m: np.ndarray, beta: float, speed_m_per_ns: float,
                    config: PromptConfig, workers: int,
                    progress: Callable[[int, int], None] | None = None) -> CellIntegrals:
-    r"""Order 1 :math:`q_k` and :math:`b_{km}` of every source cell at every look (step 1).
+    r"""Order 1 :math:`q_k` and :math:`b_{km}` of every source cell at every look (step 1c).
 
     Parameters
     ----------
@@ -718,37 +902,71 @@ def cell_integrals(local: TransportKernel, *, u_edges_m: np.ndarray, beta: float
     """
     from .muon_integral import Order1Integrals, order1_integrals
     count = len(local.detector.orientations)
-    workers = min(workers, len(u_edges_m) - 1)
-    charge, bins = [], []
-    started, cpu = perf_counter(), process_time()
 
     def cell(bounds: tuple[float, float]) -> Order1Integrals:
         """q_k and b_km of one cell at every look."""
-        low, high = bounds
-        source = cell_element(low, high, beta=beta, speed_m_per_ns=speed_m_per_ns)
+        u_k_m, u_k1_m = bounds
+        source = cell_element(u_k_m, u_k1_m, beta=beta, speed_m_per_ns=speed_m_per_ns)
         return order1_integrals(local, source, time_origin_ns=np.zeros(count), config=config)
 
-    def collect(results) -> None:
-        """Append the cells in their order and report the progress."""
-        for integrals in results:
-            charge.append(integrals.charge_pe)
-            bins.append(integrals.bins_pe)
-            if progress is not None:
-                progress(len(charge), len(u_edges_m) - 1)
-
     cells = list(zip(u_edges_m[:-1], u_edges_m[1:]))
+    timed = map_cells_timed(cell, cells, workers=workers, progress=progress)
+    return CellIntegrals(charge_pe=np.asarray([integrals.charge_pe for integrals in timed.results]),
+                         bins_pe=np.asarray([integrals.bins_pe for integrals in timed.results]),
+                         workers=timed.workers, wall_s=timed.wall_s, cpu_s=timed.cpu_s)
+
+
+def map_cells_timed(cell: Callable[[tuple[float, float]], Any], cells: list[tuple[float, float]], *, workers: int,
+                    progress: Callable[[int, int], None] | None = None) -> TimedCells:
+    """Run ``cell`` over the source cells, in order, on threads, with the wall and CPU time.
+
+    The first cell runs alone, so the compiled kernels are ready before the
+    threads start; ``workers`` is capped at the number of cells.
+
+    Parameters
+    ----------
+    cell : callable
+        One source cell ``(u_k, u_k+1)`` to its result.
+    cells : list of (float, float)
+        The cells, m.
+    workers : int
+        Threads.
+    progress : callable, optional
+        Called as ``progress(cells done, cells)``.
+
+    Returns
+    -------
+    TimedCells
+
+    Example
+    -------
+    >>> timed = map_cells_timed(lambda bounds: bounds[1] - bounds[0], [(0.0, 1.0), (1.0, 3.0)], workers=2)
+    >>> timed.results, timed.workers
+    ([1.0, 2.0], 2)
+    """
+    workers = min(workers, len(cells))
+    results = []
+    started_s, started_cpu_s = perf_counter(), process_time()
+
+    def collect(batch) -> None:
+        """Append the results in the order of the cells and report the progress."""
+        for result in batch:
+            results.append(result)
+            if progress is not None:
+                progress(len(results), len(cells))
+
     if workers == 1:
         collect(map(cell, cells))
     else:
         collect([cell(cells[0])])
         with ThreadPoolExecutor(max_workers=workers) as pool:
             collect(pool.map(cell, cells[1:]))
-    return CellIntegrals(charge_pe=np.asarray(charge), bins_pe=np.asarray(bins), workers=workers,
-                         wall_s=perf_counter() - started, cpu_s=process_time() - cpu)
+    return TimedCells(results=results, workers=workers, wall_s=perf_counter() - started_s,
+                      cpu_s=process_time() - started_cpu_s)
 
 
 def clip_negative_roundoff(charge_pe: np.ndarray, bins_pe: np.ndarray) -> RoundoffClip:
-    r"""Set a negative bin to 0 while it is roundoff, :math:`b_{km} \ge -N\epsilon q_k`, else raise (step 1).
+    r"""Set a negative bin to 0 while it is roundoff, :math:`b_{km} \ge -N\epsilon q_k`, else raise (step 1d).
 
     Here :math:`N` is :data:`NEGATIVE_ROUNDOFF_ULPS`; for :math:`q_k = 0` the
     scale is the smallest positive normal double.
@@ -786,8 +1004,8 @@ def clip_negative_roundoff(charge_pe: np.ndarray, bins_pe: np.ndarray) -> Roundo
                         bins_clipped=int(np.count_nonzero(bins_pe < 0)))
 
 
-def row_metadata(kernel: TransportKernel, local: TransportKernel, parameters: RowParameters, integrals: CellIntegrals,
-                 clip: RoundoffClip, *, u_edges_m: np.ndarray, tau_edges_ns: np.ndarray,
+def row_metadata(*, kernel: TransportKernel, local: TransportKernel, parameters: RowParameters,
+                 integrals: CellIntegrals, clip: RoundoffClip, u_edges_m: np.ndarray, tau_edges_ns: np.ndarray,
                  spectral_order: int) -> dict:
     """How the row was built: the record stored with every :class:`TrackFirstPrimitive`.
 
@@ -829,7 +1047,7 @@ def build_track_first_rows(kernel: TransportKernel, *, rho_m: float, orientation
                            spectral_order: int = PRIMARY_SPECTRAL_ORDER, prompt_config: PromptConfig | None = None,
                            progress: Callable[[int, int], None] | None = None,
                            workers: int = 1) -> list[TrackFirstPrimitive]:
-    r"""Rows of one :math:`\rho` for several looks, from the direct order-1 integral (step 1).
+    r"""Rows of one :math:`\rho` for several looks, from the direct order-1 integral (steps 1a-1e).
 
     One element per source cell, the order-1 integral at OMs at
     :math:`(\rho, 0, 0)`, one row per look.
@@ -900,30 +1118,28 @@ def build_track_first_rows(kernel: TransportKernel, *, rho_m: float, orientation
     (True, True)
     """
     from ..prompt import PromptConfig
-    # 0. inputs
+    # 1a. inputs and the time window
     parameters = check_row_parameters(rho_m=rho_m, beta=beta, speed_m_per_ns=speed_m_per_ns,
                                       orientations=orientations)
     u_edges_m, tau_edges_ns = np.asarray(u_edges_m, float), np.asarray(tau_edges_ns, float)
     check_row_grid(kernel, u_edges_m=u_edges_m, tau_edges_ns=tau_edges_ns, speed_m_per_ns=parameters.speed_m_per_ns)
-    # no light reaches the glass before tau_0
-    if tau_edges_ns[0] > earliest_glass_arrival_ns(kernel, rho_m=parameters.rho_m,
-                                                   speed_m_per_ns=parameters.speed_m_per_ns):
-        raise ValueError("builder needs tau start at or before the earliest arrival at the glass")
-    # 1. OMs at (rho, 0, 0) with the looks, the primary spectral rule, bins tau_m
+    check_time_window_start(kernel, rho_m=parameters.rho_m, speed_m_per_ns=parameters.speed_m_per_ns,
+                            tau_edges_ns=tau_edges_ns)
+    workers = check_workers(workers)
+    config = prompt_config or PromptConfig(element_method="segment", screen=False)
+    # 1b. OMs at (rho, 0, 0) with the looks, the primary spectral rule, bins tau_m
     local = kernel_at_row(kernel, rho_m=parameters.rho_m, orientations=parameters.orientations,
                           tau_edges_ns=tau_edges_ns, spectral_order=spectral_order)
-    config = prompt_config or PromptConfig(element_method="segment", screen=False)
-    workers = check_workers(workers)
     prepare_shared_tables(local)
-    # 2. q_k and b_km of every cell at every look
+    # 1c. q_k and b_km of every cell at every look
     integrals = cell_integrals(local, u_edges_m=u_edges_m, beta=parameters.beta,
                                speed_m_per_ns=parameters.speed_m_per_ns, config=config, workers=workers,
                                progress=progress)
-    # 3. negative bins: roundoff down to -N eps q_k, else an error
+    # 1d. negative bins: roundoff down to -N eps q_k, else an error
     clip = clip_negative_roundoff(integrals.charge_pe, integrals.bins_pe)
-    metadata = row_metadata(kernel, local, parameters, integrals, clip, u_edges_m=u_edges_m,
-                            tau_edges_ns=tau_edges_ns, spectral_order=spectral_order)
-    # 4. one row per look
+    metadata = row_metadata(kernel=kernel, local=local, parameters=parameters, integrals=integrals, clip=clip,
+                            u_edges_m=u_edges_m, tau_edges_ns=tau_edges_ns, spectral_order=spectral_order)
+    # 1e. one row per look; the prefixes of step 2 are built by the constructor
     return [TrackFirstPrimitive(u_edges_m=u_edges_m, tau_edges_ns=tau_edges_ns,
                                 charge_cells=integrals.charge_pe[:, i], bins_cells=clip.bins_pe[:, i, :],
                                 speed_m_per_ns=parameters.speed_m_per_ns,
