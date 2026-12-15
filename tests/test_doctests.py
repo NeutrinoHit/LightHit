@@ -40,7 +40,7 @@ MODULES = ["constants", "_version", "_memory", "_portable", "medium", "model", "
            "muon.ge2_charge_beta_atlas", "muon.first_charge_beta_atlas", "muon.filon_ge2",
            "muon._atlas_batch_numba", "muon.track_first_atlas", "muon.universal_primary", "muon.muon_integral", "muon.track_ge2_atlas",
            "muon.response_cubature",
-           "muon.first_time_beta", "muon.track_first_primitive", "muon.track_first_bounds",
+           "muon.first_time_beta", "muon.track_first_primitive", "muon.track_ge2_primitive", "muon.track_first_bounds",
            "experimental.stationary_modes", "experimental.shell_mc", "experimental.halfspace_mc",
            "experimental.halfspace", "experimental.crossing_mc", "experimental.directional_reference",
            "experimental.halfspace_boundary", "experimental.plane_parallel",
