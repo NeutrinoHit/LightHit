@@ -189,6 +189,9 @@ class PrimaryLimits:
     #: profiles. A score short of the final charge by the fraction
     #: :math:`1 - 1/\text{margin}` (4.76 % for 1.05) still reaches the
     #: threshold; the charge changes after the selection by the time refinements.
+    #: A setting, not a measurement: the size of the refinements is logged per
+    #: OM as ``q1_beta_selected_charge_refinement_pe`` in the metadata, and
+    #: the margin is described in ``docs/muon-primary-transport.md``, "Primary limits".
     margin: float = 1.05
     #: Largest relative residual of the band fold over the degrees (the
     #: fold of the prepared pack, ``docs/computation.md``, "band fold"). A
@@ -394,7 +397,7 @@ def transport_universal_primary(
     paths = _paths_at_receivers(track, atlas, light, kernel=direct_order1.full, budget_pe=tail_budget_pe)
 
     # 3. Accumulate the primitive differences and the available beta corrections.
-    slow = _slow_tail(track, atlas.ge2_modes, batch_beta_charge)
+    slow = _slow_tail(track, modes=atlas.ge2_modes, enabled=batch_beta_charge)
     order1 = _first_atlas_charge(paths, atlas, light, detector=kernel.detector)
     corrected = _multiple_atlas_charge(paths, atlas, light, track=track, slow=slow)
 
@@ -921,8 +924,33 @@ def _radial_shell(frame, length, window_m, *, om, near_oms):
     (one interval where :math:`\rho \ge r_{min}`). Only an overlap of the
     finite piece with the open inner ball counts as near (the OM is then
     recorded in ``near_oms``). A line passing near the OM far beyond the
-    piece is harmless. A piece on the axis through the inner ball raises
-    ``ValueError``: the near-field solver is separate.
+    piece is harmless.
+
+    A piece on the axis of the OM (:math:`\rho = 0`) cannot be tabulated at
+    any :math:`u`. It raises ``ValueError`` when its interval :math:`[z - L, z]`
+    meets :math:`[-r_{max}, r_{max}]`, that is when it comes within the outer
+    radius of the OM, not only the inner ball; the near-field solver is
+    separate (``docs/computation.md``, "Muon rules near an OM").
+
+    Example
+    -------
+    One piece of length 10 m along the line of sight, :math:`z = 12` m, with
+    the window :math:`r_{min} = 1`, :math:`r_{max} = 20` m. The axial piece
+    :math:`u \in [2, 12]` is outside the inner ball but inside the outer one,
+    and raises:
+
+    >>> frame = PieceFrame(z_m=np.array([12.]), radial_m=np.zeros((1, 3)), rho_m=np.array([0.]))
+    >>> _radial_shell(frame, np.array([10.]), (1., 20.), om=0, near_oms=set())
+    Traceback (most recent call last):
+    ...
+    ValueError: primary enters unvalidated inner >=2 radius; separate near-field solver required
+
+    An axial piece ending beyond the outer radius, :math:`u \in [30, 40]`
+    (z = 40), is not tabulated and does not raise:
+
+    >>> frame = PieceFrame(z_m=np.array([40.]), radial_m=np.zeros((1, 3)), rho_m=np.array([0.]))
+    >>> len(_radial_shell(frame, np.array([10.]), (1., 20.), om=0, near_oms=set()))
+    0
     """
     low, high = window_m
     z, rho = frame.z_m, frame.rho_m
@@ -1111,7 +1139,7 @@ def _first_atlas_charge(paths, atlas, light, *, detector):
     return order1
 
 
-def _slow_tail(track, modes, enabled):
+def _slow_tail(track, *, modes, enabled):
     """Mask of the pieces charged by the stationary batch: outside both the beta-one and the two-mode response."""
     slow = ~track.relativistic if enabled else np.zeros(len(track.pieces), bool)
     if modes is not None:
@@ -1294,8 +1322,13 @@ def _tail_profiles(paths, atlas, light, *, direct_order1, order1, compute):
     """Order-1 time profiles of the tails outside the base atlas, on the selected OMs.
 
     The time anchors answer what they support; the leftover intervals are
-    integrated directly. The charge of a tail that the atlas charge did not
-    cover is refined by the time integral (``charge_refinement_pe``).
+    integrated directly. The provisional charge of the tails of step 4
+    (``order1.outside_pe``) is replaced by the time integral when it came
+    from the beta mode, when time anchors answered part of the tail, or when
+    the direct charge was deferred to this pass (``order1.deferred``). The
+    replacement is recorded as ``charge_refinement_pe``. Otherwise step 4
+    already integrated the same segments with the same rule and the charge
+    is kept.
     """
     refinement = np.zeros(len(compute))
     direct_count = cached_count = 0
@@ -1317,7 +1350,8 @@ def _tail_profiles(paths, atlas, light, *, direct_order1, order1, compute):
             charge += profile.charge_pe
             bins += profile.bins_pe
             direct_count += 1
-        if atlas.first_mode is not None or cached or order1.deferred:
+        replaces_provisional = atlas.first_mode is not None or cached or order1.deferred
+        if replaces_provisional:
             refinement[om] = charge - order1.outside_pe[om]
             light.charge[om, 1] += refinement[om]
         light.bins[om, :, 1] += bins
@@ -1341,7 +1375,7 @@ def _first_profiles(paths, atlas, light, *, direct_order1, order1, compute, piec
 def _first_row_times(pairs, atlas, light, *, direct_order1, pieces):
     r"""Order-1 time profiles of the base rows, with clocks aligned at the midpoint (step 5).
 
-    The row clock is ``base`` = :math:`1/v` of the table, or :math:`1/(\beta
+    The row clock is ``base`` = :math:`\alpha_{ref}` = :math:`1/v` of the table, or :math:`1/(\beta
     c)` with the beta anchors. A pair whose largest endpoint residual
     :math:`|\alpha - \alpha_{ref}|(u_h - u_l)/2` exceeds
     :data:`~lighthit.muon.first_time_beta.RESIDUAL_CLOCK_NS`, and a pair the
@@ -1362,9 +1396,9 @@ def _first_row_times(pairs, atlas, light, *, direct_order1, pieces):
                 u_high_m=selected.high_m, edges_ns=light.edges_ns, shift_ns=shift,
                 coefficient0_per_m=selected.density)
         else:
-            # Together with ``shift(base)`` this is t_c + (alpha_ref - alpha)(u_l + u_h)/2 of the
-            # anchor clock alpha_ref = 1/(beta c): the two terms are kept apart so that the
-            # floating-point sum of the golden outputs does not change.
+            # Anchor clock alpha_ref = 1/(beta c) = ``reference``:
+            # t_c' = t_c + (alpha_ref - alpha)(u_l + u_h)/2, written as
+            # shift(base) + (alpha_ref - base)(u_l + u_h)/2 with base = 1/v of the table.
             shift += (reference[rows] - base) * (selected.low_m + selected.high_m) / 2
             charge, profiles[rows], accepted[rows] = atlas.time.query_many(
                 rho=selected.rho_m, orientation=selected.normal, lo=selected.low_m, hi=selected.high_m,
@@ -1414,7 +1448,7 @@ def _multiple_profiles(paths, atlas, light, *, direct, compute):
         pending.extend(_direct_spectra(rest, direct, light))
     if pending:
         with _stopwatch(light.timings, "ge2_batch"):
-            _batched_spectra(pending, guards, rest, direct, light, previous=previous)
+            _batched_spectra(pending, guards=guards, rest=rest, direct=direct, light=light, previous=previous)
 
 
 def _atlas_spectra(pairs, atlas, light):
@@ -1439,11 +1473,14 @@ def _atlas_spectra(pairs, atlas, light):
     return usable
 
 
-def _batched_spectra(pending, guards, rest, direct, light, *, previous):
+def _batched_spectra(pending, *, guards, rest, direct, light, previous):
     """Integrate the deferred Filon queries in one batch and add them (guards first, then ``rest``).
 
     Only the guards replace a previously accepted atlas charge:
     ``q += Re S(0) - previous`` where ``previous`` is known (not NaN).
+    ``previous`` is NaN where the atlas gave no finite charge for the guard
+    (:func:`_multiple_charge`), so there is no charge to replace; the spectrum
+    is still added.
     """
     values = direct.many(pending)
     np.add.at(light.spectra, np.concatenate([guards.om, rest.om]), values)
