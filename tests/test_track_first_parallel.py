@@ -88,3 +88,20 @@ def test_time_grid_starts_before_the_front_by_the_glass_advance_and_ends_at_the_
     first_uniform=4.-.5-GRID.early_margin_ns/GRID.reference_rho_m
     assert t[0]==GRID.first_time_edge and t[-1]==300.
     assert np.isclose(t[1],first_uniform) and np.isclose(t[2]-t[1],3./GRID.reference_rho_m)
+
+
+def test_place_verified_row_links_once_and_refuses_a_different_file(tmp_path):
+    from build_track_first_atlas import place_verified_row
+    source = tmp_path / 'source.npz'
+    source.write_bytes(b'row')
+    sha = hashlib.sha256(b'row').hexdigest()
+    target = tmp_path / 'target.npz'
+    place_verified_row(source, target, sha)
+    assert target.read_bytes() == b'row'
+    place_verified_row(source, target, sha)
+    target.write_bytes(b'other')
+    with pytest.raises(FileExistsError):
+        place_verified_row(source, target, sha)
+    with pytest.raises(ValueError, match='checksum differs'):
+        place_verified_row(source, tmp_path / 'new.npz', 'bad')
+    assert not (tmp_path / 'new.join.tmp').exists()

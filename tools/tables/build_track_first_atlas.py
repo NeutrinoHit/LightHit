@@ -3,18 +3,22 @@ r"""Build the order-1 atlas of a straight track: single-scattered light at one O
 
 Why
 ---
-Integrate one-scattering charge and arrival-time response along a straight
-track. The atlas holds order 1 (single scattering, "Q1") of a straight track
+The muon route needs order 1 (single scattering, "Q1") of every straight
+piece of track at every OM. Integrating it directly for each piece and each OM
+is a full kernel integral per pair; the atlas holds order 1 of a straight track
 at one optical module, tabulated over the impact radius, the position of the
-source along the track and the arrival time. The muon route then reads a row
-in place of integrating order 1 for every piece of track and every OM
-(``docs/muon-primary.md``).
+source along the track and the arrival time, so the route reads a row in place
+of integrating (``docs/muon-primary.md``; reference-machine timings are in the
+table builders README).
 
-The synthetic single OM supplies response functions and area; its position and
-orientation are excluded from the cache contract. Every radius is resumable and
-checksummed. The charges of all radii are read at once; the time CDF of a
-row is read only when queried. The input is the optics of the model and the
-first-entry geometry; no event or detector position enters.
+The first OM of the model supplies the response functions, the effective area
+and the glass radius; its position and orientation do not enter the rows and
+are excluded from the cache contract. The input is the optics of the model and
+the first-entry geometry; no event or detector position enters.
+
+Files. Every radius is one file, resumable and checksummed. The charges of all
+radii are read at once from ``charges.npz``; the time CDF of a row is read only
+when queried.
 
 Notation
 --------
@@ -33,8 +37,8 @@ symbol                      code                         unit       meaning
                             ``time_over_rho_edges``                 :math:`\rho`
 :math:`\beta`,              ``beta``,                    1, m/ns    speed of the source
 :math:`v=\beta c`           ``speed_m_per_ns``
-:math:`n,\ n_g`             ``phase_index``,             1          indices of the wavelength nodes
-                            ``group_index``
+:math:`n,\ n_g`             ``phase_index``,             1          phase and group refractive indices
+                            ``group_index``                         at the wavelength nodes
 :math:`\theta_c`            not stored                   rad        Cherenkov angle,
                                                                     :math:`\cos\theta_c = 1/(\beta n)`
 :math:`x_c`                 ``x_cone``                   1          the cone point
@@ -43,6 +47,17 @@ symbol                      code                         unit       meaning
 :math:`\rho_{\rm ref}`      ``reference_rho``            m          radius at which the time settings
                                                                     in ns are given
 :math:`\rho_{\min}`         ``min_radius``               m          the first radius of the axis
+:math:`X`                   ``axial_half_width``         1          the source is tabulated for
+                                                                    :math:`|x| \le X`
+:math:`s`                   ``axial_sinh_scale``         1          width in :math:`x` of the finely
+                                                                    resolved region at the cone point
+:math:`a`                   ``glass_advance``            ns/m       earliest arrival at the glass sphere
+                                                                    before the front, per metre of
+                                                                    :math:`\rho_{\min}`
+:math:`T_{\rm early}`       ``early_margin_ns``          ns         start of the uniform time edges before
+                                                                    the earliest front, at :math:`\rho_{\rm ref}`
+:math:`T_{\rm fine}`        ``fine_window_ns``           ns         length of the uniform time edges after
+                                                                    the latest front, at :math:`\rho_{\rm ref}`
 :math:`C_0,\ C_2`           (unit source)                photons    Cherenkov coefficients of the source
                                                         nm per m   (``lighthit.sources``); light
                                                                     :math:`C_0 + C_2/n^2`
@@ -89,11 +104,13 @@ Method
 
    The glass is reached up to :math:`n_g R/c` earlier than the centre; in
    :math:`t = \tau/\rho` this is largest at the smallest radius, so the grid
-   starts from :math:`\min_\lambda t_f - \max_\lambda n_g\,R/(c\,\rho_{\min})`.
-   The edges are uniform with the step
-   :math:`\Delta\tau/\rho_{\rm ref}` from just before that front to just
-   after the latest front :math:`\max_\lambda t_f`, then geometric in the
-   excess over the front up to :math:`\tau_{\max}/\rho_{\min}`.
+   starts from :math:`t_0 = \min_\lambda t_f - a`, with
+   :math:`a = \max_\lambda n_g\,R/(c\,\rho_{\min})`. The edges are uniform with
+   the step :math:`\Delta\tau/\rho_{\rm ref}` from
+   :math:`t_0 - T_{\rm early}/\rho_{\rm ref}` to
+   :math:`t_1 = \max_\lambda t_f + T_{\rm fine}/\rho_{\rm ref}`, then
+   geometric in the excess over :math:`t_0` up to
+   :math:`\tau_{\max}/\rho_{\min}`.
 
    The settings of the grid and of the optics are hashed into the contract
    of the atlas; rows are joined only under the same hash.
@@ -144,8 +161,9 @@ from lighthit.receiver_vertex import ReceiverVertexConfig
 class KernelNumerics:
     """Numerical settings of the kernel that integrates order 1 for the atlas.
 
-    The values are the ones the delivered atlas was built with. Their
-    convergence budget is open (README, "Open numerical choices").
+    These are chosen values. A convergence scan of each (the change of the
+    charge and of the bins when the value is doubled) has not been run, so no
+    value has a measured origin (README, "Open numerical choices").
 
     Attributes
     ----------
@@ -171,8 +189,9 @@ class KernelNumerics:
 class TrackGridSettings:
     r"""Extent and resolution of the scaled grid :math:`(x, t)`.
 
-    The values are the ones the delivered atlas was built with. Their
-    justification is open (README, "Open numerical choices").
+    These are chosen values. Their role is stated per field; a convergence
+    scan of each has not been run, so no value has a measured origin
+    (README, "Open numerical choices").
 
     Attributes
     ----------
@@ -222,7 +241,7 @@ class TrackGridSettings:
 class RowCheckSettings:
     r"""Segments compared with direct quadrature by :func:`check_geometry`.
 
-    The values are choices of the check; their justification is open
+    These are chosen values of the check; none has a measured origin
     (README, "Open numerical choices").
 
     Attributes
@@ -409,7 +428,10 @@ def front_over_rho(group_index: np.ndarray, speed_m_per_ns: float) -> np.ndarray
         t_f = \sqrt{\frac{n_g^2}{c^2} - \frac{1}{v^2}} .
 
     It is real for :math:`v > c/n_g`, a source faster than the light it
-    emits.
+    emits. In water :math:`dn/d\lambda < 0`, so
+    :math:`n_g = n - \lambda\,dn/d\lambda > n`, and the Cherenkov threshold
+    :math:`\beta n > 1` checked in ``_optical_inputs`` implies
+    :math:`\beta n_g > 1`.
 
     Parameters
     ----------
@@ -496,6 +518,25 @@ def time_over_rho_edges(fronts: np.ndarray, *, glass_advance: float, time_step_n
 
 
 @dataclass(frozen=True)
+class ScaledGrid:
+    """The scaled grid :math:`(x, t)` shared by every radius (step 1).
+
+    Attributes
+    ----------
+    x_edges : (K + 1,) array
+        Edges of :math:`x = u/\\rho` (:func:`axial_edges`).
+    time_over_rho_edges : (M + 1,) array
+        Edges of :math:`t = \\tau/\\rho`, ns/m (:func:`time_over_rho_edges`).
+    glass_advance : float
+        :math:`a`, ns/m: the earliest arrival at the glass before the front
+        at :math:`\\rho_{\\min}`.
+    """
+    x_edges: np.ndarray
+    time_over_rho_edges: np.ndarray
+    glass_advance: float
+
+
+@dataclass(frozen=True)
 class GridContract:
     """The grid and the physics of an atlas, with their hash.
 
@@ -506,16 +547,98 @@ class GridContract:
         receiver contract), ``x_edges``, ``time_over_rho_edges`` and the
         settings of the grid. It becomes the head of ``manifest.json``.
     digest : str
-        SHA256 of the settings before the optical fingerprint is added.
-        Rows are joined and reused only under the same digest.
+        SHA256 of the settings before ``optical_fingerprint`` and
+        ``causal_zero_before_tau0`` are added to ``physics``. Rows are joined
+        and reused only under the same digest. The digest is an exact hash of
+        the grid and of the physics record; the fingerprint is not part of it
+        because it is compared with a relative tolerance, not byte for byte,
+        when an atlas is read (``lighthit.muon.optics_contract.contract_matches``,
+        called by ``TrackFirstAtlas``).
     """
     settings: dict
     digest: str
 
 
+def scaled_grid(kernel: "lh.TransportKernel", *, cells: int, time_step_ns: float, min_radius: float,
+                max_time_ns: float, beta: float = 1.) -> ScaledGrid:
+    r"""The axial and time edges of the atlas and the glass advance :math:`a` (step 1).
+
+    .. math::
+        a = \frac{\max_\lambda n_g\,R}{c\,\rho_{\min}}
+
+    Parameters
+    ----------
+    kernel : lighthit.TransportKernel
+        Kernel of :func:`optical_kernel`.
+    cells : int
+        Number of source cells in :math:`x`.
+    time_step_ns : float
+        Time step near the front at :math:`\rho_{\rm ref}`, ns.
+    min_radius : float
+        :math:`\rho_{\min}`, m.
+    max_time_ns : float
+        Largest time at :math:`\rho_{\min}`, ns.
+    beta : float
+        :math:`\beta` of the cone and of the emission clock.
+
+    Returns
+    -------
+    ScaledGrid
+    """
+    medium = kernel.medium
+    speed_m_per_ns = beta * C_VACUUM_M_PER_NS
+    x_edges = axial_edges(cone_axial_point(medium.phase_index, beta), cells)
+    glass_radius_m = kernel.receiver_contract()['radius_m']
+    glass_advance = float(np.max(medium.group_index)) * glass_radius_m / (C_VACUUM_M_PER_NS * min_radius)
+    t_edges = time_over_rho_edges(front_over_rho(medium.group_index, speed_m_per_ns),
+                                  glass_advance=glass_advance, time_step_ns=time_step_ns,
+                                  min_radius=min_radius, max_time_ns=max_time_ns)
+    return ScaledGrid(x_edges=x_edges, time_over_rho_edges=t_edges, glass_advance=glass_advance)
+
+
+def contract_record(kernel: "lh.TransportKernel", grid: ScaledGrid, *, time_step_ns: float,
+                    max_time_ns: float, beta: float = 1.) -> GridContract:
+    """The manifest head of the grid and the physics, hashed (step 1).
+
+    The digest is taken before the optical fingerprint is added (see
+    :class:`GridContract`).
+
+    Parameters
+    ----------
+    kernel : lighthit.TransportKernel
+        Kernel of :func:`optical_kernel`.
+    grid : ScaledGrid
+        Result of :func:`scaled_grid`.
+    time_step_ns : float
+        Time step near the front at :math:`\\rho_{\\rm ref}`, ns.
+    max_time_ns : float
+        Largest time at :math:`\\rho_{\\min}`, ns.
+    beta : float
+        :math:`\\beta`.
+
+    Returns
+    -------
+    GridContract
+    """
+    settings = dict(
+        format_version=1,
+        physics=physics_record(kernel, beta=beta, speed_m_per_ns=beta * C_VACUUM_M_PER_NS),
+        x_edges=grid.x_edges.tolist(), time_over_rho_edges=grid.time_over_rho_edges.tolist(),
+        interpolation='linear positive normalized CDF; log row amplitude; exact cubic acceptance',
+        reference_rho_m=GRID.reference_rho_m, near_front_time_step_at_reference_ns=time_step_ns,
+        max_time_at_min_radius_ns=max_time_ns)
+    digest = hashlib.sha256(json.dumps(settings, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+    _, optical_fingerprint = track_first_optical_contract(kernel)
+    settings['physics'].update(optical_fingerprint=optical_fingerprint, causal_zero_before_tau0=True)
+    return GridContract(settings=settings, digest=digest)
+
+
 def grid_contract(kernel: "lh.TransportKernel", *, cells: int, time_step_ns: float, min_radius: float,
                   max_time_ns: float, beta: float = 1.) -> GridContract:
     r"""The scaled grid of the atlas and the record of its physics (step 1).
+
+    The grid is :func:`scaled_grid`, the record with its hash is
+    :func:`contract_record`.
 
     Parameters
     ----------
@@ -536,25 +659,9 @@ def grid_contract(kernel: "lh.TransportKernel", *, cells: int, time_step_ns: flo
     -------
     GridContract
     """
-    medium = kernel.medium
-    speed_m_per_ns = beta * C_VACUUM_M_PER_NS
-    # axial edges around the cone point
-    x = axial_edges(cone_axial_point(medium.phase_index, beta), cells)
-    # time edges from the front at the glass
-    glass_radius_m = kernel.receiver_contract()['radius_m']
-    glass_advance = float(np.max(medium.group_index)) * glass_radius_m / (C_VACUUM_M_PER_NS * min_radius)
-    t = time_over_rho_edges(front_over_rho(medium.group_index, speed_m_per_ns), glass_advance=glass_advance,
-                            time_step_ns=time_step_ns, min_radius=min_radius, max_time_ns=max_time_ns)
-    settings = dict(
-        format_version=1, physics=physics_record(kernel, beta=beta, speed_m_per_ns=speed_m_per_ns),
-        x_edges=x.tolist(), time_over_rho_edges=t.tolist(),
-        interpolation='linear positive normalized CDF; log row amplitude; exact cubic acceptance',
-        reference_rho_m=GRID.reference_rho_m, near_front_time_step_at_reference_ns=time_step_ns,
-        max_time_at_min_radius_ns=max_time_ns)
-    digest = hashlib.sha256(json.dumps(settings, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
-    _, optical_fingerprint = track_first_optical_contract(kernel)
-    settings['physics'].update(optical_fingerprint=optical_fingerprint, causal_zero_before_tau0=True)
-    return GridContract(settings=settings, digest=digest)
+    grid = scaled_grid(kernel, cells=cells, time_step_ns=time_step_ns, min_radius=min_radius,
+                       max_time_ns=max_time_ns, beta=beta)
+    return contract_record(kernel, grid, time_step_ns=time_step_ns, max_time_ns=max_time_ns, beta=beta)
 
 
 def physics_record(kernel: "lh.TransportKernel", *, beta: float, speed_m_per_ns: float) -> dict:
@@ -636,8 +743,9 @@ class BuiltRow:
     metadata: dict
 
 
-def build_row(kernel: "lh.TransportKernel", radius: float, x: np.ndarray, t: np.ndarray, physics: dict,
-              progress: Callable[[int, int], None] | None = None, workers: int = 1) -> BuiltRow:
+def build_row(kernel: "lh.TransportKernel", *, radius: float, x: np.ndarray, t: np.ndarray, beta: float,
+              speed_m_per_ns: float, progress: Callable[[int, int], None] | None = None,
+              workers: int = 1) -> BuiltRow:
     r"""Order 1 at one impact radius for the ten looks, as monomial coefficients (step 2).
 
     The scaled edges become :math:`u_k = \rho x_k` and
@@ -653,8 +761,10 @@ def build_row(kernel: "lh.TransportKernel", radius: float, x: np.ndarray, t: np.
         Edges of :math:`x = u/\rho`.
     t : (M + 1,) array
         Edges of :math:`t = \tau/\rho`, ns/m.
-    physics : dict
-        ``physics`` of the contract: ``beta`` and ``speed_m_per_ns``.
+    beta : float
+        :math:`\beta`.
+    speed_m_per_ns : float
+        :math:`v = \beta c`, m/ns.
     progress : callable, optional
         Receives the completed and the total number of source cells.
     workers : int
@@ -666,14 +776,14 @@ def build_row(kernel: "lh.TransportKernel", radius: float, x: np.ndarray, t: np.
     """
     basis = orientation_nodes()
     rows = track_first_primitive.build_track_first_rows(
-        kernel, rho_m=radius, orientations=basis.looks, beta=physics['beta'],
-        speed_m_per_ns=physics['speed_m_per_ns'], u_edges_m=radius * x, tau_edges_ns=radius * t,
+        kernel, rho_m=radius, orientations=basis.looks, beta=beta,
+        speed_m_per_ns=speed_m_per_ns, u_edges_m=radius * x, tau_edges_ns=radius * t,
         progress=progress, workers=workers)
     return BuiltRow(coefficients=monomial_coefficients(rows, basis), metadata=rows[0].metadata)
 
 
 def row_query(row: dict, radius: float, x: np.ndarray, t: np.ndarray, powers: np.ndarray,
-              look: np.ndarray, lo: float, hi: float, edges: np.ndarray, *,
+              look: np.ndarray, u_1_m: float, u_2_m: float, tau_edges_ns: np.ndarray, *,
               radial_time_origin_ns: float = 0.) -> AtlasQuery:
     r"""Order 1 of the source :math:`[u_1, u_2]` read from one row, before the atlas is complete.
 
@@ -696,9 +806,9 @@ def row_query(row: dict, radius: float, x: np.ndarray, t: np.ndarray, powers: np
         Monomial powers of ``orientation_nodes``.
     look : (3,) array
         Unit look of the OM in the frame of the track.
-    lo, hi : float
+    u_1_m, u_2_m : float
         :math:`u_1 \le u_2`, m.
-    edges : (M' + 1,) array
+    tau_edges_ns : (M' + 1,) array
         Time bin edges in :math:`\tau`, ns.
     radial_time_origin_ns : float
         :math:`T_0` of ``TrackFirstAtlas.query``, ns.
@@ -712,7 +822,7 @@ def row_query(row: dict, radius: float, x: np.ndarray, t: np.ndarray, powers: np
         radii_m=np.array([radius, radius * (1 + 1e-9)]), x_edges=x,
         time_over_rho_edges=t, powers=powers, metadata={'causal_zero_before_tau0': True},
         **{key: [value, value] for key, value in row.items()})
-    return TrackFirstAtlas.query(view, radius, look, lo, hi, edges,
+    return TrackFirstAtlas.query(view, radius, look, u_1_m, u_2_m, tau_edges_ns,
                                  radial_time_origin_ns=radial_time_origin_ns)
 
 
@@ -761,7 +871,7 @@ def check_geometry(kernel: "lh.TransportKernel", query: Callable, radius: float,
     kernel : lighthit.TransportKernel
         Kernel of :func:`optical_kernel`.
     query : callable
-        ``query(radius, look, u_low_m, u_high_m, edges_ns)`` returning the
+        ``query(radius, look, u_1_m, u_2_m, tau_edges_ns)`` returning the
         charge and the bins of the atlas.
     radius : float
         :math:`\rho`, m.
@@ -902,25 +1012,41 @@ def read_radius_checkpoint(directory: Path, *, radius: float, radii: np.ndarray,
     return ParallelRow(source=source, record=record, checks=checks)
 
 
+def place_verified_row(source: Path, target: Path, sha256: str) -> None:
+    """Make ``target`` the row file ``source`` with the SHA256 ``sha256``, in one rename.
+
+    A ``target`` already there must have the same SHA256 and is left alone.
+    Otherwise ``source`` is linked (or copied) under a temporary name, verified
+    again and renamed onto ``target``.
+
+    Raises
+    ------
+    FileExistsError
+        If a different file is at ``target``.
+    ValueError
+        If the placed copy does not have ``sha256``.
+    """
+    if target.exists():
+        if sha256_of_file(target) != sha256:
+            raise FileExistsError(f'a different row already exists at {target.name}')
+        return
+    temporary = target.with_suffix('.join.tmp')
+    if temporary.exists():
+        temporary.unlink()
+    link_or_copy(source, temporary)
+    if sha256_of_file(temporary) != sha256:
+        temporary.unlink()
+        raise ValueError('placed row checksum differs')
+    os.replace(temporary, target)
+
+
 def join_row(built: ParallelRow, output: Path) -> None:
     """Place a verified child row into the atlas directory in one rename.
 
     A row already there must have the same SHA256. Otherwise the row is
     linked (or copied) under a temporary name, verified again and renamed.
     """
-    record = built.record
-    target = output / record['file']
-    if target.exists():
-        if sha256_of_file(target) != record['sha256']:
-            raise FileExistsError('different parallel row already exists')
-        return
-    temporary = target.with_suffix('.join.tmp')
-    if temporary.exists():
-        temporary.unlink()
-    link_or_copy(built.source, temporary)
-    if sha256_of_file(temporary) != record['sha256']:
-        raise ValueError('joined parallel row checksum differs')
-    os.replace(temporary, target)
+    place_verified_row(built.source, output / built.record['file'], built.record['sha256'])
 
 
 def save_rows(manifest: dict, records: dict, manifest_path: Path) -> None:
@@ -1014,7 +1140,7 @@ def main(argv: list[str] | None = None) -> None:
 
     # 3. Assemble stationary prefixes and check the interpolation.
     if len(build.records) == len(inputs.radii):
-        build.finish()
+        build.write_charges()
         build.validate_midpoints()
     build.report()
 
@@ -1217,12 +1343,7 @@ class _AtlasBuild:
             source = directory / record['file']
             if sha256_of_file(source) != record['sha256']:
                 raise ValueError('reused row checksum mismatch')
-            target = self.args.output / record['file']
-            if target.exists():
-                if sha256_of_file(target) != record['sha256']:
-                    raise FileExistsError('different row already exists at reuse target')
-            else:
-                link_or_copy(source, target)
+            place_verified_row(source, self.args.output / record['file'], record['sha256'])
             self.records[radius] = {**record, 'reused_from': str(directory)}
             if str(radius) in old.get('row_checks', {}):
                 self.manifest['row_checks'][str(radius)] = old['row_checks'][str(radius)]
@@ -1250,9 +1371,9 @@ class _AtlasBuild:
 
     def _check_row(self, row: dict, radius: float) -> list:
         """Row checks of one radius against direct quadrature (:func:`check_geometry`)."""
-        def query(rho, look, lo, hi, edges):
-            return row_query(row, rho, self.grid.x, self.grid.t, self.grid.powers,
-                             look=look, lo=lo, hi=hi, edges=edges)
+        def query(rho, look, u_1_m, u_2_m, tau_edges_ns):
+            return row_query(row=row, radius=rho, x=self.grid.x, t=self.grid.t, powers=self.grid.powers,
+                             look=look, u_1_m=u_1_m, u_2_m=u_2_m, tau_edges_ns=tau_edges_ns)
         return check_geometry(self.kernel, query, radius, self.x_cone, beta=self.args.beta)
 
     def _verify_present_row(self, radius: float) -> None:
@@ -1265,7 +1386,7 @@ class _AtlasBuild:
                 row = {key: data[key].copy() for key in data.files}
             self.manifest['row_checks'][str(radius)] = self._check_row(row, radius)
             atomic_json(self.manifest_path, self.manifest)
-        report_line(json.dumps(dict(reused_radius_m=radius)))
+        report_line(json.dumps(dict(verified_radius_m=radius)))
 
     def _build_one_row(self, radius: float) -> None:
         """Integrate one radius, write its file and its manifest record."""
@@ -1277,8 +1398,10 @@ class _AtlasBuild:
                     rho_m=radius, source_cells_completed=completed, source_cells_total=total,
                     elapsed_seconds=perf_counter() - start)))
 
-        built = build_row(self.kernel, radius, self.grid.x, self.grid.t, self.grid.settings['physics'],
-                          progress=progress, workers=self.args.workers)
+        physics = self.grid.settings['physics']
+        built = build_row(self.kernel, radius=radius, x=self.grid.x, t=self.grid.t, beta=physics['beta'],
+                          speed_m_per_ns=physics['speed_m_per_ns'], progress=progress,
+                          workers=self.args.workers)
         row = built.coefficients
         filename = f'rho-{radius:010.6f}.npz'
         path = self.args.output / filename
@@ -1295,7 +1418,7 @@ class _AtlasBuild:
         report_line(json.dumps(dict(radius_completed=record,
                                     checks=self.manifest['row_checks'].get(str(radius)))))
 
-    def finish(self) -> None:
+    def write_charges(self) -> None:
         """Collect the charge prefixes of all radii into ``charges.npz`` (step 3).
 
         The charges of every radius are small and are read together by the
