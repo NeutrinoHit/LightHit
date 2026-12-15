@@ -25,9 +25,13 @@ As in :mod:`lighthit.muon.track_first_atlas`, and:
 =========================  ===================================  ==========
 symbol                     name in the code                     unit
 =========================  ===================================  ==========
-:math:`c_0,\ c_2`          ``coefficient0``, ``coefficient2``:  1/m, 1/m
-                           yield per length of the piece
+:math:`c_0,\ c_2`          ``coefficient0``, ``coefficient2``:  1, 1
+                           yield coefficients of the whole
+                           piece, yield
                            :math:`\propto c_0 + c_2/n^2`
+:math:`c_0'`               ``coefficient0_per_m``,              1/m
+                           :math:`c_0' = c_0/L`: the same
+                           per length of the piece
 :math:`z,\ L`              ``z_m``, ``length_m``: projection    m
                            of the OM on the piece, its length
 :math:`\rho`               ``rho_m``: distance of the OM        m
@@ -87,6 +91,16 @@ Method
    rejected pieces whole, are returned as intervals for the direct integral
    (:func:`leftover_intervals`).
 
+   The substeps, with the labels of the comments in
+   :func:`supported_time_part`:
+
+   * 3a. frame of every piece at the OM (:func:`piece_frame`);
+   * 3b. pieces the anchors can answer (:func:`usable_pieces`);
+   * 3c. look in the piece frame and time shift
+     (:func:`orientation_in_piece_frame`, :func:`anchor_time_shift`);
+   * 3d. the answer of the anchors (:meth:`FirstTimeBetaAtlas.query_many`);
+   * 3e. what is left for the direct integral (:func:`leftover_intervals`).
+
 The builder (``experiments/validate_receiver_time_beta.py``) checks
 :math:`\beta` between the anchors against direct order-1 integrals: for the
 data bundle the largest scaled charge or bin error is 0.726 % against 1 %
@@ -99,7 +113,7 @@ import hashlib
 import json
 from pathlib import Path
 from dataclasses import dataclass
-from typing import NamedTuple
+from typing import TYPE_CHECKING, NamedTuple
 
 import numpy as np
 
@@ -107,8 +121,12 @@ from ..constants import C_VACUUM_M_PER_NS
 from .primary_polyline import BETA_CONSISTENCY_RTOL
 from .track_first_atlas import TrackFirstAtlasStore
 
-__all__ = ["SCHEMA", "CLOCK_ULPS", "RESIDUAL_CLOCK_NS", "PHYSICAL_RTOL", "AnchorBracket", "TimeBetaQuery", "TimePart",
-           "FirstTimeBetaAtlas", "radial_time_origin", "supported_time_part"]
+if TYPE_CHECKING:
+    from ..sources import SpectralLightElements
+    from ..transport import TransportKernel
+
+__all__ = ["SCHEMA", "CLOCK_ULPS", "RESIDUAL_CLOCK_NS", "PHYSICAL_RTOL", "AnchorBracket", "AnchorQuery", "TimeBetaQuery",
+           "LeftoverIntervals", "TimePart", "FirstTimeBetaAtlas", "radial_time_origin", "supported_time_part"]
 
 #: Schema of ``first-time-beta.json``.
 SCHEMA = 'lighthit/first-time-beta/1'
@@ -122,18 +140,25 @@ CLOCK_ULPS = 1
 
 #: Largest time error at the ends of a piece from its clock (step 3), ns.
 #: Chosen, not derived or measured: 1 ps is 1e-3 of the narrowest bin, 1 ns
-#: (``docs/muon-ge2.md``, "Numbers to measure"); a time shift :math:`\delta t`
-#: moves at most :math:`\delta t/\Delta t_\text{bin}` of a bin's content to its
-#: neighbour.
+#: (``docs/muon-ge2.md``, "Numbers to measure"). A time shift
+#: :math:`\delta t` moves at most :math:`\delta t/\Delta t_\text{bin}` of the
+#: content of a bin to its neighbour, so with 1 ps and 1 ns bins at most
+#: 0.1 % of the content of a bin, against the 1 % error budget of the
+#: validation quoted above.
 RESIDUAL_CLOCK_NS = 1e-3
 
-#: Relative tolerance of :math:`-c_2\beta^2 = c_0` (step 3). The step check
-#: of ``primary_polyline`` allows four epsilons (``BETA_CONSISTENCY_RTOL``).
-#: A fitted chord uses sqrt(-c0/c2), whose division and square root cost
-#: at most 1.5 epsilons after squaring, within the same allowance including
-#: the check. Cutting once for the base atlas and once for the beta mode
-#: scales both coefficients by a common rounded fraction. Each cut adds
-#: two independent multiplication errors of half an epsilon each.
+#: Relative tolerance of :math:`-c_2\beta^2 = c_0` (step 3), in units of
+#: :math:`\epsilon` (machine epsilon of float64):
+#: :math:`\text{PHYSICAL\_RTOL} = 4\epsilon + 2\epsilon`.
+#:
+#: * :math:`4\epsilon` is ``BETA_CONSISTENCY_RTOL``, the tolerance of the step
+#:   check of ``primary_polyline``. It already covers the :math:`\beta` of a
+#:   fitted piece, :math:`\beta = \sqrt{-c_0/c_2}`: the division and the square
+#:   root cost at most :math:`1.5\epsilon` after squaring.
+#: * :math:`2\epsilon` is two cuts of a piece, once for the base atlas and
+#:   once for the beta mode. A cut scales :math:`c_0` and :math:`c_2` by a
+#:   common rounded fraction, that is two multiplications of at most
+#:   :math:`\epsilon/2` each: :math:`2 \times 2 \times \epsilon/2 = 2\epsilon`.
 PHYSICAL_RTOL = BETA_CONSISTENCY_RTOL + 2 * np.finfo(float).eps
 
 
@@ -151,13 +176,29 @@ class AnchorBracket(NamedTuple):
     weight: float | np.ndarray
 
 
+class AnchorQuery(NamedTuple):
+    """Charge and time bins of one piece (:meth:`FirstTimeBetaAtlas.query`).
+
+    Attributes
+    ----------
+    charge_pe : float
+        Expected photoelectrons of the piece.
+    bins_pe : (T,) array
+        Expected photoelectrons in each time bin.
+    """
+    charge_pe: float
+    bins_pe: np.ndarray
+
+
 class TimeBetaQuery(NamedTuple):
     """Charge and bins of N pieces, and which the anchors answered.
 
     Attributes
     ----------
     charge_pe : (N,) array
+        Expected photoelectrons of each piece.
     bins_pe : (N, T) array
+        Expected photoelectrons of each piece in each time bin.
     ok : (N,) bool array
         Zero charge and bins where False.
     """
@@ -166,8 +207,26 @@ class TimeBetaQuery(NamedTuple):
     ok: np.ndarray
 
 
+class LeftoverIntervals(NamedTuple):
+    """Intervals along the pieces that the anchors did not answer (step 3).
+
+    Attributes
+    ----------
+    piece : (M,) int array
+        Index of the piece in the source.
+    low_m, high_m : (M,) arrays
+        Interval along the piece, from its start, m.
+    """
+    piece: np.ndarray
+    low_m: np.ndarray
+    high_m: np.ndarray
+
+
 class TimePart(NamedTuple):
     """The part of a source the anchors answer at one OM (step 3).
+
+    A named tuple, not a dataclass: the callers unpack it as
+    ``charge, bins, leftover, cached``.
 
     Attributes
     ----------
@@ -175,20 +234,20 @@ class TimePart(NamedTuple):
         Its charge.
     bins_pe : (T,) array
         Its bins.
-    leftovers : tuple of three arrays
+    leftovers : LeftoverIntervals
         (piece, low, high) of the intervals left for the direct integral,
         for :func:`lighthit.muon.universal_primary.split_source`.
     cached : int
-        Pieces answered.
+        Number of pieces the anchors answered.
     """
     charge_pe: float
     bins_pe: np.ndarray
-    leftovers: tuple
+    leftovers: LeftoverIntervals
     cached: int
 
 
-def radial_time_origin(store) -> float:
-    r""":math:`T_0`, the glass radius over the fastest light speed of the rule, or 0 without a glass contract (step 2).
+def radial_time_origin(store: TrackFirstAtlasStore) -> float:
+    r""":math:`T_0 = R/v_\text{max}`: the glass radius over the largest light speed of the wavelength nodes; 0 without a glass contract (step 2).
 
     Parameters
     ----------
@@ -203,15 +262,95 @@ def radial_time_origin(store) -> float:
 
     Example
     -------
+    :math:`R = 0.2159` m, speeds 0.2 and 0.22 m/ns: :math:`T_0 = 0.2159/0.22`
+    :math:`= 0.981364` ns.
+
     >>> from types import SimpleNamespace
     >>> store = SimpleNamespace(metadata=dict(receiver_contract=dict(radius_m=0.2159),
     ...                                       spectral_tables=dict(speed=[0.2, 0.22])))
     >>> round(radial_time_origin(store), 6)
     0.981364
+    >>> radial_time_origin(SimpleNamespace(metadata={}))
+    0.0
     """
     metadata = getattr(store, 'metadata', {})
     boundary = metadata.get('receiver_contract')
     return 0. if boundary is None else boundary['radius_m'] / max(metadata['spectral_tables']['speed'])
+
+
+def check_anchor_manifest(manifest: dict) -> np.ndarray:
+    """Check the schema, the validation flag and the order of the anchors of ``first-time-beta.json``.
+
+    Parameters
+    ----------
+    manifest : dict
+        ``first-time-beta.json``, with ``schema``, ``validation_passed`` and
+        ``nodes`` (``beta``).
+
+    Returns
+    -------
+    (K,) array
+        The anchors :math:`\\beta`, increasing.
+
+    Example
+    -------
+    >>> check_anchor_manifest(dict(schema=SCHEMA, validation_passed=True, nodes=[dict(beta=0.999), dict(beta=1.0)]))
+    array([0.999, 1.   ])
+    >>> check_anchor_manifest(dict(schema='other'))
+    Traceback (most recent call last):
+    ValueError: unsupported schema 'other', expected 'lighthit/first-time-beta/1'
+    """
+    schema = manifest.get('schema')
+    if schema != SCHEMA:
+        raise ValueError(f'unsupported schema {schema!r}, expected {SCHEMA!r}')
+    if not manifest.get('validation_passed'):
+        raise ValueError('beta-time interpolation requires validation_passed in the manifest')
+    beta = np.array([node['beta'] for node in manifest['nodes']], float)
+    check_ordered_anchors(beta)
+    return beta
+
+
+def check_ordered_anchors(beta: np.ndarray) -> None:
+    """At least two anchors, strictly increasing.
+
+    Example
+    -------
+    >>> check_ordered_anchors(np.array([0.999, 1.0]))
+    >>> check_ordered_anchors(np.array([1.0, 0.999]))
+    Traceback (most recent call last):
+    ValueError: ordered beta anchors required, got [1.0, 0.999]
+    """
+    if len(beta) < 2 or np.any(np.diff(beta) <= 0):
+        raise ValueError(f'ordered beta anchors required, got {beta.tolist()}')
+
+
+def open_anchor(root: Path, node: dict) -> TrackFirstAtlasStore:
+    r"""Open the atlas of one anchor and check its SHA-256, its :math:`\beta` and its clock (step 1).
+
+    Parameters
+    ----------
+    root : Path
+        Directory of the anchor atlas.
+    node : dict
+        Entry of ``nodes``: ``beta``, ``manifest_sha256``.
+
+    Returns
+    -------
+    TrackFirstAtlasStore
+        The atlas, whose emission speed is :math:`\beta c` within
+        :data:`CLOCK_ULPS` ulp.
+    """
+    digest = hashlib.sha256((root / 'manifest.json').read_bytes()).hexdigest()
+    if digest != node['manifest_sha256']:
+        raise ValueError(f'anchor {root}: manifest SHA-256 {digest}, expected {node["manifest_sha256"]}')
+    store = TrackFirstAtlasStore(root)
+    if store.metadata['beta'] != node['beta']:
+        raise ValueError(f'anchor {root}: beta {store.metadata["beta"]}, expected {node["beta"]}')
+    expected_speed = node['beta'] * C_VACUUM_M_PER_NS
+    stored_speed = store.metadata['speed_m_per_ns']
+    if not np.isclose(stored_speed, expected_speed, rtol=CLOCK_ULPS * np.finfo(float).eps, atol=0):
+        raise ValueError(f'anchor {root}: speed {stored_speed} m/ns, expected beta c = {expected_speed} m/ns')
+    return store
 
 
 class FirstTimeBetaAtlas:
@@ -242,26 +381,9 @@ class FirstTimeBetaAtlas:
         path = Path(path)
         self.manifest = json.loads(path.read_text())
         self.path = path
-        if self.manifest.get('schema') != SCHEMA:
-            raise ValueError('unsupported beta-time atlas')
-        if not self.manifest.get('validation_passed'):
-            raise ValueError('beta-time interpolation requires validation')
-        nodes = self.manifest['nodes']
-        beta = np.array([n['beta'] for n in nodes], float)
-        if len(nodes) < 2 or np.any(np.diff(beta) <= 0):
-            raise ValueError('ordered beta anchors required')
-        stores = []
-        for node in nodes:
-            root = (path.parent / node['directory']).resolve()
-            if hashlib.sha256((root / 'manifest.json').read_bytes()).hexdigest() != node['manifest_sha256']:
-                raise ValueError('beta-time anchor changed')
-            store = TrackFirstAtlasStore(root)
-            if store.metadata['beta'] != node['beta']:
-                raise ValueError('beta-time anchor parameter differs')
-            if not np.isclose(store.metadata['speed_m_per_ns'], node['beta'] * C_VACUUM_M_PER_NS,
-                              rtol=CLOCK_ULPS * np.finfo(float).eps, atol=0):
-                raise ValueError('beta-time anchor has another emission clock')
-            stores.append(store)
+        beta = check_anchor_manifest(self.manifest)
+        stores = [open_anchor((path.parent / node['directory']).resolve(), node)
+                  for node in self.manifest['nodes']]
         self._set_anchors(beta, stores)
 
     @classmethod
@@ -294,15 +416,16 @@ class FirstTimeBetaAtlas:
 
     def _set_anchors(self, beta: np.ndarray, stores: list) -> None:
         """Keep the anchors; their radius nodes must agree."""
-        if len(beta) < 2 or np.any(np.diff(beta) <= 0) or len(stores) != len(beta):
-            raise ValueError('ordered beta anchors required')
+        check_ordered_anchors(beta)
+        if len(stores) != len(beta):
+            raise ValueError(f'{len(stores)} atlases for {len(beta)} beta anchors')
         self.beta = beta
         self.stores = stores
         self.radii_m = stores[0].radii_m
         if any(not np.array_equal(s.radii_m, self.radii_m) for s in stores):
             raise ValueError('beta-time radial axes differ')
 
-    def validate_kernel(self, kernel) -> None:
+    def validate_kernel(self, kernel: TransportKernel) -> None:
         """The optics check of every anchor.
 
         Parameters
@@ -320,14 +443,19 @@ class FirstTimeBetaAtlas:
         s_high = 1 / self.beta[k + 1]**2 - 1
         return AnchorBracket(below=k, weight=(s - s_low) / (s_high - s_low))
 
-    def supports(self, rho: float, beta: float, lo: float, hi: float) -> bool:
+    def supports(self, rho_m: float, beta: float, u_low_m: float, u_high_m: float) -> bool:
         r"""True when :math:`\beta`, :math:`\rho` and the piece lie inside every anchor (step 2).
+
+        The limits are inclusive: :math:`\beta_0 \le \beta \le \beta_{K-1}`,
+        :math:`\rho` between the first and the last radius node,
+        :math:`x_0\rho \le u_1 < u_2 \le x_K\rho` for every anchor; an empty
+        range :math:`u_1 \ge u_2` is not supported.
 
         Parameters
         ----------
-        rho, beta : float
+        rho_m, beta : float
             :math:`\rho` (m) and :math:`\beta`.
-        lo, hi : float
+        u_low_m, u_high_m : float
             :math:`u_1 < u_2`, m.
 
         Returns
@@ -338,35 +466,39 @@ class FirstTimeBetaAtlas:
         -------
         >>> from lighthit.muon.track_first_atlas import example_atlas
         >>> atlas = FirstTimeBetaAtlas.from_stores(np.array([0.999, 1.0]), [example_atlas(), example_atlas()])
-        >>> atlas.supports(rho=3.0, beta=0.9995, lo=-1.0, hi=2.0), atlas.supports(rho=3.0, beta=0.99, lo=-1.0, hi=2.0)
-        (True, False)
+        >>> atlas.supports(rho_m=3.0, beta=0.9995, u_low_m=-1.0, u_high_m=2.0)
+        True
+        >>> atlas.supports(rho_m=3.0, beta=0.99, u_low_m=-1.0, u_high_m=2.0)
+        False
         """
-        return bool(self.beta[0] <= beta <= self.beta[-1] and self.radii_m[0] <= rho <= self.radii_m[-1]
-                    and lo < hi and all(lo >= s.x_edges[0] * rho and hi <= s.x_edges[-1] * rho for s in self.stores))
+        return bool(self.beta[0] <= beta <= self.beta[-1] and self.radii_m[0] <= rho_m <= self.radii_m[-1]
+                    and u_low_m < u_high_m
+                    and all(u_low_m >= s.x_edges[0] * rho_m and u_high_m <= s.x_edges[-1] * rho_m
+                            for s in self.stores))
 
-    def query(self, rho: float, orientation: np.ndarray, lo: float, hi: float, edges: np.ndarray, beta: float, *,
-              coefficient0_per_m: float = 1.) -> tuple:
+    def query(self, rho_m: float, orientation: np.ndarray, u_low_m: float, u_high_m: float,
+              tau_edges_ns: np.ndarray, beta: float, *, coefficient0_per_m: float = 1.) -> AnchorQuery:
         r"""Charge and bins of one piece (step 2); the reference of :meth:`query_many`.
 
         Parameters
         ----------
-        rho : float
-            :math:`\rho`, m.
+        rho_m : float
+            :math:`\rho`, distance of the OM from the piece axis, m.
         orientation : (3,) array
-            Unit look.
-        lo, hi : float
+            Unit look in the frame (radial, axis :math:`\times` radial, axis).
+        u_low_m, u_high_m : float
             :math:`u_1 < u_2`, m.
-        edges : (T + 1,) array
+        tau_edges_ns : (T + 1,) array
             Time edges, ns.
         beta : float
             :math:`\beta` between the anchors.
         coefficient0_per_m : float
-            :math:`c_0'`.
+            :math:`c_0' = c_0/L`, 1/m.
 
         Returns
         -------
-        tuple
-            (charge, bins) as the anchor's ``query``.
+        AnchorQuery
+            ``(charge_pe, bins_pe)`` as the ``query`` of an anchor.
 
         Example
         -------
@@ -379,39 +511,44 @@ class FirstTimeBetaAtlas:
         >>> atlas = FirstTimeBetaAtlas.from_stores(np.array([0.999, 1.0]), [slow, fast])
         >>> beta = 1 / np.sqrt(1 + (1 / 0.999**2 - 1) / 2)
         >>> look, edges = np.array([0.0, 0.0, 1.0]), np.array([0.0, 1.0])
-        >>> charge, _ = atlas.query(rho=3.0, orientation=look, lo=-1.0, hi=2.0, edges=edges, beta=beta)
+        >>> charge, _ = atlas.query(rho_m=3.0, orientation=look, u_low_m=-1.0, u_high_m=2.0, tau_edges_ns=edges,
+        ...                         beta=beta)
         >>> one, _ = fast.query(rho_m=3.0, orientation=look, u_low_m=-1.0, u_high_m=2.0, tau_edges_ns=edges)
         >>> round(float(charge / one), 12)
         1.5
         """
-        if not self.supports(rho, beta, lo, hi):
-            raise ValueError('piece outside beta-time atlas')
+        if not self.supports(rho_m, beta, u_low_m, u_high_m):
+            raise ValueError(f'piece outside the beta-time atlas: rho {rho_m} m, beta {beta}, '
+                             f'u in [{u_low_m}, {u_high_m}] m')
         k, w = self._bracket(beta)
         k = int(k)
 
-        def node(store):
+        def anchor_answer(store) -> AnchorQuery:
             """The anchor's query with its T_0."""
             options = dict(coefficient0_per_m=coefficient0_per_m)
             if getattr(store, 'metadata', {}).get('receiver_contract') is not None:
                 options['radial_time_origin_ns'] = radial_time_origin(store)
-            return store.query(rho_m=rho, orientation=orientation, u_low_m=lo, u_high_m=hi, tau_edges_ns=edges,
-                               **options)
+            charge_pe, bins_pe = store.query(rho_m=rho_m, orientation=orientation, u_low_m=u_low_m,
+                                             u_high_m=u_high_m, tau_edges_ns=tau_edges_ns, **options)
+            return AnchorQuery(charge_pe=charge_pe, bins_pe=bins_pe)
 
         if w == 0:
-            return node(self.stores[k])
+            return anchor_answer(self.stores[k])
         if w == 1:
-            return node(self.stores[k + 1])
-        q0, b0 = node(self.stores[k])
-        q1, b1 = node(self.stores[k + 1])
-        return (1 - w) * q0 + w * q1, (1 - w) * b0 + w * b1
+            return anchor_answer(self.stores[k + 1])
+        low = anchor_answer(self.stores[k])
+        high = anchor_answer(self.stores[k + 1])
+        return AnchorQuery(charge_pe=(1 - w) * low.charge_pe + w * high.charge_pe,
+                           bins_pe=(1 - w) * low.bins_pe + w * high.bins_pe)
 
-    def supports_many(self, rho: np.ndarray, beta: np.ndarray, lo: np.ndarray, hi: np.ndarray) -> np.ndarray:
+    def supports_many(self, rho_m: np.ndarray, beta: np.ndarray, u_low_m: np.ndarray,
+                      u_high_m: np.ndarray) -> np.ndarray:
         """:meth:`supports` of N pieces.
 
         Parameters
         ----------
-        rho, beta, lo, hi : arrays
-            As in :meth:`supports`.
+        rho_m, beta, u_low_m, u_high_m : arrays
+            As in :meth:`supports`; broadcast against each other.
 
         Returns
         -------
@@ -421,28 +558,39 @@ class FirstTimeBetaAtlas:
         -------
         >>> from lighthit.muon.track_first_atlas import example_atlas
         >>> atlas = FirstTimeBetaAtlas.from_stores(np.array([0.999, 1.0]), [example_atlas(), example_atlas()])
-        >>> atlas.supports_many(rho=np.array([3.0, 3.0]), beta=np.array([0.9995, 0.99]), lo=-1.0, hi=2.0).tolist()
+        >>> atlas.supports_many(rho_m=np.array([3.0, 3.0]), beta=np.array([0.9995, 0.99]),
+        ...                     u_low_m=-1.0, u_high_m=2.0).tolist()
         [True, False]
         """
-        rho, beta, lo, hi = np.broadcast_arrays(*(np.asarray(v, float) for v in (rho, beta, lo, hi)))
-        good = ((self.beta[0] <= beta) & (beta <= self.beta[-1]) & (self.radii_m[0] <= rho)
-                & (rho <= self.radii_m[-1]) & (lo < hi))
+        rho_m, beta, u_low_m, u_high_m = np.broadcast_arrays(
+            *(np.asarray(v, float) for v in (rho_m, beta, u_low_m, u_high_m)))
+        good = ((self.beta[0] <= beta) & (beta <= self.beta[-1]) & (self.radii_m[0] <= rho_m)
+                & (rho_m <= self.radii_m[-1]) & (u_low_m < u_high_m))
         for store in self.stores:
-            good &= (lo >= store.x_edges[0] * rho) & (hi <= store.x_edges[-1] * rho)
+            good &= (u_low_m >= store.x_edges[0] * rho_m) & (u_high_m <= store.x_edges[-1] * rho_m)
         return good
 
-    def query_many(self, rho: np.ndarray, orientation: np.ndarray, lo: np.ndarray, hi: np.ndarray,
-                   edges: np.ndarray, shift: np.ndarray, beta: np.ndarray, *,
+    def query_many(self, rho_m: np.ndarray, orientation: np.ndarray, u_low_m: np.ndarray, u_high_m: np.ndarray,
+                   tau_edges_ns: np.ndarray, shift_ns: np.ndarray, beta: np.ndarray, *,
                    coefficient0_per_m: float | np.ndarray = 1.) -> TimeBetaQuery:
-        r""":meth:`query` of N pieces in the time bins ``edges - shift`` (step 2).
+        r""":meth:`query` of N pieces in the time bins ``tau_edges_ns - shift_ns`` (step 2).
 
         Parameters
         ----------
-        rho : (N,) array
+        rho_m : (N,) array
+            :math:`\rho`, distance of each OM from the piece axis, m.
         orientation : (N, 3) array
-        lo, hi, shift, beta : (N,) arrays or floats
-        edges : (T + 1,) array
+            Unit look in the frame (radial, axis :math:`\times` radial, axis).
+        u_low_m, u_high_m : (N,) arrays or floats
+            :math:`u_1 < u_2`, m.
+        tau_edges_ns : (T + 1,) array
+            Time edges, ns.
+        shift_ns : (N,) array or float
+            Time shift of the anchors, ns; subtracted from ``tau_edges_ns``.
+        beta : (N,) array or float
+            :math:`\beta` between the anchors.
         coefficient0_per_m : float or (N,) array
+            :math:`c_0' = c_0/L`, 1/m.
 
         Returns
         -------
@@ -452,37 +600,39 @@ class FirstTimeBetaAtlas:
         -------
         >>> from lighthit.muon.track_first_atlas import example_atlas
         >>> atlas = FirstTimeBetaAtlas.from_stores(np.array([0.999, 1.0]), [example_atlas(), example_atlas()])
-        >>> result = atlas.query_many(rho=np.array([3.0]), orientation=np.array([[0.0, 0.0, 1.0]]), lo=-1.0, hi=2.0,
-        ...                           edges=np.array([0.0, 1.0]), shift=0.0, beta=0.9995)
+        >>> result = atlas.query_many(rho_m=np.array([3.0]), orientation=np.array([[0.0, 0.0, 1.0]]),
+        ...                           u_low_m=-1.0, u_high_m=2.0, tau_edges_ns=np.array([0.0, 1.0]), shift_ns=0.0,
+        ...                           beta=0.9995)
         >>> result.ok.tolist()
         [True]
         """
-        rho = np.asarray(rho, float)
-        count = len(rho)
+        rho_m = np.asarray(rho_m, float)
+        count = len(rho_m)
         beta = np.broadcast_to(np.asarray(beta, float), (count,))
-        lo = np.broadcast_to(np.asarray(lo, float), (count,))
-        hi = np.broadcast_to(np.asarray(hi, float), (count,))
-        ok = self.supports_many(rho, beta, lo, hi)
+        u_low_m = np.broadcast_to(np.asarray(u_low_m, float), (count,))
+        u_high_m = np.broadcast_to(np.asarray(u_high_m, float), (count,))
+        shift_ns = np.broadcast_to(np.asarray(shift_ns, float), (count,))
+        coefficient0_per_m = np.broadcast_to(np.asarray(coefficient0_per_m, float), (count,))
+        ok = self.supports_many(rho_m, beta, u_low_m, u_high_m)
         k, w = self._bracket(beta)
-        q = np.zeros(count)
-        bins = np.zeros((count, len(edges) - 1))
+        charge_pe = np.zeros(count)
+        bins_pe = np.zeros((count, len(tau_edges_ns) - 1))
         for anchor, store in enumerate(self.stores):
             weight = np.where(k == anchor, 1 - w, 0.) + np.where(k + 1 == anchor, w, 0.)
             rows = np.flatnonzero(ok & (weight != 0))
             if not len(rows):
                 continue
-            density = np.broadcast_to(np.asarray(coefficient0_per_m, float), (count,))[rows]
             value, profile, good = store.query_many(
-                rho_m=rho[rows], orientation=np.asarray(orientation, float)[rows], u_low_m=lo[rows], u_high_m=hi[rows],
-                edges_ns=edges, shift_ns=np.broadcast_to(np.asarray(shift, float), (count,))[rows],
-                coefficient0_per_m=density, radial_time_origin_ns=radial_time_origin(store))
+                rho_m=rho_m[rows], orientation=np.asarray(orientation, float)[rows], u_low_m=u_low_m[rows],
+                u_high_m=u_high_m[rows], edges_ns=tau_edges_ns, shift_ns=shift_ns[rows],
+                coefficient0_per_m=coefficient0_per_m[rows], radial_time_origin_ns=radial_time_origin(store))
             # weight 1 at w = 0 or 1: one anchor exactly, as in query
-            q[rows] += weight[rows] * value
-            bins[rows] += weight[rows, None] * profile
+            charge_pe[rows] += weight[rows] * value
+            bins_pe[rows] += weight[rows, None] * profile
             ok[rows] &= good
-        q[~ok] = 0
-        bins[~ok] = 0
-        return TimeBetaQuery(charge_pe=q, bins_pe=bins, ok=ok)
+        charge_pe[~ok] = 0
+        bins_pe[~ok] = 0
+        return TimeBetaQuery(charge_pe=charge_pe, bins_pe=bins_pe, ok=ok)
 
 
 @dataclass(frozen=True)
@@ -510,22 +660,7 @@ class PieceFrame:
     u_high_m: np.ndarray
 
 
-class LeftoverIntervals(NamedTuple):
-    """Intervals along the pieces that the anchors did not answer (step 3).
-
-    Attributes
-    ----------
-    piece : (M,) int array
-        Index of the piece in the source.
-    low_m, high_m : (M,) arrays
-        Interval along the piece, from its start, m.
-    """
-    piece: np.ndarray
-    low_m: np.ndarray
-    high_m: np.ndarray
-
-
-def piece_frame(part, position: np.ndarray, atlas: FirstTimeBetaAtlas) -> PieceFrame:
+def piece_frame(part: SpectralLightElements, position: np.ndarray, atlas: FirstTimeBetaAtlas) -> PieceFrame:
     r"""The frame of each piece of ``part`` at the OM and the range of :math:`u` the anchors cover (step 3).
 
     With the piece start :math:`\mathbf{s}`, the unit axis :math:`\mathbf{a}`
@@ -581,7 +716,21 @@ def piece_frame(part, position: np.ndarray, atlas: FirstTimeBetaAtlas) -> PieceF
                       u_high_m=np.minimum(z_m, x_high * rho_m))
 
 
-def piece_clocks(part) -> tuple[np.ndarray, np.ndarray]:
+class PieceClocks(NamedTuple):
+    r"""The clock of the pieces and the clock of the anchors (step 3).
+
+    Attributes
+    ----------
+    kappa_ns_per_m : (N,) array
+        :math:`\kappa = (t_\text{end} - t_\text{start})/L` of each piece, ns/m.
+    kappa_beta_ns_per_m : (N,) array
+        :math:`\kappa_\beta = 1/(\beta c)` of each piece, ns/m.
+    """
+    kappa_ns_per_m: np.ndarray
+    kappa_beta_ns_per_m: np.ndarray
+
+
+def piece_clocks(part: SpectralLightElements) -> PieceClocks:
     r"""The clock :math:`\kappa` of each piece and the clock :math:`\kappa_\beta = 1/(\beta c)` of the anchors (step 3).
 
     .. math::
@@ -595,8 +744,8 @@ def piece_clocks(part) -> tuple[np.ndarray, np.ndarray]:
 
     Returns
     -------
-    kappa_ns_per_m, kappa_beta_ns_per_m : (N,) arrays
-        Both in ns/m.
+    PieceClocks
+        ``kappa_ns_per_m`` and ``kappa_beta_ns_per_m``, (N,) arrays, ns/m.
 
     Example
     -------
@@ -607,16 +756,16 @@ def piece_clocks(part) -> tuple[np.ndarray, np.ndarray]:
     >>> beta, length = 0.9, 3.0
     >>> piece = SimpleNamespace(start_ns=np.array([5.0]), end_ns=np.array([5.0 + length / (beta * C_VACUUM_M_PER_NS)]),
     ...                         length_m=np.array([length]), beta=np.array([beta]))
-    >>> kappa, kappa_beta = piece_clocks(piece)
-    >>> bool(np.isclose(kappa[0], kappa_beta[0], rtol=1e-12))
+    >>> clocks = piece_clocks(piece)
+    >>> bool(np.isclose(clocks.kappa_ns_per_m[0], clocks.kappa_beta_ns_per_m[0], rtol=1e-12))
     True
     """
     kappa_ns_per_m = (part.end_ns - part.start_ns) / part.length_m
     kappa_beta_ns_per_m = 1 / (part.beta * C_VACUUM_M_PER_NS)
-    return kappa_ns_per_m, kappa_beta_ns_per_m
+    return PieceClocks(kappa_ns_per_m=kappa_ns_per_m, kappa_beta_ns_per_m=kappa_beta_ns_per_m)
 
 
-def usable_pieces(part, frame: PieceFrame, atlas: FirstTimeBetaAtlas) -> np.ndarray:
+def usable_pieces(part: SpectralLightElements, frame: PieceFrame, atlas: FirstTimeBetaAtlas) -> np.ndarray:
     r"""Which pieces the anchors can answer (step 3).
 
     A piece is taken when :math:`\rho > 0`, it is physical
@@ -664,12 +813,12 @@ def usable_pieces(part, frame: PieceFrame, atlas: FirstTimeBetaAtlas) -> np.ndar
     physical = np.isclose(-part.coefficient2 * beta**2, part.coefficient0, rtol=PHYSICAL_RTOL, atol=0)
     clock_error_ns = (abs(kappa_beta_ns_per_m - kappa_ns_per_m) * (frame.u_high_m - frame.u_low_m) / 2)
     usable = (frame.rho_m > 0) & physical & (clock_error_ns <= RESIDUAL_CLOCK_NS)
-    usable[usable] = atlas.supports_many(rho=frame.rho_m[usable], beta=beta[usable],
-                                         lo=frame.u_low_m[usable], hi=frame.u_high_m[usable])
+    usable[usable] = atlas.supports_many(rho_m=frame.rho_m[usable], beta=beta[usable],
+                                         u_low_m=frame.u_low_m[usable], u_high_m=frame.u_high_m[usable])
     return usable
 
 
-def anchor_time_shift(part, frame: PieceFrame, origin: float, index: np.ndarray) -> np.ndarray:
+def anchor_time_shift(part: SpectralLightElements, frame: PieceFrame, origin: float, index: np.ndarray) -> np.ndarray:
     r"""Time shift :math:`t_c + (\kappa_\beta - \kappa)(u_1 + u_2)/2` of the selected pieces (step 3).
 
     :math:`t_c = t_\text{start} + \kappa z - t_\text{origin}` is the time of
@@ -713,7 +862,7 @@ def anchor_time_shift(part, frame: PieceFrame, origin: float, index: np.ndarray)
         frame.u_low_m[index] + frame.u_high_m[index]) / 2
 
 
-def orientation_in_piece_frame(part, frame: PieceFrame, index: np.ndarray, normal: np.ndarray) -> np.ndarray:
+def orientation_in_piece_frame(part: SpectralLightElements, frame: PieceFrame, index: np.ndarray, normal: np.ndarray) -> np.ndarray:
     r"""The look of the OM in the frame (radial, axis :math:`\times` radial, axis) of each selected piece (step 3).
 
     .. math::
@@ -757,7 +906,7 @@ def orientation_in_piece_frame(part, frame: PieceFrame, index: np.ndarray, norma
     return np.column_stack((e_x @ normal, e_y @ normal, axis @ normal))
 
 
-def leftover_intervals(length_m: np.ndarray, frame: PieceFrame, cached: np.ndarray) -> LeftoverIntervals:
+def leftover_intervals(length_m: np.ndarray, frame: PieceFrame, answered: np.ndarray) -> LeftoverIntervals:
     r"""The intervals along the pieces that the anchors did not answer, for the direct integral (step 3).
 
     A piece the anchors did not answer is left whole, :math:`[0, L]`. An
@@ -774,7 +923,7 @@ def leftover_intervals(length_m: np.ndarray, frame: PieceFrame, cached: np.ndarr
         :math:`L` of every piece, m.
     frame : PieceFrame
         From :func:`piece_frame`.
-    cached : (M,) int array
+    answered : (M,) int array
         Indices of the pieces the anchors answered.
 
     Returns
@@ -793,42 +942,47 @@ def leftover_intervals(length_m: np.ndarray, frame: PieceFrame, cached: np.ndarr
     >>> left.piece.tolist(), left.low_m.tolist(), left.high_m.tolist()
     ([0, 1, 1], [0.0, 0.0, 3.0], [4.0, 1.0, 4.0])
     """
-    start_m = frame.z_m[cached] - frame.u_high_m[cached]
-    end_m = frame.z_m[cached] - frame.u_low_m[cached]
-    cached_length_m = length_m[cached]
+    start_m = frame.z_m[answered] - frame.u_high_m[answered]
+    end_m = frame.z_m[answered] - frame.u_low_m[answered]
+    answered_length_m = length_m[answered]
     whole = np.ones(len(length_m), bool)
-    whole[cached] = False
+    whole[answered] = False
     has_before = start_m > 0
-    has_after = end_m < cached_length_m
-    piece = np.concatenate((np.flatnonzero(whole), cached[has_before], cached[has_after]))
+    has_after = end_m < answered_length_m
+    piece = np.concatenate((np.flatnonzero(whole), answered[has_before], answered[has_after]))
     low_m = np.concatenate((np.zeros(whole.sum()), np.zeros(has_before.sum()), end_m[has_after]))
-    high_m = np.concatenate((length_m[whole], start_m[has_before], cached_length_m[has_after]))
+    high_m = np.concatenate((length_m[whole], start_m[has_before], answered_length_m[has_after]))
     # sort by piece, then the part before the answered range, then the part after it
     position_in_piece = np.repeat([0, 0, 1], [whole.sum(), has_before.sum(), has_after.sum()])
     order = np.lexsort((position_in_piece, piece))
     return LeftoverIntervals(piece=piece[order], low_m=low_m[order], high_m=high_m[order])
 
 
-def supported_time_part(kernel, part, position: np.ndarray, normal: np.ndarray, origin: float, edges: np.ndarray,
+def supported_time_part(kernel: TransportKernel | None, part: SpectralLightElements, position: np.ndarray,
+                        normal: np.ndarray, origin: float, edges: np.ndarray,
                         atlas: FirstTimeBetaAtlas) -> TimePart:
     r"""Order-1 charge and bins of the pieces of ``part`` the anchors answer at one OM, and the rest (step 3).
 
-    The steps, each a function of this module: the frame of every piece at the
-    OM (:func:`piece_frame`); the pieces the anchors can answer
-    (:func:`usable_pieces`); their look in the frame
+    The substeps, each a function of this module and labelled as in the
+    comments of the code: 3a the frame of every piece at the OM
+    (:func:`piece_frame`); 3b the pieces the anchors can answer
+    (:func:`usable_pieces`); 3c their look in the frame
     (:func:`orientation_in_piece_frame`) and time shift
-    (:func:`anchor_time_shift`); the anchors' answer
-    (:meth:`FirstTimeBetaAtlas.query_many`); what is left for the direct
+    (:func:`anchor_time_shift`); 3d the answer of the anchors
+    (:meth:`FirstTimeBetaAtlas.query_many`); 3e what is left for the direct
     integral (:func:`leftover_intervals`).
 
     Parameters
     ----------
-    kernel : lighthit.transport.TransportKernel
-        Not used; the signature of the route.
+    kernel : lighthit.transport.TransportKernel or None
+        Not used; it is in the signature because the route of
+        :mod:`lighthit.muon.universal_primary` passes its direct kernel.
     part : lighthit.sources.SpectralLightElements
         Straight pieces.
-    position, normal : (3,) arrays
-        Centre of the OM (m) and its look.
+    position : (3,) array
+        Centre of the OM, m.
+    normal : (3,) array
+        Unit look of the OM.
     origin : float
         Time origin of the OM, ns.
     edges : (T + 1,) array
@@ -838,6 +992,8 @@ def supported_time_part(kernel, part, position: np.ndarray, normal: np.ndarray, 
     Returns
     -------
     TimePart
+        ``charge_pe``, ``bins_pe``, ``leftovers`` and ``cached`` (the number
+        of pieces the anchors answered).
 
     Example
     -------
@@ -850,27 +1006,29 @@ def supported_time_part(kernel, part, position: np.ndarray, normal: np.ndarray, 
     >>> piece = SpectralLightElements(start_m=np.zeros((1, 3)), direction=np.array([[0.0, 0.0, 1.0]]),
     ...                               length_m=np.array([length]), coefficient0=np.array([length]),
     ...                               coefficient2=np.array([-length / beta**2]), beta=np.array([beta]),
-    ...                               start_ns=np.array([0.0]), end_ns=np.array([length / (beta * 0.299792458)]),
+    ...                               start_ns=np.array([0.0]),
+    ...                               end_ns=np.array([length / (beta * C_VACUUM_M_PER_NS)]),
     ...                               row_index=np.arange(1), uid=np.zeros(1, int))
     >>> part = supported_time_part(None, piece, position=np.array([3.0, 0.0, 2.0]), normal=np.array([0.0, 0.0, 1.0]),
     ...                            origin=0.0, edges=np.array([7.0, 10.0]), atlas=atlas)
-    >>> part.cached, len(part.leftovers[0])
+    >>> part.cached, len(part.leftovers.piece)
     (1, 0)
     """
-    # 1. frame of every piece at the OM
+    # 3a. frame of every piece at the OM
     frame = piece_frame(part, position, atlas)
-    # 2. pieces the anchors can answer
+    # 3b. pieces the anchors can answer
     usable_index = np.flatnonzero(usable_pieces(part, frame, atlas))
-    # 3. their look in the piece frame and the time shift of the anchors
+    # 3c. their look in the piece frame and the time shift of the anchors
     orientation = orientation_in_piece_frame(part, frame, usable_index, normal)
     shift_ns = anchor_time_shift(part, frame, origin, usable_index)
-    # 4. the anchors' answer
-    charge_pe, bins_pe, ok = atlas.query_many(
-        rho=frame.rho_m[usable_index], orientation=orientation, lo=frame.u_low_m[usable_index],
-        hi=frame.u_high_m[usable_index], edges=edges, shift=shift_ns, beta=part.beta[usable_index],
+    # 3d. the answer of the anchors
+    answer = atlas.query_many(
+        rho_m=frame.rho_m[usable_index], orientation=orientation, u_low_m=frame.u_low_m[usable_index],
+        u_high_m=frame.u_high_m[usable_index], tau_edges_ns=edges, shift_ns=shift_ns,
+        beta=part.beta[usable_index],
         coefficient0_per_m=part.coefficient0[usable_index] / part.length_m[usable_index])
-    # 5. what the anchors did not answer goes to the direct integral
-    cached_index = usable_index[ok]
-    leftovers = leftover_intervals(part.length_m, frame, cached_index)
-    return TimePart(charge_pe=float(charge_pe[ok].sum()), bins_pe=bins_pe[ok].sum(0), leftovers=tuple(leftovers),
-                    cached=int(ok.sum()))
+    # 3e. what the anchors did not answer goes to the direct integral
+    answered_index = usable_index[answer.ok]
+    leftovers = leftover_intervals(part.length_m, frame, answered_index)
+    return TimePart(charge_pe=float(answer.charge_pe[answer.ok].sum()), bins_pe=answer.bins_pe[answer.ok].sum(0),
+                    leftovers=leftovers, cached=int(answer.ok.sum()))
