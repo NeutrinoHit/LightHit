@@ -196,7 +196,7 @@ def test_laser_config_reads_the_settings_from_laser_data(tmp_path):
 def test_a_missing_glass_table_is_refused(flash, tmp_path):
     glass = lh.TransportKernel(spectral_medium(), small_detector(),
                                replace(small_config(tmp_path, **GLASS), cache_policy="require"))
-    with pytest.raises(FileNotFoundError, match="directional cache is missing"):
+    with pytest.raises(FileNotFoundError, match="directional table .* is missing"):
         glass.transport(flash)
 
 
