@@ -1,10 +1,20 @@
 """The hybrid route of spectral cones (lighthit.spectral_hybrid): the pieces around its two passes."""
+from dataclasses import replace
+from types import SimpleNamespace
+
 import numpy as np
 import pytest
 
+from lighthit.axial_source import AxisFrame
+from lighthit.ge2_kernel_store import example_ge2_kernel
+from lighthit.hybrid_orders import source_pieces
+from lighthit.shower_basis import ShowerBasis
+from lighthit.spectral_bands import BandApplication, FusionCounts
 from lighthit.spectral_hybrid import (ORDER_GE2, SELECTION_SLACK_M, PieceKey, PointSetKey, Stopwatch,
                                       emitting_elements, full_point_selection, pair_screen_bin_bound,
-                                      pair_tolerance_pe, run_is_closed, threshold_is_ambiguous)
+                                      pair_tolerance_pe, point_photons, run_is_closed,
+                                      spectrum_with_charge, threshold_is_ambiguous,
+                                      zero_frequency_pass)
 from lighthit.sources import CherenkovTrack
 
 
@@ -87,3 +97,46 @@ def test_the_stopwatch_adds_up_its_blocks():
     with clock:
         pass
     assert 0. <= first <= clock.seconds
+
+
+def test_the_spectrum_with_charge_is_a_copy_whose_zero_frequency_row_is_the_charge():
+    spectrum = np.ones((3, 2), complex)
+    charge = np.array([[0., 0., 0.5], [0., 0., 0.25]])
+    with_charge = spectrum_with_charge(spectrum, charge)
+    np.testing.assert_array_equal(with_charge[0].real, [0.5, 0.25])
+    np.testing.assert_array_equal(with_charge[1:], spectrum[1:])
+    np.testing.assert_array_equal(spectrum, 1.)
+
+
+def test_the_photons_of_a_point_come_from_its_strongest_channel():
+    channels = np.zeros((2, 3, 1), complex)
+    channels[0, 1, 0] = -3j
+    channels[1, 0, 0] = 1.
+    photons = point_photons(SimpleNamespace(channels=channels), weight_nm=2.)
+    np.testing.assert_allclose(photons, np.sqrt(4 * np.pi) * np.array([6., 2.]), rtol=1e-14)
+
+
+def test_the_charge_of_the_zero_frequency_pass_scales_with_the_area_of_the_om():
+    kernel = example_ge2_kernel()
+    oms = kernel.detector
+    bundle = kernel.ge2_kernel_store().bundle(kernel, [0, 1, 2])
+    steps = replace(CherenkovTrack([0., 0., 0.], [0., 0., 1.], 2.).to_elements(step_m=0.5),
+                    cone_model="spectral")
+    basis = ShowerBasis(radial_high_m=20.)
+    pieces = source_pieces(steps, basis, azimuthal_degree=0)
+    frames = [AxisFrame.of(piece.elements.field(0, phase_index=1.35)) for piece in pieces]
+    setup = BandApplication(
+        bundle=bundle, zero_bundle=bundle, omega_per_ns=kernel.config.omega_per_ns,
+        receivers_m=oms.positions_m, look_directions=-oms.orientations,
+        alpha=kernel.acceptance()["alpha"], area_m2=np.full(1, 0.15),
+        weight_nm=kernel.wavelength.weight_nm, efficiency=np.full(2, 0.25),
+        radial_window_m=(2., 20.), tolerance_pe=0., pieces=len(pieces))
+
+    def charge(area_m2):
+        zero = zero_frequency_pass(
+            kernel, pieces, frames=frames, references=[None], basis=basis,
+            setup=replace(setup, area_m2=np.full(1, area_m2)), counts=FusionCounts(),
+            representation="basis", near_points="raise")
+        return zero.charge_pe[0]
+
+    assert charge(0.30) == pytest.approx(2. * charge(0.15), rel=1e-12)
