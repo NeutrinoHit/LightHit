@@ -1,12 +1,6 @@
 #!/usr/bin/env python3
 r"""Build a portable first-entry shower/muon cache from one serialized model.
 
-Run once before event calculations. The default recipe retains the production
-full spectral quadrature and reduced wavelength fold, physical beta-time anchors, and the
-separately checked positive wavelength rule. No charged event enters building.
-Use --plan to list the dependencies. Repeat the same command to
-resume. Existing centre-reference bundles are never changed.
-
 Why
 ---
 Prepare the complete optical input of the first-entry event routes. The
@@ -71,6 +65,16 @@ The stages are assembled in the order listed in the table builders README
 (``tools/tables/README.md``). The read-only check (:func:`check`) verifies
 the declared file inventory.
 See the table builders README for reference-machine timings.
+
+Usage
+-----
+Run once before event calculations. The tables use the full spectral
+quadrature, a three-band wavelength fold for order :math:`\ge 2`, two
+:math:`\beta` anchors of the time atlases (:math:`\beta = 1` and
+``TIME_BETA_ANCHOR``) and the positive wavelength rule of
+``build_response_cubature``. No event input is read. ``--plan`` lists the
+stages; repeating the same command resumes an interrupted build; a
+published bundle is never changed.
 """
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -95,27 +99,36 @@ import lighthit.muon
 import lighthit.receiver_prompt
 import lighthit.shower
 from _atomic import report_line
+from build_track_first_atlas import GRID as TRACK_GRID
 from lighthit import load_model
 from lighthit.band_fold import BandFold
+from lighthit.bgvd import BGVDModel
 from lighthit.receiver import SphereSurface
 
 REPOSITORY = Path(__file__).resolve().parents[2]
 RECIPE = 'lighthit/first-entry-bundle/1'
 
-#: Impact radii of the rows of the primary atlases, m.
-# Resolve the finite-glass radial curvature between the first two far-field rows.
-PRIMARY_RADII = [3,4,5,8,12,15,18,21.5,25,30,35,42.5,50,60,70,85,100,150,220,300]
+#: Impact radii of the rows of the primary atlases, m. The rows resolve the
+#: finite-glass radial curvature between the first two far-field rows.
+PRIMARY_RADII = [3, 4, 5, 8, 12, 15, 18, 21.5, 25, 30, 35, 42.5, 50, 60, 70, 85, 100, 150, 220, 300]
 #: Impact radii of the rows of the two time atlases, m, their number of
 #: axial cells, and the radii between the rows at which the interpolation
-#: in beta is checked, m.
-TIME_RADII = [3,4,5,5.75,6.5,8,9,10,11,12,13.5,15,18,21.5,25,27.5,30,35,42.5,50,52.5,55,57.5,60,70,85,100,150,220,300]
+#: in beta is checked, m (``--radii`` of ``validate_receiver_time_beta.py``).
+#: The time atlas has more rows than the primary one near 6, 9-14, 27 and
+#: 55 m; why these radii were chosen is open.
+TIME_RADII = [3, 4, 5, 5.75, 6.5, 8, 9, 10, 11, 12, 13.5, 15, 18, 21.5, 25, 27.5, 30, 35, 42.5, 50,
+              52.5, 55, 57.5, 60, 70, 85, 100, 150, 220, 300]
 TIME_CELLS = 192
-TIME_CHECK_RADII = [3.5,6.,10.,12.75,13.5,14.25,26.25,27.5,28.75,51.25,53.75,55.,56.25,58.75,80.,180.]
+TIME_CHECK_RADII = [3.5, 6., 10., 12.75, 13.5, 14.25, 26.25, 27.5, 28.75, 51.25, 53.75, 55., 56.25,
+                    58.75, 80., 180.]
 
-# The numbers below are the recipe of the bundle. Unless a source is named
-# their justification is open (README, "Open numerical choices").
+# The numbers below are the recipe of the bundle. Each comment names the
+# quantity the number controls. No convergence study of them has been
+# recorded: their justification is open (README, "Open numerical choices").
 
-#: Lower anchor of the time atlases; the upper one is beta = 1.
+#: Lower anchor of the time atlases; the upper one is beta = 1. The time
+#: dependence on beta between the anchors is interpolated and checked at
+#: ``TIME_CHECK_RADII`` (``validate_receiver_time_beta.py``).
 TIME_BETA_ANCHOR = .999
 
 #: Radial grids (:func:`_grids`): largest step of ln r, the first node above
@@ -127,13 +140,22 @@ GRID_NEAR_END_M = 3.
 GEOMETRY_MAX_M = 1000.
 
 #: The primary geometry reaches the farthest point of the primary Q1 atlas:
-#: a row at rho with |u/rho| <= 8.5 (``build_track_first_atlas.
-#: TrackGridSettings.axial_half_width``) ends at rho hypot(1, 8.5). The
-#: extension from ``GEOMETRY_MAX_M`` has this many geometric intervals.
-PRIMARY_AXIAL_HALF_WIDTH = 8.5
+#: a row at rho with |u/rho| <= a (the axial half-width a of
+#: ``build_track_first_atlas``) ends at rho hypot(1, a). The extension from
+#: ``GEOMETRY_MAX_M`` has this many geometric intervals.
+PRIMARY_AXIAL_HALF_WIDTH = TRACK_GRID.axial_half_width
 PRIMARY_EXTENSION_INTERVALS = 20
 
-#: Indices of the wavelength bands that are the nodes of the reduced fold.
+#: Axial cells of the primary Q1 atlas (``TIME_CELLS`` for the time atlases).
+PRIMARY_CELLS = 96
+
+#: Degree of the angular acceptance the recipe supports: the ten moments of
+#: the preview and of the atlases represent a cubic acceptance exactly.
+ACCEPTANCE_DEGREE = 3
+
+#: Indices of the wavelength bands that are the nodes of the reduced fold
+#: (of the ``BANK_BANDS`` bands of the model; the wavelengths belong to the
+#: model).
 FOLD_BANDS = (10, 16, 21)
 
 #: Path and radial nodes of every ``receiver_surface.py`` stage, and the
@@ -149,7 +171,7 @@ BANK_DEGREE = 32
 POINT_BANK_DEGREE = 128
 
 #: Monte Carlo proposal of the preview: photons, seed, bins in rho and z,
-#: and extent, m.
+#: and extent, m. Any fixed seed serves; it makes the build reproducible.
 PREVIEW_COUNT = 6000000
 PREVIEW_SEED = 81
 PREVIEW_RHO_BINS = 96
@@ -231,7 +253,9 @@ def _is_runtime_file(path: Path, parts: tuple) -> bool:
 
 
 def inventory(root: str | Path, paths: list) -> dict:
-    """Hash named products; per-row construction checkpoints are not runtime data.
+    """Size and SHA256 of every runtime file of the given products.
+
+    Per-row construction checkpoints are not runtime data and are left out.
 
     Parameters
     ----------
@@ -304,9 +328,9 @@ def verify_inventory(root: str | Path, record: dict, *, quick: bool = False) -> 
 
 @contextmanager
 def build_lock(directory: str | Path) -> Iterator[None]:
-    """A process lock is released automatically after interruption or failure.
+    """Hold an exclusive lock on the output while a build runs.
 
-    An exclusive ``flock`` on ``builder.lock`` in ``directory``; a second
+    The lock is released automatically after interruption or failure. An exclusive ``flock`` on ``builder.lock`` in ``directory``; a second
     builder of the same output is refused with ``RuntimeError``.
     """
     path = Path(directory) / 'builder.lock'
@@ -596,8 +620,8 @@ class _Recipe:
     ----------
     source_model : Path
         The model given on the command line.
-    model : lighthit model
-        It, loaded.
+    model : lighthit.bgvd.BGVDModel
+        The model loaded from ``source_model``: water, OM acceptance and glass.
     glass_radius_m : float
         :math:`R`.
     jobs : int
@@ -609,7 +633,7 @@ class _Recipe:
         The copy of the model in the bundle.
     """
     source_model: Path
-    model: object
+    model: BGVDModel
     glass_radius_m: float
     jobs: int
     root: Path
@@ -622,6 +646,11 @@ class _Recipe:
     scripts = REPOSITORY / 'tools/tables'
     experiments = REPOSITORY / 'experiments'
 
+    @property
+    def point_route(self) -> Path:
+        """Directory of the stationary point-reference route, packed from the point bank."""
+        return self.work / 'point-route'
+
     @staticmethod
     def command(script: Path, *args: object) -> list:
         """A command line of this interpreter: the script and its arguments as strings."""
@@ -633,7 +662,7 @@ class _Recipe:
                             '--output', output, '--jobs', self.jobs, '--path-nodes', PATH_NODES,
                             '--radial-nodes', RADIAL_NODES, *args, '--force', '--discard-blocks')
 
-    def track(self, output: Path, beta: float, axis: list, *args: object, cells: int = 96,
+    def track(self, output: Path, beta: float, axis: list, *args: object, cells: int,
               row_storage: str = 'compressed') -> list:
         """A ``build_track_first_atlas.py`` command: rows at the radii ``axis``, each checked."""
         return self.command(
@@ -650,13 +679,29 @@ class _Recipe:
             '--fold-template', self.work / 'fold-template.json', *args)
 
 
-def _check_model(model: str | Path) -> tuple:
-    """Load the model and check what the recipe assumes; returns the model and :math:`R` in m.
+@dataclass(frozen=True)
+class CheckedModel:
+    """A loaded model that satisfies the assumptions of the recipe.
 
-    * The glass is a sphere of one radius for all OMs, below
-      ``GRID_NEAR_END_M``, where the near radial grid ends.
-    * The angular acceptance has degree 3: the ten moments of the preview
-      and of the atlases represent a cubic acceptance exactly.
+    Attributes
+    ----------
+    model : lighthit.bgvd.BGVDModel
+        The loaded model.
+    glass_radius_m : float
+        :math:`R`, the common radius of the glass spheres, m.
+    """
+    model: BGVDModel
+    glass_radius_m: float
+
+
+def _check_model(model: str | Path) -> CheckedModel:
+    """Load the model and check what the recipe assumes.
+
+    * The glass is a sphere of one radius :math:`R` for all OMs, with
+      :math:`0 < R <` ``GRID_NEAR_END_M``, where the near radial grid ends.
+    * The angular acceptance has degree ``ACCEPTANCE_DEGREE``: the ten
+      moments of the preview and of the atlases represent a cubic
+      acceptance exactly.
     """
     loaded = load_model(model)
     surface = loaded.detector.receiver_surface
@@ -665,10 +710,39 @@ def _check_model(model: str | Path) -> tuple:
     radii = surface.radii(len(loaded.detector))
     radius = float(radii[0])
     if not np.allclose(radii, radius, rtol=1e-12, atol=0) or not 0 < radius < GRID_NEAR_END_M:
-        raise ValueError('one common positive glass radius below 3 m required')
-    if loaded.kernel().acceptance()['degree'] != 3:
+        raise ValueError(f'one common positive glass radius below {GRID_NEAR_END_M:g} m required')
+    if loaded.kernel().acceptance()['degree'] != ACCEPTANCE_DEGREE:
         raise ValueError('this fast recipe requires cubic OM acceptance')
-    return loaded, radius
+    return CheckedModel(model=loaded, glass_radius_m=radius)
+
+
+def _copy_model(recipe: _Recipe) -> None:
+    """Copy the model into the bundle, unless it is already there."""
+    recipe.model_out.parent.mkdir(parents=True, exist_ok=True)
+    if Path(recipe.source_model).resolve() != recipe.model_out:
+        shutil.copyfile(recipe.source_model, recipe.model_out)
+
+
+def _write_radial_grids(recipe: _Recipe) -> None:
+    r"""Write ``radii.npy`` and ``primary-radii.npy``.
+
+    The primary grid is the ordinary grid extended geometrically from
+    ``GEOMETRY_MAX_M`` to :math:`\rho_{\max}\sqrt{1 + a^2}`, the farthest
+    point of the primary Q1 atlas, :math:`a` being ``PRIMARY_AXIAL_HALF_WIDTH``.
+    Every ordinary node is kept.
+    """
+    ordinary = _grids(recipe.glass_radius_m, GEOMETRY_MAX_M)
+    np.save(recipe.work / 'radii.npy', ordinary, allow_pickle=False)
+    largest_rho_m = float(PRIMARY_RADII[-1])
+    maximum = float(np.hypot(largest_rho_m, largest_rho_m * PRIMARY_AXIAL_HALF_WIDTH))
+    extension = np.geomspace(GEOMETRY_MAX_M, maximum, PRIMARY_EXTENSION_INTERVALS + 1)[1:]
+    np.save(recipe.work / 'primary-radii.npy', np.r_[ordinary, extension], allow_pickle=False)
+
+
+def _write_fold_template(recipe: _Recipe) -> None:
+    """Write ``fold-template.json``: the reduced wavelength fold of the model."""
+    fold = BandFold.of(recipe.model.kernel(), bands=FOLD_BANDS)
+    atomic_json(recipe.work / 'fold-template.json', dict(band_fold=fold.metadata()))
 
 
 def _input_stage(recipe: _Recipe) -> Stage:
@@ -676,21 +750,10 @@ def _input_stage(recipe: _Recipe) -> Stage:
     work = recipe.work
 
     def bootstrap() -> None:
-        recipe.model_out.parent.mkdir(parents=True, exist_ok=True)
-        work.mkdir(exist_ok=True)
-        if Path(recipe.source_model).resolve() != recipe.model_out:
-            shutil.copyfile(recipe.source_model, recipe.model_out)
-        ordinary = _grids(recipe.glass_radius_m, GEOMETRY_MAX_M)
-        np.save(work / 'radii.npy', ordinary, allow_pickle=False)
-        largest_rho_m = float(PRIMARY_RADII[-1])
-        maximum = float(np.hypot(largest_rho_m, largest_rho_m * PRIMARY_AXIAL_HALF_WIDTH))
-        # Retain every ordinary geometry node; twenty additional intervals
-        # cover the primary atlas's existing |u/rho| <= 8.5 support.
-        extension = np.geomspace(GEOMETRY_MAX_M, maximum, PRIMARY_EXTENSION_INTERVALS + 1)[1:]
-        primary = np.r_[_grids(recipe.glass_radius_m, GEOMETRY_MAX_M), extension]
-        np.save(work / 'primary-radii.npy', primary, allow_pickle=False)
-        fold = BandFold.of(recipe.model.kernel(), bands=FOLD_BANDS)
-        atomic_json(work / 'fold-template.json', dict(band_fold=fold.metadata()))
+        work.mkdir(parents=True, exist_ok=True)
+        _copy_model(recipe)
+        _write_radial_grids(recipe)
+        _write_fold_template(recipe)
 
     products = (recipe.model_out, work / 'radii.npy', work / 'primary-radii.npy', work / 'fold-template.json')
     return Stage('inputs', products, action=bootstrap)
@@ -718,7 +781,7 @@ def _first_entry_stages(recipe: _Recipe) -> list:
 def _transport_stages(recipe: _Recipe) -> list:
     """Directional banks and their packs: the route bank and the stationary point reference (step 3)."""
     work, tables = recipe.work, recipe.tables
-    bank, point_bank, point_route = work / 'bank', work / 'point-bank', work / 'point-route'
+    bank, point_bank, point_route = work / 'bank', work / 'point-bank', recipe.point_route
     return [
         Stage('rte-bank', (bank,), [recipe.receiver('bank', bank)],
               validate=lambda: _finish_bank(bank, BANK_DEGREE),
@@ -739,7 +802,7 @@ def _transport_stages(recipe: _Recipe) -> list:
 
 def _preview_stages(recipe: _Recipe) -> list:
     """The Monte Carlo proposal and the surface-preview moments on its grid (step 4)."""
-    muon, work, scripts = recipe.muon, recipe.work, recipe.scripts
+    muon, scripts = recipe.muon, recipe.scripts
     return [
         Stage('preview-proposal', (muon / 'preview-proposal.npz',), [
             recipe.command(scripts / 'build_positive_fluence.py', '--model', recipe.model_out,
@@ -748,7 +811,7 @@ def _preview_stages(recipe: _Recipe) -> list:
                            '--extent-m', PREVIEW_EXTENT_M, '--resume')]),
         Stage('surface-preview', (muon / 'surface-preview',), [
             recipe.command(scripts / 'build_surface_preview.py', '--model', recipe.model_out,
-                           '--pack', work / 'point-route/ge2-pack', '--cache', work / 'point-route/rte-cache',
+                           '--pack', recipe.point_route / 'ge2-pack', '--cache', recipe.point_route / 'rte-cache',
                            '--first-entry-tables', recipe.first, '--template', muon / 'preview-proposal.npz',
                            '--output', muon / 'surface-preview', '--workers', recipe.jobs,
                            '--phi-panel', PREVIEW_PHI_PANEL, '--spatial-order', PREVIEW_SPATIAL_ORDER)]),
@@ -760,7 +823,7 @@ def _primary_stages(recipe: _Recipe) -> list:
     muon, work, tables, first = recipe.muon, recipe.work, recipe.tables, recipe.first
     scripts, experiments, model_out = recipe.scripts, recipe.experiments, recipe.model_out
     return [
-        Stage('primary-q1', (muon / 'q1-atlas',), [recipe.track(muon / 'q1-atlas', 1., PRIMARY_RADII)]),
+        Stage('primary-q1', (muon / 'q1-atlas',), [recipe.track(muon / 'q1-atlas', 1., PRIMARY_RADII, cells=PRIMARY_CELLS)]),
         Stage('primary-ge2', (muon / 'ge2-atlas',), [
             recipe.command(scripts / 'build_track_ge2_atlas.py', '--model', model_out,
                            '--pack', tables / 'ge2-pack', '--cache', tables / 'rte-cache',
@@ -807,7 +870,7 @@ def _time_stages(recipe: _Recipe) -> list:
 
 
 def preparation(model: str | Path, root: str | Path, jobs: int) -> list:
-    """One fixed numerical recipe; changing jobs does not change the physics.
+    """The stages of the bundle in the order they run (steps 1-6); ``jobs`` changes only the speed.
 
     Parameters
     ----------
@@ -823,11 +886,11 @@ def preparation(model: str | Path, root: str | Path, jobs: int) -> list:
     list of Stage
         Steps 1 to 6 of the module docstring, in the order they run.
     """
-    loaded, glass_radius_m = _check_model(model)
+    checked = _check_model(model)
     root = Path(root).resolve()
     tables = root / 'tables'
     recipe = _Recipe(
-        source_model=model, model=loaded, glass_radius_m=glass_radius_m, jobs=jobs, root=root,
+        source_model=model, model=checked.model, glass_radius_m=checked.glass_radius_m, jobs=jobs, root=root,
         work=root / '.prepare', tables=tables, first=tables / 'first-entry', muon=tables / 'muon',
         model_out=root / 'model/bgvd-model.npz')
     stages = [_input_stage(recipe)]          # 1. inputs
@@ -839,44 +902,81 @@ def preparation(model: str | Path, root: str | Path, jobs: int) -> list:
     return stages
 
 
-def publish(root: str | Path) -> None:
-    """Load the real runtime interfaces before publishing either final manifest.
-
-    Writes the pending muon manifest, then constructs the shower transport,
-    the first-entry prompt and the muon transport on the model of the
-    bundle and loads their tables: every table an event route reads is
-    opened and checked against the model. Only then the two pending
-    manifests become ``shower-data.json`` and ``muon-data.json`` (step 7).
-    """
-    root = Path(root)
-    tables = root / 'tables'
-    muon = tables / 'muon'
-    shower = lighthit.shower.ShowerData.load(tables / 'shower-data.pending.json')
-    settings = shower.kernel_settings
-    if not Path(settings['first_entry_tables']).resolve().is_relative_to(root.resolve()):
-        raise ValueError('first-entry tables escape bundle')
-    entries = dict(
+def _muon_entries(root: Path, shower: lighthit.shower.ShowerData) -> dict:
+    """The tables of the muon manifest: the shower tables and the muon atlases of the bundle."""
+    muon = root / 'tables/muon'
+    return dict(
         rte_cache=shower.rte_cache, ge2_pack=shower.ge2_pack, ge2_band_fold=shower.ge2_band_fold,
-        kernel_settings=settings, primary_first_atlas=muon / 'q1-atlas', primary_ge2_atlas=muon / 'ge2-atlas',
+        kernel_settings=shower.kernel_settings, primary_first_atlas=muon / 'q1-atlas',
+        primary_ge2_atlas=muon / 'ge2-atlas',
         primary_first_beta=muon / 'first-beta/first-beta-charge.npz',
         primary_ge2_beta=muon / 'ge2-beta/beta-charge.npz',
         preview_atlas=muon / 'surface-preview/surface-preview.npz',
         preview_proposal_atlas=muon / 'preview-proposal.npz',
         primary_first_time_beta=muon / 'first-time-beta.json', primary_first_cubature=muon / 'surface-rule.npz')
+
+
+def _check_inside_bundle(root: Path, shower: lighthit.shower.ShowerData, entries: dict) -> None:
+    """Refuse a first-entry table directory or a runtime input outside the bundle."""
+    inside = root.resolve()
+    if not Path(shower.kernel_settings['first_entry_tables']).resolve().is_relative_to(inside):
+        raise ValueError('first-entry tables escape bundle')
     for key, path in entries.items():
-        if key != 'kernel_settings' and not Path(path).resolve().is_relative_to(root.resolve()):
+        if key != 'kernel_settings' and not Path(path).resolve().is_relative_to(inside):
             raise ValueError('runtime input escapes bundle')
-    lighthit.muon.write_manifest(tables / 'muon-data.pending.json', **entries)
+
+
+def _load_routes(root: Path, shower: lighthit.shower.ShowerData) -> None:
+    """Open every table of the shower and muon routes on the model of the bundle.
+
+    Constructing :class:`lighthit.receiver_prompt.FirstEntryPrompt` is
+    the check of the first-entry tables against the kernel; the object is
+    not used afterwards.
+    """
+    tables = root / 'tables'
     model = load_model(root / 'model/bgvd-model.npz')
     engine = lighthit.shower.ShowerTransport(model.kernel(), shower)
     engine.tables()
     lighthit.receiver_prompt.FirstEntryPrompt(engine.kernel)
     muon_data = lighthit.muon.MuonData.load(tables / 'muon-data.pending.json')
-    transport = lighthit.muon.MuonTransport(model.kernel(), muon_data)
-    transport.tables()
+    lighthit.muon.MuonTransport(model.kernel(), muon_data).tables()
+
+
+def _promote_pending(tables: Path) -> None:
+    """Rename the pending shower and muon manifests to their final names."""
     for name in ('shower', 'muon'):
         pending = json.loads((tables / (name + '-data.pending.json')).read_text())
         atomic_json(tables / (name + '-data.json'), pending)
+
+
+def publish(root: str | Path) -> None:
+    """Load the real runtime interfaces before publishing either final manifest (step 7).
+
+    Writes the pending muon manifest, then constructs the shower transport,
+    the first-entry prompt and the muon transport on the model of the
+    bundle and loads their tables: every table an event route reads is
+    opened and checked against the model. Only then the two pending
+    manifests become ``shower-data.json`` and ``muon-data.json``.
+
+    Parameters
+    ----------
+    root : path
+        The bundle, with ``tables/shower-data.pending.json`` written by the
+        ``fast-packs`` stage.
+
+    Raises
+    ------
+    ValueError
+        A table lies outside the bundle, or a table does not match the model.
+    """
+    root = Path(root)
+    tables = root / 'tables'
+    shower = lighthit.shower.ShowerData.load(tables / 'shower-data.pending.json')
+    entries = _muon_entries(root, shower)
+    _check_inside_bundle(root, shower, entries)
+    lighthit.muon.write_manifest(tables / 'muon-data.pending.json', **entries)
+    _load_routes(root, shower)
+    _promote_pending(tables)
 
 
 def identity(model: str | Path) -> dict:
