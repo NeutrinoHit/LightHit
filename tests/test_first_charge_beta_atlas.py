@@ -6,6 +6,7 @@ from lighthit.muon.first_charge_beta_atlas import (
     FirstChargeBetaAtlas,
     _radial_stencil,
     example_first_beta_atlas,
+    s_from_beta,
     yield_ratio,
 )
 
@@ -43,13 +44,13 @@ def test_mode_follows_the_closed_form_at_two_betas_and_the_anchor(tmp_path):
 
 def test_radial_stencil_reproduces_quadratic_and_selects_exact_nodes():
     radii_m = np.array([3., 5., 8., 12.])
-    impact_m = np.array([3., 4., 5., 8., 10., 12.])
-    stencil = _radial_stencil(impact_m=impact_m, radii_m=radii_m)
+    rho_m = np.array([3., 4., 5., 8., 10., 12.])
+    stencil = _radial_stencil(rho_m=rho_m, radii_m=radii_m)
     selected_m = radii_m[stencil.first_node + np.arange(3)[:, None]]
     node_values = 1 + 3 * selected_m - selected_m**2
     np.testing.assert_allclose(
         np.sum(stencil.weights * node_values, axis=0),
-        1 + 3 * impact_m - impact_m**2,
+        1 + 3 * rho_m - rho_m**2,
     )
     np.testing.assert_array_equal(
         stencil.weights[:, [0, 2, 3, 5]],
@@ -62,7 +63,7 @@ def test_positive_subnormal_node_charge_is_kept(tmp_path, monkeypatch):
     model = example_first_beta_atlas(tmp_path)
     subnormal = 1e-310
     assert 0 < subnormal < np.finfo(float).tiny
-    monkeypatch.setattr(model, '_charge_at_node', lambda left, right, *, node, cuts: np.full(len(node), subnormal))
+    monkeypatch.setattr(model, '_charge_at_node', lambda cubics, *, node, cuts: np.full(len(node), subnormal))
     # At the node rho = 5 m the stencil weights are (1, 0, 0), and beta = 1 gives r = 1, s = 0.
     charge = model.query_charge_many(rho=np.array([5.]), look=np.array([[0., 0., 1.]]), lo=np.array([-5.]),
                                      hi=np.array([10.]), beta=np.ones(1))
@@ -97,3 +98,8 @@ def test_changed_base_rejected(tmp_path):
     (tmp_path / 'manifest.json').write_text('different optical test')
     with pytest.raises(ValueError, match='another base'):
         FirstChargeBetaAtlas(tmp_path / 'beta.npz', model.base)
+
+
+def test_s_from_beta_vanishes_at_one_and_matches_the_formula():
+    """s = 1/beta^2 - 1: zero at beta = 1, 3 at beta = 1/2."""
+    np.testing.assert_array_equal(s_from_beta(np.array([1., .5])), [0., 3.])
