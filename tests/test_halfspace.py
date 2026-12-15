@@ -399,3 +399,38 @@ def test_first_order_banana_at_frequency_matches_once_scattered_derivative():
                       q_max_per_m=6., q_nodes=8, omega_per_ns=omega, by_order=True)
     assert np.all(abs(orders[:, 2]) < 1e-6*abs(orders[:, 1]))
     assert np.all(abs(orders[:, 1].imag) > 1e-3*abs(orders[:, 1].real))
+
+
+def test_gauss_on_interval_integrates_polynomials_exactly():
+    from lighthit.experimental.halfspace import _gauss_on_interval
+    nodes, weights = _gauss_on_interval(3, 2., 5.)
+    assert weights.sum() == pytest.approx(3.)
+    assert weights @ nodes**5 == pytest.approx((5.**6 - 2.**6) / 6)
+
+
+def test_directions_are_unit_vectors_with_the_requested_cosines():
+    from lighthit.experimental.halfspace import _azimuth_grid, _directions
+    cosine = np.array([.2, .9])
+    rays = _directions(cosine, _azimuth_grid(6))
+    assert rays.shape == (12, 3)
+    assert np.allclose(np.linalg.norm(rays, axis=1), 1.)
+    assert np.allclose(rays[:, 2], np.repeat(cosine, 6))
+
+
+def test_isotropic_once_scattered_response_matches_the_closed_form():
+    """Order 1 of a normal pencil and a hemisphere detector is (a/2)(1 - ln 2)."""
+    albedo = .5
+    medium = Medium(absorption_per_m=1., scattering_per_m=1., g=0., group_index=1.)
+    response = HalfSpaceSolver(medium).response(SurfacePort.pencil(), SurfacePort.aperture())
+    assert response[0] == 0
+    assert response[1].real == pytest.approx(albedo / 2 * (1 - np.log(2)), abs=1e-8)
+
+
+def test_mode_cache_keeps_the_most_recent_nodes_and_returns_the_same_solution():
+    k = solver(settings=HalfSpaceSettings(4, 8, 6, mode_cache_size=2))
+    first = k._modes(np.zeros(2), 0.)
+    assert k._modes(np.zeros(2), 0.) is first
+    k._modes(np.array([.1, 0.]), 0.)
+    k._modes(np.array([.2, 0.]), 0.)
+    assert len(k._cache) == 2
+    assert k._modes(np.zeros(2), 0.) is not first
