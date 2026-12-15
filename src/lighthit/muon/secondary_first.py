@@ -21,6 +21,7 @@ As in :mod:`lighthit.prompt`:
 symbol                     name in the code                       unit
 =========================  =====================================  ======
 :math:`p`                  a secondary packet, ``packets[p]``     --
+                           (``packet_number``)
 :math:`j`                  an OM of ``receiver_indices``          --
 :math:`b,\ B`              wavelength node, their number          1
 :math:`n_b,\ n_{max}`      phase index at node :math:`b`, its     1
@@ -39,6 +40,17 @@ symbol                     name in the code                       unit
 :math:`C_{0,b}`            :math:`\sum_{i \in V_b} c_{0,i}`,      ph nm
                            ``light_c0[b]``
 :math:`\epsilon`           ``batch_charge_tolerance_pe``          pe
+:math:`\epsilon_s`         ``skip_epsilon``, the relative         1
+                           omission of weak packets
+:math:`U_{p,j}`            upper bound of packet :math:`p` at     pe
+                           OM :math:`j`
+                           (:mod:`lighthit.muon.secondary_skip`)
+:math:`s_{0,b}`            spectral weight of band :math:`b`,     1/nm
+                           ``tables["s0w"]``; the cone index of
+                           the fused unit is
+                           :math:`\sum_b s_{0,b} n_b / \sum_b s_{0,b}`
+                           (:func:`lighthit.prompt_units
+                           .band_units`)
 :math:`\epsilon_{p,u}`     budget of a part, ``budget_pe``        pe
 :math:`R`                  ``radius_m``                           m
 :math:`J_{p,u}`            OMs of a part                          --
@@ -57,8 +69,6 @@ symbol                     name in the code                       unit
 :math:`r_{p,u}`            its radius                             m
 :math:`h_{1,j}`            order 1 of the OM :math:`j` per        pe
                            time bin, ``bins_pe``
---                         packet number :math:`p` in             --
-                           ``packets`` (``packet_number``)
 =========================  =====================================  ======
 
 Method
@@ -68,7 +78,7 @@ Method
    polynomial, the time edges of the kernel; the steps :math:`V_b` that emit
    at every node, their light :math:`C_{0,b}`, and the units: one per band,
    or with ``fuse_bands`` one fused unit of the steps that emit in every
-   band (cone at the :math:`s_0`-weighted mean index, faces and rings of
+   band (cone at the :math:`s_{0,b}`-weighted mean index, faces and rings of
    ``fused_pixel_face`` and ``fused_ring_nodes`` of the configuration)
    followed by one unit per band of its other steps.
 2. **Part of a packet in a unit** (:func:`packet_part`): the steps
@@ -231,7 +241,10 @@ class SecondaryReceivers:
     positions_m : (J, 3) array
         Their centres, m.
     looks : (J, 3) array
-        Their looks (inward normals of the glass).
+        Their looks, the unit vectors along which an OM looks at the arriving
+        light (inward normals of the glass). ``detector.orientations`` is the
+        axis of the OM pointing the other way, so look = -orientation, as in
+        :class:`lighthit.prompt.PromptOMs`.
     areas_m2 : (J,) array
         Their effective areas, m\\ :sup:`2`.
     origins_ns : (J,) array
@@ -320,7 +333,10 @@ class SecondarySums:
     bins_pe : (J, E - 1) array
         :math:`h_1`, pe.
     omission_pe : (J, 2) array
-        ``order1_batch_omission`` of the grouped algorithm, summed.
+        ``order1_batch_omission`` of the grouped algorithm
+        (:func:`lighthit.prompt.order1`), summed over the parts. Column 0:
+        number of pencil batches skipped; column 1: charge omitted with them,
+        pe. Column 1 is the quantity that the budget :math:`\epsilon` bounds.
     band_rows : list of BandRow
         Per band: its elements, charge and times (:func:`band_rows_of`).
     fused_row : FusedRow or None
@@ -349,17 +365,24 @@ class PartOrder1:
     ----------
     charge_pe : (J,) array
         :math:`q_{1,p,u}` at every OM of the call (0 outside the part's OMs), pe.
+    bins_pe : (J, E - 1) array
+        :math:`h_{1,p,u}`, pe per time bin.
+    omission_pe : (J, 2) array
+        ``order1_batch_omission`` of the part: skipped batches and omitted
+        charge, pe (see :class:`SecondarySums`).
     metadata : dict
         The metadata of :func:`lighthit.prompt.order1`, arrays as lists.
     """
     charge_pe: np.ndarray
+    bins_pe: np.ndarray
+    omission_pe: np.ndarray
     metadata: dict
 
 
 class SecondaryFirst(NamedTuple):
     """Order 1 of the secondaries at the OMs of the call.
 
-    A tuple, because callers unpack it as ``charge_pe, bins_pe, metadata``.
+    A named tuple: it unpacks as ``charge_pe, bins_pe, metadata``.
 
     Attributes
     ----------
@@ -445,7 +468,7 @@ def packet_record(packet_number: int, packet: SourcePacket) -> PacketRecord:
     Keys: ``packet`` (its position in ``packets``), ``kind``, ``family_uid``,
     ``elements`` (its steps), ``prompt_receivers`` (OMs computed, filled at
     the end), ``first_compile_cpu_s`` and ``first_apply_cpu_s`` (CPU time of
-    steps 2 and 3, s, summed over its units) and ``wavelengths`` (one entry
+    step 2, the part, and of step 3, order 1, s, summed over its units) and ``wavelengths`` (one entry
     per part, in the order computed).
 
     Example
@@ -461,6 +484,8 @@ def packet_record(packet_number: int, packet: SourcePacket) -> PacketRecord:
 
 def band_rows_of(spectrum: SecondarySpectrum, count: int) -> list[BandRow]:
     """One empty row per band: its wavelength, steps, charge and times.
+
+    ``spectrum`` is step 1 and ``count`` the number of OMs :math:`J` of the call.
 
     Keys: ``wavelength_nm``, ``source_elements`` (steps :math:`V_b` of the
     event), ``secondary_elements`` (steps of the secondaries computed),
@@ -485,6 +510,9 @@ def band_rows_of(spectrum: SecondarySpectrum, count: int) -> list[BandRow]:
 def fused_row_of(spectrum: SecondarySpectrum, config: prompt.PromptConfig, count: int) -> FusedRow:
     """The empty row of the fused unit (the first unit of ``spectrum``).
 
+    ``config`` holds the fused faces and rings, ``count`` is the number of OMs
+    :math:`J` of the call.
+
     Keys: ``bands``, ``cone_phase_index`` (:math:`n_u`), ``pixel_face`` and
     ``ring_nodes`` (``fused_pixel_face`` and ``fused_ring_nodes`` of
     ``config``), then the keys of :func:`band_rows_of` that hold per unit.
@@ -508,6 +536,21 @@ def fused_row_of(spectrum: SecondarySpectrum, config: prompt.PromptConfig, count
 def empty_sums(spectrum: SecondarySpectrum, config: prompt.PromptConfig, *, count: int,
                fuse_bands: bool) -> SecondarySums:
     """The sums of step 4 before any part: zero charges, bins and rows.
+
+    Parameters
+    ----------
+    spectrum : SecondarySpectrum
+        Step 1: gives the bands and the edges of the bins.
+    config : lighthit.prompt.PromptConfig
+        Grouped settings; the fused faces and rings go into the fused row.
+    count : int
+        :math:`J`, the number of OMs of the call.
+    fuse_bands : bool
+        Whether the first unit of ``spectrum`` is fused (it then has a row).
+
+    Returns
+    -------
+    SecondarySums
 
     Example
     -------
@@ -539,7 +582,8 @@ def record_times(row: PacketRecord | None, sums: SecondarySums, unit: BandUnit, 
                  compile_cpu_s: float, apply_cpu_s: float) -> None:
     """Add the CPU times of steps 2 and 3 of a part to its packet's ``row`` and its unit's row.
 
-    ``apply_cpu_s`` is 0 for a part with no OM to compute. ``row`` may be
+    ``compile_cpu_s`` is the time of step 2 and ``apply_cpu_s`` that of step 3
+    (0 for a part with no OM to compute). ``row`` may be
     ``None`` to record in the unit only.
     """
     if row is not None:
@@ -547,6 +591,24 @@ def record_times(row: PacketRecord | None, sums: SecondarySums, unit: BandUnit, 
         row['first_apply_cpu_s'] += apply_cpu_s
     sums.record(unit, 'first_compile_cpu_s', compile_cpu_s)
     sums.record(unit, 'first_apply_cpu_s', apply_cpu_s)
+
+
+def record_part(record: PacketRecord, sums: SecondarySums, unit: BandUnit, spectrum: SecondarySpectrum,
+                part: PacketPart, *, part_run: Timed, order_run: Timed | None) -> None:
+    """Record a part: its steps in the row of the unit, its times and its entry in the packet's record.
+
+    ``part_run`` is the timed step 2 (:func:`packet_part`) and ``order_run``
+    the timed step 3 (:func:`order1_of_part`), ``None`` for a part with no OM
+    to compute. The times are kept under the keys ``compile_cpu_s`` and
+    ``first_compile_cpu_s`` for step 2, ``apply_cpu_s`` and
+    ``first_apply_cpu_s`` for step 3.
+    """
+    sums.record(unit, 'secondary_elements', len(part.elements))
+    order_cpu_s = order_run.cpu_s if order_run else 0.
+    record_times(record, sums, unit, compile_cpu_s=part_run.cpu_s, apply_cpu_s=order_cpu_s)
+    record['wavelengths'].append(part_entry(
+        spectrum, unit, part, om_count=len(part.receivers), compile_cpu_s=part_run.cpu_s,
+        apply_cpu_s=order_cpu_s, prompt_metadata=order_run.value.metadata if order_run else None))
 
 
 def check_call(full_source: SpectralLightElements, *, radius_m: float, skip_epsilon: float,
@@ -606,17 +668,26 @@ def grouped_config(config: prompt.PromptConfig | None) -> prompt.PromptConfig:
     return replace(config, screen=False, element_method='grouped')
 
 
-def load_common_charge(kernel: TransportKernel, sums: SecondarySums, *, packet_number: int, count: int) -> None:
+def load_common_charge(kernel: TransportKernel, common_charge: dict[int, np.ndarray], *, packet_number: int,
+                       count: int) -> None:
     r"""Make :math:`Q_{p,j}` of packet ``packet_number`` the common charge of the kernel.
 
     The grouped algorithm reads the common charge of the time budget of a
     band (module docstring, "Common charge") from the private attribute
     ``kernel._first_entry_common_charge``; this is the one place that writes
     it. The array of a packet is created with zeros at its first part and
-    kept in ``sums.common_charge``; the kernel keeps the array of the last
-    packet after the call.
+    kept in ``common_charge`` (``sums.common_charge``); the kernel keeps the
+    array of the last packet after the call.
+
+    Example
+    -------
+    >>> class Kernel: pass
+    >>> kernel, common = Kernel(), {}
+    >>> load_common_charge(kernel, common, packet_number=3, count=2)
+    >>> kernel._first_entry_common_charge is common[3], common[3].tolist()
+    (True, [0.0, 0.0])
     """
-    kernel._first_entry_common_charge = sums.common_charge.setdefault(packet_number, np.zeros(count))
+    kernel._first_entry_common_charge = common_charge.setdefault(packet_number, np.zeros(count))
 
 
 # ---------------------------------------------------------------------------
@@ -680,6 +751,10 @@ def secondary_spectrum(kernel: TransportKernel, full_source: SpectralLightElemen
     .. math::
         V_b = \{i : \beta_i n_{max} > 1,\ \beta_i n_b > 1\}, \qquad
         C_{0,b} = \sum_{i \in V_b} c_{0,i} .
+
+    Since :math:`n_b \le n_{max}`, :math:`V_b = \{i : \beta_i n_b > 1\}`; the
+    first condition is kept in the code as ``common_valid``, the steps that
+    emit at some node, which the units use.
 
     Parameters
     ----------
@@ -793,7 +868,7 @@ def packet_part(full_source: SpectralLightElements, packet: SourcePacket, unit: 
     >>> kernel = example_kernel([[3.0, 0.0, 0.0], [600.0, 0.0, 0.0]])
     >>> spectrum = secondary_spectrum(kernel, event, fuse_bands=False)
     >>> shower = partition_muon(event, ancestry, primary_uid=1)[2]
-    >>> part = packet_part(event, shower, spectrum.units[0], shower.indices,
+    >>> part = packet_part(event, shower, spectrum.units[0], selected=shower.indices,
     ...                    receivers=secondary_receivers(kernel, np.arange(2), np.zeros(2)), spectrum=spectrum,
     ...                    config=prompt.PromptConfig(screen=False, batch_charge_tolerance_pe=1e-6), radius_m=400.0)
     >>> part.receivers.tolist()
@@ -812,19 +887,20 @@ def packet_part(full_source: SpectralLightElements, packet: SourcePacket, unit: 
                       budget_pe=budget_pe, config=replace(settings, batch_charge_tolerance_pe=budget_pe))
 
 
-def part_order1(kernel: TransportKernel, part: PacketPart, *, unit: BandUnit, packet_number: int,
-                targets: np.ndarray, receivers: SecondaryReceivers, spectrum: SecondarySpectrum,
-                sums: SecondarySums) -> PartOrder1:
-    r"""Order 1 of one part at the OMs ``targets``, added to the sums (step 3).
+def order1_of_part(kernel: TransportKernel, part: PacketPart, *, unit: BandUnit, packet_number: int,
+                   targets: np.ndarray, receivers: SecondaryReceivers, spectrum: SecondarySpectrum,
+                   common_charge: dict[int, np.ndarray]) -> PartOrder1:
+    r"""Order 1 of one part at the OMs ``targets`` (step 3).
 
     The grouped algorithm of :func:`lighthit.prompt.order1` without screen,
     with :math:`Q_{p,j}` of packet ``packet_number`` as the kernel's common
-    charge (:func:`load_common_charge`). The charge and bins of the part
-    enter ``sums``:
+    charge (:func:`load_common_charge`). Nothing is summed here (step 4 is
+    :func:`add_part_to_sums`).
 
-    .. math::
-        q_{1,j} \mathrel{+}= q_{1,p,u,j}, \qquad
-        h_{1,j} \mathrel{+}= h_{1,p,u,j} .
+    ``order0_charge`` of :func:`lighthit.prompt.order1` is :math:`q_0` for the
+    screen only; the screen is off in the settings of this module
+    (:func:`grouped_config`), so zeros are passed and are never read. Order 0
+    is computed elsewhere.
 
     Parameters
     ----------
@@ -842,9 +918,9 @@ def part_order1(kernel: TransportKernel, part: PacketPart, *, unit: BandUnit, pa
         The OMs of the call.
     spectrum : SecondarySpectrum
         Polynomial and edges.
-    sums : SecondarySums
-        Updated in place: charge, bins, omissions, the row of the unit,
-        :math:`Q_{p,j}`.
+    common_charge : dict of (J,) arrays
+        :math:`Q_{p,j}` per packet number (``sums.common_charge``); the array
+        of ``packet_number`` is created with zeros if absent.
 
     Returns
     -------
@@ -852,36 +928,87 @@ def part_order1(kernel: TransportKernel, part: PacketPart, *, unit: BandUnit, pa
 
     Example
     -------
-    Nothing is computed at an empty set of OMs, and the sums stay zero:
+    Nothing is computed at an empty set of OMs; at the OM in reach the charge
+    is positive and the OM beyond :math:`R` gets none:
 
     >>> case = example_secondary_case()
     >>> unit = case.spectrum.units[0]
     >>> steps = steps_in_unit(case.packets[2], unit.valid)
-    >>> part = packet_part(case.event, case.packets[2], unit, steps, receivers=case.receivers,
+    >>> part = packet_part(case.event, case.packets[2], unit, selected=steps, receivers=case.receivers,
     ...                    spectrum=case.spectrum, config=case.config, radius_m=case.radius_m)
-    >>> result = part_order1(case.kernel, part, unit=unit, packet_number=2, targets=part.receivers[:0],
-    ...                      receivers=case.receivers, spectrum=case.spectrum, sums=case.sums)
-    >>> result.charge_pe.tolist(), case.sums.charge_pe.tolist()
-    ([0.0, 0.0], [0.0, 0.0])
-    >>> result = part_order1(case.kernel, part, unit=unit, packet_number=2, targets=part.receivers,
-    ...                      receivers=case.receivers, spectrum=case.spectrum, sums=case.sums)
-    >>> bool(result.charge_pe[0] > 0 and result.charge_pe[1] == 0)
-    True
-    >>> bool(np.array_equal(result.charge_pe, case.sums.charge_pe))
-    True
+    >>> common = case.sums.common_charge
+    >>> order = order1_of_part(case.kernel, part, unit=unit, packet_number=2, targets=part.receivers[:0],
+    ...                        receivers=case.receivers, spectrum=case.spectrum, common_charge=common)
+    >>> order.charge_pe.tolist()
+    [0.0, 0.0]
+    >>> order = order1_of_part(case.kernel, part, unit=unit, packet_number=2, targets=part.receivers,
+    ...                        receivers=case.receivers, spectrum=case.spectrum, common_charge=common)
+    >>> bool(order.charge_pe[0] > 0 and order.charge_pe[1] == 0), case.sums.charge_pe.tolist()
+    (True, [0.0, 0.0])
     """
     om_count = len(receivers.indices)
-    load_common_charge(kernel, sums, packet_number=packet_number, count=om_count)
+    load_common_charge(kernel, common_charge, packet_number=packet_number, count=om_count)
     result: Order1Result = prompt.order1(
         algorithm='grouped', kernel=kernel, elements=part.elements, segments=part.segments,
         positions_m=receivers.positions_m, looks=receivers.looks, areas_m2=receivers.areas_m2,
         origins_ns=receivers.origins_ns, work=targets, tables=unit.tables, polynomial=spectrum.polynomial,
         edges_ns=spectrum.edges_ns, config=part.config, order0_charge=np.zeros(om_count), reuse_geometry=True)
-    sums.charge_pe[:] += result.charge
-    sums.bins_pe[:] += result.bins
-    sums.omission_pe[:] += result.metadata.get('order1_batch_omission', 0.)
-    sums.record(unit, 'charge_pe_per_om', result.charge)
-    return PartOrder1(charge_pe=result.charge, metadata=arrays_as_lists(result.metadata))
+    return PartOrder1(charge_pe=result.charge, bins_pe=result.bins,
+                      omission_pe=result.metadata.get('order1_batch_omission', 0.),
+                      metadata=arrays_as_lists(result.metadata))
+
+
+def add_part_to_sums(sums: SecondarySums, unit: BandUnit, order: PartOrder1) -> None:
+    r"""Add order 1 of a part to the sums (step 4).
+
+    .. math::
+        q_{1,j} \mathrel{+}= q_{1,p,u,j}, \qquad
+        h_{1,j} \mathrel{+}= h_{1,p,u,j} ,
+
+    the omissions of the part to ``sums.omission_pe`` and its charge to the
+    row of ``unit``.
+
+    Example
+    -------
+    >>> case = example_secondary_case()
+    >>> order = PartOrder1(charge_pe=np.array([2., 0.]), bins_pe=np.ones((2, 99)),
+    ...                    omission_pe=np.zeros((2, 2)), metadata={})
+    >>> add_part_to_sums(case.sums, case.spectrum.units[0], order)
+    >>> add_part_to_sums(case.sums, case.spectrum.units[0], order)
+    >>> case.sums.charge_pe.tolist(), float(case.sums.bins_pe[0, 0])
+    ([4.0, 0.0], 2.0)
+    """
+    sums.charge_pe[:] += order.charge_pe
+    sums.bins_pe[:] += order.bins_pe
+    sums.omission_pe[:] += order.omission_pe
+    sums.record(unit, 'charge_pe_per_om', order.charge_pe)
+
+
+def part_order1(kernel: TransportKernel, part: PacketPart, *, unit: BandUnit, packet_number: int,
+                targets: np.ndarray, receivers: SecondaryReceivers, spectrum: SecondarySpectrum,
+                sums: SecondarySums) -> PartOrder1:
+    r"""Steps 3 and 4 for one part: :func:`order1_of_part`, then :func:`add_part_to_sums`.
+
+    For the callers that take both steps at once (the omission route,
+    :mod:`lighthit.muon.secondary_skip`). ``sums`` gets the charge, bins,
+    omissions, the row of the unit and :math:`Q_{p,j}`.
+
+    Example
+    -------
+    >>> case = example_secondary_case()
+    >>> unit = case.spectrum.units[0]
+    >>> steps = steps_in_unit(case.packets[2], unit.valid)
+    >>> part = packet_part(case.event, case.packets[2], unit, selected=steps, receivers=case.receivers,
+    ...                    spectrum=case.spectrum, config=case.config, radius_m=case.radius_m)
+    >>> order = part_order1(case.kernel, part, unit=unit, packet_number=2, targets=part.receivers,
+    ...                     receivers=case.receivers, spectrum=case.spectrum, sums=case.sums)
+    >>> bool(np.array_equal(order.charge_pe, case.sums.charge_pe)), bool(order.charge_pe[0] > 0)
+    (True, True)
+    """
+    order = order1_of_part(kernel, part, unit=unit, packet_number=packet_number, targets=targets,
+                           receivers=receivers, spectrum=spectrum, common_charge=sums.common_charge)
+    add_part_to_sums(sums, unit, order)
+    return order
 
 
 def part_entry(spectrum: SecondarySpectrum, unit: BandUnit, part: PacketPart, *, om_count: int,
@@ -898,7 +1025,7 @@ def part_entry(spectrum: SecondarySpectrum, unit: BandUnit, part: PacketPart, *,
     -------
     >>> case = example_secondary_case()
     >>> unit = case.spectrum.units[0]
-    >>> part = packet_part(case.event, case.packets[2], unit, steps_in_unit(case.packets[2], unit.valid),
+    >>> part = packet_part(case.event, case.packets[2], unit, selected=steps_in_unit(case.packets[2], unit.valid),
     ...                    receivers=case.receivers, spectrum=case.spectrum, config=case.config,
     ...                    radius_m=case.radius_m)
     >>> entry = part_entry(case.spectrum, unit, part, om_count=1, compile_cpu_s=0.)
@@ -970,21 +1097,19 @@ def packets_in_turn(kernel: TransportKernel, full_source: SpectralLightElements,
             if not len(selected):
                 continue
             # 2. the part of the packet in this unit
-            compiled = timed(packet_part, full_source=full_source, packet=packet, unit=unit, selected=selected,
+            part_run = timed(packet_part, full_source=full_source, packet=packet, unit=unit, selected=selected,
                              receivers=receivers, spectrum=spectrum, config=config, radius_m=radius_m)
-            part = compiled.value
-            sums.record(unit, 'secondary_elements', len(part.elements))
-            # 3. its order 1, added to the sums (4)
-            applied = None
+            part = part_run.value
+            # 3. its order 1, if an OM is in reach
+            order_run = None
             if len(part.receivers):
-                applied = timed(part_order1, kernel, part, unit=unit, packet_number=packet_number,
-                                targets=part.receivers, receivers=receivers, spectrum=spectrum, sums=sums)
+                order_run = timed(order1_of_part, kernel, part, unit=unit, packet_number=packet_number,
+                                  targets=part.receivers, receivers=receivers, spectrum=spectrum,
+                                  common_charge=sums.common_charge)
                 computed_oms[part.receivers] = True
-            apply_cpu_s = applied.cpu_s if applied else 0.
-            record_times(record, sums, unit, compile_cpu_s=compiled.cpu_s, apply_cpu_s=apply_cpu_s)
-            record['wavelengths'].append(part_entry(
-                spectrum, unit, part, om_count=len(part.receivers), compile_cpu_s=compiled.cpu_s,
-                apply_cpu_s=apply_cpu_s, prompt_metadata=applied.value.metadata if applied else None))
+                # 4. the sum
+                add_part_to_sums(sums, unit, order_run.value)
+            record_part(record, sums, unit, spectrum, part, part_run=part_run, order_run=order_run)
         record['prompt_receivers'] = int(computed_oms.sum())
         records.append(record)
         if progress:
@@ -1182,14 +1307,16 @@ def evaluate_secondary_first(kernel: TransportKernel, full_source: SpectralLight
     bins hold the charge of the time window:
 
     >>> case = example_secondary_case()
-    >>> result = evaluate_secondary_first(case.kernel, case.event, case.packets, np.arange(2), np.zeros(2))
+    >>> result = evaluate_secondary_first(case.kernel, case.event, case.packets, receiver_indices=np.arange(2),
+    ...                                   time_origin_ns=np.zeros(2))
     >>> bool(result.charge_pe[0] > 0), float(result.charge_pe[1]), result.bins_pe.shape
     (True, 0.0, (2, 99))
     >>> bool(0 < result.bins_pe[0].sum() <= result.charge_pe[0])
     True
     >>> [row['kind'] for row in result.metadata['packets']]
     ['late', 'shower', 'soft', 'soft']
-    >>> evaluate_secondary_first(case.kernel, case.event, case.packets, np.arange(2), np.zeros(2), radius_m=0.)
+    >>> evaluate_secondary_first(case.kernel, case.event, case.packets, receiver_indices=np.arange(2),
+    ...                                   time_origin_ns=np.zeros(2), radius_m=0.)
     Traceback (most recent call last):
         ...
     ValueError: radius_m must be finite and positive, got 0.0

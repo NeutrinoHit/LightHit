@@ -190,3 +190,46 @@ def test_metadata_lists_charges_without_changing_the_sums_and_keeps_one_entry_fo
     staged = [entry for record in outcome.rows for entry in record['wavelengths']]
     assert all('stage' not in entry for entry in plain) and all(entry['stage'] == 'seed' or entry['stage'] == 'rest' for entry in staged)
     assert {key for entry in plain for key in entry} - {'prompt_metadata'} == {key for entry in staged for key in entry} - {'prompt_metadata', 'stage'}
+
+
+@pytest.mark.parametrize("fuse_bands", [False, True])
+def test_budgets_of_all_parts_add_up_to_epsilon_and_secondaries_alone_stay_below(fuse_bands):
+    """sum_{p,u} eps_{p,u} = eps over all packets, primary included: a step emits in band b in exactly
+    one unit holding b, so each band contributes eps/B."""
+    from lighthit.muon.secondary_first import example_secondary_case, packet_part, steps_in_unit
+    case = example_secondary_case(fuse_bands=fuse_bands)
+    epsilon = case.config.batch_charge_tolerance_pe
+    total_pe = {'all': 0., 'secondary': 0.}
+    for packet in case.packets:
+        for unit in case.spectrum.units:
+            selected = steps_in_unit(packet, unit.valid)
+            if not len(selected):
+                continue
+            part = packet_part(case.event, packet, unit, selected=selected, receivers=case.receivers,
+                               spectrum=case.spectrum, config=case.config, radius_m=case.radius_m)
+            total_pe['all'] += part.budget_pe
+            if packet.kind != 'primary':
+                total_pe['secondary'] += part.budget_pe
+    assert total_pe['all'] == pytest.approx(epsilon, rel=1e-12)
+    assert total_pe['secondary'] < epsilon
+
+
+def test_part_order1_is_step_three_then_step_four():
+    from lighthit.muon.secondary_first import (add_part_to_sums, example_secondary_case, order1_of_part,
+                                               packet_part, part_order1, steps_in_unit)
+    split, whole = example_secondary_case(), example_secondary_case()
+    unit = split.spectrum.units[0]
+    packet = split.packets[2]
+    part = packet_part(split.event, packet, unit, selected=steps_in_unit(packet, unit.valid),
+                       receivers=split.receivers, spectrum=split.spectrum, config=split.config,
+                       radius_m=split.radius_m)
+    options = dict(unit=unit, packet_number=2, targets=part.receivers, receivers=split.receivers,
+                   spectrum=split.spectrum)
+    order = order1_of_part(split.kernel, part, common_charge=split.sums.common_charge, **options)
+    assert not split.sums.charge_pe.any()
+    add_part_to_sums(split.sums, unit, order)
+    part_order1(whole.kernel, part, sums=whole.sums, **options)
+    assert np.array_equal(split.sums.charge_pe, whole.sums.charge_pe)
+    assert np.array_equal(split.sums.bins_pe, whole.sums.bins_pe)
+    assert np.array_equal(split.sums.omission_pe, whole.sums.omission_pe)
+    assert split.sums.charge_pe[0] > 0
