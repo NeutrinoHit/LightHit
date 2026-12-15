@@ -462,3 +462,21 @@ def test_relative_spectrum_interpolates_a_readout_grid_of_the_same_length():
     spectrum = (omega + 0j)[:, None]
     np.testing.assert_allclose(_relative_spectrum(spectrum, np.zeros(1), tables).real[:, 0], readout,
                                rtol=0, atol=1e-15)
+
+
+def test_band_rank_limit_is_named_in_the_message():
+    from lighthit.shower.api import MAX_BAND_RANK
+
+    with pytest.raises(ValueError, match=f"1..{MAX_BAND_RANK} "):
+        ShowerConfig(band_rank=MAX_BAND_RANK + 1)
+    assert ShowerConfig(band_rank=MAX_BAND_RANK).band_rank == MAX_BAND_RANK
+
+
+def test_order0_nodes_result_has_named_fields():
+    from lighthit.direct_ring import example_kernel, example_step
+    from lighthit.shower.api import order0_nodes
+    from lighthit.shower_nodes import NodeConfig
+
+    result = order0_nodes(example_kernel([[30., 0., 0.]]), example_step(), NodeConfig())
+    assert result.metadata["basis"] == NodeConfig().basis.name
+    assert len(result.elements) >= 1

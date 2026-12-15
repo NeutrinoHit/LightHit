@@ -5,6 +5,8 @@ Why
 Electromagnetic and hadronic showers without a dominant muon are compact
 sources with many Geant4 steps. The shower route carries their light to each
 optical module (OM) with a different calculation for each scattering order.
+Warm CPU cost of a 10 GeV electron: 3.7 s on the original steps, 3.5 s with
+order-0 nodes (``NUMBA_NUM_THREADS=4 python scripts/shower_nodes/compare_route.py 10 1``).
 
 Notation
 --------
@@ -24,14 +26,16 @@ symbol                           code                   unit
 :math:`N_{\rm cell}`             len(merged)            1; emission cells of the merge
 :math:`r_{\rm min}`              cells.min_reduction    1; least reduction to use cells
 :math:`n_g`                      group_index            1
-:math:`s_b`                      fold.scale             quadrature weight of band :math:`b`
+:math:`w_b`                      fold.scale             quadrature weight of band :math:`b`
 :math:`\eta_b`                   efficiency             detected fraction of band
                                                         :math:`b`
-:math:`s`                        predictor_safety       1; margin of the predictor
+:math:`s`                        predictor_safety       1; margin of the predictor (a
+                                                        different quantity from the weight
+                                                        :math:`w_b`)
 :math:`Q_{jk}`                   charge_pe              pe; expected charge on OM
                                                         :math:`j` of scattering order
-                                                        :math:`k` (:math:`k=\ge 2` for
-                                                        the sum of orders 2 and up)
+                                                        :math:`k`; :math:`Q_{j,\ge 2}` is
+                                                        the sum of orders 2 and up
 :math:`O_j`                      origins_ns             ns; clock origin of OM :math:`j`
 :math:`\omega`                   omega                  rad/ns
 :math:`Q_{\rm thr}`              threshold_pe           pe
@@ -59,7 +63,10 @@ Method
 4. Order >=2 uses an axial shower basis compiled in the node bands and
    integrated with band-folded RTE kernels (:mod:`lighthit.band_fold`).
    Refine the zero-frequency charge where the threshold decision depends
-   on it, then compute the full spectra on the active OMs.
+   on it, then compute the full spectra on the active OMs. Source points
+   inside the lower table radius :math:`r_{\rm low}` of the cache add their
+   order >=2 light by :func:`lighthit.near_field.add_near_field`
+   (step 4b, after the response is built).
 5. Integrate each order over the bins on the OM clock :math:`O_j` and add
    their charges, :math:`Q_j = Q_{j0}+Q_{j1}+Q_{j,\ge 2}`. Demodulate the
    multiple-scattering spectrum by :math:`e^{-i\omega O_j}` before readout.
@@ -124,6 +131,9 @@ READOUT_PER_NS = np.linspace(0., 1.2, 321)
 
 #: Largest ``ShowerConfig.band_rank`` accepted (the number of node bands that
 #: carry the order >=2 source, see :class:`lighthit.band_fold.BandFold`).
+#: 9 is the largest rank of the spectral-rank study of docs/accuracy.md
+#: (2, 4, 9 and 3 bands, ``experiments/ideas/shower-band-fold-rank.toml``); a
+#: rank above the number of wavelength nodes is refused by ``BandFold.of``.
 MAX_BAND_RANK = 9
 
 
@@ -135,9 +145,13 @@ def _default_prompt() -> PromptConfig:
     L1 3.3/2.2/3.1% and bias <= 0.6%) at about 1.4 times its order-1 cost
     (docs/accuracy.md).
 
-    For first-entry order 1, the width cubature of a pencil group is used from
-    ``fine_covariance_tolerance = 1e-3`` of :math:`\\theta^2 + (R/r)^2`; with
-    the threshold 1/36 order 1 is 0.31-0.40% low. Pencils are also summed into
+    For first-entry order 1, the angular width of a pencil group is integrated
+    by a cubature once its variance exceeds ``fine_covariance_tolerance = 1e-3``
+    times :math:`\\theta^2 + (R/r)^2`, with :math:`\\theta` the angle of the
+    group to the OM, :math:`R` the OM radius and :math:`r` its distance. The
+    former tolerance 1/36 left the order 1 of every shower checked 0.31-0.40%
+    low against the converged value (docs/route-speed.md, docs/accuracy.md,
+    "Width cubature of the detailed first-entry order 1"). Pencils are also summed into
     parent pixels of face 12, used for an OM beyond 25 times their angular
     spread from its cone when their children's emission times spread by at
     most 1 ns (docs/shower-route.md, Order 1 on the glass route).
@@ -185,7 +199,8 @@ class ShowerConfig:
     study in docs/shower-route.md. The predictor uses 2 m cells and a
     factor-two fallback margin (docs/shower-route.md, order >=2 settings). The
     prompt delay and delayed cell width are both 20 ns; these two defaults
-    are chosen by hand and have not been measured against a finer split.
+    are chosen by hand and have not been measured against a finer split. Both
+    must stay well below the 335 ns aliasing period of ``FREQUENCIES_PER_NS``.
 
     Example
     -------
@@ -240,7 +255,8 @@ class ShowerConfig:
         if self.basis.track_uid is not None or self.basis.apply_tolerance_pe:
             raise ValueError("the shower route uses neither a track UID nor pair tolerance")
         if not 1 <= int(self.band_rank) <= MAX_BAND_RANK or int(self.fold_subdivide) < 1:
-            raise ValueError("band_rank must lie in 1..9 and fold_subdivide be positive")
+            raise ValueError(
+                f"band_rank must lie in 1..{MAX_BAND_RANK} and fold_subdivide be positive")
         if (not self.predictor_safety >= 1 or not self.predictor_cell_m > 0
                 or not self.prompt_delay_ns >= 0 or not self.delayed_cell_ns > 0):
             raise ValueError("predictor_safety >= 1 and positive predictor/delay cells required")
@@ -320,8 +336,9 @@ class RouteTables:
 
     ``store`` is the memory-mapped >=2 pack, ``fold`` its wavelength fold onto
     the node bands, ``folded`` the folded kernels and ``fold_seconds`` the time
-    in s spent folding in memory (0 when a prepared fold was loaded). Entries
-    can also be read as ``tables["fold"]``.
+    in s spent folding in memory (0 when a prepared fold was loaded). Fields are
+    also readable by name, ``tables["fold"]``, as the experiment harness and
+    ``tests/test_event.py`` do.
     """
 
     store: Ge2KernelStore
@@ -330,7 +347,7 @@ class RouteTables:
     fold_seconds: float
 
     def __getitem__(self, name: str):
-        """Read a field by name, as the dict of earlier versions allowed."""
+        """Read a field by name: ``tables["store"]`` is ``tables.store``."""
         return getattr(self, name)
 
 
@@ -340,7 +357,24 @@ class ShowerTransport:
     ``data`` is a :class:`ShowerData`, a manifest path, or None to search
     next to the kernel's cache. The >=2 pack is memory-mapped and folded onto
     the node bands once (or a prepared fold is loaded); numba compiles its
-    kernels once per installation. ``threads`` limits numba threads per event.
+    kernels once per installation.
+
+    Parameters
+    ----------
+    kernel : TransportKernel
+        Medium, detector, time bins and thresholds; rebound to the shower
+        frequency grids by :func:`shower_kernel`.
+    data : ShowerData, str, Path or None
+        Prepared tables, or the path of their manifest.
+    config : ShowerConfig, optional
+        Route settings. Defaults to ``ShowerConfig()``.
+    threads : int, optional
+        Limit of numba threads per event; ``None`` keeps the numba setting.
+
+    Example
+    -------
+    The tables are opened on the first call, so a missing pack is reported
+    there (see :meth:`tables`).
     """
 
     def __init__(self, kernel: TransportKernel, data: ShowerData | str | Path | None = None, *,
@@ -514,7 +548,7 @@ class ShowerTransport:
 
 
 class Order0Nodes(NamedTuple):
-    """Elements of the direct ring and the node-fit metadata."""
+    """Elements of the direct ring and the node-fit metadata (unpacks as a pair)."""
 
     elements: SpectralLightElements
     metadata: dict
@@ -547,13 +581,23 @@ def order0_nodes(kernel: TransportKernel, steps: SpectralLightElements, config: 
     >>> result.metadata["steps"]
     1
     """
-    spectrum = detected_spectrum(kernel)
-    group = np.asarray(kernel.medium.sample(spectrum.wavelength_nm)["group_index"], float)
+    n_group_mean = _mean_group_index(kernel)
     nodes, info = shower_nodes(
-        steps, group_index=float(spectrum.weight @ group / spectrum.weight.sum()), config=config,
-        receivers_m=kernel.detector.positions_m)
-    return Order0Nodes(nodes, dict(info, config={name: value for name, value in asdict(config).items()
-                                                if name != "basis"}, basis=config.basis.name))
+        steps, group_index=n_group_mean, config=config, receivers_m=kernel.detector.positions_m)
+    return Order0Nodes(elements=nodes, metadata=_node_metadata(info, config))
+
+
+def _mean_group_index(kernel: TransportKernel) -> float:
+    r"""Mean group index :math:`\sum_b w_b n_{g,b}/\sum_b w_b` of the detected spectrum."""
+    spectrum = detected_spectrum(kernel)
+    n_group = np.asarray(kernel.medium.sample(spectrum.wavelength_nm)["group_index"], float)
+    return float(spectrum.weight @ n_group / spectrum.weight.sum())
+
+
+def _node_metadata(info: dict, config: NodeConfig) -> dict:
+    """Node-fit record with the settings of ``config`` (the basis by its name)."""
+    settings = {name: value for name, value in asdict(config).items() if name != "basis"}
+    return dict(info, config=settings, basis=config.basis.name)
 
 
 class _ChargeLevel(IntEnum):
@@ -605,7 +649,8 @@ class _ShowerLight:
     object handed to the pencil solver, ``cell_info`` the record of the merge,
     ``original_coefficient`` the sum of :math:`c_0` before dropping steps
     below threshold, ``sample`` the medium at the wavelength quadrature
-    ``wavelengths_nm`` and ``max_phase`` the largest phase index in it.
+    ``wavelengths_nm``, ``max_phase`` the largest phase index in it and
+    ``streamed`` whether the source is a streamed shower.
     """
 
     steps: SpectralLightElements
@@ -621,7 +666,14 @@ class _ShowerLight:
 
 @dataclass(frozen=True)
 class _ShowerTables:
-    """Folded kernels at the transport frequencies and at zero frequency."""
+    """Folded kernels at the transport frequencies and at zero frequency.
+
+    ``store`` is the >=2 pack, ``indices`` the table frequencies used,
+    ``omega`` those frequencies in rad/ns (``omega[0] = 0``), ``output_omega``
+    the readout frequencies in rad/ns, ``fold`` the band fold, ``folded`` the
+    folded kernels at ``omega`` and ``zero`` the same kernels at
+    :math:`\\omega = 0`.
+    """
 
     store: Ge2KernelStore
     indices: np.ndarray
@@ -634,7 +686,14 @@ class _ShowerTables:
 
 @dataclass(frozen=True)
 class _Receivers:
-    """OM geometry and the radial interval supported by the folded sums."""
+    """OM geometry and the radial interval supported by the folded sums.
+
+    ``positions_m`` (M, 3) in m, ``look_directions`` (M, 3) unit vectors,
+    minus the OM orientations, ``area_m2`` (M,) effective areas, ``alpha`` the
+    angular acceptance coefficients of the OM, ``radial_window_m`` the lowest
+    and highest source-OM distance of the cache, ``threshold_pe`` the charge
+    threshold and ``extra_charge_pe`` (M,) the charge of other sources.
+    """
 
     positions_m: np.ndarray
     look_directions: np.ndarray
@@ -815,8 +874,6 @@ class _Scattering:
     predictor_metadata: dict
 
 
-# Warm CPU for a 10 GeV electron: 3.7 s on steps, 3.5 s with order-0 nodes.
-# NUMBA_NUM_THREADS=4 python scripts/shower_nodes/compare_route.py 10 1
 def transport_shower(
     kernel: TransportKernel, source: object, *, config: ShowerConfig | None = None,
     store: Ge2KernelStore | None = None, fold: BandFold | None = None,
@@ -827,7 +884,8 @@ def transport_shower(
 
     The steps follow the Method of the module docstring: 1 the radiating
     steps, 2 order 0, 3 order 1 with the zero-frequency prediction, 4 order >=2
-    on the folded bands, 5 the bins of all orders.
+    on the folded bands, 5 the bins of all orders, then 4b the near-field
+    light of source points inside the lower table radius.
 
     Parameters
     ----------
@@ -901,9 +959,12 @@ def transport_shower(
         bins = _shower_bins(
             kernel, setup.light, direct, prompt=prompt, scattering=scattering, tables=setup.tables,
             clock=setup.clock, config=config)
-    return _shower_response(
+    response = _shower_response(
         kernel, setup, bins, direct=direct, prompt=prompt, scattering=scattering,
         axial=axial, config=config, timings=timings.finish())
+
+    # 4b. Source points inside the lower table radius add their order >=2 light.
+    return _add_near_field_light(response, kernel, setup, radial=axial.radial)
 
 
 def _shower_setup(kernel, source, config, *, store, fold, folded, origins_ns, extra_charge, timings):
@@ -915,11 +976,31 @@ def _shower_setup(kernel, source, config, *, store, fold, folded, origins_ns, ex
     return _ShowerSetup(light=light, receivers=receivers, tables=tables, clock=clock)
 
 
-def _radiating_steps(kernel, source, *, streamed):
+@dataclass(frozen=True)
+class _RadiatingSteps:
+    """Steps with an open cone and the medium at the wavelength quadrature."""
+
+    steps: SpectralLightElements
+    original_coefficient: float
+    sample: dict
+    wavelengths_nm: np.ndarray
+    max_phase: float
+
+
+@dataclass(frozen=True)
+class _CellMerge:
+    """Elements for orders 1 and >=2 and the record of the merge into cells."""
+
+    elements: SpectralLightElements
+    record: dict
+
+
+def _radiating_steps(kernel, source, *, streamed) -> _RadiatingSteps:
     """Steps with an open cone, :math:`\\beta n_{\\rm phase,max} > 1`, and the sum of their :math:`c_0`.
 
     Returns the kept steps, the sum of :math:`c_0` before dropping, the medium
-    at the wavelength quadrature and the largest phase index in it.
+    at the wavelength quadrature and the largest phase index in it
+    (:class:`_RadiatingSteps`).
     """
     steps = source.elements if streamed else kernel.source_elements(source)
     if steps.cone_model != "spectral":
@@ -934,10 +1015,12 @@ def _radiating_steps(kernel, source, *, streamed):
                             else float(steps.coefficient0.sum()))
     if not np.all(valid):
         steps = steps.subset(valid)
-    return steps, original_coefficient, sample, wavelengths_nm, max_phase
+    return _RadiatingSteps(
+        steps=steps, original_coefficient=original_coefficient, sample=sample,
+        wavelengths_nm=wavelengths_nm, max_phase=max_phase)
 
 
-def _merge_into_cells(steps, cells):
+def _merge_into_cells(steps, cells) -> _CellMerge:
     """Merge the steps into emission cells; the cells are used when they reduce the steps enough.
 
     Returns the elements for orders 1 and >=2 and the record of the merge. The
@@ -945,7 +1028,7 @@ def _merge_into_cells(steps, cells):
     """
     merged, cell_info = merge(steps, cells)
     cell_info["used"] = bool(len(merged) * float(cells.min_reduction) <= len(steps))
-    return (merged if cell_info["used"] else steps), cell_info
+    return _CellMerge(elements=merged if cell_info["used"] else steps, record=cell_info)
 
 
 def _shower_light(kernel, source, config, *, timings):
@@ -953,8 +1036,8 @@ def _shower_light(kernel, source, config, *, timings):
     from ..streamed import StreamedShower
 
     streamed = isinstance(source, StreamedShower)
-    steps, original_coefficient, sample, wavelengths_nm, max_phase = _radiating_steps(
-        kernel, source, streamed=streamed)
+    radiating = _radiating_steps(kernel, source, streamed=streamed)
+    steps = radiating.steps
     require_ring(kernel)
     elements, prompt_source, cell_info = steps, source, None
     if streamed:
@@ -962,13 +1045,14 @@ def _shower_light(kernel, source, config, *, timings):
         cell_info = dict(source.info, used=True)
     elif config.cells is not None:
         with timings.stage("cells_seconds"):
-            elements, cell_info = _merge_into_cells(steps, config.cells)
+            merge_result = _merge_into_cells(steps, config.cells)
+            elements, cell_info = merge_result.elements, merge_result.record
         if cell_info["used"]:
             prompt_source = elements
     return _ShowerLight(
         steps=steps, elements=elements, prompt_source=prompt_source, cell_info=cell_info,
-        original_coefficient=original_coefficient, sample=sample, wavelengths_nm=wavelengths_nm,
-        max_phase=max_phase, streamed=streamed)
+        original_coefficient=radiating.original_coefficient, sample=radiating.sample,
+        wavelengths_nm=radiating.wavelengths_nm, max_phase=radiating.max_phase, streamed=streamed)
 
 
 def _receivers(kernel, basis, *, extra_charge):
@@ -1048,7 +1132,8 @@ def _direct_light(kernel, source, light, *, clock, config, timings):
     elements, node_info = light.steps, None
     if config.nodes is not None:
         with timings.stage("nodes_seconds"):
-            elements, node_info = order0_nodes(kernel, light.steps, config.nodes)
+            nodes = order0_nodes(kernel, light.steps, config.nodes)
+        elements, node_info = nodes.elements, nodes.metadata
     with timings.stage("direct_ring_seconds"):
         charge, bins, info = direct_ring(
             kernel=kernel, source=elements, time_origin_ns=clock.origins_ns,
@@ -1061,7 +1146,7 @@ def _direct_light(kernel, source, light, *, clock, config, timings):
 def _compile_part(kernel, elements, mask, *, phase_index, frequencies, basis, fold):
     """Project the selected elements onto the axial basis in the node bands."""
     part = elements if np.all(mask) else elements.subset(mask)
-    reference = part.field(0, phase_index=phase_index)
+    reference = part.field(0, phase_index=phase_index)  # field 0: the c_0 photons, whose cone fixes the axis frame
     return node_sources(kernel, part, basis=basis, fold=fold, omega_per_ns=frequencies,
                         frame=AxisFrame.of(reference))
 
@@ -1087,6 +1172,8 @@ def _compile_folded_source(kernel, light, delays, *, tables, config):
     options = dict(phase_index=light.max_phase, basis=config.basis, fold=tables.fold)
     on_time = _compile_part(kernel, light.elements, delays.prompt, frequencies=omega, **options)
     late = ~delays.prompt
+    # omega[0] = 0 (checked in _shower_tables): the delayed steps enter only
+    # their time-integrated charge here; their bins come from the delay cells below.
     delayed_zero = (_compile_part(kernel, light.elements, late, frequencies=omega[:1], **options)
                     if np.any(late) else None)
     delayed = [_ShiftedSource(group.shift_ns, _compile_part(
@@ -1125,10 +1212,11 @@ def _radial_screen(kernel, light, node_light, *, tables, receivers, basis):
         N_b = \sqrt{4\pi}\,|a_{00}|/\eta_b .
 
     The tail bound of the node bands is scaled to the whole spectrum by the
-    quadrature weights :math:`s_k` of the fold:
+    quadrature weights :math:`w_b` of the fold (``fold.scale``), a different
+    quantity from the predictor margin :math:`s`:
 
     .. math::
-        {\rm tail} = \frac{\sum_k s_k}{\sum_{b\in J} s_b}\sum_{b\in J} {\rm tail}_b ,
+        {\rm tail} = \frac{\sum_b w_b}{\sum_{b\in J} w_b}\sum_{b\in J} {\rm tail}_b ,
 
     which assumes that the bands outside :math:`J` leave out no more light per
     unit weight than the node bands.
@@ -1325,16 +1413,21 @@ def _charge_selection(direct, prompt, sources, *, radial, receivers, prediction,
     predicted = prediction.on_time_pe
     late_charge = prediction.delayed_pe
 
+    # 1. Order charges.
     charge = _order_charges(direct, prompt)
     prompt_charge = charge[:, :2].sum(axis=1)
+    # Computable: order >=2 source points in the radial window, or nonzero order 1 or 0 charge.
     computable = used | (prompt.charge_pe > 0) | (charge[:, 0] > 0)
+    # 2. Candidates.
     candidate = _candidates(used, prompt_charge=prompt_charge, predicted=predicted,
                             late_charge=late_charge, extra=extra, threshold=threshold, safety=safety)
     zero_sources = [replace(item, channels=np.ascontiguousarray(item.channels[:, :, :1]))
                     for item in sources]
     level = np.where(used, _ChargeLevel.PREDICTED, _ChargeLevel.OUTSIDE_WINDOW).astype(np.int8)
+    # 3. Exact zero-frequency charge or fallback.
     exact = _exact_or_fallback(receivers, tables, zero_sources, candidate,
                                used=used, predicted=predicted, safety=safety)
+    # 4. Active OMs and consistency checks.
     candidate = exact.candidate
     charge[:, 2] = predicted + late_charge
     charge[candidate, 2] = exact.exact_charge_pe[candidate] + late_charge[candidate]
@@ -1366,11 +1459,14 @@ def _multiple_scattering(direct, prompt, node_light, *, tables, receivers, radia
 
     rows = np.flatnonzero(selected.active & (radial.used > 0))
     with timings.stage("full_apply_seconds"):
-        with timings.stage("prompt_full_apply_seconds"):
+        with timings.stage("on_time_full_apply_seconds"):
             spectrum = _folded_spectrum(receivers, tables, source.on_time, rows=rows)
         delayed = [_ShiftedSpectrum(group.shift_ns, _folded_spectrum(
             receivers, tables, group.points, rows=rows)) for group in source.delayed]
     # Delayed light enters the charge and bins. The stored spectrum holds on-time light.
+    # Row 0 is omega = 0 (checked in _shower_tables), where S(0) is the time-integrated
+    # charge: set it to the on-time order >=2 charge Q_{>=2} - Q_{>=2}^{delayed}, exact on
+    # candidates and predicted elsewhere, so the stored spectrum carries every OM's charge.
     spectrum[0] = selected.charge_pe[:, 2] - prediction.delayed_pe
     return _Scattering(
         charge_pe=selected.charge_pe, active=selected.active, spectrum=spectrum, delayed=delayed,
@@ -1405,7 +1501,8 @@ def _relative_spectrum(spectrum, origins_ns, tables):
     ns is the constant 1:
 
     >>> omega = np.array([0.0, 0.5, 1.0])
-    >>> tables = _ShowerTables(None, None, omega, omega, None, None, None)
+    >>> tables = _ShowerTables(store=None, indices=None, omega=omega, output_omega=omega,
+    ...                        fold=None, folded=None, zero=None)
     >>> spectrum = np.exp(1j * omega * 5.0)[:, None]
     >>> np.allclose(_relative_spectrum(spectrum, np.array([5.0]), tables), 1.0)
     True
@@ -1451,7 +1548,7 @@ def _shower_bins(kernel, light, direct, *, prompt, scattering, tables, clock, co
 
 
 def _shower_response(kernel, setup, bins, *, direct, prompt, scattering, axial, config, timings):
-    """Build the response and add the contribution inside the table's lower radius."""
+    """Build the response from the bins and the record of the route."""
     from ..transport import HybridTransportResponse
 
     light, tables, clock = setup.light, setup.tables, setup.clock
@@ -1464,11 +1561,16 @@ def _shower_response(kernel, setup, bins, *, direct, prompt, scattering, axial, 
         relative_time_edges_ns=kernel.config.relative_time_edges_ns.copy(),
         spectrum_ge2_pe=scattering.spectrum, components_pe=bins, charge_components_pe=scattering.charge_pe,
         time_origin_ns=clock.origins_ns, active=scattering.active, method="shower", metadata=metadata)
-    if np.any(axial.radial.near):
+    return response
+
+
+def _add_near_field_light(response, kernel, setup, *, radial):
+    """Add the order >=2 light of source points below the lower table radius, in place."""
+    if np.any(radial.near):
         from ..near_field import add_near_field
 
-        add_near_field(response=response, kernel=kernel, source=light.elements,
-                       bundle=tables.store.bundle(kernel, tables.indices), label="shower")
+        add_near_field(response=response, kernel=kernel, source=setup.light.elements,
+                       bundle=setup.tables.store.bundle(kernel, setup.tables.indices), label="shower")
     return response
 
 
