@@ -326,3 +326,41 @@ def test_builder_formulas_reach_their_limits(monkeypatch):
     # The radial grid has no node on or inside the glass and ends at the requested radius.
     nodes = bundle._grids(.25, 500.)
     assert nodes[0] > .25 and nodes[-1] == 500. and np.all(np.diff(nodes) > 0)
+
+
+def test_first_beta_charge_yield_slope_and_mode_reach_their_limits(monkeypatch):
+    monkeypatch.syspath_prepend(str(SCRIPTS))
+    beta = importlib.import_module("build_first_beta_charge")
+    # Y' = S_2 / (S_0 - S_2) is Y' = 1 / (n^2 - 1) for one index n, and r(s) is the yield ratio of beta n.
+    n, speed = 1.35, .999
+    tables = dict(s0w=np.array([1.]), s2w=np.array([1. / n**2]))
+    slope = beta.cherenkov_yield_slope(tables)
+    assert slope == pytest.approx(1. / (n**2 - 1.))
+    exact = (1. - 1. / (speed * n)**2) / (1. - 1. / n**2)
+    assert beta.yield_ratio(beta.s_of_beta(speed), slope) == pytest.approx(exact, rel=1e-14)
+    # The mode of a charge that is the yield alone is zero, and q_0 + s d reproduces q_a / r at the anchor.
+    s_anchor = beta.s_of_beta(speed)
+    ratio = beta.yield_ratio(s_anchor, slope)
+    q_one, q_anchor = np.array([3., 5.]), np.array([2.5, 6.])
+    mode = beta.charge_slope_in_s(q_one, q_anchor, s_anchor=s_anchor, yield_ratio_anchor=ratio)
+    np.testing.assert_allclose(ratio * (q_one + s_anchor * mode), q_anchor, rtol=1e-14)
+    # Prefixes: D_L(x_{k+1}) - D_L(x_k) = D_R(x_k) - D_R(x_{k+1}) = c_k, and D_L + D_R is the total.
+    cells = np.array([[1., -2.], [3., .5], [-4., 7.]])
+    prefixes = beta.prefix_sums(cells)
+    np.testing.assert_array_equal(np.diff(prefixes.left, axis=0), cells)
+    np.testing.assert_array_equal(-np.diff(prefixes.right, axis=0), cells)
+    np.testing.assert_allclose(prefixes.left + prefixes.right, np.tile(cells.sum(axis=0), (4, 1)))
+    # The narrow cut at the cone point does not enter the verdict; a bad regular cut does.
+    narrow = [i for i, cut in enumerate(beta.VALIDATION_CUTS) if not cut.in_verdict]
+    assert len(narrow) == 1
+    bad_narrow = beta.ValidationRecord(4., 1., narrow[0], 0, 1., 2., 1., 1.)
+    good = beta.ValidationRecord(4., 1., 0, 0, 1., 1., 0., 0.)
+    assert beta.verdict([good, bad_narrow])
+    assert not beta.verdict([good, beta.ValidationRecord(4., 1., 0, 1, 1., 2., 1., 1.)])
+    # A reference of zero gives finite errors; a weak signal is judged against the floor.
+    errors = beta.validation_errors(np.array([0.]), np.array([0.]))
+    assert errors.relative[0] == 0. and errors.scaled[0] == 0.
+    weak = beta.validation_errors(np.array([2e-20]), np.array([1e-20]))
+    assert weak.scaled[0] == pytest.approx(1e-20 * FRANK_TAMM_PREFACTOR_NM_PER_M / beta.CHARGE_FLOOR_PE)
+    # The speed of the base atlas and of the builder use one spectral order.
+    assert beta.SPECTRAL_ORDER == importlib.import_module("build_track_first_atlas").NUMERICS.spectral_order
