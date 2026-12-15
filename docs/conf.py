@@ -25,6 +25,8 @@ sys.path.insert(0, str(SRC))
 import lighthit  # noqa: E402
 
 project = "LightHit"
+author = "Dmitry V. Naumov"
+copyright = author
 version = release = lighthit.__version__
 root_doc = "docs/index"
 language = "en"

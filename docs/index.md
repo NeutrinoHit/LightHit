@@ -1,5 +1,7 @@
 # LightHit
 
+*Dmitry V. Naumov*
+
 LightHit computes the expected number of photoelectrons that Cherenkov light
 of charged particles, or a calibration flash, produces in every optical module
 (OM) of a neutrino telescope, per time bin. This book collects the user guide,
