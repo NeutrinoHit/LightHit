@@ -156,3 +156,71 @@ def test_estimators_reject_invalid_input(call, message):
 def test_sample_halfspace_rejects_invalid_input(kwargs):
     with pytest.raises(ValueError):
         sample_halfspace(Medium(1., 0., 0., 1.4), HalfSpaceBoundary(), SurfacePort.pencil(), **kwargs)
+
+
+def test_hg_cosine_from_uniform_median_and_isotropic_limit():
+    from lighthit.experimental.halfspace_mc import _hg_cosine_from_uniform
+    # g = 0.9, xi = 1/2: sqrt(q) = 0.19, mu = (1.81 - 0.0361)/1.8.
+    assert _hg_cosine_from_uniform(.9, .5) == pytest.approx((1.81-.0361)/1.8, rel=1e-14)
+    # xi = 0 and 1 give the end points mu = -1 and 1 for any g.
+    for g in (.9, -.5):
+        assert _hg_cosine_from_uniform(g, 0.) == pytest.approx(-1.)
+        assert _hg_cosine_from_uniform(g, 1.) == pytest.approx(1.)
+    assert _hg_cosine_from_uniform(0., .25) == -.5
+
+
+@pytest.mark.xfail(strict=True, reason="below g = 3e-8 the HG inverse loses digits to the cancellation "
+                   "1 + g^2 - q (error eps/(2 g) = 1.4e-6 at g = 1e-10); the isotropic branch "
+                   "starts only at 1e-12")
+def test_hg_cosine_near_the_isotropic_threshold():
+    from decimal import Decimal, getcontext
+    from lighthit.experimental.halfspace_mc import _hg_cosine_from_uniform
+    getcontext().prec = 60
+    g, uniform = 1e-10, .3
+    G, X = Decimal(g), Decimal(uniform)
+    sqrt_q = (1 - G*G) / (1 - G + 2*G*X)
+    exact = (1 + G*G - sqrt_q*sqrt_q) / (2*G)
+    assert abs(_hg_cosine_from_uniform(g, uniform) - float(exact)) < 1e-8
+
+
+def test_draw_ray_index_follows_the_weights():
+    from lighthit.experimental.halfspace_mc import _draw_ray_index
+    cumulative = np.cumsum([.25, .75])
+    draws = np.array([_draw_ray_index(cumulative) for _ in range(20000)])
+    fraction = draws.mean()
+    assert abs(fraction-.75) < 5*np.sqrt(.75*.25/len(draws))
+    assert set(draws.tolist()) == {0, 1}
+
+
+def test_enter_photon_refracts_and_weights_by_the_fresnel_transmission():
+    from lighthit.experimental.halfspace_mc import _enter_photon
+    n = 1.4
+    normal = _enter_photon(np.array([[0., 0., 1.]]), np.array([1.]), n, 0.)
+    assert normal.weight == pytest.approx(1-1/36)
+    assert normal.photon == (0., 0., 0., 0., 0., 1.)
+    # Snell: sin(theta_t) = sin(theta_0)/n; horizontal components are divided by n.
+    direction = np.array([[.6, 0., .8]])
+    slanted = _enter_photon(direction, np.array([1.]), n, 0.)
+    assert slanted.photon.ux == pytest.approx(.6/n)
+    assert slanted.photon.uz == pytest.approx(np.sqrt(1-(.6/n)**2))
+
+
+def test_meet_plane_total_reflection_reverses_uz_and_keeps_the_photon_in():
+    from lighthit.experimental.halfspace_mc import _meet_plane, _Photon
+    ratio = 1.4
+    # sin(theta_i) = .99 exceeds the critical value 1/1.4, so R = 1.
+    ux = .99
+    photon = _Photon(.3, -.2, 1e-17, ux, 0., -np.sqrt(1-ux**2))
+    crossing = _meet_plane(photon, ratio)
+    assert crossing.reflected and crossing.photon.z_m == 0.
+    assert crossing.photon.uz == pytest.approx(np.sqrt(1-ux**2))
+    assert (crossing.photon.x_m, crossing.photon.y_m) == (.3, -.2)
+
+
+def test_orders_partition_every_estimator():
+    medium = Medium(.2, 1., .3, 1.4)
+    sample = sample_halfspace(medium, HalfSpaceBoundary(1.4), SurfacePort.pencil(), photons=5000, seed=3)
+    by_order = sample._estimate_by_order(sample.entered_weight)
+    assert by_order.mean.shape == (3,)
+    assert by_order.mean.sum() + np.mean(sample.entered_weight*(sample.order < 0)) \
+        == pytest.approx(sample.entered_weight.mean(), rel=1e-12)

@@ -4,50 +4,59 @@ Why
 ---
 These histories check the half-space solver without sharing its angular
 quadrature, mode matching, or spatial and temporal inversions. Flight
-lengths and HG angles are sampled directly; the dielectric plane is smooth
-and uses analog Fresnel reflection, so no angular or depth mesh and no modal
-solver enters.
+lengths and HG angles are sampled directly; the dielectric plane is smooth.
+The entry is weighted by the Fresnel transmission :math:`T`, and the
+reflection at the plane from inside is sampled with the probability
+:math:`R`. So no angular or depth mesh and no modal solver enters. The
+solver that these histories check is :mod:`lighthit.experimental.halfspace`.
 
 Notation
 --------
 The medium fills :math:`z \ge 0`; the plane :math:`z = 0` is the interface
 to the exterior; the outward normal is :math:`-\hat z`.
 
-=====================  ======================  =========  ==============================================
-symbol                 code                    unit       meaning
-=====================  ======================  =========  ==============================================
-:math:`\mu_a`          ``mu_a``                1/m        absorption coefficient
-:math:`\mu_s`          ``mu_s``                1/m        scattering coefficient
-:math:`\mu_t`          ``mu_t``                1/m        :math:`\mu_a + \mu_s`
-:math:`g`              ``g``                   1          HG anisotropy, :math:`\langle\cos\theta\rangle`
-:math:`n`              ``n``                   1          interior-to-exterior phase-index ratio
-:math:`v`              ``speed_m_per_ns``      m/ns       group speed in the medium
-:math:`\xi`            ``uniform``             1          uniform random number in [0, 1)
-:math:`\mu_e`          ``cosine_external``     1          cosine to the outward normal after escape
-:math:`\mu_i`          ``incidence_cosine``    1          cosine of the angle of incidence at the plane
-:math:`\mu`            ``cosine``              1          HG scattering cosine
-:math:`(x, y)`         ``x_m``, ``y_m``        m          escape point in the plane
-:math:`s`              ``path_m``              m          total length travelled in the medium
-:math:`T`              ``entered_weight``      1          Fresnel transmission at the entry, :math:`1-R`
-:math:`\mathbf q`      ``q_per_m``             rad/m      horizontal wavevector
-:math:`\omega`         ``omega_per_ns``        rad/ns     angular frequency
-:math:`\sigma`         ``source_sigma_m``      m          standard deviation of the Gaussian launch spot
-cell                   ``cells_m``             m          box, lower and upper corner, shape (2, 3)
-=====================  ======================  =========  ==============================================
+===================  ===========================  ======  ========================================================
+symbol               code                         unit    meaning
+===================  ===========================  ======  ========================================================
+:math:`\mu_a`        ``mu_a``                     1/m     absorption coefficient
+:math:`\mu_s`        ``mu_s``                     1/m     scattering coefficient
+:math:`\mu_t`        ``mu_t``                     1/m     :math:`\mu_a + \mu_s`
+:math:`g`            ``g``                        1       HG anisotropy, :math:`\langle\cos\theta\rangle`
+:math:`n`            ``n``                        1       interior-to-exterior phase-index ratio
+:math:`v`            ``speed_m_per_ns``           m/ns    group speed in the medium
+:math:`\xi`          ``uniform``                  1       uniform random number in [0, 1)
+:math:`\mu_0`        ``directions[:, 2]``         1       cosine of the incident exterior ray to the inward normal
+:math:`\mu_e`        ``cosine_external``          1       cosine to the outward normal after escape
+:math:`\mu_i`        ``incidence_cosine``         1       cosine of the angle of incidence at the plane
+:math:`\mu`          ``cosine``                   1       HG scattering cosine
+:math:`(x, y)`       ``x_m``, ``y_m``             m       escape point in the plane
+:math:`s`            ``path_m``                   m       total length travelled in the medium
+:math:`T`            ``entered_weight``           1       Fresnel transmission at the entry, :math:`1-R`
+:math:`\mathbf q`    ``q_per_m``                  rad/m   horizontal wavevector
+:math:`\omega`       ``omega_per_ns``             rad/ns  angular frequency
+:math:`\sigma`       ``source_sigma_m``           m       standard deviation of the Gaussian launch spot
+:math:`\alpha`       ``half_angle_rad``           rad     half-angle of the exterior aperture
+:math:`\delta\mu_a`  ``absorption_offset_per_m``  1/m     absorption added to the traced medium
+:math:`\mathbf x_d`  ``detector_xy_m``            m       centre of the Gaussian detector in the plane
+:math:`\sigma_d`     ``detector_sigma_m``         m       standard deviation of the Gaussian detector
+:math:`\ell_c`       ``cell_path_m``              m       path length of one history inside cell :math:`c`
+:math:`V_c`          ``volume_m3``                m^3     volume of cell :math:`c`
+cell                 ``cells_m``                  m       box, lower and upper corner, shape (2, 3)
+===================  ===========================  ======  ========================================================
 
 Method
 ------
 1. **Entry.** Draw an external ray with probability proportional to the port
    flux weights. Refract it with Snell's law, :math:`n \sin\theta_t =
-   \sin\theta_e`, so that :math:`u_\perp = \sqrt{1 - (1-\mu_e^2)/n^2}` and the
+   \sin\theta_0`, so that :math:`u_z = \sqrt{1 - (1-\mu_0^2)/n^2}` and the
    horizontal components are divided by :math:`n`. The photon enters with the
-   weight :math:`T = 1 - R(\mu_e, 1/n)`; a photon with :math:`T = 0` is lost
+   weight :math:`T = 1 - R(\mu_0, 1/n)`; a photon with :math:`T = 0` is lost
    at the entry. With a Gaussian spot the start :math:`(x, y)` is drawn from
    a normal distribution of width :math:`\sigma`.
-2. **Free flight.** Draw :math:`s = -\ln\xi / \mu_t`. At a collision the
-   photon is absorbed with probability :math:`\mu_a/\mu_t`; otherwise it
-   scatters. The HG cosine is the inverse of its cumulative distribution
-   (with :math:`q = 1 + g^2 - 2 g \mu`):
+2. **Free flight and collision.** Draw :math:`s = -\ln\xi / \mu_t`. At a
+   collision the photon is absorbed with probability :math:`\mu_a/\mu_t`;
+   otherwise it scatters. The HG cosine is the inverse of its cumulative
+   distribution (with :math:`q = 1 + g^2 - 2 g \mu`):
 
    .. math:: \sqrt q = \frac{1 - g^2}{1 - g + 2 g \xi}, \qquad
              \mu = \frac{1 + g^2 - q}{2 g},
@@ -67,6 +76,11 @@ Method
    e^{-\delta\mu_a s}\,e^{i\omega s/v - i\mathbf q\cdot\mathbf x}`
    (:math:`\alpha` is the aperture half-angle, :math:`\delta\mu_a` an
    optional added absorption).
+
+In the code, step 1 is :func:`_enter_photon`; steps 2 and 3 are
+:func:`_flight_length_m`, :func:`_distance_to_plane_m`, :func:`_advance`,
+:func:`_collide` and :func:`_meet_plane`, called in this order by
+:func:`_trace_history`; step 4 is :func:`_record_escape` and the estimators.
 
 Fresnel reflectance of :func:`_interface`, for the ratio
 :math:`r = n_\mathrm{in}/n_\mathrm{out}` and the incidence cosine
@@ -90,7 +104,7 @@ See the independent checks in ``docs/halfspace.md``.
 """
 from dataclasses import dataclass
 import math
-from typing import NamedTuple
+from typing import NamedTuple, TypedDict
 
 import numpy as np
 from numpy.typing import ArrayLike
@@ -103,12 +117,15 @@ from .halfspace_boundary import HalfSpaceBoundary
 
 #: Smallest uniform number used in a flight, so that -ln(xi) stays finite:
 #: -ln(1e-300) = 690.8 mean free paths. It lies above the smallest normal
-#: double, 2.2e-308, and is reached with probability 1e-300.
+#: double, 2.2e-308. The numba generator returns multiples of 2**-53, so the
+#: clamp acts only when it returns exactly 0, with probability 2**-53 = 1.1e-16.
 _MIN_FLIGHT_UNIFORM = 1e-300
 
 #: Below |g| = 1e-12 the HG inverse divides by g, whose rounding error grows
 #: as 1/g, while the isotropic formula mu = 2 xi - 1 differs from the HG
-#: cosine only by O(g) = O(1e-12).
+#: cosine only by O(g) = O(1e-12). Measured with 60-digit arithmetic, the HG
+#: branch is off by 1.4e-4 at g = 1e-12 and 1.4e-6 at g = 1e-10, and the two
+#: errors meet near g = 3e-8; see ``test_hg_cosine_near_the_isotropic_threshold``.
 _ISOTROPIC_G_THRESHOLD = 1e-12
 
 #: The transverse frame of a direction u is built from u x e_z when
@@ -118,13 +135,18 @@ _TRANSVERSE_FRAME_SWITCH = 0.9
 
 #: Default of ``sample_halfspace(photons=...)``. The error of an estimate
 #: follows from the count of detected histories and is returned with it as
-#: ``stderr_real``. Open: the value was chosen by hand; no script measured the
-#: error it gives.
+#: ``stderr_real``. The count 2e5 gives a relative standard error of 0.6 %
+#: on an escaped fraction of 0.13, and the error falls as 1/sqrt(photons)
+#: (``PYTHONPATH=src python scripts/halfspace_mc_budget.py``).
 _DEFAULT_PHOTONS = 200000
 
 #: Default of ``sample_halfspace(max_events=...)``: the event count (flights)
 #: allowed per history. Exceeding it raises an error, so a value too small is
-#: visible and never biases a result. Open: no script that measured it.
+#: visible and never biases a result. The number of collisions before an
+#: absorption is geometric with mean mu_t/mu_a, so 2e5 histories stay below
+#: 1e4 events (on average one history exceeds it) while mu_a/mu_t >
+#: ln(2e5)/1e4 = 1.2e-3, checked by the same script; weaker absorption needs a
+#: larger limit, which the validation experiments set as 100 mu_t/mu_a.
 _DEFAULT_MAX_EVENTS = 10000
 
 #: Default seed of ``sample_halfspace``. It is arbitrary and fixed only so
@@ -142,6 +164,48 @@ class _InterfaceRay(NamedTuple):
     transmitted_cosine: float
 
 
+class _Photon(NamedTuple):
+    """Position (m) and unit direction of a photon in the medium."""
+
+    x_m: float
+    y_m: float
+    z_m: float
+    ux: float
+    uy: float
+    uz: float
+
+
+class _Entry(NamedTuple):
+    """Photon after step 1; ``weight`` is :math:`T`, zero when it is lost."""
+
+    photon: _Photon
+    weight: float
+
+
+class _Optics(NamedTuple):
+    """Optical constants of the traced medium and plane."""
+
+    mu_a: float
+    mu_t: float
+    g: float
+    n: float
+
+
+class _Collision(NamedTuple):
+    """Photon after a collision; ``absorbed`` ends the history."""
+
+    photon: _Photon
+    absorbed: bool
+
+
+class _PlaneCrossing(NamedTuple):
+    """Photon at the plane: reflected inward, or escaping with ``cosine_external``."""
+
+    photon: _Photon
+    reflected: bool
+    cosine_external: float
+
+
 class _HistoryArrays(NamedTuple):
     """Per-photon output of the kernel :func:`_histories`."""
 
@@ -152,7 +216,17 @@ class _HistoryArrays(NamedTuple):
     order: np.ndarray
     entered_weight: np.ndarray
     cell_path_m: np.ndarray
-    event_limit_count: int
+    reached_event_limit: np.ndarray
+
+
+class PhotonBalance(TypedDict):
+    """Fractions per incident photon, as returned by :meth:`HalfSpaceSamples.photon_balance`."""
+
+    specular: float
+    entered: float
+    absorbed: float
+    escaped: float
+    residual: float
 
 
 @njit(cache=True)
@@ -183,6 +257,15 @@ def _interface(incidence_cosine, ratio):
     :math:`\sin^2\theta_t \ge 1` is total reflection, :math:`R = 1`, with
     :math:`\cos\theta_t = 0`; normal incidence gives
     :math:`R = ((r-1)/(r+1))^2`.
+
+    Example
+    -------
+    Normal incidence from the exterior onto a medium with :math:`n = 1.4`
+    gives :math:`R = (0.4/2.4)^2 = 1/36`, and the ray stays normal:
+
+    >>> reflectance, transmitted_cosine = _interface(1., 1/1.4)
+    >>> round(reflectance, 12) == round(1/36, 12), transmitted_cosine
+    (True, 1.0)
     """
     if ratio == 1.:
         return _InterfaceRay(0., incidence_cosine)
@@ -243,8 +326,8 @@ def _segment_cells(x_m, y_m, z_m, ux, uy, uz, length_m, cells_m, track_m):
 
 
 @njit(cache=True)
-def _hg_cosine(g):
-    r"""Draw the HG scattering cosine by inverting its cumulative distribution.
+def _hg_cosine_from_uniform(g, uniform):
+    r"""HG scattering cosine for the uniform number :math:`\xi`, by inverting its cumulative distribution.
 
     With :math:`q = 1 + g^2 - 2 g \mu`, the cumulative distribution
     :math:`F(\mu)` of the HG cosine is inverted by
@@ -254,13 +337,27 @@ def _hg_cosine(g):
 
     and :math:`\mu = 2\xi - 1` for :math:`|g| < 10^{-12}`
     (:data:`_ISOTROPIC_G_THRESHOLD`). The result is clipped to [-1, 1].
-    Draws one uniform number.
+
+    Example
+    -------
+    The median :math:`\xi = 1/2` of :math:`g = 0.9` gives
+    :math:`\sqrt q = 0.19/1.0`, so :math:`\mu = (1.81 - 0.0361)/1.8 = 0.9855`:
+
+    >>> round(_hg_cosine_from_uniform(.9, .5), 6)
+    0.9855
+    >>> _hg_cosine_from_uniform(0., .25)
+    -0.5
     """
-    uniform = np.random.random()
     if abs(g) < _ISOTROPIC_G_THRESHOLD:
         return 2 * uniform - 1
     sqrt_q = (1 - g*g) / (1 - g + 2*g*uniform)
     return max(-1., min(1., (1 + g*g - sqrt_q*sqrt_q) / (2*g)))
+
+
+@njit(cache=True)
+def _hg_cosine(g):
+    """Draw the HG scattering cosine; takes one uniform number, see :func:`_hg_cosine_from_uniform`."""
+    return _hg_cosine_from_uniform(g, np.random.random())
 
 
 @njit(cache=True)
@@ -298,14 +395,140 @@ def _scatter_direction(ux, uy, uz, g):
 
 
 @njit(cache=True)
-def _record_escape(out, photon, x_m, y_m, path_m, cosine_external, collisions, track_m):
-    """Store the escape of one history in the output arrays (step 4)."""
-    out.x_m[photon] = x_m
-    out.y_m[photon] = y_m
-    out.path_m[photon] = path_m
-    out.cosine_external[photon] = cosine_external
-    out.order[photon] = min(collisions, 2)
-    out.cell_path_m[photon] = track_m
+def _draw_ray_index(cumulative_weights):
+    r"""Index :math:`j` of the port ray drawn with probability :math:`w_j`.
+
+    ``cumulative_weights`` is the running sum of the flux weights. The draw
+    compares :math:`\xi` with it directly, which gives :math:`P(j) = w_j` because
+    :class:`SurfacePort` requires :math:`\sum_j w_j = 1` to within
+    ``DIRECTION_TOLERANCE``. The last index also absorbs the rounding deficit
+    of the sum.
+
+    Example
+    -------
+    Weights 0.25 and 0.75 have the cumulative sums 0.25 and 1, so
+    :math:`\xi < 0.25` gives index 0 and the rest index 1. A single ray
+    always gives index 0:
+
+    >>> int(_draw_ray_index(np.array([1.])))
+    0
+    """
+    index = np.searchsorted(cumulative_weights, np.random.random())
+    return min(index, len(cumulative_weights) - 1)
+
+
+@njit(cache=True)
+def _enter_photon(directions, cumulative_weights, n, sigma_m):
+    r"""Step 1: draw a port ray, refract it, weight it by :math:`T = 1 - R(\mu_0, 1/n)`.
+
+    The photon starts at the origin, or at a normal-distributed point of
+    width ``sigma_m`` in the plane. A photon with :math:`T = 0` is lost: its
+    position and direction are zero and no further number is drawn.
+    """
+    ray = _draw_ray_index(cumulative_weights)
+    entry_ray = _interface(directions[ray, 2], 1 / n)
+    weight = 1 - entry_ray.reflectance
+    if weight == 0:
+        return _Entry(_Photon(0., 0., 0., 0., 0., 0.), weight)
+    ux, uy = directions[ray, 0] / n, directions[ray, 1] / n
+    x_m, y_m = 0., 0.
+    if sigma_m > 0:
+        x_m, y_m = sigma_m * np.random.normal(), sigma_m * np.random.normal()
+    return _Entry(_Photon(x_m, y_m, 0., ux, uy, entry_ray.transmitted_cosine), weight)
+
+
+@njit(cache=True)
+def _flight_length_m(mu_t):
+    r"""Step 2: free flight :math:`s = -\ln\xi/\mu_t`; takes one uniform number."""
+    return -math.log(max(np.random.random(), _MIN_FLIGHT_UNIFORM)) / mu_t
+
+
+@njit(cache=True)
+def _distance_to_plane_m(photon):
+    r"""Distance :math:`-z/u_z` to the plane :math:`z = 0`; infinite when moving away from it."""
+    if photon.uz < 0:
+        return -photon.z_m / photon.uz
+    return np.inf
+
+
+@njit(cache=True)
+def _advance(photon, length_m, cells_m, track_m):
+    """Move the photon by ``length_m`` along its direction, adding the path in each cell to ``track_m``."""
+    _segment_cells(photon.x_m, photon.y_m, photon.z_m, photon.ux, photon.uy, photon.uz,
+                   length_m, cells_m, track_m)
+    return _Photon(photon.x_m + photon.ux * length_m, photon.y_m + photon.uy * length_m,
+                   photon.z_m + photon.uz * length_m, photon.ux, photon.uy, photon.uz)
+
+
+@njit(cache=True)
+def _collide(photon, optics):
+    r"""Step 2: absorb with probability :math:`\mu_a/\mu_t`, otherwise scatter (HG, uniform azimuth)."""
+    if np.random.random() < optics.mu_a / optics.mu_t:
+        return _Collision(photon, True)
+    ux, uy, uz = _scatter_direction(photon.ux, photon.uy, photon.uz, optics.g)
+    return _Collision(_Photon(photon.x_m, photon.y_m, photon.z_m, ux, uy, uz), False)
+
+
+@njit(cache=True)
+def _meet_plane(photon, n):
+    r"""Step 3: the photon is at the plane; reflect with :math:`R(-u_z, n)` or escape.
+
+    The photon is placed at :math:`z = 0`. A reflection reverses :math:`u_z`.
+    At an escape the exterior cosine is the Snell cosine of :func:`_interface`.
+    """
+    on_plane = _Photon(photon.x_m, photon.y_m, 0., photon.ux, photon.uy, photon.uz)
+    exit_ray = _interface(-photon.uz, n)
+    if np.random.random() < exit_ray.reflectance:
+        reflected = _Photon(on_plane.x_m, on_plane.y_m, 0., on_plane.ux, on_plane.uy, -on_plane.uz)
+        return _PlaneCrossing(reflected, True, 0.)
+    return _PlaneCrossing(on_plane, False, exit_ray.transmitted_cosine)
+
+
+@njit(cache=True)
+def _record_escape(out, index, photon, path_m, cosine_external, collisions, track_m):
+    """Step 4: store the escape of history ``index`` in the output arrays."""
+    out.x_m[index] = photon.x_m
+    out.y_m[index] = photon.y_m
+    out.path_m[index] = path_m
+    out.cosine_external[index] = cosine_external
+    out.order[index] = min(collisions, _ORDER_COUNT - 1)
+    out.cell_path_m[index] = track_m
+
+
+@njit(cache=True)
+def _trace_history(photon, optics, cells_m, max_events, out, index):
+    """Steps 2-4 for one entered photon; returns False if it used up ``max_events`` flights."""
+    path_m, collisions = 0., 0
+    track_m = np.zeros(len(cells_m))
+    for _ in range(max_events):
+        flight_m = _flight_length_m(optics.mu_t)
+        plane_m = _distance_to_plane_m(photon)
+        if plane_m <= flight_m:
+            photon = _advance(photon, plane_m, cells_m, track_m)
+            path_m += plane_m
+            crossing = _meet_plane(photon, optics.n)
+            photon = crossing.photon
+            if not crossing.reflected:
+                _record_escape(out, index, photon, path_m, crossing.cosine_external, collisions, track_m)
+                return True
+            continue
+        photon = _advance(photon, flight_m, cells_m, track_m)
+        path_m += flight_m
+        collision = _collide(photon, optics)
+        if collision.absorbed:
+            return True
+        photon = collision.photon
+        collisions += 1
+    return False
+
+
+@njit(cache=True)
+def _empty_history_arrays(photons, cell_count):
+    """Output arrays for ``photons`` histories; ``order`` is -1 (no escape) until a history escapes."""
+    return _HistoryArrays(np.zeros(photons), np.zeros(photons), np.zeros(photons),
+                          np.zeros(photons), np.full(photons, -1, np.int64),
+                          np.zeros(photons), np.zeros((photons, cell_count)),
+                          np.zeros(photons, np.bool_))
 
 
 @njit(cache=True)
@@ -341,66 +564,21 @@ def _histories(mu_a, mu_s, g, n, directions, weights, photons, seed, max_events,
     -------
     _HistoryArrays
         One row per incident photon; ``order`` is -1 for no escape.
-        ``event_limit_count`` counts the histories that used up
+        ``reached_event_limit`` marks the histories that used up
         ``max_events`` flights.
     """
     np.random.seed(seed)
-    out = _HistoryArrays(np.zeros(photons), np.zeros(photons), np.zeros(photons),
-                         np.zeros(photons), np.full(photons, -1, np.int64),
-                         np.zeros(photons), np.zeros((photons, len(cells_m))), 0)
+    out = _empty_history_arrays(photons, len(cells_m))
     cumulative_weights = np.cumsum(weights)
-    event_limit_count = 0
-    mu_t = mu_a + mu_s
-    for photon in range(photons):
-        # 1. Entry: draw a port ray, refract it, weight it by T = 1 - R.
-        ray = min(np.searchsorted(cumulative_weights, np.random.random()), len(weights) - 1)
-        entry_ray = _interface(directions[ray, 2], 1 / n)
-        out.entered_weight[photon] = 1 - entry_ray.reflectance
-        uz = entry_ray.transmitted_cosine
-        if out.entered_weight[photon] == 0:
+    optics = _Optics(mu_a, mu_a + mu_s, g, n)
+    for index in range(photons):
+        entry = _enter_photon(directions, cumulative_weights, n, sigma_m)
+        out.entered_weight[index] = entry.weight
+        if entry.weight == 0:
             continue
-        ux, uy = directions[ray, 0] / n, directions[ray, 1] / n
-        x_m, y_m, z_m = 0., 0., 0.
-        if sigma_m > 0:
-            x_m, y_m = sigma_m * np.random.normal(), sigma_m * np.random.normal()
-        path_m, collisions = 0., 0
-        track_m = np.zeros(len(cells_m))
-        ended = False
-        for _ in range(max_events):
-            # 2. Free flight of length -ln(xi)/mu_t.
-            flight_m = -math.log(max(np.random.random(), _MIN_FLIGHT_UNIFORM)) / mu_t
-            plane_distance_m = -z_m / uz if uz < 0 else np.inf
-            if plane_distance_m <= flight_m:
-                # 3. The plane comes first: reflect with R(-u_z, n) or escape.
-                _segment_cells(x_m, y_m, z_m, ux, uy, uz, plane_distance_m, cells_m, track_m)
-                x_m += ux * plane_distance_m
-                y_m += uy * plane_distance_m
-                path_m += plane_distance_m
-                z_m = 0.
-                exit_ray = _interface(-uz, n)
-                if np.random.random() < exit_ray.reflectance:
-                    uz = -uz
-                    continue
-                # 4. Record the escape.
-                _record_escape(out, photon, x_m, y_m, path_m, exit_ray.transmitted_cosine,
-                               collisions, track_m)
-                ended = True
-                break
-            _segment_cells(x_m, y_m, z_m, ux, uy, uz, flight_m, cells_m, track_m)
-            x_m += ux * flight_m
-            y_m += uy * flight_m
-            z_m += uz * flight_m
-            path_m += flight_m
-            # 2. Collision: absorb with probability mu_a/mu_t, otherwise scatter.
-            if np.random.random() < mu_a / mu_t:
-                ended = True
-                break
-            collisions += 1
-            ux, uy, uz = _scatter_direction(ux, uy, uz, g)
-        if not ended:
-            event_limit_count += 1
-    return _HistoryArrays(out.x_m, out.y_m, out.path_m, out.cosine_external, out.order,
-                          out.entered_weight, out.cell_path_m, event_limit_count)
+        finished = _trace_history(entry.photon, optics, cells_m, max_events, out, index)
+        out.reached_event_limit[index] = not finished
+    return out
 
 
 @dataclass(frozen=True)
@@ -418,7 +596,28 @@ class MonteCarloEstimate:
     stderr_imag: np.ndarray
 
 
-def _checked_wavevectors_and_frequencies(q_per_m: ArrayLike, omega_per_ns: ArrayLike):
+class _Wavevectors(NamedTuple):
+    """Checked estimator axes: ``q_per_m`` (K, 2) and ``omega_per_ns`` (F,)."""
+
+    q_per_m: np.ndarray
+    omega_per_ns: np.ndarray
+
+
+class _RadialDetector(NamedTuple):
+    """Checked radial profile: detector distances ``radii_m`` (K,) and width ``sigma_m``."""
+
+    radii_m: np.ndarray
+    sigma_m: float
+
+
+class _Detector(NamedTuple):
+    """Checked Gaussian detector: centre ``xy_m`` (2,) and width ``sigma_m``, m."""
+
+    xy_m: np.ndarray
+    sigma_m: float
+
+
+def _checked_wavevectors_and_frequencies(q_per_m: ArrayLike, omega_per_ns: ArrayLike) -> _Wavevectors:
     """Return ``q`` of shape (K, 2) and ``omega`` of shape (F,) as float arrays."""
     q_per_m = np.atleast_2d(np.asarray(q_per_m, float))
     omega_per_ns = np.atleast_1d(np.asarray(omega_per_ns, float))
@@ -426,7 +625,7 @@ def _checked_wavevectors_and_frequencies(q_per_m: ArrayLike, omega_per_ns: Array
     omega_is_valid = omega_per_ns.ndim == 1 and np.isfinite(omega_per_ns).all()
     if not (q_is_valid and omega_is_valid):
         raise ValueError("q must contain finite two-vectors and omega a finite vector")
-    return q_per_m, omega_per_ns
+    return _Wavevectors(q_per_m, omega_per_ns)
 
 
 def _checked_absorption_offset(absorption_offset_per_m: float) -> float:
@@ -437,14 +636,14 @@ def _checked_absorption_offset(absorption_offset_per_m: float) -> float:
     return offset
 
 
-def _checked_radii_and_sigma(radii_m: ArrayLike, detector_sigma_m: float):
+def _checked_radii_and_sigma(radii_m: ArrayLike, detector_sigma_m: float) -> _RadialDetector:
     """Return the radii (K,) and the detector width in metres."""
     radius_m = np.atleast_1d(np.asarray(radii_m, float))
     sigma_m = float(detector_sigma_m)
     radii_are_valid = radius_m.ndim == 1 and np.isfinite(radius_m).all() and not np.any(radius_m < 0)
     if not (radii_are_valid and math.isfinite(sigma_m) and sigma_m > 0):
         raise ValueError("radii must be finite and nonnegative and detector sigma positive")
-    return radius_m, sigma_m
+    return _RadialDetector(radius_m, sigma_m)
 
 
 def _checked_time_edges(edges_ns: ArrayLike) -> np.ndarray:
@@ -455,16 +654,21 @@ def _checked_time_edges(edges_ns: ArrayLike) -> np.ndarray:
     return edges
 
 
-def _checked_detector(detector_xy_m: ArrayLike, detector_sigma_m: float, omega_per_ns: float):
-    """Return the detector centre (2,), its width in m and the frequency in rad/ns."""
+def _checked_detector(detector_xy_m: ArrayLike, detector_sigma_m: float) -> _Detector:
+    """Return the detector centre (2,) and its width in m."""
     xy_m = np.asarray(detector_xy_m, float)
     sigma_m = float(detector_sigma_m)
-    omega = float(omega_per_ns)
     if xy_m.shape != (2,) or not np.isfinite(xy_m).all() or not math.isfinite(sigma_m) or sigma_m <= 0:
         raise ValueError("detector position must be finite and its sigma positive")
+    return _Detector(xy_m, sigma_m)
+
+
+def _checked_frequency(omega_per_ns: float) -> float:
+    """Return the angular frequency in rad/ns; it must be finite."""
+    omega = float(omega_per_ns)
     if not math.isfinite(omega):
         raise ValueError("omega_per_ns must be finite")
-    return xy_m, sigma_m, omega
+    return omega
 
 
 def _checked_count(value, name: str, minimum: int) -> int:
@@ -549,6 +753,11 @@ class HalfSpaceSamples:
         stderr_imag = np.sqrt(np.maximum(0., (np.mean(value.imag**2, axis=-1) - mean.imag**2) / (count - 1)))
         return MonteCarloEstimate(mean, stderr_real, stderr_imag)
 
+    def _estimate_by_order(self, value: ArrayLike) -> MonteCarloEstimate:
+        """Estimate ``value`` (..., photons) separately for escape orders 0, 1, >= 2; shape (..., 3)."""
+        masks = np.stack([self.order == order for order in range(_ORDER_COUNT)])
+        return self._estimate(np.asarray(value)[..., None, :] * masks)
+
     def _weights(self, half_angle_rad: float) -> np.ndarray:
         r"""Weight :math:`T\,\mathbf 1[\text{escaped},\ \mu_e \ge \cos\alpha]` per history."""
         angle = float(half_angle_rad)
@@ -611,6 +820,17 @@ class HalfSpaceSamples:
         ...                            source=SurfacePort.pencil(), photons=2)
         >>> samples.spectrum([[0., 0.]], [0.]).mean.real.ravel().tolist()
         [0.0, 0.0, 0.0]
+
+        At :math:`\mathbf q = 0`, :math:`\omega = 0` the weight is :math:`T` on
+        every escaped history, so the sum over the orders is the escaped
+        fraction of :meth:`photon_balance`:
+
+        >>> scattering = Medium(absorption_per_m=.2, scattering_per_m=1., g=.3, group_index=1.4)
+        >>> samples = sample_halfspace(medium=scattering, boundary=HalfSpaceBoundary(n=1.4),
+        ...                            source=SurfacePort.pencil(), photons=1000)
+        >>> total = samples.spectrum([0., 0.], 0.).mean.sum().real
+        >>> bool(abs(total - samples.photon_balance()["escaped"]) < 1e-12)
+        True
         """
         q_per_m, omega_per_ns = _checked_wavevectors_and_frequencies(q_per_m, omega_per_ns)
         offset_per_m = _checked_absorption_offset(absorption_offset_per_m)
@@ -624,12 +844,10 @@ class HalfSpaceSamples:
         for f, omega in enumerate(omega_per_ns):
             for k, q in enumerate(q_per_m):
                 phase = omega * self.path_m / self.speed_m_per_ns - q[0] * self.x_m - q[1] * self.y_m
-                value = weight * np.exp(1j * phase)
-                for order in range(_ORDER_COUNT):
-                    estimate = self._estimate(value * (self.order == order))
-                    mean[f, k, order] = estimate.mean
-                    stderr_real[f, k, order] = estimate.stderr_real
-                    stderr_imag[f, k, order] = estimate.stderr_imag
+                estimate = self._estimate_by_order(weight * np.exp(1j * phase))
+                mean[f, k] = estimate.mean
+                stderr_real[f, k] = estimate.stderr_real
+                stderr_imag[f, k] = estimate.stderr_imag
         return MonteCarloEstimate(mean, stderr_real, stderr_imag)
 
     def radial_density(self, radii_m: ArrayLike, *, detector_sigma_m: float,
@@ -673,11 +891,9 @@ class HalfSpaceSamples:
         mean = np.zeros((len(radius_m), _ORDER_COUNT))
         stderr_real = np.zeros_like(mean)
         for i, r_m in enumerate(radius_m):
-            gaussian = self._detector_profile(r_m, 0., sigma_m)
-            for order in range(_ORDER_COUNT):
-                estimate = self._estimate(weight * gaussian * (self.order == order))
-                mean[i, order] = estimate.mean
-                stderr_real[i, order] = estimate.stderr_real
+            estimate = self._estimate_by_order(weight * self._detector_profile(r_m, 0., sigma_m))
+            mean[i] = estimate.mean
+            stderr_real[i] = estimate.stderr_real
         return MonteCarloEstimate(mean, stderr_real, np.zeros_like(stderr_real))
 
     def time_bins(self, edges_ns: ArrayLike, *,
@@ -710,6 +926,15 @@ class HalfSpaceSamples:
         ...                            source=SurfacePort.pencil(), photons=2)
         >>> samples.time_bins([0., 1.]).mean.tolist()
         [[0.0, 0.0, 0.0]]
+
+        Bins that cover every flight time hold the whole escaped fraction:
+
+        >>> scattering = Medium(absorption_per_m=.2, scattering_per_m=1., g=.3, group_index=1.4)
+        >>> samples = sample_halfspace(medium=scattering, boundary=HalfSpaceBoundary(n=1.4),
+        ...                            source=SurfacePort.pencil(), photons=1000)
+        >>> edges_ns = [0., samples.path_m.max() / samples.speed_m_per_ns + 1.]
+        >>> bool(abs(samples.time_bins(edges_ns).mean.sum() - samples.photon_balance()["escaped"]) < 1e-12)
+        True
         """
         edges_ns = _checked_time_edges(edges_ns)
         weight = self._weights(half_angle_rad)
@@ -719,13 +944,12 @@ class HalfSpaceSamples:
         stderr_real = np.zeros((bin_count, _ORDER_COUNT))
         for i in range(bin_count):
             in_bin = (time_ns >= edges_ns[i]) & (time_ns < edges_ns[i+1])
-            for order in range(_ORDER_COUNT):
-                estimate = self._estimate(weight * in_bin * (self.order == order))
-                mean[i, order] = estimate.mean
-                stderr_real[i, order] = estimate.stderr_real
+            estimate = self._estimate_by_order(weight * in_bin)
+            mean[i] = estimate.mean
+            stderr_real[i] = estimate.stderr_real
         return MonteCarloEstimate(mean, stderr_real, np.zeros_like(stderr_real))
 
-    def photon_balance(self) -> dict[str, float]:
+    def photon_balance(self) -> PhotonBalance:
         r"""Return specular, entered, absorbed, escaped and residual fractions.
 
         All values are fractions per incident photon:
@@ -756,14 +980,14 @@ class HalfSpaceSamples:
         entered = float(self.entered_weight.mean())
         absorbed = float(np.mean(self.entered_weight * (self.order < 0)))
         escaped = float(np.mean(self.entered_weight * (self.order >= 0)))
-        return {"specular": 1-entered, "entered": entered, "absorbed": absorbed,
-                "escaped": escaped, "residual": absorbed+escaped-entered}
+        return PhotonBalance(specular=1-entered, entered=entered, absorbed=absorbed,
+                             escaped=escaped, residual=absorbed+escaped-entered)
 
     def cell_absorption_sensitivity(self, *, detector_xy_m: ArrayLike = (1., 0.),
                                     detector_sigma_m: float, half_angle_rad: float = np.pi / 2,
                                     by_order: bool = False,
                                     omega_per_ns: float = 0.) -> MonteCarloEstimate:
-        r"""Independent path-length derivative averaged over each supplied cell.
+        r"""Derivative of the detected density with respect to the absorption in each cell, from the path length in the cell.
 
         The derivative with respect to the absorption of a cell weights a
         history by minus its length :math:`\ell_c` inside the cell,
@@ -805,7 +1029,8 @@ class HalfSpaceSamples:
         >>> np.allclose(samples.cell_absorption_sensitivity(detector_sigma_m=0.1).mean, 0.)
         True
         """
-        detector_xy_m, sigma_m, omega = _checked_detector(detector_xy_m, detector_sigma_m, omega_per_ns)
+        detector_xy_m, sigma_m = _checked_detector(detector_xy_m, detector_sigma_m)
+        omega = _checked_frequency(omega_per_ns)
         gaussian = self._detector_profile(detector_xy_m[0], detector_xy_m[1], sigma_m)
         weight = self._weights(half_angle_rad) * gaussian
         if omega:
@@ -814,15 +1039,14 @@ class HalfSpaceSamples:
         value = (-self.cell_path_m * weight[:, None] / volume_m3).T
         if not by_order:
             return self._estimate(value)
-        masks = np.stack([self.order == order for order in range(_ORDER_COUNT)])
-        return self._estimate(value[:, None, :] * masks[None, :, :])
+        return self._estimate_by_order(value)
 
 
 def sample_halfspace(medium: Medium, boundary: HalfSpaceBoundary, source: SurfacePort, *,
                      photons: int = _DEFAULT_PHOTONS, seed: int = _DEFAULT_SEED,
                      max_events: int = _DEFAULT_MAX_EVENTS, source_sigma_m: float = 0.,
                      sensitivity_cells_m: ArrayLike | None = None) -> HalfSpaceSamples:
-    """Trace continuous full-HG histories for a prescribed external ray port.
+    """Trace analog photon histories (exponential flights, HG scattering, Fresnel plane) for the rays of an exterior port.
 
     Parameters
     ----------
@@ -872,8 +1096,9 @@ def sample_halfspace(medium: Medium, boundary: HalfSpaceBoundary, source: Surfac
                         n=boundary.n, directions=source.directions_external,
                         weights=source.flux_weights, photons=photons, seed=seed,
                         max_events=max_events, sigma_m=sigma_m, cells_m=cells_m)
-    if result.event_limit_count:
-        raise RuntimeError(f"{result.event_limit_count} histories exceeded max_events; "
+    event_limit_count = int(result.reached_event_limit.sum())
+    if event_limit_count:
+        raise RuntimeError(f"{event_limit_count} histories exceeded max_events; "
                            "no truncated estimate returned")
     return HalfSpaceSamples(x_m=result.x_m, y_m=result.y_m, path_m=result.path_m,
                             cosine_external=result.cosine_external, order=result.order,
