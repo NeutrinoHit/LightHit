@@ -12,29 +12,28 @@ once, in a fixed order, into one directory that can be moved and checked.
 
 Notation
 --------
-===========================  ===================================  ======
-symbol                       code                                 unit
-===========================  ===================================  ======
-Q1                           order 1: light scattered once
-GE2                          order :math:`\ge 2`: light
-                             scattered two and more times
-:math:`\beta`                ``beta``: source speed in units of   1
-                             the vacuum speed of light
-:math:`R`                    ``glass_radius_m``: radius of the    m
-                             glass sphere of the OM
-:math:`r`                    nodes of the radial grids: distance  m
-                             from the source to the OM centre
-:math:`\rho`                 ``PRIMARY_RADII``, ``TIME_RADII``:   m
-                             impact radii of the atlas rows
-:math:`u`                    axial coordinate of an atlas         m
-stage                        :class:`Stage`: commands, their
-                             products and their check
-bundle                       the output directory: ``model/``,
-                             ``tables/`` and ``bundle.json``
-===========================  ===================================  ======
+=====================  =========================================  ===================================  ======
+symbol                 code                                       meaning                              unit
+=====================  =========================================  ===================================  ======
+Q1                     ``q1-*`` stages                            order 1: light scattered once
+GE2                    ``ge2-*`` stages                           order :math:`\ge 2`: light
+                                                                  scattered two and more times
+:math:`\beta`          ``beta``                                   source speed in units of the         1
+                                                                  vacuum speed of light
+:math:`R`              ``glass_radius_m``                         radius of the glass sphere of        m
+                                                                  the OM
+:math:`r`              nodes of :func:`_grids`                    distance from the source to the      m
+                                                                  OM centre
+:math:`\rho`           ``PRIMARY_RADII``, ``TIME_RADII``          impact radii of the atlas rows       m
+:math:`u`              (axial cells of the atlases)               axial coordinate of an atlas row     m
+stage                  :class:`Stage`                             commands, their products and
+                                                                  their check
+bundle                 ``model/``, ``tables/``, ``bundle.json``   the output directory
+=====================  =========================================  ===================================  ======
 
-Q1 denotes one scattering, GE2 at least two scatterings, and beta is the
-source speed in units of the vacuum speed of light.
+A stage name of the build record is the name of its directory (``q1-*``,
+``ge2-*``). The speed :math:`\beta` of a time atlas is one of two anchors,
+:math:`\beta = 1` and ``TIME_BETA_ANCHOR``.
 
 Method
 ------
@@ -44,7 +43,17 @@ and records each completed stage, so that the same command resumes.
 1. **Inputs** (:func:`_input_stage`). Copy the model; write the radial
    grids (:func:`_grids`) and the template of the wavelength fold.
 2. **First entry** (:func:`_first_entry_stages`). Prepare first-entry
-   geometry and Q1 CDFs from the model.
+   geometry and Q1 CDFs from the model, in five stages:
+
+   * ``q1-reference``: the order-1 tables on the radial grid;
+   * ``q1-adaptive``: the adaptive order-1 atlas, a coarse subset of
+     ``q1-reference`` (``AdaptiveFirstEntry``, stride 4);
+   * ``geometry``: the geometry of the first entry on the radial grid;
+   * ``geometry-primary``: the same geometry on the grid extended to
+     :math:`\rho_{\max}\sqrt{1 + a^2}`, the farthest point of the primary
+     atlas (:func:`_write_radial_grids`);
+   * ``q1-bands``: the order-1 tables of each wavelength band
+     (``SpectralFirstEntry``), then their time-resolved (quadratic) part.
 3. **Directional transport** (:func:`_transport_stages`). Build directional
    transport with ``lighthit.receiver_bank.prepare_receiver_bank``, pack the
    stationary and time-dependent coefficients; a second bank of higher
@@ -109,13 +118,17 @@ REPOSITORY = Path(__file__).resolve().parents[2]
 RECIPE = 'lighthit/first-entry-bundle/1'
 
 #: Impact radii of the rows of the primary atlases, m. The rows resolve the
-#: finite-glass radial curvature between the first two far-field rows.
+#: finite-glass radial curvature between the first two far-field rows. The
+#: choice of the individual radii is not derived (README, "Open numerical
+#: choices").
 PRIMARY_RADII = [3, 4, 5, 8, 12, 15, 18, 21.5, 25, 30, 35, 42.5, 50, 60, 70, 85, 100, 150, 220, 300]
 #: Impact radii of the rows of the two time atlases, m, their number of
 #: axial cells, and the radii between the rows at which the interpolation
 #: in beta is checked, m (``--radii`` of ``validate_receiver_time_beta.py``).
 #: The time atlas has more rows than the primary one near 6, 9-14, 27 and
-#: 55 m; why these radii were chosen is open.
+#: 55 m; the rows were set by hand and no curvature criterion for them has
+#: been recorded. ``TIME_CELLS`` is the number of axial cells of a time atlas;
+#: the error it buys is open.
 TIME_RADII = [3, 4, 5, 5.75, 6.5, 8, 9, 10, 11, 12, 13.5, 15, 18, 21.5, 25, 27.5, 30, 35, 42.5, 50,
               52.5, 55, 57.5, 60, 70, 85, 100, 150, 220, 300]
 TIME_CELLS = 192
@@ -123,17 +136,21 @@ TIME_CHECK_RADII = [3.5, 6., 10., 12.75, 13.5, 14.25, 26.25, 27.5, 28.75, 51.25,
                     58.75, 80., 180.]
 
 # The numbers below are the recipe of the bundle. Each comment names the
-# quantity the number controls. No convergence study of them has been
-# recorded: their justification is open (README, "Open numerical choices").
+# quantity the number controls and the error it limits. No convergence
+# study of them has been recorded, and no script that doubles a setting and
+# reports the change of the charge exists: their justification is open
+# (README, "Open numerical choices").
 
 #: Lower anchor of the time atlases; the upper one is beta = 1. The time
 #: dependence on beta between the anchors is interpolated and checked at
 #: ``TIME_CHECK_RADII`` (``validate_receiver_time_beta.py``).
 TIME_BETA_ANCHOR = .999
 
-#: Radial grids (:func:`_grids`): largest step of ln r, the first node above
-#: the glass in units of R, the radius where the near grid meets the far
-#: grid (m), and the end of the ordinary grid (m).
+#: Radial grids (:func:`_grids`): largest step of ln(r - R) on the near grid
+#: and of ln r on the far grid, the first node above the glass in units of
+#: R, the radius where the near grid meets the far grid (m), and the end of
+#: the ordinary grid (m). The step limits the interpolation error of the
+#: tables in r.
 GRID_LOG_STEP = .05
 GRID_FIRST_OFFSET = .001
 GRID_NEAR_END_M = 3.
@@ -146,44 +163,59 @@ GEOMETRY_MAX_M = 1000.
 PRIMARY_AXIAL_HALF_WIDTH = TRACK_GRID.axial_half_width
 PRIMARY_EXTENSION_INTERVALS = 20
 
-#: Axial cells of the primary Q1 atlas (``TIME_CELLS`` for the time atlases).
+#: Axial cells of the primary Q1 atlas (``TIME_CELLS`` for the time atlases);
+#: the error they buy is open.
 PRIMARY_CELLS = 96
 
 #: Degree of the angular acceptance the recipe supports: the ten moments of
-#: the preview and of the atlases represent a cubic acceptance exactly.
+#: the preview and of the atlases represent a cubic acceptance exactly. The
+#: ten are the monomials :math:`d_\rho^i d_z^j` of the arrival direction with
+#: :math:`i + j \le 3`, :math:`(3+1)(3+2)/2 = 10` of them
+#: (:mod:`lighthit.muon.angular_preview`).
 ACCEPTANCE_DEGREE = 3
 
 #: Indices of the wavelength bands that are the nodes of the reduced fold
 #: (of the ``BANK_BANDS`` bands of the model; the wavelengths belong to the
-#: model).
+#: model and are not repeated here). For the reference model these are the
+#: nodes that ``BandFold.of(kernel, rank=3)`` chooses by the smallest worst
+#: residual; the effect of the rank on the order >= 2 charge is measured in
+#: ``experiments/ideas/shower-band-fold-rank.toml`` (``BandFold.of``).
 FOLD_BANDS = (10, 16, 21)
 
 #: Path and radial nodes of every ``receiver_surface.py`` stage, and the
-#: time nodes of the Q1 band tables.
+#: time nodes of the Q1 band tables. The path and radial nodes set the
+#: quadrature error of the order-1 and order >= 2 charge; the time nodes set
+#: the resolution of the Q1 band time response.
 PATH_NODES = 256
 RADIAL_NODES = 400
 Q1_TIME_NODES = 65
 
 #: Wavelength bands of a directional bank, and the source degrees of the
-#: route bank and of the stationary point-reference bank.
+#: route bank and of the stationary point-reference bank. The source degree
+#: is the highest Legendre order of the angular transport; it limits the
+#: angular resolution of the order >= 2 light.
 BANK_BANDS = 32
 BANK_DEGREE = 32
 POINT_BANK_DEGREE = 128
 
 #: Monte Carlo proposal of the preview: photons, seed, bins in rho and z,
-#: and extent, m. Any fixed seed serves; it makes the build reproducible.
+#: and extent, m. Any fixed seed serves; it makes the build reproducible. The
+#: count sets the statistical error of the proposal and the bins its
+#: resolution in rho and z.
 PREVIEW_COUNT = 6000000
 PREVIEW_SEED = 81
 PREVIEW_RHO_BINS = 96
 PREVIEW_Z_BINS = 384
 PREVIEW_EXTENT_M = 500
 
-#: Surface preview: largest azimuthal panel and Gauss order of a cell.
+#: Surface preview: largest azimuthal panel and Gauss order of a cell; they
+#: limit the quadrature error of the preview moments.
 PREVIEW_PHI_PANEL = .5
 PREVIEW_SPATIAL_ORDER = 4
 
 #: Positive wavelength rule: the rank kept from ``build_response_cubature``
-#: and the radii (m), speeds and cuts of its check on the glass.
+#: and the radii (m), speeds and cuts of its check on the glass. The rank
+#: limits the error of the wavelength fold of the response.
 CUBATURE_RULE = 'basis-rank24.npz'
 CUBATURE_CHECK_RADII_M = (10, 80)
 CUBATURE_CHECK_BETAS = (.95, .995)
@@ -330,8 +362,9 @@ def verify_inventory(root: str | Path, record: dict, *, quick: bool = False) -> 
 def build_lock(directory: str | Path) -> Iterator[None]:
     """Hold an exclusive lock on the output while a build runs.
 
-    The lock is released automatically after interruption or failure. An exclusive ``flock`` on ``builder.lock`` in ``directory``; a second
-    builder of the same output is refused with ``RuntimeError``.
+    The lock is an exclusive ``flock`` on ``builder.lock`` in ``directory``.
+    It is released after interruption or failure; a second builder of the
+    same output is refused with ``RuntimeError``.
     """
     path = Path(directory) / 'builder.lock'
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -356,20 +389,22 @@ class Stage:
         Name in the build record and of the log file.
     products : tuple of Path
         Files and directories the stage leaves in the bundle.
-    commands : list of list
+    commands : list of list of str
         Command lines run in order, each as a list of arguments.
     action : callable, optional
         Called without arguments after the commands.
     validate : callable, optional
         Called after the stage and again when a completed stage is reused;
-        raises if the products fail their check.
+        raises if the products fail their check. It may also discard build
+        blocks that it has verified (:func:`_finish_bank`), so that it must
+        run after the commands and may run again on a completed stage.
     recover : callable, optional
         Returns True if the products of an interrupted run are complete;
         the commands and the action are then skipped.
     """
     name: str
-    products: tuple
-    commands: list = field(default_factory=list)
+    products: tuple[Path, ...]
+    commands: list[list[str]] = field(default_factory=list)
     action: Callable[[], None] | None = None
     validate: Callable[[], None] | None = None
     recover: Callable[[], bool] | None = None
@@ -466,7 +501,7 @@ class Builder:
             stage.validate()
         return inventory(self.root, stage.products)
 
-    def run(self, stages: list, *, finalize: Callable[[], None] | None = None) -> None:
+    def run(self, stages: list[Stage], *, finalize: Callable[[], None] | None = None) -> None:
         """Run the stages that are not recorded as completed, then ``finalize``.
 
         The lock is held until ``finalize`` returns. The record is written
@@ -582,7 +617,7 @@ def _finish_bank(directory: str | Path, degree: int) -> None:
         shutil.rmtree(blocks)
 
 
-def _time_manifest(root: Path, base: Path, anchor: Path, report: Path) -> None:
+def _time_manifest(*, root: Path, base: Path, anchor: Path, report: Path) -> None:
     """Write ``first-time-beta.json``: the two time atlases and their interpolation check (step 6).
 
     Parameters
@@ -662,14 +697,14 @@ class _Recipe:
                             '--output', output, '--jobs', self.jobs, '--path-nodes', PATH_NODES,
                             '--radial-nodes', RADIAL_NODES, *args, '--force', '--discard-blocks')
 
-    def track(self, output: Path, beta: float, axis: list, *args: object, cells: int,
+    def track(self, output: Path, beta: float, rho_m: list[float], *args: object, cells: int,
               row_storage: str = 'compressed') -> list:
-        """A ``build_track_first_atlas.py`` command: rows at the radii ``axis``, each checked."""
+        """A ``build_track_first_atlas.py`` command: rows at the impact radii ``rho_m``, m, each checked."""
         return self.command(
             self.scripts / 'build_track_first_atlas.py', '--model', self.model_out,
             '--first-entry-tables', self.first, '--output', output, '--workers', 1,
             '--radius-workers', self.jobs, '--beta', beta, '--cells', cells,
-            '--row-storage', row_storage, '--radii', *axis, '--check-rows', *args)
+            '--row-storage', row_storage, '--radii', *rho_m, '--check-rows', *args)
 
     def route(self, bank: Path, output: Path, *args: object) -> list:
         """A ``prepare_receiver_route.py`` command packing a directional bank."""
@@ -712,7 +747,7 @@ def _check_model(model: str | Path) -> CheckedModel:
     if not np.allclose(radii, radius, rtol=1e-12, atol=0) or not 0 < radius < GRID_NEAR_END_M:
         raise ValueError(f'one common positive glass radius below {GRID_NEAR_END_M:g} m required')
     if loaded.kernel().acceptance()['degree'] != ACCEPTANCE_DEGREE:
-        raise ValueError('this fast recipe requires cubic OM acceptance')
+        raise ValueError('the recipe requires cubic OM acceptance')
     return CheckedModel(model=loaded, glass_radius_m=radius)
 
 
@@ -759,7 +794,7 @@ def _input_stage(recipe: _Recipe) -> Stage:
     return Stage('inputs', products, action=bootstrap)
 
 
-def _first_entry_stages(recipe: _Recipe) -> list:
+def _first_entry_stages(recipe: _Recipe) -> list[Stage]:
     """Geometry of the first entry and the order-1 tables (step 2)."""
     first, work, receiver = recipe.first, recipe.work, recipe.receiver
     return [
@@ -778,7 +813,7 @@ def _first_entry_stages(recipe: _Recipe) -> list:
     ]
 
 
-def _transport_stages(recipe: _Recipe) -> list:
+def _transport_stages(recipe: _Recipe) -> list[Stage]:
     """Directional banks and their packs: the route bank and the stationary point reference (step 3)."""
     work, tables = recipe.work, recipe.tables
     bank, point_bank, point_route = work / 'bank', work / 'point-bank', recipe.point_route
@@ -800,7 +835,7 @@ def _transport_stages(recipe: _Recipe) -> list:
     ]
 
 
-def _preview_stages(recipe: _Recipe) -> list:
+def _preview_stages(recipe: _Recipe) -> list[Stage]:
     """The Monte Carlo proposal and the surface-preview moments on its grid (step 4)."""
     muon, scripts = recipe.muon, recipe.scripts
     return [
@@ -818,12 +853,12 @@ def _preview_stages(recipe: _Recipe) -> list:
     ]
 
 
-def _primary_stages(recipe: _Recipe) -> list:
+def _primary_stages(recipe: _Recipe) -> list[Stage]:
     """Atlases at beta = 1, the positive wavelength rule and the charge modes in beta (step 5)."""
     muon, work, tables, first = recipe.muon, recipe.work, recipe.tables, recipe.first
     scripts, experiments, model_out = recipe.scripts, recipe.experiments, recipe.model_out
     return [
-        Stage('primary-q1', (muon / 'q1-atlas',), [recipe.track(muon / 'q1-atlas', 1., PRIMARY_RADII, cells=PRIMARY_CELLS)]),
+        Stage('primary-q1', (muon / 'q1-atlas',), [recipe.track(muon / 'q1-atlas', beta=1., rho_m=PRIMARY_RADII, cells=PRIMARY_CELLS)]),
         Stage('primary-ge2', (muon / 'ge2-atlas',), [
             recipe.command(scripts / 'build_track_ge2_atlas.py', '--model', model_out,
                            '--pack', tables / 'ge2-pack', '--cache', tables / 'rte-cache',
@@ -851,25 +886,39 @@ def _primary_stages(recipe: _Recipe) -> list:
     ]
 
 
-def _time_stages(recipe: _Recipe) -> list:
+def _time_atlas_name(beta: float) -> str:
+    """Directory and stage name of the time atlas at the speed ``beta``.
+
+    The name is ``time-beta`` and the digits of ``beta`` without the point.
+
+    Examples
+    --------
+    >>> _time_atlas_name(1.), _time_atlas_name(.999)
+    ('time-beta1', 'time-beta0999')
+    """
+    return 'time-beta' + f'{beta:g}'.replace('.', '')
+
+
+def _time_stages(recipe: _Recipe) -> list[Stage]:
     """Time atlases at beta = 1 and at the anchor, their check and their manifest (step 6)."""
     muon = recipe.muon
-    base, anchor, report = muon / 'time-beta1', muon / 'time-beta0999', muon / 'time-validation.json'
+    base_name, anchor_name = _time_atlas_name(1.), _time_atlas_name(TIME_BETA_ANCHOR)
+    base, anchor, report = muon / base_name, muon / anchor_name, muon / 'time-validation.json'
     return [
-        Stage('time-beta1', (base,),
-              [recipe.track(base, 1., TIME_RADII, cells=TIME_CELLS, row_storage='stored')]),
-        Stage('time-beta0999', (anchor,),
-              [recipe.track(anchor, TIME_BETA_ANCHOR, TIME_RADII, cells=TIME_CELLS, row_storage='stored')]),
+        Stage(base_name, (base,),
+              [recipe.track(base, beta=1., rho_m=TIME_RADII, cells=TIME_CELLS, row_storage='stored')]),
+        Stage(anchor_name, (anchor,),
+              [recipe.track(anchor, beta=TIME_BETA_ANCHOR, rho_m=TIME_RADII, cells=TIME_CELLS, row_storage='stored')]),
         Stage('time-validation', (report,), [
             recipe.command(recipe.experiments / 'validate_receiver_time_beta.py', '--model', recipe.model_out,
                            '--first-entry-tables', recipe.first, '--base', base, '--anchor', anchor,
                            '--output', report, '--align-glass-front', '--radii', *TIME_CHECK_RADII)]),
         Stage('time-manifest', (muon / 'first-time-beta.json',),
-              action=lambda: _time_manifest(muon, base, anchor, report)),
+              action=lambda: _time_manifest(root=muon, base=base, anchor=anchor, report=report)),
     ]
 
 
-def preparation(model: str | Path, root: str | Path, jobs: int) -> list:
+def preparation(model: str | Path, root: str | Path, jobs: int) -> list[Stage]:
     """The stages of the bundle in the order they run (steps 1-6); ``jobs`` changes only the speed.
 
     Parameters
@@ -950,7 +999,7 @@ def _promote_pending(tables: Path) -> None:
 
 
 def publish(root: str | Path) -> None:
-    """Load the real runtime interfaces before publishing either final manifest (step 7).
+    """Open every table of the shower and muon routes, then publish the two manifests (step 7).
 
     Writes the pending muon manifest, then constructs the shower transport,
     the first-entry prompt and the muon transport on the model of the
@@ -1029,8 +1078,8 @@ def main(argv: list[str] | None = None) -> int:
             _print_plan(stages)
             return 0
 
-        # Steps 1 to 7: prepare the first-entry and scattering kernels, then
-        # fold the stationary and time-resolved muon responses, and publish.
+        # Steps 1-7 of the module docstring: run the stages listed by
+        # `preparation`, then publish.
         _prepare_bundle(root, args.model, stages)
         return 0
     except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as error:
