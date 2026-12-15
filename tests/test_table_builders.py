@@ -321,8 +321,8 @@ def test_builder_formulas_reach_their_limits(monkeypatch):
                           atlas_bins=np.zeros(2), reference_bins=np.zeros(2), bright_charge_pe=1e-5)
     assert dark.charge_scaled_error == pytest.approx(1e-4) and dark.bins_scaled_l1 == 0.
     # The weights of the reference quadrature add up to the length of the piece.
-    u, weights = ge2_beta.gauss_panels(-3., 4.)
-    assert weights.sum() == pytest.approx(7.) and u.min() > -3. and u.max() < 4.
+    rule = ge2_beta.gauss_panels(-3., 4.)
+    assert rule.weights_m.sum() == pytest.approx(7.) and rule.u_m.min() > -3. and rule.u_m.max() < 4.
     # A check radius at or beyond the window of the pack has no axial extent and is refused.
     with pytest.raises(ValueError, match="r_max"):
         ge2_beta.check_radii([5., 12.5], radius_max_m=12.)
