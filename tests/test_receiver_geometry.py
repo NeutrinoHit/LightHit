@@ -261,3 +261,23 @@ def test_geometry_rejects_each_invalid_input_with_its_own_message():
         ReceiverGeometry.build(**dict(options, max_excess_unit=0.))
     with pytest.raises(ValueError, match='too short'):
         ReceiverGeometry.build(**options, path_u_max=1.)
+
+
+def test_tangent_pencil_ends_where_the_hit_and_miss_branches_meet():
+    from lighthit.receiver_geometry import entry_path, path_end
+    rho = 3.
+    theta = np.arcsin(1 / rho)
+    assert entry_path(rho, theta) == pytest.approx(np.sqrt(rho ** 2 - 1), rel=1e-7)
+    assert path_end(rho, True, 50.) == pytest.approx(np.sqrt(rho ** 2 - 1), rel=1e-15)
+
+
+def test_hit_path_end_goes_to_zero_as_rho_goes_to_one():
+    from lighthit.receiver_geometry import path_end
+    assert path_end(1. + 1e-12, True, 50.) == pytest.approx(0., abs=1e-5)
+
+
+def test_tail_bound_of_a_pencil_without_scattering_is_zero_and_of_isotropic_light_is_half_of_the_exponential():
+    from lighthit.receiver_geometry import tail_bound
+    kwargs = dict(r_m=10., theta=1., R=1., path_end_m=10., extinction_per_m=.1)
+    assert tail_bound(g=.5, scattering_per_m=0., **kwargs) == 0.
+    assert tail_bound(g=0., scattering_per_m=.1, **kwargs) == pytest.approx(.05 * np.exp(-1.), rel=1e-15)
