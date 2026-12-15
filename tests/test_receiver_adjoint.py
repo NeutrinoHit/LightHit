@@ -15,7 +15,7 @@ from lighthit.receiver import SphereSurface
 from lighthit.receiver_adjoint import (
     BOUNDARY_ROUND_OFF, ROUND_OFF, SphereTransportConfig, ballistic_moments, collision_terms,
     complex_rates, direct_flight, exterior_radius_m, first_entry_cache, galerkin_operators,
-    harmonic_norm, normalized_legendre, rotation_coupling, scattering_eigenvalues,
+    harmonic_norm, moments_at_table_radii, normalized_legendre, rotation_coupling, scattering_eigenvalues,
     series_cost_is_lower, solve_exterior)
 from lighthit.receiver_first import first_entry_profile
 
@@ -262,7 +262,7 @@ def test_series_without_a_bound_is_refused_and_auto_takes_the_direct_solve():
                 exterior_relative_bound=1e-6)
     assert collision_terms(medium, glass_radius_m=.2, farthest_m=5., collision_relative_bound=1e-10) is None
     assert not series_cost_is_lower(None, 100)
-    with pytest.raises(FloatingPointError, match='direct solver'):
+    with pytest.raises(ValueError, match='direct solver'):
         solve_exterior(medium, .2, 0, **args, collision_solver='series')
     solution = solve_exterior(medium, .2, 0, **args)
     assert solution.report['collision_solver'] == 'direct'
@@ -385,3 +385,18 @@ def test_order1_is_reciprocal_to_forward_pencils(g, tolerance):
     h1 = CubicSpline(np.log(solution.radii_m), solution.components[:, :, 1], axis=0)(np.log(r))
     # the acceptance alpha_0 Y_0^0 = 2 sqrt(pi) of lambda = 0 is the flat response times 2 sqrt(pi)
     np.testing.assert_allclose(h1[:4].real / (2 * np.sqrt(np.pi)), forward_moments, rtol=tolerance)
+
+
+def test_exterior_radius_refuses_a_medium_without_absorption():
+    with pytest.raises(ValueError, match='absorption_per_m > 0'):
+        exterior_radius_m(glass_radius_m=.2, farthest_m=5., absorption_per_m=0.,
+                          exterior_relative_bound=1e-6)
+
+
+def test_moments_at_table_radii_refuse_a_solution_that_is_not_the_envelope():
+    solution = solve_exterior(synthetic_medium(), .2, 0, angular_pairs=4, radial_nodes=32,
+                              farthest_m=5., omega_per_ns=0., exterior_relative_bound=1e-6)
+    assert not solution.factored
+    with pytest.raises(ValueError, match='factored=True'):
+        moments_at_table_radii(solution, table_radii_m=np.array([1.]), sigma_a_per_m=0j,
+                               glass_radius_m=.2)
