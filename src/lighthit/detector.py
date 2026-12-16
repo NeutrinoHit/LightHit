@@ -147,12 +147,7 @@ class Detector:
                 config = KernelConfig(cache_directory=self.data / RTE_CACHE,
                                       cache_policy="require")
                 kernel = TransportKernel(self.model.medium, self.model.detector, config=config)
-            flash_kernel = None
-            if self.laser is not None:
-                flash_kernel = laser_kernel(self.model.medium, self.model.detector,
-                                            cache_directory=self.laser)
-            self._transport = EventTransport(kernel, laser_kernel=flash_kernel,
-                                             threads=self.threads)
+            self._transport = EventTransport(kernel, threads=self.threads)
         return self._transport
 
     def response(self, source: object, *, time_origin_ns: ArrayLike | None = None,
@@ -178,6 +173,10 @@ class Detector:
         from .sources import IsotropicFlash
         transport = self.transport()
         if isinstance(source, IsotropicFlash):
+            if transport.laser_kernel is None and self.laser is not None:
+                # the laser table is read on the first flash only
+                transport.laser_kernel = laser_kernel(self.model.medium, self.model.detector,
+                                                      cache_directory=self.laser)
             if transport.laser_kernel is None:
                 raise ValueError("the waveform of a flash needs the laser table: "
                                  "Detector.open(laser=...) or LIGHTHIT_LASER_DATA; "

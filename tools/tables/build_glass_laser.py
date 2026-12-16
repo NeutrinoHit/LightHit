@@ -344,7 +344,10 @@ def main(argv: list[str] | None = None) -> int:
                            args=args, wall_seconds=perf_counter() - began)
         if not args.keep_blocks:
             shutil.rmtree(bank)
-    # 4. the manifest that selects the table
+    # 4. the manifest that selects the table; a grid other than the default
+    # is declared there, so that a reader of the table uses the same grid
+    if args.frequencies != DEFAULT_FREQUENCIES:
+        settings = dict(settings, omega_per_ns=omega_per_ns.tolist())
     write_laser_manifest(output, wavelength_nm=wavelength_nm, settings=settings)
     # 5. the table must now be found under the settings the manifest declares
     check_written_table(model, output=output, wavelength_nm=wavelength_nm, bin_ns=args.bin_ns,

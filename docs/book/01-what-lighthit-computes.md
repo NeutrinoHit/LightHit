@@ -198,26 +198,23 @@ keys that qualify a number.
   tables (chapter 7).
 * Every route needs Numba; the first run of a route compiles its kernels.
 
-## A map of the book
+## A map of Part II
 
-Part I uses the code. Chapter 2 installs the package, builds the synthetic
-tables, computes a flash and reads the response with the viewer. Chapter 3
-runs showers, muons, several sources and the laser on a detector, with the
-optical cache and its check.
+This part explains how the light is computed; Part I shows how to run the
+calculations. Chapter 2 runs the whole chain once on synthetic inputs and
+chapter 3 on a detector with its tables.
 
-Part II explains the methods in the order of the physics. Chapter 4 is the
-water and the OM: absorption, scattering, the HG phase function, the
-refractive index, the glass sphere and the spectra. Chapter 5 is the sources:
-Geant4 steps, the spread of their directions, light elements and emission
-cells. Chapter 6 is the point Green function of the RTE, which carries order
-$\ge 2$. Chapter 7 is the tables and the glass receiver: the directional
-tables, the first entry into the sphere and the transport kernel. Chapter 8 is
-order 0, chapter 9 order 1 and chapter 10 order $\ge 2$ with its source basis
-and band fold.
+Chapters 4 to 10 follow the physics. Chapter 4 is the water and the OM:
+absorption, scattering, the HG phase function, the refractive index, the glass
+sphere and the spectra. Chapter 5 is the sources: Geant4 steps, the spread of
+their directions, light elements and emission cells. Chapter 6 is the point
+Green function of the RTE, which carries order $\ge 2$. Chapter 7 is the tables
+and the glass receiver: the directional tables, the first entry into the sphere
+and the transport kernel. Chapter 8 is order 0, chapter 9 order 1 and chapter 10
+order $\ge 2$ with its source basis and band fold.
 
-Part III follows a source to a response. Chapter 11 is the shower route,
-chapter 12 the muon route, and chapter 13 several sources on one clock and the
-laser. Chapter 14 is accuracy: analytic limits, an independent photon Monte
-Carlo and the places where the approximations fail. The appendices list the
-research modules, the command line, the modules generated from their
-docstrings and the diagrams.
+Chapters 11 to 13 follow a source to a response: the shower route, the muon
+route, and several sources on one clock with the laser. Chapter 14 is accuracy:
+analytic limits, an independent photon Monte Carlo and the places where the
+approximations fail. Part III holds the modules generated from their
+docstrings, the notes on each method, the notebooks and the diagrams.
