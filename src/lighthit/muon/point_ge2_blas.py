@@ -23,43 +23,43 @@ OM with the constant coefficient 1.
 
 Notation
 --------
-===============================  ==================================  ===========
-symbol                           name in the code                    unit
-===============================  ==================================  ===========
-:math:`\mathbf x_p,\ t_p`        point position, emission time       m, ns
-                                 (``points_m``, ``times_ns``)
-:math:`S_{b,p,\ell m}`           real angular coefficients of point  1
-                                 :math:`p` in band :math:`b`,
-                                 :math:`\ell \le L`, :math:`|m| \le M`
-                                 (``angular``, the kept layout below)
-:math:`\mathbf r_j,\ \hat n_j`   OM position and axis (``receivers``,  m, 1
-                                 ``looks``)
-:math:`\mathbf r,\ r`            :math:`\mathbf r_j - \mathbf x_p` in  m
-                                 the frame of the table, its length
-:math:`\theta,\ \varphi`         polar angles of :math:`\hat r`      rad
-:math:`E^\ell_{\nu m}`           real rotation rows                  1
-                                 (:func:`lighthit.rotation.rotation_rows_explicit`)
-:math:`Y_{\lambda\mu}(\hat a)`   real harmonics of the OM axis in    1
-                                 the frame of :math:`\hat r`
-                                 (``axis_harmonics``)
-:math:`\alpha_\lambda`           Legendre coefficients of the        1
-                                 acceptance, :math:`\lambda \le L_A`
-:math:`(\lambda, \mu)`           detector pair, :math:`0 \le \mu     1
-                                 \le \lambda` (``pair_lambda``,
-                                 ``pair_mu``)
-:math:`i,\ \tau`                 interval of the radial grid and     1
-                                 :math:`\tau = \ln r - \ln r_i`
-                                 (``interval``, ``tau``)
-:math:`c^{(q)}_{b i \ell \kappa}(\omega)`  cubic coefficient of   1
-                                 :math:`\tau^{3-q}`, pair
-                                 :math:`\kappa` (``coefficients``)
-:math:`s_{bj}`                   OM factor of band :math:`b`         m\ :sup:`2`
-                                 (``out_scale``)
-:math:`\mu_{a,b},\ v_b`          absorption, light speed             1/m, m/ns
-:math:`\omega`                   frequencies (``omega``)             rad/ns
-:math:`t_0`                      earliest emission time of a source  ns
-                                 (``t0_ns``)
-===============================  ==================================  ===========
+=========================================  ==================================================  =====
+symbol                                     name in the code                                    unit
+=========================================  ==================================================  =====
+:math:`\mathbf x_p,\ t_p`                  point position, emission time                       m, ns
+                                           (``points_m``, ``times_ns``)
+:math:`S_{b,p,\ell m}`                     real angular coefficients of point                  1
+                                           :math:`p` in band :math:`b`,
+                                           :math:`\ell \le L`, :math:`|m| \le M`
+                                           (``angular``, the kept layout below)
+:math:`\mathbf r_j,\ \hat n_j`             OM position and axis (``receivers``,                m, 1
+                                           ``looks``)
+:math:`\mathbf r,\ r`                      :math:`\mathbf r_j - \mathbf x_p` in                m
+                                           the frame of the table, its length
+:math:`\theta,\ \varphi`                   polar angles of :math:`\hat r`                      rad
+:math:`E^\ell_{\nu m}`                     real rotation rows                                  1
+                                           (:func:`lighthit.rotation.rotation_rows_explicit`)
+:math:`Y_{\lambda\mu}(\hat a)`             real harmonics of the OM axis in                    1
+                                           the frame of :math:`\hat r`
+                                           (``axis_harmonics``)
+:math:`\alpha_\lambda`                     Legendre coefficients of the                        1
+                                           acceptance, :math:`\lambda \le L_A`
+:math:`(\lambda, \mu)`                     detector pair, :math:`0 \le \mu                     1
+                                           \le \lambda` (``pair_lambda``,
+                                           ``pair_mu``)
+:math:`i,\ \tau`                           interval of the radial grid and                     1
+                                           :math:`\tau = \ln r - \ln r_i`
+                                           (``interval``, ``tau``)
+:math:`c^{(q)}_{b i \ell \kappa}(\omega)`  cubic coefficient of                                1
+                                           :math:`\tau^{3-q}`, pair
+                                           :math:`\kappa` (``coefficients``)
+:math:`s_{bj}`                             OM factor of band :math:`b`                         m\ :sup:`2`
+                                           (``out_scale``)
+:math:`\mu_{a,b},\ v_b`                    absorption, light speed                             1/m, m/ns
+:math:`\omega`                             frequencies (``omega``)                             rad/ns
+:math:`t_0`                                earliest emission time of a source                  ns
+                                           (``t0_ns``)
+=========================================  ==================================================  =====
 
 The *kept layout* of ``angular`` is the list of the channels
 :math:`(\ell, m)` with :math:`0 \le \ell \le L` and

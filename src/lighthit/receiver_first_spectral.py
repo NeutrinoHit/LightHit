@@ -15,56 +15,55 @@ full path grid of the geometry when it is read
 
 Notation
 --------
-=========================  ===================================================  ==================
-symbol                     name in the code                                     unit
-=========================  ===================================================  ==================
-:math:`r,\ \theta`         distance and angle of a pencil                       m, rad
-:math:`R`                  ``radius_m``, glass radius                           m
-:math:`b`                  band index, :math:`b < n_b`                          1
-:math:`n_b`                ``len(tables['mut'])``, bands                        1
-:math:`\mu_{t,b},\         ``tables['mut']``, ``tables['mus']``                 1/m
-\mu_{s,b}`
-:math:`v_b`                ``tables['speed']``                                  m/ns
-:math:`S_k`                path grid of a geometry row                          m
-                           (:func:`lighthit._receiver_band_first.node_paths`),
-                           :math:`P` nodes
-:math:`S_f`                :math:`r - R`, the front                             m
-:math:`D_m(S_k)`           geometry row (``ReceiverGeometry``                   1
-                           ``hit_cdf``, ``miss_cdf``)
-:math:`G_{bm}(S_k)`        folded row of band :math:`b`                         1
-:math:`s`                  stride, :math:`(P - 1)/(K - 1)`                      1
-:math:`e_{bm}`             ``*_error``, total variation of the                  1
-                           coarse error
-:math:`V^c_k,\ V^f_k`      ``total_variation`` of the                           1
-                           quadratic panels, coarse and full
-                           grid (:math:`K` and :math:`P` nodes;
-                           :func:`lighthit.receiver_time.quadratic_rule`)
-:math:`c_m`                ``moments`` of a group,                              1/m\ :sup:`2`
-                           :math:`m` = 0..9
-:math:`s_0,\ s_2`          ``tables['s0w']``, ``tables['s2w']``                 1
-                           (:class:`BandOptics` ``s0``, ``s2``),
-                           spectral weights of the two fields
-                           of the moments (the axes of
-                           ``moments[:, 0]`` and ``moments[:, 1]``;
-                           :mod:`lighthit.receiver_first_rows`)
-:math:`\eta_q`             coarse bound of a group,                             charge
-                           :math:`\sum_m |c_m|\,e_m`
-:math:`u`                  :math:`u_k = u_{max}\,k/(P - 1)`,                    1
-                           the grid variable of the path,
-                           :math:`S_k = \min(S_{max},\ S_f + w\sinh u_k)`
-                           (:func:`lighthit._receiver_band_first.node_paths`)
-:math:`q`                  charge of a group                                    charge
-:math:`w`                  width of the sinh path grid                          m
-                           (``ReceiverGeometry`` path grid)
-:math:`S_{max}`            largest path of the grid                             m
-:math:`u_{max}`            ``time_u_max``, the end of the                       1
-                           :math:`u` grid (``geometry.path_u_max``)
-:math:`I,\ J,\ N,\ E`      kept radial rows, angular rows of                    1
-                           one branch, groups, bin edges
-:math:`\epsilon`           ``relative_tolerance``                               1
-:math:`B_{abs}`            ``absolute_tolerance``                               charge
-:math:`B`                  budget of the bin error                              charge
-=========================  ===================================================  ==================
+=============================  ===================================================  ================
+symbol                         name in the code                                     unit
+=============================  ===================================================  ================
+:math:`r,\ \theta`             distance and angle of a pencil                       m, rad
+:math:`R`                      ``radius_m``, glass radius                           m
+:math:`b`                      band index, :math:`b < n_b`                          1
+:math:`n_b`                    ``len(tables['mut'])``, bands                        1
+:math:`\mu_{t,b},\ \mu_{s,b}`  ``tables['mut']``, ``tables['mus']``                 1/m
+:math:`v_b`                    ``tables['speed']``                                  m/ns
+:math:`S_k`                    path grid of a geometry row                          m
+                               (:func:`lighthit._receiver_band_first.node_paths`),
+                               :math:`P` nodes
+:math:`S_f`                    :math:`r - R`, the front                             m
+:math:`D_m(S_k)`               geometry row (``ReceiverGeometry``                   1
+                               ``hit_cdf``, ``miss_cdf``)
+:math:`G_{bm}(S_k)`            folded row of band :math:`b`                         1
+:math:`s`                      stride, :math:`(P - 1)/(K - 1)`                      1
+:math:`e_{bm}`                 ``*_error``, total variation of the                  1
+                               coarse error
+:math:`V^c_k,\ V^f_k`          ``total_variation`` of the                           1
+                               quadratic panels, coarse and full
+                               grid (:math:`K` and :math:`P` nodes;
+                               :func:`lighthit.receiver_time.quadratic_rule`)
+:math:`c_m`                    ``moments`` of a group,                              1/m\ :sup:`2`
+                               :math:`m` = 0..9
+:math:`s_0,\ s_2`              ``tables['s0w']``, ``tables['s2w']``                 1
+                               (:class:`BandOptics` ``s0``, ``s2``),
+                               spectral weights of the two fields
+                               of the moments (the axes of
+                               ``moments[:, 0]`` and ``moments[:, 1]``;
+                               :mod:`lighthit.receiver_first_rows`)
+:math:`\eta_q`                 coarse bound of a group,                             charge
+                               :math:`\sum_m |c_m|\,e_m`
+:math:`u`                      :math:`u_k = u_{max}\,k/(P - 1)`,                    1
+                               the grid variable of the path,
+                               :math:`S_k = \min(S_{max},\ S_f + w\sinh u_k)`
+                               (:func:`lighthit._receiver_band_first.node_paths`)
+:math:`q`                      charge of a group                                    charge
+:math:`w`                      width of the sinh path grid                          m
+                               (``ReceiverGeometry`` path grid)
+:math:`S_{max}`                largest path of the grid                             m
+:math:`u_{max}`                ``time_u_max``, the end of the                       1
+                               :math:`u` grid (``geometry.path_u_max``)
+:math:`I,\ J,\ N,\ E`          kept radial rows, angular rows of                    1
+                               one branch, groups, bin edges
+:math:`\epsilon`               ``relative_tolerance``                               1
+:math:`B_{abs}`                ``absolute_tolerance``                               charge
+:math:`B`                      budget of the bin error                              charge
+=============================  ===================================================  ================
 
 Method
 ------

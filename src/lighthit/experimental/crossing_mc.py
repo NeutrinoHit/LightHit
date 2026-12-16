@@ -9,8 +9,8 @@ a shell-width bias that has to be refined away. Here every crossing of an
 infinitely thin sphere is found analytically, and the classical surface
 estimators are accumulated:
 
-    scalar fluence   Q(r) = (1 / (4 pi r**2 N)) sum_c w_c / |mu_c|
-    outward current  F(r) = (1 / (4 pi r**2 N)) sum_c w_c sign(mu_c)
+    scalar fluence   ``Q(r) = (1 / (4 pi r**2 N)) sum_c w_c / |mu_c|``
+    outward current  ``F(r) = (1 / (4 pi r**2 N)) sum_c w_c sign(mu_c)``
 
 with ``N`` the number of emitted photons, the sum over all crossings ``c`` of
 all ``N`` histories, ``w_c = exp(-mu_a S_c)`` the survival weight at the path

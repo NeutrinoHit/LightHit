@@ -76,10 +76,9 @@ with an electron shower and a muon. It follows their ancestry, transports
 both components on the earliest-arrival clock, and checks that the sum of
 their charges agrees with the event response in each scattering order.
 
-[Component geometry](figures/event_route/01-event-components.png) and
-[charge at the nearest OMs](figures/event_route/02-component-charges.png) are
-rendered locally from the prepared detector bundle with
-`python scripts/figures.py event_route`. The
+The [event route notebook](../notebooks/event_route.ipynb) draws the component
+geometry and the charge at the nearest OMs; it needs the prepared detector
+bundle (`python scripts/figures.py event_route` writes the same figures). The
 [event-layer diagram](diagrams/event.md) shows the model, transport and viewer
 entry points.
 

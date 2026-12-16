@@ -27,70 +27,70 @@ None of these is a production path and none is optimised.
 
 Notation
 --------
-========================  ======================  ==============  =====================================
-Symbol                    Code                    Unit            Meaning
-========================  ======================  ==============  =====================================
-\(k\)                     ``k_per_m``             inverse metre   wave number of the Fourier transform
-\(\hat k\)                ``nodes``               unit vector     direction of the wave vector
-\(d\hat k\)               ``node_weights``        steradian       weight of one direction node
-\(\mathbf r\)             ``displacement_m``      metre           receiver minus source
-\(\omega\)                ``omega_per_ns``        radian/ns       modulation frequency of the source
-\(v\)                     ``speed_m_per_ns``      metre/ns        group speed of light in the medium
-\(\mu_t,\ \mu_s\)         ``extinction_per_m``,   inverse metre   extinction and scattering coefficients
-                          ``scattering_per_m``
-\(g\)                     ``g``                   dimensionless   Henyey-Greenstein anisotropy
-\(L\)                     ``scattering_degree``   dimensionless   highest Legendre degree of scattering
-\(J\)                     ``source_degree``       dimensionless   highest degree of the source moments
-\(L_A\)                   ``acceptance_degree``   dimensionless   highest degree of the module acceptance
-\(S_{\ell m}\)            ``moments``             dimensionless   real lab-frame moments of the emission
-\(\alpha_\lambda\)        ``alpha``               dimensionless   Legendre coefficients of the module
-                                                                  acceptance in the angle to its axis
-\(\hat d\)                ``look_direction``      unit vector     axis of the module (direction it looks)
-\(\nu\)                   ``nu``                  dimensionless   signed azimuthal order in a node frame
-\(B_{|\nu|\lambda\ell}\)  ``block``               metre           row \(\lambda\) of the resolvent block
-                                                                  of order \(|\nu|\), from
-                                                                  :func:`~lighthit.angular.resolvent_rows`
-\(M_{\ell 0}\)            ``moments_m0``          dimensionless   axial moments of the emission
-========================  ======================  ==============  =====================================
+============================  ======================  ==============  ================================
+Symbol                        Code                    Unit            Meaning
+============================  ======================  ==============  ================================
+:math:`k`                     ``k_per_m``             inverse metre   wave number of the Fourier transform
+:math:`\hat k`                ``nodes``               unit vector     direction of the wave vector
+:math:`d\hat k`               ``node_weights``        steradian       weight of one direction node
+:math:`\mathbf r`             ``displacement_m``      metre           receiver minus source
+:math:`\omega`                ``omega_per_ns``        radian/ns       modulation frequency of the source
+:math:`v`                     ``speed_m_per_ns``      metre/ns        group speed of light in the medium
+:math:`\mu_t,\ \mu_s`         ``extinction_per_m``,   inverse metre   extinction and scattering coefficients
+                              ``scattering_per_m``
+:math:`g`                     ``g``                   dimensionless   Henyey-Greenstein anisotropy
+:math:`L`                     ``scattering_degree``   dimensionless   highest Legendre degree of scattering
+:math:`J`                     ``source_degree``       dimensionless   highest degree of the source moments
+:math:`L_A`                   ``acceptance_degree``   dimensionless   highest degree of the module acceptance
+:math:`S_{\ell m}`            ``moments``             dimensionless   real lab-frame moments of the emission
+:math:`\alpha_\lambda`        ``alpha``               dimensionless   Legendre coefficients of the module
+                                                                      acceptance in the angle to its axis
+:math:`\hat d`                ``look_direction``      unit vector     axis of the module (direction it looks)
+:math:`\nu`                   ``nu``                  dimensionless   signed azimuthal order in a node frame
+:math:`B_{|\nu|\lambda\ell}`  ``block``               metre           row :math:`\lambda` of the resolvent block
+                                                                      of order :math:`|\nu|`, from
+                                                                      :func:`~lighthit.angular.resolvent_rows`
+:math:`M_{\ell 0}`            ``moments_m0``          dimensionless   axial moments of the emission
+============================  ======================  ==============  ================================
 
 Method
 ------
-The response of a module at displacement \(\mathbf r\) is, for each of the two
-scattered orders (the first finite-\(L\) order and all higher orders),
+The response of a module at displacement :math:`\mathbf r` is, for each of the two
+scattered orders (the first finite-:math:`L` order and all higher orders),
 
 .. math::
     R = \int \frac{k^2\,dk}{(2\pi)^3} \int d\hat k\; e^{+ik\,\hat k\cdot\mathbf r}
         \sum_{\lambda\mu} \alpha_\lambda\, Y_{\lambda\mu}(\hat d)\,
         G^{\rm order}_{\lambda\mu}(k,\hat k),
 
-with \(G\) the angular resolvent applied to the source moments \(M = S\).
-The three routes differ in how \(G\) is obtained at one \((k,\hat k)\).
+with :math:`G` the angular resolvent applied to the source moments :math:`M = S`.
+The three routes differ in how :math:`G` is obtained at one :math:`(k,\hat k)`.
 
 1. Prepare source and receiver moments and the radial Fourier rule
-   \(k_i, dk_i\) of ``SolverSettings.quadrature``; the radial weight is
-   \(dk\,k^2/(2\pi)^3\).
+   :math:`k_i, dk_i` of ``SolverSettings.quadrature``; the radial weight is
+   :math:`dk\,k^2/(2\pi)^3`.
 2. Form either the rotated azimuthal blocks or the dense streaming matrices.
 
-   (a) Blocks: rotate \(S_{\ell m}\) and \(Y_{\lambda\mu}(\hat d)\) into the
-       frame whose polar axis is \(\hat k\); the order-\(\nu\) part of
-       \(G\) is then \(\sum_\ell B_{|\nu|\lambda\ell}(k)\, S'_{\ell\nu}\).
-   (b) Dense: \(D_0 = (\mu_t - i\omega/v)\,I + ik\,\hat k\cdot\mathbf S\), with
-       \(\mathbf S\) the streaming operator and
-       \(\Gamma_{\ell m,\ell m} = \mu_s g^\ell\) for \(\ell \le L\), else 0.
-       Solve \(G_0 = D_0^{-1}M\), \(G_1 = D_0^{-1}\Gamma G_0\) and
-       \(G = (D_0-\Gamma)^{-1}M\).
-3. Contract with the receiver moments \(\alpha_\lambda Y_{\lambda\mu}(\hat d)\)
-   and integrate with \(k^2\,dk\,d\hat k / (2\pi)^3\): order one uses
-   \(G_1\), the higher orders \(G - G_0 - G_1\).
+   (a) Blocks: rotate :math:`S_{\ell m}` and :math:`Y_{\lambda\mu}(\hat d)` into the
+       frame whose polar axis is :math:`\hat k`; the order-:math:`\nu` part of
+       :math:`G` is then :math:`\sum_\ell B_{|\nu|\lambda\ell}(k)\, S'_{\ell\nu}`.
+   (b) Dense: :math:`D_0 = (\mu_t - i\omega/v)\,I + ik\,\hat k\cdot\mathbf S`, with
+       :math:`\mathbf S` the streaming operator and
+       :math:`\Gamma_{\ell m,\ell m} = \mu_s g^\ell` for :math:`\ell \le L`, else 0.
+       Solve :math:`G_0 = D_0^{-1}M`, :math:`G_1 = D_0^{-1}\Gamma G_0` and
+       :math:`G = (D_0-\Gamma)^{-1}M`.
+3. Contract with the receiver moments :math:`\alpha_\lambda Y_{\lambda\mu}(\hat d)`
+   and integrate with :math:`k^2\,dk\,d\hat k / (2\pi)^3`: order one uses
+   :math:`G_1`, the higher orders :math:`G - G_0 - G_1`.
 
 Quadrature sizes
 ----------------
 The defaults of ``polar_order`` (40, 24 and 400 in the three routes) and of
 ``quadrature_order`` (64) are working values, not derived. Gauss-Legendre of
-order \(P\) is exact for polynomials of degree \(2P-1\); the integrand in
-\(\hat k\) is the plane wave \(e^{ik\hat k\cdot\mathbf r}\), whose harmonic
-content grows like \(k_{\max}|\mathbf r|\), times harmonics up to degree
-\(J + L_A\). Doubling ``polar_order`` and comparing the answers is the
+order :math:`P` is exact for polynomials of degree :math:`2P-1`; the integrand in
+:math:`\hat k` is the plane wave :math:`e^{ik\hat k\cdot\mathbf r}`, whose harmonic
+content grows like :math:`k_{\max}|\mathbf r|`, times harmonics up to degree
+:math:`J + L_A`. Doubling ``polar_order`` and comparing the answers is the
 check; ``tests/test_directional.py`` uses 24 to 30 and
 ``scripts/probe_bipolar_identity.py`` takes ``polar_order`` as an argument.
 
@@ -177,7 +177,7 @@ def spherical_quadrature(polar_order: int = 32,
     :math:`w_i\,2\pi/n_\varphi`.
 
     The midpoint azimuth rule integrates the constant and annihilates Fourier
-    modes with 0 < |m| < azimuth_count. The remaining m = 0 harmonics are
+    modes with 0 < \|m\| < azimuth_count. The remaining m = 0 harmonics are
     Legendre polynomials, exact through degree 2*polar_order - 1. The default
     azimuth count, ``2 * polar_order + 1``, resolves all their orders. A
     tabulated Lebedev rule could use fewer nodes for a given degree, but the
@@ -642,33 +642,33 @@ def dense_angular_reference(medium: Medium, settings: SolverSettings, omega_per_
 
     Only for small degrees: the cost is one dense solve per (k, k_hat) node
     of size (N+1)**2. The basis keeps the degrees up to
-    \(N=\max(L, J)\), the scattering degree and the source degree, so
+    :math:`N=\max(L, J)`, the scattering degree and the source degree, so
     that every scattered degree and the receiver expansion fit in it; the
-    acceptance degree must not exceed \(L\), as in
-    :func:`~lighthit.angular.resolvent_rows`. Streaming above \(N\) is
+    acceptance degree must not exceed :math:`L`, as in
+    :func:`~lighthit.angular.resolvent_rows`. Streaming above :math:`N` is
     truncated here, while the blocks carry it exactly by their free tail
-    ratios; to raise \(N\), pad ``source_moments`` with zeros. For a source
-    of degree 1 with \(L=4\), \(L_A=3\)
+    ratios; to raise :math:`N`, pad ``source_moments`` with zeros. For a source
+    of degree 1 with :math:`L=4`, :math:`L_A=3`
     (``tests/test_directional.py::test_dense_basis_reaches_the_scattering_degree``),
     the two scattered orders differ from the blocks by 4 % and 20 % at
-    \(N=1\) (\(L_A=1\)), by \(1.4\cdot10^{-4}\) at \(N=4\),
-    \(2.5\cdot10^{-6}\) at 6, \(4.9\cdot10^{-8}\) at 8 and
-    \(1.0\cdot10^{-9}\) at 10 (largest difference over the largest value).
-    The same test makes the \(N=1\) comparison; for \(N\ge4\) repeat its
+    :math:`N=1` (:math:`L_A=1`), by :math:`1.4\cdot10^{-4}` at :math:`N=4`,
+    :math:`2.5\cdot10^{-6}` at 6, :math:`4.9\cdot10^{-8}` at 8 and
+    :math:`1.0\cdot10^{-9}` at 10 (largest difference over the largest value).
+    The same test makes the :math:`N=1` comparison; for :math:`N\ge4` repeat its
     ``dense_angular_reference`` call with ``source_moments`` padded with zeros
     to ``(N + 1)**2`` entries, ``polar_order=24``, ``quadrature_order=32``,
-    on its ``strongly attenuating`` medium at \(\omega=0\).
+    on its ``strongly attenuating`` medium at :math:`\omega=0`.
 
-    With \(D_0=(\mu_t-i\omega/v)I+ik\,\hat k\cdot\mathbf S\) and diagonal
-    scattering matrix \(\Gamma_{\ell m,\ell m}=\mu_s g^\ell\) for
-    \(\ell\le L\) and 0 above (the Henyey-Greenstein Legendre coefficient),
-    solve \(G_0=D_0^{-1}M\), \(G_1=D_0^{-1}\Gamma G_0\) and
-    \(G=(D_0-\Gamma)^{-1}M\). Here
-    \(\mathbf S_{\ell m,\ell'm'}=\langle Y_{\ell m}|\hat{\mathbf s}|Y_{\ell'm'}\rangle\)
-    is the streaming operator of :func:`_direction_operator` and \(M\) the
-    source moments padded with zeros to degree \(N\). The two integrated
-    contributions use \(G_1\) and \(G-G_0-G_1\), contracted with
-    \(\alpha_\lambda Y_{\lambda\mu}(\hat d)\).
+    With :math:`D_0=(\mu_t-i\omega/v)I+ik\,\hat k\cdot\mathbf S` and diagonal
+    scattering matrix :math:`\Gamma_{\ell m,\ell m}=\mu_s g^\ell` for
+    :math:`\ell\le L` and 0 above (the Henyey-Greenstein Legendre coefficient),
+    solve :math:`G_0=D_0^{-1}M`, :math:`G_1=D_0^{-1}\Gamma G_0` and
+    :math:`G=(D_0-\Gamma)^{-1}M`. Here
+    :math:`\mathbf S_{\ell m,\ell'm'}=\langle Y_{\ell m}|\hat{\mathbf s}|Y_{\ell'm'}\rangle`
+    is the streaming operator of :func:`_direction_operator` and :math:`M` the
+    source moments padded with zeros to degree :math:`N`. The two integrated
+    contributions use :math:`G_1` and :math:`G-G_0-G_1`, contracted with
+    :math:`\alpha_\lambda Y_{\lambda\mu}(\hat d)`.
 
     Parameters
     ----------
@@ -784,16 +784,16 @@ def axisymmetric_reference(medium: Medium, settings: SolverSettings, omega_per_n
             \sum_{\lambda,\nu} \alpha_\lambda Y_{\lambda\nu}(\hat d')
             \sum_\ell B_{|\nu|\lambda\ell}(k)\, S'_{\ell\nu}(x),
 
-    with \(x = \hat k\cdot\hat z\) on a Gauss-Legendre rule of order
-    ``polar_order`` and \(r\) = ``radius_m``.
+    with :math:`x = \hat k\cdot\hat z` on a Gauss-Legendre rule of order
+    ``polar_order`` and :math:`r` = ``radius_m``.
 
     Note what does *not* simplify: the azimuthal blocks ``nu != 0`` still
     contribute, because the polar axis of each node frame is ``k_hat`` and not
     the symmetry axis. A reference that dropped them would be wrong, and the
     test that uses this function checks this contribution. The rotated source
-    moment at node \(x=\hat{k}\cdot\hat{z}\) is
-    \(S'_{\ell\nu}(x) = M_{\ell 0}\sqrt{4\pi/(2\ell+1)}\,
-    Y_{\ell\nu}(-\sqrt{1-x^2},0,x)\).
+    moment at node :math:`x=\hat{k}\cdot\hat{z}` is
+    :math:`S'_{\ell\nu}(x) = M_{\ell 0}\sqrt{4\pi/(2\ell+1)}\,
+    Y_{\ell\nu}(-\sqrt{1-x^2},0,x)`.
 
     Parameters
     ----------

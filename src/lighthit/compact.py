@@ -60,7 +60,7 @@ Method
    4.3. decode the reduced rows;
    4.4. rebuild the derived arrays;
    4.5. mark the omitted order-1 moments, then verify the exact files against
-        the original hashes.
+   the original hashes.
 
 ``pack`` keeps the primary arrays and drops every array that LightHit
 rebuilds from them with its own builders: the Q1 time integrals, the coarse

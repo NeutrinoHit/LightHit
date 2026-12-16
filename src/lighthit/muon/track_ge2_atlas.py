@@ -20,32 +20,32 @@ Notation
 --------
 As in :mod:`lighthit.muon.track_ge2_primitive`, and:
 
-=========================  ====================================  ==========
-symbol                     name in the code                      unit
-=========================  ====================================  ==========
-:math:`\rho_r`             radius nodes of the rows              m
-                           (``impact_nodes_m``)
-:math:`\tilde P_r(u,       primitive of row :math:`r`, ten       1
-\omega)`                   monomials, divided by :math:`N_r`
-                           (the quotient is dimensionless)
-:math:`N_r`                normalisation of row :math:`r`        m^3/nm
-                           (``normalization``)
-:math:`c_0'`               yield :math:`c_0/L` per metre of      pe/[N_r]
-                           the piece (``coefficient0_per_m``)
-:math:`L_r(\rho)`          Lagrange weight of row :math:`r`      1
-                           among three
-:math:`\sigma_r`           scale :math:`\rho_r/\rho` of ``u``    1
-                           (alignment ``"scaled"``)
-:math:`\phi`               slowness of the light front of an     ns/m
-                           infinite track (``front_ns_per_m``),
-                           :math:`\sqrt{(n_g/c)^2 - \kappa^2}`
-:math:`T(u; R)`            earliest arrival from the part        ns
-                           :math:`u' \le u` of the track at
-                           distance :math:`R`, after
-                           :math:`t_c`
-:math:`r_{max}`            outer radius of the tables            m
-                           (``radius_window_m``)
-=========================  ====================================  ==========
+=============================  ====================================  ==========
+symbol                         name in the code                      unit
+=============================  ====================================  ==========
+:math:`\rho_r`                 radius nodes of the rows              m
+                               (``impact_nodes_m``)
+:math:`\tilde P_r(u, \omega)`  primitive of row :math:`r`, ten       1
+                               monomials, divided by :math:`N_r`
+                               (the quotient is dimensionless)
+:math:`N_r`                    normalisation of row :math:`r`        m^3/nm
+                               (``normalization``)
+:math:`c_0'`                   yield :math:`c_0/L` per metre of      pe/[N_r]
+                               the piece (``coefficient0_per_m``)
+:math:`L_r(\rho)`              Lagrange weight of row :math:`r`      1
+                               among three
+:math:`\sigma_r`               scale :math:`\rho_r/\rho` of ``u``    1
+                               (alignment ``"scaled"``)
+:math:`\phi`                   slowness of the light front of an     ns/m
+                               infinite track (``front_ns_per_m``),
+                               :math:`\sqrt{(n_g/c)^2 - \kappa^2}`
+:math:`T(u; R)`                earliest arrival from the part        ns
+                               :math:`u' \le u` of the track at
+                               distance :math:`R`, after
+                               :math:`t_c`
+:math:`r_{max}`                outer radius of the tables            m
+                               (``radius_window_m``)
+=============================  ====================================  ==========
 
 The route computes :math:`c_0' = c_0/L` for a fitted piece of length :math:`L`
 (``density`` of :mod:`lighthit.muon.universal_primary`; :math:`c_0` is the

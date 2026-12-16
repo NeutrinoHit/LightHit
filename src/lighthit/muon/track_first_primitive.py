@@ -15,42 +15,42 @@ for many :math:`\rho` and the looks of
 
 Notation
 --------
-=========================  =====================================  ============
-symbol                     name in the code                       unit
-=========================  =====================================  ============
-:math:`\rho`               distance of the OM centre from the     m
-                           line of the track (``rho_m``)
-:math:`\hat n`             look of the OM, the direction of       1
-                           its photocathode, in the frame
-                           :math:`(\hat e_\rho, \hat e_\perp,
-                           \hat e_z)` of the track
-                           (``orientations``)
-:math:`v`                  emission clock speed                   m/ns
-                           (``speed_m_per_ns``)
-:math:`\beta`              velocity of the cone (``beta``)        1
-:math:`c_0,\ c_2`          coefficients of the yield per          photon nm/m,
-                           length, :math:`\propto c_0 + c_2/n^2`  photon nm/m
-                           (``coefficient0``, ``coefficient2``)
-:math:`\ell`               length of a source cell                m
-:math:`\epsilon`           double precision, 2.2e-16              1
-:math:`u`                  position of the emitter before the     m
-                           OM along the track: the emitter is
-                           at :math:`(0, 0, -u)`, the OM at
-                           :math:`(\rho, 0, 0)`
-:math:`\tau`               canonical time: the emitter at         ns
-                           :math:`u` emits at :math:`-u/v`
-:math:`u_k,\ \tau_m`       cell and time edges                    m, ns
-:math:`q_k`                order 1 of cell :math:`k` for          pe
-                           :math:`c_0 = 1` photon nm/m
-:math:`b_{km}`             its time bins                          pe
-:math:`Q_L(u),\ Q_R(u)`    charge of the source before and        pe
-                           after :math:`u`
-:math:`C_L(u, \tau_m),\    cumulative time CDFs of the same       pe
-C_R(u, \tau_m)`            parts
-:math:`z,\ L,\ t_0`        coordinate of the OM from the          m, m, ns
-                           start of a piece, its length, its
-                           start time
-=========================  =====================================  ============
+=======================================  =====================================  ============
+symbol                                   name in the code                       unit
+=======================================  =====================================  ============
+:math:`\rho`                             distance of the OM centre from the     m
+                                         line of the track (``rho_m``)
+:math:`\hat n`                           look of the OM, the direction of       1
+                                         its photocathode, in the frame
+                                         :math:`(\hat e_\rho, \hat e_\perp,
+                                         \hat e_z)` of the track
+                                         (``orientations``)
+:math:`v`                                emission clock speed                   m/ns
+                                         (``speed_m_per_ns``)
+:math:`\beta`                            velocity of the cone (``beta``)        1
+:math:`c_0,\ c_2`                        coefficients of the yield per          photon nm/m,
+                                         length, :math:`\propto c_0 + c_2/n^2`  photon nm/m
+                                         (``coefficient0``, ``coefficient2``)
+:math:`\ell`                             length of a source cell                m
+:math:`\epsilon`                         double precision, 2.2e-16              1
+:math:`u`                                position of the emitter before the     m
+                                         OM along the track: the emitter is
+                                         at :math:`(0, 0, -u)`, the OM at
+                                         :math:`(\rho, 0, 0)`
+:math:`\tau`                             canonical time: the emitter at         ns
+                                         :math:`u` emits at :math:`-u/v`
+:math:`u_k,\ \tau_m`                     cell and time edges                    m, ns
+:math:`q_k`                              order 1 of cell :math:`k` for          pe
+                                         :math:`c_0 = 1` photon nm/m
+:math:`b_{km}`                           its time bins                          pe
+:math:`Q_L(u),\ Q_R(u)`                  charge of the source before and        pe
+                                         after :math:`u`
+:math:`C_L(u, \tau_m),\ C_R(u, \tau_m)`  cumulative time CDFs of the same       pe
+                                         parts
+:math:`z,\ L,\ t_0`                      coordinate of the OM from the          m, m, ns
+                                         start of a piece, its length, its
+                                         start time
+=======================================  =====================================  ============
 
 Method
 ------

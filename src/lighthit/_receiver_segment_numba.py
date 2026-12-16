@@ -15,55 +15,55 @@ Notation
 Arguments of :func:`segment_pencils` keep their public names; the table gives
 the symbol, the name of the argument or of the local variable and the unit.
 
-======================  =======================================  ===================
-symbol                  name in the code                         unit
-======================  =======================================  ===================
-:math:`\mathbf x_0`     ``start`` of the segment                 m
-:math:`\hat a`          ``axis`` (unit)                          1
-:math:`L`               ``length``                               m
-:math:`a`               coordinate along the segment             m
-:math:`n_\gamma`        ``density``: photons per metre           1/m
-:math:`\theta_c`        Cherenkov angle; the argument            rad
-                        ``cone`` is :math:`\cos\theta_c`
-                        (``cos_c``, ``sin_c``)
-:math:`\varphi`         azimuth on the cone, ``phi``             rad
-:math:`z_r,\ b`         OM centre along and across               m
-                        the axis from :math:`\mathbf x_0`
-                        (``along``, ``across`` of
-                        :class:`AxisFrame`)
-:math:`\hat e_1,\       unit vectors of the axis frame: 1
-\hat e_2`               :math:`\hat e_1` towards the OM,
-                        :math:`\hat e_2 = \hat a\times\hat e_1`
-:math:`a_*`             cone root, :math:`z_r -                  m
-                        b\cot\theta_c` (``root``)
-:math:`a_c`             :math:`a_*` clipped to                   m
-                        :math:`[0, L]` (``centre``)
-:math:`r`               distance from the point                  m
-                        :math:`a` to the OM centre
-:math:`R`               ``R``: glass radius                      m
-:math:`\gamma`          angle of the OM direction to             rad
-                        the axis at :math:`a`
-:math:`\alpha`          :math:`\arcsin(R/r)`, angular            rad
-                        radius of the glass
-:math:`\theta`          angle between the pencil                 rad
-                        direction and the direction
-                        to the OM
-:math:`\theta_{min}`    :math:`|\gamma - \theta_c|`              rad
-:math:`k`               :math:`\sqrt{\sin\gamma\,                1
-                        \sin\theta_c}`
-:math:`\sigma`          azimuth scale, :math:`\sqrt              1
-                        {\theta_{min}^2 + \alpha^2}/k`
-:math:`v`               :math:`\varphi = \sigma\sinh v` 1
-:math:`\varphi_\times`  azimuth where the cone crosses           rad
-                        the edge of the glass
-                        (``phi_cross``)
-:math:`v_{light}`       ``speed``: group speed                   m/ns
-:math:`t_0,\ dt/da`     ``t0``, ``dtda``: clock of the           ns, ns/m
-                        start and its change along
-                        the segment
-:math:`t_{origin}`      ``origin``: clock origin of              ns
-                        the OM
-======================  =======================================  ===================
+===========================  =======================================  ===================
+symbol                       name in the code                         unit
+===========================  =======================================  ===================
+:math:`\mathbf x_0`          ``start`` of the segment                 m
+:math:`\hat a`               ``axis`` (unit)                          1
+:math:`L`                    ``length``                               m
+:math:`a`                    coordinate along the segment             m
+:math:`n_\gamma`             ``density``: photons per metre           1/m
+:math:`\theta_c`             Cherenkov angle; the argument            rad
+                             ``cone`` is :math:`\cos\theta_c`
+                             (``cos_c``, ``sin_c``)
+:math:`\varphi`              azimuth on the cone, ``phi``             rad
+:math:`z_r,\ b`              OM centre along and across               m
+                             the axis from :math:`\mathbf x_0`
+                             (``along``, ``across`` of
+                             :class:`AxisFrame`)
+:math:`\hat e_1,\ \hat e_2`  unit vectors of the axis frame: 1
+                             :math:`\hat e_1` towards the OM,
+                             :math:`\hat e_2 = \hat a\times\hat e_1`
+:math:`a_*`                  cone root, :math:`z_r -                  m
+                             b\cot\theta_c` (``root``)
+:math:`a_c`                  :math:`a_*` clipped to                   m
+                             :math:`[0, L]` (``centre``)
+:math:`r`                    distance from the point                  m
+                             :math:`a` to the OM centre
+:math:`R`                    ``R``: glass radius                      m
+:math:`\gamma`               angle of the OM direction to             rad
+                             the axis at :math:`a`
+:math:`\alpha`               :math:`\arcsin(R/r)`, angular            rad
+                             radius of the glass
+:math:`\theta`               angle between the pencil                 rad
+                             direction and the direction
+                             to the OM
+:math:`\theta_{min}`         :math:`|\gamma - \theta_c|`              rad
+:math:`k`                    :math:`\sqrt{\sin\gamma\,                1
+                             \sin\theta_c}`
+:math:`\sigma`               azimuth scale, :math:`\sqrt              1
+                             {\theta_{min}^2 + \alpha^2}/k`
+:math:`v`                    :math:`\varphi = \sigma\sinh v` 1
+:math:`\varphi_\times`       azimuth where the cone crosses           rad
+                             the edge of the glass
+                             (``phi_cross``)
+:math:`v_{light}`            ``speed``: group speed                   m/ns
+:math:`t_0,\ dt/da`          ``t0``, ``dtda``: clock of the           ns, ns/m
+                             start and its change along
+                             the segment
+:math:`t_{origin}`           ``origin``: clock origin of              ns
+                             the OM
+===========================  =======================================  ===================
 
 Method
 ------

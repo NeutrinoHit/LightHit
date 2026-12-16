@@ -977,10 +977,12 @@ class G4Shower:
         The method of :mod:`lighthit.g4_source`:
 
         1. steps of the rows (:func:`lighthit.g4_source.steps_of_rows`);
+
         2-3. light of each step (:func:`lighthit.g4_source.step_light`):
-           :math:`c_0 = K L`,
-           :math:`c_2 = -c_0\langle\beta^{-2}\rangle`,
-           :math:`\beta = \langle\beta^{-2}\rangle^{-1/2}`;
+        :math:`c_0 = K L`,
+        :math:`c_2 = -c_0\langle\beta^{-2}\rangle`,
+        :math:`\beta = \langle\beta^{-2}\rangle^{-1/2}`;
+
         4. spread of the direction, :math:`\kappa` of
            :math:`\min(s/t, 1)` (:data:`lighthit.g4_source.STEP_SPREAD`).
 

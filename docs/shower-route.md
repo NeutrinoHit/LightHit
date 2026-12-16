@@ -32,10 +32,9 @@ flowchart TD
 The [shower route notebook](../notebooks/shower_route.ipynb) follows a
 10 GeV Geant4 shower through these stages. It draws the light of the steps
 and the three order profiles on the nearest active OMs. Render the local
-figures with `python scripts/figures.py shower_route` and the prepared bundle.
-
-- [Light of the steps](figures/shower_route/01-step-light.png)
-- [OM time profiles by scattering order](figures/shower_route/02-order-profiles.png)
+figures with `python scripts/figures.py shower_route` and the prepared bundle;
+the [shower route notebook](../notebooks/shower_route.ipynb) draws the light
+of the steps and the OM time profiles by scattering order.
 
 ## Tables
 

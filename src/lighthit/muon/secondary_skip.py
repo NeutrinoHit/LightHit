@@ -524,8 +524,10 @@ def units_with_skips(kernel: TransportKernel, full_source: SpectralLightElements
 
     a. the plan (:func:`skip_plan`): OMs, cost and bound of every packet and
        unit;
+
     b.-e. unit by unit (:func:`unit_with_skips`): the seeds, the omission,
-       the rest and the certificate;
+    the rest and the certificate;
+
     f. the OMs computed for every packet.
 
     Parameters

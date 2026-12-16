@@ -10,46 +10,46 @@ the spectrum. No ray is traced when an event is computed.
 
 Notation
 --------
-=====================  ===============================  ==================
-symbol                 name in the code                 unit
-=====================  ===============================  ==================
-:math:`r,\ \theta`     ``radii``, ``angles`` of a       m, rad
-                       group
-:math:`R`              glass radius                     m
-:math:`\alpha`         :math:`\arcsin(R/r)`             rad
-:math:`v`              ``speed_max``, fastest group     m/ns
-                       speed of the spectrum
-:math:`g`              HG asymmetry                     1
-:math:`t_f,\ w`        ``front``, ``width``             ns
-:math:`u`              time coordinate,                 1
-                       :math:`\operatorname{asinh}((t
-                       - t_e - t_f)/w)`
-:math:`u_{max}`       ``maximum``, the last node of    1
-                       the uniform grid in :math:`u`
-:math:`F(u)`           cumulative arrival profile       charge
-:math:`I(u)/w`         ``integral``, the primitive      charge
-                       :math:`\int_0^u F\cosh u'\,du'`
-                       (the time integral of
-                       :math:`F` is :math:`w` times it)
-:math:`t_e,\ \Delta t` ``clock``, ``spread``: emission  ns
-                       clock of a group and the width
-                       of its uniform clock window
-:math:`\mu_t,\ \mu_s`  ``mu``, ``mus`` per band         1/m
-:math:`s_0,\ s_2`      ``s0w``, ``s2w``, weights of     1
-                       the two Cherenkov fields
-                       (array index 0 is field 0,
-                       index 1 is field 2)
-:math:`M_m`            moment :math:`m = 0..9` of the   1
-                       arrival direction, ``MOMENTS``
-                       of them: 1, x, z, xx, xz, zz,
-                       xxx, xxz, xzz, zzz
-                       (:mod:`lighthit._receiver_acceptance_moments`)
-:math:`c_{fm}`         ``coefficients[f, m]``:          1/m^2
-                       moment :math:`m` of field
-                       :math:`f` times its scale
-:math:`q_{fm}`         table value of moment :math:`m`  charge
-                       of field :math:`f` at the group
-=====================  ===============================  ==================
+======================  ==============================================  ==================
+symbol                  name in the code                                unit
+======================  ==============================================  ==================
+:math:`r,\ \theta`      ``radii``, ``angles`` of a                      m, rad
+                        group
+:math:`R`               glass radius                                    m
+:math:`\alpha`          :math:`\arcsin(R/r)`                            rad
+:math:`v`               ``speed_max``, fastest group                    m/ns
+                        speed of the spectrum
+:math:`g`               HG asymmetry                                    1
+:math:`t_f,\ w`         ``front``, ``width``                            ns
+:math:`u`               time coordinate,                                1
+                        :math:`\operatorname{asinh}((t
+                        - t_e - t_f)/w)`
+:math:`u_{max}`         ``maximum``, the last node of                   1
+                        the uniform grid in :math:`u`
+:math:`F(u)`            cumulative arrival profile                      charge
+:math:`I(u)/w`          ``integral``, the primitive                     charge
+                        :math:`\int_0^u F\cosh u'\,du'`
+                        (the time integral of
+                        :math:`F` is :math:`w` times it)
+:math:`t_e,\ \Delta t`  ``clock``, ``spread``: emission                 ns
+                        clock of a group and the width
+                        of its uniform clock window
+:math:`\mu_t,\ \mu_s`   ``mu``, ``mus`` per band                        1/m
+:math:`s_0,\ s_2`       ``s0w``, ``s2w``, weights of                    1
+                        the two Cherenkov fields
+                        (array index 0 is field 0,
+                        index 1 is field 2)
+:math:`M_m`             moment :math:`m = 0..9` of the                  1
+                        arrival direction, ``MOMENTS``
+                        of them: 1, x, z, xx, xz, zz,
+                        xxx, xxz, xzz, zzz
+                        (:mod:`lighthit._receiver_acceptance_moments`)
+:math:`c_{fm}`          ``coefficients[f, m]``:                         1/m^2
+                        moment :math:`m` of field
+                        :math:`f` times its scale
+:math:`q_{fm}`          table value of moment :math:`m`                 charge
+                        of field :math:`f` at the group
+======================  ==============================================  ==================
 
 Method
 ------

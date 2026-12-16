@@ -129,7 +129,7 @@ the field and its relative precision is that of its own exponential, a few
 times the double-precision epsilon 2.2e-16 of one ``exp`` evaluation (the
 relative sizes of 1e-15 or less are far below the surface value). The only
 sums of mixed sign are the sums over modes; ``cancellation`` reports
-sum|term| / |sum| so that this is measured, not assumed. A Fourier inversion
+``sum|term| / |sum|`` so that this is measured, not assumed. A Fourier inversion
 in z would instead be limited by its absolute error relative to the surface
 value. Argument rounding, underflow and cancellation between modes can limit
 the accuracy of a particular observable.
@@ -372,7 +372,7 @@ class Irradiance:
 
 @dataclass(frozen=True)
 class ModeCancellation:
-    """Cancellation of the mode sums, sum_j |c_j w_j| / |sum_j c_j w_j|.
+    """Cancellation of the mode sums, ``sum_j |c_j w_j| / |sum_j c_j w_j|``.
 
     Each field has shape (depth,) and is at least 1 (NaN where every term
     vanishes); a large value means the sum over modes loses digits.
@@ -422,7 +422,7 @@ class PlaneParallelModes:
     source : ndarray
         Beam projection sigma_j per unit incident flux, shape (modes,).
     downward_weights, upward_weights : ndarray
-        Integral of |mu| times the modal angular basis over the corresponding
+        Integral of ``|mu|`` times the modal angular basis over the corresponding
         hemisphere, shape (modes,). Irradiance is the amplitude vector dotted
         with these weights.
     """
@@ -502,7 +502,7 @@ class PlaneParallelModes:
     def amplitudes(self, depth_m: ArrayLike) -> np.ndarray:
         r"""c_j(z), shape (depth, modes); every entry is >= 0 times sigma_j.
 
-        With a = min(mu_t, 1/lambda), d = |mu_t - 1/lambda| and
+        With a = min(mu_t, 1/lambda), d = ``|mu_t - 1/lambda|`` and
         E(x) = (1 - exp(-x))/x, a positive length gives, on z >= 0,
 
             c_j = sigma_j (z/lambda) exp(-a z) E(d z),
@@ -614,7 +614,7 @@ class PlaneParallelModes:
                           scalar_scattered=c @ self.vectors[0])
 
     def cancellation(self, depth_m: ArrayLike) -> ModeCancellation:
-        """sum|terms|/|sum| of the mode sums for E_d, E_u, E_0 (scattered).
+        """``sum|terms|/|sum|`` of the mode sums for E_d, E_u, E_0 (scattered).
 
         With all contributions zero the ratio is undefined.
 
@@ -824,8 +824,8 @@ def single_scattered_radiance(depth_m: ArrayLike, mu: ArrayLike, medium: Medium)
 
     Independent of the modes: mu_s p(mu) times the attenuated path integral,
     mu > 0, z >= 0: exp(-mu_t z) (1 - exp(-mu_t z (1-mu)/mu)) / (mu_t (1-mu));
-    mu < 0: exp(-mu_t z) / (mu_t (1+|mu|)) for z >= 0 and
-            exp(-mu_t |z|/|mu|) / (mu_t (1+|mu|)) for z < 0.
+    mu < 0: ``exp(-mu_t z) / (mu_t (1+|mu|))`` for z >= 0 and
+    ``exp(-mu_t |z|/|mu|) / (mu_t (1+|mu|))`` for z < 0.
 
     The downward expression is evaluated as exp(-mu_t z) (z/mu) E(x) with
     x = mu_t z (1-mu)/mu and E(x) = -expm1(-x)/x (see

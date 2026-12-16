@@ -14,26 +14,26 @@ Notation
 --------
 The source is at the origin; a beam points along :math:`\hat z`.
 
-=========================  ================================  ==========================================
-symbol                     code                              meaning
-=========================  ================================  ==========================================
-:math:`\omega`             ``omega_per_ns``                  frequency of :math:`\int dt\,e^{i\omega t}`, rad/ns
-:math:`\mu_t, \mu_s,       ``medium.extinction_per_m``,      extinction, scattering, absorption, 1/m
-\mu_a`                     ``scattering_per_m``,
-                           ``absorption_per_m``
-:math:`v`                  ``medium.speed_m_per_ns``         group speed, m/ns
-:math:`d`                  ``d``                             :math:`\mu_t - i\omega/v`, 1/m
-:math:`a`                  ``a``                             :math:`\mu_a - i\omega/v = d - \mu_s`, 1/m
-:math:`r, \mu`             cell bounds                       distance (m) and cosine to the axis
-:math:`V`                  ``cell.volume_m3``                volume of a cell, m^3
-:math:`\bar\Phi_n`         ``components[..., n]``            cell average of the fluence of order
-                                                             :math:`n = 0, 1, \ge 2`, 1/m^2 per photon
-:math:`k, w_k`             ``k``, ``k_weights``              wave numbers and weights of the inverse
-                                                             spatial transform, 1/m
-:math:`h_\ell(k)`          ``multiple``                      Legendre coefficients of order
-                                                             :math:`\ge 2` in :math:`\mathbf k`, m
-:math:`J`                  ``degree``                        highest :math:`\ell` of the spatial expansion
-=========================  ================================  ==========================================
+===========================  ================================  =====================================
+symbol                       code                              meaning
+===========================  ================================  =====================================
+:math:`\omega`               ``omega_per_ns``                  frequency of :math:`\int dt\,e^{i\omega t}`, rad/ns
+:math:`\mu_t, \mu_s, \mu_a`  ``medium.extinction_per_m``,      extinction, scattering, absorption, 1/m
+                             ``scattering_per_m``,
+                             ``absorption_per_m``
+:math:`v`                    ``medium.speed_m_per_ns``         group speed, m/ns
+:math:`d`                    ``d``                             :math:`\mu_t - i\omega/v`, 1/m
+:math:`a`                    ``a``                             :math:`\mu_a - i\omega/v = d - \mu_s`, 1/m
+:math:`r, \mu`               cell bounds                       distance (m) and cosine to the axis
+:math:`V`                    ``cell.volume_m3``                volume of a cell, m^3
+:math:`\bar\Phi_n`           ``components[..., n]``            cell average of the fluence of order
+                                                               :math:`n = 0, 1, \ge 2`, 1/m^2 per photon
+:math:`k, w_k`               ``k``, ``k_weights``              wave numbers and weights of the inverse
+                                                               spatial transform, 1/m
+:math:`h_\ell(k)`            ``multiple``                      Legendre coefficients of order
+                                                               :math:`\ge 2` in :math:`\mathbf k`, m
+:math:`J`                    ``degree``                        highest :math:`\ell` of the spatial expansion
+===========================  ================================  =====================================
 
 Method
 ------

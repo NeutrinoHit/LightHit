@@ -361,14 +361,6 @@ def experiment_profile(profile: str, *, photons_per_batch: int | None = None,
         :math:`L = 96`, :math:`J = 512`, 10/m, 0.025/m, 10 nodes, which the
         Monte Carlo is compared with.
 
-    Parameters
-    ----------
-    profile : {"quick", "full"}
-        The profile.
-    photons_per_batch, batches : int, optional
-        Statistics of the main Monte Carlo in place of 5000 histories in 12
-        batches (quick) or 50000 in 32 (full).
-
     The values are choices of this experiment, fixed before the run. Each
     refinement doubles :math:`L` or :math:`J`, or raises :math:`k_{max}` by
     half or doubles the panel density, from the baseline; the reference is
@@ -378,6 +370,14 @@ def experiment_profile(profile: str, *, photons_per_batch: int | None = None,
     (5000 x 12 and 50000 x 32 histories) and the isotropic fraction 0.25 of
     the full profile are likewise choices; the standard error of every row is
     in the report.
+
+    Parameters
+    ----------
+    profile : {"quick", "full"}
+        The profile.
+    photons_per_batch, batches : int, optional
+        Statistics of the main Monte Carlo in place of 5000 histories in 12
+        batches (quick) or 50000 in 32 (full).
 
     Returns
     -------

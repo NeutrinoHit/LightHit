@@ -194,7 +194,7 @@ agree.
 
 ## What the recipe builds and checks
 
-The [stage reference](../tools/tables/README.md#build-order) lists the commands,
+The stage reference, section "Build order" of `tools/tables/README.md`, lists the commands,
 products and inputs. This diagram shows which tables feed each preparation step.
 
 ```mermaid

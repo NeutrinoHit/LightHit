@@ -83,17 +83,23 @@ A4. Sum :math:`N' w_k e^{i\omega t_k} K_1` over the nodes, with the emission
 Route B, :func:`segment_first_order_mc` (sampling of arrival directions):
 
 B1. Sample the arrival direction :math:`\hat n` and the last flight :math:`l`.
+
 B2. Evaluate the unscattered field :math:`F, t, s` at :math:`x' = R - l\hat n`
-    (:func:`segment_ballistic_field`).
+(:func:`segment_ballistic_field`).
+
 B3. Turn the ray from :math:`s` to :math:`\hat n` with the phase function.
+
 B4. Average the weights over the samples and batches.
 
 Route C, :func:`ballistic_by_ray_counting` (check of the unscattered fluence):
 
 C1. Find the emission stretch whose cone passes near the receiver.
+
 C2. Sample emission points and cone azimuths in a window around the aim.
+
 C3. Count the rays through a small sphere around the receiver, attenuated by
-    :math:`e^{-\mu_t s}`.
+:math:`e^{-\mu_t s}`.
+
 C4. Scale by :math:`N' (a_{\rm high} - a_{\rm low}) (W/\pi)/(\pi r^2)`.
 
 The finite segment integrates (``a`` along the track, ``phi`` the cone azimuth)
@@ -562,7 +568,7 @@ def _integrate_flights(*, integrand, rays, n_omega, extinction_per_m, quadrature
 
 @dataclass(frozen=True)
 class SegmentGeometry:
-    """The part of a cone segment this reference needs, in plain numbers.
+    r"""The part of a cone segment this reference needs, in plain numbers.
 
     Attributes
     ----------

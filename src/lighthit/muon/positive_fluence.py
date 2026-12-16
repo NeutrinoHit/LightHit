@@ -692,6 +692,10 @@ class AtlasLookup(NamedTuple):
 class PositiveFluenceAtlas:
     r"""Fluence per unit :math:`C_0` of a point Cherenkov emitter in (beta, order, :math:`\rho`, :math:`z`) cells, with its sampling spread (step 4).
 
+    Set on construction: ``rho_nodes`` (:math:`\sqrt{(\rho_a^2 +
+    \rho_{a+1}^2)/2}`, the radius that halves the area of the ring) and
+    ``left``, ``right`` (:func:`z_prefixes` of ``density``).
+
     Attributes
     ----------
     rho_edges_m : (A + 1,) array
@@ -710,10 +714,6 @@ class PositiveFluenceAtlas:
     angular_moments : (K, 2, A, B, 10) array or None
         Arrival-direction moments of :mod:`lighthit.muon.angular_preview`;
         column 0 equals ``density``.
-
-    Set on construction: ``rho_nodes`` (:math:`\sqrt{(\rho_a^2 +
-    \rho_{a+1}^2)/2}`, the radius that halves the area of the ring) and
-    ``left``, ``right`` (:func:`z_prefixes` of ``density``).
 
     Example
     -------

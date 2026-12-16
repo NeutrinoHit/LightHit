@@ -35,9 +35,9 @@ symbol                       name in the code            unit
                              ``mu_t_per_m``
 :math:`g`                    ``g``, HG anisotropy,       1
                              :math:`0 \le g < 1`
-:math:`p_{max}`              ``phase_max``, the HG      1/sr
+:math:`p_{max}`              ``phase_max``, the HG       1/sr
                              density at angle 0
-:math:`p(\cos\delta)`        ``phase_at_separation``,   1/sr
+:math:`p(\cos\delta)`        ``phase_at_separation``,    1/sr
                              the HG density at
                              :math:`\delta`
 :math:`A_{max}`              ``acceptance_max``          1

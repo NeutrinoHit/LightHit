@@ -25,7 +25,7 @@ symbol                        name in the code                 unit
 :math:`n_b,\ \lambda_b`       ``n``, ``wavelength_nm``: phase  1, nm
                               index and wavelength of node
                               :math:`b`
-:math:`x_b`                   ``x``, :math:`\cos\theta_c =    1
+:math:`x_b`                   ``x``, :math:`\cos\theta_c =     1
                               (1 + \delta)/n_b`
 :math:`h_{b\ell}(\delta)`     axial harmonics of the cone      1/nm^2
                               per unit :math:`c_0`

@@ -17,53 +17,53 @@ within 0.81-2.1 % in L1 at three time shifts
 
 Notation
 --------
-=========================  ===================================  ==========
-symbol                     name in the code                     unit
-=========================  ===================================  ==========
-:math:`\rho,\ r_j`         distance of the OM centre from the   m
-                           line; the radius nodes ``radii_m``
-:math:`u`                  position of the emitter before     m
-                           the foot of the perpendicular from
-                           the OM, at :math:`(0, 0, -u)`
-                           (``u_low_m``, ``u_high_m``)
-:math:`\tau`               canonical time: the emitter at       ns
-                           :math:`u` emits at :math:`-u/v`
-                           (``tau_edges_ns``)
-:math:`\beta, v`           speed of the piece in units of c     1, m/ns
-                           (1 in the rows), emission clock
-                           speed (``speed_m_per_ns``)
-:math:`\hat e_\perp`       :math:`\hat e_z \times \hat e_\rho`,  1
-                           normal to the plane of track and OM
-:math:`x = u/\rho`         scaled source position               1
-                           (``x_edges``)
-:math:`y = \tau/\rho`      scaled canonical time                ns/m
-                           (``time_over_rho_edges``)
-:math:`\hat n = (n_x, n_y, look of the OM in the frame of the   1
-n_z)`                      track: :math:`\hat e_\rho` towards
-                           the OM, :math:`\hat e_z` along the
-                           track
-:math:`f_m(\hat n)`        monomial :math:`n_x^{i_m} n_z^{j_m}`, 1
-                           :math:`i_m + j_m \le 3`
-                           (``powers``)
-:math:`\hat n_k`           the ten looks of the rows            1
-                           (:func:`orientation_nodes`)
-:math:`M_{km}`             :math:`f_m(\hat n_k)`                1
-:math:`Q^m_{L,R}(r_j,x)`   charge prefixes of monomial          pe
-                           :math:`m` (``charge_left``,
-                           ``charge_right``)
-:math:`C^m_{L,R}(r_j,x,y)` time-CDF prefixes (``cdf_left``,     pe
-                           ``cdf_right``)
-:math:`x_K`                the last :math:`x` edge: the end of  1
-                           the tabulated track (``x_edges[-1]``)
-:math:`a_j`                all-time charge of the whole row     pe
-                           :math:`j` at the look
-:math:`s_k`                fraction of the end :math:`x_k` in   1
-                           its cell (``fractions``)
-:math:`w`                  radial weight                        1
-:math:`T_0`                ``radial_time_origin_ns``            ns
-:math:`c_0'`               ``coefficient0_per_m``: source       photons nm/m
-                           coefficient :math:`c_0` per metre
-=========================  ===================================  ==========
+================================  =======================================  ==========
+symbol                            name in the code                         unit
+================================  =======================================  ==========
+:math:`\rho,\ r_j`                distance of the OM centre from the       m
+                                  line; the radius nodes ``radii_m``
+:math:`u`                         position of the emitter before           m
+                                  the foot of the perpendicular from
+                                  the OM, at :math:`(0, 0, -u)`
+                                  (``u_low_m``, ``u_high_m``)
+:math:`\tau`                      canonical time: the emitter at           ns
+                                  :math:`u` emits at :math:`-u/v`
+                                  (``tau_edges_ns``)
+:math:`\beta, v`                  speed of the piece in units of c         1, m/ns
+                                  (1 in the rows), emission clock
+                                  speed (``speed_m_per_ns``)
+:math:`\hat e_\perp`              :math:`\hat e_z \times \hat e_\rho`,     1
+                                  normal to the plane of track and OM
+:math:`x = u/\rho`                scaled source position                   1
+                                  (``x_edges``)
+:math:`y = \tau/\rho`             scaled canonical time                    ns/m
+                                  (``time_over_rho_edges``)
+:math:`\hat n = (n_x, n_y, n_z)`  look of the OM in the frame of the       1
+                                  track: :math:`\hat e_\rho` towards
+                                  the OM, :math:`\hat e_z` along the
+                                  track
+:math:`f_m(\hat n)`               monomial :math:`n_x^{i_m} n_z^{j_m}`, 1
+                                  :math:`i_m + j_m \le 3`
+                                  (``powers``)
+:math:`\hat n_k`                  the ten looks of the rows                1
+                                  (:func:`orientation_nodes`)
+:math:`M_{km}`                    :math:`f_m(\hat n_k)`                    1
+:math:`Q^m_{L,R}(r_j,x)`          charge prefixes of monomial              pe
+                                  :math:`m` (``charge_left``,
+                                  ``charge_right``)
+:math:`C^m_{L,R}(r_j,x,y)`        time-CDF prefixes (``cdf_left``,         pe
+                                  ``cdf_right``)
+:math:`x_K`                       the last :math:`x` edge: the end of      1
+                                  the tabulated track (``x_edges[-1]``)
+:math:`a_j`                       all-time charge of the whole row         pe
+                                  :math:`j` at the look
+:math:`s_k`                       fraction of the end :math:`x_k` in       1
+                                  its cell (``fractions``)
+:math:`w`                         radial weight                            1
+:math:`T_0`                       ``radial_time_origin_ns``                ns
+:math:`c_0'`                      ``coefficient0_per_m``: source           photons nm/m
+                                  coefficient :math:`c_0` per metre
+================================  =======================================  ==========
 
 :math:`c_0` is the coefficient of the photon-nm yield of the source piece, as
 in :mod:`lighthit.muon.track_first_primitive`. The rows are computed for

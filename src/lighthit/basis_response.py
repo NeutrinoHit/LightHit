@@ -20,37 +20,37 @@ Notation
 As in :mod:`lighthit.directional` and :mod:`lighthit._directional_numba`;
 in addition
 
-===============================  ======================================  ============
-symbol                           name in the code                        unit
-===============================  ======================================  ============
+===============================  =======================================  ============
+symbol                           name in the code                         unit
+===============================  =======================================  ============
 :math:`b`                        wavelength band of the bundle, ``band``  1
-:math:`p`                        source point of the basis, ``point``    1
-:math:`d`                        OM, ``receiver``                        1
-:math:`\mathbf r_{pd}`           OM centre minus source point, in the    m
+:math:`p`                        source point of the basis, ``point``     1
+:math:`d`                        OM, ``receiver``                         1
+:math:`\mathbf r_{pd}`           OM centre minus source point, in the     m
                                  frame of the source axis
-:math:`A^{(f)}_{p,\ell m}`       channels of field :math:`f`             photons
-:math:`\sigma_{f,b}`             ``first_scale``, ``second_scale``:      1
+:math:`A^{(f)}_{p,\ell m}`       channels of field :math:`f`              photons
+:math:`\sigma_{f,b}`             ``first_scale``, ``second_scale``:       1
                                  weight of field :math:`f` in band
                                  :math:`b`
-:math:`o_{b,d}`                  ``out_scale``: detector scale of band   m\ :sup:`2`
+:math:`o_{b,d}`                  ``out_scale``: detector scale of band    m\ :sup:`2`
                                  :math:`b` at OM :math:`d`
-:math:`c^{(q)}_{b,j\ell P}`      ``coefficients[b, j, l, P, q, w]``:     1
+:math:`c^{(q)}_{b,j\ell P}`      ``coefficients[b, j, l, P, q, w]``:      1
                                  spline of :math:`t\,e^{-i\omega r/v}/s`
                                  on interval :math:`j`, pair :math:`P`,
                                  power :math:`\tau^{3-q}`
-:math:`t_{ref}`                  ``reference_ns``                        ns
-:math:`\varepsilon`              ``absolute_tolerance_pe``               pe
-:math:`L`, :math:`M`             ``degree``, ``max_m``: degree of the    1
+:math:`t_{ref}`                  ``reference_ns``                         ns
+:math:`\varepsilon`              ``absolute_tolerance_pe``                pe
+:math:`L`, :math:`M`             ``degree``, ``max_m``: degree of the     1
                                  kernel, azimuthal degree of the source
-:math:`L_A`                      ``acceptance_degree``: degree of the    1
+:math:`L_A`                      ``acceptance_degree``: degree of the     1
                                  OM acceptance
-:math:`\alpha_\lambda`           ``alpha``: acceptance of the OM         sr
-:math:`Y_{\lambda\mu}(\hat a)`   ``axis_harmonics``: real harmonics     1
+:math:`\alpha_\lambda`           ``alpha``: acceptance of the OM          sr
+:math:`Y_{\lambda\mu}(\hat a)`   ``axis_harmonics``: real harmonics       1
                                  of the OM axis in the frame of
                                  :math:`\hat r`
-:math:`\hat n_d`                 ``look_directions``, ``om_axes``: axis  1
+:math:`\hat n_d`                 ``look_directions``, ``om_axes``: axis   1
                                  of OM :math:`d`
-===============================  ======================================  ============
+===============================  =======================================  ============
 
 Method
 ------

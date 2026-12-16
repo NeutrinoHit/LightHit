@@ -12,28 +12,28 @@ cell give this charge exactly (for the photon ensemble of the atlas).
 
 Notation
 --------
-==============================  =================================  ==========
-symbol                          name in the code                   unit
-==============================  =================================  ==========
-:math:`\hat\rho,\ \hat\varphi,  radial, azimuthal and axial unit   1
-\ \hat z`                       vectors at a point beside the
-                                source axis (the meridian frame)
-:math:`\hat d = (d_\rho,        direction of an arriving photon    1
-d_\varphi, d_z)`                (``d_rho``, ``dz``)
-:math:`\hat n = (n_\rho,        OM axis, the opposite of its       1
-n_\varphi, n_z)`                orientation (``radial``,
-                                ``axial``, ``azimuthal_squared``
-                                :math:`= n_\varphi^2`)
-:math:`A(c)`                    acceptance of the OM at            1
-                                :math:`c = \hat n\cdot\hat d`
-:math:`\alpha_\lambda`          Legendre coefficients of the       1
-                                acceptance
-:math:`a_0..a_3`                ``polynomial``: power coefficients 1
-                                of :math:`A`
-:math:`M_{ij}`                  :math:`\langle d_\rho^i d_z^j      m\ :sup:`-2`
-                                \rangle`-weighted atlas of a      nm\ :sup:`-1`
-                                cell (per unit :math:`C_0`)
-==============================  =================================  ==========
+=========================================  ==================================  ==========
+symbol                                     name in the code                    unit
+=========================================  ==================================  ==========
+:math:`\hat\rho,\ \hat\varphi,\ \hat z`    radial, azimuthal and axial unit    1
+                                           vectors at a point beside the
+                                           source axis (the meridian frame)
+:math:`\hat d = (d_\rho, d_\varphi, d_z)`  direction of an arriving photon     1
+                                           (``d_rho``, ``dz``)
+:math:`\hat n = (n_\rho, n_\varphi, n_z)`  OM axis, the opposite of its        1
+                                           orientation (``radial``,
+                                           ``axial``, ``azimuthal_squared``
+                                           :math:`= n_\varphi^2`)
+:math:`A(c)`                               acceptance of the OM at             1
+                                           :math:`c = \hat n\cdot\hat d`
+:math:`\alpha_\lambda`                     Legendre coefficients of the        1
+                                           acceptance
+:math:`a_0..a_3`                           ``polynomial``: power coefficients  1
+                                           of :math:`A`
+:math:`M_{ij}`                             :math:`\langle d_\rho^i d_z^j       m\ :sup:`-2`
+                                           \rangle`-weighted atlas of a        nm\ :sup:`-1`
+                                           cell (per unit :math:`C_0`)
+=========================================  ==================================  ==========
 
 Method
 ------

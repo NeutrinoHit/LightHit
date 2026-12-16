@@ -260,6 +260,7 @@ def sharp_pair(pair: Pair, piece: Piece, tables: Tables, clock: Clock, numerics:
        with :math:`n` decreasing, :math:`\theta` decreases with
        :math:`\lambda`, so the interval is
        :math:`[\lambda_a, \lambda_b] = [\lambda(\theta = \alpha + \rho),\ \lambda(\theta = \alpha - \rho)]`.
+
     8. The pair is skipped, its bound added to ``sums.skipped``, when
 
        .. math::
@@ -272,6 +273,7 @@ def sharp_pair(pair: Pair, piece: Piece, tables: Tables, clock: Clock, numerics:
        :math:`1/\sin\theta_{\min}` diverges. The implemented estimate
        uses :math:`\theta_{\mathrm{floor}}` = ``SMALLEST_BOUND_ANGLE_RAD``
        in that limit.
+
     5. Over the interval, with prefactor :math:`P`,
 
        .. math::
@@ -520,14 +522,17 @@ def ring_of_step(i: int, spread: bool, steps: Steps, tables: Tables, clock: Cloc
        :math:`\cos\theta=1/(\beta n)`, with
        :math:`\theta_{\min}=0` when :math:`\beta n_{\min}\le1`.
        Divide into :math:`N_p=\max(1,\lceil L/\ell\rceil)` pieces.
+
     7. For a spread step, widen the band by :math:`s\sigma` at each
        edge (:math:`s` is ``spread_sigmas``) and clip to :math:`[0,\pi]`.
     8. The spread reach solves :math:`(A_{\max} a_{\max} p_{\max} c_0/N_p)
        \operatorname{cap\_light}(r) = \mathrm{tolerance}` at the distance-table
        resolution. A sharp step or a zero tolerance leaves the reach infinite.
+
     1. Emit piece :math:`p` at :math:`\mathbf{x}_s+(p+1/2)(L/N_p)\hat d`
        and :math:`t_s+(p+1/2)(t_f-t_s)/N_p` with weights
        :math:`w_{0,2}=c_{0,2}/N_p`; a zero-length step is one point.
+
     2–8. Search the strings, reject near-field OMs and caps outside the band,
        then integrate and bin the sharp or spread cone at each surviving pair.
 

@@ -20,58 +20,58 @@ this is no interval arithmetic.
 
 Notation
 --------
-=========================  ============================  ==============================  ==========
-symbol                     name in the code              meaning                         unit
-=========================  ============================  ==============================  ==========
-:math:`b`                  node index                    wavelength node of the kernel   1
-:math:`\mu_s,\ \mu_t`      ``tables["mus"]``,            scattering, extinction at       1/m
-                           ``tables["mut"]``             :math:`b`
-                           (``mu_s``, ``mu_t`` in the
-                           functions)
-:math:`n_b`                ``n_phase``                   phase refractive index at       1
-                                                         :math:`b`
-:math:`g`                  ``g``                         HG anisotropy,                  1
-                                                         :math:`0 \le g < 1`
-:math:`p(\cos\chi)`       ``phase_at_delta``            HG phase function               1/sr
-:math:`p_{max}`            ``phase_max``                 :math:`p(1) = (1 + g)/(4\pi(1   1/sr
-                                                         - g)^2)`
-:math:`A_{max}`            ``acceptance_max``            :math:`\sum_\ell |\alpha_\ell|    1
-                                                         (2\ell + 1)/4\pi \ge \max_x|A(x)|`
-:math:`A_{OM}`             ``area_m2``                   collection area                 m\ :sup:`2`
-:math:`a`                  ``glass_radius_m``            glass radius                    m
-:math:`N_b`                ``photons``                   photons of a piece at node      1
-                                                         :math:`b`, :math:`c_0 s_{0,b} +
-                                                         c_2 s_{2,b}`
-:math:`Y_b`                ``photons_per_m``             :math:`N_b/L`, photons per      1/m
-                                                         metre
-:math:`\theta_c`           ``theta_c``                   Cherenkov angle,                rad
-                                                         :math:`\cos\theta_c = 1/(\beta
-                                                         n_b)`
-:math:`z_+,\ z_-`          ``z_plus_m``, ``z_minus_m``   coordinates of the OM centre    m
-                                                         from the start and from the
-                                                         end of the piece along it
-:math:`\rho`               ``rho_m``                     distance of the OM centre from  m
-                                                         the line of the piece
-:math:`r_{min}`            ``r_min_m``                   distance of the OM centre from  m
-                                                         the nearest point of the piece
-:math:`r`                  ``glass_distance_m``          distance of the glass from the  m
-                                                         piece, :math:`r_{min} - a`
-:math:`\theta_-,\          ``theta_minus``,              angles between the piece and    rad
-\theta_+`                  ``theta_plus``                the direction to the OM centre,
-                                                         at its start
-                                                         (:math:`\arctan(\rho/z_+)`) and
-                                                         at its end
-                                                         (:math:`\arctan(\rho/z_-)`);
-                                                         :math:`\theta_- \le \theta_+`
-:math:`\delta`             ``delta``                     angle between the cone and the  rad
-                                                         directions to the glass
-:math:`d_{min}`            ``d_min_m``                   :math:`r\sin\min(\delta,      m
-                                                         \pi/2)`, least second flight
-:math:`\mu_1,\ \mu_2`      ``mu_1``, ``mu_2``            the two decay rates of the      1/m
-                                                         convolution :math:`I`
-:math:`Q^{line}_b`         ``line_response``             line bound of node :math:`b`    1/m\ :sup:`2`
-:math:`K_0,\ I_0`          ``scipy`` Bessel functions    modified Bessel functions       1
-=========================  ============================  ==============================  ==========
+===========================  ============================  ==================================  =====
+symbol                       name in the code              meaning                             unit
+===========================  ============================  ==================================  =====
+:math:`b`                    node index                    wavelength node of the kernel       1
+:math:`\mu_s,\ \mu_t`        ``tables["mus"]``,            scattering, extinction at           1/m
+                             ``tables["mut"]``             :math:`b`
+                             (``mu_s``, ``mu_t`` in the
+                             functions)
+:math:`n_b`                  ``n_phase``                   phase refractive index at           1
+                                                           :math:`b`
+:math:`g`                    ``g``                         HG anisotropy,                      1
+                                                           :math:`0 \le g < 1`
+:math:`p(\cos\chi)`          ``phase_at_delta``            HG phase function                   1/sr
+:math:`p_{max}`              ``phase_max``                 :math:`p(1) = (1 + g)/(4\pi(1       1/sr
+                                                           - g)^2)`
+:math:`A_{max}`              ``acceptance_max``            :math:`\sum_\ell |\alpha_\ell|      1
+                                                           (2\ell + 1)/4\pi \ge \max_x|A(x)|`
+:math:`A_{OM}`               ``area_m2``                   collection area                     m\ :sup:`2`
+:math:`a`                    ``glass_radius_m``            glass radius                        m
+:math:`N_b`                  ``photons``                   photons of a piece at node          1
+                                                           :math:`b`, :math:`c_0 s_{0,b} +
+                                                           c_2 s_{2,b}`
+:math:`Y_b`                  ``photons_per_m``             :math:`N_b/L`, photons per          1/m
+                                                           metre
+:math:`\theta_c`             ``theta_c``                   Cherenkov angle,                    rad
+                                                           :math:`\cos\theta_c = 1/(\beta
+                                                           n_b)`
+:math:`z_+,\ z_-`            ``z_plus_m``, ``z_minus_m``   coordinates of the OM centre        m
+                                                           from the start and from the
+                                                           end of the piece along it
+:math:`\rho`                 ``rho_m``                     distance of the OM centre from      m
+                                                           the line of the piece
+:math:`r_{min}`              ``r_min_m``                   distance of the OM centre from      m
+                                                           the nearest point of the piece
+:math:`r`                    ``glass_distance_m``          distance of the glass from the      m
+                                                           piece, :math:`r_{min} - a`
+:math:`\theta_-,\ \theta_+`  ``theta_minus``,              angles between the piece and        rad
+                             ``theta_plus``                the direction to the OM centre,
+                                                           at its start
+                                                           (:math:`\arctan(\rho/z_+)`) and
+                                                           at its end
+                                                           (:math:`\arctan(\rho/z_-)`);
+                                                           :math:`\theta_- \le \theta_+`
+:math:`\delta`               ``delta``                     angle between the cone and the      rad
+                                                           directions to the glass
+:math:`d_{min}`              ``d_min_m``                   :math:`r\sin\min(\delta,            m
+                                                           \pi/2)`, least second flight
+:math:`\mu_1,\ \mu_2`        ``mu_1``, ``mu_2``            the two decay rates of the          1/m
+                                                           convolution :math:`I`
+:math:`Q^{line}_b`           ``line_response``             line bound of node :math:`b`        1/m\ :sup:`2`
+:math:`K_0,\ I_0`            ``scipy`` Bessel functions    modified Bessel functions           1
+===========================  ============================  ==================================  =====
 
 Method
 ------

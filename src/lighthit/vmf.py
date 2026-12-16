@@ -117,7 +117,7 @@ MILLER_START_OFFSET = 10
 #: :math:`\ln(1 - e^{-a})` is taken as ``log(-expm1(-a))`` for
 #: :math:`a \le \ln 2` and as ``log1p(-exp(-a))`` above: each form is
 #: accurate to a few rounding errors on its side of :math:`\ln 2`
-#: (M. Mächler, "Accurately computing log(1 - exp(-|a|))", Rmpfr package
+#: (M. Mächler, "Accurately computing log(1 - exp(-\|a\|))", Rmpfr package
 #: vignette, 2012). In :func:`log_density`, :math:`a = 2\kappa`.
 LOG1MEXP_SWITCH = np.log(2.0)
 

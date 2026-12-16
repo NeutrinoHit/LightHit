@@ -17,33 +17,33 @@ Notation
 --------
 As in :mod:`lighthit.basis_response`, and
 
-===============================  ======================================  ============
-symbol                           name in the code                        unit
-===============================  ======================================  ============
-:math:`B_p`                      ``source_norm_bound(source)[p]``: bound  photons
+===============================  ============================================  ============
+symbol                           name in the code                              unit
+===============================  ============================================  ============
+:math:`B_p`                      ``source_norm_bound(source)[p]``: bound       photons
                                  of the channels of point :math:`p`
-:math:`B_{b,p}`                  ``amplitude``: :math:`\sum_f         photons
+:math:`B_{b,p}`                  ``amplitude``: :math:`\sum_f                  photons
                                  |\sigma_{f,b}|\, B^{(f)}_p`, the bound
                                  of the channels of point :math:`p` in
                                  band :math:`b` (field weights
                                  :math:`\sigma_{f,b}` of
                                  :mod:`lighthit.basis_response`)
-:math:`E_{b,j}`                  ``envelope``: bound of the kernel on    1
+:math:`E_{b,j}`                  ``envelope``: bound of the kernel on          1
                                  interval :math:`j`
-:math:`\Delta_j`                 ``widths``: width of interval           1
+:math:`\Delta_j`                 ``widths``: width of interval                 1
                                  :math:`j` in :math:`\ln r`
-:math:`(\lambda, |\mu|)`        harmonic pair ``k`` of the kernel,      1
+:math:`(\lambda, |\mu|)`         harmonic pair ``k`` of the kernel,            1
                                  ``pair_lambda[k]``, ``pair_mu[k]``
-:math:`o_{b,d}`                  ``out_scale``: detector scale of band   m\ :sup:`2`
+:math:`o_{b,d}`                  ``out_scale``: detector scale of band         m\ :sup:`2`
                                  :math:`b` at OM :math:`d`
-:math:`\mu_{a,b}`                ``absorption_per_m``: absorption        1/m
+:math:`\mu_{a,b}`                ``absorption_per_m``: absorption              1/m
                                  coefficient of band :math:`b`
-:math:`s_b(r)`                   :math:`e^{-\mu_{a,b} r}/(4\pi r^2)`     1/m\ :sup:`2`
-:math:`\varepsilon`              ``apply_tolerance_pe``                  pe
-:math:`P_{pts},\ N_b`            number of points (rows of              1
+:math:`s_b(r)`                   :math:`e^{-\mu_{a,b} r}/(4\pi r^2)`           1/m\ :sup:`2`
+:math:`\varepsilon`              ``apply_tolerance_pe``                        pe
+:math:`P_{pts},\ N_b`            number of points (rows of                     1
                                  ``amplitude``) and bands
                                  (``len(absorption_per_m)``)
-===============================  ======================================  ============
+===============================  ============================================  ============
 
 Method
 ------

@@ -252,7 +252,7 @@ class BandInterpolation:
 
     Attributes
     ----------
-    interpolation : (L + 1, bands, |J|) array
+    interpolation : (L + 1, bands, \|J\|) array
         :math:`T_\ell[\lambda, j]`.
     residual : (L + 1, B) array
         :math:`\rho_\ell(\beta)`.
@@ -353,7 +353,7 @@ class BandFold:
     ----------
     bands : tuple of int
         :math:`J`.
-    interpolation : (L + 1, bands, |J|) array
+    interpolation : (L + 1, bands, \|J\|) array
         :math:`T_\ell[\lambda, j]`.
     scale : (bands,) array
         :math:`a_\lambda = w_\lambda \eta_\lambda`: the folded source of node

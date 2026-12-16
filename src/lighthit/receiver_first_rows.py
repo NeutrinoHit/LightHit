@@ -13,40 +13,40 @@ is their numpy reference of the compiled lookup
 
 Notation
 --------
-=========================  ===============================================  ==================
-symbol                     name in the code                                 unit
-=========================  ===============================================  ==================
-:math:`r`                  distance of the pencil start from                m
-                           the OM centre
-:math:`R`                  glass radius                                     m
-:math:`\alpha`             :math:`\arcsin(R/r)`, angular                    rad
-                           radius of the glass
-:math:`\theta`             angle of the pencil to the                       rad
-                           direction of the OM
-:math:`x`                  angular coordinate of a row,                     1
-                           uniform on [0, 1]
-:math:`g`                  HG asymmetry                                     1
-:math:`b`                  band (wavelength node)                           1
-:math:`\mu_{t,b},\         ``tables['mut']``,                               1/m
-\mu_{s,b}`                 ``tables['mus']``
-:math:`v_b`                ``tables['speed']``, group speed                 m/ns
-:math:`s_{f,b}`            ``tables['s0w']``, ``tables['s2w']``             1
-                           weights of the Cherenkov fields
-                           :math:`f = 0, 2`
-:math:`m`                  arrival moment
-                           (:data:`lighthit.receiver_first.MOMENT_POWERS`)
-:math:`S_{max}`            path extent of a row                             m
-:math:`t_f,\ w`            time map of a row                                ns
-:math:`u`                  time coordinate,                                 1
-                           :math:`t = t_f + w\sinh u`
-:math:`u_{max}`            end of the time grid                             1
-:math:`\sigma_f(r)`        :func:`spectral_scale`                           1/m\ :sup:`2`
-:math:`Q_{fm}`             charge (1/m\ :sup:`2` per photon)                1
-                           over :math:`\sigma_f`
-:math:`F_{fm}(u_k)`        cumulative charge over                           1
-                           :math:`\sigma_f`
-:math:`I_{fm}(u_k)`        :math:`\int_0^{u_k}F\cosh u\,du`                 1
-=========================  ===============================================  ==================
+=============================  ===============================================  ==================
+symbol                         name in the code                                 unit
+=============================  ===============================================  ==================
+:math:`r`                      distance of the pencil start from                m
+                               the OM centre
+:math:`R`                      glass radius                                     m
+:math:`\alpha`                 :math:`\arcsin(R/r)`, angular                    rad
+                               radius of the glass
+:math:`\theta`                 angle of the pencil to the                       rad
+                               direction of the OM
+:math:`x`                      angular coordinate of a row,                     1
+                               uniform on [0, 1]
+:math:`g`                      HG asymmetry                                     1
+:math:`b`                      band (wavelength node)                           1
+:math:`\mu_{t,b},\ \mu_{s,b}`  ``tables['mut']``,                               1/m
+                               ``tables['mus']``
+:math:`v_b`                    ``tables['speed']``, group speed                 m/ns
+:math:`s_{f,b}`                ``tables['s0w']``, ``tables['s2w']``             1
+                               weights of the Cherenkov fields
+                               :math:`f = 0, 2`
+:math:`m`                      arrival moment
+                               (:data:`lighthit.receiver_first.MOMENT_POWERS`)
+:math:`S_{max}`                path extent of a row                             m
+:math:`t_f,\ w`                time map of a row                                ns
+:math:`u`                      time coordinate,                                 1
+                               :math:`t = t_f + w\sinh u`
+:math:`u_{max}`                end of the time grid                             1
+:math:`\sigma_f(r)`            :func:`spectral_scale`                           1/m\ :sup:`2`
+:math:`Q_{fm}`                 charge (1/m\ :sup:`2` per photon)                1
+                               over :math:`\sigma_f`
+:math:`F_{fm}(u_k)`            cumulative charge over                           1
+                               :math:`\sigma_f`
+:math:`I_{fm}(u_k)`            :math:`\int_0^{u_k}F\cosh u\,du`                 1
+=============================  ===============================================  ==================
 
 A pencil *hits* when its line enters the glass, :math:`\theta \le \alpha`,
 and *misses* otherwise. The two branches have their own angular rows: the

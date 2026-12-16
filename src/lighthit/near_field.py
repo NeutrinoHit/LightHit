@@ -13,26 +13,26 @@ set, not an exact complement of the excluded one.
 
 Notation
 --------
-======================  ======================================  =====
-symbol                  name in the code                        unit
-======================  ======================================  =====
-:math:`L`               element length, ``length_m``            m
-:math:`s,z`             distance along the element              m
+======================  =======================================  =====
+symbol                  name in the code                         unit
+======================  =======================================  =====
+:math:`L`               element length, ``length_m``             m
+:math:`s,z`             distance along the element               m
                         (``start_m``, ``end_m``), OM projection
                         ``z_m``
-:math:`\rho,u`          impact ``rho_m``, z minus s ``u_m``     m
-:math:`r,R`             actual distance, radial minimum         m
-:math:`v`               band speed, ``bundle["speed"]``         m/ns
-:math:`\alpha`          emission clock ``alpha_ns_per_m``,      ns/m
+:math:`\rho,u`          impact ``rho_m``, z minus s ``u_m``      m
+:math:`r,R`             actual distance, radial minimum          m
+:math:`v`               band speed, ``bundle["speed"]``          m/ns
+:math:`\alpha`          emission clock ``alpha_ns_per_m``,       ns/m
                         (end time - start time)/L
-:math:`t_c`             emission time at the closest            ns
+:math:`t_c`             emission time at the closest             ns
                         approach minus the OM time origin,
                         ``t_c_ns``
-:math:`\omega`          angular frequency, ``omega``            1/ns
-:math:`c_0/L`           light per unit length, ``yield_per_m``  nm/m
-:math:`w_i`             Gauss weight of node :math:`u_i`        m
-:math:`G_b(r)`          band response without flight phase     pe/nm
-======================  ======================================  =====
+:math:`\omega`          angular frequency, ``omega``             1/ns
+:math:`c_0/L`           light per unit length, ``yield_per_m``   nm/m
+:math:`w_i`             Gauss weight of node :math:`u_i`         m
+:math:`G_b(r)`          band response without flight phase       pe/nm
+======================  =======================================  =====
 
 ``acceptance_alpha`` in the code is the acceptance coefficient table of
 the OM (:meth:`lighthit.transport.TransportKernel.acceptance`), a different

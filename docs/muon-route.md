@@ -244,12 +244,11 @@ It runs the full event and the primary alone on the same OM clock. The
 secondary contribution is their difference for each scattering order.
 The point-call plot reads the packet indices from the transport progress.
 
-With `lighthit-g4` and the prepared glass bundle available, run
-`python scripts/figures.py muon_route` to render the local figures.
-
-- [Charge by source and scattering order](figures/muon_route/01-order-charge.png)
-- [Arrival times at the nearest OM](figures/muon_route/02-order-time.png)
-- [Secondary packets sharing a multiple-scattering call](figures/muon_route/03-packet-batches.png)
+The [muon route notebook](../notebooks/muon_route.ipynb) draws the charge by
+source and scattering order, the arrival times at the nearest OM and the
+secondary packets sharing a multiple-scattering call. It needs `lighthit-g4`
+and the prepared glass bundle; `python scripts/figures.py muon_route` writes
+the same figures.
 
 ## Tests
 

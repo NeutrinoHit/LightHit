@@ -1211,6 +1211,7 @@ class HalfSpaceSolver:
         With ``by_order`` the result has columns for detected volume orders
         (0, 1, >=2): order 1 pairs an uncollided leg with a once-scattered
         leg. Check transverse cutoff, quadrature and angular resolution.
+
         1. Prepare the Gaussian footprints and transverse quadrature.
         2. Invert the diffuse fields. The inverse Fourier integral sends
            azimuthal cosine order m to i**m J_m(q radius), with q dq/(2π)

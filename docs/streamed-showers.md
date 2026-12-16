@@ -33,9 +33,8 @@ flowchart TD
 ```
 
 The [shower route notebook](../notebooks/shower_route.ipynb) draws the
-shower cells, primary muon steps and muon family cells of one mixed event.
-See the [streamed parts figure](figures/shower_route/03-stream-parts.png)
-after rendering the local figures.
+shower cells, primary muon steps and muon family cells of one mixed event
+(it needs the prepared glass bundle).
 
 ```python
 from lighthit.event import EventTransport, SourceComponent
