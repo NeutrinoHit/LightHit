@@ -49,6 +49,10 @@ in the NTSim repository.
 
 ## Documentation
 
+The book <https://neutrinohit.github.io/LightHit/> explains what LightHit
+computes and how, with the notebooks and one page per module; it is built
+from `docs/` and `notebooks/` (`make -C docs public`).
+
 `docs/` describes the code as it is, module by module (not shipped on PyPI):
 `docs/README.md` (map and layers), `transport-kernel.md`, `shower-route.md`,
 `muon-route.md`, `event-and-laser.md`, `sources-and-models.md`, `viewer.md`,
@@ -509,6 +513,18 @@ python -m build --sdist --wheel --outdir dist
 python -m twine check "dist/lighthit-${LH_VERSION}-py3-none-any.whl" "dist/lighthit-${LH_VERSION}.tar.gz"
 git tag -a "v${LH_VERSION}" -m "LightHit ${LH_VERSION}"
 python -m twine upload -u __token__ "dist/lighthit-${LH_VERSION}-py3-none-any.whl" "dist/lighthit-${LH_VERSION}.tar.gz"
+```
+
+The book of the release is built without the data bundle and attached to the
+GitHub release; publishing the release puts it on
+<https://neutrinohit.github.io/LightHit/> (`.github/workflows/pages.yml`):
+
+```bash
+make -C docs public
+tar -czf "dist/lighthit-book-${LH_VERSION}.tar.gz" -C docs/_build/public --exclude .doctrees --exclude .buildinfo .
+gh release create "v${LH_VERSION}" --title "LightHit ${LH_VERSION}" --prerelease \
+    "dist/lighthit-${LH_VERSION}-py3-none-any.whl" "dist/lighthit-${LH_VERSION}.tar.gz" \
+    "dist/lighthit-book-${LH_VERSION}.tar.gz"
 ```
 
 The distribution contains the package, its public synthetic example and the

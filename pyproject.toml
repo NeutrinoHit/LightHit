@@ -39,6 +39,7 @@ lighthit-pencil-check = "lighthit.examples.pencil_validation:main"
 lighthit-tables = "lighthit.compact:main"
 
 [project.urls]
+Documentation = "https://neutrinohit.github.io/LightHit/"
 Repository = "https://github.com/NeutrinoHit/LightHit"
 
 [tool.setuptools.packages.find]

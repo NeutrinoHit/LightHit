@@ -12,6 +12,7 @@ without editing this file. Notebooks are executed once and kept in
 ``docs/_build/.jupyter_cache``; a later build runs only the notebooks whose
 code changed.
 """
+import os
 import pkgutil
 import re
 import sys
@@ -53,6 +54,15 @@ myst_heading_anchors = 3
 # Notebooks: run once, then only when their code changes.
 nb_execution_mode = "cache"
 nb_execution_cache_path = str(DOCS / "_build" / ".jupyter_cache")
+
+# Without the data bundle (the public build, ``make -C docs public``) the
+# notebooks that read ``LIGHTHIT_DATA`` are shown as code only, and the
+# executed notebooks are kept in a cache of their own.
+if not os.environ.get("LIGHTHIT_DATA"):
+    nb_execution_cache_path = str(DOCS / "_build" / ".jupyter_cache_public")
+    nb_execution_excludepatterns = [
+        f"*notebooks/{path.name}" for path in sorted((ROOT / "notebooks").glob("*.ipynb"))
+        if "LIGHTHIT_DATA" in path.read_text(encoding="utf-8")]
 nb_execution_timeout = 1200          # s per cell, as in tests/test_notebooks.py
 nb_execution_raise_on_error = False  # a failing notebook shows its error on the page
 nb_execution_show_tb = True

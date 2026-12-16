@@ -1,11 +1,18 @@
-name: Publish LightHit results
+name: Publish the LightHit book and results
+
+# The site holds the book of the latest release at its root and the archived
+# results page under results/. The book is built from the release commit with
+# `make -C docs public` and attached to the GitHub release as
+# lighthit-book-<version>.tar.gz: its notebooks need Geant4, which this runner
+# does not install.
 
 on:
+  release:
+    types: [published]
   push:
     branches: [main]
     paths:
       - dashboard/**
-      - .github/workflows/pages.yml
   workflow_dispatch:
 
 permissions:
@@ -27,7 +34,15 @@ jobs:
       - name: Check archived reports
         run: python -m unittest discover -s dashboard -p 'test_*.py'
       - name: Build results page
-        run: python dashboard/build.py --output _site
+        run: python dashboard/build.py --output _site/results
+      - name: Add the book of the latest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          tag="${TAG:-$(gh release list --limit 1 --json tagName --jq '.[0].tagName')}"
+          gh release download "$tag" --pattern 'lighthit-book-*.tar.gz' --dir book
+          tar -xzf book/lighthit-book-*.tar.gz -C _site
       - uses: actions/upload-pages-artifact@v4
         with:
           path: _site
@@ -42,6 +57,6 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - name: Deploy results page
+      - name: Deploy the site
         id: deployment
         uses: actions/deploy-pages@v4
