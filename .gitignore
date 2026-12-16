@@ -31,8 +31,9 @@ _book/
 docs/*.html
 slides/*.html
 
-# Output of the quick-start notebook
+# Outputs of the quick-start and laser notebooks
 notebooks/lighthit-demo-output/
+notebooks/laser-output/
 
 # Local working files
 /.work/

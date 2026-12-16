@@ -240,6 +240,9 @@ flash = lh.IsotropicFlash.monochromatic([-62.0, -385.0, 361.0], 1e15, 532.0)
 response = EventTransport(kernel, laser_kernel=laser)(flash)
 ```
 
+The notebook `notebooks/laser.ipynb` runs one flash step by step and writes the
+charge of every OM and its time bins to CSV files.
+
 ## 3. Inside NTSim
 
 NTSim keeps primary generation and Geant4 propagation and calls LightHit

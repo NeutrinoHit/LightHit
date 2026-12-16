@@ -161,6 +161,11 @@ wraps it in a {py:class}`~lighthit.transport.TransportKernel`. The settings are:
   `lighthit/laser-data/1`), and `kernel_settings` replaces them. The table is
   built by `tools/tables/build_glass_laser.py`.
 
+The notebook [Calibration laser](../../notebooks/laser.ipynb) runs one flash in
+the detector of the data bundle, step by step from the table to files: the
+charge of every OM by order and its time bins in CSV, the whole response in NPZ
+and the viewer.
+
 ### The receiver of the flash
 
 Scattered light is counted at the first entry into the glass sphere of the OM,

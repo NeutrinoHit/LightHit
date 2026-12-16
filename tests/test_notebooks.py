@@ -1,6 +1,7 @@
 """Every notebook in notebooks/ runs from top to bottom without an error.
 
-Opt-in: ``pytest --notebooks`` with ``LIGHTHIT_DATA`` set to the data bundle.
+Opt-in: ``pytest --notebooks`` with ``LIGHTHIT_DATA`` set to the data bundle;
+``laser.ipynb`` also needs ``LIGHTHIT_LASER_DATA``, the laser table directory.
 """
 import os
 from pathlib import Path
@@ -41,6 +42,10 @@ def test_notebook_runs(path, request, monkeypatch, tmp_path):
     public = path.stem in {"lighthit-standalone", "synthetic_glass_tables", "compact"}
     if not public and not os.environ.get("LIGHTHIT_DATA"):
         pytest.skip("set LIGHTHIT_DATA to the data bundle")
+    if path.stem == "laser":
+        if not os.environ.get("LIGHTHIT_LASER_DATA"):
+            pytest.skip("set LIGHTHIT_LASER_DATA to the laser table directory")
+        monkeypatch.setenv("LIGHTHIT_LASER_OUTPUT", str(tmp_path / "laser"))
     nbformat = pytest.importorskip("nbformat")
     nbclient = pytest.importorskip("nbclient")
     # the kernel runs in notebooks/ and must import this checkout
@@ -63,3 +68,5 @@ def test_notebook_runs(path, request, monkeypatch, tmp_path):
                             resources={"metadata": {"path": str(path.parent)}}).execute()
     if path.stem == "lighthit-standalone":
         assert (tmp_path / "notebook" / "viewer.html").is_file()
+    if path.stem == "laser":
+        assert (tmp_path / "laser" / "laser-charge.csv").is_file()

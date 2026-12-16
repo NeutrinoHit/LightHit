@@ -3,6 +3,7 @@
 #   PYTHON = /path/to/python
 #   export LIGHTHIT_DATA = /path/to/data-bundle
 #   export LIGHTHIT_DEMO_CACHE = /path/to/demo-cache
+#   export LIGHTHIT_LASER_DATA = /path/to/laser-table
 #   EXTRA_PYTHONPATH = /path/to/other/src
 -include local.mk
 
