@@ -156,12 +156,11 @@ def receiver_settings(path: str | Path) -> dict:
     ...     receiver_settings(path)
     {'scattering_degree': 4, 'source_degree': 0, 'receiver_vertex': {'angular_pairs': 8}}
     """
-    settings = json.loads(Path(path).read_text(encoding="utf-8")).get("kernel_settings") or {}
-    if settings.get("scattered_receiver") != "first-entry":
-        raise SystemExit(f"{path} declares no first-entry receiver")
-    return dict(scattering_degree=int(settings["scattering_degree"]),
-                source_degree=0,
-                receiver_vertex=dict(settings["receiver_vertex"]))
+    from lighthit.event import flash_receiver_settings
+    try:
+        return flash_receiver_settings(path)
+    except ValueError as error:
+        raise SystemExit(str(error)) from None
 
 
 def frequency_grid(frequencies: int) -> np.ndarray:

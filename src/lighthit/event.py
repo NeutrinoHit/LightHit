@@ -858,10 +858,47 @@ def laser_settings(cache_directory: str | Path | None, *, required: bool = True)
     return dict(data.get("kernel_settings") or {})
 
 
+def flash_receiver_settings(manifest: str | Path) -> dict:
+    """Glass settings of a flash taken from a bundle's ``shower-data.json``.
+
+    The flash sees the receiver of the shower and muon routes: the scattering
+    degree and the vertex numerics of the manifest, with source degree 0
+    because an isotropic flash has only :math:`l = 0`.
+
+    Parameters
+    ----------
+    manifest : str or Path
+        ``tables/shower-data.json`` of a glass bundle.
+
+    Returns
+    -------
+    dict
+        ``scattering_degree``, ``source_degree = 0`` and ``receiver_vertex``,
+        to be passed to :func:`laser_config` as ``kernel_settings``.
+
+    Example
+    -------
+    >>> from tempfile import TemporaryDirectory
+    >>> manifest = dict(kernel_settings=dict(scattered_receiver="first-entry", scattering_degree=4,
+    ...                                      receiver_vertex=dict(angular_pairs=8)))
+    >>> with TemporaryDirectory() as directory:
+    ...     path = Path(directory) / "shower-data.json"
+    ...     _ = path.write_text(json.dumps(manifest))
+    ...     flash_receiver_settings(path)
+    {'scattering_degree': 4, 'source_degree': 0, 'receiver_vertex': {'angular_pairs': 8}}
+    """
+    settings = json.loads(Path(manifest).read_text(encoding="utf-8")).get("kernel_settings") or {}
+    if settings.get("scattered_receiver") != "first-entry":
+        raise ValueError(f"{manifest} declares no first-entry receiver")
+    return dict(scattering_degree=int(settings["scattering_degree"]), source_degree=0,
+                receiver_vertex=dict(settings["receiver_vertex"]))
+
+
 def laser_config(detector: DetectorArray, *, cache_directory: str | Path | None,
                  bin_ns: float = 5.0, cache_policy: str = "require",
                  omega_per_ns: ArrayLike | None = None, max_radius_m: float | None = None,
-                 kernel_settings: dict | None = None) -> KernelConfig:
+                 kernel_settings: dict | None = None,
+                 radial_range_m: tuple[float, float] | None = None) -> KernelConfig:
     """Kernel settings of a point calibration flash on the whole detector.
 
     One position-independent radial range is derived from the detector
@@ -899,6 +936,9 @@ def laser_config(detector: DetectorArray, *, cache_directory: str | Path | None,
     kernel_settings : dict, optional
         Replaces fields of the configuration; the manifest's settings when
         omitted.
+    radial_range_m : (float, float), optional
+        Replaces the range taken from the centroid, m: the distances from one
+        flash to the OMs (:meth:`lighthit.Detector.response` without a table).
 
     Returns
     -------
@@ -917,7 +957,12 @@ def laser_config(detector: DetectorArray, *, cache_directory: str | Path | None,
     """
     from . import KernelConfig, describe_geometry, point_source_radial_range
     from .receiver_data import decode_settings
-    radial_range = point_source_radial_range(detector, describe_geometry(detector).centroid_m)
+    if radial_range_m is not None:
+        if max_radius_m is not None:
+            raise ValueError("give radial_range_m or max_radius_m, not both")
+        radial_range = tuple(map(float, radial_range_m))
+    else:
+        radial_range = point_source_radial_range(detector, describe_geometry(detector).centroid_m)
     if max_radius_m is not None:
         maximum = float(max_radius_m)
         if not np.isfinite(maximum) or maximum <= radial_range[0]:

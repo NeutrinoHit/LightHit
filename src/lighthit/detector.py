@@ -19,7 +19,7 @@ and ``tables/``; ``LIGHTHIT_LASER_DATA`` is the laser table.
 from __future__ import annotations
 
 import os
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Callable, Iterable
 
@@ -39,6 +39,28 @@ def _environment_path(name: str) -> Path | None:
     """The directory named by the environment variable ``name``, if set."""
     value = os.environ.get(name)
     return Path(value).expanduser() if value else None
+
+
+@dataclass(frozen=True)
+class DirectLight:
+    """Order 0 of :meth:`Detector.direct`: charge and time bins per OM.
+
+    Attributes
+    ----------
+    charge_pe : (D,) array
+        Photoelectrons of direct light per OM.
+    bins_pe : (D, B) array
+        The same per time bin.
+    time_origin_ns : (D,) array
+        Clock origin of each OM, ns.
+    relative_time_edges_ns : (B + 1,) array
+        Bin edges relative to the origin, ns.
+    """
+
+    charge_pe: np.ndarray
+    bins_pe: np.ndarray
+    time_origin_ns: np.ndarray
+    relative_time_edges_ns: np.ndarray
 
 
 class Detector:
@@ -157,13 +179,78 @@ class Detector:
         transport = self.transport()
         if isinstance(source, IsotropicFlash):
             if transport.laser_kernel is None:
-                raise ValueError("a flash needs the laser table: Detector.open(laser=...) "
-                                 "or LIGHTHIT_LASER_DATA")
+                raise ValueError("the waveform of a flash needs the laser table: "
+                                 "Detector.open(laser=...) or LIGHTHIT_LASER_DATA; "
+                                 "Detector.flash_charge gives the charge without it")
             return transport.flash(source)
         if transport.kernel is None:
             raise ValueError("events need the data bundle: Detector.open(path) or LIGHTHIT_DATA")
         return transport(self.components(source), progress=progress,
                          time_origin_ns=time_origin_ns)
+
+    def flash_charge(self, flash) -> np.ndarray:
+        """Charge of a flash in every OM, all orders, without a laser table.
+
+        The charge is the spectrum at zero frequency, so one frequency is
+        solved in memory instead of the 321 of a table. The radial range runs
+        from :data:`lighthit.geometry.MINIMUM_RANGE_M` [0] to
+        :data:`lighthit.geometry.RANGE_MARGIN` times the distance of the
+        farthest OM from the flash; the glass settings are those of the
+        bundle (:func:`lighthit.event.flash_receiver_settings`). Meant for a
+        few OMs (:meth:`subset`); see the chapter on the laser for measured
+        times.
+
+        Returns
+        -------
+        (D,) array
+            Photoelectrons per OM, orders 0, 1 and >= 2 summed.
+        """
+        from .event import EventTransport, flash_receiver_settings, laser_config
+        from .geometry import MINIMUM_RANGE_M, RANGE_MARGIN
+        if self.data is None:
+            raise ValueError("the charge of a flash takes the glass settings of the bundle: "
+                             "Detector.open(path) or LIGHTHIT_DATA")
+        distance_m = np.linalg.norm(self.model.detector.positions_m - flash.position_m, axis=1)
+        low_m = MINIMUM_RANGE_M[0]
+        if np.any(distance_m < low_m):
+            raise ValueError(f"the flash is closer than {low_m:g} m to an OM")
+        config = laser_config(self.model.detector, cache_directory=None, cache_policy="build",
+                              omega_per_ns=np.zeros(1),
+                              radial_range_m=(low_m, RANGE_MARGIN * float(distance_m.max())),
+                              kernel_settings=flash_receiver_settings(
+                                  self.data / "tables" / "shower-data.json"))
+        kernel = TransportKernel(self.model.medium, self.model.detector, config=config)
+        return EventTransport(None, laser_kernel=kernel).flash(flash).charge_pe
+
+    def direct(self, source: object) -> DirectLight:
+        """Order 0 alone: the light that reaches each OM without scattering.
+
+        Needs no table, so it runs right after installation. ``source`` is a
+        lighthit-g4 event, light elements or a list of components
+        (:meth:`components`); each source has its own clock
+        (:func:`lighthit.event.common_time_origins`).
+
+        Returns
+        -------
+        DirectLight
+            ``charge_pe`` (D,), ``bins_pe`` (D, B), ``time_origin_ns`` (D,)
+            and the bin edges relative to the origin, ns.
+        """
+        from .direct_ring import direct_ring
+        from .event import common_time_origins
+        config = KernelConfig(cache_directory=None, cache_policy="require")
+        kernel = TransportKernel(self.model.medium, self.model.detector, config=config)
+        sources = [part.source for part in self.components(source)]
+        origins_ns = common_time_origins(kernel, sources)
+        edges_ns = kernel.config.relative_time_edges_ns
+        charge_pe = np.zeros(self.n_oms)
+        bins_pe = np.zeros((self.n_oms, len(edges_ns) - 1))
+        for item in sources:
+            light = direct_ring(kernel, item, origins_ns, edges_ns)
+            charge_pe += light.charge_pe
+            bins_pe += light.bins_pe
+        return DirectLight(charge_pe=charge_pe, bins_pe=bins_pe, time_origin_ns=origins_ns,
+                           relative_time_edges_ns=edges_ns)
 
     @staticmethod
     def components(source: object) -> list[SourceComponent]:
@@ -217,4 +304,4 @@ def _g4_components(tracks: np.ndarray, particles: np.ndarray, g4_shower) -> list
     return components
 
 
-__all__ = ["Detector"]
+__all__ = ["Detector", "DirectLight"]
