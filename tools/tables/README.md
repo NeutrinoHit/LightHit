@@ -3,7 +3,7 @@
 Prepare the optical tables once per serialized water and optical module (OM)
 model. Run these commands from the checkout with `PYTHONPATH=src`. The complete
 first-entry recipe consumes a model with one common spherical glass radius and
-cubic OM acceptance. Use a fresh output directory or resume a matching build.
+OM acceptance of degree at most 3. Use a fresh output directory or resume a matching build.
 
 ```sh
 PYTHONPATH=src python tools/tables/build_receiver_bundle.py \

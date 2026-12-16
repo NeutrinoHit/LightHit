@@ -16,7 +16,7 @@ PYTHONPATH=src python tools/tables/build_receiver_bundle.py \
 The input is one serialized model containing the water, OM response and actual
 spherical glass geometry. Set `MODEL` to the serialized model path and
 `BUNDLE` to the new output directory. Set `JOBS` to the number of preparation
-processes. The recipe requires cubic OM acceptance and one common glass radius.
+processes. The recipe requires OM acceptance of degree at most 3 and one common glass radius.
 The serialized model supplies the inputs independently of Geant4 events and
 installed NTSim or `bgvd_model` providers.
 

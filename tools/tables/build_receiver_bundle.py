@@ -734,9 +734,9 @@ def _check_model(model: str | Path) -> CheckedModel:
 
     * The glass is a sphere of one radius :math:`R` for all OMs, with
       :math:`0 < R <` ``GRID_NEAR_END_M``, where the near radial grid ends.
-    * The angular acceptance has degree ``ACCEPTANCE_DEGREE``: the ten
-      moments of the preview and of the atlases represent a cubic
-      acceptance exactly.
+    * The angular acceptance has degree at most ``ACCEPTANCE_DEGREE``: the
+      ten moments of the preview and of the atlases represent a cubic
+      acceptance exactly, and a lower degree with zero higher coefficients.
     """
     loaded = load_model(model)
     surface = loaded.detector.receiver_surface
@@ -746,8 +746,8 @@ def _check_model(model: str | Path) -> CheckedModel:
     radius = float(radii[0])
     if not np.allclose(radii, radius, rtol=1e-12, atol=0) or not 0 < radius < GRID_NEAR_END_M:
         raise ValueError(f'one common positive glass radius below {GRID_NEAR_END_M:g} m required')
-    if loaded.kernel().acceptance()['degree'] != ACCEPTANCE_DEGREE:
-        raise ValueError('the recipe requires cubic OM acceptance')
+    if loaded.kernel().acceptance()['degree'] > ACCEPTANCE_DEGREE:
+        raise ValueError('the recipe requires OM acceptance of degree at most 3')
     return CheckedModel(model=loaded, glass_radius_m=radius)
 
 

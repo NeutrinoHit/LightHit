@@ -231,3 +231,17 @@ def test_the_recipe_refuses_a_glass_radius_beyond_the_near_grid(tmp_path):
     replace(m, detector=replace(m.detector, receiver_surface=SphereSurface(3.5))).save(path)
     with pytest.raises(ValueError, match='below 3 m'):
         bundle._check_model(path)
+
+
+@pytest.mark.parametrize('parameters,accepted',[((.45,-.45,.10),True),((.3,-.3,.2,.1,.05),False)])
+def test_model_check_takes_acceptance_up_to_cubic(tmp_path,parameters,accepted):
+    """A quadratic acceptance is a cubic one with zero top coefficient; degree 4 is refused."""
+    m=example_model();om=replace(m.om_response,angular_parameters=np.array(parameters))
+    angular,spectral=om.functions()
+    m=replace(m,om_response=om,detector=replace(m.detector,angular_acceptance=angular))
+    p=tmp_path/'model.npz';m.save(p)
+    if accepted:
+        assert bundle._check_model(p).glass_radius_m==pytest.approx(.216)
+    else:
+        with pytest.raises(ValueError,match='degree at most 3'):
+            bundle._check_model(p)
