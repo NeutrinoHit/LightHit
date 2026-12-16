@@ -258,26 +258,63 @@ def ge2_orientation_design(alpha: np.ndarray) -> OrientationDesign:
     alpha : (L,) array, L <= 4
         Legendre coefficients :math:`\alpha_\ell` of the acceptance.
 
+    Returns
+    -------
+    OrientationDesign
+        With :math:`D^{-1}`, or the pseudo-inverse :math:`D^+` for an
+        acceptance of lower degree, whose response does not depend on the
+        moments it cannot see.
+
     Raises
     ------
     ValueError
-        If :math:`D` has rank below 10: the ten looks then cannot separate
-        the ten moments. An isotropic acceptance :math:`A = 1` is the
-        extreme case, rank 1.
+        If the ten looks reach a lower rank than all directions do.
 
     Examples
     --------
-    >>> ge2_orientation_design(np.array([4 * np.pi]))
-    Traceback (most recent call last):
-    ...
-    ValueError: raw moments require a nondegenerate cubic acceptance
+    An isotropic acceptance :math:`A = 1` sees the moment :math:`M_0` alone (rank 1):
+
+    >>> design = ge2_orientation_design(np.array([4 * np.pi]))
+    >>> np.allclose(design.design @ design.inverse @ design.design, design.design)
+    True
     """
     polynomial = acceptance_power_polynomial(np.asarray(alpha))
     looks = orientation_basis_looks()
     design = orientation_design(looks, polynomial)
-    if np.linalg.matrix_rank(design) != MOMENT_COUNT:
+    rank = np.linalg.matrix_rank(design)
+    if rank == MOMENT_COUNT:
+        return OrientationDesign(polynomial=polynomial, looks=looks, design=design,
+                                 inverse=np.linalg.inv(design))
+    # An acceptance of degree below three does not see every moment: D has
+    # rank r < 10 for every look. M = D^+ q then gives the response
+    # D(n) M = D(n) M_true of every look n whenever the rows of D(n) lie in
+    # the row space of D, that is when the ten looks reach the rank of all
+    # directions; checked on a Fibonacci lattice (rank_check_looks).
+    if rank != np.linalg.matrix_rank(orientation_design(rank_check_looks(), polynomial)):
         raise ValueError('raw moments require a nondegenerate cubic acceptance')
-    return OrientationDesign(polynomial=polynomial, looks=looks, design=design, inverse=np.linalg.inv(design))
+    return OrientationDesign(polynomial=polynomial, looks=looks, design=design,
+                             inverse=np.linalg.pinv(design))
+
+
+def rank_check_looks() -> np.ndarray:
+    r"""Looks of a Fibonacci lattice on the sphere for the rank check of :func:`ge2_orientation_design`.
+
+    A response of the cubic contraction is a polynomial of degree three in the
+    look; such polynomials on the sphere span :math:`(3 + 1)^2 = 16`
+    dimensions. The lattice has twice as many points, so that the check is
+    not decided by one special set.
+
+    Examples
+    --------
+    >>> rank_check_looks().shape
+    (32, 3)
+    """
+    count = 2 * (ACCEPTANCE_DEGREE + 1) ** 2
+    k = np.arange(count) + 0.5
+    z = 1.0 - 2.0 * k / count
+    phi = np.pi * (1.0 + 5.0 ** 0.5) * k
+    rho = np.sqrt(1.0 - z * z)
+    return np.column_stack([rho * np.cos(phi), rho * np.sin(phi), z])
 
 
 class AverageRule(NamedTuple):

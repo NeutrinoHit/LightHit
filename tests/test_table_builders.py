@@ -346,9 +346,17 @@ def test_builder_formulas_reach_their_limits(monkeypatch):
 def test_surface_preview_helpers_reach_their_limits(monkeypatch):
     monkeypatch.syspath_prepend(str(SCRIPTS))
     preview = importlib.import_module("build_surface_preview")
-    # An isotropic acceptance cannot separate the ten moments: the design has rank 1 and is refused.
-    with pytest.raises(ValueError, match="nondegenerate"):
-        preview.ge2_orientation_design(np.array([4. * np.pi]))
+    # An acceptance of lower degree sees fewer moments (rank 1 for A = 1, 6 for a
+    # quadratic); the pseudo-inverse reproduces the response of every direction.
+    rng = np.random.default_rng(1)
+    looks = rng.normal(size=(200, 3))
+    looks /= np.linalg.norm(looks, axis=1)[:, None]
+    for alpha in (np.array([4. * np.pi]), 4. * np.pi * np.array([1., .5 / 3., .1])):
+        design = preview.ge2_orientation_design(alpha)
+        moments = rng.normal(size=(10, 5))
+        every = preview.orientation_design(looks, design.polynomial)
+        np.testing.assert_allclose(every @ design.inverse @ design.design @ moments,
+                                   every @ moments, atol=1e-12)
     # A cubic acceptance gives an invertible design, and D^-1 D = 1.
     cubic = preview.ge2_orientation_design(4. * np.pi * np.array([1., .5 / 3., .1, .05]))
     np.testing.assert_allclose(cubic.inverse @ cubic.design, np.eye(10), atol=1e-8)
