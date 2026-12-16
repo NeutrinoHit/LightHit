@@ -166,6 +166,45 @@ the detector of the data bundle, step by step from the table to files: the
 charge of every OM by order and its time bins in CSV, the whole response in NPZ
 and the viewer.
 
+### Building the laser table
+
+One table serves one wavelength and one detector: its radial range is taken
+from the centroid of the OMs of the model. A new wavelength, or a model with
+other clusters, needs a new table. Two files are read:
+
+* the model, `model/bgvd-model.npz` of the data bundle: water, OM response and
+  detector geometry;
+* `tables/shower-data.json` of the same bundle: the numerics of the glass
+  sphere, so that the flash sees the same receiver as the shower and muon
+  routes.
+
+From the repository root:
+
+```bash
+PYTHONPATH=src python tools/tables/build_glass_laser.py \
+    --model "$LIGHTHIT_DATA/model/bgvd-model.npz" \
+    --settings "$LIGHTHIT_DATA/tables/shower-data.json" \
+    --output laser-glass-532 --wavelength 532 --jobs 3
+```
+
+`--wavelength` is the line in nm and `--jobs` the number of worker processes.
+The frequency grid (321 frequencies up to 1.2 rad/ns) and the 5 ns bin are the
+defaults of the laser kernel, so the table matches `laser_kernel` without
+further options. The 532 nm table of the 1440 OMs of the bundle took 4187 s
+with three processes (its `build.json`). The frequencies are built in blocks
+and saved as they finish: a stopped run resumes when the same command is
+repeated. The output directory then holds
+
+* `directional-<key>.npz`: the table;
+* `laser-data.json`: the kernel settings that select it;
+* `cache-manifest.json`: the tables of the directory with their keys;
+* `build.json`: wavelength, radial range, frequencies, wall time and workers.
+
+At the end the script reloads the table with `cache_policy="require"` and checks
+the source degree and the receiver. The directory is then passed to
+`laser_kernel(..., cache_directory=...)`, or set as `LIGHTHIT_LASER_DATA` for the
+notebook.
+
 ### The receiver of the flash
 
 Scattered light is counted at the first entry into the glass sphere of the OM,
