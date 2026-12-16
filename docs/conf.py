@@ -99,6 +99,13 @@ def _modules():
     return sorted(names, key=lambda n: (n.rsplit(".", 1)[-1].startswith("_"), n))
 
 
+# The modules a user of lighthit.Detector meets: the detector itself, the
+# model of water and OMs, the sources, the response and the viewer.
+PUBLIC_MODULES = ["lighthit", "lighthit.detector", "lighthit.bgvd", "lighthit.model",
+                  "lighthit.sources", "lighthit.event", "lighthit.transport",
+                  "lighthit.viewer", "lighthit.cli"]
+
+
 def _write_api_pages(app):
     """Write ``docs/api/<module>.rst`` for every module and the index of them."""
     api = DOCS / "api"
@@ -114,11 +121,15 @@ def _write_api_pages(app):
         option = "   :ignore-module-all:\n" if package else ""
         (api / f"{name}.rst").write_text(
             f"{title}\n{'=' * len(title)}\n\n.. automodule:: {name}\n{option}")
-    lines = ["API", "===", "",
-             "One page per module, written from its docstrings. Modules whose",
-             "name starts with ``_`` are the compiled kernels and helpers of the",
-             "public ones.", "", ".. toctree::", "   :maxdepth: 1", ""]
-    lines += [f"   {name}" for name in names]
+    lines = ["Reference", "=========", "",
+             "One page per module, written from its docstrings. The modules a",
+             "calculation uses come first; the others are the parts of the",
+             "routes and tables they call.", "",
+             ".. toctree::", "   :caption: Modules of a calculation", "   :maxdepth: 1", ""]
+    lines += [f"   {name}" for name in PUBLIC_MODULES]
+    lines += ["", ".. toctree::", "   :caption: Modules of the routes and tables",
+              "   :maxdepth: 1", ""]
+    lines += [f"   {name}" for name in names if name not in PUBLIC_MODULES]
     (api / "index.rst").write_text("\n".join(lines) + "\n")
 
 

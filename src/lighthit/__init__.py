@@ -86,12 +86,15 @@ __all__ = [
     "TransportResponse", "HybridTransportResponse", "TransportComponent",
     "PromptConfig", "PromptTransportResponse", "OrderNotComputedError",
     "BGVDModel", "OMResponse", "load_bgvd_model", "load_model", "build", "viewer_payload",
-    "merge_event_viewers", "write_event_viewer", "MuonTransport", "MuonData",
+    "merge_event_viewers", "write_event_viewer", "MuonTransport", "MuonData", "Detector",
 ]
 
 
-def __getattr__(name: str) -> type[MuonTransport] | type[MuonData]:
-    """Import the muon route on demand so other routes can load on their own."""
+def __getattr__(name: str) -> type:
+    """Import the muon route and the detector on demand so other routes can load on their own."""
+    if name == "Detector":
+        from .detector import Detector
+        return Detector
     if name in ("MuonTransport", "MuonData"):
         from . import muon
         return getattr(muon, name)
