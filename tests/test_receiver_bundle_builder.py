@@ -258,3 +258,22 @@ def test_model_check_takes_acceptance_up_to_cubic(tmp_path,parameters,accepted):
     else:
         with pytest.raises(ValueError,match='degree at most 3'):
             bundle._check_model(p)
+
+
+def test_far_step_adds_rows_above_60_m_and_keeps_the_default_recipe(model_path, tmp_path):
+    def radii(stages, name):
+        command = next(stage for stage in stages if stage.name == name).commands[0]
+        values = command[command.index('--radii') + 1:]
+        return [float(v) for v in values[:next((i for i, v in enumerate(values) if v.startswith('--')), None)]]
+
+    default, dense = (bundle.preparation(model_path, tmp_path / 'new', 1, step) for step in (None, 6.))
+    assert radii(default, 'primary-q1') == bundle.PRIMARY_RADII
+    assert radii(default, 'time-validation') == bundle.TIME_CHECK_RADII
+    for name, recipe_rows in (('primary-q1', bundle.PRIMARY_RADII), ('time-beta1', bundle.TIME_RADII),
+                              ('time-beta0999', bundle.TIME_RADII)):
+        rows = np.array(radii(dense, name))
+        assert set(recipe_rows) <= set(rows.tolist())
+        assert np.diff(rows)[rows[:-1] >= 60.].max() <= 6. and np.all(np.diff(rows) > 0)
+        assert rows[rows <= 60.].tolist() == [v for v in recipe_rows if v <= 60.]
+    rows, checks = radii(dense, 'time-beta1'), radii(dense, 'time-validation')
+    assert not {v for v in checks if v > 60.} & set(rows)

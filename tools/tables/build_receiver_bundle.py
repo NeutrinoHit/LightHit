@@ -93,6 +93,7 @@ import argparse
 import fcntl
 import hashlib
 import json
+import math
 import os
 import platform
 import shutil
@@ -132,6 +133,13 @@ PRIMARY_RADII = [3, 4, 5, 8, 12, 15, 18, 21.5, 25, 30, 35, 42.5, 50, 60, 70, 85,
 TIME_RADII = [3, 4, 5, 5.75, 6.5, 8, 9, 10, 11, 12, 13.5, 15, 18, 21.5, 25, 27.5, 30, 35, 42.5, 50,
               52.5, 55, 57.5, 60, 70, 85, 100, 150, 220, 300]
 TIME_CELLS = 192
+
+#: ``--far-step``: above this radius, m, the rows of the recipe stand 10 to
+#: 80 m apart. The interpolation in rho is then off by several per cent, which
+#: passes where the light of a far track is below the floor of the check
+#: (1e-5 pe, ``validate_receiver_time_beta.py``). In clearer water that light
+#: is above the floor, and the rows have to be closer (:func:`far_rows`).
+FAR_ROWS_FROM_M = 60.
 TIME_CHECK_RADII = [3.5, 6., 10., 12.75, 13.5, 14.25, 26.25, 27.5, 28.75, 51.25, 53.75, 55., 56.25,
                     58.75, 80., 180.]
 
@@ -666,6 +674,9 @@ class _Recipe:
         and ``tables/muon``.
     model_out : Path
         The copy of the model in the bundle.
+    far_step_m : float or None
+        Largest distance between the rows of the Q1 atlases above
+        ``FAR_ROWS_FROM_M``; ``None``: the rows of the recipe.
     """
     source_model: Path
     model: BGVDModel
@@ -677,6 +688,7 @@ class _Recipe:
     first: Path
     muon: Path
     model_out: Path
+    far_step_m: float | None = None
 
     scripts = REPOSITORY / 'tools/tables'
     experiments = REPOSITORY / 'experiments'
@@ -858,7 +870,7 @@ def _primary_stages(recipe: _Recipe) -> list[Stage]:
     muon, work, tables, first = recipe.muon, recipe.work, recipe.tables, recipe.first
     scripts, experiments, model_out = recipe.scripts, recipe.experiments, recipe.model_out
     return [
-        Stage('primary-q1', (muon / 'q1-atlas',), [recipe.track(muon / 'q1-atlas', beta=1., rho_m=PRIMARY_RADII, cells=PRIMARY_CELLS)]),
+        Stage('primary-q1', (muon / 'q1-atlas',), [recipe.track(muon / 'q1-atlas', beta=1., rho_m=far_rows(PRIMARY_RADII, recipe.far_step_m), cells=PRIMARY_CELLS)]),
         Stage('primary-ge2', (muon / 'ge2-atlas',), [
             recipe.command(scripts / 'build_track_ge2_atlas.py', '--model', model_out,
                            '--pack', tables / 'ge2-pack', '--cache', tables / 'rte-cache',
@@ -899,26 +911,68 @@ def _time_atlas_name(beta: float) -> str:
     return 'time-beta' + f'{beta:g}'.replace('.', '')
 
 
+def far_rows(radii_m: list[float], step_m: float | None) -> list[float]:
+    """The impact radii with rows at most ``step_m`` apart above ``FAR_ROWS_FROM_M``; ``None`` keeps them.
+
+    Every given radius stays; an interval is divided into equal parts.
+
+    Examples
+    --------
+    >>> far_rows([50, 60, 70, 85], 5.)
+    [50, 60, 65.0, 70, 75.0, 80.0, 85]
+    >>> far_rows([50, 60, 70, 85], None)
+    [50, 60, 70, 85]
+    """
+    if step_m is None:
+        return list(radii_m)
+    rows = [radii_m[0]]
+    for low, high in zip(radii_m[:-1], radii_m[1:]):
+        parts = math.ceil((high - low) / step_m) if low >= FAR_ROWS_FROM_M else 1
+        rows += [low + (high - low) * part / parts for part in range(1, parts)] + [high]
+    return rows
+
+
+def held_out_radii(check_m: list[float], rows_m: list[float], step_m: float | None) -> list[float]:
+    """The radii of the time check: with a far step, those above ``FAR_ROWS_FROM_M`` move to the middle of their interval.
+
+    The interpolation error is largest there, and no check falls on a row.
+
+    Examples
+    --------
+    >>> held_out_radii([55., 80.], far_rows([50, 60, 70, 85], 5.), 5.)
+    [55.0, 77.5]
+    """
+    if step_m is None:
+        return list(check_m)
+    moved = []
+    for rho in check_m:
+        above = next(i for i, row in enumerate(rows_m) if row >= rho)
+        moved.append(rho if rho < FAR_ROWS_FROM_M else (rows_m[above - 1] + rows_m[above]) / 2)
+    return moved
+
+
 def _time_stages(recipe: _Recipe) -> list[Stage]:
     """Time atlases at beta = 1 and at the anchor, their check and their manifest (step 6)."""
     muon = recipe.muon
     base_name, anchor_name = _time_atlas_name(1.), _time_atlas_name(TIME_BETA_ANCHOR)
     base, anchor, report = muon / base_name, muon / anchor_name, muon / 'time-validation.json'
+    rows = far_rows(TIME_RADII, recipe.far_step_m)
+    check_radii = held_out_radii(TIME_CHECK_RADII, rows, recipe.far_step_m)
     return [
         Stage(base_name, (base,),
-              [recipe.track(base, beta=1., rho_m=TIME_RADII, cells=TIME_CELLS, row_storage='stored')]),
+              [recipe.track(base, beta=1., rho_m=rows, cells=TIME_CELLS, row_storage='stored')]),
         Stage(anchor_name, (anchor,),
-              [recipe.track(anchor, beta=TIME_BETA_ANCHOR, rho_m=TIME_RADII, cells=TIME_CELLS, row_storage='stored')]),
+              [recipe.track(anchor, beta=TIME_BETA_ANCHOR, rho_m=rows, cells=TIME_CELLS, row_storage='stored')]),
         Stage('time-validation', (report,), [
             recipe.command(recipe.experiments / 'validate_receiver_time_beta.py', '--model', recipe.model_out,
                            '--first-entry-tables', recipe.first, '--base', base, '--anchor', anchor,
-                           '--output', report, '--align-glass-front', '--radii', *TIME_CHECK_RADII)]),
+                           '--output', report, '--align-glass-front', '--radii', *check_radii)]),
         Stage('time-manifest', (muon / 'first-time-beta.json',),
               action=lambda: _time_manifest(root=muon, base=base, anchor=anchor, report=report)),
     ]
 
 
-def preparation(model: str | Path, root: str | Path, jobs: int) -> list[Stage]:
+def preparation(model: str | Path, root: str | Path, jobs: int, far_step_m: float | None = None) -> list[Stage]:
     """The stages of the bundle in the order they run (steps 1-6); ``jobs`` changes only the speed.
 
     Parameters
@@ -929,6 +983,8 @@ def preparation(model: str | Path, root: str | Path, jobs: int) -> list[Stage]:
         The bundle to build.
     jobs : int
         Workers of the stages that take a count.
+    far_step_m : float, optional
+        Closer rows of the Q1 atlases at large impact radii (:func:`far_rows`).
 
     Returns
     -------
@@ -941,7 +997,7 @@ def preparation(model: str | Path, root: str | Path, jobs: int) -> list[Stage]:
     recipe = _Recipe(
         source_model=model, model=checked.model, glass_radius_m=checked.glass_radius_m, jobs=jobs, root=root,
         work=root / '.prepare', tables=tables, first=tables / 'first-entry', muon=tables / 'muon',
-        model_out=root / 'model/bgvd-model.npz')
+        model_out=root / 'model/bgvd-model.npz', far_step_m=far_step_m)
     stages = [_input_stage(recipe)]          # 1. inputs
     stages += _first_entry_stages(recipe)    # 2. first entry
     stages += _transport_stages(recipe)      # 3. directional transport
@@ -1073,7 +1129,7 @@ def main(argv: list[str] | None = None) -> int:
             check(args.output, quick=args.quick)
             return 0
         root = args.output.resolve()
-        stages = preparation(args.model, root, args.jobs)
+        stages = preparation(args.model, root, args.jobs, args.far_step)
         if args.plan:
             _print_plan(stages)
             return 0
@@ -1093,6 +1149,9 @@ def _argument_parser() -> argparse.ArgumentParser:
     parser.add_argument('--model', type=Path, help='serialized water, OM response and glass geometry')
     parser.add_argument('--output', type=Path, required=True, help='new standalone bundle directory')
     parser.add_argument('--jobs', type=int, default=1, help='independent preparation workers; not event threads')
+    parser.add_argument('--far-step', type=float, metavar='M',
+                        help='for water clearer than that of Baikal: muon rows at most M metres apart above '
+                             f'{FAR_ROWS_FROM_M:g} m')
     parser.add_argument('--plan', action='store_true', help='print stages without writing files or building tables')
     parser.add_argument('--check', action='store_true', help='verify a completed, possibly relocated bundle')
     parser.add_argument('--quick', action='store_true',
@@ -1104,6 +1163,8 @@ def _check_arguments(parser: argparse.ArgumentParser, args: argparse.Namespace) 
     """Refuse combinations of options that name no task."""
     if args.jobs < 1:
         parser.error('--jobs must be positive')
+    if args.far_step is not None and not args.far_step > 0:
+        parser.error('--far-step must be positive')
     if args.quick and not args.check:
         parser.error('--quick requires --check')
     if args.plan and args.check:

@@ -29,6 +29,23 @@ with limited RAM. Temporary Bessel files are written on the output volume,
 under `.prepare/tmp`; allow disk space for both products and checkpoints.
 The previously measured event times are not build-time estimates.
 
+### Water clearer than that of Baikal
+
+The impact radii of the muon rows suit the water of Lake Baikal, where a
+track beyond about 80 m gives little light. In clearer water that light
+matters, the rows stand too far apart, and the stage `time-validation`
+stops with errors above 1 % at the largest radii. Add `--far-step`:
+
+```sh
+PYTHONPATH=src python tools/tables/build_receiver_bundle.py \
+  --model "$MODEL" --output "$BUNDLE" --jobs "$JOBS" --far-step 6
+```
+
+Above 60 m the rows are then at most 6 m apart. In the synthetic water of
+`lighthit.examples.synthetic`, with an absorption length of 50 m at 450 nm,
+the interpolation error at 80 m was 4 % with the standard rows, 15 m
+apart there. It falls as the square of the distance between the rows.
+
 ## A supplied runtime bundle
 
 Colleagues who receive a checked runtime bundle do not need to build tables
