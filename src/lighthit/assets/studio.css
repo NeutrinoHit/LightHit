@@ -88,3 +88,10 @@ dd{margin:0;font-variant-numeric:tabular-nums}
   #app{grid-template-rows:auto 1fr}
   #status{flex-basis:100%;order:5}
 }
+/* ?embed=1: the scene and the time line alone, for a frame inside another page */
+body.embed{overflow:hidden}
+body.embed #app{height:100vh;min-height:0;grid-template-rows:minmax(0,1fr)}
+body.embed .topbar,body.embed .side,body.embed .compact{display:none}
+body.embed .layout{grid-template-columns:minmax(0,1fr)}
+body.embed .stage-column{height:100vh}
+body.embed .view-buttons{top:auto;bottom:10px;left:auto;right:10px;transform:none}

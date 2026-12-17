@@ -15,8 +15,12 @@ code changed.
 import os
 import pkgutil
 import re
+import shutil
 import sys
 from pathlib import Path
+
+from docutils import nodes
+from sphinx.util.docutils import SphinxDirective
 
 DOCS = Path(__file__).resolve().parent
 ROOT = DOCS.parent
@@ -183,7 +187,44 @@ def _write_root_redirect(app, exception):
             '<a href="docs/index.html">LightHit</a>\n')
 
 
+#: Viewer pages of ``scripts/viewer_gallery/pages.py``; not kept in git.
+VIEWERS = DOCS / "viewers"
+
+
+class Viewer(SphinxDirective):
+    """``{viewer} muon``: the page ``docs/viewers/muon.html`` in a frame, with a link to it.
+
+    A build without the generated pages shows a note in its place.
+    """
+
+    required_arguments = 1
+
+    def run(self):
+        name = self.arguments[0]
+        if not (VIEWERS / f"{name}.html").is_file():
+            note = nodes.note()
+            note += nodes.paragraph(text="The interactive page is written by scripts/viewer_gallery/pages.py "
+                                         "and is absent from this build.")
+            return [note]
+        page = "../" * self.env.docname.count("/") + f"viewers/{name}.html"
+        return [nodes.raw("", f'<iframe src="{page}?embed=1" title="Event viewer: {name}" loading="lazy" '
+                              'style="width:100%;height:560px;border:0;border-radius:8px" allowfullscreen></iframe>'
+                              f'<p><a href="{page}" target="_blank" rel="noopener">Open the full viewer</a></p>',
+                          format="html")]
+
+
+def _copy_viewers(app, exception):
+    """Copy the viewer pages to ``viewers/`` of the output."""
+    if exception is None and app.builder.format == "html" and VIEWERS.is_dir():
+        target = Path(app.outdir, "viewers")
+        target.mkdir(exist_ok=True)
+        for page in VIEWERS.glob("*.html"):
+            shutil.copy2(page, target / page.name)
+
+
 def setup(app):
+    app.add_directive("viewer", Viewer)
+    app.connect("build-finished", _copy_viewers)
     app.connect("build-finished", _write_root_redirect)
     app.connect("source-read", _check_book_words)
     app.connect("builder-inited", _write_api_pages)

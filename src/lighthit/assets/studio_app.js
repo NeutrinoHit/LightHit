@@ -9,6 +9,8 @@
   const Model = LightHitStudioModel, GL = LightHitStudioGL, Movie = LightHitMovie;
   const C = Model.C_M_PER_NS, TAU = 2 * Math.PI;
   const STORE = "lighthit-viewer-settings-v1";
+  // ?embed=1: the page is a frame inside another page (docs/viewer.md)
+  const embedded = new URLSearchParams(location.search).has("embed");
   const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
   const lerp = (a, b, t) => a + (b - a) * t;
   const ease = t => t <= 0 ? 0 : t >= 1 ? 1 : 0.5 - 0.5 * Math.cos(Math.PI * t);
@@ -1080,6 +1082,8 @@
     });
     // Wheel and trackpad zoom stay proportional to the scroll distance.
     stage.addEventListener("wheel", e => {
+      // inside another page the wheel scrolls that page until the scene is clicked
+      if (embedded && !document.hasFocus()) return;
       e.preventDefault();
       e.stopImmediatePropagation();
       grab();
@@ -1206,6 +1210,7 @@
   }
 
   function start() {
+    document.body.classList.toggle("embed", embedded);
     loadSettings();
     showValues();
     try {renderer = GL.create(glCanvas)}

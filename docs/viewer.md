@@ -47,6 +47,12 @@ MIT notice in the file and in `vendor/three.LICENSE`; rebuilt by
 * Module tab: the signed waveform of one OM by order; Movie tab: frame-exact
   MP4 rendering; PNG stills.
 
+`page.html?event=ID` opens the event with that identifier. `page.html?embed=1`
+shows the scene and the time line alone, for a frame inside another page; there
+the wheel zooms after a click on the scene and scrolls the outer page before it.
+The chapters of Part I embed their events this way (`{viewer}` in
+`docs/conf.py`, pages written by `scripts/viewer_gallery/pages.py`).
+
 `legacy=True` writes the alternative Plotly viewer (`assets/legacy/`, needs
 `lighthit[viewer]`).
 
