@@ -44,17 +44,21 @@ def main():
                         else row_query(row,radius,x,t,powers,look,lo,hi,edges,radial_time_origin_ns=origin))
                     q=(1-weight)*q0+weight*q1;bins=(1-weight)*b0+weight*b1
                     qr=ref.charge_cells[0];br=ref.bins_cells[0]
+                    dq=abs(q-qr)
+                    db=abs(bins-br).sum()
+                    total=br.sum()
                     record=dict(radius_m=radius,beta=beta,cut=cut,look=look.tolist(),
-                        charge_relative=abs(q-qr)/qr,bins_l1_relative=abs(bins-br).sum()/br.sum(),
-                        charge_scaled=abs(q-qr)*scale/max(abs(qr)*scale,1e-5),
-                        bins_l1_scaled=abs(bins-br).sum()*scale/max(abs(br).sum()*scale,1e-5))
-                    records.append(record);print(json.dumps(record),flush=True)
+                        charge_relative=dq/qr if qr else (0. if dq==0 else None),
+                        bins_l1_relative=db/total if total else (0. if db==0 else None),
+                        charge_scaled=dq*scale/max(abs(qr)*scale,1e-5),
+                        bins_l1_scaled=db*scale/max(abs(br).sum()*scale,1e-5))
+                    records.append(record);print(json.dumps(record,allow_nan=False),flush=True)
     maximum=float(max(max(r['charge_scaled'],r['bins_l1_scaled']) for r in records))
     report=dict(criterion=.01,passed=bool(maximum<=.01),max_scaled_error=maximum,checks=records,
         radial_time_origin_ns=origin,model_sha256=hashlib.sha256(args.model.read_bytes()).hexdigest(),
         base_manifest_sha256=hashlib.sha256((args.base/'manifest.json').read_bytes()).hexdigest(),
         anchor_manifest_sha256=hashlib.sha256((args.anchor/'manifest.json').read_bytes()).hexdigest())
-    args.output.parent.mkdir(parents=True,exist_ok=True);args.output.write_text(json.dumps(report,indent=2)+'\n')
+    args.output.parent.mkdir(parents=True,exist_ok=True);args.output.write_text(json.dumps(report,indent=2,allow_nan=False)+'\n')
     return 0 if report['passed'] else 2
 
 

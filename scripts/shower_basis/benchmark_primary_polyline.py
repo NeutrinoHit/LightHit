@@ -62,7 +62,7 @@ def main():
     previous_response = None
     for nodes in (args.composite_orders or args.wavelength_nodes):
         kernel=model.kernel(lh.KernelConfig(relative_time_edges_ns=edges,threshold_pe=0.,wavelength_nodes=nodes,
-            cache_directory=str(paths.RTE_CACHE.path()),cache_policy='require'))
+            first_entry_tables=paths.FIRST_ENTRY.path(),cache_directory=str(paths.RTE_CACHE.path()),cache_policy='require'))
         if args.composite_orders:
             from bgvd_model import OpticalModule
             from lighthit.muon.optics_contract import primary_spectral_quadrature

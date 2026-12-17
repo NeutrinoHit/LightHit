@@ -1075,7 +1075,11 @@ def _derived_products(source: Path) -> dict[str, str]:
     index = source / GE2_PACK_INDEX
     if 'ge2' in DERIVED and index.is_file():
         for bundle in json.loads(index.read_text())['bundles']:
-            derived[str(Path(GE2_PACK_INDEX).with_name(bundle['file']))] = 'ge2'
+            member = Path(bundle['file'])
+            if member.is_absolute():
+                raise ValueError('GE2 array paths must be relative')
+            relative = (index.parent / member).resolve().relative_to(source.resolve())
+            derived[str(relative)] = 'ge2'
     return derived
 
 
@@ -1150,7 +1154,8 @@ def _catalogue(source: Path, args: argparse.Namespace) -> PackCatalogue:
     catalogue = PackCatalogue()
     (args.output / "files").mkdir(parents=True)
     (args.output / "factors").mkdir()
-    paths = sorted(str(path.relative_to(source)) for path in source.rglob("*") if path.is_file())
+    paths = sorted(str(path.relative_to(source)) for path in source.rglob("*")
+                   if path.is_file() and not path.relative_to(source).as_posix().startswith(".prepare/"))
     for relative_path in paths:
         path = source / relative_path
         target = args.output / "files" / relative_path
@@ -1549,7 +1554,12 @@ def _install_ge2_pack(work: Path, tables: Path, manifest: Mapping[str, Any]) -> 
                    if shipped_name != rebuilt_name]
         if renamed:
             _write_json_line(dict(ge2_fingerprint_aliases=renamed))
-        (work / 'pack' / match['file']).replace(pack_directory / item['file'])
+        member = Path(item['file'])
+        target = (pack_directory / member).resolve()
+        if member.is_absolute() or not target.is_relative_to(tables.parent.resolve()):
+            raise ValueError('GE2 array path must be relative and stay inside the bundle')
+        target.parent.mkdir(parents=True, exist_ok=True)
+        (work / 'pack' / match['file']).replace(target)
 
 
 def _add_stationary_bundle(store, kernel) -> None:

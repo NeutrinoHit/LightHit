@@ -201,7 +201,15 @@ def summary(record: dict) -> str:
     from lighthit.muon.preview import REACH_FRACTION
     compared = (full.sum(1) >= REACH_FRACTION * threshold) & (preview_scattered > 0)
     ratio = full_scattered[compared] / preview_scattered[compared]
+    comparison = f"  full / preview scattered charge on {ratio.size} OMs above {REACH_FRACTION:g} T"
+    if ratio.size:
+        comparison += f": {ratio.min():.3g} .. {ratio.max():.3g} (median {np.median(ratio):.3g})"
     rounds = record["fine_seconds"]
+    audited = int(record["audited"].sum())
+    timing = f"  route {record['seconds']:.0f} s, rounds "
+    timing += f"{np.round(rounds[:-1] if audited else rounds, 1).tolist()} s"
+    if audited:
+        timing += f", audit {rounds[-1]:.0f} s on {audited} OMs ({rounds[-1] / audited:.2f} s per OM)"
     return "\n".join([
         f"[{record['case']}] {len(full)} OMs, {record['elements']} elements in {record['groups']} groups",
         f"  selected {int(record['selected'].sum())} OMs (forced by the preview "
@@ -209,11 +217,7 @@ def summary(record: dict) -> str:
         f"margin after the rounds {record['margin']:g}",
         f"  active in the full solve (>= {threshold:g} pe): {int(active.sum())}; "
         f"missed by the selection: {missed.tolist()}",
-        f"  full / preview scattered charge on {int(compared.sum())} OMs above "
-        f"{REACH_FRACTION:g} T: {ratio.min():.3g} .. {ratio.max():.3g} (median {np.median(ratio):.3g})",
-        f"  route with audit {record['seconds']:.0f} s; rounds {np.round(rounds[:-1], 1).tolist()} s, "
-        f"audit {rounds[-1]:.0f} s on {int(record['audited'].sum())} OMs "
-        f"({rounds[-1] / max(int(record['audited'].sum()), 1):.2f} s per OM)"]
+        comparison, timing]
         + [f"  {name}: {seconds:.3g} s in {int(calls)} calls, {int(work)} {unit}, "
            f"{1e9 * seconds / max(work, 1):.3g} ns per unit"
            for name, unit, (seconds, calls, work) in zip(record["kernel_names"], record["kernel_units"],

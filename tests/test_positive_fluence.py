@@ -80,6 +80,13 @@ def test_histogram_retains_weight_and_weight_squared():
     np.testing.assert_array_equal(squares, [[25., 13.]])
 
 
+def test_atlas_rejects_nonfinite_metadata(tmp_path):
+    a = atlas()
+    a.metadata['condition'] = np.inf
+    with pytest.raises(ValueError, match='JSON'):
+        a.save(tmp_path / 'invalid.npz')
+
+
 def test_rejects_negative_density_and_preserves_roundtrip(tmp_path):
     a = atlas()
     path = tmp_path/'atlas.npz'

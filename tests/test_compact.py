@@ -73,6 +73,21 @@ def test_exact_transport_restores_every_file(tmp_path, groups):
     assert compact.main(['verify', '--bundle', str(tmp_path / 'runtime')]) == 0
 
 
+def test_only_top_level_preparation_is_omitted(tmp_path, groups):
+    source = tmp_path / 'full'
+    _bundle(source)
+    for name in ('.prepare/rows', 'tables/.prepare/rows', 'validation/result'):
+        path = source / name
+        path.parent.mkdir(parents=True)
+        path.write_text('data')
+    assert _pack(source, tmp_path / 'exact') == 0
+    assert _unpack(tmp_path / 'exact', tmp_path / 'runtime') == 0
+    runtime = tmp_path / 'runtime'
+    assert not (runtime / '.prepare').exists()
+    assert (runtime / 'tables/.prepare/rows').read_text() == 'data'
+    assert (runtime / 'validation/result').read_text() == 'data'
+
+
 def test_reduced_transport_keeps_row_error_and_marks_order1(tmp_path, groups):
     source = tmp_path / 'full'; source.mkdir(); cdf, coefficients = _bundle(source)
     assert _pack(source, tmp_path / 'reduced', '--tolerance', '1e-6', '--drop-rte-order1') == 0
@@ -235,3 +250,27 @@ def test_the_arrays_of_the_pack_are_found_under_the_names_of_its_index(tmp_path)
     derived = compact._derived_products(tmp_path)
     assert {path for path, recipe in derived.items() if recipe == 'ge2'} == {
         'tables/ge2-pack/0.npy', 'tables/ge2-pack/1.npy', 'tables/ge2-band-fold/folded.npy'}
+
+
+@pytest.mark.parametrize('member', ['../full/0.npy', '../../../outside.npy'])
+def test_relative_ge2_array_stays_in_bundle(tmp_path, member):
+    root = tmp_path / 'bundle'
+    index = root / compact.GE2_PACK_INDEX
+    index.parent.mkdir(parents=True)
+    work = tmp_path / 'work'
+    (work / 'pack').mkdir(parents=True)
+    key = [['band'], 4, [0]]
+    index.write_text(json.dumps(dict(bundles=[dict(file=member, key=key)])))
+    (work / 'pack/pack.json').write_text(json.dumps(dict(bundles=[dict(file='0.npy', key=key)])))
+    np.save(work / 'pack/0.npy', [1.])
+    manifest = dict(ge2_pack='ge2-pack')
+    if member == '../full/0.npy':
+        assert compact._derived_products(root)['tables/full/0.npy'] == 'ge2'
+        compact._install_ge2_pack(work, root / 'tables', manifest)
+        np.testing.assert_array_equal(np.load(root / 'tables/full/0.npy'), [1.])
+    else:
+        with pytest.raises(ValueError):
+            compact._derived_products(root)
+        with pytest.raises(ValueError):
+            compact._install_ge2_pack(work, root / 'tables', manifest)
+        assert not (tmp_path / 'outside.npy').exists()

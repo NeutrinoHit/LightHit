@@ -308,7 +308,7 @@ def source_summary(source, meta, wavelength, phase, quadrature, *, is_muon):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--sources", type=Path, nargs="+", default=[paths.muon_source(e) for e in (300, 1000, 3000)])
+    parser.add_argument("--sources", type=Path, nargs="+")
     parser.add_argument("--output", type=Path, default=paths.work("muon-segments-20261009/structure"))
     parser.add_argument("--shower-events", type=int, nargs="+", default=[0, 1])
     parser.add_argument("--capture-source", type=Path,
@@ -349,6 +349,8 @@ def main():
         return
     summary = dict(model_fingerprint=model.fingerprint, wavelength_nm=wavelength.tolist(),
                    phase_index=phase.tolist(), quadrature_weight_nm=quadrature.weight_nm.tolist(), inputs={})
+    if args.sources is None:
+        args.sources = [paths.muon_source(e) for e in (300, 1000, 3000)]
     for path in args.sources:
         begin = perf_counter()
         with np.load(path, allow_pickle=False) as z:

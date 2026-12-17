@@ -26,6 +26,7 @@ import numpy as np
 
 import lighthit as lh
 from lighthit import direct_ring as dr
+from lighthit.geometry import identifier
 from lighthit.constants import C_VACUUM_M_PER_NS
 
 VERTEX_M = (5.0, -269.5, 330.0)
@@ -37,9 +38,10 @@ def cluster_kernel():
     """The OMs of the first cluster with the synthetic water and OMs; their positions."""
     data = Path(os.environ["LIGHTHIT_DATA"]).expanduser()
     detector = lh.load_model(data / "model" / "bgvd-model.npz").detector
-    in_cluster = np.asarray(detector.identifiers["cluster_id"]) == 0
+    cluster = identifier(detector, "cluster_id", default=np.zeros(len(detector), int))
+    in_cluster = cluster == min(cluster)
     positions_m = detector.positions_m[in_cluster]
-    string_id = np.asarray(detector.identifiers["string_id"])[in_cluster]
+    string_id = identifier(detector, "string_id", default=np.arange(len(detector)))[in_cluster]
     kernel = dr.example_kernel(positions_m, edges_ns=np.arange(0.0, 400.0, 1.0),
                                identifiers={"cluster_id": np.zeros(len(positions_m), int), "string_id": string_id})
     return kernel, positions_m

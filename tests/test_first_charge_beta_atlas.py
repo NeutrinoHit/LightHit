@@ -93,6 +93,14 @@ def test_beta_above_one_is_refused(tmp_path):
                                 hi=np.array([8.]), beta=np.array([1.5]))
 
 
+def test_beta_mode_requires_three_increasing_radii(tmp_path):
+    model = example_first_beta_atlas(tmp_path)
+    for radii in ([3., 5.], [3., 5., 5., 12.]):
+        model.base.radii_m = np.array(radii)
+        with pytest.raises(ValueError, match='3 increasing radii'):
+            FirstChargeBetaAtlas(tmp_path / 'beta.npz', model.base)
+
+
 def test_changed_base_rejected(tmp_path):
     model = example_first_beta_atlas(tmp_path)
     (tmp_path / 'manifest.json').write_text('different optical test')

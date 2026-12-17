@@ -40,14 +40,9 @@ REPEATS = 3
 def lookups(route, kernel, source, primary_uid: int):
     """The three lookups of the preview as one call: ``() -> list of arrays``."""
     from lighthit.muon.angular_preview import query_angular_groups
-    from lighthit.muon.positive_fluence import PositiveFluenceAtlas
     from lighthit.muon.preview import group_elements, query_groups
     tables = route.tables()
-    atlas, proposal = tables["preview"], tables.get("preview_proposal")
-    if not isinstance(atlas, PositiveFluenceAtlas):
-        atlas = PositiveFluenceAtlas.load(atlas)
-    if proposal is not None and not isinstance(proposal, PositiveFluenceAtlas):
-        proposal = PositiveFluenceAtlas.load(proposal, include_angular=False)
+    atlas, proposal = tables.preview, tables.preview_proposal
     groups = group_elements(source, primary_uid=primary_uid)
     receivers = np.ascontiguousarray(kernel.detector.positions_m)
     alpha = kernel.acceptance()["alpha"]

@@ -7,7 +7,7 @@
 
 The event of 2026-11-25: E_nu = 200 TeV, y = 0.25, hadrons 50 TeV (five
 hadrons), tau 150 TeV along the neutrino, Pythia 8 tau decay, seed 589, here
-placed in cluster 0 of the glass kit (its centre plus (-15, 10, -60) m).
+placed in the first cluster of the glass kit (its centre plus (-15, 10, -60) m).
 Light components: 0 the hadronic vertex, 1 the tau and its own secondaries,
 2 the tau decay products.
 
@@ -31,6 +31,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "experiments")]
 from harness.context import Context                      # noqa: E402
 
+from lighthit.geometry import identifier
 from lighthit.event import EventTransport, SourceComponent   # noqa: E402
 
 mode, work = sys.argv[1], Path(sys.argv[2])
@@ -66,8 +67,8 @@ def save(name, response):
 kernel = Context().kernel()
 transport = EventTransport(kernel)
 route_kernel = transport.shower_route().kernel
-cluster = np.asarray(kernel.detector.identifiers["cluster_id"]) == 0
-VERTEX = tuple(kernel.detector.positions_m[cluster].mean(axis=0) + np.array([-15.0, 10.0, -60.0]))
+cluster = identifier(kernel.detector, "cluster_id", default=np.zeros(len(kernel.detector), int))
+VERTEX = tuple(kernel.detector.positions_m[cluster == min(cluster)].mean(axis=0) + np.array([-15.0, 10.0, -60.0]))
 
 if mode == "stream":
     from lighthit.streamed import StreamPlan, streamed_showers

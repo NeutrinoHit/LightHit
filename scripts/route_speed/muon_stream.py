@@ -6,7 +6,7 @@
 
 CASE: mu1, mu7, mu10 (a muon of 1, 7 or 10 TeV), pi3 (a pi+ of 3 TeV, the
 shower route only) or numu (the muon of 7 TeV and the pi+ of 3 TeV from one
-vertex). The muon flies upwards, starts 400 m before cluster 0
+vertex). The muon flies upwards, starts 400 m before the first cluster
 of the glass kit and passes 15 m from its centre. The same Geant4 event (same
 seed) is made twice: through the light sink with families and no steps
 (streamed), and with steps and the full particle table (reference:
@@ -30,6 +30,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "experiments")]
 from harness.context import Context                                    # noqa: E402
 
+from lighthit.geometry import identifier
 from lighthit.event import EventTransport, SourceComponent              # noqa: E402
 from lighthit.sources import G4Shower                                   # noqa: E402
 from lighthit.streamed import SOFT_FAMILY, StreamPlan, particle_ancestry, streamed_sources  # noqa: E402
@@ -44,8 +45,8 @@ outdir.mkdir(parents=True, exist_ok=True)
 kernel = Context().kernel()
 transport = EventTransport(kernel, threads=threads)
 route_kernel = transport.muon_route().kernel
-cluster = np.asarray(kernel.detector.identifiers["cluster_id"]) == 0
-centre = kernel.detector.positions_m[cluster].mean(axis=0)
+cluster = identifier(kernel.detector, "cluster_id", default=np.zeros(len(kernel.detector), int))
+centre = kernel.detector.positions_m[cluster == min(cluster)].mean(axis=0)
 side = np.cross(DIRECTION, [0.0, 0.0, 1.0])
 side /= np.linalg.norm(side)
 vertex = centre + 15.0 * side - 400.0 * DIRECTION

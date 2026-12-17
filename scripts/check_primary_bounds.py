@@ -6,7 +6,7 @@
         python scripts/check_primary_bounds.py --stored MUON.pkl [PRIMARY_UID]
 
 A Geant4 muon (``lighthit-g4``, ``Config(seed=1)``, run seed ``SEED``)
-flies along (0.3, -0.2, 0.93), starts ``BEFORE_M`` before cluster 0 of the
+flies along (0.3, -0.2, 0.93), starts ``BEFORE_M`` before the first cluster of the
 glass bundle and passes 15 m from its centre (the geometry of
 ``scripts/route_speed/muon_stream.py``); the defaults, 300 GeV, 50 m and 41,
 are the muon of the golden case ``muon-300GeV``. With ``--stored`` the muon
@@ -40,7 +40,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "experiments")]
 
-#: Direction of the muon and its distance from the centre of cluster 0, m
+#: Direction of the muon and its distance from the centre of the first cluster, m
 #: (``scripts/route_speed/muon_stream.py``).
 DIRECTION = np.array([0.3, -0.2, 0.93]) / np.linalg.norm([0.3, -0.2, 0.93])
 PASSING_M = 15.0
@@ -142,13 +142,14 @@ def golden_like_muon(energy_gev: float, before_m: float, seed: int):
     """The route, the muon steps and their ancestry for the geometry of the module docstring."""
     import lighthit as lh
     from harness.context import Context
+    from lighthit.geometry import identifier
     from lighthit.sources import G4Shower
     from lighthit.streamed import particle_ancestry
     from lighthit_g4 import Config, Primary, Simulation
 
     kernel = Context().kernel()
-    cluster = np.asarray(kernel.detector.identifiers["cluster_id"]) == 0
-    centre = kernel.detector.positions_m[cluster].mean(axis=0)
+    cluster = identifier(kernel.detector, "cluster_id", default=np.zeros(len(kernel.detector), int))
+    centre = kernel.detector.positions_m[cluster == min(cluster)].mean(axis=0)
     side = np.cross(DIRECTION, [0.0, 0.0, 1.0])
     side /= np.linalg.norm(side)
     vertex = centre + PASSING_M * side - before_m * DIRECTION

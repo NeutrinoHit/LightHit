@@ -238,10 +238,11 @@ def test_primary_grid_extends_the_ordinary_grid_to_the_farthest_atlas_point(mode
     assert len(primary) == len(ordinary) + bundle.PRIMARY_EXTENSION_INTERVALS
 
 
-def test_the_recipe_refuses_a_glass_radius_beyond_the_near_grid(tmp_path):
+@pytest.mark.parametrize('radius_m', [2.998, 3.5])
+def test_the_recipe_refuses_a_glass_radius_beyond_the_near_grid(tmp_path, radius_m):
     m = example_model()
     path = tmp_path / 'large.npz'
-    replace(m, detector=replace(m.detector, receiver_surface=SphereSurface(3.5))).save(path)
+    replace(m, detector=replace(m.detector, receiver_surface=SphereSurface(radius_m))).save(path)
     with pytest.raises(ValueError, match='below 3 m'):
         bundle._check_model(path)
 
@@ -297,7 +298,8 @@ def test_oms_of_two_areas_are_refused_before_the_build(model_path, tmp_path):
     from dataclasses import replace
     from lighthit import load_model
     model = load_model(model_path)
-    area_m2 = np.linspace(.1, .2, len(model.detector))
+    area_m2 = np.full(len(model.detector), .1)
+    area_m2[-1] = np.nextafter(.1, 1.)
     path = replace(model, detector=replace(model.detector, effective_area_m2=area_m2)).save(tmp_path / 'two.npz')
     with pytest.raises(ValueError, match='one effective area'):
         bundle.preparation(path, tmp_path / 'out', 1)

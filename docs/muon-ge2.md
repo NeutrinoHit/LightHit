@@ -106,19 +106,16 @@ charge reaches). The defaults of `uniform_ge2_bundle`, `write_example_atlas`,
 `example_beta_atlas` and `example_first_beta_atlas` are example values of the
 tests and the notebook.
 
-The numbers below need a measurement or a scan; each keeps its value until it
-is done, and a new value is taken only if the golden cases stay bit for bit.
-`scripts/measure_muon_ge2.py` runs each scan on the data bundle
-(`NUMBA_NUM_THREADS=1 LIGHTHIT_DATA=... python scripts/measure_muon_ge2.py <scan>`)
-and prints a table of the number against its error.
+The following checks measure how each setting affects the result. A change
+of setting must preserve the golden cases bit for bit.
 
-| Number | Where | Scan and command |
+| Setting | Module | Check |
 |---|---|---|
-| `PANEL_ORDER` = 8, `MAX_PANEL_M` = 4.0, `ASINH_STEP` = 0.15 | `track_ge2_primitive.py` | charge and spectrum of the five cuts of the builder against panels of half the size and order 14, at the radius nodes: `measure_muon_ge2.py panels --orders 6 8 10 12 --max-panel 2 4 8 --asinh-step 0.075 0.15 0.3` |
-| `CANDIDATE_COSINES` = 21, `CANDIDATE_AZIMUTHS` = 25 | `track_ge2_primitive.py` | condition number of the look matrix (26.96 now) over the candidate grids; a new set needs a new atlas: `measure_muon_ge2.py looks --cosines 11 21 41 --azimuths 13 25 49` |
-| `TAIL_CELL_M` = 0.25, `TAIL_AZIMUTHAL_DEGREE` = 4, `TAIL_TIME_STEP_NS` = 0.02, `TAIL_RADIAL_TOLERANCE_PE` = 1e-4 | `ge2_beta_response.py` | order >= 2 of the stopping tail of the golden muons with each halved and doubled: `measure_muon_ge2.py tail --case muon-300GeV --factors 0.5 1 2` |
-| `minimum_span_over_rho` = 0.05 | `tools/tables/build_first_beta_charge.py` | error of the mode against direct order 1 on short cuts: `measure_muon_ge2.py first-span --spans 0.01 0.02 0.05 0.1 0.2` |
-| `RESIDUAL_CLOCK_NS` = 1e-3 | `first_time_beta.py` | largest clock residual of the pieces of the golden muons and the bin error it causes: `measure_muon_ge2.py clock-residual --case muon-300GeV --case muon-1TeV` |
-| `MOMENT_DEFECT_TOLERANCE` = 1e-7 | `response_cubature.py` | largest moment defect of the HiGHS vertex and the charge error of the bundle rule: `measure_muon_ge2.py cubature --ranks 16 20 24 28` |
+| `PANEL_ORDER` = 8, `MAX_PANEL_M` = 4.0 m, `ASINH_STEP` = 0.15 | `track_ge2_primitive.py` | At each radius node, compare the charge and spectrum for all five cuts with results from panels of half the size and order 14. |
+| `CANDIDATE_COSINES` = 21, `CANDIDATE_AZIMUTHS` = 25 | `track_ge2_primitive.py` | The look matrix has condition number 26.96. Compare this number across candidate grids. A change of looks requires a new atlas. |
+| `TAIL_CELL_M` = 0.25 m, `TAIL_AZIMUTHAL_DEGREE` = 4, `TAIL_TIME_STEP_NS` = 0.02 ns, `TAIL_RADIAL_TOLERANCE_PE` = 1e-4 pe | `ge2_beta_response.py` | Halve and double each setting and compare the charge from orders 2 and higher in the stopping tails of the golden muons. |
+| `minimum_span_over_rho` = 0.05 | `build_first_beta_charge.py` | Compare the mode with direct order 1 integration on short intervals. |
+| `RESIDUAL_CLOCK_NS` = 1e-3 ns | `first_time_beta.py` | Measure the largest clock residual among the pieces of the golden muons and the error it causes in the time bins. |
+| `MOMENT_DEFECT_TOLERANCE` = 1e-7 | `response_cubature.py` | Measure the largest moment defect at the HiGHS vertex and the charge error of the bundle rule. |
 
 Classes and calls of the modules: [diagrams/muon.md](diagrams/muon.md).

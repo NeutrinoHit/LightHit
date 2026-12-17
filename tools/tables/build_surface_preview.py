@@ -852,6 +852,7 @@ class PreviewBuild:
         template = self.physics.template
         kernel = self.kernel
         files = self.files
+        condition = float(np.linalg.cond(self.physics.orientation.design))
         return {
             # grid and units, from the template
             **{key: template.metadata[key] for key in ('g', 'tables', 'units', 'coefficient_contract')},
@@ -870,7 +871,8 @@ class PreviewBuild:
             'count_per_order': 0,
             'inactivity_certified': False,
             'proposal_atlas_sha256': files.identity['template'],
-            'angular_design_condition': float(np.linalg.cond(self.physics.orientation.design)),
+            'model_fingerprint': template.metadata.get('model_fingerprint', ''),
+            'angular_design_condition': condition if np.isfinite(condition) else None,
             'radial_window_m': self.physics.radius_window_m,
             'angular_source_degree': int(kernel.config.source_degree),
             'angular_scattering_degree': int(kernel.config.scattering_degree),

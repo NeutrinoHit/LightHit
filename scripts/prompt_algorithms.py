@@ -6,7 +6,7 @@ Why
 256 elements and the grouped one above. This script measures which of the
 two gives the order 1 of small Geant4 sources right: electrons of 10, 30,
 100, 300 MeV and 1 GeV (tens to about a thousand steps) from lighthit-g4,
-started 10 m beside the centre of cluster 0 along the direction of
+started 10 m beside the centre of the first cluster along the direction of
 ``scripts/prompt_screen.py``, on the Baikal-GVD kernel with the glass
 bundle, with the cone frozen at the reference index and with the spectral
 cone (up to :data:`SPECTRAL_MAX_GEV`).
@@ -170,6 +170,7 @@ from numba import njit, prange
 
 import lighthit as lh
 from lighthit import prompt
+from lighthit.geometry import identifier
 from lighthit.prompt import PromptConfig
 from lighthit.prompt_units import frozen_order1, spectral_order1
 from lighthit.shower import ShowerTransport
@@ -683,10 +684,10 @@ def nearest_oms(kernel: lh.TransportKernel, elements: lh.SpectralLightElements) 
 
 
 def electrons(kernel: lh.TransportKernel) -> list:
-    """Frozen-cone steps of the Geant4 electrons of :data:`ELECTRONS` beside the centre of cluster 0."""
+    """Frozen-cone steps of the Geant4 electrons of :data:`ELECTRONS` beside the centre of the first cluster."""
     from lighthit_g4 import Config, Primary, Simulation
-    cluster = np.asarray(kernel.detector.identifiers["cluster_id"]) == 0
-    centre = kernel.detector.positions_m[cluster].mean(axis=0)
+    cluster = identifier(kernel.detector, "cluster_id", default=np.zeros(len(kernel.detector), int))
+    centre = kernel.detector.positions_m[cluster == min(cluster)].mean(axis=0)
     direction = np.asarray(DIRECTION, float) / np.linalg.norm(DIRECTION)
     side = np.cross(direction, [0.0, 0.0, 1.0])
     vertex = centre + OFFSET_M * side / np.linalg.norm(side)

@@ -44,10 +44,10 @@ def build(monkeypatch):
 
 
 @pytest.fixture
-def optics(tmp_path):
+def optics(tmp_path, request):
     model = _example_model()
     response = OMResponse(
-        [1., -.2, .1, -.05], [400., 500.], [1., 1.], [400., 500.], [1., 1.],
+        getattr(request, 'param', [1., -.2, .1, -.05]), [400., 500.], [1., 1.], [400., 500.], [1., 1.],
     )
     angular, spectral = response.functions()
     detector = DetectorArray(
@@ -246,11 +246,11 @@ def test_q1_track_and_beta_publish_matched_rows(tmp_path, build, optics, first_e
     model, model_path, _ = optics
     output = tmp_path / 'q1'
     build('build_track_first_atlas.py', '--model', model_path, '--first-entry-tables', first_entry,
-          '--output', output, '--radii', 3, 4, 5, '--cells', 16, '--time-step', 10, '--max-time-ns', 200)
+          '--output', output, '--radii', 3, 4.5, 5, '--cells', 16, '--time-step', 10, '--max-time-ns', 200)
 
     from lighthit.muon.track_first_atlas import TrackFirstAtlasStore
     atlas = TrackFirstAtlasStore(output)
-    np.testing.assert_array_equal(atlas.radii_m, [3., 4., 5.])
+    np.testing.assert_array_equal(atlas.radii_m, [3., 4.5, 5.])
 
     from lighthit.muon.optics_contract import primary_spectral_quadrature, track_first_optical_contract
     from build_track_first_atlas import optical_kernel
@@ -267,10 +267,43 @@ def test_q1_track_and_beta_publish_matched_rows(tmp_path, build, optics, first_e
     beta = tmp_path / 'beta'
     build('build_first_beta_charge.py', '--model', model_path, '--first-entry-tables', first_entry,
           '--base', output, '--cubature', rule_path, '--output', beta,
-          '--check-radii', 3.5, '--check-betas', 1, '--check-cuts', 0)
-    assert (beta / 'first-beta-charge.npz').is_file()
+          '--anchor', .9999, '--check-cuts', 0)
+    with np.load(beta / 'first-beta-charge.npz') as data:
+        domain = json.loads(str(data['metadata']))['synthetic_validation_domain']
+    assert domain == dict(radii_m=[4.], betas=[1., .99999, .9999], cuts=[0])
 
 
+def test_first_beta_validation_domain(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    monkeypatch.syspath_prepend(str(SCRIPTS))
+    import build_first_beta_charge as beta
+    monkeypatch.setattr(numba, 'get_num_threads', lambda: 1)
+    argv = ['beta', '--model', 'model', '--first-entry-tables', 'tables', '--base', 'base',
+            '--cubature', 'rule', '--output', str(tmp_path), '--anchor', '.9999']
+    monkeypatch.setattr(sys, 'argv', argv)
+    args = beta.parse_arguments()
+    assert args.check_betas == [1., .99999, .9999]
+    for speed in ('.9995', '1.1', 'nan'):
+        monkeypatch.setattr(sys, 'argv', argv + ['--check-betas', speed])
+        with pytest.raises(SystemExit):
+            beta.parse_arguments()
+
+    base = SimpleNamespace(radii_m=np.array([3., 5., 8., 12.]))
+    monkeypatch.setattr(beta, 'parse_arguments', lambda: args)
+    monkeypatch.setattr(beta, 'load_inputs', lambda args: SimpleNamespace(base=base, full=None))
+    args.check_radii = [4., 30.]
+    with pytest.raises(ValueError, match='check radii'):
+        beta.main()
+    args.check_radii = None
+    base.radii_m = np.array([3., 5.])
+    with pytest.raises(ValueError, match='3 increasing radii'):
+        beta.main()
+    base.radii_m = np.array([5., 6., 7.])
+    with pytest.raises(ValueError, match='--check-radii'):
+        beta.main()
+
+
+@pytest.mark.parametrize('optics', [[1., -.2, .1], [1., -.2, .1, -.05]], indirect=True)
 def test_surface_preview_publishes_stationary_moments(tmp_path, build, optics, first_entry):
     model, model_path, vertex = optics
     cache, pack = tmp_path / 'cache', tmp_path / 'pack'
@@ -289,7 +322,7 @@ def test_surface_preview_publishes_stationary_moments(tmp_path, build, optics, f
             rho_edges_m=np.array([0., 8., 18.]), z_edges_m=np.array([-2., 0., 2.]),
             beta_nodes=np.array([.999, 1.]),
             density=np.zeros(shape), sigma=np.zeros(shape), angular_moments=np.zeros(shape + (10,)),
-            metadata=dict(g=g, tables=tables, units='', coefficient_contract=''),
+            metadata=dict(g=g, tables=tables, units='', coefficient_contract='', model_fingerprint='example'),
         ).save(template)
         build('build_surface_preview.py', '--model', model_path, '--pack', pack, '--cache', cache,
               '--first-entry-tables', first_entry, '--template', template, '--output', output,
@@ -300,7 +333,12 @@ def test_surface_preview_publishes_stationary_moments(tmp_path, build, optics, f
         build_from(model.medium.g / 2)
     build_from(model.medium.g)
 
-    preview = PositiveFluenceAtlas.load(output / 'surface-preview.npz')
+    from build_positive_fluence import inputs_from_template
+    path = output / 'surface-preview.npz'
+    preview = PositiveFluenceAtlas.load(path)
+    condition = preview.metadata['angular_design_condition']
+    assert condition is None or np.isfinite(condition)
+    assert inputs_from_template(path).optics.fingerprint == 'example'
     np.testing.assert_array_equal(preview.density, preview.angular_moments[..., 0])
     assert np.any(preview.density[:, 0] > 0.)
     assert np.any(preview.density[:, 1] > 0.)

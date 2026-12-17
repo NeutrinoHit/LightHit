@@ -55,7 +55,7 @@ def mc_groups(source,model,charge,record):
             reference=old[key];mc=reference['mc_pe'];sigma=reference['mc_sigma_pe']
             q=float(charge[mask,j].sum() if j<3 else charge[mask].sum())
             ratio=q/mc if mc else None;se=ratio*sigma/mc if mc else None
-            values[key]=dict(ratio=ratio,ratio_sigma=se,significant=reference['mc_share']>.001,
+            values[key]=dict(ratio=ratio,ratio_sigma=se,significant=reference['mc_share'] is not None and reference['mc_share']>.001,
                 passed=None if ratio is None else abs(ratio-1)<=max(.03,2*se))
         rows.append(dict(distance_m=old['distance_m'],oms=int(mask.sum()),orders=values))
     return rows

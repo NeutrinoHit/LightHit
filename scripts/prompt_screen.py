@@ -4,7 +4,7 @@ Section 1, **Ratio**. The screen of :func:`lighthit.prompt.transport_prompt`
 (step 5a) groups the coarse pencils in angle cells of the relative width
 :data:`lighthit.receiver_prompt.SCREEN_THETA_RATIO` (0.3; the fine pass uses
 ``PromptConfig.merge_theta_ratio`` = 0.08). The script runs Geant4
-electrons of 10 and 100 GeV, 10 m beside the centre of cluster 0 (the
+electrons of 10 and 100 GeV, 10 m beside the centre of the first cluster (the
 golden cases), on the Baikal-GVD kernel with the order-1 settings of the
 shower route, and prints for the ratios 0.08, 0.3 and 1.2:
 
@@ -47,6 +47,7 @@ import numpy as np
 
 import lighthit as lh
 from lighthit import prompt, receiver_prompt
+from lighthit.geometry import identifier
 from lighthit.prompt import PromptConfig
 from lighthit.receiver_segment import FULL_LEVEL
 from lighthit.shower import ShowerTransport
@@ -56,7 +57,7 @@ from lighthit.shower.api import ShowerConfig
 RATIOS = (0.08, 0.3, 1.2)
 #: The electrons: energy (GeV) and the seed of the Geant4 run, as the golden cases.
 ELECTRONS = ((10.0, 3), (100.0, 4))
-#: Their direction, the distance of the vertex beside the centre of cluster 0
+#: Their direction, the distance of the vertex beside the centre of the first cluster
 #: (m) and the seed of the Geant4 configuration.
 DIRECTION = (0.3, -0.2, 0.93)
 OFFSET_M = 10.0
@@ -80,10 +81,10 @@ def route_kernel(data: Path) -> lh.TransportKernel:
 
 
 def electrons(kernel: lh.TransportKernel) -> list:
-    """Spectral-cone steps of the Geant4 electrons of :data:`ELECTRONS` beside the centre of cluster 0."""
+    """Spectral-cone steps of the Geant4 electrons of :data:`ELECTRONS` beside the centre of the first cluster."""
     from lighthit_g4 import Config, Primary, Simulation
-    cluster = np.asarray(kernel.detector.identifiers["cluster_id"]) == 0
-    centre = kernel.detector.positions_m[cluster].mean(axis=0)
+    cluster = identifier(kernel.detector, "cluster_id", default=np.zeros(len(kernel.detector), int))
+    centre = kernel.detector.positions_m[cluster == min(cluster)].mean(axis=0)
     direction = np.asarray(DIRECTION, float) / np.linalg.norm(DIRECTION)
     side = np.cross(direction, [0.0, 0.0, 1.0])
     vertex = centre + OFFSET_M * side / np.linalg.norm(side)
@@ -98,9 +99,9 @@ def electrons(kernel: lh.TransportKernel) -> list:
 
 
 def track_beside_cluster(kernel: lh.TransportKernel, *, length_m: float = TRACK_LENGTH_M) -> lh.CherenkovTrack:
-    """A track of ``length_m`` along :data:`DIRECTION`, centred 10 m beside the centre of cluster 0."""
-    cluster = np.asarray(kernel.detector.identifiers["cluster_id"]) == 0
-    centre = kernel.detector.positions_m[cluster].mean(axis=0)
+    """A track of ``length_m`` along :data:`DIRECTION`, centred 10 m beside the centre of the first cluster."""
+    cluster = identifier(kernel.detector, "cluster_id", default=np.zeros(len(kernel.detector), int))
+    centre = kernel.detector.positions_m[cluster == min(cluster)].mean(axis=0)
     direction = np.asarray(DIRECTION, float) / np.linalg.norm(DIRECTION)
     side = np.cross(direction, [0.0, 0.0, 1.0])
     middle = centre + OFFSET_M * side / np.linalg.norm(side)

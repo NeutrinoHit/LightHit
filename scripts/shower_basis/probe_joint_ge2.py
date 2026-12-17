@@ -7,7 +7,7 @@ accuracy, full physical RTE accuracy, or a full-event speedup.
 """
 import paths  # inputs and outputs: scripts/shower_basis/paths.py
 import argparse, gc, hashlib, json
-from dataclasses import replace
+from dataclasses import asdict, replace
 from pathlib import Path
 from time import process_time, perf_counter
 import numpy as np
@@ -25,7 +25,7 @@ def main():
     parser.add_argument('--ranking', choices=['visible', 'emitted'], default='visible',
                         help='visible is a positive cheap guide only, never an OM omission bound')
     parser.add_argument('--family-uid', type=int, nargs='+', help='filter the selected packets by actual family UID')
-    parser.add_argument('--resolutions', nargs='+', default=['.25,.25,inf,2', '.5,.5,inf,2', '1,1,inf,2'],
+    parser.add_argument('--resolutions', nargs='+',
                         help='z metres,tau ns,transverse metres,charged mu width')
     parser.add_argument('--scan', action='store_true', help='27 combinations z/tau/transverse; charged mu merged width2')
     parser.add_argument('--chunk', type=int, default=1024)
@@ -37,9 +37,15 @@ def main():
     args = parser.parse_args()
     if args.output.exists(): parser.error('fresh output required')
     if args.families < 1 or args.chunk < 1: parser.error('positive families/chunk required')
-    resolutions = [(z, t, x, 2.) for z in [.25, .5, 1.] for t in [.25, .5, 1.] for x in [.1, .2, np.inf]] if args.scan else [tuple(map(float, row.split(','))) for row in args.resolutions]
-    if any(len(row) != 4 or min(row) <= 0 or not np.isfinite([row[0], row[1], row[3]]).all() for row in resolutions):
-        parser.error('resolution requires positive z,tau,transverse,mu')
+    if args.scan:
+        resolutions = [(z, t, x, 2.) for z in [.25, .5, 1.] for t in [.25, .5, 1.] for x in [.1, .2, np.inf]]
+    elif args.resolutions is None:
+        resolutions = [(width, width, np.inf, 2.) for width in (.25, .5, 1.)]
+    else:
+        resolutions = [tuple(map(float, row.split(','))) for row in args.resolutions]
+        if any(len(row) != 4 or not all(x > 0 for x in row) or not np.isfinite(row[:3]).all()
+               for row in resolutions):
+            parser.error('resolution requires positive widths with finite z, tau and transverse steps')
     import lighthit as lh, ntsim, numba
     from ntsim.LightTransport import bgvd_model_from_ntsim
     from lighthit.axial_source import AxisFrame
@@ -52,6 +58,7 @@ def main():
     from lighthit.axial_slices import compile_axial_slices
     from lighthit.basis_response import earliest_element_arrival, response_two_fields
     from lighthit.ge2_kernel_store import Ge2KernelStore
+    from lighthit.shower import ShowerData, shower_kernel
     from lighthit.readout import inverse_bins
     from scipy.interpolate import CubicSpline
     if numba.get_num_threads() != 1: parser.error('one Numba thread required')
@@ -65,11 +72,12 @@ def main():
     packets = partition_muon(source, ancestry)
     model = bgvd_model_from_ntsim(ntsim.bgvd.Telescope(n_clusters=(1, 2, 3, 4, 5)), ntsim.bgvd.Water())
     if metadata['model_fingerprint'] != model.fingerprint: parser.error('source/model mismatch')
-    kernel = model.kernel(lh.KernelConfig(omega_per_ns=np.linspace(0, 1.2, 65), cache_policy='require'))
+    data = ShowerData.load(paths.GE2_PACK.path().parent)
+    kernel = shower_kernel(model.kernel(), data)
     wl = kernel.wavelength.wavelength_nm; wave_weights = kernel.wavelength.weight_nm
     sampled = kernel.medium.sample(wl); phase = sampled['phase_index']; omega = kernel.config.omega_per_ns
-    pack_path = paths.GE2_PACK.path() / 'pack.json'
-    bundle = Ge2KernelStore.load(pack_path.parent).bundle(kernel, np.arange(65))
+    pack_path = data.ge2_pack / 'pack.json'
+    bundle = Ge2KernelStore.load(pack_path.parent).bundle(kernel, np.arange(len(omega)))
     pack_bytes = pack_path.read_bytes(); operator_hash = hashlib.sha256(pack_bytes)
     for entry in json.loads(pack_bytes)['bundles']:
         if len(entry['key'][2]) != len(omega): continue
@@ -80,7 +88,7 @@ def main():
     starts, recurrence_a, recurrence_b = layout.degree_start, layout.recurrence_a, layout.recurrence_b
     kept = layout.kept
     gx, gw = np.polynomial.legendre.leggauss(2); gx, gw = (gx+1)/2, gw/2
-    outomega = np.linspace(0, 1.2, 321); edges = kernel.config.relative_time_edges_ns
+    outomega = kernel.config.readout_omega_per_ns; edges = kernel.config.relative_time_edges_ns
     guide_phase = float(phase[len(phase)//2]); guide_wavelength = float(wl[len(wl)//2])
     attenuation = float(bundle['absorption'][len(wl)//2])
     all_positions = np.asarray(model.detector.positions_m)
@@ -104,7 +112,7 @@ def main():
         available = [packet for packet in packets if packet.kind == kind]
         available.sort(key=(lambda packet: source.coefficient0[packet.indices].sum())
                        if args.ranking == 'emitted' or args.replay_measurements else (lambda packet: guide_scores[id(packet)]), reverse=True)
-        chosen += available[:args.families if kind == 'shower' else 1]
+        chosen += available[:args.families]
     if args.family_uid:
         chosen = [packet for packet in chosen if packet.family_uid in args.family_uid]
         if not chosen: parser.error('requested family is absent from selected packets')
@@ -114,7 +122,7 @@ def main():
                   ancestry_sha256=hashlib.sha256(ancestry_path.read_bytes()).hexdigest(),
                   operator_sha256=operator_hash.hexdigest(),
                   source_l=32, source_m=4, radial_window_m=[3., 300.], chord_order=2,
-                  scope='selected real packets only; all nine wavelengths; >=2; shared frequency/readout approximations',
+                  scope='selected real packets only; all wavelengths of the kernel; >=2; shared frequency/readout approximations',
                   source_frequency_per_ns=omega.tolist(), readout_frequency_per_ns=outomega.tolist(),
                   relative_time_edges_ns=edges.tolist(),
                   complete=False, packets=[])
@@ -174,8 +182,12 @@ def main():
         row = dict(kind=packet.kind, family_uid=packet.family_uid, root_energy_GeV=packet.root_energy_GeV,
                    source_elements=len(part), receiver_indices=ids.tolist(), cases={}, visible_guide_score=guide_scores[id(packet)])
         prefix = f'{packet.kind}-{packet.family_uid if packet.family_uid is not None else "soft"}'
+        if any(old['kind'] == packet.kind and old['family_uid'] == packet.family_uid for old in report['packets']):
+            prefix += f'-{packet.indices[0]}'
+        row['prefix'] = prefix
         if replay is not None:
-            history = next((old for old in replay['packets'] if old['kind'] == packet.kind and old['family_uid'] == packet.family_uid), None)
+            history = next((old for old in replay['packets'] if old['kind'] == packet.kind and old['family_uid'] == packet.family_uid
+                            and old.get('prefix', prefix) == prefix), None)
             if history is None or history['source_elements'] != len(part) or history['receiver_indices'] != ids.tolist():
                 parser.error('historical packet selection differs')
             with np.load(args.replay_measurements/f'{prefix}-reference.npz') as data:
@@ -205,7 +217,7 @@ def main():
                 replay_error = float(np.max(abs(spectrum-previous_spectrum))/max(float(np.max(abs(previous_spectrum))), 1e-30))
                 if replay_error > 1e-11: parser.error('current source/kernel replay differs from the historical spectrum')
                 total = compile_cpu+apply_cpu
-                case = dict(history['cases'][name], compile_cpu_s=compile_cpu, apply_cpu_s=apply_cpu,
+                case = dict(history['cases'][name], summary=asdict(hist.summary), compile_cpu_s=compile_cpu, apply_cpu_s=apply_cpu,
                             total_cpu_s=total, current_basis_speedup=row['current_axial_basis']['cpu_s']/max(total, 1e-30),
                             previous_compile_cpu_s=old_compile_cpu, compiler_cpu_speedup=old_compile_cpu/compile_cpu if old_compile_cpu else None,
                             source_arrays_comparison=comparisons, historical_spectrum_normalised_difference=replay_error,
@@ -216,10 +228,11 @@ def main():
                       'apply',apply_cpu,'source equality',comparisons,'current speedup',case['current_basis_speedup'],flush=True)
                 del hist; gc.collect()
             report['packets'].append(row); save(); continue
-        direct = np.zeros((65, len(ids)), complex); total_points = 0
+        direct = np.zeros((len(omega), len(ids)), complex); total_points = 0
         reused = None
         if previous is not None:
-            reused = next((old for old in previous['packets'] if old['kind'] == packet.kind and old['family_uid'] == packet.family_uid), None)
+            reused = next((old for old in previous['packets'] if old['kind'] == packet.kind and old['family_uid'] == packet.family_uid
+                            and old.get('prefix', prefix) == prefix), None)
             if reused is not None and (reused['receiver_indices'] != ids.tolist() or reused['source_elements'] != len(part)):
                 parser.error('reused packet or receiver set differs')
             if reused is not None:
@@ -284,7 +297,7 @@ def main():
                 total = compile_cpu+apply_cpu
                 case = dict(compile_cpu_s=compile_cpu, apply_cpu_s=apply_cpu, total_cpu_s=total,
                             direct_speedup=row['direct']['cpu_s']/max(total, 1e-30), current_basis_speedup=baseline_cpu/max(total, 1e-30),
-                            summary=hist.summary, **metric(spectrum))
+                            summary=asdict(hist.summary), **metric(spectrum))
                 row['cases'][name] = case
                 np.savez_compressed(args.output/f'{prefix}-{name}.npz', spectrum=spectrum)
                 print('CASE', args.energy, packet.kind, packet.family_uid, name, 'cells',len(hist.keys),'CPU',total,

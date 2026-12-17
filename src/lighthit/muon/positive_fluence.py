@@ -813,7 +813,7 @@ class PositiveFluenceAtlas:
         extra = {} if self.angular_moments is None else {'angular_moments': self.angular_moments}
         np.savez_compressed(path, rho_edges_m=self.rho_edges_m, z_edges_m=self.z_edges_m,
                             beta_nodes=self.beta_nodes, density=self.density, sigma=self.sigma,
-                            metadata=json.dumps(self.metadata), **extra)
+                            metadata=json.dumps(self.metadata, allow_nan=False), **extra)
 
     def segments(self, rho: np.ndarray, z_low: np.ndarray, z_high: np.ndarray,
                  beta: np.ndarray) -> AtlasLookup:

@@ -166,7 +166,7 @@ from lighthit import TransportKernel
 # K q is the charge in pe; taken from lighthit.constants so that the builder
 # and the runtime scale charges by the same number to the last digit
 from lighthit.constants import C_VACUUM_M_PER_NS, FRANK_TAMM_PREFACTOR_NM_PER_M
-from lighthit.muon.first_charge_beta_atlas import FirstChargeBetaAtlas
+from lighthit.muon.first_charge_beta_atlas import RADIAL_NODES, FirstChargeBetaAtlas
 from lighthit.muon.first_charge_only import first_scattering_charge_only
 from lighthit.muon.optics_contract import primary_spectral_quadrature
 from lighthit.muon.response_cubature import ResponseCubature
@@ -193,8 +193,7 @@ DEFAULT_CHECK_BETAS = (1., .99999, .9999, .9995)
 SPECTRAL_ORDER = NUMERICS.spectral_order
 
 #: Shortest piece, in units of :math:`\rho`, that the route reads from the
-#: mode; recorded in the metadata. Measured by
-#: ``scripts/measure_muon_ge2.py first-span --spans 0.01 0.02 0.05 0.1 0.2``
+#: mode. The check compares short intervals with direct order 1 integration
 #: (``docs/muon-ge2.md``, "Numbers to measure").
 MINIMUM_SPAN_OVER_RHO = .05
 
@@ -799,9 +798,9 @@ def parse_arguments() -> argparse.Namespace:
                         help='prepared geometry for first glass entry')
     parser.add_argument('--workers', type=int, default=1,
                         help='independent source cells; wavelength sums remain ordered')
-    parser.add_argument('--check-radii', type=float, nargs='+', default=list(DEFAULT_CHECK_RADII_M),
+    parser.add_argument('--check-radii', type=float, nargs='+',
                         help='radii of the validation, m')
-    parser.add_argument('--check-betas', type=float, nargs='+', default=list(DEFAULT_CHECK_BETAS),
+    parser.add_argument('--check-betas', type=float, nargs='+',
                         help='speeds of the validation; the anchor is added')
     parser.add_argument('--check-cuts', type=int, nargs='+', choices=range(len(VALIDATION_CUTS)),
                         default=list(range(len(VALIDATION_CUTS))), help='indices of the validation cuts')
@@ -813,6 +812,10 @@ def parse_arguments() -> argparse.Namespace:
         parser.error('set NUMBA_NUM_THREADS=1 so that the wavelength sums keep their fixed order')
     if not MIN_ANCHOR <= args.anchor < 1:
         parser.error(f'anchor must lie in [{MIN_ANCHOR}, 1)')
+    if args.check_betas is None:
+        args.check_betas = [beta for beta in DEFAULT_CHECK_BETAS if beta >= args.anchor]
+    if any(not args.anchor <= beta <= 1 for beta in args.check_betas):
+        parser.error(f'check speeds must lie in [{args.anchor}, 1]')
     if not any(VALIDATION_CUTS[cut].in_verdict for cut in args.check_cuts):
         parser.error('include at least one regular validation interval')
     return args
@@ -823,6 +826,16 @@ def main() -> None:
     args = parse_arguments()
     # 1. inputs
     inputs = load_inputs(args)
+    radii = inputs.base.radii_m
+    if len(radii) < RADIAL_NODES or not np.all(np.diff(radii) > 0):
+        raise ValueError(f'order-1 beta interpolation requires at least {RADIAL_NODES} increasing radii')
+    low, high = radii[0], radii[-1]
+    if args.check_radii is None:
+        args.check_radii = [rho for rho in DEFAULT_CHECK_RADII_M if low <= rho <= high]
+        if not any(rho not in radii for rho in args.check_radii):
+            raise ValueError('supply --check-radii with a radius between base nodes in metres')
+    elif any(not low <= rho <= high for rho in args.check_radii):
+        raise ValueError(f'check radii must lie in [{low}, {high}] m')
     # 2. yield slope from the primary rule
     yield_slope = cherenkov_yield_slope(spectral_tables(inputs.full))
     basis = orientation_nodes()

@@ -325,6 +325,8 @@ class FirstChargeBetaAtlas:
 
     def _check_payload(self, *, require_validated: bool) -> None:
         """Check the base identity, validation status and both prefix tables."""
+        if len(self.base.radii_m) < RADIAL_NODES or not np.all(np.diff(self.base.radii_m) > 0):
+            raise ValueError(f'order-1 beta interpolation requires at least {RADIAL_NODES} increasing radii')
         digest = hashlib.sha256((self.base.directory / 'manifest.json').read_bytes()).hexdigest()
         if digest != self.metadata['base_manifest_sha256']:
             raise ValueError('order-1 beta mode belongs to another base atlas')
