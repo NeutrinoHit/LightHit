@@ -51,3 +51,15 @@ def test_the_flash_is_30_m_above_the_centre_with_1e10_photons():
     flash = synthetic.example_sources(detector)["laser"]
     assert synthetic.FLASH_HEIGHT_M == 30.0 and synthetic.FLASH_PHOTONS == 1e10
     np.testing.assert_allclose(flash.position_m[2] - lh.describe_geometry(detector).centroid_m[2], 30.0)
+
+
+def test_the_ready_model_is_the_synthetic_array_and_survives_a_file(tmp_path):
+    geometry = dict(strings=3, modules=4, string_radius_m=60.0)
+    array = synthetic.baikal_like_detector(**geometry)
+    model = lh.load_model(synthetic.baikal_like_model(**geometry).save(tmp_path / "model.npz"))
+    np.testing.assert_array_equal(model.detector.positions_m, array.positions_m)
+    cosine, knots_nm = np.linspace(-1.0, 1.0, 9), model.medium.wavelength_nm
+    np.testing.assert_allclose(model.detector.angular_acceptance(cosine),
+                               array.angular_acceptance(cosine), rtol=1e-14)
+    np.testing.assert_allclose(model.detector.spectral_efficiency(knots_nm),
+                               array.spectral_efficiency(knots_nm), rtol=1e-14)

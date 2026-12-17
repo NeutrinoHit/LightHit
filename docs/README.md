@@ -1,12 +1,15 @@
 # LightHit: how the code works
 
+The book is built from `index.md`, `use/`, `book/`, `pencil-validation.md` and
+the notebooks that `index.md` names (`make -C docs html`). The other pages are
+notes for those who change the code.
+
 These pages describe the code of this repository as it is, module by module:
 what each part computes, how, with which defaults, who calls it and what tests
 it. Nothing here describes earlier designs. Where a statement is a measurement
 rather than a property of the code, it says so.
 
-The user guide with runnable examples is the top-level `README.md`. The
-documentation is not part of the PyPI package.
+The documentation is not part of the PyPI package.
 
 | Page | Content |
 |---|---|
@@ -105,3 +108,42 @@ a module of `lighthit.experimental` with default settings.
   kernels. Without Numba only the single-band point solver
   (`PointGreenSolver`, the `lighthit` CLI) runs.
 * `h5py` is optional; without it `hdf5_minimal` reads the Geant4 HDF5 layout.
+
+## Release
+
+The version is defined only in `src/lighthit/_version.py`.
+
+```bash
+python -m pytest -q tests src/lighthit/tests
+LH_VERSION="$(python -c 'from lighthit._version import VERSION; print(VERSION)')"
+rm -rf dist build
+python -m build --sdist --wheel --outdir dist
+python -m twine check "dist/lighthit-${LH_VERSION}-py3-none-any.whl" "dist/lighthit-${LH_VERSION}.tar.gz"
+git tag -a "v${LH_VERSION}" -m "LightHit ${LH_VERSION}"
+python -m twine upload -u __token__ "dist/lighthit-${LH_VERSION}-py3-none-any.whl" "dist/lighthit-${LH_VERSION}.tar.gz"
+```
+
+The book of the release is built without the data bundle and attached to the
+GitHub release; publishing the release puts it on
+<https://neutrinohit.github.io/LightHit/> (`.github/workflows/pages.yml`):
+
+```bash
+make -C docs html
+tar -czf "dist/lighthit-book-${LH_VERSION}.tar.gz" -C docs/_build/html --exclude .doctrees --exclude .buildinfo .
+gh release create "v${LH_VERSION}" --title "LightHit ${LH_VERSION}" --prerelease \
+    "dist/lighthit-${LH_VERSION}-py3-none-any.whl" "dist/lighthit-${LH_VERSION}.tar.gz" \
+    "dist/lighthit-book-${LH_VERSION}.tar.gz"
+```
+
+The distribution contains the package, its public synthetic example and the
+self-test only: no G4 data, detector model, prepared tables, research scripts
+or documentation sources (`MANIFEST.in` and `packaging_filter.py`).
+
+## Licence and data
+
+BSD 3-Clause, see `LICENSE`. The free-moment recursion and free-tail ratios in
+`angular.py` derive from DN's earlier `baikal-rte` code. Optical
+coefficients, the OM response and geometry are read at run time from a
+separately supplied model; no private code, calibration table, G4 event or
+prepared table is distributed. Synthetic media and detectors in this package
+are artificial test inputs, not a calibration.

@@ -3,7 +3,7 @@
 A muon crossing the detector leaves a track of hundreds of metres and, along it,
 thousands of secondary particles. The muon route computes the response of every
 OM to all of them. It adds the five parts of the response: order 0 of all
-charged steps (chapter 8), and orders 1 and $\ge 2$ of the primary muon and of
+charged steps (chapter 6), and orders 1 and $\ge 2$ of the primary muon and of
 its secondaries. The code is {py:mod}`lighthit.muon`; the entry point is
 {py:class}`~lighthit.muon.api.MuonTransport`, and the notebook
 [The muon route](../../notebooks/muon_route.ipynb) runs a 300 GeV muon through
@@ -23,7 +23,7 @@ Geant4 particles). One call to
 
 1. The time origin of each OM is the earliest arrival of any step at the
    fastest group speed; primary and secondaries share it.
-2. Order 0 of every OM comes from the direct ring of chapter 8.
+2. Order 0 of every OM comes from the direct ring of chapter 6.
 3. The preview estimates orders 1 and $\ge 2$ at every OM and selects the OMs
    for the full solve.
 4. On the selected OMs the primary and the secondary packets give orders 1
@@ -37,7 +37,7 @@ switch an OM on.
 ## The primary as a polyline
 
 Geant4 gives the primary as thousands of short steps. The tables of the route
-(chapters 7, 9 and 10) answer for a straight piece, so the track is cut into
+(chapters 5, 7 and 8) answer for a straight piece, so the track is cut into
 chords ({py:func}`~lighthit.muon.primary_polyline.fit_primary_polyline`). The
 steps are split recursively at the middle of their path until the chord from the
 start of the first step to the end of the last fits them within
@@ -85,7 +85,7 @@ in the frame of the piece, as an atlas:
   look with ten monomials $n_x^i n_z^j$, $i+j \le 3$, and the rows of ten looks
   give its coefficients exactly.
 * **Orders $\ge 2$**: {py:class}`~lighthit.muon.track_ge2_atlas.DiskTrackGe2Atlas`
-  holds the same ten rows for the transport response of chapter 6, between a
+  holds the same ten rows for the transport response of chapter 4, between a
   smallest and a largest radius of the tables. The test
   `test_ten_looks_reproduce_any_cubic_of_the_look` shows that the look matrix
   has condition number 26.96 and reproduces a cubic exactly.
@@ -94,7 +94,7 @@ Between radius nodes the rows are interpolated; this is the approximation. The
 order $\ge 2$ atlas reproduces the direct integral along 40 m of track within
 1 % in charge (`test_piece_inside_atlas_agrees_with_direct_charge`; the bound is
 the charge target of the builder). The part of a piece closer to an OM than the
-smallest radius of the tables is left to the near-field clamp of chapter 7.
+smallest radius of the tables is left to the near-field clamp of chapter 5.
 
 The atlases are built for $\beta = 1$. Let $\delta = 1/\beta - 1$. For a piece
 with $\beta_{\rm eff} < 1$ the order $\ge 2$ charge is the parabola through the
@@ -152,7 +152,7 @@ from it. Red: the 19 shower packets. Blue: the soft electrons, 22 packets. Black
 primary.
 ```
 
-The order-1 light of a packet is a grouped solution of chapter 9 on the OMs
+The order-1 light of a packet is a grouped solution of chapter 7 on the OMs
 that the support sphere of the packet can reach
 ({py:mod}`lighthit.muon.secondary_first`). One call for all secondaries of a long
 muon would need too much scratch memory, so the solve is split. With
@@ -164,7 +164,7 @@ tolerance of $10^{-6}$ pe (`test_budgets_of_the_parts_add_to_at_most_epsilon`).
 
 Order $\ge 2$ of a packet becomes sparse source cells
 ({py:mod}`lighthit.muon.joint_source`) applied to the transport kernel of
-chapter 6 in batches. At each OM, packets whose centroid prediction
+chapter 4 in batches. At each OM, packets whose centroid prediction
 $\widehat Q_{pd}$ is small are omitted, with safety factor $s$ and fraction
 $\epsilon$ (`ge2_skip_epsilon`):
 
@@ -209,7 +209,7 @@ small near the ridge and large in the sparse region far from the source.
 ```
 
 `test_point_source_preview_against_the_rte` compares the preview of a point
-emitter with the point Green function of chapter 6. Off the Cherenkov ridge it
+emitter with the point Green function of chapter 4. Off the Cherenkov ridge it
 agrees within 4.0 times its own spread (16 comparisons, false-alarm probability
 $10^{-3}$); the test records a measured maximum of 1.8 sigma. On the ridge the
 cell value is below the point value, and the spread does not contain the
@@ -242,6 +242,6 @@ real orientation of the OM
   when its optical contract agrees with the stored one
   ({py:mod}`lighthit.muon.optics_contract`).
 * A primary line through the centre of an OM raises an error; the event route
-  of chapter 13 then runs that source through the shower route.
+  of chapter 11 then runs that source through the shower route.
 * The preview is an estimate. The margin $m$ and the rounds guard against its
   misses and do not remove them.

@@ -1,8 +1,7 @@
 """Sphinx settings of the LightHit textbook.
 
-The book is built from the repository root, so that the top-level README, the
-pages of ``docs/`` and the notebooks of ``notebooks/`` keep their relative
-links::
+The book is built from the repository root, so that the chapters and the
+notebooks of ``notebooks/`` keep their relative links::
 
     make -C docs html          # result: docs/_build/html/index.html
 
@@ -10,7 +9,9 @@ Every module of ``src/lighthit`` gets its page from its docstrings; the pages
 are written anew at every build (``docs/api/``), so a new module appears
 without editing this file. Notebooks are executed once and kept in
 ``docs/_build/.jupyter_cache``; a later build runs only the notebooks whose
-code changed.
+code changed. They read the tables of the synthetic model (``LIGHTHIT_DATA``,
+see ``docs/Makefile``); the book refuses any other model, so that no
+calibration of an experiment gets into a page.
 """
 import os
 import pkgutil
@@ -28,6 +29,7 @@ SRC = ROOT / "src"
 sys.path.insert(0, str(SRC))
 
 import lighthit  # noqa: E402
+from lighthit.examples import synthetic  # noqa: E402
 
 project = "LightHit"
 author = "Dmitry V. Naumov"
@@ -46,8 +48,11 @@ extensions = [
     "sphinxcontrib.mermaid",
 ]
 
-# The source directory is the repository root; only these files are pages.
-include_patterns = ["README.md", "docs/**.md", "docs/api/*.rst", "notebooks/*.ipynb"]
+# The source directory is the repository root; only these files are pages: the
+# notebooks are those that docs/index.md names.
+NOTEBOOKS = re.findall(r"^/(notebooks/\w+)$", (DOCS / "index.md").read_text(), re.MULTILINE)
+include_patterns = ["docs/index.md", "docs/use/*.md", "docs/book/*.md", "docs/pencil-validation.md",
+                    "docs/api/*.rst", *(f"{name}.ipynb" for name in NOTEBOOKS)]
 exclude_patterns = ["docs/_build", "**/.ipynb_checkpoints"]
 
 # Markdown pages: $...$ math, ```mermaid fences as diagrams, heading anchors.
@@ -59,14 +64,17 @@ myst_heading_anchors = 3
 nb_execution_mode = "cache"
 nb_execution_cache_path = str(DOCS / "_build" / ".jupyter_cache")
 
-# Without the data bundle (the public build, ``make -C docs public``) the
-# notebooks that read ``LIGHTHIT_DATA`` are shown as code only, and the
-# executed notebooks are kept in a cache of their own.
-if not os.environ.get("LIGHTHIT_DATA"):
-    nb_execution_cache_path = str(DOCS / "_build" / ".jupyter_cache_public")
+# Without tables the notebooks that read LIGHTHIT_DATA are shown as code only.
+# With them the model has to be the synthetic one.
+if os.environ.get("LIGHTHIT_DATA"):
+    _model = lighthit.Detector.open().model
+    if _model.medium.provenance != synthetic.synthetic_medium_model().provenance:
+        raise SystemExit("the book is built with the tables of the synthetic model only: "
+                         "lighthit.examples.synthetic.baikal_like_model")
+else:
     nb_execution_excludepatterns = [
-        f"*notebooks/{path.name}" for path in sorted((ROOT / "notebooks").glob("*.ipynb"))
-        if "LIGHTHIT_DATA" in path.read_text(encoding="utf-8")]
+        f"*{name}.ipynb" for name in NOTEBOOKS
+        if "LIGHTHIT_DATA" in (ROOT / f"{name}.ipynb").read_text(encoding="utf-8")]
 nb_execution_timeout = 1200          # s per cell, as in tests/test_notebooks.py
 nb_execution_raise_on_error = False  # a failing notebook shows its error on the page
 nb_execution_show_tb = True

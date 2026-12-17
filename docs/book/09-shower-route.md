@@ -15,9 +15,9 @@ runs the stages of order $\ge 2$ in synthetic water.
 ## What goes in
 
 The source is a set of steps with spectral cones
-(`cone_model="spectral"`, chapter 5; the route refuses any other model), or a
+(`cone_model="spectral"`, chapter 3; the route refuses any other model), or a
 {py:class}`~lighthit.streamed.StreamedShower` (last section). The tables are
-those of chapters 6 and 7: the kernel with its cache and a pack of order
+those of chapters 4 and 5: the kernel with its cache and a pack of order
 $\ge 2$ kernels by wavelength.
 {py:class}`~lighthit.shower.data.ShowerData` names them in a manifest
 `shower-data.json`, or in the environment variable `LIGHTHIT_SHOWER_DATA`;
@@ -33,7 +33,7 @@ $$
 \qquad \sin^2\theta_c = 1 - \frac{1}{\beta_i^2 n^2},
 $$
 
-with $c_{0i}$ the Frank–Tamm coefficient of the radiating path (chapter 5). Only the open
+with $c_{0i}$ the Frank–Tamm coefficient of the radiating path (chapter 3). Only the open
 cones, $\beta_i\, n_{\max} > 1$, with $n_{\max}$ the largest phase index of the
 wavelength quadrature, enter the route
 (`test_cherenkov_weight_equals_c0_plus_c2_over_n_squared`).
@@ -44,9 +44,9 @@ The three orders are computed by different means and meet only in the bins.
 
 | Order | Computed by | Input |
 |---|---|---|
-| 0 | the Cherenkov ring on the OM sphere, chapter 8 | the original steps |
-| 1 | pencils of once-scattered light, chapter 9 | emission cells |
-| $\ge 2$ | an axial source on three spectral bands, chapter 10 | emission cells |
+| 0 | the Cherenkov ring on the OM sphere, chapter 6 | the original steps |
+| 1 | pencils of once-scattered light, chapter 7 | emission cells |
+| $\ge 2$ | an axial source on three spectral bands, chapter 8 | emission cells |
 
 Order 0 uses the original steps. When {py:class}`~lighthit.emission_cells.EmissionCells` merges the
 steps into $N_{\rm cell}$ cells with
@@ -56,7 +56,7 @@ steps stay. The 200 TeV $\nu_\tau$ event of the last section has 156,494,989
 steps and 1,035,620 elements after the merge
 (`scripts/route_speed/nutau_stream.py stream`).
 Order 0 can also run on shower nodes, `ShowerConfig(nodes=NodeConfig())`,
-which is off by default (chapter 8).
+which is off by default (chapter 6).
 
 ```{figure} ../figures/shower_nodes/06-node-light.png
 :width: 70%
@@ -104,7 +104,7 @@ below the 20 ns limit: the electron has only prompt light.
 A detector has thousands of OMs and most of them see almost nothing. The route
 computes order $\ge 2$ in full only where the result matters, in four steps.
 
-1. **Predict.** The axial basis (chapter 10) is collapsed into one point per
+1. **Predict.** The axial basis (chapter 8) is collapsed into one point per
    cube of side `predictor_cell_m` = 2 m, and its charge at $\omega = 0$ is
    predicted for every OM within reach of the tables.
 2. **Select.** An OM is a candidate for the exact charge when
@@ -114,7 +114,7 @@ computes order $\ge 2$ in full only where the result matters, in four steps.
    $$
    with $\hat Q_{\ge 2}$ the prediction, $s$ = `predictor_safety` = 2,
    $Q_{\rm other}$ the charge of other sources of the same event
-   (`selection_extra_charge`, chapter 13) and $Q_{\rm thr}$ =
+   (`selection_extra_charge`, chapter 11) and $Q_{\rm thr}$ =
    `KernelConfig.threshold_pe` = 0.01 pe. The threshold 0 selects every OM in reach.
 3. **Check.** The exact charge is computed for the candidates. If one exceeds
    $s$ times its prediction, the exact charge is computed for every OM in
@@ -150,7 +150,7 @@ no order 0 and no order 1.
 Every OM has its own origin $O_j$ of time. For stored steps it is the earliest
 possible arrival, the earliest step start plus the flight at the fastest group
 speed, so that the bins of a distant OM start where its light starts. A caller
-may supply the origins (`time_origin_ns`), as the event route of chapter 13
+may supply the origins (`time_origin_ns`), as the event route of chapter 11
 does. The bin edges are relative to $O_j$ and common to all OMs.
 
 Order 0 and order 1 are integrated into these bins in physical time. Order
@@ -158,7 +158,7 @@ $\ge 2$ comes as a spectrum $N_j(\omega)$ for the emission time of the source.
 The route demodulates it by the OM origin, $N_j(\omega)\, e^{-i\omega O_j}$,
 interpolates it by cubic splines from the 65 table frequencies to 321 readout
 frequencies on the same range, and inverts it to bins with
-{py:func}`~lighthit.readout.inverse_bins` (chapter 6). The charge of OM $j$
+{py:func}`~lighthit.readout.inverse_bins` (chapter 4). The charge of OM $j$
 in a bin is
 
 $$
@@ -243,4 +243,4 @@ Order 1 differs by a bias of $-0.08$ % and an OM L1 of 0.11 %; order $\ge 2$ by 
 sink takes 387 s at a peak of 17.2 GB; with the steps it takes 509 s and writes 17.8 GB.
 
 Streamed muons, with the steps of the muon kept and its secondaries in cells
-by family, are the subject of chapter 12.
+by family, are the subject of chapter 10.

@@ -1,113 +1,67 @@
-# How do I follow a 100 GeV muon?
-
-```python
-import os
-import numpy as np
-import lighthit as lh
-from lighthit_g4 import Config, Primary, Simulation
-
-detector = lh.Detector.open(threads=int(os.environ["NUMBA_NUM_THREADS"]))
-array = detector.model.detector
-clusters = array.identifiers["cluster_id"]
-centre = array.positions_m[clusters == clusters.min()].mean(axis=0)
-direction = np.array([0.3, -0.2, 0.93])
-direction /= np.linalg.norm(direction)
-side = np.cross(direction, [0.0, 0.0, 1.0])
-side /= np.linalg.norm(side)
-start = centre + 15.0 * side - 200.0 * direction
-sim = Simulation(Config(center_m=tuple(centre), water_radius_m=700.0,
-                        water_height_m=1400.0, seed=1))
-muon = Primary(13, 100.0, tuple(start), tuple(direction))
-event = sim.run([muon], seed=3, particles="all")
-direct = detector.direct(event)
-print(direct.charge_pe.sum(), direct.bins_pe.shape)
-```
-
-The muon crosses the first cluster: its track passes 15 m from the
-centre of the cluster and starts 200 m before it.
-`Primary` takes a PDG code, kinetic energy in GeV, position in metres
-and direction. Keep `particles="all"` so LightHit can trace each secondary
-back to its primary. Use a fresh Python process for each chapter and reuse
-`sim` for further events in that process.
-
-## What it looks like
+# A muon
 
 ```{viewer} muon
 ```
 
-This muon has 1 TeV and crosses two clusters of the
-{doc}`synthetic array <index>`.
+This muon of 1 TeV crosses two clusters of the {doc}`array in the windows <index>`.
 
-## Direct light without tables
+## The event
 
-`direct` sums unscattered light (order 0) from the muon and its descendants.
-It reads the model and needs no optical tables. On a MacBook Pro M4 Pro
-with 24 GB of memory and 14 threads, the call above took 2.77 s the first
-time and 0.29 s on repetition for all 1440 OMs, and gave 11.2
-photoelectrons in total. Both calls used the same Geant4 event.
-Compiling the routines with an empty Numba cache can take longer.
+```python
+import numpy as np
+import lighthit as lh
+from lighthit_g4 import Config, Primary, Simulation
 
-## Choose fewer OMs
+direction = np.array([0.30, -0.20, 0.93])
+direction /= np.linalg.norm(direction)
+start = np.array([15.0, 0.0, 0.0]) - 250.0 * direction
+sim = Simulation(Config(water_radius_m=300.0, water_height_m=800.0))
+muon = Primary(13, 100.0, tuple(start), tuple(direction))
+event = sim.run([muon], seed=3, particles="all")
+```
+
+The muon of 100 GeV starts 250 m before the array and passes 15 m from its
+centre. Geant4 also makes the electrons and photons that the muon knocks out
+on its way. Their light belongs to the event, so keep `particles="all"`: with
+the full list of particles LightHit knows which of them descend from the muon.
+
+## Its light
+
+```python
+detector = lh.Detector.open()
+direct = detector.direct(event)
+response = detector.response(event)
+print(direct.charge_pe.sum(), response.charge_pe.sum(), response.active.sum())
+```
+
+The array receives @MUON_DIRECT@ pe directly and @MUON_TOTAL@ pe in all;
+@MUON_ACTIVE@ OMs are active. The direct light alone takes
+@MUON_DIRECT_TIME@, the whole calculation @MUON_TIME@ on a MacBook Pro M4 Pro
+with 14 threads, after a first call that compiles the routines.
+
+The time grows with the number of OMs close to the track. To look at a few of
+them, calculate only those:
 
 ```python
 brightest = np.argsort(direct.charge_pe)[::-1][:10]
-small = detector.subset(brightest)
-sample = small.response(event)
-print(brightest, sample.charge_pe)
+sample = detector.subset(brightest).response(event)
+print(np.abs(sample.charge_pe / response.charge_pe[brightest] - 1).max())
 ```
 
-This gives all scattering orders at the ten OMs with the largest direct
-signal. Row `i` belongs to OM `brightest[i]` in the full array. Scattered
-light can reach OMs that receive little direct light, so this selection
-is useful for inspection only.
+Row `i` of `sample` belongs to OM `brightest[i]` of the array.
 
-LightHit has no coarse muon bundle. The subset and the full array use the
-same tables. If you have only the model, stay with `small.direct(event)`
-until the tables are ready.
+## Threads
 
-## All orders across the array
+LightHit takes all cores. `NUMBA_NUM_THREADS`, set before Python starts,
+changes the number:
 
-```python
-response = detector.response(event)
-print(response.active.sum(), response.charge_pe.sum())
-print(response.bins_pe.shape)
+```sh
+export NUMBA_NUM_THREADS=4
+export OPENBLAS_NUM_THREADS=1
 ```
 
-For the muon above, the full calculation gave 82 active OMs and 18.5
-expected photoelectrons in total, of which 11.2 are direct light. On the
-same Mac with 14 threads it took 250 s the first time and 245 s on
-repetition: a track through a cluster passes many OMs closely, and the
-cost of the muon calculation grows with them.
-
-The muon and {doc}`shower <06-shower>` calculations share one production bundle.
-It occupied about 25 GB on the Mac. The cold Linux build took about
-5 h 8 min with 48 workers, as recorded in the
-{doc}`receiver bundle guide <../build-receiver-bundle>`.
-See {doc}`the installation guide <01-install>` for the build command.
-
-### How much do threads help?
-
-Set `NUMBA_NUM_THREADS` before starting Python as described in
-{doc}`the environment setup <02-environment>`.
-The opening command passes the same count to `Detector.open`.
-For example, run `export NUMBA_NUM_THREADS=14` in the shell to try
-the last row. On Linux also set `OPENBLAS_NUM_THREADS=1`, which nearly halved
-the time of a 1 TeV muon.
-
-These times on the same Mac cover all 1440 OMs for the bundle's stored
-100 GeV muon, a track that passes outside the clusters (12 active OMs). They measure the transport used by `detector.response`
-with the charged steps and ancestry already available. The stored track
-differs from the upward track above.
-
-| Threads | First event | Warm median |
-|---:|---:|---:|
-| 1 | 37.805 s | 35.259 s |
-| 4 | 29.738 s | 26.673 s |
-| 14 | 29.037 s | 25.659 s |
-
-For this track the warm calculation took **25.7 s** on 14 threads.
-With four threads, order 0 alone took 6.30 ms for the nearest OM
-and 7.21 ms for the nearest ten combined. Distance here is the minimum
-distance to a step start.
-
-The thread settings gave identical charges.
+Set the second variable on Linux in any case. The matrix library of NumPy has
+threads of its own there, and both sets of threads would wait for each other: a
+muon of 1 TeV took @OPENBLAS_WITHOUT@ without it and @OPENBLAS_WITH@ with it
+on a server with 32 threads. The result does not depend on the number of
+threads.

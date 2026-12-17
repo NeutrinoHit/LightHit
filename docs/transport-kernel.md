@@ -188,7 +188,7 @@ flowchart TD
 
 `TransportResponse`, `HybridTransportResponse` (shower, muon and event routes)
 and `PromptTransportResponse`
-share the reading interface (`README.md`, Reading a response):
+share the reading interface (`use/03-tables.md`, Reading a response):
 `charge_pe`, `charge_components_pe` (OM, 3), `bins_pe`, `components_pe`
 (OM, bin, 3), `active`, `time_origin_ns`, `relative_time_edges_ns`,
 `metadata`, `save()`. The prompt response refuses to return order >=2

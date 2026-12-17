@@ -2,7 +2,7 @@
 
 Light scattered twice or more has lost the direction and the sharp timing of
 its source. It is smooth in space and in angle, and it is computed with the
-directional kernel of chapter 7, which gives the response of an OM to a point
+directional kernel of chapter 5, which gives the response of an OM to a point
 emitter of a given direction and frequency. A 100 GeV shower has some
 $10^5$ radiating steps, so applying the kernel step by step costs steps times
 OMs. Three pieces cut that cost. The *axial source* sums the steps into a few
@@ -267,5 +267,5 @@ comparison shows the fold alone.
 ($\rho_{thin}$ = 0, 0.03 and 0.1 m) and `predictor_cell_m` (0.5 to 4 m) on a
 Geant4 electron of 10 GeV in synthetic water with the coarse tables of the
 notebook ($L = 6$), and prints the change of the order 2 and higher response of
-twelve OMs at 10-50 m. The shower route that calls this code is chapter 11;
-the muon route, which uses the same basis for slow pieces, is chapter 12.
+twelve OMs at 10-50 m. The shower route that calls this code is chapter 9;
+the muon route, which uses the same basis for slow pieces, is chapter 10.

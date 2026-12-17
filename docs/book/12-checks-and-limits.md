@@ -16,7 +16,7 @@ The independent codes live in {py:mod}`lighthit.experimental` and
 
 ## Analytic limits
 
-The solver of chapter 6, {py:class}`~lighthit.green.PointGreenSolver`, has
+The solver of chapter 4, {py:class}`~lighthit.green.PointGreenSolver`, has
 cases with a known answer. `tests/test_green.py` runs them:
 
 * **No scattering.** At $\mu_s = 0$ the isotropic Green function is
@@ -44,7 +44,7 @@ cases with a known answer. `tests/test_green.py` runs them:
   matters most; the bounds are asserted in
   `test_directed_order_one_through_the_k_transform`.
 
-The direct light of chapter 8 has the same kind of checks: the far limit of the
+The direct light of chapter 6 has the same kind of checks: the far limit of the
 ring against the central ray, and the sharp ring against plain numpy.
 
 ## The stationary $P_N$ reference
@@ -194,18 +194,18 @@ reached, and 0 otherwise. The time diagnostics are outside this code.
   of an OM raises in `MuonTransport`; `EventTransport` then takes the shower
   route and records it in `route_fallbacks`.
 * **Close OMs in order 0.** The direct ring needs a small cap
-  $\rho = \arcsin(R/r)$. The table of chapter 8 gives the error against the
+  $\rho = \arcsin(R/r)$. The table of chapter 6 gives the error against the
   exact first entry: 2.4 % of charge OM by OM at 2 m, 0.07 % at 20 m. A
   point inside the sphere gives that OM no direct light.
 * **Laser.** The laser is an isotropic flash. A collimated beam or a measured
-  diffuser pattern is not represented (chapter 13).
+  diffuser pattern is not represented (chapter 11).
 * **Tables.** The glass tables, the order $\ge 2$ pack and the muon atlases
   belong to one medium and one OM response; a change of either needs new
   tables.
 * **Numba.** Every route needs it, since the glass tables are evaluated by
   compiled kernels.
 * **Shower nodes.** The basis is fitted on electron and photon showers and has
-  not been checked on hadronic ones (chapter 8).
+  not been checked on hadronic ones (chapter 6).
 * **The laboratory itself.** It tests the kernel under stated assumptions and
   does not replace a check of the conversion of Geant4 steps, of the spectrum,
   of the OM geometry or of a full event.

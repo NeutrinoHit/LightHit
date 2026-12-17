@@ -4,10 +4,10 @@ Order 1 is the light that scatters exactly once between its Cherenkov element
 and the first entry into the glass of an optical module (OM). It keeps the sharp
 Cherenkov cone and the forward peak of the phase function, which a truncated
 angular series describes badly, so it is computed in coordinate space and
-physical time, without the RTE tables of chapter 6. The elements become pencils
+physical time, without the RTE tables of chapter 4. The elements become pencils
 ({py:func}`~lighthit.prompt_pencils.compress`), the pencils seen from one OM
 become groups, and every group reads glass tables of the order-1 light
-(chapter 7). The orders 0 and 1 together are computed by
+(chapter 5). The orders 0 and 1 together are computed by
 {py:func}`~lighthit.prompt.transport_prompt`. The notebooks
 [Order 1](../../notebooks/order1.ipynb),
 [Order-1 tables of the glass](../../notebooks/order1_tables.ipynb) and
@@ -205,7 +205,7 @@ summed over the nodes with their weights and the OM area and efficiency.
 written in numpy for OMs 2-14 m from a track of 40 m within a relative
 $10^{-10}$. An OM whose cone root lies off the element gets no order 0
 (`test_order0_is_zero_when_the_cone_root_lies_off_the_element`). The shower
-route takes order 0 from chapter 8.
+route takes order 0 from chapter 6.
 
 For a spectral cone order 1 is the sum over units of frozen cones, one per band
 ({py:func}`~lighthit.prompt_units.spectral_order1`).
@@ -225,7 +225,7 @@ get the fine pass. Here $q_e$ is the light of other orders that the caller count
 $\tilde q_1/q_1$ no smaller than $\xi$, the smallest ratio of the fine OMs. If
 $\xi < 1/m$ the selection is widened until no OM is added
 ({py:func}`~lighthit.receiver_prompt.check_screen`). On Geant4 electrons of 10
-and 100 GeV in the optical cache of a detector (chapter 3),
+and 100 GeV with the tables of a detector,
 `scripts/prompt_screen.py` gives $\xi$ = 0.91 with no OM above the
 threshold lost.
 
@@ -233,4 +233,4 @@ The result is a {py:class}`~lighthit.prompt_response.PromptTransportResponse`.
 It keeps the orders apart (`charge_orders_pe`, `bins_orders_pe`) and lists the
 computed ones in `computed_orders`. A request for order 2 or more raises
 `OrderNotComputedError`, because a zero in its place would read as no light.
-The light of order 2 and more comes from chapter 10.
+The light of order 2 and more comes from chapter 8.

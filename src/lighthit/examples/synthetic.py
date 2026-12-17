@@ -52,7 +52,7 @@ Method
 See ``docs/synthetic-demo.md`` for the model and numerical settings.
 """
 from collections.abc import Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 import argparse
 import json
@@ -245,6 +245,58 @@ def baikal_like_detector(*, clusters: int = 1, strings: int = 8, modules: int = 
             "module_id": np.tile(np.arange(modules), clusters * strings),
         },
         provenance="synthetic Baikal-like geometry and OM; not a calibration")
+
+
+#: The acceptance :math:`0.45 + 0.45x + 0.10x^2` as a polynomial in
+#: :math:`-x`, ascending powers: the form :class:`lighthit.OMResponse` stores.
+ANGULAR_PARAMETERS = (0.45, -0.45, 0.10)
+
+
+def tabulated_response(medium: lh.SpectralMedium) -> lh.OMResponse:
+    """The synthetic OM response as tables at the wavelengths of ``medium``.
+
+    The acceptance is the polynomial :data:`ANGULAR_PARAMETERS`; the
+    efficiency is :func:`spectral_efficiency` at the stored wavelengths and
+    linear between them; the transmission of the glass is one.
+
+    Example
+    -------
+    >>> tabulated_response(synthetic_medium_model()).efficiency.round(4).tolist()
+    [0.1714, 0.2, 0.1714]
+    """
+    wavelength_nm = np.asarray(medium.wavelength_nm, float)
+    return lh.OMResponse(
+        angular_parameters=np.array(ANGULAR_PARAMETERS),
+        efficiency_wavelength_nm=wavelength_nm, efficiency=spectral_efficiency(wavelength_nm),
+        transmission_wavelength_nm=wavelength_nm, transmission=np.ones(len(wavelength_nm)))
+
+
+def baikal_like_model(**geometry) -> lh.BGVDModel:
+    """The synthetic water and array as one model: it can be saved and given tables.
+
+    Parameters
+    ----------
+    **geometry
+        Arguments of :func:`baikal_like_detector`.
+
+    Returns
+    -------
+    lighthit.BGVDModel
+        Water, OMs and their tabulated response (:func:`tabulated_response`).
+
+    Example
+    -------
+    >>> model = baikal_like_model(strings=8, modules=36, string_radius_m=60.0)
+    >>> len(model.detector)
+    288
+    """
+    medium = synthetic_medium_model()
+    response = tabulated_response(medium)
+    angular, spectral = response.functions()
+    detector = replace(baikal_like_detector(**geometry),
+                       angular_acceptance=angular, spectral_efficiency=spectral)
+    return lh.BGVDModel(medium=medium, detector=detector, dataset="synthetic", fingerprint="",
+                        om_response=response)
 
 
 def standard_config(cache_directory: str | Path, *, require: bool = False,

@@ -5,7 +5,7 @@ leaves a Geant4 event as a list of vertices; LightHit turns each pair of
 neighbouring vertices into a straight light element that carries two
 wavelength-free coefficients, a velocity and a spread of direction. The same
 element type holds the steps of an event, a straight track, an artificial
-cascade, the nodes of a shower (chapter 8) and the emission cells described at
+cascade, the nodes of a shower (chapter 6) and the emission cells described at
 the end of this chapter. The code is {py:mod}`lighthit.g4_source` (steps),
 {py:mod}`lighthit.sources` (elements), {py:mod}`lighthit.vmf` (the spread) and
 {py:mod}`lighthit.emission_cells` with {py:mod}`lighthit.cell_numbering`
@@ -65,7 +65,7 @@ coefficients do not depend on the wavelength: the medium gives $n(\lambda)$,
 and each band of the transport builds its own spectrum, threshold and cone from
 $c_0$ and $c_2$. The effective velocity of the step is
 $\beta = \langle\beta^{-2}\rangle^{-1/2}$, and the cone of its light is
-$\cos\theta_c = 1/(\beta n)$ (the cone of chapter 8). A step that does not
+$\cos\theta_c = 1/(\beta n)$ (the cone of chapter 6). A step that does not
 radiate has $L = 0$ and is dropped.
 
 {py:func}`~lighthit.g4_source.step_light` takes $\langle\beta^{-2}\rangle$
@@ -142,7 +142,7 @@ scattered strongly, have the lowest $\kappa$; energetic steps are nearly
 sharp. The straight steps ($\kappa = \infty$) are not drawn.
 ```
 
-The direct light of a spread step is computed in chapter 8; the spread enters
+The direct light of a spread step is computed in chapter 6; the spread enters
 the moments of the emission cells below.
 
 ## Light elements
@@ -188,7 +188,7 @@ the same place, in nearly the same direction, at nearly the same time and with
 nearly the same spectrum can be summed into one element, because the transport
 is linear. The cells ({py:class}`~lighthit.emission_cells.EmissionCells`) do
 this for orders 1 and $\ge 2$. Order 0 depends on the step directions at the
-angular size of an OM, and is always computed on the steps (chapter 8).
+angular size of an OM, and is always computed on the steps (chapter 6).
 
 **Coordinates.** The frame ({py:func}`~lighthit.emission_cells.frame_of_steps`)
 has the light axis $\hat a$, two transverse vectors $\hat u$, $\hat v$ and the

@@ -11,8 +11,8 @@ knows and returns the light in every OM per time bin:
 - the light elements of a shower (:class:`lighthit.SpectralLightElements`);
 - a list of :class:`lighthit.event.SourceComponent`.
 
-The data are found through the environment (``docs/book`` chapter
-"Environment"): ``LIGHTHIT_DATA`` is the bundle with ``model/bgvd-model.npz``
+The data are found through the environment
+(``docs/use/10-commands-and-variables.md``): ``LIGHTHIT_DATA`` is the bundle with ``model/bgvd-model.npz``
 and ``tables/``; ``LIGHTHIT_LASER_DATA`` is the laser table.
 """
 

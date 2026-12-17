@@ -3,7 +3,6 @@
 Pass --bundle-e2e to run this test. The smaller grids exercise the file and
 physics checks at their usual tolerances. They do not establish convergence.
 """
-from dataclasses import replace
 import json
 import os
 from pathlib import Path
@@ -27,15 +26,7 @@ NOISE_PE = 1e-12  # Allow roundoff twelve decimal places below one photoelectron
 
 def _model(path):
     """Place two pairs of down-looking OMs on opposite sides of the track."""
-    from synthetic_gvd_model import synthetic_response
-
-    water = synthetic.synthetic_medium_model()
-    response = synthetic_response(water)
-    angular, spectral = response.functions()
-    array = synthetic.baikal_like_detector(strings=2, modules=2, string_radius_m=IMPACT_M)
-    array = replace(array, angular_acceptance=angular, spectral_efficiency=spectral)
-    return lh.BGVDModel(medium=water, detector=array, dataset="synthetic",
-                        fingerprint="", om_response=response).save(path)
+    return synthetic.baikal_like_model(strings=2, modules=2, string_radius_m=IMPACT_M).save(path)
 
 
 def _reduce(monkeypatch, recipe):
@@ -117,7 +108,6 @@ def test_bundle_end_to_end(request, tmp_path, monkeypatch):
     for variable in ("LIGHTHIT_DATA", "LIGHTHIT_SHOWER_DATA", "LIGHTHIT_MUON_DATA", "LIGHTHIT_LASER_DATA"):
         monkeypatch.delenv(variable, raising=False)
     monkeypatch.syspath_prepend(str(SCRIPTS))
-    monkeypatch.syspath_prepend(str(ROOT / "scripts/viewer_gallery"))
     import build_receiver_bundle as recipe
 
     model = _model(tmp_path / "model.npz")

@@ -371,7 +371,7 @@ def test_report_quotes_the_target_of_the_run():
                   first_order_independent_quadrature=[dict(relative_difference=0.)], rte_runs={},
                   control_checks=dict(analog=check), target_relative_error=.05)
     text = _markdown(report)
-    assert 'основной допуск 5%' in text and '3%' not in text
+    assert 'main tolerance of 5%' in text and '3%' not in text
 
 
 @pytest.mark.parametrize("factor", [1.0, 0.5, 0.25, 1e-3])

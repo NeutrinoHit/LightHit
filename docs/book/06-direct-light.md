@@ -26,7 +26,7 @@ $$
 $$
 
 about its direction $\hat d$. The light coefficients $c_0$ and $c_2$ come from
-the source (chapter 5); $n$ is the phase index of the water. Since $n$ falls
+the source (chapter 3); $n$ is the phase index of the water. Since $n$ falls
 with $\lambda$, so does $\theta$: the light of one step fills a band of cone
 angles. In the synthetic water of the notebook, at $\beta = 1$, the band runs
 from $42.21^\circ$ to $41.25^\circ$, a width of $0.96^\circ$.
@@ -168,7 +168,7 @@ goes to the bin before.
 
 Inside a Geant4 step the particle is scattered many times, so the direction of
 its light is spread about the chord. LightHit takes this spread as a von
-Mises-Fisher distribution of concentration $\kappa$ about $\hat d$ (chapter 5),
+Mises-Fisher distribution of concentration $\kappa$ about $\hat d$ (chapter 3),
 with transverse angle $\sigma = \sqrt{r'/\kappa}$, where
 $r' = \coth\kappa - 1/\kappa$. A cone of half-angle $\theta$ about such a
 direction has the photon density per steradian, at angle $\alpha$ from $\hat d$,

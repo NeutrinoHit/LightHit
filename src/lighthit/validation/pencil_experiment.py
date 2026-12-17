@@ -1578,80 +1578,80 @@ def _markdown(report: dict) -> str:
     The main tolerance is quoted from ``target_relative_error`` of the
     report, the target the rows were judged against.
     """
-    lines = ["# Направленный фотон: RTE, аналитика и независимый МК", "",
-             "Источник — один фотон в начале координат, направление +z. "
-             "В таблице измеряется объёмно усреднённая скалярная флюенсность [м⁻²]. "
-             "Все повторные проходы через ячейку учитываются. Это не вероятность первого входа в OM.", "",
-             f"Профиль: `{report['profile']}`. Фотонов: {report['mc']['photons']}. "
-             f"Среда: μa={report['medium']['absorption_per_m']:g} м⁻¹, "
-             f"μs={report['medium']['scattering_per_m']:g} м⁻¹, g={report['medium']['g']:g}.", "",
-             "SE — максимум заранее выбранных оценок по независимым блокам и полным "
-             "историям. Статусы различают согласие, недостаток историй/статистики, "
-             "чувствительность к разрешению и расхождение. 3 SE — диагностический "
-             "критерий одной строки, не одновременная гарантия всех строк. "
-             "Наблюдаемый разброс RTE при уточнении не является строгой границей ошибки. "
-             f"Сравнение использует заранее заданный профиль `{report['comparison_reference']}`. "
-             "Чувствительность грубых профилей хранится отдельно.", "",
-             "| Ячейка | Порядок | RTE | МК ± SE | N_eff | Pull | Статус |",
+    lines = ["# Directed photon: RTE, analytic checks and an independent MC", "",
+             "The source is one photon at the origin with the direction +z. "
+             "The table gives the scalar fluence averaged over a volume [m⁻²]. "
+             "All repeated passages through a cell count. The probability of a first entry into an OM is a different quantity.", "",
+             f"Profile: `{report['profile']}`. Photons: {report['mc']['photons']}. "
+             f"Medium: μa={report['medium']['absorption_per_m']:g} m⁻¹, "
+             f"μs={report['medium']['scattering_per_m']:g} m⁻¹, g={report['medium']['g']:g}.", "",
+             "SE is the larger of two estimates chosen in advance, from independent batches and from complete "
+             "histories. The status separates agreement, too few histories or statistics, "
+             "sensitivity to the resolution and a discrepancy. 3 SE is the diagnostic "
+             "criterion of one row and gives no simultaneous guarantee for all rows. "
+             "The observed spread of the RTE under refinement is no strict bound on the error. "
+             f"The comparison uses the profile `{report['comparison_reference']}` fixed in advance. "
+             "The sensitivity of the coarse profiles is stored separately.", "",
+             "| Cell | Order | RTE | MC ± SE | N_eff | Pull | Status |",
              "|---|---|---:|---:|---:|---:|---|"]
     for row in report['comparisons']:
         pull = f"{row['pull']:.2f}" if row['pull'] is not None else "—"
         lines.append(f"| {row['cell']} | {row['order']} | {row['rte']:.5g} | "
                      f"{row['mc']:.5g} ± {row['se_used']:.2g} | {row['effective_histories']:.0f} | {pull} | {row['status']} |")
-    lines += ["", "## Нормировка по всему пространству", "",
-              "Аналитические спектры: Q0=1/d, Q1=μs/d², Q≥2=μs²/(a d²), "
-              "где a=μa−iω/v, d=μa+μs−iω/v. Сумма=1/a. "
-              "Нормировка проверяет также частотную фазу и разделение порядков.", "",
-              f"Максимальный нормированный остаток МК: {report['global_check']['maximum_pull']:.3g} SE. "
-              f"Ошибка RTE при k=0: {report['global_check']['rte_zero_k_relative_error']:.3g} относительно. "
-              "Независимая χ-квадратура Q1 в регулярных точках отличается максимум на "
-              f"{max(abs(x['relative_difference']) for x in report['first_order_independent_quadrature']):.3g} относительно.", "",
-              "## Разрешение", "",
-              "| Расчёт | L рассеяния | J пространства | k_max [м⁻¹] | Δk панели | Время [с] |",
+    lines += ["", "## Normalisation over all space", "",
+              "Analytic spectra: Q0=1/d, Q1=μs/d², Q≥2=μs²/(a d²) "
+              "with a=μa−iω/v, d=μa+μs−iω/v. The sum is 1/a. "
+              "The normalisation also checks the phase in frequency and the separation of the orders.", "",
+              f"Largest normalised residual of the MC: {report['global_check']['maximum_pull']:.3g} SE. "
+              f"Relative error of the RTE at k=0: {report['global_check']['rte_zero_k_relative_error']:.3g}. "
+              "Largest relative difference of the independent χ quadrature of Q1 at regular points: "
+              f"{max(abs(x['relative_difference']) for x in report['first_order_independent_quadrature']):.3g}.", "",
+              "## Resolution", "",
+              "| Run | L of scattering | J in space | k_max [m⁻¹] | Δk of a panel | Time [s] |",
               "|---|---:|---:|---:|---:|---:|"]
     for label, row in report['rte_runs'].items():
         settings = row['settings']
         lines.append(f"| {label} | {settings['scattering_degree']} | {settings['spatial_degree']} | "
                      f"{settings['k_max_per_m']:g} | {settings['k_panel_per_m']:g} | {row['seconds']:.2f} |")
-    lines += ["", "## Как читать результат", "",
-              "- Полярная шапка включает баллистическую ось: Q0 конечен после усреднения. "
-              "На математической оси точечные ответы являются распределениями/сингулярностями.",
-              "- Вне оси Q0 строго ноль. Уменьшение ячейки проверяет переход к регулярной точке; "
-              "шапка, сжимающаяся к оси, регулярного точечного предела не имеет.",
-              "- `rte-cell-refinement.npz` и `point-centres.npz` разделяют усреднение по объёму "
-              "и ошибку решения при фиксированном разрешении.",
-              "- `mc-physical-hg.npz`, `mc-analog.npz` и `mc-roulette.npz` проверяют "
-              "альтернативные несмещённые оценки; их статистика может быть ограничена.",
-              "- Никакие заряды и временные бины не обрезаются и не перенормируются.",
-              "- Для Q0 конечной сферы отдельно проверяется вероятность первого входа "
-              "(без чувствительности, эффективность=1), единицы — безразмерные."]
-    lines += ["", "## Дополнительные оценки МК", "",
-              "Это проверки альтернативных оценок и предельных случаев. Их меньшая "
-              f"статистика не обязана обеспечивать основной допуск {100*report['target_relative_error']:g}%.", "",
-              "| Контроль | Максимальный модуль pull | Максимальная относительная SE |",
+    lines += ["", "## How to read the result", "",
+              "- The polar cap contains the ballistic axis: Q0 is finite after the average. "
+              "On the mathematical axis the answers at a point are distributions or singular.",
+              "- Away from the axis Q0 is exactly zero. A smaller cell tests the approach to a regular point; "
+              "a cap that shrinks to the axis has no regular limit at a point.",
+              "- `rte-cell-refinement.npz` and `point-centres.npz` separate the average over the volume "
+              "from the error of the solution at fixed resolution.",
+              "- `mc-physical-hg.npz`, `mc-analog.npz` and `mc-roulette.npz` check "
+              "other unbiased estimators; their statistics can be limited.",
+              "- Charges and time bins are neither cut nor normalised.",
+              "- For Q0 of a finite sphere the probability of the first entry is checked separately "
+              "(angular response and efficiency equal to 1); it has no unit."]
+    lines += ["", "## Other MC estimators", "",
+              "These rows check other estimators and limiting cases. Their smaller "
+              f"statistics need not reach the main tolerance of {100*report['target_relative_error']:g}%.", "",
+              "| Check | Largest absolute pull | Largest relative SE |",
               "|---|---:|---:|"]
     for name, check in report['control_checks'].items():
         lines.append(f"| {name} | {check['maximum_pull']:.3g} | "
                      f"{100*check['maximum_relative_standard_error']:.2f}% |")
     if 'time' in report:
         time = report['time']
-        lines += ["", "## Время", "",
-                  f"Ячейка `{time['cell']}`, период частотной сетки {time['period_ns']:.1f} нс. "
-                  "Сравниваются исходная гистограмма МК, её восстановление на той же "
-                  "конечной частотной сетке и RTE. Отличие первых двух измеряет "
-                  "эффект преобразования Фурье, не транспортной модели.",
-                  f"Гистограмма покрывает {100*time['window_fraction']:.4f}% измеренного "
-                  "МК-заряда. Контроль дополнительного укрупнения гистограммы: "
-                  f"{time['histogram_fourier_l1_change']:.3g} по нормированной L1. "
-                  f"Шаг частоты вдвое крупнее: {time['frequency_grid_l1_change']:.3g}; "
-                  f"изменение верхнего среза вдвое: {time['half_cutoff_l1_change']:.3g}. "
-                  f"L1 RTE против МК на одинаковой частотной сетке: {time['rte_filtered_mc_l1']:.3g}; "
-                  f"МК до/после частотного ограничения: {time['raw_filtered_mc_l1']:.3g}. "
-                  "Это самостоятельные диагностики Фурье; статус таблицы зарядов не означает "
-                  "доказанной точности неограниченного временного спектра."]
-    lines += ["", "Полные настройки, семена, численные данные и ошибки: `report.json`, "
-              "`comparison.csv` и сохранённые массивы NPZ. Графики: `charge.png`, "
-              "`geometry.png`, `convergence.png` и, если выбран временной контроль, `time.png`.", ""]
+        lines += ["", "## Time", "",
+                  f"Cell `{time['cell']}`, period of the frequency grid {time['period_ns']:.1f} ns. "
+                  "The run compares the MC histogram, its reconstruction on the same "
+                  "finite frequency grid and the RTE. The difference of the first two measures "
+                  "the effect of the Fourier transform.",
+                  f"The histogram covers {100*time['window_fraction']:.4f}% of the measured "
+                  "MC charge. Normalised L1 change with merged bins of the histogram: "
+                  f"{time['histogram_fourier_l1_change']:.3g}; "
+                  f"with twice the frequency step: {time['frequency_grid_l1_change']:.3g}; "
+                  f"with half the upper cut: {time['half_cutoff_l1_change']:.3g}. "
+                  f"L1 of the RTE against the MC on the same frequency grid: {time['rte_filtered_mc_l1']:.3g}; "
+                  f"of the MC before and after the frequency cut: {time['raw_filtered_mc_l1']:.3g}. "
+                  "These are separate diagnostics of the Fourier transform; the status of the charge table "
+                  "proves nothing about the accuracy of an unlimited time spectrum."]
+    lines += ["", "All settings, seeds, numbers and errors: `report.json`, "
+              "`comparison.csv` and the saved NPZ arrays. Figures: `charge.png`, "
+              "`geometry.png`, `convergence.png` and, with the check in time, `time.png`.", ""]
     return "\n".join(lines)
 
 

@@ -35,29 +35,14 @@ import argparse
 import numpy as np
 
 import lighthit as lh
-from lighthit.bgvd import BGVDModel, OMResponse, _identifiers
+from lighthit.bgvd import BGVDModel, _identifiers
 from lighthit.examples import synthetic
-
-#: Polynomial of the synthetic acceptance in :math:`x = -\eta`, ascending
-#: powers: :math:`0.45 + 0.45\eta + 0.10\eta^2` of ``synthetic.angular_acceptance``.
-ANGULAR_PARAMETERS = (0.45, -0.45, 0.10)
-
-
-def synthetic_response(medium: lh.SpectralMedium) -> OMResponse:
-    """The synthetic OM response, tabulated at the wavelengths of the water (step 2)."""
-    wavelength_nm = np.asarray(medium.wavelength_nm, float)
-    return OMResponse(angular_parameters=np.array(ANGULAR_PARAMETERS),
-                      efficiency_wavelength_nm=wavelength_nm,
-                      efficiency=synthetic.spectral_efficiency(wavelength_nm),
-                      transmission_wavelength_nm=wavelength_nm,
-                      transmission=np.ones(len(wavelength_nm)))
-
 
 def synthetic_gvd_model(geometry: str | Path) -> BGVDModel:
     """Synthetic water and OMs at the OM positions of a GVD geometry file (steps 1-3)."""
     table = np.genfromtxt(geometry, delimiter=",", names=True)
     medium = synthetic.synthetic_medium_model()
-    response = synthetic_response(medium)
+    response = synthetic.tabulated_response(medium)
     angular, spectral = response.functions()
     detector = lh.DetectorArray(
         positions_m=np.column_stack((table["mx_m"], table["my_m"], table["mz_m"])),

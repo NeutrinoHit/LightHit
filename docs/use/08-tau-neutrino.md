@@ -1,13 +1,12 @@
-# How do I include a polarised tau decay?
+# A tau and its decay
 
 ```python
-import os
 import lighthit as lh
 from lighthit_g4 import Config, Primary, Simulation
 
-detector = lh.Detector.open(threads=int(os.environ["NUMBA_NUM_THREADS"]))
-sim = Simulation(Config(tau_decayer="pythia"))
-vertex = (-200.0, -400.0, 350.0)
+detector = lh.Detector.open()
+sim = Simulation(Config(water_radius_m=300.0, water_height_m=800.0, tau_decayer="pythia"))
+vertex = (30.0, 0.0, 0.0)
 tau = Primary(15, 20.0, vertex, polarization=-1.0)
 pion = Primary(211, 3.0, vertex, (0.3, 0.5, 0.8))
 proton = Primary(2212, 0.5, vertex, (-0.4, 0.2, 0.9))
@@ -18,8 +17,7 @@ print([part["kind"] for part in response.metadata["event_components"]])
 print(response.charge_pe.sum())
 ```
 
-Start a fresh Python process with the Pythia extra from {doc}`the installation guide <01-install>`.
-As in {doc}`the neutrino examples <07-neutrinos>`, an external generator or a hand-set list supplies
+Start a fresh Python process. As in {doc}`the neutrino examples <07-neutrinos>`, an external generator or a hand-set list supplies
 the products of the charged-current interaction. Here the first primary
 is a 20 GeV negative tau, followed by a positive pion and a proton.
 The first primary has particle ID `1` in this event, so `daughters(1)`

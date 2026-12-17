@@ -1,14 +1,12 @@
-# How do I simulate a neutrino interaction?
+# A neutrino interaction
 
 ```python
-import os
-import numpy as np
 import lighthit as lh
 from lighthit_g4 import Config, Primary, Simulation
 
 ENERGY_GEV = 100.0
-VERTEX = (-200.0, -400.0, 350.0)
-sim = Simulation(Config(center_m=VERTEX, tau_decayer="pythia"))
+VERTEX = (30.0, 0.0, 0.0)
+sim = Simulation(Config(water_radius_m=300.0, water_height_m=800.0, tau_decayer="pythia"))
 
 import pythia8mc
 
@@ -36,11 +34,13 @@ outgoing = charged_current(12)
 print([(p.pdgid, round(p.energy_GeV, 1)) for p in outgoing])
 event = sim.run(outgoing, seed=1, particles="all")
 
-detector = lh.Detector.open(threads=int(os.environ["NUMBA_NUM_THREADS"]))
+detector = lh.Detector.open()
 response = detector.response(event)
 print([part["kind"] for part in response.metadata["event_components"]])
 print(response.charge_pe.sum())
 ```
+
+The electron neutrino of this example gives @NUE@.
 
 `lighthit-g4` carries particles through water and starts from the products
 of the interaction. Here Pythia 8 makes them: the neutrino of 100 GeV

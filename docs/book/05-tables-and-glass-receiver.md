@@ -4,16 +4,15 @@ Light scattered once or more is computed from tables. A table holds the
 response of an OM to a directed source as a function of the distance between
 them; every pair of source cell and OM in an event reads it by interpolation and
 by rotations. The OM counts a photon at its first entry into the glass sphere
-(chapter 4). The code is {py:mod}`lighthit.directional` (the table),
+(chapter 2). The code is {py:mod}`lighthit.directional` (the table),
 {py:mod}`lighthit.cache` (its grid and the OM acceptance),
 {py:mod}`lighthit.receiver_first` (the first entry of one pencil),
 {py:mod}`lighthit.receiver_vertex` (the glass as a boundary of the free-space
 solution), {py:mod}`lighthit.receiver_bank` (building) and
 {py:mod}`lighthit.transport` (the kernel that serves the tables). The notebooks
 [Directional tables](../../notebooks/directional_tables.ipynb),
-[Glass entry](../../notebooks/glass_entry.ipynb),
-[Transport kernel](../../notebooks/transport_kernel.ipynb) and
-[Table builders](../../notebooks/table_builders.ipynb) run each step in the
+[Glass entry](../../notebooks/glass_entry.ipynb) and
+[Transport kernel](../../notebooks/transport_kernel.ipynb) run each step in the
 synthetic medium.
 
 ## What a table holds
@@ -44,7 +43,7 @@ medium, and it depends on one geometric variable, the distance $r$. The
 directions of the source, of the OM axis and of the line between them enter
 through exact rotations. The table is made once per medium, wavelength band and
 glass radius, for the two scattered orders separately (order 1 and order
-$\ge 2$, chapter 6).
+$\ge 2$, chapter 4).
 
 Three facts keep it small. The OM index $\lambda$ stops at $L_A$, the
 bandwidth of the acceptance ({py:func}`~lighthit.directional.acceptance_bandwidth`:
@@ -53,7 +52,7 @@ the table is stored. The coupling vanishes unless $\ell+\lambda+J$ is even.
 
 ## How a table is built
 
-The angular system of chapter 6 gives, for every wave number $k$, the rows
+The angular system of chapter 4 gives, for every wave number $k$, the rows
 $G^{(\nu)}_{\lambda\ell}(k)$ between the OM harmonic $\lambda$ and the source
 harmonic $\ell$. {py:meth}`~lighthit.directional.DirectionalCache.build` brings
 them back to space:
@@ -74,7 +73,7 @@ computed for each $\omega$. The integral over $k$ runs on the quadrature of
 {py:class}`~lighthit.green.SolverSettings`.
 
 At $\lambda=0$ the table is the response of an isotropic OM, which is the
-Green function of chapter 6. `test_the_table_at_its_radii_is_the_green_function`
+Green function of chapter 4. `test_the_table_at_its_radii_is_the_green_function`
 builds a table with $L_A=0$ and compares its sum over $\ell$ with
 {py:class}`~lighthit.green.PointGreenSolver` for an isotropic flash and for a
 directed photon: they agree within $10^{-11}$ relative. For a medium without
@@ -189,7 +188,7 @@ pencil. Looking along the pencil collects the early, forward light.
 ## The glass as a boundary of the table
 
 A pencil gives order 1 for one source. A table needs both scattered orders for
-every source degree, so the glass enters the free-space solution of chapter 6 as
+every source degree, so the glass enters the free-space solution of chapter 4 as
 a boundary ({py:mod}`lighthit.receiver_vertex`). Let $\psi^\dagger$ be the
 importance, the light that an OM counts from a photon at a given phase-space
 point. Outside the glass it satisfies the free-space adjoint equation.

@@ -47,7 +47,7 @@ p(\cos\theta) = \frac{1}{4\pi}\,
 $$
 
 The function is {py:func}`~lighthit.single.hg_phase`. Its Legendre
-coefficients are $g^\ell$, and the angular solvers of chapter 6 use them.
+coefficients are $g^\ell$, and the angular solvers of chapter 4 use them.
 The anisotropy $g$ ($-1 < g < 1$) is an input of the model. It is one number
 for all wavelengths: the phase function does not depend on $\lambda$.
 
@@ -59,7 +59,7 @@ formula in the book.
 
 The phase index $n(\lambda)$ fixes the Cherenkov angle,
 $\cos\theta_c = 1/(\beta n)$, the threshold $\beta n > 1$ and the yield of a
-step (chapter 5). The group index
+step (chapter 3). The group index
 
 $$
 n_g = n - \lambda\,\frac{dn}{d\lambda}
@@ -142,7 +142,7 @@ kernel setting `KernelConfig.wavelength_nodes` = 32 sets it for the routes, on
 the wavelength range of the medium or on `KernelConfig.wavelength_range_nm`
 when that is given.
 
-The scattered orders (chapters 9 and 10) integrate
+The scattered orders (chapters 7 and 8) integrate
 $e^{-\mu_t(\lambda) r}$ over the detected spectrum. A narrow window of low
 absorption can fall between the nodes of a coarse rule. The test
 `test_default_quadrature_keeps_attenuated_spectrum_within_one_percent` builds
@@ -178,7 +178,7 @@ evaluates them
 On construction it calls $a$ at 17 cosines in $[-1, 1]$ and $\varepsilon$ at
 350, 450 and 550 nm, and refuses a response that returns a negative or
 non-finite value. An attribute `wavelength_knots_nm` on $\varepsilon$ gives
-the breakpoints of its table to the spectral integrals; chapter 8 cuts its
+the breakpoints of its table to the spectral integrals; chapter 6 cuts its
 wavelength integral there.
 
 The synthetic OM of {py:mod}`lighthit.examples.synthetic` has
@@ -202,7 +202,7 @@ The routes of the model need the response as a series in Legendre
 polynomials of $\cos\eta$. The kernel expands $a$ on a probe of degree
 $\max(2L, 64)$ for the scattering degree $L$ and refuses an acceptance that
 needs a degree above $L$
-({py:class}`~lighthit.transport.TransportKernel`, chapter 6).
+({py:class}`~lighthit.transport.TransportKernel`, chapter 4).
 
 ## The glass sphere
 
@@ -229,7 +229,7 @@ arrays of rays. `test_entry_distance_of_rays_at_every_impact_parameter` sends
 rays along $z$ from 3 m at 31 impact parameters $b$ between 0 and 0.3 m
 against $R = 0.216$ m: those with $b \le R$ enter at $d - \sqrt{R^2 - b^2}$
 to a relative $10^{-14}$ and the others return $\infty$. The tables of
-chapter 7 and the direct light of chapter 8 use the first entry.
+chapter 5 and the direct light of chapter 6 use the first entry.
 
 The radius $R$ is geometry. The effective area, the acceptance and the
 efficiency are response. The synthetic OM takes $A = \pi R^2$; the two inputs

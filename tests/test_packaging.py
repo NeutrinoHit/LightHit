@@ -134,7 +134,7 @@ def test_the_release_metadata_is_present_and_consistent():
     assert licence.startswith("BSD 3-Clause License")
     assert "Dmitry Naumov" in licence
 
-    checklist = (ROOT / "README.md").read_text()
+    checklist = (ROOT / "docs" / "README.md").read_text()
     assert "LH_VERSION" in checklist
 
 # ---------------------------------------------------------------- end to end

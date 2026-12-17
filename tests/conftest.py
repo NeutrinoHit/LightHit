@@ -11,6 +11,9 @@ def pytest_addoption(parser):
         "--notebooks", action="store_true", default=False,
         help="run the notebooks in notebooks/ (needs LIGHTHIT_DATA)")
     parser.addoption(
+        "--book", action="store_true", default=False,
+        help="run the examples of the chapters in docs/use (needs lighthit-g4 and the tables)")
+    parser.addoption(
         "--bundle-e2e", action="store_true", default=False,
         help="build and read a synthetic receiver bundle and laser table")
 
