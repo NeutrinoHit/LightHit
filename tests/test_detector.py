@@ -1,5 +1,6 @@
 """The single entry ``lighthit.Detector``: bundle lookup, source split, flash and event."""
 
+import json
 import os
 from pathlib import Path
 
@@ -35,7 +36,9 @@ def test_flash_goes_through_the_laser_table():
     if not laser:
         pytest.skip("set LIGHTHIT_LASER_DATA to a laser table")
     detector = Detector.open(_bundle(), laser=laser)
-    flash = lh.IsotropicFlash.monochromatic([-62., -385., 361.], 1e15, 532.)
+    wavelength_nm = json.loads((Path(laser) / "build.json").read_text())["wavelength_nm"]
+    centre_m = detector.model.detector.positions_m.mean(axis=0)
+    flash = lh.IsotropicFlash.monochromatic(centre_m + [20., 0., 0.], 1e8, wavelength_nm)
     response = detector.response(flash)
     direct = detector.transport().laser_kernel.transport(flash)
     np.testing.assert_allclose(response.charge_pe, direct.charge_pe)

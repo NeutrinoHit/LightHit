@@ -10,9 +10,11 @@ lighthit-selftest
 ```
 
 The last line is a check. It transports a small flash to two optical modules
-(OMs) and prints their charges. The first calculation of every kind takes
-longer, because Numba then compiles its routines; the compiled code stays on
-disk.
+(OMs) and prints `self-test passed`.
+
+The first calculation of every kind takes longer, because Numba then compiles
+its routines: on a MacBook Pro M4 Pro the first run of the next chapter took
+1.5 min and the second 4 s. The compiled code stays on disk.
 
 | Name | What it brings |
 |---|---|

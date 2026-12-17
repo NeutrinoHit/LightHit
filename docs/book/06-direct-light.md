@@ -238,10 +238,10 @@ string by string: 4.60 pe in all.
 ```
 
 On one thread of an Apple M4 Pro, `scripts/direct_ring_timing.py 100` computes
-the 100,662 steps of a Geant4 electron of 100 GeV at the 288 OMs of a cluster
-in synthetic water in 3.10 s with the spread of the step directions (10.5
-million pairs) and in 0.20 s without it; the spread raises the direct light of
-the cluster from 43.52 to 44.74 pe.
+the 100,662 steps of a Geant4 electron of 100 GeV at the 288 OMs of the array
+in 3.53 s with the spread of the step directions (10.2 million pairs) and in
+0.17 s without it. The spread changes the direct light of the array from 54.18
+to 54.15 pe.
 
 ## Showers on nodes
 

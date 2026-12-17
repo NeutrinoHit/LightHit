@@ -62,7 +62,5 @@ export OPENBLAS_NUM_THREADS=1
 ```
 
 Set the second variable on Linux in any case. The matrix library of NumPy has
-threads of its own there, and both sets of threads would wait for each other: a
-muon of 1 TeV took @OPENBLAS_WITHOUT@ without it and @OPENBLAS_WITH@ with it
-on a server with 32 threads. The result does not depend on the number of
-threads.
+threads of its own there, and without it both sets of threads wait for each
+other. The charges do not depend on the number of threads.

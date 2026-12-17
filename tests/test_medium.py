@@ -76,7 +76,10 @@ def _bundle_model():
     if path is None or not path.is_file():
         pytest.skip("set LIGHTHIT_DATA to the data bundle")
     from lighthit.bgvd import load_model
-    return load_model(path)
+    model = load_model(path)
+    if model.dataset == "synthetic":
+        pytest.skip("LIGHTHIT_DATA holds the synthetic model")
+    return model
 
 
 def test_group_index_of_the_baikal_model_is_n_minus_lambda_dn_dlambda():
