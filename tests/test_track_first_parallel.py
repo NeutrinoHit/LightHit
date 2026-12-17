@@ -30,7 +30,7 @@ m=dict(optics_grid_hash='contract',radii_m=a.radii,rows=[dict(rho_m=r,file=name,
 
 def state(tmp_path,workers=2):
     out=tmp_path/'atlas';out.mkdir()
-    args=SimpleNamespace(output=out,radius_workers=workers,workers=1,model=None,first_entry_tables=None,
+    args=SimpleNamespace(output=out,radius_workers=workers,workers=1,model=None,first_entry_tables=None, settings=None,
         beta=1.,cells=96,time_step=.1,max_time_ns=900.,check_rows=True,row_storage='compressed')
     manifest=dict(rows=[],row_checks={});records={};path=out/'manifest.json'
     return args,manifest,records,path
