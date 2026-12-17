@@ -234,3 +234,18 @@ def test_sum_refuses_an_om_above_threshold_that_is_not_detailed():
                    np.zeros((1, 1), complex), np.array([False]))]
     with pytest.raises(RuntimeError, match="lacks the detailed charge"):
         _sum_responses(parts, _EventReadout(None, np.arange(4.), 1.0, np.zeros(1)))
+
+
+def test_flash_settings_of_new_and_earlier_bundles(tmp_path):
+    """The bundle builder writes no ``scattered_receiver``; earlier bundles name the glass."""
+    from lighthit.event import flash_receiver_settings
+    path = tmp_path / "shower-data.json"
+    glass = dict(scattering_degree=4, receiver_vertex=dict(angular_pairs=8))
+    expected = dict(glass, source_degree=0)
+    for named in ({}, dict(scattered_receiver="first-entry")):
+        path.write_text(json.dumps(dict(kernel_settings=dict(glass, **named))))
+        assert flash_receiver_settings(path) == expected
+    for refused in (dict(glass, scattered_receiver="centre"), dict(scattering_degree=4), {}):
+        path.write_text(json.dumps(dict(kernel_settings=refused)))
+        with pytest.raises(ValueError, match="no first-entry receiver"):
+            flash_receiver_settings(path)

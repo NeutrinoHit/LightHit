@@ -879,7 +879,7 @@ def flash_receiver_settings(manifest: str | Path) -> dict:
     Example
     -------
     >>> from tempfile import TemporaryDirectory
-    >>> manifest = dict(kernel_settings=dict(scattered_receiver="first-entry", scattering_degree=4,
+    >>> manifest = dict(kernel_settings=dict(scattering_degree=4,
     ...                                      receiver_vertex=dict(angular_pairs=8)))
     >>> with TemporaryDirectory() as directory:
     ...     path = Path(directory) / "shower-data.json"
@@ -888,7 +888,8 @@ def flash_receiver_settings(manifest: str | Path) -> dict:
     {'scattering_degree': 4, 'source_degree': 0, 'receiver_vertex': {'angular_pairs': 8}}
     """
     settings = json.loads(Path(manifest).read_text(encoding="utf-8")).get("kernel_settings") or {}
-    if settings.get("scattered_receiver") != "first-entry":
+    # bundles built before the field was dropped name their receiver; the glass is the only one left
+    if settings.get("scattered_receiver", "first-entry") != "first-entry" or "receiver_vertex" not in settings:
         raise ValueError(f"{manifest} declares no first-entry receiver")
     return dict(scattering_degree=int(settings["scattering_degree"]), source_degree=0,
                 receiver_vertex=dict(settings["receiver_vertex"]))

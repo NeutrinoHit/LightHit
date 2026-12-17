@@ -171,7 +171,7 @@ def test_glass_flash_publishes_matching_directional_table(tmp_path, build, optic
     vertex = replace(vertex, angular_pairs=12, return_angle_nodes=64, return_path_nodes=256)
     settings_path = tmp_path / "shower-data.json"
     settings_path.write_text(json.dumps(dict(kernel_settings=dict(
-        scattered_receiver="first-entry", scattering_degree=4, receiver_vertex=asdict(vertex),
+        scattering_degree=4, receiver_vertex=asdict(vertex),
     ))))
     output = tmp_path / "flash"
     build("build_glass_laser.py", "--model", model_path, "--settings", settings_path,

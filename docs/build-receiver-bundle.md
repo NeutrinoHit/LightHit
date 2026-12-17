@@ -29,7 +29,7 @@ with limited RAM. Temporary Bessel files are written on the output volume,
 under `.prepare/tmp`; allow disk space for both products and checkpoints.
 The previously measured event times are not build-time estimates.
 
-### Water clearer than that of Baikal
+## Water clearer than that of Baikal
 
 The impact radii of the muon rows suit the water of Lake Baikal, where a
 track beyond about 80 m gives little light. In clearer water that light
