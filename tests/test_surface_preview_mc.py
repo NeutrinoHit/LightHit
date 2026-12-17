@@ -23,3 +23,16 @@ def test_first_entry_kills_prefix_before_second_collision():
         np.array([mu]),np.array([mu*albedo]),np.ones(1),np.ones(1),isotropic_tail,(),fixed_prefix=1)
     expected=albedo*(-np.expm1(-mu*(distance-R)))
     assert abs(mean[0]-expected)<5*se[0]
+
+
+def test_preview_cell_crossing_glass_counts_interior_samples_as_zero():
+    """Only the outer half of this axial cell can emit into water."""
+    # The centre is behind the emitter. A forward flight cannot cross
+    # the sphere. Unit extinction and half scattering give albedo 0.5.
+    radius = 0.2  # Use the synthetic glass radius in metres.
+    mean, error = positive_multiple_cell(
+        10000, 37, (0., 0.), (-2 * radius, 0.), radius, 0.,
+        np.ones(1), np.array([0.5]), np.ones(1), np.ones(1), isotropic_tail, (), fixed_prefix=1)
+    # A fixed seed makes the sample reproducible. Ten thousand draws give
+    # about one percent relative precision. Allow five standard errors.
+    assert abs(mean[0] - 0.5 * 0.5) < 5 * error[0]

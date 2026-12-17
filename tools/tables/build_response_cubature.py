@@ -1035,6 +1035,7 @@ def parse_arguments() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output', type=Path, required=True, help='directory of the snapshots, rules and report')
     parser.add_argument('--model', type=Path, required=True, help='serialized model with the actual glass geometry')
+    parser.add_argument('--settings', type=Path, help='shower manifest with the bank settings')
     parser.add_argument('--first-entry-tables', type=Path, required=True,
                         help='prepared geometry for first glass entry')
     args = parser.parse_args()
@@ -1074,7 +1075,7 @@ def main() -> None:
     """Fit and check the wavelength rules (steps 0 to 6 of the module docstring)."""
     args = parse_arguments()
     # 0. kernel, reference rule, optical contract, compilation
-    kernel = optical_kernel(args.model, args.first_entry_tables)
+    kernel = optical_kernel(args.model, args.first_entry_tables, args.settings)
     reference = primary_spectral_quadrature(kernel.medium, kernel.detector, order=SPECTRAL_ORDER)
     optical_contract, fingerprint = track_first_optical_contract(kernel)
     kernel.wavelength = reference

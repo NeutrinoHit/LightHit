@@ -10,6 +10,9 @@ def pytest_addoption(parser):
     parser.addoption(
         "--notebooks", action="store_true", default=False,
         help="run the notebooks in notebooks/ (needs LIGHTHIT_DATA)")
+    parser.addoption(
+        "--bundle-e2e", action="store_true", default=False,
+        help="build and read a synthetic receiver bundle and laser table")
 
 
 @pytest.fixture

@@ -19,6 +19,7 @@ def main(argv=None):
     p.add_argument('--cuts',nargs='+',choices=['wide','root','edge','back'],default=['root','edge'])
     p.add_argument('--waveform',action='store_true',help='also validate the time-bin L1 error on the same physical segments')
     p.add_argument('--resume',action='store_true',help='reuse a complete rule with matching validation inputs')
+    p.add_argument('--settings', type=Path, help='shower manifest with the bank settings')
     args=p.parse_args(argv)
     if args.output.exists() and not args.resume:p.error('output already exists; choose a new path')
     sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'tools/tables'))
@@ -29,7 +30,7 @@ def main(argv=None):
     from lighthit.muon.optics_contract import track_first_optical_contract
     from lighthit.muon.first_charge_only import first_scattering_charge_only
     from lighthit.muon.muon_integral import order1_integrals
-    model=ResponseCubature.load(args.rule);kernel=optical_kernel(args.model,args.first_entry_tables)
+    model=ResponseCubature.load(args.rule);kernel=optical_kernel(args.model, args.first_entry_tables, args.settings)
     if args.output.exists():
         existing=ResponseCubature.load(args.output);existing.validate_optics(kernel)
         report=json.loads(args.output.with_suffix('.json').read_text())

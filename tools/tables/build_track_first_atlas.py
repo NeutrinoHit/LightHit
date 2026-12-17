@@ -137,7 +137,7 @@ import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from copy import copy
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from time import perf_counter, process_time
 from typing import Callable
@@ -291,7 +291,8 @@ ROW_CHECK = RowCheckSettings()
 # Step 1: optics and grid
 # ---------------------------------------------------------------------------
 
-def optical_kernel(model_path: str | Path | None, first_entry_tables: str | Path | None) -> "lh.TransportKernel":
+def optical_kernel(model_path: str | Path | None, first_entry_tables: str | Path | None,
+                   settings: Path | None = None) -> "lh.TransportKernel":
     """One-OM kernel of the model optics, scattered light counted at the first glass entry.
 
     Parameters
@@ -300,6 +301,8 @@ def optical_kernel(model_path: str | Path | None, first_entry_tables: str | Path
         Serialized model: water, OM response and the glass radius.
     first_entry_tables : path
         Directory of the first-entry geometry and spectral tables.
+    settings : path, optional
+        Shower manifest with the wavelength grid and glass settings of the directional bank.
 
     Returns
     -------
@@ -330,6 +333,11 @@ def optical_kernel(model_path: str | Path | None, first_entry_tables: str | Path
         k_max_per_m=NUMERICS.k_max_per_m,
         receiver_vertex=ReceiverVertexConfig(angular_pairs=NUMERICS.angular_pairs,
                                              radial_nodes=NUMERICS.radial_nodes))
+    if settings is not None:
+        from lighthit.receiver_data import manifest_settings
+        bank = manifest_settings(json.loads(settings.read_text()), settings)
+        config = replace(config, wavelength_nodes=bank['wavelength_nodes'],
+                         scattering_degree=bank['scattering_degree'], receiver_vertex=bank['receiver_vertex'])
     kernel = lh.load_model(model_path).kernel(config)
     # Fails here, before any integration, if the receiver is not a common glass sphere.
     kernel.receiver_contract()
@@ -995,6 +1003,8 @@ def radius_command(args: argparse.Namespace, *, script: Path, radii: np.ndarray,
         '--workers', str(args.workers),
         '--row-storage', args.row_storage]
     command.extend(['--model', str(args.model), '--first-entry-tables', str(args.first_entry_tables)])
+    if args.settings is not None:
+        command.extend(['--settings', str(args.settings)])
     if args.check_rows:
         command.append('--check-rows')
     return command
@@ -1166,6 +1176,7 @@ def _argument_parser() -> argparse.ArgumentParser:
     parser.add_argument('--output', type=Path, required=True, help='directory of the atlas')
     parser.add_argument('--model', type=Path, required=True,
                         help='serialized optics and actual glass radius; positions are not used')
+    parser.add_argument('--settings', type=Path, help='shower manifest with the bank settings')
     parser.add_argument('--first-entry-tables', type=Path, required=True,
                         help='geometry CDF for first glass entry')
     parser.add_argument('--workers', type=int, default=1,
@@ -1238,7 +1249,7 @@ def _optical_inputs(parser: argparse.ArgumentParser, args: argparse.Namespace) -
     if any(not np.any(radii == radius) for radius in selected):
         parser.error('build radii must occur in full radius axis')
     try:
-        kernel = optical_kernel(args.model, args.first_entry_tables)
+        kernel = optical_kernel(args.model, args.first_entry_tables, args.settings)
     except ValueError as error:
         parser.error(str(error))
     if not 0 < args.beta <= 1 or np.any(args.beta * kernel.medium.phase_index <= 1):

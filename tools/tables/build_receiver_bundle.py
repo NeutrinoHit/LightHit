@@ -109,8 +109,8 @@ import lighthit.muon
 import lighthit.receiver_prompt
 import lighthit.shower
 from _atomic import report_line
-from build_track_first_atlas import GRID as TRACK_GRID
-from lighthit import load_model
+from build_track_first_atlas import GRID as TRACK_GRID, NUMERICS as TRACK_NUMERICS
+from lighthit import KernelConfig, load_model
 from lighthit.band_fold import BandFold
 from lighthit.bgvd import BGVDModel
 from lighthit.receiver import SphereSurface
@@ -205,6 +205,13 @@ Q1_TIME_NODES = 65
 BANK_BANDS = 32
 BANK_DEGREE = 32
 POINT_BANK_DEGREE = 128
+
+# Empty tuples retain the numerical defaults of the individual builders.
+FIRST_ENTRY_OPTIONS = ()
+BANK_OPTIONS = ()
+GE2_ATLAS_OPTIONS = ()
+FIRST_BETA_OPTIONS = ()
+GE2_BETA_OPTIONS = ()
 
 #: Monte Carlo proposal of the preview: photons, seed, bins in rho and z,
 #: and extent, m. Any fixed seed serves; it makes the build reproducible. The
@@ -703,11 +710,25 @@ class _Recipe:
         """A command line of this interpreter: the script and its arguments as strings."""
         return [sys.executable, str(script), *map(str, args)]
 
+    @property
+    def wavelength_options(self) -> tuple:
+        """Use the same wavelength quadrature for the banks, first entry and preview."""
+        return () if BANK_BANDS == KernelConfig.wavelength_nodes else ('--wavelength-nodes', BANK_BANDS)
+
+    @property
+    def optical_options(self) -> tuple:
+        """Read the actual glass settings when the bank differs from the track defaults."""
+        if BANK_OPTIONS or RADIAL_NODES != TRACK_NUMERICS.radial_nodes or self.wavelength_options:
+            return ('--settings', self.tables / 'shower-data.pending.json')
+        return ()
+
     def receiver(self, kind: str, output: Path, *args: object) -> list:
         """A ``receiver_surface.py`` command of the given kind on the model of the bundle."""
+        options = BANK_OPTIONS if kind == 'bank' else FIRST_ENTRY_OPTIONS
         return self.command(self.experiments / 'receiver_surface.py', kind, '--model', self.model_out,
                             '--output', output, '--jobs', self.jobs, '--path-nodes', PATH_NODES,
-                            '--radial-nodes', RADIAL_NODES, *args, '--force', '--discard-blocks')
+                            '--radial-nodes', RADIAL_NODES, *self.wavelength_options, *options, *args,
+                            '--force', '--discard-blocks')
 
     def track(self, output: Path, beta: float, rho_m: list[float], *args: object, cells: int,
               row_storage: str = 'compressed') -> list:
@@ -716,7 +737,7 @@ class _Recipe:
             self.scripts / 'build_track_first_atlas.py', '--model', self.model_out,
             '--first-entry-tables', self.first, '--output', output, '--workers', 1,
             '--radius-workers', self.jobs, '--beta', beta, '--cells', cells,
-            '--row-storage', row_storage, '--radii', *rho_m, '--check-rows', *args)
+            '--row-storage', row_storage, '--radii', *rho_m, '--check-rows', *self.optical_options, *args)
 
     def route(self, bank: Path, output: Path, *args: object) -> list:
         """A ``prepare_receiver_route.py`` command packing a directional bank."""
@@ -788,7 +809,8 @@ def _write_radial_grids(recipe: _Recipe) -> None:
 
 def _write_fold_template(recipe: _Recipe) -> None:
     """Write ``fold-template.json``: the reduced wavelength fold of the model."""
-    fold = BandFold.of(recipe.model.kernel(), bands=FOLD_BANDS)
+    config = KernelConfig(wavelength_nodes=BANK_BANDS, source_degree=BANK_DEGREE)
+    fold = BandFold.of(recipe.model.kernel(config), bands=FOLD_BANDS)
     atomic_json(recipe.work / 'fold-template.json', dict(band_fold=fold.metadata()))
 
 
@@ -828,9 +850,10 @@ def _first_entry_stages(recipe: _Recipe) -> list[Stage]:
 def _transport_stages(recipe: _Recipe) -> list[Stage]:
     """Directional banks and their packs: the route bank and the stationary point reference (step 3)."""
     work, tables = recipe.work, recipe.tables
+    degree = () if BANK_DEGREE == KernelConfig.source_degree else ('--source-degree', BANK_DEGREE)
     bank, point_bank, point_route = work / 'bank', work / 'point-bank', recipe.point_route
     return [
-        Stage('rte-bank', (bank,), [recipe.receiver('bank', bank)],
+        Stage('rte-bank', (bank,), [recipe.receiver('bank', bank, *degree)],
               validate=lambda: _finish_bank(bank, BANK_DEGREE),
               recover=lambda: _recover_bank(bank, BANK_DEGREE)),
         Stage('fast-packs',
@@ -855,7 +878,7 @@ def _preview_stages(recipe: _Recipe) -> list[Stage]:
             recipe.command(scripts / 'build_positive_fluence.py', '--model', recipe.model_out,
                            '--output', muon / 'preview-proposal.npz', '--count', PREVIEW_COUNT,
                            '--seed', PREVIEW_SEED, '--rho-bins', PREVIEW_RHO_BINS, '--z-bins', PREVIEW_Z_BINS,
-                           '--extent-m', PREVIEW_EXTENT_M, '--resume')]),
+                           '--extent-m', PREVIEW_EXTENT_M, *recipe.wavelength_options, '--resume')]),
         Stage('surface-preview', (muon / 'surface-preview',), [
             recipe.command(scripts / 'build_surface_preview.py', '--model', recipe.model_out,
                            '--pack', recipe.point_route / 'ge2-pack', '--cache', recipe.point_route / 'rte-cache',
@@ -874,26 +897,27 @@ def _primary_stages(recipe: _Recipe) -> list[Stage]:
         Stage('primary-ge2', (muon / 'ge2-atlas',), [
             recipe.command(scripts / 'build_track_ge2_atlas.py', '--model', model_out,
                            '--pack', tables / 'ge2-pack', '--cache', tables / 'rte-cache',
-                           '--output', muon / 'ge2-atlas', '--workers', recipe.jobs)]),
+                           '--output', muon / 'ge2-atlas', '--workers', recipe.jobs, *GE2_ATLAS_OPTIONS)]),
         Stage('charge-cubature', (work / 'cubature',), [
             recipe.command(scripts / 'build_response_cubature.py', '--model', model_out,
-                           '--first-entry-tables', first, '--output', work / 'cubature')]),
+                           '--first-entry-tables', first, '--output', work / 'cubature', *recipe.optical_options)]),
         Stage('glass-cubature', (muon / 'surface-rule.npz', muon / 'surface-rule.json'), [
             recipe.command(experiments / 'validate_receiver_cubature.py', '--model', model_out,
                            '--first-entry-tables', first, '--rule', work / 'cubature' / CUBATURE_RULE,
                            '--output', muon / 'surface-rule.npz', '--waveform',
                            '--radii', *CUBATURE_CHECK_RADII_M, '--betas', *CUBATURE_CHECK_BETAS,
-                           '--cuts', *CUBATURE_CHECK_CUTS, '--resume')]),
+                           '--cuts', *CUBATURE_CHECK_CUTS, '--resume',
+                           *recipe.optical_options)]),
         Stage('first-beta', (muon / 'first-beta',), [
             recipe.command(scripts / 'build_first_beta_charge.py', '--model', model_out,
                            '--first-entry-tables', first, '--base', muon / 'q1-atlas',
                            '--cubature', muon / 'surface-rule.npz', '--output', muon / 'first-beta',
-                           '--workers', recipe.jobs)],
+                           '--workers', recipe.jobs, *recipe.optical_options, *FIRST_BETA_OPTIONS)],
               validate=lambda: _check_beta(muon / 'first-beta/first-beta-charge.npz')),
         Stage('ge2-beta', (muon / 'ge2-beta',), [
             recipe.command(scripts / 'build_ge2_beta_charge.py', '--model', model_out,
                            '--base', muon / 'ge2-atlas', '--pack', tables / 'ge2-pack',
-                           '--cache', tables / 'rte-cache', '--output', muon / 'ge2-beta')],
+                           '--cache', tables / 'rte-cache', '--output', muon / 'ge2-beta', *GE2_BETA_OPTIONS)],
               validate=lambda: _check_beta(muon / 'ge2-beta/beta-charge.npz')),
     ]
 
@@ -966,7 +990,7 @@ def _time_stages(recipe: _Recipe) -> list[Stage]:
         Stage('time-validation', (report,), [
             recipe.command(recipe.experiments / 'validate_receiver_time_beta.py', '--model', recipe.model_out,
                            '--first-entry-tables', recipe.first, '--base', base, '--anchor', anchor,
-                           '--output', report, '--align-glass-front', '--radii', *check_radii)]),
+                           '--output', report, '--align-glass-front', '--radii', *check_radii, *recipe.optical_options)]),
         Stage('time-manifest', (muon / 'first-time-beta.json',),
               action=lambda: _time_manifest(root=muon, base=base, anchor=anchor, report=report)),
     ]

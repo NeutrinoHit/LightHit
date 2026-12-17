@@ -212,10 +212,10 @@ def positive_multiple_cell(
         ``mean`` and ``standard_error``, (10,) arrays, in the unit of
         :math:`w_b` times that of :math:`T`.
 
-    Raises
-    ------
-    ValueError
-        A sampled emission point at or inside the glass, :math:`r \le R`.
+    Notes
+    -----
+    A cell can straddle the glass. Emission at or inside the sphere has
+    no first entry from water and contributes zero to the cell average.
 
     Example
     -------
@@ -241,9 +241,7 @@ def positive_multiple_cell(
         # 1. centre of the sphere, uniform over the cell in rho^2 and z
         rho, z = sample_point_in_cell(rho_bounds, z_bounds)
         radius = math.hypot(rho, z)
-        if radius <= R:
-            raise ValueError('source cell intersects the glass interior')
-        if radius > radial_high:
+        if radius <= R or radius > radial_high:
             continue
 
         # 2. number n of collisions and its probability P(n)

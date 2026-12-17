@@ -11,12 +11,13 @@ def main():
     p.add_argument('--radii',nargs='+',type=float,default=[30.])
     p.add_argument('--betas',nargs='+',type=float,default=[.9995,.9999])
     p.add_argument('--align-glass-front',action='store_true')
+    p.add_argument('--settings', type=Path, help='shower manifest with the bank settings')
     args=p.parse_args()
     sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'tools/tables'))
     from build_track_first_atlas import optical_kernel,row_query
     from lighthit.muon.track_first_atlas import TrackFirstAtlasStore
     from lighthit.muon.track_first_primitive import build_track_first_rows
-    kernel=optical_kernel(args.model,args.first_entry_tables);base=TrackFirstAtlasStore(args.base)
+    kernel=optical_kernel(args.model, args.first_entry_tables, args.settings);base=TrackFirstAtlasStore(args.base)
     manifest=json.loads((args.anchor/'manifest.json').read_text());anchor_beta=manifest['physics']['beta']
     complete_anchor=TrackFirstAtlasStore(args.anchor) if manifest['status']=='complete' else None
     looks=np.array([[.23,.61,np.sqrt(1-.23**2-.61**2)],[.8,0.,.6],[0.,0.,-1.]])

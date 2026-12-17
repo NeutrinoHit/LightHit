@@ -399,7 +399,8 @@ def inputs_from_model(args: argparse.Namespace) -> AtlasInputs:
     import lighthit as lh
     from lighthit.prompt import spectral_tables
     model = lh.load_model(args.model) if args.model is not None else model_from_ntsim()
-    optics = Optics(tables=spectral_tables(model.kernel(lh.KernelConfig())),
+    config = lh.KernelConfig(wavelength_nodes=args.wavelength_nodes)
+    optics = Optics(tables=spectral_tables(model.kernel(config)),
                     g=float(model.medium.g), fingerprint=model.fingerprint)
     grid = default_grid(extent_m=args.extent_m, rho_bins=args.rho_bins, z_bins=args.z_bins)
     return AtlasInputs(optics=optics, grid=grid)
@@ -680,6 +681,9 @@ def parse_arguments() -> argparse.Namespace:
                         help='largest rho and |z| of the default grid, m')
     parser.add_argument('--output', type=Path, required=True, help='atlas file to write (.npz)')
     parser.add_argument('--template', type=Path, help='reuse axes and optical tables of this atlas')
+    from lighthit import KernelConfig
+    parser.add_argument('--wavelength-nodes', type=int, default=KernelConfig.wavelength_nodes,
+                        help='number of wavelength nodes for a model')
     parser.add_argument('--model', type=Path, help='serialized model; no NTSim import is needed')
     parser.add_argument('--resume', action='store_true', help='reuse a complete output only when its inputs match')
     parser.add_argument('--scalar-only', action='store_true', help='omit arrival-direction moments')

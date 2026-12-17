@@ -6,7 +6,6 @@ import runpy
 import sys
 from dataclasses import asdict, replace
 from pathlib import Path
-from types import SimpleNamespace
 
 import numba
 import numpy as np
@@ -297,13 +296,13 @@ def test_builders_scale_charges_by_the_frank_tamm_prefactor_of_the_package(monke
         assert importlib.import_module(script).FRANK_TAMM_PREFACTOR_NM_PER_M == FRANK_TAMM_PREFACTOR_NM_PER_M
 
 
-def test_export_names_the_time_atlases_as_the_build_does(monkeypatch):
+def test_export_names_the_time_atlases_as_the_build_does(monkeypatch, optics, tmp_path):
     monkeypatch.syspath_prepend(str(SCRIPTS))
     export = importlib.import_module("export_receiver_bundle")
     bundle = importlib.import_module("build_receiver_bundle")
-    recipe = SimpleNamespace(muon=Path("muon"), far_step_m=None, experiments=Path("experiments"), model_out=None, first=None,
-                             track=lambda *arguments, **options: [], command=lambda *arguments: [])
-    built = {product.name for stage in bundle._time_stages(recipe) for product in stage.products}
+    _, model_path, _ = optics
+    stages = bundle.preparation(model_path, tmp_path / "bundle", jobs=1)
+    built = {product.name for stage in stages for product in stage.products}
     assert {export.time_atlas_name(1.), export.time_atlas_name(bundle.TIME_BETA_ANCHOR)} <= built
 
 

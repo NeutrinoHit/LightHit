@@ -491,7 +491,7 @@ class BuildInputs:
 
 def load_inputs(args: argparse.Namespace) -> BuildInputs:
     """Open the kernel, the base atlas and the wavelength rule, and check that they share the optics."""
-    kernel = optical_kernel(args.model, args.first_entry_tables)
+    kernel = optical_kernel(args.model, args.first_entry_tables, args.settings)
     base = TrackFirstAtlasStore(args.base)
     base.validate_kernel(kernel)
     cubature = ResponseCubature.load(args.cubature)
@@ -794,6 +794,7 @@ def parse_arguments() -> argparse.Namespace:
                         help=f'speed at which the mode is fitted, in [{MIN_ANCHOR}, 1)')
     parser.add_argument('--output', type=Path, required=True, help='directory of the mode and its report')
     parser.add_argument('--model', type=Path, required=True, help='serialized model with the actual glass geometry')
+    parser.add_argument('--settings', type=Path, help='shower manifest with the bank settings')
     parser.add_argument('--first-entry-tables', type=Path, required=True,
                         help='prepared geometry for first glass entry')
     parser.add_argument('--workers', type=int, default=1,
