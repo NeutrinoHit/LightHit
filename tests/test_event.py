@@ -1,5 +1,6 @@
 """Several sources in one event (lighthit.event): one clock, one OM selection."""
 from dataclasses import replace
+import json
 import os
 from pathlib import Path
 from types import SimpleNamespace
