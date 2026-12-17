@@ -25,6 +25,18 @@ def test_invalid_shape_rank_and_nan_rejected():
         with pytest.raises(ValueError):fit_response_cubature(reference,values,rank)
 
 
+def test_rank_of_at_least_the_number_of_wavelengths_gives_the_reference_rule():
+    """Water given at few wavelengths: the modes span every function on the nodes, so x = w."""
+    reference=WavelengthQuadrature.gauss_legendre(400.,500.,4)
+    responses=np.random.default_rng(2).random((40,4))
+    for rank in (4,24):
+        model=fit_response_cubature(reference,responses,rank)
+        np.testing.assert_array_equal(model.quadrature.wavelength_nm,reference.wavelength_nm)
+        np.testing.assert_array_equal(model.quadrature.weight_nm,reference.weight_nm)
+        assert model.modes.shape==(4,4) and model.metadata['rank']==4
+        np.testing.assert_allclose(evaluate_cubature(model,responses),responses@reference.weight_nm,rtol=1e-14)
+
+
 def test_optical_contract_is_independent_of_geometry_but_rejects_changed_water():
     from dataclasses import replace
     import lighthit as lh

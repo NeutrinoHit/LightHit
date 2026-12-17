@@ -267,8 +267,8 @@ def _checked_training(reference: WavelengthQuadrature, responses: np.ndarray, ra
     values = np.asarray(responses, float)
     if values.ndim != 2 or values.shape[1] != len(reference.weight_nm) or not len(values) or not np.isfinite(values).all():
         raise ValueError('finite feature-by-wavelength training responses required')
-    if isinstance(rank, (bool, np.bool_)) or not isinstance(rank, (int, np.integer)) or not 1 <= rank < min(values.shape):
-        raise ValueError('rank must be a positive integer smaller than both matrix dimensions')
+    if isinstance(rank, (bool, np.bool_)) or not isinstance(rank, (int, np.integer)) or not 1 <= rank < len(values):
+        raise ValueError('rank must be a positive integer smaller than the number of training responses')
     return values
 
 
@@ -311,7 +311,10 @@ def fit_response_cubature(reference: WavelengthQuadrature, responses: np.ndarray
         :math:`R_{ib}`, finite, without the weights :math:`w_b`; normalised
         by the caller to the norm it wants (the builder: unit total).
     rank : int
-        :math:`K`, with :math:`1 \le K < \min(I, B)`.
+        :math:`K`, with :math:`1 \le K < I`. For :math:`K \ge B` the modes
+        span every function on the :math:`B` nodes, the equations of step 2
+        have the single solution :math:`x = w`, and the rule is ``reference``
+        itself with ``rank`` :math:`B` in the record.
     metadata : dict or None
         Added to the record.
 
@@ -330,7 +333,7 @@ def fit_response_cubature(reference: WavelengthQuadrature, responses: np.ndarray
     ------
     ValueError
         For responses that are not a finite ``(I, B)`` array, a ``rank``
-        outside :math:`[1, \min(I, B))`, a failed linear program or a
+        outside :math:`[1, I)`, a failed linear program or a
         defect above :data:`MOMENT_DEFECT_TOLERANCE`.
 
     Example
@@ -347,12 +350,14 @@ def fit_response_cubature(reference: WavelengthQuadrature, responses: np.ndarray
     # 0. the training set
     responses = _checked_training(reference, responses, rank)
     weight_nm = reference.weight_nm
+    rank = min(int(rank), len(weight_nm))
     # 1. modes: R W^{1/2} = U Sigma V^T, phi_k = W^{-1/2} v_k
     pod = weighted_pod(responses, weight_nm, rank)
     # 2. positive rule: a vertex of sum_b x_b [1, phi_k] = sum_b w_b [1, phi_k], x >= 0
-    rule = _positive_vertex(weight_nm, pod.modes)
+    rule = (_positive_vertex(weight_nm, pod.modes) if rank < len(weight_nm) else
+            _PositiveRule(chosen=np.arange(len(weight_nm)), weights_nm=weight_nm.copy(), defect=0.0))
     reduced = WavelengthQuadrature(reference.wavelength_nm[rule.chosen], rule.weights_nm)
-    info = dict(metadata or {}, rank=int(rank), reference_nodes=len(weight_nm), selected_nodes=len(rule.chosen),
+    info = dict(metadata or {}, rank=rank, reference_nodes=len(weight_nm), selected_nodes=len(rule.chosen),
                 moment_defect=rule.defect, fit_features=len(responses), positive_weights=True,
                 omitted_pod_energy_fraction=_omitted_energy_fraction(pod.singular_values, rank),
                 error_certified=False, source_beta_approximated=False)
