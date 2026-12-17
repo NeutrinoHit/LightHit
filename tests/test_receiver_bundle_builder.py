@@ -166,6 +166,19 @@ def test_zero_support_row_check_is_finite_without_relaxing_nonzero_checks(monkey
         build_track_first_atlas.check_geometry(None,lambda *args:(0.,np.ones(162)),300.,1.)
 
 
+def test_row_query_reads_a_row_as_the_complete_atlas_does():
+    import build_track_first_atlas
+    from lighthit.muon.track_first_atlas import example_atlas
+    atlas=example_atlas();j=0;radius=float(atlas.radii_m[j]);look=np.array([.6,0.,.8])
+    row={key:getattr(atlas,key)[j] for key in ('charge_left','charge_right','cdf_left','cdf_right')}
+    edges=np.array([0.,.5*radius,radius])
+    one=build_track_first_atlas.row_query(row=row,radius=radius,x=atlas.x_edges,t=atlas.time_over_rho_edges,
+                                          powers=atlas.powers,look=look,u_1_m=-.5*radius,u_2_m=.5*radius,tau_edges_ns=edges)
+    full=atlas.query(radius,look,-.5*radius,.5*radius,edges)
+    assert one.charge_pe==pytest.approx(full.charge_pe,rel=1e-12) and full.charge_pe>0
+    np.testing.assert_allclose(one.bins_pe,full.bins_pe,rtol=1e-12)
+
+
 def test_model_based_optics_loader_does_not_import_private_provider(tmp_path,model_path,monkeypatch):
     import lighthit as lh
     import build_track_ge2_atlas

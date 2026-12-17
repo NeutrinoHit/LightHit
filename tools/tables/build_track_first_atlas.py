@@ -140,7 +140,6 @@ from copy import copy
 from dataclasses import dataclass
 from pathlib import Path
 from time import perf_counter, process_time
-from types import SimpleNamespace
 from typing import Callable
 
 import numba
@@ -152,7 +151,7 @@ from lighthit.constants import C_VACUUM_M_PER_NS
 from lighthit.muon import track_first_primitive
 from lighthit.muon.optics_contract import primary_spectral_quadrature, track_first_optical_contract
 from lighthit.muon.track_first_atlas import (
-    AtlasQuery, TrackFirstAtlas, TrackFirstAtlasStore, monomial_coefficients, orientation_nodes)
+    AtlasQuery, TrackFirstAtlasStore, TrackFirstQueries, monomial_coefficients, orientation_nodes)
 from lighthit.prompt import spectral_tables
 from lighthit.receiver_vertex import ReceiverVertexConfig
 
@@ -782,6 +781,24 @@ def build_row(kernel: "lh.TransportKernel", *, radius: float, x: np.ndarray, t: 
     return BuiltRow(coefficients=monomial_coefficients(rows, basis), metadata=rows[0].metadata)
 
 
+@dataclass(frozen=True)
+class RowPair(TrackFirstQueries):
+    r"""One row presented as the rows of two neighbouring radii, with the queries of the atlas.
+
+    The attributes are those :class:`lighthit.muon.track_first_atlas.TrackFirstQueries`
+    reads; every list holds one array per radius.
+    """
+    radii_m: np.ndarray
+    x_edges: np.ndarray
+    time_over_rho_edges: np.ndarray
+    powers: np.ndarray
+    metadata: dict
+    charge_left: list
+    charge_right: list
+    cdf_left: list
+    cdf_right: list
+
+
 def row_query(row: dict, radius: float, x: np.ndarray, t: np.ndarray, powers: np.ndarray,
               look: np.ndarray, u_1_m: float, u_2_m: float, tau_edges_ns: np.ndarray, *,
               radial_time_origin_ns: float = 0.) -> AtlasQuery:
@@ -818,12 +835,10 @@ def row_query(row: dict, radius: float, x: np.ndarray, t: np.ndarray, powers: np
     lighthit.muon.track_first_atlas.AtlasQuery
         ``(charge_pe, bins_pe)``.
     """
-    view = SimpleNamespace(
-        radii_m=np.array([radius, radius * (1 + 1e-9)]), x_edges=x,
-        time_over_rho_edges=t, powers=powers, metadata={'causal_zero_before_tau0': True},
-        **{key: [value, value] for key, value in row.items()})
-    return TrackFirstAtlas.query(view, radius, look, u_1_m, u_2_m, tau_edges_ns,
-                                 radial_time_origin_ns=radial_time_origin_ns)
+    view = RowPair(
+        radii_m=np.array([radius, radius * (1 + 1e-9)]), x_edges=x, time_over_rho_edges=t, powers=powers,
+        metadata={'causal_zero_before_tau0': True}, **{key: [value, value] for key, value in row.items()})
+    return view.query(radius, look, u_1_m, u_2_m, tau_edges_ns, radial_time_origin_ns=radial_time_origin_ns)
 
 
 def check_look() -> np.ndarray:
