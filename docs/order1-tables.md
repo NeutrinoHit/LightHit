@@ -126,6 +126,10 @@ kink. The light of a missing pencil beyond `S_end` is bounded by
 in metres. The readable reading is `ReceiverGeometry.profile` and `.fold`; the
 compiled reading of many groups is `sum_geometry_groups` for a cubic profile and
 `sum_linear_pencils` for a linear one, both in `_receiver_geometry_lookup.py`.
+The linear fold handles a block of pencils in parallel. With one look each
+pencil contracts the moments before folding. Several looks share a fold
+of all ten moments. The sum visits pencils in input order and moments in
+column order, independent of the number of workers.
 
 | Figure | What it shows |
 |---|---|

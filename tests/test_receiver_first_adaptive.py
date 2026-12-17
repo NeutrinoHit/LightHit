@@ -160,3 +160,20 @@ def test_geometry_rows_must_increase(geometry):
     with pytest.raises(ValueError, match='glass radius'):
         SpectralFirstEntry.build(geometry=geometry, radius_m=-1.0, tables=TABLES,
                                  config=SpectralFirstEntryConfig(time_nodes=9))
+
+
+def test_receiver_group_sums_and_tied_error_budgets():
+    """Pairwise charges and both refinement boundaries follow the scalar rules."""
+    from lighthit.receiver_time import choose_levels, group_sum
+
+    rng = np.random.default_rng(19)
+    values = rng.normal(size=4097)
+    for n in [0, 1, 7, 8, 9, 127, 128, 129, 255, 256, 257, len(values)]:
+        assert group_sum(values[:n]) == values[:n].sum()
+
+    levels, tied = choose_levels(np.ones(8), np.full(8, .5), 7.5)
+    assert tied and np.count_nonzero(levels.level == 1) == 1
+    levels, tied = choose_levels(np.ones(8), np.full(8, .5), 3.5)
+    assert tied and np.count_nonzero(levels.level == 2) == 1
+    levels, tied = choose_levels(np.ones(8), np.full(8, .5), 4.)
+    assert not tied and np.all(levels.level == 1)

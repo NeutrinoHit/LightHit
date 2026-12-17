@@ -75,6 +75,13 @@ every band followed by one unit per band for the others):
     eps_pu = sum_{b in u} (eps/B) C0(E_pu) / C0_b
     q1 = sum_p sum_u q1_pu                      grouped prompt.order1 at J_pu
 
+For one packet and spectral unit, the compressed pencils, angular cells
+and table rows are shared by all selected OMs. Each OM forms its own
+groups, chooses time grids within its budget and writes one row of bins.
+The full-spectrum charge stays with its packet. The bands read that charge
+when computing their allowances. Packets and bands contribute to the sum
+in input order.
+
 `C0_b` is the light `c0` of all steps above threshold at node `b`, the
 muon's included. The packets are disjoint and a step emits in band `b` in
 exactly one unit holding `b`, so the budgets of the secondaries add to at
@@ -154,6 +161,12 @@ compiled for detailed transport. The retained points share calls in their
 wavelength representation. Foldable points and points that retain all
 their wavelength bands accumulate in separate queues, each flushed when
 its point count reaches the batch target and again after the last packet.
+
+The matrix products follow radial intervals in stable order. Within each
+block, rows for a given OM form a linked list in pair order. Independent
+OMs accumulate their own spectra in parallel, visiting the bands in order
+and following the same list for every band. The block size and the order
+of additions are independent of the thread count.
 
 ## Step by step
 

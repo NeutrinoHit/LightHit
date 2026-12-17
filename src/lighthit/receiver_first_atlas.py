@@ -967,15 +967,30 @@ class FirstEntryAtlas:
         after its copy and never changed. Otherwise None: the stored layout
         is read.
         """
-        sources = (self.hit_cdf, self.miss_cdf)
-        if any(array.flags.writeable for array in sources):
-            return None
-        identity = tuple((id(array), array.shape, array.strides) for array in sources)
         needed = time_cdf_rows(radii=radii, angles=angles, clocks=clocks, spreads=spreads, log_radii=log_radii,
                                R=self.radius_m, g=self.g, speed=float(np.max(self.tables['speed'])),
                                maximum=self.metadata['time_u_max'], edges=edges, prepared=cells)
         if not np.any(needed):
             return None
+        return self.time_rows(needed)
+
+    def time_rows(self, needed: np.ndarray) -> tuple[np.ndarray, np.ndarray] | None:
+        """Place the time axis last for each requested branch and radial index.
+
+        The boolean mask has shape (2, number of radii). Writable arrays
+        and tables that exceed the available memory retain their stored layout.
+
+        >>> from lighthit.examples.glass_tables import example_glass_kernel
+        >>> from lighthit.receiver_prompt import first_entry_backend
+        >>> atlas = first_entry_backend(example_glass_kernel([[3., 0., 0.]])).reference_atlas
+        >>> rows = atlas.time_rows(np.ones((2, len(atlas.radii_m)), bool))
+        >>> rows is None or rows[0].shape[-1] == atlas.config.time_nodes
+        True
+        """
+        sources = (self.hit_cdf, self.miss_cdf)
+        if any(array.flags.writeable for array in sources):
+            return None
+        identity = tuple((id(array), array.shape, array.strides) for array in sources)
         with _TIME_LAYOUT_LOCK:
             cache = self._time_layout_cache
             if cache is None or cache.identity != identity:
@@ -1173,41 +1188,13 @@ class FirstEntryAtlas:
         """
         # G1. the inputs
         receiver, look = _checked_om(receiver, look)
-        polynomial = _cubic_acceptance(polynomial)
-        _check_covariance_rule(covariance_order, covariance_tolerance)
         if not np.isfinite(origin_ns):
             raise ValueError('finite source clock origin required')
-
-        # G2. the pencil shape, the width rule and the radial range of the tables
-        shape = _pencil_shape(pencils)
-        width_rule = _width_rule(radial_only=radial_only, covariance_order=covariance_order)
-        radial_range = self._radial_range(radius_range)
-        cells = theta_cells(float(config.merge_theta_min), float(config.merge_theta_ratio))
-        selected_indices = None if selected is None else np.flatnonzero(np.asarray(selected, bool)).astype(np.int64)
-        hierarchy = pencils.get('hierarchy_parent') if selected is None else None
-        representatives = pencils.get('_first_entry_geometry_representatives')
-        geometry_count = 0 if representatives is None else len(representatives)
-
-        # G3. the groups
+        arguments = self.group_arguments(pencils, polynomial, config, covariance_order=covariance_order,
+                                         covariance_tolerance=covariance_tolerance, selected=selected,
+                                         radial_only=radial_only, radius_range=radius_range)
         try:
-            groups = pencil_groups(
-                receiver=receiver, look=look, origin=float(origin_ns), position=pencils['position'],
-                direction=pencils['direction'], w0=pencils['w0'], w2=pencils['w2'], clocks=pencils['time'],
-                major=pencils['major'], var_major=pencils['var_major'], var_minor=pencils['var_minor'],
-                shape=shape, polynomial=polynomial, R=self.radius_m, radial_log_step=float(config.merge_log_r),
-                clock_step=float(config.merge_tau_ns), theta_min=float(config.merge_theta_min),
-                theta_ratio=float(config.merge_theta_ratio), speed_ref=float(np.max(self.tables['speed'])),
-                gauss_x=width_rule.nodes, gauss_w=width_rule.weights, covariance_tolerance=float(covariance_tolerance),
-                selected=selected_indices, radial_only=bool(radial_only), hierarchy_parent=hierarchy,
-                next_node=pencils.get('next_node') if hierarchy is not None else None,
-                hierarchy_smoothing=float(pencils.get('_hierarchy_smoothing', config.smoothing_factor)),
-                theta_thresholds=cells.thresholds, theta_lut=cells.lut, theta_first=cells.first,
-                geometry_ids=None if geometry_count == 0 else pencils['_first_entry_geometry_ids'],
-                geometry_count=geometry_count,
-                hierarchy_time_var=(pencils.get('hierarchy_time_var')
-                                    if '_hierarchy_time_spread_ns' in pencils else None),
-                hierarchy_time_var_max=float(pencils.get('_hierarchy_time_spread_ns', 0.)) ** 2,
-                r_min=radial_range.r_min_m, r_max=radial_range.r_max_m)
+            groups = pencil_groups(receiver, look, float(origin_ns), *arguments)
         except ValueError as error:
             if not radial_only or not str(error).startswith(RADIAL_RULE_FAILURE):
                 raise
@@ -1222,11 +1209,55 @@ class FirstEntryAtlas:
 
         # G4. the counts
         metadata = dict(groups=len(groups.radii), source_pencils=len(pencils['w0']),
-                        cached_emission_geometries=geometry_count, covariance_samples=int(groups.shape_samples),
+                        cached_emission_geometries=len(pencils.get('_first_entry_geometry_representatives', ())),
+                        covariance_samples=int(groups.shape_samples),
                         covariance_order=int(covariance_order), pencils_inside_glass=int(groups.inside),
                         pencils_outside_atlas=int(groups.outside), receiver_reference='first-entry',
                         covariance_rule='finite radial two-node' if radial_only else 'positive tangent cubature')
         return PencilGrouping(groups=groups, metadata=metadata)
+
+    def group_arguments(self, pencils: dict, polynomial: np.ndarray, config: PromptConfig, *,
+                        covariance_order: int = 3, covariance_tolerance: float = 1e-4,
+                        selected: np.ndarray | None = None, radial_only: bool = False,
+                        radius_range: tuple | None = None) -> tuple:
+        """Prepare the common arguments of the grouping kernel after the OM position, look and clock.
+
+        The pencils and radius range use metres, clocks use ns and angular
+        widths use radians. The acceptance polynomial has degree at most three.
+        See :meth:`pencil_groups` for the grouping rule and selection mask.
+
+        >>> from lighthit.examples.glass_tables import example_glass_kernel
+        >>> from lighthit.receiver_prompt import first_entry_backend
+        >>> from lighthit.prompt import PromptConfig
+        >>> atlas = first_entry_backend(example_glass_kernel([[3., 0., 0.]])).reference_atlas
+        >>> pencils = dict.fromkeys(("position", "direction", "w0", "w2", "time", "major",
+        ...                          "var_major", "var_minor", "_first_entry_shape"), np.empty((0, 3)))
+        >>> atlas.group_arguments(pencils, np.ones(1), PromptConfig())[9].tolist()
+        [1.0, 0.0, 0.0, 0.0]
+        """
+        polynomial = _cubic_acceptance(polynomial)
+        _check_covariance_rule(covariance_order, covariance_tolerance)
+        # G2. the pencil shape, the width rule and the radial range of the tables
+        shape = _pencil_shape(pencils)
+        width_rule = _width_rule(radial_only=radial_only, covariance_order=covariance_order)
+        radial_range = self._radial_range(radius_range)
+        cells = theta_cells(float(config.merge_theta_min), float(config.merge_theta_ratio))
+        selected_indices = None if selected is None else np.flatnonzero(np.asarray(selected, bool)).astype(np.int64)
+        hierarchy = pencils.get('hierarchy_parent') if selected is None else None
+        representatives = pencils.get('_first_entry_geometry_representatives')
+        geometry_count = 0 if representatives is None else len(representatives)
+
+        return (
+            pencils['position'], pencils['direction'], pencils['w0'], pencils['w2'], pencils['time'],
+            pencils['major'], pencils['var_major'], pencils['var_minor'], shape, polynomial, self.radius_m,
+            float(config.merge_log_r), float(config.merge_tau_ns), float(config.merge_theta_min),
+            float(config.merge_theta_ratio), float(np.max(self.tables['speed'])), width_rule.nodes,
+            width_rule.weights, float(covariance_tolerance), selected_indices, bool(radial_only), hierarchy,
+            pencils.get('next_node') if hierarchy is not None else None,
+            float(pencils.get('_hierarchy_smoothing', config.smoothing_factor)), cells.thresholds, cells.lut,
+            cells.first, None if geometry_count == 0 else pencils['_first_entry_geometry_ids'], geometry_count,
+            pencils.get('hierarchy_time_var') if '_hierarchy_time_spread_ns' in pencils else None,
+            float(pencils.get('_hierarchy_time_spread_ns', 0.)) ** 2, radial_range.r_min_m, radial_range.r_max_m)
 
     def _radial_range(self, radius_range: tuple | None) -> RadialRange:
         """:math:`[r_{min}, r_{max}]` in m: ``radius_range``, else the radial rows of the atlas.

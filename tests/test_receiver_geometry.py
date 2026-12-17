@@ -281,3 +281,32 @@ def test_tail_bound_of_a_pencil_without_scattering_is_zero_and_of_isotropic_ligh
     kwargs = dict(r_m=10., theta=1., R=1., path_end_m=10., extinction_per_m=.1)
     assert tail_bound(g=.5, scattering_per_m=0., **kwargs) == 0.
     assert tail_bound(g=0., scattering_per_m=.1, **kwargs) == pytest.approx(.05 * np.exp(-1.), rel=1e-15)
+
+
+@pytest.mark.parametrize("count", [1, 2])
+def test_receiver_linear_pencils_keep_order_across_threads(geometry, count):
+    """The ordered reduction covers the last partial block for one and several looks."""
+    import numba
+    from lighthit._receiver_geometry_lookup import sum_linear_pencils
+    if numba.config.NUMBA_NUM_THREADS < 2:
+        pytest.skip("Two threads are required")
+    n = 1031
+    radius = 0.2
+    args = dict(radii=np.linspace(14.1, 15., n) * radius, angles=np.linspace(.01, .7, n),
+                clocks=np.linspace(0., 2., n), source_weight=np.arange(1., n + 1.) / n,
+                direction=np.tile([0., 0., 1.], (n, 1)), basis_x=np.tile([1., 0., 0.], (n, 1)),
+                looks=np.array([[0., 0., 1.], [.8, .6, 0.]])[:count], polynomial=np.array([1., .2, .1, .03]),
+                edges=np.arange(10., 60.), R=radius, g=geometry.g, log_radii=np.log(geometry.radii_unit * radius),
+                maximum=geometry.path_u_max, max_excess=geometry.max_excess_unit, hit_cdf=geometry.hit_cdf,
+                hit_total=geometry.hit_total, miss_cdf=geometry.miss_cdf, miss_total=geometry.miss_total,
+                extinction_per_m=.1, scattering_per_m=.02, speed_m_per_ns=.22)
+    previous = numba.get_num_threads()
+    try:
+        numba.set_num_threads(1)
+        reference = sum_linear_pencils(**args)
+        numba.set_num_threads(2)
+        actual = sum_linear_pencils(**args)
+        np.testing.assert_array_equal(actual.charge, reference.charge)
+        np.testing.assert_array_equal(actual.bins, reference.bins)
+    finally:
+        numba.set_num_threads(previous)

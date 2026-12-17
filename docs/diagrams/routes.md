@@ -70,6 +70,16 @@ classDiagram
     radii_m : np.ndarray
     omega_per_ns : np.ndarray
   }
+  class AcceptanceExpansion {
+    degree : int
+    alpha : np.ndarray
+    residual_above_degree : float
+    full_alpha : np.ndarray
+  }
+  class RetainedDegree {
+    degree : int
+    residual_above_degree : float
+  }
   class TransportComponent {
     charge_pe : np.ndarray
     bins_pe : np.ndarray
@@ -115,7 +125,7 @@ classDiagram
     active : np.ndarray
     method : str
     metadata : dict
-    computed_orders : tuple
+    computed_orders : tuple[int, ...]
     save()
   }
   class TransportKernel {
@@ -146,11 +156,11 @@ classDiagram
     weights : np.ndarray
   }
   class _FlashGeometry {
-    radii_m : np.ndarray
+    distance_m : np.ndarray
     head_on_cosine : np.ndarray
     inside_table : np.ndarray
     entry_weight : np.ndarray
-    receiver_contract : dict
+    radius_m : float
   }
   class _DirectArrivals {
     charge_pe : np.ndarray
@@ -175,12 +185,24 @@ classDiagram
     cells : EmissionCells | None
     nodes : NodeConfig | None
   }
+  class RouteTables {
+    store : Ge2KernelStore
+    fold : BandFold
+    folded : dict
+    fold_seconds : float
+  }
   class ShowerTransport {
     tables()
   }
   class Order0Nodes {
     elements : SpectralLightElements
     metadata : dict
+  }
+  class _ChargeLevel {
+  }
+  class _Timings {
+    stage()
+    finish()
   }
   class _ShowerLight {
     steps : SpectralLightElements
@@ -217,16 +239,16 @@ classDiagram
     edges_ns : np.ndarray
     local : bool
     supplied : bool
+    streamed : bool
     pass_to_prompt : bool
     prompt_origins_ns()
+    description()
   }
   class _ShowerSetup {
     light : _ShowerLight
     receivers : _Receivers
     tables : _ShowerTables
     clock : _Clock
-    began : float
-    cpu_began : float
   }
   class _DirectLight {
     charge_pe : np.ndarray
@@ -238,9 +260,13 @@ classDiagram
     points : list[AxialSource]
   }
   class _FoldedSource {
-    prompt : list[AxialSource]
+    on_time : list[AxialSource]
     delayed_zero : list[AxialSource] | None
     delayed : list[_ShiftedSource]
+  }
+  class _DelayedLight {
+    source : _FoldedSource
+    groups : DelayGroups
   }
   class _RadialScreen {
     used : np.ndarray
@@ -250,7 +276,7 @@ classDiagram
     metadata : dict
   }
   class _ChargePrediction {
-    prompt_pe : np.ndarray
+    on_time_pe : np.ndarray
     delayed_pe : np.ndarray
     point_count : int
     reachable : np.ndarray
@@ -259,6 +285,23 @@ classDiagram
     node_light : _DelayedLight
     radial : _RadialScreen
     prediction : _ChargePrediction
+  }
+  class _ShiftedSpectrum {
+    shift_ns : float
+    values : np.ndarray
+  }
+  class _ExactCharge {
+    candidate : np.ndarray
+    exact_charge_pe : np.ndarray
+    ratio : np.ndarray
+    fallback : bool
+  }
+  class _ChargeSelection {
+    charge_pe : np.ndarray
+    active : np.ndarray
+    fallback : bool
+    level : np.ndarray
+    metadata : dict
   }
   class _Scattering {
     charge_pe : np.ndarray
@@ -269,20 +312,16 @@ classDiagram
     level : np.ndarray
     predictor_metadata : dict
   }
-  class _ShiftedSpectrum {
-    shift_ns : float
-    values : np.ndarray
+  class _RadiatingSteps {
+    steps : SpectralLightElements
+    original_coefficient : float
+    sample : dict
+    wavelengths_nm : np.ndarray
+    max_phase : float
   }
-  class _DelayedLight {
-    source : _FoldedSource
-    groups : DelayGroups
-  }
-  class _ChargeSelection {
-    charge_pe : np.ndarray
-    active : np.ndarray
-    fallback : bool
-    level : np.ndarray
-    metadata : dict
+  class _CellMerge {
+    elements : SpectralLightElements
+    record : dict
   }
   class ShowerData {
     rte_cache : Path
@@ -304,6 +343,12 @@ classDiagram
     relative_edges_ns : np.ndarray
     margin_bins : int
     signature : tuple
+    provisional_origin_ns()
+    bin_width_ns()
+    om_position_m()
+    n_bins()
+    max_phase_index()
+    min_group_index()
     of()
     empty_result()
   }
@@ -344,9 +389,17 @@ classDiagram
     ancestry : dict
     primary_uid : int
   }
+  class MuonComponent {
+    particles : np.ndarray
+    primary_uid : int
+  }
   class StreamClock {
     origins_ns : np.ndarray
     shift_bins : np.ndarray
+  }
+  class _MergedCells {
+    elements : SpectralLightElements | None
+    info : dict
   }
   class _MuonLight {
     elements : SpectralLightElements
@@ -357,17 +410,38 @@ classDiagram
     ancestry : dict
     info : dict
   }
+  class MuonTables {
+    first : TrackFirstAtlasStore
+    ge2 : DiskTrackGe2Atlas
+    preview : PositiveFluenceAtlas
+    preview_proposal : PositiveFluenceAtlas | None
+    first_time_beta : FirstTimeBetaAtlas | None
+    first_cubature : ResponseCubature | None
+    first_beta : FirstChargeBetaAtlas
+    ge2_beta : Ge2ChargeBetaAtlas
+    ge2_store : Ge2KernelStore
+  }
   class MuonTransport {
     tables()
   }
+  class _DirectLight {
+    charge_pe : np.ndarray
+    bins_pe : np.ndarray
+    metadata : dict
+  }
   class _EventSource {
-    elements : object
+    elements : SpectralLightElements
     ancestry : dict | None
     origins_ns : ArrayLike | None
-    direct : tuple[ArrayLike, ArrayLike] | None
-    direct_metadata : dict | None
+    direct : _DirectLight | None
     cell_info : dict | None
   }
+  class _EventReceivers {
+    kernel : TransportKernel
+    streamed : StreamedMuon | None
+  }
+  _EventReceivers --> StreamedMuon
+  _EventReceivers --> TransportKernel
   class JointMuonConfig {
     ge2_z_step_m : float
     ge2_tau_step_ns : float
@@ -416,12 +490,19 @@ classDiagram
     scale : np.ndarray
     bundle : dict
   }
+  class _PointItem {
+    frame : AxisFrame
+    points_m : np.ndarray
+    angular : np.ndarray
+    times_ns : np.ndarray
+    receivers : np.ndarray
+  }
   class _PointBatch {
     bundle : dict
     scale : np.ndarray
     bands : str
     progress : Callable | None
-    items : list
+    items : list[_PointItem]
     packets : list[int]
     points : int
     applied_points : int
@@ -447,7 +528,7 @@ classDiagram
   }
   class _CentroidSource {
     number : int
-    item : tuple
+    item : _PointItem
     candidate : np.ndarray
     cost : float
   }
@@ -475,6 +556,11 @@ classDiagram
     bins_pe : np.ndarray
     spectrum_pe : np.ndarray
     batches : list[dict]
+  }
+  class _AdaptiveSelection {
+    charge_pe : np.ndarray
+    evaluated : np.ndarray
+    audit : dict
   }
   _EventInputs --> JointMuonConfig
   _EventInputs --> TransportKernel
@@ -544,9 +630,13 @@ flowchart LR
     _flash_receiver_transport_flash_first_entry[transport_flash_first_entry]
     _flash_receiver__flash_geometry[_flash_geometry]
     _flash_receiver__flash_spectra[_flash_spectra]
+    _flash_receiver__scattered_band_spectrum[_scattered_band_spectrum]
+    _flash_receiver__direct_band_arrivals[_direct_band_arrivals]
     _flash_receiver__absorption_estimate[_absorption_estimate]
     _flash_receiver__check_table_coverage[_check_table_coverage]
     _flash_receiver__flash_origins[_flash_origins]
+    _flash_receiver__inverted_orders[_inverted_orders]
+    _flash_receiver__active_oms[_active_oms]
     _flash_receiver__flash_bins[_flash_bins]
     _flash_receiver__flash_metadata[_flash_metadata]
   end
@@ -554,20 +644,30 @@ flowchart LR
   end
   subgraph shower_api [shower.api]
     shower_api_ShowerTransport_tables[ShowerTransport.tables]
+    shower_api__Timings_stage[_Timings.stage]
+    shower_api__Timings_finish[_Timings.finish]
     shower_api__Receivers_apply[_Receivers.apply]
     shower_api__Clock_prompt_origins_ns[_Clock.prompt_origins_ns]
+    shower_api__Clock_description[_Clock.description]
     shower_api__default_prompt[_default_prompt]
     shower_api_prepared_route_kernel[prepared_route_kernel]
     shower_api_shower_kernel[shower_kernel]
     shower_api_order0_nodes[order0_nodes]
+    shower_api__mean_group_index[_mean_group_index]
+    shower_api__node_metadata[_node_metadata]
     shower_api_transport_shower[transport_shower]
     shower_api__shower_setup[_shower_setup]
+    shower_api__radiating_steps[_radiating_steps]
+    shower_api__merge_into_cells[_merge_into_cells]
     shower_api__shower_light[_shower_light]
     shower_api__receivers[_receivers]
     shower_api__shower_tables[_shower_tables]
     shower_api__om_clock[_om_clock]
+    shower_api__streamed_direct_light[_streamed_direct_light]
     shower_api__direct_light[_direct_light]
     shower_api__compile_part[_compile_part]
+    shower_api__compilation_key[_compilation_key]
+    shower_api__compile_folded_source[_compile_folded_source]
     shower_api__node_band_light[_node_band_light]
     shower_api__radial_screen[_radial_screen]
     shower_api__zero_charge[_zero_charge]
@@ -575,12 +675,22 @@ flowchart LR
     shower_api__scattering_source[_scattering_source]
     shower_api__prompt_config[_prompt_config]
     shower_api__first_scattering[_first_scattering]
+    shower_api__order_charges[_order_charges]
+    shower_api__candidates[_candidates]
+    shower_api__exact_or_fallback[_exact_or_fallback]
+    shower_api__active_modules[_active_modules]
+    shower_api__predictor_metadata[_predictor_metadata]
     shower_api__charge_selection[_charge_selection]
+    shower_api__zero_frequency_sources[_zero_frequency_sources]
     shower_api__folded_spectrum[_folded_spectrum]
     shower_api__multiple_scattering[_multiple_scattering]
     shower_api__relative_spectrum[_relative_spectrum]
+    shower_api__late_prompt_bins[_late_prompt_bins]
     shower_api__shower_bins[_shower_bins]
     shower_api__shower_response[_shower_response]
+    shower_api__add_near_field_light[_add_near_field_light]
+    shower_api__cherenkov_weight[_cherenkov_weight]
+    shower_api__delayed_light_metadata[_delayed_light_metadata]
     shower_api__response_metadata[_response_metadata]
   end
   subgraph shower_data [shower.data]
@@ -589,11 +699,18 @@ flowchart LR
     shower_data_ShowerData_find[ShowerData.find]
   end
   subgraph streamed [streamed]
+    streamed_StreamPlan_provisional_origin_ns[StreamPlan.provisional_origin_ns]
+    streamed_StreamPlan_bin_width_ns[StreamPlan.bin_width_ns]
+    streamed_StreamPlan_om_position_m[StreamPlan.om_position_m]
+    streamed_StreamPlan_n_bins[StreamPlan.n_bins]
+    streamed_StreamPlan_max_phase_index[StreamPlan.max_phase_index]
+    streamed_StreamPlan_min_group_index[StreamPlan.min_group_index]
     streamed_StreamPlan_of[StreamPlan.of]
     streamed_StreamPlan_empty_result[StreamPlan.empty_result]
     streamed_StreamedShower_shifts[StreamedShower.shifts]
     streamed_StreamedShower_direct[StreamedShower.direct]
     streamed_StreamedShower_restricted[StreamedShower.restricted]
+    streamed__kept_column[_kept_column]
     streamed__validate_plan[_validate_plan]
     streamed__primary_vertices[_primary_vertices]
     streamed__provisional_clock[_provisional_clock]
@@ -607,6 +724,11 @@ flowchart LR
     streamed_streamed_showers[streamed_showers]
     streamed_streamed_sources[streamed_sources]
     streamed__streamed_component[_streamed_component]
+    streamed__check_kept_steps[_check_kept_steps]
+    streamed__streamed_shower[_streamed_shower]
+    streamed__streamed_muon[_streamed_muon]
+    streamed__kept_steps[_kept_steps]
+    streamed__merged_cells[_merged_cells]
     streamed__streamed_fields[_streamed_fields]
     streamed__streamed_muon_light[_streamed_muon_light]
     streamed__cell_ancestry[_cell_ancestry]
@@ -623,10 +745,16 @@ flowchart LR
     muon_api_MuonTransport_tables[MuonTransport.tables]
     muon_api_muon_kernel[muon_kernel]
     muon_api_route_config[route_config]
+    muon_api__event_clock_ns[_event_clock_ns]
+    muon_api__direct_light[_direct_light]
     muon_api__event_receivers[_event_receivers]
     muon_api_transport_muon[transport_muon]
   end
   subgraph muon_joint_muon [muon.joint_muon]
+    muon_joint_muon__cpu_timer[_cpu_timer]
+    muon_joint_muon__above_cherenkov_threshold[_above_cherenkov_threshold]
+    muon_joint_muon__require_zero_frequency[_require_zero_frequency]
+    muon_joint_muon__check_prepared_fold[_check_prepared_fold]
     muon_joint_muon_secondary_fold[secondary_fold]
     muon_joint_muon_secondary_joint_transport[secondary_joint_transport]
     muon_joint_muon__secondary_optics[_secondary_optics]
@@ -643,26 +771,32 @@ flowchart LR
     muon_joint_muon__flush_points[_flush_points]
     muon_joint_muon__full_band_points[_full_band_points]
     muon_joint_muon__apply_packet_points[_apply_packet_points]
+    muon_joint_muon__band_photon_field[_band_photon_field]
     muon_joint_muon__axial_band_response[_axial_band_response]
     muon_joint_muon__ge2_bins[_ge2_bins]
+    muon_joint_muon__fold_record[_fold_record]
     muon_joint_muon__secondary_metadata[_secondary_metadata]
     muon_joint_muon__ge2_skip_plan[_ge2_skip_plan]
     muon_joint_muon__centroid_sources[_centroid_sources]
     muon_joint_muon__packet_centroid[_packet_centroid]
     muon_joint_muon__omission_candidates[_omission_candidates]
     muon_joint_muon__centroid_charge[_centroid_charge]
+    muon_joint_muon__greedy_skip[_greedy_skip]
     muon_joint_muon_transport_joint_muon[transport_joint_muon]
     muon_joint_muon__check_event_tables[_check_event_tables]
+    muon_joint_muon__require_direction_moments[_require_direction_moments]
     muon_joint_muon__event_clock[_event_clock]
-    muon_joint_muon__extra_charge[_extra_charge]
+    muon_joint_muon__extra_charge_pe[_extra_charge_pe]
     muon_joint_muon__direct_light[_direct_light]
     muon_joint_muon__empty_event_light[_empty_event_light]
     muon_joint_muon__select_event_oms[_select_event_oms]
+    muon_joint_muon__primary_light[_primary_light]
+    muon_joint_muon__add_orders[_add_orders]
     muon_joint_muon__fine_batch[_fine_batch]
     muon_joint_muon__event_response[_event_response]
     muon_joint_muon__directional_estimate[_directional_estimate]
+    muon_joint_muon__source_representation[_source_representation]
     muon_joint_muon__event_metadata[_event_metadata]
-    muon_joint_muon__greedy_skip[_greedy_skip]
   end
   subgraph muon_data [muon.data]
     muon_data_MuonData_load[MuonData.load]
@@ -674,6 +808,7 @@ flowchart LR
   _portable_same_values([_portable.same_values])
   band_fold_fold_bundle([band_fold.fold_bundle])
   band_fold_zero_frequency([band_fold.zero_frequency])
+  basis_response_earliest_element_arrival([basis_response.earliest_element_arrival])
   direct_ring_Clock([direct_ring.Clock])
   direct_ring_RingConfig([direct_ring.RingConfig])
   direct_ring_Steps([direct_ring.Steps])
@@ -701,7 +836,6 @@ flowchart LR
   green_SolverSettings([green.SolverSettings])
   hybrid_orders_readout_origins([hybrid_orders.readout_origins])
   joint_muon_JointMuonConfig([joint_muon.JointMuonConfig])
-  preview_check_atlas_optics([preview.check_atlas_optics])
   prompt_PromptConfig([prompt.PromptConfig])
   radial_tail_detected_spectrum([radial_tail.detected_spectrum])
   radial_tail_radial_window_counts([radial_tail.radial_window_counts])
@@ -716,33 +850,46 @@ flowchart LR
   sources_SpectralLightElements([sources.SpectralLightElements])
   _flash_receiver__flash_bins --> readout_readout_bins
   _flash_receiver__flash_spectra --> _flash_receiver__absorption_estimate
-  _flash_receiver__flash_spectra --> _flash_receiver_first_entry_contraction
+  _flash_receiver__flash_spectra --> _flash_receiver__direct_band_arrivals
+  _flash_receiver__flash_spectra --> _flash_receiver__scattered_band_spectrum
+  _flash_receiver__scattered_band_spectrum --> _flash_receiver_first_entry_contraction
   _flash_receiver_direct_nodes --> _flash_receiver__azimuth_integral
+  _flash_receiver_transport_flash_first_entry --> _flash_receiver__active_oms
   _flash_receiver_transport_flash_first_entry --> _flash_receiver__check_table_coverage
   _flash_receiver_transport_flash_first_entry --> _flash_receiver__flash_bins
   _flash_receiver_transport_flash_first_entry --> _flash_receiver__flash_geometry
   _flash_receiver_transport_flash_first_entry --> _flash_receiver__flash_metadata
   _flash_receiver_transport_flash_first_entry --> _flash_receiver__flash_origins
   _flash_receiver_transport_flash_first_entry --> _flash_receiver__flash_spectra
+  _flash_receiver_transport_flash_first_entry --> _flash_receiver__inverted_orders
   _flash_receiver_transport_flash_first_entry --> _flash_receiver_direct_nodes
-  muon_api_MuonTransport_tables --> preview_check_atlas_optics
   muon_api_route_config --> joint_muon_JointMuonConfig
   muon_data_MuonData_find --> muon_data_MuonData_load
   muon_data_MuonData_load --> receiver_data_manifest_settings
   muon_data_write_manifest --> muon_data_MuonData_load
   muon_data_write_manifest --> receiver_data_encode_settings
+  muon_joint_muon__apply_packet_points --> muon_joint_muon__cpu_timer
+  muon_joint_muon__axial_band_response --> muon_joint_muon__above_cherenkov_threshold
+  muon_joint_muon__axial_band_response --> muon_joint_muon__band_photon_field
+  muon_joint_muon__axial_band_response --> muon_joint_muon__cpu_timer
+  muon_joint_muon__band_photon_field --> muon_joint_muon__above_cherenkov_threshold
+  muon_joint_muon__centroid_sources --> muon_joint_muon__above_cherenkov_threshold
   muon_joint_muon__centroid_sources --> muon_joint_muon__packet_centroid
   muon_joint_muon__centroid_sources --> muon_joint_muon__packet_frame
   muon_joint_muon__centroid_sources --> muon_joint_muon__packet_points
+  muon_joint_muon__check_event_tables --> muon_joint_muon__require_direction_moments
+  muon_joint_muon__directional_estimate --> muon_joint_muon__require_direction_moments
+  muon_joint_muon__event_metadata --> muon_joint_muon__source_representation
   muon_joint_muon__event_response --> muon_joint_muon__directional_estimate
   muon_joint_muon__event_response --> muon_joint_muon__event_metadata
+  muon_joint_muon__fine_batch --> muon_joint_muon__add_orders
+  muon_joint_muon__fine_batch --> muon_joint_muon__primary_light
   muon_joint_muon__fine_batch --> muon_joint_muon_secondary_joint_transport
-  muon_joint_muon__queue_folded_elements --> muon_joint_muon__packet_frame
-  muon_joint_muon__queue_folded_elements --> muon_joint_muon__packet_points
-  muon_joint_muon__queue_folded_elements --> muon_joint_muon__queue_points
   muon_joint_muon__folded_batch --> muon_joint_muon_secondary_fold
+  muon_joint_muon__full_band_points --> muon_joint_muon__above_cherenkov_threshold
   muon_joint_muon__full_band_points --> muon_joint_muon__apply_packet_points
   muon_joint_muon__full_band_points --> muon_joint_muon__axial_band_response
+  muon_joint_muon__full_band_points --> muon_joint_muon__cpu_timer
   muon_joint_muon__full_band_points --> muon_joint_muon__packet_frame
   muon_joint_muon__full_band_points --> muon_joint_muon__packet_points
   muon_joint_muon__full_band_points --> muon_joint_muon__queue_points
@@ -750,16 +897,24 @@ flowchart LR
   muon_joint_muon__ge2_skip_plan --> muon_joint_muon__centroid_sources
   muon_joint_muon__ge2_skip_plan --> muon_joint_muon__greedy_skip
   muon_joint_muon__packet_centroid --> muon_joint_muon__omission_candidates
+  muon_joint_muon__queue_folded_elements --> muon_joint_muon__above_cherenkov_threshold
+  muon_joint_muon__queue_folded_elements --> muon_joint_muon__cpu_timer
+  muon_joint_muon__queue_folded_elements --> muon_joint_muon__packet_frame
+  muon_joint_muon__queue_folded_elements --> muon_joint_muon__packet_points
+  muon_joint_muon__queue_folded_elements --> muon_joint_muon__queue_points
   muon_joint_muon__queue_points --> muon_joint_muon__flush_points
   muon_joint_muon__secondary_ge2 --> muon_joint_muon__flush_points
   muon_joint_muon__secondary_ge2 --> muon_joint_muon__fold_residual
-  muon_joint_muon__secondary_ge2 --> muon_joint_muon__queue_folded_elements
   muon_joint_muon__secondary_ge2 --> muon_joint_muon__full_band_points
   muon_joint_muon__secondary_ge2 --> muon_joint_muon__packet_metadata
   muon_joint_muon__secondary_ge2 --> muon_joint_muon__packet_receivers
+  muon_joint_muon__secondary_ge2 --> muon_joint_muon__queue_folded_elements
+  muon_joint_muon__secondary_metadata --> muon_joint_muon__fold_record
+  muon_joint_muon_secondary_fold --> muon_joint_muon__check_prepared_fold
   muon_joint_muon_secondary_joint_transport --> muon_joint_muon__folded_batch
   muon_joint_muon_secondary_joint_transport --> muon_joint_muon__ge2_bins
   muon_joint_muon_secondary_joint_transport --> muon_joint_muon__ge2_skip_plan
+  muon_joint_muon_secondary_joint_transport --> muon_joint_muon__require_zero_frequency
   muon_joint_muon_secondary_joint_transport --> muon_joint_muon__secondary_ge2
   muon_joint_muon_secondary_joint_transport --> muon_joint_muon__secondary_metadata
   muon_joint_muon_secondary_joint_transport --> muon_joint_muon__secondary_optics
@@ -769,34 +924,48 @@ flowchart LR
   muon_joint_muon_transport_joint_muon --> muon_joint_muon__empty_event_light
   muon_joint_muon_transport_joint_muon --> muon_joint_muon__event_clock
   muon_joint_muon_transport_joint_muon --> muon_joint_muon__event_response
-  muon_joint_muon_transport_joint_muon --> muon_joint_muon__extra_charge
+  muon_joint_muon_transport_joint_muon --> muon_joint_muon__extra_charge_pe
+  muon_joint_muon_transport_joint_muon --> muon_joint_muon__require_zero_frequency
   muon_joint_muon_transport_joint_muon --> muon_joint_muon__select_event_oms
-  shower_api_ShowerTransport_tables --> band_fold_fold_bundle
-  shower_api_ShowerTransport_tables --> ge2_kernel_store_frequency_indices
   shower_api__Receivers_apply --> ge2_apply_folded
-  shower_api__charge_selection --> shower_api__zero_charge
+  shower_api__charge_selection --> shower_api__active_modules
+  shower_api__charge_selection --> shower_api__candidates
+  shower_api__charge_selection --> shower_api__exact_or_fallback
+  shower_api__charge_selection --> shower_api__order_charges
+  shower_api__charge_selection --> shower_api__predictor_metadata
+  shower_api__charge_selection --> shower_api__zero_frequency_sources
+  shower_api__compile_folded_source --> shower_api__compile_part
   shower_api__compile_part --> ge2_node_sources
   shower_api__default_prompt --> prompt_PromptConfig
   shower_api__direct_light --> direct_ring_direct_ring
+  shower_api__direct_light --> shower_api__streamed_direct_light
   shower_api__direct_light --> shower_api_order0_nodes
+  shower_api__exact_or_fallback --> shower_api__zero_charge
   shower_api__first_scattering --> shower_api__prompt_config
+  shower_api__late_prompt_bins --> shower_api__prompt_config
+  shower_api__mean_group_index --> radial_tail_detected_spectrum
+  shower_api__merge_into_cells --> emission_cells_merge
   shower_api__multiple_scattering --> shower_api__charge_selection
   shower_api__multiple_scattering --> shower_api__folded_spectrum
   shower_api__node_band_light --> ge2_delay_groups
-  shower_api__node_band_light --> shower_api__compile_part
+  shower_api__node_band_light --> shower_api__compilation_key
+  shower_api__node_band_light --> shower_api__compile_folded_source
   shower_api__om_clock --> hybrid_orders_readout_origins
   shower_api__predict_charge --> shower_api__zero_charge
   shower_api__radial_screen --> radial_tail_radial_window_counts
   shower_api__radial_screen --> radial_tail_screen_radial_tail
   shower_api__radial_screen --> radial_tail_spectral_attenuation
+  shower_api__response_metadata --> shower_api__cherenkov_weight
+  shower_api__response_metadata --> shower_api__delayed_light_metadata
   shower_api__scattering_source --> shower_api__node_band_light
   shower_api__scattering_source --> shower_api__predict_charge
   shower_api__scattering_source --> shower_api__radial_screen
   shower_api__shower_bins --> readout_inverse_bins
-  shower_api__shower_bins --> shower_api__prompt_config
+  shower_api__shower_bins --> shower_api__late_prompt_bins
   shower_api__shower_bins --> shower_api__relative_spectrum
   shower_api__shower_light --> direct_ring_require_ring
-  shower_api__shower_light --> emission_cells_merge
+  shower_api__shower_light --> shower_api__merge_into_cells
+  shower_api__shower_light --> shower_api__radiating_steps
   shower_api__shower_response --> shower_api__response_metadata
   shower_api__shower_setup --> shower_api__om_clock
   shower_api__shower_setup --> shower_api__receivers
@@ -805,9 +974,11 @@ flowchart LR
   shower_api__shower_tables --> band_fold_fold_bundle
   shower_api__shower_tables --> band_fold_zero_frequency
   shower_api__shower_tables --> ge2_kernel_store_frequency_indices
-  shower_api_order0_nodes --> radial_tail_detected_spectrum
+  shower_api_order0_nodes --> shower_api__mean_group_index
+  shower_api_order0_nodes --> shower_api__node_metadata
   shower_api_order0_nodes --> shower_nodes_shower_nodes
   shower_api_shower_kernel --> shower_api_prepared_route_kernel
+  shower_api_transport_shower --> shower_api__add_near_field_light
   shower_api_transport_shower --> shower_api__direct_light
   shower_api_transport_shower --> shower_api__first_scattering
   shower_api_transport_shower --> shower_api__multiple_scattering
@@ -825,20 +996,28 @@ flowchart LR
   streamed_StreamPlan_of --> streamed__sink_arrays
   streamed_StreamPlan_of --> streamed__validate_plan
   streamed_StreamedShower_direct --> streamed_StreamedShower_shifts
+  streamed__merged_cells --> emission_cells_CellSums
+  streamed__merged_cells --> emission_cells_merge_sums
   streamed__record_cells --> emission_cells_cell_sums
   streamed__record_ring --> direct_ring_Steps
   streamed__record_ring --> direct_ring_order0
   streamed__record_ring --> direct_ring_step_spread_angles
+  streamed__record_steps --> basis_response_earliest_element_arrival
   streamed__secondary_cells --> emission_cells_cell_sums
   streamed__secondary_cells --> emission_cells_merge_sums
   streamed__sink_arrays --> direct_ring_ring_numerics
-  streamed__streamed_component --> emission_cells_CellSums
-  streamed__streamed_component --> emission_cells_merge_sums
-  streamed__streamed_component --> streamed__streamed_fields
-  streamed__streamed_component --> streamed__streamed_muon_light
+  streamed__streamed_component --> streamed__check_kept_steps
+  streamed__streamed_component --> streamed__kept_steps
+  streamed__streamed_component --> streamed__merged_cells
+  streamed__streamed_component --> streamed__streamed_muon
+  streamed__streamed_component --> streamed__streamed_shower
+  streamed__streamed_muon --> streamed__streamed_fields
+  streamed__streamed_muon --> streamed__streamed_muon_light
   streamed__streamed_muon_light --> sources_SpectralLightElements
   streamed__streamed_muon_light --> streamed__cell_ancestry
+  streamed__streamed_muon_light --> streamed__kept_column
   streamed__streamed_muon_light --> streamed_family_roots
+  streamed__streamed_shower --> streamed__streamed_fields
   streamed__validate_plan --> direct_ring_ring_unavailable
   streamed_muon_cells --> emission_cells_CellFrame
   streamed_muon_cells --> emission_cells_EmissionCells

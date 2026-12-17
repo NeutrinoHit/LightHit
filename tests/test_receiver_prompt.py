@@ -325,3 +325,44 @@ def test_screening_source_arguments_follow_the_signature_of_the_grouping_kernel(
     assert by_name['clock_step'] == 1e300 and by_name['radial_only'] is True and by_name['selected'] is None
     assert by_name['theta_min'] == float(config.merge_theta_min) and by_name['r_max'] == backend.radius_range[1]
     assert by_name['covariance_tolerance'] == 1 / float(config.smoothing_factor) ** 2
+
+
+@pytest.mark.parametrize("beta", [1., .745])
+def test_receiver_fine_batch_keeps_scalar_results_across_threads(kernel, beta, monkeypatch, tmp_path):
+    """The grouped bins, charges and error budgets agree for one and two threads."""
+    import numba
+    from lighthit.receiver_prompt import FirstEntryPrompt, first_entry_backend
+
+    backend = first_entry_backend(kernel)
+    if beta != 1.:
+        bands = replace(backend.spectral, metadata=backend.spectral.metadata.copy())
+        bands.prepare_quadratic(backend.geometry, tmp_path)
+        monkeypatch.setattr(backend, "spectral", bands)
+    settings = PromptConfig(element_method="grouped", fuse_bands=True, screen=False, pixel_face=4,
+                            ring_nodes=16, fused_pixel_face=4, fused_ring_nodes=16)
+    previous = numba.get_num_threads()
+    if numba.config.NUMBA_NUM_THREADS < 2:
+        pytest.skip("Two threads are required")
+    try:
+        results = []
+        for threads in (1, 2):
+            numba.set_num_threads(threads)
+            results.append(kernel.transport_prompt(_source(beta), config=settings))
+        assert any(detail.get("quadratic_time")
+                   for unit in results[0].metadata["order1_by_wavelength"]
+                   for detail in unit["order1_surface_numerics"].values())
+        monkeypatch.setattr(FirstEntryPrompt, "fine_tables", lambda self, unit: None)
+        reference = kernel.transport_prompt(_source(beta), config=settings)
+    finally:
+        numba.set_num_threads(previous)
+
+    for result in results:
+        np.testing.assert_array_equal(result.bins_orders_pe, reference.bins_orders_pe)
+        np.testing.assert_array_equal(result.charge_orders_pe, reference.charge_orders_pe)
+        for batch, scalar in zip(result.metadata["order1_by_wavelength"],
+                                 reference.metadata["order1_by_wavelength"], strict=True):
+            for om, expected in scalar["order1_surface_numerics"].items():
+                actual = batch["order1_surface_numerics"][om]
+                for key, value in expected.items():
+                    if not key.endswith("_seconds"):
+                        assert actual[key] == value

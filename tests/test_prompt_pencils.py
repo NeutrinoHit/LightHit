@@ -34,8 +34,10 @@ def test_zero_emission_builds_an_empty_hierarchy():
 
 
 def test_parent_face_requires_whole_child_pixels():
+    elements = shower().elements
+    cone_cosine = Segments.of_elements(elements).cone_cosine
     with pytest.raises(ValueError, match="multiple of its parent"):
-        pencils.parent_keys(np.array([0]), face=3, parent_face=2)
+        pencils.compress(elements, cone_cosine=cone_cosine, config=PromptConfig(pixel_face=3), parent_pixel_face=2)
 
 
 def test_hierarchy_is_independent_of_compression_ranges(monkeypatch):

@@ -1501,34 +1501,48 @@ def angular_weights(points: np.ndarray, receivers: np.ndarray, looks: np.ndarray
     [[[3.0]]]
     """
     bands = angular.shape[0]
-    width = 2 * max_out + 1
     weights = np.zeros((bands, len(point_ids), (degree + 1) * len(pair_lambda)), np.float64)
     tasks = max(1, min(len(point_ids), WEIGHT_TASKS))
     for task in prange(tasks):
-        # scratch of one task
-        wigner = np.empty((degree + 1, width, max_m + 1), np.float64)
-        axis_harmonics = np.empty((max_out + 1) * (max_out + 1), np.float64)
-        rotation_rows = np.empty((width, 2 * max_m + 1), np.float64)
-        rotated = np.empty((bands, width), np.float64)
-        cosines = np.empty(max_m + 1, np.float64)
-        sines = np.empty(max_m + 1, np.float64)
-        active_bands = np.empty(bands, np.bool_)
-        for index in range(task * len(point_ids) // tasks, (task + 1) * len(point_ids) // tasks):
-            point = point_ids[index]
-            receiver = receiver_ids[index]
-            for band in range(bands):
-                active_bands[band] = emitting[band, point] and out_scale[band, receiver] != 0.
-            pair_axis_harmonics(points, receivers, looks, point, receiver, degree, max_m, max_out,
-                                start_norm, jmax, cosines, sines, axis_harmonics, wigner)
-            for ell in range(degree + 1):
-                real_rotation_rows_into(erow=rotation_rows, wigner=wigner, ell=ell, max_out=max_out,
-                                        max_m=max_m, cosines=cosines, sines=sines)
-                centre = starts[ell] + min(ell, max_m)
-                rotate_coefficients(rotation_rows, angular, point, ell, centre, max_out, max_m,
-                                    active_bands, rotated)
-                add_degree_weights(weights, index, ell, rotated, axis_harmonics, alpha, pair_lambda,
-                                   pair_mu, max_out, active_bands)
+        _angular_rows(weights, task * len(point_ids) // tasks, (task + 1) * len(point_ids) // tasks,
+                      points, receivers, looks, angular, point_ids, receiver_ids, emitting, out_scale, starts,
+                      degree, max_m, max_out, alpha, pair_lambda, pair_mu, start_norm, jmax)
     return weights
+
+
+@njit(cache=True, nogil=True)
+def _angular_rows(weights, begin, end, points, receivers, looks, angular, point_ids, receiver_ids,
+                  emitting, out_scale, starts, degree, max_m, max_out, alpha, pair_lambda, pair_mu,
+                  start_norm, jmax):
+    """Rotate the point moments and apply the OM harmonics for rows in [begin, end).
+
+    Points and receivers are in m. The dimensionless angular factors,
+    index arrays and an isotropic example are given in angular_weights.
+    """
+    bands = angular.shape[0]
+    width = 2 * max_out + 1
+    wigner = np.empty((degree + 1, width, max_m + 1), np.float64)
+    axis_harmonics = np.empty((max_out + 1) * (max_out + 1), np.float64)
+    rotation_rows = np.empty((width, 2 * max_m + 1), np.float64)
+    rotated = np.empty((bands, width), np.float64)
+    cosines = np.empty(max_m + 1, np.float64)
+    sines = np.empty(max_m + 1, np.float64)
+    active_bands = np.empty(bands, np.bool_)
+    for index in range(begin, end):
+        point = point_ids[index]
+        receiver = receiver_ids[index]
+        for band in range(bands):
+            active_bands[band] = emitting[band, point] and out_scale[band, receiver] != 0.
+        pair_axis_harmonics(points, receivers, looks, point, receiver, degree, max_m, max_out,
+                            start_norm, jmax, cosines, sines, axis_harmonics, wigner)
+        for ell in range(degree + 1):
+            real_rotation_rows_into(erow=rotation_rows, wigner=wigner, ell=ell, max_out=max_out,
+                                    max_m=max_m, cosines=cosines, sines=sines)
+            centre = starts[ell] + min(ell, max_m)
+            rotate_coefficients(rotation_rows, angular, point, ell, centre, max_out, max_m,
+                                active_bands, rotated)
+            add_degree_weights(weights, index, ell, rotated, axis_harmonics, alpha, pair_lambda,
+                               pair_mu, max_out, active_bands)
 
 
 # ---------------------------------------------------------------------------
@@ -1658,7 +1672,8 @@ def pair_blocks(pairs: PointPairs, *, block_size: int) -> Iterator[PairBlock]:
                             powers=np.column_stack((tau * tau * tau, tau * tau, tau, np.ones(len(tau)))))
 
 
-def block_weights(block: PairBlock, *, system: PointSystem, layout: OperatorLayout) -> np.ndarray:
+def block_weights(block: PairBlock, *, system: PointSystem, layout: OperatorLayout,
+                  parallel: bool = True) -> np.ndarray:
     r""":func:`angular_weights` of the pairs of a block, with the arguments taken from ``system`` and ``layout`` (step 3).
 
     Parameters
@@ -1666,6 +1681,8 @@ def block_weights(block: PairBlock, *, system: PointSystem, layout: OperatorLayo
     block : PairBlock
     system : PointSystem
     layout : OperatorLayout
+    parallel : bool
+        Divide one block among threads when no other blocks run concurrently.
 
     Returns
     -------
@@ -1687,18 +1704,55 @@ def block_weights(block: PairBlock, *, system: PointSystem, layout: OperatorLayo
     >>> block_weights(block, system=system, layout=layout).round(12).tolist()
     [[[2.0]]]
     """
-    return angular_weights(points=system.points, receivers=system.receivers, looks=system.looks,
-                           angular=system.angular, point_ids=block.points,
-                           receiver_ids=block.receivers, emitting=system.emitting,
-                           out_scale=system.out_scale, starts=layout.starts, degree=layout.degree,
-                           max_m=layout.max_m, max_out=layout.max_out, alpha=layout.alpha,
-                           pair_lambda=layout.pair_lambda, pair_mu=layout.pair_mu,
-                           start_norm=layout.start_norm, jmax=layout.jmax)
+    args = (system.points, system.receivers, system.looks, system.angular, block.points, block.receivers,
+            system.emitting, system.out_scale, layout.starts, layout.degree, layout.max_m, layout.max_out,
+            layout.alpha, layout.pair_lambda, layout.pair_mu, layout.start_norm, layout.jmax)
+    if parallel:
+        return angular_weights(*args)
+    weights = np.zeros((len(system.angular), len(block.points), (layout.degree + 1) * len(layout.pair_lambda)))
+    _angular_rows(weights, 0, len(block.points), *args)
+    return weights
+
+
+@njit(cache=True, nogil=True)
+def _design(weights, powers, design):
+    """Write each angular weight times the four dimensionless powers of the radial coordinate.
+
+    The multiplication is in double precision. The destination fixes the
+    precision of the matrix product.
+
+    >>> rows = np.empty((1, 4), np.float32)
+    >>> _design(np.array([[2.]]), np.array([[.125, .25, .5, 1.]]), rows)
+    >>> rows.tolist()
+    [[0.25, 0.5, 1.0, 2.0]]
+    """
+    for i in range(len(weights)):
+        for j in range(weights.shape[1]):
+            for q in range(4):
+                design[i, 4 * j + q] = weights[i, j] * powers[i, q]
+
+
+@njit(cache=True, nogil=True)
+def _lit_bands(weights):
+    """Indices of bands with at least one nonzero angular weight, in input order.
+
+    >>> _lit_bands(np.array([[[0.]], [[1.]]])).tolist()
+    [1]
+    """
+    lit = np.empty(len(weights), np.int64)
+    count = 0
+    for band in range(len(weights)):
+        for value in weights[band].flat:
+            if value != 0.:
+                lit[count] = band
+                count += 1
+                break
+    return lit[:count]
 
 
 def product_with_coefficients(weights_band: np.ndarray, powers: np.ndarray, *, coefficients: np.ndarray,
                               band: int, interval: int, precision: str,
-                              local_cache: OrderedDict) -> np.ndarray:
+                              local_cache: OrderedDict, out: np.ndarray | None = None) -> np.ndarray:
     r"""The design matrix of a block and band times the coefficient matrix (step 4).
 
     The design row of a pair is :math:`D_{(\ell\kappa q)} = W_{\ell\kappa}\,\tau^{3-q}`;
@@ -1709,7 +1763,7 @@ def product_with_coefficients(weights_band: np.ndarray, powers: np.ndarray, *, c
     ``'float64'`` multiplies by the cached matrix of
     :func:`coefficient_matrix`; ``'float32'`` multiplies the design matrix
     cast to single precision by a zero-copy float32 view of the complex64
-    pack, and the product is returned in double.
+    pack. With no output buffer the result is returned in double precision.
 
     Parameters
     ----------
@@ -1722,6 +1776,8 @@ def product_with_coefficients(weights_band: np.ndarray, powers: np.ndarray, *, c
     precision : str
     local_cache : OrderedDict
         As :func:`coefficient_matrix`.
+    out : array, optional
+        Product rows in the precision of the matrix.
 
     Returns
     -------
@@ -1739,22 +1795,24 @@ def product_with_coefficients(weights_band: np.ndarray, powers: np.ndarray, *, c
     ...     band=0, interval=0, precision='float64', local_cache=OrderedDict()).tolist()
     [[2.0, 6.0]]
     """
-    design = (weights_band[:, :, None] * powers[:, None, :]).reshape(len(weights_band), -1)
+    design = np.empty((len(weights_band), 4 * weights_band.shape[1]), dtype=precision)
+    _design(weights_band, powers, design)
     if precision == 'float32':
         matrix = coefficients[band, interval].view(np.float32).reshape(design.shape[1], -1)
-        return (design.astype(np.float32) @ matrix).astype(np.float64)
-    matrix = coefficient_matrix(coefficients=coefficients, band=band, interval=interval,
-                                local_cache=local_cache)
-    return design @ matrix
+    else:
+        matrix = coefficient_matrix(coefficients=coefficients, band=band, interval=interval,
+                                    local_cache=local_cache)
+    product = np.matmul(design, matrix, out=out)
+    return product.astype(np.float64, copy=False) if out is None else product
 
 
 def block_products(pairs: PointPairs, *, system: PointSystem, layout: OperatorLayout,
                    coefficients: np.ndarray, block_size: int, precision: str, local_cache: OrderedDict,
-                   ) -> Iterator[tuple[PairBlock, list[tuple[int, np.ndarray]]]]:
+                   ) -> Iterator[tuple[PairBlock, tuple[np.ndarray, np.ndarray]]]:
     r"""The product rows of every block and band, in the order of the blocks (steps 3 and 4).
 
-    The matrix products of different blocks are independent and release the
-    interpreter lock. In single precision they run on
+    The angular weights and matrix products of each block share one worker.
+    In single precision independent blocks run on
     ``numba.get_num_threads()`` threads, with at most two blocks per thread
     in memory. The caller receives the blocks in their order, so its sums do
     not depend on the number of threads. In double precision the products
@@ -1771,28 +1829,32 @@ def block_products(pairs: PointPairs, *, system: PointSystem, layout: OperatorLa
 
     Yields
     ------
-    (PairBlock, list of (band, (P, 2 W) array))
+    (PairBlock, (band indices, (B, P, 2 W) array))
         The bands with a nonzero weight and their products.
     """
-    def products(block: PairBlock, weights: np.ndarray) -> list[tuple[int, np.ndarray]]:
-        return [(band, product_with_coefficients(weights[band], block.powers, coefficients=coefficients,
-                                                 band=band, interval=block.interval,
-                                                 precision=precision, local_cache=local_cache))
-                for band in range(len(weights)) if np.any(weights[band])]
+    def products(block: PairBlock, weights: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        bands = _lit_bands(weights)
+        values = np.empty((len(bands), len(block.points), 2 * coefficients.shape[-1]), dtype=precision)
+        for b, band in enumerate(bands):
+            product_with_coefficients(weights[band], block.powers, coefficients=coefficients,
+                                      band=band, interval=block.interval, precision=precision,
+                                      local_cache=local_cache, out=values[b])
+        return bands, values
 
-    # 3. W of every pair and band, on all threads of numba
-    weighted = ((block, block_weights(block, system=system, layout=layout))
-                for block in pair_blocks(pairs, block_size=block_size))
-    # 4. design rows W tau^(3-q) times the coefficient matrix
+    def solve(block: PairBlock) -> tuple[np.ndarray, np.ndarray]:
+        weights = block_weights(block, system=system, layout=layout, parallel=False)
+        return products(block, weights)
+
+    blocks = pair_blocks(pairs, block_size=block_size)
     threads = get_num_threads() if precision == 'float32' else 1
     if threads == 1:
-        for block, weights in weighted:
-            yield block, products(block, weights)
+        for block in blocks:
+            yield block, products(block, block_weights(block, system=system, layout=layout))
         return
     with ThreadPoolExecutor(threads) as pool:
         pending = deque()
-        for block, weights in weighted:
-            pending.append((block, pool.submit(products, block, weights)))
+        for block in blocks:
+            pending.append((block, pool.submit(solve, block)))
             if len(pending) == 2 * threads:
                 first, done = pending.popleft()
                 yield first, done.result()
@@ -1851,22 +1913,72 @@ def contract_pairs(result: np.ndarray, *, pairs: PointPairs, system: PointSystem
     0.0705
     """
     flight = bundle['phase'] == 'flight'
-    for block, products in block_products(pairs, system=system, layout=layout, coefficients=coefficients,
+    for block, (bands, values) in block_products(pairs, system=system, layout=layout, coefficients=coefficients,
                                           block_size=block_size, precision=precision, local_cache=local_cache):
-        for band, product in products:
-            # 5. scale and phase, into the OMs
-            accumulate_pairs(result=result, values=product, point_ids=block.points,
-                             receiver_ids=block.receivers, radius=block.radius_m,
-                             times=system.times_ns, out_scale=system.out_scale,
-                             absorption=bundle['absorption'], velocity=bundle['speed'],
-                             omega=bundle['omega'], flight=flight, band=band)
+        if not len(bands):
+            continue
+        accumulate_pairs(result=result, values=values, point_ids=block.points,
+                         receiver_ids=block.receivers, radius=block.radius_m,
+                         times=system.times_ns, out_scale=system.out_scale,
+                         absorption=bundle['absorption'], velocity=bundle['speed'],
+                         omega=bundle['omega'], flight=flight, band=bands)
 
 
-@njit(cache=True, nogil=True)
+@njit(cache=True)
+def _receiver_rows(receivers, receiver_ids):
+    """Link rows of each receiver in input order and return the nonempty receivers.
+
+    Both the receiver count and the row indices are dimensionless.
+
+    >>> active, first, following = _receiver_rows(4, np.array([3, 1, 3]))
+    >>> first.tolist(), following.tolist()
+    ([-1, 1, -1, 0], [2, -1, -1])
+    """
+    first = np.full(receivers, -1, np.int64)
+    active = np.empty(len(receiver_ids), np.int64)
+    following = np.empty_like(active)
+    used = 0
+    for row in range(len(receiver_ids) - 1, -1, -1):
+        receiver = receiver_ids[row]
+        if first[receiver] == -1:
+            active[used] = receiver
+            used += 1
+        following[row] = first[receiver]
+        first[receiver] = row
+    return active[:used], first, following
+
+
+@njit(cache=True, nogil=True, parallel=True)
+def _accumulate_receivers(result, values, point_ids, receiver_ids, radius, times, out_scale,
+                          absorption, velocity, omega, flight, bands):
+    """Add the phased rows by receiver in band order, then in pair order.
+
+    The formula, units and a single-band example are in accumulate_pairs.
+    """
+    active, first, following = _receiver_rows(len(result), receiver_ids)
+    for j in prange(len(active)):
+        receiver = active[j]
+        for b in range(len(bands)):
+            band = bands[b]
+            row = first[receiver]
+            while row != -1:
+                scale = (out_scale[band, receiver] * np.exp(-absorption[band] * radius[row])
+                         / (4 * np.pi * radius[row] * radius[row]))
+                clock = times[point_ids[row]]
+                if flight:
+                    clock += radius[row] / velocity[band]
+                for w in range(len(omega)):
+                    angle = omega[w] * clock
+                    response = np.float64(values[b, row, 2 * w]) + 1j * np.float64(values[b, row, 2 * w + 1])
+                    phase = scale * (np.cos(angle) + 1j * np.sin(angle))
+                    result[receiver, w] += response * phase
+                row = following[row]
+
+
 def accumulate_pairs(result: np.ndarray, values: np.ndarray, point_ids: np.ndarray,
                      receiver_ids: np.ndarray, radius: np.ndarray, times: np.ndarray,
                      out_scale: np.ndarray, absorption: np.ndarray, velocity: np.ndarray,
-                     omega: np.ndarray, flight: bool, band: int) -> None:
+                     omega: np.ndarray, flight: bool, band: int | np.ndarray) -> None:
     r"""Add :math:`s_{bj} e^{-\mu_a r}/(4\pi r^2)\, e^{i\omega(t_p - t_0 + [r/v])}` times the product row of every pair to its OM (step 5).
 
     ``times`` is :math:`t_p - t_0`, so the phase is
@@ -1878,8 +1990,8 @@ def accumulate_pairs(result: np.ndarray, values: np.ndarray, point_ids: np.ndarr
     ----------
     result : (R, W) complex array
         Added to.
-    values : (P, 2 W) array
-        Product rows, real and imaginary parts interleaved.
+    values : (P, 2 W) or (B, P, 2 W) array
+        Product rows, real and imaginary parts interleaved, for one band or a block of B bands.
     point_ids, receiver_ids : (P,) int arrays
         Point and OM of the pairs.
     radius : (P,) array
@@ -1894,19 +2006,9 @@ def accumulate_pairs(result: np.ndarray, values: np.ndarray, point_ids: np.ndarr
         rad/ns.
     flight : bool
         The table has the flight phase :math:`e^{-i\omega r/v}` removed.
-    band : int
-
-    Returns
-    -------
-    None
-
-    Notes
-    -----
-    Time: 386 and 368 ns per pair and band in the full solve of the golden
-    1 TeV and 300 GeV muons (21 and 10 s), measured by
-    ``LIGHTHIT_DATA=<glass bundle> PYTHONPATH=src:experiments python
-    scripts/muon_preview/selection.py`` (output in
-    ``scripts/muon_preview/selection.txt``).
+    band : int or (B,) array
+        Band indices in the order of the products. Each OM receives its rows
+        in band order and in input order within each band.
 
     Example
     -------
@@ -1921,15 +2023,7 @@ def accumulate_pairs(result: np.ndarray, values: np.ndarray, point_ids: np.ndarr
     >>> result.round(12).tolist()
     [[(1+0j)]]
     """
-    for row in range(len(point_ids)):
-        receiver = receiver_ids[row]
-        scale = (out_scale[band, receiver] * np.exp(-absorption[band] * radius[row])
-                 / (4 * np.pi * radius[row] * radius[row]))
-        for w in range(len(omega)):
-            if flight:
-                angle = omega[w] * (times[point_ids[row]] + radius[row] / velocity[band])
-            else:
-                angle = omega[w] * times[point_ids[row]]
-            response = values[row, 2 * w] + 1j * values[row, 2 * w + 1]
-            phase = scale * (np.cos(angle) + 1j * np.sin(angle))
-            result[receiver, w] += response * phase
+    bands = np.atleast_1d(band)
+    products = values[None] if values.ndim == 2 else values
+    _accumulate_receivers(result, products, point_ids, receiver_ids, radius, times, out_scale,
+                          absorption, velocity, omega, flight, bands)

@@ -37,11 +37,28 @@ classDiagram
     alpha : np.ndarray
     residual : float
   }
+  class BesselBlock {
+    first_radius : int
+    values : np.ndarray | None
+    path : Path | None
+    load()
+  }
+  class BesselBlocks {
+    blocks : list
+    max_block_bytes : int
+    scratch_bytes : int
+    compute()
+    transform_into()
+  }
   class FirstEntry {
     surface : SphereSurface
     config : 'ReceiverVertexConfig'
     minimum_return_degree : int
     contract()
+  }
+  class GlassBoundary {
+    receiver : 'FirstEntry | None'
+    contract : dict
   }
   class DirectionalCache {
     grid : CacheGrid
@@ -62,6 +79,21 @@ classDiagram
     metadata()
     save()
     load()
+  }
+  class StepTimer {
+    step()
+    total_s()
+  }
+  class TableSizes {
+    bessel_block_bytes : int
+    temporary_disk_bytes : int
+  }
+  class ResponseInputs {
+    receivers_m : np.ndarray
+    look_directions : np.ndarray
+    alpha : np.ndarray
+    omega_per_ns : np.ndarray
+    frequency_indices : np.ndarray
   }
   DirectionalCache --> CacheGrid
   DirectionalCache --> CouplingTable
@@ -147,6 +179,9 @@ flowchart LR
     directional_CouplingTable_pairs[CouplingTable.pairs]
     directional_CouplingTable_triples[CouplingTable.triples]
     directional_CouplingTable_build[CouplingTable.build]
+    directional_BesselBlock_load[BesselBlock.load]
+    directional_BesselBlocks_compute[BesselBlocks.compute]
+    directional_BesselBlocks_transform_into[BesselBlocks.transform_into]
     directional_FirstEntry_contract[FirstEntry.contract]
     directional_DirectionalCache_radius_range_m[DirectionalCache.radius_range_m]
     directional_DirectionalCache_degree[DirectionalCache.degree]
@@ -156,6 +191,8 @@ flowchart LR
     directional_DirectionalCache_metadata[DirectionalCache.metadata]
     directional_DirectionalCache_save[DirectionalCache.save]
     directional_DirectionalCache_load[DirectionalCache.load]
+    directional_StepTimer_step[StepTimer.step]
+    directional_StepTimer_total_s[StepTimer.total_s]
     directional_acceptance_bandwidth[acceptance_bandwidth]
     directional_angular_rows[angular_rows]
     directional_fold_azimuthal_blocks[fold_azimuthal_blocks]
@@ -163,11 +200,16 @@ flowchart LR
     directional_radial_coefficients[radial_coefficients]
     directional_first_entry_contract[first_entry_contract]
     directional_first_entry[first_entry]
+    directional_glass_boundary[glass_boundary]
     directional_reference_amplitude[reference_amplitude]
     directional_flight_phase[flight_phase]
     directional_check_reusable[check_reusable]
     directional_copy_reused_pairs[copy_reused_pairs]
+    directional_reused_first_entry[reused_first_entry]
+    directional_build_report[build_report]
     directional_table_key[table_key]
+    directional_check_response_inputs[check_response_inputs]
+    directional_om_pair_weights[om_pair_weights]
     directional_dense_source_channels[dense_source_channels]
     directional_directional_response[directional_response]
   end
@@ -257,17 +299,19 @@ flowchart LR
   _directional_numba_wigner_d_into --> _directional_numba__start_value
   cache_CacheGrid_geometric --> angular_check_degree
   cache_acceptance_coefficients --> angular_check_degree
+  directional_BesselBlocks_compute --> directional_bessel_weights
+  directional_BesselBlocks_transform_into --> directional_radial_coefficients
   directional_CouplingTable_build --> angular_check_degree
   directional_CouplingTable_build --> rotation_clebsch_gordan
   directional_DirectionalCache_build --> angular_check_angular_backend
+  directional_DirectionalCache_build --> directional_BesselBlocks_compute
   directional_DirectionalCache_build --> directional_CouplingTable_build
   directional_DirectionalCache_build --> directional_angular_rows
-  directional_DirectionalCache_build --> directional_bessel_weights
-  directional_DirectionalCache_build --> directional_check_reusable
+  directional_DirectionalCache_build --> directional_build_report
   directional_DirectionalCache_build --> directional_copy_reused_pairs
-  directional_DirectionalCache_build --> directional_first_entry
   directional_DirectionalCache_build --> directional_fold_azimuthal_blocks
-  directional_DirectionalCache_build --> directional_radial_coefficients
+  directional_DirectionalCache_build --> directional_glass_boundary
+  directional_DirectionalCache_build --> directional_reused_first_entry
   directional_DirectionalCache_coefficients_at --> directional_flight_phase
   directional_DirectionalCache_coefficients_at --> directional_reference_amplitude
   directional_DirectionalCache_load --> cache_CacheGrid
@@ -281,10 +325,14 @@ flowchart LR
   directional_angular_rows --> angular_resolvent_rows
   directional_check_reusable --> _portable_same_values
   directional_directional_response --> axial_source_real_spherical_harmonics
+  directional_directional_response --> directional_check_response_inputs
   directional_directional_response --> directional_dense_source_channels
+  directional_directional_response --> directional_om_pair_weights
   directional_directional_response --> rotation_components_in_frame
   directional_directional_response --> rotation_pair_frame
   directional_directional_response --> rotation_real_rotation_rows
+  directional_glass_boundary --> directional_first_entry
+  directional_reused_first_entry --> directional_check_reusable
   rotation_real_rotation_rows --> rotation_real_basis_matrix
   rotation_real_rotation_rows --> rotation_wigner_small_d
   rotation_rotation_rows_explicit --> angular_check_degree

@@ -181,6 +181,34 @@ classDiagram
     pairs : int
     om_tests : int
   }
+  class _ConeBand {
+    theta_min_rad : float
+    theta_max_rad : float
+    peak_density : float
+  }
+  class _StepPieces {
+    count : int
+    length_m : float
+    duration_ns : float
+    w0 : float
+    w2 : float
+  }
+  class _BandCosines {
+    low : float
+    high : float
+  }
+  class _StringProjection {
+    h_m : float
+    offset_m : float
+    k_h_m : float
+    d_z : float
+  }
+  class _StringHeights {
+    first : int
+    count : int
+    om_z_m : np.ndarray
+    om_order : np.ndarray
+  }
   class Clock {
     origin_ns : np.ndarray
     first_edge_ns : float
@@ -232,6 +260,19 @@ classDiagram
     light : float
     group_speed : float
   }
+  class WavelengthInterval {
+    low_nm : float
+    high_nm : float
+  }
+  class CapQuadrature {
+    nodes : np.ndarray
+    weights : np.ndarray
+  }
+  class NodeLight {
+    radiates : bool
+    light : float
+    group_speed_m_per_ns : float
+  }
 ```
 
 ## Calls
@@ -265,6 +306,15 @@ flowchart LR
   end
   subgraph _direct_ring_numba [_direct_ring_numba]
     _direct_ring_numba_sharp_pair[sharp_pair]
+    _direct_ring_numba__sharp_pair_bound[_sharp_pair_bound]
+    _direct_ring_numba__sharp_ring_over_wavelength[_sharp_ring_over_wavelength]
+    _direct_ring_numba__cone_band[_cone_band]
+    _direct_ring_numba__step_pieces[_step_pieces]
+    _direct_ring_numba__piece_at_midpoint[_piece_at_midpoint]
+    _direct_ring_numba__spread_band[_spread_band]
+    _direct_ring_numba__spread_step_reach[_spread_step_reach]
+    _direct_ring_numba__pair_at_om[_pair_at_om]
+    _direct_ring_numba__ring_of_piece[_ring_of_piece]
     _direct_ring_numba_ring_of_step[ring_of_step]
     _direct_ring_numba_ring_of_sharp_step[ring_of_sharp_step]
     _direct_ring_numba_ring_of_spread_step[ring_of_spread_step]
@@ -274,6 +324,13 @@ flowchart LR
   end
   subgraph _ring_strings_numba [_ring_strings_numba]
     _ring_strings_numba_add_oms_in_heights[add_oms_in_heights]
+    _ring_strings_numba__near_field_candidates[_near_field_candidates]
+    _ring_strings_numba__widened_band_cosines[_widened_band_cosines]
+    _ring_strings_numba__append_root[_append_root]
+    _ring_strings_numba__edge_heights[_edge_heights]
+    _ring_strings_numba__band_heights[_band_heights]
+    _ring_strings_numba__append_band_interval[_append_band_interval]
+    _ring_strings_numba__add_band_intervals[_add_band_intervals]
     _ring_strings_numba_candidate_oms[candidate_oms]
   end
   subgraph _ring_light_numba [_ring_light_numba]
@@ -302,8 +359,20 @@ flowchart LR
     _spread_cone_numba_cap_light[cap_light]
     _spread_cone_numba_spread_peak_density[spread_peak_density]
     _spread_cone_numba_reach_of_spread_step[reach_of_spread_step]
+    _spread_cone_numba_is_wide_spread[is_wide_spread]
+    _spread_cone_numba_sub_band_pair_bound[sub_band_pair_bound]
     _spread_cone_numba_spread_pair_in_sub_bands[spread_pair_in_sub_bands]
+    _spread_cone_numba_wide_interval[wide_interval]
+    _spread_cone_numba_narrow_interval[narrow_interval]
+    _spread_cone_numba_wide_pair_bound[wide_pair_bound]
+    _spread_cone_numba_narrow_pair_bound[narrow_pair_bound]
+    _spread_cone_numba_append_break[append_break]
+    _spread_cone_numba_append_chord_edge_breaks[append_chord_edge_breaks]
+    _spread_cone_numba_append_knot_breaks[append_knot_breaks]
+    _spread_cone_numba_segment_node[segment_node]
+    _spread_cone_numba_node_light[node_light]
     _spread_cone_numba_spread_pair_per_wavelength[spread_pair_per_wavelength]
+    _spread_cone_numba_cap_quadrature[cap_quadrature]
     _spread_cone_numba_spread_pair[spread_pair]
   end
   _direct_ring_numba_Numerics([_direct_ring_numba.Numerics])
@@ -313,59 +382,94 @@ flowchart LR
   _ring_light_numba_Pair([_ring_light_numba.Pair])
   _ring_light_numba_Piece([_ring_light_numba.Piece])
   _ring_light_numba_Sums([_ring_light_numba.Sums])
+  geometry_identifier([geometry.identifier])
+  _direct_ring_numba__pair_at_om --> _ring_light_numba_Pair
+  _direct_ring_numba__pair_at_om --> _ring_light_numba_acceptance_at
+  _direct_ring_numba__pair_at_om --> _ring_light_numba_central_ray
+  _direct_ring_numba__pair_at_om --> _ring_light_numba_pair_prefactor
+  _direct_ring_numba__piece_at_midpoint --> _ring_light_numba_Piece
+  _direct_ring_numba__ring_of_piece --> _direct_ring_numba__pair_at_om
+  _direct_ring_numba__ring_of_piece --> _direct_ring_numba_sharp_pair
+  _direct_ring_numba__ring_of_piece --> _ring_strings_numba_candidate_oms
+  _direct_ring_numba__ring_of_piece --> _spread_cone_numba_spread_pair
+  _direct_ring_numba__sharp_ring_over_wavelength --> _ring_light_numba_add_to_bins
+  _direct_ring_numba__sharp_ring_over_wavelength --> _ring_light_numba_end_piece_node
+  _direct_ring_numba__sharp_ring_over_wavelength --> _ring_light_numba_inner_piece_node
+  _direct_ring_numba__sharp_ring_over_wavelength --> _ring_light_numba_sharp_ring_light
+  _direct_ring_numba__spread_band --> _spread_cone_numba_spread_peak_density
+  _direct_ring_numba__spread_step_reach --> _spread_cone_numba_reach_of_spread_step
   _direct_ring_numba_order0 --> _direct_ring_numba_ring_of_steps
   _direct_ring_numba_order0 --> _ring_light_numba_Sums
   _direct_ring_numba_ring_of_sharp_step --> _direct_ring_numba_ring_of_step
   _direct_ring_numba_ring_of_spread_step --> _direct_ring_numba_ring_of_step
-  _direct_ring_numba_ring_of_step --> _direct_ring_numba_sharp_pair
-  _direct_ring_numba_ring_of_step --> _ring_light_numba_Pair
-  _direct_ring_numba_ring_of_step --> _ring_light_numba_Piece
-  _direct_ring_numba_ring_of_step --> _ring_light_numba_acceptance_at
-  _direct_ring_numba_ring_of_step --> _ring_light_numba_central_ray
-  _direct_ring_numba_ring_of_step --> _ring_light_numba_pair_prefactor
-  _direct_ring_numba_ring_of_step --> _ring_strings_numba_candidate_oms
-  _direct_ring_numba_ring_of_step --> _spread_cone_numba_reach_of_spread_step
-  _direct_ring_numba_ring_of_step --> _spread_cone_numba_spread_pair
-  _direct_ring_numba_ring_of_step --> _spread_cone_numba_spread_peak_density
+  _direct_ring_numba_ring_of_step --> _direct_ring_numba__cone_band
+  _direct_ring_numba_ring_of_step --> _direct_ring_numba__piece_at_midpoint
+  _direct_ring_numba_ring_of_step --> _direct_ring_numba__ring_of_piece
+  _direct_ring_numba_ring_of_step --> _direct_ring_numba__spread_band
+  _direct_ring_numba_ring_of_step --> _direct_ring_numba__spread_step_reach
+  _direct_ring_numba_ring_of_step --> _direct_ring_numba__step_pieces
   _direct_ring_numba_ring_of_steps --> _direct_ring_numba_ring_of_sharp_step
   _direct_ring_numba_ring_of_steps --> _direct_ring_numba_ring_of_spread_step
   _direct_ring_numba_ring_of_steps --> _direct_ring_numba_work_arrays
-  _direct_ring_numba_sharp_pair --> _ring_light_numba_add_to_bins
+  _direct_ring_numba_sharp_pair --> _direct_ring_numba__sharp_pair_bound
+  _direct_ring_numba_sharp_pair --> _direct_ring_numba__sharp_ring_over_wavelength
   _direct_ring_numba_sharp_pair --> _ring_light_numba_crossing_interval
-  _direct_ring_numba_sharp_pair --> _ring_light_numba_end_piece_node
-  _direct_ring_numba_sharp_pair --> _ring_light_numba_inner_piece_node
-  _direct_ring_numba_sharp_pair --> _ring_light_numba_sharp_ring_light
   _ring_light_numba_crossing_interval --> _ring_light_numba_wavelength_of_phase_index
   _ring_light_numba_pair_prefactor --> _ring_light_numba_cap_solid_angle
   _ring_light_numba_sharp_ring_light --> _ring_light_numba_grid_position
   _ring_light_numba_sharp_ring_light --> _ring_light_numba_interpolate
   _ring_light_numba_sharp_ring_light --> _ring_light_numba_light_per_nm
-  _ring_strings_numba_candidate_oms --> _ring_light_numba_sort_in_place
-  _ring_strings_numba_candidate_oms --> _ring_strings_numba_add_oms_in_heights
+  _ring_strings_numba__add_band_intervals --> _ring_strings_numba__append_band_interval
+  _ring_strings_numba__append_band_interval --> _ring_strings_numba_add_oms_in_heights
+  _ring_strings_numba__band_heights --> _ring_light_numba_sort_in_place
+  _ring_strings_numba__band_heights --> _ring_strings_numba__edge_heights
+  _ring_strings_numba__edge_heights --> _ring_strings_numba__append_root
+  _ring_strings_numba__near_field_candidates --> _ring_strings_numba_add_oms_in_heights
+  _ring_strings_numba_candidate_oms --> _ring_strings_numba__add_band_intervals
+  _ring_strings_numba_candidate_oms --> _ring_strings_numba__band_heights
+  _ring_strings_numba_candidate_oms --> _ring_strings_numba__near_field_candidates
+  _ring_strings_numba_candidate_oms --> _ring_strings_numba__widened_band_cosines
+  _spread_cone_numba_append_chord_edge_breaks --> _ring_light_numba_wavelength_of_phase_index
+  _spread_cone_numba_append_chord_edge_breaks --> _spread_cone_numba_append_break
+  _spread_cone_numba_append_knot_breaks --> _spread_cone_numba_append_break
   _spread_cone_numba_cap_light --> _ring_light_numba_cap_solid_angle
   _spread_cone_numba_cap_light --> _ring_light_numba_distance_table
+  _spread_cone_numba_narrow_interval --> _ring_light_numba_wavelength_of_phase_index
+  _spread_cone_numba_node_light --> _ring_light_numba_interpolate
+  _spread_cone_numba_node_light --> _ring_light_numba_light_per_nm
+  _spread_cone_numba_node_light --> _spread_cone_numba_smeared_chord
+  _spread_cone_numba_node_light --> _spread_cone_numba_spread_cone_cap_mean
   _spread_cone_numba_reach_of_spread_step --> _spread_cone_numba_cap_light
+  _spread_cone_numba_segment_node --> _ring_light_numba_end_piece_node
+  _spread_cone_numba_segment_node --> _ring_light_numba_inner_piece_node
   _spread_cone_numba_spread_cone_cap_mean --> _spread_cone_numba_spread_cone_density
   _spread_cone_numba_spread_cone_density --> _spread_cone_numba_bessel_i0_scaled
   _spread_cone_numba_spread_cone_density --> _spread_cone_numba_vmf_normalisation
+  _spread_cone_numba_spread_pair --> _spread_cone_numba_cap_quadrature
+  _spread_cone_numba_spread_pair --> _spread_cone_numba_is_wide_spread
   _spread_cone_numba_spread_pair --> _spread_cone_numba_spread_pair_in_sub_bands
   _spread_cone_numba_spread_pair --> _spread_cone_numba_spread_pair_per_wavelength
   _spread_cone_numba_spread_pair_in_sub_bands --> _ring_light_numba_add_to_bins
   _spread_cone_numba_spread_pair_in_sub_bands --> _ring_light_numba_distance_table
   _spread_cone_numba_spread_pair_in_sub_bands --> _spread_cone_numba_spread_cone_cap_mean
-  _spread_cone_numba_spread_pair_in_sub_bands --> _spread_cone_numba_vmf_normalisation
+  _spread_cone_numba_spread_pair_in_sub_bands --> _spread_cone_numba_sub_band_pair_bound
   _spread_cone_numba_spread_pair_per_wavelength --> _ring_light_numba_add_to_bins
-  _spread_cone_numba_spread_pair_per_wavelength --> _ring_light_numba_end_piece_node
   _spread_cone_numba_spread_pair_per_wavelength --> _ring_light_numba_grid_position
-  _spread_cone_numba_spread_pair_per_wavelength --> _ring_light_numba_inner_piece_node
-  _spread_cone_numba_spread_pair_per_wavelength --> _ring_light_numba_interpolate
-  _spread_cone_numba_spread_pair_per_wavelength --> _ring_light_numba_light_per_nm
   _spread_cone_numba_spread_pair_per_wavelength --> _ring_light_numba_sort_in_place
-  _spread_cone_numba_spread_pair_per_wavelength --> _ring_light_numba_wavelength_of_phase_index
-  _spread_cone_numba_spread_pair_per_wavelength --> _spread_cone_numba_smeared_chord
-  _spread_cone_numba_spread_pair_per_wavelength --> _spread_cone_numba_spread_cone_cap_mean
+  _spread_cone_numba_spread_pair_per_wavelength --> _spread_cone_numba_append_break
+  _spread_cone_numba_spread_pair_per_wavelength --> _spread_cone_numba_append_chord_edge_breaks
+  _spread_cone_numba_spread_pair_per_wavelength --> _spread_cone_numba_append_knot_breaks
+  _spread_cone_numba_spread_pair_per_wavelength --> _spread_cone_numba_is_wide_spread
+  _spread_cone_numba_spread_pair_per_wavelength --> _spread_cone_numba_narrow_interval
+  _spread_cone_numba_spread_pair_per_wavelength --> _spread_cone_numba_narrow_pair_bound
+  _spread_cone_numba_spread_pair_per_wavelength --> _spread_cone_numba_node_light
+  _spread_cone_numba_spread_pair_per_wavelength --> _spread_cone_numba_segment_node
+  _spread_cone_numba_spread_pair_per_wavelength --> _spread_cone_numba_wide_interval
+  _spread_cone_numba_spread_pair_per_wavelength --> _spread_cone_numba_wide_pair_bound
   _spread_cone_numba_spread_peak_density --> _spread_cone_numba_spread_cone_density
   _spread_cone_numba_spread_peak_density --> _spread_cone_numba_vmf_normalisation
+  _spread_cone_numba_sub_band_pair_bound --> _spread_cone_numba_vmf_normalisation
+  _spread_cone_numba_wide_interval --> _ring_light_numba_wavelength_of_phase_index
   direct_ring_build_ring_tables --> _direct_ring_numba_Tables
   direct_ring_build_ring_tables --> direct_ring_acceptance_table
   direct_ring_build_ring_tables --> direct_ring_band_table
@@ -400,4 +504,5 @@ flowchart LR
   direct_ring_ring_unavailable --> direct_ring_common_sphere_radius
   direct_ring_ring_unavailable --> direct_ring_narrow_bins
   direct_ring_ring_unavailable --> direct_ring_uniform_bins
+  direct_ring_string_lines --> geometry_identifier
 ```

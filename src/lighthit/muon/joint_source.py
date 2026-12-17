@@ -716,6 +716,29 @@ def cell_centroids(source: SpectralLightElements, nodes: ChordNodes, cells: Join
                          tau_variance_ns2=tau_variance)
 
 
+@njit(cache=True, nogil=True)
+def _cone_light(beta, c0, c2, weight, wavelength_nm, phase_index):
+    """Compute cos(theta) = 1/(beta n) and photons per nm for each band and chord node.
+
+    The coefficients c0 and c2 are in photon nm. The chord weights, beta and
+    phase index are dimensionless. Below threshold the light is zero.
+
+    >>> one = np.ones(1)
+    >>> _cone_light(one, one, -one, one, 2 * one, 2 * one)[1].tolist()
+    [[0.1875]]
+    """
+    cones = np.empty((len(phase_index), len(beta)))
+    light = np.empty_like(cones)
+    for b in range(len(phase_index)):
+        n = phase_index[b]
+        for j in range(len(beta)):
+            active = beta[j] * n > 1
+            cones[b, j] = 1 / (beta[j] * n) if active else 1.
+            strength = max(0., c0[j] + c2[j] / n ** 2) if active else 0.
+            light[b, j] = strength * (weight[j] / wavelength_nm[b] ** 2)
+    return cones, light
+
+
 def cone_moments(source: SpectralLightElements, nodes: ChordNodes, cells: JointCells, *,
                  wavelength_nm: np.ndarray, phase_index: np.ndarray, layout: HarmonicLayout, max_m: int,
                  chunk: int) -> ConeMoments:
@@ -793,18 +816,8 @@ def cone_moments(source: SpectralLightElements, nodes: ChordNodes, cells: JointC
         harmonics = direction_harmonics(vectors=np.ascontiguousarray(nodes.direction[lo:hi]), starts=starts,
                                         recurrence_a=layout.recurrence_a, recurrence_b=layout.recurrence_b,
                                         max_m=max_m)
-        cones = np.empty((bands, hi - lo))
-        light = np.empty_like(cones)
-        beta = source.beta[take]
-        c_0, c_2 = source.coefficient0[take], source.coefficient2[take]
-        weight = nodes.weight[lo:hi]
-        for band, (wavelength_b_nm, n_b) in enumerate(zip(wavelength_nm, phase_index)):
-            # x_b = 1/(beta n_b) and S_b above the threshold beta n_b > 1
-            active = beta * n_b > 1
-            cones[band] = np.where(active, 1 / (beta * n_b), 1.)
-            band_light = np.where(active, np.maximum(0., c_0 + c_2 / n_b ** 2), 0.)
-            band_light *= weight / wavelength_b_nm ** 2
-            light[band] = band_light
+        cones, light = _cone_light(source.beta[take], source.coefficient0[take], source.coefficient2[take],
+                                   nodes.weight[lo:hi], wavelength_nm, phase_index)
         accumulate_cone_moments(harmonics=harmonics, cones=cones, light=light,
                                 cell=np.ascontiguousarray(cells.cell[lo:hi]), starts=starts, angular=angular,
                                 photons=photons)

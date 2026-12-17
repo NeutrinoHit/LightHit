@@ -76,9 +76,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from functools import lru_cache
+from typing import NamedTuple
 
 import numpy as np
 from numba import njit
+from numba.extending import register_jitable
 
 #: A root of the quartic of :func:`quadratic_rule` with an imaginary part
 #: below this is taken as real. The coefficients of the quartic are of order
@@ -115,8 +117,7 @@ class QuadraticPanels:
     monotone: bool
 
 
-@dataclass(frozen=True)
-class TimeLevels:
+class TimeLevels(NamedTuple):
     """Time grid of every group (:func:`time_levels`).
 
     Attributes
@@ -131,8 +132,7 @@ class TimeLevels:
     remaining: float
 
 
-@dataclass(frozen=True)
-class GreedyCount:
+class GreedyCount(NamedTuple):
     """Result of :func:`greedy_count`.
 
     Attributes
@@ -395,12 +395,61 @@ def deposit_cdf(cdf: np.ndarray, clock: float, spread: float, front: float, widt
 # 3. Levels
 # ---------------------------------------------------------------------------
 
+@njit(cache=True)
+def group_sum(values: np.ndarray) -> float:
+    r"""Sum group charges or error bounds in the pairwise order of a contiguous float64 reduction.
+
+    The sequence splits at multiples of eight until at most
+    128 remain. The eight partial sums of a leaf combine in pairs. A stack
+    holds the end of each right half and the sum of its left half.
+
+    >>> group_sum(np.arange(200., dtype=np.float64))
+    19900.0
+    """
+    ends = np.empty(64, np.int64)
+    left = np.empty(64)
+    start = 0
+    stop = len(values)
+    depth = 0
+    while True:
+        while stop - start > 128:
+            ends[depth] = stop
+            depth += 1
+            stop = start + (stop - start) // 16 * 8
+        value = 0.
+        if stop - start >= 8:
+            a, b, c, d = values[start:start + 4]
+            e, f, g, h = values[start + 4:start + 8]
+            start += 8
+            while start + 8 <= stop:
+                a += values[start]
+                b += values[start + 1]
+                c += values[start + 2]
+                d += values[start + 3]
+                e += values[start + 4]
+                f += values[start + 5]
+                g += values[start + 6]
+                h += values[start + 7]
+                start += 8
+            value = ((a + b) + (c + d)) + ((e + f) + (g + h))
+        for i in range(start, stop):
+            value += values[i]
+        start = stop
+        while depth and ends[depth - 1] == stop:
+            depth -= 1
+            value = left[depth] + value
+        if not depth:
+            return value
+        left[depth - 1] = value
+        stop = ends[depth - 1]
+
+
+@register_jitable
 def greedy_count(values: np.ndarray, remaining: float, budget: float) -> GreedyCount:
     r"""How many leading values must be subtracted from ``remaining`` to reach ``budget``.
 
-    The subtractions :math:`R_k = R_{k-1} - v_k` run in the given order (one
-    ``numpy.subtract.accumulate``), so the result is bit for bit that of a
-    loop that stops at the first :math:`R_k \le` ``budget``.
+    The subtractions :math:`R_k = R_{k-1} - v_k` run in the given order
+    and stop at the first :math:`R_k \le` ``budget``.
 
     Parameters
     ----------
@@ -422,13 +471,11 @@ def greedy_count(values: np.ndarray, remaining: float, budget: float) -> GreedyC
     >>> greedy_count(values=np.array([0.5, 0.25, 0.125]), remaining=1.0, budget=0.3)
     GreedyCount(count=2, remaining=0.25)
     """
-    values = np.asarray(values, float)
-    if not len(values):
-        return GreedyCount(0, remaining)
-    trail = np.subtract.accumulate(np.concatenate(([remaining], values)))[1:]
-    hit = np.flatnonzero(trail <= budget)
-    count = len(values) if not len(hit) else int(hit[0]) + 1
-    return GreedyCount(count, float(trail[count - 1]))
+    for i in range(len(values)):
+        remaining -= float(values[i])
+        if remaining <= budget:
+            return GreedyCount(i + 1, remaining)
+    return GreedyCount(len(values), remaining)
 
 
 def time_levels(coarse: np.ndarray, fine: np.ndarray, budget: float) -> TimeLevels:
@@ -462,26 +509,43 @@ def time_levels(coarse: np.ndarray, fine: np.ndarray, budget: float) -> TimeLeve
     >>> levels.level.tolist(), round(levels.remaining, 6)
     ([1, 0], 0.3)
     """
-    coarse = np.asarray(coarse, float)
-    fine = np.asarray(fine, float)
-    level = np.zeros(len(coarse), np.int8)
-    remaining = float(np.sum(coarse))
+    choice, _ = choose_levels(np.asarray(coarse, float), np.asarray(fine, float), budget)
+    return choice
+
+
+@register_jitable
+def choose_levels(coarse, fine, budget):
+    """Return the time levels and whether the budget splits a tie.
+
+    The gains and budget are in charge units. Equal gains can be ordered
+    differently by different sorts. A split tie calls for the scalar
+    ordering of time_levels.
+
+    >>> choose_levels(np.ones(3), np.zeros(3), 2.)[1]
+    True
+    """
     if budget == 0:
-        return TimeLevels(np.full(len(coarse), 2, np.int8), 0.)
+        return TimeLevels(np.full(len(coarse), 2, np.int8), 0.), False
+    level = np.zeros(len(coarse), np.int8)
+    remaining = group_sum(coarse)
+    tied = False
 
     # 1. fine grid for the largest gains
     if remaining > budget:
-        order = np.argsort(coarse - fine)[::-1]
-        order = order[coarse[order] > fine[order]]
-        greedy = greedy_count(values=(coarse - fine)[order], remaining=remaining, budget=budget)
-        remaining = greedy.remaining
-        level[order[:greedy.count]] = 1
+        gain = coarse - fine
+        order = np.argsort(gain)[::-1]
+        order = order[gain[order] > 0.]
+        values = gain[order]
+        count, remaining = greedy_count(values, remaining, budget)
+        level[order[:count]] = 1
+        tied = bool(0 < count < len(values) and values[count - 1] == values[count])
 
     # 2. exact lookup for the largest remaining bounds
     if remaining > budget:
         current = np.where(level == 0, coarse, fine)
         order = np.argsort(current)[::-1]
-        greedy = greedy_count(values=current[order], remaining=remaining, budget=budget)
-        remaining = greedy.remaining
-        level[order[:greedy.count]] = 2
-    return TimeLevels(level, max(0., remaining))
+        values = current[order]
+        count, remaining = greedy_count(values, remaining, budget)
+        level[order[:count]] = 2
+        tied = bool(0 < count < len(values) and values[count - 1] == values[count])
+    return TimeLevels(level, max(0., remaining)), tied

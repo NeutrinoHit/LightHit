@@ -84,6 +84,20 @@ run timings. `save` and `load` carry this record as JSON alongside the
 arrays in a compressed NumPy archive. The viewer pads a third column and
 uses `computed_orders` to mark order ≥ 2 as uncomputed.
 
+## Order 1 at several OMs
+
+A single sort orders the pencils of each cell by parent pixel and then by
+child pixel. The parent precedes its children, so an OM that accepts the
+parent can skip directly to the next family.
+
+For a full spectrum or stored band with quadratic bounds, `fine_batch`
+computes all selected OMs together. The time budget applies to each OM
+separately. Full-spectrum bins add the coarse, fine and exact passes in
+that order. Band bins follow the order of the groups. The timing
+`order1_eval_seconds` covers the entire batch. Group counts, refinements
+and error bounds remain available for each OM in `order1_surface_numerics`.
+Spectra without stored bounds use the individual table reads.
+
 ## Order 1 of one pencil
 
 A photon leaves in the direction `s0` at the angle `theta` to the direction of an OM

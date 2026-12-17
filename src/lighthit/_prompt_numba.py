@@ -619,6 +619,19 @@ def finish_pencils(keys: np.ndarray, rows: np.ndarray, order: np.ndarray) -> Pen
         for column in range(rows.shape[1]):
             sums[bin_index, column] += row[column]
 
+    return _pencils_from_sums(sums)
+
+
+@njit(cache=True)
+def _pencils_from_sums(sums):
+    """Normalize the moments of each lit row as in finish_pencils.
+
+    Positions are in m, times in ns and the angular variances in radians squared.
+
+    >>> len(_pencils_from_sums(np.zeros((1, N_PENCIL_MOMENTS))).w0)
+    0
+    """
+    count = len(sums)
     # bins with light
     keep = 0
     for p in range(count):
@@ -704,6 +717,86 @@ def finish_pencils(keys: np.ndarray, rows: np.ndarray, order: np.ndarray) -> Pen
         position_covariance[pencil, 5] = row[20] / w - my * mz
         pencil += 1
     return Pencils(position, direction, w0, w2, time, major, var_major, var_minor, position_covariance)
+
+
+@njit(cache=True, nogil=True)
+def hierarchy_keys(keys, face, ratio):
+    """Number a pixel by its parent followed by its position in the parent.
+
+    The integer key is parent times ratio squared plus the local row times
+    ratio plus the local column. Both pixel counts are dimensionless.
+
+    >>> hierarchy_keys(np.array([0, 1, 4, 5, 2]), 4, 2).tolist()
+    [0, 1, 2, 3, 4]
+    """
+    result = np.empty_like(keys)
+    for i in range(len(keys)):
+        row, column = divmod(keys[i], face)
+        parent = (row // ratio) * (face // ratio) + column // ratio
+        result[i] = (parent * ratio + row % ratio) * ratio + column % ratio
+    return result
+
+
+@njit(cache=True, nogil=True)
+def hierarchy_pencils(keys, moments, order, ratio, root, tiny_light, tolerance):
+    """Sum child moments into parents in pixel order and emit both in preorder.
+
+    Keys from hierarchy_keys and their sort order are dimensionless. The
+    root marker identifies a parent. Its time variance in ns squared is
+    sum(w (t - mean)**2) divided by its weight, floored at tiny_light in
+    photon nm. The relative tolerance checks conservation of emission.
+
+    >>> rows = np.zeros((2, N_PENCIL_MOMENTS))
+    >>> rows[:, 0] = rows[:, 8] = 1.
+    >>> rows[:, 5] = [1., 3.]
+    >>> tree = hierarchy_pencils(np.arange(2), rows, np.arange(2), 2, -2, 1e-300, 1e-10)
+    >>> tree[0].w0.tolist(), tree[3].tolist()
+    ([2.0, 1.0, 1.0], [1.0, 0.0, 0.0])
+    """
+    size = ratio * ratio
+    count = 0
+    previous = -1
+    for i in order:
+        if moments[i, 0] > 0.:
+            parent = keys[i] // size
+            count += 1 + int(parent != previous)
+            previous = parent
+    sums = np.zeros((count, N_PENCIL_MOMENTS))
+    parents = np.empty(count, np.int64)
+    following = np.empty(count, np.int64)
+    variance = np.zeros(count)
+    previous = -1
+    row = 0
+    first = 0
+    for i in order:
+        if moments[i, 0] <= 0.:
+            continue
+        parent = keys[i] // size
+        if parent != previous:
+            previous = parent
+            first = row
+            parents[first] = root
+            row += 1
+        parents[row] = first
+        following[row] = row + 1
+        following[first] = row + 1
+        for m in range(N_PENCIL_MOMENTS):
+            sums[first, m] += moments[i, m]
+            sums[row, m] = moments[i, m]
+        row += 1
+    pencils = _pencils_from_sums(sums)
+    first = 0
+    while first < count:
+        total = 0.
+        for child in range(first + 1, following[first]):
+            total += pencils.w0[child]
+            offset = pencils.time[child] - pencils.time[first]
+            variance[first] += pencils.w0[child] * (offset * offset)
+        if abs(total - pencils.w0[first]) > tolerance * pencils.w0[first]:
+            raise ValueError("coarse angular hierarchy does not conserve emission")
+        variance[first] /= max(pencils.w0[first], tiny_light)
+        first = following[first]
+    return pencils, parents, following, variance
 
 
 # ---------------------------------------------------------------------------

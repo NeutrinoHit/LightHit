@@ -85,14 +85,50 @@ classDiagram
     mean_cosine : np.ndarray
     transverse_second_moment : np.ndarray
   }
+  class Message {
+    position : int
+    size : int
+  }
   class ObjectHeader {
-    messages : dict
+    messages : dict[int, list[Message]]
     one()
+  }
+  class SymbolEntry {
+    name_offset : int
+    header_address : int
+    btree_address : int | None
+    heap_address : int | None
+    is_group()
+  }
+  class Layout {
+    storage : str
+    address : int | None
+    size : int | None
+    chunk_dims : list[int] | None
+  }
+  class Filter {
+    identifier : int
+    data : list[int]
+  }
+  class ChunkLeaf {
+    offsets : list[int]
+    size : int
+    filter_mask : int
+    address : int | None
+  }
+  class DatasetDescription {
+    shape : tuple[int, ...]
+    dtype : np.dtype
+    layout : Layout
+    filters : list[Filter]
   }
   class File {
     dataset()
     groups()
   }
+  DatasetDescription --> Filter
+  DatasetDescription --> Layout
+  ObjectHeader --> Message
 ```
 
 ## Calls
@@ -142,6 +178,7 @@ flowchart LR
     geometry_DetectorGeometrySummary_bounding_radius_m[DetectorGeometrySummary.bounding_radius_m]
     geometry_DetectorGeometrySummary_as_dict[DetectorGeometrySummary.as_dict]
     geometry__readonly_vector[_readonly_vector]
+    geometry_identifier[identifier]
     geometry_describe_geometry[describe_geometry]
     geometry_point_source_radial_range[point_source_radial_range]
   end
@@ -149,12 +186,16 @@ flowchart LR
     vmf_log_density[log_density]
     vmf_mean_cosine[mean_cosine]
     vmf_moments[moments]
+    vmf__checked_spread[_checked_spread]
     vmf_kappa_of_spread[kappa_of_spread]
     vmf_legendre[legendre]
+    vmf__legendre_upward[_legendre_upward]
+    vmf__legendre_downward[_legendre_downward]
     vmf_sample_cosine[sample_cosine]
   end
   subgraph hdf5_minimal [hdf5_minimal]
     hdf5_minimal_ObjectHeader_one[ObjectHeader.one]
+    hdf5_minimal_SymbolEntry_is_group[SymbolEntry.is_group]
     hdf5_minimal_File_dataset[File.dataset]
     hdf5_minimal_File_groups[File.groups]
     hdf5_minimal__unpack[_unpack]
@@ -164,9 +205,13 @@ flowchart LR
   _portable_same_values --> _portable__leaves
   geometry_GeometryRegion_from_positions --> geometry__readonly_vector
   geometry_describe_geometry --> geometry_GeometryRegion_from_positions
+  geometry_describe_geometry --> geometry_identifier
   model_DetectorArray_angular_weight --> model_DetectorArray_head_on_cosine
   model_SpectralMedium_band --> medium_Medium
   model_SpectralMedium_band --> model_SpectralMedium_sample
-  vmf_legendre --> vmf_mean_cosine
+  vmf__legendre_upward --> vmf_mean_cosine
+  vmf_kappa_of_spread --> vmf__checked_spread
+  vmf_legendre --> vmf__legendre_downward
+  vmf_legendre --> vmf__legendre_upward
   vmf_moments --> vmf_mean_cosine
 ```

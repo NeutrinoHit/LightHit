@@ -189,6 +189,9 @@ flowchart LR
   end
   subgraph single_fast [single_fast]
     single_fast__hg_phase_scalar[_hg_phase_scalar]
+    single_fast__directed_rate[_directed_rate]
+    single_fast__spheroid_phase_mean[_spheroid_phase_mean]
+    single_fast__isotropic_flash_rate[_isotropic_flash_rate]
     single_fast_single_scattering_path_rate[single_scattering_path_rate]
     single_fast_single_spectrum_integrand[single_spectrum_integrand]
   end
@@ -274,7 +277,11 @@ flowchart LR
   readout_time_bins --> single_unscattered_fluence
   single__path_rate_backend --> single__check_single_backend
   single__path_rate_numpy_scalar --> single_path_rate_numpy
-  single_fast_single_scattering_path_rate --> single_fast__hg_phase_scalar
+  single_fast__directed_rate --> single_fast__hg_phase_scalar
+  single_fast__isotropic_flash_rate --> single_fast__spheroid_phase_mean
+  single_fast__spheroid_phase_mean --> single_fast__hg_phase_scalar
+  single_fast_single_scattering_path_rate --> single_fast__directed_rate
+  single_fast_single_scattering_path_rate --> single_fast__isotropic_flash_rate
   single_fast_single_spectrum_integrand --> single_fast_single_scattering_path_rate
   single_path_rate_numpy --> single_hg_phase
   single_single_bins --> single__path_rate_backend

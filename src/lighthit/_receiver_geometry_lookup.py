@@ -116,7 +116,7 @@ import math
 from typing import NamedTuple
 
 import numpy as np
-from numba import njit
+from numba import njit, prange
 
 from ._receiver_first_lookup import MOMENTS, atlas_cell, bilinear
 from ._receiver_geometry_fold import fold_coefficients
@@ -1324,7 +1324,31 @@ def add_look_charges(charge: np.ndarray, bins: np.ndarray, look_moment_weights: 
                 bins[j, t] += look_moment_weights[j, m] * (folded.cdf[t + 1, m] - folded.cdf[t, m])
 
 
-@njit(cache=True, nogil=True)
+@njit(cache=True)
+def _fold_ray(ray, weights, radii, angles, clocks, source_weight, direction, basis_x, looks, polynomial,
+              edges, R, g, log_radii, maximum, max_excess, hit_cdf, hit_total, miss_cdf, miss_total,
+              extinction_per_m, scattering_per_m, speed_m_per_ns):
+    """Fold one pencil at times edges minus the emission clock in ns.
+
+    The distances are in metres and the angle in radians. The weights
+    receive the moment coefficients of each look. See sum_linear_pencils
+    for the formula and an example.
+    """
+    for j in range(len(looks)):
+        weights[j] = look_weights(looks[j], basis_x[ray], direction[ray], polynomial, source_weight[ray])
+    if len(looks) == 1:
+        contracted = weighted_profile(radii[ray], angles[ray], R, g, log_radii, maximum, max_excess,
+                                      hit_cdf, hit_total, miss_cdf, miss_total, weights[0])
+        path, values = contracted.path_m, contracted.values
+    else:
+        profile = moment_profile(radii[ray], angles[ray], R, g, log_radii, maximum, max_excess,
+                                 hit_cdf, hit_total, miss_cdf, miss_total)
+        path, values = profile.path_m, profile.moments
+    return fold_linear_moments(path, values, extinction_per_m, scattering_per_m, speed_m_per_ns,
+                                 edges - clocks[ray])
+
+
+@njit(cache=True, nogil=True, parallel={'prange': True, 'numpy': False, 'setitem': False})
 def sum_linear_pencils(radii: np.ndarray, angles: np.ndarray, clocks: np.ndarray, source_weight: np.ndarray,
                        direction: np.ndarray, basis_x: np.ndarray, looks: np.ndarray, polynomial: np.ndarray,
                        edges: np.ndarray, R: float, g: float, log_radii: np.ndarray, maximum: float,
@@ -1337,9 +1361,8 @@ def sum_linear_pencils(radii: np.ndarray, angles: np.ndarray, clocks: np.ndarray
     profile of each pencil is read once, folded linearly and contracted
     with the weights of every look (:func:`look_weights`). With one look
     the profile is contracted before the fold, so the fold runs on one column
-    instead of ten (the two routes give the same charge up to rounding; the single-look
-    route is the shortcut of the usual case of one OM per segment; no
-    timing of it is recorded).
+    instead of ten. Each pencil writes its own cumulative charges in a
+    bounded block. The reduction visits pencils and moments in input order.
 
     Parameters
     ----------
@@ -1383,39 +1406,30 @@ def sum_linear_pencils(radii: np.ndarray, angles: np.ndarray, clocks: np.ndarray
     >>> round(float(result.charge[0]) * 11 / 0.02, 12)
     1.0
     """
-    look_moment_weights = np.empty((len(looks), MOMENTS))
-    charge = np.zeros(len(looks))
-    bins = np.zeros((len(looks), max(0, len(edges) - 1)))
-    for ray in range(len(radii)):
-        r = radii[ray]
-        theta = angles[ray]
+    for r in radii:
         if not pencil_in_atlas(r, R, log_radii):
             raise ValueError('quadrature pencil outside receiver geometry atlas')
 
-        # 1. the look weights c_m of every look
-        for j in range(len(looks)):
-            look_moment_weights[j] = look_weights(look=looks[j], basis_x=basis_x[ray], direction=direction[ray],
-                                                  polynomial=polynomial, weight=source_weight[ray])
-        if len(looks) == 1:
-            # 2-4, one look: contract the profile (steps 1-2 of the profile), then fold it once
-            profile = weighted_profile(r=r, theta=theta, R=R, g=g, log_radii=log_radii, u_max=maximum,
-                                       max_excess=max_excess, hit_cdf=hit_cdf, hit_total=hit_total,
-                                       miss_cdf=miss_cdf, miss_total=miss_total, weights=look_moment_weights[0])
-            folded = fold_linear_moments(path_m=profile.path_m, moments=profile.values,
-                                         extinction_per_m=extinction_per_m, scattering_per_m=scattering_per_m,
-                                         speed_m_per_ns=speed_m_per_ns, edges=edges - clocks[ray])
-            charge[0] += folded.charge[0]
-            add_bin_charges(bins[0], folded.cdf, 0)
-            continue
-
-        # 2. the ten moments on the path nodes of the pencil
-        profile = moment_profile(r=r, theta=theta, R=R, g=g, log_radii=log_radii, u_max=maximum,
-                                 max_excess=max_excess, hit_cdf=hit_cdf, hit_total=hit_total, miss_cdf=miss_cdf,
-                                 miss_total=miss_total)
-        # 3. the linear fold of the ten moments, once for all looks
-        folded = fold_linear_moments(path_m=profile.path_m, moments=profile.moments,
-                                     extinction_per_m=extinction_per_m, scattering_per_m=scattering_per_m,
-                                     speed_m_per_ns=speed_m_per_ns, edges=edges - clocks[ray])
-        # 4. the contraction with the weights of every look
-        add_look_charges(charge=charge, bins=bins, look_moment_weights=look_moment_weights, folded=folded)
+    charge = np.zeros(len(looks))
+    bins = np.zeros((len(looks), max(0, len(edges) - 1)))
+    columns = 1 if len(looks) == 1 else MOMENTS
+    capacity = min(1024, max(1, len(radii)))
+    weights = np.empty((capacity, len(looks), MOMENTS))
+    totals = np.empty((capacity, columns))
+    cumulative = np.empty((capacity, len(edges), columns))
+    for start in range(0, len(radii), capacity):
+        count = min(capacity, len(radii) - start)
+        for i in prange(count):
+            ray = start + i
+            folded = _fold_ray(ray, weights[i], radii, angles, clocks, source_weight, direction, basis_x,
+                               looks, polynomial, edges, R, g, log_radii, maximum, max_excess, hit_cdf, hit_total,
+                               miss_cdf, miss_total, extinction_per_m, scattering_per_m, speed_m_per_ns)
+            totals[i] = folded.charge
+            cumulative[i] = folded.cdf
+        for i in range(count):
+            if len(looks) == 1:
+                charge[0] += totals[i, 0]
+                add_bin_charges(bins[0], cumulative[i], 0)
+            else:
+                add_look_charges(charge, bins, weights[i], LinearFold(totals[i], cumulative[i]))
     return LookCharges(charge=charge, bins=bins)

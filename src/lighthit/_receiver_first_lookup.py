@@ -1030,9 +1030,13 @@ def sum_groups(radii: np.ndarray, angles: np.ndarray, clocks: np.ndarray, spread
                miss_charge: np.ndarray, miss_cdf: np.ndarray, miss_integral: np.ndarray,
                quadratic_time: bool, sinh_u: np.ndarray, quadratic_a: np.ndarray, quadratic_b: np.ndarray,
                quadratic_tv: np.ndarray, time_major: bool = False,
-               prepared: GroupCells | None = None) -> GroupSum:
+               prepared: GroupCells | None = None, levels: np.ndarray | None = None,
+               level: int = 0, charges: np.ndarray | None = None) -> GroupSum:
     r"""Charge and time bins of the groups of one OM (steps 1-4).
 
+    With ``levels``, read only groups at ``level`` in their original order.
+    With precomputed group ``charges`` per unit area the pass only computes
+    bins and guard counts. The caller already has the total charge.
     The coefficients :math:`c_{fm}` of a group contract its four corner
     profiles once into one profile :math:`F_k`; every bin edge then reads one
     number. With ``quadratic_time`` the panels of :math:`F` are deposited
@@ -1112,6 +1116,8 @@ def sum_groups(radii: np.ndarray, angles: np.ndarray, clocks: np.ndarray, spread
     primitive = np.empty(nodes)
     coefficients = np.empty((2, MOMENTS))
     for group in range(len(radii)):
+        if levels is not None and levels[group] != level:
+            continue
         r = radii[group]
         theta = angles[group]
         _check_group_geometry(r=r, theta=theta, R=R, log_radii=log_radii, rows_known=prepared is not None)
@@ -1126,17 +1132,24 @@ def sum_groups(radii: np.ndarray, angles: np.ndarray, clocks: np.ndarray, spread
         cell = scaled.cell
 
         # 3. coefficients and charge
-        _coefficients(coefficients=coefficients, moments=moments[group], scales=scaled.scales)
-        added = _group_charge(total=charge, coefficients=coefficients, cell=cell,
-                              table=hit_charge if cell.hit else miss_charge)
-        charge = added.total
-        if not len(edges):
-            continue
+        if charges is None:
+            _coefficients(coefficients=coefficients, moments=moments[group], scales=scaled.scales)
+            added = _group_charge(total=charge, coefficients=coefficients, cell=cell,
+                                  table=hit_charge if cell.hit else miss_charge)
+            charge = added.total
+            group_charge = added.group
+            if not len(edges):
+                continue
+        else:
+            group_charge = charges[group]
         clock = clocks[group]
         spread = spreads[group]
         if outside_time_window(clock=clock, spread=spread, front=cell.front, width=cell.width, maximum=maximum,
                                edges=edges):
             continue
+
+        if charges is not None:
+            _coefficients(coefficients=coefficients, moments=moments[group], scales=scaled.scales)
 
         # 4. one profile per group; the primitive only for a window wider
         # than the shortest panel, w du
@@ -1149,7 +1162,7 @@ def sum_groups(radii: np.ndarray, angles: np.ndarray, clocks: np.ndarray, spread
         # 4a. quadratic panels when their bound allows
         if quadratic_time:
             if _deposit_quadratic(bins=bins, edges=edges, clock=clock, spread=spread, cell=cell, profile=profile,
-                                  charge=added.group, rule_sinh_u=sinh_u, rule_a=quadratic_a, rule_b=quadratic_b,
+                                  charge=group_charge, rule_sinh_u=sinh_u, rule_a=quadratic_a, rule_b=quadratic_b,
                                   rule_total_variation=quadratic_tv):
                 continue
             guards += 1

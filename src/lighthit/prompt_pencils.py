@@ -48,14 +48,14 @@ Method
    (:func:`range_cuts`) that run on :func:`lighthit.prompt.thread_count`
    threads; a pencil sums its nodes in the order of the elements whatever
    the ranges.
-2. **Parent** (:func:`parent_keys`): the pencil of cell :math:`c`, face
+2. **Parent** (:func:`lighthit._prompt_numba.hierarchy_keys`): the pencil of cell :math:`c`, face
    :math:`f` and pixel :math:`(i, j)`, numbered
    :math:`c\,6F^2 + (fF + i)F + j`, belongs to the parent
    :math:`c\,6F_p^2 + (fF_p + \lfloor i/s\rfloor)F_p + \lfloor j/s\rfloor`.
    With ``parent_pixel_face`` :func:`compress` sums the nodes of every
    range into both kinds of pixels.
-3. **Layout** (:func:`pack_pencils`): every parent is followed by its
-   children (preorder). ``hierarchy_parent`` holds the row of the parent of
+3. **Layout** (:func:`lighthit._prompt_numba.hierarchy_pencils`): every
+   parent is followed by its children (preorder). ``hierarchy_parent`` holds the row of the parent of
    a child and :data:`ROOT_PARENT` for a parent; ``next_node`` of a parent
    is the row of the next parent, so an accepted parent skips its children.
    ``hierarchy_time_var`` of a parent is the spread of the times of its
@@ -81,8 +81,8 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
-from functools import partial
-from typing import TYPE_CHECKING, NamedTuple, cast
+from functools import lru_cache, partial
+from typing import TYPE_CHECKING, cast
 
 import numpy as np
 
@@ -93,8 +93,7 @@ if TYPE_CHECKING:
     from .prompt import PromptConfig, Segments
     from .sources import SpectralLightElements
 
-__all__ = ["RangePencils", "compress", "range_cuts", "pencil_table", "parent_keys", "pack_pencils",
-           "compress_screen"]
+__all__ = ["compress", "range_cuts", "pencil_table", "compress_screen"]
 
 #: Ring nodes of one range of pieces in :func:`compress`. The ranges run in
 #: parallel, so a range must be small against the source. Its hash table of
@@ -145,26 +144,6 @@ PENCIL_KEYS = {
 }
 
 
-class RangePencils(NamedTuple):
-    """The pencils of one range of cells, in children and parent pixels (step 2).
-
-    Attributes
-    ----------
-    fine : lighthit._prompt_numba.Pencils
-        The pencils of the child pixels.
-    coarse : lighthit._prompt_numba.Pencils
-        The pencils of the parent pixels.
-    fine_keys : (P,) int64 array
-        Sorted numbers of the child pencils with light.
-    coarse_keys : (Q,) int64 array
-        Sorted numbers of the parent pencils with light.
-    """
-    fine: Pencils
-    coarse: Pencils
-    fine_keys: np.ndarray
-    coarse_keys: np.ndarray
-
-
 @dataclass(frozen=True)
 class _EmissionArrays:
     start_m: np.ndarray
@@ -186,19 +165,20 @@ class _CellGrid:
     face: int
 
 
-@dataclass(frozen=True)
-class _HierarchyLayout:
-    order: np.ndarray
-    parent: np.ndarray
-    next_node: np.ndarray
-
-
 # ---------------------------------------------------------------------------
 # 1. Pencils
 # ---------------------------------------------------------------------------
 
-# compress takes 4.4 ms for the 478 pieces of notebooks/order1.ipynb (one thread, 2026-12-12):
-# NUMBA_NUM_THREADS=1 python scripts/time_order1.py
+@lru_cache(maxsize=1)
+def prompt_pool(threads: int) -> ThreadPoolExecutor:
+    """Share up to ``threads`` workers between disjoint cell ranges and screening.
+
+    >>> prompt_pool(2) is prompt_pool(2)
+    True
+    """
+    return ThreadPoolExecutor(max_workers=threads)
+
+
 def compress(elements: SpectralLightElements, *, cone_cosine: np.ndarray, config: PromptConfig,
              parent_pixel_face: int | None = None) -> dict[str, np.ndarray]:
     r"""The pencils of the elements: their rings binned by position cell and direction pixel (steps 1-2).
@@ -221,7 +201,7 @@ def compress(elements: SpectralLightElements, *, cone_cosine: np.ndarray, config
         ``ring_nodes`` (:math:`N`).
     parent_pixel_face : int, optional
         :math:`F_p`: also sum the pencils into the parent pixels of this
-        face, laid out by :func:`pack_pencils`. It must divide ``pixel_face``.
+        face, in parent and child order. It must divide ``pixel_face``.
 
     Returns
     -------
@@ -231,7 +211,7 @@ def compress(elements: SpectralLightElements, *, cone_cosine: np.ndarray, config
         ``var_minor`` (P,) rad\ :sup:`2`, ``pos_cov`` (P, 6) m\ :sup:`2`;
         ``ring_nodes_deposited`` without parents is the nominal ring node
         count from the input lengths and settings. With parents the output
-        includes the hierarchy arrays of :func:`pack_pencils`. A source with
+        includes the hierarchy arrays of step 3. A source with
         zero emission still has pieces but produces no pencil rows.
 
     Raises
@@ -269,12 +249,23 @@ def compress(elements: SpectralLightElements, *, cone_cosine: np.ndarray, config
     if len(ranges) == 1:
         parts = [bin_range(ranges[0])]
     else:
-        with ThreadPoolExecutor(max_workers=min(thread_count(), len(ranges))) as pool:
-            parts = list(pool.map(bin_range, ranges))
+        parts = list(prompt_pool(thread_count()).map(bin_range, ranges))
 
     # 3. Assemble one table or the parent-child traversal.
     if parent_pixel_face is not None:
-        return pack_pencils(cast(list[RangePencils], parts), face=grid.face, parent_face=int(parent_pixel_face))
+        trees = cast(list[tuple], parts)
+        offset = 0
+        for pencils, parent, following, _ in trees:
+            if offset:
+                parent[parent >= 0] += offset
+                following += offset
+            offset += len(pencils.w0)
+        columns = list(zip(*trees))
+        table = pencil_table(columns[0])
+        table["hierarchy_parent"] = np.concatenate(columns[1])
+        table["next_node"] = np.concatenate(columns[2])
+        table["hierarchy_time_var"] = np.concatenate(columns[3])
+        return table
     pencils = pencil_table(cast("list[Pencils]", parts))
     pencils["ring_nodes_deposited"] = _ring_nodes_deposited(elements, config=config)
     return pencils
@@ -325,7 +316,7 @@ def _sorted_pieces(emission: _EmissionArrays, *, grid: _CellGrid) -> SubsegmentC
 
 
 def _compress_range(chosen: slice, *, emission: _EmissionArrays, grid: _CellGrid, pieces: SubsegmentCells,
-                    ring_nodes: int, parent_pixel_face: int | None) -> Pencils | RangePencils:
+                    ring_nodes: int, parent_pixel_face: int | None) -> Pencils | tuple:
     from . import _prompt_numba as kernels
 
     node_count = (chosen.stop - chosen.start) * ring_nodes
@@ -336,16 +327,14 @@ def _compress_range(chosen: slice, *, emission: _EmissionArrays, grid: _CellGrid
         ring_nodes=ring_nodes, a_step=grid.piece_m, origin_m=grid.origin_m, dims=grid.cells_per_axis,
         element=pieces.element[chosen], sub=pieces.sub[chosen], capacity=_hash_capacity(node_count))
     keys, moments = binned.keys, binned.moments
-    fine = kernels.finish_pencils(keys=keys, rows=moments, order=np.argsort(keys))
     if parent_pixel_face is None:
-        return fine
-
-    coarse_keys = parent_keys(keys, face=grid.face, parent_face=int(parent_pixel_face))
-    # Sum by parent key, with fine key as the tie breaker within each parent.
-    coarse = kernels.finish_pencils(keys=coarse_keys, rows=moments, order=np.lexsort((keys, coarse_keys)))
-    with_light = moments[:, 0] > 0
-    return RangePencils(fine=fine, coarse=coarse, fine_keys=np.sort(keys[with_light]),
-                        coarse_keys=np.unique(coarse_keys[with_light]))
+        return kernels.finish_pencils(keys=keys, rows=moments, order=np.argsort(keys))
+    if grid.face % parent_pixel_face:
+        raise ValueError("angular refinement must be a multiple of its parent")
+    ratio = grid.face // parent_pixel_face
+    ordered = kernels.hierarchy_keys(keys, grid.face, ratio)
+    return kernels.hierarchy_pencils(ordered, moments, np.argsort(ordered), ratio, ROOT_PARENT,
+                                     TINY_LIGHT, CONSERVATION_TOLERANCE)
 
 
 def _hash_capacity(node_count: int) -> int:
@@ -427,159 +416,9 @@ def pencil_table(parts: list[Pencils]) -> dict[str, np.ndarray]:
     >>> table["w0"], table["pos_cov"].shape
     (array([4., 4.]), (2, 6))
     """
+    if len(parts) == 1:
+        return {key: getattr(parts[0], field) for key, field in PENCIL_KEYS.items()}
     return {key: np.concatenate([getattr(part, field) for part in parts]) for key, field in PENCIL_KEYS.items()}
-
-
-# ---------------------------------------------------------------------------
-# 2-3. Parent pixels
-# ---------------------------------------------------------------------------
-
-def parent_keys(keys: np.ndarray, *, face: int, parent_face: int) -> np.ndarray:
-    r"""Numbers of the parent pixels of the pencils ``keys`` (step 2).
-
-    .. math::
-        c\,6F^2 + (fF + i)F + j \;\mapsto\;
-        c\,6F_p^2 + (fF_p + \lfloor i/s\rfloor)F_p + \lfloor j/s\rfloor,
-        \qquad s = F/F_p .
-
-    Parameters
-    ----------
-    keys : (P,) int64 array
-        Pencil numbers on the cube of ``face`` pixels per edge.
-    face : int
-        :math:`F`.
-    parent_face : int
-        Positive :math:`F_p`; it must divide :math:`F`.
-
-    Returns
-    -------
-    (P,) int64 array
-        Parent numbers.
-
-    Raises
-    ------
-    ValueError
-        A parent pixel cannot be made of a whole number of fine pixels
-        along each edge.
-
-    Example
-    -------
-    Pixel (3, 2) of face 1 in cell 1 of a cube of 4 pixels per edge lies in
-    parent (1, 1) of the cube of 2, number :math:`1\cdot 24 + (1\cdot 2 + 1)\cdot 2 + 1`:
-
-    >>> parent_keys(np.array([1 * 96 + (1 * 4 + 3) * 4 + 2]), face=4, parent_face=2)
-    array([31])
-    """
-    if face % parent_face:
-        raise ValueError("angular refinement must be a multiple of its parent")
-    children_per_edge = face // parent_face
-    cell, pixel = np.divmod(keys, 6 * face * face)
-    cube_face, on_face = np.divmod(pixel, face * face)
-    i, j = np.divmod(on_face, face)
-    return (cell * (6 * parent_face * parent_face)
-            + (cube_face * parent_face + i // children_per_edge) * parent_face + j // children_per_edge)
-
-
-def pack_pencils(parts: list[RangePencils], *, face: int, parent_face: int) -> dict[str, np.ndarray]:
-    r"""Parents followed by their children, with the links of the hierarchy (step 3).
-
-    Parameters
-    ----------
-    parts : list of RangePencils
-        The ranges of :func:`compress`.
-    face, parent_face : int
-        :math:`F` and :math:`F_p`.
-
-    Returns
-    -------
-    dict
-        The pencil arrays of :func:`compress` for parents and children in
-        preorder, and ``hierarchy_parent``, ``next_node``,
-        ``hierarchy_time_var`` (ns\ :sup:`2`, 0 for a child).
-
-    Raises
-    ------
-    ValueError
-        A child without its parent, or a parent whose light is not the sum
-        of its children.
-
-    Example
-    -------
-    One parent of face 1 with its two children of face 2, light 1 and 3 at
-    the times 0 and 4 ns (mean 3 ns, spread :math:`(1\cdot 9 + 3\cdot 1)/4`):
-
-    >>> from lighthit._prompt_numba import Pencils
-    >>> def pencils(w0, time):
-    ...     count = len(w0)
-    ...     return Pencils(position=np.zeros((count, 3)), direction=np.zeros((count, 3)), w0=np.array(w0),
-    ...                    w2=np.zeros(count), time=np.array(time), major=np.zeros((count, 3)),
-    ...                    var_major=np.zeros(count), var_minor=np.zeros(count),
-    ...                    position_covariance=np.zeros((count, 6)))
-    >>> part = RangePencils(fine=pencils([1.0, 3.0], [0.0, 4.0]), coarse=pencils([4.0], [3.0]),
-    ...                     fine_keys=np.array([0, 1]), coarse_keys=np.array([0]))
-    >>> table = pack_pencils([part], face=2, parent_face=1)
-    >>> table["w0"], table["hierarchy_parent"], table["next_node"], table["hierarchy_time_var"]
-    (array([4., 1., 3.]), array([-2,  0,  0]), array([3, 2, 3]), array([3., 0., 0.]))
-    """
-    fine = pencil_table([part.fine for part in parts])
-    coarse = pencil_table([part.coarse for part in parts])
-    fine_keys = np.concatenate([part.fine_keys for part in parts])
-    coarse_keys = np.concatenate([part.coarse_keys for part in parts])
-
-    child_parent_keys = parent_keys(fine_keys, face=face, parent_face=parent_face)
-    parent_rows = _parent_rows(child_parent_keys, coarse_keys=coarse_keys)
-    parent_count = len(coarse_keys)
-    _check_parent_emission(parent_rows, parent_count=parent_count, fine_w0=fine["w0"], coarse_w0=coarse["w0"])
-
-    layout = _hierarchy_layout(parent_rows, parent_count=parent_count)
-    table = {}
-    for key in PENCIL_KEYS:
-        rows = np.concatenate([coarse[key], fine[key]])
-        table[key] = np.ascontiguousarray(rows[layout.order])
-    table["hierarchy_parent"] = layout.parent
-    table["next_node"] = layout.next_node
-    parent_time_var_ns2 = _parent_time_variance_ns2(parent_rows, parent_count=parent_count, fine=fine, coarse=coarse)
-    time_var_ns2 = np.concatenate([parent_time_var_ns2, np.zeros(len(parent_rows))])
-    table["hierarchy_time_var"] = np.ascontiguousarray(time_var_ns2[layout.order])
-    return table
-
-
-def _parent_rows(child_parent_keys: np.ndarray, *, coarse_keys: np.ndarray) -> np.ndarray:
-    parent_rows = np.searchsorted(coarse_keys, child_parent_keys)
-    if np.any(parent_rows >= len(coarse_keys)) or not np.array_equal(coarse_keys[parent_rows], child_parent_keys):
-        raise ValueError("inconsistent coarse angular hierarchy")
-    return parent_rows
-
-
-def _check_parent_emission(parent_rows: np.ndarray, *, parent_count: int, fine_w0: np.ndarray,
-                           coarse_w0: np.ndarray) -> None:
-    total = np.bincount(parent_rows, weights=fine_w0, minlength=parent_count)
-    if not np.allclose(total, coarse_w0, rtol=CONSERVATION_TOLERANCE, atol=0.):
-        raise ValueError("coarse angular hierarchy does not conserve emission")
-
-
-def _hierarchy_layout(parent_rows: np.ndarray, *, parent_count: int) -> _HierarchyLayout:
-    """Sort stably by parent row. Each parent is listed before its own children."""
-    order = np.argsort(np.r_[np.arange(parent_count), parent_rows], kind="stable")
-    inverse = np.empty(len(order), np.int64)
-    inverse[order] = np.arange(len(order))
-    parent = np.r_[np.full(parent_count, ROOT_PARENT), parent_rows].astype(np.int64)[order]
-    child = parent >= 0
-    parent[child] = inverse[parent[child]]
-    next_node = np.arange(1, len(order) + 1, dtype=np.int64)
-    roots = np.flatnonzero(parent == ROOT_PARENT)
-    if len(roots):
-        next_node[roots] = np.r_[roots[1:], len(order)]
-    return _HierarchyLayout(order=order, parent=parent, next_node=next_node)
-
-
-def _parent_time_variance_ns2(parent_rows: np.ndarray, *, parent_count: int, fine: dict[str, np.ndarray],
-                              coarse: dict[str, np.ndarray]) -> np.ndarray:
-    """Use the parent moment as the mean, and the child light as weights."""
-    time_offset_ns = fine["time"] - coarse["time"][parent_rows]
-    weighted_square = fine["w0"] * time_offset_ns ** 2
-    total = np.bincount(parent_rows, weights=weighted_square, minlength=parent_count)
-    return total / np.maximum(coarse["w0"], TINY_LIGHT)
 
 
 # ---------------------------------------------------------------------------
@@ -602,7 +441,7 @@ def compress_screen(elements: SpectralLightElements, segments: Segments, config:
     Returns
     -------
     dict
-        The table of :func:`pack_pencils`.
+        The pencils of :func:`compress` in parent and child order.
 
     Example
     -------

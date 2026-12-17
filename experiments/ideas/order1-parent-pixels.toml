@@ -19,8 +19,8 @@ notes = [
 ]
 
 [code]
-modules = ["lighthit.prompt", "lighthit.prompt_pencils", "lighthit._receiver_first_groups", "lighthit.receiver_prompt"]
-functions = ["compress", "pack_pencils", "prepare"]
+modules = ["lighthit.prompt", "lighthit.prompt_pencils", "lighthit._prompt_numba", "lighthit._receiver_first_groups", "lighthit.receiver_prompt"]
+functions = ["compress", "hierarchy_pencils", "prepare"]
 options = ["PromptConfig(fine_parent_pixel_face=12, fine_parent_smoothing=25, fine_parent_time_spread_ns=1)"]
 scripts = ["scripts/route_speed/order1_settings.py"]
 tests = ["tests/test_route_speedups.py"]

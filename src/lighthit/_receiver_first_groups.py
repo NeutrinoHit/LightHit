@@ -169,10 +169,6 @@ GROUP_COLUMNS = 49
 #: :math:`\hat z`, so the choice of :math:`\hat x` does not change the charge.
 PARALLEL_SINE = 1e-300
 
-#: Initial number of rows of the store of shared emission geometries of one
-#: OM; it doubles when full.
-GEOMETRY_STORE = 1024
-
 #: Columns of a row of the geometry store: :math:`d_x, d_y, d_z, r, h_x, h_y,
 #: h_z, \alpha, t_e, \tau`.
 STORE_COLUMNS = 10
@@ -245,19 +241,16 @@ class GeometryStore(NamedTuple):
 
     Attributes
     ----------
-    slots : (K,) int32 array
-        Row of every shared geometry, -1 before its first pencil.
-    rows : (N, STORE_COLUMNS) array
+    ready : (K,) bool array
+        Shared emission points whose geometry has been computed.
+    rows : (K, STORE_COLUMNS) array
         :class:`PencilGeometry` without the cells.
-    cells : (N, 2) int64 array
+    cells : (K, 2) int64 array
         Radial and clock cells.
-    used : int
-        Rows filled.
     """
-    slots: np.ndarray
+    ready: np.ndarray
     rows: np.ndarray
     cells: np.ndarray
-    used: int
 
 
 class PencilFrame(NamedTuple):
@@ -325,13 +318,10 @@ class GroupTable(NamedTuple):
         Cell of every row: radial, clock, hit, angle, wide.
     values : (N, GROUP_COLUMNS) array
         Sums of every row.
-    used : int
-        Rows filled.
     """
     slots: np.ndarray
     keys: np.ndarray
     values: np.ndarray
-    used: int
 
 
 class GroupSummary(NamedTuple):
@@ -403,9 +393,19 @@ class RegroupedNodes(NamedTuple):
 # ---------------------------------------------------------------------------
 
 @njit(cache=True)
-def _empty_table() -> GroupTable:
-    """A table of groups with 8 slots and 4 rows."""
-    return GroupTable(np.full(8, -1, np.int64), np.empty((4, 5), np.int64), np.zeros((4, GROUP_COLUMNS)), 0)
+def _empty_table(expected: int) -> GroupTable:
+    """Reserve two hash slots per expected group, up to 32768 initial rows.
+
+    The capacity doubles as needed. Only occupied rows need initial sums.
+
+    >>> _empty_table(5).slots.size
+    16
+    """
+    capacity = 4
+    while capacity < expected and capacity < 32768:
+        capacity *= 2
+    return GroupTable(np.full(2 * capacity, -1, np.int64), np.empty((capacity, 5), np.int64),
+                      np.empty((capacity, GROUP_COLUMNS)))
 
 
 @njit(cache=True, inline='always')
@@ -431,36 +431,42 @@ def _group_slot(slots, keys, k0, k1, k2, k3, k4):
 @njit(cache=True)
 def _grow_groups(table):
     """The table of groups with twice the slots and rows, the cells placed anew."""
-    used = table.used
+    used = len(table.keys)
     fresh = np.full(len(table.slots) * 2, -1, np.int64)
     larger_keys = np.empty((len(table.keys) * 2, 5), np.int64)
     larger_keys[:used] = table.keys[:used]
-    larger = np.zeros((len(table.values) * 2, table.values.shape[1]))
+    larger = np.empty((len(table.values) * 2, table.values.shape[1]))
     larger[:used] = table.values[:used]
     for old in range(used):
         fresh[_group_slot(fresh, larger_keys, larger_keys[old, 0], larger_keys[old, 1],
                          larger_keys[old, 2], larger_keys[old, 3], larger_keys[old, 4])] = old
-    return GroupTable(fresh, larger_keys, larger, used)
+    return GroupTable(fresh, larger_keys, larger)
 
 
 @njit(cache=True, inline='always')
-def _group_row(table, k0, k1, k2, k3, k4):
-    """The table and the row of the cell ``(k0..k4)``, a new row if the cell is new; the table grows when half full."""
-    if 2 * (table.used + 1) > len(table.slots):
-        table = _grow_groups(table)
+def _group_row(table, used, k0, k1, k2, k3, k4):
+    """Find the row of a cell, assigning the next unused row on first encounter.
+
+    All five keys and the row count are integers. The caller reserves at
+    least one free row. The first occurrence fixes the sum order.
+
+    >>> table = _empty_table(4)
+    >>> _group_row(table, 0, 1, 2, 3, 4, 5)
+    (1, 0)
+    """
     slots = table.slots
     keys = table.keys
-    used = table.used
     slot = _group_slot(slots, keys, k0, k1, k2, k3, k4)
     if slots[slot] < 0:
         slots[slot] = used
+        table.values[used, :] = 0.
         keys[used, 0] = k0
         keys[used, 1] = k1
         keys[used, 2] = k2
         keys[used, 3] = k3
         keys[used, 4] = k4
         used += 1
-    return GroupTable(slots, keys, table.values, used), slots[slot]
+    return used, slots[slot]
 
 
 @njit(cache=True, inline='always')
@@ -535,10 +541,9 @@ def pencil_geometry(dx: float, dy: float, dz: float, r: float, t_emit: float, R:
 
 @njit(cache=True)
 def _empty_store(geometry_count):
-    """A store for ``geometry_count`` shared geometries, with up to ``GEOMETRY_STORE`` rows to start."""
-    rows = min(geometry_count, GEOMETRY_STORE)
-    return GeometryStore(np.full(geometry_count, -1, np.int32), np.empty((rows, STORE_COLUMNS)),
-                         np.empty((rows, 2), np.int64), 0)
+    """Reserve one row per distinct repeated emission point."""
+    return GeometryStore(np.zeros(geometry_count, np.bool_), np.empty((geometry_count, STORE_COLUMNS)),
+                         np.empty((geometry_count, 2), np.int64))
 
 
 @njit(cache=True, inline='always')
@@ -549,33 +554,24 @@ def _stored_geometry(store, row):
                           values[7], values[8], values[9], store.cells[row, 0], store.cells[row, 1])
 
 
-@njit(cache=True)
+@njit(cache=True, inline='always')
 def _store_geometry(store, shared, geometry):
-    """Keep the geometry of the shared emission point ``shared``; the rows double when full."""
+    """Keep the geometry in the row of the shared emission point."""
     rows = store.rows
     cells = store.cells
-    used = store.used
-    if used == len(rows):
-        larger = np.empty((2 * len(rows), STORE_COLUMNS))
-        larger[:used] = rows[:used]
-        larger_cells = np.empty((2 * len(rows), 2), np.int64)
-        larger_cells[:used] = cells[:used]
-        rows = larger
-        cells = larger_cells
-    store.slots[shared] = used
-    rows[used, 0] = geometry.dx
-    rows[used, 1] = geometry.dy
-    rows[used, 2] = geometry.dz
-    rows[used, 3] = geometry.r
-    rows[used, 4] = geometry.hx
-    rows[used, 5] = geometry.hy
-    rows[used, 6] = geometry.hz
-    rows[used, 7] = geometry.cap
-    rows[used, 8] = geometry.t_emit
-    rows[used, 9] = geometry.tau
-    cells[used, 0] = geometry.radial_cell
-    cells[used, 1] = geometry.clock_cell
-    return GeometryStore(store.slots, rows, cells, used + 1)
+    store.ready[shared] = True
+    rows[shared, 0] = geometry.dx
+    rows[shared, 1] = geometry.dy
+    rows[shared, 2] = geometry.dz
+    rows[shared, 3] = geometry.r
+    rows[shared, 4] = geometry.hx
+    rows[shared, 5] = geometry.hy
+    rows[shared, 6] = geometry.hz
+    rows[shared, 7] = geometry.cap
+    rows[shared, 8] = geometry.t_emit
+    rows[shared, 9] = geometry.tau
+    cells[shared, 0] = geometry.radial_cell
+    cells[shared, 1] = geometry.clock_cell
 
 
 #: Outcomes of :func:`_find_geometry`.
@@ -593,12 +589,9 @@ class FoundGeometry(NamedTuple):
         ``GEOMETRY_FOUND``, ``INSIDE_GLASS`` or ``OUTSIDE_TABLES``.
     geometry : PencilGeometry
         The geometry; zeros but :math:`r` unless found.
-    store : GeometryStore
-        The store, grown when a new shared geometry was kept.
     """
     status: int
     geometry: PencilGeometry
-    store: GeometryStore
 
 
 @njit(cache=True, inline='always')
@@ -612,18 +605,17 @@ def _find_geometry(store, shared, receiver, position, t_emit, R, r_min, r_max, s
     pencils carry less than :math:`e^{-\mu_a r_{max}}` of their light, near
     ones lie in the thin shell between the glass and the first table radius.
     """
-    stored = store.slots[shared] if shared >= 0 else -1
-    if stored >= 0:
-        return FoundGeometry(GEOMETRY_FOUND, _stored_geometry(store, stored), store)
+    if shared >= 0 and store.ready[shared]:
+        return FoundGeometry(GEOMETRY_FOUND, _stored_geometry(store, shared))
     dx, dy, dz, r = _separation(receiver, position)
     if r <= R or r < r_min or r > r_max:
         status = INSIDE_GLASS if r <= R else OUTSIDE_TABLES
-        return FoundGeometry(status, PencilGeometry(0., 0., 0., r, 0., 0., 0., 0., 0., 0., 0, 0), store)
+        return FoundGeometry(status, PencilGeometry(0., 0., 0., r, 0., 0., 0., 0., 0., 0., 0, 0))
     geometry = pencil_geometry(dx=dx, dy=dy, dz=dz, r=r, t_emit=t_emit, R=R, speed_ref=speed_ref,
                                radial_log_step=radial_log_step, clock_step=clock_step)
     if shared >= 0:
-        store = _store_geometry(store, shared, geometry)
-    return FoundGeometry(GEOMETRY_FOUND, geometry, store)
+        _store_geometry(store, shared, geometry)
+    return FoundGeometry(GEOMETRY_FOUND, geometry)
 
 
 @njit(cache=True, inline='always')
@@ -670,7 +662,9 @@ def parent_stands(geometry: PencilGeometry, sx: float, sy: float, sz: float, var
     True
     """
     parent_cosine = (geometry.dx * sx + geometry.dy * sy + geometry.dz * sz) / geometry.r
-    parent_theta = math.acos(min(1., max(-1., parent_cosine)))
+    if parent_cosine <= 0.:
+        return True
+    parent_theta = math.acos(min(1., parent_cosine))
     extent = var_major + position_trace / (geometry.r * geometry.r)
     gap = max(0., parent_theta - geometry.cap)
     return not (parent_theta < .5 * math.pi and gap * gap < smoothing * smoothing * extent)
@@ -1101,7 +1095,8 @@ def _regroup(radii, angles, clocks, spreads, moments, masses, R, radial_log_step
     RegroupedNodes
         In the order of the first node of every group.
     """
-    table = _empty_table()
+    table = _empty_table(len(radii) // 2)
+    used = 0
     log_theta = math.log1p(theta_ratio)
     last_r = 0.
     cap = 0.
@@ -1119,7 +1114,9 @@ def _regroup(radii, angles, clocks, spreads, moments, masses, R, radial_log_step
                           log_theta_ratio=log_theta, theta_thresholds=theta_thresholds, theta_lut=theta_lut,
                           theta_first=theta_first)
         tau = clocks[p] + flight
-        table, index = _group_row(table, radial_cell, int(math.floor(tau / clock_step)), int(cell.hit),
+        if used == len(table.keys):
+            table = _grow_groups(table)
+        used, index = _group_row(table, used, radial_cell, int(math.floor(tau / clock_step)), int(cell.hit),
                                   cell.index, 0)
         row = table.values[index]
         for field in range(2):
@@ -1134,7 +1131,6 @@ def _regroup(radii, angles, clocks, spreads, moments, masses, R, radial_log_step
         row[SUM_RADIUS] += mass * r
         row[SUM_COORDINATE] += mass * cell.coordinate
         row[SUM_EMISSION] += mass * clocks[p]
-    used = table.used
     out_r = np.empty(used)
     out_theta = np.empty(used)
     out_clock = np.empty(used)
@@ -1171,19 +1167,19 @@ class EmittedNodes(NamedTuple):
 
 
 @njit(cache=True)
-def _emit_nodes(table, R, radial_only, polynomial, gauss_x, gauss_w):
+def _emit_nodes(table, used, R, radial_only, polynomial, gauss_x, gauss_w):
     """Step 7: one node per narrow group; the nodes of the width rule per wide one, two angles in screening."""
     wide_groups = 0
-    for j in range(table.used):
+    for j in range(used):
         if table.keys[j, 4] != 0:
             wide_groups += 1
     nodes_per_wide = 2 if radial_only else len(gauss_x) ** 2
-    nodes = _empty_nodes(table.used + wide_groups * (nodes_per_wide - 1))
+    nodes = _empty_nodes(used + wide_groups * (nodes_per_wide - 1))
     emitted = 0
     shape_samples = 0
     raw = np.empty((2, 20))
     rotation = np.empty((3, 3))
-    for j in range(table.used):
+    for j in range(used):
         row = table.values[j]
         group = _group_summary(row, table.keys[j, 2], R)
         if table.keys[j, 4] == 0:
@@ -1298,7 +1294,8 @@ def pencil_groups(receiver: np.ndarray, look: np.ndarray, origin: float, positio
     >>> groups.radii.round(6).tolist(), groups.angles.round(6).tolist(), float(groups.moments[0, 0, 0])
     ([3.162278], [0.321751], 1.0)
     """
-    table = _empty_table()
+    table = _empty_table(len(w0) // 32)
+    used = 0
     log_theta = math.log1p(theta_ratio)
     powers = np.empty((3, 4))
     monomials = 10 if polynomial[3] == 0. else 20
@@ -1321,7 +1318,6 @@ def pencil_groups(receiver: np.ndarray, look: np.ndarray, origin: float, positio
                                receiver=receiver, position=position[p], t_emit=clocks[p] - origin, R=R,
                                r_min=r_min, r_max=r_max, speed_ref=speed_ref, radial_log_step=radial_log_step,
                                clock_step=clock_step)
-        store = found.store
         if found.status == INSIDE_GLASS:
             inside += 1
             continue
@@ -1360,7 +1356,9 @@ def pencil_groups(receiver: np.ndarray, look: np.ndarray, origin: float, positio
         cell = angle_cell(theta=frame.theta, sine=frame.sine, r=r, cap=geometry.cap, R=R,
                           theta_min=theta_min, log_theta_ratio=log_theta, theta_thresholds=theta_thresholds,
                           theta_lut=theta_lut, theta_first=theta_first)
-        table, row_index = _group_row(table, geometry.radial_cell, geometry.clock_cell, int(cell.hit),
+        if used == len(table.keys):
+            table = _grow_groups(table)
+        used, row_index = _group_row(table, used, geometry.radial_cell, geometry.clock_cell, int(cell.hit),
                                       cell.index, int(wide))
         row = table.values[row_index]
 
@@ -1370,7 +1368,7 @@ def pencil_groups(receiver: np.ndarray, look: np.ndarray, origin: float, positio
                     coordinate=cell.coordinate, geometry=geometry, spread=spread)
 
     # 7. one node per narrow group, the nodes of the width rule per wide one
-    emitted_nodes = _emit_nodes(table=table, R=R, radial_only=radial_only, polynomial=polynomial,
+    emitted_nodes = _emit_nodes(table=table, used=used, R=R, radial_only=radial_only, polynomial=polynomial,
                                 gauss_x=gauss_x, gauss_w=gauss_w)
     nodes = emitted_nodes.nodes
     emitted = emitted_nodes.count

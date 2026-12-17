@@ -503,3 +503,30 @@ def test_restore_clock_is_the_phase_of_the_earliest_time():
     spectrum = np.ones((3, 2), complex)
     restored = blas.restore_clock(spectrum, omega=omega, t0_ns=3.)
     np.testing.assert_allclose(restored[:, 1], np.exp(1j * omega * 3.))
+
+
+def test_ge2_receiver_accumulation_keeps_band_and_pair_order():
+    """Each OM receives the same complex sum with one and two threads."""
+    import numba
+    if numba.config.NUMBA_NUM_THREADS < 2:
+        pytest.skip("Two threads are required")
+    rng = np.random.default_rng(42)
+    receivers = rng.integers(0, 13, 601)
+    points = rng.integers(0, 19, len(receivers))
+    bands = np.array([2, 0])
+    values = rng.normal(size=(2, len(points), 10))
+    args = dict(point_ids=points, receiver_ids=receivers, radius=rng.uniform(1., 10., len(points)),
+                times=rng.normal(size=19), out_scale=rng.random((3, 15)), absorption=rng.random(3),
+                velocity=rng.uniform(.1, .5, 3), omega=np.arange(5.) / 10, flight=True)
+    previous = numba.get_num_threads()
+    try:
+        numba.set_num_threads(1)
+        reference = np.zeros((15, 5), complex)
+        for band, product in zip(bands, values):
+            blas.accumulate_pairs(result=reference, values=product, band=band, **args)
+        numba.set_num_threads(2)
+        actual = np.zeros_like(reference)
+        blas.accumulate_pairs(result=actual, values=values, band=bands, **args)
+        np.testing.assert_array_equal(actual, reference)
+    finally:
+        numba.set_num_threads(previous)

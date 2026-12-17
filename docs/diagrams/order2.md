@@ -132,6 +132,11 @@ classDiagram
     tick_of_row : np.ndarray
     pruned : bool
   }
+  class ChordLinks {
+    node_keys : list
+    factors : list
+    geometry_factors : list
+  }
   class SliceLink {
     slice_index : np.ndarray
     weight : np.ndarray
@@ -168,14 +173,25 @@ classDiagram
     points_per_node : list[int]
     blocks : int
   }
+  class PairSetup {
+    computed : bool
+    interval : int
+    tau : float
+  }
   class PairGeometry {
     points_m : np.ndarray
     receivers_m : np.ndarray
-    looks : np.ndarray
+    om_axes : np.ndarray
   }
   class RadialWindow {
     low_m : float
     high_m : float
+  }
+  class ScreenBounds {
+    amplitude : np.ndarray
+    envelope : np.ndarray
+    tolerance_per_point_pe : float
+    off()
   }
   class ShowerBasis {
     cell_m : float
@@ -207,7 +223,7 @@ classDiagram
   class Ge2KernelStore {
     nbytes()
     key()
-    adopt_earlier_names()
+    adopt_equivalent_names()
     find()
     bundle()
     kernel()
@@ -237,11 +253,47 @@ classDiagram
     source_extent_m : float
     source_time_span_ns : float
   }
+  class SelectedPieces {
+    elements : SpectralLightElements
+    pieces : list[SourcePiece]
+    degree : int
+    original_coefficient : float
+    coefficient_fraction_dropped()
+  }
   class TwoFieldSource {
     piece : SourcePiece
-    first : AxialSource
-    second : AxialSource
+    field_c0 : AxialSource
+    field_c2 : AxialSource
   }
+  class DetectorArrays {
+    positions_m : np.ndarray
+    look_directions : np.ndarray
+    area_m2 : np.ndarray
+    alpha : np.ndarray
+    of()
+  }
+  class RadialWindows {
+    radial_min_m : float
+    radial_max_m : float
+    used : np.ndarray
+    used_by_piece : list[np.ndarray]
+    far : np.ndarray
+    tail_pe : np.ndarray
+    radial_tail : dict
+    window_m()
+  }
+  class YieldScales {
+    inverse_wavelength_sq_per_nm2 : np.ndarray
+    inverse_wavelength_index_sq_per_nm2 : np.ndarray
+    out_scale_m2 : np.ndarray
+    of()
+  }
+  class StageTimer {
+    start()
+    stop()
+    elapsed()
+  }
+  SelectedPieces --> SourcePiece
   TwoFieldSource --> AxialSource
   TwoFieldSource --> SourcePiece
   class PieceKey {
@@ -253,6 +305,10 @@ classDiagram
     n_points : int
   }
   class Stopwatch {
+  }
+  class PassClocks {
+    compile : Stopwatch
+    apply : Stopwatch
   }
   class BandSummary {
     wavelength_nm : float
@@ -273,11 +329,12 @@ classDiagram
     points_far : np.ndarray
     points_near : np.ndarray
     tail_pe : np.ndarray
-    points_used_by_band : dict
-    points_by_band : dict
-    summaries : list
+    points_used_by_band : dict[PieceKey, np.ndarray]
+    points_by_band : dict[PieceKey, np.ndarray]
+    summaries : list[BandSummary]
     compile_seconds : float
     apply_seconds : float
+    empty()
   }
   class SpectrumPass {
     spectrum_pe : np.ndarray
@@ -292,7 +349,62 @@ classDiagram
     light : LightElements
     key()
   }
+  class RouteSettings {
+    representation : str
+    track_stencil_center : str
+    near_points : str
+  }
+  class RouteFrequencies {
+    indices : np.ndarray
+    omega_per_ns : np.ndarray
+    output_omega_per_ns : np.ndarray
+  }
+  class RouteClocks {
+    prepare : Stopwatch
+    prompt : Stopwatch
+    readout : Stopwatch
+    began : float
+    timings()
+  }
+  class RouteSource {
+    emitting : SpectralLightElements
+    pieces : list[SourcePiece]
+    frames : list[AxisFrame]
+    references : list[LightElements | None]
+    radial_window_m : tuple[float, float]
+    setup : BandApplication
+  }
+  class SpectrumInputs {
+    kernel : TransportKernel
+    pieces : list[SourcePiece]
+    frames : list[AxisFrame]
+    references : list[LightElements | None]
+    basis : ShowerBasis
+    setup : BandApplication
+    representation : str
+    zero : ZeroFrequencyPass
+    selection : dict[PointSetKey, np.ndarray]
+    active : np.ndarray
+    selected_points()
+  }
+  class ReadoutBins {
+    components_pe : np.ndarray
+    bin_error_bound_pe : np.ndarray
+  }
   BandLight --> SourcePiece
+  PassClocks --> Stopwatch
+  RouteClocks --> Stopwatch
+  RouteSource --> AxisFrame
+  RouteSource --> BandApplication
+  RouteSource --> SourcePiece
+  SpectrumInputs --> AxisFrame
+  SpectrumInputs --> BandApplication
+  SpectrumInputs --> PointSetKey
+  SpectrumInputs --> ShowerBasis
+  SpectrumInputs --> SourcePiece
+  SpectrumInputs --> ZeroFrequencyPass
+  ZeroFrequencyPass --> BandSummary
+  ZeroFrequencyPass --> PieceKey
   class BandSource {
     band : int
     source : AxialSource
@@ -417,6 +529,10 @@ flowchart LR
   end
   subgraph axial_slices [axial_slices]
     axial_slices__check_settings[_check_settings]
+    axial_slices__has_unique_integer_rows[_has_unique_integer_rows]
+    axial_slices__checked_reference_photons[_checked_reference_photons]
+    axial_slices__reference_indices[_reference_indices]
+    axial_slices__check_geometry_matches[_check_geometry_matches]
     axial_slices_align_to_geometry_reference[align_to_geometry_reference]
     axial_slices_axial_origin[axial_origin]
     axial_slices_time_lattice[time_lattice]
@@ -427,6 +543,13 @@ flowchart LR
     axial_slices_node_links[node_links]
     axial_slices_point_channels[point_channels]
     axial_slices_travelling_carrier[travelling_carrier]
+    axial_slices__check_shared_elements[_check_shared_elements]
+    axial_slices_chord_order[chord_order]
+    axial_slices_chord_point_factors[chord_point_factors]
+    axial_slices__link_chord_points[_link_chord_points]
+    axial_slices__compilation_summary[_compilation_summary]
+    axial_slices__slice_layout[_slice_layout]
+    axial_slices__sum_channels[_sum_channels]
     axial_slices_compile_axial_slices[compile_axial_slices]
   end
   subgraph transverse_stencil [transverse_stencil]
@@ -450,10 +573,14 @@ flowchart LR
     slice_channels_fourier_sum[fourier_sum]
   end
   subgraph basis_response [basis_response]
+    basis_response_ScreenBounds_off[ScreenBounds.off]
     basis_response_earliest_element_arrival[earliest_element_arrival]
     basis_response_band_scale_into[band_scale_into]
     basis_response_radial_pair_sum_into[radial_pair_sum_into]
     basis_response_pair_setup_into[pair_setup_into]
+    basis_response_rotate_channels_into[rotate_channels_into]
+    basis_response_weight_fields_into[weight_fields_into]
+    basis_response_contract_degree_into[contract_degree_into]
     basis_response_band_sum_into[band_sum_into]
     basis_response__two_field_kernel[_two_field_kernel]
     basis_response__band_kernel[_band_kernel]
@@ -461,12 +588,21 @@ flowchart LR
     basis_response_pair_geometry_in_source_frame[pair_geometry_in_source_frame]
     basis_response_radial_window[radial_window]
     basis_response__check_tolerance[_check_tolerance]
+    basis_response__check_two_field_inputs[_check_two_field_inputs]
+    basis_response__check_band_sources[_check_band_sources]
+    basis_response__channels_on_common_origin[_channels_on_common_origin]
+    basis_response_two_field_screen_bounds[two_field_screen_bounds]
+    basis_response_band_screen_bounds[band_screen_bounds]
     basis_response_response_two_fields[response_two_fields]
     basis_response_response_per_band[response_per_band]
   end
   subgraph basis_screen [basis_screen]
     basis_screen_source_norm_bound[source_norm_bound]
     basis_screen_radial_norm_bound[radial_norm_bound]
+    basis_screen__norm_cache_of[_norm_cache_of]
+    basis_screen__norm_cache_key[_norm_cache_key]
+    basis_screen__kernel_envelope[_kernel_envelope]
+    basis_screen__interval_of[_interval_of]
     basis_screen_active_bands_into[active_bands_into]
   end
   subgraph shower_basis [shower_basis]
@@ -474,7 +610,7 @@ flowchart LR
   subgraph ge2_kernel_store [ge2_kernel_store]
     ge2_kernel_store_Ge2KernelStore_nbytes[Ge2KernelStore.nbytes]
     ge2_kernel_store_Ge2KernelStore_key[Ge2KernelStore.key]
-    ge2_kernel_store_Ge2KernelStore_adopt_earlier_names[Ge2KernelStore.adopt_earlier_names]
+    ge2_kernel_store_Ge2KernelStore_adopt_equivalent_names[Ge2KernelStore.adopt_equivalent_names]
     ge2_kernel_store_Ge2KernelStore_find[Ge2KernelStore.find]
     ge2_kernel_store_Ge2KernelStore_bundle[Ge2KernelStore.bundle]
     ge2_kernel_store_Ge2KernelStore_kernel[Ge2KernelStore.kernel]
@@ -485,7 +621,10 @@ flowchart LR
     ge2_kernel_store__same_tables[_same_tables]
     ge2_kernel_store__check_receiver_boundary[_check_receiver_boundary]
     ge2_kernel_store__refuse_pack_of_other_quadrature[_refuse_pack_of_other_quadrature]
+    ge2_kernel_store__as_key[_as_key]
     ge2_kernel_store__band_of_wavelength[_band_of_wavelength]
+    ge2_kernel_store__shared_entries[_shared_entries]
+    ge2_kernel_store__check_same_radial_grid[_check_same_radial_grid]
     ge2_kernel_store__with_two_order_slots[_with_two_order_slots]
     ge2_kernel_store__meta_of[_meta_of]
     ge2_kernel_store__bundle_of[_bundle_of]
@@ -508,30 +647,69 @@ flowchart LR
     hybrid_orders_prompt_metadata[prompt_metadata]
   end
   subgraph hybrid_basis [hybrid_basis]
+    hybrid_basis_SelectedPieces_coefficient_fraction_dropped[SelectedPieces.coefficient_fraction_dropped]
+    hybrid_basis_DetectorArrays_of[DetectorArrays.of]
+    hybrid_basis_RadialWindows_window_m[RadialWindows.window_m]
+    hybrid_basis_YieldScales_of[YieldScales.of]
+    hybrid_basis_StageTimer_start[StageTimer.start]
+    hybrid_basis_StageTimer_stop[StageTimer.stop]
+    hybrid_basis_StageTimer_elapsed[StageTimer.elapsed]
     hybrid_basis_transport_hybrid_basis[transport_hybrid_basis]
+    hybrid_basis_select_pieces[select_pieces]
     hybrid_basis_compile_two_fields[compile_two_fields]
+    hybrid_basis_radial_windows[radial_windows]
+    hybrid_basis_ge2_charge_at_zero_frequency[ge2_charge_at_zero_frequency]
+    hybrid_basis_ge2_spectrum_of_active_modules[ge2_spectrum_of_active_modules]
+    hybrid_basis_hybrid_bins[hybrid_bins]
+    hybrid_basis_check_zero_frequency_first[check_zero_frequency_first]
     hybrid_basis_frozen_cone_hybrid[frozen_cone_hybrid]
+    hybrid_basis__ge2_source_label[_ge2_source_label]
+    hybrid_basis__basis_summary[_basis_summary]
+    hybrid_basis_hybrid_metadata[hybrid_metadata]
   end
   subgraph spectral_hybrid [spectral_hybrid]
+    spectral_hybrid_ZeroFrequencyPass_empty[ZeroFrequencyPass.empty]
     spectral_hybrid_BandLight_key[BandLight.key]
+    spectral_hybrid_RouteClocks_timings[RouteClocks.timings]
+    spectral_hybrid_SpectrumInputs_selected_points[SpectrumInputs.selected_points]
     spectral_hybrid_lit_band_pieces[lit_band_pieces]
     spectral_hybrid_compile_piece_band[compile_piece_band]
     spectral_hybrid_as_fusable[as_fusable]
     spectral_hybrid_pair_tolerance_pe[pair_tolerance_pe]
     spectral_hybrid_apply_band[apply_band]
-    spectral_hybrid_zero_frequency_pass[zero_frequency_pass]
-    spectral_hybrid_full_point_selection[full_point_selection]
-    spectral_hybrid_run_is_closed[run_is_closed]
-    spectral_hybrid_full_frequency_pass[full_frequency_pass]
-    spectral_hybrid_pair_screen_bin_bound[pair_screen_bin_bound]
     spectral_hybrid_emitting_elements[emitting_elements]
+    spectral_hybrid_check_route_settings[check_route_settings]
     spectral_hybrid_stencil_references[stencil_references]
     spectral_hybrid_radial_window[radial_window]
     spectral_hybrid_band_application[band_application]
+    spectral_hybrid_route_frequencies[route_frequencies]
+    spectral_hybrid_fastest_group_index[fastest_group_index]
+    spectral_hybrid_route_source[route_source]
+    spectral_hybrid_zero_frequency_pass[zero_frequency_pass]
+    spectral_hybrid_band_summary[band_summary]
+    spectral_hybrid_point_photons[point_photons]
+    spectral_hybrid_add_window_counts[add_window_counts]
+    spectral_hybrid_add_charge_of_band[add_charge_of_band]
+    spectral_hybrid_add_charge_of_fused_bands[add_charge_of_fused_bands]
+    spectral_hybrid_prompt_orders[prompt_orders]
     spectral_hybrid_threshold_is_ambiguous[threshold_is_ambiguous]
+    spectral_hybrid_charge_by_order[charge_by_order]
+    spectral_hybrid_full_point_selection[full_point_selection]
+    spectral_hybrid_run_is_closed[run_is_closed]
+    spectral_hybrid_fused_band_limit[fused_band_limit]
+    spectral_hybrid_full_frequency_pass[full_frequency_pass]
+    spectral_hybrid_check_points_match[check_points_match]
+    spectral_hybrid_compile_on_selection[compile_on_selection]
+    spectral_hybrid_spectrum_of_separate_bands[spectrum_of_separate_bands]
+    spectral_hybrid_spectrum_of_fused_runs[spectrum_of_fused_runs]
+    spectral_hybrid_pair_screen_bin_bound[pair_screen_bin_bound]
+    spectral_hybrid_spectrum_with_charge[spectrum_with_charge]
     spectral_hybrid_hybrid_components[hybrid_components]
+    spectral_hybrid_readout_bins[readout_bins]
     spectral_hybrid_route_metadata[route_metadata]
+    spectral_hybrid_assemble_response[assemble_response]
     spectral_hybrid_transport_spectral_hybrid[transport_spectral_hybrid]
+    spectral_hybrid_run_route[run_route]
   end
   subgraph spectral_bands [spectral_bands]
     spectral_bands_band_field[band_field]
@@ -550,8 +728,12 @@ flowchart LR
   end
   subgraph shower_ge2 [shower.ge2]
     shower_ge2_delay_groups[delay_groups]
+    shower_ge2__numba_threads_for[_numba_threads_for]
+    shower_ge2__compile_emitting_bands[_compile_emitting_bands]
     shower_ge2_node_sources[node_sources]
+    shower_ge2__collapse_one[_collapse_one]
     shower_ge2_collapse[collapse]
+    shower_ge2__one_band[_one_band]
     shower_ge2_apply_folded[apply_folded]
   end
   subgraph near_field [near_field]
@@ -602,24 +784,36 @@ flowchart LR
   axial_fast_cone_harmonics_row_into --> _directional_numba_real_harmonics_kept_into
   axial_fast_harmonic_layout --> _directional_numba_recurrence_tables
   axial_fast_harmonic_layout --> axial_source_channel_index
+  axial_slices__checked_reference_photons --> axial_slices__has_unique_integer_rows
+  axial_slices__link_chord_points --> axial_slices_chord_point_factors
+  axial_slices__link_chord_points --> axial_slices_slice_tick_links
+  axial_slices__link_chord_points --> transverse_stencil_transverse_moment_factors
+  axial_slices__reference_indices --> axial_slices__has_unique_integer_rows
+  axial_slices__slice_layout --> transverse_stencil_slice_light_moments
+  axial_slices__slice_layout --> transverse_stencil_stencil_layout
+  axial_slices__sum_channels --> axial_slices_node_links
+  axial_slices__sum_channels --> slice_channels_accumulate_channels
+  axial_slices_align_to_geometry_reference --> axial_slices__check_geometry_matches
+  axial_slices_align_to_geometry_reference --> axial_slices__checked_reference_photons
+  axial_slices_align_to_geometry_reference --> axial_slices__reference_indices
   axial_slices_compile_axial_slices --> axial_fast_harmonic_layout
   axial_slices_compile_axial_slices --> axial_slices__check_settings
+  axial_slices_compile_axial_slices --> axial_slices__check_shared_elements
+  axial_slices_compile_axial_slices --> axial_slices__compilation_summary
+  axial_slices_compile_axial_slices --> axial_slices__link_chord_points
+  axial_slices_compile_axial_slices --> axial_slices__slice_layout
+  axial_slices_compile_axial_slices --> axial_slices__sum_channels
   axial_slices_compile_axial_slices --> axial_slices_align_to_geometry_reference
   axial_slices_compile_axial_slices --> axial_slices_axial_origin
-  axial_slices_compile_axial_slices --> axial_slices_node_links
+  axial_slices_compile_axial_slices --> axial_slices_chord_order
   axial_slices_compile_axial_slices --> axial_slices_point_channels
   axial_slices_compile_axial_slices --> axial_slices_select_rows
-  axial_slices_compile_axial_slices --> axial_slices_slice_tick_links
   axial_slices_compile_axial_slices --> axial_slices_time_lattice
   axial_slices_compile_axial_slices --> axial_slices_time_rows
   axial_slices_compile_axial_slices --> axial_slices_travelling_carrier
   axial_slices_compile_axial_slices --> axial_source_AxialSource
   axial_slices_compile_axial_slices --> axial_source_chord_quadrature
-  axial_slices_compile_axial_slices --> slice_channels_accumulate_channels
-  axial_slices_compile_axial_slices --> transverse_stencil_slice_light_moments
-  axial_slices_compile_axial_slices --> transverse_stencil_stencil_layout
   axial_slices_compile_axial_slices --> transverse_stencil_stencil_points
-  axial_slices_compile_axial_slices --> transverse_stencil_transverse_moment_factors
   axial_slices_node_links --> slice_channels_NodeLinks
   axial_slices_point_channels --> slice_channels_fourier_sum
   axial_slices_point_channels --> transverse_stencil_TransverseMoments
@@ -651,12 +845,22 @@ flowchart LR
   band_fold_fold_bundle --> band_fold_subdivided_log_radii
   basis_response__band_kernel --> _directional_numba_real_rotation_rows_into
   basis_response__band_kernel --> basis_response_band_sum_into
+  basis_response__band_kernel --> basis_response_contract_degree_into
   basis_response__band_kernel --> basis_response_pair_setup_into
   basis_response__band_kernel --> basis_response_radial_pair_sum_into
+  basis_response__band_kernel --> basis_response_rotate_channels_into
+  basis_response__check_band_sources --> basis_response__check_tolerance
+  basis_response__check_two_field_inputs --> basis_response__check_tolerance
   basis_response__two_field_kernel --> _directional_numba_real_rotation_rows_into
   basis_response__two_field_kernel --> basis_response_band_sum_into
+  basis_response__two_field_kernel --> basis_response_contract_degree_into
   basis_response__two_field_kernel --> basis_response_pair_setup_into
   basis_response__two_field_kernel --> basis_response_radial_pair_sum_into
+  basis_response__two_field_kernel --> basis_response_rotate_channels_into
+  basis_response__two_field_kernel --> basis_response_weight_fields_into
+  basis_response_band_screen_bounds --> basis_response_ScreenBounds_off
+  basis_response_band_screen_bounds --> basis_screen_radial_norm_bound
+  basis_response_band_screen_bounds --> basis_screen_source_norm_bound
   basis_response_pair_setup_into --> _directional_numba_axis_in_pair_frame
   basis_response_pair_setup_into --> _directional_numba_pair_geometry
   basis_response_pair_setup_into --> _directional_numba_radial_interval
@@ -667,45 +871,64 @@ flowchart LR
   basis_response_response_per_band --> _directional_numba_wigner_start_norms
   basis_response_response_per_band --> axial_fast_harmonic_layout
   basis_response_response_per_band --> basis_response__band_kernel
-  basis_response_response_per_band --> basis_response__check_tolerance
+  basis_response_response_per_band --> basis_response__channels_on_common_origin
+  basis_response_response_per_band --> basis_response__check_band_sources
+  basis_response_response_per_band --> basis_response_band_screen_bounds
   basis_response_response_per_band --> basis_response_pair_geometry_in_source_frame
   basis_response_response_per_band --> basis_response_radial_window
-  basis_response_response_per_band --> basis_screen_radial_norm_bound
-  basis_response_response_per_band --> basis_screen_source_norm_bound
   basis_response_response_two_fields --> _directional_numba_wigner_start_norms
   basis_response_response_two_fields --> axial_fast_harmonic_layout
-  basis_response_response_two_fields --> basis_response__check_tolerance
+  basis_response_response_two_fields --> basis_response__check_two_field_inputs
   basis_response_response_two_fields --> basis_response__two_field_kernel
   basis_response_response_two_fields --> basis_response_pair_geometry_in_source_frame
   basis_response_response_two_fields --> basis_response_radial_window
-  basis_response_response_two_fields --> basis_screen_radial_norm_bound
-  basis_response_response_two_fields --> basis_screen_source_norm_bound
-  ge2_kernel_store_Ge2KernelStore_adopt_earlier_names --> ge2_kernel_store_Ge2KernelStore_key
-  ge2_kernel_store_Ge2KernelStore_adopt_earlier_names --> ge2_kernel_store__same_tables
-  ge2_kernel_store_Ge2KernelStore_bundle --> ge2_kernel_store_Ge2KernelStore_adopt_earlier_names
+  basis_response_response_two_fields --> basis_response_two_field_screen_bounds
+  basis_response_two_field_screen_bounds --> basis_response_ScreenBounds_off
+  basis_response_two_field_screen_bounds --> basis_screen_radial_norm_bound
+  basis_response_two_field_screen_bounds --> basis_screen_source_norm_bound
+  basis_screen_active_bands_into --> basis_screen__interval_of
+  basis_screen_radial_norm_bound --> basis_screen__kernel_envelope
+  basis_screen_radial_norm_bound --> basis_screen__norm_cache_key
+  basis_screen_radial_norm_bound --> basis_screen__norm_cache_of
+  ge2_kernel_store_Ge2KernelStore_adopt_equivalent_names --> ge2_kernel_store_Ge2KernelStore_key
+  ge2_kernel_store_Ge2KernelStore_adopt_equivalent_names --> ge2_kernel_store__as_key
+  ge2_kernel_store_Ge2KernelStore_adopt_equivalent_names --> ge2_kernel_store__same_tables
+  ge2_kernel_store_Ge2KernelStore_bundle --> ge2_kernel_store_Ge2KernelStore_adopt_equivalent_names
   ge2_kernel_store_Ge2KernelStore_bundle --> ge2_kernel_store_Ge2KernelStore_key
   ge2_kernel_store_Ge2KernelStore_bundle --> ge2_kernel_store__check_receiver_boundary
   ge2_kernel_store_Ge2KernelStore_bundle --> ge2_kernel_store__refuse_pack_of_other_quadrature
   ge2_kernel_store_Ge2KernelStore_find --> ge2_kernel_store_Ge2KernelStore_key
-  ge2_kernel_store_Ge2KernelStore_kernel --> ge2_kernel_store_Ge2KernelStore_adopt_earlier_names
+  ge2_kernel_store_Ge2KernelStore_kernel --> ge2_kernel_store_Ge2KernelStore_adopt_equivalent_names
   ge2_kernel_store_Ge2KernelStore_kernel --> ge2_kernel_store__band_of_wavelength
   ge2_kernel_store_Ge2KernelStore_kernel --> ge2_kernel_store__with_two_order_slots
   ge2_kernel_store_Ge2KernelStore_load --> ge2_kernel_store__bundle_of
   ge2_kernel_store_Ge2KernelStore_save --> ge2_kernel_store__meta_of
   hybrid_basis_compile_two_fields --> axial_slices_compile_axial_slices
-  hybrid_basis_frozen_cone_hybrid --> basis_response_response_two_fields
   hybrid_basis_frozen_cone_hybrid --> ge2_kernel_store_frequency_indices
+  hybrid_basis_frozen_cone_hybrid --> hybrid_basis_DetectorArrays_of
+  hybrid_basis_frozen_cone_hybrid --> hybrid_basis_YieldScales_of
+  hybrid_basis_frozen_cone_hybrid --> hybrid_basis_check_zero_frequency_first
   hybrid_basis_frozen_cone_hybrid --> hybrid_basis_compile_two_fields
+  hybrid_basis_frozen_cone_hybrid --> hybrid_basis_ge2_charge_at_zero_frequency
+  hybrid_basis_frozen_cone_hybrid --> hybrid_basis_ge2_spectrum_of_active_modules
+  hybrid_basis_frozen_cone_hybrid --> hybrid_basis_hybrid_bins
+  hybrid_basis_frozen_cone_hybrid --> hybrid_basis_hybrid_metadata
+  hybrid_basis_frozen_cone_hybrid --> hybrid_basis_radial_windows
+  hybrid_basis_frozen_cone_hybrid --> hybrid_basis_select_pieces
   hybrid_basis_frozen_cone_hybrid --> hybrid_orders_active_modules
   hybrid_basis_frozen_cone_hybrid --> hybrid_orders_check_prompt_clock
-  hybrid_basis_frozen_cone_hybrid --> hybrid_orders_ge2_bins
-  hybrid_basis_frozen_cone_hybrid --> hybrid_orders_prompt_metadata
   hybrid_basis_frozen_cone_hybrid --> hybrid_orders_readout_origins
-  hybrid_basis_frozen_cone_hybrid --> hybrid_orders_source_pieces
-  hybrid_basis_frozen_cone_hybrid --> radial_tail_radial_window_counts
-  hybrid_basis_frozen_cone_hybrid --> radial_tail_screen_radial_tail
-  hybrid_basis_frozen_cone_hybrid --> radial_tail_spectral_attenuation
-  hybrid_basis_frozen_cone_hybrid --> radial_tail_two_field_photons
+  hybrid_basis_ge2_charge_at_zero_frequency --> basis_response_response_two_fields
+  hybrid_basis_ge2_spectrum_of_active_modules --> basis_response_response_two_fields
+  hybrid_basis_hybrid_bins --> hybrid_orders_ge2_bins
+  hybrid_basis_hybrid_metadata --> hybrid_basis__basis_summary
+  hybrid_basis_hybrid_metadata --> hybrid_basis__ge2_source_label
+  hybrid_basis_hybrid_metadata --> hybrid_orders_prompt_metadata
+  hybrid_basis_radial_windows --> radial_tail_radial_window_counts
+  hybrid_basis_radial_windows --> radial_tail_screen_radial_tail
+  hybrid_basis_radial_windows --> radial_tail_spectral_attenuation
+  hybrid_basis_radial_windows --> radial_tail_two_field_photons
+  hybrid_basis_select_pieces --> hybrid_orders_source_pieces
   hybrid_basis_transport_hybrid_basis --> hybrid_basis_frozen_cone_hybrid
   hybrid_basis_transport_hybrid_basis --> spectral_hybrid_transport_spectral_hybrid
   hybrid_orders_ge2_bins --> readout_inverse_bins
@@ -726,9 +949,13 @@ flowchart LR
   near_field_near_field_ge2 --> near_field__sum_by_om
   near_field_near_field_ge2 --> near_field_near_portions
   radial_tail_spectral_attenuation --> radial_tail_detected_spectrum
+  shower_ge2__compile_emitting_bands --> axial_slices_compile_axial_slices
+  shower_ge2__compile_emitting_bands --> shower_ge2__numba_threads_for
+  shower_ge2__compile_emitting_bands --> spectral_bands_band_field
   shower_ge2_apply_folded --> basis_response_response_per_band
-  shower_ge2_node_sources --> axial_slices_compile_axial_slices
-  shower_ge2_node_sources --> spectral_bands_band_field
+  shower_ge2_apply_folded --> shower_ge2__one_band
+  shower_ge2_collapse --> shower_ge2__collapse_one
+  shower_ge2_node_sources --> shower_ge2__compile_emitting_bands
   slice_channels_accumulate_channels --> slice_channels_channel_blocks
   slice_channels_accumulate_channels --> slice_channels_deposit_node
   slice_channels_cone_harmonics_into --> axial_fast_cone_harmonics_row_into
@@ -747,46 +974,69 @@ flowchart LR
   spectral_bands_apply_band_group --> spectral_bands__reached_oms
   spectral_bands_apply_band_group --> spectral_bands__split_common_points
   spectral_bands_compile_band --> axial_slices_compile_axial_slices
+  spectral_hybrid_add_charge_of_band --> spectral_hybrid_apply_band
+  spectral_hybrid_add_charge_of_fused_bands --> spectral_bands_apply_band_group
+  spectral_hybrid_add_charge_of_fused_bands --> spectral_bands_consecutive_band_groups
+  spectral_hybrid_add_window_counts --> radial_tail_radial_window_counts
+  spectral_hybrid_add_window_counts --> spectral_hybrid_point_photons
   spectral_hybrid_apply_band --> basis_response_response_two_fields
   spectral_hybrid_apply_band --> spectral_bands_band_bundle
+  spectral_hybrid_assemble_response --> spectral_hybrid_route_metadata
   spectral_hybrid_band_application --> spectral_bands_BandApplication
+  spectral_hybrid_compile_on_selection --> spectral_hybrid_check_points_match
+  spectral_hybrid_compile_on_selection --> spectral_hybrid_compile_piece_band
   spectral_hybrid_compile_piece_band --> spectral_bands_compile_band
-  spectral_hybrid_full_frequency_pass --> spectral_bands_BandSource
-  spectral_hybrid_full_frequency_pass --> spectral_bands_apply_band_group
-  spectral_hybrid_full_frequency_pass --> spectral_hybrid_apply_band
-  spectral_hybrid_full_frequency_pass --> spectral_hybrid_as_fusable
-  spectral_hybrid_full_frequency_pass --> spectral_hybrid_compile_piece_band
-  spectral_hybrid_full_frequency_pass --> spectral_hybrid_lit_band_pieces
-  spectral_hybrid_full_frequency_pass --> spectral_hybrid_pair_tolerance_pe
-  spectral_hybrid_full_frequency_pass --> spectral_hybrid_run_is_closed
+  spectral_hybrid_full_frequency_pass --> spectral_hybrid_spectrum_of_fused_runs
+  spectral_hybrid_full_frequency_pass --> spectral_hybrid_spectrum_of_separate_bands
   spectral_hybrid_hybrid_components --> hybrid_orders_ge2_bins
   spectral_hybrid_lit_band_pieces --> spectral_bands_band_field
   spectral_hybrid_pair_screen_bin_bound --> readout_inverse_bins
+  spectral_hybrid_prompt_orders --> hybrid_orders_check_prompt_clock
+  spectral_hybrid_readout_bins --> spectral_hybrid_hybrid_components
+  spectral_hybrid_readout_bins --> spectral_hybrid_pair_screen_bin_bound
+  spectral_hybrid_route_frequencies --> ge2_kernel_store_frequency_indices
   spectral_hybrid_route_metadata --> hybrid_orders_prompt_metadata
-  spectral_hybrid_transport_spectral_hybrid --> ge2_kernel_store_frequency_indices
-  spectral_hybrid_transport_spectral_hybrid --> hybrid_orders_active_modules
-  spectral_hybrid_transport_spectral_hybrid --> hybrid_orders_check_prompt_clock
-  spectral_hybrid_transport_spectral_hybrid --> hybrid_orders_readout_origins
-  spectral_hybrid_transport_spectral_hybrid --> hybrid_orders_source_pieces
-  spectral_hybrid_transport_spectral_hybrid --> radial_tail_screen_radial_tail
-  spectral_hybrid_transport_spectral_hybrid --> spectral_bands_FusionCounts
-  spectral_hybrid_transport_spectral_hybrid --> spectral_hybrid_band_application
-  spectral_hybrid_transport_spectral_hybrid --> spectral_hybrid_emitting_elements
-  spectral_hybrid_transport_spectral_hybrid --> spectral_hybrid_full_frequency_pass
-  spectral_hybrid_transport_spectral_hybrid --> spectral_hybrid_full_point_selection
-  spectral_hybrid_transport_spectral_hybrid --> spectral_hybrid_hybrid_components
-  spectral_hybrid_transport_spectral_hybrid --> spectral_hybrid_pair_screen_bin_bound
-  spectral_hybrid_transport_spectral_hybrid --> spectral_hybrid_radial_window
-  spectral_hybrid_transport_spectral_hybrid --> spectral_hybrid_route_metadata
-  spectral_hybrid_transport_spectral_hybrid --> spectral_hybrid_stencil_references
-  spectral_hybrid_transport_spectral_hybrid --> spectral_hybrid_threshold_is_ambiguous
-  spectral_hybrid_transport_spectral_hybrid --> spectral_hybrid_zero_frequency_pass
-  spectral_hybrid_zero_frequency_pass --> radial_tail_radial_window_counts
+  spectral_hybrid_route_source --> hybrid_orders_source_pieces
+  spectral_hybrid_route_source --> spectral_hybrid_band_application
+  spectral_hybrid_route_source --> spectral_hybrid_check_route_settings
+  spectral_hybrid_route_source --> spectral_hybrid_emitting_elements
+  spectral_hybrid_route_source --> spectral_hybrid_radial_window
+  spectral_hybrid_route_source --> spectral_hybrid_stencil_references
+  spectral_hybrid_run_route --> hybrid_orders_active_modules
+  spectral_hybrid_run_route --> hybrid_orders_readout_origins
+  spectral_hybrid_run_route --> radial_tail_screen_radial_tail
+  spectral_hybrid_run_route --> spectral_bands_FusionCounts
+  spectral_hybrid_run_route --> spectral_hybrid_assemble_response
+  spectral_hybrid_run_route --> spectral_hybrid_charge_by_order
+  spectral_hybrid_run_route --> spectral_hybrid_fastest_group_index
+  spectral_hybrid_run_route --> spectral_hybrid_full_frequency_pass
+  spectral_hybrid_run_route --> spectral_hybrid_full_point_selection
+  spectral_hybrid_run_route --> spectral_hybrid_prompt_orders
+  spectral_hybrid_run_route --> spectral_hybrid_readout_bins
+  spectral_hybrid_run_route --> spectral_hybrid_route_frequencies
+  spectral_hybrid_run_route --> spectral_hybrid_route_source
+  spectral_hybrid_run_route --> spectral_hybrid_spectrum_with_charge
+  spectral_hybrid_run_route --> spectral_hybrid_threshold_is_ambiguous
+  spectral_hybrid_run_route --> spectral_hybrid_zero_frequency_pass
+  spectral_hybrid_spectrum_of_fused_runs --> spectral_bands_BandSource
+  spectral_hybrid_spectrum_of_fused_runs --> spectral_bands_apply_band_group
+  spectral_hybrid_spectrum_of_fused_runs --> spectral_hybrid_as_fusable
+  spectral_hybrid_spectrum_of_fused_runs --> spectral_hybrid_compile_on_selection
+  spectral_hybrid_spectrum_of_fused_runs --> spectral_hybrid_fused_band_limit
+  spectral_hybrid_spectrum_of_fused_runs --> spectral_hybrid_lit_band_pieces
+  spectral_hybrid_spectrum_of_fused_runs --> spectral_hybrid_run_is_closed
+  spectral_hybrid_spectrum_of_separate_bands --> spectral_hybrid_apply_band
+  spectral_hybrid_spectrum_of_separate_bands --> spectral_hybrid_compile_on_selection
+  spectral_hybrid_spectrum_of_separate_bands --> spectral_hybrid_lit_band_pieces
+  spectral_hybrid_spectrum_of_separate_bands --> spectral_hybrid_pair_tolerance_pe
+  spectral_hybrid_transport_spectral_hybrid --> spectral_hybrid_run_route
   spectral_hybrid_zero_frequency_pass --> spectral_bands_BandSource
-  spectral_hybrid_zero_frequency_pass --> spectral_bands_apply_band_group
-  spectral_hybrid_zero_frequency_pass --> spectral_bands_consecutive_band_groups
-  spectral_hybrid_zero_frequency_pass --> spectral_hybrid_apply_band
+  spectral_hybrid_zero_frequency_pass --> spectral_hybrid_ZeroFrequencyPass_empty
+  spectral_hybrid_zero_frequency_pass --> spectral_hybrid_add_charge_of_band
+  spectral_hybrid_zero_frequency_pass --> spectral_hybrid_add_charge_of_fused_bands
+  spectral_hybrid_zero_frequency_pass --> spectral_hybrid_add_window_counts
   spectral_hybrid_zero_frequency_pass --> spectral_hybrid_as_fusable
+  spectral_hybrid_zero_frequency_pass --> spectral_hybrid_band_summary
   spectral_hybrid_zero_frequency_pass --> spectral_hybrid_compile_piece_band
   spectral_hybrid_zero_frequency_pass --> spectral_hybrid_lit_band_pieces
   spectral_hybrid_zero_frequency_pass --> spectral_hybrid_pair_tolerance_pe

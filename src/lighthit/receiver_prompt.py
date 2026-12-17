@@ -66,7 +66,7 @@ Method
    over the OMs (:func:`lighthit._receiver_screening.screen_batch`).
 2. **Selection**: the fine pass runs where
    :math:`q_0 + q_e + m\max(\tilde q_1, 0) \ge T`.
-3. **Fine pass** (:meth:`FirstEntryPrompt.evaluate`): the fine pencils,
+3. **Fine pass** (:meth:`GroupedOrder1.fine`): the fine pencils,
    optionally with a coarser parent hierarchy, grouped with the full
    settings and read with time bins; the time budget of a band is
    :math:`\epsilon_{band}\,|q| + \delta_{abs}` with
@@ -110,7 +110,6 @@ route.
 from __future__ import annotations
 
 from collections.abc import Iterator
-from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from functools import partial
@@ -124,16 +123,18 @@ from ._portable import same_values
 from ._prompt_numba import pencil_shape
 from ._receiver_band_first import charge_only
 from ._receiver_emission_geometry import share_pencil_geometry
+from ._receiver_first_batch import FineBatch, fine_batch
 from ._receiver_first_lookup import charge_groups
 from ._receiver_screening import (GAUSS_ETA, GAUSS_WEIGHTS, ScreenCharges, inverse_angle_rule,
                                   screen_batch)
 from .prompt import spectral_tables, thread_count
-from .prompt_pencils import compress, compress_screen
+from .prompt_pencils import compress, compress_screen, prompt_pool
 from .receiver import SphereSurface
 from .receiver_first_adaptive import AdaptiveFirstEntry
 from .receiver_first_atlas import RADIAL_RULE_FAILURE, FirstEntryAtlas, theta_cells
 from .receiver_first_rows import optical_tables
-from .receiver_first_spectral import PreparedBand, SpectralFirstEntry
+from .receiver_first_spectral import (BAND_RELATIVE_TOLERANCE, PreparedBand, SpectralFirstEntry,
+                                      _panel_arguments, checked_edges, primitive_weights)
 from .receiver_geometry import ReceiverGeometry
 from .receiver_segment import FULL_LEVEL, PHASE_FUNCTION_TOLERANCE, Order1Result
 
@@ -378,8 +379,7 @@ def screen_on_threads(block: Callable[[np.ndarray], ScreenCharges], targets: np.
     chunks = np.array_split(np.asarray(targets, np.int64), count)
     if count == 1:
         return block(chunks[0])
-    with ThreadPoolExecutor(max_workers=count) as pool:
-        parts = list(pool.map(block, chunks))
+    parts = list(prompt_pool(thread_count()).map(block, chunks))
     return ScreenCharges(charge=np.concatenate([part.charge for part in parts]),
                          groups=np.concatenate([part.groups for part in parts]),
                          samples=np.concatenate([part.samples for part in parts]))
@@ -746,6 +746,59 @@ class FirstEntryPrompt:
         if band is None:
             return OpticalUnit(full_spectrum=full_spectrum, band=None)
         return OpticalUnit(full_spectrum=full_spectrum, band=PreparedBand(band=band, tables=optical_tables(tables)))
+
+    def fine_tables(self, unit: OpticalUnit) -> tuple | None:
+        """Prepare the charge and time kernels for one spectrum with quadratic bounds.
+
+        Each grid uses radii in m and speeds in m/ns. The last two
+        entries are the panel coefficients and the maximum variations
+        of the two grids. Spectra without stored bounds use scalar reads.
+
+        >>> from lighthit.examples.glass_tables import example_glass_kernel
+        >>> kernel = example_glass_kernel([[3., 0., 0.]])
+        >>> backend = first_entry_backend(kernel)
+        >>> unit = backend.optical_unit(spectral_tables(kernel))
+        >>> unit.full_spectrum
+        True
+        """
+        if unit.full_spectrum:
+            if not self.adaptive.uses_quadratic_time or not self.adaptive.shares_cells:
+                return None
+            coarse, fine = self.adaptive.coarse, self.adaptive.fine
+            common = self.full_spectrum_lookup().arguments
+            lookup = common + (self.adaptive.hit_error, self.adaptive.miss_error)
+            grids = []
+            panels = ()
+            for atlas in (coarse, fine):
+                layout = atlas.time_rows(np.ones((2, len(atlas.radii_m)), bool))
+                hit, miss = (atlas.hit_cdf, atlas.miss_cdf) if layout is None else layout
+                grids.append(common[:8] + (atlas.metadata['time_u_max'], atlas.hit_charge, hit,
+                                           atlas.hit_integral, atlas.miss_charge, miss, atlas.miss_integral,
+                                           layout is not None))
+                rule = atlas._time_panels(True)
+                panels += (rule.sinh_u, rule.linear, rule.quadratic, rule.total_variation)
+            return lookup, grids[0], grids[1], panels, (panels[3].max(), panels[7].max())
+
+        if unit.band is None:
+            return None
+        bands, geometry = self.spectral, self.geometry
+        rules = bands._quadratic_rules(geometry)
+        if rules is None:
+            return None
+        band = unit.band.band
+        rows = bands.band_rows(band)
+        optics = bands.band_optics(band, unit.band.tables)
+        scale = (bands.radius_m, bands.g, rows['log_radii'], optics.mu_t_per_m, optics.mu_s_per_m,
+                 optics.speed_m_per_ns, optics.s0, optics.s2)
+        lookup = scale + (rows['hit_charge'], rows['miss_charge'], rows['hit_error'], rows['miss_error'])
+        maximum = bands.metadata['time_u_max']
+        coarse = primitive_weights(bands.config.time_nodes, maximum)
+        fine = primitive_weights(geometry.config.path_grid_nodes, maximum)
+        grid = scale + (maximum, rows['hit_cdf'], rows['miss_cdf'], bands.geometry_indices,
+                        geometry.hit_cdf, geometry.miss_cdf, geometry.radii_unit, geometry.max_excess_unit,
+                        coarse.sinh, coarse.linear, fine.sinh, fine.linear)
+        panels = tuple(_panel_arguments(rules).values())
+        return lookup, grid, (), panels, (panels[6].max(), panels[7].max())
 
     def evaluate(self, pencils: dict, receiver: np.ndarray, look: np.ndarray, origin: float, polynomial: np.ndarray,
                  config: PromptConfig, tables: dict, edges: np.ndarray, *, coarse: bool = False,
@@ -1197,32 +1250,93 @@ class GroupedOrder1:
         with timed(totals.timings, 'order1_compress_seconds'):
             pencils = fine_pencils(elements, segments, self.oms.config)
         with timed(totals.timings, 'order1_eval_seconds'):
-            totals.store_fine(self.fine(pencils, targets))
+            self.fine(pencils, targets, totals)
         return pencils
 
-    def fine(self, pencils: dict, targets: np.ndarray) -> list[OMOrder1]:
-        """Steps 3 and 4: the order 1 of the OMs ``targets`` with time bins, times the area."""
+    def fine(self, pencils: dict, targets: np.ndarray, totals: GroupedTotals) -> None:
+        """Store the sum of each target's groups times its area in square metres.
+
+        The absolute allowance is the common charge share per band and
+        unit area. The full spectrum sets this charge for subsequent bands.
+        See :func:`grouped_order1` for a complete example.
+        """
         self.prepare(pencils, coarse=False)
-        return self.evaluate_oms(pencils, targets, coarse=False)
+        oms = self.oms
+        tables = self.backend.fine_tables(self.optical_unit)
+        if tables is None or not len(oms.edges_ns):
+            totals.store_fine(self.evaluate_oms(pencils, targets, coarse=False))
+            return
+        check_receivers(oms.positions_m[targets], oms.looks[targets], oms.origins_ns[targets], oms.polynomial)
+        tolerance = pencils.get('_covariance_tolerance', covariance_tolerance(oms.config.smoothing_factor))
+        source = self.backend.reference_atlas.group_arguments(
+            pencils, oms.polynomial, oms.config, covariance_tolerance=tolerance, radius_range=self.backend.radius_range)
+        absolute = np.zeros(len(targets))
+        common = self.optical_unit.full_spectrum
+        if not common:
+            areas = oms.areas_m2[targets]
+            share = COMMON_CHARGE_BUDGET * abs(self.full_spectrum_charge_pe[targets])
+            np.divide(share / len(self.kernel.wavelength.wavelength_nm), areas, out=absolute, where=areas > 0)
+        batch = fine_batch(oms.positions_m, oms.looks, oms.origins_ns, oms.areas_m2, targets,
+                           checked_edges(oms.edges_ns), source,
+                           COMMON_RELATIVE_TOLERANCE if common else BAND_RELATIVE_TOLERANCE, absolute, *tables)
+        self.store_batch(batch, targets, pencils, totals)
+
+    def store_batch(self, batch: FineBatch, targets: np.ndarray, pencils: dict, totals: GroupedTotals) -> None:
+        """Store charges and bins in pe with the group counts of each OM.
+
+        Only a budget boundary between equal errors requires the scalar
+        sort order. See :func:`grouped_order1` for the recorded levels.
+        """
+        oms = self.oms
+        common = self.optical_unit.full_spectrum
+        if common:
+            self.full_spectrum_charge_pe[targets] = batch.charge
+        totals.charge_pe[targets] = batch.charge
+        totals.bins_pe[targets] = batch.bins
+        totals.level[targets] = FULL_LEVEL
+        totals.groups_total += int(batch.counts[:, 0].sum())
+        details = dict(source_pencils=len(pencils['w0']), covariance_order=3, quadratic_time=True,
+                       cached_emission_geometries=len(pencils.get('_first_entry_geometry_representatives', ())),
+                       covariance_rule='positive tangent cubature', receiver_reference='first-entry')
+        if common:
+            details.update(full_spectrum=True, reference_time_nodes=self.backend.adaptive.fine.config.time_nodes,
+                           coarse_time_nodes=self.backend.adaptive.coarse.config.time_nodes)
+        else:
+            details.update(partial_spectrum=True, prepared_band=True,
+                           reference_path_nodes=self.backend.geometry.config.path_grid_nodes,
+                           coarse_time_nodes=self.backend.spectral.config.time_nodes)
+        for om, counts, (bound, budget) in zip(targets.tolist(), batch.counts.tolist(), batch.bounds.tolist()):
+            n, samples, inside, outside, refined, exact, guards = counts
+            area = oms.areas_m2[om]
+            totals.statistics[str(om)] = dict(
+                details, groups=n, covariance_samples=samples, pencils_inside_glass=inside,
+                pencils_outside_atlas=outside, fine_groups=refined, coarse_groups=n - refined,
+                exact_groups=exact, guard_refinements=guards, bin_l1_bound=bound, bin_l1_budget=budget,
+                bin_l1_bound_pe=bound * area, bin_l1_budget_pe=budget * area)
+
+        for j in np.flatnonzero(batch.split_tie):
+            totals.groups_total -= int(batch.counts[j, 0])
+            totals.store_fine([self.evaluate_om(pencils, targets[j], coarse=False)])
 
     def check_pass(self, totals: GroupedTotals, pencils: dict, targets: np.ndarray) -> np.ndarray:
         """Step 4: the fine pass of the OMs ``targets`` that the check adds; returns their :math:`q_1`, pe."""
         pass_timing = {}
         with timed(pass_timing, 'seconds'):
-            totals.store_fine(self.fine(pencils, targets))
+            self.fine(pencils, targets, totals)
         totals.timings['order1_eval_seconds'] += pass_timing['seconds']
         return totals.charge_pe[targets]
 
     def evaluate_oms(self, pencils: dict, targets: np.ndarray, *, coarse: bool) -> list[OMOrder1]:
-        """Order 1 of the OMs ``targets`` one by one, on threads when there are several."""
+        """Order 1 of the OMs ``targets`` one by one, on threads when there are several.
 
+        Read by tables without stored time bounds, by charges without time
+        bins and by a radial rule that needs cubature.
+        """
         def one(index: int) -> OMOrder1:
             return self.evaluate_om(pencils, index, coarse=coarse)
 
-        workers = min(len(targets), thread_count())
-        if workers > 1:
-            with ThreadPoolExecutor(max_workers=workers) as pool:
-                return list(pool.map(one, targets))
+        if min(len(targets), thread_count()) > 1:
+            return list(prompt_pool(thread_count()).map(one, targets))
         return [one(index) for index in targets]
 
     def evaluate_om(self, pencils: dict, index: int, *, coarse: bool) -> OMOrder1:

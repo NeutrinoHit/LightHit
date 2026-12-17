@@ -47,7 +47,13 @@ classDiagram
     gauss_nodes : np.ndarray
     gauss_weights : np.ndarray
     density : np.ndarray
-    derivative : object
+    derivative : PPoly
+  }
+  class _BandOptics {
+    extinction_per_m : np.ndarray
+    scattering_per_m : np.ndarray
+    speed_m_per_ns : np.ndarray
+    spectral_weights : np.ndarray
   }
   class SphereTransportConfig {
     angular_pairs : int
@@ -67,10 +73,34 @@ classDiagram
     modes : np.ndarray
     components : np.ndarray
     report : dict
+    factored : bool
+  }
+  class ComplexRates {
+    sigma_t_per_m : complex
+    sigma_a_per_m : complex
+  }
+  class DirectFlight {
+    mu : np.ndarray
+    abs_mu : np.ndarray
+    path_m : np.ndarray
   }
   class FactoredSystem {
     factor : object
     report : dict
+  }
+  class Characteristics {
+    incoming : np.ndarray
+    outgoing : np.ndarray
+  }
+  class IntervalBlocks {
+    minus : csc_matrix
+    plus : csc_matrix
+  }
+  class HigherOrders {
+    h : np.ndarray
+    method : str
+    first_omitted : int | None
+    factorization_reports : list
   }
   class ReceiverVertexConfig {
     angular_pairs : int
@@ -101,6 +131,19 @@ classDiagram
     directions : np.ndarray
     design : np.ndarray
   }
+  class JobRecord {
+    indices : list[int]
+    sha256 : str
+    metadata : object
+    to_json()
+    from_json()
+  }
+  class Progress {
+    signature : str
+    completed : dict[str, JobRecord]
+    to_json()
+    from_json()
+  }
   class JoinedArrays {
     digest()
     contains()
@@ -108,6 +151,7 @@ classDiagram
     metadata()
     discard()
   }
+  Progress --> JobRecord
 ```
 
 ## Calls
@@ -130,21 +174,54 @@ flowchart LR
   subgraph receiver_first_fold [receiver_first_fold]
     receiver_first_fold_FoldedFirstEntry_bins[FoldedFirstEntry.bins]
     receiver_first_fold_acceptance_moment_weights[acceptance_moment_weights]
+    receiver_first_fold__checked_look[_checked_look]
+    receiver_first_fold__cubic_coefficients[_cubic_coefficients]
     receiver_first_fold_fold_first_entry[fold_first_entry]
+    receiver_first_fold__checked_band_optics[_checked_band_optics]
+    receiver_first_fold__checked_time_edges[_checked_time_edges]
+    receiver_first_fold__check_quadrature_order[_check_quadrature_order]
     receiver_first_fold_path_density[path_density]
     receiver_first_fold_attenuated_prefix[attenuated_prefix]
     receiver_first_fold_attenuated_at_paths[attenuated_at_paths]
+    receiver_first_fold__attenuated_integral[_attenuated_integral]
     receiver_first_fold_tail_bound[tail_bound]
+    receiver_first_fold__covers_hitting_pencil[_covers_hitting_pencil]
   end
   subgraph receiver_adjoint [receiver_adjoint]
+    receiver_adjoint__is_integer[_is_integer]
+    receiver_adjoint__require_integer[_require_integer]
+    receiver_adjoint__require_open_unit_interval[_require_open_unit_interval]
+    receiver_adjoint__require_collision_solver[_require_collision_solver]
+    receiver_adjoint_complex_rates[complex_rates]
+    receiver_adjoint_scattering_eigenvalues[scattering_eigenvalues]
     receiver_adjoint_normalized_legendre[normalized_legendre]
+    receiver_adjoint_harmonic_norm[harmonic_norm]
+    receiver_adjoint_rotation_coupling[rotation_coupling]
+    receiver_adjoint__legendre_derivative[_legendre_derivative]
+    receiver_adjoint__keep_stencil[_keep_stencil]
     receiver_adjoint_galerkin_operators[galerkin_operators]
+    receiver_adjoint_direct_flight[direct_flight]
     receiver_adjoint_ballistic_moments[ballistic_moments]
+    receiver_adjoint_exterior_radius_m[exterior_radius_m]
     receiver_adjoint_radial_grid[radial_grid]
     receiver_adjoint_collision_terms[collision_terms]
+    receiver_adjoint_characteristics_of[characteristics_of]
+    receiver_adjoint_interval_blocks[interval_blocks]
+    receiver_adjoint_assemble_radial_system[assemble_radial_system]
     receiver_adjoint_factor_radial_system[factor_radial_system]
     receiver_adjoint_collision_source[collision_source]
+    receiver_adjoint_next_order[next_order]
+    receiver_adjoint_series_cost_is_lower[series_cost_is_lower]
+    receiver_adjoint_orders_beyond_first[orders_beyond_first]
+    receiver_adjoint_exterior_report[exterior_report]
     receiver_adjoint_solve_exterior[solve_exterior]
+    receiver_adjoint_receiver_radius_m[receiver_radius_m]
+    receiver_adjoint__check_first_entry_inputs[_check_first_entry_inputs]
+    receiver_adjoint_moments_at_table_radii[moments_at_table_radii]
+    receiver_adjoint_write_table_entries[write_table_entries]
+    receiver_adjoint__fill_entries_at_frequency[_fill_entries_at_frequency]
+    receiver_adjoint__table_contract[_table_contract]
+    receiver_adjoint__table_timings[_table_timings]
     receiver_adjoint_first_entry_cache[first_entry_cache]
   end
   subgraph receiver_vertex [receiver_vertex]
@@ -174,6 +251,10 @@ flowchart LR
     receiver_data_encode_settings[encode_settings]
   end
   subgraph _table_checkpoint [_table_checkpoint]
+    _table_checkpoint_JobRecord_to_json[JobRecord.to_json]
+    _table_checkpoint_JobRecord_from_json[JobRecord.from_json]
+    _table_checkpoint_Progress_to_json[Progress.to_json]
+    _table_checkpoint_Progress_from_json[Progress.from_json]
     _table_checkpoint_JoinedArrays_digest[JoinedArrays.digest]
     _table_checkpoint_JoinedArrays_contains[JoinedArrays.contains]
     _table_checkpoint_JoinedArrays_merge[JoinedArrays.merge]
@@ -184,6 +265,9 @@ flowchart LR
     _table_checkpoint_source_fingerprint[source_fingerprint]
     _table_checkpoint_signature[signature]
     _table_checkpoint_atomic_json[atomic_json]
+    _table_checkpoint_build_signature[build_signature]
+    _table_checkpoint_npy_file_bytes[npy_file_bytes]
+    _table_checkpoint_check_free_space[check_free_space]
   end
   angular_ResolventRows([angular.ResolventRows])
   angular_free_tail_ratios_m([angular.free_tail_ratios_m])
@@ -199,25 +283,66 @@ flowchart LR
   _receiver_first_numba_hg_azimuth_integrals --> _receiver_first_numba_mean_cosine_power
   _table_checkpoint_JoinedArrays_merge --> _table_checkpoint_JoinedArrays_digest
   _table_checkpoint_JoinedArrays_merge --> _table_checkpoint_atomic_json
+  _table_checkpoint_Progress_from_json --> _table_checkpoint_JobRecord_from_json
+  _table_checkpoint_build_signature --> _table_checkpoint_signature
+  _table_checkpoint_check_free_space --> _table_checkpoint_npy_file_bytes
+  receiver_adjoint__check_first_entry_inputs --> receiver_adjoint__is_integer
+  receiver_adjoint__check_first_entry_inputs --> receiver_adjoint_receiver_radius_m
+  receiver_adjoint__fill_entries_at_frequency --> receiver_adjoint_complex_rates
+  receiver_adjoint__fill_entries_at_frequency --> receiver_adjoint_moments_at_table_radii
+  receiver_adjoint__fill_entries_at_frequency --> receiver_adjoint_solve_exterior
+  receiver_adjoint__fill_entries_at_frequency --> receiver_adjoint_write_table_entries
+  receiver_adjoint__require_integer --> receiver_adjoint__is_integer
+  receiver_adjoint_assemble_radial_system --> receiver_adjoint_characteristics_of
+  receiver_adjoint_assemble_radial_system --> receiver_adjoint_interval_blocks
+  receiver_adjoint_ballistic_moments --> receiver_adjoint_direct_flight
+  receiver_adjoint_ballistic_moments --> receiver_adjoint_harmonic_norm
   receiver_adjoint_ballistic_moments --> receiver_adjoint_normalized_legendre
+  receiver_adjoint_factor_radial_system --> receiver_adjoint_assemble_radial_system
   receiver_adjoint_first_entry_cache --> directional_DirectionalCache
-  receiver_adjoint_first_entry_cache --> receiver_adjoint_solve_exterior
+  receiver_adjoint_first_entry_cache --> receiver_adjoint__check_first_entry_inputs
+  receiver_adjoint_first_entry_cache --> receiver_adjoint__fill_entries_at_frequency
+  receiver_adjoint_first_entry_cache --> receiver_adjoint__table_contract
+  receiver_adjoint_first_entry_cache --> receiver_adjoint__table_timings
+  receiver_adjoint_galerkin_operators --> receiver_adjoint__keep_stencil
+  receiver_adjoint_galerkin_operators --> receiver_adjoint__legendre_derivative
   receiver_adjoint_galerkin_operators --> receiver_adjoint_normalized_legendre
+  receiver_adjoint_galerkin_operators --> receiver_adjoint_rotation_coupling
+  receiver_adjoint_next_order --> receiver_adjoint_collision_source
+  receiver_adjoint_orders_beyond_first --> receiver_adjoint_collision_source
+  receiver_adjoint_orders_beyond_first --> receiver_adjoint_factor_radial_system
+  receiver_adjoint_orders_beyond_first --> receiver_adjoint_next_order
+  receiver_adjoint_orders_beyond_first --> receiver_adjoint_series_cost_is_lower
+  receiver_adjoint_radial_grid --> receiver_adjoint_exterior_radius_m
+  receiver_adjoint_solve_exterior --> receiver_adjoint__require_collision_solver
   receiver_adjoint_solve_exterior --> receiver_adjoint_ballistic_moments
-  receiver_adjoint_solve_exterior --> receiver_adjoint_collision_source
   receiver_adjoint_solve_exterior --> receiver_adjoint_collision_terms
+  receiver_adjoint_solve_exterior --> receiver_adjoint_complex_rates
+  receiver_adjoint_solve_exterior --> receiver_adjoint_exterior_report
   receiver_adjoint_solve_exterior --> receiver_adjoint_factor_radial_system
   receiver_adjoint_solve_exterior --> receiver_adjoint_galerkin_operators
+  receiver_adjoint_solve_exterior --> receiver_adjoint_next_order
+  receiver_adjoint_solve_exterior --> receiver_adjoint_orders_beyond_first
   receiver_adjoint_solve_exterior --> receiver_adjoint_radial_grid
+  receiver_adjoint_solve_exterior --> receiver_adjoint_scattering_eigenvalues
+  receiver_adjoint_write_table_entries --> receiver_adjoint_harmonic_norm
   receiver_data_decode_settings --> receiver_vertex_ReceiverVertexConfig
   receiver_data_manifest_settings --> receiver_data_decode_settings
   receiver_first_first_entry_profile --> receiver_first_path_grid
   receiver_first_first_entry_profile --> receiver_first_pencil_geometry
   receiver_first_first_entry_profile --> receiver_first_physical_profile
+  receiver_first_fold_acceptance_moment_weights --> receiver_first_fold__checked_look
+  receiver_first_fold_acceptance_moment_weights --> receiver_first_fold__cubic_coefficients
+  receiver_first_fold_attenuated_at_paths --> receiver_first_fold__attenuated_integral
+  receiver_first_fold_attenuated_prefix --> receiver_first_fold__attenuated_integral
+  receiver_first_fold_fold_first_entry --> receiver_first_fold__check_quadrature_order
+  receiver_first_fold_fold_first_entry --> receiver_first_fold__checked_band_optics
+  receiver_first_fold_fold_first_entry --> receiver_first_fold__checked_time_edges
   receiver_first_fold_fold_first_entry --> receiver_first_fold_attenuated_at_paths
   receiver_first_fold_fold_first_entry --> receiver_first_fold_attenuated_prefix
   receiver_first_fold_fold_first_entry --> receiver_first_fold_path_density
   receiver_first_fold_fold_first_entry --> receiver_first_fold_tail_bound
+  receiver_first_fold_tail_bound --> receiver_first_fold__covers_hitting_pencil
   receiver_vertex_build_return_geometry --> receiver_vertex_fit_directions
   receiver_vertex_build_return_geometry --> receiver_vertex_harmonic_fit
   receiver_vertex_build_return_geometry --> receiver_vertex_path_density
