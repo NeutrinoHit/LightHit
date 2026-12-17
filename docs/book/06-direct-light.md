@@ -233,8 +233,8 @@ number of threads.
 ```{figure} ../figures/direct_ring/11-cluster-charge.png
 :width: 85%
 
-Direct light of a Geant4 electron of 10 GeV at the OMs of one cluster, string
-by string, in synthetic water: 4.55 pe in all.
+Direct light of a Geant4 electron of 10 GeV at the 288 OMs of the array,
+string by string: 4.60 pe in all.
 ```
 
 On one thread of an Apple M4 Pro, `scripts/direct_ring_timing.py 100` computes

@@ -40,7 +40,7 @@ print([part["kind"] for part in response.metadata["event_components"]])
 print(response.charge_pe.sum())
 ```
 
-The electron neutrino of this example gives @NUE@.
+The electron neutrino of this example gives one shower and 21.3 pe in the array.
 
 `lighthit-g4` carries particles through water and starts from the products
 of the interaction. Here Pythia 8 makes them: the neutrino of 100 GeV

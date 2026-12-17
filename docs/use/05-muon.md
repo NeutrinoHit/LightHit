@@ -34,9 +34,9 @@ response = detector.response(event)
 print(direct.charge_pe.sum(), response.charge_pe.sum(), response.active.sum())
 ```
 
-The array receives @MUON_DIRECT@ pe directly and @MUON_TOTAL@ pe in all;
-@MUON_ACTIVE@ OMs are active. The direct light alone takes
-@MUON_DIRECT_TIME@, the whole calculation @MUON_TIME@ on a MacBook Pro M4 Pro
+The array receives 42.4 pe directly and 70.0 pe in all;
+171 OMs are active. The direct light alone takes
+0.19 s, the whole calculation 91 s on a MacBook Pro M4 Pro
 with 14 threads, after a first call that compiles the routines.
 
 The time grows with the number of OMs close to the track. To look at a few of
@@ -48,7 +48,8 @@ sample = detector.subset(brightest).response(event)
 print(np.abs(sample.charge_pe / response.charge_pe[brightest] - 1).max())
 ```
 
-Row `i` of `sample` belongs to OM `brightest[i]` of the array.
+Row `i` of `sample` belongs to OM `brightest[i]` of the array. The charges are the same
+as in the full calculation.
 
 ## Threads
 

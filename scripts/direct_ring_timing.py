@@ -1,15 +1,15 @@
 """Run time of the direct ring (order 0) on a Geant4 shower.
 
-An electron of 10 or 100 GeV simulated by Geant4 (``lighthit-g4``) 25 m from
-the central string of the first Baikal-GVD cluster, as in
-``notebooks/direct_ring.ipynb``; the OMs of that cluster at their positions in
-the data bundle, the synthetic water and OMs of
+An electron of 10 or 100 GeV simulated by Geant4 (``lighthit-g4``)
+half-way between the axis of the synthetic array and a string, as in
+``notebooks/direct_ring.ipynb``; the OMs at their positions in the model of
+``LIGHTHIT_DATA``, the synthetic water and OMs of
 :func:`lighthit.direct_ring.example_kernel`, bins of 1 ns. The steps keep the
 spread of their direction (``direction_kappa``); the same steps without it are
 the sharp case. Printed: steps, pairs, and the best of five warm runs of
 :func:`lighthit.direct_ring.direct_ring` for each case.
 
-    NUMBA_NUM_THREADS=1 LIGHTHIT_DATA=.../lighthit-glass-data \\
+    NUMBA_NUM_THREADS=1 LIGHTHIT_DATA=my-detector \\
         python scripts/direct_ring_timing.py 100
 
 Needs ``lighthit_g4`` on the path.
@@ -29,7 +29,7 @@ from lighthit import direct_ring as dr
 from lighthit.geometry import identifier
 from lighthit.constants import C_VACUUM_M_PER_NS
 
-VERTEX_M = (5.0, -269.5, 330.0)
+VERTEX_M = (30.0, 0.0, 0.0)
 DIRECTION = (0.35, -0.20, 0.915)
 REPEATS = 5
 

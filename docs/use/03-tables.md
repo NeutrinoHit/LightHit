@@ -9,7 +9,7 @@ arrangement of the OMs.
 :class: note
 
 The build for the model of {doc}`02-first-light` took **3 h 1 min** on a Linux
-server with 32 processes and wrote 24 GB. If somebody gave you a directory for
+server with 32 processes and wrote 33 GB. If somebody gave you a directory for
 your water and OM, go to [its check](#check-the-directory).
 ```
 
@@ -69,9 +69,34 @@ print(response.charge_pe.sum(), "pe,", response.active.sum(), "OMs")
 print(response.charge_components_pe.sum(axis=0))
 ```
 
-The array receives @FULL_TOTAL@ pe, and @FULL_ACTIVE@ OMs get at least 0.01 pe.
+The array receives 33.1 pe, and 91 OMs get at least 0.01 pe.
 The last line splits the sum by the number of scatterings on the way:
-@ORDERS@ pe for none, one, and two or more.
+11.6, 10.9 and 10.5 pe for none, one, and two or more.
+
+```python
+import matplotlib.pyplot as plt
+
+om = response.charge_pe.argmax()
+time_ns = response.time_origin_ns[om] + response.relative_time_edges_ns
+for order, label in enumerate(["direct", "scattered once", "scattered twice or more"]):
+    plt.stairs(response.components_pe[om, :, order], time_ns, label=label)
+plt.yscale("log")
+plt.ylim(1e-4, 10)
+plt.xlim(time_ns[0], time_ns[0] + 400)
+plt.xlabel("time after the start of the electron, ns")
+plt.ylabel("photoelectrons per bin of 5 ns")
+plt.legend()
+plt.savefig("electron.png")
+```
+
+```{figure} ../figures/use/electron.png
+:width: 75%
+
+The brightest OM. Direct light comes within two bins; scattered light took longer
+paths and forms the tail. The weak green light before the front and the waves
+below $10^{-3}$ are not physical: they come from the finite band of frequencies
+of this part.
+```
 
 ## Reading a response
 
@@ -120,6 +145,6 @@ lighthit-tables unpack --input my-detector-exact --output copy-of-my-detector
 lighthit-tables verify --bundle copy-of-my-detector
 ```
 
-`pack` leaves out every table that can be computed from the others: 33 GB of
-files became 18 GB. `unpack` restores them, 9 min on the same server, and all
+`pack` leaves out every table that can be computed from the others: 33 GB
+became 18 GB. `unpack` restores them, 9 min on the same server, and all
 arrays came out identical.

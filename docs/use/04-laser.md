@@ -57,6 +57,12 @@ plt.legend()
 plt.savefig("flash.png")
 ```
 
+```{figure} ../figures/use/flash.png
+:width: 75%
+
+The brightest OM, by the number of scatterings.
+```
+
 The charges agree with `flash_charge` to @FLASH_AGREEMENT@. One flash took
 @FLASH_RESPONSE_TIME@. With `LIGHTHIT_LASER_DATA` set, `lh.Detector.open()`
 finds the table by itself.

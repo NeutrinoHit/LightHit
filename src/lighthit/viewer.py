@@ -990,8 +990,26 @@ def _event_payload(response: object, *, source: object, event_id: str, label: st
 
 
 def _viewer_diagnostics(metadata: dict) -> dict:
-    """The response metadata of the page without the per-batch audit records."""
-    return {key: value for key, value in dict(metadata).items() if key not in _BULKY_DIAGNOSTICS}
+    """The response metadata of the page, without batch records and directories of this computer."""
+    return {key: _without_directories(value) for key, value in dict(metadata).items()
+            if key not in _BULKY_DIAGNOSTICS}
+
+
+def _without_directories(value: object) -> object:
+    """``value`` with every absolute path replaced by its file name.
+
+    Example
+    -------
+    >>> _without_directories({"tables": ["/home/me/my-detector/shower-data.json", "first-entry"]})
+    {'tables': ['shower-data.json', 'first-entry']}
+    """
+    if isinstance(value, dict):
+        return {key: _without_directories(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_without_directories(item) for item in value]
+    if isinstance(value, Path) or (isinstance(value, str) and Path(value).is_absolute()):
+        return Path(value).name
+    return value
 
 
 # --- Validation, merge and files --------------------------------------------------
