@@ -8,8 +8,8 @@ arrangement of the OMs.
 ```{admonition} What it costs
 :class: note
 
-The build for the model of {doc}`02-first-light` took **3 h 1 min** on a Linux
-server with 32 processes and wrote 33 GB. If somebody gave you a directory for
+The build for the water and the OM of {doc}`02-first-light` took **3 h 1 min** on a
+Linux server with 32 processes and wrote 33 GB. If somebody gave you a directory for
 your water and OM, go to [its check](#check-the-directory).
 ```
 

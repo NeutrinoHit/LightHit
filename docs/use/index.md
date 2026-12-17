@@ -1,4 +1,4 @@
-# Part I. Using LightHit
+# Where to start
 
 How much light reaches each optical module (OM), and when does it arrive?
 Follow the chapters in order: every one starts where the previous one ended.
