@@ -116,6 +116,9 @@ Method
    :math:`\epsilon_{\rm atlas} \le` ``ATLAS_TOLERANCE``
    (:func:`validation_passed`). Speeds below :math:`\beta_{\min}` are
    outside the atlas; for them only the error of the parabola is reported.
+   The same holds at a radius whose interval failed the charge check of the
+   base atlas: the muon route integrates directly there. The report lists
+   those radii (``radii_outside_base_check_m``).
 
 The build runs on one Numba thread, so that the rows are summed in one fixed
 order and a build resumed from its row files gives the same bits.
@@ -574,7 +577,8 @@ class ValidationCharges:
     """The charges of one piece, one value per look, pe (step 4).
 
     ``q_ref`` : exact cone; ``q_cone`` : parabola of the cone; ``q_atlas`` :
-    the atlas, ``None`` below :math:`\\beta_{\\min}`.
+    the atlas, ``None`` below :math:`\\beta_{\\min}` and where the base atlas
+    failed its charge check.
     """
     q_ref: np.ndarray
     q_cone: np.ndarray
@@ -587,7 +591,8 @@ class ValidationRecord:
 
     ``reference_pe`` is :math:`q_{\\rm ref}`; the scaled errors are
     :math:`\\epsilon_{\\rm cone}` and :math:`\\epsilon_{\\rm atlas}`, the
-    latter ``None`` below :math:`\\beta_{\\min}`.
+    latter ``None`` below :math:`\\beta_{\\min}` and where the base atlas failed
+    its charge check.
     """
     rho_m: float
     beta: float
@@ -600,7 +605,7 @@ class ValidationRecord:
 
 @dataclass(frozen=True)
 class BetaSummary:
-    r"""The largest scaled errors of one speed; ``max_atlas_scaled_error`` is ``None`` below :math:`\beta_{\min}`."""
+    r"""The largest scaled errors of one speed; ``max_atlas_scaled_error`` is ``None`` when the atlas was not queried."""
     beta: float
     max_cone_scaled_error: float
     max_atlas_scaled_error: float | None
@@ -640,7 +645,9 @@ def piece_charges(model: Ge2ChargeBetaAtlas, *, rho: float, beta: float,
     piece_m : (u_start_m, u_end_m)
         The piece, :math:`u_s > u_e`, m.
     beta_min : float
-        Lowest speed of the atlas; below it ``q_atlas`` is ``None``.
+        Lowest speed of the atlas; below it ``q_atlas`` is ``None``. So it
+        is at a radius whose interval failed the charge check of the base
+        atlas: the muon route does not query the atlas there.
 
     Returns
     -------
@@ -656,7 +663,7 @@ def piece_charges(model: Ge2ChargeBetaAtlas, *, rho: float, beta: float,
     q_ref = np.einsum('p,lpf->l', k_weights_nm, evaluators.exact(rule.u_m)).real
     q_cone = np.einsum('p,lpf->l', k_weights_nm, evaluators.parabola(rule.u_m)).real
     q_atlas = None
-    if beta >= beta_min:
+    if beta >= beta_min and model.supports_many(rho, beta, u_start_m, u_end_m):
         q_atlas = model.segment_charge_many(
             rho=np.full(look_count, rho), looks=looks, a=np.full(look_count, u_start_m),
             b=np.full(look_count, u_end_m), beta=np.full(look_count, beta),
@@ -761,8 +768,8 @@ def validation_details(model: Ge2ChargeBetaAtlas, *, inputs: BuildInputs, radii_
     -------
     list of ValidationRecord
         One record per radius, speed, cut and look: the reference charge
-        and the two scaled errors (``atlas_scaled_error`` is None below
-        :math:`\beta_{\min}`).
+        and the two scaled errors (``atlas_scaled_error`` is None where
+        :func:`piece_charges` does not query the atlas).
     """
     radius_max_m = float(inputs.optics['radius_window_m'][1])
     check_radii(radii_m, radius_max_m)
@@ -782,7 +789,7 @@ def validation_details(model: Ge2ChargeBetaAtlas, *, inputs: BuildInputs, radii_
     return records
 
 
-def summary_by_beta(details: list[ValidationRecord], betas: list, beta_min: float) -> list[BetaSummary]:
+def summary_by_beta(details: list[ValidationRecord], betas: list) -> list[BetaSummary]:
     """The largest scaled errors of each speed.
 
     Examples
@@ -792,23 +799,24 @@ def summary_by_beta(details: list[ValidationRecord], betas: list, beta_min: floa
     ...                      cone_scaled_error=0.001, atlas_scaled_error=0.004),
     ...     ValidationRecord(rho_m=3.5, beta=1.0, cut=0, look=1, reference_pe=2.0,
     ...                      cone_scaled_error=0.0015, atlas_scaled_error=0.002)]
-    >>> summary_by_beta(details, betas=[1.0], beta_min=0.99)
+    >>> summary_by_beta(details, betas=[1.0])
     [BetaSummary(beta=1.0, max_cone_scaled_error=0.0015, max_atlas_scaled_error=0.004)]
     """
     summary = []
     for beta in betas:
         records = [record for record in details if record.beta == beta]
-        max_atlas_error = None
-        if beta >= beta_min:
-            max_atlas_error = max(record.atlas_scaled_error for record in records)
+        atlas_errors = [record.atlas_scaled_error for record in records if record.atlas_scaled_error is not None]
         summary.append(BetaSummary(
             beta=beta, max_cone_scaled_error=max(record.cone_scaled_error for record in records),
-            max_atlas_scaled_error=max_atlas_error))
+            max_atlas_scaled_error=max(atlas_errors, default=None)))
     return summary
 
 
 def validation_passed(summary: list[BetaSummary], *, beta_min: float) -> bool:
     """Whether both errors stay within their tolerances at every speed from ``beta_min`` to 1.
+
+    A speed at which no radius of the check lies in a validated interval of
+    the base atlas leaves the modes unchecked, so it does not pass.
 
     Examples
     --------
@@ -817,10 +825,13 @@ def validation_passed(summary: list[BetaSummary], *, beta_min: float) -> bool:
     >>> slow = BetaSummary(0.95, max_cone_scaled_error=0.5, max_atlas_scaled_error=None)
     >>> validation_passed([good, slow], beta_min=0.99), validation_passed([good, bad, slow], beta_min=0.99)
     (True, False)
+    >>> validation_passed([BetaSummary(1.0, max_cone_scaled_error=0.001, max_atlas_scaled_error=None)], beta_min=0.99)
+    False
     """
     inside = [row for row in summary if row.beta >= beta_min]
     cone_ok = max(row.max_cone_scaled_error for row in inside) <= CONE_TOLERANCE
-    atlas_ok = max(row.max_atlas_scaled_error for row in inside) <= ATLAS_TOLERANCE
+    atlas_ok = all(row.max_atlas_scaled_error is not None and row.max_atlas_scaled_error <= ATLAS_TOLERANCE
+                   for row in inside)
     return bool(cone_ok and atlas_ok)
 
 
@@ -919,7 +930,7 @@ def validate_modes(model: Ge2ChargeBetaAtlas, *, inputs: BuildInputs, args: argp
     betas = sorted(set(args.check_betas + [args.beta_min]), reverse=True)
     details = validation_details(model, inputs=inputs, radii_m=args.check_radii, betas=betas,
                                  cuts=args.check_cuts, beta_min=args.beta_min)
-    summary = summary_by_beta(details, betas, args.beta_min)
+    summary = summary_by_beta(details, betas)
     passed = validation_passed(summary, beta_min=args.beta_min)
     return ValidationResult(betas=betas, details=details, summary=summary, passed=passed)
 
@@ -929,6 +940,9 @@ def write_validated_atlas(path: Path, *, payload: dict, metadata: dict, args: ar
     """Add the validation domain and verdict to the metadata and write ``beta-charge.npz`` again."""
     metadata['synthetic_validation_domain'] = dict(radii_m=args.check_radii, betas=validation.betas,
                                                    cuts=args.check_cuts)
+    metadata['radii_outside_base_check_m'] = sorted({
+        record.rho_m for record in validation.details
+        if record.beta >= args.beta_min and record.atlas_scaled_error is None})
     metadata['synthetic_validation_passed'] = validation.passed
     payload['metadata'] = json.dumps(metadata)
     savez(path, **payload)

@@ -437,3 +437,22 @@ def test_ge2_atlas_settings_follow_the_command_line(tmp_path, monkeypatch):
     settings = ge2.AtlasBuildSettings.from_arguments(args)
     assert settings.nodes == (5., 10.) and settings.order == 8
     assert (settings.tolerance, settings.passes, settings.max_nodes) == (.01, 3, 65)
+
+
+def test_ge2_beta_check_leaves_out_radii_that_failed_the_base_check(monkeypatch, tmp_path):
+    """The muon route integrates directly there, so only the parabola of the cone is checked."""
+    monkeypatch.syspath_prepend(str(SCRIPTS))
+    beta_charge = importlib.import_module("build_ge2_beta_charge")
+    from lighthit.muon.ge2_charge_beta_atlas import example_beta_atlas
+    model = example_beta_atlas(tmp_path)
+    flat = lambda u_m: np.ones((3, len(u_m), 1))
+    evaluators = beta_charge.PointEvaluators(exact=flat, parabola=flat)
+    query = dict(rho=5.5, beta=1.0, evaluators=evaluators, piece_m=(3.0, -2.0), beta_min=0.99)
+    assert beta_charge.piece_charges(model, **query).q_atlas.shape == (3,)
+    model._validated[:] = False
+    charges = beta_charge.piece_charges(model, **query)
+    assert charges.q_atlas is None
+    records = beta_charge.validation_records(charges, rho=5.5, beta=1.0, cut=0)
+    summary = beta_charge.summary_by_beta(records, betas=[1.0])
+    assert summary[0].max_atlas_scaled_error is None and summary[0].max_cone_scaled_error == 0.0
+    assert not beta_charge.validation_passed(summary, beta_min=0.99)
