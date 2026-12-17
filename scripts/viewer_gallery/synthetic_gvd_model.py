@@ -35,15 +35,12 @@ import argparse
 import numpy as np
 
 import lighthit as lh
-from lighthit.bgvd import BGVDModel, OMResponse
+from lighthit.bgvd import BGVDModel, OMResponse, _identifiers
 from lighthit.examples import synthetic
 
 #: Polynomial of the synthetic acceptance in :math:`x = -\eta`, ascending
 #: powers: :math:`0.45 + 0.45\eta + 0.10\eta^2` of ``synthetic.angular_acceptance``.
 ANGULAR_PARAMETERS = (0.45, -0.45, 0.10)
-
-#: OMs of one string: 288 channels of a cluster on 8 strings.
-OMS_PER_STRING = 36
 
 
 def synthetic_response(medium: lh.SpectralMedium) -> OMResponse:
@@ -68,10 +65,7 @@ def synthetic_gvd_model(geometry: str | Path) -> BGVDModel:
         effective_area_m2=np.pi * synthetic.OM_RADIUS_M ** 2,
         angular_acceptance=angular, spectral_efficiency=spectral,
         receiver_surface=lh.SphereSurface(synthetic.OM_RADIUS_M),
-        # numbered from zero, as in the event viewer; a string has 36 OMs
-        identifiers={"cluster_id": table["cluster"].astype(int) - 1,
-                     "string_id": table["subcluster"].astype(int) - 1,
-                     "module_id": (table["channel"].astype(int) - 1) % OMS_PER_STRING},
+        identifiers=_identifiers(table),
         provenance=f"Baikal-GVD geometry {Path(geometry).name} with the synthetic water "
                    "and OM of lighthit.examples.synthetic; not a calibration")
     return BGVDModel(medium=medium, detector=detector, dataset="2021", fingerprint="",

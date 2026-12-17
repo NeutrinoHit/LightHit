@@ -127,9 +127,10 @@ class Detector:
     def subset(self, oms: ArrayLike) -> Detector:
         """The same detector restricted to the OMs ``oms`` (indices or a mask).
 
-        Tables of events are reused as they are. A laser table depends on the
-        extent of the detector (its radial range is taken from the centroid of
-        the OMs), so a flash on a subset needs a table built for that subset.
+        Tables of events are reused as they are. So is a laser table whose
+        ``laser-data.json`` declares ``radial_range_m``. A table without that
+        entry takes its range from the centroid of the OMs, and a flash on a
+        subset then needs a table built for that subset.
 
         Returns
         -------

@@ -225,7 +225,7 @@ def check_beta_min(beta_min: float, phase_index: np.ndarray) -> None:
 
 
 def check_radii(radii_m: list, radius_max_m: float) -> None:
-    r"""Refuse a check radius outside :math:`0 \le \rho < r_{\max}`.
+    r"""Refuse a check radius outside :math:`0 < \rho < r_{\max}`.
 
     At :math:`\rho \ge r_{\max}` the radial window of the pack has no axial
     extent, :math:`\sqrt{r_{\max}^2 - \rho^2}` is empty or not real.
@@ -235,11 +235,11 @@ def check_radii(radii_m: list, radius_max_m: float) -> None:
     >>> check_radii([3.5, 11.1], radius_max_m=12.)
     >>> check_radii([12.], radius_max_m=12.)
     Traceback (most recent call last):
-    ValueError: check radius 12.0 m must be in [0, r_max) with r_max = 12.0 m of the pack
+    ValueError: check radius 12.0 m must be in (0, r_max) with r_max = 12.0 m of the pack
     """
     for rho in radii_m:
-        if not 0 <= rho < radius_max_m:
-            raise ValueError(f'check radius {rho} m must be in [0, r_max) with r_max = {radius_max_m} m of the pack')
+        if not 0 < rho < radius_max_m:
+            raise ValueError(f'check radius {rho} m must be in (0, r_max) with r_max = {radius_max_m} m of the pack')
 
 
 @dataclass(frozen=True)
@@ -607,7 +607,7 @@ class ValidationRecord:
 class BetaSummary:
     r"""The largest scaled errors of one speed; ``max_atlas_scaled_error`` is ``None`` when the atlas was not queried."""
     beta: float
-    max_cone_scaled_error: float
+    max_cone_scaled_error: float | None
     max_atlas_scaled_error: float | None
 
 
@@ -807,7 +807,7 @@ def summary_by_beta(details: list[ValidationRecord], betas: list) -> list[BetaSu
         records = [record for record in details if record.beta == beta]
         atlas_errors = [record.atlas_scaled_error for record in records if record.atlas_scaled_error is not None]
         summary.append(BetaSummary(
-            beta=beta, max_cone_scaled_error=max(record.cone_scaled_error for record in records),
+            beta=beta, max_cone_scaled_error=max((record.cone_scaled_error for record in records), default=None),
             max_atlas_scaled_error=max(atlas_errors, default=None)))
     return summary
 
@@ -829,7 +829,8 @@ def validation_passed(summary: list[BetaSummary], *, beta_min: float) -> bool:
     False
     """
     inside = [row for row in summary if row.beta >= beta_min]
-    cone_ok = max(row.max_cone_scaled_error for row in inside) <= CONE_TOLERANCE
+    cone_ok = all(row.max_cone_scaled_error is not None and row.max_cone_scaled_error <= CONE_TOLERANCE
+                  for row in inside)
     atlas_ok = all(row.max_atlas_scaled_error is not None and row.max_atlas_scaled_error <= ATLAS_TOLERANCE
                    for row in inside)
     return bool(cone_ok and atlas_ok)

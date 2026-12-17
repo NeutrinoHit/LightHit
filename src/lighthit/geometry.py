@@ -197,6 +197,44 @@ class DetectorGeometrySummary:
         }
 
 
+#: Names under which a detector may carry the numbers of its OMs, the name of
+#: the package first. In a Baikal-GVD geometry file a "subcluster" is one string.
+IDENTIFIER_NAMES = {
+    "cluster_id": ("cluster_id", "cluster"),
+    "string_id": ("string_id", "string", "subcluster"),
+    "module_id": ("module_id", "module", "channel"),
+}
+
+
+def identifier(detector: DetectorArray, name: str, default: ArrayLike | None = None) -> np.ndarray | None:
+    """The numbers ``name`` of the OMs, under any name of :data:`IDENTIFIER_NAMES`.
+
+    Parameters
+    ----------
+    detector : DetectorArray
+        The OMs with their ``identifiers``.
+    name : {"cluster_id", "string_id", "module_id"}
+        Which numbers.
+    default : array-like, optional
+        Returned when the detector has none of the names.
+
+    Returns
+    -------
+    (J,) array or None
+
+    Example
+    -------
+    >>> from types import SimpleNamespace
+    >>> oms = SimpleNamespace(identifiers={"string": [4, 4, 5]})
+    >>> identifier(oms, "string_id").tolist(), identifier(oms, "cluster_id") is None
+    ([4, 4, 5], True)
+    """
+    for known in IDENTIFIER_NAMES[name]:
+        if known in detector.identifiers:
+            return np.asarray(detector.identifiers[known])
+    return None if default is None else np.asarray(default)
+
+
 def describe_geometry(detector: DetectorArray) -> DetectorGeometrySummary:
     """Region of the whole array and of each cluster (steps 1-2 of the module docstring).
 
@@ -227,11 +265,7 @@ def describe_geometry(detector: DetectorArray) -> DetectorGeometrySummary:
     array = GeometryRegion.from_positions(detector.positions_m)
 
     # 2. cluster of every OM, if the detector has one
-    cluster = None
-    for name in ("cluster_id", "cluster"):
-        if name in detector.identifiers:
-            cluster = np.asarray(detector.identifiers[name])
-            break
+    cluster = identifier(detector, "cluster_id")
     clusters = {}
     if cluster is not None:
         numeric = cluster.astype(float)

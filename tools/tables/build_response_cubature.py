@@ -318,8 +318,11 @@ def scenario_kernel(kernel: TransportKernel, rho_m: float, looks: np.ndarray) ->
 
 
 def reference_phase_index(kernel: TransportKernel) -> float:
-    """The phase index :math:`n` of the medium at ``CONE_REFERENCE_WAVELENGTH_NM``."""
-    return float(kernel.medium.sample([CONE_REFERENCE_WAVELENGTH_NM])['phase_index'][0])
+    """The phase index :math:`n` of the medium at ``CONE_REFERENCE_WAVELENGTH_NM``,
+    or at the nearest wavelength of a medium that does not reach it."""
+    low_nm, high_nm = kernel.medium.wavelength_nm[[0, -1]]
+    reference_nm = min(max(CONE_REFERENCE_WAVELENGTH_NM, low_nm), high_nm)
+    return float(kernel.medium.sample([reference_nm])['phase_index'][0])
 
 
 def cone_point(beta: float, n_phase: float) -> float:

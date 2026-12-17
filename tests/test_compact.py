@@ -225,3 +225,13 @@ def test_pod_of_complex_rows_decodes_with_the_conjugate_basis():
     encoded = compact.encode([rows], 1, codec='pod', kind='field', tolerance=1e-6)
     back = compact.decode_rows(encoded, 0, shape=rows.shape, axis=1)
     assert np.abs(back - rows).max() <= 1e-6 * np.abs(rows).max()
+
+
+def test_the_arrays_of_the_pack_are_found_under_the_names_of_its_index(tmp_path):
+    """The table recipe writes ``0.npy``, ``1.npy``; an exported bundle has ``array-000.npy``."""
+    index = tmp_path / compact.GE2_PACK_INDEX
+    index.parent.mkdir(parents=True)
+    index.write_text(json.dumps(dict(bundles=[dict(file='0.npy'), dict(file='1.npy')])))
+    derived = compact._derived_products(tmp_path)
+    assert {path for path, recipe in derived.items() if recipe == 'ge2'} == {
+        'tables/ge2-pack/0.npy', 'tables/ge2-pack/1.npy', 'tables/ge2-band-fold/folded.npy'}

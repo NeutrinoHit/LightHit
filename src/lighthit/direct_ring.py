@@ -163,6 +163,7 @@ import numpy as np
 from numpy.typing import ArrayLike
 
 from .constants import C_VACUUM_M_PER_NS
+from .geometry import identifier
 from . import vmf
 from ._direct_ring_numba import Numerics, RingSums, Steps, Tables, order0
 from ._ring_light_numba import (Clock, acceptance_at, cap_solid_angle, central_ray, crossing_interval, pair_prefactor,
@@ -191,9 +192,6 @@ __all__ = [
 
 #: Time bins are uniform when every width equals the first within this fraction of it.
 UNIFORM_BINS_RTOL = 1e-9
-#: The key of a string is ``string_id + CLUSTER_KEY_FACTOR * cluster_id``: larger than
-#: any string number of a cluster.
-CLUSTER_KEY_FACTOR = 100000
 
 
 # ---------------------------------------------------------------------------
@@ -1142,7 +1140,7 @@ def string_lines(detector: DetectorArray, positions_m: np.ndarray) -> StringLine
     """The OMs grouped by string, for the candidate search of step 2.
 
     A string is the set of OMs with one (``cluster_id``, ``string_id``) of
-    ``detector.identifiers``; its line is vertical, through the mean
+    ``detector.identifiers`` (:func:`lighthit.geometry.identifier`); its line is vertical, through the mean
     horizontal position of its OMs, and ``offset_m`` is the largest horizontal
     distance of an OM from it. Without ``string_id`` every OM is its own line
     (exact, slower).
@@ -1171,13 +1169,13 @@ def string_lines(detector: DetectorArray, positions_m: np.ndarray) -> StringLine
     >>> lines.x_m.tolist(), lines.offset_m.tolist(), lines.count.tolist()
     ([0.25, 60.0], [0.25, 0.0], [2, 1])
     """
-    identifiers = getattr(detector, "identifiers", None) or {}
-    if "string_id" in identifiers:
-        key = np.asarray(identifiers["string_id"], np.int64)
-        if "cluster_id" in identifiers:
-            key = key + CLUSTER_KEY_FACTOR * np.asarray(identifiers["cluster_id"], np.int64)
-    else:
-        key = np.arange(len(positions_m))
+    count = len(positions_m)
+    string = identifier(detector, "string_id", default=np.arange(count))
+    cluster = identifier(detector, "cluster_id", default=np.zeros(count, int))
+    # the number of the pair (cluster, string) among the distinct pairs
+    _, string = np.unique(string, return_inverse=True)
+    _, cluster = np.unique(cluster, return_inverse=True)
+    key = string + (string.max(initial=0) + 1) * cluster
     x_m, y_m, offset_m, start, count, order = [], [], [], [], [], []
     for value in np.unique(key):
         members = np.flatnonzero(key == value)

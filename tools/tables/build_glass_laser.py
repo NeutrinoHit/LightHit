@@ -89,6 +89,7 @@ from pathlib import Path
 from time import perf_counter
 import argparse
 import json
+import os
 import shutil
 
 import numpy as np
@@ -110,10 +111,6 @@ DEFAULT_FREQUENCIES = 321
 
 #: Default wavelength, nm: the 532 nm flash of ``docs/event-and-laser.md``.
 DEFAULT_WAVELENGTH_NM = 532.0
-
-#: Default time bin, ns: the default ``bin_ns`` of
-#: ``lighthit.event.laser_config``.
-DEFAULT_BIN_NS = 5.0
 
 #: Default frequencies per block: the default ``frequency_block`` of
 #: ``lighthit.receiver_bank.prepare_receiver_bank``.
@@ -187,8 +184,8 @@ def frequency_grid(frequencies: int) -> np.ndarray:
     return np.linspace(0.0, OMEGA_MAX_PER_NS, frequencies)
 
 
-def flash_kernel(model, *, output: Path, bin_ns: float, omega_per_ns: np.ndarray,
-                 settings: dict | None) -> "lh.TransportKernel":
+def flash_kernel(model, *, output: Path, omega_per_ns: np.ndarray, settings: dict | None,
+                 max_radius_m: float | None = None) -> "lh.TransportKernel":
     """The transport kernel of the flash on the tables of ``output`` (steps 2 and 5).
 
     Parameters
@@ -197,22 +194,23 @@ def flash_kernel(model, *, output: Path, bin_ns: float, omega_per_ns: np.ndarray
         Water and detector.
     output : Path
         Directory of the table.
-    bin_ns : float
-        Time bin of the readout, ns.
     omega_per_ns : (J,) array
         Table frequencies, 1/ns.
     settings : dict or None
         Kernel settings of :func:`receiver_settings`. None: the settings are
         read from ``laser-data.json`` in ``output``, as a user of the table
         reads them.
+    max_radius_m : float, optional
+        Largest distance from a flash to an OM, m. Without it the range
+        reaches the farthest OM from the centroid of the detector.
 
     Returns
     -------
     lighthit.TransportKernel
     """
     declared = {} if settings is None else dict(cache_policy="require", kernel_settings=settings)
-    config = laser_config(model.detector, cache_directory=output, bin_ns=bin_ns,
-                          omega_per_ns=omega_per_ns, **declared)
+    config = laser_config(model.detector, cache_directory=output, omega_per_ns=omega_per_ns,
+                          max_radius_m=max_radius_m, **declared)
     return lh.TransportKernel(model.medium, model.detector, config)
 
 
@@ -245,6 +243,12 @@ def build_table(kernel, *, wavelength_nm: float, target: Path, bank: Path, jobs:
         report_line(json.dumps(dict(blocks=done, total=total,
                                     seconds=round(perf_counter() - began, 1))))
 
+    # A worker imports numpy anew and reads these: without them every worker
+    # starts as many threads as the machine has cores.
+    threads = str(max(1, (os.cpu_count() or 1) // jobs))
+    for name in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS", "VECLIB_MAXIMUM_THREADS",
+                 "NUMBA_NUM_THREADS"):
+        os.environ.setdefault(name, threads)
     prepare_receiver_bank(
         media=[kernel.medium.band(wavelength_nm)], settings=kernel.solver_settings(),
         grid=grid, surface=SphereSurface(kernel.receiver_contract()["radius_m"]),
@@ -277,8 +281,7 @@ def write_laser_manifest(output: Path, *, wavelength_nm: float, settings: dict) 
         note="isotropic flash: scattered light at the first entry into the glass sphere"))
 
 
-def check_written_table(model, *, output: Path, wavelength_nm: float, bin_ns: float,
-                        omega_per_ns: np.ndarray) -> None:
+def check_written_table(model, *, output: Path, wavelength_nm: float, omega_per_ns: np.ndarray) -> None:
     """Find the table as a user would and check what it declares (step 5).
 
     The kernel is made from ``laser-data.json`` alone. The table found under
@@ -294,7 +297,7 @@ def check_written_table(model, *, output: Path, wavelength_nm: float, bin_ns: fl
     SystemExit
         If the degree or the contract differ.
     """
-    check = flash_kernel(model, output=output, bin_ns=bin_ns, omega_per_ns=omega_per_ns, settings=None)
+    check = flash_kernel(model, output=output, omega_per_ns=omega_per_ns, settings=None)
     cache = check.directional_cache_for(wavelength_nm)
     if cache.degree != 0 or not check.receiver_matches(cache.receiver_contract):
         raise SystemExit("the written table does not match the declared laser settings")
@@ -312,7 +315,9 @@ def parse_arguments(argv: list[str] | None) -> argparse.Namespace:
                         help="wavelength of the line, nm")
     parser.add_argument("--frequencies", type=int, default=DEFAULT_FREQUENCIES,
                         help="table frequencies on [0, 1.2] /ns (laser default 321)")
-    parser.add_argument("--bin-ns", type=float, default=DEFAULT_BIN_NS, help="time bin of the readout, ns")
+    parser.add_argument("--max-radius", type=float, metavar="M",
+                        help="largest distance from a flash to an OM, m (default: from the centre of the array "
+                             "to its farthest OM); needed for a flash away from the centre")
     parser.add_argument("--jobs", type=int, default=1, help="worker processes")
     parser.add_argument("--frequency-block", type=int, default=DEFAULT_FREQUENCY_BLOCK,
                         help="frequencies per checkpointed block")
@@ -331,8 +336,8 @@ def main(argv: list[str] | None = None) -> int:
     output.mkdir(parents=True, exist_ok=True)
     # 2. the kernel of the flash and the name of its table
     omega_per_ns = frequency_grid(args.frequencies)
-    kernel = flash_kernel(model, output=output, bin_ns=args.bin_ns, omega_per_ns=omega_per_ns,
-                          settings=settings)
+    kernel = flash_kernel(model, output=output, omega_per_ns=omega_per_ns, settings=settings,
+                          max_radius_m=args.max_radius)
     wavelength_nm = float(args.wavelength)
     target = kernel.table_path("directional", kernel.directional_cache_key(wavelength_nm))
     # 3. the table, if it is not there yet
@@ -344,14 +349,16 @@ def main(argv: list[str] | None = None) -> int:
                            args=args, wall_seconds=perf_counter() - began)
         if not args.keep_blocks:
             shutil.rmtree(bank)
-    # 4. the manifest that selects the table; a grid other than the default
-    # is declared there, so that a reader of the table uses the same grid
+    # 4. the manifest that selects the table. It declares the range of
+    # distances, so that the table also serves a subset of the OMs, and a
+    # frequency grid other than the default.
+    settings = dict(settings, radial_range_m=list(kernel.config.radial_range_m),
+                    k_panel_per_m=kernel.config.k_panel_per_m)
     if args.frequencies != DEFAULT_FREQUENCIES:
         settings = dict(settings, omega_per_ns=omega_per_ns.tolist())
     write_laser_manifest(output, wavelength_nm=wavelength_nm, settings=settings)
     # 5. the table must now be found under the settings the manifest declares
-    check_written_table(model, output=output, wavelength_nm=wavelength_nm, bin_ns=args.bin_ns,
-                        omega_per_ns=omega_per_ns)
+    check_written_table(model, output=output, wavelength_nm=wavelength_nm, omega_per_ns=omega_per_ns)
     report_line(json.dumps(dict(finished=True, table=str(target),
                                 seconds=round(perf_counter() - began, 1))))
     return 0

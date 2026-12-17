@@ -185,6 +185,26 @@ def test_glass_flash_publishes_matching_directional_table(tmp_path, build, optic
     assert table.receiver_contract["radius_m"] == .25
 
 
+def test_a_laser_table_declares_its_range_and_serves_a_subset(tmp_path, build, optics):
+    from lighthit.event import laser_config, laser_kernel
+    model, model_path, vertex = optics
+    vertex = replace(vertex, angular_pairs=12, return_angle_nodes=64, return_path_nodes=256)
+    settings_path = tmp_path / "shower-data.json"
+    settings_path.write_text(json.dumps(dict(kernel_settings=dict(
+        scattering_degree=4, receiver_vertex=asdict(vertex),
+    ))))
+    output = tmp_path / "flash"
+    build("build_glass_laser.py", "--model", model_path, "--settings", settings_path,
+          "--output", output, "--wavelength", 450, "--frequencies", 1, "--max-radius", 25)
+
+    whole = laser_config(model.detector, cache_directory=output)
+    one = model.detector.subset(np.array([0]))
+    assert whole.radial_range_m[1] == 25.
+    assert laser_config(one, cache_directory=output).radial_range_m == whole.radial_range_m
+    assert laser_config(one, cache_directory=output, radial_range_m=(3., 9.)).radial_range_m == (3., 9.)
+    assert laser_kernel(model.medium, one, cache_directory=output).directional_cache_for(450.).degree == 0
+
+
 def test_ge2_track_and_beta_publish_matched_rows(tmp_path, build, optics):
     model, model_path, vertex = optics
     cache, pack = tmp_path / "cache", tmp_path / "pack"
@@ -259,19 +279,26 @@ def test_surface_preview_publishes_stationary_moments(tmp_path, build, optics, f
         k_max_per_m=2., k_panel_per_m=.2, k_order=4, radial_range_m=(3., 12.),
         radial_nodes=8, cache_directory=cache, receiver_vertex=vertex,
     )
-    model.kernel(config).build().ge2_kernel_store().save(pack)
+    kernel = model.kernel(config).build()
+    kernel.ge2_kernel_store().save(pack)
+    tables = {name: np.asarray(value).tolist() for name, value in spectral_tables(kernel).items()}
     shape = (2, 2, 2, 2)
-    template = tmp_path / 'proposal.npz'
-    PositiveFluenceAtlas(
-        rho_edges_m=np.array([0., 8., 18.]), z_edges_m=np.array([-2., 0., 2.]),
-        beta_nodes=np.array([.999, 1.]),
-        density=np.zeros(shape), sigma=np.zeros(shape), angular_moments=np.zeros(shape + (10,)),
-        metadata=dict(g=model.medium.g, tables={}, units='', coefficient_contract=''),
-    ).save(template)
+    def build_from(g):
+        template = tmp_path / f'proposal-{g:g}.npz'
+        PositiveFluenceAtlas(
+            rho_edges_m=np.array([0., 8., 18.]), z_edges_m=np.array([-2., 0., 2.]),
+            beta_nodes=np.array([.999, 1.]),
+            density=np.zeros(shape), sigma=np.zeros(shape), angular_moments=np.zeros(shape + (10,)),
+            metadata=dict(g=g, tables=tables, units='', coefficient_contract=''),
+        ).save(template)
+        build('build_surface_preview.py', '--model', model_path, '--pack', pack, '--cache', cache,
+              '--first-entry-tables', first_entry, '--template', template, '--output', output,
+              '--phi-panel', 4, '--spatial-order', 1, '--positive-reference-samples', 256)
+
     output = tmp_path / 'preview'
-    build('build_surface_preview.py', '--model', model_path, '--pack', pack, '--cache', cache,
-          '--first-entry-tables', first_entry, '--template', template, '--output', output,
-          '--phi-panel', 4, '--spatial-order', 1, '--positive-reference-samples', 256)
+    with pytest.raises(ValueError, match=r'optics differ from the kernel \(g\)'):
+        build_from(model.medium.g / 2)
+    build_from(model.medium.g)
 
     preview = PositiveFluenceAtlas.load(output / 'surface-preview.npz')
     np.testing.assert_array_equal(preview.density, preview.angular_moments[..., 0])

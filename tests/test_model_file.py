@@ -248,7 +248,7 @@ def test_load_bgvd_model_is_portable(tmp_path):
     np.testing.assert_array_equal(loaded.detector.spectral_efficiency.wavelength_knots_nm,
                                   loaded.om_response.wavelength_knots_nm)
     again = lh.load_model(loaded.save(tmp_path / "m.npz"))
-    assert sorted(again.detector.identifiers) == ["channel", "cluster", "string"]
+    assert sorted(again.detector.identifiers) == ["channel", "cluster_id", "module_id", "string_id"]
     w = np.linspace(380., 520., 57)
     np.testing.assert_array_equal(again.detector.spectral_efficiency(w),
                                   loaded.detector.spectral_efficiency(w))

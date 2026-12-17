@@ -140,6 +140,12 @@ TIME_CELLS = 192
 #: (1e-5 pe, ``validate_receiver_time_beta.py``). In clearer water that light
 #: is above the floor, and the rows have to be closer (:func:`far_rows`).
 FAR_ROWS_FROM_M = 60.
+#: With ``--far-step`` the time atlases take this time step near the front, ns
+#: at the reference radius (``--time-step`` of ``build_track_first_atlas.py``,
+#: default 0.1). The step grows with rho. In the synthetic water the bins of
+#: 5 ns at rho = 182 m were off by 1.02 % with 0.1 ns and by 0.73 % with
+#: 0.05 ns, against the limit of 1 %; twice the axial cells changed nothing.
+FAR_TIME_STEP_NS = .05
 TIME_CHECK_RADII = [3.5, 6., 10., 12.75, 13.5, 14.25, 26.25, 27.5, 28.75, 51.25, 53.75, 55., 56.25,
                     58.75, 80., 180.]
 
@@ -766,7 +772,10 @@ def _check_model(model: str | Path) -> CheckedModel:
     """Load the model and check what the recipe assumes.
 
     * The glass is a sphere of one radius :math:`R` for all OMs, with
-      :math:`0 < R <` ``GRID_NEAR_END_M``, where the near radial grid ends.
+      :math:`R > 0` and the first point of the near radial grid before its
+      end, ``GRID_NEAR_END_M``.
+    * The OMs have one effective area: a row of the muon atlases is stored
+      for one area.
     * The angular acceptance has degree at most ``ACCEPTANCE_DEGREE``: the
       ten moments of the preview and of the atlases represent a cubic
       acceptance exactly, and a lower degree with zero higher coefficients.
@@ -777,8 +786,11 @@ def _check_model(model: str | Path) -> CheckedModel:
         raise ValueError('model must supply spherical glass')
     radii = surface.radii(len(loaded.detector))
     radius = float(radii[0])
-    if not np.allclose(radii, radius, rtol=1e-12, atol=0) or not 0 < radius < GRID_NEAR_END_M:
+    if not np.allclose(radii, radius, rtol=1e-12, atol=0) or not 0 < radius < GRID_NEAR_END_M - GRID_FIRST_OFFSET:
         raise ValueError(f'one common positive glass radius below {GRID_NEAR_END_M:g} m required')
+    area_m2 = np.broadcast_to(loaded.detector.effective_area_m2, len(loaded.detector))
+    if not np.allclose(area_m2, area_m2[0], rtol=1e-12, atol=0):
+        raise ValueError('the recipe requires one effective area for all OMs')
     if loaded.kernel().acceptance()['degree'] > ACCEPTANCE_DEGREE:
         raise ValueError('the recipe requires OM acceptance of degree at most 3')
     return CheckedModel(model=loaded, glass_radius_m=radius)
@@ -981,12 +993,13 @@ def _time_stages(recipe: _Recipe) -> list[Stage]:
     base_name, anchor_name = _time_atlas_name(1.), _time_atlas_name(TIME_BETA_ANCHOR)
     base, anchor, report = muon / base_name, muon / anchor_name, muon / 'time-validation.json'
     rows = far_rows(TIME_RADII, recipe.far_step_m)
+    fine = () if recipe.far_step_m is None else ('--time-step', FAR_TIME_STEP_NS)
     check_radii = held_out_radii(TIME_CHECK_RADII, rows, recipe.far_step_m)
     return [
         Stage(base_name, (base,),
-              [recipe.track(base, beta=1., rho_m=rows, cells=TIME_CELLS, row_storage='stored')]),
+              [recipe.track(base, 1., rows, *fine, cells=TIME_CELLS, row_storage='stored')]),
         Stage(anchor_name, (anchor,),
-              [recipe.track(anchor, beta=TIME_BETA_ANCHOR, rho_m=rows, cells=TIME_CELLS, row_storage='stored')]),
+              [recipe.track(anchor, TIME_BETA_ANCHOR, rows, *fine, cells=TIME_CELLS, row_storage='stored')]),
         Stage('time-validation', (report,), [
             recipe.command(recipe.experiments / 'validate_receiver_time_beta.py', '--model', recipe.model_out,
                            '--first-entry-tables', recipe.first, '--base', base, '--anchor', anchor,
@@ -1108,18 +1121,20 @@ def publish(root: str | Path) -> None:
     _promote_pending(tables)
 
 
-def identity(model: str | Path) -> dict:
+def identity(model: str | Path, far_step_m: float | None = None) -> dict:
     """What the tables of a bundle depend on.
 
     The recipe, the SHA256 of the model and of every source file of
     ``src/lighthit``, ``tools/tables`` and the receiver scripts of
     ``experiments``, and the versions of Python, numpy, scipy and numba.
+    ``far_step_m`` is recorded when it is given, since it changes the rows.
     """
     paths = sorted((REPOSITORY / 'src/lighthit').rglob('*.py')) + sorted((REPOSITORY / 'tools/tables').glob('*.py'))
     paths += sorted((REPOSITORY / 'experiments').glob('*receiver*.py'))
     code = {str(path.relative_to(REPOSITORY)): digest(path) for path in paths}
+    far = {} if far_step_m is None else dict(far_step_m=float(far_step_m))
     return dict(schema=RECIPE, model_sha256=digest(model), code=code, python=platform.python_version(),
-                numpy=np.__version__, scipy=scipy.__version__, numba=numba.__version__)
+                numpy=np.__version__, scipy=scipy.__version__, numba=numba.__version__, **far)
 
 
 def check(root: str | Path, *, quick: bool = False) -> dict:
@@ -1160,7 +1175,7 @@ def main(argv: list[str] | None = None) -> int:
 
         # Steps 1-7 of the module docstring: run the stages listed by
         # `preparation`, then publish.
-        _prepare_bundle(root, args.model, stages)
+        _prepare_bundle(root, args.model, stages, args.far_step)
         return 0
     except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as error:
         report_line('Build stopped:', error, stream=sys.stderr)
@@ -1204,9 +1219,9 @@ def _print_plan(stages: list[Stage]) -> None:
     report_line(json.dumps(dict(schema=RECIPE, stages=records), indent=2))
 
 
-def _prepare_bundle(root: Path, model: Path, stages: list[Stage]) -> None:
+def _prepare_bundle(root: Path, model: Path, stages: list[Stage], far_step_m: float | None = None) -> None:
     """Run the stages and publish the bundle; a published bundle of the same identity is only checked."""
-    signature = identity(model)
+    signature = identity(model, far_step_m)
     if (root / 'bundle.json').exists():
         old = check(root)
         if old['identity'] != signature:

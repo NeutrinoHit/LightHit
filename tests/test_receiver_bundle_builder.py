@@ -277,3 +277,38 @@ def test_far_step_adds_rows_above_60_m_and_keeps_the_default_recipe(model_path, 
         assert rows[rows <= 60.].tolist() == [v for v in recipe_rows if v <= 60.]
     rows, checks = radii(dense, 'time-beta1'), radii(dense, 'time-validation')
     assert not {v for v in checks if v > 60.} & set(rows)
+    for name in ('time-beta1', 'time-beta0999'):
+        plain, fine = (next(s for s in plan if s.name == name).commands[0] for plan in (default, dense))
+        assert '--time-step' not in plain
+        assert float(fine[fine.index('--time-step') + 1]) == bundle.FAR_TIME_STEP_NS
+
+
+def test_a_bundle_with_the_standard_rows_is_not_taken_for_one_with_a_far_step(model_path, tmp_path, monkeypatch):
+    root = tmp_path / 'new'
+    root.mkdir()
+    (root / 'bundle.json').write_text('{}')
+    monkeypatch.setattr(bundle, 'check', lambda path, **options: dict(identity=bundle.identity(model_path)))
+    bundle._prepare_bundle(root, model_path, [])
+    with pytest.raises(ValueError, match='another model, recipe or environment'):
+        bundle._prepare_bundle(root, model_path, [], 6.)
+
+
+def test_oms_of_two_areas_are_refused_before_the_build(model_path, tmp_path):
+    from dataclasses import replace
+    from lighthit import load_model
+    model = load_model(model_path)
+    area_m2 = np.linspace(.1, .2, len(model.detector))
+    path = replace(model, detector=replace(model.detector, effective_area_m2=area_m2)).save(tmp_path / 'two.npz')
+    with pytest.raises(ValueError, match='one effective area'):
+        bundle.preparation(path, tmp_path / 'out', 1)
+
+
+def test_the_cone_reference_stays_inside_the_water(model_path):
+    from dataclasses import replace
+    from lighthit import load_model
+    import build_response_cubature as cubature
+    model = load_model(model_path)
+    water = replace(model.medium, wavelength_nm=np.linspace(400., 440., len(model.medium.wavelength_nm)))
+    kernel = replace(model, medium=water).kernel()
+    expected = water.sample([440.])['phase_index'][0]
+    assert cubature.reference_phase_index(kernel) == expected
