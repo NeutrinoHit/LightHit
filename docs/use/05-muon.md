@@ -91,7 +91,8 @@ Set `NUMBA_NUM_THREADS` before starting Python as described in
 {doc}`the environment setup <02-environment>`.
 The opening command passes the same count to `Detector.open`.
 For example, run `export NUMBA_NUM_THREADS=14` in the shell to try
-the last row.
+the last row. On Linux also set `OPENBLAS_NUM_THREADS=1`, which nearly halved
+the time of a 1 TeV muon.
 
 These times on the same Mac cover all 1440 OMs for the bundle's stored
 100 GeV muon, a track that passes outside the clusters (12 active OMs). They measure the transport used by `detector.response`

@@ -1760,6 +1760,10 @@ def block_products(pairs: PointPairs, *, system: PointSystem, layout: OperatorLa
     not depend on the number of threads. In double precision the products
     share the matrices of ``local_cache`` and run one after another.
 
+    Every product should use one thread of the matrix library. On Linux set
+    ``OPENBLAS_NUM_THREADS=1`` before Python starts; OpenBLAS otherwise
+    splits each product over all CPUs and the products wait for each other.
+
     Parameters
     ----------
     pairs, system, layout, coefficients, block_size, precision, local_cache
