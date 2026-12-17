@@ -1084,18 +1084,20 @@ def publish(root: str | Path) -> None:
     _promote_pending(tables)
 
 
-def identity(model: str | Path) -> dict:
+def identity(model: str | Path, far_step_m: float | None = None) -> dict:
     """What the tables of a bundle depend on.
 
     The recipe, the SHA256 of the model and of every source file of
     ``src/lighthit``, ``tools/tables`` and the receiver scripts of
     ``experiments``, and the versions of Python, numpy, scipy and numba.
+    ``far_step_m`` is recorded when it is given, since it changes the rows.
     """
     paths = sorted((REPOSITORY / 'src/lighthit').rglob('*.py')) + sorted((REPOSITORY / 'tools/tables').glob('*.py'))
     paths += sorted((REPOSITORY / 'experiments').glob('*receiver*.py'))
     code = {str(path.relative_to(REPOSITORY)): digest(path) for path in paths}
+    far = {} if far_step_m is None else dict(far_step_m=float(far_step_m))
     return dict(schema=RECIPE, model_sha256=digest(model), code=code, python=platform.python_version(),
-                numpy=np.__version__, scipy=scipy.__version__, numba=numba.__version__)
+                numpy=np.__version__, scipy=scipy.__version__, numba=numba.__version__, **far)
 
 
 def check(root: str | Path, *, quick: bool = False) -> dict:
@@ -1136,7 +1138,7 @@ def main(argv: list[str] | None = None) -> int:
 
         # Steps 1-7 of the module docstring: run the stages listed by
         # `preparation`, then publish.
-        _prepare_bundle(root, args.model, stages)
+        _prepare_bundle(root, args.model, stages, args.far_step)
         return 0
     except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as error:
         report_line('Build stopped:', error, stream=sys.stderr)
@@ -1180,9 +1182,9 @@ def _print_plan(stages: list[Stage]) -> None:
     report_line(json.dumps(dict(schema=RECIPE, stages=records), indent=2))
 
 
-def _prepare_bundle(root: Path, model: Path, stages: list[Stage]) -> None:
+def _prepare_bundle(root: Path, model: Path, stages: list[Stage], far_step_m: float | None = None) -> None:
     """Run the stages and publish the bundle; a published bundle of the same identity is only checked."""
-    signature = identity(model)
+    signature = identity(model, far_step_m)
     if (root / 'bundle.json').exists():
         old = check(root)
         if old['identity'] != signature:

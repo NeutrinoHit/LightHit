@@ -277,3 +277,13 @@ def test_far_step_adds_rows_above_60_m_and_keeps_the_default_recipe(model_path, 
         assert rows[rows <= 60.].tolist() == [v for v in recipe_rows if v <= 60.]
     rows, checks = radii(dense, 'time-beta1'), radii(dense, 'time-validation')
     assert not {v for v in checks if v > 60.} & set(rows)
+
+
+def test_a_bundle_with_the_standard_rows_is_not_taken_for_one_with_a_far_step(model_path, tmp_path, monkeypatch):
+    root = tmp_path / 'new'
+    root.mkdir()
+    (root / 'bundle.json').write_text('{}')
+    monkeypatch.setattr(bundle, 'check', lambda path, **options: dict(identity=bundle.identity(model_path)))
+    bundle._prepare_bundle(root, model_path, [])
+    with pytest.raises(ValueError, match='another model, recipe or environment'):
+        bundle._prepare_bundle(root, model_path, [], 6.)
