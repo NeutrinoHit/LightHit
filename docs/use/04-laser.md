@@ -100,9 +100,11 @@ export LIGHTHIT_LASER_DATA="$PWD/laser-glass-532"
 ```
 
 The default grid has 321 frequencies. The builder takes the distance
-range from the extent of the array. Use the full model for this table.
-Changing the OM selection can change that range. Two distant OMs in
-this example lay outside the range and received direct light alone.
+range from the centre of the array to its farthest OM and records it in
+`laser-data.json`, so a subset of the OMs reads the same table. Two
+distant OMs in this example lay outside the range and received direct
+light alone. For a flash away from the centre, give the largest distance
+from the flash to an OM, in metres, with `--max-radius`.
 
 ```python
 import os

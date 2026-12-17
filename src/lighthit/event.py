@@ -902,8 +902,10 @@ def laser_config(detector: DetectorArray, *, cache_directory: str | Path | None,
                  radial_range_m: tuple[float, float] | None = None) -> KernelConfig:
     """Kernel settings of a point calibration flash on the whole detector.
 
-    One position-independent radial range is derived from the detector
-    centroid (``point_source_radial_range``); ``max_radius_m`` extends it.
+    The radial range is the one given here, else the one declared by the
+    settings of the table, else the distances from the centroid of the
+    detector to its OMs (``point_source_radial_range``); ``max_radius_m``
+    replaces the upper end of the last.
     The cache is built once per wavelength (``cache_policy="build"``) and then
     reused with ``"require"``.
 
@@ -958,6 +960,15 @@ def laser_config(detector: DetectorArray, *, cache_directory: str | Path | None,
     """
     from . import KernelConfig, describe_geometry, point_source_radial_range
     from .receiver_data import decode_settings
+    settings = dict(laser_settings(cache_directory, required=cache_policy == "require")
+                    if kernel_settings is None else kernel_settings)
+    declared_range_m = settings.pop("radial_range_m", None)
+    if radial_range_m is not None or max_radius_m is not None:
+        # the panel declared with the table belongs to the declared range
+        if declared_range_m is not None:
+            settings.pop("k_panel_per_m", None)
+    else:
+        radial_range_m = declared_range_m
     if radial_range_m is not None:
         if max_radius_m is not None:
             raise ValueError("give radial_range_m or max_radius_m, not both")
@@ -975,8 +986,6 @@ def laser_config(detector: DetectorArray, *, cache_directory: str | Path | None,
         radial_range_m=radial_range,
         k_panel_per_m=min(LASER_K_PANEL_MAX_PER_M, 2 * np.pi / radial_range[1]),
         cache_directory=cache_directory, cache_policy=cache_policy)
-    settings = (laser_settings(cache_directory, required=cache_policy == "require")
-                if kernel_settings is None else dict(kernel_settings))
     if settings:
         config = replace(config, **decode_settings(settings, cache_directory or "."))
     return config

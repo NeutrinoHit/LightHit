@@ -186,6 +186,26 @@ def test_glass_flash_publishes_matching_directional_table(tmp_path, build, optic
     assert table.receiver_contract["radius_m"] == .25
 
 
+def test_a_laser_table_declares_its_range_and_serves_a_subset(tmp_path, build, optics):
+    from lighthit.event import laser_config, laser_kernel
+    model, model_path, vertex = optics
+    vertex = replace(vertex, angular_pairs=12, return_angle_nodes=64, return_path_nodes=256)
+    settings_path = tmp_path / "shower-data.json"
+    settings_path.write_text(json.dumps(dict(kernel_settings=dict(
+        scattering_degree=4, receiver_vertex=asdict(vertex),
+    ))))
+    output = tmp_path / "flash"
+    build("build_glass_laser.py", "--model", model_path, "--settings", settings_path,
+          "--output", output, "--wavelength", 450, "--frequencies", 1, "--max-radius", 25)
+
+    whole = laser_config(model.detector, cache_directory=output)
+    one = model.detector.subset(np.array([0]))
+    assert whole.radial_range_m[1] == 25.
+    assert laser_config(one, cache_directory=output).radial_range_m == whole.radial_range_m
+    assert laser_config(one, cache_directory=output, radial_range_m=(3., 9.)).radial_range_m == (3., 9.)
+    assert laser_kernel(model.medium, one, cache_directory=output).directional_cache_for(450.).degree == 0
+
+
 def test_ge2_track_and_beta_publish_matched_rows(tmp_path, build, optics):
     model, model_path, vertex = optics
     cache, pack = tmp_path / "cache", tmp_path / "pack"
