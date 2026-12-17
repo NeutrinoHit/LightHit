@@ -190,6 +190,25 @@ def test_multi_per_item_matches_single_calls():
         assert not per_item[k][:, others].any()
 
 
+def test_the_sum_of_sources_does_not_depend_on_the_number_of_threads():
+    import numba
+    from lighthit.muon.point_ge2_blas import apply_point_spectral_blas_multi
+    bundle, frame, points, angular, times, receivers, looks, alpha, scales = _case(6, 3, 3)
+    bundle = dict(bundle, coefficients=np.ascontiguousarray(bundle['coefficients'], np.complex64))
+    items = [(frame, points, angular, times, np.array([0, 1, 2]))]
+    before = numba.get_num_threads()
+    answers = []
+    try:
+        for threads in (1, min(4, numba.config.NUMBA_NUM_THREADS)):
+            numba.set_num_threads(threads)
+            answers.append(apply_point_spectral_blas_multi(
+                bundle, items, receivers, looks, alpha, scales, azimuthal_degree=3, block_size=3,
+                precision='float32'))
+    finally:
+        numba.set_num_threads(before)
+    np.testing.assert_array_equal(*answers)
+
+
 def test_greedy_skip_matches_sequential_choice():
     from lighthit.muon.joint_muon import _greedy_skip
     rng = np.random.default_rng(9)

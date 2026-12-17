@@ -155,13 +155,14 @@ of BLAS is set by the caller's environment. Documentation:
 """
 from __future__ import annotations
 
-from collections import OrderedDict
+from collections import OrderedDict, deque
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import NamedTuple
 
 import numpy as np
-from numba import njit, prange
+from numba import get_num_threads, njit, prange
 
 from .._directional_numba import (axis_in_pair_frame, pair_geometry, radial_interval,
                                   real_harmonics_full_into, real_rotation_rows_into,
@@ -1747,6 +1748,54 @@ def product_with_coefficients(weights_band: np.ndarray, powers: np.ndarray, *, c
     return design @ matrix
 
 
+def block_products(pairs: PointPairs, *, system: PointSystem, layout: OperatorLayout,
+                   coefficients: np.ndarray, block_size: int, precision: str, local_cache: OrderedDict,
+                   ) -> Iterator[tuple[PairBlock, list[tuple[int, np.ndarray]]]]:
+    r"""The product rows of every block and band, in the order of the blocks (steps 3 and 4).
+
+    The matrix products of different blocks are independent and release the
+    interpreter lock. In single precision they run on
+    ``numba.get_num_threads()`` threads, with at most two blocks per thread
+    in memory. The caller receives the blocks in their order, so its sums do
+    not depend on the number of threads. In double precision the products
+    share the matrices of ``local_cache`` and run one after another.
+
+    Parameters
+    ----------
+    pairs, system, layout, coefficients, block_size, precision, local_cache
+        As :func:`contract_pairs`.
+
+    Yields
+    ------
+    (PairBlock, list of (band, (P, 2 W) array))
+        The bands with a nonzero weight and their products.
+    """
+    def products(block: PairBlock, weights: np.ndarray) -> list[tuple[int, np.ndarray]]:
+        return [(band, product_with_coefficients(weights[band], block.powers, coefficients=coefficients,
+                                                 band=band, interval=block.interval,
+                                                 precision=precision, local_cache=local_cache))
+                for band in range(len(weights)) if np.any(weights[band])]
+
+    # 3. W of every pair and band, on all threads of numba
+    weighted = ((block, block_weights(block, system=system, layout=layout))
+                for block in pair_blocks(pairs, block_size=block_size))
+    # 4. design rows W tau^(3-q) times the coefficient matrix
+    threads = get_num_threads() if precision == 'float32' else 1
+    if threads == 1:
+        for block, weights in weighted:
+            yield block, products(block, weights)
+        return
+    with ThreadPoolExecutor(threads) as pool:
+        pending = deque()
+        for block, weights in weighted:
+            pending.append((block, pool.submit(products, block, weights)))
+            if len(pending) == 2 * threads:
+                first, done = pending.popleft()
+                yield first, done.result()
+        for block, done in pending:
+            yield block, done.result()
+
+
 def contract_pairs(result: np.ndarray, *, pairs: PointPairs, system: PointSystem,
                    layout: OperatorLayout, bundle: dict, coefficients: np.ndarray, block_size: int,
                    precision: str, local_cache: OrderedDict) -> None:
@@ -1798,16 +1847,9 @@ def contract_pairs(result: np.ndarray, *, pairs: PointPairs, system: PointSystem
     0.0705
     """
     flight = bundle['phase'] == 'flight'
-    for block in pair_blocks(pairs, block_size=block_size):
-        # 3. W of every pair and band
-        weights = block_weights(block, system=system, layout=layout)
-        for band in range(len(weights)):
-            if not np.any(weights[band]):
-                continue
-            # 4. design row W tau^(3-q) times the coefficient matrix
-            product = product_with_coefficients(weights[band], block.powers, coefficients=coefficients,
-                                                band=band, interval=block.interval,
-                                                precision=precision, local_cache=local_cache)
+    for block, products in block_products(pairs, system=system, layout=layout, coefficients=coefficients,
+                                          block_size=block_size, precision=precision, local_cache=local_cache):
+        for band, product in products:
             # 5. scale and phase, into the OMs
             accumulate_pairs(result=result, values=product, point_ids=block.points,
                              receiver_ids=block.receivers, radius=block.radius_m,
