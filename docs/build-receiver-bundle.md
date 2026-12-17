@@ -41,7 +41,8 @@ PYTHONPATH=src python tools/tables/build_receiver_bundle.py \
   --model "$MODEL" --output "$BUNDLE" --jobs "$JOBS" --far-step 6
 ```
 
-Above 60 m the rows are then at most 6 m apart. In the synthetic water of
+Above 60 m the rows are then at most 6 m apart, and the time tables use half
+the time step. In the synthetic water of
 `lighthit.examples.synthetic`, with an absorption length of 50 m at 450 nm,
 the interpolation error at 80 m was 4 % with the standard rows, 15 m
 apart there. It falls as the square of the distance between the rows.

@@ -140,6 +140,12 @@ TIME_CELLS = 192
 #: (1e-5 pe, ``validate_receiver_time_beta.py``). In clearer water that light
 #: is above the floor, and the rows have to be closer (:func:`far_rows`).
 FAR_ROWS_FROM_M = 60.
+#: With ``--far-step`` the time atlases take this time step near the front, ns
+#: at the reference radius (``--time-step`` of ``build_track_first_atlas.py``,
+#: default 0.1). The step grows with rho. In the synthetic water the bins of
+#: 5 ns at rho = 182 m were off by 1.02 % with 0.1 ns and by 0.73 % with
+#: 0.05 ns, against the limit of 1 %; twice the axial cells changed nothing.
+FAR_TIME_STEP_NS = .05
 TIME_CHECK_RADII = [3.5, 6., 10., 12.75, 13.5, 14.25, 26.25, 27.5, 28.75, 51.25, 53.75, 55., 56.25,
                     58.75, 80., 180.]
 
@@ -957,12 +963,13 @@ def _time_stages(recipe: _Recipe) -> list[Stage]:
     base_name, anchor_name = _time_atlas_name(1.), _time_atlas_name(TIME_BETA_ANCHOR)
     base, anchor, report = muon / base_name, muon / anchor_name, muon / 'time-validation.json'
     rows = far_rows(TIME_RADII, recipe.far_step_m)
+    fine = () if recipe.far_step_m is None else ('--time-step', FAR_TIME_STEP_NS)
     check_radii = held_out_radii(TIME_CHECK_RADII, rows, recipe.far_step_m)
     return [
         Stage(base_name, (base,),
-              [recipe.track(base, beta=1., rho_m=rows, cells=TIME_CELLS, row_storage='stored')]),
+              [recipe.track(base, 1., rows, *fine, cells=TIME_CELLS, row_storage='stored')]),
         Stage(anchor_name, (anchor,),
-              [recipe.track(anchor, beta=TIME_BETA_ANCHOR, rho_m=rows, cells=TIME_CELLS, row_storage='stored')]),
+              [recipe.track(anchor, TIME_BETA_ANCHOR, rows, *fine, cells=TIME_CELLS, row_storage='stored')]),
         Stage('time-validation', (report,), [
             recipe.command(recipe.experiments / 'validate_receiver_time_beta.py', '--model', recipe.model_out,
                            '--first-entry-tables', recipe.first, '--base', base, '--anchor', anchor,

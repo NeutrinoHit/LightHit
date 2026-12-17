@@ -277,6 +277,10 @@ def test_far_step_adds_rows_above_60_m_and_keeps_the_default_recipe(model_path, 
         assert rows[rows <= 60.].tolist() == [v for v in recipe_rows if v <= 60.]
     rows, checks = radii(dense, 'time-beta1'), radii(dense, 'time-validation')
     assert not {v for v in checks if v > 60.} & set(rows)
+    for name in ('time-beta1', 'time-beta0999'):
+        plain, fine = (next(s for s in plan if s.name == name).commands[0] for plan in (default, dense))
+        assert '--time-step' not in plain
+        assert float(fine[fine.index('--time-step') + 1]) == bundle.FAR_TIME_STEP_NS
 
 
 def test_a_bundle_with_the_standard_rows_is_not_taken_for_one_with_a_far_step(model_path, tmp_path, monkeypatch):
