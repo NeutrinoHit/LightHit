@@ -958,7 +958,7 @@ def laser_config(detector: DetectorArray, *, cache_directory: str | Path | None,
     >>> config.relative_time_edges_ns[[0, -1]].tolist()
     [-60.0, 740.0]
     """
-    from . import KernelConfig, describe_geometry, point_source_radial_range
+    from . import KernelConfig, GeometryRegion, point_source_radial_range
     from .receiver_data import decode_settings
     settings = dict(laser_settings(cache_directory, required=cache_policy == "require")
                     if kernel_settings is None else kernel_settings)
@@ -974,7 +974,7 @@ def laser_config(detector: DetectorArray, *, cache_directory: str | Path | None,
             raise ValueError("give radial_range_m or max_radius_m, not both")
         radial_range = tuple(map(float, radial_range_m))
     else:
-        radial_range = point_source_radial_range(detector, describe_geometry(detector).centroid_m)
+        radial_range = point_source_radial_range(detector, GeometryRegion.from_positions(detector.positions_m).centroid_m)
     if max_radius_m is not None:
         maximum = float(max_radius_m)
         if not np.isfinite(maximum) or maximum <= radial_range[0]:

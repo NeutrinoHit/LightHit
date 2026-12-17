@@ -89,6 +89,7 @@ import numpy as np
 from numpy.typing import ArrayLike
 
 from .constants import C_VACUUM_M_PER_NS
+from .geometry import identifier
 
 
 if TYPE_CHECKING:
@@ -937,24 +938,15 @@ def viewer_payload(response: TransportResponse | HybridTransportResponse | Promp
     return validate_event_viewer(payload)
 
 
-def _identifier(detector: object, *names: str, default: ArrayLike) -> list:
-    """Integer identifiers of the OMs: the first of ``names`` the detector has, else ``default``."""
-    for name in names:
-        if name in detector.identifiers:
-            return np.asarray(detector.identifiers[name]).tolist()
-    return np.asarray(default, int).tolist()
-
-
 def _detector_payload(detector: object, label: str) -> dict:
     """Encode OM positions and integer identifiers in detector order."""
     count = len(detector.positions_m)
     return {
         "label": str(label),
         "positions_m": detector.positions_m.tolist(),
-        "cluster_id": _identifier(detector, "cluster_id", "cluster", default=np.zeros(count, int)),
-        "string_id": _identifier(detector, "string_id", "string", "subcluster",
-                                 default=np.zeros(count, int)),
-        "module_id": _identifier(detector, "module_id", "module", "channel", default=np.arange(count)),
+        "cluster_id": identifier(detector, "cluster_id", default=np.zeros(count, int)).tolist(),
+        "string_id": identifier(detector, "string_id", default=np.zeros(count, int)).tolist(),
+        "module_id": identifier(detector, "module_id", default=np.arange(count)).tolist(),
     }
 
 

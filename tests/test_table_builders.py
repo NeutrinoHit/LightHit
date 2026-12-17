@@ -280,19 +280,26 @@ def test_surface_preview_publishes_stationary_moments(tmp_path, build, optics, f
         k_max_per_m=2., k_panel_per_m=.2, k_order=4, radial_range_m=(3., 12.),
         radial_nodes=8, cache_directory=cache, receiver_vertex=vertex,
     )
-    model.kernel(config).build().ge2_kernel_store().save(pack)
+    kernel = model.kernel(config).build()
+    kernel.ge2_kernel_store().save(pack)
+    tables = {name: np.asarray(value).tolist() for name, value in spectral_tables(kernel).items()}
     shape = (2, 2, 2, 2)
-    template = tmp_path / 'proposal.npz'
-    PositiveFluenceAtlas(
-        rho_edges_m=np.array([0., 8., 18.]), z_edges_m=np.array([-2., 0., 2.]),
-        beta_nodes=np.array([.999, 1.]),
-        density=np.zeros(shape), sigma=np.zeros(shape), angular_moments=np.zeros(shape + (10,)),
-        metadata=dict(g=model.medium.g, tables={}, units='', coefficient_contract=''),
-    ).save(template)
+    def build_from(g):
+        template = tmp_path / f'proposal-{g:g}.npz'
+        PositiveFluenceAtlas(
+            rho_edges_m=np.array([0., 8., 18.]), z_edges_m=np.array([-2., 0., 2.]),
+            beta_nodes=np.array([.999, 1.]),
+            density=np.zeros(shape), sigma=np.zeros(shape), angular_moments=np.zeros(shape + (10,)),
+            metadata=dict(g=g, tables=tables, units='', coefficient_contract=''),
+        ).save(template)
+        build('build_surface_preview.py', '--model', model_path, '--pack', pack, '--cache', cache,
+              '--first-entry-tables', first_entry, '--template', template, '--output', output,
+              '--phi-panel', 4, '--spatial-order', 1, '--positive-reference-samples', 256)
+
     output = tmp_path / 'preview'
-    build('build_surface_preview.py', '--model', model_path, '--pack', pack, '--cache', cache,
-          '--first-entry-tables', first_entry, '--template', template, '--output', output,
-          '--phi-panel', 4, '--spatial-order', 1, '--positive-reference-samples', 256)
+    with pytest.raises(ValueError, match=r'optics differ from the kernel \(g\)'):
+        build_from(model.medium.g / 2)
+    build_from(model.medium.g)
 
     preview = PositiveFluenceAtlas.load(output / 'surface-preview.npz')
     np.testing.assert_array_equal(preview.density, preview.angular_moments[..., 0])

@@ -84,6 +84,7 @@ from typing import TYPE_CHECKING, Callable, NamedTuple
 
 import numpy as np
 
+from ..geometry import identifier
 from .preview import REACH_FRACTION
 
 if TYPE_CHECKING:
@@ -861,15 +862,9 @@ def detector_groups(detector: DetectorArray) -> DetectorGroups:
     >>> groups.clusters.tolist(), groups.strings.tolist()
     ([0, 0, 0], [4, 4, 5])
     """
-    identifiers = detector.identifiers
     count = len(detector.positions_m)
-
-    def first_column(names, fallback):
-        """The first identifier column present among ``names``, else ``fallback``."""
-        return np.asarray(next((identifiers[name] for name in names if name in identifiers), fallback))
-
-    return DetectorGroups(clusters=first_column(('cluster_id', 'cluster'), np.zeros(count, int)),
-                          strings=first_column(('string_id', 'string', 'subcluster'), np.arange(count)))
+    return DetectorGroups(clusters=identifier(detector, 'cluster_id', default=np.zeros(count, int)),
+                          strings=identifier(detector, 'string_id', default=np.arange(count)))
 
 
 def preview_scores(preview: Preview, extra_charge: np.ndarray | None, count: int) -> PreviewScores:

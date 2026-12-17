@@ -291,3 +291,24 @@ def test_a_bundle_with_the_standard_rows_is_not_taken_for_one_with_a_far_step(mo
     bundle._prepare_bundle(root, model_path, [])
     with pytest.raises(ValueError, match='another model, recipe or environment'):
         bundle._prepare_bundle(root, model_path, [], 6.)
+
+
+def test_oms_of_two_areas_are_refused_before_the_build(model_path, tmp_path):
+    from dataclasses import replace
+    from lighthit import load_model
+    model = load_model(model_path)
+    area_m2 = np.linspace(.1, .2, len(model.detector))
+    path = replace(model, detector=replace(model.detector, effective_area_m2=area_m2)).save(tmp_path / 'two.npz')
+    with pytest.raises(ValueError, match='one effective area'):
+        bundle.preparation(path, tmp_path / 'out', 1)
+
+
+def test_the_cone_reference_stays_inside_the_water(model_path):
+    from dataclasses import replace
+    from lighthit import load_model
+    import build_response_cubature as cubature
+    model = load_model(model_path)
+    water = replace(model.medium, wavelength_nm=np.linspace(400., 440., len(model.medium.wavelength_nm)))
+    kernel = replace(model, medium=water).kernel()
+    expected = water.sample([440.])['phase_index'][0]
+    assert cubature.reference_phase_index(kernel) == expected

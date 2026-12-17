@@ -167,8 +167,10 @@ DERIVED = {
                     for n in ('cdf', 'integral', 'charge', 'time_error', 'quad_coarse', 'quad_fine')],
     'q1-bands': [FIRST + 'q1-bands/' + b + '_' + n + '.npy' for b in ('hit', 'miss')
                  for n in ('cdf', 'charge', 'error', 'quad_coarse', 'quad_fine')],
-    'ge2': ['tables/ge2-pack/array-000.npy', 'tables/ge2-pack/array-001.npy',
-            'tables/ge2-band-fold/folded.npy']}
+    'ge2': ['tables/ge2-band-fold/folded.npy']}
+#: Index of the order >= 2 pack. It names the arrays of the pack, which the
+#: recipe ``'ge2'`` rebuilds too (:func:`_derived_products`).
+GE2_PACK_INDEX = 'tables/ge2-pack/pack.json'
 ORDER = ('q1-integral', 'q1-adaptive', 'q1-bands', 'ge2')
 
 RTE_GROUP = 'rte-cache'
@@ -1067,6 +1069,16 @@ class SourceRecord:
     """Name of the recipe that rebuilds each derived file, by relative path."""
 
 
+def _derived_products(source: Path) -> dict[str, str]:
+    """Recipe by relative path: :data:`DERIVED` and the arrays that the order >= 2 pack of ``source`` names."""
+    derived = {path: recipe for recipe, paths in DERIVED.items() for path in paths}
+    index = source / GE2_PACK_INDEX
+    if 'ge2' in DERIVED and index.is_file():
+        for bundle in json.loads(index.read_text())['bundles']:
+            derived[str(Path(GE2_PACK_INDEX).with_name(bundle['file']))] = 'ge2'
+    return derived
+
+
 def _source_record(source: Path, args: argparse.Namespace) -> SourceRecord:
     """Check the arguments and the source bundle; return its files and the derived paths."""
     if args.output.exists():
@@ -1075,7 +1087,7 @@ def _source_record(source: Path, args: argparse.Namespace) -> SourceRecord:
     if not record.get("complete"):
         raise ValueError("incomplete source bundle")
     files = record["files"]
-    derived = {path: recipe for recipe, paths in DERIVED.items() for path in paths}
+    derived = _derived_products(source)
     missing = [path for path in derived if path not in files]
     if missing:
         raise ValueError("source lacks derived products: " + ", ".join(missing))

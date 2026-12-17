@@ -751,7 +751,10 @@ def _check_model(model: str | Path) -> CheckedModel:
     """Load the model and check what the recipe assumes.
 
     * The glass is a sphere of one radius :math:`R` for all OMs, with
-      :math:`0 < R <` ``GRID_NEAR_END_M``, where the near radial grid ends.
+      :math:`R > 0` and the first point of the near radial grid before its
+      end, ``GRID_NEAR_END_M``.
+    * The OMs have one effective area: a row of the muon atlases is stored
+      for one area.
     * The angular acceptance has degree at most ``ACCEPTANCE_DEGREE``: the
       ten moments of the preview and of the atlases represent a cubic
       acceptance exactly, and a lower degree with zero higher coefficients.
@@ -762,8 +765,11 @@ def _check_model(model: str | Path) -> CheckedModel:
         raise ValueError('model must supply spherical glass')
     radii = surface.radii(len(loaded.detector))
     radius = float(radii[0])
-    if not np.allclose(radii, radius, rtol=1e-12, atol=0) or not 0 < radius < GRID_NEAR_END_M:
+    if not np.allclose(radii, radius, rtol=1e-12, atol=0) or not 0 < radius < GRID_NEAR_END_M - GRID_FIRST_OFFSET:
         raise ValueError(f'one common positive glass radius below {GRID_NEAR_END_M:g} m required')
+    area_m2 = np.broadcast_to(loaded.detector.effective_area_m2, len(loaded.detector))
+    if not np.allclose(area_m2, area_m2[0], rtol=1e-12, atol=0):
+        raise ValueError('the recipe requires one effective area for all OMs')
     if loaded.kernel().acceptance()['degree'] > ACCEPTANCE_DEGREE:
         raise ValueError('the recipe requires OM acceptance of degree at most 3')
     return CheckedModel(model=loaded, glass_radius_m=radius)

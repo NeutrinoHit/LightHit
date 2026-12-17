@@ -130,6 +130,7 @@ from build_track_ge2_atlas import load_optics
 from lighthit import TransportKernel, _receiver_acceptance_moments, _receiver_first_lookup
 from lighthit.band_fold import zero_frequency
 from lighthit.muon import _preview_positivity, _surface_preview, _surface_preview_mc
+from lighthit.muon.preview import check_atlas_optics
 from lighthit.muon._preview_positivity import certified_moments, observer_bernstein_map
 from lighthit.muon._surface_preview import cone_first_moments
 from lighthit.muon._surface_preview_mc import MomentEstimate, first_tail, positive_multiple_cell
@@ -941,6 +942,7 @@ def load_inputs(args: argparse.Namespace) -> PreviewBuild:
     optics = load_optics(args.pack, args.cache, args.model, frequency_nodes=1)
     kernel, metadata = optics.kernel, optics.metadata
     template = PositiveFluenceAtlas.load(args.template)
+    check_atlas_optics(template, kernel, selection_only=True)
     spectral = SpectralFirstEntry.load(args.first_entry_tables / 'q1-bands')
     tables = spectral_tables(kernel)
     check_q1_matches_model(kernel, spectral, tables)

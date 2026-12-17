@@ -643,3 +643,15 @@ def test_ring_spectrum_integrates_to_the_charge():
                          kernel.config.relative_time_edges_ns, config=RingConfig(pair_tolerance_pe=0.0))
     assert np.trapezoid(spectrum.charge_per_nm, spectrum.wavelength_nm) == pytest.approx(charge.charge_pe[0],
                                                                                          rel=1e-3)
+
+
+def test_strings_of_different_clusters_are_never_merged():
+    """One vertical line per (cluster, string), whatever numbers and names the detector uses."""
+    from types import SimpleNamespace
+    from lighthit.direct_ring import string_lines
+    positions = np.array([[0., 0., 0.], [0., 0., 15.], [60., 0., 0.]])
+    for identifiers in (dict(cluster_id=[1, 1, 2], string_id=[100001, 100001, 1]),
+                        dict(cluster=[1, 1, 2], string=[3, 3, 3]),
+                        dict(cluster_id=["north", "north", "south"], string_id=[1, 1, 1])):
+        lines = string_lines(SimpleNamespace(identifiers=identifiers), positions)
+        assert lines.count.tolist() == [2, 1]

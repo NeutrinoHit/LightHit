@@ -807,11 +807,31 @@ def _supplied_detector(table: np.ndarray, om: ModuleType, response: OMResponse |
         effective_area_m2=np.pi * float(om.radius) ** 2,
         angular_acceptance=angular_acceptance, spectral_efficiency=spectral_efficiency,
         receiver_surface=SphereSurface(float(om.radius)),
-        # In Baikal-GVD a "subcluster" of the geometry file is one string of OMs.
-        identifiers={"cluster": table["cluster"].astype(int),
-                     "string": table["subcluster"].astype(int),
-                     "channel": table["channel"].astype(int)},
+        identifiers=_identifiers(table),
         provenance=provenance)
+
+
+def _identifiers(table: np.ndarray) -> dict[str, np.ndarray]:
+    """Numbers of the OMs from the geometry rows.
+
+    The file counts clusters, strings ("subcluster") and channels from 1. The
+    package counts from 0: ``cluster_id``, ``string_id`` and ``module_id``, the
+    place of the OM on its string in the order of the channels. ``channel``
+    keeps the number of the file.
+
+    Example
+    -------
+    >>> rows = np.array([(1, 2, 37), (1, 2, 38), (3, 1, 1)],
+    ...                 dtype=[("cluster", int), ("subcluster", int), ("channel", int)])
+    >>> {name: value.tolist() for name, value in _identifiers(rows).items()}
+    {'cluster_id': [0, 0, 2], 'string_id': [1, 1, 0], 'module_id': [0, 1, 0], 'channel': [37, 38, 1]}
+    """
+    cluster, string, channel = (table[name].astype(int) for name in ("cluster", "subcluster", "channel"))
+    module = np.zeros(len(channel), int)
+    for pair in np.unique(np.column_stack((cluster, string)), axis=0):
+        on_string = np.flatnonzero((cluster == pair[0]) & (string == pair[1]))
+        module[on_string] = np.searchsorted(np.sort(channel[on_string]), channel[on_string])
+    return {"cluster_id": cluster - 1, "string_id": string - 1, "module_id": module, "channel": channel}
 
 
 def _supplied_efficiency(om: ModuleType, wavelength_nm: np.ndarray) -> np.ndarray:
