@@ -2,37 +2,70 @@
 
 ```python
 import os
+import numpy as np
 import lighthit as lh
-from lighthit_g4 import Primary, Simulation
+from lighthit_g4 import Config, Primary, Simulation
+
+ENERGY_GEV = 100.0
+VERTEX = (-200.0, -400.0, 350.0)
+sim = Simulation(Config(center_m=VERTEX, tau_decayer="pythia"))
+
+import pythia8mc
+
+
+def charged_current(neutrino, seed=1):
+    """Final state of neutrino + proton at rest -> lepton + hadrons, along z."""
+    pythia = pythia8mc.Pythia("", False)
+    for line in ("Print:quiet = on", "Beams:frameType = 3",
+                 f"Beams:idA = {neutrino}", "Beams:idB = 2212",
+                 f"Beams:pzA = {ENERGY_GEV}", "Beams:pzB = 0",
+                 "WeakBosonExchange:ff2ff(t:W) = on", "PhaseSpace:Q2Min = 4",
+                 "PDF:lepton = off", "SpaceShower:dipoleRecoil = on",
+                 "ParticleDecays:limitTau0 = on", "ParticleDecays:tau0Max = 10",
+                 "15:mayDecay = off", "Random:setSeed = on", f"Random:seed = {seed}"):
+        assert pythia.readString(line), line
+    assert pythia.init()
+    while not pythia.next():
+        pass
+    return [Primary(p.id(), p.e() - p.m(), VERTEX, (p.px(), p.py(), p.pz()),
+                    polarization=-1.0 if p.id() == 15 else 0.0)
+            for p in pythia.event if p.isFinal() and abs(p.id()) not in (12, 14, 16)]
+
+
+outgoing = charged_current(12)
+print([(p.pdgid, round(p.energy_GeV, 1)) for p in outgoing])
+event = sim.run(outgoing, seed=1, particles="all")
 
 detector = lh.Detector.open(threads=int(os.environ["NUMBA_NUM_THREADS"]))
-vertex = (-200.0, -400.0, 350.0)
-hadrons = [
-    Primary(211, 3.0, vertex, (0.3, 0.5, 0.8)),
-    Primary(2212, 0.5, vertex, (-0.4, 0.2, 0.9)),
-]
-outgoing = {
-    "nu_e CC": [Primary(11, 10.0, vertex), *hadrons],
-    "nu_mu CC": [Primary(13, 100.0, vertex), *hadrons],
-    "NC": hadrons,
-}
-sim = Simulation()
-event = sim.run(outgoing["nu_mu CC"], seed=1, particles="all")
 response = detector.response(event)
 print([part["kind"] for part in response.metadata["event_components"]])
 print(response.charge_pe.sum())
 ```
 
-**Supply the interaction yourself.** Use an external neutrino generator
-or set the outgoing particles by hand. `lighthit-g4` transports those
-particles through water. It has no neutrino interaction generator.
-An incoming neutrino alone gives no charged steps in this example.
+`lighthit-g4` carries particles through water and starts from the products
+of the interaction. Here Pythia 8 makes them: the neutrino of 100 GeV
+exchanges a W boson with a quark of a proton at rest. Use `12` for an
+electron neutrino, `14` for a muon neutrino and `16` for a tau neutrino.
+Any other generator serves as well: pass its final particles with their
+kinetic energies in GeV, directions, positions in metres and times.
 
-The hand-set event uses a positive pion and a proton to illustrate the
-hadronic system. The energies are kinetic energies in GeV. The positions
-are in metres in the detector frame. Each particle starts at the same
-vertex and time. For a generated event, take the full list, directions,
-energies, positions and times from the generator.
+The example leaves out soft collisions, with $Q^2$ below 4 GeV², and the
+nucleus around the nucleon. Take a neutrino generator with a nuclear
+model when the hadrons themselves are the subject of the study.
+
+`Simulation` comes before `import pythia8mc` because it tells Pythia where
+its particle data are. Particles that fly more than 10 mm on average, and
+the tau, are left undecayed for Geant4 to follow.
+
+## Electron neutrino: one shower
+
+```{viewer} nue
+```
+
+## Muon neutrino: a shower and a track
+
+```{viewer} numu
+```
 
 ## Which particles go in one call?
 
@@ -40,14 +73,15 @@ energies, positions and times from the generator.
 |---|---|---|
 | Electron neutrino, charged current (CC) | Electron and outgoing hadrons | One vertex shower |
 | Muon neutrino, CC | Muon and outgoing hadrons | Vertex shower and one muon with its descendants |
+| Tau neutrino, CC | Tau and outgoing hadrons | One shower with the tau and its decay |
 | Neutral current (NC), any flavour | Recoil hadrons | One vertex shower |
 
-Choose the key in `outgoing` for the channel you want. In an NC event
-the outgoing neutrino carries energy away. Leave it out of the list.
+In an NC event the outgoing neutrino carries energy away. Leave it out of
+the list.
 
-Pass the entire final state for light production to **one** `sim.run`.
-With `particles="all"`, `detector.response(event)` follows the ancestry
-of every charged step. Each primary muon and its descendants go through
-{doc}`the muon calculation <05-muon>`. All remaining steps go through {doc}`the shower calculation <06-shower>`.
+Pass the entire final state to **one** `sim.run`. With `particles="all"`,
+`detector.response(event)` follows the ancestry of every charged step. Each
+primary muon and its descendants go through {doc}`the muon calculation <05-muon>`.
+All remaining steps go through {doc}`the shower calculation <06-shower>`.
 The contributions share one time origin per OM, so their bins can be
 added directly. For a tau at the vertex, see {doc}`the tau example <08-tau-neutrino>`.

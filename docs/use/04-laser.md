@@ -22,6 +22,16 @@ It emits $10^{15}$ photons isotropically at 532 nm. The coordinates are in
 metres and the emission time is in nanoseconds. The output pairs OM
 indices with expected photoelectrons.
 
+## What it looks like
+
+```{viewer} laser
+```
+
+Press play, drag to turn the array, click the scene and use the wheel to
+zoom. Each OM glows with its expected signal on the detector clock.
+{doc}`These pages <index>` use the layout of Baikal-GVD in 2021 with
+synthetic water and OMs, so this flash is at 450 nm.
+
 ## A few OMs without a laser table
 
 `flash_charge` adds direct light, light scattered once and light scattered

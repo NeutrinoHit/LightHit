@@ -30,6 +30,14 @@ and direction. Keep `particles="all"` so LightHit can trace each secondary
 back to its primary. Use a fresh Python process for each chapter and reuse
 `sim` for further events in that process.
 
+## What it looks like
+
+```{viewer} muon
+```
+
+This muon has 1 TeV and crosses two clusters of the
+{doc}`synthetic array <index>`.
+
 ## Direct light without tables
 
 `direct` sums unscattered light (order 0) from the muon and its descendants.

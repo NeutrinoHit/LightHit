@@ -26,6 +26,13 @@ bundle. Geant4 follows the cascade in water. LightHit treats its charged
 steps as one shower. The vertex shower in {doc}`the neutrino examples <07-neutrinos>` follows
 the same route.
 
+## What it looks like
+
+```{viewer} electron
+```
+
+This electron has 1 TeV and starts in the {doc}`synthetic array <index>`.
+
 ## Direct light without tables
 
 The ten numbers are expected photoelectrons from order 0, in order of

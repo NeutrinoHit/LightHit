@@ -25,6 +25,13 @@ is a 20 GeV negative tau, followed by a positive pion and a proton.
 The first primary has particle ID `1` in this event, so `daughters(1)`
 shows the immediate decay products by PDG code.
 
+## What it looks like
+
+```{viewer} nutau
+```
+
+A tau neutrino of 1 TeV interacts in the {doc}`synthetic array <index>`.
+
 ## Who decays the tau?
 
 `Config(tau_decayer="pythia")` sends tau decays to Pythia 8.
