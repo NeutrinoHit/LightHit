@@ -15,7 +15,7 @@ flowchart TD
     A -->|yes| B[Difference of two primitives]
     A -->|no| C{Beta correction supported?}
     C -->|yes| M[Charge modes]
-    C -->|no| D[Explicit segments]
+    C -->|no| D[Explicit segments: rays, or the cone as a line]
     P -->|inside inner sphere| N[Near part on original steps]
     B --> Q[Sum all-time charges]
     M --> Q
@@ -67,6 +67,9 @@ $$0\le \sum_{j\in D}q_j\le\sum_{j\in D}B_j\le 10^{-6}\ {\rm pe}.$$
 This statement uses the glass acceptance assumption in the bound derivation.
 It covers the discrete positive spectral rule in exact arithmetic.
 Wavelength discretisation, roundoff and interpolation have separate errors.
+
+The line of "The cone as a line" below serves the route in place of most explicit
+order-1 integrals.
 
 ## Filon panels
 
@@ -160,6 +163,65 @@ backward intervals the batch uses six-node Filon panels from 8 m if
 they need at most 65% of the spatial points, leaving room for the
 inverse map and Bessel moments. At 8 m the count ratio is 0.75,
 at 16 m it is 0.4375. These are measured examples, not an optimum.
+
+## The cone as a line
+
+Outside the order-1 atlas, the passes closer than its 3 m first of all, the
+rays through the glass tables cost about half a second per OM. Seen from an
+OM the muon is a uniform straight line whose photons leave at one angle, and
+order 1 of such a line is a smooth integral over three angles without tables
+(`muon/cone_line.py`, formula and variables in its docstring). With
+`primary_cone_line` (on in `route_config()`) the route works in this order:
+
+1. the atlas and the time anchors answer what they support, as before;
+2. `on_line` decides for each OM which of the remaining pieces may join the
+   line. An OM closer than `MIN_DISTANCE_M` = 0.5 m to the track keeps the
+   rays, and so do the pieces whose Cherenkov angle is more than
+   `MAX_CONE_SHIFT_RAD` = 0.01 rad from that of $\beta=1$;
+3. `cone_line_order1` computes all these OMs in one call, with the 25
+   wavelength nodes of the reduced rule.
+
+Error of the line against the rays for a track shifted to the given distance
+from an OM: three muons of 100 GeV and 1 TeV, charge and sum of the absolute
+differences of the 5 ns bins over the charge.
+
+| Distance, m | Charge, % | Bins, % |
+|---:|---:|---:|
+| 0.25 | -6 to -12 | 7 to 8 |
+| 0.3 | -4 to -5 | 4 to 6 |
+| 0.5 | -1 to -3.4 | 1 to 4 |
+| 0.7 to 1 | -1 to -2 | 1 to 10 |
+| 1.5 to 3 | +0.3 to +1 | 1 to 3 |
+| 6 to 50 | -0.5 to +2 | 0.3 to 7 |
+
+The largest differences in the bins are sharp fronts that fall on the other
+side of an edge. Below 0.5 m the glass, 0.2 m in radius, is no longer small,
+hence the limit. The other approximations are weaker at the distances
+tested, 0.5 to 8 m: a Cherenkov angle 0.01 rad away from that of $\beta=1$
+changes the error by at most 1.3 %, and kinks of the 100 GeV muon enlarged 30
+times, to 5.6 degrees within 60 m of the OM, by 0.4 %.
+
+Whole events, rays against the line (Baikal-GVD cluster, 14 cores):
+
+| Muon | Wall, s | CPU, s | Charge of an OM, median / largest difference | 2 ln L |
+|---|---|---|---|---|
+| 100 GeV along a string | 34 -> 23 | 132 -> 78 | 0.04 % / 0.07 % | 0.0009 |
+| 1 TeV, 1.5 m from a string | 69 -> 44 | 374 -> 268 | 0.0001 % / 0.07 % | 0.0011 |
+| 100 GeV, 20 m from a string | 13 -> 13 | 42 -> 42 | below 1e-6 | below 1e-5 |
+| 100 GeV, inclined | 14 -> 13 | 41 -> 37 | below 1e-6 | below 1e-5 |
+
+The times are of the second call in one process, after compilation. Far from
+the OMs the atlas and the time anchors answer almost everything, and the line
+has little to do.
+
+The columns have the meaning of [the halo table](muon-secondaries.md#the-halo-as-a-line).
+`replace(route_config(), primary_cone_line=False)` integrates every piece ray
+by ray.
+
+`tests/test_cone_line.py` compares the line with the sum of directed pencils
+(`single_spectrum`) for two pieces of track within 1 %, with the rays through
+the glass tables within 2 % in charge and 4 % in the bins, and checks the
+steps of the integrals, the limits and the route.
 
 ## Near passes
 

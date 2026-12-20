@@ -188,7 +188,8 @@ def route_config() -> JointMuonConfig:
     below 1 GeV, the halo of delta electrons, shine as one line
     (``first_halo_GeV``, :mod:`lighthit.muon.halo_line`);
     ``dataclasses.replace(route_config(), first_halo_GeV=0.)`` computes order 1
-    of every step.
+    of every step. The muon's own order 1 outside its atlas is a line as well
+    (``primary_cone_line``, :mod:`lighthit.muon.cone_line`).
 
     Returns
     -------
@@ -203,7 +204,7 @@ def route_config() -> JointMuonConfig:
     """
     from ..prompt import PromptConfig
     return JointMuonConfig(
-        ge2_fold=True, first_source='axial', first_halo_GeV=1.,
+        ge2_fold=True, first_source='axial', first_halo_GeV=1., primary_cone_line=True,
         first_prompt=PromptConfig(
             screen=False, batch_charge_tolerance_pe=FIRST_BATCH_CHARGE_TOLERANCE_PE,
             fine_covariance_tolerance=FIRST_COVARIANCE_TOLERANCE,

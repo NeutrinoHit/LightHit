@@ -289,6 +289,11 @@ class JointMuonConfig:
     ``first_axial_family_GeV``. Measured in docs/muon-secondaries.md, "The halo
     as a line"."""
 
+    primary_cone_line: bool = False
+    """Order 1 of the muon's own light outside its atlas from a luminous line
+    (:mod:`lighthit.muon.cone_line`); False integrates every piece ray by ray.
+    Measured in docs/muon-primary-transport.md, "The cone as a line"."""
+
     ge2_fold: bool = False
     """Orders >=2 of elements whose :math:`\\beta` the prepared band fold
     represents within ``ge2_fold_tolerance`` are compiled in the fold's node
@@ -1765,7 +1770,7 @@ def _primary_light(event: _EventInputs, receiver_indices: np.ndarray,
         kernel=local, source=event.elements, first_store=event.primary_first_store,
         ge2_store=event.primary_ge2_store,
         primary_uid=event.config.primary_uid, time_origin_ns=origins_ns,
-        skip_ballistic=True, **event.primary_options)
+        skip_ballistic=True, cone_line=event.config.primary_cone_line, **event.primary_options)
     if event.progress:
         event.progress('primary complete', dict(receivers=len(receiver_indices),
                                                 cpu_seconds=primary.metadata['cpu_seconds'],

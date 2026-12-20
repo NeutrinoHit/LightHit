@@ -140,7 +140,10 @@ flowchart LR
        has beta = 1; remaining pieces are ranked by analytic upper bounds
        (`muon/track_first_bounds.py`) and dropped while the cumulative bound
        stays <= 1e-6 pe; the rest from the beta atlas or the direct segment
-       integral. Time bins from the atlas, or from `order1_integrals`.
+       integral. Time bins from the atlas, or from `order1_integrals`. With
+       `primary_cone_line` the direct pieces at 0.5 m and more from the OM
+       shine as one line (`muon/cone_line.py`; `muon-primary-transport.md`,
+       "The cone as a line").
      * Order >=2: the disk atlas for beta = 1 pieces in its validated range;
        otherwise the beta atlas, a batched axial-basis evaluation of slow pieces
        (`muon/ge2_beta_response.py`) or the direct pack evaluation with Filon

@@ -463,6 +463,7 @@ classDiagram
     first_axial_m : float
     first_axial_family_GeV : float
     first_halo_GeV : float
+    primary_cone_line : bool
     ge2_fold : bool
     ge2_fold_tolerance : float
     packet_config : PacketConfig

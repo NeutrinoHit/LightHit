@@ -117,8 +117,11 @@ $\beta_{\min} = 0.99$ the modes follow the line; the notebook prints the largest
 relative difference for $\beta$ from 0.99 to 1 at $\rho = 9$ m: $3.12\times10^{-9}$.
 ```
 
-Where an atlas does not apply, the route integrates the piece directly. Order 1
-drops the intervals that cannot matter: upper bounds of their charge
+Where an atlas does not apply, the route integrates the piece directly. For
+order 1 the muon is then a luminous line whose photons leave at the Cherenkov
+angle, and the integral over this line needs no tables
+({py:mod}`lighthit.muon.cone_line`); closer than 0.5 m to an OM, where the glass is
+not small, it follows the rays through the glass. Order 1 drops the intervals that cannot matter: upper bounds of their charge
 ({py:mod}`lighthit.muon.track_first_bounds`) are sorted, and the longest prefix
 whose sum stays within `tail_pe` = $10^{-6}$ pe per OM is dropped. The dropped
 light is at most the sum of the bounds

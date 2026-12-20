@@ -1,0 +1,21 @@
+id = "muon-cone-line"
+title = "Order 1 of a muon's own Cherenkov light outside the atlas as one luminous line (primary_cone_line)"
+area = "muon"
+question = "Can a straight line that shines at the Cherenkov angle replace the rays through the glass tables for passes close to an OM?"
+kind = "alternative-option"
+status = "default"
+verdict = "A 100 GeV muon along a string takes 23 s instead of 34 s and a 1 TeV muon 1.5 m from a string 44 s instead of 69 s; muons far from the OMs keep their time. The charge of an OM changes by at most 0.07 %, 2 ln L over all OMs and 5 ns bins is 0.001. OMs closer than 0.5 m to the track keep the rays."
+baseline = "muon-halo-line"
+cases = []
+how-to-run = """
+replace(route_config(), primary_cone_line=False) integrates every piece ray by ray, route_config() the line; the same event in both, compared per OM and 5 ns bin
+"""
+inputs = ["muons of 100 GeV and 1 TeV on a Baikal-GVD cluster, regenerated with NTSim"]
+notes = ["Measurements and limits: docs/muon-primary-transport.md, \"The cone as a line\"."]
+
+[code]
+modules = ["lighthit.muon.cone_line"]
+functions = ["cone_nodes", "on_line", "cone_line_order1"]
+options = ["JointMuonConfig.primary_cone_line=True (route_config)"]
+scripts = []
+tests = ["tests/test_cone_line.py"]

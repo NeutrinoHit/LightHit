@@ -145,11 +145,12 @@ from .._portable import RTOL
 from ..basis_response import earliest_element_arrival
 from ..constants import C_VACUUM_M_PER_NS
 from ..direct_ring import direct_ring, require_ring
-from ..prompt import PromptConfig
+from ..prompt import PromptConfig, acceptance_polynomial, spectral_tables
 from ..readout import inverse_bins
 from ..sources import SpectralLightElements
 from ..transport import TransportKernel
 from . import first_time_beta, ge2_beta_response
+from .cone_line import cone_line_order1, on_line
 from .filon_ge2 import RULE, TrackIntegral, backward_ge2_filon_many, gauss_points
 from .first_charge_beta_atlas import FirstChargeBetaAtlas
 from .first_charge_only import first_scattering_charge_only
@@ -159,6 +160,7 @@ from .muon_integral import order1_integrals
 from .optics_contract import primary_spectral_quadrature
 from .primary_polyline import fit_primary_polyline
 from .response_cubature import ResponseCubature
+from .secondary_first import secondary_receivers
 from .track_first_atlas import TrackFirstAtlasStore
 from .track_first_bounds import combined_first_scattering_segment_bounds
 from .track_ge2_atlas import DiskTrackGe2Atlas, track_ge2_optics_match
@@ -305,7 +307,7 @@ def transport_universal_primary(
     beta_cell_m: float = ge2_beta_response.TAIL_CELL_M, first_cubature: ResponseCubature | None = None,
     ge2_beta_atlas: Ge2ChargeBetaAtlas | None = None, first_beta_atlas: FirstChargeBetaAtlas | None = None,
     direct_ge2_quadrature: str = "fixed12", first_time_beta_atlas: FirstTimeBetaAtlas | None = None,
-    skip_ballistic: bool = False,
+    skip_ballistic: bool = False, cone_line: bool = False,
 ) -> UniversalPrimaryResult:
     """Compute primary charges, then time bins on selected OMs only (steps 1-6).
 
@@ -341,6 +343,10 @@ def transport_universal_primary(
     skip_ballistic : bool
         The joint route supplies order 0 (the direct ring) externally at
         zero threshold; the order-0 charge is then zero here.
+    cone_line : bool
+        Order 1 outside the atlas comes from :mod:`lighthit.muon.cone_line`
+        where that line applies. Used at zero threshold with
+        ``first_time_beta_atlas``, as in the joint route.
 
     Returns
     -------
@@ -408,7 +414,7 @@ def transport_universal_primary(
     # 5. The charge selects receivers for time profiles and clock refinements.
     compute = _time_selection(light, kernel.config.threshold_pe, selection_margin)
     _first_profiles(paths, atlas, light, direct_order1=direct_order1, order1=order1, compute=compute,
-                    pieces=track.pieces)
+                    pieces=track.pieces, cone_line=cone_line)
     _multiple_profiles(paths, atlas, light, direct=direct_ge2, compute=compute)
 
     # 6. Read out the sum on the OM clock and restore the global spectrum.
@@ -1228,9 +1234,14 @@ class _DirectFirst:
             self.minimum = cubature.metadata["beta_min"]
             self.validation = cubature.metadata.get("first_entry_waveform_validation")
 
+    @property
+    def waveforms_validated(self):
+        """True if the reduced rule may be used for time profiles."""
+        return self.reduced is not None and bool(self.validation and self.validation.get("passed", False))
+
     def _groups(self, om, part, timed):
         """Use the reduced rule only for physical cones in its validated beta range."""
-        if self.reduced is None or (timed and not (self.validation and self.validation.get("passed", False))):
+        if self.reduced is None or (timed and not self.waveforms_validated):
             yield _SegmentsAtOM(subset_kernel(self.full, [om]), part)
             return
         minimum = max(self.minimum, min(self.validation["betas"])) if timed else self.minimum
@@ -1316,13 +1327,15 @@ class _TailProfiles:
     direct_oms: int
     cached_pieces: int
     charge_refinement_pe: np.ndarray
+    line_oms: int
 
 
-def _tail_profiles(paths, atlas, light, *, direct_order1, order1, compute):
+def _tail_profiles(paths, atlas, light, *, direct_order1, order1, compute, cone_line):
     """Order-1 time profiles of the tails outside the base atlas, on the selected OMs.
 
     The time anchors answer what they support; the leftover intervals are
-    integrated directly. The provisional charge of the tails of step 4
+    integrated directly or, with ``cone_line``, all at once by
+    :func:`_cone_line_profiles`. The provisional charge of the tails of step 4
     (``order1.outside_pe``) is replaced by the time integral when it came
     from the beta mode, when time anchors answered part of the tail, or when
     the direct charge was deferred to this pass (``order1.deferred``). The
@@ -1333,6 +1346,9 @@ def _tail_profiles(paths, atlas, light, *, direct_order1, order1, compute):
     refinement = np.zeros(len(compute))
     direct_count = cached_count = 0
     detector = direct_order1.full.detector
+    cone_line = cone_line and order1.deferred and direct_order1.waveforms_validated
+    tables = spectral_tables(direct_order1.reduced) if cone_line else None
+    tracks = {}
     for segment in paths.remainder:
         om, part = segment.om, segment.source
         if not compute[om]:
@@ -1345,6 +1361,11 @@ def _tail_profiles(paths, atlas, light, *, direct_order1, order1, compute):
                 origin=float(light.origins_ns[om]), edges=light.edges_ns, atlas=atlas.time)
             cached_count += cached
             part = split_source(part, PieceIntervals.from_columns(leftover)) if len(leftover[0]) else None
+        if part is not None and cone_line:
+            straight = _physical(part) & on_line(part, detector.positions_m[om], tables["phase_index"])
+            if straight.any():
+                tracks[om] = part.subset(straight)
+                part = None if straight.all() else part.subset(~straight)
         if part is not None:
             profile = direct_order1.profile(om, part, light)
             charge += profile.charge_pe
@@ -1355,17 +1376,34 @@ def _tail_profiles(paths, atlas, light, *, direct_order1, order1, compute):
             refinement[om] = charge - order1.outside_pe[om]
             light.charge[om, 1] += refinement[om]
         light.bins[om, :, 1] += bins
-    return _TailProfiles(direct_count, cached_count, refinement)
+    if tracks:
+        oms = np.array(list(tracks))
+        line = _cone_line_profiles(direct_order1.reduced, oms, list(tracks.values()), light=light,
+                                   tables=tables)
+        refinement[oms] += line.charge_pe
+        light.charge[oms, 1] += line.charge_pe
+        light.bins[oms, :, 1] += line.bins_pe
+    return _TailProfiles(direct_count, cached_count, refinement, len(tracks))
 
 
-def _first_profiles(paths, atlas, light, *, direct_order1, order1, compute, pieces):
+def _cone_line_profiles(kernel, oms, tracks, *, light, tables):
+    """Order 1 of the straight tails at many OMs, as one luminous line per OM."""
+    return cone_line_order1(
+        tracks, receivers=secondary_receivers(kernel, oms, light.origins_ns[oms]), tables=tables,
+        polynomial=acceptance_polynomial(kernel.acceptance()["alpha"]), edges_ns=light.edges_ns,
+        g=float(kernel.medium.g), glass_radius_m=float(kernel.receiver_contract()["radius_m"]))
+
+
+def _first_profiles(paths, atlas, light, *, direct_order1, order1, compute, pieces, cone_line):
     """Step 5a. First cover the tails by time anchors and direct integration, then the base rows."""
     light.profile_start = perf_counter()
     with light.timed("q1_direct_time_seconds"):
-        tails = _tail_profiles(paths, atlas, light, direct_order1=direct_order1, order1=order1, compute=compute)
+        tails = _tail_profiles(paths, atlas, light, direct_order1=direct_order1, order1=order1, compute=compute,
+                               cone_line=cone_line)
     with light.timed("q1_atlas_time_seconds"):
         pairs = paths.first.take(compute[paths.first.om])
-        light.counts.update(q1_fallback_time_oms=tails.direct_oms, q1_time_beta_cached_pieces=tails.cached_pieces,
+        light.counts.update(q1_fallback_time_oms=tails.direct_oms, q1_cone_line_oms=tails.line_oms,
+                            q1_time_beta_cached_pieces=tails.cached_pieces,
                             q1_beta_selected_charge_refinement_pe=tails.charge_refinement_pe.tolist(),
                             q1_time_fallback_pairs=0)
         if len(pairs):
