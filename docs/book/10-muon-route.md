@@ -158,8 +158,12 @@ that the support sphere of the packet can reach
 muon would need too much scratch memory, so the solve is split. With
 {py:func}`~lighthit.muon.api.route_config` (`first_source='axial'`) a shower or
 hadronic packet whose root has at least `first_axial_family_GeV` = 1 GeV keeps
-its own call, and every other secondary step joins a piece of `first_axial_m` =
-100 m along the muon. The error budgets of the parts add to at most the
+its own call, and other secondary steps join pieces of `first_axial_m` =
+100 m along the muon. The prompt electromagnetic families below `first_halo_GeV` =
+1 GeV are the halo of delta electrons. From an OM they look like a uniform glow around
+the track, so the route computes their order 1 together, as one luminous line with
+the light and the angular distribution of the steps
+({py:mod}`lighthit.muon.halo_line`). The error budgets of the parts add to at most the
 tolerance of $10^{-6}$ pe (`test_budgets_of_the_parts_add_to_at_most_epsilon`).
 
 Order $\ge 2$ of a packet becomes sparse source cells

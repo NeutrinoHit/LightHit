@@ -5,18 +5,19 @@ notebook below leaves 22 954 steps over 110 m of water: 4289 of the muon,
 18 665 of 3872 families of secondaries (delta electrons, the showers of its
 bremsstrahlung photons and pairs, hadronic and decay products). The muon
 route (`muon-route.md`, fine evaluation) groups them into packets and
-computes order 1 and orders >= 2 packet by packet. Three modules do it:
+computes order 1 and orders >= 2 packet by packet. Four modules do it:
 
 | Step | Module | What it gives |
 |---|---|---|
 | packets | `muon/muon_packets.py` | the steps grouped by ancestry, every step exactly once |
 | order 1 | `muon/secondary_first.py` | order 1 of every packet by the grouped order-1 algorithm, summed |
 | order 1 with omission | `muon/secondary_skip.py` | the same parts, weak packets left out under a certificate |
+| order 1 of the halo | `muon/halo_line.py` | order 1 of the electromagnetic families below 1 GeV, as one luminous line along the muon |
 | source of orders >= 2 | `muon/joint_source.py` | the steps of a packet in sparse cells with the exact moments of their Cherenkov cones |
 
 The formulas of every step are in the module docstrings (Why, Notation,
 Method). Tests: `tests/test_muon_packets.py`, `tests/test_secondary_first.py`,
-`tests/test_muon_axial_first.py`, `tests/test_packet_skip.py`,
+`tests/test_muon_axial_first.py`, `tests/test_packet_skip.py`, `tests/test_halo_line.py`,
 `tests/test_joint_source.py`, `tests/test_figures_muon_secondaries.py`.
 
 ```mermaid
@@ -24,6 +25,7 @@ flowchart LR
     S["steps of the event<br/>and their families"] --> P["packets<br/>primary, shower, general,<br/>late, soft, unknown"]
     P --> R["route: showers and general<br/>from 1 GeV stay,<br/>the rest in 100 m pieces"]
     R --> F["order 1<br/>one grouped call<br/>per packet and unit"]
+    P --> H["order 1 of the halo<br/>electromagnetic families<br/>below 1 GeV as one line"]
     P --> J["joint source per packet<br/>cells in z, mu, tau, x, y<br/>cone moments per band"]
     J --> G["orders >= 2<br/>point Green function<br/>(point_ge2_blas)"]
 ```
@@ -62,6 +64,10 @@ For order 1 the route (`first_source='axial'`) regroups the packets
 into pieces of `first_axial_m` = 100 m along the muon (`axial_pieces`).
 The measurements are made by `scripts/route_speed/muon_split.py`. In the notebook this
 leaves 2 showers and 2 pieces.
+
+The electromagnetic families below `first_halo_GeV` = 1 GeV join neither:
+the route takes them out (`left_out` of `axial_packets`) and computes their
+order 1 as one line ("The halo as a line").
 
 ## Order 1
 
@@ -112,6 +118,59 @@ the secondaries computed element by element within 0.68 % in charge and
 1.35 % in bin L1 (`experiments/ideas/muon-packets.toml`, measured with the
 former per-node packet sum `order1_packets`). The grouping itself converges
 (`scripts/route_speed/muon_split.py`).
+
+## The halo as a line
+
+Delta electrons follow `dN/dT ~ 1/T^2` and a range close to `T`, so every
+decade of energy shines about equally. A muon of 100 GeV makes some 17
+electrons per metre between 1 and 20 MeV. Around the track they are an almost
+uniform glow with one angular distribution, and computing order 1 of each of
+them repeats one answer thousands of times. `muon/halo_line.py` takes the
+electromagnetic families below `first_halo_GeV` together:
+
+1. `halo_steps`: the `soft` packets and the showers with a root below
+   `first_halo_GeV`. Hadronic, late and unknown packets stay in the pieces;
+2. `compile_halo_line`: the steps of this event give the photons of every
+   band, the share of the light `Lambda(z)` along the muon and the angular
+   distribution `W(cos theta)` to it, averaged over the azimuth;
+3. `line_order1`: for a uniform line the two factors `1/r^2` of single
+   scattering cancel against the volume element. Order 1 becomes a smooth
+   integral over the line, the scattering angle, the place of the scattering
+   and one azimuth, with no tables. The formula is in the docstring.
+
+Order 0 of the halo is exact for every step, and orders >= 2 keep the joint
+sources of the packets.
+
+What is lost is the azimuth of every electron: an electron that flies towards
+an OM gives it more scattered light than the line does, and the opposite one
+less. Against the same events with every step in order 1 (Baikal-GVD cluster,
+14 cores, `first_halo_GeV` = 0 and 1):
+
+| Muon | Wall, s | CPU, s | Total charge | Charge of an OM, median / largest error | Largest error over `sqrt(Q)` | 2 ln L |
+|---|---|---|---|---|---|---|
+| 100 GeV along a string | 52 -> 42 | 277 -> 133 | +0.05 % | 0.4 % / 1.1 % | 0.02 | 0.033 |
+| 1 TeV, 1.5 m from a string | 119 -> 68 | 886 -> 362 | +0.02 % | 0.3 % / 5.0 % | 0.03 | 0.053 |
+| 100 GeV, 20 m from a string | 29 -> 15 | 147 -> 44 | +0.1 % | 1.1 % / 3.4 % | 0.01 | 0.011 |
+| 100 GeV, inclined | 24 -> 19 | 100 -> 43 | -1.1 % | 0.5 % / 2.0 % | 0.05 | 0.009 |
+
+The errors of an OM are over the OMs above 0.1 pe (third row: above 0.01 pe).
+The OMs above the threshold are the same in both answers.
+
+`2 ln L` is twice the log-likelihood ratio of the two answers, summed over
+the OMs and 5 ns bins, with the exact answer as the Poisson mean: the number
+that tells whether data can distinguish them. Values far below 1 mean that
+the difference is hidden in the fluctuations of the photoelectrons. The
+inclined muon loses 0.12 pe of 6.2 pe at one OM: single electrons of 0.1-1 GeV
+fly towards it.
+`first_halo_GeV` = 0.1 keeps such electrons as steps; `0` switches the line
+off:
+
+    replace(route_config(), first_halo_GeV=0.1)
+
+`tests/test_halo_line.py` compares the line with the mean of directed pencils
+(`single_spectrum`) at three angles within 0.2 %, and with the grouped order 1
+of 57 600 electrons in rings around a muon within 2 % in charge and 2 % in the
+bins.
 
 ## Joint source of orders >= 2
 
@@ -221,6 +280,7 @@ of `scripts/shower_basis/paths.py`.
 | `skip_seed_fraction` = 0.5 (`JointMuonConfig.first_skip_seed_fraction`) | `secondary_first.py`, `secondary_skip.py`, `joint_muon.py` | `python S --vary skip_seed_fraction --values 0.1 0.3 0.5 0.7 0.9` (the certificate holds for any value; the time changes) |
 | `batch_charge_tolerance_pe` = 1e-6, the default `PromptConfig` of `evaluate_secondary_first` | `secondary_first.py` | `python S --vary batch_charge_tolerance_pe --values 1e-4 1e-5 1e-6 1e-7` |
 | `first_axial_family_GeV` = 1 | `joint_muon.py` (`JointMuonConfig`) | `python S --vary first_axial_family_GeV --values 0.3 1 3 10`; the pencil memory of the 10 TeV muon: `scripts/route_speed/muon_split.py` |
+| `first_halo_GeV` = 1 (`route_config`) | `joint_muon.py` (`JointMuonConfig`) | measured above, "The halo as a line"; above 1 GeV the families stay packets of their own |
 | `first_axial_m` = 100 | `joint_muon.py` (`JointMuonConfig`) | `python S --vary first_axial_m --values 25 50 100 200` |
 | cell steps 0.25 m, 0.5 ns, 0.1 m (`JointMuonConfig.ge2_*_step_*`) | `joint_muon.py` | `python scripts/shower_basis/probe_joint_ge2.py --energy 1000 --kinds shower --resolutions .25,.5,.1,inf .5,.5,.1,inf .25,.25,.1,inf --output <folder>` |
 | `max_payload_bytes` = 512 MiB | `joint_source.py` | `python S --payload --energy 10000` (the largest payload of the packets of a 10 TeV muon, against the memory of the machine) |

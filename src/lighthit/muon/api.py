@@ -184,7 +184,11 @@ def route_config() -> JointMuonConfig:
     per shower or general packet from the family energy
     ``JointMuonConfig.first_axial_family_GeV`` (1 GeV) and groups all other
     secondary steps into pieces of ``JointMuonConfig.first_axial_m`` (100 m)
-    along the muon (``docs/muon-secondaries.md``).
+    along the muon (``docs/muon-secondaries.md``). The electromagnetic families
+    below 1 GeV, the halo of delta electrons, shine as one line
+    (``first_halo_GeV``, :mod:`lighthit.muon.halo_line`);
+    ``dataclasses.replace(route_config(), first_halo_GeV=0.)`` computes order 1
+    of every step.
 
     Returns
     -------
@@ -194,12 +198,12 @@ def route_config() -> JointMuonConfig:
     Example
     -------
     >>> settings = route_config()
-    >>> settings.first_source, settings.ge2_fold
-    ('axial', True)
+    >>> settings.first_source, settings.first_halo_GeV, settings.ge2_fold
+    ('axial', 1.0, True)
     """
     from ..prompt import PromptConfig
     return JointMuonConfig(
-        ge2_fold=True, first_source='axial',
+        ge2_fold=True, first_source='axial', first_halo_GeV=1.,
         first_prompt=PromptConfig(
             screen=False, batch_charge_tolerance_pe=FIRST_BATCH_CHARGE_TOLERANCE_PE,
             fine_covariance_tolerance=FIRST_COVARIANCE_TOLERANCE,

@@ -608,7 +608,7 @@ def axial_pieces(elements: SpectralLightElements, primary_uid: int, length_m: fl
 
 
 def axial_packets(elements: SpectralLightElements, packets: list[SourcePacket], *, primary_uid: int,
-                  length_m: float, family_GeV: float) -> list[SourcePacket]:
+                  length_m: float, family_GeV: float, left_out: np.ndarray | None = None) -> list[SourcePacket]:
     r"""Packets of the order 1 of the route (``first_source='axial'``).
 
     The primary, and the shower and general packets whose root has
@@ -627,6 +627,9 @@ def axial_packets(elements: SpectralLightElements, packets: list[SourcePacket], 
         Length of a piece, m.
     family_GeV : float
         Smallest root energy of a packet that stays, GeV (``inf``: none).
+    left_out : (K,) int array, optional
+        Steps of softer families that the caller transports otherwise (the
+        halo line, :mod:`lighthit.muon.halo_line`); no piece holds them.
 
     Returns
     -------
@@ -640,6 +643,9 @@ def axial_packets(elements: SpectralLightElements, packets: list[SourcePacket], 
     >>> route = axial_packets(event, packets, primary_uid=1, length_m=5.0, family_GeV=1.0)
     >>> [(p.kind, p.indices.tolist()) for p in route]
     [('primary', [0, 1, 2, 3, 4]), ('shower', [5, 6, 7]), ('axial', [9]), ('axial', [8, 10])]
+    >>> route = axial_packets(event, packets, primary_uid=1, length_m=5.0, family_GeV=1.0, left_out=[9, 10])
+    >>> [(p.kind, p.indices.tolist()) for p in route]
+    [('primary', [0, 1, 2, 3, 4]), ('shower', [5, 6, 7]), ('axial', [8])]
     """
     kept = [p for p in packets if p.kind == "primary"
             or (p.kind in ("shower", "general") and p.root_energy_GeV is not None
@@ -647,6 +653,10 @@ def axial_packets(elements: SpectralLightElements, packets: list[SourcePacket], 
     taken = np.zeros(len(elements), bool)
     for packet in kept:
         taken[packet.indices] = True
+    if left_out is not None:
+        if np.any(taken[left_out]):
+            raise ValueError("the steps left out belong to packets that stay")
+        taken[left_out] = True
     rest = np.flatnonzero(~taken)
     return kept + axial_pieces(elements, primary_uid, length_m, rest)
 

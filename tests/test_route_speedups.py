@@ -50,6 +50,7 @@ def test_muon_route_settings_and_missing_fold():
     config = route_config()
     assert config.ge2_fold
     assert (config.first_source, config.first_axial_m, config.first_axial_family_GeV) == ("axial", 100.0, 1.0)
+    assert config.first_halo_GeV == 1.0
     assert config.first_prompt.fine_parent_pixel_face == 16
     assert 64 % config.first_prompt.fine_parent_pixel_face == 0      # fused muon pencils
     missing = secondary_fold(object(), None, {})

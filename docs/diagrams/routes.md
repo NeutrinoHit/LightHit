@@ -462,6 +462,7 @@ classDiagram
     first_source : str
     first_axial_m : float
     first_axial_family_GeV : float
+    first_halo_GeV : float
     ge2_fold : bool
     ge2_fold_tolerance : float
     packet_config : PacketConfig
@@ -760,6 +761,7 @@ flowchart LR
     muon_joint_muon__secondary_optics[_secondary_optics]
     muon_joint_muon__folded_batch[_folded_batch]
     muon_joint_muon__secondary_order1[_secondary_order1]
+    muon_joint_muon__add_halo_line[_add_halo_line]
     muon_joint_muon__secondary_ge2[_secondary_ge2]
     muon_joint_muon__packet_metadata[_packet_metadata]
     muon_joint_muon__packet_receivers[_packet_receivers]
@@ -910,6 +912,7 @@ flowchart LR
   muon_joint_muon__secondary_ge2 --> muon_joint_muon__packet_receivers
   muon_joint_muon__secondary_ge2 --> muon_joint_muon__queue_folded_elements
   muon_joint_muon__secondary_metadata --> muon_joint_muon__fold_record
+  muon_joint_muon__secondary_order1 --> muon_joint_muon__add_halo_line
   muon_joint_muon_secondary_fold --> muon_joint_muon__check_prepared_fold
   muon_joint_muon_secondary_joint_transport --> muon_joint_muon__folded_batch
   muon_joint_muon_secondary_joint_transport --> muon_joint_muon__ge2_bins

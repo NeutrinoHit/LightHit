@@ -282,6 +282,13 @@ class JointMuonConfig:
     pencil memory of the 10 TeV muon is measured by
     ``scripts/route_speed/muon_split.py``."""
 
+    first_halo_GeV: float = 0.
+    """Electromagnetic families with a root below this energy, GeV, shine as one
+    uniform line along the muon in order 1 (:mod:`lighthit.muon.halo_line`);
+    ``0`` computes every step. Only with ``first_source='axial'`` and not above
+    ``first_axial_family_GeV``. Measured in docs/muon-secondaries.md, "The halo
+    as a line"."""
+
     ge2_fold: bool = False
     """Orders >=2 of elements whose :math:`\\beta` the prepared band fold
     represents within ``ge2_fold_tolerance`` are compiled in the fold's node
@@ -318,6 +325,10 @@ class JointMuonConfig:
             raise ValueError('first_axial_m must be finite and positive')
         if not self.first_axial_family_GeV > 0:
             raise ValueError('first_axial_family_GeV must be positive (inf: no shower packets)')
+        if not 0 <= self.first_halo_GeV <= self.first_axial_family_GeV:
+            raise ValueError('first_halo_GeV must lie between 0 and first_axial_family_GeV')
+        if self.first_halo_GeV and self.first_source != 'axial':
+            raise ValueError("first_halo_GeV requires first_source='axial'")
         batch_points_is_integer = (isinstance(self.ge2_batch_points, (int, np.integer))
                                    and not isinstance(self.ge2_batch_points, bool))
         if not batch_points_is_integer or self.ge2_batch_points < 0:
@@ -805,21 +816,48 @@ def _folded_batch(kernel: TransportKernel, optics: _SecondaryOptics, config: Joi
 def _secondary_order1(kernel: TransportKernel, source: SpectralLightElements, packets: list[SourcePacket],
                       *, optics: _SecondaryOptics, config: JointMuonConfig, progress: Callable | None) -> SecondaryFirst:
     """Solve order 1 on the ancestry packets or axial groups (step 3)."""
+    from .halo_line import halo_steps
     from .muon_packets import axial_packets
     from .secondary_first import evaluate_secondary_first
 
     axial = config.first_source == 'axial'
     if axial:
-        packets = axial_packets(source, packets, primary_uid=config.primary_uid,
-                                length_m=config.first_axial_m, family_GeV=config.first_axial_family_GeV)
+        halo = halo_steps(packets, config.first_halo_GeV)
+        packets = axial_packets(source, packets, primary_uid=config.primary_uid, length_m=config.first_axial_m,
+                                family_GeV=config.first_axial_family_GeV, left_out=halo)
     first = evaluate_secondary_first(
         kernel=kernel, full_source=source, packets=packets, receiver_indices=optics.ids,
         time_origin_ns=optics.origins_ns, radius_m=config.prompt_radius_m, progress=progress,
         skip_epsilon=0. if axial else config.first_skip_epsilon,
         skip_seed_fraction=config.first_skip_seed_fraction, fuse_bands=config.first_fuse_bands,
         config=config.first_prompt)
+    if axial and len(halo):
+        first = _add_halo_line(first, kernel, source, halo, optics=optics, config=config)
     first.metadata['first_source'] = config.first_source
     return first
+
+
+def _add_halo_line(first: SecondaryFirst, kernel: TransportKernel, source: SpectralLightElements, halo: np.ndarray,
+                   *, optics: _SecondaryOptics, config: JointMuonConfig) -> SecondaryFirst:
+    """Add order 1 of the soft electromagnetic families, taken as one line along the muon."""
+    from ..prompt import acceptance_polynomial, spectral_tables
+    from .halo_line import compile_halo_line, line_order1
+    from .secondary_first import secondary_receivers
+
+    cpu, wall = process_time(), perf_counter()
+    tables = spectral_tables(kernel)
+    line = compile_halo_line(source, halo, primary_uid=config.primary_uid, tables=tables)
+    if line is None:
+        return first
+    light = line_order1(
+        line, receivers=secondary_receivers(kernel, optics.ids, optics.origins_ns), tables=tables,
+        polynomial=acceptance_polynomial(kernel.acceptance()['alpha']),
+        edges_ns=np.asarray(kernel.config.relative_time_edges_ns, float), g=float(kernel.medium.g),
+        glass_radius_m=float(kernel.receiver_contract()['radius_m']), radius_m=config.prompt_radius_m)
+    first.metadata['halo_line'] = dict(
+        energy_GeV=config.first_halo_GeV, elements=len(halo), charge_pe=float(light.charge_pe.sum()),
+        cpu_s=process_time() - cpu, wall_s=perf_counter() - wall)
+    return first._replace(charge_pe=first.charge_pe + light.charge_pe, bins_pe=first.bins_pe + light.bins_pe)
 
 
 def _secondary_ge2(kernel: TransportKernel, source: SpectralLightElements, packets: list[SourcePacket],

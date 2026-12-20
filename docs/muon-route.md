@@ -178,6 +178,9 @@ flowchart LR
        `first_axial_m` = 100 m (`muon_packets.axial_packets`,
        `axial_pieces`: by the midpoint of a step on the primary's
        light-weighted axis), one grouped call per piece, no packet omission.
+       The electromagnetic families below `first_halo_GeV` = 1 GeV are taken out
+       of the pieces and shine as one line along the muon
+       (`muon/halo_line.py`; `muon-secondaries.md`, "The halo as a line").
        The pieces bound the pencil table of one call: all secondaries of a
        1 TeV muon in one call would need 15.5 GB of scratch per OM block, a
        100 m piece of a 10 TeV muon that also holds its large families 7 GB.
