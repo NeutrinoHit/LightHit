@@ -353,6 +353,8 @@ def segment_order1(kernel: TransportKernel, segments: Segments, positions: np.nd
                     segments=segments, i=i, density_per_m=density_per_m, receiver=receiver,
                     radius_m=glass.radius_m, speed_m_per_ns=band.speed_m_per_ns, quadrature=quadrature,
                 )
+                if not len(pencils.radii):
+                    continue
                 # 3. Fold the pencils with the water and each look.
                 folded = _fold_pencils(pencils=pencils, band=band, looks=receiver.looks, glass=glass)
                 # 4. Sum with the area of each OM.

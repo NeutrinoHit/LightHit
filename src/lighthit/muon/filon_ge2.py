@@ -39,7 +39,7 @@ Method
    rotation of the source and OM. On the backward branch :math:`u\le0`,
    :math:`d\tau/du=u/(vr)-\kappa<0`. Descending u gives ascending time.
    Forward and short intervals can use Gauss quadrature directly in u.
-2. **Retarded amplitude** (:func:`_retarded_amplitude`). For one wavelength
+2. **Retarded amplitude** (:func:`_band_nodes`). For one wavelength
    plane at a time, evaluate
    :math:`G_b(u,\omega)` for the actual cone of every piece with the flight
    phase removed. In retarded time the amplitude to interpolate is
@@ -62,12 +62,14 @@ spectral resolution remain. See docs/muon-primary-transport.md, "Filon panels".
 """
 from __future__ import annotations
 
+from concurrent.futures import Executor, ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import cache
-from typing import TYPE_CHECKING, Callable, Iterator, NamedTuple, Sequence, TypedDict
+from typing import TYPE_CHECKING, Iterator, NamedTuple, Sequence, TypedDict
 
 import numpy as np
+from numba import get_num_threads
 from scipy.special import spherical_jn
 
 from .._portable import RTOL
@@ -537,37 +539,73 @@ def _retarded_time_ns(u_m: np.ndarray, *, piece: TrackIntegral, speed: float) ->
     return np.hypot(piece.rho_m, u_m) / speed - piece.clock_ns_per_m * u_m
 
 
-def _retarded_amplitude(tau_ns: np.ndarray, *, piece: TrackIntegral, speed: float,
-                        evaluate: Callable[[np.ndarray], np.ndarray], frequencies: int) -> np.ndarray:
-    r"""Evaluate :math:`A=G_b/(\kappa-u/(vr))` at the time nodes (step 2)."""
-    u_m = retarded_inverse(tau_ns, rho=piece.rho_m, speed=speed, clock=piece.clock_ns_per_m)
-    radius_m = np.hypot(piece.rho_m, u_m)
-    jacobian = 1 / (piece.clock_ns_per_m - u_m / (speed * radius_m))
-    G_b = evaluate(u_m.ravel()).reshape(*tau_ns.shape, frequencies)
-    return G_b * jacobian[:, :, None]
+@dataclass(frozen=True)
+class _BandNodes:
+    """Nodes of one piece in one band: u (m) in a flat array and, for Filon, the panels in ns."""
+    u_m: np.ndarray
+    half_ns: np.ndarray | None = None
+    centre_ns: np.ndarray | None = None
+    jacobian: np.ndarray | None = None
 
 
-def _band_integral(piece: TrackIntegral, plan: GaussPoints | _FilonPanels,
-                   evaluate: Callable[[np.ndarray], np.ndarray], *, speed: float, omega: np.ndarray) -> np.ndarray:
-    """Integrate G exp(i omega tau) in u or A exp(i omega tau) in time."""
+def _band_nodes(piece: TrackIntegral, plan: GaussPoints | _FilonPanels, *, speed: float) -> _BandNodes:
+    r"""The points where the amplitude of a piece is needed (step 2).
+
+    Spatial Gauss keeps the points of the plan. Filon puts the Gauss nodes of
+    each panel in retarded time :math:`\tau`; the amplitude in time is
+    :math:`A=G_b/(\kappa-u/(vr))`.
+    """
     if isinstance(plan, GaussPoints):
-        tau_ns = _retarded_time_ns(plan.u_m, piece=piece, speed=speed)
-        phase = np.exp(1j * tau_ns[:, None] * omega)
-        return (plan.weights_m[:, None] * evaluate(plan.u_m) * phase).sum(0)
-
-    # 2. Descending u at the edges gives positive time widths.
+        return _BandNodes(plan.u_m)
+    # Descending u at the edges gives positive time widths.
     tau_ns = _retarded_time_ns(plan.u_edges_m, piece=piece, speed=speed)
     half_ns = np.diff(tau_ns) / 2
     centre_ns = (tau_ns[1:] + tau_ns[:-1]) / 2
     nodes_ns = centre_ns[:, None] + half_ns[:, None] * _projection(plan.order).nodes
-    values = _retarded_amplitude(nodes_ns, piece=piece, speed=speed, evaluate=evaluate, frequencies=len(omega))
-    # 3. Integrate the interpolant times the exact flight phase.
-    return filon_integral(values, half_ns=half_ns, centre_ns=centre_ns, omega=omega).sum(0)
+    u_m = retarded_inverse(nodes_ns, rho=piece.rho_m, speed=speed, clock=piece.clock_ns_per_m)
+    jacobian = 1 / (piece.clock_ns_per_m - u_m / (speed * np.hypot(piece.rho_m, u_m)))
+    return _BandNodes(u_m.ravel(), half_ns=half_ns, centre_ns=centre_ns, jacobian=jacobian)
+
+
+def _band_integral(values: np.ndarray, piece: TrackIntegral, plan: GaussPoints | _FilonPanels, *,
+                   nodes: _BandNodes, speed: float, omega: np.ndarray) -> np.ndarray:
+    """Integrate G exp(i omega tau) in u or A exp(i omega tau) in time (step 3)."""
+    if isinstance(plan, GaussPoints):
+        tau_ns = _retarded_time_ns(plan.u_m, piece=piece, speed=speed)
+        phase = np.exp(1j * tau_ns[:, None] * omega)
+        return (plan.weights_m[:, None] * values * phase).sum(0)
+    amplitude = values.reshape(*nodes.jacobian.shape, len(omega)) * nodes.jacobian[:, :, None]
+    return filon_integral(amplitude, half_ns=nodes.half_ns, centre_ns=nodes.centre_ns, omega=omega).sum(0)
+
+
+#: Points per matrix product. The angular rows of a block take
+#: ``8 (L + 1) K`` bytes per point, 5 MB for the L = 32, K = 10 tables.
+BLOCK_POINTS = 2048
+
+
+def _blocks(counts: Sequence[int]) -> Iterator[range]:
+    """Consecutive pieces with about ``BLOCK_POINTS`` points together (one piece at least).
+
+    >>> [list(block) for block in _blocks([1500, 1000, 10])]
+    [[0, 1], [2]]
+    """
+    begin = total = 0
+    for i, count in enumerate(counts):
+        total += count
+        if total >= BLOCK_POINTS:
+            yield range(begin, i + 1)
+            begin, total = i + 1, 0
+    if begin < len(counts):
+        yield range(begin, len(counts))
 
 
 def _apply_plane(local: _FlightBundle, pieces: list[TrackIntegral], plans: list[GaussPoints | _FilonPanels],
-                 *, nodes: _SpectralNodes, alpha: np.ndarray, area_m2: float, output: np.ndarray) -> int:
+                 *, nodes: _SpectralNodes, alpha: np.ndarray, area_m2: float, output: np.ndarray,
+                 pool: Executor) -> int:
     r"""Add the unshifted spectrum from one band to every piece (steps 2–3).
+
+    The points of many pieces share one matrix product with the coefficients
+    of the band (:func:`~lighthit.muon.track_ge2_primitive.cone_points`).
 
     Parameters
     ----------
@@ -583,6 +621,8 @@ def _apply_plane(local: _FlightBundle, pieces: list[TrackIntegral], plans: list[
         Effective area of the OM, m².
     output : ndarray
         Running sum, in pe m/nm, before light coefficient and closest phase.
+    pool : Executor
+        Threads for the blocks of pieces; each block writes its own rows.
 
     Returns
     -------
@@ -590,24 +630,29 @@ def _apply_plane(local: _FlightBundle, pieces: list[TrackIntegral], plans: list[
         Number of spectral point evaluations. Cone harmonics are shared by
         pieces of equal beta. No mapped views leave this function.
     """
-    harmonics = {}
-    count = 0
-    for i, (piece, plan) in enumerate(zip(pieces, plans)):
-        # At beta n <= 1 there is no Cherenkov cone in this band.
-        if piece.beta * nodes.phase_index[0] <= 1:
-            continue
-        if piece.beta not in harmonics:
-            harmonics[piece.beta] = track_ge2_primitive.cone_harmonics(
-                nodes.wavelength_nm, nodes.phase_index, beta=piece.beta, degree=local["degree"])
-        evaluate = track_ge2_primitive.cone_point_evaluator(
-            local, impact_m=piece.rho_m, look=piece.look, beta=piece.beta, alpha=alpha,
-            wavelength_nm=nodes.wavelength_nm, wavelength_weight_nm=nodes.weight_nm,
-            phase_index=nodes.phase_index, efficiency=nodes.efficiency, effective_area_m2=area_m2,
-            backend="fused-looks", source_harmonics=harmonics[piece.beta])
-        output[i] += _band_integral(piece, plan=plan, evaluate=evaluate, speed=local["speed"][0],
-                                    omega=local["omega"])
-        count += plan.points
-    return count
+    # At beta n <= 1 there is no Cherenkov cone in this band.
+    lit = [i for i, piece in enumerate(pieces) if piece.beta * nodes.phase_index[0] > 1]
+    speed, omega = float(local["speed"][0]), np.asarray(local["omega"], float)
+    weight = float(nodes.weight_nm[0] * nodes.efficiency[0] * area_m2)
+    harmonics = {beta: track_ge2_primitive.cone_harmonics(nodes.wavelength_nm, nodes.phase_index, beta=beta,
+                                                          degree=local["degree"])[0]
+                 for beta in {pieces[i].beta for i in lit}}
+
+    def solve(block: range) -> None:
+        rows = [lit[k] for k in block]
+        grids = [_band_nodes(pieces[i], plans[i], speed=speed) for i in rows]
+        counts = [len(grid.u_m) for grid in grids]
+        values = track_ge2_primitive.cone_points(
+            local, impact_m=np.repeat([pieces[i].rho_m for i in rows], counts),
+            u_m=np.concatenate([grid.u_m for grid in grids]),
+            looks=np.repeat([pieces[i].look for i in rows], counts, axis=0),
+            harmonics=np.repeat([harmonics[pieces[i].beta] for i in rows], counts, axis=0),
+            weight=weight, alpha=alpha)
+        for i, grid, part in zip(rows, grids, np.split(values, np.cumsum(counts)[:-1])):
+            output[i] += _band_integral(part, pieces[i], plans[i], nodes=grid, speed=speed, omega=omega)
+
+    list(pool.map(solve, _blocks([plans[i].points for i in lit])))
+    return sum(plans[i].points for i in lit)
 
 
 def _sum_bands(kernel: TransportKernel, bundle: _FlightBundle, *, pieces: list[TrackIntegral],
@@ -617,19 +662,20 @@ def _sum_bands(kernel: TransportKernel, bundle: _FlightBundle, *, pieces: list[T
     output = np.zeros((len(pieces), len(bundle["omega"])), complex)
     alpha = kernel.acceptance()["alpha"]
     band_points = plane_bytes = 0
-    for band in range(len(bundle["speed"])):
-        if nodes.efficiency[band] == 0 or nodes.weight_nm[band] == 0:
-            continue
-        row = slice(band, band + 1)
-        with wavelength_plane(bundle["coefficients"], band, bounded_mapping=bounded_mapping) as coefficients:
-            plane_bytes = max(plane_bytes, coefficients.nbytes)
-            local = dict(bundle, coefficients=coefficients, absorption=bundle["absorption"][row],
-                         speed=bundle["speed"][row], phase="unphased")
-            band_points += _apply_plane(local, pieces=pieces, plans=plans, nodes=nodes.band(row),
-                                        alpha=alpha, area_m2=float(kernel.detector.effective_area_m2[0]),
-                                        output=output)
-            # Drop the reference to the plane before its context closes.
-            del local
+    with ThreadPoolExecutor(get_num_threads()) as pool:
+        for band in range(len(bundle["speed"])):
+            if nodes.efficiency[band] == 0 or nodes.weight_nm[band] == 0:
+                continue
+            row = slice(band, band + 1)
+            with wavelength_plane(bundle["coefficients"], band, bounded_mapping=bounded_mapping) as coefficients:
+                plane_bytes = max(plane_bytes, coefficients.nbytes)
+                local = dict(bundle, coefficients=coefficients, absorption=bundle["absorption"][row],
+                             speed=bundle["speed"][row], phase="unphased")
+                band_points += _apply_plane(local, pieces=pieces, plans=plans, nodes=nodes.band(row),
+                                            alpha=alpha, area_m2=float(kernel.detector.effective_area_m2[0]),
+                                            output=output, pool=pool)
+                # Drop the reference to the plane before its context closes.
+                del local
     return _BandSum(spectrum=output, points=band_points, max_plane_bytes=plane_bytes)
 
 

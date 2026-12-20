@@ -75,15 +75,13 @@ def test_filon_exact_for_polynomial_amplitude_with_real_spectral_flight_clocks(m
         acceptance=lambda:dict(alpha=np.array([4*np.pi])))
     bundle=dict(phase='flight',degree=2,acceptance_degree=1,omega=omega,speed=speed,absorption=absorption,
         log_r=np.log([3.,10.,50.]),coefficients=np.zeros((2,2,3,3,4,3),np.complex64))
-    def amplitude(local,**kwargs):
+    def amplitude(local,*,impact_m,u_m,**kwargs):
         velocity=local['speed'][0]
-        def evaluate(u):
-            radius=np.hypot(rho,u);tau=radius/velocity-clock*u
-            jacobian_inverse=clock-u/(velocity*radius)
-            value=(1+.03*tau+.0001*tau*tau)*jacobian_inverse
-            return np.broadcast_to(value[:,None],(len(u),len(omega))).astype(complex)
-        return evaluate
-    monkeypatch.setattr(primitive,'cone_point_evaluator',amplitude)
+        radius=np.hypot(rho,u_m);tau=radius/velocity-clock*u_m
+        jacobian_inverse=clock-u_m/(velocity*radius)
+        value=(1+.03*tau+.0001*tau*tau)*jacobian_inverse
+        return np.broadcast_to(value[:,None],(len(u_m),len(omega))).astype(complex)
+    monkeypatch.setattr(primitive,'cone_points',amplitude)
     lo,hi,density,closest=(-1.,0.,4.,7.) if mixed else (-10.,-2.,4.,7.)
     query=(rho,np.array([0.,0.,1.]),.99,clock,lo,hi,density,closest)
     result,meta=backward_ge2_filon_many(kernel,bundle,[query],order=4,allow_gauss=mixed)

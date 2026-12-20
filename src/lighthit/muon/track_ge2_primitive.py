@@ -170,7 +170,8 @@ from ..constants import C_VACUUM_M_PER_NS
 __all__ = ["MONOMIALS", "CANDIDATE_COSINES", "CANDIDATE_AZIMUTHS", "RADIAL_ROUNDOFF", "PANEL_ORDER", "MAX_PANEL_M",
            "ASINH_STEP",
            "PanelPrimitive", "SegmentPrimitive", "legendre_panel_primitive", "panel_points", "cone_harmonics",
-           "ConePointResponse", "cone_point_evaluator", "cone_many_looks", "look_polynomials",
+           "ConePointResponse", "cone_point_evaluator", "cone_many_looks", "cone_angular_rows",
+           "cone_band_values", "cone_points", "look_polynomials",
            "orientation_basis_looks", "track_ge2_axial_edges", "build_track_ge2_orientation_row",
            "uniform_ge2_bundle"]
 
@@ -835,6 +836,185 @@ def cone_many_looks(impact: float, u: np.ndarray, looks: np.ndarray, harmonics: 
                 for f in range(frequencies):
                     result[look, point, f] += factor * response[p, f]
     return result
+
+
+@njit(cache=True, nogil=True)
+def cone_angular_rows(impact: np.ndarray, u: np.ndarray, looks: np.ndarray, alpha: np.ndarray,
+                      pair_lambda: np.ndarray, pair_mu: np.ndarray, start_norm: np.ndarray,
+                      degree: int, max_out: int) -> np.ndarray:
+    r"""The angular factors of :math:`g` at every point, each with its own line and look (step 2).
+
+    .. math::
+        A_{\ell P} = R_{\ell\mu}(u/r)\, \alpha_\lambda Y_{\lambda\mu}(\hat n'),
+        \qquad P = (\lambda, \mu),
+
+    are the factors of :func:`cone_many_looks` that depend neither on the
+    wavelength nor on the frequency.
+
+    Parameters
+    ----------
+    impact, u : (N,) arrays
+        :math:`\rho` and :math:`u` of every point, m; :math:`r > 0`.
+    looks : (N, 3) array
+        :math:`\hat n` of every point, in the frame of its line.
+    alpha, pair_lambda, pair_mu, start_norm, max_out
+        As in :func:`cone_many_looks`.
+    degree : int
+        :math:`L`.
+
+    Returns
+    -------
+    (N, L + 1, pairs) array
+        :math:`A_{\ell P}`, zero for :math:`\mu > \ell`.
+
+    Example
+    -------
+    Degree 0 and an isotropic OM: :math:`A = \alpha_0/\sqrt{4\pi}` in any direction.
+
+    >>> rows = cone_angular_rows(np.array([3.0]), np.array([-4.0]), np.array([[0.0, 0.0, 1.0]]),
+    ...                          alpha=np.array([4 * np.pi]), pair_lambda=np.array([0]), pair_mu=np.array([0]),
+    ...                          start_norm=wigner_start_norms(0), degree=0, max_out=0)
+    >>> bool(np.isclose(rows[0, 0, 0], np.sqrt(4 * np.pi)))
+    True
+    """
+    rows = np.zeros((len(u), degree + 1, len(pair_lambda)))
+    wigner = np.empty((degree + 1, 2 * max_out + 1, 1), np.float64)
+    detector = np.empty((max_out + 1) ** 2, np.float64)
+    for point in range(len(u)):
+        radius_m = np.hypot(impact[point], u[point])
+        cosine = u[point] / radius_m
+        sine = impact[point] / radius_m
+        wigner_d_into(degree=degree, max_out=max_out, max_in=0, cosine=cosine, start_norm=start_norm,
+                      jmax=max_out, out=wigner)
+        look_x, look_y, look_z = looks[point, 0], looks[point, 1], looks[point, 2]
+        real_harmonics_full_into(x=cosine * look_x - sine * look_z, y=look_y, z=sine * look_x + cosine * look_z,
+                                 degree=max_out, out=detector)
+        for p in range(len(pair_lambda)):
+            degree_out, mu = pair_lambda[p], pair_mu[p]
+            factor = alpha[degree_out] * detector[degree_out * degree_out + degree_out + mu]
+            if mu > 0:
+                factor *= np.sqrt(2.) * ((-1.) ** mu)
+            for ell in range(mu, degree + 1):
+                rows[point, ell, p] = factor * wigner[ell, max_out + mu, 0]
+    return rows
+
+
+def cone_band_values(angular: np.ndarray, harmonics: np.ndarray, *, interval: np.ndarray, tau: np.ndarray,
+                     plane: np.ndarray) -> np.ndarray:
+    r"""One wavelength of :math:`g`, without the scale and the flight phase (step 2 as matrix products).
+
+    .. math::
+        v_q(\omega) = \sum_{\ell P k} h_{q\ell}\, A_{q,\ell P}\, \tau_q^{3-k}\,
+        c_{j\ell Pk}(\omega) ,
+
+    the sum of :func:`cone_many_looks` for one band, taken for all points of
+    a radial interval :math:`j` in one product with its coefficient matrix.
+
+    Parameters
+    ----------
+    angular : (N, L + 1, pairs) array
+        :func:`cone_angular_rows`.
+    harmonics : (N, L + 1) array
+        :math:`h_\ell` of the band at every point.
+    interval : (N,) int array
+        Radial interval :math:`j`.
+    tau : (N,) array
+        :math:`\ln r - \ln r_j`.
+    plane : (intervals, L + 1, pairs, 4, W) complex array
+        Spline coefficients of the band.
+
+    Returns
+    -------
+    (N, W) complex array
+
+    Example
+    -------
+    One constant coefficient 2i, :math:`h = 3` and :math:`A = 1`:
+
+    >>> plane = np.zeros((1, 1, 1, 4, 1), complex)
+    >>> plane[0, 0, 0, 3, 0] = 2j
+    >>> cone_band_values(np.ones((1, 1, 1)), np.array([[3.0]]), interval=np.zeros(1, int), tau=np.zeros(1),
+    ...                  plane=plane).tolist()
+    [[6j]]
+    """
+    weights = (angular * harmonics[:, :, None]).reshape(len(angular), -1)
+    frequencies = plane.shape[-1]
+    values = np.empty((len(angular), frequencies), complex)
+    for j in np.unique(interval):
+        rows = np.flatnonzero(interval == j)
+        # A point on the knot needs only the constant term.
+        powers = (3,) if not tau[rows].any() else range(4)
+        part = np.zeros((len(rows), 2 * frequencies))
+        for k in powers:
+            matrix = np.array(plane[j, :, :, k], np.complex128).view(float).reshape(weights.shape[1], -1)
+            part += (weights[rows] * tau[rows, None] ** (3 - k)) @ matrix
+        values[rows] = part.view(complex)
+    return values
+
+
+def cone_points(bundle: dict, *, impact_m: np.ndarray, u_m: np.ndarray, looks: np.ndarray, harmonics: np.ndarray,
+                weight: float, alpha: np.ndarray, band: int = 0) -> np.ndarray:
+    r"""The amplitude of :math:`g` of one band at points of many lines at once (step 2 as matrix products).
+
+    The sum of :func:`cone_many_looks` without its flight phase; each point
+    has its own line, look and cone. Points beyond :math:`r_{max}` give zero.
+
+    Parameters
+    ----------
+    bundle : dict
+        Order :math:`\ge 2` pack bundle.
+    impact_m, u_m : (N,) arrays
+        :math:`\rho` and :math:`u`, m.
+    looks : (N, 3) array
+        :math:`\hat n` in the frame of the line of every point.
+    harmonics : (N, L + 1) array
+        :math:`h_\ell` of the band, 1/nm^2.
+    weight : float
+        :math:`w_b\eta_b A`, nm m^2.
+    alpha : (L_A + 1,) array
+        :math:`\alpha_\lambda`.
+    band : int
+        Index of the band in the bundle.
+
+    Returns
+    -------
+    (N, W) complex array
+
+    Raises
+    ------
+    ValueError
+        If a point lies closer than :math:`r_{min}`.
+
+    Example
+    -------
+    The closed form of :func:`cone_point_evaluator` on :func:`uniform_ge2_bundle`:
+
+    >>> bundle = uniform_ge2_bundle(absorption_per_m=np.array([0.0]), speed_m_per_ns=np.array([0.2]),
+    ...                             omega_per_ns=np.array([0.0]))
+    >>> h = cone_harmonics(np.array([400.0]), np.array([1.5]), beta=1.0, degree=int(bundle['degree']))
+    >>> g = cone_points(bundle, impact_m=np.array([10.0]), u_m=np.zeros(1), looks=np.array([[0.0, 0.0, 1.0]]),
+    ...                 harmonics=h, weight=1.0, alpha=np.array([4 * np.pi, 0, 0, 0]))
+    >>> closed_form = 4 * np.pi * (1 - 1 / 1.5**2) / (4 * np.pi * 400.0**2) / (4 * np.pi * 10.0**2)
+    >>> bool(np.isclose(g[0, 0].real, closed_form, rtol=1e-12))
+    True
+    """
+    log_r = np.asarray(bundle['log_r'], float)
+    low, high = np.exp(log_r[[0, -1]])
+    radius_m = np.hypot(impact_m, u_m)
+    if np.any(radius_m < low * (1 - RADIAL_ROUNDOFF)):
+        raise ValueError('track point closer than the validated radial minimum')
+    supported = (radius_m >= low) & (radius_m <= high)
+    log_radius = np.log(radius_m)
+    interval = np.clip(np.searchsorted(log_r, log_radius, side='right') - 1, 0, len(log_r) - 2)
+    max_out = int(bundle['acceptance_degree'])
+    angular = cone_angular_rows(
+        np.asarray(impact_m, float), np.asarray(u_m, float), np.ascontiguousarray(looks, float),
+        alpha=np.asarray(alpha, float), pair_lambda=bundle['pair_lambda'], pair_mu=bundle['pair_mu'],
+        start_norm=wigner_start_norms(max_out), degree=int(bundle['degree']), max_out=max_out)
+    values = cone_band_values(angular, harmonics, interval=interval, tau=log_radius - log_r[interval],
+                              plane=bundle['coefficients'][band])
+    scale = weight * np.exp(-bundle['absorption'][band] * radius_m) / (4 * np.pi * radius_m ** 2)
+    return values * (scale * supported)[:, None]
 
 
 # ---------------------------------------------------------------------------

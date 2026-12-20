@@ -55,7 +55,7 @@ Method
        \sum_i w_i\, e^{-i\omega\alpha u_i}\, g(u_i, \omega),
 
    where :math:`g` is the point response of
-   :func:`lighthit.muon.track_ge2_primitive.cone_many_looks` and the charge
+   :func:`lighthit.muon.track_ge2_primitive.cone_band_values` and the charge
    of an OM is :math:`Q = \mathrm{Re}\, S(0)`, summed over its portions
    (:func:`_sum_by_om`).
 4. **Add** (:func:`add_near_field`). Record every affected OM and its
@@ -79,14 +79,16 @@ cannot supply the derivative below R. See docs/transport-kernel.md,
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, NamedTuple
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
+from math import factorial
 import warnings
 
 import numpy as np
-from numba import njit, prange
+from numba import get_num_threads, njit
 
 from ._directional_numba import wigner_start_norms
-from .muon.track_ge2_primitive import cone_many_looks
+from .muon.track_ge2_primitive import cone_angular_rows, cone_band_values
 from .sources import SpectralLightElements
 
 if TYPE_CHECKING:
@@ -120,6 +122,9 @@ class NearRule:
         coordinate (1e-16 m). With this displacement the relative spectral
         error of the panel rule at zero impact is 6.95e-16 (same
         measurement).
+    node_error : float
+        Relative quadrature error of the highest harmonic below which a short
+        portion takes fewer than ``order`` nodes (:func:`_node_orders`).
     frequency_atol_per_ns : float
         Absolute tolerance, 1/ns, when the bundle frequencies are compared
         with those of the response. The same value is used for the folded
@@ -128,10 +133,15 @@ class NearRule:
     panel_m: float = .05
     order: int = 6
     axial_m: float = 1e-9
+    node_error: float = 1e-8
     frequency_atol_per_ns: float = 1e-12
 
 
 RULE = NearRule()
+
+#: Quadrature nodes per block of one thread. The angular rows of a block take
+#: ``8 (L + 1) K`` bytes per node, 5 MB for the L = 32, K = 10 tables.
+BLOCK_POINTS = 2048
 
 
 class Portion(NamedTuple):
@@ -417,7 +427,48 @@ class _Nodes:
     first: np.ndarray
 
 
-def _nodes(rows, z_m, *, panel_m, order):
+def _node_orders(rows, frame, *, bandwidth, clock_ns_per_m, panel_m, order):
+    r"""Gauss nodes per panel of every portion: fewer on portions short against their distance (step 3).
+
+    Along a portion of one panel the integrand turns by at most :math:`2h`,
+
+    .. math::
+        2h = (s_1 - s_0)\left(\frac{L + L_A}{r_{min}} + \omega_{max}\,
+        \big(|\alpha| + 1/v_{min}\big)\right),
+
+    from the highest angular harmonic at the closest distance :math:`r_{min}`
+    of the portion and from the phase at the highest frequency. The n-node
+    rule integrates :math:`e^{ihx}` on [-1, 1] with the error
+    :math:`2^{2n}(n!)^4 h^{2n}/\big((2n+1)((2n)!)^3\big)` of its length; the
+    smallest n below ``RULE.node_error`` is taken, at most ``order``. Longer
+    portions keep ``order`` nodes per panel.
+
+    Returns
+    -------
+    (n,) int array
+
+    Example
+    -------
+    Portions of 1 mm, 1 cm and 1 m at 1 m from the OM, static light, 35 harmonics:
+
+    >>> from types import SimpleNamespace
+    >>> rows = SimpleNamespace(start_m=np.zeros(3), end_m=np.array([0.001, 0.01, 1.]))
+    >>> frame = SimpleNamespace(rho_m=np.ones(3), z_m=np.zeros(3))
+    >>> _node_orders(rows, frame, bandwidth=35, clock_ns_per_m=np.zeros(3), panel_m=.05, order=6).tolist()
+    [2, 3, 6]
+    """
+    span = rows.end_m - rows.start_m
+    axial = np.maximum(0., np.maximum(rows.start_m - frame.z_m, frame.z_m - rows.end_m))
+    nearest = np.hypot(frame.rho_m, axial)
+    h = span / 2 * (bandwidth / nearest + clock_ns_per_m)
+    orders = np.full(len(span), int(order))
+    for n in range(int(order) - 1, 1, -1):
+        error = 2. ** (2 * n) * factorial(n) ** 4 / ((2 * n + 1) * factorial(2 * n) ** 3) * h ** (2 * n)
+        orders[(span <= panel_m) & (error < RULE.node_error)] = n
+    return orders
+
+
+def _nodes(rows, z_m, *, panel_m, orders):
     r"""Gauss panels along each portion, in :math:`u = z - s`.
 
     The portion :math:`s_0 \le s \le s_1` maps to :math:`u` from
@@ -425,7 +476,7 @@ def _nodes(rows, z_m, *, panel_m, order):
     into :math:`\lceil (s_1 - s_0)/\text{panel}\rceil` panels (at least one).
     On a panel with half-width :math:`h` the nodes are
     :math:`u_a + h(x_j + 1)` and the weights :math:`h\,w_j`, with
-    :math:`x_j, w_j` the Gauss-Legendre rule of ``order`` nodes on [-1, 1].
+    :math:`x_j, w_j` the Gauss-Legendre rule on [-1, 1].
 
     Parameters
     ----------
@@ -435,25 +486,27 @@ def _nodes(rows, z_m, *, panel_m, order):
         OM projection :math:`z` of each portion, m.
     panel_m : float
         Maximum panel width, m.
-    order : int
-        Nodes per panel.
+    orders : (n,) int array
+        Nodes per panel of each portion (:func:`_node_orders`).
 
     Returns
     -------
     _Nodes
         The nodes of portion k are ``u_m[first[k]:first[k + 1]]``.
     """
-    nodes, gauss = np.polynomial.legendre.leggauss(int(order))
-    s0, s1 = rows.start_m, rows.end_m
-    count = np.maximum(1, np.ceil((s1 - s0) / panel_m).astype(np.int64))
-    first = np.r_[0, np.cumsum(count * len(nodes))].astype(np.int64)
-    u = np.empty(first[-1])
-    w = np.empty(first[-1])
-    for k in range(len(rows.om)):
-        edges = np.linspace(z_m[k] - s1[k], z_m[k] - s0[k], count[k] + 1)
-        half = np.diff(edges) / 2
-        u[first[k]:first[k + 1]] = (edges[:-1, None] + half[:, None] * (nodes + 1)).ravel()
-        w[first[k]:first[k + 1]] = (half[:, None] * gauss).ravel()
+    span = rows.end_m - rows.start_m
+    panels = np.maximum(1, np.ceil(span / panel_m).astype(np.int64))
+    first = np.r_[0, np.cumsum(panels * orders)].astype(np.int64)
+    u, w = np.empty(first[-1]), np.empty(first[-1])
+    for count, order in np.unique(np.column_stack((panels, orders)), axis=0):
+        same = np.flatnonzero((panels == count) & (orders == order))
+        x, gauss = np.polynomial.legendre.leggauss(int(order))
+        half = span[same] / (2 * count)
+        # nodes of all panels of one portion, in units of the half-width from its low end
+        offsets = (2 * np.arange(count)[:, None] + x + 1).ravel()
+        target = first[same][:, None] + np.arange(len(offsets))
+        u[target] = (z_m[same] - rows.end_m[same])[:, None] + half[:, None] * offsets
+        w[target] = half[:, None] * np.tile(gauss, count)
     return _Nodes(u, w, first)
 
 
@@ -463,7 +516,7 @@ def _portion_spectra(rows, frame, source, kernel, *, bundle, origins_ns, weights
     Per portion, with :math:`\alpha = (t_{end} - t_{start})/L`,
     :math:`c_0/L` and :math:`t_c = t_{start} + z\alpha - t_0` (``t_0`` the
     time origin of the OM), the sum of the module docstring (step 3) is
-    evaluated by :func:`_portions_numba`.
+    evaluated block by block (:func:`_add_block`).
 
     Parameters
     ----------
@@ -486,25 +539,108 @@ def _portion_spectra(rows, frame, source, kernel, *, bundle, origins_ns, weights
     (n, W) complex array
         :math:`S(\omega)` of each row, pe.
     """
-    nodes = _nodes(rows, frame.z_m, panel_m=panel_m, order=order)
     index, om = rows.element, rows.om
     length_m = np.asarray(source.length_m, float)[index]
     start_ns = np.asarray(source.start_ns, float)[index]
     alpha_ns_per_m = (np.asarray(source.end_ns, float)[index] - start_ns) / length_m
     yield_per_m = np.asarray(source.coefficient0, float)[index] / length_m
     t_c_ns = start_ns + frame.z_m * alpha_ns_per_m - origins_ns[om]
+    orders = _node_orders(
+        rows, frame, bandwidth=int(bundle["degree"]) + int(bundle["acceptance_degree"]),
+        clock_ns_per_m=np.max(np.abs(bundle["omega"])) * (np.abs(alpha_ns_per_m) + 1 / np.min(bundle["speed"])),
+        panel_m=panel_m, order=order)
+    nodes = _nodes(rows, frame.z_m, panel_m=panel_m, orders=orders)
     areas = np.broadcast_to(np.asarray(kernel.detector.effective_area_m2, float), origins_ns.shape)
-    degree = int(bundle["acceptance_degree"])
-    return _portions_numba(
-        impact=frame.rho_m, looks=frame.looks, harmonics=rows.harmonics, area=areas[om].copy(),
-        u=nodes.u_m, w=nodes.weights_m, first=nodes.first, alpha_ns_per_m=alpha_ns_per_m,
-        t_c_ns=t_c_ns, yield_per_m=yield_per_m, weights=weights,
-        acceptance_alpha=np.asarray(kernel.acceptance()["alpha"], float),
-        pair_lambda=bundle["pair_lambda"], pair_mu=bundle["pair_mu"], log_r=bundle["log_r"],
-        coefficients=bundle["coefficients"], absorption=bundle["absorption"], velocity=bundle["speed"],
-        omega=np.asarray(bundle["omega"], float), flight=bundle["phase"] == "flight",
-        start_norm=wigner_start_norms(degree), max_out=degree, low=float(np.exp(bundle["log_r"][0])),
-        high=float(np.exp(bundle["log_r"][-1])))
+    points = _PointRows(
+        portion=np.repeat(np.arange(len(om)), np.diff(nodes.first)), u_m=nodes.u_m,
+        # (c_0/L) w_q and the emission time t_c - alpha u_q of every node
+        weight=nodes.weights_m * np.repeat(yield_per_m * areas[om], np.diff(nodes.first)),
+        emission_ns=np.repeat(t_c_ns, np.diff(nodes.first)) - nodes.u_m * np.repeat(alpha_ns_per_m, np.diff(nodes.first)))
+    spectra = np.zeros((len(om), len(bundle["omega"])), complex)
+    tables = _ClampedTables.of(bundle, weights=weights, alpha=np.asarray(kernel.acceptance()["alpha"], float))
+    # Blocks of whole portions: each thread writes its own rows of ``spectra``.
+    cuts = _portion_blocks(nodes.first, BLOCK_POINTS)
+    with ThreadPoolExecutor(max(1, min(get_num_threads(), len(cuts) - 1))) as pool:
+        list(pool.map(lambda block: _add_block(spectra, points, slice(nodes.first[block[0]], nodes.first[block[1]]),
+                                               frame=frame, harmonics=rows.harmonics, tables=tables),
+                      zip(cuts[:-1], cuts[1:])))
+    return spectra
+
+
+@dataclass(frozen=True)
+class _PointRows:
+    """The quadrature nodes of all portions: portion index, u (m), weight and emission time (ns)."""
+    portion: np.ndarray
+    u_m: np.ndarray
+    weight: np.ndarray
+    emission_ns: np.ndarray
+
+
+@dataclass(frozen=True)
+class _ClampedTables:
+    r"""The table bundle of one near pass, with :math:`w_b\eta_b` and the acceptance coefficients."""
+    bundle: dict
+    weights: np.ndarray
+    alpha: np.ndarray
+    log_r: np.ndarray
+    start_norm: np.ndarray
+
+    @classmethod
+    def of(cls, bundle, *, weights, alpha):
+        return cls(bundle=bundle, weights=weights, alpha=alpha, log_r=np.asarray(bundle["log_r"], float),
+                   start_norm=wigner_start_norms(int(bundle["acceptance_degree"])))
+
+
+def _portion_blocks(first, points):
+    """Cuts of the portions into consecutive blocks of about ``points`` nodes (one portion at least).
+
+    >>> _portion_blocks(np.array([0, 6, 12, 18, 24]), 12).tolist()
+    [0, 2, 4]
+    """
+    starts = np.arange(0, first[-1], points)
+    return np.unique(np.r_[np.searchsorted(first, starts), len(first) - 1])
+
+
+def _add_block(spectra, points, block, *, frame, harmonics, tables):
+    r"""Step 3 for one block of nodes: :math:`g(u_q, \omega)` by matrix products, then the phases.
+
+    Every node takes the table at :math:`\max(r, R)`; inside the sphere this
+    is the first knot, so one coefficient matrix per band serves all nodes.
+    The phase :math:`\omega(r/v_b + t_c - \alpha u_q)` uses the actual r.
+    """
+    bundle, log_r = tables.bundle, tables.log_r
+    portion, u = points.portion[block], points.u_m[block]
+    rho = frame.rho_m[portion]
+    radius = np.hypot(rho, u)
+    log_radius = np.maximum(np.log(radius), log_r[0])
+    inside = log_radius <= log_r[-1]
+    interval = np.clip(np.searchsorted(log_r, log_radius, side="right") - 1, 0, len(log_r) - 2)
+    tau = np.minimum(log_radius, log_r[-1]) - log_r[interval]
+    table_radius = np.exp(log_radius)
+    angular = cone_angular_rows(
+        rho, u, frame.looks[portion], alpha=tables.alpha, pair_lambda=bundle["pair_lambda"],
+        pair_mu=bundle["pair_mu"], start_norm=tables.start_norm, degree=int(bundle["degree"]),
+        max_out=int(bundle["acceptance_degree"]))
+    omega = np.asarray(bundle["omega"], float)
+    for band in np.flatnonzero(tables.weights):
+        h = harmonics[portion, band]
+        if not h.any():
+            continue
+        values = cone_band_values(angular, h, interval=interval, tau=tau, plane=bundle["coefficients"][band])
+        scale = (points.weight[block] * tables.weights[band] * inside
+                 * np.exp(-bundle["absorption"][band] * table_radius) / (4 * np.pi * table_radius ** 2))
+        flight_ns = radius / bundle["speed"][band] if bundle["phase"] == "flight" else 0. * radius
+        _add_phased(spectra, portion, values, scale, points.emission_ns[block] + flight_ns, omega)
+
+
+@njit(cache=True, nogil=True)
+def _add_phased(spectra, portion, values, scale, time_ns, omega):
+    r"""Add :math:`s_q\, v_q(\omega)\, e^{i\omega t_q}` of every node to the row of its portion."""
+    for q in range(len(portion)):
+        row = spectra[portion[q]]
+        for f in range(len(omega)):
+            angle = omega[f] * time_ns[q]
+            row[f] += scale[q] * values[q, f] * (np.cos(angle) + 1j * np.sin(angle))
 
 
 def _check_time_origins(time_origin_ns, n_oms):
@@ -577,8 +713,7 @@ def near_field_ge2(kernel: TransportKernel, source: SpectralLightElements, bundl
         Portion cut in m, the first table radius by default. The clamp
         always uses the table minimum, even with a different cut.
     panel_m, gauss_order : float, int
-        Maximum width in m and nodes per panel. Every portion uses
-        cone_many_looks in one parallel pass.
+        Maximum width in m and nodes per panel.
 
     Returns
     -------
@@ -721,45 +856,3 @@ def add_near_field(response: HybridTransportResponse, kernel: TransportKernel, s
     response.metadata.setdefault("near_field", []).append(record)
     _warn_near_oms(near, kernel.detector)
     return response
-
-
-# The full near pass at 1 m impact took 0.47 ms in synthetic water.
-# NUMBA_NUM_THREADS=4 PYTHONPATH=src python scripts/measure_primary_panels.py
-@njit(cache=True, parallel=True)
-def _portions_numba(impact, looks, harmonics, area, u, w, first, alpha_ns_per_m, t_c_ns, yield_per_m,
-                    weights, acceptance_alpha, pair_lambda, pair_mu, log_r, coefficients, absorption,
-                    velocity, omega, flight, start_norm, max_out, low, high):
-    r"""Per portion k: :math:`S_k(\omega) = (c_0/L)\,e^{i\omega t_c} \sum_q w_q e^{-i\omega\alpha u_q} g_k(u_q,\omega)`.
-
-    :math:`g_k` is the point response of ``cone_many_looks`` for the look of
-    portion k, with the radial clamp at the first table radius
-    (``clamp_low = 0``: no point is dropped inside it, the spline is taken at
-    ``low``) and the flight phase :math:`r/v` at the actual distance.
-
-    ``impact`` (n,), ``area`` (n,), ``alpha_ns_per_m`` (n,), ``t_c_ns`` (n,),
-    ``yield_per_m`` (n,): portion arrays; ``looks`` (n, 3);
-    ``harmonics`` (n, B, L + 1); ``u``, ``w``: Gauss nodes and weights of all
-    portions, those of portion k at ``first[k]:first[k + 1]``; ``weights``
-    (B,): :math:`w_b\eta_b`; ``omega`` (W,) in 1/ns; ``low``, ``high``: first
-    and last table radius, m. The other arguments are the table bundle
-    (:mod:`lighthit.ge2_kernel_store`) and ``acceptance_alpha``, the
-    acceptance coefficients of the OM. Returns (n, W) complex.
-    """
-    count = len(impact)
-    out = np.zeros((count, len(omega)), np.complex128)
-    for k in prange(count):
-        points = u[first[k]:first[k + 1]]
-        values = cone_many_looks(impact=impact[k], u=points, looks=looks[k:k + 1], harmonics=harmonics[k],
-                                 weights=weights * area[k], alpha=acceptance_alpha, pair_lambda=pair_lambda,
-                                 pair_mu=pair_mu, log_r=log_r, coefficients=coefficients,
-                                 absorption=absorption, velocity=velocity, omega=omega, flight=flight,
-                                 start_norm=start_norm, max_out=max_out, radial_low=low, radial_high=high,
-                                 clamp_low=0.)
-        for f in range(len(omega)):
-            total = 0j
-            for q in range(len(points)):
-                angle = -points[q] * alpha_ns_per_m[k] * omega[f]
-                total += w[first[k] + q] * values[0, q, f] * (np.cos(angle) + 1j * np.sin(angle))
-            angle = omega[f] * t_c_ns[k]
-            out[k, f] = yield_per_m[k] * (np.cos(angle) + 1j * np.sin(angle)) * total
-    return out

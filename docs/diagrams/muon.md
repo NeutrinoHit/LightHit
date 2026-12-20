@@ -960,6 +960,12 @@ classDiagram
     points : int
     max_plane_bytes : int
   }
+  class _BandNodes {
+    u_m : np.ndarray
+    half_ns : np.ndarray | None
+    centre_ns : np.ndarray | None
+    jacobian : np.ndarray | None
+  }
   class StationaryCharge {
     charge_pe : np.ndarray
     metadata : dict
@@ -1248,6 +1254,9 @@ flowchart LR
     muon_track_ge2_primitive__check_cone_inputs[_check_cone_inputs]
     muon_track_ge2_primitive__checked_source_harmonics[_checked_source_harmonics]
     muon_track_ge2_primitive_cone_many_looks[cone_many_looks]
+    muon_track_ge2_primitive_cone_angular_rows[cone_angular_rows]
+    muon_track_ge2_primitive_cone_band_values[cone_band_values]
+    muon_track_ge2_primitive_cone_points[cone_points]
     muon_track_ge2_primitive_look_polynomials[look_polynomials]
     muon_track_ge2_primitive_orientation_basis_looks[orientation_basis_looks]
     muon_track_ge2_primitive_track_ge2_axial_edges[track_ge2_axial_edges]
@@ -1570,8 +1579,9 @@ flowchart LR
     muon_filon_ge2__plan[_plan]
     muon_filon_ge2__spectral_nodes[_spectral_nodes]
     muon_filon_ge2__retarded_time_ns[_retarded_time_ns]
-    muon_filon_ge2__retarded_amplitude[_retarded_amplitude]
+    muon_filon_ge2__band_nodes[_band_nodes]
     muon_filon_ge2__band_integral[_band_integral]
+    muon_filon_ge2__blocks[_blocks]
     muon_filon_ge2__apply_plane[_apply_plane]
     muon_filon_ge2__sum_bands[_sum_bands]
     muon_filon_ge2__restore_source[_restore_source]
@@ -1741,14 +1751,16 @@ flowchart LR
   muon_angular_preview_query_angular_groups --> muon_angular_preview_acceptance_polynomial
   muon_angular_preview_query_angular_groups --> muon_angular_preview_angular_points
   muon_filon_ge2__apply_plane --> muon_filon_ge2__band_integral
-  muon_filon_ge2__band_integral --> muon_filon_ge2__projection
-  muon_filon_ge2__band_integral --> muon_filon_ge2__retarded_amplitude
+  muon_filon_ge2__apply_plane --> muon_filon_ge2__band_nodes
+  muon_filon_ge2__apply_plane --> muon_filon_ge2__blocks
   muon_filon_ge2__band_integral --> muon_filon_ge2__retarded_time_ns
   muon_filon_ge2__band_integral --> muon_filon_ge2_filon_integral
+  muon_filon_ge2__band_nodes --> muon_filon_ge2__projection
+  muon_filon_ge2__band_nodes --> muon_filon_ge2__retarded_time_ns
+  muon_filon_ge2__band_nodes --> muon_filon_ge2_retarded_inverse
   muon_filon_ge2__plan --> muon_filon_ge2_backward_panels
   muon_filon_ge2__plan --> muon_filon_ge2_gauss_points
   muon_filon_ge2__projection --> muon_filon_ge2__gauss
-  muon_filon_ge2__retarded_amplitude --> muon_filon_ge2_retarded_inverse
   muon_filon_ge2__sum_bands --> muon_filon_ge2__apply_plane
   muon_filon_ge2__sum_bands --> muon_filon_ge2_wavelength_plane
   muon_filon_ge2_backward_ge2_filon_many --> muon_filon_ge2__checked_query
@@ -2113,12 +2125,17 @@ flowchart LR
   muon_track_ge2_primitive_build_track_ge2_orientation_row --> muon_track_ge2_primitive_look_polynomials
   muon_track_ge2_primitive_build_track_ge2_orientation_row --> muon_track_ge2_primitive_orientation_basis_looks
   muon_track_ge2_primitive_build_track_ge2_orientation_row --> muon_track_ge2_primitive_panel_points
+  muon_track_ge2_primitive_cone_angular_rows --> _directional_numba_real_harmonics_full_into
+  muon_track_ge2_primitive_cone_angular_rows --> _directional_numba_wigner_d_into
   muon_track_ge2_primitive_cone_many_looks --> _directional_numba_real_harmonics_full_into
   muon_track_ge2_primitive_cone_many_looks --> _directional_numba_wigner_d_into
   muon_track_ge2_primitive_cone_point_evaluator --> _directional_numba_wigner_start_norms
   muon_track_ge2_primitive_cone_point_evaluator --> muon_track_ge2_primitive__check_cone_inputs
   muon_track_ge2_primitive_cone_point_evaluator --> muon_track_ge2_primitive__checked_source_harmonics
   muon_track_ge2_primitive_cone_point_evaluator --> muon_track_ge2_primitive_cone_harmonics
+  muon_track_ge2_primitive_cone_points --> _directional_numba_wigner_start_norms
+  muon_track_ge2_primitive_cone_points --> muon_track_ge2_primitive_cone_angular_rows
+  muon_track_ge2_primitive_cone_points --> muon_track_ge2_primitive_cone_band_values
   muon_track_ge2_primitive_orientation_basis_looks --> muon_track_ge2_primitive_look_polynomials
   muon_universal_primary_DirectGe2_many --> filon_ge2_backward_ge2_filon_many
   muon_universal_primary_DirectGe2_many --> muon_universal_primary_DirectGe2_foldable

@@ -449,6 +449,7 @@ classDiagram
     panel_m : float
     order : int
     axial_m : float
+    node_error : float
     frequency_atol_per_ns : float
   }
   class Portion {
@@ -478,6 +479,20 @@ classDiagram
     u_m : np.ndarray
     weights_m : np.ndarray
     first : np.ndarray
+  }
+  class _PointRows {
+    portion : np.ndarray
+    u_m : np.ndarray
+    weight : np.ndarray
+    emission_ns : np.ndarray
+  }
+  class _ClampedTables {
+    bundle : dict
+    weights : np.ndarray
+    alpha : np.ndarray
+    log_r : np.ndarray
+    start_norm : np.ndarray
+    of()
   }
 ```
 
@@ -737,12 +752,17 @@ flowchart LR
     shower_ge2_apply_folded[apply_folded]
   end
   subgraph near_field [near_field]
+    near_field__ClampedTables_of[_ClampedTables.of]
     near_field_near_portions[near_portions]
     near_field__harmonics[_harmonics]
     near_field__radiating[_radiating]
     near_field__frame[_frame]
+    near_field__node_orders[_node_orders]
     near_field__nodes[_nodes]
     near_field__portion_spectra[_portion_spectra]
+    near_field__portion_blocks[_portion_blocks]
+    near_field__add_block[_add_block]
+    near_field__add_phased[_add_phased]
     near_field__check_time_origins[_check_time_origins]
     near_field__band_weights[_band_weights]
     near_field__sum_by_om[_sum_by_om]
@@ -750,7 +770,6 @@ flowchart LR
     near_field_near_field_ge2[near_field_ge2]
     near_field__warn_near_oms[_warn_near_oms]
     near_field_add_near_field[add_near_field]
-    near_field__portions_numba[_portions_numba]
   end
   _directional_numba_axis_in_pair_frame([_directional_numba.axis_in_pair_frame])
   _directional_numba_pair_geometry([_directional_numba.pair_geometry])
@@ -763,7 +782,8 @@ flowchart LR
   _directional_numba_wigner_start_norms([_directional_numba.wigner_start_norms])
   axial_source_AxialGrid([axial_source.AxialGrid])
   axial_source_AxialSource([axial_source.AxialSource])
-  muon_track_ge2_primitive_cone_many_looks([muon.track_ge2_primitive.cone_many_looks])
+  muon_track_ge2_primitive_cone_angular_rows([muon.track_ge2_primitive.cone_angular_rows])
+  muon_track_ge2_primitive_cone_band_values([muon.track_ge2_primitive.cone_band_values])
   readout_inverse_bins([readout.inverse_bins])
   slice_channels_NodeLinks([slice_channels.NodeLinks])
   spectral_bands_BandApplication([spectral_bands.BandApplication])
@@ -933,10 +953,15 @@ flowchart LR
   hybrid_basis_transport_hybrid_basis --> spectral_hybrid_transport_spectral_hybrid
   hybrid_orders_ge2_bins --> readout_inverse_bins
   hybrid_orders_readout_origins --> basis_response_earliest_element_arrival
-  near_field__portion_spectra --> _directional_numba_wigner_start_norms
+  near_field__ClampedTables_of --> _directional_numba_wigner_start_norms
+  near_field__add_block --> muon_track_ge2_primitive_cone_angular_rows
+  near_field__add_block --> muon_track_ge2_primitive_cone_band_values
+  near_field__add_block --> near_field__add_phased
+  near_field__portion_spectra --> near_field__ClampedTables_of
+  near_field__portion_spectra --> near_field__add_block
+  near_field__portion_spectra --> near_field__node_orders
   near_field__portion_spectra --> near_field__nodes
-  near_field__portion_spectra --> near_field__portions_numba
-  near_field__portions_numba --> muon_track_ge2_primitive_cone_many_looks
+  near_field__portion_spectra --> near_field__portion_blocks
   near_field__radiating --> near_field__harmonics
   near_field_add_near_field --> near_field__warn_near_oms
   near_field_add_near_field --> near_field_near_field_ge2

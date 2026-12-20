@@ -204,7 +204,7 @@ cells).
 
 Two changes of 2026-11-26 found on this event apply to every route: the
 near-field clamp of order >=2 evaluates all near portions in one parallel
-pass (`near_field._portions_numba`; before, a Python loop over portions took
+pass (`near_field._portion_spectra`; before, a Python loop over portions took
 2065 s of a 2807 s run for 0.0013 pe), and the cubature rows of a pencil
 group are allocated for the groups that need them (`prepare`); the hadronic
 cascade alone took 185-198 s instead of 300 s on 64 threads.

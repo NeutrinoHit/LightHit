@@ -262,7 +262,7 @@ def test_the_gauss_panels_integrate_a_polynomial_over_the_portion_exactly():
     rows = near_field._Radiating(om=np.zeros(1, int), element=np.zeros(1, int), start_m=np.array([.3]),
                                  end_m=np.array([1.1]), harmonics=np.zeros((1, 1, 1)))
     z_m = np.array([2.])
-    nodes = near_field._nodes(rows, z_m, panel_m=.25, order=4)
+    nodes = near_field._nodes(rows, z_m, panel_m=.25, orders=np.array([4]))
     # 0.8 m in panels of at most 0.25 m: 4 panels of 4 nodes
     assert nodes.first.tolist() == [0, 16]
     u, w = nodes.u_m, nodes.weights_m
@@ -293,3 +293,33 @@ def test_the_charge_is_the_real_part_of_the_spectrum_at_zero_frequency():
     near = near_field.near_field_ge2(kernel, _track(4.), bundle, time_origin_ns=np.zeros(1))
     assert bundle["omega"][0] == 0.
     np.testing.assert_array_equal(near.charge_pe, near.spectrum_pe[0].real)
+
+
+def test_points_of_many_lines_equal_the_evaluator_of_each_line():
+    from lighthit.muon.track_ge2_primitive import cone_harmonics, cone_points
+    bundle = dict(_bundle(), phase="unphased")
+    rng = np.random.default_rng(11)
+    impact, u = rng.uniform(3.1, 30., 40), rng.uniform(-60., 60., 40)
+    impact[0], u[0] = 400., 0.          # beyond the tables: no light
+    looks = rng.normal(size=(40, 3))
+    looks /= np.linalg.norm(looks, axis=1)[:, None]
+    h = cone_harmonics(np.array([480.]), np.array([1.35]), beta=1., degree=2)
+    got = cone_points(bundle, impact_m=impact, u_m=u, looks=looks, harmonics=np.repeat(h, 40, axis=0),
+                      weight=.05, alpha=np.array([4 * np.pi, 1.]))
+    assert not got[0].any()
+    for i in range(1, 40):
+        np.testing.assert_allclose(got[i], _evaluator(bundle, impact[i], looks[i], False)(u[i:i + 1])[0], rtol=1e-11)
+    with pytest.raises(ValueError, match="radial minimum"):
+        cone_points(bundle, impact_m=np.ones(1), u_m=np.zeros(1), looks=looks[:1], harmonics=h, weight=1.,
+                    alpha=np.array([4 * np.pi, 1.]))
+
+
+def test_short_steps_with_fewer_nodes_give_the_same_spectrum(monkeypatch):
+    from dataclasses import replace
+    kernel, bundle = _kernel_and_bundle()
+    steps = [_track(length, z, z / .299792458) for length, z in ((.002, -.3), (.01, -.1), (.04, .2), (.5, .4))]
+    short = [near_field.near_field_ge2(kernel, step, bundle, time_origin_ns=np.zeros(1)).spectrum_pe for step in steps]
+    monkeypatch.setattr(near_field, "RULE", replace(near_field.RULE, node_error=0.))
+    for step, spectrum in zip(steps, short):
+        full = near_field.near_field_ge2(kernel, step, bundle, time_origin_ns=np.zeros(1)).spectrum_pe
+        np.testing.assert_allclose(spectrum, full, rtol=2e-8)

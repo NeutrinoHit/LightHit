@@ -653,10 +653,6 @@ classDiagram
     moments : np.ndarray
     hit : bool
   }
-  class WeightedPath {
-    path_m : np.ndarray
-    values : np.ndarray
-  }
   class ContractedProfile {
     path_m : np.ndarray
     values : np.ndarray
@@ -1303,10 +1299,12 @@ flowchart LR
     _receiver_geometry_lookup_sum_geometry_groups[sum_geometry_groups]
     _receiver_geometry_lookup_fill_moments[fill_moments]
     _receiver_geometry_lookup_moment_profile[moment_profile]
-    _receiver_geometry_lookup_weighted_profile[weighted_profile]
     _receiver_geometry_lookup_fold_linear_moments[fold_linear_moments]
     _receiver_geometry_lookup_look_weights[look_weights]
     _receiver_geometry_lookup_add_look_charges[add_look_charges]
+    _receiver_geometry_lookup_panel_weight[panel_weight]
+    _receiver_geometry_lookup_fold_weighted_pencil[fold_weighted_pencil]
+    _receiver_geometry_lookup__fold_single[_fold_single]
     _receiver_geometry_lookup__fold_ray[_fold_ray]
     _receiver_geometry_lookup_sum_linear_pencils[sum_linear_pencils]
   end
@@ -1596,13 +1594,16 @@ flowchart LR
   _receiver_geometry_lookup__fold_ray --> _receiver_geometry_lookup_fold_linear_moments
   _receiver_geometry_lookup__fold_ray --> _receiver_geometry_lookup_look_weights
   _receiver_geometry_lookup__fold_ray --> _receiver_geometry_lookup_moment_profile
-  _receiver_geometry_lookup__fold_ray --> _receiver_geometry_lookup_weighted_profile
+  _receiver_geometry_lookup__fold_single --> _receiver_geometry_lookup_fold_weighted_pencil
+  _receiver_geometry_lookup__fold_single --> _receiver_geometry_lookup_look_weights
+  _receiver_geometry_lookup__fold_single --> _receiver_geometry_lookup_pencil_path
   _receiver_geometry_lookup_contracted_profile --> _receiver_geometry_lookup_contracted_row
   _receiver_geometry_lookup_contracted_profile --> _receiver_geometry_lookup_grid_node_count
   _receiver_geometry_lookup_contracted_profile --> _receiver_geometry_lookup_merge_coincident_nodes
   _receiver_geometry_lookup_contracted_profile --> _receiver_geometry_lookup_path_node
   _receiver_geometry_lookup_contracted_row --> _receiver_first_lookup_bilinear
   _receiver_geometry_lookup_fill_moments --> _receiver_first_lookup_bilinear
+  _receiver_geometry_lookup_fold_weighted_pencil --> _receiver_geometry_lookup_panel_weight
   _receiver_geometry_lookup_grid_node_count --> _receiver_geometry_lookup_path_node
   _receiver_geometry_lookup_moment_profile --> _receiver_geometry_lookup_fill_moments
   _receiver_geometry_lookup_moment_profile --> _receiver_geometry_lookup_grid_node_count
@@ -1621,14 +1622,10 @@ flowchart LR
   _receiver_geometry_lookup_sum_geometry_groups --> _receiver_geometry_lookup_pencil_path
   _receiver_geometry_lookup_sum_geometry_groups --> _receiver_geometry_lookup_unit_tail_bound
   _receiver_geometry_lookup_sum_linear_pencils --> _receiver_geometry_lookup__fold_ray
+  _receiver_geometry_lookup_sum_linear_pencils --> _receiver_geometry_lookup__fold_single
   _receiver_geometry_lookup_sum_linear_pencils --> _receiver_geometry_lookup_add_bin_charges
   _receiver_geometry_lookup_sum_linear_pencils --> _receiver_geometry_lookup_add_look_charges
   _receiver_geometry_lookup_sum_linear_pencils --> _receiver_geometry_lookup_pencil_in_atlas
-  _receiver_geometry_lookup_weighted_profile --> _receiver_first_lookup_bilinear
-  _receiver_geometry_lookup_weighted_profile --> _receiver_geometry_lookup_grid_node_count
-  _receiver_geometry_lookup_weighted_profile --> _receiver_geometry_lookup_merge_coincident_nodes
-  _receiver_geometry_lookup_weighted_profile --> _receiver_geometry_lookup_path_node
-  _receiver_geometry_lookup_weighted_profile --> _receiver_geometry_lookup_pencil_path
   _receiver_screening__photon_nodes --> _receiver_screening__photon_angle
   _receiver_screening_radial_rule --> _receiver_screening__photon_angle
   _receiver_screening_radial_rule --> _receiver_screening__photon_nodes
