@@ -56,10 +56,10 @@ def test_selection_respects_certificate_seeds_and_unsupported_pairs():
 
 
 def test_computed_pairs_with_infinite_bounds_keep_a_finite_certificate(tmp_path,monkeypatch, secondary_glass):
-    import lighthit.muon.packet_skip as bounds_module
+    import lighthit.muon.secondary_skip as bounds_module
     kernel,source,packets=secondary_case(tmp_path, secondary_glass)
-    def unsupported(part,positions,areas,tables,*args,**options):
-        return np.full((len(tables['mut']),len(positions)),np.inf)
+    def unsupported(elements,*,receivers_m,tables,**options):
+        return np.full((len(tables['mut']),len(receivers_m)),np.inf)
     monkeypatch.setattr(bounds_module,'packet_first_bounds',unsupported)
     ids=np.array([0,1]);origins=np.zeros(2)
     expected,bins,_=evaluate_secondary_first(kernel,source,packets,ids,origins)
