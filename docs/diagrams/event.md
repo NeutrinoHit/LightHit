@@ -231,6 +231,7 @@ flowchart LR
     viewer__order_columns[_order_columns]
     viewer__event_payload[_event_payload]
     viewer__viewer_diagnostics[_viewer_diagnostics]
+    viewer__without_directories[_without_directories]
     viewer_validate_event_viewer[validate_event_viewer]
     viewer__validate_detector[_validate_detector]
     viewer__validate_readout[_validate_readout]
@@ -336,6 +337,7 @@ flowchart LR
   viewer__studio_page --> viewer__read_asset
   viewer__validate_marker --> viewer__validate_timing
   viewer__vertex_timing --> viewer_axial_light_profile
+  viewer__viewer_diagnostics --> viewer__without_directories
   viewer_load_event_result --> viewer_validate_event_viewer
   viewer_merge_event_viewers --> viewer_validate_event_viewer
   viewer_save_event_result --> viewer_validate_event_viewer

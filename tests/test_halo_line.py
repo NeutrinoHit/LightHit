@@ -7,11 +7,12 @@ import pytest
 pytest.importorskip("numba")
 import lighthit as lh  # noqa: E402
 from lighthit.muon import halo_line as hl  # noqa: E402
+from lighthit.muon.line_light import LineOptics  # noqa: E402
 from lighthit.muon.joint_muon import JointMuonConfig  # noqa: E402
 from lighthit.muon.muon_packets import axial_packets, example_muon_event, partition_muon  # noqa: E402
 from lighthit.muon.secondary_first import (SecondaryReceivers, evaluate_secondary_first,  # noqa: E402
                                            secondary_receivers)
-from lighthit.prompt import acceptance_polynomial, spectral_tables  # noqa: E402
+from lighthit.prompt import spectral_tables  # noqa: E402
 from lighthit.single import single_spectrum  # noqa: E402
 from test_secondary_first import case  # noqa: E402
 
@@ -39,10 +40,58 @@ def oms(positions, looks=None):
                               areas_m2=np.ones(len(positions)), origins_ns=np.full(len(positions), -1000.))
 
 
-def transport(line, receivers, polynomial=(1.,), **options):
-    settings = dict(tables=OPTICS, polynomial=np.array(polynomial), edges_ns=EDGES, g=MEDIUM.g,
-                    glass_radius_m=1e-4, radius_m=400.)
-    return hl.line_order1(line, receivers=receivers, **{**settings, **options})
+def optics(acceptance=(1.,), glass_radius_m=1e-4):
+    return LineOptics(tables=OPTICS, acceptance=np.array(acceptance), edges_ns=EDGES, g=MEDIUM.g,
+                      glass_radius_m=glass_radius_m)
+
+
+def transport(line, receivers, acceptance=(1.,), refine=1):
+    return hl.line_order1(line, receivers, optics(acceptance), reach_m=400., refine=refine)
+
+
+def order1_of_the_formula(line, om_m, look, optics):
+    """Charge of one OM: the formula of step 3 on the nodes of step 4, for a line along z."""
+    nodes, radius = hl.halo_nodes(optics.g), optics.glass_radius_m
+    # cells of equal eta along the line, their light and their middles
+    across = np.hypot(*om_m[:2])
+    low, high = np.arcsinh((line.light_z_m[[0, -1]] - om_m[2]) / across)
+    cells = int(np.ceil((high - low) / nodes.cell_eta))
+    eta = np.linspace(low, high, 2 * cells + 1)
+    light = np.diff(np.interp(om_m[2] + across * np.sinh(eta[::2]), line.light_z_m, line.light))
+    middles = np.array([0., 0., 1.]) * (om_m[2] + across * np.sinh(eta[1::2]))[:, None]
+
+    charge = 0.
+    for source, emitted in zip(middles, light):
+        # frame (to the OM, two perpendiculars) and the triangle of every node
+        r = np.linalg.norm(om_m - source)
+        e = (om_m - source) / r
+        side = np.cross(e, Z_AXIS) / np.linalg.norm(np.cross(e, Z_AXIS))
+        chi, x, phi = np.meshgrid(nodes.chi_rad, nodes.x, np.arctan2(nodes.sin_phi, nodes.cos_phi), indexing="ij")
+        gamma, alpha = .5 * chi * (1. + x), .5 * chi * (1. - x)
+        s, rho = r * np.sin(alpha) / np.sin(chi), r * np.sin(gamma) / np.sin(chi)
+        normal = np.cos(phi)[..., None] * side + np.sin(phi)[..., None] * np.cross(e, side)
+        photon = np.cos(gamma)[..., None] * e + np.sin(gamma)[..., None] * normal
+        arrival = np.cos(alpha)[..., None] * e - np.sin(alpha)[..., None] * normal
+
+        mu_nodes = np.linspace(-1., 1., len(line.angular))
+        angular = np.interp(photon[..., 2], mu_nodes, line.angular)
+        acceptance = np.polynomial.polynomial.polyval(arrival @ look, optics.acceptance)
+        blocked = (np.cos(gamma) > 0.) & (r * np.sin(gamma) < radius) & (s > r * np.cos(gamma))
+        outside = (rho > radius) & ~blocked
+        solid = 2. / (1. + np.sqrt(1. - np.minimum(radius / rho, 1.)**2))
+        ring = np.where(outside, angular * acceptance * solid, 0.) * nodes.weight[:, :, None]
+        for photons, mus, mut in zip(line.photons, optics.tables["mus"], optics.tables["mut"]):
+            charge += emitted / r * photons * mus * np.sum(ring * np.exp(-mut * (s + rho - 2. / 3. * radius)))
+    return charge
+
+
+def test_the_compiled_sum_is_the_formula():
+    """The line ends at 10 m along z from the OM: farther the loop counts the azimuth from another direction."""
+    angular = hl.ring_distribution(cos_psi=np.linspace(.6, 1., 40), cos_cone=np.full(40, .75), light=np.ones(40))
+    line = flashes(np.linspace(-3., 17., 201), np.ones(201), angular)
+    om_m, look, water = np.array([3., 4., 7.]), np.array([.6, 0., -.8]), optics((.3, .5, .2), glass_radius_m=.2)
+    compiled = hl.line_order1(line, oms(om_m, look), water, reach_m=400.)
+    assert compiled.charge_pe[0] == pytest.approx(order1_of_the_formula(line, om_m, look, water), rel=1e-10)
 
 
 @pytest.mark.parametrize("theta", [.4, 1.3, 2.6])
@@ -63,7 +112,7 @@ def test_a_point_of_the_line_is_the_mean_of_directed_pencils(theta):
 
 def test_the_steps_of_the_integrals_are_converged():
     z = np.linspace(-100., 100., 4001)
-    angular = hl.ring_distribution(cosine=np.linspace(.5, 1., 50), ring_cosine=np.full(50, .75), light=np.ones(50))
+    angular = hl.ring_distribution(cos_psi=np.linspace(.5, 1., 50), cos_cone=np.full(50, .75), light=np.ones(50))
     receivers = oms([[2., 0., 0.], [10., 5., 20.], [0., 40., -30.], [80., 0., 130.]])
     line = flashes(z, np.ones(len(z)), angular)
     route, fine = (transport(line, receivers, (.3, .5, .2), refine=n).charge_pe for n in (1, 3))
@@ -105,7 +154,7 @@ def test_line_keeps_the_light_of_every_band_and_counts_the_threshold(tmp_path):
 
 def test_ring_distribution_has_the_mean_cosine_of_the_cones():
     cosine, ring, light = np.array([1., .6, -.2]), np.array([.75, .8, .74]), np.array([1., 2., .5])
-    w = hl.ring_distribution(cosine=cosine, ring_cosine=ring, light=light)
+    w = hl.ring_distribution(cos_psi=cosine, cos_cone=ring, light=light)
     mu = np.linspace(-1., 1., hl.ANGULAR_NODES)
     assert np.trapezoid(w * mu, mu) == pytest.approx(np.average(cosine * ring, weights=light), abs=1e-3)
 
@@ -135,13 +184,10 @@ def test_line_agrees_with_the_grouped_order1_of_electrons_around_the_muon(tmp_pa
     steps = evaluate_secondary_first(
         kernel, event, [SourcePacket("primary", np.arange(2), 0), SourcePacket("soft", halo)], ids, origins,
         config=lh.PromptConfig(element_method="grouped", screen=False, batch_charge_tolerance_pe=1e-6))
-    tables = spectral_tables(kernel)
-    edges = np.asarray(kernel.config.relative_time_edges_ns, float)
-    line = hl.line_order1(
-        hl.compile_halo_line(event, halo, primary_uid=0, tables=tables),
-        receivers=secondary_receivers(kernel, ids, origins), tables=tables,
-        polynomial=acceptance_polynomial(kernel.acceptance()["alpha"]), edges_ns=edges, g=kernel.medium.g,
-        glass_radius_m=.216, radius_m=400., refine=3)
+    water = LineOptics.of(kernel)
+    edges = water.edges_ns
+    line = hl.line_order1(hl.compile_halo_line(event, halo, primary_uid=0, tables=water.tables),
+                          secondary_receivers(kernel, ids, origins), water, reach_m=400., refine=3)
     np.testing.assert_allclose(line.charge_pe, steps.charge_pe, rtol=.02)
     assert np.abs(line.bins_pe - steps.bins_pe).sum() < .02 * steps.bins_pe.sum()
     middle = .5 * (edges[1:] + edges[:-1])

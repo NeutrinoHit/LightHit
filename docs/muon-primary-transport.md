@@ -170,14 +170,16 @@ Outside the order-1 atlas, the passes closer than its 3 m first of all, the
 rays through the glass tables cost about half a second per OM. Seen from an
 OM the muon is a uniform straight line whose photons leave at one angle, and
 order 1 of such a line is a smooth integral over three angles without tables
-(`muon/cone_line.py`, formula and variables in its docstring). With
+(`muon/cone_line.py`, formula and variables in its docstring; the triangle and
+the glass are shared with the halo, `muon/line_light.py`). With
 `primary_cone_line` (on in `route_config()`) the route works in this order:
 
-1. the atlas and the time anchors answer what they support, as before;
+1. the atlas and the time anchors answer what they support;
 2. `on_line` decides for each OM which of the remaining pieces may join the
    line. An OM closer than `MIN_DISTANCE_M` = 0.5 m to the track keeps the
    rays, and so do the pieces whose Cherenkov angle is more than
-   `MAX_CONE_SHIFT_RAD` = 0.01 rad from that of $\beta=1$;
+   `MAX_CONE_SHIFT_RAD` = 0.01 rad from that of $\beta=1$ or that turn by more
+   than 60 degrees from the nearest one (`MIN_BEND_COSINE`);
 3. `cone_line_order1` computes all these OMs in one call, with the 25
    wavelength nodes of the reduced rule.
 
@@ -215,8 +217,13 @@ the OMs the atlas and the time anchors answer almost everything, and the line
 has little to do.
 
 The columns have the meaning of [the halo table](muon-secondaries.md#the-halo-as-a-line).
-`replace(route_config(), primary_cone_line=False)` integrates every piece ray
-by ray.
+`replace(route_config(), primary_cone_line=False)` integrates the pieces that
+the atlas and the time anchors leave ray by ray.
+
+The notebook repeats the comparison without private data, on one piece of a
+100 GeV muon at 4 to 12 m. The rays need good tables: with 10 distances between
+0.5 and 40 m the line is 4 to 7 % below them, with 40 distances and the
+default nodes 0.6 to 1.7 %.
 
 `tests/test_cone_line.py` compares the line with the sum of directed pencils
 (`single_spectrum`) for two pieces of track within 1 %, with the rays through
@@ -251,7 +258,9 @@ to draw these figures with `lighthit.figures.muon_primary_transport`.
 |---|---|
 | Available lengths at one OM | ![](figures/muon_primary_transport/01-piece-coverage.png) |
 | Stationary order 1 and the time integral | ![](figures/muon_primary_transport/02-stationary-charge.png) |
-| Phase integration on a smooth amplitude | ![](figures/muon_primary_transport/03-panel-error.png) |
-| The part inside the first radial row | ![](figures/muon_primary_transport/04-near-charge.png) |
+| Where the cone line collects its light | ![](figures/muon_primary_transport/03-cone-nodes.png) |
+| The cone line and the rays | ![](figures/muon_primary_transport/04-cone-against-rays.png) |
+| Phase integration on a smooth amplitude | ![](figures/muon_primary_transport/05-panel-error.png) |
+| The part inside the first radial row | ![](figures/muon_primary_transport/06-near-charge.png) |
 
 Classes and calls are in [muon](diagrams/muon.md) and [order 2](diagrams/order2.md).

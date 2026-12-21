@@ -7,9 +7,9 @@ import pytest
 pytest.importorskip("numba")
 import lighthit as lh  # noqa: E402
 from lighthit.muon import cone_line as cl  # noqa: E402
+from lighthit.muon.line_light import LineOptics  # noqa: E402
 from lighthit.muon.muon_integral import order1_integrals  # noqa: E402
 from lighthit.muon.secondary_first import SecondaryReceivers, secondary_receivers  # noqa: E402
-from lighthit.prompt import acceptance_polynomial, spectral_tables  # noqa: E402
 from lighthit.single import single_spectrum  # noqa: E402
 from test_secondary_first import case  # noqa: E402
 
@@ -33,13 +33,31 @@ def track(low=-400., high=400., pieces=1, beta=1.):
         end_ns=z[1:] / LIGHT_SPEED, row_index=np.arange(pieces), uid=np.zeros(pieces, int), cone_model="spectral")
 
 
-def light_at(positions, muon, *, looks=None, polynomial=(1.,), **options):
+def light_at(positions, muon, *, looks=None, acceptance=(1.,), glass_radius_m=1e-4, tables=OPTICS, refine=1):
     positions = np.atleast_2d(np.asarray(positions, float))
     looks = np.tile([0., 0., -1.], (len(positions), 1)) if looks is None else np.asarray(looks, float)
     receivers = SecondaryReceivers(indices=np.arange(len(positions)), positions_m=positions, looks=looks,
                                    areas_m2=np.ones(len(positions)), origins_ns=np.full(len(positions), -1000.))
-    settings = dict(tables=OPTICS, polynomial=np.array(polynomial), edges_ns=EDGES, g=MEDIUM.g, glass_radius_m=1e-4)
-    return cl.cone_line_order1([muon] * len(positions), receivers=receivers, **{**settings, **options})
+    optics = LineOptics(tables=tables, acceptance=np.array(acceptance), edges_ns=EDGES, g=MEDIUM.g,
+                        glass_radius_m=glass_radius_m)
+    return cl.cone_line_order1([muon] * len(positions), receivers, optics, refine=refine)
+
+
+def test_the_compiled_sum_is_the_formula():
+    """One OM and one piece: the sum over the nodes written with whole arrays."""
+    om_m, look, acceptance, radius = np.array([1.5, 0., 4.]), np.array([.6, 0., -.8]), (.3, .5, .2), .2
+    nodes = cl.cone_nodes(CONE, MEDIUM.g)
+    r, z = om_m[0] * nodes.distance, -om_m[0] * nodes.behind
+    s, rho = r * nodes.before, r * nodes.after
+    blocked = (nodes.cos_gamma > 0.) & (r * nodes.sin_gamma < radius) & (s > r * nodes.cos_gamma)
+    path = s + rho - 2. / 3. * radius
+    extinction = OPTICS["mut"][0]
+    seen = (rho > radius) & ~blocked & (z >= -20. - om_m[2]) & (z < 30. - om_m[2]) & (extinction * path <= 40.)
+    solid = 2. / (1. + np.sqrt(1. - np.minimum(radius / rho, 1.)**2))
+    accepted = np.polynomial.polynomial.polyval(nodes.arrival @ look, acceptance)
+    expected = OPTICS["mus"][0] * np.sum((nodes.weight * solid * accepted * np.exp(-extinction * path))[seen])
+    light = light_at(om_m, track(-20., 30.), looks=[look], acceptance=acceptance, glass_radius_m=radius)
+    assert light.charge_pe[0] == pytest.approx(expected, rel=1e-12)
 
 
 @pytest.mark.parametrize("low,high", [(-60., -20.), (2., 30.)])
@@ -60,7 +78,7 @@ def test_a_piece_is_the_sum_of_directed_pencils(low, high):
 def test_the_steps_of_the_integrals_are_converged():
     positions = [[.5, 0., 0.], [0., 3., 1.], [12., 5., 0.], [0., 60., -30.]]
     looks = [[0., 0., -1.], [1., 0., 0.], [0., .6, .8], [0., 0., 1.]]
-    route, fine = (light_at(positions, track(), looks=looks, polynomial=(.5, .5), refine=n) for n in (1, 2))
+    route, fine = (light_at(positions, track(), looks=looks, acceptance=(.5, .5), refine=n) for n in (1, 2))
     np.testing.assert_allclose(route.charge_pe, fine.charge_pe, rtol=1e-2)
     assert np.abs(route.bins_pe - fine.bins_pe).sum() < .03 * fine.charge_pe.sum()
 
@@ -74,7 +92,8 @@ def test_the_cut_of_a_track_into_pieces_changes_nothing():
 
 def test_an_om_sees_more_when_it_looks_at_the_light():
     """The photons fly up the track, at the Cherenkov angle."""
-    down, up = light_at([[5., 0., 0.]] * 2, track(), looks=[[0., 0., -1.], [0., 0., 1.]], polynomial=(.5, -.5)).charge_pe
+    down, up = light_at([[5., 0., 0.]] * 2, track(), looks=[[0., 0., -1.], [0., 0., 1.]],
+                        acceptance=(.5, -.5)).charge_pe
     assert down > 2. * up > 0.
 
 
@@ -93,13 +112,10 @@ def test_line_agrees_with_the_rays_through_the_glass_tables(tmp_path, secondary_
     muon = track(-60., 80.)
     muon = replace(muon, coefficient0=1e5 * muon.coefficient0, coefficient2=1e5 * muon.coefficient2,
                    start_ns=muon.start_ns, end_ns=muon.end_ns)
-    edges = np.asarray(kernel.config.relative_time_edges_ns, float)
     charge, bins, _ = order1_integrals(kernel, muon, time_origin_ns=np.zeros(2),
                                        config=lh.PromptConfig(element_method="segment", screen=False))
-    line = cl.cone_line_order1(
-        [muon, muon], receivers=secondary_receivers(kernel, np.arange(2), np.zeros(2)), tables=spectral_tables(kernel),
-        polynomial=acceptance_polynomial(kernel.acceptance()["alpha"]), edges_ns=edges, g=kernel.medium.g,
-        glass_radius_m=.216)
+    line = cl.cone_line_order1([muon, muon], secondary_receivers(kernel, np.arange(2), np.zeros(2)),
+                               LineOptics.of(kernel))
     np.testing.assert_allclose(line.charge_pe, charge, rtol=.02)
     assert np.abs(line.bins_pe - bins).sum() < .04 * bins.sum()
 

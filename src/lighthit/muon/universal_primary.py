@@ -145,7 +145,7 @@ from .._portable import RTOL
 from ..basis_response import earliest_element_arrival
 from ..constants import C_VACUUM_M_PER_NS
 from ..direct_ring import direct_ring, require_ring
-from ..prompt import PromptConfig, acceptance_polynomial, spectral_tables
+from ..prompt import PromptConfig
 from ..readout import inverse_bins
 from ..sources import SpectralLightElements
 from ..transport import TransportKernel
@@ -156,6 +156,7 @@ from .first_charge_beta_atlas import FirstChargeBetaAtlas
 from .first_charge_only import first_scattering_charge_only
 from .first_time_beta import PHYSICAL_RTOL, RESIDUAL_CLOCK_NS, FirstTimeBetaAtlas
 from .ge2_charge_beta_atlas import Ge2ChargeBetaAtlas
+from .line_light import LineOptics
 from .muon_integral import order1_integrals
 from .optics_contract import primary_spectral_quadrature
 from .primary_polyline import fit_primary_polyline
@@ -1347,7 +1348,7 @@ def _tail_profiles(paths, atlas, light, *, direct_order1, order1, compute, cone_
     direct_count = cached_count = 0
     detector = direct_order1.full.detector
     cone_line = cone_line and order1.deferred and direct_order1.waveforms_validated
-    tables = spectral_tables(direct_order1.reduced) if cone_line else None
+    line_optics = LineOptics.of(direct_order1.reduced) if cone_line else None
     tracks = {}
     for segment in paths.remainder:
         om, part = segment.om, segment.source
@@ -1362,7 +1363,7 @@ def _tail_profiles(paths, atlas, light, *, direct_order1, order1, compute, cone_
             cached_count += cached
             part = split_source(part, PieceIntervals.from_columns(leftover)) if len(leftover[0]) else None
         if part is not None and cone_line:
-            straight = _physical(part) & on_line(part, detector.positions_m[om], tables["phase_index"])
+            straight = _physical(part) & on_line(part, detector.positions_m[om], line_optics.tables["phase_index"])
             if straight.any():
                 tracks[om] = part.subset(straight)
                 part = None if straight.all() else part.subset(~straight)
@@ -1379,19 +1380,17 @@ def _tail_profiles(paths, atlas, light, *, direct_order1, order1, compute, cone_
     if tracks:
         oms = np.array(list(tracks))
         line = _cone_line_profiles(direct_order1.reduced, oms, list(tracks.values()), light=light,
-                                   tables=tables)
+                                   optics=line_optics)
         refinement[oms] += line.charge_pe
         light.charge[oms, 1] += line.charge_pe
         light.bins[oms, :, 1] += line.bins_pe
     return _TailProfiles(direct_count, cached_count, refinement, len(tracks))
 
 
-def _cone_line_profiles(kernel, oms, tracks, *, light, tables):
+def _cone_line_profiles(kernel, oms, tracks, *, light, optics):
     """Order 1 of the straight tails at many OMs, as one luminous line per OM."""
-    return cone_line_order1(
-        tracks, receivers=secondary_receivers(kernel, oms, light.origins_ns[oms]), tables=tables,
-        polynomial=acceptance_polynomial(kernel.acceptance()["alpha"]), edges_ns=light.edges_ns,
-        g=float(kernel.medium.g), glass_radius_m=float(kernel.receiver_contract()["radius_m"]))
+    receivers = secondary_receivers(kernel, oms, light.origins_ns[oms])
+    return cone_line_order1(tracks, receivers, optics)
 
 
 def _first_profiles(paths, atlas, light, *, direct_order1, order1, compute, pieces, cone_line):

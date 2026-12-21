@@ -5,6 +5,7 @@ import pytest
 pytest.importorskip("matplotlib")
 
 from lighthit.figures import muon_primary_transport as figures
+from lighthit.muon.cone_line import nodes_along_the_line, nodes_around_the_photon
 from lighthit.muon.first_charge_beta_atlas import example_first_beta_atlas
 from lighthit.muon.first_charge_only import StationaryCharge
 from lighthit.muon.primary_polyline import example_track
@@ -21,6 +22,8 @@ def test_every_step_draws(tmp_path):
                         metadata={"table_radial_minimum_m": 2.})
     drawn = [figures.piece_coverage(frame, coverage),
              figures.stationary_charge(charge, charge.charge_pe),
+             figures.cone_nodes(nodes_around_the_photon(.72, .9), nodes_along_the_line(.72, .9)),
+             figures.cone_against_rays(np.array([2., 4.]), np.array([1., .51]), np.array([1., .5])),
              figures.panel_error(np.array([4, 6]), np.array([.01, .001])),
              figures.near_charge(near, np.array([1., 2.]))]
     for figure in drawn:

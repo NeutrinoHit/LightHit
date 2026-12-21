@@ -34,7 +34,7 @@ MODULES = ["constants", "_version", "_memory", "_portable", "medium", "model", "
            "figures.synthetic_glass_tables", "figures.table_builders", "figures.prompt",
            "muon.point_ge2", "muon.point_ge2_blas", "muon.positive_fluence", "muon.angular_preview", "muon.preview",
            "muon.adaptive_screen", "figures.muon_preview",
-           "muon.muon_packets", "muon.halo_line", "muon.cone_line", "muon.secondary_first", "muon.joint_source", "figures.muon_secondaries",
+           "muon.muon_packets", "muon.line_light", "muon._halo_line_numba", "muon.halo_line", "muon._cone_line_numba", "muon.cone_line", "muon.secondary_first", "muon.joint_source", "figures.muon_secondaries",
            "transport", "_flash_receiver", "muon.api", "muon.joint_muon", "muon.data", "figures.muon_route", "muon.secondary_skip",
            "muon.packet_skip", "muon.first_charge_only", "muon.ge2_beta_response",
            "muon.ge2_charge_beta_atlas", "muon.first_charge_beta_atlas", "muon.filon_ge2",

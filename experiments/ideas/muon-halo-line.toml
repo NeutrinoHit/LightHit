@@ -14,8 +14,8 @@ inputs = ["muons of 100 GeV and 1 TeV on a Baikal-GVD cluster, regenerated with 
 notes = ["Measurements and their meaning: docs/muon-secondaries.md, \"The halo as a line\"."]
 
 [code]
-modules = ["lighthit.muon.halo_line"]
+modules = ["lighthit.muon.halo_line", "lighthit.muon.line_light"]
 functions = ["halo_steps", "compile_halo_line", "line_order1"]
 options = ["JointMuonConfig.first_halo_GeV=1 (route_config)"]
 scripts = []
-tests = ["tests/test_halo_line.py"]
+tests = ["tests/test_halo_line.py", "tests/test_line_light.py"]

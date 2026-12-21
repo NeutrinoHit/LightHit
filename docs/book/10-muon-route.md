@@ -121,7 +121,18 @@ Where an atlas does not apply, the route integrates the piece directly. For
 order 1 the muon is then a luminous line whose photons leave at the Cherenkov
 angle, and the integral over this line needs no tables
 ({py:mod}`lighthit.muon.cone_line`); closer than 0.5 m to an OM, where the glass is
-not small, it follows the rays through the glass. Order 1 drops the intervals that cannot matter: upper bounds of their charge
+not small, and for slower pieces, whose Cherenkov angle differs by more than
+0.01 rad, it follows the rays through the glass.
+
+```{figure} ../figures/muon_primary_transport/03-cone-nodes.png
+:width: 70%
+
+Where along the track the cone line collects order 1 of an OM, in units of the
+distance $\rho_\perp$ to the track, without extinction. The peak is the point whose
+photons fly straight at the OM; the scattered light comes from its surroundings.
+```
+
+Order 1 drops the intervals that cannot matter: upper bounds of their charge
 ({py:mod}`lighthit.muon.track_first_bounds`) are sorted, and the longest prefix
 whose sum stays within `tail_pe` = $10^{-6}$ pe per OM is dropped. The dropped
 light is at most the sum of the bounds
@@ -166,7 +177,21 @@ its own call, and other secondary steps join pieces of `first_axial_m` =
 1 GeV are the halo of delta electrons. From an OM they look like a uniform glow around
 the track, so the route computes their order 1 together, as one luminous line with
 the light and the angular distribution of the steps
-({py:mod}`lighthit.muon.halo_line`). The error budgets of the parts add to at most the
+({py:mod}`lighthit.muon.halo_line`). The line forgets the azimuth of every electron and
+uses one angular distribution for the whole track. At one OM each costs about ten per
+cent of order 1 of the halo, a small part of the charge. On four muons of 100 GeV
+and 1 TeV crossing a Baikal-GVD cluster the line changes the charge of an OM by 0.3
+to 1.1 % (median of the OMs) and by at most 5 %.
+
+```{figure} ../figures/muon_secondaries/06-halo-against-steps.png
+:width: 70%
+
+Order 1 of the halo of the notebook muon on rings of 12 OMs, over the mean of the
+ring. Circles: every step. Crosses: the line of the route. Diamonds: the line in
+cells of 2 m, each with its own angular distribution; they return to the mean.
+```
+
+The error budgets of the parts add to at most the
 tolerance of $10^{-6}$ pe (`test_budgets_of_the_parts_add_to_at_most_epsilon`).
 
 Order $\ge 2$ of a packet becomes sparse source cells

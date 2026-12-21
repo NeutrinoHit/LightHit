@@ -8,14 +8,14 @@ verdict = "A 100 GeV muon along a string takes 23 s instead of 34 s and a 1 TeV 
 baseline = "muon-halo-line"
 cases = []
 how-to-run = """
-replace(route_config(), primary_cone_line=False) integrates every piece ray by ray, route_config() the line; the same event in both, compared per OM and 5 ns bin
+replace(route_config(), primary_cone_line=False) integrates the pieces that the atlas and the time anchors leave ray by ray, route_config() the line; the same event in both, compared per OM and 5 ns bin
 """
 inputs = ["muons of 100 GeV and 1 TeV on a Baikal-GVD cluster, regenerated with NTSim"]
 notes = ["Measurements and limits: docs/muon-primary-transport.md, \"The cone as a line\"."]
 
 [code]
-modules = ["lighthit.muon.cone_line"]
+modules = ["lighthit.muon.cone_line", "lighthit.muon.line_light"]
 functions = ["cone_nodes", "on_line", "cone_line_order1"]
 options = ["JointMuonConfig.primary_cone_line=True (route_config)"]
 scripts = []
-tests = ["tests/test_cone_line.py"]
+tests = ["tests/test_cone_line.py", "tests/test_line_light.py"]

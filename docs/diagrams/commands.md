@@ -272,6 +272,8 @@ flowchart LR
     examples_synthetic_angular_acceptance[angular_acceptance]
     examples_synthetic_spectral_efficiency[spectral_efficiency]
     examples_synthetic_baikal_like_detector[baikal_like_detector]
+    examples_synthetic_tabulated_response[tabulated_response]
+    examples_synthetic_baikal_like_model[baikal_like_model]
     examples_synthetic_standard_config[standard_config]
     examples_synthetic_example_sources[example_sources]
     examples_synthetic__demo_kernel[_demo_kernel]
@@ -450,6 +452,9 @@ flowchart LR
   examples_synthetic__run_command --> examples_synthetic_baikal_like_detector
   examples_synthetic__run_command --> examples_synthetic_example_sources
   examples_synthetic__run_command --> examples_synthetic_load_demo_kernel
+  examples_synthetic_baikal_like_model --> examples_synthetic_baikal_like_detector
+  examples_synthetic_baikal_like_model --> examples_synthetic_synthetic_medium_model
+  examples_synthetic_baikal_like_model --> examples_synthetic_tabulated_response
   examples_synthetic_load_demo_kernel --> examples_synthetic__cache_ready
   examples_synthetic_load_demo_kernel --> examples_synthetic__demo_kernel
   examples_synthetic_main --> examples_synthetic__parser
@@ -458,6 +463,7 @@ flowchart LR
   examples_synthetic_prepare_demo_cache --> examples_synthetic__demo_kernel
   examples_synthetic_prepare_demo_cache --> examples_synthetic__first_entry_ready
   examples_synthetic_prepare_demo_cache --> examples_synthetic_example_sources
+  examples_synthetic_tabulated_response --> examples_synthetic_spectral_efficiency
   providers_load_bgvd_water --> medium_Medium
   providers_load_bgvd_water --> medium_synthetic_medium
   providers_load_bgvd_water --> providers__checked_wavelength_nodes

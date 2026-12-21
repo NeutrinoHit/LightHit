@@ -1,4 +1,4 @@
-r"""Figures of the primary-muon transport: :mod:`lighthit.muon.universal_primary`, :mod:`lighthit.muon.first_charge_only`, :mod:`lighthit.muon.filon_ge2` and :mod:`lighthit.near_field`.
+r"""Figures of the primary-muon transport: :mod:`lighthit.muon.universal_primary`, :mod:`lighthit.muon.first_charge_only`, :mod:`lighthit.muon.cone_line`, :mod:`lighthit.muon.filon_ge2` and :mod:`lighthit.near_field`.
 
 The method is in ``docs/muon-primary-transport.md``.
 
@@ -35,8 +35,10 @@ Method
 ------
 1. Draw impact and lengths accepted by each order-1 representation.
 2. Compare direct stationary charge with the integrated time response.
-3. Draw the error of the Filon phase integral on a known amplitude.
-4. Show the near part of order >=2 on each OM.
+3. Draw where along the track the nodes of the cone line collect the light,
+   and the line against the rays through the glass tables.
+4. Draw the error of the Filon phase integral on a known amplitude.
+5. Show the near part of order >=2 on each OM.
 """
 from __future__ import annotations
 
@@ -49,6 +51,7 @@ from . import new_axes
 if TYPE_CHECKING:
     from matplotlib.axes import Axes
     from matplotlib.figure import Figure
+    from ..muon.cone_line import ConeNodes
     from ..muon.first_charge_only import StationaryCharge
     from ..muon.universal_primary import FirstCoverage, PieceFrame
     from ..near_field import NearFieldGe2
@@ -152,8 +155,82 @@ def stationary_charge(charge: StationaryCharge, timed_pe: np.ndarray, *, ax: Axe
     return figure
 
 
+def cone_nodes(around: ConeNodes, along: ConeNodes, *, ax: Axes | None = None) -> Figure:
+    r"""Show where along the track the nodes of the cone line collect the light (step 3).
+
+    The weight of the nodes in cells of :math:`z`, without extinction. The
+    nodes around the photon resolve the point from which the photons fly
+    straight at the OM, :math:`z_{OM} - z = \rho_\perp\cot\theta_C`; the nodes
+    along the line hold the far track.
+
+    Parameters
+    ----------
+    around, along : ConeNodes
+        The two charts (:func:`lighthit.muon.cone_line.nodes_around_the_photon`,
+        :func:`lighthit.muon.cone_line.nodes_along_the_line`).
+    ax : Axes, optional
+        Target axes; a new figure is made when ``None``.
+
+    Returns
+    -------
+    Figure
+        Weight per unit of :math:`z/\rho_\perp`, stacked over the charts.
+
+    Example
+    -------
+    >>> from lighthit.muon.cone_line import nodes_along_the_line, nodes_around_the_photon
+    >>> len(cone_nodes(nodes_around_the_photon(.72, .9), nodes_along_the_line(.72, .9)).axes)
+    1
+    """
+    figure, ax = new_axes(ax)
+    cells = np.linspace(-6., 4., 101)
+    ax.hist([-around.behind, -along.behind], bins=cells, weights=[around.weight / .1, along.weight / .1], stacked=True,
+            color=[COLORS["atlas"], COLORS["direct"]], label=["Around the photon", "Along the line"])
+    ax.axvline(0., color=COLORS["reference"], ls=":", lw=1)
+    ax.set(xlabel=r"Point of the track from the OM, $(z - z_{OM})/\rho_\perp$", ylabel=r"Weight per unit of $z/\rho_\perp$",
+           title="Where the line collects its light")
+    ax.legend()
+    return figure
+
+
+def cone_against_rays(impacts_m: np.ndarray, line_pe: np.ndarray, rays_pe: np.ndarray, *,
+                      ax: Axes | None = None) -> Figure:
+    r"""Compare the cone line with the rays through the glass tables (step 3).
+
+    Parameters
+    ----------
+    impacts_m : (N,) array
+        Distance :math:`\rho` of every OM from the track, m.
+    line_pe : (N,) array
+        Order 1 of the line (:func:`lighthit.muon.cone_line.cone_line_order1`), pe.
+    rays_pe : (N,) array
+        Order 1 of the same pieces ray by ray
+        (:func:`lighthit.muon.muon_integral.order1_integrals`), pe.
+    ax : Axes, optional
+        Target axes; a new figure is made when ``None``.
+
+    Returns
+    -------
+    Figure
+        Both charges against the impact.
+
+    Example
+    -------
+    >>> cone_against_rays(np.array([2., 4.]), np.array([1., .51]), np.array([1., .5])).axes[0].get_title()
+    'The cone line, largest difference 2.0 %'
+    """
+    figure, ax = new_axes(ax)
+    ax.plot(impacts_m, rays_pe, "-", color=COLORS["reference"], label="Rays through the glass tables")
+    ax.plot(impacts_m, line_pe, "o", color=COLORS["direct"], label="One line, no tables")
+    largest = np.max(np.abs(np.asarray(line_pe) / np.asarray(rays_pe) - 1.))
+    ax.set(xlabel=r"Impact $\rho$ (m)", ylabel="Order 1 (pe)", yscale="log",
+           title=f"The cone line, largest difference {100. * largest:.1f} %")
+    ax.legend()
+    return figure
+
+
 def panel_error(node_counts: np.ndarray, errors: np.ndarray, *, ax: Axes | None = None) -> Figure:
-    r"""Show the largest absolute complex error for each number of Gauss nodes on a Filon panel (step 3).
+    r"""Show the largest absolute complex error for each number of Gauss nodes on a Filon panel (step 4).
 
     On a dimensionless panel :math:`[-1, 1]` the Filon integral is
 
@@ -197,7 +274,7 @@ def panel_error(node_counts: np.ndarray, errors: np.ndarray, *, ax: Axes | None 
 
 
 def near_charge(near: NearFieldGe2, impacts_m: np.ndarray, *, ax: Axes | None = None) -> Figure:
-    r"""Draw the clamped order >=2 charge against impact (step 4).
+    r"""Draw the clamped order >=2 charge against impact (step 5).
 
     Light that starts closer to the OM than the smallest distance
     :math:`r_\text{min}` of the RTE table cannot be read from the table. Its

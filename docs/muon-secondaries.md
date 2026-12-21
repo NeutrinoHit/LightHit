@@ -12,12 +12,12 @@ computes order 1 and orders >= 2 packet by packet. Four modules do it:
 | packets | `muon/muon_packets.py` | the steps grouped by ancestry, every step exactly once |
 | order 1 | `muon/secondary_first.py` | order 1 of every packet by the grouped order-1 algorithm, summed |
 | order 1 with omission | `muon/secondary_skip.py` | the same parts, weak packets left out under a certificate |
-| order 1 of the halo | `muon/halo_line.py` | order 1 of the electromagnetic families below 1 GeV, as one luminous line along the muon |
+| order 1 of the halo | `muon/halo_line.py`, `muon/line_light.py` | order 1 of the electromagnetic families below 1 GeV, as one luminous line along the muon |
 | source of orders >= 2 | `muon/joint_source.py` | the steps of a packet in sparse cells with the exact moments of their Cherenkov cones |
 
 The formulas of every step are in the module docstrings (Why, Notation,
 Method). Tests: `tests/test_muon_packets.py`, `tests/test_secondary_first.py`,
-`tests/test_muon_axial_first.py`, `tests/test_packet_skip.py`, `tests/test_halo_line.py`,
+`tests/test_muon_axial_first.py`, `tests/test_packet_skip.py`, `tests/test_halo_line.py`, `tests/test_line_light.py`,
 `tests/test_joint_source.py`, `tests/test_figures_muon_secondaries.py`.
 
 ```mermaid
@@ -121,9 +121,11 @@ former per-node packet sum `order1_packets`). The grouping itself converges
 
 ## The halo as a line
 
-Delta electrons follow `dN/dT ~ 1/T^2` and a range close to `T`, so every
-decade of energy shines about equally. A muon of 100 GeV makes some 17
-electrons per metre between 1 and 20 MeV. Around the track they are an almost
+Delta electrons follow `dN/dT ~ 1/T^2`, and the path and the light of an
+electron grow about in proportion to `T`, so every decade of energy shines
+about equally. A muon of 100 GeV knocks out some 8 electrons of 1-20 MeV per
+metre; with the electrons that these and their photons set free there are some
+17. Around the track they are an almost
 uniform glow with one angular distribution, and computing order 1 of each of
 them repeats one answer thousands of times. `muon/halo_line.py` takes the
 electromagnetic families below `first_halo_GeV` together:
@@ -133,17 +135,33 @@ electromagnetic families below `first_halo_GeV` together:
 2. `compile_halo_line`: the steps of this event give the photons of every
    band, the share of the light `Lambda(z)` along the muon and the angular
    distribution `W(cos theta)` to it, averaged over the azimuth;
-3. `line_order1`: for a uniform line the two factors `1/r^2` of single
-   scattering cancel against the volume element. Order 1 becomes a smooth
+3. `line_order1`: the factors `1/s^2` and `1/rho^2` of the paths before and
+   after the scattering cancel against the volume element. Order 1 becomes a smooth
    integral over the line, the scattering angle, the place of the scattering
    and one azimuth, with no tables. The formula is in the docstring.
 
 Order 0 of the halo is exact for every step, and orders >= 2 keep the joint
 sources of the packets.
 
-What is lost is the azimuth of every electron: an electron that flies towards
-an OM gives it more scattered light than the line does, and the opposite one
-less. Against the same events with every step in order 1 (Baikal-GVD cluster,
+Two properties of the single electrons are lost: their azimuth, and the change
+of `W` along the track, since one `W` serves the whole muon. The notebook
+separates them on rings of 12 OMs around its 200 GeV muon, 10 m below the
+centre of the water. Order 1 of the halo, every step against the line:
+
+| Radius of the ring, m | 5 | 12 | 25 | 40 |
+|---|---:|---:|---:|---:|
+| Spread of the steps over a ring, % | 8.0 | 5.0 | 4.8 | 8.2 |
+| Line over the mean of the ring - 1, % | +15.0 | +5.1 | -11.7 | +4.4 |
+| The same in cells of 2 m with their own `W`, % | 0.0 | -1.0 | -1.1 | +0.2 |
+
+![](figures/muon_secondaries/06-halo-against-steps.png)
+
+In cells the line returns to the mean, so the integral is right and the rest is
+the fluctuation of one event. The route keeps one `W`: the azimuth alone
+leaves an error of the same size. In the response of an OM the error is
+diluted by order 0, which is exact, and by the light of the muon itself.
+
+Against the same events with every step in order 1 (Baikal-GVD cluster,
 14 cores, `first_halo_GeV` = 0 and 1):
 
 | Muon | Wall, s | CPU, s | Total charge | Charge of an OM, median / largest error | Largest error over `sqrt(Q)` | 2 ln L |
@@ -153,6 +171,9 @@ less. Against the same events with every step in order 1 (Baikal-GVD cluster,
 | 100 GeV, 20 m from a string | 29 -> 15 | 147 -> 44 | +0.1 % | 1.1 % / 3.4 % | 0.01 | 0.011 |
 | 100 GeV, inclined | 24 -> 19 | 100 -> 43 | -1.1 % | 0.5 % / 2.0 % | 0.05 | 0.009 |
 
+Compare times within a row: the runs of this table and of the cone table in
+`muon-primary-transport.md` are separate series. `Q` is
+the charge of the OM in pe, `sqrt(Q)` its Poisson fluctuation.
 The errors of an OM are over the OMs above 0.1 pe (third row: above 0.01 pe).
 The OMs above the threshold are the same in both answers.
 
@@ -232,7 +253,7 @@ of additions are independent of the thread count.
 `notebooks/muon_secondaries.ipynb` runs the steps on a Geant4 muon of 200 GeV
 (`lighthit-g4`) in the synthetic water of `direct_ring.example_kernel`, with
 order-1 tables of the glass built in the notebook (16 OMs from 5 to 40 m;
-about 15 s), and draws them with `lighthit.figures.muon_secondaries`. Its
+about 45 s), and draws them with `lighthit.figures.muon_secondaries`. Its
 figures (`scripts/figures.py muon_secondaries`):
 
 | Step | Figure |
@@ -241,8 +262,10 @@ figures (`scripts/figures.py muon_secondaries`):
 | time after the front | ![](figures/muon_secondaries/02-packet-delays.png) |
 | order 1 per packet | ![](figures/muon_secondaries/03-order1-per-packet.png) |
 | one call against the sum of the packets | ![](figures/muon_secondaries/04-order1-sum-over-packets.png) |
-| joint source cells | ![](figures/muon_secondaries/05-joint-source-cells.png) |
-| cone moments of the cells | ![](figures/muon_secondaries/06-joint-source-moments.png) |
+| the halo as a line | ![](figures/muon_secondaries/05-halo-light.png) |
+| the line against every step | ![](figures/muon_secondaries/06-halo-against-steps.png) |
+| joint source cells | ![](figures/muon_secondaries/07-joint-source-cells.png) |
+| cone moments of the cells | ![](figures/muon_secondaries/08-joint-source-moments.png) |
 
 In the notebook one call on the 41 secondary packets and the sum of one call
 per packet agree within 2.4e-15 relative on every OM; the 4698 chord nodes

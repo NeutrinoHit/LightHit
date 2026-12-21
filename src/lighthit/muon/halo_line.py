@@ -2,15 +2,16 @@ r"""Order 1 of the delta-electron halo of a muon as a luminous line.
 
 Why
 ---
-A muon of 100 GeV knocks out some 17 electrons of 1-20 MeV per metre. Each is
+A muon of 100 GeV knocks out some 8 electrons of 1-20 MeV per metre; with the
+electrons that these and their photons set free there are some 17. Each is
 weak, and together they surround the track with an almost uniform glow. The
 light they scatter once into an optical module (OM) is a few per cent of its
 charge, while the grouped order 1 of every step
-(:mod:`lighthit.muon.secondary_first`) is the longest part of the muon route.
+(:mod:`lighthit.muon.secondary_first`) would be the longest part of the route.
 Seen from an OM the halo is a line: light leaves every point of the track
-with one angular distribution, uniform in azimuth around the muon. For such a
-source the two factors :math:`1/r^2` of single scattering cancel against the
-volume element, and order 1 is a smooth integral that needs no tables.
+with one angular distribution, uniform in azimuth around the muon. The inverse
+squares of the paths before and after the scattering cancel against the volume
+element, and order 1 of the line is a smooth integral that needs no tables.
 
 Notation
 --------
@@ -20,8 +21,9 @@ symbol                         name in the code                               un
 :math:`z`                      coordinate along the axis of the muon          m
 :math:`\Lambda(z)`             ``HaloLine.light``, share of the halo light    1
                                emitted before :math:`z`
-:math:`N_b`                    ``photons``, detected-spectrum photons of      1
-                               the halo in band :math:`b`
+:math:`N_b`                    ``photons``, photons of the halo in band       1
+                               :math:`b` times the spectral efficiency of
+                               the OM
 :math:`W(\mu)`                 ``angular``, density of the photons in         1
                                :math:`\mu = \cos\theta` to the muon,
                                :math:`\int W\,d\mu = 1`
@@ -36,7 +38,7 @@ symbol                         name in the code                               un
                                source - OM
 :math:`\mu_{s,b},\ \mu_{t,b}`  ``mus``, ``mut``, scattering and extinction    1/m
 :math:`v_b`                    ``speed``, group speed                         m/ns
-:math:`A,\ a(c)`               ``areas_m2``, ``polynomial``: area and         m\ :sup:`2`, 1
+:math:`A,\ a(c)`               ``area_m2``, ``acceptance``: area and          m\ :sup:`2`, 1
                                angular acceptance of the OM
 :math:`\rho`                   distance from the scattering point to the OM   m
 :math:`R`                      radius of the glass                            m
@@ -57,10 +59,11 @@ Method
    .. math::
        \mu = \cos\psi\cos\theta_C + \sin\psi\sin\theta_C\cos\phi,
 
-   :math:`\phi` uniform. Positions and clock are those of the muon at
-   :math:`z`.
+   :math:`\phi` uniform. :math:`\theta_C` is taken at the phase index
+   averaged over the detected light of the halo. Positions and clock are those
+   of the muon at :math:`z`.
 3. **Order 1** (:func:`line_order1`). In the triangle source - scattering
-   point - OM the photon travels
+   point - OM (:mod:`lighthit.muon.line_light`) the photon travels
    :math:`s + \rho = r\cos\delta/\cos(\chi/2)`. The volume element
    :math:`\rho^2 d\rho\,d\Omega` and the two inverse squares leave
 
@@ -71,21 +74,12 @@ Method
        e^{-\mu_{t,b} L}\, \kappa(\rho)
        \left\langle W(\mu)\, a(c)\right\rangle_\varphi ,
 
-   read at the time :math:`t = t(z) + L/v_b`, with the glass of finite size in
-
-   .. math::
-       L = \frac{r\cos\delta}{\cos(\chi/2)} - \frac{2}{3}R , \qquad
-       \kappa = \frac{2}{1 + \sqrt{1 - R^2/\rho^2}} , \qquad
-       \rho = \frac{r\sin\gamma}{\sin\chi} > R .
-
-   Parallel light meets the glass at the mean depth
-   :math:`R\,\langle\cos\rangle = R\int_0^1 2c^2 dc = 2R/3` before its
-   centre; :math:`\kappa` is the solid angle
-   :math:`2\pi(1 - \sqrt{1 - R^2/\rho^2})` of the glass over
-   :math:`\pi R^2/\rho^2`.
-4. **Quadrature.** :math:`p(\cos\chi)\sin\chi\,d\chi = du/2\pi` with
+   read at the time :math:`t = t(z) + L/v_b`. The path in the water
+   :math:`L = s + \rho - 2R/3` and the solid angle :math:`\kappa` hold the
+   finite glass.
+4. **Quadrature** (:func:`halo_nodes`). :math:`p(\cos\chi)\sin\chi\,d\chi = du/2\pi` with
    :math:`u` the cumulative phase function
-   (:func:`phase_function_angles`) removes the forward peak; Gauss-Legendre
+   (:func:`~lighthit.muon.line_light.phase_function_angles`) removes the forward peak; Gauss-Legendre
    nodes in :math:`u` and :math:`2\delta/\chi`, equal steps in
    :math:`\varphi`. Along the line the cells are uniform in
    :math:`\eta = \operatorname{arsinh}((z - z_{OM})/\rho_\perp)`, where
@@ -94,10 +88,11 @@ Method
 
 Approximations
 --------------
-The halo is uniform in azimuth. The direction of every electron is lost, and
-with it the differences between the two sides of one track; they average to
-zero over events. Photons that would scatter inside the glass
-(:math:`\rho < R`) or meet it on the way to the scattering point are left out.
+Two properties of the single electrons are lost: their azimuth around the
+muon, and the change of :math:`W(\mu)` from one part of the track to another,
+since one :math:`W` serves the whole track. Both are fluctuations of one event.
+The steps are also moved to the track and to the clock of the muon, and one
+phase index gives the cone of a step in all bands.
 The measured error is in ``docs/muon-secondaries.md``, "The halo as a line".
 """
 from __future__ import annotations
@@ -105,37 +100,54 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, NamedTuple
 
 import numpy as np
-from numba import njit, prange
 
-from .muon_packets import muon_axis
+from ._halo_line_numba import HaloBands, HaloNodes, halo_order1, ring_histogram
+from .line_light import LineOptics, LineOrder1, phase_function_angles
+from .muon_packets import MuonAxis, muon_axis
 
 if TYPE_CHECKING:
     from ..sources import SpectralLightElements
     from .muon_packets import SourcePacket
+    from .secondary_first import SecondaryReceivers
 
-__all__ = ["HaloLine", "LineOrder1", "halo_steps", "compile_halo_line", "phase_function_angles", "line_order1"]
+__all__ = ["HaloLine", "StepLight", "LightAlongAxis", "TrackAlongAxis", "halo_steps", "compile_halo_line",
+           "step_light", "ring_distribution", "light_along_axis", "track_along_axis", "halo_nodes", "line_order1"]
+
+# Nodes of the angular distribution (step 2). Four times more of both change the
+# light at an OM 0.5-30 m from a 100 GeV muon by at most 0.2 %.
 
 #: Nodes of the angular distribution between :math:`\mu = -1` and 1.
 ANGULAR_NODES = 201
 
-#: Azimuths of the Cherenkov ring of a step in :func:`compile_halo_line`.
+#: Azimuths of the Cherenkov ring of a step in :func:`ring_distribution`.
 RING_NODES = 24
 
 #: Length over which the share of the light rises to that of the first step,
 #: m: far above the round-off of a coordinate and far below any distance here.
 FIRST_STEP_M = 1e-6
 
-#: Cell of the line in :math:`\eta`; the nodes of a cell at the distance
-#: :math:`r` are :math:`0.05\,r` apart.
-LINE_STEP = .05
+# Nodes of the four integrals (step 4). Against a grid 3 to 4 times finer in
+# every integral, on the halos of muons of 100 GeV and 1 TeV, the light of the
+# line at an OM changes by 0.4 % (median) and at most 1.6 %, its 5 ns bins by
+# 5 % in L1. Half of the nodes and twice the cell give 1.5 %, 5 % and 13 %.
 
-#: Nodes in the cumulative phase function, in :math:`2\delta/\chi` and in
-#: :math:`\varphi`. Against a grid 3 to 4 times finer in every integral, on the
-#: halos of muons of 100 GeV and 1 TeV, the light of the line at an OM changes
-#: by 0.4 % (median) and at most 1.6 %, its 5 ns bins by 5 % in L1. Half of
-#: these nodes and twice the line step give 1.5 %, 5 % and 13 %.
-PHASE_NODES, PATH_NODES, AZIMUTH_NODES = 40, 16, 16
+#: Cell of the line in :math:`\eta`; at the distance :math:`r` it is
+#: :math:`0.05\,r` long.
+CELL_ETA = .05
 
+#: Nodes in the cumulative phase function :math:`u`.
+PHASE_NODES = 40
+
+#: Nodes in :math:`2\delta/\chi`.
+PATH_NODES = 16
+
+#: Azimuths :math:`\varphi` of the triangle.
+AZIMUTH_NODES = 16
+
+
+# ---------------------------------------------------------------------------
+# The line and the intermediate results of step 2
+# ---------------------------------------------------------------------------
 
 class HaloLine(NamedTuple):
     """The halo of one muon as a luminous line (step 2).
@@ -169,22 +181,43 @@ class HaloLine(NamedTuple):
     angular: np.ndarray
 
 
-class LineOrder1(NamedTuple):
-    """Order 1 of the line: charge (J,) and time bins (J, E - 1), pe."""
+class StepLight(NamedTuple):
+    """Photons of the halo times the spectral efficiency of the OM."""
 
-    charge_pe: np.ndarray
-    bins_pe: np.ndarray
+    of_step: np.ndarray    #: photons of every step, all bands, (K,)
+    of_band: np.ndarray    #: photons of every band, all steps, (B,)
 
+
+class LightAlongAxis(NamedTuple):
+    """Share :math:`\\Lambda(z)` of the halo light emitted before :math:`z`."""
+
+    z_m: np.ndarray      #: increasing coordinates, (L,), m
+    share: np.ndarray    #: from 0 to 1, (L,)
+
+
+class TrackAlongAxis(NamedTuple):
+    """Position and clock of the muon."""
+
+    z_m: np.ndarray         #: increasing coordinates of the ends of its steps, (K,), m
+    points_m: np.ndarray    #: the ends, (K, 3), m
+    times_ns: np.ndarray    #: times there, (K,), ns
+
+
+# ---------------------------------------------------------------------------
+# From the steps to the line (steps 1 and 2)
+# ---------------------------------------------------------------------------
 
 def halo_steps(packets: list[SourcePacket], energy_GeV: float) -> np.ndarray:
-    """Steps of the electromagnetic families below ``energy_GeV`` (step 1).
+    """Steps of the soft packets and of the showers below ``energy_GeV`` (step 1).
 
     Parameters
     ----------
     packets : list of SourcePacket
         Partition of the event (:func:`lighthit.muon.muon_packets.partition_muon`).
     energy_GeV : float
-        Total energy of a root, GeV. 0 selects nothing.
+        Showers with a root below this total energy join, GeV. The soft packets
+        (roots below ``PacketConfig.shower_energy_GeV``) join for any positive
+        value; 0 selects nothing.
 
     Returns
     -------
@@ -202,9 +235,14 @@ def halo_steps(packets: list[SourcePacket], energy_GeV: float) -> np.ndarray:
     """
     if energy_GeV <= 0:
         return np.empty(0, np.int64)
-    chosen = [packet.indices for packet in packets if packet.kind == "soft"
-              or (packet.kind == "shower" and packet.root_energy_GeV < energy_GeV)]
-    return np.sort(np.concatenate(chosen)) if chosen else np.empty(0, np.int64)
+    chosen = []
+    for packet in packets:
+        small_shower = packet.kind == "shower" and packet.root_energy_GeV < energy_GeV
+        if packet.kind == "soft" or small_shower:
+            chosen.append(packet.indices)
+    if not chosen:
+        return np.empty(0, np.int64)
+    return np.sort(np.concatenate(chosen))
 
 
 def compile_halo_line(elements: SpectralLightElements, indices: np.ndarray, *, primary_uid: int,
@@ -216,7 +254,7 @@ def compile_halo_line(elements: SpectralLightElements, indices: np.ndarray, *, p
     elements : lighthit.sources.SpectralLightElements
         All steps of the event.
     indices : (K,) int array
-        The steps of the halo.
+        Increasing indices of the steps of the halo (:func:`halo_steps`).
     primary_uid : int
         ``uid`` of the muon's steps.
     tables : dict
@@ -238,137 +276,76 @@ def compile_halo_line(elements: SpectralLightElements, indices: np.ndarray, *, p
     >>> line.axis.tolist(), line.light.tolist()[-1], round(float(np.trapezoid(line.angular, dx=.01)), 12)
     ([0.0, 0.0, 1.0], 1.0, 1.0)
     """
+    in_halo = np.zeros(len(elements), bool)
+    in_halo[indices] = True
+    halo = elements.subset(in_halo)
     muon = muon_axis(elements, primary_uid)
-    beta, c0, c2 = elements.beta[indices], elements.coefficient0[indices], elements.coefficient2[indices]
 
-    # 1. photons of every step in every band; the light of a step sums the bands
-    light, photons = np.zeros(len(indices)), np.zeros(len(tables["phase_index"]))
-    for b, n in enumerate(tables["phase_index"]):
-        band = np.where(beta * n > 1., np.maximum(tables["s0w"][b] * c0 + tables["s2w"][b] * c2, 0.), 0.)
-        light += band
-        photons[b] = band.sum()
-    if not photons.sum() > 0:
+    # 2. the photons N_b
+    photons = step_light(halo, tables)
+    if not photons.of_band.sum() > 0:
         return None
 
-    # 2. angular distribution around the muon, rings at the mean phase index
-    n_mean = float(np.average(tables["phase_index"], weights=photons))
-    angular = ring_distribution(cosine=elements.direction[indices] @ muon.axis,
-                                ring_cosine=np.minimum(1. / (beta * n_mean), 1.), light=light)
+    # 2. the angular distribution W(mu), with the cones at the mean phase index
+    mean_index = float(np.average(tables["phase_index"], weights=photons.of_band))
+    angular = ring_distribution(cos_psi=halo.direction @ muon.axis,
+                                cos_cone=np.minimum(1. / (halo.beta * mean_index), 1.), light=photons.of_step)
 
-    # 3. share of the light along the axis; a step shines from its middle
-    light_z = muon.z_m(elements.midpoints_m[indices])
-    order = np.argsort(light_z, kind="stable")
-    light_z, cumulative = light_z[order], np.cumsum(light[order])
-
-    # 4. the muon itself: both ends of every step, at increasing z
-    track = elements.subset(muon.primary)
-    points = np.vstack((track.start_m, track.start_m + track.length_m[:, None] * track.direction))
-    z, times = muon.z_m(points), np.r_[track.start_ns, track.end_ns]
-    order = np.argsort(z, kind="stable")
-    order = order[np.r_[True, np.diff(z[order]) > 0]]
-    return HaloLine(
-        axis=muon.axis, z_m=z[order], points_m=points[order], times_ns=times[order],
-        light_z_m=np.r_[light_z[0] - FIRST_STEP_M, light_z], light=np.r_[0., cumulative / cumulative[-1]],
-        photons=photons, angular=angular)
+    # 2. the light Lambda(z) along the axis and the clock of the muon
+    light = light_along_axis(muon.z_m(halo.midpoints_m), photons.of_step)
+    track = track_along_axis(elements.subset(muon.primary), muon)
+    return HaloLine(axis=muon.axis, z_m=track.z_m, points_m=track.points_m, times_ns=track.times_ns,
+                    light_z_m=light.z_m, light=light.share, photons=photons.of_band, angular=angular)
 
 
-def phase_function_angles(u: np.ndarray, g: float) -> np.ndarray:
-    r"""Scattering angles at the cumulative Henyey-Greenstein probabilities ``u``.
+def step_light(halo: SpectralLightElements, tables: dict) -> StepLight:
+    r"""Photons of every step and of every band (step 2).
 
     .. math::
-        \cos\chi = \frac{1}{2g}\left[1 + g^2 -
-                   \left(\frac{1 - g^2}{1 - g + 2gu}\right)^2\right],
+        N_{i,b} = \max(s_{0,b}\, c_{0,i} + s_{2,b}\, c_{2,i},\ 0)
+        \quad\text{for}\quad \beta_i n_b > 1 ,
 
-    and :math:`\cos\chi = 2u - 1` at :math:`g = 0`.
-
-    Example
-    -------
-    >>> np.degrees(phase_function_angles(np.array([0., .5, 1.]), 0.)).round(6).tolist()
-    [180.0, 90.0, 0.0]
-    >>> cosine = np.cos(phase_function_angles((np.arange(10000) + .5) / 10000, .9))
-    >>> round(float(cosine.mean()), 4)
-    0.9
-    """
-    if abs(g) < 1e-6:
-        cosine = 2. * u - 1. + 1.5 * g * (1. - (2. * u - 1.)**2)
-    else:
-        cosine = (1. + g * g - ((1. - g * g) / (1. - g + 2. * g * u))**2) / (2. * g)
-    return np.arccos(np.clip(cosine, -1., 1.))
-
-
-def line_order1(line: HaloLine, *, receivers, tables: dict, polynomial: np.ndarray, edges_ns: np.ndarray,
-                g: float, glass_radius_m: float, radius_m: float, refine: int = 1) -> LineOrder1:
-    r"""Order 1 of the line at the OMs (steps 3 and 4).
+    with the weights :math:`s_{0,b}, s_{2,b}` of the band (``s0w``, ``s2w`` of
+    :func:`lighthit.prompt.spectral_tables`).
 
     Parameters
     ----------
-    line : HaloLine
-    receivers : lighthit.muon.secondary_first.SecondaryReceivers
-        Positions, looks, areas and clock origins of the OMs.
+    halo : lighthit.sources.SpectralLightElements
+        The K steps of the halo with the light coefficients :math:`c_0, c_2`.
     tables : dict
         Optics of the bands (:func:`lighthit.prompt.spectral_tables`).
-    polynomial : array
-        Acceptance :math:`a(c)`, coefficients of :math:`1, c, c^2, \dots`.
-    edges_ns : (E,) array
-        Uniform edges of the time bins from the clock origins, ns.
-    g : float
-        Asymmetry of the phase function.
-    glass_radius_m : float
-        :math:`R`, m.
-    radius_m : float
-        Points of the line farther from the OM along the axis are left out, m.
-    refine : int
-        Divides the steps of all four integrals (convergence check).
 
     Returns
     -------
-    LineOrder1
+    StepLight
 
     Example
     -------
-    A line of 20 m; the OM 5 m aside sees more than the OM at 30 m:
-
     >>> from lighthit.direct_ring import example_kernel
-    >>> from lighthit.muon.secondary_first import secondary_receivers
+    >>> from lighthit.muon.muon_packets import example_muon_event
     >>> from lighthit.prompt import spectral_tables
-    >>> kernel = example_kernel([[5., 0., 10.], [30., 0., 10.]])
-    >>> tables = spectral_tables(kernel)
-    >>> z = np.array([0., 20.])
-    >>> line = HaloLine(axis=np.array([0., 0., 1.]), z_m=z, points_m=np.array([[0., 0., 0.], [0., 0., 20.]]),
-    ...                 times_ns=z / .299792458, light_z_m=z, light=np.array([0., 1.]),
-    ...                 photons=np.ones(len(tables["mus"])), angular=np.full(ANGULAR_NODES, .5))
-    >>> q, bins = line_order1(line, receivers=secondary_receivers(kernel, np.arange(2), np.zeros(2)), tables=tables,
-    ...                       polynomial=np.ones(1), edges_ns=np.arange(0., 2001., 5.), g=.9,
-    ...                       glass_radius_m=.2, radius_m=400.)
-    >>> bool(q[0] > q[1] > 0), bool(np.allclose(bins.sum(axis=1), q))
-    (True, True)
+    >>> event, _ = example_muon_event()
+    >>> photons = step_light(event, spectral_tables(example_kernel([[3., 0., 0.]])))
+    >>> photons.of_step.shape, photons.of_band.shape, bool(np.isclose(photons.of_step.sum(), photons.of_band.sum()))
+    ((11,), (32,), True)
     """
-    u, u_weight = np.polynomial.legendre.leggauss(PHASE_NODES * refine)
-    x, x_weight = np.polynomial.legendre.leggauss(PATH_NODES * refine)
-    chi = phase_function_angles(.5 * (u + 1.), g)
-    azimuth = 2. * np.pi * (np.arange(AZIMUTH_NODES * refine) + .5) / (AZIMUTH_NODES * refine)
-    # du/(2 pi) (chi/2)/sin(chi) dx, and the mean over the azimuth
-    weight = np.outer(.5 * u_weight / (2. * np.pi) * .5 * chi / np.sin(chi), x_weight) / len(azimuth)
-    charge, bins = _line_order1(
-        *(np.ascontiguousarray(a, float) for a in (receivers.positions_m, receivers.looks, receivers.origins_ns,
-                                                   receivers.areas_m2, polynomial)),
-        line.axis, line.z_m, line.points_m, line.times_ns, line.light_z_m, line.light, line.photons * tables["mus"],
-        line.angular, np.ascontiguousarray(tables["mut"], float), np.ascontiguousarray(tables["speed"], float),
-        chi, x, weight, np.cos(azimuth), np.sin(azimuth), LINE_STEP / refine, float(edges_ns[0]),
-        float(edges_ns[1] - edges_ns[0]), len(edges_ns) - 1, float(glass_radius_m), float(radius_m))
-    return LineOrder1(charge, bins)
+    of_step = np.zeros(len(halo))
+    of_band = np.zeros(len(tables["phase_index"]))
+    for b, phase_index in enumerate(tables["phase_index"]):
+        radiates = halo.beta * phase_index > 1.
+        photons = tables["s0w"][b] * halo.coefficient0 + tables["s2w"][b] * halo.coefficient2
+        photons = np.where(radiates, np.maximum(photons, 0.), 0.)
+        of_step += photons
+        of_band[b] = photons.sum()
+    return StepLight(of_step, of_band)
 
 
-# ---------------------------------------------------------------------------
-# Compiled loops
-# ---------------------------------------------------------------------------
-
-def ring_distribution(*, cosine: np.ndarray, ring_cosine: np.ndarray, light: np.ndarray) -> np.ndarray:
-    r"""Density in :math:`\mu` of the rings of all steps, uniform around the muon.
+def ring_distribution(*, cos_psi: np.ndarray, cos_cone: np.ndarray, light: np.ndarray) -> np.ndarray:
+    r"""Density in :math:`\mu` of the rings of all steps, uniform around the muon (step 2).
 
     Parameters
     ----------
-    cosine, ring_cosine : (K,) arrays
+    cos_psi, cos_cone : (K,) arrays
         :math:`\cos\psi` of the step to the muon and :math:`\cos\theta_C`.
     light : (K,) array
         Photons of the steps.
@@ -382,128 +359,165 @@ def ring_distribution(*, cosine: np.ndarray, ring_cosine: np.ndarray, light: np.
     -------
     A step along the muon shines at its Cherenkov angle:
 
-    >>> w = ring_distribution(cosine=np.ones(1), ring_cosine=np.array([.75]), light=np.ones(1))
+    >>> w = ring_distribution(cos_psi=np.ones(1), cos_cone=np.array([.75]), light=np.ones(1))
     >>> round(-1. + 2. * int(np.argmax(w)) / (ANGULAR_NODES - 1), 6)
     0.75
     """
-    ring = np.cos(np.pi * (np.arange(RING_NODES) + .5) / RING_NODES)
-    density = _ring_histogram(np.ascontiguousarray(np.clip(cosine, -1., 1.)), np.ascontiguousarray(ring_cosine),
-                              np.ascontiguousarray(light), ring, ANGULAR_NODES)
-    density[[0, -1]] *= 2.                      # the end nodes stand for half a cell
+    phi = np.pi * (np.arange(RING_NODES) + .5) / RING_NODES
+    density = ring_histogram(cos_psi=np.ascontiguousarray(np.clip(cos_psi, -1., 1.)),
+                             cos_cone=np.ascontiguousarray(cos_cone), light=np.ascontiguousarray(light),
+                             cos_phi=np.cos(phi), nodes=ANGULAR_NODES)
+    # the end nodes stand for half a cell
+    density[[0, -1]] *= 2.
     return density / np.trapezoid(density, dx=2. / (ANGULAR_NODES - 1))
 
 
-@njit(cache=True, nogil=True)
-def _ring_histogram(cosine, ring_cosine, light, ring, nodes):
-    """Light of the ring nodes shared linearly between the two neighbouring nodes of mu."""
-    out = np.zeros(nodes)
-    for i in range(len(cosine)):
-        along = cosine[i] * ring_cosine[i]
-        across = np.sqrt((1. - cosine[i]**2) * (1. - ring_cosine[i]**2))
-        for k in range(len(ring)):
-            x = min(max(.5 * (along + across * ring[k] + 1.), 0.), 1.) * (nodes - 1)
-            cell = min(int(x), nodes - 2)
-            out[cell] += light[i] * (cell + 1 - x)
-            out[cell + 1] += light[i] * (x - cell)
-    return out
+def light_along_axis(z_m: np.ndarray, light: np.ndarray) -> LightAlongAxis:
+    """Share of the light emitted before every step, each step shining from its middle (step 2).
+
+    Parameters
+    ----------
+    z_m : (K,) array
+        Coordinates of the midpoints of the steps along the axis, m.
+    light : (K,) array
+        Photons of the steps.
+
+    Returns
+    -------
+    LightAlongAxis
+
+    Example
+    -------
+    >>> light_along_axis(np.array([3., 1.]), np.array([1., 3.])).share.tolist()
+    [0.0, 0.75, 1.0]
+    """
+    order = np.argsort(z_m, kind="stable")
+    z_m = z_m[order]
+    emitted = np.cumsum(light[order])
+    return LightAlongAxis(z_m=np.r_[z_m[0] - FIRST_STEP_M, z_m], share=np.r_[0., emitted / emitted[-1]])
 
 
-@njit(cache=True, nogil=True, inline="always")
-def _perpendicular(ex, ey, ez):
-    """Two unit vectors that complete ``e`` to a right-handed frame."""
-    if abs(ez) < .9:
-        ax, ay, az = ey, -ex, 0.
-    else:
-        ax, ay, az = 0., ez, -ey
-    norm = np.sqrt(ax * ax + ay * ay + az * az)
-    ax, ay, az = ax / norm, ay / norm, az / norm
-    return ax, ay, az, ey * az - ez * ay, ez * ax - ex * az, ex * ay - ey * ax
+def track_along_axis(track: SpectralLightElements, muon: MuonAxis) -> TrackAlongAxis:
+    """Both ends of every step of the muon in the order of the axis (step 2).
+
+    Parameters
+    ----------
+    track : lighthit.sources.SpectralLightElements
+        Steps of the muon.
+    muon : lighthit.muon.muon_packets.MuonAxis
+        Its axis.
+
+    Returns
+    -------
+    TrackAlongAxis
+
+    Example
+    -------
+    >>> from lighthit.muon.muon_packets import example_muon_event
+    >>> event, _ = example_muon_event()
+    >>> muon = muon_axis(event, 1)
+    >>> bool(np.all(np.diff(track_along_axis(event.subset(muon.primary), muon).z_m) > 0))
+    True
+    """
+    ends_m = track.start_m + track.length_m[:, None] * track.direction
+    points_m = np.vstack((track.start_m, ends_m))
+    times_ns = np.r_[track.start_ns, track.end_ns]
+    z_m = muon.z_m(points_m)
+
+    # increasing z; the end of a step and the start of the next are one point
+    order = np.argsort(z_m, kind="stable")
+    different = np.r_[True, np.diff(z_m[order]) > 0]
+    order = order[different]
+    return TrackAlongAxis(z_m=z_m[order], points_m=points_m[order], times_ns=times_ns[order])
 
 
-@njit(cache=True, nogil=True, inline="always")
-def _ring_mean(cos_gamma, sin_gamma, cos_alpha, sin_alpha, axis_frame, look_frame, cos_phi, sin_phi, angular,
-               polynomial):
-    r"""Sum over :math:`\varphi` of :math:`W(\mu)\,a(c)` in the frame of the line source - OM."""
-    total, last = 0., len(angular) - 1
-    for f in range(len(cos_phi)):
-        mu = cos_gamma * axis_frame[0] + sin_gamma * (cos_phi[f] * axis_frame[1] + sin_phi[f] * axis_frame[2])
-        x = min(max(.5 * (mu + 1.), 0.), 1.) * last
-        cell = min(int(x), last - 1)
-        density = angular[cell] + (x - cell) * (angular[cell + 1] - angular[cell])
-        c = cos_alpha * look_frame[0] - sin_alpha * (cos_phi[f] * look_frame[1] + sin_phi[f] * look_frame[2])
-        acceptance = 0.
-        for k in range(len(polynomial) - 1, -1, -1):
-            acceptance = acceptance * c + polynomial[k]
-        total += density * acceptance
-    return total
+# ---------------------------------------------------------------------------
+# From the line to the OMs (steps 3 and 4)
+# ---------------------------------------------------------------------------
+
+def line_order1(line: HaloLine, receivers: SecondaryReceivers, optics: LineOptics, *, reach_m: float,
+                refine: int = 1) -> LineOrder1:
+    r"""Order 1 of the line at the OMs (steps 3 and 4).
+
+    Parameters
+    ----------
+    line : HaloLine
+        The halo.
+    receivers : lighthit.muon.secondary_first.SecondaryReceivers
+        The J OMs.
+    optics : lighthit.muon.line_light.LineOptics
+        Water, spectrum, acceptance and time bins.
+    reach_m : float
+        Points of the line farther from the OM along the axis are left out, m.
+    refine : int
+        Divides the steps of all four integrals (convergence check).
+
+    Returns
+    -------
+    lighthit.muon.line_light.LineOrder1
+
+    Example
+    -------
+    A line of 20 m; the OM 5 m aside sees more than the OM at 30 m:
+
+    >>> from lighthit.direct_ring import example_kernel
+    >>> from lighthit.muon.secondary_first import secondary_receivers
+    >>> kernel = example_kernel([[5., 0., 10.], [30., 0., 10.]])
+    >>> optics = LineOptics.of(kernel)
+    >>> z = np.array([0., 20.])
+    >>> line = HaloLine(axis=np.array([0., 0., 1.]), z_m=z, points_m=np.array([[0., 0., 0.], [0., 0., 20.]]),
+    ...                 times_ns=z / .299792458, light_z_m=z, light=np.array([0., 1.]),
+    ...                 photons=np.ones(len(optics.tables["mus"])), angular=np.full(ANGULAR_NODES, .5))
+    >>> receivers = secondary_receivers(kernel, np.arange(2), np.zeros(2))
+    >>> light = line_order1(line, receivers, optics, reach_m=400.)
+    >>> bool(light.charge_pe[0] > light.charge_pe[1] > 0), light.bins_pe.shape
+    (True, (2, 99))
+    """
+    # 3. the light and the optics of the bands
+    bands = HaloBands(scattered_per_m=line.photons * optics.tables["mus"],
+                      mut_per_m=np.ascontiguousarray(optics.tables["mut"], float),
+                      speed_m_per_ns=np.ascontiguousarray(optics.tables["speed"], float))
+    # 4. the integrals at every OM
+    return halo_order1(line, receivers=optics.receivers(receivers), bands=bands, clock=optics.clock(receivers),
+                       nodes=halo_nodes(optics.g, refine), reach_m=float(reach_m))
 
 
-@njit(cache=True, nogil=True, parallel=True)
-def _line_order1(positions, looks, origins, areas, polynomial, axis, track_z, track, track_ns, light_z, light,
-                 scattered, angular, extinction, speed, chi, x, weight, cos_phi, sin_phi, step, first_edge, width,
-                 bin_count, glass, reach):
-    """Charge and bins of every OM, one OM per thread."""
-    charge, bins = np.zeros(len(positions)), np.zeros((len(positions), bin_count))
-    for j in prange(len(positions)):
-        om, look = positions[j], looks[j]
+def halo_nodes(g: float, refine: int = 1) -> HaloNodes:
+    r"""Nodes and weights of the four integrals (step 4).
 
-        # distance of the OM from the axis, at its closest point of the track
-        z_first = track_z[0] + (om - track[0]) @ axis
-        near = min(max(z_first, track_z[0]), track_z[-1])
-        across2 = 0.
-        for k in range(3):
-            across2 += (om[k] - np.interp(near, track_z, track[:, k]))**2
-        across = max(np.sqrt(max(across2 - (z_first - near)**2, 0.)), glass)
-        low = np.arcsinh((max(light_z[0], z_first - reach) - z_first) / across)
-        high = np.arcsinh((min(light_z[-1], z_first + reach) - z_first) / across)
-        if high < low:
-            continue
-        cells = max(1, int(np.ceil((high - low) / step)))
+    With :math:`p\sin\chi\,d\chi = du/2\pi` and :math:`d\delta = \tfrac{\chi}{2}dx`
+    the weight of a node is
 
-        light_low = np.interp(z_first + across * np.sinh(low), light_z, light)
-        for cell in range(cells):
-            # the light of the cell, emitted at its middle
-            z_high = z_first + across * np.sinh(low + (high - low) * (cell + 1) / cells)
-            light_high = np.interp(z_high, light_z, light)
-            emitted = light_high - light_low
-            light_low = light_high
-            if emitted <= 0.:
-                continue
-            z = z_first + across * np.sinh(low + (high - low) * (cell + .5) / cells)
-            ex = om[0] - np.interp(z, track_z, track[:, 0])
-            ey = om[1] - np.interp(z, track_z, track[:, 1])
-            ez = om[2] - np.interp(z, track_z, track[:, 2])
-            r = np.sqrt(ex * ex + ey * ey + ez * ez)
-            if r <= glass:
-                continue
-            ex, ey, ez = ex / r, ey / r, ez / r
-            ax, ay, az, bx, by, bz = _perpendicular(ex, ey, ez)
-            axis_frame = (ex * axis[0] + ey * axis[1] + ez * axis[2], ax * axis[0] + ay * axis[1] + az * axis[2],
-                          bx * axis[0] + by * axis[1] + bz * axis[2])
-            look_frame = (ex * look[0] + ey * look[1] + ez * look[2], ax * look[0] + ay * look[1] + az * look[2],
-                          bx * look[0] + by * look[1] + bz * look[2])
-            clock = np.interp(z, track_z, track_ns) - origins[j] - first_edge
+    .. math::
+        \frac{w_u}{2\pi}\,\frac{\chi}{2\sin\chi}\,\frac{w_x}{N_\varphi} .
 
-            for i in range(len(chi)):
-                half = .5 * chi[i]
-                for k in range(len(x)):
-                    gamma, alpha = half * (1. + x[k]), half * (1. - x[k])
-                    sin_gamma, sin_alpha = np.sin(gamma), np.sin(alpha)
-                    from_scatter = r * sin_gamma / np.sin(chi[i])
-                    to_scatter = r * sin_alpha / np.sin(chi[i])
-                    through = gamma < .5 * np.pi and r * sin_gamma < glass and to_scatter > r * np.cos(gamma)
-                    if from_scatter < glass or through:
-                        continue
-                    path = from_scatter + to_scatter - 2. / 3. * glass
-                    # solid angle of the glass over pi R^2 / rho^2
-                    solid = 2. / (1. + np.sqrt(1. - (glass / from_scatter)**2))
-                    ring = _ring_mean(np.cos(gamma), sin_gamma, np.cos(alpha), sin_alpha, axis_frame, look_frame,
-                                      cos_phi, sin_phi, angular, polynomial)
-                    factor = areas[j] * emitted / r * weight[i, k] * ring * solid
-                    for b in range(len(extinction)):
-                        value = factor * scattered[b] * np.exp(-extinction[b] * path)
-                        charge[j] += value
-                        column = int(np.floor((clock + path / speed[b]) / width))
-                        if 0 <= column < bin_count:
-                            bins[j, column] += value
-    return charge, bins
+    Parameters
+    ----------
+    g : float
+        Asymmetry of the phase function.
+    refine : int
+        Divides the steps of all integrals.
+
+    Returns
+    -------
+    HaloNodes
+
+    Example
+    -------
+    Isotropic scattering, :math:`N_\varphi\sum w = \int_0^\pi \chi\,d\chi/4\pi = \pi/8`:
+
+    >>> nodes = halo_nodes(0., refine=4)
+    >>> bool(abs(nodes.weight.sum() * len(nodes.cos_phi) / (np.pi / 8.) - 1.) < 5e-3)
+    True
+    """
+    # Gauss-Legendre nodes of u and x, equal azimuths
+    u, u_weight = np.polynomial.legendre.leggauss(PHASE_NODES * refine)
+    x, x_weight = np.polynomial.legendre.leggauss(PATH_NODES * refine)
+    azimuths = AZIMUTH_NODES * refine
+    phi = 2. * np.pi * (np.arange(azimuths) + .5) / azimuths
+
+    # u from -1..1 to 0..1 and to the scattering angle
+    chi = phase_function_angles(.5 * (u + 1.), g)
+    chi_weight = .5 * u_weight / (2. * np.pi) * .5 * chi / np.sin(chi)
+    return HaloNodes(chi_rad=chi, x=x, weight=np.outer(chi_weight, x_weight) / azimuths, cos_phi=np.cos(phi),
+                     sin_phi=np.sin(phi), cell_eta=CELL_ETA / refine)

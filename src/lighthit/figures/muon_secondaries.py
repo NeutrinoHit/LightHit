@@ -16,6 +16,11 @@ order 1 per packet          :func:`order1_per_packet`: order 1 of every
                             (:mod:`lighthit.muon.secondary_first`)
 sum over packets            :func:`order1_sum_over_packets`: one call on all
                             packets against the sum of one call per packet
+halo as a line              :func:`halo_light`: the light along the muon and
+                            its angular distribution
+                            (:mod:`lighthit.muon.halo_line`)
+line against steps          :func:`halo_against_steps`: order 1 of the line
+                            and of every step of the halo on rings of OMs
 joint source cells          :func:`joint_source_cells`: the cells of
                             :mod:`lighthit.muon.joint_source` in
                             :math:`(z, \tau)`, by light
@@ -31,6 +36,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from ..constants import C_VACUUM_M_PER_NS
+from ..muon.halo_line import HaloLine
 from ..muon.joint_source import JointSource
 from ..muon.muon_packets import MuonAxis, SourcePacket
 from ..sources import SpectralLightElements
@@ -41,7 +47,7 @@ if TYPE_CHECKING:
     from matplotlib.figure import Figure
 
 __all__ = ["KIND_COLOURS", "packets_along_track", "packet_delays", "order1_per_packet", "order1_sum_over_packets",
-           "joint_source_cells", "joint_source_moments"]
+           "halo_light", "halo_against_steps", "joint_source_cells", "joint_source_moments"]
 
 #: Colour of every kind of packet.
 KIND_COLOURS = {"primary": "k", "shower": "tab:red", "general": "tab:green", "late": "tab:purple",
@@ -220,6 +226,98 @@ def order1_sum_over_packets(charge_pe: np.ndarray, together_pe: np.ndarray, *, a
     ax.set_ylabel(r"$q_1$, pe")
     largest = np.max(np.abs(separate / np.where(together_pe > 0, together_pe, 1.) - 1), initial=0.)
     ax.set_title(f"largest relative difference {largest:.1e}")
+    ax.legend(loc="best", fontsize="small")
+    return figure
+
+
+def halo_light(line: HaloLine, *, axes: np.ndarray | None = None) -> Figure:
+    r"""Halo as a line: the light :math:`\Lambda(z)` along the muon and the density :math:`W(\mu)`.
+
+    Straight dashes on the left are a uniform halo. On the right
+    :math:`\mu = 1` is light along the muon; the peak is the Cherenkov angle
+    of the electrons that fly along it.
+
+    Parameters
+    ----------
+    line : lighthit.muon.halo_line.HaloLine
+        The halo of one muon.
+    axes : (2,) array of matplotlib axes, optional
+
+    Returns
+    -------
+    matplotlib.figure.Figure
+
+    Example
+    -------
+    >>> z = np.array([0., 10.])
+    >>> line = HaloLine(axis=np.array([0., 0., 1.]), z_m=z, points_m=z[:, None] * [0., 0., 1.], times_ns=z / .3,
+    ...                 light_z_m=z, light=np.array([0., 1.]), photons=np.ones(1), angular=np.full(201, .5))
+    >>> len(halo_light(line).axes)
+    2
+    """
+    if axes is None:
+        from matplotlib.figure import Figure as NewFigure
+
+        axes = NewFigure(figsize=(9.0, 3.6), layout="constrained").subplots(1, 2)
+    along, angles = axes
+
+    # the light along the muon and a uniform halo of the same length
+    along.plot(line.light_z_m, line.light, color=KIND_COLOURS["soft"], label="halo of this muon")
+    along.plot(line.light_z_m[[0, -1]], [0., 1.], "k--", lw=1, label="uniform halo")
+    along.set(xlabel="z along the muon, m", ylabel=r"share of the light $\Lambda(z)$", title="light along the muon")
+    along.legend(loc="best", fontsize="small")
+
+    # the angular distribution
+    mu = np.linspace(-1., 1., len(line.angular))
+    angles.plot(mu, line.angular, color=KIND_COLOURS["soft"])
+    angles.set(xlabel=r"$\mu = \cos\theta$ of the photon to the muon", ylabel=r"density $W(\mu)$",
+               title="angular distribution", ylim=(0., None))
+    return along.figure
+
+
+def halo_against_steps(distance_m: np.ndarray, ring_pe: np.ndarray, line_pe: np.ndarray, cells_pe: np.ndarray, *,
+                       ax: Axes | None = None) -> Figure:
+    r"""Order 1 of the halo on rings of OMs around the muon: the line against every step.
+
+    All charges are divided by the mean of the ring. The circles scatter
+    because every electron has its own azimuth. The line misses the mean
+    because it has one :math:`W(\mu)` for the whole track; cells with their
+    own distribution return to it.
+
+    Parameters
+    ----------
+    distance_m : (R,) array
+        Radius of every ring, m.
+    ring_pe : (R, A) array
+        Order 1 of every step (:func:`lighthit.muon.secondary_first.evaluate_secondary_first`)
+        at the OMs of the ring, pe.
+    line_pe : (R,) array
+        Order 1 of the line (:func:`lighthit.muon.halo_line.line_order1`), pe.
+    cells_pe : (R,) array
+        The same for the line cut into cells along the muon, each with its own angular distribution, pe.
+    ax : matplotlib axes, optional
+
+    Returns
+    -------
+    matplotlib.figure.Figure
+
+    Example
+    -------
+    >>> figure = halo_against_steps(np.array([5., 12.]), np.array([[1., 3.], [.4, .6]]), np.array([2.2, .5]),
+    ...                             np.array([2., .5]))
+    >>> [float(y) for y in figure.axes[0].lines[-2].get_ydata()]    # the line over the mean of the ring
+    [1.1, 1.0]
+    """
+    figure, ax = new_axes(ax)
+    mean_pe = np.mean(ring_pe, axis=1)
+    oms = np.shape(ring_pe)[1]
+    ax.axhline(1., color="k", lw=1)
+    ax.plot(np.repeat(distance_m, oms), (ring_pe / mean_pe[:, None]).ravel(), "o", mfc="none", color="tab:gray",
+            label="every step, one OM of the ring")
+    ax.plot(distance_m, line_pe / mean_pe, "x", ms=9, mew=2, color="tab:orange", label="one line")
+    ax.plot(distance_m, cells_pe / mean_pe, "D", color=KIND_COLOURS["soft"], label="line in cells")
+    ax.set(xlabel="distance from the muon, m", ylabel=r"$q_1$ of the halo / mean of the ring",
+           title="the halo on rings of OMs")
     ax.legend(loc="best", fontsize="small")
     return figure
 

@@ -283,15 +283,17 @@ class JointMuonConfig:
     ``scripts/route_speed/muon_split.py``."""
 
     first_halo_GeV: float = 0.
-    """Electromagnetic families with a root below this energy, GeV, shine as one
-    uniform line along the muon in order 1 (:mod:`lighthit.muon.halo_line`);
+    """The soft packets and the showers with a root below this energy, GeV, shine
+    in order 1 as one line along the muon, uniform in azimuth, with the light of
+    their steps along it (:mod:`lighthit.muon.halo_line`);
     ``0`` computes every step. Only with ``first_source='axial'`` and not above
     ``first_axial_family_GeV``. Measured in docs/muon-secondaries.md, "The halo
     as a line"."""
 
     primary_cone_line: bool = False
     """Order 1 of the muon's own light outside its atlas from a luminous line
-    (:mod:`lighthit.muon.cone_line`); False integrates every piece ray by ray.
+    (:mod:`lighthit.muon.cone_line`) for the pieces that
+    :func:`lighthit.muon.cone_line.on_line` accepts; False integrates them ray by ray.
     Measured in docs/muon-primary-transport.md, "The cone as a line"."""
 
     ge2_fold: bool = False
@@ -845,20 +847,17 @@ def _secondary_order1(kernel: TransportKernel, source: SpectralLightElements, pa
 def _add_halo_line(first: SecondaryFirst, kernel: TransportKernel, source: SpectralLightElements, halo: np.ndarray,
                    *, optics: _SecondaryOptics, config: JointMuonConfig) -> SecondaryFirst:
     """Add order 1 of the soft electromagnetic families, taken as one line along the muon."""
-    from ..prompt import acceptance_polynomial, spectral_tables
     from .halo_line import compile_halo_line, line_order1
+    from .line_light import LineOptics
     from .secondary_first import secondary_receivers
 
     cpu, wall = process_time(), perf_counter()
-    tables = spectral_tables(kernel)
-    line = compile_halo_line(source, halo, primary_uid=config.primary_uid, tables=tables)
+    line_optics = LineOptics.of(kernel)
+    line = compile_halo_line(source, halo, primary_uid=config.primary_uid, tables=line_optics.tables)
     if line is None:
         return first
-    light = line_order1(
-        line, receivers=secondary_receivers(kernel, optics.ids, optics.origins_ns), tables=tables,
-        polynomial=acceptance_polynomial(kernel.acceptance()['alpha']),
-        edges_ns=np.asarray(kernel.config.relative_time_edges_ns, float), g=float(kernel.medium.g),
-        glass_radius_m=float(kernel.receiver_contract()['radius_m']), radius_m=config.prompt_radius_m)
+    light = line_order1(line, secondary_receivers(kernel, optics.ids, optics.origins_ns), line_optics,
+                        reach_m=config.prompt_radius_m)
     first.metadata['halo_line'] = dict(
         energy_GeV=config.first_halo_GeV, elements=len(halo), charge_pe=float(light.charge_pe.sum()),
         cpu_s=process_time() - cpu, wall_s=perf_counter() - wall)
