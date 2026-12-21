@@ -19,7 +19,7 @@ The programs that build tables are in the repository. Take the version you
 installed:
 
 ```sh
-git clone --branch v0.4.0a1 https://github.com/neutrinohit/LightHit.git
+git clone --branch v0.4.0a2 https://github.com/neutrinohit/LightHit.git
 python LightHit/tools/tables/build_receiver_bundle.py \
     --model my-model.npz --output my-detector --jobs 32 --far-step 6
 ```
