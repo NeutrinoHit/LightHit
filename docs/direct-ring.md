@@ -197,10 +197,10 @@ A cell is (axial slice, transverse square, polar and azimuthal bin of the step
 direction about the shower axis, 1/beta bin, emission-delay bin) in the frame
 of the photon-weighted centroid and principal axis. It keeps `sum c0` and
 `sum c2` (so the spectrum and `1/beta^2 = -sum c2 / sum c0` of its steps) and
-the photon-weighted position, time, length and duration. Four levels from fine
-to coarse (`EmissionCells.levels`: 0.25/0.5/1/2 m axial, 0.1/0.25/0.5/1 m
-transverse, 2/5/10/20 degrees, 1/beta 0.005/0.02/0.05/0.1, delay
-0.1/0.5/2/10 ns); a cell with less than `min_fraction = 1e-5` of the shower
+the photon-weighted position, time, length and duration. Five levels from fine
+to coarse (`EmissionCells.levels`: 0.25/0.5/1/2/4 m axial, 0.1/0.25/0.5/1/2 m
+transverse, 2/5/10/20/40 degrees, 1/beta 0.005/0.02/0.05/0.1/0.2, delay
+0.1/0.5/2/10/40 ns); a cell with less than `min_fraction = 1e-5` of the shower
 light passes its steps to the next level, the last keeps everything. With
 `stencil` a cell becomes four elements that keep the mean and the covariance
 of its step directions. Steps read from Geant4 rows carry `direction_kappa`,
@@ -236,8 +236,8 @@ acceptance `(1 + c)^2/4`, OMs scanned across the band in 0.05 degree steps):
 | 20 m | +0.0005 % | -0.005 % | 0.07 % |
 | 50 m | +0.002 % | +0.001 % | 0.07 % |
 
-The rest of this section was measured on 2026-11-25 (Mac M4 Pro, one thread,
-glass tables of the kit). Whole events against the former first-entry route on the same steps and clock
+The rest of this section was measured on 2026-11-25 with the first four levels
+(Mac M4 Pro, one thread, glass tables of the kit). Whole events against the former first-entry route on the same steps and clock
 (the first-entry time is a first call):
 
 | Event | Steps | First-entry | ring, `cells=None` | ring + cells (default) |
@@ -265,3 +265,44 @@ it has not been compared with an exact order-1 reference.
 
 Not measured: muon routes (long steps), photon-MC matrix, other machines,
 threads for the whole route.
+
+### Four and five levels
+
+Measured on 2026-12-22: synthetic array of 288 OMs, 14 threads of a machine
+shared with other work, median of three calls. The coarsest level was added
+for the wide dim halo of a hadronic shower, whose cells of the fourth level
+hold less than `min_fraction` of the light.
+
+Orders 1 and >=2 read the direction spread of a step only through the stencil
+of the cells. With `cells=None` their light leaves along the chords, so that
+calculation is no reference for the cells. The reference here takes every step
+on its own with its direction drawn from the von Mises-Fisher distribution of
+the step, mean of three draws. `sigma` is the Poisson error of the charge
+of the OM, `sqrt(Q)`.
+
+| | e- 1 TeV, 4 levels | 5 levels | tau 1 TeV to 3 charged pions, 4 levels | 5 levels |
+|---|---:|---:|---:|---:|
+| steps | 997,882 | 997,882 | 684,971 | 684,971 |
+| elements | 103,248 | 84,040 | 242,829 | 147,977 |
+| time of the route | 12.5 s | 9.7 s | 53.1 s | 28.3 s |
+| total charge | -0.21 % | -0.23 % | -0.05 % | -0.03 % |
+| order 1 | -0.60 % | -0.66 % | -0.20 % | -0.14 % |
+| order >=2 | -0.06 % | -0.07 % | +0.06 % | +0.06 % |
+| charge of an OM, mean | 0.96 % | 0.97 % | 0.54 % | 0.58 % |
+| charge of an OM, largest | 4.1 % | 4.1 % | 2.8 % | 3.5 % |
+| charge of an OM, largest in sigma | 0.073 | 0.083 | 0.027 | 0.030 |
+| time bins of an OM, L1, mean | 2.3 % | 2.2 % | 3.7 % | 3.4 % |
+
+The scatter of the draws leaves 0.09 % on average and up to 0.4 % in the
+charge of an OM of the reference, 0.2-0.6 % in its bins.
+
+On the glass tables of the kit the same tau, placed in the first cluster, gives
+0.38 % and up to 1.1 % (0.006 sigma) with four levels, 0.41 % and up to 1.4 %
+(0.008 sigma) with five, in 45.1 s and 22.5 s (second call).
+
+Without cells the lost spread costs more than the merging: against the same
+reference the charge of an OM changes by 3.7 % on average and up to 11 %
+(0.24 sigma) for e- 1 TeV, by 2.1 % and up to 5.5 % (0.12 sigma) for the tau.
+The default route meets this where the cells do not halve the elements: 1.8 %
+and up to 5.7 % (0.045 sigma) for a pi+ of 100 GeV, 1.7 % and up to 4.7 %
+(0.063 sigma) for a pi+ of 300 GeV.

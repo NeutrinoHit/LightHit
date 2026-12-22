@@ -202,7 +202,7 @@ the speed of light.
 **Levels.** A level {py:class}`~lighthit.emission_cells.CellLevel` gives a bin
 size for each coordinate; the integer bins form a key, and steps with equal
 keys form a cell ({py:func}`~lighthit.emission_cells.cell_keys`). There are
-four levels, fine to coarse:
+five levels, fine to coarse:
 
 | level | axial, m | transverse, m | angle | $1/\beta$ | delay, ns |
 |---:|---:|---:|---:|---:|---:|
@@ -210,6 +210,7 @@ four levels, fine to coarse:
 | 1 | 0.50 | 0.25 | 5° | 0.02 | 0.5 |
 | 2 | 1.00 | 0.50 | 10° | 0.05 | 2.0 |
 | 3 | 2.00 | 1.00 | 20° | 0.10 | 10.0 |
+| 4 | 4.00 | 2.00 | 40° | 0.20 | 40.0 |
 
 ({py:data}`~lighthit.emission_cells.DEFAULT_LEVELS`.) A cell that holds less
 than `min_fraction` = $10^{-5}$ of the total light $\sum c_0$ passes its steps
@@ -223,7 +224,7 @@ level (`test_the_cascade_bounds_the_number_of_cells`).
 ```{figure} ../figures/light_sources/13-cells-per-level.png
 :width: 60%
 
-Cells kept at each level for an electron of 10 GeV, 7745 cells from 10077
+Cells kept at each level for an electron of 10 GeV, 7469 cells from 10077
 steps. Level 0 is the finest. Steps in cells with less than $10^{-5}$ of the
 light pass to the next level.
 ```
@@ -256,12 +257,12 @@ and {py:func}`~lighthit.emission_cells.merge_sums` continues from them.
 :width: 70%
 
 Light of an electron of 10 GeV against the cosine of the direction to the axis,
-for the 10077 steps and for the 30980 elements of its cells. The two histograms
+for the 10077 steps and for the 29876 elements of its cells. The two histograms
 follow each other over the whole range of angles.
 ```
 
 A route uses the cells only when they have at most $1/$`min_reduction` = 1/2
-as many elements as there are steps. The electron of 10 GeV gives 30980
+as many elements as there are steps. The electron of 10 GeV gives 29876
 elements from 10077 steps (the stencil splits its cells), so its route keeps
 the steps.
 

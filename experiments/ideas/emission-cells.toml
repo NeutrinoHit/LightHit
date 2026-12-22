@@ -4,7 +4,7 @@ area = "routes"
 question = "Does merging the steps of a shower into a bounded number of cells keep orders 1 and >=2 while their cost stops growing with the steps?"
 kind = "route"
 status = "default"
-verdict = "Default for orders 1 and >=2 of ShowerTransport since 2026-11-25. With the direct ring and EmissionCells() (min_fraction 1e-5, direction stencil) against the first-entry route on the same steps (the route before): e 1 TeV / pi+ 1 TeV / e 10 TeV in 31.9 / 125.2 / 136.1 s against 137.0 / 232.9 / 1527.4 s (Mac, 1 thread, glass tables), 87,528 / 127,191 / 108,022 elements from 420,169 / 338,177 / 4,214,556 steps; order 1 bias -0.41 / -0.09 / +0.02%, OM L1 0.55 / 0.37 / 0.41%, bin L1 1.9 / 5.8 / 2.2%; order >=2 OM L1 <= 0.02%, bin L1 0.27-0.58%; totals OM L1 0.13-0.19%, bin L1 0.68-2.0%. Below about 1 TeV the cells do not halve the elements and are not used. Order 0 from cells failed (OM L1 4-6% at 1e-5): it stays on the steps (direct-ring)."
+verdict = "Default for orders 1 and >=2 of ShowerTransport since 2026-11-25. With the direct ring and EmissionCells() (min_fraction 1e-5, direction stencil) against the first-entry route on the same steps (the route before): e 1 TeV / pi+ 1 TeV / e 10 TeV in 31.9 / 125.2 / 136.1 s against 137.0 / 232.9 / 1527.4 s (Mac, 1 thread, glass tables), 87,528 / 127,191 / 108,022 elements from 420,169 / 338,177 / 4,214,556 steps; order 1 bias -0.41 / -0.09 / +0.02%, OM L1 0.55 / 0.37 / 0.41%, bin L1 1.9 / 5.8 / 2.2%; order >=2 OM L1 <= 0.02%, bin L1 0.27-0.58%; totals OM L1 0.13-0.19%, bin L1 0.68-2.0%. Below about 1 TeV the cells do not halve the elements and are not used. Order 0 from cells failed (OM L1 4-6% at 1e-5): it stays on the steps (direct-ring). These numbers belong to the first four levels. Since 2026-12-22 there is a fifth, coarser one: a tau of 1 TeV decaying into three charged pions takes 28 s instead of 53 s (e- 1 TeV 9.7 instead of 12.5 s; 14 threads, shared machine). Against the single steps the charge of an OM is off by 0.58% on average with five levels and 0.54% with four, at most by 0.030 and 0.027 of its Poisson error (e- 1 TeV: 0.97 and 0.96%, 0.083 and 0.073)."
 cases = []
 how-to-run = """
 LIGHTHIT_DATA=<glass bundle> NUMBA_NUM_THREADS=1 PYTHONPATH=src python scripts/direct_ring/compare_route.py electron-10TeV --variants ring+cells --calls 1
@@ -15,6 +15,8 @@ inputs = [
 ]
 notes = [
   "The pi+ order-1 bin difference sits in the late tail (after 50 ns: 4% of the order-1 light, 60% of the L1 at 100 GeV) and changed little with finer 1/beta, angle or delay cells; no exact order-1 reference was computed for it.",
+  "The single steps as a reference: orders 1 and >=2 read the direction spread of a step (direction_kappa) only through the stencil of the cells, so cells=None puts the light on the chords. The reference of 2026-12-22 draws the direction of every step from its distribution, mean of three draws; synthetic array, water of the package.",
+  "Without cells the lost spread changes the charge of an OM by up to 11% (0.24 of its Poisson error) for e- 1 TeV and by up to 5.5% (0.12) for the tau. The same happens by default where the cells are not used, as for pi+ 100 GeV.",
   "Merging (hashed cell keys since 2026-11-26): 0.5 s at 338,177 steps, 3.6 s at 4.2 million steps (Mac, one thread; np.unique took 0.9 and 14.6 s).",
 ]
 
@@ -24,4 +26,4 @@ modules = ["lighthit.emission_cells"]
 functions = ["merge"]
 options = ["ShowerConfig(cells=EmissionCells())"]
 scripts = []
-tests = ["tests/test_direct_ring.py"]
+tests = ["tests/test_direct_ring.py", "tests/test_emission_cells.py"]

@@ -6,13 +6,13 @@ The cost of orders 1 and :math:`\ge 2` grows with the number of light
 elements, and a Geant4 shower of 10 TeV has 4.2 million steps. The transport
 is linear in the source, so steps that emit from nearly the same place, in
 nearly the same direction, at nearly the same time and with nearly the same
-spectrum can be summed into one element. With the default cells the
-4,214,556 steps of the e- of 10 TeV become 108,022 elements, and its route
-(direct ring for order 0) takes 136 s against 291 s on the steps
-(``cells=None``); the cells change the charge of order 1 by +0.02 % and its
-OM L1 by 0.41 % (docs/direct-ring.md, "Emission cells";
-experiments/ideas/emission-cells.toml). Below about 1 TeV the cells do not
-halve the number of elements and the steps are used.
+spectrum can be summed into one element. With the default cells the 684,971
+steps of a tau of 1 TeV decaying into three charged pions become 147,977
+elements. Its route takes 28 s, against 46 s on the steps (``cells=None``).
+The charge of an OM differs from that of the steps by 0.6 % on average and by
+0.03 of its Poisson error at most (docs/direct-ring.md, "Four and five
+levels"; experiments/ideas/emission-cells.toml). Where the cells do not halve
+the number of elements, as for a pi+ of 100 GeV, the steps are used.
 
 Order 0 is not computed from cells: at one OM it depends on the step
 directions on the scale of the OM's angular size; the shower route uses
@@ -148,13 +148,16 @@ class CellLevel:
     delay_ns: float
 
 
-#: The default levels, fine to coarse. With them and ``min_fraction = 1e-5``
-#: the cells reproduce orders 1 and >= 2 of e- 1 TeV, pi+ 1 TeV and e- 10 TeV
-#: within the numbers of experiments/ideas/emission-cells.toml.
+#: The default levels, fine to coarse. The coarsest one takes the wide dim halo
+#: of a hadronic shower: a tau of 1 TeV decaying into three charged pions has
+#: 60,708 cells without it and 36,995 with it. Against the single steps the
+#: charge of an OM differs by 0.54 % and 0.58 % on average, 0.027 and 0.030 of
+#: its Poisson error at most (docs/direct-ring.md, "Four and five levels").
 DEFAULT_LEVELS = (CellLevel(0.25, 0.10, 2.0, 0.005, 0.1),
                   CellLevel(0.50, 0.25, 5.0, 0.02, 0.5),
                   CellLevel(1.00, 0.50, 10.0, 0.05, 2.0),
-                  CellLevel(2.00, 1.00, 20.0, 0.10, 10.0))
+                  CellLevel(2.00, 1.00, 20.0, 0.10, 10.0),
+                  CellLevel(4.00, 2.00, 40.0, 0.20, 40.0))
 
 
 @dataclass(frozen=True)
@@ -167,8 +170,8 @@ class EmissionCells:
         Levels from fine to coarse, :data:`DEFAULT_LEVELS` by default.
     min_fraction : float
         Least share of the light of all steps that a cell of a level other
-        than the last must hold to be kept. 1e-5: order 1 bias -0.41 to
-        +0.02 % and OM L1 0.37-0.55 % on e- 1 TeV, pi+ 1 TeV and e- 10 TeV
+        than the last must hold to be kept. 1e-5: order 1 bias -0.66 % on
+        e- 1 TeV and -0.14 % on a hadronic decay of a tau of 1 TeV
         (experiments/ideas/emission-cells.toml).
     stencil : bool
         Split a cell with spread directions into four elements (step 6), so

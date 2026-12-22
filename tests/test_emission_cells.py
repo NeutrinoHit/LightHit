@@ -148,6 +148,57 @@ def test_the_cascade_bounds_the_number_of_cells(levels):
     assert info["per_level"] == assigned.per_level and sum(info["per_level"]) == info["cells"]
 
 
+def test_the_default_levels_double_from_the_third_on():
+    """Five levels; from the third on every size of a level but the delay is twice the one before."""
+    sizes = np.array([[level.axial_m, level.transverse_m, level.angle_deg, level.inverse_beta, level.delay_ns]
+                      for level in DEFAULT_LEVELS])
+    assert sizes.shape == (5, 5)
+    assert np.all(np.diff(sizes, axis=0) > 0)
+    np.testing.assert_allclose(sizes[3:, :4], 2 * sizes[2:-1, :4], rtol=1e-12)
+    assert sizes[4].tolist() == [4.0, 2.0, 40.0, 0.2, 40.0]
+
+
+def wide_halo(size=20000, seed=4):
+    """A forward core and steps of 1e-7 of its light each, isotropic, over 10 m, 2 m and 30 ns."""
+    random = np.random.default_rng(seed)
+    cosine = random.uniform(-1, 1, size)
+    azimuth = random.uniform(-np.pi, np.pi, size)
+    sine = np.sqrt(1 - cosine ** 2)
+    direction = np.column_stack((sine * np.cos(azimuth), sine * np.sin(azimuth), cosine))
+    direction[0] = [0.0, 0.0, 1.0]
+    start_m = np.column_stack((random.uniform(-1, 1, size), random.uniform(-1, 1, size), random.uniform(0, 10, size)))
+    start_ns = start_m[:, 2] / 0.299792458 + random.uniform(0, 30, size)
+    light = np.full(size, 1e-7)
+    light[0] = 1.0
+    beta = random.uniform(0.8, 1.0, size)
+    return SpectralLightElements(
+        start_m=start_m, direction=direction, length_m=np.full(size, 0.001), coefficient0=light,
+        coefficient2=-light / beta ** 2, beta=beta, start_ns=start_ns, end_ns=start_ns + 0.004,
+        row_index=np.arange(size), uid=np.zeros(size, np.int64), cone_model="spectral")
+
+
+def test_the_coarsest_level_shortens_a_wide_dim_halo():
+    """The fifth level takes over the halo that four levels leave in small cells; its light keeps
+    its total, its mean direction and the second moments of its directions."""
+    steps = wide_halo()
+    four, info_four = merge(steps, EmissionCells(levels=DEFAULT_LEVELS[:4]))
+    five, info_five = merge(steps)
+    assert info_five["cells"] < 0.25 * info_four["cells"]
+
+    def moments_of_halo(elements):
+        # the core is one cell of more than half of the light
+        halo = elements.coefficient0 < 0.5
+        light, d = elements.coefficient0[halo], elements.direction[halo]
+        return light.sum(), light @ d / light.sum(), (light[:, None] * d).T @ d / light.sum()
+
+    total, mean, second = moments_of_halo(steps)
+    for merged, tolerance in ((four, 1e-5), (five, 1e-3)):
+        merged_total, merged_mean, merged_second = moments_of_halo(merged)
+        assert merged_total == pytest.approx(total, rel=1e-9)
+        np.testing.assert_allclose(merged_mean, mean, atol=tolerance)
+        np.testing.assert_allclose(merged_second, second, atol=tolerance)
+
+
 def test_cells_with_enough_light_are_kept_at_the_finest_level():
     light = np.array([1.0, 1.0, 1e-9])
     keys = lambda index, level, rows: np.c_[rows] if index == 0 else np.zeros((len(rows), 1))
