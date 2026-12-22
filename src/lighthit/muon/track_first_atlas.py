@@ -154,6 +154,7 @@ from typing import TYPE_CHECKING, Callable, ClassVar, NamedTuple
 import numpy as np
 from scipy.linalg import qr
 
+from ..phase_functions import phase_record
 from .optics_contract import PRIMARY_SPECTRAL_ORDER, contract_matches, track_first_optical_contract
 from .track_first_primitive import TrackFirstPrimitive, build_track_first_rows, unit_looks
 
@@ -1295,7 +1296,8 @@ def _atlas_metadata(kernel: TransportKernel, basis: OrientationBasis, *, alpha: 
                             absorption_per_m=medium.absorption_per_m.tolist(),
                             scattering_per_m=medium.scattering_per_m.tolist(),
                             phase_index=medium.phase_index.tolist(),
-                            group_index=medium.group_index.tolist(), g=float(medium.g)),
+                            group_index=medium.group_index.tolist(),
+                            **phase_record(medium.phase_function)),
         certified_accuracy=False, receiver_contract=kernel.receiver_contract())
 
 

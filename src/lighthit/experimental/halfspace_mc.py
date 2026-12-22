@@ -110,6 +110,7 @@ import numpy as np
 from numpy.typing import ArrayLike
 from numba import njit
 
+from ..phase_functions import required_asymmetry
 from ..medium import Medium
 from .halfspace import SurfacePort
 from .halfspace_boundary import HalfSpaceBoundary
@@ -1091,7 +1092,8 @@ def sample_halfspace(medium: Medium, boundary: HalfSpaceBoundary, source: Surfac
     seed = _checked_seed(seed)
     sigma_m = _checked_source_sigma(source_sigma_m)
     cells_m = _checked_cells(sensitivity_cells_m)
-    result = _histories(mu_a=medium.absorption_per_m, mu_s=medium.scattering_per_m, g=medium.g,
+    g = required_asymmetry(medium, "the half-space Monte Carlo")
+    result = _histories(mu_a=medium.absorption_per_m, mu_s=medium.scattering_per_m, g=g,
                         n=boundary.n, directions=source.directions_external,
                         weights=source.flux_weights, photons=photons, seed=seed,
                         max_events=max_events, sigma_m=sigma_m, cells_m=cells_m)

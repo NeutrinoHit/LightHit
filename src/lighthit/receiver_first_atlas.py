@@ -181,12 +181,14 @@ from ._receiver_first_groups import pencil_groups
 from ._receiver_first_lookup import sum_groups, time_cdf_rows
 from ._receiver_screening import GAUSS_ETA, GAUSS_WEIGHTS, inverse_angle_rule
 from ._table_checkpoint import JoinedArrays, radial_blocks, run_blocks, source_fingerprint
+from .phase_functions import (HenyeyGreenstein, PhaseFunction, chosen_phase_function, phase_from_options, phase_record,
+                              same_phase_function)
 from .receiver import SphereSurface
 from .receiver_time import quadratic_rule
 from .receiver_first_rows import (BRANCHES, MOMENTS, QuadratureRule, atlas_row, bilinear_rows, checked_radii,
                                   glass_radius, miss_path_extent, optical_tables, profile_at_times, row_direction,
-                                  shared_time_extent, spectral_scale, table_cell, time_map, time_primitive,
-                                  window_average)
+                                  shared_time_extent, spectral_scale, table_cell, tail_phase_bound, time_map,
+                                  time_primitive, window_average)
 
 if TYPE_CHECKING:
     from ._receiver_first_groups import PencilGroups
@@ -626,8 +628,8 @@ def table_shapes(config: FirstEntryAtlasConfig, radial_rows: int) -> dict[str, t
     return {name: shapes[name] for name in ARRAY_NAMES[1:]}
 
 
-def common_time_extent(radii: np.ndarray, *, R: float, g: float, tables: dict,
-                       config: FirstEntryAtlasConfig) -> TimeExtent:
+def common_time_extent(radii: np.ndarray, *, R: float, g: float | None = None, tables: dict,
+                       config: FirstEntryAtlasConfig, phase_function: PhaseFunction | None = None) -> TimeExtent:
     r"""Step B2: the path extent of the longest missing pencil over all radii and its :math:`u_{max}`.
 
     :math:`S_{max} = \max_r S(r)` over the radii, then
@@ -647,13 +649,15 @@ def common_time_extent(radii: np.ndarray, *, R: float, g: float, tables: dict,
     >>> bool(np.isclose(extent.u_max, np.arcsinh(extent.path_extent_m / 0.216)))
     True
     """
-    path_extent_m = max(miss_path_extent(r=r, R=R, g=g, tables=tables, relative=config.tail_relative_bound)
+    phase = chosen_phase_function(g, phase_function)
+    path_extent_m = max(miss_path_extent(r=r, R=R, phase_function=phase, tables=tables,
+                                         relative=config.tail_relative_bound)
                         for r in radii)
     return TimeExtent(path_extent_m=float(path_extent_m),
                       u_max=shared_time_extent(path_extent_m, R, tables))
 
 
-def _branch_rows(surface: SphereSurface, *, radii: np.ndarray, branch: str, g: float, tables: dict,
+def _branch_rows(surface: SphereSurface, *, radii: np.ndarray, branch: str, phase: PhaseFunction, tables: dict,
                  config: FirstEntryAtlasConfig, u_grid: np.ndarray, u_max: float, receiver: int,
                  counter: RowCounter) -> BranchTable:
     """Step B3 for one branch: the rows :math:`Q_{fm}`, :math:`F_{fm}(u_k)` at every radius and angular row, then :math:`I_{fm}`.
@@ -670,7 +674,7 @@ def _branch_rows(surface: SphereSurface, *, radii: np.ndarray, branch: str, g: f
     largest_tail = 0.
     for i, r in enumerate(radii):
         for j, x in enumerate(np.linspace(0., 1., count)):
-            row = atlas_row(surface, r=r, branch=branch, x=x, g=g, tables=tables, config=config,
+            row = atlas_row(surface, r=r, branch=branch, x=x, phase_function=phase, tables=tables, config=config,
                             u_grid=u_grid, receiver=receiver)
             charge[i, j] = row.charge
             cdf[i, j] = row.cdf
@@ -773,7 +777,8 @@ class FirstEntryAtlas:
     radius_m : float
         :math:`R`, m.
     g : float
-        HG asymmetry.
+        HG asymmetry; for another function its mean cosine, which only sets
+        the scale of the time grid.
     tables : dict
         Optics of the bands (:func:`lighthit.receiver_first_rows.optical_tables`).
     config : FirstEntryAtlasConfig
@@ -791,6 +796,8 @@ class FirstEntryAtlas:
         ``seconds``, ``convergence_verified`` (always ``False``: nothing in the
         package sets it to ``True``) and, for parallel builds, ``builder_sha256`` and
         ``parallel_workers``.
+    phase_function : lighthit.phase_functions.PhaseFunction
+        The function of the rows; None is HG with ``g``.
     """
     radii_m: np.ndarray
     radius_m: float
@@ -804,13 +811,18 @@ class FirstEntryAtlas:
     miss_cdf: np.ndarray
     miss_integral: np.ndarray
     metadata: dict
+    phase_function: PhaseFunction | None = None
     _time_layout_cache: TimeLayoutCache | None = field(default=None, repr=False, compare=False)
 
+    def __post_init__(self):
+        self.phase_function = self.phase_function or HenyeyGreenstein(self.g)
+
     @classmethod
-    def build(cls, *, radii_m: np.ndarray, surface: SphereSurface, g: float, tables: dict,
+    def build(cls, *, radii_m: np.ndarray, surface: SphereSurface, g: float | None = None, tables: dict,
               config: FirstEntryAtlasConfig | None = None, receiver: int = 0,
               progress: Callable[[int, int], None] | None = None,
-              time_u_max: float | None = None) -> FirstEntryAtlas:
+              time_u_max: float | None = None,
+              phase_function: PhaseFunction | None = None) -> FirstEntryAtlas:
         r"""Build the atlas (steps B1-B3 of the module docstring).
 
         Parameters
@@ -820,7 +832,9 @@ class FirstEntryAtlas:
         surface : SphereSurface
             The glass.
         g : float
-            HG asymmetry, :math:`|g| < 1`.
+            HG asymmetry, or
+        phase_function : lighthit.phase_functions.PhaseFunction
+            any phase function.
         tables : dict
             Optics of the bands (:func:`lighthit.receiver_first_rows.optical_tables`).
         config : FirstEntryAtlasConfig, optional
@@ -852,11 +866,10 @@ class FirstEntryAtlas:
         tables = optical_tables(tables)
         R = glass_radius(surface, receiver)
         radii = checked_radii(radii_m, R)
-        if not np.isfinite(g) or abs(g) >= 1:
-            raise ValueError('finite HG g in (-1,1) required')
+        phase = chosen_phase_function(g, phase_function)
 
         # B2. one time grid for all rows
-        extent = common_time_extent(radii, R=R, g=g, tables=tables, config=config)
+        extent = common_time_extent(radii, R=R, phase_function=phase, tables=tables, config=config)
         u_max = extent.u_max if time_u_max is None else float(time_u_max)
         if not np.isfinite(u_max) or u_max < extent.u_max:
             raise ValueError('shared time coordinate does not cover the declared path extent')
@@ -865,14 +878,14 @@ class FirstEntryAtlas:
         # B3. the folded rows of both branches, then their primitive in u
         rows_total = len(radii) * (config.hit_nodes + config.miss_nodes)
         rows_done = RowCounter(total=rows_total, progress=progress)
-        branches = {branch: _branch_rows(surface, radii=radii, branch=branch, g=g, tables=tables, config=config,
+        branches = {branch: _branch_rows(surface, radii=radii, branch=branch, phase=phase, tables=tables, config=config,
                                          u_grid=u_grid, u_max=u_max, receiver=receiver, counter=rows_done)
                     for branch in BRANCHES}
         metadata = atlas_metadata(rows=rows_total, u_max=u_max, path_extent_m=extent.path_extent_m,
                                   scaled_tail_bound=max(table.scaled_tail_bound for table in branches.values()),
                                   seconds=perf_counter() - began)
-        return cls(radii_m=radii.copy(), radius_m=R, g=float(g), tables=tables, config=config,
-                   metadata=metadata, **_flat_arrays(branches))
+        return cls(radii_m=radii.copy(), radius_m=R, g=phase.mean_cosine, tables=tables, config=config,
+                   metadata=metadata, phase_function=phase, **_flat_arrays(branches))
 
     def branch(self, name: str) -> BranchTable:
         """The three arrays of the branch ``'hit'`` or ``'miss'``.
@@ -1269,7 +1282,8 @@ class FirstEntryAtlas:
         r_min, r_max = map(float, radius_range)
         return RadialRange(r_min_m=r_min, r_max_m=r_max)
 
-    def validate(self, *, tables: dict, surface: SphereSurface, g: float, receiver: int = 0) -> None:
+    def validate(self, *, tables: dict, surface: SphereSurface, g: float | None = None, receiver: int = 0,
+                 phase_function: PhaseFunction | None = None) -> None:
         """Refuse optics, a glass radius or a phase function other than those of the atlas.
 
         Parameters
@@ -1279,7 +1293,9 @@ class FirstEntryAtlas:
         surface : SphereSurface
             The glass of the detector.
         g : float
-            HG asymmetry of the medium.
+            HG asymmetry of the medium, or
+        phase_function : lighthit.phase_functions.PhaseFunction
+            its phase function.
         receiver : int
             OM whose radius is compared.
 
@@ -1299,9 +1315,11 @@ class FirstEntryAtlas:
         """
         actual = optical_tables(tables)
         R = glass_radius(surface, receiver)
-        if not same_values(actual, self.tables) or not same_values([R, float(g)], [self.radius_m, self.g]):
-            raise ValueError(f'the atlas was built for another set of water optics, glass radius or g '
-                             f'(atlas: R = {self.radius_m}, g = {self.g}; given: R = {R}, g = {float(g)})')
+        phase = chosen_phase_function(g, phase_function)
+        if (not same_values(actual, self.tables) or not same_values(R, self.radius_m)
+                or not same_phase_function(phase, self.phase_function)):
+            raise ValueError(f'the atlas was built for another set of water optics, glass radius or phase function '
+                             f'(atlas: R = {self.radius_m}, {self.phase_function}; given: R = {R}, {phase})')
 
     def save(self, directory: str | Path) -> None:
         """Write one ``.npy`` per array, then ``manifest.json`` (last, so a complete manifest means a complete atlas).
@@ -1336,7 +1354,7 @@ class FirstEntryAtlas:
     def _save_metadata(self, directory: str | Path) -> None:
         """Write ``manifest.json`` with its ``contract_sha256``, atomically."""
         directory = Path(directory)
-        metadata = dict(self.metadata, radius_m=self.radius_m, g=self.g,
+        metadata = dict(self.metadata, radius_m=self.radius_m, **phase_record(self.phase_function),
                         tables={name: value.tolist() for name, value in self.tables.items()},
                         config=asdict(self.config))
         encoded = json.dumps(metadata, sort_keys=True)
@@ -1390,13 +1408,16 @@ class FirstEntryAtlas:
                                  f'({shapes[branch + "_charge"]} and {shapes[branch + "_cdf"]})')
             if arrays[branch + '_integral'].shape != arrays[branch + '_cdf'].shape:
                 raise ValueError(f'array {branch}_integral must have the shape of {branch}_cdf')
-        return cls(radius_m=R, g=float(metadata['g']), tables=tables, config=config, metadata=metadata, **arrays)
+        phase = phase_from_options(metadata)
+        return cls(radius_m=R, g=phase.mean_cosine, phase_function=phase, tables=tables, config=config,
+                   metadata=metadata, **arrays)
 
     @classmethod
-    def build_parallel(cls, *, radii_m: np.ndarray, surface: SphereSurface, g: float, tables: dict,
+    def build_parallel(cls, *, radii_m: np.ndarray, surface: SphereSurface, g: float | None = None, tables: dict,
                        output: str | Path, config: FirstEntryAtlasConfig | None = None, jobs: int = 1,
                        progress: Callable[[int, int], None] | None = None, overwrite: bool = False,
-                       keep_blocks: bool = True) -> FirstEntryAtlas:
+                       keep_blocks: bool = True,
+                       phase_function: PhaseFunction | None = None) -> FirstEntryAtlas:
         """Build the atlas in radial jobs on worker processes and join them into ``output``.
 
         Every job is an atlas of a few radii (:func:`lighthit._table_checkpoint.radial_blocks`)
@@ -1407,7 +1428,7 @@ class FirstEntryAtlas:
 
         Parameters
         ----------
-        radii_m, surface, g, tables, config
+        radii_m, surface, g or phase_function, tables, config
             As in :meth:`build`; one glass radius.
         output : str or Path
             Folder of the joined atlas; ``blocks/`` holds the jobs.
@@ -1434,6 +1455,7 @@ class FirstEntryAtlas:
         config = config or FirstEntryAtlasConfig()
         tables = optical_tables(tables)
         R = _explicit_glass_radius(surface)
+        phase = chosen_phase_function(g, phase_function)
         radii = checked_radii(radii_m, R)
         if isinstance(jobs, (bool, np.bool_)) or not isinstance(jobs, (int, np.integer)) or jobs < 1:
             raise ValueError('jobs must be a positive integer')
@@ -1442,11 +1464,11 @@ class FirstEntryAtlas:
         workers = min(jobs, len(blocks))
 
         # B2. one time coordinate for all jobs
-        extent = common_time_extent(radii, R=R, g=g, tables=tables, config=config)
-        arguments = _job_arguments(radii, blocks, R=R, g=g, tables=tables, config=config, u_max=extent.u_max,
+        extent = common_time_extent(radii, R=R, phase_function=phase, tables=tables, config=config)
+        arguments = _job_arguments(radii, blocks, R=R, phase=phase, tables=tables, config=config, u_max=extent.u_max,
                                    output=output)
         joined = JoinedArrays(output, table_shapes(config, len(radii)),
-                              _job_contract(radii, R=R, g=g, tables=tables, config=config, u_max=extent.u_max))
+                              _job_contract(radii, R=R, phase=phase, tables=tables, config=config, u_max=extent.u_max))
         manifest = output / 'manifest.json'
         if manifest.exists():
             manifest.unlink()
@@ -1469,7 +1491,8 @@ class FirstEntryAtlas:
                                   path_extent_m=extent.path_extent_m, scaled_tail_bound=join.largest_tail,
                                   seconds=perf_counter() - began, parallel_workers=workers,
                                   builder_sha256=next(iter(join.builders)))
-        atlas = cls(radii_m=radii, radius_m=R, g=float(g), tables=tables, config=config, metadata=metadata,
+        atlas = cls(radii_m=radii, radius_m=R, g=phase.mean_cosine, tables=tables, config=config, metadata=metadata,
+                    phase_function=phase,
                     **joined.arrays)
         atlas._save_metadata(output)
         return cls.load(output)
@@ -1503,18 +1526,18 @@ def _prepare_output(output: Path, *, overwrite: bool) -> Path:
     return output
 
 
-def _job_arguments(radii: np.ndarray, blocks: list, *, R: float, g: float, tables: dict,
+def _job_arguments(radii: np.ndarray, blocks: list, *, R: float, phase: PhaseFunction, tables: dict,
                    config: FirstEntryAtlasConfig, u_max: float, output: Path) -> list[dict]:
     """Arguments of :func:`build_radial_block` for every radial job."""
-    return [dict(radii=radii[block], radius=R, g=g, tables=tables, config=asdict(config), maximum=u_max,
+    return [dict(radii=radii[block], radius=R, phase_function=phase, tables=tables, config=asdict(config), maximum=u_max,
                  output=str(output / 'blocks' / f'{number:04d}'))
             for number, block in enumerate(blocks)]
 
 
-def _job_contract(radii: np.ndarray, *, R: float, g: float, tables: dict, config: FirstEntryAtlasConfig,
-                  u_max: float) -> dict:
+def _job_contract(radii: np.ndarray, *, R: float, phase: PhaseFunction, tables: dict,
+                  config: FirstEntryAtlasConfig, u_max: float) -> dict:
     """What a joined atlas must agree with to reuse a job: radii, glass, optics, settings, builder."""
-    return dict(radii=radii.tolist(), radius=R, g=g, config=asdict(config), maximum=u_max,
+    return dict(radii=radii.tolist(), radius=R, **phase_record(phase), config=asdict(config), maximum=u_max,
                 tables={name: value.tolist() for name, value in tables.items()},
                 builder=builder_fingerprint())
 
@@ -1601,9 +1624,12 @@ def builder_fingerprint() -> str:
     >>> len(builder_fingerprint())
     64
     """
-    from . import _receiver_first_numba, receiver_first, receiver_first_fold
-    files = [module.__file__ for module in (receiver_first, receiver_first_fold, _receiver_first_numba)]
-    functions = (FirstEntryAtlas.build, _branch_rows, common_time_extent, atlas_row, row_direction, miss_path_extent, time_map, shared_time_extent,
+    from . import (_phase_function_numba, _receiver_first_numba, phase_functions, receiver_first,
+                   receiver_first_fold)
+    files = [module.__file__ for module in (receiver_first, receiver_first_fold, _receiver_first_numba,
+                                            phase_functions, _phase_function_numba)]
+    functions = (FirstEntryAtlas.build, _branch_rows, common_time_extent, atlas_row, row_direction, miss_path_extent, tail_phase_bound,
+                 time_map, shared_time_extent,
                  spectral_scale, time_primitive)
     return source_fingerprint(files, functions, numpy_version=True)
 
@@ -1635,10 +1661,10 @@ def build_radial_block(arguments: dict) -> dict:
                 and stored.config == config and stored.metadata['time_u_max'] == arguments['maximum']
                 and np.array_equal(stored.radii_m, arguments['radii'])):
             stored.validate(tables=arguments['tables'], surface=SphereSurface(arguments['radius']),
-                            g=arguments['g'])
+                            phase_function=arguments['phase_function'])
             return stored.metadata
     atlas = FirstEntryAtlas.build(radii_m=arguments['radii'], surface=SphereSurface(arguments['radius']),
-                                  g=arguments['g'], tables=arguments['tables'], config=config,
+                                  phase_function=arguments['phase_function'], tables=arguments['tables'], config=config,
                                   time_u_max=arguments['maximum'])
     atlas.metadata['builder_sha256'] = fingerprint
     atlas.save(output)

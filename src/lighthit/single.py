@@ -99,6 +99,8 @@ from numpy.typing import ArrayLike
 from scipy.integrate import quad, quad_vec
 from scipy.special import ndtr, roots_legendre
 
+from .phase_functions import HenyeyGreenstein, KernelPhase, PhaseFunction, hg_phase  # noqa: F401 (public name here)
+
 if TYPE_CHECKING:
     from .medium import Medium
 
@@ -127,6 +129,11 @@ SPECTRUM_ABSOLUTE = 1e-11
 BINS_RELATIVE = 1e-9
 BINS_ABSOLUTE = 1e-10
 
+#: Relative tolerance of both quadratures for a phase function read from its
+#: table: the lookup is accurate to about :math:`10^{-6}`
+#: (``tests/test_phase_functions.py``), a smaller tolerance follows its noise.
+TABLE_RELATIVE = 1e-7
+
 #: Largest number of subintervals of the adaptive quadratures of one bin and
 #: of a whole spectrum.
 BIN_SUBINTERVALS = 200
@@ -152,35 +159,6 @@ class SingleSpectrum(NamedTuple):
     """
     spectrum: np.ndarray
     error: float
-
-
-def hg_phase(cosine: ArrayLike, g: float) -> np.ndarray:
-    r"""Henyey-Greenstein phase function per steradian.
-
-    .. math::
-        p(\cos\theta) = \frac{1}{4\pi}\,
-        \frac{1 - g^2}{(1 + g^2 - 2g\cos\theta)^{3/2}} .
-
-    Parameters
-    ----------
-    cosine : array
-        :math:`\cos\theta`; clipped to :math:`[-1, 1]` (round-off of the
-        spheroid angle can leave it).
-    g : float
-        Anisotropy :math:`\langle\cos\theta\rangle`.
-
-    Returns
-    -------
-    array
-        :math:`p`, 1/sr.
-
-    Example
-    -------
-    >>> float(hg_phase(1.0, 0.0) * 4 * np.pi)
-    1.0
-    """
-    cosine = np.clip(np.asarray(cosine, dtype=float), -1, 1)
-    return (1 - g * g) / (4 * np.pi * (1 + g * g - 2 * g * cosine) ** 1.5)
 
 
 def unscattered_fluence(radius_m: ArrayLike, medium: Medium, *,
@@ -240,7 +218,8 @@ def spheroid_rule(order: int = SPHEROID_NODES) -> tuple[np.ndarray, np.ndarray]:
 
 def path_rate_numpy(path_m: ArrayLike, radius_m: float, cosine: float, speed_m_per_ns: float,
                     scattering_per_m: float, extinction_per_m: float, g: float,
-                    nodes: np.ndarray, weights: np.ndarray) -> np.ndarray:
+                    nodes: np.ndarray, weights: np.ndarray,
+                    phase_function: PhaseFunction | None = None) -> np.ndarray:
     r"""Rate of order 1, :math:`d\Phi_1/dt` (m\ :sup:`-2` ns\ :sup:`-1`), at the total paths :math:`S` (steps 1-2).
 
     Directed photon (``cosine`` finite):
@@ -275,9 +254,11 @@ def path_rate_numpy(path_m: ArrayLike, radius_m: float, cosine: float, speed_m_p
     scattering_per_m, extinction_per_m : float
         :math:`\mu_s`, :math:`\mu_t`, 1/m.
     g : float
-        HG anisotropy.
+        HG anisotropy; not read with a ``phase_function``.
     nodes, weights : arrays
         :func:`spheroid_rule`.
+    phase_function : lighthit.phase_functions.PhaseFunction, optional
+        The function in place of HG.
 
     Returns
     -------
@@ -297,6 +278,8 @@ def path_rate_numpy(path_m: ArrayLike, radius_m: float, cosine: float, speed_m_p
     True
     """
     path_m = np.asarray(path_m, dtype=float)
+    if phase_function is None:
+        phase_function = HenyeyGreenstein(g)
     rate = np.zeros(path_m.shape)
     after_front = path_m > radius_m
     path = path_m[after_front]
@@ -306,31 +289,44 @@ def path_rate_numpy(path_m: ArrayLike, radius_m: float, cosine: float, speed_m_p
         a = (path - radius_m) * (path + radius_m) / (2 * (path - radius_m * cosine))
         b = path - a
         scattering_cosine = (radius_m * cosine - a) / b
-        rate[after_front] = (scattering_per_m * speed_m_per_ns * hg_phase(scattering_cosine, g)
+        rate[after_front] = (scattering_per_m * speed_m_per_ns * phase_function(scattering_cosine)
                              * attenuation / (b * (path - radius_m * cosine)))
         return rate
 
     # 2. isotropic flash: mean of p over the spheroid coordinate y in [0, Y]
     Y = 0.5 * np.log1p(2 * radius_m / (path - radius_m))
-    if g == 0:
+    if phase_function == HenyeyGreenstein(0.0):
         average = np.full_like(path, 1 / (4 * np.pi))
     else:
         delta = (path - radius_m) * (path + radius_m) / path**2
         angle = 1 - 2 * delta[:, None] * np.cosh(Y[:, None] * nodes)**2
-        average = hg_phase(angle, g) @ weights
+        average = phase_function(angle) @ weights
     rate[after_front] = (2 * speed_m_per_ns * scattering_per_m * attenuation * Y * average
                          / (radius_m * path))
     return rate
 
 
 def _path_rate_numpy_scalar(path_m, radius_m, cosine, speed_m_per_ns, scattering_per_m,
-                            extinction_per_m, g, nodes, weights):
+                            extinction_per_m, g, nodes, weights, phase_function=None):
     """:func:`path_rate_numpy` at one path, as a float (the NumPy quadrature backend)."""
     return float(path_rate_numpy(path_m, radius_m=radius_m, cosine=cosine,
                                  speed_m_per_ns=speed_m_per_ns,
                                  scattering_per_m=scattering_per_m,
                                  extinction_per_m=extinction_per_m, g=g, nodes=nodes,
-                                 weights=weights))
+                                 weights=weights, phase_function=phase_function))
+
+
+def _phase_arguments(medium: Medium, backend: str) -> KernelPhase:
+    """``g`` of the rate kernels and, for a function other than HG, their last argument.
+
+    The compiled kernel takes the table of the function, the NumPy kernel the
+    function itself; both take None for HG.
+    """
+    if medium.g is not None:
+        return KernelPhase(medium.g, None)
+    if backend == "numpy":
+        return KernelPhase(medium.phase_function.mean_cosine, medium.phase_function)
+    return medium.phase_function.kernel()
 
 
 def _check_single_backend(backend):
@@ -436,7 +432,7 @@ def single_scattering_rate(time_ns: ArrayLike, radius_m: float, cosine: float | 
                            speed_m_per_ns=medium.speed_m_per_ns,
                            scattering_per_m=medium.scattering_per_m,
                            extinction_per_m=medium.extinction_per_m, g=medium.g,
-                           nodes=nodes, weights=weights)
+                           nodes=nodes, weights=weights, phase_function=medium.phase_function)
     if cosine is None:
         rate[path_m == r] = np.inf
     return rate
@@ -492,6 +488,7 @@ def single_spectrum(omega_per_ns: ArrayLike, radius_m: float, cosine: float | No
     cutoff_m = EXCESS_PATH_EXTINCTIONS / medium.extinction_per_m
     scale = unscattered_fluence(r, medium)
     nodes, weights = spheroid_rule()
+    g, table = _phase_arguments(medium, resolved_backend)
 
     # the integrand in the excess path; the kernels are called with positional
     # arguments, the fastest call of a compiled dispatcher
@@ -501,7 +498,7 @@ def single_spectrum(omega_per_ns: ArrayLike, radius_m: float, cosine: float | No
         def integrand(excess_m):
             return single_spectrum_integrand(
                 r + excess_m, r, cosine_value, v, medium.scattering_per_m,
-                medium.extinction_per_m, medium.g, nodes, weights, omega_per_ns)
+                medium.extinction_per_m, g, nodes, weights, omega_per_ns, table)
     else:
         def integrand(excess_m):
             path = r + excess_m
@@ -512,12 +509,12 @@ def single_spectrum(omega_per_ns: ArrayLike, radius_m: float, cosine: float | No
             t = path / v
             value = path_rate(path, r, cosine_value, v,
                               medium.scattering_per_m, medium.extinction_per_m,
-                              medium.g, nodes, weights) / v
+                              g, nodes, weights, table) / v
             return value * np.exp(1j * omega_per_ns * t)
 
     result, error = quad_vec(integrand, 0, cutoff_m,
                              epsabs=max(scale * SPECTRUM_ABSOLUTE, TINY),
-                             epsrel=SPECTRUM_RELATIVE, limit=SPECTRUM_SUBINTERVALS)
+                             epsrel=SPECTRUM_RELATIVE if table is None else TABLE_RELATIVE, limit=SPECTRUM_SUBINTERVALS)
     return SingleSpectrum(result, float(error))
 
 
@@ -570,7 +567,7 @@ def single_bins(edges_ns: ArrayLike, radius_m: float, cosine: float | None, medi
         raise ValueError("edges_ns must be finite and strictly increasing")
     if not np.isfinite(sigma_ns) or sigma_ns < 0:
         raise ValueError("sigma_ns must be nonnegative")
-    path_rate, _ = _path_rate_backend(backend)
+    path_rate, resolved_backend = _path_rate_backend(backend)
     if medium.scattering_per_m == 0:
         return np.zeros(len(edges_ns) - 1)
     radius_m, cosine_value = _quadrature_geometry(radius_m, cosine)
@@ -581,12 +578,14 @@ def single_bins(edges_ns: ArrayLike, radius_m: float, cosine: float | None, medi
     scale = np.exp(-medium.extinction_per_m * radius_m) / (4 * np.pi * radius_m**2)
     epsabs = max(scale * BINS_ABSOLUTE, TINY)
     nodes, weights = spheroid_rule()
+    g, table = _phase_arguments(medium, resolved_backend)
+    epsrel = BINS_RELATIVE if table is None else TABLE_RELATIVE
 
     # the kernel is called with positional arguments (fastest compiled dispatch)
     def rate(t):
         return path_rate(speed * t, radius_m, cosine_value, speed,
                          medium.scattering_per_m, medium.extinction_per_m,
-                         medium.g, nodes, weights)
+                         g, nodes, weights, table)
 
     # without smearing: each bin from the front on
     if sigma_ns == 0:
@@ -594,7 +593,7 @@ def single_bins(edges_ns: ArrayLike, radius_m: float, cosine: float | None, medi
         for j, (lo, hi) in enumerate(zip(edges_ns[:-1], edges_ns[1:], strict=True)):
             if hi > front:
                 result[j] = quad(rate, max(lo, front), hi, epsabs=epsabs,
-                                 epsrel=BINS_RELATIVE, limit=BIN_SUBINTERVALS)[0]
+                                 epsrel=epsrel, limit=BIN_SUBINTERVALS)[0]
         return result
 
     # Gaussian readout: all bins in one quadrature over the arrival time
@@ -607,7 +606,7 @@ def single_bins(edges_ns: ArrayLike, radius_m: float, cosine: float | None, medi
         weight = ndtr((edges_ns[1:] - t) / sigma_ns) - ndtr((edges_ns[:-1] - t) / sigma_ns)
         return rate(t) * weight
 
-    result, _ = quad_vec(integrand, front, upper, epsabs=epsabs, epsrel=BINS_RELATIVE,
+    result, _ = quad_vec(integrand, front, upper, epsabs=epsabs, epsrel=epsrel,
                          limit=SPECTRUM_SUBINTERVALS)
     return result
 

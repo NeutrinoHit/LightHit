@@ -110,6 +110,7 @@ flowchart LR
     muon__preview_positivity_positive_on_disk[positive_on_disk]
     muon__preview_positivity_certified_moments[certified_moments]
   end
+  _phase_function_numba_scattered_cosine([_phase_function_numba.scattered_cosine])
   _receiver_acceptance_moments_second_moment([_receiver_acceptance_moments.second_moment])
   _receiver_acceptance_moments_third_moment([_receiver_acceptance_moments.third_moment])
   _receiver_first_lookup_atlas_cell([_receiver_first_lookup.atlas_cell])
@@ -119,7 +120,6 @@ flowchart LR
   cache_CacheGrid([cache.CacheGrid])
   directional_DirectionalCache([directional.DirectionalCache])
   green_SolverSettings([green.SolverSettings])
-  medium_Medium([medium.Medium])
   receiver_SphereSurface([receiver.SphereSurface])
   receiver_vertex_ReceiverVertexConfig([receiver_vertex.ReceiverVertexConfig])
   muon__preview_positivity_certified_moments --> muon__preview_positivity_positive_on_disk
@@ -150,6 +150,7 @@ flowchart LR
   muon__surface_preview_mc_positive_multiple_cell --> muon__surface_preview_mc_sample_prefix
   muon__surface_preview_mc_positive_multiple_cell --> muon__surface_preview_mc_sample_prefix_order
   muon__surface_preview_mc_prefix_enters_glass --> muon__surface_preview_mc_rotate_onto_cone
+  muon__surface_preview_mc_sample_prefix --> _phase_function_numba_scattered_cosine
   muon__surface_preview_mc_sample_prefix --> muon__surface_preview_mc_henyey_greenstein_cosine
   muon__surface_preview_mc_sample_prefix --> muon__surface_preview_mc_perpendicular_axes
   receiver_bank__frequency_blocks --> receiver_bank__block_file
@@ -162,7 +163,6 @@ flowchart LR
   receiver_bank__solve_blocks --> receiver_bank__solve_frequency_block
   receiver_bank__solve_frequency_block --> cache_CacheGrid
   receiver_bank__solve_frequency_block --> green_SolverSettings
-  receiver_bank__solve_frequency_block --> medium_Medium
   receiver_bank__solve_frequency_block --> receiver_SphereSurface
   receiver_bank__solve_frequency_block --> receiver_bank__is_complete
   receiver_bank__solve_frequency_block --> receiver_bank__lower_degree_block

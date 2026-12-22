@@ -22,6 +22,9 @@ scattered and multiply scattered light.
 Method
 ------
 1. Define water with ``Medium``, ``synthetic_medium`` or ``SpectralMedium``.
+   ``HenyeyGreenstein``, ``Rayleigh``, ``FournierForand``,
+   ``TabulatedPhaseFunction`` and their ``Mixture`` are the ``PhaseFunction``
+   objects that say where the scattered light goes.
    ``WavelengthQuadrature`` specifies the spectral integral. ``DetectorArray``
    and ``SphereSurface`` describe the OMs and their receiving surface.
    ``GeometryRegion``, ``DetectorGeometrySummary``, ``describe_geometry`` and
@@ -53,6 +56,8 @@ if TYPE_CHECKING:
     from .muon import MuonData, MuonTransport
 
 from ._version import VERSION as __version__
+from .phase_functions import (PhaseFunction, HenyeyGreenstein, Rayleigh, FournierForand,
+                              TabulatedPhaseFunction, Mixture)
 from .medium import Medium, synthetic_medium
 from .model import DetectorArray, SpectralMedium, WavelengthQuadrature
 from .receiver import SphereSurface
@@ -75,6 +80,7 @@ from .api import build
 from .viewer import viewer_payload, merge_event_viewers, write_event_viewer
 
 __all__ = [
+    "PhaseFunction", "HenyeyGreenstein", "Rayleigh", "FournierForand", "TabulatedPhaseFunction", "Mixture",
     "Medium", "synthetic_medium", "DetectorArray", "SpectralMedium", "SphereSurface",
     "GeometryRegion", "DetectorGeometrySummary", "describe_geometry",
     "point_source_radial_range",

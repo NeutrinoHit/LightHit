@@ -1,0 +1,18 @@
+id = "phase-functions"
+title = "Laws of scattering beside Henyey-Greenstein: Rayleigh, Fournier-Forand, a table, a mixture (phase_function)"
+area = "core"
+question = "Can every route take any phase function, and what does a sharper forward peak change in the light and in the number of terms?"
+kind = "alternative-option"
+status = "used-by-default"
+verdict = "All three orders take any function; Henyey-Greenstein stays the default and gives the same numbers bit for bit. Fournier-Forand with the mean cosine 0.93 gives 1.7 times the light of Henyey-Greenstein with the same mean cosine at 20 m and 150 degrees to a beam. The default tables describe a track in it to 1.1 % (0.26 % for Henyey-Greenstein); a narrow beam needs scattering_degree=384."
+cases = []
+how-to-run = "python scripts/phase_function_light.py"
+inputs = ["none, the media are set in the script"]
+notes = ["Formulas and measurements: docs/phase-functions.md."]
+
+[code]
+modules = ["lighthit.phase_functions", "lighthit._phase_function_numba"]
+functions = ["HenyeyGreenstein", "Rayleigh", "FournierForand", "TabulatedPhaseFunction", "Mixture"]
+options = ["Medium.phase_function", "SpectralMedium.phase_function"]
+scripts = ["scripts/phase_function_light.py"]
+tests = ["tests/test_phase_functions.py", "tests/test_phase_function_transport.py", "tests/test_phase_function_glass.py", "tests/test_phase_function_muon.py"]

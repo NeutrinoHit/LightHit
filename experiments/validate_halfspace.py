@@ -73,7 +73,7 @@ def main():
     report = {"schema": 1, "created_utc": datetime.now(timezone.utc).isoformat(),
               "runtime": {"python": sys.version.split()[0], "numpy": np.__version__,
                           "scipy": scipy.__version__, "numba": numba.__version__},
-              "medium": asdict(medium), "q_per_m": q.tolist(), "omega_per_ns": omega.tolist(),
+              "medium": medium.record(), "q_per_m": q.tolist(), "omega_per_ns": omega.tolist(),
               "volume_orders": [0, 1, ">=2"], "source": "normal pencil beam; no isotropic replacement",
               "criteria": {"max_mc_pull": 4.5, "spectral_grid_change_over_dc": .005,
                            "reciprocity_relative": 1e-9, "adjoint_relative": 1e-6,

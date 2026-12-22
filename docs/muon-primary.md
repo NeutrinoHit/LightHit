@@ -136,7 +136,7 @@ store, which is how the examples and tests read a store without the bundle.
 
 `track_first_bounds` bounds the all-time order 1 of a piece at an OM from
 above: a finite-ray bound (a lower bound of the path `ell + d` by projection,
-the largest Henyey-Greenstein value off the cone, and an angular bound of the
+the largest value of the phase function off the cone, and an angular bound of the
 pencil response) and an infinite-line bound (the Yukawa convolution over
 the line, bounded in closed form or by left rectangles). Both carry the
 factor `4 A_OM A_max`: at most `4 pi a^2` times the largest fluence enters

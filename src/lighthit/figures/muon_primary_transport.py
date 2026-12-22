@@ -179,7 +179,9 @@ def cone_nodes(around: ConeNodes, along: ConeNodes, *, ax: Axes | None = None) -
     Example
     -------
     >>> from lighthit.muon.cone_line import nodes_along_the_line, nodes_around_the_photon
-    >>> len(cone_nodes(nodes_around_the_photon(.72, .9), nodes_along_the_line(.72, .9)).axes)
+    >>> from lighthit.phase_functions import HenyeyGreenstein
+    >>> water = HenyeyGreenstein(.9)
+    >>> len(cone_nodes(nodes_around_the_photon(.72, water), nodes_along_the_line(.72, water)).axes)
     1
     """
     figure, ax = new_axes(ax)

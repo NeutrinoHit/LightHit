@@ -16,7 +16,7 @@ radius (`receiver_contract`), otherwise the kernel raises.
 | `relative_time_edges_ns` | `arange(-60, 745, 5)` | 5 ns bins relative to each OM's time origin |
 | `wavelength_nodes` | 32 | Gauss-Legendre wavelength nodes of orders 1 and >=2 and of the tables |
 | `wavelength_range_nm` | None | None: the medium's full range |
-| `scattering_degree` | 96 | Henyey-Greenstein (HG) truncation L |
+| `scattering_degree` | 96 | truncation L of the phase function; see [Phase functions](phase-functions.md) |
 | `source_degree` | 32 | source/output multipole degree (`SolverSettings.spatial_degree`) |
 | `azimuthal_degree` | 4 | largest \|m\| kept when compiling an axial source |
 | `cell_m` | 0.12 | axial compile cell; tracks are split at `max(cell_m, 0.25)` |

@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 from scipy.integrate import quad
 from scipy.special import k0,i0e,k0e
+from lighthit.phase_functions import HenyeyGreenstein
 from lighthit.muon.track_first_bounds import (
     yukawa_convolution_upper,yukawa_convolution_elementary_upper,
     infinite_track_first_scattering_bounds,combined_first_scattering_segment_bounds,
@@ -69,7 +70,7 @@ def case():
     def sample(w):
         return {key:np.full_like(w,value) for key,value in dict(absorption_per_m=.05,
             scattering_per_m=.015,phase_index=1.34,group_index=1.37).items()}
-    kernel=SimpleNamespace(medium=SimpleNamespace(g=.9,sample=sample),
+    kernel=SimpleNamespace(medium=SimpleNamespace(phase_function=HenyeyGreenstein(.9),sample=sample),
         wavelength=SimpleNamespace(wavelength_nm=np.array([480.]),weight_nm=np.array([1.])),
         detector=SimpleNamespace(spectral_weight=lambda w:1.,effective_area_m2=np.array([1.])),
         acceptance=lambda:{'alpha':np.array([4*np.pi])},receiver_contract=lambda:{'radius_m':.216})
@@ -167,7 +168,7 @@ def bound_case(start_z=-400.,length=100.):
     def sample(w):
         return {key:np.full_like(w,value) for key,value in dict(absorption_per_m=.05,
             scattering_per_m=.015,phase_index=1.34,group_index=1.37).items()}
-    kernel=SimpleNamespace(medium=SimpleNamespace(g=.9,sample=sample),
+    kernel=SimpleNamespace(medium=SimpleNamespace(phase_function=HenyeyGreenstein(.9),sample=sample),
         wavelength=SimpleNamespace(wavelength_nm=np.array([480.]),weight_nm=np.array([1.])),
         detector=SimpleNamespace(spectral_weight=lambda w:1.,effective_area_m2=np.array([1.])),
         acceptance=lambda:{'alpha':np.array([4*np.pi])},receiver_contract=lambda:{'radius_m':.216})
@@ -226,7 +227,7 @@ def test_ray_response_limits():
     from lighthit.muon.track_first_bounds import ConeSeparation,ray_response
     tables=dict(mus=np.array([.01]),mut=np.array([.05]))
     separation=ConeSeparation(emitting=np.array([[False],[True],[True]]),delta=np.array([[.5],[0.],[.5]]))
-    response=ray_response(separation,glass_distance_m=np.array([10.,10.,10.]),tables=tables,g=.9)
+    response=ray_response(separation,glass_distance_m=np.array([10.,10.,10.]),tables=tables,phase=HenyeyGreenstein(.9))
     assert response[0,0]==0. and np.isinf(response[1,0]) and 0.<response[2,0]<np.inf
 
 
@@ -249,7 +250,7 @@ def test_point_om_bound_takes_the_area_once_and_records_it():
                                                   photons_at_nodes,piece_geometry,ray_response,round_up)
     tables=spectral_tables(kernel);geometry=piece_geometry(source,receiver)
     separation=cone_separation(geometry,beta=source.beta,n_phase=tables['phase_index'][None,:],glass_radius_m=0.)
-    response=ray_response(separation,glass_distance_m=geometry.r_min_m,tables=tables,g=.9)
+    response=ray_response(separation,glass_distance_m=geometry.r_min_m,tables=tables,phase=HenyeyGreenstein(.9))
     photons=photons_at_nodes(source.coefficient0,source.coefficient2,tables)
     acceptance_max=acceptance_upper(np.asarray(kernel.acceptance()['alpha']))
     expected=round_up(point_meta['receiver_surface_factor']*1.*acceptance_max*(photons*response).sum(axis=1),
@@ -287,7 +288,7 @@ def test_ray_response_covers_the_roundoff_of_delta_near_the_cone_crossing():
     tables=dict(mus=np.array([mus]),mut=np.array([mut]))
     for delta in (2*CONE_CROSSING_RAD,1e-9,1e-6):
         response=ray_response(ConeSeparation(emitting=np.array([[True]]),delta=np.array([[delta]])),
-                              glass_distance_m=np.array([r]),tables=tables,g=g)[0,0]
+                              glass_distance_m=np.array([r]),tables=tables,phase=HenyeyGreenstein(g))[0,0]
         true_delta=delta-5.5*np.finfo(float).eps*np.pi
         assert round_up(response,BOUND_ROUNDOFF)>=closed_form(true_delta)
 
@@ -307,5 +308,5 @@ def test_finite_ray_bound_without_extinction_is_zero_not_nan():
     np.testing.assert_array_equal(bound,[0.])
     # mu_t = 0 alone: the pencil form is no bound, the angular form is
     response=ray_response(ConeSeparation(emitting=np.array([[True]]),delta=np.array([[.5]])),
-                          glass_distance_m=np.array([10.]),tables=dict(mus=np.array([.01]),mut=np.array([0.])),g=.9)
+                          glass_distance_m=np.array([10.]),tables=dict(mus=np.array([.01]),mut=np.array([0.])),phase=HenyeyGreenstein(.9))
     assert 0<response[0,0]<np.inf

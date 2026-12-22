@@ -15,6 +15,7 @@ classDiagram
     distance_m : float
     direction_cosine : float
     g : float
+    phase_function : PhaseFunction | None
   }
   class PencilGeometry {
     r : float
@@ -161,6 +162,7 @@ flowchart LR
   subgraph receiver_first [receiver_first]
     receiver_first_first_entry_profile[first_entry_profile]
     receiver_first_pencil_geometry[pencil_geometry]
+    receiver_first_entry_offsets[entry_offsets]
     receiver_first_path_grid[path_grid]
     receiver_first_physical_profile[physical_profile]
   end
@@ -275,6 +277,8 @@ flowchart LR
   axial_source_real_spherical_harmonics([axial_source.real_spherical_harmonics])
   directional_DirectionalCache([directional.DirectionalCache])
   directional_first_entry_contract([directional.first_entry_contract])
+  phase_functions_HenyeyGreenstein([phase_functions.HenyeyGreenstein])
+  phase_functions_chosen_phase_function([phase_functions.chosen_phase_function])
   receiver_SphereSurface([receiver.SphereSurface])
   receiver_vertex_ReceiverVertexConfig([receiver_vertex.ReceiverVertexConfig])
   _receiver_first_numba_cumulative_entry_moments --> _receiver_first_numba_entry_density
@@ -328,6 +332,7 @@ flowchart LR
   receiver_adjoint_write_table_entries --> receiver_adjoint_harmonic_norm
   receiver_data_decode_settings --> receiver_vertex_ReceiverVertexConfig
   receiver_data_manifest_settings --> receiver_data_decode_settings
+  receiver_first_first_entry_profile --> phase_functions_chosen_phase_function
   receiver_first_first_entry_profile --> receiver_first_path_grid
   receiver_first_first_entry_profile --> receiver_first_pencil_geometry
   receiver_first_first_entry_profile --> receiver_first_physical_profile
@@ -342,7 +347,9 @@ flowchart LR
   receiver_first_fold_fold_first_entry --> receiver_first_fold_attenuated_prefix
   receiver_first_fold_fold_first_entry --> receiver_first_fold_path_density
   receiver_first_fold_fold_first_entry --> receiver_first_fold_tail_bound
+  receiver_first_fold_tail_bound --> phase_functions_HenyeyGreenstein
   receiver_first_fold_tail_bound --> receiver_first_fold__covers_hitting_pencil
+  receiver_first_path_grid --> receiver_first_entry_offsets
   receiver_vertex_build_return_geometry --> receiver_vertex_fit_directions
   receiver_vertex_build_return_geometry --> receiver_vertex_harmonic_fit
   receiver_vertex_build_return_geometry --> receiver_vertex_path_density

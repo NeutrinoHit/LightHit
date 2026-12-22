@@ -66,6 +66,7 @@ conventions.
 """
 from __future__ import annotations
 
+import json
 from collections.abc import Iterator
 from dataclasses import dataclass
 from hashlib import sha256
@@ -78,6 +79,7 @@ import numpy as np
 
 from ._version import VERSION
 from .model import DetectorArray, SpectralMedium
+from .phase_functions import HenyeyGreenstein, PhaseFunction, phase_function_from_record
 from .receiver import SphereSurface
 
 if TYPE_CHECKING:
@@ -567,7 +569,7 @@ MODEL_FIELDS = (
     "effective_area_m2", "receiver_surface", "receiver_radius_m", "identifier_names",
     "detector_provenance", "angular_parameters", "efficiency_wavelength_nm", "efficiency",
     "transmission_wavelength_nm", "transmission", "wavelength_knots_nm", "dataset",
-    "fingerprint")
+    "fingerprint", "phase_function")
 
 
 def _model_arrays(model: BGVDModel) -> dict[str, np.ndarray]:
@@ -584,7 +586,7 @@ def _model_arrays(model: BGVDModel) -> dict[str, np.ndarray]:
         schema=np.str_(MODEL_SCHEMA), package_version=np.str_(VERSION),
         wavelength_nm=medium.wavelength_nm, absorption_per_m=medium.absorption_per_m,
         scattering_per_m=medium.scattering_per_m, phase_index=medium.phase_index,
-        group_index=medium.group_index, g=np.float64(medium.g),
+        group_index=medium.group_index, **_scattering_arrays(medium.phase_function),
         medium_provenance=np.str_(medium.provenance),
         positions_m=detector.positions_m, orientations=detector.orientations,
         effective_area_m2=detector.effective_area_m2,
@@ -600,6 +602,29 @@ def _model_arrays(model: BGVDModel) -> dict[str, np.ndarray]:
         wavelength_knots_nm=response.wavelength_knots_nm,
         dataset=np.str_(model.dataset), fingerprint=np.str_(model.fingerprint))
     return {**fields, **identifiers}
+
+
+def _scattering_arrays(phase: PhaseFunction) -> dict[str, np.ndarray]:
+    """``g`` for Henyey-Greenstein; for any other function its record as JSON text in ``phase_function``.
+
+    Example
+    -------
+    >>> from lighthit.phase_functions import HenyeyGreenstein, Rayleigh
+    >>> _scattering_arrays(HenyeyGreenstein(0.9))
+    {'g': np.float64(0.9)}
+    >>> _scattering_arrays(Rayleigh())
+    {'phase_function': np.str_('{"kind": "rayleigh", "depolarization": 0.039}')}
+    """
+    if isinstance(phase, HenyeyGreenstein):
+        return {"g": np.float64(phase.g)}
+    return {"phase_function": np.str_(json.dumps(phase.record()))}
+
+
+def _archived_phase_function(archive) -> PhaseFunction:
+    """The phase function written by :func:`_scattering_arrays`."""
+    if "phase_function" in archive.files:
+        return phase_function_from_record(json.loads(str(archive["phase_function"])))
+    return HenyeyGreenstein(float(archive["g"]))
 
 
 def load_model(path: str | Path) -> BGVDModel:
@@ -642,7 +667,7 @@ def _archived_medium(archive) -> SpectralMedium:
     return SpectralMedium(
         wavelength_nm=archive["wavelength_nm"], absorption_per_m=archive["absorption_per_m"],
         scattering_per_m=archive["scattering_per_m"], phase_index=archive["phase_index"],
-        group_index=archive["group_index"], g=float(archive["g"]),
+        group_index=archive["group_index"], phase_function=_archived_phase_function(archive),
         provenance=str(archive["medium_provenance"]))
 
 

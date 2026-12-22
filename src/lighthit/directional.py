@@ -1317,7 +1317,7 @@ class DirectionalCache:
         >>> cache.metadata()["detector_angular_model"], cache.metadata()["moment_orders"]
         ('exact_m_blocks', ['one_finite_L', 'two_or_more'])
         """
-        return dict(medium=asdict(self.medium), settings=asdict(self.settings),
+        return dict(medium=self.medium.record(), settings=asdict(self.settings),
                     acceptance_degree=self.table.acceptance_degree,
                     source_degree=self.table.source_degree,
                     timings_s=self.timings_s, angular_backend=self.angular_backend,
@@ -1381,7 +1381,7 @@ class DirectionalCache:
                 raise ValueError("Unsupported cached scattering-order convention")
             grid = CacheGrid(data["radii_m"], data["omega_per_ns"])
             table = CouplingTable.build(metadata["source_degree"], metadata["acceptance_degree"])
-            return cls(grid=grid, medium=Medium(**metadata["medium"]),
+            return cls(grid=grid, medium=Medium.from_record(metadata["medium"]),
                        settings=SolverSettings(**metadata["settings"]), table=table,
                        coefficients=data["coefficients"],
                        timings_s=metadata.get("timings_s", {}),
@@ -1429,7 +1429,7 @@ def check_reusable(old: DirectionalCache, *, medium: Medium, settings: SolverSet
     if (not receiver_contract or not isinstance(old, DirectionalCache)
             or old.acceptance_degree >= table.acceptance_degree
             or old.settings != settings or old.radial_phase != radial_phase
-            or not same_values(asdict(old.medium), asdict(medium))
+            or not same_values(old.medium.record(), medium.record())
             or not same_values({key: old.receiver_contract.get(key) for key in receiver_contract},
                                receiver_contract)
             or not np.array_equal(old.grid.radii_m, grid.radii_m)

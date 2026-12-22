@@ -17,6 +17,7 @@ The documentation is not part of the PyPI package.
 | `figures/` | figures of the steps of every method, rendered from `notebooks/` by `scripts/figures.py` |
 | `computation.md` | what each number of a response means and how it is computed: orders, inactive OMs, wavelengths, tables and their checks, radial range, OM selection, the photon Monte-Carlo comparison |
 | [green-function.md](green-function.md) | the point solver `PointGreenSolver`: the RTE in frequency and k-space, the angular system and its exact tail, the inverse transform in k, order 1 in coordinate space, readout to time bins; accuracy of the presets, analytic checks |
+| [phase-functions.md](phase-functions.md) | the laws of scattering behind one interface: Henyey-Greenstein, Rayleigh, Fournier-Forand, a table, a mixture; what each changes in the light, the Legendre terms it needs |
 | [directional-tables.md](directional-tables.md) | the directional tables `DirectionalCache`: what they hold, how they are built from the angular system, interpolation in log r and its error, the key and the file, the fused apply |
 | `transport-kernel.md` | `TransportKernel` and `KernelConfig`: the glass receiver, tables, cache keys, `build()`, the order >=2 pack, `transport` (flash) and `transport_prompt`, responses, readout |
 | [receiver-first-entry.md](receiver-first-entry.md) | the glass receiver of order 1: first-entry profiles and their fold, the exterior adjoint problem and the boundary vertex, saved tables; analytic checks |
@@ -52,8 +53,9 @@ tried ideas; these pages describe the code.
 
 ```text
 constants.py, _version.py, _memory.py,         base (docs/diagrams/base.md): constants,
-_portable.py, medium.py, model.py,             version, free memory, parameter
-receiver.py, geometry.py, vmf.py,              fingerprints, water, OMs, glass sphere,
+_portable.py, phase_functions.py,              version, free memory, parameter
+_phase_function_numba.py, medium.py,           fingerprints, laws of scattering, water,
+model.py, receiver.py, geometry.py, vmf.py,    OMs, glass sphere,
 hdf5_minimal.py                                detector extent, direction spread, HDF5 reader
 sources.py, g4_source.py, track_arrival.py,    sources (docs/diagrams/sources.md): charged
 emission_cells.py, cell_numbering.py           steps -> radiating elements -> emission cells

@@ -109,10 +109,11 @@ one common radius; the BGVD loaders supply it.
 ## Water and optical module
 
 The water of one band is `lighthit.medium.Medium`: absorption `mu_a`,
-scattering `mu_s`, the Henyey-Greenstein anisotropy `g`, the group index `n_g`
+scattering `mu_s`, the phase function ([Phase functions](phase-functions.md);
+`g` for Henyey-Greenstein), the group index `n_g`
 (light pulses travel at `c / n_g`, `c` from `lighthit.constants`). Its
 docstring gives the model with its formulas: free path `mu_t exp(-mu_t r)`,
-`mu_t = mu_a + mu_s`; phase function
+`mu_t = mu_a + mu_s`; Henyey-Greenstein function
 `p(cos theta) = (1 - g^2) / (4 pi (1 + g^2 - 2 g cos theta)^(3/2))`
 (`lighthit.single.hg_phase`); `n_g = n - lambda dn/dlambda`. The stored `n_g`
 of the Baikal model satisfies this relation (`tests/test_medium.py`).
@@ -132,8 +133,8 @@ not public; `python scripts/figures.py water_and_om` renders them locally into
 
 | Step | Figure |
 |---|---|
-| vmf 1, 6. density and sampled directions | ![](figures/water_and_om/07-densities.png) |
-| vmf 5. Legendre coefficients | ![](figures/water_and_om/08-legendre-coefficients.png) |
+| vmf 1, 6. density and sampled directions | ![](figures/water_and_om/08-densities.png) |
+| vmf 5. Legendre coefficients | ![](figures/water_and_om/09-legendre-coefficients.png) |
 
 The classes and calls of these modules: `docs/diagrams/base.md`.
 

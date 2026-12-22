@@ -138,6 +138,8 @@ import numpy as np
 
 try:
     from numba import njit
+
+    from ._phase_function_numba import PhaseTable, azimuth_integrals
 except ImportError as exc:  # pragma: no cover - exercised only without numba
     raise ImportError("_receiver_first_numba requires the optional 'accelerate' extra: "
                       "python -m pip install 'lighthit[accelerate]'") from exc
@@ -324,7 +326,7 @@ def hg_azimuth_integrals(gap: float, b: float) -> np.ndarray:
 
 @njit(cache=True)
 def entry_density(r: float, cosine: float, path: float, g: float, gx: np.ndarray,
-                  gw: np.ndarray) -> np.ndarray:
+                  gw: np.ndarray, table: PhaseTable | None = None) -> np.ndarray:
     r"""Step 4: density :math:`f_{ij}(S)` of the ten direction moments at one total path, unit sphere.
 
     .. math::
@@ -429,13 +431,19 @@ def entry_density(r: float, cosine: float, path: float, g: float, gx: np.ndarray
             ux, uz = rho/distance, axial/distance
             x0, x1 = cos_alpha*ux, -sin_alpha*uz
             z0, z1 = cos_alpha*uz, sin_alpha*ux
-            # 2. azimuth integrals of the HG phase function on the cone
-            angular_gap = (max(0., 1-z0-abs(z1)) if g >= 0
-                           else max(0., 1+z0-abs(z1)))
-            gap = (1-abs(g))**2+2*abs(g)*angular_gap
-            J = hg_azimuth_integrals(gap, 2*g*z1)
-            # 4. weight of the node: dq * l2 (from q = ln l2) * Jacobian * (1-g^2)/(2 pi^2)
-            weight = (right-left)/2*gw[j]*last*jacobian*(1-g*g)/(2*math.pi**2)
+            # 2, 4. azimuth integrals of the phase function on the cone, and the
+            # weight of the node: dq * l2 (from q = ln l2) * Jacobian * factor
+            if table is None:
+                # HG in closed form without its (1-g^2)/(4 pi): factor (1-g^2)/(2 pi^2)
+                angular_gap = (max(0., 1-z0-abs(z1)) if g >= 0
+                               else max(0., 1+z0-abs(z1)))
+                gap = (1-abs(g))**2+2*abs(g)*angular_gap
+                J = hg_azimuth_integrals(gap, 2*g*z1)
+                weight = (right-left)/2*gw[j]*last*jacobian*(1-g*g)/(2*math.pi**2)
+            else:
+                # another function from its table: factor 2/pi
+                J = azimuth_integrals(z0, z1, table)
+                weight = (right-left)/2*gw[j]*last*jacobian*2/math.pi
             # 3. moments: (x0 + x1 cos)^i (z0 + z1 cos)^j expanded in powers of cos
             result[0] += weight*J[0]
             result[1] += weight*(x0*J[0]+x1*J[1])
@@ -458,7 +466,8 @@ def entry_density(r: float, cosine: float, path: float, g: float, gx: np.ndarray
 # (scripts/glass_entry_settings.py profile, 14-core Mac under load, 2026-12-12).
 @njit(cache=True)
 def cumulative_entry_moments(r: float, cosine: float, paths: np.ndarray, g: float, sx: np.ndarray,
-                             sw: np.ndarray, ex: np.ndarray, ew: np.ndarray) -> np.ndarray:
+                             sw: np.ndarray, ex: np.ndarray, ew: np.ndarray,
+                             table: PhaseTable | None = None) -> np.ndarray:
     r"""Step 5: cumulative moments :math:`F_{ij}(S_n) = \int_{S_0}^{S_n} f_{ij}(S)\,dS` on a path grid, unit sphere.
 
     Between neighbouring nodes :math:`[S_{n-1}, S_n]`,
@@ -521,6 +530,7 @@ def cumulative_entry_moments(r: float, cosine: float, paths: np.ndarray, g: floa
                     # no representable node inside the interval
                     continue
                 weight = (right-left)/2*math.pi/2*math.cos(angle)*sw[j]
-                value += weight*entry_density(r=r, cosine=cosine, path=path, g=g, gx=ex, gw=ew)
+                value += weight*entry_density(r=r, cosine=cosine, path=path, g=g, gx=ex, gw=ew,
+                                              table=table)
         output[n] = output[n-1]+value
     return output

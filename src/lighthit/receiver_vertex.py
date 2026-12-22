@@ -156,6 +156,7 @@ from .angular import ResolventRows, free_tail_ratios_m, solve_tail_system_m
 from .axial_source import real_spherical_harmonics
 from .directional import CouplingTable, first_entry_contract
 from .medium import Medium
+from .phase_functions import HenyeyGreenstein, PhaseFunction
 from .receiver import SphereSurface
 from .receiver_adjoint import normalized_legendre, solve_exterior
 from .receiver_first import MOMENT_POWERS, first_entry_profile
@@ -178,7 +179,7 @@ RETURN_PATH_ORDER = 8
 FIT_LATITUDES, FIT_AZIMUTHS = 6, 8
 
 #: Entries of the cache of :func:`return_geometry`: the geometry of one
-#: medium (its ``g`` and extent) and of the one used just before it.
+#: medium (its phase function and extent) and of the one used just before it.
 RETURN_GEOMETRY_CACHE = 2
 
 
@@ -852,7 +853,7 @@ def harmonic_fit(outward_cosine: float, fit: FitDirections) -> np.ndarray:
     return np.linalg.lstsq(fit.design, harmonics, rcond=None)[0]
 
 
-def path_density(outward_cosine: float, g: float, extent: float, path_nodes: int,
+def path_density(outward_cosine: float, phase: PhaseFunction, extent: float, path_nodes: int,
                  gauss_nodes: np.ndarray, gauss_weights: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     r"""Path nodes :math:`s` and the weighted density :math:`w\,dF_1/ds` of the first return of one pencil (step 4).
 
@@ -867,8 +868,7 @@ def path_density(outward_cosine: float, g: float, extent: float, path_nodes: int
     ----------
     outward_cosine : float
         :math:`\mu_u`.
-    g : float
-        HG asymmetry.
+    phase : lighthit.phase_functions.PhaseFunction
     extent : float
         Largest path, glass radii.
     path_nodes : int
@@ -887,11 +887,12 @@ def path_density(outward_cosine: float, g: float, extent: float, path_nodes: int
     -------
     The nodes lie between the start and the extent, and carry 10 moments:
 
-    >>> nodes, density = path_density(0.5, 0.9, 20.0, 16, *np.polynomial.legendre.leggauss(8))
+    >>> nodes, density = path_density(0.5, HenyeyGreenstein(0.9), 20.0, 16, *np.polynomial.legendre.leggauss(8))
     >>> density.shape[1], bool(0 < nodes.min() and nodes.max() <= 20.0)
     (10, True)
     """
-    profile = first_entry_profile(SphereSurface(1.), distance_m=1., direction_cosine=-outward_cosine, g=g,
+    profile = first_entry_profile(SphereSurface(1.), distance_m=1., direction_cosine=-outward_cosine,
+                                  phase_function=phase,
                                   max_path_m=extent, path_nodes=path_nodes, outgoing_boundary=True)
     half_width = np.diff(profile.path_m) / 2
     nodes = (profile.path_m[1:] + profile.path_m[:-1])[:, None] / 2 + half_width[:, None] * gauss_nodes
@@ -901,7 +902,7 @@ def path_density(outward_cosine: float, g: float, extent: float, path_nodes: int
     return nodes.ravel(), density
 
 
-def build_return_geometry(g: float, extent: float, angle_nodes: int, path_nodes: int) -> ReturnGeometry:
+def build_return_geometry(phase: PhaseFunction, extent: float, angle_nodes: int, path_nodes: int) -> ReturnGeometry:
     r"""Step 4, geometry: first-entry profiles of pencils that leave the unit sphere, and the harmonic fit.
 
     A photon leaves the glass at the outward cosine :math:`\mu_u`, the nodes
@@ -915,8 +916,7 @@ def build_return_geometry(g: float, extent: float, angle_nodes: int, path_nodes:
 
     Parameters
     ----------
-    g : float
-        HG asymmetry.
+    phase : lighthit.phase_functions.PhaseFunction
     extent : float
         Largest path, glass radii.
     angle_nodes : int
@@ -930,7 +930,7 @@ def build_return_geometry(g: float, extent: float, angle_nodes: int, path_nodes:
 
     Example
     -------
-    >>> geometry = build_return_geometry(0.9, 20.0, angle_nodes=4, path_nodes=16)
+    >>> geometry = build_return_geometry(HenyeyGreenstein(0.9), 20.0, angle_nodes=4, path_nodes=16)
     >>> geometry.paths.shape[0], geometry.density.shape[-1], geometry.polynomials.shape
     (4, 10, (4, 10, 16))
     """
@@ -946,7 +946,7 @@ def build_return_geometry(g: float, extent: float, angle_nodes: int, path_nodes:
     polynomials = []
     for cosine in mu:
         # 3. profile of the pencil that leaves the unit sphere, weighted density at the Gauss nodes
-        nodes, weighted = path_density(cosine, g, extent, path_nodes, gauss_nodes, gauss_weights)
+        nodes, weighted = path_density(cosine, phase, extent, path_nodes, gauss_nodes, gauss_weights)
         paths.append(nodes)
         density.append(weighted)
         # 4. harmonics in the frame of the glass normal, fitted in the moments
@@ -956,16 +956,15 @@ def build_return_geometry(g: float, extent: float, angle_nodes: int, path_nodes:
 
 
 @lru_cache(maxsize=RETURN_GEOMETRY_CACHE)
-def return_geometry(g: float, extent: float, angle_nodes: int, path_nodes: int) -> ReturnGeometry:
+def return_geometry(phase: PhaseFunction, extent: float, angle_nodes: int, path_nodes: int) -> ReturnGeometry:
     r"""Step 4, geometry, cached: :func:`build_return_geometry` for repeated frequencies of one medium.
 
-    The geometry depends on the medium only through ``g`` and ``extent``, so
+    The geometry depends on the medium only through the phase function and ``extent``, so
     all frequencies of one wavelength share it.
 
     Parameters
     ----------
-    g : float
-        HG asymmetry.
+    phase : lighthit.phase_functions.PhaseFunction
     extent : float
         Largest path, glass radii.
     angle_nodes : int
@@ -981,17 +980,17 @@ def return_geometry(g: float, extent: float, angle_nodes: int, path_nodes: int) 
     -------
     The second call returns the stored object:
 
-    >>> first = return_geometry(0.9, 20.0, angle_nodes=4, path_nodes=16)
-    >>> first is return_geometry(0.9, 20.0, angle_nodes=4, path_nodes=16)
+    >>> first = return_geometry(HenyeyGreenstein(0.9), 20.0, angle_nodes=4, path_nodes=16)
+    >>> first is return_geometry(HenyeyGreenstein(0.9), 20.0, angle_nodes=4, path_nodes=16)
     True
     """
-    return build_return_geometry(g, extent, angle_nodes, path_nodes)
+    return build_return_geometry(phase, extent, angle_nodes, path_nodes)
 
 
 def first_return(omega_per_ns: float, medium: Medium, *, glass_radius_m: float,
                  table: CouplingTable, velocity_degree: int,
                  config: ReceiverVertexConfig) -> np.ndarray:
-    r"""Step 4: outward vertex of order 1, :math:`\mu\,\psi_1^\dagger(R^+)`, with the full HG phase function.
+    r"""Step 4: outward vertex of order 1, :math:`\mu\,\psi_1^\dagger(R^+)`, with the full phase function.
 
     For the outward cosine :math:`\mu_u` the returning light with the
     acceptance :math:`Y_\lambda^m` is
@@ -1048,7 +1047,7 @@ def first_return(omega_per_ns: float, medium: Medium, *, glass_radius_m: float,
         raise ValueError('geometric return requires acceptance degree <=3')
     R = glass_radius_m
     extent = -np.log(config.exterior_relative_bound) / (medium.extinction_per_m * R)
-    geometry = return_geometry(medium.g, extent, angle_nodes=config.return_angle_nodes,
+    geometry = return_geometry(medium.phase_function, extent, angle_nodes=config.return_angle_nodes,
                                path_nodes=config.return_path_nodes)
     sigma_t = complex_extinction_per_m(medium, omega_per_ns)
     attenuation = np.exp(-sigma_t * R * geometry.paths)
@@ -1247,7 +1246,7 @@ def receiver_rows(k: np.ndarray, omega_per_ns: float, medium: Medium, scattering
     sigma_t = complex_extinction_per_m(medium, omega_per_ns)
     ratios = free_tail_ratios_m(k_per_m=k, d0_per_m=sigma_t, degree=output_degree, max_m=top_acceptance,
                                 backend=backend)
-    gamma = medium.scattering_per_m * medium.g ** np.arange(N + 1)
+    gamma = medium.scattering_per_m * medium.phase_function.legendre_coefficients(N)
     gamma[L + 1:] = 0.
     first = {}
     multiple = {}

@@ -153,6 +153,7 @@ from scipy.integrate import quad_vec
 from scipy.linalg import eigh_tridiagonal
 from scipy.special import roots_legendre
 
+from ..phase_functions import required_asymmetry
 from ..angular import check_degree
 from ..medium import Medium
 
@@ -250,7 +251,8 @@ def symmetric_off_diagonal(medium: Medium, degree: int) -> np.ndarray:
     array([2.886751])
     """
     ell = np.arange(degree + 1)
-    a_l = medium.extinction_per_m - medium.scattering_per_m * medium.g ** ell
+    g = required_asymmetry(medium, "the stationary modes")
+    a_l = medium.extinction_per_m - medium.scattering_per_m * g ** ell
     j = np.arange(1, degree + 1)
     return (j / np.sqrt(4 * j * j - 1)
             / np.sqrt(a_l[:-1] * a_l[1:]))
@@ -532,7 +534,7 @@ def single_scalar_current(radius_m: float, medium: Medium, angular_order: int = 
     node, weight = gauss_legendre_unit_interval(angular_order)
     mu_t = medium.extinction_per_m
     mu_s = medium.scattering_per_m
-    g = medium.g
+    g = required_asymmetry(medium, "the stationary modes")
 
     def integrand(excess):
         S = r + excess

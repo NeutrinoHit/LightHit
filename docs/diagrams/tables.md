@@ -254,7 +254,6 @@ flowchart LR
   axial_source_real_spherical_harmonics([axial_source.real_spherical_harmonics])
   cache_CacheGrid([cache.CacheGrid])
   green_SolverSettings([green.SolverSettings])
-  medium_Medium([medium.Medium])
   _directional_numba_PreparedDirectionalKernel_apply --> _directional_numba_PreparedDirectionalKernel_acceptance_weights
   _directional_numba_PreparedDirectionalKernel_apply --> _directional_numba_PreparedDirectionalKernel_check_arguments
   _directional_numba_PreparedDirectionalKernel_apply --> _directional_numba_PreparedDirectionalKernel_check_radii
@@ -317,7 +316,6 @@ flowchart LR
   directional_DirectionalCache_load --> cache_CacheGrid
   directional_DirectionalCache_load --> directional_CouplingTable_build
   directional_DirectionalCache_load --> green_SolverSettings
-  directional_DirectionalCache_load --> medium_Medium
   directional_DirectionalCache_save --> directional_DirectionalCache_metadata
   directional_FirstEntry_contract --> directional_first_entry_contract
   directional_acceptance_bandwidth --> cache_acceptance_coefficients

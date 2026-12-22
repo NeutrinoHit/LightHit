@@ -144,6 +144,8 @@ import numpy as np
 from numpy.typing import ArrayLike
 from scipy.linalg import eigh_tridiagonal
 from scipy.special import roots_legendre
+
+from ..phase_functions import required_asymmetry
 from ..medium import Medium
 from ..angular import check_degree
 
@@ -456,7 +458,8 @@ class PlaneParallelModes:
 
         # 1. Moment removal.
         ell = np.arange(degree + 1)
-        removal_per_m = medium.extinction_per_m - medium.scattering_per_m * medium.g ** ell
+        g = required_asymmetry(medium, "the plane-parallel solution")
+        removal_per_m = medium.extinction_per_m - medium.scattering_per_m * g ** ell
 
         # 2. Signed lengths and moment vectors.
         eigen = _eigen_lengths(ell, removal_per_m)
@@ -465,7 +468,7 @@ class PlaneParallelModes:
 
         # 3. Projection of the incident beam.
         source = medium.scattering_per_m * (
-            (np.sqrt((2 * ell + 1) / removal_per_m) * medium.g ** ell) @ orthogonal_vectors)
+            (np.sqrt((2 * ell + 1) / removal_per_m) * g ** ell) @ orthogonal_vectors)
 
         # 4. Half-range flux projections.
         weights = _half_range_weights(degree, ell)
@@ -842,7 +845,8 @@ def single_scattered_radiance(depth_m: ArrayLike, mu: ArrayLike, medium: Medium)
     z = _depths(depth_m)[:, None]
     mu = np.atleast_1d(np.asarray(mu, float))[None, :]
     extinction_per_m = medium.extinction_per_m
-    phase_per_m_sr = henyey_greenstein(mu, medium.g) * medium.scattering_per_m
+    g = required_asymmetry(medium, "the plane-parallel solution")
+    phase_per_m_sr = henyey_greenstein(mu, g) * medium.scattering_per_m
     with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
         downward = _once_scattered_downward(z=z, mu=mu, extinction_per_m=extinction_per_m)
         upward = _once_scattered_upward(z=z, mu=mu, extinction_per_m=extinction_per_m)

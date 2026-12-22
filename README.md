@@ -65,9 +65,10 @@ writes an interactive page of the event.
 
 ## Limits
 
-* The OMs are glass spheres of one radius in homogeneous water with
-  Henyey-Greenstein scattering. Boundaries, shadows, electronics, noise and the
-  trigger are left out.
+* The OMs are glass spheres of one radius in homogeneous water. The scattering
+  follows the Henyey-Greenstein, Rayleigh or Fournier-Forand law, a table of
+  measured values or a mixture of them. Boundaries, shadows, electronics, noise
+  and the trigger are left out.
 * The result is a mean: no photon is sampled.
 * The laser shines equally in all directions.
 

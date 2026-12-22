@@ -210,7 +210,7 @@ classDiagram
   }
   class BoundInputs {
     receiver : np.ndarray
-    g : float
+    phase : PhaseFunction
     area_m2 : float
   }
   class BoundOptics {
@@ -683,7 +683,7 @@ classDiagram
     tables : dict
     acceptance : np.ndarray
     edges_ns : np.ndarray
-    g : float
+    phase_function : PhaseFunction
     glass_radius_m : float
     of()
     receivers()
@@ -1347,6 +1347,8 @@ flowchart LR
     muon_track_first_bounds_piece_geometry[piece_geometry]
     muon_track_first_bounds_photons_at_nodes[photons_at_nodes]
     muon_track_first_bounds_cone_separation[cone_separation]
+    muon_track_first_bounds_density_beyond[density_beyond]
+    muon_track_first_bounds_angle_integral_upper[angle_integral_upper]
     muon_track_first_bounds_ray_response[ray_response]
     muon_track_first_bounds_ray_metadata[ray_metadata]
     muon_track_first_bounds_line_metadata[line_metadata]
@@ -1354,7 +1356,6 @@ flowchart LR
     muon_track_first_bounds_checked_line_inputs[checked_line_inputs]
     muon_track_first_bounds_bound_optics[bound_optics]
     muon_track_first_bounds_check_nonnegative_rates[check_nonnegative_rates]
-    muon_track_first_bounds_hg_phase_max[hg_phase_max]
     muon_track_first_bounds_ray_bounds_pe[ray_bounds_pe]
     muon_track_first_bounds_first_scattering_segment_bounds[first_scattering_segment_bounds]
     muon_track_first_bounds_line_response[line_response]
@@ -1623,8 +1624,6 @@ flowchart LR
     muon_line_light_LineOptics_of[LineOptics.of]
     muon_line_light_LineOptics_receivers[LineOptics.receivers]
     muon_line_light_LineOptics_clock[LineOptics.clock]
-    muon_line_light_phase_function_angles[phase_function_angles]
-    muon_line_light_phase_function_share[phase_function_share]
     muon_line_light_triangle_sides[triangle_sides]
     muon_line_light_path_in_water[path_in_water]
     muon_line_light_glass_solid_angle[glass_solid_angle]
@@ -1842,6 +1841,7 @@ flowchart LR
   _halo_line_numba_HaloNodes([_halo_line_numba.HaloNodes])
   _halo_line_numba_halo_order1([_halo_line_numba.halo_order1])
   _halo_line_numba_ring_histogram([_halo_line_numba.ring_histogram])
+  _phase_function_numba_scattered_cosine([_phase_function_numba.scattered_cosine])
   _portable_fingerprint([_portable.fingerprint])
   _portable_same_values([_portable.same_values])
   _ring_light_numba_Clock([_ring_light_numba.Clock])
@@ -1862,8 +1862,6 @@ flowchart LR
   line_light_glass_solid_angle([line_light.glass_solid_angle])
   line_light_hidden_by_glass([line_light.hidden_by_glass])
   line_light_path_in_water([line_light.path_in_water])
-  line_light_phase_function_angles([line_light.phase_function_angles])
-  line_light_phase_function_share([line_light.phase_function_share])
   line_light_polynomial_acceptance([line_light.polynomial_acceptance])
   line_light_triangle_sides([line_light.triangle_sides])
   model_WavelengthQuadrature([model.WavelengthQuadrature])
@@ -1879,6 +1877,9 @@ flowchart LR
   packet_skip_packet_first_bounds([packet_skip.packet_first_bounds])
   packet_skip_seed_packets([packet_skip.seed_packets])
   packet_skip_select_skips([packet_skip.select_skips])
+  phase_functions_phase_from_options([phase_functions.phase_from_options])
+  phase_functions_phase_record([phase_functions.phase_record])
+  phase_functions_same_phase_function([phase_functions.same_phase_function])
   point_ge2_blas_PointSystem([point_ge2_blas.PointSystem])
   point_ge2_blas_apply_point_spectral_blas([point_ge2_blas.apply_point_spectral_blas])
   point_ge2_blas_checked_window([point_ge2_blas.checked_window])
@@ -1973,13 +1974,10 @@ flowchart LR
   muon_cone_line_cone_nodes --> _cone_line_numba_ConeNodes
   muon_cone_line_cone_nodes --> muon_cone_line_nodes_along_the_line
   muon_cone_line_cone_nodes --> muon_cone_line_nodes_around_the_photon
-  muon_cone_line_nodes_along_the_line --> line_light_phase_function_angles
-  muon_cone_line_nodes_along_the_line --> line_light_phase_function_share
   muon_cone_line_nodes_along_the_line --> muon_cone_line__columns
   muon_cone_line_nodes_along_the_line --> muon_cone_line__unit_gauss
   muon_cone_line_nodes_along_the_line --> muon_cone_line_equal_azimuths
   muon_cone_line_nodes_along_the_line --> muon_cone_line_row_shifts
-  muon_cone_line_nodes_around_the_photon --> line_light_phase_function_angles
   muon_cone_line_nodes_around_the_photon --> muon_cone_line__columns
   muon_cone_line_nodes_around_the_photon --> muon_cone_line__unit_gauss
   muon_cone_line_nodes_around_the_photon --> muon_cone_line_equal_azimuths
@@ -2059,7 +2057,6 @@ flowchart LR
   muon_halo_line_compile_halo_line --> muon_halo_line_track_along_axis
   muon_halo_line_compile_halo_line --> muon_packets_muon_axis
   muon_halo_line_halo_nodes --> _halo_line_numba_HaloNodes
-  muon_halo_line_halo_nodes --> line_light_phase_function_angles
   muon_halo_line_line_order1 --> _halo_line_numba_HaloBands
   muon_halo_line_line_order1 --> _halo_line_numba_halo_order1
   muon_halo_line_line_order1 --> muon_halo_line_halo_nodes
@@ -2101,6 +2098,7 @@ flowchart LR
   muon_optics_contract_contract_matches --> _portable_same_values
   muon_optics_contract_primary_spectral_quadrature --> model_WavelengthQuadrature
   muon_optics_contract_track_first_optical_contract --> muon_optics_contract_primary_spectral_quadrature
+  muon_optics_contract_track_first_optical_contract --> phase_functions_phase_record
   muon_point_ge2__apply_points --> _directional_numba_axis_in_pair_frame
   muon_point_ge2__apply_points --> _directional_numba_pair_geometry
   muon_point_ge2__apply_points --> _directional_numba_radial_interval
@@ -2176,12 +2174,15 @@ flowchart LR
   muon_positive_fluence_PositiveFluenceAtlas_points --> muon_positive_fluence_point_queries
   muon_positive_fluence_PositiveFluenceAtlas_segments --> muon_positive_fluence_segment_queries
   muon_positive_fluence_endpoint_histogram --> muon_positive_fluence_onto_cone
+  muon_positive_fluence_photon_endpoints --> _phase_function_numba_scattered_cosine
   muon_positive_fluence_photon_endpoints --> muon_positive_fluence_henyey_greenstein_cosine
   muon_positive_fluence_photon_endpoints --> muon_positive_fluence_scattered_direction
   muon_positive_fluence_point_queries --> muon_positive_fluence_linear_bracket
   muon_positive_fluence_segment_queries --> muon_positive_fluence__prefix_at
   muon_positive_fluence_segment_queries --> muon_positive_fluence_linear_bracket
   muon_preview_acceptance_maximum --> angular_preview_acceptance_legendre
+  muon_preview_check_atlas_optics --> phase_functions_phase_from_options
+  muon_preview_check_atlas_optics --> phase_functions_same_phase_function
   muon_preview_group_elements --> muon_preview_check_cherenkov_elements
   muon_preview_group_elements --> muon_preview_shortest_axis
   muon_preview_independent_preview --> angular_preview_query_angular_groups
@@ -2274,6 +2275,7 @@ flowchart LR
   muon_track_first_atlas_TrackFirstQueries_query_charge --> muon_track_first_atlas_checked_source_range
   muon_track_first_atlas_TrackFirstQueries_query_charge_many --> muon_track_first_atlas_acceptance_features
   muon_track_first_atlas_TrackFirstQueries_query_charge_many --> muon_track_first_atlas_checked_source_range
+  muon_track_first_atlas__atlas_metadata --> phase_functions_phase_record
   muon_track_first_atlas_build_track_first_atlas --> muon_track_first_atlas__atlas_metadata
   muon_track_first_atlas_build_track_first_atlas --> muon_track_first_atlas__checked_acceptance_alpha
   muon_track_first_atlas_build_track_first_atlas --> muon_track_first_atlas__checked_radii
@@ -2287,6 +2289,7 @@ flowchart LR
   muon_track_first_atlas_orientation_nodes --> muon_track_first_atlas_acceptance_features
   muon_track_first_atlas_prefix_difference --> muon_track_first_atlas__prefix_at_end
   muon_track_first_atlas_write_atlas_store --> muon_track_first_atlas__sha256_of_file
+  muon_track_first_bounds_angle_integral_upper --> muon_track_first_bounds_hg_angle_integral_over_sine_upper
   muon_track_first_bounds_bound_optics --> muon_track_first_bounds_acceptance_upper
   muon_track_first_bounds_bound_optics --> muon_track_first_bounds_receiver_surface_factor
   muon_track_first_bounds_checked_line_inputs --> muon_track_first_bounds_checked_area_m2
@@ -2297,7 +2300,6 @@ flowchart LR
   muon_track_first_bounds_combined_first_scattering_segment_bounds --> muon_track_first_bounds_check_nonnegative_rates
   muon_track_first_bounds_combined_first_scattering_segment_bounds --> muon_track_first_bounds_checked_line_inputs
   muon_track_first_bounds_combined_first_scattering_segment_bounds --> muon_track_first_bounds_checked_ray_inputs
-  muon_track_first_bounds_combined_first_scattering_segment_bounds --> muon_track_first_bounds_hg_phase_max
   muon_track_first_bounds_combined_first_scattering_segment_bounds --> muon_track_first_bounds_line_bounds_pe
   muon_track_first_bounds_combined_first_scattering_segment_bounds --> muon_track_first_bounds_line_metadata
   muon_track_first_bounds_combined_first_scattering_segment_bounds --> muon_track_first_bounds_piece_geometry
@@ -2312,11 +2314,9 @@ flowchart LR
   muon_track_first_bounds_infinite_track_first_scattering_bounds --> muon_track_first_bounds_bound_optics
   muon_track_first_bounds_infinite_track_first_scattering_bounds --> muon_track_first_bounds_check_nonnegative_rates
   muon_track_first_bounds_infinite_track_first_scattering_bounds --> muon_track_first_bounds_checked_line_inputs
-  muon_track_first_bounds_infinite_track_first_scattering_bounds --> muon_track_first_bounds_hg_phase_max
   muon_track_first_bounds_infinite_track_first_scattering_bounds --> muon_track_first_bounds_line_bounds_pe
   muon_track_first_bounds_infinite_track_first_scattering_bounds --> muon_track_first_bounds_line_metadata
   muon_track_first_bounds_infinite_track_first_scattering_bounds --> muon_track_first_bounds_piece_geometry
-  muon_track_first_bounds_line_bounds_pe --> muon_track_first_bounds_hg_phase_max
   muon_track_first_bounds_line_bounds_pe --> muon_track_first_bounds_line_response
   muon_track_first_bounds_line_bounds_pe --> muon_track_first_bounds_round_up
   muon_track_first_bounds_line_metadata --> muon_track_first_bounds_receiver_surface_factor
@@ -2328,7 +2328,8 @@ flowchart LR
   muon_track_first_bounds_ray_bounds_pe --> muon_track_first_bounds_ray_response
   muon_track_first_bounds_ray_bounds_pe --> muon_track_first_bounds_round_up
   muon_track_first_bounds_ray_metadata --> muon_track_first_bounds_receiver_surface_factor
-  muon_track_first_bounds_ray_response --> muon_track_first_bounds_hg_angle_integral_over_sine_upper
+  muon_track_first_bounds_ray_response --> muon_track_first_bounds_angle_integral_upper
+  muon_track_first_bounds_ray_response --> muon_track_first_bounds_density_beyond
   muon_track_first_bounds_yukawa_convolution_elementary_upper --> muon_track_first_bounds_checked_convolution_arguments
   muon_track_first_bounds_yukawa_convolution_elementary_upper --> muon_track_first_bounds_round_up
   muon_track_first_bounds_yukawa_convolution_upper --> muon_track_first_bounds_checked_convolution_arguments
@@ -2363,6 +2364,7 @@ flowchart LR
   muon_track_ge2_atlas_row_bracket --> muon_track_ge2_atlas_lagrange_weights
   muon_track_ge2_atlas_track_ge2_optics_match --> muon_track_ge2_atlas_track_ge2_optics_metadata
   muon_track_ge2_atlas_track_ge2_optics_match --> optics_contract_contract_matches
+  muon_track_ge2_atlas_track_ge2_optics_metadata --> phase_functions_phase_record
   muon_track_ge2_atlas_write_disk_atlas --> muon_track_ge2_atlas_row_normalization
   muon_track_ge2_atlas_write_example_atlas --> muon_track_ge2_atlas_write_disk_atlas
   muon_track_ge2_atlas_write_example_atlas --> track_ge2_primitive_look_polynomials

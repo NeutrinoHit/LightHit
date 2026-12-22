@@ -137,6 +137,8 @@ from lighthit.muon._surface_preview_mc import MomentEstimate, first_tail, positi
 from lighthit.muon.angular_preview import MOMENT_COUNT, cubic_response
 from lighthit.muon.positive_fluence import PositiveFluenceAtlas
 from lighthit.muon.track_ge2_primitive import cone_point_evaluator, orientation_basis_looks
+from lighthit._phase_function_numba import PhaseTable
+from lighthit.phase_functions import HenyeyGreenstein, phase_from_options, phase_record, same_phase_function
 from lighthit.prompt import spectral_tables
 from lighthit.receiver_first_spectral import SpectralFirstEntry
 
@@ -558,7 +560,9 @@ class ConeFirstOptics:
     radius_m : float
         Glass radius :math:`R`.
     g : float
-        Scattering asymmetry of the water.
+        Mean cosine of the scattering, a length scale of the paths.
+    phase_table : PhaseTable or None
+        Arrays of a phase function other than Henyey-Greenstein.
     log_radii : (n,) array
         :math:`\ln(r / 1\,\mathrm{m})` of the radii of the first-entry tables.
     hit_charge, miss_charge : (B, I, J, 10) arrays
@@ -592,6 +596,7 @@ class ConeFirstOptics:
     azimuth_nodes: np.ndarray
     azimuth_weights: np.ndarray
     phi_panel: float
+    phase_table: PhaseTable | None = None
 
     def tail_arguments(self) -> tuple:
         """The first eight fields, in the order that ``first_tail`` reads its ``arguments`` tuple."""
@@ -607,7 +612,8 @@ def cone_first_optics(spectral: SpectralFirstEntry, tables: dict, *, radius_m: f
         radius_m=radius_m, g=spectral.g, log_radii=np.log(spectral.radii_m), hit_charge=spectral.hit_charge,
         miss_charge=spectral.miss_charge, mu_t=tables['mut'], mu_s=tables['mus'], group_speed=tables['speed'],
         s0=tables['s0w'], s2=tables['s2w'], phase_index=tables['phase_index'], azimuth_nodes=azimuth_nodes,
-        azimuth_weights=azimuth_weights, phi_panel=phi_panel)
+        azimuth_weights=azimuth_weights, phi_panel=phi_panel,
+        phase_table=(spectral.phase_function or HenyeyGreenstein(spectral.g)).kernel().table)
 
 
 @dataclass(frozen=True, eq=False)
@@ -740,7 +746,8 @@ class PreviewPhysics:
             R=self.optics.radius_m, g=self.optics.g, mu=self.tables['mut'], ms=self.tables['mus'],
             source_weights=light.light, cones=light.cosines,
             evaluate=first_tail, arguments=self.optics.tail_arguments(),
-            proposal=self.reference_proposal, radial_high=self.radial_window_end_m)
+            proposal=self.reference_proposal, radial_high=self.radial_window_end_m,
+            table=self.optics.phase_table)
 
     def replace_cells(self, i_rho: int, draft: RowDraft, failed: np.ndarray) -> None:
         """Replace the ``failed`` GE2 cells of the draft by the positive reference (step 5)."""
@@ -855,7 +862,8 @@ class PreviewBuild:
         condition = float(np.linalg.cond(self.physics.orientation.design))
         return {
             # grid and units, from the template
-            **{key: template.metadata[key] for key in ('g', 'tables', 'units', 'coefficient_contract')},
+            **phase_record(phase_from_options(template.metadata)),
+            **{key: template.metadata[key] for key in ('tables', 'units', 'coefficient_contract')},
             'kind': 'first-entry angular preview with independent positive local references',
             'angular_moments': True,
             # angular kernel
@@ -917,7 +925,9 @@ def preparation_identity(args: argparse.Namespace, *, ge2_optics: str, reference
 
 def check_q1_matches_model(kernel: TransportKernel, spectral: SpectralFirstEntry, tables: dict) -> None:
     """Raise unless the Q1 tables were built for the glass and the water of the model."""
-    if kernel.receiver_contract()['radius_m'] != spectral.radius_m or kernel.medium.g != spectral.g:
+    same_scattering = same_phase_function(kernel.medium.phase_function,
+                                          spectral.phase_function or HenyeyGreenstein(spectral.g))
+    if kernel.receiver_contract()['radius_m'] != spectral.radius_m or not same_scattering:
         raise ValueError('Q1 geometry differs from model')
     for key in ('mut', 'mus', 'speed', 's0w', 's2w'):
         if not np.allclose(tables[key], spectral.tables[key], rtol=Q1_OPTICS_RTOL, atol=0):

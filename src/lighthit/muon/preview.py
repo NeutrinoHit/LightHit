@@ -109,6 +109,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 from numba import njit, prange
 
+from ..phase_functions import phase_from_options, same_phase_function
 from .angular_preview import acceptance_legendre, query_angular_groups
 from .positive_fluence import PositiveFluenceAtlas, linear_bracket
 
@@ -865,7 +866,8 @@ def check_atlas_optics(atlas: PositiveFluenceAtlas, kernel: TransportKernel,
     Parameters
     ----------
     atlas : PositiveFluenceAtlas
-        With ``metadata['tables']``, ``metadata['g']`` and, unless
+        With ``metadata['tables']``, ``metadata['g']`` (HG) or
+        ``metadata['phase_function']`` and, unless
         ``selection_only``, ``metadata['angular_receiver_contract']``.
     kernel : TransportKernel
     rtol : float
@@ -891,7 +893,7 @@ def check_atlas_optics(atlas: PositiveFluenceAtlas, kernel: TransportKernel,
     ``s0w``, ``s2w``   spectral weights of :math:`C_0` and :math:`C_2` on the nodes
     =================  ============================================================
 
-    The scattering asymmetry :math:`g` is compared separately.
+    The phase function (for HG its :math:`g`) is compared separately.
 
     Example
     -------
@@ -919,8 +921,9 @@ def check_atlas_optics(atlas: PositiveFluenceAtlas, kernel: TransportKernel,
     for key in ('wavelength_nm', 'mus', 'mut', 'phase_index', 's0w', 's2w'):
         if not np.allclose(np.asarray(stored[key], float), tables[key], rtol=rtol, atol=0):
             raise ValueError(f'preview atlas optics differ from the kernel ({key})')
-    if not np.isclose(float(atlas.metadata.get('g', np.nan)), kernel.medium.g, rtol=rtol, atol=0):
-        raise ValueError('preview atlas optics differ from the kernel (g)')
+    recorded = {key: atlas.metadata[key] for key in ('g', 'phase_function') if key in atlas.metadata}
+    if not recorded or not same_phase_function(phase_from_options(recorded), kernel.medium.phase_function):
+        raise ValueError('preview atlas optics differ from the kernel (phase function)')
     if selection_only:
         return
     boundary = atlas.metadata.get('angular_receiver_contract')

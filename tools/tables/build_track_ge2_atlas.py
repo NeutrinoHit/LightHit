@@ -137,6 +137,7 @@ from lighthit.muon.track_ge2_atlas import DiskTrackGe2Atlas, row_normalization, 
 from lighthit.muon.track_ge2_primitive import (
     ASINH_STEP, MAX_PANEL_M, MONOMIALS, SegmentPrimitive, build_track_ge2_orientation_row,
     cone_point_evaluator, orientation_basis_looks, track_ge2_axial_edges)
+from lighthit.phase_functions import phase_from_options, same_phase_function
 from lighthit.readout import inverse_bins
 from lighthit.receiver import SphereSurface
 from lighthit.receiver_vertex import ReceiverVertexConfig
@@ -691,8 +692,8 @@ def check_cached_medium(cache: Path, cache_names: tuple, metadata: dict) -> None
     """Check that the directional tables were solved for the water of the kernel.
 
     The wavelengths must be equal; absorption, scattering and group index
-    must agree to a relative 1e-12 and the asymmetry to an absolute 1e-14
-    (roundoff of a value stored as JSON text and read back).
+    must agree to a relative 1e-12 and the phase functions as in
+    :func:`lighthit.phase_functions.same_phase_function`.
     """
     recorded = [directional_metadata(cache, name)['medium'] for name in cache_names]
     wavelengths = np.array([medium['wavelength_nm'] for medium in recorded])
@@ -702,9 +703,11 @@ def check_cached_medium(cache: Path, cache_names: tuple, metadata: dict) -> None
     for field in ('absorption_per_m', 'scattering_per_m', 'group_index'):
         if not np.allclose([medium[field] for medium in recorded], metadata[field], rtol=1e-12, atol=0):
             raise ValueError('cached optical coefficients mismatch: ' + field)
-    recorded_g = [medium['g'] for medium in recorded]
-    if not np.allclose(recorded_g, metadata['g'], rtol=0, atol=1e-14):
-        raise ValueError(f"mean cosine g of the directional tables {recorded_g} differs from the model {metadata['g']}")
+    phase = phase_from_options(metadata)
+    for medium in recorded:
+        if not same_phase_function(phase_from_options(medium), phase):
+            raise ValueError(f"the phase function of the directional tables {phase_from_options(medium)} "
+                             f"differs from the model {phase}")
 
 
 def atlas_limitations(*, wavelength_nodes: int, radius_max_m: float) -> dict:

@@ -52,7 +52,7 @@ import numpy as np
 
 from .._receiver_first_groups import PencilGroups
 from ..medium import Medium
-from ..single import hg_phase
+from ..phase_functions import hg_phase
 from . import new_axes
 
 if TYPE_CHECKING:
@@ -147,7 +147,7 @@ def order1_density(along_m: np.ndarray, r_m: float, theta: float, medium: Medium
     r"""Light per metre of a unit pencil that scatters once at :math:`s` and enters a small glass.
 
     :math:`p` is the Henyey-Greenstein phase function per steradian,
-    :math:`\int_{4\pi} p\,d\Omega = 1` (:func:`lighthit.single.hg_phase`), and
+    :math:`\int_{4\pi} p\,d\Omega = 1` (:func:`lighthit.phase_functions.hg_phase`), and
     :math:`\chi` is the scattering angle at :math:`s`; the glass subtends the
     solid angle :math:`\pi R^2/\rho^2`.
 
@@ -196,7 +196,7 @@ def order1_density(along_m: np.ndarray, r_m: float, theta: float, medium: Medium
     rho_m = distance_to_om_m(along_m, r_m, theta)
     cos_chi = (r_m * np.cos(theta) - along_m) / rho_m
     return (medium.scattering_per_m * np.exp(-medium.extinction_per_m * (along_m + rho_m))
-            * hg_phase(cos_chi, medium.g) * np.pi * radius_m ** 2 / rho_m ** 2)
+            * medium.phase_function(cos_chi) * np.pi * radius_m ** 2 / rho_m ** 2)
 
 
 def scattering_points(r_m: float, theta: float, medium: Medium, *, radius_m: float,

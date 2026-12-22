@@ -119,6 +119,7 @@ import numpy as np
 from numpy.typing import ArrayLike
 
 from ._receiver_first_lookup import charge_and_time_bounds, charge_groups
+from .phase_functions import phase_record
 from .receiver_first_atlas import FirstEntryAtlas, GroupResponse
 from .receiver_first_rows import BRANCHES, time_primitive
 from .receiver_first_spectral import (BAND_RELATIVE_TOLERANCE, PencilGroups, bin_budget, checked_edges,
@@ -284,7 +285,7 @@ def atlas_signature(atlas: FirstEntryAtlas) -> str:
     >>> len(atlas_signature(atlas))
     64
     """
-    record = dict(radius=atlas.radius_m, g=atlas.g, config=asdict(atlas.config),
+    record = dict(radius=atlas.radius_m, **phase_record(atlas.phase_function), config=asdict(atlas.config),
                   tables={name: value.tolist() for name, value in atlas.tables.items()},
                   builder=atlas.metadata.get('builder_sha256'), time_u_max=atlas.metadata['time_u_max'])
     digest = hashlib.sha256(json.dumps(record, sort_keys=True).encode())
@@ -396,7 +397,7 @@ def _shares_cells(coarse: FirstEntryAtlas, fine: FirstEntryAtlas) -> bool:
     Then the cells found on the coarse charge tables serve the fine lookup
     too.
     """
-    return (coarse.radius_m == fine.radius_m and coarse.g == fine.g
+    return (coarse.radius_m == fine.radius_m and coarse.phase_function == fine.phase_function
             and coarse.radii_m.dtype == fine.radii_m.dtype
             and np.array_equal(coarse.radii_m, fine.radii_m)
             and coarse.hit_charge.shape[1] == fine.hit_charge.shape[1]
@@ -514,6 +515,7 @@ class AdaptiveFirstEntry:
                         time_error_reference_sha256=atlas_signature(fine), convergence_verified=False,
                         quadratic_time=bool(quadratic))
         coarse_atlas = FirstEntryAtlas(radii_m=fine.radii_m, radius_m=fine.radius_m, g=fine.g, tables=fine.tables,
+                                       phase_function=fine.phase_function,
                                        config=replace(fine.config, time_nodes=(count - 1) // stride + 1),
                                        metadata=metadata, **data)
         return cls(fine=fine, coarse=coarse_atlas, **errors, **quadratic)

@@ -81,6 +81,7 @@ import numpy as np
 
 from .._portable import RTOL, fingerprint, same_values
 from ..model import WavelengthQuadrature
+from ..phase_functions import phase_record
 
 if TYPE_CHECKING:
     from ..medium import Medium
@@ -214,7 +215,7 @@ def track_first_optical_contract(kernel: TransportKernel, *,
                                                    wavelength_range_nm=kernel.config.wavelength_range_nm)
     tables = spectral_tables(local)
     values = dict(acceptance_alpha=np.asarray(kernel.acceptance()["alpha"]).tolist(),
-                  effective_area_m2=float(kernel.detector.effective_area_m2[0]), g=float(kernel.medium.g),
+                  effective_area_m2=float(kernel.detector.effective_area_m2[0]), **phase_record(kernel.medium.phase_function),
                   spectral_order=int(spectral_order), spectral_nodes=len(local.wavelength.wavelength_nm),
                   spectral_tables={key: np.asarray(value).tolist() for key, value in tables.items()})
     values["receiver_contract"] = kernel.receiver_contract()

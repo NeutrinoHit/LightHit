@@ -42,7 +42,7 @@ Rules that hold for every route:
   integration of `exp(-i omega t)` over each bin, never clipped), so they can
   be slightly negative.
 * Order 0 is unscattered light, order 1 light scattered exactly once (full
-  Henyey-Greenstein phase function, extinction `mu_a + mu_s` on both flights,
+  phase function, extinction `mu_a + mu_s` on both flights,
   group velocity, OM acceptance at the true arrival direction;
   `prompt.py`, module docstring), order >=2 everything else, from the RTE
   tables (section 4). Orders 0 and 1 are integrated in physical time; order

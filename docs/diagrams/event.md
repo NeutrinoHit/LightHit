@@ -180,6 +180,8 @@ flowchart LR
     bgvd__response_wavelength_grid[_response_wavelength_grid]
     bgvd__identifier_arrays[_identifier_arrays]
     bgvd__model_arrays[_model_arrays]
+    bgvd__scattering_arrays[_scattering_arrays]
+    bgvd__archived_phase_function[_archived_phase_function]
     bgvd_load_model[load_model]
     bgvd__archived_medium[_archived_medium]
     bgvd__archived_response[_archived_response]
@@ -258,6 +260,8 @@ flowchart LR
   geometry_identifier([geometry.identifier])
   model_DetectorArray([model.DetectorArray])
   model_SpectralMedium([model.SpectralMedium])
+  phase_functions_HenyeyGreenstein([phase_functions.HenyeyGreenstein])
+  phase_functions_phase_function_from_record([phase_functions.phase_function_from_record])
   receiver_SphereSurface([receiver.SphereSurface])
   transport_TransportKernel([transport.TransportKernel])
   api_build --> transport_TransportKernel
@@ -266,12 +270,16 @@ flowchart LR
   bgvd_OMResponse_check --> bgvd__response_wavelength_grid
   bgvd__archived_detector --> bgvd__archived_surface
   bgvd__archived_detector --> model_DetectorArray
+  bgvd__archived_medium --> bgvd__archived_phase_function
   bgvd__archived_medium --> model_SpectralMedium
+  bgvd__archived_phase_function --> phase_functions_HenyeyGreenstein
+  bgvd__archived_phase_function --> phase_functions_phase_function_from_record
   bgvd__archived_surface --> receiver_SphereSurface
   bgvd__check_supplied_response --> bgvd__response_wavelength_grid
   bgvd__check_supplied_response --> bgvd__supplied_efficiency
   bgvd__example_model --> model_DetectorArray
   bgvd__model_arrays --> bgvd__identifier_arrays
+  bgvd__model_arrays --> bgvd__scattering_arrays
   bgvd__supplied_detector --> bgvd__identifiers
   bgvd__supplied_detector --> bgvd__supplied_efficiency
   bgvd__supplied_detector --> model_DetectorArray

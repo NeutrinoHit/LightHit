@@ -388,11 +388,11 @@ def _first_entry_ready(kernel: lh.TransportKernel) -> bool:
 
     The products are ``q1-reference``, ``q1-adaptive``, ``geometry`` and
     ``q1-bands``. They must load, carry the default full grids, and agree
-    with the kernel on the sphere radius, ``g``, the radial nodes, the
+    with the kernel on the sphere radius, the phase function, the radial nodes, the
     optical tables and the geometry signature of the bands.
     """
     root = kernel.config.first_entry_tables
-    g = kernel.medium.g
+    phase = kernel.medium.phase_function
     radius_m = float(kernel.detector.receiver_surface.radii(1)[0])
     radii_m = _demo_radii_m(kernel)
     tables = optical_tables(spectral_tables(kernel))
@@ -409,14 +409,14 @@ def _first_entry_ready(kernel: lh.TransportKernel) -> bool:
         and geometry.config == geometry_config
         and bands.config == SpectralFirstEntryConfig())
     radius_matches = reference.radius_m == bands.radius_m == radius_m
-    g_matches = reference.g == geometry.g == bands.g == g
+    phase_matches = reference.phase_function == geometry.phase_function == bands.phase_function == phase
     radii_match = (np.array_equal(reference.radii_m, radii_m)
                    and np.array_equal(geometry.radii_unit, radii_m / radius_m))
     signature_matches = bands.metadata.get("geometry_signature") == geometry_signature(geometry)
     optics_match = all(np.array_equal(values, reference.tables[key])
                        and np.array_equal(values, bands.tables[key])
                        for key, values in tables.items())
-    return (grids_match and radius_matches and g_matches and radii_match
+    return (grids_match and radius_matches and phase_matches and radii_match
             and signature_matches and optics_match)
 
 

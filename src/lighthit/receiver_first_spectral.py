@@ -161,6 +161,7 @@ from . import _receiver_band_first
 from ._portable import same_values
 from ._receiver_band_first import BandBins, BandCharges, charge_bounds, fold_row, node_paths, sum_band_groups
 from ._table_checkpoint import JoinedArrays, radial_blocks, run_blocks, source_fingerprint
+from .phase_functions import HenyeyGreenstein, PhaseFunction, phase_from_options, phase_record
 from .receiver_first_rows import BRANCHES, MOMENTS, optical_tables
 from .receiver_geometry import ReceiverGeometry
 from .receiver_time import QuadraticPanels, greedy_count, quadratic_rule, time_levels
@@ -567,7 +568,7 @@ def geometry_signature(geometry: ReceiverGeometry) -> str:
     >>> len(geometry_signature(geometry))
     64
     """
-    data = dict(g=geometry.g, radii=geometry.radii_unit.tolist(), config=asdict(geometry.config),
+    data = dict(**phase_record(geometry.phase_function), radii=geometry.radii_unit.tolist(), config=asdict(geometry.config),
                 maximum=geometry.path_u_max, excess=geometry.max_excess_unit)
     return hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
 
@@ -820,6 +821,8 @@ class SpectralFirstEntry:
         Table rows of the bands read before (:meth:`band_rows`).
     checked_geometry : weakref.ref or None
         The geometry that passed :meth:`check_geometry`.
+    phase_function : lighthit.phase_functions.PhaseFunction
+        The function of the geometry; None is HG with ``g``.
     """
     radii_m: np.ndarray
     geometry_indices: np.ndarray
@@ -838,6 +841,10 @@ class SpectralFirstEntry:
     band_cache: dict = field(default_factory=dict, init=False, repr=False, compare=False)
     band_row_cache: dict = field(default_factory=dict, init=False, repr=False, compare=False)
     checked_geometry: weakref.ref | None = field(default=None, init=False, repr=False, compare=False)
+    phase_function: PhaseFunction | None = None
+
+    def __post_init__(self):
+        self.phase_function = self.phase_function or HenyeyGreenstein(self.g)
 
     @classmethod
     def build(cls, *, geometry: ReceiverGeometry, radius_m: float, tables: dict,
@@ -911,7 +918,7 @@ class SpectralFirstEntry:
             data[branch + '_cdf'] = cdf
             data[branch + '_error'] = error
         return cls(radii_m=radii_m, geometry_indices=indices, radius_m=radius_m, g=geometry.g, tables=tables,
-                   config=config, metadata=_build_metadata(geometry), **data)
+                   phase_function=geometry.phase_function, config=config, metadata=_build_metadata(geometry), **data)
 
     def save(self, directory: str | Path) -> None:
         """Write one ``.npy`` per array, the quadratic bounds if prepared, then ``manifest.json``.
@@ -960,7 +967,7 @@ class SpectralFirstEntry:
 
     def _manifest(self) -> dict:
         """The manifest: metadata, glass, phase function, settings and optics."""
-        return dict(self.metadata, radius_m=self.radius_m, g=self.g, config=asdict(self.config),
+        return dict(self.metadata, radius_m=self.radius_m, **phase_record(self.phase_function), config=asdict(self.config),
                     tables={name: value.tolist() for name, value in self.tables.items()})
 
     def _save_metadata(self, directory: str | Path) -> None:
@@ -990,7 +997,8 @@ class SpectralFirstEntry:
             raise ValueError('unknown spectral Q1 schema')
         arrays = {name: np.load(directory / (name + '.npy'), mmap_mode='r', allow_pickle=False)
                   for name in ARRAY_NAMES}
-        result = cls(radius_m=manifest['radius_m'], g=manifest['g'], tables=optical_tables(manifest['tables']),
+        phase = phase_from_options(manifest)
+        result = cls(radius_m=manifest['radius_m'], g=phase.mean_cosine, phase_function=phase, tables=optical_tables(manifest['tables']),
                      config=SpectralFirstEntryConfig(**manifest['config']), metadata=manifest, **arrays)
         result._check_shapes()
         if manifest.get('quadratic_time'):
@@ -1447,6 +1455,7 @@ class SpectralFirstEntry:
         np.save(output / 'radii_m.npy', radii_m, allow_pickle=False)
         np.save(output / 'geometry_indices.npy', indices, allow_pickle=False)
         band_tables = cls(radii_m=radii_m, geometry_indices=indices, radius_m=float(radius_m), g=geometry.g,
+                          phase_function=geometry.phase_function,
                           tables=tables, config=config, metadata=dict(done.metadata, parallel_workers=workers),
                           **arrays)
         band_tables._save_metadata(output)

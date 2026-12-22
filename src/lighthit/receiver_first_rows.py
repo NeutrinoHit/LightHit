@@ -125,6 +125,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from ._receiver_first_lookup import MOMENTS
+from .phase_functions import HenyeyGreenstein, PhaseFunction, chosen_phase_function
 from .receiver import SphereSurface
 from .receiver_first import first_entry_profile
 from .receiver_first_fold import fold_first_entry
@@ -148,19 +149,6 @@ class QuadratureRule:
     """
     nodes: np.ndarray
     weights: np.ndarray
-
-
-@dataclass(frozen=True)
-class PhaseExtremes:
-    """Smallest and largest value of the HG phase function (:func:`hg_phase_extremes`).
-
-    Attributes
-    ----------
-    minimum, maximum : float
-        :math:`p_{min}` and :math:`p_{max}`, 1/sr.
-    """
-    minimum: float
-    maximum: float
 
 
 @dataclass(frozen=True)
@@ -424,41 +412,51 @@ def angular_coordinate(r: float, R: float, theta: float, branch: str) -> float:
     return np.arcsinh(r / R * (theta - alpha)) / np.arcsinh(r / R * (np.pi - alpha))
 
 
-def hg_phase_extremes(g: float) -> PhaseExtremes:
-    r"""Step 2: the smallest and the largest value of the HG phase function.
+#: Total path, in units of :math:`r + R`, beyond which the scattering angle of
+#: a tail is bounded in :func:`tail_phase_bound`.
+TAIL_PATH_RATIO = 2.0
+
+
+def tail_phase_bound(phase: PhaseFunction, path_ratio: float) -> float:
+    r"""Upper bound of :math:`p` for the light of order 1 on a total path :math:`S \ge \kappa\,(r + R)`, 1/sr.
+
+    The photon scatters at :math:`P` and reaches the glass at :math:`Q`, no
+    farther than :math:`q \le r + R` from its start :math:`O`. In the triangle
+    :math:`OPQ` with :math:`|OP| + |PQ| = S`,
 
     .. math::
-        p_{min} = \frac{1 - |g|}{4\pi(1 + |g|)^2}, \qquad
-        p_{max} = \frac{1 + |g|}{4\pi(1 - |g|)^2},
+        1 - \cos\chi = \frac{S^2 - q^2}{2\,|OP|\,|PQ|} \ge 2\Big(1 - \frac{1}{\kappa^2}\Big),
 
-    at :math:`\cos = \mp 1` for :math:`g > 0`. In numpy; the compiled
-    lookup has its own copy
-    (:func:`lighthit._receiver_geometry_lookup.unit_tail_bound`), because
-    numba may round :math:`(1 - |g|)^2` differently.
+    since :math:`|OP|\,|PQ| \le S^2/4`. A long path needs a scattering by a
+    large angle, so the forward peak does not enter the tail. For HG the bound
+    stays :math:`p_{max}`, which the stored tables were built with.
 
     Parameters
     ----------
-    g : float
-        HG asymmetry, :math:`|g| < 1`.
+    phase : lighthit.phase_functions.PhaseFunction
+    path_ratio : float
+        :math:`\kappa`; below 1 the bound is the largest value of :math:`p`.
 
     Returns
     -------
-    PhaseExtremes
-        1/sr.
+    float
 
     Example
     -------
-    An isotropic phase function is :math:`1/(4\pi)` everywhere:
+    Fournier-Forand water on a path of two distances, where :math:`\chi > 104^\circ`:
 
-    >>> phase = hg_phase_extremes(0.0)
-    >>> bool(phase.minimum == phase.maximum == 1 / (4 * np.pi))
-    True
+    >>> from lighthit.phase_functions import FournierForand
+    >>> phase = FournierForand(particle_index=1.10, size_slope=3.5835)
+    >>> phase.extremes().maximum > 1e5, tail_phase_bound(phase, path_ratio=2.0) < 0.01
+    (True, True)
     """
-    a = abs(g)
-    return PhaseExtremes(minimum=(1 - a) / (4 * np.pi * (1 + a) ** 2), maximum=(1 + a) / (4 * np.pi * (1 - a) ** 2))
+    if isinstance(phase, HenyeyGreenstein) or path_ratio <= 1:
+        return phase.extremes().maximum
+    return float(phase.largest_beyond(2 * (1 - 1 / path_ratio ** 2)))
 
 
-def miss_path_extent(r: float, R: float, g: float, tables: dict, relative: float) -> float:
+def miss_path_extent(r: float, R: float, g: float | None = None, *, tables: dict, relative: float,
+                     phase_function: PhaseFunction | None = None) -> float:
     r"""Step 2: path extent :math:`S_{max}` of a missing pencil.
 
     The light beyond :math:`S_{max}` is at most
@@ -474,17 +472,22 @@ def miss_path_extent(r: float, R: float, g: float, tables: dict, relative: float
     .. math::
         L_f = \sum_b s_{f,b}\,\mu_{s,b}\, e^{-\mu_{t,b}(2r - R)}\,
               p_{min}\,\frac{r - R}{4.5\, r^2},
-        \qquad p_{min} = \frac{1 - |g|}{4\pi(1 + |g|)^2} .
+        \qquad p_{min} = \frac{1 - |g|}{4\pi(1 + |g|)^2}\ \text{for HG} .
 
     Then :math:`S_{max} = \max\big(r,\ \max_f \ln(U_f/(\epsilon L_f))/\mu_{min}\big)`
-    keeps the tail below :math:`\epsilon` (``relative``) of the charge.
+    keeps the tail below :math:`\epsilon` (``relative``) of the charge. For
+    another function than HG :math:`p_{max}` is the bound
+    :func:`tail_phase_bound` on paths longer than :math:`2(r + R)`, and
+    :math:`S_{max}` is at least that long.
 
     Parameters
     ----------
     r, R : float
         Distance and glass radius, m.
     g : float
-        HG asymmetry.
+        HG asymmetry, or
+    phase_function : lighthit.phase_functions.PhaseFunction
+        any phase function.
     tables : dict
         Optics (:func:`optical_tables`).
     relative : float
@@ -502,16 +505,18 @@ def miss_path_extent(r: float, R: float, g: float, tables: dict, relative: float
     338.802
     """
     weights = np.stack((tables['s0w'], tables['s2w']), axis=-1)
-    phase = hg_phase_extremes(g)
+    phase = chosen_phase_function(g, phase_function)
+    hg = isinstance(phase, HenyeyGreenstein)
+    shortest = r if hg else TAIL_PATH_RATIO * (r + R)
     lower = np.sum(weights * tables['mus'][:, None] * np.exp(-tables['mut'][:, None] * (2 * r - R)), axis=0)
-    lower *= phase.minimum * (r - R) / (4.5 * r * r)
-    upper = np.sum(weights * tables['mus'][:, None], axis=0) * (2 * np.pi * phase.maximum / R)
+    lower *= phase.extremes().minimum * (r - R) / (4.5 * r * r)
+    upper = np.sum(weights * tables['mus'][:, None], axis=0) * (2 * np.pi * tail_phase_bound(phase, TAIL_PATH_RATIO) / R)
     used = upper > 0
     if not np.any(used):
         return r + R
     if np.any(lower[used] == 0):
         raise FloatingPointError('Q1 tail lower bound underflows; narrow the atlas range or use logarithmic bounds')
-    return max(r, np.max(np.log(upper[used] / (relative * lower[used]))) / np.min(tables['mut']))
+    return max(shortest, np.max(np.log(upper[used] / (relative * lower[used]))) / np.min(tables['mut']))
 
 
 def time_map(r: float, R: float, theta: float, g: float, speed_max: float) -> TimeMap:
@@ -615,8 +620,9 @@ def spectral_scale(r: float, R: float, tables: dict) -> np.ndarray:
     return np.sum(weights * tables['mus'][:, None] * np.exp(-tables['mut'][:, None] * (r - R)), axis=0) / r
 
 
-def atlas_row(surface: SphereSurface, *, r: float, branch: str, x: float, g: float, tables: dict,
-              config: FirstEntryAtlasConfig, u_grid: np.ndarray, receiver: int = 0) -> AtlasRow:
+def atlas_row(surface: SphereSurface, *, r: float, branch: str, x: float, g: float | None = None,
+              tables: dict, config: FirstEntryAtlasConfig, u_grid: np.ndarray, receiver: int = 0,
+              phase_function: PhaseFunction | None = None) -> AtlasRow:
     r"""Steps 1-5 of one row: the profile to :math:`S_{max}`, folded at the times :math:`t_k`, over :math:`\sigma_f(r)`.
 
     Parameters
@@ -630,7 +636,9 @@ def atlas_row(surface: SphereSurface, *, r: float, branch: str, x: float, g: flo
     x : float
         Angular coordinate of the row.
     g : float
-        HG asymmetry.
+        HG asymmetry, or
+    phase_function : lighthit.phase_functions.PhaseFunction
+        any phase function.
     tables : dict
         Optics (:func:`optical_tables`).
     config : FirstEntryAtlasConfig
@@ -657,6 +665,7 @@ def atlas_row(surface: SphereSurface, *, r: float, branch: str, x: float, g: flo
     True
     """
     R = glass_radius(surface, receiver)
+    phase = chosen_phase_function(g, phase_function)
     weights = np.stack((tables['s0w'], tables['s2w']), axis=-1)
     scale = spectral_scale(r, R, tables)
 
@@ -667,14 +676,15 @@ def atlas_row(surface: SphereSurface, *, r: float, branch: str, x: float, g: flo
     if branch == 'hit':
         extent = np.nextafter(R * np.sqrt((r / R - 1) * (r / R + 1)), np.inf)
     else:
-        extent = miss_path_extent(r=r, R=R, g=g, tables=tables, relative=config.tail_relative_bound)
+        extent = miss_path_extent(r=r, R=R, phase_function=phase, tables=tables, relative=config.tail_relative_bound)
 
     # 3. the time grid t_k = t_f + w sinh(u_k)
-    time_axis = time_map(r=r, R=R, theta=direction.theta, g=g, speed_max=float(np.max(tables['speed'])))
+    time_axis = time_map(r=r, R=R, theta=direction.theta, g=phase.mean_cosine, speed_max=float(np.max(tables['speed'])))
     time = time_axis.front + time_axis.width * np.sinh(u_grid)
 
     # 4. the profile and its fold at t_k
-    profile = first_entry_profile(surface, distance_m=r, direction_cosine=direction.cosine, g=g,
+    profile = first_entry_profile(surface, distance_m=r, direction_cosine=direction.cosine,
+                                  phase_function=phase,
                                   receiver=receiver, max_path_m=extent, path_nodes=config.path_nodes,
                                   path_order=config.path_order, scatter_order=config.scatter_order)
     folded = fold_first_entry(profile, extinction_per_m=tables['mut'], scattering_per_m=tables['mus'],

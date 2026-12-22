@@ -87,7 +87,7 @@ Method
    (:func:`cone_nodes`).
 4. **Quadrature.** :math:`p(\cos\chi)\sin\chi\,d\chi = du/2\pi` with the
    cumulative phase function :math:`u` removes the forward peak, as in
-   :func:`lighthit.muon.line_light.phase_function_angles`. Gauss-Legendre
+   :meth:`lighthit.phase_functions.PhaseFunction.angle_of_share`. Gauss-Legendre
    nodes in :math:`u` and :math:`(\gamma - \alpha)/\chi`, equal steps in
    :math:`\varphi`, :math:`\eta` and :math:`\psi`, the rows of :math:`\varphi` and
    :math:`\eta` shifted against each other, so that the end of a piece cuts
@@ -110,9 +110,10 @@ from typing import TYPE_CHECKING, NamedTuple, Sequence
 import numpy as np
 
 from ._cone_line_numba import ConeBand, ConeNodes, TracksAtOMs, add_band
-from .line_light import LineOptics, LineOrder1, phase_function_angles, phase_function_share, triangle_sides
+from .line_light import LineOptics, LineOrder1, triangle_sides
 
 if TYPE_CHECKING:
+    from ..phase_functions import PhaseFunction
     from ..sources import SpectralLightElements
     from .secondary_first import SecondaryReceivers
 
@@ -231,7 +232,7 @@ def cone_line_order1(tracks: Sequence[SpectralLightElements], receivers: Seconda
     for b, phase_index in enumerate(tables["phase_index"]):
         if phase_index <= 1.:
             continue
-        nodes = cone_nodes(np.arccos(1. / phase_index), optics.g, refine)
+        nodes = cone_nodes(np.arccos(1. / phase_index), optics.phase_function, refine)
         band = ConeBand(s0w=float(tables["s0w"][b]), s2w=float(tables["s2w"][b]), mus_per_m=float(tables["mus"][b]),
                         mut_per_m=float(tables["mut"][b]), speed_m_per_ns=float(tables["speed"][b]))
         add_band(light, tracks=lines, nodes=nodes, receivers=optics.receivers(receivers), band=band,
@@ -364,15 +365,14 @@ def tracks_at_oms(tracks: Sequence[SpectralLightElements], receivers: SecondaryR
 # The nodes (steps 1-4)
 # ---------------------------------------------------------------------------
 
-def cone_nodes(cone_rad: float, g: float, refine: int = 1) -> ConeNodes:
+def cone_nodes(cone_rad: float, phase: PhaseFunction, refine: int = 1) -> ConeNodes:
     r"""Nodes and weights of the two charts together (steps 1-4).
 
     Parameters
     ----------
     cone_rad : float
         :math:`\theta_C`, rad.
-    g : float
-        Asymmetry of the phase function.
+    phase : lighthit.phase_functions.PhaseFunction
     refine : int
         Divides the steps of all integrals (convergence check).
 
@@ -385,7 +385,8 @@ def cone_nodes(cone_rad: float, g: float, refine: int = 1) -> ConeNodes:
     Isotropic scattering of a track without extinction, the OM at 1 m: the
     rays give :math:`\int d\eta\,d\psi\,(\pi - \gamma)/\sin\gamma/(8\pi^2)`,
 
-    >>> nodes = cone_nodes(np.arccos(.75), 0.)
+    >>> from lighthit.phase_functions import HenyeyGreenstein
+    >>> nodes = cone_nodes(np.arccos(.75), HenyeyGreenstein(0.))
     >>> near = nodes.distance < 20.
     >>> end = np.arccosh(20.)
     >>> middles = (np.arange(4000) + .5) / 4000
@@ -396,13 +397,13 @@ def cone_nodes(cone_rad: float, g: float, refine: int = 1) -> ConeNodes:
     >>> bool(abs(nodes.weight[near].sum() / rays - 1.) < .02)
     True
     """
-    around = nodes_around_the_photon(cone_rad, g, refine)
-    along = nodes_along_the_line(cone_rad, g, refine)
+    around = nodes_around_the_photon(cone_rad, phase, refine)
+    along = nodes_along_the_line(cone_rad, phase, refine)
     columns = {name: np.concatenate((getattr(around, name), getattr(along, name))) for name in ConeNodes._fields}
     return ConeNodes(**columns)
 
 
-def nodes_around_the_photon(cone_rad: float, g: float, refine: int = 1) -> ConeNodes:
+def nodes_around_the_photon(cone_rad: float, phase: PhaseFunction, refine: int = 1) -> ConeNodes:
     r"""Nodes in :math:`u, x = (\gamma - \alpha)/\chi, \varphi`: the part :math:`w` of the integral (step 2).
 
     With :math:`p\sin\chi\,d\chi = du/2\pi` and
@@ -414,7 +415,7 @@ def nodes_around_the_photon(cone_rad: float, g: float, refine: int = 1) -> ConeN
 
     Parameters
     ----------
-    cone_rad, g, refine
+    cone_rad, phase, refine
         As in :func:`cone_nodes`.
 
     Returns
@@ -423,7 +424,8 @@ def nodes_around_the_photon(cone_rad: float, g: float, refine: int = 1) -> ConeN
 
     Example
     -------
-    >>> bool(np.all(nodes_around_the_photon(np.arccos(.75), .9).weight > 0.))
+    >>> from lighthit.phase_functions import HenyeyGreenstein
+    >>> bool(np.all(nodes_around_the_photon(np.arccos(.75), HenyeyGreenstein(.9)).weight > 0.))
     True
     """
     # nodes of the three integrals, the rows of phi shifted against each other
@@ -431,7 +433,7 @@ def nodes_around_the_photon(cone_rad: float, g: float, refine: int = 1) -> ConeN
     x, x_weight = np.polynomial.legendre.leggauss(PATH_NODES * refine)
     phi = equal_azimuths(AZIMUTH_NODES * refine)
     shift = row_shifts(len(u), len(x)) * (phi[1] - phi[0])
-    chi, x, phi = np.meshgrid(phase_function_angles(u, g), x, phi, indexing="ij")
+    chi, x, phi = np.meshgrid(phase.angle_of_share(u), x, phi, indexing="ij")
     phi = phi + shift[:, :, None]
     gamma = .5 * chi * (1. + x)
 
@@ -454,7 +456,7 @@ def nodes_around_the_photon(cone_rad: float, g: float, refine: int = 1) -> ConeN
                                weight=weight))
 
 
-def nodes_along_the_line(cone_rad: float, g: float, refine: int = 1) -> ConeNodes:
+def nodes_along_the_line(cone_rad: float, phase: PhaseFunction, refine: int = 1) -> ConeNodes:
     r"""Nodes in :math:`\eta, \psi, u`: the part :math:`1 - w` of the integral (step 1).
 
     Only scattering angles above :math:`\gamma` lead to the OM, that is the
@@ -466,7 +468,7 @@ def nodes_along_the_line(cone_rad: float, g: float, refine: int = 1) -> ConeNode
 
     Parameters
     ----------
-    cone_rad, g, refine
+    cone_rad, phase, refine
         As in :func:`cone_nodes`.
 
     Returns
@@ -475,7 +477,8 @@ def nodes_along_the_line(cone_rad: float, g: float, refine: int = 1) -> ConeNode
 
     Example
     -------
-    >>> bool(np.all(nodes_along_the_line(np.arccos(.75), .9).weight >= 0.))
+    >>> from lighthit.phase_functions import HenyeyGreenstein
+    >>> bool(np.all(nodes_along_the_line(np.arccos(.75), HenyeyGreenstein(.9)).weight >= 0.))
     True
     """
     # nodes of the three integrals, the rows of eta shifted against each other
@@ -495,8 +498,8 @@ def nodes_along_the_line(cone_rad: float, g: float, refine: int = 1) -> ConeNode
     gamma = np.arccos(np.clip(photon[0] * sin_theta + photon[2] * cos_theta, -1., 1.))
 
     # the scattering angles above gamma
-    largest = phase_function_share(np.cos(gamma), g)
-    chi = phase_function_angles(largest * share, g)
+    largest = phase.share_beyond(gamma)
+    chi = phase.angle_of_share(largest * share)
 
     measure = 2. * LINE_END / cells / psi.shape[1] * u_weight * largest / (2. * np.pi * np.sin(chi))
     weight = measure * np.sin(gamma) / (sin_theta**2 + np.sin(gamma)**2)

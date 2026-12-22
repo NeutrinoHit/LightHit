@@ -1108,7 +1108,7 @@ class TransportKernel:
         >>> example_kernel([[3.0, 0.0, 0.0]]).band_key(450.0)["wavelength_nm"]
         450.0
         """
-        band = asdict(self.medium.band(wavelength_nm))
+        band = self.medium.band(wavelength_nm).record()
         band.pop("provenance")
         return band
 
@@ -1288,7 +1288,7 @@ class TransportKernel:
             "schema": "lighthit/cache-manifest/1",
             "package_version": VERSION,
             "wavelength_nm": np.asarray(wavelengths, float).tolist(),
-            "medium": asdict(self.medium),
+            "medium": self.medium.record(),
             "detector": {"modules": len(self.detector),
                          "provenance": self.detector.provenance},
             "config": asdict(self.config),

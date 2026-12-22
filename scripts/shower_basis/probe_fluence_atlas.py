@@ -279,7 +279,7 @@ def main():
         str(paths.work('muon-segments-20261009/first-cache/pack65')),
         str(paths.RTE_CACHE.path()),480.)
     medium=cache_metadata['medium'];mua=medium['absorption_per_m'];mus=medium['scattering_per_m'];g=medium['g']
-    medium_object=Medium(**medium)
+    medium_object=Medium.from_record(medium)
     degree=second['degree'];factor=np.sqrt(2*np.arange(degree+1)+1)[None,:,None]
     radial2=np.ascontiguousarray(second['coefficients'][0,:,:,0,:,0].real*factor)
     radial1=np.ascontiguousarray(first['coefficients'][0,:,:,0,:,0].real*factor)

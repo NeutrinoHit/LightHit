@@ -5,7 +5,7 @@ import importlib
 import pytest
 
 #: Modules whose docstring examples are checked.
-MODULES = ["constants", "_version", "_memory", "_portable", "medium", "model", "receiver",
+MODULES = ["constants", "_version", "_memory", "_portable", "phase_functions", "_phase_function_numba", "medium", "model", "receiver",
            "geometry", "vmf", "hdf5_minimal", "shower_nodes", "figures.medium", "figures.vmf",
            "angular", "_angular_numba", "green", "single", "single_fast", "readout",
            "figures.green", "figures.readout",

@@ -62,6 +62,7 @@ import scipy
 from . import __version__
 from .medium import Medium, synthetic_medium
 from .green import GreenResult, PointGreenSolver, SolverSettings
+from .phase_functions import phase_function_from_record
 from .readout import TimeProfile
 from .providers import load_bgvd_water
 
@@ -265,14 +266,27 @@ def configure(path: str | Path, preset: str | None = None) -> PointConfiguration
 
 
 def _medium_from_config(water: dict[str, Any]) -> Medium:
-    """Water of the ``[medium]`` section: synthetic, explicit parameters or the bgvd water file."""
+    """Water of the ``[medium]`` section: synthetic, explicit parameters or the bgvd water file.
+
+    A table ``[medium.phase_function]`` with ``kind`` and the parameters of the
+    function stands in place of ``g`` (:func:`lighthit.phase_functions.phase_function_from_record`).
+
+    Example
+    -------
+    >>> _medium_from_config({"kind": "parameters", "absorption_per_m": 0.02, "scattering_per_m": 0.03,
+    ...                      "group_index": 1.37, "phase_function": {"kind": "rayleigh"}}).phase_function
+    Rayleigh(depolarization=0.039)
+    """
+    water = dict(water)
+    if "phase_function" in water:
+        water["phase_function"] = phase_function_from_record(water["phase_function"])
     kind = water.get("kind", "synthetic")
     if kind == "synthetic":
         return synthetic_medium()
     if kind == "parameters":
         return Medium(**{name: value for name, value in water.items() if name != "kind"})
     if kind == "bgvd_water":
-        band = {name: water[name] for name in ("wavelength_nm", "g") if name in water}
+        band = {name: water[name] for name in ("wavelength_nm", "g", "phase_function") if name in water}
         return load_bgvd_water(water.get("path"), **band)
     raise ValueError(f"Unknown medium kind: {kind}")
 
@@ -431,7 +445,7 @@ def _report(config: dict[str, Any], medium: Medium, settings: SolverSettings,
     1, ≥2), ``front_time_ns`` (ns), ``solve_runs`` and ``median_solve_s`` (s),
     ``first_quadrature_error``, ``environment``, ``approximation``, ``units``.
     """
-    return dict(version=__version__, medium=asdict(medium), settings=asdict(settings),
+    return dict(version=__version__, medium=medium.record(), settings=asdict(settings),
                 angular_backend=result.angular_backend,
                 single_backend=result.single_backend,
                 timing_note="Each run includes its real costs; first numba use may include JIT compilation/cache loading",

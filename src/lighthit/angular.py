@@ -383,10 +383,11 @@ def complex_extinction(medium: Medium, omega_per_ns: float) -> complex:
 
 
 def scattering_eigenvalues(medium: Medium, scattering_degree: int) -> np.ndarray:
-    r"""HG scattering rates :math:`\gamma_\ell = \mu_s g^\ell` for :math:`\ell = 0..L`, 1/m.
+    r"""Scattering rates :math:`\gamma_\ell = \mu_s \beta_\ell` for :math:`\ell = 0..L`, 1/m.
 
-    The Henyey-Greenstein phase function has the Legendre coefficients
-    :math:`g^\ell` (:mod:`lighthit.medium`), so the scattering operator is
+    :math:`\beta_\ell` are the Legendre coefficients of the phase function
+    (:meth:`lighthit.phase_functions.PhaseFunction.legendre_coefficients`),
+    :math:`g^\ell` for Henyey-Greenstein. The scattering operator is
     diagonal in :math:`\ell` with these eigenvalues.
 
     Parameters
@@ -406,7 +407,7 @@ def scattering_eigenvalues(medium: Medium, scattering_degree: int) -> np.ndarray
     >>> scattering_eigenvalues(medium, 2)
     array([0.1  , 0.05 , 0.025])
     """
-    return medium.scattering_per_m * medium.g ** np.arange(scattering_degree + 1)
+    return medium.scattering_per_m * medium.phase_function.legendre_coefficients(scattering_degree)
 
 
 def legendre_coupling(degree: int) -> np.ndarray:

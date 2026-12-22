@@ -79,7 +79,7 @@ Method
    finite glass.
 4. **Quadrature** (:func:`halo_nodes`). :math:`p(\cos\chi)\sin\chi\,d\chi = du/2\pi` with
    :math:`u` the cumulative phase function
-   (:func:`~lighthit.muon.line_light.phase_function_angles`) removes the forward peak; Gauss-Legendre
+   (:meth:`lighthit.phase_functions.PhaseFunction.angle_of_share`) removes the forward peak; Gauss-Legendre
    nodes in :math:`u` and :math:`2\delta/\chi`, equal steps in
    :math:`\varphi`. Along the line the cells are uniform in
    :math:`\eta = \operatorname{arsinh}((z - z_{OM})/\rho_\perp)`, where
@@ -102,10 +102,11 @@ from typing import TYPE_CHECKING, NamedTuple
 import numpy as np
 
 from ._halo_line_numba import HaloBands, HaloNodes, halo_order1, ring_histogram
-from .line_light import LineOptics, LineOrder1, phase_function_angles
+from .line_light import LineOptics, LineOrder1
 from .muon_packets import MuonAxis, muon_axis
 
 if TYPE_CHECKING:
+    from ..phase_functions import PhaseFunction
     from ..sources import SpectralLightElements
     from .muon_packets import SourcePacket
     from .secondary_first import SecondaryReceivers
@@ -479,10 +480,10 @@ def line_order1(line: HaloLine, receivers: SecondaryReceivers, optics: LineOptic
                       speed_m_per_ns=np.ascontiguousarray(optics.tables["speed"], float))
     # 4. the integrals at every OM
     return halo_order1(line, receivers=optics.receivers(receivers), bands=bands, clock=optics.clock(receivers),
-                       nodes=halo_nodes(optics.g, refine), reach_m=float(reach_m))
+                       nodes=halo_nodes(optics.phase_function, refine), reach_m=float(reach_m))
 
 
-def halo_nodes(g: float, refine: int = 1) -> HaloNodes:
+def halo_nodes(phase: PhaseFunction, refine: int = 1) -> HaloNodes:
     r"""Nodes and weights of the four integrals (step 4).
 
     With :math:`p\sin\chi\,d\chi = du/2\pi` and :math:`d\delta = \tfrac{\chi}{2}dx`
@@ -493,8 +494,7 @@ def halo_nodes(g: float, refine: int = 1) -> HaloNodes:
 
     Parameters
     ----------
-    g : float
-        Asymmetry of the phase function.
+    phase : lighthit.phase_functions.PhaseFunction
     refine : int
         Divides the steps of all integrals.
 
@@ -506,7 +506,8 @@ def halo_nodes(g: float, refine: int = 1) -> HaloNodes:
     -------
     Isotropic scattering, :math:`N_\varphi\sum w = \int_0^\pi \chi\,d\chi/4\pi = \pi/8`:
 
-    >>> nodes = halo_nodes(0., refine=4)
+    >>> from lighthit.phase_functions import HenyeyGreenstein
+    >>> nodes = halo_nodes(HenyeyGreenstein(0.), refine=4)
     >>> bool(abs(nodes.weight.sum() * len(nodes.cos_phi) / (np.pi / 8.) - 1.) < 5e-3)
     True
     """
@@ -517,7 +518,7 @@ def halo_nodes(g: float, refine: int = 1) -> HaloNodes:
     phi = 2. * np.pi * (np.arange(azimuths) + .5) / azimuths
 
     # u from -1..1 to 0..1 and to the scattering angle
-    chi = phase_function_angles(.5 * (u + 1.), g)
+    chi = phase.angle_of_share(.5 * (u + 1.))
     chi_weight = .5 * u_weight / (2. * np.pi) * .5 * chi / np.sin(chi)
     return HaloNodes(chi_rad=chi, x=x, weight=np.outer(chi_weight, x_weight) / azimuths, cos_phi=np.cos(phi),
                      sin_phi=np.sin(phi), cell_eta=CELL_ETA / refine)

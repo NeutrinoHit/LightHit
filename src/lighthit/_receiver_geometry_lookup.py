@@ -434,7 +434,7 @@ def unit_entry_path(rho: float, theta: float) -> float:
 
 @njit(cache=True, inline='always')
 def unit_tail_bound(weight: float, g: float, R: float, scattering_per_m: float, extinction_per_m: float,
-                    path_end_m: float) -> float:
+                    path_end_m: float, phase_max: float | None = None) -> float:
     r"""Step 3: the bound of the light of a missing pencil beyond :math:`S_{end}`.
 
     .. math::
@@ -476,6 +476,9 @@ def unit_tail_bound(weight: float, g: float, R: float, scattering_per_m: float, 
         :math:`\mu_s` and :math:`\mu_t`, 1/m.
     path_end_m : float
         :math:`R S_{end}`, m.
+    phase_max : float, optional
+        :math:`p_{max}` of a function other than HG
+        (:attr:`lighthit.receiver_geometry.ReceiverGeometry.tail_phase_max`), 1/sr.
 
     Returns
     -------
@@ -493,8 +496,8 @@ def unit_tail_bound(weight: float, g: float, R: float, scattering_per_m: float, 
     >>> bool(abs(bound - 0.5 * math.exp(-1.0)) < 1e-15)
     True
     """
-    phase_max = (1 + abs(g)) / (4 * math.pi * (1 - abs(g)) ** 2)
-    return weight * scattering_per_m * 2 * math.pi * phase_max / R * math.exp(-extinction_per_m * path_end_m)
+    largest = (1 + abs(g)) / (4 * math.pi * (1 - abs(g)) ** 2) if phase_max is None else phase_max
+    return weight * scattering_per_m * 2 * math.pi * largest / R * math.exp(-extinction_per_m * path_end_m)
 
 
 @njit(cache=True, inline='always')
@@ -863,7 +866,8 @@ def sum_geometry_groups(radii: np.ndarray, angles: np.ndarray, clocks: np.ndarra
                         maximum: float, max_excess: float, hit_cdf: np.ndarray, hit_total: np.ndarray,
                         hit_entry: np.ndarray, miss_cdf: np.ndarray, miss_total: np.ndarray,
                         extinction_per_m: np.ndarray, scattering_per_m: np.ndarray, speed_m_per_ns: np.ndarray,
-                        weight_field0: np.ndarray, weight_field2: np.ndarray) -> GeometryBins:
+                        weight_field0: np.ndarray, weight_field2: np.ndarray,
+                        phase_max: float | None = None) -> GeometryBins:
     r"""Steps 1-3 for the groups of one OM and every band: charge, time bins and tail bound.
 
     For each group and band the weights are
@@ -897,6 +901,8 @@ def sum_geometry_groups(radii: np.ndarray, angles: np.ndarray, clocks: np.ndarra
         :math:`\mu_t`, :math:`\mu_s` (1/m) and :math:`v` (m/ns) of the bands.
     weight_field0, weight_field2 : (B,) arrays
         :math:`s_0` and :math:`s_2`: weights of the two fields in each band.
+    phase_max : float, optional
+        As in :func:`unit_tail_bound`.
 
     Returns
     -------
@@ -955,7 +961,7 @@ def sum_geometry_groups(radii: np.ndarray, angles: np.ndarray, clocks: np.ndarra
             if not pencil.hit:
                 tail += unit_tail_bound(weight=np.sum(np.abs(weights)), g=g, R=R, scattering_per_m=scattering_per_m[band],
                                         extinction_per_m=extinction_per_m[band],
-                                        path_end_m=profile.path_m[-1])
+                                        path_end_m=profile.path_m[-1], phase_max=phase_max)
     return GeometryBins(charge=charge, bins=bins, tail_bound=tail)
 
 

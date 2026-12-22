@@ -45,9 +45,9 @@ Method
        s = r\,\frac{\sin\alpha}{\sin\chi}, \qquad
        \rho = r\,\frac{\sin\gamma}{\sin\chi} .
 
-2. **Phase function** (:func:`phase_function_angles`,
-   :func:`phase_function_share`). Nodes in the share :math:`u` follow the
-   forward peak.
+2. **Phase function** (:meth:`~lighthit.phase_functions.PhaseFunction.angle_of_share`,
+   :meth:`~lighthit.phase_functions.PhaseFunction.share_beyond`). Nodes in the
+   share :math:`u` of the light scattered beyond an angle follow the forward peak.
 3. **Glass** (:func:`path_in_water`, :func:`glass_solid_angle`,
    :func:`hidden_by_glass`). Parallel light meets the glass at the mean depth
    :math:`R\int_0^1 2c^2 dc = 2R/3` before its centre, so
@@ -75,16 +75,13 @@ from .._ring_light_numba import Clock
 from ..prompt import acceptance_polynomial, spectral_tables
 
 if TYPE_CHECKING:
+    from ..phase_functions import PhaseFunction
     from ..transport import TransportKernel
     from .secondary_first import SecondaryReceivers
 
-__all__ = ["LineOptics", "LineReceivers", "LineOrder1", "phase_function_angles", "phase_function_share",
+__all__ = ["LineOptics", "LineReceivers", "LineOrder1",
            "TriangleSides", "triangle_sides", "path_in_water", "glass_solid_angle", "hidden_by_glass",
            "polynomial_acceptance"]
-
-#: Below this :math:`|g|` the phase function is expanded to first order in
-#: :math:`g`; the exact formulas divide by :math:`g`.
-SMALL_ASYMMETRY = 1e-6
 
 
 # ---------------------------------------------------------------------------
@@ -103,15 +100,15 @@ class LineOptics:
         Coefficients of :math:`1, c, c^2, \\dots` in :math:`a(c)`.
     edges_ns : (E,) array
         Uniform edges of the time bins from the clock origins, ns.
-    g : float
-        Asymmetry of the phase function.
+    phase_function : lighthit.phase_functions.PhaseFunction
+        Phase function of the water.
     glass_radius_m : float
         Radius of the glass :math:`R`, m.
     """
     tables: dict
     acceptance: np.ndarray
     edges_ns: np.ndarray
-    g: float
+    phase_function: PhaseFunction
     glass_radius_m: float
 
     @classmethod
@@ -126,7 +123,8 @@ class LineOptics:
         (32, 100)
         """
         return cls(tables=spectral_tables(kernel), acceptance=acceptance_polynomial(kernel.acceptance()["alpha"]),
-                   edges_ns=np.asarray(kernel.config.relative_time_edges_ns, float), g=float(kernel.medium.g),
+                   edges_ns=np.asarray(kernel.config.relative_time_edges_ns, float),
+                   phase_function=kernel.medium.phase_function,
                    glass_radius_m=float(kernel.receiver_contract()["radius_m"]))
 
     def receivers(self, receivers: SecondaryReceivers) -> LineReceivers:
@@ -167,77 +165,6 @@ class TriangleSides(NamedTuple):
 
     before_m: float    #: s, from the source to the scattering point, m
     after_m: float     #: rho, from the scattering point to the OM, m
-
-
-# ---------------------------------------------------------------------------
-# Phase function (step 2)
-# ---------------------------------------------------------------------------
-
-def phase_function_angles(u: np.ndarray, g: float) -> np.ndarray:
-    r"""Scattering angles beyond which the share ``u`` of the phase function lies.
-
-    .. math::
-        \cos\chi = \frac{1}{2g}\left[1 + g^2 -
-                   \left(\frac{1 - g^2}{1 - g + 2gu}\right)^2\right],
-
-    and :math:`\cos\chi = 2u - 1` at :math:`g = 0`.
-
-    Parameters
-    ----------
-    u : array
-        Shares between 0 and 1.
-    g : float
-        Asymmetry of the phase function.
-
-    Returns
-    -------
-    array
-        :math:`\chi`, rad, of the shape of ``u``.
-
-    Example
-    -------
-    >>> np.degrees(phase_function_angles(np.array([0., .5, 1.]), 0.)).round(6).tolist()
-    [180.0, 90.0, 0.0]
-    >>> cosine = np.cos(phase_function_angles((np.arange(10000) + .5) / 10000, .9))
-    >>> round(float(cosine.mean()), 4)
-    0.9
-    """
-    if abs(g) < SMALL_ASYMMETRY:
-        cosine = 2. * u - 1. + 1.5 * g * (1. - (2. * u - 1.)**2)
-    else:
-        cosine = (1. + g * g - ((1. - g * g) / (1. - g + 2. * g * u))**2) / (2. * g)
-    return np.arccos(np.clip(cosine, -1., 1.))
-
-
-def phase_function_share(cosine: np.ndarray, g: float) -> np.ndarray:
-    r"""Share of the phase function at scattering angles beyond :math:`\arccos` ``cosine``.
-
-    The inverse of :func:`phase_function_angles`:
-
-    .. math::
-        u = \frac{1}{2g}\left[\frac{1 - g^2}{\sqrt{1 + g^2 - 2g\cos\chi}} - (1 - g)\right].
-
-    Parameters
-    ----------
-    cosine : array
-        :math:`\cos\chi`.
-    g : float
-        Asymmetry of the phase function.
-
-    Returns
-    -------
-    array
-        :math:`u`, of the shape of ``cosine``.
-
-    Example
-    -------
-    >>> u = np.array([.1, .5, .9])
-    >>> phase_function_share(np.cos(phase_function_angles(u, .9)), .9).round(12).tolist()
-    [0.1, 0.5, 0.9]
-    """
-    if abs(g) < SMALL_ASYMMETRY:
-        return .5 * (1. + cosine) - .75 * g * (1. - cosine**2)
-    return ((1. - g * g) / np.sqrt(1. + g * g - 2. * g * cosine) - (1. - g)) / (2. * g)
 
 
 # ---------------------------------------------------------------------------

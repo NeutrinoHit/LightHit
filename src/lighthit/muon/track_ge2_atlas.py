@@ -169,6 +169,7 @@ import numpy as np
 from numba import njit
 
 from ..constants import C_VACUUM_M_PER_NS
+from ..phase_functions import phase_record
 from .optics_contract import contract_matches
 from .track_ge2_primitive import MONOMIALS, SegmentPrimitive, look_polynomials
 
@@ -283,7 +284,7 @@ def track_ge2_optics_metadata(kernel: TransportKernel) -> dict:
     data = dict(wavelength_nm=wavelength.wavelength_nm.tolist(), wavelength_weight_nm=wavelength.weight_nm.tolist())
     # the water at the nodes
     data.update({name: np.asarray(value).tolist() for name, value in sample.items()})
-    data['g'] = float(kernel.medium.g)
+    data.update(phase_record(kernel.medium.phase_function))
     # the OM response: acceptance, efficiency, area
     data['alpha'] = np.asarray(kernel.acceptance()['alpha']).tolist()
     data['efficiency'] = np.asarray(kernel.detector.spectral_weight(wavelength.wavelength_nm)).tolist()

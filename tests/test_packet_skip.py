@@ -5,6 +5,7 @@ import numpy as np
 import pytest
 
 from lighthit import prompt
+from lighthit.phase_functions import HenyeyGreenstein
 from lighthit.muon.packet_skip import (bound_constants, packet_first_bounds,
                                                seed_packets, select_skips)
 from lighthit.muon.secondary_first import evaluate_secondary_first
@@ -367,15 +368,15 @@ def test_element_geometry_of_an_om_beside_and_beyond_the_element():
 def test_bound_constants_and_azimuth_partition():
     from types import SimpleNamespace
     from lighthit.muon.packet_skip import azimuth_partition
-    kernel = SimpleNamespace(medium=SimpleNamespace(g=.9),
+    kernel = SimpleNamespace(medium=SimpleNamespace(phase_function=HenyeyGreenstein(.9)),
                              acceptance=lambda: {'alpha': [1., -2., .5]})
     constants = bound_constants(kernel)
     np.testing.assert_allclose(constants.acceptance_max, (1 + 3 * 2 + 5 * .5) / (4 * np.pi))
     np.testing.assert_allclose(constants.phase_max, 1.9 / (4 * np.pi * .01))
-    for bad in (-.1, 1.):
-        with pytest.raises(ValueError, match='0 <= g < 1'):
-            bound_constants(SimpleNamespace(medium=SimpleNamespace(g=bad),
-                                            acceptance=lambda: {'alpha': [1.]}))
+    backward = SimpleNamespace(medium=SimpleNamespace(phase_function=HenyeyGreenstein(-.1)),
+                               acceptance=lambda: {'alpha': [1.]})
+    with pytest.raises(ValueError, match='0 <= g < 1'):
+        bound_constants(backward)
     partition = azimuth_partition(8)
     np.testing.assert_allclose(partition.weight.sum(), 1.)
     assert len(azimuth_partition(0).cos_phi) == 0

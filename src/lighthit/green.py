@@ -103,6 +103,7 @@ from numpy.typing import ArrayLike
 from scipy.special import eval_legendre, roots_legendre, spherical_jn
 
 from .angular import angular_components, check_angular_backend, check_degree
+from .phase_functions import warn_if_cut_short
 from .single import single_quadrature_backend, single_spectrum, unscattered_fluence
 
 if TYPE_CHECKING:
@@ -470,7 +471,7 @@ class GreenResult:
         """
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
-        metadata = dict(medium=asdict(self.medium), settings=asdict(self.settings),
+        metadata = dict(medium=self.medium.record(), settings=asdict(self.settings),
                         angular_backend=self.angular_backend,
                         single_backend=self.single_backend,
                         timings_s=self.timings_s, photons=self.photons,
@@ -553,6 +554,8 @@ class PointGreenSolver:
         if not np.isfinite(photons) or photons < 0 or not np.isfinite(emission_time_ns):
             raise ValueError("Require photons >= 0 and finite emission time")
         settings = self.settings
+        if direction is not None:
+            warn_if_cut_short(self.medium.phase_function, settings.scattering_degree)
 
         # 1. quadrature in k
         quadrature = settings.quadrature()

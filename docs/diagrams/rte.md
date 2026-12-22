@@ -174,11 +174,11 @@ flowchart LR
     green_exact_low_orders[exact_low_orders]
   end
   subgraph single [single]
-    single_hg_phase[hg_phase]
     single_unscattered_fluence[unscattered_fluence]
     single_spheroid_rule[spheroid_rule]
     single_path_rate_numpy[path_rate_numpy]
     single__path_rate_numpy_scalar[_path_rate_numpy_scalar]
+    single__phase_arguments[_phase_arguments]
     single__check_single_backend[_check_single_backend]
     single__path_rate_backend[_path_rate_backend]
     single_single_quadrature_backend[single_quadrature_backend]
@@ -189,6 +189,7 @@ flowchart LR
   end
   subgraph single_fast [single_fast]
     single_fast__hg_phase_scalar[_hg_phase_scalar]
+    single_fast__phase_scalar[_phase_scalar]
     single_fast__directed_rate[_directed_rate]
     single_fast__spheroid_phase_mean[_spheroid_phase_mean]
     single_fast__isotropic_flash_rate[_isotropic_flash_rate]
@@ -207,7 +208,11 @@ flowchart LR
     readout_time_bins[time_bins]
     readout_readout_diagnostics[readout_diagnostics]
   end
+  _phase_function_numba_phase_density([_phase_function_numba.phase_density])
   angular_FreeMoments([angular.FreeMoments])
+  phase_functions_HenyeyGreenstein([phase_functions.HenyeyGreenstein])
+  phase_functions_KernelPhase([phase_functions.KernelPhase])
+  phase_functions_warn_if_cut_short([phase_functions.warn_if_cut_short])
   _angular_numba__free_moments_per_node --> _angular_numba__backward_recurrence_node
   _angular_numba__free_moments_per_node --> _angular_numba__forward_recurrence_node
   _angular_numba_free_moments_numba --> _angular_numba__free_moments_per_node
@@ -262,6 +267,7 @@ flowchart LR
   green_PointGreenSolver_solve --> green_exact_low_orders
   green_PointGreenSolver_solve --> green_multiple_scattering_spectrum
   green_PointGreenSolver_solve --> green_spatial_weights
+  green_PointGreenSolver_solve --> phase_functions_warn_if_cut_short
   green_SolverSettings_quadrature --> green_taper
   green_ballistic_spectrum --> single_unscattered_fluence
   green_exact_low_orders --> green_ballistic_spectrum
@@ -277,20 +283,25 @@ flowchart LR
   readout_time_bins --> single_unscattered_fluence
   single__path_rate_backend --> single__check_single_backend
   single__path_rate_numpy_scalar --> single_path_rate_numpy
-  single_fast__directed_rate --> single_fast__hg_phase_scalar
+  single__phase_arguments --> phase_functions_KernelPhase
+  single_fast__directed_rate --> single_fast__phase_scalar
   single_fast__isotropic_flash_rate --> single_fast__spheroid_phase_mean
-  single_fast__spheroid_phase_mean --> single_fast__hg_phase_scalar
+  single_fast__phase_scalar --> _phase_function_numba_phase_density
+  single_fast__phase_scalar --> single_fast__hg_phase_scalar
+  single_fast__spheroid_phase_mean --> single_fast__phase_scalar
   single_fast_single_scattering_path_rate --> single_fast__directed_rate
   single_fast_single_scattering_path_rate --> single_fast__isotropic_flash_rate
   single_fast_single_spectrum_integrand --> single_fast_single_scattering_path_rate
-  single_path_rate_numpy --> single_hg_phase
+  single_path_rate_numpy --> phase_functions_HenyeyGreenstein
   single_single_bins --> single__path_rate_backend
+  single_single_bins --> single__phase_arguments
   single_single_bins --> single__quadrature_geometry
   single_single_bins --> single_spheroid_rule
   single_single_quadrature_backend --> single__path_rate_backend
   single_single_scattering_rate --> single_path_rate_numpy
   single_single_scattering_rate --> single_spheroid_rule
   single_single_spectrum --> single__path_rate_backend
+  single_single_spectrum --> single__phase_arguments
   single_single_spectrum --> single__quadrature_geometry
   single_single_spectrum --> single_spheroid_rule
   single_single_spectrum --> single_unscattered_fluence

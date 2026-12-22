@@ -30,8 +30,8 @@ symbol                       code                        unit
                              ``mu_a_per_m``
 :math:`p`                    ``albedo``,                 1
                              :math:`\mu_s/\mu_t`
-:math:`g`                    ``optics.g``: Henyey-       1
-                             Greenstein asymmetry
+:math:`p(\cos\chi)`          ``optics.phase_function``:  1/sr
+                             phase function
 :math:`n`                    ``scatterings``: number of  1
                              scatterings of a path
 :math:`q,\ P(n)`             ``PROPOSAL_RATIO_Q``;       1
@@ -61,7 +61,7 @@ script chooses the grid, loops over orders, wavelengths and speeds, and saves
 the result.
 
 1. **Inputs**: read a serialized model or an existing proposal template. They
-   give the optical tables of the wavelength nodes, the asymmetry :math:`g`
+   give the optical tables of the wavelength nodes, the phase function
    and the grid :math:`(\rho, z, \beta)`.
 2. **Resume**: a complete output with the same inputs is reused.
 3. **Paths**: draw :math:`N` paths with
@@ -145,6 +145,7 @@ from lighthit.muon.angular_preview import angular_histogram
 from lighthit.muon.positive_fluence import (
     MOMENT_COUNT, PositiveFluenceAtlas, cell_fluence, cell_volumes_m3, endpoint_histogram, path_weights,
     photon_endpoints)
+from lighthit.phase_functions import PhaseFunction, phase_from_options, phase_record, same_phase_function
 
 #: The two orders of scattering of the atlas: exactly one, and two and more.
 ORDERS = (1, 2)
@@ -201,13 +202,13 @@ class Optics:
         Wavelength nodes: ``wavelength_nm``, ``mut``, ``mus``, ``mua`` (1/m),
         ``phase_index``, ``s0w`` (1/nm)
         (``lighthit.prompt.spectral_tables``).
-    g : float
-        Henyey-Greenstein asymmetry of the water.
+    phase_function : lighthit.PhaseFunction
+        Phase function of the water.
     fingerprint : str
         Fingerprint of the model the tables come from.
     """
     tables: dict
-    g: float
+    phase_function: PhaseFunction
     fingerprint: str
 
 
@@ -374,7 +375,7 @@ def inputs_from_template(path: Path) -> AtlasInputs:
     template = PositiveFluenceAtlas.load(path)
     optics = Optics(
         tables={key: np.asarray(value) for key, value in template.metadata['tables'].items()},
-        g=float(template.metadata['g']),
+        phase_function=phase_from_options(template.metadata),
         fingerprint=template.metadata['model_fingerprint'],
     )
     grid = Grid(rho_edges_m=template.rho_edges_m, z_edges_m=template.z_edges_m,
@@ -401,7 +402,7 @@ def inputs_from_model(args: argparse.Namespace) -> AtlasInputs:
     model = lh.load_model(args.model) if args.model is not None else model_from_ntsim()
     config = lh.KernelConfig(wavelength_nodes=args.wavelength_nodes)
     optics = Optics(tables=spectral_tables(model.kernel(config)),
-                    g=float(model.medium.g), fingerprint=model.fingerprint)
+                    phase_function=model.medium.phase_function, fingerprint=model.fingerprint)
     grid = default_grid(extent_m=args.extent_m, rho_bins=args.rho_bins, z_bins=args.z_bins)
     return AtlasInputs(optics=optics, grid=grid)
 
@@ -409,13 +410,13 @@ def inputs_from_model(args: argparse.Namespace) -> AtlasInputs:
 def inputs_match(old: PositiveFluenceAtlas, *, args: argparse.Namespace, optics: Optics, grid: Grid) -> bool:
     """Whether a complete atlas was built from the inputs of this run (step 2).
 
-    Compared: the sample count, the seed, the model fingerprint, :math:`g`,
+    Compared: the sample count, the seed, the model fingerprint, the phase function,
     the presence of angular moments, the three axes and every optical table.
     """
     same_sampling = (old.metadata['count_per_order'] == args.count
                      and old.metadata['seed'] == args.seed)
     same_model = (old.metadata['model_fingerprint'] == optics.fingerprint
-                  and old.metadata['g'] == optics.g)
+                  and same_phase_function(phase_from_options(old.metadata), optics.phase_function))
     same_kind = (old.angular_moments is not None) == (not args.scalar_only)
     same_axes = (np.array_equal(old.rho_edges_m, grid.rho_edges_m)
                  and np.array_equal(old.z_edges_m, grid.z_edges_m)
@@ -606,8 +607,9 @@ def accumulate_order(result: Accumulated, *, order: int, i_order: int, count: in
     """
     tables = optics.tables
     # 3. paths, in mean free paths: the same for every wavelength
+    phase = optics.phase_function.kernel()
     xyz, scatterings, directions = photon_endpoints(count=count, order=order, seed=seed + i_order,
-                                                    g=optics.g, proposal_p=PROPOSAL_RATIO_Q)
+                                                    g=phase.g, proposal_p=PROPOSAL_RATIO_Q, table=phase.table)
     for i_wavelength in range(len(tables['wavelength_nm'])):
         # 4. weights of this band
         band = band_weights(scatterings, order=order, tables=tables, i_wavelength=i_wavelength)
@@ -635,8 +637,9 @@ def compile_kernels(optics: Optics, grid: Grid, *, angular: bool) -> None:
     Any cone cosine below 1 compiles the same kernel; the cosine of
     :math:`\beta = 1`, :math:`n_\lambda = 4/3` is used.
     """
-    sample, _, directions = photon_endpoints(count=4, order=1, seed=0, g=optics.g,
-                                             proposal_p=PROPOSAL_RATIO_Q)
+    phase = optics.phase_function.kernel()
+    sample, _, directions = photon_endpoints(count=4, order=1, seed=0, g=phase.g,
+                                             proposal_p=PROPOSAL_RATIO_Q, table=phase.table)
     cone_cos = cherenkov_cosine(beta=1.0, n_phase=4 / 3)
     endpoint_histogram(xyz=sample, weights=np.ones(4), cone_cos=cone_cos, scale=1.,
                        rho_edges=grid.rho_edges_m, z_edges=grid.z_edges_m)
@@ -657,7 +660,7 @@ def atlas_metadata(result: Accumulated, *, args: argparse.Namespace, optics: Opt
     has_angular = result.angular is not None
     return dict(
         kind='positive-spectral-cone-histogram-v2' if has_angular else 'positive-spectral-cone-histogram-v1',
-        count_per_order=args.count, seed=args.seed, g=optics.g, proposal_p=PROPOSAL_RATIO_Q,
+        count_per_order=args.count, seed=args.seed, **phase_record(optics.phase_function), proposal_p=PROPOSAL_RATIO_Q,
         model_fingerprint=optics.fingerprint,
         tables={key: value.tolist() for key, value in optics.tables.items()},
         units='m^-2 per source coefficient0; multiply receiver area and acceptance',

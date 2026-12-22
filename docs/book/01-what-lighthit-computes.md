@@ -33,9 +33,9 @@ inactive OM depends on the route (chapters 9 and 10).
 
 The orders count scatterings. Order 0 is light that reaches the OM without any
 scattering. Order 1 is light scattered exactly once. Order $\ge 2$ is all the
-rest. The medium is homogeneous, with absorption, scattering and a
-Henyey-Greenstein (HG) phase function (chapter 2), and the OMs are glass
-spheres of one radius. Every order is counted at the first entry of a photon
+rest. The medium is homogeneous, with absorption, scattering and a phase
+function, by default the Henyey-Greenstein (HG) one (chapter 2), and the OMs
+are glass spheres of one radius. Every order is counted at the first entry of a photon
 into that sphere, so the detector needs a
 {py:class}`~lighthit.receiver.SphereSurface` with one common radius.
 
@@ -84,7 +84,7 @@ angular radius of $1.24^\circ$ (chapter 6). The light crosses the OM sphere with
 integrates over the geometry of the cone and the sphere, in physical time
 (chapter 6, {py:mod}`lighthit.direct_ring`).
 
-**Order 1** keeps the forward peak of the HG phase function, with the photon
+**Order 1** keeps the forward peak of the phase function, with the photon
 leaving its emitter on the cone and scattering once on the way. A truncated
 angular series describes this peak badly. LightHit therefore integrates it in
 coordinate space and physical time over groups of light elements, with the
@@ -185,9 +185,9 @@ its table and order 0 outside it. Chapters 9 to 11 give the rules.
 
 ## Limits
 
-* The medium is homogeneous with an HG phase function, and the OMs are glass
-  spheres of one radius. Boundaries, shadowing, electronics, noise and the
-  trigger are outside the code.
+* The medium is homogeneous with one phase function (HG by default, chapter 2),
+  and the OMs are glass spheres of one radius. Boundaries, shadowing,
+  electronics, noise and the trigger are outside the code.
 * The tables of orders 1 and $\ge 2$ begin at 3 m from an OM. Source points
   closer than that get a near-field correction, and the OMs that used it are
   listed in `metadata["near_field"]`.

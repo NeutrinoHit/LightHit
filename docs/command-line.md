@@ -36,6 +36,24 @@ explicit `[medium].path` (the package or checkout directory). If the path is
 omitted, the provider looks up the locally importable `bgvd_model` package.
 The point calculation uses the water optics with unit detector efficiency.
 
+`g` selects the Henyey-Greenstein phase function. A table
+`[medium.phase_function]` in place of `g` selects another one by its `kind`
+(`henyey_greenstein`, `rayleigh`, `fournier_forand`, `tabulated`, `mixture`)
+and its parameters; see [Phase functions](phase-functions.md):
+
+```toml
+[medium]
+kind = "parameters"
+absorption_per_m = 0.02
+scattering_per_m = 0.022
+group_index = 1.37
+
+[medium.phase_function]
+kind = "fournier_forand"
+particle_index = 1.10
+size_slope = 3.58
+```
+
 ## Installed checks
 
 `lighthit-selftest` builds and reads a small synthetic flash table. It checks

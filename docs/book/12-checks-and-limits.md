@@ -182,7 +182,7 @@ reached, and 0 otherwise. The time diagnostics are outside this code.
 ## Where the approximations fail
 
 * **Medium and OM.** The OMs are spheres of one radius in a homogeneous medium
-  with an HG phase function. Boundaries, shadowing by cables and neighbours,
+  with one phase function (chapter 2). Boundaries, shadowing by cables and neighbours,
   electronics, noise and the trigger are not modelled.
 * **Near field of order $\ge 2$.** The prepared tables start at the radial
   minimum $R$ = 3 m from an OM. Source points closer to an OM take their

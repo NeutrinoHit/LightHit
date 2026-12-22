@@ -50,6 +50,7 @@ from tempfile import TemporaryDirectory
 import numpy as np
 
 from ..direct_ring import example_kernel
+from ..phase_functions import PhaseFunction
 from ..prompt import spectral_tables
 from ..receiver_first_adaptive import AdaptiveFirstEntry
 from ..receiver_first_atlas import FirstEntryAtlas, FirstEntryAtlasConfig
@@ -147,16 +148,16 @@ def build_first_entry_tables(kernel: TransportKernel, root: Path, radii_m: np.nd
     radii_m = np.asarray(radii_m, float)
     surface = kernel.detector.receiver_surface
     radius_m = _glass_radius_m(surface)
-    g = kernel.medium.g
+    phase = kernel.medium.phase_function
     # 1. Sample the kernel water and detector response at its wavelength nodes.
     tables = spectral_tables(kernel)
     # 2. Integrate the first-entry CDFs of grouped pencils and build their
     #    coarser interpolation atlas.
-    _build_pencil_tables(root, radii_m=radii_m, surface=surface, g=g,
+    _build_pencil_tables(root, radii_m=radii_m, surface=surface, phase=phase,
                          tables=tables, config=atlas, progress=progress)
     # 3. Integrate the geometry CDFs of straight segments, in sphere radii.
     segment_geometry = ReceiverGeometry.build(
-        radii_unit=radii_m / radius_m, g=g,
+        radii_unit=radii_m / radius_m, phase_function=phase,
         max_excess_unit=MAX_EXCESS_OVER_RADIUS * radii_m[-1] / radius_m, config=geometry,
         progress=_table_progress(progress, "geometry"))
     segment_geometry.save(root / "geometry")
@@ -184,7 +185,7 @@ def _table_progress(progress: Callable[[str, int, int], None] | None,
     return lambda done, total: progress(name, done, total)
 
 
-def _build_pencil_tables(root: Path, *, radii_m: np.ndarray, surface, g: float, tables: dict,
+def _build_pencil_tables(root: Path, *, radii_m: np.ndarray, surface, phase: PhaseFunction, tables: dict,
                          config: FirstEntryAtlasConfig,
                          progress: Callable[[str, int, int], None] | None) -> None:
     """Method step 2: write ``q1-reference`` and, interpolated from it, ``q1-adaptive``.
@@ -194,7 +195,7 @@ def _build_pencil_tables(root: Path, *, radii_m: np.ndarray, surface, g: float, 
     :meth:`AdaptiveFirstEntry.of` derives from the reference atlas.
     """
     reference_atlas = FirstEntryAtlas.build(
-        radii_m=radii_m, surface=surface, g=g, tables=tables, config=config,
+        radii_m=radii_m, surface=surface, phase_function=phase, tables=tables, config=config,
         progress=_table_progress(progress, "q1-reference"))
     reference_atlas.save(root / "q1-reference")
     if progress is not None:

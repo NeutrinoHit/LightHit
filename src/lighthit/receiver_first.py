@@ -73,7 +73,7 @@ direction (:data:`MOMENT_POWERS`):
 
 where the photon scatters after :math:`\ell_1 = S' - \ell_2`, flies
 :math:`\ell_2` to the glass on the cone of half-angle :math:`\alpha` about
-the line to the centre, and :math:`p` is the HG phase function
+the line to the centre, and :math:`p` is the phase function
 (derivation: :mod:`lighthit._receiver_first_numba`). A pencil of
 :math:`N_\gamma` photons then gives :math:`N_\gamma\,\mu_s\int e^{-\mu_t S}\,dF_{ij}(S)`
 entries per m\ :sup:`2`; times an effective area this is the detected
@@ -96,7 +96,7 @@ the reflection :math:`y \to -y`; the ten moments suffice for any cubic
 angular acceptance and any orientation of the OM
 (:func:`lighthit.receiver_first_fold.acceptance_moment_weights`).
 
-Approximations: single HG scattering in a homogeneous medium; a sphere that
+Approximations: single scattering in a homogeneous medium; a sphere that
 absorbs every photon it receives; the total path :math:`S \le` ``max_path_m``
 (the table extent; :func:`lighthit.receiver_first_fold.fold_first_entry`
 bounds the tail beyond it).
@@ -108,11 +108,21 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from .phase_functions import PhaseFunction, chosen_phase_function
 from .receiver import SphereSurface
 
 #: Powers :math:`(i, j)` of the ten stored moments :math:`d_x^i d_z^j`.
 MOMENT_POWERS = ((0, 0), (1, 0), (0, 1), (2, 0), (1, 1),
                 (0, 2), (3, 0), (2, 1), (1, 2), (0, 3))
+
+
+#: Nearest and farthest extra path node from the entry of a pencil that hits,
+#: in units of the distance (:func:`entry_offsets`). Without these nodes the
+#: light of a pencil aimed at the centre from 6 radii is 0.37 % off for
+#: Fournier-Forand water (n = 1.10, slope 3.58), with them 1e-5
+#: (``tests/test_phase_function_glass.py``).
+NEAREST_ENTRY_NODE = 1e-10
+FARTHEST_ENTRY_NODE = 3e-3
 
 
 @dataclass(frozen=True)
@@ -139,7 +149,9 @@ class FirstEntryProfile:
     direction_cosine : float
         :math:`\cos\theta`.
     g : float
-        HG asymmetry.
+        HG asymmetry; the mean cosine of another function.
+    phase_function : lighthit.phase_functions.PhaseFunction or None
+        The phase function; None is HG with ``g``.
     """
     path_m: np.ndarray
     cumulative_m_inv: np.ndarray
@@ -147,6 +159,7 @@ class FirstEntryProfile:
     distance_m: float
     direction_cosine: float
     g: float
+    phase_function: PhaseFunction | None = None
 
 
 @dataclass(frozen=True)
@@ -188,9 +201,10 @@ class PencilGeometry:
 
 
 def first_entry_profile(surface: SphereSurface, *, distance_m: float, direction_cosine: float,
-                        g: float, max_path_m: float, receiver: int = 0, path_nodes: int = 256,
+                        g: float | None = None, max_path_m: float, receiver: int = 0, path_nodes: int = 256,
                         path_order: int = 8, scatter_order: int = 16,
-                        outgoing_boundary: bool = False) -> FirstEntryProfile:
+                        outgoing_boundary: bool = False,
+                        phase_function: PhaseFunction | None = None) -> FirstEntryProfile:
     r"""Cumulative direction moments of the first entries of one pencil, scattered once.
 
     Parameters
@@ -224,6 +238,8 @@ def first_entry_profile(surface: SphereSurface, *, distance_m: float, direction_
         Allow a pencil that starts on the glass, :math:`r = R`, and leaves
         it, :math:`\cos\theta \le 0`: the first return of light that left
         the sphere (:mod:`lighthit.receiver_vertex`).
+    phase_function : lighthit.phase_functions.PhaseFunction, optional
+        Any phase function, in place of ``g``.
 
     Returns
     -------
@@ -258,8 +274,10 @@ def first_entry_profile(surface: SphereSurface, *, distance_m: float, direction_
         raise ValueError('the source must be outside the receiver surface')
     if not np.isfinite(direction_cosine) or abs(direction_cosine) > 1:
         raise ValueError('direction_cosine must be finite and in [-1, 1]')
-    if not np.isfinite(g) or abs(g) >= 1:
-        raise ValueError('g must be finite and in (-1, 1)')
+    phase = chosen_phase_function(g, phase_function)
+    # g is the asymmetry of HG; for another function the mean cosine, which
+    # only grades the path grid
+    g, table = phase.kernel()
     if not np.isfinite(max_path_m) or max_path_m <= distance_m-radius_m:
         raise ValueError('max_path_m must exceed the glass path front')
     for name, value in (('path_nodes', path_nodes), ('path_order', path_order),
@@ -272,19 +290,19 @@ def first_entry_profile(surface: SphereSurface, *, distance_m: float, direction_
     pencil = pencil_geometry(distance_m/radius_m, direction_cosine=direction_cosine,
                              maximum=max_path_m/radius_m)
     # 2. path grid with the cuts at the front, the entry and the tangent
-    paths = path_grid(pencil, g=g, path_nodes=path_nodes)
+    paths = path_grid(pencil, g=g, path_nodes=path_nodes, sharp_peak=table is not None)
     # 3. cumulative moments on the unit sphere (the compiled kernel is imported
     #    here: Numba is optional, and lighthit imports this module without it)
     from ._receiver_first_numba import cumulative_entry_moments
     sx, sw = np.polynomial.legendre.leggauss(path_order)
     ex, ew = np.polynomial.legendre.leggauss(scatter_order)
     cumulative = cumulative_entry_moments(r=pencil.r, cosine=direction_cosine, paths=paths, g=g,
-                                          sx=sx, sw=sw, ex=ex, ew=ew)
+                                          sx=sx, sw=sw, ex=ex, ew=ew, table=table)
     # 4. metres
     physical = physical_profile(paths, cumulative, radius_m=radius_m)
     return FirstEntryProfile(path_m=physical.path_m, cumulative_m_inv=physical.cumulative_m_inv,
                              receiver_radius_m=radius_m, distance_m=float(distance_m),
-                             direction_cosine=float(direction_cosine), g=float(g))
+                             direction_cosine=float(direction_cosine), g=float(g), phase_function=phase)
 
 
 def pencil_geometry(r: float, *, direction_cosine: float, maximum: float) -> PencilGeometry:
@@ -323,7 +341,23 @@ def pencil_geometry(r: float, *, direction_cosine: float, maximum: float) -> Pen
                           tangent=np.sqrt((r-1)*(r+1)), maximum=maximum, hits=hits, entry=entry)
 
 
-def path_grid(pencil: PencilGeometry, *, g: float, path_nodes: int) -> np.ndarray:
+def entry_offsets(r: float) -> np.ndarray:
+    r"""Distances from the entry of the extra path nodes of a sharp forward peak, glass radii.
+
+    They double from :data:`NEAREST_ENTRY_NODE` to :data:`FARTHEST_ENTRY_NODE`,
+    both in units of the distance :math:`r`.
+
+    Example
+    -------
+    >>> offsets = entry_offsets(5.0)
+    >>> len(offsets), bool(offsets[1] / offsets[0] < 2.1)
+    (25, True)
+    """
+    doublings = int(np.log2(FARTHEST_ENTRY_NODE / NEAREST_ENTRY_NODE))
+    return r * np.geomspace(NEAREST_ENTRY_NODE, FARTHEST_ENTRY_NODE, doublings + 1)
+
+
+def path_grid(pencil: PencilGeometry, *, g: float, path_nodes: int, sharp_peak: bool = False) -> np.ndarray:
     r"""Step 2: path grid of the unit sphere, split where the density changes its form.
 
     The cuts are :math:`s_f`, :math:`s_e` (a pencil that hits),
@@ -342,6 +376,13 @@ def path_grid(pencil: PencilGeometry, *, g: float, path_nodes: int) -> np.ndarra
 
     :math:`g` only grades the mesh; it changes no weight.
 
+    With ``sharp_peak`` a pencil that hits gets the nodes
+    :func:`entry_offsets` on both sides of :math:`s_e`. A photon scattered by
+    a small :math:`\chi` on the way to the glass enters at
+    :math:`|S - s_e| \propto \chi^2`, so a density
+    :math:`p \propto \chi^{-1.4}` at small angles (Fournier-Forand) is an
+    integrable power :math:`|S - s_e|^{-0.7}` there.
+
     Parameters
     ----------
     pencil : PencilGeometry
@@ -350,6 +391,8 @@ def path_grid(pencil: PencilGeometry, *, g: float, path_nodes: int) -> np.ndarra
         HG asymmetry.
     path_nodes : int
         :math:`N`, intervals per piece.
+    sharp_peak : bool
+        Refine at the entry; used for every function but HG.
 
     Returns
     -------
@@ -381,6 +424,10 @@ def path_grid(pencil: PencilGeometry, *, g: float, path_nodes: int) -> np.ndarra
         else:
             piece = lo+(hi-lo)*np.sin(np.pi*x/2)**2
         pieces.append(piece)
+    if sharp_peak and pencil.hits:
+        offsets = entry_offsets(pencil.r)
+        near = np.concatenate((pencil.entry-offsets, pencil.entry+offsets))
+        pieces.append(near[(near > pencil.front) & (near < pencil.maximum)])
     return np.unique(np.concatenate(pieces))
 
 

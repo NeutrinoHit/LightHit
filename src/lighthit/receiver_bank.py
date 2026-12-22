@@ -349,7 +349,7 @@ def _frequency_blocks(*, media: tuple[Medium, ...], settings: SolverSettings, gr
         first_omega_index = indices.start
         for band, medium in enumerate(media):
             options = dict(
-                medium=asdict(medium), settings=asdict(settings),
+                medium=medium.record(), settings=asdict(settings),
                 radii=grid.radii_m.tolist(),
                 omega=grid.omega_per_ns[indices.start:indices.stop].tolist(),
                 acceptance_degree=int(acceptance_degree),
@@ -433,7 +433,7 @@ def _solve_frequency_block(options: dict) -> str:
 
     lower_degree = _lower_degree_block(options)
     cache = DirectionalCache.build(
-        medium=Medium(**options['medium']), settings=SolverSettings(**options['settings']),
+        medium=Medium.from_record(options['medium']), settings=SolverSettings(**options['settings']),
         grid=CacheGrid(np.asarray(options['radii']), np.asarray(options['omega'])),
         acceptance_degree=options['acceptance_degree'],
         receiver_surface=SphereSurface(options['radius']),

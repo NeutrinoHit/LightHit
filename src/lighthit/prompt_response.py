@@ -46,6 +46,7 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
+from .phase_functions import phase_record
 from .prompt import thread_count
 from .prompt_order0 import ballistic_backend
 
@@ -504,7 +505,7 @@ def _source_record(prepared: PromptSource) -> dict:
 
 def _optics_record(kernel: TransportKernel, *, tables: dict, acceptance: dict) -> dict:
     return {
-        "medium": {"provenance": kernel.medium.provenance, "g": float(kernel.medium.g)},
+        "medium": {"provenance": kernel.medium.provenance, **phase_record(kernel.medium.phase_function)},
         "wavelength_nm": tables["wavelength_nm"].tolist(),
         "wavelength_weight_nm": tables["weight_nm"].tolist(),
         "scattering_per_m": tables["mus"].tolist(),

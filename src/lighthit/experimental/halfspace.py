@@ -102,6 +102,7 @@ from numpy.typing import ArrayLike
 from scipy.linalg import eig, lapack, lu_factor, lu_solve
 from scipy.special import eval_legendre, j0, jv, roots_legendre
 
+from ..phase_functions import required_asymmetry
 from ..medium import Medium
 from ..readout import inverse_bins
 from .halfspace_boundary import HalfSpaceBoundary
@@ -602,6 +603,7 @@ class HalfSpaceSolver:
     """Monochromatic reciprocal RTE reference, independent of production routes."""
     def __init__(self, medium: Medium, boundary: HalfSpaceBoundary | None = None,
                  settings: HalfSpaceSettings | None = None) -> None:
+        required_asymmetry(medium, "the half-space solver")
         self.medium = medium
         self.boundary = HalfSpaceBoundary() if boundary is None else boundary
         self.settings = HalfSpaceSettings() if settings is None else settings

@@ -180,10 +180,11 @@ def test_harmonic_fit_rotates_the_pencil_frame_to_the_frame_of_the_glass_normal(
 
 
 def test_return_geometry_is_cached_and_equals_the_uncached_build():
+    from lighthit.phase_functions import HenyeyGreenstein
     from lighthit.receiver_vertex import build_return_geometry, return_geometry
-    cached = return_geometry(.9, 12., angle_nodes=3, path_nodes=8)
-    assert cached is return_geometry(.9, 12., angle_nodes=3, path_nodes=8)
-    fresh = build_return_geometry(.9, 12., angle_nodes=3, path_nodes=8)
+    cached = return_geometry(HenyeyGreenstein(.9), 12., angle_nodes=3, path_nodes=8)
+    assert cached is return_geometry(HenyeyGreenstein(.9), 12., angle_nodes=3, path_nodes=8)
+    fresh = build_return_geometry(HenyeyGreenstein(.9), 12., angle_nodes=3, path_nodes=8)
     for a, b in zip(cached, fresh):
         np.testing.assert_array_equal(a, b)
 

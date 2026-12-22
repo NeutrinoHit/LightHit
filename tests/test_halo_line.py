@@ -41,7 +41,7 @@ def oms(positions, looks=None):
 
 
 def optics(acceptance=(1.,), glass_radius_m=1e-4):
-    return LineOptics(tables=OPTICS, acceptance=np.array(acceptance), edges_ns=EDGES, g=MEDIUM.g,
+    return LineOptics(tables=OPTICS, acceptance=np.array(acceptance), edges_ns=EDGES, phase_function=MEDIUM.phase_function,
                       glass_radius_m=glass_radius_m)
 
 
@@ -51,7 +51,7 @@ def transport(line, receivers, acceptance=(1.,), refine=1):
 
 def order1_of_the_formula(line, om_m, look, optics):
     """Charge of one OM: the formula of step 3 on the nodes of step 4, for a line along z."""
-    nodes, radius = hl.halo_nodes(optics.g), optics.glass_radius_m
+    nodes, radius = hl.halo_nodes(optics.phase_function), optics.glass_radius_m
     # cells of equal eta along the line, their light and their middles
     across = np.hypot(*om_m[:2])
     low, high = np.arcsinh((line.light_z_m[[0, -1]] - om_m[2]) / across)

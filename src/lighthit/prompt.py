@@ -265,7 +265,6 @@ import numpy as np
 from numpy.polynomial import legendre
 
 from .constants import C_VACUUM_M_PER_NS, FRANK_TAMM_PREFACTOR_NM_PER_M
-from .single import hg_phase
 from .sources import CherenkovTrack, SpectralLightElements
 
 if TYPE_CHECKING:
@@ -617,7 +616,7 @@ def order1_integrand(y: np.ndarray, *, r_m: float, theta: float, medium: Medium,
     acceptance = np.polynomial.polynomial.polyval(cos_chi * look_along + sin_chi * look_across,
                                                   np.asarray(polynomial, float))
     return (medium.scattering_per_m / (r_m * np.sin(theta)) * np.exp(-medium.extinction_per_m * path_m)
-            * hg_phase(cos_chi, medium.g) * acceptance * 2.0 / one_plus_y2)
+            * medium.phase_function(cos_chi) * acceptance * 2.0 / one_plus_y2)
 
 
 # ---------------------------------------------------------------------------

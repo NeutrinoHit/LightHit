@@ -40,8 +40,10 @@ Method
        y(\lambda) = y_j + \frac{\lambda - \lambda_j}{\lambda_{j+1} - \lambda_j}
                     (y_{j+1} - y_j), \qquad \lambda_j \le \lambda \le \lambda_{j+1};
 
-   outside the tables a :class:`ValueError` is raised. The anisotropy
-   :math:`g` is one number for all wavelengths.
+   outside the tables a :class:`ValueError` is raised. The phase function is
+   the same at all wavelengths, except a
+   :class:`lighthit.phase_functions.Mixture` whose shares are given on the
+   :math:`\lambda_j`: they are interpolated in the same way.
    :meth:`SpectralMedium.band` returns the :class:`lighthit.medium.Medium` of
    one wavelength.
 2. **Spectral quadrature** (:meth:`WavelengthQuadrature.gauss_legendre`).
@@ -84,9 +86,15 @@ import numpy as np
 from numpy.polynomial.legendre import leggauss
 from numpy.typing import ArrayLike
 
-from .medium import Medium
+from .medium import Medium, asymmetry_or_none, chosen_phase_function, medium_record
+from .phase_functions import PhaseFunction
 from .receiver import SphereSurface
 
+
+#: Anisotropy of the HG function that :class:`SpectralMedium` takes if neither
+#: ``g`` nor a phase function is given: the value of LightHit for Baikal water
+#: (:mod:`lighthit.medium`).
+DEFAULT_ASYMMETRY = 0.9
 
 #: Head-on cosines at which :class:`DetectorArray` checks its angular acceptance.
 PROBE_COSINES = np.linspace(-1, 1, 17)
@@ -193,12 +201,16 @@ class SpectralMedium:
         :math:`n > 0`.
     group_index : (J,) array
         :math:`n_g > 0`.
-    g : float
+    g : float or None
         Anisotropy of the Henyey-Greenstein phase function, the same at every
-        wavelength, :math:`-1 < g < 1`. The default 0.9 is the value LightHit
-        takes for Baikal water (:mod:`lighthit.medium`).
+        wavelength, :math:`-1 < g < 1`. Without ``g`` and ``phase_function``
+        it is :data:`DEFAULT_ASYMMETRY`; None for every other function.
     provenance : str
         Where the tables come from.
+    phase_function : lighthit.phase_functions.PhaseFunction
+        The phase function in place of ``g``. The arrays of shares of a
+        :class:`lighthit.phase_functions.Mixture` belong to the wavelengths
+        ``wavelength_nm``.
 
     Example
     -------
@@ -207,14 +219,26 @@ class SpectralMedium:
     ...     scattering_per_m=[0.02, 0.02], phase_index=[1.34, 1.33], group_index=[1.38, 1.36])
     >>> water.band(450.0).absorption_per_m
     0.05
+
+    Molecules and particles, with the molecular share of the scattering
+    falling towards the red:
+
+    >>> from lighthit.phase_functions import FournierForand, Mixture, Rayleigh
+    >>> mix = Mixture([Rayleigh(), FournierForand(1.10, 3.5835)], shares=[[0.2, 0.1], [0.8, 0.9]])
+    >>> water = SpectralMedium(
+    ...     wavelength_nm=[400., 500.], absorption_per_m=[0.04, 0.06], phase_function=mix,
+    ...     scattering_per_m=[0.02, 0.02], phase_index=[1.34, 1.33], group_index=[1.38, 1.36])
+    >>> [round(share, 12) for share in water.band(450.0).phase_function.shares]
+    [0.15, 0.85]
     """
     wavelength_nm: np.ndarray
     absorption_per_m: np.ndarray
     scattering_per_m: np.ndarray
     phase_index: np.ndarray
     group_index: np.ndarray
-    g: float = 0.9
+    g: float | None = None
     provenance: str = "user-specified spectral medium"
+    phase_function: PhaseFunction | None = None
 
     def __post_init__(self):
         wavelength = _finite_vector(self.wavelength_nm, "wavelength_nm", positive=True)
@@ -226,8 +250,14 @@ class SpectralMedium:
             if value.shape != wavelength.shape or (name == "scattering_per_m" and np.any(value < 0)):
                 raise ValueError(f"{name} must match wavelength_nm")
             object.__setattr__(self, name, value)
-        if not np.isfinite(self.g) or not -1 < self.g < 1:
-            raise ValueError("HG requires finite -1 < g < 1")
+        # the phase function: g, an object, or the default
+        g = DEFAULT_ASYMMETRY if self.g is None and self.phase_function is None else self.g
+        phase_function = chosen_phase_function(g, self.phase_function)
+        if phase_function.spectral and phase_function.rows != len(wavelength):
+            raise ValueError(f"the shares of the mixture have {phase_function.rows} wavelengths, "
+                             f"wavelength_nm has {len(wavelength)}")
+        object.__setattr__(self, "phase_function", phase_function)
+        object.__setattr__(self, "g", asymmetry_or_none(phase_function))
 
     @property
     def wavelength_range_nm(self) -> tuple[float, float]:
@@ -273,9 +303,20 @@ class SpectralMedium:
         """The :class:`lighthit.medium.Medium` of one wavelength, nm."""
         sampled = self.sample(float(wavelength_nm))
         return Medium(absorption_per_m=float(sampled["absorption_per_m"]),
-                      scattering_per_m=float(sampled["scattering_per_m"]), g=self.g,
+                      scattering_per_m=float(sampled["scattering_per_m"]),
+                      phase_function=self.phase_function_at(wavelength_nm),
                       group_index=float(sampled["group_index"]),
                       wavelength_nm=float(wavelength_nm), provenance=self.provenance)
+
+    def phase_function_at(self, wavelength_nm: float) -> PhaseFunction:
+        """The phase function at one wavelength, nm; the shares of a mixture are interpolated linearly."""
+        if self.phase_function.spectral:
+            return self.phase_function.at_wavelength(float(wavelength_nm), self.wavelength_nm)
+        return self.phase_function
+
+    def record(self) -> dict:
+        """The tables and the phase function for a file (:meth:`lighthit.medium.Medium.record`)."""
+        return medium_record(self)
 
 
 @dataclass(frozen=True)

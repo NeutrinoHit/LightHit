@@ -289,10 +289,6 @@ classDiagram
     nodes : np.ndarray
     weights : np.ndarray
   }
-  class PhaseExtremes {
-    minimum : float
-    maximum : float
-  }
   class RowDirection {
     theta : float
     cosine : float
@@ -394,6 +390,7 @@ classDiagram
     miss_cdf : np.ndarray
     miss_integral : np.ndarray
     metadata : dict
+    phase_function : PhaseFunction | None
     _time_layout_cache : TimeLayoutCache | None
     build()
     branch()
@@ -552,6 +549,7 @@ classDiagram
     band_cache : dict
     band_row_cache : dict
     checked_geometry : weakref.ref | None
+    phase_function : PhaseFunction | None
     build()
     save()
     load()
@@ -618,6 +616,8 @@ classDiagram
     hit_entry : np.ndarray
     miss_cdf : np.ndarray
     miss_total : np.ndarray
+    phase_function : PhaseFunction | None
+    tail_phase_max()
     build()
     geometry_cell()
     unit_profile()
@@ -1156,7 +1156,7 @@ flowchart LR
     receiver_first_rows_checked_radii[checked_radii]
     receiver_first_rows_row_direction[row_direction]
     receiver_first_rows_angular_coordinate[angular_coordinate]
-    receiver_first_rows_hg_phase_extremes[hg_phase_extremes]
+    receiver_first_rows_tail_phase_bound[tail_phase_bound]
     receiver_first_rows_miss_path_extent[miss_path_extent]
     receiver_first_rows_time_map[time_map]
     receiver_first_rows_shared_time_extent[shared_time_extent]
@@ -1255,6 +1255,7 @@ flowchart LR
     receiver_first_spectral_build_spectral_block[build_spectral_block]
   end
   subgraph receiver_geometry [receiver_geometry]
+    receiver_geometry_ReceiverGeometry_tail_phase_max[ReceiverGeometry.tail_phase_max]
     receiver_geometry_ReceiverGeometry_build[ReceiverGeometry.build]
     receiver_geometry_ReceiverGeometry_geometry_cell[ReceiverGeometry.geometry_cell]
     receiver_geometry_ReceiverGeometry_unit_profile[ReceiverGeometry.unit_profile]
@@ -1446,6 +1447,11 @@ flowchart LR
   _table_checkpoint_radial_blocks([_table_checkpoint.radial_blocks])
   _table_checkpoint_run_blocks([_table_checkpoint.run_blocks])
   _table_checkpoint_source_fingerprint([_table_checkpoint.source_fingerprint])
+  phase_functions_HenyeyGreenstein([phase_functions.HenyeyGreenstein])
+  phase_functions_chosen_phase_function([phase_functions.chosen_phase_function])
+  phase_functions_phase_from_options([phase_functions.phase_from_options])
+  phase_functions_phase_record([phase_functions.phase_record])
+  phase_functions_same_phase_function([phase_functions.same_phase_function])
   receiver_SphereSurface([receiver.SphereSurface])
   receiver_first_first_entry_profile([receiver_first.first_entry_profile])
   receiver_first_atlas_FirstEntryAtlas([receiver_first_atlas.FirstEntryAtlas])
@@ -1454,7 +1460,6 @@ flowchart LR
   receiver_first_rows_TableCell([receiver_first_rows.TableCell])
   receiver_first_spectral_PreparedBand([receiver_first_spectral.PreparedBand])
   receiver_segment_Order1Result([receiver_segment.Order1Result])
-  single_hg_phase([single.hg_phase])
   _prompt_numba__grow_table --> _prompt_numba__hash_slot
   _prompt_numba__pencils_from_sums --> _prompt_numba_normal_plane
   _prompt_numba_compress_subsegments --> _prompt_numba__cell_number
@@ -1655,7 +1660,6 @@ flowchart LR
   prompt_order0_order0_per_band --> prompt_order0_ballistic_backend
   prompt_order0_order0_per_band --> prompt_order0_ballistic_fields
   prompt_order1_integrand --> prompt_order1_path_m
-  prompt_order1_integrand --> single_hg_phase
   prompt_orders_zero_and_one --> prompt_PromptOMs_of
   prompt_orders_zero_and_one --> prompt_acceptance_polynomial
   prompt_orders_zero_and_one --> prompt_jit_state
@@ -1683,6 +1687,7 @@ flowchart LR
   prompt_prepare_source --> prompt_elements_above_threshold
   prompt_prompt_response --> prompt_active_oms
   prompt_prompt_response --> prompt_timed
+  prompt_response__optics_record --> phase_functions_phase_record
   prompt_response__run_record --> prompt_order0_ballistic_backend
   prompt_response__run_record --> prompt_thread_count
   prompt_response_response_metadata --> prompt_response__charge_totals
@@ -1729,7 +1734,9 @@ flowchart LR
   receiver_first_adaptive_AdaptiveFirstEntry_sum_groups --> receiver_first_spectral_checked_edges
   receiver_first_adaptive_AdaptiveFirstEntry_sum_groups --> receiver_first_spectral_checked_groups
   receiver_first_adaptive_AdaptiveFirstEntry_sum_groups --> receiver_first_spectral_checked_tolerances
+  receiver_first_adaptive_atlas_signature --> phase_functions_phase_record
   receiver_first_adaptive_quadratic_deposition_bounds --> receiver_time_quadratic_rule
+  receiver_first_atlas_FirstEntryAtlas_build --> phase_functions_chosen_phase_function
   receiver_first_atlas_FirstEntryAtlas_build --> receiver_first_atlas__branch_rows
   receiver_first_atlas_FirstEntryAtlas_build --> receiver_first_atlas__flat_arrays
   receiver_first_atlas_FirstEntryAtlas_build --> receiver_first_atlas_atlas_metadata
@@ -1740,6 +1747,7 @@ flowchart LR
   receiver_first_atlas_FirstEntryAtlas_build_parallel --> _table_checkpoint_JoinedArrays
   receiver_first_atlas_FirstEntryAtlas_build_parallel --> _table_checkpoint_radial_blocks
   receiver_first_atlas_FirstEntryAtlas_build_parallel --> _table_checkpoint_run_blocks
+  receiver_first_atlas_FirstEntryAtlas_build_parallel --> phase_functions_chosen_phase_function
   receiver_first_atlas_FirstEntryAtlas_build_parallel --> receiver_first_atlas_FirstEntryAtlas_load
   receiver_first_atlas_FirstEntryAtlas_build_parallel --> receiver_first_atlas__explicit_glass_radius
   receiver_first_atlas_FirstEntryAtlas_build_parallel --> receiver_first_atlas__job_arguments
@@ -1755,6 +1763,7 @@ flowchart LR
   receiver_first_atlas_FirstEntryAtlas_group_arguments --> receiver_first_atlas__pencil_shape
   receiver_first_atlas_FirstEntryAtlas_group_arguments --> receiver_first_atlas__width_rule
   receiver_first_atlas_FirstEntryAtlas_group_arguments --> receiver_first_atlas_theta_cells
+  receiver_first_atlas_FirstEntryAtlas_load --> phase_functions_phase_from_options
   receiver_first_atlas_FirstEntryAtlas_load --> receiver_first_atlas_table_shapes
   receiver_first_atlas_FirstEntryAtlas_load --> receiver_first_rows_optical_tables
   receiver_first_atlas_FirstEntryAtlas_moments --> receiver_first_atlas_FirstEntryAtlas_branch
@@ -1772,6 +1781,8 @@ flowchart LR
   receiver_first_atlas_FirstEntryAtlas_sum_groups --> receiver_first_atlas__checked_groups
   receiver_first_atlas_FirstEntryAtlas_sum_groups --> receiver_first_atlas__checked_time_edges
   receiver_first_atlas_FirstEntryAtlas_validate --> _portable_same_values
+  receiver_first_atlas_FirstEntryAtlas_validate --> phase_functions_chosen_phase_function
+  receiver_first_atlas_FirstEntryAtlas_validate --> phase_functions_same_phase_function
   receiver_first_atlas_FirstEntryAtlas_validate --> receiver_first_rows_glass_radius
   receiver_first_atlas_FirstEntryAtlas_validate --> receiver_first_rows_optical_tables
   receiver_first_atlas_RadialJoin_merge --> receiver_first_atlas_FirstEntryAtlas_load
@@ -1779,6 +1790,7 @@ flowchart LR
   receiver_first_atlas__branch_rows --> receiver_first_atlas_angular_rows
   receiver_first_atlas__branch_rows --> receiver_first_rows_atlas_row
   receiver_first_atlas__branch_rows --> receiver_first_rows_time_primitive
+  receiver_first_atlas__job_contract --> phase_functions_phase_record
   receiver_first_atlas__job_contract --> receiver_first_atlas_builder_fingerprint
   receiver_first_atlas__pencil_shape --> _prompt_numba_pencil_shape
   receiver_first_atlas__width_rule --> _receiver_screening_inverse_angle_rule
@@ -1789,12 +1801,14 @@ flowchart LR
   receiver_first_atlas_build_radial_block --> receiver_first_atlas_FirstEntryAtlas_load
   receiver_first_atlas_build_radial_block --> receiver_first_atlas_builder_fingerprint
   receiver_first_atlas_builder_fingerprint --> _table_checkpoint_source_fingerprint
+  receiver_first_atlas_common_time_extent --> phase_functions_chosen_phase_function
   receiver_first_atlas_common_time_extent --> receiver_first_rows_miss_path_extent
   receiver_first_atlas_common_time_extent --> receiver_first_rows_shared_time_extent
   receiver_first_atlas_normal_rule --> receiver_first_rows_QuadratureRule
   receiver_first_atlas_table_shapes --> receiver_first_atlas_angular_rows
   receiver_first_atlas_theta_cells --> _receiver_angle_cells_build_theta_bit_lut
   receiver_first_atlas_theta_cells --> _receiver_angle_cells_build_theta_thresholds
+  receiver_first_rows_atlas_row --> phase_functions_chosen_phase_function
   receiver_first_rows_atlas_row --> receiver_first_first_entry_profile
   receiver_first_rows_atlas_row --> receiver_first_fold_fold_first_entry
   receiver_first_rows_atlas_row --> receiver_first_rows_glass_radius
@@ -1802,7 +1816,8 @@ flowchart LR
   receiver_first_rows_atlas_row --> receiver_first_rows_row_direction
   receiver_first_rows_atlas_row --> receiver_first_rows_spectral_scale
   receiver_first_rows_atlas_row --> receiver_first_rows_time_map
-  receiver_first_rows_miss_path_extent --> receiver_first_rows_hg_phase_extremes
+  receiver_first_rows_miss_path_extent --> phase_functions_chosen_phase_function
+  receiver_first_rows_miss_path_extent --> receiver_first_rows_tail_phase_bound
   receiver_first_rows_table_cell --> receiver_first_rows_angular_coordinate
   receiver_first_spectral_SpectralFirstEntry_build --> receiver_first_rows_optical_tables
   receiver_first_spectral_SpectralFirstEntry_build --> receiver_first_spectral__branch_nodes
@@ -1822,6 +1837,7 @@ flowchart LR
   receiver_first_spectral_SpectralFirstEntry_build_parallel --> receiver_first_spectral__pending_blocks
   receiver_first_spectral_SpectralFirstEntry_build_parallel --> receiver_first_spectral__table_shapes
   receiver_first_spectral_SpectralFirstEntry_check_geometry --> receiver_first_spectral_geometry_signature
+  receiver_first_spectral_SpectralFirstEntry_load --> phase_functions_phase_from_options
   receiver_first_spectral_SpectralFirstEntry_load --> receiver_first_rows_optical_tables
   receiver_first_spectral_SpectralFirstEntry_prepare_quadratic --> receiver_first_spectral_geometry_signature
   receiver_first_spectral_SpectralFirstEntry_sum_groups --> receiver_first_spectral_SpectralFirstEntry_band_optics
@@ -1844,10 +1860,14 @@ flowchart LR
   receiver_first_spectral_fold_geometry_row --> _receiver_band_first_node_paths
   receiver_first_spectral_fold_geometry_row --> receiver_first_spectral__branch_nodes
   receiver_first_spectral_fold_geometry_row --> receiver_first_spectral_coarse_fold
+  receiver_first_spectral_geometry_signature --> phase_functions_phase_record
+  receiver_geometry_ReceiverGeometry_build --> phase_functions_chosen_phase_function
   receiver_geometry_ReceiverGeometry_build --> receiver_geometry_build_row
   receiver_geometry_ReceiverGeometry_build --> receiver_geometry_check_hg_parameters
   receiver_geometry_ReceiverGeometry_build --> receiver_geometry_check_unit_radii
   receiver_geometry_ReceiverGeometry_build --> receiver_geometry_required_u_max
+  receiver_geometry_ReceiverGeometry_build_parallel --> phase_functions_chosen_phase_function
+  receiver_geometry_ReceiverGeometry_build_parallel --> phase_functions_phase_record
   receiver_geometry_ReceiverGeometry_build_parallel --> receiver_geometry_ReceiverGeometry_load
   receiver_geometry_ReceiverGeometry_build_parallel --> receiver_geometry_array_shapes
   receiver_geometry_ReceiverGeometry_build_parallel --> receiver_geometry_builder_fingerprint
@@ -1861,6 +1881,7 @@ flowchart LR
   receiver_geometry_ReceiverGeometry_fold --> receiver_geometry_tail_bound
   receiver_geometry_ReceiverGeometry_geometry_cell --> receiver_first_rows_TableCell
   receiver_geometry_ReceiverGeometry_geometry_cell --> receiver_first_rows_angular_coordinate
+  receiver_geometry_ReceiverGeometry_load --> phase_functions_phase_from_options
   receiver_geometry_ReceiverGeometry_profile --> receiver_first_rows_glass_radius
   receiver_geometry_ReceiverGeometry_profile --> receiver_geometry_ReceiverGeometry_geometry_cell
   receiver_geometry_ReceiverGeometry_profile --> receiver_geometry_ReceiverGeometry_unit_profile
@@ -1869,21 +1890,26 @@ flowchart LR
   receiver_geometry_ReceiverGeometry_sum_groups --> receiver_first_rows_optical_tables
   receiver_geometry_ReceiverGeometry_sum_groups --> receiver_geometry_check_groups
   receiver_geometry_ReceiverGeometry_sum_groups --> receiver_geometry_check_time_edges
+  receiver_geometry_ReceiverGeometry_tail_phase_max --> receiver_first_rows_tail_phase_bound
   receiver_geometry_ReceiverGeometry_unit_profile --> receiver_first_rows_bilinear_rows
   receiver_geometry_ReceiverGeometry_unit_profile --> receiver_geometry_entry_path
   receiver_geometry_ReceiverGeometry_unit_profile --> receiver_geometry_geometry_path_width
   receiver_geometry_ReceiverGeometry_unit_profile --> receiver_geometry_path_end
+  receiver_geometry_build_geometry_block --> phase_functions_same_phase_function
   receiver_geometry_build_geometry_block --> receiver_geometry_ReceiverGeometry_build
   receiver_geometry_build_geometry_block --> receiver_geometry_ReceiverGeometry_load
   receiver_geometry_build_geometry_block --> receiver_geometry_builder_fingerprint
   receiver_geometry_build_geometry_block --> receiver_geometry_write_manifest
+  receiver_geometry_build_row --> phase_functions_chosen_phase_function
   receiver_geometry_build_row --> receiver_SphereSurface
   receiver_geometry_build_row --> receiver_first_first_entry_profile
   receiver_geometry_build_row --> receiver_first_rows_row_direction
   receiver_geometry_build_row --> receiver_geometry_geometry_path_width
   receiver_geometry_build_row --> receiver_geometry_path_end
   receiver_geometry_build_row --> receiver_geometry_row_entry_path
-  receiver_geometry_tail_bound --> receiver_first_rows_hg_phase_extremes
+  receiver_geometry_tail_bound --> phase_functions_HenyeyGreenstein
+  receiver_geometry_write_manifest --> phase_functions_chosen_phase_function
+  receiver_geometry_write_manifest --> phase_functions_phase_record
   receiver_prompt_FirstEntryPrompt_band_lookup --> receiver_first_rows_optical_tables
   receiver_prompt_FirstEntryPrompt_evaluate --> receiver_prompt_FirstEntryPrompt_optical_unit
   receiver_prompt_FirstEntryPrompt_evaluate --> receiver_prompt_FirstEntryPrompt_read_tables
@@ -1945,6 +1971,7 @@ flowchart LR
   receiver_segment__glass_fold --> receiver_segment_geometry_for
   receiver_segment__segment_pencils --> _receiver_segment_numba_segment_pencils
   receiver_segment_gauss_legendre --> receiver_first_rows_QuadratureRule
+  receiver_segment_geometry_for --> phase_functions_same_phase_function
   receiver_segment_segment_order1 --> receiver_segment__band_density
   receiver_segment_segment_order1 --> receiver_segment__band_optics
   receiver_segment_segment_order1 --> receiver_segment__fold_pencils

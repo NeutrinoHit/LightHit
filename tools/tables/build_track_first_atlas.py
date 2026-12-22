@@ -152,6 +152,7 @@ from lighthit.muon import track_first_primitive
 from lighthit.muon.optics_contract import primary_spectral_quadrature, track_first_optical_contract
 from lighthit.muon.track_first_atlas import (
     AtlasQuery, TrackFirstAtlasStore, TrackFirstQueries, monomial_coefficients, orientation_nodes)
+from lighthit.phase_functions import phase_record
 from lighthit.prompt import spectral_tables
 from lighthit.receiver_vertex import ReceiverVertexConfig
 
@@ -710,7 +711,7 @@ def physics_record(kernel: "lh.TransportKernel", *, beta: float, speed_m_per_ns:
     return dict(
         beta=beta, speed_m_per_ns=speed_m_per_ns, scattering_order=1,
         acceptance_alpha=np.asarray(kernel.acceptance()['alpha']).tolist(),
-        effective_area_m2=float(kernel.detector.effective_area_m2[0]), g=float(kernel.medium.g),
+        effective_area_m2=float(kernel.detector.effective_area_m2[0]), **phase_record(kernel.medium.phase_function),
         spectral_nodes=len(local.wavelength.wavelength_nm), spectral_order=NUMERICS.spectral_order,
         spectral_tables={key: np.asarray(value).tolist() for key, value in tables.items()},
         source_model='unit C0 per metre; C2=-C0/beta²; homogeneous optical medium',

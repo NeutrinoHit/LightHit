@@ -22,7 +22,7 @@ $$
 + \delta(\mathbf x)\,\delta(t)\,\delta(\hat s - \hat s_0),
 $$
 
-with $v = c/n_g$ and $p$ the Henyey-Greenstein (HG) phase function. With
+with $v = c/n_g$ and $p$ the phase function of chapter 2. With
 $U(\omega) = \int u\, e^{+i\omega t} dt$ and the Fourier transform in space,
 $\partial_t \to -i\omega$ and $\hat s\cdot\nabla \to ik\mu$, where $\mu$ is the
 cosine between $\hat s$ and $\hat k$. For every $(\omega, k)$
@@ -118,10 +118,10 @@ $j_\ell(kr)$ that the integral reaches.
 
 ## Order 1 and order 0 in coordinate space
 
-For $g = 0.9$ the last retained coefficient is $g^{96} \approx 4\times10^{-5}$,
-so a series truncated at $L$ cannot hold the forward peak of the phase function
+For the Henyey-Greenstein law with $g = 0.9$ the last retained coefficient is
+$g^{96} \approx 4\times10^{-5}$, so a series truncated at $L$ cannot hold the forward peak of the phase function
 that light scattered once keeps. {py:mod}`lighthit.single` computes order 1 in
-coordinate space with the full HG function. Let $S = vt$ be the path length, $a$
+coordinate space with the full phase function. Let $S = vt$ be the path length, $a$
 and $b$ the flights before and after the scattering, and $\theta_s$ the
 scattering angle. A directed photon scatters at $a\hat s_0$ and flies
 $b = |\mathbf r - a\hat s_0|$ to the detector, with $a + b = S$; then

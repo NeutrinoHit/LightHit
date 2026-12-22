@@ -37,8 +37,9 @@ code and describe no real water.
 
 ## The phase function
 
-A scattered photon turns by the angle $\theta$ with the Henyey-Greenstein
-law, per steradian,
+The phase function $p(\cos\theta)$ is the probability per steradian that a
+scattered photon turns by the angle $\theta$. By default it is the
+Henyey-Greenstein law
 
 $$
 p(\cos\theta) = \frac{1}{4\pi}\,
@@ -46,10 +47,41 @@ p(\cos\theta) = \frac{1}{4\pi}\,
 \qquad \int p\, d\Omega = 1, \qquad \langle\cos\theta\rangle = g .
 $$
 
-The function is {py:func}`~lighthit.single.hg_phase`. Its Legendre
-coefficients are $g^\ell$, and the angular solvers of chapter 4 use them.
-The anisotropy $g$ ($-1 < g < 1$) is an input of the model. It is one number
-for all wavelengths: the phase function does not depend on $\lambda$.
+The function is {py:class}`~lighthit.phase_functions.HenyeyGreenstein`. Its
+Legendre coefficients are $g^\ell$, and the angular solvers of chapter 4 use
+them. The anisotropy $g$ ($-1 < g < 1$) is an input of the model.
+
+Natural water holds two kinds of scatterers. The molecules follow the Rayleigh
+law, which is almost isotropic. Suspended particles throw most of the light
+forward, and the function of Fournier and Forand describes them by their
+refractive index relative to the water and the slope of their size
+distribution. The argument `phase_function` of the medium takes either law, a
+table of measured values, or a mixture:
+
+```python
+water = lh.Rayleigh()
+dust = lh.FournierForand(particle_index=1.10, size_slope=3.58)
+mix = lh.Mixture([water, dust], shares=[0.1, 0.9])
+medium = lh.Medium(absorption_per_m=0.02, scattering_per_m=0.022,
+                   phase_function=mix, group_index=1.37)
+```
+
+A mixture is $p = \sum_c s_c\, p_c$, where $s_c$ is the share of the
+component in $\mu_s$. The shares may depend on the wavelength, and this is how
+the phase function follows $\lambda$. The laser and the point solver take such
+a mixture band by band; the order-1 tables of the glass and the muon need
+shares that are numbers.
+
+Equal mean cosines do not mean equal light. The Fournier-Forand function above
+and the Henyey-Greenstein law with the same $\langle\cos\theta\rangle = 0.93$
+differ by a factor of 1.7 in the light that a beam sends to a point at 20 m
+and 150 degrees, and one tenth of molecular scattering raises that light five
+times (`scripts/phase_function_light.py`). The particles scatter a quarter of
+the light by less than one degree. For a narrow beam the series of chapter 4
+then needs `scattering_degree=384` or more, and a series that is cut too early
+gives a warning. A track averages over directions: there the default 96 terms
+give the charge of the orders $\ge 2$ to 1.1 %, against 0.26 % for the
+Henyey-Greenstein law with $g = 0.9$.
 
 Let the medium be homogeneous and infinite. It has no surface and no layers,
 and polarisation is not followed. These are the limits of validity of every

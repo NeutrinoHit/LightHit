@@ -126,6 +126,7 @@ from numpy.typing import ArrayLike
 from scipy.integrate import quad_vec
 from scipy.special import eval_legendre, roots_legendre
 
+from ..phase_functions import required_asymmetry
 from ..constants import C_VACUUM_M_PER_NS
 from ..medium import Medium
 
@@ -382,7 +383,7 @@ def phase_function(cosine: ArrayLike, medium: Medium, *, kind: str = "hg",
     True
     """
     x = np.asarray(cosine, float)
-    g = medium.g
+    g = required_asymmetry(medium, "the segment reference")
     if kind == "hg":
         return (1 - g * g) / (4 * np.pi * (1 + g * g - 2 * g * x) ** 1.5)
     if kind != "truncated":

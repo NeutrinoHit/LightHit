@@ -6,6 +6,7 @@ pytest.importorskip("matplotlib")
 
 from lighthit.figures import medium as medium_figures
 from lighthit.model import DetectorArray, SpectralMedium, WavelengthQuadrature
+from lighthit.phase_functions import FournierForand, Rayleigh
 
 
 def synthetic_water():
@@ -26,6 +27,7 @@ def test_every_medium_figure_draws():
     drawn = [
         medium_figures.attenuation_lengths(water),
         medium_figures.phase_function([0.0, 0.9]),
+        medium_figures.phase_functions({"FF": FournierForand(1.10, 3.58), "Rayleigh": Rayleigh()}),
         medium_figures.refractive_indices(water),
         medium_figures.quadrature_nodes(WavelengthQuadrature.gauss_legendre(350.0, 600.0, 5), water),
         medium_figures.angular_acceptance(detector),

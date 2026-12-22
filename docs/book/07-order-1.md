@@ -33,7 +33,7 @@ N_1 = \int_0^\infty da\,
 $$
 
 Here $S = a + \rho$ is the path, $\mu_s$ and $\mu_t$ are the scattering and
-extinction coefficients, $p$ is the Henyey-Greenstein phase function, $A(x)$
+extinction coefficients, $p$ is the phase function, $A(x)$
 the acceptance of the OM at the arrival cosine $x$ and $\hat s_1$ the arrival
 direction. With $y = \tan(\chi/2)$ the path is linear,
 $S = r\cos\theta + r\sin\theta\, y$, $d\chi = 2\,dy/(1 + y^2)$, and the

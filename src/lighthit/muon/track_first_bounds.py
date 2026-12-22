@@ -32,7 +32,10 @@ symbol                       name in the code              meaning              
                                                            :math:`b`
 :math:`g`                    ``g``                         HG anisotropy,                      1
                                                            :math:`0 \le g < 1`
-:math:`p(\cos\chi)`          ``phase_at_delta``            HG phase function                   1/sr
+:math:`p(\cos\chi)`          ``phase_at_delta``            phase function; the formulas        1/sr
+                                                           below are those of HG, another
+                                                           function gives its bounds as
+                                                           arrays (``phase.bound()``)
 :math:`p_{max}`              ``phase_max``                 :math:`p(1) = (1 + g)/(4\pi(1       1/sr
                                                            - g)^2)`
 :math:`A_{max}`              ``acceptance_max``            :math:`\sum_\ell |\alpha_\ell|      1
@@ -195,9 +198,11 @@ from typing import TYPE_CHECKING, NamedTuple
 
 import numpy as np
 
+from ..phase_functions import HenyeyGreenstein
 from ..sources import SpectralLightElements
 
 if TYPE_CHECKING:
+    from ..phase_functions import PhaseFunction
     from ..transport import TransportKernel
 
 __all__ = ["SegmentBounds", "PieceGeometry", "ConeSeparation", "RECEIVER_AREA_FACTOR", "CONE_CROSSING_RAD", "DELTA_ROUNDOFF_RAD", "ANTIPODAL_SERIES_RAD", "BOUND_ROUNDOFF",
@@ -208,7 +213,7 @@ __all__ = ["SegmentBounds", "PieceGeometry", "ConeSeparation", "RECEIVER_AREA_FA
            "receiver_surface_factor", "checked_receiver", "checked_area_m2", "piece_geometry", "photons_at_nodes", "round_up", "cone_separation",
            "ray_response", "ray_metadata", "line_response", "line_metadata", "ConvolutionArguments",
            "checked_ray_inputs", "checked_line_inputs", "BoundInputs", "BoundOptics", "bound_optics",
-           "check_nonnegative_rates", "hg_phase_max", "ray_bounds_pe", "line_bounds_pe"]
+           "check_nonnegative_rates", "ray_bounds_pe", "line_bounds_pe"]
 
 #: The factor 4 of :math:`4 A_{OM}` (step 1), derived in the Method: at most
 #: :math:`4\pi a^2 \Phi_{max}` photons enter the glass, against :math:`\pi a^2`
@@ -851,7 +856,43 @@ def cone_separation(geometry: PieceGeometry, *, beta: np.ndarray, n_phase: np.nd
     return ConeSeparation(emitting=emitting, delta=np.maximum(0., delta - cap[:, None]))
 
 
-def ray_response(separation: ConeSeparation, *, glass_distance_m: np.ndarray, tables: dict, g: float) -> np.ndarray:
+def density_beyond(delta: np.ndarray, phase: PhaseFunction) -> np.ndarray:
+    r"""Largest density at and beyond ``delta``, 1/sr: the HG density itself, or the bound of another function.
+
+    Example
+    -------
+    >>> round(float(density_beyond(np.pi / 2, HenyeyGreenstein(0.0))) * 4 * np.pi, 12)
+    1.0
+    """
+    if isinstance(phase, HenyeyGreenstein):
+        g = phase.g
+        return (1 - g * g) / (4 * np.pi * (1 + g * g - 2 * g * np.cos(delta)) ** 1.5)
+    return phase.largest_beyond(2 * np.sin(np.asarray(delta) / 2) ** 2)
+
+
+def angle_integral_upper(delta: np.ndarray, phase: PhaseFunction) -> np.ndarray:
+    r"""Bound of :math:`H` at and beyond ``delta``, 1/sr: the closed HG form, or the integral of the largest density.
+
+    For a density that never increases with the angle,
+    :math:`H(\theta) = \frac{\pi - \theta}{\sin\theta}\langle p\rangle_{[\theta,\pi]}`
+    decreases with :math:`\theta`, as the bound needs: both factors do. Any
+    other function is replaced by its largest value at and beyond every angle.
+
+    Example
+    -------
+    :math:`H(\pi/2) = (\pi/2)/4\pi = 1/8` for isotropic scattering:
+
+    >>> round(float(angle_integral_upper(np.pi / 2, HenyeyGreenstein(0.0))), 12)
+    0.125
+    """
+    if isinstance(phase, HenyeyGreenstein):
+        return hg_angle_integral_over_sine_upper(delta, phase.g)
+    from .._phase_function_numba import angle_integral_over_sine_upper
+    bound = phase.bound()
+    return np.vectorize(lambda theta: angle_integral_over_sine_upper(theta, bound), otypes=[float])(delta)
+
+
+def ray_response(separation: ConeSeparation, *, glass_distance_m: np.ndarray, tables: dict, phase: PhaseFunction) -> np.ndarray:
     r"""Finite-ray bound :math:`R^{ray}_b` per photon of every piece at every node (step 2).
 
     .. math::
@@ -861,7 +902,8 @@ def ray_response(separation: ConeSeparation, *, glass_distance_m: np.ndarray, ta
         \qquad d_{min} = r\sin\min(\delta, \pi/2),
 
     with :math:`1 - \cos\delta = 2\sin^2(\delta/2)` and
-    :math:`p(\cos\delta) = (1 - g^2)/(4\pi(1 + g^2 - 2g\cos\delta)^{3/2})`,
+    :math:`p(\cos\delta) = (1 - g^2)/(4\pi(1 + g^2 - 2g\cos\delta)^{3/2})` for HG
+    (:func:`density_beyond` and :func:`angle_integral_upper` for any function),
     at :math:`\delta` less its roundoff :data:`DELTA_ROUNDOFF_RAD` (the
     bound decreases with :math:`\delta`). A node that does not emit gives 0;
     one with :math:`\delta \le` :data:`CONE_CROSSING_RAD` or :math:`r = 0`
@@ -877,8 +919,8 @@ def ray_response(separation: ConeSeparation, *, glass_distance_m: np.ndarray, ta
         :math:`r = \max(0, r_{min} - a)`, m.
     tables : dict
         ``spectral_tables`` of the kernel: ``mus``, ``mut``, per node, 1/m.
-    g : float
-        HG anisotropy, :math:`0 \le g < 1`.
+    phase : lighthit.phase_functions.PhaseFunction
+        HG with :math:`0 \le g < 1`, or any other function.
 
     Returns
     -------
@@ -892,7 +934,8 @@ def ray_response(separation: ConeSeparation, *, glass_distance_m: np.ndarray, ta
     >>> tables = dict(mus=np.array([0.01]), mut=np.array([0.05]))
     >>> response = ray_response(ConeSeparation(emitting=np.array([[False], [True]]),
     ...                                        delta=np.array([[0.5], [0.0]])),
-    ...                         glass_distance_m=np.array([10.0, 10.0]), tables=tables, g=0.9)
+    ...                         glass_distance_m=np.array([10.0, 10.0]), tables=tables,
+    ...                         phase=HenyeyGreenstein(0.9))
     >>> response.tolist()
     [[0.0], [inf]]
 
@@ -904,7 +947,8 @@ def ray_response(separation: ConeSeparation, *, glass_distance_m: np.ndarray, ta
     (:math:`\delta` is taken less :data:`DELTA_ROUNDOFF_RAD`, below the digits shown):
 
     >>> response = ray_response(ConeSeparation(emitting=np.array([[True]]), delta=np.array([[np.pi / 2]])),
-    ...                         glass_distance_m=np.array([10.0]), tables=tables, g=0.0)
+    ...                         glass_distance_m=np.array([10.0]), tables=tables,
+    ...                         phase=HenyeyGreenstein(0.0))
     >>> float(round(float(response[0, 0]) / (0.01 * np.exp(-0.5) * 0.0125), 9))
     1.0
     """
@@ -925,19 +969,20 @@ def ray_response(separation: ConeSeparation, *, glass_distance_m: np.ndarray, ta
     # 2b. mu_s p(cos delta) e^{-mu_t r} / (mu_t (1 - cos delta) d_min^2), 1 - cos delta = 2 sin^2(delta/2);
     # no bound (inf) where mu_t = 0
     one_minus_cos_delta = np.where(known, 2 * np.sin(delta / 2) ** 2, 1.)
-    phase_at_delta = (1 - g * g) / (4 * np.pi * (1 + g * g - 2 * g * np.cos(delta)) ** 1.5)
+    phase_at_delta = density_beyond(delta, phase)
     safe_mu_t = np.where(mu_t > 0, mu_t, 1.)
     path_factor = np.exp(-mu_t * safe_r_m) / (safe_mu_t * one_minus_cos_delta * safe_d_min_m ** 2)
     pencil_bound = np.where(mu_t > 0, mu_s * phase_at_delta * path_factor, np.inf)
     # 2a. mu_s e^{-mu_t r}/r H(delta); the smaller of the two
-    angular = hg_angle_integral_over_sine_upper(np.where(known, delta, 1.), g)
+    angular = angle_integral_upper(np.where(known, delta, 1.), phase)
     angle_bound = mu_s * np.exp(-mu_t * safe_r_m) / safe_r_m * angular
     pencil_bound = np.minimum(pencil_bound, angle_bound)
     response[known] = pencil_bound[known]
     return response
 
 
-def ray_metadata(*, acceptance_max: float, tables: dict, glass_radius_m: float, bounds: np.ndarray) -> dict:
+def ray_metadata(*, acceptance_max: float, tables: dict, glass_radius_m: float, bounds: np.ndarray,
+                 phase: PhaseFunction) -> dict:
     """The record of the constants of the finite-ray bound.
 
     Parameters
@@ -950,6 +995,8 @@ def ray_metadata(*, acceptance_max: float, tables: dict, glass_radius_m: float, 
         :math:`a`, m.
     bounds : (P,) array
         The bounds, to count the infinite ones.
+    phase : lighthit.phase_functions.PhaseFunction
+        Phase function of the medium.
 
     Returns
     -------
@@ -964,16 +1011,18 @@ def ray_metadata(*, acceptance_max: float, tables: dict, glass_radius_m: float, 
     Example
     -------
     >>> record = ray_metadata(acceptance_max=0.5, tables=dict(wavelength_nm=np.array([400.0, 500.0])),
-    ...                       glass_radius_m=0.2, bounds=np.array([1.0, np.inf]))
+    ...                       glass_radius_m=0.2, bounds=np.array([1.0, np.inf]), phase=HenyeyGreenstein(0.9))
     >>> record["spectral_nodes"], record["receiver_surface_factor"], record["unsupported_pieces"]
     (2, 4.0, 1)
     """
+    is_hg = isinstance(phase, HenyeyGreenstein)
+    angular = "HG sine-half-angle concavity chord" if is_hg else "integral of the largest density"
     return dict(
         acceptance_upper=acceptance_max, spectral_nodes=len(tables["wavelength_nm"]),
         receiver_radius_m=glass_radius_m, receiver_surface_factor=receiver_surface_factor(glass_radius_m),
-        angular_integral_bound="HG sine-half-angle concavity chord; monotone pencil response",
+        angular_integral_bound=f"{angular}; monotone pencil response",
         bound_scope="all-time q1 for supplied positive spectral quadrature",
-        continuum_spectral_error_included=False, phase_function="HG",
+        continuum_spectral_error_included=False, phase_function="HG" if is_hg else repr(phase),
         unsupported_pieces=int(np.count_nonzero(~np.isfinite(bounds))))
 
 
@@ -1030,13 +1079,13 @@ class BoundInputs:
     ----------
     receiver : (3,) array
         Centre of the OM, m.
-    g : float
-        HG anisotropy of the medium.
+    phase : lighthit.phase_functions.PhaseFunction
+        Phase function of the medium.
     area_m2 : float
         :math:`A_{OM}`, m\\ :sup:`2` (before the factor of :func:`receiver_surface_factor`).
     """
     receiver: np.ndarray
-    g: float
+    phase: PhaseFunction
     area_m2: float
 
 
@@ -1070,7 +1119,7 @@ def checked_ray_inputs(kernel: TransportKernel, elements: SpectralLightElements,
     Parameters
     ----------
     kernel : lighthit.transport.TransportKernel
-        Gives :math:`g` and the default area.
+        Gives the phase function and the default area.
     elements : lighthit.sources.SpectralLightElements
         The pieces; ``cone_model`` must be ``"spectral"``.
     receiver_m : (3,) array
@@ -1096,12 +1145,12 @@ def checked_ray_inputs(kernel: TransportKernel, elements: SpectralLightElements,
     """
     if elements.cone_model != "spectral":
         raise ValueError("bounds require a spectral cone")
-    g = float(kernel.medium.g)
-    if not 0 <= g < 1:
+    phase = kernel.medium.phase_function
+    if isinstance(phase, HenyeyGreenstein) and not 0 <= phase.g < 1:
         raise ValueError("the finite-ray bound requires 0 <= g < 1: HG must decrease with the scattering angle")
     receiver = checked_receiver(receiver_m, "finite receiver required")
     area_m2 = checked_area_m2(kernel, effective_area_m2, "nonnegative finite detector area required")
-    return BoundInputs(receiver=receiver, g=g, area_m2=area_m2)
+    return BoundInputs(receiver=receiver, phase=phase, area_m2=area_m2)
 
 
 def checked_line_inputs(kernel: TransportKernel, elements: SpectralLightElements, receiver_m: np.ndarray,
@@ -1136,12 +1185,10 @@ def checked_line_inputs(kernel: TransportKernel, elements: SpectralLightElements
         raise ValueError("bounds require wavelength-dependent Cherenkov cones")
     if not np.isfinite(elements.length_m).all() or np.any(elements.length_m <= 0):
         raise ValueError("positive finite segment lengths required")
-    g = float(kernel.medium.g)
-    if not np.isfinite(g) or abs(g) >= 1:
-        raise ValueError("HG bound requires finite |g|<1")
+    phase = kernel.medium.phase_function
     receiver = checked_receiver(receiver_m, "one finite receiver required")
     area_m2 = checked_area_m2(kernel, effective_area_m2, "finite nonnegative detector area required")
-    return BoundInputs(receiver=receiver, g=g, area_m2=area_m2)
+    return BoundInputs(receiver=receiver, phase=phase, area_m2=area_m2)
 
 
 def bound_optics(kernel: TransportKernel, area_m2: float) -> BoundOptics:
@@ -1199,32 +1246,8 @@ def check_nonnegative_rates(tables: dict) -> None:
         raise ValueError("nonnegative physical rates and spectral weights required")
 
 
-def hg_phase_max(g: float) -> float:
-    r""":math:`p_{max} = p(1) = (1 + |g|)/(4\pi(1 - |g|)^2)`, the largest value of the HG phase function (step 1).
-
-    Parameters
-    ----------
-    g : float
-        HG anisotropy, :math:`|g| < 1`.
-
-    Returns
-    -------
-    float
-        :math:`p_{max}`, 1/sr.
-
-    Example
-    -------
-    Isotropic, :math:`g = 0`, gives :math:`1/(4\pi)`; :math:`g = 0.5` gives
-    :math:`1.5/(4\pi \cdot 0.25) = 6/(4\pi)`:
-
-    >>> round(hg_phase_max(0.0) * 4 * np.pi, 12), round(hg_phase_max(0.5) * 4 * np.pi, 12)
-    (1.0, 6.0)
-    """
-    return (1 + abs(g)) / (4 * np.pi * (1 - abs(g)) ** 2)
-
-
 def ray_bounds_pe(elements: SpectralLightElements, geometry: PieceGeometry, *, optics: BoundOptics,
-                  g: float) -> np.ndarray:
+                  phase: PhaseFunction) -> np.ndarray:
     r"""Step 2: :math:`4A_{OM}A_{max}\sum_b N_b R^{ray}_b` of every piece, rounded up.
 
     Parameters
@@ -1235,8 +1258,8 @@ def ray_bounds_pe(elements: SpectralLightElements, geometry: PieceGeometry, *, o
         From :func:`piece_geometry`.
     optics : BoundOptics
         From :func:`bound_optics`.
-    g : float
-        HG anisotropy, :math:`0 \le g < 1`.
+    phase : lighthit.phase_functions.PhaseFunction
+        HG with :math:`0 \le g < 1`, or any other function.
 
     Returns
     -------
@@ -1255,7 +1278,7 @@ def ray_bounds_pe(elements: SpectralLightElements, geometry: PieceGeometry, *, o
     ...                          r_min_m=np.array([np.sqrt(18.0)]), theta_minus=np.array([np.pi / 4]),
     ...                          theta_plus=np.array([np.pi / 4]))
     >>> slow = SimpleNamespace(beta=np.array([0.5]), coefficient0=np.array([1.0]), coefficient2=np.array([0.0]))
-    >>> ray_bounds_pe(slow, geometry, optics=optics, g=0.9).tolist()
+    >>> ray_bounds_pe(slow, geometry, optics=optics, phase=HenyeyGreenstein(0.9)).tolist()
     [0.0]
     """
     tables = optics.tables
@@ -1264,7 +1287,7 @@ def ray_bounds_pe(elements: SpectralLightElements, geometry: PieceGeometry, *, o
                                  glass_radius_m=optics.glass_radius_m)
     glass_distance_m = np.maximum(0., geometry.r_min_m - optics.glass_radius_m)
     # 2a, 2b. R^ray_b per photon
-    response = ray_response(separation, glass_distance_m=glass_distance_m, tables=tables, g=g)
+    response = ray_response(separation, glass_distance_m=glass_distance_m, tables=tables, phase=phase)
     # sum_b N_b R^ray_b. N_b <= 0 brings no light, and 0 photons times an infinite response is 0, not nan.
     photons = np.maximum(photons_at_nodes(elements.coefficient0, elements.coefficient2, tables), 0.)
     weighted = np.zeros_like(response)
@@ -1332,10 +1355,10 @@ def first_scattering_segment_bounds(kernel: TransportKernel, elements: SpectralL
     optics = bound_optics(kernel, inputs.area_m2)
     geometry = piece_geometry(elements, inputs.receiver)
     # 2. 4 A_OM A_max sum_b N_b R^ray_b
-    bounds = ray_bounds_pe(elements, geometry, optics=optics, g=inputs.g)
+    bounds = ray_bounds_pe(elements, geometry, optics=optics, phase=inputs.phase)
     return SegmentBounds(bounds_pe=bounds, metadata=ray_metadata(
         acceptance_max=optics.acceptance_max, tables=optics.tables, glass_radius_m=optics.glass_radius_m,
-        bounds=bounds))
+        bounds=bounds, phase=inputs.phase))
 
 
 def line_response(geometry: PieceGeometry, elements: SpectralLightElements, *, tables: dict, n_phase: np.ndarray,
@@ -1422,7 +1445,7 @@ def line_response(geometry: PieceGeometry, elements: SpectralLightElements, *, t
     return response
 
 
-def line_bounds_pe(elements: SpectralLightElements, geometry: PieceGeometry, *, optics: BoundOptics, g: float,
+def line_bounds_pe(elements: SpectralLightElements, geometry: PieceGeometry, *, optics: BoundOptics, phase: PhaseFunction,
                    convolution_method: str, quadrature_nodes: int) -> np.ndarray:
     r"""Step 3: :math:`4A_{OM}A_{max}\sum_b Q^{line}_b` of every piece, rounded up.
 
@@ -1434,8 +1457,7 @@ def line_bounds_pe(elements: SpectralLightElements, geometry: PieceGeometry, *, 
         From :func:`piece_geometry`.
     optics : BoundOptics
         From :func:`bound_optics`.
-    g : float
-        HG anisotropy, :math:`|g| < 1`.
+    phase : lighthit.phase_functions.PhaseFunction
     convolution_method : str
         ``"elementary"`` or ``"left-rectangle"``.
     quadrature_nodes : int
@@ -1452,7 +1474,7 @@ def line_bounds_pe(elements: SpectralLightElements, geometry: PieceGeometry, *, 
 
     >>> optics = BoundOptics(tables=dict(mus=np.array([0.01])), acceptance_max=0.1, glass_radius_m=0.2, area_m2=0.0)
     >>> geometry = PieceGeometry(*[np.zeros(2)] * 6)
-    >>> line_bounds_pe(None, geometry, optics=optics, g=0.9, convolution_method="elementary",
+    >>> line_bounds_pe(None, geometry, optics=optics, phase=HenyeyGreenstein(0.9), convolution_method="elementary",
     ...                quadrature_nodes=32).tolist()
     [0.0, 0.0]
     """
@@ -1461,7 +1483,7 @@ def line_bounds_pe(elements: SpectralLightElements, geometry: PieceGeometry, *, 
     if optics.area_m2 > 0 and optics.acceptance_max > 0:
         response = line_response(
             geometry, elements, tables=tables, n_phase=tables["phase_index"][None, :],
-            glass_radius_m=optics.glass_radius_m, phase_max=hg_phase_max(g),
+            glass_radius_m=optics.glass_radius_m, phase_max=phase.extremes().maximum,
             convolution_method=convolution_method, quadrature_nodes=quadrature_nodes)
     bounds = optics.area_m2 * optics.acceptance_max * response.sum(axis=1)
     positive = bounds > 0
@@ -1527,10 +1549,10 @@ def infinite_track_first_scattering_bounds(kernel: TransportKernel, elements: Sp
     check_nonnegative_rates(optics.tables)
     geometry = piece_geometry(elements, inputs.receiver)
     # 3. 4 A_OM A_max sum_b Q^line_b
-    bounds = line_bounds_pe(elements, geometry, optics=optics, g=inputs.g,
+    bounds = line_bounds_pe(elements, geometry, optics=optics, phase=inputs.phase,
                             convolution_method=convolution_method, quadrature_nodes=quadrature_nodes)
     return SegmentBounds(bounds_pe=bounds, metadata=line_metadata(
-        acceptance_max=optics.acceptance_max, phase_max=hg_phase_max(inputs.g), tables=optics.tables,
+        acceptance_max=optics.acceptance_max, phase_max=inputs.phase.extremes().maximum, tables=optics.tables,
         glass_radius_m=optics.glass_radius_m, convolution_method=convolution_method,
         quadrature_nodes=quadrature_nodes, bounds=bounds))
 
@@ -1583,18 +1605,18 @@ def combined_first_scattering_segment_bounds(kernel: TransportKernel, elements: 
     check_nonnegative_rates(optics.tables)
     geometry = piece_geometry(elements, ray_inputs.receiver)
     # 2. finite ray
-    ray_pe = ray_bounds_pe(elements, geometry, optics=optics, g=ray_inputs.g)
+    ray_pe = ray_bounds_pe(elements, geometry, optics=optics, phase=ray_inputs.phase)
     # 3. infinite line
-    line_pe = line_bounds_pe(elements, geometry, optics=optics, g=line_inputs.g,
+    line_pe = line_bounds_pe(elements, geometry, optics=optics, phase=line_inputs.phase,
                              convolution_method=convolution_method, quadrature_nodes=quadrature_nodes)
     # 4. the smaller of the two sums
     bounds_pe = np.minimum(ray_pe, line_pe)
     return SegmentBounds(bounds_pe=bounds_pe, metadata=dict(
         bound_scope="all-time q1 for supplied positive spectral quadrature", continuum_spectral_error_included=False,
         ray=ray_metadata(acceptance_max=optics.acceptance_max, tables=optics.tables,
-                         glass_radius_m=optics.glass_radius_m, bounds=ray_pe),
+                         glass_radius_m=optics.glass_radius_m, bounds=ray_pe, phase=line_inputs.phase),
         infinite_line=line_metadata(
-            acceptance_max=optics.acceptance_max, phase_max=hg_phase_max(line_inputs.g), tables=optics.tables,
+            acceptance_max=optics.acceptance_max, phase_max=line_inputs.phase.extremes().maximum, tables=optics.tables,
             glass_radius_m=optics.glass_radius_m, convolution_method=convolution_method,
             quadrature_nodes=quadrature_nodes, bounds=line_pe),
         line_tighter_pieces=int(np.count_nonzero(line_pe < ray_pe)),

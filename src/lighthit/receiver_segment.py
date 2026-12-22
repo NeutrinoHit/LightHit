@@ -102,16 +102,13 @@ import numpy as np
 
 from ._receiver_geometry_lookup import LookCharges, sum_linear_pencils
 from ._receiver_segment_numba import SegmentPencils, segment_pencils
+from .phase_functions import same_phase_function
 from .receiver_first_rows import QuadratureRule
 from .receiver_geometry import ReceiverGeometry
 
 if TYPE_CHECKING:
     from .prompt import PromptConfig, Segments
     from .transport import TransportKernel
-
-#: Tolerance on :math:`g` between the geometry and the medium of a kernel:
-#: both come from the same JSON value, so only round-off may differ.
-PHASE_FUNCTION_TOLERANCE = 1e-12
 
 
 class _Order1Level(IntEnum):
@@ -251,8 +248,9 @@ def geometry_for(kernel: TransportKernel) -> ReceiverGeometry:
         directory = primary if (primary / 'manifest.json').exists() else root / 'geometry'
         geometry = ReceiverGeometry.load(directory)
         kernel.first_entry_geometry = geometry
-    if not np.isclose(geometry.g, kernel.medium.g, rtol=0, atol=PHASE_FUNCTION_TOLERANCE):
-        raise ValueError(f'geometry g = {geometry.g} differs from medium g = {kernel.medium.g}')
+    if not same_phase_function(geometry.phase_function, kernel.medium.phase_function):
+        raise ValueError(f'the geometry was built for {geometry.phase_function}, '
+                         f'the medium scatters with {kernel.medium.phase_function}')
     return geometry
 
 

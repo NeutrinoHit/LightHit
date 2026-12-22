@@ -53,6 +53,7 @@ from typing import Protocol
 import numpy as np
 
 from .medium import DEFAULT_WAVELENGTH_NM, Medium, synthetic_medium
+from .phase_functions import PhaseFunction
 
 #: Prefix of ``Medium.provenance`` of water read by :func:`load_bgvd_water`.
 PROVENANCE_PREFIX = "private-bgvd-water:sha256:"
@@ -80,7 +81,8 @@ class ProviderWater(Protocol):
 
 def load_bgvd_water(
     package_path: str | Path | None = None, *,
-    wavelength_nm: float = DEFAULT_WAVELENGTH_NM, g: float = synthetic_medium().g,
+    wavelength_nm: float = DEFAULT_WAVELENGTH_NM, g: float | None = None,
+    phase_function: PhaseFunction | None = None,
 ) -> Medium:
     r"""Read one wavelength from a separately supplied bgvd_model checkout.
 
@@ -104,11 +106,13 @@ def load_bgvd_water(
     wavelength_nm : float
         Wavelength within the tabulated range, nm. Defaults to the reference
         wavelength of :class:`lighthit.medium.Medium`.
-    g : float
+    g : float, optional
         Henyey-Greenstein mean cosine. The provider tables do not supply it.
-        The default is the :math:`g = 0.9` that LightHit takes for Baikal
+        Without ``g`` and ``phase_function`` it is the :math:`g = 0.9` that LightHit takes for Baikal
         water (:mod:`lighthit.medium`); it is also the value of the synthetic
         test water.
+    phase_function : lighthit.PhaseFunction, optional
+        Another phase function, in place of ``g``.
 
     Returns
     -------
@@ -151,6 +155,8 @@ def load_bgvd_water(
     ...
     FileNotFoundError: Expected the private module at ...
     """
+    if g is None and phase_function is None:
+        g = synthetic_medium().g
     # 1. Find the provider's local source.
     path = _water_module_path(package_path)
     # 2. Load its water fields without importing the detector package.
@@ -161,6 +167,7 @@ def load_bgvd_water(
         absorption_per_m=_interpolated_field(water, "absorption_inv_length", nodes_nm, wavelength_nm),
         scattering_per_m=_interpolated_field(water, "scattering_inv_length", nodes_nm, wavelength_nm),
         g=g,
+        phase_function=phase_function,
         group_index=_interpolated_field(water, "group_refraction_index", nodes_nm, wavelength_nm),
         wavelength_nm=wavelength_nm,
         provenance=_provenance(path),

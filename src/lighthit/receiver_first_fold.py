@@ -122,6 +122,7 @@ import numpy as np
 from scipy.interpolate import PchipInterpolator, PPoly
 from scipy.special import roots_legendre
 
+from .phase_functions import HenyeyGreenstein
 from .receiver_first import MOMENT_POWERS, FirstEntryProfile
 
 #: The two spectral terms :math:`c_0/\lambda^2` and :math:`c_2/(\lambda^2 n^2)`.
@@ -611,8 +612,9 @@ def tail_bound(profile: FirstEntryProfile, *, extinction_per_m: np.ndarray,
     solid angle :math:`2\pi(1 - \sqrt{1 - R^2/D^2}) \le 2\pi R^2/D^2`, so
     per collection area :math:`\pi R^2` at most :math:`2/D^2`, and along
     the pencil up to its entry :math:`\int d\ell/D^2 \le \pi/R`;
-    :math:`p_{max} = (1+|g|)/(4\pi(1-|g|)^2)` is the largest value of the
-    HG phase function. The bound is
+    :math:`p_{max}` bounds the phase function on such paths
+    (:func:`lighthit.receiver_first_rows.tail_phase_bound`; for HG it is the
+    largest value, :math:`(1+|g|)/(4\pi(1-|g|)^2)`). The bound is
 
     .. math::
         T_f = \sum_b w_{b,f}\, \mu_{s,b}\, e^{-\mu_{t,b} S_{max}}\, \frac{2\pi p_{max}}{R},
@@ -666,8 +668,10 @@ def tail_bound(profile: FirstEntryProfile, *, extinction_per_m: np.ndarray,
     weights = np.asarray(spectral_weights, float)
     path_extent_m = np.asarray(profile.path_m, float)[-1]
 
-    abs_g = abs(profile.g)
-    phase_max = (1 + abs_g) / (4 * np.pi * (1 - abs_g) ** 2)
+    # imported here: the rows import this module
+    from .receiver_first_rows import tail_phase_bound
+    phase = profile.phase_function or HenyeyGreenstein(profile.g)
+    phase_max = tail_phase_bound(phase, path_extent_m / (profile.distance_m + profile.receiver_radius_m))
     geometry_bound = 2 * np.pi * phase_max / profile.receiver_radius_m
     tail_survival = np.exp(-mu_t_per_m[:, None] * path_extent_m)
     tail = np.sum(weights * mu_s_per_m[:, None] * tail_survival * geometry_bound, axis=0)

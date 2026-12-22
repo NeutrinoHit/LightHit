@@ -127,6 +127,7 @@ from ._receiver_first_batch import FineBatch, fine_batch
 from ._receiver_first_lookup import charge_groups
 from ._receiver_screening import (GAUSS_ETA, GAUSS_WEIGHTS, ScreenCharges, inverse_angle_rule,
                                   screen_batch)
+from .phase_functions import same_phase_function
 from .prompt import spectral_tables, thread_count
 from .prompt_pencils import compress, compress_screen, prompt_pool
 from .receiver import SphereSurface
@@ -136,7 +137,7 @@ from .receiver_first_rows import optical_tables
 from .receiver_first_spectral import (BAND_RELATIVE_TOLERANCE, PreparedBand, SpectralFirstEntry,
                                       _panel_arguments, checked_edges, primitive_weights)
 from .receiver_geometry import ReceiverGeometry
-from .receiver_segment import FULL_LEVEL, PHASE_FUNCTION_TOLERANCE, Order1Result
+from .receiver_segment import FULL_LEVEL, Order1Result
 
 if TYPE_CHECKING:
     from ._receiver_first_groups import PencilGroups
@@ -517,11 +518,12 @@ class FirstEntryPrompt:
         self.directory = Path(directory)
         self.surface = SphereSurface(kernel.receiver_contract()['radius_m'])
         self.reference_atlas = FirstEntryAtlas.load(self.directory / 'q1-reference')
-        self.reference_atlas.validate(tables=spectral_tables(kernel), surface=self.surface, g=kernel.medium.g)
+        self.reference_atlas.validate(tables=spectral_tables(kernel), surface=self.surface,
+                                      phase_function=kernel.medium.phase_function)
         self.adaptive = AdaptiveFirstEntry.load(self.directory / 'q1-adaptive', fine=self.reference_atlas)
         self.geometry = ReceiverGeometry.load(self.directory / 'geometry')
         self.spectral = self.load_band_tables()
-        if not np.isclose(self.geometry.g, kernel.medium.g, rtol=0, atol=PHASE_FUNCTION_TOLERANCE):
+        if not same_phase_function(self.geometry.phase_function, kernel.medium.phase_function):
             raise ValueError('geometry CDF belongs to another phase function')
         self.radius_range = self.common_radius_range()
 
@@ -530,7 +532,7 @@ class FirstEntryPrompt:
         if not (self.directory / 'q1-bands/manifest.json').exists():
             return None
         spectral = SpectralFirstEntry.load(self.directory / 'q1-bands')
-        if spectral.radius_m != self.reference_atlas.radius_m or spectral.g != self.reference_atlas.g:
+        if spectral.radius_m != self.reference_atlas.radius_m or spectral.phase_function != self.reference_atlas.phase_function:
             raise ValueError('spectral Q1 tables belong to another receiver geometry')
         spectral.check_geometry(self.geometry)
         return spectral

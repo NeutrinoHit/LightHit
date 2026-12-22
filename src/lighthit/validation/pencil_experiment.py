@@ -117,6 +117,7 @@ from .. import __version__
 from ..angular import angular_components
 from ..green import GreenResult, PointGreenSolver, SolverSettings
 from ..medium import Medium, synthetic_medium
+from ..phase_functions import phase_from_options
 from ..prompt_reference import pencil_order1_bins
 from ..readout import inverse_bins
 from .beam_mc import BeamMCResult, estimate_cells
@@ -443,10 +444,10 @@ def _code_hash() -> str:
     import numba  # optional dependency of the package; the Monte Carlo of the experiment needs it
 
     from . import beam_mc, beam_rte, cells
-    from .. import _angular_numba, angular, green, medium, single, single_fast
+    from .. import _angular_numba, _phase_function_numba, angular, green, medium, phase_functions, single, single_fast
     digest = hashlib.sha256()
     for module in (beam_mc, beam_rte, cells, angular, green, single, medium,
-                   _angular_numba, single_fast):
+                   _angular_numba, single_fast, phase_functions, _phase_function_numba):
         digest.update(Path(module.__file__).read_bytes())
     digest.update(f"numpy={np.__version__};scipy={scipy.__version__};numba={numba.__version__}".encode())
     return digest.hexdigest()
@@ -505,7 +506,7 @@ def _cached_rte(output: Path, label: str, *, medium: Medium, cells: Sequence[Axi
     the medium, the cells, the frequencies, the settings, the quadrature
     orders ``radial_order`` and ``polar_order``, the source and the code are the same.
     """
-    inputs = dict(medium=asdict(medium), cells=[asdict(c) for c in cells],
+    inputs = dict(medium=medium.record(), cells=[asdict(c) for c in cells],
                   omega=list(omega), settings=asdict(settings), radial=radial_order,
                   polar=polar_order, source=source, code_sha256=_code_hash())
     path = output/f"rte-{label}.npz"
@@ -539,7 +540,7 @@ def _cached_mc(output: Path, label: str, *, medium: Medium, cells: Sequence[Axis
     saved file with the same inputs and code is returned in place of the
     calculation.
     """
-    inputs = dict(medium=asdict(medium), cells=[asdict(c) for c in cells],
+    inputs = dict(medium=medium.record(), cells=[asdict(c) for c in cells],
                   omega=list(omega), photons=photons, batches=batches, seed=seed,
                   edges=list(time_edges_ns), fraction=isotropic_fraction, mode=absorption_mode,
                   roulette=roulette_weight,
@@ -735,7 +736,7 @@ def _control_runs(output: Path, medium: Medium, profile: ExperimentProfile, seed
             output, 'isotropic-source', medium=medium, cells=near, omega=[0.],
             settings=profile.baseline, radial_order=radial_order, polar_order=polar_order,
             resume=resume, source='isotropic')
-        isotropic_medium = replace(medium, g=0.)
+        isotropic_medium = replace(medium, g=0., phase_function=None)
         controls['isotropic-scattering'] = _cached_mc(
             output, 'isotropic-scattering', medium=isotropic_medium, cells=near, omega=[0.],
             photons=control_photons, batches=control_batches,
@@ -1578,13 +1579,14 @@ def _markdown(report: dict) -> str:
     The main tolerance is quoted from ``target_relative_error`` of the
     report, the target the rows were judged against.
     """
+    phase = phase_from_options(report["medium"])
     lines = ["# Directed photon: RTE, analytic checks and an independent MC", "",
              "The source is one photon at the origin with the direction +z. "
              "The table gives the scalar fluence averaged over a volume [m⁻²]. "
              "All repeated passages through a cell count. The probability of a first entry into an OM is a different quantity.", "",
              f"Profile: `{report['profile']}`. Photons: {report['mc']['photons']}. "
              f"Medium: μa={report['medium']['absorption_per_m']:g} m⁻¹, "
-             f"μs={report['medium']['scattering_per_m']:g} m⁻¹, g={report['medium']['g']:g}.", "",
+             f"μs={report['medium']['scattering_per_m']:g} m⁻¹, phase function {phase}.", "",
              "SE is the larger of two estimates chosen in advance, from independent batches and from complete "
              "histories. The status separates agreement, too few histories or statistics, "
              "sensitivity to the resolution and a discrepancy. 3 SE is the diagnostic "
@@ -1705,7 +1707,7 @@ def _assemble_report(*, profile: str, experiment: ExperimentProfile, medium: Med
                      time_check: TimeComparison | None) -> dict:
     """The report of the run as written to ``report.json`` (step 13), without the timings of the whole run."""
     report = dict(
-        profile=profile, medium=asdict(medium), cells=[asdict(c) for c in experiment.cells],
+        profile=profile, medium=medium.record(), cells=[asdict(c) for c in experiment.cells],
         omega_per_ns=experiment.omega_per_ns.tolist(), package_version=__version__,
         code_sha256=_code_hash(),
         machine=dict(platform=platform.platform(), numpy=np.__version__),

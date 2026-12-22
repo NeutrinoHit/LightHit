@@ -1,9 +1,12 @@
 """The OM response of the portable BGVD model: formulas, limits and the file schema."""
+from dataclasses import replace
+
 import numpy as np
 import pytest
 
 from lighthit.bgvd import (MODEL_FIELDS, AngularAcceptance, OMResponse, SpectralEfficiency,
-                           _example_model, _model_arrays)
+                           _example_model, _model_arrays, load_model)
+from lighthit.phase_functions import FournierForand, Mixture, Rayleigh
 
 
 def response(**changes):
@@ -57,4 +60,22 @@ def test_nonpositive_transmission_is_refused_because_of_the_logarithm():
 
 def test_the_archive_holds_exactly_the_schema_fields_and_the_identifiers():
     arrays = _model_arrays(_example_model())
-    assert set(arrays) == set(MODEL_FIELDS)
+    # Henyey-Greenstein is stored as the number g; phase_function appears only for another function
+    assert set(arrays) == set(MODEL_FIELDS) - {"phase_function"}
+
+
+@pytest.mark.parametrize("phase", [
+    FournierForand(1.10, 3.58),
+    Mixture([Rayleigh(), FournierForand(1.10, 3.58)], shares=[[.1, .2], [.9, .8]]),
+])
+def test_a_model_file_keeps_the_phase_function(phase, tmp_path):
+    model = _example_model()
+    count = len(model.medium.wavelength_nm)
+    if phase.spectral:
+        shares = np.array([np.linspace(first, last, count) for first, last in phase.shares])
+        phase = Mixture(phase.components, shares=shares)
+    model = replace(model, medium=replace(model.medium, g=None, phase_function=phase))
+    arrays = _model_arrays(model)
+    assert set(arrays) == set(MODEL_FIELDS) - {"g"}
+    model.save(tmp_path / "model.npz")
+    assert load_model(tmp_path / "model.npz").medium.phase_function == phase

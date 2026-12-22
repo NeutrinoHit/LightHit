@@ -104,6 +104,7 @@ from typing import NamedTuple
 import numpy as np
 from numba import njit
 
+from .._phase_function_numba import PhaseTable, scattered_cosine
 from ._surface_preview import (N_CUBIC_MOMENTS, N_MERIDIAN_MOMENTS, add_projected_moments,
                                expand_meridian_moments, interpolate_pencil_moments)
 
@@ -157,7 +158,7 @@ def positive_multiple_cell(
     samples: int, seed: int, rho_bounds: np.ndarray, z_bounds: np.ndarray,
     R: float, g: float, mu: np.ndarray, ms: np.ndarray, source_weights: np.ndarray,
     cones: np.ndarray, evaluate: Callable, arguments: tuple, proposal: float = .5,
-    fixed_prefix: int = 0, radial_high: float = np.inf,
+    fixed_prefix: int = 0, radial_high: float = np.inf, table: PhaseTable | None = None,
 ) -> MomentEstimate:
     r"""Light of the orders :math:`\ge 2` at a glass sphere, averaged over a cell of its position.
 
@@ -205,6 +206,9 @@ def positive_multiple_cell(
     radial_high : float
         Samples with the centre farther than this from the emission point,
         m, contribute zero and still count in the mean.
+    table : lighthit._phase_function_numba.PhaseTable or None
+        Another phase function (:meth:`lighthit.phase_functions.PhaseFunction.kernel`);
+        None for Henyey-Greenstein with ``g``.
 
     Returns
     -------
@@ -248,7 +252,7 @@ def positive_multiple_cell(
         count, probability = sample_prefix_order(proposal, fixed_prefix)
 
         # 3. the n flights and scatterings, in optical depth, started along +z
-        prefix = sample_prefix(count, g)
+        prefix = sample_prefix(count, g, table)
 
         # 4. azimuth of the emission on the Cherenkov cone
         phi = 2 * math.pi * np.random.random()
@@ -449,7 +453,7 @@ def perpendicular_axes(x: float, y: float, z: float) -> tuple:
 
 
 @njit(cache=True, nogil=True)
-def sample_prefix(count: int, g: float) -> Prefix:
+def sample_prefix(count: int, g: float, table: PhaseTable | None = None) -> Prefix:
     r"""The first ``count`` flights and scatterings of a photon emitted along :math:`+\hat z` (step 3).
 
     For :math:`k = 0 \dots n - 1`:
@@ -471,6 +475,9 @@ def sample_prefix(count: int, g: float) -> Prefix:
         Number :math:`n` of collisions.
     g : float
         Henyey-Greenstein asymmetry.
+    table : lighthit._phase_function_numba.PhaseTable or None
+        Another phase function (:meth:`lighthit.phase_functions.PhaseFunction.kernel`);
+        None for Henyey-Greenstein with ``g``.
 
     Returns
     -------
@@ -500,9 +507,13 @@ def sample_prefix(count: int, g: float) -> Prefix:
         flights[step] = length
         path[step + 1] = path[step] + length * directions[step]
 
-        # scattering: polar angle from Henyey-Greenstein, uniform azimuth
+        # scattering: polar angle from the phase function, uniform azimuth
         x, y, zz = directions[step]
-        cos_theta = henyey_greenstein_cosine(g, np.random.random())
+        uniform = np.random.random()
+        if table is None:
+            cos_theta = henyey_greenstein_cosine(g, uniform)
+        else:
+            cos_theta = scattered_cosine(uniform, table)
         sin_theta = math.sqrt(max(0., 1 - cos_theta * cos_theta))
         psi = 2 * math.pi * np.random.random()
         ax, ay, az, bx, by, bz = perpendicular_axes(x, y, zz)

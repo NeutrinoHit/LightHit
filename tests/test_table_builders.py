@@ -329,7 +329,7 @@ def test_surface_preview_publishes_stationary_moments(tmp_path, build, optics, f
               '--phi-panel', 4, '--spatial-order', 1, '--positive-reference-samples', 256)
 
     output = tmp_path / 'preview'
-    with pytest.raises(ValueError, match=r'optics differ from the kernel \(g\)'):
+    with pytest.raises(ValueError, match=r'optics differ from the kernel \(phase function\)'):
         build_from(model.medium.g / 2)
     build_from(model.medium.g)
 

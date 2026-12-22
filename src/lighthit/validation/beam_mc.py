@@ -106,6 +106,7 @@ except ImportError:  # The readable implementation remains usable without JIT.
     def njit(*args, **kwargs):
         return lambda function: function
 
+from .._phase_function_numba import PhaseTable, phase_density, scattered_cosine
 from .cells import AxisymmetricCell, cell_arrays
 
 #: Columns of the scores: scattering orders 0, 1 and :math:`\ge 2`.
@@ -524,7 +525,7 @@ def roulette(rng, weight: float, roulette_weight: float) -> tuple:
 
 
 @njit(cache=True)
-def scattering_cosine(rng, g: float, isotropic_fraction: float) -> tuple:
+def scattering_cosine(rng, g: float, isotropic_fraction: float, table: PhaseTable | None = None) -> tuple:
     r"""Cosine of one scattering and the factor of the weight (step 6).
 
     With :math:`f = 0` the cosine follows the Henyey-Greenstein density
@@ -549,6 +550,9 @@ def scattering_cosine(rng, g: float, isotropic_fraction: float) -> tuple:
         Henyey-Greenstein asymmetry.
     isotropic_fraction : float
         :math:`f` in :math:`[0, 1)`.
+    table : lighthit._phase_function_numba.PhaseTable or None
+        Another phase function (:meth:`lighthit.phase_functions.PhaseFunction.kernel`);
+        None for Henyey-Greenstein with ``g``.
 
     Returns
     -------
@@ -567,9 +571,17 @@ def scattering_cosine(rng, g: float, isotropic_fraction: float) -> tuple:
     1.0
     """
     use_isotropic = isotropic_fraction > 0. and rng.random() < isotropic_fraction
-    cosine = 2*rng.random()-1 if use_isotropic else hg_cosine(rng.random(), g)
+    if use_isotropic:
+        cosine = 2*rng.random()-1
+    elif table is None:
+        cosine = hg_cosine(rng.random(), g)
+    else:
+        cosine = scattered_cosine(rng.random(), table)
     factor = 1.
-    if isotropic_fraction > 0.:
+    if isotropic_fraction > 0. and table is not None:
+        over_isotropic = 4*np.pi*phase_density(1-cosine, table)
+        factor = over_isotropic/((1-isotropic_fraction)*over_isotropic+isotropic_fraction)
+    elif isotropic_fraction > 0.:
         if g >= 0.:
             q = (1-g)**2+2*g*(1-cosine)
         else:
@@ -745,7 +757,7 @@ def add_history_moments(second: np.ndarray, score: np.ndarray) -> None:
 @njit(cache=True)
 def walk_batch(rng, photons, absorption, scattering, g, speed, axis, isotropic,
                cells, omega, time_edges, emission_time, implicit, roulette_weight,
-               isotropic_fraction):
+               isotropic_fraction, table=None):
     r"""Follow ``photons`` histories and sum their scores (steps 1 to 7).
 
     Parameters
@@ -778,6 +790,9 @@ def walk_batch(rng, photons, absorption, scattering, g, speed, axis, isotropic,
         :math:`w_r` of step 5.
     isotropic_fraction : float
         :math:`f` of step 6.
+    table : lighthit._phase_function_numba.PhaseTable or None
+        Another phase function (:meth:`lighthit.phase_functions.PhaseFunction.kernel`);
+        None for Henyey-Greenstein with ``g``.
 
     Returns
     -------
@@ -843,7 +858,7 @@ def walk_batch(rng, photons, absorption, scattering, g, speed, axis, isotropic,
                     break
 
             # 6. scattering
-            cosine, factor = scattering_cosine(rng, g, isotropic_fraction)
+            cosine, factor = scattering_cosine(rng, g, isotropic_fraction, table)
             weight *= factor
             direction = turn(direction, cosine, 2*np.pi*rng.random())
             order += 1
@@ -1061,7 +1076,7 @@ def estimate_cells(medium, cells: Iterable[AxisymmetricCell], *, omega_per_ns: A
 
     ``source='isotropic'`` is a useful additional normalization control.
     Implicit and analog absorption are different estimators of the same field.
-    ``isotropic_fraction`` optionally proposes a mixture of physical HG and
+    ``isotropic_fraction`` optionally proposes a mixture of physical and
     isotropic directions, dividing each score by the proposal probability.
     This helps resolve backward tails without changing their expectation.
     No arbitrary path/collision limit is imposed. ``roulette_weight`` is an
@@ -1070,7 +1085,7 @@ def estimate_cells(medium, cells: Iterable[AxisymmetricCell], *, omega_per_ns: A
     Parameters
     ----------
     medium : lighthit.medium.Medium
-        Read: ``absorption_per_m``, ``scattering_per_m``, ``g``,
+        Read: ``absorption_per_m``, ``scattering_per_m``, ``phase_function``,
         ``speed_m_per_ns``.
     cells : iterable of AxisymmetricCell
         The cells.
@@ -1141,6 +1156,7 @@ def estimate_cells(medium, cells: Iterable[AxisymmetricCell], *, omega_per_ns: A
     omega, edges, axis = _check_arrays(omega_per_ns, time_edges_ns, axis)
     _check_options(source=source, absorption_mode=absorption_mode, roulette_weight=roulette_weight,
                    emission_time_ns=emission_time_ns, isotropic_fraction=isotropic_fraction, backend=backend)
+    phase = medium.phase_function.kernel()
     walk = walk_batch if backend == "numba" else getattr(walk_batch, "py_func", walk_batch)
 
     # the whole of space, the last receiver, is not divided by a volume
@@ -1151,10 +1167,10 @@ def estimate_cells(medium, cells: Iterable[AxisymmetricCell], *, omega_per_ns: A
     for index in range(batches):
         rng = np.random.default_rng(np.random.SeedSequence([seed, index]))
         values, second, histogram, batch_collisions, batch_roulettes = walk(
-            rng, photons, medium.absorption_per_m, medium.scattering_per_m, medium.g,
+            rng, photons, medium.absorption_per_m, medium.scattering_per_m, phase.g,
             medium.speed_m_per_ns, axis, source == "isotropic", bounds, omega,
             edges, float(emission_time_ns), absorption_mode == "implicit", float(roulette_weight),
-            float(isotropic_fraction))
+            float(isotropic_fraction), phase.table)
         # per emitted photon and per unit volume
         samples.append(values/photons/volumes[None, :, None])
         moments.append(second/photons/volumes[None, :, None, None]**2)

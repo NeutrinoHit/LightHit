@@ -38,15 +38,15 @@ def light_at(positions, muon, *, looks=None, acceptance=(1.,), glass_radius_m=1e
     looks = np.tile([0., 0., -1.], (len(positions), 1)) if looks is None else np.asarray(looks, float)
     receivers = SecondaryReceivers(indices=np.arange(len(positions)), positions_m=positions, looks=looks,
                                    areas_m2=np.ones(len(positions)), origins_ns=np.full(len(positions), -1000.))
-    optics = LineOptics(tables=tables, acceptance=np.array(acceptance), edges_ns=EDGES, g=MEDIUM.g,
-                        glass_radius_m=glass_radius_m)
+    optics = LineOptics(tables=tables, acceptance=np.array(acceptance), edges_ns=EDGES,
+                        phase_function=MEDIUM.phase_function, glass_radius_m=glass_radius_m)
     return cl.cone_line_order1([muon] * len(positions), receivers, optics, refine=refine)
 
 
 def test_the_compiled_sum_is_the_formula():
     """One OM and one piece: the sum over the nodes written with whole arrays."""
     om_m, look, acceptance, radius = np.array([1.5, 0., 4.]), np.array([.6, 0., -.8]), (.3, .5, .2), .2
-    nodes = cl.cone_nodes(CONE, MEDIUM.g)
+    nodes = cl.cone_nodes(CONE, MEDIUM.phase_function)
     r, z = om_m[0] * nodes.distance, -om_m[0] * nodes.behind
     s, rho = r * nodes.before, r * nodes.after
     blocked = (nodes.cos_gamma > 0.) & (r * nodes.sin_gamma < radius) & (s > r * nodes.cos_gamma)

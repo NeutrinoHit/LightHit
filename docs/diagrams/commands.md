@@ -299,6 +299,7 @@ flowchart LR
   green_SolverSettings([green.SolverSettings])
   medium_Medium([medium.Medium])
   medium_synthetic_medium([medium.synthetic_medium])
+  phase_functions_phase_function_from_record([phase_functions.phase_function_from_record])
   prompt_spectral_tables([prompt.spectral_tables])
   receiver_first_atlas_FirstEntryAtlasConfig([receiver_first_atlas.FirstEntryAtlasConfig])
   receiver_first_rows_optical_tables([receiver_first_rows.optical_tables])
@@ -309,6 +310,7 @@ flowchart LR
   validation_pencil_experiment_run_experiment([validation.pencil_experiment.run_experiment])
   cli__medium_from_config --> medium_Medium
   cli__medium_from_config --> medium_synthetic_medium
+  cli__medium_from_config --> phase_functions_phase_function_from_record
   cli__medium_from_config --> providers_load_bgvd_water
   cli__solve --> cli__known_fields
   cli__solve --> green_PointGreenSolver

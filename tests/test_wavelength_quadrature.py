@@ -83,7 +83,7 @@ def test_muon_preview_refuses_other_scattering_anisotropy():
                                       'angular_receiver_contract': k.receiver_contract()})
     check_atlas_optics(atlas, k)
     atlas.metadata['g'] = k.medium.g + .01
-    with pytest.raises(ValueError, match=r'kernel \(g\)'):
+    with pytest.raises(ValueError, match=r'kernel \(phase function\)'):
         check_atlas_optics(atlas, k)
 
 

@@ -138,10 +138,12 @@ import numpy as np
 from numpy.typing import ArrayLike
 from scipy.interpolate import PchipInterpolator
 
+from .phase_functions import (HenyeyGreenstein, PhaseFunction, chosen_phase_function, phase_from_options, phase_record,
+                              same_phase_function)
 from .receiver import SphereSurface
 from .receiver_first import first_entry_profile
 from .receiver_first_rows import (BRANCHES, MOMENTS, TableCell, angular_coordinate, bilinear_rows, glass_radius,
-                                  hg_phase_extremes, optical_tables, row_direction)
+                                  optical_tables, row_direction, tail_phase_bound)
 
 if TYPE_CHECKING:
     from ._receiver_geometry_lookup import GeometryBins
@@ -517,7 +519,7 @@ def row_entry_path(rho: float, cosine: float) -> float:
 
 
 def tail_bound(r_m: float, theta: float, R: float, g: float, scattering_per_m: float, extinction_per_m: float,
-               path_end_m: float) -> float:
+               path_end_m: float, phase_max: float | None = None) -> float:
     r"""Step 7: :math:`\mu_s\,2\pi p_{max}\,e^{-\mu_t R S_{end}}/R` for a missing pencil, 0 for a hitting one.
 
     For every moment :math:`|d_x^i d_z^j| \le 1`, so the light beyond
@@ -533,7 +535,7 @@ def tail_bound(r_m: float, theta: float, R: float, g: float, scattering_per_m: f
     path in metres, :math:`R S_{end}`, because :math:`\mu_t` is in 1/m.
 
     In numpy, with :math:`p_{max}` of
-    :func:`lighthit.receiver_first_rows.hg_phase_extremes`; the compiled
+    :func:`lighthit.phase_functions.hg_phase_extremes`; the compiled
     lookup has its twin (:func:`lighthit._receiver_geometry_lookup.unit_tail_bound`),
     because numpy and Numba may differ in the last bit of :math:`(1 - |g|)^2`.
 
@@ -547,6 +549,9 @@ def tail_bound(r_m: float, theta: float, R: float, g: float, scattering_per_m: f
         :math:`\mu_s` and :math:`\mu_t`, 1/m.
     path_end_m : float
         :math:`R S_{end}`, m.
+    phase_max : float, optional
+        :math:`p_{max}` of a function other than HG
+        (:attr:`ReceiverGeometry.tail_phase_max`), 1/sr.
 
     Returns
     -------
@@ -569,7 +574,8 @@ def tail_bound(r_m: float, theta: float, R: float, g: float, scattering_per_m: f
     True
     """
     alpha = np.arcsin(R / r_m)
-    phase_max = hg_phase_extremes(g).maximum
+    if phase_max is None:
+        phase_max = HenyeyGreenstein(g).extremes().maximum
     return (0. if theta <= alpha
             else scattering_per_m * 2 * np.pi * phase_max / R * np.exp(-extinction_per_m * path_end_m))
 
@@ -697,8 +703,8 @@ def check_groups(*, radii: np.ndarray, angles: np.ndarray, clocks: np.ndarray, s
     return groups
 
 
-def build_row(*, rho: float, branch: str, x: float, g: float, max_excess_unit: float, u: np.ndarray,
-              config: ReceiverGeometryConfig) -> GeometryRow:
+def build_row(*, rho: float, branch: str, x: float, g: float | None = None, max_excess_unit: float, u: np.ndarray,
+              config: ReceiverGeometryConfig, phase_function: PhaseFunction | None = None) -> GeometryRow:
     r"""Steps 1-4 for one row :math:`(\rho_i, x_j)` of a branch.
 
     Parameters
@@ -734,6 +740,7 @@ def build_row(*, rho: float, branch: str, x: float, g: float, max_excess_unit: f
     ((9, 10), 0.0)
     """
     hit = branch == 'hit'
+    phase = chosen_phase_function(g, phase_function)
     # 1. the direction of the row
     direction = row_direction(r=rho, R=1., branch=branch, x=x)
     # 2. the profile to the end of the path; the hit end is one float beyond
@@ -742,11 +749,11 @@ def build_row(*, rho: float, branch: str, x: float, g: float, max_excess_unit: f
     if hit:
         end = np.nextafter(end, np.inf)
     profile = first_entry_profile(SphereSurface(1.), distance_m=rho, direction_cosine=direction.cosine,
-                                  g=g, max_path_m=end, path_nodes=config.path_nodes,
+                                  phase_function=phase, max_path_m=end, path_nodes=config.path_nodes,
                                   path_order=config.path_order, scatter_order=config.scatter_order)
     curve = PchipInterpolator(profile.path_m, profile.cumulative_m_inv, axis=0)
     # 3. the path grid
-    width = geometry_path_width(rho, direction.theta, g)
+    width = geometry_path_width(rho, direction.theta, phase.mean_cosine)
     nodes = np.clip(rho - 1 + width * np.sinh(u), profile.path_m[0], profile.path_m[-1])
     # 4. the rows D = rho F: at the grid, at the end, at the entry
     cdf = curve(nodes) * rho
@@ -767,7 +774,8 @@ class ReceiverGeometry:
     radii_unit : (I,) array
         :math:`\rho_i`, increasing, above 1.
     g : float
-        HG asymmetry.
+        HG asymmetry; for another function its mean cosine, which only sets
+        the scale of the path grid (:func:`geometry_path_width`).
     max_excess_unit : float
         :math:`\epsilon_{max}`.
     config : ReceiverGeometryConfig
@@ -780,6 +788,8 @@ class ReceiverGeometry:
         :math:`D(S_{end})`.
     hit_entry : (I, J, 10) array
         :math:`D(S_e)`.
+    phase_function : lighthit.phase_functions.PhaseFunction
+        The function of the rows; None is HG with ``g``.
     """
     radii_unit: np.ndarray
     g: float
@@ -791,8 +801,10 @@ class ReceiverGeometry:
     hit_entry: np.ndarray
     miss_cdf: np.ndarray
     miss_total: np.ndarray
+    phase_function: PhaseFunction | None = None
 
     def __post_init__(self):
+        self.phase_function = self.phase_function or HenyeyGreenstein(self.g)
         radii = np.asarray(self.radii_unit, float)
         check_unit_radii(radii)
         check_hg_parameters(self.g, self.max_excess_unit)
@@ -804,10 +816,24 @@ class ReceiverGeometry:
             if getattr(self, name).shape != shape:
                 raise ValueError(f'{name} must have shape {shape}, got {getattr(self, name).shape}')
 
+    @property
+    def tail_phase_max(self) -> float | None:
+        r""":math:`p_{max}` of the tail bound of every row, 1/sr; None for HG, whose bound follows from ``g``.
+
+        The shortest table path over :math:`r + R` is that of the largest
+        radius, :math:`(\rho_{max} + \epsilon_{max})/(\rho_{max} + 1)`
+        (:func:`lighthit.receiver_first_rows.tail_phase_bound`).
+        """
+        if isinstance(self.phase_function, HenyeyGreenstein):
+            return None
+        rho = float(self.radii_unit[-1])
+        return tail_phase_bound(self.phase_function, (rho + self.max_excess_unit) / (rho + 1))
+
     @classmethod
-    def build(cls, *, radii_unit: np.ndarray, g: float, max_excess_unit: float,
+    def build(cls, *, radii_unit: np.ndarray, g: float | None = None, max_excess_unit: float,
               config: ReceiverGeometryConfig | None = None, path_u_max: float | None = None,
-              progress: Callable[[int, int], None] | None = None) -> ReceiverGeometry:
+              progress: Callable[[int, int], None] | None = None,
+              phase_function: PhaseFunction | None = None) -> ReceiverGeometry:
         """Profiles of every row (steps 1-4, one :func:`build_row` per row).
 
         Parameters
@@ -815,7 +841,9 @@ class ReceiverGeometry:
         radii_unit : (I,) array
             :math:`\\rho_i`, increasing, above 1.
         g : float
-            HG asymmetry.
+            HG asymmetry, or
+        phase_function : lighthit.phase_functions.PhaseFunction
+            any phase function.
         max_excess_unit : float
             :math:`\\epsilon_{max}`, glass radii.
         config : ReceiverGeometryConfig, optional
@@ -840,7 +868,8 @@ class ReceiverGeometry:
         """
         config = config or ReceiverGeometryConfig()
         radii = check_unit_radii(radii_unit)
-        check_hg_parameters(g, max_excess_unit)
+        phase = chosen_phase_function(g, phase_function)
+        check_hg_parameters(phase.mean_cosine, max_excess_unit)
         required = required_u_max(radii, max_excess_unit)
         u_max = required if path_u_max is None else float(path_u_max)
         if not np.isfinite(u_max) or u_max < required:
@@ -856,8 +885,8 @@ class ReceiverGeometry:
             entry = np.zeros_like(total)
             for i, rho in enumerate(radii):
                 for j, x in enumerate(np.linspace(0., 1., count)):
-                    row = build_row(rho=rho, branch=branch, x=x, g=g, max_excess_unit=max_excess_unit, u=u,
-                                    config=config)
+                    row = build_row(rho=rho, branch=branch, x=x, phase_function=phase,
+                                    max_excess_unit=max_excess_unit, u=u, config=config)
                     cdf[i, j] = row.cdf
                     total[i, j] = row.total
                     entry[i, j] = row.entry
@@ -868,8 +897,8 @@ class ReceiverGeometry:
             data[branch + '_total'] = total
             if branch == 'hit':
                 data['hit_entry'] = entry
-        return cls(radii_unit=radii.copy(), g=float(g), max_excess_unit=float(max_excess_unit), config=config,
-                   path_u_max=u_max, **data)
+        return cls(radii_unit=radii.copy(), g=phase.mean_cosine, max_excess_unit=float(max_excess_unit),
+                   config=config, path_u_max=u_max, phase_function=phase, **data)
 
     def geometry_cell(self, rho: float, theta: float) -> TableCell:
         r"""Step 5: the cell of a pencil, bilinear in :math:`\ln\rho` and :math:`x`.
@@ -1050,7 +1079,8 @@ class ReceiverGeometry:
                                    scattering_per_m=scattering, speed_m_per_ns=speed,
                                    edges=times, clock_width=clock_width)
         bound = tail_bound(r_m=distance_m, theta=theta, R=glass_radius(surface, receiver), g=self.g,
-                           scattering_per_m=scattering, extinction_per_m=extinction, path_end_m=profile.path_m[-1])
+                           scattering_per_m=scattering, extinction_per_m=extinction, path_end_m=profile.path_m[-1],
+                           phase_max=self.tail_phase_max)
         return GeometryFold(charge=folded.charge, cdf=folded.cdf, tail_bound=float(bound))
 
     def sum_groups(self, radii: np.ndarray, angles: np.ndarray, clocks: np.ndarray, spreads: np.ndarray,
@@ -1113,7 +1143,8 @@ class ReceiverGeometry:
                                    hit_total=self.hit_total, hit_entry=self.hit_entry, miss_cdf=self.miss_cdf,
                                    miss_total=self.miss_total, extinction_per_m=optics['mut'],
                                    scattering_per_m=optics['mus'], speed_m_per_ns=optics['speed'],
-                                   weight_field0=optics['s0w'], weight_field2=optics['s2w'])
+                                   weight_field0=optics['s0w'], weight_field2=optics['s2w'],
+                                   phase_max=self.tail_phase_max)
 
     def save(self, directory: str | Path) -> None:
         """Write one ``.npy`` per array and ``manifest.json``.
@@ -1140,14 +1171,16 @@ class ReceiverGeometry:
         directory.mkdir(parents=True, exist_ok=True)
         for name in ARRAY_NAMES:
             np.save(directory / (name + '.npy'), getattr(self, name), allow_pickle=False)
-        write_manifest(directory, g=self.g, max_excess_unit=self.max_excess_unit, config=self.config,
+        write_manifest(directory, phase_function=self.phase_function, max_excess_unit=self.max_excess_unit, config=self.config,
                        path_u_max=self.path_u_max)
 
     @classmethod
-    def build_parallel(cls, *, radii_unit: np.ndarray, g: float, max_excess_unit: float, output: str | Path,
+    def build_parallel(cls, *, radii_unit: np.ndarray, g: float | None = None, max_excess_unit: float,
+                       output: str | Path,
                        config: ReceiverGeometryConfig | None = None, jobs: int = 1, overwrite: bool = False,
                        progress: Callable[[int, int], None] | None = None,
-                       keep_blocks: bool = True) -> ReceiverGeometry:
+                       keep_blocks: bool = True,
+                       phase_function: PhaseFunction | None = None) -> ReceiverGeometry:
         """Build radial jobs on worker processes on one shared path grid and join them into ``output``.
 
         A job already joined or written by the same builder
@@ -1183,6 +1216,7 @@ class ReceiverGeometry:
         """
         from ._table_checkpoint import JoinedArrays, radial_blocks, run_blocks
         config = config or ReceiverGeometryConfig()
+        phase = chosen_phase_function(g, phase_function)
         radii = check_unit_radii(radii_unit)
         if isinstance(jobs, (bool, np.bool_)) or not isinstance(jobs, (int, np.integer)) or jobs < 1:
             raise ValueError('positive integer worker count required')
@@ -1197,13 +1231,14 @@ class ReceiverGeometry:
         u_max = required_u_max(radii, max_excess_unit)
         blocks = radial_blocks(len(radii))
         workers = min(jobs, len(blocks))
-        joined = JoinedArrays(output, array_shapes(len(radii), config), dict(radii=radii.tolist(), g=g, excess=max_excess_unit,
+        joined = JoinedArrays(output, array_shapes(len(radii), config), dict(radii=radii.tolist(), **phase_record(phase),
+                                                   excess=max_excess_unit,
                                                    config=asdict(config), u_max=u_max,
                                                    builder=builder_fingerprint()))
         arrays = joined.arrays
         if manifest.exists():
             manifest.unlink()
-        arguments = [dict(radii_unit=radii[block], g=g, max_excess_unit=max_excess_unit, config=asdict(config),
+        arguments = [dict(radii_unit=radii[block], phase_function=phase, max_excess_unit=max_excess_unit, config=asdict(config),
                           path_u_max=u_max, output=str(output / 'blocks' / f'{number:04d}'))
                      for number, block in enumerate(blocks)]
         complete = sum(len(blocks[number]) for number in range(len(blocks)) if joined.contains(number, blocks[number]))
@@ -1225,7 +1260,7 @@ class ReceiverGeometry:
             array.flush()
         # the joined arrays are written; only the manifest is left
         np.save(output / 'radii_unit.npy', radii, allow_pickle=False)
-        write_manifest(output, g=float(g), max_excess_unit=float(max_excess_unit), config=config, path_u_max=u_max,
+        write_manifest(output, phase_function=phase, max_excess_unit=float(max_excess_unit), config=config, path_u_max=u_max,
                        builder_sha256=builder_fingerprint())
         return cls.load(output)
 
@@ -1254,19 +1289,21 @@ class ReceiverGeometry:
             raise ValueError('unknown geometry atlas schema')
         arrays = {name: np.load(directory / (name + '.npy'), allow_pickle=False, mmap_mode='r' if mmap else None)
                   for name in ARRAY_NAMES}
-        return cls(g=metadata['g'], max_excess_unit=metadata['max_excess_unit'],
+        phase = phase_from_options(metadata)
+        return cls(g=phase.mean_cosine, phase_function=phase, max_excess_unit=metadata['max_excess_unit'],
                    config=ReceiverGeometryConfig(**metadata['config']), path_u_max=metadata['path_u_max'], **arrays)
 
 
-def write_manifest(directory: Path, *, g: float, max_excess_unit: float, config: ReceiverGeometryConfig,
-                   path_u_max: float, builder_sha256: str | None = None) -> None:
+def write_manifest(directory: Path, *, g: float | None = None, max_excess_unit: float, config: ReceiverGeometryConfig,
+                   path_u_max: float, builder_sha256: str | None = None,
+                   phase_function: PhaseFunction | None = None) -> None:
     """Write ``manifest.json`` of a geometry; ``builder_sha256`` only for a geometry of :meth:`ReceiverGeometry.build_parallel`.
 
     Parameters
     ----------
     directory : Path
         Existing folder of the geometry.
-    g, max_excess_unit, config, path_u_max
+    g or phase_function, max_excess_unit, config, path_u_max
         The attributes of :class:`ReceiverGeometry` of the same names.
     builder_sha256 : str, optional
         :func:`builder_fingerprint` of the build.
@@ -1289,7 +1326,8 @@ def write_manifest(directory: Path, *, g: float, max_excess_unit: float, config:
     ...     json.loads((Path(folder) / 'manifest.json').read_text())['schema']
     'lighthit/first-entry-geometry/1'
     """
-    metadata = dict(schema=SCHEMA, g=g, max_excess_unit=max_excess_unit, config=asdict(config),
+    phase = chosen_phase_function(g, phase_function)
+    metadata = dict(schema=SCHEMA, **phase_record(phase), max_excess_unit=max_excess_unit, config=asdict(config),
                     path_u_max=path_u_max, convergence_verified=False)
     if builder_sha256 is not None:
         metadata['builder_sha256'] = builder_sha256
@@ -1312,10 +1350,12 @@ def builder_fingerprint() -> str:
     >>> len(builder_fingerprint())
     64
     """
-    from . import _receiver_first_numba, receiver_first, receiver_first_rows
+    from . import (_phase_function_numba, _receiver_first_numba, phase_functions, receiver_first,
+                   receiver_first_rows)
     from ._table_checkpoint import source_fingerprint
     return source_fingerprint([__file__] + [module.__file__ for module in (receiver_first, _receiver_first_numba,
-                                                                           receiver_first_rows)])
+                                                                           receiver_first_rows, phase_functions,
+                                                                           _phase_function_numba)])
 
 
 def build_geometry_block(arguments: dict) -> None:
@@ -1344,11 +1384,12 @@ def build_geometry_block(arguments: dict) -> None:
         stored = ReceiverGeometry.load(output)
         if (metadata.get('builder_sha256') == fingerprint and config == stored.config
                 and np.array_equal(stored.radii_unit, options['radii_unit'])
-                and stored.g == options['g'] and stored.max_excess_unit == options['max_excess_unit']
+                and same_phase_function(stored.phase_function, options['phase_function'])
+                and stored.max_excess_unit == options['max_excess_unit']
                 and stored.path_u_max == options['path_u_max']):
             return
     geometry = ReceiverGeometry.build(**options, config=config)
     geometry.save(output)
-    write_manifest(output, g=geometry.g, max_excess_unit=geometry.max_excess_unit, config=geometry.config,
+    write_manifest(output, phase_function=geometry.phase_function, max_excess_unit=geometry.max_excess_unit, config=geometry.config,
                    path_u_max=geometry.path_u_max, builder_sha256=fingerprint)
 

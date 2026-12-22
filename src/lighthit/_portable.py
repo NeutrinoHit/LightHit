@@ -79,10 +79,13 @@ def fingerprint(values: Any, *, allow_nan: bool = True) -> str:
 
 
 def _leaves(value: Any, prefix: str = "") -> Iterator[tuple[str, Any]]:
-    """Pairs (key path, value) of a nested dict, in sorted order (step 2)."""
+    """Pairs (key path, value) of nested dicts and lists of dicts, in sorted order (step 2)."""
     if isinstance(value, dict):
         for key in sorted(value):
             yield from _leaves(value[key], f"{prefix}{key}.")
+    elif isinstance(value, (list, tuple)) and any(isinstance(item, dict) for item in value):
+        for number, item in enumerate(value):
+            yield from _leaves(item, f"{prefix}{number}.")
     else:
         yield prefix, value
 

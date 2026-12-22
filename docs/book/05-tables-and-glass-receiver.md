@@ -143,7 +143,7 @@ $$
 
 The photon scatters after the path $\ell_1=S'-\ell_2$, flies $\ell_2$ to the
 glass on the cone of half-angle $\alpha$ about the line to the centre, and
-$p$ is the Henyey-Greenstein phase function. The water enters afterwards, as
+$p$ is the phase function of chapter 2. The water enters afterwards, as
 $\mu_s\int e^{-\mu_t S}\,dF_{ij}(S)$ entries per unit area per photon of the
 pencil
 ({py:func}`~lighthit.receiver_first.first_entry_profile`,

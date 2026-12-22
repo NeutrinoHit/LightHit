@@ -65,7 +65,7 @@ def worker(args):
     from dataclasses import asdict
     report = dict(backend=args.backend, angular_backend=result.angular_backend,
                   single_backend=result.single_backend,
-                  config=config, medium=asdict(medium),
+                  config=config, medium=medium.record(),
                   settings=asdict(settings), initialization_s=init,
                   first_use_solve=first_timing, warm_solves=runs,
                   median_warm_solve_s=float(np.median([t["total"] for t in runs])),

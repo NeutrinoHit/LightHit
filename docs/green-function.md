@@ -48,7 +48,7 @@ direction `s0` obeys
 
     (1/v d/dt + s.grad + mu_t) u = mu_s int p(s.s') u(s') dOmega' + delta(x) delta(t) delta(s - s0)
 
-with the Henyey-Greenstein phase function p (`lighthit.medium`). LightHit
+with the phase function p of the medium ([Phase functions](phase-functions.md)). LightHit
 transforms time with `U(omega) = int u(t) e^{+i omega t} dt` and space with
 `u(x) = int d^3k/(2 pi)^3 e^{i k.x} u(k)`, so `d/dt -> -i omega` and
 `s.grad -> i k mu`, `mu = s.k/|k|`:

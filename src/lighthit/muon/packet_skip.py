@@ -117,7 +117,9 @@ glass sphere of radius :math:`a` (step 5), by
        \qquad d = r \sin\min(\delta, \pi/2),
 
    with :math:`H` of :func:`_hg_angle_upper` and :math:`p(\cos\delta)` the
-   HG density at :math:`\delta` (derivation in
+   HG density at :math:`\delta`; another phase function enters with its
+   largest value at and beyond :math:`\delta` and the integral of that value
+   (:class:`lighthit._phase_function_numba.PhaseBound`) (derivation in
    :func:`lighthit.muon.track_first_bounds.first_scattering_segment_bounds`).
    Here :math:`r = r_{min} - a`. With ``azimuth_nodes > 0`` the bound is also
    evaluated per azimuth of the cone photon and averaged
@@ -191,6 +193,8 @@ from numba import njit, prange
 # ``CONE_CROSSING_RAD``: angles below it are treated as no separation from the
 # cone (1e-12 rad), justified there too.
 from .track_first_bounds import ANTIPODAL_SERIES_RAD, CONE_CROSSING_RAD
+from .._phase_function_numba import PhaseBound, angle_integral_over_sine_upper, density_upper
+from ..phase_functions import HenyeyGreenstein
 
 #: Relative margin that covers the rounding of the bounds and of the sums
 #: over the elements of a packet. Every term is a product and quotient of at
@@ -208,20 +212,24 @@ TINY_YUKAWA_DIFFERENCE = 1e-300
 
 
 class BoundConstants(NamedTuple):
-    """Medium and OM constants of the bounds (a tuple of three numbers).
+    """Medium and OM constants of the bounds.
 
     Attributes
     ----------
     g : float
-        HG anisotropy, :math:`0 \\le g < 1`.
+        HG anisotropy, :math:`0 \\le g < 1`; not read with ``phase_bound``.
     acceptance_max : float
         :math:`A_{max} = \\sum_\\ell |\\alpha_\\ell| (2\\ell + 1)/4\\pi`.
     phase_max : float
-        :math:`p_{max} = (1 + g)/(4\\pi(1 - g)^2)`, 1/sr.
+        :math:`p_{max}`, for HG :math:`(1 + g)/(4\\pi(1 - g)^2)`, 1/sr.
+    phase_bound : PhaseBound or None
+        Stepwise bounds of any other phase function
+        (:meth:`lighthit.phase_functions.PhaseFunction.bound`); None for HG.
     """
     g: float
     acceptance_max: float
     phase_max: float
+    phase_bound: PhaseBound | None = None
 
 
 class AzimuthPartition(NamedTuple):
@@ -329,6 +337,22 @@ def _hg_density(cos_theta, g):
 
 
 @njit(cache=True)
+def _density_beyond(cos_theta, g, phase_bound):
+    """Largest density, 1/sr, at and beyond ``cos_theta``: the HG density, or the bound of another function."""
+    if phase_bound is None:
+        return _hg_density(cos_theta, g)
+    return density_upper(1.0 - cos_theta, phase_bound)
+
+
+@njit(cache=True)
+def _angle_upper(theta, g, phase_bound):
+    r"""Upper bound of :math:`H` at and beyond ``theta``: :func:`_hg_angle_upper`, or that of another function."""
+    if phase_bound is None:
+        return _hg_angle_upper(theta, g)
+    return angle_integral_over_sine_upper(theta, phase_bound)
+
+
+@njit(cache=True)
 def _yukawa_upper(rho, mu_fast_per_m, mu_slow_per_m):
     r"""Bound of the 2D Yukawa convolution :math:`I(\rho; \mu_1, \mu_2)`, :math:`\mu_1 \ge \mu_2`.
 
@@ -368,7 +392,7 @@ def _entry_yukawa_upper(rho, mu_fast_per_m, mu_slow_per_m, radius):
 
 
 @njit(cache=True)
-def _ray_bound(delta, r_m, mu_s, mu_t, g):
+def _ray_bound(delta, r_m, mu_s, mu_t, g, phase_bound=None):
     r"""Order-1 bound per photon of a ray at least :math:`\delta` from the OM (step 3).
 
     .. math::
@@ -388,15 +412,15 @@ def _ray_bound(delta, r_m, mu_s, mu_t, g):
     distance = r_m * math.sin(min(delta, 0.5 * math.pi))
     kappa = 2.0 * math.sin(0.5 * delta) ** 2
     attenuation = math.exp(-mu_t * r_m)
-    phase_at_separation = _hg_density(math.cos(delta), g)
+    phase_at_separation = _density_beyond(math.cos(delta), g, phase_bound)
     first = mu_s * phase_at_separation * attenuation / (mu_t * kappa * distance * distance)
-    second = mu_s * attenuation / r_m * _hg_angle_upper(delta, g)
+    second = mu_s * attenuation / r_m * _angle_upper(delta, g, phase_bound)
     return min(first, second)
 
 
 @njit(cache=True)
 def _azimuth_ray_bound(theta_c, theta_low, theta_high, r_min_m, mu_s, mu_t, g,
-                       phi_cos, phi_weight, cap):
+                       phi_cos, phi_weight, cap, phase_bound):
     r"""Upper Riemann sum of the cone-azimuth mean of :func:`_ray_bound` (step 3).
 
     Directions from the element to the OM lie in one plane through the line
@@ -437,7 +461,7 @@ def _azimuth_ray_bound(theta_c, theta_low, theta_high, r_min_m, mu_s, mu_t, g,
                        cos_cone * math.cos(theta_high) + sin_cone * cos_phi * math.sin(theta_high))
         psi = math.acos(min(1.0, max(-1.0, cos_psi)))
         separation = max(0.0, psi - cap)
-        value = _ray_bound(separation, r_min_m, mu_s, mu_t, g)
+        value = _ray_bound(separation, r_min_m, mu_s, mu_t, g, phase_bound)
         if not value < np.inf:
             return np.inf
         total += phi_weight[k] * value
@@ -494,7 +518,7 @@ def _cone_separation(theta_c, seen):
 
 
 @njit(cache=True)
-def _frozen_cone(beta_n, g, seen):
+def _frozen_cone(beta_n, g, seen, phase_bound=None):
     r"""The band-independent part of the ray bound for a frozen cone (steps 2, 3).
 
     The cone of a frozen source has one :math:`\beta n`, so :math:`\delta`,
@@ -518,9 +542,9 @@ def _frozen_cone(beta_n, g, seen):
     if separation > CONE_CROSSING_RAD and seen.surface_r_min_m > 0.0:
         distance = seen.surface_r_min_m * math.sin(min(separation, 0.5 * math.pi))
         kappa = 2.0 * math.sin(0.5 * separation) ** 2
-        phase_at_separation = _hg_density(math.cos(separation), g)
+        phase_at_separation = _density_beyond(math.cos(separation), g, phase_bound)
         ray_near_factor = phase_at_separation / (kappa * distance * distance)
-        ray_far_factor = _hg_angle_upper(separation, g) / seen.surface_r_min_m
+        ray_far_factor = _angle_upper(separation, g, phase_bound) / seen.surface_r_min_m
     return FrozenCone(theta_c, sin_theta_c, separation, ray_near_factor, ray_far_factor)
 
 
@@ -533,7 +557,7 @@ def _line_prefactor(photons, length_m, mu_s, phase_max, sin_theta_c):
 @njit(cache=True)
 def _band_bound(seen, frozen, same_cone, photons, length_m, mu_s, mu_t,
                 cone_beta_n, g, phase_max, scale, area_m2, acceptance_max,
-                radius_m, phi_cos, phi_weight):
+                radius_m, phi_cos, phi_weight, phase_bound):
     r"""Bound of one element at one OM in one open band (steps 2 to 5).
 
     Parameters are the geometry ``seen`` (step 1), the frozen cone,
@@ -556,11 +580,11 @@ def _band_bound(seen, frozen, same_cone, photons, length_m, mu_s, mu_t,
         theta_c = math.acos(min(1.0, 1.0 / cone_beta_n))
         sin_theta_c = math.sqrt(max(0.0, 1.0 - 1.0 / (cone_beta_n * cone_beta_n)))
         separation = _cone_separation(theta_c, seen)
-        ray = photons * _ray_bound(separation, seen.surface_r_min_m, mu_s, mu_t, g)
+        ray = photons * _ray_bound(separation, seen.surface_r_min_m, mu_s, mu_t, g, phase_bound)
     if phi_cos.shape[0] > 0:
         ray = min(ray, photons * _azimuth_ray_bound(
             theta_c, seen.theta_low, seen.theta_high, seen.surface_r_min_m, mu_s, mu_t, g,
-            phi_cos, phi_weight, seen.cap))
+            phi_cos, phi_weight, seen.cap, phase_bound))
     line = np.inf
     if seen.surface_rho_m > 0.0 and sin_theta_c > 0.0:
         line = (_line_prefactor(photons, length_m, mu_s, phase_max, sin_theta_c)
@@ -593,7 +617,7 @@ def _visible_cap_line_bound(seen, photons, length_m, mu_s, mu_t, sin_theta_c, ph
 @njit(cache=True, parallel=True)
 def _packet_bounds(start_m, direction, length_m, beta, coefficient0, coefficient2, receivers_m,
                    areas_m2, n_phase, n_cone, mu_s_per_m, mu_t_per_m, s0, s2, g, acceptance_max,
-                   phase_max, phi_cos, phi_weight, receiver_radius_m, out):
+                   phase_max, phi_cos, phi_weight, receiver_radius_m, out, phase_bound):
     r"""Add the bound of every element at every OM, per band, into ``out`` (steps 1 to 6).
 
     For OM ``j`` and element ``e``: the geometry (step 1) and, for a frozen
@@ -615,7 +639,7 @@ def _packet_bounds(start_m, direction, length_m, beta, coefficient0, coefficient
             seen = _element_seen_from_receiver(start_m[e], direction[e], length_m[e],
                                                receivers_m[j], radius)
             if same_cone:
-                frozen = _frozen_cone(beta[e] * n_cone[0], g, seen)
+                frozen = _frozen_cone(beta[e] * n_cone[0], g, seen, phase_bound)
             else:
                 frozen = FrozenCone(0.0, 0.0, 0.0, 0.0, 0.0)
             for b in range(n_band):
@@ -627,7 +651,7 @@ def _packet_bounds(start_m, direction, length_m, beta, coefficient0, coefficient
                 out[b, j] += _band_bound(
                     seen, frozen, same_cone, photons, length_m[e], mu_s_per_m[b], mu_t_per_m[b],
                     beta[e] * n_cone[b], g, phase_max, scale, areas_m2[j], acceptance_max,
-                    radius, phi_cos, phi_weight)
+                    radius, phi_cos, phi_weight, phase_bound)
 
 
 def bound_constants(kernel: object) -> BoundConstants:
@@ -645,20 +669,21 @@ def bound_constants(kernel: object) -> BoundConstants:
     Parameters
     ----------
     kernel
-        A transport kernel; ``kernel.medium.g`` with :math:`0 \le g < 1`
-        and ``kernel.acceptance()['alpha']``, the Legendre coefficients of
+        A transport kernel; ``kernel.medium.phase_function``, for HG with
+        :math:`0 \le g < 1`, and ``kernel.acceptance()['alpha']``, the Legendre coefficients of
         the OM acceptance.
 
     Returns
     -------
     BoundConstants
-        ``(g, acceptance_max, phase_max)``.
+        ``(g, acceptance_max, phase_max, phase_bound)``.
 
     Raises
     ------
     ValueError
-        If :math:`g` is outside :math:`[0, 1)`: the bounds use that the HG
-        density decreases with the angle.
+        If :math:`g` of HG is outside :math:`[0, 1)`: the bounds use that the
+        density decreases with the angle. Another function is replaced by
+        its largest value at and beyond every angle, which does decrease.
 
     Example
     -------
@@ -667,18 +692,21 @@ def bound_constants(kernel: object) -> BoundConstants:
     190/4\pi`:
 
     >>> from types import SimpleNamespace
-    >>> kernel = SimpleNamespace(medium=SimpleNamespace(g=0.9),
+    >>> kernel = SimpleNamespace(medium=SimpleNamespace(phase_function=HenyeyGreenstein(0.9)),
     ...                          acceptance=lambda: {'alpha': [1.0]})
     >>> constants = bound_constants(kernel)
     >>> round(constants.acceptance_max * 4 * np.pi, 12), round(constants.phase_max * 4 * np.pi, 9)
     (1.0, 190.0)
     """
-    g = float(kernel.medium.g)
+    alpha = np.asarray(kernel.acceptance()['alpha'], float)
+    acceptance_max = float(np.sum(abs(alpha) * (2 * np.arange(len(alpha)) + 1)) / (4 * np.pi))
+    phase = kernel.medium.phase_function
+    if not isinstance(phase, HenyeyGreenstein):
+        return BoundConstants(phase.mean_cosine, acceptance_max, phase.extremes().maximum, phase.bound())
+    g = phase.g
     if not 0 <= g < 1:
         raise ValueError('packet bounds need the HG mean cosine 0 <= g < 1 '
                          f'(density decreasing with angle), got {g}')
-    alpha = np.asarray(kernel.acceptance()['alpha'], float)
-    acceptance_max = float(np.sum(abs(alpha) * (2 * np.arange(len(alpha)) + 1)) / (4 * np.pi))
     phase_max = (1 + g) / (4 * np.pi * (1 - g) ** 2)
     return BoundConstants(g, acceptance_max, phase_max)
 
@@ -838,7 +866,7 @@ def packet_first_bounds(elements: object, receivers_m: ArrayLike, areas_m2: Arra
             phase_max=constants.phase_max,
             phi_cos=partition.cos_phi, phi_weight=partition.weight,
             receiver_radius_m=_receiver_radii_m(receiver_radius_m, len(receivers_m)),
-            out=out)
+            out=out, phase_bound=constants.phase_bound)
     # Absorb the rounding of the sums; the bounds stay upper bounds.
     return np.nextafter(out * (1 + ROUNDING_MARGIN), np.inf)
 

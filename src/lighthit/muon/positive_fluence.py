@@ -119,6 +119,8 @@ from typing import NamedTuple
 import numpy as np
 from numba import njit
 
+from .._phase_function_numba import PhaseTable, scattered_cosine
+
 #: Below this :math:`|g|` the HG inversion divides by nearly zero; the phase
 #: function, :math:`\tfrac12(1 + 3g\cos\theta + O(g^2))`, then differs from
 #: the isotropic one by less than :math:`3|g|` relative, and
@@ -225,7 +227,8 @@ def scattered_direction(sx: float, sy: float, sz: float, cos_theta: float,
 
 @njit(cache=True)
 def photon_endpoints(count: int, order: int, seed: int, g: float,
-                     proposal_p: float = .5) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+                     proposal_p: float = .5,
+                     table: PhaseTable | None = None) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     r"""Endpoints, numbers of scatterings and final directions of photon paths from the origin along :math:`+z` (step 1).
 
     A path of :math:`n` scatterings has :math:`n + 1` flights of
@@ -244,12 +247,15 @@ def photon_endpoints(count: int, order: int, seed: int, g: float,
     seed : int
         Seed of the generator.
     g : float
-        HG asymmetry of the water.
+        HG asymmetry of the water; not read with ``table``.
     proposal_p : float
         :math:`q`; the mean number of scatterings of the proposal is
         :math:`1 + 1/(1 - q)`, 3 for the default 0.5. The default is the
         value the bundle atlas was built with (its metadata
         ``proposal_p``); it is not tuned to the albedo.
+    table : lighthit._phase_function_numba.PhaseTable or None
+        Another phase function (:meth:`lighthit.phase_functions.PhaseFunction.kernel`);
+        None for Henyey-Greenstein with ``g``.
 
     Returns
     -------
@@ -287,7 +293,11 @@ def photon_endpoints(count: int, order: int, seed: int, g: float,
             endpoints[i, 2] += length * sz
             if j == n:
                 break
-            cos_theta = henyey_greenstein_cosine(g, np.random.random())
+            uniform = np.random.random()
+            if table is None:
+                cos_theta = henyey_greenstein_cosine(g, uniform)
+            else:
+                cos_theta = scattered_cosine(uniform, table)
             phi = 2 * np.pi * np.random.random()
             sx, sy, sz = scattered_direction(sx=sx, sy=sy, sz=sz, cos_theta=cos_theta, phi=phi)
         directions[i, 0], directions[i, 1], directions[i, 2] = sx, sy, sz

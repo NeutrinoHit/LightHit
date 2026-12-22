@@ -103,6 +103,7 @@ import numpy as np
 from numpy.typing import ArrayLike
 from scipy.special import roots_legendre
 
+from ..phase_functions import required_asymmetry
 from ..angular import ResolventRows, check_degree, resolvent_rows
 from ..cache import MOMENT_ORDERS
 from ..axial_source import real_spherical_harmonics
@@ -554,8 +555,9 @@ def _scattering_diagonal(medium: Medium, scattering_degree: int,
     function.
     """
     ell = _degree_of_each_moment(basis_degree)
+    g = required_asymmetry(medium, "the directional reference")
     return np.where(ell <= scattering_degree,
-                    medium.scattering_per_m * medium.g ** ell, 0.0)
+                    medium.scattering_per_m * g ** ell, 0.0)
 
 
 def _detector_vector(inputs: _AngularInput, basis_degree: int) -> np.ndarray:

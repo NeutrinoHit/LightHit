@@ -63,6 +63,7 @@ from __future__ import annotations
 import numpy as np
 from numba import njit
 
+from ._phase_function_numba import PhaseTable, phase_density
 
 @njit(cache=True, fastmath=False, inline="always")
 def _hg_phase_scalar(cosine: float, g: float) -> float:
@@ -83,8 +84,17 @@ def _hg_phase_scalar(cosine: float, g: float) -> float:
 
 
 @njit(cache=True, fastmath=False, inline="always")
+def _phase_scalar(cosine: float, g: float, table: PhaseTable | None) -> float:
+    r""":math:`p` per steradian: HG with ``g``, or the ``table`` of another function."""
+    if table is None:
+        return _hg_phase_scalar(cosine, g)
+    return phase_density(1.0 - cosine, table)
+
+
+@njit(cache=True, fastmath=False, inline="always")
 def _directed_rate(path_m: float, radius_m: float, cosine: float, speed_m_per_ns: float,
-                   scattering_per_m: float, attenuation: float, g: float) -> float:
+                   scattering_per_m: float, attenuation: float, g: float,
+                   table: PhaseTable | None) -> float:
     r"""Rate for a photon initially directed along :math:`\hat s_0` (step 1)."""
     # a + |r - a s0| = S fixes the two legs.
     path_minus_projection_m = path_m - radius_m * cosine
@@ -92,15 +102,15 @@ def _directed_rate(path_m: float, radius_m: float, cosine: float, speed_m_per_ns
     b_m = path_m - a_m
     scattering_cosine = (radius_m * cosine - a_m) / b_m
     return (scattering_per_m * speed_m_per_ns
-            * _hg_phase_scalar(scattering_cosine, g) * attenuation
+            * _phase_scalar(scattering_cosine, g, table) * attenuation
             / (b_m * path_minus_projection_m))
 
 
 @njit(cache=True, fastmath=False, inline="always")
 def _spheroid_phase_mean(path_m: float, radius_m: float, Y: float, g: float,
-                         nodes: np.ndarray, weights: np.ndarray) -> float:
+                         nodes: np.ndarray, weights: np.ndarray, table: PhaseTable | None) -> float:
     r"""Mean of :math:`p(1-2\delta\cosh^2 y)` on :math:`[0,Y]` (step 2)."""
-    if g == 0.0:
+    if table is None and g == 0.0:
         return 1.0 / (4.0 * np.pi)
 
     delta = (path_m - radius_m) * (path_m + radius_m) / (path_m * path_m)
@@ -108,17 +118,18 @@ def _spheroid_phase_mean(path_m: float, radius_m: float, Y: float, g: float,
     for i in range(len(nodes)):
         cosh_y = np.cosh(Y * nodes[i])
         scattering_cosine = 1.0 - 2.0 * delta * cosh_y * cosh_y
-        average += _hg_phase_scalar(scattering_cosine, g) * weights[i]
+        average += _phase_scalar(scattering_cosine, g, table) * weights[i]
     return average
 
 
 @njit(cache=True, fastmath=False, inline="always")
 def _isotropic_flash_rate(path_m: float, radius_m: float, speed_m_per_ns: float,
                            scattering_per_m: float, attenuation: float, g: float,
-                           nodes: np.ndarray, weights: np.ndarray) -> float:
+                           nodes: np.ndarray, weights: np.ndarray, table: PhaseTable | None) -> float:
     r"""Rate :math:`2v\mu_s e^{-\mu_t S}Y\langle p\rangle/(rS)` of a flash (step 2)."""
     Y = 0.5 * np.log1p(2.0 * radius_m / (path_m - radius_m))
-    average = _spheroid_phase_mean(path_m=path_m, radius_m=radius_m, Y=Y, g=g, nodes=nodes, weights=weights)
+    average = _spheroid_phase_mean(path_m=path_m, radius_m=radius_m, Y=Y, g=g, nodes=nodes, weights=weights,
+                                   table=table)
     return (2.0 * speed_m_per_ns * scattering_per_m * attenuation
             * Y * average / (radius_m * path_m))
 
@@ -127,7 +138,7 @@ def _isotropic_flash_rate(path_m: float, radius_m: float, speed_m_per_ns: float,
 def single_scattering_path_rate(path_m: float, radius_m: float, cosine: float,
                                 speed_m_per_ns: float, scattering_per_m: float,
                                 extinction_per_m: float, g: float, nodes: np.ndarray,
-                                weights: np.ndarray) -> float:
+                                weights: np.ndarray, table: PhaseTable | None = None) -> float:
     r"""Rate of order 1 :math:`d\Phi_1/dt` (m\ :sup:`-2` ns\ :sup:`-1`) at one total path :math:`S`.
 
     Directed photon (``cosine`` finite):
@@ -151,9 +162,11 @@ def single_scattering_path_rate(path_m: float, radius_m: float, cosine: float,
     scattering_per_m, extinction_per_m : float
         :math:`\mu_s`, :math:`\mu_t`, 1/m.
     g : float
-        HG anisotropy.
+        HG anisotropy; with a ``table`` it is not read.
     nodes, weights : arrays
         :func:`lighthit.single.spheroid_rule`.
+    table : PhaseTable, optional
+        Another phase function (:meth:`lighthit.phase_functions.PhaseFunction.table`).
 
     Returns
     -------
@@ -205,12 +218,13 @@ def single_scattering_path_rate(path_m: float, radius_m: float, cosine: float,
     # 1. Directed photon.
     if not is_isotropic_flash:
         return _directed_rate(path_m=path_m, radius_m=radius_m, cosine=cosine, speed_m_per_ns=speed_m_per_ns,
-                              scattering_per_m=scattering_per_m, attenuation=attenuation, g=g)
+                              scattering_per_m=scattering_per_m, attenuation=attenuation, g=g,
+                              table=table)
 
     # 2. Isotropic flash.
     return _isotropic_flash_rate(path_m=path_m, radius_m=radius_m, speed_m_per_ns=speed_m_per_ns,
                                   scattering_per_m=scattering_per_m, attenuation=attenuation, g=g,
-                                  nodes=nodes, weights=weights)
+                                  nodes=nodes, weights=weights, table=table)
 
 
 # Hot loop of single_spectrum: 0.7 (directed) to 1.2 (isotropic) microseconds per call
@@ -220,7 +234,8 @@ def single_scattering_path_rate(path_m: float, radius_m: float, cosine: float,
 def single_spectrum_integrand(path_m: float, radius_m: float, cosine: float,
                               speed_m_per_ns: float, scattering_per_m: float,
                               extinction_per_m: float, g: float, nodes: np.ndarray,
-                              weights: np.ndarray, omega_per_ns: np.ndarray) -> np.ndarray:
+                              weights: np.ndarray, omega_per_ns: np.ndarray,
+                              table: PhaseTable | None = None) -> np.ndarray:
     r"""Integrand of :func:`lighthit.single.single_spectrum` at one path, for all frequencies.
 
     .. math::
@@ -234,6 +249,8 @@ def single_spectrum_integrand(path_m: float, radius_m: float, cosine: float,
         As in :func:`single_scattering_path_rate`.
     omega_per_ns : (W,) array
         :math:`\omega`, rad/ns.
+    table : PhaseTable, optional
+        As in :func:`single_scattering_path_rate`.
 
     Returns
     -------
@@ -272,7 +289,7 @@ def single_spectrum_integrand(path_m: float, radius_m: float, cosine: float,
     rate_per_m = single_scattering_path_rate(
         path_m=path_m, radius_m=radius_m, cosine=cosine, speed_m_per_ns=speed_m_per_ns,
         scattering_per_m=scattering_per_m, extinction_per_m=extinction_per_m, g=g, nodes=nodes,
-        weights=weights) / speed_m_per_ns
+        weights=weights, table=table) / speed_m_per_ns
     time_ns = path_m / speed_m_per_ns
     for i in range(len(omega_per_ns)):
         phase = omega_per_ns[i] * time_ns

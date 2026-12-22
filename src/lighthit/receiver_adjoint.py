@@ -483,7 +483,9 @@ def scattering_eigenvalues(medium: Medium, modes: np.ndarray,
     >>> scattering_eigenvalues(medium, modes, scattering_degree=1).tolist()
     [0.5, 0.25, 0.0, 0.0]
     """
-    gamma_per_m = medium.scattering_per_m * medium.g ** modes[:, 1]
+    degree = modes[:, 1]
+    coefficients = medium.phase_function.legendre_coefficients(int(degree.max(initial=0)))
+    gamma_per_m = medium.scattering_per_m * coefficients[degree]
     if scattering_degree is None:
         return gamma_per_m
     return np.where(modes[:, 1] <= scattering_degree, gamma_per_m, 0.)

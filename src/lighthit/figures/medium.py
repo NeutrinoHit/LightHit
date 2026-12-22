@@ -8,7 +8,10 @@ step                            figure
 medium 1. attenuation           :func:`attenuation_lengths`: :math:`1/\mu_a` and
                                 :math:`1/\mu_s` against :math:`\lambda`
 medium 2. scattering            :func:`phase_function`: Henyey-Greenstein
-                                :math:`p(\cos\theta)` against :math:`\theta`
+                                :math:`p(\cos\theta)` against :math:`\theta`;
+                                :func:`phase_functions`: several functions,
+                                :math:`p` and the share of the light scattered
+                                by more than an angle
 medium 3. refractive indices    :func:`refractive_indices`: :math:`n` and
                                 :math:`n_g` against :math:`\lambda`
 model 2. spectral quadrature    :func:`quadrature_nodes`: the nodes and weights
@@ -20,12 +23,12 @@ model 3. response of an OM      :func:`angular_acceptance`: :math:`a(\cos\eta)`;
 """
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING
 
 import numpy as np
 
-from ..single import hg_phase
+from ..phase_functions import hg_phase
 from . import new_axes
 
 if TYPE_CHECKING:
@@ -33,9 +36,14 @@ if TYPE_CHECKING:
     from matplotlib.figure import Figure
 
     from ..model import DetectorArray, SpectralMedium, WavelengthQuadrature
+    from ..phase_functions import PhaseFunction
 
 #: Number of points of a drawn curve.
 CURVE_POINTS = 401
+
+#: Smallest angle of :func:`phase_functions`, degrees: the core of the
+#: Fournier-Forand function starts at 0.01.
+LEAST_ANGLE_DEG = 0.01
 
 
 def attenuation_lengths(medium: SpectralMedium, *, ax: Axes | None = None) -> Figure:
@@ -106,6 +114,49 @@ def phase_function(g: float | Sequence[float], *, ax: Axes | None = None) -> Fig
     ax.set_ylabel(r"$p(\cos\theta)$, 1/sr")
     ax.set_title("Henyey-Greenstein phase function")
     ax.legend()
+    return figure
+
+
+def phase_functions(functions: Mapping[str, PhaseFunction]) -> Figure:
+    r"""Phase functions on a logarithmic angle axis, and the light they scatter by more than an angle.
+
+    Parameters
+    ----------
+    functions : mapping of str to PhaseFunction
+        Labels and functions; one curve each in both panels.
+
+    Returns
+    -------
+    matplotlib.figure.Figure
+        Left :math:`p(\cos\theta)` per steradian; right the share
+        :math:`u(\theta)` scattered by more than :math:`\theta`.
+
+    Example
+    -------
+    >>> from lighthit.phase_functions import HenyeyGreenstein, Rayleigh
+    >>> figure = phase_functions({"HG": HenyeyGreenstein(0.9), "Rayleigh": Rayleigh()})
+    >>> [len(ax.get_lines()) for ax in figure.axes]
+    [2, 2]
+    """
+    from matplotlib.figure import Figure
+
+    figure = Figure(figsize=(10.0, 4.0), layout="constrained")
+    density, share = figure.subplots(1, 2, sharex=True)
+    theta_deg = np.geomspace(LEAST_ANGLE_DEG, 180.0, CURVE_POINTS)
+    theta_rad = np.radians(theta_deg)
+    for label, function in functions.items():
+        density.plot(theta_deg, function.density(theta_rad), label=label)
+        share.plot(theta_deg, function.share_beyond(theta_rad), label=label)
+    density.set_yscale("log")
+    density.set_ylabel(r"$p(\cos\theta)$, 1/sr")
+    density.set_title("Phase functions")
+    share.set_ylabel(r"share of the light beyond $\theta$")
+    share.set_ylim(0.0, 1.02)
+    share.set_title("Scattered by more than an angle")
+    for ax in (density, share):
+        ax.set_xscale("log")
+        ax.set_xlabel(r"scattering angle $\theta$, degrees")
+    density.legend()
     return figure
 
 

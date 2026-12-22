@@ -60,6 +60,7 @@ print(len(lh.load_model("mine.npz").detector))
 | `phase_index` | sets the Cherenkov angle |
 | `group_index` | sets the speed of the light pulse |
 | `g` | mean cosine of the scattering angle (Henyey-Greenstein law) |
+| `phase_function` | another law of scattering in place of `g`, see below |
 | `angular_parameters` | acceptance as a polynomial $\sum_k a_k x^k$ of degree at most 3, where $x=-1$ is light that hits the OM head-on |
 | `efficiency`, `transmission` | their product is the probability that a photon entering the glass gives a photoelectron |
 | `orientations` | direction in which each OM looks |
@@ -67,6 +68,23 @@ print(len(lh.load_model("mine.npz").detector))
 
 Values between the given wavelengths are interpolated linearly. New water or a
 new OM needs new tables: pass `mine.npz` to the command of {doc}`03-tables`.
+
+## Scattering in your water
+
+If you know more about the scattering than its mean cosine, replace `g` in
+`SpectralMedium` by one of these:
+
+```python
+dust = lh.FournierForand(particle_index=1.10, size_slope=3.58)      # suspended particles
+dust = lh.FournierForand.from_backscatter(0.0183)                   # from the share beyond 90 degrees
+both = lh.Mixture([lh.Rayleigh(), dust], shares=[0.1, 0.9])         # with molecules
+```
+
+A measured curve enters as
+`lh.TabulatedPhaseFunction(angle_deg=angles, values=p, below_first_angle="power")`:
+the last argument continues the curve below the first measured angle. Then
+build the tables as before. The model file and the tables remember the
+function, and tables of another function are refused.
 
 ## Baikal-GVD
 

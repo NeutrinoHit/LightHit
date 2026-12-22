@@ -38,7 +38,7 @@ symbol                   code                              meaning
 :math:`\mu_s,\ \mu_t`    ``medium.scattering_per_m``,      scattering and extinction, 1/m
                          ``medium.extinction_per_m``
 :math:`v`                ``medium.speed_m_per_ns``         group speed, m/ns
-:math:`p(\cos\chi)`      ``hg_phase``                      Henyey-Greenstein phase function, 1/sr
+:math:`p(\cos\chi)`      ``medium.phase_function``         phase function, 1/sr
 :math:`A(x)`             ``acceptance_from_coefficients``  acceptance of the module for a photon with
                                                            :math:`x = \hat s_1\cdot\hat n`, from ``alpha``
 :math:`N_1`              ``charge``                        once-scattered fluence times acceptance,
@@ -140,7 +140,6 @@ from numpy.typing import ArrayLike
 from scipy.integrate import quad
 
 from .ballistic import acceptance_from_coefficients
-from .single import hg_phase
 
 __all__ = ["pencil_geometry", "pencil_order1_bins", "pencil_order1_monte_carlo",
            "ring_order1_bins"]
@@ -397,7 +396,7 @@ def order1_integrand(chi: float, r: float, theta: float, c1: float, c3: float, m
     acceptance = float(acceptance_from_coefficients(alpha, np.clip([cos_arrival_look], -1, 1))[0])
     return (medium.scattering_per_m / (r * sine)
             * np.exp(-medium.extinction_per_m * path)
-            * float(hg_phase(np.cos(chi), medium.g)) * acceptance)
+            * float(medium.phase_function(np.cos(chi))) * acceptance)
 
 
 # ---------------------------------------------------------------------------
@@ -450,7 +449,7 @@ def order1_integrand_of_l(l: float, r: float, theta: float, c1: float, c3: float
     cos_arrival_look = (r * (c1 * cosine + c3 * sine) - l * c1) / rho
     acceptance = float(acceptance_from_coefficients(alpha, np.clip([cos_arrival_look], -1, 1))[0])
     return (medium.scattering_per_m * np.exp(-medium.extinction_per_m * (l + rho))
-            * float(hg_phase(np.clip(cos_chi, -1, 1), medium.g)) * acceptance / (rho * rho))
+            * float(medium.phase_function(np.clip(cos_chi, -1, 1))) * acceptance / (rho * rho))
 
 
 def l_of_path(path: float, r: float, theta: float) -> float:
@@ -505,7 +504,7 @@ def forward_peak_break(theta: float, g: float) -> float:
     theta : float
         Lower limit of the integral, rad.
     g : float
-        Henyey-Greenstein asymmetry.
+        Henyey-Greenstein asymmetry; the mean cosine of any other function.
 
     Returns
     -------
@@ -624,7 +623,7 @@ def pencil_order1_bins(r: float, theta: float, c1: float, c3: float, medium, alp
     if np.cos(theta) < 0:
         return _backward_charges(args, r=r, theta=theta, edges_ns=edges, emission_time_ns=emission_time_ns,
                                  speed_m_per_ns=medium.speed_m_per_ns, epsrel=epsrel)
-    forward = forward_peak_break(theta, medium.g)
+    forward = forward_peak_break(theta, medium.phase_function.mean_cosine)
     charge = _total_charge(args, theta, forward, epsrel)
     bins = _bin_charges(args, r=r, theta=theta, forward=forward, edges_ns=edges,
                         emission_time_ns=emission_time_ns, speed_m_per_ns=medium.speed_m_per_ns,
@@ -687,7 +686,7 @@ def pencil_order1_monte_carlo(position_m: ArrayLike, direction: ArrayLike, recei
     towards = np.asarray(receiver_m, float)[None, :] - point
     rho = np.linalg.norm(towards, axis=1)
     s1 = towards / rho[:, None]
-    score = ((medium.scattering_per_m / mu_t) * hg_phase(s1 @ s0, medium.g)
+    score = ((medium.scattering_per_m / mu_t) * medium.phase_function(s1 @ s0)
              * np.exp(-mu_t * rho) / rho ** 2
              * acceptance_from_coefficients(alpha, np.clip(s1 @ n, -1, 1)))
     return MonteCarloEstimate(float(score.mean()), float(score.std(ddof=1) / np.sqrt(samples)))

@@ -12,7 +12,8 @@ from lighthit.receiver_first import first_entry_profile
 from lighthit.receiver_first_adaptive import time_grid_error
 from lighthit.receiver_first_atlas import FirstEntryAtlas, FirstEntryAtlasConfig
 from lighthit.receiver_first_fold import fold_first_entry
-from lighthit.receiver_first_rows import (TimeMap, atlas_row, hg_phase_extremes, miss_path_extent, optical_tables,
+from lighthit.phase_functions import hg_phase_extremes
+from lighthit.receiver_first_rows import (TimeMap, atlas_row, miss_path_extent, optical_tables,
                                           profile_at_times, row_direction, spectral_scale, time_map, time_primitive,
                                           window_average)
 from lighthit.receiver_first_spectral import SpectralFirstEntry, SpectralFirstEntryConfig
