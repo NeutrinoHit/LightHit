@@ -5,19 +5,21 @@ the OMs unscattered (order 0) and scattered exactly once (order 1), in physical
 time and without the RTE tables of the kernel. The shower route calls it for order
 1 (order 0 there is the direct ring, `direct-ring.md`); `lighthit.shower_basis`
 calls it for the prompt orders of its hybrid response. The muon routes call the
-order-1 step `prompt.order1` directly. Order 1 is counted where a photon first
+order-1 algorithms directly, on units of light of their own. Order 1 is counted where a photon first
 enters the glass of an OM, from the glass tables of the data bundle (`order1.md`,
 `order1-tables.md`). The formulas of every step are in the docstrings of the modules
 below; the figures come from `notebooks/prompt.ipynb`.
 
 | Module | Steps |
 |---|---|
-| `prompt.py` | the method (`transport_prompt`): optics, source, OMs, order 1 (`order1`); the order-1 integral of one pencil in `y = tan(chi/2)` |
+| `prompt.py` | the method (`transport_prompt`): optics, source, OMs, orders 0 and 1, response; the order-1 integral of one pencil in `y = tan(chi/2)` |
 | `prompt_order0.py` | order 0: the closed form of the cone root (`order0_charge`, `order0_bins`) |
-| `prompt_units.py` | order 1 of a spectral cone: units of one frozen cone each, the screen, the fine pass and its check |
+| `prompt_units.py` | order 1 of a source (`order1_of_cone`): units of one frozen cone each, the screen, the fine pass and its check |
+| `order1_unit.py` | what an order-1 algorithm takes: a unit of light (`LightUnit`) and the OMs (`OMGeometry`) |
 | `prompt_pencils.py` | pencils of the elements (`compress`) and their parent pixels: the coarse pencils of the screen and the hierarchy of the fine pass |
 | `prompt_response.py` | the response: orders, bins, metadata, `save` and `load` |
-| `receiver_prompt.py` | order 1 of grouped pencils at the OMs (`grouped_order1`) |
+| `receiver_prompt.py` | order 1 of grouped pencils at the OMs (`grouped_order1`), its coarse charge for the screen (`screened_order1`) |
+| `_receiver_prompt_numba.py` | the compiled loop over the OMs: `full_spectrum_order1`, `band_order1` |
 | `receiver_segment.py` | order 1 of straight segments at the OMs (`segment_order1`) |
 | `prompt_reference.py` | slow reference of order 1 by adaptive quadrature, for the tests |
 
@@ -49,10 +51,9 @@ flowchart LR
 
 Steps of `prompt.transport_prompt`: 1 optics (`spectral_tables`,
 `acceptance_polynomial`), 2 source (`prepare_source`), 3 OMs (`select_oms`),
-4 order 0 (`prompt_order0.order0_charge`), 5 order 1 (`prompt_units.frozen_order1`
-calls `order1`, whose grouped algorithm screens inside `grouped_order1`; for
-spectral cones `prompt_units.spectral_order1`: `spectral_units`, `screen_units`,
-`fine_units` and the check of the screen), 6 the call again without the batch
+4 order 0 (`prompt_order0.order0_charge`), 5 order 1 (`prompt_units.order1_of_cone`:
+the units `cone_units`, one for a frozen cone; the screen `screen_units`; the fine
+pass by `grouped_order1` or `segment_order1`; the check of the screen), 6 the call again without the batch
 tolerance near the threshold, 7 active OMs and the bins of order 0
 (`prompt_order0.order0_bins`), 8 the response (`prompt_response`).
 
@@ -90,8 +91,8 @@ A single sort orders the pencils of each cell by parent pixel and then by
 child pixel. The parent precedes its children, so an OM that accepts the
 parent can skip directly to the next family.
 
-For a full spectrum or stored band with quadratic bounds, `fine_batch`
-computes all selected OMs together. The time budget applies to each OM
+For a full spectrum or stored band with quadratic bounds, one compiled loop
+(`full_spectrum_order1` or `band_order1`) computes all selected OMs together. The time budget applies to each OM
 separately. Full-spectrum bins add the coarse, fine and exact passes in
 that order. Band bins follow the order of the groups. The timing
 `order1_eval_seconds` covers the entire batch. Group counts, refinements
@@ -130,13 +131,12 @@ elements of the source; step 3, the estimate `q_est` of the OMs, computed within
 
 ## Screen
 
-With `selection_extra_charge`, the grouped algorithm and a nonzero threshold, a
-coarse order 1 `q1~` (angle cells of ratio `receiver_prompt.SCREEN_THETA_RATIO` =
+With the grouped algorithm and a nonzero threshold (and, for a spectral cone,
+`selection_extra_charge`; `prompt.screen_applies`), a coarse order 1 `q1~` (angle cells of ratio `receiver_prompt.SCREEN_THETA_RATIO` =
 0.3, coarse pencils of `screen_*`) selects the OMs of the fine pass,
 `q0 + qe + m max(q1~ + eps, 0) >= T` with `m = screen_margin = 3`. If the
 smallest `q1~/q1` of the fine OMs, `xi`, is below `1/m`, the selection is widened
-(`receiver_prompt.check_screen`; step 4 of `grouped_order1` for a frozen cone,
-step 5d of `prompt.py` for a spectral one): the OMs left at the screen with
+(`receiver_prompt.check_screen`, step 5d of `prompt.py`): the OMs left at the screen with
 `q0 + qe + max(q1~ + eps, 0)/xi >= T` get the fine pass, `xi` is taken again over
 all fine OMs, and so on until no OM is added (at most one pass per computed OM).
 The one assumption is that an OM left at the screen has a ratio `q1~/q1` no

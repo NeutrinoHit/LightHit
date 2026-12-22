@@ -383,6 +383,7 @@ flowchart LR
   _ring_light_numba_Piece([_ring_light_numba.Piece])
   _ring_light_numba_Sums([_ring_light_numba.Sums])
   geometry_identifier([geometry.identifier])
+  prompt_thread_count([prompt.thread_count])
   _direct_ring_numba__pair_at_om --> _ring_light_numba_Pair
   _direct_ring_numba__pair_at_om --> _ring_light_numba_acceptance_at
   _direct_ring_numba__pair_at_om --> _ring_light_numba_central_ray
@@ -470,6 +471,7 @@ flowchart LR
   _spread_cone_numba_spread_peak_density --> _spread_cone_numba_vmf_normalisation
   _spread_cone_numba_sub_band_pair_bound --> _spread_cone_numba_vmf_normalisation
   _spread_cone_numba_wide_interval --> _ring_light_numba_wavelength_of_phase_index
+  direct_ring_band_table --> prompt_thread_count
   direct_ring_build_ring_tables --> _direct_ring_numba_Tables
   direct_ring_build_ring_tables --> direct_ring_acceptance_table
   direct_ring_build_ring_tables --> direct_ring_band_table

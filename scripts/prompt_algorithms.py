@@ -24,8 +24,7 @@ Method
    (``lighthit.shower.api.ShowerConfig().prompt``, no screen) and with
    :data:`FINER_PENCILS`, through
    step 5 of :func:`lighthit.prompt.transport_prompt`
-   (:func:`lighthit.prompt_units.frozen_order1`,
-   :func:`lighthit.prompt_units.spectral_order1`). The time is that of one
+   (:func:`lighthit.prompt_units.order1_of_cone`). The time is that of one
    call after a call on the 10 MeV electron has compiled the kernels.
 3. **Reference**: the order-1 light that first enters the glass sphere of
    the OM (radius :math:`R`), per unit of its cross section
@@ -172,7 +171,7 @@ import lighthit as lh
 from lighthit import prompt
 from lighthit.geometry import identifier
 from lighthit.prompt import PromptConfig
-from lighthit.prompt_units import frozen_order1, spectral_order1
+from lighthit.prompt_units import order1_of_cone
 from lighthit.shower import ShowerTransport
 from lighthit.shower.api import ShowerConfig
 
@@ -659,17 +658,9 @@ def order1_charge(kernel: lh.TransportKernel, elements: lh.SpectralLightElements
     oms = prompt.PromptOMs.of(kernel)
     polynomial = prompt.acceptance_polynomial(kernel.acceptance()["alpha"])
     prepared = prompt.prepare_source(kernel, elements, config, tables=tables, positions_m=oms.positions_m)
-    # transport_prompt sets the stored full-spectrum charge Q of the band
-    # budgets (receiver_prompt.COMMON_CHARGE_BUDGET) to 0 when it starts; the
-    # script calls its step 5 alone and does the same, so that every call
-    # times and computes the same work, independent of the call before
-    kernel._first_entry_common_charge = np.zeros(len(oms.positions_m))
     began = perf_counter()
-    common = dict(tables=tables, oms=oms, work=work, polynomial=polynomial, order0_pe=np.zeros(len(oms.positions_m)))
-    if prepared.spectral_cone:
-        result = spectral_order1(kernel, prepared, config, screened=False, **common)
-    else:
-        result = frozen_order1(kernel, prepared, config, **common)
+    result = order1_of_cone(kernel, prepared, config, tables=tables, oms=oms, work=work, polynomial=polynomial,
+                            order0_pe=np.zeros(len(oms.positions_m)), screened=False)
     return result.charge_pe[work], perf_counter() - began
 
 

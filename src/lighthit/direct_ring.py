@@ -154,6 +154,7 @@ docstring, with the measurements.
 """
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from functools import lru_cache
 from time import perf_counter
@@ -164,6 +165,7 @@ from numpy.typing import ArrayLike
 
 from .constants import C_VACUUM_M_PER_NS
 from .geometry import identifier
+from .prompt import thread_count
 from . import vmf
 from ._direct_ring_numba import Numerics, RingSums, Steps, Tables, order0
 from ._ring_light_numba import (Clock, acceptance_at, cap_solid_angle, central_ray, crossing_interval, pair_prefactor,
@@ -1049,8 +1051,9 @@ def band_table(band: CapBand) -> ChordTable:
     rows, cols = int(band.rows), int(band.cols)
     y0, y1 = float(band.sigma_min), float(band.sigma_max)
     spreads = y0 * (y1 / y0) ** (np.arange(rows) / (rows - 1))
-    table = np.empty((rows, cols))
-    for i, y in enumerate(spreads):
+
+    def chords(y: float) -> np.ndarray:
+        """The row of the spread ``y``."""
         width = min(y / band.cells_per_sigma, band.cell_max)
         edges = np.linspace(-1.0, 1.0, int(np.ceil(2.0 / width)) + 1)
         area = 0.5 * (edges * np.sqrt(1.0 - edges ** 2) + np.arcsin(edges))
@@ -1058,7 +1061,11 @@ def band_table(band: CapBand) -> ChordTable:
         x = np.linspace(0.0, 1.0 + band.x_over_sigmas * y, cols)
         upper = ndtr((edges[1:][None, :] - x[:, None]) / y)
         lower = ndtr((edges[:-1][None, :] - x[:, None]) / y)
-        table[i] = ((upper - lower) * density[None, :]).sum(axis=1)
+        return ((upper - lower) * density[None, :]).sum(axis=1)
+
+    # the rows are independent, and scipy releases the interpreter in ndtr
+    with ThreadPoolExecutor(thread_count()) as pool:
+        table = np.array(list(pool.map(chords, spreads)))
     table.setflags(write=False)
     return ChordTable(values=table, y0=y0, log_step=float(np.log(y1 / y0) / (rows - 1)),
                       x_over_sigmas=float(band.x_over_sigmas))

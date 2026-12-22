@@ -1,4 +1,4 @@
-r"""Order 1 of a spectral cone: units of one frozen cone, the screen of the OMs and the fine pass.
+r"""Order 1 of a source: units of one frozen cone, the screen of the OMs and the fine pass.
 
 Why
 ---
@@ -7,12 +7,10 @@ light of every pencil of a cone (:mod:`lighthit.prompt_pencils`); the
 grouped algorithm and the segment algorithm both take one cone per element.
 A spectral cone opens at the phase index :math:`n_b` of every wavelength
 node, so its order 1 is computed in *units*, each a set of nodes with one
-cone frozen at one index. Most OMs of an event see too little light to pass
-the threshold; for a spectral cone a cheap screen of all units together
-picks the OMs that need the fine pass with time bins. A cone frozen at the
-reference index is one unit with all nodes (:func:`frozen_order1`), and
-:func:`lighthit.receiver_prompt.grouped_order1` screens its OMs inside the
-one call.
+cone frozen at one index; a cone frozen at the reference index is one unit
+with all nodes. Most OMs of an event see too little light to pass the
+threshold: a cheap screen of all units together picks the OMs that need the
+fine pass with time bins.
 
 Notation
 --------
@@ -41,7 +39,9 @@ symbol                     name in the code                     unit
 
 Method
 ------
-5. **Units** (:func:`band_units`, :func:`spectral_units`): band :math:`b`
+:func:`order1_of_cone` runs step 5 of :func:`lighthit.prompt.transport_prompt`:
+
+5. **Units** (:func:`cone_units`; :func:`band_units`): band :math:`b`
    holds the elements with :math:`\beta n_b > 1`, the cone at :math:`n_b`.
    With ``fuse_bands`` (grouped algorithm, elements) one shared unit holds
    the elements above threshold in every band, the cone at the
@@ -54,9 +54,8 @@ Method
    :math:`s_{0,b} = w_b\,\eta_b/\lambda_b^2` is the Frank-Tamm photon yield
    per nm of the node (:math:`1/\lambda^2`) times its quadrature weight
    :math:`w_b` and the OM efficiency :math:`\eta_b`
-   (:func:`lighthit.prompt.spectral_tables`). Then, with
-   ``selection_extra_charge``, the grouped algorithm, ``screen`` and a
-   nonzero threshold (:func:`spectral_order1`):
+   (:func:`lighthit.prompt.spectral_tables`). Then, where the screen
+   applies (:func:`lighthit.prompt.screen_applies`):
 
    a. **screen** (:func:`screen_units`): the coarse charge
       :math:`\tilde q_1 = \sum_u \tilde q_{1,u}` of every unit :math:`u` at
@@ -64,7 +63,9 @@ Method
       :func:`lighthit.prompt_pencils.compress_screen`);
    b. **selection**: the fine pass runs where
       :math:`q_0 + q_e + m\max(\tilde q_1 + \epsilon, 0) \ge T`;
-   c. **fine pass** (:func:`fine_units`): charge and time bins of every unit;
+   c. **fine pass** (:meth:`Order1Totals.add_units`): charge and time bins of
+      every unit by :func:`lighthit.receiver_prompt.grouped_order1` or
+      :func:`lighthit.receiver_segment.segment_order1`;
    d. **check** (:func:`lighthit.receiver_prompt.check_screen`): while
       :math:`\xi m < 1`, the OMs left at the screen with
       :math:`q_0 + q_e + \max(\tilde q_1 + \epsilon, 0)/\xi \ge T` get the
@@ -85,19 +86,19 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from functools import partial
-from typing import TYPE_CHECKING, Iterator
+from typing import TYPE_CHECKING, Callable
 
 import numpy as np
 
-from .prompt import Segments, order1
-from .receiver_prompt import SCREEN_LEVEL, ScreenCheck, check_screen
-from .receiver_segment import FULL_LEVEL
+from .order1_unit import LightUnit
+from .prompt import Segments
+from .receiver_prompt import SCREEN_LEVEL, ScreenCheck, check_screen, grouped_order1, screened_order1
+from .receiver_segment import FULL_LEVEL, segment_order1
 from .sources import CherenkovTrack
 
 if TYPE_CHECKING:
+    from .order1_unit import OMGeometry
     from .prompt import PromptConfig, PromptOMs, PromptSource
-    from .receiver_segment import Order1Result
-    from .sources import SpectralLightElements
     from .transport import TransportKernel
 
 
@@ -193,8 +194,8 @@ def band_units(tables: dict, band_valid: list, *, fuse: bool) -> list[BandUnit]:
 
 
 @dataclass(frozen=True)
-class SpectralUnit:
-    """A unit ready for order 1: its elements with the cone frozen, their segments and its settings (step 5).
+class SpectralUnit(LightUnit):
+    """A unit of a cone (step 5): its light and the wavelength nodes it covers.
 
     Attributes
     ----------
@@ -202,22 +203,9 @@ class SpectralUnit:
         The wavelength nodes.
     fused : bool
         The shared unit of ``fuse_bands``.
-    elements : lighthit.sources.SpectralLightElements
-        The elements of the unit, with the cone frozen at ``cone_index``.
-    segments : Segments
-        Their segments.
-    tables : dict
-        :func:`spectral_tables` on ``bands``.
-    config : PromptConfig
-        Its settings: the fused faces and rings, the batch tolerance of its
-        bands.
     """
     bands: list[int]
     fused: bool
-    elements: SpectralLightElements
-    segments: Segments
-    tables: dict
-    config: PromptConfig
 
     @property
     def label(self) -> int | list[int]:
@@ -239,6 +227,34 @@ class SpectralUnits:
     """
     units: list[SpectralUnit]
     fused: dict | None
+
+
+def cone_units(prepared: PromptSource, config: PromptConfig, *, tables: dict) -> SpectralUnits:
+    """The units of a source (step 5): those of :func:`spectral_units`, or one for a cone at the reference index.
+
+    Example
+    -------
+    ``tests/test_prompt_units.py`` compares both cones; the single unit of a
+    frozen cone holds every element and every node:
+
+    >>> import lighthit as lh
+    >>> from lighthit import prompt
+    >>> from lighthit.examples.glass_tables import example_glass_kernel
+    >>> kernel = example_glass_kernel([[3.0, 0.0, 0.0]])
+    >>> tables = prompt.spectral_tables(kernel)
+    >>> track = lh.CherenkovTrack.centered([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], 10.0)
+    >>> settings = prompt.PromptConfig()
+    >>> prepared = prompt.prepare_source(kernel, track, settings, tables=tables, positions_m=np.array([[3.0, 0, 0]]))
+    >>> units = cone_units(prepared, settings, tables=tables).units
+    >>> len(units), units[0].bands == list(range(32)), units[0].elements is prepared.elements
+    (1, True, True)
+    """
+    if prepared.spectral_cone:
+        return spectral_units(prepared, config, tables=tables)
+    every_band = list(range(len(tables["wavelength_nm"])))
+    unit = SpectralUnit(elements=prepared.elements, segments=prepared.segments, tables=tables, config=config,
+                        bands=every_band, fused=False)
+    return SpectralUnits(units=[unit], fused=None)
 
 
 def spectral_units(prepared: PromptSource, config: PromptConfig, *, tables: dict) -> SpectralUnits:
@@ -359,37 +375,6 @@ def add_timings(total: dict, timings: dict) -> None:
         total[key] = total.get(key, 0.0) + value
 
 
-def order1_level(metadata: dict, *, count: int, computed: np.ndarray) -> np.ndarray:
-    """Pop ``order1_level`` from the metadata of an order-1 call; all ``computed`` OMs are fine if it has none.
-
-    Parameters
-    ----------
-    metadata : dict
-        Metadata of :func:`lighthit.prompt.order1`; ``order1_level`` is removed.
-    count : int
-        The number of OMs, N.
-    computed : (W,) int array
-        The OMs of the call.
-
-    Returns
-    -------
-    (N,) int8 array
-        0 not computed, 1 screen only, 2 fine.
-
-    Example
-    -------
-    >>> order1_level({}, count=3, computed=np.array([0, 2]))
-    array([2, 0, 2], dtype=int8)
-    >>> order1_level({"order1_level": np.array([1, 0, 0], dtype=np.int8)}, count=3, computed=np.array([0]))
-    array([1, 0, 0], dtype=int8)
-    """
-    level = metadata.pop("order1_level", None)
-    if level is None:
-        level = np.zeros(count, dtype=np.int8)
-        level[computed] = FULL_LEVEL
-    return np.asarray(level)
-
-
 @dataclass
 class Order1Screen:
     r"""The coarse order 1 of the screen and the OMs it selects (steps 5a-b).
@@ -410,11 +395,8 @@ class Order1Screen:
         :math:`\epsilon`, pe.
     threshold_pe : float
         :math:`T`, pe.
-    omission : (N, 2) array
-        Skipped batches and their charge (0: no batch is skipped).
     timings : dict
-        Run time of each part of the computation, s, keyed by the name of
-        the part in :func:`lighthit.prompt.order1`.
+        Run time of each part of the screen, s.
     """
     coarse_pe: np.ndarray
     base_pe: np.ndarray
@@ -423,13 +405,11 @@ class Order1Screen:
     margin: float
     tolerance_pe: float
     threshold_pe: float
-    omission: np.ndarray
     timings: dict
 
 
-def screen_units(kernel: TransportKernel, units: list, *, prepared: PromptSource, oms: PromptOMs,
-                 work: np.ndarray, polynomial: np.ndarray, order0_pe: np.ndarray,
-                 config: PromptConfig) -> Order1Screen:
+def screen_units(kernel: TransportKernel, units: list, geometry: OMGeometry, *, oms: PromptOMs, work: np.ndarray,
+                 order0_pe: np.ndarray, config: PromptConfig) -> Order1Screen:
     r"""The coarse order 1 of every unit and the OMs of the fine pass (steps 5a-b).
 
     .. math::
@@ -440,13 +420,12 @@ def screen_units(kernel: TransportKernel, units: list, *, prepared: PromptSource
     ----------
     kernel : lighthit.transport.TransportKernel
     units : list of SpectralUnit
-    prepared : PromptSource
-        Clock origins.
+    geometry : lighthit.order1_unit.OMGeometry
+        The OMs with the clocks of the source.
     oms : PromptOMs
+        :math:`T` and :math:`q_e`.
     work : (W,) int array
         The computed OMs.
-    polynomial : (K,) array
-        :func:`acceptance_polynomial`.
     order0_pe : (N,) array
         :math:`q_0`, pe.
     config : PromptConfig
@@ -488,32 +467,28 @@ def screen_units(kernel: TransportKernel, units: list, *, prepared: PromptSource
     >>> prepared = prompt.prepare_source(kernel, elements, settings, tables=tables, positions_m=oms.positions_m)
     >>> polynomial = prompt.acceptance_polynomial(kernel.acceptance()["alpha"])
     >>> units = spectral_units(prepared, settings, tables=tables).units
-    >>> screen = screen_units(kernel, units, prepared=prepared, oms=oms, work=np.arange(2), polynomial=polynomial,
-    ...                       order0_pe=np.zeros(2), config=settings)
+    >>> geometry = oms.geometry(prepared.origins_ns, polynomial)
+    >>> screen = screen_units(kernel, units, geometry, oms=oms, work=np.arange(2), order0_pe=np.zeros(2),
+    ...                       config=settings)
     >>> screen.coarse_pe.round(4), screen.fine
     (array([0.4726, 0.0022]), array([0]))
     """
-    om_count = len(oms.positions_m)
-    coarse_pe = np.zeros(om_count)
-    omission = np.zeros((om_count, 2))
+    # a. the coarse charge of every unit
+    coarse_pe = np.zeros(len(geometry))
     timings = {}
     for unit in units:
-        result = order1(algorithm=prepared.algorithm, kernel=kernel, elements=unit.elements,
-                        segments=unit.segments, positions_m=oms.positions_m, looks=oms.looks,
-                        areas_m2=oms.areas_m2, origins_ns=prepared.origins_ns, work=work, tables=unit.tables,
-                        polynomial=polynomial, edges_ns=oms.edges_ns, config=unit.config,
-                        order0_charge=order0_pe, coarse_only=True)
+        result = screened_order1(kernel, unit, geometry, work)
         coarse_pe += result.charge
-        omission += result.metadata.pop("order1_batch_omission", 0.)
         add_timings(timings, result.metadata["timings"])
-    # selection: q_0 + q_e + m max(q~_1 + eps, 0) >= T
+
+    # b. selection: q_0 + q_e + m max(q~_1 + eps, 0) >= T
     base_pe = order0_pe + oms.extra_pe
     tolerance_pe = config.batch_charge_tolerance_pe
     reach_pe = base_pe[work] + config.screen_margin * np.maximum(coarse_pe[work] + tolerance_pe, 0.0)
     fine = work[reach_pe >= oms.threshold_pe]
     return Order1Screen(coarse_pe=coarse_pe, base_pe=base_pe, work=work, fine=fine,
                         margin=config.screen_margin, tolerance_pe=tolerance_pe,
-                        threshold_pe=oms.threshold_pe, omission=omission, timings=timings)
+                        threshold_pe=oms.threshold_pe, timings=timings)
 
 
 @dataclass
@@ -529,12 +504,11 @@ class Order1Charges:
     level : (N,) int8 array
         ``order1_level``: 0 not computed, 1 screen only, 2 fine.
     metadata : dict
-        Per-unit numerics, the screen record, ``order1_batch_omission``.
+        Numerics of the units and the screen record.
     timings : dict
-        Run time of each part of the computation, s, keyed by the name of
-        the part in :func:`lighthit.prompt.order1`.
+        Run time of each part of the computation, s.
     screen : Order1Screen or None
-        The screen of a spectral cone.
+        The screen, if it ran.
     """
     charge_pe: np.ndarray
     bins_pe: np.ndarray
@@ -544,71 +518,9 @@ class Order1Charges:
     screen: Order1Screen | None = None
 
 
-def fine_units(kernel: TransportKernel, units: list, *, prepared: PromptSource, oms: PromptOMs,
-               targets: np.ndarray, polynomial: np.ndarray, order0_pe: np.ndarray) -> Iterator[Order1Result]:
-    r"""Charge and bins of every unit at the OMs ``targets``, without screen (step 5c).
-
-    Parameters
-    ----------
-    kernel : lighthit.transport.TransportKernel
-    units : list of SpectralUnit
-    prepared : PromptSource
-        Algorithm and clock origins.
-    oms : PromptOMs
-    targets : (F,) int array
-        The OMs.
-    polynomial : (K,) array
-        :func:`acceptance_polynomial`.
-    order0_pe : (N,) array
-        :math:`q_0`, pe.
-
-    Yields
-    ------
-    lighthit.receiver_segment.Order1Result
-        One per unit, computed when it is asked for (the bins of all
-        units together would hold many copies of the bin table).
-
-    Example
-    -------
-    A shower of 400 elements; a quarter of them, of :math:`\beta = 0.745`,
-    emit only on the nodes of the larger indices. One OM 3 m from it, one
-    27 m away. The tables of the example kernel have :math:`B = 32` nodes,
-    :math:`n_b` from 1.3300 to 1.3500; the slow elements pass
-    :math:`\beta n_b > 1` where :math:`n_b > 1/0.745 = 1.3423`, on 14
-    nodes, the other 300 elements on all 32. The threshold of the OMs is
-    :math:`T = 0.01` pe, the margin :math:`m = 3`:
-    The fine charge of OM 0 is the sum over the 15 units:
-
-    >>> import lighthit as lh
-    >>> from dataclasses import replace
-    >>> from lighthit import prompt
-    >>> from lighthit.examples.glass_tables import example_glass_kernel
-    >>> kernel = example_glass_kernel([[3.0, 0.0, 0.0], [0.0, 25.0, -10.0]])
-    >>> shower = lh.SyntheticShower.gaussian(lh.SourcePose([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], 0.0),
-    ...                                      charged_track_length_m=5.0, elements=400, seed=5)
-    >>> beta = np.where(np.arange(400) % 4 == 0, 0.745, shower.elements.beta)
-    >>> elements = replace(shower.elements, cone_model="spectral", beta=beta)
-    >>> settings = prompt.PromptConfig(fuse_bands=True)
-    >>> tables = prompt.spectral_tables(kernel)
-    >>> oms = prompt.PromptOMs.of(kernel, np.zeros(2))
-    >>> prepared = prompt.prepare_source(kernel, elements, settings, tables=tables, positions_m=oms.positions_m)
-    >>> polynomial = prompt.acceptance_polynomial(kernel.acceptance()["alpha"])
-    >>> units = spectral_units(prepared, settings, tables=tables).units
-    >>> results = fine_units(kernel, units, prepared=prepared, oms=oms, targets=np.array([0]),
-    ...                      polynomial=polynomial, order0_pe=np.zeros(2))
-    >>> round(sum(float(result.charge[0]) for result in results), 4)
-    0.5705
-    """
-    for unit in units:
-        yield order1(algorithm=prepared.algorithm, kernel=kernel, elements=unit.elements, segments=unit.segments,
-                     positions_m=oms.positions_m, looks=oms.looks, areas_m2=oms.areas_m2,
-                     origins_ns=prepared.origins_ns, work=targets, tables=unit.tables, polynomial=polynomial,
-                     edges_ns=oms.edges_ns, config=replace(unit.config, screen=False), order0_charge=order0_pe)
-
-
 @dataclass
 class Order1Totals:
-    r"""Order 1 summed over the units and the passes of a spectral cone (steps 5a-d).
+    r"""Order 1 summed over the units and the passes (steps 5a-d).
 
     Attributes
     ----------
@@ -618,144 +530,136 @@ class Order1Totals:
         Bins of the fine OMs, pe.
     level : (N,) int8 array
         ``order1_level``.
-    omission : (N, 2) array
-        Skipped batches and their charge.
+    numerics : list of dict
+        The metadata of every unit in the fine pass.
     timings : dict
         Run time of each part of the computation, s.
     """
     charge_pe: np.ndarray
     bins_pe: np.ndarray
     level: np.ndarray
-    omission: np.ndarray
+    numerics: list[dict]
     timings: dict
 
     @classmethod
-    def empty(cls, oms: PromptOMs) -> Order1Totals:
-        """Totals of zero at every OM of ``oms``.
+    def empty(cls, geometry: OMGeometry) -> Order1Totals:
+        """Totals of zero at every OM of ``geometry``.
 
         Example
         -------
-        >>> from types import SimpleNamespace
-        >>> totals = Order1Totals.empty(SimpleNamespace(positions_m=np.zeros((3, 3)), edges_ns=np.arange(5.0)))
-        >>> totals.charge_pe.shape, totals.bins_pe.shape, totals.omission.shape
-        ((3,), (3, 4), (3, 2))
+        >>> from lighthit.order1_unit import OMGeometry
+        >>> totals = Order1Totals.empty(OMGeometry(np.zeros((3, 3)), np.zeros((3, 3)), np.ones(3), np.zeros(3),
+        ...                                        np.arange(5.0), np.ones(1)))
+        >>> totals.charge_pe.shape, totals.bins_pe.shape
+        ((3,), (3, 4))
         """
-        om_count = len(oms.positions_m)
-        return cls(charge_pe=np.zeros(om_count), bins_pe=np.zeros((om_count, len(oms.edges_ns) - 1)),
-                   level=np.zeros(om_count, dtype=np.int8), omission=np.zeros((om_count, 2)), timings={})
+        om_count = len(geometry)
+        return cls(charge_pe=np.zeros(om_count), bins_pe=np.zeros((om_count, len(geometry.edges_ns) - 1)),
+                   level=np.zeros(om_count, dtype=np.int8), numerics=[], timings={})
 
     def add_screen(self, screen: Order1Screen) -> None:
         """Step 5a: take the coarse charge of the screen; its OMs are at the screen level."""
         self.charge_pe += screen.coarse_pe
-        self.omission += screen.omission
-        add_timings(self.timings, screen.timings)
         self.level[screen.work] = SCREEN_LEVEL
+        add_timings(self.timings, screen.timings)
 
-    def forget_screen(self, fine: np.ndarray) -> None:
-        """Step 5b: the charge and omission of the OMs ``fine`` are taken again by the fine pass."""
-        self.charge_pe[fine] = 0.0
-        self.omission[fine] = 0.0
-
-    def add_fine_unit(self, result: Order1Result, fine: np.ndarray) -> dict:
-        """Step 5c: add the fine order 1 of one unit at the OMs ``fine``.
-
-        Returns
-        -------
-        dict
-            The metadata of the unit that is not a total (its numerics).
-        """
-        unit_metadata = result.metadata
-        self.charge_pe[fine] += result.charge[fine]
-        self.bins_pe += result.bins
-        self.omission += unit_metadata.pop("order1_batch_omission", 0.)
-        unit_level = order1_level(unit_metadata, count=len(self.level), computed=fine)
-        self.level = np.maximum(self.level, unit_level)
-        add_timings(self.timings, unit_metadata.pop("timings"))
-        return unit_metadata
-
-    def add_check_pass(self, targets: np.ndarray, *, kernel: TransportKernel, units: list,
-                       prepared: PromptSource, oms: PromptOMs, polynomial: np.ndarray,
-                       order0_pe: np.ndarray) -> np.ndarray:
-        """Step 5d: the fine pass of every unit at the OMs ``targets`` that the check adds.
+    def add_units(self, targets: np.ndarray, *, order1: Callable, kernel: TransportKernel, units: list,
+                  geometry: OMGeometry) -> np.ndarray:
+        """Steps 5c-d: order 1 of every unit at the OMs ``targets``, in place of their screen charge.
 
         Parameters
         ----------
-        targets : (V,) int array
-            The OMs left at the screen that the check computes fine.
-        kernel, units, prepared, oms, polynomial, order0_pe
-            As in :func:`fine_units`.
+        targets : (F,) int array
+            The OMs.
+        order1 : callable
+            The algorithm: ``order1(kernel, unit, geometry, targets)``.
+        kernel : lighthit.transport.TransportKernel
+        units : list of SpectralUnit
+        geometry : lighthit.order1_unit.OMGeometry
 
         Returns
         -------
-        (V,) array
-            Their :math:`q_1`, pe; charge, bins, omission, timings and level
-            of the call are updated.
+        (F,) array
+            Their :math:`q_1`, pe.
         """
         self.charge_pe[targets] = 0.0
-        self.omission[targets] = 0.0
-        for result in fine_units(kernel, units, prepared=prepared, oms=oms, targets=targets,
-                                 polynomial=polynomial, order0_pe=order0_pe):
+        for number, unit in enumerate(units):
+            result = order1(kernel, unit, geometry, targets)
             self.charge_pe[targets] += result.charge[targets]
             self.bins_pe[targets] += result.bins[targets]
-            self.omission[:] += result.metadata.pop("order1_batch_omission", 0.)
             add_timings(self.timings, result.metadata.pop("timings"))
+            if number == len(self.numerics):
+                self.numerics.append(result.metadata)
+            else:
+                add_numerics(self.numerics[number], result.metadata)
         self.level[targets] = FULL_LEVEL
         return self.charge_pe[targets]
 
 
-def screen_record(*, fine_count: int, work_count: int, margin: float) -> dict:
-    """The ``order1_global_screen`` record after the selection (step 5b).
+def add_numerics(numerics: dict, added: dict) -> None:
+    """Add the numerics of the OMs that the check of the screen computed to those of the same unit (step 5d).
 
     Example
     -------
-    >>> screen_record(fine_count=1, work_count=3, margin=3.0)
-    {'enabled': True, 'fine_modules': 1, 'coarse_only_modules': 2, 'margin': 3.0}
+    >>> numerics = dict(order1_groups_total=9, order1_surface_numerics={"3": {}},
+    ...                 order1_oms_with_sources_inside_glass=[3])
+    >>> add_numerics(numerics, dict(order1_groups_total=4, order1_surface_numerics={"1": {}},
+    ...                             order1_oms_with_sources_inside_glass=[1]))
+    >>> numerics["order1_groups_total"], numerics["order1_oms_with_sources_inside_glass"]
+    (13, [1, 3])
     """
-    return {"enabled": True, "fine_modules": fine_count, "coarse_only_modules": work_count - fine_count,
-            "margin": margin}
+    numerics["order1_groups_total"] += added["order1_groups_total"]
+    numerics["order1_surface_numerics"].update(added["order1_surface_numerics"])
+    numerics["order1_oms_with_sources_inside_glass"] = sorted(
+        numerics["order1_oms_with_sources_inside_glass"] + added["order1_oms_with_sources_inside_glass"])
 
 
-def add_check_to_record(record: dict, check: ScreenCheck, level: np.ndarray) -> None:
-    r"""Add the result of the check (step 5d) to the ``order1_global_screen`` record.
+def screen_record(screen: Order1Screen, check: ScreenCheck | None, level: np.ndarray) -> dict:
+    r"""The ``order1_global_screen`` record of the metadata: the OMs at each level and the check (steps 5b, 5d).
 
     :math:`\xi` is ``inf`` when no fine OM has light; the record keeps None,
-    which JSON can hold. After a widening the counts are those of ``level``.
+    which JSON can hold.
 
     Example
     -------
-    >>> record = screen_record(fine_count=1, work_count=3, margin=3.0)
-    >>> add_check_to_record(record, ScreenCheck(smallest_ratio=float("inf"), widened=None), np.array([2, 1, 1]))
-    >>> record["coarse_over_fine_ratio_min"]
+    >>> screen = Order1Screen(coarse_pe=np.ones(3), base_pe=np.zeros(3), work=np.arange(3), fine=np.array([0]),
+    ...                       margin=3.0, tolerance_pe=0.0, threshold_pe=1.0, timings={})
     >>> check = ScreenCheck(smallest_ratio=0.25, widened=np.array([1]))
-    >>> add_check_to_record(record, check, np.array([2, 2, 1]))
-    >>> record["coarse_over_fine_ratio_min"], record["widened_modules"], record["fine_modules"]
-    (0.25, 1, 2)
+    >>> record = screen_record(screen, check, np.array([2, 2, 1]))
+    >>> record["fine_modules"], record["coarse_only_modules"], record["widened_modules"]
+    (2, 1, 1)
+    >>> dark = ScreenCheck(smallest_ratio=float("inf"), widened=None)
+    >>> screen_record(screen, dark, np.array([2, 1, 1]))["coarse_over_fine_ratio_min"] is None
+    True
     """
-    ratio = check.smallest_ratio
-    record["coarse_over_fine_ratio_min"] = ratio if np.isfinite(ratio) else None
-    if check.widened is not None:
-        record["widened_modules"] = len(check.widened)
-        record["fine_modules"] = int((level == FULL_LEVEL).sum())
-        record["coarse_only_modules"] = int((level == SCREEN_LEVEL).sum())
+    record = {"enabled": True, "fine_modules": int(np.sum(level == FULL_LEVEL)),
+              "coarse_only_modules": int(np.sum(level == SCREEN_LEVEL)), "margin": screen.margin}
+    if check is not None:
+        ratio = check.smallest_ratio
+        record["coarse_over_fine_ratio_min"] = ratio if np.isfinite(ratio) else None
+        if check.widened is not None:
+            record["widened_modules"] = len(check.widened)
+    return record
 
 
-def unit_record(unit: SpectralUnit, unit_metadata: dict, *, tables: dict) -> dict:
+def unit_record(unit: SpectralUnit, numerics: dict, *, tables: dict) -> dict:
     """The ``order1_by_wavelength`` entry of a unit: its wavelength (or those of the fused unit) and numerics."""
     wavelength_nm = (tables["wavelength_nm"][unit.label].tolist() if unit.fused
                      else float(tables["wavelength_nm"][unit.label]))
     return {"wavelength_nm": wavelength_nm, "fused_bands": unit.fused, "source_elements": len(unit.elements),
-            **unit_metadata}
+            **numerics}
 
 
-def spectral_order1(kernel: TransportKernel, prepared: PromptSource, config: PromptConfig, *, tables: dict,
-                    oms: PromptOMs, work: np.ndarray, polynomial: np.ndarray, order0_pe: np.ndarray,
-                    screened: bool) -> Order1Charges:
-    r"""Order 1 of a spectral cone: units, screen, fine pass and its check (steps 5a-d).
+def order1_of_cone(kernel: TransportKernel, prepared: PromptSource, config: PromptConfig, *, tables: dict,
+                   oms: PromptOMs, work: np.ndarray, polynomial: np.ndarray, order0_pe: np.ndarray,
+                   screened: bool) -> Order1Charges:
+    r"""Order 1 of a source at the OMs ``work``: units, screen, fine pass and its check (steps 5a-d).
 
     Parameters
     ----------
     kernel : lighthit.transport.TransportKernel
     prepared : PromptSource
+        The elements, their cone, the algorithm and the clock origins.
     config : PromptConfig
     tables : dict
         :func:`spectral_tables`.
@@ -767,8 +671,7 @@ def spectral_order1(kernel: TransportKernel, prepared: PromptSource, config: Pro
     order0_pe : (N,) array
         :math:`q_0`, pe.
     screened : bool
-        Run the screen (``selection_extra_charge`` given, grouped algorithm,
-        ``config.screen`` and a nonzero threshold).
+        Run the screen (:func:`lighthit.prompt.screen_applies`).
 
     Returns
     -------
@@ -800,108 +703,62 @@ def spectral_order1(kernel: TransportKernel, prepared: PromptSource, config: Pro
     >>> oms = prompt.PromptOMs.of(kernel, np.zeros(2))
     >>> prepared = prompt.prepare_source(kernel, elements, settings, tables=tables, positions_m=oms.positions_m)
     >>> polynomial = prompt.acceptance_polynomial(kernel.acceptance()["alpha"])
-    >>> result = spectral_order1(kernel, prepared, settings, tables=tables, oms=oms, work=np.arange(2),
-    ...                          polynomial=polynomial, order0_pe=np.zeros(2), screened=True)
+    >>> result = order1_of_cone(kernel, prepared, settings, tables=tables, oms=oms, work=np.arange(2),
+    ...                         polynomial=polynomial, order0_pe=np.zeros(2), screened=True)
     >>> result.level, result.charge_pe.round(4), result.metadata["order1_global_screen"]["fine_modules"]
     (array([2, 1], dtype=int8), array([0.5705, 0.0022]), 1)
-    """
-    totals = Order1Totals.empty(oms)
-    metadata = {"order1_spectral_cone": True, "order1_by_wavelength": []}
-    fine_settings = dict(kernel=kernel, prepared=prepared, oms=oms, polynomial=polynomial, order0_pe=order0_pe)
 
-    # 5. units
-    cone_units = spectral_units(prepared, config, tables=tables)
+    The same shower with its cone frozen at the reference index, one unit:
+
+    >>> prepared = prompt.prepare_source(kernel, shower, settings, tables=tables, positions_m=oms.positions_m)
+    >>> result = order1_of_cone(kernel, prepared, settings, tables=tables, oms=oms, work=np.arange(2),
+    ...                         polynomial=polynomial, order0_pe=np.zeros(2), screened=True)
+    >>> result.level, result.charge_pe.round(4)
+    (array([2, 1], dtype=int8), array([0.7566, 0.0027]))
+    """
+    # 5. the units of the cone and the algorithm of order 1
+    cone = cone_units(prepared, config, tables=tables)
+    geometry = oms.geometry(prepared.origins_ns, polynomial)
+    order1 = segment_order1
+    if prepared.algorithm == "grouped":
+        # Q of the source: the fused unit writes it, the bands after it read it
+        order1 = partial(grouped_order1, full_spectrum_charge_pe=np.zeros(len(geometry)))
+    totals = Order1Totals.empty(geometry)
+    fine_pass = partial(totals.add_units, order1=order1, kernel=kernel, units=cone.units, geometry=geometry)
 
     # 5a-b. screen and selection
     fine = work
     screen = None
     if screened:
-        screen = screen_units(kernel, cone_units.units, prepared=prepared, oms=oms, work=work,
-                              polynomial=polynomial, order0_pe=order0_pe, config=config)
+        screen = screen_units(kernel, cone.units, geometry, oms=oms, work=work, order0_pe=order0_pe, config=config)
         totals.add_screen(screen)
         fine = screen.fine
-        metadata["order1_global_screen"] = screen_record(fine_count=len(fine), work_count=len(work),
-                                                         margin=config.screen_margin)
-        totals.forget_screen(fine)
 
     # 5c. fine pass
+    check = None
     if len(fine):
-        for unit, result in zip(cone_units.units, fine_units(units=cone_units.units, targets=fine,
-                                                             **fine_settings)):
-            unit_metadata = totals.add_fine_unit(result, fine)
-            metadata["order1_by_wavelength"].append(unit_record(unit, unit_metadata, tables=tables))
+        fine_pass(fine)
 
-    # 5d. check of the screen: widen the selection while the screen was too low
-    if screen is not None and len(fine):
-        check = check_screen(coarse_pe=screen.coarse_pe, fine_pe=totals.charge_pe, fine=fine, work=work,
-                             level=totals.level, base_pe=screen.base_pe, tolerance_pe=screen.tolerance_pe,
-                             margin=config.screen_margin, threshold_pe=oms.threshold_pe,
-                             fine_pass=partial(totals.add_check_pass, units=cone_units.units, **fine_settings))
-        add_check_to_record(metadata["order1_global_screen"], check, totals.level)
-    metadata["order1_batch_omission"] = totals.omission
-    metadata["order1_fused_bands"] = cone_units.fused
+        # 5d. check of the screen: widen the selection while the screen was too low
+        if screen is not None:
+            check = check_screen(coarse_pe=screen.coarse_pe, fine_pe=totals.charge_pe, fine=fine, work=work,
+                                 level=totals.level, base_pe=screen.base_pe, tolerance_pe=screen.tolerance_pe,
+                                 margin=screen.margin, threshold_pe=screen.threshold_pe, fine_pass=fine_pass)
+
     return Order1Charges(charge_pe=totals.charge_pe, bins_pe=totals.bins_pe, level=totals.level,
-                         metadata=metadata, timings=totals.timings, screen=screen)
+                         metadata=order1_record(prepared, cone, totals, screen=screen, check=check, tables=tables),
+                         timings=totals.timings, screen=screen)
 
 
-def frozen_order1(kernel: TransportKernel, prepared: PromptSource, config: PromptConfig, *, tables: dict,
-                  oms: PromptOMs, work: np.ndarray, polynomial: np.ndarray,
-                  order0_pe: np.ndarray) -> Order1Charges:
-    r"""Order 1 of a cone frozen at the reference index: one call of :func:`order1` with all nodes (step 5).
-
-    Parameters
-    ----------
-    kernel : lighthit.transport.TransportKernel
-    prepared : PromptSource
-    config : PromptConfig
-    tables : dict
-        :func:`spectral_tables`.
-    oms : PromptOMs
-    work : (W,) int array
-        The computed OMs.
-    polynomial : (K,) array
-        :func:`acceptance_polynomial`.
-    order0_pe : (N,) array
-        :math:`q_0`, pe.
-
-    Returns
-    -------
-    Order1Charges
-
-    Notes
-    -----
-    With the grouped algorithm, ``config.screen`` and a nonzero threshold
-    :func:`lighthit.receiver_prompt.grouped_order1` screens the OMs inside
-    the call.
-
-    Example
-    -------
-    The same shower with its cone frozen at the reference index; OM 0 is
-    fine (level 2), OM 1 stays at the screen (level 1):
-
-    >>> import lighthit as lh
-    >>> from lighthit import prompt
-    >>> from lighthit.examples.glass_tables import example_glass_kernel
-    >>> kernel = example_glass_kernel([[3.0, 0.0, 0.0], [0.0, 25.0, -10.0]])
-    >>> shower = lh.SyntheticShower.gaussian(lh.SourcePose([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], 0.0),
-    ...                                      charged_track_length_m=5.0, elements=400, seed=5)
-    >>> settings = prompt.PromptConfig()
-    >>> tables = prompt.spectral_tables(kernel)
-    >>> oms = prompt.PromptOMs.of(kernel, np.zeros(2))
-    >>> prepared = prompt.prepare_source(kernel, shower, settings, tables=tables, positions_m=oms.positions_m)
-    >>> polynomial = prompt.acceptance_polynomial(kernel.acceptance()["alpha"])
-    >>> result = frozen_order1(kernel, prepared, settings, tables=tables, oms=oms, work=np.arange(2),
-    ...                        polynomial=polynomial, order0_pe=np.zeros(2))
-    >>> result.level, result.charge_pe.round(4)
-    (array([2, 1], dtype=int8), array([0.7566, 0.0027]))
-    """
-    result = order1(algorithm=prepared.algorithm, kernel=kernel, elements=prepared.elements,
-                    segments=prepared.segments, positions_m=oms.positions_m, looks=oms.looks,
-                    areas_m2=oms.areas_m2, origins_ns=prepared.origins_ns, work=work, tables=tables,
-                    polynomial=polynomial, edges_ns=oms.edges_ns, config=config, order0_charge=order0_pe,
-                    selection_extra_charge=oms.extra_pe)
-    metadata = result.metadata
-    timings = metadata.pop("timings")
-    level = order1_level(metadata, count=len(oms.positions_m), computed=work)
-    return Order1Charges(charge_pe=result.charge, bins_pe=result.bins, level=level,
-                         metadata=metadata, timings=timings)
+def order1_record(prepared: PromptSource, cone: SpectralUnits, totals: Order1Totals, *, screen: Order1Screen | None,
+                  check: ScreenCheck | None, tables: dict) -> dict:
+    """The metadata of step 5: the numerics of every unit of a spectral cone, or of the one unit, and the screen."""
+    if prepared.spectral_cone:
+        record = {"order1_spectral_cone": True, "order1_fused_bands": cone.fused,
+                  "order1_by_wavelength": [unit_record(unit, numerics, tables=tables)
+                                           for unit, numerics in zip(cone.units, totals.numerics)]}
+    else:
+        record = dict(totals.numerics[0]) if totals.numerics else {}
+    if screen is not None:
+        record["order1_global_screen"] = screen_record(screen, check, totals.level)
+    return record

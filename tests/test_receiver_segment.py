@@ -7,6 +7,7 @@ import pytest
 numba = pytest.importorskip("numba")
 from lighthit.examples.glass_tables import example_glass_kernel  # noqa: E402
 from lighthit.prompt import PromptConfig, Segments  # noqa: E402
+from lighthit.order1_unit import LightUnit, OMGeometry  # noqa: E402
 from lighthit.receiver_segment import segment_order1  # noqa: E402
 
 #: Two OMs at one place with their own looks, one OM alone.
@@ -28,10 +29,11 @@ def track(count=7, seed=3):
 
 
 def order1(kernel, segments, tables=TABLES):
-    return segment_order1(kernel=kernel, segments=segments, positions=POSITIONS_M, looks=LOOKS,
-                          areas=np.array([1., 2., .5]), origins=np.array([0., 0., 5.]), work=np.arange(3),
-                          tables=tables, polynomial=np.array([.5, .3, .2]), edges=np.linspace(0., 200., 41),
-                          config=PromptConfig())
+    unit = LightUnit(elements=None, segments=segments, tables=tables, config=PromptConfig())
+    oms = OMGeometry(positions_m=POSITIONS_M, looks=LOOKS, areas_m2=np.array([1., 2., .5]),
+                     origins_ns=np.array([0., 0., 5.]), edges_ns=np.linspace(0., 200., 41),
+                     polynomial=np.array([.5, .3, .2]))
+    return segment_order1(kernel, unit, oms, np.arange(3))
 
 
 def test_the_answer_is_the_sum_over_segments_and_bands_in_their_order():

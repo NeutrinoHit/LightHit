@@ -81,7 +81,7 @@ every band followed by one unit per band for the others):
     E_pu   steps of p that emit in u, cone frozen at n_u
     J_pu = {j : |x_j - c_pu| - r_pu <= R}       OMs within R of the support sphere
     eps_pu = sum_{b in u} (eps/B) C0(E_pu) / C0_b
-    q1 = sum_p sum_u q1_pu                      grouped prompt.order1 at J_pu
+    q1 = sum_p sum_u q1_pu                      grouped_order1 at J_pu
 
 For one packet and spectral unit, the compressed pencils, angular cells
 and table rows are shared by all selected OMs. Each OM forms its own
@@ -96,15 +96,14 @@ exactly one unit holding `b`, so the budgets of the secondaries add to at
 most `eps` (`test_budgets_of_the_parts_add_to_at_most_epsilon`); the support
 sphere holds every point of every chord
 (`test_the_support_sphere_holds_every_point_of_every_chord`). A packet alone
-gives exactly the `prompt.order1` of its steps
-(`test_one_packet_equals_prompt_order1_of_its_steps`, bit for bit).
+gives exactly the `grouped_order1` of its steps
+(`test_one_packet_equals_grouped_order1_of_its_steps`, bit for bit).
 
 The time budget of a band in the grouped algorithm adds `1e-3 |Q_j| / B`
-(`receiver_prompt.COMMON_CHARGE_BUDGET`), `Q_j` the last full-spectrum
-charge of OM `j` stored on the kernel (`kernel._first_entry_common_charge`).
+(`receiver_prompt.COMMON_CHARGE_BUDGET`), `Q_j` the full-spectrum
+charge of the source at OM `j` (`full_spectrum_charge_pe` of `grouped_order1`).
 Every packet has its own `Q_pj`, zero at its first unit: its fused unit sets
-it and its band units read it; without fusion it stays 0. After the call the
-kernel keeps the array of the last packet. So the time budget of a band unit
+it and its band units read it; without fusion it stays 0. So the time budget of a band unit
 depends on the full-spectrum charge of its own packet only, one array per
 packet.
 

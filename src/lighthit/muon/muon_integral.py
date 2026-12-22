@@ -56,9 +56,9 @@ Method
    index keeps that index at every node). A node with
    :math:`\mu_{s,b} = 0`, with :math:`s_{0,b} = s_{2,b} = 0` or with
    :math:`E_b` empty is skipped.
-3. **Order 1 of the node** (:func:`lighthit.prompt.order1` with the tables
-   of node :math:`b` only, the ``segment`` or ``grouped`` algorithm, no
-   screen) at every OM, with :math:`\epsilon/B` per node so that the nodes
+3. **Order 1 of the node** (:func:`lighthit.receiver_segment.segment_order1`
+   or :func:`lighthit.receiver_prompt.grouped_order1` with the tables of node
+   :math:`b` only, no screen) at every OM, with :math:`\epsilon/B` per node so that the nodes
    together keep :math:`\epsilon`.
 4. **Sum**:
 
@@ -69,18 +69,20 @@ This is step 5 of :func:`lighthit.prompt.transport_prompt` for a spectral
 cone with the segment algorithm (one unit per node,
 :func:`lighthit.prompt_units.band_units`), without its selection of OMs;
 ``tests/test_muon_integral.py`` checks that both give the same order 1.
-With the grouped algorithm the time budget of a band reads the charge of
-earlier calls stored on the kernel. Docs:
+No unit here covers the full spectrum, so with the grouped algorithm the
+time budget of a band is relative to its own charge only. Docs:
 ``docs/muon-primary.md``.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import replace
+from functools import partial
 from time import perf_counter
 from typing import TYPE_CHECKING, NamedTuple
 
 import numpy as np
 
+from ..order1_unit import LightUnit, OMGeometry
 from ..sources import SpectralLightElements
 
 if TYPE_CHECKING:
@@ -106,37 +108,6 @@ class Order1Integrals(NamedTuple):
     charge_pe: np.ndarray
     bins_pe: np.ndarray
     metadata: dict
-
-
-@dataclass(frozen=True)
-class KernelOptics:
-    """Optics, OMs and bins of a kernel as :func:`lighthit.prompt.order1` takes them (step 1).
-
-    Attributes
-    ----------
-    tables : dict
-        :func:`lighthit.prompt.spectral_tables`.
-    polynomial : (K,) array
-        :func:`lighthit.prompt.acceptance_polynomial` of ``alpha``.
-    positions_m : (J, 3) array
-        OM centres, m.
-    looks : (J, 3) array
-        Looks: the inward normals, the negative of ``detector.orientations``
-        (which point outward).
-    areas_m2 : (J,) array
-        Collection areas.
-    origins_ns : (J,) array
-        Clock origin of every OM, ns.
-    edges_ns : (E,) array
-        Time bin edges relative to the origins, ns.
-    """
-    tables: dict
-    polynomial: np.ndarray
-    positions_m: np.ndarray
-    looks: np.ndarray
-    areas_m2: np.ndarray
-    origins_ns: np.ndarray
-    edges_ns: np.ndarray
 
 
 def node_is_dark(tables: dict, b: int) -> bool:
@@ -188,21 +159,15 @@ def _order1_config(config: PromptConfig | None) -> PromptConfig:
     return replace(config, screen=False)
 
 
-def _kernel_optics(kernel: TransportKernel, time_origin_ns: np.ndarray) -> KernelOptics:
-    """The optics, OMs and bins of ``kernel`` (step 1); one finite time origin per OM."""
+def _oms_of(kernel: TransportKernel, time_origin_ns: np.ndarray) -> OMGeometry:
+    """The OMs and bins of ``kernel`` (step 1); one finite time origin per OM."""
     from .. import prompt
-    detector = kernel.detector
-    positions_m = np.ascontiguousarray(detector.positions_m, float)
+    oms = prompt.PromptOMs.of(kernel)
     origins_ns = np.asarray(time_origin_ns, float)
-    if origins_ns.shape != (len(positions_m),) or not np.isfinite(origins_ns).all():
+    if origins_ns.shape != (len(oms.positions_m),) or not np.isfinite(origins_ns).all():
         raise ValueError("provide one finite time origin per receiver")
     alpha = np.ascontiguousarray(kernel.acceptance()["alpha"], float)
-    return KernelOptics(
-        tables=prompt.spectral_tables(kernel), polynomial=prompt.acceptance_polynomial(alpha),
-        positions_m=positions_m,
-        looks=np.ascontiguousarray(-detector.orientations, float),
-        areas_m2=np.asarray(detector.effective_area_m2, float), origins_ns=origins_ns,
-        edges_ns=np.asarray(kernel.config.relative_time_edges_ns, float))
+    return oms.geometry(origins_ns, prompt.acceptance_polynomial(alpha))
 
 
 def _cone_phase_index(tables: dict, elements: SpectralLightElements) -> np.ndarray:
@@ -260,37 +225,35 @@ def order1_integrals(kernel: TransportKernel, elements: SpectralLightElements, *
     (8.923, True)
     """
     from .. import prompt
+    from ..receiver_prompt import grouped_order1
+    from ..receiver_segment import segment_order1
 
-    # 1. optics, OMs and bins of the kernel
+    # 1. optics, OMs and bins of the kernel; the algorithm
     config = _order1_config(config)
-    optics = _kernel_optics(kernel, time_origin_ns)
-    n_oms = len(optics.positions_m)
-    n_bins = len(optics.edges_ns) - 1
-    charge_pe = np.zeros(n_oms)
-    bins_pe = np.zeros((n_oms, n_bins))
+    tables = prompt.spectral_tables(kernel)
+    oms = _oms_of(kernel, time_origin_ns)
+    order1 = segment_order1
+    if config.element_method == "grouped":
+        order1 = partial(grouped_order1, full_spectrum_charge_pe=np.zeros(len(oms)))
+    charge_pe = np.zeros(len(oms))
+    bins_pe = np.zeros((len(oms), len(oms.edges_ns) - 1))
     began = perf_counter()
     per_node = []
 
     # 2. one wavelength node at a time, the cone frozen at n_b; epsilon/B per node
-    n_phase_b = _cone_phase_index(optics.tables, elements)
+    n_phase_b = _cone_phase_index(tables, elements)
     config = replace(config, batch_charge_tolerance_pe=config.batch_charge_tolerance_pe / len(n_phase_b))
     for b, n_phase in enumerate(n_phase_b):
-        if node_is_dark(optics.tables, b):
+        if node_is_dark(tables, b):
             continue
         source = elements_with_open_cone(elements, n_phase)
         if source is None:
             continue
 
-        # 3. order 1 of node b at every OM: no order 0 here (the caller adds
-        #    it, so the order-0 charge the driver reads for its budget is
-        #    zero), and no selection (work = every OM).
-        result = prompt.order1(
-            algorithm=config.element_method, kernel=kernel, elements=source,
-            segments=prompt.Segments.of_elements(source), positions_m=optics.positions_m,
-            looks=optics.looks, areas_m2=optics.areas_m2, origins_ns=optics.origins_ns,
-            work=np.arange(n_oms), tables={key: value[b:b + 1] for key, value in optics.tables.items()},
-            polynomial=optics.polynomial, edges_ns=optics.edges_ns, config=config,
-            order0_charge=np.zeros(n_oms))
+        # 3. order 1 of node b at every OM
+        unit = LightUnit(elements=source, segments=prompt.Segments.of_elements(source),
+                         tables={key: value[b:b + 1] for key, value in tables.items()}, config=config)
+        result = order1(kernel, unit, oms, np.arange(len(oms)))
         if result.metadata.get("order1_segments_too_close", 0):
             raise ValueError("a piece comes closer to an OM than min_distance_m of the order-1 tables; "
                              "the near field is computed by lighthit.near_field")

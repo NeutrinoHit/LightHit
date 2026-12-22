@@ -44,15 +44,6 @@ classDiagram
     bins_pe : np.ndarray
     metadata : dict
   }
-  class KernelOptics {
-    tables : dict
-    polynomial : np.ndarray
-    positions_m : np.ndarray
-    looks : np.ndarray
-    areas_m2 : np.ndarray
-    origins_ns : np.ndarray
-    edges_ns : np.ndarray
-  }
   class Prefixes {
     charge_left : np.ndarray
     charge_right : np.ndarray
@@ -826,6 +817,7 @@ classDiagram
     looks : np.ndarray
     areas_m2 : np.ndarray
     origins_ns : np.ndarray
+    geometry()
   }
   class SecondarySpectrum {
     tables : dict
@@ -848,7 +840,6 @@ classDiagram
   class SecondarySums {
     charge_pe : np.ndarray
     bins_pe : np.ndarray
-    omission_pe : np.ndarray
     band_rows : list[BandRow]
     fused_row : FusedRow | None
     common_charge : dict[int, np.ndarray]
@@ -857,7 +848,6 @@ classDiagram
   class PartOrder1 {
     charge_pe : np.ndarray
     bins_pe : np.ndarray
-    omission_pe : np.ndarray
     metadata : dict
   }
   class SecondaryFirst {
@@ -1281,7 +1271,7 @@ flowchart LR
     muon_muon_integral_node_is_dark[node_is_dark]
     muon_muon_integral_elements_with_open_cone[elements_with_open_cone]
     muon_muon_integral__order1_config[_order1_config]
-    muon_muon_integral__kernel_optics[_kernel_optics]
+    muon_muon_integral__oms_of[_oms_of]
     muon_muon_integral__cone_phase_index[_cone_phase_index]
     muon_muon_integral_order1_integrals[order1_integrals]
   end
@@ -1686,6 +1676,7 @@ flowchart LR
     muon_halo_line_halo_nodes[halo_nodes]
   end
   subgraph muon_secondary_first [muon.secondary_first]
+    muon_secondary_first_SecondaryReceivers_geometry[SecondaryReceivers.geometry]
     muon_secondary_first_SecondarySpectrum_bands[SecondarySpectrum.bands]
     muon_secondary_first_SecondarySpectrum_wavelengths_nm[SecondarySpectrum.wavelengths_nm]
     muon_secondary_first_SecondarySums_record[SecondarySums.record]
@@ -1700,7 +1691,6 @@ flowchart LR
     muon_secondary_first_record_part[record_part]
     muon_secondary_first_check_call[check_call]
     muon_secondary_first_grouped_config[grouped_config]
-    muon_secondary_first_load_common_charge[load_common_charge]
     muon_secondary_first_secondary_receivers[secondary_receivers]
     muon_secondary_first_secondary_spectrum[secondary_spectrum]
     muon_secondary_first_part_budget_pe[part_budget_pe]
@@ -1907,6 +1897,8 @@ flowchart LR
   muon_packets_support_sphere([muon_packets.support_sphere])
   optics_contract_contract_matches([optics_contract.contract_matches])
   optics_contract_track_first_optical_contract([optics_contract.track_first_optical_contract])
+  order1_unit_LightUnit([order1_unit.LightUnit])
+  order1_unit_OMGeometry([order1_unit.OMGeometry])
   packet_skip_bound_constants([packet_skip.bound_constants])
   packet_skip_packet_first_bounds([packet_skip.packet_first_bounds])
   packet_skip_seed_packets([packet_skip.seed_packets])
@@ -1923,8 +1915,12 @@ flowchart LR
   primary_polyline_fit_primary_polyline([primary_polyline.fit_primary_polyline])
   prompt_acceptance_polynomial([prompt.acceptance_polynomial])
   prompt_spectral_tables([prompt.spectral_tables])
+  prompt_thread_count([prompt.thread_count])
+  prompt_pencils_prompt_pool([prompt_pencils.prompt_pool])
   prompt_units_band_units([prompt_units.band_units])
   readout_inverse_bins([readout.inverse_bins])
+  receiver_prompt_grouped_order1([receiver_prompt.grouped_order1])
+  receiver_segment_segment_order1([receiver_segment.segment_order1])
   secondary_first_packet_part([secondary_first.packet_part])
   secondary_first_packet_record([secondary_first.packet_record])
   secondary_first_part_entry([secondary_first.part_entry])
@@ -2045,12 +2041,15 @@ flowchart LR
   muon_first_charge_beta_atlas_FirstChargeBetaAtlas_query_charge_many --> muon_first_charge_beta_atlas_yield_ratio
   muon_first_charge_beta_atlas_example_first_beta_atlas --> track_first_atlas_orientation_nodes
   muon_first_charge_beta_atlas_yield_ratio --> muon_first_charge_beta_atlas_s_from_beta
+  muon_first_charge_only__stationary_receivers --> order1_unit_OMGeometry
   muon_first_charge_only_first_scattering_charge_only --> muon_first_charge_only__check_node_result
   muon_first_charge_only_first_scattering_charge_only --> muon_first_charge_only__checked_settings
   muon_first_charge_only_first_scattering_charge_only --> muon_first_charge_only__stationary_metadata
   muon_first_charge_only_first_scattering_charge_only --> muon_first_charge_only__stationary_receivers
   muon_first_charge_only_first_scattering_charge_only --> muon_integral_elements_with_open_cone
   muon_first_charge_only_first_scattering_charge_only --> muon_integral_node_is_dark
+  muon_first_charge_only_first_scattering_charge_only --> order1_unit_LightUnit
+  muon_first_charge_only_first_scattering_charge_only --> receiver_segment_segment_order1
   muon_first_time_beta_FirstTimeBetaAtlas_query --> muon_first_time_beta_FirstTimeBetaAtlas_supports
   muon_first_time_beta_FirstTimeBetaAtlas_query --> muon_first_time_beta_radial_time_origin
   muon_first_time_beta_FirstTimeBetaAtlas_query_many --> muon_first_time_beta_FirstTimeBetaAtlas_supports_many
@@ -2117,10 +2116,11 @@ flowchart LR
   muon_line_light_LineOptics_of --> prompt_acceptance_polynomial
   muon_line_light_LineOptics_of --> prompt_spectral_tables
   muon_muon_integral_order1_integrals --> muon_muon_integral__cone_phase_index
-  muon_muon_integral_order1_integrals --> muon_muon_integral__kernel_optics
+  muon_muon_integral_order1_integrals --> muon_muon_integral__oms_of
   muon_muon_integral_order1_integrals --> muon_muon_integral__order1_config
   muon_muon_integral_order1_integrals --> muon_muon_integral_elements_with_open_cone
   muon_muon_integral_order1_integrals --> muon_muon_integral_node_is_dark
+  muon_muon_integral_order1_integrals --> order1_unit_LightUnit
   muon_muon_packets_axial_packets --> muon_muon_packets_axial_pieces
   muon_muon_packets_axial_pieces --> muon_muon_packets_muon_axis
   muon_muon_packets_example_muon_event --> sources_SpectralLightElements
@@ -2248,6 +2248,7 @@ flowchart LR
   muon_row_files_RowFiles_verify --> muon_row_files_file_stamp
   muon_row_files_npz_tables --> muon_row_files__mapped_table
   muon_row_files_shared_rows --> muon_row_files_row_limit_bytes
+  muon_secondary_first_SecondaryReceivers_geometry --> order1_unit_OMGeometry
   muon_secondary_first_empty_sums --> muon_secondary_first_band_rows_of
   muon_secondary_first_empty_sums --> muon_secondary_first_fused_row_of
   muon_secondary_first_evaluate_secondary_first --> muon_secondary_first_check_call
@@ -2263,7 +2264,8 @@ flowchart LR
   muon_secondary_first_example_secondary_case --> muon_secondary_first_secondary_receivers
   muon_secondary_first_example_secondary_case --> muon_secondary_first_secondary_spectrum
   muon_secondary_first_order1_of_part --> muon_secondary_first_arrays_as_lists
-  muon_secondary_first_order1_of_part --> muon_secondary_first_load_common_charge
+  muon_secondary_first_order1_of_part --> order1_unit_LightUnit
+  muon_secondary_first_order1_of_part --> receiver_prompt_grouped_order1
   muon_secondary_first_packet_part --> muon_packets_SourcePacket
   muon_secondary_first_packet_part --> muon_packets_support_sphere
   muon_secondary_first_packet_part --> muon_secondary_first_part_budget_pe
@@ -2491,6 +2493,8 @@ flowchart LR
   muon_universal_primary__tail_profiles --> muon_universal_primary__cone_line_profiles
   muon_universal_primary__tail_profiles --> muon_universal_primary__physical
   muon_universal_primary__tail_profiles --> muon_universal_primary_split_source
+  muon_universal_primary__tail_profiles --> prompt_pencils_prompt_pool
+  muon_universal_primary__tail_profiles --> prompt_thread_count
   muon_universal_primary__track_properties --> muon_universal_primary__physical
   muon_universal_primary__validate --> track_ge2_atlas_track_ge2_optics_match
   muon_universal_primary_first_coverage --> muon_universal_primary__first_cut

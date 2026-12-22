@@ -31,19 +31,19 @@ def main(argv=None):
     numba.set_num_threads(args.threads)
     unit_profiles=[]
     if args.profile_order1:
-        from lighthit import receiver_prompt
-        evaluate=receiver_prompt.grouped_order1
-        def profiled(*values,**options):
-            answer=evaluate(*values,**options);meta=answer.metadata
+        from lighthit import prompt_units
+        evaluate=prompt_units.grouped_order1
+        def profiled(kernel,unit,*values,**options):
+            answer=evaluate(kernel,unit,*values,**options);meta=answer.metadata
             fine=list(meta['order1_surface_numerics'].values())
-            unit_profiles.append(dict(source_elements=len(options['elements']),bands=len(options['tables']['mut']),
+            unit_profiles.append(dict(source_elements=len(unit.elements),bands=len(unit.tables['mut']),
                 timings=meta['timings'],groups=meta['order1_groups_total'],
                 fine_group_seconds=sum(v['group_seconds'] for v in fine),
                 fine_lookup_seconds=sum(v['lookup_seconds'] for v in fine),
                 fine_groups=sum(v['groups'] for v in fine),
                 source_pencils=max((v['source_pencils'] for v in fine),default=None)))
             return answer
-        receiver_prompt.grouped_order1=profiled
+        prompt_units.grouped_order1=profiled
     source_sha=hashlib.sha256(args.steps.read_bytes()).hexdigest();mc=json.loads(args.mc_record.read_text())
     if source_sha not in mc['inputs'].values():raise ValueError('source differs from the saved MC event')
     if not mc['metrics'].get('same_steps_in_all_runs',False):raise ValueError('MC runs must share the same charged event')

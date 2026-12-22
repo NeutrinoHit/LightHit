@@ -74,8 +74,8 @@ that node, `E_b = {e: beta_e n_b > 1}`, each with its cone frozen at `n_b`:
 
     q1 = sum_b q1_b(E_b),   h1 = sum_b h1_b(E_b),
 
-`h1` the time bins, every node through `prompt.order1` (segment or grouped
-algorithm, no screen). This is step 5 of `transport_prompt` for a spectral cone with the
+`h1` the time bins, every node through `segment_order1` or `grouped_order1`
+(no screen). This is step 5 of `transport_prompt` for a spectral cone with the
 segment algorithm, without its selection of OMs; the test
 `test_order1_of_a_straight_piece_equals_transport_prompt` checks both on the
 same elements.

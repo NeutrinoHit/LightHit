@@ -385,8 +385,7 @@ def screened_oms(screen: Order1Screen, distance_m: np.ndarray, *, ax: Axes | Non
 
     >>> from lighthit.prompt_units import Order1Screen
     >>> screen = Order1Screen(coarse_pe=np.array([1.0, 0.01]), base_pe=np.zeros(2), work=np.arange(2),
-    ...                       fine=np.array([0]), margin=3.0, tolerance_pe=0.0, threshold_pe=0.25,
-    ...                       omission=np.zeros((2, 2)), timings={})
+    ...                       fine=np.array([0]), margin=3.0, tolerance_pe=0.0, threshold_pe=0.25, timings={})
 
     >>> figure = screened_oms(screen, np.array([5.0, 40.0]))
     >>> [round(float(offset[1]), 6) for collection in figure.axes[0].collections

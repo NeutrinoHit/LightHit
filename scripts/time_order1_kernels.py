@@ -3,7 +3,7 @@
 * ``segment_pencils``: the point pencils of the 6 m segment of
   ``scripts/order1_accuracy.py`` (from z = -4 m along z, one photon per
   metre) for an OM 3 m off its axis, cone root inside the segment;
-* ``screen_batch``: the screening charges of the pencils of
+* ``full_spectrum_screen``: the screening charges of the pencils of
   ``notebooks/order1.ipynb`` at 32 OMs on a line 2.5 m from the source axis,
   with the screening cells of ``ReceiverPrompt.screen`` (one clock cell, angle
   cells of relative width 0.3) on the notebook tables;
@@ -23,8 +23,8 @@ from pathlib import Path
 import numpy as np
 
 from lighthit._prompt_numba import pencil_shape
-from lighthit._receiver_first_lookup import charge_groups
-from lighthit._receiver_screening import GAUSS_ETA, GAUSS_WEIGHTS, inverse_angle_rule, screen_batch
+from lighthit._receiver_prompt_numba import full_spectrum_screen
+from lighthit._receiver_screening import GAUSS_ETA, GAUSS_WEIGHTS, inverse_angle_rule
 from lighthit._receiver_segment_numba import segment_pencils
 from lighthit.medium import synthetic_medium
 from lighthit.prompt import PromptConfig
@@ -64,7 +64,7 @@ def main() -> None:
     looks = np.tile([0.0, 0.0, -1.0], (count, 1))
 
     def screen():
-        return screen_batch(positions, looks, np.zeros(count), np.arange(count), source, charge_groups, lookup)
+        return full_spectrum_screen(positions, looks, np.zeros(count), np.arange(count), source, lookup)
 
     print(f"segment: {len(segment().radii)} point pencils; screening: {len(pencils['w0'])} pencils, "
           f"{int(screen().groups.sum())} groups at {count} OMs")

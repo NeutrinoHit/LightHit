@@ -448,7 +448,7 @@ def response_metadata(kernel: TransportKernel, prepared: PromptSource, config: P
     >>> import lighthit as lh
     >>> from lighthit import prompt
     >>> from lighthit.examples.glass_tables import example_glass_kernel
-    >>> from lighthit.prompt_units import frozen_order1
+    >>> from lighthit.prompt_units import order1_of_cone
     >>> kernel = example_glass_kernel([[3.0, 0.0, 0.0]])
     >>> track = lh.CherenkovTrack.centered([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], 10.0)
     >>> settings = prompt.PromptConfig()
@@ -457,9 +457,9 @@ def response_metadata(kernel: TransportKernel, prepared: PromptSource, config: P
     >>> oms = prompt.PromptOMs.of(kernel)
     >>> prepared = prompt.prepare_source(kernel, track, settings, tables=tables, positions_m=oms.positions_m)
     >>> selection = prompt.select_oms(kernel, prepared, settings, tables=tables, oms=oms)
-    >>> order1_result = frozen_order1(kernel, prepared, settings, tables=tables, oms=oms, work=selection.work,
-    ...                               polynomial=prompt.acceptance_polynomial(acceptance["alpha"]),
-    ...                               order0_pe=np.zeros(1))
+    >>> order1_result = order1_of_cone(kernel, prepared, settings, tables=tables, oms=oms, work=selection.work,
+    ...                                polynomial=prompt.acceptance_polynomial(acceptance["alpha"]),
+    ...                                order0_pe=np.zeros(1), screened=False)
     >>> charge = np.column_stack([np.zeros(1), order1_result.charge_pe])
     >>> bins = np.stack([np.zeros_like(order1_result.bins_pe), order1_result.bins_pe], axis=2)
     >>> record = response_metadata(kernel, prepared, settings, tables=tables, acceptance=acceptance, oms=oms,
@@ -482,8 +482,7 @@ def response_metadata(kernel: TransportKernel, prepared: PromptSource, config: P
         "window_charge_pe": _charge_totals(bins.sum(axis=1)),
         **_run_record(time_origin=prepared.time_origin, config=config,
                       compiled_before=compiled_before, timings=timings),
-        **_order1_record(order1_result, om_count=len(oms.positions_m),
-                         tolerance_pe=config.batch_charge_tolerance_pe),
+        **_order1_record(order1_result, tolerance_pe=config.batch_charge_tolerance_pe),
     }
 
 
@@ -556,15 +555,10 @@ def _run_record(*, time_origin: str, config: PromptConfig, compiled_before: dict
     }
 
 
-def _order1_record(order1_result: Order1Charges, *, om_count: int, tolerance_pe: float) -> dict:
+def _order1_record(order1_result: Order1Charges, *, tolerance_pe: float) -> dict:
     record = dict(order1_result.metadata)
-    omission = record.pop("order1_batch_omission", np.zeros((om_count, 2)))
-    skipped_batches = omission[:, 0]
-    omitted_charge_pe = omission[:, 1]
     record["order1_batch_screen"] = {
         "tolerance_pe_per_om": tolerance_pe,
-        "skipped_batches_per_om": skipped_batches.astype(int).tolist(),
-        "omitted_charge_estimate_pe_per_om": omitted_charge_pe.tolist(),
         "scope": "no batch is skipped by the first-entry order 1; the tolerance widens the screen selection",
     }
     # Where the aggregate has no profile, use the description from the

@@ -208,7 +208,7 @@ $10^{-10}$. An OM whose cone root lies off the element gets no order 0
 route takes order 0 from chapter 6.
 
 For a spectral cone order 1 is the sum over units of frozen cones, one per band
-({py:func}`~lighthit.prompt_units.spectral_order1`).
+({py:func}`~lighthit.prompt_units.order1_of_cone`).
 
 Most OMs of an event see too little light for the threshold $T$. A coarse order
 1, $\tilde q_1$, from coarse pencils (`screen_cell_m` = 2 m,

@@ -70,6 +70,8 @@ from typing import TYPE_CHECKING, NamedTuple
 import numpy as np
 
 from .. import prompt
+from ..order1_unit import LightUnit, OMGeometry
+from ..receiver_segment import segment_order1
 from ..sources import SpectralLightElements
 from .muon_integral import elements_with_open_cone, node_is_dark
 
@@ -152,7 +154,7 @@ def first_scattering_charge_only(kernel: TransportKernel, elements: SpectralLigh
     # 1. Optical data shared by every element and receiver.
     tables = prompt.spectral_tables(kernel)
     receivers = _stationary_receivers(kernel)
-    n_oms = len(receivers["positions_m"])
+    n_oms = len(receivers)
     charge_pe = np.zeros(n_oms)
     node_metadata = []
     wall, cpu = perf_counter(), process_time()
@@ -164,11 +166,9 @@ def first_scattering_charge_only(kernel: TransportKernel, elements: SpectralLigh
         source = elements_with_open_cone(elements, n_phase)
         if source is None:
             continue
-        result = prompt.order1(
-            algorithm="segment", kernel=kernel, elements=source,
-            segments=prompt.Segments.of_elements(source),
-            tables={key: value[b:b + 1] for key, value in tables.items()}, config=settings,
-            compute_bins=False, **receivers)
+        unit = LightUnit(elements=source, segments=prompt.Segments.of_elements(source),
+                         tables={key: value[b:b + 1] for key, value in tables.items()}, config=settings)
+        result = segment_order1(kernel, unit, receivers, np.arange(n_oms), compute_bins=False)
         _check_node_result(result, n_oms)
 
         # 3. The segment solver already includes the spectral weights:
@@ -213,27 +213,12 @@ def _stationary_metadata(*, elements: SpectralLightElements, tables: dict, n_oms
         emission_clock_used=False, wavelengths=node_metadata)
 
 
-def _stationary_receivers(kernel: TransportKernel) -> dict[str, np.ndarray]:
-    """Receiver arguments of :func:`lighthit.prompt.order1`, with all OMs in the work list.
-
-    Returns
-    -------
-    dict
-        ``positions_m`` (J, 3) m; ``looks`` (J, 3), the unit vectors along
-        which an OM looks at arriving light, the negative of
-        ``detector.orientations`` (as in :class:`lighthit.prompt.PromptOMs`);
-        ``areas_m2`` (J,); ``polynomial``, the acceptance in monomials of
-        the cosine; ``work`` (J,) every OM; ``origins_ns`` zeros (J,),
-        ``edges_ns`` [0, 1] and ``order0_charge`` zeros (J,): the shared
-        interface needs them, ``compute_bins=False`` bypasses them in grid
-        selection and deposition.
-    """
+def _stationary_receivers(kernel: TransportKernel) -> OMGeometry:
+    """The OMs of ``kernel`` for a charge without bins: zero clock origins and one bin, which nothing reads."""
     detector = kernel.detector
-    n_oms = len(detector.positions_m)
     alpha = np.ascontiguousarray(kernel.acceptance()["alpha"], float)
-    return dict(positions_m=np.ascontiguousarray(detector.positions_m, float),
-                looks=np.ascontiguousarray(-detector.orientations, float),
-                areas_m2=np.asarray(detector.effective_area_m2, float),
-                polynomial=prompt.acceptance_polynomial(alpha),
-                origins_ns=np.zeros(n_oms), edges_ns=np.array([0., 1.]),
-                work=np.arange(n_oms, dtype=np.int64), order0_charge=np.zeros(n_oms))
+    return OMGeometry(positions_m=np.ascontiguousarray(detector.positions_m, float),
+                      looks=np.ascontiguousarray(-detector.orientations, float),
+                      areas_m2=np.asarray(detector.effective_area_m2, float),
+                      origins_ns=np.zeros(len(detector.positions_m)), edges_ns=np.array([0., 1.]),
+                      polynomial=prompt.acceptance_polynomial(alpha))

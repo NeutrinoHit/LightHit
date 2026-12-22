@@ -32,9 +32,7 @@ def test_fused_unit_takes_the_elements_above_threshold_everywhere_at_the_mean_in
 def test_screen_keeps_every_om_above_the_threshold(tmp_path, prompt_glass, cone_model):
     # without screen every OM gets the fine pass; with it an OM gets only the
     # coarse charge when q0 + qe + m max(q1~ + eps, 0) < T, and every OM whose
-    # fine charge reaches T keeps the fine pass and its charge. The frozen
-    # cone is screened inside grouped_order1, the spectral cone over its units
-    # (spectral_order1)
+    # fine charge reaches T keeps the fine pass and its charge
     shower = lh.SyntheticShower.gaussian(lh.SourcePose([12., 3., 0.], [0.3, 0.2, 0.93], 0.),
                                          charged_track_length_m=20., elements=48, seed=3)
     source = replace(shower.elements, cone_model=cone_model)
@@ -196,28 +194,59 @@ def test_without_fusion_every_band_is_its_own_unit_at_its_own_index():
     assert [unit.valid.tolist() for unit in units] == [[True, False], [True, True]]
 
 
-def test_order1_level_defaults_to_fine_at_the_computed_oms():
-    from lighthit.prompt_units import order1_level
-    assert order1_level({}, count=4, computed=np.array([1, 3])).tolist() == [0, 2, 0, 2]
-    metadata = {"order1_level": np.array([1, 0, 2], dtype=np.int8)}
-    assert order1_level(metadata, count=3, computed=np.array([0])).tolist() == [1, 0, 2]
-    assert "order1_level" not in metadata
-
-
-def test_screen_record_counts_the_coarse_only_oms_and_the_check_keeps_json_values():
-    from lighthit.prompt_units import add_check_to_record, screen_record
+def test_screen_record_counts_the_levels_and_the_check_keeps_json_values():
+    from lighthit.prompt_units import Order1Screen, screen_record
     from lighthit.receiver_prompt import ScreenCheck
-    record = screen_record(fine_count=2, work_count=5, margin=3.)
-    assert record == {"enabled": True, "fine_modules": 2, "coarse_only_modules": 3, "margin": 3.}
-    add_check_to_record(record, ScreenCheck(smallest_ratio=float("inf"), widened=None), np.array([2, 2, 1]))
-    assert record["coarse_over_fine_ratio_min"] is None and record["fine_modules"] == 2
+    screen = Order1Screen(coarse_pe=np.ones(6), base_pe=np.zeros(6), work=np.arange(5), fine=np.array([0, 1]),
+                          margin=3., tolerance_pe=0., threshold_pe=1., timings={})
+    level = np.array([2, 2, 1, 1, 1, 0])
+    assert screen_record(screen, None, level) == {"enabled": True, "fine_modules": 2, "coarse_only_modules": 3,
+                                                  "margin": 3.}
+    record = screen_record(screen, ScreenCheck(smallest_ratio=float("inf"), widened=np.array([3])), level)
+    assert record["coarse_over_fine_ratio_min"] is None and record["widened_modules"] == 1
+
+
+def test_a_widened_om_gets_the_fine_charge_of_a_run_without_screen(tmp_path, prompt_glass, monkeypatch):
+    # the first selection is cut to one OM and the check asks for the rest: the two passes together give the
+    # charge, bins and numerics of one pass over all OMs, for both cone models
+    from lighthit import prompt_units
+    select = prompt_units.screen_units
+
+    def one_om(*args, **options):
+        screen = select(*args, **options)
+        return replace(screen, fine=screen.fine[:1])
+
+    shower = lh.SyntheticShower.gaussian(lh.SourcePose([12., 3., 0.], [0.3, 0.2, 0.93], 0.),
+                                         charged_track_length_m=20., elements=48, seed=3)
+    settings = PromptConfig(element_method="grouped", screen_margin=1e6)
+    kernel = lh.TransportKernel(spectral_medium(), detector(count=6, seed=2), config(
+        tmp_path / "widened", first_entry_tables=prompt_glass, threshold_pe=1e-12))
+    for cone_model in ("frozen", "spectral"):
+        source = replace(shower.elements, cone_model=cone_model)
+        whole = kernel.transport_prompt(source, replace(settings, screen=False), selection_extra_charge=np.zeros(6))
+        with monkeypatch.context() as patch:
+            patch.setattr(prompt_units, "screen_units", one_om)
+            patch.setattr(prompt_units, "check_screen", widen_to_every_om)
+            widened = kernel.transport_prompt(source, settings, selection_extra_charge=np.zeros(6))
+        assert widened.metadata["order1_global_screen"]["widened_modules"] == 5
+        np.testing.assert_array_equal(widened.charge_orders_pe, whole.charge_orders_pe)
+        np.testing.assert_array_equal(widened.bins_orders_pe, whole.bins_orders_pe)
+        numerics = widened.metadata["order1_by_wavelength"][0] if cone_model == "spectral" else widened.metadata
+        assert sorted(numerics["order1_surface_numerics"]) == list("012345")
+
+
+def widen_to_every_om(*, fine, work, fine_pass, **_):
+    """A check of the screen that sends every OM left at the screen to the fine pass."""
+    from lighthit.receiver_prompt import ScreenCheck
+    rest = np.setdiff1d(work, fine)
+    fine_pass(rest)
+    return ScreenCheck(smallest_ratio=0.5, widened=rest)
 
 
 def test_band_time_budget_is_a_thousandth_of_the_full_spectrum_charge_per_band_and_area():
     from lighthit.receiver_prompt import band_time_budget
-    assert band_time_budget(-100., 32, 0.5) == pytest.approx(1e-3 * 100. / (32 * 0.5), rel=1e-15)
-    assert band_time_budget(100., 32, 0.) == 0.
-    assert band_time_budget(0., 32, 0.5) == 0.
+    budget = band_time_budget(np.array([-100., 100., 0.]), 32, np.array([0.5, 0., 0.5]))
+    np.testing.assert_allclose(budget, [1e-3 * 100. / (32 * 0.5), 0., 0.], rtol=1e-15)
 
 
 def test_covariance_tolerance_is_the_inverse_square_of_the_smoothing_factor():

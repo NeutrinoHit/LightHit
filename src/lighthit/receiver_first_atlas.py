@@ -164,6 +164,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field
 from functools import lru_cache
 from pathlib import Path
@@ -183,6 +184,7 @@ from ._receiver_screening import GAUSS_ETA, GAUSS_WEIGHTS, inverse_angle_rule
 from ._table_checkpoint import JoinedArrays, radial_blocks, run_blocks, source_fingerprint
 from .phase_functions import (HenyeyGreenstein, PhaseFunction, chosen_phase_function, phase_from_options, phase_record,
                               same_phase_function)
+from .prompt import thread_count
 from .receiver import SphereSurface
 from .receiver_time import quadratic_rule
 from .receiver_first_rows import (BRANCHES, MOMENTS, QuadratureRule, atlas_row, bilinear_rows, checked_radii,
@@ -1011,10 +1013,17 @@ class FirstEntryAtlas:
                 self._time_layout_cache = cache
             if cache.arrays is None:
                 return None
-            for branch in range(2):
-                for row in np.flatnonzero(needed[branch] & ~cache.ready[branch]):
-                    cache.arrays[branch][row] = np.moveaxis(sources[branch][row], 1, -1)
-                    cache.ready[branch, row] = True
+
+            def copy(place: tuple[int, int]) -> None:
+                """Copy one row; numpy releases the interpreter while it copies."""
+                branch, row = place
+                cache.arrays[branch][row] = np.moveaxis(sources[branch][row], 1, -1)
+                cache.ready[branch, row] = True
+
+            missing = [(int(branch), int(row)) for branch, row in np.argwhere(needed & ~cache.ready)]
+            if missing:
+                with ThreadPoolExecutor(min(len(missing), thread_count())) as pool:
+                    list(pool.map(copy, missing))
             return cache.views
 
     @staticmethod

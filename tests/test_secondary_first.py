@@ -46,12 +46,14 @@ def test_invalid_receivers_raise_before_indexing(tmp_path, indices):
         evaluate_secondary_first(kernel, source, packets, indices, np.zeros(len(indices)))
 
 
-def test_one_packet_equals_prompt_order1_of_its_steps(tmp_path, secondary_glass):
-    # q_1 of a packet = sum over the bands b of prompt.order1 of its steps above threshold at n_b,
+def test_one_packet_equals_grouped_order1_of_its_steps(tmp_path, secondary_glass):
+    # q_1 of a packet = sum over the bands b of grouped_order1 of its steps above threshold at n_b,
     # cone frozen at n_b, budget eps/B * C0(packet)/C0_b, one common charge for the packet
     from dataclasses import replace
     from lighthit import prompt
     from lighthit.muon.muon_packets import support_sphere
+    from lighthit.order1_unit import LightUnit, OMGeometry
+    from lighthit.receiver_prompt import grouped_order1
     kernel, source, packets = case(tmp_path, secondary_glass)
     ids, origins = np.array([1, 0, 2]), np.array([.7, -.3, 0.])
     settings = lh.PromptConfig(element_method='grouped', screen=False, batch_charge_tolerance_pe=1e-6)
@@ -63,7 +65,12 @@ def test_one_packet_equals_prompt_order1_of_its_steps(tmp_path, secondary_glass)
     positions = kernel.detector.positions_m[ids]
     common = source.beta*tables['phase_index'].max() > 1
     expected_q, expected_bins = np.zeros(3), np.zeros_like(bins)
-    kernel._first_entry_common_charge = np.zeros(3)
+    receivers = OMGeometry(
+        positions_m=positions, looks=-kernel.detector.orientations[ids],
+        areas_m2=kernel.detector.effective_area_m2[ids], origins_ns=origins,
+        edges_ns=np.asarray(kernel.config.relative_time_edges_ns, float),
+        polynomial=prompt.acceptance_polynomial(kernel.acceptance()['alpha']))
+    packet_charge = np.zeros(3)
     for b, phase in enumerate(tables['phase_index']):
         valid = common & (source.beta*phase > 1)
         steps = np.sort(shower.indices[valid[shower.indices]])
@@ -73,15 +80,11 @@ def test_one_packet_equals_prompt_order1_of_its_steps(tmp_path, secondary_glass)
                        reference_phase_index=float(phase))
         budget = 1e-6/len(tables['phase_index'])*float(part.coefficient0.sum()/source.coefficient0[valid].sum())
         work = np.flatnonzero(support_sphere(part).distance_m(positions) <= 400.)
-        result = prompt.order1(
-            algorithm='grouped', kernel=kernel, elements=part, segments=prompt.Segments.of_elements(part),
-            positions_m=positions, looks=-kernel.detector.orientations[ids],
-            areas_m2=kernel.detector.effective_area_m2[ids], origins_ns=origins, work=work,
-            tables={key: value[b:b + 1] for key, value in tables.items()},
-            polynomial=prompt.acceptance_polynomial(kernel.acceptance()['alpha']),
-            edges_ns=np.asarray(kernel.config.relative_time_edges_ns, float),
-            config=replace(settings, batch_charge_tolerance_pe=budget), order0_charge=np.zeros(3),
-            reuse_geometry=True)
+        unit = LightUnit(elements=part, segments=prompt.Segments.of_elements(part),
+                         tables={key: value[b:b + 1] for key, value in tables.items()},
+                         config=replace(settings, batch_charge_tolerance_pe=budget))
+        result = grouped_order1(kernel, unit, receivers, work, full_spectrum_charge_pe=packet_charge,
+                                reuse_geometry=True)
         expected_q += result.charge
         expected_bins += result.bins
     assert np.any(q > 0)
@@ -231,5 +234,4 @@ def test_part_order1_is_step_three_then_step_four():
     part_order1(whole.kernel, part, sums=whole.sums, **options)
     assert np.array_equal(split.sums.charge_pe, whole.sums.charge_pe)
     assert np.array_equal(split.sums.bins_pe, whole.sums.bins_pe)
-    assert np.array_equal(split.sums.omission_pe, whole.sums.omission_pe)
     assert split.sums.charge_pe[0] > 0

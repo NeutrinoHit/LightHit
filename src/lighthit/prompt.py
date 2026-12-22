@@ -193,17 +193,12 @@ Method
    (m\ :sup:`-2` nm\ :sup:`-1`), times :math:`w_b\eta_b` and the area; zero
    when the root lies off the element. With ``"external"`` order 0 stays 0
    and the caller adds its own (the shower route: :mod:`lighthit.direct_ring`).
-5. **Order 1** (:func:`order1`). A cone frozen at the reference index is
-   one call with all wavelength nodes
-   (:func:`lighthit.prompt_units.frozen_order1`); with the grouped
-   algorithm, ``screen`` and a nonzero threshold
-   :func:`lighthit.receiver_prompt.grouped_order1` screens the OMs inside
-   that call. A spectral cone opens at every :math:`n_b`, so its elements
-   are split into units of one frozen cone each
-   (:func:`lighthit.prompt_units.spectral_units`), and steps 5a-d run over
-   all units together (:func:`lighthit.prompt_units.spectral_order1`): with
-   ``selection_extra_charge``, the grouped algorithm, ``screen`` and a
-   nonzero threshold,
+5. **Order 1** (:func:`lighthit.prompt_units.order1_of_cone`). A spectral
+   cone opens at every :math:`n_b`, so its elements are split into units of
+   one frozen cone each; a cone frozen at the reference index is one unit
+   with all wavelength nodes (:func:`lighthit.prompt_units.cone_units`).
+   Steps 5a-d run over all units together. Without a screen
+   (:func:`screen_applies`) every OM gets the fine pass:
 
    a. **screen**: the coarse charge :math:`\tilde q_1` of every unit at
       every computed OM (:data:`lighthit.receiver_prompt.SCREEN_THETA_RATIO`
@@ -224,8 +219,7 @@ Method
 6. **Near the threshold**: with ``batch_charge_tolerance_pe`` :math:`> 0`
    and an OM within it of the threshold, the call is repeated with the
    tolerance 0. The order-1 passes skip no batch any more
-   (``order1_batch_omission`` is 0); the tolerance only widens the
-   selection of step 5b.
+   whole; the tolerance only widens the selection of step 5b.
 7. **Active OMs and order 0 bins** (:func:`lighthit.prompt_order0.order0_bins`):
    ``active`` where :math:`q_0 + q_1 + q_e \ge T` (every computed OM for
    :math:`T = 0`); with ``selection_extra_charge`` given, an active OM left
@@ -241,16 +235,12 @@ pencils do not depend on the ranges (``tests/test_prompt_pencils.py``).
 :mod:`lighthit.receiver_prompt` computes the OMs on the same number of
 threads, each OM alone.
 
-The time budget of a band in the grouped algorithm depends on the last
-full-spectrum charge :math:`Q` of the OM stored on the kernel
-(``kernel._first_entry_common_charge``,
-:data:`lighthit.receiver_prompt.COMMON_CHARGE_BUDGET`). :func:`transport_prompt`
-sets it to 0 when it starts (:func:`reset_band_budget`), so its bins depend only on the units computed
-before in the same call (the fused unit comes first).
-:mod:`lighthit.muon.secondary_first` keeps one :math:`Q` per packet;
-:func:`lighthit.muon.muon_integral.order1_integrals` with the grouped
-algorithm keeps :math:`Q` of the earlier calls on the kernel, so its bins
-can depend on what the kernel computed before.
+The time budget of a band in the grouped algorithm depends on :math:`Q`,
+the charge of the fused unit of the same source at the OM
+(:data:`lighthit.receiver_prompt.COMMON_CHARGE_BUDGET`); the fused unit comes
+first. Every call starts with :math:`Q = 0`, so its bins do not depend on
+earlier calls. :mod:`lighthit.muon.secondary_first` keeps one :math:`Q` per
+packet.
 """
 from __future__ import annotations
 
@@ -265,15 +255,15 @@ import numpy as np
 from numpy.polynomial import legendre
 
 from .constants import C_VACUUM_M_PER_NS, FRANK_TAMM_PREFACTOR_NM_PER_M
+from .order1_unit import OMGeometry
 from .sources import CherenkovTrack, SpectralLightElements
 
 if TYPE_CHECKING:
     from .medium import Medium
     from .prompt_response import PromptTransportResponse
-    from .receiver_segment import Order1Result
     from .transport import TransportKernel
 
-__all__ = ["PromptConfig", "transport_prompt", "order1", "spectral_tables", "acceptance_polynomial",
+__all__ = ["PromptConfig", "transport_prompt", "spectral_tables", "acceptance_polynomial",
            "thread_count", "Segments", "PromptSource", "prepare_source", "PromptOMs", "OMSelection",
            "select_oms", "ThresholdCut", "ClockOrigins", "elements_above_threshold",
            "choose_algorithm", "clock_origins", "near_threshold", "active_oms"]
@@ -1170,6 +1160,18 @@ class PromptOMs:
                    edges_ns=np.asarray(kernel.config.relative_time_edges_ns, float),
                    threshold_pe=float(kernel.config.threshold_pe), extra_pe=extra_pe)
 
+    def geometry(self, origins_ns: np.ndarray, polynomial: np.ndarray) -> OMGeometry:
+        """What order 1 reads of the OMs: their places, areas and bins, with the clocks and the acceptance.
+
+        Example
+        -------
+        >>> from lighthit.direct_ring import example_kernel
+        >>> len(PromptOMs.of(example_kernel([[3.0, 0.0, 0.0]])).geometry(np.zeros(1), np.ones(1)))
+        1
+        """
+        return OMGeometry(positions_m=self.positions_m, looks=self.looks, areas_m2=self.areas_m2,
+                          origins_ns=origins_ns, edges_ns=self.edges_ns, polynomial=polynomial)
+
 
 @dataclass(frozen=True)
 class OMSelection:
@@ -1362,155 +1364,9 @@ def select_oms(kernel: TransportKernel, prepared: PromptSource, config: PromptCo
 # 5. Order 1
 # ---------------------------------------------------------------------------
 
-def order1(*, algorithm: str, kernel: TransportKernel, elements: SpectralLightElements, segments: Segments,
-           positions_m: np.ndarray, looks: np.ndarray, areas_m2: np.ndarray, origins_ns: np.ndarray,
-           work: np.ndarray, tables: dict, polynomial: np.ndarray, edges_ns: np.ndarray, config: PromptConfig,
-           order0_charge: np.ndarray, coarse_only: bool = False,
-           selection_extra_charge: np.ndarray | None = None, compute_bins: bool = True,
-           reuse_geometry: bool = False) -> Order1Result:
-    """Order 1 of elements at the OMs ``work``, counted at the first entry into the glass (step 5).
-
-    ``"grouped"``: the pencils of the elements, grouped per OM and read from
-    the glass tables, with the screen of the OMs
-    (:func:`lighthit.receiver_prompt.grouped_order1`). ``"segment"``: the
-    point pencils of every segment and the glass geometry
-    (:func:`lighthit.receiver_segment.segment_order1`).
-
-    Parameters
-    ----------
-    algorithm : str
-        ``"grouped"`` or ``"segment"``.
-    kernel : lighthit.transport.TransportKernel
-        Kernel with a glass bundle.
-    elements : lighthit.sources.SpectralLightElements
-        The elements, with the cone they emit on.
-    segments : Segments
-        Their segments.
-    positions_m : (N, 3) array
-        OM centres, m.
-    looks : (N, 3) array
-        Unit looks of the OMs.
-    areas_m2 : (N,) array
-        Collection areas, m\\ :sup:`2`.
-    origins_ns : (N,) array
-        Clock origins, ns.
-    work : (W,) int array
-        OMs to compute.
-    tables : dict
-        :func:`spectral_tables`, or some of its nodes.
-    polynomial : (K,) array
-        :func:`acceptance_polynomial`.
-    edges_ns : (E,) array
-        Bin edges from the origins, ns.
-    config : PromptConfig
-    order0_charge : (N,) array
-        :math:`q_0`, pe, for the screen.
-    coarse_only : bool
-        Only the screen (grouped).
-    selection_extra_charge : (N,) array, optional
-        :math:`q_e`, pe, for the screen (grouped).
-    compute_bins : bool
-        Also the time bins (segment).
-    reuse_geometry : bool
-        Share the geometry of pencils at the same point (grouped).
-
-    Returns
-    -------
-    lighthit.receiver_segment.Order1Result
-        Charge (N,) and bins (N, E - 1) in pe, metadata.
-
-    Notes
-    -----
-    ``tests/test_prompt.py`` compares both algorithms with the ring of a
-    point element of :mod:`lighthit.prompt_reference`.
-
-    Example
-    -------
-    A track of 10 m, 3 m from the OM, with both algorithms; on the coarse
-    tables of the example they differ by 3 %:
-
-    >>> import lighthit as lh
-    >>> from lighthit.examples.glass_tables import example_glass_kernel
-    >>> kernel = example_glass_kernel([[3.0, 0.0, 0.0]])
-    >>> tables = spectral_tables(kernel)
-    >>> oms = PromptOMs.of(kernel)
-    >>> track = lh.CherenkovTrack.centered([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], 10.0)
-    >>> prepared = prepare_source(kernel, track, PromptConfig(), tables=tables, positions_m=oms.positions_m)
-    >>> charge = {}
-    >>> for algorithm in ("segment", "grouped"):
-    ...     result = order1(algorithm=algorithm, kernel=kernel, elements=prepared.elements,
-    ...                     segments=Segments.of_elements(prepared.elements), positions_m=oms.positions_m,
-    ...                     looks=oms.looks, areas_m2=oms.areas_m2, origins_ns=prepared.origins_ns,
-    ...                     work=np.array([0]), tables=tables,
-    ...                     polynomial=acceptance_polynomial(kernel.acceptance()["alpha"]), edges_ns=oms.edges_ns,
-    ...                     config=PromptConfig(screen=False), order0_charge=np.zeros(1))
-    ...     charge[algorithm] = float(result.charge[0])
-    >>> round(charge["segment"], 3), round(charge["grouped"], 3)
-    (8.0, 7.769)
-    """
-    if algorithm == "segment":
-        from .receiver_segment import segment_order1
-        if coarse_only:
-            raise ValueError("coarse_only (the screen) exists only for the grouped algorithm")
-        return segment_order1(kernel=kernel, segments=segments, positions=positions_m, looks=looks,
-                              areas=areas_m2, origins=origins_ns, work=work, tables=tables, polynomial=polynomial,
-                              edges=edges_ns, config=config, compute_bins=compute_bins)
-    if algorithm != "grouped":
-        raise ValueError(f'algorithm must be "grouped" or "segment", got {algorithm!r}')
-    from .receiver_prompt import grouped_order1
-    return grouped_order1(kernel=kernel, elements=elements, segments=segments, positions=positions_m,
-                          looks=looks, areas=areas_m2, origins=origins_ns, work=work, tables=tables,
-                          polynomial=polynomial, edges=edges_ns, config=config, order0_charge=order0_charge,
-                          coarse_only=coarse_only, selection_extra_charge=selection_extra_charge,
-                          reuse_geometry=reuse_geometry)
-
 # ---------------------------------------------------------------------------
 # The method
 # ---------------------------------------------------------------------------
-
-@dataclass
-class OrdersOneAndZero:
-    """Steps 1-5 of one call of :func:`transport_prompt`.
-
-    Attributes
-    ----------
-    began : float
-        ``perf_counter()`` at the start of the call, s.
-    timings : dict
-        Seconds of every step done so far.
-    compiled_before : dict of bool
-        :func:`jit_state` at the start of the call.
-    tables : dict
-        :func:`spectral_tables`.
-    acceptance : dict
-        ``kernel.acceptance()``.
-    alpha : (L + 1,) array
-        :math:`\\alpha_\\ell` of the acceptance.
-    polynomial : (K,) array
-        :func:`acceptance_polynomial`.
-    oms : PromptOMs
-    prepared : PromptSource
-    selection : OMSelection
-    charge : (N, 2) array
-        :math:`q_0` and :math:`q_1`, pe (steps 4 and 5).
-    order1_result : lighthit.receiver_segment.Order1Result
-    order1_started : float
-        ``perf_counter()`` at the start of step 5, s.
-    """
-    began: float
-    timings: dict
-    compiled_before: dict
-    tables: dict
-    acceptance: dict
-    alpha: np.ndarray
-    polynomial: np.ndarray
-    oms: PromptOMs
-    prepared: PromptSource
-    selection: OMSelection
-    charge: np.ndarray
-    order1_result: Order1Result
-    order1_started: float
-
 
 @contextmanager
 def timed(timings: dict, name: str) -> Iterator[None]:
@@ -1541,67 +1397,26 @@ def require_numba() -> None:
                           "install lighthit[accelerate]")
 
 
-def reset_band_budget(kernel: TransportKernel) -> None:
-    r"""Set the last full-spectrum charge :math:`Q` of every OM stored on the kernel to 0.
+def screen_applies(prepared: PromptSource, config: PromptConfig, *, threshold_pe: float,
+                   extra_charge_given: bool) -> bool:
+    """Whether a cheap screen picks the OMs of the fine pass of order 1 (step 5).
 
-    The time budget of a band of the grouped algorithm depends on :math:`Q`
-    (module docstring, last paragraph); after the reset the bins of a call do
-    not depend on earlier calls.
+    It needs a threshold and the coarse pencils of the grouped algorithm. A
+    spectral cone is screened only for a caller that gives the light of the
+    other orders (``selection_extra_charge``).
+
+    Example
+    -------
+    >>> from types import SimpleNamespace
+    >>> spectral = SimpleNamespace(algorithm="grouped", spectral_cone=True)
+    >>> screen_applies(spectral, PromptConfig(), threshold_pe=0.25, extra_charge_given=True)
+    True
+    >>> screen_applies(spectral, PromptConfig(), threshold_pe=0.25, extra_charge_given=False)
+    False
     """
-    kernel._first_entry_common_charge = np.zeros(len(kernel.detector))
-
-
-def orders_zero_and_one(kernel: TransportKernel, source: object, config: PromptConfig, *,
-                        selection_extra_charge: np.ndarray | None,
-                        time_origin_ns: np.ndarray | None) -> OrdersOneAndZero:
-    """Steps 1-5 of the module docstring: optics, source, OMs, order 0 and order 1."""
-    from .prompt_order0 import order0_charge
-    from .prompt_units import add_timings, frozen_order1, spectral_order1
-    reset_band_budget(kernel)
-    began = perf_counter()
-    timings = {}
-    compiled_before = jit_state()
-
-    # 1. optics
-    with timed(timings, "tables_seconds"):
-        tables = spectral_tables(kernel)
-        acceptance = kernel.acceptance()
-        alpha = np.ascontiguousarray(acceptance["alpha"], float)
-        polynomial = acceptance_polynomial(alpha)
-        oms = PromptOMs.of(kernel, selection_extra_charge)
-
-    # 2. source
-    with timed(timings, "source_seconds"):
-        prepared = prepare_source(kernel, source, config, tables=tables, positions_m=oms.positions_m,
-                                  time_origin_ns=time_origin_ns)
-
-    # 3. OMs
-    with timed(timings, "selection_seconds"):
-        selection = select_oms(kernel, prepared, config, tables=tables, oms=oms)
-        work = selection.work
-
-    # 4. order 0
-    charge = np.zeros((len(oms.positions_m), 2))
-    with timed(timings, "order0_charge_seconds"):
-        charge[:, 0] = order0_charge(kernel, prepared, config, tables=tables, oms=oms, work=work, alpha=alpha)
-
-    # 5. order 1
-    order1_started = perf_counter()
-    if prepared.spectral_cone:
-        screened = (selection_extra_charge is not None and prepared.algorithm == "grouped"
-                    and config.screen and oms.threshold_pe > 0)
-        order1_result = spectral_order1(kernel, prepared, config, tables=tables, oms=oms, work=work,
-                                        polynomial=polynomial, order0_pe=charge[:, 0], screened=screened)
-        add_timings(timings, order1_result.timings)
-    else:
-        order1_result = frozen_order1(kernel, prepared, config, tables=tables, oms=oms, work=work,
-                                      polynomial=polynomial, order0_pe=charge[:, 0])
-        timings.update(order1_result.timings)
-    charge[:, 1] = order1_result.charge_pe
-    return OrdersOneAndZero(began=began, timings=timings, compiled_before=compiled_before, tables=tables,
-                            acceptance=acceptance, alpha=alpha, polynomial=polynomial, oms=oms,
-                            prepared=prepared, selection=selection, charge=charge,
-                            order1_result=order1_result, order1_started=order1_started)
+    if prepared.algorithm != "grouped" or not config.screen or threshold_pe == 0:
+        return False
+    return extra_charge_given or not prepared.spectral_cone
 
 
 def near_threshold(charge: np.ndarray, oms: PromptOMs, config: PromptConfig) -> bool:
@@ -1671,41 +1486,6 @@ def active_oms(selection: OMSelection, charge: np.ndarray, oms: PromptOMs) -> np
     return selection.computed & (charge.sum(axis=1) + oms.extra_pe >= oms.threshold_pe)
 
 
-def prompt_response(kernel: TransportKernel, stage: OrdersOneAndZero, config: PromptConfig, *,
-                    compute_bins_for_all: bool, extra_charge_given: bool) -> PromptTransportResponse:
-    """Steps 7 and 8 of the module docstring: the active OMs, the bins and the response."""
-    from .prompt_order0 import order0_bins
-    from .prompt_response import PromptTransportResponse, response_metadata
-    from .receiver_segment import FULL_LEVEL
-    oms, selection, charge = stage.oms, stage.selection, stage.charge
-    order1_result, timings = stage.order1_result, stage.timings
-    timings["order1_seconds"] = perf_counter() - stage.order1_started
-
-    # 7. active OMs and the bins
-    active = active_oms(selection, charge, oms)
-    if extra_charge_given and np.any(active & (order1_result.level < FULL_LEVEL)):
-        raise ValueError("prompt screen omitted an OM selected by the combined charge")
-    binned = selection.work if compute_bins_for_all else np.flatnonzero(active)
-    bins = np.zeros((len(oms.positions_m), len(oms.edges_ns) - 1, 2))
-    with timed(timings, "order0_bins_seconds"):
-        bins[:, :, 0] = order0_bins(kernel, stage.prepared, config, tables=stage.tables, oms=oms,
-                                    indices=binned, alpha=stage.alpha)
-    bins[binned, :, 1] = order1_result.bins_pe[binned]
-    timings["elapsed_seconds"] = perf_counter() - stage.began
-
-    # 8. response
-    metadata = response_metadata(kernel, stage.prepared, config, tables=stage.tables,
-                                 acceptance=stage.acceptance, oms=oms, selection=selection,
-                                 charge=charge, bins=bins, active=active, order1_result=order1_result,
-                                 compute_bins_for_all=compute_bins_for_all,
-                                 extra_charge_given=extra_charge_given,
-                                 compiled_before=stage.compiled_before, timings=timings)
-    return PromptTransportResponse(detector=kernel.detector, relative_time_edges_ns=oms.edges_ns.copy(),
-                                   time_origin_ns=stage.prepared.origins_ns, charge_orders_pe=charge,
-                                   bins_orders_pe=bins, active=active, computed=selection.computed.copy(),
-                                   method="prompt", metadata=metadata)
-
-
 def transport_prompt(kernel: TransportKernel, source: object, config: PromptConfig | None = None, *,
                      compute_bins_for_all: bool = False, selection_extra_charge: np.ndarray | None = None,
                      time_origin_ns: np.ndarray | None = None) -> PromptTransportResponse:
@@ -1753,24 +1533,81 @@ def transport_prompt(kernel: TransportKernel, source: object, config: PromptConf
     (array([[58.802,  8.013],
            [ 0.   ,  0.   ]]), array([ True, False]), 'segment')
     """
+    from .prompt_order0 import order0_bins, order0_charge
+    from .prompt_response import PromptTransportResponse, response_metadata
+    from .prompt_units import add_timings, order1_of_cone
+    from .receiver_segment import FULL_LEVEL
     require_numba()
     config = config or PromptConfig()
     if compute_bins_for_all and config.screen:
         config = replace(config, screen=False)
-    stage = orders_zero_and_one(kernel, source, config, selection_extra_charge=selection_extra_charge,
-                                time_origin_ns=time_origin_ns)
+    extra_charge_given = selection_extra_charge is not None
+    began = perf_counter()
+    timings = {}
+    compiled_before = jit_state()
+
+    # 1. optics and OMs of the kernel
+    with timed(timings, "tables_seconds"):
+        tables = spectral_tables(kernel)
+        acceptance = kernel.acceptance()
+        alpha = np.ascontiguousarray(acceptance["alpha"], float)
+        oms = PromptOMs.of(kernel, selection_extra_charge)
+
+    # 2. source
+    with timed(timings, "source_seconds"):
+        prepared = prepare_source(kernel, source, config, tables=tables, positions_m=oms.positions_m,
+                                  time_origin_ns=time_origin_ns)
+
+    # 3. the OMs to compute
+    with timed(timings, "selection_seconds"):
+        selection = select_oms(kernel, prepared, config, tables=tables, oms=oms)
+
+    # 4. order 0
+    charge = np.zeros((len(oms.positions_m), 2))
+    with timed(timings, "order0_charge_seconds"):
+        charge[:, 0] = order0_charge(kernel, prepared, config, tables=tables, oms=oms, work=selection.work, alpha=alpha)
+
+    # 5. order 1
+    with timed(timings, "order1_seconds"):
+        once_scattered = order1_of_cone(
+            kernel, prepared, config, tables=tables, oms=oms, work=selection.work,
+            polynomial=acceptance_polynomial(alpha), order0_pe=charge[:, 0],
+            screened=screen_applies(prepared, config, threshold_pe=oms.threshold_pe,
+                                    extra_charge_given=extra_charge_given))
+        charge[:, 1] = once_scattered.charge_pe
+    add_timings(timings, once_scattered.timings)
 
     # 6. an OM within the batch tolerance of the threshold: repeat without it
-    if near_threshold(stage.charge, stage.oms, config):
+    if near_threshold(charge, oms, config):
         result = transport_prompt(kernel, source, replace(config, batch_charge_tolerance_pe=0.),
                                   compute_bins_for_all=compute_bins_for_all,
                                   selection_extra_charge=selection_extra_charge, time_origin_ns=time_origin_ns)
         result.metadata["order1_batch_screen_fallback"] = "near-threshold OM"
         result.metadata["order1_batch_screen_requested_tolerance_pe"] = config.batch_charge_tolerance_pe
-        result.metadata["timings"]["elapsed_seconds"] = perf_counter() - stage.began
+        result.metadata["timings"]["elapsed_seconds"] = perf_counter() - began
         return result
-    return prompt_response(kernel, stage, config, compute_bins_for_all=compute_bins_for_all,
-                           extra_charge_given=selection_extra_charge is not None)
+
+    # 7. active OMs and their bins
+    active = active_oms(selection, charge, oms)
+    if extra_charge_given and np.any(active & (once_scattered.level < FULL_LEVEL)):
+        raise ValueError("prompt screen omitted an OM selected by the combined charge")
+    binned = selection.work if compute_bins_for_all else np.flatnonzero(active)
+    bins = np.zeros((len(oms.positions_m), len(oms.edges_ns) - 1, 2))
+    with timed(timings, "order0_bins_seconds"):
+        bins[:, :, 0] = order0_bins(kernel, prepared, config, tables=tables, oms=oms, indices=binned, alpha=alpha)
+    bins[binned, :, 1] = once_scattered.bins_pe[binned]
+    timings["elapsed_seconds"] = perf_counter() - began
+
+    # 8. response
+    metadata = response_metadata(kernel, prepared, config, tables=tables, acceptance=acceptance, oms=oms,
+                                 selection=selection, charge=charge, bins=bins, active=active,
+                                 order1_result=once_scattered, compute_bins_for_all=compute_bins_for_all,
+                                 extra_charge_given=extra_charge_given, compiled_before=compiled_before,
+                                 timings=timings)
+    return PromptTransportResponse(detector=kernel.detector, relative_time_edges_ns=oms.edges_ns.copy(),
+                                   time_origin_ns=prepared.origins_ns, charge_orders_pe=charge, bins_orders_pe=bins,
+                                   active=active, computed=selection.computed.copy(), method="prompt",
+                                   metadata=metadata)
 
 
 def jit_state() -> dict:

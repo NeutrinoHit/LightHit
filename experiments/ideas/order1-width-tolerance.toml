@@ -20,7 +20,7 @@ notes = [
 
 [code]
 modules = ["lighthit.receiver_prompt", "lighthit._receiver_first_groups"]
-functions = ["grouped_order1", "prepare"]
+functions = ["grouped_order1", "add_lookup_geometry"]
 options = ["PromptConfig(fine_covariance_tolerance=1e-3)"]
 scripts = ["scripts/route_speed/order1_settings.py"]
 tests = ["tests/test_route_speedups.py"]

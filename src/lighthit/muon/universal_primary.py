@@ -134,6 +134,7 @@ from __future__ import annotations
 from contextlib import contextmanager
 from copy import copy
 from dataclasses import dataclass, field
+from itertools import repeat
 from pathlib import Path
 from time import perf_counter, process_time
 from typing import Callable, Iterator, Sequence
@@ -145,7 +146,8 @@ from .._portable import RTOL
 from ..basis_response import earliest_element_arrival
 from ..constants import C_VACUUM_M_PER_NS
 from ..direct_ring import direct_ring, require_ring
-from ..prompt import PromptConfig
+from ..prompt import PromptConfig, thread_count
+from ..prompt_pencils import prompt_pool
 from ..readout import inverse_bins
 from ..sources import SpectralLightElements
 from ..transport import TransportKernel
@@ -1350,16 +1352,23 @@ def _tail_profiles(paths, atlas, light, *, direct_order1, order1, compute, cone_
     cone_line = cone_line and order1.deferred and direct_order1.waveforms_validated
     line_optics = LineOptics.of(direct_order1.reduced) if cone_line else None
     tracks = {}
-    for segment in paths.remainder:
+    segments = [segment for segment in paths.remainder if compute[segment.om]]
+
+    def anchored(segment) -> first_time_beta.TimePart:
+        """What the time anchors answer of one tail."""
+        om = segment.om
+        return first_time_beta.supported_time_part(
+            direct_order1.full, segment.source, position=detector.positions_m[om], normal=detector.orientations[om],
+            origin=float(light.origins_ns[om]), edges=light.edges_ns, atlas=atlas.time)
+
+    # every tail reads the anchors alone, in a compiled loop that releases the interpreter
+    parts = prompt_pool(thread_count()).map(anchored, segments) if atlas.time is not None else repeat(None)
+    for segment, answer in zip(segments, parts):
         om, part = segment.om, segment.source
-        if not compute[om]:
-            continue
         charge, bins = 0., np.zeros(len(light.edges_ns) - 1)
         cached = 0
-        if atlas.time is not None:
-            charge, bins, leftover, cached = first_time_beta.supported_time_part(
-                direct_order1.full, part, position=detector.positions_m[om], normal=detector.orientations[om],
-                origin=float(light.origins_ns[om]), edges=light.edges_ns, atlas=atlas.time)
+        if answer is not None:
+            charge, bins, leftover, cached = answer
             cached_count += cached
             part = split_source(part, PieceIntervals.from_columns(leftover)) if len(leftover[0]) else None
         if part is not None and cone_line:

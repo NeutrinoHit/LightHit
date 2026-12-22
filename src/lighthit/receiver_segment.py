@@ -104,6 +104,7 @@ import numpy as np
 
 from ._receiver_geometry_lookup import LookCharges, sum_linear_pencils
 from ._receiver_segment_numba import SegmentPencils, segment_pencils
+from .order1_unit import LightUnit, OMGeometry
 from .phase_functions import same_phase_function
 from .receiver_first_rows import QuadratureRule
 from .receiver_geometry import ReceiverGeometry
@@ -146,10 +147,9 @@ class Order1Result(NamedTuple):
     bins : (N, E - 1) array
         Charge per OM and time bin.
     metadata : dict
-        Timings, levels and counts, written into the numerics of the route.
-        The shared record reports zero ``order1_segments_too_close`` and
-        ``order1_batch_omission`` for the segment route, which evaluates
-        the near segments and applies no batch omission.
+        Timings and counts, written into the numerics of the route. The
+        segment algorithm reports zero ``order1_segments_too_close``: it
+        computes the near segments too.
     """
     charge: np.ndarray
     bins: np.ndarray
@@ -269,39 +269,21 @@ def geometry_for(kernel: TransportKernel) -> ReceiverGeometry:
     return geometry
 
 
-def segment_order1(kernel: TransportKernel, segments: Segments, positions: np.ndarray, looks: np.ndarray,
-                   areas: np.ndarray, origins: np.ndarray, work: np.ndarray, tables: dict, polynomial: np.ndarray,
-                   edges: np.ndarray,
-                   config: PromptConfig, *, compute_bins: bool = True) -> Order1Result:
-    r"""Order 1 of the segments at the OMs ``work``, for the bands of ``tables`` (steps 1-4).
+def segment_order1(kernel: TransportKernel, unit: LightUnit, oms: OMGeometry, targets: np.ndarray, *,
+                   compute_bins: bool = True) -> Order1Result:
+    r"""Order 1 of the segments of a unit at the OMs ``targets`` (steps 1-4).
 
     Parameters
     ----------
     kernel : lighthit.transport.TransportKernel
         Kernel with the glass bundle.
-    segments : lighthit.prompt.Segments
-        Straight segments with their cone, clock and field densities.
-    positions, looks : (N, 3) arrays
-        OM centres (m) and unit looks.
-    areas : (N,) array
-        Collection areas, m\ :sup:`2`.
-    origins : (N,) array
-        Clock origins of the OMs, ns.
-    work : (W,) int array
+    unit : lighthit.order1_unit.LightUnit
+        Straight segments with their cone, clock and field densities, the
+        wavelength nodes and the settings of the quadrature.
+    oms : lighthit.order1_unit.OMGeometry
+        The OMs, their clocks and bins.
+    targets : (T,) int array
         OMs to compute.
-    tables : dict
-        One value per band in each of ``mut`` (extinction, 1/m), ``mus``
-        (scattering, 1/m), ``speed`` (group speed, m/ns), and ``s0w``,
-        ``s2w`` (two spectral weights, 1/nm). See
-        :func:`lighthit.receiver_first_rows.optical_tables`.
-    polynomial : (<=4,) array
-        Coefficients of the cubic acceptance in ascending powers of the
-        cosine of the arriving photon direction to the look. Missing
-        high-order coefficients are padded with zeros.
-    edges : (E,) array
-        Time edges, ns.
-    config : lighthit.prompt.PromptConfig
-        Quadrature settings.
     compute_bins : bool
         Also the time bins.
 
@@ -317,6 +299,7 @@ def segment_order1(kernel: TransportKernel, segments: Segments, positions: np.nd
     bins. Setting :math:`\mu_s=0` gives zero in both.
 
     >>> from lighthit.examples.glass_tables import example_glass_kernel
+    >>> from dataclasses import replace
     >>> from lighthit.prompt import PromptConfig, Segments
     >>> positions = np.array([[3., 0., 0.], [3., 0., 0.]])
     >>> kernel = example_glass_kernel(positions)
@@ -325,48 +308,46 @@ def segment_order1(kernel: TransportKernel, segments: Segments, positions: np.nd
     ...     length_m=np.ones(1), field0_per_m=np.ones(1), field2_per_m=-np.ones(1),
     ...     cone_cosine=np.array([0.75]), start_ns=np.zeros(1), ns_per_m=np.array([3.5]))
     >>> tables = dict(mut=[0.1], mus=[0.02], speed=[0.25], s0w=[1.0], s2w=[0.5])
-    >>> options = dict(kernel=kernel, segments=segments, positions=positions,
-    ...                looks=np.array([[1., 0., 0.], [1., 0., 0.]]), areas=np.array([1., 2.]),
-    ...                origins=np.zeros(2), work=np.arange(2), polynomial=np.ones(1),
-    ...                edges=np.array([0., 100.]), config=PromptConfig())
-    >>> result = segment_order1(tables=tables, **options)
+    >>> unit = LightUnit(elements=None, segments=segments, tables=tables, config=PromptConfig())
+    >>> oms = OMGeometry(positions_m=positions, looks=np.array([[1., 0., 0.], [1., 0., 0.]]),
+    ...                  areas_m2=np.array([1., 2.]), origins_ns=np.zeros(2), edges_ns=np.array([0., 100.]),
+    ...                  polynomial=np.ones(1))
+    >>> result = segment_order1(kernel, unit, oms, np.arange(2))
     >>> bool(result.charge[0] > 0), (result.charge / result.charge[0]).tolist()
     (True, [1.0, 2.0])
     >>> bool(result.bins[0, 0] > 0), (result.bins[:, 0] / result.bins[0, 0]).tolist()
     (True, [1.0, 2.0])
-    >>> clear = segment_order1(tables=dict(tables, mus=[0.0]), **options)
+    >>> clear = segment_order1(kernel, replace(unit, tables=dict(tables, mus=[0.0])), oms, np.arange(2))
     >>> clear.charge.tolist(), clear.bins.tolist()
     ([0.0, 0.0], [[0.0], [0.0]])
     """
-    glass = _glass_fold(kernel=kernel, polynomial=polynomial, edges=edges, compute_bins=compute_bins)
-    work = np.asarray(work, np.int64)
-    count = len(positions)
+    glass = _glass_fold(kernel=kernel, polynomial=oms.polynomial, edges=oms.edges_ns, compute_bins=compute_bins)
+    targets = np.asarray(targets, np.int64)
+    count = len(oms)
     charge = np.zeros(count)
     bins = np.zeros((count, max(0, len(glass.edges_ns) - 1)))
 
     began = perf_counter()
     quadrature = _SegmentQuadrature(
-        along=gauss_legendre(int(config.a_gauss)), azimuth=gauss_legendre(int(config.phi_gauss)),
-        config=config, compute_bins=compute_bins,
+        along=gauss_legendre(int(unit.config.a_gauss)), azimuth=gauss_legendre(int(unit.config.phi_gauss)),
+        config=unit.config, compute_bins=compute_bins,
     )
     pencils_total = 0
-    for receiver in _shared_receivers(positions=positions, origins=origins, looks=looks, work=work):
+    for receiver in _shared_receivers(oms, targets):
         indices = receiver.indices
         # 1-2. The point pencils of every segment in every band.
-        lit = _lit_segments(segments=segments, tables=tables, receiver=receiver, radius_m=glass.radius_m,
+        lit = _lit_segments(segments=unit.segments, tables=unit.tables, receiver=receiver, radius_m=glass.radius_m,
                             quadrature=quadrature)
         while batch := list(islice(lit, SEGMENTS_PER_FOLD)):
             # 3. Fold the pencils with the water and each look, the segments in parallel.
             folded = _fold_pencils(lit=batch, looks=receiver.looks, glass=glass)
             # 4. Sum with the area of each OM, band by band and segment by segment.
             for segment_charge, segment_bins in zip(folded.charge, folded.bins):
-                charge[indices] += areas[indices] * segment_charge
-                bins[indices] += areas[indices, None] * segment_bins
+                charge[indices] += oms.areas_m2[indices] * segment_charge
+                bins[indices] += oms.areas_m2[indices, None] * segment_bins
             pencils_total += sum(len(segment.pencils.radii) for segment in batch)
 
-    metadata = _order1_metadata(
-        count=count, work=work, pencils_total=pencils_total, seconds=perf_counter() - began,
-    )
+    metadata = _order1_metadata(pencils_total=pencils_total, seconds=perf_counter() - began)
     return Order1Result(charge=charge, bins=bins, metadata=metadata)
 
 
@@ -384,17 +365,15 @@ def _glass_fold(
     )
 
 
-def _shared_receivers(
-    *, positions: np.ndarray, origins: np.ndarray, looks: np.ndarray, work: np.ndarray,
-) -> Iterator[_SharedReceiver]:
+def _shared_receivers(oms: OMGeometry, targets: np.ndarray) -> Iterator[_SharedReceiver]:
     """Group equal positions and clock origins in the order returned by np.unique."""
-    keys = np.column_stack((positions[work], origins[work]))
+    keys = np.column_stack((oms.positions_m[targets], oms.origins_ns[targets]))
     unique, inverse = np.unique(keys, axis=0, return_inverse=True)
     for j, key in enumerate(unique):
-        indices = work[inverse == j]
+        indices = targets[inverse == j]
         yield _SharedReceiver(
             position_m=np.ascontiguousarray(key[:3]), origin_ns=float(key[3]),
-            indices=indices, looks=np.ascontiguousarray(looks[indices]),
+            indices=indices, looks=np.ascontiguousarray(oms.looks[indices]),
         )
 
 
@@ -492,14 +471,12 @@ def _fold_pencils(*, lit: list[_LitSegment], looks: np.ndarray, glass: _GlassFol
     )
 
 
-def _order1_metadata(*, count: int, work: np.ndarray, pencils_total: int, seconds: float) -> dict[str, object]:
-    """Record the order-1 coverage, quadrature and evaluation time."""
+def _order1_metadata(*, pencils_total: int, seconds: float) -> dict[str, object]:
+    """Record the quadrature and the evaluation time."""
     return dict(
         timings=dict(order1_eval_seconds=seconds),
-        order1_level=np.where(np.isin(np.arange(count), work), FULL_LEVEL, _Order1Level.NONE.value).astype(np.int8),
         order1_segments_too_close=0,
         order1_pencils_total=pencils_total,
-        order1_batch_omission=np.zeros((count, 2)),
         order1_receiver_reference='first-entry',
         order1_backward_profile='finite sphere geometry CDF',
         order1_quadrature='continuous segment/cone; glass-grazing splits; linear positive path-CDF moments',

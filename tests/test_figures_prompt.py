@@ -32,8 +32,7 @@ def test_every_step_draws():
     prepared = prompt.prepare_source(kernel, track, settings, tables=tables, positions_m=oms.positions_m)
     chosen = prompt.select_oms(kernel, prepared, settings, tables=tables, oms=oms)
     screen = Order1Screen(coarse_pe=np.array([1.0, 0.01]), base_pe=np.zeros(2), work=np.arange(2),
-                          fine=np.array([0]), margin=3.0, tolerance_pe=0.0, threshold_pe=0.25,
-                          omission=np.zeros((2, 2)), timings={})
+                          fine=np.array([0]), margin=3.0, tolerance_pe=0.0, threshold_pe=0.25, timings={})
     drawn = [figures.order1_in_y(10.0, synthetic_medium()),
              figures.optics(tables),
              figures.source(prepared),
