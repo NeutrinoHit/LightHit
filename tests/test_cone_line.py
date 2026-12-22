@@ -130,6 +130,10 @@ def test_pieces_that_the_line_refuses():
     assert cl.on_line(two, np.array([.4, 0., 500.]), index).tolist() == [False, False]      # on the way of the track
     back = replace(two, direction=np.array([[0., 0., 1.], [0., 1., 0.]]))
     assert cl.on_line(back, np.array([2., 0., -9.]), index).tolist() == [True, False]
+    for bend_deg, kept in ((.5, True), (2., False)):
+        bend = np.radians(bend_deg)
+        bent = replace(two, direction=np.array([[0., 0., 1.], [np.sin(bend), 0., np.cos(bend)]]))
+        assert cl.on_line(bent, np.array([2., 0., -9.]), index).tolist() == [True, kept]
 
 
 def test_no_oms_give_no_light():

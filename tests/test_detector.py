@@ -2,13 +2,15 @@
 
 import json
 import os
+from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
 import lighthit as lh
-from lighthit.detector import Detector
+from lighthit.detector import MUON_ROUTE_MIN_GEV, Detector
 
 
 def test_open_needs_a_bundle(monkeypatch, tmp_path):
@@ -51,10 +53,137 @@ def test_g4_event_is_split_by_primary():
     centre_m = positions_m.mean(axis=0)
     direction = np.array([0., 0., 1.])
     simulation = g4.Simulation(g4.Config(center_m=tuple(centre_m), seed=1))
-    event = simulation.run([g4.Primary(13, 10., tuple(centre_m), tuple(direction)),
+    event = simulation.run([g4.Primary(13, 100., tuple(centre_m), tuple(direction)),
                             g4.Primary(11, 1., tuple(centre_m + [5., 0., 0.]), (1., 0., 0.))],
                            seed=1, particles="all")
     components = Detector.components(event)
     assert [part.kind for part in components] == ["shower", "muon"]
     steps = sum(len(part.source.uid) for part in components)
     assert steps == len(lh.G4Shower.from_rows(event.tracks).elements.uid)
+
+
+def scattered_muon(steps=60, seed=5):
+    """Track and particle rows of a muon along z with a delta electron; the chords are shorter than the paths."""
+    rng = np.random.default_rng(seed)
+    tracks = np.zeros(2 * (steps + 1), dtype=[(name, float) for name in
+                                              ("uid", "x_m", "y_m", "z_m", "t_ns", "beta", "step_length_m")])
+    for uid, start_m, beta, chord_m in ((1, (0., 0., -30.), 0.9999, 1.), (2, (0., 0., -5.), 0.95, 2e-3)):
+        rows = tracks[(uid - 1) * (steps + 1):uid * (steps + 1)]
+        turns = np.cumsum(rng.normal(scale=.02 * uid, size=(steps, 2)), axis=0)
+        chords = chord_m * np.column_stack((turns, np.ones(steps)))
+        points_m = np.array(start_m) + np.vstack((np.zeros(3), np.cumsum(chords, axis=0)))
+        path_m = np.linalg.norm(chords, axis=1) * rng.uniform(1.0001, 1.1, steps)
+        rows["uid"], rows["beta"] = uid, beta
+        rows["x_m"], rows["y_m"], rows["z_m"] = points_m.T
+        rows["step_length_m"] = np.r_[0., path_m]
+        rows["t_ns"] = np.cumsum(rows["step_length_m"]) / (beta * .299792458)
+    particles = np.zeros(2, dtype=[(name, float) for name in ("mass_GeV", "e_kin_GeV", "x_m", "y_m", "z_m", "t_ns")]
+                         + [(name, int) for name in ("uid", "parent_uid", "pdgid")] + [("creator", "U8")])
+    particles["uid"], particles["parent_uid"], particles["pdgid"] = (1, 2), (0, 1), (13, 11)
+    particles["mass_GeV"], particles["e_kin_GeV"] = (.1057, .000511), (100., .002)
+    return tracks, particles
+
+
+def test_order0_of_a_muon_is_that_of_the_streamed_receiver():
+    """A muon component keeps the spread of directions inside its steps, as the light sink does."""
+    pytest.importorskip("numba")
+    from types import SimpleNamespace
+
+    from lighthit.direct_ring import direct_ring
+    from lighthit.streamed import StreamPlan, stream_elements, streamed_showers
+    from test_streamed import kernel
+
+    tracks, particles = scattered_muon()
+    (muon,) = Detector.components(SimpleNamespace(tracks=tracks, particles=particles))
+    assert muon.kind == "muon"
+    optics = kernel()
+    steps = lh.G4Shower.from_rows(tracks).elements
+    plan = StreamPlan.of(optics, steps.start_m[0], times_ns=steps.start_ns.min(), axis=(0., 0., 1.))
+    (streamed,) = streamed_showers(plan, stream_elements(plan, steps))
+    origins_ns = streamed.time_origin_ns
+    charge_pe, bins_pe = direct_ring(optics, muon.source, origins_ns, plan.relative_edges_ns)[:2]
+    expected_pe, expected_bins_pe = streamed.direct(origins_ns)
+    np.testing.assert_allclose(charge_pe, expected_pe, rtol=1e-12, atol=0)
+    np.testing.assert_allclose(bins_pe, expected_bins_pe, rtol=1e-11, atol=1e-14 * bins_pe.max())
+    # without the spread the answer is another one: the test sees the field
+    sharp_pe = direct_ring(optics, replace(muon.source, direction_kappa=None), origins_ns, plan.relative_edges_ns)[0]
+    assert np.abs(sharp_pe - expected_pe).sum() > 1e-3 * expected_pe.sum()
+
+
+def test_a_primary_too_slow_to_radiate_leaves_the_muon_alone():
+    """A muon and a proton of beta 0.5 from one vertex: no light outside the muon, no shower component."""
+    g4 = pytest.importorskip("lighthit_g4")
+    particles = np.zeros(2, g4.simulation.PARTICLE_DTYPE)
+    particles["uid"], particles["pdgid"], particles["e_kin_GeV"] = [1, 2], [13, 2212], [100., .1]
+    tracks = np.zeros(4, g4.simulation.TRACK_DTYPE)
+    tracks["uid"], tracks["beta"] = [1, 1, 2, 2], [1.0, 1.0, 0.5, 0.5]
+    tracks["z_m"] = tracks["step_length_m"] = [0.0, 1.0, 0.0, 1.0]
+    muon, = Detector.components(SimpleNamespace(tracks=tracks, particles=particles))
+    assert (muon.kind, muon.primary_uid) == ("muon", 1)
+
+
+def tau_event(products, *, beta=None, energy_GeV=100.):
+    """Tracks and particles of a tau (uid 1) of 3 m that decays to ``products`` {uid: pdgid} at (0, 0, 3) m.
+
+    ``beta`` {uid: velocity} replaces the velocity 1 of a particle; ``energy_GeV`` is the
+    kinetic energy of every particle in the table.
+    """
+    g4 = pytest.importorskip("lighthit_g4")
+    decay_ns = 3.0 / 0.299792458
+    particles = np.zeros(1 + len(products), g4.simulation.PARTICLE_DTYPE)
+    particles["uid"] = [1, *products]
+    particles["parent_uid"] = [0] + [1] * len(products)
+    particles["pdgid"] = [15, *products.values()]
+    particles["creator"] = [b"primary"] + [b"Decay"] * len(products)
+    particles["z_m"][1:], particles["t_ns"][1:] = 3.0, decay_ns
+    particles["e_kin_GeV"] = energy_GeV
+    # two points a particle: its start and 3 m further at the speed of light
+    uid = particles["uid"]
+    tracks = np.zeros(2 * len(uid), g4.simulation.TRACK_DTYPE)
+    tracks["uid"] = np.repeat(uid, 2)
+    born_m = np.where(tracks["uid"] == 1, 0.0, 3.0)
+    further_m = np.tile([0.0, 3.0], len(uid))
+    tracks["z_m"], tracks["t_ns"] = born_m + further_m, (born_m + further_m) / 0.299792458
+    tracks["beta"] = np.repeat([(beta or {}).get(number, 1.0) for number in uid.tolist()], 2)
+    tracks["step_length_m"] = further_m
+    return SimpleNamespace(tracks=tracks, particles=particles)
+
+
+def test_the_muon_of_a_tau_decay_is_a_muon_component():
+    """tau (1) -> mu (2) + pi (3): the muon alone leaves the shower; it starts at the decay point and time."""
+    shower, muon = Detector.components(tau_event({2: 13, 3: -211}))
+    assert (shower.kind, muon.kind, muon.primary_uid) == ("shower", "muon", 2)
+    assert sorted(set(shower.source.uid.tolist())) == [1, 3]
+    assert set(muon.source.uid.tolist()) == {2}
+    np.testing.assert_allclose(muon.source.start_m[0], [0.0, 0.0, 3.0], atol=1e-12)
+    assert muon.source.start_ns[0] == pytest.approx(3.0 / 0.299792458, rel=1e-12)
+
+
+def test_a_tau_decay_without_a_radiating_muon_is_one_shower():
+    """tau -> pi, and a muon below the Cherenkov threshold."""
+    for event in (tau_event({2: -211}), tau_event({2: 13, 3: -211}, beta={2: 0.5})):
+        assert [part.kind for part in Detector.components(event)] == ["shower"]
+
+
+def test_a_tau_too_slow_to_radiate_leaves_the_muon_alone():
+    """No light outside the muon component: no shower component."""
+    muon, = Detector.components(tau_event({2: 13}, beta={1: 0.5}))
+    assert (muon.kind, muon.primary_uid) == ("muon", 2)
+
+
+def test_a_slow_muon_stays_with_the_shower():
+    """The limit is the kinetic energy at birth, for a primary muon and for the muon of a tau decay."""
+    for energy_GeV, kinds in ((MUON_ROUTE_MIN_GEV, ["shower", "muon"]), (0.99 * MUON_ROUTE_MIN_GEV, ["shower"])):
+        event = tau_event({2: 13}, energy_GeV=energy_GeV)
+        assert [part.kind for part in Detector.components(event)] == kinds
+        event.particles["parent_uid"] = 0
+        assert [part.kind for part in Detector.components(event)] == kinds
+
+
+def test_every_light_element_of_a_tau_event_is_in_one_component():
+    event = tau_event({2: 13, 3: -211, 4: 11})
+    light = lh.G4Shower.from_rows(event.tracks).elements
+    parts = [part.source for part in Detector.components(event)]
+    for name in ("coefficient0", "coefficient2", "start_ns"):
+        np.testing.assert_array_equal(np.sort(np.concatenate([getattr(part, name) for part in parts])),
+                                      np.sort(getattr(light, name)))

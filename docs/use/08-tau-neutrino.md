@@ -46,9 +46,14 @@ in water. The neutrinos carry away energy.
 
 Light can come from the hadronic shower at the vertex, the tau along
 its flight path and the cascade at the decay point. Their positions
-and times come from the same event. For these primaries LightHit
-returns **one shower component** containing all of those steps.
+and times come from the same event. For these primaries, and this decay
+to an electron, LightHit returns **one shower component** containing all
+of those steps.
 
-Only a primary muon starts a separate muon component. A muon born in
-a tau decay stays in the shower component. Keep the decay daughters
-out of the input list so the simulation counts them once.
+When the tau decays to a muon of 50 GeV or more, that muon and everything it knocks out form
+a **muon component** of their own. It starts at the decay point and at the
+decay time, and goes through {doc}`the muon calculation <05-muon>`. The
+light of the tau itself and of the hadrons at the vertex stays in the
+shower component. Both share one clock per OM, so the response is a single
+sum as before. Keep the decay daughters out of the input list so the
+simulation counts them once.

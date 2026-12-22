@@ -179,7 +179,7 @@ the glass are shared with the halo, `muon/line_light.py`). With
    line. An OM closer than `MIN_DISTANCE_M` = 0.5 m to the track keeps the
    rays, and so do the pieces whose Cherenkov angle is more than
    `MAX_CONE_SHIFT_RAD` = 0.01 rad from that of $\beta=1$ or that turn by more
-   than 60 degrees from the nearest one (`MIN_BEND_COSINE`);
+   than 1 degree from the nearest one (`MAX_BEND_DEG`);
 3. `cone_line_order1` computes all these OMs in one call, with the 25
    wavelength nodes of the reduced rule.
 
@@ -202,6 +202,27 @@ hence the limit. The other approximations are weaker at the distances
 tested, 0.5 to 8 m: a Cherenkov angle 0.01 rad away from that of $\beta=1$
 changes the error by at most 1.3 %, and kinks of the 100 GeV muon enlarged 30
 times, to 5.6 degrees within 60 m of the OM, by 0.4 %.
+
+The bend matters where a muon stops. An OM ahead of the end of the track gets
+the light of the last pieces close to the Cherenkov angle, the nearest piece is
+the one that scattered most, and its prolongation points past the track. Whole
+events on the synthetic array, 2026-12-22, against single steps with drawn
+directions (the reference of `direct-ring.md`, "Four and five levels"): largest
+difference of the charge of an OM in units of its Poisson error for the limit of
+the bend
+
+| Muon, GeV | seed | 60 degrees | 3.5 | 2 | 1 | rays only |
+|---:|---:|---:|---:|---:|---:|---:|
+| 13.28 | 21 | 0.181 | | 0.012 | | 0.012 |
+| 13.28 | 3 | 0.133 | | 0.021 | | 0.021 |
+| 20 | 1 | 0.158 | 0.064 | 0.035 | 0.023 | |
+| 30 | 1 | 0.088 | 0.055 | 0.055 | 0.055 | 0.055 |
+| 45 | 2 | 0.059 | 0.022 | 0.022 | 0.022 | |
+| 62, 100, 200 | 1 | 0.014-0.021 | | same | | same |
+
+The rest at 30 GeV belongs to the halo line. The 100 GeV muon along a string takes
+18.3 and 18.7 s with the limit of 1 degree, 15.7 and 17.5 s with 60; one of its OMs
+changes by 9 %, 0.08 of its Poisson error.
 
 Whole events, rays against the line (Baikal-GVD cluster, 14 cores):
 

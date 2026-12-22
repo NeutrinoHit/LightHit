@@ -6,8 +6,8 @@ knows and returns the light in every OM per time bin:
 
 - a calibration flash (:class:`lighthit.IsotropicFlash`), through the laser table;
 - a Geant4 event of lighthit-g4 (``Simulation.run(..., particles="all")``):
-  every primary muon goes through the muon route, all other light through the
-  shower route, on one clock;
+  a fast muon, primary or of a tau decay, goes through the muon route, all
+  other light through the shower route, on one clock;
 - the light elements of a shower (:class:`lighthit.SpectralLightElements`);
 - a list of :class:`lighthit.event.SourceComponent`.
 
@@ -33,6 +33,15 @@ from .transport import HybridTransportResponse, KernelConfig, TransportKernel, T
 MODEL_FILE = Path("model") / "bgvd-model.npz"
 RTE_CACHE = Path("tables") / "rte-cache"
 MUON_PDG = 13
+TAU_PDG = 15
+
+#: Kinetic energy at birth from which a muon goes through the muon route, GeV. A
+#: slower muon bends where it stops, and the muon route puts its light on straight
+#: lines. Against single steps, muons of 5-45 GeV: the charge of an optical module
+#: (OM) differs by at most 0.017 of its Poisson error in the shower route and by up to
+#: 0.055 in the muon route. The shower route is also faster up to 45 GeV and slower
+#: from 62 GeV (docs/muon-route.md, "Slow muons").
+MUON_ROUTE_MIN_GEV = 50.
 
 
 def _environment_path(name: str) -> Path | None:
@@ -256,10 +265,13 @@ class Detector:
     def components(source: object) -> list[SourceComponent]:
         """The sources of an event, one per route.
 
-        A lighthit-g4 event (``tracks`` and ``particles``) is split by primary:
-        each primary muon with its descendants is a muon component, the light
-        of all other particles one shower component. Light elements are a
-        shower; a list of components is returned as it is.
+        A lighthit-g4 event (``tracks`` and ``particles``) is split by
+        particle: each primary muon, and each muon born in the decay of a
+        primary tau, is a muon component with its descendants if its kinetic
+        energy is at least ``MUON_ROUTE_MIN_GEV``. The light of all other
+        particles, slower muons and the tau itself included, is one shower
+        component. Light elements are a shower; a list of components is
+        returned as it is.
 
         Returns
         -------
@@ -280,26 +292,67 @@ class Detector:
         return items
 
 
+def _muon_component_uids(radiating_uid: np.ndarray, particles: np.ndarray) -> list[int]:
+    """The muons of one Geant4 event that go through the muon route.
+
+    They are the primary muons and the muons whose parent is a primary tau, from
+    ``MUON_ROUTE_MIN_GEV`` on. A muon without light of its own (born outside the
+    water) stays with the shower: its descendants have no track to follow.
+
+    Parameters
+    ----------
+    radiating_uid : (N,) int array
+        ``uid`` of the particle of every light element of the event.
+    particles : structured array
+        All particles of the event (``uid``, ``parent_uid``, ``pdgid``, ``e_kin_GeV``).
+
+    Returns
+    -------
+    list of int
+        ``uid`` of the muons, in the order of the particle table.
+
+    Example
+    -------
+    A primary tau (1) decays to a muon (2); a pion (3) of the same vertex
+    decays to a muon (4), and a primary muon (5) is slow: both stay with the shower:
+
+    >>> particles = np.array([(1, 0, 15, 900.), (2, 1, 13, 400.), (3, 0, 211, 90.), (4, 3, -13, 70.), (5, 0, 13, 20.)],
+    ...                      dtype=[("uid", int), ("parent_uid", int), ("pdgid", int), ("e_kin_GeV", float)])
+    >>> _muon_component_uids(np.array([1, 2, 3, 4, 5]), particles)
+    [2]
+    """
+    species = np.abs(particles["pdgid"])
+    primary = particles["parent_uid"] == 0
+    primary_taus = particles["uid"][primary & (species == TAU_PDG)]
+    from_tau = np.isin(particles["parent_uid"], primary_taus)
+    radiates = np.isin(particles["uid"], radiating_uid)
+    fast = particles["e_kin_GeV"] >= MUON_ROUTE_MIN_GEV
+    selected = (species == MUON_PDG) & (primary | from_tau) & radiates & fast
+    return [int(uid) for uid in particles["uid"][selected]]
+
+
 def _g4_components(tracks: np.ndarray, particles: np.ndarray, g4_shower) -> list[SourceComponent]:
     """Muon and shower components of the track rows of one Geant4 event."""
     from .streamed import particle_ancestry
     if "parent_uid" not in particles.dtype.names:
         raise ValueError("the event needs the full particle table: "
                          "Simulation.run(..., particles='all')")
-    primaries = particles[particles["parent_uid"] == 0]
-    muon_uids = [int(uid) for uid in primaries["uid"][np.abs(primaries["pdgid"]) == MUON_PDG]]
+    light = g4_shower.from_rows(tracks).elements
+    muon_uids = _muon_component_uids(light.uid, particles)
     in_muon = np.zeros(len(tracks), dtype=bool)
     components = []
     for uid in muon_uids:
         rows = particle_ancestry(particles, tracks["uid"], uid)["element_family"] >= 0
         in_muon |= rows
-        muon = replace(g4_shower.from_rows(tracks[rows]).elements,
-                       cone_model="spectral", direction_kappa=None)
+        # multiple scattering turns the particle inside a step: direction_kappa keeps this spread of the cone
+        muon = replace(g4_shower.from_rows(tracks[rows]).elements, cone_model="spectral")
         ancestry = particle_ancestry(particles, muon.uid, uid)
         components.append(SourceComponent("muon", muon, ancestry=ancestry, primary_uid=uid,
                                           label=f"muon {uid}"))
-    if np.any(~in_muon):
-        shower = replace(g4_shower.from_rows(tracks[~in_muon]).elements, cone_model="spectral")
+    # the particles outside the muon components may be too slow to radiate: then no shower
+    in_shower = ~np.isin(light.uid, tracks["uid"][in_muon])
+    if np.any(in_shower):
+        shower = replace(light.subset(in_shower), cone_model="spectral")
         components.insert(0, SourceComponent("shower", shower, label="shower"))
     return components
 

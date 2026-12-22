@@ -73,7 +73,7 @@ the tau, are left undecayed for Geant4 to follow.
 |---|---|---|
 | Electron neutrino, charged current (CC) | Electron and outgoing hadrons | One vertex shower |
 | Muon neutrino, CC | Muon and outgoing hadrons | Vertex shower and one muon with its descendants |
-| Tau neutrino, CC | Tau and outgoing hadrons | One shower with the tau and its decay |
+| Tau neutrino, CC | Tau and outgoing hadrons | One shower with the tau and its decay; if the tau decays to a muon of 50 GeV or more, that muon is a second component |
 | Neutral current (NC), any flavour | Recoil hadrons | One vertex shower |
 
 In an NC event the outgoing neutrino carries energy away. Leave it out of
@@ -81,7 +81,8 @@ the list.
 
 Pass the entire final state to **one** `sim.run`. With `particles="all"`,
 `detector.response(event)` follows the ancestry of every charged step. Each
-primary muon and its descendants go through {doc}`the muon calculation <05-muon>`.
+primary muon, and the muon of a tau decay, goes with its descendants through
+{doc}`the muon calculation <05-muon>` if it is born with 50 GeV or more.
 All remaining steps go through {doc}`the shower calculation <06-shower>`.
 The contributions share one time origin per OM, so their bins can be
 added directly. For a tau at the vertex, see {doc}`the tau example <08-tau-neutrino>`.

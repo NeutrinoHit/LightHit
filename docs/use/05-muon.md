@@ -51,6 +51,10 @@ print(np.abs(sample.charge_pe / response.charge_pe[brightest] - 1).max())
 Row `i` of `sample` belongs to OM `brightest[i]` of the array. The charges are the same
 as in the full calculation.
 
+A muon born with less than 50 GeV goes through {doc}`the shower calculation <06-shower>`:
+it stops in the array, bends on the way, and there the shower calculation is
+both faster and more accurate. `response` chooses by itself.
+
 ## Threads
 
 LightHit takes all cores. `NUMBA_NUM_THREADS`, set before Python starts,

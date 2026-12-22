@@ -161,10 +161,12 @@ MIN_DISTANCE_M = .5
 #: light, rad; it changes the light by at most 1.3 %.
 MAX_CONE_SHIFT_RAD = 1e-2
 
-#: Smallest cosine between a piece and the nearest one. Kinks of 5.6 degrees
-#: within 60 m of the OM change the light by 0.4 %; this only keeps the
-#: projection on the line defined.
-MIN_BEND_COSINE = .5
+#: Largest angle between a piece and the nearest one, degrees. A muon bends where
+#: it stops, and there the line points past the track: with a limit of 60 degrees
+#: order 1 of muons of 13-20 GeV was off by -11 to +6 %, by 0.18 of the Poisson
+#: error of an OM; with 1 degree the line adds no error to that of the rays
+#: (docs/muon-primary-transport.md, "The cone as a line").
+MAX_BEND_DEG = 1.
 
 
 class _UnitGauss(NamedTuple):
@@ -246,8 +248,8 @@ def on_line(pieces: SpectralLightElements, position_m: np.ndarray, phase_index: 
     No piece if the OM is closer than ``MIN_DISTANCE_M`` to the nearest piece
     or to its prolongation: there the glass is not small. Otherwise the pieces
     whose cone differs from that of :math:`\beta = 1` by at most
-    ``MAX_CONE_SHIFT_RAD`` at every wavelength and that go forward along the
-    nearest piece (``MIN_BEND_COSINE``).
+    ``MAX_CONE_SHIFT_RAD`` at every wavelength and whose direction is within
+    ``MAX_BEND_DEG`` of the nearest piece.
 
     Parameters
     ----------
@@ -287,8 +289,8 @@ def on_line(pieces: SpectralLightElements, position_m: np.ndarray, phase_index: 
     # the cone of every piece against the cone of beta = 1; a closed cone counts as angle 0
     cosine = np.minimum(1. / (pieces.beta[:, None] * phase_index), 1.)
     shift_rad = np.abs(np.arccos(cosine) - np.arccos(1. / phase_index)).max(axis=1)
-    forward = pieces.direction @ axis > MIN_BEND_COSINE
-    return (shift_rad <= MAX_CONE_SHIFT_RAD) & forward
+    straight = pieces.direction @ axis >= np.cos(np.radians(MAX_BEND_DEG))
+    return (shift_rad <= MAX_CONE_SHIFT_RAD) & straight
 
 
 def _nearest(pieces, position_m):

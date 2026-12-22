@@ -1,4 +1,6 @@
 """Packets of a muon event: every step once, the kinds of the families, the soft and late cells."""
+from dataclasses import replace
+
 import numpy as np
 import pytest
 
@@ -110,6 +112,27 @@ def test_soft_steps_are_grouped_in_cells_of_position_and_time_after_the_front():
     cells = [set(zip(np.floor(z[p.indices] / 7.0), np.floor(after_front[p.indices] / 20.0))) for p in soft]
     assert all(len(cell) == 1 for cell in cells)
     assert len(set.union(*cells)) == len(soft)
+
+
+def test_soft_families_born_late_have_packets_of_their_own():
+    elements, ancestry = random_event(4)
+    config = PacketConfig()
+    soft_root = [family_kind(pdgid=int(p), energy_GeV=e, creator=str(c), config=config) == "soft"
+                 for p, e, c in zip(ancestry["pdgid"], ancestry["energy_GeV"], ancestry["creator"])]
+    row = np.flatnonzero(np.array(soft_root) & np.isin(ancestry["uid"], ancestry["element_family"]))[0]
+    uid = ancestry["uid"][row]
+    before = partition_muon(elements, ancestry, primary_uid=1)
+    assert not any(p.born_late for p in before)
+    # the root starts 15 ns after the front, in the delay cell of 0-20 ns that prompt families share
+    late_ns = ancestry["start_ns"].copy()
+    late_ns[row] += 15.0
+    of_family = ancestry["element_family"] == uid
+    moved = replace(elements, start_ns=elements.start_ns + 15.0 * of_family, end_ns=elements.end_ns + 15.0 * of_family)
+    packets = partition_muon(moved, dict(ancestry, start_ns=late_ns), primary_uid=1)
+    marked = np.concatenate([p.indices for p in packets if p.born_late])
+    np.testing.assert_array_equal(np.sort(marked), np.flatnonzero(of_family))
+    every = np.concatenate([p.indices for p in packets])
+    np.testing.assert_array_equal(np.sort(every), np.arange(len(elements)))
 
 
 def test_partition_checks_its_input():

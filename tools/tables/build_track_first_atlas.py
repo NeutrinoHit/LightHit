@@ -1489,7 +1489,7 @@ class _AtlasBuild:
             report_line(json.dumps(dict(held_out_rho_m=radius, checks=found)))
         atomic_json(self.args.output / 'midpoint-checks.json', dict(
             checks=checks, time_rows_loaded=store.time_row_loads,
-            max_resident_rows=store.max_resident_rows, resident_bytes=store.resident_bytes))
+            row_limit_bytes=store.rows.limit_bytes, resident_bytes=store.resident_bytes))
 
     def report(self) -> None:
         """Write the final status line."""

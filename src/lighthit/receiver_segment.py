@@ -60,7 +60,8 @@ pencils), every band with scattering and every segment:
    quadrature of :class:`lighthit.prompt.PromptConfig`.
 3. **Fold** (:func:`lighthit._receiver_geometry_lookup.sum_linear_pencils`):
    the geometry profile of every pencil, attenuated in the band and
-   contracted with the acceptance of every look.
+   contracted with the acceptance of every look. The segments of all bands
+   at one receiver are folded in parallel, ``SEGMENTS_PER_FOLD`` in one call.
 4. **Sum**: charge and bins times :math:`A`.
 
    .. math::
@@ -94,6 +95,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from enum import IntEnum
 from functools import lru_cache
+from itertools import islice
 from pathlib import Path
 from time import perf_counter
 from typing import TYPE_CHECKING, NamedTuple
@@ -124,6 +126,11 @@ FULL_LEVEL = _Order1Level.FULL.value
 
 #: One coefficient for each power from zero through the cubic term.
 CUBIC_COEFFICIENTS = 4
+
+#: Segments folded in one call of the parallel kernel. It bounds the memory: a 6 m
+#: segment at an OM 3 m from it has 2,464 pencils of 80 bytes, 256 of them 50 MB.
+#: A piece at the ends of a 100 GeV muon track has 46 segments at one OM on average.
+SEGMENTS_PER_FOLD = 256
 
 #: Number of distinct quadrature orders retained in memory.
 QUADRATURE_CACHE_SIZE = 16
@@ -166,6 +173,14 @@ class _BandOptics:
     scattering_per_m: float
     extinction_per_m: float
     speed_m_per_ns: float
+
+
+@dataclass(frozen=True)
+class _LitSegment:
+    """Point pencils of one segment in one band, with the optics of the band."""
+
+    pencils: SegmentPencils
+    band: _BandOptics
 
 
 @dataclass(frozen=True)
@@ -337,28 +352,17 @@ def segment_order1(kernel: TransportKernel, segments: Segments, positions: np.nd
     pencils_total = 0
     for receiver in _shared_receivers(positions=positions, origins=origins, looks=looks, work=work):
         indices = receiver.indices
-        for b in range(len(tables['mut'])):
-            band = _band_optics(tables, b)
-            if band.scattering_per_m == 0:
-                continue
-            for i in range(len(segments.length_m)):
-                # 1. Band density of this segment.
-                density_per_m = _band_density(segments=segments, i=i, tables=tables, b=b)
-                if density_per_m == 0:
-                    continue
-                # 2. Point pencils along the segment and around its cone.
-                pencils = _segment_pencils(
-                    segments=segments, i=i, density_per_m=density_per_m, receiver=receiver,
-                    radius_m=glass.radius_m, speed_m_per_ns=band.speed_m_per_ns, quadrature=quadrature,
-                )
-                if not len(pencils.radii):
-                    continue
-                # 3. Fold the pencils with the water and each look.
-                folded = _fold_pencils(pencils=pencils, band=band, looks=receiver.looks, glass=glass)
-                # 4. Sum with the area of each OM.
-                charge[indices] += areas[indices] * folded.charge
-                bins[indices] += areas[indices, None] * folded.bins
-                pencils_total += len(pencils.radii)
+        # 1-2. The point pencils of every segment in every band.
+        lit = _lit_segments(segments=segments, tables=tables, receiver=receiver, radius_m=glass.radius_m,
+                            quadrature=quadrature)
+        while batch := list(islice(lit, SEGMENTS_PER_FOLD)):
+            # 3. Fold the pencils with the water and each look, the segments in parallel.
+            folded = _fold_pencils(lit=batch, looks=receiver.looks, glass=glass)
+            # 4. Sum with the area of each OM, band by band and segment by segment.
+            for segment_charge, segment_bins in zip(folded.charge, folded.bins):
+                charge[indices] += areas[indices] * segment_charge
+                bins[indices] += areas[indices, None] * segment_bins
+            pencils_total += sum(len(segment.pencils.radii) for segment in batch)
 
     metadata = _order1_metadata(
         count=count, work=work, pencils_total=pencils_total, seconds=perf_counter() - began,
@@ -400,6 +404,24 @@ def _band_optics(tables: dict, b: int) -> _BandOptics:
         scattering_per_m=float(tables['mus'][b]), extinction_per_m=float(tables['mut'][b]),
         speed_m_per_ns=float(tables['speed'][b]),
     )
+
+
+def _lit_segments(*, segments: Segments, tables: dict, receiver: _SharedReceiver,
+                  radius_m: float, quadrature: _SegmentQuadrature) -> Iterator[_LitSegment]:
+    """Steps 1-2: the point pencils of every segment with light, band by band."""
+    for b in range(len(tables['mut'])):
+        band = _band_optics(tables, b)
+        if band.scattering_per_m == 0:
+            continue
+        for i in range(len(segments.length_m)):
+            density_per_m = _band_density(segments=segments, i=i, tables=tables, b=b)
+            if density_per_m == 0:
+                continue
+            pencils = _segment_pencils(segments=segments, i=i, density_per_m=density_per_m, receiver=receiver,
+                                       radius_m=radius_m, speed_m_per_ns=band.speed_m_per_ns,
+                                       quadrature=quadrature)
+            if len(pencils.radii):
+                yield _LitSegment(pencils=pencils, band=band)
 
 
 def _band_density(*, segments: Segments, i: int, tables: dict, b: int) -> float:
@@ -447,20 +469,26 @@ def _segment_pencils(
     )
 
 
-def _fold_pencils(
-    *, pencils: SegmentPencils, band: _BandOptics, looks: np.ndarray, glass: _GlassFold,
-) -> LookCharges:
-    """Step 3: sum the attenuated pencil profiles against the cubic acceptance."""
+def _fold_pencils(*, lit: list[_LitSegment], looks: np.ndarray, glass: _GlassFold) -> LookCharges:
+    """Step 3: sum the attenuated pencil profiles of every segment against the cubic acceptance."""
     geometry = glass.geometry
+    counts = [len(segment.pencils.radii) for segment in lit]
+
+    def joined(name: str) -> np.ndarray:
+        """Column ``name`` of the pencils of all segments, one after another."""
+        return np.concatenate([getattr(segment.pencils, name) for segment in lit])
+
     return sum_linear_pencils(
-        radii=pencils.radii, angles=pencils.angles, clocks=pencils.clocks,
-        source_weight=pencils.weights, direction=pencils.directions, basis_x=pencils.basis_x,
+        offsets=np.r_[0, np.cumsum(counts)].astype(np.int64),
+        radii=joined('radii'), angles=joined('angles'), clocks=joined('clocks'),
+        source_weight=joined('weights'), direction=joined('directions'), basis_x=joined('basis_x'),
         looks=looks, polynomial=glass.polynomial, edges=glass.edges_ns, R=glass.radius_m,
         g=geometry.g, log_radii=glass.log_radii, maximum=geometry.path_u_max,
         max_excess=geometry.max_excess_unit, hit_cdf=geometry.hit_cdf,
         hit_total=geometry.hit_total, miss_cdf=geometry.miss_cdf, miss_total=geometry.miss_total,
-        extinction_per_m=band.extinction_per_m, scattering_per_m=band.scattering_per_m,
-        speed_m_per_ns=band.speed_m_per_ns,
+        extinction_per_m=np.array([segment.band.extinction_per_m for segment in lit]),
+        scattering_per_m=np.array([segment.band.scattering_per_m for segment in lit]),
+        speed_m_per_ns=np.array([segment.band.speed_m_per_ns for segment in lit]),
     )
 
 

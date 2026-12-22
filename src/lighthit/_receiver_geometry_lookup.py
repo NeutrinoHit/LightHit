@@ -231,14 +231,14 @@ class LinearFold(NamedTuple):
 
 
 class LookCharges(NamedTuple):
-    """Charge and time bins of every look at one receiver (:func:`sum_linear_pencils`).
+    """Charge and time bins of every look at one receiver, per segment (:func:`sum_linear_pencils`).
 
     Attributes
     ----------
-    charge : (L,) array
-        Charge per look, before the collection area.
-    bins : (L, E - 1) array
-        Charge per look and time bin.
+    charge : (S, L) array
+        Charge per segment and look, before the collection area.
+    bins : (S, L, E - 1) array
+        Charge per segment, look and time bin.
     """
     charge: np.ndarray
     bins: np.ndarray
@@ -1413,23 +1413,56 @@ def _fold_ray(ray, weights, radii, angles, clocks, source_weight, direction, bas
                                  edges - clocks[ray])
 
 
-@njit(cache=True, nogil=True, parallel={'prange': True, 'numpy': False, 'setitem': False})
-def sum_linear_pencils(radii: np.ndarray, angles: np.ndarray, clocks: np.ndarray, source_weight: np.ndarray,
-                       direction: np.ndarray, basis_x: np.ndarray, looks: np.ndarray, polynomial: np.ndarray,
-                       edges: np.ndarray, R: float, g: float, log_radii: np.ndarray, maximum: float,
-                       max_excess: float, hit_cdf: np.ndarray, hit_total: np.ndarray, miss_cdf: np.ndarray,
-                       miss_total: np.ndarray, extinction_per_m: float, scattering_per_m: float,
-                       speed_m_per_ns: float) -> LookCharges:
-    r"""Step 4 for the pencils of a track segment at one receiver, every look at once.
+@njit(cache=True)
+def _sum_segment(charge, bins, first, last, radii, angles, clocks, source_weight, direction, basis_x, looks,
+                 polynomial, edges, R, g, log_radii, maximum, max_excess, hit_cdf, hit_total, miss_cdf,
+                 miss_total, extinction_per_m, scattering_per_m, speed_m_per_ns, sinh_nodes):
+    """Add the pencils ``first`` to ``last - 1`` of one segment and band, in their order.
 
-    All looks share the position and the clock of the receiver; the
-    profile of each pencil is read once, folded linearly and contracted
-    with the weights of every look (:func:`look_weights`). With one look
-    :func:`fold_weighted_pencil` contracts and folds in one pass. Each pencil writes its own cumulative charges in a
-    bounded block. The reduction visits pencils and moments in input order.
+    ``charge`` (L,) and ``bins`` (L, E - 1) are incremented. See
+    sum_linear_pencils for the formula and an example.
+    """
+    single = len(looks) == 1
+    weights = np.empty((len(looks), MOMENTS))
+    cumulative = np.empty((len(edges), 1))
+    stops_m = edges * speed_m_per_ns
+    stop_decay = np.exp(-extinction_per_m * stops_m)
+    for ray in range(first, last):
+        if single:
+            charge[0] += _fold_single(ray, radii, angles, clocks, source_weight, direction, basis_x, looks,
+                                      polynomial, R, g, log_radii, max_excess, hit_cdf, hit_total, miss_cdf,
+                                      miss_total, extinction_per_m, scattering_per_m, speed_m_per_ns,
+                                      sinh_nodes, stops_m, stop_decay, cumulative[:, 0])
+            add_bin_charges(bins[0], cumulative, 0)
+            continue
+        folded = _fold_ray(ray, weights, radii, angles, clocks, source_weight, direction, basis_x, looks,
+                           polynomial, edges, R, g, log_radii, maximum, max_excess, hit_cdf, hit_total,
+                           miss_cdf, miss_total, extinction_per_m, scattering_per_m, speed_m_per_ns)
+        add_look_charges(charge, bins, weights, folded)
+
+
+@njit(cache=True, nogil=True, parallel={'prange': True, 'numpy': False, 'setitem': False})
+def sum_linear_pencils(offsets: np.ndarray, radii: np.ndarray, angles: np.ndarray, clocks: np.ndarray,
+                       source_weight: np.ndarray, direction: np.ndarray, basis_x: np.ndarray, looks: np.ndarray,
+                       polynomial: np.ndarray, edges: np.ndarray, R: float, g: float, log_radii: np.ndarray,
+                       maximum: float, max_excess: float, hit_cdf: np.ndarray, hit_total: np.ndarray,
+                       miss_cdf: np.ndarray, miss_total: np.ndarray, extinction_per_m: np.ndarray,
+                       scattering_per_m: np.ndarray, speed_m_per_ns: np.ndarray) -> LookCharges:
+    r"""Step 4 for the pencils of the track segments at one receiver, every look at once.
+
+    A segment here is one segment in one band: the pencils ``offsets[s]`` to
+    ``offsets[s + 1] - 1`` with the optics ``s``. All looks share the position
+    and the clock of the receiver; the profile of each pencil is read once,
+    folded linearly and contracted with the weights of every look
+    (:func:`look_weights`). With one look :func:`fold_weighted_pencil`
+    contracts and folds in one pass. The segments run in parallel, the
+    pencils of one segment are added in input order, so the answer does not
+    depend on the number of threads.
 
     Parameters
     ----------
+    offsets : (S + 1,) int array
+        First pencil of every segment, then N.
     radii, angles, clocks, source_weight : (N,) arrays
         Distance (m), angle (rad), clock (ns) and weight of the pencils.
     direction, basis_x : (N, 3) arrays
@@ -1443,8 +1476,8 @@ def sum_linear_pencils(radii: np.ndarray, angles: np.ndarray, clocks: np.ndarray
     R, g, log_radii, maximum, max_excess, hit_cdf, hit_total, miss_cdf, miss_total
         As in :func:`sum_geometry_groups`; the entry rows ``hit_entry`` are
         not read: a linear profile has no inserted entry node.
-    extinction_per_m, scattering_per_m, speed_m_per_ns : float
-        Optics of one band.
+    extinction_per_m, scattering_per_m, speed_m_per_ns : (S,) arrays
+        Optics of the band of every segment.
 
     Returns
     -------
@@ -1458,17 +1491,19 @@ def sum_linear_pencils(radii: np.ndarray, angles: np.ndarray, clocks: np.ndarray
     -------
     One missing pencil with no attenuation, rows 0 below the end and 1 at
     :math:`S_{end}`, a flat acceptance :math:`a_0 = 1` and :math:`\mu_s = 0.02`:
-    the charge is :math:`\mu_s/(\rho R) = 0.02/11`:
+    the charge is :math:`\mu_s/(\rho R) = 0.02/11`. The second segment has the
+    same pencil and twice the scattering:
 
-    >>> result = sum_linear_pencils(radii=np.array([11.0]), angles=np.array([2.0]), clocks=np.zeros(1),
-    ...     source_weight=np.ones(1), direction=np.array([[0.0, 0.0, 1.0]]), basis_x=np.array([[1.0, 0.0, 0.0]]),
+    >>> result = sum_linear_pencils(offsets=np.array([0, 1, 2]), radii=np.full(2, 11.0), angles=np.full(2, 2.0),
+    ...     clocks=np.zeros(2), source_weight=np.ones(2), direction=np.tile([0.0, 0.0, 1.0], (2, 1)),
+    ...     basis_x=np.tile([1.0, 0.0, 0.0], (2, 1)),
     ...     looks=np.array([[0.0, 0.0, 1.0]]), polynomial=np.array([1.0, 0.0, 0.0, 0.0]), edges=np.zeros(0),
     ...     R=1.0, g=0.0, log_radii=np.log(np.array([10.0, 12.0])), maximum=float(np.arcsinh(62.0)),
     ...     max_excess=50.0, hit_cdf=np.zeros((2, 3, 5, 10)), hit_total=np.zeros((2, 3, 10)),
-    ...     miss_cdf=np.zeros((2, 3, 5, 10)), miss_total=np.ones((2, 3, 10)), extinction_per_m=0.0,
-    ...     scattering_per_m=0.02, speed_m_per_ns=0.22)
-    >>> round(float(result.charge[0]) * 11 / 0.02, 12)
-    1.0
+    ...     miss_cdf=np.zeros((2, 3, 5, 10)), miss_total=np.ones((2, 3, 10)), extinction_per_m=np.zeros(2),
+    ...     scattering_per_m=np.array([0.02, 0.04]), speed_m_per_ns=np.full(2, 0.22))
+    >>> (result.charge[:, 0] * 11 / 0.02).round(12).tolist()
+    [1.0, 2.0]
     """
     for r in radii:
         if not pencil_in_atlas(r, R, log_radii):
@@ -1476,37 +1511,14 @@ def sum_linear_pencils(radii: np.ndarray, angles: np.ndarray, clocks: np.ndarray
 
     if np.any(np.diff(edges) < 0):
         raise ValueError('time edges must not decrease')
-    charge = np.zeros(len(looks))
-    bins = np.zeros((len(looks), max(0, len(edges) - 1)))
-    columns = 1 if len(looks) == 1 else MOMENTS
-    capacity = min(1024, max(1, len(radii)))
-    weights = np.empty((capacity, len(looks), MOMENTS))
-    totals = np.empty((capacity, columns))
-    cumulative = np.empty((capacity, len(edges), columns))
+    segments = len(offsets) - 1
+    charge = np.zeros((segments, len(looks)))
+    bins = np.zeros((segments, len(looks), max(0, len(edges) - 1)))
     node_count = hit_cdf.shape[2]
     sinh_nodes = np.array([math.sinh(maximum * k / (node_count - 1)) for k in range(node_count)])
-    stops_m = edges * speed_m_per_ns
-    stop_decay = np.exp(-extinction_per_m * stops_m)
-    for start in range(0, len(radii), capacity):
-        count = min(capacity, len(radii) - start)
-        for i in prange(count):
-            ray = start + i
-            if len(looks) == 1:
-                totals[i, 0] = _fold_single(ray, radii, angles, clocks, source_weight, direction, basis_x,
-                                            looks, polynomial, R, g, log_radii, max_excess, hit_cdf, hit_total,
-                                            miss_cdf, miss_total, extinction_per_m, scattering_per_m,
-                                            speed_m_per_ns, sinh_nodes, stops_m, stop_decay,
-                                            cumulative[i, :, 0])
-                continue
-            folded = _fold_ray(ray, weights[i], radii, angles, clocks, source_weight, direction, basis_x,
-                               looks, polynomial, edges, R, g, log_radii, maximum, max_excess, hit_cdf, hit_total,
-                               miss_cdf, miss_total, extinction_per_m, scattering_per_m, speed_m_per_ns)
-            totals[i] = folded.charge
-            cumulative[i] = folded.cdf
-        for i in range(count):
-            if len(looks) == 1:
-                charge[0] += totals[i, 0]
-                add_bin_charges(bins[0], cumulative[i], 0)
-            else:
-                add_look_charges(charge, bins, weights[i], LinearFold(totals[i], cumulative[i]))
+    for s in prange(segments):
+        _sum_segment(charge[s], bins[s], offsets[s], offsets[s + 1], radii, angles, clocks, source_weight,
+                     direction, basis_x, looks, polynomial, edges, R, g, log_radii, maximum, max_excess, hit_cdf,
+                     hit_total, miss_cdf, miss_total, extinction_per_m[s], scattering_per_m[s],
+                     speed_m_per_ns[s], sinh_nodes)
     return LookCharges(charge=charge, bins=bins)

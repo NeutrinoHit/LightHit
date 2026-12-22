@@ -92,7 +92,16 @@ Method
             \Big\lfloor\frac{t_i - t_0 - z_i/c}{\Delta t_l}\Big\rfloor\Big),
 
    one packet ``"soft"`` per occupied cell. The delay keeps a delayed step
-   out of the front of the halo that moves with the muon.
+   out of the front of the halo that moves with the muon. A family is born
+   late (:func:`born_after_front`) when its root starts more than
+   :math:`\Delta t_p` after the front,
+
+   .. math::
+       t_f - t_0 - \frac{(\mathbf x_f - \mathbf x_0)\cdot\hat a}{c} > \Delta t_p ,
+
+   as the electron of a stopped muon does, microseconds later. Its steps form
+   soft packets of their own, marked ``born_late``: they belong to the event,
+   but not to the halo that moves with the muon.
 6. **Check**: every step of the event is in exactly one packet.
 
 The grouping changes no source value; the accuracy of a packet's light is
@@ -115,7 +124,7 @@ from ..constants import C_VACUUM_M_PER_NS, FRANK_TAMM_PREFACTOR_NM_PER_M
 from ..sources import SpectralLightElements
 
 __all__ = ["PacketConfig", "SourcePacket", "MuonAxis", "SupportSphere", "muon_axis", "family_delays",
-           "family_kind", "soft_groups", "partition_muon", "axial_pieces", "axial_packets",
+           "born_after_front", "family_kind", "soft_groups", "partition_muon", "axial_pieces", "axial_packets",
            "support_sphere", "example_muon_event"]
 
 #: Smallest norm of the light-weighted mean direction
@@ -147,7 +156,8 @@ class PacketConfig:
     #: :math:`\Delta z`, m: length of a soft group along the muon.
     soft_cell_m: float = 5.0
     #: :math:`\Delta t_p`, ns: a step later than this after the light cone of
-    #: its root goes to a late packet.
+    #: its root goes to a late packet; a family whose root is born later than
+    #: this after the front of the muon is ``born_late``.
     prompt_delay_ns: float = 10.0
     #: :math:`\Delta t_l`, ns: width of a late packet in delay and of a soft
     #: group in time after the front.
@@ -176,11 +186,15 @@ class SourcePacket:
         and axial packets, which mix families.
     root_energy_GeV : float or None
         :math:`E_f` of shower, general and late packets, GeV.
+    born_late : bool
+        The roots of its families start more than :math:`\\Delta t_p` after
+        the front of the muon (step 5).
     """
     kind: str
     indices: np.ndarray
     family_uid: int | None = None
     root_energy_GeV: float | None = None
+    born_late: bool = False
 
     def source(self, elements: SpectralLightElements) -> SpectralLightElements:
         """The steps of the packet, in their order in the event.
@@ -378,6 +392,40 @@ def family_delays(midpoints_m: np.ndarray, midpoint_ns: np.ndarray, *, root_star
     return midpoint_ns - float(root_start_ns) - distance / C_VACUUM_M_PER_NS
 
 
+def born_after_front(muon: MuonAxis, *, root_start_m: np.ndarray, root_start_ns: float) -> float:
+    r"""Birth of a root after the front of the muon (step 5).
+
+    .. math::
+        t_f - t_0 - \frac{(\mathbf x_f - \mathbf x_0)\cdot\hat a}{c} .
+
+    Parameters
+    ----------
+    muon : MuonAxis
+        :math:`\hat a, \mathbf x_0, t_0`.
+    root_start_m : (3,) array
+        :math:`\mathbf x_f`, m.
+    root_start_ns : float
+        :math:`t_f`, ns.
+
+    Returns
+    -------
+    float
+        Delay of the birth, ns; about 0 for a delta electron of a fast muon.
+
+    Example
+    -------
+    An electron from the decay of a muon that stopped after 3 m, 2000 ns later:
+
+    >>> muon = MuonAxis(axis=np.array([0.0, 0.0, 1.0]), origin_m=np.zeros(3), start_ns=0.0, primary=np.zeros(0, bool))
+    >>> stop_ns = 3.0 / C_VACUUM_M_PER_NS
+    >>> delay = born_after_front(muon, root_start_m=np.array([0.0, 0.0, 3.0]), root_start_ns=stop_ns + 2000.0)
+    >>> round(delay, 6)
+    2000.0
+    """
+    front_ns = muon.start_ns + float(muon.z_m(np.asarray(root_start_m, float))) / C_VACUUM_M_PER_NS
+    return float(root_start_ns) - front_ns
+
+
 def family_kind(*, pdgid: int, energy_GeV: float, creator: str, config: PacketConfig) -> str:
     r"""Kind of the prompt packet of a family from its root (step 4).
 
@@ -414,7 +462,7 @@ def family_kind(*, pdgid: int, energy_GeV: float, creator: str, config: PacketCo
 
 
 def soft_groups(soft: np.ndarray, *, z_m: np.ndarray, midpoint_ns: np.ndarray, muon: MuonAxis,
-                config: PacketConfig) -> list[SourcePacket]:
+                config: PacketConfig, born_late: bool = False) -> list[SourcePacket]:
     r"""The soft steps in cells along the muon and after its front (step 5).
 
     .. math::
@@ -435,6 +483,8 @@ def soft_groups(soft: np.ndarray, *, z_m: np.ndarray, midpoint_ns: np.ndarray, m
         :math:`t_0`.
     config : PacketConfig
         :math:`\Delta z, \Delta t_l`.
+    born_late : bool
+        Mark of the packets.
 
     Returns
     -------
@@ -457,7 +507,8 @@ def soft_groups(soft: np.ndarray, *, z_m: np.ndarray, midpoint_ns: np.ndarray, m
     keys = np.stack((np.floor(z_m / config.soft_cell_m),
                      np.floor((midpoint_ns - front_ns) / config.late_cell_ns)), axis=1).astype(np.int64)
     _, inverse = np.unique(keys, axis=0, return_inverse=True)
-    return [SourcePacket("soft", soft[inverse == group]) for group in range(int(inverse.max()) + 1)]
+    return [SourcePacket("soft", soft[inverse == group], born_late=born_late)
+            for group in range(int(inverse.max()) + 1)]
 
 
 # ---------------------------------------------------------------------------
@@ -489,7 +540,7 @@ def partition_muon(elements: SpectralLightElements, ancestry: dict, *, primary_u
     list of SourcePacket
         The primary first, then per family in increasing ``family_uid``
         its late packets (increasing delay) and its prompt packet (unknown,
-        shower or general), then the soft groups.
+        shower or general), then the soft groups, those born late last.
 
     Example
     -------
@@ -519,7 +570,7 @@ def partition_muon(elements: SpectralLightElements, ancestry: dict, *, primary_u
     order = secondary[np.argsort(family[secondary], kind="stable")]
     families, starts = np.unique(family[order], return_index=True)
     ends = np.r_[starts[1:], len(order)]
-    soft = []
+    soft = {False: [], True: []}    # steps of the soft families by "born late"
     for family_uid, lo, hi in zip(families, starts, ends):
         indices = order[lo:hi]
         if family_uid < 0 or int(family_uid) not in root_row:
@@ -527,14 +578,16 @@ def partition_muon(elements: SpectralLightElements, ancestry: dict, *, primary_u
             continue
         row = root_row[int(family_uid)]
         energy = float(ancestry["energy_GeV"][row])
+        root = dict(root_start_m=ancestry["start_m"][row], root_start_ns=float(ancestry["start_ns"][row]))
+        born_late = born_after_front(muon, **root) > config.prompt_delay_ns    # used in step 5
 
         # 3. late steps: one packet per cell of the delay d_i > Delta t_p
-        delay = family_delays(midpoints[indices], midpoint_ns[indices], root_start_m=ancestry["start_m"][row],
-                              root_start_ns=float(ancestry["start_ns"][row]))
+        delay = family_delays(midpoints[indices], midpoint_ns[indices], **root)
         late = delay > config.prompt_delay_ns
         late_cell = np.floor(delay[late] / config.late_cell_ns).astype(np.int64)
         for cell in np.unique(late_cell):
-            packets.append(SourcePacket("late", indices[late][late_cell == cell], int(family_uid), energy))
+            packets.append(SourcePacket("late", indices[late][late_cell == cell], int(family_uid), energy,
+                                        born_late=born_late))
         indices = indices[~late]
         if not len(indices):
             continue
@@ -543,14 +596,16 @@ def partition_muon(elements: SpectralLightElements, ancestry: dict, *, primary_u
         kind = family_kind(pdgid=int(ancestry["pdgid"][row]), energy_GeV=energy, creator=str(creators[row]),
                            config=config)
         if kind == "soft":
-            soft.extend(indices.tolist())
+            soft[born_late].extend(indices.tolist())
         else:
-            packets.append(SourcePacket(kind, indices, int(family_uid), energy))
+            packets.append(SourcePacket(kind, indices, int(family_uid), energy, born_late=born_late))
 
-    # 5. soft groups along the muon
-    soft = np.asarray(soft, np.int64)
-    if len(soft):
-        packets += soft_groups(soft, z_m=z[soft], midpoint_ns=midpoint_ns[soft], muon=muon, config=config)
+    # 5. soft groups along the muon: the halo that moves with it, then the families born late
+    for born_late, steps in soft.items():
+        steps = np.asarray(steps, np.int64)
+        if len(steps):
+            packets += soft_groups(steps, z_m=z[steps], midpoint_ns=midpoint_ns[steps], muon=muon, config=config,
+                                   born_late=born_late)
 
     # 6. every step exactly once
     flattened = np.concatenate([packet.indices for packet in packets])

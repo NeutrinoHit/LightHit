@@ -28,6 +28,7 @@ Set them in the shell before Python starts.
 | `OPENBLAS_NUM_THREADS` | set to 1 on Linux ({doc}`05-muon`) | the matrix library starts threads of its own |
 | `MKL_NUM_THREADS` | set to 1 when NumPy uses MKL | the same |
 | `LIGHTHIT_SHOWER_DATA`, `LIGHTHIT_MUON_DATA` | another `shower-data.json` or `muon-data.json` | the files in `LIGHTHIT_DATA` |
+| `LIGHTHIT_MUON_ROWS_GB` | limit of the muon table rows kept by one process, GB | 1; more does not make the muon faster ({doc}`/docs/muon-primary`, "Reading the rows") |
 
 ## When something fails
 

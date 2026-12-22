@@ -117,8 +117,8 @@ bins within 0.81-2.1 % in L1 at three time shifts, and within 7.4 % at the
 (`experiments/ideas/track-first-atlas.toml`). The bundle atlas has 19 radii
 from 3 to 300 m and `|u| <= 8.5 rho` (`computation.md`). The store
 (`TrackFirstAtlasStore`) reads the charge prefixes at once and the time CDFs
-of two radii at a time, checks every file by its SHA-256 and refuses a
-kernel with other optics (`optics_contract.contract_matches`).
+of a radius on demand ("Reading the rows" below), and refuses a kernel with
+other optics (`optics_contract.contract_matches`).
 `query_many` repeats the scalar query in a compiled kernel
 (`_atlas_batch_numba.first_bracket`).
 
@@ -131,6 +131,37 @@ bins at the two radius nodes (`charge_at_radius` for the charge, shared by
 (`NEGATIVE_RECONSTRUCTION_ULPS`) is refused and the piece is computed
 directly. `write_atlas_store` writes an in-memory atlas in the layout of the
 store, which is how the examples and tests read a store without the bundle.
+
+### Reading the rows
+
+OMs are asked one by one and lie at different distances from the track, so
+the same rows are needed again and again: a muon of 100 GeV asks 3176 times for
+the time tables of 72 files of 41 MB. `muon/row_files.py` serves these requests for all
+atlases of the process:
+
+1. a file is compared with its SHA-256 once per process, and again when its
+   size, time stamp or inode changes (each request reads them);
+2. a row stored without compression (the time anchors) is mapped read-only: its
+   pages belong to the file cache of the system, are shared by all processes on
+   the machine and are given back when memory is short. A compressed row is read
+   into the memory of the process;
+3. the rows used last are kept up to `LIGHTHIT_MUON_ROWS_GB`, 1 GB by default,
+   mapped rows included. Threads share them under one lock.
+
+The limit does not set the speed when the rows are mapped. The same muon, 14 cores,
+warm, one process:
+
+| Limit, GB | Rows mapped or read | Wall, s | CPU, s |
+|---|---|---|---|
+| 0.05 | 1220 | 31.6, 30.6 | 99.4, 101.7 |
+| 0.25 | 715 | 31.3, 31.9 | 100.6, 102.4 |
+| 0.5 | 394 | 32.2, 31.4 | 101.8, 100.7 |
+| 1 | 316 | 32.6, 31.0 | 103.1, 100.8 |
+| 2 | 158 | 31.8, 32.8 | 102.6, 103.6 |
+| 4 | 72 | 33.9, 29.1 | 106.1, 100.9 |
+
+1 GB holds all 57 rows of a compressed atlas of the synthetic detector
+(12.1 MB each, 0.69 GB), which an atlas without time anchors uses.
 
 ## Bound
 

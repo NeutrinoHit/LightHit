@@ -31,6 +31,33 @@ the direct rules, see [Primary transport](muon-primary-transport.md).
   family table, the primary uid, the event clock and order 0 (the sink's
   direct ring), which replace steps 1 and 2 below.
 
+## Slow muons
+
+`Detector.components` gives a muon to this route from a kinetic energy at birth of
+`MUON_ROUTE_MIN_GEV` = 50 GeV on (`lighthit.detector`); a slower one stays in the
+shower component. The route puts the halo and the Cherenkov light of a muon on
+straight lines, and a muon that stops bends. Synthetic array, 14 cores, second
+call, 2026-12-22; error is the largest difference of the charge of an OM from
+that of single steps, in units of its Poisson error:
+
+| Muon, GeV | seed | Shower route: s | error | Muon route: s | error | error without the halo line |
+|---:|---:|---:|---:|---:|---:|---:|
+| 5 | 1 | 0.6 | 0.004 | 3.3 | 0.011 | 0.006 |
+| 20 | 1 | 3.2 | 0.012 | 7.2 | 0.023 | 0.020 |
+| 30 | 1 | 5.6 | 0.017 | 10.2 | 0.055 | 0.009 |
+| 30 | 2 | 5.5 | 0.013 | 11.4 | 0.031 | 0.008 |
+| 45 | 1 | 10.4 | 0.009 | 12.5 | 0.010 | 0.010 |
+| 45 | 2 | 9.2 | 0.013 | 14.3 | 0.022 | 0.008 |
+| 62 | 1 | 14.8 | 0.015 | 9.9 | 0.014 | |
+| 100 | 1 | 23.4 | 0.009 | 8.3 | 0.021 | |
+| 200 | 1 | 27.5 | 0.011 | 7.1 | 0.014 | |
+
+The rows from 62 GeV were measured with a bend limit of 2 degrees, the others
+with 1 ([The cone as a line](muon-primary-transport.md#the-cone-as-a-line));
+from 62 GeV the limit makes no difference. The last column switches the halo line
+off with a limit of 2 degrees. A list of `SourceComponent` made by hand is used as
+it is, at any energy.
+
 ## Tables: `muon-data.json`
 
 Found like the shower manifest: `$LIGHTHIT_MUON_DATA`, `<cache>/muon-data.json`,

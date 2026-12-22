@@ -47,7 +47,9 @@ takes the family of every step (the daughter of the muon it descends from,
    quasi-shower); a softer electromagnetic family goes to the soft halo; any
    other family is one `general` packet;
 5. the soft steps are grouped in cells of `soft_cell_m` = 5 m along the muon
-   and 20 ns after its front, `t - t_0 - z/c`, one packet `soft` per cell;
+   and 20 ns after its front, `t - t_0 - z/c`, one packet `soft` per cell.
+   A family whose root starts more than `prompt_delay_ns` after the front (the
+   electron of a stopped muon) has soft packets of its own, marked `born_late`;
 6. every step is checked to be in exactly one packet.
 
 A packet keeps the original steps: positions, directions, velocities,
@@ -131,7 +133,8 @@ them repeats one answer thousands of times. `muon/halo_line.py` takes the
 electromagnetic families below `first_halo_GeV` together:
 
 1. `halo_steps`: the `soft` packets and the showers with a root below
-   `first_halo_GeV`. Hadronic, late and unknown packets stay in the pieces;
+   `first_halo_GeV`. Hadronic, late and unknown packets stay in the pieces,
+   and so does a family born late: the line has the clock of the muon;
 2. `compile_halo_line`: the steps of this event give the photons of every
    band, the share of the light `Lambda(z)` along the muon and the angular
    distribution `W(cos theta)` to it, averaged over the azimuth;

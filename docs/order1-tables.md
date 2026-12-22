@@ -126,7 +126,9 @@ kink. The light of a missing pencil beyond `S_end` is bounded by
 in metres. The readable reading is `ReceiverGeometry.profile` and `.fold`; the
 compiled reading of many groups is `sum_geometry_groups` for a cubic profile and
 `sum_linear_pencils` for a linear one, both in `_receiver_geometry_lookup.py`.
-The linear fold handles a block of pencils in parallel. With one look each
+The linear fold takes the pencils of all segments and bands at one receiver and
+runs the segments in parallel: a segment has 61 pencils on average at the ends of a
+100 GeV muon track, too few to share between threads. With one look each
 pencil contracts the moments before folding. Several looks share a fold
 of all ten moments. The sum visits pencils in input order and moments in
 column order, independent of the number of workers.

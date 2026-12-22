@@ -50,7 +50,10 @@ Method
 ------
 1. **Steps** (:func:`halo_steps`): the soft groups of the partition and the
    electromagnetic families whose root is below ``energy_GeV``. Hadronic,
-   late and unknown packets never join the line.
+   late and unknown packets never join the line, nor do families whose root
+   is born late (:func:`lighthit.muon.muon_packets.born_after_front`): the
+   line runs on the clock of the muon, and the electron of a stopped muon
+   shines microseconds after it.
 2. **Line** (:func:`compile_halo_line`): the steps of the event itself give
    :math:`N_b`, :math:`\Lambda(z)` and :math:`W(\mu)`. A step at the angle
    :math:`\psi` to the muon with the Cherenkov angle :math:`\theta_C` sends
@@ -218,7 +221,7 @@ def halo_steps(packets: list[SourcePacket], energy_GeV: float) -> np.ndarray:
     energy_GeV : float
         Showers with a root below this total energy join, GeV. The soft packets
         (roots below ``PacketConfig.shower_energy_GeV``) join for any positive
-        value; 0 selects nothing.
+        value; 0 selects nothing. Packets ``born_late`` never join.
 
     Returns
     -------
@@ -239,7 +242,7 @@ def halo_steps(packets: list[SourcePacket], energy_GeV: float) -> np.ndarray:
     chosen = []
     for packet in packets:
         small_shower = packet.kind == "shower" and packet.root_energy_GeV < energy_GeV
-        if packet.kind == "soft" or small_shower:
+        if (packet.kind == "soft" or small_shower) and not packet.born_late:
             chosen.append(packet.indices)
     if not chosen:
         return np.empty(0, np.int64)

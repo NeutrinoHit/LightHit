@@ -111,14 +111,14 @@ def test_orientation_linear_panels_match_refined_moment_folds(geometry):
     r=14.3*.216;theta=.2;edges=np.arange(10.,70.,.5)
     looks=np.array([[0.,0.,1.],[.3,.4,np.sqrt(.75)],[.8,.6,0.]])
     poly=np.array([1.,.2,.1,.03]);R=.216
-    response=sum_linear_pencils(radii=np.array([r]),angles=np.array([theta]),clocks=np.array([.1]),
+    response=sum_linear_pencils(offsets=np.array([0,1]),radii=np.array([r]),angles=np.array([theta]),clocks=np.array([.1]),
         source_weight=np.array([1.]),direction=np.array([[0.,0.,1.]]),basis_x=np.array([[1.,0.,0.]]),
         looks=looks,polynomial=poly,edges=edges,R=R,g=geometry.g,log_radii=np.log(geometry.radii_unit*R),
         maximum=geometry.path_u_max,max_excess=geometry.max_excess_unit,hit_cdf=geometry.hit_cdf,
         hit_total=geometry.hit_total,miss_cdf=geometry.miss_cdf,miss_total=geometry.miss_total,
-        extinction_per_m=.1,scattering_per_m=.02,speed_m_per_ns=.22)
-    q=response.charge
-    b=response.bins
+        extinction_per_m=np.array([.1]),scattering_per_m=np.array([.02]),speed_m_per_ns=np.array([.22]))
+    q=response.charge[0]
+    b=response.bins[0]
     reference=geometry.fold(r,theta,SphereSurface(R),extinction_per_m=.1,scattering_per_m=.02,
         speed_m_per_ns=.22,time_edges_ns=edges-.1)
     refq=reference.charge
@@ -285,21 +285,22 @@ def test_tail_bound_of_a_pencil_without_scattering_is_zero_and_of_isotropic_ligh
 
 @pytest.mark.parametrize("count", [1, 2])
 def test_receiver_linear_pencils_keep_order_across_threads(geometry, count):
-    """The ordered reduction covers the last partial block for one and several looks."""
+    """Segments of unequal length, one of them empty, give the same bits for one and several looks."""
     import numba
     from lighthit._receiver_geometry_lookup import sum_linear_pencils
     if numba.config.NUMBA_NUM_THREADS < 2:
         pytest.skip("Two threads are required")
     n = 1031
     radius = 0.2
-    args = dict(radii=np.linspace(14.1, 15., n) * radius, angles=np.linspace(.01, .7, n),
+    args = dict(offsets=np.array([0, 7, 7, 600, n]), radii=np.linspace(14.1, 15., n) * radius, angles=np.linspace(.01, .7, n),
                 clocks=np.linspace(0., 2., n), source_weight=np.arange(1., n + 1.) / n,
                 direction=np.tile([0., 0., 1.], (n, 1)), basis_x=np.tile([1., 0., 0.], (n, 1)),
                 looks=np.array([[0., 0., 1.], [.8, .6, 0.]])[:count], polynomial=np.array([1., .2, .1, .03]),
                 edges=np.arange(10., 60.), R=radius, g=geometry.g, log_radii=np.log(geometry.radii_unit * radius),
                 maximum=geometry.path_u_max, max_excess=geometry.max_excess_unit, hit_cdf=geometry.hit_cdf,
                 hit_total=geometry.hit_total, miss_cdf=geometry.miss_cdf, miss_total=geometry.miss_total,
-                extinction_per_m=.1, scattering_per_m=.02, speed_m_per_ns=.22)
+                extinction_per_m=np.full(4, .1), scattering_per_m=np.full(4, .02),
+                speed_m_per_ns=np.full(4, .22))
     previous = numba.get_num_threads()
     try:
         numba.set_num_threads(1)
@@ -308,5 +309,6 @@ def test_receiver_linear_pencils_keep_order_across_threads(geometry, count):
         actual = sum_linear_pencils(**args)
         np.testing.assert_array_equal(actual.charge, reference.charge)
         np.testing.assert_array_equal(actual.bins, reference.bins)
+        assert not actual.charge[1].any() and np.all(actual.charge[[0, 2, 3]] > 0)
     finally:
         numba.set_num_threads(previous)

@@ -687,6 +687,10 @@ classDiagram
     extinction_per_m : float
     speed_m_per_ns : float
   }
+  class _LitSegment {
+    pencils : SegmentPencils
+    band : _BandOptics
+  }
   class _SegmentQuadrature {
     along : QuadratureRule
     azimuth : QuadratureRule
@@ -701,6 +705,7 @@ classDiagram
     edges_ns : np.ndarray
   }
   _GlassFold --> ReceiverGeometry
+  _LitSegment --> SegmentPencils
   _SegmentQuadrature --> PromptConfig
   _SegmentQuadrature --> QuadratureRule
   class OpticalUnit {
@@ -1307,6 +1312,7 @@ flowchart LR
     _receiver_geometry_lookup_fold_weighted_pencil[fold_weighted_pencil]
     _receiver_geometry_lookup__fold_single[_fold_single]
     _receiver_geometry_lookup__fold_ray[_fold_ray]
+    _receiver_geometry_lookup__sum_segment[_sum_segment]
     _receiver_geometry_lookup_sum_linear_pencils[sum_linear_pencils]
   end
   subgraph _receiver_geometry_fold [_receiver_geometry_fold]
@@ -1321,6 +1327,7 @@ flowchart LR
     receiver_segment__glass_fold[_glass_fold]
     receiver_segment__shared_receivers[_shared_receivers]
     receiver_segment__band_optics[_band_optics]
+    receiver_segment__lit_segments[_lit_segments]
     receiver_segment__band_density[_band_density]
     receiver_segment__segment_pencils[_segment_pencils]
     receiver_segment__fold_pencils[_fold_pencils]
@@ -1602,6 +1609,10 @@ flowchart LR
   _receiver_geometry_lookup__fold_single --> _receiver_geometry_lookup_fold_weighted_pencil
   _receiver_geometry_lookup__fold_single --> _receiver_geometry_lookup_look_weights
   _receiver_geometry_lookup__fold_single --> _receiver_geometry_lookup_pencil_path
+  _receiver_geometry_lookup__sum_segment --> _receiver_geometry_lookup__fold_ray
+  _receiver_geometry_lookup__sum_segment --> _receiver_geometry_lookup__fold_single
+  _receiver_geometry_lookup__sum_segment --> _receiver_geometry_lookup_add_bin_charges
+  _receiver_geometry_lookup__sum_segment --> _receiver_geometry_lookup_add_look_charges
   _receiver_geometry_lookup_contracted_profile --> _receiver_geometry_lookup_contracted_row
   _receiver_geometry_lookup_contracted_profile --> _receiver_geometry_lookup_grid_node_count
   _receiver_geometry_lookup_contracted_profile --> _receiver_geometry_lookup_merge_coincident_nodes
@@ -1626,10 +1637,7 @@ flowchart LR
   _receiver_geometry_lookup_sum_geometry_groups --> _receiver_geometry_lookup_pencil_in_atlas
   _receiver_geometry_lookup_sum_geometry_groups --> _receiver_geometry_lookup_pencil_path
   _receiver_geometry_lookup_sum_geometry_groups --> _receiver_geometry_lookup_unit_tail_bound
-  _receiver_geometry_lookup_sum_linear_pencils --> _receiver_geometry_lookup__fold_ray
-  _receiver_geometry_lookup_sum_linear_pencils --> _receiver_geometry_lookup__fold_single
-  _receiver_geometry_lookup_sum_linear_pencils --> _receiver_geometry_lookup_add_bin_charges
-  _receiver_geometry_lookup_sum_linear_pencils --> _receiver_geometry_lookup_add_look_charges
+  _receiver_geometry_lookup_sum_linear_pencils --> _receiver_geometry_lookup__sum_segment
   _receiver_geometry_lookup_sum_linear_pencils --> _receiver_geometry_lookup_pencil_in_atlas
   _receiver_screening__photon_nodes --> _receiver_screening__photon_angle
   _receiver_screening_radial_rule --> _receiver_screening__photon_angle
@@ -1969,15 +1977,16 @@ flowchart LR
   receiver_prompt_screen_on_threads --> prompt_thread_count
   receiver_segment__fold_pencils --> _receiver_geometry_lookup_sum_linear_pencils
   receiver_segment__glass_fold --> receiver_segment_geometry_for
+  receiver_segment__lit_segments --> receiver_segment__band_density
+  receiver_segment__lit_segments --> receiver_segment__band_optics
+  receiver_segment__lit_segments --> receiver_segment__segment_pencils
   receiver_segment__segment_pencils --> _receiver_segment_numba_segment_pencils
   receiver_segment_gauss_legendre --> receiver_first_rows_QuadratureRule
   receiver_segment_geometry_for --> phase_functions_same_phase_function
-  receiver_segment_segment_order1 --> receiver_segment__band_density
-  receiver_segment_segment_order1 --> receiver_segment__band_optics
   receiver_segment_segment_order1 --> receiver_segment__fold_pencils
   receiver_segment_segment_order1 --> receiver_segment__glass_fold
+  receiver_segment_segment_order1 --> receiver_segment__lit_segments
   receiver_segment_segment_order1 --> receiver_segment__order1_metadata
-  receiver_segment_segment_order1 --> receiver_segment__segment_pencils
   receiver_segment_segment_order1 --> receiver_segment__shared_receivers
   receiver_segment_segment_order1 --> receiver_segment_gauss_legendre
   receiver_time_choose_levels --> receiver_time_greedy_count

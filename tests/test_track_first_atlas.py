@@ -30,18 +30,21 @@ def store_files(folder):
 
 def test_charge_queries_do_not_load_any_cdf_and_match_full_response(tmp_path):
     store_files(tmp_path);store=TrackFirstAtlasStore(tmp_path)
+    kept=lambda:store.rows.resident_bytes(tmp_path)
     look=np.array([.3,.4,np.sqrt(.75)])
     for rho in np.linspace(2.,4.,50):
         q=store.query_charge(rho,look,-rho,1.2*rho)
         np.testing.assert_allclose(q,np.exp(-.1*rho)*2.2)
-    assert store.time_row_loads==0 and len(store._rows)==0
+    assert store.time_row_loads==0 and kept()==0
     rho=2.5;q=store.query_charge(rho,look,-rho,1.2*rho)
     full,bins=store.query(rho,look,-rho,1.2*rho,np.array([-.5,.5,2.])*rho)
     np.testing.assert_allclose(q,full,rtol=1e-14)
-    assert store.time_row_loads==2 and len(store._rows)==2
+    row_bytes=kept()/2
+    assert store.time_row_loads==2 and row_bytes==sum(table.nbytes for table in store.time_row(0))
     store.query(3.5,look,-3.5,3.5,[-1.,1.,5.])
-    assert store.time_row_loads==3 and len(store._rows)==2
-    assert list(store._rows)==[1,2]
+    assert store.time_row_loads==3 and kept()==3*row_bytes
+    store.query(rho,look,-rho,1.2*rho,np.array([-.5,.5,2.])*rho)
+    assert store.time_row_loads==3
 
 
 def test_charge_query_survives_missing_time_rows_but_time_query_reports_error(tmp_path):

@@ -131,7 +131,8 @@ Method
    charges alone, without the time CDFs.
 5. **Store** (:class:`TrackFirstAtlasStore`): the atlas of the data bundle
    on disk; the charge prefixes are read at once, the time CDFs of a radius
-   when a query needs them (two radii resident), every file checked by its
+   when a query needs them, through the cache of the process
+   (:mod:`lighthit.muon.row_files`), which also checks every file by its
    SHA-256; the optics checked by :mod:`lighthit.muon.optics_contract`.
 
 The rows hold :math:`\beta = 1`, one clock speed :math:`v`, one area and
@@ -144,7 +145,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections import OrderedDict
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -156,6 +156,7 @@ from scipy.linalg import qr
 
 from ..phase_functions import phase_record
 from .optics_contract import PRIMARY_SPECTRAL_ORDER, contract_matches, track_first_optical_contract
+from .row_files import RowFiles, npz_tables, shared_rows
 from .track_first_primitive import TrackFirstPrimitive, build_track_first_rows, unit_looks
 
 if TYPE_CHECKING:
@@ -377,8 +378,7 @@ class MonomialPrefixes(Mapping):
         return len(self.NAMES)
 
 
-@dataclass(frozen=True)
-class TimeRow:
+class TimeRow(NamedTuple):
     """The time-CDF prefixes of one radius of a store (step 5).
 
     Attributes
@@ -1469,8 +1469,9 @@ class TrackFirstAtlasStore(TrackFirstQueries):
     grid, ``physics`` with the optics and their fingerprint), one file of
     all charge prefixes and one file of time-CDF prefixes per radius, each
     with its SHA-256. The charge prefixes are read at once, the time rows
-    on first use, at most ``max_resident_rows`` at a time (least recently
-    used first out); a charge query reads no time row.
+    on first use; a charge query reads no time row. The rows are kept in
+    ``rows``, by default the cache shared by all atlases of the process
+    (:func:`lighthit.muon.row_files.shared_rows`).
 
     Attributes
     ----------
@@ -1482,8 +1483,10 @@ class TrackFirstAtlasStore(TrackFirstQueries):
         The grid, as in :class:`TrackFirstAtlas`.
     charge_left, charge_right : (R, K + 1, 10) arrays
     cdf_left, cdf_right : LazyTimeRows
+    rows : lighthit.muon.row_files.RowFiles
+        Checks the files and keeps the time rows used last.
     time_row_loads : int
-        Number of time rows read so far.
+        Number of time rows read or mapped so far.
 
     Example
     -------
@@ -1506,24 +1509,20 @@ class TrackFirstAtlasStore(TrackFirstQueries):
     True
     """
 
-    def __init__(self, directory: str | Path, *, max_resident_rows: int = 2) -> None:
-        if max_resident_rows < 2:
-            raise ValueError("at least two radial rows must fit")
+    def __init__(self, directory: str | Path, *, rows: RowFiles | None = None) -> None:
+        self.rows = shared_rows() if rows is None else rows
         self.directory = Path(directory)
         self.manifest = json.loads((self.directory / "manifest.json").read_text())
         if self.manifest.get("status") != "complete":
             raise ValueError("atlas build incomplete")
         self.metadata = self.manifest["physics"]
-        self.max_resident_rows = int(max_resident_rows)
-        self._rows = OrderedDict()
         self.time_row_loads = 0
         self.radii_m = np.asarray(self.manifest["radii_m"], float)
         self.x_edges = np.asarray(self.manifest["x_edges"], float)
         self.time_over_rho_edges = np.asarray(self.manifest["time_over_rho_edges"], float)
         self.powers = np.asarray(self.manifest["powers"], int)
         path = self.directory / self.manifest["charge_file"]["file"]
-        if _sha256_of_file(path) != self.manifest["charge_file"]["sha256"]:
-            raise ValueError("charge cache checksum mismatch")
+        self.rows.verify(path, self.manifest["charge_file"]["sha256"])
         with np.load(path, allow_pickle=False) as data:
             self.charge_left = data["charge_left"]
             self.charge_right = data["charge_right"]
@@ -1534,7 +1533,7 @@ class TrackFirstAtlasStore(TrackFirstQueries):
         self.cdf_right = LazyTimeRows(self, "cdf_right")
 
     def time_row(self, j: int) -> TimeRow:
-        """The time-CDF prefixes of radius ``j``, read and checked on first use.
+        """The time-CDF prefixes of radius ``j``, from the cache of the process or from its file.
 
         Parameters
         ----------
@@ -1550,23 +1549,20 @@ class TrackFirstAtlasStore(TrackFirstQueries):
         -------
         See :class:`TrackFirstAtlasStore`.
         """
-        if j in self._rows:
-            self._rows.move_to_end(j)
-            return self._rows[j]
         record = self.manifest["rows"][j]
-        path = self.directory / record["file"]
-        if _sha256_of_file(path) != record["sha256"]:
-            raise ValueError("time row checksum mismatch")
-        with np.load(path, allow_pickle=False) as data:
-            row = TimeRow(cdf_left=data["cdf_left"], cdf_right=data["cdf_right"])
-        expected = (len(self.x_edges), len(self.time_over_rho_edges), MONOMIALS)
-        if any(table.shape != expected or not np.isfinite(table).all() for table in (row.cdf_left, row.cdf_right)):
-            raise ValueError("invalid time row dimensions or nonfinite data")
-        self._rows[j] = row
+        return self.rows.row(self.directory / record["file"], sha256=record["sha256"], read=self._read_time_row,
+                             accept=self._check_time_row)
+
+    def _read_time_row(self, path: Path) -> TimeRow:
+        """The tables of one row file, counted in ``time_row_loads``."""
         self.time_row_loads += 1
-        while len(self._rows) > self.max_resident_rows:
-            self._rows.popitem(last=False)
-        return row
+        return TimeRow(**npz_tables(path, TimeRow._fields))
+
+    def _check_time_row(self, row: TimeRow) -> None:
+        """Refuse tables of another grid or with non-finite numbers."""
+        expected = (len(self.x_edges), len(self.time_over_rho_edges), MONOMIALS)
+        if any(table.shape != expected or not np.isfinite(table).all() for table in row):
+            raise ValueError("invalid time row dimensions or nonfinite data")
 
     def validate_kernel(self, kernel: TransportKernel) -> bool:
         """Refuse a kernel with other optics, efficiency, acceptance or OM area.
@@ -1593,6 +1589,5 @@ class TrackFirstAtlasStore(TrackFirstQueries):
 
     @property
     def resident_bytes(self) -> int:
-        """Memory of the charge prefixes and the resident time rows, bytes."""
-        return (self.charge_left.nbytes + self.charge_right.nbytes
-                + sum(row.cdf_left.nbytes + row.cdf_right.nbytes for row in self._rows.values()))
+        """Bytes of the charge prefixes and of the kept time rows, mapped ones included."""
+        return self.charge_left.nbytes + self.charge_right.nbytes + self.rows.resident_bytes(self.directory)

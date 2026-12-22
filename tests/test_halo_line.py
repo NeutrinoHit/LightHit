@@ -215,6 +215,56 @@ def test_late_and_hadronic_steps_never_join_the_line():
     assert not len(hl.halo_steps(partition_muon(event, hadronic, primary_uid=1), np.inf))
 
 
+def stopped_muon(delay_ns):
+    """The example event whose last soft electron is born ``delay_ns`` after the front, as from the decay of the muon."""
+    event, ancestry = example_muon_event()
+    start_ns, end_ns, root_ns = event.start_ns.copy(), event.end_ns.copy(), ancestry["start_ns"].copy()
+    for times in (start_ns, end_ns):
+        times[10] += delay_ns
+    root_ns[2] += delay_ns
+    return replace(event, start_ns=start_ns, end_ns=end_ns), dict(ancestry, start_ns=root_ns)
+
+
+def test_a_family_born_late_never_joins_the_line():
+    assert hl.halo_steps(partition_muon(*stopped_muon(9.9), primary_uid=1), 1.).tolist() == [9, 10]
+    late = partition_muon(*stopped_muon(2000.), primary_uid=1)
+    assert [(p.kind, p.indices.tolist(), p.born_late) for p in late if p.kind == "soft"] == [
+        ("soft", [9], False), ("soft", [10], True)]
+    assert hl.halo_steps(late, 1.).tolist() == [9]
+    # a small shower born late: 0.5 GeV
+    event, ancestry = stopped_muon(2000.)
+    ancestry = dict(ancestry, energy_GeV=np.array([5., .05, .5]))
+    packets = partition_muon(event, ancestry, primary_uid=1)
+    assert hl.halo_steps(packets, 1.).tolist() == [9]
+    rest = axial_packets(event, packets, primary_uid=1, length_m=5., family_GeV=1., left_out=np.array([9]))
+    assert sum((p.indices == 10).sum() for p in rest) == 1      # its light is kept, with its own clock
+
+
+def test_the_order1_of_a_decay_electron_is_outside_the_prompt_window(tmp_path, secondary_glass):
+    """The route puts the electron of a stopped muon at its own time: nothing of it in the bins of the muon."""
+    from lighthit.muon import joint_muon as jm
+    kernel, _, _ = case(tmp_path, secondary_glass)
+    ids, origins_ns = np.arange(2), np.zeros(2)
+    optics = jm._SecondaryOptics(ids=ids, origins_ns=origins_ns, positions_m=None, looks=None, alpha=None,
+                                 wavelength_nm=None, phase_index=None, scale=None, bundle=None)
+    config = JointMuonConfig(first_source="axial", first_halo_GeV=1., primary_uid=1)
+
+    def order1(delay_ns, steps=slice(None)):
+        event, ancestry = stopped_muon(delay_ns)
+        chosen = np.zeros(len(event), bool)
+        chosen[steps] = True
+        event = event.subset(chosen)
+        ancestry = dict(ancestry, element_family=ancestry["element_family"][chosen])
+        return jm._secondary_order1(kernel, event, partition_muon(event, ancestry, primary_uid=1), optics=optics,
+                                    progress=None, config=config)
+
+    late, without, prompt = order1(2000.), order1(2000., slice(0, 10)), order1(0.)
+    np.testing.assert_allclose(late.bins_pe, without.bins_pe, rtol=1e-12, atol=0)
+    electron_pe = late.charge_pe - without.charge_pe
+    assert np.all(electron_pe > 0)                               # the charge of all times keeps its light
+    assert np.all((prompt.bins_pe - without.bins_pe).sum(axis=1) > .5 * electron_pe)
+
+
 def test_route_adds_the_line_to_the_order1_of_the_other_families(tmp_path, secondary_glass):
     from lighthit.muon import joint_muon as jm
     kernel, source, packets = case(tmp_path, secondary_glass)
