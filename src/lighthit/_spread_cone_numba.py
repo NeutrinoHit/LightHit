@@ -88,6 +88,14 @@ BESSEL_SERIES_RTOL = 1e-17
 #: ``test_bessel_i0_scaled``, which also holds 1.4e-15 below it), negligible beside the
 #: 2e-5 of the cap quadrature (``test_spread_cone_cap_mean_against_a_dense_cap``).
 BESSEL_ASYMPTOTIC_TERMS = 11
+#: :func:`bessel_i0_scaled`: largest number of terms of the power series; the
+#: term :math:`m` = 45 at the limit 15 is below 1e-20 of the sum.
+BESSEL_SERIES_TERMS = 48
+#: :math:`1/m^2` of the power series and :math:`(2m - 1)^2/(8m)` of the
+#: asymptotic one, so that a term costs no division.
+BESSEL_SERIES_FACTORS = np.array([0.0] + [1.0 / (m * m) for m in range(1, BESSEL_SERIES_TERMS)])
+BESSEL_ASYMPTOTIC_FACTORS = np.array([0.0] + [(2.0 * m - 1.0) ** 2 / (8.0 * m)
+                                              for m in range(1, BESSEL_ASYMPTOTIC_TERMS + 1)])
 
 
 # ---------------------------------------------------------------------------
@@ -123,18 +131,17 @@ def bessel_i0_scaled(z: float) -> float:
         term = 1.0
         total = 1.0
         quarter_z2 = 0.25 * z * z
-        m = 1
-        while True:
-            term *= quarter_z2 / (m * m)
+        for m in range(1, BESSEL_SERIES_TERMS):
+            term *= quarter_z2 * BESSEL_SERIES_FACTORS[m]
             total += term
             if term < BESSEL_SERIES_RTOL * total:
                 break
-            m += 1
         return total * np.exp(-z)
+    inverse_z = 1.0 / z
     term = 1.0
     total = 1.0
     for m in range(1, BESSEL_ASYMPTOTIC_TERMS + 1):
-        term *= (2.0 * m - 1.0) * (2.0 * m - 1.0) / (8.0 * m * z)
+        term *= BESSEL_ASYMPTOTIC_FACTORS[m] * inverse_z
         total += term
     return total / np.sqrt(2.0 * np.pi * z)
 
@@ -206,8 +213,41 @@ def spread_cone_density(kappa: float, alpha: float, theta: float) -> float:
     >>> round(float(p * 2 * np.pi * np.sin(0.7) / np.sqrt(1e4 / (2 * np.pi))), 4)
     1.0
     """
-    z = kappa * np.sin(alpha) * np.sin(theta)
-    return vmf_normalisation(kappa) * np.exp(-kappa * (1.0 - np.cos(alpha - theta))) * bessel_i0_scaled(z)
+    return cone_density_of_cosines(normalisation=vmf_normalisation(kappa), kappa=kappa, cos_alpha=np.cos(alpha),
+                                   sin_alpha=np.sin(alpha), cos_theta=np.cos(theta), sin_theta=np.sin(theta))
+
+
+@njit(cache=True, nogil=True, inline="always")
+def cone_density_of_cosines(normalisation: float, kappa: float, cos_alpha: float, sin_alpha: float,
+                            cos_theta: float, sin_theta: float) -> float:
+    r""":func:`spread_cone_density` from the cosines and sines of :math:`\alpha` and :math:`\theta`.
+
+    The cap mean takes many :math:`\alpha` at one :math:`\theta` and
+    :math:`\kappa`, so the normalisation and the functions of
+    :math:`\theta` are evaluated once.
+
+    Parameters
+    ----------
+    normalisation : float
+        :func:`vmf_normalisation` of ``kappa``.
+    kappa : float
+        :math:`\kappa > 0`.
+    cos_alpha, sin_alpha, cos_theta, sin_theta : float
+
+    Returns
+    -------
+    float
+        :math:`p(\alpha)`, 1/sr.
+
+    Example
+    -------
+    >>> p = cone_density_of_cosines(vmf_normalisation(4.0), 4.0, np.cos(0.6), np.sin(0.6), np.cos(0.7), np.sin(0.7))
+    >>> bool(p == spread_cone_density(4.0, 0.6, 0.7))
+    True
+    """
+    z = kappa * sin_alpha * sin_theta
+    cos_difference = cos_alpha * cos_theta + sin_alpha * sin_theta
+    return normalisation * np.exp(-kappa * (1.0 - cos_difference)) * bessel_i0_scaled(z)
 
 
 @njit(cache=True, nogil=True, inline="always")
@@ -257,7 +297,9 @@ def spread_cone_cap_mean(kappa: float, alpha: float, theta: float, rho: float, c
     m = len(cap_nodes)
     if m == 0:
         return spread_cone_density(kappa, alpha, theta)
+    normalisation = vmf_normalisation(kappa)
     cos_alpha, sin_alpha = np.cos(alpha), np.sin(alpha)
+    cos_theta, sin_theta = np.cos(theta), np.sin(theta)
     total = 0.0
     for i in range(m):
         a = rho * np.sqrt(0.5 * (cap_nodes[i] + 1.0))
@@ -265,7 +307,10 @@ def spread_cone_cap_mean(kappa: float, alpha: float, theta: float, rho: float, c
         for azimuth in range(2 * m):
             phi = 2.0 * np.pi * (azimuth + 0.5) / (2 * m)
             cos_psi = min(max(cos_alpha * cos_a + sin_alpha * sin_a * np.cos(phi), -1.0), 1.0)
-            total += 0.5 * cap_weights[i] / (2 * m) * spread_cone_density(kappa, np.arccos(cos_psi), theta)
+            density = cone_density_of_cosines(normalisation=normalisation, kappa=kappa, cos_alpha=cos_psi,
+                                              sin_alpha=np.sqrt(1.0 - cos_psi * cos_psi), cos_theta=cos_theta,
+                                              sin_theta=sin_theta)
+            total += 0.5 * cap_weights[i] / (2 * m) * density
     return total
 
 
@@ -327,14 +372,14 @@ def smeared_chord(table: np.ndarray, y0: float, log_step: float, x_over_sigmas: 
 @njit(cache=True, nogil=True, inline="always")
 def cap_light(r_m: float, radius_m: float, sub_light: np.ndarray, dr_m: float) -> float:
     r""":math:`\Omega(r)/(\pi R^2)` times the light of all sub-bands at :math:`r`
-    (last row of ``sub_light``): the part of a pair's bound that depends on
+    (last column of ``sub_light``): the part of a pair's bound that depends on
     :math:`r` alone; it decreases with :math:`r` (step 8).
 
     Parameters
     ----------
     r_m, radius_m : float
         :math:`r` and :math:`R`, m.
-    sub_light : (K + 1, M) array
+    sub_light : (M, K + 1) array
         :math:`L_{0k}(r)` with the sum in the last row.
     dr_m : float
         :math:`\Delta r`, m.
@@ -346,12 +391,12 @@ def cap_light(r_m: float, radius_m: float, sub_light: np.ndarray, dr_m: float) -
 
     Example
     -------
-    >>> light = cap_light(r_m=10.0, radius_m=0.2, sub_light=np.ones((2, 100)), dr_m=1.0)
+    >>> light = cap_light(r_m=10.0, radius_m=0.2, sub_light=np.ones((100, 2)), dr_m=1.0)
     >>> round(light * 10.0 ** 2, 4)
     1.0001
     """
     return (cap_solid_angle(r_m, radius_m) / (np.pi * radius_m * radius_m)
-            * distance_table(table=sub_light, dr_m=dr_m, r_m=r_m, row=sub_light.shape[0] - 1))
+            * distance_table(table=sub_light, dr_m=dr_m, r_m=r_m, band=sub_light.shape[1] - 1))
 
 
 @njit(cache=True, nogil=True)
@@ -412,7 +457,7 @@ def reach_of_spread_step(scale: float, radius_m: float, sub_light: np.ndarray, d
         :math:`\max(A\,a)\, p_{max}\, w_0`.
     radius_m : float
         :math:`R`, m.
-    sub_light : (K + 1, M) array
+    sub_light : (M, K + 1) array
         :math:`L_{0k}(r)` with the sum in the last row.
     dr_m : float
         :math:`\Delta r`, m.
@@ -430,12 +475,12 @@ def reach_of_spread_step(scale: float, radius_m: float, sub_light: np.ndarray, d
     With :math:`L = 1` everywhere the bound is ``scale`` :math:`\Omega/(\pi R^2) \approx` ``scale``
     :math:`/r^2`, which reaches 1e-8 at :math:`r = 100` m:
 
-    >>> reach = reach_of_spread_step(scale=1e-4, radius_m=0.2, sub_light=np.ones((2, 1001)), dr_m=1.0,
+    >>> reach = reach_of_spread_step(scale=1e-4, radius_m=0.2, sub_light=np.ones((1001, 2)), dr_m=1.0,
     ...                              pair_tolerance_pe=1e-8)
     >>> 100.0 < reach < 101.0
     True
     """
-    low, high = radius_m, dr_m * (sub_light.shape[1] - 1)
+    low, high = radius_m, dr_m * (sub_light.shape[0] - 1)
     if scale * cap_light(r_m=low, radius_m=radius_m, sub_light=sub_light, dr_m=dr_m) <= pair_tolerance_pe:
         return low
     if scale * cap_light(r_m=high, radius_m=radius_m, sub_light=sub_light, dr_m=dr_m) > pair_tolerance_pe:
@@ -551,7 +596,7 @@ def sub_band_pair_bound(pair: Pair, piece: Piece, light_all: float, theta_low: f
     piece : Piece
         The point emitter (:math:`\kappa`, ``peak_density``, :math:`w_0`, :math:`w_2`).
     light_all : float
-        :math:`L_0(r)`, the sum of the sub-bands in the last row of the table.
+        :math:`L_0(r)`, the sum of the sub-bands in the last column of the table.
     theta_low, theta_high : float
         Cone angles of the two ends of the band, rad.
 
@@ -659,9 +704,10 @@ def spread_pair_in_sub_bands(pair: Pair, piece: Piece, cap_nodes: np.ndarray, ca
     beta, kappa = piece.beta, piece.kappa
     n_phase_sub_band, sub_light0 = tables.sub_band_n_phase, tables.sub_band_light0
     sub_light2, dr_m = tables.sub_band_light2, tables.sub_band_dr_m
-    light_all = distance_table(table=sub_light0, dr_m=dr_m, r_m=r_m, row=sub_light0.shape[0] - 1)
+    light_all = distance_table(table=sub_light0, dr_m=dr_m, r_m=r_m, band=sub_light0.shape[1] - 1)
     theta_low = np.arccos(1.0 / (beta * n_phase_sub_band[0]))
     theta_high = np.arccos(1.0 / (beta * n_phase_sub_band[len(n_phase_sub_band) - 1]))
+    cap_factor = prefactor * np.pi * np.pi * rho * rho
     # 8. bound of the pair
     if numerics.pair_tolerance_pe > 0.0:
         bound = sub_band_pair_bound(pair=pair, piece=piece, light_all=light_all, theta_low=theta_low,
@@ -682,9 +728,9 @@ def spread_pair_in_sub_bands(pair: Pair, piece: Piece, cap_nodes: np.ndarray, ca
             cos_theta = 1.0 / (beta * n_phase_sub_band[k])
             p_mean = spread_cone_cap_mean(kappa=kappa, alpha=alpha, theta=np.arccos(cos_theta), rho=rho,
                                           cap_nodes=cap_nodes, cap_weights=cap_weights)
-        light = prefactor * np.pi * np.pi * rho * rho * p_mean * (
-            piece.w0 * distance_table(table=sub_light0, dr_m=dr_m, r_m=r_m, row=k)
-            + piece.w2 * distance_table(table=sub_light2, dr_m=dr_m, r_m=r_m, row=k))
+        light = cap_factor * p_mean * (
+            piece.w0 * distance_table(table=sub_light0, dr_m=dr_m, r_m=r_m, band=k)
+            + piece.w2 * distance_table(table=sub_light2, dr_m=dr_m, r_m=r_m, band=k))
         if light <= 0.0:
             continue
         total += light

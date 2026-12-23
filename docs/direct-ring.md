@@ -166,6 +166,51 @@ Cost on one thread of an Apple M4 Pro (`scripts/direct_ring_timing.py 100`): the
 synthetic water take 3.10 s with their spread (10.5 million pairs) and 0.20 s
 sharp; the spread raises the direct light of the cluster from 43.52 to 44.74 pe.
 
+## Cells of the wide steps
+
+Slow electrons scatter strongly inside one Geant4 step, and their steps carry a
+spread `sigma` of 1 to 30 degrees. At 10 TeV the steps with `sigma` above 10
+degrees bring 14-25 % of the direct light and took 80 % of the time of order 0.
+The light of such a step on an OM hardly changes when its direction, cone angle
+or position moves by a small part of `sigma`, so steps that agree to that
+accuracy shine as one (`lighthit.ring_cells`, `RingConfig.cells`).
+
+A step goes into a cell when `sigma` exceeds 0.5 degrees, its whole band radiates
+and it is shorter than the cell. A cell holds one class of `sigma` (`kappa`
+within a factor of `2^(1/2)`); its size is
+
+| variable | size of a cell |
+|---|---|
+| direction | `f sigma`, `f = 0.7` |
+| cone angle | `f sigma / 2` |
+| position | the largest power of two below `min(f sigma r, 0.25 m)`, `r` the distance to the nearest OM |
+| time | 1 ns |
+
+The step that shines for the cell has the summed light, the light-weighted mean
+position and time, the mean direction and the `kappa` whose mean cosine is that
+of the steps together. The light, its centre and the spread of its directions are
+kept, so the error is of the fourth order in the size of the cell over `sigma`.
+Sharp steps, and events whose steps the cells reduce by less than a factor of
+1.25 (`min_reduction`), are taken step by step. `cells=None` takes every
+step; the light sink of lighthit-g4 and `streamed.stream_elements` always do.
+
+Measured on 2026-12-22 on Geant4 events at the 288 OMs of the example cluster of
+the kit tables (Apple M4 Pro, 14 threads), against every step by itself. `sigma_Q`
+is the Poisson error of the charge of the OM or of the bin, which is taken to
+hold at least 0.1 pe:
+
+| event | order 0, steps | with cells | charge, sum | OM above 0.1 pe, largest | OM, in `sigma_Q` | bin, in `sigma_Q` |
+|---|---:|---:|---:|---:|---:|---:|
+| e- 10 TeV | 46 s | 7.9 s | -4.9e-5 | 5.0e-4 | 2.0e-3 | 0.016 |
+| pi+ 10 TeV | 39 s | 9.0 s | -1.1e-5 | 3.5e-4 | 6.2e-4 | 0.084 |
+| mu- 10 TeV | 3.7 s | 2.6 s | -1.8e-5 | 2.2e-4 | 3.9e-4 | 0.009 |
+| mu- 100 TeV | 59 s | 23 s | -3.3e-7 | 3.6e-4 | 1.7e-3 | 0.020 |
+
+The times hold the faster evaluation of the spread cone as well (no divisions in
+the Bessel factors, the tables of a distance side by side in memory). On a source
+of wide steps alone, 4 m from an OM, the charge is low by 1.3e-3
+(`tests/test_ring_cells.py`).
+
 ## Step by step
 
 `notebooks/direct_ring.ipynb` runs the method step by step on one step and one

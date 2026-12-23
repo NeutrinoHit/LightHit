@@ -397,7 +397,8 @@ def full_spectrum_screen(positions, looks, origins, targets, source, tables):
         * Optional trailing arguments, with units as in ``pencil_groups``:
           ``hierarchy_parent``, ``next_node``, ``hierarchy_smoothing``, ``theta_thresholds``,
           ``theta_lut``, ``theta_first``, ``geometry_ids``, ``geometry_count``,
-          ``hierarchy_time_var`` and ``hierarchy_time_var_max`` (ns²), ``r_min`` and ``r_max`` (m).
+          ``hierarchy_time_var`` and ``hierarchy_time_var_max`` (ns²), ``r_min`` and ``r_max`` (m),
+          ``last_arrival`` (ns).
     tables : tuple
         Arguments of :func:`lighthit._receiver_first_lookup.charge_groups` after the
         radii, angles and moments: ``log_radii``, ``R`` (m), ``g``, arrays ``mu``

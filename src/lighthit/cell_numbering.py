@@ -29,16 +29,24 @@ Method
    least twice the rows; a slot taken by another key moves the row to the
    next slot (open addressing), so equal keys meet in one slot and distinct
    keys never share a number.
+   Many rows are cut into blocks of :data:`BLOCK_ROWS` that run on threads.
+   The distinct rows of the blocks, in the order of the blocks, are then
+   numbered once more: the first row of a key in this list is its first row
+   in the whole array, so the numbers are those of one pass.
 2. **Numbers** (:func:`cell_index`, :func:`cell_order_of_appearance`). The
    distinct rows are numbered in the order of their first appearance, or in
-   the lexicographic order of their keys (that of ``np.unique``).
+   the lexicographic order of their keys (that of ``np.unique``). For the
+   sort, neighbouring columns are packed into as few 64-bit words as their
+   ranges allow (:func:`packed_columns`), which keeps the order.
 """
 from __future__ import annotations
+
+from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 from numba import njit
 
-__all__ = ["HASH_START", "HASH_MULTIPLIER", "HASH_SHIFT", "first_seen", "cell_index",
+__all__ = ["HASH_START", "HASH_MULTIPLIER", "HASH_SHIFT", "BLOCK_ROWS", "first_seen", "packed_columns", "cell_index",
            "cell_order_of_appearance"]
 
 
@@ -49,11 +57,18 @@ HASH_MULTIPLIER = 0xBF58476D1CE4E5B9
 HASH_SHIFT = 31
 
 
-@njit(cache=True)
+#: Largest value of a signed 64-bit word of :func:`packed_columns`.
+LARGEST_WORD = (1 << 63) - 1
+
+#: Rows of one block of :func:`first_seen`: large against the start of a
+#: thread, small enough for the table of a block to stay in the cache.
+BLOCK_ROWS = 1 << 18
+
+
 def first_seen(key: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """Number of the distinct row of every row of ``key``, in order of first appearance (step 1).
 
-    A Numba kernel; its numpy reference is
+    The numpy reference is
     ``np.unique(key, axis=0, return_index=True, return_inverse=True)``
     renumbered by first index (``tests/test_cell_numbering.py``).
 
@@ -74,6 +89,27 @@ def first_seen(key: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     >>> ids.tolist(), first.tolist()
     ([0, 1, 0], [0, 1])
     """
+    from .prompt import thread_count
+    if len(key) <= BLOCK_ROWS or thread_count() == 1:
+        return _first_seen_in_block(key)
+    # the distinct rows of every block
+    starts = range(0, len(key), BLOCK_ROWS)
+    with ThreadPoolExecutor(thread_count()) as pool:
+        blocks = list(pool.map(lambda start: _first_seen_in_block(key[start:start + BLOCK_ROWS]), starts))
+    # their distinct rows, in the order of the blocks
+    row = np.concatenate([start + first for start, (_, first) in zip(starts, blocks)])
+    number, first_of_list = _first_seen_in_block(key[row])
+    ids = np.empty(len(key), np.int64)
+    done = 0
+    for start, (ids_of_block, first) in zip(starts, blocks):
+        ids[start:start + len(ids_of_block)] = number[done:done + len(first)][ids_of_block]
+        done += len(first)
+    return ids, row[first_of_list]
+
+
+@njit(cache=True, nogil=True)
+def _first_seen_in_block(key):
+    """Step 1 in one pass over the rows (:func:`first_seen`)."""
     rows, columns = key.shape
     size = 1
     while size < 2 * rows + 2:
@@ -110,6 +146,49 @@ def first_seen(key: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     return ids, first[:used]
 
 
+def packed_columns(key: np.ndarray) -> list[np.ndarray]:
+    r"""The columns of ``key`` packed into few words of the same lexicographic order (step 2).
+
+    Columns :math:`a, b` of ranges :math:`n_a, n_b` become
+    :math:`(a - a_{min})\, n_b + (b - b_{min})` while the product of the
+    ranges stays below :math:`2^{63}`.
+
+    Parameters
+    ----------
+    key : (N, C) int64 array
+
+    Returns
+    -------
+    list of (N,) int64 arrays
+        The words, the leading one first.
+
+    Example
+    -------
+    Ranges 3 and 5: one word :math:`5 (a - 1) + b`.
+
+    >>> [word.tolist() for word in packed_columns(np.array([[2, 0], [1, 4], [3, 1]]))]
+    [[5, 4, 11]]
+    """
+    if not len(key):
+        return [key[:, 0]]
+    low, high = key.min(axis=0), key.max(axis=0)
+    words = []
+    states = LARGEST_WORD + 1
+    for column, first, last in zip(key.T, low.tolist(), high.tolist()):
+        size = last - first + 1
+        if size > LARGEST_WORD:
+            # a range of 64 bits stays as it is
+            words.append(column)
+            states = LARGEST_WORD + 1
+        elif states * size > LARGEST_WORD:
+            words.append(column - first)
+            states = size
+        else:
+            words[-1] = words[-1] * size + (column - first)
+            states *= size
+    return words
+
+
 def cell_index(key: np.ndarray) -> np.ndarray:
     """Number of the cell of every row of ``key``, cells in lexicographic order of their keys.
 
@@ -135,7 +214,7 @@ def cell_index(key: np.ndarray) -> np.ndarray:
     key = np.ascontiguousarray(key, np.int64)
     ids, first = first_seen(key)
     distinct = key[first]
-    order = np.lexsort(distinct.T[::-1])
+    order = np.lexsort(packed_columns(distinct)[::-1])
     rank = np.empty(len(first), np.int64)
     rank[order] = np.arange(len(first))
     return rank[ids]

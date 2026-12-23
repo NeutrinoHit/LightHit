@@ -1102,6 +1102,7 @@ flowchart LR
     _receiver_first_groups__store_geometry[_store_geometry]
     _receiver_first_groups__find_geometry[_find_geometry]
     _receiver_first_groups_parent_stands[parent_stands]
+    _receiver_first_groups__all_late[_all_late]
     _receiver_first_groups_pencil_frame[pencil_frame]
     _receiver_first_groups_angular_spread[angular_spread]
     _receiver_first_groups_angle_cell[angle_cell]
@@ -1593,6 +1594,7 @@ flowchart LR
   _receiver_first_groups__regroup --> _receiver_first_groups_angle_cell
   _receiver_first_groups_angle_cell --> _receiver_angle_cells_theta_cell
   _receiver_first_groups_pencil_groups --> _receiver_first_groups__add_pencil
+  _receiver_first_groups_pencil_groups --> _receiver_first_groups__all_late
   _receiver_first_groups_pencil_groups --> _receiver_first_groups__emit_nodes
   _receiver_first_groups_pencil_groups --> _receiver_first_groups__empty_store
   _receiver_first_groups_pencil_groups --> _receiver_first_groups__empty_table

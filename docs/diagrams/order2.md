@@ -444,6 +444,10 @@ classDiagram
     delayed : list[DelayedGroup]
     beyond : np.ndarray
   }
+  class DelayedSpectra {
+    spectra : np.ndarray
+    exact : np.ndarray
+  }
   DelayGroups --> DelayedGroup
   class NearRule {
     panel_m : float
@@ -743,6 +747,7 @@ flowchart LR
   end
   subgraph shower_ge2 [shower.ge2]
     shower_ge2_delay_groups[delay_groups]
+    shower_ge2_delayed_spectra[delayed_spectra]
     shower_ge2__numba_threads_for[_numba_threads_for]
     shower_ge2__compile_emitting_bands[_compile_emitting_bands]
     shower_ge2_node_sources[node_sources]

@@ -74,7 +74,9 @@ a supplied one that differs from it by whole bins.
    `prompt_delay_ns` (20 ns) are prompt. Later steps that cannot reach the
    readout window count in the charge only (zero frequency); the others are
    grouped in `delayed_cell_ns` (20 ns) cells, each read on its own shifted
-   clock. Orders 0 and 1 are computed in physical time on all steps.
+   clock. A cell keeps its own charge at every OM; its pulse shape is that of
+   all cells together unless it brings `delayed_exact_pe` (0.01 pe) or more
+   (step 7). Orders 0 and 1 are computed in physical time on all steps.
 2. **Order >=2 source.** Each node band compiles its own threshold, phase index
    and photon weights `C0/lambda^2 + C2/(lambda^2 n^2)` into an axial-slice
    basis (`axial_slices.compile_axial_slices` with `ShowerBasis`: slices every
@@ -130,7 +132,14 @@ a supplied one that differs from it by whole bins.
    on it. If any exact value exceeds twice the prediction, all reachable OMs
    are computed exactly (`ge2_predictor.fallback_to_exact`). A predicted value
    never activates an OM.
-7. **All frequencies** for active OMs (and each delayed group), demodulation by
+7. **All frequencies** for active OMs. The delayed cells are many and dim: 37
+   cells bring 0.55 of 3288 pe of a pi+ of 10 TeV, each less than 0.003 pe to
+   any OM. Their steps, each on the clock of its cell, are therefore summed once
+   over all frequencies, which gives the common pulse shape; the charge of
+   every cell comes from its zero frequency (`shower.ge2.delayed_spectra`).
+   Against every cell computed by itself the bins move by at most 5e-4 pe (pi+
+   1 TeV) and 1.3e-3 pe (10 TeV), 3e-3 of their Poisson error, and the cells of
+   the 10 TeV event take 3.4 s instead of 26 s. Then demodulation by
    the OM origin, cubic interpolation from 65 to 321 frequencies, inversion to
    bins (`readout.inverse_bins`).
 
@@ -152,12 +161,15 @@ and bins with `active` false. None (default) or a value at or above
 
 ## What is exact and what is approximated
 
-* Order 0 uses the original steps and continuous spectrum. The receiver is
+* Order 0 uses the original steps, the widely spread ones in fine cells
+  (`direct-ring.md`, "Cells of the wide steps"), and the continuous spectrum.
+  The receiver is
   the supplied OM sphere at every distance. The ring replaces the sphere's
   rays by the cap average around the central ray and the acceptance at the
   central ray; against the former first-entry integral over the sphere it
   differed by 0.004-0.009% in OM charge and 0.09-0.4% in bins (`direct-ring.md`).
-* Approximated: emission cells for orders 1 and >=2 (from about 1 TeV);
+* Approximated: the pulse shape of the dim delayed cells; emission cells for
+  orders 1 and >=2 (from about 1 TeV);
   order 1 grouping and band fusion; the order >=2 source basis
   (axial interpolation, transverse stencil, time lattice); node-band
   interpolation of the kernels, cubic refit of the folded kernels, `complex64`
@@ -169,6 +181,7 @@ and bins with `active` false. None (default) or a value at or above
 `basis=ShowerBasis()`, `prompt` as above, `frequency_nodes=65`,
 `band_rank=3`, `fold_subdivide=1`, `predictor_cell_m=2.0`,
 `predictor_safety=2.0`, `prompt_delay_ns=20`, `delayed_cell_ns=20`,
+`delayed_exact_pe=0.01`,
 `ring=RingConfig()`, `cells=EmissionCells()`,
 `nodes=None`. A `ShowerBasis` with `track_uid` or `apply_tolerance_pe`
 is refused.

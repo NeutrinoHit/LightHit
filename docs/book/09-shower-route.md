@@ -90,6 +90,21 @@ lies beyond the window) adds to the charge at $\omega = 0$ only
 source emitted 250 ns later: the order $\ge 2$ waveform of the copy equals the
 original shifted by exactly 50 bins of 5 ns, to $10^{-6}$ of its largest bin.
 
+A hadronic shower fills many delay cells, and each is dim: the 37 cells of a
+$\pi^+$ of 10 TeV bring 0.55 pe of 3288, none more than 0.003 pe to any OM. The
+charge $q_{gd}$ of every cell $g$ at every OM $d$ is computed; its pulse shape is
+common. Let $T_d(\omega)$ be the spectrum of the steps of all cells, each on the
+clock of its cell. Then
+
+$$
+N_{gd}(\omega) \approx \frac{q_{gd}}{T_d(0)}\,T_d(\omega).
+$$
+
+A cell that brings `delayed_exact_pe` = 0.01 pe or more to an OM is computed by
+itself there and taken out of $T_d$
+({py:func}`~lighthit.shower.ge2.delayed_spectra`). For this pion the bins move by at
+most $1.3\times10^{-3}$ pe, $3\times10^{-3}$ of their Poisson error.
+
 ```{figure} ../figures/shower_ge2/01-step-delays.png
 :width: 70%
 

@@ -233,6 +233,7 @@ flowchart LR
     g4_source_lorentz_factor[lorentz_factor]
     g4_source_radiating_fraction[radiating_fraction]
     g4_source_step_light[step_light]
+    g4_source__step_light[_step_light]
     g4_source_cherenkov_yield_per_m[cherenkov_yield_per_m]
     g4_source_load_event[load_event]
   end
@@ -298,6 +299,8 @@ flowchart LR
   end
   subgraph cell_numbering [cell_numbering]
     cell_numbering_first_seen[first_seen]
+    cell_numbering__first_seen_in_block[_first_seen_in_block]
+    cell_numbering_packed_columns[packed_columns]
     cell_numbering_cell_index[cell_index]
     cell_numbering_cell_order_of_appearance[cell_order_of_appearance]
   end
@@ -307,7 +310,9 @@ flowchart LR
   sources_SpectralLightElements([sources.SpectralLightElements])
   vmf_kappa_of_spread([vmf.kappa_of_spread])
   cell_numbering_cell_index --> cell_numbering_first_seen
+  cell_numbering_cell_index --> cell_numbering_packed_columns
   cell_numbering_cell_order_of_appearance --> cell_numbering_first_seen
+  cell_numbering_first_seen --> cell_numbering__first_seen_in_block
   emission_cells_CellFrame_of --> emission_cells_frame_of_steps
   emission_cells_CellFrame_vectors --> emission_cells_transverse_basis
   emission_cells_cell_elements --> sources_SpectralLightElements
@@ -345,12 +350,13 @@ flowchart LR
   emission_cells_tangent_moments_of_steps --> emission_cells_tangent_basis
   emission_cells_tangent_moments_of_sums --> emission_cells_tangent_basis
   g4_source_StepSpread_kappa --> vmf_kappa_of_spread
+  g4_source__step_light --> g4_source_lorentz_factor
+  g4_source__step_light --> g4_source_radiating_fraction
   g4_source_load_event --> g4_source_cherenkov_yield_per_m
   g4_source_load_event --> g4_source_step_light
   g4_source_load_event --> g4_source_steps_of_rows
   g4_source_load_event --> hdf5_minimal_read_dataset
-  g4_source_step_light --> g4_source_lorentz_factor
-  g4_source_step_light --> g4_source_radiating_fraction
+  g4_source_step_light --> g4_source__step_light
   sources_CherenkovTrack_centered --> sources__unit_vector
   sources_CherenkovTrack_earliest_arrival_ns --> sources__unit_vector
   sources_CherenkovTrack_earliest_arrival_ns --> track_arrival_earliest_arrival_ns

@@ -439,6 +439,11 @@ UNIT_VECTOR_TOLERANCE = 1e-12
 #: back to the cubature (:meth:`FirstEntryAtlas.pencil_groups`).
 RADIAL_RULE_FAILURE = 'finite radial quadrature'
 
+#: Light that arrives this much after the end of the time bins, ns, shares one clock
+#: cell. The groups place it by the path to the centre of the OM; the glass is met
+#: up to R n/c = 1 ns earlier, and a clock cell is 0.5 ns wide.
+LATE_MARGIN_NS = 10.0
+
 
 def _checked_om(receiver: np.ndarray, look: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """The OM centre and its unit axis as float arrays of shape (3,), or ``ValueError``.
@@ -1126,7 +1131,8 @@ class FirstEntryAtlas:
     def pencil_groups(self, pencils: dict, receiver: np.ndarray, look: np.ndarray, polynomial: np.ndarray,
                       config: PromptConfig, *, origin_ns: float = 0., covariance_order: int = 3,
                       covariance_tolerance: float = 1e-4, selected: np.ndarray | None = None,
-                      radial_only: bool = False, radius_range: tuple | None = None) -> PencilGrouping:
+                      radial_only: bool = False, radius_range: tuple | None = None,
+                      window_end_ns: float = np.inf) -> PencilGrouping:
         r"""The groups of the pencils seen from one OM, on the cells of the grouping settings.
 
         Steps G1-G4 (the numbers do not continue those of the module
@@ -1183,6 +1189,9 @@ class FirstEntryAtlas:
         radius_range : tuple of float, optional
             Pencils outside :math:`[r_{min}, r_{max}]` (m) are skipped; the
             radial rows of the atlas otherwise.
+        window_end_ns : float
+            End of the time bins after ``origin_ns``, ns. Light that arrives
+            :data:`LATE_MARGIN_NS` later shares one clock cell.
 
         Returns
         -------
@@ -1214,7 +1223,8 @@ class FirstEntryAtlas:
             raise ValueError('finite source clock origin required')
         arguments = self.group_arguments(pencils, polynomial, config, covariance_order=covariance_order,
                                          covariance_tolerance=covariance_tolerance, selected=selected,
-                                         radial_only=radial_only, radius_range=radius_range)
+                                         radial_only=radial_only, radius_range=radius_range,
+                                         window_end_ns=window_end_ns)
         try:
             groups = pencil_groups(receiver, look, float(origin_ns), *arguments)
         except ValueError as error:
@@ -1225,7 +1235,7 @@ class FirstEntryAtlas:
                                          config=config, origin_ns=origin_ns,
                                          covariance_order=covariance_order,
                                          covariance_tolerance=covariance_tolerance, selected=selected,
-                                         radius_range=radius_range)
+                                         radius_range=radius_range, window_end_ns=window_end_ns)
             refined.metadata['radial_refined'] = True
             return refined
 
@@ -1241,7 +1251,7 @@ class FirstEntryAtlas:
     def group_arguments(self, pencils: dict, polynomial: np.ndarray, config: PromptConfig, *,
                         covariance_order: int = 3, covariance_tolerance: float = 1e-4,
                         selected: np.ndarray | None = None, radial_only: bool = False,
-                        radius_range: tuple | None = None) -> tuple:
+                        radius_range: tuple | None = None, window_end_ns: float = np.inf) -> tuple:
         """Prepare the common arguments of the grouping kernel after the OM position, look and clock.
 
         The pencils and radius range use metres, clocks use ns and angular
@@ -1279,7 +1289,8 @@ class FirstEntryAtlas:
             float(pencils.get('_hierarchy_smoothing', config.smoothing_factor)), cells.thresholds, cells.lut,
             cells.first, None if geometry_count == 0 else pencils['_first_entry_geometry_ids'], geometry_count,
             pencils.get('hierarchy_time_var') if '_hierarchy_time_spread_ns' in pencils else None,
-            float(pencils.get('_hierarchy_time_spread_ns', 0.)) ** 2, radial_range.r_min_m, radial_range.r_max_m)
+            float(pencils.get('_hierarchy_time_spread_ns', 0.)) ** 2, radial_range.r_min_m, radial_range.r_max_m,
+            float(window_end_ns) + LATE_MARGIN_NS)
 
     def _radial_range(self, radius_range: tuple | None) -> RadialRange:
         """:math:`[r_{min}, r_{max}]` in m: ``radius_range``, else the radial rows of the atlas.

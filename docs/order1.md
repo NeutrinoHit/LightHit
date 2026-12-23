@@ -93,6 +93,11 @@ seen from the OM, `var(direction) + var(position)/r^2`, exceeds
 monomials of the OM axis and is spread by a Gauss-Hermite rule of its covariance
 before it is put back onto the cells. A group is read at its mean geometry and
 carries the mean clock and a uniform clock window of width `sqrt(12 var(tau))`.
+Light that arrives later than 10 ns (`LATE_MARGIN_NS`) after the last time bin
+counts in the charge alone and shares one clock cell. For the late secondaries of
+a muon of 10 TeV this makes 3.3 million groups of 30 million and halves the time of
+their packet; the charges of the OMs move by at most 5e-5 pe, the bins by 1e-7 pe
+(`test_light_after_the_window_shares_one_clock_cell`).
 
 | | |
 |---|---|

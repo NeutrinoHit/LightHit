@@ -152,9 +152,9 @@ class Tables(NamedTuple):
     sub_band_n_phase: np.ndarray    #: light-weighted phase index of each sub-band, (K,)
     sub_band_group_speed: np.ndarray  #: light-weighted group speed of each sub-band, (K,), m/ns
     #: :math:`L_{0k}(r) = \int_k \varepsilon g e^{-\mu_t r}/\lambda^2 d\lambda` on
-    #: :math:`r = m\,\Delta r`, (K + 1, M), the last row the sum over the sub-bands
+    #: :math:`r = m\,\Delta r`, (M, K + 1), the last column the sum over the sub-bands
     sub_band_light0: np.ndarray
-    sub_band_light2: np.ndarray     #: :math:`L_{2k}(r)`, the same with :math:`1/n^2` inside, (K, M)
+    sub_band_light2: np.ndarray     #: :math:`L_{2k}(r)`, the same with :math:`1/n^2` inside, (M, K)
     sub_band_dr_m: float            #: :math:`\Delta r`, m
     string_x_m: np.ndarray          #: x of the line of each string, (S,), m
     string_y_m: np.ndarray          #: y of the line of each string, (S,), m

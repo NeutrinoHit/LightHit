@@ -11,7 +11,7 @@ import lighthit.shower.ge2 as ge2  # noqa: E402
 from lighthit.axial_source import AxisFrame  # noqa: E402
 from lighthit.band_fold import BandFold, fold_bundle, zero_frequency  # noqa: E402
 from lighthit.basis_response import response_two_fields  # noqa: E402
-from lighthit.shower.ge2 import apply_folded, collapse, delay_groups, node_sources  # noqa: E402
+from lighthit.shower.ge2 import apply_folded, collapse, delay_groups, delayed_spectra, node_sources  # noqa: E402
 from lighthit.spectral_bands import band_bundle, band_field  # noqa: E402
 
 from test_prompt import config, detector, spectral_medium  # noqa: E402
@@ -212,3 +212,44 @@ def test_apply_folded_without_receivers_is_empty():
     empty = apply_folded(folded, [], receivers_m=np.zeros((0, 3)), look_directions=np.zeros((0, 3)),
                          alpha=np.ones(1), area_m2=np.zeros(0), radial_window_m=(1.0, 10.0))
     assert empty.shape == (4, 0)
+
+
+def exponential_pulses(tau_ns, omega):
+    """Spectra 1/(1 - i omega tau) of unit pulses exp(-t/tau)/tau, one column per tau."""
+    return 1.0 / (1.0 - 1j * omega[:, None] * np.asarray(tau_ns)[None, :])
+
+
+def test_delayed_spectra_keep_every_charge_and_compute_the_bright_pairs():
+    # three cells at two OMs; the pulse of cell g at OM d decays with tau[g, d]
+    omega = np.linspace(0.0, 0.3, 7)
+    shift = np.array([25.0, 60.0, 110.0])
+    charge = np.array([[0.002, 0.004], [0.5, 0.003], [0.001, 0.005]])
+    tau = np.array([[10.0, 20.0], [15.0, 12.0], [30.0, 16.0]])
+    own = np.array([charge[g] * exponential_pulses(tau[g], omega) for g in range(3)])
+    clock = np.exp(1j * omega[None, :] * shift[:, None])[:, :, None]
+    asked = []
+
+    def exact(g, oms):
+        asked.append((g, oms.tolist()))
+        return (own * clock)[g][:, oms]
+    cells = delayed_spectra(charge, together=own.sum(axis=0), shift_ns=shift, omega_per_ns=omega,
+                            exact_pe=0.01, exact=exact)
+    # only the bright pair is computed by itself
+    assert asked == [(1, [0])] and cells.exact.tolist() == [[False, False], [True, False], [False, False]]
+    np.testing.assert_allclose(cells.spectra[1][:, 0], (own * clock)[1][:, 0], rtol=1e-12)
+    # the charge of every cell, and the light of all cells on their own clocks, are kept
+    np.testing.assert_allclose(cells.spectra[:, 0].real, charge, rtol=1e-12)
+    np.testing.assert_allclose((cells.spectra * np.conj(clock)).sum(axis=0), own.sum(axis=0), rtol=1e-12)
+    # with a zero limit every pair is computed
+    every = delayed_spectra(charge, together=own.sum(axis=0), shift_ns=shift, omega_per_ns=omega,
+                            exact_pe=0.0, exact=exact)
+    assert every.exact.all()
+    np.testing.assert_allclose(every.spectra, own * clock, rtol=1e-12)
+
+
+def test_delayed_spectra_of_an_om_without_dim_light_are_computed():
+    # rounding may leave a cell a charge of zero or below: no common shape exists there
+    omega = np.linspace(0.0, 0.3, 4)
+    cells = delayed_spectra(np.array([[0.0], [-1e-9]]), together=np.zeros((4, 1), complex), shift_ns=np.zeros(2),
+                            omega_per_ns=omega, exact_pe=0.01, exact=lambda g, oms: np.zeros((4, len(oms)), complex))
+    assert cells.exact.all() and not cells.spectra.any()

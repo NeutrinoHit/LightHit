@@ -92,9 +92,10 @@ from __future__ import annotations
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field, replace
 from enum import IntEnum
+from functools import partial
 from pathlib import Path
 from time import perf_counter, process_time
-from typing import TYPE_CHECKING, Iterator, NamedTuple
+from typing import TYPE_CHECKING, Callable, Iterator, NamedTuple
 
 import numpy as np
 from numpy.typing import ArrayLike
@@ -114,7 +115,7 @@ from ..shower_basis import ShowerBasis
 from ..shower_nodes import NodeConfig, shower_nodes
 from ..sources import SpectralLightElements
 from .data import ShowerData
-from .ge2 import DelayGroups, apply_folded, delay_groups, node_sources
+from .ge2 import DelayGroups, apply_folded, delay_groups, delayed_spectra, node_sources
 
 if TYPE_CHECKING:
     from ..axial_source import AxialSource
@@ -239,6 +240,12 @@ class ShowerConfig:
     clock. Not measured."""
     delayed_cell_ns: float = 20.0
     """Width in ns of the delay cells of the delayed steps. Not measured."""
+    delayed_exact_pe: float = 0.01
+    """Charge in pe of a delay cell at an OM from which its pulse shape is computed
+    by itself; dimmer cells keep their charge and take the common shape of the delayed
+    light (:func:`lighthit.shower.ge2.delayed_spectra`). With 0.01 the bins of pi+ 1 and
+    10 TeV move by at most 1.3e-3 pe, 3e-3 of the Poisson error of the bin; zero computes
+    every cell."""
     ring: RingConfig = field(default_factory=RingConfig)
     """Settings of the direct ring (order 0)."""
     cells: EmissionCells | None = field(default_factory=EmissionCells)
@@ -259,7 +266,8 @@ class ShowerConfig:
             raise ValueError(
                 f"band_rank must lie in 1..{MAX_BAND_RANK} and fold_subdivide be positive")
         if (not self.predictor_safety >= 1 or not self.predictor_cell_m > 0
-                or not self.prompt_delay_ns >= 0 or not self.delayed_cell_ns > 0):
+                or not self.prompt_delay_ns >= 0 or not self.delayed_cell_ns > 0
+                or not self.delayed_exact_pe >= 0):
             raise ValueError("predictor_safety >= 1 and positive predictor/delay cells required")
 
 
@@ -771,20 +779,26 @@ class _DirectLight:
 
 @dataclass(frozen=True)
 class _ShiftedSource:
-    """Axial sources of one delay cell, read out ``shift_ns`` later than the prompt clock."""
+    """Axial sources of one delay cell, read out ``shift_ns`` later than the prompt clock.
+
+    ``zero`` is its zero-frequency source; ``compile_points`` compiles the source
+    at all frequencies, needed only where the cell is bright."""
 
     shift_ns: float
-    points: list[AxialSource]
+    zero: list[AxialSource]
+    compile_points: Callable[[], list[AxialSource]]
 
 
 @dataclass(frozen=True)
 class _FoldedSource:
     """Axial sources by time class: ``on_time`` (on the prompt clock), the zero-frequency
-    source of all delayed steps (``delayed_zero``, None without any) and ``delayed`` cells."""
+    source of all delayed steps (``delayed_zero``, None without any), the ``delayed`` cells and
+    ``delayed_together``: the steps of all cells, each on the clock of its cell (None without cells)."""
 
     on_time: list[AxialSource]
     delayed_zero: list[AxialSource] | None
     delayed: list[_ShiftedSource]
+    delayed_together: list[AxialSource] | None
 
 
 @dataclass(frozen=True)
@@ -880,6 +894,7 @@ class _Scattering:
     active: np.ndarray
     spectrum: np.ndarray
     delayed: list[_ShiftedSpectrum]
+    delayed_exact_pairs: int
     fallback: bool
     level: np.ndarray
     predictor_metadata: dict
@@ -1190,9 +1205,22 @@ def _compile_folded_source(kernel, light, delays, *, tables, config):
     # their time-integrated charge here; their bins come from the delay cells below.
     delayed_zero = (_compile_part(kernel, light.elements, late, frequencies=omega[:1], **options)
                     if np.any(late) else None)
-    delayed = [_ShiftedSource(group.shift_ns, _compile_part(
-        kernel, light.elements, group.mask, frequencies=omega, **options)) for group in delays.delayed]
-    return _FoldedSource(on_time, delayed_zero, delayed)
+    delayed = [_ShiftedSource(
+        group.shift_ns,
+        zero=_compile_part(kernel, light.elements, group.mask, frequencies=omega[:1], **options),
+        compile_points=partial(_compile_part, kernel, light.elements, group.mask, frequencies=omega, **options))
+        for group in delays.delayed]
+    if not delayed:
+        return _FoldedSource(on_time, delayed_zero, delayed, None)
+    # the steps of all cells, each on the clock of its cell
+    shift_ns, in_cell = np.zeros(len(light.elements)), np.zeros(len(light.elements), bool)
+    for group in delays.delayed:
+        shift_ns[group.mask] = group.shift_ns
+        in_cell |= group.mask
+    together = replace(light.elements, start_ns=light.elements.start_ns - shift_ns,
+                       end_ns=light.elements.end_ns - shift_ns)
+    return _FoldedSource(on_time, delayed_zero, delayed,
+                         _compile_part(kernel, together, in_cell, frequencies=omega, **options))
 
 
 def _node_band_light(kernel, source, light, *, config, tables, clock, compiled):
@@ -1483,6 +1511,25 @@ def _folded_spectrum(receivers, tables, points, *, rows):
     return spectrum
 
 
+def _delayed_cells(receivers, tables, source, *, rows, exact_pe):
+    """Spectra of the delay cells on the active OMs, and how many (cell, OM) pairs were computed by themselves."""
+    if not source.delayed:
+        return [], 0
+    size = len(receivers.positions_m)
+    charge = np.array([_zero_charge(receivers, tables.zero, cell.zero, rows=rows) for cell in source.delayed])
+    cells = delayed_spectra(
+        charge[:, rows], together=_folded_spectrum(receivers, tables, source.delayed_together, rows=rows)[:, rows],
+        shift_ns=np.array([cell.shift_ns for cell in source.delayed]), omega_per_ns=tables.omega,
+        exact_pe=exact_pe, exact=lambda cell, oms: _folded_spectrum(
+            receivers, tables, source.delayed[cell].compile_points(), rows=rows[oms])[:, rows[oms]])
+    spectra = []
+    for cell, values in zip(source.delayed, cells.spectra):
+        spectrum = np.zeros((len(tables.omega), size), complex)
+        spectrum[:, rows] = values
+        spectra.append(_ShiftedSpectrum(cell.shift_ns, spectrum))
+    return spectra, int(cells.exact.sum())
+
+
 def _multiple_scattering(direct, prompt, node_light, *, tables, receivers, radial, prediction, config, timings):
     """Integrate the folded bands at all frequencies wherever bins are needed."""
     source = node_light.source
@@ -1494,8 +1541,9 @@ def _multiple_scattering(direct, prompt, node_light, *, tables, receivers, radia
     with timings.stage("full_apply_seconds"):
         with timings.stage("on_time_full_apply_seconds"):
             spectrum = _folded_spectrum(receivers, tables, source.on_time, rows=rows)
-        delayed = [_ShiftedSpectrum(group.shift_ns, _folded_spectrum(
-            receivers, tables, group.points, rows=rows)) for group in source.delayed]
+        with timings.stage("delayed_full_apply_seconds"):
+            delayed, exact_pairs = _delayed_cells(receivers, tables, source, rows=rows,
+                                                  exact_pe=float(config.delayed_exact_pe))
     # Delayed light enters the charge and bins. The stored spectrum holds on-time light.
     # Row 0 is omega = 0 (checked in _shower_tables), where S(0) is the time-integrated
     # charge: set it to the on-time order >=2 charge Q_{>=2} - Q_{>=2}^{delayed}, exact on
@@ -1503,6 +1551,7 @@ def _multiple_scattering(direct, prompt, node_light, *, tables, receivers, radia
     spectrum[0] = selected.charge_pe[:, 2] - prediction.delayed_pe
     return _Scattering(
         charge_pe=selected.charge_pe, active=selected.active, spectrum=spectrum, delayed=delayed,
+        delayed_exact_pairs=exact_pairs,
         fallback=selected.fallback, level=selected.level, predictor_metadata=selected.metadata)
 
 
@@ -1627,7 +1676,7 @@ def _cherenkov_weight(elements, max_phase):
     return elements.coefficient0 * np.clip(1 - 1 / (elements.beta * max_phase) ** 2, 0, None)
 
 
-def _delayed_light_metadata(node_light, prediction, config):
+def _delayed_light_metadata(node_light, prediction, config, *, exact_pairs):
     """Record of the delayed steps: how many are read, how many cannot reach the window."""
     return {"prompt_delay_ns": float(config.prompt_delay_ns),
             "groups_in_window": len(node_light.source.delayed),
@@ -1635,6 +1684,7 @@ def _delayed_light_metadata(node_light, prediction, config):
                                               for group in node_light.groups.delayed)),
             "steps_beyond_window": int(node_light.groups.beyond.sum()),
             "delayed_charge_pe": float(prediction.delayed_pe.sum()),
+            "exact_cell_om_pairs": exact_pairs,
             "stored_spectrum": "prompt steps only (delayed light in charge and bins)"}
 
 
@@ -1655,7 +1705,8 @@ def _response_metadata(light, direct, prompt, *, scattering, tables, clock, conf
         "band_fold_source_residual": tables.fold.source_residual(
             light.elements.beta, _cherenkov_weight(light.elements, light.max_phase)),
         "ge2_points": [len(item.z_m) for item in node_light.source.on_time],
-        "delayed_light": _delayed_light_metadata(node_light, prediction, config),
+        "delayed_light": _delayed_light_metadata(node_light, prediction, config,
+                                                 exact_pairs=scattering.delayed_exact_pairs),
         "ge2_charge_level": scattering.level.tolist(),
         "ge2_charge_level_legend": {str(int(level)): text for level, text in _CHARGE_LEVEL_LEGEND.items()},
         "ge2_predictor": scattering.predictor_metadata,

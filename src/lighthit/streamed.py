@@ -138,8 +138,8 @@ if TYPE_CHECKING:
     from .transport import TransportKernel
 
 __all__ = ["StreamPlan", "StreamedShower", "StreamedMuon", "stream_elements", "streamed_showers",
-           "streamed_sources", "streamed_clock", "particle_ancestry", "family_roots", "stream_families",
-           "KEPT_COLUMNS", "SOFT_FAMILY", "muon_cells"]
+           "streamed_sources", "streamed_clock", "particle_ancestry", "family_roots", "element_particles",
+           "stream_families", "KEPT_COLUMNS", "SOFT_FAMILY", "muon_cells"]
 
 #: Family of the soft electromagnetic daughters of a muon (lighthit-g4 ``SOFT_FAMILY``).
 SOFT_FAMILY = 1 << 62
@@ -197,6 +197,9 @@ PLAN_KEYS = dict(
     sub_band_group_speed="sub_vg", sub_band_light0="sub_ln0", sub_band_light2="sub_ln2",
     sub_band_dr_m="sub_dr", string_x_m="s_cx", string_y_m="s_cy", string_offset_m="s_dev",
     string_start="s_start", string_count="s_count", om_order="om_order", om_z_m="om_z")
+
+#: Tables that the sink reads band by band along the distance, and the kernel the other way round.
+SINK_TRANSPOSED = ("sub_band_light0", "sub_band_light2")
 
 #: Columns of a sink's ``kept_steps`` (the steps of family -1).
 KEPT_COLUMNS = ("x", "y", "z", "dx", "dy", "dz", "length", "c0", "c2", "beta", "t0", "t1")
@@ -563,7 +566,7 @@ def _sink_arrays(tables, clock, frame, *, ring, cells, components, reference_pha
         cap0_x=contiguous(numerics.wide_cap_nodes), cap0_w=contiguous(numerics.wide_cap_weights),
         cap2_x=contiguous(numerics.mid_cap_nodes), cap2_w=contiguous(numerics.mid_cap_weights),
         cap6_x=contiguous(numerics.narrow_cap_nodes), cap6_w=contiguous(numerics.narrow_cap_weights),
-        sub_cols=int(tables.sub_band_light0.shape[1]),
+        sub_cols=int(tables.sub_band_light0.shape[0]),
         frame_centre=contiguous(vectors.centre_m), frame_axis=contiguous(vectors.axis),
         frame_u=contiguous(vectors.u), frame_v=contiguous(vectors.v),
         delay_origin=float(frame.delay_origin_ns),
@@ -571,6 +574,8 @@ def _sink_arrays(tables, clock, frame, *, ring, cells, components, reference_pha
                               level.inverse_beta, level.delay_ns]))
     for name, key in PLAN_KEYS.items():
         value = getattr(tables, name)
+        if name in SINK_TRANSPOSED:
+            value = value.T
         arrays[key] = contiguous(value) if isinstance(value, np.ndarray) else float(value)
     return arrays
 
@@ -619,7 +624,8 @@ def stream_elements(plan: StreamPlan, elements: SpectralLightElements,
     True
     """
     arrays = plan.arrays
-    tables = Tables(**{name: arrays[key] for name, key in PLAN_KEYS.items()})
+    tables = Tables(**{name: np.ascontiguousarray(arrays[key].T) if name in SINK_TRANSPOSED else arrays[key]
+                       for name, key in PLAN_KEYS.items()})
     clock = Clock(origin_ns=plan.provisional_origin_ns, first_edge_ns=arrays["edge0"],
                   bin_width_ns=plan.bin_width_ns, bins=plan.n_bins)
     numerics = ring_numerics(plan.ring)
@@ -1375,6 +1381,43 @@ def stream_families(particles: np.ndarray, element_uid: ArrayLike, primary_uid: 
     return family
 
 
+def element_particles(particles: np.ndarray, element_uid: ArrayLike) -> np.ndarray:
+    """Row of the particle table of every stored step.
+
+    Parameters
+    ----------
+    particles : structured array
+        Particle table with ``uid``, one row per particle.
+    element_uid : (N,) int array
+        ``uid`` of the particle of each stored step.
+
+    Returns
+    -------
+    (N,) int64 array
+
+    Raises
+    ------
+    ValueError
+        If a particle is missing from the table.
+
+    Example
+    -------
+    >>> particles = np.array([(7,), (3,)], dtype=[("uid", int)])
+    >>> element_particles(particles, [3, 3, 7]).tolist()
+    [1, 1, 0]
+    """
+    uid = np.asarray(particles["uid"], np.int64)
+    element_uid = np.asarray(element_uid, np.int64)
+    order = np.argsort(uid)
+    # the steps of one particle follow each other: one search per run of equal uid
+    first = np.flatnonzero(np.r_[True, element_uid[1:] != element_uid[:-1]])
+    place = np.searchsorted(uid, element_uid[first], sorter=order)
+    row = order[np.minimum(place, len(uid) - 1)]
+    if np.any(uid[row] != element_uid[first]):
+        raise ValueError("a step's particle is missing from the particle table")
+    return np.repeat(row, np.diff(np.r_[first, len(element_uid)]))
+
+
 def particle_ancestry(particles: np.ndarray, element_uid: ArrayLike, primary_uid: int) -> dict:
     """The muon route's ancestry of stored steps from a full particle table.
 
@@ -1432,8 +1475,6 @@ def particle_ancestry(particles: np.ndarray, element_uid: ArrayLike, primary_uid
         root[rows] = np.where(from_muon | ~listed, root[rows], ancestor)
         climbing[rows[from_muon | ~listed]] = False
     # the family of each requested step is that of its particle
-    element_uid = np.asarray(element_uid, np.int64)
-    where = np.searchsorted(uid, element_uid)
-    if np.any(where >= len(uid)) or np.any(uid[np.minimum(where, len(uid) - 1)] != element_uid):
-        raise ValueError("a step's particle is missing from the particle table")
-    return dict(family_roots(particles, primary_uid), element_family=family[where])
+    family_of_row = np.empty_like(family)
+    family_of_row[order] = family
+    return dict(family_roots(particles, primary_uid), element_family=family_of_row[element_particles(p, element_uid)])

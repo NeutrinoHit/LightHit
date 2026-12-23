@@ -58,6 +58,10 @@ Method
    ``ShowerConfig.delayed_cell_ns`` (20 ns), both chosen by hand and not
    measured, and ``window_end_ns`` = the last readout bin edge
    :math:`e_B`.
+   The late cells are many and dim: the 37 cells of a 10 TeV pion bring
+   0.55 of 3288 pe, each cell less than 0.003 pe to any OM. The charge of
+   every cell at every OM is computed; its pulse shape is that of all cells
+   together, unless the cell is bright (:func:`delayed_spectra`).
 2. **Node sources** (:func:`node_sources`): the basis of each node band
    :math:`b`, compiled as in the per-band route (threshold, cone and yield of
    band :math:`b`, :func:`lighthit.spectral_bands.band_field`; stencils on
@@ -112,7 +116,7 @@ from ..constants import C_VACUUM_M_PER_NS
 from ..spectral_bands import band_field
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Callable, Iterator
 
     from ..axial_source import AxialSource, AxisFrame
     from ..band_fold import BandFold
@@ -121,7 +125,7 @@ if TYPE_CHECKING:
     from ..transport import TransportKernel
 
 __all__ = ["ELEMENTS_PER_THREAD", "DelayGroups", "DelayedGroup", "apply_folded", "collapse",
-           "delay_groups", "node_sources"]
+           "delay_groups", "DelayedSpectra", "delayed_spectra", "node_sources"]
 
 #: :func:`node_sources` compiles on at most one Numba thread per this many
 #: elements: a delayed group of a few hundred steps does not pay for waking
@@ -245,6 +249,95 @@ def delay_groups(elements: SpectralLightElements, *, prompt_delay_ns: float, cel
             mask = within & (cells == cell)
             delayed.append(DelayedGroup(mask=mask, shift_ns=float(delay_ns[mask].min())))
     return DelayGroups(prompt=prompt, delayed=delayed, beyond=beyond)
+
+
+@dataclass(frozen=True)
+class DelayedSpectra:
+    """Spectra of the delay cells (:func:`delayed_spectra`).
+
+    Attributes
+    ----------
+    spectra : (G, W, D) complex array
+        Spectrum of every cell at every OM on the absolute clock, pe.
+    exact : (G, D) bool array
+        The pairs computed by themselves.
+    """
+    spectra: np.ndarray
+    exact: np.ndarray
+
+
+def delayed_spectra(charge_pe: np.ndarray, *, together: np.ndarray, shift_ns: np.ndarray,
+                    omega_per_ns: np.ndarray, exact_pe: float,
+                    exact: Callable[[int, np.ndarray], np.ndarray]) -> DelayedSpectra:
+    r"""Step 1: the spectra of the delay cells from their charges and one common pulse shape.
+
+    With :math:`q_{gd}` the charge of cell :math:`g` at OM :math:`d`,
+    :math:`\delta_g` its clock shift and :math:`P_{gd}(\omega)` its spectrum on
+    its own clock, the steps of all cells together, each on the clock of its
+    cell, give :math:`T_d = \sum_g P_{gd}`. The bright pairs,
+    :math:`q_{gd} \ge q_{ex}`, are computed by themselves; the others share
+    the shape of what is left,
+
+    .. math::
+        R_d = T_d - \sum_{g\ bright} P_{gd}, \qquad
+        P_{gd}(\omega) \approx \frac{q_{gd}}{R_d(0)}\, R_d(\omega) .
+
+    The charge of every cell is kept. The arrival times of a cell inside its
+    pulse, of some 10 ns, are those of the mean over the cells.
+
+    Parameters
+    ----------
+    charge_pe : (G, D) array
+        :math:`q_{gd}`, pe.
+    together : (W, D) complex array
+        :math:`T_d(\omega)`, pe.
+    shift_ns : (G,) array
+        :math:`\delta_g`, ns.
+    omega_per_ns : (W,) array
+        Frequencies, rad/ns, the first zero.
+    exact_pe : float
+        :math:`q_{ex}`, pe.
+    exact : callable
+        ``exact(g, oms)`` gives the spectrum of cell ``g`` at the OMs of the
+        index array ``oms``, on the absolute clock, shape (W, len(oms)).
+
+    Returns
+    -------
+    DelayedSpectra
+
+    Example
+    -------
+    Two cells of one OM, 1 and 3 pe, whose pulses are the same: the common
+    shape is exact.
+
+    >>> omega = np.array([0.0, 0.1])
+    >>> pulse = np.array([[1.0], [0.5]])
+    >>> cells = delayed_spectra(np.array([[1.0], [3.0]]), together=4 * pulse, shift_ns=np.array([0.0, 0.0]),
+    ...                         omega_per_ns=omega, exact_pe=10.0, exact=None)
+    >>> cells.spectra[:, :, 0].real.tolist(), cells.exact.any()
+    ([[1.0, 0.5], [3.0, 1.5]], np.False_)
+    """
+    charge = np.asarray(charge_pe, float)
+    clock = np.exp(1j * np.asarray(omega_per_ns)[None, :] * np.asarray(shift_ns)[:, None])
+    bright = charge >= exact_pe
+    # no common shape where the dim cells together bring no light
+    dim_charge = np.where(bright, 0.0, charge).sum(axis=0)
+    bright |= ~(dim_charge > 0)
+    spectra = np.zeros((len(charge), *np.shape(together)), complex)
+    left = np.array(together, complex)
+    for g in range(len(charge)):
+        oms = np.flatnonzero(bright[g])
+        if len(oms):
+            spectra[g][:, oms] = exact(g, oms)
+            left[:, oms] -= spectra[g][:, oms] * np.conj(clock[g])[:, None]
+    # rounding can leave nothing of a few dim cells: they take the shape of all cells
+    left = np.where(left[0].real > 0, left, together)
+    left_pe = left[0].real
+    shape = np.where(left_pe > 0, left / np.where(left_pe > 0, left_pe, 1.0), 0.0)
+    for g in range(len(charge)):
+        oms = np.flatnonzero(~bright[g])
+        spectra[g][:, oms] = charge[g, oms] * shape[:, oms] * clock[g][:, None]
+    return DelayedSpectra(spectra=spectra, exact=bright)
 
 
 @contextmanager

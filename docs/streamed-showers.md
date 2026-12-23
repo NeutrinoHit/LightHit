@@ -226,7 +226,9 @@ the steps), both on the clock of the streamed event; numba compiled before.
 | mu 10 TeV | 16 | 5,791,102 | 466,650 | -0.23 %, 0.80 % | -0.02 %, 0.14 % | -0.08 %, 2.6 % | 1890 / 3370 s | 9.0 / 15.0 GB |
 | nu_mu CC: mu 7 TeV + pi+ 3 TeV | 16 | 2,500,149 + 1,934,596 | 507,191 + 180,424 | -0.53 %, 0.84 % | -0.03 %, 0.16 % | -0.17 %, 2.1 % | 2493 / 2371 s | 19.2 / 20.7 GB |
 
-Order 0 is equal in every event (OM L1 below 5e-15). The streamed elements of
+Order 0 is equal in every event (OM L1 below 5e-15) when the ring takes the
+stored steps one by one, `RingConfig(cells=None)`; with its cells of wide steps
+(`docs/direct-ring.md`) an OM differs by at most 5e-4. The streamed elements of
 a muon are its own steps (44,648-45,680) and the cells of its families
 (236-452 families; the soft halo, 73,000-79,000 finest cells, is one of them).
 At 1 TeV the cells do not reduce the elements: the halo and the small showers

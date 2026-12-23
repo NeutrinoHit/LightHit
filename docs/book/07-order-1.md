@@ -79,6 +79,11 @@ $\sqrt{12\,\mathrm{var}(\tau)}$. A pencil with a large angular spread seen from 
 OM is spread by a Gauss-Hermite rule before it joins the cells. The grouping error is of second
 order in the cell widths.
 
+Light that reaches the OM after the last time bin is needed in the charge alone.
+Everything later than 10 ns (`LATE_MARGIN_NS`) after that bin therefore shares one
+clock cell: the late secondaries of a muon of 10 TeV make 3.3 million groups
+in place of 30 million, and no OM changes by more than $5\times10^{-5}$ pe.
+
 ```{figure} ../figures/order1/03-pencil-groups.png
 :width: 80%
 

@@ -575,7 +575,8 @@ class FirstEntryPrompt:
             cells.thresholds, cells.lut, cells.first,
             None, 0,  # geometry_ids, geometry_count: no shared geometry
             None, 0.,  # hierarchy_time_var, hierarchy_time_var_max: no time spread
-            self.radius_range[0], self.radius_range[1])
+            self.radius_range[0], self.radius_range[1],
+            np.inf)  # last_arrival: one clock cell holds all the light already
 
     def full_spectrum_lookup(self) -> ChargeLookup:
         """The charge-only kernel and its table arguments for the full spectrum (the coarse adaptive atlas).
@@ -818,7 +819,8 @@ class FirstEntryPrompt:
                 pencils=pencils, receiver=receiver, look=look, polynomial=polynomial, config=grouping_config,
                 origin_ns=origin, covariance_tolerance=pencils.get(
                     '_covariance_tolerance', covariance_tolerance(config.smoothing_factor)),
-                radial_only=coarse, radius_range=self.radius_range)
+                radial_only=coarse, radius_range=self.radius_range,
+                window_end_ns=float(edges[-1]) if len(edges) else np.inf)
         metadata = grouping.metadata
         metadata['group_seconds'] = timings['group_seconds']
 
@@ -1258,7 +1260,8 @@ def read_compiled(backend: FirstEntryPrompt, pencils: dict, *, unit: LightUnit, 
     check_receivers(oms.positions_m[targets], oms.looks[targets], oms.origins_ns[targets], oms.polynomial)
     tolerance = pencils.get('_covariance_tolerance', covariance_tolerance(unit.config.smoothing_factor))
     source = backend.reference_atlas.group_arguments(
-        pencils, oms.polynomial, unit.config, covariance_tolerance=tolerance, radius_range=backend.radius_range)
+        pencils, oms.polynomial, unit.config, covariance_tolerance=tolerance, radius_range=backend.radius_range,
+        window_end_ns=float(oms.edges_ns[-1]))
     relative = COMMON_RELATIVE_TOLERANCE if spectrum.full_spectrum else BAND_RELATIVE_TOLERANCE
     batch = empty_batch(len(targets), len(oms.edges_ns) - 1)
     compiled.loop(OMs(oms.positions_m, oms.looks, oms.origins_ns, oms.areas_m2), targets,

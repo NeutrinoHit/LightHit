@@ -159,6 +159,7 @@ steps and the same light.
 """
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -387,6 +388,11 @@ def radiating_fraction(gamma_before: np.ndarray, gamma_after: np.ndarray,
                                  (high - gamma_threshold) / (high - low)))
 
 
+#: Steps of one block of :func:`step_light`; the blocks run on threads. The
+#: 16 nodes of a block take 8 MB, which stay in the cache.
+BLOCK_STEPS = 1 << 16
+
+
 @dataclass(frozen=True)
 class StepLight:
     r"""Light of the steps (step 3 of the method).
@@ -483,8 +489,21 @@ def step_light(beta_before: np.ndarray, beta_after: np.ndarray, true_path_m: np.
     >>> light.mean_inverse_beta2
     array([1.20137687, 1.67853547, 1.        ])
     """
+    from .prompt import thread_count
     true_path_m = np.asarray(true_path_m, float)
-    n = float(phase_index)
+    beta_before, beta_after = np.asarray(beta_before, float), np.asarray(beta_after, float)
+    if true_path_m.ndim != 1 or len(true_path_m) <= BLOCK_STEPS:
+        return _step_light(beta_before, beta_after, true_path_m, float(phase_index))
+    blocks = [slice(start, start + BLOCK_STEPS) for start in range(0, len(true_path_m), BLOCK_STEPS)]
+    with ThreadPoolExecutor(thread_count()) as pool:
+        parts = list(pool.map(lambda block: _step_light(beta_before[block], beta_after[block], true_path_m[block],
+                                                        float(phase_index)), blocks))
+    return StepLight(path_m=np.concatenate([part.path_m for part in parts]),
+                     mean_inverse_beta2=np.concatenate([part.mean_inverse_beta2 for part in parts]))
+
+
+def _step_light(beta_before, beta_after, true_path_m, n):
+    """Steps 2-3 for one block of steps (:func:`step_light`)."""
     gamma_before = lorentz_factor(beta_before)
     gamma_after = lorentz_factor(beta_after)
     gamma_threshold = 1.0 / np.sqrt(1.0 - 1.0 / (n * n))

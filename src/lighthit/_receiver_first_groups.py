@@ -48,13 +48,16 @@ Method
 1. **Geometry** (:func:`pencil_geometry`): :math:`r`, :math:`\hat h`,
    :math:`\alpha`, :math:`t_e`, :math:`\tau` and the radial and clock cells
    :math:`\lfloor \ln r/\delta_r\rfloor`, :math:`\lfloor \tau/\delta_\tau\rfloor`.
+   Light after the end of the time bins, :math:`\tau > \tau_{last}`, is
+   needed in the charge alone; it takes :math:`\tau = \tau_{last}`, one clock cell.
    Pencils inside the glass (:math:`r \le R`) or outside the radial range of
    the tables are counted and skipped. Pencils of one emission point and
    clock (:mod:`lighthit._receiver_emission_geometry`) compute it once and
    keep it in a store (:func:`_find_geometry`).
 2. **Parent pixels** (:func:`parent_stands`): a coarse pencil far from the
    cone of the glass stands for the finer pencils of its pixel,
-   which are then skipped.
+   which are then skipped. Its children must agree in time, unless all of
+   them arrive after :math:`\tau_{last}`.
 3. **Frame** (:func:`pencil_frame`): :math:`\theta`, the axis :math:`\hat x`
    (the part of :math:`\hat h` normal to :math:`\hat s`) and the OM axis in
    the frame.
@@ -168,6 +171,10 @@ GROUP_COLUMNS = 49
 #: of round-off size: at :math:`\theta = 0` the tables are symmetric about
 #: :math:`\hat z`, so the choice of :math:`\hat x` does not change the charge.
 PARALLEL_SINE = 1e-300
+
+#: Largest difference of the flights from two children of one parent pixel to
+#: an OM, ns: the diagonal of a position cell of 0.5 m at 0.22 m/ns is 3.9 ns.
+CELL_CROSSING_NS = 5.0
 
 #: Columns of a row of the geometry store: :math:`d_x, d_y, d_z, r, h_x, h_y,
 #: h_z, \alpha, t_e, \tau`.
@@ -502,7 +509,7 @@ def _separation(receiver, position):
 
 @njit(cache=True, inline='always')
 def pencil_geometry(dx: float, dy: float, dz: float, r: float, t_emit: float, R: float, speed_ref: float,
-                    radial_log_step: float, clock_step: float) -> PencilGeometry:
+                    radial_log_step: float, clock_step: float, last_arrival: float = np.inf) -> PencilGeometry:
     r"""Step 1: the geometry of a pencil outside the glass, from :math:`\mathbf d` and :math:`r`.
 
     Parameters
@@ -517,6 +524,8 @@ def pencil_geometry(dx: float, dy: float, dz: float, r: float, t_emit: float, R:
         :math:`v_{ref}`, m/ns.
     radial_log_step, clock_step : float
         :math:`\delta_r` and :math:`\delta_\tau` (ns).
+    last_arrival : float
+        :math:`\tau_{last}`, ns: a later arrival counts as this one.
 
     Returns
     -------
@@ -533,7 +542,7 @@ def pencil_geometry(dx: float, dy: float, dz: float, r: float, t_emit: float, R:
     hy = dy / r
     hz = dz / r
     cap = math.asin(R / r)
-    tau = t_emit + r / speed_ref
+    tau = min(t_emit + r / speed_ref, last_arrival)
     radial_cell = int(math.floor(math.log(r) / radial_log_step))
     clock_cell = int(math.floor(tau / clock_step))
     return PencilGeometry(dx, dy, dz, r, hx, hy, hz, cap, t_emit, tau, radial_cell, clock_cell)
@@ -596,7 +605,7 @@ class FoundGeometry(NamedTuple):
 
 @njit(cache=True, inline='always')
 def _find_geometry(store, shared, receiver, position, t_emit, R, r_min, r_max, speed_ref, radial_log_step,
-                   clock_step):
+                   clock_step, last_arrival):
     r"""Step 1: the geometry of one pencil, read from the store when its emission point ``shared`` has one.
 
     A pencil inside the glass of the OM (:math:`r \le R`, a particle
@@ -612,7 +621,7 @@ def _find_geometry(store, shared, receiver, position, t_emit, R, r_min, r_max, s
         status = INSIDE_GLASS if r <= R else OUTSIDE_TABLES
         return FoundGeometry(status, PencilGeometry(0., 0., 0., r, 0., 0., 0., 0., 0., 0., 0, 0))
     geometry = pencil_geometry(dx=dx, dy=dy, dz=dz, r=r, t_emit=t_emit, R=R, speed_ref=speed_ref,
-                               radial_log_step=radial_log_step, clock_step=clock_step)
+                               radial_log_step=radial_log_step, clock_step=clock_step, last_arrival=last_arrival)
     if shared >= 0:
         _store_geometry(store, shared, geometry)
     return FoundGeometry(GEOMETRY_FOUND, geometry)
@@ -668,6 +677,15 @@ def parent_stands(geometry: PencilGeometry, sx: float, sy: float, sz: float, var
     extent = var_major + position_trace / (geometry.r * geometry.r)
     gap = max(0., parent_theta - geometry.cap)
     return not (parent_theta < .5 * math.pi and gap * gap < smoothing * smoothing * extent)
+
+
+@njit(cache=True, inline='always')
+def _all_late(clocks, first, last, latest):
+    """True when every pencil ``first .. last - 1`` emits after ``latest``, ns."""
+    for p in range(first, last):
+        if clocks[p] <= latest:
+            return False
+    return True
 
 
 @njit(cache=True, inline='always')
@@ -1060,7 +1078,7 @@ def _emit_cubature(nodes, emitted, group, row, raw, rotation, polynomial, gauss_
 
 @njit(cache=True)
 def _regroup(radii, angles, clocks, spreads, moments, masses, R, radial_log_step, clock_step, theta_min,
-             theta_ratio, speed_ref, theta_thresholds=None, theta_lut=None, theta_first=0):
+             theta_ratio, speed_ref, theta_thresholds=None, theta_lut=None, theta_first=0, last_arrival=np.inf):
     r"""Step 8: sum the nodes of the width rules back onto the cells of step 5.
 
     The cells are those of :func:`pencil_groups` with :math:`\tau = t_e + r/v_{ref}`
@@ -1089,6 +1107,8 @@ def _regroup(radii, angles, clocks, spreads, moments, masses, R, radial_log_step
         :math:`v_{ref}`, m/ns.
     theta_thresholds, theta_lut, theta_first : optional
         Tables of :mod:`lighthit._receiver_angle_cells`.
+    last_arrival : float
+        :math:`\tau_{last}`, ns, as in :func:`pencil_groups`.
 
     Returns
     -------
@@ -1113,7 +1133,7 @@ def _regroup(radii, angles, clocks, spreads, moments, masses, R, radial_log_step
         cell = angle_cell(theta=theta, sine=math.sin(theta), r=r, cap=cap, R=R, theta_min=theta_min,
                           log_theta_ratio=log_theta, theta_thresholds=theta_thresholds, theta_lut=theta_lut,
                           theta_first=theta_first)
-        tau = clocks[p] + flight
+        tau = min(clocks[p] + flight, last_arrival)
         if used == len(table.keys):
             table = _grow_groups(table)
         used, index = _group_row(table, used, radial_cell, int(math.floor(tau / clock_step)), int(cell.hit),
@@ -1213,7 +1233,7 @@ def pencil_groups(receiver: np.ndarray, look: np.ndarray, origin: float, positio
                   theta_thresholds: np.ndarray | None = None, theta_lut: np.ndarray | None = None,
                   theta_first: int = 0, geometry_ids: np.ndarray | None = None, geometry_count: int = 0,
                   hierarchy_time_var: np.ndarray | None = None, hierarchy_time_var_max: float = 0.,
-                  r_min: float = 0., r_max: float = np.inf) -> PencilGroups:
+                  r_min: float = 0., r_max: float = np.inf, last_arrival: float = np.inf) -> PencilGroups:
     r"""The groups of the pencils seen from one OM (steps 1-8 of the module docstring).
 
     Parameters
@@ -1269,6 +1289,10 @@ def pencil_groups(receiver: np.ndarray, look: np.ndarray, origin: float, positio
         That limit, ns^2.
     r_min, r_max : float
         Radial range of the tables, m.
+    last_arrival : float
+        :math:`\tau_{last}`, ns: light that arrives later than this after
+        the clock of the OM is needed in the charge alone and shares one
+        clock cell.
 
     Returns
     -------
@@ -1317,7 +1341,7 @@ def pencil_groups(receiver: np.ndarray, look: np.ndarray, origin: float, positio
         found = _find_geometry(store=store, shared=-1 if geometry_ids is None else geometry_ids[p],
                                receiver=receiver, position=position[p], t_emit=clocks[p] - origin, R=R,
                                r_min=r_min, r_max=r_max, speed_ref=speed_ref, radial_log_step=radial_log_step,
-                               clock_step=clock_step)
+                               clock_step=clock_step, last_arrival=last_arrival)
         if found.status == INSIDE_GLASS:
             inside += 1
             continue
@@ -1335,7 +1359,9 @@ def pencil_groups(receiver: np.ndarray, look: np.ndarray, origin: float, positio
             if not parent_stands(geometry=geometry, sx=sx, sy=sy, sz=sz, var_major=var_major[p],
                                  position_trace=shape[p, 6], smoothing=hierarchy_smoothing):
                 continue
-            if hierarchy_time_var is not None and hierarchy_time_var[p] > hierarchy_time_var_max:
+            if (hierarchy_time_var is not None and hierarchy_time_var[p] > hierarchy_time_var_max
+                    and not _all_late(clocks, p + 1, next_node[p],
+                                      origin + last_arrival + CELL_CROSSING_NS - geometry.r / speed_ref)):
                 continue
             cursor = next_node[p]
 
@@ -1380,7 +1406,7 @@ def pencil_groups(receiver: np.ndarray, look: np.ndarray, origin: float, positio
                          moments=nodes.moments[:emitted], masses=nodes.masses[:emitted], R=R,
                          radial_log_step=radial_log_step, clock_step=clock_step, theta_min=theta_min,
                          theta_ratio=theta_ratio, speed_ref=speed_ref, theta_thresholds=theta_thresholds,
-                         theta_lut=theta_lut, theta_first=theta_first)
+                         theta_lut=theta_lut, theta_first=theta_first, last_arrival=last_arrival)
     radii = regrouped.radii
     for k in range(len(radii)):
         radii[k] = min(r_max, max(r_min, radii[k]))

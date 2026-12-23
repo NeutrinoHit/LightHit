@@ -16,7 +16,7 @@ from lighthit._receiver_segment_numba import segment_panel_edges, segment_pencil
 from lighthit.medium import synthetic_medium
 from lighthit.prompt import PromptConfig
 from lighthit.receiver import SphereSurface
-from lighthit.receiver_first_atlas import FirstEntryAtlas, FirstEntryAtlasConfig
+from lighthit.receiver_first_atlas import LATE_MARGIN_NS, FirstEntryAtlas, FirstEntryAtlasConfig
 from lighthit.receiver_time import panel_cdf
 from lighthit.single import single_scattering_rate
 
@@ -749,3 +749,23 @@ def test_profile_at_clips_at_last_node():
     cdf = np.linspace(0.0, 1.0, 5)
     assert profile_at(u=2.0, step=0.5, cdf=cdf) == 1.0
     assert profile_at(u=0.0, step=0.5, cdf=cdf) == 0.0
+
+
+def test_light_after_the_window_shares_one_clock_cell(water_tables):
+    # pencils of one direction emitted from 0 to 2000 ns: those that arrive after the bins keep their
+    # charge in one group; the groups inside the window, the bins and the charge stay as they were
+    count = 400
+    pencils = narrow_pencils(np.repeat([[np.sin(0.7), 0.0, np.cos(0.7)]], count, axis=0))
+    pencils["time"] = np.linspace(0.0, 2000.0, count)
+    receiver, look = np.array([0.0, 0.0, 3.0]), np.array([0.0, 0.0, 1.0])
+    acceptance = np.array([1.0, 0.0, 0.0, 0.0])
+    edges = np.arange(0.0, 401.0, 5.0)
+    every, windowed = (water_tables.pencil_groups(dict(pencils), receiver, look, acceptance, PromptConfig(),
+                                                  window_end_ns=end).groups for end in (np.inf, edges[-1]))
+    inside = np.count_nonzero(every.clocks + every.radii / 0.22 < edges[-1] + LATE_MARGIN_NS)
+    assert len(every.radii) == count and len(windowed.radii) == inside + 1
+    np.testing.assert_array_equal(windowed.clocks[:inside], every.clocks[:inside])
+    before, after = (water_tables.sum_groups(groups.radii, groups.angles, groups.clocks, groups.spreads,
+                                             groups.moments, edges) for groups in (every, windowed))
+    np.testing.assert_allclose(after.bins, before.bins, rtol=1e-12)
+    assert after.charge == pytest.approx(before.charge, rel=1e-12)

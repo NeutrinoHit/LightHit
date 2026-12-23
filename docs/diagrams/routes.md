@@ -181,6 +181,7 @@ classDiagram
     predictor_safety : float
     prompt_delay_ns : float
     delayed_cell_ns : float
+    delayed_exact_pe : float
     ring : RingConfig
     cells : EmissionCells | None
     nodes : NodeConfig | None
@@ -257,12 +258,14 @@ classDiagram
   }
   class _ShiftedSource {
     shift_ns : float
-    points : list[AxialSource]
+    zero : list[AxialSource]
+    compile_points : Callable[[], list[AxialSource]]
   }
   class _FoldedSource {
     on_time : list[AxialSource]
     delayed_zero : list[AxialSource] | None
     delayed : list[_ShiftedSource]
+    delayed_together : list[AxialSource] | None
   }
   class _DelayedLight {
     source : _FoldedSource
@@ -308,6 +311,7 @@ classDiagram
     active : np.ndarray
     spectrum : np.ndarray
     delayed : list[_ShiftedSpectrum]
+    delayed_exact_pairs : int
     fallback : bool
     level : np.ndarray
     predictor_metadata : dict
@@ -685,6 +689,7 @@ flowchart LR
     shower_api__charge_selection[_charge_selection]
     shower_api__zero_frequency_sources[_zero_frequency_sources]
     shower_api__folded_spectrum[_folded_spectrum]
+    shower_api__delayed_cells[_delayed_cells]
     shower_api__multiple_scattering[_multiple_scattering]
     shower_api__relative_spectrum[_relative_spectrum]
     shower_api__late_prompt_bins[_late_prompt_bins]
@@ -739,6 +744,7 @@ flowchart LR
     streamed__soft_roots[_soft_roots]
     streamed_family_roots[family_roots]
     streamed_stream_families[stream_families]
+    streamed_element_particles[element_particles]
     streamed_particle_ancestry[particle_ancestry]
   end
   subgraph muon [muon]
@@ -834,6 +840,7 @@ flowchart LR
   emission_cells_merge_sums([emission_cells.merge_sums])
   ge2_apply_folded([ge2.apply_folded])
   ge2_delay_groups([ge2.delay_groups])
+  ge2_delayed_spectra([ge2.delayed_spectra])
   ge2_node_sources([ge2.node_sources])
   ge2_kernel_store_frequency_indices([ge2_kernel_store.frequency_indices])
   green_SolverSettings([green.SolverSettings])
@@ -942,6 +949,9 @@ flowchart LR
   shower_api__compile_folded_source --> shower_api__compile_part
   shower_api__compile_part --> ge2_node_sources
   shower_api__default_prompt --> prompt_PromptConfig
+  shower_api__delayed_cells --> ge2_delayed_spectra
+  shower_api__delayed_cells --> shower_api__folded_spectrum
+  shower_api__delayed_cells --> shower_api__zero_charge
   shower_api__direct_light --> direct_ring_direct_ring
   shower_api__direct_light --> shower_api__streamed_direct_light
   shower_api__direct_light --> shower_api_order0_nodes
@@ -951,6 +961,7 @@ flowchart LR
   shower_api__mean_group_index --> radial_tail_detected_spectrum
   shower_api__merge_into_cells --> emission_cells_merge
   shower_api__multiple_scattering --> shower_api__charge_selection
+  shower_api__multiple_scattering --> shower_api__delayed_cells
   shower_api__multiple_scattering --> shower_api__folded_spectrum
   shower_api__node_band_light --> ge2_delay_groups
   shower_api__node_band_light --> shower_api__compilation_key
@@ -1029,6 +1040,7 @@ flowchart LR
   streamed_muon_cells --> streamed__cell_ancestry
   streamed_muon_cells --> streamed__secondary_cells
   streamed_muon_cells --> streamed__soft_roots
+  streamed_particle_ancestry --> streamed_element_particles
   streamed_particle_ancestry --> streamed_family_roots
   streamed_stream_elements --> direct_ring_Clock
   streamed_stream_elements --> direct_ring_Tables

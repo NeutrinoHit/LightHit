@@ -202,38 +202,41 @@ def interpolate(table: np.ndarray, i: int, u: float) -> float:
 
 
 @njit(cache=True, nogil=True, inline="always")
-def distance_table(table: np.ndarray, dr_m: float, r_m: float, row: int) -> float:
-    r"""Row ``row`` of a table on the distances :math:`m\,\Delta r`, linear in :math:`r` (step 7).
+def distance_table(table: np.ndarray, dr_m: float, r_m: float, band: int) -> float:
+    r"""Column ``band`` of a table on the distances :math:`m\,\Delta r`, linear in :math:`r` (step 7).
+
+    A pair reads every band at one distance, so the bands of a distance lie
+    side by side in memory.
 
     Parameters
     ----------
-    table : (K, M) array
+    table : (M, K) array
         The table.
     dr_m : float
         :math:`\Delta r`, m.
     r_m : float
         :math:`r`, m.
-    row : int
-        The row.
+    band : int
+        The column.
 
     Returns
     -------
     float
-        The interpolated value; 0 at and beyond the last column.
+        The interpolated value; 0 at and beyond the last distance.
 
     Example
     -------
-    >>> table = np.array([[0.0, 1.0, 2.0, 3.0]])
-    >>> (distance_table(table=table, dr_m=0.5, r_m=0.75, row=0),
-    ...  distance_table(table=table, dr_m=0.5, r_m=1.6, row=0))
+    >>> table = np.array([[0.0], [1.0], [2.0], [3.0]])
+    >>> (distance_table(table=table, dr_m=0.5, r_m=0.75, band=0),
+    ...  distance_table(table=table, dr_m=0.5, r_m=1.6, band=0))
     (1.5, 0.0)
     """
     position = r_m / dr_m
     m = int(position)
-    if m >= table.shape[1] - 1:
+    if m >= table.shape[0] - 1:
         return 0.0
     u = position - m
-    return table[row, m] + u * (table[row, m + 1] - table[row, m])
+    return table[m, band] + u * (table[m + 1, band] - table[m, band])
 
 
 @njit(cache=True, nogil=True, inline="always")

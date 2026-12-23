@@ -16,13 +16,14 @@ inputs = [
 ]
 notes = [
   "Formulas, numerics and the full table: docs/direct-ring.md.",
+  "Cells of the wide steps (lighthit.ring_cells, 2026-12-22): steps of slow electrons whose cones are spread by more than 0.5 degrees shine as one when they agree within 0.7 sigma. Geant4 events at 288 OMs, 14 threads: OM charge within 5.0e-4 (2e-3 of its Poisson error), bins within 0.084 of theirs, for e-, pi+ and mu- 10 TeV and mu- 100 TeV; times in docs/direct-ring.md.",
   "Not measured: muon routes (long steps), photon-MC matrix, other machines, several threads for the whole route (the ring alone: e 1 TeV 0.33 s at 14 threads, bitwise equal to 1 thread).",
 ]
 
 [code]
 removed = ["scripts/direct_ring/point_scan.py", "scripts/direct_ring/compare_route.py"]
-modules = ["lighthit.direct_ring", "lighthit._direct_ring_numba"]
-functions = ["direct_ring"]
+modules = ["lighthit.direct_ring", "lighthit._direct_ring_numba", "lighthit.ring_cells"]
+functions = ["direct_ring", "wide_steps_in_cells"]
 options = ["ShowerConfig() = ShowerConfig(ring=RingConfig(), cells=EmissionCells())", "PromptConfig(ballistic_method='external')", "the only order 0 of the routes since 2026-12-11 (direct_ring.require_ring refuses other kernels)"]
 scripts = []
-tests = ["tests/test_direct_ring.py"]
+tests = ["tests/test_direct_ring.py", "tests/test_ring_cells.py"]

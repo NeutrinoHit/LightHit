@@ -172,6 +172,7 @@ from ._ring_light_numba import (Clock, acceptance_at, cap_solid_angle, central_r
                                 sharp_ring_light)
 from ._ring_strings_numba import candidate_oms
 from ._spread_cone_numba import spread_cone_density
+from .ring_cells import RingCells, wide_steps_in_cells
 
 if TYPE_CHECKING:
     from .model import DetectorArray
@@ -332,6 +333,9 @@ class RingConfig:
         0.0032 %.
     band : CapBand
         Grid of the chord table.
+    cells : RingCells or None
+        Cells of the widely spread steps (:mod:`lighthit.ring_cells`); None
+        takes every step by itself.
     """
     piece_m: float = 0.02
     end_nodes: int = 6
@@ -353,6 +357,7 @@ class RingConfig:
     cap_nodes: tuple[int, int, int] = (6, 2, 0)
     cap_mid_y: float = 2.0
     band: CapBand = field(default_factory=CapBand)
+    cells: RingCells | None = field(default_factory=RingCells)
 
     def __post_init__(self):
         if not (self.piece_m > 0 and self.table_step_nm > 0 and self.pair_tolerance_pe >= 0):
@@ -516,11 +521,16 @@ def direct_ring(kernel: TransportKernel, source: object, time_origin_ns: ArrayLi
     clock = Clock(origin_ns=origins, first_edge_ns=float(edges[0]), bin_width_ns=float(edges[1] - edges[0]),
                   bins=len(edges) - 1)
 
+    # many widely spread steps shine as a few cells (lighthit.ring_cells)
+    if config.cells is not None:
+        steps = wide_steps_in_cells(steps, tables, config.cells)
+
     # steps 1-9 in the kernel: pieces, candidate OMs, cap, crossing interval, spectral
     # integral, arrival time, spread, bounds, fixed chunks
     sums = order0(steps=steps, tables=tables, clock=clock, numerics=ring_numerics(config))
     metadata = dict(method="direct ring: central ray times the cap of the OM sphere",
-                    elements=len(elements), pairs=int(sums.pairs), om_tests=int(sums.om_tests),
+                    elements=len(elements), elements_and_cells=len(steps.c0), pairs=int(sums.pairs),
+                    om_tests=int(sums.om_tests),
                     pair_tolerance_pe=float(config.pair_tolerance_pe),
                     skipped_bound_max_pe=float(sums.skipped_bound_pe.max(initial=0.0)),
                     skipped_bound_sum_pe=float(sums.skipped_bound_pe.sum()),
@@ -862,8 +872,9 @@ def build_ring_tables(kernel: TransportKernel, config: RingConfig) -> Tables:
         mu_min_per_m=float(medium.mu_per_m.min()),
         chord=chord.values, chord_y0=chord.y0, chord_log_step=chord.log_step,
         chord_x_over_sigmas=chord.x_over_sigmas, chord_y_max=float(config.band.sigma_max),
-        sub_band_n_phase=bands.n, sub_band_group_speed=bands.group_speed, sub_band_light0=bands.light0,
-        sub_band_light2=bands.light2, sub_band_dr_m=bands.dr_m,
+        sub_band_n_phase=bands.n, sub_band_group_speed=bands.group_speed,
+        sub_band_light0=np.ascontiguousarray(bands.light0.T),
+        sub_band_light2=np.ascontiguousarray(bands.light2.T), sub_band_dr_m=bands.dr_m,
         string_x_m=strings.x_m, string_y_m=strings.y_m, string_offset_m=strings.offset_m,
         string_start=strings.start, string_count=strings.count, om_order=strings.om_order,
         om_z_m=strings.om_z_m)

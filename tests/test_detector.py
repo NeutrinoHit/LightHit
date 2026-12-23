@@ -89,7 +89,7 @@ def test_order0_of_a_muon_is_that_of_the_streamed_receiver():
     pytest.importorskip("numba")
     from types import SimpleNamespace
 
-    from lighthit.direct_ring import direct_ring
+    from lighthit.direct_ring import RingConfig, direct_ring
     from lighthit.streamed import StreamPlan, stream_elements, streamed_showers
     from test_streamed import kernel
 
@@ -101,12 +101,14 @@ def test_order0_of_a_muon_is_that_of_the_streamed_receiver():
     plan = StreamPlan.of(optics, steps.start_m[0], times_ns=steps.start_ns.min(), axis=(0., 0., 1.))
     (streamed,) = streamed_showers(plan, stream_elements(plan, steps))
     origins_ns = streamed.time_origin_ns
-    charge_pe, bins_pe = direct_ring(optics, muon.source, origins_ns, plan.relative_edges_ns)[:2]
+    single_steps = RingConfig(cells=None)  # the stream takes the steps one by one
+    charge_pe, bins_pe = direct_ring(optics, muon.source, origins_ns, plan.relative_edges_ns, config=single_steps)[:2]
     expected_pe, expected_bins_pe = streamed.direct(origins_ns)
     np.testing.assert_allclose(charge_pe, expected_pe, rtol=1e-12, atol=0)
     np.testing.assert_allclose(bins_pe, expected_bins_pe, rtol=1e-11, atol=1e-14 * bins_pe.max())
     # without the spread the answer is another one: the test sees the field
-    sharp_pe = direct_ring(optics, replace(muon.source, direction_kappa=None), origins_ns, plan.relative_edges_ns)[0]
+    sharp_pe = direct_ring(optics, replace(muon.source, direction_kappa=None), origins_ns, plan.relative_edges_ns,
+                           config=single_steps)[0]
     assert np.abs(sharp_pe - expected_pe).sum() > 1e-3 * expected_pe.sum()
 
 
@@ -187,3 +189,46 @@ def test_every_light_element_of_a_tau_event_is_in_one_component():
     for name in ("coefficient0", "coefficient2", "start_ns"):
         np.testing.assert_array_equal(np.sort(np.concatenate([getattr(part, name) for part in parts])),
                                       np.sort(getattr(light, name)))
+
+
+def geant4_rows():
+    """Rows of a muon (1) with an electron (2) and its photon's electron (4), and of a pion (3) with an electron (5)."""
+    rng = np.random.default_rng(8)
+    names = ("uid", "x_m", "y_m", "z_m", "t_ns", "beta", "step_length_m")
+    tracks = []
+    for uid, count in ((1, 40), (4, 12), (2, 15), (5, 9), (3, 20), (1, 5)):
+        rows = np.zeros(count, dtype=[(name, float) for name in names])
+        rows["uid"], rows["beta"] = uid, np.linspace(0.999, 0.9, count)
+        steps = rng.normal(0.0, 1e-3, (count, 3)) + [0.0, 0.0, 5e-3]
+        for name, column in zip(("x_m", "y_m", "z_m"), np.cumsum(steps, axis=0).T):
+            rows[name] = column
+        rows["t_ns"] = np.cumsum(np.full(count, 0.02))
+        rows["step_length_m"] = 1.02 * np.linalg.norm(steps, axis=1)
+        tracks.append(rows)
+    particles = np.zeros(6, dtype=[("uid", int), ("parent_uid", int), ("pdgid", int), ("e_kin_GeV", float),
+                                   ("mass_GeV", float), ("x_m", float), ("y_m", float), ("z_m", float),
+                                   ("t_ns", float), ("creator", "U8")])
+    # 6 is the photon between 1 and 4; the table is not sorted by uid
+    particles["uid"], particles["parent_uid"] = [3, 1, 6, 5, 4, 2], [0, 0, 1, 3, 6, 1]
+    particles["pdgid"], particles["e_kin_GeV"] = [211, 13, 22, 11, 11, 11], [50.0, 500.0, 2.0, 1.0, 1.0, 1.0]
+    return np.concatenate(tracks), particles
+
+
+def test_components_of_an_event_are_those_of_the_rows_of_each_family():
+    from lighthit.detector import _g4_components
+    from lighthit.sources import G4Shower
+
+    tracks, particles = geant4_rows()
+    shower, muon = _g4_components(tracks, particles, G4Shower)
+    assert (shower.kind, muon.kind, muon.primary_uid) == ("shower", "muon", 1)
+    for component, uids in ((shower, (3, 5)), (muon, (1, 2, 4))):
+        expected = G4Shower.from_rows(tracks[np.isin(tracks["uid"], uids)]).elements
+        assert component.source.cone_model == "spectral"
+        for name in ("start_m", "direction", "length_m", "coefficient0", "coefficient2", "beta", "start_ns", "end_ns",
+                     "uid", "direction_kappa"):
+            np.testing.assert_allclose(getattr(component.source, name), getattr(expected, name), rtol=1e-15, atol=1e-18)
+    # the family of a step: the muon itself or the daughter of the muon that it descends from
+    family = {1: 1, 2: 2, 4: 6}
+    assert muon.ancestry["element_family"].tolist() == [family[uid] for uid in muon.source.uid]
+    with pytest.raises(ValueError, match="missing from the particle table"):
+        _g4_components(tracks, particles[particles["uid"] != 5], G4Shower)

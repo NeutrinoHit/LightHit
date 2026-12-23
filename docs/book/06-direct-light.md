@@ -243,6 +243,36 @@ in 3.53 s with the spread of the step directions (10.2 million pairs) and in
 0.17 s without it. The spread changes the direct light of the array from 54.18
 to 54.15 pe.
 
+## Many wide steps shine as one
+
+At 10 TeV an event has millions of steps, and most of them belong to slow
+electrons that scatter strongly: their $\sigma$ is 1° to 30°. The light of such
+a step on an OM hardly changes when its direction, its cone angle or its position
+moves by a small part of $\sigma$. Steps that agree to that accuracy are
+therefore replaced by one ({py:mod}`lighthit.ring_cells`, `RingConfig.cells`).
+
+The cells are cubes in direction of side $0.7\,\sigma$, intervals of
+$0.35\,\sigma$ in the cone angle, cubes in space that look no wider than
+$0.7\,\sigma$ from the nearest OM and are at most 0.25 m, and intervals of 1 ns.
+With the weights $w_i = c_{0,i}$ and $W = \sum w_i$ the step that shines for a
+cell has
+
+$$
+\mathbf x = \frac{1}{W}\sum_i w_i\,\mathbf x_i,\qquad
+t = \frac{1}{W}\sum_i w_i\,t_i,\qquad
+r'(\kappa)\,\hat d = \frac{1}{W}\sum_i w_i\,r'(\kappa_i)\,\hat d_i ,
+$$
+
+where $r'(\kappa)$ is the mean cosine of the von Mises-Fisher distribution. The
+light, its centre in space and time, its mean direction and the spread about it
+are kept. A sharp step stays by itself.
+
+For Geant4 electrons, pions and muons of 10 TeV and a muon of 100 TeV the
+direct charge of the array moves by at most $5\times10^{-5}$ and that of an OM
+above 0.1 pe by at most $5\times10^{-4}$, which is $2\times10^{-3}$ of its
+Poisson error. The tests of `tests/test_ring_cells.py` compare a source of wide
+steps with and without the cells.
+
 ## Showers on nodes
 
 For an electromagnetic shower, `ShowerConfig(nodes=NodeConfig())` computes the

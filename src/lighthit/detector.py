@@ -333,24 +333,27 @@ def _muon_component_uids(radiating_uid: np.ndarray, particles: np.ndarray) -> li
 
 def _g4_components(tracks: np.ndarray, particles: np.ndarray, g4_shower) -> list[SourceComponent]:
     """Muon and shower components of the track rows of one Geant4 event."""
-    from .streamed import particle_ancestry
+    from .streamed import element_particles, particle_ancestry
     if "parent_uid" not in particles.dtype.names:
         raise ValueError("the event needs the full particle table: "
                          "Simulation.run(..., particles='all')")
+    # multiple scattering turns the particle inside a step: direction_kappa keeps this spread of the cone
     light = g4_shower.from_rows(tracks).elements
-    muon_uids = _muon_component_uids(light.uid, particles)
-    in_muon = np.zeros(len(tracks), dtype=bool)
+    particle = element_particles(particles, light.uid)
+    in_muon = np.zeros(len(light), dtype=bool)
     components = []
-    for uid in muon_uids:
-        rows = particle_ancestry(particles, tracks["uid"], uid)["element_family"] >= 0
-        in_muon |= rows
-        # multiple scattering turns the particle inside a step: direction_kappa keeps this spread of the cone
-        muon = replace(g4_shower.from_rows(tracks[rows]).elements, cone_model="spectral")
-        ancestry = particle_ancestry(particles, muon.uid, uid)
+    for uid in _muon_component_uids(particles["uid"][np.unique(particle)], particles):
+        # the family of every particle, then of the particle of every step
+        ancestry = particle_ancestry(particles, particles["uid"], uid)
+        family = ancestry["element_family"][particle]
+        in_family = family >= 0
+        in_muon |= in_family
+        muon = replace(light.subset(in_family), cone_model="spectral")
+        ancestry["element_family"] = family[in_family]
         components.append(SourceComponent("muon", muon, ancestry=ancestry, primary_uid=uid,
                                           label=f"muon {uid}"))
     # the particles outside the muon components may be too slow to radiate: then no shower
-    in_shower = ~np.isin(light.uid, tracks["uid"][in_muon])
+    in_shower = ~in_muon
     if np.any(in_shower):
         shower = replace(light.subset(in_shower), cone_model="spectral")
         components.insert(0, SourceComponent("shower", shower, label="shower"))
