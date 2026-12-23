@@ -1,5 +1,6 @@
 from dataclasses import replace
 import numpy as np
+import lighthit as lh
 import pytest
 from scipy.integrate import quad
 from lighthit import Medium, synthetic_medium, SolverSettings, PointGreenSolver
@@ -201,3 +202,13 @@ def test_directed_order_one_through_the_k_transform():
     assert np.all(error[:, 0] < coarse[:, 0] / 5)
     # forward to backward: the reference falls with the angle, and so does the transform
     assert np.all(np.diff(np.abs(reference[0])) < 0)
+
+
+def test_the_default_panel_of_a_kernel_follows_its_largest_radius():
+    from lighthit.direct_ring import example_kernel
+    from dataclasses import replace
+    kernel = example_kernel([[3., 0., 0.]])
+    for r_max_m, panel in ((100., .04), (300., 2. * np.pi / 300.)):
+        config = replace(kernel.config, radial_range_m=(3., r_max_m), k_panel_per_m=None)
+        far = lh.TransportKernel(kernel.medium, kernel.detector, config)
+        assert far.solver_settings().k_panel_per_m == pytest.approx(panel, rel=1e-12)

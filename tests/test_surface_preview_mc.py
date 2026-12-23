@@ -1,7 +1,8 @@
 """Positive collision-prefix identities, including first-entry killing."""
 import numpy as np
+import pytest
 from numba import njit
-from lighthit.muon._surface_preview_mc import positive_multiple_cell
+from lighthit.muon._surface_preview_mc import first_tail,positive_multiple_cell
 
 
 @njit
@@ -36,3 +37,19 @@ def test_preview_cell_crossing_glass_counts_interior_samples_as_zero():
     # A fixed seed makes the sample reproducible. Ten thousand draws give
     # about one percent relative precision. Allow five standard errors.
     assert abs(mean[0] - 0.5 * 0.5) < 5 * error[0]
+
+
+def test_collision_between_the_glass_and_the_first_row_reads_the_first_row():
+    # q_0 = 1 + ln(r/r_0)/ln(r_1/r_0) in the tables: 1 at the first row r_0 = 1.001 R
+    # and in the layer below it, so T_0 is the scale mu_s exp(-mu_t (r - R))/r there
+    R,mu,ms=0.2,0.05,0.03
+    rows=np.array([1.001*R,10.])
+    tables=np.zeros((1,2,2,10)); tables[:,0,:,0]=1.; tables[:,1,:,0]=2.
+    arguments=(R,0.9,np.log(rows),tables,tables,np.array([mu]),np.array([ms]),np.array([0.22]))
+    out=np.empty(10)
+    for r in (R,1.0005*R,rows[0]):
+        first_tail(r,0.,0.,0.,0.,1.,0,arguments,out)
+        assert out[0]==pytest.approx(ms*np.exp(-mu*(r-R))/r,rel=1e-12)
+    for r in (0.999*R,10.1):
+        with pytest.raises(ValueError,match='wider Q1 charge table'):
+            first_tail(r,0.,0.,0.,0.,1.,0,arguments,out)

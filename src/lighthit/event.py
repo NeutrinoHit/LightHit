@@ -76,7 +76,7 @@ transported alone with its monochromatic kernel; its kernel settings
   position;
 * a k-space panel width :math:`\Delta k\le 2\pi/r_\mathrm{max}`, so that the
   oscillation :math:`\sin(kr)/(kr)` up to :math:`r_\mathrm{max}` is resolved,
-  capped at :data:`LASER_K_PANEL_MAX_PER_M`;
+  capped at :data:`lighthit.green.K_PANEL_MAX_PER_M`;
 * the readout window :data:`LASER_WINDOW_NS` in bins of ``bin_ns``;
 * scattered light counted at the first entry into the glass sphere of the OM
   (directional table, source degree 0).
@@ -810,12 +810,6 @@ LASER_DATA_SCHEMA = "lighthit/laser-data/1"
 #: recorded there.
 LASER_WINDOW_NS = (-60.0, 740.0)
 
-#: Largest k-space panel width of a flash kernel, 1/m. The width is
-#: ``min(LASER_K_PANEL_MAX_PER_M, 2 pi / r_max)``; the second term resolves
-#: the oscillation sin(kr)/(kr) up to ``r_max``. The value 0.04 is a choice
-#: of this module, not a recorded convergence study.
-LASER_K_PANEL_MAX_PER_M = 0.04
-
 
 def laser_settings(cache_directory: str | Path | None, *, required: bool = True) -> dict:
     """Kernel settings declared by ``cache_directory/laser-data.json``.
@@ -917,7 +911,8 @@ def laser_config(detector: DetectorArray, *, cache_directory: str | Path | None,
     The default bin width of 5 ns and the readout window :data:`LASER_WINDOW_NS`
     follow the flash readout in ``docs/event-and-laser.md``. The kernel's
     frequency grid applies unless ``omega_per_ns`` or the manifest supplies one.
-    The k-space panel is ``min(LASER_K_PANEL_MAX_PER_M, 2 pi / r_max)``, so that
+    The k-space panel is ``min(K_PANEL_MAX_PER_M, 2 pi / r_max)``
+    (:func:`lighthit.green.panel_width_per_m`), so that
     the oscillation :math:`\\sin(kr)/(kr)` up to the largest radius :math:`r_\\max`
     is resolved.
 
@@ -959,6 +954,7 @@ def laser_config(detector: DetectorArray, *, cache_directory: str | Path | None,
     [-60.0, 740.0]
     """
     from . import KernelConfig, GeometryRegion, point_source_radial_range
+    from .green import panel_width_per_m
     from .receiver_data import decode_settings
     settings = dict(laser_settings(cache_directory, required=cache_policy == "require")
                     if kernel_settings is None else kernel_settings)
@@ -984,7 +980,7 @@ def laser_config(detector: DetectorArray, *, cache_directory: str | Path | None,
         **({} if omega_per_ns is None else {"omega_per_ns": omega_per_ns}),
         relative_time_edges_ns=np.arange(LASER_WINDOW_NS[0], LASER_WINDOW_NS[1] + bin_ns, bin_ns),
         radial_range_m=radial_range,
-        k_panel_per_m=min(LASER_K_PANEL_MAX_PER_M, 2 * np.pi / radial_range[1]),
+        k_panel_per_m=panel_width_per_m(radial_range[1]),
         cache_directory=cache_directory, cache_policy=cache_policy)
     if settings:
         config = replace(config, **decode_settings(settings, cache_directory or "."))

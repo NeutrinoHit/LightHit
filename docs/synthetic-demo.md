@@ -52,8 +52,9 @@ fixture in `examples/synthetic.py`.
 ## Full grids
 
 The directional calculation uses the standard spatial quadrature and 220 spline
-radii. The standard transport grids solve at 65 frequencies and interpolate to
-321 frequencies for time readout. Both grids extend to 1.2 rad/ns. An isotropic
+radii. The standard transport grids solve at 65 frequencies, dense at small
+frequency (`readout.table_frequencies`), and interpolate to 321 equally spaced
+ones for time readout. Both grids extend to 1.2 rad/ns. An isotropic
 emitter contributes only the source monopole, so its angular source basis has
 degree zero. The scattering basis retains degree 96. A line at 450 nm needs a single exact
 wavelength. The first-entry tables use the full angular, path integration and

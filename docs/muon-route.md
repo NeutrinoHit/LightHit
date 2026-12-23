@@ -68,7 +68,7 @@ exists.
 
 | Key | Content | Used for |
 |---|---|---|
-| `rte_cache` | RTE tables, 65 frequencies | `muon_kernel` (policy "require") |
+| `rte_cache` | RTE tables, 65 frequencies (`readout.table_frequencies`) | `muon_kernel` (policy "require") |
 | `ge2_pack` | `Ge2KernelStore` pack | secondaries order >=2; direct fallback of the primary |
 | `primary_first_atlas` | finite-track order-1 atlas (beta = 1), `TrackFirstAtlasStore` | primary order 1 |
 | `primary_ge2_atlas` | finite-track order >=2 atlas (beta = 1), `DiskTrackGe2Atlas` | primary order >=2 |

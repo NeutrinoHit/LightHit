@@ -872,7 +872,7 @@ def first_entry_contract(*, radius_m: float, config: "ReceiverVertexConfig",
     ('lighthit/first-entry-sphere/1', 'boundary-jump-exact-free-tail')
     """
     return dict(schema=FIRST_ENTRY_SCHEMA, radius_m=float(radius_m), solver=FIRST_ENTRY_SOLVER,
-                numerics=asdict(config), scattering_degree=scattering_degree)
+                numerics=config.record(), scattering_degree=scattering_degree)
 
 
 def first_entry(receiver_surface: SphereSurface, receiver_config: "ReceiverVertexConfig | None",

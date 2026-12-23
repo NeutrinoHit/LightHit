@@ -106,6 +106,9 @@ from .angular import angular_components, check_angular_backend, check_degree
 from .phase_functions import warn_if_cut_short
 from .single import single_quadrature_backend, single_spectrum, unscattered_fluence
 
+#: Largest panel of the :math:`k` quadrature of a table, 1/m (:func:`panel_width_per_m`).
+K_PANEL_MAX_PER_M = 0.04
+
 if TYPE_CHECKING:
     from .medium import Medium
     from .readout import TimeProfile
@@ -300,6 +303,25 @@ class SolverSettings:
         if self.taper:
             weight *= taper(k_per_m, self.k_max_per_m)
         return KQuadrature(k_per_m, weight)
+
+
+def panel_width_per_m(r_max_m: float) -> float:
+    r"""Panel width of the :math:`k` quadrature for tables up to :math:`r_{max}`, 1/m.
+
+    .. math::
+        \Delta k = \min(0.04,\ 2\pi/r_{max})
+
+    The integrand oscillates as :math:`j_\ell(kr)`, period :math:`2\pi/r`. A wider
+    panel leaves the largest distances unresolved: with 0.04 /m the order
+    :math:`\ge 2` of an OM that looks away from a flash at 299 m
+    (:math:`\mu_a` = 0.045 /m, 10 nodes a panel) was 80 % low.
+
+    Example
+    -------
+    >>> panel_width_per_m(20.0), round(panel_width_per_m(300.0), 6)
+    (0.04, 0.020944)
+    """
+    return min(K_PANEL_MAX_PER_M, 2 * np.pi / float(r_max_m))
 
 
 def taper(k_per_m: np.ndarray, k_max_per_m: float) -> np.ndarray:

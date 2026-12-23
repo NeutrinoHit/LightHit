@@ -109,7 +109,7 @@ from ..prompt import PromptConfig
 from ..radial_tail import (
     detected_spectrum, radial_window_counts, screen_radial_tail, spectral_attenuation,
 )
-from ..readout import inverse_bins
+from ..readout import READOUT_PER_NS, UNIFORM_FREQUENCIES_PER_NS, inverse_bins
 from ..shower_basis import ShowerBasis
 from ..shower_nodes import NodeConfig, shower_nodes
 from ..sources import SpectralLightElements
@@ -121,17 +121,6 @@ if TYPE_CHECKING:
     from ..ge2_kernel_store import Ge2KernelStore
     from ..muon.data import MuonData
     from ..transport import HybridTransportResponse, TransportKernel
-
-# RTE frequency grid of the prepared tables: 65 nodes on 0..1.2 rad/ns.
-#   spacing d_omega = 1.2 / 64 = 0.01875 rad/ns, so the time axis repeats with
-#   the period 2 pi / d_omega = 335 ns (light later than this aliases back);
-#   the highest frequency 1.2 rad/ns resolves structure down to pi / 1.2 = 2.6 ns.
-# The tables are written on this grid by ``tools/tables/build_ge2_charge_pack.py``.
-# Readout grid: 321 nodes on the same range, d_omega = 0.00375 rad/ns (period
-# 1676 ns); the cubic interpolation from the table grid is in ``_relative_spectrum``.
-#: RTE frequency grid of the prepared tables and the readout grid.
-FREQUENCIES_PER_NS = np.linspace(0., 1.2, 65)
-READOUT_PER_NS = np.linspace(0., 1.2, 321)
 
 #: Tolerances of the consistency checks. float64 rounding of times of order
 #: 1e4 ns is below 1e-11 ns, of the linspace frequency nodes below 1e-15
@@ -193,9 +182,9 @@ class ShowerConfig:
 
     Steps emitting more than ``prompt_delay_ns`` behind the light front
     (hadronic showers: neutron captures and decays, up to milliseconds) are
-    not put on the prompt clock: the 65 RTE frequencies resolve only a few
-    hundred ns (the time axis repeats every 335 ns, see ``FREQUENCIES_PER_NS``),
-    so such light would alias into the readout window. They are grouped in
+    not put on the prompt clock: the RTE frequencies resolve only a few
+    hundred ns behind the time origin (:func:`lighthit.readout.table_frequencies`),
+    so such light would spill over the readout window. They are grouped in
     ``delayed_cell_ns`` cells, each demodulated by its own delay and read out
     on correspondingly shifted bin edges (an identity), and steps whose light
     cannot reach the window at all add only to the charge (see
@@ -211,7 +200,8 @@ class ShowerConfig:
     factor-two fallback margin (docs/shower-route.md, order >=2 settings). The
     prompt delay and delayed cell width are both 20 ns; these two defaults
     are chosen by hand and have not been measured against a finer split. Both
-    must stay well below the 335 ns aliasing period of ``FREQUENCIES_PER_NS``.
+    must stay well below :math:`\\pi/\\Delta\\omega` = 84 ns of the largest step
+    of ``FREQUENCIES_PER_NS``.
 
     Example
     -------
@@ -275,10 +265,12 @@ class ShowerConfig:
 
 def prepared_route_kernel(
     kernel: TransportKernel, data: ShowerData | MuonData, *, cache_directory: str | Path,
-    omega_per_ns: np.ndarray = FREQUENCIES_PER_NS,
-    readout_omega_per_ns: np.ndarray = READOUT_PER_NS,
 ) -> TransportKernel:
     """Bind the manifest settings and the frequency grids of a prepared route.
+
+    The table frequencies are ``omega_per_ns`` of the manifest settings, and
+    ``UNIFORM_FREQUENCIES_PER_NS`` for a manifest without them; the readout grid
+    is ``READOUT_PER_NS``.
 
     Parameters
     ----------
@@ -288,8 +280,6 @@ def prepared_route_kernel(
         Manifest of prepared tables and solver settings.
     cache_directory : str or Path
         Cache path in the representation used by the calling route.
-    omega_per_ns, readout_omega_per_ns : arrays
-        The table and readout frequencies in rad/ns; by default the shower grids.
 
     Returns
     -------
@@ -307,9 +297,10 @@ def prepared_route_kernel(
     """
     from ..transport import kernel_on_prepared_cache
 
+    omega_per_ns = data.kernel_settings.get("omega_per_ns", UNIFORM_FREQUENCIES_PER_NS)
     return kernel_on_prepared_cache(
         kernel, data.kernel_settings, cache_directory=cache_directory,
-        omega_per_ns=omega_per_ns, readout_omega_per_ns=readout_omega_per_ns)
+        omega_per_ns=omega_per_ns, readout_omega_per_ns=READOUT_PER_NS)
 
 
 def shower_kernel(kernel: TransportKernel, data: ShowerData) -> TransportKernel:

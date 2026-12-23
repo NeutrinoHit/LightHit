@@ -1,0 +1,25 @@
+id = "table-frequencies"
+title = "Order >=2 tables: frequencies dense at small omega, wave-number panel from the largest radius, extrapolated glass vertex"
+area = "tables"
+question = "Which grids of the order >=2 tables give the late light, the far OMs and the near OMs that look away, at the same table size?"
+kind = "alternative-option"
+status = "default"
+verdict = "65 frequencies at omega_max (k/64)^2 instead of equal steps, panels of min(0.04, 2 pi / r_max) 1/m and the vertex (4 l_192 - l_96)/3. Against a photon Monte Carlo (synthetic water, isotropic flash, OM that looks away): light later than 100 ns at 100 m, 452 nm, 0.133 +- 0.001 of order >=2, old tables 0.097, new 0.134; order 1 at 293 m, 500 nm, OM blind from behind, old/MC 6.7, new/MC 0.93 +- 0.04; order >=2 at 3.05 m, 452 nm, old/MC 1.145, new/MC 0.967 +- 0.010, at 5 m 1.079 and 1.004 +- 0.011. Table size unchanged."
+cases = []
+how-to-run = """
+PYTHONPATH=src python scripts/flash_tables_mc.py BUNDLE --wavelength 450
+PYTHONPATH=src python scripts/flash_tables_mc.py BUNDLE --wavelength 500 --blind
+"""
+inputs = ["two bundles of the synthetic water of docs/use/03-tables.md: built before 2026-12-22 and with these grids (2026-12-23)"]
+notes = [
+  "The Monte Carlo follows single photons and shares no code with the solver.",
+  "In events (e and pi 1 TeV, tau 1 TeV, nu_tau CC 1 TeV) the old and new tables agree to 1.0e-3 in the charge of an OM and to 0.006 in half the sum of absolute bin differences of order >=2; on one OM up to 0.028.",
+  "New order >=2 stays 3 % low at 3.05 m for an OM that looks away.",
+]
+
+[code]
+modules = ["lighthit.readout", "lighthit.green", "lighthit.receiver_vertex"]
+functions = ["table_frequencies", "panel_width_per_m", "ReceiverVertexConfig.angular_rules"]
+options = ["ReceiverVertexConfig(angular_extrapolation=True)", "KernelConfig(k_panel_per_m=None)"]
+scripts = ["scripts/flash_tables_mc.py", "tools/tables/build_receiver_bundle.py"]
+tests = ["tests/test_readout.py", "tests/test_green.py", "tests/test_receiver_vertex.py"]

@@ -19,8 +19,8 @@ Method
 :mod:`lighthit.shower.api` follows the light through orders 0, 1 and >=2.
 :mod:`lighthit.shower.data` finds the prepared transport tables.
 """
-from .api import (FREQUENCIES_PER_NS, READOUT_PER_NS, ShowerConfig, ShowerTransport,
-                  shower_kernel, transport_shower)
+from ..readout import FREQUENCIES_PER_NS, READOUT_PER_NS
+from .api import ShowerConfig, ShowerTransport, shower_kernel, transport_shower
 from .data import ShowerData
 
 __all__ = ["ShowerTransport", "ShowerConfig", "ShowerData", "transport_shower",

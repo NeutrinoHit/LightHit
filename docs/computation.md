@@ -46,7 +46,8 @@ Rules that hold for every route:
   group velocity, OM acceptance at the true arrival direction;
   `prompt.py`, module docstring), order >=2 everything else, from the RTE
   tables (section 4). Orders 0 and 1 are integrated in physical time; order
-  >=2 is computed on 65 frequencies, demodulated by `time_origin_ns`,
+  >=2 is computed on 65 frequencies, dense at small omega
+  (`readout.table_frequencies`), demodulated by `time_origin_ns`,
   interpolated by a cubic spline onto 321 readout frequencies
   (`KernelConfig.readout_omega_per_ns`) and inverted to bins.
 * `time_origin_ns[i]`: shower route (`shower/api.py: transport_shower`)
@@ -228,7 +229,7 @@ radii, is refused (`direct_ring.require_ring`, `TransportKernel.receiver_contrac
   (`wavelength_nm`, `absorption_per_m`, `scattering_per_m`, `g`,
   `group_index`; `model.py: SpectralMedium.band`), `settings` =
   `SolverSettings` (`scattering_degree` 96, `spatial_degree` =
-  `source_degree` 32, `k_max_per_m` 8, `k_panel_per_m` 0.04, `k_order` 10,
+  `source_degree` 32, `k_max_per_m` 8, `k_panel_per_m` = `min(0.04, 2 pi / r_max)`, `k_order` 10,
   `taper`), the omega list, `radial_range_m`, `radial_nodes`, `"flight"`; the
   directional key adds `acceptance_degree`, the first-entry boundary contract
   and `"directional_m_blocks"`. The phase index, the OM efficiency, area,

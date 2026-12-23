@@ -112,6 +112,9 @@ classDiagram
     radial_grading : float
     return_angle_nodes : int
     return_path_nodes : int
+    angular_extrapolation : bool
+    record()
+    angular_rules()
   }
   class BoundaryVertex {
     table : CouplingTable
@@ -227,6 +230,8 @@ flowchart LR
     receiver_adjoint_first_entry_cache[first_entry_cache]
   end
   subgraph receiver_vertex [receiver_vertex]
+    receiver_vertex_ReceiverVertexConfig_record[ReceiverVertexConfig.record]
+    receiver_vertex_ReceiverVertexConfig_angular_rules[ReceiverVertexConfig.angular_rules]
     receiver_vertex_harmonic_norm[harmonic_norm]
     receiver_vertex_complex_extinction_per_m[complex_extinction_per_m]
     receiver_vertex_checked_wave_numbers[checked_wave_numbers]

@@ -46,6 +46,7 @@ def main(argv=None):
     parser.add_argument('--k-max',type=float,default=12.)
     parser.add_argument('--acceptance-degree',type=int)
     parser.add_argument('--angular-pairs',type=int,default=96)
+    parser.add_argument('--angular-extrapolation',action='store_true',help='combine angular-pairs and twice as many in the glass vertex')
     parser.add_argument('--radial-nodes',type=int,default=800)
     parser.add_argument('--frequencies',nargs='+',type=float)
     parser.add_argument('--hit-nodes',type=int,default=33)
@@ -65,7 +66,8 @@ def main(argv=None):
     from lighthit.receiver import SphereSurface
     from lighthit.receiver_adjoint import first_entry_cache,SphereTransportConfig
     from lighthit.receiver_first_atlas import FirstEntryAtlas,FirstEntryAtlasConfig
-    from lighthit.green import SolverSettings
+    from lighthit.green import SolverSettings,panel_width_per_m
+    from lighthit.readout import FREQUENCIES_PER_NS
     from lighthit.cache import CacheGrid
     from lighthit.transport import KernelConfig
     from lighthit.prompt import spectral_tables
@@ -92,13 +94,14 @@ def main(argv=None):
             wavelength=WavelengthQuadrature.gauss_legendre(*model.medium.wavelength_range_nm,args.wavelength_nodes)
             if not 0<=args.band_index<len(wavelength.wavelength_nm):raise ValueError('band index outside quadrature')
             wave=float(wavelength.wavelength_nm[args.band_index])
-        omega=np.linspace(0.,1.2,65) if args.frequencies is None else np.asarray(args.frequencies)
+        omega=FREQUENCIES_PER_NS if args.frequencies is None else np.asarray(args.frequencies)
         update=lambda i,n:print(json.dumps(dict(frequency=i,total=n,seconds=perf_counter()-began)),flush=True)
-        settings=SolverSettings(args.scattering_degree,args.source_degree,args.k_max,.04,10)
+        settings=SolverSettings(args.scattering_degree,args.source_degree,args.k_max,panel_width_per_m(radii[-1]),10)
         if args.kind=='bank':
             from lighthit.receiver_bank import prepare_receiver_bank
             wavelength=WavelengthQuadrature.gauss_legendre(*model.medium.wavelength_range_nm,args.wavelength_nodes)
-            config=ReceiverVertexConfig(angular_pairs=args.angular_pairs,radial_nodes=args.radial_nodes)
+            config=ReceiverVertexConfig(angular_pairs=args.angular_pairs,radial_nodes=args.radial_nodes,
+                angular_extrapolation=args.angular_extrapolation)
             metadata=prepare_receiver_bank([model.medium.band(float(w)) for w in wavelength.wavelength_nm],
                 settings,CacheGrid(radii,omega),surface,degree,args.output,config=config,jobs=args.jobs,
                 frequency_block=args.frequency_block,progress=update,reuse_directory=args.reuse_bank)
@@ -108,7 +111,8 @@ def main(argv=None):
             print(json.dumps(dict(finished=True,output=str(args.output),seconds=record['seconds'])),flush=True)
             return 0
         if args.kind=='vertex':
-            config=ReceiverVertexConfig(angular_pairs=args.angular_pairs,radial_nodes=args.radial_nodes)
+            config=ReceiverVertexConfig(angular_pairs=args.angular_pairs,radial_nodes=args.radial_nodes,
+                angular_extrapolation=args.angular_extrapolation)
             cache=DirectionalCache.build(model.medium.band(wave),settings,CacheGrid(radii,omega),degree,
                 receiver_surface=surface,receiver_config=config,angular_backend='numba',radial_phase='flight',
                 progress=update)

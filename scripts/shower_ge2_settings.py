@@ -9,7 +9,7 @@ wavelength nodes, degrees :math:`L = L_s = 6`, :math:`M = 2`, 65 frequencies
 up to 1.2 rad/ns and 24 radii from 3 to 60 m. The node bands are those of
 ``BandFold.of(kernel, rank=3)``, the bins 2 ns wide from -10 ns to 290 ns
 after the earliest arrival, read through the 321 frequencies of the route
-(``shower.api.READOUT_PER_NS``); the table frequency step 0.01875 rad/ns repeats the
+(``readout.READOUT_PER_NS``); the table frequency step 0.01875 rad/ns repeats the
 time profile every :math:`2\pi/0.01875` = 335 ns, longer than the 300 ns
 of the bins.
 
@@ -58,7 +58,7 @@ from lighthit.direct_ring import example_kernel
 from lighthit.ge2_kernel_store import Ge2KernelStore
 from lighthit.hybrid_orders import ge2_bins, readout_origins
 from lighthit.radial_tail import TAIL_MARGIN, radial_window_counts, spectral_attenuation
-from lighthit.shower.api import READOUT_PER_NS
+from lighthit.readout import READOUT_PER_NS
 from lighthit.shower_basis import ShowerBasis
 from lighthit.sources import G4Shower
 from lighthit.transport import TransportKernel

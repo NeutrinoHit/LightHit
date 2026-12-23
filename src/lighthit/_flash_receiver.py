@@ -99,7 +99,7 @@ and gets only order 0. The run is refused if, for such an OM, the
 absorption-only estimate
 
 .. math::
-    E=\sum_{\rm bands} N\eta A\,a(c)\,
+    E=\sum_{\rm bands} N\eta A\,\max_c a(c)\,
     \frac{e^{-\mu_a(d-R)}}{4\pi(d-R)^2}
 
 satisfies ``OUTSIDE_RANGE_SAFETY`` :math:`\times E \ge` threshold. :math:`E` is
@@ -137,6 +137,8 @@ DIRECT_AZIMUTH_NODES = 2 * 8
 # a run is refused if OUTSIDE_RANGE_SAFETY * E >= threshold. Hand-chosen heuristic,
 # described in docs/computation.md; no measurement supports the value 10.
 OUTSIDE_RANGE_SAFETY = 10
+#: Cosines at which the largest acceptance of that estimate is looked up on [-1, 1].
+ACCEPTANCE_SCAN_NODES = 201
 
 
 @dataclass(frozen=True)
@@ -498,16 +500,17 @@ def _absorption_estimate(detector, geometry: _FlashGeometry, absorption_per_m, *
     r"""Absorption-only coverage estimate of one band, pe per OM.
 
     .. math::
-        E = N\eta A\,a(c)\,\frac{e^{-\mu_a(d-R)}}{4\pi(d-R)^2}
+        E = N\eta A\,\max_c a(c)\,\frac{e^{-\mu_a(d-R)}}{4\pi(d-R)^2}
 
     This is the flux of a medium without scattering at the nearest point of
-    the sphere, where the path is :math:`d-R`. It uses the head-on
-    acceptance of the centre line, so it is a heuristic for the light left out
-    of OMs outside the table, not a proven bound.
+    the sphere, where the path is :math:`d-R`. Scattered light arrives from
+    all sides, so the largest acceptance is taken: an OM that looks away from
+    the flash and is blind from behind still gets it. It is a heuristic for
+    the light left out of OMs outside the table, not a proven bound.
     """
     distance_m = geometry.distance_m
     radius_m = geometry.radius_m
-    acceptance = np.asarray(detector.angular_acceptance(geometry.head_on_cosine), float)
+    acceptance = float(np.max(detector.angular_acceptance(np.linspace(-1., 1., ACCEPTANCE_SCAN_NODES))))
     return (photons_eta_area_m2 * acceptance * np.exp(-absorption_per_m * (distance_m - radius_m))
             / (4 * np.pi * (distance_m - radius_m) ** 2))
 

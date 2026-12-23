@@ -24,8 +24,9 @@ Method
 from __future__ import annotations
 
 import os
-from dataclasses import asdict, is_dataclass
 from pathlib import Path
+
+import numpy as np
 
 from .receiver_vertex import ReceiverVertexConfig
 
@@ -47,8 +48,9 @@ def decode_settings(values: dict | None, base: str | Path) -> dict:
     -------
     dict
         The settings with ``receiver_vertex`` a
-        :class:`~lighthit.receiver_vertex.ReceiverVertexConfig` and
-        ``first_entry_tables`` an absolute path.
+        :class:`~lighthit.receiver_vertex.ReceiverVertexConfig`,
+        ``first_entry_tables`` an absolute path and ``omega_per_ns``, the
+        frequencies of the tables in rad/ns, an array.
 
     Example
     -------
@@ -68,6 +70,8 @@ def decode_settings(values: dict | None, base: str | Path) -> dict:
     path=settings.get('first_entry_tables')
     if path is not None:
         settings['first_entry_tables']=(Path(base)/path).resolve()
+    if settings.get('omega_per_ns') is not None:
+        settings['omega_per_ns']=np.asarray(settings['omega_per_ns'],float)
     return settings
 
 
@@ -121,9 +125,11 @@ def encode_settings(values: dict | None, base: str | Path) -> dict:
     """
     settings=dict(values or {})
     vertex=settings.get('receiver_vertex')
-    if is_dataclass(vertex):
-        settings['receiver_vertex']=asdict(vertex)
+    if isinstance(vertex,ReceiverVertexConfig):
+        settings['receiver_vertex']=vertex.record()
     path=settings.get('first_entry_tables')
     if path is not None:
         settings['first_entry_tables']=os.path.relpath(Path(path).resolve(),Path(base).resolve())
+    if settings.get('omega_per_ns') is not None:
+        settings['omega_per_ns']=np.asarray(settings['omega_per_ns'],float).tolist()
     return settings

@@ -353,7 +353,7 @@ def _frequency_blocks(*, media: tuple[Medium, ...], settings: SolverSettings, gr
                 radii=grid.radii_m.tolist(),
                 omega=grid.omega_per_ns[indices.start:indices.stop].tolist(),
                 acceptance_degree=int(acceptance_degree),
-                radius=float(surface.radius_m), vertex=asdict(config),
+                radius=float(surface.radius_m), vertex=config.record(),
                 builder_sha256=builder,
             )
             signature = _signature(options)

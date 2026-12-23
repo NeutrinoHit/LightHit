@@ -89,27 +89,6 @@ if TYPE_CHECKING:
     from .track_ge2_atlas import DiskTrackGe2Atlas
     from ..transport import HybridTransportResponse, TransportKernel
 
-#: Upper end of the grid of the angular frequency :math:`\omega`, rad/ns, of
-#: the RTE tables and of the readout. Doubling the cutoff from 0.6 to 1.2
-#: changed the RTE bins of the synthetic medium by 4.2 %.
-#: The shower route uses the same grids.
-OMEGA_MAX_PER_NS = 1.2
-#: Nodes of the grid of the prepared RTE tables, :math:`\omega_k = 1.2\,k/64`,
-#: spacing :math:`\Delta\omega = 1.2/64 = 0.01875` rad/ns, which resolves time
-#: windows up to :math:`2\pi/\Delta\omega \approx 335` ns. The count is fixed by
-#: the prepared tables (``rte_cache`` of ``muon-data.json``,
-#: ``docs/muon-route.md``); no convergence measurement of the count exists.
-N_OMEGA_NODES = 65
-#: Nodes of the readout grid, :math:`\omega_k = 1.2\,k/320`, five times
-#: finer in spacing than the tables; the bins are inverted from it
-#: (``docs/muon-route.md``, step 6).
-N_READOUT_NODES = 321
-#: RTE frequency grid :math:`\omega` of the prepared muon tables, rad/ns
-#: (the kernel option ``omega_per_ns``).
-FREQUENCIES_PER_NS = np.linspace(0., OMEGA_MAX_PER_NS, N_OMEGA_NODES)
-#: Readout grid :math:`\omega`, rad/ns (the kernel option ``readout_omega_per_ns``).
-READOUT_PER_NS = np.linspace(0., OMEGA_MAX_PER_NS, N_READOUT_NODES)
-
 #: Factor :math:`m`, dimensionless, on the preview scattered charge in the
 #: selection of the OMs for the full solve
 #: (``AdaptiveScreenConfig.scatter_margin``). Set by hand, not derived: on the
@@ -170,8 +149,7 @@ def muon_kernel(kernel: TransportKernel, data: MuonData) -> TransportKernel:
     """
     from ..shower.api import prepared_route_kernel
 
-    return prepared_route_kernel(kernel, data, cache_directory=data.rte_cache,
-                                 omega_per_ns=FREQUENCIES_PER_NS, readout_omega_per_ns=READOUT_PER_NS)
+    return prepared_route_kernel(kernel, data, cache_directory=data.rte_cache)
 
 
 def route_config() -> JointMuonConfig:

@@ -2,7 +2,8 @@
 import numpy as np
 import pytest
 from dataclasses import replace
-from lighthit.receiver_vertex import incoming_vertex,receiver_rows,first_entry_vertex,ReceiverVertexConfig
+from lighthit.receiver_vertex import (ReceiverVertexConfig, exterior_return, first_entry_vertex, incoming_vertex,
+                                      receiver_contract, receiver_rows)
 from lighthit.medium import synthetic_medium
 from lighthit.receiver import SphereSurface
 from lighthit.directional import CouplingTable
@@ -252,3 +253,26 @@ def test_plane_wave_degree_is_zero_without_a_wave_and_grows_with_the_wave_number
     assert plane_wave_degree(0., 1e-12) == 0
     degrees = [plane_wave_degree(kr, 1e-12) for kr in (.5, 1., 2., 5., 10.)]
     assert degrees == sorted(degrees) and len(set(degrees)) == len(degrees)
+
+
+def test_angular_extrapolation_removes_the_leading_error_of_the_exterior_solve():
+    """Vertices with p and 2p pairs combined are closer to the fine solve than the one with 2p pairs."""
+    medium = synthetic_medium()
+    table = CouplingTable.build(4, 1)
+
+    def outward(pairs, extrapolate=False):
+        config = ReceiverVertexConfig(angular_pairs=pairs, radial_nodes=64, angular_extrapolation=extrapolate)
+        return exterior_return(medium, glass_radius_m=.2, table=table, velocity_degree=4, omega_per_ns=0.,
+                               scattering_degree=8, config=config).local
+    coarse, double, both = outward(24), outward(48), outward(24, extrapolate=True)
+    np.testing.assert_allclose(both, (4. * double - coarse) / 3., rtol=1e-12)
+    fine = outward(192)
+    assert np.linalg.norm(both - fine) < .5 * np.linalg.norm(double - fine) < .25 * np.linalg.norm(coarse - fine)
+
+
+def test_the_contract_names_the_extrapolation_only_when_it_is_on():
+    """Tables built before the field existed keep their contract."""
+    plain, extrapolated = ReceiverVertexConfig(), ReceiverVertexConfig(angular_extrapolation=True)
+    assert 'angular_extrapolation' not in receiver_contract(.2, plain, 96)['numerics']
+    assert receiver_contract(.2, extrapolated, 96)['numerics']['angular_extrapolation'] is True
+    assert ReceiverVertexConfig(**extrapolated.record()) == extrapolated

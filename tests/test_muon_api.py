@@ -7,13 +7,6 @@ import numpy as np
 from lighthit.muon import api
 
 
-def test_frequency_grids_are_uniform_up_to_the_cutoff():
-    for grid, nodes in ((api.FREQUENCIES_PER_NS, 65), (api.READOUT_PER_NS, 321)):
-        assert len(grid) == nodes
-        assert grid[0] == 0. and grid[-1] == api.OMEGA_MAX_PER_NS
-        np.testing.assert_allclose(np.diff(grid), api.OMEGA_MAX_PER_NS / (nodes - 1))
-
-
 def test_route_config_carries_the_documented_first_entry_settings():
     prompt = api.route_config().first_prompt
     assert prompt.fine_covariance_tolerance == api.FIRST_COVARIANCE_TOLERANCE == 1e-3
@@ -48,11 +41,6 @@ def test_tables_are_opened_once_and_reused():
     assert api.MuonTransport.tables(stub) is opened
     assert api.MuonTransport.tables(stub) is opened
     assert len(calls) == 1
-
-
-def test_table_spacing_is_the_cutoff_over_the_intervals():
-    assert api.FREQUENCIES_PER_NS[1] == api.OMEGA_MAX_PER_NS / 64
-    assert api.READOUT_PER_NS[1] == api.OMEGA_MAX_PER_NS / 320
 
 
 def test_streamed_direct_light_is_a_named_pair_and_goes_to_the_joint_call_as_a_tuple():

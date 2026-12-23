@@ -36,11 +36,12 @@ def main(argv=None):
     from lighthit._portable import same_values
     from lighthit.band_fold import BandFold,fold_bundle,save_folded
     from lighthit.shower import ShowerConfig
-    from lighthit.shower.api import FREQUENCIES_PER_NS,READOUT_PER_NS
+    from lighthit.readout import FREQUENCIES_PER_NS,READOUT_PER_NS
     bank=json.loads((args.bank/'manifest.json').read_text())
     first=DirectionalCache.load(args.bank/bank['bands'][0]['file']);s=first.settings
     wanted=np.array([0.]) if args.stationary_only else FREQUENCIES_PER_NS
     if not np.array_equal(first.grid.omega_per_ns,wanted):raise ValueError('bank frequency grid differs from the requested pack')
+    first_omega=first.grid.omega_per_ns
     settings=dict(scattering_degree=s.scattering_degree,source_degree=s.spatial_degree,
         k_max_per_m=s.k_max_per_m,k_panel_per_m=s.k_panel_per_m,k_order=s.k_order,
         radial_range_m=first.radius_range_m,radial_nodes=len(first.grid.radii_m),acceptance_degree=first.acceptance_degree,
@@ -96,7 +97,7 @@ def main(argv=None):
     folded=fold_bundle(bundle,fold,subdivide=ShowerConfig().fold_subdivide)
     save_folded(folded,args.output/'ge2-band-fold')
     manifest=dict(rte_cache='rte-cache',ge2_pack='ge2-pack',ge2_band_fold='ge2-band-fold',
-                  kernel_settings=encode_settings(settings,args.output))
+                  kernel_settings=encode_settings(dict(settings,omega_per_ns=first_omega),args.output))
     (args.output/args.manifest_name).write_text(json.dumps(manifest,indent=2)+'\n')
     report=dict(model_sha256=digest(args.model),bank_manifest_sha256=digest(args.bank/'manifest.json'),
         receiver_contract=kernel.receiver_contract(),ge2_pack_bytes=store.nbytes,folded_bytes=folded['coefficients'].nbytes,

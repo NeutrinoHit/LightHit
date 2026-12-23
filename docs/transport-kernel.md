@@ -20,7 +20,7 @@ radius (`receiver_contract`), otherwise the kernel raises.
 | `source_degree` | 32 | source/output multipole degree (`SolverSettings.spatial_degree`) |
 | `azimuthal_degree` | 4 | largest \|m\| kept when compiling an axial source |
 | `cell_m` | 0.12 | axial compile cell; tracks are split at `max(cell_m, 0.25)` |
-| `k_max_per_m`, `k_panel_per_m`, `k_order` | 8.0, 0.04, 10 | k quadrature: panels of width `k_panel` with `k_order` Gauss nodes up to `k_max` |
+| `k_max_per_m`, `k_panel_per_m`, `k_order` | 8.0, None, 10 | k quadrature: panels of width `k_panel` with `k_order` Gauss nodes up to `k_max`; None: `min(0.04, 2 pi / r_max)` of `radial_range_m` (`green.panel_width_per_m`) |
 | `radial_range_m` | (3, 300) | radial range of the tables; no extrapolation outside |
 | `radial_nodes` | 220 | geometric radial grid |
 | `angular_backend` | "auto" | numba if installed, else numpy |
@@ -200,15 +200,24 @@ integration of `exp(-i omega t)` over each bin, optionally with a Gaussian
 factor. It never clips or renormalises, so finite-band ringing stays visible.
 
 A sum over frequencies spaced by `d_omega` repeats in time every
-`2 pi / d_omega`: 335 ns for the 65 frequencies up to 1.2 rad/ns of the shower
-and muon routes, shorter than their 805 ns window. `readout.readout_bins`, used by
+`2 pi / d_omega`: 335 ns for 65 equally spaced frequencies up to 1.2 rad/ns, shorter than the
+805 ns window of the shower and muon routes. `readout.readout_bins`, used by
 `kernel.transport` for the Fourier-derived orders, therefore interpolates the
 demodulated spectrum onto `readout_omega_per_ns` (cubic spline of the real and
 imaginary parts, as the shower and muon routes do for order >=2) and warns
 (`RuntimeWarning`) when the window is longer than the period of the grid it
-reads out on. The spline resolves waveforms much shorter than the table period
-(a 20 ns exponential keeps its charge to 0.5 %); a tail comparable to half the
-period is attenuated (an 80 ns exponential loses 10 %).
+reads out on.
+
+The spline loses light that arrives a time `T` after the origin where the step
+of the table grid approaches `pi / T`. With 65 equally spaced frequencies an exponential of
+80 ns loses 10 % of its charge. The tables of the routes therefore stand at
+`readout.table_frequencies()`: 65 nodes `1.2 (k/64)^2` rad/ns moved to the
+nodes of the 321-point readout grid, with steps from 0.00375 to 0.0375 rad/ns.
+Late light is smooth, so its spectrum lives at small `omega`, where the nodes
+are dense. On this grid exponentials of 20 to 120 ns agree with the full
+readout grid to 2e-5 in half the sum of the absolute bin differences. The
+manifests of a bundle record the grid as `kernel_settings.omega_per_ns`; a
+bundle without this entry was built with equal steps and is read with them.
 
 ## Direct light on the OM sphere
 

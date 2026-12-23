@@ -68,10 +68,10 @@ from pathlib import Path
 import numpy as np
 
 from _atomic import report_line
-from lighthit.shower.api import FREQUENCIES_PER_NS
+from lighthit.readout import FREQUENCIES_PER_NS
 
 #: Number of frequency nodes of the full pack: the stored spectrum is
-#: ``lighthit.shower.api.FREQUENCIES_PER_NS`` (``linspace(0, 1.2, 65)``).
+#: ``lighthit.readout.FREQUENCIES_PER_NS``.
 FULL_FREQUENCY_NODES = len(FREQUENCIES_PER_NS)
 
 #: Position of the frequency indices in the key of a bundle,

@@ -210,6 +210,14 @@ sphere. `test_first_return_of_isotropic_scattering_is_the_attenuated_solid_angle
 the attenuated solid angle of the glass seen from each point of an outgoing
 ray.
 
+The order $\ge2$ of the vertex comes from a solve outside the sphere on $p$
+pairs of directions, and its error falls as $1/p^2$. The prepared tables solve
+with $p$ = 96 and $2p$ = 192 and combine the two vertices as
+$\ell = (4\ell_{2p} - \ell_p)/3$, which removes this term
+(`angular_extrapolation`). The gain is largest for an OM that looks away from
+the source: for a flash at 3 m order $\ge2$ is 18 % high with 96 pairs and 1.0 % low
+after the combination, at 10 m the numbers are 2.2 % and 0.12 %.
+
 The glass radius, the numerics of
 {py:class}`~lighthit.receiver_vertex.ReceiverVertexConfig` and the scattering degree form the boundary
 {py:func}`~lighthit.directional.first_entry_contract`, which belongs to the key

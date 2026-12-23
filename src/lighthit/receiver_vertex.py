@@ -144,8 +144,9 @@ return geometry against the harmonics themselves.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from functools import lru_cache
+from itertools import product
 from typing import NamedTuple
 
 import numpy as np
@@ -211,6 +212,11 @@ class ReceiverVertexConfig:
         Gauss-Legendre nodes in the outward cosine of the first return.
     return_path_nodes : int
         ``path_nodes`` of its profiles.
+    angular_extrapolation : bool
+        Solve step 3 with :math:`p` and :math:`2p` pairs and combine the two
+        vertices as :math:`(4\ell_{2p} - \ell_p)/3`: the error of the
+        exterior solve falls as :math:`1/p^2`, and the combination removes
+        that term. Costs about 3.6 times the solve with :math:`p` pairs.
 
     Raises
     ------
@@ -235,6 +241,13 @@ class ReceiverVertexConfig:
     96 pairs, :math:`\lambda \le 3` and 200 wave numbers takes 36 s
     (14-core Mac under load, 2026-12-12).
 
+    For an OM that looks away from the source the same error is larger. Order
+    :math:`\ge 2` of a flash at 3, 10 and 30 m (:math:`\omega = 0`,
+    :math:`R = 0.2` m, synthetic water) against the extrapolation from 192 and
+    256 pairs: 96 pairs are high by 18, 2.2 and 0.4 %, 192 pairs by 3.7, 0.45
+    and 0.08 %, and the two combined are low by 1.0, 0.12 and 0.02 %
+    (2026-12-22).
+
     Example
     -------
     >>> ReceiverVertexConfig().angular_pairs
@@ -252,8 +265,11 @@ class ReceiverVertexConfig:
     radial_grading: float = 2.
     return_angle_nodes: int = 64
     return_path_nodes: int = 256
+    angular_extrapolation: bool = False
 
     def __post_init__(self):
+        if not isinstance(self.angular_extrapolation, bool):
+            raise ValueError('angular_extrapolation must be boolean')
         for key in ('angular_pairs', 'radial_nodes', 'return_angle_nodes', 'return_path_nodes'):
             value = getattr(self, key)
             if isinstance(value, (bool, np.bool_)) or not isinstance(value, (int, np.integer)) or value < 2:
@@ -264,6 +280,44 @@ class ReceiverVertexConfig:
                 raise ValueError(f'{key} must lie in (0,1)')
         if not np.isfinite(self.radial_grading) or self.radial_grading < 1:
             raise ValueError('radial_grading must be finite and >=1')
+
+    def record(self) -> dict:
+        """The fields for a contract or a manifest.
+
+        ``angular_extrapolation`` is written only when it is on, so tables built
+        before the field existed keep their contract.
+
+        Example
+        -------
+        >>> 'angular_extrapolation' in ReceiverVertexConfig().record()
+        False
+        >>> ReceiverVertexConfig(angular_extrapolation=True).record()['angular_extrapolation']
+        True
+        """
+        fields = asdict(self)
+        if not self.angular_extrapolation:
+            del fields['angular_extrapolation']
+        return fields
+
+    def angular_rules(self) -> tuple[tuple[int, float], ...]:
+        r"""Pairs of the exterior solves of step 3 and the weight of each vertex.
+
+        One solve, or the Richardson pair for an error :math:`\propto 1/p^2`:
+
+        .. math::
+            \ell = \frac{4\,\ell_{2p} - \ell_p}{3} .
+
+        Example
+        -------
+        >>> ReceiverVertexConfig(angular_pairs=96).angular_rules()
+        ((96, 1.0),)
+        >>> rules = ReceiverVertexConfig(angular_pairs=96, angular_extrapolation=True).angular_rules()
+        >>> [pairs for pairs, _ in rules], round(sum(weight for _, weight in rules), 12)
+        ([96, 192], 1.0)
+        """
+        if not self.angular_extrapolation:
+            return ((self.angular_pairs, 1.0),)
+        return ((self.angular_pairs, -1.0 / 3.0), (2 * self.angular_pairs, 4.0 / 3.0))
 
 
 class BoundaryVertex(NamedTuple):
@@ -711,6 +765,8 @@ def exterior_return(medium: Medium, *, glass_radius_m: float, table: CouplingTab
         \ell_{j,(\lambda m),\ge2} = \frac{N_m}{\alpha_\lambda}\,(M h)_j,
         \qquad \alpha_\lambda = \frac{4\pi}{2\lambda+1}.
 
+    With ``config.angular_extrapolation`` it is the weighted sum of the
+    vertices of two solves (:meth:`ReceiverVertexConfig.angular_rules`).
     Only the order :math:`\ge 2` of the solve is used; the order 1 of the
     vertex is the geometric return of step 4 (:func:`first_return`).
 
@@ -752,8 +808,9 @@ def exterior_return(medium: Medium, *, glass_radius_m: float, table: CouplingTab
     R = glass_radius_m
     local = np.zeros((velocity_degree + 1, table.pairs), complex)
     reports = []
-    for lam in range(minimum_degree, table.acceptance_degree + 1):
-        solution = solve_exterior(medium, R, lam, angular_pairs=config.angular_pairs,
+    degrees = range(minimum_degree, table.acceptance_degree + 1)
+    for lam, (angular_pairs, weight) in product(degrees, config.angular_rules()):
+        solution = solve_exterior(medium, R, lam, angular_pairs=angular_pairs,
                                   radial_nodes=config.radial_nodes, farthest_m=R, omega_per_ns=omega_per_ns,
                                   exterior_relative_bound=config.exterior_relative_bound, factored=True,
                                   collision_relative_bound=config.collision_relative_bound,
@@ -765,7 +822,7 @@ def exterior_return(medium: Medium, *, glass_radius_m: float, table: CouplingTab
             modes = np.flatnonzero(solution.modes[:, 0] == m)
             response_scale = alpha_lambda / harmonic_norm(m)
             flux = outgoing_flux(solution.components[0, modes, 2:], m, velocity_degree)
-            local[m:, pair] = flux[:, 0] / response_scale
+            local[m:, pair] += weight * (flux[:, 0] / response_scale)
     return ExteriorReturn(local=local, reports=reports)
 
 

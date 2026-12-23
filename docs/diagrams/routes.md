@@ -18,7 +18,7 @@ classDiagram
     azimuthal_degree : int
     cell_m : float
     k_max_per_m : float
-    k_panel_per_m : float
+    k_panel_per_m : float | None
     k_order : int
     radial_range_m : tuple[float, float]
     radial_nodes : int
@@ -837,6 +837,7 @@ flowchart LR
   ge2_node_sources([ge2.node_sources])
   ge2_kernel_store_frequency_indices([ge2_kernel_store.frequency_indices])
   green_SolverSettings([green.SolverSettings])
+  green_panel_width_per_m([green.panel_width_per_m])
   hybrid_orders_readout_origins([hybrid_orders.readout_origins])
   joint_muon_JointMuonConfig([joint_muon.JointMuonConfig])
   prompt_PromptConfig([prompt.PromptConfig])
@@ -1060,6 +1061,7 @@ flowchart LR
   transport_TransportKernel_receiver_matches --> _portable_same_values
   transport_TransportKernel_receiver_matches --> transport_TransportKernel_receiver_contract
   transport_TransportKernel_solver_settings --> green_SolverSettings
+  transport_TransportKernel_solver_settings --> green_panel_width_per_m
   transport_TransportKernel_source_wavelengths --> transport_TransportKernel_flash_nodes
   transport_TransportKernel_stored_table --> transport_TransportKernel_directional_cache_key
   transport_TransportKernel_stored_table --> transport_TransportKernel_table_path

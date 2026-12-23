@@ -86,7 +86,7 @@ from ._version import VERSION
 from .cache import CacheGrid
 from .directional import (DirectionalCache, acceptance_bandwidth, first_entry_contract,
                           table_key)
-from .green import SolverSettings
+from .green import SolverSettings, panel_width_per_m
 from .model import DetectorArray, SpectralMedium, WavelengthQuadrature
 from .receiver_vertex import ReceiverVertexConfig
 from .receiver import SphereSurface
@@ -187,8 +187,9 @@ class KernelConfig:
     # Cutoff of the spatial wavenumber quadrature, 1/m.
     k_max_per_m: float = 8.0
     # Width of one Gauss–Legendre panel of the wavenumber quadrature, 1/m;
-    # ``k_order`` nodes per panel.
-    k_panel_per_m: float = 0.04
+    # ``k_order`` nodes per panel. None: ``green.panel_width_per_m`` of the
+    # largest radius of the tables.
+    k_panel_per_m: float | None = None
     k_order: int = 10
     # Geometric radius grid of the tables: ``radial_nodes`` radii from the
     # first to the second value, m.
@@ -887,8 +888,11 @@ class TransportKernel:
         True
         """
         config = self.config
+        panel_per_m = config.k_panel_per_m
+        if panel_per_m is None:
+            panel_per_m = panel_width_per_m(config.radial_range_m[1])
         return SolverSettings(scattering_degree=config.scattering_degree, spatial_degree=config.source_degree,
-                              k_max_per_m=config.k_max_per_m, k_panel_per_m=config.k_panel_per_m,
+                              k_max_per_m=config.k_max_per_m, k_panel_per_m=panel_per_m,
                               k_order=config.k_order, taper=True)
 
     def receiver_contract(self) -> dict:

@@ -207,3 +207,14 @@ def test_emission_time_leaves_the_bins_relative_to_the_origin_unchanged(glass_ro
     for order in range(3):
         np.testing.assert_allclose(shifted.components_pe[:, :, order],
                                    response.components_pe[:, :, order], rtol=1e-6, atol=1e-6)
+
+
+def test_coverage_estimate_does_not_depend_on_where_the_om_looks():
+    """An OM blind from behind still gets the light scattered onto its face."""
+    from types import SimpleNamespace
+    from lighthit._flash_receiver import _absorption_estimate
+    detector = SimpleNamespace(angular_acceptance=lambda c: ((1. + np.asarray(c)) / 2.)**2)
+    geometry = SimpleNamespace(distance_m=np.array([300., 300.]), radius_m=.2)
+    estimate = _absorption_estimate(detector, geometry, .02, photons_eta_area_m2=1e12)
+    expected = 1e12 * np.exp(-.02 * 299.8) / (4. * np.pi * 299.8**2)
+    np.testing.assert_allclose(estimate, expected, rtol=1e-12)

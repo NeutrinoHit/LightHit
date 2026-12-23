@@ -749,6 +749,8 @@ def first_tail(
     moments. The product restores
     :math:`T_m = \int \mu_s e^{-\mu_t S}\,dF_m(S)`: one scattering with the
     rate :math:`\mu_s` and the attenuation over the whole path.
+    Between the glass and the first radial row :math:`q_m` is that of the
+    row; the scale is that of :math:`r`.
 
     Parameters
     ----------
@@ -773,7 +775,7 @@ def first_tail(
     Raises
     ------
     ValueError
-        :math:`r` outside the radial range of the tables.
+        :math:`r` inside the glass or beyond the last row of the tables.
 
     Example
     -------
@@ -792,8 +794,11 @@ def first_tail(
     """
     R, g, log_r, hit, miss, mu, ms, speed = arguments
     r = math.sqrt(dx * dx + dy * dy + dz * dz)
-    if r < math.exp(log_r[0]) or r > math.exp(log_r[-1]):
+    if r < R or r > math.exp(log_r[-1]):
         raise ValueError('positive reference needs a wider Q1 charge table')
+    # the first row of the tables lies 1.001 R from the centre: a collision
+    # in the thin layer between it and the glass reads this row
+    r_row = max(r, math.exp(log_r[0]))
 
     # frame of the pencil and the track axes in it
     theta, X, Z = pencil_axes(dx, dy, dz, r, sx, sy, sz)
@@ -801,7 +806,7 @@ def first_tail(
     # moments of the unit pencil in its own frame
     q = np.empty(N_MERIDIAN_MOMENTS)
     interpolate_pencil_moments(
-        radius=r, theta=theta, R=R, log_r=log_r,
+        radius=r_row, theta=theta, R=R, log_r=log_r,
         hit=hit, miss=miss, g=g, speed=speed, band=band, q=q,
     )
     raw = np.zeros(N_CUBIC_MOMENTS)

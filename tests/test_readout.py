@@ -3,6 +3,7 @@ import warnings
 import numpy as np
 import pytest
 from scipy.special import ndtr
+from lighthit import readout
 from lighthit.readout import inverse_bins, readout_bins
 
 
@@ -140,3 +141,24 @@ def test_order_zero_bins_keep_the_old_product_of_photons():
     expected = ballistic_bins(edges_ns, front_ns=result.front_time_ns[0],
                               light=(photons * attenuation) / square, sigma_ns=2.0)
     assert np.array_equal(profile.components[0, :, 0], expected)
+
+
+def test_table_frequencies_are_readout_nodes_dense_at_small_frequency():
+    grid = readout.table_frequencies()
+    assert len(grid) == 65 and grid[0] == 0. and grid[-1] == readout.OMEGA_MAX_PER_NS
+    assert np.isin(grid, readout.READOUT_PER_NS).all()
+    steps = np.rint(np.diff(grid) / readout.READOUT_PER_NS[1]).astype(int)
+    assert steps.min() == 1 and steps.max() == 10 and np.all(np.diff(steps) >= -1)
+
+
+@pytest.mark.parametrize("delay_ns,moved_by_the_grid,moved_by_equal_steps", [
+    (100., .003, .4), (160., .02, .7), (200., .05, .6)])
+def test_late_light_stays_in_its_bins(delay_ns, moved_by_the_grid, moved_by_equal_steps):
+    """A smooth pulse t exp(-t/20 ns) delayed by delay_ns: share of its light in wrong bins, both grids."""
+    edges = np.arange(-60., 741., 5.)
+    omega = readout.READOUT_PER_NS
+    pulse = lambda w: (np.exp(1j * w * delay_ns) / (1. - 20j * w) ** 2)[:, None]
+    full = readout.readout_bins(omega, pulse(omega), edges)
+    moved = [np.abs(readout.readout_bins(grid, pulse(grid), edges, readout_omega_per_ns=omega) - full).sum() / 2.
+             for grid in (readout.table_frequencies(), readout.UNIFORM_FREQUENCIES_PER_NS)]
+    assert moved[0] < moved_by_the_grid and moved[1] > moved_by_equal_steps

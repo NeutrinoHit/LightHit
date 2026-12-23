@@ -72,7 +72,7 @@ from ..prompt import spectral_tables
 from ..receiver_first_rows import optical_tables
 from ..receiver_first_spectral import SpectralFirstEntry, SpectralFirstEntryConfig, geometry_signature
 from ..receiver_geometry import ReceiverGeometry, ReceiverGeometryConfig
-from ..shower.api import FREQUENCIES_PER_NS, READOUT_PER_NS
+from ..readout import FREQUENCIES_PER_NS, READOUT_PER_NS
 from .glass_tables import build_first_entry_tables
 
 #: Wavelength of the flash, nm, and centre of the spectral efficiency; a

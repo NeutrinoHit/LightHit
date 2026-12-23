@@ -26,7 +26,7 @@ def main(argv=None):
     import lighthit as lh
     import numba
     from lighthit.shower import ShowerTransport
-    from lighthit.shower.api import FREQUENCIES_PER_NS,READOUT_PER_NS
+    from lighthit.readout import FREQUENCIES_PER_NS,READOUT_PER_NS
     from harness.cases_mcmatrix import _nearest
     numba.set_num_threads(args.threads)
     unit_profiles=[]

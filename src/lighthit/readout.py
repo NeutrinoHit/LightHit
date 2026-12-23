@@ -93,6 +93,13 @@ PERIOD_SLACK = 1e-9
 CUT_TOLERANCE = 1e-12
 
 
+#: Highest frequency of the tables and of the readout of the routes, rad/ns.
+#: Doubling it from 0.6 to 1.2 changed the bins of the synthetic water by 4.2 %.
+OMEGA_MAX_PER_NS = 1.2
+#: Nodes of the uniform readout grid of the routes.
+READOUT_NODES = 321
+
+
 def frequency_weights(omega_per_ns: ArrayLike) -> np.ndarray:
     r"""Trapezoid weights :math:`w_i` of :math:`\int_0^{\omega_{max}} d\omega` on a grid from 0 (step 4).
 
@@ -278,6 +285,67 @@ def readout_bins(omega_per_ns: ArrayLike, spectrum: ArrayLike, edges_ns: ArrayLi
 
     # 3. the bins
     return inverse_bins(grid, spectrum, edges)
+
+
+def table_frequencies(nodes: int = 65, *, omega_max_per_ns: float = OMEGA_MAX_PER_NS,
+                      readout_nodes: int = READOUT_NODES) -> np.ndarray:
+    r"""Frequencies of the order :math:`\ge 2` tables: dense at small :math:`\omega`, a subset of the readout grid.
+
+    The spline of step 5 loses light that arrives a time :math:`T` after the
+    origin where the step of the table grid approaches :math:`\pi/T`. Late
+    light is smooth, its spectrum lives at small :math:`\omega`, so the nodes
+    follow
+
+    .. math::
+        \omega_k = \omega_{max}\Bigl(\frac{k}{N - 1}\Bigr)^2,
+
+    each moved to the readout node :math:`i_k`, with :math:`i_k > i_{k-1}`.
+    At these nodes the spline is exact.
+
+    Half the sum of absolute differences of the 5 ns bins over the charge,
+    65 nodes against the full readout grid, for flashes, showers of 10 m and
+    tracks of 500 m at 5 to 120 m (synthetic water, 2026-12-22): equal steps
+    0.009 to 0.30, this grid below 5e-5. A second shower 40 m further on the
+    same clock, the worst case: 0.33 and 0.05.
+
+    Parameters
+    ----------
+    nodes : int
+        :math:`N`, from 2 to ``readout_nodes``.
+    omega_max_per_ns : float
+        :math:`\omega_{max}`, rad/ns.
+    readout_nodes : int
+        Nodes of the uniform readout grid.
+
+    Returns
+    -------
+    (N,) array
+        rad/ns, increasing from 0.
+
+    Example
+    -------
+    >>> grid = table_frequencies()
+    >>> len(grid), float(grid[0]), float(grid[-1])
+    (65, 0.0, 1.2)
+    >>> steps = np.diff(grid)
+    >>> round(float(steps[0]), 5), round(float(steps.max()), 5)
+    (0.00375, 0.0375)
+    """
+    if not 2 <= nodes <= readout_nodes:
+        raise ValueError(f"nodes must lie in 2..{readout_nodes}")
+    position = np.rint((readout_nodes - 1) * np.linspace(0.0, 1.0, nodes) ** 2).astype(int)
+    for k in range(1, nodes):
+        position[k] = max(position[k], position[k - 1] + 1)
+    return np.linspace(0.0, omega_max_per_ns, readout_nodes)[position]
+
+
+#: Readout grid of the shower and muon routes, rad/ns: uniform, period 1676 ns.
+READOUT_PER_NS = np.linspace(0.0, OMEGA_MAX_PER_NS, READOUT_NODES)
+#: Frequencies on which the tables of the routes are built, rad/ns.
+FREQUENCIES_PER_NS = table_frequencies()
+#: Frequencies of bundles whose manifest declares none (built before 2026-12-22):
+#: equal steps of 0.01875 rad/ns, period 335 ns.
+UNIFORM_FREQUENCIES_PER_NS = np.linspace(0.0, OMEGA_MAX_PER_NS, 65)
 
 
 @dataclass

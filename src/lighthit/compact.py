@@ -1516,10 +1516,11 @@ def _ge2_kernel(root: Path, tables: Path, manifest: Mapping[str, Any]):
     from lighthit import load_model
     from lighthit.transport import KernelConfig
     from lighthit.receiver_data import decode_settings
-    from lighthit.shower.api import FREQUENCIES_PER_NS, READOUT_PER_NS
+    from lighthit.readout import READOUT_PER_NS, UNIFORM_FREQUENCIES_PER_NS
 
     settings = decode_settings(manifest['kernel_settings'], tables)
-    config = KernelConfig(omega_per_ns=FREQUENCIES_PER_NS, readout_omega_per_ns=READOUT_PER_NS,
+    settings.setdefault('omega_per_ns', UNIFORM_FREQUENCIES_PER_NS)
+    config = KernelConfig(readout_omega_per_ns=READOUT_PER_NS,
                           cache_directory=tables / manifest['rte_cache'], cache_policy='require',
                           **settings)
     return load_model(root / 'model/bgvd-model.npz').kernel(config)

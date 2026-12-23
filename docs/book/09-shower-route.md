@@ -70,11 +70,10 @@ change.
 ## Late steps
 
 Hadronic showers emit light long after the front: neutron captures and decays
-reach milliseconds. The RTE frequencies of the shower tables are a grid
-of 65 values up to
-$1.2\ \text{rad/ns}$, spacing $\Delta\omega = 0.01875\ \text{rad/ns}$. The
-time axis of the spectrum repeats with the period $2\pi/\Delta\omega = 335$ ns, so
-light later than that would fold back into the window. Let $(\mathbf x_0, t_0)$
+reach milliseconds. The tables of the route hold 65 frequencies up to
+$1.2\ \text{rad/ns}$, dense at small $\omega$
+({py:func}`~lighthit.readout.table_frequencies`). They resolve light up to a few
+hundred nanoseconds behind the time origin, and later light would spill over the window. Let $(\mathbf x_0, t_0)$
 be the start of the earliest step. The delay of step $i$ behind the light front is
 
 $$

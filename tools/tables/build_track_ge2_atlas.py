@@ -132,7 +132,7 @@ from _atomic import publish, report_line, savez
 # so that the builder and the runtime scale charges by the same number
 from lighthit.constants import C_VACUUM_M_PER_NS, FRANK_TAMM_PREFACTOR_NM_PER_M
 from lighthit.ge2_kernel_store import Ge2KernelStore
-from lighthit.muon.api import N_OMEGA_NODES, N_READOUT_NODES, OMEGA_MAX_PER_NS
+from lighthit.readout import FREQUENCIES_PER_NS, READOUT_NODES
 from lighthit.muon.track_ge2_atlas import DiskTrackGe2Atlas, row_normalization, track_ge2_optics_metadata
 from lighthit.muon.track_ge2_primitive import (
     ASINH_STEP, MAX_PANEL_M, MONOMIALS, SegmentPrimitive, build_track_ge2_orientation_row,
@@ -175,7 +175,7 @@ class ValidationSettings:
     output_frequencies : int
         Number of frequencies the spectra are interpolated to before the
         time bins are formed: the length of the readout grid of the
-        routes, ``lighthit.muon.api.READOUT_PER_NS`` =
+        routes, ``lighthit.readout.READOUT_PER_NS`` =
         ``linspace(0, 1.2, 321)``.
     time_edges_ns : (start, stop, step)
         Arguments of ``numpy.arange`` for the time bins, ns from the first
@@ -194,7 +194,7 @@ class ValidationSettings:
     compile_rho_m : float
         Radius of the point response evaluated once before the timed rows.
     """
-    output_frequencies: int = N_READOUT_NODES
+    output_frequencies: int = READOUT_NODES
     time_edges_ns: tuple = (-60., 745., 5.)
     looks: tuple = ((0., 0., 1.), (.6, 0., .8), (-.5, np.sqrt(.5), .5))
     reference_order: int = 14
@@ -732,7 +732,7 @@ def atlas_limitations(*, wavelength_nodes: int, radius_max_m: float) -> dict:
 
 
 def load_optics(
-    pack: Path, cache: Path, model_path: Path | None = None, *, frequency_nodes: int = N_OMEGA_NODES,
+    pack: Path, cache: Path, model_path: Path | None = None, *, frequency_nodes: int = len(FREQUENCIES_PER_NS),
 ) -> PreparedOptics:
     """Pair the model's optics with a directional bank on its recorded grid.
 
@@ -743,10 +743,9 @@ def load_optics(
     model_path : pathlib.Path, optional
         Serialized optical model. If omitted, use the installed optical provider.
     frequency_nodes : int
-        Select the matching frequency axis,
-        ``linspace(0, OMEGA_MAX_PER_NS, frequency_nodes)``. The stationary
-        pack uses one node; the time-dependent pack uses the full axis of
-        ``lighthit.muon.api.N_OMEGA_NODES`` nodes, largest frequency 1.2 1/ns.
+        Take the bundle of the pack with this many frequencies, on its own
+        frequency axis. The stationary pack has one node; the time-dependent
+        pack has the axis ``lighthit.readout.FREQUENCIES_PER_NS``.
 
     Returns
     -------
@@ -754,9 +753,6 @@ def load_optics(
         Single-receiver kernel, the pack entry it can evaluate, and a contract
         containing the verified optical coefficients and radial window.
     """
-    config = lh.KernelConfig(omega_per_ns=np.linspace(0, OMEGA_MAX_PER_NS, frequency_nodes),
-                             cache_policy='require')
-    kernel = lh.load_model(model_path).kernel(config) if model_path is not None else provider_kernel(config)
     store = Ge2KernelStore.load(pack)
     # The key of a bundle is (names of the directional tables, source degree, frequency indices).
     matching = [(key, bundle) for key, bundle in store.bundles.items()
@@ -765,6 +761,8 @@ def load_optics(
         raise ValueError(f'pack has no bundle with {frequency_nodes} frequency nodes')
     key, bundle = matching[0]
     cache_names = key[0]
+    config = lh.KernelConfig(omega_per_ns=np.asarray(bundle['omega'], float), cache_policy='require')
+    kernel = lh.load_model(model_path).kernel(config) if model_path is not None else provider_kernel(config)
     if bundle.get('receiver_contract'):
         kernel = kernel_on_bank_contract(kernel, bundle=bundle, cache=cache, cache_names=cache_names,
                                          model_given=model_path is not None)

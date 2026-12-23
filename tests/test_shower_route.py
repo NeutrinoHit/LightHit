@@ -337,12 +337,12 @@ def test_build_prepares_a_saveable_ge2_pack(tmp_path, prompt_glass_four):
 def test_shower_transport_object_and_detail_threshold(tmp_path, prompt_glass_four):
     """ShowerTransport on prepared tables; detail_threshold_pe keeps active at threshold_pe."""
     from lighthit.shower import ShowerData, ShowerTransport
-    from lighthit.shower.api import FREQUENCIES_PER_NS, READOUT_PER_NS
+    from lighthit.readout import READOUT_PER_NS, UNIFORM_FREQUENCIES_PER_NS
 
     def kernel(**changes):
         return lh.TransportKernel(
             spectral_medium(), detector(count=5),
-            config(tmp_path / "cache", wavelength_nodes=4, omega_per_ns=FREQUENCIES_PER_NS,
+            config(tmp_path / "cache", wavelength_nodes=4, omega_per_ns=UNIFORM_FREQUENCIES_PER_NS,
                    first_entry_tables=prompt_glass_four,
                    readout_omega_per_ns=READOUT_PER_NS, scattering_degree=4, source_degree=4,
                    azimuthal_degree=2, radial_nodes=16, **changes))

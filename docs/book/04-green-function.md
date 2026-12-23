@@ -172,12 +172,32 @@ $$
 The cut at $\omega_{max}$ leaves signed ringing in the bins; it is kept.
 
 A sum over frequencies spaced by $\delta\omega$ repeats in time every
-$2\pi/\delta\omega$. A table of 65 frequencies up to 1.2 rad/ns repeats every
+$2\pi/\delta\omega$. A table of 65 equally spaced frequencies up to 1.2 rad/ns repeats every
 335 ns; in a window of 805 ns a pulse of $\tau = 40$ ns is counted about 2.4
 times (`test_table_grid_repeats_the_waveform_inside_a_long_window`).
 {py:func}`~lighthit.readout.readout_bins` interpolates such a table onto a finer
 readout grid with the same cut (cubic splines of the real and imaginary parts)
 and warns when the window exceeds the period.
+
+The spline carries a pulse that arrives a time $T$ after the origin only while
+the step of the table is well below $\pi/T$. With equal steps an exponential of
+80 ns loses 10 % of its charge. Late light is smooth, so its spectrum is
+concentrated at small $\omega$, and the tables of the routes place their nodes there
+({py:func}`~lighthit.readout.table_frequencies`):
+
+$$
+\omega_k = \omega_{max}\Big(\frac{k}{N-1}\Big)^2, \qquad N = 65,
+$$
+
+each moved to a node of the readout grid. The steps grow from 0.00375 to
+0.0375 rad/ns. On this grid exponentials of 20 to 120 ns agree with the full
+readout grid to $2\times10^{-5}$ in half the sum of the absolute bin
+differences.
+
+`scripts/flash_tables_mc.py` checks the finished tables with a Monte Carlo that
+follows single photons of a flash. For an OM at 100 m that looks away from it,
+$0.133 \pm 0.001$ of order $\ge2$ comes later than 100 ns after the front (452 nm,
+synthetic water). The tables give 0.134; with equal steps they gave 0.097.
 
 The point solver ({py:func}`~lighthit.readout.time_bins`, called by
 {py:meth}`~lighthit.green.GreenResult.readout`) inverts order $\ge 2$ only.
