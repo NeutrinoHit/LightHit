@@ -54,6 +54,9 @@ contains the Q1 response and `muon/` contains the track atlases.
   source-degree-zero directional table for the specified line and writes
   `laser-data.json` and the cache manifest. It uses the glass boundary
   settings of the shower manifest. See the [flash route](../../docs/event-and-laser.md).
+  With `--source-degree 64` the table serves a laser with a diffuser, see the
+  [directed flash](../../docs/directed-flash.md). `--angular-extrapolation` lowers
+  the error of near OMs that look away and takes up to 6.5 GB per process.
 
 Q1 row manifests record the optical contract, longitudinal and time axes,
 storage layout and row checksums. The GE2 manifest also records per-interval
@@ -79,7 +82,7 @@ remain open.
 | Wavelength cubature | Training and held-out looks, track shapes, radii, speeds, wavelength order, candidate ranks, charge tolerance and waveform grid ([build_response_cubature.py:156](build_response_cubature.py#L156), [build_response_cubature.py:201](build_response_cubature.py#L201)) |
 | Fluence proposal | Sample count and cell resolution ([build_positive_fluence.py:173](build_positive_fluence.py#L173), [build_receiver_bundle.py:219](build_receiver_bundle.py#L219))<br>radial scale, axial grid and speed nodes ([build_positive_fluence.py:157](build_positive_fluence.py#L157)). Changing the seed changes sampled flight lengths, directions and endpoints, and therefore the cell density, angular moments and estimated standard error. The size of that variation for the delivered grid remains open. |
 | Surface preview | Azimuth and spatial panel sizes, sampling count and seed ([build_surface_preview.py:152](build_surface_preview.py#L152))<br>optical comparison tolerances ([build_surface_preview.py:179](build_surface_preview.py#L179))<br>azimuth quadrature order and proposal floor ([build_surface_preview.py:147](build_surface_preview.py#L147))<br>floating-point guards for the certificate ([_preview_positivity.py:128](../../src/lighthit/muon/_preview_positivity.py#L128))<br>isotropic-limit and frame-switch thresholds for prefix sampling ([_surface_preview_mc.py:176](../../src/lighthit/muon/_surface_preview_mc.py#L176)). Changing the reference seed changes the collision prefixes and directions, hence the fallback moments and their standard error. The variation across seeds and its effect on certification remain open. |
-| Glass flash | Default frequency grid, wavelength and solve block size ([build_glass_laser.py:107](build_glass_laser.py#L107), [build_glass_laser.py:117](build_glass_laser.py#L117)) |
+| Glass flash | Default frequency grid, wavelength and solve block size ([build_glass_laser.py:119](build_glass_laser.py#L119), [build_glass_laser.py:134](build_glass_laser.py#L134)) |
 
 ## Reference-machine build times
 

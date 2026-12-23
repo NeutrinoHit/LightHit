@@ -10,6 +10,7 @@ book come from here. Every section runs on its own:
     python scripts/directed_flash_accuracy.py harmonics --directed DIRECTED_TABLE
     python scripts/directed_flash_accuracy.py orders --laser ISOTROPIC_TABLE --directed DIRECTED_TABLE
     python scripts/directed_flash_accuracy.py mc --directed DIRECTED_TABLE
+    python scripts/directed_flash_accuracy.py near --directed DIRECTED_TABLE
     python scripts/directed_flash_accuracy.py time --directed DIRECTED_TABLE
 
 ``LIGHTHIT_DATA`` names the data bundle; its model gives the water and the
@@ -23,6 +24,9 @@ the same model: the isotropic one and one with ``--source-degree``.
 * ``orders``: orders >= 2 of the isotropic law, 65 frequencies against 321.
 * ``mc``: orders 1 and >= 2 against a photon Monte Carlo written for this
   script, which shares no code with the solver.
+* ``near``: orders >= 2 of a near OM that faces the laser or looks away, against
+  a Monte Carlo of whole glass spheres. Needs only the zero frequency of the
+  table (``build_glass_laser.py --frequencies 1``).
 * ``time``: seconds of one flash on the whole detector.
 """
 from __future__ import annotations
@@ -36,6 +40,7 @@ import numpy as np
 from numba import njit, prange
 
 import lighthit as lh
+from flash_tables_mc import BATCHES, NEAR_CUT, isotropic, mean_and_error, scattered, sphere_centres
 from lighthit._directed_flash_numba import FlashReceivers
 from lighthit._flash_receiver import DirectedBrightness, direct_nodes, first_entry_contraction
 from lighthit.directed_flash import (direct_light, flash_nodes, flash_receivers, multiple_light, one_cell_source,
@@ -228,6 +233,15 @@ def _turned(direction, cosine, azimuth):
     return cosine * direction + sine * (math.cos(azimuth) * first + math.sin(azimuth) * second)
 
 
+@njit(cache=True)
+def _drawn_cosine(share):
+    """Cosine of a random angle; ``share`` is the share of the light within the angles of a uniform grid."""
+    draw = np.random.random()
+    node = np.searchsorted(share, draw, side="right") - 1
+    step = node + (draw - share[node]) / (share[node + 1] - share[node])
+    return math.cos(step * math.pi / (len(share) - 1))
+
+
 #: Step between the scored points of a path, m.
 MC_STEP_M = 1.0
 
@@ -243,7 +257,7 @@ POINT_RADIUS_M = 1e-3
 
 
 @njit(parallel=True, cache=True)
-def photon_mc(photons, distances_m, rings_rad, look_along, acceptance, *, emitted_cosine, turned_cosine, density,
+def photon_mc(photons, distances_m, rings_rad, look_along, acceptance, *, emitted_share, turned_share, density,
               scattering, absorption, seed):
     """Accepted light of orders 1 and >= 2 per photon, 1/m^2, (batch, distance, angle, 2).
 
@@ -261,9 +275,7 @@ def photon_mc(photons, distances_m, rings_rad, look_along, acceptance, *, emitte
     for batch in prange(MC_BATCHES):
         np.random.seed(seed + batch)
         for _ in range(photons):
-            draw = np.random.random() * grid
-            node = min(int(draw), grid - 1)
-            cosine = emitted_cosine[node] + (draw - node) * (emitted_cosine[node + 1] - emitted_cosine[node])
+            cosine = _drawn_cosine(emitted_share)
             direction = _turned(np.array([0.0, 0.0, 1.0]), cosine, 2 * math.pi * np.random.random())
             position = np.zeros(3)
             weight = 1.0
@@ -300,9 +312,7 @@ def photon_mc(photons, distances_m, rings_rad, look_along, acceptance, *, emitte
                 position += flight * direction
                 weight *= math.exp(-absorption * flight)
                 if np.random.random() < MC_PEAKED_SHARE:
-                    draw = np.random.random() * grid
-                    node = min(int(draw), grid - 1)
-                    cosine = turned_cosine[node] + (draw - node) * (turned_cosine[node + 1] - turned_cosine[node])
+                    cosine = _drawn_cosine(turned_share)
                 else:
                     cosine = 2 * np.random.random() - 1
                 node = min(int(math.acos(cosine) / math.pi * grid), grid - 1)
@@ -319,12 +329,12 @@ def photon_mc(photons, distances_m, rings_rad, look_along, acceptance, *, emitte
     return result
 
 
-def _cosines_of_shares(law):
-    """Cosines of equally probable steps of an angular law."""
+def _share_within(law):
+    """Share of the light within an angle, on a uniform grid from 0 to pi."""
     angle = np.linspace(0.0, np.pi, 40 * MC_NODES)
     light = law.density(angle) * np.sin(angle)
     inside = np.append(0.0, np.cumsum(0.5 * (light[1:] + light[:-1])))
-    return np.cos(np.interp(np.linspace(0, 1, MC_NODES), inside / inside[-1], angle))
+    return inside / inside[-1]
 
 
 def section_mc(kernel, medium, wavelength_nm, photons):
@@ -362,8 +372,8 @@ def section_mc(kernel, medium, wavelength_nm, photons):
         law = emission_laws()[name]
         light = photon_mc(photons, distances_m, rings_rad, look_along,
                           acceptance_polynomial(kernel.acceptance()["alpha"]),
-                          emitted_cosine=_cosines_of_shares(law),
-                          turned_cosine=_cosines_of_shares(medium.phase_function), density=density,
+                          emitted_share=_share_within(law),
+                          turned_share=_share_within(medium.phase_function), density=density,
                           scattering=medium.scattering_per_m, absorption=medium.absorption_per_m, seed=11)
         mean = light.mean(axis=0)
         error = light.std(axis=0, ddof=1) / math.sqrt(MC_BATCHES) / mean
@@ -383,6 +393,93 @@ def section_mc(kernel, medium, wavelength_nm, photons):
             print(f"  {distances_m[i]:4.0f} {ring}  {ratio[i, j, 0]:+.4f} {error[i, j, 0]:.4f}"
                   f"      {ratio[i, j, 1]:+.4f} {error[i, j, 1]:.4f}      {want[i, j, 2] / want[i, j, :3].sum():.2f}"
                   f"      {point_ratio[i, j]:+.4f}")
+
+
+#: Distances of the comparison with whole spheres, m.
+NEAR_M = (3.05, 5.0, 10.0)
+
+#: Bins in the angle between the first direction of a photon and the direction to the OM.
+START_BINS = 180
+
+
+@njit(parallel=True)
+def photons_into_spheres(photons, medium, polynomial, centres_m, distance_m, glass_m):
+    """Accepted light of the orders >= 2 per photon and m^2, (batch, look, angle of the start).
+
+    The photons start isotropically. The angle between the first direction and
+    the direction to the OM is kept, so one run serves every law and axis. An
+    OM is alone in the water, and only the first entry of a photon counts.
+    """
+    scattering, absorption, g = medium
+    result = np.zeros((BATCHES, 2, START_BINS))
+    for batch in prange(BATCHES):
+        np.random.seed(77 + batch)
+        entered = np.zeros(len(centres_m), np.int64)
+        for photon in range(1, photons + 1):
+            x = y = z = path_m = 0.0
+            ux, uy, uz = isotropic()
+            start = ux, uy, uz
+            order = 0
+            while path_m * absorption < NEAR_CUT:
+                flight_m = -math.log(1.0 - np.random.random()) / scattering
+                for j in range(len(centres_m)):
+                    dx, dy, dz = centres_m[j, 0] - x, centres_m[j, 1] - y, centres_m[j, 2] - z
+                    along = dx * ux + dy * uy + dz * uz
+                    if along <= 0 or entered[j] == photon:
+                        continue
+                    chord2 = glass_m**2 - (dx * dx + dy * dy + dz * dz - along * along)
+                    if chord2 <= 0:
+                        continue
+                    entry_m = along - math.sqrt(chord2)
+                    if entry_m <= 0 or entry_m > flight_m:
+                        continue
+                    entered[j] = photon
+                    if order < 2:
+                        continue
+                    nx, ny, nz = centres_m[j] / distance_m
+                    arrival = nx * ux + ny * uy + nz * uz
+                    angle = math.acos(min(1.0, max(-1.0, nx * start[0] + ny * start[1] + nz * start[2])))
+                    node = min(START_BINS - 1, int(angle / math.pi * START_BINS))
+                    for look in range(2):
+                        accepted = 0.0
+                        for k in range(len(polynomial) - 1, -1, -1):
+                            accepted = accepted * (1 - 2 * look) * arrival + polynomial[k]
+                        result[batch, look, node] += math.exp(-absorption * (path_m + entry_m)) * accepted
+                path_m += flight_m
+                x, y, z = x + flight_m * ux, y + flight_m * uy, z + flight_m * uz
+                order += 1
+                ux, uy, uz = scattered(ux, uy, uz, g)
+    return result / photons / len(centres_m) / (math.pi * glass_m**2)
+
+
+def section_near(kernel, medium, wavelength_nm, photons):
+    """Orders >= 2 at the glass of near OMs against the Monte Carlo of whole spheres."""
+    from lighthit._directional_numba import ORDER_GE2, PreparedDirectionalKernel
+    prepared = PreparedDirectionalKernel.from_cache(kernel.directional_cache_for(wavelength_nm), frequency_indices=[0])
+    alpha, glass_m = kernel.acceptance()["alpha"], float(kernel.receiver_contract()["radius_m"])
+    start = (np.arange(START_BINS) + 0.5) * np.pi / START_BINS
+    azimuth = (np.arange(64) + 0.5) * np.pi / 64
+    print("LightHit/MC - 1 of the orders >= 2 and the error of the MC, %")
+    print("law         r, m   angle to the axis   the OM faces the laser   looks away")
+    for distance_m in NEAR_M:
+        light = photons_into_spheres(photons, (medium.scattering_per_m, medium.absorption_per_m, medium.g),
+                                     acceptance_polynomial(alpha), sphere_centres(distance_m), distance_m, glass_m)
+        for name, angle_deg in ((name, angle) for name in ("isotropic", "matte", "gauss 15")
+                                for angle in ((0.0,) if name == "isotropic" else (0.0, 45.0, 90.0))):
+            law, angle = emission_laws()[name], np.radians(angle_deg)
+            # the law at the start of the photon, averaged over the azimuth about the direction to the OM
+            cosine = (np.cos(angle) * np.cos(start)[:, None]
+                      + np.sin(angle) * np.sin(start)[:, None] * np.cos(azimuth))
+            weight = 4 * np.pi * law.density(np.arccos(np.clip(cosine, -1, 1))).mean(axis=1)
+            mean, error = mean_and_error((light * weight).sum(axis=-1))
+            line = np.array([[np.sin(angle), 0.0, np.cos(angle)]])
+            laser = lh.DirectedFlash([0.0, 0.0, 0.0], 1.0, wavelength_nm, axis=[0.0, 0.0, 1.0], emission=law)
+            source = one_cell_source(laser, degree=prepared.degree, frequencies=1)
+            table = np.array([prepared.apply(source, distance_m * line, look * line, alpha, source_omega_per_ns=[0.0],
+                                             ge2_only=True)[0, 0, ORDER_GE2].real for look in (1.0, -1.0)])
+            print(f"{name:10s} {distance_m:5.2f}  {angle_deg:3.0f}   " + "   ".join(
+                f"{100 * (value / m - 1):+6.2f} +- {100 * e / m:.2f}" for value, m, e in zip(table, mean, error)),
+                flush=True)
 
 
 def section_time(kernel, medium, wavelength_nm):
@@ -415,7 +512,8 @@ def section_time(kernel, medium, wavelength_nm):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("section", choices=("nodes", "direct", "isotropic", "harmonics", "orders", "mc", "time"))
+    parser.add_argument("section", choices=("nodes", "direct", "isotropic", "harmonics", "orders", "mc", "near",
+                                            "time"))
     parser.add_argument("--laser", help="table of the isotropic flash")
     parser.add_argument("--directed", help="table with source harmonics")
     parser.add_argument("--wavelength", type=float, default=450.0, help="nm, for nodes and direct")
@@ -439,6 +537,8 @@ def main():
             section_harmonics(kernel, wavelength_nm)
         elif args.section == "mc":
             section_mc(kernel, medium, wavelength_nm, args.photons)
+        elif args.section == "near":
+            section_near(kernel, medium, wavelength_nm, args.photons)
         else:
             section_time(kernel, medium, wavelength_nm)
 

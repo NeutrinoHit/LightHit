@@ -54,8 +54,8 @@ python tools/tables/build_glass_laser.py --model MODEL --settings SHOWER_DATA \
 ```
 
 It has 65 frequencies up to 1.2 rad/ns, dense at zero
-(`lighthit.readout.table_frequencies`), and is read out on 321 uniform ones; the orders >= 2 are smooth in time, and the sharp orders 0
-and 1 do not go through it. With 4 processes the build took 478 s (MacBook Pro
+(`lighthit.readout.table_frequencies`), and is read out on 321 uniform ones; the
+orders >= 2 are smooth in time, and the sharp orders 0 and 1 do not go through it. With 4 processes the build took 478 s (MacBook Pro
 M4 Pro with other jobs running); the file has 171 MB. The isotropic table of
 the same model (321 frequencies, one harmonic, 3 processes) took 2478 s and
 has 7 MB. The directed table also serves an isotropic law.
@@ -72,9 +72,9 @@ laser, -1 looks away.
 
 The tables behind these numbers have the glass vertex of 96 angular pairs. The
 orders >= 2 of an OM that looks away from the source are then 2.2 % high at
-10 m and 18 % at 3 m; `ReceiverVertexConfig.angular_extrapolation` removes this
-error. The builder takes the vertex from the settings of the bundle, so a
-bundle with the extrapolation gives a directed table with it.
+10 m and 18 % at 3 m for an isotropic source. The builder takes the vertex from
+the settings of the bundle; `--angular-extrapolation` turns the extrapolation on
+for a bundle built without it ("Near OMs that look away" below).
 
 **Quadrature of order 1** against three times more nodes in every angle, OMs
 at 3 to 200 m, 0 to 180 degrees to the axis, three looks:
@@ -131,63 +131,101 @@ against the isotropic one (321) on the 288 OMs at 30 to 300 m: charge equal to
 **Photon Monte Carlo.** The script follows photons with a code of its own and
 counts the length of their paths in rings about the axis (a shell of +-10 % in
 the distance, 3 to 10 degrees in the angle); LightHit is averaged over the same
-rings. The OMs look at 53 degrees to the line from the laser. 1.3e7 photons per
+rings. The OMs look at 53 degrees to the line from the laser. 6.4e7 photons per
 law. LightHit over the Monte Carlo minus one, %, a part of the 60 rings:
 
 | Law | r, m | ring, deg | order 1 at a point | order 1 | >= 2 | share of >= 2 |
 |---|---|---|---|---|---|---|
-| matte | 10 | 5-15 | +0.1 +- 0.3 | -0.7 +- 0.3 | -0.7 +- 0.9 | 0.02 |
-| matte | 40 | 40-50 | -0.1 +- 0.1 | +0.1 +- 0.1 | -0.3 +- 0.2 | 0.22 |
-| matte | 40 | 85-95 | -0.2 +- 0.4 | +0.2 +- 0.4 | +0.5 +- 0.4 | 0.43 |
-| matte | 40 | 130-140 | -1.4 +- 0.6 | -0.9 +- 0.6 | +0.2 +- 0.4 | 0.72 |
-| matte | 100 | 5-15 | +0.1 +- 0.2 | +0.5 +- 0.2 | +0.4 +- 0.2 | 0.62 |
-| matte | 100 | 40-50 | -0.1 +- 0.1 | +0.3 +- 0.1 | +0.0 +- 0.1 | 0.62 |
-| matte | 100 | 130-140 | -0.8 +- 1.0 | -0.2 +- 1.0 | -0.7 +- 0.4 | 0.93 |
-| Gaussian 15 | 10 | 0-3 | +0.5 +- 0.6 | -0.5 +- 0.6 | +1.5 +- 2.2 | 0.02 |
-| Gaussian 15 | 10 | 5-15 | -0.0 +- 0.1 | -1.0 +- 0.1 | -2.7 +- 0.5 | 0.02 |
-| Gaussian 15 | 40 | 0-3 | -0.2 +- 0.4 | -0.1 +- 0.4 | +0.1 +- 0.7 | 0.17 |
-| Gaussian 15 | 40 | 40-50 | -0.1 +- 0.2 | +0.3 +- 0.2 | +0.1 +- 0.2 | 0.39 |
-| Gaussian 15 | 40 | 85-95 | +0.4 +- 0.4 | +1.0 +- 0.4 | +0.2 +- 0.3 | 0.70 |
-| Gaussian 15 | 40 | 130-140 | -0.5 +- 0.7 | +0.0 +- 0.7 | -0.3 +- 0.4 | 0.74 |
-| Gaussian 15 | 100 | 0-3 | -0.7 +- 0.5 | -0.4 +- 0.5 | +0.3 +- 0.4 | 0.55 |
-| Gaussian 15 | 100 | 5-15 | -0.0 +- 0.1 | +0.4 +- 0.1 | +0.2 +- 0.1 | 0.56 |
-| Gaussian 15 | 100 | 40-50 | +0.3 +- 0.3 | +0.8 +- 0.3 | +0.7 +- 0.2 | 0.79 |
-| Gaussian 15 | 100 | 130-140 | -3.2 +- 1.0 | -2.7 +- 1.0 | -0.3 +- 0.4 | 0.94 |
-| Gaussian 5 | 10 | 0-3 | +0.2 +- 0.3 | -1.5 +- 0.3 | -5.4 +- 1.1 | 0.01 |
-| Gaussian 5 | 10 | 5-15 | +0.2 +- 0.1 | -0.7 +- 0.1 | -2.4 +- 0.3 | 0.02 |
-| Gaussian 5 | 40 | 0-3 | +0.1 +- 0.2 | +0.1 +- 0.2 | -0.5 +- 0.4 | 0.10 |
-| Gaussian 5 | 40 | 40-50 | +0.3 +- 0.3 | +0.9 +- 0.3 | +0.6 +- 0.3 | 0.64 |
-| Gaussian 5 | 40 | 85-95 | -0.1 +- 0.4 | +0.4 +- 0.4 | +0.4 +- 0.3 | 0.71 |
-| Gaussian 5 | 40 | 130-140 | -0.1 +- 0.6 | +0.5 +- 0.6 | +0.3 +- 0.4 | 0.74 |
-| Gaussian 5 | 100 | 0-3 | -0.0 +- 0.2 | +0.3 +- 0.2 | +0.1 +- 0.2 | 0.40 |
-| Gaussian 5 | 100 | 5-15 | -0.1 +- 0.1 | +0.3 +- 0.1 | +0.1 +- 0.1 | 0.56 |
-| Gaussian 5 | 100 | 40-50 | +1.0 +- 0.4 | +1.5 +- 0.4 | +0.1 +- 0.2 | 0.91 |
-| Gaussian 5 | 100 | 130-140 | -1.2 +- 1.0 | -0.7 +- 1.0 | +0.3 +- 0.3 | 0.94 |
-| Gaussian 2 | 10 | 0-3 | +0.1 +- 0.1 | -2.7 +- 0.1 | -9.9 +- 0.6 | 0.00 |
-| Gaussian 2 | 10 | 5-15 | +0.1 +- 0.1 | +0.6 +- 0.1 | -1.2 +- 0.4 | 0.08 |
-| Gaussian 2 | 40 | 0-3 | +0.1 +- 0.1 | -0.2 +- 0.1 | -3.1 +- 0.2 | 0.06 |
-| Gaussian 2 | 40 | 40-50 | +0.4 +- 0.2 | +1.0 +- 0.2 | +0.5 +- 0.2 | 0.65 |
-| Gaussian 2 | 40 | 85-95 | -0.1 +- 0.4 | +0.4 +- 0.4 | +0.3 +- 0.3 | 0.71 |
-| Gaussian 2 | 40 | 130-140 | -0.1 +- 0.6 | +0.5 +- 0.6 | +0.6 +- 0.4 | 0.74 |
-| Gaussian 2 | 100 | 0-3 | +0.1 +- 0.1 | +0.4 +- 0.1 | -2.1 +- 0.2 | 0.27 |
-| Gaussian 2 | 100 | 5-15 | -0.3 +- 0.1 | +0.3 +- 0.1 | +0.1 +- 0.1 | 0.74 |
-| Gaussian 2 | 100 | 40-50 | +0.5 +- 0.4 | +1.0 +- 0.4 | +0.3 +- 0.2 | 0.91 |
-| Gaussian 2 | 100 | 130-140 | -1.7 +- 1.1 | -1.1 +- 1.1 | +0.6 +- 0.3 | 0.94 |
+| matte | 10 | 5-15 | -0.1 +- 0.1 | -0.9 +- 0.1 | -2.1 +- 0.4 | 0.02 |
+| matte | 40 | 40-50 | +0.1 +- 0.1 | +0.3 +- 0.1 | -0.2 +- 0.1 | 0.22 |
+| matte | 40 | 85-95 | -0.1 +- 0.2 | +0.4 +- 0.2 | +0.2 +- 0.2 | 0.43 |
+| matte | 40 | 130-140 | -0.2 +- 0.2 | +0.3 +- 0.2 | +0.3 +- 0.2 | 0.72 |
+| matte | 100 | 5-15 | -0.1 +- 0.1 | +0.4 +- 0.1 | +0.3 +- 0.1 | 0.62 |
+| matte | 100 | 40-50 | -0.0 +- 0.1 | +0.4 +- 0.1 | +0.1 +- 0.1 | 0.62 |
+| matte | 100 | 130-140 | -0.7 +- 0.4 | -0.1 +- 0.4 | -0.0 +- 0.2 | 0.93 |
+| Gaussian 15 | 10 | 0-3 | -0.0 +- 0.3 | -1.1 +- 0.3 | -1.1 +- 1.0 | 0.02 |
+| Gaussian 15 | 10 | 5-15 | -0.0 +- 0.1 | -1.0 +- 0.1 | -2.6 +- 0.2 | 0.02 |
+| Gaussian 15 | 40 | 0-3 | +0.0 +- 0.2 | +0.2 +- 0.2 | -0.2 +- 0.3 | 0.17 |
+| Gaussian 15 | 40 | 40-50 | -0.0 +- 0.1 | +0.4 +- 0.1 | -0.0 +- 0.1 | 0.39 |
+| Gaussian 15 | 40 | 85-95 | -0.1 +- 0.2 | +0.4 +- 0.2 | +0.1 +- 0.1 | 0.70 |
+| Gaussian 15 | 40 | 130-140 | +0.2 +- 0.2 | +0.7 +- 0.2 | +0.2 +- 0.2 | 0.74 |
+| Gaussian 15 | 100 | 0-3 | -0.1 +- 0.2 | +0.2 +- 0.2 | +0.2 +- 0.2 | 0.55 |
+| Gaussian 15 | 100 | 5-15 | +0.0 +- 0.1 | +0.4 +- 0.1 | +0.1 +- 0.1 | 0.56 |
+| Gaussian 15 | 100 | 40-50 | +0.0 +- 0.1 | +0.5 +- 0.1 | +0.3 +- 0.1 | 0.79 |
+| Gaussian 15 | 100 | 130-140 | -0.9 +- 0.4 | -0.3 +- 0.4 | +0.2 +- 0.2 | 0.94 |
+| Gaussian 5 | 10 | 0-3 | -0.0 +- 0.1 | -1.7 +- 0.1 | -4.2 +- 0.4 | 0.01 |
+| Gaussian 5 | 10 | 5-15 | +0.0 +- 0.1 | -0.8 +- 0.1 | -2.6 +- 0.1 | 0.02 |
+| Gaussian 5 | 40 | 0-3 | +0.0 +- 0.1 | +0.0 +- 0.1 | -0.6 +- 0.2 | 0.10 |
+| Gaussian 5 | 40 | 40-50 | +0.1 +- 0.1 | +0.7 +- 0.1 | +0.1 +- 0.1 | 0.64 |
+| Gaussian 5 | 40 | 85-95 | +0.0 +- 0.2 | +0.6 +- 0.2 | +0.2 +- 0.1 | 0.71 |
+| Gaussian 5 | 40 | 130-140 | -0.5 +- 0.2 | +0.1 +- 0.2 | +0.1 +- 0.2 | 0.74 |
+| Gaussian 5 | 100 | 0-3 | -0.0 +- 0.1 | +0.3 +- 0.1 | +0.1 +- 0.1 | 0.40 |
+| Gaussian 5 | 100 | 5-15 | -0.1 +- 0.0 | +0.3 +- 0.0 | +0.1 +- 0.0 | 0.56 |
+| Gaussian 5 | 100 | 40-50 | +0.3 +- 0.2 | +0.9 +- 0.2 | +0.2 +- 0.1 | 0.91 |
+| Gaussian 5 | 100 | 130-140 | -0.6 +- 0.4 | -0.0 +- 0.4 | +0.2 +- 0.1 | 0.94 |
+| Gaussian 2 | 10 | 0-3 | +0.1 +- 0.1 | -2.7 +- 0.1 | -8.9 +- 0.3 | 0.00 |
+| Gaussian 2 | 10 | 5-15 | -0.1 +- 0.1 | +0.4 +- 0.1 | -1.4 +- 0.2 | 0.08 |
+| Gaussian 2 | 40 | 0-3 | -0.0 +- 0.1 | -0.3 +- 0.1 | -3.4 +- 0.1 | 0.06 |
+| Gaussian 2 | 40 | 40-50 | +0.1 +- 0.1 | +0.7 +- 0.1 | +0.1 +- 0.1 | 0.65 |
+| Gaussian 2 | 40 | 85-95 | +0.0 +- 0.1 | +0.6 +- 0.1 | +0.2 +- 0.1 | 0.71 |
+| Gaussian 2 | 40 | 130-140 | -0.1 +- 0.2 | +0.4 +- 0.2 | +0.1 +- 0.2 | 0.74 |
+| Gaussian 2 | 100 | 0-3 | +0.0 +- 0.1 | +0.2 +- 0.1 | -2.3 +- 0.1 | 0.27 |
+| Gaussian 2 | 100 | 5-15 | -0.2 +- 0.0 | +0.3 +- 0.0 | +0.1 +- 0.0 | 0.74 |
+| Gaussian 2 | 100 | 40-50 | +0.2 +- 0.2 | +0.8 +- 0.2 | +0.2 +- 0.1 | 0.91 |
+| Gaussian 2 | 100 | 130-140 | -0.3 +- 0.5 | +0.2 +- 0.5 | +0.2 +- 0.1 | 0.94 |
 
 * The Monte Carlo counts light at a point, LightHit at the glass. The glass
   takes away the scatterings of the last `2R/3 = 0.13 m` before the centre, in
   every order, and saves the extinction on them: about
   `-n (2R/3)/r + mu_t 2R/3` for order `n` close to the axis, that is -0.8 % for order 1
   and -2.1 % for order 2 at 10 m. This is the difference of the column "order
-  1" at 10 m. With a sphere of 1 mm ("at a point") order 1 has no systematic
-  difference: over the 60 rings the deviations are 1.2 of the statistical error
-  (rms), 3.1 at most.
+  1" at 10 m. With a sphere of 1 mm ("at a point") order 1 agrees within the
+  statistical error of the Monte Carlo: over the 60 rings the deviations are 1.3
+  of it (rms), and at most 0.2 % where it is below 0.1 %.
 * From 40 m on the orders >= 2 agree within 0.7 % in every ring whose
   statistical error is below 0.5 %, except the axis of the 2 degree beam.
 * On the axis of the 2 degree beam, within 3 degrees, the harmonics up to 64
-  lose 2 to 3 % of the orders >= 2, and 10 % at 10 m. They are 6 % of the
+  lose 2 to 3 % of the orders >= 2, and 9 % at 10 m. They are 6 % of the
   light there at 40 m and 27 % at 100 m, so the charge changes by less than
-  0.6 %. Beams narrower than 2 degrees were not compared.
+  0.7 %. Beams narrower than 2 degrees were not compared.
+
+**Baikal water.** The same comparison with the BGVD model at 532 nm (absorption
+0.0588 1/m, scattering 0.014 1/m, `g = 0.9`, glass radius 0.216 m), table with
+the extrapolated vertex. The larger extinction shifts every order from 40 m on
+by `mu_t 2R/3 = 1.0 %` minus `n (2R/3)/r`: order 1 is 0.1 to 1.4 % and the
+orders >= 2 are -0.6 to +1.3 % off the light at a point, except the axis of
+the 2 degree beam (-3.5 % at 40 m, 2 % of the light there). At a point order 1
+agrees within 0.45 % in all 60 rings, and within 0.2 % where the statistical
+error is below 0.1 %.
+
+**Near OMs that look away.** `near` follows photons into whole glass spheres and
+counts the first entry. Baikal water of the BGVD model at 532 nm (absorption
+0.0588 1/m, scattering 0.014 1/m, `g = 0.9`), glass radius 0.216 m, 5.6e8 photons
+per distance. Orders >= 2 of LightHit over the Monte Carlo minus one, %, for an
+OM that looks away from the laser, with the glass vertex of 96 angular pairs
+and with the extrapolation from 96 and 192:
+
+| Law | angle to the axis | 3.05 m: 96, extrapolated | 5 m | 10 m |
+|---|---|---|---|---|
+| isotropic | | +11.3, -2.8 (+- 0.6) | +5.0, -1.5 (+- 0.5) | +1.6, -0.6 (+- 0.5) |
+| matte | 0 | +15.5, -3.4 (+- 0.7) | +6.1, -1.9 (+- 0.6) | +1.8, -0.7 (+- 0.6) |
+| matte | 90 | +0.2, -1.0 (+- 0.6) | +0.5, -0.2 (+- 0.7) | +0.4, +0.1 (+- 0.7) |
+| Gaussian 15 | 0 | +33.3, -7.3 (+- 0.9) | +11.9, -3.5 (+- 0.7) | +2.9, -1.4 (+- 0.8) |
+| Gaussian 15 | 45 | +3.1, +0.1 (+- 0.8) | +0.7, -0.6 (+- 0.8) | +0.6, +0.0 (+- 0.8) |
+| Gaussian 15 | 90 | -14.8, -7.6 (+- 1.0) | +1.2, +1.1 (+- 1.1) | +0.1, +0.0 (+- 1.5) |
+
+The extrapolation makes the excess on the axis 2 to 5 times smaller and turns
+its sign. On the axis at 3 m the orders >= 2 are 3 to 6 % of the scattered light
+of such an OM, so what remains is about 0.2 % of its scattered light. An OM that faces
+the laser within 45 degrees of the axis agrees within 1.4 % at 3 m and 0.3 %
+from 5 m on, with either vertex. Behind a matte plate at 3 m the orders >= 2 of an OM that
+looks away are 15 to 17 % high with both vertices, and 2 +- 2 % at 5 m.
+
+The extrapolation takes 2.6 times the time and up to 6.5 GB of memory per
+process: `--jobs 2` on a computer with 24 GB. The table for Baikal water at
+532 nm, 3 to 488 m, took 85 min with two processes on the M4 Pro and has 284 MB.
+Its charges of an isotropic flash at the centre of the array agree with the
+isotropic table of the same model within 0.1 % on all 1440 OMs.
 
 ## Time
 
@@ -200,6 +238,9 @@ other jobs running:
 | matte | 52 ms | 1.8 ms | 39 ms | 8.4 ms |
 | Gaussian 15 degrees | 66 ms | 1.7 ms | 52 ms | 8.1 ms |
 | Gaussian 2 degrees | 80 ms | 1.7 ms | 66 ms | 8.3 ms |
+
+The 1440 OMs of the BGVD model with the table for 532 nm take 187 ms for the
+matte law, 229 ms for 15 degrees and 282 ms for 2 degrees.
 
 Reading the table takes 1.6 s, once. The isotropic route takes 51 ms for its
 flash on the same machine.

@@ -100,6 +100,13 @@ and the time bins in less than 0.1 s, after 1.6 s for reading the table. The
 [chapter on the laser with a diffuser](../book/11a-laser-with-diffuser.md)
 explains the method.
 
+`LIGHTHIT_DATA` may hold two files of a bundle alone, `model/bgvd-model.npz` and
+`tables/shower-data.json`: a laser needs nothing else. If an OM closer than
+10 m looks away from the laser, add `--angular-extrapolation` to the build. It
+takes up to 6.5 GB of memory per process, so use `--jobs 2` on a computer with
+24 GB. For the 1440 OMs of the BGVD model at 532 nm this build took 85 min and
+the table has 284 MB.
+
 ## Save and look
 
 ```python

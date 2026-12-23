@@ -217,11 +217,14 @@ def test_a_table_with_source_harmonics_serves_a_directed_flash(tmp_path, build, 
     ))))
     output = tmp_path / "laser"
     build("build_glass_laser.py", "--model", model_path, "--settings", settings_path, "--output", output,
-          "--wavelength", 450, "--source-degree", 4, "--frequencies", 3, "--max-radius", 25)
+          "--wavelength", 450, "--source-degree", 4, "--frequencies", 3, "--max-radius", 25,
+          "--angular-extrapolation")
 
     kernel = laser_kernel(model.medium, model.detector, cache_directory=output)
     table = kernel.directional_cache_for(450.)
     assert table.degree == 4
+    # the bundle was built without the extrapolation of the vertex, the option turns it on
+    assert table.receiver_contract["numerics"]["angular_extrapolation"] is True
     omega_per_ns = table.grid.omega_per_ns
     np.testing.assert_allclose(omega_per_ns / omega_per_ns[-1], [0., .25, 1.])
     readout = kernel.config.readout_omega_per_ns

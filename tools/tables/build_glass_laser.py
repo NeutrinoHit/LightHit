@@ -94,7 +94,7 @@ Method
 
 See the table builders README for reference-machine timings.
 """
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 from time import perf_counter
 import argparse
@@ -111,6 +111,7 @@ from lighthit.event import LASER_DATA, LASER_DATA_SCHEMA, laser_config
 from lighthit.readout import READOUT_PER_NS, table_frequencies
 from lighthit.receiver import SphereSurface
 from lighthit.receiver_bank import prepare_receiver_bank
+from lighthit.receiver_vertex import ReceiverVertexConfig
 
 #: Largest table frequency :math:`\omega_{\max}`, 1/ns: the end of the default
 #: grid of ``lighthit.transport.KernelConfig.omega_per_ns``,
@@ -334,6 +335,10 @@ def parse_arguments(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--source-degree", type=int, default=0, metavar="L",
                         help="last harmonic of the angular law of the source: 0 for an isotropic flash, "
                              "64 for a laser with a diffuser (lighthit.DirectedFlash)")
+    parser.add_argument("--angular-extrapolation", action="store_true",
+                        help="glass vertex from two numbers of angular pairs, also if the bundle was built without: "
+                             "smaller error of the orders >= 2 for a near OM that looks away from the flash; "
+                             "2.6 times the time, up to 6.5 GB per process")
     parser.add_argument("--frequencies", type=int,
                         help=f"table frequencies on [0, 1.2] /ns (default {DEFAULT_FREQUENCIES}, uniform; "
                              f"{DIRECTED_FREQUENCIES}, dense at zero, with --source-degree)")
@@ -354,6 +359,9 @@ def main(argv: list[str] | None = None) -> int:
     # 1. model and receiver settings
     model = lh.load_model(args.model)
     settings = dict(receiver_settings(args.settings), source_degree=args.source_degree)
+    if args.angular_extrapolation:
+        settings["receiver_vertex"] = replace(ReceiverVertexConfig(**settings["receiver_vertex"]),
+                                              angular_extrapolation=True).record()
     output = args.output.expanduser().resolve()
     output.mkdir(parents=True, exist_ok=True)
     # 2. the kernel of the flash and the name of its table

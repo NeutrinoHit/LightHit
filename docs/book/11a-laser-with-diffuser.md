@@ -204,10 +204,10 @@ for hundreds of nanoseconds; after 20 ns the orders $\ge 2$ are the largest.
   moments, and agrees within its own error of 1 %.
 * **Linearity.** Two opposite lasers with the law $(1 + \cos\theta)^2$ give
   together one source with the law $1 + \cos^2\theta$.
-* **Photon Monte Carlo.** A separate code follows $1.3\times10^7$ photons per law and
+* **Photon Monte Carlo.** A separate code follows $6.4\times10^7$ photons per law and
   counts their paths in rings about the axis at 10, 40 and 100 m, for a matte plate
-  and beams of $15^\circ$, $5^\circ$ and $2^\circ$. Order 1 at a point has no
-  systematic difference (1.2 statistical errors rms over 60 rings). The orders
+  and beams of $15^\circ$, $5^\circ$ and $2^\circ$. Order 1 at a point
+  agrees within its statistical error (1.3 errors rms over 60 rings). The orders
   $\ge 2$ agree within 0.7 % from 40 m on wherever the Monte Carlo itself is
   better than 0.5 %. At 10 m the size of the glass shows: an OM misses the
   scatterings on the last $2R/3$ of the path, about 1.3 % per order for
@@ -228,5 +228,5 @@ The brightness depends on one angle; a diffuser without symmetry about its
 axis is not described. The source is a point without a housing and shines for
 an instant; a pulse of finite length is a convolution of the bins. For a beam of
 $2^\circ$ the harmonics up to 64 lose 2 to 3 % of the orders $\ge 2$ within
-$3^\circ$ of the axis at 40 to 100 m, less than 0.6 % of the charge there. Narrower beams have not
+$3^\circ$ of the axis at 40 to 100 m, less than 0.7 % of the charge there. Narrower beams have not
 been compared with a Monte Carlo.

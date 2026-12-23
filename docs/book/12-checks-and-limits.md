@@ -197,8 +197,9 @@ reached, and 0 otherwise. The time diagnostics are outside this code.
   $\rho = \arcsin(R/r)$. The table of chapter 6 gives the error against the
   exact first entry: 2.4 % of charge OM by OM at 2 m, 0.07 % at 20 m. A
   point inside the sphere gives that OM no direct light.
-* **Laser.** The laser is an isotropic flash. A collimated beam or a measured
-  diffuser pattern is not represented (chapter 11).
+* **Laser.** The laser is a point, isotropic or with a brightness that depends
+  on the angle to one axis. A diffuser without this symmetry and the housing of
+  the laser are not represented (chapter 11a).
 * **Tables.** The glass tables, the order $\ge 2$ pack and the muon atlases
   belong to one medium and one OM response; a change of either needs new
   tables.
