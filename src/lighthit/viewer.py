@@ -421,11 +421,14 @@ def _display_source(source: object) -> list[dict]:
     """Portable viewer description for public source objects we can show exactly."""
     if source is None:
         return []
-    from .sources import (CherenkovTrack, G4Shower, IsotropicFlash,
+    from .sources import (CherenkovTrack, DirectedFlash, G4Shower, IsotropicFlash,
                           SyntheticShower)
     if isinstance(source, IsotropicFlash):
         return [{"type": "point", "position_m": source.position_m.tolist(),
                  "time_ns": float(source.time_ns), "label": "isotropic flash"}]
+    if isinstance(source, DirectedFlash):
+        return [{"type": "point", "position_m": source.position_m.tolist(),
+                 "time_ns": float(source.time_ns), "label": "directed flash"}]
     if isinstance(source, CherenkovTrack):
         return [_cherenkov_track_marker(source).to_payload()]
     if isinstance(source, (G4Shower, SyntheticShower)):

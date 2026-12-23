@@ -90,7 +90,7 @@ from .green import SolverSettings, panel_width_per_m
 from .model import DetectorArray, SpectralMedium, WavelengthQuadrature
 from .receiver_vertex import ReceiverVertexConfig
 from .receiver import SphereSurface
-from .sources import (CherenkovTrack, G4Shower, IsotropicFlash,
+from .sources import (CherenkovTrack, DirectedFlash, G4Shower, IsotropicFlash,
                       SpectralLightElements, SyntheticShower)
 
 if TYPE_CHECKING:
@@ -1460,7 +1460,7 @@ class TransportKernel:
 
         Parameters
         ----------
-        source : IsotropicFlash or track or shower
+        source : IsotropicFlash or DirectedFlash or track or shower
             Source that will read the tables.
 
         Returns
@@ -1477,6 +1477,8 @@ class TransportKernel:
         """
         if isinstance(source, IsotropicFlash):
             return np.atleast_1d(np.asarray(self.flash_nodes(source).wavelength_nm, float))
+        if isinstance(source, DirectedFlash):
+            return np.array([source.wavelength_nm])
         return self.wavelength.wavelength_nm
 
     def build(self, wavelengths_nm: ArrayLike | None = None, *, source: LightSource | None = None,
@@ -1563,8 +1565,8 @@ class TransportKernel:
                 np.unique(wavelengths), np.unique(self.wavelength.wavelength_nm)):
             self.ge2_kernel_store().bundle(self, np.arange(len(self.config.omega_per_ns)))
 
-    def transport(self, source: IsotropicFlash) -> TransportResponse:
-        """Expected photoelectrons of an isotropic point flash (the laser route).
+    def transport(self, source: IsotropicFlash | DirectedFlash) -> TransportResponse | HybridTransportResponse:
+        """Expected photoelectrons of a point flash (the laser route).
 
         Showers, muons and whole events go through
         :class:`lighthit.shower.ShowerTransport`,
@@ -1573,13 +1575,15 @@ class TransportKernel:
 
         Parameters
         ----------
-        source : IsotropicFlash
-            Photon count, position, spectral shape or line, and emission time.
+        source : IsotropicFlash or DirectedFlash
+            Photon count, position, spectral shape or line, and emission time;
+            axis and angular law of a directed flash.
 
         Returns
         -------
-        TransportResponse
-            Charge, spectra and bins by collision order at each OM.
+        TransportResponse or HybridTransportResponse
+            Charge, spectra and bins by collision order at each OM; the second
+            for a directed flash (:mod:`lighthit.directed_flash`).
 
         Example
         -------
@@ -1592,8 +1596,11 @@ class TransportKernel:
         ...
         FileNotFoundError: no cache_directory is configured and cache_policy forbids solving the RTE; run kernel.build(...) before transport or use cache_policy='build'
         """
+        if isinstance(source, DirectedFlash):
+            from .directed_flash import transport_directed_flash
+            return transport_directed_flash(self, source)
         if not isinstance(source, IsotropicFlash):
-            raise TypeError("kernel.transport takes an IsotropicFlash; showers, muons and "
+            raise TypeError("kernel.transport takes an IsotropicFlash or a DirectedFlash; showers, muons and "
                             "events go through ShowerTransport, MuonTransport and EventTransport")
         return transport_flash_first_entry(self, source, method="isotropic")
 

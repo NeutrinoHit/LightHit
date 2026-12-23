@@ -1,0 +1,27 @@
+id = "directed-laser-route"
+title = "Laser with a diffuser: lighthit.directed_flash"
+area = "routes"
+question = "Can a point flash with any angular law be computed in all orders without a table per diffuser, at the cost of the isotropic flash?"
+kind = "route"
+status = "default"
+verdict = "Default route of DirectedFlash since 2026-12-23. Order 1 is an integral over two angles (both inverse squares cancel in the triangle source - scattering point - OM, the azimuth is a finite sum of moments), orders >= 2 are one cell of the shower route on a table with 64 source harmonics and 65 frequencies. Isotropic law against the isotropic glass table (synthetic water, 450 nm): order 1 within 4.2e-4 at 10-200 m and 0.5% at 3 m, orders >= 2 to rounding, their 5 ns bins within 1.1e-5. Against a separate photon MC (1.3e7 photons per law; matte, 15, 5 and 2 degrees): order 1 at a point 1.2 statistical errors rms over 60 rings, orders >= 2 within 0.7% from 40 m on where the MC is better than 0.5%, 2-3% low on the axis of the 2 degree beam. 288 OMs take 52-80 ms at 6 threads against 51 ms for the isotropic flash; table 478 s with 4 workers, 171 MB."
+cases = []
+how-to-run = """
+LIGHTHIT_DATA=<synthetic bundle> PYTHONPATH=src python scripts/directed_flash_accuracy.py {nodes|direct}
+LIGHTHIT_DATA=<synthetic bundle> PYTHONPATH=src python scripts/directed_flash_accuracy.py {isotropic|harmonics|orders|mc|time} --laser <isotropic table> --directed <table with --source-degree 64>
+"""
+inputs = [
+  "synthetic bundle of docs/use/03-tables.md (288 OMs, glass radius 0.2 m)",
+  "tables of tools/tables/build_glass_laser.py at 450 nm: the isotropic one and one with --source-degree 64",
+]
+notes = [
+  "Formulas and the full tables: docs/directed-flash.md.",
+  "Not measured: beams narrower than 2 degrees against the MC, laws without symmetry about the axis, the time bins against the MC, the BGVD table with source harmonics.",
+]
+
+[code]
+modules = ["lighthit.directed_flash", "lighthit._directed_flash_numba", "lighthit.emission", "lighthit._flash_receiver"]
+functions = ["transport_directed_flash", "order1_light", "multiple_light", "direct_light"]
+options = ["DirectedFlash(position_m, photons, wavelength_nm, axis, emission)", "Detector.flash_charge without a table"]
+scripts = ["scripts/directed_flash_accuracy.py", "tools/tables/build_glass_laser.py"]
+tests = ["tests/test_emission.py", "tests/test_directed_flash.py", "tests/test_table_builders.py", "tests/test_figures_directed_flash.py"]

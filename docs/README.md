@@ -36,6 +36,7 @@ The documentation is not part of the PyPI package.
 | [prompt.md](prompt.md) | orders 0 and 1 in physical time (`transport_prompt`): the steps, order 1 of one pencil in `tan(chi/2)`, the screen of the OMs and its measurement, figures |
 | [order1.md](order1.md) | order 1 through pencil groups: pencils of the elements, groups of one OM, glass-table lookup and time bins; formulas, errors, figures |
 | [order1-tables.md](order1-tables.md) | order-1 tables of the glass: rows, atlas, coarse time grid, geometry of the unit sphere and its band fold; errors, figures |
+| [directed-flash.md](directed-flash.md) | a laser with a diffuser of any angular law: order 1 as an integral over two angles, orders >= 2 from one table with source harmonics; errors, Monte Carlo, times, figures |
 | `event-and-laser.md` | `lighthit.event.EventTransport`: several sources on one clock, completion, fallbacks, the laser kernel |
 | `sources-and-models.md` | source objects, Geant4 input, the BGVD model loaders and model file, manifests and the data bundle |
 | `viewer.md` | the HTML event viewer and its payload |
@@ -57,15 +58,15 @@ _portable.py, phase_functions.py,              version, free memory, parameter
 _phase_function_numba.py, medium.py,           fingerprints, laws of scattering, water,
 model.py, receiver.py, geometry.py, vmf.py,    OMs, glass sphere,
 hdf5_minimal.py                                detector extent, direction spread, HDF5 reader
-sources.py, g4_source.py, track_arrival.py,    sources (docs/diagrams/sources.md): charged
-emission_cells.py, cell_numbering.py           steps -> radiating elements -> emission cells
-bgvd.py                                        BGVD adapter
+sources.py, emission.py, g4_source.py,         sources (docs/diagrams/sources.md): charged
+track_arrival.py, emission_cells.py,           steps -> radiating elements -> emission cells
+cell_numbering.py, bgvd.py                     BGVD adapter
 angular.py, green.py, single.py, readout.py    rte (docs/diagrams/rte.md): RTE in k-space,
                                                point Green function, single scattering, time bins
 cache.py, directional.py, rotation.py,          tables (docs/diagrams/tables.md): RTE in
 _directional_numba.py                          k-space -> cached directional tables
-transport.py, _flash_receiver.py              routes (docs/diagrams/routes.md): table
-                                               store, laser flash and prompt entry point
+transport.py, _flash_receiver.py,              routes (docs/diagrams/routes.md): table
+directed_flash.py, _directed_flash_numba.py     store, laser flash and prompt entry point
 receiver_first.py, receiver_first_fold.py,     receiver (docs/diagrams/receiver.md): glass
 _receiver_first_numba.py, receiver_adjoint.py, first-entry profiles and their fold,
 receiver_vertex.py, receiver_data.py,          exterior adjoint, boundary vertex,

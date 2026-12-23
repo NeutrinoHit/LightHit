@@ -67,6 +67,39 @@ The charges agree with `flash_charge` to 2 parts in $10^9$. With the table one
 flash takes 0.05 s. With `LIGHTHIT_LASER_DATA` set, `lh.Detector.open()`
 finds the table by itself.
 
+## A laser with a diffuser
+
+The brightness of a diffuser depends on the angle to its axis. Give the axis and
+the law: a matte plate, a beam, or your own measured table.
+
+```python
+diffuser = lh.EmissionTable(angle_deg=[0, 20, 40, 60, 80, 180],
+                            relative=[1.0, 0.97, 0.80, 0.45, 0.08, 0.0])
+laser = lh.DirectedFlash(position_m=[20.0, 0.0, 0.0], photons=1e8, wavelength_nm=450.0,
+                         axis=[0.0, 0.0, 1.0], emission=diffuser)
+print(detector.flash_charge(laser).sum())
+```
+
+The angles are in degrees, the brightness in any unit. `lh.LambertianEmission()`
+is a matte plate and `lh.GaussianEmission(width_deg=5.0)` a beam. The charge of
+the 288 OMs took 32 s. All orders of scattering are included.
+
+The time profile needs a table with 64 harmonics of the source. One table
+serves every diffuser, axis and position:
+
+```sh
+python LightHit/tools/tables/build_glass_laser.py \
+    --model "$LIGHTHIT_DATA/model/bgvd-model.npz" \
+    --settings "$LIGHTHIT_DATA/tables/shower-data.json" \
+    --output laser-450-directed --wavelength 450 --source-degree 64 --jobs 4
+```
+
+This took 8 min with four processes. Then
+`lh.Detector.open(laser="laser-450-directed").response(laser)` returns the charge
+and the time bins in less than 0.1 s, after 1.6 s for reading the table. The
+[chapter on the laser with a diffuser](../book/11a-laser-with-diffuser.md)
+explains the method.
+
 ## Save and look
 
 ```python

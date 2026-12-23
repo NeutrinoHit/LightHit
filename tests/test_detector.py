@@ -46,6 +46,19 @@ def test_flash_goes_through_the_laser_table():
     np.testing.assert_allclose(response.charge_pe, direct.charge_pe)
 
 
+def test_charge_of_a_flash_needs_no_laser_table():
+    """An isotropic law through 64 source harmonics gives the charge of the isotropic flash."""
+    detector = Detector.open(_bundle())
+    positions_m = detector.model.detector.positions_m
+    source_m = positions_m[0] + [12., 0., 5.]
+    near = np.argsort(np.linalg.norm(positions_m - source_m, axis=1))[:2]
+    two = detector.subset(near)
+    ball = lh.IsotropicFlash.monochromatic(source_m, 1e8, 450.)
+    law = lh.DirectedFlash(source_m, 1e8, 450., axis=[1., 0., 0.], emission=lh.HenyeyGreenstein(0.))
+    # order 1 comes from its integral in one case and from the harmonics of the table in the other
+    np.testing.assert_allclose(two.flash_charge(law), two.flash_charge(ball), rtol=3e-3)
+
+
 def test_g4_event_is_split_by_primary():
     g4 = pytest.importorskip("lighthit_g4")
     detector = Detector.open(_bundle())

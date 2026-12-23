@@ -205,6 +205,35 @@ def test_a_laser_table_declares_its_range_and_serves_a_subset(tmp_path, build, o
     assert laser_kernel(model.medium, one, cache_directory=output).directional_cache_for(450.).degree == 0
 
 
+def test_a_table_with_source_harmonics_serves_a_directed_flash(tmp_path, build, optics):
+    """Frequencies omega ~ x^2, a uniform readout grid in the manifest, a response of a matte diffuser."""
+    from lighthit import DirectedFlash, LambertianEmission
+    from lighthit.event import laser_kernel
+    model, model_path, vertex = optics
+    vertex = replace(vertex, angular_pairs=12, return_angle_nodes=64, return_path_nodes=256)
+    settings_path = tmp_path / "shower-data.json"
+    settings_path.write_text(json.dumps(dict(kernel_settings=dict(
+        scattering_degree=4, receiver_vertex=asdict(vertex),
+    ))))
+    output = tmp_path / "laser"
+    build("build_glass_laser.py", "--model", model_path, "--settings", settings_path, "--output", output,
+          "--wavelength", 450, "--source-degree", 4, "--frequencies", 3, "--max-radius", 25)
+
+    kernel = laser_kernel(model.medium, model.detector, cache_directory=output)
+    table = kernel.directional_cache_for(450.)
+    assert table.degree == 4
+    omega_per_ns = table.grid.omega_per_ns
+    np.testing.assert_allclose(omega_per_ns / omega_per_ns[-1], [0., .25, 1.])
+    readout = kernel.config.readout_omega_per_ns
+    assert len(readout) == 321 and readout[-1] == pytest.approx(omega_per_ns[-1])
+
+    laser = DirectedFlash([0., 0., 4.], 1e6, 450., axis=[0., 0., -1.], emission=LambertianEmission())
+    charge_pe = kernel.transport(laser).charge_components_pe
+    # the two OMs mirror each other about the axis
+    np.testing.assert_allclose(charge_pe[0], charge_pe[1], rtol=1e-9)
+    assert np.all(charge_pe[:, :2] > 0)
+
+
 def test_ge2_track_and_beta_publish_matched_rows(tmp_path, build, optics):
     model, model_path, vertex = optics
     cache, pack = tmp_path / "cache", tmp_path / "pack"

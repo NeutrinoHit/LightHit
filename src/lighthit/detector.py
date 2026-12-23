@@ -167,7 +167,7 @@ class Detector:
 
         Parameters
         ----------
-        source : IsotropicFlash, lighthit-g4 event, SpectralLightElements or list of SourceComponent
+        source : IsotropicFlash, DirectedFlash, lighthit-g4 event, SpectralLightElements or list of SourceComponent
             What emits the light (module docstring).
         time_origin_ns : (D,) array, optional
             Clock origins, one per OM; the event clock when omitted.
@@ -180,9 +180,9 @@ class Detector:
             ``charge_pe`` per OM, ``bins_pe`` per OM and bin, ``active`` OMs,
             ``time_origin_ns`` and the bin edges.
         """
-        from .sources import IsotropicFlash
+        from .sources import DirectedFlash, IsotropicFlash
         transport = self.transport()
-        if isinstance(source, IsotropicFlash):
+        if isinstance(source, (IsotropicFlash, DirectedFlash)):
             if transport.laser_kernel is None and self.laser is not None:
                 # the laser table is read on the first flash only
                 transport.laser_kernel = laser_kernel(self.model.medium, self.model.detector,
@@ -209,13 +209,20 @@ class Detector:
         few OMs (:meth:`subset`); see the chapter on the laser for measured
         times.
 
+        Parameters
+        ----------
+        flash : IsotropicFlash or DirectedFlash
+            A flash with an axis is solved with the
+            :data:`lighthit.event.DIRECTED_SOURCE_DEGREE` harmonics of its law.
+
         Returns
         -------
         (D,) array
             Photoelectrons per OM, orders 0, 1 and >= 2 summed.
         """
-        from .event import EventTransport, flash_receiver_settings, laser_config
+        from .event import DIRECTED_SOURCE_DEGREE, EventTransport, flash_receiver_settings, laser_config
         from .geometry import MINIMUM_RANGE_M, RANGE_MARGIN
+        from .sources import DirectedFlash
         if self.data is None:
             raise ValueError("the charge of a flash takes the glass settings of the bundle: "
                              "Detector.open(path) or LIGHTHIT_DATA")
@@ -223,11 +230,12 @@ class Detector:
         low_m = MINIMUM_RANGE_M[0]
         if np.any(distance_m < low_m):
             raise ValueError(f"the flash is closer than {low_m:g} m to an OM")
+        source_degree = DIRECTED_SOURCE_DEGREE if isinstance(flash, DirectedFlash) else 0
         config = laser_config(self.model.detector, cache_directory=None, cache_policy="build",
                               omega_per_ns=np.zeros(1),
                               radial_range_m=(low_m, RANGE_MARGIN * float(distance_m.max())),
                               kernel_settings=flash_receiver_settings(
-                                  self.data / "tables" / "shower-data.json"))
+                                  self.data / "tables" / "shower-data.json", source_degree=source_degree))
         kernel = TransportKernel(self.model.medium, self.model.detector, config=config)
         return EventTransport(None, laser_kernel=kernel).flash(flash).charge_pe
 

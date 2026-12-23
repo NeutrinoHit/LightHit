@@ -58,6 +58,7 @@ if TYPE_CHECKING:
 from ._version import VERSION as __version__
 from .phase_functions import (PhaseFunction, HenyeyGreenstein, Rayleigh, FournierForand,
                               TabulatedPhaseFunction, Mixture)
+from .emission import EmissionFunction, EmissionTable, GaussianEmission, LambertianEmission
 from .medium import Medium, synthetic_medium
 from .model import DetectorArray, SpectralMedium, WavelengthQuadrature
 from .receiver import SphereSurface
@@ -65,7 +66,7 @@ from .geometry import (GeometryRegion, DetectorGeometrySummary,
                        describe_geometry, point_source_radial_range)
 from .green import PointGreenSolver, SolverSettings, GreenResult
 from .single import single_scattering_rate
-from .sources import (SourcePose, IsotropicFlash, CherenkovTrack, G4Shower,
+from .sources import (SourcePose, IsotropicFlash, DirectedFlash, CherenkovTrack, G4Shower,
                       SpectralLightElements, SyntheticShower)
 from .transport import (KernelConfig, CacheProgress, CacheBuildEntry,
                         CacheBuildReport, TransportKernel, TransportResponse,
@@ -81,11 +82,12 @@ from .viewer import viewer_payload, merge_event_viewers, write_event_viewer
 
 __all__ = [
     "PhaseFunction", "HenyeyGreenstein", "Rayleigh", "FournierForand", "TabulatedPhaseFunction", "Mixture",
+    "LambertianEmission", "GaussianEmission", "EmissionTable", "EmissionFunction",
     "Medium", "synthetic_medium", "DetectorArray", "SpectralMedium", "SphereSurface",
     "GeometryRegion", "DetectorGeometrySummary", "describe_geometry",
     "point_source_radial_range",
     "WavelengthQuadrature", "PointGreenSolver", "SolverSettings", "GreenResult",
-    "single_scattering_rate", "SourcePose", "IsotropicFlash", "CherenkovTrack",
+    "single_scattering_rate", "SourcePose", "IsotropicFlash", "DirectedFlash", "CherenkovTrack",
     "G4Shower", "SyntheticShower", "SpectralLightElements", "KernelConfig",
     "ShowerBasis", "Ge2KernelStore",
     "CacheProgress", "CacheBuildEntry", "CacheBuildReport", "TransportKernel",

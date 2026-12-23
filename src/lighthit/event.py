@@ -103,7 +103,7 @@ if TYPE_CHECKING:
     from .model import DetectorArray, SpectralMedium
     from .muon import MuonData, MuonTransport
     from .shower import ShowerData, ShowerTransport
-    from .sources import IsotropicFlash
+    from .sources import DirectedFlash, IsotropicFlash
     from .transport import KernelConfig, TransportKernel, TransportResponse
 
 __all__ = ["SourceComponent", "EventTransport", "common_time_origins", "laser_config", "laser_kernel",
@@ -445,19 +445,20 @@ class EventTransport:
                                              route="lighthit.shower")
             return self.shower_route()(component.source, **options)
 
-    def __call__(self, components: Iterable[SourceComponent] | IsotropicFlash, *,
+    def __call__(self, components: Iterable[SourceComponent] | IsotropicFlash | DirectedFlash, *,
                  progress: Callable[[str, dict], None] | None = None,
                  time_origin_ns: ArrayLike | None = None) -> HybridTransportResponse | TransportResponse:
         """Response (``HybridTransportResponse``) of the event's sources.
 
         ``components`` is a list of :class:`SourceComponent`, or a single
-        :class:`lighthit.IsotropicFlash` (transported by ``laser_kernel``).
+        :class:`lighthit.IsotropicFlash` or :class:`lighthit.DirectedFlash`
+        (transported by ``laser_kernel``).
         ``time_origin_ns`` replaces the event clock (:func:`common_time_origins`)
         by the caller's, one origin per OM.
 
         Parameters
         ----------
-        components : iterable of SourceComponent, or IsotropicFlash
+        components : iterable of SourceComponent, IsotropicFlash or DirectedFlash
             The sources of the event, or one calibration flash.
         progress : callable, optional
             ``progress("component", record)`` after each component of the
@@ -478,9 +479,9 @@ class EventTransport:
         ...
         ValueError: an event needs at least one source component
         """
-        from .sources import IsotropicFlash
+        from .sources import DirectedFlash, IsotropicFlash
         from .transport import detail_threshold
-        if isinstance(components, IsotropicFlash):
+        if isinstance(components, (IsotropicFlash, DirectedFlash)):
             return self.flash(components)
         # Each source route lowers its own kernel's threshold to the detail
         # threshold; ``report`` sets the event's ``active`` back at ``threshold_pe``.
@@ -489,11 +490,11 @@ class EventTransport:
 
     def _components(self, components, progress, time_origin_ns=None):
         """The event response of a list of source components."""
-        from .sources import IsotropicFlash
+        from .sources import DirectedFlash, IsotropicFlash
         components = list(components)
         if not components:
             raise ValueError("an event needs at least one source component")
-        if any(isinstance(item, IsotropicFlash) for item in components):
+        if any(isinstance(item, (IsotropicFlash, DirectedFlash)) for item in components):
             raise ValueError("a calibration flash is transported alone (different kernel)")
         self.route_fallbacks = {}
         if len(components) == 1:
@@ -504,12 +505,12 @@ class EventTransport:
             return response
         return self._compose(components, progress, time_origin_ns)
 
-    def flash(self, flash: IsotropicFlash) -> TransportResponse:
-        """Isotropic calibration flash through the monochromatic laser kernel.
+    def flash(self, flash: IsotropicFlash | DirectedFlash) -> TransportResponse | HybridTransportResponse:
+        """Calibration flash, isotropic or with an angular law, through the laser kernel.
 
         Returns
         -------
-        TransportResponse
+        TransportResponse or HybridTransportResponse
             The response of the laser kernel, with the flash route identified.
 
         Example
@@ -521,10 +522,12 @@ class EventTransport:
         ...
         ValueError: a calibration flash needs EventTransport(laser_kernel=...)
         """
+        from .sources import IsotropicFlash
         if self.laser_kernel is None:
             raise ValueError("a calibration flash needs EventTransport(laser_kernel=...)")
         response = self.laser_kernel.transport(flash)
-        response.metadata["route"] = "lighthit.transport (isotropic flash)"
+        law = "isotropic" if isinstance(flash, IsotropicFlash) else "directed"
+        response.metadata["route"] = f"lighthit.transport ({law} flash)"
         return response
 
     @staticmethod
@@ -810,6 +813,12 @@ LASER_DATA_SCHEMA = "lighthit/laser-data/1"
 #: recorded there.
 LASER_WINDOW_NS = (-60.0, 740.0)
 
+#: Harmonics of the emission law kept for a flash with an axis. A Gaussian
+#: beam of sigma 15 degrees has converged at 32; 64 with the filter of
+#: :func:`lighthit.directed_flash.series_filter` also serves narrower ones
+#: (measured in ``docs/directed-flash.md``).
+DIRECTED_SOURCE_DEGREE = 64
+
 
 def laser_settings(cache_directory: str | Path | None, *, required: bool = True) -> dict:
     """Kernel settings declared by ``cache_directory/laser-data.json``.
@@ -852,22 +861,25 @@ def laser_settings(cache_directory: str | Path | None, *, required: bool = True)
     return dict(data.get("kernel_settings") or {})
 
 
-def flash_receiver_settings(manifest: str | Path) -> dict:
+def flash_receiver_settings(manifest: str | Path, *, source_degree: int = 0) -> dict:
     """Glass settings of a flash taken from a bundle's ``shower-data.json``.
 
     The flash sees the receiver of the shower and muon routes: the scattering
-    degree and the vertex numerics of the manifest, with source degree 0
-    because an isotropic flash has only :math:`l = 0`.
+    degree and the vertex numerics of the manifest. An isotropic flash has
+    only :math:`l = 0`, source degree 0; a flash with an axis takes
+    :data:`DIRECTED_SOURCE_DEGREE`.
 
     Parameters
     ----------
     manifest : str or Path
         ``tables/shower-data.json`` of a glass bundle.
+    source_degree : int
+        Highest harmonic of the emission law.
 
     Returns
     -------
     dict
-        ``scattering_degree``, ``source_degree = 0`` and ``receiver_vertex``,
+        ``scattering_degree``, ``source_degree`` and ``receiver_vertex``,
         to be passed to :func:`laser_config` as ``kernel_settings``.
 
     Example
@@ -885,7 +897,7 @@ def flash_receiver_settings(manifest: str | Path) -> dict:
     # bundles built before the field was dropped name their receiver; the glass is the only one left
     if settings.get("scattered_receiver", "first-entry") != "first-entry" or "receiver_vertex" not in settings:
         raise ValueError(f"{manifest} declares no first-entry receiver")
-    return dict(scattering_degree=int(settings["scattering_degree"]), source_degree=0,
+    return dict(scattering_degree=int(settings["scattering_degree"]), source_degree=source_degree,
                 receiver_vertex=dict(settings["receiver_vertex"]))
 
 

@@ -13,7 +13,8 @@ the source must be `SpectralLightElements` with `cone_model="spectral"`.
 
 * **One component**: its route is called directly with its own clock; only
   `event_components` and `route_fallbacks` are added to the metadata.
-* **An `IsotropicFlash`**: `laser_kernel.transport(flash)`; refused without a
+* **An `IsotropicFlash` or a `DirectedFlash`**: `laser_kernel.transport(flash)`
+  ([directed-flash.md](directed-flash.md) for the second); refused without a
   laser kernel or when mixed with components.
 
 ## Several components

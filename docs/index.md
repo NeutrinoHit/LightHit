@@ -54,6 +54,7 @@ pencil-validation
 /notebooks/muon_preview
 /notebooks/muon_route
 /notebooks/event_route
+/notebooks/directed_flash
 ```
 
 ```{toctree}

@@ -73,6 +73,7 @@ from .constants import C_VACUUM_M_PER_NS, FRANK_TAMM_PREFACTOR_NM_PER_M
 from .g4_source import (REFERENCE_PHASE_INDEX, STEP_SPREAD, LightElements, SourceContract,
                         step_light, steps_of_rows)
 from .hdf5_minimal import read_dataset
+from .phase_functions import PhaseFunction
 from .track_arrival import earliest_arrival_ns
 
 #: A unit vector :math:`\hat s` is crossed with :math:`\hat x` to get a normal
@@ -312,6 +313,62 @@ class IsotropicFlash:
         5.0
         """
         return cls(position_m, photons, wavelength_nm=float(wavelength_nm), time_ns=time_ns)
+
+
+@dataclass(frozen=True)
+class DirectedFlash:
+    r"""A point flash of one wavelength with any angular law: a laser with a diffuser.
+
+    The source sends :math:`N f(\theta)` photons per steradian at the angle
+    :math:`\theta` to its axis.
+
+    Attributes
+    ----------
+    position_m : (3,) array
+        Position, m.
+    photons : float
+        Number of photons emitted :math:`N`.
+    wavelength_nm : float
+        Wavelength, nm.
+    axis : (3,) array
+        Axis of the law; normalised on construction.
+    emission : lighthit.phase_functions.PhaseFunction
+        The law :math:`f`, 1/sr (:mod:`lighthit.emission`).
+    time_ns : float
+        Emission time, ns.
+
+    Example
+    -------
+    >>> from lighthit.emission import LambertianEmission
+    >>> laser = DirectedFlash([0.0, 0.0, 0.0], 1e9, 532.0, axis=[0.0, 0.0, 2.0],
+    ...                       emission=LambertianEmission())
+    >>> laser.axis.tolist()
+    [0.0, 0.0, 1.0]
+    """
+    position_m: np.ndarray
+    photons: float
+    wavelength_nm: float
+    axis: np.ndarray
+    emission: PhaseFunction
+    time_ns: float = 0.0
+
+    def __post_init__(self):
+        position = np.asarray(self.position_m, float)
+        axis = np.asarray(self.axis, float)
+        for name, vector in (("position_m", position), ("axis", axis)):
+            if vector.shape != (3,) or not np.isfinite(vector).all():
+                raise ValueError(f"{name} must be a finite 3-vector")
+        length = float(np.linalg.norm(axis))
+        if length == 0:
+            raise ValueError("axis must not be zero")
+        if not np.isfinite(self.photons) or self.photons < 0 or not np.isfinite(self.time_ns):
+            raise ValueError("photons must be nonnegative and time_ns finite")
+        if not np.isfinite(self.wavelength_nm) or self.wavelength_nm <= 0:
+            raise ValueError("wavelength_nm must be positive")
+        if not isinstance(self.emission, PhaseFunction):
+            raise TypeError("emission must be a law of lighthit.emission or a phase function")
+        object.__setattr__(self, "position_m", position)
+        object.__setattr__(self, "axis", axis / length)
 
 
 @dataclass(frozen=True)
@@ -1200,5 +1257,5 @@ class SyntheticShower:
         return replace(self, elements=self.elements.placed(pose))
 
 
-__all__ = ["SourcePose", "IsotropicFlash", "SpectralLightElements", "LightAxis", "light_axis",
+__all__ = ["SourcePose", "IsotropicFlash", "DirectedFlash", "SpectralLightElements", "LightAxis", "light_axis",
            "CherenkovTrack", "G4Shower", "SyntheticShower"]

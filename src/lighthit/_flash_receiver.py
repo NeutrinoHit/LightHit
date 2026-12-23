@@ -128,6 +128,7 @@ from .readout import readout_bins
 from .sources import IsotropicFlash
 
 if TYPE_CHECKING:
+    from .phase_functions import PhaseFunction
     from .transport import FlashBands, TransportKernel, TransportResponse
 
 # Doubling rules measured by scripts/measure_flash_quadrature.py.
@@ -203,10 +204,62 @@ class _FlashSpectra:
     outside_estimate_pe: np.ndarray
 
 
+@dataclass(frozen=True)
+class DirectedBrightness:
+    r"""Emission law of a directed flash in the frame of every OM (D OMs).
+
+    The polar axis of the frame is the line from the flash to the OM; azimuths
+    count from the plane of the look of the OM, as :math:`\phi` of
+    :func:`direct_nodes` does.
+
+    Attributes
+    ----------
+    law : lighthit.phase_functions.PhaseFunction
+        The law :math:`f`, 1/sr.
+    axis_cosine : (D,) array
+        Cosine between the axis of the law and the line.
+    axis_azimuth_rad : (D,) array
+        Azimuth of the axis of the law, rad.
+    """
+    law: PhaseFunction
+    axis_cosine: np.ndarray
+    axis_azimuth_rad: np.ndarray
+
+    def on_rings(self, sin_theta: np.ndarray, cos_theta: np.ndarray, phi: np.ndarray) -> np.ndarray:
+        r"""Brightness over the isotropic one, :math:`4\pi f`, on every ray.
+
+        Parameters
+        ----------
+        sin_theta, cos_theta : (D, Q) arrays
+            Rings of the cap.
+        phi : (P,) array
+            Azimuths, rad.
+
+        Returns
+        -------
+        (D, Q, P) array
+
+        Example
+        -------
+        A matte diffuser that faces the OM, :math:`4\pi f = 4\cos\theta`:
+
+        >>> from lighthit.emission import LambertianEmission
+        >>> faced = DirectedBrightness(LambertianEmission(), axis_cosine=np.ones(1), axis_azimuth_rad=np.zeros(1))
+        >>> faced.on_rings(np.array([[0.6]]), np.array([[0.8]]), phi=np.zeros(1)).round(12).tolist()
+        [[[3.2]]]
+        """
+        axis_sine = np.sqrt((1 - self.axis_cosine) * (1 + self.axis_cosine))
+        to_axis = np.cos(phi[None, :] - self.axis_azimuth_rad[:, None])
+        cosine = (self.axis_cosine[:, None, None] * cos_theta[:, :, None]
+                  + axis_sine[:, None, None] * sin_theta[:, :, None] * to_axis[:, None, :])
+        return 4 * np.pi * self.law(cosine)
+
+
 def direct_nodes(distance_m: ArrayLike, head_on_cosine: ArrayLike, radius_m: ArrayLike,
                  acceptance: Callable[[np.ndarray], ArrayLike], *,
                  polar_nodes: int = DIRECT_POLAR_NODES,
-                 azimuth_nodes: int = DIRECT_AZIMUTH_NODES) -> DirectNodes:
+                 azimuth_nodes: int = DIRECT_AZIMUTH_NODES,
+                 brightness: DirectedBrightness | None = None) -> DirectNodes:
     r"""Entry paths and weights of the direct flux into the sphere (step 2).
 
     Parameters
@@ -220,6 +273,8 @@ def direct_nodes(distance_m: ArrayLike, head_on_cosine: ArrayLike, radius_m: Arr
         the same shape.
     polar_nodes, azimuth_nodes : int
         Positive quadrature orders. The module docstring gives their accuracy.
+    brightness : DirectedBrightness, optional
+        The emission law of a directed flash; the isotropic one when omitted.
 
     Returns
     -------
@@ -266,15 +321,16 @@ def direct_nodes(distance_m: ArrayLike, head_on_cosine: ArrayLike, radius_m: Arr
     polar_weight = ((R / d)[:, None] ** 2 * (psi_weights * np.sin(psi) * np.cos(psi))[None, :]
                     / cos_theta / (4 * np.pi))
     angular = _azimuth_integral(c, sin_theta, cos_theta, acceptance=acceptance,
-                                azimuth_nodes=azimuth_nodes)
+                                azimuth_nodes=azimuth_nodes, brightness=brightness)
     return DirectNodes(paths_m=paths_m, weights=polar_weight * angular)
 
 
-def _azimuth_integral(cosine, sin_theta, cos_theta, *, acceptance, azimuth_nodes):
+def _azimuth_integral(cosine, sin_theta, cos_theta, *, acceptance, azimuth_nodes, brightness=None):
     r"""Acceptance integral around each ring of the cap.
 
     Returns :math:`\int_0^{2\pi} a(c\cos\theta+\sqrt{1-c^2}\sin\theta\cos\phi)\,d\phi`
     by the periodic trapezoid with ``azimuth_nodes`` points, shape (D, polar node).
+    With a ``brightness`` every ray also has the weight :math:`4\pi f`.
     """
     phi = 2 * np.pi * np.arange(int(azimuth_nodes)) / int(azimuth_nodes)
     phi_weight = 2 * np.pi / int(azimuth_nodes)
@@ -285,7 +341,10 @@ def _azimuth_integral(cosine, sin_theta, cos_theta, *, acceptance, azimuth_nodes
     values = np.asarray(acceptance(np.clip(cos_to_om_axis, -1.0, 1.0).ravel()), float)
     if values.shape != cos_to_om_axis.ravel().shape or not np.isfinite(values).all():
         raise ValueError("acceptance must map cosines to finite values")
-    return values.reshape(cos_to_om_axis.shape).sum(axis=2) * phi_weight
+    values = values.reshape(cos_to_om_axis.shape)
+    if brightness is not None:
+        values = values * brightness.on_rings(sin_theta, cos_theta, phi)
+    return values.sum(axis=2) * phi_weight
 
 
 def first_entry_contraction(table: DirectionalCache, distance_m: ArrayLike,
@@ -384,7 +443,7 @@ def transport_flash_first_entry(kernel: TransportKernel, source: IsotropicFlash,
     >>> transport_flash_first_entry(kernel, flash, method="isotropic")
     Traceback (most recent call last):
     ...
-    ValueError: isotropic point source lies inside an OM sphere
+    ValueError: point source lies inside an OM sphere
     """
     if not isinstance(source, IsotropicFlash):
         raise TypeError("isotropic method requires IsotropicFlash")
@@ -423,7 +482,7 @@ def _flash_geometry(kernel, source, *, receiver_contract: dict) -> _FlashGeometr
     radius_m = float(receiver_contract["radius_m"])
     distance_m = np.linalg.norm(detector.positions_m - source.position_m[None, :], axis=1)
     if np.any(distance_m <= radius_m):
-        raise ValueError("isotropic point source lies inside an OM sphere")
+        raise ValueError("point source lies inside an OM sphere")
     cosines = detector.head_on_cosine(source.position_m)
     low, high = kernel.config.radial_range_m
     inside = (distance_m >= low) & (distance_m <= high)

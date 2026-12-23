@@ -18,6 +18,13 @@ scattering degree) are taken from a glass data bundle's ``shower-data.json``,
 so the flash sees the same glass as the shower and muon routes. Order 0 is
 evaluated at run time and needs no table.
 
+A laser with a diffuser (:class:`lighthit.DirectedFlash`) needs the harmonics
+of its angular law: ``--source-degree 64``. One such table serves every law
+and every axis. It is read for the orders >= 2 only, because order 1 of a
+directed flash is an integral in time (:mod:`lighthit.directed_flash`). The
+light scattered many times has a smooth spectrum, so 65 frequencies crowded
+at zero replace the 321 of the isotropic table.
+
 The frequency blocks are built in worker processes and checkpointed: repeat
 the same command to resume. The output directory receives
 
@@ -41,7 +48,8 @@ symbol                           code                    unit
 ===============================  ======================  =========
 :math:`l`                        ``source_degree``;      1
                                  0 for the isotropic
-                                 flash
+                                 flash, 64 for a laser
+                                 with a diffuser
 :math:`\lambda`                  acceptance degree,      1
                                  0 to
                                  ``acceptance_degree``
@@ -60,7 +68,7 @@ symbol                           code                    unit
 wavelength of the line           ``wavelength_nm``       nm
 ===============================  ======================  =========
 
-The isotropic source has degree l = 0. The radius r is the separation
+The radius r is the separation
 between source and glass centre and omega is the angular frequency. The
 letter lambda is the acceptance degree here; the wavelength of the line is
 always written ``wavelength_nm``.
@@ -70,8 +78,10 @@ Method
 1. Read the serialized model and the receiver settings from the shower
    manifest (:func:`receiver_settings`).
 2. Make the kernel of the flash on the frequency grid
-   :math:`\omega_j` uniform on :math:`[0, \omega_{\max}]`
-   (:func:`flash_kernel`); it names the table ``directional-<key>.npz``.
+   :math:`\omega_j` on :math:`[0, \omega_{\max}]`, uniform for the isotropic
+   flash (:func:`frequency_grid`) and dense at zero for a directed one
+   (:func:`lighthit.readout.table_frequencies`,
+   :func:`flash_kernel`); it names the table ``directional-<key>.npz``.
 3. If the table is missing, use
    ``lighthit.receiver_bank.prepare_receiver_bank`` to build the frequency
    blocks (:func:`build_table`) and publish ``directional-<key>.npz`` and
@@ -98,6 +108,7 @@ import lighthit as lh
 from _atomic import report_line, write_json
 from lighthit.cache import CacheGrid
 from lighthit.event import LASER_DATA, LASER_DATA_SCHEMA, laser_config
+from lighthit.readout import READOUT_PER_NS, table_frequencies
 from lighthit.receiver import SphereSurface
 from lighthit.receiver_bank import prepare_receiver_bank
 
@@ -108,6 +119,11 @@ OMEGA_MAX_PER_NS = 1.2
 
 #: Default number of frequencies: the length of the same default grid.
 DEFAULT_FREQUENCIES = 321
+
+#: Default number of frequencies of a directed table. Its bins of the orders
+#: >= 2 agree with those of the 321 uniform frequencies to the difference
+#: quoted in ``docs/directed-flash.md``, section "Errors".
+DIRECTED_FREQUENCIES = 65
 
 #: Default wavelength, nm: the 532 nm flash of ``docs/event-and-laser.md``.
 DEFAULT_WAVELENGTH_NM = 532.0
@@ -275,17 +291,19 @@ def write_build_record(kernel, *, output: Path, wavelength_nm: float, target: Pa
 
 def write_laser_manifest(output: Path, *, wavelength_nm: float, settings: dict) -> None:
     """Write ``laser-data.json``, the settings that select the table (step 4)."""
+    law = "directed" if settings["source_degree"] else "isotropic"
     write_json(output / LASER_DATA, dict(
         schema=LASER_DATA_SCHEMA, wavelength_nm=[wavelength_nm],
         kernel_settings=settings,
-        note="isotropic flash: scattered light at the first entry into the glass sphere"))
+        note=f"{law} flash: scattered light at the first entry into the glass sphere"))
 
 
-def check_written_table(model, *, output: Path, wavelength_nm: float, omega_per_ns: np.ndarray) -> None:
+def check_written_table(model, *, output: Path, wavelength_nm: float, omega_per_ns: np.ndarray,
+                        source_degree: int = 0) -> None:
     """Find the table as a user would and check what it declares (step 5).
 
     The kernel is made from ``laser-data.json`` alone. The table found under
-    its key must have source degree 0 and the receiver contract of that
+    its key must have the source degree asked for and the receiver contract of that
     kernel. The kernel is then built for the wavelength with the table
     required: this proves that the declared settings load it, and writes
     ``cache-manifest.json``. ``ge2=False``: the order >= 2 pack that
@@ -299,7 +317,7 @@ def check_written_table(model, *, output: Path, wavelength_nm: float, omega_per_
     """
     check = flash_kernel(model, output=output, omega_per_ns=omega_per_ns, settings=None)
     cache = check.directional_cache_for(wavelength_nm)
-    if cache.degree != 0 or not check.receiver_matches(cache.receiver_contract):
+    if cache.degree != source_degree or not check.receiver_matches(cache.receiver_contract):
         raise SystemExit("the written table does not match the declared laser settings")
     check.build(wavelengths_nm=[wavelength_nm], ge2=False)
 
@@ -313,8 +331,12 @@ def parse_arguments(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--output", type=Path, required=True, help="directory of the table")
     parser.add_argument("--wavelength", type=float, default=DEFAULT_WAVELENGTH_NM,
                         help="wavelength of the line, nm")
-    parser.add_argument("--frequencies", type=int, default=DEFAULT_FREQUENCIES,
-                        help="table frequencies on [0, 1.2] /ns (laser default 321)")
+    parser.add_argument("--source-degree", type=int, default=0, metavar="L",
+                        help="last harmonic of the angular law of the source: 0 for an isotropic flash, "
+                             "64 for a laser with a diffuser (lighthit.DirectedFlash)")
+    parser.add_argument("--frequencies", type=int,
+                        help=f"table frequencies on [0, 1.2] /ns (default {DEFAULT_FREQUENCIES}, uniform; "
+                             f"{DIRECTED_FREQUENCIES}, dense at zero, with --source-degree)")
     parser.add_argument("--max-radius", type=float, metavar="M",
                         help="largest distance from a flash to an OM, m (default: from the centre of the array "
                              "to its farthest OM); needed for a flash away from the centre")
@@ -331,11 +353,14 @@ def main(argv: list[str] | None = None) -> int:
     began = perf_counter()
     # 1. model and receiver settings
     model = lh.load_model(args.model)
-    settings = receiver_settings(args.settings)
+    settings = dict(receiver_settings(args.settings), source_degree=args.source_degree)
     output = args.output.expanduser().resolve()
     output.mkdir(parents=True, exist_ok=True)
     # 2. the kernel of the flash and the name of its table
-    omega_per_ns = frequency_grid(args.frequencies)
+    directed = args.source_degree > 0
+    frequencies = args.frequencies or (DIRECTED_FREQUENCIES if directed else DEFAULT_FREQUENCIES)
+    dense_at_zero = directed and frequencies > 1
+    omega_per_ns = table_frequencies(frequencies) if dense_at_zero else frequency_grid(frequencies)
     kernel = flash_kernel(model, output=output, omega_per_ns=omega_per_ns, settings=settings,
                           max_radius_m=args.max_radius)
     wavelength_nm = float(args.wavelength)
@@ -354,11 +379,14 @@ def main(argv: list[str] | None = None) -> int:
     # frequency grid other than the default.
     settings = dict(settings, radial_range_m=list(kernel.config.radial_range_m),
                     k_panel_per_m=kernel.config.k_panel_per_m)
-    if args.frequencies != DEFAULT_FREQUENCIES:
+    if directed or frequencies != DEFAULT_FREQUENCIES:
         settings = dict(settings, omega_per_ns=omega_per_ns.tolist())
+    if dense_at_zero:
+        settings = dict(settings, readout_omega_per_ns=READOUT_PER_NS.tolist())
     write_laser_manifest(output, wavelength_nm=wavelength_nm, settings=settings)
     # 5. the table must now be found under the settings the manifest declares
-    check_written_table(model, output=output, wavelength_nm=wavelength_nm, omega_per_ns=omega_per_ns)
+    check_written_table(model, output=output, wavelength_nm=wavelength_nm, omega_per_ns=omega_per_ns,
+                        source_degree=args.source_degree)
     report_line(json.dumps(dict(finished=True, table=str(target),
                                 seconds=round(perf_counter() - began, 1))))
     return 0

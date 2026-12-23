@@ -28,7 +28,8 @@ The call `EventTransport(kernel)(components)` has three cases.
   response is that of the route, with `event_components` and `route_fallbacks`
   added to its metadata.
 * **Several components.** The composition below.
-* **An {py:class}`~lighthit.sources.IsotropicFlash`.** It goes to the laser
+* **A flash**, {py:class}`~lighthit.sources.IsotropicFlash` or
+  {py:class}`~lighthit.sources.DirectedFlash`. It goes to the laser
   kernel alone. The call raises an error when the transport has no
   `laser_kernel` or when a flash is listed together with components
   (`test_component_and_flash_arguments_are_checked`,
@@ -137,7 +138,9 @@ summed_charge_pe)` checks the sum in each order.
 
 ## The laser kernel
 
-A calibration laser emits isotropically. An
+This section takes a calibration laser that shines equally in all directions; a
+laser with a diffuser of any angular law is the subject of the
+[next chapter](11a-laser-with-diffuser.md). An
 {py:class}`~lighthit.sources.IsotropicFlash` of $N$ photons at a position and a
 wavelength, made by `IsotropicFlash.monochromatic(position, photons,
 wavelength_nm)`, is a pure $\ell = 0$ source. Nothing in the kernel is
