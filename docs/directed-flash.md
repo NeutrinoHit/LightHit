@@ -55,12 +55,11 @@ lighthit-laser-table --model MODEL --settings SHOWER_DATA \
 
 It has 65 frequencies up to 1.2 rad/ns, dense at zero
 (`lighthit.readout.table_frequencies`), and is read out on 321 uniform ones; the
-orders >= 2 are smooth in time, and the sharp orders 0 and 1 do not go through it. With 4 processes the build took 72 min (Intel
-Xeon Gold 5218 with other jobs running, December 2026; glass vertex of 96 and 192
-angular pairs with the extrapolation); the file has 171 MB. The table of an isotropic flash has the same
+orders >= 2 are smooth in time, and the sharp orders 0 and 1 do not go through it. With 2 processes the build took
+95 s (MacBook Pro M4 Pro, December 2026); the file has 171 MB. The table of an isotropic flash has the same
 frequencies and one harmonic. The directed table also serves an isotropic law.
 
-`Detector.flash_charge` solves the zero frequency alone, in memory: 76 s for
+`Detector.flash_charge` solves the zero frequency alone, in memory: 12 s for
 the 288 OMs of the synthetic model with 14 threads of a MacBook Pro M4 Pro.
 
 ## Errors
@@ -70,11 +69,10 @@ Henyey-Greenstein `g = 0.9`; glass radius 0.2 m. "Look" is the cosine between
 the OM axis turned to the light and the direction from the laser: 1 faces the
 laser, -1 looks away.
 
-The tables behind these numbers have the glass vertex of 96 angular pairs. The
-orders >= 2 of an OM that looks away from the source are then 2.2 % high at
-10 m and 18 % at 3 m for an isotropic source. The builder takes the vertex from
-the settings of the bundle; `--angular-extrapolation` turns the extrapolation on
-for a bundle built without it ("Near OMs that look away" below).
+The tables of the quadrature and of the harmonics were built with an older glass
+vertex, which solved the return of light to the glass on 96 pairs of directions and
+gave 18 % too much of the orders >= 2 at 3 m to an OM that looks away. Tables
+leave this part out now ("Near OMs that look away" below).
 
 **Quadrature of order 1** against three times more nodes in every angle, OMs
 at 3 to 200 m, 0 to 180 degrees to the axis, three looks:
@@ -197,33 +195,26 @@ the light at a point, except the axis of the 2 degree beam (-3.5 % at 40 m, 2 %
 of the light there). At a point order 1 agrees within 0.45 % in all 60 rings,
 and within 0.2 % where the statistical error is below 0.1 %.
 
-**Near OMs that look away.** `near` follows photons into whole glass spheres
-and counts the first entry. Baikal water of the BGVD model at 532 nm, glass
-radius 0.216 m, 5.6e8 photons per distance. Orders >= 2 of LightHit over the
-Monte Carlo minus one, %, for an OM that looks away from the laser, with the
-glass vertex of 96 angular pairs and with the extrapolation from 96 and 192:
+**Near OMs that look away.** `near` follows photons into whole glass spheres and
+counts the first entry. Synthetic water at 450 nm, 5.6e8 photons per distance.
+Orders >= 2 of LightHit over the Monte Carlo minus one, %, for an OM that looks
+away from the laser, on the axis of the laser. "Solved" is a table with the solve
+of light that comes back to the glass after two or more scatterings, extrapolated
+from 96 and 192 pairs of directions; "left out" is a table without it:
 
-| Law | angle to the axis | 3.05 m: 96, extrapolated | 5 m | 10 m |
-|---|---|---|---|---|
-| isotropic | | +11.3, -2.8 (+- 0.6) | +5.0, -1.5 (+- 0.5) | +1.6, -0.6 (+- 0.5) |
-| matte | 0 | +15.5, -3.4 (+- 0.7) | +6.1, -1.9 (+- 0.6) | +1.8, -0.7 (+- 0.6) |
-| matte | 90 | +0.2, -1.0 (+- 0.6) | +0.5, -0.2 (+- 0.7) | +0.4, +0.1 (+- 0.7) |
-| Gaussian 15 | 0 | +33.3, -7.3 (+- 0.9) | +11.9, -3.5 (+- 0.7) | +2.9, -1.4 (+- 0.8) |
-| Gaussian 15 | 45 | +3.1, +0.1 (+- 0.8) | +0.7, -0.6 (+- 0.8) | +0.6, +0.0 (+- 0.8) |
-| Gaussian 15 | 90 | -14.8, -7.6 (+- 1.0) | +1.2, +1.1 (+- 1.1) | +0.1, +0.0 (+- 1.5) |
+| Law | 3.05 m: solved, left out | 5 m | 10 m |
+|---|---|---|---|
+| isotropic | -2.1, +0.1 (+- 0.3) | -0.8, +0.1 (+- 0.2) | -0.6, -0.3 (+- 0.2) |
+| matte | -2.7, +0.4 (+- 0.3) | -1.0, +0.2 (+- 0.3) | -0.6, -0.3 (+- 0.2) |
+| Gaussian 15 | -5.0, +0.5 (+- 0.3) | -1.8, +0.2 (+- 0.3) | -0.7, -0.2 (+- 0.2) |
 
-The extrapolation makes the excess on the axis 2 to 5 times smaller and turns
-its sign. On the axis at 3 m the orders >= 2 are 3 to 6 % of the scattered light
-of such an OM, so what remains is about 0.2 % of its scattered light. An OM that faces
-the laser within 45 degrees of the axis agrees within 1.4 % at 3 m and 0.3 %
-from 5 m on, with either vertex. Behind a matte plate at 3 m the orders >= 2 of an OM that
-looks away are 15 to 17 % high with both vertices, and 2 +- 2 % at 5 m.
-
-The extrapolation takes 2.6 times the time and up to 6.5 GB of memory per
-process: `--jobs 2` on a computer with 24 GB. The table for Baikal water at
-532 nm, 3 to 488 m, took 85 min with two processes on the M4 Pro and has 284 MB.
-Its charges of an isotropic flash at the centre of the array agree with the
-isotropic table of the same model within 0.1 % on all 1440 OMs.
+The light left out is 1.7 % of the light that comes back after one scattering
+(`scripts/glass_return_mc.py`), less than the error of the solve. An OM that faces
+the laser agrees within 0.4 % with either table, and so do both looks at 90 degrees
+to a matte plate; at 45 degrees to the 15 degree beam it is 0.8 %. One case stays: beside the 15 degree beam, at 90 degrees to its
+axis and 3 m from the laser, the orders >= 2 are 4.1 +- 0.5 % low for an OM that
+looks away and 2.1 +- 0.5 % low for one that faces the laser; at 5 m both agree
+within 0.6 %.
 
 ## Time
 

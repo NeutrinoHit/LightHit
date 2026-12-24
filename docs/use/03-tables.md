@@ -8,11 +8,10 @@ arrangement of the OMs.
 ```{admonition} What it costs
 :class: note
 
-The build runs a whole night, and one stage takes most of the time. For the water
-and the OM of {doc}`02-first-light` it took **9 h 19 min** with 32 processes on
-a Linux server that had other work too (22 December 2026), 7 h 36 min of them in
-the stage `rte-bank`, and wrote 38 GB. If somebody
-gave you a directory for your water and OM, go to [its check](#check-the-directory).
+The build runs for several hours. For the water and the OM of
+{doc}`02-first-light` it took **3 h 15 min** with 24 processes on a Linux server
+that had other work too (25 December 2026), and wrote 39 GB. If somebody gave
+you a directory for your water and OM, go to [its check](#check-the-directory).
 ```
 
 ## Build

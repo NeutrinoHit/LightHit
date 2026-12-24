@@ -216,7 +216,8 @@ def test_first_entry_vertex_orders_come_from_their_steps_and_the_report_has_the_
     from lighthit.receiver_vertex import (
         exterior_return, first_return, inward_moments, wave_frame_vertex, receiver_contract)
     medium = synthetic_medium()
-    config = ReceiverVertexConfig(angular_pairs=16, radial_nodes=32, return_angle_nodes=8, return_path_nodes=16)
+    config = ReceiverVertexConfig(angular_pairs=16, radial_nodes=32, return_angle_nodes=8, return_path_nodes=16,
+                                  later_return=True)
     k, R, L, lam_max = np.array([0., .5]), .216, 4, 1
     report = {}
     vertex = first_entry_vertex(k, .1, medium, SphereSurface(R), L, lam_max, config=config, report=report)
@@ -236,9 +237,29 @@ def test_first_entry_vertex_orders_come_from_their_steps_and_the_report_has_the_
     assert report['receiver_contract']['convergence_verified'] is False
 
 
+def test_the_return_after_two_scatterings_is_left_out_unless_asked_for():
+    config = ReceiverVertexConfig(angular_pairs=16, radial_nodes=32, return_angle_nodes=8, return_path_nodes=16)
+    kwargs = dict(k=np.array([0., .5]), omega_per_ns=.1, medium=synthetic_medium(), surface=SphereSurface(.216),
+                  scattering_degree=4, acceptance_degree=1)
+    report = {}
+    plain = first_entry_vertex(**kwargs, config=config, report=report)
+    solved = first_entry_vertex(**kwargs, config=replace(config, later_return=True))
+    np.testing.assert_array_equal(plain.vertex[..., :2], solved.vertex[..., :2])
+    assert not plain.vertex[..., 2].any() and solved.vertex[..., 2].any()
+    assert report['boundary_solvers'] == []
+
+
+def test_settings_without_the_later_return_are_those_of_a_table_with_the_solve():
+    """Tables of versions up to 0.4.0a4 do not name the field; their contract must not change."""
+    written = ReceiverVertexConfig(angular_pairs=96, later_return=True).record()
+    assert 'later_return' not in written
+    assert ReceiverVertexConfig.from_record(written).record() == written
+
+
 def test_minimum_return_degree_skips_the_exterior_solves_of_lower_degrees():
     medium = synthetic_medium()
-    config = ReceiverVertexConfig(angular_pairs=16, radial_nodes=32, return_angle_nodes=8, return_path_nodes=16)
+    config = ReceiverVertexConfig(angular_pairs=16, radial_nodes=32, return_angle_nodes=8, return_path_nodes=16,
+                                  later_return=True)
     kwargs = dict(k=np.array([0., .5]), omega_per_ns=0., medium=medium, surface=SphereSurface(.216),
                   scattering_degree=4, acceptance_degree=1, config=config)
     full, skipped = first_entry_vertex(**kwargs), first_entry_vertex(**kwargs, _minimum_return_degree=1)
@@ -275,4 +296,4 @@ def test_the_contract_names_the_extrapolation_only_when_it_is_on():
     plain, extrapolated = ReceiverVertexConfig(), ReceiverVertexConfig(angular_extrapolation=True)
     assert 'angular_extrapolation' not in receiver_contract(.2, plain, 96)['numerics']
     assert receiver_contract(.2, extrapolated, 96)['numerics']['angular_extrapolation'] is True
-    assert ReceiverVertexConfig(**extrapolated.record()) == extrapolated
+    assert ReceiverVertexConfig.from_record(extrapolated.record()) == extrapolated

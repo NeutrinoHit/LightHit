@@ -868,7 +868,7 @@ def zero_frequency_pass(kernel: TransportKernel, pieces: list[SourcePiece], *, f
     (:func:`lighthit.ge2_kernel_store.example_ge2_kernel`): the 11 basis
     points of each band lie in the radial window (2 to 20 m) of the OM (the
     number 11 is the number of axis slices that the basis compiled for the
-    band, read off by running this example). The charge is 0.0526 pe. It
+    band, read off by running this example). The charge is 0.0525 pe. It
     is proportional to :math:`S_d`: doubling ``area_m2`` doubles it
     (the last line); at :math:`\omega = 0` it equals the spectrum of
     :func:`full_frequency_pass` (the example there).
@@ -896,7 +896,7 @@ def zero_frequency_pass(kernel: TransportKernel, pieces: list[SourcePiece], *, f
     ...                            setup=setup, counts=FusionCounts(), representation="basis",
     ...                            near_points="raise")
     >>> zero.points_used_by_band[(0, "whole source")].tolist(), round(float(zero.charge_pe[0]), 4)
-    ([11], 0.0526)
+    ([11], 0.0525)
     >>> double = zero_frequency_pass(kernel, pieces, frames=frames, references=[None], basis=basis,
     ...                              setup=replace(setup, area_m2=np.full(1, 0.30)),
     ...                              counts=FusionCounts(), representation="basis",

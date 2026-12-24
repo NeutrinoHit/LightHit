@@ -361,8 +361,11 @@ def main(argv: list[str] | None = None) -> int:
     model = lh.load_model(args.model)
     settings = dict(receiver_settings(args.settings), source_degree=args.source_degree)
     if args.angular_extrapolation:
-        settings["receiver_vertex"] = replace(ReceiverVertexConfig(**settings["receiver_vertex"]),
-                                              angular_extrapolation=True).record()
+        vertex = ReceiverVertexConfig.from_record(settings["receiver_vertex"])
+        if not vertex.later_return:
+            raise ValueError("--angular-extrapolation: the bundle leaves out the exterior solve, "
+                             "there is nothing to extrapolate")
+        settings["receiver_vertex"] = replace(vertex, angular_extrapolation=True).record()
     output = args.output.expanduser().resolve()
     output.mkdir(parents=True, exist_ok=True)
     # 2. the kernel of the flash and the name of its table

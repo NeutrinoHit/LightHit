@@ -218,9 +218,7 @@ POINT_BANK_DEGREE = 128
 #: between 97 rows by 0.15 % at 3 m, 1.1 % at 100 m and 1.4 % at 200 m. The
 #: error falls as the square of the step.
 FIRST_ENTRY_OPTIONS = ('--miss-nodes', 193)
-#: Order >= 2 of the glass vertex extrapolated from 96 and 192 angular pairs
-#: (``ReceiverVertexConfig.angular_extrapolation``).
-BANK_OPTIONS = ('--angular-extrapolation',)
+BANK_OPTIONS = ()
 GE2_ATLAS_OPTIONS = ()
 FIRST_BETA_OPTIONS = ()
 GE2_BETA_OPTIONS = ()

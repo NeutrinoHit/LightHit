@@ -11,6 +11,7 @@ from lighthit.cache import CacheGrid, acceptance_coefficients
 from lighthit.directional import (CouplingTable, DirectionalCache,
                                   acceptance_bandwidth, directional_response, flight_phase,
                                   fold_azimuthal_blocks, reference_amplitude, table_key)
+from lighthit.receiver_vertex import ReceiverVertexConfig
 from lighthit.rotation import clebsch_gordan
 from lighthit.green import SolverSettings
 from lighthit.medium import Medium
@@ -643,8 +644,11 @@ def test_the_table_key_ignores_labels_backend_and_om_positions(tmp_path):
     base = directional_kernel(tmp_path)
     wave = float(base.wavelength.wavelength_nm[0])
     key = base.directional_cache_key(wave)
-    # recorded with the code before the rewrite: the file names of existing tables
-    assert key == "21020163218af0995884"
+    assert key == "163edf117e12b048e2aa"
+    # tables built with the exterior solve are still found under their names
+    solved = replace(base.config, receiver_vertex=ReceiverVertexConfig(later_return=True))
+    assert (lh.TransportKernel(base.medium, base.detector, solved).directional_cache_key(wave)
+            == "21020163218af0995884")
     relabelled = replace(spectral_medium(), provenance="another label")
     other_detector = lh.DetectorArray(
         [[30., 0., 5.]], [[0., 0., -1.]], .07,

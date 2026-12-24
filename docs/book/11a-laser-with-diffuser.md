@@ -218,10 +218,10 @@ for hundreds of nanoseconds; after 20 ns the orders $\ge 2$ are the largest.
 
 On the 288 OMs of the synthetic detector one flash takes 59 ms with all
 orders and time bins, against 14 ms for the isotropic flash (MacBook Pro M4 Pro, 14 threads). Order 1 takes most
-of it. The table is built once per wavelength, in about an hour on 4 processes
-(Intel Xeon Gold 5218, December 2026), and takes 171 MB. The charge alone needs no table:
+of it. The table is built once per wavelength, in 95 s on 2 processes
+of the same Mac, and takes 171 MB. The charge alone needs no table:
 {py:meth}`~lighthit.detector.Detector.flash_charge` solves the zero frequency in
-76 s. {doc}`/docs/use/04-laser` gives the commands, and the notebook
+12 s. {doc}`/docs/use/04-laser` gives the commands, and the notebook
 [Laser in a detector](../../notebooks/laser_workshop.ipynb) works through them.
 
 ## Limits

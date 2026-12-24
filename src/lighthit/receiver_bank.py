@@ -437,7 +437,7 @@ def _solve_frequency_block(options: dict) -> str:
         grid=CacheGrid(np.asarray(options['radii']), np.asarray(options['omega'])),
         acceptance_degree=options['acceptance_degree'],
         receiver_surface=SphereSurface(options['radius']),
-        receiver_config=ReceiverVertexConfig(**options['vertex']),
+        receiver_config=ReceiverVertexConfig.from_record(options['vertex']),
         angular_backend=ANGULAR_BACKEND, radial_phase=RADIAL_PHASE,
         reuse_receiver_cache=lower_degree,
     )

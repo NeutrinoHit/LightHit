@@ -238,10 +238,10 @@ def test_a_table_with_source_harmonics_serves_a_directed_flash(tmp_path, optics)
     from lighthit import DirectedFlash, LambertianEmission
     from lighthit.event import laser_kernel
     model, model_path, vertex = optics
-    vertex = replace(vertex, angular_pairs=12, return_angle_nodes=64, return_path_nodes=256)
+    vertex = replace(vertex, angular_pairs=12, return_angle_nodes=64, return_path_nodes=256, later_return=True)
     settings_path = tmp_path / "shower-data.json"
     settings_path.write_text(json.dumps(dict(kernel_settings=dict(
-        scattering_degree=4, receiver_vertex=asdict(vertex),
+        scattering_degree=4, receiver_vertex=vertex.record(),
     ))))
     output = tmp_path / "laser"
     build_laser_table("--model", model_path, "--settings", settings_path, "--output", output,

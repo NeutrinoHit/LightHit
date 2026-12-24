@@ -587,7 +587,7 @@ def apply_folded(folded: dict, sources: list[AxialSource], *, receivers_m: np.nd
     ...                         look_directions=-oms.orientations, alpha=kernel.acceptance()["alpha"],
     ...                         area_m2=np.full(1, 0.15), radial_window_m=(2.0, 20.0))
     >>> spectrum.shape, round(float(spectrum[0, 0].real), 4)
-    ((3, 1), 0.0526)
+    ((3, 1), 0.0525)
     """
     if not len(receivers_m):
         return np.zeros((len(folded["omega"]), 0), complex)

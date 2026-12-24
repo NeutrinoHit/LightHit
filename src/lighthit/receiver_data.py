@@ -66,7 +66,7 @@ def decode_settings(values: dict | None, base: str | Path) -> dict:
                          f"glass data bundle {GLASS_BUNDLE}")
     vertex=settings.get('receiver_vertex')
     if vertex is not None:
-        settings['receiver_vertex']=ReceiverVertexConfig(**vertex)
+        settings['receiver_vertex']=ReceiverVertexConfig.from_record(vertex)
     path=settings.get('first_entry_tables')
     if path is not None:
         settings['first_entry_tables']=(Path(base)/path).resolve()

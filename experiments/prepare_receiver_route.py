@@ -45,7 +45,7 @@ def main(argv=None):
     settings=dict(scattering_degree=s.scattering_degree,source_degree=s.spatial_degree,
         k_max_per_m=s.k_max_per_m,k_panel_per_m=s.k_panel_per_m,k_order=s.k_order,
         radial_range_m=first.radius_range_m,radial_nodes=len(first.grid.radii_m),acceptance_degree=first.acceptance_degree,
-        wavelength_nodes=len(bank['bands']),receiver_vertex=ReceiverVertexConfig(**first.receiver_contract['numerics']),
+        wavelength_nodes=len(bank['bands']),receiver_vertex=ReceiverVertexConfig.from_record(first.receiver_contract['numerics']),
         first_entry_tables=args.first_entry_tables.resolve())
     config=KernelConfig(omega_per_ns=first.grid.omega_per_ns,readout_omega_per_ns=None if args.stationary_only else READOUT_PER_NS,
         cache_directory=args.output/'rte-cache',cache_policy='require',**settings)

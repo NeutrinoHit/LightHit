@@ -9,9 +9,7 @@ truncation degree and is fast. For a point detector the detector enters it as
 the unit vector :math:`e_\lambda`. A glass sphere that stops every photon at
 its first entry enters it as a *vertex*: a source of importance on the
 glass. Only the vertex needs the sphere; the propagation to the distant
-sources stays the free-space resolvent. With the defaults of the glass
-bundle one frequency of the vertex takes tens of seconds
-(``docs/event-and-laser.md``); the propagation is that of the point tables.
+sources stays the free-space resolvent, that of the point tables.
 
 The jump
 --------
@@ -99,8 +97,11 @@ Method
    degree :math:`J_{max}` that the vertex needs at the largest :math:`kR`.
 2. **Inward vertex** (:func:`inward_moments`): the moments
    :math:`\int_{-1}^{0} |\mu|\,\bar P_j^m \bar P_\lambda^m\,d\mu/(\pi R^2)`.
-3. **Outward vertex of order** :math:`\ge 2` (:func:`exterior_return`): the
-   exterior solve on the glass (:func:`lighthit.receiver_adjoint.solve_exterior`
+3. **Outward vertex of order** :math:`\ge 2`: zero. A photon that leaves the
+   glass comes back after two or more scatterings about 60 times more rarely
+   than after one (``scripts/glass_return_mc.py``, the numbers in
+   :class:`ReceiverVertexConfig`). With ``later_return`` it is solved for
+   (:func:`exterior_return`): the exterior solve on the glass (:func:`lighthit.receiver_adjoint.solve_exterior`
    with :math:`r_{hi} = R`) gives :math:`h_{mj}`, the response to the
    acceptance :math:`\alpha_\lambda Y_\lambda^m`, with
    :math:`\alpha_\lambda = 4\pi/(2\lambda+1)` of the addition theorem
@@ -194,6 +195,11 @@ class ReceiverVertexConfig:
 
     Attributes
     ----------
+    later_return : bool
+        Solve step 3 for the light that returns to the glass after two and
+        more scatterings. Off by default, see the notes. Tables whose
+        manifest does not name this field were built with the solve
+        (:meth:`from_record`).
     angular_pairs : int
         :math:`p` of the exterior solve of step 3; must cover the
         scattering degree, :math:`2p - 1 \ge L`.
@@ -214,9 +220,9 @@ class ReceiverVertexConfig:
         ``path_nodes`` of its profiles.
     angular_extrapolation : bool
         Solve step 3 with :math:`p` and :math:`2p` pairs and combine the two
-        vertices as :math:`(4\ell_{2p} - \ell_p)/3`: the error of the
-        exterior solve falls as :math:`1/p^2`, and the combination removes
-        that term. Costs about 3.6 times the solve with :math:`p` pairs.
+        vertices as :math:`(4\ell_{2p} - \ell_p)/3`, the combination for an
+        error :math:`\propto 1/p^2`. Read for the tables that were built so;
+        the notes tell why new ones leave the solve out.
 
     Raises
     ------
@@ -226,32 +232,34 @@ class ReceiverVertexConfig:
 
     Notes
     -----
-    Measured by ``scripts/glass_entry_settings.py vertex``: a directional
-    table of the glass (:math:`R = 0.216` m, synthetic medium, 3-30 m,
-    :math:`\omega = 0` and 0.1 rad/ns, :math:`\lambda \le 1`) against one
-    with 128 pairs and 800 radial nodes. The angular pairs set the error of
-    the orders :math:`\ge 2`: 64 pairs (the default) 3 %, 96 pairs (the
-    glass data bundle) 0.7 %. At 128 pairs 400 radial nodes give
-    :math:`3\times10^{-5}` and 200 nodes :math:`1.4\times10^{-4}`; the
-    grading :math:`\kappa = 2` against 1 changes :math:`10^{-6}`. The first
-    return sets order 1: 32 angle nodes change it by :math:`3\times10^{-11}`
-    and 128 path nodes by :math:`1.4\times10^{-8}`. The two relative bounds
-    of :math:`10^{-10}` and the plane-wave tolerance of :math:`10^{-12}` are
-    truncations set far below these errors. One frequency of the vertex with
-    96 pairs, :math:`\lambda \le 3` and 200 wave numbers takes 36 s
-    (14-core Mac under load, 2026-12-12).
+    The return after two and more scatterings is small, and the solve of
+    step 3 does not reach it. In the synthetic water at 450 nm
+    (:math:`R = 0.2` m, :math:`\omega = 0`) the vertex moment
+    :math:`\ell` of an isotropic acceptance is
 
-    For an OM that looks away from the source the same error is larger. Order
-    :math:`\ge 2` of a flash at 3, 10 and 30 m (:math:`\omega = 0`,
-    :math:`R = 0.2` m, synthetic water) against the extrapolation from 192 and
-    256 pairs: 96 pairs are high by 18, 2.2 and 0.4 %, 192 pairs by 3.7, 0.45
-    and 0.08 %, and the two combined are low by 1.0, 0.12 and 0.02 %
-    (2026-12-22).
+    ==============================================  =====================
+    light                                           ``local[0, 0]``, 1/m2
+    ==============================================  =====================
+    back after one scattering, geometry of step 4   1.1256e-4
+    the same, :math:`2\times10^9` photons            (1.1255 +- 0.003)e-4
+    back after two and more, the same photons       (1.94 +- 0.04)e-6
+    the solve of step 3 with 96 pairs               -1.5e-4
+    with 192 pairs                                  -2.1e-5
+    both combined by ``angular_extrapolation``      +2.4e-5
+    ==============================================  =====================
+
+    The photons are those of ``scripts/glass_return_mc.py``. Zero is
+    therefore a better value than the solve, and it costs nothing, while one
+    frequency of the solve takes a minute and more.
+
+    The first return sets order 1: 32 angle nodes change it by
+    :math:`3\times10^{-11}` and 128 path nodes by :math:`1.4\times10^{-8}`
+    (``scripts/glass_entry_settings.py vertex``).
 
     Example
     -------
-    >>> ReceiverVertexConfig().angular_pairs
-    64
+    >>> ReceiverVertexConfig().angular_pairs, ReceiverVertexConfig().later_return
+    (64, False)
     >>> ReceiverVertexConfig(angular_pairs=1)
     Traceback (most recent call last):
         ...
@@ -266,10 +274,12 @@ class ReceiverVertexConfig:
     return_angle_nodes: int = 64
     return_path_nodes: int = 256
     angular_extrapolation: bool = False
+    later_return: bool = False
 
     def __post_init__(self):
-        if not isinstance(self.angular_extrapolation, bool):
-            raise ValueError('angular_extrapolation must be boolean')
+        for key in ('angular_extrapolation', 'later_return'):
+            if not isinstance(getattr(self, key), bool):
+                raise ValueError(f'{key} must be boolean')
         for key in ('angular_pairs', 'radial_nodes', 'return_angle_nodes', 'return_path_nodes'):
             value = getattr(self, key)
             if isinstance(value, (bool, np.bool_)) or not isinstance(value, (int, np.integer)) or value < 2:
@@ -284,20 +294,38 @@ class ReceiverVertexConfig:
     def record(self) -> dict:
         """The fields for a contract or a manifest.
 
-        ``angular_extrapolation`` is written only when it is on, so tables built
-        before the field existed keep their contract.
+        A field is written only when it differs from what the tables did before
+        it existed (``later_return`` on, ``angular_extrapolation`` off), so the
+        older tables keep their contract.
 
         Example
         -------
-        >>> 'angular_extrapolation' in ReceiverVertexConfig().record()
+        >>> ReceiverVertexConfig().record()['later_return']
         False
-        >>> ReceiverVertexConfig(angular_extrapolation=True).record()['angular_extrapolation']
-        True
+        >>> sorted(set(ReceiverVertexConfig().record())
+        ...        ^ set(ReceiverVertexConfig(later_return=True, angular_extrapolation=True).record()))
+        ['angular_extrapolation', 'later_return']
         """
         fields = asdict(self)
         if not self.angular_extrapolation:
             del fields['angular_extrapolation']
+        if self.later_return:
+            del fields['later_return']
         return fields
+
+    @classmethod
+    def from_record(cls, fields: dict) -> 'ReceiverVertexConfig':
+        """The settings of a contract or a manifest; one without ``later_return`` comes from a table with the solve.
+
+        Example
+        -------
+        >>> ReceiverVertexConfig.from_record({'angular_pairs': 96}).later_return
+        True
+        >>> config = ReceiverVertexConfig(angular_pairs=96)
+        >>> ReceiverVertexConfig.from_record(config.record()) == config
+        True
+        """
+        return cls(**{'later_return': True, **fields})
 
     def angular_rules(self) -> tuple[tuple[int, float], ...]:
         r"""Pairs of the exterior solves of step 3 and the weight of each vertex.
@@ -1218,12 +1246,13 @@ def first_entry_vertex(k: np.ndarray, omega_per_ns: float, medium: Medium, surfa
     local = inward_moments(table, R, velocity_degree=velocity_degree, acceptance_degree=acceptance_degree)
     solver_reports = []
     if medium.scattering_per_m:
-        # 3. outward vertex of order >= 2 from the exterior solve on the glass
-        exterior = exterior_return(medium, glass_radius_m=R, table=table, velocity_degree=velocity_degree,
-                                   omega_per_ns=omega_per_ns, scattering_degree=scattering_degree,
-                                   config=config, minimum_degree=_minimum_return_degree)
-        local[:, :, 2] = exterior.local
-        solver_reports = exterior.reports
+        # 3. outward vertex of order >= 2, zero unless the exterior solve is asked for
+        if config.later_return:
+            exterior = exterior_return(medium, glass_radius_m=R, table=table, velocity_degree=velocity_degree,
+                                       omega_per_ns=omega_per_ns, scattering_degree=scattering_degree,
+                                       config=config, minimum_degree=_minimum_return_degree)
+            local[:, :, 2] = exterior.local
+            solver_reports = exterior.reports
         # 4. outward vertex of order 1, geometric
         local[:, :, 1] = first_return(omega_per_ns, medium, glass_radius_m=R, table=table,
                                       velocity_degree=velocity_degree, config=config)

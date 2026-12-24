@@ -677,7 +677,7 @@ def kernel_on_bank_contract(kernel: "lh.TransportKernel", *, bundle: dict, cache
     detector = replace(kernel.detector.subset(np.array([0])), receiver_surface=SphereSurface(boundary['radius_m']))
     config = replace(
         kernel.config, cache_directory=cache, wavelength_nodes=len(cache_names),
-        receiver_vertex=ReceiverVertexConfig(**boundary['numerics']),
+        receiver_vertex=ReceiverVertexConfig.from_record(boundary['numerics']),
         scattering_degree=settings['scattering_degree'], source_degree=settings['spatial_degree'],
         k_max_per_m=settings['k_max_per_m'], k_panel_per_m=settings['k_panel_per_m'],
         k_order=settings['k_order'], acceptance_degree=bundle['acceptance_degree'],

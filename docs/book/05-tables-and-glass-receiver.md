@@ -212,13 +212,14 @@ sphere. `test_first_return_of_isotropic_scattering_is_the_attenuated_solid_angle
 the attenuated solid angle of the glass seen from each point of an outgoing
 ray.
 
-The order $\ge2$ of the vertex comes from a solve outside the sphere on $p$
-pairs of directions, and its error falls as $1/p^2$. The prepared tables solve
-with $p$ = 96 and $2p$ = 192 and combine the two vertices as
-$V = (4V_{2p} - V_p)/3$, which removes this term
-(`angular_extrapolation`). The gain is largest for an OM that looks away from
-the source: for a flash at 3 m order $\ge2$ is 18 % high with 96 pairs and 1.0 % low
-after the combination, at 10 m the numbers are 2.2 % and 0.12 %.
+A photon that has left the glass comes back after two or more scatterings much more
+rarely than after one. In the synthetic water at 450 nm photons followed one by one
+(`scripts/glass_return_mc.py`) return after one scattering with the moment
+1.126 × 10⁻⁴ 1/m², as the geometry says, and after more with 1.9 × 10⁻⁶ 1/m², 1.7 % of
+it. The tables leave this part out: a solve on the glass with 192 pairs of
+directions errs by ten times as much (`later_return` of
+{py:class}`~lighthit.receiver_vertex.ReceiverVertexConfig`). Tables built with the
+solve keep their contract and are read as before.
 
 The glass radius, the numerics of
 {py:class}`~lighthit.receiver_vertex.ReceiverVertexConfig` and the scattering degree form the boundary
