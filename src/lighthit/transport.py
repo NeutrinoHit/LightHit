@@ -88,6 +88,7 @@ from .directional import (DirectionalCache, acceptance_bandwidth, first_entry_co
                           table_key)
 from .green import SolverSettings, panel_width_per_m
 from .model import DetectorArray, SpectralMedium, WavelengthQuadrature
+from .readout import READOUT_PER_NS, window_edges_ns
 from .receiver_vertex import ReceiverVertexConfig
 from .receiver import SphereSurface
 from .sources import (CherenkovTrack, DirectedFlash, G4Shower, IsotropicFlash,
@@ -138,129 +139,164 @@ _RADIAL_PHASE = "flight"
 # "exact_m_blocks": the detector-side angular model written by
 # DirectionalCache.metadata (see docs/directional-tables.md).
 _DETECTOR_ANGULAR_MODEL = "exact_m_blocks"
+# Two tables closer than this in wavelength are of one wavelength, nm (text of an error only).
+SAME_WAVELENGTH_NM = 1e-6
 # One progress message per this many percentage points of the frequencies.
 _PROGRESS_STEP_PERCENT = 5
 
 
 @dataclass(frozen=True)
 class KernelConfig:
-    r"""Numerical and operational settings shared by all source engines.
+    r"""Settings of a :class:`TransportKernel`: grids, truncations, thresholds and places of the tables.
 
-    See the field table in `docs/transport-kernel.md`. The time grid spans the
-    detector readout and its frequency spacing sets the Fourier image period
-    :math:`2\pi/\Delta\omega`. Angular truncation, the radial spline and the
-    spatial Fourier quadrature set the table resolution (see
-    `docs/directional-tables.md` and `docs/green-function.md`).
+    An existing directional table is found by its settings, so a kernel that
+    reads prepared tables must repeat the settings they were built with
+    (Method, step 2). ``docs/directional-tables.md`` describes the settings of
+    the solve. The truncation degrees, ``k_max_per_m`` and ``k_order`` are chosen
+    values; no convergence study of these defaults is recorded.
+
+    Attributes
+    ----------
+    omega_per_ns : (F,) array
+        Frequencies of the tables, rad/ns, from zero. The default spacing
+        :math:`\Delta\omega` = 0.00375 rad/ns gives the time response the period
+        :math:`2\pi/\Delta\omega` = 1676 ns, longer than the 800 ns window of the bins;
+        its end 1.2 rad/ns is 1.9 times :math:`\pi/\Delta t` of bins of 5 ns.
+    relative_time_edges_ns : (B + 1,) array
+        Edges of the time bins, ns from the clock origin of an OM.
+    wavelength_nodes : int
+        Gauss-Legendre nodes over the wavelength. A narrow transparency window
+        of the water can fall between the nodes of a coarse rule, and the
+        scattered light far from the source then comes out too low; 32 nodes
+        resolve it.
+    wavelength_range_nm : (low, high), optional
+        Interval of these nodes, nm; the range of the medium when omitted.
+    scattering_degree : int
+        :math:`L`, Legendre degree of the phase function and of the radiance.
+    source_degree : int
+        :math:`L_s`, Legendre degree of the source direction.
+    azimuthal_degree : int
+        Highest azimuthal order around a source direction.
+    cell_m : float
+        Longest piece of a track, m (:meth:`TransportKernel.source_elements`).
+    k_max_per_m : float
+        End of the quadrature over the spatial wavenumber, 1/m.
+    k_panel_per_m : float, optional
+        Width of a panel of this quadrature, 1/m; when omitted,
+        :func:`lighthit.green.panel_width_per_m` of the largest radius.
+    k_order : int
+        Gauss-Legendre nodes per panel.
+    radial_range_m : (low, high)
+        First and last radius of the tables, m.
+    radial_nodes : int
+        Number of radii, in geometric progression.
+    angular_backend : {"auto", "numpy", "numba"}
+        See :attr:`TransportKernel.resolved_angular_backend`.
+    acceptance_degree : int, optional
+        :math:`L_A`; the band limit of the acceptance when omitted
+        (:func:`lighthit.directional.acceptance_bandwidth`).
+    acceptance_tolerance : float
+        Legendre coefficients of the acceptance below this part of the largest
+        one count as zero.
+    receiver_block : int
+        OMs handled together by the receiver routines.
+    threshold_pe : float
+        An OM is active when its expected charge reaches this value, pe.
+    detail_threshold_pe : float, optional
+        The event routes compute an OM in detail from this estimated charge
+        on, pe; ``threshold_pe`` when omitted. ``active`` does not depend on it
+        (:class:`detail_threshold`).
+    cache_directory : str or Path, optional
+        Directory of the directional tables (``directional-<key>.npz``) and of
+        their manifest; when omitted the tables stay in memory.
+    cache_policy : {"build", "require"}
+        Solve a missing table, or raise ``FileNotFoundError``.
+    readout_omega_per_ns : (G,) array, optional
+        Frequencies at which the response is transformed to time, rad/ns, from
+        zero to the end of ``omega_per_ns``; ``omega_per_ns`` when omitted.
+    receiver_vertex : lighthit.receiver_vertex.ReceiverVertexConfig, optional
+        Settings of the entry into the glass; the defaults of that class when omitted.
+    first_entry_tables : str or Path, optional
+        Directory of the prepared tables of order 1 (:meth:`TransportKernel.transport_prompt`).
+
+    Example
+    -------
+    >>> config = KernelConfig(threshold_pe=0.25)
+    >>> len(config.omega_per_ns), len(config.relative_time_edges_ns) - 1
+    (321, 160)
+    >>> KernelConfig(cache_policy="read")
+    Traceback (most recent call last):
+    ...
+    ValueError: cache_policy must be 'build' or 'require', got 'read'
     """
-    # Frequency grid of the tables, rad/ns: 321 nodes from 0 to 1.2, spacing
-    # d_omega = 1.2/320 = 0.00375 rad/ns. The spacing sets the period of the
-    # Fourier images of the time response, 2 pi/d_omega = 1676 ns, longer than
-    # the 800 ns readout window below, so the images stay outside it.
-    # omega_max = 1.2 rad/ns resolves the 5 ns bins of the readout: bins of
-    # width dt = 5 ns need omega up to the Nyquist value pi/dt = 0.63 rad/ns,
-    # and 1.2 rad/ns is about twice that (the factor of the margin is a choice).
-    omega_per_ns: np.ndarray = field(default_factory=lambda: np.linspace(0.0, 1.2, 321))
-    # Readout bins, ns relative to the time origin of each OM: edges from
-    # -60 to 740 in steps of 5 (160 bins, an 800 ns window).
-    relative_time_edges_ns: np.ndarray = field(
-        default_factory=lambda: np.arange(-60.0, 740.0 + 5.0, 5.0))
-    # Scattered light integrates exp(-mu_a(lambda) r) over the detected
-    # spectrum. A narrow transparency window in a piecewise-interpolated
-    # absorption curve can fall between the nodes of a coarse rule. The
-    # integral then underestimates scattered light, especially at long
-    # distances. The 32-node rule resolves the window.
+    omega_per_ns: np.ndarray = field(default_factory=READOUT_PER_NS.copy)
+    relative_time_edges_ns: np.ndarray = field(default_factory=window_edges_ns)
     wavelength_nodes: int = 32
-    # Interval (low, high), nm, of the Gauss–Legendre wavelength nodes.
-    # None: the wavelength range of the medium.
     wavelength_range_nm: tuple[float, float] | None = None
-    # Settings of the RTE solve; see docs/directional-tables.md. These
-    # defaults are chosen values: no convergence
-    # script that produced them is recorded (open numbers).
-    # L: Legendre degree of the phase function and of the radiance.
     scattering_degree: int = 96
-    # L_s: Legendre degree of the source direction.
     source_degree: int = 32
-    # Highest azimuthal order m kept around a source direction.
     azimuthal_degree: int = 4
-    # Spatial cell of track discretisation, m (see ``source_elements``).
     cell_m: float = 0.12
-    # Cutoff of the spatial wavenumber quadrature, 1/m.
     k_max_per_m: float = 8.0
-    # Width of one Gauss–Legendre panel of the wavenumber quadrature, 1/m;
-    # ``k_order`` nodes per panel. None: ``green.panel_width_per_m`` of the
-    # largest radius of the tables.
     k_panel_per_m: float | None = None
     k_order: int = 10
-    # Geometric radius grid of the tables: ``radial_nodes`` radii from the
-    # first to the second value, m.
     radial_range_m: tuple[float, float] = (3.0, 300.0)
     radial_nodes: int = 220
-    # "auto", "numpy" or "numba": see ``resolved_angular_backend``.
     angular_backend: str = "auto"
-    # Legendre degree L_A of the acceptance. None: the band limit of the
-    # acceptance, found by ``acceptance_bandwidth``.
     acceptance_degree: int | None = None
-    # Relative size below which Legendre coefficients of the acceptance count
-    # as zero.
     acceptance_tolerance: float = 1e-10
-    # Number of OMs handled together by the receiver routines.
     receiver_block: int = 8
-    # An OM is active when its expected charge reaches this value, pe.
     threshold_pe: float = 0.01
-    # OMs whose estimated charge reaches ``detail_threshold_pe`` are computed in
-    # detail by the event routes (ShowerTransport, MuonTransport,
-    # EventTransport); ``active`` still means at least ``threshold_pe``. None:
-    # the same as ``threshold_pe``. See ``detail_threshold``.
     detail_threshold_pe: float | None = None
-    # Directory of the directional tables (``directional-<key>.npz``) and of
-    # the cache manifest. None: tables are kept in memory only.
     cache_directory: str | Path | None = None
-    # "build": solve the tables that are missing. "require": raise
-    # FileNotFoundError instead of solving.
     cache_policy: str = "build"
-    # Frequency grid, rad/ns, on which the binned readout is transformed back
-    # to time. It starts at 0 and ends at omega_per_ns[-1] (it may be coarser
-    # or finer than the table grid). None: the readout uses omega_per_ns.
     readout_omega_per_ns: np.ndarray | None = None
-    # Settings of the receiver vertex of the glass boundary. None: the
-    # defaults of ``ReceiverVertexConfig``.
     receiver_vertex: ReceiverVertexConfig | None = None
-    # Directory of the prepared first-entry tables read for the order 1
-    # prompt signal (``transport_prompt``). None: no such tables.
     first_entry_tables: str | Path | None = None
 
     def __post_init__(self) -> None:
-        omega = np.asarray(self.omega_per_ns, float)
-        edges = np.asarray(self.relative_time_edges_ns, float)
-        if (omega.ndim != 1 or not len(omega) or omega[0] != 0
-                or not np.isfinite(omega).all() or np.any(np.diff(omega) <= 0)):
-            raise ValueError("omega_per_ns must increase from zero")
-        readout_omega = (None if self.readout_omega_per_ns is None else
-                         np.asarray(self.readout_omega_per_ns, float))
-        if readout_omega is not None and (
-                readout_omega.ndim != 1 or len(readout_omega) < 2
-                or readout_omega[0] != 0
-                or not np.isclose(readout_omega[-1], omega[-1], rtol=0, atol=_FREQUENCY_ATOL_PER_NS)
-                or not np.isfinite(readout_omega).all()
-                or np.any(np.diff(readout_omega) <= 0)):
-            raise ValueError("readout_omega_per_ns must increase from zero to the cache cutoff")
-        if (edges.ndim != 1 or len(edges) < 2 or not np.isfinite(edges).all()
-                or np.any(np.diff(edges) <= 0)):
-            raise ValueError("relative_time_edges_ns must strictly increase")
-        if not 0 <= self.threshold_pe or not np.isfinite(self.threshold_pe):
-            raise ValueError("threshold_pe must be finite and nonnegative")
-        if self.detail_threshold_pe is not None and not (
-                np.isfinite(self.detail_threshold_pe) and 0 <= self.detail_threshold_pe):
-            raise ValueError("detail_threshold_pe must be finite and nonnegative")
-        if self.angular_backend not in ("auto", "numpy", "numba"):
-            raise ValueError("angular_backend must be 'auto', 'numpy' or 'numba'")
-        if self.cache_policy not in ("build", "require"):
-            raise ValueError("cache_policy must be 'build' or 'require'")
+        self._check_frequencies()
+        edges_ns = np.asarray(self.relative_time_edges_ns, float)
+        if not _increases(edges_ns) or len(edges_ns) < 2:
+            raise ValueError("relative_time_edges_ns must strictly increase: at least two finite edges, ns")
+        object.__setattr__(self, "relative_time_edges_ns", edges_ns)
+        for name in ("threshold_pe", "detail_threshold_pe"):
+            value = getattr(self, name)
+            if value is not None and not (np.isfinite(value) and value >= 0):
+                raise ValueError(f"{name} must be finite and nonnegative, got {value}")
+        for name, known in (("angular_backend", ("auto", "numpy", "numba")), ("cache_policy", ("build", "require"))):
+            value = getattr(self, name)
+            if value not in known:
+                options = " or ".join([", ".join(map(repr, known[:-1])), repr(known[-1])])
+                raise ValueError(f"{name} must be {options}, got {value!r}")
         if self.receiver_vertex is not None and not isinstance(self.receiver_vertex, ReceiverVertexConfig):
             raise ValueError("receiver_vertex must be ReceiverVertexConfig or None")
+
+    def _check_frequencies(self) -> None:
+        """Both frequency grids as arrays that increase from zero to one end."""
+        omega = np.asarray(self.omega_per_ns, float)
+        if not _increases(omega) or omega[0] != 0:
+            raise ValueError("omega_per_ns must increase from zero")
         object.__setattr__(self, "omega_per_ns", omega)
-        object.__setattr__(self, "readout_omega_per_ns", readout_omega)
-        object.__setattr__(self, "relative_time_edges_ns", edges)
+        if self.readout_omega_per_ns is None:
+            return
+        readout = np.asarray(self.readout_omega_per_ns, float)
+        if (not _increases(readout) or len(readout) < 2 or readout[0] != 0
+                or abs(readout[-1] - omega[-1]) > _FREQUENCY_ATOL_PER_NS):
+            raise ValueError(f"readout_omega_per_ns must increase from zero to the end of omega_per_ns, "
+                             f"{omega[-1]:g} rad/ns")
+        object.__setattr__(self, "readout_omega_per_ns", readout)
+
+
+def _increases(values: np.ndarray) -> bool:
+    """Whether ``values`` is a nonempty vector of finite, strictly increasing numbers.
+
+    Example
+    -------
+    >>> _increases(np.array([0.0, 1.0])), _increases(np.array([0.0, 0.0])), _increases(np.array([]))
+    (True, False, False)
+    """
+    return bool(values.ndim == 1 and len(values) and np.isfinite(values).all() and np.all(np.diff(values) > 0))
 
 
 @dataclass(frozen=True)
@@ -846,10 +882,25 @@ class HybridTransportResponse(OrderSums):
 
 
 class TransportKernel:
-    """One medium and detector, many sources and selectable engines.
+    """One water, one detector and their tables, for many sources.
 
-    The tables belong to this kernel. Build or load the wavelength-dependent
-    tables once, then reuse them for each source. See `docs/transport-kernel.md`.
+    A table is built or read at its first use and then serves every source.
+
+    Parameters
+    ----------
+    medium : SpectralMedium
+        The water.
+    detector : DetectorArray
+        The OMs.
+    config : KernelConfig, optional
+        Grids, thresholds and the place of the tables.
+
+    Example
+    -------
+    >>> from lighthit.direct_ring import example_kernel
+    >>> kernel = example_kernel([[3.0, 0.0, 0.0]])
+    >>> len(kernel.detector), len(kernel.wavelength.wavelength_nm)
+    (1, 32)
     """
 
     def __init__(self, medium: SpectralMedium, detector: DetectorArray,
@@ -1417,6 +1468,19 @@ class TransportKernel:
             raise ValueError("directional cache has another receiver boundary")
         return cache
 
+    def _missing_table_message(self, wavelength_nm: float, path: Path) -> str:
+        """What is missing in the directory of the tables, what is there and what to do."""
+        there = sorted({float(table.metadata["medium"]["wavelength_nm"])
+                        for table in self._stored_tables(_DIRECTIONAL_KIND) if "medium" in table.metadata})
+        if not there:
+            found = "the directory has no tables"
+        elif any(abs(stored_nm - wavelength_nm) < SAME_WAVELENGTH_NM for stored_nm in there):
+            found = "the directory has a table of this wavelength for another water, OM or settings"
+        else:
+            found = "the directory has tables at " + ", ".join(f"{stored_nm:g}" for stored_nm in there) + " nm"
+        return (f"directional table {path} is missing: {found}, needed is one at {wavelength_nm:g} nm; "
+                "run kernel.build(...) before transport or use cache_policy='build'")
+
     def _build_directional_table(self, *, wavelength_nm: float, path: Path | None,
                                  allow_build: bool | None,
                                  progress: Callable[[CacheProgress], None] | None,
@@ -1428,9 +1492,7 @@ class TransportKernel:
                 raise FileNotFoundError(
                     "no cache_directory is configured and cache_policy forbids solving the RTE; "
                     "run kernel.build(...) before transport or use cache_policy='build'")
-            raise FileNotFoundError(
-                f"directional table {path} is missing; "
-                "run kernel.build(...) before transport or use cache_policy='build'")
+            raise FileNotFoundError(self._missing_table_message(wavelength_nm, path))
         if path is not None:
             path.parent.mkdir(parents=True, exist_ok=True)
 

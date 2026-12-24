@@ -57,6 +57,18 @@ def test_missing_table_with_cache_directory_names_the_file(tmp_path):
         kernel.directional_cache_for(450.0, allow_build=False)
 
 
+@pytest.mark.parametrize("stored_nm, found", [(500.0, "has tables at 500 nm"), (450.0, "for another water, OM")])
+def test_missing_table_says_what_the_directory_has(tmp_path, monkeypatch, stored_nm, found):
+    from dataclasses import replace
+    from types import SimpleNamespace
+    kernel = example_kernel([[3.0, 0.0, 0.0]])
+    kernel.config = replace(kernel.config, cache_directory=tmp_path)
+    stored = SimpleNamespace(metadata={"medium": {"wavelength_nm": stored_nm}})
+    monkeypatch.setattr(kernel, "_stored_tables", lambda kind: [stored])
+    with pytest.raises(FileNotFoundError, match=f"{found}.*needed is one at 450 nm"):
+        kernel.directional_cache_for(450.0, allow_build=False)
+
+
 def test_retained_degree_follows_the_probe_without_a_request():
     from dataclasses import replace
     from lighthit.transport import RetainedDegree

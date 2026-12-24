@@ -99,6 +99,51 @@ OMEGA_MAX_PER_NS = 1.2
 #: Nodes of the uniform readout grid of the routes.
 READOUT_NODES = 321
 
+#: Window of the time bins, ns from the time origin of an OM. The part before
+#: the origin shows the light that a wrong clock would put there.
+READOUT_WINDOW_NS = (-60.0, 740.0)
+#: Default width of a time bin, ns.
+READOUT_BIN_NS = 5.0
+#: Rounding allowed when the window is divided into whole bins, in bins.
+WHOLE_BINS_ATOL = 1e-6
+
+
+def window_edges_ns(bin_ns: float = READOUT_BIN_NS, window_ns: tuple[float, float] = READOUT_WINDOW_NS) -> np.ndarray:
+    r"""Edges of equal time bins from the start of the window to its end or just beyond it.
+
+    .. math::
+        t_j = t_{start} + j\,\Delta t, \qquad j = 0, \dots, \lceil (t_{end} - t_{start})/\Delta t \rceil
+
+    Parameters
+    ----------
+    bin_ns : float
+        Width :math:`\Delta t` of a bin, ns.
+    window_ns : (float, float)
+        Start and end of the window, ns.
+
+    Returns
+    -------
+    (B + 1,) array
+        ns.
+
+    Example
+    -------
+    >>> edges_ns = window_edges_ns()
+    >>> len(edges_ns) - 1, edges_ns[[0, 1, -1]].tolist()
+    (160, [-60.0, -55.0, 740.0])
+
+    A width that does not divide the window covers all of it:
+
+    >>> window_edges_ns(3.0, window_ns=(0.0, 10.0)).tolist()
+    [0.0, 3.0, 6.0, 9.0, 12.0]
+    """
+    start_ns, end_ns = window_ns
+    if not (np.isfinite(bin_ns) and 0 < bin_ns <= end_ns - start_ns):
+        raise ValueError(f"bin_ns is the width of a time bin: it must be positive and at most "
+                         f"{end_ns - start_ns:g} ns, the length of the readout window; got {bin_ns}")
+    bins = int(np.ceil((end_ns - start_ns) / bin_ns - WHOLE_BINS_ATOL))
+    return start_ns + bin_ns * np.arange(bins + 1)
+
 
 def frequency_weights(omega_per_ns: ArrayLike) -> np.ndarray:
     r"""Trapezoid weights :math:`w_i` of :math:`\int_0^{\omega_{max}} d\omega` on a grid from 0 (step 4).

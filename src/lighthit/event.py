@@ -97,6 +97,7 @@ import numpy as np
 from numpy.typing import ArrayLike
 
 from .constants import C_VACUUM_M_PER_NS
+from .readout import READOUT_BIN_NS, READOUT_WINDOW_NS, window_edges_ns
 from .transport import HybridTransportResponse
 
 if TYPE_CHECKING:
@@ -807,11 +808,9 @@ def _sum_responses(parts: list[_Part], readout: _EventReadout) -> _EventSignal:
 LASER_DATA = "laser-data.json"
 LASER_DATA_SCHEMA = "lighthit/laser-data/1"
 
-#: Readout window of a calibration flash, ns relative to the flash: from 60 ns
-#: before it to 740 ns after it. The window is described in the flash readout
-#: of ``docs/event-and-laser.md``; the measurement that fixed its end is not
-#: recorded there.
-LASER_WINDOW_NS = (-60.0, 740.0)
+#: Readout window of a calibration flash, ns from the arrival of its direct
+#: light at the OM (``docs/event-and-laser.md``): that of the events.
+LASER_WINDOW_NS = READOUT_WINDOW_NS
 
 #: Harmonics of the emission law kept for a flash with an axis. A Gaussian
 #: beam of sigma 15 degrees has converged at 32; 64 with the filter of
@@ -902,7 +901,7 @@ def flash_receiver_settings(manifest: str | Path, *, source_degree: int = 0) -> 
 
 
 def laser_config(detector: DetectorArray, *, cache_directory: str | Path | None,
-                 bin_ns: float = 5.0, cache_policy: str = "require",
+                 bin_ns: float = READOUT_BIN_NS, cache_policy: str = "require",
                  omega_per_ns: ArrayLike | None = None, max_radius_m: float | None = None,
                  kernel_settings: dict | None = None,
                  radial_range_m: tuple[float, float] | None = None) -> KernelConfig:
@@ -990,7 +989,7 @@ def laser_config(detector: DetectorArray, *, cache_directory: str | Path | None,
         radial_range = (radial_range[0], maximum)
     config = KernelConfig(
         **({} if omega_per_ns is None else {"omega_per_ns": omega_per_ns}),
-        relative_time_edges_ns=np.arange(LASER_WINDOW_NS[0], LASER_WINDOW_NS[1] + bin_ns, bin_ns),
+        relative_time_edges_ns=window_edges_ns(bin_ns, LASER_WINDOW_NS),
         radial_range_m=radial_range,
         k_panel_per_m=panel_width_per_m(radial_range[1]),
         cache_directory=cache_directory, cache_policy=cache_policy)

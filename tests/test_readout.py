@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 from scipy.special import ndtr
 from lighthit import readout
-from lighthit.readout import inverse_bins, readout_bins
+from lighthit.readout import READOUT_WINDOW_NS, inverse_bins, readout_bins, window_edges_ns
 
 
 def test_frequency_inversion_gaussian_delta():
@@ -162,3 +162,25 @@ def test_late_light_stays_in_its_bins(delay_ns, moved_by_the_grid, moved_by_equa
     moved = [np.abs(readout.readout_bins(grid, pulse(grid), edges, readout_omega_per_ns=omega) - full).sum() / 2.
              for grid in (readout.table_frequencies(), readout.UNIFORM_FREQUENCIES_PER_NS)]
     assert moved[0] < moved_by_the_grid and moved[1] > moved_by_equal_steps
+
+
+@pytest.mark.parametrize("bin_ns", [0.1, 0.3, 1.0, 1.1, 2.0, 2.5, 3.0, 5.0, 7.0, 40.0, 800.0])
+def test_the_bins_are_equal_and_cover_the_window_once(bin_ns):
+    """No bin is lost or added by rounding, whether the width divides the window or not."""
+    from lighthit.direct_ring import uniform_bins
+    start_ns, end_ns = READOUT_WINDOW_NS
+    edges_ns = window_edges_ns(bin_ns)
+    assert edges_ns[0] == start_ns and edges_ns[-2] < end_ns - 1e-6 and edges_ns[-1] > end_ns - 1e-6
+    np.testing.assert_allclose(np.diff(edges_ns), bin_ns, rtol=1e-9)
+    assert len(edges_ns) == 2 or uniform_bins(edges_ns)
+
+
+def test_the_default_bins_are_those_of_before():
+    from lighthit import KernelConfig
+    np.testing.assert_array_equal(KernelConfig().relative_time_edges_ns, np.arange(-60.0, 745.0, 5.0))
+
+
+@pytest.mark.parametrize("bin_ns", [0.0, -5.0, np.nan, np.inf, 801.0])
+def test_a_wrong_width_of_a_bin_is_named(bin_ns):
+    with pytest.raises(ValueError, match="bin_ns is the width of a time bin"):
+        window_edges_ns(bin_ns)
