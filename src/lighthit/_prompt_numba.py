@@ -116,6 +116,10 @@ GOLDEN_FRACTION = 0.6180339887498949
 #: ``xx yy zz xy xz yz`` (15-20), all weighted by :math:`w_0`.
 N_PENCIL_MOMENTS = 21
 
+#: First columns of the second moments of the direction and of the position.
+DIRECTION_MOMENTS = 9
+POSITION_MOMENTS = 15
+
 #: An unused slot of the hash table of bins.
 EMPTY_SLOT = -1
 
@@ -408,6 +412,41 @@ def subsegment_cells(start: np.ndarray, direction: np.ndarray, length: np.ndarra
 # 2-3. Ring nodes into bins
 # ---------------------------------------------------------------------------
 
+@njit(cache=True, nogil=True, inline="always")
+def _add_second_moments(moments, first, weight, x, y, z, variance, ax, ay, az):
+    r"""Add :math:`w(\mathbf v\mathbf v^T + \sigma^2\hat a\hat a^T)` as ``xx yy zz xy xz yz`` (step 3).
+
+    A segment of the length :math:`L` along :math:`\hat a` has the variance :math:`\sigma^2 = L^2/12`.
+
+    Example
+    -------
+    >>> moments = np.zeros(6)
+    >>> _add_second_moments(moments, 0, weight=2.0, x=1.0, y=3.0, z=0.0, variance=0.5, ax=0.0, ay=0.0, az=1.0)
+    >>> moments.tolist()
+    [2.0, 18.0, 1.0, 6.0, 0.0, 0.0]
+    """
+    moments[first] += weight * (x * x + variance * ax * ax)
+    moments[first + 1] += weight * (y * y + variance * ay * ay)
+    moments[first + 2] += weight * (z * z + variance * az * az)
+    moments[first + 3] += weight * (x * y + variance * ax * ay)
+    moments[first + 4] += weight * (x * z + variance * ax * az)
+    moments[first + 5] += weight * (y * z + variance * ay * az)
+
+
+@njit(cache=True, nogil=True)
+def _occupied_bins(keys, values, used):
+    """The ``used`` occupied slots of the table of bins, in its order."""
+    moments = np.empty((used, N_PENCIL_MOMENTS))
+    bin_keys = np.empty(used, dtype=np.int64)
+    row = 0
+    for slot in range(keys.shape[0]):
+        if keys[slot] != EMPTY_SLOT:
+            moments[row] = values[slot]
+            bin_keys[row] = keys[slot]
+            row += 1
+    return BinMoments(bin_keys, moments)
+
+
 # prompt_pencils.compress (steps 1-4, this kernel among them) takes 4.8-5.0 ms for the 478 pieces of
 # notebooks/order1.ipynb (one thread, 2026-12-12, loaded machine):
 # NUMBA_NUM_THREADS=1 python scripts/time_order1.py
@@ -518,35 +557,13 @@ def compress_subsegments(start: np.ndarray, direction: np.ndarray, length: np.nd
             moments[6] += w0 * sx
             moments[7] += w0 * sy
             moments[8] += w0 * sz
-            # direction second moments with the variance of the node's arc
-            # along the ring tangent
-            tx = -sin_phi * e1x + cos_phi * e2x
-            ty = -sin_phi * e1y + cos_phi * e2y
-            tz = -sin_phi * e1z + cos_phi * e2z
-            moments[9] += w0 * (sx * sx + arc_variance * tx * tx)
-            moments[10] += w0 * (sy * sy + arc_variance * ty * ty)
-            moments[11] += w0 * (sz * sz + arc_variance * tz * tz)
-            moments[12] += w0 * (sx * sy + arc_variance * tx * ty)
-            moments[13] += w0 * (sx * sz + arc_variance * tx * tz)
-            moments[14] += w0 * (sy * sz + arc_variance * ty * tz)
-            # position second moments with the variance of the piece along u
-            moments[15] += w0 * (px * px + piece_variance * ux * ux)
-            moments[16] += w0 * (py * py + piece_variance * uy * uy)
-            moments[17] += w0 * (pz * pz + piece_variance * uz * uz)
-            moments[18] += w0 * (px * py + piece_variance * ux * uy)
-            moments[19] += w0 * (px * pz + piece_variance * ux * uz)
-            moments[20] += w0 * (py * pz + piece_variance * uy * uz)
-
-    # the occupied slots, in the order of the table
-    out = np.empty((used, N_PENCIL_MOMENTS))
-    out_keys = np.empty(used, dtype=np.int64)
-    row = 0
-    for slot in range(keys.shape[0]):
-        if keys[slot] != EMPTY_SLOT:
-            out[row] = values[slot]
-            out_keys[row] = keys[slot]
-            row += 1
-    return BinMoments(out_keys, out)
+            # the node stands for an arc along the tangent of the ring, the piece for a segment along u
+            _add_second_moments(moments, DIRECTION_MOMENTS, weight=w0, x=sx, y=sy, z=sz, variance=arc_variance,
+                                ax=-sin_phi * e1x + cos_phi * e2x, ay=-sin_phi * e1y + cos_phi * e2y,
+                                az=-sin_phi * e1z + cos_phi * e2z)
+            _add_second_moments(moments, POSITION_MOMENTS, weight=w0, x=px, y=py, z=pz, variance=piece_variance,
+                                ax=ux, ay=uy, az=uz)
+    return _occupied_bins(keys, values, used)
 
 
 # ---------------------------------------------------------------------------
