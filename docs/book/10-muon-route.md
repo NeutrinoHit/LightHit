@@ -59,7 +59,7 @@ velocity is $\beta_{\rm eff} = \sqrt{-C_0/C_2}$. The tolerances fix the
 geometry and do not bound the signal, which depends on the distance of the OM.
 The notebook measures it: the 4289 steps of a 200 GeV muon over 110 m become 3
 pieces with a largest position error of 5.71 mm, and order 1 of the pieces
-differs from that of the steps by at most $3.85\times10^{-3}$ at 16 OMs between
+differs from that of the steps by at most $3.87\times10^{-3}$ at 16 OMs between
 5 m and 40 m.
 
 ```{figure} ../figures/muon_primary/01-polyline-over-track.png
@@ -142,7 +142,7 @@ light is at most the sum of the bounds
 ## Secondaries as packets
 
 Most steps of a muon event are secondaries: in the 200 GeV, 110 m muon of the
-notebook, 18665 of 22954 steps belong to 3872 families. Secondary light is
+notebook, 18625 of 22914 steps belong to 3872 families. Secondary light is
 computed per group of steps, a *packet*, compact in space and time.
 {py:func}`~lighthit.muon.muon_packets.partition_muon`
 forms the packets from the ancestry; every step falls in exactly one:
@@ -161,7 +161,7 @@ packets.
 ```{figure} ../figures/muon_secondaries/01-packets-along-track.png
 :width: 80%
 
-The 22954 steps of the muon against $z$ along the track and distance $\rho$
+The 22914 steps of the muon against $z$ along the track and distance $\rho$
 from it. Red: the 19 shower packets. Blue: the soft electrons, 22 packets. Black: the
 primary.
 ```

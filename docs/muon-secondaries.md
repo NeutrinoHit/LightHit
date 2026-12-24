@@ -1,8 +1,8 @@
 # The secondaries of a muon
 
 Most charged steps of a Geant4 muon are not its own. The 200 GeV muon of the
-notebook below leaves 22 954 steps over 110 m of water: 4289 of the muon,
-18 665 of 3872 families of secondaries (delta electrons, the showers of its
+notebook below leaves 22 914 steps over 110 m of water: 4289 of the muon,
+18 625 of 3872 families of secondaries (delta electrons, the showers of its
 bremsstrahlung photons and pairs, hadronic and decay products). The muon
 route (`muon-route.md`, fine evaluation) groups them into packets and
 computes order 1 and orders >= 2 packet by packet. Four modules do it:

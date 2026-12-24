@@ -142,7 +142,7 @@ computes order $\ge 2$ in full only where the result matters, in four steps.
 ```{figure} ../figures/shower_ge2/03-predictor-cubes.png
 :width: 80%
 
-The basis of one node band, 102 points, collapses to 10 predictor points
+The basis of one node band, 185 points, collapses to 18 predictor points
 (`notebooks/shower_ge2.ipynb`, electron of 10 GeV). The red markers grow with
 the light of the cube.
 ```
