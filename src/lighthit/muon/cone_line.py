@@ -44,8 +44,7 @@ symbol                         name in the code                               un
 :math:`A,\ a(c)`               ``area_m2``, ``acceptance``: area and          m\ :sup:`2`, 1
                                angular acceptance of the OM
 :math:`R`                      radius of the glass                            m
-:math:`g`                      asymmetry of the Henyey-Greenstein phase       1
-                               function :math:`p`
+:math:`p(\cos\chi)`            phase function                                 1/sr
 =============================  =============================================  =========
 
 Method

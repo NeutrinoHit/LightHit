@@ -1,10 +1,50 @@
-r"""The light of one wavelength at one OM (steps 3-6 of :mod:`lighthit.direct_ring`).
+r"""Compiled functions of the direct ring for one wavelength at one OM (steps 3-6 of :mod:`lighthit.direct_ring`).
 
-Small Numba functions inlined into the loops of :mod:`lighthit._direct_ring_numba`
-and :mod:`lighthit._spread_cone_numba`: the wavelength grid, the solid angle and
-the prefactor of a pair, the light of one wavelength of a sharp cone and the
-time bins it arrives in. The derivations are in the docstring of
-:mod:`lighthit.direct_ring`.
+Why
+---
+Order 0 of an event is a sum over steps, optical modules (OMs) and
+wavelengths. The three loops, :mod:`lighthit._direct_ring_numba` for sharp
+steps, :mod:`lighthit._spread_cone_numba` for steps with a spread direction
+and :func:`lighthit.direct_ring.ring_spectrum`, need the same light of one
+wavelength and the same time bins. The functions are inlined into the loops.
+The derivations are in :mod:`lighthit.direct_ring`.
+
+Notation
+--------
+==============================  ================================  ==========
+symbol                          name in the code                  unit
+==============================  ================================  ==========
+:math:`r`                       ``r_m``, from the piece of the    m
+                                step to the centre of the OM
+:math:`\alpha`                  ``alpha_rad``, between the step   rad
+                                and the line to the centre
+:math:`R,\ \rho`                ``radius_m``, ``rho_rad``:        m, rad
+                                radius of the glass and its
+                                angular radius
+:math:`\theta(\lambda)`         ``cos_theta``, Cherenkov angle    1
+:math:`\lambda_0`,              ``lambda0_nm``, ``step_nm``: the  nm
+:math:`\Delta\lambda`           wavelength grid of the tables
+:math:`i,\ u`                   ``cell``, ``fraction`` of a       1
+                                wavelength on that grid
+:math:`w_0,\ w_2`               ``w0``, ``w2``: light of the      nm
+                                piece (:func:`light_per_nm`)
+:math:`P`                       ``prefactor`` of a piece and an   1/sr
+                                OM
+:math:`v_g`                     ``group_speed``                   m/ns
+==============================  ================================  ==========
+
+Method
+------
+Numbered as in :mod:`lighthit.direct_ring`:
+
+3. **Central ray and cap**: :func:`central_ray`, :func:`cap_solid_angle`,
+   :func:`acceptance_at` and their product :func:`pair_prefactor`.
+4. **Crossing interval**: :func:`crossing_interval`, with the inverse of the
+   phase index :func:`wavelength_of_phase_index`.
+5. **Spectral integral**: the integrand :func:`sharp_ring_light` from the
+   tables at :func:`grid_position`, at the nodes :func:`end_piece_node` and
+   :func:`inner_piece_node`.
+6. **Arrival time**: :func:`add_to_bins`.
 """
 from __future__ import annotations
 

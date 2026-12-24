@@ -1,17 +1,42 @@
-r"""Numba loops of the light that a directed point flash sends into an OM after one scattering.
+r"""Compiled loops of the light that a directed point flash sends into an OM after one scattering.
 
 Why
 ---
 Order 1 of a point source is an integral over three angles at every optical
 module (OM), with a forward peak of the phase function, the edges of the
-emission law and the shadow of the glass. The method and its formulas are in
-:mod:`lighthit.directed_flash`, steps 4-6; the triangle and the glass are
-those of :mod:`lighthit.muon.line_light`.
+emission law and the shadow of the glass.
 
-:func:`flash_order1` takes the OMs (:class:`FlashReceivers`), the emission law
-(:class:`lighthit.emission.EmissionNodes`), the water (:class:`FlashWater`),
-the phase function, the clock (:class:`lighthit._ring_light_numba.Clock`) and
-the quadrature (:class:`FlashNodes`).
+Notation
+--------
+The symbols are those of :mod:`lighthit.directed_flash`. In the code:
+
+============================  =================================  ==========
+symbol                        name in the code                   unit
+============================  =================================  ==========
+:math:`\gamma,\ \chi`         ``gamma``, ``chi``: emission and   rad
+                              scattering angle
+:math:`r,\ \theta_0`          ``distance_m``,                    m, rad
+                              ``axis_angle_rad``
+:math:`M_k(\gamma)`           ``moments`` of the emission law    1/sr
+:math:`s,\ \rho`              ``before_m``, ``after_m``: path    m
+                              before and after the scattering
+:math:`P = s + \rho`          ``path_m`` of                      m
+                              :func:`turn_at_path`
+:math:`v = \ln\tan(\chi/2)`   ``first``, ``cell`` of ``_Ray``    1
+============================  =================================  ==========
+
+Method
+------
+:func:`flash_order1` does steps 4-6 of :mod:`lighthit.directed_flash` for
+every OM on its own thread:
+
+4. **Azimuth**: panels in :math:`\gamma` (:func:`emission_panels`), at each
+   node the moments of the law over the ring (:func:`azimuth_moments`,
+   :func:`ring_nodes`), later joined with the acceptance (:func:`accepted_ring`).
+5. **Scattering angle and time**: the integrand :func:`turn_light` up to
+   :func:`largest_turn`, and :func:`turn_at_path`, the angle of an arrival time.
+6. **Quadrature**: equal cells of :math:`v` (``_scattered_along_ray``); a cell
+   that crosses the edge of a time bin is cut there (``_share_cell``).
 """
 from __future__ import annotations
 
@@ -36,8 +61,8 @@ SAME_EDGE_RAD = 1e-9
 #: 5 degree beam in water of Fournier--Forand, OM at 20 m.
 FORWARD_PANELS = 4
 
-#: Optical depth :math:`\\mu_t(L - r)` at which the integral over the scattering
-#: angle ends: :math:`e^{-16} = 1.1\\cdot10^{-7}` of the light survives it.
+#: Optical depth :math:`\mu_t(L - r)` at which the integral over the scattering
+#: angle ends: :math:`e^{-16} = 1.1\cdot10^{-7}` of the light survives it.
 LAST_DEPTH = 16.
 
 

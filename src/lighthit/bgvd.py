@@ -157,9 +157,9 @@ class AngularAcceptance:
 
     Example
     -------
-    For :math:`p=(1,1)` the polynomial is :math:`1+x=1-\\eta`: it vanishes
-    for light along the axis (:math:`\\eta=1`), is 1 at :math:`\\eta=0` and 2 at
-    :math:`\\eta=-1`.
+    For :math:`p=(1,1)` the polynomial is :math:`1+x=1-\eta`: it vanishes
+    for light along the axis (:math:`\eta=1`), is 1 at :math:`\eta=0` and 2 at
+    :math:`\eta=-1`.
 
     >>> acceptance = AngularAcceptance([1., 1.])
     >>> acceptance([1., 0., -1.])
@@ -720,7 +720,7 @@ def load_bgvd_model(package_path: str | Path | None = None, *, dataset: str = "2
     Geometry directions use the incoming photon convention for a head-on hit.
     :class:`DetectorArray` uses the head-on cosine towards the source, so the
     angular evaluation converts between the two conventions
-    (:class:`AngularAcceptance`, :math:`x=-\\eta`).
+    (:class:`AngularAcceptance`, :math:`x=-\eta`).
 
     Parameters
     ----------

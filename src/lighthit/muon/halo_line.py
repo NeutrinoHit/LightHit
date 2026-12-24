@@ -42,8 +42,7 @@ symbol                         name in the code                               un
                                angular acceptance of the OM
 :math:`\rho`                   distance from the scattering point to the OM   m
 :math:`R`                      radius of the glass                            m
-:math:`g`                      asymmetry of the Henyey-Greenstein phase       1
-                               function :math:`p`
+:math:`p(\cos\chi)`            phase function                                 1/sr
 =============================  =============================================  =========
 
 Method

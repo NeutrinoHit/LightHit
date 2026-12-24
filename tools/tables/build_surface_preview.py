@@ -480,7 +480,7 @@ def reference_proposal_of(tables: dict) -> float:
     ----------
     tables : dict
         Band tables of ``lighthit.prompt.spectral_tables``: (B,) arrays
-        ``mus`` and ``mut``, :math:`\\mu_s` and :math:`\\mu_t`, 1/m.
+        ``mus`` and ``mut``, :math:`\mu_s` and :math:`\mu_t`, 1/m.
 
     Examples
     --------

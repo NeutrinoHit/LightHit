@@ -1,14 +1,38 @@
-r"""Numba loop of the cone line: the light of one wavelength band at every OM.
+r"""Compiled loop of the cone line: the light of one wavelength band at every OM.
 
 Why
 ---
 The nodes of :mod:`lighthit.muon.cone_line` serve all optical modules (OMs) of
 a band. For every OM and node the loop finds the piece of the track at the
-node and adds its light. The method and its formulas are in
-:mod:`lighthit.muon.cone_line`, the triangle and the glass in
-:mod:`lighthit.muon.line_light`. The kernel :func:`add_band` takes the tracks
-(:class:`TracksAtOMs`), the nodes (:class:`ConeNodes`), the OMs, the band
-(:class:`ConeBand`) and the clock.
+node and adds its light.
+
+Notation
+--------
+The symbols are those of :mod:`lighthit.muon.cone_line`. In the code:
+
+===============================  =============================  ==========
+symbol                           name in the code               unit
+===============================  =============================  ==========
+:math:`\rho_\perp`               ``across_m``                   m
+:math:`z - z_{OM}`               ``z_m``, the point of the      m
+                                 track from the OM
+:math:`r,\ s,\ \rho`             ``r_m``, ``s_m``, ``rho_m``    m
+:math:`L`                        ``path_m``, path in the water  m
+:math:`N'_b`                     ``photons_per_m``              1/m
+:math:`\mu_{s,b},\ \mu_{t,b}`    ``mus_per_m``, ``mut_per_m``   1/m
+===============================  =============================  ==========
+
+Method
+------
+:func:`add_band`, for every OM on its own thread and every node:
+
+1. the point of the track, :math:`z - z_{OM} = -\rho_\perp\cot\theta`, and
+   the piece that shines there, if there is one;
+2. the triangle source - scattering point - OM; a node hidden by the glass or
+   deeper than :data:`LARGEST_DEPTH` is left out;
+3. the light :math:`N'_b\,w\,a(c)\,\kappa(\rho)\,e^{-\mu_{t,b}L}`, with the
+   weight :math:`w` of the node;
+4. the time bin of :math:`t(z) + L/v_b`.
 """
 from __future__ import annotations
 

@@ -264,7 +264,7 @@ def end_slope(h_near: float, h_far: float, delta_near: float, delta_far: float) 
     h_near, h_far : float
         :math:`h_0, h_1`, widths of the end panel and of the next one.
     delta_near, delta_far : float
-        :math:`\\delta_0, \\delta_1`, their secants.
+        :math:`\delta_0, \delta_1`, their secants.
 
     Returns
     -------

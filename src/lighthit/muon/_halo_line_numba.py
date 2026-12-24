@@ -1,16 +1,37 @@
-r"""Numba loops of the halo line: the rings of its steps and the sum over the line.
+r"""Compiled loops of the halo line: the rings of its steps and the sum over the line.
 
 Why
 ---
 The halo of one muon has some :math:`10^5` steps, and its line is integrated
-at every optical module (OM) over four variables. The method and its formulas
-are in :mod:`lighthit.muon.halo_line`, the triangle and the glass in
-:mod:`lighthit.muon.line_light`. The kernels are
+at every optical module (OM) over four variables.
 
-* :func:`ring_histogram`: the angular distribution :math:`W(\mu)` (step 2);
-* :func:`halo_order1`: charge and time bins of every OM (steps 3 and 4). It
-  takes the line, the OMs, the clock (:class:`lighthit._ring_light_numba.Clock`)
-  and two named tuples of this module, :class:`HaloBands` and :class:`HaloNodes`.
+Notation
+--------
+The symbols are those of :mod:`lighthit.muon.halo_line`. In the code:
+
+===============================  =============================  ==========
+symbol                           name in the code               unit
+===============================  =============================  ==========
+:math:`W(\mu)`                   ``angular``                    1
+:math:`\Lambda(z)`               ``light`` at ``light_z_m``     1
+:math:`z_{OM},\ \rho_\perp`      ``closest_m``, ``across_m``    m
+:math:`\eta`                     from ``low`` to ``high``       1
+:math:`\chi,\ 2\delta/\chi`      ``chi_rad``, ``x``             rad, 1
+:math:`\mu_{s,b} N_b`            ``scattered_per_m``            1/m
+===============================  =============================  ==========
+
+Method
+------
+Numbered as in :mod:`lighthit.muon.halo_line`:
+
+2. **Line**: :func:`ring_histogram` gives the angular distribution
+   :math:`W(\mu)` of the light of all steps.
+3. **Order 1** (:func:`halo_order1`), for every OM on its own thread: the part
+   of the line in reach (``_line_at_om``), and for every cell of it the light
+   that the cell emits and its point as the OM sees it (``_source_at``).
+4. **Quadrature** (``_add_source``): the sum over :math:`\chi` and
+   :math:`2\delta/\chi`, with the mean over :math:`\varphi` in ``_ring_sum``;
+   every band goes to the time bin of its own path.
 """
 from __future__ import annotations
 
