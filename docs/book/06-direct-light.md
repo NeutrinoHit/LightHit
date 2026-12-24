@@ -234,7 +234,7 @@ number of threads.
 :width: 85%
 
 Direct light of a Geant4 electron of 10 GeV at the 288 OMs of the array,
-string by string: 4.60 pe in all.
+string by string: 5.33 pe in all.
 ```
 
 On one thread of an Apple M4 Pro, `scripts/direct_ring_timing.py 100` computes

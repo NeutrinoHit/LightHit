@@ -28,7 +28,7 @@ a `TransportResponse` (`transport.py`).
 | `bins_pe` | (OM, bin) | `components_pe.sum(2)` |
 | `relative_time_edges_ns` | (bin+1,) | `KernelConfig.relative_time_edges_ns`, default `arange(-60, 745, 5)`: 160 bins of 5 ns, -60 to 740 ns |
 | `time_origin_ns` | (OM,) | absolute time of bin zero of OM `i` (below) |
-| `omega_per_ns` | (65,) | frequencies of the stored spectrum (`linspace(0, 1.2, 65)`; laser: the laser kernel's grid, 321 nodes) |
+| `omega_per_ns` | (65,) | frequencies of the stored spectrum (`readout.table_frequencies(65)`: 0 to 1.2 rad/ns, dense at zero; laser: the laser kernel's grid, 321 nodes) |
 | `spectrum_ge2_pe` (hybrid) | (65, OM) complex | order >=2 spectrum on the absolute clock; laser: `spectrum_pe` (omega, OM, 3) |
 | `active` | (OM,) bool | the OM's summed charge reached `KernelConfig.threshold_pe` and it was computed in full (section 2); with `detail_threshold_pe` more OMs can be computed in full than are active |
 | `method`, `metadata` | | route label (`"shower"`, `"joint-muon"`, `"event"`, laser `"isotropic"`); qualifiers of the numbers (section 2) |
@@ -229,7 +229,7 @@ radii, is refused (`direct_ring.require_ring`, `TransportKernel.receiver_contrac
   (`wavelength_nm`, `absorption_per_m`, `scattering_per_m`, `g`,
   `group_index`; `model.py: SpectralMedium.band`), `settings` =
   `SolverSettings` (`scattering_degree` 96, `spatial_degree` =
-  `source_degree` 32, `k_max_per_m` 8, `k_panel_per_m` = `min(0.04, 2 pi / r_max)`, `k_order` 10,
+  `source_degree` 32, `k_max_per_m` 8 (12 in a bundle), `k_panel_per_m` = `min(0.04, 2 pi / r_max)`, `k_order` 10,
   `taper`), the omega list, `radial_range_m`, `radial_nodes`, `"flight"`; the
   directional key adds `acceptance_degree`, the first-entry boundary contract
   and `"directional_m_blocks"`. The phase index, the OM efficiency, area,

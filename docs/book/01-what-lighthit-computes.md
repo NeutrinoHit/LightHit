@@ -170,7 +170,7 @@ offline HTML viewer.
 :width: 80%
 
 One column of the response: the charge per OM, here the direct light of a
-Geant4 electron of 10 GeV at the eight strings of the array, 4.60 pe in all
+Geant4 electron of 10 GeV at the eight strings of the array, 5.33 pe in all
 (notebook [Direct light](../../notebooks/direct_ring.ipynb), synthetic
 water). Each point is one OM; the colour is $Q^{(0)}_i$ on a logarithmic
 scale. The bright OMs lie on the nearest string

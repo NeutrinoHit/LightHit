@@ -62,7 +62,7 @@ which is off by default (chapter 6).
 :width: 70%
 
 With nodes, order 0 sees the light of a shower of 100 GeV in slices of its axis:
-100,530 steps are replaced by 452 nodes, and the light of each slice agrees
+100,846 steps are replaced by 423 nodes, and the light of each slice agrees
 (`notebooks/shower_nodes.ipynb`). The OM clock and orders 1 and $\ge 2$ do not
 change.
 ```

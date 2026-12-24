@@ -359,7 +359,7 @@ threads, median of 5 runs:
 |---|---|---|---|---|---|
 | s | 0.074 | 0.072 | 0.085 | 0.078 | 0.091 |
 
-Figures (rendered locally from the Baikal-GVD water; not in git): the OMs of the
-10 GeV electron by level against their distance,
-`figures/prompt/06-screened-oms.png`, and orders 0 and 1 of its brightest OM in the
-time bins, `figures/prompt/07-time-profiles.png`.
+The notebook runs the 10 GeV electron on the tables of the synthetic model: its
+288 OMs by level against their distance, and orders 0 and 1 of the brightest OM
+in the time bins (`python scripts/figures.py prompt` writes `06-screened-oms.png`
+and `07-time-profiles.png`; both stay out of git).

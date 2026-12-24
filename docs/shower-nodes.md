@@ -80,7 +80,7 @@ axis and the settings.
 
 ## Step by step
 
-`notebooks/shower_nodes.ipynb` runs the method step by step on a stored Geant4
+`notebooks/shower_nodes.ipynb` runs the method step by step on a Geant4
 electron of 100 GeV and draws every step with `lighthit.figures.shower_nodes`.
 Its figures (`scripts/figures.py shower_nodes`):
 
