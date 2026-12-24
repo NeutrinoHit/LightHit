@@ -29,9 +29,11 @@ import lighthit as lh
 
 
 def check(report):
-    laser = lh.IsotropicFlash.monochromatic(position_m=[20.0, 0.0, 0.0], photons=1e8, wavelength_nm=450.0)
+    laser = lh.IsotropicFlash.monochromatic(
+        position_m=[20.0, 0.0, 0.0], photons=1e8, wavelength_nm=450.0)
     charge_pe = report.detector.flash_charge(laser)
-    report.number("charge of the array", charge_pe.sum(), unit="pe", expected=502.0, tolerance=1.0)
+    report.number("charge of the array", charge_pe.sum(), unit="pe",
+                  expected=502.0, tolerance=1.0)
 ```
 
 The page [Add your test](https://neutrinohit.github.io/LightHit/reports/add-your-test.html)
@@ -46,9 +48,9 @@ synthetic ones stay in `reports/private/` on your computer.
 ## The reports of a new version
 
 ```sh
-python reports/run.py run                  # on the computer with the tables
-python reports/run.py pack                 # writes reports/lighthit-reports-VERSION.tar.gz
-python reports/run.py add FILE             # in your working copy, on any computer
+python reports/run.py run        # on the computer with the tables
+python reports/run.py pack       # writes the archive and prints its name
+python reports/run.py add FILE   # in your copy, on any computer
 python reports/run.py open
 ```
 
