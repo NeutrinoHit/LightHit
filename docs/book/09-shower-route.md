@@ -50,8 +50,7 @@ The three orders are computed by different means and meet only in the bins.
 
 Order 0 uses the original steps. {py:class}`~lighthit.emission_cells.EmissionCells` merges the
 $N_{\rm step}$ steps into cells of $N_{\rm el}$ elements (chapter 3). When
-$N_{\rm el}\, r_{\min} \le N_{\rm step}$, with `ShowerConfig.cells.min_reduction` =
-$r_{\min} = 2$, the cells replace the steps for orders 1 and $\ge 2$. Otherwise the
+$2N_{\rm el} \le N_{\rm step}$ (the 2 is `ShowerConfig.cells.min_reduction`), the cells replace the steps for orders 1 and $\ge 2$. Otherwise the
 steps stay. The 200 TeV $\nu_\tau$ event of the last section has 156,494,989
 steps and 1,035,620 elements after the merge
 (`scripts/route_speed/nutau_stream.py stream`).

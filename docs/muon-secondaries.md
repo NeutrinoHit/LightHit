@@ -152,9 +152,9 @@ centre of the water. Order 1 of the halo, every step against the line:
 
 | Radius of the ring, m | 5 | 12 | 25 | 40 |
 |---|---:|---:|---:|---:|
-| Spread of the steps over a ring, % | 8.0 | 5.0 | 4.8 | 8.2 |
-| Line over the mean of the ring - 1, % | +15.0 | +5.1 | -11.7 | +4.4 |
-| The same in cells of 2 m with their own `W`, % | 0.0 | -1.0 | -1.1 | +0.2 |
+| Spread of the steps over a ring, % | 6.1 | 9.9 | 10.4 | 7.5 |
+| Line over the mean of the ring - 1, % | +12.6 | +4.3 | -14.6 | +9.7 |
+| The same in cells of 2 m with their own `W`, % | +0.1 | -0.3 | -0.1 | -0.5 |
 
 ![](figures/muon_secondaries/06-halo-against-steps.png)
 

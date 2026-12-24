@@ -20,7 +20,9 @@ synthetic medium.
 Let a source cell emit with the angular channels $S_{\ell\mu}(\omega)$ (the
 real harmonic moments of its emission), and let the OM with axis
 $\hat n$ count a photon that arrives along $\hat s$ with probability
-$A(\hat s\cdot\hat n)$. The Legendre coefficients of the acceptance are
+$A(\hat s\cdot\hat n)$. Here $\hat s$ is the direction of flight and $\hat n = -\hat o$ points
+against the look $\hat o$ of the OM, so light that hits the OM head on has
+$\hat s\cdot\hat n = 1$ and $A$ is the acceptance $a$ of chapter 2. The Legendre coefficients of the acceptance are
 
 $$
 \alpha_\lambda = 2\pi\int_{-1}^{1} A(x)\,P_\lambda(x)\,dx
@@ -213,7 +215,7 @@ ray.
 The order $\ge2$ of the vertex comes from a solve outside the sphere on $p$
 pairs of directions, and its error falls as $1/p^2$. The prepared tables solve
 with $p$ = 96 and $2p$ = 192 and combine the two vertices as
-$\ell = (4\ell_{2p} - \ell_p)/3$, which removes this term
+$V = (4V_{2p} - V_p)/3$, which removes this term
 (`angular_extrapolation`). The gain is largest for an OM that looks away from
 the source: for a flash at 3 m order $\ge2$ is 18 % high with 96 pairs and 1.0 % low
 after the combination, at 10 m the numbers are 2.2 % and 0.12 %.

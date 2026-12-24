@@ -184,8 +184,8 @@ reached, and 0 otherwise. The time diagnostics are outside this code.
 * **Medium and OM.** The OMs are spheres of one radius in a homogeneous medium
   with one phase function (chapter 2). Boundaries, shadowing by cables and neighbours,
   electronics, noise and the trigger are not modelled.
-* **Near field of order $\ge 2$.** The prepared tables start at the radial
-  minimum $R$ = 3 m from an OM. Source points closer to an OM take their
+* **Near field of order $\ge 2$.** The prepared tables start at the distance
+  $r_{\min}$ = 3 m from an OM. Source points closer to an OM take their
   order $\ge 2$ part as at 3 m ({py:mod}`lighthit.near_field`). This is an
   estimate: the shower and muon routes cut the near points on
   fitted chords and integrate the correction on original steps, so the two sets

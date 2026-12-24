@@ -202,7 +202,7 @@ synthetic water). The tables give 0.134; with equal steps they gave 0.097.
 The point solver ({py:func}`~lighthit.readout.time_bins`, called by
 {py:meth}`~lighthit.green.GreenResult.readout`) inverts order $\ge 2$ only.
 Orders 0 and 1 are integrated in physical time, so their front stays sharp:
-order 0 is a delta of weight $e^{-\mu_t r}/(4\pi r^2)$ at $t_e + r/v$, placed in
+for a flash at the time $t_e$, order 0 is a delta of weight $e^{-\mu_t r}/(4\pi r^2)$ at $t_e + r/v$, placed in
 its bin or spread by the normal distribution.
 
 ```{figure} ../figures/green_function/09-known-pulse.png

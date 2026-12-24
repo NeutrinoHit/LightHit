@@ -130,7 +130,7 @@ $s/t = 0.9$ has $1 - r' = 0.065$ and $\kappa = 15.4$, and one with
 $s/t = 0.999$ has $\kappa = 2500$
 (`STEP_SPREAD.kappa`; the doctest of `StepSpread` gives the spread).
 `test_the_spread_vanishes_for_a_straight_step_and_follows_its_formula` checks
-the formula and that the vMF of the resulting $\kappa$ has the mean resultant
+the formula and that the vMF of the resulting $\kappa$ has the mean cosine
 $r'$, to $10^{-9}$.
 
 ```{figure} ../figures/light_sources/07-spread-kappa.png
@@ -235,8 +235,8 @@ steps at every wavelength, and its velocity is $\beta = (-C_2/W)^{-1/2}$.
 `test_merging_conserves_the_light_at_every_wavelength` checks the sum at three
 wavelengths within a relative $10^{-12}$. Position, emission time, length
 and duration are $c_0$-weighted means; the direction is that of
-$\sum_i c_{0,i}\, r'_i\, \hat d_i$, with $r'_i$ the vMF mean resultant of the
-step.
+$\sum_i c_{0,i}\, r'_i\, \hat d_i$, with $r'_i$ the mean cosine of the
+vMF of the step.
 
 **Stencil.** A step spread as a vMF about $\hat d_i$ has the second moments
 $\langle\hat d\hat d^T\rangle = (1 - 3b_i)\,\hat d_i\hat d_i^T + b_i I$ with
