@@ -465,7 +465,7 @@ class EventTransport:
             ``progress("component", record)`` after each component of the
             first pass; ``record`` is the metadata record of the component.
         time_origin_ns : (D,) array, optional
-            Clock origins in ns, one per OM.
+            Clock origins in ns, one per OM; for an event only.
 
         Returns
         -------
@@ -483,6 +483,9 @@ class EventTransport:
         from .sources import DirectedFlash, IsotropicFlash
         from .transport import detail_threshold
         if isinstance(components, (IsotropicFlash, DirectedFlash)):
+            if time_origin_ns is not None:
+                raise ValueError("time_origin_ns is for events: the clock of every OM of a flash starts when the "
+                                 "direct light arrives (time_origin_ns of the response)")
             return self.flash(components)
         # Each source route lowers its own kernel's threshold to the detail
         # threshold; ``report`` sets the event's ``active`` back at ``threshold_pe``.

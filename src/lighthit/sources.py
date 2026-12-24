@@ -1082,6 +1082,8 @@ class G4Shower:
         light = step_light(beta_before=steps.beta_before, beta_after=steps.beta_after,
                            true_path_m=steps.true_path_m, phase_index=reference_phase_index)
         kept = np.flatnonzero((steps.chord_length_m > 0) & (light.path_m > 0))
+        if not len(kept):
+            raise ValueError("the event has no light: no step of its tracks is above the Cherenkov threshold")
         coefficient0 = FRANK_TAMM_PREFACTOR_NM_PER_M * light.path_m[kept]
         length_m = steps.chord_length_m[kept]
 

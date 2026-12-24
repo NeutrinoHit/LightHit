@@ -1,44 +1,82 @@
-"""One entry for every calculation: a detector with its tables, and its response.
+r"""One entry for every calculation: a detector with its tables, and its response.
 
-A :class:`Detector` is the model of the medium and the OMs together with the
-tables of its routes. :meth:`Detector.response` takes any source LightHit
-knows and returns the light in every OM per time bin:
+Why
+---
+A user has a source of light and a directory of tables and wants the light in
+every optical module (OM). Which route transports the source, which tables it
+reads and on which clock the bins run is the same choice every time, so it is
+made here once.
 
-- a calibration flash (:class:`lighthit.IsotropicFlash`), through the laser table;
-- a Geant4 event of lighthit-g4 (``Simulation.run(..., particles="all")``):
-  a fast muon, primary or of a tau decay, goes through the muon route, all
-  other light through the shower route, on one clock;
-- the light elements of a shower (:class:`lighthit.SpectralLightElements`);
-- a list of :class:`lighthit.event.SourceComponent`.
+Notation
+--------
+====================  ==========================  =====================================
+symbol                name in the code            unit and meaning
+====================  ==========================  =====================================
+:math:`D`             ``n_oms``                   number of OMs
+:math:`Q_d`           ``charge_pe``               expected photoelectrons of an OM
+:math:`h_{db}`        ``bins_pe``                 the same per time bin
+:math:`t_{0,d}`       ``time_origin_ns``          ns, clock origin of an OM
+:math:`\Delta t`      ``bin_ns``                  ns, width of a time bin
+:math:`E`             ``e_kin_GeV``               GeV, kinetic energy of a muon at birth
+====================  ==========================  =====================================
 
-The data are found through the environment
-(``docs/use/10-commands-and-variables.md``): ``LIGHTHIT_DATA`` is the bundle with ``model/bgvd-model.npz``
-and ``tables/``; ``LIGHTHIT_LASER_DATA`` is the laser table.
+Method
+------
+1. **Data** (:meth:`Detector.open`). ``LIGHTHIT_DATA`` names the bundle with
+   ``model/bgvd-model.npz`` and ``tables/``, ``LIGHTHIT_LASER_DATA`` the laser
+   table (``docs/use/10-commands-and-variables.md``). The tables are read at
+   the first response that needs them.
+2. **Sources** (:meth:`Detector.components`). An event is a list of
+   components, each with its route:
+
+   - a muon with its descendants takes the muon route if it is primary or born
+     in the decay of a primary tau, and if :math:`E \ge` ``MUON_ROUTE_MIN_GEV``;
+   - all other light of a lighthit-g4 event (``Simulation.run(...,
+     particles="all")``), and the light elements of a shower
+     (:class:`lighthit.SpectralLightElements`), take the shower route.
+
+3. **Response** (:meth:`Detector.response`). A flash goes through the laser
+   table, the components of an event through their routes on one clock
+   (:class:`lighthit.event.EventTransport`).
+4. **Without tables**: the charge of a flash at zero frequency
+   (:meth:`Detector.flash_charge`) and the direct light of an event
+   (:meth:`Detector.direct`).
+
+The time bins of steps 3 and 4 are :math:`\Delta t` wide and cover
+:data:`lighthit.readout.READOUT_WINDOW_NS` (:func:`lighthit.readout.window_edges_ns`).
 """
 
 from __future__ import annotations
 
 import os
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Callable, Iterable
 
 import numpy as np
 from numpy.typing import ArrayLike
 
 from .bgvd import BGVDModel, load_model
-from .event import EventTransport, SourceComponent, laser_kernel
+from .event import (DIRECTED_SOURCE_DEGREE, EventTransport, SourceComponent, common_time_origins,
+                    flash_receiver_settings, laser_config, laser_kernel)
+from .geometry import MINIMUM_RANGE_M, RANGE_MARGIN
+from .readout import READOUT_BIN_NS, window_edges_ns
+from .sources import DirectedFlash, G4Shower, IsotropicFlash, SpectralLightElements
 from .transport import HybridTransportResponse, KernelConfig, TransportKernel, TransportResponse
 
+#: Files of a data bundle, relative to its directory.
 MODEL_FILE = Path("model") / "bgvd-model.npz"
 RTE_CACHE = Path("tables") / "rte-cache"
+SHOWER_MANIFEST = Path("tables") / "shower-data.json"
+
+#: Particle numbers of the PDG.
 MUON_PDG = 13
 TAU_PDG = 15
 
 #: Kinetic energy at birth from which a muon goes through the muon route, GeV. A
 #: slower muon bends where it stops, and the muon route puts its light on straight
-#: lines. Against single steps, muons of 5-45 GeV: the charge of an optical module
-#: (OM) differs by at most 0.017 of its Poisson error in the shower route and by up to
+#: lines. Against single steps, muons of 5-45 GeV: the charge of an OM
+#: differs by at most 0.017 of its Poisson error in the shower route and by up to
 #: 0.055 in the muon route. The shower route is also faster up to 45 GeV and slower
 #: from 62 GeV (docs/muon-route.md, "Slow muons").
 MUON_ROUTE_MIN_GEV = 50.
@@ -81,29 +119,55 @@ class Detector:
         Water, OM response and geometry (:func:`lighthit.load_model`).
     data : Path, optional
         The data bundle: ``tables/rte-cache`` and the prepared shower and muon
-        tables next to it. Without it only a flash can be transported.
+        tables next to it. A flash through the laser table and :meth:`direct`
+        need no bundle.
     laser : Path, optional
         Directory of the laser table (``lighthit-laser-table``).
     threads : int, optional
         Threads of the shower and muon routes; the route default when omitted.
+    bin_ns : float
+        Width of a time bin :math:`\\Delta t`, ns. The direct light of an event needs
+        :math:`\\Delta t \\ge R\\,n_g/c`, about 1 ns for a sphere of 17 inches;
+        narrower bins are refused with the smallest width in the message
+        (:func:`lighthit.direct_ring.require_ring`). Bins narrower than 2.6 ns
+        show no more of the orders :math:`\\ge 2` than wider ones: their
+        spectrum ends at :data:`lighthit.readout.OMEGA_MAX_PER_NS`, and the
+        bins next to a sharp front can be slightly negative.
 
+    Example
+    -------
+    >>> from lighthit.examples.synthetic import baikal_like_model
+    >>> detector = Detector(baikal_like_model(strings=2, modules=3), bin_ns=2.5)
+    >>> detector.n_oms, len(detector.edges_ns) - 1
+    (6, 320)
     """
 
     def __init__(self, model: BGVDModel, *, data: str | Path | None = None,
-                 laser: str | Path | None = None, threads: int | None = None) -> None:
+                 laser: str | Path | None = None, threads: int | None = None,
+                 bin_ns: float = READOUT_BIN_NS) -> None:
         self.model = model
         self.data = None if data is None else Path(data).expanduser()
         self.laser = None if laser is None else Path(laser).expanduser()
         self.threads = threads
+        self.bin_ns = bin_ns
+        self.edges_ns = window_edges_ns(bin_ns)
         self._transport: EventTransport | None = None
 
     @classmethod
     def open(cls, data: str | Path | None = None, *, laser: str | Path | None = None,
-             threads: int | None = None) -> Detector:
-        """The detector of a data bundle.
+             threads: int | None = None, bin_ns: float = READOUT_BIN_NS) -> Detector:
+        """The detector of a data bundle (step 1).
 
-        ``data`` defaults to ``$LIGHTHIT_DATA`` and ``laser`` to
-        ``$LIGHTHIT_LASER_DATA``. The model is ``data/model/bgvd-model.npz``.
+        Parameters
+        ----------
+        data : str or Path, optional
+            The bundle, ``$LIGHTHIT_DATA`` when omitted.
+        laser : str or Path, optional
+            The laser table, ``$LIGHTHIT_LASER_DATA`` when omitted.
+        threads : int, optional
+            Threads of the routes (:class:`Detector`).
+        bin_ns : float
+            Width of a time bin, ns (:class:`Detector`).
 
         Returns
         -------
@@ -126,7 +190,7 @@ class Detector:
                                     f"{MODEL_FILE} and tables/")
         if laser is None:
             laser = _environment_path("LIGHTHIT_LASER_DATA")
-        return cls(load_model(model_path), data=data, laser=laser, threads=threads)
+        return cls(load_model(model_path), data=data, laser=laser, threads=threads, bin_ns=bin_ns)
 
     @property
     def n_oms(self) -> int:
@@ -141,21 +205,38 @@ class Detector:
         entry takes its range from the centroid of the OMs, and a flash on a
         subset then needs a table built for that subset.
 
+        Parameters
+        ----------
+        oms : array of int or (D,) array of bool
+            Numbers of the wanted OMs or a mask over all of them; at least one OM.
+
         Returns
         -------
         Detector
             A detector with fewer OMs and the same data.
+
+        Example
+        -------
+        >>> from lighthit.examples.synthetic import baikal_like_model
+        >>> Detector(baikal_like_model(strings=2, modules=3)).subset([0, 2]).n_oms
+        2
         """
-        model = replace(self.model, detector=self.model.detector.subset(np.asarray(oms)))
-        return Detector(model, data=self.data, laser=self.laser, threads=self.threads)
+        oms = np.asarray(oms)
+        is_mask = oms.dtype == bool and oms.shape == (self.n_oms,)
+        is_list = np.issubdtype(oms.dtype, np.integer)
+        if not (is_mask and oms.any() or is_list and oms.size):
+            raise ValueError(f"a subset needs the numbers of its OMs or a mask over all {self.n_oms} OMs, "
+                             "and at least one OM")
+        model = replace(self.model, detector=self.model.detector.subset(oms))
+        return Detector(model, data=self.data, laser=self.laser, threads=self.threads, bin_ns=self.bin_ns)
 
     def transport(self) -> EventTransport:
         """The :class:`lighthit.event.EventTransport` behind :meth:`response`."""
         if self._transport is None:
             kernel = None
             if self.data is not None:
-                config = KernelConfig(cache_directory=self.data / RTE_CACHE,
-                                      cache_policy="require")
+                config = KernelConfig(cache_directory=self.data / RTE_CACHE, cache_policy="require",
+                                      relative_time_edges_ns=self.edges_ns)
                 kernel = TransportKernel(self.model.medium, self.model.detector, config=config)
             self._transport = EventTransport(kernel, threads=self.threads)
         return self._transport
@@ -170,7 +251,8 @@ class Detector:
         source : IsotropicFlash, DirectedFlash, lighthit-g4 event, SpectralLightElements or list of SourceComponent
             What emits the light (module docstring).
         time_origin_ns : (D,) array, optional
-            Clock origins, one per OM; the event clock when omitted.
+            Clock origins, one per OM; the event clock when omitted. A flash
+            has a clock of its own and takes none.
         progress : callable, optional
             ``progress("component", record)`` after each source of an event.
 
@@ -179,23 +261,34 @@ class Detector:
         TransportResponse or HybridTransportResponse
             ``charge_pe`` per OM, ``bins_pe`` per OM and bin, ``active`` OMs,
             ``time_origin_ns`` and the bin edges.
+
+        Example
+        -------
+        The light of an event needs the tables of a bundle:
+
+        >>> from lighthit.direct_ring import example_step
+        >>> from lighthit.examples.synthetic import baikal_like_model
+        >>> Detector(baikal_like_model(strings=2, modules=3)).response(example_step())
+        Traceback (most recent call last):
+        ...
+        ValueError: events need the data bundle: Detector.open(path) or LIGHTHIT_DATA
         """
-        from .sources import DirectedFlash, IsotropicFlash
         transport = self.transport()
         if isinstance(source, (IsotropicFlash, DirectedFlash)):
-            if transport.laser_kernel is None and self.laser is not None:
-                # the laser table is read on the first flash only
-                transport.laser_kernel = laser_kernel(self.model.medium, self.model.detector,
-                                                      cache_directory=self.laser)
             if transport.laser_kernel is None:
-                raise ValueError("the waveform of a flash needs the laser table: "
-                                 "Detector.open(laser=...) or LIGHTHIT_LASER_DATA; "
-                                 "Detector.flash_charge gives the charge without it")
-            return transport.flash(source)
+                transport.laser_kernel = self._laser_kernel()
+            return transport(source, time_origin_ns=time_origin_ns)
         if transport.kernel is None:
             raise ValueError("events need the data bundle: Detector.open(path) or LIGHTHIT_DATA")
-        return transport(self.components(source), progress=progress,
-                         time_origin_ns=time_origin_ns)
+        return transport(self.components(source), progress=progress, time_origin_ns=time_origin_ns)
+
+    def _laser_kernel(self) -> TransportKernel:
+        """The kernel on the laser table, read on the first flash."""
+        if self.laser is None:
+            raise ValueError("the waveform of a flash needs the laser table: "
+                             "Detector.open(laser=...) or LIGHTHIT_LASER_DATA; "
+                             "Detector.flash_charge gives the charge without it")
+        return laser_kernel(self.model.medium, self.model.detector, cache_directory=self.laser, bin_ns=self.bin_ns)
 
     def flash_charge(self, flash) -> np.ndarray:
         """Charge of a flash in every OM, all orders, without a laser table.
@@ -220,23 +313,29 @@ class Detector:
         (D,) array
             Photoelectrons per OM, orders 0, 1 and >= 2 summed.
         """
-        from .event import DIRECTED_SOURCE_DEGREE, EventTransport, flash_receiver_settings, laser_config
-        from .geometry import MINIMUM_RANGE_M, RANGE_MARGIN
-        from .sources import DirectedFlash
         if self.data is None:
             raise ValueError("the charge of a flash takes the glass settings of the bundle: "
                              "Detector.open(path) or LIGHTHIT_DATA")
+
+        manifest = self.data / SHOWER_MANIFEST
+        if not manifest.is_file():
+            raise FileNotFoundError(f"{manifest} is missing: the charge of a flash takes the glass settings from it")
+
+        # 1. the distances the table in memory must cover
         distance_m = np.linalg.norm(self.model.detector.positions_m - flash.position_m, axis=1)
-        low_m = MINIMUM_RANGE_M[0]
-        if np.any(distance_m < low_m):
-            raise ValueError(f"the flash is closer than {low_m:g} m to an OM")
+        nearest_m = MINIMUM_RANGE_M[0]
+        if np.any(distance_m < nearest_m):
+            raise ValueError(f"the flash is closer than {nearest_m:g} m to an OM: leave this OM out (Detector.subset)")
+
+        # 2. the kernel at zero frequency, with the glass of the bundle
         source_degree = DIRECTED_SOURCE_DEGREE if isinstance(flash, DirectedFlash) else 0
+        glass = flash_receiver_settings(manifest, source_degree=source_degree)
         config = laser_config(self.model.detector, cache_directory=None, cache_policy="build",
-                              omega_per_ns=np.zeros(1),
-                              radial_range_m=(low_m, RANGE_MARGIN * float(distance_m.max())),
-                              kernel_settings=flash_receiver_settings(
-                                  self.data / "tables" / "shower-data.json", source_degree=source_degree))
+                              omega_per_ns=np.zeros(1), kernel_settings=glass,
+                              radial_range_m=(nearest_m, RANGE_MARGIN * float(distance_m.max())))
         kernel = TransportKernel(self.model.medium, self.model.detector, config=config)
+
+        # 3. its charge
         return EventTransport(None, laser_kernel=kernel).flash(flash).charge_pe
 
     def direct(self, source: object) -> DirectLight:
@@ -244,7 +343,7 @@ class Detector:
 
         Needs no table, so it runs right after installation. ``source`` is a
         lighthit-g4 event, light elements or a list of components
-        (:meth:`components`); each source has its own clock
+        (:meth:`components`); all of them share one clock per OM
         (:func:`lighthit.event.common_time_origins`).
 
         Returns
@@ -252,50 +351,74 @@ class Detector:
         DirectLight
             ``charge_pe`` (D,), ``bins_pe`` (D, B), ``time_origin_ns`` (D,)
             and the bin edges relative to the origin, ns.
+
+        Example
+        -------
+        >>> from lighthit.direct_ring import example_step
+        >>> from lighthit.examples.synthetic import baikal_like_model
+        >>> light = Detector(baikal_like_model(strings=2, modules=3)).direct(example_step())
+        >>> light.charge_pe.shape, light.bins_pe.shape
+        ((6,), (6, 160))
         """
+        # numba is needed here only
         from .direct_ring import direct_ring
-        from .event import common_time_origins
-        config = KernelConfig(cache_directory=None, cache_policy="require")
-        kernel = TransportKernel(self.model.medium, self.model.detector, config=config)
+
+        # 1. the sources and a kernel without tables
         sources = [part.source for part in self.components(source)]
+        if not sources:
+            raise ValueError("an event needs at least one source component")
+        config = KernelConfig(cache_directory=None, cache_policy="require", relative_time_edges_ns=self.edges_ns)
+        kernel = TransportKernel(self.model.medium, self.model.detector, config=config)
+
+        # 2. the common clock
         origins_ns = common_time_origins(kernel, sources)
-        edges_ns = kernel.config.relative_time_edges_ns
+
+        # 3. the direct light of every source on it
         charge_pe = np.zeros(self.n_oms)
-        bins_pe = np.zeros((self.n_oms, len(edges_ns) - 1))
+        bins_pe = np.zeros((self.n_oms, len(self.edges_ns) - 1))
         for item in sources:
-            light = direct_ring(kernel, item, origins_ns, edges_ns)
+            light = direct_ring(kernel, item, origins_ns, self.edges_ns)
             charge_pe += light.charge_pe
             bins_pe += light.bins_pe
         return DirectLight(charge_pe=charge_pe, bins_pe=bins_pe, time_origin_ns=origins_ns,
-                           relative_time_edges_ns=edges_ns)
+                           relative_time_edges_ns=self.edges_ns)
 
     @staticmethod
     def components(source: object) -> list[SourceComponent]:
-        """The sources of an event, one per route.
+        """The sources of an event with their routes (step 2).
 
-        A lighthit-g4 event (``tracks`` and ``particles``) is split by
-        particle: each primary muon, and each muon born in the decay of a
-        primary tau, is a muon component with its descendants if its kinetic
-        energy is at least ``MUON_ROUTE_MIN_GEV``. The light of all other
-        particles, slower muons and the tau itself included, is one shower
-        component. Light elements are a shower; a list of components is
-        returned as it is.
+        A lighthit-g4 event (``tracks`` and ``particles``) gives one muon
+        component for every fast muon and one shower component with all other
+        light, slower muons and the tau itself included. Light elements are a
+        shower; a list of components is returned as it is.
+
+        Parameters
+        ----------
+        source : lighthit-g4 event, SpectralLightElements, SourceComponent or list of SourceComponent
 
         Returns
         -------
         list of SourceComponent
             The sources of the event.
+
+        Example
+        -------
+        >>> from lighthit.direct_ring import example_step
+        >>> [part.kind for part in Detector.components(example_step())]
+        ['shower']
         """
-        from .sources import G4Shower, SpectralLightElements
         if isinstance(source, SourceComponent):
             return [source]
         if isinstance(source, SpectralLightElements):
             return [SourceComponent("shower", replace(source, cone_model="spectral"))]
         if hasattr(source, "tracks") and hasattr(source, "particles"):
-            return _g4_components(source.tracks, source.particles, G4Shower)
-        items = list(source)
+            return _g4_components(source.tracks, source.particles)
+        items = list(source) if isinstance(source, Iterable) else [source]
+        if any(isinstance(item, (IsotropicFlash, DirectedFlash)) for item in items):
+            raise TypeError("a flash is no part of an event and has no components: "
+                            "Detector.response(flash) gives its light by scattering order")
         if not all(isinstance(item, SourceComponent) for item in items):
-            raise TypeError("a source is an IsotropicFlash, a lighthit-g4 event, "
+            raise TypeError("a source is an IsotropicFlash, a DirectedFlash, a lighthit-g4 event, "
                             "SpectralLightElements or a list of SourceComponent")
         return items
 
@@ -339,33 +462,35 @@ def _muon_component_uids(radiating_uid: np.ndarray, particles: np.ndarray) -> li
     return [int(uid) for uid in particles["uid"][selected]]
 
 
-def _g4_components(tracks: np.ndarray, particles: np.ndarray, g4_shower) -> list[SourceComponent]:
-    """Muon and shower components of the track rows of one Geant4 event."""
+def _g4_components(tracks: np.ndarray, particles: np.ndarray) -> list[SourceComponent]:
+    """The shower component, if there is one, and the muon components of a Geant4 event (step 2)."""
     from .streamed import element_particles, particle_ancestry
     if "parent_uid" not in particles.dtype.names:
         raise ValueError("the event needs the full particle table: "
                          "Simulation.run(..., particles='all')")
-    # multiple scattering turns the particle inside a step: direction_kappa keeps this spread of the cone
-    light = g4_shower.from_rows(tracks).elements
+    # 1. the light of every step; multiple scattering turns the particle inside
+    # a step, and direction_kappa of from_rows keeps this spread of the cone
+    light = G4Shower.from_rows(tracks).elements
     particle = element_particles(particles, light.uid)
+
+    # 2. every fast muon with its family
+    muons = []
     in_muon = np.zeros(len(light), dtype=bool)
-    components = []
     for uid in _muon_component_uids(particles["uid"][np.unique(particle)], particles):
         # the family of every particle, then of the particle of every step
         ancestry = particle_ancestry(particles, particles["uid"], uid)
         family = ancestry["element_family"][particle]
         in_family = family >= 0
         in_muon |= in_family
-        muon = replace(light.subset(in_family), cone_model="spectral")
         ancestry["element_family"] = family[in_family]
-        components.append(SourceComponent("muon", muon, ancestry=ancestry, primary_uid=uid,
-                                          label=f"muon {uid}"))
-    # the particles outside the muon components may be too slow to radiate: then no shower
-    in_shower = ~in_muon
-    if np.any(in_shower):
-        shower = replace(light.subset(in_shower), cone_model="spectral")
-        components.insert(0, SourceComponent("shower", shower, label="shower"))
-    return components
+        muon = replace(light.subset(in_family), cone_model="spectral")
+        muons.append(SourceComponent("muon", muon, ancestry=ancestry, primary_uid=uid, label=f"muon {uid}"))
+
+    # 3. the rest is one shower; the particles outside the muons may be too slow to radiate
+    if np.all(in_muon):
+        return muons
+    shower = replace(light.subset(~in_muon), cone_model="spectral")
+    return [SourceComponent("shower", shower, label="shower"), *muons]
 
 
 __all__ = ["Detector", "DirectLight"]

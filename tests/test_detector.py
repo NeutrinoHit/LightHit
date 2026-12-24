@@ -26,6 +26,68 @@ def test_unknown_source_is_refused():
         Detector.components([1.0])
 
 
+def test_a_flash_is_no_event():
+    """Its components and its direct light alone do not exist; the message names the call that works."""
+    flash = lh.IsotropicFlash.monochromatic([0., 0., 0.], 1e8, 450.)
+    for source in (flash, [flash]):
+        with pytest.raises(TypeError, match=r"Detector.response\(flash\)"):
+            Detector.components(source)
+    with pytest.raises(TypeError, match="a source is an IsotropicFlash"):
+        Detector.components(3)
+
+
+def test_the_clock_of_a_flash_cannot_be_replaced():
+    """A clock given with a flash was dropped without a word."""
+    from lighthit.event import EventTransport
+    flash = lh.IsotropicFlash.monochromatic([0., 0., 0.], 1e8, 450.)
+    with pytest.raises(ValueError, match="time_origin_ns is for events"):
+        EventTransport(None)(flash, time_origin_ns=np.zeros(1))
+
+
+def test_an_event_without_light_is_named():
+    tracks, particles = scattered_muon()
+    tracks["beta"] = 0.5
+    for rows in (tracks, tracks[:0]):
+        with pytest.raises(ValueError, match="the event has no light"):
+            Detector.components(SimpleNamespace(tracks=rows, particles=particles))
+
+
+def test_the_width_of_the_bins_reaches_every_part():
+    """bin_ns goes to the direct light, to the kernel of events and to a subset; the default bins stay 5 ns."""
+    from lighthit.examples.synthetic import baikal_like_model
+    model = baikal_like_model(strings=2, modules=3)
+    tracks, particles = scattered_muon()
+    event = SimpleNamespace(tracks=tracks, particles=particles)
+    wide = Detector(model).direct(event)
+    detector = Detector(model, data="bundle", bin_ns=1.0)
+    narrow = detector.direct(event)
+    assert wide.bins_pe.shape == (6, 160) and narrow.bins_pe.shape == (6, 800)
+    assert narrow.charge_pe.sum() > 0
+    np.testing.assert_allclose(narrow.charge_pe, wide.charge_pe, rtol=1e-12)
+    np.testing.assert_allclose(narrow.bins_pe.reshape(6, 160, 5).sum(axis=2), wide.bins_pe,
+                               atol=1e-9 * wide.charge_pe.max())
+    for narrowed in (detector, detector.subset([0, 2])):
+        np.testing.assert_array_equal(narrowed.transport().kernel.config.relative_time_edges_ns, detector.edges_ns)
+
+
+def test_a_subset_is_a_list_or_a_mask():
+    from lighthit.examples.synthetic import baikal_like_model
+    detector = Detector(baikal_like_model(strings=2, modules=3))
+    assert detector.subset([4, 0]).n_oms == 2
+    assert detector.subset(np.arange(6) > 1).n_oms == 4
+    for wrong in ([], [0.5], [True, False], np.zeros(6, bool)):
+        with pytest.raises(ValueError, match="a mask over all 6 OMs"):
+            detector.subset(wrong)
+
+
+def test_bins_too_narrow_for_the_direct_light_name_the_smallest_width():
+    from lighthit.examples.synthetic import baikal_like_model
+    tracks, particles = scattered_muon()
+    detector = Detector(baikal_like_model(strings=2, modules=3), bin_ns=0.5)
+    with pytest.raises(ValueError, match=r"bins of 0\.\d+ ns or wider: bin_ns of Detector.open"):
+        detector.direct(SimpleNamespace(tracks=tracks, particles=particles))
+
+
 def _bundle():
     root = os.environ.get("LIGHTHIT_DATA")
     if not root:
@@ -229,13 +291,12 @@ def geant4_rows():
 
 def test_components_of_an_event_are_those_of_the_rows_of_each_family():
     from lighthit.detector import _g4_components
-    from lighthit.sources import G4Shower
 
     tracks, particles = geant4_rows()
-    shower, muon = _g4_components(tracks, particles, G4Shower)
+    shower, muon = _g4_components(tracks, particles)
     assert (shower.kind, muon.kind, muon.primary_uid) == ("shower", "muon", 1)
     for component, uids in ((shower, (3, 5)), (muon, (1, 2, 4))):
-        expected = G4Shower.from_rows(tracks[np.isin(tracks["uid"], uids)]).elements
+        expected = lh.G4Shower.from_rows(tracks[np.isin(tracks["uid"], uids)]).elements
         assert component.source.cone_model == "spectral"
         for name in ("start_m", "direction", "length_m", "coefficient0", "coefficient2", "beta", "start_ns", "end_ns",
                      "uid", "direction_kappa"):
@@ -244,4 +305,4 @@ def test_components_of_an_event_are_those_of_the_rows_of_each_family():
     family = {1: 1, 2: 2, 4: 6}
     assert muon.ancestry["element_family"].tolist() == [family[uid] for uid in muon.source.uid]
     with pytest.raises(ValueError, match="missing from the particle table"):
-        _g4_components(tracks, particles[particles["uid"] != 5], G4Shower)
+        _g4_components(tracks, particles[particles["uid"] != 5])
