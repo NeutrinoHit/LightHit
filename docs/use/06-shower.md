@@ -24,9 +24,9 @@ for name, code in {"electron": 11, "photon": 22, "pion": 211}.items():
 
 | Particle, 100 GeV | pe in the array | Active OMs |
 |---|---:|---:|
-| electron | 33.1 | 91 |
-| photon | 33.4 | 92 |
-| charged pion | 24.6 | 88 |
+| electron | 32.2 | 92 |
+| photon | 31.8 | 90 |
+| charged pion | 25.7 | 89 |
 
 A hadronic shower gives less light: part of its energy goes into neutrons,
 nuclear binding and slow particles that emit nothing. One event is one random

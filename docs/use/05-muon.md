@@ -34,8 +34,8 @@ response = detector.response(event)
 print(direct.charge_pe.sum(), response.charge_pe.sum(), response.active.sum())
 ```
 
-The array receives 42.4 pe directly and 69.8 pe in all;
-171 OMs are active. The direct light alone takes
+The array receives 43.5 pe directly and 70.8 pe in all;
+170 OMs are active. The direct light alone takes
 0.19 s, the whole calculation 52 s on a MacBook Pro M4 Pro
 with 14 threads, after a first call that compiles the routines.
 

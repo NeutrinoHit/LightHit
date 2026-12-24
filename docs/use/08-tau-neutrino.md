@@ -43,7 +43,7 @@ decay option uses unpolarised decays.
 
 In the example run the tau decayed to an electron, an electron
 antineutrino and a tau neutrino. Geant4 follows the charged products
-in water. The neutrinos carry away energy.
+in water. The neutrinos carry away energy. The array receives 2.9 pe.
 
 ## What does the response contain?
 

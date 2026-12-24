@@ -49,8 +49,8 @@ print(light.charge_pe[brightest], "pe in OM", brightest)
 ```
 
 `charge_pe` holds the expected number of photoelectrons (pe) of every OM: the
-mean over many repetitions of the light of these same steps. Here it is 11.6 pe in the whole array and
-6.78 pe in the brightest OM.
+mean over many repetitions of the light of these same steps. Here it is 10.9 pe in the whole array and
+6.05 pe in the brightest OM.
 
 When does the light arrive? `bins_pe` splits the charge into time bins of 5 ns.
 Every OM has its own zero of time, `time_origin_ns`; with it added, all bins
@@ -81,7 +81,7 @@ above the electron, which flies upwards: Cherenkov light goes forward.
 
 ## What is missing
 
-Water also scatters light. For this electron the OMs receive 33.1 pe in
-all, so 65 % of the light arrives after scattering. That part
+Water also scatters light. For this electron the OMs receive 32.2 pe in
+all, so 66 % of the light arrives after scattering. That part
 needs tables, which {doc}`the next chapter <03-tables>` prepares once for all
 events.

@@ -70,9 +70,9 @@ print(response.charge_pe.sum(), "pe,", response.active.sum(), "OMs")
 print(response.charge_components_pe.sum(axis=0))
 ```
 
-The array receives 33.1 pe, and 91 OMs get at least 0.01 pe.
+The array receives 32.2 pe, and 92 OMs get at least 0.01 pe.
 The last line splits the sum by the number of scatterings on the way:
-11.6, 10.9 and 10.5 pe for none, one, and two or more.
+10.9, 10.7 and 10.5 pe for none, one, and two or more.
 
 ```python
 import matplotlib.pyplot as plt
@@ -95,7 +95,7 @@ plt.savefig("electron.png")
 
 The brightest OM. Direct light comes within two bins; scattered light took longer
 paths and forms the tail. The weak green light before the front and the waves
-below $10^{-3}$ are not physical: this part is computed at frequencies up to
+at $10^{-3}$ and below are not physical: this part is computed at frequencies up to
 1.2 rad/ns, and a sharp front needs higher ones.
 ```
 

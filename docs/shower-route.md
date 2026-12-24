@@ -403,7 +403,7 @@ These were measured on one point source by
 `PYTHONPATH=src python scripts/shower_ge2_tables.py`.
 
 The settings were measured on the same electron and OMs by
-`PYTHONPATH=src:<lighthit-g4>/src:<lighthit-g4>/.work/pydeps python scripts/shower_ge2_settings.py`:
+`python scripts/shower_ge2_settings.py` (needs `lighthit-g4`):
 
 | Setting | Measured |
 |---|---|
