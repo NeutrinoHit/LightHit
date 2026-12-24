@@ -95,8 +95,8 @@ plt.savefig("electron.png")
 
 The brightest OM. Direct light comes within two bins; scattered light took longer
 paths and forms the tail. The weak green light before the front and the waves
-below $10^{-3}$ are not physical: they come from the finite band of frequencies
-of this part.
+below $10^{-3}$ are not physical: this part is computed at frequencies up to
+1.2 rad/ns, and a sharp front needs higher ones.
 ```
 
 ## Reading a response

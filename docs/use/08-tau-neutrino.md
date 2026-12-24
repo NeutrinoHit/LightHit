@@ -1,5 +1,8 @@
 # A tau and its decay
 
+A tau lepton of 20 GeV is born together with two hadrons and decays after a flight
+of the order of a millimetre. This chapter follows its light. Start a fresh Python process.
+
 ```python
 import lighthit as lh
 from lighthit_g4 import Config, Primary, Simulation
@@ -17,8 +20,8 @@ print([part["kind"] for part in response.metadata["event_components"]])
 print(response.charge_pe.sum())
 ```
 
-Start a fresh Python process. As in {doc}`the neutrino examples <07-neutrinos>`, an external generator or a hand-set list supplies
-the products of the charged-current interaction. Here the first primary
+As in {doc}`the neutrino examples <07-neutrinos>`, a generator or a list written by hand
+supplies the products of the charged-current interaction. Here the first primary
 is a 20 GeV negative tau, followed by a positive pion and a proton.
 The first primary has particle ID `1` in this event, so `daughters(1)`
 shows the immediate decay products by PDG code.

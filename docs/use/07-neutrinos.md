@@ -49,8 +49,9 @@ electron neutrino, `14` for a muon neutrino and `16` for a tau neutrino.
 Any other generator serves as well: pass its final particles with their
 kinetic energies in GeV, directions, positions in metres and times.
 
-The example leaves out soft collisions, with $Q^2$ below 4 GeV², and the
-nucleus around the nucleon. Take a neutrino generator with a nuclear
+The example leaves out soft collisions and the nucleus around the nucleon.
+Soft means $Q^2$ below 4 GeV², where $Q^2$ is the square of the four-momentum
+that the W boson carries to the quark, taken with a minus sign. Take a neutrino generator with a nuclear
 model when the hadrons themselves are the subject of the study.
 
 `Simulation` comes before `import pythia8mc` because it tells Pythia where

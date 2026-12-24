@@ -84,8 +84,9 @@ The angles are in degrees, the brightness in any unit. `lh.LambertianEmission()`
 is a matte plate and `lh.GaussianEmission(width_deg=5.0)` a beam. The charge of
 the 288 OMs took 32 s. All orders of scattering are included.
 
-The time profile needs a table with 64 harmonics of the source. One table
-serves every diffuser, axis and position:
+The time profile needs a larger table. The law of the diffuser is a sum of Legendre
+polynomials of the angle to the axis, and the table holds the light of each of them up
+to degree 64, so one table serves every diffuser, axis and position:
 
 ```sh
 lighthit-laser-table \
