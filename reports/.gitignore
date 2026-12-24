@@ -1,0 +1,8 @@
+# Records of other models than the synthetic one never leave this computer.
+/private/
+# The 3D pages take megabytes each: they travel in the archive of `run.py pack`.
+/data/*/*/viewers/
+/lighthit-reports-*.tar.gz
+/_run/
+/_site/
+/_site_private/

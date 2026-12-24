@@ -1,0 +1,38 @@
+<h1>Add your test</h1>
+<p class="lead">Your test is one Python file. Write a question, compute the answer, and it gets a page like the others here.</p>
+<h2>1. Prepare</h2>
+<p>You need the repository, LightHit with its tables, and matplotlib. The chapter
+<a href="https://neutrinohit.github.io/LightHit/docs/use/03-tables.html">Tables</a> tells how to get the tables.</p>
+<pre class="code">git clone https://github.com/NeutrinoHit/LightHit.git
+cd LightHit
+python -m pip install -e '.[accelerate]' matplotlib
+export LIGHTHIT_DATA="$HOME/my-detector"      # the directory of your tables</pre>
+<h2>2. Take the template</h2>
+<pre class="code">python reports/run.py new my_laser</pre>
+<p>This writes <code>reports/checks/my_laser.py</code>. It already works:</p>
+<!-- template -->
+<h2>3. Ask your question</h2>
+<p>Change the first line, the source of light and the numbers. The object <code>report</code> has all the tools:</p>
+<div class="wide"><table><thead><tr><th>you write</th><th style="text-align:left">you get</th></tr></thead><tbody>
+<tr><td><code>report.detector</code></td><td class="words">the detector with its tables</td></tr>
+<tr><td><code>report.laser_detector</code></td><td class="words">the same with the laser table, for signals in time</td></tr>
+<tr><td><code>report.event("electron", vertex_m=…, direction=…)</code></td><td class="words">a stored Geant4 event, moved to your place</td></tr>
+<tr><td><code>report.number(name, value, unit="pe")</code></td><td class="words">a number; with <code>expected</code> and <code>tolerance</code> it passes or fails</td></tr>
+<tr><td><code>report.time(name, function)</code></td><td class="words">the time of the first and of repeated calls</td></tr>
+<tr><td><code>report.table(title, columns, rows)</code></td><td class="words">a table</td></tr>
+<tr><td><code>report.figure(name, figure, caption="…")</code></td><td class="words">a matplotlib figure in a light and a dark version</td></tr>
+<tr><td><code>report.viewer(name, response, source=…)</code></td><td class="words">the event in 3D</td></tr>
+<tr><td><code>report.light(response, source=…)</code></td><td class="words">charge, orders, two pictures and 3D at once</td></tr>
+<tr><td><code>report.missing("…")</code></td><td class="words">stops and tells what this computer lacks</td></tr>
+</tbody></table></div>
+<h2>4. Run it and look</h2>
+<pre class="code">python reports/run.py run my_laser
+python reports/run.py open</pre>
+<p>If the code stops with an error, the page shows it too. Correct the file and run it again: the new result replaces the old one.</p>
+<h2>5. Send it</h2>
+<p>To show a result to a colleague, pack it. The archive opens with <code>python reports/run.py add FILE</code>.</p>
+<pre class="code">python reports/run.py pack</pre>
+<p>To put your test on this site, send the file <code>reports/checks/my_laser.py</code> as a
+<a href="https://github.com/NeutrinoHit/LightHit/pulls">pull request</a>. It then runs with every new version.</p>
+<p>Results with any water or OM other than the synthetic ones are private. They stay in <code>reports/private</code> on
+your computer, <code>pack</code> leaves them out, and <code>python reports/run.py open --private</code> shows them to you alone.</p>
