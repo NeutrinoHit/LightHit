@@ -203,6 +203,8 @@ def test_model_files_without_schema_still_load(tmp_path):
 @pytest.mark.skipif(not BUNDLE_MODEL.is_file(), reason="internal data bundle not present")
 def test_the_bundle_model_file_loads_with_the_bgvd_model_response():
     loaded = lh.load_model(BUNDLE_MODEL)
+    if loaded.dataset == "synthetic":
+        pytest.skip("LIGHTHIT_DATA holds the synthetic model")
     assert len(loaded.detector) == 1440
     assert sorted(loaded.detector.identifiers) == ["cluster_id", "module_id", "string_id", "uid"]
     with np.load(BUNDLE_MODEL) as f:
