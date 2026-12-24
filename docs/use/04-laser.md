@@ -95,6 +95,9 @@ lighthit-laser-table \
     --output laser-450-directed --wavelength 450 --source-degree 64 --jobs 4
 ```
 
+This takes about an hour (72 min on 4 processes of an Intel Xeon Gold 5218 with other
+jobs running, December 2026).
+
 Then
 `lh.Detector.open(laser="laser-450-directed").response(laser)` returns the charge
 and the time bins in less than 0.1 s, after 1.6 s for reading the table. The

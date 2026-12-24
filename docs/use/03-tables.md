@@ -9,8 +9,9 @@ arrangement of the OMs.
 :class: note
 
 The build runs a whole night, and one stage takes most of the time. For the water
-and the OM of {doc}`02-first-light` it took **9 h 19 min** on a Linux server with
-32 processes, 7 h 36 min of them in the stage `rte-bank`, and wrote 38 GB. If somebody
+and the OM of {doc}`02-first-light` it took **9 h 19 min** with 32 processes on
+a Linux server that had other work too (22 December 2026), 7 h 36 min of them in
+the stage `rte-bank`, and wrote 38 GB. If somebody
 gave you a directory for your water and OM, go to [its check](#check-the-directory).
 ```
 
@@ -146,6 +147,6 @@ lighthit-tables unpack --input my-detector-exact --output copy-of-my-detector
 lighthit-tables verify --bundle copy-of-my-detector
 ```
 
-`pack` leaves out every table that can be computed from the others: 33 GB
-became 18 GB. `unpack` restores them, 9 min on the same server, and all
-arrays came out identical.
+`pack` leaves out every table that can be computed from the others: 38 GB
+became 20 GB in 10 min on the same server. `unpack` computes them again, 17 min and
+up to 15 GB of memory, and `verify` compares the result with the checksums.
