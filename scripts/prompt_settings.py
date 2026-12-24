@@ -31,7 +31,7 @@ bins, ``seconds`` the time of the call (the second of two, compiled).
 
 Usage::
 
-    LIGHTHIT_DATA=... PYTHONPATH=src:<lighthit-g4>/src:<lighthit-g4>/.work/pydeps \\
+    LIGHTHIT_DATA=... PYTHONPATH=src:<lighthit-g4>/src \\
         python scripts/prompt_settings.py          # all sections
     ... python scripts/prompt_settings.py 3 4       # sections 3 and 4
 """

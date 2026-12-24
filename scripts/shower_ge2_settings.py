@@ -41,7 +41,7 @@ The centre of the OM layout, ``CENTRE_M`` = 2.5 m along the axis, is
 compared with the shower: the script prints the depth of the 0.25 m slice of
 the axis with the most light (:math:`c_0`) of the steps.
 
-    PYTHONPATH=src:<lighthit-g4>/src:<lighthit-g4>/.work/pydeps python scripts/shower_ge2_settings.py
+    PYTHONPATH=src:<lighthit-g4>/src python scripts/shower_ge2_settings.py
 """
 from __future__ import annotations
 

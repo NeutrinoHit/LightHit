@@ -65,7 +65,7 @@ Method
 
 Usage (``--sections 0`` runs the reference check alone)::
 
-    LIGHTHIT_DATA=... PYTHONPATH=src:<lighthit-g4>/src:<lighthit-g4>/.work/pydeps \\
+    LIGHTHIT_DATA=... PYTHONPATH=src:<lighthit-g4>/src \\
         python scripts/prompt_algorithms.py [--sections 01]
 
 Output

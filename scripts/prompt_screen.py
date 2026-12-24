@@ -5,7 +5,7 @@ Section 1, **Ratio**. The screen of :func:`lighthit.prompt.transport_prompt`
 :data:`lighthit.receiver_prompt.SCREEN_THETA_RATIO` (0.3; the fine pass uses
 ``PromptConfig.merge_theta_ratio`` = 0.08). The script runs Geant4
 electrons of 10 and 100 GeV, 10 m beside the centre of the first cluster (the
-golden cases), on the Baikal-GVD kernel with the order-1 settings of the
+golden cases), on the kernel of the bundle with the order-1 settings of the
 shower route, and prints for the ratios 0.08, 0.3 and 1.2:
 
 * ``fine``: OMs that got the fine pass (``order1_level`` 2), and how many of
@@ -33,7 +33,7 @@ cosines against 65537.
 
 Usage::
 
-    LIGHTHIT_DATA=... PYTHONPATH=src:<lighthit-g4>/src:<lighthit-g4>/.work/pydeps \\
+    LIGHTHIT_DATA=... PYTHONPATH=src:<lighthit-g4>/src \\
         python scripts/prompt_screen.py
 """
 from __future__ import annotations
@@ -72,7 +72,7 @@ FINE_ACCEPTANCE_SAMPLES = 65537
 
 
 def route_kernel(data: Path) -> lh.TransportKernel:
-    """The Baikal-GVD kernel with the tables of the data bundle."""
+    """The kernel of the bundle ``data`` with its tables."""
     model = lh.load_model(data / "model" / "bgvd-model.npz")
     return model.kernel(lh.KernelConfig(omega_per_ns=np.linspace(0.0, 1.2, 65),
                                         readout_omega_per_ns=np.linspace(0.0, 1.2, 321),

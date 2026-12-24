@@ -118,7 +118,8 @@ the number of time bins.
 
 Three things to know:
 
-* The bins cover 800 ns. Light that comes later is in `charge_pe` only.
+* The bins cover 800 ns. Light that comes later is in `charge_pe` only. For bins
+  of another width write `lh.Detector.open(bin_ns=2.5)`; the charge stays the same.
 * The OMs that are not active may have a charge and empty bins.
 * Light scattered twice or more comes from a finite band of frequencies. Its
   bins can be slightly negative; take the sum from `charge_pe`.

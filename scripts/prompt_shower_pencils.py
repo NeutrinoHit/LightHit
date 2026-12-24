@@ -57,7 +57,7 @@ run with the same arguments continues from the stored chunks.
 
 Usage::
 
-    LIGHTHIT_DATA=... PYTHONPATH=src:scripts:<lighthit-g4>/src:<lighthit-g4>/.work/pydeps \
+    LIGHTHIT_DATA=... PYTHONPATH=src:scripts:<lighthit-g4>/src \
         python scripts/prompt_shower_pencils.py --events DIR reference --energy 10 --merge none
     ... reference --energy {10,100} --merge {none,fine,coarse}
     ... tolerance          # SHOWER_TOLERANCE against prompt_algorithms.RELATIVE_TOLERANCE

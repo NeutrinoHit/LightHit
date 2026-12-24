@@ -82,6 +82,7 @@ flowchart LR
     laser_table_flash_kernel[flash_kernel]
     laser_table_build_table[build_table]
     laser_table_write_build_record[write_build_record]
+    laser_table_declared_settings[declared_settings]
     laser_table_write_laser_manifest[write_laser_manifest]
     laser_table_check_written_table[check_written_table]
     laser_table_parse_arguments[parse_arguments]
@@ -136,6 +137,7 @@ flowchart LR
   laser_table_check_written_table --> laser_table_flash_kernel
   laser_table_main --> laser_table_build_table
   laser_table_main --> laser_table_check_written_table
+  laser_table_main --> laser_table_declared_settings
   laser_table_main --> laser_table_flash_kernel
   laser_table_main --> laser_table_frequency_grid
   laser_table_main --> laser_table_parse_arguments

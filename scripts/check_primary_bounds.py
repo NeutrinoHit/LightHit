@@ -1,6 +1,6 @@
 """The bound of the primary against the direct order 1 on the OMs the muon route integrates directly.
 
-    LIGHTHIT_DATA=<glass bundle> PYTHONPATH=src:<lighthit-g4>/src:<lighthit-g4>/.work/pydeps \
+    LIGHTHIT_DATA=<glass bundle> PYTHONPATH=src:<lighthit-g4>/src \
         python scripts/check_primary_bounds.py [ENERGY_GEV] [BEFORE_M] [SEED]
     LIGHTHIT_DATA=<glass bundle> PYTHONPATH=src \
         python scripts/check_primary_bounds.py --stored MUON.pkl [PRIMARY_UID]

@@ -46,7 +46,8 @@ def test_notebook_runs(path, request, monkeypatch, tmp_path):
         if not os.environ.get("LIGHTHIT_LASER_DATA"):
             pytest.skip("set LIGHTHIT_LASER_DATA to the laser table directory")
         monkeypatch.setenv("LIGHTHIT_LASER_OUTPUT", str(tmp_path / "laser"))
-    if path.stem == "laser_workshop" and not (path.parent / "laser-work" / "laser-532").is_dir():
+    if path.stem == "laser_workshop" and not any(
+            (path.parent / "laser-work" / name).is_dir() for name in ("laser-450", "laser-532")):
         pytest.skip("run notebooks/laser_workshop.ipynb once: the build of its table takes over an hour")
     nbformat = pytest.importorskip("nbformat")
     nbclient = pytest.importorskip("nbclient")

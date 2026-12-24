@@ -126,8 +126,9 @@ git tag -a "v${LH_VERSION}" -m "LightHit ${LH_VERSION}"
 python -m twine upload -u __token__ "dist/lighthit-${LH_VERSION}-py3-none-any.whl" "dist/lighthit-${LH_VERSION}.tar.gz"
 ```
 
-The book of the release is built without the data bundle and attached to the
-GitHub release; publishing the release puts it on
+The book of the release is built with the synthetic tables in `LIGHTHIT_DATA`
+and a laser table in `LIGHTHIT_LASER_DATA`; without them the notebooks that need
+tables show their code only. It is attached to the GitHub release; publishing the release puts it, with the reports, on
 <https://neutrinohit.github.io/LightHit/> (`.github/workflows/pages.yml`):
 
 ```bash
@@ -135,8 +136,12 @@ make -C docs html
 tar -czf "dist/lighthit-book-${LH_VERSION}.tar.gz" -C docs/_build/html --exclude .doctrees --exclude .buildinfo .
 gh release create "v${LH_VERSION}" --title "LightHit ${LH_VERSION}" --prerelease \
     "dist/lighthit-${LH_VERSION}-py3-none-any.whl" "dist/lighthit-${LH_VERSION}.tar.gz" \
-    "dist/lighthit-book-${LH_VERSION}.tar.gz"
+    "dist/lighthit-book-${LH_VERSION}.tar.gz" "dist/lighthit-reports-${LH_VERSION}.tar.gz"
 ```
+
+The reports are run with the code of the release on the computer with the
+tables ([reports.md](reports.md)); their archive goes to `dist/`, and
+`reports/data/` into git.
 
 The distribution contains the package, its public synthetic example and the
 self-test only: no G4 data, detector model, prepared tables, research scripts
