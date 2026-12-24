@@ -64,6 +64,10 @@ myst_heading_anchors = 3
 nb_execution_mode = "cache"
 nb_execution_cache_path = str(DOCS / "_build" / ".jupyter_cache")
 
+# The workshop reads the two files of a real detector and builds a table for more
+# than an hour: the book shows its code only.
+nb_execution_excludepatterns = ["*laser_workshop.ipynb"]
+
 # Without tables the notebooks that read LIGHTHIT_DATA are shown as code only.
 # With them the model has to be the synthetic one.
 if os.environ.get("LIGHTHIT_DATA"):
@@ -72,7 +76,7 @@ if os.environ.get("LIGHTHIT_DATA"):
         raise SystemExit("the book is built with the tables of the synthetic model only: "
                          "lighthit.examples.synthetic.baikal_like_model")
 else:
-    nb_execution_excludepatterns = [
+    nb_execution_excludepatterns += [
         f"*{name}.ipynb" for name in NOTEBOOKS
         if "LIGHTHIT_DATA" in (ROOT / f"{name}.ipynb").read_text(encoding="utf-8")]
 nb_execution_timeout = 1200          # s per cell, as in tests/test_notebooks.py

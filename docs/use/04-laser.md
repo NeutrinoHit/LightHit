@@ -107,6 +107,10 @@ takes up to 6.5 GB of memory per process, so use `--jobs 2` on a computer with
 24 GB. For the 1440 OMs of the BGVD model at 532 nm this build took 85 min and
 the table has 284 MB.
 
+The notebook [Laser in a detector](../../notebooks/laser_workshop.ipynb) goes the
+whole way for a detector of your own: the table, seven lasers, plots of the
+charge and time, the 3D viewer and the files with the numbers.
+
 ## Save and look
 
 ```python

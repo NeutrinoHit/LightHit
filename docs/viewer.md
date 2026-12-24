@@ -16,6 +16,7 @@ one viewer.
 | Source | Shown as |
 |---|---|
 | `IsotropicFlash` | a point at its position, light sphere from its time |
+| `DirectedFlash` | the same with a line of 60 m along the axis (none for an isotropic law); the sphere is as bright in every direction as the diffuser shines there |
 | `CherenkovTrack` | a straight track with a moving head and timing |
 | muon `SourceComponent` | a straight track fitted to the steps of its `primary_uid`, with timing |
 | shower `SourceComponent`, `SpectralLightElements`, `G4Shower`, `SyntheticShower` | a spindle along the light-weighted principal axis, spanning the central 99% of the light, with timing |

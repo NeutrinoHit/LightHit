@@ -220,7 +220,8 @@ orders and time bins, against 51 ms for the isotropic flash. Order 1 takes most
 of it. The table is built once per wavelength, 8 min with four processes on a
 MacBook Pro M4 Pro, and takes 171 MB. The charge alone needs no table:
 {py:meth}`~lighthit.detector.Detector.flash_charge` solves the zero frequency in
-32 s. {doc}`/docs/use/04-laser` gives the commands.
+32 s. {doc}`/docs/use/04-laser` gives the commands, and the notebook
+[Laser in a detector](../../notebooks/laser_workshop.ipynb) works through them.
 
 ## Limits
 

@@ -99,7 +99,8 @@ const LightHitStudioModel = (() => {
     if (!source) return null;
     if (source.type === "point") {
       return {kind: "point", position: source.position_m, label: source.label || "Point source",
-              time: Number.isFinite(source.time_ns) ? source.time_ns : null};
+              time: Number.isFinite(source.time_ns) ? source.time_ns : null,
+              direction: source.brightness ? source.direction : null, brightness: source.brightness || null};
     }
     const shape = source.shape || "line", dir = source.direction, half = source.extent_m || 40;
     const timing = source.timing && source.timing.s_m && source.timing.s_m.length >= 2 ? source.timing : null;

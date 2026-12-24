@@ -34,6 +34,7 @@ slides/*.html
 # Outputs of the quick-start and laser notebooks
 notebooks/lighthit-demo-output/
 notebooks/laser-output/
+notebooks/laser-work/
 
 # Viewer pages of the book (written by scripts/viewer_gallery/pages.py)
 /docs/viewers/

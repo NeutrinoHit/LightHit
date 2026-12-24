@@ -144,6 +144,11 @@ class ViewerDisplaySettings:
         :math:`(10^{-12}\\ \\mathrm{m})^2`, above the round-off of
         coordinates up to 1 km (``np.spacing(1000.0)`` = 1.1e-13 m). The same
         value as ``POINT_LIKE_COVARIANCE_M2`` of :mod:`lighthit.sources`.
+    law_angles : int
+        Number of angles from 0 to :math:`\\pi` at which the marker of a
+        directed flash carries its brightness, 2 degrees apart. The scene
+        draws the front of the light with it; the same number is ``LAW`` in
+        ``assets/studio_gl.js``.
     direction_norm_atol : float
         Tolerance of :math:`|\\hat{\\mathbf{a}}| - 1` accepted by the payload
         validation: far above the float64 round-off of a normalised vector
@@ -156,6 +161,7 @@ class ViewerDisplaySettings:
     min_half_length_m: float = 1.0
     min_front_slope_ns_per_m: float = 1e-6
     point_like_variance_m2: float = 1e-24
+    law_angles: int = 91
     direction_norm_atol: float = 1e-10
 
 
@@ -428,12 +434,27 @@ def _display_source(source: object) -> list[dict]:
                  "time_ns": float(source.time_ns), "label": "isotropic flash"}]
     if isinstance(source, DirectedFlash):
         return [{"type": "point", "position_m": source.position_m.tolist(),
-                 "time_ns": float(source.time_ns), "label": "directed flash"}]
+                 "time_ns": float(source.time_ns), "label": "directed flash",
+                 "direction": source.axis.tolist(), "brightness": _relative_brightness(source.emission)}]
     if isinstance(source, CherenkovTrack):
         return [_cherenkov_track_marker(source).to_payload()]
     if isinstance(source, (G4Shower, SyntheticShower)):
         return [_stored_shower_marker(source).to_payload()]
     return []
+
+
+def _relative_brightness(law: object) -> list[float]:
+    """Light per steradian of an emission law over its largest value, from the axis to the opposite direction.
+
+    Example
+    -------
+    >>> from lighthit.emission import LambertianEmission
+    >>> brightness = _relative_brightness(LambertianEmission())
+    >>> brightness[0], brightness[30], brightness[60]  # 0, 60 and 120 degrees
+    (1.0, 0.5, 0.0)
+    """
+    density_per_sr = np.asarray(law.density(np.linspace(0.0, np.pi, DISPLAY.law_angles)), float)
+    return (density_per_sr / density_per_sr.max()).round(4).tolist()
 
 
 def _cherenkov_track_marker(track: object) -> AxisMarker:
@@ -904,7 +925,7 @@ def viewer_payload(response: TransportResponse | HybridTransportResponse | Promp
         A :class:`lighthit.event.SourceComponent` (a muon becomes a straight
         track fitted to its own steps, a shower a spindle), spectral light
         elements (a spindle), a Cherenkov track, a Geant4 or synthetic shower,
-        or an isotropic flash. Unknown source types remain fully viewable as
+        or an isotropic or directed flash. Unknown source types remain fully viewable as
         detector responses; only the optional source marker is omitted.
     event_id, label, detector_label : str, optional
         Event identifier and display labels. The event label defaults to its
@@ -1116,15 +1137,30 @@ def _validate_marker(source, identifier):
         raise ValueError(f"event {identifier}: invalid source position")
     if source.get("time_ns") is not None and not np.isfinite(float(source["time_ns"])):
         raise ValueError(f"event {identifier}: source time_ns must be finite")
+    if source.get("brightness") is not None:
+        _validate_brightness(source, identifier)
     if source["type"] == "axis":
         if source.get("shape", "line") not in ("line", "track", "spindle"):
             raise ValueError(f"event {identifier}: invalid source display shape")
-        direction = np.asarray(source.get("direction"), float)
-        if (direction.shape != (3,) or not np.isfinite(direction).all()
-                or not np.isclose(np.linalg.norm(direction), 1, atol=DISPLAY.direction_norm_atol)):
-            raise ValueError(f"event {identifier}: invalid source direction")
+        _validate_direction(source, identifier)
         if source.get("timing") is not None:
             _validate_timing(source["timing"], identifier)
+
+
+def _validate_direction(source, identifier):
+    """The axis of a marker is a unit vector."""
+    direction = np.asarray(source.get("direction"), float)
+    if (direction.shape != (3,) or not np.isfinite(direction).all()
+            or not np.isclose(np.linalg.norm(direction), 1, atol=DISPLAY.direction_norm_atol)):
+        raise ValueError(f"event {identifier}: invalid source direction")
+
+
+def _validate_brightness(source, identifier):
+    """The brightness of a directed flash: ``law_angles`` values from 0 to 1 around a unit axis."""
+    _validate_direction(source, identifier)
+    brightness = np.asarray(source["brightness"], float)
+    if brightness.shape != (DISPLAY.law_angles,) or not np.all((brightness >= 0) & (brightness <= 1)):
+        raise ValueError(f"event {identifier}: source brightness needs {DISPLAY.law_angles} values from 0 to 1")
 
 
 def _validate_timing(timing, identifier):

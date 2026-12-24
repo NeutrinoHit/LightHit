@@ -187,3 +187,27 @@ def test_point_source_uses_its_stored_emission_time():
     out = node(f"""
 const m=M.build({json.dumps(data)},0);console.log(JSON.stringify(m.sources[0].emission))""")
     assert out == {"t": 42.5, "estimated": False, "position": [10.0, 0.0, 0.0]}
+
+
+def test_directed_flash_carries_its_axis_and_the_brightness_of_its_law():
+    from lighthit import DirectedFlash, LambertianEmission
+    from lighthit.viewer import DISPLAY, _display_source, validate_event_viewer
+
+    flash = DirectedFlash([10.0, 0.0, 0.0], 1e9, 532.0, axis=[0.0, 3.0, 4.0], emission=LambertianEmission())
+    marker, = _display_source(flash)
+    np.testing.assert_allclose(marker["brightness"],
+                               np.maximum(np.cos(np.linspace(0.0, np.pi, DISPLAY.law_angles)), 0.0), atol=5e-5)
+    data = payload()
+    data["events"][0]["sources"] = [marker]
+    validate_event_viewer(data)
+    for wrong in (dict(brightness=[1.0, 0.0]), dict(direction=[0.0, 0.0, 2.0])):
+        bad = copy.deepcopy(data)
+        bad["events"][0]["sources"][0].update(wrong)
+        with pytest.raises(ValueError, match="source"):
+            validate_event_viewer(bad)
+    # the shader has room for exactly these angles
+    assert f"const LAW = {DISPLAY.law_angles};" in (ASSETS / "studio_gl.js").read_text()
+    if NODE is None:
+        pytest.skip("node is required")
+    source = node(f"const m=M.build({json.dumps(data)},0);console.log(JSON.stringify(m.sources[0]))")
+    assert source["direction"] == [0.0, 0.6, 0.8] and source["brightness"] == marker["brightness"]

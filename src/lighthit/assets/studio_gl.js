@@ -188,6 +188,8 @@ void main(){
   vFog=exp(-max(-view.z,0.0)/uFogDistance);
   gl_Position=projectionMatrix*view;
 }`;
+  // Angles from 0 to 180 degrees of the brightness of a directed flash (DISPLAY.law_angles of viewer.py).
+  const LAW = 91;
   const SHELL_FS = `
 precision highp float;
 precision highp int;
@@ -195,11 +197,18 @@ in float vLight, vTheta, vFacing, vFog;
 uniform int uKind;
 uniform vec3 uColor;
 uniform float uIntensity, uLambda, uPeak, uWidth, uFloor, uFogMix;
+uniform float uLaw[${LAW}];
 out vec4 outColor;
+// brightness of a directed flash at the angle vTheta to its axis
+float law(){
+  float x=clamp(vTheta/3.14159265359,0.0,1.0)*${LAW - 1}.0;
+  int k=min(int(x),${LAW - 2});
+  return mix(uLaw[k],uLaw[k+1],x-float(k));
+}
 void main(){
   float fade=exp(-vLight/uLambda);
   float z=(vTheta-uPeak)/uWidth;
-  float angular=uKind==1?mix(uFloor,1.0,exp(-z*z)):1.0;
+  float angular=uKind==2?law():uKind==1?mix(uFloor,1.0,exp(-z*z)):1.0;
   float rim=0.18+0.82*pow(clamp(1.0-vFacing,0.0,1.0),2.5);
   float a=uIntensity*fade*angular*rim*mix(1.0,vFog,uFogMix);
   outColor=vec4(uColor*a,0.0);
@@ -450,7 +459,7 @@ void main(){
 
     const shellGeom = shellGeometry(96, 128), shells = [];
     function shellMesh() {
-      const uniforms = {...shared, uKind: {value: 0}};
+      const uniforms = {...shared, uKind: {value: 0}, uLaw: {value: new Float32Array(LAW)}};
       for (const name of ["uOrigin", "uAxis", "uE1", "uE2", "uColor"]) uniforms[name] = {value: new THREE.Vector3()};
       for (const name of ["uA0", "uA1", "uTanBeta", "uRadius", "uK1", "uNg", "uIntensity", "uLambda", "uPeak", "uWidth", "uFloor"]) {
         uniforms[name] = {value: 0};
@@ -463,7 +472,8 @@ void main(){
     }
     function setShell(mesh, shell) {
       const u = mesh.material.uniforms, [e1, e2] = basis(shell.axis);
-      u.uKind.value = shell.kind === "cone" ? 0 : 1;
+      u.uKind.value = shell.kind === "cone" ? 0 : shell.law ? 2 : 1;
+      if (shell.law) u.uLaw.value.set(shell.law);
       u.uOrigin.value.fromArray(shell.origin);
       u.uAxis.value.fromArray(shell.axis);
       u.uE1.value.fromArray(e1);

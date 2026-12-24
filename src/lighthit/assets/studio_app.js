@@ -9,6 +9,7 @@
   const Model = LightHitStudioModel, GL = LightHitStudioGL, Movie = LightHitMovie;
   const C = Model.C_M_PER_NS, TAU = 2 * Math.PI;
   const STORE = "lighthit-viewer-settings-v1";
+  const LASER_AXIS_M = 60;  // drawn length of the axis of a directed flash
   // ?embed=1: the page is a frame inside another page (docs/viewer.md)
   const embedded = new URLSearchParams(location.search).has("embed");
   const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
@@ -196,7 +197,10 @@
     }
     if (S["show-source"]) {
       for (const s of model.sources) {
-        if (s.kind === "point") continue;
+        if (s.kind === "point") {
+          if (s.brightness && s.brightness.some(b => b < 1)) pushLine(s.position, add(s.position, s.direction, LASER_AXIS_M), [1.0, 0.8, 0.4, 0.9], [1.0, 0.8, 0.4, 0.1], 2 * px);
+          continue;
+        }
         const c = s.kind === "track" ? [0.30, 0.24, 0.12, 0.55] : [0.30, 0.24, 0.12, 0.35];
         pushLine(s.start, s.end, c, c, 1.3 * px);
       }
@@ -361,8 +365,8 @@
             if (radius > 0.5 && radius < 8 * lambda) {
               const iso = s.kind === "point";
               shells.push({kind: "sphere", origin: st.at, axis: s.direction || [0, 0, 1], radius,
-                           peak: Math.acos(1 / model.phaseIndex), width: 0.33, floor: iso ? 1 : 0.1,
-                           color: [0.28, 0.58, 1.0], intensity: iso ? 0.35 : 0.6, lambda});
+                           peak: Math.acos(1 / model.phaseIndex), width: 0.33, floor: iso ? 1 : 0.1, law: s.brightness || null,
+                           color: [0.28, 0.58, 1.0], intensity: iso && !s.brightness ? 0.35 : 0.6, lambda});
             }
           }
         } else if (st.kind === "static" && S["show-source"]) {

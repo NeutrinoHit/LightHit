@@ -46,6 +46,8 @@ def test_notebook_runs(path, request, monkeypatch, tmp_path):
         if not os.environ.get("LIGHTHIT_LASER_DATA"):
             pytest.skip("set LIGHTHIT_LASER_DATA to the laser table directory")
         monkeypatch.setenv("LIGHTHIT_LASER_OUTPUT", str(tmp_path / "laser"))
+    if path.stem == "laser_workshop" and not (path.parent / "laser-work" / "laser-532").is_dir():
+        pytest.skip("run notebooks/laser_workshop.ipynb once: the build of its table takes over an hour")
     nbformat = pytest.importorskip("nbformat")
     nbclient = pytest.importorskip("nbclient")
     # the kernel runs in notebooks/ and must import this checkout
