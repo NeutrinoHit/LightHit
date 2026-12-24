@@ -1,15 +1,13 @@
 <h1>Add your test</h1>
 <p class="lead">Your test is one Python file. Write a question, compute the answer, and it gets a page like the others here.</p>
 <h2>1. Prepare</h2>
-<p>You need the repository, LightHit with matplotlib, and tables. The chapter
-<a href="https://neutrinohit.github.io/LightHit/docs/use/03-tables.html">Tables</a> tells how to get the tables.</p>
+<p>You need the repository and LightHit with matplotlib.</p>
 <pre class="code">git clone https://github.com/NeutrinoHit/LightHit.git
 cd LightHit
-python -m pip install -e '.[validation]'
-export LIGHTHIT_DATA="$HOME/my-detector"      # the directory of your tables</pre>
+python -m pip install -e '.[validation]'</pre>
 <h2>2. Take the template</h2>
-<pre class="code">python reports/run.py new my_laser</pre>
-<p>This writes <code>reports/checks/my_laser.py</code>. It already works:</p>
+<pre class="code">python reports/run.py new my_shower</pre>
+<p>This writes <code>reports/checks/my_shower.py</code>. It already works, and needs no tables:</p>
 <!-- template -->
 <h2>3. Ask your question</h2>
 <p>Change the first line, the source of light and the numbers. The object <code>report</code> has all the tools:</p>
@@ -25,14 +23,17 @@ export LIGHTHIT_DATA="$HOME/my-detector"      # the directory of your tables</pr
 <tr><td><code>report.light(response, source=…)</code></td><td>charge, orders, two pictures and 3D at once</td></tr>
 <tr><td><code>report.missing("…")</code></td><td>stops and tells what this computer lacks</td></tr>
 </tbody></table></div>
+<p>Direct light needs no tables. For all the light, get the
+<a href="https://neutrinohit.github.io/LightHit/docs/use/03-tables.html">tables</a> and name their directory before you run:</p>
+<pre class="code">export LIGHTHIT_DATA="$HOME/my-detector"</pre>
 <h2>4. Run it and look</h2>
-<pre class="code">python reports/run.py run my_laser
+<pre class="code">python reports/run.py run my_shower
 python reports/run.py open</pre>
 <p>If the code stops with an error, the page shows it too. Correct the file and run it again: the new result replaces the old one.</p>
 <h2>5. Send it</h2>
 <p>To show a result to a colleague, pack it. The archive opens with <code>python reports/run.py add FILE</code>.</p>
 <pre class="code">python reports/run.py pack</pre>
-<p>To put your test on this site, send the file <code>reports/checks/my_laser.py</code> as a
+<p>To put your test on this site, send the file <code>reports/checks/my_shower.py</code> as a
 <a href="https://github.com/NeutrinoHit/LightHit/pulls">pull request</a>. It then runs with every new version.</p>
 <p>Results with any water or OM other than the synthetic ones are private. They stay in <code>reports/private</code> on
 your computer, <code>pack</code> leaves them out, and <code>python reports/run.py open --private</code> shows them to you alone.</p>

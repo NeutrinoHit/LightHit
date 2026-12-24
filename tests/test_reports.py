@@ -74,6 +74,19 @@ def check(report):
 '''
 
 
+OWN = '''"""What if the check makes its own detector?"""
+from dataclasses import replace
+
+import lighthit
+from lighthit.examples import synthetic
+
+
+def check(report):
+    model = synthetic.baikal_like_model()
+    report.number("OMs", lighthit.Detector({change}).n_oms)
+'''
+
+
 @pytest.fixture
 def reports(tmp_path):
     """A copy of ``reports/`` with the checks above instead of the real ones."""
@@ -136,12 +149,15 @@ def test_every_bad_end_is_recorded_and_the_others_still_run(reports):
     assert "no light in" in message and str(reports.parent) not in message
 
 
-def test_new_writes_the_template_once(reports):
-    assert command(reports, "new", "my_laser").returncode == 0
-    assert "def check(report):" in (reports / "checks" / "my_laser.py").read_text()
-    assert command(reports, "new", "my_laser").returncode != 0
+def test_new_writes_a_template_that_works(reports):
+    assert command(reports, "new", "my_shower").returncode == 0
+    assert command(reports, "new", "my_shower").returncode != 0
     assert command(reports, "new", "../escape").returncode != 0
-    assert "my_laser" in command(reports, "list").stdout
+    assert "my_shower" in command(reports, "list").stdout
+    # the template works as it is, without tables
+    done = command(reports, "run", "my_shower")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert record_of(reports, "my_shower")["status"] == "passed"
 
 
 def test_a_private_model_stays_at_home(reports):
@@ -162,16 +178,15 @@ def test_a_private_model_stays_at_home(reports):
     assert "refused" in command(reports, "pack").stderr
 
 
-def test_synthetic_means_the_water_and_the_modules(reports, monkeypatch):
-    from dataclasses import replace
-
-    from lighthit.examples import synthetic
-    monkeypatch.syspath_prepend(str(ROOT / "reports"))
-    report = importlib.import_module("report")
-    model = synthetic.baikal_like_model()
-    assert report.is_synthetic(model)
-    assert not report.is_synthetic(replace(model, detector=replace(model.detector, provenance="measured positions")))
-    assert not report.is_synthetic(replace(model, medium=replace(model.medium, provenance="lake")))
+@pytest.mark.parametrize("change, store", [
+    ("model", "data"),
+    ("replace(model, detector=replace(model.detector, provenance='measured positions'))", "private"),
+    ("replace(model, medium=replace(model.medium, provenance='lake'))", "private"),
+])
+def test_any_other_water_or_array_makes_the_result_private(reports, change, store):
+    write(reports, own=OWN.format(change=change))
+    assert command(reports, "run", "own").returncode == 0
+    assert record_of(reports, "own", store=store)["private"] == (store == "private")
 
 
 def test_pages_compare_two_versions(reports):

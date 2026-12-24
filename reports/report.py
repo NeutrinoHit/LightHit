@@ -35,7 +35,7 @@ import sys
 import traceback
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from functools import cached_property
+from functools import cached_property, wraps
 from pathlib import Path
 from statistics import median
 from time import perf_counter
@@ -136,11 +136,24 @@ def computer() -> dict:
                 python=platform.python_version(), numpy=numpy.__version__, numba=numba.__version__)
 
 
-def is_synthetic(model) -> bool:
-    """Whether the water and the OMs are the public synthetic ones, by their stated origin (step 3)."""
+def is_synthetic(array, medium=None) -> bool:
+    """Whether the OMs, and the water if given, are the public synthetic ones, by their stated origin (step 3)."""
     from lighthit.examples import synthetic
-    return (model.medium.provenance == synthetic.synthetic_medium_model().provenance
-            and model.detector.provenance == synthetic.baikal_like_detector().provenance)
+    return (array.provenance == synthetic.baikal_like_detector().provenance
+            and (medium is None or medium.provenance == synthetic.synthetic_medium_model().provenance))
+
+
+def watch_models(record: dict) -> None:
+    """Make ``record`` private as soon as a detector with another model is made, also inside a check."""
+    import lighthit
+    make = lighthit.Detector.__init__
+
+    @wraps(make)
+    def watched(self, model, *args, **kwargs):
+        record["private"] = record["private"] or not is_synthetic(model.detector, model.medium)
+        make(self, model, *args, **kwargs)
+
+    lighthit.Detector.__init__ = watched
 
 
 # --- The report -----------------------------------------------------------------
@@ -271,8 +284,7 @@ class Report:
     def viewer(self, name: str, response, *, source=None) -> None:
         """The 3D page of a response; ``source`` draws the particle or the laser."""
         import lighthit
-        if not is_synthetic(SimpleNamespace(medium=self.detector.model.medium, detector=response.detector)):
-            self.record["private"] = True
+        self.record["private"] = self.record["private"] or not is_synthetic(response.detector)
         payload = lighthit.viewer_payload(response, source=source, event_id=slug(name), label=name,
                                           detector_label="synthetic water and OMs")
         page = lighthit.write_event_viewer(payload, self.folder / f"{slug(name)}.html")
@@ -383,12 +395,11 @@ def new_record(name: str) -> dict:
 
 
 def describe_model(record: dict) -> None:
-    """Add the model and the checksums of the tables to ``record``; a model that is not synthetic is private."""
+    """Add the model of ``LIGHTHIT_DATA`` and the checksums of the tables to ``record``."""
     import lighthit
     if not os.environ.get("LIGHTHIT_DATA"):
         return
     detector = lighthit.Detector.open()
-    record["private"] = not is_synthetic(detector.model)
     record["model"] = dict(name=detector.model.dataset, oms=detector.n_oms, origin=detector.model.detector.provenance)
     for folder, name in ((detector.data, "bundle.json"), (detector.laser, "laser-data.json")):
         if folder is not None and (folder / name).is_file():
@@ -420,6 +431,7 @@ def run_check(name: str, folder: Path) -> None:
     write()
     began = perf_counter()
     try:
+        watch_models(record)
         describe_model(record)
         use_site_style()
         runpy.run_path(str(CHECKS / f"{name}.py"))["check"](Report(record, folder))

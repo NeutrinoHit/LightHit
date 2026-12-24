@@ -70,5 +70,6 @@ summary { cursor: pointer; }
   iframe { height: 420px; }
   figure { padding: 10px 6px; }
   th, td { padding: 7px 10px; }
+  .words2 td:nth-child(2) { min-width: 9em; }
 }
 .tools th, .tools td { text-align: left; white-space: normal; overflow-wrap: anywhere; }
