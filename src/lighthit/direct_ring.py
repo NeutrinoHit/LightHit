@@ -193,6 +193,8 @@ __all__ = [
     "example_kernel", "example_step", "EXAMPLE_WATER", "EXAMPLE_OM",
 ]
 
+#: A wavelength range holds a whole number of steps when it does within this part of a step.
+WHOLE_STEPS_ATOL = 1e-6
 #: Time bins are uniform when every width equals the first within this fraction of it.
 UNIFORM_BINS_RTOL = 1e-9
 
@@ -936,9 +938,10 @@ def ring_wavelengths(kernel: TransportKernel, step_nm: float) -> np.ndarray:
     """
     low, high = kernel.config.wavelength_range_nm or kernel.medium.wavelength_range_nm
     step_nm = float(step_nm)
-    count = int(np.ceil((high - low) / step_nm)) + 1
+    # a whole number of steps may come out a rounding error larger: no second node at the end
+    count = int(np.ceil((high - low) / step_nm - WHOLE_STEPS_ATOL)) + 1
     wavelength_nm = float(low) + step_nm * np.arange(count)
-    wavelength_nm[-1] = min(wavelength_nm[-1], high)
+    wavelength_nm[-1] = high
     return wavelength_nm
 
 

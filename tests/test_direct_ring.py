@@ -94,6 +94,19 @@ def test_the_ring_refuses_point_oms_and_uneven_bins():
         require_ring(uneven)
 
 
+def test_the_wavelength_grid_ends_once():
+    """(602.44 - 350.94) nm is 1006.0000000000002 steps of 0.25 nm: the end of the range was a node twice."""
+    from lighthit.direct_ring import example_kernel, example_step, ring_wavelengths
+    kernel = example_kernel([[6.65, 0., 7.47]])
+    kernel = lh.TransportKernel(kernel.medium, kernel.detector,
+                                replace(kernel.config, wavelength_range_nm=(350.94, 602.44)))
+    wavelength_nm = ring_wavelengths(kernel, 0.25)
+    assert len(wavelength_nm) == 1007 and wavelength_nm[-1] == 602.44
+    np.testing.assert_allclose(np.diff(wavelength_nm), 0.25)
+    light = direct_ring(kernel, example_step(), np.zeros(1), kernel.config.relative_time_edges_ns)
+    assert light.charge_pe[0] > 0
+
+
 def test_sampled_peak_of_the_spread_cone_is_within_the_margin():
     """The peak of the cone's direction density, sampled at PEAK_SAMPLES_SIGMA about the cone
     and multiplied by spread_peak_margin, bounds the density everywhere. Measured for kappa
