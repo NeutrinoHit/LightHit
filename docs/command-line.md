@@ -60,7 +60,7 @@ size_slope = 3.58
 positive charge in both modules, finite bins and nonnegative single
 scattering. An explicit `--output` preserves the cache. `--viewer` also
 writes the offline event display. On the measurement machine with four
-threads, the first and second calls took 2.02 s and 1.47 s. Reproduce the
+threads, the first and second calls took 1.57 s and 1.20 s. Reproduce the
 measurement with
 
 ```sh

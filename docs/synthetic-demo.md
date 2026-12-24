@@ -61,9 +61,9 @@ wavelength. The first-entry tables use the full angular, path integration and
 time grids, with logarithmic radial spacing at most 0.05 as studied in
 [Order-1 tables](order1-tables.md#lookup).
 
-On 2026-12-14 with four Numba threads, the first-entry tables took 424 s and
-the directional table took 787 s, about 20 minutes in total. The complete
-cache occupied 1,588,315,307 bytes (1.48 GiB). Measure the complete build in a
+On 2026-12-25 with four Numba threads of an Apple M4 Pro, the first-entry tables
+took 6 minutes and the directional table 13 minutes, 19 minutes in total. The
+complete cache occupied 1,588,312,480 bytes (1.48 GiB). Measure the complete build in a
 fresh directory with
 
 ```sh
