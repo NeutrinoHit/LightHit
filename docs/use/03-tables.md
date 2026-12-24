@@ -8,9 +8,10 @@ arrangement of the OMs.
 ```{admonition} What it costs
 :class: note
 
-The build for the water and the OM of {doc}`02-first-light` took **3 h 1 min** on a
-Linux server with 32 processes and wrote 33 GB. If somebody gave you a directory for
-your water and OM, go to [its check](#check-the-directory).
+The build runs a whole night, and one stage takes most of the time. For the water
+and the OM of {doc}`02-first-light` it took **9 h 19 min** on a Linux server with
+32 processes, 7 h 36 min of them in the stage `rte-bank`, and wrote 38 GB. If somebody
+gave you a directory for your water and OM, go to [its check](#check-the-directory).
 ```
 
 ## Build
@@ -19,7 +20,7 @@ The programs that build tables are in the repository. Take the version you
 installed:
 
 ```sh
-git clone --branch v0.4.0a3 https://github.com/neutrinohit/LightHit.git
+git clone --branch v0.4.0a4 https://github.com/neutrinohit/LightHit.git
 python LightHit/tools/tables/build_receiver_bundle.py \
     --model my-model.npz --output my-detector --jobs 32 --far-step 6
 ```

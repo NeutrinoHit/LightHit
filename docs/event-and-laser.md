@@ -110,7 +110,9 @@ omega_per_ns=None, max_radius_m=None, kernel_settings=None)` returns a
   from `point_source_radial_range` (it depends on the detector, not on where
   the flash is); `max_radius_m` replaces the upper bound;
 * `k_panel_per_m = min(0.04, 2 pi / r_max)`, bins from -60 to 740 ns, other
-  fields at their defaults (321 frequencies unless `omega_per_ns` is given);
+  fields at their defaults (321 frequencies unless `omega_per_ns` or
+  `laser-data.json` gives others: `lighthit-laser-table` builds 65, dense at
+  zero, and the bins are read out on 321);
 * `cache_policy="require"` by default: build the table first with
   `lighthit-laser-table` (below);
 * `kernel_settings` replace configuration fields, as the `kernel_settings` of
@@ -144,10 +146,14 @@ The flash is counted at the first entry into the glass sphere, the receiver of t
 `lighthit-laser-table` builds such a table from a model and the
 `shower-data.json` of a glass bundle (its scattering degree and vertex
 numerics, so the flash sees the same glass) and writes `laser-data.json`
-beside it. The boundary vertex dominates the cost: about 31 s per frequency
-at one thread; the 321-frequency 532 nm table took 70 min with three worker
-processes (frequency blocks are checkpointed; repeat the command to resume).
-A flash on it takes 0.31 s at one thread, most of it the order-0 quadrature.
+beside it. The table has 65 frequencies up to 1.2 rad/ns, dense at zero
+(`lighthit.readout.table_frequencies`). Against 321 equal steps the charge is the
+same and the 5 ns bins of the 288 OMs of the synthetic array change by less than
+6e-6 of the charge, for flashes at three places; at single distances the change
+reaches 1.4e-4 (an OM 3 m away that looks away from the flash). The boundary
+vertex dominates the cost of the build. Frequency blocks are checkpointed; repeat
+the command to resume.
+A flash on a table takes 0.31 s at one thread, most of it the order-0 quadrature.
 
 Against the photon MC of the same 532 nm flash (1e8 photons, hits counted at
 the sphere; `photon-mc-matrix/laser-532nm@glass-laser`) the glass table gives

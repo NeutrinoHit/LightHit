@@ -36,7 +36,7 @@ lighthit-laser-table \
 export LIGHTHIT_LASER_DATA="$PWD/laser-450"
 ```
 
-This took 41 min on the same computer with three processes. The table holds for
+The table is built once for a wavelength. It holds for
 every position of the flash inside the array. For a flash far outside, add
 `--max-radius` with the distance in metres from the flash to the farthest OM.
 An interrupted build continues when the command is repeated.
@@ -94,18 +94,15 @@ lighthit-laser-table \
     --output laser-450-directed --wavelength 450 --source-degree 64 --jobs 4
 ```
 
-This took 8 min with four processes. Then
+Then
 `lh.Detector.open(laser="laser-450-directed").response(laser)` returns the charge
 and the time bins in less than 0.1 s, after 1.6 s for reading the table. The
 [chapter on the laser with a diffuser](../book/11a-laser-with-diffuser.md)
 explains the method.
 
 `LIGHTHIT_DATA` may hold two files of a bundle alone, `model/bgvd-model.npz` and
-`tables/shower-data.json`: a laser needs nothing else. If an OM closer than
-10 m looks away from the laser, add `--angular-extrapolation` to the build. It
-takes up to 6.5 GB of memory per process, so use `--jobs 2` on a computer with
-24 GB. For the 1440 OMs of the BGVD model at 532 nm this build took 85 min and
-the table has 284 MB.
+`tables/shower-data.json`: a laser needs nothing else. Both builds take up to
+6.5 GB of memory per process, so use fewer processes if memory is short.
 
 The notebook [Laser in a detector](../../notebooks/laser_workshop.ipynb) goes the
 whole way for a detector of your own: the table, seven lasers, plots of the

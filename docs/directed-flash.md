@@ -56,9 +56,9 @@ lighthit-laser-table --model MODEL --settings SHOWER_DATA \
 It has 65 frequencies up to 1.2 rad/ns, dense at zero
 (`lighthit.readout.table_frequencies`), and is read out on 321 uniform ones; the
 orders >= 2 are smooth in time, and the sharp orders 0 and 1 do not go through it. With 4 processes the build took 478 s (MacBook Pro
-M4 Pro with other jobs running); the file has 171 MB. The isotropic table of
-the same model (321 frequencies, one harmonic, 3 processes) took 2478 s and
-has 7 MB. The directed table also serves an isotropic law.
+M4 Pro with other jobs running; glass vertex of 96 angular pairs without the
+extrapolation); the file has 171 MB. The table of an isotropic flash has the same
+frequencies and one harmonic. The directed table also serves an isotropic law.
 
 `Detector.flash_charge` solves the zero frequency alone, in memory: 32 s for
 the 288 OMs of the synthetic model.
@@ -113,7 +113,7 @@ on. At higher frequencies the taper of the table damps its order 1; the integral
 such limit, and its front is sharp.
 
 **Orders >= 2 of an isotropic law** from the directed table (65 frequencies)
-against the isotropic one (321) on the 288 OMs at 30 to 300 m: charge equal to
+against an isotropic one with 321 equal steps on the 288 OMs at 30 to 300 m: charge equal to
 2e-15, 5 ns bins within 1.1e-5 (L1 over the charge).
 
 **Source harmonics.** Largest change of the orders >= 2 when the series ends at

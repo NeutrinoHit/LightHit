@@ -64,9 +64,13 @@ myst_heading_anchors = 3
 nb_execution_mode = "cache"
 nb_execution_cache_path = str(DOCS / "_build" / ".jupyter_cache")
 
-# The workshop reads the two files of a real detector and builds a table for more
-# than an hour: the book shows its code only.
-nb_execution_excludepatterns = ["*laser_workshop.ipynb"]
+# The laser workshop runs on the synthetic detector with a finished table: the
+# build of the table takes too long for a book. With the files of a real detector
+# in place, or without the table, the page shows the code only.
+WORKSHOP = ROOT / "notebooks" / "laser-work"
+WORKSHOP_RUNS = ((WORKSHOP / "laser-450" / "laser-data.json").is_file()
+                 and not (WORKSHOP / "baikal").exists())
+nb_execution_excludepatterns = [] if WORKSHOP_RUNS else ["*laser_workshop.ipynb"]
 
 # Without tables the notebooks that read LIGHTHIT_DATA are shown as code only.
 # With them the model has to be the synthetic one.
@@ -225,6 +229,15 @@ class Viewer(SphinxDirective):
                           format="html")]
 
 
+def _copy_workshop_viewer(app, exception):
+    """Copy the viewer page of the laser workshop next to the page of the notebook."""
+    page = WORKSHOP / "viewer.html"
+    if exception is None and app.builder.format == "html" and WORKSHOP_RUNS and page.is_file():
+        target = Path(app.outdir, "notebooks", WORKSHOP.name)
+        target.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(page, target / page.name)
+
+
 def _copy_viewers(app, exception):
     """Copy the viewer pages to ``viewers/`` of the output."""
     if exception is None and app.builder.format == "html" and VIEWERS.is_dir():
@@ -237,6 +250,7 @@ def _copy_viewers(app, exception):
 def setup(app):
     app.add_directive("viewer", Viewer)
     app.connect("build-finished", _copy_viewers)
+    app.connect("build-finished", _copy_workshop_viewer)
     app.connect("build-finished", _write_root_redirect)
     app.connect("source-read", _check_book_words)
     app.connect("builder-inited", _write_api_pages)

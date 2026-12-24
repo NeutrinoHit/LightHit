@@ -160,8 +160,8 @@ than the series can follow does not ring.
 
 The harmonics of order 0 and order 1 would converge far more slowly. These two orders
 take the integrals above, and the table serves the orders $\ge 2$ alone. These are smooth in time, and
-65 frequencies are enough where the isotropic table has 321: the bins of an
-isotropic law from the two tables agree within $1.1\times10^{-5}$ of the charge.
+65 frequencies, dense at zero, are enough: against a table with 321 equal steps the
+bins of an isotropic law change by at most $1.1\times10^{-5}$ of the charge.
 
 ## What the OMs see
 
@@ -218,8 +218,7 @@ for hundreds of nanoseconds; after 20 ns the orders $\ge 2$ are the largest.
 
 On the 288 OMs of the synthetic detector one flash takes 50 to 80 ms with all
 orders and time bins, against 51 ms for the isotropic flash. Order 1 takes most
-of it. The table is built once per wavelength, 8 min with four processes on a
-MacBook Pro M4 Pro, and takes 171 MB. The charge alone needs no table:
+of it. The table is built once per wavelength and takes 171 MB. The charge alone needs no table:
 {py:meth}`~lighthit.detector.Detector.flash_charge` solves the zero frequency in
 32 s. {doc}`/docs/use/04-laser` gives the commands, and the notebook
 [Laser in a detector](../../notebooks/laser_workshop.ipynb) works through them.

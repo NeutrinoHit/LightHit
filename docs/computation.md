@@ -28,7 +28,7 @@ a `TransportResponse` (`transport.py`).
 | `bins_pe` | (OM, bin) | `components_pe.sum(2)` |
 | `relative_time_edges_ns` | (bin+1,) | `KernelConfig.relative_time_edges_ns`, default `arange(-60, 745, 5)`: 160 bins of 5 ns, -60 to 740 ns |
 | `time_origin_ns` | (OM,) | absolute time of bin zero of OM `i` (below) |
-| `omega_per_ns` | (65,) | frequencies of the stored spectrum (`readout.table_frequencies(65)`: 0 to 1.2 rad/ns, dense at zero; laser: the laser kernel's grid, 321 nodes) |
+| `omega_per_ns` | (65,) | frequencies of the stored spectrum (`readout.table_frequencies(65)`: 0 to 1.2 rad/ns, dense at zero; the laser tables have the same grid) |
 | `spectrum_ge2_pe` (hybrid) | (65, OM) complex | order >=2 spectrum on the absolute clock; laser: `spectrum_pe` (omega, OM, 3) |
 | `active` | (OM,) bool | the OM's summed charge reached `KernelConfig.threshold_pe` and it was computed in full (section 2); with `detail_threshold_pe` more OMs can be computed in full than are active |
 | `method`, `metadata` | | route label (`"shower"`, `"joint-muon"`, `"event"`, laser `"isotropic"`); qualifiers of the numbers (section 2) |
