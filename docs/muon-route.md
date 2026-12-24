@@ -105,7 +105,8 @@ muon (`lighthit.streamed.muon_cells`: families as the sink gives them, the
 soft halo one family, cell frame at the muon's first step); the muon's own
 steps, the clock (step 1) and order 0 (step 2) stay on the original steps.
 `cells=None` keeps every step. Stored events of `streamed-showers.md`
-(seed 41, VM182, one thread, numba compiled before, both on one clock):
+(seed 41, VM182, one thread, numba compiled before, both on one clock;
+measured on 2026-12-11, before the faster routes of 0.4.0a3):
 
 | event | steps -> elements | CPU steps / cells | order 1: bias, OM L1 | order >=2: bias, OM L1 | total: bias, worst OM, bin L1 |
 |---|---|---:|---|---|---|

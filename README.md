@@ -70,7 +70,7 @@ writes an interactive page of the event.
   measured values or a mixture of them. Boundaries, shadows, electronics, noise
   and the trigger are left out.
 * The result is a mean: no photon is sampled.
-* The laser shines equally in all directions.
+* The laser is a point; its brightness depends on the angle to one axis only.
 
 The [last chapter](https://neutrinohit.github.io/LightHit/docs/book/12-checks-and-limits.html)
 of the method lists the checks and the places where the approximations fail.

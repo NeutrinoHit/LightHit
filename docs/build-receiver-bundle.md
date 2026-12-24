@@ -270,7 +270,8 @@ Existing atlas flags and exact fallbacks remain in force.
 The orchestration is checked with interrupted/resumed subprocesses,
 publication failures and relocated manifests. A complete numerical build
 from an empty directory on Linux, with 48 preparation workers and a cold
-compiler cache, finished all 22 stages in about 5 h 8 min. No event input,
+compiler cache, finished all 22 stages in about 5 h 8 min (version 0.3.0a6,
+2026-11-04, the BGVD model). No event input,
 manual compiler warm-up or table editing was used in that calculation.
 The completed SHA256 check passed, and repeating the same command left
 all runtime file modification times unchanged.
@@ -301,8 +302,8 @@ all row members and the full muon response. The current builder writes
 stored time rows directly. The standalone row builder retains compressed
 storage by default and rejects resume/reuse with a different storage layout.
 
-On the same Linux VM and installed software, complete warm calls on the
-fixed charged-step fixtures measured:
+On the same Linux VM and installed software (2026-11-04), complete warm calls on
+the fixed charged-step fixtures measured:
 
 | Event | Earlier checked data | Refined runtime data |
 |---|---:|---:|
@@ -329,7 +330,7 @@ thread, the glass tables (2026-11-05, two series), the warm calls take
 and order >=2 hardly changes, so the time grows about linearly with the
 steps: 7.5-8.7 s + 0.18 ms per step from these two events.
 
-The recorded runtime delivery occupies about 27.03 GB, including fixed
+The runtime delivery of version 0.3.0a6 occupies about 27.03 GB, including fixed
 validation inputs. Stored time rows account for 636 MB more than their
 compressed equivalents. The observed construction workspace reached
 46.81 GB. These disk sizes differ from RAM requirements and from archive

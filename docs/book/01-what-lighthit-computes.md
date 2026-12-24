@@ -51,12 +51,14 @@ kinds (chapter 3 describes them).
   the Frank-Tamm spectrum on the Cherenkov cone of each wavelength.
 * **A point flash.** {py:class}`~lighthit.sources.IsotropicFlash` emits a
   number of photons isotropically from one point, in one line or in a spectrum.
+  {py:class}`~lighthit.sources.DirectedFlash` gives the flash an axis and a
+  brightness that depends on the angle to it: a laser with a diffuser.
 * **A muon.** A muon track with its secondaries, given as steps and a table of
   ancestry.
 * **Several sources.** An event of a muon neutrino has a muon and a hadronic
   shower. They are computed each by its own route and summed on one clock.
 
-The laser is the flash. A track made from a line and a velocity,
+A calibration laser is a flash. A track made from a line and a velocity,
 {py:class}`~lighthit.sources.CherenkovTrack`, serves tests and examples.
 
 Four entry points carry the sources to a response:
@@ -66,7 +68,7 @@ Four entry points carry the sources to a response:
 | shower: electron, photon, hadrons, $\nu_e$ | {py:class}`~lighthit.shower.api.ShowerTransport` |
 | muon with its secondaries | {py:class}`~lighthit.muon.api.MuonTransport` |
 | several sources | {py:class}`~lighthit.event.EventTransport` |
-| isotropic flash | {py:meth}`~lighthit.transport.TransportKernel.transport` |
+| flash, isotropic or directed | {py:meth}`~lighthit.transport.TransportKernel.transport` |
 
 A {py:class}`~lighthit.transport.TransportKernel` binds a medium, a detector and
 the prepared tables; the three event routes take it as their argument. Showers
@@ -79,8 +81,8 @@ The three orders have different angular and temporal structure, and each is
 computed by the method that suits it.
 
 **Order 0** is sharp in angle and in time. A step radiates on a cone of
-half-angle $\arccos[1/(\beta n)]$, and the cap of an OM at 10 m has an
-angular radius of $1.24^\circ$ (chapter 6). The light crosses the OM sphere without a table: the code
+half-angle $\arccos[1/(\beta n)]$, and an OM at 10 m has an
+angular radius of about $1.2^\circ$ (chapter 6). The light crosses the OM sphere without a table: the code
 integrates over the geometry of the cone and the sphere, in physical time
 (chapter 6, {py:mod}`lighthit.direct_ring`).
 
@@ -191,7 +193,8 @@ its table and order 0 outside it. Chapters 9 to 11 give the rules.
 * The tables of orders 1 and $\ge 2$ begin at 3 m from an OM. Source points
   closer than that get a near-field correction, and the OMs that used it are
   listed in `metadata["near_field"]`.
-* The laser is an isotropic flash. A collimated beam is not represented.
+* The laser is a point, and its brightness depends on the angle to one axis
+  only (chapter 11a). Its housing is left out.
 * Tables belong to one medium and one OM response. A change of either needs new
   tables (chapter 5).
 * Every route needs Numba; the first run of a route compiles its kernels.
@@ -207,7 +210,7 @@ $\ge 2$ (4), the tables and the glass receiver (5), and then the three orders:
 direct light (6), light scattered once (7) and diffuse light (8).
 
 Chapters 9 to 11 follow a source to its response: a shower (9), a muon (10),
-several sources on one clock and the laser (11). Chapter 12 collects the checks
-and the places where the approximations fail. The laboratory of
+several sources on one clock and the laser (11), a laser with a diffuser (11a).
+Chapter 12 collects the checks and the places where the approximations fail. The laboratory of
 {doc}`one directed photon </docs/pencil-validation>` lets you repeat the main
 check yourself.

@@ -224,7 +224,7 @@ level (`test_the_cascade_bounds_the_number_of_cells`).
 ```{figure} ../figures/light_sources/13-cells-per-level.png
 :width: 60%
 
-Cells kept at each level for an electron of 10 GeV, 7469 cells from 10077
+Cells kept at each level for an electron of 10 GeV, 7362 cells from 9944
 steps. Level 0 is the finest. Steps in cells with less than $10^{-5}$ of the
 light pass to the next level.
 ```
@@ -257,13 +257,13 @@ and {py:func}`~lighthit.emission_cells.merge_sums` continues from them.
 :width: 70%
 
 Light of an electron of 10 GeV against the cosine of the direction to the axis,
-for the 10077 steps and for the 29876 elements of its cells. The two histograms
+for the 9944 steps and for the 29448 elements of its cells. The two histograms
 follow each other over the whole range of angles.
 ```
 
 A route uses the cells only when they have at most $1/$`min_reduction` = 1/2
-as many elements as there are steps. The electron of 10 GeV gives 29876
-elements from 10077 steps (the stencil splits its cells), so its route keeps
+as many elements as there are steps. The electron of 10 GeV gives 29448
+elements from 9944 steps (the stencil splits its cells), so its route keeps
 the steps.
 
 ## Numbering the cells

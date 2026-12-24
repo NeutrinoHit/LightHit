@@ -59,9 +59,9 @@ distribution. The argument `phase_function` of the medium takes either law, a
 table of measured values, or a mixture:
 
 ```python
-water = lh.Rayleigh()
-dust = lh.FournierForand(particle_index=1.10, size_slope=3.58)
-mix = lh.Mixture([water, dust], shares=[0.1, 0.9])
+molecules = lh.Rayleigh()
+particles = lh.FournierForand(particle_index=1.10, size_slope=3.58)
+mix = lh.Mixture([molecules, particles], shares=[0.1, 0.9])
 medium = lh.Medium(absorption_per_m=0.02, scattering_per_m=0.022,
                    phase_function=mix, group_index=1.37)
 ```
