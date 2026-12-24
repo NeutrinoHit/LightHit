@@ -201,6 +201,7 @@ flowchart LR
     readout_TimeProfile_values_per_m2[TimeProfile.values_per_m2]
     readout_TimeProfile_rate_per_m2_ns[TimeProfile.rate_per_m2_ns]
     readout_TimeProfile_centers_ns[TimeProfile.centers_ns]
+    readout_window_edges_ns[window_edges_ns]
     readout_frequency_weights[frequency_weights]
     readout_bin_kernel[bin_kernel]
     readout_inverse_bins[inverse_bins]

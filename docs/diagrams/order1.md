@@ -1046,6 +1046,8 @@ flowchart LR
     _prompt_numba__pieces_of[_pieces_of]
     _prompt_numba_normal_plane[normal_plane]
     _prompt_numba_subsegment_cells[subsegment_cells]
+    _prompt_numba__add_second_moments[_add_second_moments]
+    _prompt_numba__occupied_bins[_occupied_bins]
     _prompt_numba_compress_subsegments[compress_subsegments]
     _prompt_numba_finish_pencils[finish_pencils]
     _prompt_numba__pencils_from_sums[_pencils_from_sums]
@@ -1522,9 +1524,11 @@ flowchart LR
   receiver_segment_Order1Result([receiver_segment.Order1Result])
   _prompt_numba__grow_table --> _prompt_numba__hash_slot
   _prompt_numba__pencils_from_sums --> _prompt_numba_normal_plane
+  _prompt_numba_compress_subsegments --> _prompt_numba__add_second_moments
   _prompt_numba_compress_subsegments --> _prompt_numba__cell_number
   _prompt_numba_compress_subsegments --> _prompt_numba__grow_table
   _prompt_numba_compress_subsegments --> _prompt_numba__hash_slot
+  _prompt_numba_compress_subsegments --> _prompt_numba__occupied_bins
   _prompt_numba_compress_subsegments --> _prompt_numba__pieces_of
   _prompt_numba_compress_subsegments --> _prompt_numba__subsegment_point
   _prompt_numba_compress_subsegments --> _prompt_numba_cube_sphere_pixel

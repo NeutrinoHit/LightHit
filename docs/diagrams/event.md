@@ -99,6 +99,7 @@ classDiagram
     min_half_length_m : float
     min_front_slope_ns_per_m : float
     point_like_variance_m2 : float
+    law_angles : int
     direction_norm_atol : float
   }
   class AxialTiming {
@@ -211,6 +212,7 @@ flowchart LR
     viewer_source_timing[source_timing]
     viewer__fit_emission_clock[_fit_emission_clock]
     viewer__display_source[_display_source]
+    viewer__relative_brightness[_relative_brightness]
     viewer__cherenkov_track_marker[_cherenkov_track_marker]
     viewer__stored_shower_marker[_stored_shower_marker]
     viewer__display_track_uid[_display_track_uid]
@@ -239,6 +241,8 @@ flowchart LR
     viewer__validate_readout[_validate_readout]
     viewer__validate_signal[_validate_signal]
     viewer__validate_marker[_validate_marker]
+    viewer__validate_direction[_validate_direction]
+    viewer__validate_brightness[_validate_brightness]
     viewer__validate_timing[_validate_timing]
     viewer_merge_event_viewers[merge_event_viewers]
     viewer_save_event_result[save_event_result]
@@ -262,6 +266,7 @@ flowchart LR
   model_SpectralMedium([model.SpectralMedium])
   phase_functions_HenyeyGreenstein([phase_functions.HenyeyGreenstein])
   phase_functions_phase_function_from_record([phase_functions.phase_function_from_record])
+  readout_window_edges_ns([readout.window_edges_ns])
   receiver_SphereSurface([receiver.SphereSurface])
   transport_TransportKernel([transport.TransportKernel])
   api_build --> transport_TransportKernel
@@ -302,6 +307,7 @@ flowchart LR
   bgvd_load_model --> bgvd__archived_response
   event_common_time_origins --> event__align_streamed_clocks
   event_laser_config --> event_laser_settings
+  event_laser_config --> readout_window_edges_ns
   event_laser_kernel --> event_laser_config
   viewer__detector_payload --> geometry_identifier
   viewer__display_from_header --> viewer__primary_momentum_direction
@@ -318,6 +324,7 @@ flowchart LR
   viewer__display_primary_track --> viewer__has_light
   viewer__display_primary_track --> viewer__track_chords
   viewer__display_source --> viewer__cherenkov_track_marker
+  viewer__display_source --> viewer__relative_brightness
   viewer__display_source --> viewer__stored_shower_marker
   viewer__display_sources --> viewer__display_from_header_items
   viewer__display_sources --> viewer__display_item
@@ -343,6 +350,9 @@ flowchart LR
   viewer__stored_shower_marker --> viewer__fit_emission_clock
   viewer__studio_page --> viewer__fill
   viewer__studio_page --> viewer__read_asset
+  viewer__validate_brightness --> viewer__validate_direction
+  viewer__validate_marker --> viewer__validate_brightness
+  viewer__validate_marker --> viewer__validate_direction
   viewer__validate_marker --> viewer__validate_timing
   viewer__vertex_timing --> viewer_axial_light_profile
   viewer__viewer_diagnostics --> viewer__without_directories

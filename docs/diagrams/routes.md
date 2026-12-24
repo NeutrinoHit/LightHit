@@ -356,7 +356,6 @@ classDiagram
   class _ChargeSelection {
     charge_pe : np.ndarray
     active : np.ndarray
-    fallback : bool
     level : np.ndarray
     metadata : dict
   }
@@ -366,7 +365,6 @@ classDiagram
     spectrum : np.ndarray
     delayed : list[_ShiftedSpectrum]
     delayed_exact_pairs : int
-    fallback : bool
     level : np.ndarray
     predictor_metadata : dict
   }
@@ -681,6 +679,7 @@ flowchart LR
     transport_TransportKernel_response[TransportKernel.response]
     transport_TransportKernel_flash_nodes[TransportKernel.flash_nodes]
     transport_TransportKernel_source_elements[TransportKernel.source_elements]
+    transport__increases[_increases]
     transport_kernel_on_prepared_cache[kernel_on_prepared_cache]
   end
   subgraph _flash_receiver [_flash_receiver]
@@ -778,7 +777,7 @@ flowchart LR
     shower_api__delayed_cells[_delayed_cells]
     shower_api__multiple_scattering[_multiple_scattering]
     shower_api__relative_spectrum[_relative_spectrum]
-    shower_api__late_prompt_bins[_late_prompt_bins]
+    shower_api__prompt_of_active_oms[_prompt_of_active_oms]
     shower_api__shower_bins[_shower_bins]
     shower_api__shower_response[_shower_response]
     shower_api__add_near_field_light[_add_near_field_light]
@@ -924,6 +923,7 @@ flowchart LR
   direct_ring_ring_tables([direct_ring.ring_tables])
   direct_ring_ring_unavailable([direct_ring.ring_unavailable])
   direct_ring_step_spread_angles([direct_ring.step_spread_angles])
+  direct_ring_uniform_bins([direct_ring.uniform_bins])
   directional_acceptance_bandwidth([directional.acceptance_bandwidth])
   directional_first_entry_contract([directional.first_entry_contract])
   directional_table_key([directional.table_key])
@@ -1017,6 +1017,7 @@ flowchart LR
   directed_flash_order1_light --> emission_emission_nodes
   directed_flash_transport_directed_flash --> _flash_receiver__check_table_coverage
   directed_flash_transport_directed_flash --> _flash_receiver__flash_geometry
+  directed_flash_transport_directed_flash --> direct_ring_uniform_bins
   directed_flash_transport_directed_flash --> directed_flash__binned
   directed_flash_transport_directed_flash --> directed_flash__inverted
   directed_flash_transport_directed_flash --> directed_flash__photons_times_area_m2
@@ -1109,7 +1110,6 @@ flowchart LR
   shower_api__direct_light --> shower_api_order0_nodes
   shower_api__exact_or_fallback --> shower_api__zero_charge
   shower_api__first_scattering --> shower_api__prompt_config
-  shower_api__late_prompt_bins --> shower_api__prompt_config
   shower_api__mean_group_index --> radial_tail_detected_spectrum
   shower_api__merge_into_cells --> emission_cells_merge
   shower_api__multiple_scattering --> shower_api__charge_selection
@@ -1120,6 +1120,7 @@ flowchart LR
   shower_api__node_band_light --> shower_api__compile_folded_source
   shower_api__om_clock --> hybrid_orders_readout_origins
   shower_api__predict_charge --> shower_api__zero_charge
+  shower_api__prompt_of_active_oms --> shower_api__prompt_config
   shower_api__radial_screen --> radial_tail_radial_window_counts
   shower_api__radial_screen --> radial_tail_screen_radial_tail
   shower_api__radial_screen --> radial_tail_spectral_attenuation
@@ -1129,7 +1130,6 @@ flowchart LR
   shower_api__scattering_source --> shower_api__predict_charge
   shower_api__scattering_source --> shower_api__radial_screen
   shower_api__shower_bins --> readout_inverse_bins
-  shower_api__shower_bins --> shower_api__late_prompt_bins
   shower_api__shower_bins --> shower_api__relative_spectrum
   shower_api__shower_light --> direct_ring_require_ring
   shower_api__shower_light --> shower_api__merge_into_cells
@@ -1150,6 +1150,7 @@ flowchart LR
   shower_api_transport_shower --> shower_api__direct_light
   shower_api_transport_shower --> shower_api__first_scattering
   shower_api_transport_shower --> shower_api__multiple_scattering
+  shower_api_transport_shower --> shower_api__prompt_of_active_oms
   shower_api_transport_shower --> shower_api__scattering_source
   shower_api_transport_shower --> shower_api__shower_bins
   shower_api_transport_shower --> shower_api__shower_response
