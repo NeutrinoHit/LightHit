@@ -157,6 +157,7 @@ from ._flash_receiver import (ACCEPTANCE_SCAN_NODES, DirectedBrightness, _active
                               _flash_geometry, direct_nodes)
 from ._ring_light_numba import Clock
 from .axial_source import AxialSource, AxisFrame, channel_index
+from .direct_ring import uniform_bins
 from .emission import emission_nodes
 from .prompt import acceptance_polynomial
 from .readout import readout_bins
@@ -533,7 +534,7 @@ def transport_directed_flash(kernel: TransportKernel, flash: DirectedFlash) -> H
     ------
     ValueError
         If the source is inside the glass of an OM, if the table knows only an
-        isotropic source, or if an OM beyond the table can have light above
+        isotropic source, if the time bins are not equal, or if an OM beyond the table can have light above
         the threshold.
 
     Example
@@ -550,6 +551,8 @@ def transport_directed_flash(kernel: TransportKernel, flash: DirectedFlash) -> H
     if kernel.config.source_degree < 1:
         raise ValueError("this laser table holds an isotropic source only; build one with "
                          "lighthit-laser-table --source-degree 64")
+    if not uniform_bins(kernel.config.relative_time_edges_ns):
+        raise ValueError("a directed flash needs time bins of equal width: laser_config(..., bin_ns=...) makes them")
     # 1. geometry
     geometry = _flash_geometry(kernel, flash, receiver_contract=kernel.receiver_contract())
     receivers = flash_receivers(kernel, flash)

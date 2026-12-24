@@ -724,8 +724,10 @@ def narrow_bins(width_ns: float, kernel: TransportKernel, radius_m: float) -> st
     """
     entry_ns = entry_time_ns(kernel, radius_m)
     if width_ns < entry_ns:
+        smallest_ns = np.ceil(100 * entry_ns) / 100
         return (f"time bins of {width_ns:g} ns, below the {entry_ns:.4f} ns light takes from the entry "
-                f"into an OM sphere to its centre plane (R n_g/c)")
+                f"into an OM sphere to its centre plane (R n_g/c); take bins of {smallest_ns:g} ns or wider: "
+                f"bin_ns of Detector.open or relative_time_edges_ns of KernelConfig")
     return None
 
 
@@ -783,9 +785,8 @@ def require_ring(kernel: TransportKernel) -> None:
     """
     reason = ring_unavailable(kernel)
     if reason is not None:
-        raise ValueError(f"order 0 is the direct ring, which needs every OM to be a sphere of "
-                         f"one radius (DetectorArray.receiver_surface) and uniform time bins no "
-                         f"narrower than R n_g/c; this kernel has {reason}")
+        raise ValueError(f"the direct light (order 0) needs every OM to be a sphere of one radius "
+                         f"(DetectorArray.receiver_surface) and equal time bins; this kernel has {reason}")
 
 
 # ---------------------------------------------------------------------------

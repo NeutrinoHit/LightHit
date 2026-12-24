@@ -1,4 +1,6 @@
 """Directed point flash: limits of every step, plain numpy references, the isotropic flash."""
+from dataclasses import replace
+
 import numpy as np
 import pytest
 from scipy.integrate import nquad
@@ -226,6 +228,15 @@ def test_an_isotropic_table_is_refused():
                                                 radial_range_m=(4.0, 14.0), kernel_settings=dict(source_degree=0)))
     with pytest.raises(ValueError, match="source-degree"):
         transport_directed_flash(isotropic, laser(LambertianEmission()))
+
+
+def test_unequal_time_bins_are_refused(laser_kernel):
+    """Order 1 is binned with one width: on wider late bins it landed in the wrong ones."""
+    edges_ns = laser_kernel.config.relative_time_edges_ns
+    uneven = lh.TransportKernel(laser_kernel.medium, laser_kernel.detector, config=replace(
+        laser_kernel.config, relative_time_edges_ns=np.r_[edges_ns[:14], edges_ns[14::4]]))
+    with pytest.raises(ValueError, match="equal width"):
+        transport_directed_flash(uneven, laser(LambertianEmission()))
 
 
 def test_light_beyond_the_table_is_refused(laser_kernel):
