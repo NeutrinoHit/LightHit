@@ -163,28 +163,26 @@ the fluctuation of one event. The route keeps one `W`: the azimuth alone
 leaves an error of the same size. In the response of an OM the error is
 diluted by order 0, which is exact, and by the light of the muon itself.
 
-Against the same events with every step in order 1 (Baikal-GVD cluster,
-14 cores, `first_halo_GeV` = 0 and 1):
+Against the same events with every step in order 1 (synthetic array of 288 OMs,
+6 threads of a MacBook Pro M4 Pro, 2026-12-25, `first_halo_GeV` = 0 and 1):
 
 | Muon | Wall, s | CPU, s | Total charge | Charge of an OM, median / largest error | Largest error over `sqrt(Q)` | 2 ln L |
 |---|---|---|---|---|---|---|
-| 100 GeV along a string | 52 -> 42 | 277 -> 133 | +0.05 % | 0.4 % / 1.1 % | 0.02 | 0.033 |
-| 1 TeV, 1.5 m from a string | 119 -> 68 | 886 -> 362 | +0.02 % | 0.3 % / 5.0 % | 0.03 | 0.053 |
-| 100 GeV, 20 m from a string | 29 -> 15 | 147 -> 44 | +0.1 % | 1.1 % / 3.4 % | 0.01 | 0.011 |
-| 100 GeV, inclined | 24 -> 19 | 100 -> 43 | -1.1 % | 0.5 % / 2.0 % | 0.05 | 0.009 |
+| 100 GeV, 5 m from a string | 35 -> 23 | 120 -> 53 | -0.09 % | 0.3 % / 1.5 % | 0.07 | 0.046 |
+| 1 TeV, 1.5 m from a string | 68 -> 30 | 233 -> 87 | +0.04 % | 0.3 % / 1.4 % | 0.04 | 0.14 |
+| 100 GeV, 20 m from a string | 36 -> 27 | 123 -> 54 | +0.01 % | 0.4 % / 1.6 % | 0.02 | 0.012 |
+| 100 GeV, inclined | 42 -> 24 | 128 -> 54 | -0.12 % | 0.3 % / 1.4 % | 0.04 | 0.018 |
 
-Compare times within a row: the runs of this table and of the cone table in
-`muon-primary-transport.md` are separate series. `Q` is
-the charge of the OM in pe, `sqrt(Q)` its Poisson fluctuation.
-The errors of an OM are over the OMs above 0.1 pe (third row: above 0.01 pe).
-The OMs above the threshold are the same in both answers.
+`Q` is the charge of the OM in pe, `sqrt(Q)` its Poisson fluctuation.
+The errors of an OM are over the OMs above 0.1 pe; down to 0.01 pe the largest one is
+3.7 %. The active OMs are the same in both answers at 100 GeV; at 1 TeV the two sets
+differ at the threshold.
 
 `2 ln L` is twice the log-likelihood ratio of the two answers, summed over
 the OMs and 5 ns bins, with the exact answer as the Poisson mean: the number
 that tells whether data can distinguish them. Values far below 1 mean that
-the difference is hidden in the fluctuations of the photoelectrons. The
-inclined muon loses 0.12 pe of 6.2 pe at one OM: single electrons of 0.1-1 GeV
-fly towards it.
+the difference is hidden in the fluctuations of the photoelectrons. The largest
+errors come from single electrons of 0.1-1 GeV that fly towards an OM.
 `first_halo_GeV` = 0.1 keeps such electrons as steps; `0` switches the line
 off:
 
