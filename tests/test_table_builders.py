@@ -195,6 +195,24 @@ def test_glass_flash_publishes_matching_directional_table(tmp_path, optics):
     assert table.receiver_contract["radius_m"] == .25
 
 
+def test_every_laser_table_declares_its_frequencies_and_those_of_the_readout(tmp_path, optics):
+    """An isotropic flash reads its bins from a few frequencies crowded at zero, on 321 equal steps."""
+    from lighthit.event import laser_config
+    from lighthit.readout import READOUT_PER_NS, table_frequencies
+    model, model_path, vertex = optics
+    vertex = replace(vertex, angular_pairs=12, return_angle_nodes=64, return_path_nodes=256)
+    settings_path = tmp_path / "shower-data.json"
+    settings_path.write_text(json.dumps(dict(kernel_settings=dict(
+        scattering_degree=4, receiver_vertex=asdict(vertex),
+    ))))
+    output = tmp_path / "flash"
+    build_laser_table("--model", model_path, "--settings", settings_path,
+                      "--output", output, "--wavelength", 450, "--frequencies", 3)
+    config = laser_config(model.detector, cache_directory=output)
+    np.testing.assert_array_equal(config.omega_per_ns, table_frequencies(3))
+    np.testing.assert_array_equal(config.readout_omega_per_ns, READOUT_PER_NS)
+
+
 def test_a_laser_table_declares_its_range_and_serves_a_subset(tmp_path, optics):
     from lighthit.event import laser_config, laser_kernel
     model, model_path, vertex = optics

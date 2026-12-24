@@ -20,9 +20,11 @@ evaluated at run time and needs no table.
 A laser with a diffuser (:class:`lighthit.DirectedFlash`) needs the harmonics
 of its angular law: ``--source-degree 64``. One such table serves every law
 and every axis. It is read for the orders >= 2 only, because order 1 of a
-directed flash is an integral in time (:mod:`lighthit.directed_flash`). The
-light scattered many times has a smooth spectrum, so 65 frequencies crowded
-at zero replace the 321 of the isotropic table.
+directed flash is an integral in time (:mod:`lighthit.directed_flash`).
+
+The spectrum relative to the first possible arrival is smooth, so 65
+frequencies crowded at zero (:func:`lighthit.readout.table_frequencies`) carry
+the time bins. The cost of a table grows with their number.
 
 The frequency blocks are built in worker processes and checkpointed: repeat
 the same command to resume. The output directory receives
@@ -36,8 +38,8 @@ the same command to resume. The output directory receives
 
 Example::
 
-    lighthit-laser-table \\
-        --model MODEL.npz --settings DATA/tables/shower-data.json \\
+    lighthit-laser-table \
+        --model MODEL.npz --settings DATA/tables/shower-data.json \
         --output OUT/laser-glass-532 --wavelength 532 --jobs 3
 
 Notation
@@ -62,11 +64,9 @@ Method
 ------
 1. Read the serialized model and the receiver settings from the shower
    manifest (:func:`receiver_settings`).
-2. Make the kernel of the flash on the frequency grid
-   :math:`\omega_j` on :math:`[0, \omega_{\max}]`, uniform for the isotropic
-   flash (:func:`frequency_grid`) and dense at zero for a directed one
-   (:func:`lighthit.readout.table_frequencies`,
-   :func:`flash_kernel`); it names the table ``directional-<key>.npz``.
+2. Make the kernel of the flash (:func:`flash_kernel`) on the frequencies
+   :math:`\omega_j` of :func:`frequency_grid`; it names the table
+   ``directional-<key>.npz``.
 3. If the table is missing, use
    ``lighthit.receiver_bank.prepare_receiver_bank`` to build the frequency
    blocks (:func:`build_table`) and publish ``directional-<key>.npz`` and
@@ -98,18 +98,11 @@ from lighthit.receiver import SphereSurface
 from lighthit.receiver_bank import prepare_receiver_bank
 from lighthit.receiver_vertex import ReceiverVertexConfig
 
-#: Largest table frequency :math:`\omega_{\max}`, 1/ns: the end of the default
-#: grid of ``lighthit.transport.KernelConfig.omega_per_ns``,
-#: ``linspace(0, 1.2, 321)``.
-OMEGA_MAX_PER_NS = 1.2
-
-#: Default number of frequencies: the length of the same default grid.
-DEFAULT_FREQUENCIES = 321
-
-#: Default number of frequencies of a directed table. Its bins of the orders
-#: >= 2 agree with those of the 321 uniform frequencies to the difference
-#: quoted in ``docs/directed-flash.md``, section "Errors".
-DIRECTED_FREQUENCIES = 65
+#: Default number of frequencies. Cut from a table of 321 equal steps to these 65,
+#: the 5 ns bins of an isotropic flash move by at most 1.4e-4 of the charge of an
+#: OM at 3 m that looks away, by less than 2e-5 from 10 m on (half the sum of the
+#: absolute differences; orders 1 and >= 2, synthetic water, 450 nm).
+DEFAULT_FREQUENCIES = 65
 
 #: Default wavelength, nm: the 532 nm flash of ``docs/event-and-laser.md``.
 DEFAULT_WAVELENGTH_NM = 532.0
@@ -163,27 +156,28 @@ def receiver_settings(path: str | Path) -> dict:
 
 
 def frequency_grid(frequencies: int) -> np.ndarray:
-    r"""Table frequencies :math:`\omega_j = j\,\omega_{\max}/(J - 1)`, 1/ns (step 2).
+    r"""Table frequencies :math:`\omega_j` (step 2).
 
     Parameters
     ----------
     frequencies : int
-        :math:`J`, the number of frequencies.
+        The number of frequencies.
 
     Returns
     -------
     (J,) array
-        Uniform grid on :math:`[0, \omega_{\max}]`, ``OMEGA_MAX_PER_NS``. One
+        1/ns, dense at zero (:func:`lighthit.readout.table_frequencies`). One
         frequency gives :math:`\omega = 0`, the time-integrated table.
 
     Examples
     --------
-    >>> frequency_grid(4).round(12).tolist()
-    [0.0, 0.4, 0.8, 1.2]
+    >>> grid = frequency_grid(65)
+    >>> float(grid[0]), float(grid[-1])
+    (0.0, 1.2)
     >>> frequency_grid(1).tolist()
     [0.0]
     """
-    return np.linspace(0.0, OMEGA_MAX_PER_NS, frequencies)
+    return table_frequencies(frequencies) if frequencies > 1 else np.zeros(1)
 
 
 def flash_kernel(model, *, output: Path, omega_per_ns: np.ndarray, settings: dict | None,
@@ -275,6 +269,27 @@ def write_build_record(kernel, *, output: Path, wavelength_nm: float, target: Pa
         package_version=lh.__version__))
 
 
+def declared_settings(config: "lh.KernelConfig", settings: dict) -> dict:
+    """The settings of ``laser-data.json``: those of the receiver and the grids of the table (step 4).
+
+    With the range of distances declared, the table also serves a subset of the
+    OMs. The readout needs equal steps in frequency, finer than those of the
+    table; a table of one frequency has no time bins and no readout.
+
+    Example
+    -------
+    >>> config = lh.KernelConfig(omega_per_ns=frequency_grid(1), radial_range_m=(3., 300.))
+    >>> declared = declared_settings(config, dict(source_degree=0))
+    >>> declared["source_degree"], declared["radial_range_m"], "readout_omega_per_ns" in declared
+    (0, [3.0, 300.0], False)
+    """
+    declared = dict(settings, radial_range_m=list(config.radial_range_m), k_panel_per_m=config.k_panel_per_m,
+                    omega_per_ns=config.omega_per_ns.tolist())
+    if len(config.omega_per_ns) > 1:
+        declared["readout_omega_per_ns"] = READOUT_PER_NS.tolist()
+    return declared
+
+
 def write_laser_manifest(output: Path, *, wavelength_nm: float, settings: dict) -> None:
     """Write ``laser-data.json``, the settings that select the table (step 4)."""
     law = "directed" if settings["source_degree"] else "isotropic"
@@ -325,9 +340,9 @@ def parse_arguments(argv: list[str] | None) -> argparse.Namespace:
                         help="glass vertex from two numbers of angular pairs, also if the bundle was built without: "
                              "smaller error of the orders >= 2 for a near OM that looks away from the flash; "
                              "2.6 times the time, up to 6.5 GB per process")
-    parser.add_argument("--frequencies", type=int,
-                        help=f"table frequencies on [0, 1.2] /ns (default {DEFAULT_FREQUENCIES}, uniform; "
-                             f"{DIRECTED_FREQUENCIES}, dense at zero, with --source-degree)")
+    parser.add_argument("--frequencies", type=int, default=DEFAULT_FREQUENCIES,
+                        help=f"table frequencies on [0, 1.2] /ns, dense at zero (default {DEFAULT_FREQUENCIES}); "
+                             "1 gives the charge without the time bins")
     parser.add_argument("--max-radius", type=float, metavar="M",
                         help="largest distance from a flash to an OM, m (default: from the centre of the array "
                              "to its farthest OM); needed for a flash away from the centre")
@@ -351,10 +366,7 @@ def main(argv: list[str] | None = None) -> int:
     output = args.output.expanduser().resolve()
     output.mkdir(parents=True, exist_ok=True)
     # 2. the kernel of the flash and the name of its table
-    directed = args.source_degree > 0
-    frequencies = args.frequencies or (DIRECTED_FREQUENCIES if directed else DEFAULT_FREQUENCIES)
-    dense_at_zero = directed and frequencies > 1
-    omega_per_ns = table_frequencies(frequencies) if dense_at_zero else frequency_grid(frequencies)
+    omega_per_ns = frequency_grid(args.frequencies)
     kernel = flash_kernel(model, output=output, omega_per_ns=omega_per_ns, settings=settings,
                           max_radius_m=args.max_radius)
     wavelength_nm = float(args.wavelength)
@@ -368,16 +380,8 @@ def main(argv: list[str] | None = None) -> int:
                            args=args, wall_seconds=perf_counter() - began)
         if not args.keep_blocks:
             shutil.rmtree(bank)
-    # 4. the manifest that selects the table. It declares the range of
-    # distances, so that the table also serves a subset of the OMs, and a
-    # frequency grid other than the default.
-    settings = dict(settings, radial_range_m=list(kernel.config.radial_range_m),
-                    k_panel_per_m=kernel.config.k_panel_per_m)
-    if directed or frequencies != DEFAULT_FREQUENCIES:
-        settings = dict(settings, omega_per_ns=omega_per_ns.tolist())
-    if dense_at_zero:
-        settings = dict(settings, readout_omega_per_ns=READOUT_PER_NS.tolist())
-    write_laser_manifest(output, wavelength_nm=wavelength_nm, settings=settings)
+    # 4. the manifest that selects the table
+    write_laser_manifest(output, wavelength_nm=wavelength_nm, settings=declared_settings(kernel.config, settings))
     # 5. the table must now be found under the settings the manifest declares
     check_written_table(model, output=output, wavelength_nm=wavelength_nm, omega_per_ns=omega_per_ns,
                         source_degree=args.source_degree)
