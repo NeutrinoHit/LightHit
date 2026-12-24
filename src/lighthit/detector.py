@@ -294,7 +294,7 @@ class Detector:
         """Charge of a flash in every OM, all orders, without a laser table.
 
         The charge is the spectrum at zero frequency, so one frequency is
-        solved in memory instead of the 321 of a table. The radial range runs
+        solved in memory instead of all those of a table. The radial range runs
         from :data:`lighthit.geometry.MINIMUM_RANGE_M` [0] to
         :data:`lighthit.geometry.RANGE_MARGIN` times the distance of the
         farthest OM from the flash; the glass settings are those of the
