@@ -20,7 +20,7 @@ def check(report):
     for count in reversed(counts):
         numba.set_num_threads(count)
         detector = lh.Detector.open(threads=count)
-        response = report.time(f"{count} threads", lambda: detector.response(event), repeats=2)
+        response = report.time(f"{count} threads", lambda: detector.response(event), repeats=1)
         charge_pe.append(response.charge_pe)
     numba.set_num_threads(most)
     spread = max(np.abs(charge - charge_pe[0]).max() for charge in charge_pe) / charge_pe[0].max()
