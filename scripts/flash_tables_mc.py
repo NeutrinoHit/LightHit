@@ -20,7 +20,8 @@ symbol                               code                  unit   meaning
 :math:`r`                            ``radius_m``          m      flash to the centre of the OM
 :math:`R`                            ``glass_m``           m      radius of the glass sphere
 :math:`c`                            ``look``              1      cosine between OM axis and the flash
-:math:`a(x)`                         ``polynomial``        1      angular acceptance, degree 2
+:math:`a(x)`                         ``polynomial``        1      angular acceptance :math:`\sum_k a_k x^k`
+:math:`\alpha_\ell`                  ``alpha``             1      its Legendre coefficients
 :math:`s`                            ``path_m``            m      path of the photon
 :math:`t`                            ``time_ns``           ns     :math:`(s - r)/v`, after the front
 ===================================  ====================  =====  =====================================
@@ -37,9 +38,13 @@ Method
    then moves along the flight, and the path of the centre inside the shell
    :math:`r(1 \pm 0.02)` is the estimate. Entries after the first are not removed:
    far from the flash their share is :math:`O(R^2)` of a scattering length.
-4. The tables give the same quantity per photon and :math:`\pi R^2`
+4. The angular acceptance is that of the OMs of the bundle, a polynomial of any
+   degree (:meth:`lighthit.TransportKernel.acceptance`); ``--blind`` takes
+   :math:`((1 + x)/2)^2`, which sees nothing from behind.
+5. The tables give the same quantity per photon and :math:`\pi R^2`
    (:func:`lighthit._flash_receiver.first_entry_contraction`). Printed are the
-   ratios of the charge and the shares of order >=2 later than 50 to 300 ns.
+   ratios of the charge and the shares of order >=2 later than 50 to 300 ns, up to
+   the end of the readout at 750 ns.
 
 The cut of the spectrum at 1.2 rad/ns leaves ringing in the table readout, up to
 0.3 % of the charge in the share of late light. With the default numbers of
@@ -48,13 +53,16 @@ photons one wavelength took 56 s on 12 threads (Linux, 2026-12-23).
 from __future__ import annotations
 
 import argparse
+import json
 from pathlib import Path
 
 import numba as nb
 import numpy as np
 
+from lighthit import KernelConfig, TransportKernel, load_model
 from lighthit._flash_receiver import first_entry_contraction
 from lighthit.directional import DirectionalCache
+from lighthit.prompt import acceptance_polynomial
 from lighthit.readout import READOUT_PER_NS, readout_bins
 
 #: Distances of the two estimates, m.
@@ -74,10 +82,8 @@ TIME_START_NS, TIME_STEP_NS, TIME_BINS = -5.0, 5.0, 151
 LATE_NS = (50.0, 100.0, 150.0, 300.0)
 #: Bins of the table readout, ns after the front.
 EDGES_NS = np.arange(-60.0, 750.1, 5.0)
-#: Acceptances :math:`a_0 P_0 + a_1 P_1 + a_2 P_2`: the synthetic OM, and
-#: :math:`((1 + x)/2)^2`, which sees nothing from behind.
-SYNTHETIC_OM = np.array([0.45 + 0.10 / 3, 0.45, 0.20 / 3])
-BLIND_OM = np.array([1 / 3, 1 / 2, 1 / 6])
+#: Legendre coefficients :math:`\alpha_\ell` of :math:`((1 + x)/2)^2 = P_0/3 + P_1/2 + P_2/6`.
+BLIND_ALPHA = 4 * np.pi * np.array([1 / 3, 1 / 2 / 3, 1 / 6 / 5])
 
 
 @nb.njit
@@ -118,8 +124,11 @@ def isotropic():
 
 @nb.njit
 def acceptance(x, polynomial):
-    """:math:`a(x)` from its three Legendre coefficients."""
-    return polynomial[0] + polynomial[1] * x + polynomial[2] * (1.5 * x * x - 0.5)
+    """:math:`a(x)` by the scheme of Horner."""
+    value = 0.0
+    for k in range(len(polynomial) - 1, -1, -1):
+        value = value * x + polynomial[k]
+    return value
 
 
 @nb.njit(parallel=True)
@@ -217,9 +226,30 @@ def far_shells(photons, mus, mua, g, speed, polynomial, radii_m, glass_m):
 
 
 def nearest_table(bundle: Path, wavelength_nm: float) -> DirectionalCache:
-    """The RTE table of the wavelength node closest to ``wavelength_nm``."""
-    tables = [DirectionalCache.load(path) for path in sorted((bundle / "tables/rte-cache").glob("directional-*.npz"))]
-    return min(tables, key=lambda table: abs(table.medium.wavelength_nm - wavelength_nm))
+    """The RTE table of the wavelength node closest to ``wavelength_nm``, the only one that is read whole."""
+    paths = sorted((bundle / "tables/rte-cache").glob("directional-*.npz"))
+    if not paths:
+        raise FileNotFoundError(f"no directional-*.npz in {bundle / 'tables/rte-cache'}: give the bundle directory")
+    return DirectionalCache.load(min(paths, key=lambda path: abs(table_wavelength_nm(path) - wavelength_nm)))
+
+
+def table_wavelength_nm(path: Path) -> float:
+    """Wavelength in the metadata of a table."""
+    with np.load(path, allow_pickle=False) as table:
+        return float(json.loads(str(table["metadata"]))["medium"]["wavelength_nm"])
+
+
+def om_alpha(bundle: Path, table_degree: int, *, blind: bool = False) -> np.ndarray:
+    r"""Legendre coefficients :math:`\alpha_\ell` of the OM up to at least the degree of the table (step 4)."""
+    if blind:
+        alpha = BLIND_ALPHA
+        if table_degree < len(alpha) - 1:
+            raise ValueError(f"--blind needs tables of acceptance degree 2, these have {table_degree}")
+    else:
+        model = load_model(bundle / "model/bgvd-model.npz")
+        config = KernelConfig(cache_directory=None)
+        alpha = TransportKernel(model.medium, model.detector, config=config).acceptance().alpha
+    return np.pad(alpha, (0, max(0, table_degree + 1 - len(alpha))))
 
 
 def sphere_centres(radius_m: float) -> np.ndarray:
@@ -245,8 +275,11 @@ def main():
     table = nearest_table(args.bundle, args.wavelength)
     medium, omega = table.medium, table.grid.omega_per_ns
     glass_m = table.receiver_contract["radius_m"]
-    polynomial = BLIND_OM if args.blind else SYNTHETIC_OM
-    alpha = polynomial * 4 * np.pi / (2 * np.arange(3) + 1)
+    if medium.g is None:
+        raise SystemExit("the Monte Carlo turns photons by the Henyey-Greenstein law only; "
+                         f"this table has {medium.phase_function}")
+    alpha = om_alpha(args.bundle, table.table.acceptance_degree, blind=args.blind)
+    polynomial = acceptance_polynomial(alpha)
     optics = medium.scattering_per_m, medium.absorption_per_m, medium.g
     print(f"{medium.wavelength_nm:.1f} nm, mu_s, mu_a, g = {optics}, {len(omega)} frequencies", flush=True)
 
@@ -261,7 +294,7 @@ def main():
 
     batches = far_shells(args.far_photons, *optics, medium.speed_m_per_ns, polynomial, np.array(FAR_M), glass_m)
     mean, error = mean_and_error(batches.sum(-1))
-    middle_ns = TIME_START_NS + TIME_STEP_NS * (np.arange(TIME_BINS + 1) + 0.5)
+    middle_ns = TIME_START_NS + TIME_STEP_NS * (np.arange(TIME_BINS) + 0.5)
     for i, radius_m in enumerate(FAR_M):
         for f, look in enumerate((1.0, -1.0)):
             spectrum = first_entry_contraction(table, [radius_m], [look], alpha)[:, 0]
@@ -271,7 +304,9 @@ def main():
             relative = spectrum[:, 1] * np.exp(-1j * omega * radius_m / medium.speed_m_per_ns)
             bins = readout_bins(omega, relative[:, None], EDGES_NS, readout_omega_per_ns=READOUT_PER_NS)[0]
             for late_ns in LATE_NS:
-                share, spread = mean_and_error(batches[:, i, 1, f][:, middle_ns > late_ns].sum(1) / mean[i, 1, f])
+                # the last bin of the Monte Carlo holds the light after the end of the table readout
+                in_window = batches[:, i, 1, f, :TIME_BINS]
+                share, spread = mean_and_error(in_window[:, middle_ns > late_ns].sum(1) / mean[i, 1, f])
                 read = bins[EDGES_NS[:-1] >= late_ns].sum() / spectrum[0, 1].real
                 print(f"    later than {late_ns:3.0f} ns: MC {share:.3e} +- {spread:.0e}, table {read:.3e}", flush=True)
 
