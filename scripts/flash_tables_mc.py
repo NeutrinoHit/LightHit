@@ -46,8 +46,9 @@ Method
    ratios of the charge and the shares of order >=2 later than 50 to 300 ns, up to
    the end of the readout at 750 ns.
 
-The cut of the spectrum at 1.2 rad/ns leaves ringing in the table readout, up to
-0.3 % of the charge in the share of late light. With the default numbers of
+The cut of the spectrum at 1.2 rad/ns leaves ringing in the table readout: the
+shares of late light move by up to 0.2 % of the charge at 30 m and by less than
+0.1 % from 100 m on (example water, 452 nm, 2026-12-25). With the default numbers of
 photons one wavelength took 56 s on 12 threads (Linux, 2026-12-23).
 """
 from __future__ import annotations
