@@ -201,7 +201,7 @@ class ShowerConfig:
     factor-two fallback margin (docs/shower-route.md, order >=2 settings). The
     prompt delay and delayed cell width are both 20 ns; these two defaults
     are chosen by hand and have not been measured against a finer split. Both
-    must stay well below :math:`\\pi/\\Delta\\omega` = 84 ns of the largest step
+    must stay well below :math:`\pi/\Delta\omega` = 84 ns of the largest step
     of ``FREQUENCIES_PER_NS``.
 
     Example
@@ -877,11 +877,10 @@ class _ExactCharge:
 
 @dataclass(frozen=True)
 class _ChargeSelection:
-    """Order charges (M, 3) in pe, active OMs, fallback flag, charge level and record."""
+    """Order charges (M, 3) in pe, active OMs, charge level and record."""
 
     charge_pe: np.ndarray
     active: np.ndarray
-    fallback: bool
     level: np.ndarray
     metadata: dict
 
@@ -895,7 +894,6 @@ class _Scattering:
     spectrum: np.ndarray
     delayed: list[_ShiftedSpectrum]
     delayed_exact_pairs: int
-    fallback: bool
     level: np.ndarray
     predictor_metadata: dict
 
@@ -985,9 +983,10 @@ def transport_shower(
 
     # 6. Integrate all orders in the same OM bins and form the response.
     with timings.stage("readout_seconds"):
-        bins = _shower_bins(
-            kernel, setup.light, direct, prompt=prompt, scattering=scattering, tables=setup.tables,
-            clock=setup.clock, config=config)
+        prompt = _prompt_of_active_oms(kernel, setup.light, prompt, scattering=scattering, clock=setup.clock,
+                                       config=config)
+        bins = _shower_bins(kernel.config.relative_time_edges_ns, direct, prompt=prompt, scattering=scattering,
+                            tables=setup.tables, clock=setup.clock)
     response = _shower_response(
         kernel, setup, bins, direct=direct, prompt=prompt, scattering=scattering,
         axial=axial, config=config, timings=timings.finish())
@@ -1483,7 +1482,7 @@ def _charge_selection(direct, prompt, sources, *, radial, receivers, prediction,
     if not np.all(prompt.active[active]) and not exact.fallback:
         raise RuntimeError("prompt bins are missing for an active OM")
     return _ChargeSelection(
-        charge_pe=charge, active=active, fallback=exact.fallback, level=level,
+        charge_pe=charge, active=active, level=level,
         metadata=_predictor_metadata(exact, prediction=prediction, config=config))
 
 
@@ -1552,7 +1551,7 @@ def _multiple_scattering(direct, prompt, node_light, *, tables, receivers, radia
     return _Scattering(
         charge_pe=selected.charge_pe, active=selected.active, spectrum=spectrum, delayed=delayed,
         delayed_exact_pairs=exact_pairs,
-        fallback=selected.fallback, level=selected.level, predictor_metadata=selected.metadata)
+        level=selected.level, predictor_metadata=selected.metadata)
 
 
 def _relative_spectrum(spectrum, origins_ns, tables):
@@ -1599,24 +1598,31 @@ def _relative_spectrum(spectrum, origins_ns, tables):
     return relative
 
 
-def _late_prompt_bins(kernel, light, prompt, *, active, clock, config):
-    """The pencil response, recomputed with all bins if the fallback activated a screened-out OM."""
+def _prompt_of_active_oms(kernel, light, prompt, *, scattering, clock, config):
+    """The pencil response with the charge and the bins of every active OM.
+
+    The fallback of the order >=2 charge can activate an OM that the screen
+    of order 1 left with an estimate and without bins. The pencils are then
+    transported again without the screen, and the exact order-1 charge
+    replaces the estimate in ``scattering.charge_pe``.
+    """
+    active = scattering.active
     if np.all(prompt.active[active]):
         return prompt
-    return kernel.transport_prompt(
+    if not np.all(prompt.computed[active]):
+        raise ValueError("prompt did not compute every active OM")
+    prompt = kernel.transport_prompt(
         light.prompt_source, replace(_prompt_config(config), screen=False),
         compute_bins_for_all=True, time_origin_ns=clock.prompt_origins_ns)
+    scattering.charge_pe[active, 1] = prompt.charge_orders_pe[active, 1]
+    return prompt
 
 
-def _shower_bins(kernel, light, direct, *, prompt, scattering, tables, clock, config):
+def _shower_bins(edges, direct, *, prompt, scattering, tables, clock):
     """Read the direct, first and multiple-scattering light on common relative edges."""
     active = scattering.active
-    if scattering.fallback and not np.all(prompt.computed[active]):
-        raise ValueError("prompt did not compute every active OM")
-    edges = kernel.config.relative_time_edges_ns
     components = np.zeros((len(active), len(edges) - 1, 3))
     if np.any(active):
-        prompt = _late_prompt_bins(kernel, light, prompt, active=active, clock=clock, config=config)
         components[active, :, :2] = prompt.bins_orders_pe[active]
         components[active, :, 0] = direct.bins_pe[active]
         origins_ns = clock.origins_ns[active]

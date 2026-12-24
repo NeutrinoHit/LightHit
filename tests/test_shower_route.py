@@ -258,6 +258,43 @@ def test_predicted_charge_never_activates_an_om(kernel4, monkeypatch):
     assert np.all(levels[levels > 0] == 2)
 
 
+def test_an_om_activated_by_the_fallback_has_the_charge_of_its_bins(kernel4, monkeypatch):
+    """The screen of order 1 drops an OM, the exact order >=2 brings it back: its order 1 is then the exact one."""
+    import lighthit.shower.ge2 as ge2
+    original = ge2.collapse
+    settings = ShowerConfig(basis=lh.ShowerBasis(cell_m=0.5), prompt=lh.PromptConfig(), frequency_nodes=9,
+                            band_rank=2)
+    elements = shower(elements=2000)
+    exact = transport_shower(kernel4, elements, config=replace(settings, prompt=lh.PromptConfig(screen=False)))
+    charge_pe = exact.charge_components_pe
+    # one OM reaches the threshold with order 1, where the prediction fails; the other with its order >=2 only
+    bright = np.argmax(charge_pe[:, 1])
+    threshold_pe = 0.5 * charge_pe[bright, 1]
+    om = np.argmax(np.where(charge_pe[:, 1] < threshold_pe, charge_pe[:, 2], 0.0))
+    assert charge_pe[om, 2] > threshold_pe
+    kernel = lh.TransportKernel(kernel4.medium, kernel4.detector, replace(kernel4.config, threshold_pe=threshold_pe))
+    monkeypatch.setattr(ge2, "collapse", lambda sources, pieces: [
+        replace(item, channels=item.channels * 1e-6) for item in original(sources, pieces)])
+    route = transport_shower(kernel, elements, config=settings)
+    assert route.metadata["ge2_predictor"]["fallback_to_exact"] is True and route.active[om]
+    np.testing.assert_allclose(route.charge_components_pe[om, 1], charge_pe[om, 1], rtol=1e-12)
+    np.testing.assert_allclose(route.components_pe[om, :, 1], exact.components_pe[om, :, 1], rtol=1e-12)
+
+
+def test_narrow_bins_add_up_to_wide_ones(kernel4):
+    """Bins of 1.25 ns: the charge of the 5 ns bins, order by order, and their content when summed by four."""
+    from lighthit.readout import window_edges_ns
+    settings = ShowerConfig(basis=lh.ShowerBasis(cell_m=0.5), prompt=lh.PromptConfig(screen=False), frequency_nodes=9,
+                            band_rank=2)
+    wide, narrow = (
+        transport_shower(lh.TransportKernel(kernel4.medium, kernel4.detector, replace(
+            kernel4.config, relative_time_edges_ns=window_edges_ns(bin_ns))), shower(), config=settings)
+        for bin_ns in (5.0, 1.25))
+    np.testing.assert_allclose(narrow.charge_components_pe, wide.charge_components_pe, rtol=1e-12)
+    by_four = narrow.components_pe.reshape(len(kernel4.detector), -1, 4, 3).sum(axis=2)
+    np.testing.assert_allclose(by_four, wide.components_pe, atol=1e-10 * wide.charge_pe.max())
+
+
 def test_fused_prompt_bands_keep_direct_light_and_stay_close(kernel4):
     elements = shower(elements=200)
     plain = kernel4.transport_prompt(elements, lh.PromptConfig(screen=False, element_method="grouped"))
