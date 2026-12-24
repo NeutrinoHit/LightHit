@@ -1,7 +1,8 @@
 """What does the interaction of a muon neutrino look like?
 
 A muon neutrino of 1 TeV exchanges a W boson with a proton 30 m from the centre
-of the array. The hadrons make a shower, and the muon leaves the array.
+of the array. The hadrons make a shower, and a muon of 511 GeV leaves the array.
+In this event a second muon, of 203 GeV, comes out together with the hadrons.
 """
 
 
