@@ -1,10 +1,13 @@
-name: Publish the LightHit book and results
+name: Publish the LightHit book, reports and results
 
-# The site holds the book of the latest release at its root and the archived
-# results page under results/. The book is built from the release commit with
-# `make -C docs html` and attached to the GitHub release as
-# lighthit-book-<version>.tar.gz: its notebooks need Geant4, which this runner
-# does not install.
+# The site holds the book of the latest release at its root, the reports of all
+# versions under reports/ and the archived results page under results/.
+# The book is built from the release commit with `make -C docs html` and
+# attached to the GitHub release as lighthit-book-<version>.tar.gz: its
+# notebooks need Geant4, which this runner does not install. The records and
+# pictures of the reports are in reports/data/; the 3D pages, too large for git,
+# come from lighthit-reports-<version>.tar.gz of the latest release, written by
+# `python reports/run.py pack`.
 
 on:
   release:
@@ -13,6 +16,7 @@ on:
     branches: [main]
     paths:
       - dashboard/**
+      - reports/**
   workflow_dispatch:
 
 permissions:
@@ -35,7 +39,7 @@ jobs:
         run: python -m unittest discover -s dashboard -p 'test_*.py'
       - name: Build results page
         run: python dashboard/build.py --output _site/results
-      - name: Add the book of the latest release
+      - name: Add the book and the 3D pages of the latest release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event.release.tag_name }}
@@ -43,6 +47,12 @@ jobs:
           tag="${TAG:-$(gh release list --limit 1 --json tagName --jq '.[0].tagName')}"
           gh release download "$tag" --pattern 'lighthit-book-*.tar.gz' --dir book
           tar -xzf book/lighthit-book-*.tar.gz -C _site
+          if gh release view "$tag" --json assets --jq '.assets[].name' | grep -q '^lighthit-reports-'; then
+            gh release download "$tag" --pattern 'lighthit-reports-*.tar.gz' --dir archive
+            python reports/run.py add archive/lighthit-reports-*.tar.gz --viewers-only
+          fi
+      - name: Build the reports
+        run: python reports/run.py site --output _site/reports
       - uses: actions/upload-pages-artifact@v4
         with:
           path: _site

@@ -44,7 +44,7 @@ h3 { font-size: 1.05rem; line-height: 1.35; margin: 10px 0 6px; }
 .wide { overflow-x: auto; background: var(--card); border: 1px solid var(--line); border-radius: 12px; }
 table { border-collapse: collapse; width: 100%; font-size: 0.97rem; font-variant-numeric: tabular-nums; }
 th, td { padding: 8px 14px; text-align: right; white-space: nowrap; border-bottom: 1px solid var(--line); }
-th:first-child, td:first-child { text-align: left; }
+th:first-child, td:first-child, .words2 th:nth-child(2), .words2 td:nth-child(2) { text-align: left; }
 th { color: var(--soft); font-weight: 600; }
 tbody tr:last-child td { border-bottom: 0; }
 figure { margin: 0; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px; }
@@ -66,6 +66,7 @@ summary { cursor: pointer; }
   header { padding: 12px 14px; }
   h1 { font-size: 1.6rem; }
   iframe { height: 420px; }
+  figure { padding: 10px 6px; }
   th, td { padding: 7px 10px; }
 }
-td.words { text-align: left; white-space: normal; min-width: 16em; }
+.tools th, .tools td { text-align: left; white-space: normal; overflow-wrap: anywhere; }

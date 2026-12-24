@@ -67,14 +67,29 @@ def change(now: float | None, before: float | None) -> str:
         return "new"
     if abs(now - before) <= SAME * abs(before):
         return "same"
-    return f"{100 * (now / before - 1):+.2g} %" if before else f"{now - before:+.2g}"
+    text = f"{100 * (now / before - 1):+.2g} %" if before else f"{now - before:+.2g}"
+    return text.replace("-", "−")
 
 
-def table(columns: list[str], rows: list[list[str]]) -> str:
-    """A table of ready HTML cells. Every column after the first is a number, right-aligned."""
+def show_time(seconds: float | None) -> str:
+    """A time with a fitting unit.
+
+    Example
+    -------
+    >>> show_time(52.31), show_time(0.0471), show_time(2e-6)
+    ('52.3 s', '47.1 ms', '2 µs')
+    """
+    if seconds is None:
+        return ""
+    unit, factor = ("s", 1) if seconds >= 1 else ("ms", 1e3) if seconds >= 1e-3 else ("µs", 1e6)
+    return f"{show(seconds * factor, 3)} {unit}"
+
+
+def table(columns: list[str], rows: list[list[str]], *, words: int = 1) -> str:
+    """A table of ready HTML cells: ``words`` columns of text, then numbers aligned to the right."""
     head = "".join(f"<th>{escape(column)}</th>" for column in columns)
     body = "".join("<tr>" + "".join(f"<td>{cell}</td>" for cell in row) + "</tr>" for row in rows)
-    return f'<div class="wide"><table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table></div>'
+    return f'<div class="wide"><table class="words{words}"><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table></div>'
 
 
 def badge(status: str) -> str:
@@ -127,7 +142,7 @@ def number_rows(record: dict, records: list[dict]) -> list[list[str]]:
 
 
 def time_rows(record: dict, records: list[dict]) -> list[list[str]]:
-    """Rows of the table of times: name, first call, repeated call, threads, earlier time, change."""
+    """Rows of the table of times: name, first call, repeated call and its spread, threads, earlier time, change."""
     previous = earlier(record, records, same_computer=True)
     again = values(previous, "times", "again_s")
     first = values(previous, "times", "first_s")
@@ -136,24 +151,28 @@ def time_rows(record: dict, records: list[dict]) -> list[list[str]]:
         repeated = item["again_s"] is not None
         now = item["again_s"] if repeated else item["first_s"]
         old = (again if repeated else first).get(item["name"])
-        spread = f' ± {show(item["spread_s"] / 2, 2)}' if item["repeats"] > 1 else ""
-        rows.append([escape(item["name"]), f'{show(item["first_s"], 3)} s',
-                     f'<b>{show(item["again_s"], 3)}</b>{spread} s' if repeated else "",
-                     str(item["threads"]), f"{show(old, 3)} s" if old else "", change(now, old)])
+        rows.append([escape(item["name"]), show_time(item["first_s"]), f'<b>{show_time(item["again_s"])}</b>',
+                     show_time(item["spread_s"]) if item["repeats"] > 1 else "", str(item["threads"]),
+                     show_time(old), change(now, old)])
     return rows
 
 
 NUMBER_COLUMNS = ["number", "value", "expected", "earlier version", "change", ""]
-TIME_COLUMNS = ["time", "first call", "repeated", "threads", "earlier version", "change"]
+TIME_COLUMNS = ["time", "first call", "repeated", "spread", "threads", "earlier version", "change"]
 
 
 # --- Pages ------------------------------------------------------------------------
 
+def score(run: list[dict]) -> str:
+    """Passed checks among those that could pass: a missing input or a pure measurement does not count."""
+    ends = [record["status"] for record in run]
+    return f'{ends.count("passed")} of {sum(end in ("passed", "failed", "error") for end in ends)}'
+
+
 def tiles(run: list[dict]) -> str:
     """How many checks ended in each way."""
     count = {status: sum(record["status"] == status for record in run) for status in STATUS}
-    judged = count["passed"] + count["failed"] + count["error"]
-    parts = [f'<div class="tile passed"><b>{count["passed"]} of {judged}</b>{MARKS["passed"]} checks passed</div>']
+    parts = [f'<div class="tile passed"><b>{score(run)}</b>{MARKS["passed"]} checks passed</div>']
     words = {"failed": "failed", "error": "stopped with an error", "measured": "measured only", "missing": "lack an input"}
     parts += [f'<div class="tile {status}"><b>{count[status]}</b>{MARKS[status]} {word}</div>'
               for status, word in words.items() if count[status]]
@@ -180,7 +199,7 @@ def run_body(run: list[dict], records: list[dict], *, link: str) -> str:
         rows = [[f'<a href="{link}{record["check"]}.html">{escape(record["check"].replace("_", " "))}</a>', *row]
                 for record in run for row in rows_of(record, records)]
         if rows:
-            groups.append(f"<h2>{title}</h2>" + table(["check", *columns], rows))
+            groups.append(f"<h2>{title}</h2>" + table(["check", *columns], rows, words=2))
     note = ("<p>The first call also reads the tables, and compiles the routines after an installation. "
             "Times are compared on the same computer only.</p>") if any(record["times"] for record in run) else ""
     return f'{origin(run[0])}{tiles(run)}<div class="cards">{cards}</div>{"".join(groups)}{note}'
@@ -195,10 +214,10 @@ def front_page(runs: dict[str, list[dict]], records: list[dict], *, private: boo
         return page("LightHit reports", f"<h1>LightHit reports</h1>{lead}<p>No results yet.</p>", depth=0, private=private)
     newest = next(iter(runs))
     rows = [[f'<a href="{folder}/index.html">{run[0]["version"]}</a>', escape(run[0]["machine"]["cpu"]), run[0]["date"][:10],
-             f'{sum(record["status"] == "passed" for record in run)} of {len(run)}'] for folder, run in runs.items()]
+             score(run)] for folder, run in runs.items()]
     body = (f'<h1>LightHit reports</h1>{lead}<h2>Version {runs[newest][0]["version"]}</h2>'
             f'{run_body(runs[newest], records, link=newest + "/")}<h2>All versions</h2>'
-            f'{table(["version", "computer", "date", "checks passed"], rows)}'
+            f'{table(["version", "computer", "date", "checks passed"], rows, words=2)}'
             f'<p class="more"><a class="button" href="add-your-test.html">Add your test</a></p>')
     return page("LightHit reports", body, depth=0, private=private)
 

@@ -42,7 +42,7 @@ def check(report):
     error = np.concatenate(([item[1] for item in near], far_error))
     radii_m = np.array([*photons["NEAR_M"], *photons["FAR_M"]])
 
-    figure, panels = plt.subplots(1, 2, figsize=(9.0, 4.0), sharey=True)
+    figure, panels = plt.subplots(2, 1, figsize=(6.2, 7.0), sharex=True)
     rows = []
     for side, (words, look) in enumerate(LOOKS.items()):
         solved = np.array([first_entry_contraction(table, [radius_m], [look], harmonics)[0, 0].real for radius_m in radii_m])
@@ -54,8 +54,8 @@ def check(report):
             report.number(f"{words}, {label}: worst deviation / allowed", excess.max(), expected=0.0, tolerance=1.0)
             panels[side].errorbar(radii_m, ratio, sigma, fmt="o-", color=SERIES[order + 1], label=label)
             rows += [[f"{words}, {label}", radius_m, value, spread] for radius_m, value, spread in zip(radii_m, ratio, sigma)]
-        panels[side].set(xscale="log", xlabel="distance, m", title=f"The OM {words}")
-    panels[0].set_ylabel("table / Monte Carlo")
+        panels[side].set(xscale="log", ylabel="table / Monte Carlo", title=f"The OM {words}")
+    panels[1].set_xlabel("distance, m")
     panels[0].legend()
     report.figure("Tables over Monte Carlo", figure, caption="Bars are one statistical error of the Monte Carlo.")
     report.table("All points", ["OM and light", "distance, m", "table / Monte Carlo", "error"], rows)

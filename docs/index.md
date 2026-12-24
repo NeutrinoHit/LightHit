@@ -62,5 +62,6 @@ pencil-validation
 :caption: "Part III. Reference"
 :maxdepth: 1
 
+reports
 api/index
 ```

@@ -13,17 +13,17 @@ export LIGHTHIT_DATA="$HOME/my-detector"      # the directory of your tables</pr
 <!-- template -->
 <h2>3. Ask your question</h2>
 <p>Change the first line, the source of light and the numbers. The object <code>report</code> has all the tools:</p>
-<div class="wide"><table><thead><tr><th>you write</th><th style="text-align:left">you get</th></tr></thead><tbody>
-<tr><td><code>report.detector</code></td><td class="words">the detector with its tables</td></tr>
-<tr><td><code>report.laser_detector</code></td><td class="words">the same with the laser table, for signals in time</td></tr>
-<tr><td><code>report.event("electron", vertex_m=…, direction=…)</code></td><td class="words">a stored Geant4 event, moved to your place</td></tr>
-<tr><td><code>report.number(name, value, unit="pe")</code></td><td class="words">a number; with <code>expected</code> and <code>tolerance</code> it passes or fails</td></tr>
-<tr><td><code>report.time(name, function)</code></td><td class="words">the time of the first and of repeated calls</td></tr>
-<tr><td><code>report.table(title, columns, rows)</code></td><td class="words">a table</td></tr>
-<tr><td><code>report.figure(name, figure, caption="…")</code></td><td class="words">a matplotlib figure in a light and a dark version</td></tr>
-<tr><td><code>report.viewer(name, response, source=…)</code></td><td class="words">the event in 3D</td></tr>
-<tr><td><code>report.light(response, source=…)</code></td><td class="words">charge, orders, two pictures and 3D at once</td></tr>
-<tr><td><code>report.missing("…")</code></td><td class="words">stops and tells what this computer lacks</td></tr>
+<div class="wide"><table class="tools"><thead><tr><th>you write</th><th>you get</th></tr></thead><tbody>
+<tr><td><code>report.detector</code></td><td>the detector with its tables</td></tr>
+<tr><td><code>report.laser_detector</code></td><td>the same with the laser table, for signals in time</td></tr>
+<tr><td><code>report.event("electron", vertex_m=…, direction=…)</code></td><td>a stored Geant4 event, moved to your place</td></tr>
+<tr><td><code>report.number(name, value, unit="pe")</code></td><td>a number; with <code>expected</code> and <code>tolerance</code> it passes or fails</td></tr>
+<tr><td><code>report.time(name, function)</code></td><td>the time of the first and of repeated calls</td></tr>
+<tr><td><code>report.table(title, columns, rows)</code></td><td>a table</td></tr>
+<tr><td><code>report.figure(name, figure, caption="…")</code></td><td>a matplotlib figure in a light and a dark version</td></tr>
+<tr><td><code>report.viewer(name, response, source=…)</code></td><td>the event in 3D</td></tr>
+<tr><td><code>report.light(response, source=…)</code></td><td>charge, orders, two pictures and 3D at once</td></tr>
+<tr><td><code>report.missing("…")</code></td><td>stops and tells what this computer lacks</td></tr>
 </tbody></table></div>
 <h2>4. Run it and look</h2>
 <pre class="code">python reports/run.py run my_laser

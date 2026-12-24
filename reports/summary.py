@@ -13,8 +13,8 @@ WINDOW_NS = 400.0
 FLOOR = 1e-4
 #: Smallest charge with a colour, pe.
 FAINT_PE = 1e-3
-#: One hue from light to dark, readable on both pages.
-BLUES = LinearSegmentedColormap.from_list("blues", ["#cce3fd", "#6aabf1", "#257de0", "#0e3d7e"])
+#: One hue from faint to strong; the dark page turns it round (:func:`report.recolour`).
+CHARGE_COLOURS = LinearSegmentedColormap.from_list("charge", ["#b6d5f8", "#6aabf1", "#257de0", "#0e3d7e"])
 
 
 def arrival_figure(response, om: int | None = None):
@@ -42,11 +42,13 @@ def charge_map(response):
     height_m = positions_m[:, 2]
     charge_pe = np.asarray(response.charge_pe)
     seen = charge_pe >= FAINT_PE
-    figure, axes = plt.subplots(figsize=(7.2, 5.0))
+    figure, axes = plt.subplots(figsize=(6.2, 5.0))
     axes.scatter(column[~seen], height_m[~seen], s=14, color=INK, alpha=0.35, linewidths=0)
-    points = axes.scatter(column[seen], height_m[seen], c=charge_pe[seen], s=70, marker="s", cmap=BLUES,
+    points = axes.scatter(column[seen], height_m[seen], c=charge_pe[seen], s=70, marker="s", cmap=CHARGE_COLOURS,
                           norm=LogNorm(FAINT_PE, max(charge_pe.max(), 10 * FAINT_PE)), linewidths=0)
     figure.colorbar(points, label="photoelectrons").outline.set_visible(False)
     axes.set(xlabel="string", ylabel="height, m")
+    if column.max() <= 12:
+        axes.set_xticks(np.unique(column))
     axes.grid(False)
     return figure

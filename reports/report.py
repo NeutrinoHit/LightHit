@@ -340,18 +340,25 @@ def use_site_style() -> None:
     matplotlib.use("Agg")
     from cycler import cycler
     matplotlib.rcParams.update({
-        "figure.figsize": (7.2, 4.0), "figure.dpi": 130, "savefig.transparent": True, "figure.constrained_layout.use": True,
-        "font.size": 12, "text.color": INK, "axes.labelcolor": INK, "axes.edgecolor": INK, "xtick.color": INK,
+        "figure.figsize": (6.2, 4.0), "figure.dpi": 130, "savefig.transparent": True, "figure.constrained_layout.use": True,
+        "font.size": 14, "axes.titlesize": 14, "text.color": INK, "axes.labelcolor": INK, "axes.edgecolor": INK, "xtick.color": INK,
         "ytick.color": INK, "axes.grid": True, "grid.color": GRID, "grid.linewidth": 0.8, "axes.axisbelow": True,
         "axes.spines.top": False, "axes.spines.right": False, "legend.frameon": False, "lines.linewidth": 2,
         "axes.prop_cycle": cycler(color=SERIES)})
 
 
 def recolour(figure) -> None:
-    """Replace every colour of ``figure`` that has a partner in :data:`DARK`; black counts as :data:`INK`."""
+    """Prepare ``figure`` for the dark page.
+
+    Every colour with a partner in :data:`DARK` is replaced; black counts as
+    :data:`INK`. The colour map of :func:`summary.charge_map` is turned round,
+    so that the largest charge stands out on both pages.
+    """
     from matplotlib.colors import to_hex, to_rgba_array
     partners = {**DARK, "#000000": DARK[INK]}
     for artist in figure.findobj():
+        if hasattr(artist, "get_cmap") and artist.get_cmap().name == "charge":
+            artist.set_cmap(artist.get_cmap().reversed("charge"))
         for part in ("color", "edgecolor", "facecolor", "markerfacecolor", "markeredgecolor"):
             read = getattr(artist, f"get_{part}", None)
             write = getattr(artist, f"set_{part}", None)

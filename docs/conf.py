@@ -52,7 +52,7 @@ extensions = [
 # notebooks are those that docs/index.md names.
 NOTEBOOKS = re.findall(r"^/(notebooks/\w+)$", (DOCS / "index.md").read_text(), re.MULTILINE)
 include_patterns = ["docs/index.md", "docs/use/*.md", "docs/book/*.md", "docs/pencil-validation.md",
-                    "docs/api/*.rst", *(f"{name}.ipynb" for name in NOTEBOOKS)]
+                    "docs/reports.md", "docs/api/*.rst", *(f"{name}.ipynb" for name in NOTEBOOKS)]
 exclude_patterns = ["docs/_build", "**/.ipynb_checkpoints"]
 
 # Markdown pages: $...$ math, ```mermaid fences as diagrams, heading anchors.

@@ -1,8 +1,8 @@
 """What does the interaction of a tau neutrino look like?
 
 A tau neutrino of 1 TeV exchanges a W boson with a proton 30 m from the centre of
-the array. The tau decays after a few centimetres, so its light joins the shower
-of the hadrons.
+the array. In this event the tau flies 1.7 cm and decays to a pion, so its
+light joins the shower of the hadrons.
 """
 
 

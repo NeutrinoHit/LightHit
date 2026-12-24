@@ -1,0 +1,37 @@
+# Reports
+
+How much light, how exactly, how fast? The
+[reports](https://neutrinohit.github.io/LightHit/reports/) answer with numbers for
+every version of LightHit. A set of short checks computes a laser flash, an
+electron, a muon and three neutrinos, compares the tables with single photons
+followed one by one, and measures the time of an event. Each check has a page
+with its question, numbers, pictures, the event in 3D and the code. The numbers
+stand next to those of the version before.
+
+A check is one Python file with one function, and you can add your own. Take the
+repository and the tables of {doc}`use/03-tables`, install matplotlib, and run:
+
+```sh
+export LIGHTHIT_DATA="$PWD/my-detector"
+python reports/run.py new my_laser     # writes reports/checks/my_laser.py
+python reports/run.py run my_laser
+python reports/run.py open             # shows the page
+```
+
+The new file already works. Change its question, source and numbers:
+
+```python
+def check(report):
+    laser = lh.IsotropicFlash.monochromatic(position_m=[20.0, 0.0, 0.0], photons=1e8, wavelength_nm=450.0)
+    charge_pe = report.detector.flash_charge(laser)
+    report.number("charge of the array", charge_pe.sum(), unit="pe", expected=502.0, tolerance=1.0)
+```
+
+The page [Add your test](https://neutrinohit.github.io/LightHit/reports/add-your-test.html)
+lists the tools of `report` and tells how to send a test to the site.
+
+`python reports/run.py run` repeats all checks. Those of the laser in time need a
+laser table in `LIGHTHIT_LASER_DATA` ({doc}`use/04-laser`), those of the particles the
+events of `scripts/viewer_gallery/events.py` in `LIGHTHIT_EVENTS`. A check without
+its input says what is missing. Results with any water or OM other than the
+synthetic ones stay in `reports/private/` on your computer.
