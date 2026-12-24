@@ -36,10 +36,11 @@ lighthit-laser-table \
 export LIGHTHIT_LASER_DATA="$PWD/laser-450"
 ```
 
-The table is built once for a wavelength. It holds for
-every position of the flash inside the array. For a flash far outside, add
-`--max-radius` with the distance in metres from the flash to the farthest OM.
-An interrupted build continues when the command is repeated.
+This took 100 min with three processes on an Intel Xeon Gold 5218 that ran twice as
+many jobs as it has cores (December 2026); a free machine is faster. The table is built
+once for a wavelength and serves every position of the flash inside the array. For a
+flash far outside, add `--max-radius` with the distance in metres from the flash to the
+farthest OM. An interrupted build continues when the command is repeated.
 
 ```python
 import matplotlib.pyplot as plt
