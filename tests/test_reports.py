@@ -25,11 +25,12 @@ GOOD = '''"""Is two times two four?
 A check without tables.
 """
 import matplotlib.pyplot as plt
+import numpy as np
 
 
 def check(report):
     value = report.time("product", lambda: 2 * 2)
-    report.number("product", value, expected=4, tolerance=0.1)
+    report.number("product", np.int64(value), expected=np.float64(4), tolerance=0.1)
     report.number("free", {free}, unit="pe")
     report.table("Rows", ["name", "value"], [["one", 1.0], ["two", 2.5e-7]])
     figure, axes = plt.subplots()
@@ -186,7 +187,7 @@ def test_pages_compare_two_versions(reports):
     assert "+25 %" in front and ">same<" in front and "0.0.9" in front
     assert "1 of 1" in front
     first = (old.relative_to(reports / "data") / "good.html")
-    assert ">new<" in (reports / "_site" / first).read_text()
+    assert "earlier version" not in (reports / "_site" / first).read_text()
 
 
 def test_every_link_of_the_pages_leads_to_a_file(reports):

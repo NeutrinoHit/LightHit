@@ -19,7 +19,7 @@ header { display: flex; flex-wrap: wrap; gap: 4px 24px; justify-content: space-b
          background: var(--card); border-bottom: 1px solid var(--line); }
 nav { display: flex; gap: 20px; }
 .brand { font-weight: 700; color: var(--ink); text-decoration: none; }
-main { max-width: 1080px; margin: 0 auto; padding: 24px 24px 80px; }
+main { max-width: 1160px; margin: 0 auto; padding: 24px 24px 80px; }
 main > p, main > ol, main > details { max-width: 46em; }
 a { color: var(--link); }
 h1 { font-size: 2rem; line-height: 1.2; margin: 16px 0; }
@@ -41,6 +41,7 @@ h3 { font-size: 1.05rem; line-height: 1.35; margin: 10px 0 6px; }
 .card:hover, .card:focus-visible { border-color: var(--link); }
 .card p { margin: 0; color: var(--soft); font-size: 0.95rem; display: -webkit-box; -webkit-line-clamp: 4;
           -webkit-box-orient: vertical; overflow: hidden; }
+.words2 td:nth-child(2) { white-space: normal; min-width: 13em; }
 .wide { overflow-x: auto; background: var(--card); border: 1px solid var(--line); border-radius: 12px; }
 table { border-collapse: collapse; width: 100%; font-size: 0.97rem; font-variant-numeric: tabular-nums; }
 th, td { padding: 8px 14px; text-align: right; white-space: nowrap; border-bottom: 1px solid var(--line); }

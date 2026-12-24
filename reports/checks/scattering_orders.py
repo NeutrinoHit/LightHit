@@ -1,8 +1,8 @@
 """How does the share of scattered light grow with distance?
 
-Water scatters light about every 45 m at 450 nm, mostly forward. An OM near the
-source sees direct light; far away most of the light has been scattered.
-The figure shows the median share in rings of distance from an isotropic flash.
+Water scatters light about every 45 m at 450 nm, mostly forward. The
+farther the OM, the less light comes without a scattering. The figure shows the
+median shares in rings of distance from an isotropic flash.
 """
 import matplotlib.pyplot as plt
 import numpy as np

@@ -21,6 +21,7 @@ import keyword
 import re
 import shutil
 import tokenize
+from itertools import compress
 from pathlib import Path
 
 from report import REPORTS, SCHEMA, STATUS
@@ -44,15 +45,16 @@ def show(value: float | str | None, digits: int = 4) -> str:
 
     Example
     -------
-    >>> show(502.123), show(91.0), show(1.234e-7), show(None)
-    ('502.1', '91', '1.234×10<sup>-7</sup>', '')
+    >>> show(502.123), show(-91.0), show(1.234e-7), show(None)
+    ('502.1', '−91', '1.234×10<sup>−7</sup>', '')
     """
     if value is None or isinstance(value, str):
         return escape(value or "")
     if value == int(value) and abs(value) < 1e6:
-        return str(int(value))
+        return str(int(value)).replace("-", "−")
     mantissa, _, exponent = f"{value:.{digits}g}".partition("e")
-    return f"{mantissa}×10<sup>{int(exponent)}</sup>" if exponent else mantissa
+    text = f"{mantissa}×10<sup>{int(exponent)}</sup>" if exponent else mantissa
+    return text.replace("-", "−")
 
 
 def change(now: float | None, before: float | None) -> str:
@@ -86,7 +88,13 @@ def show_time(seconds: float | None) -> str:
 
 
 def table(columns: list[str], rows: list[list[str]], *, words: int = 1) -> str:
-    """A table of ready HTML cells: ``words`` columns of text, then numbers aligned to the right."""
+    """A table of ready HTML cells: ``words`` columns of text, then numbers aligned to the right.
+
+    A column without a single cell is left out.
+    """
+    filled = [any(row[column] for row in rows) for column in range(len(columns))]
+    columns = list(compress(columns, filled))
+    rows = [list(compress(row, filled)) for row in rows]
     head = "".join(f"<th>{escape(column)}</th>" for column in columns)
     body = "".join("<tr>" + "".join(f"<td>{cell}</td>" for cell in row) + "</tr>" for row in rows)
     return f'<div class="wide"><table class="words{words}"><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table></div>'
@@ -143,7 +151,7 @@ def number_rows(record: dict, records: list[dict]) -> list[list[str]]:
         verdict = "" if item["passed"] is None else badge("passed" if item["passed"] else "failed")
         old = before.get(item["name"])
         rows.append([escape(item["name"]), f'<b>{show(item["value"])}</b>{unit}', expected, old_cell(show(old), previous),
-                     change(item["value"], old), verdict])
+                     change(item["value"], old) if previous else "", verdict])
     return rows
 
 
@@ -157,9 +165,9 @@ def time_rows(record: dict, records: list[dict]) -> list[list[str]]:
         repeated = item["again_s"] is not None
         now = item["again_s"] if repeated else item["first_s"]
         old = (again if repeated else first).get(item["name"])
-        rows.append([escape(item["name"]), show_time(item["first_s"]), f'<b>{show_time(item["again_s"])}</b>',
+        rows.append([escape(item["name"]), show_time(item["first_s"]), f'<b>{show_time(item["again_s"])}</b>' if repeated else "",
                      show_time(item["spread_s"]) if item["repeats"] > 1 else "", str(item["threads"]),
-                     old_cell(show_time(old), previous), change(now, old)])
+                     old_cell(show_time(old), previous), change(now, old) if previous else ""])
     return rows
 
 
@@ -202,7 +210,7 @@ def run_body(run: list[dict], records: list[dict], *, link: str) -> str:
         f'<h3>{escape(record["title"])}</h3><p>{escape(record["text"].partition(chr(10) * 2)[0])}</p></a>' for record in run)
     groups = []
     for title, columns, rows_of in (("Numbers", NUMBER_COLUMNS, number_rows), ("Times", TIME_COLUMNS, time_rows)):
-        rows = [[f'<a href="{link}{record["check"]}.html">{escape(record["check"].replace("_", " "))}</a>', *row]
+        rows = [[f'<a href="{link}{record["check"]}.html">{record["check"]}</a>', *row]
                 for record in run for row in rows_of(record, records)]
         if rows:
             groups.append(f"<h2>{title}</h2>" + table(["check", *columns], rows, words=2))

@@ -8,9 +8,9 @@ from matplotlib.colors import LinearSegmentedColormap, LogNorm
 from report import INK, ORDERS, SERIES
 
 #: Time shown after the first light, ns.
-WINDOW_NS = 400.0
+WINDOW_NS = 300.0
 #: Share of the highest bin at the bottom of the axis. Below it the finite band of frequencies ripples.
-FLOOR = 1e-4
+FLOOR = 1e-3
 #: Smallest charge with a colour, pe.
 FAINT_PE = 1e-3
 #: One hue from faint to strong; the dark page turns it round (:func:`report.recolour`).

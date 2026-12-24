@@ -228,7 +228,7 @@ class Report:
         if (expected is None) != (tolerance is None):
             raise ValueError(f"{name}: give expected and tolerance together")
         value = float(value)
-        passed = None if expected is None else abs(value - expected) <= tolerance
+        passed = None if expected is None else bool(abs(value - expected) <= tolerance)
         self.record["numbers"].append(dict(
             name=name, value=value, unit=unit, passed=passed,
             expected=None if expected is None else float(expected),
