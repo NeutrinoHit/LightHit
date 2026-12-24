@@ -230,9 +230,9 @@ get the fine pass. Here $q_e$ is the light of other orders that the caller count
 $\tilde q_1/q_1$ no smaller than $\xi$, the smallest ratio of the fine OMs. If
 $\xi < 1/m$ the selection is widened until no OM is added
 ({py:func}`~lighthit.receiver_prompt.check_screen`). On Geant4 electrons of 10
-and 100 GeV with the tables of a detector,
-`scripts/prompt_screen.py` gives $\xi$ = 0.91 with no OM above the
-threshold lost.
+and 100 GeV in the synthetic array of 288 OMs,
+`scripts/prompt_screen.py` gives $\xi$ = 0.89 and 0.86, and no OM above the
+threshold is lost.
 
 The result is a {py:class}`~lighthit.prompt_response.PromptTransportResponse`.
 It keeps the orders apart (`charge_orders_pe`, `bins_orders_pe`) and lists the

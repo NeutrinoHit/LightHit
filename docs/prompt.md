@@ -143,45 +143,43 @@ The one assumption is that an OM left at the screen has a ratio `q1~/q1` no
 smaller than the smallest measured one; with `xi = 0` every OM left at the screen
 gets the fine pass.
 
-Measured with `python scripts/prompt_screen.py` (Geant4 electrons 10 m beside the
-centre of cluster 0, order-1 settings of the shower route, `qe` the orders 0 and
->= 2 of the shower route, threshold 0.01 pe; 2026-12-12). The column `s` is the
-time of the second of two screened calls (the first compiles), one process; the
-same call measured twice in the run differs by up to 0.1 s (10 GeV) and 1.1 s
-(100 GeV), so the column shows no difference between the rows.
+Measured with `python scripts/prompt_screen.py` on the tables of the synthetic
+model (Geant4 electrons 10 m beside the centre of its 288 OMs, order-1 settings of
+the shower route, `qe` the orders 0 and >= 2 of the shower route, threshold
+0.01 pe; 2026-12-25). The column `s` is the time of the second of two screened
+calls (the first compiles) with 6 threads on a MacBook Pro M4 Pro.
 
 | electron | ratio | fine OMs | xi | missed | order 1 of the screened OMs, pe | max (qe + q1)/T of the screened OMs | s |
 |---|---|---|---|---|---|---|---|
-| 10 GeV, 10,012 steps, 11 OMs above T | 0.08 | 15 | 0.931 | 0 | 0.024 | 0.424 | 0.91 |
-| | 0.3 | 15 | 0.912 | 0 | 0.024 | 0.424 | 0.74 |
-| | 1.2 | 13 | 0.729 | 0 | 0.029 | 0.677 | 0.64 |
-| 100 GeV, 100,219 steps, 37 OMs above T | 0.08 | 50 | 0.924 | 0 | 0.035 | 0.589 | 3.02 |
-| | 0.3 | 50 | 0.911 | 0 | 0.035 | 0.589 | 2.86 |
-| | 1.2 | 48 | 0.729 | 0 | 0.040 | 0.688 | 3.07 |
+| 10 GeV, 9584 steps, 33 OMs above T | 0.08 | 50 | 0.889 | 0 | 0.033 | 0.656 | 0.44 |
+| | 0.3 | 50 | 0.886 | 0 | 0.033 | 0.656 | 0.44 |
+| | 1.2 | 44 | 0.732 | 0 | 0.043 | 0.782 | 0.40 |
+| 100 GeV, 96,490 steps, 99 OMs above T | 0.08 | 106 | 0.875 | 0 | 0.019 | 0.830 | 2.82 |
+| | 0.3 | 105 | 0.863 | 0 | 0.021 | 0.830 | 2.75 |
+| | 1.2 | 103 | 0.737 | 0 | 0.024 | 0.830 | 2.73 |
 
 No OM above the threshold lost its fine pass, and no widening was needed. The
-ratio 0.3 selects the same OMs as 0.08, with `xi` 0.91 for 0.92-0.93; 1.2
-leaves two more OMs at the screen and lowers `xi` to 0.73. The value is kept.
+ratio 0.3 selects the same OMs as 0.08, but for one at 100 GeV, and lowers `xi` by
+about 0.01; 1.2 leaves more OMs at the screen and lowers `xi` to 0.73. The value is kept.
 
 The settings of the coarse pencils, each halved and doubled (the same run, ratio
 0.3):
 
 | setting | value | xi, 10 GeV | xi, 100 GeV |
 |---|---|---|---|
-| defaults | | 0.912 | 0.911 |
-| `screen_cell_m` | 1 | 0.909 | 0.911 |
-| | 4 | 0.861 | 0.846 |
-| `screen_pixel_face` | 4 | 0.874 | 0.904 |
-| | 16 | 0.909 | 0.913 |
-| `screen_ring_nodes` | 12 | 0.879 | 0.857 |
-| | 48 | 0.914 | 0.915 |
-| `screen_refine_factor` | 2 | 0.878 | 0.907 |
-| | 8 | 0.910 | 0.913 |
+| defaults | | 0.886 | 0.863 |
+| `screen_cell_m` = 2 | 1 | 0.867 | 0.863 |
+| | 4 | 0.877 | 0.867 |
+| `screen_pixel_face` = 8 | 4 | 0.838 | 0.796 |
+| | 16 | 0.869 | 0.849 |
+| `screen_ring_nodes` = 24 | 12 | 0.783 | 0.772 |
+| | 48 | 0.901 | 0.891 |
+| `screen_refine_factor` = 4 | 2 | 0.838 | 0.795 |
+| | 8 | 0.869 | 0.848 |
 
-Every row selects the same fine OMs (15 and 50) and misses none. A doubled
-setting changes `xi` by at most 0.004; a halved one lowers it by 0.03-0.07 on at
-least one electron. The defaults are the coarsest values whose `xi` stays within
-0.01 of the finer ones on both electrons.
+Every row misses no OM and selects 49 or 50 fine OMs at 10 GeV and 105 at 100 GeV. The
+finer pencils change `xi` by at most 0.03. Fewer pixels, ring nodes or refinements lower
+it by 0.05 to 0.10; every value stays far above `1/m` = 0.33.
 
 ## Estimate of the far OMs
 
@@ -194,11 +192,11 @@ quadrature, no screen):
 
 | source | OMs | `q0 + q1 > q_est` | largest `(q0 + q1)/q_est` | at, m |
 |---|---|---|---|---|
-| electron 10 GeV | 721 | 0 | 0.051 | 78 |
-| electron 100 GeV | 726 | 0 | 0.047 | 74 |
-| track of 100 m, 10 m beside the centre | 829 | 0 | 0.017 | 47 |
+| electron 10 GeV | 288 | 0 | 0.179 | 92 |
+| electron 100 GeV | 288 | 0 | 0.170 | 90 |
+| track of 100 m, 10 m beside the centre | 288 | 0 | 0.058 | 56 |
 
-The estimate never fell below the light; the closest it came is a factor 20.
+The estimate never fell below the light; the closest it came is a factor 5.6.
 The largest acceptance of the estimate, sampled on
 `prompt.ACCEPTANCE_SAMPLES` = 257 cosines, equals that on 65537 cosines.
 
