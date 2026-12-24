@@ -33,6 +33,7 @@ def check(report):
     axes.loglog(counts, seconds[0] / np.array(counts), "--", color=INK, linewidth=1, label="perfect sharing")
     axes.set(xlabel="threads", ylabel="time of one event, s")
     axes.set_xticks(counts, [str(count) for count in counts])
+    axes.set_yticks(seconds, [f"{value:.3g}" for value in seconds])
     axes.minorticks_off()
     axes.legend()
     report.figure("Time against threads", figure, caption="The repeated call of the full response.")
