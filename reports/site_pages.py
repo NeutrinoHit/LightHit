@@ -203,11 +203,23 @@ def origin(record: dict) -> str:
             f'{record["date"]}, {code}{changed}</p>')
 
 
+def picture(block: dict, *, link: str = "") -> str:
+    """The two versions of a figure, for the light and the dark page; ``link`` leads to their directory."""
+    return (f'<picture><source media="(prefers-color-scheme: dark)" srcset="{link}{block["dark"]}">'
+            f'<img src="{link}{block["light"]}" alt="{html.escape(block["title"])}" loading="lazy"></picture>')
+
+
+def card(record: dict, *, link: str) -> str:
+    """A check in the list: its status, question, first words and last figure."""
+    figures = [picture(block, link=link) for block in record["blocks"] if block["kind"] == "figure"]
+    return (f'<a class="card" href="{link}{record["check"]}.html"><div>{badge(record["status"])}'
+            f'<h3>{escape(record["title"])}</h3><p>{escape(record["text"].partition(chr(10) * 2)[0])}</p></div>'
+            f'{"".join(figures[-1:])}</a>')
+
+
 def run_body(run: list[dict], records: list[dict], *, link: str) -> str:
     """Tiles, the list of checks, and all numbers and times of one run; ``link`` leads to its pages."""
-    cards = "".join(
-        f'<a class="card" href="{link}{record["check"]}.html">{badge(record["status"])}'
-        f'<h3>{escape(record["title"])}</h3><p>{escape(record["text"].partition(chr(10) * 2)[0])}</p></a>' for record in run)
+    cards = "".join(card(record, link=link) for record in run)
     groups = []
     for title, columns, rows_of in (("Numbers", NUMBER_COLUMNS, number_rows), ("Times", TIME_COLUMNS, time_rows)):
         rows = [[f'<a href="{link}{record["check"]}.html">{record["check"]}</a>', *row]
@@ -248,9 +260,7 @@ def block_html(block: dict, record: dict, folder: Path) -> str:
     if block["kind"] == "table":
         return title + table(block["columns"], [[show(cell) for cell in row] for row in block["rows"]])
     if block["kind"] == "figure":
-        return (f'{title}<figure><picture><source media="(prefers-color-scheme: dark)" srcset="{block["dark"]}">'
-                f'<img src="{block["light"]}" alt="{html.escape(block["title"])}" loading="lazy"></picture>'
-                f'<figcaption>{escape(block["caption"])}</figcaption></figure>')
+        return f'{title}<figure>{picture(block)}<figcaption>{escape(block["caption"])}</figcaption></figure>'
     path = folder / block["page"]
     if not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != record["files"][block["page"]]:
         return f"{title}<p>The 3D page is kept for the newest version only. The command below writes it again.</p>"

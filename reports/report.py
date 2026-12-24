@@ -293,19 +293,19 @@ class Report:
 
     def light(self, response, *, source=None, title: str = "event", expected_pe: float | None = None,
               tolerance_pe: float | None = None) -> None:
-        """The usual set for one response: charge, orders, two pictures and the 3D page."""
+        """The usual set for one response: charge, the 3D page, orders and two pictures."""
         from summary import arrival_figure, charge_map
         orders_pe = response.charge_components_pe.sum(axis=0)
         self.number("charge of the array", response.charge_pe.sum(), unit="pe",
                     expected=expected_pe, tolerance=tolerance_pe)
         self.number("active OMs", response.active.sum())
+        self.viewer(title, response, source=source)
         self.table("Light by the number of scatterings", ["light", "charge, pe", "share, %"],
                    [[label, charge, 100 * charge / orders_pe.sum()] for label, charge in zip(ORDERS, orders_pe)])
         self.figure("Arrival times", arrival_figure(response),
                     caption="The brightest OM. Steps are time bins, colours the number of scatterings.")
         self.figure("Charge of every OM", charge_map(response),
                     caption="Expected photoelectrons on a logarithmic scale. Grey: less than 0.001 pe.")
-        self.viewer(title, response, source=source)
 
 
 def moved_event(tracks, particles, *, start_m, axis, vertex_m, direction) -> SimpleNamespace:
