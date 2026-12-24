@@ -85,7 +85,7 @@ in the frame of the piece, as an atlas:
   look with ten monomials $n_x^i n_z^j$, $i+j \le 3$, and the rows of ten looks
   give its coefficients exactly.
 * **Orders $\ge 2$**: {py:class}`~lighthit.muon.track_ge2_atlas.DiskTrackGe2Atlas`
-  holds the same ten rows for the transport response of chapter 4, between a
+  holds the same ten rows for the response of the tables of chapter 5, between a
   smallest and a largest radius of the tables. The test
   `test_ten_looks_reproduce_any_cubic_of_the_look` shows that the look matrix
   has condition number 26.96 and reproduces a cubic exactly.
@@ -94,7 +94,7 @@ Between radius nodes the rows are interpolated; this is the approximation. The
 order $\ge 2$ atlas reproduces the direct integral along 40 m of track within
 1 % in charge (`test_piece_inside_atlas_agrees_with_direct_charge`; the bound is
 the charge target of the builder). The part of a piece closer to an OM than the
-smallest radius of the tables is left to the near-field clamp of chapter 5.
+smallest radius of the tables is left to the near-field clamp (chapter 12).
 
 The atlases are built for $\beta = 1$. Let $\delta = 1/\beta - 1$. For a piece
 with $\beta_{\rm eff} < 1$ the order $\ge 2$ charge is the parabola through the
@@ -196,7 +196,7 @@ tolerance of $10^{-6}$ pe (`test_budgets_of_the_parts_add_to_at_most_epsilon`).
 
 Order $\ge 2$ of a packet becomes sparse source cells
 ({py:mod}`lighthit.muon.joint_source`) applied to the transport kernel of
-chapter 4 in batches. At each OM, packets whose centroid prediction
+chapter 5 in batches. At each OM, packets whose centroid prediction
 $\widehat Q_{pd}$ is small are omitted, with safety factor $s$ and fraction
 $\epsilon$ (`ge2_skip_epsilon`):
 

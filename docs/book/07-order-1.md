@@ -4,7 +4,7 @@ Order 1 is the light that scatters exactly once between its Cherenkov element
 and the first entry into the glass of an optical module (OM). It keeps the sharp
 Cherenkov cone and the forward peak of the phase function, which a truncated
 angular series describes badly, so it is computed in coordinate space and
-physical time, without the RTE tables of chapter 4. The elements become pencils
+physical time, without the RTE tables of chapter 5. The elements become pencils
 ({py:func}`~lighthit.prompt_pencils.compress`), the pencils seen from one OM
 become groups, and every group reads glass tables of the order-1 light
 (chapter 5). The orders 0 and 1 together are computed by

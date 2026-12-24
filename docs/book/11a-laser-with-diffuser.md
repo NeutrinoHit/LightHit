@@ -211,7 +211,8 @@ for hundreds of nanoseconds; after 20 ns the orders $\ge 2$ are the largest.
   $\ge 2$ agree within 0.7 % from 40 m on wherever the Monte Carlo itself is
   better than 0.5 %. At 10 m the size of the glass shows: an OM misses the
   scatterings on the last $2R/3$ of the path, about 1.3 % per order for
-  $R = 0.2$ m. The full table is in `docs/directed-flash.md`
+  $R = 0.2$ m. The full table is in
+  [directed-flash.md](https://github.com/NeutrinoHit/LightHit/blob/main/docs/directed-flash.md).
 
 ## Cost
 

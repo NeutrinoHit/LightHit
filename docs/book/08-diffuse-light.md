@@ -125,7 +125,7 @@ light and the centroid of such a slice to $10^{-12}$.
 
 One wide slice of a 100 GeV electron, with the chord midpoints across the axis
 and the five points with their share $a_p/M_0$ of the light. The centre point
-holds 0.926 of the light; the arms hold 0.014 to 0.023 each.
+holds 0.876 of the light; the arms hold 0.021 to 0.037 each.
 ```
 
 **Time lattice.** The phase $e^{i\omega t}$ is interpolated from ticks

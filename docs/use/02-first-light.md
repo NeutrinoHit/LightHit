@@ -49,7 +49,7 @@ print(light.charge_pe[brightest], "pe in OM", brightest)
 ```
 
 `charge_pe` holds the expected number of photoelectrons (pe) of every OM: the
-mean over many such events. Here it is 11.6 pe in the whole array and
+mean over many repetitions of the light of these same steps. Here it is 11.6 pe in the whole array and
 6.78 pe in the brightest OM.
 
 When does the light arrive? `bins_pe` splits the charge into time bins of 5 ns.

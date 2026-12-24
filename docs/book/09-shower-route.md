@@ -48,10 +48,10 @@ The three orders are computed by different means and meet only in the bins.
 | 1 | pencils of once-scattered light, chapter 7 | emission cells |
 | $\ge 2$ | an axial source on three spectral bands, chapter 8 | emission cells |
 
-Order 0 uses the original steps. When {py:class}`~lighthit.emission_cells.EmissionCells` merges the
-steps into $N_{\rm cell}$ cells with
-$N_{\rm cell}\, r_{\min} \le N_{\rm step}$, `ShowerConfig.cells.min_reduction`
-$r_{\min} = 2$, the cells replace the steps for these two orders. Otherwise the
+Order 0 uses the original steps. {py:class}`~lighthit.emission_cells.EmissionCells` merges the
+$N_{\rm step}$ steps into cells of $N_{\rm el}$ elements (chapter 3). When
+$N_{\rm el}\, r_{\min} \le N_{\rm step}$, with `ShowerConfig.cells.min_reduction` =
+$r_{\min} = 2$, the cells replace the steps for orders 1 and $\ge 2$. Otherwise the
 steps stay. The 200 TeV $\nu_\tau$ event of the last section has 156,494,989
 steps and 1,035,620 elements after the merge
 (`scripts/route_speed/nutau_stream.py stream`).
@@ -61,7 +61,7 @@ which is off by default (chapter 6).
 ```{figure} ../figures/shower_nodes/06-node-light.png
 :width: 70%
 
-With nodes, order 0 sees the light of a shower of 10 GeV in slices of its axis:
+With nodes, order 0 sees the light of a shower of 100 GeV in slices of its axis:
 100,530 steps are replaced by 452 nodes, and the light of each slice agrees
 (`notebooks/shower_nodes.ipynb`). The OM clock and orders 1 and $\ge 2$ do not
 change.
