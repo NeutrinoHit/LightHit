@@ -112,7 +112,7 @@ omega_per_ns=None, max_radius_m=None, kernel_settings=None)` returns a
 * `k_panel_per_m = min(0.04, 2 pi / r_max)`, bins from -60 to 740 ns, other
   fields at their defaults (321 frequencies unless `omega_per_ns` is given);
 * `cache_policy="require"` by default: build the table first with
-  `tools/tables/build_glass_laser.py` (below);
+  `lighthit-laser-table` (below);
 * `kernel_settings` replace configuration fields, as the `kernel_settings` of
   `shower-data.json` and `muon-data.json` do. By default they are read from
   `laser-data.json` in `cache_directory` (`laser_settings(cache_directory)`,
@@ -141,7 +141,7 @@ The flash is counted at the first entry into the glass sphere, the receiver of t
   `N A eta A(c) exp(-mu_t d) / (4 pi d^2)` by `exp(mu_t 2R/3)`, 1.06 % at
   532 nm for R = 0.216 m.
 
-`tools/tables/build_glass_laser.py` builds such a table from a model and the
+`lighthit-laser-table` builds such a table from a model and the
 `shower-data.json` of a glass bundle (its scattering degree and vertex
 numerics, so the flash sees the same glass) and writes `laser-data.json`
 beside it. The boundary vertex dominates the cost: about 31 s per frequency

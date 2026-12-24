@@ -44,12 +44,12 @@ number of photons that leave the diffuser.
 |---|---|---|
 | 0 | integral over the cap of the glass, the law on every ray | none |
 | 1 | integral over the angle at the source and the angle of scattering; the azimuth is a finite sum of moments | none |
-| >= 2 | one cell of the shower route with the channels `sqrt((2l + 1)/(4 pi)) f_l F_l` | `build_glass_laser.py --source-degree 64` |
+| >= 2 | one cell of the shower route with the channels `sqrt((2l + 1)/(4 pi)) f_l F_l` | `lighthit-laser-table --source-degree 64` |
 
 The table is built once per wavelength:
 
 ```sh
-python tools/tables/build_glass_laser.py --model MODEL --settings SHOWER_DATA \
+lighthit-laser-table --model MODEL --settings SHOWER_DATA \
     --output laser-450-directed --wavelength 450 --source-degree 64 --jobs 4
 ```
 

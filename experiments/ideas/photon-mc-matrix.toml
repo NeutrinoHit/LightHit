@@ -26,7 +26,7 @@ cases = [
 ]
 how-to-run = """
 python experiments/photon_mc.py NAME --orders --run N [--suppression K] for N = 0..R-1 (NTSim environment; runs are independent and may run in parallel), then PYTHONPATH=src python experiments/run.py run 'photon-mc-matrix/*'
-Laser: python experiments/photon_mc_laser.py --photons 1e8 --seed 1, then run.py run 'photon-mc-matrix/laser-532nm'; --variant glass with a glass bundle as $LIGHTHIT_DATA stores <case>@glass; --variant glass-laser with $LIGHTHIT_LASER_TABLES set to a first-entry laser table (tools/tables/build_glass_laser.py) stores <case>@glass-laser
+Laser: python experiments/photon_mc_laser.py --photons 1e8 --seed 1, then run.py run 'photon-mc-matrix/laser-532nm'; --variant glass with a glass bundle as $LIGHTHIT_DATA stores <case>@glass; --variant glass-laser with $LIGHTHIT_LASER_TABLES set to a first-entry laser table (lighthit-laser-table) stores <case>@glass-laser
 """
 inputs = [
   "the events of experiments/regenerate_inputs.py listed in harness/cases_mcmatrix.py MATRIX (runs and photon_suppression per event)",

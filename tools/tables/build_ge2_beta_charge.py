@@ -137,7 +137,7 @@ import numba
 import numpy as np
 from numpy.polynomial.legendre import leggauss
 
-from _atomic import report_line, savez
+from lighthit._atomic import report_line, savez
 from build_track_ge2_atlas import CUT_NAMES, VALIDATION, load_optics, validation_cuts
 from lighthit.constants import FRANK_TAMM_PREFACTOR_NM_PER_M
 from lighthit.muon.ge2_beta_response import cone_beta_quadratic

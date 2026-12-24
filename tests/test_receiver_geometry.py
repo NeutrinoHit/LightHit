@@ -287,7 +287,7 @@ def test_tail_bound_of_a_pencil_without_scattering_is_zero_and_of_isotropic_ligh
 def test_receiver_linear_pencils_keep_order_across_threads(geometry, count):
     """Segments of unequal length, one of them empty, give the same bits for one and several looks."""
     import numba
-    from lighthit._receiver_geometry_lookup import sum_linear_pencils
+    from lighthit._receiver_geometry_lookup import sum_linear_pencils, sum_linear_pencils_in_turn
     if numba.config.NUMBA_NUM_THREADS < 2:
         pytest.skip("Two threads are required")
     n = 1031
@@ -307,8 +307,9 @@ def test_receiver_linear_pencils_keep_order_across_threads(geometry, count):
         reference = sum_linear_pencils(**args)
         numba.set_num_threads(2)
         actual = sum_linear_pencils(**args)
-        np.testing.assert_array_equal(actual.charge, reference.charge)
-        np.testing.assert_array_equal(actual.bins, reference.bins)
+        for same in (actual, sum_linear_pencils_in_turn(**args)):
+            np.testing.assert_array_equal(same.charge, reference.charge)
+            np.testing.assert_array_equal(same.bins, reference.bins)
         assert not actual.charge[1].any() and np.all(actual.charge[[0, 2, 3]] > 0)
     finally:
         numba.set_num_threads(previous)

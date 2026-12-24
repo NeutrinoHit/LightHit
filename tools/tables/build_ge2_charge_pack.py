@@ -67,7 +67,7 @@ from pathlib import Path
 
 import numpy as np
 
-from _atomic import report_line
+from lighthit._atomic import report_line
 from lighthit.readout import FREQUENCIES_PER_NS
 
 #: Number of frequency nodes of the full pack: the stored spectrum is

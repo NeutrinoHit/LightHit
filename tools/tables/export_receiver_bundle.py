@@ -63,7 +63,7 @@ import os
 import shutil
 import sys
 
-from _atomic import report_line
+from lighthit._atomic import report_line
 from build_receiver_bundle import (RECIPE, atomic_json, build_lock, check, digest, inventory, publish,
                                    verify_inventory)
 from lighthit.muon import MuonData

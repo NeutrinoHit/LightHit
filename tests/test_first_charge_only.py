@@ -1,5 +1,10 @@
 """Stationary q1 at the first glass entry preserves directional physics and ignores source clocks."""
 from dataclasses import replace
+import os
+import subprocess
+import sys
+from pathlib import Path
+
 import numpy as np
 import pytest
 from lighthit.model import SpectralMedium,DetectorArray
@@ -110,3 +115,24 @@ def test_wrong_input_is_refused_with_the_received_values(case):
         first_scattering_charge_only(kernel,replace(source,cone_model='frozen'))
     with pytest.raises(ValueError,match="screen=True"):
         first_scattering_charge_only(kernel,source,config=PromptConfig(element_method='segment',screen=True))
+
+
+def test_the_charge_is_computed_from_several_python_threads(tables):
+    """The table builders do this with one Numba thread; the answers are those of one call after another."""
+    code = """
+import sys
+from concurrent.futures import ThreadPoolExecutor
+import numpy as np
+from lighthit.muon.first_charge_only import first_scattering_charge_only
+from test_first_charge_only import _case
+
+kernel, source = _case(sys.argv[1])
+alone = first_scattering_charge_only(kernel, source).charge_pe
+with ThreadPoolExecutor(4) as pool:
+    together = list(pool.map(lambda _: first_scattering_charge_only(kernel, source).charge_pe, range(64)))
+assert alone.sum() > 0
+for charge_pe in together:
+    np.testing.assert_array_equal(charge_pe, alone)
+"""
+    subprocess.run([sys.executable, "-c", code, str(tables)], check=True, cwd=Path(__file__).parent,
+                   env=dict(os.environ, NUMBA_NUM_THREADS="1"))

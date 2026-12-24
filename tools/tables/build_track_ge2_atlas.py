@@ -127,7 +127,7 @@ from numpy.polynomial.legendre import leggauss
 from scipy.interpolate import CubicSpline
 
 import lighthit as lh
-from _atomic import publish, report_line, savez
+from lighthit._atomic import publish, report_line, savez
 # K = 2 pi alpha 1e9 nm/m (see the Notation table) comes from lighthit.constants,
 # so that the builder and the runtime scale charges by the same number
 from lighthit.constants import C_VACUUM_M_PER_NS, FRANK_TAMM_PREFACTOR_NM_PER_M

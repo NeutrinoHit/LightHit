@@ -37,6 +37,7 @@ lighthit-demo = "lighthit.examples.synthetic:main"
 lighthit-selftest = "lighthit.selftest:main"
 lighthit-pencil-check = "lighthit.examples.pencil_validation:main"
 lighthit-tables = "lighthit.compact:main"
+lighthit-laser-table = "lighthit.laser_table:main"
 
 [project.urls]
 Documentation = "https://neutrinohit.github.io/LightHit/"

@@ -195,7 +195,7 @@ def test_model_based_optics_loader_does_not_import_private_provider(tmp_path,mod
 
 
 def test_checkpoint_failure_never_exposes_partial_arrays(tmp_path,monkeypatch):
-    import _atomic
+    from lighthit import _atomic
     old=tmp_path/'old.npz';fresh=tmp_path/'fresh.npz'
     _atomic.savez(old,value=np.array([3.,4.]))
     def fail(path,**arrays):

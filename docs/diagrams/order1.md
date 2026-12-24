@@ -1365,7 +1365,9 @@ flowchart LR
     _receiver_geometry_lookup__fold_single[_fold_single]
     _receiver_geometry_lookup__fold_ray[_fold_ray]
     _receiver_geometry_lookup__sum_segment[_sum_segment]
+    _receiver_geometry_lookup__checked_path_nodes[_checked_path_nodes]
     _receiver_geometry_lookup_sum_linear_pencils[sum_linear_pencils]
+    _receiver_geometry_lookup_sum_linear_pencils_in_turn[sum_linear_pencils_in_turn]
   end
   subgraph _receiver_geometry_fold [_receiver_geometry_fold]
     _receiver_geometry_fold_exponential_moments[exponential_moments]
@@ -1646,6 +1648,7 @@ flowchart LR
   _receiver_first_lookup_time_cdf_rows --> _receiver_first_lookup_outside_time_window
   _receiver_geometry_fold_fold_coefficients --> _receiver_geometry_fold_panel_integral
   _receiver_geometry_fold_panel_integral --> _receiver_geometry_fold_exponential_moments
+  _receiver_geometry_lookup__checked_path_nodes --> _receiver_geometry_lookup_pencil_in_atlas
   _receiver_geometry_lookup__fold_ray --> _receiver_geometry_lookup_fold_linear_moments
   _receiver_geometry_lookup__fold_ray --> _receiver_geometry_lookup_look_weights
   _receiver_geometry_lookup__fold_ray --> _receiver_geometry_lookup_moment_profile
@@ -1680,8 +1683,10 @@ flowchart LR
   _receiver_geometry_lookup_sum_geometry_groups --> _receiver_geometry_lookup_pencil_in_atlas
   _receiver_geometry_lookup_sum_geometry_groups --> _receiver_geometry_lookup_pencil_path
   _receiver_geometry_lookup_sum_geometry_groups --> _receiver_geometry_lookup_unit_tail_bound
+  _receiver_geometry_lookup_sum_linear_pencils --> _receiver_geometry_lookup__checked_path_nodes
   _receiver_geometry_lookup_sum_linear_pencils --> _receiver_geometry_lookup__sum_segment
-  _receiver_geometry_lookup_sum_linear_pencils --> _receiver_geometry_lookup_pencil_in_atlas
+  _receiver_geometry_lookup_sum_linear_pencils_in_turn --> _receiver_geometry_lookup__checked_path_nodes
+  _receiver_geometry_lookup_sum_linear_pencils_in_turn --> _receiver_geometry_lookup__sum_segment
   _receiver_prompt_numba__band_om --> _receiver_band_first_charge_bounds
   _receiver_prompt_numba__band_om --> _receiver_band_first_sum_band_groups
   _receiver_prompt_numba__band_om --> _receiver_prompt_numba__time_levels
@@ -2038,7 +2043,7 @@ flowchart LR
   receiver_prompt_screened_order1 --> receiver_prompt_timed
   receiver_prompt_screened_order1 --> receiver_segment_Order1Result
   receiver_prompt_spectrum_time_grid --> _receiver_prompt_numba_SpectrumTime
-  receiver_segment__fold_pencils --> _receiver_geometry_lookup_sum_linear_pencils
+  receiver_segment__fold_pencils --> prompt_thread_count
   receiver_segment__glass_fold --> receiver_segment_geometry_for
   receiver_segment__lit_segments --> receiver_segment__band_density
   receiver_segment__lit_segments --> receiver_segment__band_optics

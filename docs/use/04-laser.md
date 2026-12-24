@@ -29,7 +29,7 @@ The signal in time needs a table for the wavelength of the laser. Build it
 once, next to the directory of {doc}`03-tables`:
 
 ```sh
-python LightHit/tools/tables/build_glass_laser.py \
+lighthit-laser-table \
     --model "$LIGHTHIT_DATA/model/bgvd-model.npz" \
     --settings "$LIGHTHIT_DATA/tables/shower-data.json" \
     --output laser-450 --wavelength 450 --jobs 3
@@ -88,7 +88,7 @@ The time profile needs a table with 64 harmonics of the source. One table
 serves every diffuser, axis and position:
 
 ```sh
-python LightHit/tools/tables/build_glass_laser.py \
+lighthit-laser-table \
     --model "$LIGHTHIT_DATA/model/bgvd-model.npz" \
     --settings "$LIGHTHIT_DATA/tables/shower-data.json" \
     --output laser-450-directed --wavelength 450 --source-degree 64 --jobs 4

@@ -125,7 +125,7 @@ from typing import NamedTuple
 
 import numpy as np
 
-from _atomic import publish, report_line, savez
+from lighthit._atomic import publish, report_line, savez
 from build_track_ge2_atlas import load_optics
 from lighthit import TransportKernel, _receiver_acceptance_moments, _receiver_first_lookup
 from lighthit.band_fold import zero_frequency

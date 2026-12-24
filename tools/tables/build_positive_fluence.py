@@ -140,7 +140,7 @@ from time import perf_counter, process_time
 import numba
 import numpy as np
 
-from _atomic import publish, report_line
+from lighthit._atomic import publish, report_line
 from lighthit.muon.angular_preview import angular_histogram
 from lighthit.muon.positive_fluence import (
     MOMENT_COUNT, PositiveFluenceAtlas, cell_fluence, cell_volumes_m3, endpoint_histogram, path_weights,

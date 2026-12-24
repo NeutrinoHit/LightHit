@@ -22,8 +22,8 @@ symbol                     name in the code               unit
                            and the fine time table, its
                            largest value
 :math:`\delta`             ``budget`` of the bins         pe/m\ :sup:`2`
-:math:`\epsilon,\          ``relative``, ``absolute``     1, pe/m\ :sup:`2`
-\delta_{abs}`
+:math:`\epsilon`           ``Budget.relative``            1
+:math:`\delta_{abs}`       ``Budget.absolute``            pe/m\ :sup:`2`
 :math:`A`                  ``OMs.areas_m2``               m\ :sup:`2`
 =========================  =============================  =======================
 

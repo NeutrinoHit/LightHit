@@ -1,5 +1,4 @@
-#!/usr/bin/env python3
-r"""Build the first-entry (glass) table of a monochromatic calibration flash.
+r"""Glass table of a monochromatic calibration flash (``lighthit-laser-table``).
 
 Why
 ---
@@ -8,7 +7,7 @@ calibration flash is compared with the same optical modules as showers and
 muons, so its scattered light has to be counted at the same glass sphere. The
 flash is isotropic and has one wavelength: of the directional table of the
 shower routes it needs only source degree 0 at one wavelength, which is a
-small table that this script builds on its own.
+small table that this command builds on its own.
 
 The isotropic flash is a pure l = 0 source, so the glass table is the
 directional first-entry table of the shower routes restricted to source
@@ -35,38 +34,24 @@ the same command to resume. The output directory receives
   their keys, written by the cache layer of the kernel (``lighthit.cache``);
 * ``build.json``             wall time, workers and the receiver contract.
 
-Example (repository root)::
+Example::
 
-    PYTHONPATH=src python tools/tables/build_glass_laser.py \\
+    lighthit-laser-table \\
         --model MODEL.npz --settings DATA/tables/shower-data.json \\
         --output OUT/laser-glass-532 --wavelength 532 --jobs 3
 
 Notation
 --------
-===============================  ======================  =========
-symbol                           code                    unit
-===============================  ======================  =========
-:math:`l`                        ``source_degree``;      1
-                                 0 for the isotropic
-                                 flash, 64 for a laser
-                                 with a diffuser
-:math:`\lambda`                  acceptance degree,      1
-                                 0 to
-                                 ``acceptance_degree``
-:math:`t_{l\lambda m}(r,\omega)`  the directional table:  see
-                                 source degree           ``lighthit.directional``
-                                 :math:`l`, acceptance
-                                 degree :math:`\lambda`,
-                                 azimuthal order
-                                 :math:`m`
-:math:`r`                        radial grid on          m
-                                 ``radial_range_m``:
-                                 separation between
-                                 source and glass centre
-:math:`\omega`                   ``omega_per_ns``:       1/ns
-                                 angular frequency
-wavelength of the line           ``wavelength_nm``       nm
-===============================  ======================  =========
+================================  =====================  ==============================================================
+symbol                            code                   unit and meaning
+================================  =====================  ==============================================================
+:math:`l`                         ``source_degree``      1; 0 for the isotropic flash, 64 for a laser with a diffuser
+:math:`\lambda`                   ``acceptance_degree``  1; acceptance degree, 0 to ``acceptance_degree``
+:math:`t_{l\lambda m}(r,\omega)`  the directional table  see ``lighthit.directional``; :math:`m` is the azimuthal order
+:math:`r`                         ``radial_range_m``     m; separation between source and glass centre
+:math:`\omega`                    ``omega_per_ns``       1/ns; angular frequency
+wavelength of the line            ``wavelength_nm``      nm
+================================  =====================  ==============================================================
 
 The radius r is the separation
 between source and glass centre and omega is the angular frequency. The
@@ -92,7 +77,7 @@ Method
    kernel on that directory with ``cache_policy="require"`` also writes
    ``cache-manifest.json``.
 
-See the table builders README for reference-machine timings.
+``docs/use/04-laser.md`` gives the measured times.
 """
 from dataclasses import asdict, replace
 from pathlib import Path
@@ -105,7 +90,7 @@ import shutil
 import numpy as np
 
 import lighthit as lh
-from _atomic import report_line, write_json
+from lighthit._atomic import report_line, write_json
 from lighthit.cache import CacheGrid
 from lighthit.event import LASER_DATA, LASER_DATA_SCHEMA, laser_config
 from lighthit.readout import READOUT_PER_NS, table_frequencies
@@ -325,7 +310,8 @@ def check_written_table(model, *, output: Path, wavelength_nm: float, omega_per_
 
 def parse_arguments(argv: list[str] | None) -> argparse.Namespace:
     """Read the command line."""
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser = argparse.ArgumentParser(
+        prog="lighthit-laser-table", description="Build the table of the scattered light of one laser line.")
     parser.add_argument("--model", type=Path, required=True, help="serialized model (.npz)")
     parser.add_argument("--settings", type=Path, required=True,
                         help="shower-data.json of a glass bundle (receiver numerics)")

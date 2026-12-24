@@ -21,7 +21,7 @@ MODULES = ["constants", "_version", "_memory", "_portable", "phase_functions", "
            "receiver_vertex", "receiver_data", "_table_checkpoint", "figures.receiver_first",
            "direct_ring", "ring_cells", "streamed", "_direct_ring_numba", "_ring_light_numba", "_ring_strings_numba",
            "_spread_cone_numba",
-           "receiver_bank", "muon._surface_preview", "muon._surface_preview_mc", "muon._preview_positivity",
+           "receiver_bank", "laser_table", "_atomic", "muon._surface_preview", "muon._surface_preview_mc", "muon._preview_positivity",
            "ballistic", "ballistic_fast", "prompt_reference", "validation.cells", "validation.beam_rte",
            "validation.beam_mc", "validation.pencil_experiment", "validation.pencil_plots",
            "receiver_time", "_receiver_screening", "_prompt_numba", "_receiver_first_groups", "_receiver_prompt_numba", "order1_unit",

@@ -12,7 +12,7 @@ LIGHTHIT_DATA=<synthetic bundle> PYTHONPATH=src python scripts/directed_flash_ac
 """
 inputs = [
   "synthetic bundle of docs/use/03-tables.md (288 OMs, glass radius 0.2 m)",
-  "tables of tools/tables/build_glass_laser.py at 450 nm: the isotropic one and one with --source-degree 64",
+  "tables of lighthit-laser-table at 450 nm: the isotropic one and one with --source-degree 64",
 ]
 notes = [
   "Formulas and the full tables: docs/directed-flash.md.",
@@ -23,5 +23,5 @@ notes = [
 modules = ["lighthit.directed_flash", "lighthit._directed_flash_numba", "lighthit.emission", "lighthit._flash_receiver"]
 functions = ["transport_directed_flash", "order1_light", "multiple_light", "direct_light"]
 options = ["DirectedFlash(position_m, photons, wavelength_nm, axis, emission)", "Detector.flash_charge without a table"]
-scripts = ["scripts/directed_flash_accuracy.py", "tools/tables/build_glass_laser.py"]
+scripts = ["scripts/directed_flash_accuracy.py", "src/lighthit/laser_table.py"]
 tests = ["tests/test_emission.py", "tests/test_directed_flash.py", "tests/test_table_builders.py", "tests/test_figures_directed_flash.py"]

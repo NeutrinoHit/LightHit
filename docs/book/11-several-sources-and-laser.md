@@ -162,7 +162,7 @@ wraps it in a {py:class}`~lighthit.transport.TransportKernel`. The settings are:
   directory without `laser-data.json`; `"build"` builds it.
   `laser_settings` reads the kernel settings declared in that file (schema
   `lighthit/laser-data/1`), and `kernel_settings` replaces them. The table is
-  built by `tools/tables/build_glass_laser.py`.
+  built by `lighthit-laser-table`.
 
 ### The laser table
 

@@ -1,6 +1,6 @@
 # Layer `builders`
 
-Modules: `lighthit.receiver_bank`, `lighthit.muon._surface_preview`, `lighthit.muon._surface_preview_mc`, `lighthit.muon._preview_positivity`
+Modules: `lighthit.receiver_bank`, `lighthit.laser_table`, `lighthit.muon._surface_preview`, `lighthit.muon._surface_preview_mc`, `lighthit.muon._preview_positivity`
 
 ## Inputs and products
 
@@ -26,8 +26,8 @@ flowchart LR
   build_first_beta_charge --> build_first_beta_charge_out["first-beta-charge.npz"]
   build_ge2_beta_charge_in["GE2 atlas, model, bank and pack"] --> build_ge2_beta_charge["build_ge2_beta_charge"]
   build_ge2_beta_charge --> build_ge2_beta_charge_out["beta-charge.npz"]
-  build_glass_laser_in["Model, flash wavelength and glass settings"] --> build_glass_laser["build_glass_laser"]
-  build_glass_laser --> build_glass_laser_out["Directional flash table and laser-data.json"]
+  laser_table_in["Model, flash wavelength and glass settings"] --> laser_table["laser_table"]
+  laser_table --> laser_table_out["Directional flash table and laser-data.json"]
   export_receiver_bundle_in["Prepared model, arrays and route manifests"] --> export_receiver_bundle["export_receiver_bundle"]
   export_receiver_bundle --> export_receiver_bundle_out["Relocated runtime bundle"]
 ```
@@ -76,6 +76,17 @@ flowchart LR
     receiver_bank__solve_blocks[_solve_blocks]
     receiver_bank__join_bands[_join_bands]
   end
+  subgraph laser_table [laser_table]
+    laser_table_receiver_settings[receiver_settings]
+    laser_table_frequency_grid[frequency_grid]
+    laser_table_flash_kernel[flash_kernel]
+    laser_table_build_table[build_table]
+    laser_table_write_build_record[write_build_record]
+    laser_table_write_laser_manifest[write_laser_manifest]
+    laser_table_check_written_table[check_written_table]
+    laser_table_parse_arguments[parse_arguments]
+    laser_table_main[main]
+  end
   subgraph muon__surface_preview [muon._surface_preview]
     muon__surface_preview_cone_first_moments[cone_first_moments]
     muon__surface_preview_point_geometry[point_geometry]
@@ -122,6 +133,15 @@ flowchart LR
   green_SolverSettings([green.SolverSettings])
   receiver_SphereSurface([receiver.SphereSurface])
   receiver_vertex_ReceiverVertexConfig([receiver_vertex.ReceiverVertexConfig])
+  laser_table_check_written_table --> laser_table_flash_kernel
+  laser_table_main --> laser_table_build_table
+  laser_table_main --> laser_table_check_written_table
+  laser_table_main --> laser_table_flash_kernel
+  laser_table_main --> laser_table_frequency_grid
+  laser_table_main --> laser_table_parse_arguments
+  laser_table_main --> laser_table_receiver_settings
+  laser_table_main --> laser_table_write_build_record
+  laser_table_main --> laser_table_write_laser_manifest
   muon__preview_positivity_certified_moments --> muon__preview_positivity_positive_on_disk
   muon__preview_positivity_look_response_matrix --> muon__preview_positivity_look_polynomial
   muon__preview_positivity_observer_bernstein_map --> muon__preview_positivity_look_response_matrix

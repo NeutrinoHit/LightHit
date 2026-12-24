@@ -549,7 +549,7 @@ def transport_directed_flash(kernel: TransportKernel, flash: DirectedFlash) -> H
     began = perf_counter()
     if kernel.config.source_degree < 1:
         raise ValueError("this laser table holds an isotropic source only; build one with "
-                         "build_glass_laser.py --source-degree 64")
+                         "lighthit-laser-table --source-degree 64")
     # 1. geometry
     geometry = _flash_geometry(kernel, flash, receiver_contract=kernel.receiver_contract())
     receivers = flash_receivers(kernel, flash)

@@ -177,7 +177,7 @@ def test_laser_config_reads_the_settings_from_laser_data(tmp_path):
     with pytest.raises(FileNotFoundError, match=LASER_DATA):
         laser_settings(tmp_path)
     assert laser_settings(tmp_path, required=False) == {}
-    with pytest.raises(FileNotFoundError, match="build_glass_laser"):
+    with pytest.raises(FileNotFoundError, match="lighthit-laser-table"):
         laser_config(small_detector(), cache_directory=tmp_path)
     (tmp_path / LASER_DATA).write_text(json.dumps(dict(schema="lighthit/laser-data/1",
                                                        kernel_settings=GLASS)))

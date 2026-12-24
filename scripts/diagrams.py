@@ -67,7 +67,7 @@ LAYERS: dict[str, list[str]] = {
              "muon.muon_packets", "muon.line_light", "muon._halo_line_numba", "muon.halo_line", "muon.secondary_first", "muon.secondary_skip", "muon.joint_source",
              "muon.filon_ge2", "muon.first_charge_only",
              "muon._cone_line_numba", "muon.cone_line", "muon.universal_primary"],
-    "builders": ["receiver_bank", "muon._surface_preview", "muon._surface_preview_mc",
+    "builders": ["receiver_bank", "laser_table", "muon._surface_preview", "muon._surface_preview_mc",
                  "muon._preview_positivity"],
     "event": ["event", "bgvd", "viewer", "__init__", "api"],
 }
@@ -83,7 +83,7 @@ BUILDER_PRODUCTS = {
     "build_response_cubature": ("Model and first-entry geometry", "Wavelength cubature candidates"),
     "build_first_beta_charge": ("Q1 atlas, model, geometry and glass rule", "first-beta-charge.npz"),
     "build_ge2_beta_charge": ("GE2 atlas, model, bank and pack", "beta-charge.npz"),
-    "build_glass_laser": ("Model, flash wavelength and glass settings", "Directional flash table and laser-data.json"),
+    "laser_table": ("Model, flash wavelength and glass settings", "Directional flash table and laser-data.json"),
     "export_receiver_bundle": ("Prepared model, arrays and route manifests", "Relocated runtime bundle"),
 }
 

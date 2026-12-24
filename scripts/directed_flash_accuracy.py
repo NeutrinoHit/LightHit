@@ -14,7 +14,7 @@ book come from here. Every section runs on its own:
     python scripts/directed_flash_accuracy.py time --directed DIRECTED_TABLE
 
 ``LIGHTHIT_DATA`` names the data bundle; its model gives the water and the
-OMs. The tables are directories of ``tools/tables/build_glass_laser.py`` for
+OMs. The tables are directories of ``lighthit-laser-table`` for
 the same model: the isotropic one and one with ``--source-degree``.
 
 * ``nodes``: order 1 against a quadrature three times finer in every angle.
@@ -26,7 +26,7 @@ the same model: the isotropic one and one with ``--source-degree``.
   script, which shares no code with the solver.
 * ``near``: orders >= 2 of a near OM that faces the laser or looks away, against
   a Monte Carlo of whole glass spheres. Needs only the zero frequency of the
-  table (``build_glass_laser.py --frequencies 1``).
+  table (``lighthit-laser-table --frequencies 1``).
 * ``time``: seconds of one flash on the whole detector.
 """
 from __future__ import annotations

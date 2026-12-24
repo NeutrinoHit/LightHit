@@ -146,7 +146,7 @@ import numba
 import numpy as np
 
 import lighthit as lh
-from _atomic import publish, report_line
+from lighthit._atomic import publish, report_line
 from lighthit.constants import C_VACUUM_M_PER_NS
 from lighthit.muon import track_first_primitive
 from lighthit.muon.optics_contract import primary_spectral_quadrature, track_first_optical_contract

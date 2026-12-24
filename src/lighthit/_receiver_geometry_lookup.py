@@ -1441,6 +1441,17 @@ def _sum_segment(charge, bins, first, last, radii, angles, clocks, source_weight
         add_look_charges(charge, bins, weights, folded)
 
 
+@njit(cache=True, nogil=True)
+def _checked_path_nodes(radii, edges, R, log_radii, maximum, node_count):
+    """Path nodes ``sinh(maximum k / (node_count - 1))`` of :func:`sum_linear_pencils`, after the check of its input."""
+    for r in radii:
+        if not pencil_in_atlas(r, R, log_radii):
+            raise ValueError('quadrature pencil outside receiver geometry atlas')
+    if np.any(np.diff(edges) < 0):
+        raise ValueError('time edges must not decrease')
+    return np.array([math.sinh(maximum * k / (node_count - 1)) for k in range(node_count)])
+
+
 @njit(cache=True, nogil=True, parallel={'prange': True, 'numpy': False, 'setitem': False})
 def sum_linear_pencils(offsets: np.ndarray, radii: np.ndarray, angles: np.ndarray, clocks: np.ndarray,
                        source_weight: np.ndarray, direction: np.ndarray, basis_x: np.ndarray, looks: np.ndarray,
@@ -1505,18 +1516,36 @@ def sum_linear_pencils(offsets: np.ndarray, radii: np.ndarray, angles: np.ndarra
     >>> (result.charge[:, 0] * 11 / 0.02).round(12).tolist()
     [1.0, 2.0]
     """
-    for r in radii:
-        if not pencil_in_atlas(r, R, log_radii):
-            raise ValueError('quadrature pencil outside receiver geometry atlas')
-
-    if np.any(np.diff(edges) < 0):
-        raise ValueError('time edges must not decrease')
+    sinh_nodes = _checked_path_nodes(radii, edges, R, log_radii, maximum, hit_cdf.shape[2])
     segments = len(offsets) - 1
     charge = np.zeros((segments, len(looks)))
     bins = np.zeros((segments, len(looks), max(0, len(edges) - 1)))
-    node_count = hit_cdf.shape[2]
-    sinh_nodes = np.array([math.sinh(maximum * k / (node_count - 1)) for k in range(node_count)])
     for s in prange(segments):
+        _sum_segment(charge[s], bins[s], offsets[s], offsets[s + 1], radii, angles, clocks, source_weight,
+                     direction, basis_x, looks, polynomial, edges, R, g, log_radii, maximum, max_excess, hit_cdf,
+                     hit_total, miss_cdf, miss_total, extinction_per_m[s], scattering_per_m[s],
+                     speed_m_per_ns[s], sinh_nodes)
+    return LookCharges(charge=charge, bins=bins)
+
+
+@njit(cache=True, nogil=True)
+def sum_linear_pencils_in_turn(offsets: np.ndarray, radii: np.ndarray, angles: np.ndarray, clocks: np.ndarray,
+                               source_weight: np.ndarray, direction: np.ndarray, basis_x: np.ndarray, looks: np.ndarray,
+                               polynomial: np.ndarray, edges: np.ndarray, R: float, g: float, log_radii: np.ndarray,
+                               maximum: float, max_excess: float, hit_cdf: np.ndarray, hit_total: np.ndarray,
+                               miss_cdf: np.ndarray, miss_total: np.ndarray, extinction_per_m: np.ndarray,
+                               scattering_per_m: np.ndarray, speed_m_per_ns: np.ndarray) -> LookCharges:
+    """:func:`sum_linear_pencils` on the calling thread, for a Numba thread count of 1.
+
+    The table builders sum the segments of many track cells in Python threads. A
+    loop compiled with ``parallel`` and entered by two of them stops the process
+    with the thread layer that Numba has on macOS, even with one Numba thread.
+    """
+    sinh_nodes = _checked_path_nodes(radii, edges, R, log_radii, maximum, hit_cdf.shape[2])
+    segments = len(offsets) - 1
+    charge = np.zeros((segments, len(looks)))
+    bins = np.zeros((segments, len(looks), max(0, len(edges) - 1)))
+    for s in range(segments):
         _sum_segment(charge[s], bins[s], offsets[s], offsets[s + 1], radii, angles, clocks, source_weight,
                      direction, basis_x, looks, polynomial, edges, R, g, log_radii, maximum, max_excess, hit_cdf,
                      hit_total, miss_cdf, miss_total, extinction_per_m[s], scattering_per_m[s],

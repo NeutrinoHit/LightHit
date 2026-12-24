@@ -11,7 +11,7 @@ import numba
 import numpy as np
 import pytest
 
-from lighthit import DetectorArray, KernelConfig, OMResponse, SphereSurface
+from lighthit import DetectorArray, KernelConfig, OMResponse, SphereSurface, laser_table
 from lighthit.bgvd import _example_model
 from lighthit.constants import C_VACUUM_M_PER_NS, FRANK_TAMM_PREFACTOR_NM_PER_M
 from lighthit.directional import DirectionalCache
@@ -41,6 +41,16 @@ def build(monkeypatch):
             numba.set_num_threads(threads)
 
     return run
+
+
+def build_laser_table(*arguments):
+    """The command ``lighthit-laser-table`` with these arguments."""
+    threads = numba.get_num_threads()
+    try:
+        numba.set_num_threads(1)
+        assert laser_table.main([str(argument) for argument in arguments]) == 0
+    finally:
+        numba.set_num_threads(threads)
 
 
 @pytest.fixture
@@ -165,7 +175,7 @@ def test_fluence_replay_and_resume(tmp_path, build):
     assert output.read_bytes() == saved
 
 
-def test_glass_flash_publishes_matching_directional_table(tmp_path, build, optics):
+def test_glass_flash_publishes_matching_directional_table(tmp_path, optics):
     _, model_path, vertex = optics
     vertex = replace(vertex, angular_pairs=12, return_angle_nodes=64, return_path_nodes=256)
     settings_path = tmp_path / "shower-data.json"
@@ -173,8 +183,8 @@ def test_glass_flash_publishes_matching_directional_table(tmp_path, build, optic
         scattering_degree=4, receiver_vertex=asdict(vertex),
     ))))
     output = tmp_path / "flash"
-    build("build_glass_laser.py", "--model", model_path, "--settings", settings_path,
-          "--output", output, "--wavelength", 450, "--frequencies", 1)
+    build_laser_table("--model", model_path, "--settings", settings_path,
+                      "--output", output, "--wavelength", 450, "--frequencies", 1)
 
     manifest = json.loads((output / "cache-manifest.json").read_text())
     assert manifest["last_build"]["loaded"] == 1
@@ -185,7 +195,7 @@ def test_glass_flash_publishes_matching_directional_table(tmp_path, build, optic
     assert table.receiver_contract["radius_m"] == .25
 
 
-def test_a_laser_table_declares_its_range_and_serves_a_subset(tmp_path, build, optics):
+def test_a_laser_table_declares_its_range_and_serves_a_subset(tmp_path, optics):
     from lighthit.event import laser_config, laser_kernel
     model, model_path, vertex = optics
     vertex = replace(vertex, angular_pairs=12, return_angle_nodes=64, return_path_nodes=256)
@@ -194,8 +204,8 @@ def test_a_laser_table_declares_its_range_and_serves_a_subset(tmp_path, build, o
         scattering_degree=4, receiver_vertex=asdict(vertex),
     ))))
     output = tmp_path / "flash"
-    build("build_glass_laser.py", "--model", model_path, "--settings", settings_path,
-          "--output", output, "--wavelength", 450, "--frequencies", 1, "--max-radius", 25)
+    build_laser_table("--model", model_path, "--settings", settings_path,
+                      "--output", output, "--wavelength", 450, "--frequencies", 1, "--max-radius", 25)
 
     whole = laser_config(model.detector, cache_directory=output)
     one = model.detector.subset(np.array([0]))
@@ -205,7 +215,7 @@ def test_a_laser_table_declares_its_range_and_serves_a_subset(tmp_path, build, o
     assert laser_kernel(model.medium, one, cache_directory=output).directional_cache_for(450.).degree == 0
 
 
-def test_a_table_with_source_harmonics_serves_a_directed_flash(tmp_path, build, optics):
+def test_a_table_with_source_harmonics_serves_a_directed_flash(tmp_path, optics):
     """Frequencies omega ~ x^2, a uniform readout grid in the manifest, a response of a matte diffuser."""
     from lighthit import DirectedFlash, LambertianEmission
     from lighthit.event import laser_kernel
@@ -216,9 +226,9 @@ def test_a_table_with_source_harmonics_serves_a_directed_flash(tmp_path, build, 
         scattering_degree=4, receiver_vertex=asdict(vertex),
     ))))
     output = tmp_path / "laser"
-    build("build_glass_laser.py", "--model", model_path, "--settings", settings_path, "--output", output,
-          "--wavelength", 450, "--source-degree", 4, "--frequencies", 3, "--max-radius", 25,
-          "--angular-extrapolation")
+    build_laser_table("--model", model_path, "--settings", settings_path, "--output", output,
+                      "--wavelength", 450, "--source-degree", 4, "--frequencies", 3, "--max-radius", 25,
+                      "--angular-extrapolation")
 
     kernel = laser_kernel(model.medium, model.detector, cache_directory=output)
     table = kernel.directional_cache_for(450.)

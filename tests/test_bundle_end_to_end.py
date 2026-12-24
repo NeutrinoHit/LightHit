@@ -135,7 +135,7 @@ def test_bundle_end_to_end(request, tmp_path, monkeypatch):
     laser = tmp_path / "laser"
     # Use the peak efficiency wavelength. With 160 intervals up to 1.2 rad/ns
     # the Fourier period is 838 ns and covers the 800 ns readout.
-    subprocess.run([sys.executable, SCRIPTS / "build_glass_laser.py", "--model", root / "model/bgvd-model.npz",
+    subprocess.run([sys.executable, "-m", "lighthit.laser_table", "--model", root / "model/bgvd-model.npz",
                     "--settings", root / "tables/shower-data.json", "--output", laser,
                     "--jobs", str(WORKERS), "--frequencies", "161",
                     "--wavelength", str(synthetic.FLASH_WAVELENGTH_NM)], check=True,

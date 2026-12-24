@@ -102,10 +102,11 @@ from typing import TYPE_CHECKING, NamedTuple
 
 import numpy as np
 
-from ._receiver_geometry_lookup import LookCharges, sum_linear_pencils
+from ._receiver_geometry_lookup import LookCharges, sum_linear_pencils, sum_linear_pencils_in_turn
 from ._receiver_segment_numba import SegmentPencils, segment_pencils
 from .order1_unit import LightUnit, OMGeometry
 from .phase_functions import same_phase_function
+from .prompt import thread_count
 from .receiver_first_rows import QuadratureRule
 from .receiver_geometry import ReceiverGeometry
 
@@ -457,7 +458,8 @@ def _fold_pencils(*, lit: list[_LitSegment], looks: np.ndarray, glass: _GlassFol
         """Column ``name`` of the pencils of all segments, one after another."""
         return np.concatenate([getattr(segment.pencils, name) for segment in lit])
 
-    return sum_linear_pencils(
+    add_pencils = sum_linear_pencils if thread_count() > 1 else sum_linear_pencils_in_turn
+    return add_pencils(
         offsets=np.r_[0, np.cumsum(counts)].astype(np.int64),
         radii=joined('radii'), angles=joined('angles'), clocks=joined('clocks'),
         source_weight=joined('weights'), direction=joined('directions'), basis_x=joined('basis_x'),

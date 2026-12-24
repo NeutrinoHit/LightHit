@@ -108,7 +108,7 @@ import scipy
 import lighthit.muon
 import lighthit.receiver_prompt
 import lighthit.shower
-from _atomic import report_line
+from lighthit._atomic import report_line
 from build_track_first_atlas import GRID as TRACK_GRID, NUMERICS as TRACK_NUMERICS
 from lighthit import KernelConfig, load_model
 from lighthit.band_fold import BandFold

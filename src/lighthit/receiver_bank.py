@@ -79,7 +79,7 @@ from .receiver_vertex import ReceiverVertexConfig
 BANK_SCHEMA = "lighthit/first-entry-receiver-bank/1"
 
 #: Schema of ``preparation.json``, the record of a bank whose lower angular
-#: moments may be reused (written by ``tools/tables/build_glass_laser.py``).
+#: moments may be reused (written by ``lighthit-laser-table``).
 PREPARATION_SCHEMA = "lighthit/receiver-bank-preparation/1"
 
 #: Angular solver of every block: the compiled one. The joined table records

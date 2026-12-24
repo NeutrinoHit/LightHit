@@ -187,4 +187,4 @@ check.py, bundle.json       recomputation check and file list
 
 Point `LIGHTHIT_DATA` to it; the notebooks and the NTSim command line use
 `$LIGHTHIT_DATA/tables/rte-cache` as the cache. The laser needs its own
-table directory (`tools/tables/build_glass_laser.py`).
+table directory (`lighthit-laser-table`).

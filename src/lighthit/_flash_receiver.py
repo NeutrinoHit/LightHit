@@ -583,7 +583,7 @@ def _check_table_coverage(kernel, geometry: _FlashGeometry, estimate_pe) -> None
             f"{int(unsafe.sum())} OMs outside radial_range_m have an absorption-only "
             "estimate above threshold; prepare a laser table covering the source-to-OM "
             f"distances (up to {float(np.max(geometry.distance_m[unsafe])):g} m): "
-            "build_glass_laser.py --max-radius")
+            "lighthit-laser-table --max-radius")
 
 
 def _flash_origins(*, kernel, source, bands, geometry: _FlashGeometry) -> np.ndarray:

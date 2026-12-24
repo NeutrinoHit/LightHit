@@ -157,7 +157,7 @@ from typing import Callable, Sequence, TypeVar
 import numba
 import numpy as np
 
-from _atomic import report_line, savez
+from lighthit._atomic import report_line, savez
 from build_response_cubature import (
     SEGMENT_CUTS, TEST_LOOKS, cone_root, scenario_kernel, source_for, uniform_segment)
 from build_track_first_atlas import NUMERICS, optical_kernel

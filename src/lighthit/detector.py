@@ -83,7 +83,7 @@ class Detector:
         The data bundle: ``tables/rte-cache`` and the prepared shower and muon
         tables next to it. Without it only a flash can be transported.
     laser : Path, optional
-        Directory of the laser table (``tools/tables/build_glass_laser.py``).
+        Directory of the laser table (``lighthit-laser-table``).
     threads : int, optional
         Threads of the shower and muon routes; the route default when omitted.
 

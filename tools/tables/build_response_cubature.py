@@ -137,7 +137,7 @@ from time import perf_counter, process_time
 import numba
 import numpy as np
 
-from _atomic import report_line, savez, write_json
+from lighthit._atomic import report_line, savez, write_json
 from build_track_first_atlas import NUMERICS, optical_kernel
 from lighthit import SpectralLightElements, TransportKernel
 from lighthit.constants import C_VACUUM_M_PER_NS

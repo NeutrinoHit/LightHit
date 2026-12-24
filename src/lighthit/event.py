@@ -853,7 +853,7 @@ def laser_settings(cache_directory: str | Path | None, *, required: bool = True)
             raise FileNotFoundError(
                 f"{path} is missing: a laser table without it is referenced to the OM centre; "
                 "only tables referenced to the first entry into the glass are read. Build the "
-                "glass laser table (tools/tables/build_glass_laser.py) or pass cache_policy='build'")
+                "glass laser table (lighthit-laser-table) or pass cache_policy='build'")
         return {}
     data = json.loads(path.read_text(encoding="utf-8"))
     if data.get("schema") != LASER_DATA_SCHEMA:
