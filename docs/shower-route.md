@@ -385,8 +385,9 @@ the bin L1 of every OM. The notebook's tables are coarse (synthetic water
 with `g = 0.9`, `L = 6`, `k_max` = 2/m), with three artifacts that both ways
 share:
 
-* The OMs on the axis at 10 m and 20 m get a negative order >=2 charge at
-  omega = 0; the one at 35 m about 1 % of the largest. The charge is far from
+* The OMs on the axis at 10, 20 and 35 m get an order >=2 charge at omega = 0
+  of 2 to 6 % of the largest one, and at 10 m the sum of the bins has the other
+  sign. The charge is far from
   converged in the degree: for one point 20 m from an OM at 45 degrees it is
   4.10, 5.16 and 5.80 (units of the point) at `L = L_s` = 6, 10 and 14.
 * The bins oscillate with a period of about 20 ns, and light arrives before
@@ -407,14 +408,14 @@ The settings were measured on the same electron and OMs by
 
 | Setting | Measured |
 |---|---|
-| `ShowerBasis.stencil_threshold_m` (thin slices) | 0 m: 130 points of a node band; 0.03 m: 102 points, order >=2 bin L1 3.30e-4, largest change of a counted OM charge 2.91e-3; 0.1 m: 78 points, 1.98e-3, 2.03e-2 |
-| `ShowerConfig.predictor_cell_m` (predictor) | exact over predicted charge of the counted OMs: 0.5 m, 33 points, 0.994-1.037; 1 m, 18, 0.987-1.061; 2 m, 10, 0.986-1.080; 4 m, 6, 0.980-1.070; the exact fallback starts at a factor 2 |
-| `ge2_kernel_store.DEFAULT_DTYPE` (`complex64`) | against `complex128`: bin L1 6.02e-7, largest change of a counted OM charge 5.72e-6 |
-| `radial_tail.TAIL_MARGIN` (10) | window cut at 20 m: estimate over the tables' light beyond 20 m, 3.94-412.9 on the nine OMs where that light is positive, from 0.39 without the margin; two OMs have no point beyond 20 m, one gets a negative far light from the coarse tables. Measured only at 20-60 m in synthetic water; the 300 m cut in the water of the data bundle is not measured |
+| `ShowerBasis.stencil_threshold_m` (thin slices) | 0 m: 185 points of a node band; 0.03 m: 185 points, no slice of this shower is that thin; 0.1 m: 129 points, order >=2 bin L1 2.47e-3, largest change of a counted OM charge 4.63e-2 |
+| `ShowerConfig.predictor_cell_m` (predictor) | exact over predicted charge of the counted OMs: 0.5 m, 57 points, 0.996-1.084; 1 m, 30, 0.983-1.098; 2 m, 18, 0.990-1.135; 4 m, 9, 0.970-1.164; the exact fallback starts at a factor 2 |
+| `ge2_kernel_store.DEFAULT_DTYPE` (`complex64`) | against `complex128`: bin L1 5.82e-7, largest change of a counted OM charge 3.84e-6 |
+| `radial_tail.TAIL_MARGIN` (10) | window cut at 20 m: estimate over the tables' light beyond 20 m, 5.27-438.0 on the nine OMs where that light is positive, from 0.53 without the margin; two OMs have no point beyond 20 m, one gets a negative far light from the coarse tables. Measured only at 20-60 m in synthetic water; the 300 m cut in the water of the data bundle is not measured |
 
-Counted are the nine OMs whose order >=2 charge is positive and at least
-1e-2 of the largest (3.17 pe); left out are the OMs on the axis at 10 m
-(-0.098 pe) and 20 m (-0.072 pe) and the OM at 50 m, 135 degrees (+0.023 pe).
+Counted are the eleven OMs whose order >=2 charge is positive and at least
+1e-2 of the largest (3.06 pe); left out is the OM at 50 m, 135 degrees
+(+0.026 pe).
 
 Two layouts were tried before the present ones (design notes in the
 docstring of `shower/ge2.py` of LightHit 0.3.0a1, commit ec553be; the measurement scripts
