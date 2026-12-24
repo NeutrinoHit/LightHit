@@ -1,11 +1,11 @@
 <h1>Add your test</h1>
 <p class="lead">Your test is one Python file. Write a question, compute the answer, and it gets a page like the others here.</p>
 <h2>1. Prepare</h2>
-<p>You need the repository, LightHit with its tables, and matplotlib. The chapter
+<p>You need the repository, LightHit with matplotlib, and tables. The chapter
 <a href="https://neutrinohit.github.io/LightHit/docs/use/03-tables.html">Tables</a> tells how to get the tables.</p>
 <pre class="code">git clone https://github.com/NeutrinoHit/LightHit.git
 cd LightHit
-python -m pip install -e '.[accelerate]' matplotlib
+python -m pip install -e '.[validation]'
 export LIGHTHIT_DATA="$HOME/my-detector"      # the directory of your tables</pre>
 <h2>2. Take the template</h2>
 <pre class="code">python reports/run.py new my_laser</pre>

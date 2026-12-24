@@ -15,6 +15,9 @@ from pathlib import Path
 
 import pytest
 
+pytest.importorskip("numba")
+pytest.importorskip("matplotlib")
+
 ROOT = Path(__file__).resolve().parents[1]
 
 GOOD = '''"""Is two times two four?

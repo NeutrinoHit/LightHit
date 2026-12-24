@@ -127,16 +127,22 @@ def values(record: dict | None, kind: str, field: str) -> dict[str, float]:
     return {item["name"]: item[field] for item in record[kind]} if record else {}
 
 
+def old_cell(text: str, previous: dict | None) -> str:
+    """A value of an earlier version with the name of that version."""
+    return f'{text} <small>{previous["version"]}</small>' if text and previous else ""
+
+
 def number_rows(record: dict, records: list[dict]) -> list[list[str]]:
     """Rows of the table of numbers: name, value, expectation, earlier value, change, verdict."""
-    before = values(earlier(record, records), "numbers", "value")
+    previous = earlier(record, records)
+    before = values(previous, "numbers", "value")
     rows = []
     for item in record["numbers"]:
         unit = f' {escape(item["unit"])}' if item["unit"] else ""
         expected = "" if item["passed"] is None else f'{show(item["expected"])} ± {show(item["tolerance"], 2)}'
         verdict = "" if item["passed"] is None else badge("passed" if item["passed"] else "failed")
         old = before.get(item["name"])
-        rows.append([escape(item["name"]), f'<b>{show(item["value"])}</b>{unit}', expected, show(old),
+        rows.append([escape(item["name"]), f'<b>{show(item["value"])}</b>{unit}', expected, old_cell(show(old), previous),
                      change(item["value"], old), verdict])
     return rows
 
@@ -153,7 +159,7 @@ def time_rows(record: dict, records: list[dict]) -> list[list[str]]:
         old = (again if repeated else first).get(item["name"])
         rows.append([escape(item["name"]), show_time(item["first_s"]), f'<b>{show_time(item["again_s"])}</b>',
                      show_time(item["spread_s"]) if item["repeats"] > 1 else "", str(item["threads"]),
-                     show_time(old), change(now, old)])
+                     old_cell(show_time(old), previous), change(now, old)])
     return rows
 
 
@@ -201,7 +207,7 @@ def run_body(run: list[dict], records: list[dict], *, link: str) -> str:
         if rows:
             groups.append(f"<h2>{title}</h2>" + table(["check", *columns], rows, words=2))
     note = ("<p>The first call also reads the tables, and compiles the routines after an installation. "
-            "Times are compared on the same computer only.</p>") if any(record["times"] for record in run) else ""
+            "The spread is the longest repeated call minus the shortest. Times are compared on the same computer only.</p>") if any(record["times"] for record in run) else ""
     return f'{origin(run[0])}{tiles(run)}<div class="cards">{cards}</div>{"".join(groups)}{note}'
 
 
