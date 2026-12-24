@@ -14,7 +14,7 @@ The last line is a check. It transports a small flash to two optical modules
 
 The first calculation of every kind takes longer, because Numba then compiles
 its routines: on a MacBook Pro M4 Pro the first run of the next chapter took
-1.5 min and the second 4 s. The compiled code stays on disk.
+about 1 min and the second 2 s. The compiled code stays on disk.
 
 | Name | What it brings |
 |---|---|

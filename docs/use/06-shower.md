@@ -32,7 +32,7 @@ A hadronic shower gives less light: part of its energy goes into neutrons,
 nuclear binding and slow particles that emit nothing. One event is one random
 history; repeat `sim.run` with other seeds to see the spread.
 
-A shower took 3.4 to 5.8 s on a MacBook Pro M4 Pro with 14 threads.
+A shower took 3.3 to 5.5 s on a MacBook Pro M4 Pro with 14 threads.
 
 ## Save the result
 

@@ -162,9 +162,9 @@ the OM charges when the settings are refined (48 sub-bands instead of 6: 1.25 %
 on one OM, 0.009 % in total; the switch `band_sigma_deg` at 0.25 or 1 degree:
 1.1 %) are in the docstring of `RingConfig` (`scripts/direct_ring_settings.py`).
 Cost on one thread of an Apple M4 Pro (`scripts/direct_ring_timing.py 100`): the
-100,662 steps of a Geant4 electron of 100 GeV at the 288 OMs of a cluster in
-synthetic water take 3.10 s with their spread (10.5 million pairs) and 0.20 s
-sharp; the spread raises the direct light of the cluster from 43.52 to 44.74 pe.
+101,001 steps of a Geant4 electron of 100 GeV at the 288 OMs of a cluster in
+synthetic water take 2.55 s with their spread (7.1 million pairs) and 0.18 s
+sharp; the spread raises the direct light of the cluster from 50.01 to 51.52 pe.
 
 ## Cells of the wide steps
 

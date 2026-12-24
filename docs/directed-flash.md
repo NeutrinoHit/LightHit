@@ -60,8 +60,8 @@ Xeon Gold 5218 with other jobs running, December 2026; glass vertex of 96 and 19
 angular pairs with the extrapolation); the file has 171 MB. The table of an isotropic flash has the same
 frequencies and one harmonic. The directed table also serves an isotropic law.
 
-`Detector.flash_charge` solves the zero frequency alone, in memory: 32 s for
-the 288 OMs of the synthetic model.
+`Detector.flash_charge` solves the zero frequency alone, in memory: 76 s for
+the 288 OMs of the synthetic model with 14 threads of a MacBook Pro M4 Pro.
 
 ## Errors
 
