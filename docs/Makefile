@@ -3,7 +3,7 @@
 #   PYTHON = /path/to/python
 #   export LIGHTHIT_DATA = /path/to/baikal-2021   (tables of lighthit.baikal_model, docs/use/03-tables.md)
 #   EXTRA_PYTHONPATH = /path/to/lighthit-g4/src
-# The laser workshop runs when its table is in notebooks/laser-work/laser-450: run the
+# The laser workshop runs when its table is in notebooks/laser-work/laser-532: run the
 # notebook once, or link a table built with the command of its section 3.
 -include local.mk
 
