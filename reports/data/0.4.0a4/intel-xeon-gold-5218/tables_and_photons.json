@@ -1,0 +1,335 @@
+{
+ "schema": "lighthit/report/1",
+ "check": "tables_and_photons",
+ "title": "Do the tables agree with single photons followed one by one?",
+ "text": "A Monte Carlo sends photons from an isotropic flash through the same water and\ncounts those that enter an OM. It shares no code with the solver of the tables.\nTwo orders are compared, light scattered once and light scattered twice or\nmore, for an OM that looks at the flash and one that looks away. A ratio passes\nwhen it differs from one by less than three statistical errors and 1 %.",
+ "source": "\"\"\"Do the tables agree with single photons followed one by one?\n\nA Monte Carlo sends photons from an isotropic flash through the same water and\ncounts those that enter an OM. It shares no code with the solver of the tables.\nTwo orders are compared, light scattered once and light scattered twice or\nmore, for an OM that looks at the flash and one that looks away. A ratio passes\nwhen it differs from one by less than three statistical errors and 1 %.\n\"\"\"\nimport sys\n\nimport matplotlib.pyplot as plt\nimport numpy as np\n\nfrom lighthit._flash_receiver import first_entry_contraction\nfrom report import ROOT, SERIES\n\nsys.path.append(str(ROOT / \"scripts\"))\nimport flash_tables_mc as photons  # noqa: E402\n\n#: Photons per batch of the near and the far estimate, a fifth of those of scripts/flash_tables_mc.py.\nNEAR_PHOTONS = 80_000\nFAR_PHOTONS = 12_000\nWAVELENGTH_NM = 450.0\nLOOKS = {\"looks at the flash\": 1.0, \"looks away\": -1.0}\n\n\ndef check(report):\n    detector = report.detector\n    table = photons.nearest_table(detector.data, WAVELENGTH_NM)\n    medium = table.medium\n    glass_m = table.receiver_contract[\"radius_m\"]\n    harmonics = photons.om_alpha(detector.data, table.table.acceptance_degree)\n    acceptance = photons.acceptance_polynomial(harmonics)\n    optics = (medium.scattering_per_m, medium.absorption_per_m, medium.g)\n\n    # Mean and error of the Monte Carlo: (distance, order, look).\n    near = [photons.mean_and_error(photons.near_spheres(NEAR_PHOTONS, *optics, acceptance,\n                                                        photons.sphere_centres(radius_m), radius_m, glass_m))\n            for radius_m in photons.NEAR_M]\n    batches = photons.far_shells(FAR_PHOTONS, *optics, medium.speed_m_per_ns, acceptance,\n                                 np.array(photons.FAR_M), glass_m)\n    far_mean, far_error = photons.mean_and_error(batches.sum(axis=-1))\n    mean = np.concatenate(([item[0] for item in near], far_mean))\n    error = np.concatenate(([item[1] for item in near], far_error))\n    radii_m = np.array([*photons.NEAR_M, *photons.FAR_M])\n\n    figure, panels = plt.subplots(2, 1, figsize=(6.2, 7.0), sharex=True)\n    rows = []\n    for side, (words, look) in enumerate(LOOKS.items()):\n        solved = np.array([first_entry_contraction(table, [radius_m], [look], harmonics)[0, 0].real for radius_m in radii_m])\n        for order, label in enumerate((\"scattered once\", \"twice or more\")):\n            ratio = solved[:, order] / mean[:, order, side]\n            sigma = error[:, order, side] / mean[:, order, side]\n            # The worst point of a curve speaks for all: its distance from one in units of the allowance.\n            excess = np.abs(ratio - 1) / (3 * sigma + 0.01)\n            report.number(f\"{words}, {label}: worst deviation / allowed\", excess.max(), expected=0.0, tolerance=1.0)\n            panels[side].errorbar(radii_m, ratio, sigma, fmt=\"o-\", color=SERIES[order + 1], label=label)\n            rows += [[f\"{words}, {label}\", radius_m, value, spread] for radius_m, value, spread in zip(radii_m, ratio, sigma)]\n        panels[side].set(xscale=\"log\", ylabel=\"table / Monte Carlo\", title=f\"The OM {words}\")\n    panels[1].set_xlabel(\"distance, m\")\n    panels[0].legend()\n    report.figure(\"Tables over Monte Carlo\", figure, caption=\"Bars are one statistical error of the Monte Carlo.\")\n    report.table(\"All points\", [\"OM and light\", \"distance, m\", \"table / Monte Carlo\", \"error\"], rows)\n",
+ "status": "passed",
+ "message": "",
+ "version": "0.4.0a4",
+ "date": "2026-12-25 02:17 UTC",
+ "commit": "d5c959eb7a004ff41e61a94085a14fcd79e2fd8a",
+ "clean": true,
+ "machine": {
+  "name": "intel-xeon-gold-5218",
+  "cpu": "Intel(R) Xeon(R) Gold 5218 CPU @ 2.30GHz",
+  "cores": 32,
+  "threads": 30,
+  "load": 13.4,
+  "system": "Linux",
+  "python": "3.12.15",
+  "numpy": "2.5.3",
+  "numba": "0.67.0"
+ },
+ "model": {
+  "name": "synthetic",
+  "oms": 288,
+  "origin": "synthetic Baikal-like geometry and OM; not a calibration"
+ },
+ "private": false,
+ "inputs": {
+  "bundle.json": "beb050b62b998fd20bb11c6ac39acc3b42722c2cb9a7e334f082a0282b93be0f",
+  "laser-data.json": "e9fa81398a8b9a2a6ff6a86d606f4371931c98a43657dd8cfedf8e89919ae06b"
+ },
+ "seconds": 20.278567926958203,
+ "numbers": [
+  {
+   "name": "looks at the flash, scattered once: worst deviation / allowed",
+   "value": 0.4268402872993239,
+   "unit": "",
+   "passed": true,
+   "expected": 0.0,
+   "tolerance": 1.0
+  },
+  {
+   "name": "looks at the flash, twice or more: worst deviation / allowed",
+   "value": 0.2769872948030113,
+   "unit": "",
+   "passed": true,
+   "expected": 0.0,
+   "tolerance": 1.0
+  },
+  {
+   "name": "looks away, scattered once: worst deviation / allowed",
+   "value": 0.4437718109846853,
+   "unit": "",
+   "passed": true,
+   "expected": 0.0,
+   "tolerance": 1.0
+  },
+  {
+   "name": "looks away, twice or more: worst deviation / allowed",
+   "value": 0.4452072906741756,
+   "unit": "",
+   "passed": true,
+   "expected": 0.0,
+   "tolerance": 1.0
+  }
+ ],
+ "times": [],
+ "blocks": [
+  {
+   "kind": "figure",
+   "title": "Tables over Monte Carlo",
+   "light": "tables_and_photons--tables-over-monte-carlo.png",
+   "dark": "tables_and_photons--tables-over-monte-carlo.dark.png",
+   "caption": "Bars are one statistical error of the Monte Carlo."
+  },
+  {
+   "kind": "table",
+   "title": "All points",
+   "columns": [
+    "OM and light",
+    "distance, m",
+    "table / Monte Carlo",
+    "error"
+   ],
+   "rows": [
+    [
+     "looks at the flash, scattered once",
+     3.05,
+     1.006236914436535,
+     0.003846443364625896
+    ],
+    [
+     "looks at the flash, scattered once",
+     5.0,
+     1.0075959320866472,
+     0.006273858357026275
+    ],
+    [
+     "looks at the flash, scattered once",
+     10.0,
+     1.014714754215076,
+     0.008157892349055037
+    ],
+    [
+     "looks at the flash, scattered once",
+     20.0,
+     0.9939523397852884,
+     0.013079216568550373
+    ],
+    [
+     "looks at the flash, scattered once",
+     30.0,
+     0.9983707279140313,
+     0.0019124016976743434
+    ],
+    [
+     "looks at the flash, scattered once",
+     100.0,
+     1.0009065797151817,
+     0.0022324988055814282
+    ],
+    [
+     "looks at the flash, scattered once",
+     200.0,
+     1.00668121623224,
+     0.005815056039644221
+    ],
+    [
+     "looks at the flash, scattered once",
+     250.0,
+     0.9995830821612922,
+     0.008332438874521224
+    ],
+    [
+     "looks at the flash, scattered once",
+     280.0,
+     0.9998190129893266,
+     0.011397916724412588
+    ],
+    [
+     "looks at the flash, scattered once",
+     293.0,
+     0.9868783069711692,
+     0.01292864850721766
+    ],
+    [
+     "looks at the flash, twice or more",
+     3.05,
+     0.9815836483326673,
+     0.018936643591028653
+    ],
+    [
+     "looks at the flash, twice or more",
+     5.0,
+     0.9823558658137317,
+     0.020742585448083915
+    ],
+    [
+     "looks at the flash, twice or more",
+     10.0,
+     1.010545908515889,
+     0.019893351011118304
+    ],
+    [
+     "looks at the flash, twice or more",
+     20.0,
+     0.9782066351328543,
+     0.022893338763239113
+    ],
+    [
+     "looks at the flash, twice or more",
+     30.0,
+     1.0035825581000821,
+     0.003064409516284925
+    ],
+    [
+     "looks at the flash, twice or more",
+     100.0,
+     0.9998554670405133,
+     0.0009115208348464092
+    ],
+    [
+     "looks at the flash, twice or more",
+     200.0,
+     0.9987330437945994,
+     0.0005542091246717395
+    ],
+    [
+     "looks at the flash, twice or more",
+     250.0,
+     0.9987875728744972,
+     0.0006009565629984953
+    ],
+    [
+     "looks at the flash, twice or more",
+     280.0,
+     0.9988561533576633,
+     0.0006109213856503046
+    ],
+    [
+     "looks at the flash, twice or more",
+     293.0,
+     0.9988224149805,
+     0.0006091131809137787
+    ],
+    [
+     "looks away, scattered once",
+     3.05,
+     1.0049388122069205,
+     0.00409642814431233
+    ],
+    [
+     "looks away, scattered once",
+     5.0,
+     1.0087746362879992,
+     0.006852535360867297
+    ],
+    [
+     "looks away, scattered once",
+     10.0,
+     1.0166956267326208,
+     0.00920736612778152
+    ],
+    [
+     "looks away, scattered once",
+     20.0,
+     1.0005201646353588,
+     0.014371118876880582
+    ],
+    [
+     "looks away, scattered once",
+     30.0,
+     0.9962550362511162,
+     0.0028371954138841225
+    ],
+    [
+     "looks away, scattered once",
+     100.0,
+     1.000202352414592,
+     0.002810226255807035
+    ],
+    [
+     "looks away, scattered once",
+     200.0,
+     1.01230231656474,
+     0.006028540734536728
+    ],
+    [
+     "looks away, scattered once",
+     250.0,
+     0.9969606015495768,
+     0.008231980222331146
+    ],
+    [
+     "looks away, scattered once",
+     280.0,
+     0.9989584893856486,
+     0.011506929419468728
+    ],
+    [
+     "looks away, scattered once",
+     293.0,
+     0.9848551626435319,
+     0.013457521014406617
+    ],
+    [
+     "looks away, twice or more",
+     3.05,
+     0.9620981622809218,
+     0.025044337407924885
+    ],
+    [
+     "looks away, twice or more",
+     5.0,
+     1.005270400468085,
+     0.02599252959605218
+    ],
+    [
+     "looks away, twice or more",
+     10.0,
+     1.036908245732019,
+     0.025575793823689002
+    ],
+    [
+     "looks away, twice or more",
+     20.0,
+     0.9937502675138007,
+     0.027014368057015768
+    ],
+    [
+     "looks away, twice or more",
+     30.0,
+     1.009844557666853,
+     0.0054012065648992354
+    ],
+    [
+     "looks away, twice or more",
+     100.0,
+     1.0000400315648006,
+     0.002090181566088473
+    ],
+    [
+     "looks away, twice or more",
+     200.0,
+     0.9984391568897701,
+     0.0014035410990520553
+    ],
+    [
+     "looks away, twice or more",
+     250.0,
+     0.9984779549347823,
+     0.0011916444490958922
+    ],
+    [
+     "looks away, twice or more",
+     280.0,
+     0.9992305250336354,
+     0.0010103946097683124
+    ],
+    [
+     "looks away, twice or more",
+     293.0,
+     0.9980534879564762,
+     0.00119649828190614
+    ]
+   ]
+  }
+ ],
+ "files": {
+  "tables_and_photons--tables-over-monte-carlo.dark.png": "893219d73b8095b9b42e92a528e11a0c55fcffa053e41398efce078643b39a57",
+  "tables_and_photons--tables-over-monte-carlo.png": "1a4a3f51bd279165df05d7c50099de53a669ff9c5ecee6e713a7b2c57a490450"
+ }
+}

@@ -1,0 +1,117 @@
+{
+ "schema": "lighthit/report/1",
+ "check": "electron_100gev",
+ "title": "How much light does an electron of 100 GeV send to the array?",
+ "text": "The electron starts 30 m from the centre of the array. Geant4 follows its\nshower in water (package lighthit-g4), and LightHit computes the light in all\n288 OMs with all scatterings. The book uses the same electron in its first\nchapters.",
+ "source": "\"\"\"How much light does an electron of 100 GeV send to the array?\n\nThe electron starts 30 m from the centre of the array. Geant4 follows its\nshower in water (package lighthit-g4), and LightHit computes the light in all\n288 OMs with all scatterings. The book uses the same electron in its first\nchapters.\n\"\"\"\n\n\ndef check(report):\n    try:\n        from lighthit_g4 import Config, Primary, Simulation\n    except ImportError:\n        report.missing(\"The package lighthit-g4: python -m pip install --pre lighthit-g4\")\n    simulation = Simulation(Config(water_radius_m=300.0, water_height_m=800.0))\n    electron = Primary(11, 100.0, (30.0, 0.0, 0.0), (0.30, -0.20, 0.93))\n    event = simulation.run([electron], seed=3, particles=\"all\")\n\n    response = report.time(\"response\", lambda: report.detector.response(event))\n    report.light(response, source=report.detector.components(event), title=\"Electron, 100 GeV\")\n",
+ "status": "measured",
+ "message": "",
+ "version": "0.4.0a4",
+ "date": "2026-12-25 01:56 UTC",
+ "commit": "d5c959eb7a004ff41e61a94085a14fcd79e2fd8a",
+ "clean": true,
+ "machine": {
+  "name": "intel-xeon-gold-5218",
+  "cpu": "Intel(R) Xeon(R) Gold 5218 CPU @ 2.30GHz",
+  "cores": 32,
+  "threads": 30,
+  "load": 15.6,
+  "system": "Linux",
+  "python": "3.12.15",
+  "numpy": "2.5.3",
+  "numba": "0.67.0"
+ },
+ "model": {
+  "name": "synthetic",
+  "oms": 288,
+  "origin": "synthetic Baikal-like geometry and OM; not a calibration"
+ },
+ "private": false,
+ "inputs": {
+  "bundle.json": "beb050b62b998fd20bb11c6ac39acc3b42722c2cb9a7e334f082a0282b93be0f",
+  "laser-data.json": "e9fa81398a8b9a2a6ff6a86d606f4371931c98a43657dd8cfedf8e89919ae06b"
+ },
+ "seconds": 54.067515114089474,
+ "numbers": [
+  {
+   "name": "charge of the array",
+   "value": 32.18086593759663,
+   "unit": "pe",
+   "passed": null,
+   "expected": null,
+   "tolerance": null
+  },
+  {
+   "name": "active OMs",
+   "value": 92.0,
+   "unit": "",
+   "passed": null,
+   "expected": null,
+   "tolerance": null
+  }
+ ],
+ "times": [
+  {
+   "name": "response",
+   "first_s": 20.74895235709846,
+   "threads": 30,
+   "repeats": 3,
+   "again_s": 8.070464443182573,
+   "spread_s": 0.07376334606669843
+  }
+ ],
+ "blocks": [
+  {
+   "kind": "viewer",
+   "title": "Electron, 100 GeV",
+   "page": "viewers/electron_100gev--electron-100-gev.html"
+  },
+  {
+   "kind": "table",
+   "title": "Light by the number of scatterings",
+   "columns": [
+    "light",
+    "charge, pe",
+    "share, %"
+   ],
+   "rows": [
+    [
+     "direct",
+     10.902891178584722,
+     33.88004287929045
+    ],
+    [
+     "scattered once",
+     10.747663029990903,
+     33.397681252058824
+    ],
+    [
+     "scattered twice or more",
+     10.53031172902103,
+     32.72227586865072
+    ]
+   ]
+  },
+  {
+   "kind": "figure",
+   "title": "Arrival times",
+   "light": "electron_100gev--arrival-times.png",
+   "dark": "electron_100gev--arrival-times.dark.png",
+   "caption": "The brightest OM. Steps are time bins, colours the number of scatterings."
+  },
+  {
+   "kind": "figure",
+   "title": "Charge of every OM",
+   "light": "electron_100gev--charge-of-every-om.png",
+   "dark": "electron_100gev--charge-of-every-om.dark.png",
+   "caption": "Expected photoelectrons on a logarithmic scale. Grey: less than 0.001 pe."
+  }
+ ],
+ "files": {
+  "viewers/electron_100gev--electron-100-gev.html": "f5fae2b401eea69632854cbe52cc06ac58072e41c08c57de7c5ee39f225b6cae",
+  "electron_100gev--arrival-times.dark.png": "1f4b1fcbf8178095bc481b93d3f775d3b6a081c6671758ee761ae887350fa14c",
+  "electron_100gev--arrival-times.png": "14409ec7302d8cb133067445f04bcbba390cb1d303d5c43d2722549cc3adbf00",
+  "electron_100gev--charge-of-every-om.dark.png": "767b65e8de781c95d36525fd0abc93c6cb99b3d7feb53af27e5010b1bfadf92f",
+  "electron_100gev--charge-of-every-om.png": "503ef91e938749fd6c35274001731f524461b1d48ba7ac504ce430c131823de0"
+ }
+}

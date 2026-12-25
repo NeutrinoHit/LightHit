@@ -1,0 +1,81 @@
+{
+ "schema": "lighthit/report/1",
+ "check": "stored_answer",
+ "title": "Is the answer still the stored one?",
+ "text": "A change of the code that should not touch the physics must leave every number\nas it was. The charges of all OMs from one synthetic shower are compared with\nthe stored ones, by the number of scatterings. A new method may change\nthem; then the difference is explained and the new answer stored with\n`python reports/run.py run stored_answer --save-references`.",
+ "source": "\"\"\"Is the answer still the stored one?\n\nA change of the code that should not touch the physics must leave every number\nas it was. The charges of all OMs from one synthetic shower are compared with\nthe stored ones, by the number of scatterings. A new method may change\nthem; then the difference is explained and the new answer stored with\n`python reports/run.py run stored_answer --save-references`.\n\"\"\"\nimport numpy as np\n\nimport lighthit as lh\nfrom report import ORDERS\n\n\ndef check(report):\n    pose = lh.SourcePose(position_m=[30.0, 0.0, 0.0], direction=[0.30, -0.20, 0.93])\n    shower = lh.SyntheticShower.gaussian(pose, charged_track_length_m=500.0)\n    charge_pe = report.detector.response(shower.elements).charge_components_pe\n    stored_pe = report.reference(\"synthetic-shower-charge\", charge_pe)\n\n    for order, label in enumerate(ORDERS):\n        difference = np.abs(charge_pe[:, order] - stored_pe[:, order]).max() / stored_pe[:, order].max()\n        report.number(f\"{label}: largest difference / largest charge\", difference, expected=0.0, tolerance=1e-4)\n    report.number(\"charge of the array\", charge_pe.sum(), unit=\"pe\")\n    report.number(\"stored charge of the array\", stored_pe.sum(), unit=\"pe\")\n",
+ "status": "passed",
+ "message": "",
+ "version": "0.4.0a4",
+ "date": "2026-12-25 02:15 UTC",
+ "commit": "d5c959eb7a004ff41e61a94085a14fcd79e2fd8a",
+ "clean": true,
+ "machine": {
+  "name": "intel-xeon-gold-5218",
+  "cpu": "Intel(R) Xeon(R) Gold 5218 CPU @ 2.30GHz",
+  "cores": 32,
+  "threads": 30,
+  "load": 12.5,
+  "system": "Linux",
+  "python": "3.12.15",
+  "numpy": "2.5.3",
+  "numba": "0.67.0"
+ },
+ "model": {
+  "name": "synthetic",
+  "oms": 288,
+  "origin": "synthetic Baikal-like geometry and OM; not a calibration"
+ },
+ "private": false,
+ "inputs": {
+  "bundle.json": "beb050b62b998fd20bb11c6ac39acc3b42722c2cb9a7e334f082a0282b93be0f",
+  "laser-data.json": "e9fa81398a8b9a2a6ff6a86d606f4371931c98a43657dd8cfedf8e89919ae06b",
+  "synthetic-shower-charge.npy": "bf2273f07ec3704d05db861c97d9d97a73ea18dc929cf5a9e0f5dacf0766400a"
+ },
+ "seconds": 103.58661610190757,
+ "numbers": [
+  {
+   "name": "direct: largest difference / largest charge",
+   "value": 5.244995566166323e-13,
+   "unit": "",
+   "passed": true,
+   "expected": 0.0,
+   "tolerance": 0.0001
+  },
+  {
+   "name": "scattered once: largest difference / largest charge",
+   "value": 3.2992784196707687e-13,
+   "unit": "",
+   "passed": true,
+   "expected": 0.0,
+   "tolerance": 0.0001
+  },
+  {
+   "name": "scattered twice or more: largest difference / largest charge",
+   "value": 3.092242722786794e-13,
+   "unit": "",
+   "passed": true,
+   "expected": 0.0,
+   "tolerance": 0.0001
+  },
+  {
+   "name": "charge of the array",
+   "value": 19.323840395865997,
+   "unit": "pe",
+   "passed": null,
+   "expected": null,
+   "tolerance": null
+  },
+  {
+   "name": "stored charge of the array",
+   "value": 19.32384039587218,
+   "unit": "pe",
+   "passed": null,
+   "expected": null,
+   "tolerance": null
+  }
+ ],
+ "times": [],
+ "blocks": [],
+ "files": {}
+}
