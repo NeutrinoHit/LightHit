@@ -197,8 +197,9 @@ differences.
 `scripts/flash_tables_mc.py` checks the finished tables with a Monte Carlo that
 follows single photons of a flash. For an OM at 100 m that looks away from it,
 $0.1339 \pm 0.0002$ of order $\ge2$ comes later than 100 ns after the front (452 nm,
-synthetic water). The tables give 0.1342; with equal steps they gave 0.097. The charge
-of order $\ge2$ agrees within 0.3 % from 10 to 293 m, for an OM that faces the flash
+synthetic water). The tables give 0.1343; with equal steps they gave 0.097. The charge
+of order $\ge2$ agrees within 0.6 % from 3 to 20 m, where the error of the Monte
+Carlo is 0.3 %, and within 0.12 % from 30 to 293 m, for an OM that faces the flash
 and for one that looks away.
 
 The point solver ({py:func}`~lighthit.readout.time_bins`, called by
