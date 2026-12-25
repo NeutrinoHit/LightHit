@@ -40,8 +40,7 @@ def full_demo_cache(tmp_path_factory):
 def test_notebook_runs(path, request, monkeypatch, tmp_path):
     if not request.config.getoption("--notebooks"):
         pytest.skip("pass --notebooks to run the notebooks")
-    public = path.stem in {"lighthit-standalone", "flash_tables", "compact"}
-    if not public and not os.environ.get("LIGHTHIT_DATA"):
+    if "LIGHTHIT_DATA" in path.read_text(encoding="utf-8") and not os.environ.get("LIGHTHIT_DATA"):
         pytest.skip("set LIGHTHIT_DATA to the data bundle")
     if path.stem == "laser":
         if not os.environ.get("LIGHTHIT_LASER_DATA"):

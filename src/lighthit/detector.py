@@ -354,10 +354,9 @@ class Detector:
         Example
         -------
         >>> from lighthit.direct_ring import example_step
-        >>> from lighthit.examples.synthetic import baikal_like_model
-        >>> light = Detector(baikal_like_model(strings=2, modules=3)).direct(example_step())
+        >>> light = Detector().direct(example_step())
         >>> light.charge_pe.shape, light.bins_pe.shape
-        ((6,), (6, 160))
+        ((288,), (288, 160))
         """
         # numba is needed here only
         from .direct_ring import direct_ring

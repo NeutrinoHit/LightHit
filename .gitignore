@@ -48,40 +48,6 @@ notebooks/laser-work/
 /experiments/inputs/
 /experiments/results/
 
-# Figures of the private Baikal-GVD calibration (rendered locally by scripts/figures.py)
-/docs/figures/water_and_om/*attenuation-lengths.png
-/docs/figures/water_and_om/*phase-function.png
-/docs/figures/water_and_om/*refractive-indices.png
-/docs/figures/water_and_om/*quadrature-nodes.png
-/docs/figures/water_and_om/*angular-acceptance.png
-/docs/figures/water_and_om/*spectral-efficiency.png
-
-# Figures of the Green function in the private Baikal-GVD water (rendered locally by scripts/figures.py)
-/docs/figures/green_function/*media-comparison.png
-
-# Figures of the muon selection in the private Baikal-GVD water (rendered locally by scripts/figures.py)
-/docs/figures/muon_preview/*preview-against-full.png
-/docs/figures/muon_preview/*angular-against-scalar.png
-/docs/figures/muon_preview/*preview-scores.png
-/docs/figures/muon_preview/*string-sentinels.png
-/docs/figures/muon_preview/*selected-oms.png
-/docs/figures/muon_preview/*margin-rounds.png
-
-# Figures of orders 0 and 1 in the private Baikal-GVD water (rendered locally by scripts/figures.py)
-/docs/figures/prompt/*screened-oms.png
-/docs/figures/prompt/*time-profiles.png
-
-# Transport figures from the calibration bundle
-/docs/figures/transport_kernel/01-table-store.png
-/docs/figures/transport_kernel/02-flash-orders.png
-
-# Route figures from the calibration bundle
-/docs/figures/shower_route/
-/docs/figures/muon_route/
-
-# Event figures from the calibration bundle
-/docs/figures/event_route/
-
 # Book build: output, executed notebooks, generated module pages, local paths
 /docs/_build/
 /docs/api/

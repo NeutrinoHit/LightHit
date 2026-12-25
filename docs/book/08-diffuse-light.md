@@ -222,21 +222,21 @@ cubic kernel folds exactly after the refit
 :width: 70%
 
 The residual $\max_\ell \rho_\ell(\beta)$ of a fold onto three bands of the
-synthetic water, against $\beta$. It is about $10^{-4}$ at the design value
+water of Lake Baikal, against $\beta$. It is about $10^{-4}$ at the design value
 $\beta = 0.8$, falls below $10^{-5}$ toward $\beta = 1$ and rises steeply near
 the Cherenkov threshold, where the yield of every band vanishes.
 ```
 
 The chosen bands depend on the grid of $\beta$
 (`band_fold.BETA_GRID_POINTS` = 800). `scripts/band_fold_grid.py` fits three
-bands of the 32 nodes on 400-500 nm in the synthetic water at $L = 32$ for
+bands of the 32 nodes on 350-600 nm in the water of Lake Baikal at $L = 32$ for
 three grid sizes:
 
 | grid points | bands | worst residual, $\beta > 0.8$ |
 |---:|---|---:|
-| 400 | 7, 14, 23 | $4.92\times10^{-5}$ |
-| 800 | 7, 17, 23 | $1.46\times10^{-4}$ |
-| 1600 | 5, 17, 25 | $9.06\times10^{-5}$ |
+| 400 | 10, 15, 20 | $3.49\times10^{-4}$ |
+| 800 | 10, 16, 21 | $1.87\times10^{-4}$ |
+| 1600 | 9, 13, 21 | $1.39\times10^{-4}$ |
 
 The three grids pick three sets of bands, with worst residuals within a factor
 3 of each other.

@@ -1,10 +1,8 @@
 """The water of one band, the spectral tables and the spectral quadrature."""
-import os
-from pathlib import Path
-
 import numpy as np
 import pytest
 
+from lighthit.baikal import baikal_model
 from lighthit.constants import C_VACUUM_M_PER_NS, FINE_STRUCTURE, FRANK_TAMM_PREFACTOR_NM_PER_M
 from lighthit.medium import Medium, synthetic_medium
 from lighthit.model import SpectralMedium, WavelengthQuadrature
@@ -70,23 +68,11 @@ def test_gauss_legendre_is_exact_for_degree_2n_minus_1(nodes):
     assert rule.weight_nm.sum() == pytest.approx(300.0, rel=1e-14)
 
 
-def _bundle_model():
-    data = os.environ.get("LIGHTHIT_DATA")
-    path = Path(data) / "model" / "bgvd-model.npz" if data else None
-    if path is None or not path.is_file():
-        pytest.skip("set LIGHTHIT_DATA to the data bundle")
-    from lighthit.bgvd import load_model
-    model = load_model(path)
-    if model.dataset == "synthetic":
-        pytest.skip("LIGHTHIT_DATA holds the synthetic model")
-    return model
-
-
 def test_group_index_of_the_baikal_model_is_n_minus_lambda_dn_dlambda():
     # dn/dlambda from the five-point centred difference of the tabulated n,
     # (n_{i-2} - 8 n_{i-1} + 8 n_{i+1} - n_{i+2}) / (12 h), error O(h^4);
     # at the 22 inner wavelengths n - lambda dn/dlambda is the stored n_g to 2.6e-7
-    water = _bundle_model().medium
+    water = baikal_model().medium
     wavelength, n = water.wavelength_nm, water.phase_index
     step = wavelength[1] - wavelength[0]
     dn_dlambda = (n[:-4] - 8 * n[1:-3] + 8 * n[3:-1] - n[4:]) / (12 * step)
@@ -96,7 +82,7 @@ def test_group_index_of_the_baikal_model_is_n_minus_lambda_dn_dlambda():
 
 def test_baikal_model_tables_are_its_source_table():
     # the tables of the stored model: 26 wavelengths, 350-600 nm in 10 nm steps
-    water = _bundle_model().medium
+    water = baikal_model().medium
     np.testing.assert_array_equal(water.wavelength_nm, np.linspace(350.0, 600.0, 26))
     sample = water.sample(water.wavelength_nm)
     for name in ("absorption_per_m", "scattering_per_m", "phase_index", "group_index"):

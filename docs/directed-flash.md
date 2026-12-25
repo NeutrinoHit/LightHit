@@ -187,8 +187,8 @@ law. LightHit over the Monte Carlo minus one, %, a part of the 60 rings:
   light there at 40 m and 27 % at 100 m, so the charge changes by less than
   0.7 %. Beams narrower than 2 degrees were not compared.
 
-**Baikal water.** The same comparison with the BGVD model at 532 nm (its water
-is not public; glass radius 0.216 m), table with the extrapolated vertex. The
+**Baikal water.** The same comparison with the Baikal model at 532 nm (glass
+radius 0.216 m), table with the extrapolated vertex. The
 larger extinction shifts every order from 40 m on by `mu_t 2R/3` minus `n
 (2R/3)/r`: order 1 is 0.1 to 1.4 % and the orders >= 2 are -0.6 to +1.3 % off
 the light at a point, except the axis of the 2 degree beam (-3.5 % at 40 m, 2 %

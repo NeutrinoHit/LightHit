@@ -119,9 +119,9 @@ EXHAUSTIVE_SUBSETS = 10_000
 
 #: Points of the grid of :math:`\epsilon = 1/\beta - 1` above :math:`\epsilon = 0`.
 #: 800: the grid with which the folds of the data bundles were chosen. The
-#: bands depend on it: on the synthetic water at :math:`L = 32`, 400, 800 and
+#: bands depend on it: on the Baikal water at :math:`L = 32`, 400, 800 and
 #: 1600 points choose three different sets of bands, with a worst design
-#: residual of 4.9e-5, 1.5e-4 and 9.1e-5 (``scripts/band_fold_grid.py``).
+#: residual of 3.5e-4, 1.9e-4 and 1.4e-4 (``scripts/band_fold_grid.py``).
 BETA_GRID_POINTS = 800
 
 #: Smallest nonzero :math:`\epsilon` of the grid; the grid is geometric from it
@@ -411,11 +411,12 @@ class BandFold:
         A kernel needs only its wavelength rule, OM, water and source degree:
 
         >>> from types import SimpleNamespace
-        >>> from lighthit.examples.synthetic import baikal_like_detector, synthetic_medium_model
+        >>> from lighthit.baikal import baikal_model
         >>> from lighthit.model import WavelengthQuadrature
+        >>> model = baikal_model()
         >>> kernel = SimpleNamespace(config=SimpleNamespace(source_degree=4),
-        ...                          wavelength=WavelengthQuadrature.gauss_legendre(400.0, 500.0, 4),
-        ...                          detector=baikal_like_detector(), medium=synthetic_medium_model())
+        ...                          wavelength=WavelengthQuadrature.gauss_legendre(350.0, 600.0, 4),
+        ...                          detector=model.detector, medium=model.medium)
         >>> BandFold.of(kernel, rank=4).bands
         (0, 1, 2, 3)
         """

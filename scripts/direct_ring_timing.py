@@ -1,16 +1,14 @@
 """Run time of the direct ring (order 0) on a Geant4 shower.
 
 An electron of 10 or 100 GeV simulated by Geant4 (``lighthit-g4``)
-half-way between the axis of the synthetic array and a string, as in
-``notebooks/direct_ring.ipynb``; the OMs at their positions in the model of
-``LIGHTHIT_DATA``, the synthetic water and OMs of
-:func:`lighthit.direct_ring.example_kernel`, bins of 1 ns. The steps keep the
+half-way between the central string and a string of the ring, as in
+``notebooks/direct_ring.ipynb``; the water, the OMs and one cluster of
+:func:`lighthit.baikal_model`, bins of 2 ns. The steps keep the
 spread of their direction (``direction_kappa``); the same steps without it are
 the sharp case. Printed: steps, pairs, and the best of five warm runs of
 :func:`lighthit.direct_ring.direct_ring` for each case.
 
-    NUMBA_NUM_THREADS=1 LIGHTHIT_DATA=my-detector \\
-        python scripts/direct_ring_timing.py 100
+    NUMBA_NUM_THREADS=1 python scripts/direct_ring_timing.py 100
 
 Needs ``lighthit_g4`` on the path.
 """
@@ -20,13 +18,11 @@ import os
 import sys
 import time
 from dataclasses import replace
-from pathlib import Path
 
 import numpy as np
 
 import lighthit as lh
 from lighthit import direct_ring as dr
-from lighthit.geometry import identifier
 from lighthit.constants import C_VACUUM_M_PER_NS
 
 VERTEX_M = (30.0, 0.0, 0.0)
@@ -35,16 +31,9 @@ REPEATS = 5
 
 
 def cluster_kernel():
-    """The OMs of the first cluster with the synthetic water and OMs; their positions."""
-    data = Path(os.environ["LIGHTHIT_DATA"]).expanduser()
-    detector = lh.load_model(data / "model" / "bgvd-model.npz").detector
-    cluster = identifier(detector, "cluster_id", default=np.zeros(len(detector), int))
-    in_cluster = cluster == min(cluster)
-    positions_m = detector.positions_m[in_cluster]
-    string_id = identifier(detector, "string_id", default=np.arange(len(detector)))[in_cluster]
-    kernel = dr.example_kernel(positions_m, edges_ns=np.arange(0.0, 400.0, 1.0),
-                               identifiers={"cluster_id": np.zeros(len(positions_m), int), "string_id": string_id})
-    return kernel, positions_m
+    """One cluster of Baikal-GVD with time bins of 2 ns, and the positions of its OMs."""
+    kernel = lh.baikal_model().kernel(lh.KernelConfig(relative_time_edges_ns=np.arange(0.0, 401.0, 2.0)))
+    return kernel, kernel.detector.positions_m
 
 
 def shower_steps(energy_GeV):
@@ -72,7 +61,7 @@ def main(energy_GeV):
     kernel, positions_m = cluster_kernel()
     spread = shower_steps(energy_GeV)
     sharp = replace(spread, direction_kappa=None)
-    origins_ns = (np.linalg.norm(positions_m - np.asarray(VERTEX_M), axis=1) * max(dr.EXAMPLE_WATER["group_index"])
+    origins_ns = (np.linalg.norm(positions_m - np.asarray(VERTEX_M), axis=1) * kernel.medium.group_index.max()
                   / C_VACUUM_M_PER_NS - 20.0)
     print(f"e- {energy_GeV:g} GeV: {len(spread)} steps, {len(positions_m)} OMs, "
           f"NUMBA_NUM_THREADS={os.environ.get('NUMBA_NUM_THREADS', 'all')}")

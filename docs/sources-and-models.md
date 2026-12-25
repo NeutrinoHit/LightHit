@@ -122,16 +122,18 @@ Gauss-Legendre rule over the wavelength (`WavelengthQuadrature`) and the OMs
 `lighthit.receiver.SphereSurface` is the glass sphere where the light is
 counted; `lighthit.vmf` the von Mises-Fisher spread of a step direction.
 
-`notebooks/water_and_om.ipynb` goes through the Baikal-GVD model of the data
-bundle with `lighthit.figures.medium` and `lighthit.figures.vmf`.
-The figures of the water and the OM (attenuation lengths, phase function,
-refractive indices, spectral quadrature, angular acceptance and spectral
-efficiency) come from the Baikal-GVD calibration of the data bundle, which is
-not public; `python scripts/figures.py water_and_om` renders them locally into
-`docs/figures/water_and_om/`. The figures of the vMF spread:
+`notebooks/water_and_om.ipynb` goes through the default model
+(`lighthit.baikal_model`) with `lighthit.figures.medium` and `lighthit.figures.vmf`.
+`python scripts/figures.py water_and_om` draws its figures:
 
 | Step | Figure |
 |---|---|
+| absorption, scattering and attenuation lengths | ![](figures/water_and_om/01-attenuation-lengths.png) |
+| phase function | ![](figures/water_and_om/02-phase-function.png) |
+| refractive indices | ![](figures/water_and_om/04-refractive-indices.png) |
+| spectral quadrature | ![](figures/water_and_om/05-quadrature-nodes.png) |
+| angular acceptance | ![](figures/water_and_om/06-angular-acceptance.png) |
+| spectral efficiency | ![](figures/water_and_om/07-spectral-efficiency.png) |
 | vmf 1, 6. density and sampled directions | ![](figures/water_and_om/08-densities.png) |
 | vmf 5. Legendre coefficients | ![](figures/water_and_om/09-legendre-coefficients.png) |
 

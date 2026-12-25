@@ -344,7 +344,7 @@ The chosen bands depend on the beta grid of
 ## Step by step
 
 `notebooks/axial_source.ipynb` runs the axial source on a Geant4 electron of
-100 GeV and the band fold on a synthetic water and OM, and draws every step
+100 GeV and the band fold for the water and OM of Baikal-GVD, and draws every step
 with `lighthit.figures.axial` (`scripts/figures.py axial_source`):
 
 | Step | Figure |

@@ -47,6 +47,8 @@ if TYPE_CHECKING:
 
 #: Wavelengths whose cones :func:`ring_on_cap` draws across the crossing interval.
 CONES_ON_CAP = 7
+#: Smallest charge of the colour scale of :func:`cluster_charge` over the largest one.
+CHARGE_SCALE_RANGE = 1e-6
 
 
 def ring_on_cap(spectrum: RingSpectrum, *, ax: Axes | None = None) -> Figure:
@@ -469,8 +471,10 @@ def cluster_charge(positions_m: np.ndarray, string_id: np.ndarray, light: RingLi
     column = np.searchsorted(strings, string_id)
     lit = light.charge_pe > 0
     ax.scatter(column[~lit], positions_m[~lit, 2], s=6, color="lightgray")
+    from matplotlib.colors import LogNorm
+    largest_pe = light.charge_pe.max(initial=np.finfo(float).tiny)
     points = ax.scatter(column[lit], positions_m[lit, 2], c=light.charge_pe[lit], s=24, cmap="viridis",
-                        norm="log")
+                        norm=LogNorm(CHARGE_SCALE_RANGE * largest_pe, largest_pe))
     figure.colorbar(points, ax=ax, label="charge, pe")
     ax.set_xticks(np.arange(len(strings)), [str(s) for s in strings])
     ax.set_xlabel("string")

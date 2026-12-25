@@ -106,3 +106,14 @@ def test_the_stored_water_and_om_are_those_of_bgvd_model():
     np.testing.assert_array_equal(model.om_response.efficiency, om.eff_values)
     np.testing.assert_array_equal(model.om_response.transmission, om.transmission_values)
     assert model.detector.receiver_surface.radii(1)[0] == om.radius
+
+
+def test_the_om_of_baikal_gvd_has_the_response_of_the_book():
+    detector = lh.baikal_model().detector
+    np.testing.assert_allclose(detector.angular_acceptance(np.array([1.0, 0.0, -1.0])), [0.999, 0.308, 0.014], atol=5e-4)
+    np.testing.assert_allclose(detector.spectral_efficiency(np.array([350.0, 400.0, 500.0, 600.0])),
+                               [0.0005, 0.203, 0.198, 0.045], atol=5e-4)
+    wavelength_nm = np.linspace(350.0, 600.0, 2501)
+    efficiency = detector.spectral_efficiency(wavelength_nm)
+    np.testing.assert_allclose(wavelength_nm[efficiency.argmax()], 419.0, atol=0.5)
+    np.testing.assert_allclose(efficiency.max(), 0.266, atol=5e-4)

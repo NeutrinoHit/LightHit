@@ -102,8 +102,8 @@ the comparison of the synthetic atlas.
 
 The same paths give per cell the moments of the arrival direction; the OM
 acceptance, a Legendre series of degree 3, is contracted with them in the
-power form. The figures use the public demonstration acceptance of
-`lighthit.examples.synthetic`:
+power form. The figures use the acceptance of the OM of
+Baikal-GVD (`lighthit.baikal_model`):
 
 ![arrival directions](figures/muon_preview/06-arrival-moments.png)
 ![acceptance](figures/muon_preview/07-acceptance-curve.png)

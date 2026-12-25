@@ -41,7 +41,7 @@ The documentation is not part of the PyPI package.
 | `sources-and-models.md` | source objects, Geant4 input, the BGVD model loaders and model file, manifests and the data bundle |
 | `viewer.md` | the HTML event viewer and its payload |
 | [command-line.md](command-line.md) | point Green solver, installation check, pencil validation and optical bundles |
-| [flash-demo.md](flash-demo.md) | full synthetic glass tables, cache requirements and flash transport |
+| [flash-demo.md](flash-demo.md) | glass tables of one laser line in Baikal water, cache requirements and flash transport |
 | `experimental.md` | every module of `lighthit.experimental` with its status |
 
 Every idea tried in LightHit (routes, options, research modules and scripts),
@@ -126,7 +126,7 @@ git tag -a "v${LH_VERSION}" -m "LightHit ${LH_VERSION}"
 python -m twine upload -u __token__ "dist/lighthit-${LH_VERSION}-py3-none-any.whl" "dist/lighthit-${LH_VERSION}.tar.gz"
 ```
 
-The book of the release is built with the synthetic tables in `LIGHTHIT_DATA`
+The book of the release is built with the tables of `lighthit-baikal-2021` in `LIGHTHIT_DATA`
 and a laser table in `LIGHTHIT_LASER_DATA`; without them the notebooks that need
 tables show their code only. It is attached to the GitHub release; publishing the release puts it, with the reports, on
 <https://neutrinohit.github.io/LightHit/> (`.github/workflows/pages.yml`):
@@ -143,15 +143,16 @@ The reports are run with the code of the release on the computer with the
 tables ([reports.md](reports.md)); their archive goes to `dist/`, and
 `reports/data/` into git.
 
-The distribution contains the package, its public synthetic example and the
-self-test only: no G4 data, detector model, prepared tables, research scripts
+The distribution contains the package, the water and OM of
+Baikal-GVD, the examples and the self-test only: no G4 data, measured positions, prepared tables, research scripts
 or documentation sources (`MANIFEST.in` and `packaging_filter.py`).
 
 ## Licence and data
 
 BSD 3-Clause, see `LICENSE`. The free-moment recursion and free-tail ratios in
-`angular.py` derive from DN's earlier `baikal-rte` code. Optical
-coefficients, the OM response and geometry are read at run time from a
-separately supplied model; no private code, calibration table, G4 event or
-prepared table is distributed. Synthetic media and detectors in this package
-are artificial test inputs, not a calibration.
+`angular.py` derive from DN's earlier `baikal-rte` code. The water
+and the OM response of Baikal-GVD (`assets/baikal-2021.json`) are part of the
+package; the array is a regular lattice, and the measured positions are not
+distributed. A detector of your own is a separate model file. The media and
+detectors of `examples/synthetic.py` and `synthetic_medium` are artificial test
+inputs.

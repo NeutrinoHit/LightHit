@@ -1,8 +1,7 @@
 """The node bands of the band fold against the number of points of its beta grid.
 
-The synthetic water and OM of ``lighthit.examples.synthetic`` (not a
-calibration), 32 Gauss-Legendre nodes on 400-500 nm, source degree L = 32,
-three bands: for 400, 800 (``band_fold.BETA_GRID_POINTS``) and 1600 points
+The water and OM of ``lighthit.baikal_model``, 32 Gauss-Legendre nodes on
+350-600 nm, source degree L = 32, three bands: for 400, 800 (``band_fold.BETA_GRID_POINTS``) and 1600 points
 the chosen bands and the worst residual for beta above 0.8.
 
 Usage::
@@ -13,15 +12,14 @@ from __future__ import annotations
 
 import lighthit as lh
 from lighthit import band_fold
-from lighthit.examples.synthetic import baikal_like_detector, synthetic_medium_model
 
 GRID_POINTS = (400, 800, 1600)
 
 
 def main() -> None:
-    water = synthetic_medium_model()
-    detector = baikal_like_detector()
-    quadrature = lh.WavelengthQuadrature.gauss_legendre(400.0, 500.0, 32)
+    model = lh.baikal_model()
+    water, detector = model.medium, model.detector
+    quadrature = lh.WavelengthQuadrature.gauss_legendre(350.0, 600.0, 32)
     wavelength = quadrature.wavelength_nm
     phase_index = water.sample(wavelength)["phase_index"]
     scale = quadrature.weight_nm * detector.spectral_weight(wavelength)

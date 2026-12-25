@@ -11,7 +11,8 @@ spectral efficiency ({py:class}`~lighthit.model.DetectorArray`,
 quadrature ({py:class}`~lighthit.model.WavelengthQuadrature`), joins them: it
 chooses the wavelengths at which a route computes. The notebook
 [Water and optical module](../../notebooks/water_and_om.ipynb) goes through
-each object; this chapter uses the synthetic water of the package.
+each object; the water and the OM of its examples are those of Baikal-GVD,
+{py:func}`~lighthit.baikal.baikal_model`.
 
 ## Absorption and scattering
 
@@ -111,7 +112,7 @@ with the five-point centred difference
 $dn/d\lambda \approx (n_{i-2} - 8n_{i-1} + 8n_{i+1} - n_{i+2})/(12h)$ on the
 table step $h$; `test_group_index_of_the_baikal_model_is_n_minus_lambda_dn_dlambda`
 runs the same check, with the bound $5\times10^{-7}$ on the inner
-wavelengths, when a model file is at hand.
+wavelengths.
 
 A band yields light only above the threshold.
 {py:func}`~lighthit.spectral_bands.band_field` gives the light of a step in
@@ -136,17 +137,20 @@ tables raises a `ValueError`.
 in $\lambda$ are reproduced exactly between their nodes
 (`test_spectral_medium_interpolates_linearly_and_returns_bands`).
 
-The synthetic water of the demonstration,
-{py:func}`~lighthit.examples.synthetic.synthetic_medium_model`, has three
-nodes and $g = 0.9$:
+The water of Lake Baikal, {py:func}`~lighthit.baikal.baikal_model`, has 26 nodes from
+350 to 600 nm in steps of 10 nm and $g = 0.9$. Six of them:
 
 | $\lambda$, nm | $\mu_a$, 1/m | $\mu_s$, 1/m | $n$ | $n_g$ |
 |---:|---:|---:|---:|---:|
-| 400 | 0.030 | 0.030 | 1.344 | 1.386 |
-| 450 | 0.020 | 0.022 | 1.339 | 1.374 |
-| 500 | 0.040 | 0.017 | 1.336 | 1.367 |
+| 350 | 0.314 | 0.038 | 1.3512 | 1.4035 |
+| 400 | 0.141 | 0.033 | 1.3453 | 1.3826 |
+| 450 | 0.076 | 0.019 | 1.3413 | 1.3713 |
+| 490 | 0.042 | 0.014 | 1.3389 | 1.3655 |
+| 550 | 0.067 | 0.014 | 1.3361 | 1.3578 |
+| 600 | 0.176 | 0.016 | 1.3345 | 1.3513 |
 
-Because the interpolation is piecewise linear, a narrow minimum of
+The water is most transparent at 490 nm, where the absorption length is 24 m and the
+scattering length 71 m. Because the interpolation is piecewise linear, this minimum of
 $\mu_a(\lambda)$ is a kink. The quadrature below has to resolve it.
 
 ## The wavelength quadrature
@@ -213,22 +217,20 @@ non-finite value. An attribute `wavelength_knots_nm` on $\varepsilon$ gives
 the breakpoints of its table to the spectral integrals; chapter 6 cuts its
 wavelength integral there.
 
-The synthetic OM of {py:mod}`lighthit.examples.synthetic` has
+The OM of Baikal-GVD ({py:class}`~lighthit.bgvd.OMResponse`) has, with $x = \cos\eta$,
 
 $$
-a(x) = 0.45 + 0.45\,x + 0.10\,x^2, \qquad
-\varepsilon(\lambda) = \varepsilon_0
-\exp\!\left[-\frac{(\lambda - \lambda_f)^2}{2\sigma_\varepsilon^2}\right],
+a(x) = 0.3082 + 0.54192\,x + 0.19831\,x^2 - 0.04912\,x^3, \qquad
+\varepsilon(\lambda) = E(\lambda)\,T(\lambda) .
 $$
 
-with $\lambda_f = 450$ nm, $\varepsilon_0 = 0.20$ and $\sigma_\varepsilon = 90$ nm
-(constants of the module). The acceptance is 1 head on, 0.45 transverse and
-0.10 from the rear (`test_acceptance_limits_are_head_on_transverse_and_rear`).
-The efficiency peaks at $\lambda_f$ and falls to $e^{-1/2}$ of the peak one
-$\sigma_\varepsilon$ away, to a relative $10^{-14}$
-(`test_efficiency_peaks_at_the_flash_and_falls_by_exp_minus_half_at_one_sigma`).
-The glass sphere has radius $R = 0.20$ m (`OM_RADIUS_M`) and the effective area
-is $A = \pi R^2$.
+The acceptance is 0.999 head on, 0.308 transverse and 0.014 from the rear. $E$ is the
+efficiency of the photocathode, linear between its nodes, and $T$ the transmission of
+gel and glass, whose logarithm is linear between its nodes. The glass closes the
+ultraviolet: $\varepsilon$ is 0.0005 at 350 nm, 0.203 at 400 nm and 0.266 at its peak near
+419 nm; at 500 nm it is 0.198 and at 600 nm 0.045
+(`test_the_om_of_baikal_gvd_has_the_response_of_the_book`). The glass sphere has
+the radius $R = 0.216$ m and the effective area is $A = \pi R^2 = 0.1466$ m².
 
 The routes of the model need the response as a series in Legendre
 polynomials of $\cos\eta$. The kernel expands $a$ on a probe of degree
@@ -264,5 +266,5 @@ to a relative $10^{-14}$ and the others return $\infty$. The tables of
 chapter 5 and the direct light of chapter 6 use the first entry.
 
 The radius $R$ is geometry. The effective area, the acceptance and the
-efficiency are response. The synthetic OM takes $A = \pi R^2$; the two inputs
+efficiency are response. The OM of Baikal-GVD takes $A = \pi R^2$; the two inputs
 are independent, and a change of $R$ leaves $a$ and $\varepsilon$ as they are.

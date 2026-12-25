@@ -8,8 +8,7 @@ light that crosses the sphere of the OM is integrated directly from the
 geometry of the cone and the sphere. No table of the light field is involved.
 The code is {py:mod}`lighthit.direct_ring`; the notebook
 [Direct light](../../notebooks/direct_ring.ipynb) runs every step below on one
-step and one OM, then on a Geant4 electron of 10 GeV at a cluster of OMs, in
-synthetic water.
+step and one OM, then on a Geant4 electron of 10 GeV at a cluster of Baikal-GVD.
 
 ## A step as a point emitter
 
@@ -28,7 +27,7 @@ $$
 about its direction $\hat d$. The light coefficients $c_0$ and $c_2$ come from
 the source (chapter 3); $n$ is the phase index of the water. Since $n$ falls
 with $\lambda$, so does $\theta$: the light of one step fills a band of cone
-angles. In the synthetic water of the notebook, at $\beta = 1$, the band runs
+angles. In the simple water of the first part of the notebook, at $\beta = 1$, the band runs
 from $42.21^\circ$ to $41.25^\circ$, a width of $0.96^\circ$.
 
 Let the step have length $L$. It is cut into $N_p = \lceil L/\ell \rceil$
@@ -233,15 +232,15 @@ number of threads.
 ```{figure} ../figures/direct_ring/11-cluster-charge.png
 :width: 85%
 
-Direct light of a Geant4 electron of 10 GeV at the 288 OMs of the array,
-string by string: 5.33 pe in all.
+Direct light of a Geant4 electron of 10 GeV at the 288 OMs of a cluster of
+Baikal-GVD, string by string: 0.458 pe in all.
 ```
 
 On one thread of an Apple M4 Pro, `scripts/direct_ring_timing.py 100` computes
-the 101,001 steps of a Geant4 electron of 100 GeV at the 288 OMs of the array
-in 2.55 s with the spread of the step directions (7.1 million pairs) and in
-0.18 s without it. The spread changes the direct light of the array from 50.0
-to 51.5 pe.
+the 101,001 steps of a Geant4 electron of 100 GeV at the 288 OMs of the cluster
+in 3.0 s with the spread of the step directions (3.9 million pairs) and in
+0.24 s without it. The spread leaves the direct light of the cluster at 4.60 pe and
+moves it between the OMs.
 
 ## Many wide steps shine as one
 

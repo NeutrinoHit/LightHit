@@ -277,4 +277,6 @@ to within one basis cell (0.12-0.25 m) for shower basis points.
 | `providers.py` | one wavelength of a private `BaikalWater.py` (CLI only) | standalone |
 | `selftest.py` | `lighthit-selftest`: two-OM flash on a two-band medium | standalone |
 | `compact.py` | `lighthit-tables`: SHA256 check of a runtime bundle, its exact and reduced transports, unpack and array comparison ([build-receiver-bundle.md](build-receiver-bundle.md#a-supplied-runtime-bundle)) | standalone, tested |
-| `examples/synthetic.py` | `lighthit-demo`: [synthetic 48-OM array and isotropic flash](flash-demo.md) | standalone |
+| `baikal.py` | the default model: water and OM of Baikal-GVD, regular clusters of 288 OMs | standalone, tested |
+| `examples/flash.py` | `lighthit-demo`: [an isotropic flash in one cluster, with tables of its own](flash-demo.md) | standalone |
+| `examples/synthetic.py` | small arrays in artificial water for the tests | standalone |

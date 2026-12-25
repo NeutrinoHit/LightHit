@@ -162,9 +162,9 @@ the OM charges when the settings are refined (48 sub-bands instead of 6: 1.25 %
 on one OM, 0.009 % in total; the switch `band_sigma_deg` at 0.25 or 1 degree:
 1.1 %) are in the docstring of `RingConfig` (`scripts/direct_ring_settings.py`).
 Cost on one thread of an Apple M4 Pro (`scripts/direct_ring_timing.py 100`): the
-101,001 steps of a Geant4 electron of 100 GeV at the 288 OMs of a cluster in
-synthetic water take 2.55 s with their spread (7.1 million pairs) and 0.18 s
-sharp; the spread raises the direct light of the cluster from 50.01 to 51.52 pe.
+101,001 steps of a Geant4 electron of 100 GeV at the 288 OMs of a cluster of
+Baikal-GVD take 3.03 s with their spread (3.9 million pairs) and 0.24 s
+sharp; the direct light of the cluster is 4.605 and 4.603 pe.
 
 ## Cells of the wide steps
 
@@ -214,9 +214,8 @@ of wide steps alone, 4 m from an OM, the charge is low by 1.3e-3
 ## Step by step
 
 `notebooks/direct_ring.ipynb` runs the method step by step on one step and one
-OM, then on a Geant4 electron of 10 GeV at the OMs of the first cluster of
-Baikal-GVD (their positions; synthetic water and OM response,
-`direct_ring.example_kernel`), and draws every step with
+OM, then on a Geant4 electron of 10 GeV at the OMs of one cluster of
+Baikal-GVD (`lighthit.baikal_model`), and draws every step with
 `lighthit.figures.direct_ring`. Its figures (`scripts/figures.py direct_ring`):
 
 | Step | Figure |
