@@ -12,7 +12,8 @@ python dashboard/build.py --output _site  # output directory must be absent or e
 python -m http.server --directory _site 8000
 ```
 
-GitHub Pages builds the same files through `pages.yml`. The root opens the
+The page is an archive: since 0.4.0a5 the public site shows the
+[reports](../docs/reports.md) instead. In a local build the root opens the
 latest published report; `versions/<report-id>/` opens a named archived report.
 The Versions tab also lists package versions from the recorded public PyPI
 catalog. Package releases and scientific measurement reports remain separate.
