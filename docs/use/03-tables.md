@@ -20,7 +20,7 @@ The programs that build tables are in the repository. Take the version you
 installed:
 
 ```sh
-git clone --branch v0.4.0a5 https://github.com/neutrinohit/LightHit.git
+git clone --branch v0.4.0a6 https://github.com/neutrinohit/LightHit.git
 python LightHit/tools/tables/build_receiver_bundle.py \
     --model baikal-2021.npz --output baikal-2021 --jobs 32
 ```
