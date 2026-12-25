@@ -1,0 +1,67 @@
+{
+ "schema": "lighthit/report/1",
+ "check": "bins_and_charge",
+ "title": "Do the time bins of an OM add up to its charge?",
+ "text": "The charge of an optical module (OM) holds the light of all times, and the bins\ncover the 800 ns around its arrival. Their sum has to give the charge up to\nthe light that comes later. The source is a small synthetic shower.",
+ "source": "\"\"\"Do the time bins of an OM add up to its charge?\n\nThe charge of an optical module (OM) holds the light of all times, and the bins\ncover the 800 ns around its arrival. Their sum has to give the charge up to\nthe light that comes later. The source is a small synthetic shower.\n\"\"\"\nimport matplotlib.pyplot as plt\nimport numpy as np\n\nimport lighthit as lh\n\n\ndef check(report):\n    pose = lh.SourcePose(position_m=[30.0, 0.0, 0.0], direction=[0.30, -0.20, 0.93])\n    shower = lh.SyntheticShower.gaussian(pose, charged_track_length_m=500.0)\n    response = report.detector.response(shower.elements)\n    active = response.active\n    charge_pe = response.charge_pe[active]\n    lost = 1 - response.bins_pe[active].sum(axis=1) / charge_pe\n\n    report.number(\"charge outside the bins, whole array\", 100 * (lost @ charge_pe) / charge_pe.sum(), unit=\"%\",\n                  expected=0.0, tolerance=1.0)\n    report.number(\"largest share lost by an active OM\", 100 * np.abs(lost).max(), unit=\"%\")\n\n    figure, axes = plt.subplots()\n    axes.semilogx(charge_pe, 100 * lost, \"o\")\n    axes.set(xlabel=\"charge of the OM, pe\", ylabel=\"charge outside the bins, %\")\n    report.figure(\"What the bins miss\", figure, caption=\"Every point is one active OM.\")\n",
+ "status": "passed",
+ "message": "",
+ "version": "0.4.0a5",
+ "date": "2026-12-25 09:01 UTC",
+ "commit": "3d828d0f5fd03af1a8ad6c449d6a8e0207500dcb",
+ "clean": true,
+ "machine": {
+  "name": "intel-xeon-gold-5218",
+  "cpu": "Intel(R) Xeon(R) Gold 5218 CPU @ 2.30GHz",
+  "cores": 32,
+  "threads": 30,
+  "load": 8.3,
+  "system": "Linux",
+  "python": "3.12.15",
+  "numpy": "2.5.3",
+  "numba": "0.67.0"
+ },
+ "model": {
+  "name": "synthetic",
+  "oms": 288,
+  "origin": "synthetic Baikal-like geometry and OM; not a calibration"
+ },
+ "private": false,
+ "inputs": {
+  "bundle.json": "cce8ccef920136045621ee1f7dac9974ad17f41e2feae919a8e46a802b1746fc",
+  "laser-data.json": "780bd08484a77d5144a24e8b359d6adb64ed1706ddb85f8272d8d792b90c94e1"
+ },
+ "seconds": 127.24557408317924,
+ "numbers": [
+  {
+   "name": "charge outside the bins, whole array",
+   "value": -0.009469319775836772,
+   "unit": "%",
+   "passed": true,
+   "expected": 0.0,
+   "tolerance": 1.0
+  },
+  {
+   "name": "largest share lost by an active OM",
+   "value": 0.17690982936861,
+   "unit": "%",
+   "passed": null,
+   "expected": null,
+   "tolerance": null
+  }
+ ],
+ "times": [],
+ "blocks": [
+  {
+   "kind": "figure",
+   "title": "What the bins miss",
+   "light": "bins_and_charge--what-the-bins-miss.png",
+   "dark": "bins_and_charge--what-the-bins-miss.dark.png",
+   "caption": "Every point is one active OM."
+  }
+ ],
+ "files": {
+  "bins_and_charge--what-the-bins-miss.dark.png": "b7cdc91f9c9dbc211d02a2c16f75db8eb752ee6b2e10e693b15d1e9342fb6c18",
+  "bins_and_charge--what-the-bins-miss.png": "d2d77ebe614f8e28dc4cba35bc35aa0594d5894292d70eda37583c7a10b502bc"
+ }
+}

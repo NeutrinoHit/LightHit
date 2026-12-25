@@ -1,0 +1,132 @@
+{
+ "schema": "lighthit/report/1",
+ "check": "electron_1tev",
+ "title": "How much light does an electron of 1 TeV send to the array?",
+ "text": "The electron starts 30 m from the centre of the array. Its shower is a few metres\nlong and holds about a million charged steps of Geant4. The light grows with the\nenergy: compare it with the electron of 100 GeV.",
+ "source": "\"\"\"How much light does an electron of 1 TeV send to the array?\n\nThe electron starts 30 m from the centre of the array. Its shower is a few metres\nlong and holds about a million charged steps of Geant4. The light grows with the\nenergy: compare it with the electron of 100 GeV.\n\"\"\"\n\n\ndef check(report):\n    event = report.event(\"electron\", vertex_m=[30.0, 0.0, 0.0], direction=[0.30, -0.20, 0.93])\n    source = report.detector.components(event)\n    response = report.time(\"response\", lambda: report.detector.response(event), repeats=1)\n    report.light(response, source=source, title=\"Electron, 1 TeV\")\n    report.table(\"Parts of the event\", [\"part\", \"light elements\"], [[part.label, len(part.source)] for part in source])\n",
+ "status": "measured",
+ "message": "",
+ "version": "0.4.0a5",
+ "date": "2026-12-25 09:05 UTC",
+ "commit": "3d828d0f5fd03af1a8ad6c449d6a8e0207500dcb",
+ "clean": true,
+ "machine": {
+  "name": "intel-xeon-gold-5218",
+  "cpu": "Intel(R) Xeon(R) Gold 5218 CPU @ 2.30GHz",
+  "cores": 32,
+  "threads": 30,
+  "load": 9.1,
+  "system": "Linux",
+  "python": "3.12.15",
+  "numpy": "2.5.3",
+  "numba": "0.67.0"
+ },
+ "model": {
+  "name": "synthetic",
+  "oms": 288,
+  "origin": "synthetic Baikal-like geometry and OM; not a calibration"
+ },
+ "private": false,
+ "inputs": {
+  "bundle.json": "cce8ccef920136045621ee1f7dac9974ad17f41e2feae919a8e46a802b1746fc",
+  "laser-data.json": "780bd08484a77d5144a24e8b359d6adb64ed1706ddb85f8272d8d792b90c94e1",
+  "electron.npz": "446ff9086c7a99b613566a352dbab780aad4585ddc6ac4c64a7f3d762bc11129"
+ },
+ "seconds": 35.95946127502248,
+ "numbers": [
+  {
+   "name": "charge of the array",
+   "value": 368.9936976971027,
+   "unit": "pe",
+   "passed": null,
+   "expected": null,
+   "tolerance": null
+  },
+  {
+   "name": "active OMs",
+   "value": 155.0,
+   "unit": "",
+   "passed": null,
+   "expected": null,
+   "tolerance": null
+  }
+ ],
+ "times": [
+  {
+   "name": "response",
+   "first_s": 17.0187095918227,
+   "threads": 30,
+   "repeats": 1,
+   "again_s": 15.002886513946578,
+   "spread_s": 0.0
+  }
+ ],
+ "blocks": [
+  {
+   "kind": "viewer",
+   "title": "Electron, 1 TeV",
+   "page": "viewers/electron_1tev--electron-1-tev.html"
+  },
+  {
+   "kind": "table",
+   "title": "Light by the number of scatterings",
+   "columns": [
+    "light",
+    "charge, pe",
+    "share, %"
+   ],
+   "rows": [
+    [
+     "direct",
+     146.48624877558714,
+     39.69884843286236
+    ],
+    [
+     "scattered once",
+     116.7553109781682,
+     31.641546104131457
+    ],
+    [
+     "scattered twice or more",
+     105.75213794334736,
+     28.659605463006187
+    ]
+   ]
+  },
+  {
+   "kind": "figure",
+   "title": "Arrival times",
+   "light": "electron_1tev--arrival-times.png",
+   "dark": "electron_1tev--arrival-times.dark.png",
+   "caption": "The brightest OM. Steps are time bins, colours the number of scatterings."
+  },
+  {
+   "kind": "figure",
+   "title": "Charge of every OM",
+   "light": "electron_1tev--charge-of-every-om.png",
+   "dark": "electron_1tev--charge-of-every-om.dark.png",
+   "caption": "Expected photoelectrons on a logarithmic scale. Grey: less than 0.001 pe."
+  },
+  {
+   "kind": "table",
+   "title": "Parts of the event",
+   "columns": [
+    "part",
+    "light elements"
+   ],
+   "rows": [
+    [
+     "shower",
+     994931.0
+    ]
+   ]
+  }
+ ],
+ "files": {
+  "viewers/electron_1tev--electron-1-tev.html": "df155efb1e03d86213314ede63ea0750208bcfab817e91c00ec148a341edb5c4",
+  "electron_1tev--arrival-times.dark.png": "1aca958beb24b83eea0b49b87b7f4a25d82e3a38b2bfffb3b44a07d0bdcbe257",
+  "electron_1tev--arrival-times.png": "a5b99e5760ede5ba35c09f384a48845038238f37926440d2a35833045525b927",
+  "electron_1tev--charge-of-every-om.dark.png": "e3ecd1ff8c0e6af6aee62bc8801a0af1dfc9ced1eb4fa3231e32f143a8985d44",
+  "electron_1tev--charge-of-every-om.png": "3a0d572f05d9bd2f469d982d199929318d4e6e2451cd391354b69dc7f4e795df"
+ }
+}

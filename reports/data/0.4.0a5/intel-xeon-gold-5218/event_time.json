@@ -1,0 +1,90 @@
+{
+ "schema": "lighthit/report/1",
+ "check": "event_time",
+ "title": "How long does one event take, step by step?",
+ "text": "The source is the electron of 1 TeV. Opening the detector reads the model. The\nfirst response also reads the tables, and later ones reuse them. The last two\nrows are the direct light alone and an event in which only ten OMs matter.",
+ "source": "\"\"\"How long does one event take, step by step?\n\nThe source is the electron of 1 TeV. Opening the detector reads the model. The\nfirst response also reads the tables, and later ones reuse them. The last two\nrows are the direct light alone and an event in which only ten OMs matter.\n\"\"\"\nimport numpy as np\n\nimport lighthit as lh\n\n\ndef check(report):\n    event = report.event(\"electron\", vertex_m=[30.0, 0.0, 0.0], direction=[0.30, -0.20, 0.93])\n    report.time(\"open the detector\", lh.Detector.open)\n    response = report.time(\"full response, all OMs\", lambda: report.detector.response(event))\n    report.time(\"direct light, all OMs\", lambda: report.detector.direct(event))\n    brightest = report.detector.subset(np.argsort(response.charge_pe)[-10:])\n    few = report.time(\"full response, the ten brightest OMs\", lambda: brightest.response(event))\n    whole_pe = np.sort(response.charge_pe)[-10:].sum()\n    report.number(\"ten OMs alone against the whole array\", few.charge_pe.sum(), unit=\"pe\", expected=whole_pe,\n                  tolerance=1e-6 * whole_pe)\n    report.number(\"light elements of the shower\", sum(len(part.source) for part in report.detector.components(event)))\n",
+ "status": "passed",
+ "message": "",
+ "version": "0.4.0a5",
+ "date": "2026-12-25 09:05 UTC",
+ "commit": "3d828d0f5fd03af1a8ad6c449d6a8e0207500dcb",
+ "clean": true,
+ "machine": {
+  "name": "intel-xeon-gold-5218",
+  "cpu": "Intel(R) Xeon(R) Gold 5218 CPU @ 2.30GHz",
+  "cores": 32,
+  "threads": 30,
+  "load": 11.5,
+  "system": "Linux",
+  "python": "3.12.15",
+  "numpy": "2.5.3",
+  "numba": "0.67.0"
+ },
+ "model": {
+  "name": "synthetic",
+  "oms": 288,
+  "origin": "synthetic Baikal-like geometry and OM; not a calibration"
+ },
+ "private": false,
+ "inputs": {
+  "bundle.json": "cce8ccef920136045621ee1f7dac9974ad17f41e2feae919a8e46a802b1746fc",
+  "laser-data.json": "780bd08484a77d5144a24e8b359d6adb64ed1706ddb85f8272d8d792b90c94e1",
+  "electron.npz": "446ff9086c7a99b613566a352dbab780aad4585ddc6ac4c64a7f3d762bc11129"
+ },
+ "seconds": 122.9477938178461,
+ "numbers": [
+  {
+   "name": "ten OMs alone against the whole array",
+   "value": 301.5930877315308,
+   "unit": "pe",
+   "passed": true,
+   "expected": 301.5930877315308,
+   "tolerance": 0.00030159308773153076
+  },
+  {
+   "name": "light elements of the shower",
+   "value": 994931.0,
+   "unit": "",
+   "passed": null,
+   "expected": null,
+   "tolerance": null
+  }
+ ],
+ "times": [
+  {
+   "name": "open the detector",
+   "first_s": 0.004225687123835087,
+   "threads": 30,
+   "repeats": 3,
+   "again_s": 0.003288297913968563,
+   "spread_s": 0.00012889178469777107
+  },
+  {
+   "name": "full response, all OMs",
+   "first_s": 17.972258627880365,
+   "threads": 30,
+   "repeats": 3,
+   "again_s": 15.528045209823176,
+   "spread_s": 0.2502005638089031
+  },
+  {
+   "name": "direct light, all OMs",
+   "first_s": 5.5229277880862355,
+   "threads": 30,
+   "repeats": 3,
+   "again_s": 5.532016977202147,
+   "spread_s": 0.23133495287038386
+  },
+  {
+   "name": "full response, the ten brightest OMs",
+   "first_s": 9.202939765993506,
+   "threads": 30,
+   "repeats": 3,
+   "again_s": 8.165375482058153,
+   "spread_s": 0.16699551767669618
+  }
+ ],
+ "blocks": [],
+ "files": {}
+}
