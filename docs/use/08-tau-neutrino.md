@@ -31,7 +31,7 @@ shows the immediate decay products by PDG code.
 ```{viewer} nutau
 ```
 
-A tau neutrino of 1 TeV interacts in the {doc}`synthetic array <index>`.
+A tau neutrino of 1 TeV interacts in the {doc}`array in the windows <index>`.
 
 ## Who decays the tau?
 
@@ -43,7 +43,7 @@ decay option uses unpolarised decays.
 
 In the example run the tau decayed to an electron, an electron
 antineutrino and a tau neutrino. Geant4 follows the charged products
-in water. The neutrinos carry away energy. The array receives 2.9 pe.
+in water. The neutrinos carry away energy. The array receives {{ "%.1f" % ch08.total_pe }} pe.
 
 ## What does the response contain?
 

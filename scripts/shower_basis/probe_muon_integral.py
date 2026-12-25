@@ -30,8 +30,6 @@ def main():
     args = p.parse_args()
     import lighthit as lh
     import numba
-    import ntsim
-    from ntsim.LightTransport import bgvd_model_from_ntsim
     from lighthit.muon.muon_integral import order1_integrals
     if numba.get_num_threads() != 1:
         p.error("requires NUMBA_NUM_THREADS=1")
@@ -46,7 +44,7 @@ def main():
             args.receivers = np.flatnonzero(z["active"]).tolist()
         origins = z["time_origin_ns"][args.receivers]
         edges = z["relative_time_edges_ns"]
-    model = bgvd_model_from_ntsim(ntsim.bgvd.Telescope(n_clusters=(1,2,3,4,5)), ntsim.bgvd.Water())
+    model = paths.model()
     if model.fingerprint != source_metadata["model_fingerprint"]:
         p.error("saved source model provenance differs from the current five-cluster model")
     full_model_fingerprint = model.fingerprint

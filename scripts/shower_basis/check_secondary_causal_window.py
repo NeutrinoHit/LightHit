@@ -26,8 +26,6 @@ def main():
         parser.error('fresh output directory required')
     import lighthit as lh
     import numba
-    import ntsim
-    from ntsim.LightTransport import bgvd_model_from_ntsim
     from lighthit.slice_channels import cone_harmonics_into
     from lighthit.axial_fast import harmonic_layout
     from lighthit.axial_source import AxisFrame
@@ -51,8 +49,7 @@ def main():
         source = lh.SpectralLightElements(
             **{key: data[key] for key in data.files if key != 'metadata'},
             cone_model='spectral')
-    model = bgvd_model_from_ntsim(
-        ntsim.bgvd.Telescope(n_clusters=(1, 2, 3, 4, 5)), ntsim.bgvd.Water())
+    model = paths.model()
     if model.fingerprint != reference['model_fingerprint']:
         parser.error('model changed')
     kernel = model.kernel(lh.KernelConfig(

@@ -185,9 +185,8 @@ def isolated_showers(data,model,quad,nbins):
 
 def main():
     p=argparse.ArgumentParser();p.add_argument('--angle-bins',type=int,default=40);p.add_argument('--output',type=Path,default=paths.work('muon-physics-20261009/secondary'));a=p.parse_args();a.output.mkdir(parents=True,exist_ok=True)
-    import lighthit as lh,ntsim
-    from ntsim.LightTransport import bgvd_model_from_ntsim
-    model=bgvd_model_from_ntsim(ntsim.bgvd.Telescope(n_clusters=(1,2,3,4,5)),ntsim.bgvd.Water())
+    import lighthit as lh
+    model=paths.model()
     quad=lh.WavelengthQuadrature.gauss_legendre(*model.medium.wavelength_range_nm,nodes=9)
     start=time.process_time();data={}
     for e in [300,1000,3000]:

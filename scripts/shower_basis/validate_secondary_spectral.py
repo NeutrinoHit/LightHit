@@ -34,8 +34,7 @@ def main():
     if (not np.isfinite(a.carrier_cells_m).all() or min(a.carrier_cells_m)<=0
             or len(set(a.carrier_cells_m))!=len(a.carrier_cells_m)):
         p.error('carrier cell sizes must be distinct positive finite values')
-    import lighthit as lh,ntsim,numba
-    from ntsim.LightTransport import bgvd_model_from_ntsim
+    import lighthit as lh,numba
     from lighthit.axial_slices import compile_axial_slices
     from lighthit.slice_channels import cone_harmonics_into
     from lighthit.basis_response import earliest_element_arrival, response_per_band, response_two_fields
@@ -51,7 +50,7 @@ def main():
     with np.load(path) as z:
         source=lh.SpectralLightElements(**{k:z[k] for k in z.files if k!='metadata'},cone_model='spectral')
         provenance=json.loads(str(z['metadata']))
-    model=bgvd_model_from_ntsim(ntsim.bgvd.Telescope(n_clusters=(1,2,3,4,5)),ntsim.bgvd.Water())
+    model=paths.model()
     if provenance['model_fingerprint']!=model.fingerprint:p.error('model/source mismatch')
     kernel=model.kernel(lh.KernelConfig(omega_per_ns=np.linspace(0,1.2,65),cache_policy='require'))
     wl=kernel.wavelength.wavelength_nm;weights=kernel.wavelength.weight_nm

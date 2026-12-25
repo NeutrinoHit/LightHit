@@ -24,8 +24,7 @@ def main():
     p.add_argument('--output',type=Path,required=True)
     a=p.parse_args()
     if a.output.exists():p.error('fresh output required')
-    import lighthit as lh, ntsim, numba
-    from ntsim.LightTransport import bgvd_model_from_ntsim
+    import lighthit as lh, numba
     from lighthit.axial_source import AxisFrame
     from lighthit.muon.muon_packets import partition_muon
     from lighthit.axial_slices import compile_axial_slices
@@ -41,7 +40,7 @@ def main():
     with np.load(paths.muon_ancestry(a.energy)) as z:
         ancestry={k:z[k] for k in z.files if k!='metadata'}
     packets=partition_muon(source,ancestry)
-    model=bgvd_model_from_ntsim(ntsim.bgvd.Telescope(n_clusters=(1,2,3,4,5)),ntsim.bgvd.Water())
+    model=paths.model()
     if source_metadata['model_fingerprint']!=model.fingerprint:
         p.error('saved G4 source and current optical/detector model differ')
     kernel=model.kernel(lh.KernelConfig(omega_per_ns=np.linspace(0,1.2,65),cache_policy='require'))

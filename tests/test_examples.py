@@ -84,6 +84,13 @@ def test_a_baikal_cluster_has_a_central_string_and_seven_around_it():
     np.testing.assert_allclose(positions[1, 0, :, 0] - positions[0, 0, :, 0], 250.0)
 
 
+def test_eight_clusters_stand_at_least_one_step_apart():
+    centres_m = lh.baikal_model(clusters=8).detector.positions_m.reshape(8, 8, 36, 3)[:, 0, 0, :2]
+    distance_m = np.linalg.norm(centres_m[:, None] - centres_m[None], axis=-1)
+    nearest_m = np.where(np.eye(8, dtype=bool), np.inf, distance_m).min(axis=1)
+    np.testing.assert_allclose(nearest_m, 250.0)
+
+
 def test_the_stored_water_and_om_are_those_of_bgvd_model():
     water = pytest.importorskip("bgvd_model.BaikalWater").BaikalWater()
     om = pytest.importorskip("bgvd_model.OpticalModule")

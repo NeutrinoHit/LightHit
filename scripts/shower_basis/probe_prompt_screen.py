@@ -34,9 +34,7 @@ def main():
         parser.error("output already contains a response; preserve it and choose another output")
 
     import lighthit as lh
-    import ntsim
     import numba
-    from ntsim.LightTransport import bgvd_model_from_ntsim
 
     if numba.get_num_threads() != 1:
         parser.error("this experiment requires NUMBA_NUM_THREADS=1")
@@ -54,8 +52,7 @@ def main():
         source_meta = json.loads(str(archive["metadata"]))
     with np.load(args.reference, allow_pickle=False) as archive:
         reference = {key: archive[key] for key in archive.files}
-    model = bgvd_model_from_ntsim(
-        ntsim.bgvd.Telescope(n_clusters=tuple(clusters)), ntsim.bgvd.Water())
+    model = paths.model(tuple(clusters))
     if not np.array_equal(reference["positions"], model.detector.positions_m):
         parser.error("reference geometry differs from the current five-cluster model")
     if model.fingerprint != source_meta["model_fingerprint"]:

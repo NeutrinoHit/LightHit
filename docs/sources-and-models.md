@@ -19,8 +19,7 @@ Cherenkov threshold and cone `cos theta = 1/(beta n)`.
 default to `cone_model="frozen"` (one cone at `reference_phase_index`);
 `G4Shower.from_hdf5` and `SyntheticShower.gaussian` have no `cone_model` argument. The shower, muon and event
 routes require `cone_model="spectral"` and refuse other sources, so use
-`dataclasses.replace(source.elements, cone_model="spectral")`. NTSim's
-`source_from_event` produces spectral cones by default.
+`dataclasses.replace(source.elements, cone_model="spectral")`.
 
 **Placement.** `placed(pose)` rotates the light-weighted principal axis onto
 `pose.direction`, moves the light centroid to `pose.position_m` and shifts the
@@ -138,16 +137,17 @@ not public; `python scripts/figures.py water_and_om` renders them locally into
 
 The classes and calls of these modules: `docs/diagrams/base.md`.
 
-## Baikal-GVD (`bgvd.py`)
+## Baikal-GVD (`baikal.py`, `bgvd.py`)
 
+* `lh.baikal_model()` is the default model: the water and the OM of `bgvd_model`
+  0.2.1 with regular clusters. The numbers are in `assets/baikal-2021.json`; new water or
+  a new OM is a new record with its own name.
 * `lh.load_bgvd_model` reads the water, geometry and optical-module response
   from the supplied `bgvd_model` package. The geometric collection area comes
   from the receiving sphere. LightHit checks the portable angular acceptance
   and spectral efficiency against the supplied package's functions bit for bit.
 * `model.save(path)` writes one `.npz` (arrays and the OM response tables, no
-  code); `lh.load_model(path)` reads it without the private package. Models
-  from NTSim (`bgvd_model_from_ntsim`) cannot be saved yet (no tabulated
-  response attached).
+  code); `lh.load_model(path)` reads it without the package.
 * `lh.OMResponse` holds the tabulated OM response; `model.kernel(config)` returns
   a `TransportKernel`.
 
@@ -164,7 +164,7 @@ next to it (or in its parent directory):
   fallback of the primary.
 
 Tables follow the physics, not labels (`transport-kernel.md`, cache keys), so
-one table set serves `load_model`, `load_bgvd_model` and NTSim's model alike.
+one table set serves `baikal_model`, `load_bgvd_model` and the telescope of NTSim alike.
 The laser table also depends on the detector extent (its radial range).
 
 ## The internal data bundle `lighthit-glass-data`
@@ -173,7 +173,7 @@ Not distributed publicly. Every order is referenced to the first entry into
 the glass. Layout:
 
 ```text
-model/bgvd-model.npz        clusters 1-5 (1440 OMs), the model NTSim builds
+model/bgvd-model.npz        clusters 1-5 (1440 OMs)
 tables/rte-cache/           first-entry RTE tables, 65 frequencies, 32 wavelengths
 tables/first-entry/         order-1 glass tables (q1-reference, q1-adaptive, q1-bands, geometry)
 tables/ge2-pack/            order >=2 pack
@@ -185,6 +185,5 @@ validation/                 fixed events and their references for check.py
 check.py, bundle.json       recomputation check and file list
 ```
 
-Point `LIGHTHIT_DATA` to it; the notebooks and the NTSim command line use
-`$LIGHTHIT_DATA/tables/rte-cache` as the cache. The laser needs its own
+Point `LIGHTHIT_DATA` to it. The laser needs its own
 table directory (`lighthit-laser-table`).

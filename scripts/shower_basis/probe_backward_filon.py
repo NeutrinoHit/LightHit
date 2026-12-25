@@ -15,8 +15,7 @@ def main():
     p.add_argument('--orders',type=int,nargs='+',default=[6,8,10])
     args=p.parse_args()
     if args.output.exists():p.error('fresh output required')
-    import lighthit as lh,ntsim,numba
-    from ntsim.LightTransport import bgvd_model_from_ntsim
+    import lighthit as lh,numba
     from lighthit.muon.primary_polyline import fit_primary_polyline
     from lighthit.muon.track_ge2_atlas import DiskTrackGe2Atlas
     from lighthit.muon.universal_primary import DirectGe2
@@ -29,7 +28,7 @@ def main():
     with np.load(args.source) as z:
         source=lh.SpectralLightElements(**{k:z[k] for k in z.files if k!='metadata'},cone_model='spectral')
     source=source.subset(source.uid==0)
-    model=bgvd_model_from_ntsim(ntsim.bgvd.Telescope(n_clusters=(1,2,3,4,5)),ntsim.bgvd.Water())
+    model=paths.model()
     kernel=model.kernel(lh.KernelConfig(omega_per_ns=np.linspace(0,1.2,65),cache_policy='require',
         cache_directory=str(paths.RTE_CACHE.path())))
     pieces=fit_primary_polyline(source,phase_indices=kernel.medium.phase_index).elements

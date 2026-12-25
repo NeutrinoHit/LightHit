@@ -24,9 +24,9 @@ for name, code in {"electron": 11, "photon": 22, "pion": 211}.items():
 
 | Particle, 100 GeV | pe in the array | Active OMs |
 |---|---:|---:|
-| electron | 32.2 | 92 |
-| photon | 31.8 | 90 |
-| charged pion | 25.7 | 89 |
+| electron | {{ "%.1f" % ch06.electron_pe }} | {{ "%.0f" % ch06.electron_active }} |
+| photon | {{ "%.1f" % ch06.photon_pe }} | {{ "%.0f" % ch06.photon_active }} |
+| charged pion | {{ "%.1f" % ch06.pion_pe }} | {{ "%.0f" % ch06.pion_active }} |
 
 A hadronic shower gives less light: part of its energy goes into neutrons,
 nuclear binding and slow particles that emit nothing. One event is one random

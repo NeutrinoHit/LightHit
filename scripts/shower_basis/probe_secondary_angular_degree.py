@@ -4,6 +4,7 @@
 No full-event accuracy claim: sample points are stratified by emission time,
 not selected or reweighted to approximate an event integral.
 """
+import paths  # inputs and outputs: scripts/shower_basis/paths.py
 import argparse
 import hashlib
 import json
@@ -24,9 +25,7 @@ def main():
     if any(l < 4 or l > 32 for l in a.degrees):p.error('degree must lie in [4,32]')
     if a.repeats<1:p.error('positive repeats required')
     import lighthit as lh
-    import ntsim
     import numba
-    from ntsim.LightTransport import bgvd_model_from_ntsim
     from lighthit.muon.point_ge2 import apply_point_spectral
     from lighthit.axial_source import AxisFrame
     from lighthit.ge2_kernel_store import Ge2KernelStore
@@ -36,7 +35,7 @@ def main():
         p.error('source changed')
     with np.load(report['source']) as z:
         source=lh.SpectralLightElements(**{k:z[k] for k in z.files if k!='metadata'},cone_model='spectral')
-    model=bgvd_model_from_ntsim(ntsim.bgvd.Telescope(n_clusters=(1,2,3,4,5)),ntsim.bgvd.Water())
+    model=paths.model()
     if model.fingerprint!=report['model_fingerprint']:p.error('model changed')
     kernel=model.kernel(lh.KernelConfig(omega_per_ns=np.array(report['omega_per_ns']),cache_policy='require'))
     phase=kernel.medium.sample(kernel.wavelength.wavelength_nm)['phase_index']

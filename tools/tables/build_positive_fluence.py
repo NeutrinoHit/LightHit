@@ -187,10 +187,6 @@ MIN_EXTENT_M = 10
 #: ``lighthit.muon.angular_preview`` (``MOMENT_COUNT`` of them).
 ANGULAR_MONOMIALS = '1 x z xx xz zz xxx xxz xzz zzz'
 
-#: Clusters of the telescope given to ntsim to build the model. The optical
-#: tables of the model do not depend on them.
-ANY_CLUSTERS = (1, 2, 3, 4, 5)
-
 
 @dataclass(frozen=True)
 class Optics:
@@ -383,23 +379,11 @@ def inputs_from_template(path: Path) -> AtlasInputs:
     return AtlasInputs(optics=optics, grid=grid)
 
 
-def model_from_ntsim():
-    """The Baikal-GVD model (``lighthit`` model class) of an installed ntsim, used when no model file is given.
-
-    Only the water and the OM spectrum of the model enter the atlas; the
-    telescope is needed to build the model, and the clusters ``ANY_CLUSTERS``
-    do not change the optical tables.
-    """
-    import ntsim
-    from ntsim.LightTransport import bgvd_model_from_ntsim
-    return bgvd_model_from_ntsim(ntsim.bgvd.Telescope(n_clusters=ANY_CLUSTERS), ntsim.bgvd.Water())
-
-
 def inputs_from_model(args: argparse.Namespace) -> AtlasInputs:
     """Optics of a serialized model and the default grid (step 1)."""
     import lighthit as lh
     from lighthit.prompt import spectral_tables
-    model = lh.load_model(args.model) if args.model is not None else model_from_ntsim()
+    model = lh.load_model(args.model) if args.model is not None else lh.baikal_model()
     config = lh.KernelConfig(wavelength_nodes=args.wavelength_nodes)
     optics = Optics(tables=spectral_tables(model.kernel(config)),
                     phase_function=model.medium.phase_function, fingerprint=model.fingerprint)

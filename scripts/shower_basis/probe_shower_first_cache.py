@@ -92,9 +92,7 @@ def main():
                    help="Translate the complete source so its first start is at this pose; recorded explicitly")
     args = p.parse_args()
     import lighthit as lh
-    import ntsim
     import numba
-    from ntsim.LightTransport import bgvd_model_from_ntsim
     from lighthit.hybrid_basis import transport_hybrid_basis
     if numba.get_num_threads() != 1:
         p.error("requires NUMBA_NUM_THREADS=1")
@@ -106,7 +104,7 @@ def main():
         source = source.subset(mask)
     if args.position:
         source = source.moved(translation=np.asarray(args.position)-source.start_m[0])
-    model = bgvd_model_from_ntsim(ntsim.bgvd.Telescope(n_clusters=(1,2,3,4,5)), ntsim.bgvd.Water())
+    model = paths.model()
     det = model.detector
     ids = np.asarray(args.receivers if args.receivers else
                      np.argsort(np.linalg.norm(det.positions_m-source.centroid_m, axis=1))[:args.nearest])

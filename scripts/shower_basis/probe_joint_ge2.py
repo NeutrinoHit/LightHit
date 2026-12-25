@@ -46,8 +46,7 @@ def main():
         if any(len(row) != 4 or not all(x > 0 for x in row) or not np.isfinite(row[:3]).all()
                for row in resolutions):
             parser.error('resolution requires positive widths with finite z, tau and transverse steps')
-    import lighthit as lh, ntsim, numba
-    from ntsim.LightTransport import bgvd_model_from_ntsim
+    import lighthit as lh, numba
     from lighthit.axial_source import AxisFrame
     from lighthit.constants import C_VACUUM_M_PER_NS
     from lighthit.axial_fast import harmonic_layout
@@ -70,7 +69,7 @@ def main():
     with np.load(ancestry_path) as data:
         ancestry = {k: data[k] for k in data.files if k != 'metadata'}
     packets = partition_muon(source, ancestry)
-    model = bgvd_model_from_ntsim(ntsim.bgvd.Telescope(n_clusters=(1, 2, 3, 4, 5)), ntsim.bgvd.Water())
+    model = paths.model()
     if metadata['model_fingerprint'] != model.fingerprint: parser.error('source/model mismatch')
     data = ShowerData.load(paths.GE2_PACK.path().parent)
     kernel = shower_kernel(model.kernel(), data)

@@ -17,7 +17,7 @@ the five clusters, with the scattering order of every hit. Writes to
 experiments/inputs/mc/:
 
 * ``point-seed<S>-steps.npz``: the steps as LightHit SpectralLightElements
-  (``source_from_event``, spectral cones), as regenerate_inputs.py saves them;
+  (:func:`steps`, spectral cones);
 * ``point-seed<S>-hits.npz``: uid, t_ns, phe, order and the run metadata.
 """
 from __future__ import annotations
@@ -62,10 +62,19 @@ def point_tracks(segments, seed, point, length_m=LENGTH_M):
     return tracks
 
 
-class _Event:
-    def __init__(self, tracks):
-        self.tracks = {"point": tracks}
-        self.id = 0
+def steps(tracks):
+    """The same steps for LightHit, with the speed of a muon of the same energy."""
+    import lighthit as lh
+    from particle import Particle
+    start, end = np.asarray(tracks.pos_m[0::2], float), np.asarray(tracks.pos_m[1::2], float)
+    length = np.linalg.norm(end - start, axis=1)
+    mass_GeV = float(Particle.from_pdgid(13).mass) * 1e-3
+    beta = np.sqrt(1.0 - (mass_GeV / np.asarray(tracks.Etot_GeV[0::2], float)) ** 2)
+    yield0 = 2 * np.pi * 7.2973525693e-3 * 1e9 * length             # 2 pi alpha L, wavelengths in nm
+    return lh.SpectralLightElements(
+        start, (end - start) / length[:, None], length, yield0, -yield0 / beta ** 2, beta,
+        np.asarray(tracks.t_ns[0::2], float), np.asarray(tracks.t_ns[1::2], float),
+        np.arange(1, 2 * len(length), 2), np.asarray(tracks.uid[0::2], np.int64), cone_model="spectral")
 
 
 def main():
@@ -76,15 +85,10 @@ def main():
     parser.add_argument("--point", type=float, nargs=3, default=list(POINT))
     parser.add_argument("--scatterings", type=int, default=30)
     args = parser.parse_args()
-    import ntsim
     from numba import njit
-    from ntsim import bgvd
-    from ntsim.CherenkovGenerators import CherenkovParameters, CherenkovTracksGenerator
-    from ntsim.LightTransport import bgvd_model_from_ntsim
-    from ntsim.LightTransport.LightHitTransport import source_from_event
     from ntsim.random import set_seed
     from regenerate_inputs import CLUSTERS
-    from photon_mc import _order_tracer
+    from photon_mc import trace
     from harness.inputs import inputs_dir
 
     @njit
@@ -96,49 +100,28 @@ def main():
     np.random.seed(args.seed)
     seed_numba(args.seed)
     set_seed(args.seed)
-    telescope = bgvd.Telescope(n_clusters=CLUSTERS)
-    water = bgvd.Water()
-    generator = CherenkovTracksGenerator(config=CherenkovParameters(
-        volume=telescope.world.with_margin(100), phase_wavelength_nm=water.wavelength_nm,
-        phase_refraction_index=water.phase_refraction_index, photon_suppression=1,
-        chunk_size=200_000))
-    propagator = ntsim.modules.MCPhotonPropagator(
-        medium_prop=water, medium_scat=ntsim.scattering.HenyeyGreenstein(),
-        n_scatterings=args.scatterings)
-    orders = []
-    tracer = _order_tracer(orders)(telescope=telescope)
     tracks = point_tracks(args.segments, args.seed, args.point)
     usage0 = resource.getrusage(resource.RUSAGE_SELF)
     began = time.perf_counter()
-    uid, t_ns, phe, photons = [], [], [], 0
-    for chunk in generator.generate_photons(tracks):
-        photons += len(chunk)
-        hits = tracer.propagate(propagator.propagate(chunk))
-        if hits is not None:
-            uid.append(np.asarray(hits.uid, np.int64))
-            t_ns.append(np.asarray(hits.t_ns, float))
-            phe.append(np.asarray(hits.phe, float))
+    hits, orders, photons = trace(tracks, clusters=CLUSTERS, suppression=1, scatterings=args.scatterings,
+                                  chunk_size=200_000)
     wall = time.perf_counter() - began
     usage1 = resource.getrusage(resource.RUSAGE_SELF)
     out = inputs_dir() / "mc"
     out.mkdir(parents=True, exist_ok=True)
     stem = f"point-seed{args.seed}"
-    model = bgvd_model_from_ntsim(telescope, water)
-    phase_max = float(np.max(model.medium.phase_index))
-    elements = source_from_event(_Event(tracks), cone_model="spectral",
-                                 max_phase_index=phase_max).elements
+    elements = steps(tracks)
     fields = ("start_m", "direction", "length_m", "coefficient0", "coefficient2", "beta",
               "start_ns", "end_ns", "row_index", "uid")
     meta = dict(source="isotropic point", seed=args.seed, segments=args.segments,
                 point_m=list(args.point), step_m=LENGTH_M, energy_GeV=100.0, pdg=13,
                 n_scatterings=args.scatterings, photon_suppression=1, photons=int(photons),
                 wall_s=wall, cpu_s=(usage1.ru_utime - usage0.ru_utime)
-                + (usage1.ru_stime - usage0.ru_stime), max_phase_index=phase_max)
+                + (usage1.ru_stime - usage0.ru_stime))
     np.savez_compressed(out / f"{stem}-steps.npz",
                         **{k: np.asarray(getattr(elements, k)) for k in fields},
                         metadata=json.dumps(meta))
-    np.savez_compressed(out / f"{stem}-hits.npz", uid=np.concatenate(uid),
-                        t_ns=np.concatenate(t_ns), phe=np.concatenate(phe),
+    np.savez_compressed(out / f"{stem}-hits.npz", uid=hits.uid, t_ns=hits.t_ns, phe=hits.phe,
                         order=np.concatenate(orders), metadata=json.dumps(meta))
     print(json.dumps(meta))
 

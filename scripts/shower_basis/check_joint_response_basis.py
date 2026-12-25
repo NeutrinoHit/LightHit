@@ -16,8 +16,7 @@ def main():
     p.add_argument('--output',type=Path,required=True)
     args=p.parse_args()
     if args.output.exists():p.error('choose fresh output')
-    import lighthit as lh,ntsim,numba
-    from ntsim.LightTransport import bgvd_model_from_ntsim
+    import lighthit as lh,numba
     from lighthit.muon.primary_polyline import fit_primary_polyline
     from lighthit.muon.optics_contract import primary_spectral_quadrature
     from lighthit.muon.universal_primary import subset_kernel
@@ -26,7 +25,7 @@ def main():
     from lighthit.muon.muon_integral import order1_integrals
     from lighthit.prompt import PromptConfig
     if numba.get_num_threads()!=1:p.error('one thread required')
-    model=bgvd_model_from_ntsim(ntsim.bgvd.Telescope(n_clusters=(1,2,3,4,5)),ntsim.bgvd.Water())
+    model=paths.model()
     kernel=model.kernel(lh.KernelConfig(omega_per_ns=np.array([0.]),threshold_pe=.01,cache_policy='require'))
     basis=ResponseCubature.load(args.basis);basis.validate_optics(kernel)
     prompt=PromptConfig(element_method='segment',screen=False)

@@ -20,16 +20,14 @@ lighthit-selftest
 
 ## First light
 
-The light of a 100 GeV electron that reaches 288 OMs without scattering. The
-water and the OMs are synthetic and come with the package.
+The light of a 100 GeV electron that reaches one cluster of Baikal-GVD, 288 OMs,
+without scattering. The water and the OMs come with the package.
 
 ```python
 import lighthit as lh
-from lighthit.examples import synthetic
 from lighthit_g4 import Config, Primary, Simulation
 
-model = synthetic.baikal_like_model(strings=8, modules=36, string_radius_m=60.0)
-detector = lh.Detector(model)
+detector = lh.Detector()
 
 sim = Simulation(Config(water_radius_m=300.0, water_height_m=800.0))
 electron = Primary(11, 100.0, (30.0, 0.0, 0.0), (0.30, -0.20, 0.93))
@@ -46,7 +44,7 @@ Scattered light needs tables, built once for a water and an OM
 them one call serves every source:
 
 ```python
-detector = lh.Detector.open("my-detector")
+detector = lh.Detector.open("baikal-2021")
 response = detector.response(event)
 ```
 

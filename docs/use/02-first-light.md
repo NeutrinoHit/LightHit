@@ -8,19 +8,21 @@ after the installation.
 
 ```python
 import lighthit as lh
-from lighthit.examples import synthetic
 
-model = synthetic.baikal_like_model(strings=8, modules=36, string_radius_m=60.0)
-model.save("my-model.npz")
+model = lh.baikal_model()
+model.save("baikal-2021.npz")
 detector = lh.Detector(model)
 print(detector.n_oms, model.medium.wavelength_nm, model.medium.absorption_per_m)
 ```
 
-The model is the water together with the OMs. Here both are synthetic: eight
-strings stand on a circle of 60 m, each with 36 OMs at steps of 15 m, and the
-water absorbs and scatters light of 400 to 500 nm. The centre of the array is
-the origin, $z$ points up and all lengths are in metres. The file
-`my-model.npz` is the input of {doc}`the next chapter <03-tables>`.
+The model is the water together with the OMs. `lh.baikal_model()` gives one
+cluster of Baikal-GVD: a string in the centre and seven around it on a circle of
+60 m, each with 36 OMs at steps of 15 m. The water and the OMs are those of
+the season of 2021, for light of 350 to 600 nm; the model is called
+`baikal-2021`, and a later measurement of the water will have another name. The
+centre of the array is the origin, $z$ points up and all lengths are in metres.
+The model is the default: `lh.Detector()` gives the same detector. The file
+`baikal-2021.npz` is the input of {doc}`the next chapter <03-tables>`.
 {doc}`09-your-detector` shows how to describe your own instrument.
 
 ## The electron
@@ -49,8 +51,8 @@ print(light.charge_pe[brightest], "pe in OM", brightest)
 ```
 
 `charge_pe` holds the expected number of photoelectrons (pe) of every OM: the
-mean over many repetitions of the light of these same steps. Here it is 10.9 pe in the whole array and
-6.05 pe in the brightest OM.
+mean over many repetitions of the light of these same steps. Here it is
+{{ "%.1f" % ch02.direct_pe }} pe in the whole array and {{ "%.2f" % ch02.brightest_pe }} pe in the brightest OM.
 
 When does the light arrive? `bins_pe` splits the charge into time bins of 5 ns.
 Every OM has its own zero of time, `time_origin_ns`; with it added, all bins
@@ -81,7 +83,7 @@ above the electron, which flies upwards: Cherenkov light goes forward.
 
 ## What is missing
 
-Water also scatters light. For this electron the OMs receive 32.2 pe in
-all, so 66 % of the light arrives after scattering. That part
+Water also scatters light. For this electron the OMs receive
+{{ "%.1f" % ch03.total_pe }} pe in all, so {{ "%.0f" % ch03.scattered_percent }} % of the light arrives after scattering. That part
 needs tables, which {doc}`the next chapter <03-tables>` prepares once for all
 events.

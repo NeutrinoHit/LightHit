@@ -8,9 +8,9 @@ lighthit-g4.
 
 Method
 ------
-1. One line through two neighbouring clusters. Cluster A is the first of the
-   model, B its nearest neighbour. In each cluster the line passes half-way
-   between the central string and the first string; in A at one quarter of the
+1. One line through two neighbouring clusters. Cluster A is the first of
+   :func:`lighthit.baikal_model`, B its nearest neighbour. In each cluster the line passes half-way
+   between the central string and one of the ring; in A at one quarter of the
    height of the array, in B at three quarters. All events travel along it.
 2. The vertex of the electron and of the neutrinos is the point of the line in
    A. The single muon starts where the line crosses the lowest OM level.
@@ -24,8 +24,7 @@ Method
 
 Example (repository root, lighthit-g4 installed)::
 
-    PYTHONPATH=src python scripts/viewer_gallery/events.py \
-        --model synthetic-gvd-model.npz --output events
+    PYTHONPATH=src python scripts/viewer_gallery/events.py --output events
 """
 from pathlib import Path
 import argparse
@@ -35,6 +34,8 @@ import numpy as np
 
 import lighthit as lh
 
+#: Clusters of the array.
+CLUSTERS = 8
 #: Energy of the primary of every event, GeV.
 ENERGY_GEV = 1000.0
 #: Interactions from which the one with the mean inelasticity is taken.
@@ -51,7 +52,7 @@ def event_line(detector: lh.DetectorArray) -> tuple[np.ndarray, np.ndarray]:
     z_low, z_high = positions[:, 2].min(), positions[:, 2].max()
 
     def axis(c):
-        """Horizontal point half-way between the central string (the last) and the first one."""
+        """Horizontal point half-way between the central string (the first) and the last one."""
         strings = np.unique(string[cluster == c])
         ends = [positions[(cluster == c) & (string == s), :2].mean(axis=0) for s in (strings[0], strings[-1])]
         return np.mean(ends, axis=0)
@@ -104,13 +105,12 @@ def neutrino_interaction(code: int, seed: int) -> dict:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--model", type=Path, required=True, help="archive of synthetic_gvd_model.py")
     parser.add_argument("--output", type=Path, required=True, help="directory of the events")
     parser.add_argument("--seed", type=int, default=1)
     args = parser.parse_args()
     from lighthit_g4 import Config, Primary, Simulation
 
-    detector = lh.load_model(args.model).detector
+    detector = lh.baikal_model(clusters=CLUSTERS).detector
     vertex, direction = event_line(detector)
     low, high = detector.positions_m.min(axis=0), detector.positions_m.max(axis=0)
     centre = 0.5 * (low + high)

@@ -439,9 +439,9 @@ in separate processes use the cores better (`MuonTransport(threads=...)`).
 
 ## 7. Comparison with the photon Monte Carlo
 
-**Monte Carlo** (`experiments/photon_mc.py`): one process regenerates the
-Geant4 event of `experiments/regenerate_inputs.py` (same generator and Geant4
-seed) and runs NTSim's chain `CherenkovGenerator` (phase index of the BGVD
+**Monte Carlo** (`experiments/photon_mc.py`): one process runs the
+Geant4 event of `experiments/regenerate_inputs.py` (same primaries and Geant4
+seed) and NTSim's chain `CherenkovTracksGenerator` (phase index of the BGVD
 water, emission volume the telescope world with a 100 m margin) ->
 `MCPhotonPropagator` (Henyey-Greenstein, `n_scatterings=30`) ->
 `SmartRayTracer` on clusters 1-5. The photon stages are seeded with

@@ -9,39 +9,12 @@ from __future__ import annotations
 
 import paths  # inputs and outputs: scripts/shower_basis/paths.py
 import argparse
-from dataclasses import fields
 import hashlib
 from importlib.metadata import version, PackageNotFoundError
 import json
-import os
 from pathlib import Path
-import sys
-from time import perf_counter, process_time
 
 import numpy as np
-
-
-def installed_g4_data(directory):
-    mapping = {
-        'G4ABLADATA': 'G4ABLA', 'G4LEDATA': 'G4EMLOW',
-        'G4ENSDFSTATEDATA': 'G4ENSDFSTATE', 'G4INCLDATA': 'G4INCL',
-        'G4NEUTRONHPDATA': 'G4NDL', 'G4PARTICLEXSDATA': 'G4PARTICLEXS',
-        'G4PIIDATA': 'G4PII', 'G4SAIDXSDATA': 'G4SAIDDATA',
-        'G4LEVELGAMMADATA': 'PhotonEvaporation',
-        'G4RADIOACTIVEDATA': 'RadioactiveDecay',
-        'G4REALSURFACEDATA': 'RealSurface', 'G4CHANNELINGDATA': 'G4CHANNELING',
-    }
-    resolved = {}
-    for name, prefix in mapping.items():
-        explicit = os.environ.get(name)
-        candidates = ([Path(explicit)] if explicit else
-                      sorted(p for p in directory.glob(prefix+'*') if p.is_dir()))
-        if not candidates or not candidates[-1].is_dir() or not any(candidates[-1].iterdir()):
-            raise FileNotFoundError(f'{name}: installed data directory missing in {directory}')
-        path = candidates[-1].resolve()
-        os.environ[name] = str(path)
-        resolved[name] = str(path)
-    return resolved
 
 
 def main():
@@ -50,7 +23,6 @@ def main():
     parser.add_argument('--seed', type=int, default=43)
     parser.add_argument('--position', type=float, nargs=3, default=(-120., -900., 330.))
     parser.add_argument('--direction', type=float, nargs=3, default=(.02, 1., .01))
-    parser.add_argument('--g4-data', type=Path, default=Path.home()/'.geant4_pybind')
     parser.add_argument('--output', type=Path,
                         default=paths.work('primary-universal-20261009/holdout'))
     args = parser.parse_args()
@@ -63,34 +35,17 @@ def main():
     target = args.output/f'muon{args.energy:g}-seed{args.seed}-primary.npz'
     if target.exists():
         parser.error(f'preserve existing source: {target}')
-    g4data = installed_g4_data(args.g4_data)
-    # A missing dataset must never trigger an interactive download prompt.
-    sys.stdin = open(os.devnull, 'r')
-    import ntsim
+    import geant4_event
     import lighthit as lh
-    from ntsim.LightTransport import bgvd_model_from_ntsim, source_from_event
-    from ntsim.event_chain import Chain, EmptyEventSource
-    model = bgvd_model_from_ntsim(ntsim.bgvd.Telescope(n_clusters=(1, 2, 3, 4, 5)),
-                                 ntsim.bgvd.Water())
-    chain = Chain(
-        ntsim.primary.ToyGen(energy=args.energy, pdg=13, position=tuple(args.position),
-                            direction=tuple(direction), time=0.) << 'primary_gen',
-        ntsim.modules.ParticlePropagator(random_seed=args.seed, enable_cherenkov=False,
-                                        cascade_bounds_e=(0., 0.)) << 'g4prop')
-    wall, cpu = perf_counter(), process_time()
-    event = next(chain(EmptyEventSource()))
-    generation_wall, generation_cpu = perf_counter()-wall, process_time()-cpu
-    wall, cpu = perf_counter(), process_time()
-    all_source = source_from_event(event, cone_model='spectral',
-                         max_phase_index=float(np.max(model.medium.phase_index))).elements
+    model = paths.model()
+    event = geant4_event.run([(13, args.energy, tuple(direction))], vertex_m=args.position, seed=args.seed)
+    all_source = event.elements
     source = all_source.subset(all_source.uid == 0)
-    conversion_wall, conversion_cpu = perf_counter()-wall, process_time()-cpu
     if np.any(np.diff(source.start_ns) < 0):
         raise ValueError('primary chronology is not ordered')
-    arrays = {f.name: np.asarray(getattr(source, f.name)) for f in fields(source)
-              if isinstance(getattr(source, f.name), np.ndarray)}
+    arrays = {name: getattr(source, name) for name in geant4_event.step_fields(source)}
     packages = {}
-    for name in ('lighthit', 'ntsim', 'g4camp', 'geant4_pybind'):
+    for name in ('lighthit', 'lighthit-g4'):
         try:
             packages[name] = version(name)
         except PackageNotFoundError:
@@ -107,10 +62,9 @@ def main():
         original_last_point_m=(source.start_m[-1]+source.length_m[-1]*source.direction[-1]).tolist(),
         start_ns=float(source.start_ns[0]), end_ns=float(source.end_ns[-1]),
         beta_min=float(source.beta.min()), beta_max=float(source.beta.max()),
-        generated_seconds=generation_wall, generated_cpu_seconds=generation_cpu,
-        source_conversion_seconds=conversion_wall, source_conversion_cpu_seconds=conversion_cpu,
+        generated_seconds=event.seconds,
         provenance=source.provenance, cone_model='spectral', packages=packages,
-        g4_data_environment=g4data, original_secondary_arrays_saved=False,
+        original_secondary_arrays_saved=False,
     )
     args.output.mkdir(parents=True, exist_ok=True)
     d = model.detector

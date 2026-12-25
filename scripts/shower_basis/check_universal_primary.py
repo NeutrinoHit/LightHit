@@ -34,8 +34,7 @@ def main():
         help='Spatial Gauss rule or batched Filon spectra for the actual-beta/time RTE fallback')
     args=p.parse_args()
     if (args.output/'response.npz').exists() and not args.controls_only:p.error('choose a fresh output path')
-    import lighthit as lh,ntsim,numba
-    from ntsim.LightTransport import bgvd_model_from_ntsim
+    import lighthit as lh,numba
     from lighthit.muon.track_first_atlas import TrackFirstAtlasStore
     from lighthit.muon.track_ge2_atlas import DiskTrackGe2Atlas
     from lighthit.muon.universal_primary import transport_universal_primary,subset_kernel,DirectGe2
@@ -45,7 +44,7 @@ def main():
         source=lh.SpectralLightElements(**{k:z[k] for k in z.files if k!='metadata'},cone_model='spectral')
         source_meta=json.loads(str(z['metadata']))
     source=source.subset(source.uid==0)
-    model=bgvd_model_from_ntsim(ntsim.bgvd.Telescope(n_clusters=(1,2,3,4,5)),ntsim.bgvd.Water())
+    model=paths.model()
     if source_meta['model_fingerprint']!=model.fingerprint:raise ValueError('source/model differs')
     global_ids=np.arange(len(model.detector.positions_m))
     if args.receiver_indices:

@@ -27,8 +27,6 @@ def main():
     p.add_argument("--pack", default=str(paths.GE2_PACK.path()))
     args = p.parse_args()
     import lighthit as lh
-    import ntsim
-    from ntsim.LightTransport import bgvd_model_from_ntsim
     ref_meta = json.loads(args.reference.with_suffix(".json").read_text())
     prompt_meta = json.loads((args.prompt_directory / "prompt-metadata.json").read_text())
     prompt_config = json.loads((args.prompt_directory / "configuration.json").read_text())
@@ -46,8 +44,7 @@ def main():
     for key in ("positions", "edges", "origin"):
         np.testing.assert_array_equal(ref[key], prompt[key])
     np.testing.assert_array_equal(ref["charge"][:, 2], prompt["selection_extra_charge_ge2"])
-    model = bgvd_model_from_ntsim(ntsim.bgvd.Telescope(n_clusters=tuple(ref_meta["clusters"])),
-                                 ntsim.bgvd.Water())
+    model = paths.model(tuple(ref_meta["clusters"]))
     np.testing.assert_array_equal(model.detector.positions_m, ref["positions"])
     charge, bins = ref["charge"].copy(), ref["bins"].copy()
     spectrum = ref["spectrum_ge2"].copy()

@@ -28,8 +28,6 @@ def main():
     args = p.parse_args()
     import lighthit as lh
     import numba
-    import ntsim
-    from ntsim.LightTransport import bgvd_model_from_ntsim
     from lighthit.axial_source import AxisFrame
     from lighthit.axial_slices import compile_axial_slices
     from lighthit.basis_response import response_per_band, response_two_fields
@@ -48,7 +46,7 @@ def main():
         reference_charge = z["charge_components_pe"].copy()
         reference_active = z["active"].copy()
         reference_meta = json.loads(str(z["metadata"]))
-    model = bgvd_model_from_ntsim(ntsim.bgvd.Telescope(n_clusters=(1,2,3,4,5)), ntsim.bgvd.Water())
+    model = paths.model()
     if model.fingerprint != source_meta["model_fingerprint"]:
         p.error("model differs from saved source provenance")
     kernel = model.kernel(lh.KernelConfig(omega_per_ns=np.linspace(0.,1.2,65),

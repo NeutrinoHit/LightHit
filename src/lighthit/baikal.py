@@ -21,6 +21,7 @@ symbol                      code                        unit   meaning
 :math:`E, T`                ``efficiency``,             1      photocathode, glass with gel
                             ``transmission``
 :math:`R`                   ``RING_RADIUS_M``           m      ring of strings of a cluster
+:math:`D`                   ``CLUSTER_SPACING_M``       m      distance between neighbouring clusters
 ==========================  ==========================  =====  =================================
 
 Method
@@ -32,7 +33,7 @@ Method
    effective area :math:`\pi a^2`.
 4. Array (:func:`positions_m`): string 1 in the centre of the cluster, seven
    strings on a ring of radius :math:`R`, 36 OMs on a string; the clusters
-   stand in a row.
+   stand on a triangular lattice with the step :math:`D`.
 
 Approximations: the array is regular. In the telescope the strings of a ring
 stand 54 to 64 m from the central one and the neighbouring clusters 200 to
@@ -85,12 +86,31 @@ def record(name: str = DEFAULT_MODEL) -> dict:
     return json.loads(folder.joinpath(f"{name}.json").read_text(encoding="utf-8"))
 
 
+def cluster_centres_m(clusters: int = 1) -> np.ndarray:
+    r"""Centres of the clusters, m, shape ``(clusters, 2)``: a triangular lattice from its centre outwards.
+
+    The points :math:`D\,(i + j/2,\ j\sqrt3/2)` with integer :math:`i, j`, ordered by the
+    distance from the origin and, at one distance, by the azimuth from 0 to :math:`2\pi`.
+
+    Example
+    -------
+    >>> cluster_centres_m(3).round(1).tolist()
+    [[0.0, 0.0], [250.0, 0.0], [125.0, 216.5]]
+    """
+    reach = int(np.ceil(np.sqrt(clusters)))         # (2 reach + 1)^2 points hold the nearest ones
+    i, j = (axis.ravel() for axis in np.mgrid[-reach:reach + 1, -reach:reach + 1])
+    step = np.column_stack((i + j / 2, j * np.sqrt(3) / 2))
+    distance2 = i * i + i * j + j * j               # squared distance in units of D^2, an integer
+    azimuth = np.arctan2(step[:, 1], step[:, 0]) % (2 * np.pi)
+    return CLUSTER_SPACING_M * step[np.lexsort((azimuth, distance2))[:clusters]]
+
+
 def positions_m(clusters: int = 1) -> np.ndarray:
     r"""Positions of the OMs of a regular array, m, shape ``(288 clusters, 3)``.
 
     OM :math:`m` of string :math:`s` of cluster :math:`c` stands at
-    :math:`(c\,D + \rho_s\cos\varphi_s,\ \rho_s\sin\varphi_s,\ (m - 17.5)\,h)`:
-    :math:`\rho_0 = 0`, then :math:`\rho_s = R` and
+    :math:`\mathbf R_c + (\rho_s\cos\varphi_s,\ \rho_s\sin\varphi_s,\ (m - 17.5)\,h)`:
+    :math:`\mathbf R_c` from :func:`cluster_centres_m`, :math:`\rho_0 = 0`, then :math:`\rho_s = R` and
     :math:`\varphi_s = 2\pi(s-1)/7`. The origin is the centre of the first cluster.
 
     Example
@@ -104,8 +124,7 @@ def positions_m(clusters: int = 1) -> np.ndarray:
     strings_m = np.vstack(([0.0, 0.0], RING_RADIUS_M * np.column_stack((np.cos(azimuth), np.sin(azimuth)))))
     heights_m = (np.arange(MODULES) - (MODULES - 1) / 2) * MODULE_SPACING_M
     cluster, string, module = _numbers(clusters)
-    x_m = cluster * CLUSTER_SPACING_M + strings_m[string, 0]
-    return np.column_stack((x_m, strings_m[string, 1], heights_m[module]))
+    return np.column_stack((cluster_centres_m(clusters)[cluster] + strings_m[string], heights_m[module]))
 
 
 def _numbers(clusters: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:

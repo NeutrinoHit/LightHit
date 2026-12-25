@@ -21,7 +21,7 @@ The flash emits $10^8$ photons of 450 nm at 20 m from the centre of the
 array. `flash_charge` returns the expected photoelectrons of every OM with all
 scatterings. It solves the transport of this one wavelength in memory, which
 took 0.8 s on a MacBook Pro M4 Pro for the 288 OMs. The array
-receives 502 pe, and the charge grows in proportion to the number of photons.
+receives {{ "%.0f" % ch04.flash_pe }} pe, and the charge grows in proportion to the number of photons.
 
 ## The time profile
 

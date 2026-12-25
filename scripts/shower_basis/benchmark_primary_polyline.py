@@ -23,8 +23,7 @@ def main():
     parser.add_argument('--composite-orders', type=int, nargs='+', help='check candidate only at union of actual medium/QE/transmission knots')
     args = parser.parse_args()
     import lighthit as lh
-    import ntsim, numba
-    from ntsim.LightTransport import bgvd_model_from_ntsim
+    import  numba
     from lighthit.muon.muon_integral import order1_integrals
     from lighthit.muon.primary_polyline import PrimaryPolylineConfig, fit_primary_polyline
     if numba.get_num_threads() != 1:
@@ -41,7 +40,7 @@ def main():
     source = source.subset(source.uid==0)
     with np.load(reference_path) as z:
         saved_q, saved_b, origins, edges = z['charge'],z['bins'],z['origins'],z['edges']
-    model = bgvd_model_from_ntsim(ntsim.bgvd.Telescope(n_clusters=(1,2,3,4,5)),ntsim.bgvd.Water())
+    model = paths.model()
     if model.fingerprint != meta.get('model_fingerprint',smeta['model_fingerprint']):
         raise ValueError('saved control and detector/medium model differ')
     ids = np.asarray(meta['receiver_indices']); detector=model.detector

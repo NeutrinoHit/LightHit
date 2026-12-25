@@ -23,15 +23,14 @@ def main():
     p.add_argument('--output',type=Path,required=True)
     args=p.parse_args()
     if args.output.exists():p.error('output must be unused')
-    import numba,ntsim,lighthit as lh
-    from ntsim.LightTransport import bgvd_model_from_ntsim
+    import numba,lighthit as lh
     from lighthit.hybrid_basis import transport_hybrid_basis
     from lighthit.readout import inverse_bins
     from scipy.interpolate import CubicSpline
     from probe_positive_map_screen import read_source
     if numba.get_num_threads()!=1:p.error('requires one Numba thread')
     source,provenance,_=read_source(args.energy);source=source.subset(source.uid==0)
-    model=bgvd_model_from_ntsim(ntsim.bgvd.Telescope(n_clusters=(1,2,3,4,5)),ntsim.bgvd.Water())
+    model=paths.model()
     if provenance['model_fingerprint']!=model.fingerprint:raise ValueError('source/model mismatch')
     d=model.detector;ids=np.array([args.om_index]);model=replace(model,detector=replace(d,
         positions_m=d.positions_m[ids],orientations=d.orientations[ids],effective_area_m2=d.effective_area_m2[ids],

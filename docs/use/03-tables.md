@@ -22,14 +22,13 @@ installed:
 ```sh
 git clone --branch v0.4.0a5 https://github.com/neutrinohit/LightHit.git
 python LightHit/tools/tables/build_receiver_bundle.py \
-    --model my-model.npz --output my-detector --jobs 32 --far-step 6
+    --model baikal-2021.npz --output baikal-2021 --jobs 32
 ```
 
 `--jobs` is the number of processes; take the number of cores, or fewer if
-memory is short. `--far-step 6` puts the rows of the muon tables 6 m apart
-beyond 60 m from the track. Use it whenever the water is as clear as the
-synthetic one; without it the build then stops at its own check of the
-interpolation.
+memory is short. In water clearer than that of Baikal add `--far-step 6`: it puts
+the rows of the muon tables 6 m apart beyond 60 m from the track. Without it the
+build may then stop at its own check of the interpolation.
 
 The build runs 22 stages and names each one. If it stops, repeat the same
 command: it continues from the last finished stage. With `--plan` added it
@@ -38,8 +37,8 @@ prints the stages and computes nothing.
 ## Check the directory
 
 ```sh
-python LightHit/tools/tables/build_receiver_bundle.py --output my-detector --check
-export LIGHTHIT_DATA="$PWD/my-detector"
+python LightHit/tools/tables/build_receiver_bundle.py --output baikal-2021 --check
+export LIGHTHIT_DATA="$PWD/baikal-2021"
 ```
 
 The check compares every file with the checksum written at the end of the
@@ -47,7 +46,7 @@ build. The variable `LIGHTHIT_DATA` tells LightHit where the directory is; set
 it in every new shell. The directory holds the model and the tables:
 
 ```text
-my-detector/
+baikal-2021/
     model/bgvd-model.npz     the water and the OMs
     tables/                  the scattered light
     bundle.json              checksums
@@ -70,9 +69,9 @@ print(response.charge_pe.sum(), "pe,", response.active.sum(), "OMs")
 print(response.charge_components_pe.sum(axis=0))
 ```
 
-The array receives 32.2 pe, and 92 OMs get at least 0.01 pe.
+The array receives {{ "%.1f" % ch03.total_pe }} pe, and {{ ch03.active }} OMs get at least 0.01 pe.
 The last line splits the sum by the number of scatterings on the way:
-10.9, 10.7 and 10.5 pe for none, one, and two or more.
+{{ "%.1f, %.1f and %.1f" % (ch03.orders_pe[0], ch03.orders_pe[1], ch03.orders_pe[2]) }} pe for none, one, and two or more.
 
 ```python
 import matplotlib.pyplot as plt
@@ -142,9 +141,9 @@ click an OM to see its signal in time.
 ## A compact copy for a colleague
 
 ```sh
-lighthit-tables pack --bundle my-detector --output my-detector-exact --deflate
-lighthit-tables unpack --input my-detector-exact --output copy-of-my-detector
-lighthit-tables verify --bundle copy-of-my-detector
+lighthit-tables pack --bundle baikal-2021 --output baikal-2021-exact --deflate
+lighthit-tables unpack --input baikal-2021-exact --output copy-of-baikal-2021
+lighthit-tables verify --bundle copy-of-baikal-2021
 ```
 
 `pack` leaves out every table that can be computed from the others: 38 GB

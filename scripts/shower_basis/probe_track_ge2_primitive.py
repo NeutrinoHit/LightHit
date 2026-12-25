@@ -250,8 +250,7 @@ def main():
     p.add_argument('--output',type=Path,required=True)
     args=p.parse_args()
     if (args.output/'report.json').exists():p.error('output exists')
-    import numba,ntsim,lighthit as lh
-    from ntsim.LightTransport import bgvd_model_from_ntsim
+    import numba,lighthit as lh
     from lighthit.ge2_kernel_store import Ge2KernelStore
     from lighthit.muon.primary_polyline import fit_primary_polyline
     from lighthit.muon.track_ge2_primitive import SegmentPrimitive,cone_point_evaluator
@@ -259,7 +258,7 @@ def main():
     from probe_positive_map_screen import read_source
     if numba.get_num_threads()!=1:p.error('requires one Numba thread')
     source,provenance,_=read_source(args.energy);source=source.subset(source.uid==0)
-    model=bgvd_model_from_ntsim(ntsim.bgvd.Telescope(n_clusters=(1,2,3,4,5)),ntsim.bgvd.Water())
+    model=paths.model()
     if provenance['model_fingerprint'] != model.fingerprint:raise ValueError('source/model fingerprint mismatch')
     store=Ge2KernelStore.load(str(paths.GE2_PACK.path()))
     key,bundle=next((key,b) for key,b in store.bundles.items() if len(b['omega'])==65)

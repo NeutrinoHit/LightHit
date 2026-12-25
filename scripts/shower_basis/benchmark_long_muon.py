@@ -7,7 +7,7 @@ Times include the first-call JIT unless --repeat 2 is used; both calls are saved
 """
 import paths  # inputs and outputs: scripts/shower_basis/paths.py
 import argparse
-from dataclasses import fields, replace
+from dataclasses import replace
 import hashlib
 import json
 from pathlib import Path
@@ -50,31 +50,21 @@ def main():
     args = p.parse_args()
     if args.receiver_index_file:
         args.receiver_indices = json.loads(args.receiver_index_file.read_text())
-    import ntsim
     import lighthit as lh
-    from ntsim.LightTransport import bgvd_model_from_ntsim, source_from_event
-    model = bgvd_model_from_ntsim(ntsim.bgvd.Telescope(n_clusters=tuple(args.clusters)), ntsim.bgvd.Water())
+    model = paths.model(tuple(args.clusters))
     if args.action == "generate":
         if args.source.exists():
             p.error("source already exists; choose a new path to preserve the event")
-        from ntsim.event_chain import Chain, EmptyEventSource
+        import geant4_event
         direction = np.asarray(args.direction, float)
         direction /= np.linalg.norm(direction)
-        chain = Chain(
-            ntsim.primary.ToyGen(energy=args.energy, pdg=13, position=tuple(args.position),
-                                 direction=tuple(direction), time=0.) << "primary_gen",
-            ntsim.modules.ParticlePropagator(random_seed=args.seed, enable_cherenkov=False,
-                                             cascade_bounds_e=(0., 0.)) << "g4prop")
-        start = perf_counter()
-        event = next(chain(EmptyEventSource()))
-        source = source_from_event(event, cone_model="spectral",
-                                   max_phase_index=float(np.max(model.medium.phase_index))).elements
-        arrays = {f.name: getattr(source, f.name) for f in fields(source)
-                  if isinstance(getattr(source, f.name), np.ndarray)}
+        event = geant4_event.run([(13, args.energy, tuple(direction))], vertex_m=args.position, seed=args.seed)
+        source = event.elements
+        arrays = {name: getattr(source, name) for name in geant4_event.step_fields(source)}
         primary = source.uid == args.track_uid
         meta = dict(energy_GeV=args.energy, seed=args.seed, clusters=args.clusters,
                     position_m=args.position, direction=direction.tolist(),
-                    generated_seconds=perf_counter()-start, elements=len(source),
+                    generated_seconds=event.seconds, elements=len(source),
                     primary_elements=int(primary.sum()),
                     primary_chord_length_m=float(source.length_m[primary].sum()),
                     source_bounds_m=[source.start_m.min(0).tolist(), source.start_m.max(0).tolist()],

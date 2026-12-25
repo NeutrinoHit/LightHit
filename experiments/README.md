@@ -13,7 +13,8 @@ REPORT.md                 generated: summary per idea and every measured case
 map.py                    the idea map: ideas + plain_ru.toml -> map.html (open in a browser)
 plain_ru.toml             short Russian name and plain outcome of every idea, for the map
 map.html                  generated: tree by area and status, superseded chains, table, records
-regenerate_inputs.py      NTSim/Geant4 events -> inputs/ (not in git)
+regenerate_inputs.py      Geant4 events of lighthit-g4 -> inputs/ (not in git)
+geant4_event.py           one such event as steps and sources
 photon_mc.py              NTSim photon Monte Carlo of one event -> inputs/mc/ (not in git)
 photon_mc_point.py        NTSim photon Monte Carlo of an isotropic point source -> inputs/mc/ (not in git)
 usage/                    usage tracer, scenarios, usage-map.json (-> docs/usage-map.md)
@@ -54,14 +55,15 @@ benchmark.
   Geant4 100 GeV electron (events 0-9; event 5 placed at (5, -269.5, 330) m
   along (0.35, -0.20, 0.915) as in the stand-alone notebook), the 1 TeV muon
   with its ancestry, the 532 nm laser table.
-* Events regenerated with NTSim (`python experiments/regenerate_inputs.py`, NTSim
-  environment with Geant4; same seed 42 unless stated): 100 GeV electron, 1 TeV
+* Events of `python experiments/regenerate_inputs.py` (seed 42 unless stated; the
+  results below were measured on events made with NTSim, the program now uses
+  lighthit-g4 and gives other random histories of the same primaries): 100 GeV electron, 1 TeV
   electron, 100 GeV pi+, nu_e CC (e 70 + pi+ 25 + p 5 GeV), nu_mu CC (mu 800 +
   pi+ 150 + p 50 GeV), muons of 100, 300 and 3000 GeV from (-100, -950, 350) m
   along +y, a 6 GeV stopping muon aimed past OM 267 and the same muon passing it
   at 1.76 m, the seed-43 1 TeV holdout muon, and `muon-1TeV-check`. NTSim
-  reproduces the bundle 1 TeV muon bit for bit (`muon-1TeV-check`), so the
-  regenerated 300 and 3000 GeV muons are the events the old research scripts used.
+  reproduced the bundle 1 TeV muon bit for bit (`muon-1TeV-check`), so the
+  300 and 3000 GeV muons of the results are the events the old research scripts used.
 * The research scripts find inputs through `scripts/shower_basis/paths.py` and
   write below `results/work/` under the folder names they used before.
 
@@ -80,7 +82,7 @@ directional tables (`$LIGHTHIT_RTE_CACHE_321`) for the full-table checks, and
   route plus those with at least half the threshold, threshold 0, the default
   route's clock. `reference-muon/<input>`: the same with grouped per-band pencils
   for order 1 (all original steps, no screen).
-* Photon Monte Carlo (`photon_mc.py`): NTSim CherenkovGenerator with every
+* Photon Monte Carlo (`photon_mc.py`): NTSim CherenkovTracksGenerator with every
   photon, MCPhotonPropagator with 30 scatterings, SmartRayTracer; compared per
   OM with its statistical error (`photon-mc-comparison`); per scattering order
   and distance, also for an isotropic point source (`photon_mc_point.py`), in
@@ -110,7 +112,7 @@ directional tables (`$LIGHTHIT_RTE_CACHE_321`) for the full-table checks, and
 ```sh
 export LIGHTHIT_DATA=/path/to/lighthit-bgvd-data
 export PYTHONPATH=src
-python experiments/regenerate_inputs.py                 # NTSim environment, once
+python experiments/regenerate_inputs.py                 # needs lighthit-g4, once
 python scripts/shower_basis/paths.py prepare            # legacy layout + ancestry of 300/3000 GeV
 python experiments/run.py run 'default-*/*'             # baselines first (the references use them)
 python experiments/run.py run 'reference-*/*'

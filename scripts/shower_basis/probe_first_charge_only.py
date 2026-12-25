@@ -12,8 +12,7 @@ def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('--output',type=Path,required=True)
     a=p.parse_args()
     if a.output.exists():p.error('choose unused output directory')
-    import lighthit as lh,ntsim,numba
-    from ntsim.LightTransport import bgvd_model_from_ntsim
+    import lighthit as lh,numba
     from lighthit.muon.optics_contract import primary_spectral_quadrature
     from lighthit.muon.universal_primary import subset_kernel
     from lighthit.muon.first_charge_only import first_scattering_charge_only
@@ -25,7 +24,7 @@ def main():
     with np.load(path) as z:
         source=lh.SpectralLightElements(**{k:z[k] for k in z.files if k!='metadata'},cone_model='spectral')
     source=source.subset(source.uid==0)
-    model=bgvd_model_from_ntsim(ntsim.bgvd.Telescope(n_clusters=(1,2,3,4,5)),ntsim.bgvd.Water())
+    model=paths.model()
     kernel=model.kernel(lh.KernelConfig(omega_per_ns=np.array([0.]),cache_policy='require'))
     kernel.wavelength=primary_spectral_quadrature(kernel.medium,kernel.detector,order=2)
     tail=source.subset(source.beta<.999)

@@ -152,8 +152,7 @@ def main():
     args=p.parse_args()
     if not np.isfinite(args.tail_budget_pe) or args.tail_budget_pe<0:
         p.error('tail budget must be finite and nonnegative')
-    import ntsim,numba,lighthit as lh
-    from ntsim.LightTransport import bgvd_model_from_ntsim
+    import numba,lighthit as lh
     from lighthit.muon.primary_polyline import fit_primary_polyline
     from lighthit.muon.track_first_primitive import build_track_first_rows
     from probe_positive_map_screen import read_source
@@ -161,7 +160,7 @@ def main():
     if (args.output/'report.json').exists(): p.error('choose a new output folder')
     source,_,_=read_source(args.energy)
     primary=source.subset(source.uid==0)
-    model=bgvd_model_from_ntsim(ntsim.bgvd.Telescope(n_clusters=(1,2,3,4,5)),ntsim.bgvd.Water())
+    model=paths.model()
     fit=fit_primary_polyline(primary,phase_indices=model.medium.phase_index)
     elements=fit.elements
     om=args.om if args.om is not None else {300:197,1000:198,3000:198}[args.energy]

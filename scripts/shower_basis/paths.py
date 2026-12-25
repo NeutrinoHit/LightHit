@@ -30,6 +30,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(REPO / "experiments"))      # ntsim_events
 
 
 def _data() -> Path:
@@ -134,8 +135,23 @@ def muon_source(energy) -> Path:
 
 
 def _fingerprint():
+    return model().fingerprint
+
+
+def model(clusters=(1, 2, 3, 4, 5)):
+    """The model of the bundle with the OMs of the given clusters; the bundle holds clusters 1 to 5."""
+    from dataclasses import replace
     import lighthit as lh
-    return lh.load_model(MODEL.path()).fingerprint
+    import numpy as np
+    whole = lh.load_model(MODEL.path())
+    cluster = np.asarray(whole.detector.identifiers["uid"]) // 10000        # uid = 10000 cluster + ...
+    absent = sorted(set(clusters) - set(cluster.tolist()))
+    if absent:
+        raise ValueError(f"no clusters {absent} in {MODEL}")
+    keep = np.flatnonzero(np.isin(cluster, clusters))
+    if len(keep) == len(cluster):
+        return whole
+    return replace(whole, detector=whole.detector.subset(keep))
 
 
 def muon_ancestry(energy) -> Path:

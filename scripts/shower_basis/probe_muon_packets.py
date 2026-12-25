@@ -19,8 +19,6 @@ def main():
     p.add_argument("--output", type=Path, required=True)
     args = p.parse_args()
     import lighthit as lh
-    import ntsim
-    from ntsim.LightTransport import bgvd_model_from_ntsim
     from lighthit.muon.muon_packets import PacketConfig, partition_muon
     from lighthit.muon.secondary_first import evaluate_secondary_first
     from lighthit.muon.muon_integral import order1_integrals
@@ -34,7 +32,7 @@ def main():
     with np.load(reference) as z:
         ids = np.asarray(args.om_indices)
         origins = z["time_origin_ns"][ids]
-    model = bgvd_model_from_ntsim(ntsim.bgvd.Telescope(n_clusters=(1,2,3,4,5)), ntsim.bgvd.Water())
+    model = paths.model()
     d = model.detector
     model = replace(model, detector=replace(d, positions_m=d.positions_m[ids], orientations=d.orientations[ids],
                      effective_area_m2=d.effective_area_m2[ids], identifiers={k: np.asarray(v)[ids] for k,v in d.identifiers.items()}))

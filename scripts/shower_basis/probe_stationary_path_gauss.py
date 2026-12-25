@@ -14,8 +14,7 @@ def main():
     p.add_argument('--output',type=Path,required=True)
     args=p.parse_args()
     if args.output.exists():p.error('fresh output required')
-    import numba,lighthit as lh,ntsim
-    from ntsim.LightTransport import bgvd_model_from_ntsim
+    import numba,lighthit as lh
     from lighthit.muon.first_charge_only import first_scattering_charge_only
     from lighthit.muon.optics_contract import primary_spectral_quadrature
     from lighthit.muon.response_cubature import ResponseCubature
@@ -23,7 +22,7 @@ def main():
     if numba.get_num_threads()!=1:p.error('one core required')
     rows=json.loads((args.groups/'groups.json').read_text())
     cube=ResponseCubature.load(str(paths.work('joint-response-20261010/basis-rank16.npz')))
-    model=bgvd_model_from_ntsim(ntsim.bgvd.Telescope(n_clusters=(1,2,3,4,5)),ntsim.bgvd.Water())
+    model=paths.model()
     kernel=model.kernel(lh.KernelConfig(omega_per_ns=np.array([0.]),cache_policy='require'))
     indices=set()
     for nodes in [17,82]:

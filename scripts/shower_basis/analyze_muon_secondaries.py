@@ -20,78 +20,23 @@ from numpy.polynomial.legendre import legvander
 
 
 def capture_ancestry(path, output):
-    """Regenerate one saved one-primary event and prove source identity."""
-    from dataclasses import fields
-    import ntsim
-    from ntsim.LightTransport import bgvd_model_from_ntsim, source_from_event
-    from ntsim.event_chain import Chain, EmptyEventSource
+    """Run the event of a saved source again, prove that the steps are the same and save its particles."""
+    import geant4_event
     with np.load(path, allow_pickle=False) as z:
         meta = json.loads(str(z["metadata"]))
         expected = {k: z[k] for k in z.files if k != "metadata"}
-    model = bgvd_model_from_ntsim(ntsim.bgvd.Telescope(n_clusters=tuple(meta["clusters"])), ntsim.bgvd.Water())
-    if model.fingerprint != meta["model_fingerprint"]:
-        raise ValueError("current model differs from the recorded source-generation model")
-    chain = Chain(
-        ntsim.primary.ToyGen(energy=meta["energy_GeV"], pdg=13,
-                            position=tuple(meta["position_m"]), direction=tuple(meta["direction"]), time=0.) << "primary_gen",
-        ntsim.modules.ParticlePropagator(random_seed=meta["seed"], enable_cherenkov=False,
-                                         cascade_bounds_e=(0., 0.), save_process_name=True) << "g4prop")
-    event = next(chain(EmptyEventSource()))
-    source = source_from_event(event, cone_model="spectral", max_phase_index=float(model.medium.phase_index.max())).elements
-    difference = {k: float(np.max(np.abs(getattr(source, k)-v))) for k, v in expected.items()}
+    event = geant4_event.run([(13, meta["energy_GeV"], tuple(meta["direction"]))],
+                             vertex_m=meta["position_m"], seed=meta["seed"])
     for k, v in expected.items():
-        np.testing.assert_array_equal(getattr(source, k), v, err_msg=f"regenerated source differs: {k}")
-    assert len(event.tracks) == 1, "mapping below is deliberately only for one primary"
-    tracks = next(iter(event.tracks.values()))
-    uid = np.asarray(tracks.uid, np.int64)
-    if tracks.metadata.get("parent_uid_space") == "ntsim":
-        parent_uid = np.asarray(tracks.metadata["parent_uid"], np.int64)
-    else:
-        # Legacy NTSim used continuous_number=-1 for this one-primary event but
-        # left parent IDs raw. Never subtract twice after the metadata fix.
-        raw_parent = tracks.metadata.get("g4_parent_uid", tracks.metadata["parent_uid"])
-        parent_uid = np.asarray(raw_parent, np.int64)-1
-    unique, first = np.unique(uid, return_index=True)
-    parents = dict(zip(unique.tolist(), parent_uid[first].tolist()))
-    family = {0: 0}
-    def find_family(key):
-        path = []
-        while key not in family:
-            path.append(key)
-            parent = parents.get(key)
-            if parent is None:
-                family[key] = -2
-                break
-            if parent == 0:
-                family[key] = key
-                break
-            if parent < 0 or parent in path:
-                raise ValueError(f"bad ancestry {path}, parent={parent}")
-            key = parent
-        answer = family[key]
-        for child in path:
-            family[child] = answer
-        return answer
-    family_uid = np.array([find_family(int(k)) for k in unique], np.int64)
-    element_family = family_uid[np.searchsorted(unique, source.uid)]
-    if tracks.metadata.get("parent_uid_space") == "ntsim":
-        from ntsim.LightTransport.SourceFamilies import families_from_event
-        partition = families_from_event(event, source, primary_uid=0)
-        assert partition.complete, partition
-        np.testing.assert_array_equal(partition.element_family_uid, element_family)
-    process = np.asarray(tracks.metadata["process_name"]).astype(str)
+        np.testing.assert_array_equal(getattr(event.elements, k), v, err_msg=f"regenerated source differs: {k}")
+    table = geant4_event.particle_table(event)
     target = output / f"{path.stem}-ancestry.npz"
     output.mkdir(parents=True, exist_ok=True)
-    np.savez_compressed(target, uid=unique, parent_uid=parent_uid[first],
-                        family_uid=family_uid, pdgid=np.asarray(tracks.pdgid)[first],
-                        start_m=np.asarray(tracks.pos_m)[first], start_ns=np.asarray(tracks.t_ns)[first],
-                        energy_GeV=np.asarray(tracks.Etot_GeV)[first], creator=process[first],
-                        element_family=element_family, element_pdgid=np.asarray(tracks.pdgid)[source.row_index],
-                        metadata=json.dumps(dict(source_sha256=hashlib.sha256(path.read_bytes()).hexdigest(),
-                                                 source_difference=difference, unknown_families=int(np.sum(family_uid < 0)))))
-    print(json.dumps(dict(output=str(target), source_difference=difference,
-                         particles=len(unique), family_count=len(np.unique(element_family)),
-                         unknown_families=int(np.sum(family_uid < 0)))), flush=True)
+    unknown = int(np.sum(table["family_uid"] < 0))
+    np.savez_compressed(target, **table, metadata=json.dumps(dict(
+        source_sha256=hashlib.sha256(path.read_bytes()).hexdigest(), unknown_families=unknown)))
+    print(json.dumps(dict(output=str(target), particles=len(table["uid"]),
+                          family_count=len(np.unique(table["element_family"])), unknown_families=unknown)), flush=True)
 
 
 def ancestry_summary(source, path, wavelength, phase, quadrature):
@@ -315,35 +260,27 @@ def main():
                         help="Regenerate one source, prove identity, save particle ancestry, then exit; one G4 manager per process.")
     parser.add_argument("--skip-showers", action="store_true")
     parser.add_argument("--capture-electron-energy", type=float,
-                        help="Generate a same-physics-list electron reference in this separate process and summarize.")
+                        help="Generate a reference electron with lighthit-g4 in this process and summarize it.")
     args = parser.parse_args()
     if args.capture_source:
         capture_ancestry(args.capture_source, args.output)
         return
     import lighthit as lh
-    import ntsim
-    from ntsim.LightTransport import bgvd_model_from_ntsim
-    model = bgvd_model_from_ntsim(ntsim.bgvd.Telescope(n_clusters=(1,2,3,4,5)), ntsim.bgvd.Water())
+    model = paths.model()
     quadrature = lh.WavelengthQuadrature.gauss_legendre(*model.medium.wavelength_range_nm, nodes=9)
     wavelength = quadrature.wavelength_nm
     phase = model.medium.sample(wavelength)["phase_index"]
     args.output.mkdir(parents=True, exist_ok=True)
     if args.capture_electron_energy:
-        from dataclasses import fields
-        from ntsim.LightTransport import source_from_event
-        from ntsim.event_chain import Chain, EmptyEventSource
-        chain = Chain(ntsim.primary.ToyGen(energy=args.capture_electron_energy, pdg=11,
-                                           position=(-100., -100., 350.), direction=(0.,1.,0.), time=0.) << "primary_gen",
-                      ntsim.modules.ParticlePropagator(random_seed=42, enable_cherenkov=False,
-                                                       cascade_bounds_e=(0.,0.)) << "g4prop")
-        event = next(chain(EmptyEventSource()))
-        source = source_from_event(event, cone_model="spectral", max_phase_index=float(model.medium.phase_index.max())).elements
+        import geant4_event
+        source = geant4_event.run([(11, args.capture_electron_energy, (0., 1., 0.))],
+                                  vertex_m=(-100., -100., 350.), seed=42).elements
         stem = f"electron-current-{args.capture_electron_energy:g}GeV"
-        np.savez_compressed(args.output/f"{stem}.npz", **{f.name:getattr(source,f.name) for f in fields(source)
-                                                       if isinstance(getattr(source,f.name),np.ndarray)})
+        np.savez_compressed(args.output/f"{stem}.npz", **{name: getattr(source, name)
+                                                       for name in geant4_event.step_fields(source)})
         result = source_summary(source, {}, wavelength, phase, quadrature.weight_nm, is_muon=False)
-        result["generation"] = dict(energy_GeV=args.capture_electron_energy, seed=42, mode_custom_physlist="fast",
-                                     cascade_bounds_e=[0.,0.], position_m=[-100.,-100.,350.],direction=[0.,1.,0.])
+        result["generation"] = dict(energy_GeV=args.capture_electron_energy, seed=42, physics_list="FTFP_BERT",
+                                     position_m=[-100.,-100.,350.],direction=[0.,1.,0.])
         (args.output/f"{stem}.json").write_text(json.dumps(result,indent=2))
         print(stem, "elements",len(source),"moments",result["photon_legendre_moments_spectral_average"],flush=True)
         return

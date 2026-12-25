@@ -1,17 +1,15 @@
 #!/usr/bin/env python
-"""Regenerate the NTSim/Geant4 events of the experiments into experiments/inputs/.
+"""Regenerate the Geant4 events of the experiments into experiments/inputs/.
 
 Each event runs in its own process (Geant4 is started once per process):
 
     python experiments/regenerate_inputs.py            # all events
     python experiments/regenerate_inputs.py nue-cc     # one event
 
-Writes, per event, ``<name>-steps.npz`` (the fields of SpectralLightElements
-with spectral cones, as ``source_from_event`` builds them for the 1440 OMs of
-clusters 1-5, plus a JSON ``metadata`` string) and ``<name>-parts.npz`` (the
-split of NTSim's ``event_components``: element indices per source and, for
-muon sources, the ``muon_ancestry`` table). Needs the NTSim environment with
-Geant4 and the bgvd_model package.
+Needs lighthit-g4. Writes ``<name>-steps.npz`` and ``<name>-parts.npz``
+(``geant4_event.py``). The stored results were measured on the events of
+NTSim with the same primaries and seeds; an event regenerated here is another
+random history of the same particles.
 """
 from __future__ import annotations
 
@@ -19,7 +17,6 @@ import argparse
 import json
 import subprocess
 import sys
-import time
 from pathlib import Path
 
 import numpy as np
@@ -88,82 +85,20 @@ SEED = 42
 CLUSTERS = (1, 2, 3, 4, 5)
 
 
-def chain_modules(name: str):
-    """(generator, Geant4 propagator) of an event in EVENTS."""
-    import ntsim
+def generate(name: str, out: Path, *, stem: str | None = None):
+    """Run one event, save it and return its :class:`geant4_event.StepEvent`."""
+    import geant4_event
     vertex, particles, *rest = EVENTS[name]
     seed = rest[0] if rest else SEED
-    if len(particles) == 1:
-        pdg, energy, direction = particles[0]
-        generator = ntsim.primary.ToyGen(energy=energy, pdg=pdg, position=tuple(vertex),
-                                         direction=tuple(_unit(direction)), time=0.0)
-    else:
-        generator = ntsim.primary.ParticleList(
-            pdg=tuple(p[0] for p in particles), energy=tuple(p[1] for p in particles),
-            direction=tuple(tuple(_unit(p[2])) for p in particles),
-            position=(tuple(vertex),), time=(0.0,))
-    propagator = ntsim.modules.ParticlePropagator(
-        random_seed=seed, enable_cherenkov=False, cascade_bounds_e=(0.0, 0.0),
-        save_process_name=True)
-    return generator << "primary_gen", propagator << "g4prop"
-
-
-def generate(name: str, out: Path, *, extra=(), stem: str | None = None, telescope=None):
-    """Run one event (Geant4 and any ``extra`` chain stages) and save its steps.
-
-    ``telescope``: the NTSim telescope the ``extra`` stages already use (NTSim
-    allows one telescope per process). Returns the processed NTSim event.
-    """
-    from ntsim.event_chain import Chain, EmptyEventSource
-    began = time.perf_counter()
-    event = next(iter(Chain(*chain_modules(name), *extra)(EmptyEventSource())))
-    save_event(name, event, out, stem=stem or name, generated_seconds=time.perf_counter() - began,
-               telescope=telescope)
-    return event
-
-
-def save_event(name: str, event, out: Path, *, stem: str, generated_seconds: float, telescope=None):
-    """<stem>-steps.npz and <stem>-parts.npz of a processed NTSim event."""
-    import ntsim
-    import lighthit as lh
-    from ntsim.LightTransport import bgvd_model_from_ntsim
-    from ntsim.LightTransport.LightHitTransport import (event_components, muon_ancestry,
-                                                        source_from_event)
-    vertex, particles, *rest = EVENTS[name]
-    seed = rest[0] if rest else SEED
-    model = bgvd_model_from_ntsim(telescope or ntsim.bgvd.Telescope(n_clusters=CLUSTERS), ntsim.bgvd.Water())
-    phase_max = float(np.max(model.medium.phase_index))
-    source = source_from_event(event, cone_model="spectral", max_phase_index=phase_max)
-    elements = source.elements
-    parts = event_components(event, source)
-    arrays, records = {}, []
-    for index, part in enumerate(parts):
-        arrays[f"mask_{index}"] = np.flatnonzero(part.mask)
-        record = dict(kind=part.kind, label=part.label, primary_uid=part.primary_uid,
-                      roots=list(part.roots), elements=int(part.mask.sum()))
-        if part.kind == "muon":
-            subset = elements if np.all(part.mask) else elements.subset(part.mask)
-            ancestry, summary = muon_ancestry(event, subset, part.primary_uid)
-            for key, value in ancestry.items():
-                arrays[f"ancestry_{index}_{key}"] = np.asarray(value)
-            record["ancestry_summary"] = summary
-        records.append(record)
-    # the primaries start at the vertex at t = 0 on the steps' clock (event header of the viewer)
-    metadata = dict(name=name, vertex_m=vertex, vertex_ns=0.0, particles=[dict(pdg=p[0], energy_GeV=p[1],
-                    direction=_unit(p[2])) for p in particles], seed=seed, clusters=list(CLUSTERS),
-                    ntsim_version=getattr(ntsim, "__version__", "unknown"),
-                    lighthit_version=lh.__version__, elements=int(len(elements.length_m)),
-                    max_phase_index=phase_max, parts=records,
-                    generated_seconds=generated_seconds, provenance=elements.provenance)
-    fields = ("start_m", "direction", "length_m", "coefficient0", "coefficient2", "beta",
-              "start_ns", "end_ns", "row_index", "uid")
-    out.mkdir(parents=True, exist_ok=True)
-    np.savez_compressed(out / f"{stem}-steps.npz",
-                        **{k: np.asarray(getattr(elements, k)) for k in fields},
-                        metadata=json.dumps(metadata))
-    np.savez_compressed(out / f"{stem}-parts.npz", **arrays)
+    event = geant4_event.run([(pdg, energy, _unit(direction)) for pdg, energy, direction in particles],
+                             vertex_m=vertex, seed=seed)
+    metadata = geant4_event.save(event, out, stem or name, name=name, vertex_m=vertex, seed=seed,
+                                 clusters=list(CLUSTERS),
+                                 particles=[dict(pdg=pdg, energy_GeV=energy, direction=_unit(direction))
+                                            for pdg, energy, direction in particles])
     print(json.dumps({k: metadata[k] for k in ("name", "elements", "generated_seconds")}
-                     | {"parts": [(r["kind"], r["label"], r["elements"]) for r in records]}))
+                     | {"parts": [(r["kind"], r["label"], r["elements"]) for r in metadata["parts"]]}))
+    return event
 
 
 def main():

@@ -36,8 +36,7 @@ def main():
     a=p.parse_args()
     if (a.output/'report.json').exists():p.error('choose fresh output directory')
     resource.setrlimit(resource.RLIMIT_CPU,(a.cpu_limit,a.cpu_limit+2))
-    import lighthit as lh,ntsim,numba
-    from ntsim.LightTransport import bgvd_model_from_ntsim
+    import lighthit as lh,numba
     from lighthit.muon.universal_primary import subset_kernel
     from lighthit.muon.primary_polyline import fit_primary_polyline
     from lighthit.muon.optics_contract import primary_spectral_quadrature
@@ -56,7 +55,7 @@ def main():
     control_path=a.comparison/f'control-{om}.npz'
     with np.load(control_path,allow_pickle=False) as z:
         fitted_reference_q=z['reference_charge'].copy();fitted_reference_b=z['reference_bins'].copy()
-    model=bgvd_model_from_ntsim(ntsim.bgvd.Telescope(n_clusters=(1,2,3,4,5)),ntsim.bgvd.Water())
+    model=paths.model()
     if model.fingerprint!=meta['model_fingerprint']:raise ValueError('source/model mismatch')
     omega=np.linspace(0,1.2,65);outomega=np.linspace(0,1.2,321)
     kernel=model.kernel(lh.KernelConfig(omega_per_ns=omega,readout_omega_per_ns=outomega,

@@ -24,8 +24,7 @@ def main():
     p.add_argument('--wavelength-nodes', type=int, default=9)
     args = p.parse_args()
     import lighthit as lh
-    import ntsim, numba
-    from ntsim.LightTransport import bgvd_model_from_ntsim
+    import  numba
     from lighthit.muon.muon_integral import order1_integrals
     from probe_muon_wiggle import fit_pieces
     source_path = paths.muon_source(args.energy)
@@ -43,7 +42,7 @@ def main():
     source = source.subset(source.uid == 0)
     with np.load(ref_path) as z:
         rq, rb, origins, edges = z['charge'], z['bins'], z['origins'], z['edges']
-    model = bgvd_model_from_ntsim(ntsim.bgvd.Telescope(n_clusters=(1,2,3,4,5)), ntsim.bgvd.Water())
+    model = paths.model()
     if model.fingerprint != meta.get('model_fingerprint', source_meta['model_fingerprint']):
         raise ValueError('reference model differs')
     ids = np.array(meta['receiver_indices'])

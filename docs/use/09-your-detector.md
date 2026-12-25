@@ -1,6 +1,6 @@
 # Your own detector
 
-Everything above used the synthetic model. Another water, another OM or other
+Everything above used `lh.baikal_model()`, one cluster of Baikal-GVD. Another water, another OM or other
 positions go into the same kind of file.
 
 ## Other positions
@@ -8,17 +8,25 @@ positions go into the same kind of file.
 ```python
 import numpy as np
 import lighthit as lh
-from lighthit.examples import synthetic
 
-model = synthetic.baikal_like_model(clusters=2, strings=8, modules=36,
-                                    string_radius_m=60.0, cluster_pitch_m=300.0)
-detector = lh.Detector(model, data="my-detector")
+model = lh.baikal_model(clusters=2)
+detector = lh.Detector(model, data="baikal-2021")
 print(detector.n_oms)
 ```
 
 The tables know the water and the OM, and nothing about the positions, so the
 tables of {doc}`03-tables` serve this array of two clusters as well. Only the
-table of the laser depends on the size of the array.
+table of the laser depends on the size of the array. Any other positions replace
+those of the model:
+
+```python
+from dataclasses import replace
+
+one = lh.baikal_model()
+shifted_m = one.detector.positions_m + [0.0, 0.0, 100.0]
+higher = replace(one, detector=replace(one.detector, positions_m=shifted_m))
+print(higher.detector.positions_m[:, 2].min())
+```
 
 ## Other water and OMs
 
@@ -88,8 +96,9 @@ function, and tables of another function are refused.
 
 ## Baikal-GVD
 
-Members of the collaboration have the package `bgvd_model` with the measured
-positions, water and OM:
+The clusters of `lh.baikal_model()` are regular. Members of the collaboration have
+the package `bgvd_model` with the measured positions; the water and the OM are the
+same, and so are the tables:
 
 ```{code-block} python
 :class: needs-bgvd-model

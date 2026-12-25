@@ -30,8 +30,7 @@ def main():
     p.add_argument('--output',type=Path,required=True)
     args=p.parse_args()
     if args.output.exists():p.error('choose unused output')
-    import numba,ntsim,lighthit as lh
-    from ntsim.LightTransport import bgvd_model_from_ntsim
+    import numba,lighthit as lh
     from lighthit.ge2_kernel_store import Ge2KernelStore
     from lighthit.muon.primary_polyline import fit_primary_polyline
     from lighthit.muon.ge2_beta_response import transport_ge2_tail_batch
@@ -41,7 +40,7 @@ def main():
     from probe_positive_map_screen import read_source
     if numba.get_num_threads()!=1:p.error('one core required')
     source,_,_=read_source(args.energy);source=source.subset(source.uid==0)
-    model=bgvd_model_from_ntsim(ntsim.bgvd.Telescope(n_clusters=(1,2,3,4,5)),ntsim.bgvd.Water())
+    model=paths.model()
     pieces=fit_primary_polyline(source,phase_indices=model.medium.phase_index).elements
     mask=primary_tail_mask(pieces);tail=pieces.subset(mask)
     ids=np.arange(len(model.detector.positions_m)) if args.all_charge else np.asarray(args.oms)

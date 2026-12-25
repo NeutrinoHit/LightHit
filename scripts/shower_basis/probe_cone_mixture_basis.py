@@ -49,9 +49,8 @@ def fit(B,target):
 
 def main():
     start=time.process_time()
-    import lighthit as lh,ntsim
-    from ntsim.LightTransport import bgvd_model_from_ntsim
-    model=bgvd_model_from_ntsim(ntsim.bgvd.Telescope(n_clusters=(1,2,3,4,5)),ntsim.bgvd.Water())
+    import lighthit as lh
+    model=paths.model()
     q=lh.WavelengthQuadrature.gauss_legendre(*model.medium.wavelength_range_nm,nodes=9)
     phase=model.medium.sample(q.wavelength_nm)['phase_index']
     B,labels=basis(q.wavelength_nm,phase,q.weight_nm,16)

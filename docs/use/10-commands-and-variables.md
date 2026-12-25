@@ -11,7 +11,7 @@ Each prints its options with `--help`.
 | `lighthit-laser-table` | builds the table of one laser line, {doc}`04-laser` |
 | `lighthit-pencil-check` | the laboratory of {doc}`one directed photon </docs/pencil-validation>` |
 | `lighthit` | light of a point source at a given distance, from a TOML file |
-| `lighthit-demo` | a flash in a 48-OM array with its own small tables |
+| `lighthit-demo` | a flash in one cluster with its own small tables |
 
 In the repository, `tools/tables/build_receiver_bundle.py` builds the tables of
 {doc}`03-tables`.
@@ -22,7 +22,7 @@ Set them in the shell before Python starts.
 
 | Variable | Value | Without it |
 |---|---|---|
-| `LIGHTHIT_DATA` | directory with `model/` and `tables/` | pass it: `Detector.open("my-detector")` |
+| `LIGHTHIT_DATA` | directory with `model/` and `tables/` | pass it: `Detector.open("baikal-2021")` |
 | `LIGHTHIT_LASER_DATA` | directory of the laser table | pass it: `Detector.open(laser="laser-450")` |
 | `NUMBA_NUM_THREADS` | number of threads | all cores |
 | `OPENBLAS_NUM_THREADS` | set to 1 on Linux ({doc}`05-muon`) | the matrix library starts threads of its own |

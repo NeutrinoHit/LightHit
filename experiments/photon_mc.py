@@ -1,11 +1,11 @@
 #!/usr/bin/env python
-"""Photon Monte-Carlo reference for one regenerated event (NTSim).
+"""Photon Monte-Carlo reference for one Geant4 event (NTSim).
 
     python experiments/photon_mc.py NAME [--run N] [--seed S] [--suppression K] [--orders]
 
 Runs, in one process, the Geant4 event NAME of experiments/regenerate_inputs.py
-(same generator and seed) followed by NTSim's photon chain
-CherenkovGenerator (photon_suppression=1, i.e. every photon; ``--suppression K``
+(same primaries and seed) followed by NTSim's photon chain
+CherenkovTracksGenerator (photon_suppression=1, i.e. every photon; ``--suppression K``
 draws a Poisson 1/K of the photons with weight K, unbiased, for very bright
 events) ->
 MCPhotonPropagator (Henyey-Greenstein, n_scatterings=30) -> SmartRayTracer on
@@ -13,7 +13,7 @@ the five clusters, as in section 2 of NTSim's examples/LightHit notebook.
 Writes to experiments/inputs/mc/:
 
 * ``NAME-run<N>-steps.npz``/``-parts.npz``: the charged steps of this very
-  event (the same arrays as the regenerated input when Geant4 reproduces it);
+  event (the same arrays as the regenerated input);
 * ``NAME-run<N>-hits.npz``: the photon hits (OM uid, time, weight ``phe``,
   emitting particle ``track_uid``) and
   the run metadata (wall/CPU time, photons, run number); with ``--orders`` also
@@ -58,40 +58,69 @@ def main():
     seed = SEED_BASE + args.run if args.seed is None else args.seed
     import ntsim
     import ntsim.random
-    from ntsim import bgvd
     from regenerate_inputs import CLUSTERS, EVENTS, generate
     from harness.inputs import inputs_dir
     if args.name not in EVENTS:
         parser.error(f"unknown event {args.name}")
-    orders = []
-    telescope = bgvd.Telescope(n_clusters=CLUSTERS)
-    water = bgvd.Water()
-    stages = [
-        ntsim.modules.CherenkovGenerator(volume=telescope.world.with_margin(100),
-                                         phase_wavelength_nm=water.wavelength_nm,
-                                         phase_refraction_index=water.phase_refraction_index,
-                                         photon_suppression=args.suppression, chunk_size=100_000),
-        ntsim.modules.MCPhotonPropagator(medium_prop=water,
-                                         medium_scat=ntsim.scattering.HenyeyGreenstein(),
-                                         n_scatterings=args.scatterings),
-        (_order_tracer(orders) if args.orders else ntsim.modules.SmartRayTracer)(telescope=telescope),
-    ]
     out = inputs_dir() / "mc"
     stem = f"{args.name}-run{args.run}"
     ntsim.random.set_seed(seed)
     usage0 = resource.getrusage(resource.RUSAGE_SELF)
     began = time.perf_counter()
-    event = generate(args.name, out, extra=stages, stem=stem, telescope=telescope)
+    event = generate(args.name, out, stem=stem)
+    hits, orders, photons = trace(ntsim_tracks(event.tracks, event.particles), clusters=CLUSTERS,
+                                  suppression=args.suppression, scatterings=args.scatterings,
+                                  chunk_size=100_000)
     wall = time.perf_counter() - began
     usage1 = resource.getrusage(resource.RUSAGE_SELF)
-    hits = event.hits["Hits"]
     meta = dict(name=args.name, run=args.run, n_scatterings=args.scatterings,
-                photon_suppression=args.suppression, seed=seed, wall_s=wall,
+                photon_suppression=args.suppression, seed=seed, photons=photons, wall_s=wall,
                 cpu_s=(usage1.ru_utime - usage0.ru_utime) + (usage1.ru_stime - usage0.ru_stime),
-                hits=int(len(hits)), total_phe=float(np.sum(hits.phe)),
+                hits=int(len(hits.uid)), total_phe=float(np.sum(hits.phe)),
                 note="wall and CPU include Geant4 and the photon chain")
     _save_hits(out / f"{stem}-hits.npz", hits, meta, orders if args.orders else None)
     print(json.dumps(meta))
+
+
+def ntsim_tracks(tracks, particles):
+    """NTSim ``gTracks`` of the track rows of lighthit-g4 (total energy instead of kinetic)."""
+    from ntsim.IO import gTracks
+    table = particles[np.argsort(particles["uid"])]
+    mass_GeV = table["mass_GeV"][np.searchsorted(table["uid"], tracks["uid"])]
+    result = gTracks(size=len(tracks))
+    result.uid = tracks["uid"]
+    result.pdgid = tracks["pdgid"]
+    result.pos_m = np.column_stack([tracks[axis] for axis in ("x_m", "y_m", "z_m")])
+    result.t_ns = tracks["t_ns"]
+    result.Etot_GeV = tracks["e_kin_GeV"] + mass_GeV
+    result.step_length_m = tracks["step_length_m"]
+    return result
+
+
+def trace(tracks, *, clusters, suppression, scatterings, chunk_size):
+    """NTSim's photon chain on track rows: hits, the scattering order of every hit, emitted photons."""
+    from types import SimpleNamespace
+    import ntsim
+    from ntsim import bgvd
+    from ntsim.CherenkovGenerators import CherenkovParameters, CherenkovTracksGenerator
+    telescope, water = bgvd.Telescope(n_clusters=clusters), bgvd.Water()
+    generator = CherenkovTracksGenerator(config=CherenkovParameters(
+        volume=telescope.world.with_margin(100), phase_wavelength_nm=water.wavelength_nm,
+        cherenkov_wavelengths_nm=(water.wavelength_nm[0], water.wavelength_nm[-1]),
+        phase_refraction_index=water.phase_refraction_index, photon_suppression=suppression,
+        chunk_size=chunk_size))
+    propagator = ntsim.modules.MCPhotonPropagator(
+        medium_prop=water, medium_scat=ntsim.scattering.HenyeyGreenstein(), n_scatterings=scatterings)
+    orders, photons = [], 0
+    tracer = _order_tracer(orders)(telescope=telescope)
+    columns = dict(uid=[np.zeros(0, np.int64)], track_uid=[np.zeros(0, np.int64)], t_ns=[np.zeros(0)], phe=[np.zeros(0)])
+    for chunk in generator.generate_photons(tracks):
+        photons += len(chunk)
+        hits = tracer.propagate(propagator.propagate(chunk))
+        if hits is not None:
+            for name, parts in columns.items():
+                parts.append(np.asarray(getattr(hits, name), parts[0].dtype))
+    return SimpleNamespace(**{name: np.concatenate(parts) for name, parts in columns.items()}), orders, photons
 
 
 def _save_hits(path, hits, metadata, orders=None):
@@ -101,7 +130,7 @@ def _save_hits(path, hits, metadata, orders=None):
                   t_ns=np.asarray(hits.t_ns, float), phe=np.asarray(hits.phe, float))
     if orders is not None:
         arrays["order"] = np.concatenate(orders) if orders else np.zeros(0, np.int64)
-    if any(value.shape != (len(hits),) for value in arrays.values()):
+    if any(value.shape != (len(hits.uid),) for value in arrays.values()):
         raise ValueError("hit columns and scattering orders must have one entry per hit")
     np.savez_compressed(path, **arrays, metadata=json.dumps(metadata))
 

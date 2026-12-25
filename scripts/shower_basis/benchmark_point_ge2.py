@@ -43,8 +43,6 @@ def main():
     import numpy as np
     import numba
     import lighthit as lh
-    import ntsim
-    from ntsim.LightTransport import bgvd_model_from_ntsim
     from lighthit.slice_channels import cone_harmonics_into
     from lighthit.basis_response import response_per_band
     from lighthit.axial_fast import harmonic_layout
@@ -58,8 +56,7 @@ def main():
             **{key: data[key] for key in data.files if key != 'metadata'},
             cone_model='spectral')
         provenance = json.loads(str(data['metadata']))
-    model = bgvd_model_from_ntsim(
-        ntsim.bgvd.Telescope(n_clusters=(1, 2, 3, 4, 5)), ntsim.bgvd.Water())
+    model = paths.model()
     if provenance['model_fingerprint'] != model.fingerprint:
         raise ValueError('model/source fingerprint mismatch')
     omega = np.linspace(0., 1.2, 65)

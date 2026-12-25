@@ -1,9 +1,10 @@
-"""Viewer pages of the book: the responses of the synthetic GVD array to six sources.
+"""Viewer pages of the book: the responses of eight Baikal-GVD clusters to six sources.
 
 Method
 ------
-1. Open the detector of the synthetic bundle (``tools/tables/build_receiver_bundle.py``
-   on the model of ``synthetic_gvd_model.py``) and its laser table.
+1. Place :func:`lighthit.baikal_model` with ``CLUSTERS`` clusters on the tables
+   of the same water and OM (``tools/tables/build_receiver_bundle.py``) and on a
+   laser table that reaches the farthest OM.
 2. For every event of ``events.py`` compute :meth:`lighthit.Detector.response`,
    all scattering orders at all OMs.
 3. The flash: ``FLASH_PHOTONS`` isotropic photons at the vertex of the electron.
@@ -25,7 +26,9 @@ import numpy as np
 
 import lighthit as lh
 
-#: Photons of the flash and its wavelength (nm), a line of the synthetic water.
+from events import CLUSTERS
+
+#: Photons of the flash and its wavelength (nm).
 FLASH_PHOTONS = 1e15
 FLASH_WAVELENGTH_NM = 450.0
 LABELS = {"muon": "Muon, 1 TeV", "electron": "Electron, 1 TeV", "nue": "Electron neutrino CC, 1 TeV",
@@ -49,7 +52,7 @@ def component_roots(components: list, count: int) -> list[dict]:
 def write_page(response, *, name: str, output: Path, seconds: float, **options) -> dict:
     """Write the page of one source and return its record for ``gallery.json``."""
     payload = lh.viewer_payload(response, event_id=name, label=LABELS[name],
-                                detector_label="Baikal-GVD 2021 layout, synthetic water and OMs", **options)
+                                detector_label="Baikal-GVD, eight clusters", **options)
     page = lh.write_event_viewer(payload, output / f"{name}.html", json_path=output / f"{name}.json")
     (output / f"{name}.json").unlink()      # the page embeds the same data
     return dict(charge_pe=float(response.charge_pe.sum()), active=int(response.active.sum()),
@@ -66,7 +69,7 @@ def main() -> None:
     parser.add_argument("--only", nargs="+", choices=sorted(LABELS), default=list(LABELS))
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
-    detector = lh.Detector.open(args.bundle, laser=args.laser, threads=args.threads)
+    detector = lh.Detector(lh.baikal_model(clusters=CLUSTERS), data=args.bundle, laser=args.laser, threads=args.threads)
     record_path = args.output / "gallery.json"
     records = json.loads(record_path.read_text()) if record_path.exists() else {}
     for name in args.only:

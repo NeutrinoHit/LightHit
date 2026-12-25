@@ -9,10 +9,13 @@ Every module of ``src/lighthit`` gets its page from its docstrings; the pages
 are written anew at every build (``docs/api/``), so a new module appears
 without editing this file. Notebooks are executed once and kept in
 ``docs/_build/.jupyter_cache``; a later build runs only the notebooks whose
-code changed. They read the tables of the synthetic model (``LIGHTHIT_DATA``,
-see ``docs/Makefile``); the book refuses any other model, so that no
-calibration of an experiment gets into a page.
+code changed. They read the tables of the default model, ``lighthit.baikal_model``
+(``LIGHTHIT_DATA``, see ``docs/Makefile``); the book refuses any other model, so
+that all its pages speak of one water. The numbers in the text of ``docs/use``
+come from ``docs/numbers/use.json``, written by ``scripts/book_numbers.py``: a
+page quotes them as ``{{ "%.1f" % ch03.total_pe }}``.
 """
+import json
 import os
 import pkgutil
 import re
@@ -29,7 +32,6 @@ SRC = ROOT / "src"
 sys.path.insert(0, str(SRC))
 
 import lighthit  # noqa: E402
-from lighthit.examples import synthetic  # noqa: E402
 
 project = "LightHit"
 author = "Dmitry V. Naumov"
@@ -56,7 +58,8 @@ include_patterns = ["docs/index.md", "docs/use/*.md", "docs/book/*.md", "docs/pe
 exclude_patterns = ["docs/_build", "**/.ipynb_checkpoints"]
 
 # Markdown pages: $...$ math, ```mermaid fences as diagrams, heading anchors.
-myst_enable_extensions = ["dollarmath", "amsmath", "colon_fence"]
+myst_enable_extensions = ["dollarmath", "amsmath", "colon_fence", "substitution"]
+myst_substitutions = json.loads((DOCS / "numbers" / "use.json").read_text(encoding="utf-8"))
 myst_fence_as_directive = ["mermaid"]
 myst_heading_anchors = 3
 
@@ -64,7 +67,7 @@ myst_heading_anchors = 3
 nb_execution_mode = "cache"
 nb_execution_cache_path = str(DOCS / "_build" / ".jupyter_cache")
 
-# The laser workshop runs on the synthetic detector with a finished table: the
+# The laser workshop runs on the default detector with a finished table: the
 # build of the table takes too long for a book. With the files of a real detector
 # in place, or without the table, the page shows the code only.
 WORKSHOP = ROOT / "notebooks" / "laser-work"
@@ -73,12 +76,11 @@ WORKSHOP_RUNS = ((WORKSHOP / "laser-450" / "laser-data.json").is_file()
 nb_execution_excludepatterns = [] if WORKSHOP_RUNS else ["*laser_workshop.ipynb"]
 
 # Without tables the notebooks that read LIGHTHIT_DATA are shown as code only.
-# With them the model has to be the synthetic one.
+# With them the model has to be the default one.
 if os.environ.get("LIGHTHIT_DATA"):
     _model = lighthit.Detector.open().model
-    if _model.medium.provenance != synthetic.synthetic_medium_model().provenance:
-        raise SystemExit("the book is built with the tables of the synthetic model only: "
-                         "lighthit.examples.synthetic.baikal_like_model")
+    if _model.medium.provenance != lighthit.baikal_model().medium.provenance:
+        raise SystemExit("the book is built with the tables of the default model only: lighthit.baikal_model")
 else:
     nb_execution_excludepatterns += [
         f"*{name}.ipynb" for name in NOTEBOOKS

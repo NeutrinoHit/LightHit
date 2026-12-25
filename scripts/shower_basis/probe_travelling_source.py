@@ -27,8 +27,7 @@ def main():
     p.add_argument('--output',type=Path,required=True)
     a=p.parse_args()
     if a.output.exists():p.error('fresh output directory required')
-    import lighthit as lh,ntsim,numba
-    from ntsim.LightTransport import bgvd_model_from_ntsim
+    import lighthit as lh,numba
     from lighthit.axial_slices import compile_axial_slices
     from lighthit.basis_response import response_two_fields
     from lighthit.axial_source import AxisFrame
@@ -46,7 +45,7 @@ def main():
     if hashlib.sha256(source_path.read_bytes()).hexdigest()!=r['source_sha256']:p.error('source changed')
     with np.load(source_path) as z:
         source=lh.SpectralLightElements(**{k:z[k] for k in z.files if k!='metadata'},cone_model='spectral')
-    model=bgvd_model_from_ntsim(ntsim.bgvd.Telescope(n_clusters=(1,2,3,4,5)),ntsim.bgvd.Water())
+    model=paths.model()
     if model.fingerprint!=r['model_fingerprint']:p.error('model changed')
     kernel=model.kernel(lh.KernelConfig(omega_per_ns=np.linspace(0,1.2,65),cache_policy='require'))
     wavelength=r['wavelength_nm'];lam=int(np.argmin(abs(kernel.wavelength.wavelength_nm-wavelength)))

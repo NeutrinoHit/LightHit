@@ -231,14 +231,12 @@ def main():
     if args.atlas is None:
         parser.error('--atlas is required')
     import numba
-    import ntsim
     import lighthit as lh
-    from ntsim.LightTransport import bgvd_model_from_ntsim
     from lighthit.muon.positive_fluence import PositiveFluenceAtlas
     if numba.get_num_threads() != 1:
         parser.error('requires NUMBA_NUM_THREADS=1')
     source, provenance, sourcepath = read_source(args.energy)
-    model = bgvd_model_from_ntsim(ntsim.bgvd.Telescope(n_clusters=(1, 2, 3, 4, 5)), ntsim.bgvd.Water())
+    model = paths.model()
     if model.fingerprint != provenance['model_fingerprint']:
         parser.error('saved source/model fingerprints differ')
     output = args.output or paths.work(f'positive-map-20261009/screen/{args.energy}')
