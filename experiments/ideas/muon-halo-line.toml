@@ -8,7 +8,7 @@ verdict = "Order 1 of the electromagnetic families below 1 GeV as one line: four
 baseline = "default-muon-route"
 cases = []
 how-to-run = """
-replace(route_config(), first_halo_GeV=0.) computes every step, route_config() the line; the same event in both, compared per OM and 5 ns bin
+LIGHTHIT_DATA=<bundle> NUMBA_NUM_THREADS=6 python scripts/muon_halo_line.py
 """
 inputs = ["muons of 100 GeV and 1 TeV on a Baikal-GVD cluster, regenerated with NTSim"]
 notes = ["Measurements and their meaning: docs/muon-secondaries.md, \"The halo as a line\"."]
@@ -17,5 +17,5 @@ notes = ["Measurements and their meaning: docs/muon-secondaries.md, \"The halo a
 modules = ["lighthit.muon.halo_line", "lighthit.muon.line_light"]
 functions = ["halo_steps", "compile_halo_line", "line_order1"]
 options = ["JointMuonConfig.first_halo_GeV=1 (route_config)"]
-scripts = []
+scripts = ["scripts/muon_halo_line.py"]
 tests = ["tests/test_halo_line.py", "tests/test_line_light.py"]

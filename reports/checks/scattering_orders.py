@@ -1,6 +1,6 @@
 """How does the share of scattered light grow with distance?
 
-Water scatters light about every 45 m at 450 nm, mostly forward. The
+The water scatters light about every 53 m at 450 nm, mostly forward. The
 farther the OM, the less light comes without a scattering. The figure shows the
 median shares in rings of distance from an isotropic flash.
 """

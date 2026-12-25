@@ -10,7 +10,7 @@ how-to-run = """
 PYTHONPATH=src python scripts/flash_tables_mc.py BUNDLE --wavelength 450
 PYTHONPATH=src python scripts/flash_tables_mc.py BUNDLE --wavelength 500 --blind
 """
-inputs = ["two bundles of the synthetic water of docs/use/03-tables.md: built before 2026-12-22 and with these grids (2026-12-23)"]
+inputs = ["two bundles of the artificial water of lighthit.examples.synthetic (288 OMs): built before 2026-12-22 and with these grids (2026-12-23)"]
 notes = [
   "The Monte Carlo follows single photons and shares no code with the solver.",
   "In events (e and pi 1 TeV, tau 1 TeV, nu_tau CC 1 TeV) the old and new tables agree to 1.0e-3 in the charge of an OM and to 0.006 in half the sum of absolute bin differences of order >=2; on one OM up to 0.028.",
