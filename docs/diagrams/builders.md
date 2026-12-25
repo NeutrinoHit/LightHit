@@ -189,7 +189,6 @@ flowchart LR
   receiver_bank__solve_frequency_block --> receiver_bank__is_complete
   receiver_bank__solve_frequency_block --> receiver_bank__lower_degree_block
   receiver_bank__solve_frequency_block --> receiver_bank__save_atomically
-  receiver_bank__solve_frequency_block --> receiver_vertex_ReceiverVertexConfig
   receiver_bank_prepare_receiver_bank --> receiver_bank__builder_digest
   receiver_bank_prepare_receiver_bank --> receiver_bank__frequency_blocks
   receiver_bank_prepare_receiver_bank --> receiver_bank__join_bands

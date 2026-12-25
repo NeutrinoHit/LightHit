@@ -82,6 +82,10 @@ accuracy or speed of a future interpolated table in an event route.
   isotropic scattering is the attenuated solid angle of the glass seen from
   every point of a ray that leaves it (`tests/test_receiver_vertex.py`).
 
+The tables take the return to the glass after two and more scatterings as zero
+(`ReceiverVertexConfig.later_return`): it is 1.7 % of the first return, and the
+exterior solve errs by more than that.
+
 The default resolutions of the profile, the fold, the exterior solve and the
 vertex are measured by `scripts/glass_entry_settings.py`; the numbers are in
 the docstrings of the classes that hold them.

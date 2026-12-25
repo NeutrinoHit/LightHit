@@ -6,6 +6,6 @@ it imports nothing, so the build can read it without the dependencies.
 """
 
 #: Version of the package, PEP 440.
-VERSION = "0.4.0a4"
+VERSION = "0.4.0a5"
 
 __all__ = ["VERSION"]

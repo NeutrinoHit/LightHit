@@ -378,7 +378,8 @@ def local_vertex(local: np.ndarray, *, ax: "Axes | None" = None) -> "Figure":
 
     Order 0 is the inward vertex :math:`D`, order 1 the geometric first return
     :math:`B_1`, order :math:`\ge 2` the outward flux of the exterior solve
-    :math:`B_{\ge2}` (:mod:`lighthit.receiver_vertex`).
+    :math:`B_{\ge2}` (:mod:`lighthit.receiver_vertex`), which the tables leave
+    out by default.
 
     Parameters
     ----------

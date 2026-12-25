@@ -55,8 +55,9 @@ contains the Q1 response and `muon/` contains the track atlases.
   `laser-data.json` and the cache manifest. It uses the glass boundary
   settings of the shower manifest. See the [flash route](../../docs/event-and-laser.md).
   With `--source-degree 64` the table serves a laser with a diffuser, see the
-  [directed flash](../../docs/directed-flash.md). `--angular-extrapolation` lowers
-  the error of near OMs that look away and takes up to 6.5 GB per process.
+  [directed flash](../../docs/directed-flash.md). `--angular-extrapolation` is for
+  bundles built before 0.4.0a5 only: it lowers the error of near OMs that look away and
+  takes up to 6.5 GB per process.
 
 Q1 row manifests record the optical contract, longitudinal and time axes,
 storage layout and row checksums. The GE2 manifest also records per-interval

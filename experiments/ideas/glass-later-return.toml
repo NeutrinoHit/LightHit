@@ -1,0 +1,24 @@
+id = "glass-later-return"
+title = "Glass vertex without the return after two and more scatterings"
+area = "tables"
+question = "What does the exterior solve on the glass add to the order >=2 tables, and is it worth most of their build time?"
+kind = "alternative-option"
+status = "default"
+verdict = "The return after two and more scatterings is set to zero (ReceiverVertexConfig.later_return = False). Synthetic water, 450 nm, 2e9 photons: it is 1.94e-6 +- 0.04e-6 1/m2 against 1.1255e-4 +- 0.003e-4 of the first return, while the exterior solve gives -1.5e-4 (96 pairs), -2.1e-5 (192) and +2.4e-5 (both extrapolated). Order >=2 at 3.05 m for an OM that looks away, table/MC: 0.977 +- 0.004 with the solve, 1.000 +- 0.004 without. One worse case: beside a 15 degree beam, at 90 degrees and 3 m, -4.1 +- 0.5 % against -2.6 %. Building all tables of docs/use/03-tables.md: 3 h 15 min with 24 processes against 9 h 19 min with 32 (busy server)."
+cases = []
+how-to-run = """
+PYTHONPATH=src python scripts/glass_return_mc.py
+PYTHONPATH=src python scripts/flash_tables_mc.py BUNDLE --wavelength 450 --near-photons 4000000 --far-photons 600000
+"""
+inputs = ["two bundles of the synthetic water of docs/use/03-tables.md: with the exterior solve (2026-12-23) and without (2026-12-25)"]
+notes = [
+  "In five events of 1 TeV (electron, nu_e, nu_mu, nu_tau, muon) the charge of an OM changes by at most 0.01 %.",
+  "Bundles built with the solve keep their contract and are read as before.",
+]
+
+[code]
+modules = ["lighthit.receiver_vertex", "lighthit.receiver_bank"]
+functions = ["first_entry_vertex", "exterior_return", "ReceiverVertexConfig.from_record"]
+options = ["ReceiverVertexConfig(later_return=True)"]
+scripts = ["scripts/glass_return_mc.py", "scripts/flash_tables_mc.py", "tools/tables/build_receiver_bundle.py"]
+tests = ["tests/test_receiver_vertex.py", "tests/test_glass_return_mc.py"]

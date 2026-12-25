@@ -113,7 +113,9 @@ classDiagram
     return_angle_nodes : int
     return_path_nodes : int
     angular_extrapolation : bool
+    later_return : bool
     record()
+    from_record()
     angular_rules()
   }
   class BoundaryVertex {
@@ -231,6 +233,7 @@ flowchart LR
   end
   subgraph receiver_vertex [receiver_vertex]
     receiver_vertex_ReceiverVertexConfig_record[ReceiverVertexConfig.record]
+    receiver_vertex_ReceiverVertexConfig_from_record[ReceiverVertexConfig.from_record]
     receiver_vertex_ReceiverVertexConfig_angular_rules[ReceiverVertexConfig.angular_rules]
     receiver_vertex_harmonic_norm[harmonic_norm]
     receiver_vertex_complex_extinction_per_m[complex_extinction_per_m]
@@ -285,7 +288,6 @@ flowchart LR
   phase_functions_HenyeyGreenstein([phase_functions.HenyeyGreenstein])
   phase_functions_chosen_phase_function([phase_functions.chosen_phase_function])
   receiver_SphereSurface([receiver.SphereSurface])
-  receiver_vertex_ReceiverVertexConfig([receiver_vertex.ReceiverVertexConfig])
   _receiver_first_numba_cumulative_entry_moments --> _receiver_first_numba_entry_density
   _receiver_first_numba_entry_density --> _receiver_first_numba_hg_azimuth_integrals
   _receiver_first_numba_hg_azimuth_integrals --> _receiver_first_numba_complete_elliptic_integrals
@@ -335,7 +337,6 @@ flowchart LR
   receiver_adjoint_solve_exterior --> receiver_adjoint_radial_grid
   receiver_adjoint_solve_exterior --> receiver_adjoint_scattering_eigenvalues
   receiver_adjoint_write_table_entries --> receiver_adjoint_harmonic_norm
-  receiver_data_decode_settings --> receiver_vertex_ReceiverVertexConfig
   receiver_data_manifest_settings --> receiver_data_decode_settings
   receiver_first_first_entry_profile --> phase_functions_chosen_phase_function
   receiver_first_first_entry_profile --> receiver_first_path_grid

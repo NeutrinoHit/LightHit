@@ -337,9 +337,9 @@ def parse_arguments(argv: list[str] | None) -> argparse.Namespace:
                         help="last harmonic of the angular law of the source: 0 for an isotropic flash, "
                              "64 for a laser with a diffuser (lighthit.DirectedFlash)")
     parser.add_argument("--angular-extrapolation", action="store_true",
-                        help="glass vertex from two numbers of angular pairs, also if the bundle was built without: "
-                             "smaller error of the orders >= 2 for a near OM that looks away from the flash; "
-                             "2.6 times the time, up to 6.5 GB per process")
+                        help="only for a bundle built before 0.4.0a5, whose glass vertex has the exterior solve: "
+                             "the vertex from two numbers of angular pairs; 2.6 times the time, "
+                             "up to 6.5 GB per process")
     parser.add_argument("--frequencies", type=int, default=DEFAULT_FREQUENCIES,
                         help=f"table frequencies on [0, 1.2] /ns, dense at zero (default {DEFAULT_FREQUENCIES}); "
                              "1 gives the charge without the time bins")
