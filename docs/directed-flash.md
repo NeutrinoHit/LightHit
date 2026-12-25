@@ -189,21 +189,19 @@ law. LightHit over the Monte Carlo minus one, %, a part of the 60 rings:
   light there at 40 m and 27 % at 100 m, so the charge changes by less than
   0.7 %. Beams narrower than 2 degrees were not compared.
 
-**Baikal water.** The same comparison with the BGVD model at 532 nm (absorption
-0.0588 1/m, scattering 0.014 1/m, `g = 0.9`, glass radius 0.216 m), table with
-the extrapolated vertex. The larger extinction shifts every order from 40 m on
-by `mu_t 2R/3 = 1.0 %` minus `n (2R/3)/r`: order 1 is 0.1 to 1.4 % and the
-orders >= 2 are -0.6 to +1.3 % off the light at a point, except the axis of
-the 2 degree beam (-3.5 % at 40 m, 2 % of the light there). At a point order 1
-agrees within 0.45 % in all 60 rings, and within 0.2 % where the statistical
-error is below 0.1 %.
+**Baikal water.** The same comparison with the BGVD model at 532 nm (its water
+is not public; glass radius 0.216 m), table with the extrapolated vertex. The
+larger extinction shifts every order from 40 m on by `mu_t 2R/3` minus `n
+(2R/3)/r`: order 1 is 0.1 to 1.4 % and the orders >= 2 are -0.6 to +1.3 % off
+the light at a point, except the axis of the 2 degree beam (-3.5 % at 40 m, 2 %
+of the light there). At a point order 1 agrees within 0.45 % in all 60 rings,
+and within 0.2 % where the statistical error is below 0.1 %.
 
-**Near OMs that look away.** `near` follows photons into whole glass spheres and
-counts the first entry. Baikal water of the BGVD model at 532 nm (absorption
-0.0588 1/m, scattering 0.014 1/m, `g = 0.9`), glass radius 0.216 m, 5.6e8 photons
-per distance. Orders >= 2 of LightHit over the Monte Carlo minus one, %, for an
-OM that looks away from the laser, with the glass vertex of 96 angular pairs
-and with the extrapolation from 96 and 192:
+**Near OMs that look away.** `near` follows photons into whole glass spheres
+and counts the first entry. Baikal water of the BGVD model at 532 nm, glass
+radius 0.216 m, 5.6e8 photons per distance. Orders >= 2 of LightHit over the
+Monte Carlo minus one, %, for an OM that looks away from the laser, with the
+glass vertex of 96 angular pairs and with the extrapolation from 96 and 192:
 
 | Law | angle to the axis | 3.05 m: 96, extrapolated | 5 m | 10 m |
 |---|---|---|---|---|
