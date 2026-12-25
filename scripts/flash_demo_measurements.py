@@ -10,7 +10,8 @@ from time import perf_counter
 import numpy as np
 
 from lighthit.compact import encode
-from lighthit.examples.synthetic import baikal_like_detector, prepare_demo_cache
+from lighthit import baikal_model
+from lighthit.examples.flash import prepare_demo_cache
 from lighthit.selftest import run
 
 
@@ -37,7 +38,7 @@ def main() -> None:
         if args.cache.exists():
             parser.error("--cache must be a fresh directory")
         start = perf_counter()
-        prepare_demo_cache(args.cache, baikal_like_detector())
+        prepare_demo_cache(args.cache, baikal_model().detector)
         report["demo_seconds"] = perf_counter() - start
         report["demo_bytes"] = sum(path.stat().st_size for path in args.cache.rglob("*") if path.is_file())
     sys.stdout.write(json.dumps(report, indent=2) + "\n")

@@ -300,7 +300,7 @@ def crossing_estimate(*, scattering_per_m: float = 0.022, g: float = 0.9,
         defaults are the public test water of :func:`lighthit.synthetic_medium`
         (:math:`\\mu_s = 0.022` /m, :math:`g = 0.9`) with the absorptions
         0.02 and 0.07 /m: the first is the value at 450 nm of the synthetic
-        spectral fixture (``docs/synthetic-demo.md``), the second that of
+        spectral fixture (``docs/flash-demo.md``), the second that of
         ``synthetic_medium``. They are no calibration.
     g : float
         Mean scattering cosine in (-1, 1).

@@ -6,7 +6,7 @@ Order 1 is counted where a photon first enters the glass sphere of an OM.
 The kernel reads prepared tables of its optics for grouped pencils and
 straight segments. The reduced grids :data:`ATLAS` and :data:`GEOMETRY`
 serve synthetic checks. The demonstration uses the full grids from
-:func:`lighthit.examples.synthetic.prepare_demo_cache`. The Baikal-GVD
+:func:`lighthit.examples.flash.prepare_demo_cache`. The Baikal-GVD
 kernel reads the tables of its data bundle.
 
 Notation
@@ -63,7 +63,7 @@ __all__ = ["ATLAS", "GEOMETRY", "BAND_NODES", "EXAMPLE_RADII_M", "ACCEPTANCE_DEG
            "build_first_entry_tables", "example_tables", "example_glass_kernel"]
 
 #: Nodes of the atlases of grouped pencils; about half of the full grids of
-#: :func:`lighthit.examples.synthetic.prepare_demo_cache` (hit 9, miss 33,
+#: :func:`lighthit.examples.flash.prepare_demo_cache` (hit 9, miss 33,
 #: time 65, path 64), for synthetic checks. Their accuracy against the full
 #: grids has not been measured.
 ATLAS = FirstEntryAtlasConfig(hit_nodes=9, miss_nodes=33, time_nodes=65, path_nodes=64)

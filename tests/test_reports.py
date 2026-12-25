@@ -78,11 +78,11 @@ OWN = '''"""What if the check makes its own detector?"""
 from dataclasses import replace
 
 import lighthit
-from lighthit.examples import synthetic
+import lighthit.examples.synthetic
 
 
 def check(report):
-    model = synthetic.baikal_like_model()
+    model = lighthit.baikal_model()
     report.number("OMs", lighthit.Detector({change}).n_oms)
 '''
 
@@ -180,6 +180,9 @@ def test_a_private_model_stays_at_home(reports):
 
 @pytest.mark.parametrize("change, store", [
     ("model", "data"),
+    ("", "data"),
+    ("lighthit.baikal_model(clusters=3)", "data"),
+    ("lighthit.examples.synthetic.baikal_like_model()", "data"),
     ("replace(model, detector=replace(model.detector, provenance='measured positions'))", "private"),
     ("replace(model, medium=replace(model.medium, provenance='lake'))", "private"),
 ])

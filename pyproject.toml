@@ -33,7 +33,7 @@ dev = ["pytest>=8", "build>=1"]
 
 [project.scripts]
 lighthit = "lighthit.cli:main"
-lighthit-demo = "lighthit.examples.synthetic:main"
+lighthit-demo = "lighthit.examples.flash:main"
 lighthit-selftest = "lighthit.selftest:main"
 lighthit-pencil-check = "lighthit.examples.pencil_validation:main"
 lighthit-tables = "lighthit.compact:main"

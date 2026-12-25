@@ -55,7 +55,7 @@ LAYERS: dict[str, list[str]] = {
                "_receiver_geometry_fold", "order1_unit", "receiver_segment", "receiver_prompt", "prompt", "prompt_order0",
                "prompt_units", "prompt_response"],
     "commands": ["cli", "__main__", "providers", "compact", "selftest", "examples",
-                 "examples.glass_tables", "examples.pencil_validation", "examples.synthetic"],
+                 "examples.glass_tables", "examples.pencil_validation", "examples.synthetic", "examples.flash"],
     "routes": ["transport", "_flash_receiver", "directed_flash", "_directed_flash_numba", "shower", "shower.api", "shower.data", "streamed",
                "muon", "muon.api", "muon.joint_muon", "muon.data"],
     "muon": ["muon.optics_contract", "muon.primary_polyline", "muon.muon_integral", "muon.track_first_primitive",
@@ -69,7 +69,7 @@ LAYERS: dict[str, list[str]] = {
              "muon._cone_line_numba", "muon.cone_line", "muon.universal_primary"],
     "builders": ["receiver_bank", "laser_table", "muon._surface_preview", "muon._surface_preview_mc",
                  "muon._preview_positivity"],
-    "event": ["event", "bgvd", "viewer", "__init__", "api"],
+    "event": ["event", "bgvd", "baikal", "viewer", "__init__", "api"],
 }
 
 BUILDER_PRODUCTS = {

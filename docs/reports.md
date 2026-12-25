@@ -42,8 +42,8 @@ lists the tools of `report` and tells how to send a test to the site.
 `python reports/run.py run` repeats all checks. Those of the laser in time need a
 laser table in `LIGHTHIT_LASER_DATA` ({doc}`use/04-laser`), those of the particles the
 events of `scripts/viewer_gallery/events.py` in `LIGHTHIT_EVENTS`. A check without
-its input says what is missing. Results with any water or OM other than the
-synthetic ones stay in `reports/private/` on your computer.
+its input says what is missing. Results with your own water, OMs or measured
+positions stay in `reports/private/` on your computer.
 
 ## The reports of a new version
 

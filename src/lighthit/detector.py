@@ -56,6 +56,7 @@ from pathlib import Path
 import numpy as np
 from numpy.typing import ArrayLike
 
+from .baikal import baikal_model
 from .bgvd import BGVDModel, load_model
 from .event import (DIRECTED_SOURCE_DEGREE, EventTransport, SourceComponent, common_time_origins,
                     flash_receiver_settings, laser_config, laser_kernel)
@@ -115,8 +116,9 @@ class Detector:
 
     Parameters
     ----------
-    model : BGVDModel
-        Water, OM response and geometry (:func:`lighthit.load_model`).
+    model : BGVDModel, optional
+        Water, OM response and geometry (:func:`lighthit.load_model`); one
+        cluster of Baikal-GVD (:func:`lighthit.baikal_model`) when omitted.
     data : Path, optional
         The data bundle: ``tables/rte-cache`` and the prepared shower and muon
         tables next to it. A flash through the laser table and :meth:`direct`
@@ -136,16 +138,15 @@ class Detector:
 
     Example
     -------
-    >>> from lighthit.examples.synthetic import baikal_like_model
-    >>> detector = Detector(baikal_like_model(strings=2, modules=3), bin_ns=2.5)
+    >>> detector = Detector(bin_ns=2.5)
     >>> detector.n_oms, len(detector.edges_ns) - 1
-    (6, 320)
+    (288, 320)
     """
 
-    def __init__(self, model: BGVDModel, *, data: str | Path | None = None,
+    def __init__(self, model: BGVDModel | None = None, *, data: str | Path | None = None,
                  laser: str | Path | None = None, threads: int | None = None,
                  bin_ns: float = READOUT_BIN_NS) -> None:
-        self.model = model
+        self.model = baikal_model() if model is None else model
         self.data = None if data is None else Path(data).expanduser()
         self.laser = None if laser is None else Path(laser).expanduser()
         self.threads = threads
@@ -217,8 +218,7 @@ class Detector:
 
         Example
         -------
-        >>> from lighthit.examples.synthetic import baikal_like_model
-        >>> Detector(baikal_like_model(strings=2, modules=3)).subset([0, 2]).n_oms
+        >>> Detector().subset([0, 2]).n_oms
         2
         """
         oms = np.asarray(oms)
@@ -267,8 +267,7 @@ class Detector:
         The light of an event needs the tables of a bundle:
 
         >>> from lighthit.direct_ring import example_step
-        >>> from lighthit.examples.synthetic import baikal_like_model
-        >>> Detector(baikal_like_model(strings=2, modules=3)).response(example_step())
+        >>> Detector().response(example_step())
         Traceback (most recent call last):
         ...
         ValueError: events need the data bundle: Detector.open(path) or LIGHTHIT_DATA

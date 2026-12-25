@@ -67,12 +67,12 @@ complete cache occupied 1,588,312,480 bytes (1.48 GiB). Measure the complete bui
 fresh directory with
 
 ```sh
-NUMBA_NUM_THREADS=4 PYTHONPATH=src python scripts/synthetic_measurements.py --cache measured-cache
+NUMBA_NUM_THREADS=4 PYTHONPATH=src python scripts/flash_demo_measurements.py --cache measured-cache
 ```
 
 The flash uses the directional RTE table for both scattered contributions.
 The four pencil products supply the first-entry profiles used in track and
-shower calculations. The [table-building notebook](../notebooks/synthetic_glass_tables.ipynb)
+shower calculations. The [table-building notebook](../notebooks/flash_tables.ipynb)
 reads rows from those full grids.
 
 ```mermaid
@@ -95,7 +95,7 @@ flowchart LR
 | `q1-bands` | Fold the geometry with attenuation and detector response at the flash line. |
 | Directional RTE | Solve the directional response at the flash line for order 1 and order ≥2. |
 
-![Reference pencil profiles](figures/synthetic_glass_tables/01-cumulative-rows.png)
-![Adaptive time grid](figures/synthetic_glass_tables/02-adaptive-profile.png)
-![Straight-path geometry](figures/synthetic_glass_tables/03-cumulative-rows.png)
-![Optically weighted path profiles](figures/synthetic_glass_tables/04-cumulative-rows.png)
+![Reference pencil profiles](figures/flash_tables/01-cumulative-rows.png)
+![Adaptive time grid](figures/flash_tables/02-adaptive-profile.png)
+![Straight-path geometry](figures/flash_tables/03-cumulative-rows.png)
+![Optically weighted path profiles](figures/flash_tables/04-cumulative-rows.png)

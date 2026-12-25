@@ -5,8 +5,9 @@ import json
 import numpy as np
 import pytest
 
+import lighthit as lh
 from lighthit import cli, compact, selftest
-from lighthit.examples import pencil_validation, synthetic
+from lighthit.examples import flash, pencil_validation
 from lighthit.providers import load_bgvd_water
 
 
@@ -16,8 +17,8 @@ from lighthit.providers import load_bgvd_water
     *((compact.main, [name]) for name in ("pack", "unpack", "verify", "compare")),
     (selftest.main, []),
     (pencil_validation.main, []),
-    (synthetic.main, []),
-    *((synthetic.main, [name]) for name in ("geometry", "cache", "run")),
+    (flash.main, []),
+    *((flash.main, [name]) for name in ("geometry", "cache", "run")),
 ])
 def test_command_help(main, args, capsys):
     with pytest.raises(SystemExit) as error:
@@ -62,8 +63,8 @@ def test_pencil_validation_saves_analytic_controls(tmp_path):
 
 
 def test_demo_geometry_reports_detector_bounds(capsys):
-    detector = synthetic.baikal_like_detector()
-    assert synthetic.main(["geometry"]) is None
+    detector = lh.baikal_model().detector
+    assert flash.main(["geometry"]) is None
     bounds = json.loads(capsys.readouterr().out)["array"]
     assert bounds["modules"] == len(detector)
     np.testing.assert_array_equal(bounds["bounds_min_m"], detector.positions_m.min(axis=0))
@@ -73,7 +74,7 @@ def test_demo_geometry_reports_detector_bounds(capsys):
 def test_missing_demo_cache_explains_how_to_build_it(tmp_path, capsys):
     cache = tmp_path / "with spaces"
     with pytest.raises(SystemExit) as error:
-        synthetic.main(["run", "--cache", str(cache), "--output", str(tmp_path / "out")])
+        flash.main(["run", "--cache", str(cache), "--output", str(tmp_path / "out")])
     assert error.value.code == 2
     assert "lighthit-demo cache --cache" in capsys.readouterr().err
     assert not (tmp_path / "out").exists()

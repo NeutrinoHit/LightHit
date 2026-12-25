@@ -10,13 +10,13 @@ tables:
 
 - :func:`cumulative_rows`: the first and the last angular row of one
   branch, each divided by its asymptotic charge, show how the profile changes
-  across the branch (``docs/figures/synthetic_glass_tables/01``, ``03``,
+  across the branch (``docs/figures/flash_tables/01``, ``03``,
   ``04``);
 - :func:`adaptive_profile`: the coarse time knots of the adaptive atlas
-  lie on the reference profile (``docs/figures/synthetic_glass_tables/02``).
+  lie on the reference profile (``docs/figures/flash_tables/02``).
 
 The coordinate :math:`u = \operatorname{asinh}((t - t_f)/w)` is the sinh time
-grid of :mod:`lighthit.receiver_time`; ``docs/synthetic-demo.md`` shows the
+grid of :mod:`lighthit.receiver_time`; ``docs/flash-demo.md`` shows the
 figures.
 """
 

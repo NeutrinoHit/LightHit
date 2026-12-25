@@ -64,7 +64,7 @@ threads, the first and second calls took 1.57 s and 1.20 s. Reproduce the
 measurement with
 
 ```sh
-NUMBA_NUM_THREADS=4 PYTHONPATH=src python scripts/synthetic_measurements.py
+NUMBA_NUM_THREADS=4 PYTHONPATH=src python scripts/flash_demo_measurements.py
 ```
 
 `lighthit-pencil-check --output pencil` solves a directed pencil by the RTE

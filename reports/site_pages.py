@@ -235,7 +235,7 @@ def front_page(runs: dict[str, list[dict]], records: list[dict], *, private: boo
     """The newest run and the list of all."""
     lead = ('<p class="lead">What does LightHit compute, how exactly and how fast? Every check is one short file with one '
             'question. After each new version all of them run again, and the answers are here with their pictures, '
-            'events in 3D and code. The water and the optical modules (OMs) are synthetic, so you can repeat everything.</p>')
+            'events in 3D and code. The water and the optical modules (OMs) are those of Baikal-GVD and come with the package, so you can repeat everything.</p>')
     if not runs:
         return page("LightHit reports", f"<h1>LightHit reports</h1>{lead}<p>No results yet.</p>", depth=0, private=private)
     newest = next(iter(runs))

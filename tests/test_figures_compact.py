@@ -5,7 +5,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 
-from lighthit.figures import compact, synthetic_glass_tables
+from lighthit.figures import compact, flash_tables
 
 
 def test_encoding_error_uses_the_row_scale():
@@ -18,7 +18,7 @@ def test_encoding_error_uses_the_row_scale():
 
 
 def test_glass_profiles_are_normalized():
-    figure = synthetic_glass_tables.cumulative_rows(
+    figure = flash_tables.cumulative_rows(
         [0., 1.], [0., 2.], [0., 4.], coordinate="Path", title="CDF")
     for profile in figure.axes[0].lines:
         np.testing.assert_array_equal(profile.get_ydata(), [0., 1.])
@@ -26,7 +26,7 @@ def test_glass_profiles_are_normalized():
 
 
 def test_adaptive_profile_uses_reference_charge_for_both_grids():
-    figure = synthetic_glass_tables.adaptive_profile(
+    figure = flash_tables.adaptive_profile(
         [0., 0.5, 1.], [0., 2., 4.], adaptive_grid=[0., 1.], adaptive_row=[0., 3.])
     reference, adaptive = figure.axes[0].lines
     np.testing.assert_array_equal(reference.get_ydata(), [0., 0.5, 1.])
@@ -41,10 +41,10 @@ def test_zero_row_is_drawn_with_scale_one():
 
 
 def test_row_without_light_is_drawn_as_zeros():
-    figure = synthetic_glass_tables.cumulative_rows(
+    figure = flash_tables.cumulative_rows(
         [0., 1.], [0., 0.], [0., 4.], coordinate="Path", title="CDF")
     empty, lit = figure.axes[0].lines
     np.testing.assert_array_equal(empty.get_ydata(), [0., 0.])
     np.testing.assert_array_equal(lit.get_ydata(), [0., 1.])
-    assert synthetic_glass_tables.asymptotic_charge([0., 0.]) == 1.0
+    assert flash_tables.asymptotic_charge([0., 0.]) == 1.0
     plt.close(figure)

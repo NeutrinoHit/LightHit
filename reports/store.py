@@ -5,7 +5,7 @@ Layout::
     data/<version>/<machine>/<check>.json             the record
     data/<version>/<machine>/<check>--<name>.png      its pictures, light and .dark
     data/<version>/<machine>/viewers/<check>--*.html  its 3D pages (not in git)
-    private/...                                       the same for any model but the synthetic one
+    private/...                                       the same for a model that is not in the package
 
 The JSON and the pictures of all versions are in git. The 3D pages of a version
 travel in the archive ``lighthit-reports-<version>.tar.gz`` of its release.

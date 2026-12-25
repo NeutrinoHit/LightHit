@@ -87,7 +87,7 @@ otherwise the row-scaled single-precision form is used, if it meets
 
 For the analytic CDF family in ``notebooks/compact.ipynb``, a tolerance of
 ``1e-6`` gives a rank-five single-precision POD with maximum normalized
-error ``1.64e-7``. ``scripts/synthetic_measurements.py`` reproduces this test.
+error ``1.64e-7``. ``scripts/flash_demo_measurements.py`` reproduces this test.
 
 ``--drop-rte-order1`` omits the order-1 moments of the RTE tables. The
 shower and muon routes take Q1 from the first-entry pencil tables and read

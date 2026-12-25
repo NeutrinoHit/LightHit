@@ -266,7 +266,7 @@ def test_python_m_build_produces_clean_archives(tmp_path):
     assert "lighthit/assets/vendor/three.LICENSE" in names
     assert "lighthit/tests/test_public_smoke.py" in names
     assert "lighthit/muon/response_cubature.py" in names
-    assert "lighthit-demo = lighthit.examples.synthetic:main" in entry_points
+    assert "lighthit-demo = lighthit.examples.flash:main" in entry_points
     assert "lighthit-selftest = lighthit.selftest:main" in entry_points
 
     with tarfile.open(sdists[0]) as archive:

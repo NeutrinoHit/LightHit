@@ -16,21 +16,22 @@ CELL_TIMEOUT_S = 1200
 
 @pytest.fixture(scope="session")
 def full_demo_cache(tmp_path_factory):
-    """Build the cache once for both synthetic notebooks."""
-    from lighthit.examples import synthetic
+    """Build the cache once for both notebooks of the flash."""
+    from lighthit import baikal_model
+    from lighthit.examples import flash
 
     prebuilt = os.environ.get("LIGHTHIT_DEMO_CACHE")
     if prebuilt:
         cache = Path(prebuilt).resolve()
-        synthetic.load_demo_kernel(cache, synthetic.baikal_like_detector())
+        flash.load_demo_kernel(cache, baikal_model().detector)
         return cache
 
     cache = tmp_path_factory.mktemp("full-demo-cache")
     args = ["cache", "--cache", str(cache)]
-    synthetic.main(args)
+    flash.main(args)
     timestamps = {path: path.stat().st_mtime_ns for path in cache.rglob("*") if path.is_file()}
     assert timestamps
-    synthetic.main(args)
+    flash.main(args)
     assert {path: path.stat().st_mtime_ns for path in timestamps} == timestamps
     return cache
 
@@ -39,7 +40,7 @@ def full_demo_cache(tmp_path_factory):
 def test_notebook_runs(path, request, monkeypatch, tmp_path):
     if not request.config.getoption("--notebooks"):
         pytest.skip("pass --notebooks to run the notebooks")
-    public = path.stem in {"lighthit-standalone", "synthetic_glass_tables", "compact"}
+    public = path.stem in {"lighthit-standalone", "flash_tables", "compact"}
     if not public and not os.environ.get("LIGHTHIT_DATA"):
         pytest.skip("set LIGHTHIT_DATA to the data bundle")
     if path.stem == "laser":
@@ -54,11 +55,11 @@ def test_notebook_runs(path, request, monkeypatch, tmp_path):
     # the kernel runs in notebooks/ and must import this checkout
     monkeypatch.setenv("PYTHONPATH", os.pathsep.join(
         [str(ROOT / "src"), os.environ.get("PYTHONPATH", "")]))
-    if path.stem in {"lighthit-standalone", "synthetic_glass_tables"}:
+    if path.stem in {"lighthit-standalone", "flash_tables"}:
         cache = request.getfixturevalue("full_demo_cache")
         monkeypatch.setenv("LIGHTHIT_DEMO_CACHE", str(cache))
     if path.stem == "lighthit-standalone":
-        from lighthit.examples.synthetic import main
+        from lighthit.examples.flash import main
 
         # Also verify the installed command's read-only transport entry point.
         main(["run", "--cache", str(cache), "--output", str(tmp_path / "cli")])

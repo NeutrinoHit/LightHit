@@ -8,12 +8,11 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 import lighthit as lh
-from lighthit.examples import synthetic
 
 
 def check(report):
-    # 288 synthetic OMs. Direct light needs no tables; `report.detector` brings them for all the light.
-    detector = lh.Detector(synthetic.baikal_like_model(strings=8, modules=36, string_radius_m=60.0))
+    # One cluster of Baikal-GVD, 288 OMs. Direct light needs no tables; `report.detector` brings them for all the light.
+    detector = lh.Detector()
     place = lh.SourcePose(position_m=[30.0, 0.0, 0.0], direction=[0.30, -0.20, 0.93])
     shower = lh.SyntheticShower.gaussian(place, charged_track_length_m=500.0)
     light = report.time("direct light", lambda: detector.direct(shower.elements))

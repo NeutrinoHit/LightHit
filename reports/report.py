@@ -15,9 +15,11 @@ Method
 2. The record exists from the first moment with the status ``running``. A
    process that is killed leaves this status, and ``run.py`` turns it into an
    error.
-3. A record is public when the water and the OMs are those of
-   :mod:`lighthit.examples.synthetic`. Any other model makes it private: such
-   records stay in ``reports/private/`` and never reach the site.
+3. A record is public when the water and the OMs come with the package:
+   :func:`lighthit.baikal_model`, or the artificial ones of
+   :mod:`lighthit.examples.synthetic`. Your own water, OMs or measured
+   positions make it private: such records stay in ``reports/private/`` and
+   never reach the site.
 
 The end of a check is one of ``STATUS``.
 """
@@ -136,11 +138,16 @@ def computer() -> dict:
                 python=platform.python_version(), numpy=numpy.__version__, numba=numba.__version__)
 
 
-def is_synthetic(array, medium=None) -> bool:
-    """Whether the OMs, and the water if given, are the public synthetic ones, by their stated origin (step 3)."""
+def is_public(array, medium=None) -> bool:
+    """Whether the OMs, and the water if given, come with the package, by their stated origin (step 3)."""
+    import lighthit
     from lighthit.examples import synthetic
-    return (array.provenance == synthetic.baikal_like_detector().provenance
-            and (medium is None or medium.provenance == synthetic.synthetic_medium_model().provenance))
+    baikal = lighthit.baikal_model()
+    regular_array = baikal.detector.provenance.partition(" of ")[0]     # of any number of clusters
+    arrays = (array.provenance.partition(" of ")[0] == regular_array
+              or array.provenance == synthetic.baikal_like_detector().provenance)
+    waters = {baikal.medium.provenance, synthetic.synthetic_medium_model().provenance}
+    return arrays and (medium is None or medium.provenance in waters)
 
 
 def watch_models(record: dict) -> None:
@@ -149,9 +156,9 @@ def watch_models(record: dict) -> None:
     make = lighthit.Detector.__init__
 
     @wraps(make)
-    def watched(self, model, *args, **kwargs):
-        record["private"] = record["private"] or not is_synthetic(model.detector, model.medium)
-        make(self, model, *args, **kwargs)
+    def watched(self, *args, **kwargs):
+        make(self, *args, **kwargs)
+        record["private"] = record["private"] or not is_public(self.model.detector, self.model.medium)
 
     lighthit.Detector.__init__ = watched
 
@@ -284,9 +291,9 @@ class Report:
     def viewer(self, name: str, response, *, source=None) -> None:
         """The 3D page of a response; ``source`` draws the particle or the laser."""
         import lighthit
-        self.record["private"] = self.record["private"] or not is_synthetic(response.detector)
+        self.record["private"] = self.record["private"] or not is_public(response.detector)
         payload = lighthit.viewer_payload(response, source=source, event_id=slug(name), label=name,
-                                          detector_label="synthetic water and OMs")
+                                          detector_label="water and OMs of Baikal-GVD")
         page = lighthit.write_event_viewer(payload, self.folder / f"{slug(name)}.html")
         page.with_suffix(".json").unlink()      # the page holds the same data
         self.record["blocks"].append(dict(kind="viewer", title=name, page=page.name))

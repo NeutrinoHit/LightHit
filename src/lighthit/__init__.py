@@ -29,8 +29,9 @@ Method
    and ``SphereSurface`` describe the OMs and their receiving surface.
    ``GeometryRegion``, ``DetectorGeometrySummary``, ``describe_geometry`` and
    ``point_source_radial_range`` describe the detector and table extent.
-   ``load_bgvd_model`` and ``load_model`` supply these inputs together as a
-   ``BGVDModel`` with an optional tabulated ``OMResponse``.
+   ``baikal_model`` supplies all of them for Baikal-GVD, the default;
+   ``load_model`` reads a stored ``BGVDModel`` with its tabulated
+   ``OMResponse`` and ``load_bgvd_model`` the files of ``bgvd_model``.
 2. Place a source with ``SourcePose`` and use an ``IsotropicFlash``,
    ``CherenkovTrack``, ``G4Shower``, ``SyntheticShower`` or the underlying
    ``SpectralLightElements``. ``ShowerBasis`` describes the angular basis.
@@ -77,6 +78,7 @@ from .prompt_response import PromptTransportResponse, OrderNotComputedError
 from .shower_basis import ShowerBasis
 from .ge2_kernel_store import Ge2KernelStore
 from .bgvd import BGVDModel, OMResponse, load_bgvd_model, load_model
+from .baikal import baikal_model
 from .api import build
 from .viewer import viewer_payload, merge_event_viewers, write_event_viewer
 
@@ -93,7 +95,7 @@ __all__ = [
     "CacheProgress", "CacheBuildEntry", "CacheBuildReport", "TransportKernel",
     "TransportResponse", "HybridTransportResponse", "TransportComponent",
     "PromptConfig", "PromptTransportResponse", "OrderNotComputedError",
-    "BGVDModel", "OMResponse", "load_bgvd_model", "load_model", "build", "viewer_payload",
+    "BGVDModel", "OMResponse", "baikal_model", "load_bgvd_model", "load_model", "build", "viewer_payload",
     "merge_event_viewers", "write_event_viewer", "MuonTransport", "MuonData", "Detector",
 ]
 

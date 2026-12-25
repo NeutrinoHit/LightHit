@@ -41,7 +41,7 @@ The documentation is not part of the PyPI package.
 | `sources-and-models.md` | source objects, Geant4 input, the BGVD model loaders and model file, manifests and the data bundle |
 | `viewer.md` | the HTML event viewer and its payload |
 | [command-line.md](command-line.md) | point Green solver, installation check, pencil validation and optical bundles |
-| [synthetic-demo.md](synthetic-demo.md) | full synthetic glass tables, cache requirements and flash transport |
+| [flash-demo.md](flash-demo.md) | full synthetic glass tables, cache requirements and flash transport |
 | `experimental.md` | every module of `lighthit.experimental` with its status |
 
 Every idea tried in LightHit (routes, options, research modules and scripts),
