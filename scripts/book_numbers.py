@@ -9,8 +9,9 @@ numbers of the text are read from their variables. The pages take them from
 
 Method
 ------
-1. Run the blocks of a chapter in order, in an empty directory where
-   ``laser-450`` is the table of ``LIGHTHIT_LASER_DATA``.
+1. Run the blocks of a chapter in order, in a process of its own (Geant4 allows
+   one simulation per process) and in an empty directory where ``laser-450`` is
+   the table of ``LIGHTHIT_LASER_DATA``.
 2. Evaluate the expressions of :data:`NUMBERS` on the variables of the chapter.
 3. Write the numbers and copy the pictures of :data:`PICTURES` to ``docs/figures/use``.
 
@@ -21,10 +22,12 @@ Usage::
 Chapters that are not named keep their numbers.
 """
 import argparse
+from concurrent.futures import ProcessPoolExecutor
 import io
 import json
 import os
 from contextlib import redirect_stdout
+from multiprocessing import get_context
 from pathlib import Path
 import re
 import shutil
@@ -79,14 +82,14 @@ def main() -> None:
     os.environ["MPLBACKEND"] = "Agg"
     os.environ["BROWSER"] = "true"
     numbers = json.loads(OUTPUT.read_text()) if OUTPUT.is_file() else {}
-    with TemporaryDirectory() as folder:
+    one_chapter = ProcessPoolExecutor(1, mp_context=get_context("spawn"), max_tasks_per_child=1)
+    with TemporaryDirectory() as folder, one_chapter:
         folder = Path(folder)
         if "LIGHTHIT_LASER_DATA" in os.environ:
             (folder / "laser-450").symlink_to(Path(os.environ["LIGHTHIT_LASER_DATA"]).resolve())
         for number in chapters:
-            numbers[f"ch{number}"] = run_chapter(number, folder)
+            numbers[f"ch{number}"] = one_chapter.submit(run_chapter, number, folder).result()
             sys.stdout.write(f"{number}: {json.dumps(numbers[f'ch{number}'])}\n")
-        os.chdir(ROOT)
         for name in PICTURES:
             if (folder / name).is_file():
                 shutil.copy2(folder / name, ROOT / "docs" / "figures" / "use" / name)

@@ -76,7 +76,7 @@ plt.savefig("first-light.png")
 ```{figure} ../figures/use/first-light.png
 :width: 75%
 
-The string nearest to the electron. Each dot is an OM; its area grows with the
+The central string, 30 m from the electron. Each dot is an OM; its area grows with the
 charge. The OMs closest in height see the light first. The string is brightest
 above the electron, which flies upwards: Cherenkov light goes forward.
 ```
