@@ -33,7 +33,7 @@ def check(report):
         position_m=[20.0, 0.0, 0.0], photons=1e8, wavelength_nm=450.0)
     charge_pe = report.detector.flash_charge(laser)
     report.number("charge of the array", charge_pe.sum(), unit="pe",
-                  expected=502.0, tolerance=1.0)
+                  expected=138.8, tolerance=0.5)
 ```
 
 The page [Add your test](https://neutrinohit.github.io/LightHit/reports/add-your-test.html)
