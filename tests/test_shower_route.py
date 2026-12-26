@@ -345,6 +345,27 @@ def test_delayed_copy_is_the_same_light_on_a_shifted_clock(kernel4):
     assert np.max(np.abs(pair.components_pe[:, :, 2] - expected)) <= 1e-6 * scale
 
 
+def test_late_steps_that_emit_in_no_node_band_add_no_folded_light(kernel4):
+    """A late step above the threshold at the shortest wavelength only: a cell without orders >= 2."""
+    config = ShowerConfig(basis=lh.ShowerBasis(cell_m=0.5), prompt=lh.PromptConfig(screen=False),
+                          frequency_nodes=9, band_rank=1, delayed_cell_ns=100.0)
+    fold = BandFold.of(kernel4, rank=1)
+    phase_index = fold.phase_index
+    node_index = max(fold.phase_index[band] for band in fold.bands)
+    assert node_index < phase_index.max()
+    beta = 2 / (node_index + phase_index.max())
+    first = shower()
+    slow = replace(first.subset(np.arange(len(first)) == 0), beta=np.array([beta]),
+                   start_ns=first.start_ns[:1] + 250.0, end_ns=first.end_ns[:1] + 250.0)
+    both = replace(first, **{name: np.concatenate([getattr(first, name), getattr(slow, name)])
+                             for name in ("start_m", "direction", "length_m", "coefficient0", "coefficient2",
+                                          "beta", "start_ns", "end_ns", "row_index", "uid")})
+    alone = transport_shower(kernel4, first, config=config)
+    pair = transport_shower(kernel4, both, config=config, time_origin_ns=alone.time_origin_ns)
+    assert pair.metadata["delayed_light"]["groups_in_window"] == 0
+    np.testing.assert_allclose(pair.charge_components_pe[:, 2], alone.charge_components_pe[:, 2], rtol=1e-12)
+
+
 def test_build_prepares_a_saveable_ge2_pack(tmp_path, prompt_glass_four):
     """build() fills the >=2 pack, so the saved pack is complete and reusable."""
     from lighthit.ge2_kernel_store import Ge2KernelStore

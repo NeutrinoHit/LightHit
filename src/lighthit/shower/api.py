@@ -1194,26 +1194,41 @@ def _compilation_key(kernel, light, config, *, tables, clock, n_group_max):
             config.prompt_delay_ns, config.delayed_cell_ns, float(clock.edges_ns[-1]))
 
 
+def _emits_in_node_band(elements, fold) -> np.ndarray:
+    r"""Steps above the Cherenkov threshold :math:`\beta n_b > 1` in at least one node band :math:`b`.
+
+    The phase index grows towards short waves, so a slow step may shine there
+    and in no node band: the fold gives it no light of the orders >= 2.
+    """
+    return elements.beta * max(fold.phase_index[band] for band in fold.bands) > 1
+
+
 def _compile_folded_source(kernel, light, delays, *, tables, config):
-    """Compile the on-time steps, the zero-frequency delayed steps and each delay cell."""
+    """Compile the on-time steps, the zero-frequency delayed steps and each delay cell.
+
+    Delayed steps that emit in no node band (:func:`_emits_in_node_band`) carry
+    no folded light: a cell made of such steps alone is left out.
+    """
     omega = tables.omega
+    emits = _emits_in_node_band(light.elements, tables.fold)
     options = dict(phase_index=light.max_phase, basis=config.basis, fold=tables.fold)
     on_time = _compile_part(kernel, light.elements, delays.prompt, frequencies=omega, **options)
     late = ~delays.prompt
     # omega[0] = 0 (checked in _shower_tables): the delayed steps enter only
     # their time-integrated charge here; their bins come from the delay cells below.
     delayed_zero = (_compile_part(kernel, light.elements, late, frequencies=omega[:1], **options)
-                    if np.any(late) else None)
+                    if np.any(late & emits) else None)
+    shining = [group for group in delays.delayed if np.any(group.mask & emits)]
     delayed = [_ShiftedSource(
         group.shift_ns,
         zero=_compile_part(kernel, light.elements, group.mask, frequencies=omega[:1], **options),
         compile_points=partial(_compile_part, kernel, light.elements, group.mask, frequencies=omega, **options))
-        for group in delays.delayed]
+        for group in shining]
     if not delayed:
         return _FoldedSource(on_time, delayed_zero, delayed, None)
     # the steps of all cells, each on the clock of its cell
     shift_ns, in_cell = np.zeros(len(light.elements)), np.zeros(len(light.elements), bool)
-    for group in delays.delayed:
+    for group in shining:
         shift_ns[group.mask] = group.shift_ns
         in_cell |= group.mask
     together = replace(light.elements, start_ns=light.elements.start_ns - shift_ns,
