@@ -37,7 +37,7 @@ scripts = [
   "tools/tables/build_surface_preview.py",
   "tools/tables/build_receiver_bundle.py",
   "tools/tables/export_receiver_bundle.py",
-  "tools/tables/_atomic.py",
+  "src/lighthit/_atomic.py",
 ]
 tests = ["tests/test_receiver_first.py", "tests/test_receiver_vertex.py", "tests/test_receiver_contract.py", "tests/test_receiver_geometry.py", "tests/test_receiver_first_atlas.py", "tests/test_receiver_spectral.py", "tests/test_receiver_prompt.py", "tests/test_first_time_beta.py", "tests/test_surface_preview_mc.py", "tests/test_preview_positivity.py"]
 
