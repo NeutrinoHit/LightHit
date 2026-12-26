@@ -5,6 +5,10 @@ counts those that enter an OM. It shares no code with the solver of the tables.
 Two orders are compared, light scattered once and light scattered twice or
 more, for an OM that looks at the flash and one that looks away. A ratio passes
 when it differs from one by less than three statistical errors and 1 %.
+
+The distances up to 250 m decide. Farther away a flash of 10⁸ photons leaves
+about 10⁻⁸ photoelectrons or less in an OM, and the light scattered once, a few
+percent of that, sinks below the numerical error of the tables. These points are shown as well.
 """
 import sys
 
@@ -21,6 +25,8 @@ import flash_tables_mc as photons  # noqa: E402
 NEAR_PHOTONS = 80_000
 FAR_PHOTONS = 12_000
 WAVELENGTH_NM = 450.0
+#: Largest distance at which a ratio must pass, m.
+CHECKED_M = 250.0
 LOOKS = {"looks at the flash": 1.0, "looks away": -1.0}
 
 
@@ -53,7 +59,9 @@ def check(report):
             sigma = error[:, order, side] / mean[:, order, side]
             # The worst point of a curve speaks for all: its distance from one in units of the allowance.
             excess = np.abs(ratio - 1) / (3 * sigma + 0.01)
-            report.number(f"{words}, {label}: worst deviation / allowed", excess.max(), expected=0.0, tolerance=1.0)
+            checked = radii_m <= CHECKED_M
+            report.number(f"{words}, {label}: worst deviation / allowed", excess[checked].max(), expected=0.0, tolerance=1.0)
+            report.number(f"{words}, {label}: the same beyond {CHECKED_M:.0f} m", excess[~checked].max())
             panels[side].errorbar(radii_m, ratio, sigma, fmt="o-", color=SERIES[order + 1], label=label)
             rows += [[f"{words}, {label}", radius_m, value, spread] for radius_m, value, spread in zip(radii_m, ratio, sigma)]
         panels[side].set(xscale="log", ylabel="table / Monte Carlo", title=f"The OM {words}")
