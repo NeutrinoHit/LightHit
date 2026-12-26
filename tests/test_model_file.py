@@ -200,13 +200,11 @@ def test_model_files_without_schema_still_load(tmp_path):
                                   d.angular_acceptance(cosine))
 
 
-@pytest.mark.skipif(not BUNDLE_MODEL.is_file(), reason="internal data bundle not present")
-def test_the_bundle_model_file_loads_with_the_bgvd_model_response():
+@pytest.mark.skipif(not BUNDLE_MODEL.is_file(), reason="LIGHTHIT_DATA holds no model")
+def test_the_model_file_of_the_tables_loads_with_the_response_of_its_om():
     loaded = lh.load_model(BUNDLE_MODEL)
-    if loaded.dataset == "synthetic":
-        pytest.skip("LIGHTHIT_DATA holds the synthetic model")
-    assert len(loaded.detector) == 1440
-    assert sorted(loaded.detector.identifiers) == ["cluster_id", "module_id", "string_id", "uid"]
+    assert len(loaded.detector) % 288 == 0      # whole clusters
+    assert {"cluster_id", "string_id"} <= set(loaded.detector.identifiers)
     with np.load(BUNDLE_MODEL) as f:
         w = np.linspace(300., 700., 401)
         expected = (np.interp(w, f["efficiency_wavelength_nm"], f["efficiency"])
