@@ -195,7 +195,7 @@ def single_scattering_path_rate(path_m: float, radius_m: float, cosine: float,
     ...                 extinction_per_m=medium.extinction_per_m, g=medium.g,
     ...                 nodes=nodes, weights=weights)
     >>> rate = single_scattering_path_rate(25.0, **geometry)
-    >>> bool(rate == path_rate_numpy(25.0, **geometry)), f"{rate:.4e}"
+    >>> bool(abs(rate / path_rate_numpy(25.0, **geometry) - 1) < 1e-13), f"{rate:.4e}"
     (True, '1.3894e-08')
 
     With isotropic scattering and the same geometry,

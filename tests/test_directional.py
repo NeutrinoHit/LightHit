@@ -677,14 +677,16 @@ def test_a_medium_without_scattering_gives_a_zero_table():
 
 
 def test_bessel_blocks_on_disk_give_the_table_of_blocks_in_memory(tmp_path):
-    """The block size fixes only where the weights live, not the table."""
+    """The block size fixes only where the weights live; the table is the same to rounding."""
     grid = CacheGrid.geometric(2.0, 20.0, n_radii=5, omega_per_ns=[0.0])
     whole = DirectionalCache.build(medium(), small_settings(), grid, acceptance_degree=1)
     split = DirectionalCache.build(medium(), small_settings(), grid, acceptance_degree=1,
                                    radius_chunk=2, scratch_dir=tmp_path)
     assert whole.timings_s["temporary_disk_bytes"] == 0
     assert split.timings_s["temporary_disk_bytes"] > 0
-    assert np.array_equal(whole.coefficients, split.coefficients)
+    # BLAS may sum a block of another size in another order: 1.6e-17 of the largest coefficient on x86-64
+    np.testing.assert_allclose(split.coefficients, whole.coefficients, rtol=0,
+                               atol=1e-15 * np.abs(whole.coefficients).max())
 
 
 def test_the_build_report_names_the_steps_and_the_sizes():

@@ -122,8 +122,12 @@ def test_the_geometry_reference_refuses_a_moved_chord():
         align_to_geometry_reference([moved], reference)
 
 
-def test_the_centroid_path_is_bit_for_bit_the_recorded_one():
-    """The centroid stencil and the geometry reference against tests/data, recorded at f297e98."""
+def test_the_centroid_path_is_the_recorded_one_to_rounding():
+    """The centroid stencil and the geometry reference against tests/data, recorded at f297e98.
+
+    The recording was made on macOS arm64, where the arrays agree bit for bit;
+    on Linux x86-64 they differ by 3.6e-15 of the largest value of an array.
+    """
     import importlib.util
     script = Path(__file__).parents[1] / "scripts" / "shower_basis" / "record_centroid_reference.py"
     spec = importlib.util.spec_from_file_location("record_centroid_reference", script)
@@ -133,7 +137,8 @@ def test_the_centroid_path_is_bit_for_bit_the_recorded_one():
     actual = module.record("lighthit.axial_slices")
     assert sorted(actual) == sorted(recorded.files)
     for name in recorded.files:
-        np.testing.assert_array_equal(actual[name], recorded[name], err_msg=name)
+        largest = np.abs(recorded[name]).max(initial=0)
+        np.testing.assert_allclose(actual[name], recorded[name], rtol=0, atol=1e-13 * largest, err_msg=name)
 
 
 def test_a_single_field_gives_a_single_source():

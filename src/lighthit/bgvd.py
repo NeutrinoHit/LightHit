@@ -324,7 +324,7 @@ class OMResponse:
         >>> response = OMResponse(angular_parameters=[1.],
         ...     efficiency_wavelength_nm=[400., 500.], efficiency=[.2, .4],
         ...     transmission_wavelength_nm=[400., 500.], transmission=[.25, 1.])
-        >>> float(response.functions().spectral_efficiency(450.))
+        >>> round(float(response.functions().spectral_efficiency(450.)), 12)
         0.15
         """
         return OMResponseFunctions(

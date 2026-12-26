@@ -417,7 +417,7 @@ class SegmentPrimitive:
         Example
         -------
         >>> row = SegmentPrimitive.build(lambda u: np.ones((len(u), 1)), [0.0, 1.0], [0.0])
-        >>> row.primitive([-1.0, 0.25, 9.0])[:, 0].real.round(12).tolist()
+        >>> (row.primitive([-1.0, 0.25, 9.0])[:, 0].real.round(12) + 0.0).tolist()
         [0.0, 0.25, 1.0]
         """
         u = np.asarray(u_m, float)

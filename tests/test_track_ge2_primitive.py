@@ -110,7 +110,8 @@ def test_ten_looks_reproduce_any_cubic_of_the_look():
     looks = orientation_basis_looks()
     matrix = look_polynomials(looks)
     assert matrix.shape == (MONOMIALS, MONOMIALS)
-    assert np.linalg.cond(matrix) == pytest.approx(26.96, abs=0.01)
+    # candidates mirrored in n_z have equal norms, so rounding picks the set: 26.96 on macOS, 24.61 on Linux
+    assert np.linalg.cond(matrix) < 30
     coefficients = np.linspace(-1, 2, MONOMIALS)
     evaluate = lambda u: np.broadcast_to((matrix @ coefficients)[:, None, None], (MONOMIALS, len(u), 1)).astype(complex)
     row = build_track_ge2_orientation_row(evaluate, np.array([-1., 1.]), np.array([0.]))

@@ -122,14 +122,18 @@ def test_first_order_is_linear_in_mu_s_at_fixed_extinction():
 def test_single_bins_keeps_the_square_of_its_absolute_tolerance():
     """epsabs of single_bins is scaled by e^{-mu_t r}/(4 pi r**2) with r**2, as before.
 
-    At r = 30.253901 m, r * r and r**2 differ in the last bit, so the bins are
-    compared bit for bit with the same quadrature run with the old tolerance.
+    The bins are compared bit for bit with the same quadrature run with the old
+    tolerance, at a radius where r * r and r**2 differ in the last bit. Which
+    radii do depends on pow() of the C library, so the first one is searched for.
     """
     from lighthit.single import (BIN_SUBINTERVALS, BINS_ABSOLUTE, BINS_RELATIVE, TINY,
                                  path_rate_numpy, spheroid_rule)
     medium = synthetic_medium()
-    radius_m, cosine = 30.253901, 0.5
-    assert radius_m * radius_m != radius_m**2
+    radii_m = np.random.default_rng(1).uniform(20, 40, 20000).round(6).tolist()
+    radius_m = next((r for r in radii_m if r * r != r**2), None)
+    if radius_m is None:
+        pytest.skip("r * r equals r**2 at every radius with this C library")
+    cosine = 0.5
     speed = medium.speed_m_per_ns
     front = radius_m / speed
     edges_ns = np.array([front, front + 5.0, front + 50.0])

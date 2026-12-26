@@ -35,7 +35,7 @@ jobs:
           cache: pip
           cache-dependency-path: pyproject.toml
       - name: Install LightHit
-        run: python -m pip install -e '.[accelerate,viewer,figures,test]' particle h5py
+        run: python -m pip install -e '.[accelerate,viewer,figures,test]' setuptools build particle h5py
       - name: Run one sixth of the test files
         run: |
           ls tests/test_*.py src/lighthit/tests/test_*.py | awk 'NR % 6 == ${{ matrix.part }}' > part.txt

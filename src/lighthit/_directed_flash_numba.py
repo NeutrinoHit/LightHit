@@ -191,8 +191,8 @@ def emission_panels(distance_m: float, axis_angle_rad: float, law: EmissionNodes
     >>> from lighthit.phase_functions import HenyeyGreenstein
     >>> law = emission_nodes(HenyeyGreenstein(0.0))
     >>> edges = emission_panels(distance_m=2.0, axis_angle_rad=0.0, law=law, radius_m=1.0)
-    >>> np.degrees(edges).round(6).tolist()
-    [0.0, 0.117187, 0.46875, 1.875, 7.5, 30.0, 60.0, 90.0, 120.0, 180.0]
+    >>> np.degrees(edges).round(5).tolist()
+    [0.0, 0.11719, 0.46875, 1.875, 7.5, 30.0, 60.0, 90.0, 120.0, 180.0]
     """
     glass = np.arcsin(radius_m / distance_m)
     edges = [0., np.pi, glass]
