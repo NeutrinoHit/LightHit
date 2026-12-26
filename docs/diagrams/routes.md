@@ -88,7 +88,12 @@ classDiagram
     relative_time_edges_ns : np.ndarray
     active : np.ndarray
   }
-  class detail_threshold {
+  class _DetailCopy {
+    config : KernelConfig
+    detector : DetectorArray
+    kernel : TransportKernel
+  }
+  class DetailThreshold {
     report()
   }
   class OrderSums {
@@ -152,6 +157,8 @@ classDiagram
     source_elements()
   }
   CacheBuildReport --> CacheBuildEntry
+  _DetailCopy --> KernelConfig
+  _DetailCopy --> TransportKernel
   class DirectNodes {
     paths_m : np.ndarray
     weights : np.ndarray
@@ -654,7 +661,7 @@ flowchart LR
     transport_CacheBuildReport_as_dict[CacheBuildReport.as_dict]
     transport__ConsoleCacheProgress_plan[_ConsoleCacheProgress.plan]
     transport__ConsoleCacheProgress_complete[_ConsoleCacheProgress.complete]
-    transport_detail_threshold_report[detail_threshold.report]
+    transport_DetailThreshold_report[DetailThreshold.report]
     transport_OrderSums_charge_pe[OrderSums.charge_pe]
     transport_OrderSums_bins_pe[OrderSums.bins_pe]
     transport_OrderSums_select[OrderSums.select]

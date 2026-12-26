@@ -1197,6 +1197,8 @@ classDiagram
     mode_m : np.ndarray
     direct_m : np.ndarray
   }
+  class MuonTrackRefused {
+  }
   class _Segments {
     om : int
     source : SpectralLightElements

@@ -96,7 +96,7 @@ least `threshold_pe`. The event response records both thresholds. One
 component: the route's response is returned with `active` at
 `threshold_pe`.
 
-**Fallback**: a muon whose route raises the "unvalidated inner" error (a
+**Fallback**: a muon whose route raises `MuonTrackRefused` (a
 primary line through an OM centre, see `muon-route.md`) is transported by the
 shower route instead, also in later completion rounds, and listed in
 `route_fallbacks`. A muon or shower passing an OM closer than 3 m needs no

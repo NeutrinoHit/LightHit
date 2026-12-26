@@ -457,7 +457,7 @@ def test_input_errors_name_the_wrong_value():
 def test_axial_piece_raises_inside_the_outer_radius_not_only_the_inner_ball():
     """rho = 0 with u in [2, 12]: outside r_min = 1, inside r_max = 20, so the shell refuses it."""
     frame=transport.PieceFrame(z_m=np.array([12.]),radial_m=np.zeros((1,3)),rho_m=np.array([0.]))
-    with pytest.raises(ValueError,match='unvalidated inner'):
+    with pytest.raises(transport.MuonTrackRefused,match='centre of OM 0'):
         transport._radial_shell(frame,np.array([10.]),(1.,20.),om=0,near_oms=set())
 
 

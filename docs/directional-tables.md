@@ -160,19 +160,22 @@ numbers:
 | the frequencies, radial range and number of radii | the grid (the radii are geometric, so range and number fix them) |
 | `radial_phase` (`"flight"` for the routes) | the phase removed before the spline |
 | `L_A` | the pairs |
-| `"directional_m_blocks"` | the kind of kernel |
+| `KERNEL_KIND`, now `"directional_m_blocks"` | the method; a change of the solver that moves the numbers at equal settings takes a new name |
 | `receiver_contract` (`first_entry_contract`: glass radius, vertex numerics, scattering degree) | the boundary of step 3 |
 
 The angular backend, the OM positions, efficiency and area do not enter.
 `tests/test_directional.py` checks that the key changes with every entry and
 not with the provenance label, the backend or the detector, and that it
 equals a fixed reference key (the names of existing
-files). How a kernel finds a stored table and what it checks on load is in
+files). It also holds a few numbers of two small tables: when they move, the
+test asks for a new name of the method, so that a table of the earlier method
+is not read as one of the new. How a kernel finds a stored table and what it checks on load is in
 `computation.md` section "Tables".
 
 The file (`DirectionalCache.save`, `load`) is an `.npz` with `radii_m` (R,),
 `omega_per_ns` (W,), `coefficients` (W, R, L_s + 1, P, 2) complex and
-`metadata`, the JSON of `DirectionalCache.metadata()`: medium, settings,
+`metadata`, the JSON of `DirectionalCache.metadata()`: the method (absent in
+files written before 0.4.0a7), medium, settings,
 source and acceptance degrees, `moment_orders`, `radial_phase`, units,
 angular backend, receiver contract and build times.
 

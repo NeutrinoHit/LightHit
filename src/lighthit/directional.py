@@ -225,9 +225,15 @@ FIRST_ENTRY_SCHEMA = "lighthit/first-entry-sphere/1"
 #: ``receiver_contract``.
 FIRST_ENTRY_SOLVER = "boundary-jump-exact-free-tail"
 
-#: Kind of kernel written into :func:`table_key`; a table of another kind
-#: never gets the key of this one.
+#: Method that solved the numbers of a table. It enters :func:`table_key` and
+#: the metadata of the file, and a table of another method is never read.
+#: Every change of the solver that moves the numbers at equal settings takes a
+#: new name here; ``test_directional.test_the_numbers_of_the_method`` fails
+#: when they move and the name stays.
 KERNEL_KIND = "directional_m_blocks"
+
+#: Method of the files written before the metadata named it.
+UNNAMED_KERNEL_KIND = "directional_m_blocks"
 
 #: Length of the key, hex digits of the SHA-256: :math:`16^{20} \approx 10^{24}`
 #: keys, far more than tables in a directory.
@@ -1317,7 +1323,7 @@ class DirectionalCache:
         >>> cache.metadata()["detector_angular_model"], cache.metadata()["moment_orders"]
         ('exact_m_blocks', ['one_finite_L', 'two_or_more'])
         """
-        return dict(medium=self.medium.record(), settings=asdict(self.settings),
+        return dict(kernel=KERNEL_KIND, medium=self.medium.record(), settings=asdict(self.settings),
                     acceptance_degree=self.table.acceptance_degree,
                     source_degree=self.table.source_degree,
                     timings_s=self.timings_s, angular_backend=self.angular_backend,
@@ -1379,6 +1385,9 @@ class DirectionalCache:
             metadata = json.loads(str(data["metadata"]))
             if tuple(metadata.get("moment_orders", MOMENT_ORDERS)) != MOMENT_ORDERS:
                 raise ValueError("Unsupported cached scattering-order convention")
+            if table_method(metadata) != KERNEL_KIND:
+                raise ValueError(f"the table {path} was solved by the method {table_method(metadata)!r}, "
+                                 f"this version of LightHit reads {KERNEL_KIND!r}: build the table again")
             grid = CacheGrid(data["radii_m"], data["omega_per_ns"])
             table = CouplingTable.build(metadata["source_degree"], metadata["acceptance_degree"])
             return cls(grid=grid, medium=Medium.from_record(metadata["medium"]),
@@ -1388,6 +1397,26 @@ class DirectionalCache:
                        angular_backend=metadata.get("angular_backend", "numpy"),
                        radial_phase=metadata.get("radial_phase", "none"),
                        receiver_contract=metadata.get("receiver_contract", {}))
+
+
+def table_method(metadata: dict) -> str:
+    """The method that solved a stored table (:data:`KERNEL_KIND`).
+
+    Parameters
+    ----------
+    metadata : dict
+        :meth:`DirectionalCache.metadata` read from the file.
+
+    Returns
+    -------
+    str
+
+    Example
+    -------
+    >>> table_method({"kernel": "another"}), table_method({})
+    ('another', 'directional_m_blocks')
+    """
+    return metadata.get("kernel", UNNAMED_KERNEL_KIND)
 
 
 def check_reusable(old: DirectionalCache, *, medium: Medium, settings: SolverSettings,

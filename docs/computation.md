@@ -322,8 +322,7 @@ distance, and `add_near_field` adds it (section 2), lists the OMs in
 Muon rules near an OM:
 
 * a primary piece whose line passes through the OM centre (`rho == 0`) within
-  300 m along the piece raises `ValueError("primary enters unvalidated inner
-  >=2 radius ...")`; `EventTransport._run` then transports that source with the
+  300 m along the piece raises `MuonTrackRefused`; `EventTransport._run` then transports that source with the
   shower route (`route_fallbacks`);
 * primary order 1 uses the atlas only for impact `3 <= rho <= 300` m, beta = 1
   and `|u| <= 8.5 rho`; other pieces are integrated directly

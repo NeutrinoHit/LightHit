@@ -1,5 +1,6 @@
 """The exact directional-OM kernel: algebra, cache, apply and references."""
 from dataclasses import replace
+import json
 
 import numpy as np
 import pytest
@@ -10,7 +11,7 @@ from lighthit.ballistic import acceptance_from_coefficients, ballistic_direction
 from lighthit.cache import CacheGrid, acceptance_coefficients
 from lighthit.directional import (CouplingTable, DirectionalCache,
                                   acceptance_bandwidth, directional_response, flight_phase,
-                                  fold_azimuthal_blocks, reference_amplitude, table_key)
+                                  fold_azimuthal_blocks, reference_amplitude, table_key, table_method)
 from lighthit.receiver_vertex import ReceiverVertexConfig
 from lighthit.rotation import clebsch_gordan
 from lighthit.green import SolverSettings
@@ -659,6 +660,67 @@ def test_the_table_key_ignores_labels_backend_and_om_positions(tmp_path):
                    lh.TransportKernel(spectral_medium(), other_detector, base.config),
                    directional_kernel(tmp_path, angular_backend="numba")):
         assert kernel.directional_cache_key(wave) == key
+
+
+def test_the_numbers_of_the_method(cache, tmp_path):
+    """Numbers of the current method: when they move, KERNEL_KIND takes a new name.
+
+    A stored table of the earlier method would otherwise be read as if it were
+    of this one. For the table with the glass boundary the name is
+    FIRST_ENTRY_SOLVER. The numbers were computed on 2026-12-26.
+    """
+    advice = "the numbers of the tables moved: give the method a new name (KERNEL_KIND or FIRST_ENTRY_SOLVER)"
+    got = [cache.coefficients[0, 2, 0, 0, 0], cache.coefficients[1, 7, 3, 4, 1], cache.coefficients[1, 11, 6, 2, 0]]
+    want = [4.7555582941484357e-04, -2.0751749712029892e-05 + 5.270232774604528e-06j,
+            -8.71282959909446e-07 - 3.183370484386092e-07j]
+    np.testing.assert_allclose(got, want, rtol=1e-9, atol=0, err_msg=advice)
+    kernel = directional_kernel(tmp_path)
+    glass = kernel.directional_cache_for(float(kernel.wavelength.wavelength_nm[0]), allow_build=True)
+    got = [glass.coefficients[0, 0, 0, 0, 0], glass.coefficients[0, 0, 0, 0, 1], glass.coefficients[1, 1, 1, 1, 1]]
+    want = [1.01965641933249e-03, 8.720148413581542e-05, 4.2066234789212635e-05 + 2.3362321047226013e-05j]
+    np.testing.assert_allclose(got, want, rtol=1e-9, atol=0, err_msg=advice)
+
+
+def test_a_table_of_another_method_is_not_read(tmp_path):
+    """Neither the search by contents nor the file under the right name accepts it."""
+    kernel = directional_kernel(tmp_path)
+    wave = float(kernel.wavelength.wavelength_nm[0])
+    kernel.directional_cache_for(wave, allow_build=True)
+    path = kernel.stored_table("directional", wave)
+    with np.load(path) as data:
+        content = dict(data)
+    metadata = json.loads(str(content["metadata"]))
+    assert table_method(metadata) == lh.directional.KERNEL_KIND
+
+    # a file under another name: found by its contents, also without the name of the method
+    renamed = tmp_path / "directional-other.npz"
+    del metadata["kernel"]
+    path.unlink()
+    np.savez_compressed(renamed, **dict(content, metadata=json.dumps(metadata)))
+    assert directional_kernel(tmp_path).stored_table("directional", wave) == renamed
+
+    # the same file of another method
+    np.savez_compressed(renamed, **dict(content, metadata=json.dumps(dict(metadata, kernel="another"))))
+    assert directional_kernel(tmp_path).stored_table("directional", wave) is None
+    renamed.rename(path)
+    with pytest.raises(ValueError, match="solved by the method 'another'.*build the table again"):
+        directional_kernel(tmp_path).directional_cache_for(wave, allow_build=False)
+
+
+def test_a_broken_table_is_named(tmp_path):
+    """Half a file: left out of the search with a warning, an error under the name the kernel asks for."""
+    kernel = directional_kernel(tmp_path)
+    wave = float(kernel.wavelength.wavelength_nm[0])
+    kernel.directional_cache_for(wave, allow_build=True)
+    path = kernel.stored_table("directional", wave)
+    whole = path.read_bytes()
+    path.write_bytes(whole[:len(whole) // 2])
+    with pytest.raises(OSError, match=f"{path.name} cannot be read.*build it again"):
+        directional_kernel(tmp_path).directional_cache_for(wave, allow_build=False)
+    path.rename(tmp_path / "directional-broken.npz")
+    with pytest.warns(UserWarning, match="directional-broken.npz cannot be read and is left out"):
+        with pytest.raises(FileNotFoundError, match="is missing"):
+            directional_kernel(tmp_path).directional_cache_for(wave, allow_build=False)
 
 
 def small_settings():

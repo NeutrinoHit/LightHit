@@ -925,6 +925,13 @@ def first_coverage(pieces: SpectralLightElements, frame: PieceFrame, phases: np.
     return FirstCoverage(atlas_m, mode_m, np.maximum(0., pieces.length_m - atlas_m - mode_m))
 
 
+class MuonTrackRefused(ValueError):
+    """A track the muon route cannot transport: its line runs through the centre of an OM.
+
+    :class:`lighthit.EventTransport` takes such a muon through the shower route.
+    """
+
+
 def _radial_shell(frame, length, window_m, *, om, near_oms):
     r"""Intersect :math:`[z - L, z]` with :math:`r_{min}^2 \le \rho^2 + u^2 \le r_{max}^2` (step 2).
 
@@ -936,7 +943,7 @@ def _radial_shell(frame, length, window_m, *, om, near_oms):
     piece is harmless.
 
     A piece on the axis of the OM (:math:`\rho = 0`) cannot be tabulated at
-    any :math:`u`. It raises ``ValueError`` when its interval :math:`[z - L, z]`
+    any :math:`u`. It raises :class:`MuonTrackRefused` when its interval :math:`[z - L, z]`
     meets :math:`[-r_{max}, r_{max}]`, that is when it comes within the outer
     radius of the OM, not only the inner ball; the near-field solver is
     separate (``docs/computation.md``, "Muon rules near an OM").
@@ -952,7 +959,7 @@ def _radial_shell(frame, length, window_m, *, om, near_oms):
     >>> _radial_shell(frame, np.array([10.]), (1., 20.), om=0, near_oms=set())
     Traceback (most recent call last):
     ...
-    ValueError: primary enters unvalidated inner >=2 radius; separate near-field solver required
+    lighthit.muon.universal_primary.MuonTrackRefused: the muon track runs through the centre of OM 0, where the order >=2 tables of a track do not reach; use the shower route
 
     An axial piece ending beyond the outer radius, :math:`u \in [30, 40]`
     (z = 40), is not tabulated and does not raise:
@@ -965,7 +972,8 @@ def _radial_shell(frame, length, window_m, *, om, near_oms):
     z, rho = frame.z_m, frame.rho_m
     axial = rho == 0
     if np.any(axial & (z >= -high) & (z - length <= high)):
-        raise ValueError("primary enters unvalidated inner >=2 radius; separate near-field solver required")
+        raise MuonTrackRefused(f"the muon track runs through the centre of OM {om}, where the order >=2 tables "
+                               "of a track do not reach; use the shower route")
     reach = np.sqrt(np.maximum(high * high - rho * rho, 0.))
     top, bottom = np.minimum(z, reach), np.maximum(z - length, -reach)
     candidate = (~axial) & (rho < high) & (top > bottom)

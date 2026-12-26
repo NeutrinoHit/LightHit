@@ -203,6 +203,7 @@ flowchart LR
     directional_glass_boundary[glass_boundary]
     directional_reference_amplitude[reference_amplitude]
     directional_flight_phase[flight_phase]
+    directional_table_method[table_method]
     directional_check_reusable[check_reusable]
     directional_copy_reused_pairs[copy_reused_pairs]
     directional_reused_first_entry[reused_first_entry]
@@ -315,6 +316,7 @@ flowchart LR
   directional_DirectionalCache_coefficients_at --> directional_reference_amplitude
   directional_DirectionalCache_load --> cache_CacheGrid
   directional_DirectionalCache_load --> directional_CouplingTable_build
+  directional_DirectionalCache_load --> directional_table_method
   directional_DirectionalCache_load --> green_SolverSettings
   directional_DirectionalCache_save --> directional_DirectionalCache_metadata
   directional_FirstEntry_contract --> directional_first_entry_contract

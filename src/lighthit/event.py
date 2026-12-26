@@ -60,7 +60,7 @@ Method
    charge :math:`\sum_o Q_{d,o}` reaches :math:`Q_\mathrm{min}` and every
    component has it in detail; for :math:`Q_\mathrm{min}=0` it is active when
    all components have it in detail and its charge is not zero, so that empty
-   OMs carry no bins. :meth:`lighthit.transport.detail_threshold.report` then
+   OMs carry no bins. :meth:`lighthit.transport.DetailThreshold.report` then
    keeps ``active`` at :math:`Q_\mathrm{min}`, however low the detail
    threshold was. Keep direct, single-scattered
    and multiply scattered light in separate order columns. The returned
@@ -309,12 +309,6 @@ class CompletionSettings:
         object.__setattr__(self, "max_rounds", int(self.max_rounds))
 
 
-#: Text of the ``ValueError`` of :mod:`lighthit.muon.universal_primary` for a
-#: primary track through the centre of an OM, where the near-field solver is
-#: missing. The muon route refuses such a track and the shower route takes it.
-_MUON_TRACK_REFUSAL = "unvalidated inner"
-
-
 class EventTransport:
     """All scattering orders for an event given as a list of sources.
 
@@ -429,21 +423,22 @@ class EventTransport:
     def _run(self, component: SourceComponent, **options):
         """One route call for one component (full detector or ``receivers``).
 
-        A muon whose track the muon route refuses (a primary-track line through
-        the centre of an OM) is transported by the shower route instead; the
-        substitution is recorded in ``route_fallbacks``. Tracks passing an OM
+        A muon whose track the muon route refuses
+        (:class:`lighthit.muon.universal_primary.MuonTrackRefused`: its line
+        runs through the centre of an OM) is transported by the shower route
+        instead; the substitution is recorded in ``route_fallbacks``. Tracks
+        passing an OM
         closer than the radial minimum of the RTE cache need no fallback: both
         routes add the near-field clamp (``lighthit.near_field``).
         """
         key = id(component)
         if component.kind == "shower" or key in self.route_fallbacks:
             return self.shower_route()(component.source, **options)
+        from .muon.universal_primary import MuonTrackRefused
         try:
             return self.muon_route()(component.source, component.ancestry,
                                      primary_uid=int(component.primary_uid), **options)
-        except ValueError as error:
-            if _MUON_TRACK_REFUSAL not in str(error):
-                raise
+        except MuonTrackRefused as error:
             self.route_fallbacks[key] = dict(label=component.label, reason=str(error),
                                              route="lighthit.shower")
             return self.shower_route()(component.source, **options)
@@ -483,7 +478,7 @@ class EventTransport:
         ValueError: an event needs at least one source component
         """
         from .sources import DirectedFlash, IsotropicFlash
-        from .transport import detail_threshold
+        from .transport import DetailThreshold
         if isinstance(components, (IsotropicFlash, DirectedFlash)):
             if time_origin_ns is not None:
                 raise ValueError("time_origin_ns is for events: the clock of every OM of a flash starts when the "
@@ -491,7 +486,7 @@ class EventTransport:
             return self.flash(components)
         # Each source route lowers its own kernel's threshold to the detail
         # threshold; ``report`` sets the event's ``active`` back at ``threshold_pe``.
-        return detail_threshold(self.kernel).report(
+        return DetailThreshold(self.kernel).report(
             self._components(components, progress, time_origin_ns))
 
     def _components(self, components, progress, time_origin_ns=None):

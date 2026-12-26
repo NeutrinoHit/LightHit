@@ -41,18 +41,20 @@ to `max(2*scattering_degree, 64)`. It raises if the response is not band-limited
 there (unless `acceptance_degree` is set) or if the bandwidth exceeds
 `scattering_degree`.
 
-**Detail threshold** (`transport.py: detail_threshold`). `ShowerTransport`
-and `MuonTransport` run each call inside `with detail_threshold(kernel)`:
-when `detail_threshold_pe < threshold_pe`, the route kernel's config is
-replaced for the call by one with `threshold_pe = detail_threshold_pe` (and
+**Detail threshold** (`transport.py: DetailThreshold`). `ShowerTransport`
+and `MuonTransport` run each call on `DetailThreshold(kernel).kernel`:
+when `detail_threshold_pe < threshold_pe` it is a shallow copy of the route
+kernel with `threshold_pe = detail_threshold_pe` (and
 `detail_threshold_pe = None`), so every selection decision of the route
 (screens, predictors, adaptive candidates) computes in detail each OM whose
-estimate reaches the detail threshold. `report(response, extra)` then sets
+estimate reaches the detail threshold. The route kernel keeps its settings, so
+a call never changes what another call on the same kernel reads. The copy
+shares the open tables and serves the next calls too.
+`report(response, extra)` then sets
 `active &= charge + extra >= threshold_pe` (the original value; `extra` is
 the light of other sources) and records `threshold_pe`,
-`detail_threshold_pe` and `active_modules` in the metadata. A nested block on
-the same kernel sees `detail_threshold_pe = None` and does nothing, so the
-threshold is lowered once. `EventTransport` does not enter the block on its
+`detail_threshold_pe` and `active_modules` in the metadata.
+`EventTransport` does not lower its
 own kernel; it uses `min(threshold_pe, detail_threshold_pe)` in its
 completion rounds and applies `report` to its result (`event-and-laser.md`).
 `kernel.transport` and the other kernel paths ignore the field.

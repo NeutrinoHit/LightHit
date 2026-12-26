@@ -393,7 +393,7 @@ class MuonTransport:
 
         See notebooks/muon_route.ipynb for the complete event calculation.
         """
-        from ..transport import detail_threshold
+        from ..transport import DetailThreshold
         from ..streamed import StreamedMuon
         if isinstance(source, StreamedMuon):
             if ancestry is not None and ancestry is not source.ancestry:
@@ -401,30 +401,30 @@ class MuonTransport:
             ancestry, primary_uid = source.ancestry, source.primary_uid
         options = dict(time_origin_ns=time_origin_ns, selection_extra_charge=selection_extra_charge,
                        receivers=receivers)
-        with detail_threshold(self.kernel) as detail:
-            response = self._threaded(source, ancestry, primary_uid=primary_uid,
-                                      progress=progress, options=options)
-            return detail.report(response, selection_extra_charge)
+        detail = DetailThreshold(self.kernel)
+        response = self._threaded(detail.kernel, source, ancestry, primary_uid=primary_uid,
+                                  progress=progress, options=options)
+        return detail.report(response, selection_extra_charge)
 
-    def _threaded(self, source, ancestry, *, primary_uid, progress, options):
+    def _threaded(self, kernel, source, ancestry, *, primary_uid, progress, options):
         """``_event`` with this route's thread setting."""
         if self.threads is not None:
             import numba
             previous = numba.get_num_threads()
             numba.set_num_threads(max(1, min(int(self.threads), numba.config.NUMBA_NUM_THREADS)))
             try:
-                return self._event(source, ancestry, primary_uid=primary_uid, progress=progress, **options)
+                return self._event(kernel, source, ancestry, primary_uid=primary_uid, progress=progress, **options)
             finally:
                 numba.set_num_threads(previous)
-        return self._event(source, ancestry, primary_uid=primary_uid, progress=progress, **options)
+        return self._event(kernel, source, ancestry, primary_uid=primary_uid, progress=progress, **options)
 
-    def _event(self, source, ancestry, *, primary_uid, progress, time_origin_ns=None,
+    def _event(self, kernel, source, ancestry, *, primary_uid, progress, time_origin_ns=None,
                selection_extra_charge=None, receivers=None):
         """Follow the event from the step source to the OM bins."""
         tables = self.tables()
 
         # 1. Source and clock, with direct light from the original steps.
-        selected = _event_receivers(self.kernel, source, receivers)
+        selected = _event_receivers(kernel, source, receivers)
         kernel = selected.kernel
         event = self._event_source(kernel, source, ancestry, streamed=selected.streamed,
                                    primary_uid=primary_uid, time_origin_ns=time_origin_ns)

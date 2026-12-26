@@ -498,30 +498,29 @@ class ShowerTransport:
         ...
         FileNotFoundError: ...
         """
-        from ..transport import detail_threshold
+        from ..transport import DetailThreshold
 
         options = dict(time_origin_ns=time_origin_ns,
                        selection_extra_charge=selection_extra_charge, receivers=receivers)
-        with detail_threshold(self.kernel) as detail:
-            return detail.report(self._threaded(source, options), selection_extra_charge)
+        detail = DetailThreshold(self.kernel)
+        return detail.report(self._threaded(detail.kernel, source, options), selection_extra_charge)
 
-    def _threaded(self, source, options):
+    def _threaded(self, kernel, source, options):
         """``_event`` with this route's thread setting."""
         if self.threads is None:
-            return self._event(source, **options)
+            return self._event(kernel, source, **options)
         import numba
 
         previous = numba.get_num_threads()
         numba.set_num_threads(max(1, min(int(self.threads), numba.config.NUMBA_NUM_THREADS)))
         try:
-            return self._event(source, **options)
+            return self._event(kernel, source, **options)
         finally:
             numba.set_num_threads(previous)
 
-    def _event(self, source, *, time_origin_ns=None, selection_extra_charge=None, receivers=None):
+    def _event(self, kernel, source, *, time_origin_ns=None, selection_extra_charge=None, receivers=None):
         """One event with the current thread setting."""
         tables = self.tables()
-        kernel = self.kernel
         if receivers is not None:
             from ..muon.universal_primary import subset_kernel
             from ..streamed import StreamedShower

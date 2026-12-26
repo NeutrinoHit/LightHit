@@ -64,6 +64,28 @@ def transport_with(kernel, charges, monkeypatch):
     return event, routes
 
 
+def test_only_the_refusal_of_a_track_sends_a_muon_to_the_shower_route(kernel, monkeypatch):
+    """The class of the error decides, whatever its text; any other error of the route stays an error."""
+    from lighthit.muon.universal_primary import MuonTrackRefused
+    event = EventTransport(kernel)
+    raised = []
+
+    def muon_route(source, ancestry, **options):
+        raise raised[-1]
+
+    monkeypatch.setattr(EventTransport, "muon_route", lambda self: muon_route)
+    monkeypatch.setattr(EventTransport, "shower_route", lambda self: lambda source, **options: "shower route")
+    muon = SourceComponent("muon", shower(10.), ancestry={}, primary_uid=1, label="mu")
+    raised.append(MuonTrackRefused("any words"))
+    assert event._run(muon) == "shower route"
+    assert [record["reason"] for record in event.route_fallbacks.values()] == ["any words"]
+    event.route_fallbacks = {}
+    raised.append(ValueError("unvalidated inner"))
+    with pytest.raises(ValueError, match="unvalidated inner"):
+        event._run(muon)
+    assert not event.route_fallbacks
+
+
 def test_om_active_only_in_the_sum_gets_both_sources(kernel, monkeypatch):
     # OM 0: 0.6 + 0.6 pe crosses 1 pe only together; OM 1 is bright in A only.
     charges = {"A": np.array([[0.4, 0.1, 0.1], [2.0, 0.5, 0.5], [0., 0., 0.], [0.01, 0., 0.]]),

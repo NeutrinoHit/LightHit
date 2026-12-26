@@ -68,14 +68,17 @@ accuracy (see `docs/directional-tables.md`).
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
+from copy import copy
 from dataclasses import asdict, dataclass, field, replace
 from importlib.util import find_spec
 from pathlib import Path
 from time import perf_counter
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
+from zipfile import BadZipFile
 import json
 import logging
 import os
+import warnings
 
 import numpy as np
 from numpy.typing import ArrayLike
@@ -84,8 +87,8 @@ from ._flash_receiver import transport_flash_first_entry
 from ._portable import same_values
 from ._version import VERSION
 from .cache import CacheGrid
-from .directional import (DirectionalCache, acceptance_bandwidth, first_entry_contract,
-                          table_key)
+from .directional import (KERNEL_KIND, DirectionalCache, acceptance_bandwidth, first_entry_contract,
+                          table_key, table_method)
 from .green import SolverSettings, panel_width_per_m
 from .model import DetectorArray, SpectralMedium, WavelengthQuadrature
 from .readout import READOUT_PER_NS, window_edges_ns
@@ -211,7 +214,7 @@ class KernelConfig:
     detail_threshold_pe : float, optional
         The event routes compute an OM in detail from this estimated charge
         on, pe; ``threshold_pe`` when omitted. ``active`` does not depend on it
-        (:class:`detail_threshold`).
+        (:class:`DetailThreshold`).
     cache_directory : str or Path, optional
         Directory of the directional tables (``directional-<key>.npz``) and of
         their manifest; when omitted the tables stay in memory.
@@ -563,40 +566,57 @@ class TransportComponent:
     active: np.ndarray
 
 
-class detail_threshold:
-    """Run an event route with ``threshold_pe`` lowered to ``detail_threshold_pe``.
+class _DetailCopy(NamedTuple):
+    """A kernel at the detail threshold and what it was made from."""
+    config: KernelConfig
+    detector: DetectorArray
+    kernel: TransportKernel
 
-    Inside the ``with`` block the kernel's ``threshold_pe`` is the detail
+
+class DetailThreshold:
+    """The kernel of a route call with ``threshold_pe`` lowered to ``detail_threshold_pe``.
+
+    A route runs on :attr:`kernel`, whose ``threshold_pe`` is the detail
     threshold, so every selection decision of the route (screens, predictors,
     adaptive candidates) computes in detail each OM whose estimate reaches it.
     ``report(response, extra)`` then sets ``active`` to the OMs whose charge
     (plus ``extra``, the light of other sources) reaches the original
     ``threshold_pe`` and records both thresholds. Each source route
-    (ShowerTransport, MuonTransport) enters the block on its own kernel;
-    EventTransport only calls ``report`` on the event response and uses the
-    detail threshold in its completion rounds. A block entered while the
-    kernel is already lowered does nothing.
+    (ShowerTransport, MuonTransport) lowers its own kernel; EventTransport
+    only calls ``report`` on the event response and uses the detail threshold
+    in its completion rounds.
 
-    The class is named in lower case on purpose: it reads as
-    ``with detail_threshold(kernel):``.
+    The given kernel keeps its settings: :attr:`kernel` is a shallow copy that
+    shares the open tables. The copy is kept for the next call with the same
+    settings and OMs, with the evaluators the first call attached to it.
+
+    Attributes
+    ----------
+    config : KernelConfig or None
+        Settings of the given kernel.
+    lowered : bool
+        Whether the detail threshold lies below ``threshold_pe``.
+    kernel : TransportKernel or None
+        The kernel of the route: the lowered copy, or the given one.
     """
 
     def __init__(self, kernel: TransportKernel | None) -> None:
-        self.kernel = kernel
         self.config = None if kernel is None else kernel.config
         detail = None if kernel is None else kernel.config.detail_threshold_pe
         self.lowered = detail is not None and detail < self.config.threshold_pe
+        self.kernel = self._lowered_copy(kernel) if self.lowered else kernel
 
-    def __enter__(self) -> detail_threshold:
-        if self.lowered:
-            self.kernel.config = replace(self.config, threshold_pe=self.config.detail_threshold_pe,
-                                         detail_threshold_pe=None)
-        return self
-
-    def __exit__(self, *exc: object) -> bool:
-        if self.lowered:
-            self.kernel.config = self.config
-        return False
+    @staticmethod
+    def _lowered_copy(kernel: TransportKernel) -> TransportKernel:
+        """The copy of ``kernel`` at the detail threshold, one per settings and OMs."""
+        kept = getattr(kernel, "_detail_copy", None)
+        if kept is not None and kept.config is kernel.config and kept.detector is kernel.detector:
+            return kept.kernel
+        lowered = copy(kernel)
+        lowered.config = replace(kernel.config, threshold_pe=kernel.config.detail_threshold_pe,
+                                 detail_threshold_pe=None)
+        kernel._detail_copy = _DetailCopy(kernel.config, kernel.detector, lowered)
+        return lowered
 
     def report(self, response: TransportResponse | HybridTransportResponse,
                extra: ArrayLike | None = None) -> TransportResponse | HybridTransportResponse:
@@ -617,9 +637,9 @@ class detail_threshold:
         Example
         -------
         >>> from types import SimpleNamespace
-        >>> kernel = SimpleNamespace(config=KernelConfig(threshold_pe=1, detail_threshold_pe=0))
+        >>> kernel = SimpleNamespace(config=KernelConfig(threshold_pe=1, detail_threshold_pe=0), detector=None)
         >>> response = SimpleNamespace(active=[True, True], charge_pe=[0.5, 1.5], metadata={})
-        >>> detail_threshold(kernel).report(response).active
+        >>> DetailThreshold(kernel).report(response).active
         array([False,  True])
         """
         if not self.lowered:
@@ -1205,7 +1225,10 @@ class TransportKernel:
         return directory / f"{kind}-{key}.npz"
 
     def _stored_tables(self, kind: str) -> list[_StoredTable]:
-        """Read the metadata and axes of every table of this kind in the directory."""
+        """Read the metadata and axes of every table of this kind in the directory.
+
+        A file that cannot be read is left out with a warning that names it.
+        """
         if kind not in self._table_index:
             entries = []
             path = self.table_path(kind, "*")
@@ -1216,8 +1239,10 @@ class TransportKernel:
                             path=candidate, metadata=json.loads(str(data["metadata"])),
                             radii_m=np.asarray(data["radii_m"], float),
                             omega_per_ns=np.asarray(data["omega_per_ns"], float)))
-                except (OSError, ValueError, KeyError):
-                    continue
+                except (OSError, ValueError, KeyError, EOFError, BadZipFile) as error:
+                    warnings.warn(f"the table {candidate} cannot be read and is left out "
+                                  f"({type(error).__name__}: {error}); delete it and build it again",
+                                  stacklevel=2)
             self._table_index[kind] = entries
         return self._table_index[kind]
 
@@ -1230,6 +1255,8 @@ class TransportKernel:
     def _table_matches(self, wavelength_nm: float, stored: _StoredTable) -> bool:
         """Check the boundary, band coefficients, solver, angular storage and axes."""
         metadata = stored.metadata
+        if table_method(metadata) != KERNEL_KIND:
+            return False
         if not self.receiver_matches(metadata.get("receiver_contract") or {}):
             return False
         band = dict(metadata.get("medium") or {})
@@ -1472,7 +1499,11 @@ class TransportKernel:
             path=entry.path, elapsed_seconds=entry.elapsed_seconds))
 
     def _load_directional_table(self, path: Path) -> DirectionalCache:
-        cache = DirectionalCache.load(path)
+        try:
+            cache = DirectionalCache.load(path)
+        except (OSError, EOFError, BadZipFile) as error:
+            raise OSError(f"the table {path} cannot be read ({type(error).__name__}: {error}); "
+                          "delete it and build it again") from error
         if not self.receiver_matches(cache.receiver_contract):
             raise ValueError("directional cache has another receiver boundary")
         return cache
@@ -1923,5 +1954,5 @@ def kernel_on_prepared_cache(kernel: TransportKernel, settings: dict | None, *,
 
 __all__ = ["KernelConfig", "CacheProgress", "CacheBuildEntry",
            "CacheBuildReport", "AcceptanceExpansion", "TransportComponent", "TransportResponse",
-           "HybridTransportResponse", "FlashBands", "OrderSums", "detail_threshold",
+           "HybridTransportResponse", "FlashBands", "OrderSums", "DetailThreshold",
            "TransportKernel", "kernel_on_prepared_cache"]

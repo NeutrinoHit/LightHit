@@ -300,7 +300,7 @@ points of the beta < 1 tail (`transport_hybrid_basis(near_points="exclude")`)
 are then added by the near-field clamp of `near_field.py`
 (`transport-kernel.md`); the OMs are listed in `metadata["near_field"]` and a
 `RuntimeWarning` names them. A primary line through the very centre of an OM
-still raises `ValueError("primary enters unvalidated inner >=2 radius ...")`;
+raises `MuonTrackRefused` (a `ValueError` of `muon/universal_primary.py`);
 `EventTransport` then re-runs that source with the shower route
 (`route_fallbacks`). Other near-field errors (`first_charge_only`,
 `muon_integral`) are not caught.
