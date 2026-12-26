@@ -69,7 +69,8 @@ nb_execution_cache_path = str(DOCS / "_build" / ".jupyter_cache")
 
 # The laser workshop runs with a finished table: the build of the table takes too
 # long for a book. Without the table the page shows the code only.
-WORKSHOP_RUNS = (ROOT / "notebooks" / "laser-work" / "laser-532" / "laser-data.json").is_file()
+WORKSHOP = ROOT / "notebooks" / "laser-work"
+WORKSHOP_RUNS = (WORKSHOP / "laser-532" / "laser-data.json").is_file()
 nb_execution_excludepatterns = [] if WORKSHOP_RUNS else ["*laser_workshop.ipynb"]
 
 # Without tables the notebooks that read LIGHTHIT_DATA are shown as code only.
