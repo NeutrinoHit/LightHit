@@ -212,32 +212,32 @@ cascade alone took 185-198 s instead of 300 s on 64 threads.
 
 ## Measured: muons through the sink
 
-`scripts/route_speed/muon_stream.py`, VM182 (Xeon Gold 5218, cores 0-15 of
-32 shared with other jobs, so the times are only comparable within one row),
-glass tables of the kit, 2026-11-28. An upward muon (direction (0.3, -0.2,
+`scripts/route_speed/muon_stream.py`, a server with two Xeon Gold 5218 (32 cores),
+tables `baikal-2021`, 288 OMs, 2026-12-26. An upward muon (direction (0.3, -0.2,
 0.93)) starts 400 m before cluster 0 and passes 15 m from its centre; seed
 41. The same Geant4 event through the sink with families and with its steps
 and full particle table (reference: `particle_ancestry` and the muon route on
-the steps), both on the clock of the streamed event; numba compiled before.
+the steps), both on the clock of the streamed event; numba compiled before. The
+first event shared the server with other jobs and the 7 TeV and nu_mu events ran
+side by side, so the times are only comparable within one row.
 
-| event | threads | Geant4 steps | streamed elements | order 1: bias, OM L1 | order >=2: bias, OM L1 | total: bias, worst OM | LightHit streamed / stored | peak streamed / stored |
-|---|---:|---:|---:|---|---|---|---:|---:|
-| mu 1 TeV | 16 | 284,555 | 286,717 | -0.13 %, 0.54 % | -0.002 %, 0.03 % | -0.04 %, 0.7 % | 477 / 682 s | 7.6 / 8.2 GB |
-| mu 7 TeV | 8 | 1,168,150 | 546,616 | -0.18 %, 0.73 % | -0.03 %, 0.09 % | -0.05 %, 1.2 % | 1254 / 1424 s | 8.3 / 10.2 GB |
-| mu 10 TeV | 16 | 5,791,102 | 466,650 | -0.23 %, 0.80 % | -0.02 %, 0.14 % | -0.08 %, 2.6 % | 1890 / 3370 s | 9.0 / 15.0 GB |
-| nu_mu CC: mu 7 TeV + pi+ 3 TeV | 16 | 2,500,149 + 1,934,596 | 507,191 + 180,424 | -0.53 %, 0.84 % | -0.03 %, 0.16 % | -0.17 %, 2.1 % | 2493 / 2371 s | 19.2 / 20.7 GB |
+| event | threads | Geant4 steps | streamed elements | order 1: bias, OM L1 | order >=2: bias, OM L1 | total: bias, worst OM | LightHit streamed / stored |
+|---|---:|---:|---:|---|---|---|---:|
+| mu 1 TeV | 6 | 349,701 | 305,150 | +0.06 %, 0.08 % | -0.0005 %, 0.007 % | +0.006 %, 0.6 % | 117 / 61 s |
+| mu 7 TeV | 12 | 2,011,614 | 379,621 | -0.03 %, 0.15 % | +0.0005 %, 0.001 % | -0.006 %, 1.0 % | 127 / 122 s |
+| mu 10 TeV | 20 | 2,404,089 | 369,067 | +0.02 %, 0.12 % | +0.0002 %, 0.001 % | +0.005 %, 0.6 % | 98 / 110 s |
+| nu_mu CC: mu 7 TeV + pi+ 3 TeV | 12 | 1,587,528 + 2,380,066 | 377,071 + 140,406 | -0.007 %, 0.09 % | -0.0001 %, 0.001 % | -0.001 %, 0.7 % | 264 / 163 s |
 
-Order 0 is equal in every event (OM L1 below 5e-15) when the ring takes the
-stored steps one by one, `RingConfig(cells=None)`; with its cells of wide steps
-(`docs/direct-ring.md`) an OM differs by at most 5e-4. The streamed elements of
-a muon are its own steps (44,648-45,680) and the cells of its families
-(236-452 families; the soft halo, 73,000-79,000 finest cells, is one of them).
-At 1 TeV the cells do not reduce the elements: the halo and the small showers
-leave about one finest cell per step. The pi+ of the nu_mu event showers 400 m
-before the cluster: alone (`pi3`, the shower route) it gives 0.013 pe on one
-OM, so the order-1 difference of that event is the muon's. Geant4 takes the
-same time with the sink and with the steps within 2 s (1.3-30.6 s). In the
-mu 7 TeV run one OM is active in the stored event only (expected charge at
-the threshold). The mu 7 TeV and pi+ runs are on this release; the other
-three ran before decay electrons were taken out of the soft family, which
-changes nothing here (no muon stops in the water).
+The bias of order 1 has no common sign. In November it was -0.13 to -0.53 % and
+the OM L1 0.5 to 0.8 %; since then the packets of the muon keep the spread of the
+directions of their steps, and the water of the tables has changed as well.
+
+Order 0 agrees to rounding at 1 and 7 TeV. In the other two events the cells of wide steps
+(`docs/direct-ring.md`) differ, OM L1 6e-5 at 10 TeV and 5e-7 in the nu_mu event.
+The streamed elements of a muon are its own steps (44,584-45,581) and the cells of its
+families (258-470 families; the soft halo, 111,000-120,000 finest cells, is one of
+them). At 1 TeV the cells hardly reduce the elements: the halo and the small showers
+leave about one finest cell per step. The peak memory of the process is 16-18 GB
+for a muon and 29 GB for the nu_mu event. Geant4 takes 5-19 s with the sink and
+1-16 s with the steps. At 1 TeV one OM is active in the stored event only (expected
+charge at the threshold).
