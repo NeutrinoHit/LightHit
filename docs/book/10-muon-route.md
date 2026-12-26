@@ -180,8 +180,8 @@ the light and the angular distribution of the steps
 ({py:mod}`lighthit.muon.halo_line`). The line forgets the azimuth of every electron and
 uses one angular distribution for the whole track. At one OM each costs about ten per
 cent of order 1 of the halo, a small part of the charge. On four muons of 100 GeV
-and 1 TeV in the synthetic array of 288 OMs the line changes the charge of an OM above
-0.1 pe by 0.3 to 0.4 % (median of the OMs) and by at most 1.6 %.
+and 1 TeV in one cluster of Baikal-GVD the line changes the charge of an OM above
+0.1 pe by 0.1 to 0.4 % (median of the OMs) and by at most 2.3 %.
 
 ```{figure} ../figures/muon_secondaries/06-halo-against-steps.png
 :width: 70%

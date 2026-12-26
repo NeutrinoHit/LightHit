@@ -163,20 +163,19 @@ the fluctuation of one event. The route keeps one `W`: the azimuth alone
 leaves an error of the same size. In the response of an OM the error is
 diluted by order 0, which is exact, and by the light of the muon itself.
 
-Against the same events with every step in order 1 (synthetic array of 288 OMs,
-6 threads of a MacBook Pro M4 Pro, 2026-12-25, `first_halo_GeV` = 0 and 1):
+Against the same events with every step in order 1 (`python scripts/muon_halo_line.py`:
+one cluster of Baikal-GVD, 6 threads of a MacBook Pro M4 Pro, 2026-12-26,
+`first_halo_GeV` = 0 and 1):
 
 | Muon | Wall, s | CPU, s | Total charge | Charge of an OM, median / largest error | Largest error over `sqrt(Q)` | 2 ln L |
 |---|---|---|---|---|---|---|
-| 100 GeV, 5 m from a string | 35 -> 23 | 120 -> 53 | -0.09 % | 0.3 % / 1.5 % | 0.07 | 0.046 |
-| 1 TeV, 1.5 m from a string | 68 -> 30 | 233 -> 87 | +0.04 % | 0.3 % / 1.4 % | 0.04 | 0.14 |
-| 100 GeV, 20 m from a string | 36 -> 27 | 123 -> 54 | +0.01 % | 0.4 % / 1.6 % | 0.02 | 0.012 |
-| 100 GeV, inclined | 42 -> 24 | 128 -> 54 | -0.12 % | 0.3 % / 1.4 % | 0.04 | 0.018 |
+| 100 GeV, 5 m from a string | 58 -> 45 | 200 -> 129 | +0.16 % | 0.3 % / 1.2 % | 0.02 | 0.036 |
+| 1 TeV, 1.5 m from a string | 61 -> 31 | 252 -> 103 | -0.01 % | 0.1 % / 0.6 % | 0.07 | 0.10 |
+| 100 GeV, 20 m from a string | 48 -> 37 | 166 -> 108 | -0.02 % | 0.3 % / 1.4 % | 0.01 | 0.006 |
+| 100 GeV, inclined | 42 -> 30 | 143 -> 87 | +0.11 % | 0.4 % / 2.3 % | 0.02 | 0.006 |
 
 `Q` is the charge of the OM in pe, `sqrt(Q)` its Poisson fluctuation.
-The errors of an OM are over the OMs above 0.1 pe; down to 0.01 pe the largest one is
-3.7 %. The active OMs are the same in both answers at 100 GeV; at 1 TeV the two sets
-differ at the threshold.
+The errors of an OM are over the OMs above 0.1 pe.
 
 `2 ln L` is twice the log-likelihood ratio of the two answers, summed over
 the OMs and 5 ns bins, with the exact answer as the Poisson mean: the number

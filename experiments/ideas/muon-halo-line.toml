@@ -4,13 +4,13 @@ area = "muon"
 question = "Can one analytic line, uniform in azimuth, replace order 1 of every soft delta electron?"
 kind = "alternative-option"
 status = "default"
-verdict = "Order 1 of the electromagnetic families below 1 GeV as one line: four muons of 100 GeV and 1 TeV take 15-68 s instead of 24-119 s (CPU 2.1 to 3.3 times less); the charge of an OM changes by 0.3-1.1 % (median) and at most 5 %, 2 ln L over all OMs and 5 ns bins is 0.009-0.053 per event."
+verdict = "Order 1 of the electromagnetic families below 1 GeV as one line: four muons of 100 GeV and 1 TeV take 30-45 s instead of 42-61 s (CPU 1.5 to 2.4 times less); the charge of an OM changes by 0.1-0.4 % (median) and at most 2.3 %, 2 ln L over all OMs and 5 ns bins is 0.006-0.10 per event."
 baseline = "default-muon-route"
 cases = []
 how-to-run = """
 LIGHTHIT_DATA=<bundle> NUMBA_NUM_THREADS=6 python scripts/muon_halo_line.py
 """
-inputs = ["muons of 100 GeV and 1 TeV on a Baikal-GVD cluster, regenerated with NTSim"]
+inputs = ["muons of 100 GeV and 1 TeV from lighthit-g4 in one cluster of lighthit.baikal_model"]
 notes = ["Measurements and their meaning: docs/muon-secondaries.md, \"The halo as a line\"."]
 
 [code]

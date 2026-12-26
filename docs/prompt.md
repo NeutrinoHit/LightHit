@@ -143,43 +143,43 @@ The one assumption is that an OM left at the screen has a ratio `q1~/q1` no
 smaller than the smallest measured one; with `xi = 0` every OM left at the screen
 gets the fine pass.
 
-Measured with `python scripts/prompt_screen.py` on the tables of the synthetic
-model (Geant4 electrons 10 m beside the centre of its 288 OMs, order-1 settings of
+Measured with `python scripts/prompt_screen.py` on one cluster of Baikal-GVD
+(Geant4 electrons 10 m beside the centre of its 288 OMs, order-1 settings of
 the shower route, `qe` the orders 0 and >= 2 of the shower route, threshold
-0.01 pe; 2026-12-25). The column `s` is the time of the second of two screened
+0.01 pe; 2026-12-26). The column `s` is the time of the second of two screened
 calls (the first compiles) with 6 threads on a MacBook Pro M4 Pro.
 
 | electron | ratio | fine OMs | xi | missed | order 1 of the screened OMs, pe | max (qe + q1)/T of the screened OMs | s |
 |---|---|---|---|---|---|---|---|
-| 10 GeV, 9584 steps, 33 OMs above T | 0.08 | 50 | 0.889 | 0 | 0.033 | 0.656 | 0.44 |
-| | 0.3 | 50 | 0.886 | 0 | 0.033 | 0.656 | 0.44 |
-| | 1.2 | 44 | 0.732 | 0 | 0.043 | 0.782 | 0.40 |
-| 100 GeV, 96,490 steps, 99 OMs above T | 0.08 | 106 | 0.875 | 0 | 0.019 | 0.830 | 2.82 |
-| | 0.3 | 105 | 0.863 | 0 | 0.021 | 0.830 | 2.75 |
-| | 1.2 | 103 | 0.737 | 0 | 0.024 | 0.830 | 2.73 |
+| 10 GeV, 9584 steps, 9 OMs above T | 0.08 | 13 | 0.935 | 0 | 0.025 | 0.452 | 0.38 |
+| | 0.3 | 13 | 0.921 | 0 | 0.025 | 0.452 | 0.35 |
+| | 1.2 | 13 | 0.722 | 0 | 0.025 | 0.452 | 0.34 |
+| 100 GeV, 96,490 steps, 35 OMs above T | 0.08 | 48 | 0.887 | 0 | 0.034 | 0.576 | 2.44 |
+| | 0.3 | 48 | 0.876 | 0 | 0.034 | 0.576 | 2.40 |
+| | 1.2 | 44 | 0.712 | 0 | 0.043 | 0.690 | 2.32 |
 
 No OM above the threshold lost its fine pass, and no widening was needed. The
-ratio 0.3 selects the same OMs as 0.08, but for one at 100 GeV, and lowers `xi` by
-about 0.01; 1.2 leaves more OMs at the screen and lowers `xi` to 0.73. The value is kept.
+ratio 0.3 selects the same OMs as 0.08 and lowers `xi` by about 0.01; 1.2 leaves more
+OMs at the screen at 100 GeV and lowers `xi` to 0.71. The value is kept.
 
 The settings of the coarse pencils, each halved and doubled (the same run, ratio
 0.3):
 
 | setting | value | xi, 10 GeV | xi, 100 GeV |
 |---|---|---|---|
-| defaults | | 0.886 | 0.863 |
-| `screen_cell_m` = 2 | 1 | 0.867 | 0.863 |
-| | 4 | 0.877 | 0.867 |
-| `screen_pixel_face` = 8 | 4 | 0.838 | 0.796 |
-| | 16 | 0.869 | 0.849 |
-| `screen_ring_nodes` = 24 | 12 | 0.783 | 0.772 |
-| | 48 | 0.901 | 0.891 |
-| `screen_refine_factor` = 4 | 2 | 0.838 | 0.795 |
-| | 8 | 0.869 | 0.848 |
+| defaults | | 0.921 | 0.876 |
+| `screen_cell_m` = 2 | 1 | 0.923 | 0.875 |
+| | 4 | 0.901 | 0.878 |
+| `screen_pixel_face` = 8 | 4 | 0.878 | 0.863 |
+| | 16 | 0.927 | 0.858 |
+| `screen_ring_nodes` = 24 | 12 | 0.851 | 0.787 |
+| | 48 | 0.939 | 0.897 |
+| `screen_refine_factor` = 4 | 2 | 0.883 | 0.863 |
+| | 8 | 0.926 | 0.858 |
 
-Every row misses no OM and selects 49 or 50 fine OMs at 10 GeV and 105 at 100 GeV. The
-finer pencils change `xi` by at most 0.03. Fewer pixels, ring nodes or refinements lower
-it by 0.05 to 0.10; every value stays far above `1/m` = 0.33.
+Every row misses no OM and selects 13 fine OMs at 10 GeV and 48 at 100 GeV. The
+finer pencils change `xi` by at most 0.02. Fewer pixels, ring nodes or refinements lower
+it by 0.01 to 0.09; every value stays far above `1/m` = 0.33.
 
 ## Estimate of the far OMs
 
@@ -192,11 +192,11 @@ quadrature, no screen):
 
 | source | OMs | `q0 + q1 > q_est` | largest `(q0 + q1)/q_est` | at, m |
 |---|---|---|---|---|
-| electron 10 GeV | 288 | 0 | 0.179 | 92 |
-| electron 100 GeV | 288 | 0 | 0.170 | 90 |
-| track of 100 m, 10 m beside the centre | 288 | 0 | 0.058 | 56 |
+| electron 10 GeV | 288 | 0 | 0.056 | 19 |
+| electron 100 GeV | 288 | 0 | 0.052 | 17 |
+| track of 100 m, 10 m beside the centre | 288 | 0 | 0.016 | 41 |
 
-The estimate never fell below the light; the closest it came is a factor 5.6.
+The estimate never fell below the light; the closest it came is a factor 18.
 The largest acceptance of the estimate, sampled on
 `prompt.ACCEPTANCE_SAMPLES` = 257 cosines, equals that on 65537 cosines.
 
