@@ -44,12 +44,11 @@ lighthit-g4). The method is in the docstring of `lighthit.g4_source`:
    `C2 = -C0 <1/beta^2>` over it; the step's beta is `<1/beta^2>^(-1/2)`.
    `<1/beta^2>` has the closed form
    `1 + [1/2 ln((gamma - 1)/(gamma + 1))] from gamma_s to gamma_e, over gamma_e - gamma_s`
-   (`gamma_s` at the radiating end, `gamma_e` where the radiation stops);
-   the code takes it with 16 Gauss-Legendre nodes, which for steps that cross
-   the threshold of n = 1.30-1.40 give it low by less than 2e-7 for
-   gamma0 <= 10, by 1.8e-5 at gamma0 = 30 and by up to 6.8e-4 at
-   gamma0 = 350-440 (the light of such a step high by up to 7.2e-4;
-   `tests/test_g4_source.py::test_the_step_quadrature_against_the_closed_form`).
+   (`gamma_s` at the radiating end, `gamma_e` where the radiation stops). The
+   logarithms cancel at large gamma, so the code takes the same primitive as
+   `1 + (artanh(z)/z)/(gamma_s gamma_e - 1)`,
+   `z = |gamma_s - gamma_e|/(gamma_s gamma_e - 1)`
+   (`g4_source.mean_inverse_beta2`), exact to round-off for every gamma.
    The coefficients hold at the phase index of the threshold: at a wavelength
    with a smaller `n(lambda)` the end of the radiating part, where
    `beta n(lambda) < 1`, adds negative light. The mean beta of the two rows

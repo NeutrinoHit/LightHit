@@ -46,7 +46,7 @@ modules = [
 functions = ["ShowerTransport.__call__", "transport_shower"]
 options = [
   """
-ShowerConfig() defaults: ShowerBasis(), PromptConfig(ballistic_method='external', fuse_bands=True, fused_pixel_face=96, fused_ring_nodes=192), frequency_nodes=65, band_rank=3, ring=RingConfig(), cells=EmissionCells() (the direct ring and the cells since 2026-11-25: ideas direct-ring, emission-cells; the [result] blocks below were measured before)
+ShowerConfig() defaults: ShowerBasis(), PromptConfig(ballistic_method='external', fuse_bands=True, **lighthit.prompt.ROUTE_PENCILS) (pencils of 0.25 m, 128 pixels and 384 azimuths since 2026-12-26), frequency_nodes=65, band_rank=3, ring=RingConfig(), cells=EmissionCells() (the direct ring and the cells since 2026-11-25: ideas direct-ring, emission-cells; the [result] blocks below were measured before)
 """,
 ]
 scripts = []

@@ -156,15 +156,14 @@ DEFAULT_BETA_MIN = .99
 
 #: Default radii and speeds of the validation. The speeds run from 1 through
 #: values between the nodes of the parabola to below ``DEFAULT_BETA_MIN``.
-#: Choices of the check, open (README, "Open numerical choices").
+#: The radii lie between the nodes of the atlas over its whole range.
 DEFAULT_CHECK_RADII_M = (3.5, 14., 40., 80., 200., 290.)
 DEFAULT_CHECK_BETAS = (1., .9999, .999, .9975, .995, .9925, .99, .98, .95)
 
 #: Gauss-Legendre nodes per panel and longest panel, m, of the reference
-#: quadrature of the validation. Choices of the check, open: no measurement
-#: of the convergence of :math:`q_{\rm ref}` with the nodes and the panel
-#: length is recorded; it would have to show a change far below
-#: ``CONE_TOLERANCE``.
+#: quadrature of the validation. Panels twice as long with 12 nodes
+#: give the charge within 2e-7 (``docs/muon-ge2.md``, table of the panels),
+#: four orders below ``CONE_TOLERANCE``.
 REFERENCE_NODES_PER_PANEL = 14
 REFERENCE_PANEL_M = 2
 
@@ -175,9 +174,8 @@ CHARGE_FLOOR_PE = 1e-5
 
 #: Largest scaled error of the parabola of the cone, 0.2 %, and of the
 #: atlas, 1 % (``lighthit.muon.ge2_charge_beta_atlas``, the paragraph on the
-#: builder's check). Choices of the check, open: the charge error that the
-#: muon route tolerates at an OM is not derived (README, "Open numerical
-#: choices").
+#: builder's check). 1 % is below the Poisson error of an OM up to
+#: 10,000 pe, and the cone keeps to a fifth of it.
 CONE_TOLERANCE = .002
 ATLAS_TOLERANCE = .01
 

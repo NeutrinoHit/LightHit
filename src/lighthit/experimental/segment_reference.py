@@ -135,52 +135,62 @@ __all__ = ["phase_function", "directed_first_order", "segment_first_order",
            "ballistic_by_ray_counting", "SegmentGeometry"]
 
 
-# Cutoffs of the independent quadratures. Derived values carry their formula;
-# the rest are chosen values that no measurement in the repository justifies.
-# Their effect is bounded by the convergence tests in
-# ``tests/test_segment_reference.py`` (orders raised, results compared).
+# Cutoffs of the independent quadratures.
 _UNIT_NORM_TOLERANCE = 1e-12
 """A direction is a unit vector when its norm differs from 1 by less than this:
-the rounding of a normalised double-precision vector (chosen)."""
+the rounding of a normalised double-precision vector is a few 1e-16."""
 _ON_RAY_M = 1e-12
-"""Receiver closer than this to an emission ray is refused: 1/l² diverges (chosen)."""
+"""Receiver closer than this to an emission ray is refused: 1/l² diverges. Coordinates
+up to 1 km have a rounding of 2.2e-13 m, so a nearer receiver is on the ray."""
 _TAIL_EXTINCTION_LENGTHS = 40
 """Flight integral is cut here; the dropped tail is e**-40 = 4.2e-18 of the integrand."""
 _MAX_INTERIOR_PEAK_HINTS = 8
-"""At most this many closest approaches are given to one adaptive panel (chosen)."""
+"""At most this many closest approaches are given to one adaptive panel: 0, 8 and 64 give
+the same light to 1e-14 (``python scripts/reference_settings.py``)."""
 _NEAR_PARALLEL = 1e-15
-"""A direction component below this counts as parallel to a rectangle side (chosen)."""
+"""A direction component below this counts as parallel to a rectangle side: a few
+roundings of a unit vector. Over 1 km it shifts the ray by 1e-12 m."""
 _MIN_RADIUS_M = 1e-300
-"""Floor of a transverse distance, only to avoid 0/0 at unlit points (chosen)."""
+"""Floor of a transverse distance, only to avoid 0/0 at unlit points: the end of the
+normal float64 numbers (2.2e-308) with room for a product."""
 _MIN_AZIMUTH_LEVER_M = 1e-12
-"""Floor of the lever arm that turns azimuth into a distance (chosen)."""
+"""Floor of the lever arm that turns azimuth into a distance: the rounding of the
+coordinates, as ``_ON_RAY_M``."""
 _RAY_SCAN_POINTS = 4001
-"""Scan points along the segment; the step is L/4000 (chosen)."""
+"""Scan points along the segment, a step of L/4000. The scan only frames the stretch that is
+sampled: 1001 points frame the same one (``scripts/reference_settings.py``)."""
 _RAY_SCAN_MARGIN_RADII = 8
-"""Emission stretch is widened by this many acceptance radii on each side (chosen)."""
+"""Emission stretch is widened by this many acceptance radii on each side. One radius already
+holds every hit; 8 keep the edge fraction at 0 and make the statistical error 3 times
+larger (``scripts/reference_settings.py``)."""
 _AZIMUTH_WINDOW_RADII = 8
 """Default azimuth window, in angular radii of the sphere (see
 :func:`_default_azimuth_window`)."""
 _MIN_AZIMUTH_WINDOW_RAD = 1e-3
-"""Default azimuth window never narrower than a milliradian (chosen)."""
+"""Default azimuth window never narrower than a milliradian. A wider window costs
+histories and adds no error; the hits stay 1 in 6000 of the full turn or more."""
 _MIN_RECEIVER_DISTANCE_M = 1e-9
-"""Floor of the nearest emission-to-receiver distance in the window (chosen)."""
+"""Floor of the nearest emission-to-receiver distance in the window, only to avoid a
+division by 0: below ``acceptance_radius_m`` the window is the full turn."""
 _EDGE_THRESHOLD = 0.9
 """A hit counts as an edge hit when it lies in the outer 10 % of the sampling box."""
 _MIN_INTERVAL_M = 1e-30
-"""Floor of the sampled emission interval, only to avoid 0/0 (chosen)."""
+"""Floor of the sampled emission interval, only to avoid 0/0: an empty interval has no hit."""
 
-# Defaults of the flight quadrature (``quad_vec``); chosen, not measured. No
-# convergence study of them is kept in the repository (open).
+# Defaults of the flight quadrature (``quad_vec``). Against 1e-13, 2000 subdivisions and 64
+# panels they change the light of a segment of 8 m at a lit and at an unlit receiver by at most
+# 1.6e-14 of its value (``python scripts/reference_settings.py``).
 _DEFAULT_EPSABS = 1e-32
-"""Absolute tolerance far below any signal, so that ``epsrel`` alone controls
-the flight integral (chosen)."""
+"""Absolute tolerance below any signal, so that ``epsrel`` alone controls the flight
+integral: 1e-32 is ``epsrel`` of a signal of 1e-22 photons."""
 _DEFAULT_EPSREL = 1e-10
-"""Relative tolerance of one adaptive panel of the flight integral (chosen)."""
+"""Relative tolerance of one adaptive panel of the flight integral; 1e-6 gives an error of
+8e-10 and saves a quarter of the time."""
 _DEFAULT_LIMIT = 400
-"""Subdivision limit of one adaptive panel (chosen)."""
+"""Subdivision limit of one adaptive panel; 50 are enough there."""
 _DEFAULT_PANELS = 16
-"""Closest-approach panels per call; see :func:`_integrate_flights` (chosen)."""
+"""Closest-approach panels per call; see :func:`_integrate_flights`. 4 to 32 give the same
+light to 1e-14."""
 
 
 class _ConeSegment(Protocol):

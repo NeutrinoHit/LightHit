@@ -116,15 +116,11 @@ _FREQUENCY_ATOL_PER_NS = 1e-12
 # Relative agreement of the glass radii of the OMs of one detector: equal up
 # to float64 rounding of the detector file. The same size as _GRID_RTOL.
 _GLASS_RADIUS_RTOL = 1e-12
-# Floor of the step of the track elements, m (see ``source_elements``). It
-# exceeds the default cell_m = 0.12 m, so it sets the track discretisation.
-# Value chosen; no resolution study of it is recorded (open number).
-_MIN_TRACK_STEP_M = 0.25
 # Lowest Legendre degree up to which the acceptance is probed for band limit.
 # The probe is max(2 L, 64) for the scattering degree L, so that a coarse table
 # (small L) is still tested on a range wide enough to expose an acceptance that
-# is not band-limited. Value chosen; its origin is not recorded in a
-# measurement (open number).
+# is not band-limited: 64 is twenty times the degree 3 of the acceptances of
+# the OMs in use, the probe of :func:`lighthit.directional.acceptance_bandwidth`.
 _ACCEPTANCE_PROBE_MIN_DEGREE = 64
 # Table kind and file-name prefix of a directional table:
 # ``directional-<key>.npz``.
@@ -152,8 +148,10 @@ class KernelConfig:
     An existing directional table is found by its settings, so a kernel that
     reads prepared tables must repeat the settings they were built with
     (Method, step 2). ``docs/directional-tables.md`` describes the settings of
-    the solve. The truncation degrees, ``k_max_per_m`` and ``k_order`` are chosen
-    values; no convergence study of these defaults is recorded.
+    the solve and what a finer value of each changes
+    (``python scripts/directional_convergence.py``): the tables are converged to
+    2e-4 from 10 m on; at 3-7 m a source sharper than about 15 degrees needs
+    ``k_max_per_m`` = 24.
 
     Attributes
     ----------
@@ -178,7 +176,15 @@ class KernelConfig:
     azimuthal_degree : int
         Highest azimuthal order around a source direction.
     cell_m : float
-        Longest piece of a track, m (:meth:`TransportKernel.source_elements`).
+        Axial cell, m, of the lattice that takes the steps whose directions the
+        axial basis does not hold (:func:`lighthit.hybrid_basis.compile_hybrid_basis`).
+    track_step_m : float
+        Longest element of a track, m (:meth:`TransportKernel.source_elements`).
+        Against 0.0625 m, for a track of 20 m passing a string of the Baikal
+        array at 2, 10 and 30 m, 0.25 m changes the charge of an OM by at most
+        1.8e-3 of its Poisson error (order 1 by 0.7 %, orders >= 2 by 2.6 % on
+        the OMs with a thousandth of the largest charge); 0.5 m by 5.2e-3, 1 m
+        by 6.6e-3 (``python scripts/track_step.py``).
     k_max_per_m : float
         End of the quadrature over the spatial wavenumber, 1/m.
     k_panel_per_m : float, optional
@@ -237,6 +243,7 @@ class KernelConfig:
     source_degree: int = 32
     azimuthal_degree: int = 4
     cell_m: float = 0.12
+    track_step_m: float = 0.25
     k_max_per_m: float = 8.0
     k_panel_per_m: float | None = None
     k_order: int = 10
@@ -269,6 +276,8 @@ class KernelConfig:
             if value not in known:
                 options = " or ".join([", ".join(map(repr, known[:-1])), repr(known[-1])])
                 raise ValueError(f"{name} must be {options}, got {value!r}")
+        if not (np.isfinite(self.track_step_m) and self.track_step_m > 0):
+            raise ValueError(f"track_step_m must be finite and positive, got {self.track_step_m}")
         if self.receiver_vertex is not None and not isinstance(self.receiver_vertex, ReceiverVertexConfig):
             raise ValueError("receiver_vertex must be ReceiverVertexConfig or None")
 
@@ -1833,12 +1842,7 @@ class TransportKernel:
         Returns
         -------
         SpectralLightElements
-            The existing elements, or track elements of step
-            :math:`\max(\mathrm{cell\_m},\,0.25\ \mathrm{m})`
-            (docs/transport-kernel.md). At the default ``cell_m = 0.12`` m the
-            floor of 0.25 m applies, so the configured cell sets the track
-            step only when it exceeds 0.25 m. The floor is a chosen value; no
-            resolution study of it is recorded (open number).
+            The existing elements, or track elements of at most ``track_step_m``.
 
         Example
         -------
@@ -1852,7 +1856,7 @@ class TransportKernel:
         if isinstance(source, SpectralLightElements):
             return source
         if isinstance(source, CherenkovTrack):
-            return source.to_elements(step_m=max(self.config.cell_m, _MIN_TRACK_STEP_M))
+            return source.to_elements(step_m=self.config.track_step_m)
         raise TypeError("axial/track methods require G4Shower, SyntheticShower, "
                         "SpectralLightElements or CherenkovTrack")
 

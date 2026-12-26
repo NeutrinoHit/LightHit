@@ -54,9 +54,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from prompt_screen import electrons, route_kernel, track_beside_cluster  # noqa: E402
 
 #: Changed values of the pencil settings (section 1).
-PENCILS = {"cell_m": (0.25, 1.0), "pixel_face": (16, 64), "ring_nodes": (48, 192)}
+PENCILS = {"cell_m": (0.0625, 0.25), "pixel_face": (64, 256), "ring_nodes": (192, 768)}
 #: Changed values of the fused settings (section 2).
-FUSED = {"fused_pixel_face": (32, 128), "fused_ring_nodes": (96, 384)}
+FUSED = {"fused_pixel_face": (64, 256), "fused_ring_nodes": (192, 768)}
 #: Changed values of the segment settings (section 3).
 SEGMENT = {"a_gauss": (2, 6), "front_width_ns": (1.25, 5.0), "grade_ratio": (0.15, 0.6),
            "grade_min": (5e-5, 2e-4), "panel_max_relative": (0.25, 1.0), "phi_w_panel": (0.5, 2.0),

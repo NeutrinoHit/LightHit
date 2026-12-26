@@ -1175,12 +1175,14 @@ class FirstEntryAtlas:
         covariance_order : int
             Gauss-Hermite nodes per axis of a wide group. The default 3
             integrates a quadratic variation of the charge across the group
-            exactly (the rule is exact to degree 2 * 3 - 1 = 5); no
-            measurement of the charge error against a higher order is kept,
-            so the value is open.
+            exactly (the rule is exact to degree 2 * 3 - 1 = 5). On an
+            electron of 10 GeV that passes an OM at 5 m, 2 nodes change the
+            order 1 by 0.008 % and 5 nodes by 0.002 %
+            (``scripts/route_speed/order1_settings.py``).
         covariance_tolerance : float
             Relative angular variance above which a group is wide. The
-            default 1e-4 has no measurement behind it; it is open.
+            routes pass 1e-3, which agrees with the default 1e-4 within
+            0.003 % of the charge (``experiments/ideas/order1-width-tolerance.toml``).
         selected : (P,) bool array, optional
             Only these pencils (the hierarchy of parent pixels is then not
             used).

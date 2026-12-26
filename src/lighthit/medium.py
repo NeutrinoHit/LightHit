@@ -214,8 +214,8 @@ def synthetic_medium() -> Medium:
 
     Absorption exceeds scattering and the phase function is strongly forward
     (:math:`\mu_a = 0.07` /m, :math:`\mu_s = 0.022` /m, :math:`g = 0.9`,
-    :math:`n_g = 1.36`, 450 nm). The values are chosen by hand; the
-    tests and examples use them.
+    :math:`n_g = 1.36`, 450 nm). They define the test water of the
+    tests and examples.
 
     Example
     -------

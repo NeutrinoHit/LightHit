@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 
 from lighthit.constants import FRANK_TAMM_PREFACTOR_NM_PER_M
-from lighthit.g4_source import (STEP_NODES, STEP_SPREAD, STEP_WEIGHTS, SourceContract,
+from lighthit.g4_source import (STEP_SPREAD, SourceContract, mean_inverse_beta2,
                                 cherenkov_yield_per_m, load_event, lorentz_factor,
                                 radiating_fraction, step_light)
 from lighthit.sources import G4Shower
@@ -128,46 +128,46 @@ def test_a_beta_one_step_gives_the_frank_tamm_closed_form():
         assert got == pytest.approx(closed, rel=1e-14)
 
 
-def mean_inverse_beta2_closed_form(gamma0, gamma_end):
-    """<1/beta^2> = 1 + [1/2 ln((gamma - 1)/(gamma + 1))] from gamma0 to gamma_end, over gamma_end - gamma0."""
-    def primitive(gamma):
-        return 0.5 * np.log((gamma - 1.0) / (gamma + 1.0))
-    return 1.0 + (primitive(gamma_end) - primitive(gamma0)) / (gamma_end - gamma0)
+def test_the_light_of_a_step_is_the_integral_along_it():
+    """<1/beta^2> of step_light against adaptive quadrature of 1/(1 - 1/gamma^2), gamma linear in the path.
 
-
-def test_the_step_quadrature_against_the_closed_form():
-    """The 16 nodes against the closed form, the bounds stated in the g4_source docstring.
-
-    Steps from gamma0 that cross the threshold of n = 1.30-1.40 (gamma_end =
-    gamma_threshold), and steps that end above it.
+    Steps from gamma0 = 1.0001 gamma_threshold to 1e8 that cross the
+    threshold of n = 1.30, 1.35 and 1.40 or end above it. The quadrature runs
+    over ln(gamma), where the integrand is smooth.
     """
-    worst, worst_light = 0.0, 0.0
-    for n in np.linspace(1.30, 1.40, 11):
+    from scipy.integrate import quad
+    for n in (1.30, 1.35, 1.40):
         gamma_threshold = 1 / np.sqrt(1 - 1 / n ** 2)
-        gamma0 = np.logspace(np.log10(gamma_threshold * 1.0001), 8, 4000)
-        beta0 = np.sqrt(1 - 1 / gamma0 ** 2)
-        light = step_light(beta_before=beta0, beta_after=np.full_like(beta0, 0.5),
-                           true_path_m=np.ones_like(beta0), phase_index=n)
-        closed = mean_inverse_beta2_closed_form(gamma0, gamma_threshold)
-        error = light.mean_inverse_beta2 / closed - 1
-        assert np.all(error <= 1e-12)                      # the nodes are never high
-        assert np.all(np.abs(error[gamma0 <= 10]) < 2e-7)
-        worst = min(worst, error.min())
-        light_error = (1 - light.mean_inverse_beta2 / n ** 2) / (1 - closed / n ** 2) - 1
-        worst_light = max(worst_light, light_error.max())
-        for end_fraction in (0.5, 0.9):                   # steps that end above the threshold
-            gamma_end = gamma_threshold + (gamma0 - gamma_threshold) * end_fraction
-            g = gamma0[:, None] + (gamma_end - gamma0)[:, None] * STEP_NODES
-            nodes = np.sum(STEP_WEIGHTS / (1 - 1 / g ** 2), axis=1)
-            assert np.all(np.abs(nodes / mean_inverse_beta2_closed_form(gamma0, gamma_end) - 1) < 6.8e-4)
-    assert -6.8e-4 < worst < -6.7e-4                     # at n = 1.40, gamma0 about 355
-    assert 7.1e-4 < worst_light < 7.2e-4
-    gamma_threshold = 1 / np.sqrt(1 - 1 / 1.35 ** 2)
-    for gamma0, expected in ((30.0, -1.8e-5), (100.0, -2.7e-4), (1000.0, -4.6e-4)):
-        light = step_light(beta_before=np.array([np.sqrt(1 - 1 / gamma0 ** 2)]),
-                           beta_after=np.array([0.5]), true_path_m=np.array([1.0]), phase_index=1.35)
-        error = light.mean_inverse_beta2[0] / mean_inverse_beta2_closed_form(gamma0, gamma_threshold) - 1
-        assert error == pytest.approx(expected, rel=0.03)
+        for gamma0 in np.logspace(np.log10(gamma_threshold * 1.0001), 8, 25):
+            for beta_end in (0.5, np.sqrt(1 - 1 / (gamma_threshold + 0.3 * (gamma0 - gamma_threshold)) ** 2)):
+                beta0 = np.sqrt(1 - 1 / gamma0 ** 2)
+                light = step_light(beta_before=np.array([beta0]), beta_after=np.array([beta_end]),
+                                   true_path_m=np.array([1.0]), phase_index=n)
+                high = 1 / np.sqrt((1 - beta0) * (1 + beta0))
+                low = max(gamma_threshold, 1 / np.sqrt((1 - beta_end) * (1 + beta_end)))
+                integral = quad(lambda x: np.exp(x) / (np.exp(2 * x) - 1), np.log(low), np.log(high),
+                                epsabs=0, epsrel=1e-12, limit=200)[0]
+                assert light.mean_inverse_beta2[0] == pytest.approx(1 + integral / (high - low), rel=1e-12)
+
+
+def test_a_step_from_beta_one_has_the_light_of_its_end():
+    """A stored beta = 1 has the stand-in gamma = 1e150: <1/beta^2> stays 1 whatever the other end is."""
+    light = step_light(beta_before=np.array([1.0, 1.0, 1.0]), beta_after=np.array([1 - 1e-16, 0.9, 0.5]),
+                       true_path_m=np.ones(3), phase_index=1.35)
+    np.testing.assert_allclose(light.mean_inverse_beta2, 1.0, rtol=1e-14)
+    np.testing.assert_allclose(light.path_m, 1.0, rtol=1e-14)
+
+
+def test_the_mean_of_inverse_beta_squared_keeps_its_digits_at_large_gamma():
+    """<1/beta^2> - 1 against 50-digit arithmetic, where the difference of two logarithms cancels."""
+    mpmath = pytest.importorskip("mpmath")
+    with mpmath.workdps(50):
+        for a, b in ((1.5, 1.4999999), (30.0, 1.49), (1e6, 1e6 - 1), (1e8, 1.49), (400.0, 399.0)):
+            x, y = mpmath.mpf(a), mpmath.mpf(b)
+            closed = 1 + (mpmath.atanh(1 / y) - mpmath.atanh(1 / x)) / (x - y)
+            for ends in ((a, b), (b, a)):
+                got = mean_inverse_beta2(np.array([ends[0]]), np.array([ends[1]]))[0]
+                assert abs(got / float(closed) - 1) < 4e-16
 
 
 def test_a_step_of_constant_beta_has_its_own_inverse_beta_squared():

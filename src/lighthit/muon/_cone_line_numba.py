@@ -39,7 +39,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, NamedTuple
 
 import numpy as np
-from numba import njit, prange
+from .._jit import njit, prange
 
 from .line_light import (LineOrder1, LineReceivers, glass_solid_angle, hidden_by_glass, path_in_water,
                          polynomial_acceptance)

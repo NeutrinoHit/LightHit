@@ -46,7 +46,8 @@ import math
 
 import numpy as np
 from llvmlite import ir
-from numba import njit, types
+from numba import types
+from ._jit import njit
 from numba.extending import intrinsic
 
 #: The float bits above this shift (sign, exponent and the 5 leading

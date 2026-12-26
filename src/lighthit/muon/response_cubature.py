@@ -109,13 +109,10 @@ __all__ = ["MOMENT_DEFECT_TOLERANCE", "ResponseCubature", "WeightedPod", "weight
            "fit_response_cubature", "evaluate_cubature"]
 
 #: Largest defect of the scaled moment equations, relative to
-#: :math:`\max(1, \sum_b w_b)` (step 2). Not derived: a margin of
-#: seven orders above the defect of the solver (the bundle rule has
-#: :math:`6\cdot 10^{-14}`), far below the charge error of the held-out
-#: check of the bundle rule (:math:`5.6\cdot 10^{-7}`, module docstring), so
-#: a rule that passes cannot dominate it. A scan of the largest defect over
-#: the ranks and training sets of the builder is open
-#: (``docs/muon-ge2.md``, "Numbers to measure").
+#: :math:`\max(1, \sum_b w_b)` (step 2): a fifth of the charge error of the
+#: held-out check of the bundle rule (:math:`5.6\cdot 10^{-7}`, module
+#: docstring), so the equations add little to it. The bundle rule has
+#: :math:`6\cdot 10^{-14}`.
 MOMENT_DEFECT_TOLERANCE = 1e-7
 
 

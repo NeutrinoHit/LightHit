@@ -108,7 +108,7 @@ from typing import NamedTuple, TypedDict
 
 import numpy as np
 from numpy.typing import ArrayLike
-from numba import njit
+from .._jit import njit
 
 from ..phase_functions import required_asymmetry
 from ..medium import Medium

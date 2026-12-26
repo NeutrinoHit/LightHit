@@ -173,10 +173,9 @@ SCREEN_THETA_RATIO = .3
 
 #: Budget of the bin L1 error of the full spectrum, relative to the charge;
 #: :math:`1/\sqrt N = 0.002` for :math:`N = 2.5\cdot 10^5` pe, so it is below
-#: the Poisson error of every OM with fewer photoelectrons. The size
-#: :math:`N` is chosen by hand, not measured: the origin of this number is
-#: open (a requirement from the largest OM charge of the reference events
-#: is not recorded).
+#: the Poisson error of every OM with fewer photoelectrons. Half and twice
+#: the value move the bins of a :math:`\pi^+` of 300 GeV by 2.3e-5 of their Poisson
+#: error (docs/shower-route.md, "What the settings are worth").
 COMMON_RELATIVE_TOLERANCE = .002
 
 #: Share of the full-spectrum charge :math:`Q` added to the budget of every
@@ -184,14 +183,16 @@ COMMON_RELATIVE_TOLERANCE = .002
 #: :math:`10^{-3} Q` more, half of :data:`COMMON_RELATIVE_TOLERANCE`.
 #: :math:`Q` is the charge of the full-spectrum unit of the same source
 #: (``full_spectrum_charge_pe`` of :func:`grouped_order1`); without such a
-#: unit it is 0. The value is chosen by hand; its origin is open. "Common" in
+#: unit it is 0. Half and twice the value change nothing for a
+#: :math:`\pi^+` of 300 GeV (docs/shower-route.md). "Common" in
 #: the names of this module is the full spectrum, common to all bands; other modules read these names, so they stay.
 COMMON_CHARGE_BUDGET = .001
 
 #: Largest ``| |look| - 1 |`` of the unit looks of the OMs that the screening
 #: accepts. A look is a unit vector in float64 (an error of a few
-#: :math:`10^{-16}`); :math:`10^{-12}` is a margin of about
-#: :math:`5\cdot10^{3}` epsilons, chosen by hand.
+#: :math:`10^{-16}`). An error :math:`\delta` of its length moves the cosine
+#: of the hit by at most :math:`\delta` and an acceptance of degree 3 by at most
+#: :math:`9\delta` of its maximum (Markov's inequality): 1e-11 at the limit.
 UNIT_LOOK_TOLERANCE = 1e-12
 
 #: Screening level in ``order1_level``.
@@ -1213,7 +1214,7 @@ def grouped_order1(kernel: TransportKernel, unit: LightUnit, oms: OMGeometry, ta
     >>> result = grouped_order1(kernel, unit, receivers.geometry(prepared.origins_ns, polynomial), np.array([0]),
     ...                         full_spectrum_charge_pe=full_charge)
     >>> result.charge.round(4), bool(0 < result.bins[0].sum() <= result.charge[0])
-    (array([0.7566, 0.    ]), True)
+    (array([0.7678, 0.    ]), True)
     >>> bool(full_charge[0] == result.charge[0])
     True
     """

@@ -44,7 +44,7 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
-from numba import njit
+from ._jit import njit
 
 __all__ = ["HASH_START", "HASH_MULTIPLIER", "HASH_SHIFT", "BLOCK_ROWS", "first_seen", "packed_columns", "cell_index",
            "cell_order_of_appearance"]

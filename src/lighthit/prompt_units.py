@@ -686,7 +686,7 @@ def order1_of_cone(kernel: TransportKernel, prepared: PromptSource, config: Prom
     :math:`\beta n_b > 1` where :math:`n_b > 1/0.745 = 1.3423`, on 14
     nodes, the other 300 elements on all 32. The threshold of the OMs is
     :math:`T = 0.01` pe, the margin :math:`m = 3`:
-    OM 0 gets the fine pass (level 2, :math:`q_1 = 0.5705`), OM 1 keeps its
+    OM 0 gets the fine pass (level 2, :math:`q_1 = 0.5757`), OM 1 keeps its
     screen charge (level 1, :math:`\tilde q_1 = 0.0022`); one fine OM:
 
     >>> import lighthit as lh
@@ -706,7 +706,7 @@ def order1_of_cone(kernel: TransportKernel, prepared: PromptSource, config: Prom
     >>> result = order1_of_cone(kernel, prepared, settings, tables=tables, oms=oms, work=np.arange(2),
     ...                         polynomial=polynomial, order0_pe=np.zeros(2), screened=True)
     >>> result.level, result.charge_pe.round(4), result.metadata["order1_global_screen"]["fine_modules"]
-    (array([2, 1], dtype=int8), array([0.5705, 0.0022]), 1)
+    (array([2, 1], dtype=int8), array([0.5757, 0.0022]), 1)
 
     The same shower with its cone frozen at the reference index, one unit:
 
@@ -714,7 +714,7 @@ def order1_of_cone(kernel: TransportKernel, prepared: PromptSource, config: Prom
     >>> result = order1_of_cone(kernel, prepared, settings, tables=tables, oms=oms, work=np.arange(2),
     ...                         polynomial=polynomial, order0_pe=np.zeros(2), screened=True)
     >>> result.level, result.charge_pe.round(4)
-    (array([2, 1], dtype=int8), array([0.7566, 0.0027]))
+    (array([2, 1], dtype=int8), array([0.7678, 0.0027]))
     """
     # 5. the units of the cone and the algorithm of order 1
     cone = cone_units(prepared, config, tables=tables)

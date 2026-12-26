@@ -20,7 +20,7 @@ MODULES = ["constants", "_version", "_memory", "_portable", "phase_functions", "
            "_receiver_first_numba", "receiver_first", "receiver_first_fold", "receiver_adjoint",
            "receiver_vertex", "receiver_data", "_table_checkpoint", "figures.receiver_first",
            "direct_ring", "ring_cells", "streamed", "_direct_ring_numba", "_ring_light_numba", "_ring_strings_numba",
-           "_spread_cone_numba",
+           "_spread_cone_numba", "_near_ring_numba", "_jit",
            "receiver_bank", "laser_table", "_atomic", "muon._surface_preview", "muon._surface_preview_mc", "muon._preview_positivity",
            "ballistic", "ballistic_fast", "prompt_reference", "validation.cells", "validation.beam_rte",
            "validation.beam_mc", "validation.pencil_experiment", "validation.pencil_plots",

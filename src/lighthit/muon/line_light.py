@@ -69,7 +69,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, NamedTuple
 
 import numpy as np
-from numba import njit
+from .._jit import njit
 
 from .._ring_light_numba import Clock
 from ..prompt import acceptance_polynomial, spectral_tables

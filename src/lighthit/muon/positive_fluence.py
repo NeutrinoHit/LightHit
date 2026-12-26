@@ -117,7 +117,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 import numpy as np
-from numba import njit
+from .._jit import njit
 
 from .._phase_function_numba import PhaseTable, scattered_cosine
 

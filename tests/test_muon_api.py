@@ -5,12 +5,12 @@ from types import SimpleNamespace
 import numpy as np
 
 from lighthit.muon import api
+from lighthit.prompt import ROUTE_PENCILS
 
 
 def test_route_config_carries_the_documented_first_entry_settings():
     prompt = api.route_config().first_prompt
-    assert prompt.fine_covariance_tolerance == api.FIRST_COVARIANCE_TOLERANCE == 1e-3
-    assert prompt.fine_parent_pixel_face == 16
+    assert {name: getattr(prompt, name) for name in ROUTE_PENCILS} == dict(ROUTE_PENCILS)
     assert prompt.batch_charge_tolerance_pe == 1e-6
     assert not prompt.screen
 

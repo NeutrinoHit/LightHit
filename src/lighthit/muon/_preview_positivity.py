@@ -117,7 +117,7 @@ import math
 from typing import NamedTuple
 
 import numpy as np
-from numba import njit
+from .._jit import njit
 
 #: Monomials of two variables up to degree 3: 1 + 2 + 3 + 4.
 N_MONOMIALS = 10

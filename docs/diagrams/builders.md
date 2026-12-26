@@ -122,6 +122,7 @@ flowchart LR
     muon__preview_positivity_positive_on_disk[positive_on_disk]
     muon__preview_positivity_certified_moments[certified_moments]
   end
+  _jit_njit([_jit.njit])
   _phase_function_numba_scattered_cosine([_phase_function_numba.scattered_cosine])
   _receiver_acceptance_moments_second_moment([_receiver_acceptance_moments.second_moment])
   _receiver_acceptance_moments_third_moment([_receiver_acceptance_moments.third_moment])
@@ -144,15 +145,24 @@ flowchart LR
   laser_table_main --> laser_table_receiver_settings
   laser_table_main --> laser_table_write_build_record
   laser_table_main --> laser_table_write_laser_manifest
+  muon__preview_positivity_box_misses_disk --> _jit_njit
+  muon__preview_positivity_certified_moments --> _jit_njit
   muon__preview_positivity_certified_moments --> muon__preview_positivity_positive_on_disk
   muon__preview_positivity_look_response_matrix --> muon__preview_positivity_look_polynomial
   muon__preview_positivity_observer_bernstein_map --> muon__preview_positivity_look_response_matrix
   muon__preview_positivity_observer_bernstein_map --> muon__preview_positivity_monomial_to_bernstein
+  muon__preview_positivity_positive_on_disk --> _jit_njit
   muon__preview_positivity_positive_on_disk --> muon__preview_positivity_box_misses_disk
   muon__preview_positivity_positive_on_disk --> muon__preview_positivity_split_at_half
   muon__preview_positivity_positive_on_disk --> muon__preview_positivity_value_at_centre
+  muon__preview_positivity_split_at_half --> _jit_njit
+  muon__preview_positivity_value_at_centre --> _jit_njit
+  muon__surface_preview_add_projected_moments --> _jit_njit
   muon__surface_preview_add_projected_moments --> _receiver_acceptance_moments_second_moment
   muon__surface_preview_add_projected_moments --> _receiver_acceptance_moments_third_moment
+  muon__surface_preview_azimuth_map --> _jit_njit
+  muon__surface_preview_band_weight --> _jit_njit
+  muon__surface_preview_cone_first_moments --> _jit_njit
   muon__surface_preview_cone_first_moments --> muon__surface_preview_add_projected_moments
   muon__surface_preview_cone_first_moments --> muon__surface_preview_azimuth_map
   muon__surface_preview_cone_first_moments --> muon__surface_preview_band_weight
@@ -160,21 +170,36 @@ flowchart LR
   muon__surface_preview_cone_first_moments --> muon__surface_preview_interpolate_pencil_moments
   muon__surface_preview_cone_first_moments --> muon__surface_preview_pencil_frame
   muon__surface_preview_cone_first_moments --> muon__surface_preview_point_geometry
+  muon__surface_preview_expand_meridian_moments --> _jit_njit
+  muon__surface_preview_interpolate_pencil_moments --> _jit_njit
   muon__surface_preview_interpolate_pencil_moments --> _receiver_first_lookup_atlas_cell
+  muon__surface_preview_mc_first_tail --> _jit_njit
   muon__surface_preview_mc_first_tail --> _surface_preview_add_projected_moments
   muon__surface_preview_mc_first_tail --> _surface_preview_expand_meridian_moments
   muon__surface_preview_mc_first_tail --> _surface_preview_interpolate_pencil_moments
   muon__surface_preview_mc_first_tail --> muon__surface_preview_mc_pencil_axes
+  muon__surface_preview_mc_henyey_greenstein_cosine --> _jit_njit
+  muon__surface_preview_mc_mean_and_standard_error --> _jit_njit
+  muon__surface_preview_mc_pencil_axes --> _jit_njit
+  muon__surface_preview_mc_perpendicular_axes --> _jit_njit
+  muon__surface_preview_mc_positive_multiple_cell --> _jit_njit
   muon__surface_preview_mc_positive_multiple_cell --> muon__surface_preview_mc_mean_and_standard_error
   muon__surface_preview_mc_positive_multiple_cell --> muon__surface_preview_mc_prefix_enters_glass
   muon__surface_preview_mc_positive_multiple_cell --> muon__surface_preview_mc_rotate_onto_cone
   muon__surface_preview_mc_positive_multiple_cell --> muon__surface_preview_mc_sample_point_in_cell
   muon__surface_preview_mc_positive_multiple_cell --> muon__surface_preview_mc_sample_prefix
   muon__surface_preview_mc_positive_multiple_cell --> muon__surface_preview_mc_sample_prefix_order
+  muon__surface_preview_mc_prefix_enters_glass --> _jit_njit
   muon__surface_preview_mc_prefix_enters_glass --> muon__surface_preview_mc_rotate_onto_cone
+  muon__surface_preview_mc_rotate_onto_cone --> _jit_njit
+  muon__surface_preview_mc_sample_point_in_cell --> _jit_njit
+  muon__surface_preview_mc_sample_prefix --> _jit_njit
   muon__surface_preview_mc_sample_prefix --> _phase_function_numba_scattered_cosine
   muon__surface_preview_mc_sample_prefix --> muon__surface_preview_mc_henyey_greenstein_cosine
   muon__surface_preview_mc_sample_prefix --> muon__surface_preview_mc_perpendicular_axes
+  muon__surface_preview_mc_sample_prefix_order --> _jit_njit
+  muon__surface_preview_pencil_frame --> _jit_njit
+  muon__surface_preview_point_geometry --> _jit_njit
   receiver_bank__frequency_blocks --> receiver_bank__block_file
   receiver_bank__frequency_blocks --> receiver_bank__block_ranges
   receiver_bank__frequency_blocks --> receiver_bank__signature

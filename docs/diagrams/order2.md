@@ -785,6 +785,7 @@ flowchart LR
   _directional_numba_recurrence_tables([_directional_numba.recurrence_tables])
   _directional_numba_wigner_d_into([_directional_numba.wigner_d_into])
   _directional_numba_wigner_start_norms([_directional_numba.wigner_start_norms])
+  _jit_njit([_jit.njit])
   axial_source_AxialGrid([axial_source.AxialGrid])
   axial_source_AxialSource([axial_source.AxialSource])
   muon_track_ge2_primitive_cone_angular_rows([muon.track_ge2_primitive.cone_angular_rows])
@@ -962,6 +963,7 @@ flowchart LR
   near_field__add_block --> muon_track_ge2_primitive_cone_angular_rows
   near_field__add_block --> muon_track_ge2_primitive_cone_band_values
   near_field__add_block --> near_field__add_phased
+  near_field__add_phased --> _jit_njit
   near_field__portion_spectra --> near_field__ClampedTables_of
   near_field__portion_spectra --> near_field__add_block
   near_field__portion_spectra --> near_field__node_orders

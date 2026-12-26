@@ -76,7 +76,7 @@ see those nodes.
 from __future__ import annotations
 
 import numpy as np
-from numba import njit
+from ._jit import njit
 
 from .angular import (FORWARD_DECAY_LIMIT, FreeMoments, free_recurrence, legendre_norms,
                       miller_start_degree)

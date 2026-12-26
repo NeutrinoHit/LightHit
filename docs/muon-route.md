@@ -95,7 +95,7 @@ check their base atlas, the preview atlas its optical tables within relative
 
 `MuonTransport` uses `muon.api.route_config()` order 0
 from the direct ring, the secondary >=2 of foldable elements in the band fold and the
-first-entry Q1 settings of the shower route with parent pixels of face 16.
+order-1 pencils of the shower route (`prompt.ROUTE_PENCILS`).
 `JointMuonConfig()` keeps its own choices; the steps below describe both,
 with the differences noted.
 
@@ -117,6 +117,41 @@ Order 0 is equal (bins identical). The largest charge difference in
 Poisson units is 0.024 sigma (an OM of 1.9 pe). With cells the 10 TeV event
 spends 1199 s in the secondary order 1 and 676 s in order >=2 (cProfile); on
 the steps (cProfile of the route before the batched atlas queries) 2051 s and 1926 s.
+
+### What the settings are worth
+
+`python scripts/settings_scan.py --muon EVENT.npz ...` puts other values of one
+setting in place, runs the route and compares the light with that of the default.
+Two Geant4 muons, 2026-12-26: 300 GeV (3.7 pe, 24 active OMs) and 1 TeV (77 pe, 54
+active OMs). Each number is the largest change, over the OMs or their time bins, in
+units of the Poisson error (a bin counted as at least 0.1 pe). No value moved an OM
+across the threshold.
+
+| Setting | Default | Tried | Charge | Bins |
+|---|---|---|---:|---:|
+| `prompt_radius_m` | 400 | 100, 200, 800 | 8.7e-4 | 3.7e-3 |
+| `ge2_z_step_m` | 0.25 | 0.125, 0.5 | 6.1e-4 | 6.9e-4 |
+| `ge2_tau_step_ns` | 0.5 | 0.25, 1 | 5.5e-6 | 4.9e-5 |
+| `ge2_transverse_step_m` | 0.1 | 0.05, 0.2 | 4.9e-5 | 7.9e-4 |
+| `ge2_skip_epsilon` | 1e-3 | 0, 3e-4, 3e-3 | 4.6e-5 | 1.1e-4 |
+| `ge2_skip_safety` | 3 | 1, 6 | 4.6e-5 | 1.1e-4 |
+| `ge2_skip_near_factor` | 3 | 1, 2, 6 | 8.1e-7 | 6.2e-5 |
+| `ge2_batch_points` | 2000 | 500, 8000 | 3e-10 | 5e-9 |
+| soft family, GeV (`DEFAULT_SOFT_FAMILY_GEV`) | 0.1 | 0.03, 0.3 | 1.6e-4 | 8.1e-4 |
+| chord of the primary, `max_length_m` | 250 | 60, 1000 | 1.6e-4 | 2.8e-3 |
+| `position_tolerance_m` | 0.01 | 0.0025, 0.04 | 2.6e-4 | 2.8e-3 |
+| `time_tolerance_ns` | 0.01 | 0.0025, 0.04 | 0 | 0 |
+| `direction_rms_tolerance_rad` | 0.003 | 0.0015, 0.006 | 0 | 0 |
+| `beta_tolerance` | 2e-4 | 5e-5, 8e-4 | 0 | 0 |
+| `yield_relative_tolerance` | 1e-3 | 2.5e-4, 4e-3 | 0 | 0 |
+| `RESIDUAL_CLOCK_NS` | 1e-3 | 1e-4, 1e-5 | 1.6e-6 | 4.0e-6 |
+| selection of the OMs, ten settings | | [muon-preview.md](muon-preview.md) | 3e-12 | 3e-12 |
+
+The times of the runs differ by less than the load of the shared machine, with two
+exceptions: a radius of 100 m saves about a fifth, and a clock of 1e-5 ns takes 1.7
+times as long, because more pieces leave the atlas. `first_axial_m`,
+`first_skip_epsilon` and its seed change nothing here: the route takes the
+electromagnetic families below 1 GeV as a line and omits no pair in axial mode.
 
 ## One event (`muon/joint_muon.py: transport_joint_muon`)
 

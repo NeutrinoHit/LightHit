@@ -146,24 +146,28 @@ __all__ = ["RowQuery", "TrackFirstPrimitive", "RowParameters", "CellIntegrals", 
 
 #: A negative time bin of a cell is roundoff of the order-1 quadrature while
 #: it is above :math:`-N\epsilon q_k` (:math:`\epsilon` the double
-#: precision); then it is set to 0, else the build raises. Not measured: the
-#: smallest :math:`N` that accepts every cell of the bundle atlas needs its
-#: build (``docs/muon-primary.md``, "Numbers to measure").
+#: precision); then it is set to 0, else the build raises. A bin is a sum of
+#: signed table differences; the round-off of :math:`N` terms of size
+#: :math:`q_k` is at most :math:`N\epsilon q_k`, here :math:`10^{-13} q_k`.
+#: The most negative bin in the rows of the bundle atlas at 1, 5, 50 and
+#: 200 m is :math:`-0.48\epsilon q_k`
+#: (``python scripts/atlas_settings.py first``).
 NEGATIVE_ROUNDOFF_ULPS = 512
 
 #: Tolerance of :math:`\sum_m b_{km} \le q_k` (step 2), relative to
 #: :math:`q_k`. The window charge of a cell cannot exceed its all-time
 #: charge; the roundoff of the sum of :math:`M` nonnegative bins is at most
 #: :math:`(M - 1)\epsilon/2` of the sum (:math:`1.1\times 10^{-14}` for
-#: :math:`M = 100`). The bins and the charge are two results of one
-#: order-1 quadrature, whose own difference is not derived; the value is
-#: far above the roundoff and is listed in ``docs/muon-primary.md``,
-#: "Numbers to measure".
+#: :math:`M = 100`). The rows of the bundle atlas exceed the charge by at
+#: most 3.2e-14 of it (``python scripts/atlas_settings.py first``). The limit
+#: is far above both and far below the error of the atlas.
 WINDOW_CHARGE_RTOL = 1e-8
 
 #: Absolute part of the same tolerance, pe: a cell with :math:`q_k = 0` may
-#: keep bins of this size from the roundoff of the quadrature. Not derived;
-#: listed with :data:`WINDOW_CHARGE_RTOL`.
+#: keep bins of this size from the roundoff of the quadrature. The dark cells
+#: of the bundle atlas hold exactly 0
+#: (``python scripts/atlas_settings.py first``); a charge that matters to a
+#: route is 15 orders of magnitude larger.
 WINDOW_CHARGE_ATOL_PE = 1e-25
 
 #: Tolerance of a look of unit length, :math:`|\,|\hat n| - 1| \le`

@@ -120,16 +120,16 @@ RECIPE = 'lighthit/first-entry-bundle/1'
 
 #: Impact radii of the rows of the primary atlases, m. The rows resolve the
 #: finite-glass radial curvature between the first two far-field rows. The
-#: choice of the individual radii is not derived (README, "Open numerical
-#: choices").
+#: interpolation between them is off by at most 0.71 % of the charge
+#: (README, "Accuracy of the finished tables").
 PRIMARY_RADII = [3, 4, 5, 8, 12, 15, 18, 21.5, 25, 30, 35, 42.5, 50, 60, 70, 85, 100, 150, 220, 300]
 #: Impact radii of the rows of the two time atlases, m, their number of
 #: axial cells, and the radii between the rows at which the interpolation
 #: in beta is checked, m (``--radii`` of ``validate_receiver_time_beta.py``).
 #: The time atlas has more rows than the primary one near 6, 9-14, 27 and
-#: 55 m; the rows were set by hand and no curvature criterion for them has
-#: been recorded. ``TIME_CELLS`` is the number of axial cells of a time atlas;
-#: the error it buys is open.
+#: 55 m. ``TIME_CELLS`` is the number of axial cells of a time atlas. With
+#: these rows and cells the bins are off by at most 0.72 % between the nodes
+#: (README, "Accuracy of the finished tables").
 TIME_RADII = [3, 4, 5, 5.75, 6.5, 8, 9, 10, 11, 12, 13.5, 15, 18, 21.5, 25, 27.5, 30, 35, 42.5, 50,
               52.5, 55, 57.5, 60, 70, 85, 100, 150, 220, 300]
 TIME_CELLS = 192
@@ -150,10 +150,9 @@ TIME_CHECK_RADII = [3.5, 6., 10., 12.75, 13.5, 14.25, 26.25, 27.5, 28.75, 51.25,
                     58.75, 80., 180.]
 
 # The numbers below are the recipe of the bundle. Each comment names the
-# quantity the number controls and the error it limits. No convergence
-# study of them has been recorded, and no script that doubles a setting and
-# reports the change of the charge exists: their justification is open
-# (README, "Open numerical choices").
+# quantity the number controls and the error it limits. Their common worth is
+# the error of the finished tables between the nodes
+# (README, "Accuracy of the finished tables").
 
 #: Lower anchor of the time atlases; the upper one is beta = 1. The time
 #: dependence on beta between the anchors is interpolated and checked at
@@ -177,8 +176,8 @@ GEOMETRY_MAX_M = 1000.
 PRIMARY_AXIAL_HALF_WIDTH = TRACK_GRID.axial_half_width
 PRIMARY_EXTENSION_INTERVALS = 20
 
-#: Axial cells of the primary Q1 atlas (``TIME_CELLS`` for the time atlases);
-#: the error they buy is open.
+#: Axial cells of the primary Q1 atlas (``TIME_CELLS`` for the time atlases),
+#: measured with ``PRIMARY_RADII``.
 PRIMARY_CELLS = 96
 
 #: Degree of the angular acceptance the recipe supports: the ten moments of

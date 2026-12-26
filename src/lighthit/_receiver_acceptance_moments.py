@@ -71,7 +71,7 @@ step 3 against step 1 for single directions.
 from __future__ import annotations
 
 import numpy as np
-from numba import njit
+from ._jit import njit
 
 #: Exponents :math:`(i, j, k)` of the monomials :math:`l_x^i l_y^j l_z^k` of
 #: the OM axis, degree 0 to 3: index 0 is 1; 1-3 x, y, z; 4-9 xx, xy, xz,

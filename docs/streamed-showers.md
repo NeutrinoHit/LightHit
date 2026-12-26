@@ -58,7 +58,7 @@ Frank-Tamm integral along the step (`lighthit.g4_source.step_light`): the
 Lorentz factor, linear in the true path, runs between the values given by the
 betas of the two vertices, the step radiates up to the point where
 `beta * reference_phase_index` reaches 1, `c0 = 2 pi alpha 1e9 * radiating
-path`, `c2 = -c0 <1/beta^2>` (16 Gauss-Legendre nodes) and `beta =
+path`, `c2 = -c0 <1/beta^2>` (closed form) and `beta =
 <1/beta^2>^(-1/2)`; steps with zero chord or true path, or whose start is
 below the threshold, are dropped. The earliest arrival uses
 these steps; order 0 and the cells use those with `beta * n_max > 1` (`n_max`
@@ -120,8 +120,9 @@ polyline and atlases), leaves them out of the cells and adds the family as the
 last (eighth) column of the cell key; `merge_sums` keeps the family at every
 level, so a cell never holds steps of two families, and its elements carry the
 family as `uid`. Family 0 everywhere leaves the cells of a shower as they were.
-The dependence of accuracy and cell count on the soft-family energy cut
-remains unmeasured.
+A cut of 0.03 or 0.3 GeV instead of 0.1 changes a charge of muons of 300 GeV and
+1 TeV by at most 1.6e-4 and a time bin by 8.1e-4 of the Poisson error
+(`muon-route.md`, "What the settings are worth").
 
 `streamed_sources(plan, result, muons={k: (particles, primary_uid)})` makes
 component `k` a `StreamedMuon` (a `StreamedShower` with `ancestry` and
@@ -163,7 +164,7 @@ flag needs a light component of its own: no other primary and no
 block is processed by worker threads while Geant4 fills the next one. The ring
 of a block is summed in `RingConfig.chunks` chunks in a fixed order and the
 cells are filled in step order, so the result does not depend on the threads.
-The C++ code follows `_direct_ring_numba` and `emission_cells.cell_keys` line by
+The C++ code follows `_direct_ring_numba`, `_near_ring_numba` and `emission_cells.cell_keys` line by
 line; against `stream_elements` on the same steps (tests of both packages):
 equal step, pair and test counts and cell keys, charges and bins within
 1e-14 relative.

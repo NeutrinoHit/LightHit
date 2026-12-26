@@ -53,8 +53,8 @@ takes the family of every step (the daughter of the muon it descends from,
 6. every step is checked to be in exactly one packet.
 
 A packet keeps the original steps: positions, directions, velocities,
-clocks and light. The four scales are settings of the route, not
-measurements (see "Numbers to measure"); `shower_energy_GeV` equals
+clocks and light. The four scales are settings of the route, measured in
+"Settings of the packets"; `shower_energy_GeV` equals
 `StreamPlan.of(soft_family_GeV=0.1)`, so the soft halo of a streamed muon
 is the soft groups here. In the notebook the event gives 42 packets: the
 primary, 19 showers (the largest from a 2.4 GeV root, 2349 steps) and 22
@@ -152,9 +152,9 @@ centre of the water. Order 1 of the halo, every step against the line:
 
 | Radius of the ring, m | 5 | 12 | 25 | 40 |
 |---|---:|---:|---:|---:|
-| Spread of the steps over a ring, % | 6.1 | 9.9 | 10.4 | 7.5 |
-| Line over the mean of the ring - 1, % | +12.6 | +4.3 | -14.6 | +9.7 |
-| The same in cells of 2 m with their own `W`, % | +0.1 | -0.3 | -0.1 | -0.5 |
+| Spread of the steps over a ring, % | 6.2 | 9.9 | 10.5 | 7.4 |
+| Line over the mean of the ring - 1, % | +12.3 | +4.1 | -15.2 | +9.5 |
+| The same in cells of 2 m with their own `W`, % | -0.3 | -0.5 | -0.8 | -0.6 |
 
 ![](figures/muon_secondaries/06-halo-against-steps.png)
 
@@ -267,8 +267,8 @@ figures (`scripts/figures.py muon_secondaries`):
 | cone moments of the cells | ![](figures/muon_secondaries/08-joint-source-moments.png) |
 
 In the notebook one call on the 41 secondary packets and the sum of one call
-per packet agree within 2.4e-15 relative on every OM; the 4698 chord nodes
-of the largest shower become 98 cells, with the light of every band kept.
+per packet agree within 3e-15 relative on every OM; the 4698 chord nodes
+of the largest shower become 99 cells, with the light of every band kept.
 The numbers of the event on this page and in the module docstrings (steps,
 families, packets, nodes, cells) are printed by the notebook; with
 `lighthit-g4` importable:
@@ -276,35 +276,43 @@ families, packets, nodes, cells) are printed by the notebook; with
     PYTHONPATH=$PWD/src:<lighthit-g4>/src python -m pytest --notebooks tests/test_notebooks.py -k muon_secondaries
     PYTHONPATH=$PWD/src:<lighthit-g4>/src python scripts/figures.py muon_secondaries
 
-## Numbers to measure
+## Settings of the packets
 
 Derived in the docstrings of their constants: `CHORD_ORDER` (exact moments
 of a uniform step), `FRAME_ROUNDOFF`, `CERTIFICATE_ROUNDOFF` (two orders of a
 sum of packets), `SMALLEST_AXIS_NORM` (a guard against cancelling steps);
 `mu_step` = inf of the route (any value above 2 gives one cosine cell).
-Measured: `chunk` = 4096 of `compile_joint_source` (54.8 ms at 512,
-44.6 ms at 4096, no faster above; `NUMBA_NUM_THREADS=1 python
-scripts/time_joint_source.py`). The numbers below are settings that no
-measurement fixes yet; each keeps its value until it is measured, and a new
-value is taken only if the golden cases stay bit for bit or are recorded
-again. `S` stands for `scripts/muon_secondaries_settings.py` (order 1 of the
-secondaries of a 200 GeV `lighthit-g4` muon against one packet per family,
-about a minute per value); the `shower_basis` probes need the BGVD inputs
-of `scripts/shower_basis/paths.py`.
+`chunk` = 4096 of `compile_joint_source`: 54.8 ms at 512, 44.6 ms at 4096, no
+faster above (`NUMBA_NUM_THREADS=1 python scripts/time_joint_source.py`).
 
-| Number | Where | Command |
-|---|---|---|
-| `PacketConfig.shower_energy_GeV` = 0.1 | `muon_packets.py` | `python S --vary shower_energy_GeV --values 0.03 0.1 0.3 1`. The route uses `JointMuonConfig.packet_config`, whose default threshold equals that of `StreamPlan.of(soft_family_GeV)`. |
-| `PacketConfig.soft_cell_m` = 5 | `muon_packets.py` | `python S --vary soft_cell_m --values 2.5 5 10 20`; orders >= 2: `python scripts/shower_basis/probe_joint_ge2.py --energy 1000 --kinds soft --families 5 --output <folder>` |
-| `PacketConfig.prompt_delay_ns` = 10 | `muon_packets.py` | `python S --vary prompt_delay_ns --values 5 10 20 40 --energy 0.3` (a stopping muon and its decay electron) |
-| `PacketConfig.late_cell_ns` = 20 | `muon_packets.py` | `python S --vary late_cell_ns --values 5 10 20 40 --energy 0.3` |
-| `radius_m` = 400 (`JointMuonConfig.prompt_radius_m`) | `secondary_first.py`, `joint_muon.py` | `python S --vary radius_m --values 50 100 200 400` |
-| `skip_seed_fraction` = 0.5 (`JointMuonConfig.first_skip_seed_fraction`) | `secondary_first.py`, `secondary_skip.py`, `joint_muon.py` | `python S --vary skip_seed_fraction --values 0.1 0.3 0.5 0.7 0.9` (the certificate holds for any value; the time changes) |
-| `batch_charge_tolerance_pe` = 1e-6, the default `PromptConfig` of `evaluate_secondary_first` | `secondary_first.py` | `python S --vary batch_charge_tolerance_pe --values 1e-4 1e-5 1e-6 1e-7` |
-| `first_axial_family_GeV` = 1 | `joint_muon.py` (`JointMuonConfig`) | `python S --vary first_axial_family_GeV --values 0.3 1 3 10`; the pencil memory of the 10 TeV muon: `scripts/route_speed/muon_split.py` |
-| `first_halo_GeV` = 1 (`route_config`) | `joint_muon.py` (`JointMuonConfig`) | measured above, "The halo as a line"; above 1 GeV the families stay packets of their own |
-| `first_axial_m` = 100 | `joint_muon.py` (`JointMuonConfig`) | `python S --vary first_axial_m --values 25 50 100 200` |
-| cell steps 0.25 m, 0.5 ns, 0.1 m (`JointMuonConfig.ge2_*_step_*`) | `joint_muon.py` | `python scripts/shower_basis/probe_joint_ge2.py --energy 1000 --kinds shower --resolutions .25,.5,.1,inf .5,.5,.1,inf .25,.25,.1,inf --output <folder>` |
-| `max_payload_bytes` = 512 MiB | `joint_source.py` | `python S --payload --energy 10000` (the largest payload of the packets of a 10 TeV muon, against the memory of the machine) |
+`python scripts/muon_secondaries_settings.py --vary NAME --values ...` computes
+the order 1 of the secondaries of a 200 GeV muon (22914 steps, 24 pe on 16 OMs
+at 5-40 m) and compares it with one packet per family. Each cell is the largest
+relative error of the charge of an OM, the largest relative L1 of its bins, both
+in units of 1e-3, and the time on one thread. The value of the route is bold:
+
+| Setting | Values | Charge | Bins | s |
+|---|---|---|---|---|
+| `shower_energy_GeV` | 0.03, **0.1**, 0.3, 1 | 0.8, 1.4, 2.0, 3.8 | 1.9, 2.1, 3.6, 4.5 | 57, 53, 48, 47 |
+| `soft_cell_m` | 2.5, **5**, 10, 20 | 1.3, 1.4, 1.8, 1.6 | 1.9, 2.1, 2.1, 2.9 | 58, 53, 48, 47 |
+| `radius_m` | 50, 100, 200, **400** | 561, 1.4, 1.4, 1.4 | 574, 2.1, 2.1, 2.1 | 43, 51, 51, 50 |
+| `batch_charge_tolerance_pe` | 1e-4, 1e-5, **1e-6**, 1e-7 | 1.4 each | 2.1 each | |
+| `first_skip_seed_fraction` | 0.1, 0.3, **0.5**, 0.7, 0.9 | 1.4 each | 2.1 each | 62, 56, 54, 53, 51 |
+| `first_axial_family_GeV` | 0.3, **1**, 3, 10 | 1.4, 3.2, 2.7, 2.7 | | 55, 47, 47, 55 |
+| `first_axial_m` | 25, 50, **100**, 200 | 1.9, 2.4, 3.2, 2.3 | | 53, 48, 47, 56 |
+
+At 24 pe on all OMs together 4e-3 of a charge is 0.02 of its Poisson error.
+A radius of 100 m already reaches every OM of this set; the 400 m of the route
+cover an OM at the end of the light of a bright shower and cost no time here.
+`prompt_delay_ns` = 5, 10, 20, 40 and `late_cell_ns` = 5, 10, 20, 40 on a
+stopping muon of 0.3 GeV with its decay electron give the same light: its order 1
+differs from one packet per family by 3e-4 of the Poisson error at every value.
+
+The largest payload of a packet of a 10 TeV muon (`--payload --energy 10000`) is
+86.7 MiB; `max_payload_bytes` = 512 MiB refuses only sources six times larger.
+`first_halo_GeV` is measured in "The halo as a line".
+
+The settings of the orders >= 2 and of the omission of weak pairs are halved and
+doubled in the whole route: [muon-route.md](muon-route.md), "What the settings are worth".
 
 Classes and calls of the modules: [diagrams/muon.md](diagrams/muon.md).

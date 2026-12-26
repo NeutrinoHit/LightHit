@@ -166,7 +166,7 @@ from time import perf_counter, process_time
 from typing import TYPE_CHECKING, BinaryIO, NamedTuple
 
 import numpy as np
-from numba import njit
+from .._jit import njit
 
 from ..constants import C_VACUUM_M_PER_NS
 from ..phase_functions import phase_record

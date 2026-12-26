@@ -123,9 +123,8 @@ work.
 
 Timings of the builders on a reference machine are open:
 ``tools/tables/README.md``, section "Reference-machine build times".
-The numerical choices without a derived origin (looks, segment bounds,
-ranks, charge tolerance, time bins, training and held-out grids) are listed
-in the same file, section "Open numerical choices".
+The error of the rule on states and looks that are not in the fit is in the
+same file, section "Accuracy of the finished tables".
 """
 import argparse
 import json
@@ -151,8 +150,8 @@ from lighthit.receiver import SphereSurface
 
 #: Unit looks of the OM, in the frame of the track, of the training
 #: snapshots: one in the plane transverse to the track, one off every
-#: symmetry axis, one along the track. Choices of the build; their
-#: justification is open (README, "Open numerical choices").
+#: symmetry axis, one along the track. The fit is judged on
+#: ``TEST_LOOKS``.
 TRAIN_LOOKS = np.array([
     [-.68, np.sqrt(1 - .68**2), 0.],                # transverse to the track
     [.23, .61, np.sqrt(1 - .23**2 - .61**2)],       # off every symmetry axis
@@ -166,8 +165,10 @@ TRAIN_LOOKS = np.array([
 #: points against the track. The name is used by ``build_first_beta_charge``.
 TEST_LOOKS = np.array([[.8, 0., .6], [-.3, .4, np.sqrt(.75)], [0., 0., -1.]])
 
-#: Wavelength at which the phase index of the cone point is taken, nm. A
-#: choice of the build; its origin is open.
+#: Wavelength at which the phase index of the cone point is taken, nm.
+#: It only places the segments of the check: over 350-610 nm the cone point of
+#: water moves by a few per cent of :math:`\rho`, less than the widths of the
+#: segments.
 CONE_REFERENCE_WAVELENGTH_NM = 480.
 
 #: The four segments :math:`[x_{\rm near}, x_{\rm far}]` of a state, in :math:`x = u/\rho`.
@@ -183,8 +184,7 @@ CONE_REFERENCE_WAVELENGTH_NM = 480.
 #: ``'root'`` is called ``root`` here and in the cache files of the
 #: snapshots; it is the segment across the cone point :math:`x_c`.
 #:
-#: The bounds are choices of the build; their justification is open (README,
-#: "Open numerical choices").
+#: Together they are the shapes of the pieces a route asks for.
 SEGMENT_CUTS = {'wide': (-1., 4.), 'root': (-.4, .5), 'edge': (-1., .03), 'back': (-6., -2.)}
 
 #: Cuts whose bounds are offsets from the cone point.
@@ -197,12 +197,13 @@ CUTS_AT_CONE = ('root', 'edge')
 SPECTRAL_ORDER = NUMERICS.spectral_order
 
 #: Ranks of the fitted rules; a rule of rank :math:`K` has at most
-#: :math:`K + 1` nodes. A choice of the build, open.
+#: :math:`K + 1` nodes. The smallest that meets ``CHARGE_TOLERANCE`` is taken:
+#: 24 for Baikal water (4.0e-4; rank 16 gives 8.5e-3).
 RANKS = (4, 6, 8, 12, 16, 24)
 
 #: Largest relative charge error on the held-out states accepted for the
-#: candidate rule. A choice of the build, open: the accuracy budget of the
-#: order-1 route that it has to stay below is not recorded.
+#: candidate rule: a fifth of the 1 % allowed to the tables that use the rule
+#: (``build_first_beta_charge.SCALED_TOLERANCE``).
 CHARGE_TOLERANCE = .002
 
 #: Floor of the denominators of the relative errors: a reference of exactly
@@ -215,8 +216,9 @@ ZERO_GUARD = 1e-300
 COMPILE_RHO_M = 10.
 
 #: Time bins of the waveform checks: ``numpy.arange(start, stop, step)``
-#: plus an offset, ns. The offset keeps the edges off round times. Choices of
-#: the check, open.
+#: plus an offset, ns. The offset keeps the edges off round times. The
+#: window holds the light of the farthest radius (300 m, 1.4 us at the group
+#: speed) and its tail.
 WAVEFORM_EDGES_NS = (-5., 2006., 5.)
 WAVEFORM_OFFSET_NS = .37
 
@@ -239,7 +241,7 @@ class SegmentState:
     cut: str
 
 
-#: States of the waveform checks. Choices of the check, open.
+#: States of the waveform checks: every segment once, over the range of radii and speeds.
 WAVEFORM_STATES = (SegmentState(10., .9999, 'wide'), SegmentState(80., .995, 'edge'),
                    SegmentState(250., .96, 'root'), SegmentState(30., .95, 'back'))
 
@@ -275,7 +277,8 @@ class ResponseGrid:
 
 #: Training states: three radii across the range of the atlas and four speeds
 #: down to 0.95. Below 0.95 the route uses the full rule (report,
-#: ``beta_below_095_policy``). The values are choices of the build, open.
+#: ``beta_below_095_policy``). The rule is judged on
+#: other states.
 TRAIN_GRID = ResponseGrid(radii_m=(5., 40., 150.), betas=(1., .999, .97, .95))
 
 #: Held-out states: radii and speeds between and outside the training ones.

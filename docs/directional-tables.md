@@ -107,8 +107,8 @@ function. With at least 4 radii (`cache.MIN_CUBIC_RADII`) the spline is
 exact for a cubic in `ln r`, and for a smooth function its error falls as
 `h^4`, `h = Delta ln r` (`tests/test_directional.py`: ratio between 12 and
 20 when `h` halves); with 2 or 3 radii it is the line or the parabola
-through them. The routes' tables have `h = ln(100)/219 = 0.021`; their
-interpolation error is not measured. In the notebook (`L_s = 16`) the
+through them. The routes' tables have `h = ln(100)/219 = 0.021`; halfway between
+their radii the spline is within 1.1e-5 up to 100 m (next section). In the notebook (`L_s = 16`) the
 largest error relative to the largest value of each channel is 0.11 at 24
 radii from 3 to 60 m (`h = 0.13`) and 3.2e-3 at 48 radii (`h = 0.064`), a
 ratio of 33 instead of 16: the channels of high `l` oscillate in `r` and are
@@ -120,6 +120,32 @@ for the fused kernel of `_directional_numba`, which evaluates (*) for every
 `directional_response`. In the case of `scripts/time_directional.py` (64
 cells, 8 OMs, `L_s = 8`, `L_A = 3`, 2 frequencies) the numpy definition
 takes 20 ms and the fused kernel 0.9 ms (2026-12-12, loaded 14-core Mac).
+
+## Settings of the solve
+
+What a finer value of each default of `KernelConfig` changes in a table
+(`python scripts/directional_convergence.py`: synthetic water, 0 and 0.3 rad/ns,
+`L_A = 3`). The number is the largest `|T - T'| / |T'|` over the radii and
+frequencies of the interval, with the norm over all channels; "smooth" keeps the
+source degrees `l <= 8`, a source about 15 degrees wide. Order 1 / orders >= 2:
+
+| finer setting | 3-4 m | 5-7 m | 7-10 m | 10-30 m | 30-100 m | 100-300 m |
+|---|---|---|---|---|---|---|
+| `scattering_degree` 96 -> 128 | 9e-8 / 3e-7 | 9e-8 / 2e-7 | 9e-8 / 1e-7 | 1e-7 / 1e-7 | 4e-8 / 2e-8 | 3e-5 / 6e-7 |
+| `radial_nodes` 220 -> 439 | 1e-5 / 6e-6 | 1e-6 / 5e-7 | 4e-7 / 2e-7 | 5e-7 / 8e-8 | 1e-7 / 1e-8 | 1e-2 / 7e-5 |
+| `k_order` 10 -> 16 | 4e-16 / 6e-16 | 5e-16 / 6e-16 | 6e-16 / 6e-16 | 5e-15 / 2e-15 | 6e-12 / 3e-13 | 3e-2 / 7e-5 |
+| panels of half the width | 4e-16 / 7e-16 | 5e-16 / 6e-16 | 6e-16 / 6e-16 | 5e-15 / 2e-15 | 1e-11 / 4e-13 | 8e-3 / 3e-5 |
+| `k_max_per_m` 8 -> 24 | 0.67 / 0.47 | 0.26 / 0.16 | 1e-2 / 8e-3 | 2e-4 / 1e-4 | 1e-7 / 2e-8 | 8e-2 / 1e-4 |
+| the same, smooth | 3e-2 / 1e-2 | 9e-4 / 3e-4 | 1e-4 / 3e-5 | 1e-5 / 2e-6 | 1e-7 / 5e-9 | 8e-2 / 6e-5 |
+
+The channel `l` needs `k r > l`, and the taper lets `k` pass freely only up to
+`k_max/2`: with `k_max = 8` /m the degrees up to 32 are complete from
+`2 * 32 / 8 = 8` m on. For sharp sources closer than that, set
+`k_max_per_m = 24` (32 gives the same numbers; the build takes 33 s in place of
+13 s). The glass tables of the shower and muon routes are solved without `k`
+(`receiver_adjoint`) and do not have this limit. In the last column order 1 has
+fallen to about 1e-16 of its value at 3 m (`exp(-0.092 * 297) (3/300)^2`), and the
+round-off of the integral over `k` shows.
 
 ## Key and file
 

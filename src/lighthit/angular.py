@@ -410,40 +410,6 @@ def scattering_eigenvalues(medium: Medium, scattering_degree: int) -> np.ndarray
     return medium.scattering_per_m * medium.phase_function.legendre_coefficients(scattering_degree)
 
 
-def legendre_coupling(degree: int) -> np.ndarray:
-    r"""Coupling :math:`a_\ell = \ell/\sqrt{4\ell^2-1}` of the block :math:`m = 0`, :math:`\ell = 0..` ``degree``.
-
-    Bonnet's recurrence for the orthonormal polynomials,
-    :math:`\mu\, p_\ell = a_{\ell+1} p_{\ell+1} + a_\ell p_{\ell-1}`;
-    :math:`a_0 = 0`.
-
-    Notes
-    -----
-    :func:`coupling_coefficients` with :math:`m = 0` is the same number
-    written as :math:`\sqrt{\ell^2/(4\ell^2-1)}`; the two differ in the last
-    bit. Each solver keeps its own form, so its recorded outputs stay
-    unchanged.
-
-    Parameters
-    ----------
-    degree : int
-        Highest :math:`\ell`.
-
-    Returns
-    -------
-    (degree + 1,) array
-
-    Example
-    -------
-    >>> legendre_coupling(2)
-    array([0.        , 0.57735027, 0.51639778])
-    """
-    coupling = np.zeros(degree + 1)
-    ell = np.arange(1, degree + 1)
-    coupling[1:] = ell / np.sqrt(4 * ell * ell - 1)
-    return coupling
-
-
 def coupling_coefficients(degree: int, m: int) -> np.ndarray:
     r"""Coupling :math:`a_{\ell m} = \sqrt{(\ell^2 - m^2)/(4\ell^2-1)}` of block :math:`m`, :math:`\ell = 0..` ``degree``.
 
@@ -938,7 +904,7 @@ def solve_tail_system(k_per_m: ArrayLike, d0_per_m: complex, tail: ArrayLike, ga
                       rhs: ArrayLike) -> np.ndarray:
     r"""Solve the block :math:`m = 0`, :math:`\ell = 0..N`, closed by the free tail (step 5).
 
-    :func:`solve_tail_closed` with the coupling of :func:`legendre_coupling`;
+    :func:`solve_tail_closed` with :func:`coupling_coefficients` of :math:`m = 0`;
     the last diagonal carries :math:`ik\,a_{N+1} R_N`.
 
     Parameters
@@ -968,7 +934,7 @@ def solve_tail_system(k_per_m: ArrayLike, d0_per_m: complex, tail: ArrayLike, ga
     """
     gamma = np.asarray(gamma, dtype=float)
     return solve_tail_closed(k_per_m=k_per_m, d0_per_m=d0_per_m, tail=tail, gamma=gamma,
-                             rhs=rhs, coupling=legendre_coupling(len(gamma)))
+                             rhs=rhs, coupling=coupling_coefficients(len(gamma), 0))
 
 
 def solve_tail_system_m(k_per_m: ArrayLike, d0_per_m: complex, tail: ArrayLike,

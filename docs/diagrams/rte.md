@@ -60,7 +60,6 @@ classDiagram
     k_order : int
     taper : bool
     quick()
-    refined()
     quadrature()
   }
   class GreenResult {
@@ -126,7 +125,6 @@ flowchart LR
     angular__checked_wavenumbers[_checked_wavenumbers]
     angular_complex_extinction[complex_extinction]
     angular_scattering_eigenvalues[scattering_eigenvalues]
-    angular_legendre_coupling[legendre_coupling]
     angular_coupling_coefficients[coupling_coefficients]
     angular_minimal_solution_decay[minimal_solution_decay]
     angular_miller_start_degree[miller_start_degree]
@@ -156,7 +154,6 @@ flowchart LR
   end
   subgraph green [green]
     green_SolverSettings_quick[SolverSettings.quick]
-    green_SolverSettings_refined[SolverSettings.refined]
     green_SolverSettings_quadrature[SolverSettings.quadrature]
     green_GreenResult_spectrum[GreenResult.spectrum]
     green_GreenResult_radii_m[GreenResult.radii_m]
@@ -211,13 +208,17 @@ flowchart LR
     readout_time_bins[time_bins]
     readout_readout_diagnostics[readout_diagnostics]
   end
+  _jit_njit([_jit.njit])
   _phase_function_numba_phase_density([_phase_function_numba.phase_density])
   angular_FreeMoments([angular.FreeMoments])
   phase_functions_HenyeyGreenstein([phase_functions.HenyeyGreenstein])
   phase_functions_KernelPhase([phase_functions.KernelPhase])
   phase_functions_warn_if_cut_short([phase_functions.warn_if_cut_short])
+  _angular_numba__backward_recurrence_node --> _jit_njit
+  _angular_numba__forward_recurrence_node --> _jit_njit
   _angular_numba__free_moments_per_node --> _angular_numba__backward_recurrence_node
   _angular_numba__free_moments_per_node --> _angular_numba__forward_recurrence_node
+  _angular_numba__free_moments_per_node --> _jit_njit
   _angular_numba_free_moments_numba --> _angular_numba__free_moments_per_node
   _angular_numba_free_moments_numba --> angular_FreeMoments
   _angular_numba_free_moments_numba --> angular_free_recurrence
@@ -257,7 +258,7 @@ flowchart LR
   angular_resolvent_rows --> angular_scattering_eigenvalues
   angular_resolvent_rows --> angular_solve_tail_system_m
   angular_solve_tail_closed --> angular__checked_system
-  angular_solve_tail_system --> angular_legendre_coupling
+  angular_solve_tail_system --> angular_coupling_coefficients
   angular_solve_tail_system --> angular_solve_tail_closed
   angular_solve_tail_system_m --> angular_coupling_coefficients
   angular_solve_tail_system_m --> angular_solve_tail_closed
@@ -287,13 +288,20 @@ flowchart LR
   single__path_rate_backend --> single__check_single_backend
   single__path_rate_numpy_scalar --> single_path_rate_numpy
   single__phase_arguments --> phase_functions_KernelPhase
+  single_fast__directed_rate --> _jit_njit
   single_fast__directed_rate --> single_fast__phase_scalar
+  single_fast__hg_phase_scalar --> _jit_njit
+  single_fast__isotropic_flash_rate --> _jit_njit
   single_fast__isotropic_flash_rate --> single_fast__spheroid_phase_mean
+  single_fast__phase_scalar --> _jit_njit
   single_fast__phase_scalar --> _phase_function_numba_phase_density
   single_fast__phase_scalar --> single_fast__hg_phase_scalar
+  single_fast__spheroid_phase_mean --> _jit_njit
   single_fast__spheroid_phase_mean --> single_fast__phase_scalar
+  single_fast_single_scattering_path_rate --> _jit_njit
   single_fast_single_scattering_path_rate --> single_fast__directed_rate
   single_fast_single_scattering_path_rate --> single_fast__isotropic_flash_rate
+  single_fast_single_spectrum_integrand --> _jit_njit
   single_fast_single_spectrum_integrand --> single_fast_single_scattering_path_rate
   single_path_rate_numpy --> phase_functions_HenyeyGreenstein
   single_single_bins --> single__path_rate_backend

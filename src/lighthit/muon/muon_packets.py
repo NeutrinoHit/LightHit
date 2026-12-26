@@ -106,8 +106,8 @@ Method
 
 The grouping changes no source value; the accuracy of a packet's light is
 that of the solver applied to it. The four scales :math:`E_s, \Delta t_p,
-\Delta t_l, \Delta z` (:class:`PacketConfig`) are settings, not
-measurements: ``docs/muon-secondaries.md``, "Numbers to measure".
+\Delta t_l, \Delta z` (:class:`PacketConfig`) are settings,
+measured in ``docs/muon-secondaries.md``, "Settings of the packets".
 
 For order 1 the route regroups the packets (:func:`axial_packets`): the
 shower and general packets whose root has at least ``family_GeV`` stay, all

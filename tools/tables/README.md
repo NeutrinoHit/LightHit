@@ -67,23 +67,42 @@ quadratic interpolation of the exact cone harmonics at zero, half the maximum,
 and the maximum of `delta = 1/beta - 1`. Its checkpoints pin the cone-mode
 hash. The GE2 loader also accepts legacy Taylor payloads.
 
-## Open numerical choices
+## Accuracy of the finished tables
 
-Each reference below identifies the first line of a setting or group of
-related settings. The formulas explain how the grids, modes, estimates and
-checks use these values. The optimal settings and their convergence budgets
-remain open.
+The grids, cells and nodes of a recipe are settings, and their common worth is
+the error of the finished table between its nodes. Every builder measures it: it
+computes charges at radii, speeds, pieces and looks that are not nodes by
+direct quadrature, reads the same from the table and writes both into its
+report. The Baikal-GVD bundle (model `bgvd-model.npz`), error relative to the
+charge, or to 1e-5 pe where the charge is smaller:
 
-| Component | Choices with open justification |
-|---|---|
-| Full recipe | Primary and time radial nodes, longitudinal cells and holdout radii ([build_receiver_bundle.py:125](build_receiver_bundle.py#L125))<br>geometry spacing and near/far limits ([build_receiver_bundle.py:168](build_receiver_bundle.py#L168))<br>profile and CDF resolutions, extension, fold bands, bank degrees, cubature rank, validation domain and time anchors ([build_receiver_bundle.py:152](build_receiver_bundle.py#L152))<br>frequency block size ([receiver_bank.py:59](../../src/lighthit/receiver_bank.py#L59)) |
-| Q1 track | Cherenkov-centred grid scale and extent, front time grid and tail count ([build_track_first_atlas.py:160](build_track_first_atlas.py#L160))<br>held-out looks, charge floor and segment cuts ([build_track_first_atlas.py:240](build_track_first_atlas.py#L240))<br>default radial nodes, cells, time step and time extent ([build_track_first_atlas.py:272](build_track_first_atlas.py#L272))<br>reference radius for the scaled time axis ([build_track_first_atlas.py:229](build_track_first_atlas.py#L229)) |
-| GE2 track and pack | Frequency grid and optical comparison margins ([build_track_ge2_atlas.py:744](build_track_ge2_atlas.py#L744), [build_track_ge2_atlas.py:695](build_track_ge2_atlas.py#L695))<br>radii, refinement budget, quadrature order and validation thresholds ([build_track_ge2_atlas.py:165](build_track_ge2_atlas.py#L165))<br>validation frequency and time grids and viewing directions ([build_track_ge2_atlas.py:170](build_track_ge2_atlas.py#L170))<br>direct reference panels, order and cuts ([build_track_ge2_atlas.py:1122](build_track_ge2_atlas.py#L1122))<br>stationary-slice source frequency count ([build_ge2_charge_pack.py:75](build_ge2_charge_pack.py#L75)) |
-| Q1 and GE2 beta | Speed domains and check radii and speeds ([build_first_beta_charge.py:176](build_first_beta_charge.py#L176), [build_ge2_beta_charge.py:155](build_ge2_beta_charge.py#L155))<br>viewing directions, reference cuts, weak-signal scales and validation tolerances ([build_first_beta_charge.py:205](build_first_beta_charge.py#L205), [build_ge2_beta_charge.py:174](build_ge2_beta_charge.py#L174)) |
-| Wavelength cubature | Training and held-out looks, track shapes, radii, speeds, wavelength order, candidate ranks, charge tolerance and waveform grid ([build_response_cubature.py:156](build_response_cubature.py#L156), [build_response_cubature.py:201](build_response_cubature.py#L201)) |
-| Fluence proposal | Sample count and cell resolution ([build_positive_fluence.py:173](build_positive_fluence.py#L173), [build_receiver_bundle.py:219](build_receiver_bundle.py#L219))<br>radial scale, axial grid and speed nodes ([build_positive_fluence.py:157](build_positive_fluence.py#L157)). Changing the seed changes sampled flight lengths, directions and endpoints, and therefore the cell density, angular moments and estimated standard error. The size of that variation for the delivered grid remains open. |
-| Surface preview | Azimuth and spatial panel sizes, sampling count and seed ([build_surface_preview.py:152](build_surface_preview.py#L152))<br>optical comparison tolerances ([build_surface_preview.py:179](build_surface_preview.py#L179))<br>azimuth quadrature order and proposal floor ([build_surface_preview.py:147](build_surface_preview.py#L147))<br>floating-point guards for the certificate ([_preview_positivity.py:128](../../src/lighthit/muon/_preview_positivity.py#L128))<br>isotropic-limit and frame-switch thresholds for prefix sampling ([_surface_preview_mc.py:176](../../src/lighthit/muon/_surface_preview_mc.py#L176)). Changing the reference seed changes the collision prefixes and directions, hence the fallback moments and their standard error. The variation across seeds and its effect on certification remain open. |
-| Glass flash | Default frequency grid, wavelength and solve block size ([laser_table.py](../../src/lighthit/laser_table.py)) |
+| Table | Compared | Charges | Median | 95 % | Largest | Report |
+|---|---|---:|---:|---:|---:|---|
+| order 1, charge at `beta` 0.999-1 | charge | 540 | 1.4e-4 | 2.6e-3 | 7.1e-3 | `first-beta/report.json` |
+| order 1, time atlases | charge | 288 | 3.9e-4 | 4.7e-3 | 7.2e-3 | `time-validation.json` |
+| | time bins, L1 | 288 | 9.2e-4 | 4.7e-3 | 7.2e-3 | |
+| orders >= 2, track atlas | charge | 570 | 2.9e-5 | 1.3e-3 | 7.2e-3 | `ge2-atlas/manifest.json` |
+| | time bins, L1, over the whole track | 570 | 3.9e-4 | 3.7e-3 | 9.5e-3 | |
+| orders >= 2, charge at `beta` 0.99-1 | charge | 567 | 5e-5 | 1.4e-3 | 5.6e-3 | `ge2-beta/report.json` |
+| wavelength rule of rank 24 | charge | 108 | | 3.9e-4 | 4.0e-4 | `.prepare/cubature/report.json` |
+
+A build whose largest error exceeds 1 % (0.2 % for the wavelength rule) does not
+pass, and the remedy is a finer grid: `--far-step` for the radii,
+`--passes` for the rows of the orders >= 2. 1 % of the charge is
+below the Poisson error of an OM up to 10,000 pe. The rule of rank 16 is
+off by 8.5e-3, so 24 is the smallest rank of the list that passes.
+
+Single settings are varied on rows of the atlases by
+`python scripts/atlas_settings.py` (panels and Gauss orders of the orders >= 2,
+order of the wavelength rule, round-off, shortest piece;
+[muon-ge2.md](../../docs/muon-ge2.md)) and in the directional tables by
+`python scripts/directional_convergence.py`
+([directional-tables.md](../../docs/directional-tables.md)).
+
+The fluence proposal and the surface preview only select the OMs that get the
+full calculation. Their sampling count, cells and seed change which OMs are
+computed needlessly; the OMs that they would lose are measured in
+[muon-preview.md](../../docs/muon-preview.md), "Selection".
 
 ## Reference-machine build times
 

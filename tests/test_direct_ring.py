@@ -303,14 +303,15 @@ def test_bins_split_by_the_entry_depth():
 
 def test_sharp_ring_against_numpy():
     """One short step and OMs across its cone band at 2-60 m: the kernel against the
-    chord integral of the docstring done by scipy, and the bins hold the charge."""
+    chord integral of the docstring done by scipy, and the bins hold the charge. The ring
+    is taken at every distance; the rays near an OM are in ``tests/test_near_ring.py``."""
     alphas = np.radians([41.0, 41.5, 41.9, 42.3, 42.6])
     positions = np.concatenate([om_on_cone(r, a) for r in (2.0, 10.0, 60.0) for a in alphas])
     kernel = ring_kernel(positions, np.tile([0., 0., -1.], (len(positions), 1)))
     edges = np.arange(-20., 400., 2.)
     step = one_step([0., 0., 0.], [0., 0., 1.])
     charge, bins, _ = direct_ring(kernel, step, np.zeros(len(positions)), edges,
-                                  config=RingConfig(pair_tolerance_pe=0.0))
+                                  config=RingConfig(pair_tolerance_pe=0.0, near_radii=0.0))
     tables = ring_tables(kernel, RingConfig())
     reference = np.array([numpy_sharp_charge(tables, np.zeros(3), np.array([0., 0., 1.]), 1.0, 1e4, j)
                           for j in range(len(positions))])

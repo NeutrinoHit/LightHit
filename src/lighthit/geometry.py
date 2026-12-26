@@ -55,7 +55,10 @@ from .model import DetectorArray
 MINIMUM_RANGE_M = (3.0, 300.0)
 
 #: Factor beyond the farthest OM: the farthest OM lies at 1/1.05 of the upper
-#: end of the table, about 5 % inside it. The value is chosen by hand.
+#: end of the table. The step of the radii of the routes' tables is
+#: :math:`\ln(100)/219 = 0.021`, so at least two of their intervals lie beyond
+#: the farthest OM (:math:`e^{2 \cdot 0.021} = 1.043`): the cubic spline is
+#: least accurate in its two end intervals.
 RANGE_MARGIN = 1.05
 
 

@@ -73,9 +73,10 @@ range is split in `chunks = 16` fixed parts summed in order, so the result does
 not depend on the number of threads.
 
 The functions of each step (module docstring of `lighthit.direct_ring`). The
-kernel is in four modules: `_direct_ring_numba` (the loop over the steps, the
+kernel is in five modules: `_direct_ring_numba` (the loop over the steps, the
 sharp pair, the sums), `_ring_strings_numba` (step 2), `_ring_light_numba`
-(steps 3-6) and `_spread_cone_numba` (steps 7-8 of a spread step).
+(steps 3-6), `_spread_cone_numba` (steps 7-8 of a spread step) and
+`_near_ring_numba` (pairs closer than `near_radii`, ray by ray).
 
 | Step | Python (`direct_ring.py`) | Numba kernel |
 |---|---|---|
@@ -88,6 +89,7 @@ sharp pair, the sums), `_ring_strings_numba` (step 2), `_ring_light_numba`
 | 7. direction spread | `step_spread_angles`, `band_table`, `sub_band_tables` | `spread_pair`, `spread_cone_density`, `smeared_chord`, `spread_cone_cap_mean` |
 | 8. bounds | | `sharp_pair`, `spread_pair`, `spread_peak_density`, `reach_of_spread_step` |
 | 9. chunks | `direct_ring` | `order0` |
+| near an OM | `RingConfig.near_radii` | `near_pair`, `near_sharp`, `near_spread`, `entry_gain` |
 
 The kernel has a plain numpy version of each formula in
 `tests/test_direct_ring.py`: `test_sharp_ring_against_numpy` (the sharp ring
@@ -183,7 +185,7 @@ within a factor of `2^(1/2)`); its size is
 |---|---|
 | direction | `f sigma`, `f = 0.7` |
 | cone angle | `f sigma / 2` |
-| position | the largest power of two below `min(f sigma r, 0.25 m)`, `r` the distance to the nearest OM |
+| position | the largest power of two below `min(f sigma (r - R), 0.25 m)`, `r - R` the gap to the nearest OM sphere |
 | time | 1 ns |
 
 The step that shines for the cell has the summed light, the light-weighted mean
@@ -223,15 +225,16 @@ Baikal-GVD (`lighthit.baikal_model`), and draws every step with
 | 3-4. the cap and the cones of the crossing interval | ![](figures/direct_ring/01-ring-on-cap.png) |
 | 5. spectral integrand | ![](figures/direct_ring/02-spectral-integrand.png) |
 | 5. charge over its far limit, the central ray, against distance | ![](figures/direct_ring/03-charge-against-distance.png) |
-| 6. arrival time | ![](figures/direct_ring/04-arrival-times.png) |
-| 7. density of a cone with a spread direction | ![](figures/direct_ring/05-spread-density.png) |
-| 7. smeared chord of the cap (narrow spread) | ![](figures/direct_ring/06-chord-table.png) |
-| 7. light of the sub-bands against distance (wide spread) | ![](figures/direct_ring/07-sub-band-light.png) |
-| 5, 7. charge across the cone, sharp and spread | ![](figures/direct_ring/08-charge-against-angle.png) |
-| 8. charge and bound of a pair against distance | ![](figures/direct_ring/09-bounds-against-distance.png) |
-| 2. candidate OMs of the string search | ![](figures/direct_ring/10-string-search.png) |
-| 1-9. a 10 GeV electron at a cluster | ![](figures/direct_ring/11-cluster-charge.png) |
-| 6. arrival time at its brightest OM | ![](figures/direct_ring/12-arrival-times.png) |
+| 5. near an OM: the ring over the rays, summed across the cone | ![](figures/direct_ring/04-near-field.png) |
+| 6. arrival time | ![](figures/direct_ring/05-arrival-times.png) |
+| 7. density of a cone with a spread direction | ![](figures/direct_ring/06-spread-density.png) |
+| 7. smeared chord of the cap (narrow spread) | ![](figures/direct_ring/07-chord-table.png) |
+| 7. light of the sub-bands against distance (wide spread) | ![](figures/direct_ring/08-sub-band-light.png) |
+| 5, 7. charge across the cone, sharp and spread | ![](figures/direct_ring/09-charge-against-angle.png) |
+| 8. charge and bound of a pair against distance | ![](figures/direct_ring/10-bounds-against-distance.png) |
+| 2. candidate OMs of the string search | ![](figures/direct_ring/11-string-search.png) |
+| 1-9. a 10 GeV electron at a cluster | ![](figures/direct_ring/12-cluster-charge.png) |
+| 6. arrival time at its brightest OM | ![](figures/direct_ring/13-arrival-times.png) |
 
 Classes and calls of the modules: [diagrams/order0.md](diagrams/order0.md).
 
@@ -254,7 +257,8 @@ taken as a von Mises-Fisher distribution about the chord with mean resultant
 (`g4_source.StepSpread`, the lighthit-g4 sink gets the same numbers in its plan; the
 vMF functions are in `lighthit.vmf`; fitted to Geant4 steps limited to 0.02 mm: the shape of
 the light of e- showers of 1 and 10 GeV in cos to the primary, half L1, from
-1.9-2.1 % by the chords to 0.46-0.66 %). Each step adds `r' d` to the mean
+2.4 and 2.0 % by the chords to 0.9 and 0.7 %; `python scripts/msc_step_spread.py --output OUT`
+simulates, fits and compares in 4 minutes on 20 cores). Each step adds `r' d` to the mean
 direction and `(1 - 3b) d d^T + b I` (`b = r'/kappa`) to the second moments of
 its cell, so the stencil carries this spread. Cells are found by hashing their integer keys
 (`cell_numbering.cell_index`, the order of `np.unique(axis=0)`): 3.6 s for
@@ -269,16 +273,29 @@ size (0.17-0.31 degree at 40-75 m).
 ## Measured
 
 Near field, one sharp step against the exact first entry, ray by ray over the
-sphere (`scripts/direct_ring_near_field.py`: synthetic water, a curved
-acceptance `(1 + c)^2/4`, OMs scanned across the band in 0.05 degree steps):
+sphere (`python scripts/direct_ring_near_field.py`: synthetic water, a curved
+acceptance `(1 + c)^2/4`, 200 OMs across the band; the worst of three
+orientations of the OM; L1 is weighted with the charge):
 
-| r | summed charge, OM facing the step | summed charge, OM sideways | charge-weighted L1 |
-|---:|---:|---:|---:|
-| 2 m | -0.05 % | -0.63 % | 2.4 % |
-| 5 m | -0.01 % | -0.10 % | 0.8 % |
-| 10 m | -0.002 % | -0.03 % | 0.3 % |
-| 20 m | +0.0005 % | -0.005 % | 0.07 % |
-| 50 m | +0.002 % | +0.001 % | 0.07 % |
+| r / R | r | ring: summed charge | ring: L1 | rays: L1 |
+|---:|---:|---:|---:|---:|
+| 1.01 | 0.218 m | -42 % | 42 % | 0.003 % |
+| 1.5 | 0.324 m | -33 % | 36 % | 0.012 % |
+| 2 | 0.43 m | -15 % | 18 % | 0.002 % |
+| 5 | 1.08 m | -2.2 % | 5.2 % | 0.002 % |
+| 10 | 2.16 m | -0.56 % | 2.4 % | 0.002 % |
+| 20 | 4.3 m | -0.15 % | 1.2 % | 0.002 % |
+| 30 | 6.5 m | -0.07 % | 0.78 % | 0.001 % |
+| 100 | 21.6 m | -0.008 % | 0.17 % | 0.001 % |
+
+The ring takes the cap flat and all its rays parallel, which fails close to the
+sphere. Pairs closer than `RingConfig.near_radii = 30` sphere radii are
+therefore taken ray by ray (`_near_ring_numba`): the first distance of the table
+where the L1 of the ring is within 1 %. In the routes on the Baikal tables this
+changes the order 0 by -0.25 % (electron of 10 GeV whose axis passes an OM at 1 m),
++0.15 % (100 GeV at 3 m) and +0.55 % (muon of 300 GeV at 1 m), at most 0.075 of the
+Poisson error of an OM; nothing changes at 10 m, and the time of the routes stays
+the same.
 
 The rest of this section was measured on 2026-11-25 with the first four levels
 (Mac M4 Pro, one thread, glass tables of the kit). Whole events against the former first-entry route on the same steps and clock

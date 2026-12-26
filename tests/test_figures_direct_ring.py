@@ -40,6 +40,7 @@ def test_every_step_draws():
         figures.ring_on_cap(spectrum),
         figures.spectral_integrand(spectrum),
         figures.charge_against_distance(distance, light, central),
+        figures.near_field(np.array([1.5, 10.0, 100.0]), np.array([0.7, 0.99, 1.0]), near_radii=30.0),
         figures.arrival_times(light, edges, 1),
         figures.spread_density([10.0, 1e3], np.radians(41.7)),
         figures.chord_table(band_table(CapBand(rows=7, cols=101))),

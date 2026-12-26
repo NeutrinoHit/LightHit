@@ -76,7 +76,7 @@ receiver_*.py, _receiver_*.py (other)          first-entry (glass) tables of ord
                                                groups of one OM and their lookup
 direct_ring.py, _direct_ring_numba.py,         order0 (docs/diagrams/order0.md): order 0
 _ring_strings_numba.py, _ring_light_numba.py,  at the OM sphere, the direct Cherenkov ring
-_spread_cone_numba.py                          of every step
+_spread_cone_numba.py, _near_ring_numba.py     of every step
 prompt.py, prompt_order0.py, prompt_units.py,  orders 0 and 1 in physical time: steps,
 prompt_pencils.py, prompt_response.py,         order 0, units of spectral cones, pencils
 _prompt_numba.py, ballistic*.py                and parent pixels, the response
@@ -106,6 +106,9 @@ a module of `lighthit.experimental` with default settings.
 ## Requirements in practice
 
 * Python >= 3.11, numpy, scipy.
+* The compiled code is kept on disk and compiled again when any source file it
+  was built from has changed (`_jit.py`); all compiled modules take `njit` from
+  there.
 * Numba (`lighthit[accelerate]`) is required by every route, the flash
   included: the first-entry glass tables are built and read by compiled
   kernels. Without Numba only the single-band point solver

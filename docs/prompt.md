@@ -202,33 +202,53 @@ The largest acceptance of the estimate, sampled on
 
 ## Settings
 
-What halving and doubling each default of `PromptConfig` changes, measured with
-`python scripts/prompt_settings.py` on the Baikal-GVD kernel (2026-12-12). The
-columns: the relative change of the summed order 1 of the OMs above the threshold
-with the defaults, the largest relative change of one of them, and the time of the
-call relative to the defaults.
+### Pencils
 
-Pencils of the grouped algorithm, 10 GeV electron with its cone frozen (5 OMs
-above the threshold, 2.02 pe, 1.17 s):
+`python scripts/route_speed/order1_settings.py EVENT.npz` (2026-12-26) runs the
+shower route on Geant4 electrons in the Baikal-GVD array with other pencils and
+compares the order 1 with pencils of 0.0625 m, 384 pixels and 768 azimuths. An
+electron of 10 MeV to 1 GeV passes 5 m beside an OM. The one of 100 GeV passes at 10 m
+or at 3 m. The one of 1 TeV is an event of the array; its steps are taken in the
+emission cells of the route. Each cell of the table is the largest relative error
+of an OM (OMs with 1 pe of order 1, else the brightest), %:
 
-| setting | value | order 1 | largest OM | time |
-|---|---|---|---|---|
-| `cell_m` = 0.5 | 0.25 | -0.40 % | 1.5 % | 1.30 |
-| | 1 | +0.91 % | 3.4 % | 0.83 |
-| `pixel_face` = 32 | 16 | +5.8 % | 20 % | 0.79 |
-| | 64 | -1.7 % | 4.0 % | 1.64 |
-| `ring_nodes` = 96 | 48 | -0.74 % | 4.5 % | 0.98 |
-| | 192 | -0.67 % | 3.0 % | 1.05 |
+| `cell_m`, `pixel_face`, `ring_nodes` | 10 MeV | 30 MeV | 100 MeV | 300 MeV | 1 GeV | 100 GeV, 10 m | 100 GeV, 3 m | 1 TeV |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 0.5, 32, 96 | 0.06 | 0.05 | 5.35 | 0.91 | 0.39 | 5.24 | 2.47 | 14.39 |
+| 0.5, 64, 192 | 0.04 | 0.97 | 1.33 | 0.10 | 0.00 | 0.74 | 0.13 | 3.23 |
+| 0.5, 96, 192 | 0.02 | 0.13 | 0.65 | 0.13 | 0.17 | 0.50 | 0.09 | 0.91 |
+| 0.25, 64, 192 | 0.04 | 0.97 | 0.09 | 0.02 | 0.02 | 0.70 | 0.03 | 2.91 |
+| 0.25, 128, 192 | 0.02 | 0.04 | 0.03 | 0.05 | 0.02 | 0.21 | 0.03 | 0.54 |
+| **0.25, 128, 384** (routes) | 0.05 | 0.00 | 0.04 | 0.01 | 0.05 | 0.05 | 0.05 | 0.34 |
+| 0.125, 128, 192 | 0.02 | 0.04 | 0.03 | 0.05 | 0.00 | 0.17 | 0.04 | 0.52 |
+| **0.125, 128, 384** (defaults) | 0.05 | 0.00 | 0.04 | 0.01 | 0.02 | 0.05 | 0.04 | 0.28 |
 
-The fused unit, the same electron with its spectral cone and `fuse_bands` (5 OMs,
-1.93 pe, 5.48 s):
+The same runs in units of the Poisson error of an OM and of a time bin (a bin
+counted as at least 0.1 pe), and the time of orders 0 and 1 on 12 threads of a
+machine shared with other work:
 
-| setting | value | order 1 | largest OM | time |
-|---|---|---|---|---|
-| `fused_pixel_face` = 64 | 32 | +1.2 % | 2.9 % | 0.89 |
-| | 128 | +0.23 % | 0.91 % | 1.57 |
-| `fused_ring_nodes` = 192 | 96 | +0.004 % | 1.4 % | 1.06 |
-| | 384 | +0.16 % | 0.67 % | 1.17 |
+| Pencils | OM, 100 GeV at 10 / 3 m | 1 TeV | bin, 100 GeV at 10 / 3 m | 1 TeV | s, 1 GeV | s, 100 GeV | s, 1 TeV |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 0.5, 32, 96 | 0.031 / 0.031 | 0.293 | 0.037 / 0.042 | 0.285 | 0.71 | 5.6 | 3.7 |
+| 0.5, 64, 192 | 0.006 / 0.007 | 0.052 | 0.009 / 0.041 | 0.046 | 0.71 | 6.5 | 4.6 |
+| 0.5, 96, 192 | 0.007 / 0.003 | 0.015 | 0.009 / 0.041 | 0.031 | 0.74 | 7.3 | 3.7 |
+| 0.25, 64, 192 | 0.006 / 0.006 | 0.041 | 0.007 / 0.025 | 0.057 | 0.75 | 7.3 | 4.0 |
+| 0.25, 128, 192 | 0.005 / 0.002 | 0.005 | 0.005 / 0.021 | 0.016 | 0.87 | 10.7 | 5.5 |
+| **0.25, 128, 384** (routes) | 0.002 / 0.001 | 0.003 | 0.004 / 0.024 | 0.016 | 0.97 | 10.4 | 6.6 |
+| 0.125, 128, 192 | 0.005 / 0.002 | 0.005 | 0.005 / 0.008 | 0.006 | 0.92 | 12.2 | 7.4 |
+| **0.125, 128, 384** (defaults) | 0.001 / 0.001 | 0.003 | 0.002 / 0.009 | 0.008 | 1.05 | 13.8 | 9.4 |
+
+Pixels set the charge of an OM and cells set the time bins near the shower. The
+shower and muon routes take `prompt.ROUTE_PENCILS`, the defaults with a cell of
+0.25 m. For a quick look `replace(ShowerConfig().prompt, cell_m=0.5,
+pixel_face=96, ring_nodes=192, fused_pixel_face=96, fused_ring_nodes=192)` saves
+30 % of the time of a 100 GeV shower and keeps an OM within 1 %.
+
+### Straight tracks
+
+What halving and doubling each setting changes, `python scripts/prompt_settings.py`
+(2026-12-12): the relative change of the order 1 and the time relative to the
+defaults.
 
 The segment algorithm on a track of 1 m 10 m beside the centre of cluster 0 (one
 OM above the threshold, 0.065 pe, 20.3 s; one call on the 711 OMs it computes
@@ -252,7 +272,8 @@ takes 20 s on 1 m and 140 s on 10 m, so a longer track was not scanned):
 | | 32 | 0 | 1.69 |
 
 The track needs `max_a_breaks` = 8 (the default 20,000 is a guard). The two
-algorithms on the first steps of the 10 GeV electron (frozen cone, no screen):
+algorithms on the first steps of the 10 GeV electron (frozen cone, no screen,
+pencils of 0.5 m, 32 pixels and 96 azimuths):
 
 | steps | segment, s | grouped, s | grouped/segment order 1 - 1 |
 |---|---|---|---|
@@ -260,43 +281,42 @@ algorithms on the first steps of the 10 GeV electron (frozen cone, no screen):
 | 128 | 1508 | 0.19 | -3.0e-3 |
 | 256 | 2890 | 0.24 | -4.0e-3 |
 
-`segment_max_elements` = 256 sends up to 256 elements to the segment algorithm.
+Light elements therefore take the grouped algorithm at every size, and a
+`CherenkovTrack` the segment one.
+
+### Against an independent reference
+
 `python scripts/prompt_algorithms.py` (2026-12-12; the output is in its
 docstring) compares both on Geant4 electrons 10 m beside the centre of cluster 0
 with the order-1 light that first enters the glass, integrated by adaptive
 Gauss-Kronrod rules that share no table or pencil with either algorithm (halving
 or doubling each of its settings changes it by at most 1.9e-4 in the sum and 7e-3
 on one OM, section 0 of the script). It
-computes the 20 OMs nearest to each electron (10-59 m), so that the segment
-algorithm stays under 30 min; the spectral cone of the 1 GeV electron is left
-out (its reference would take about 2 h). In the table, bias is
+computes the 20 OMs nearest to each electron (10-59 m); the spectral cone of the
+1 GeV electron is left out (its reference would take about 2 h). In the table, bias is
 sum(q)/sum(q_ref) - 1 over the OMs (positive when the algorithm gives more light
 than the reference), L1 the charge-weighted sum of |q - q_ref| over the sum of
 q_ref, max OM the largest |q/q_ref - 1|, all in %, and s the time of one call on
-a loaded machine:
+a loaded machine. "Grouped" has the defaults, "coarse pencils" 0.5 m, 32 pixels
+and 96 azimuths:
 
-| electron, cone | steps | segment: bias, L1, max OM | s | grouped: bias, L1, max OM | s | grouped, finer pencils: bias, L1, max OM | grouped, shower route: bias |
-|---|---|---|---|---|---|---|---|
-| 10 MeV, frozen | 15 | +0.13, 0.13, 0.8 | 8 | -0.73, 1.81, 30.8 | 0.04 | +0.29, 0.30, 10.1 | +0.26 |
-| 30 MeV, frozen | 41 | +0.16, 0.16, 1.0 | 17 | -2.13, 2.13, 13.8 | 0.03 | -0.18, 0.19, 1.6 | -1.59 |
-| 100 MeV, frozen | 105 | +0.15, 0.15, 1.0 | 40 | -1.26, 1.76, 8.3 | 0.06 | +0.08, 0.08, 0.9 | -0.76 |
-| 300 MeV, frozen | 284 | +0.21, 0.21, 0.7 | 111 | -0.59, 0.59, 23.3 | 0.08 | -0.21, 0.25, 1.1 | -0.08 |
-| 1 GeV, frozen | 1031 | +0.18, 0.18, 0.4 | 391 | +0.44, 0.75, 19.0 | 0.05 | -0.18, 0.19, 2.5 | +1.56 |
-| 10 MeV, spectral | 15 | +0.13, 0.13, 0.8 | 6 | -0.25, 1.12, 34.4 | 0.21 | -0.03, 0.04, 2.5 | +0.19 |
-| 30 MeV, spectral | 41 | +0.17, 0.17, 1.0 | 18 | -2.23, 2.73, 4.8 | 0.31 | -0.16, 0.18, 1.6 | -2.21 |
-| 100 MeV, spectral | 105 | +0.15, 0.15, 0.9 | 40 | -0.96, 1.09, 27.7 | 0.56 | -0.05, 0.05, 0.7 | -0.14 |
-| 300 MeV, spectral | 284 | +0.17, 0.17, 0.7 | 119 | +1.57, 1.61, 13.3 | 1.25 | -0.32, 0.33, 0.8 | -0.16 |
+| electron, cone | steps | segment: bias, L1, max OM | s | grouped: bias, L1, max OM | grouped, coarse pencils: bias, L1, max OM |
+|---|---|---|---|---|---|
+| 10 MeV, frozen | 15 | +0.13, 0.13, 0.8 | 8 | +0.29, 0.30, 10.1 | -0.73, 1.81, 30.8 |
+| 30 MeV, frozen | 41 | +0.16, 0.16, 1.0 | 17 | -0.18, 0.19, 1.6 | -2.13, 2.13, 13.8 |
+| 100 MeV, frozen | 105 | +0.15, 0.15, 1.0 | 40 | +0.08, 0.08, 0.9 | -1.26, 1.76, 8.3 |
+| 300 MeV, frozen | 284 | +0.21, 0.21, 0.7 | 111 | -0.21, 0.25, 1.1 | -0.59, 0.59, 23.3 |
+| 1 GeV, frozen | 1031 | +0.18, 0.18, 0.4 | 391 | -0.18, 0.19, 2.5 | +0.44, 0.75, 19.0 |
+| 10 MeV, spectral | 15 | +0.13, 0.13, 0.8 | 6 | -0.03, 0.04, 2.5 | -0.25, 1.12, 34.4 |
+| 30 MeV, spectral | 41 | +0.17, 0.17, 1.0 | 18 | -0.16, 0.18, 1.6 | -2.23, 2.73, 4.8 |
+| 100 MeV, spectral | 105 | +0.15, 0.15, 0.9 | 40 | -0.05, 0.05, 0.7 | -0.96, 1.09, 27.7 |
+| 300 MeV, spectral | 284 | +0.17, 0.17, 0.7 | 119 | -0.32, 0.33, 0.8 | +1.57, 1.61, 13.3 |
 
-"Grouped" has the defaults of `PromptConfig`; "finer pencils" has `cell_m`,
-`pixel_face` and `ring_nodes` four times finer (0.125 m, 128, 384) and takes at
-most 2.3 s. The segment algorithm is within 0.21 % of the reference in the sum
-and within 1.1 % on every OM. The grouped one with the defaults misses the bias of
-0.6 % stated for it against the original steps on 6 of the 9
-sources, by up to 2.2 %, and single OMs by up to 34 %; the order-1 settings of
-the shower route (`ShowerConfig().prompt`, last column) give biases from -2.2 to
-+1.6 %. The error comes from the pencils: four times finer pencils bring the bias
-within 0.32 % and every OM within 10.1 %. `auto` therefore keeps the segment algorithm for
-small sources.
+The grouped algorithm takes at most 2.3 s on these sources. At 10 and 30 MeV
+the 20 OMs together hold 8e-4 and 3e-3 pe. Two other electrons, of 10 and
+30 MeV at 12.5-59.9 m (2026-12-26, frozen cone), give the grouped algorithm a bias of -0.12 %
+and -0.82 % with a largest OM of 0.5 % and 2.0 %, and the coarse pencils +0.24 %
+and -2.4 % with 15 % and 9.3 %.
 
 The same on the Geant4 electrons of 10 and 100 GeV of the shower route
 (`python scripts/prompt_shower_pencils.py`, 2026-12-13; the output is in its
@@ -308,24 +328,19 @@ and direction pixel loses 11-35 % of the order 1 and is not used. Bias as above,
 max OM over the OMs with q_ref >= T, s the time of the second of two calls on
 these OMs, all on 4 threads:
 
-| shower | grouped: bias, max OM, s | shower route settings: bias, max OM, s | finer pencils: bias, max OM, s |
-|---|---|---|---|
-| 10 GeV | +1.62, 1.74, 0.06 | +2.58, 2.64, 0.06 | -0.25, 0.26, 0.67 |
-| 100 GeV | +1.03, 4.90, 0.20 | +2.01, 5.68, 0.21 | -0.30, 0.34, 3.52 |
+| shower | grouped: bias, max OM, s | coarse pencils: bias, max OM, s |
+|---|---|---|
+| 10 GeV | -0.25, 0.26, 0.67 | +1.62, 1.74, 0.06 |
+| 100 GeV | -0.30, 0.34, 3.52 | +1.03, 4.90, 0.20 |
 
-The whole shower route (all OMs, its screen, spectral cone) takes 1.03 s
-(order 1 and 0 of the prompt step 0.70 s) at 10 GeV and 6.17 s (4.28 s) at
-100 GeV with `ShowerConfig().prompt`, and 1.46 s (1.14 s) and 12.06 s (10.20 s)
-with the finer pencils on it.
+`refinements` of the same script refines one setting of the coarse pencils at a
+time (2026-12-13, on the stored references; the electrons of 10 MeV to 1 GeV as in
+the first table, frozen cone, their references at the tolerance of the showers).
+Each cell is bias, max OM in %; max OM over the OMs with q_ref >= T, over all OMs
+for 10 and 30 MeV where none reaches T. x2 and x4 refine the three settings
+together (x4 gives the defaults), the others one of them:
 
-Which setting carries the error (`refinements` of the same script, 2026-12-13,
-on the stored references; the electrons of 10 MeV to 1 GeV as in the first table,
-frozen cone, their references at the tolerance of the showers). Each cell is
-bias, max OM in %; max OM over the OMs with q_ref >= T, over all OMs for 10 and
-30 MeV where none reaches T. x2 and x4 refine `cell_m`, `pixel_face` and
-`ring_nodes` together (x4 is the finer pencils above), the others one of them:
-
-| source | defaults | x2 | cell x4 | pixel x4 | ring x4 | x4 |
+| source | coarse | x2 | cell x4 | pixel x4 | ring x4 | x4 |
 |---|---|---|---|---|---|---|
 | 10 MeV | -0.73, 30.80 | -0.15, 8.45 | -0.73, 30.80 | -1.34, 20.20 | -1.03, 12.20 | +0.29, 10.10 |
 | 30 MeV | -2.13, 13.80 | -0.58, 13.00 | -2.13, 13.80 | -2.05, 13.70 | +3.33, 51.10 | -0.18, 1.61 |
@@ -335,20 +350,9 @@ bias, max OM in %; max OM over the OMs with q_ref >= T, over all OMs for 10 and
 | 10 GeV | +1.62, 1.74 | -0.56, 0.65 | +0.56, 4.00 | -0.23, 0.31 | +0.85, 2.46 | -0.25, 0.26 |
 | 100 GeV | +1.03, 4.90 | -0.43, 0.59 | +0.32, 2.31 | -0.28, 0.53 | +0.48, 3.94 | -0.30, 0.34 |
 
-Time of the grouped order 1 on the OMs of the showers, s:
+No setting refined alone brings every source within 0.5 %.
 
-| shower | defaults | x2 | cell x4 | pixel x4 | ring x4 | x4 |
-|---|---|---|---|---|---|---|
-| 10 GeV | 0.06 | 0.21 | 0.14 | 0.20 | 0.08 | 0.67 |
-| 100 GeV | 0.20 | 0.73 | 0.53 | 0.69 | 0.35 | 3.52 |
-
-With the pencils refined by 2 the whole route takes 1.18 s (prompt step 0.86 s)
-at 10 GeV and 8.12 s (6.25 s) at 100 GeV, against 1.09 s (0.77 s) and 6.15 s
-(4.29 s) with the defaults in the same run. Refining by 2 keeps the bias within
-0.58 % on all seven sources, refining by 4 within 0.30 %. No setting refined
-alone does that: `pixel_face` alone brings the showers within 0.28 % and leaves
--2.05 % at 30 MeV, `cell_m` alone does not change the 10 and 30 MeV electrons,
-and `ring_nodes` alone gives +3.33 % at 30 MeV.
+### Pencils in parallel
 
 `prompt_pencils.compress` on the 100,219 steps of the 100 GeV electron, 14
 threads, median of 5 runs:

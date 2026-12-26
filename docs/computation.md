@@ -136,7 +136,7 @@ is returned unchanged (plus `event_components`, `route_fallbacks`).
 **Laser** (`_flash_receiver.py: transport_flash_first_entry`): no
 estimates. OMs whose distance to the flash lies in the table range get all
 orders; outside it, only the analytic order 0 (charge and bin), orders 1 and
->=2 zero (the call raises if `OUTSIDE_RANGE_SAFETY` (10) times an absorption-only estimate reaches the
+>=2 zero (the call raises if `OUTSIDE_RANGE_SAFETY` (1.4) times an absorption-only estimate reaches the
 threshold). Bins are filled for every OM; `active = inside range and charge >=
 threshold`.
 
@@ -179,7 +179,7 @@ The `RuntimeWarning`s of the routes are still emitted.
 
 | Quantity | Wavelength treatment | Code |
 |---|---|---|
-| Order 0, shower and muon event routes | continuous spectrum over the interval where the cone crosses the cap of the OM sphere (`|theta - alpha| < rho`), split at the knots of the medium and of the OM efficiency tables; Gauss-Legendre, the two end pieces in a cosine variable for the square-root ends | `direct_ring.py`, `_direct_ring_numba.py` |
+| Order 0, shower and muon event routes | continuous spectrum over the interval where the cone crosses the cap of the OM sphere (`|theta - alpha| < rho`), split at the knots of the medium and of the OM efficiency tables; Gauss-Legendre, the two end pieces in a cosine variable for the square-root ends; OMs closer than 30 sphere radii (6.5 m) ray by ray | `direct_ring.py`, `_direct_ring_numba.py`, `_near_ring_numba.py` |
 | Order 1, shower and muon secondaries | `KernelConfig.wavelength_nodes` (32) Gauss-Legendre nodes on the water range (350-600 nm); weights `s0w = w eta / lambda^2`, `s2w = w eta / (lambda^2 n^2)`; steps above threshold in every band form one fused unit with a frozen cone at the `s0w`-weighted mean phase index, each band keeping its own optics, yield and clock; the other steps per band | `prompt.py: spectral_tables`, `prompt.py: band_units` |
 | Order >=2, shower | source compiled in 3 node bands (nodes 10, 16, 21 of 32: 411.6, 481.0, 538.4 nm in the bundle), each with its own threshold, cone and yield, scaled by `w eta`; the other 29 nodes enter through folded kernels `sum_lambda L_l[lambda, j] K_lambda` | `band_fold.py: BandFold.of, fold_bundle`; `shower/ge2.py: node_sources` |
 | Order >=2, muon (primary atlas, beta < 1 tail, secondaries, near field) | all 32 nodes | `muon/track_ge2_primitive.py`, `muon/point_ge2_blas.py`, `near_field.py` |
@@ -376,7 +376,7 @@ In this section "threshold" is the detail threshold when
    from another OM. With at most 256 steps every OM within 300 m gets the full
    order 1. The coarse/fine ratios remain diagnostics.
 
-3. Exact >=2 charge for the candidates `q0 + q1 + 2 |predicted| + delayed +
+3. Exact >=2 charge for the candidates `q0 + q1 + 2 |predicted| + |delayed| +
    other >= threshold` (all reachable OMs at threshold 0). If any exact charge
    exceeds twice its prediction, every reachable OM is computed exactly
    (`ge2_predictor.fallback_to_exact`).

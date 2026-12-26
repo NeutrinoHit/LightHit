@@ -61,7 +61,7 @@ against it. Importing this module needs Numba (the ``accelerate`` extra);
 from __future__ import annotations
 
 import numpy as np
-from numba import njit
+from ._jit import njit
 
 from ._phase_function_numba import PhaseTable, phase_density
 

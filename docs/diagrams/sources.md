@@ -273,6 +273,7 @@ flowchart LR
     g4_source_steps_of_rows[steps_of_rows]
     g4_source_lorentz_factor[lorentz_factor]
     g4_source_radiating_fraction[radiating_fraction]
+    g4_source_mean_inverse_beta2[mean_inverse_beta2]
     g4_source_step_light[step_light]
     g4_source__step_light[_step_light]
     g4_source_cherenkov_yield_per_m[cherenkov_yield_per_m]
@@ -362,12 +363,14 @@ flowchart LR
     cell_numbering_cell_index[cell_index]
     cell_numbering_cell_order_of_appearance[cell_order_of_appearance]
   end
+  _jit_njit([_jit.njit])
   g4_source_LightElements([g4_source.LightElements])
   g4_source_SourceContract([g4_source.SourceContract])
   hdf5_minimal_read_dataset([hdf5_minimal.read_dataset])
   phase_functions_angle_rule([phase_functions.angle_rule])
   sources_SpectralLightElements([sources.SpectralLightElements])
   vmf_kappa_of_spread([vmf.kappa_of_spread])
+  cell_numbering__first_seen_in_block --> _jit_njit
   cell_numbering_cell_index --> cell_numbering_first_seen
   cell_numbering_cell_index --> cell_numbering_packed_columns
   cell_numbering_cell_order_of_appearance --> cell_numbering_first_seen
@@ -413,6 +416,7 @@ flowchart LR
   emission_cells_tangent_moments_of_sums --> emission_cells_tangent_basis
   g4_source_StepSpread_kappa --> vmf_kappa_of_spread
   g4_source__step_light --> g4_source_lorentz_factor
+  g4_source__step_light --> g4_source_mean_inverse_beta2
   g4_source__step_light --> g4_source_radiating_fraction
   g4_source_load_event --> g4_source_cherenkov_yield_per_m
   g4_source_load_event --> g4_source_step_light

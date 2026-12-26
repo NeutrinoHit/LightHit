@@ -64,7 +64,7 @@ import numpy as np
 from numpy.typing import ArrayLike
 from scipy.special import roots_legendre
 try:
-    from numba import njit
+    from .._jit import njit
 except ImportError as exc:
     raise ImportError("shell_mc requires pip install 'lighthit[accelerate]'") from exc
 

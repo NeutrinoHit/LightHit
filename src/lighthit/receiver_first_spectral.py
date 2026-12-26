@@ -181,9 +181,10 @@ QUADRATIC_BOUND_FILE = '{branch}_quad_{grid}.npy'
 #: exact; the caller's optics are computed again by the kernel
 #: (:func:`lighthit.prompt.spectral_tables`), and in the glass bundle they
 #: differ from the stored ones by at most 6.4e-16 (``LIGHTHIT_DATA=...
-#: python scripts/order1_tables.py``, section 5). 2e-9 (about 1e7
-#: epsilons) is a margin for other builds of the medium sampling; it was
-#: chosen by hand, not measured against them.
+#: python scripts/order1_tables.py``, section 5). A mismatch :math:`\delta`
+#: of the optics changes light that has travelled :math:`n` attenuation
+#: lengths by :math:`n\delta`: after 40 lengths (:math:`e^{-40}`, no light left)
+#: 2e-9 is 8e-8 of it, 4e4 times below :data:`BAND_RELATIVE_TOLERANCE`.
 BAND_RELATIVE_MATCH = 2e-9
 
 #: Budget of the bin L1 error of one band, relative to its charge
@@ -193,9 +194,9 @@ BAND_RELATIVE_MATCH = 2e-9
 #: :data:`lighthit.receiver_prompt.COMMON_CHARGE_BUDGET` (:math:`0.001\,Q`) is
 #: added on top: :math:`0.004\,Q` in all. :math:`1/\sqrt N = 0.004` for
 #: :math:`N = 6.25\cdot 10^4` pe, so the error stays below the Poisson error
-#: of every OM with fewer photoelectrons. The split of the 0.004 into 0.003
-#: and 0.001 is a choice, not a measurement: the bands get three quarters of
-#: the budget.
+#: of every OM with fewer photoelectrons. Half and twice the 0.003
+#: change nothing for a :math:`\pi^+` of 300 GeV (docs/shower-route.md, "What the
+#: settings are worth").
 BAND_RELATIVE_TOLERANCE = 0.003
 
 

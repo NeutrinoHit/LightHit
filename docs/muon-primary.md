@@ -211,24 +211,23 @@ In the notebook the small atlas (cells of 0.25 in `x`) at its radius node
 in charge: within 3.8e-3 on the four (OM, piece) pairs above 4 pe, and from
 2.6e-4 to 5.7e-2 on the four pairs below 0.2 pe.
 
-## Numbers to measure
+## What the settings are worth
 
 The tolerances of roundoff are derived in the docstrings of their constants
 (`JOIN_ROUNDOFF`, `BETA_CONSISTENCY_RTOL`, `SOURCE_RANGE_ROUNDOFF`,
 `BOUND_ROUNDOFF`, `LINE_BOUND_ROUNDOFF`, `ANTIPODAL_SERIES_RAD`,
-`DELTA_ROUNDOFF_RAD`). The numbers
-below need a measurement or a scan; each keeps its value until it is done,
-and a new value is taken only if the golden cases stay bit for bit.
-
-| Number | Where | Measurement |
-|---|---|---|
-| `NEGATIVE_RECONSTRUCTION_ULPS` = 256 | `track_first_atlas.py` | the most negative `q/(eps a_j)` and bin over all queries of the golden muon routes; the smallest `N` above it |
-| `NEGATIVE_ROUNDOFF_ULPS` = 512 | `track_first_primitive.py` | the most negative bin over `eps q_k` of every cell of the bundle atlas (`tools/tables/build_track_first_atlas.py`, all radii) |
-| `WINDOW_CHARGE_RTOL` = 1e-8, `WINDOW_CHARGE_ATOL_PE` = 1e-25 | `track_first_primitive.py` | the largest `(sum_m b_km - q_k)/q_k` of the same build |
-| `PrimaryPolylineConfig` defaults | `primary_polyline.py` | each tolerance over a grid at the others fixed, on the golden muons: pieces and order-1 error of the pieces against the steps (`scripts/shower_basis/benchmark_primary_polyline.py`) |
-| `PRIMARY_SPECTRAL_ORDER` = 2 | `optics_contract.py` | order 1 of the pieces of the golden muons with orders 2, 3 and 4 against order 8 (`order1_integrals` with `primary_spectral_quadrature(order=p)`) |
-| `CONVOLUTION_RECTANGLES` = 32 | `track_first_bounds.py` | the left-rectangle bound over `N` against the elementary bound (the default) on the pieces of the golden muons |
-| `CANDIDATE_RADII`, `CANDIDATE_AZIMUTHS` | `track_first_atlas.py` | condition number of `M` over sets of radii and azimuth counts; a new set needs a new atlas |
-| `CONE_CROSSING_RAD` = 1e-12 | `track_first_bounds.py` | the smallest `delta` of the pieces of the golden muons; the bound is strict above it, since it takes `delta` less its roundoff `DELTA_ROUNDOFF_RAD` |
+`DELTA_ROUNDOFF_RAD`). Rows of the bundle atlas integrated again
+(`python scripts/atlas_settings.py first`) at 1, 5, 50 and 200 m
+hold no bin below `-0.48 eps q_k`, and the bins of a cell exceed its charge by at
+most 3.2e-14 of it; `NEGATIVE_ROUNDOFF_ULPS` = 512
+and `WINDOW_CHARGE_RTOL` = 1e-8 stand far above. The Gauss order of the
+wavelengths `PRIMARY_SPECTRAL_ORDER` = 2 gives the charge of pieces at 5, 20 and
+80 m within 6.7e-5 of order 8, order 1 within 1.8e-2
+(`python scripts/atlas_settings.py spectral`). `NEGATIVE_RECONSTRUCTION_ULPS` = 256
+stands far above the round-off: even 1 refuses no query of muons of 300 GeV and
+1 TeV (`python scripts/settings_scan.py --only negative`). The tolerances of
+`PrimaryPolylineConfig`, a quarter and four times as large, move a time bin of these
+muons by at most 2.8e-3 of its Poisson error; the table is in
+[muon-route.md](muon-route.md), "What the settings are worth".
 
 Classes and calls of the modules: [diagrams/muon.md](diagrams/muon.md).

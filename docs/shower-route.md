@@ -105,10 +105,10 @@ a supplied one that differs from it by whole bins.
    (`predictor_cell_m`) and the zero-frequency order >=2 charge is predicted for
    every reachable OM.
 5. **Orders 0 and 1.** `kernel.transport_prompt` with the route's
-   `PromptConfig(ballistic_method="external", fuse_bands=True,
-   fused_pixel_face=96, fused_ring_nodes=192, fine_covariance_tolerance=1e-3,
-   fine_parent_pixel_face=12, fine_parent_smoothing=25,
-   fine_parent_time_spread_ns=1)`:
+   `PromptConfig(ballistic_method="external", fuse_bands=True, **ROUTE_PENCILS)`
+   (`prompt.ROUTE_PENCILS`: cells of 0.25 m, 128 pixels per face and 384 azimuths
+   in the fused unit and in those of single bands, group widths to 1e-3, parent
+   pixels of face 16; measured in `prompt.md`, "Settings"):
    * order 0: `lighthit.direct_ring` on the original steps, computed for every
      OM before this step: central ray times the solid angle of the OM sphere,
      continuous spectrum, light counted at the first glass entry
@@ -178,13 +178,34 @@ and bins with `active` false. None (default) or a value at or above
 
 ## ShowerConfig defaults
 
-`basis=ShowerBasis()`, `prompt` as above, `frequency_nodes=65`,
+`basis=ShowerBasis()`, `prompt=PromptConfig(ballistic_method="external", fuse_bands=True, **ROUTE_PENCILS)`, `frequency_nodes=65`,
 `band_rank=3`, `fold_subdivide=1`, `predictor_cell_m=2.0`,
 `predictor_safety=2.0`, `prompt_delay_ns=20`, `delayed_cell_ns=20`,
 `delayed_exact_pe=0.01`,
 `ring=RingConfig()`, `cells=EmissionCells()`,
 `nodes=None`. A `ShowerBasis` with `track_uid` or `apply_tolerance_pe`
 is refused.
+
+### What the settings are worth
+
+`python scripts/settings_scan.py --shower EVENT.npz` on a pi+ of 300 GeV (25 pe, 40
+active OMs, the brightest with 8 pe), 2026-12-26: the largest change of a charge and
+of a time bin against the defaults, in units of the Poisson error (a bin counted as
+at least 0.1 pe). No value moved an OM across the threshold.
+
+| Setting | Default | Tried | Charge | Bins |
+|---|---|---|---:|---:|
+| `prompt_delay_ns` | 20 | 5 | 1.7e-4 | 1.6e-2 |
+| | | 10 | 9.6e-5 | 1.3e-2 |
+| | | 40 | 3.5e-5 | 1.0e-3 |
+| `delayed_cell_ns` | 20 | 5, 10, 40 | 0 | 2.2e-4 |
+| `COMMON_RELATIVE_TOLERANCE` | 0.002 | 0.001, 0.004 | 0 | 2.3e-5 |
+| `COMMON_CHARGE_BUDGET` | 0.001 | 5e-4, 2e-3 | 0 | 0 |
+| `BAND_RELATIVE_TOLERANCE` | 0.003 | 0.0015, 0.006 | 0 | 0 |
+| `MIDPOINT_CHORD_FRACTION` | 0.1 | 0.02, 0.05, 0.2 | 0 | 3e-9 |
+| `EmissionCells.min_reduction` | 2 | 1 (the pi+ is merged) | 3.4e-2 | 4.3e-2 |
+| | | 4 | 0 | 0 |
+| `ELEMENTS_PER_THREAD`, `DENSE_KEYS_PER_LINK` (speed only) | 20000, 8 | 5000, 80000; 2, 32 | 0 | 0 |
 
 ## Direct ring and emission cells
 
@@ -204,9 +225,10 @@ Formulas, numerics and measurements: `direct-ring.md`.
 The merge is kept when
 `N_cell * cells.min_reduction <= N_step`. A retained merge at the default
 factor of two sends at most half as many elements to the scattering solvers.
-Merge cost and scattering cost also depend on the event and detector
-geometry. The speed and accuracy trade-off as a function of
-`min_reduction` remains unmeasured.
+On an electron of 1 TeV (118 pe) the cells take 37 s in place of 109 s (8 threads) and
+change a charge by at most 0.05 of its Poisson error, 7 % at an OM of 0.6 pe. A pi+
+of 300 GeV is not merged; with `min_reduction = 1` it is, in 39 s in place of 52 s,
+and a charge moves by at most 0.03 of its Poisson error.
 
 `nodes=NodeConfig()` (off by default) gives the direct ring the axial nodes of
 an electromagnetic shower plus the steps they do not represent instead of all
@@ -411,7 +433,7 @@ The settings were measured on the same electron and OMs by
 | `ShowerBasis.stencil_threshold_m` (thin slices) | 0 m: 185 points of a node band; 0.03 m: 185 points, no slice of this shower is that thin; 0.1 m: 129 points, order >=2 bin L1 2.47e-3, largest change of a counted OM charge 4.63e-2 |
 | `ShowerConfig.predictor_cell_m` (predictor) | exact over predicted charge of the counted OMs: 0.5 m, 57 points, 0.996-1.084; 1 m, 30, 0.983-1.098; 2 m, 18, 0.990-1.135; 4 m, 9, 0.970-1.164; the exact fallback starts at a factor 2 |
 | `ge2_kernel_store.DEFAULT_DTYPE` (`complex64`) | against `complex128`: bin L1 5.82e-7, largest change of a counted OM charge 3.84e-6 |
-| `radial_tail.TAIL_MARGIN` (10) | window cut at 20 m: estimate over the tables' light beyond 20 m, 5.27-438.0 on the nine OMs where that light is positive, from 0.53 without the margin; two OMs have no point beyond 20 m, one gets a negative far light from the coarse tables. Measured only at 20-60 m in synthetic water; the 300 m cut in the water of the data bundle is not measured |
+| `radial_tail.TAIL_MARGIN` (10) | order >=2 charge of the tables over the estimate without the margin, Baikal water, 288 OMs, up to 300 m: at most 5.02 for one Cherenkov cone in 200 directions, 2.67 for a 10 GeV electron; the ratio stops growing at 150 m (`python scripts/far_light_margin.py`, needs the tables of `LIGHTHIT_DATA`) |
 
 Counted are the eleven OMs whose order >=2 charge is positive and at least
 1e-2 of the largest (3.06 pe); left out is the OM at 50 m, 135 degrees

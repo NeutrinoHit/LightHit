@@ -53,7 +53,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, NamedTuple
 
 import numpy as np
-from numba import njit
+from ._jit import njit
 
 from ._ring_light_numba import sort_in_place
 

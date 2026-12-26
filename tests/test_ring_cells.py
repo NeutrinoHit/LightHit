@@ -90,6 +90,22 @@ def test_steps_that_no_cell_may_hold_are_returned_as_they_are():
     assert wide_steps_in_cells(long, tables, RingCells(min_reduction=1.0)) is long
 
 
+def test_cells_beside_an_om_stay_within_its_gap():
+    """Steps within 0.3 m of the surface of an OM: the cells shrink with the gap, the charge stays within 1 %."""
+    kernel = example_kernel(np.array([[0.0, 0.0, 0.0]]))
+    radius_m = ring_tables(kernel, RingConfig()).radius_m
+    steps = slow_steps(count=4000)
+    offsets = steps.start_m - steps.start_m.mean(axis=0)
+    scale = 0.15 / np.abs(offsets).max()
+    steps = replace(steps, start_m=np.array([radius_m + 0.18, 0.0, 0.0]) + scale * offsets)
+    charges = [direct_ring(kernel=kernel, source=steps, time_origin_ns=0.0,
+                           relative_edges_ns=kernel.config.relative_time_edges_ns,
+                           config=RingConfig(cells=cells)).charge_pe[0]
+               for cells in (None, RingCells(min_reduction=1.0))]
+    assert charges[0] > 0
+    assert charges[1] == pytest.approx(charges[0], rel=1e-2)
+
+
 def test_cell_sizes_are_checked():
     with pytest.raises(ValueError, match="positive"):
         RingCells(angle_share=0.0)

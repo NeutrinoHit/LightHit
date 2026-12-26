@@ -39,7 +39,9 @@ ORDER_LABELS = {0: "order 1", 1: r"order $\geq 2$"}
 #: Decades of the logarithmic part of the signed axis of
 #: :func:`response_against_direction`: values above :math:`10^{-4}` of the
 #: largest lie on the logarithmic part, smaller ones and a change of sign on
-#: the linear part around 0. Chosen by eye on the notebook's figure.
+#: the linear part around 0. A definition of the picture: the interpolation
+#: error of a table on 48 radii is 3e-3 of the largest value
+#: (``docs/directional-tables.md``), so what lies lower is no signal.
 SYMLOG_DECADES = 4
 #: Distances labelled on a logarithmic axis, m.
 DISTANCE_TICKS_M = (1, 2, 3, 5, 10, 20, 30, 50, 100, 200, 300)

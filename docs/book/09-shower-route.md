@@ -122,7 +122,7 @@ computes order $\ge 2$ in full only where the result matters, in four steps.
    predicted for every OM within reach of the tables.
 2. **Select.** An OM is a candidate for the exact charge when
    $$
-   Q_0 + Q_1 + s\,|\hat Q_{\ge 2}| + Q^{\rm delayed}_{\ge 2} + Q_{\rm other}
+   Q_0 + Q_1 + s\,|\hat Q_{\ge 2}| + |Q^{\rm delayed}_{\ge 2}| + Q_{\rm other}
    \ge Q_{\rm thr},
    $$
    with $\hat Q_{\ge 2}$ the prediction, $s$ = `predictor_safety` = 2,

@@ -150,7 +150,7 @@ def test_check_call_rejects_values_outside_the_method(tmp_path, changes, message
 
 def test_grouped_settings_reject_other_element_methods_and_switch_the_screen_off():
     from lighthit.muon.secondary_first import grouped_config
-    settings = grouped_config(lh.PromptConfig(element_method='auto', screen=True))
+    settings = grouped_config(lh.PromptConfig(screen=True))
     assert settings.element_method == 'grouped' and not settings.screen
     with pytest.raises(ValueError, match='grouped'):
         grouped_config(lh.PromptConfig(element_method='pencils'))

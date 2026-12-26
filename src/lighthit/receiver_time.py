@@ -79,7 +79,7 @@ from functools import lru_cache
 from typing import NamedTuple
 
 import numpy as np
-from numba import njit
+from ._jit import njit
 from numba.extending import register_jitable
 
 #: A root of the quartic of :func:`quadratic_rule` with an imaginary part

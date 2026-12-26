@@ -183,7 +183,7 @@ from typing import NamedTuple
 
 import numpy as np
 from numpy.typing import ArrayLike
-from numba import njit, prange
+from .._jit import njit, prange
 
 # ``ANTIPODAL_SERIES_RAD``: the angle x = pi - theta, rad, below which
 # x/sin(theta) is taken from its series 1 + x^2/6 + 7 x^4/360. Derived in

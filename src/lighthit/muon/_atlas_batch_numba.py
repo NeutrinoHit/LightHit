@@ -68,7 +68,7 @@ Timings of the kernels are in the comments above them.
 import math
 
 import numpy as np
-from numba import njit
+from .._jit import njit
 
 from .track_first_atlas import NEGATIVE_RECONSTRUCTION_RTOL, SOURCE_RANGE_ROUNDOFF
 

@@ -156,20 +156,20 @@ __all__ = ["SecondaryReceivers", "SecondarySpectrum", "PacketPart", "SecondarySu
 
 
 #: :math:`R`, m: the OMs farther than this from the support sphere of a part
-#: are not computed. Not measured; ``python scripts/muon_secondaries_settings.py
-#: --vary radius_m --values 50 100 200 400`` measures it
-#: (``docs/muon-secondaries.md``, "Numbers to measure"). The value of
+#: are not computed. For the secondaries of a 200 GeV muon and OMs at 5-40 m
+#: 100 m and 400 m give the same light in the same time, 50 m loses 56 % of an
+#: OM (``docs/muon-secondaries.md``, "Settings of the packets"). The value of
 #: ``JointMuonConfig.prompt_radius_m``.
 DEFAULT_RADIUS_M = 400.
 
 #: :math:`\epsilon`, pe: the omission budget of the grouped algorithm of the
-#: muon route. Not measured; ``--vary batch_charge_tolerance_pe`` of the
-#: same script measures it.
+#: muon route: 1e-4 of the 0.01 pe above which an OM is computed in detail.
+#: Values of 1e-4 to 1e-7 give the same light within 1e-5 (same section).
 DEFAULT_BATCH_CHARGE_TOLERANCE_PE = 1e-6
 
-#: Share of :math:`\sum_p U_{p,j}` covered by the seed of the omission. Not
-#: measured: the certificate holds for any value and the time changes;
-#: ``--vary skip_seed_fraction`` of the same script measures it. The value of
+#: Share of :math:`\sum_p U_{p,j}` covered by the seed of the omission.
+#: The certificate holds for any value and only the time depends on it: 62 s
+#: at 0.1, 54 s at 0.5, 51 s at 0.9 for a 200 GeV muon (same section). The value of
 #: ``JointMuonConfig.first_skip_seed_fraction``.
 DEFAULT_SKIP_SEED_FRACTION = .5
 
@@ -647,7 +647,7 @@ def grouped_config(config: prompt.PromptConfig | None) -> prompt.PromptConfig:
     Raises
     ------
     ValueError
-        If ``config.element_method`` is neither ``"auto"`` nor ``"grouped"``.
+        If ``config.element_method`` is not ``"grouped"``.
 
     Example
     -------
@@ -657,9 +657,9 @@ def grouped_config(config: prompt.PromptConfig | None) -> prompt.PromptConfig:
     """
     config = config or prompt.PromptConfig(screen=False,
                                            batch_charge_tolerance_pe=DEFAULT_BATCH_CHARGE_TOLERANCE_PE)
-    if config.element_method not in ('auto', 'grouped'):
+    if config.element_method != 'grouped':
         raise ValueError('secondary first requires grouped prompt settings')
-    return replace(config, screen=False, element_method='grouped')
+    return replace(config, screen=False)
 
 
 # ---------------------------------------------------------------------------
@@ -1225,15 +1225,14 @@ def evaluate_secondary_first(kernel: TransportKernel, full_source: SpectralLight
     time_origin_ns : (J,) array
         Clock origin per OM, ns.
     radius_m : float
-        :math:`R`, m. The default :data:`DEFAULT_RADIUS_M` is not measured;
-        the command of its comment measures it
-        (``docs/muon-secondaries.md``, "Numbers to measure").
+        :math:`R`, m. The default is :data:`DEFAULT_RADIUS_M`
+        (``docs/muon-secondaries.md``, "Settings of the packets").
     config : lighthit.prompt.PromptConfig, optional
-        Settings of the grouped algorithm (``element_method`` ``"auto"`` or
-        ``"grouped"``; the screen is switched off). Default:
+        Settings of the grouped algorithm (``element_method="grouped"``; the
+        screen is switched off). Default:
         ``PromptConfig(screen=False, batch_charge_tolerance_pe=1e-6)``
         (:data:`DEFAULT_BATCH_CHARGE_TOLERANCE_PE`, the :math:`\epsilon` of
-        the muon route, not measured).
+        the muon route).
     progress : callable, optional
         Called after every packet (or unit, with omission).
     skip_epsilon : float

@@ -161,9 +161,10 @@ from lighthit.receiver_vertex import ReceiverVertexConfig
 class KernelNumerics:
     """Numerical settings of the kernel that integrates order 1 for the atlas.
 
-    These are chosen values. A convergence scan of each (the change of the
-    charge and of the bins when the value is doubled) has not been run, so no
-    value has a measured origin (README, "Open numerical choices").
+    ``scattering_degree`` and ``k_max_per_m`` are those of the
+    directional tables (``docs/directional-tables.md``, "Settings of the
+    solve"); ``spectral_order`` is measured in
+    :data:`lighthit.muon.optics_contract.PRIMARY_SPECTRAL_ORDER`.
 
     Attributes
     ----------
@@ -189,9 +190,8 @@ class KernelNumerics:
 class TrackGridSettings:
     r"""Extent and resolution of the scaled grid :math:`(x, t)`.
 
-    These are chosen values. Their role is stated per field; a convergence
-    scan of each has not been run, so no value has a measured origin
-    (README, "Open numerical choices").
+    Their common worth is the error of the finished atlas between its nodes
+    (README, "Accuracy of the finished tables").
 
     Attributes
     ----------
@@ -241,8 +241,8 @@ class TrackGridSettings:
 class RowCheckSettings:
     r"""Segments compared with direct quadrature by :func:`check_geometry`.
 
-    These are chosen values of the check; none has a measured origin
-    (README, "Open numerical choices").
+    The pieces cover the three shapes a route asks for: through the cone
+    point, short beside it, and before it.
 
     Attributes
     ----------
@@ -268,8 +268,9 @@ class RowCheckSettings:
 
 #: Default impact radii of the atlas, m, from 3 m to 300 m: the default
 #: radial range of the kernel (``lighthit.transport.KernelConfig.radial_range_m``).
-#: The spacing between the ends is a choice of the build; its justification
-#: is open (README, "Open numerical choices").
+#: The recipe of the bundle has more rows
+#: (``build_receiver_bundle.PRIMARY_RADII``); their error is in the README,
+#: "Accuracy of the finished tables".
 DEFAULT_RADII_M = (3, 5, 8, 12, 18, 25, 35, 50, 70, 100, 150, 220, 300)
 
 #: Smallest impact radius, m: the lower end of

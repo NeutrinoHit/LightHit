@@ -94,7 +94,9 @@ __all__ = ["primary_spectral_quadrature", "track_first_optical_contract", "contr
 #: Gauss-Legendre order :math:`p` of the spectral rule of the primary, per
 #: interval between knots: the order of the order-1 atlas of the data
 #: bundle (its manifest records ``spectral_order``), which a kernel must
-#: match. No scan of :math:`p` was recorded; a change needs a new atlas.
+#: match. The charge of pieces at 5, 20 and 80 m from the track is within
+#: 1.8e-2, 6.7e-5 and 4.2e-7 of order 8 for :math:`p` = 1, 2 and 3
+#: (``python scripts/atlas_settings.py spectral``). A change needs a new atlas.
 PRIMARY_SPECTRAL_ORDER = 2
 
 

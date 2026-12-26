@@ -68,16 +68,24 @@ $\beta = \langle\beta^{-2}\rangle^{-1/2}$, and the cone of its light is
 $\cos\theta_c = 1/(\beta n)$ (the cone of chapter 6). A step that does not
 radiate has $L = 0$ and is dropped.
 
-{py:func}`~lighthit.g4_source.step_light` takes $\langle\beta^{-2}\rangle$
-with 16 Gauss-Legendre nodes on the radiating path. The test
+The mean has a closed form. With the Lorentz factor linear in the path, from
+$\gamma_s$ at the radiating end to $\gamma_e$ where the radiation stops,
+
+$$
+\langle\beta^{-2}\rangle = 1 + \frac{1}{\gamma_e - \gamma_s}
+\left[\tfrac12\ln\frac{\gamma-1}{\gamma+1}\right]_{\gamma_s}^{\gamma_e}
+= 1 + \frac{1}{\gamma_s\gamma_e - 1}\,\frac{\operatorname{artanh} z}{z},
+\qquad z = \frac{|\gamma_s-\gamma_e|}{\gamma_s\gamma_e-1}.
+$$
+
+The second form ({py:func}`~lighthit.g4_source.mean_inverse_beta2`) keeps its
+digits at large $\gamma$, where the two logarithms cancel, and holds at
+$\gamma_s = \gamma_e$. The test
 `test_a_beta_one_step_gives_the_frank_tamm_closed_form` compares the density of
 a step at $\beta = 1$ with $K t (1 - 1/n^2)/\lambda^2$: they agree within
-$10^{-14}$. `test_the_step_quadrature_against_the_closed_form` compares the nodes
-with the closed form of the integral, for steps that cross the threshold of
-$n$ = 1.30–1.40: the nodes are never high; they are low by less than
-$2\times10^{-7}$ for $\gamma_0 \le 10$ and by up to $6.8\times10^{-4}$ for
-$\gamma_0$ of a few hundred, which makes $c_0 + c_2/n^2$ high by up to
-$7.2\times10^{-4}$.
+$10^{-14}$. `test_the_light_of_a_step_is_the_integral_along_it` compares the
+formula with an adaptive quadrature up to $\gamma = 10^8$: they agree within
+$10^{-12}$.
 
 The radiating part is cut at the threshold of one index: the reference index by
 default and, in the spectral routes, the largest index of the medium. At a
@@ -123,8 +131,11 @@ $$
 with $b = 0.4$, $a = 0.25$, $u_0 = 0.0055$, $D = 1$ decade (the object
 {py:data}`~lighthit.g4_source.STEP_SPREAD`). The factor $g$ is an empirical
 fit, made so that the light of default Geant4 steps, spread in this
-way, is close to the light of Geant4 steps limited to a fraction of a
-millimetre. It runs from 0.4 for $u < u_0$ to 0.65 for $u > 10\,u_0$. A
+way, is close to the light of Geant4 steps limited to 0.02 mm. One command,
+`scripts/msc_step_spread.py`, simulates the electrons, fits $g$ in bins of $u$ and
+compares: for showers of 1 and 10 GeV the angular shape of the light differs from
+that of the short steps by 2.4 and 2.0 % when the light goes about the chords and
+by 0.9 and 0.7 % with this spread. The factor runs from 0.4 for $u < u_0$ to 0.65 for $u > 10\,u_0$. A
 straight step ($s = t$) has $\kappa = \infty$. For example a step with
 $s/t = 0.9$ has $1 - r' = 0.065$ and $\kappa = 15.4$, and one with
 $s/t = 0.999$ has $\kappa = 2500$

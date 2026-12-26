@@ -132,18 +132,57 @@ The formula takes the cap flat, the acceptance at the central ray and the
 attenuation as $e^{-\mu_t r} g$. All three need $\rho$ small.
 `scripts/direct_ring_near_field.py` compares one sharp step with the exact
 first entry into the glass, ray by ray over the sphere, for OMs scanned across
-the band in synthetic water with the acceptance $(1 + c)^2/4$:
+the band in synthetic water with the acceptance $(1 + c)^2/4$. The table gives
+the worst of three orientations of the OM; L1 is the difference OM by OM,
+weighted with the charge:
 
-| $r$ | summed charge, OM facing the step | summed charge, OM sideways | OM by OM (charge-weighted L1) |
-|---:|---:|---:|---:|
-| 2 m | −0.05 % | −0.63 % | 2.4 % |
-| 5 m | −0.01 % | −0.10 % | 0.8 % |
-| 10 m | −0.002 % | −0.03 % | 0.3 % |
-| 20 m | +0.0005 % | −0.005 % | 0.07 % |
-| 50 m | +0.002 % | +0.001 % | 0.07 % |
+| $r/R$ | $r$ | ring: summed charge | ring: L1 | rays: L1 |
+|---:|---:|---:|---:|---:|
+| 1.01 | 0.218 m | −42 % | 42 % | 0.003 % |
+| 1.5 | 0.324 m | −33 % | 36 % | 0.012 % |
+| 2 | 0.43 m | −15 % | 18 % | 0.002 % |
+| 5 | 1.08 m | −2.2 % | 5.2 % | 0.002 % |
+| 10 | 2.16 m | −0.56 % | 2.4 % | 0.002 % |
+| 20 | 4.3 m | −0.15 % | 1.2 % | 0.002 % |
+| 30 | 6.5 m | −0.07 % | 0.78 % | 0.001 % |
+| 100 | 21.6 m | −0.008 % | 0.17 % | 0.001 % |
 
-An emission point inside the sphere ($r \le 1.0001\,R$) gives that OM no
-direct light (`test_a_point_inside_a_sphere_gives_that_om_no_light`).
+## Close to an OM
+
+Close to the sphere the rays of one cone enter it at very different angles, and
+some pass beside it. Pairs with $r < 30\,R$, or 6.5 m, are therefore taken ray
+by ray ({py:mod}`lighthit._near_ring_numba`, `RingConfig.near_radii`). From an
+emission point at the distance $r$ the ray at the angle $\gamma$ to the
+direction of the centre enters the glass after the path
+
+$$
+\ell(\gamma) = r\cos\gamma - \sqrt{R^2 - r^2\sin^2\gamma},
+\qquad r\sin\gamma \le R .
+$$
+
+A cone of angle $\theta$ about the step, seen at the angle $\alpha$ from the
+centre of the OM, meets the sphere on the arc $|\varphi| < \varphi_{max}$ with
+
+$$
+\cos\gamma = \cos\alpha\cos\theta + \sin\alpha\sin\theta\cos\varphi,
+\qquad
+\cos\varphi_{max} = \frac{\sqrt{1 - R^2/r^2} - \cos\alpha\cos\theta}{\sin\alpha\sin\theta} .
+$$
+
+The light of the cone on the OM is the integral over this arc of
+$a(\hat s)\,e^{-\mu_t \ell}$, with the acceptance $a$ taken for the direction
+$\hat s$ of the ray itself. The square root of the entry path makes the ends of
+the arc steep, so the nodes are placed as for the wavelength above. The rays
+agree with the exact first entry within 0.013 % from the surface of the sphere
+on. An emission point inside the sphere ($r \le R$) gives that OM no direct
+light (`test_a_point_inside_a_sphere_gives_that_om_no_light`).
+
+```{figure} ../figures/direct_ring/04-near-field.png
+:width: 80%
+
+The charge of the ring over that of the rays, summed over 80 OMs across the cone
+at each distance.
+```
 
 ## Arrival time
 
@@ -155,7 +194,7 @@ it. This requires uniform time bins no narrower than $R\, n_{g,\max}/c$;
 {py:func}`~lighthit.direct_ring.require_ring` refuses any other binning
 (`test_bins_narrower_than_the_entry_time_are_refused`).
 
-```{figure} ../figures/direct_ring/04-arrival-times.png
+```{figure} ../figures/direct_ring/05-arrival-times.png
 :width: 70%
 
 The light of one step at an OM 10 m away in bins of 1 ns: the centre-plane
@@ -193,7 +232,7 @@ Two cases are computed differently ({py:class}`~lighthit.direct_ring.RingConfig`
   $\beta\, n_{\min} \le 1$, radiates in part of the spectrum only and is
   integrated wavelength by wavelength.
 
-```{figure} ../figures/direct_ring/08-charge-against-angle.png
+```{figure} ../figures/direct_ring/09-charge-against-angle.png
 :width: 80%
 
 Charge of one step at OMs across its cone, sharp and with three spreads. The
@@ -229,7 +268,7 @@ bounds are summed per OM, and the largest of these sums is reported in
 `chunks` = 16 fixed parts summed in order, so the result does not depend on the
 number of threads.
 
-```{figure} ../figures/direct_ring/11-cluster-charge.png
+```{figure} ../figures/direct_ring/12-cluster-charge.png
 :width: 85%
 
 Direct light of a Geant4 electron of 10 GeV at the 288 OMs of a cluster of
@@ -252,7 +291,7 @@ therefore replaced by one ({py:mod}`lighthit.ring_cells`, `RingConfig.cells`).
 
 The cells are cubes in direction of side $0.7\,\sigma$, intervals of
 $0.35\,\sigma$ in the cone angle, cubes in space that look no wider than
-$0.7\,\sigma$ from the nearest OM and are at most 0.25 m, and intervals of 1 ns.
+$0.7\,\sigma$ from the surface of the nearest OM and are at most 0.25 m, and intervals of 1 ns.
 With the weights $w_i = c_{0,i}$ and $W = \sum w_i$ the step that shines for a
 cell has
 

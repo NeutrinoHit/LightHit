@@ -174,7 +174,7 @@ The tables and the preview are described in ``docs/muon-preview.md`` and
 import math
 
 import numpy as np
-from numba import njit
+from .._jit import njit
 
 from .._receiver_first_lookup import atlas_cell
 from .._receiver_acceptance_moments import second_moment, third_moment

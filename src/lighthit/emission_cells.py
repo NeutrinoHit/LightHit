@@ -180,7 +180,8 @@ class EmissionCells:
         The routes use the cells only when they have at most
         ``1/min_reduction`` as many elements as there are steps; 2, so the
         cells are used where they at least halve the work
-        (docs/direct-ring.md, "Emission cells").
+        (docs/direct-ring.md, "Emission cells"). Measured with 1, 4 and no
+        cells in docs/shower-route.md, "What the settings are worth".
     """
     levels: tuple = DEFAULT_LEVELS
     min_fraction: float = 1e-5

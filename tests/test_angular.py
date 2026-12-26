@@ -114,10 +114,17 @@ def test_minimal_solution_solves_the_characteristic_equation():
     np.testing.assert_allclose(eta, -np.log(np.abs(rho)))
 
 
-def test_two_forms_of_the_m_zero_coupling_agree_to_round_off():
-    from lighthit.angular import coupling_coefficients, legendre_coupling
-    np.testing.assert_allclose(legendre_coupling(300), coupling_coefficients(300, 0),
-                               rtol=4e-16, atol=0)
+def test_the_coupling_of_m_zero_is_the_bonnet_recurrence():
+    """a_l = l / sqrt(4 l^2 - 1), and mu p_l = a_{l+1} p_{l+1} + a_l p_{l-1} for the orthonormal p_l."""
+    from lighthit.angular import coupling_coefficients
+    ell = np.arange(1, 301)
+    a = coupling_coefficients(300, 0)
+    assert a[0] == 0
+    np.testing.assert_allclose(a[1:], ell / np.sqrt(4 * ell * ell - 1), rtol=4e-16, atol=0)
+    mu = np.linspace(-0.99, 0.99, 7)
+    p = np.stack([np.sqrt(l + 0.5) * np.polynomial.legendre.Legendre.basis(l)(mu) for l in range(12)])
+    for l in range(1, 11):
+        np.testing.assert_allclose(mu * p[l], a[l + 1] * p[l + 1] + a[l] * p[l - 1], atol=1e-13)
 
 
 def test_scattering_truncated_at_zero_degree_is_isotropic_scattering():

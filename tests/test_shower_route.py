@@ -303,7 +303,7 @@ def test_fused_prompt_bands_keep_direct_light_and_stay_close(kernel4):
     np.testing.assert_array_equal(fused.charge_orders_pe[:, 0], plain.charge_orders_pe[:, 0])
     q1, f1 = plain.charge_orders_pe[:, 1], fused.charge_orders_pe[:, 1]
     assert np.abs(f1.sum() - q1.sum()) <= 0.05 * q1.sum()
-    assert fused.metadata["order1_fused_bands"]["pixel_face"] == 64
+    assert fused.metadata["order1_fused_bands"]["pixel_face"] == lh.PromptConfig().fused_pixel_face
     assert plain.metadata["order1_fused_bands"] is None
 
 
@@ -467,8 +467,11 @@ def test_selection_adds_delayed_and_other_charge_to_the_criterion():
     base = _candidates(used, late_charge=np.zeros(3), extra=np.zeros(3), **kwargs)
     late = _candidates(used, late_charge=np.array([0.0, 0.6, 0.0]), extra=np.array([0.0, 0.0, 0.6]),
                        **kwargs)
+    negative = _candidates(used, late_charge=np.array([0.0, -0.6, 0.0]), extra=np.zeros(3), **kwargs)
     assert not base.any()
     assert np.array_equal(late, [False, True, True])
+    # the delayed charge counts by its modulus: a negative one does not hide an OM
+    assert np.array_equal(negative, [False, True, False])
 
 
 def test_cherenkov_weight_equals_c0_plus_c2_over_n_squared():

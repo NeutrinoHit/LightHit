@@ -117,7 +117,7 @@ from scipy.interpolate import CubicSpline
 from .directional import UNIT_TOLERANCE, flight_phase, reference_amplitude
 
 try:
-    from numba import njit, prange
+    from ._jit import njit, prange
 except ImportError as exc:  # pragma: no cover - exercised only without numba
     raise ImportError("_directional_numba requires the optional 'accelerate' extra") from exc
 
@@ -412,11 +412,8 @@ def recurrence_tables(degree: int, max_m: int) -> RecurrenceTables:
     return RecurrenceTables(recurrence_a, recurrence_b)
 
 
-# Hot loop: called once per direction. In a Numba loop over 20000 directions
-# at L = 32, M = 4 it takes 3.7 ms with the tables of recurrence_tables and
-# 6.0 ms with the coefficients computed on the way; the outputs are equal to
-# the bit (on a loaded 14-core Mac, 2026-12-12; the loop was timed by hand, no
-# script in ``scripts/`` reproduces it).
+# Hot loop: called once per direction. The tables of recurrence_tables save the
+# square root and the division of every coefficient; the outputs are equal to the bit.
 @njit(cache=True, nogil=True, inline="always")
 def real_harmonics_kept_into(x: float, y: float, z: float, degree: int, max_m: int,
                              out: np.ndarray, recurrence_a: np.ndarray | None = None,

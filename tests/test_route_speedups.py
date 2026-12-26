@@ -52,14 +52,16 @@ def test_muon_route_settings_and_missing_fold():
     assert (config.first_source, config.first_axial_m, config.first_axial_family_GeV) == ("axial", 100.0, 1.0)
     assert config.first_halo_GeV == 1.0
     assert config.primary_cone_line
-    assert config.first_prompt.fine_parent_pixel_face == 16
-    assert 64 % config.first_prompt.fine_parent_pixel_face == 0      # fused muon pencils
+    # the parents tile the pixels of both units
+    assert config.first_prompt.fused_pixel_face % config.first_prompt.fine_parent_pixel_face == 0
+    assert config.first_prompt.pixel_face % config.first_prompt.fine_parent_pixel_face == 0
     missing = secondary_fold(object(), None, {})
     assert (missing.bundle, missing.fold, missing.reason) == (None, None, "no prepared band fold")
 
 
 def test_shower_route_order1_settings():
+    from lighthit.prompt import ROUTE_PENCILS
     from lighthit.shower import ShowerConfig
     prompt = ShowerConfig().prompt
-    assert prompt.fine_covariance_tolerance == 1e-3
+    assert {name: getattr(prompt, name) for name in ROUTE_PENCILS} == dict(ROUTE_PENCILS)
     assert prompt.fused_pixel_face % prompt.fine_parent_pixel_face == 0

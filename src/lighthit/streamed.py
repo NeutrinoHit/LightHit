@@ -109,8 +109,9 @@ families, and the muon route partitions them with its family table
 (:func:`particle_ancestry`, roots from the particle table) as it partitions
 steps.
 
-The soft-family cut ``soft_family_GeV = 0.1`` is a provisional choice: the
-accuracy and cost as a function of the cut have not been measured (open).
+The soft-family cut ``soft_family_GeV = 0.1`` is measured on
+the cells of muons of 300 GeV and 1 TeV: 0.03 and 0.3 GeV change a charge by at most
+1.6e-4 and a time bin by 8.1e-4 of the Poisson error.
 See docs/streamed-showers.md for the sink layout and clock.
 
 Muon cells outside the sink. :func:`muon_cells` builds the same elements from
@@ -144,9 +145,9 @@ __all__ = ["StreamPlan", "StreamedShower", "StreamedMuon", "stream_elements", "s
 #: Family of the soft electromagnetic daughters of a muon (lighthit-g4 ``SOFT_FAMILY``).
 SOFT_FAMILY = 1 << 62
 
-#: Total energy cut in GeV for the soft electromagnetic halo. A provisional
-#: choice: its effect on the accuracy and on the cell count has not been
-#: measured (see ``docs/streamed-showers.md``).
+#: Total energy cut in GeV for the soft electromagnetic halo. 0.03 and 0.3
+#: move the bins of muons of 300 GeV and 1 TeV by at most 8.1e-4 of their
+#: Poisson error (``docs/streamed-showers.md``).
 DEFAULT_SOFT_FAMILY_GEV = 0.1
 
 #: PDG Monte Carlo numbers of the electron (positron: minus) and the photon;
@@ -527,6 +528,9 @@ def _sink_arrays(tables, clock, frame, *, ring, cells, components, reference_pha
                               ``narrow_cap_*``; the digits 0, 2, 6 only label the
                               three rules in the C++ sink)
     band_sigma                angular width of the chord band (rad)
+    near_radii                distance in sphere radii below which a pair is taken ray by ray
+    near_x, near_w            nodes and weights over the arc of a cone (near pairs)
+    near_polar_*              nodes and weights over the polar angle (near pairs)
     frame_*                   the cell frame: centre (m), axis, u, v (orthonormal)
     delay_origin              delay origin of the cell frame (ns)
     cell_size                 axial (m), transverse (m), angle (rad), inverse beta
@@ -562,6 +566,9 @@ def _sink_arrays(tables, clock, frame, *, ring, cells, components, reference_pha
         spread_base=float(STEP_SPREAD.base), spread_slope=float(STEP_SPREAD.slope),
         spread_onset=float(STEP_SPREAD.onset), spread_decades=float(STEP_SPREAD.decades),
         band_sigma=numerics.band_sigma_rad,
+        near_radii=numerics.near_radii,
+        near_x=contiguous(numerics.near_nodes), near_w=contiguous(numerics.near_weights),
+        near_polar_x=contiguous(numerics.near_polar_nodes), near_polar_w=contiguous(numerics.near_polar_weights),
         spread_x=contiguous(numerics.spread_nodes), spread_w=contiguous(numerics.spread_weights),
         cap0_x=contiguous(numerics.wide_cap_nodes), cap0_w=contiguous(numerics.wide_cap_weights),
         cap2_x=contiguous(numerics.mid_cap_nodes), cap2_w=contiguous(numerics.mid_cap_weights),

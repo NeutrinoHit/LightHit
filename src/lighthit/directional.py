@@ -140,7 +140,8 @@ The table is then read by
    smooth function its error falls as :math:`h^4`, :math:`h = \Delta\ln r`
    (``tests/test_directional.py``); with 2 or 3 radii it is the line or the
    parabola through them. The routes' table has
-   :math:`h = \ln(100)/219 = 0.021`; its interpolation error is not measured.
+   :math:`h = \ln(100)/219 = 0.021`; halfway between its radii it is within
+    1.1e-5 up to 100 m (``python scripts/directional_convergence.py``).
    In ``notebooks/directional_tables.ipynb`` (:math:`L_s = 16`) halving
    :math:`h` from 0.13 to 0.064 divides the error by 33, not 16: the channels
    of high :math:`\ell` oscillate in :math:`r` and are not yet in the
@@ -252,8 +253,8 @@ BESSEL_BOUND_BYTES_PER_VALUE = 16
 #: normalised is refused.
 UNIT_TOLERANCE = 1e-9
 
-#: Defaults of :func:`acceptance_bandwidth`. They are conventions, chosen with
-#: the acceptance of the OMs in use, a polynomial of degree 3:
+#: Defaults of :func:`acceptance_bandwidth`, for the acceptance of the OMs in
+#: use, a polynomial of degree 3:
 #:
 #: * ``BANDWIDTH_PROBE_DEGREE = 64``: the highest degree probed, about twenty
 #:   times the degree of that acceptance; a coefficient that is still above the
@@ -1251,9 +1252,8 @@ class DirectionalCache:
         error of the not-a-knot cubic spline of a smooth function falls as
         :math:`h^4`, :math:`h = \Delta\ln r`, and a cubic in :math:`\ln r`
         is reproduced exactly (``tests/test_directional.py``); with 2 or 3
-        radii the spline is the line or the parabola through them. The error
-        at the routes' grid is not measured (module docstring, step 6). There
-        is no extrapolation.
+        radii the spline is the line or the parabola through them. There is no
+        extrapolation.
 
         Example
         -------

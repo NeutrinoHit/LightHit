@@ -2,9 +2,9 @@ r"""Order 1 of small sources: the segment and the grouped algorithm against the 
 
 Why
 ---
-``PromptConfig.element_method="auto"`` takes the segment algorithm up to
-256 elements and the grouped one above. This script measures which of the
-two gives the order 1 of small Geant4 sources right: electrons of 10, 30,
+Light elements take the grouped algorithm, a straight track the segment
+one (:class:`lighthit.prompt.PromptConfig`). This script measures how right
+the two give the order 1 of small Geant4 sources: electrons of 10, 30,
 100, 300 MeV and 1 GeV (tens to about a thousand steps) from lighthit-g4,
 started 10 m beside the centre of the first cluster along the direction of
 ``scripts/prompt_screen.py``, on the Baikal-GVD kernel with the glass
@@ -22,7 +22,7 @@ Method
    :class:`lighthit.prompt.PromptConfig`, no screen) and ``"grouped"`` with
    the order-1 settings of the shower route
    (``lighthit.shower.api.ShowerConfig().prompt``, no screen) and with
-   :data:`FINER_PENCILS`, through
+   :data:`COARSE_PENCILS`, through
    step 5 of :func:`lighthit.prompt.transport_prompt`
    (:func:`lighthit.prompt_units.order1_of_cone`). The time is that of one
    call after a call on the 10 MeV electron has compiled the kernels.
@@ -97,63 +97,65 @@ first version of the reference (first panels in :math:`\varphi` from
 :math:`\Delta_0/(\sin\theta_c\sin\theta_{OM})`, no count of unconverged
 intervals); on the 10 MeV electron both versions give 8.1357e-04 pe, the
 precision the first one printed, and section 0 shows the panels change the
-sum by less than 1e-8::
+sum by less than 1e-8. "Coarse" are :data:`COARSE_PENCILS`, "shower route"
+the pencils of the route at that date, coarser than its present ones;
+the last line of a source compares the coarse pencils with the segment algorithm::
 
     1. Algorithms
     10 MeV, frozen cone: 15 steps, 20 OMs at 10.0-58.7 m, reference 8.1357e-04 pe in 48.1 s
       segment                bias +1.29e-03  L1 1.29e-03  max OM 7.90e-03 at 58.7 m      7.81 s
-      grouped                bias -7.29e-03  L1 1.81e-02  max OM 3.08e-01 at 47.7 m      0.04 s
+      grouped, coarse        bias -7.29e-03  L1 1.81e-02  max OM 3.08e-01 at 47.7 m      0.04 s
       grouped, shower route  bias +2.57e-03  L1 1.18e-02  max OM 3.11e-01 at 47.7 m      0.01 s
-      grouped, finer pencils bias +2.86e-03  L1 2.98e-03  max OM 1.01e-01 at 51.9 m      0.01 s
-      grouped/segment - 1: sum -8.57e-03, L1 1.93e-02, max OM 3.07e-01
+      grouped                bias +2.86e-03  L1 2.98e-03  max OM 1.01e-01 at 51.9 m      0.01 s
+      coarse/segment - 1:  sum -8.57e-03, L1 1.93e-02, max OM 3.07e-01
     30 MeV, frozen cone: 41 steps, 20 OMs at 10.0-58.7 m, reference 3.0104e-03 pe in 53.9 s
       segment                bias +1.57e-03  L1 1.57e-03  max OM 1.02e-02 at 58.7 m     17.40 s
-      grouped                bias -2.13e-02  L1 2.13e-02  max OM 1.38e-01 at 47.4 m      0.03 s
+      grouped, coarse        bias -2.13e-02  L1 2.13e-02  max OM 1.38e-01 at 47.4 m      0.03 s
       grouped, shower route  bias -1.59e-02  L1 1.77e-02  max OM 1.36e-01 at 47.4 m      0.01 s
-      grouped, finer pencils bias -1.79e-03  L1 1.95e-03  max OM 1.61e-02 at 34.9 m      0.03 s
-      grouped/segment - 1: sum -2.28e-02, L1 2.28e-02, max OM 1.40e-01
+      grouped                bias -1.79e-03  L1 1.95e-03  max OM 1.61e-02 at 34.9 m      0.03 s
+      coarse/segment - 1:  sum -2.28e-02, L1 2.28e-02, max OM 1.40e-01
     100 MeV, frozen cone: 105 steps, 20 OMs at 10.0-58.6 m, reference 1.8477e-02 pe in 70.5 s
       segment                bias +1.53e-03  L1 1.53e-03  max OM 9.52e-03 at 55.1 m     39.63 s
-      grouped                bias -1.26e-02  L1 1.76e-02  max OM 8.28e-02 at 27.6 m      0.06 s
+      grouped, coarse        bias -1.26e-02  L1 1.76e-02  max OM 8.28e-02 at 27.6 m      0.06 s
       grouped, shower route  bias -7.63e-03  L1 2.06e-02  max OM 7.84e-02 at 27.6 m      0.01 s
-      grouped, finer pencils bias +8.06e-04  L1 8.39e-04  max OM 9.02e-03 at 52.7 m      0.02 s
-      grouped/segment - 1: sum -1.41e-02, L1 1.68e-02, max OM 8.43e-02
+      grouped                bias +8.06e-04  L1 8.39e-04  max OM 9.02e-03 at 52.7 m      0.02 s
+      coarse/segment - 1:  sum -1.41e-02, L1 1.68e-02, max OM 8.43e-02
     300 MeV, frozen cone: 284 steps, 20 OMs at 9.9-58.2 m, reference 1.0550e-01 pe in 200.1 s
       segment                bias +2.09e-03  L1 2.09e-03  max OM 6.90e-03 at 52.4 m    110.69 s
-      grouped                bias -5.91e-03  L1 5.91e-03  max OM 2.33e-01 at 57.3 m      0.08 s
+      grouped, coarse        bias -5.91e-03  L1 5.91e-03  max OM 2.33e-01 at 57.3 m      0.08 s
       grouped, shower route  bias -7.64e-04  L1 2.97e-03  max OM 2.32e-01 at 57.3 m      0.02 s
-      grouped, finer pencils bias -2.13e-03  L1 2.50e-03  max OM 1.11e-02 at 58.2 m      0.06 s
-      grouped/segment - 1: sum -7.98e-03, L1 7.98e-03, max OM 2.36e-01
+      grouped                bias -2.13e-03  L1 2.50e-03  max OM 1.11e-02 at 58.2 m      0.06 s
+      coarse/segment - 1:  sum -7.98e-03, L1 7.98e-03, max OM 2.36e-01
     1000 MeV, frozen cone: 1031 steps, 20 OMs at 10.0-57.7 m, reference 1.6918e-01 pe in 620.4 s
       segment                bias +1.77e-03  L1 1.77e-03  max OM 3.88e-03 at 10.0 m    390.66 s
-      grouped                bias +4.36e-03  L1 7.46e-03  max OM 1.90e-01 at 34.9 m      0.05 s
+      grouped, coarse        bias +4.36e-03  L1 7.46e-03  max OM 1.90e-01 at 34.9 m      0.05 s
       grouped, shower route  bias +1.56e-02  L1 1.57e-02  max OM 1.87e-01 at 34.9 m      0.03 s
-      grouped, finer pencils bias -1.85e-03  L1 1.93e-03  max OM 2.49e-02 at 57.3 m      0.14 s
-      grouped/segment - 1: sum +2.58e-03, L1 8.43e-03, max OM 1.92e-01
+      grouped                bias -1.85e-03  L1 1.93e-03  max OM 2.49e-02 at 57.3 m      0.14 s
+      coarse/segment - 1:  sum +2.58e-03, L1 8.43e-03, max OM 1.92e-01
     10 MeV, spectral cone: 15 steps, 20 OMs at 10.0-58.7 m, reference 7.2195e-04 pe in 236.9 s
       segment                bias +1.31e-03  L1 1.31e-03  max OM 8.45e-03 at 58.6 m      6.17 s
-      grouped                bias -2.52e-03  L1 1.12e-02  max OM 3.44e-01 at 52.4 m      0.21 s
+      grouped, coarse        bias -2.52e-03  L1 1.12e-02  max OM 3.44e-01 at 52.4 m      0.21 s
       grouped, shower route  bias +1.90e-03  L1 7.26e-03  max OM 1.31e-01 at 52.4 m      0.03 s
-      grouped, finer pencils bias -3.17e-04  L1 4.50e-04  max OM 2.50e-02 at 52.4 m      0.23 s
-      grouped/segment - 1: sum -3.82e-03, L1 1.23e-02, max OM 3.41e-01
+      grouped                bias -3.17e-04  L1 4.50e-04  max OM 2.50e-02 at 52.4 m      0.23 s
+      coarse/segment - 1:  sum -3.82e-03, L1 1.23e-02, max OM 3.41e-01
     30 MeV, spectral cone: 41 steps, 20 OMs at 10.0-58.7 m, reference 3.3151e-03 pe in 599.5 s
       segment                bias +1.68e-03  L1 1.68e-03  max OM 1.01e-02 at 58.7 m     18.12 s
-      grouped                bias -2.23e-02  L1 2.73e-02  max OM 4.82e-02 at 47.4 m      0.31 s
+      grouped, coarse        bias -2.23e-02  L1 2.73e-02  max OM 4.82e-02 at 47.4 m      0.31 s
       grouped, shower route  bias -2.21e-02  L1 2.40e-02  max OM 1.09e-01 at 47.4 m      0.03 s
-      grouped, finer pencils bias -1.62e-03  L1 1.81e-03  max OM 1.64e-02 at 34.9 m      0.39 s
-      grouped/segment - 1: sum -2.39e-02, L1 2.78e-02, max OM 4.99e-02
+      grouped                bias -1.62e-03  L1 1.81e-03  max OM 1.64e-02 at 34.9 m      0.39 s
+      coarse/segment - 1:  sum -2.39e-02, L1 2.78e-02, max OM 4.99e-02
     100 MeV, spectral cone: 105 steps, 20 OMs at 9.9-58.6 m, reference 1.6992e-02 pe in 670.2 s
       segment                bias +1.50e-03  L1 1.50e-03  max OM 9.50e-03 at 55.1 m     40.14 s
-      grouped                bias -9.60e-03  L1 1.09e-02  max OM 2.77e-01 at 52.7 m      0.56 s
+      grouped, coarse        bias -9.60e-03  L1 1.09e-02  max OM 2.77e-01 at 52.7 m      0.56 s
       grouped, shower route  bias -1.45e-03  L1 4.14e-03  max OM 7.56e-02 at 52.4 m      0.06 s
-      grouped, finer pencils bias -4.87e-04  L1 5.25e-04  max OM 7.00e-03 at 55.1 m      0.83 s
-      grouped/segment - 1: sum -1.11e-02, L1 1.23e-02, max OM 2.74e-01
+      grouped                bias -4.87e-04  L1 5.25e-04  max OM 7.00e-03 at 55.1 m      0.83 s
+      coarse/segment - 1:  sum -1.11e-02, L1 1.23e-02, max OM 2.74e-01
     300 MeV, spectral cone: 284 steps, 20 OMs at 9.9-58.2 m, reference 1.1025e-01 pe in 1931.1 s
       segment                bias +1.66e-03  L1 1.66e-03  max OM 6.92e-03 at 52.4 m    118.69 s
-      grouped                bias +1.57e-02  L1 1.61e-02  max OM 1.33e-01 at 46.7 m      1.25 s
+      grouped, coarse        bias +1.57e-02  L1 1.61e-02  max OM 1.33e-01 at 46.7 m      1.25 s
       grouped, shower route  bias -1.64e-03  L1 1.73e-03  max OM 4.31e-02 at 57.3 m      0.12 s
-      grouped, finer pencils bias -3.20e-03  L1 3.25e-03  max OM 7.56e-03 at 52.4 m      2.34 s
-      grouped/segment - 1: sum +1.40e-02, L1 1.47e-02, max OM 1.30e-01
+      grouped                bias -3.20e-03  L1 3.25e-03  max OM 7.56e-03 at 52.4 m      2.34 s
+      coarse/segment - 1:  sum +1.40e-02, L1 1.47e-02, max OM 1.30e-01
 """
 from __future__ import annotations
 
@@ -184,9 +186,9 @@ ELECTRONS = ((0.01, 11), (0.03, 12), (0.1, 13), (0.3, 14), (1.0, 15))
 #: the 300 MeV electron (284 steps) took 1931 s; the 1 GeV electron has
 #: 1031 steps, 3.6 times as many, and would take about 2 h.
 SPECTRAL_MAX_GEV = 0.3
-#: Pencils of the grouped algorithm four times finer in cell, pixel and
+#: Pencils of the grouped algorithm four times coarser in cell, pixel and
 #: ring than the defaults of :class:`lighthit.prompt.PromptConfig` (step 2).
-FINER_PENCILS = dict(cell_m=0.125, pixel_face=128, ring_nodes=384)
+COARSE_PENCILS = dict(cell_m=0.5, pixel_face=32, ring_nodes=96)
 #: OMs nearest to the source that are computed (step 1).
 NEAREST_OMS = 20
 #: Gauss-Legendre nodes along a step in the reference (step 3); section 0
@@ -754,8 +756,8 @@ def compare(kernel: lh.TransportKernel, steps: lh.SpectralLightElements, label: 
                          ("grouped", PromptConfig(element_method="grouped", screen=False)),
                          ("grouped, shower route", replace(ShowerConfig().prompt, element_method="grouped",
                                                            screen=False)),
-                         ("grouped, finer pencils", PromptConfig(element_method="grouped", screen=False,
-                                                                 **FINER_PENCILS))):
+                         ("grouped, coarse pencils", PromptConfig(element_method="grouped", screen=False,
+                                                                 **COARSE_PENCILS))):
         q, seconds = order1_charge(kernel, steps, config, work)
         charges[name] = q
         bias = q.sum() / q_ref.sum() - 1

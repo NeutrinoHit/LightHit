@@ -103,8 +103,8 @@ SCHEMA = "lighthit/event-viewer/1"
 ORDER_SLOTS = (0, 1, 2)
 
 #: Route records the page never reads. The per-batch audit of the muon route
-#: (``metadata["batches"]``) is the bulk of the metadata of a TeV muon; its
-#: size has not been measured by a script of this repository.
+#: (``metadata["batches"]``) is the bulk of the metadata of a muon: 3.48 MB
+#: of 3.49 MB of JSON at 100 GeV (the muon of ``docs/use/05-muon.md``).
 _BULKY_DIAGNOSTICS = ("batches",)
 
 #: Value of ``metadata["automatic_track_selection"]["reason"]`` that marks the
@@ -122,11 +122,12 @@ class ViewerDisplaySettings:
     ----------
     axial_bins : int
         Number of bins :math:`b` of the light profile along a marker axis
-        (step 2c). A display resolution, chosen by hand; it is also the
-        default of :func:`source_timing`.
+        (step 2c), a definition of the picture: a bin is 2 % of the marker.
+        It is also the default of :func:`source_timing`.
     track_samples : int
-        Number of samples of the timing of a Cherenkov track. A display
-        resolution, chosen by hand.
+        Number of samples of the timing of a Cherenkov track, a definition of
+        the picture: the time is linear along the track, so two samples hold it
+        and 64 place the moving front to 1.6 % of the track.
     light_quantiles : tuple of float
         Weighted light quantiles that bound a shower spindle,
         ``(0.005, 0.995)``: the central 99 % of the light, so a few stray

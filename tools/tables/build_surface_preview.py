@@ -146,12 +146,14 @@ from lighthit.receiver_first_spectral import SpectralFirstEntry
 ACCEPTANCE_DEGREE = 3
 
 #: Gauss-Legendre nodes per azimuthal panel of ``cone_first_moments``.
-#: Origin open (README, "Open numerical choices").
+#: Like the settings below it acts on the selection of OMs only
+#: (README, "Accuracy of the finished tables").
 AZIMUTH_GAUSS_ORDER = 4
 
 #: Defaults of the command line: largest transformed azimuthal panel,
 #: Gauss-Legendre order of the cell average, samples and seed of the
-#: positive reference. Origins open (README, "Open numerical choices").
+#: positive reference. The sampling spread is stored with every cell and
+#: enters the certificate, so fewer samples certify fewer cells.
 DEFAULT_PHI_PANEL = .5
 DEFAULT_SPATIAL_ORDER = 4
 DEFAULT_REFERENCE_SAMPLES = 32768
@@ -159,7 +161,8 @@ DEFAULT_REFERENCE_SEED = 41
 
 #: Lowest continuation probability of the proposal of the positive
 #: reference, the default ``proposal`` of ``positive_multiple_cell``. The
-#: proposal is raised to the largest albedo when that is larger. Open.
+#: proposal is raised to the largest albedo when that is larger; any
+#: value gives the same mean and changes the sampling spread only.
 MIN_REFERENCE_PROPOSAL = .5
 
 #: Radii at which the compiled kernels are called once before the worker

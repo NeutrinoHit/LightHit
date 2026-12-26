@@ -158,7 +158,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 import numpy as np
-from numba import njit, prange
+from .._jit import njit, prange
 from numpy.typing import ArrayLike
 
 from .._directional_numba import (axis_in_pair_frame, pair_geometry, radial_interval,

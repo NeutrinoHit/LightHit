@@ -19,7 +19,8 @@ radius (`receiver_contract`), otherwise the kernel raises.
 | `scattering_degree` | 96 | truncation L of the phase function; see [Phase functions](phase-functions.md) |
 | `source_degree` | 32 | source/output multipole degree (`SolverSettings.spatial_degree`) |
 | `azimuthal_degree` | 4 | largest \|m\| kept when compiling an axial source |
-| `cell_m` | 0.12 | axial compile cell; tracks are split at `max(cell_m, 0.25)` |
+| `cell_m` | 0.12 | axial cell, m, of the lattice of the steps that the axial basis does not hold |
+| `track_step_m` | 0.25 | longest element of a track, m |
 | `k_max_per_m`, `k_panel_per_m`, `k_order` | 8.0, None, 10 | k quadrature: panels of width `k_panel` with `k_order` Gauss nodes up to `k_max`; None: `min(0.04, 2 pi / r_max)` of `radial_range_m` (`green.panel_width_per_m`) |
 | `radial_range_m` | (3, 300) | radial range of the tables; no extrapolation outside |
 | `radial_nodes` | 220 | geometric radial grid |

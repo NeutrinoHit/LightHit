@@ -116,17 +116,20 @@ EIGEN_RESIDUAL_TOLERANCE = 1e-10
 #: must integrate the finite HG phase to unity. Measured roundoff is below 1e-14.
 PHASE_NORMALIZATION_TOLERANCE = 2e-12
 #: Most negative accepted value of the finite HG series; truncation of a
-#: forward-peaked phase can dip below zero by more than roundoff. Set by
-#: hand; no measurement is attached to this value.
+#: forward-peaked phase can dip below zero by more than roundoff. The
+#: roundoff of the series is at most :math:`\epsilon \sum_l (2l+1) g^l/4\pi =
+#: \epsilon (1+g)/(4\pi(1-g)^2)`: 3.4e-15 at :math:`g = 0.9` and 1.4e-14 at 0.95.
 PHASE_MINIMUM_TOLERANCE = -1e-13
 #: A root of dp/dx counts as real if its imaginary part is below this
-#: (set by hand; no measurement is attached).
+#: The companion matrix is real, so a simple real root comes out exactly real;
+#: only a double root splits, by :math:`\sqrt\epsilon = 1.5\cdot10^{-8}`, and a
+#: double root of dp/dx is an inflection of p and no minimum.
 PHASE_ROOT_IMAGINARY_TOLERANCE = 1e-10
 #: Unit-norm and direction-match tolerance of ports and rays, set by roundoff
 #: of a sum of a few thousand ``float64`` terms.
 DIRECTION_TOLERANCE = 1e-12
-#: Equality tolerance of the flux weights of mirror ray pairs (set by hand;
-#: no measurement is attached).
+#: Equality tolerance of the flux weights of mirror ray pairs: 45
+#: roundings of a weight of order 1; a pair is computed from the same nodes.
 MIRROR_WEIGHT_TOLERANCE = 1e-14
 
 

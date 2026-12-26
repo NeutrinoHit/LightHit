@@ -131,7 +131,7 @@ from .axial_fast import harmonic_layout
 from .constants import C_VACUUM_M_PER_NS
 
 try:
-    from numba import njit, prange
+    from ._jit import njit, prange
 except ImportError as exc:  # pragma: no cover - exercised only without numba
     raise ImportError("basis_response requires the optional 'accelerate' extra") from exc
 
@@ -157,10 +157,10 @@ __all__ = ["PairGeometry", "PairSetup", "RadialWindow", "ScreenBounds", "band_sc
 #: range of the table. The range is read back as :math:`e^{\ln r}`; its
 #: round-off is the relative precision of ``float64``, about
 #: :math:`10^{-16}`, times :math:`|\ln r| \approx 6` at the largest radius
-#: (300 m), that is about :math:`2\times 10^{-13}` m. The slack is chosen
+#: (300 m), that is about :math:`2\times 10^{-13}` m. The slack is
 #: 4 orders of magnitude above that and 9 orders below a metre, so that a
 #: window written as the table's own limits is accepted and a window that is
-#: really wider is not. It is a tolerance of the comparison, not a measurement.
+#: really wider is not.
 WINDOW_SLACK_M = 1e-9
 
 

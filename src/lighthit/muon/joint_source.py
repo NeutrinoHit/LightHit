@@ -12,7 +12,7 @@ joint source sums them into sparse cells of axial position :math:`z`,
 particle cosine :math:`\mu`, residual clock :math:`\tau` and transverse
 position :math:`(x, y)`, one point per cell (in the notebook
 ``notebooks/muon_secondaries.ipynb`` the 4698 chord nodes of the largest
-shower packet, 2349 steps, become 98 cells on the grid of the route). The
+shower packet, 2349 steps, become 99 cells on the grid of the route). The
 direction of the photons is not sampled: the moments
 of the Cherenkov cone of a step at every wavelength are known in closed form,
 with the step's own velocity and threshold.
@@ -149,7 +149,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 import numpy as np
-from numba import njit, prange
+from .._jit import njit, prange
 
 from ..axial_fast import HarmonicLayout, harmonic_layout, real_harmonics_kept_into
 from ..axial_source import AxisFrame
@@ -186,10 +186,10 @@ MAX_CELL_QUOTIENT = 2.0 ** 52
 #: Bytes of a float64 or an int64, the unit of the size of the cells.
 FLOAT_BYTES = np.dtype(np.float64).itemsize
 
-#: Default ``max_payload_bytes`` of :func:`compile_joint_source`: 512 MiB. A
-#: cap on memory chosen by hand, not derived and not measured; for scale,
-#: the 98 cells of the largest shower packet of the notebook take
-#: :func:`payload_bytes` of a few hundred kB.
+#: Default ``max_payload_bytes`` of :func:`compile_joint_source`: 512 MiB, six
+#: times the largest payload of a 10 TeV muon, 87 MiB for a shower of 43,672
+#: steps (``python scripts/muon_secondaries_settings.py --payload --energy
+#: 10000``). It guards the memory and changes no result.
 MAX_PAYLOAD_BYTES = 512 * 2 ** 20
 
 

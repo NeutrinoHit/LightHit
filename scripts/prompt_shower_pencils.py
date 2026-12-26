@@ -1,13 +1,12 @@
-r"""Grouped order 1 of Geant4 showers with the default and with finer pencils against the glass reference.
+r"""Grouped order 1 of Geant4 showers with the default and with coarser pencils against the glass reference.
 
 Why
 ---
-On electrons of 10 MeV to 1 GeV the grouped algorithm with the defaults of
-:class:`lighthit.prompt.PromptConfig` misses its stated bias of 0.6 % by up
-to 2.2 %, and pencils four times finer
-(:data:`prompt_algorithms.FINER_PENCILS`) bring it within 0.32 %
-(``scripts/prompt_algorithms.py``). This script measures the same on the
-showers of the shower route: Geant4 electrons of 10 and 100 GeV.
+The grouped algorithm sums the steps into pencils, and their size sets its
+error (``scripts/prompt_algorithms.py`` for electrons of 10 MeV to 1 GeV).
+This script measures it on the showers of the shower route, Geant4 electrons
+of 10 and 100 GeV, for the defaults of :class:`lighthit.prompt.PromptConfig`
+and for pencils four times coarser (:data:`prompt_algorithms.COARSE_PENCILS`).
 
 Method
 ------
@@ -31,7 +30,7 @@ Method
    and no screen through step 5 of :func:`lighthit.prompt.transport_prompt`
    (:func:`prompt_algorithms.order1_charge`): the defaults, the order-1
    settings of the shower route (``ShowerConfig().prompt``) and the defaults
-   with :data:`prompt_algorithms.FINER_PENCILS`; ``bias`` is
+   with :data:`prompt_algorithms.COARSE_PENCILS`; ``bias`` is
    :math:`\sum_j q_j/\sum_j q_{ref,j} - 1`, ``max OM`` the largest
    :math:`|q_j/q_{ref,j} - 1|` over the OMs with :math:`q_{ref,j} \ge T`
    (the threshold of the kernel), ``L1`` the charge-weighted
@@ -39,11 +38,11 @@ Method
    second of two calls.
 4. **Route**: :class:`lighthit.shower.ShowerTransport` on the steps with the
    spectral cone, all OMs, its screen, with ``ShowerConfig().prompt`` and
-   with :data:`prompt_algorithms.FINER_PENCILS` on it: the time of the
+   with :data:`prompt_algorithms.COARSE_PENCILS` on it: the time of the
    second of two calls and its ``prompt_seconds``.
 
-5. **Refinements**: the grouped algorithm with the pencils of
-   :class:`lighthit.prompt.PromptConfig` refined by :data:`REFINEMENTS`
+5. **Refinements**: the grouped algorithm with
+   :data:`prompt_algorithms.COARSE_PENCILS` refined by :data:`REFINEMENTS`
    (all three settings by 2 and by 4, and each alone by 4) against the
    stored references of both showers and against the frozen-cone
    references of the electrons of :data:`prompt_algorithms.ELECTRONS`
@@ -66,6 +65,10 @@ Usage::
 
 Output
 ------
+The names follow the settings of the present defaults. "Shower route" and "its
+pencils" are the settings the route had then: 0.5 m, 32 pixels and 96 azimuths in
+the units of single bands, 96 pixels and 192 azimuths in the fused unit.
+
 2026-12-13, ``NUMBA_NUM_THREADS=4`` under ``nice`` on a machine shared with
 other runs. The 100 GeV reference took 7824 s for the five OMs not stored
 before (four runs); 2 of its 7 OMs came from an earlier run on every third
@@ -91,20 +94,20 @@ the references were stored per OM and print their time::
       4 OMs with q_ref >= T = 0.01 pe
       reference, fine merge, against none: sum -1.50e-01, largest OM 1.68e-01
       reference, coarse merge, against none: sum -3.51e-01, largest OM 3.98e-01
-      grouped                bias +1.62e-02  max OM 1.74e-02 at 38.9 m  L1 1.64e-02     0.06 s
-      grouped, shower route  bias +2.58e-02  max OM 2.64e-02 at 11.4 m  L1 2.60e-02     0.06 s
-      grouped, finer pencils bias -2.53e-03  max OM 2.60e-03 at 11.4 m  L1 2.56e-03     0.67 s
-      route, default pencils: 1.03 s, prompt 0.70 s, 11 OMs >= T
-      route, finer pencils: 1.46 s, prompt 1.14 s, 11 OMs >= T
+      grouped, coarse pencils bias +1.62e-02  max OM 1.74e-02 at 38.9 m  L1 1.64e-02     0.06 s
+      grouped, shower route   bias +2.58e-02  max OM 2.64e-02 at 11.4 m  L1 2.60e-02     0.06 s
+      grouped                 bias -2.53e-03  max OM 2.60e-03 at 11.4 m  L1 2.56e-03     0.67 s
+      route, its pencils: 1.03 s, prompt 0.70 s, 11 OMs >= T
+      route, default pencils: 1.46 s, prompt 1.14 s, 11 OMs >= T
     100 GeV electron, frozen cone: 7 OMs at 9.7-48.5 m, reference (none merge) 1.632626e+01 pe,
       7 OMs with q_ref >= T = 0.01 pe
       reference, fine merge, against none: sum -1.08e-01, largest OM 1.32e-01
       reference, coarse merge, against none: sum -2.41e-01, largest OM 2.51e-01
-      grouped                bias +1.03e-02  max OM 4.90e-02 at 47.9 m  L1 1.03e-02     0.20 s
-      grouped, shower route  bias +2.01e-02  max OM 5.68e-02 at 47.9 m  L1 2.01e-02     0.21 s
-      grouped, finer pencils bias -3.04e-03  max OM 3.37e-03 at 10.2 m  L1 3.05e-03     3.52 s
-      route, default pencils: 6.17 s, prompt 4.28 s, 37 OMs >= T
-      route, finer pencils: 12.06 s, prompt 10.20 s, 37 OMs >= T
+      grouped, coarse pencils bias +1.03e-02  max OM 4.90e-02 at 47.9 m  L1 1.03e-02     0.20 s
+      grouped, shower route   bias +2.01e-02  max OM 5.68e-02 at 47.9 m  L1 2.01e-02     0.21 s
+      grouped                 bias -3.04e-03  max OM 3.37e-03 at 10.2 m  L1 3.05e-03     3.52 s
+      route, its pencils: 6.17 s, prompt 4.28 s, 37 OMs >= T
+      route, default pencils: 12.06 s, prompt 10.20 s, 37 OMs >= T
 
 Section 5, 2026-12-13, ``refinements`` on 4 threads under ``nice``::
 
@@ -114,51 +117,51 @@ Section 5, 2026-12-13, ``refinements`` on 4 threads under ``nice``::
     300 MeV electron: reference 1.055044e-01 pe in 60 s, 0 unconverged intervals
     1000 MeV electron: reference 1.691809e-01 pe in 185 s, 0 unconverged intervals
     source    pencils           bias    max OM       s
-    10 GeV    defaults     +1.62e-02  1.74e-02    0.06
+    10 GeV    coarse       +1.62e-02  1.74e-02    0.06
     10 GeV    x2           -5.59e-03  6.46e-03    0.21
     10 GeV    cell x4      +5.65e-03  4.00e-02    0.14
     10 GeV    pixel x4     -2.29e-03  3.13e-03    0.20
     10 GeV    ring x4      +8.50e-03  2.46e-02    0.08
     10 GeV    x4           -2.53e-03  2.60e-03    0.67
-    100 GeV   defaults     +1.03e-02  4.90e-02    0.20
+    100 GeV   coarse       +1.03e-02  4.90e-02    0.20
     100 GeV   x2           -4.25e-03  5.88e-03    0.73
     100 GeV   cell x4      +3.17e-03  2.31e-02    0.53
     100 GeV   pixel x4     -2.79e-03  5.29e-03    0.69
     100 GeV   ring x4      +4.84e-03  3.94e-02    0.35
     100 GeV   x4           -3.04e-03  3.37e-03    3.52
-    10 MeV    defaults     -7.29e-03  3.08e-01    0.01
+    10 MeV    coarse       -7.29e-03  3.08e-01    0.01
     10 MeV    x2           -1.51e-03  8.45e-02    0.01
     10 MeV    cell x4      -7.29e-03  3.08e-01    0.00
     10 MeV    pixel x4     -1.34e-02  2.02e-01    0.01
     10 MeV    ring x4      -1.03e-02  1.22e-01    0.01
     10 MeV    x4           +2.86e-03  1.01e-01    0.01
-    30 MeV    defaults     -2.13e-02  1.38e-01    0.01
+    30 MeV    coarse       -2.13e-02  1.38e-01    0.01
     30 MeV    x2           -5.79e-03  1.30e-01    0.01
     30 MeV    cell x4      -2.13e-02  1.38e-01    0.01
     30 MeV    pixel x4     -2.05e-02  1.37e-01    0.01
     30 MeV    ring x4      +3.33e-02  5.11e-01    0.01
     30 MeV    x4           -1.79e-03  1.61e-02    0.01
-    100 MeV   defaults     -1.26e-02  3.23e-03    0.01
+    100 MeV   coarse       -1.26e-02  3.23e-03    0.01
     100 MeV   x2           -4.41e-03  2.97e-03    0.02
     100 MeV   cell x4      -1.19e-02  3.02e-03    0.01
     100 MeV   pixel x4     -8.47e-03  5.76e-03    0.01
     100 MeV   ring x4      -7.81e-03  1.88e-03    0.01
     100 MeV   x4           +8.08e-04  3.01e-04    0.03
-    300 MeV   defaults     -5.91e-03  4.05e-03    0.02
+    300 MeV   coarse       -5.91e-03  4.05e-03    0.02
     300 MeV   x2           +3.56e-05  1.85e-03    0.09
     300 MeV   cell x4      -8.67e-03  5.78e-03    0.02
     300 MeV   pixel x4     -5.42e-03  5.04e-03    0.03
     300 MeV   ring x4      -4.44e-03  9.16e-04    0.02
     300 MeV   x4           -2.13e-03  2.47e-03    0.07
-    1000 MeV  defaults     +4.36e-03  2.84e-02    0.04
+    1000 MeV  coarse       +4.36e-03  2.84e-02    0.04
     1000 MeV  x2           -5.54e-03  6.69e-03    0.08
     1000 MeV  cell x4      -1.08e-02  1.44e-02    0.06
     1000 MeV  pixel x4     +7.26e-04  1.47e-02    0.08
     1000 MeV  ring x4      -3.45e-03  3.71e-02    0.04
     1000 MeV  x4           -1.85e-03  3.45e-03    0.18
-    10 GeV route, defaults pencils: 1.09 s, prompt 0.77 s
+    10 GeV route, its pencils: 1.09 s, prompt 0.77 s
     10 GeV route, x2 pencils: 1.18 s, prompt 0.86 s
-    100 GeV route, defaults pencils: 6.15 s, prompt 4.29 s
+    100 GeV route, its pencils: 6.15 s, prompt 4.29 s
     100 GeV route, x2 pencils: 8.12 s, prompt 6.25 s
 """
 from __future__ import annotations
@@ -207,8 +210,8 @@ CHUNK_STEPS = 256
 #: 45 min with the last chunk.
 RUN_BUDGET_S = 2400.0
 #: Refinements of the pencils of section 5: name, factor and the settings
-#: refined (:func:`refinements`); "x4" is :data:`prompt_algorithms.FINER_PENCILS`.
-REFINEMENTS = (("defaults", 1, ()), ("x2", 2, ("cell_m", "pixel_face", "ring_nodes")),
+#: refined (:func:`refinements`); "x4" gives the defaults of :class:`lighthit.prompt.PromptConfig`.
+REFINEMENTS = (("coarse", 1, ()), ("x2", 2, ("cell_m", "pixel_face", "ring_nodes")),
                ("cell x4", 4, ("cell_m",)), ("pixel x4", 4, ("pixel_face",)), ("ring x4", 4, ("ring_nodes",)),
                ("x4", 4, ("cell_m", "pixel_face", "ring_nodes")))
 #: The merges of :func:`merge_steps`: none, :data:`MERGE_CELL_M` and
@@ -410,8 +413,8 @@ def part_algorithms(kernel: lh.TransportKernel, showers: dict, cache: Path) -> N
     threshold_pe = kernel.config.threshold_pe
     settings = (("grouped", PromptConfig(element_method="grouped", screen=False)),
                 ("grouped, shower route", replace(ShowerConfig().prompt, element_method="grouped", screen=False)),
-                ("grouped, finer pencils", PromptConfig(element_method="grouped", screen=False,
-                                                        **algorithms.FINER_PENCILS)))
+                ("grouped, coarse pencils", PromptConfig(element_method="grouped", screen=False,
+                                                         **algorithms.COARSE_PENCILS)))
     for energy_gev, steps in showers.items():
         work, distance_m = shower_oms(kernel, steps, energy_gev)
         references = {merge: stored(cache, energy_gev, merge, work) for merge in MERGES}
@@ -438,7 +441,7 @@ def part_algorithms(kernel: lh.TransportKernel, showers: dict, cache: Path) -> N
                   f"{distance_m[worst]:.1f} m  L1 {np.abs(q - q_ref).sum() / q_ref.sum():.2e}  {seconds:7.2f} s",
                   flush=True)
         for name, prompt_config in (("default pencils", ShowerConfig().prompt),
-                                    ("finer pencils", replace(ShowerConfig().prompt, **algorithms.FINER_PENCILS))):
+                                    ("coarse pencils", replace(ShowerConfig().prompt, **algorithms.COARSE_PENCILS))):
             route = ShowerTransport(kernel, config=ShowerConfig(prompt=prompt_config))
             route(steps)
             began = perf_counter()
@@ -450,21 +453,21 @@ def part_algorithms(kernel: lh.TransportKernel, showers: dict, cache: Path) -> N
 
 
 def refinements() -> dict:
-    """Settings of section 5: the pencils of :class:`lighthit.prompt.PromptConfig` refined by :data:`REFINEMENTS`.
+    """Settings of section 5: :data:`prompt_algorithms.COARSE_PENCILS` refined by :data:`REFINEMENTS`.
 
     A refinement :math:`k` divides ``cell_m`` and multiplies ``pixel_face``
     and ``ring_nodes`` by :math:`k`.
     """
-    defaults = PromptConfig()
+    coarse = algorithms.COARSE_PENCILS
     settings = {}
     for name, factor, knobs in REFINEMENTS:
-        changes = {}
+        changes = dict(coarse)
         if "cell_m" in knobs:
-            changes["cell_m"] = defaults.cell_m / factor
+            changes["cell_m"] = coarse["cell_m"] / factor
         if "pixel_face" in knobs:
-            changes["pixel_face"] = defaults.pixel_face * factor
+            changes["pixel_face"] = coarse["pixel_face"] * factor
         if "ring_nodes" in knobs:
-            changes["ring_nodes"] = defaults.ring_nodes * factor
+            changes["ring_nodes"] = coarse["ring_nodes"] * factor
         settings[name] = PromptConfig(element_method="grouped", screen=False, **changes)
     return settings
 
@@ -500,7 +503,7 @@ def part_refinements(kernel: lh.TransportKernel, showers: dict, cache: Path) -> 
             print(f"{label:9s} {name:12s} {q.sum() / q_ref.sum() - 1:+9.2e} {ratio[lit].max():9.2e} {seconds:7.2f}",
                   flush=True)
     for energy_gev, steps in showers.items():
-        for name in ("defaults", "x2"):
+        for name in ("coarse", "x2"):
             pencils = {key: getattr(settings[name], key) for key in ("cell_m", "pixel_face", "ring_nodes")}
             route = ShowerTransport(kernel, config=ShowerConfig(prompt=replace(ShowerConfig().prompt, **pencils)))
             route(steps)

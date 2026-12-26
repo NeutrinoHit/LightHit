@@ -162,7 +162,8 @@ from dataclasses import dataclass
 from typing import NamedTuple
 
 import numpy as np
-from numba import get_num_threads, njit, prange
+from numba import get_num_threads
+from .._jit import njit, prange
 
 from .._directional_numba import (axis_in_pair_frame, pair_geometry, radial_interval,
                                   real_harmonics_full_into, real_rotation_rows_into,

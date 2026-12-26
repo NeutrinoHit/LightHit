@@ -106,7 +106,7 @@ from ..direct_ring import RingConfig, direct_ring, require_ring
 from ..emission_cells import EmissionCells, merge
 from ..ge2_kernel_store import frequency_indices
 from ..hybrid_orders import readout_origins
-from ..prompt import PromptConfig
+from ..prompt import ROUTE_PENCILS, PromptConfig
 from ..radial_tail import (
     detected_spectrum, radial_window_counts, screen_radial_tail, spectral_attenuation,
 )
@@ -140,27 +140,8 @@ MAX_BAND_RANK = 9
 
 
 def _default_prompt() -> PromptConfig:
-    """Order 1 only (order 0 is the direct ring); fused bands at 96 pixels per face.
-
-    96/192 (pixels per face / ring nodes) was more accurate than the muon
-    route's 64/192 against original steps on all three controls (worst bin
-    L1 3.3/2.2/3.1% and bias <= 0.6%) at about 1.4 times its order-1 cost.
-
-    For first-entry order 1, the angular width of a pencil group is integrated
-    by a cubature once its variance exceeds ``fine_covariance_tolerance = 1e-3``
-    times :math:`\\theta^2 + (R/r)^2`, with :math:`\\theta` the angle of the
-    group to the OM, :math:`R` the OM radius and :math:`r` its distance. A
-    looser tolerance of 1/36 leaves the order 1 of every shower checked
-    0.31-0.40% below the converged value (``scripts/route_speed/order1_settings.py``),
-    which is why 1e-3 is used. Pencils are also summed into
-    parent pixels of face 12, used for an OM beyond 25 times their angular
-    spread from its cone when their children's emission times spread by at
-    most 1 ns (docs/shower-route.md, Order 1 on the glass route).
-    """
-    return PromptConfig(ballistic_method="external", fuse_bands=True,
-                        fused_pixel_face=96, fused_ring_nodes=192,
-                        fine_covariance_tolerance=1e-3, fine_parent_pixel_face=12,
-                        fine_parent_smoothing=25.0, fine_parent_time_spread_ns=1.0)
+    """Order 1 only (order 0 is the direct ring), fused bands, the pencils :data:`lighthit.prompt.ROUTE_PENCILS`."""
+    return PromptConfig(ballistic_method="external", fuse_bands=True, **ROUTE_PENCILS)
 
 
 @dataclass(frozen=True)
@@ -173,7 +154,7 @@ class ShowerConfig:
 
     .. math::
         Q_{0} + Q_{1} + s\,|\hat Q_{\ge 2}^{\rm prompt}|
-        + Q_{\ge 2}^{\rm delayed} + Q_{\rm other} \ge Q_{\rm thr},
+        + |Q_{\ge 2}^{\rm delayed}| + Q_{\rm other} \ge Q_{\rm thr},
 
     with :math:`\hat Q` the prediction from the collapsed points,
     :math:`Q_{\rm other}` the ``selection_extra_charge`` of the other sources
@@ -199,8 +180,9 @@ class ShowerConfig:
     radial intervals intact. The three-band fold follows the spectral-rank
     study in docs/shower-route.md. The predictor uses 2 m cells and a
     factor-two fallback margin (docs/shower-route.md, order >=2 settings). The
-    prompt delay and delayed cell width are both 20 ns; these two defaults
-    are chosen by hand and have not been measured against a finer split. Both
+    prompt delay and delayed cell width are both 20 ns; against 40 ns
+    the bins of a pi+ of 300 GeV move by 1.0e-3 of their Poisson error, a prompt delay
+    of 5 ns moves them by 1.6e-2 (docs/shower-route.md, "What the settings are worth"). Both
     must stay well below :math:`\pi/\Delta\omega` = 84 ns of the largest step
     of ``FREQUENCIES_PER_NS``.
 
@@ -237,9 +219,10 @@ class ShowerConfig:
     which the prediction counts as failed."""
     prompt_delay_ns: float = 20.0
     """Delay in ns behind the light front above which a step leaves the prompt
-    clock. Not measured."""
+    clock; 40 ns move a bin by at most 1.0e-3 of its Poisson error."""
     delayed_cell_ns: float = 20.0
-    """Width in ns of the delay cells of the delayed steps. Not measured."""
+    """Width in ns of the delay cells of the delayed steps; 5 to 40 ns move a bin by
+    at most 2.2e-4 of its Poisson error."""
     delayed_exact_pe: float = 0.01
     """Charge in pe of a delay cell at an OM from which its pulse shape is computed
     by itself; dimmer cells keep their charge and take the common shape of the delayed
@@ -1395,10 +1378,12 @@ def _candidates(used, *, prompt_charge, predicted, late_charge, extra, threshold
     r"""OMs that need the exact order >=2 charge.
 
     .. math::
-        Q_0 + Q_1 + s\,|\hat Q_{\ge 2}| + Q_{\ge 2}^{\rm delayed} + Q_{\rm other}
+        Q_0 + Q_1 + s\,|\hat Q_{\ge 2}| + |Q_{\ge 2}^{\rm delayed}| + Q_{\rm other}
         \ge Q_{\rm thr}
 
-    for a reachable OM; with :math:`Q_{\rm thr} = 0` every reachable OM.
+    for a reachable OM; the truncated tables can give a small negative delayed
+    charge, and its modulus keeps the estimate from falling below the light of
+    the other orders, as the order-1 selection does; with :math:`Q_{\rm thr} = 0` every reachable OM.
 
     Example
     -------
@@ -1411,7 +1396,7 @@ def _candidates(used, *, prompt_charge, predicted, late_charge, extra, threshold
     """
     if threshold == 0:
         return used
-    return used & (prompt_charge + safety * np.abs(predicted) + late_charge + extra >= threshold)
+    return used & (prompt_charge + safety * np.abs(predicted) + np.abs(late_charge) + extra >= threshold)
 
 
 def _exact_or_fallback(receivers, tables, *, zero_sources, candidate, used, predicted, safety):

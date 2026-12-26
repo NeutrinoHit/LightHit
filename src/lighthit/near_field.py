@@ -85,7 +85,8 @@ from math import factorial
 import warnings
 
 import numpy as np
-from numba import get_num_threads, njit
+from numba import get_num_threads
+from ._jit import njit
 
 from ._directional_numba import wigner_start_norms
 from .muon.track_ge2_primitive import cone_angular_rows, cone_band_values

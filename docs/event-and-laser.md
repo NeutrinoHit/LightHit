@@ -52,7 +52,9 @@ flowchart TD
    charges times 3); every OM that may reach the threshold and is not detailed
    in some source is recomputed in that source (`receivers=`, full detail,
    threshold 0). The loop ends when a round recomputes nothing. The threshold
-   of these rounds is `min(threshold_pe, detail_threshold_pe)`.
+   of these rounds is `min(threshold_pe, detail_threshold_pe)`. The factors 1
+   and 10 give the same light as 3 on a `nu_mu` event of 1 TeV with a cascade and a
+   muon (34 pe, 45 active OMs; `python scripts/settings_scan.py --event EVENT.npz`).
 4. **Result**: `active = (summed charge >= threshold) & detailed in every
    source`; bins are summed for these OMs. It raises if an OM above threshold
    lacks a detailed charge. With a detail threshold, `active` is then narrowed

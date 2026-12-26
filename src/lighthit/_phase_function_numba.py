@@ -63,7 +63,7 @@ from typing import NamedTuple
 import numpy as np
 
 try:
-    from numba import njit
+    from ._jit import njit
 except ImportError:  # pragma: no cover - the same functions, slowly
     def njit(*args, **kwargs):
         return lambda function: function

@@ -1,4 +1,5 @@
 """First-entry exterior transport and compatibility with fast multipoles."""
+import warnings
 from dataclasses import replace
 
 import numpy as np
@@ -13,10 +14,10 @@ from lighthit.green import SolverSettings
 from lighthit.medium import synthetic_medium
 from lighthit.receiver import SphereSurface
 from lighthit.receiver_adjoint import (
-    BOUNDARY_ROUND_OFF, ROUND_OFF, SphereTransportConfig, ballistic_moments, collision_terms,
+    BOUNDARY_ROUND_OFF, ROUND_OFF, ExteriorSolution, SphereTransportConfig, ballistic_moments, collision_terms,
     complex_rates, direct_flight, exterior_radius_m, first_entry_cache, galerkin_operators,
     harmonic_norm, moments_at_table_radii, normalized_legendre, rotation_coupling, scattering_eigenvalues,
-    series_cost_is_lower, solve_exterior)
+    series_cost_is_lower, solve_exterior, warn_near_glass)
 from lighthit.receiver_first import first_entry_profile
 
 
@@ -400,3 +401,16 @@ def test_moments_at_table_radii_refuse_a_solution_that_is_not_the_envelope():
     with pytest.raises(ValueError, match='factored=True'):
         moments_at_table_radii(solution, table_radii_m=np.array([1.]), sigma_a_per_m=0j,
                                glass_radius_m=.2)
+
+
+def test_a_negative_response_at_a_table_radius_is_announced():
+    radii = np.array([0.22, 0.30, 0.50, 3.0])
+    components = np.ones((4, 1, 3), complex)
+    components[:2, 0, 2] = -1          # order >= 2 is negative at 0.22 and 0.30 m
+    solution = ExteriorSolution(radii_m=radii, modes=np.array([[0, 0]]), components=components,
+                                report={}, factored=True)
+    with pytest.warns(UserWarning, match="negative up to 0.300 m .* table starts at 0.250 m"):
+        warn_near_glass(solution, nearest_table_radius_m=0.25)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        warn_near_glass(solution, nearest_table_radius_m=0.5)

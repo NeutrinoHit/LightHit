@@ -9,7 +9,7 @@ Three tables:
 
 1. accuracy of the reference: the reference against a finer one
    (L = 192, J = 768, k_max = 24 /m, panels of 0.0125 /m with 12 nodes);
-2. the presets ``quick``, the defaults and ``refined``;
+2. the preset ``quick`` and the defaults;
 3. the defaults with one setting changed at a time (L, J, the k grid), to
    tell which setting limits the defaults at each detector.
 
@@ -42,8 +42,7 @@ REFERENCE = lh.SolverSettings(scattering_degree=160, spatial_degree=640, k_max_p
                               k_panel_per_m=0.015, k_order=12)
 FINER = lh.SolverSettings(scattering_degree=192, spatial_degree=768, k_max_per_m=24.0,
                           k_panel_per_m=0.0125, k_order=12)
-PRESETS = {"quick": lh.SolverSettings.quick(), "default": lh.SolverSettings(),
-           "refined": lh.SolverSettings.refined()}
+PRESETS = {"quick": lh.SolverSettings.quick(), "default": lh.SolverSettings()}
 DEFAULT = lh.SolverSettings()
 ONE_AT_A_TIME = {"default": DEFAULT,
                  "L=160": replace(DEFAULT, scattering_degree=160),

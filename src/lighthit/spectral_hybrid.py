@@ -157,9 +157,9 @@ __all__ = ["FUSED_BANDS", "FUSED_BANDS_AXIAL", "N_ORDERS", "ORDER_0", "ORDER_1",
 #: degree where :math:`M = 4` has up to nine, so that nine of its bands take
 #: the memory of one band with :math:`M = 4`. They set memory and speed only:
 #: fused bands equal separate bands to the rounding of the ``complex64``
-#: blocks (``tests/test_hybrid_basis.py``). The value 2 is a choice by hand:
-#: it keeps the blocks of one run at twice the memory of one band, and it
-#: has not been varied in a measurement of speed or memory.
+#: blocks (``tests/test_hybrid_basis.py``). 2 keeps the
+#: blocks of one run at twice the memory of one band. The charge of the slow
+#: tail of a muon, the use of this module in the routes, needs no spectrum pass.
 FUSED_BANDS = 2
 FUSED_BANDS_AXIAL = 9
 
@@ -168,8 +168,9 @@ FUSED_BANDS_AXIAL = 9
 #: the window edge must not drop a point that the charge pass used. Round-off
 #: of a rotation is a few units of :math:`2.2 \times 10^{-16}` of the
 #: distance, about :math:`10^{-14}` m at 50 m; the slack is six orders of
-#: magnitude larger and shifts the window edge by 10 nm, far below any
-#: physical scale. The value is a guard chosen by hand, not a measurement.
+#: magnitude larger. A point kept inside the slack is read at the end of the
+#: table: its light, which falls no faster than :math:`e^{-\mu_t r}/r^2`, is off
+#: by :math:`(\mu_t + 2/r)\cdot10^{-8}` m, below 1e-8 of itself.
 SELECTION_SLACK_M = 1e-8
 
 #: Columns of the order-resolved charge ``charge[d, order]``: the orders 0 and
@@ -954,10 +955,12 @@ def point_photons(compiled: AxialSource, *, weight_nm: float) -> np.ndarray:
     instead, so that :math:`n_p` is never below that isotropic total
     count; times :math:`w_b` it is the photons of the band. What is
     bounded is this total count, not the light toward one direction
-    :math:`\sum_c A_{p,c}\, Y_c(\mathbf\Omega)`: for a strongly
-    directional point the count :math:`n_p` is an estimate for the screen of
-    the far light (:func:`lighthit.radial_tail.radial_window_counts`), and
-    no bound of the directional light is derived here.
+    :math:`\sum_c A_{p,c}\, Y_c(\mathbf\Omega)`. The margin of the far light
+    covers the direction: for one Cherenkov cone in the water of Baikal the
+    order :math:`\ge 2` charge is at most 5.02 times the unscattered flux of
+    these :math:`n_p` photons, on 288 OMs, in 200 directions and up to 300 m,
+    against :data:`lighthit.radial_tail.TAIL_MARGIN` = 10
+    (``python scripts/far_light_margin.py``).
 
     Parameters
     ----------

@@ -107,7 +107,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 import numpy as np
-from numba import njit, prange
+from .._jit import njit, prange
 
 from ..phase_functions import phase_from_options, same_phase_function
 from .angular_preview import acceptance_legendre, query_angular_groups
@@ -119,12 +119,14 @@ if TYPE_CHECKING:
     from ..sources import SpectralLightElements
     from ..transport import TransportKernel
 
-#: Side of the spatial cells of the groups, m. Chosen by hand, not measured.
+#: Side of the spatial cells of the groups, m. Cells of 2 and 8 m select the
+#: same OMs on muons of 300 GeV and 1 TeV in the same time (docs/muon-preview.md,
+#: "Selection"; so do all the values quoted for the constants below).
 #: A group spans at most :math:`\sqrt3` ``CELL_M`` = 6.9 m, which is why the
 #: forced rule of step 4 keeps the group radius :math:`R_g` and not a point.
 CELL_M = 4.0
 #: Width of the cells of each direction component, 1 (four cells on
-#: [-1, 1]). Chosen by hand, not measured; it fixes :data:`SHORTEST_AXIS`.
+#: [-1, 1]). 0.25 and 0.75 select the same OMs; it fixes :data:`SHORTEST_AXIS`.
 DIRECTION_STEP = 0.5
 #: Edges of the velocity classes of the groups: the beta nodes of the atlas
 #: builder (``tools/tables/build_positive_fluence.py``) from 0.76 up. Reading
@@ -134,25 +136,23 @@ DIRECTION_STEP = 0.5
 #: edges, and the 47579 is not reproduced by a stored script).
 BETA_EDGES = (.76, .8, .9, .97, 1.)
 #: An OM whose spread exceeds this fraction of its estimate is uncertain
-#: (step 4). Chosen by hand, not measured.
+#: (step 4). 0.125 and 0.5 select the same OMs.
 UNCERTAIN_FRACTION = .25
 #: Multiple of the spread added to the estimate of an uncertain OM (step 4).
-#: Chosen by hand, not measured.
+#: 0, 2 and 8 select the same OMs.
 SPREAD_MULTIPLE = 4
 #: Fraction of the threshold that an OM must be able to reach to matter: here
 #: an uncertain OM is forced, in :mod:`lighthit.muon.adaptive_screen` a solved
-#: OM tells about the preview's error. Chosen by hand, not measured; with
-#: these three numbers and the screen defaults the selection missed no OM
-#: above the threshold on the golden muons (``docs/muon-preview.md``,
-#: section Selection).
+#: OM tells about the preview's error. 1/16, 1/4 and 1/2 select the
+#: same OMs, and no OM above the threshold is missed.
 REACH_FRACTION = 1 / 8
 #: Relative tolerance of the optical tables of an atlas against the kernel's
 #: (docs/computation.md, "Wavelength quadrature"). The atlases of the glass
 #: bundle agree with the kernel to at most 3 epsilon for the water tables and
-#: 220 epsilon (4.9e-14) for ``s0w`` and ``s2w`` (compared by hand with
-#: :func:`check_atlas_optics`; no stored script). The tolerance 1e-9 lies
-#: five orders above that and well below any change of the tables that
-#: matters; it was chosen by hand.
+#: 220 epsilon (4.9e-14) for ``s0w`` and ``s2w``
+#: (:func:`check_atlas_optics`). The tolerance lies four orders above that.
+#: A relative change of 1e-9 of a coefficient :math:`\mu \le 0.35` /m changes
+#: the light at 300 m by at most :math:`\mu r \times 10^{-9} = 10^{-7}`.
 OPTICS_RTOL = 1e-9
 #: Relative tolerance of :math:`C_2 = -C_0/\beta^2` on the elements: between
 #: the stored :math:`\beta` and :math:`C_2` lie at most seven roundings

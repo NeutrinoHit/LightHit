@@ -49,7 +49,7 @@ from ..prompt import spectral_tables
 from ..receiver_first_rows import optical_tables
 from ..receiver_first_spectral import SpectralFirstEntry, SpectralFirstEntryConfig, geometry_signature
 from ..receiver_geometry import ReceiverGeometry, ReceiverGeometryConfig
-from ..readout import FREQUENCIES_PER_NS, READOUT_PER_NS
+from ..readout import FREQUENCIES_PER_NS, READOUT_BIN_NS, READOUT_PER_NS, READOUT_WINDOW_NS
 from .glass_tables import build_first_entry_tables
 
 #: Wavelength of the flash, nm: a common blue calibration laser.
@@ -59,9 +59,8 @@ FLASH_HEIGHT_M = 30.0
 #: Photons emitted by the flash (``docs/flash-demo.md``).
 FLASH_PHOTONS = 1e10
 #: Window of the time bins relative to the direct arrival, ns: the readout
-#: starts 60 ns before the direct light and ends 740 ns after it. A chosen
-#: window; no derivation or measurement is recorded for it (open).
-TIME_WINDOW_NS = (-60.0, 740.0)
+#: window of the routes.
+TIME_WINDOW_NS = READOUT_WINDOW_NS
 #: Logarithmic radial step of the tables, :math:`\ln(r_{next}/r)`; the
 #: interpolation study in ``docs/order1-tables.md`` uses :math:`r_{next}/r = e^{0.05}`.
 LOG_RADIAL_STEP = 0.05
@@ -70,7 +69,7 @@ logger = logging.getLogger(__name__)
 
 
 def standard_config(cache_directory: str | Path, *, require: bool = False,
-                    bin_ns: float = 5.) -> lh.KernelConfig:
+                    bin_ns: float = READOUT_BIN_NS) -> lh.KernelConfig:
     """Kernel configuration of the monochromatic isotropic flash.
 
     The isotropic source has only the monopole and the flash needs one
@@ -86,8 +85,8 @@ def standard_config(cache_directory: str | Path, *, require: bool = False,
         If true the cache policy is ``"require"`` (existing tables only),
         otherwise ``"build"``.
     bin_ns : float
-        Width of the time bins, ns, over :data:`TIME_WINDOW_NS`. The default
-        5 ns is a chosen readout resolution; no derivation is recorded (open).
+        Width of the time bins, ns, over :data:`TIME_WINDOW_NS`; by default
+        that of the readout of the array.
 
     Returns
     -------
@@ -275,7 +274,7 @@ def prepare_demo_cache(cache: str | Path, detector: lh.DetectorArray, *,
 
     start = perf_counter()
     logger.info("Integrating the full glass tables and solving the flash RTE. "
-                "The build takes about 20 minutes and 1.48 GiB with four threads "
+                "The build takes about 7 minutes and 1.48 GiB on an Apple M4 Pro "
                 "(measured with scripts/flash_demo_measurements.py, docs/flash-demo.md).")
     # 2a. Integrate the glass time profiles and fold the optics.
     if force or not _first_entry_ready(kernel):

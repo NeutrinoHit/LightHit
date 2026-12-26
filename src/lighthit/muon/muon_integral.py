@@ -154,8 +154,6 @@ def _order1_config(config: PromptConfig | None) -> PromptConfig:
     """The settings of the call: segment or grouped, without screen."""
     from .. import prompt
     config = config or prompt.PromptConfig(element_method="segment", screen=False)
-    if config.element_method not in ("segment", "grouped"):
-        raise ValueError(f"element_method must be 'segment' or 'grouped', got {config.element_method!r}")
     return replace(config, screen=False)
 
 

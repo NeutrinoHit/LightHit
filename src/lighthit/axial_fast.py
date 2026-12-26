@@ -64,7 +64,7 @@ import numpy as np
 from scipy.sparse import coo_matrix, csr_matrix
 
 try:
-    from numba import njit
+    from ._jit import njit
 except ImportError as exc:
     raise ImportError("axial_fast requires the optional 'accelerate' extra") from exc
 

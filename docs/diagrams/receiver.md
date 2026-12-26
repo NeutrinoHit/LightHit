@@ -226,6 +226,7 @@ flowchart LR
     receiver_adjoint__check_first_entry_inputs[_check_first_entry_inputs]
     receiver_adjoint_moments_at_table_radii[moments_at_table_radii]
     receiver_adjoint_write_table_entries[write_table_entries]
+    receiver_adjoint_warn_near_glass[warn_near_glass]
     receiver_adjoint__fill_entries_at_frequency[_fill_entries_at_frequency]
     receiver_adjoint__table_contract[_table_contract]
     receiver_adjoint__table_timings[_table_timings]
@@ -302,6 +303,7 @@ flowchart LR
   receiver_adjoint__fill_entries_at_frequency --> receiver_adjoint_complex_rates
   receiver_adjoint__fill_entries_at_frequency --> receiver_adjoint_moments_at_table_radii
   receiver_adjoint__fill_entries_at_frequency --> receiver_adjoint_solve_exterior
+  receiver_adjoint__fill_entries_at_frequency --> receiver_adjoint_warn_near_glass
   receiver_adjoint__fill_entries_at_frequency --> receiver_adjoint_write_table_entries
   receiver_adjoint__require_integer --> receiver_adjoint__is_integer
   receiver_adjoint_assemble_radial_system --> receiver_adjoint_characteristics_of

@@ -1,4 +1,4 @@
-r"""Near-field accuracy of the direct ring: the ring against the exact first entry.
+r"""Direct light near an OM: the ring and the rays against the exact first entry, and the distance between them.
 
 The direct ring (:mod:`lighthit.direct_ring`) takes the cap of an OM flat,
 the acceptance at the central ray and the attenuation as
@@ -21,16 +21,20 @@ after :math:`e^{-\mu_t d}`:
         S\, \frac{A\, a\, \varepsilon}{\pi R^2}\, e^{-\mu_t d},
     \qquad \cos\phi_0 = \frac{\cos\rho - \cos\theta\cos\alpha}{\sin\theta\sin\alpha} .
 
-Both use the medium of the same tables. One sharp step at the origin points
-up; OMs at distance r are placed at angles alpha across the band of its cone
-in 0.05 degree steps. The OM either faces the step (its axis points at the
-step) or is turned sideways (its axis is horizontal, across the plane of the
-step and the OM). The acceptance is synthetic, :math:`a(c) = (1 + c)^2/4`,
-curved so that its mean over the cap differs from its value at the centre.
-The medium is ``lighthit.direct_ring.EXAMPLE_WATER``.
+Both use the medium of the same tables. One sharp point step at the origin
+points up; 200 OMs at distance r are placed at angles alpha across the band of
+its cone. The OM faces the step (its axis points at the step), is turned
+sideways (its axis is horizontal, across the plane of the step and the OM) or
+looks down. The acceptance is synthetic, :math:`a(c) = (1 + c)^2/4`, curved so
+that its mean over the cap differs from its value at the centre. The medium is
+``lighthit.direct_ring.EXAMPLE_WATER``.
 
-Printed: for every r and orientation, the summed charge of the scan, ring
-over exact minus 1, and the charge-weighted L1 of the scan.
+Printed, for the ring at every distance (``near_radii=0``) and for the rays of
+:mod:`lighthit._near_ring_numba` (``near_radii=inf``): the summed charge of
+the scan over the exact one minus 1 and the charge-weighted L1 of the scan,
+the largest of the three orientations. The last line is the smallest tabulated
+distance from which the L1 of the ring stays within ``TOLERANCE``; it is the
+default of ``RingConfig.near_radii``.
 
     python scripts/direct_ring_near_field.py
 """
@@ -41,8 +45,14 @@ import numpy as np
 from lighthit.direct_ring import (EXAMPLE_OM, EXAMPLE_WATER, RingConfig, direct_ring, entry_factor, example_step,
                                   ring_tables)
 
-DISTANCES_M = (2.0, 5.0, 10.0, 20.0, 50.0)
-SCAN_STEP_DEG = 0.05
+#: Distances from the centre of the OM, in sphere radii (0.2159 m).
+DISTANCES_RADII = (1.001, 1.01, 1.05, 1.1, 1.25, 1.5, 2.0, 3.0, 5.0, 10.0, 15.0, 20.0, 30.0, 50.0, 100.0)
+#: Axis of the OM; "facing": towards the step.
+ORIENTATIONS = {"facing": None, "sideways": (0.0, 1.0, 0.0), "down": (0.0, 0.0, -1.0)}
+#: OMs of one scan across the band.
+SCAN_OMS = 200
+#: Largest charge-weighted L1 of the ring over a scan that its use accepts.
+TOLERANCE = 0.01
 PHI_NODES = 64
 LAMBDA_NODES = 400
 
@@ -113,37 +123,51 @@ def exact_charge(tables, alpha_rad, r_m, orientation, c0, beta):
     return float(np.sum(per_lambda * dlam))
 
 
-def scan(r_m, facing, beta=1.0, c0=1e4):
-    """Ring and exact charges of the OMs of one scan, pe."""
+def scan(r_m, orientation, beta=1.0, c0=1e4):
+    """Charges of the OMs of one scan, pe: the ring, the rays and the exact first entry."""
     n_max, n_min = max(EXAMPLE_WATER["phase_index"]), min(EXAMPLE_WATER["phase_index"])
     rho = np.arcsin(EXAMPLE_OM["radius_m"] / r_m)
-    low = np.arccos(1.0 / (beta * n_min)) - rho - np.radians(0.5)
-    high = np.arccos(1.0 / (beta * n_max)) + rho + np.radians(0.5)
-    alpha = np.arange(low, high, np.radians(SCAN_STEP_DEG))
+    alpha = np.linspace(max(np.arccos(1.0 / (beta * n_min)) - rho, 1e-3),
+                        min(np.arccos(1.0 / (beta * n_max)) + rho, np.pi - 1e-3), SCAN_OMS)
     positions = r_m * np.stack([np.sin(alpha), np.zeros_like(alpha), np.cos(alpha)], axis=1)
-    if facing:
-        orientations = -positions / r_m
-    else:
-        orientations = np.tile([0.0, 1.0, 0.0], (len(alpha), 1))
-    kernel = kernel_of(positions, orientations)
-    config = RingConfig(pair_tolerance_pe=0.0)
-    step = example_step(beta=beta, light_coefficient=c0)
-    ring = direct_ring(kernel=kernel, source=step, time_origin_ns=0.0,
-                       relative_edges_ns=kernel.config.relative_time_edges_ns, config=config).charge_pe
-    tables = ring_tables(kernel, config)
+    axes = -positions / r_m if orientation == "facing" else np.tile(ORIENTATIONS[orientation], (SCAN_OMS, 1))
+    kernel = kernel_of(positions, axes)
+    step = example_step(beta=beta, light_coefficient=c0, length_m=1e-9)
+
+    def charge(near_radii):
+        return direct_ring(kernel=kernel, source=step, time_origin_ns=0.0,
+                           relative_edges_ns=kernel.config.relative_time_edges_ns,
+                           config=RingConfig(pair_tolerance_pe=0.0, near_radii=near_radii)).charge_pe
+
+    tables = ring_tables(kernel, RingConfig())
     exact = np.array([exact_charge(tables=tables, alpha_rad=a, r_m=r_m, orientation=o, c0=c0, beta=beta)
-                      for a, o in zip(alpha, orientations)])
-    return ring, exact
+                      for a, o in zip(alpha, axes)])
+    return charge(0.0), charge(np.inf), exact
+
+
+def errors(charge, exact):
+    """Relative error of the sum and charge-weighted L1 of a scan."""
+    return charge.sum() / exact.sum() - 1.0, np.abs(charge - exact).sum() / exact.sum()
 
 
 def main():
-    print(f"{'r, m':>6} {'OM':>9} {'sum ring/exact - 1':>19} {'weighted L1':>12}")
-    for r_m in DISTANCES_M:
-        for facing in (True, False):
-            ring, exact = scan(r_m, facing)
-            total = ring.sum() / exact.sum() - 1.0
-            l1 = np.abs(ring - exact).sum() / exact.sum()
-            print(f"{r_m:6.0f} {'facing' if facing else 'sideways':>9} {100 * total:18.4f}% {100 * l1:11.4f}%")
+    print(f"{'r/R':>6} {'r, m':>7} | {'ring: sum':>10} {'L1':>9} | {'rays: sum':>10} {'L1':>9}")
+    near_radii = None
+    for radii in DISTANCES_RADII:
+        r_m = radii * EXAMPLE_OM["radius_m"]
+        ring, rays = [], []
+        for orientation in ORIENTATIONS:
+            flat, traced, exact = scan(r_m, orientation)
+            ring.append(errors(flat, exact))
+            rays.append(errors(traced, exact))
+        worst = [(max((e[0] for e in part), key=abs), max(e[1] for e in part)) for part in (ring, rays)]
+        print(f"{radii:6g} {r_m:7.3f} | {100 * worst[0][0]:9.3f}% {100 * worst[0][1]:8.3f}% | "
+              f"{100 * worst[1][0]:9.4f}% {100 * worst[1][1]:8.4f}%", flush=True)
+        if worst[0][1] > TOLERANCE:
+            near_radii = None
+        elif near_radii is None:
+            near_radii = radii
+    print(f"near_radii = {near_radii:g}: from here on the L1 of the ring is within {100 * TOLERANCE:g} %")
 
 
 if __name__ == "__main__":

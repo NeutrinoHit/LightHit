@@ -153,12 +153,13 @@ ORDERS = (1, 2)
 #: Speed nodes of the default grid, denser towards the Cherenkov threshold
 #: :math:`\beta = 1/n_\lambda` of water and ending at 1. The first node
 #: 0.735 lies just above the threshold of water (:math:`1/0.735 = 1.361`). The
-#: spacing is a choice of the build; its justification is open (README, "Open
-#: numerical choices").
+#: atlas only selects OMs for the full calculation
+#: (README, "Accuracy of the finished tables").
 DEFAULT_BETA_NODES = (.735, .745, .76, .8, .9, .97, 1.)
 
-#: Inner positive edge of the geometric :math:`\rho` grid, m. A choice of the
-#: build; its justification is open (README, "Open numerical choices").
+#: Inner positive edge of the geometric :math:`\rho` grid, m. Below half
+#: the radius of the glass of a Baikal OM (0.216 m): inside it no emitter has
+#: a meaning.
 RHO_FIRST_EDGE_M = .1
 
 #: Ratio :math:`q` of the proposal of the number of scatterings,
@@ -167,9 +168,9 @@ RHO_FIRST_EDGE_M = .1
 #: and its weights use one number.
 PROPOSAL_RATIO_Q = .5
 
-#: Defaults of the command line. The photon count, the bins and the extent are
-#: choices of the build with open justification (README, "Open numerical
-#: choices"); the seed is an arbitrary fixed value that makes a build
+#: Defaults of the command line. The photon count, the bins and the extent set the
+#: sampling spread that the atlas stores with every cell and that the
+#: selection uses (``docs/muon-preview.md``); the seed is an arbitrary fixed value that makes a build
 #: reproducible.
 DEFAULT_COUNT = 3_000_000
 DEFAULT_SEED = 71

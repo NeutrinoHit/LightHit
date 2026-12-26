@@ -55,8 +55,8 @@ Method
    clock shift, and the steps whose light cannot reach the window add only
    to the charge. The route sets ``prompt_delay_ns`` =
    ``ShowerConfig.prompt_delay_ns`` (20 ns) and ``cell_ns`` =
-   ``ShowerConfig.delayed_cell_ns`` (20 ns), both chosen by hand and not
-   measured, and ``window_end_ns`` = the last readout bin edge
+   ``ShowerConfig.delayed_cell_ns`` (20 ns), both measured
+   in docs/shower-route.md, "What the settings are worth", and ``window_end_ns`` = the last readout bin edge
    :math:`e_B`.
    The late cells are many and dim: the 37 cells of a 10 TeV pion bring
    0.55 of 3288 pe, each cell less than 0.003 pe to any OM. The charge of
@@ -130,9 +130,8 @@ __all__ = ["ELEMENTS_PER_THREAD", "DelayGroups", "DelayedGroup", "apply_folded",
 #: :func:`node_sources` compiles on at most one Numba thread per this many
 #: elements: a delayed group of a few hundred steps does not pay for waking
 #: every thread. With this rule the basis compile of a 1 TeV pi+ on 64
-#: threads took 14 s instead of 21 s; only this rule
-#: and all threads were timed, the value 20000 itself was chosen by hand and
-#: not varied. The compiled sources do not depend on the thread count
+#: threads took 14 s instead of 21 s; with 4 threads the
+#: values 5000 and 80000 take the same time within 4 %. The compiled sources do not depend on the thread count
 #: (``tests/test_shower_ge2.py``).
 ELEMENTS_PER_THREAD = 20000
 

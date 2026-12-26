@@ -101,7 +101,7 @@ import numpy as np
 from numpy.typing import ArrayLike
 
 try:
-    from numba import njit
+    from .._jit import njit
 except ImportError:  # The readable implementation remains usable without JIT.
     def njit(*args, **kwargs):
         return lambda function: function

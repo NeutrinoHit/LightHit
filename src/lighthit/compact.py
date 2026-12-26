@@ -107,10 +107,12 @@ the source.
 Block sizes
 -----------
 The block sizes below only bound the peak memory of a pass over large
-arrays; they do not change any result. They were chosen by hand and not
-measured; ``pack`` and ``unpack`` record the resulting time and peak memory
-in their manifests. No script has measured the peak memory against the block
-size.
+arrays; they do not change any result. A pass holds one block and its result:
+4 MiB when hashing (``DIGEST_BLOCK_BYTES``), 64 MiB and its deflated copy
+(``SHZ_BLOCK_BYTES``), and for the blocks of rows the length of a row in bytes
+times ``ERROR_BLOCK_ROWS``, ``POD_BLOCK_ROWS`` or ``DIFFERENCE_BLOCK_ROWS``: 128,
+256 and 0.06 MiB for a row of 512 ``float64``. ``pack`` and ``unpack`` record the
+time and the peak memory in their manifests.
 
 Manifest entries
 ----------------

@@ -100,7 +100,7 @@ import math
 from typing import NamedTuple
 
 import numpy as np
-from numba import njit, prange
+from ._jit import njit, prange
 
 from .sources import PARALLEL_COSINE
 

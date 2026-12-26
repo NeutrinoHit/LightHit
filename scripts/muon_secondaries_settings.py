@@ -7,8 +7,9 @@ finest grouping: one packet per secondary family, ``radius_m`` beyond every OM a
 ``batch_charge_tolerance_pe`` 100 times smaller than the default. For every
 value of the setting ``--vary`` the script prints the time of
 ``evaluate_secondary_first``, the number of packets, the largest relative
-error of the charge over the OMs and the largest relative L1 of the bins
-against the reference. All other settings keep their defaults.
+error of the charge over the OMs, the largest error of a charge in units of
+its Poisson error (``pull``, a charge counted as at least the threshold) and
+the largest relative L1 of the bins against the reference. All other settings keep their defaults.
 
 Settings (``--vary``):
 
@@ -153,8 +154,10 @@ def main() -> None:
         charge_error = np.max(np.abs(result.charge_pe[lit] / reference.charge_pe[lit] - 1), initial=0.0)
         bins_l1 = np.max(np.abs(result.bins_pe - reference.bins_pe).sum(axis=1)[lit]
                          / np.abs(reference.bins_pe).sum(axis=1)[lit], initial=0.0)
+        pull = np.max(np.abs(result.charge_pe - reference.charge_pe)
+                      / np.sqrt(np.maximum(reference.charge_pe, kernel.config.threshold_pe)))
         print(f"{args.vary} = {value:g}: {len(packets) - 1} packets, {seconds:.2f} s, "
-              f"charge error {charge_error:.2e}, bins L1 {bins_l1:.2e}")
+              f"charge error {charge_error:.2e}, pull {pull:.1e}, bins L1 {bins_l1:.2e}")
     tables.cleanup()
 
 

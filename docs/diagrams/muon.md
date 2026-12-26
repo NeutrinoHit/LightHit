@@ -1865,6 +1865,8 @@ flowchart LR
   _halo_line_numba_HaloNodes([_halo_line_numba.HaloNodes])
   _halo_line_numba_halo_order1([_halo_line_numba.halo_order1])
   _halo_line_numba_ring_histogram([_halo_line_numba.ring_histogram])
+  _jit_njit([_jit.njit])
+  _jit_prange([_jit.prange])
   _phase_function_numba_scattered_cosine([_phase_function_numba.scattered_cosine])
   _portable_fingerprint([_portable.fingerprint])
   _portable_same_values([_portable.same_values])
@@ -1938,40 +1940,68 @@ flowchart LR
   track_ge2_atlas_track_ge2_optics_match([track_ge2_atlas.track_ge2_optics_match])
   track_ge2_atlas_write_example_atlas([track_ge2_atlas.write_example_atlas])
   track_ge2_primitive_look_polynomials([track_ge2_primitive.look_polynomials])
+  muon__atlas_batch_numba__add_ge2_row --> _jit_njit
   muon__atlas_batch_numba__add_ge2_row --> muon__atlas_batch_numba__front_at
   muon__atlas_batch_numba__add_ge2_row --> muon__atlas_batch_numba__ge2_endpoint
+  muon__atlas_batch_numba__contract_cdf --> _jit_njit
+  muon__atlas_batch_numba__contract_charge --> _jit_njit
+  muon__atlas_batch_numba__edges_inside_window --> _jit_njit
+  muon__atlas_batch_numba__front_at --> _jit_njit
+  muon__atlas_batch_numba__ge2_endpoint --> _jit_njit
+  muon__atlas_batch_numba__ge2_look_monomials --> _jit_njit
+  muon__atlas_batch_numba__interp_sorted --> _jit_njit
+  muon__atlas_batch_numba__look_monomials --> _jit_njit
+  muon__atlas_batch_numba__mix_radial_nodes --> _jit_njit
+  muon__atlas_batch_numba__prefix_difference --> _jit_njit
+  muon__atlas_batch_numba__radial_node --> _jit_njit
   muon__atlas_batch_numba__radial_node --> muon__atlas_batch_numba__contract_charge
   muon__atlas_batch_numba__radial_node --> muon__atlas_batch_numba__edges_inside_window
   muon__atlas_batch_numba__radial_node --> muon__atlas_batch_numba__prefix_difference
   muon__atlas_batch_numba__radial_node --> muon__atlas_batch_numba__time_cdf_at_edges
+  muon__atlas_batch_numba__source_cells --> _jit_njit
+  muon__atlas_batch_numba__time_cdf_at_edges --> _jit_njit
   muon__atlas_batch_numba__time_cdf_at_edges --> muon__atlas_batch_numba__contract_cdf
   muon__atlas_batch_numba__time_cdf_at_edges --> muon__atlas_batch_numba__interp_sorted
   muon__atlas_batch_numba__time_cdf_at_edges --> muon__atlas_batch_numba__prefix_difference
+  muon__atlas_batch_numba_first_bracket --> _jit_njit
   muon__atlas_batch_numba_first_bracket --> muon__atlas_batch_numba__edges_inside_window
   muon__atlas_batch_numba_first_bracket --> muon__atlas_batch_numba__look_monomials
   muon__atlas_batch_numba_first_bracket --> muon__atlas_batch_numba__mix_radial_nodes
   muon__atlas_batch_numba_first_bracket --> muon__atlas_batch_numba__radial_node
   muon__atlas_batch_numba_first_bracket --> muon__atlas_batch_numba__source_cells
+  muon__atlas_batch_numba_ge2_bracket --> _jit_njit
   muon__atlas_batch_numba_ge2_bracket --> muon__atlas_batch_numba__add_ge2_row
   muon__atlas_batch_numba_ge2_bracket --> muon__atlas_batch_numba__ge2_look_monomials
+  muon__cone_line_numba_add_band --> _jit_njit
+  muon__cone_line_numba_add_band --> _jit_prange
   muon__cone_line_numba_add_band --> line_light_glass_solid_angle
   muon__cone_line_numba_add_band --> line_light_hidden_by_glass
   muon__cone_line_numba_add_band --> line_light_path_in_water
   muon__cone_line_numba_add_band --> line_light_polynomial_acceptance
+  muon__halo_line_numba__add_source --> _jit_njit
   muon__halo_line_numba__add_source --> line_light_glass_solid_angle
   muon__halo_line_numba__add_source --> line_light_hidden_by_glass
   muon__halo_line_numba__add_source --> line_light_path_in_water
   muon__halo_line_numba__add_source --> line_light_triangle_sides
   muon__halo_line_numba__add_source --> muon__halo_line_numba__ring_sum
+  muon__halo_line_numba__dot --> _jit_njit
+  muon__halo_line_numba__in_frame --> _jit_njit
   muon__halo_line_numba__in_frame --> muon__halo_line_numba__dot
+  muon__halo_line_numba__line_at_om --> _jit_njit
+  muon__halo_line_numba__ring_sum --> _jit_njit
   muon__halo_line_numba__ring_sum --> line_light_polynomial_acceptance
+  muon__halo_line_numba__source_at --> _jit_njit
   muon__halo_line_numba__source_at --> muon__halo_line_numba__dot
   muon__halo_line_numba__source_at --> muon__halo_line_numba__in_frame
+  muon__halo_line_numba__z_at --> _jit_njit
+  muon__halo_line_numba_halo_order1 --> _jit_njit
+  muon__halo_line_numba_halo_order1 --> _jit_prange
   muon__halo_line_numba_halo_order1 --> line_light_LineOrder1
   muon__halo_line_numba_halo_order1 --> muon__halo_line_numba__add_source
   muon__halo_line_numba_halo_order1 --> muon__halo_line_numba__line_at_om
   muon__halo_line_numba_halo_order1 --> muon__halo_line_numba__source_at
   muon__halo_line_numba_halo_order1 --> muon__halo_line_numba__z_at
+  muon__halo_line_numba_ring_histogram --> _jit_njit
   muon_adaptive_screen_adaptive_candidates --> muon_adaptive_screen_check_detector_and_threshold
   muon_adaptive_screen_adaptive_candidates --> muon_adaptive_screen_detector_groups
   muon_adaptive_screen_adaptive_candidates --> muon_adaptive_screen_ensure_one_solved
@@ -1988,10 +2018,15 @@ flowchart LR
   muon_adaptive_screen_solve_round --> muon_adaptive_screen_round_record
   muon_adaptive_screen_solve_round --> muon_adaptive_screen_solved_charge
   muon_angular_preview_acceptance_polynomial --> muon_angular_preview_acceptance_legendre
+  muon_angular_preview_angular_histogram --> _jit_njit
   muon_angular_preview_angular_histogram --> positive_fluence_onto_cone
+  muon_angular_preview_angular_points --> _jit_njit
+  muon_angular_preview_angular_points --> _jit_prange
   muon_angular_preview_angular_points --> muon_angular_preview_axial_average
   muon_angular_preview_angular_points --> muon_angular_preview_cubic_response
   muon_angular_preview_angular_points --> positive_fluence_linear_bracket
+  muon_angular_preview_axial_average --> _jit_njit
+  muon_angular_preview_cubic_response --> _jit_njit
   muon_angular_preview_query_angular_groups --> muon_angular_preview_acceptance_polynomial
   muon_angular_preview_query_angular_groups --> muon_angular_preview_angular_points
   muon_cone_line__columns --> _cone_line_numba_ConeNodes
@@ -2095,6 +2130,9 @@ flowchart LR
   muon_halo_line_line_order1 --> muon_halo_line_halo_nodes
   muon_halo_line_ring_distribution --> _halo_line_numba_ring_histogram
   muon_joint_source__cell_steps --> muon_joint_source__positive
+  muon_joint_source__cone_light --> _jit_njit
+  muon_joint_source_accumulate_cone_moments --> _jit_njit
+  muon_joint_source_accumulate_cone_moments --> _jit_prange
   muon_joint_source_compile_joint_source --> axial_fast_harmonic_layout
   muon_joint_source_compile_joint_source --> muon_joint_source__cell_steps
   muon_joint_source_compile_joint_source --> muon_joint_source__check_settings
@@ -2111,10 +2149,17 @@ flowchart LR
   muon_joint_source_cone_moments --> muon_joint_source__cone_light
   muon_joint_source_cone_moments --> muon_joint_source_accumulate_cone_moments
   muon_joint_source_cone_moments --> muon_joint_source_direction_harmonics
+  muon_joint_source_direction_harmonics --> _jit_njit
+  muon_joint_source_direction_harmonics --> _jit_prange
   muon_joint_source_direction_harmonics --> axial_fast_real_harmonics_kept_into
   muon_line_light_LineOptics_clock --> _ring_light_numba_Clock
   muon_line_light_LineOptics_of --> prompt_acceptance_polynomial
   muon_line_light_LineOptics_of --> prompt_spectral_tables
+  muon_line_light_glass_solid_angle --> _jit_njit
+  muon_line_light_hidden_by_glass --> _jit_njit
+  muon_line_light_path_in_water --> _jit_njit
+  muon_line_light_polynomial_acceptance --> _jit_njit
+  muon_line_light_triangle_sides --> _jit_njit
   muon_muon_integral_order1_integrals --> muon_muon_integral__cone_phase_index
   muon_muon_integral_order1_integrals --> muon_muon_integral__oms_of
   muon_muon_integral_order1_integrals --> muon_muon_integral__order1_config
@@ -2140,13 +2185,18 @@ flowchart LR
   muon_point_ge2__apply_points --> _directional_numba_real_harmonics_full_into
   muon_point_ge2__apply_points --> _directional_numba_real_rotation_rows_into
   muon_point_ge2__apply_points --> _directional_numba_wigner_d_into
+  muon_point_ge2__apply_points --> _jit_njit
+  muon_point_ge2__apply_points --> _jit_prange
   muon_point_ge2__apply_points --> muon_point_ge2_active_bands_into
   muon_point_ge2__apply_points --> muon_point_ge2_add_degree_response
   muon_point_ge2__apply_points --> muon_point_ge2_azimuth_multiples_into
   muon_point_ge2__apply_points --> muon_point_ge2_rotate_channels_into
   muon_point_ge2__apply_points --> muon_point_ge2_scale_and_phase_into
+  muon_point_ge2_active_bands_into --> _jit_njit
+  muon_point_ge2_add_degree_response --> _jit_njit
   muon_point_ge2_add_degree_response --> muon_point_ge2_angular_weight
   muon_point_ge2_add_degree_response --> muon_point_ge2_radial_cubic
+  muon_point_ge2_angular_weight --> _jit_njit
   muon_point_ge2_apply_point_spectral --> muon_point_ge2_checked_point_inputs
   muon_point_ge2_apply_point_spectral --> muon_point_ge2_point_operator
   muon_point_ge2_apply_point_spectral --> muon_point_ge2_points_in_table_frame
@@ -2154,13 +2204,24 @@ flowchart LR
   muon_point_ge2_apply_point_spectral --> point_ge2_blas_apply_point_spectral_blas
   muon_point_ge2_apply_point_spectral --> point_ge2_blas_checked_window
   muon_point_ge2_apply_point_spectral --> point_ge2_blas_operator_layout
+  muon_point_ge2_azimuth_multiples_into --> _jit_njit
+  muon_point_ge2_blas__accumulate_receivers --> _jit_njit
+  muon_point_ge2_blas__accumulate_receivers --> _jit_prange
   muon_point_ge2_blas__accumulate_receivers --> muon_point_ge2_blas__receiver_rows
   muon_point_ge2_blas__angular_rows --> _directional_numba_real_rotation_rows_into
+  muon_point_ge2_blas__angular_rows --> _jit_njit
   muon_point_ge2_blas__angular_rows --> muon_point_ge2_blas_add_degree_weights
   muon_point_ge2_blas__angular_rows --> muon_point_ge2_blas_pair_axis_harmonics
   muon_point_ge2_blas__angular_rows --> muon_point_ge2_blas_rotate_coefficients
+  muon_point_ge2_blas__design --> _jit_njit
+  muon_point_ge2_blas__lit_bands --> _jit_njit
+  muon_point_ge2_blas__receiver_rows --> _jit_njit
   muon_point_ge2_blas__supported_pairs --> _directional_numba_radial_interval
+  muon_point_ge2_blas__supported_pairs --> _jit_njit
   muon_point_ge2_blas_accumulate_pairs --> muon_point_ge2_blas__accumulate_receivers
+  muon_point_ge2_blas_add_degree_weights --> _jit_njit
+  muon_point_ge2_blas_angular_weights --> _jit_njit
+  muon_point_ge2_blas_angular_weights --> _jit_prange
   muon_point_ge2_blas_angular_weights --> muon_point_ge2_blas__angular_rows
   muon_point_ge2_blas_apply_point_spectral_blas --> muon_point_ge2_blas_checked_coefficients
   muon_point_ge2_blas_apply_point_spectral_blas --> muon_point_ge2_blas_checked_point_inputs
@@ -2198,21 +2259,35 @@ flowchart LR
   muon_point_ge2_blas_pair_axis_harmonics --> _directional_numba_pair_geometry
   muon_point_ge2_blas_pair_axis_harmonics --> _directional_numba_real_harmonics_full_into
   muon_point_ge2_blas_pair_axis_harmonics --> _directional_numba_wigner_d_into
+  muon_point_ge2_blas_pair_axis_harmonics --> _jit_njit
   muon_point_ge2_blas_product_with_coefficients --> muon_point_ge2_blas__design
   muon_point_ge2_blas_product_with_coefficients --> muon_point_ge2_blas_coefficient_matrix
+  muon_point_ge2_blas_rotate_coefficients --> _jit_njit
   muon_point_ge2_blas_stack_sources --> muon_point_ge2_blas_PointPairs_concatenate
   muon_point_ge2_blas_stack_sources --> muon_point_ge2_blas_supported_pairs
   muon_point_ge2_blas_supported_pairs --> muon_point_ge2_blas__supported_pairs
   muon_point_ge2_checked_point_inputs --> axial_fast_harmonic_layout
   muon_point_ge2_point_operator --> muon_point_ge2__apply_points
   muon_point_ge2_points_in_table_frame --> point_ge2_blas_PointSystem
+  muon_point_ge2_radial_cubic --> _jit_njit
+  muon_point_ge2_rotate_channels_into --> _jit_njit
+  muon_point_ge2_scale_and_phase_into --> _jit_njit
   muon_positive_fluence_PositiveFluenceAtlas_points --> muon_positive_fluence_point_queries
   muon_positive_fluence_PositiveFluenceAtlas_segments --> muon_positive_fluence_segment_queries
+  muon_positive_fluence__prefix_at --> _jit_njit
+  muon_positive_fluence_endpoint_histogram --> _jit_njit
   muon_positive_fluence_endpoint_histogram --> muon_positive_fluence_onto_cone
+  muon_positive_fluence_henyey_greenstein_cosine --> _jit_njit
+  muon_positive_fluence_linear_bracket --> _jit_njit
+  muon_positive_fluence_onto_cone --> _jit_njit
+  muon_positive_fluence_photon_endpoints --> _jit_njit
   muon_positive_fluence_photon_endpoints --> _phase_function_numba_scattered_cosine
   muon_positive_fluence_photon_endpoints --> muon_positive_fluence_henyey_greenstein_cosine
   muon_positive_fluence_photon_endpoints --> muon_positive_fluence_scattered_direction
+  muon_positive_fluence_point_queries --> _jit_njit
   muon_positive_fluence_point_queries --> muon_positive_fluence_linear_bracket
+  muon_positive_fluence_scattered_direction --> _jit_njit
+  muon_positive_fluence_segment_queries --> _jit_njit
   muon_positive_fluence_segment_queries --> muon_positive_fluence__prefix_at
   muon_positive_fluence_segment_queries --> muon_positive_fluence_linear_bracket
   muon_preview_acceptance_maximum --> angular_preview_acceptance_legendre
@@ -2231,6 +2306,8 @@ flowchart LR
   muon_preview_independent_preview --> muon_preview_scattered_charge
   muon_preview_open_atlases --> muon_preview_check_atlas_optics
   muon_preview_query_groups --> muon_preview_screen_points
+  muon_preview_screen_points --> _jit_njit
+  muon_preview_screen_points --> _jit_prange
   muon_preview_screen_points --> positive_fluence_linear_bracket
   muon_primary_polyline_example_track --> sources_SpectralLightElements
   muon_primary_polyline_fit_primary_polyline --> muon_primary_polyline_chord_accepted
@@ -2400,6 +2477,8 @@ flowchart LR
   muon_track_ge2_atlas_DiskTrackGe2Atlas_segment_charge_many --> muon_track_ge2_atlas_charge_pairs
   muon_track_ge2_atlas_DiskTrackGe2Atlas_segment_many --> muon_track_ge2_atlas_bracket_start
   muon_track_ge2_atlas_DiskTrackGe2Atlas_validate_kernel --> muon_track_ge2_atlas_track_ge2_optics_match
+  muon_track_ge2_atlas__charge_prefix_at --> _jit_njit
+  muon_track_ge2_atlas_charge_pairs --> _jit_njit
   muon_track_ge2_atlas_charge_pairs --> muon_track_ge2_atlas__charge_prefix_at
   muon_track_ge2_atlas_row_bracket --> muon_track_ge2_atlas_bracket_start
   muon_track_ge2_atlas_row_bracket --> muon_track_ge2_atlas_lagrange_weights
@@ -2421,8 +2500,10 @@ flowchart LR
   muon_track_ge2_primitive_build_track_ge2_orientation_row --> muon_track_ge2_primitive_panel_points
   muon_track_ge2_primitive_cone_angular_rows --> _directional_numba_real_harmonics_full_into
   muon_track_ge2_primitive_cone_angular_rows --> _directional_numba_wigner_d_into
+  muon_track_ge2_primitive_cone_angular_rows --> _jit_njit
   muon_track_ge2_primitive_cone_many_looks --> _directional_numba_real_harmonics_full_into
   muon_track_ge2_primitive_cone_many_looks --> _directional_numba_wigner_d_into
+  muon_track_ge2_primitive_cone_many_looks --> _jit_njit
   muon_track_ge2_primitive_cone_point_evaluator --> _directional_numba_wigner_start_norms
   muon_track_ge2_primitive_cone_point_evaluator --> muon_track_ge2_primitive__check_cone_inputs
   muon_track_ge2_primitive_cone_point_evaluator --> muon_track_ge2_primitive__checked_source_harmonics

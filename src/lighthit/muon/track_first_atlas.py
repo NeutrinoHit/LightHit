@@ -175,9 +175,10 @@ __all__ = ["MONOMIALS", "NEGATIVE_RECONSTRUCTION_ULPS", "NEGATIVE_RECONSTRUCTION
 MONOMIALS = 10
 
 #: A charge or a bin reconstructed from the signed monomials is roundoff
-#: while it is above :math:`-N\epsilon a_j` (step 3). Not measured: the
-#: smallest :math:`N` that refuses no query of the golden routes needs a
-#: scan (``docs/muon-primary.md``, "Numbers to measure").
+#: while it is above :math:`-N\epsilon a_j` (step 3). Even
+#: :math:`N = 1` refuses no query of muons of 300 GeV and 1 TeV
+#: (``python scripts/settings_scan.py --only negative``); 256 leaves room for
+#: longer sums and stays at 6e-14 of :math:`a_j`.
 NEGATIVE_RECONSTRUCTION_ULPS = 256
 
 #: :data:`NEGATIVE_RECONSTRUCTION_ULPS` times :math:`\epsilon`, the relative
@@ -199,10 +200,10 @@ SOURCE_RANGE_ROUNDOFF = 64 * np.finfo(float).eps
 
 #: Candidate looks of :func:`orientation_nodes`: :math:`(n_x, n_z)` at the
 #: centre and on circles of these radii, at this many azimuths. Any set
-#: whose design matrix has rank 10 works; this one gives a condition number
-#: below 32 (``tests/test_track_first_atlas.py``). Not scanned: the set
-#: with the smallest condition number needs a scan over radii and azimuths
-#: (``docs/muon-primary.md``, "Numbers to measure").
+#: whose design matrix has rank 10 works: this one gives a condition number of
+#: 28.2, six others from 2 to 20 radii and 12 to 96 azimuths give 24.3-26.1
+#: (``python scripts/muon_bound_settings.py``). The number multiplies a round-off
+#: of 1e-16, so a denser set gains nothing.
 CANDIDATE_RADII = (1.0, 0.6, 0.3)
 CANDIDATE_AZIMUTHS = 24
 

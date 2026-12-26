@@ -57,7 +57,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, NamedTuple
 
 import numpy as np
-from numba import njit
+from ._jit import njit
 
 from .constants import C_VACUUM_M_PER_NS
 from ._ring_light_numba import (GRAZING_MARGIN_RAD, SMALLEST_BOUND_ANGLE_RAD, add_to_bins, cap_solid_angle,

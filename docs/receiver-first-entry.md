@@ -106,3 +106,23 @@ with a glass radius of 0.216 m. Its figures (`scripts/figures.py glass_entry`):
 | adjoint 3-7. exterior importance by order | ![](figures/glass_entry/07-exterior-orders.png) |
 | vertex 2-4. vertex on the glass by order | ![](figures/glass_entry/08-local-vertex.png) |
 | vertex 5. vertex in the frame of k | ![](figures/glass_entry/09-wave-frame-vertex.png) |
+
+## Negative response next to the glass
+
+The solve of `lighthit.receiver_adjoint` keeps `angular_pairs` Legendre pairs.
+Next to the glass the response of orders 1 and >= 2 changes sharply with the
+direction, and a finite series can swing below zero there. The values are
+stored as computed: clipping them would add light. For an OM of 0.216 m and a
+flat acceptance the angular mean is negative up to this distance from the
+glass:
+
+| `angular_pairs` | order 1 | orders >= 2 |
+|---:|---:|---:|
+| 24 | 0.112 m | 0.401 m |
+| 48 | 0.030 m | 0.132 m |
+| 96 | 0.005 m | 0.033 m |
+| 192 | 0 | nowhere |
+
+(`python scripts/glass_entry_settings.py near_glass`). The tables of the routes
+start at 3 m. A table that starts inside the negative layer is built with a
+warning that names the distance.

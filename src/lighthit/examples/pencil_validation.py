@@ -94,10 +94,11 @@ UNRESOLVED_CELL_STATUSES = ("insufficient_histories", "statistics_limited", "res
 class StrictTolerances:
     r"""Limits of ``--strict``: a larger value of a check is a discrepancy.
 
-    Every limit is a chosen value. The two rounding limits sit many orders of
-    magnitude above double precision (:math:`\epsilon = 2.2\times10^{-16}`),
-    so a rounding difference does not trip them. The margin actually observed
-    is not recorded; it is open.
+    The ``quick`` profile gives :math:`8\times10^{-18}` /m^2 for the order 0,
+    :math:`5\times10^{-16}` at :math:`k = 0` and :math:`1.4\times10^{-14}` for
+    the order 1. The limits lie at least five orders above these roundings and
+    three below the statistical error of the MC (:math:`10^{-3}` of a cell at
+    best), so only an error of a formula or of a quadrature trips them.
 
     Attributes
     ----------

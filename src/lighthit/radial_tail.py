@@ -82,15 +82,22 @@ __all__ = ["ACCEPTANCE_SAMPLES", "ATTENUATION_GRID_M", "ATTENUATION_GRID_NODES",
            "two_field_photons"]
 
 #: :math:`F`: the far-light estimate is the unscattered flux of the far
-#: points times this margin. Measured only at 20-60 m, in the synthetic
-#: water of :func:`lighthit.direct_ring.example_kernel` with coarse tables
-#: (:math:`L = 6`): with the window of a 10 GeV Geant4 electron cut at 20 m,
-#: the estimate exceeded the order :math:`\ge 2` light that the tables give
-#: for the points beyond 20 m by 3.9 to 413 times on the nine OMs where that
-#: light is positive; without the margin it was as low as 0.39 of it. Of the
-#: three other OMs two have no point beyond 20 m and one gets a negative far
-#: light from the coarse tables (``scripts/shower_ge2_settings.py``). The cut
-#: at 300 m in the water of the data bundle is not measured.
+#: points times this margin. The smallest :math:`F` that makes the estimate a
+#: bound is the largest ratio of the order :math:`\ge 2` charge of the tables to
+#: the estimate with :math:`F = 1`. In the water of Baikal, one cluster of 288
+#: OMs and one straight step of 1 mm (the sharpest cone there is) in 200
+#: directions at three places give
+#:
+#: ===========  =====  ======  =======  =======  =======  =======
+#: distance, m  20-50  50-100  100-150  150-200  200-250  250-300
+#: largest       1.30    3.48     4.60     5.02     5.01     4.69
+#: ===========  =====  ======  =======  =======  =======  =======
+#:
+#: A 10 GeV electron in 26 directions gives at most 2.67. The ratio stops
+#: growing at 150 m, so the same margin serves beyond the 300 m of the
+#: tables. 10 is twice the largest ratio: the factor 2 is left for other
+#: water. ``python scripts/far_light_margin.py [EVENT.npz]`` (the table: its
+#: ``DIRECTIONS`` = 200; 26 directions give 4.99).
 TAIL_MARGIN = 10
 
 #: Distances, m, of the table on which :math:`\ln A(r)` is interpolated,

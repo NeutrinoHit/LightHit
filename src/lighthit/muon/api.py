@@ -91,31 +91,15 @@ if TYPE_CHECKING:
 
 #: Factor :math:`m`, dimensionless, on the preview scattered charge in the
 #: selection of the OMs for the full solve
-#: (``AdaptiveScreenConfig.scatter_margin``). Set by hand, not derived: on the
+#: (``AdaptiveScreenConfig.scatter_margin``). Margins of 1, 1.5 and 4
+#: give the same light of muons of 300 GeV and 1 TeV, and on the
 #: golden muons no OM above the threshold was missed and the margin did not
 #: grow (``docs/muon-preview.md``, Selection; ``scripts/muon_preview/selection.py``).
 PREVIEW_SCATTER_MARGIN = 2.
 
-# Settings of the first-entry order 1 of the secondaries
-# (:class:`lighthit.prompt.PromptConfig`), used by ``route_config``.
-
 #: Charge tolerance of the order-1 batch screen, pe
 #: (``docs/muon-secondaries.md``, table of numbers, with its command).
 FIRST_BATCH_CHARGE_TOLERANCE_PE = 1e-6
-#: Tolerance of the width cubature of the detailed pass, dimensionless
-#: (``PromptConfig.fine_covariance_tolerance``; 1e-3 agrees with 1e-4 within
-#: 0.003 %, ``scripts/route_speed/order1_settings.py``).
-FIRST_COVARIANCE_TOLERANCE = 1e-3
-#: Face of the parent pixels, in pixels per cube edge
-#: (``scripts/route_speed/order1_settings.py``).
-FIRST_PARENT_PIXEL_FACE = 16
-#: Parent pixels are used for an OM farther than this many angular spreads of
-#: the pencil, dimensionless.
-FIRST_PARENT_SMOOTHING = 25.0
-#: Parent pixels are used when their children spread in emission time by at
-#: most this, ns; the time condition lowers the 100 GeV pi+ order-1 error from
-#: 0.32 % to 0.005 % (``scripts/route_speed/order1_settings.py``).
-FIRST_PARENT_TIME_SPREAD_NS = 1.0
 
 
 def muon_kernel(kernel: TransportKernel, data: MuonData) -> TransportKernel:
@@ -180,15 +164,12 @@ def route_config() -> JointMuonConfig:
     >>> settings.first_source, settings.first_halo_GeV, settings.ge2_fold
     ('axial', 1.0, True)
     """
-    from ..prompt import PromptConfig
+    from ..prompt import ROUTE_PENCILS, PromptConfig
     return JointMuonConfig(
         ge2_fold=True, first_source='axial', first_halo_GeV=1., primary_cone_line=True,
         first_prompt=PromptConfig(
             screen=False, batch_charge_tolerance_pe=FIRST_BATCH_CHARGE_TOLERANCE_PE,
-            fine_covariance_tolerance=FIRST_COVARIANCE_TOLERANCE,
-            fine_parent_pixel_face=FIRST_PARENT_PIXEL_FACE,
-            fine_parent_smoothing=FIRST_PARENT_SMOOTHING,
-            fine_parent_time_spread_ns=FIRST_PARENT_TIME_SPREAD_NS))
+            **ROUTE_PENCILS))
 
 
 @dataclass(frozen=True)

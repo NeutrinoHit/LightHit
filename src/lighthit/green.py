@@ -250,33 +250,6 @@ class SolverSettings:
         return cls(scattering_degree=24, spatial_degree=96, k_max_per_m=3.0,
                    k_panel_per_m=0.05, k_order=8)
 
-    @classmethod
-    def refined(cls) -> "SolverSettings":
-        """A preset with a finer :math:`k` grid and a larger :math:`J`, but :math:`L = 48`.
-
-        Returns
-        -------
-        SolverSettings
-            :math:`L = 48`, :math:`J = 208`, :math:`k_{max} = 8` /m, panels of
-            0.025 /m with 10 nodes. Against the converged reference
-            (``scripts/green_settings.py``) the charge of a directed photon
-            is 3.9 % low at :math:`18^\\circ`, 0.08-0.4 % off from
-            :math:`45^\\circ` to :math:`135^\\circ`, 5 % high at
-            :math:`171^\\circ` and 30 m and 139 % high straight backward at
-            10 m (defaults: 0.06 %); its spectra up to 0.3 rad/ns are 67 %
-            off at :math:`135^\\circ` and 290 % at :math:`171^\\circ`. An
-            isotropic flash is within :math:`3\\times10^{-4}` (defaults:
-            :math:`2\\times10^{-6}`). It is less accurate than the defaults at
-            most of these points.
-
-        Example
-        -------
-        >>> SolverSettings.refined().scattering_degree
-        48
-        """
-        return cls(scattering_degree=48, spatial_degree=208, k_max_per_m=8.0,
-                   k_panel_per_m=0.025, k_order=10)
-
     def quadrature(self) -> KQuadrature:
         r"""Nodes and tapered weights of the integral over :math:`k` (step 1).
 

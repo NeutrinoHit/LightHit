@@ -102,7 +102,7 @@ from collections.abc import Callable
 from typing import NamedTuple
 
 import numpy as np
-from numba import njit
+from .._jit import njit
 
 from .._phase_function_numba import PhaseTable, scattered_cosine
 from ._surface_preview import (N_CUBIC_MOMENTS, N_MERIDIAN_MOMENTS, add_projected_moments,

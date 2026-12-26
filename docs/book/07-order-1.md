@@ -56,14 +56,21 @@ magnitude along the path; most of it comes from the first metres.
 ## Pencils
 
 An element of length $\ell$ is cut into $\lceil \ell/(\texttt{cell\_m}/2)\rceil$
-pieces, with `PromptConfig.cell_m` = 0.5 m. The Cherenkov ring of a piece is
-sampled at `ring_nodes` = 96 azimuths. A node goes to the bin of its position cell and
-its direction pixel on the cube sphere with `pixel_face` = 32 pixels along a
+pieces, with `PromptConfig.cell_m` = 0.125 m. The Cherenkov ring of a piece is
+sampled at `ring_nodes` = 384 azimuths. A node goes to the bin of its position cell and
+its direction pixel on the cube sphere with `pixel_face` = 128 pixels along a
 face ($6F^2$ pixels). A bin keeps the light-weighted mean and covariance of
 position and direction; the arc of a node and the length of a piece add their
 uniform variances. The
 total light is kept exactly
 (`test_ring_bins_hold_the_moments_of_uniform_rings_on_segments`).
+
+These three numbers are measured on Geant4 electrons in the Baikal-GVD array
+against finer pencils (`scripts/route_speed/order1_settings.py`). They keep the
+order 1 of electrons of 10 MeV to 1 GeV within 0.1 %. Pencils four times coarser
+(0.5 m, 32 pixels, 96 azimuths) miss it by up to 5 %, and by 14 % at one OM of an
+electron of 1 TeV. The shower and muon routes take cells of 0.25 m, which keep
+that electron within 0.34 %; {doc}`/docs/prompt` has the table.
 
 ## Groups of one OM
 
@@ -170,8 +177,8 @@ the tail falls by two orders of magnitude over the next 60 ns.
 
 ## Straight segments
 
-The primary track of a muon, and any source of up to `segment_max_elements` = 256 elements with
-`element_method` = `"auto"`, goes through
+A straight track ({py:class}`~lighthit.sources.CherenkovTrack`), and light
+elements with `PromptConfig(element_method="segment")`, go through
 {py:func}`~lighthit.receiver_segment.segment_order1`: point pencils are placed
 on the segment and on its Cherenkov cone directly, and their profiles are read
 from the geometry tables. Gauss-Legendre panels along the segment shrink
@@ -179,8 +186,7 @@ towards the point where the cone passes through the OM centre, and a panel edge
 sits where the cone crosses the edge of the glass. Halving and doubling the constants of the grading changes the order 1 of
 a 6 m segment by at most $4.2\times10^{-4}$ in the charge and
 $1.3\times10^{-3}$ in the bins (`scripts/order1_accuracy.py`, section 5).
-Larger sources use the grouped algorithm of the previous sections;
-`PromptConfig(element_method="segment")` or `"grouped"` fixes the choice.
+Light elements use the grouped algorithm of the previous sections by default.
 
 `test_order1_of_a_point_element_is_the_ring_reference` runs both algorithms on a
 point element of 2 cm at three OMs against the ring reference of

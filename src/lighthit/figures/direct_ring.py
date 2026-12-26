@@ -170,6 +170,42 @@ def charge_against_distance(distance_m: np.ndarray, light: RingLight, central_ra
     return figure
 
 
+def near_field(distance_radii: np.ndarray, ring_over_rays: np.ndarray, *, near_radii: float,
+               ax: Axes | None = None) -> Figure:
+    r"""Step 5 near an OM: the charge of the ring over that of the rays.
+
+    The ring takes the cap of the OM flat and its rays parallel; the pairs closer
+    than ``RingConfig.near_radii`` sphere radii are integrated ray by ray.
+
+    Parameters
+    ----------
+    distance_radii : (J,) array
+        Distance :math:`r/R` of the OMs from the step, sphere radii.
+    ring_over_rays : (J,) array
+        Charge of the ring over the charge of the rays, summed over the OMs at
+        this distance.
+    near_radii : float
+        Distance below which the package takes the rays, sphere radii.
+    ax : matplotlib axes, optional
+        Where to draw; new axes if omitted.
+
+    Returns
+    -------
+    matplotlib.figure.Figure
+        The figure of ``ax``.
+    """
+    figure, ax = new_axes(ax)
+    ax.plot(distance_radii, ring_over_rays, marker="o", label="ring over rays")
+    ax.axhline(1.0, color="gray", linestyle=":")
+    ax.axvline(near_radii, color="gray", linestyle="--", label="rays to the left, ring to the right")
+    ax.set_xscale("log")
+    ax.set_xlabel("$r/R$")
+    ax.set_ylabel("charge of the ring over the rays")
+    ax.set_title("Near an OM: the ring against the rays")
+    ax.legend()
+    return figure
+
+
 def arrival_times(light: RingLight, edges_ns: np.ndarray, om_index: int, *, ax: Axes | None = None) -> Figure:
     r"""Step 6: the time bins of one OM.
 

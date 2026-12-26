@@ -236,20 +236,19 @@ $J = 768$, $k_{max} = 24$ /m). The table gives the signed
 relative difference of the charge ($\omega = 0$) of a directed photon, then
 the isotropic flash (largest of 7).
 
-| detector | `quick` | defaults | `refined` |
-|---|---:|---:|---:|
-| directed, 9.5 m, $18^\circ$ | −0.46 | −0.034 | −0.039 |
-| directed, 14.1 m, $45^\circ$ | +0.14 | −7.7e-4 | +2.1e-3 |
-| directed, 30.4 m, $171^\circ$ | −5.8 | +0.18 | +0.053 |
-| directed, 10 m, $180^\circ$ | +13 | +6.4e-4 | +1.4 |
-| isotropic, largest | 1.0e-4 | 1.8e-7 | 5.8e-8 |
+| detector | `quick` | defaults |
+|---|---:|---:|
+| directed, 9.5 m, $18^\circ$ | −0.46 | −0.034 |
+| directed, 14.1 m, $45^\circ$ | +0.14 | −7.7e-4 |
+| directed, 30.4 m, $171^\circ$ | −5.8 | +0.18 |
+| directed, 10 m, $180^\circ$ | +13 | +6.4e-4 |
+| isotropic, largest | 1.0e-4 | 1.8e-7 |
+
 
 {py:meth}`~lighthit.green.SolverSettings.quick` ($L = 24$, $J = 96$,
 $k_{max} = 3$ /m) is meant for an isotropic flash.
-{py:meth}`~lighthit.green.SolverSettings.refined` ($L = 48$, $J = 208$,
-$k_{max} = 8$ /m, 0.025 /m panels of 10 nodes) is less accurate than the
-defaults at most of these points. Changing one setting of the defaults at a time shows
-what limits them, for a directed photon:
+Changing one setting of the defaults at a time shows what limits them, for a
+directed photon:
 
 * near the ray, the grid in $k$: at $18^\circ$ the finer grid brings the charge
   from −0.034 to +1.9e-3, and the solver warns above $c = 0.98$;

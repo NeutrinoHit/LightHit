@@ -159,7 +159,7 @@ from dataclasses import dataclass
 from typing import Callable
 
 import numpy as np
-from numba import njit
+from .._jit import njit
 from numpy.polynomial.legendre import leggauss, legint, legval, legvander
 from scipy.linalg import qr
 from scipy.special import eval_legendre
@@ -182,8 +182,10 @@ MONOMIALS = 10
 #: :math:`n_z` from -1 to 1 times :data:`CANDIDATE_AZIMUTHS` azimuths from 0
 #: to :math:`\pi`. Any set whose monomial matrix has rank 10 works; the looks
 #: of the data bundle's atlas come from this one (condition number of
-#: :math:`M` 26.96, ``tests/test_track_ge2_primitive.py``). Not scanned:
-#: a new set needs a new atlas (``docs/muon-ge2.md``, "Numbers to measure").
+#: :math:`M` 26.96, ``tests/test_track_ge2_primitive.py``). Sets with half, twice
+#: and four times the cosines and azimuths give 24.3, 24.1 and 26.6
+#: (``python scripts/muon_bound_settings.py``): it multiplies a round-off of
+#: 1e-16, so a denser set gains nothing.
 CANDIDATE_COSINES = 21
 CANDIDATE_AZIMUTHS = 25
 
@@ -196,12 +198,18 @@ RADIAL_ROUNDOFF = 2 * np.finfo(float).eps
 #: Gauss-Legendre order :math:`p` of the panels of :class:`SegmentPrimitive`
 #: by default: exact for a Legendre series of degree 7 per panel. The data
 #: bundle's atlas uses 10 (``tools/tables/build_track_ge2_atlas.py
-#: --order``). Not scanned (``docs/muon-ge2.md``, "Numbers to measure").
+#: --order``). At 3 to 200 m from the track the largest error of a piece is
+#: 4.5e-2, 6.8e-3, 8e-4 and 2.3e-4 of its charge at any frequency for the
+#: orders 6, 8, 10 and 12, and below 5e-7 in the charge from order 8 on
+#: (``python scripts/atlas_settings.py ge2``; ``docs/muon-ge2.md``).
 PANEL_ORDER = 8
 
 #: Longest panel of :func:`track_ge2_axial_edges`, m, and the largest step
 #: of the angle variable :math:`\psi` (step 6): the settings of the data bundle's
-#: atlas. Not scanned (``docs/muon-ge2.md``, "Numbers to measure").
+#: atlas. The angle step rules near the track, the longest panel far from it:
+#: twice the step raises the largest error of the spectrum from 8e-4 to 1.6e-2
+#: at 10 m, panels of 8 m from 5e-4 to 5.8e-2 at 200 m
+#: (``python scripts/atlas_settings.py ge2``; ``docs/muon-ge2.md``).
 MAX_PANEL_M = 4.0
 ASINH_STEP = 0.15
 

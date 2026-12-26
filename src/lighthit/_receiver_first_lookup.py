@@ -113,7 +113,7 @@ import math
 from typing import NamedTuple
 
 import numpy as np
-from numba import njit
+from ._jit import njit
 
 from .receiver_time import deposit_cdf
 
@@ -275,12 +275,16 @@ def path_width(r: float, theta: float, R: float, g: float) -> float:
     term is the crossing of the glass; the second the path beside the
     straight line that a scattering of the typical angle :math:`1 - |g|`
     adds at the broadside; the third the detour of a pencil turned away
-    from the OM. The factors 1/2 and 1/4 and the ratio
-    :math:`(1 - |g|)/(1 + |g|)` (``forward_ratio``) are not derived here and
-    their origin is open: no derivation and no script that chose them against
-    the fine time grid is recorded. They place the time nodes of the tables
-    (``docs/order1.md``, section "Lookup and time bins"), so the table
-    accuracy depends on them.
+    from the OM. The weights 1/2 and 1/4 and the ratio
+    :math:`(1 - |g|)/(1 + |g|)` (``forward_ratio``) only place the nodes; the
+    light is exact at every node for any :math:`w`. In water with :math:`g = 0.9`
+    the median excess path of the light is 0.14-1.4 of :math:`w` for pencils
+    at 3-100 m and 0.1-3 rad. Read linearly in :math:`u` between 513 nodes the
+    cumulative light is off by at most 0.8e-3 of the charge up to 30 m and
+    1.5 rad and by 3.4e-3 for a pencil that points away from an OM at 100 m,
+    where :math:`w` is 7 times too long. A quarter of :math:`w` gives 1.0e-3 there
+    and no more than 0.2e-3 up to 30 m; the tables in use hold the nodes of the
+    present :math:`w` (``python scripts/order1_path_scale.py``).
 
     Parameters
     ----------

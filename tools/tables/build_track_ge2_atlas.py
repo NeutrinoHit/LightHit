@@ -144,9 +144,8 @@ from lighthit.receiver_vertex import ReceiverVertexConfig
 
 #: Henyey-Greenstein asymmetry given to the medium of an installed optical
 #: provider, which does not supply one: the value LightHit takes for Baikal
-#: water (``lighthit.medium``, where the chosen-by-hand status of the default
-#: medium is stated). Its measured origin is open; ``check_cached_medium``
-#: requires it to equal the value the directional tables were solved with.
+#: water (``lighthit.medium``), an input of the water model.
+#: ``check_cached_medium`` requires it to equal the value the directional tables were solved with.
 PROVIDER_G = .9
 
 #: Highest acceptance degree the atlas represents: its rows hold the
@@ -157,8 +156,9 @@ MAX_ACCEPTANCE_DEGREE = 3
 
 #: Default impact radii, m: from just inside the lower end to just inside
 #: the upper end of the radial window (3, 300) m of the kernel
-#: (``lighthit.transport.KernelConfig.radial_range_m``). The spacing is a
-#: choice of the build, open (README, "Open numerical choices").
+#: (``lighthit.transport.KernelConfig.radial_range_m``). The
+#: refinement adds a row in every interval whose midpoint fails the check
+#: (step 3): the bundle ends with 39 rows.
 DEFAULT_NODES_M = (3.01, 5, 8, 12, 18, 25, 35, 50, 70, 100, 150, 220, 299)
 
 
@@ -166,9 +166,8 @@ DEFAULT_NODES_M = (3.01, 5, 8, 12, 18, 25, 35, 50, 70, 100, 150, 220, 299)
 class ValidationSettings:
     r"""How a midpoint is compared with direct quadrature (step 3).
 
-    The values are the ones the delivered atlas was checked with; their
-    justification is open (README, "Open numerical choices") unless a
-    source is named.
+    The values are the ones the delivered atlas was checked with; its errors
+    are in the README, "Accuracy of the finished tables".
 
     Attributes
     ----------
@@ -276,7 +275,8 @@ def validation_cuts(rho: float, reach: float) -> np.ndarray:
     * :math:`u \in [0.9\rho, 1.1\rho]`, a narrow piece before the OM;
     * :math:`u \in [-1.5\rho, -0.5\rho]`, behind the OM.
 
-    The factors are choices of the check, open.
+    They are the shapes a route asks for, at the closest point and on both
+    sides of it.
 
     Parameters
     ----------
@@ -782,8 +782,8 @@ def load_optics(
 class AtlasBuildSettings:
     r"""The settings of the method that decide which rows exist and how they are judged.
 
-    Their defaults are the command-line defaults; the justification of each
-    is open (README, "Open numerical choices") and is not claimed here.
+    Their defaults are the command-line defaults; the panels and the Gauss
+    order are measured in ``docs/muon-ge2.md``.
 
     Attributes
     ----------

@@ -104,7 +104,7 @@ import math
 from typing import NamedTuple
 
 import numpy as np
-from numba import njit
+from ._jit import njit
 
 from ._receiver_first_lookup import (MOMENTS, AtlasCell, add_profile_to_bins, atlas_cell, bilinear,
                                      outside_time_window, path_width, quadratic_bound_holds)

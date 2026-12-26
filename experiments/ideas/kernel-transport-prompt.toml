@@ -22,7 +22,7 @@ modules = ["lighthit.prompt", "lighthit._prompt_numba", "lighthit.ballistic_fast
 functions = ["TransportKernel.transport_prompt", "prompt.transport_prompt"]
 options = [
   """
-PromptConfig() defaults: element_method='auto', ballistic_method='quadrature', fuse_bands=False, screen=True
+PromptConfig() defaults: element_method='grouped', ballistic_method='quadrature', fuse_bands=False, screen=True
 """,
 ]
 scripts = []

@@ -291,10 +291,10 @@ BOUND_ROUNDOFF = 128 * np.finfo(float).eps
 LINE_BOUND_ROUNDOFF = 64 * np.finfo(float).eps
 
 #: Default number of rectangles of :func:`yukawa_convolution_upper`.
-#: Any number gives a bound; more give a tighter one. 32 is a choice, not a
-#: measurement: the default route uses the elementary bound, and the gain of
-#: more rectangles needs a scan of the bound against :math:`N`
-#: (``docs/muon-primary.md``, "Numbers to measure").
+#: Any number gives a bound; more give a tighter one. At impacts of 3-300 m and
+#: attenuation lengths of 10-50 m the bound with 32 is 1.01-1.50 of the
+#: integral, with 8 up to 2.03, with 128 no more than 1.49; the elementary bound
+#: of the default route is 1.01-1.56 (``python scripts/muon_bound_settings.py``).
 CONVOLUTION_RECTANGLES = 32
 
 

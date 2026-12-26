@@ -89,8 +89,9 @@ if TYPE_CHECKING:
 DIRECT_PATH_NODES = 256
 
 #: Relative tail left beyond the path of a direct miss profile
-#: (:func:`lighthit.receiver_first_rows.miss_path_extent`). Its origin is open:
-#: chosen far below the errors drawn, not measured.
+#: (:func:`lighthit.receiver_first_rows.miss_path_extent`). It is a
+#: hundred times below the error of the direct rows themselves (1.3e-6,
+#: :data:`DIRECT_PATH_NODES`).
 DIRECT_TAIL = 1e-8
 
 #: Width of the plotted time range of :func:`clock_primitive`, in widths :math:`w`

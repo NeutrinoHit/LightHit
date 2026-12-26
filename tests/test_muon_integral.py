@@ -106,9 +106,6 @@ def test_inputs_are_checked_with_the_received_values():
     from lighthit.examples.glass_tables import example_glass_kernel
     kernel = example_glass_kernel([[3., 0., 0.]])
     piece = lh.CherenkovTrack([0., 0., -10.], [0., 0., 1.], 20., cone_model="spectral").to_elements(step_m=20.)
-    with pytest.raises(ValueError, match="got 'auto'"):
-        order1_integrals(kernel, piece, time_origin_ns=np.zeros(1),
-                         config=lh.PromptConfig(element_method="auto"))
     with pytest.raises(ValueError, match="one finite time origin"):
         order1_integrals(kernel, piece, time_origin_ns=np.zeros(2))
 

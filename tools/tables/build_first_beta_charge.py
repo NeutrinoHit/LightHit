@@ -175,16 +175,16 @@ from lighthit.prompt import spectral_tables
 
 #: Lowest anchor speed accepted. A guard of the linear approximation in
 #: :math:`s`: the error of :math:`r(s)(q_0 + sd)` between the ends is of order
-#: :math:`s_a^2`, and :math:`s(0.99) = 0.0203`. The value is a choice, open
-#: (README, "Open numerical choices").
+#: :math:`s_a^2`: with :math:`s(0.99) = 0.0203` it is 4e-4, below the
+#: error of the base atlas (README, "Accuracy of the finished tables").
 MIN_ANCHOR = .99
 
 #: Default anchor speed :math:`\beta_a`: the value of the data bundle
 #: (``lighthit.muon.first_charge_beta_atlas``, "Method").
 DEFAULT_ANCHOR = .999
 
-#: Default radii and speeds of the validation. Choices of the check, open
-#: (README, "Open numerical choices").
+#: Default radii and speeds of the validation: radii between the
+#: nodes of the base atlas over its whole range, speeds from the anchor to 1.
 DEFAULT_CHECK_RADII_M = (4., 10., 30., 80., 180., 280.)
 DEFAULT_CHECK_BETAS = (1., .99999, .9999, .9995)
 
@@ -193,8 +193,9 @@ DEFAULT_CHECK_BETAS = (1., .99999, .9999, .9995)
 SPECTRAL_ORDER = NUMERICS.spectral_order
 
 #: Shortest piece, in units of :math:`\rho`, that the route reads from the
-#: mode. The check compares short intervals with direct order 1 integration
-#: (``docs/muon-ge2.md``, "Numbers to measure").
+#: mode. At this width the charge is within 1.2e-3 of the direct integral
+#: at 5, 20 and 80 m, at 0.02 :math:`\rho` within 1.3e-2
+#: (``python scripts/atlas_settings.py span``; ``docs/muon-ge2.md``).
 MINIMUM_SPAN_OVER_RHO = .05
 
 #: Radius of the state computed once before the timed rows, m. It only has
@@ -202,7 +203,8 @@ MINIMUM_SPAN_OVER_RHO = .05
 COMPILE_RHO_M = 10.
 
 #: :math:`q_{\rm floor}`, pe: below this charge the scaled error is taken
-#: relative to the floor. A choice of the check, open.
+#: relative to the floor. A hundred pieces at the floor together stay a
+#: factor 10 below the threshold of 0.01 pe.
 CHARGE_FLOOR_PE = 1e-5
 
 #: Floor of the denominator of the plain relative error: a reference of
@@ -211,7 +213,7 @@ ZERO_GUARD = 1e-300
 
 #: Largest scaled error accepted on the regular cuts, 1 %
 #: (``lighthit.muon.first_charge_beta_atlas``: "within 1 % of
-#: max(|q|, 1e-5 pe)"). A choice of the check, open.
+#: max(|q|, 1e-5 pe)"): below the Poisson error of an OM up to 10,000 pe.
 SCALED_TOLERANCE = .01
 
 T = TypeVar('T')
@@ -269,9 +271,10 @@ class ValidationCut:
 #: The first four are the segments of the wavelength rule
 #: (``build_response_cubature.SEGMENT_CUTS``: wide, root, edge, back). The
 #: last three are short pieces at the cone point, where the charge changes
-#: fastest with :math:`\beta`. The widths are choices of the check, open
-#: (README, "Open numerical choices"); the offset 0.037 of the last cut
-#: places a short piece just past the cone point, and is open as well.
+#: fastest with :math:`\beta`. Two of them have the width
+#: ``MINIMUM_SPAN_OVER_RHO``, the shortest the route reads; the offset 0.037
+#: of the last cut is above half that width, so the piece lies past the cone
+#: point.
 #:
 #: The narrow cut at the cone point is 0.006 :math:`\rho` wide, far below
 #: ``MINIMUM_SPAN_OVER_RHO``: the piece lies inside one cell of the base

@@ -166,7 +166,7 @@ fields and the metadata to a file, and
 {py:func}`~lighthit.viewer.write_event_viewer` turns a response into an
 offline HTML viewer.
 
-```{figure} ../figures/direct_ring/11-cluster-charge.png
+```{figure} ../figures/direct_ring/12-cluster-charge.png
 :width: 80%
 
 One column of the response: the charge per OM, here the direct light of a

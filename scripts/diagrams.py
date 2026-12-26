@@ -38,7 +38,7 @@ LAYERS: dict[str, list[str]] = {
     "sources": ["g4_source", "sources", "emission", "track_arrival", "emission_cells", "cell_numbering"],
     "shower-nodes": ["shower_nodes"],
     "order0": ["direct_ring", "ring_cells", "_direct_ring_numba", "_ring_strings_numba", "_ring_light_numba",
-               "_spread_cone_numba"],
+               "_spread_cone_numba", "_near_ring_numba"],
     "rte": ["angular", "_angular_numba", "green", "single", "single_fast", "readout"],
     "tables": ["cache", "rotation", "directional", "_directional_numba"],
     "order2": ["axial_source", "axial_fast", "band_fold", "axial_slices", "transverse_stencil",

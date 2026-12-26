@@ -37,7 +37,7 @@ modules = [
 functions = []
 options = [
   "PromptConfig.fuse_bands (route: True; PromptConfig default False)",
-  "PromptConfig.fused_pixel_face (route: 96; muon route secondaries: 64)",
+  "PromptConfig.fused_pixel_face (routes and default: 128)",
 ]
 scripts = []
 tests = ["tests/test_shower_route.py", "tests/test_prompt.py"]

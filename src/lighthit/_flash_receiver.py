@@ -104,8 +104,8 @@ absorption-only estimate
 
 satisfies ``OUTSIDE_RANGE_SAFETY`` :math:`\times E \ge` threshold. :math:`E` is
 the flux of a medium without scattering at the nearest point of the sphere;
-the factor 10 is a hand-chosen margin (see ``docs/computation.md``), not a
-measured bound or a derived one.
+the factor is twice the largest measured ratio of the scattered light to
+:math:`E` (:data:`OUTSIDE_RANGE_SAFETY`).
 
 Single frequency node. With a single frequency node only the charge exists: the two scattered
 orders are not Fourier-inverted and their time bins stay zero. The charge is
@@ -135,9 +135,12 @@ if TYPE_CHECKING:
 DIRECT_POLAR_NODES = 2 * 12
 DIRECT_AZIMUTH_NODES = 2 * 8
 # Margin of the absorption-only coverage estimate E (module docstring, "Coverage"):
-# a run is refused if OUTSIDE_RANGE_SAFETY * E >= threshold. Hand-chosen heuristic,
-# described in docs/computation.md; no measurement supports the value 10.
-OUTSIDE_RANGE_SAFETY = 10
+# a run is refused if OUTSIDE_RANGE_SAFETY * E >= threshold. For isotropic flashes of
+# 450 nm at 15 places in and beside a cluster of the Baikal array the light of orders
+# 1 and >= 2 is at most 0.12, 0.33, 0.68, 0.69, 0.56 and 0.37 of E at 3-10, 10-30,
+# 30-100, 100-200, 200-300 and 300-400 m (python scripts/flash_range_margin.py).
+# Twice the largest: the factor 2 is left for other water.
+OUTSIDE_RANGE_SAFETY = 1.4
 #: Cosines at which the largest acceptance of that estimate is looked up on [-1, 1].
 ACCEPTANCE_SCAN_NODES = 201
 
@@ -564,8 +567,8 @@ def _absorption_estimate(detector, geometry: _FlashGeometry, absorption_per_m, *
     This is the flux of a medium without scattering at the nearest point of
     the sphere, where the path is :math:`d-R`. Scattered light arrives from
     all sides, so the largest acceptance is taken: an OM that looks away from
-    the flash and is blind from behind still gets it. It is a heuristic for
-    the light left out of OMs outside the table, not a proven bound.
+    the flash and is blind from behind still gets it. It is measured,
+    not proven, to exceed the light left out (:data:`OUTSIDE_RANGE_SAFETY`).
     """
     distance_m = geometry.distance_m
     radius_m = geometry.radius_m

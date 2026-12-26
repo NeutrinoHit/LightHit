@@ -862,7 +862,6 @@ classDiagram
     max_a_breaks : int
     min_distance_m : float
     element_method : str
-    segment_max_elements : int
     cell_m : float
     pixel_face : int
     ring_nodes : int
@@ -1436,7 +1435,6 @@ flowchart LR
     prompt_acceptance_polynomial[acceptance_polynomial]
     prompt_thread_count[thread_count]
     prompt_elements_above_threshold[elements_above_threshold]
-    prompt_choose_algorithm[choose_algorithm]
     prompt_clock_origins[clock_origins]
     prompt_prepare_source[prepare_source]
     prompt_emitted_photons[emitted_photons]
@@ -1496,6 +1494,8 @@ flowchart LR
     prompt_response__run_record[_run_record]
     prompt_response__order1_record[_order1_record]
   end
+  _jit_njit([_jit.njit])
+  _jit_prange([_jit.prange])
   _portable_same_values([_portable.same_values])
   _receiver_prompt_numba_BandCharge([_receiver_prompt_numba.BandCharge])
   _receiver_prompt_numba_BandTime([_receiver_prompt_numba.BandTime])
@@ -1522,8 +1522,17 @@ flowchart LR
   receiver_first_rows_TableCell([receiver_first_rows.TableCell])
   receiver_first_spectral_PreparedBand([receiver_first_spectral.PreparedBand])
   receiver_segment_Order1Result([receiver_segment.Order1Result])
+  _prompt_numba__add_second_moments --> _jit_njit
+  _prompt_numba__cell_number --> _jit_njit
+  _prompt_numba__grow_table --> _jit_njit
   _prompt_numba__grow_table --> _prompt_numba__hash_slot
+  _prompt_numba__hash_slot --> _jit_njit
+  _prompt_numba__occupied_bins --> _jit_njit
+  _prompt_numba__pencils_from_sums --> _jit_njit
   _prompt_numba__pencils_from_sums --> _prompt_numba_normal_plane
+  _prompt_numba__pieces_of --> _jit_njit
+  _prompt_numba__subsegment_point --> _jit_njit
+  _prompt_numba_compress_subsegments --> _jit_njit
   _prompt_numba_compress_subsegments --> _prompt_numba__add_second_moments
   _prompt_numba_compress_subsegments --> _prompt_numba__cell_number
   _prompt_numba_compress_subsegments --> _prompt_numba__grow_table
@@ -1533,34 +1542,65 @@ flowchart LR
   _prompt_numba_compress_subsegments --> _prompt_numba__subsegment_point
   _prompt_numba_compress_subsegments --> _prompt_numba_cube_sphere_pixel
   _prompt_numba_compress_subsegments --> _prompt_numba_normal_plane
+  _prompt_numba_cube_sphere_pixel --> _jit_njit
+  _prompt_numba_finish_pencils --> _jit_njit
   _prompt_numba_finish_pencils --> _prompt_numba__pencils_from_sums
+  _prompt_numba_hierarchy_keys --> _jit_njit
+  _prompt_numba_hierarchy_pencils --> _jit_njit
   _prompt_numba_hierarchy_pencils --> _prompt_numba__pencils_from_sums
+  _prompt_numba_min_distance_to_segments --> _jit_njit
+  _prompt_numba_min_distance_to_segments --> _jit_prange
+  _prompt_numba_normal_plane --> _jit_njit
+  _prompt_numba_pencil_shape --> _jit_njit
+  _prompt_numba_subsegment_cells --> _jit_njit
   _prompt_numba_subsegment_cells --> _prompt_numba__cell_number
   _prompt_numba_subsegment_cells --> _prompt_numba__pieces_of
   _prompt_numba_subsegment_cells --> _prompt_numba__subsegment_point
+  _receiver_acceptance_moments_add_look_monomials --> _jit_njit
+  _receiver_acceptance_moments_add_narrow_moments --> _jit_njit
+  _receiver_acceptance_moments_rotate_weights_into --> _jit_njit
   _receiver_acceptance_moments_rotate_weights_into --> _receiver_acceptance_moments_second_moment
   _receiver_acceptance_moments_rotate_weights_into --> _receiver_acceptance_moments_third_moment
+  _receiver_acceptance_moments_second_moment --> _jit_njit
+  _receiver_acceptance_moments_third_moment --> _jit_njit
+  _receiver_angle_cells_bit_lut_theta_index --> _jit_njit
   _receiver_angle_cells_bit_lut_theta_index --> _receiver_angle_cells_float64_bits
   _receiver_angle_cells_bit_lut_theta_index --> _receiver_angle_cells_scalar_theta_index
   _receiver_angle_cells_bit_lut_theta_index --> _receiver_angle_cells_threshold_theta_index
+  _receiver_angle_cells_build_theta_bit_lut --> _jit_njit
   _receiver_angle_cells_build_theta_bit_lut --> _receiver_angle_cells_float64_bits
+  _receiver_angle_cells_build_theta_thresholds --> _jit_njit
   _receiver_angle_cells_build_theta_thresholds --> _receiver_angle_cells_scalar_theta_index
+  _receiver_angle_cells_scalar_theta_index --> _jit_njit
+  _receiver_angle_cells_theta_cell --> _jit_njit
   _receiver_angle_cells_theta_cell --> _receiver_angle_cells_bit_lut_theta_index
   _receiver_angle_cells_theta_cell --> _receiver_angle_cells_scalar_theta_index
+  _receiver_angle_cells_threshold_theta_index --> _jit_njit
   _receiver_angle_cells_threshold_theta_index --> _receiver_angle_cells_scalar_theta_index
+  _receiver_band_first__band_profile --> _jit_njit
   _receiver_band_first__band_profile --> _receiver_band_first_fold_row
   _receiver_band_first__band_profile --> _receiver_band_first_node_paths
+  _receiver_band_first__charge_scale --> _jit_njit
+  _receiver_band_first__check_inside_table --> _jit_njit
+  _receiver_band_first__contract_moments --> _jit_njit
   _receiver_band_first__contract_moments --> _receiver_band_first__moment_weight
   _receiver_band_first__contract_moments --> _receiver_first_lookup_bilinear
+  _receiver_band_first__moment_weight --> _jit_njit
+  _receiver_band_first_charge_bounds --> _jit_njit
   _receiver_band_first_charge_bounds --> _receiver_band_first__charge_scale
   _receiver_band_first_charge_bounds --> _receiver_band_first__check_inside_table
   _receiver_band_first_charge_bounds --> _receiver_band_first__contract_moments
   _receiver_band_first_charge_bounds --> _receiver_first_lookup_atlas_cell
+  _receiver_band_first_charge_only --> _jit_njit
   _receiver_band_first_charge_only --> _receiver_band_first__charge_scale
   _receiver_band_first_charge_only --> _receiver_band_first__check_inside_table
   _receiver_band_first_charge_only --> _receiver_band_first__contract_moments
   _receiver_band_first_charge_only --> _receiver_first_lookup_atlas_cell
+  _receiver_band_first_fold_row --> _jit_njit
+  _receiver_band_first_node_paths --> _jit_njit
   _receiver_band_first_node_paths --> _receiver_first_lookup_path_width
+  _receiver_band_first_profile_primitive --> _jit_njit
+  _receiver_band_first_sum_band_groups --> _jit_njit
   _receiver_band_first_sum_band_groups --> _receiver_band_first__band_profile
   _receiver_band_first_sum_band_groups --> _receiver_band_first__charge_scale
   _receiver_band_first_sum_band_groups --> _receiver_band_first__moment_weight
@@ -1570,35 +1610,64 @@ flowchart LR
   _receiver_band_first_sum_band_groups --> _receiver_first_lookup_outside_time_window
   _receiver_band_first_sum_band_groups --> _receiver_first_lookup_quadratic_bound_holds
   _receiver_band_first_sum_band_groups --> receiver_time_deposit_cdf
+  _receiver_emission_geometry_exact_pencil_geometry_ids --> _jit_njit
   _receiver_emission_geometry_exact_pencil_geometry_ids --> _receiver_emission_geometry_mix_bits
+  _receiver_emission_geometry_mix_bits --> _jit_njit
   _receiver_emission_geometry_share_pencil_geometry --> _receiver_emission_geometry_exact_pencil_geometry_ids
+  _receiver_first_groups__add_geometry --> _jit_njit
+  _receiver_first_groups__add_pencil --> _jit_njit
   _receiver_first_groups__add_pencil --> _receiver_acceptance_moments_add_look_monomials
   _receiver_first_groups__add_pencil --> _receiver_acceptance_moments_add_narrow_moments
   _receiver_first_groups__add_pencil --> _receiver_first_groups__add_geometry
+  _receiver_first_groups__all_late --> _jit_njit
+  _receiver_first_groups__angle_of_group --> _jit_njit
+  _receiver_first_groups__emit_cubature --> _jit_njit
   _receiver_first_groups__emit_cubature --> _receiver_acceptance_moments_rotate_weights_into
   _receiver_first_groups__emit_cubature --> _receiver_first_groups__set_node
   _receiver_first_groups__emit_cubature --> _receiver_first_groups_tilted_frame
+  _receiver_first_groups__emit_group --> _jit_njit
   _receiver_first_groups__emit_group --> _receiver_first_groups__set_node
+  _receiver_first_groups__emit_nodes --> _jit_njit
   _receiver_first_groups__emit_nodes --> _receiver_first_groups__emit_cubature
   _receiver_first_groups__emit_nodes --> _receiver_first_groups__emit_group
   _receiver_first_groups__emit_nodes --> _receiver_first_groups__emit_two_angles
   _receiver_first_groups__emit_nodes --> _receiver_first_groups__empty_nodes
   _receiver_first_groups__emit_nodes --> _receiver_first_groups__group_summary
+  _receiver_first_groups__emit_two_angles --> _jit_njit
   _receiver_first_groups__emit_two_angles --> _receiver_first_groups__set_node
+  _receiver_first_groups__empty_nodes --> _jit_njit
+  _receiver_first_groups__empty_store --> _jit_njit
+  _receiver_first_groups__empty_table --> _jit_njit
+  _receiver_first_groups__find_geometry --> _jit_njit
   _receiver_first_groups__find_geometry --> _receiver_first_groups__separation
   _receiver_first_groups__find_geometry --> _receiver_first_groups__store_geometry
   _receiver_first_groups__find_geometry --> _receiver_first_groups__stored_geometry
   _receiver_first_groups__find_geometry --> _receiver_first_groups_pencil_geometry
+  _receiver_first_groups__group_row --> _jit_njit
   _receiver_first_groups__group_row --> _receiver_first_groups__group_slot
+  _receiver_first_groups__group_slot --> _jit_njit
   _receiver_first_groups__group_slot --> _receiver_emission_geometry_mix_bits
+  _receiver_first_groups__group_summary --> _jit_njit
   _receiver_first_groups__group_summary --> _receiver_first_groups__angle_of_group
+  _receiver_first_groups__grow_groups --> _jit_njit
   _receiver_first_groups__grow_groups --> _receiver_first_groups__group_slot
+  _receiver_first_groups__regroup --> _jit_njit
   _receiver_first_groups__regroup --> _receiver_first_groups__angle_of_group
   _receiver_first_groups__regroup --> _receiver_first_groups__empty_table
   _receiver_first_groups__regroup --> _receiver_first_groups__group_row
   _receiver_first_groups__regroup --> _receiver_first_groups__grow_groups
   _receiver_first_groups__regroup --> _receiver_first_groups_angle_cell
+  _receiver_first_groups__separation --> _jit_njit
+  _receiver_first_groups__set_node --> _jit_njit
+  _receiver_first_groups__store_geometry --> _jit_njit
+  _receiver_first_groups__stored_geometry --> _jit_njit
+  _receiver_first_groups_angle_cell --> _jit_njit
   _receiver_first_groups_angle_cell --> _receiver_angle_cells_theta_cell
+  _receiver_first_groups_angular_spread --> _jit_njit
+  _receiver_first_groups_parent_stands --> _jit_njit
+  _receiver_first_groups_pencil_frame --> _jit_njit
+  _receiver_first_groups_pencil_geometry --> _jit_njit
+  _receiver_first_groups_pencil_groups --> _jit_njit
   _receiver_first_groups_pencil_groups --> _receiver_first_groups__add_pencil
   _receiver_first_groups_pencil_groups --> _receiver_first_groups__all_late
   _receiver_first_groups_pencil_groups --> _receiver_first_groups__emit_nodes
@@ -1612,32 +1681,60 @@ flowchart LR
   _receiver_first_groups_pencil_groups --> _receiver_first_groups_angular_spread
   _receiver_first_groups_pencil_groups --> _receiver_first_groups_parent_stands
   _receiver_first_groups_pencil_groups --> _receiver_first_groups_pencil_frame
+  _receiver_first_groups_tilted_frame --> _jit_njit
+  _receiver_first_lookup__check_group_geometry --> _jit_njit
+  _receiver_first_lookup__coefficients --> _jit_njit
   _receiver_first_lookup__coefficients --> _receiver_first_lookup__field_scale
+  _receiver_first_lookup__contract_fields --> _jit_njit
   _receiver_first_lookup__contract_fields --> _receiver_first_lookup__field_scale
   _receiver_first_lookup__contract_fields --> _receiver_first_lookup__in_cell
+  _receiver_first_lookup__deposit_quadratic --> _jit_njit
   _receiver_first_lookup__deposit_quadratic --> _receiver_first_lookup_quadratic_bound_holds
   _receiver_first_lookup__deposit_quadratic --> receiver_time_deposit_cdf
+  _receiver_first_lookup__field_scale --> _jit_njit
+  _receiver_first_lookup__group_charge --> _jit_njit
   _receiver_first_lookup__group_charge --> _receiver_first_lookup__in_cell
+  _receiver_first_lookup__group_primitive --> _jit_njit
   _receiver_first_lookup__group_primitive --> _receiver_first_lookup__in_cell
+  _receiver_first_lookup__group_profile --> _jit_njit
   _receiver_first_lookup__group_profile --> _receiver_first_lookup__profile_node_major
   _receiver_first_lookup__group_profile --> _receiver_first_lookup__profile_time_major
+  _receiver_first_lookup__in_cell --> _jit_njit
   _receiver_first_lookup__in_cell --> _receiver_first_lookup_bilinear
+  _receiver_first_lookup__prepared_cell --> _jit_njit
+  _receiver_first_lookup__profile_node_major --> _jit_njit
   _receiver_first_lookup__profile_node_major --> _receiver_first_lookup__in_cell
+  _receiver_first_lookup__profile_time_major --> _jit_njit
   _receiver_first_lookup__profile_time_major --> _receiver_first_lookup__in_cell
+  _receiver_first_lookup__scaled_cell --> _jit_njit
   _receiver_first_lookup__scaled_cell --> _receiver_first_lookup__spectral_scale
   _receiver_first_lookup__scaled_cell --> _receiver_first_lookup_atlas_cell
+  _receiver_first_lookup__spectral_scale --> _jit_njit
+  _receiver_first_lookup__store_cell --> _jit_njit
+  _receiver_first_lookup_add_profile_to_bins --> _jit_njit
   _receiver_first_lookup_add_profile_to_bins --> _receiver_first_lookup_cdf_at_edge
+  _receiver_first_lookup_atlas_cell --> _jit_njit
   _receiver_first_lookup_atlas_cell --> _receiver_first_lookup_path_width
+  _receiver_first_lookup_bilinear --> _jit_njit
+  _receiver_first_lookup_cdf_at_edge --> _jit_njit
   _receiver_first_lookup_cdf_at_edge --> _receiver_first_lookup_local_cdf_average
   _receiver_first_lookup_cdf_at_edge --> _receiver_first_lookup_profile_at
+  _receiver_first_lookup_charge_and_time_bounds --> _jit_njit
   _receiver_first_lookup_charge_and_time_bounds --> _receiver_first_lookup__check_group_geometry
   _receiver_first_lookup_charge_and_time_bounds --> _receiver_first_lookup__contract_fields
   _receiver_first_lookup_charge_and_time_bounds --> _receiver_first_lookup__scaled_cell
   _receiver_first_lookup_charge_and_time_bounds --> _receiver_first_lookup__store_cell
+  _receiver_first_lookup_charge_groups --> _jit_njit
   _receiver_first_lookup_charge_groups --> _receiver_first_lookup__check_group_geometry
   _receiver_first_lookup_charge_groups --> _receiver_first_lookup__contract_fields
   _receiver_first_lookup_charge_groups --> _receiver_first_lookup__scaled_cell
+  _receiver_first_lookup_local_cdf_average --> _jit_njit
   _receiver_first_lookup_local_cdf_average --> _receiver_first_lookup_profile_at
+  _receiver_first_lookup_outside_time_window --> _jit_njit
+  _receiver_first_lookup_path_width --> _jit_njit
+  _receiver_first_lookup_profile_at --> _jit_njit
+  _receiver_first_lookup_quadratic_bound_holds --> _jit_njit
+  _receiver_first_lookup_sum_groups --> _jit_njit
   _receiver_first_lookup_sum_groups --> _receiver_first_lookup__check_group_geometry
   _receiver_first_lookup_sum_groups --> _receiver_first_lookup__coefficients
   _receiver_first_lookup_sum_groups --> _receiver_first_lookup__deposit_quadratic
@@ -1648,38 +1745,64 @@ flowchart LR
   _receiver_first_lookup_sum_groups --> _receiver_first_lookup__scaled_cell
   _receiver_first_lookup_sum_groups --> _receiver_first_lookup_add_profile_to_bins
   _receiver_first_lookup_sum_groups --> _receiver_first_lookup_outside_time_window
+  _receiver_first_lookup_time_cdf_rows --> _jit_njit
   _receiver_first_lookup_time_cdf_rows --> _receiver_first_lookup_atlas_cell
   _receiver_first_lookup_time_cdf_rows --> _receiver_first_lookup_outside_time_window
+  _receiver_geometry_fold_exponential_moments --> _jit_njit
+  _receiver_geometry_fold_fold_coefficients --> _jit_njit
   _receiver_geometry_fold_fold_coefficients --> _receiver_geometry_fold_panel_integral
+  _receiver_geometry_fold_panel_integral --> _jit_njit
   _receiver_geometry_fold_panel_integral --> _receiver_geometry_fold_exponential_moments
+  _receiver_geometry_lookup__checked_path_nodes --> _jit_njit
   _receiver_geometry_lookup__checked_path_nodes --> _receiver_geometry_lookup_pencil_in_atlas
+  _receiver_geometry_lookup__fold_ray --> _jit_njit
   _receiver_geometry_lookup__fold_ray --> _receiver_geometry_lookup_fold_linear_moments
   _receiver_geometry_lookup__fold_ray --> _receiver_geometry_lookup_look_weights
   _receiver_geometry_lookup__fold_ray --> _receiver_geometry_lookup_moment_profile
+  _receiver_geometry_lookup__fold_single --> _jit_njit
   _receiver_geometry_lookup__fold_single --> _receiver_geometry_lookup_fold_weighted_pencil
   _receiver_geometry_lookup__fold_single --> _receiver_geometry_lookup_look_weights
   _receiver_geometry_lookup__fold_single --> _receiver_geometry_lookup_pencil_path
+  _receiver_geometry_lookup__sum_segment --> _jit_njit
   _receiver_geometry_lookup__sum_segment --> _receiver_geometry_lookup__fold_ray
   _receiver_geometry_lookup__sum_segment --> _receiver_geometry_lookup__fold_single
   _receiver_geometry_lookup__sum_segment --> _receiver_geometry_lookup_add_bin_charges
   _receiver_geometry_lookup__sum_segment --> _receiver_geometry_lookup_add_look_charges
+  _receiver_geometry_lookup_add_bin_charges --> _jit_njit
+  _receiver_geometry_lookup_add_look_charges --> _jit_njit
+  _receiver_geometry_lookup_contracted_profile --> _jit_njit
   _receiver_geometry_lookup_contracted_profile --> _receiver_geometry_lookup_contracted_row
   _receiver_geometry_lookup_contracted_profile --> _receiver_geometry_lookup_grid_node_count
   _receiver_geometry_lookup_contracted_profile --> _receiver_geometry_lookup_merge_coincident_nodes
   _receiver_geometry_lookup_contracted_profile --> _receiver_geometry_lookup_path_node
+  _receiver_geometry_lookup_contracted_row --> _jit_njit
   _receiver_geometry_lookup_contracted_row --> _receiver_first_lookup_bilinear
+  _receiver_geometry_lookup_end_slope --> _jit_njit
+  _receiver_geometry_lookup_fill_moments --> _jit_njit
   _receiver_geometry_lookup_fill_moments --> _receiver_first_lookup_bilinear
+  _receiver_geometry_lookup_fold_linear_moments --> _jit_njit
+  _receiver_geometry_lookup_fold_weighted_pencil --> _jit_njit
   _receiver_geometry_lookup_fold_weighted_pencil --> _receiver_geometry_lookup_panel_weight
+  _receiver_geometry_lookup_grid_node_count --> _jit_njit
   _receiver_geometry_lookup_grid_node_count --> _receiver_geometry_lookup_path_node
+  _receiver_geometry_lookup_look_weights --> _jit_njit
+  _receiver_geometry_lookup_merge_coincident_nodes --> _jit_njit
+  _receiver_geometry_lookup_moment_profile --> _jit_njit
   _receiver_geometry_lookup_moment_profile --> _receiver_geometry_lookup_fill_moments
   _receiver_geometry_lookup_moment_profile --> _receiver_geometry_lookup_grid_node_count
   _receiver_geometry_lookup_moment_profile --> _receiver_geometry_lookup_merge_coincident_nodes
   _receiver_geometry_lookup_moment_profile --> _receiver_geometry_lookup_path_node
   _receiver_geometry_lookup_moment_profile --> _receiver_geometry_lookup_pencil_path
+  _receiver_geometry_lookup_panel_weight --> _jit_njit
+  _receiver_geometry_lookup_path_node --> _jit_njit
+  _receiver_geometry_lookup_pchip_coefficients --> _jit_njit
   _receiver_geometry_lookup_pchip_coefficients --> _receiver_geometry_lookup_end_slope
+  _receiver_geometry_lookup_pencil_in_atlas --> _jit_njit
+  _receiver_geometry_lookup_pencil_path --> _jit_njit
   _receiver_geometry_lookup_pencil_path --> _receiver_first_lookup_atlas_cell
   _receiver_geometry_lookup_pencil_path --> _receiver_geometry_lookup_unit_entry_path
   _receiver_geometry_lookup_pencil_path --> _receiver_geometry_lookup_unit_path_width
+  _receiver_geometry_lookup_sum_geometry_groups --> _jit_njit
   _receiver_geometry_lookup_sum_geometry_groups --> _receiver_geometry_fold_fold_coefficients
   _receiver_geometry_lookup_sum_geometry_groups --> _receiver_geometry_lookup_add_bin_charges
   _receiver_geometry_lookup_sum_geometry_groups --> _receiver_geometry_lookup_contracted_profile
@@ -1687,41 +1810,77 @@ flowchart LR
   _receiver_geometry_lookup_sum_geometry_groups --> _receiver_geometry_lookup_pencil_in_atlas
   _receiver_geometry_lookup_sum_geometry_groups --> _receiver_geometry_lookup_pencil_path
   _receiver_geometry_lookup_sum_geometry_groups --> _receiver_geometry_lookup_unit_tail_bound
+  _receiver_geometry_lookup_sum_linear_pencils --> _jit_njit
+  _receiver_geometry_lookup_sum_linear_pencils --> _jit_prange
   _receiver_geometry_lookup_sum_linear_pencils --> _receiver_geometry_lookup__checked_path_nodes
   _receiver_geometry_lookup_sum_linear_pencils --> _receiver_geometry_lookup__sum_segment
+  _receiver_geometry_lookup_sum_linear_pencils_in_turn --> _jit_njit
   _receiver_geometry_lookup_sum_linear_pencils_in_turn --> _receiver_geometry_lookup__checked_path_nodes
   _receiver_geometry_lookup_sum_linear_pencils_in_turn --> _receiver_geometry_lookup__sum_segment
+  _receiver_geometry_lookup_unit_entry_path --> _jit_njit
+  _receiver_geometry_lookup_unit_path_width --> _jit_njit
+  _receiver_geometry_lookup_unit_tail_bound --> _jit_njit
+  _receiver_prompt_numba__band_om --> _jit_njit
   _receiver_prompt_numba__band_om --> _receiver_band_first_charge_bounds
   _receiver_prompt_numba__band_om --> _receiver_band_first_sum_band_groups
   _receiver_prompt_numba__band_om --> _receiver_prompt_numba__time_levels
   _receiver_prompt_numba__band_om --> receiver_time_group_sum
+  _receiver_prompt_numba__spectrum_bins --> _jit_njit
   _receiver_prompt_numba__spectrum_bins --> _receiver_first_lookup_sum_groups
+  _receiver_prompt_numba__spectrum_om --> _jit_njit
   _receiver_prompt_numba__spectrum_om --> _receiver_first_lookup_charge_and_time_bounds
   _receiver_prompt_numba__spectrum_om --> _receiver_prompt_numba__spectrum_bins
   _receiver_prompt_numba__spectrum_om --> _receiver_prompt_numba__time_levels
   _receiver_prompt_numba__spectrum_om --> receiver_time_group_sum
+  _receiver_prompt_numba__store --> _jit_njit
+  _receiver_prompt_numba__time_levels --> _jit_njit
   _receiver_prompt_numba__time_levels --> receiver_time_choose_levels
+  _receiver_prompt_numba_band_order1 --> _jit_njit
+  _receiver_prompt_numba_band_order1 --> _jit_prange
   _receiver_prompt_numba_band_order1 --> _receiver_first_groups_pencil_groups
   _receiver_prompt_numba_band_order1 --> _receiver_prompt_numba__band_om
   _receiver_prompt_numba_band_order1 --> _receiver_prompt_numba__store
+  _receiver_prompt_numba_band_screen --> _jit_njit
   _receiver_prompt_numba_band_screen --> _receiver_band_first_charge_only
   _receiver_prompt_numba_band_screen --> _receiver_first_groups_pencil_groups
   _receiver_prompt_numba_band_screen --> _receiver_screening_ScreenCharges
+  _receiver_prompt_numba_full_spectrum_order1 --> _jit_njit
+  _receiver_prompt_numba_full_spectrum_order1 --> _jit_prange
   _receiver_prompt_numba_full_spectrum_order1 --> _receiver_first_groups_pencil_groups
   _receiver_prompt_numba_full_spectrum_order1 --> _receiver_prompt_numba__spectrum_om
   _receiver_prompt_numba_full_spectrum_order1 --> _receiver_prompt_numba__store
+  _receiver_prompt_numba_full_spectrum_screen --> _jit_njit
   _receiver_prompt_numba_full_spectrum_screen --> _receiver_first_groups_pencil_groups
   _receiver_prompt_numba_full_spectrum_screen --> _receiver_first_lookup_charge_groups
   _receiver_prompt_numba_full_spectrum_screen --> _receiver_screening_ScreenCharges
+  _receiver_screening__photon_angle --> _jit_njit
+  _receiver_screening__photon_nodes --> _jit_njit
   _receiver_screening__photon_nodes --> _receiver_screening__photon_angle
+  _receiver_screening__radial_gauss_nodes --> _jit_njit
+  _receiver_screening__radial_integrals --> _jit_njit
+  _receiver_screening_inverse_angle_rule --> _jit_njit
+  _receiver_screening_radial_rule --> _jit_njit
   _receiver_screening_radial_rule --> _receiver_screening__photon_angle
   _receiver_screening_radial_rule --> _receiver_screening__photon_nodes
   _receiver_screening_radial_rule --> _receiver_screening__radial_gauss_nodes
   _receiver_screening_radial_rule --> _receiver_screening__radial_integrals
+  _receiver_segment_numba_add_glass_edge_cuts --> _jit_njit
+  _receiver_segment_numba_axis_frame --> _jit_njit
+  _receiver_segment_numba_azimuth_nodes --> _jit_njit
+  _receiver_segment_numba_azimuth_rule --> _jit_njit
+  _receiver_segment_numba_cone_root --> _jit_njit
+  _receiver_segment_numba_cut_panels --> _jit_njit
+  _receiver_segment_numba_emission_point --> _jit_njit
+  _receiver_segment_numba_emit_point_pencils --> _jit_njit
   _receiver_segment_numba_emit_point_pencils --> _receiver_segment_numba_normal_towards
+  _receiver_segment_numba_graded_edges --> _jit_njit
+  _receiver_segment_numba_node_capacity --> _jit_njit
+  _receiver_segment_numba_normal_towards --> _jit_njit
+  _receiver_segment_numba_segment_panel_edges --> _jit_njit
   _receiver_segment_numba_segment_panel_edges --> _receiver_segment_numba_cone_root
   _receiver_segment_numba_segment_panel_edges --> _receiver_segment_numba_cut_panels
   _receiver_segment_numba_segment_panel_edges --> _receiver_segment_numba_graded_edges
+  _receiver_segment_numba_segment_pencils --> _jit_njit
   _receiver_segment_numba_segment_pencils --> _receiver_segment_numba_add_glass_edge_cuts
   _receiver_segment_numba_segment_pencils --> _receiver_segment_numba_axis_frame
   _receiver_segment_numba_segment_pencils --> _receiver_segment_numba_azimuth_nodes
@@ -1757,7 +1916,6 @@ flowchart LR
   prompt_pencils_compress_screen --> prompt_pencils_compress
   prompt_prepare_source --> prompt_Segments_of_elements
   prompt_prepare_source --> prompt_Segments_of_track
-  prompt_prepare_source --> prompt_choose_algorithm
   prompt_prepare_source --> prompt_clock_origins
   prompt_prepare_source --> prompt_elements_above_threshold
   prompt_response__optics_record --> phase_functions_phase_record
@@ -2063,6 +2221,9 @@ flowchart LR
   receiver_segment_segment_order1 --> receiver_segment_gauss_legendre
   receiver_time_choose_levels --> receiver_time_greedy_count
   receiver_time_choose_levels --> receiver_time_group_sum
+  receiver_time_deposit_cdf --> _jit_njit
   receiver_time_deposit_cdf --> receiver_time_panel_cdf
+  receiver_time_group_sum --> _jit_njit
+  receiver_time_panel_cdf --> _jit_njit
   receiver_time_time_levels --> receiver_time_choose_levels
 ```

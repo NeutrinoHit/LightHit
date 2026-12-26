@@ -162,7 +162,8 @@ Method
    reference index the elements with :math:`\beta n_b \le 1` at some node
    (the frozen cone keeps the elements above threshold at every node);
    their straight :class:`Segments`; the algorithm of order 1 (``segment``
-   for at most ``segment_max_elements`` elements, ``grouped`` above); the
+   for a :class:`~lighthit.sources.CherenkovTrack`,
+   ``config.element_method`` for elements); the
    clock origin of every OM (the earliest arrival of the fastest light).
 3. **OMs** (:func:`select_oms`): the OMs within ``max_distance_m`` of the
    nearest element are computed. An OM farther away is omitted if the
@@ -249,6 +250,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from importlib.util import find_spec
 from time import perf_counter
+from types import MappingProxyType
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -263,10 +265,10 @@ if TYPE_CHECKING:
     from .prompt_response import PromptTransportResponse
     from .transport import TransportKernel
 
-__all__ = ["PromptConfig", "transport_prompt", "spectral_tables", "acceptance_polynomial",
+__all__ = ["PromptConfig", "ROUTE_PENCILS", "transport_prompt", "spectral_tables", "acceptance_polynomial",
            "thread_count", "Segments", "PromptSource", "prepare_source", "PromptOMs", "OMSelection",
            "select_oms", "ThresholdCut", "ClockOrigins", "elements_above_threshold",
-           "choose_algorithm", "clock_origins", "near_threshold", "active_oms"]
+           "clock_origins", "near_threshold", "active_oms"]
 
 #: Factor of the estimate of step 3 for the OMs beyond ``max_distance_m``.
 #: The estimate is the light of all photons spread isotropically from the
@@ -295,8 +297,8 @@ TINY_DISTANCE_M = 1e-9
 #: element, an OM near the far end of a source that lasts more than half the
 #: window would see its prompt light only in the second half of the window,
 #: and the light of order :math:`\ge 2` that follows it would leave the
-#: window; the nearest element puts the prompt light at the start. The value
-#: is the half of the window kept for that light; it is no measurement.
+#: window; the nearest element puts the prompt light at the start: the value
+#: is the half of the window kept for that light.
 LOCAL_ORIGIN_WINDOW_FRACTION = 0.5
 
 
@@ -311,7 +313,7 @@ class PromptConfig:
     Example
     -------
     >>> PromptConfig().pixel_face, PromptConfig(screen=False).screen
-    (32, False)
+    (128, False)
     """
     #: Gauss-Legendre nodes of one panel along a segment, :math:`a` being the
     #: flight along the segment
@@ -351,40 +353,35 @@ class PromptConfig:
     #: above needs 8 (``python scripts/prompt_settings.py``, "Segment").
     max_a_breaks: int = 20_000
     #: OMs closer than this to an element are refused, m: the point model of
-    #: the pencils has no meaning inside the glass. The value is a chosen
-    #: margin; it is not derived from the glass radius of a bundle (open).
+    #: the pencils has no meaning inside the glass. An OM of the projected area
+    #: :math:`\pi R^2` at the distance :math:`d` takes the part
+    #: :math:`R^2/4d^2` of isotropic light, which exceeds 1 below
+    #: :math:`R/2` = 0.11 m for a glass of 0.216 m.
     min_distance_m: float = 0.1
-    #: ``"auto"``, ``"segment"`` or ``"grouped"`` (step 2).
-    element_method: str = "auto"
-    #: ``"auto"`` takes the segment algorithm up to this many elements and the
-    #: grouped one above. Against the adaptive reference on Geant4 electrons
-    #: of 10 MeV to 1 GeV (15 to 1031 steps, the 20 nearest OMs) the segment
-    #: algorithm is within 0.21 % in the summed order 1 and 1.1 % per OM. For
-    #: the grouped one with the defaults below, grouped/reference - 1 is
-    #: 0.6 % in the sum on average, up to 2.2 % in the sum and up to 34 % on
-    #: single OMs (``python scripts/prompt_algorithms.py``, docs/prompt.md
-    #: "Algorithm"). The value 256 is chosen by hand; the criterion that
-    #: picks it is not recorded (open). On the
-    #: first 64, 128 and 256 steps of a 10 GeV electron the segment algorithm
-    #: took 766, 1508 and 2890 s, the grouped one 0.18-0.24 s (``python
-    #: scripts/prompt_settings.py``).
-    segment_max_elements: int = 256
+    #: Algorithm of order 1 for light elements, ``"grouped"`` or ``"segment"``
+    #: (step 2); a :class:`~lighthit.sources.CherenkovTrack` takes the segment
+    #: one. On Geant4 electrons of 10 MeV to 1 GeV (15 to 1031 steps) the
+    #: grouped algorithm is within 0.33 % of the adaptive reference in the
+    #: summed order 1 (one source of 30 MeV 0.8 %) and the segment one within 0.21 % (``python
+    #: scripts/prompt_algorithms.py``); on 256 steps they take 0.24 s and
+    #: 2890 s (``python scripts/prompt_settings.py``).
+    element_method: str = "grouped"
     #: Cell of the pencils, m (:mod:`lighthit._prompt_numba`); an element is
-    #: cut into pieces of at most ``cell_m/2``. On a 10 GeV electron (frozen
-    #: cone, Baikal-GVD) halving it changes the order 1 of the OMs above the
-    #: threshold by -0.4 % (one OM by 1.5 %) at 1.3 times the time, doubling
-    #: by +0.9 % (one OM 3.4 %). This and ``pixel_face``, ``ring_nodes``:
-    #: ``python scripts/prompt_settings.py``, "Pencils"; ``docs/prompt.md``,
-    #: "Settings".
-    cell_m: float = 0.5
+    #: cut into pieces of at most ``cell_m/2``. This, ``pixel_face`` and
+    #: ``ring_nodes`` are measured on Geant4 electrons in Baikal-GVD against
+    #: pencils twice and three times finer
+    #: (``python scripts/route_speed/order1_settings.py``;
+    #: ``docs/prompt.md``, "Settings"). Together they keep the order 1 of
+    #: electrons of 10 MeV to 1 GeV within 0.1 %; 0.5 m, 32 and 96 miss it by
+    #: up to 5 %. On 100 GeV the largest error of a time bin of an OM, in units of
+    #: its Poisson error, is 0.0009 for this cell and 0.0063 for 0.5 m.
+    cell_m: float = 0.125
     #: Pixels along one face of the direction cube sphere, :math:`6F^2` pixels.
-    #: Halving it changes the order 1 above by +5.8 % (one OM 20 %), doubling
-    #: by -1.7 % (one OM 4 %) at 1.6 times the time.
-    pixel_face: int = 32
-    #: Azimuths of the Cherenkov ring of one piece. Halved or doubled, it
-    #: changes the order 1 above by -0.7 % (one OM 4.5 % and 3.0 %); the time
-    #: changes by at most 5 %.
-    ring_nodes: int = 96
+    #: The same error is 0.0035, 0.0016 and 0.0002 for 64, 96 and 192 pixels.
+    pixel_face: int = 128
+    #: Azimuths of the Cherenkov ring of one piece. The same error is 0.0097
+    #: and 0.0023 for 96 and 192 azimuths.
+    ring_nodes: int = 384
     #: A pencil group is wide, and spread by the width cubature, when its
     #: angular variance exceeds :math:`(\theta^2 + (R/r)^2)/f^2` with this
     #: :math:`f`; also the distance of a parent pixel from the OM, in its
@@ -437,16 +434,10 @@ class PromptConfig:
     #: taken one by one; the difference to the segment algorithm is
     #: measured in ``docs/prompt.md``.
     fuse_bands: bool = False
-    #: ``pixel_face`` of the fused unit. On a 10 GeV electron (spectral cone)
-    #: halving it changes the order 1 of the OMs above the threshold by
-    #: +1.2 % (one OM 2.9 %), doubling by +0.2 % (one OM 0.9 %) at 1.6 times
-    #: the time (``python scripts/prompt_settings.py``, "Fused";
-    #: ``docs/prompt.md``, "Settings").
-    fused_pixel_face: int = 64
-    #: ``ring_nodes`` of the fused unit. Halving it changes the order 1 above
-    #: by less than 0.01 % (one OM 1.4 %), doubling by +0.2 % (one OM 0.7 %)
-    #: at 1.2 times the time.
-    fused_ring_nodes: int = 192
+    #: ``pixel_face`` of the fused unit (measured with ``pixel_face``).
+    fused_pixel_face: int = 128
+    #: ``ring_nodes`` of the fused unit (measured with ``ring_nodes``).
+    fused_ring_nodes: int = 384
     #: Face of the parent pixels of the fine pass (0: none); it must divide
     #: ``pixel_face`` (``scripts/route_speed/order1_settings.py``).
     fine_parent_pixel_face: int = 0
@@ -477,8 +468,8 @@ class PromptConfig:
                 raise ValueError(f"{name} must be finite and positive")
         if not 0 < self.grade_ratio < 1:
             raise ValueError("grade_ratio must be in (0, 1)")
-        for name in ("a_gauss", "phi_gauss", "phi_uniform", "segment_max_elements",
-                     "pixel_face", "ring_nodes", "fused_pixel_face", "fused_ring_nodes"):
+        for name in ("a_gauss", "phi_gauss", "phi_uniform", "pixel_face", "ring_nodes",
+                     "fused_pixel_face", "fused_ring_nodes"):
             if int(getattr(self, name)) < 1:
                 raise ValueError(f"{name} must be a positive integer")
         for name, minimum in (("max_a_breaks", 3), ("screen_pixel_face", 1),
@@ -493,8 +484,8 @@ class PromptConfig:
                 or not float(self.fine_parent_time_spread_ns) >= 0):
             raise ValueError("fine_parent_pixel_face >= 0, fine_parent_smoothing > 0 and "
                              "fine_parent_time_spread_ns >= 0 required")
-        if self.element_method not in ("auto", "segment", "grouped"):
-            raise ValueError("element_method must be auto, segment or grouped")
+        if self.element_method not in ("segment", "grouped"):
+            raise ValueError("element_method must be segment or grouped")
         if not np.isfinite(self.screen_margin) or self.screen_margin < 1:
             raise ValueError("screen_margin must be finite and >= 1")
         if not np.isfinite(self.batch_charge_tolerance_pe) or self.batch_charge_tolerance_pe < 0:
@@ -504,6 +495,24 @@ class PromptConfig:
         if self.max_distance_m is not None and (
                 not np.isfinite(self.max_distance_m) or self.max_distance_m <= 0):
             raise ValueError("max_distance_m must be finite and positive")
+
+
+#: Pencils of order 1 in the shower and muon routes: the fields of
+#: :class:`PromptConfig` that differ from its defaults. Measured against
+#: converged pencils on Geant4 electrons of 10 MeV to 1 TeV in Baikal-GVD
+#: (``python scripts/route_speed/order1_settings.py``; ``docs/prompt.md``,
+#: "Settings"), the order 1 of an OM is within 0.34 %, its charge within 0.003
+#: and every time bin within 0.024 of the Poisson error. The cell of 0.125 m of
+#: the defaults takes 1.3 times the time on a shower of 100 GeV and brings the
+#: bins to 0.01. The width of a pencil group is
+#: integrated to 1e-3, within 0.003 % of 1e-4. Parent pixels stand for their
+#: children for an OM farther from their cone than 25 angular spreads, when the
+#: emission times of the children spread by at most 1 ns; that condition lowers
+#: the error of a pi+ of 100 GeV from 0.32 % to 0.005 %.
+ROUTE_PENCILS = MappingProxyType(dict(
+    cell_m=0.25,
+    fine_covariance_tolerance=1e-3, fine_parent_pixel_face=16, fine_parent_smoothing=25.0,
+    fine_parent_time_spread_ns=1.0))
 
 
 # ---------------------------------------------------------------------------
@@ -926,34 +935,6 @@ def elements_above_threshold(elements: SpectralLightElements, *, phase_index: np
                         coefficient_fraction_dropped=dropped)
 
 
-def choose_algorithm(elements: SpectralLightElements, config: PromptConfig) -> str:
-    """``"segment"`` or ``"grouped"`` for a set of elements (step 2).
-
-    ``config.element_method`` if it is not ``"auto"``; otherwise ``"segment"``
-    up to ``config.segment_max_elements`` elements and ``"grouped"`` above.
-
-    Parameters
-    ----------
-    elements : lighthit.sources.SpectralLightElements
-    config : PromptConfig
-
-    Returns
-    -------
-    str
-
-    Example
-    -------
-    >>> import lighthit as lh
-    >>> track = lh.CherenkovTrack.centered([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], 2.0, beta=1.0)
-    >>> elements = track.to_elements(step_m=0.5)
-    >>> choose_algorithm(elements, PromptConfig()), choose_algorithm(elements, PromptConfig(segment_max_elements=3))
-    ('segment', 'grouped')
-    """
-    if config.element_method != "auto":
-        return config.element_method
-    return "segment" if len(elements) <= config.segment_max_elements else "grouped"
-
-
 def clock_origins(kernel: TransportKernel, source: object, elements: SpectralLightElements, *,
                   positions_m: np.ndarray, fastest_group_index: float,
                   time_origin_ns: np.ndarray | None = None) -> ClockOrigins:
@@ -1055,7 +1036,7 @@ def prepare_source(kernel: TransportKernel, source: object, config: PromptConfig
     kernel : lighthit.transport.TransportKernel
     source : CherenkovTrack, G4Shower, SyntheticShower or SpectralLightElements
     config : PromptConfig
-        ``element_method`` and ``segment_max_elements``.
+        ``element_method``.
     tables : dict
         :func:`spectral_tables` of the kernel.
     positions_m : (N, 3) array
@@ -1091,7 +1072,7 @@ def prepare_source(kernel: TransportKernel, source: object, config: PromptConfig
     if isinstance(source, CherenkovTrack):
         segments, algorithm = Segments.of_track(source), "segment"
     else:
-        segments, algorithm = Segments.of_elements(cut.elements), choose_algorithm(cut.elements, config)
+        segments, algorithm = Segments.of_elements(cut.elements), config.element_method
     return PromptSource(source=source, elements=cut.elements, segments=segments, algorithm=algorithm,
                         spectral_cone=spectral_cone, origins_ns=origins.origins_ns,
                         time_origin=origins.description, original_elements=original_elements,

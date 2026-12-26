@@ -69,7 +69,8 @@ from dataclasses import dataclass
 import numpy as np
 
 try:
-    from numba import get_num_threads, njit, prange
+    from numba import get_num_threads
+    from ._jit import njit, prange
 except ImportError as exc:  # pragma: no cover - exercised only without numba
     raise ImportError("slice_channels requires the optional 'accelerate' extra") from exc
 

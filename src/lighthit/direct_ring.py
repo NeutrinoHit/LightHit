@@ -44,8 +44,9 @@ Method
 ------
 The kernel functions of each step are in :mod:`lighthit._direct_ring_numba`
 (steps 1, 8, 9 and the loop), :mod:`lighthit._ring_strings_numba` (step 2),
-:mod:`lighthit._ring_light_numba` (steps 3-6) and
-:mod:`lighthit._spread_cone_numba` (steps 7 and 8 of a spread step).
+:mod:`lighthit._ring_light_numba` (steps 3-6),
+:mod:`lighthit._spread_cone_numba` (steps 7 and 8 of a spread step) and
+:mod:`lighthit._near_ring_numba` (the pairs close to an OM, "Near field" below).
 
 1. **Pieces** (``ring_of_step``). A step of length :math:`L` is cut into
    :math:`N_p = \lceil L/\ell \rceil` pieces (:math:`\ell` = ``piece_m``),
@@ -134,16 +135,19 @@ The kernel functions of each step are in :mod:`lighthit._direct_ring_numba`
 
 Near field and grazing cones
 ----------------------------
-The cap is taken flat, the acceptance at the central ray and the
-attenuation as :math:`e^{-\mu_t r} g(\mu_t R)`: all three need :math:`\rho`
-small. ``scripts/direct_ring_near_field.py`` compares one sharp step with the
-exact first entry, ray by ray over the sphere, for OMs scanned across the
-band in synthetic water with a curved acceptance. The summed charge of a
-scan agrees within 0.05 % (OM facing the step) and 0.63 % (OM turned
-sideways) at 2 m, 0.10 % at 5 m, 0.03 % at 10 m and 0.006 % at 20-50 m; OM by
-OM (charge-weighted L1) within 2.4 % at 2 m, 0.8 % at 5 m, 0.3 % at 10 m and
-0.07 % at 20-50 m. An emission point inside the sphere
-(:math:`r \le 1.0001 R`) gives no direct light to that OM. The cone angle
+The cap of step 3 is flat, the acceptance is taken at the central ray and the
+attenuation is :math:`e^{-\mu_t r} g(\mu_t R)`: all three need :math:`\rho`
+small. A pair closer than ``near_radii`` sphere radii (30, or 6.5 m) is
+therefore taken ray by ray (:mod:`lighthit._near_ring_numba`): the arc of the
+cone that meets the sphere is integrated with the path, the angle of incidence
+and the acceptance of every ray at its first entry.
+``scripts/direct_ring_near_field.py`` compares one sharp step with the exact
+first entry over the sphere, for OMs scanned across the band in synthetic
+water with a curved acceptance. OM by OM (charge-weighted L1) the ring is off
+by 41-43 % within 1.25 R, 18 % at 2 R, 5.2 % at 5 R, 2.4 % at 10 R, 1.2 % at
+20 R and 0.8 % at 30 R, where the rays end; the rays agree within 0.013 % at
+every distance from 1.001 R on. An emission point inside the sphere
+(:math:`r \le R`) gives no direct light to that OM. The cone angle
 stays below :math:`\pi/2` (:math:`\cos\theta = 1/(\beta n) > 0`); the
 interval of step 4 is cut at :math:`\pi/2 - 10^{-9}`.
 
@@ -335,6 +339,20 @@ class RingConfig:
         0.0032 %.
     band : CapBand
         Grid of the chord table.
+    near_radii : float
+        A pair closer to the OM centre than this many sphere radii is taken
+        ray by ray (:mod:`lighthit._near_ring_numba`). The default is the
+        distance from which the ring is within 1 % of the exact first entry,
+        OM by OM over the cone of one step: 0.78 % at 30 radii, 6.5 m, and
+        1.2 % at 20; the sum over the cone is then within 0.07 %
+        (``python scripts/direct_ring_near_field.py`` prints the table and
+        this distance). 0 takes the ring at every distance.
+    near_nodes : int
+        Gauss-Legendre nodes over the arc of a cone inside the sphere. 32
+        change the light of a near pair by less than 1e-5, 8 by 0.35 %.
+    near_polar_nodes : int
+        Nodes over the polar angle of a widely spread cone near an OM. 128
+        change the light by up to 0.3 % OM by OM, 16 by up to 5 %.
     cells : RingCells or None
         Cells of the widely spread steps (:mod:`lighthit.ring_cells`); None
         takes every step by itself.
@@ -359,14 +377,19 @@ class RingConfig:
     cap_nodes: tuple[int, int, int] = (6, 2, 0)
     cap_mid_y: float = 2.0
     band: CapBand = field(default_factory=CapBand)
+    near_radii: float = 30.0
+    near_nodes: int = 12
+    near_polar_nodes: int = 24
     cells: RingCells | None = field(default_factory=RingCells)
 
     def __post_init__(self):
         if not (self.piece_m > 0 and self.table_step_nm > 0 and self.pair_tolerance_pe >= 0):
             raise ValueError("positive piece_m, table_step_nm and nonnegative pair_tolerance_pe required")
         if min(int(self.end_nodes), int(self.inner_nodes), int(self.chunks),
-               int(self.spread_nodes)) < 1 or int(self.acceptance_nodes) < 3:
+               int(self.spread_nodes), int(self.near_nodes), int(self.near_polar_nodes)) < 1 or int(self.acceptance_nodes) < 3:
             raise ValueError("node, chunk and acceptance counts must be positive")
+        if not self.near_radii >= 0:
+            raise ValueError("nonnegative near_radii required")
         if not (self.spread_switch > 0 and self.spread_sigmas > 0 and self.spread_peak_margin >= 1
                 and self.spread_shared_ratio > 0 and int(self.spread_subband_nodes) >= 1):
             raise ValueError("positive spread settings and spread_peak_margin >= 1 required")
@@ -1244,6 +1267,8 @@ def ring_numerics(config: RingConfig) -> Numerics:
     end_nodes, end_weights = gauss_legendre(config.end_nodes)
     inner_nodes, inner_weights = gauss_legendre(config.inner_nodes)
     spread_nodes, spread_weights = gauss_legendre(config.spread_nodes)
+    near_nodes, near_weights = gauss_legendre(config.near_nodes)
+    polar_nodes, polar_weights = gauss_legendre(config.near_polar_nodes)
     return Numerics(
         end_nodes=end_nodes, end_weights=end_weights, inner_nodes=inner_nodes, inner_weights=inner_weights,
         piece_m=float(config.piece_m), pair_tolerance_pe=float(config.pair_tolerance_pe),
@@ -1253,7 +1278,9 @@ def ring_numerics(config: RingConfig) -> Numerics:
         wide_cap_nodes=wide[0], wide_cap_weights=wide[1], mid_cap_nodes=middle[0], mid_cap_weights=middle[1],
         narrow_cap_nodes=narrow[0], narrow_cap_weights=narrow[1],
         spread_peak_margin=float(config.spread_peak_margin), spread_shared_ratio=float(config.spread_shared_ratio),
-        cap_mid_y=float(config.cap_mid_y), chunks=int(config.chunks))
+        cap_mid_y=float(config.cap_mid_y), chunks=int(config.chunks),
+        near_radii=float(config.near_radii), near_nodes=near_nodes, near_weights=near_weights,
+        near_polar_nodes=polar_nodes, near_polar_weights=polar_weights)
 
 
 # ---------------------------------------------------------------------------

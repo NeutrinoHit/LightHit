@@ -43,7 +43,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, NamedTuple
 
 import numpy as np
-from numba import njit, prange
+from ._jit import njit, prange
 
 from ._phase_function_numba import phase_density
 from .muon.line_light import glass_solid_angle, path_in_water, triangle_sides

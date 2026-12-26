@@ -99,7 +99,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 try:
-    from numba import njit
+    from ._jit import njit
 except ImportError as exc:  # pragma: no cover - exercised only without numba
     raise ImportError("basis_screen requires the optional 'accelerate' extra") from exc
 

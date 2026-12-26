@@ -101,8 +101,8 @@ if TYPE_CHECKING:
 #: exceed ``maximum_margin`` and force the same fallback, every OM. It does
 #: decide for an informative OM with :math:`F^s_j \le` ``REACH_FRACTION``
 #: :math:`T` and :math:`P_j` between ``BLIND_FRACTION`` :math:`T` and that
-#: bound: such an OM enters the ratio. The value 1e-8 is far below the bound
-#: and was chosen by hand (open: no measurement fixes it).
+#: bound: such an OM enters the ratio. The value 1e-8 is far below the bound;
+#: 1e-5 and 1e-11 give the same light of muons of 300 GeV and 1 TeV.
 BLIND_FRACTION = 1e-8
 
 #: Step 3, last round or :math:`T = 0`: OMs are still wanted.
@@ -119,8 +119,11 @@ FALLBACK_MARGIN = 'all OMs: the required margin exceeds maximum_margin'
 class AdaptiveScreenConfig:
     """Margins of the preview-driven OM selection and its rounds.
 
-    Every default was chosen by hand (open: no recorded run fixes any of
-    them). The selection is measured on the golden muons with
+    Smaller and larger values of every field (margin 1 to 4, safety 1 to 3,
+    sentinels 1/256 to 1/16, 2 to 6 rounds, largest margin 32 to 512) give the
+    same light of muons of 300 GeV and 1 TeV
+    (``docs/muon-preview.md``, section Selection). The selection against every OM
+    solved is measured on the golden muons with
     ``scatter_margin=2``, the value that :class:`lighthit.muon.MuonTransport`
     passes (``scripts/muon_preview/selection.py``, results in
     ``docs/muon-preview.md``, section Selection); the default 4 starts more

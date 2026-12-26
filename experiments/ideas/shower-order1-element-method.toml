@@ -29,7 +29,7 @@ The reference uses element_method='segment' (original steps); ring is a second, 
 [code]
 modules = ["lighthit.prompt", "lighthit._prompt_numba"]
 functions = []
-options = ["PromptConfig.element_method='auto'|'grouped'|'segment'|'ring'"]
+options = ["PromptConfig.element_method='grouped'|'segment'"]
 scripts = []
 tests = []
 

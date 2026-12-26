@@ -281,13 +281,14 @@ class CompletionSettings:
     safety : float
         :math:`f \ge 1`: factor on :math:`|Q_1|+|Q_{\ge2}|` of a component whose
         scattered charge was only estimated, so that an OM is not dropped
-        because its estimate is too low. The default 3 is a choice of this
-        module; no measurement of the largest ratio of the exact to the
-        estimated scattered charge is recorded.
+        because its estimate is too low. On a
+        :math:`\nu_\mu` event of 1 TeV with a cascade and a muon the factors 1 and 10
+        give the same light as 3 (docs/event-and-laser.md).
     max_rounds : int
         Largest number of completion rounds before a ``RuntimeError``; each
-        round recomputes the candidates that are not yet in detail. The
-        default 4 is a choice of this module.
+        round recomputes the candidates that are not yet in detail and only adds
+        OMs. A guard: an event that is not settled after four rounds has an
+        estimate that keeps failing.
 
     Example
     -------
@@ -331,7 +332,8 @@ class EventTransport:
                  muon_data: MuonData | str | Path | None = None,
                  shower_data: ShowerData | str | Path | None = None,
                  laser_kernel: TransportKernel | None = None,
-                 threads: int | None = None, safety: float = 3.0, max_rounds: int = 4) -> None:
+                 threads: int | None = None, safety: float = CompletionSettings.safety,
+                 max_rounds: int = CompletionSettings.max_rounds) -> None:
         """Remember the kernels. The routes open their tables lazily.
 
         The data paths and thread count default to each route's settings.

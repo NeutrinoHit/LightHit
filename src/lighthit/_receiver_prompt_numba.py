@@ -60,7 +60,7 @@ See ``docs/prompt.md``.
 from typing import NamedTuple
 
 import numpy as np
-from numba import njit, prange
+from ._jit import njit, prange
 
 from ._receiver_band_first import charge_bounds, charge_only, sum_band_groups
 from ._receiver_first_groups import pencil_groups

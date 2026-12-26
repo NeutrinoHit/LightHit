@@ -144,7 +144,7 @@ import math
 from typing import NamedTuple
 
 import numpy as np
-from numba import njit
+from ._jit import njit
 
 from . import _receiver_screening as screening
 from ._receiver_acceptance_moments import add_look_monomials, add_narrow_moments, rotate_weights_into

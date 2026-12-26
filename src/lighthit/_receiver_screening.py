@@ -170,7 +170,7 @@ import math
 from typing import NamedTuple
 
 import numpy as np
-from numba import njit
+from ._jit import njit
 
 #: Nodes of the Gauss-Legendre rule in :math:`\eta`. With 48 nodes the mean of
 #: :math:`1/\rho` of an isotropic Gaussian agrees with its closed form

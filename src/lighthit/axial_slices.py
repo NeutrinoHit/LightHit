@@ -189,8 +189,9 @@ TRANSVERSE = ("collapse", "stencil")
 #: :math:`\ell = 0.1 h` the midpoint error is 1/300 of it. Against the cubic
 #: weights (:math:`3 h^4 K^{(4)}/128`) the comparison depends on the scale
 #: :math:`\lambda` of the kernel: the midpoint error is the smaller while
-#: :math:`\lambda` is below about :math:`7.5 h`. The value 0.1 itself is a
-#: choice; no measurement of it is recorded (open).
+#: :math:`\lambda` is below about :math:`7.5 h`. Values of 0.02 to 0.2
+#: move the bins of a :math:`\pi^+` of 300 GeV by less than 4e-9 of their Poisson
+#: error (docs/shower-route.md, "What the settings are worth").
 MIDPOINT_CHORD_FRACTION = 0.1
 
 #: Chord nodes of ``element_order="auto"`` for longer chords: the two-point
@@ -201,8 +202,8 @@ LONG_CHORD_ORDER = 2
 #: it, or above 8 keys per link, the keys are sorted instead
 #: (:func:`numpy.unique`). The dense path holds a boolean occupancy array and
 #: an int64 prefix sum, :math:`2^{28} \times (1 + 8)` bytes = 2.4 GB at the
-#: largest key space. The values :math:`2^{28}` and 8 are choices; no
-#: measurement of them is recorded (open).
+#: largest key space. Both only set memory and time, and the
+#: route on a :math:`\pi^+` of 300 GeV takes the same time with 2 and 32 keys per link.
 DENSE_KEYS = 1 << 28
 DENSE_KEYS_PER_LINK = 8
 

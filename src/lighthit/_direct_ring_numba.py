@@ -16,13 +16,14 @@ four named tuples:
 * :class:`Numerics`: the quadrature nodes and the numbers of
   :class:`lighthit.direct_ring.RingConfig` (:func:`lighthit.direct_ring.ring_numerics`).
 
-The kernel is in four modules:
+The kernel is in five modules:
 
 * :mod:`lighthit._ring_light_numba`: the wavelength grid, the cap, the
   light of one wavelength and the time bins (steps 3-6);
 * :mod:`lighthit._ring_strings_numba`: the candidate OMs (step 2);
 * :mod:`lighthit._spread_cone_numba`: the cone of a spread direction
   (steps 7 and 8 of a spread step);
+* :mod:`lighthit._near_ring_numba`: a pair closer than ``near_radii``, ray by ray;
 * this module: the sharp pair, the loop over the steps and the sums
   (steps 1, 4-6, 8 and 9).
 
@@ -49,7 +50,7 @@ Method
    step into :math:`N_p=\max(1,\lceil L/\ell\rceil)` midpoint emitters.
    The band closes at :math:`\beta n_{\max}\le 1`.
 2. Search the strings for candidate OMs in the cone band of each piece.
-3. Obtain the central ray and cap. Reject near-field pairs and those for
+3. Obtain the central ray and cap. Reject points inside the sphere and those for
    which :math:`[\alpha-\rho,\alpha+\rho]` misses the band.
 4. Invert :math:`\theta(\lambda)=\alpha\pm\rho` for the sharp crossing.
 5. Sum the spectral light across the crossing, splitting at table knots.
@@ -89,8 +90,9 @@ from __future__ import annotations
 from typing import NamedTuple
 
 import numpy as np
-from numba import njit, prange
+from ._jit import njit, prange
 
+from ._near_ring_numba import near_pair
 from ._ring_light_numba import (SMALLEST_BOUND_ANGLE_RAD, Clock, Pair, Piece, Sums, acceptance_at, add_to_bins,
                                 central_ray, crossing_interval, end_piece_node, inner_piece_node, pair_prefactor,
                                 sharp_ring_light)
@@ -193,6 +195,11 @@ class Numerics(NamedTuple):
     spread_shared_ratio: float       #: share one angular factor if sigma / full cone-band width exceeds this
     cap_mid_y: float                  #: use the narrow cap rule below this dimensionless sigma / rho
     chunks: int                      #: fixed parts of the step range, summed in order
+    near_radii: float                #: a pair closer than this many sphere radii is taken ray by ray
+    near_nodes: np.ndarray           #: nodes over the arc of a cone inside the sphere, near pairs
+    near_weights: np.ndarray         #: weights for ``near_nodes``
+    near_polar_nodes: np.ndarray     #: nodes over the polar angle of a widely spread cone, near pairs
+    near_polar_weights: np.ndarray   #: weights for ``near_polar_nodes``
 
 
 class RingSums(NamedTuple):
@@ -240,9 +247,6 @@ class _StepPieces(NamedTuple):
 # Numbers
 # ---------------------------------------------------------------------------
 
-#: At or below this many radii, the near-field rule gives zero direct light.
-#: The cutoff includes a relative margin of 1e-4 beyond the sphere surface.
-INSIDE_SPHERE_RATIO = 1.0001
 #: Both integration endpoints, both sharp-chord edges of the spread integral,
 #: and two spare slots. See lighthit._spread_cone_numba.spread_pair_per_wavelength.
 SPREAD_BREAK_CAPACITY = 2 + 2 + 2
@@ -473,7 +477,7 @@ def _pair_at_om(j: int, point_m: np.ndarray, direction: np.ndarray, band: _ConeB
     radius_m = tables.radius_m
     ray = central_ray(centre_m=tables.position_m[j], point_m=point_m, direction=direction,
                       orientation=tables.orientation[j], radius_m=radius_m)
-    if ray.r_m <= radius_m * INSIDE_SPHERE_RATIO:
+    if ray.r_m <= radius_m:
         return None
     if ray.alpha_rad + ray.rho_rad < band.theta_min_rad or ray.alpha_rad - ray.rho_rad > band.theta_max_rad:
         return None
@@ -497,8 +501,11 @@ def _ring_of_piece(piece: Piece, direction: np.ndarray, band: _ConeBand, r_cut_m
         if pair is None:
             continue
 
-        # 4–8. Integrate the ring and fill the bins.
-        if spread:
+        # 4–8. Integrate the ring and fill the bins; close to the sphere, ray by ray.
+        if pair.r_m < numerics.near_radii * tables.radius_m:
+            pairs += near_pair(pair=pair, piece=piece, point_m=work.point, direction=direction, tables=tables,
+                               clock=clock, numerics=numerics, sums=sums)
+        elif spread:
             pairs += spread_pair(pair=pair, piece=piece, tables=tables, clock=clock, numerics=numerics,
                                  breaks=work.breaks, sums=sums)
         else:

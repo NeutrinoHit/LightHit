@@ -260,8 +260,7 @@ def configure(path: str | Path, preset: str | None = None) -> PointConfiguration
     medium = _medium_from_config(config.get("medium", {}))
     settings = SolverSettings(**config.get("solver", {}))
     if preset is not None:
-        settings = {"quick": SolverSettings.quick, "balanced": SolverSettings,
-                    "refined": SolverSettings.refined}[preset]()
+        settings = {"quick": SolverSettings.quick, "balanced": SolverSettings}[preset]()
     return PointConfiguration(config, medium, settings)
 
 
@@ -380,7 +379,7 @@ def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="LightHit: point Green function, per unit effective detector area")
     parser.add_argument("--config", required=True, help="TOML file with medium and solver settings")
     parser.add_argument("--output", default="lighthit-point-green")
-    parser.add_argument("--preset", choices=["quick", "balanced", "refined"])
+    parser.add_argument("--preset", choices=["quick", "balanced"])
     parser.add_argument("--repeat", type=int, default=1, help="Number of successive solves")
     parser.add_argument("--angular-backend", choices=["numpy", "numba"], default="numpy",
                         help="Free-tail backend. Numba requires .[accelerate]. First-call JIT is timed.")

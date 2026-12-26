@@ -126,7 +126,7 @@ import math
 from typing import NamedTuple
 
 import numpy as np
-from numba import njit
+from ._jit import njit
 
 from .sources import PARALLEL_COSINE
 
@@ -154,21 +154,27 @@ ROOT_OUTSIDE_STEP = 0.25
 #: loses nothing.
 FAR_FROM_CONE = 0.5
 
-# Round-off tolerances and storage margins: chosen, not measured. None of
-# them changes a result unless it is moved by many orders of magnitude.
+# Round-off tolerances and storage margins.
 
 #: Transverse distance (m) below which the OM is taken on the axis: no cone
-#: root and no grading.
+#: root and no grading. Coordinates up to 1 km carry a round-off of
+#: :math:`10^3\epsilon = 2.2\cdot10^{-13}` m, so an OM on the axis comes out
+#: within a few of these.
 ON_AXIS_M = 1e-12
 
 #: Relative spacing (of ``max(L, 1 m)``) below which two panel edges merge.
+#: Equal edges found in two ways differ by a few :math:`\epsilon L`. The panel
+#: between merged edges joins its neighbour, so no light is lost.
 EDGE_MERGE = 1e-12
 
 #: Azimuth scale :math:`k = \sqrt{\sin\gamma\sin\theta_c}` below which the cone
 #: is taken as a point. :math:`k = 0` exactly for an OM on the axis or on its
 #: extension (:math:`\gamma = 0, \pi`); then :math:`\sigma = \sqrt{\theta_{min}^2 +
 #: \alpha^2}/k` is infinite and the uniform rule is the only one that works.
-#: The threshold catches the round-off neighbourhood of that case.
+#: The size of the threshold does not matter: where :math:`\sigma \gg \pi` the
+#: graded rule is the uniform one to :math:`(\pi/\sigma)^2/6`, and on the axis
+#: :math:`\theta_{min} = \theta_c \approx 0.7`, so at :math:`k = 10^{-9}` the
+#: difference is :math:`3\cdot10^{-18}`.
 FLAT_CONE = 1e-9
 
 #: Extra azimuth panels in the estimate of the storage (:func:`node_capacity`).

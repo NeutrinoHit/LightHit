@@ -84,7 +84,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 import numpy as np
-from numba import njit, prange
+from .._jit import njit, prange
 
 from .positive_fluence import MOMENT_COUNT, linear_bracket, onto_cone
 

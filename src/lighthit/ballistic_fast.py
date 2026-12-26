@@ -91,7 +91,7 @@ import numpy as np
 from numpy.typing import ArrayLike
 
 try:
-    from numba import njit, prange
+    from ._jit import njit, prange
 except ImportError as exc:  # pragma: no cover - exercised only without numba
     raise ImportError(
         "ballistic_fast needs numba (pip install 'lighthit[accelerate]'); "

@@ -139,12 +139,10 @@ SCHEMA = 'lighthit/first-time-beta/1'
 CLOCK_ULPS = 1
 
 #: Largest time error at the ends of a piece from its clock (step 3), ns.
-#: Chosen, not derived or measured: 1 ps is 1e-3 of the narrowest bin, 1 ns
-#: (``docs/muon-ge2.md``, "Numbers to measure"). A time shift
-#: :math:`\delta t` moves at most :math:`\delta t/\Delta t_\text{bin}` of the
-#: content of a bin to its neighbour, so with 1 ps and 1 ns bins at most
-#: 0.1 % of the content of a bin, against the 1 % error budget of the
-#: validation quoted above.
+#: A time shift :math:`\delta t` moves at most
+#: :math:`\delta t/\Delta t_\text{bin}` of the content of a bin to its
+#: neighbour: 1 ps moves 0.1 % of a bin of 1 ns, a tenth of the 1 % error
+#: budget of the validation quoted above, and 0.02 % of a bin of 5 ns.
 RESIDUAL_CLOCK_NS = 1e-3
 
 #: Relative tolerance of :math:`-c_2\beta^2 = c_0` (step 3), in units of

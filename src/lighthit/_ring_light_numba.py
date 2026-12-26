@@ -51,7 +51,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, NamedTuple
 
 import numpy as np
-from numba import njit
+from ._jit import njit
 
 from .constants import C_VACUUM_M_PER_NS
 
@@ -136,10 +136,18 @@ class NodeLight(NamedTuple):
 # Numbers
 # ---------------------------------------------------------------------------
 
-#: The cone angle is kept this far below :math:`\pi/2`, rad (grazing cones:
-#: :math:`\cos\theta = 1/(\beta n) > 0` never reaches 0).
+#: The cone angle is kept this far below :math:`\pi/2`, rad, so that
+#: :math:`n = 1/(\beta\cos\theta)` stays finite. At this margin
+#: :math:`n \ge 10^9`, above every index of a medium, so the end of the
+#: interval is the end of the grid, as for :math:`\pi/2` itself. Every value
+#: between the resolution of a double (:math:`2\times10^{-16}`) and
+#: :math:`1/n_{max}` gives the same interval.
 GRAZING_MARGIN_RAD = 1e-9
-#: Smallest cone angle in the bound of a pair, rad (keeps :math:`1/\sin\theta` finite).
+#: Smallest cone angle in the bound of a pair, rad (keeps :math:`1/\sin\theta`
+#: finite). A particle radiates below it only with :math:`\beta n - 1 <
+#: \theta^2/2 = 5\times10^{-7}`; its light, :math:`\propto\sin^2\theta`, is
+#: then below :math:`2.3\times10^{-6}` of that at :math:`\beta = 1` in water
+#: (:math:`\sin^2\theta = 1 - 1/n^2 = 0.44` for :math:`n = 1.34`).
 SMALLEST_BOUND_ANGLE_RAD = 1e-3
 
 

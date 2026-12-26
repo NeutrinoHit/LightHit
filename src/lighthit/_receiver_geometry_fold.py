@@ -68,7 +68,7 @@ from __future__ import annotations
 from typing import NamedTuple
 
 import numpy as np
-from numba import njit
+from ._jit import njit
 
 #: Exponential moments :math:`\varphi_0 .. \varphi_3` of a quadratic density times a ramp.
 MOMENT_COUNT = 4

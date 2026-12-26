@@ -115,7 +115,7 @@ import math
 from typing import NamedTuple
 
 import numpy as np
-from numba import njit, prange
+from ._jit import njit, prange
 
 from ._receiver_first_lookup import MOMENTS, atlas_cell, bilinear
 from ._receiver_geometry_fold import fold_coefficients

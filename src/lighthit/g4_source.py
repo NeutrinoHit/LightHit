@@ -14,7 +14,7 @@ simple choices then go wrong:
 * the step direction taken as its chord makes the light of a shower too
   narrow about the Cherenkov angle: the half L1 difference of the angular
   shape of e- showers of 1 and 10 GeV against Geant4 steps limited to
-  0.02 mm is 1.9-2.1 % with the chords and 0.46-0.66 % with the spread of
+  0.02 mm is 2.0-2.4 % with the chords and 0.7-0.9 % with the spread of
   step 4 (docs/direct-ring.md, "Emission cells").
 
 This module integrates the Frank-Tamm formula along each step and gives each
@@ -99,18 +99,23 @@ Method
    :math:`\gamma_s` the Lorentz factor at the radiating end of the step
    (:math:`\gamma_0`, or :math:`\gamma_1` for a rising step),
    :math:`\gamma_o` that at the other end and
-   :math:`\gamma_e = \gamma_s + (\gamma_o - \gamma_s) f` the Lorentz factor
-   where the radiation stops. The code takes the integral with 16
-   Gauss-Legendre nodes on [0, 1] (:data:`STEP_NODES`) in place of the closed
-   form; the error is measured in
-   ``test_the_step_quadrature_against_the_closed_form``: for steps that
-   cross the threshold of :math:`n` = 1.30-1.40 the nodes give
-   :math:`\langle\beta^{-2}\rangle` low by less than 2e-7 for
-   :math:`\gamma_0 \le 10`, by 1.8e-5 at :math:`\gamma_0 = 30` and by up to
-   6.8e-4 at :math:`\gamma_0` = 350-440; the light :math:`c_0 + c_2/n^2` of
-   such a step is then high by up to 7.2e-4. The effective velocity of the
-   step is :math:`\beta = \langle\beta^{-2}\rangle^{-1/2}`. A step that does
-   not radiate has :math:`L = 0` and :math:`\langle\beta^{-2}\rangle = 1`.
+   :math:`\gamma_e = \max(\gamma_o, \gamma_{th})` the Lorentz factor where
+   the radiation stops. At large :math:`\gamma` the two logarithms
+   nearly cancel, so the code uses the same primitive as one inverse
+   hyperbolic tangent. With
+   :math:`\frac12\ln\frac{\gamma-1}{\gamma+1} = -\operatorname{artanh}(1/\gamma)`
+   and the difference formula of artanh,
+
+   .. math::
+       \langle\beta^{-2}\rangle = 1 + \frac{1}{\gamma_s\gamma_e - 1}\,
+           \frac{\operatorname{artanh} z}{z}, \qquad
+       z = \frac{|\gamma_s - \gamma_e|}{\gamma_s\gamma_e - 1},
+
+   which has no cancellation; :math:`z = 0` is a step of constant
+   velocity, :math:`1 + 1/(\gamma^2 - 1) = 1/\beta^2`. The effective
+   velocity of the step is :math:`\beta = \langle\beta^{-2}\rangle^{-1/2}`.
+   A step that does not radiate has :math:`L = 0` and
+   :math:`\langle\beta^{-2}\rangle = 1`.
 
    The radiating part is cut at the threshold of one index, the largest of
    the medium. At a wavelength with a smaller :math:`n(\lambda)` the end of
@@ -169,15 +174,10 @@ from .constants import C_VACUUM_M_PER_NS, FINE_STRUCTURE
 from .hdf5_minimal import read_dataset
 from .vmf import kappa_of_spread
 
-__all__ = ["REFERENCE_PHASE_INDEX", "G4Steps", "StepLight", "StepSpread", "STEP_SPREAD", "STEP_NODES", "STEP_WEIGHTS",
-           "steps_of_rows", "lorentz_factor", "radiating_fraction", "step_light",
+__all__ = ["REFERENCE_PHASE_INDEX", "G4Steps", "StepLight", "StepSpread", "STEP_SPREAD",
+           "steps_of_rows", "lorentz_factor", "radiating_fraction", "mean_inverse_beta2",
+           "step_light",
            "SourceContract", "LightElements", "cherenkov_yield_per_m", "load_event"]
-
-#: Number of Gauss-Legendre nodes of the step integral of :math:`1/\beta^2`.
-#: Its error against the closed form is in the module docstring, step 3
-#: (``test_the_step_quadrature_against_the_closed_form``); the lighthit-g4
-#: light sink uses the same nodes.
-STEP_NODE_COUNT = 16
 
 #: Default reference phase index :math:`n_{ref}` of the sources, the value of
 #: the first version. It sets only the frozen cone and the threshold of the
@@ -185,12 +185,6 @@ STEP_NODE_COUNT = 16
 #: pass the largest phase index of their medium as the threshold
 #: (docs/sources-and-models.md, "Reading Geant4 steps").
 REFERENCE_PHASE_INDEX = 1.35
-
-_NODES, _WEIGHTS = np.polynomial.legendre.leggauss(STEP_NODE_COUNT)
-#: Gauss-Legendre nodes on [0, 1].
-STEP_NODES = 0.5 * (_NODES + 1.0)
-#: Gauss-Legendre weights on [0, 1]; they add to 1.
-STEP_WEIGHTS = 0.5 * _WEIGHTS
 
 #: Smallest value of :math:`1 - \beta^2` in :func:`lorentz_factor`: a step
 #: stored with :math:`\beta = 1` gets :math:`\gamma = 10^{150}` in place of
@@ -388,8 +382,8 @@ def radiating_fraction(gamma_before: np.ndarray, gamma_after: np.ndarray,
                                  (high - gamma_threshold) / (high - low)))
 
 
-#: Steps of one block of :func:`step_light`; the blocks run on threads. The
-#: 16 nodes of a block take 8 MB, which stay in the cache.
+#: Steps of one block of :func:`step_light`; the blocks run on threads. An
+#: array of a block takes 0.5 MB, so the dozen of them stays in the cache.
 BLOCK_STEPS = 1 << 16
 
 
@@ -419,6 +413,45 @@ class StepLight:
         return 1.0 / np.sqrt(self.mean_inverse_beta2)
 
 
+def mean_inverse_beta2(gamma_start: np.ndarray, gamma_end: np.ndarray) -> np.ndarray:
+    r"""Mean of :math:`1/\beta^2` over a path on which the Lorentz factor is linear.
+
+    .. math::
+        \langle\beta^{-2}\rangle
+        = 1 + \frac{1}{\gamma_e - \gamma_s}\int_{\gamma_s}^{\gamma_e}\frac{d\gamma}{\gamma^2 - 1}
+        = 1 + \frac{\operatorname{artanh}(1/\gamma_s) - \operatorname{artanh}(1/\gamma_e)}{\gamma_e - \gamma_s}
+        = 1 + \frac{1}{\gamma_s\gamma_e - 1}\,\frac{\operatorname{artanh} z}{z}, \qquad
+        z = \frac{|\gamma_s - \gamma_e|}{\gamma_s\gamma_e - 1},
+
+    by :math:`\operatorname{artanh}x - \operatorname{artanh}y =
+    \operatorname{artanh}\frac{x - y}{1 - xy}`. The value is symmetric in the
+    two ends and exact at :math:`\gamma_s = \gamma_e`, where
+    :math:`\operatorname{artanh}z/z = 1`.
+
+    Parameters
+    ----------
+    gamma_start, gamma_end : arrays
+        Lorentz factors at the ends of the path, above 1.
+
+    Returns
+    -------
+    array
+        :math:`\langle\beta^{-2}\rangle`.
+
+    Example
+    -------
+    Constant :math:`\gamma = 2` (:math:`\beta^{-2} = 4/3`), then slowing from 3 to 2,
+    :math:`1 + \frac12\ln\frac32`:
+
+    >>> mean_inverse_beta2(np.array([2.0, 3.0]), np.array([2.0, 2.0])).round(12).tolist()
+    [1.333333333333, 1.202732554054]
+    """
+    product = gamma_start * gamma_end - 1.0
+    with np.errstate(divide="ignore", invalid="ignore"):
+        z = np.abs(gamma_start - gamma_end) / product
+        return 1.0 + np.where(z > 0, np.arctanh(z) / z, 1.0) / product
+
+
 def step_light(beta_before: np.ndarray, beta_after: np.ndarray, true_path_m: np.ndarray,
                phase_index: float) -> StepLight:
     r"""Frank-Tamm light of Geant4 steps, integrated along each step.
@@ -428,19 +461,11 @@ def step_light(beta_before: np.ndarray, beta_after: np.ndarray, true_path_m: np.
     mean of :math:`1/\beta^2` over it,
 
     .. math::
-        \langle\beta^{-2}\rangle = \sum_{k=1}^{16} w_k\,
-            \frac{1}{1 - 1/\gamma_k^2}, \qquad
-        \gamma_k = \gamma_s + (\gamma_e - \gamma_s)\, x_k,
+        \langle\beta^{-2}\rangle = 1 + \frac{1}{\gamma_s\gamma_e - 1}\,
+            \frac{\operatorname{artanh} z}{z}, \qquad
+        z = \frac{|\gamma_s - \gamma_e|}{\gamma_s\gamma_e - 1}
 
-    :math:`x_k, w_k` = :data:`STEP_NODES`, :data:`STEP_WEIGHTS`, in place of
-    the closed form
-
-    .. math::
-        \langle\beta^{-2}\rangle = 1 + \frac{1}{\gamma_e - \gamma_s}
-            \left[\frac12 \ln\frac{\gamma - 1}{\gamma + 1}\right]_{\gamma_s}^{\gamma_e}
-
-    (low by up to 6.8e-4 for steps that cross the threshold; module
-    docstring, step 3). The spectral coefficients of a step are then
+    (:func:`mean_inverse_beta2`). The spectral coefficients of a step are then
     :math:`c_0 = K L` and :math:`c_2 = -c_0\langle\beta^{-2}\rangle`. They
     hold at the index ``phase_index`` of the threshold; at a smaller
     :math:`n(\lambda)` the end of :math:`L` where :math:`\beta n(\lambda) < 1`
@@ -508,21 +533,15 @@ def _step_light(beta_before, beta_after, true_path_m, n):
     gamma_after = lorentz_factor(beta_after)
     gamma_threshold = 1.0 / np.sqrt(1.0 - 1.0 / (n * n))
 
-    # 2. radiating share f, from the radiating end gamma_s to gamma_e where it stops
+    # 2. radiating share f: from the faster end gamma_s down to gamma_e, the slower end or the threshold
     fraction = radiating_fraction(gamma_before, gamma_after, gamma_threshold)
-    rising = gamma_after > gamma_before
-    gamma_start = np.where(rising, gamma_after, gamma_before)
-    gamma_other = np.where(rising, gamma_before, gamma_after)
-    with np.errstate(divide="ignore", invalid="ignore"):
-        gamma_end = gamma_start + (gamma_other - gamma_start) * fraction
+    gamma_start = np.maximum(gamma_before, gamma_after)
+    gamma_end = np.maximum(np.minimum(gamma_before, gamma_after), gamma_threshold)
 
-        # 3. <1/beta^2> = sum_k w_k / (1 - 1/gamma_k^2) on the radiating part
-        gamma = gamma_start[..., None] + (gamma_end - gamma_start)[..., None] * STEP_NODES
-        inverse_beta2 = 1.0 / (1.0 - 1.0 / (gamma * gamma))
-        mean_inverse_beta2 = np.sum(inverse_beta2 * STEP_WEIGHTS, axis=-1)
+    # 3. the light of the radiating part
     path_m = true_path_m * fraction
     return StepLight(path_m=path_m,
-                     mean_inverse_beta2=np.where(path_m > 0, mean_inverse_beta2, 1.0))
+                     mean_inverse_beta2=np.where(path_m > 0, mean_inverse_beta2(gamma_start, gamma_end), 1.0))
 
 
 # ---------------------------------------------------------------------------
@@ -542,15 +561,23 @@ class StepSpread:
 
     :math:`g = 1` would spread the light of a step as the directions of the
     particle about the chord (:math:`1 - r' = 1 - s/t`, module docstring,
-    step 4). :math:`g` is an empirical fit, from the measurement of 2026-12
-    documented in docs/direct-ring.md, "Emission cells": per bin of
-    :math:`u` the factor that makes the light of default Geant4 steps,
-    spread by this vMF, closest to that of Geant4 steps limited to 0.02 mm
-    (half the L1 distance of the light-normalised histograms of the photon
-    cosine to the primary), for electrons of 0.5-100 MeV and e- showers of 1
-    and 10 GeV in water, gave :math:`g` = 0.4-0.65; the four numbers below
-    are a smooth form of the fitted values. For e- showers of 1 and 10 GeV
-    the half L1 distance is 1.9-2.1 % with the chords and 0.46-0.66 % with
+    step 4). :math:`g` is an empirical fit to Geant4: the factor per bin of
+    :math:`u` that makes the light of default steps, spread by this vMF,
+    closest to that of steps limited to 0.02 mm (half the L1 distance of the
+    light-normalised histograms of the photon cosine to the primary), for
+    electrons of 0.5-100 MeV and e- showers of 1 and 10 GeV in water. One
+    command simulates, fits and compares (4 minutes on 20 cores)::
+
+        python scripts/msc_step_spread.py --output OUT --workers 20
+
+    It finds 0.70, 1.13, 0.18, 0.28, 0.63, 0.65, 0.65 in the bins of
+    :math:`u` with the edges 0, 3e-4, 1e-3, 3e-3, 0.01, 0.03, 0.1, 1. The
+    first bins hold nearly straight steps, whose light hardly depends on
+    :math:`g`. The sum of the distances is 0.2805 with these bins, 0.2843
+    with the four numbers below and 0.2834 with the best four of a search
+    (0.336, 0.306, 0.0075, 0.44), so they are a smooth form of the bins at
+    the minimum. For the showers of 1 and 10 GeV the distance falls from
+    2.4 and 2.0 % with the chords to 0.9 and 0.7 % with
     this spread. The lighthit-g4 light sink receives the same four numbers
     in its plan (:class:`lighthit.streamed.StreamPlan`).
 

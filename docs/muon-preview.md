@@ -202,11 +202,15 @@ checked against the complex-field route `lighthit.basis_response.response_per_ba
 * The preview is an estimate, not a bound: OMs left out are marked
   (`metadata["fine_charge_mask"]`), and nothing is certified dark
   (`inactivity_certified=False`).
-* The constants of the grouping (`CELL_M`, `DIRECTION_STEP`), of the forced
-  rule (`UNCERTAIN_FRACTION`, `SPREAD_MULTIPLE`, `REACH_FRACTION`) and the
-  screen defaults (`AdaptiveScreenConfig`) were chosen by hand and were not
-  tuned by a recorded measurement; the selection with them is measured on
-  the golden muons (table above). `BLIND_FRACTION` does not change the
+* The constants of the selection leave a wide margin. `python
+  scripts/settings_scan.py --muon EVENT.npz ...` on Geant4 muons of 300 GeV and
+  1 TeV (24 and 54 active OMs, 2026-12-26) gives the same light, within 3e-12 of the
+  Poisson error, with `CELL_M` 2 and 8 m (4), `DIRECTION_STEP` 0.25 and 0.75 (0.5),
+  `UNCERTAIN_FRACTION` 1/8 and 1/2 (1/4), `SPREAD_MULTIPLE` 0, 2 and 8 (4),
+  `REACH_FRACTION` 1/16, 1/4 and 1/2 (1/8), the margin 1, 1.5 and 4 (2),
+  `feedback_safety` 1 and 3 (1.5), `sentinel_fraction` 1/256 and 1/16 (1/64),
+  `max_rounds` 2 and 6 (3), `maximum_margin` 32 and 512 (128) and `BLIND_FRACTION`
+  1e-5 and 1e-11 (1e-8). `BLIND_FRACTION` does not change the
   blind test of an informative OM with solved scattered charge above
   `REACH_FRACTION` $T$: below `REACH_FRACTION / maximum_margin` of the
   threshold (1/1024 for the defaults) the margin bound already forces every

@@ -152,7 +152,6 @@ def test_presets_and_quadrature():
     np.testing.assert_allclose(quadrature.weight_per_m.sum(), 2.0, rtol=1e-15)
     assert len(quadrature.k_per_m) == 12
     assert SolverSettings.quick().scattering_degree == 24
-    assert SolverSettings.refined().spatial_degree == 208
 
 
 def test_directed_order_one_through_the_k_transform():

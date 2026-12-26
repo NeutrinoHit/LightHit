@@ -149,9 +149,10 @@ class PrimaryPolylineConfig:
 
     The defaults are those of the route; the 1 TeV muon of the data bundle
     with them gives 35 pieces and the accuracy of the module docstring
-    (Why). They were set by hand and not scanned; the scan that fixes them
-    (pieces and order-1 error against the steps over a grid of each
-    tolerance) is in ``docs/muon-primary.md``, "Numbers to measure".
+    (Why). Every tolerance a quarter and four times as large (the direction a half and
+    twice, the length 60 and 1000 m) changes the light of muons of 300 GeV and
+    1 TeV by at most 2.8e-3 of the Poisson error of a bin
+    (``docs/muon-route.md``, "What the settings are worth").
 
     Attributes
     ----------

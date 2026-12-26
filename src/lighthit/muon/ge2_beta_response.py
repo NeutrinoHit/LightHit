@@ -167,16 +167,19 @@ __all__ = ["TAIL_CELL_M", "TAIL_AZIMUTHAL_DEGREE", "TAIL_TIME_STEP_NS", "TAIL_RA
            "transport_ge2_tail_batch"]
 
 #: Cell of the shower compiler for the tail, m: the setting of the 300 GeV
-#: tail check above. Not scanned (``docs/muon-ge2.md``, "Numbers to measure").
+#: tail check above. 0.125 and 0.5 m change the light of a stopping muon by less than
+#: 3e-7 of its Poisson error (``docs/muon-ge2.md``, "Settings of the tail").
 TAIL_CELL_M = 0.25
 
 #: Highest azimuthal harmonic of the tail compiler: the setting of the same
-#: check. Not scanned (``docs/muon-ge2.md``, "Numbers to measure").
+#: check. 2 instead of 4 changes the same light by 2.3e-4 (same section).
 TAIL_AZIMUTHAL_DEGREE = 4
 
 #: Time step of the compiler's lattice, ns, and the light it may drop
-#: beyond the radial window per OM, pe: the settings of the same check. Not
-#: scanned (``docs/muon-ge2.md``, "Numbers to measure").
+#: beyond the radial window per OM, pe: the settings of the same check. The
+#: linear deposit in time is off by :math:`(\omega\Delta t)^2/8`, 7.2e-5 at the
+#: highest frequency of the tables, 1.2 rad/ns; the window is a hundredth of the
+#: 0.01 pe of an active OM, and 1e-6 and 1e-2 pe give the same light.
 TAIL_TIME_STEP_NS = 0.02
 TAIL_RADIAL_TOLERANCE_PE = 1e-4
 

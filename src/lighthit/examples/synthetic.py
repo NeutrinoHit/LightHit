@@ -4,7 +4,7 @@ Why
 ---
 A check of a formula needs a medium that is quick to calculate and easy to
 write down: three wavelengths, a quadratic acceptance, a Gaussian efficiency.
-The numbers are chosen, not measured. The model of a calculation is
+The numbers are round and describe no real water. The model of a calculation is
 :func:`lighthit.baikal_model`.
 
 Notation

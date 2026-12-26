@@ -14,7 +14,8 @@ Usage::
 
 Parts: ``profile`` (path grid and rules of a profile, its time), ``fold``
 (quadrature order of the fold), ``vertex`` (resolutions of the vertex, its
-time), ``adjoint`` (the exterior tables against forward pencils).
+time), ``adjoint`` (the exterior tables against forward pencils), ``near_glass``
+(where the finite Legendre series makes the response negative).
 """
 from __future__ import annotations
 
@@ -173,7 +174,19 @@ def adjoint() -> None:
                   f"moments j = 0..3 within {deviation.min():.1e} .. {deviation.max():.1e} of forward pencils")
 
 
-PARTS = dict(profile=profile, fold=fold, vertex=vertex, adjoint=adjoint)
+def near_glass() -> None:
+    """Distance from the glass up to which the angular mean of the exterior solve is negative."""
+    for pairs in (24, 48, 96, 192):
+        solution = solve_exterior(synthetic_medium(), RADIUS_M, 0, angular_pairs=pairs, radial_nodes=600,
+                                  farthest_m=30.0, omega_per_ns=0.0, exterior_relative_bound=1e-10)
+        extents = []
+        for order in (1, 2):
+            negative = solution.radii_m[solution.components[:, 0, order].real < 0]
+            extents.append(f"up to {negative.max() - RADIUS_M:.3f} m from the glass" if len(negative) else "nowhere")
+        print(f"near glass, {pairs} pairs: order 1 negative {extents[0]}, order >= 2 {extents[1]}")
+
+
+PARTS = dict(profile=profile, fold=fold, vertex=vertex, adjoint=adjoint, near_glass=near_glass)
 
 if __name__ == "__main__":
     for part in sys.argv[1:] or list(PARTS):

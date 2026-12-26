@@ -64,13 +64,15 @@ __all__ = ["ATLAS", "GEOMETRY", "BAND_NODES", "EXAMPLE_RADII_M", "ACCEPTANCE_DEG
 
 #: Nodes of the atlases of grouped pencils; about half of the full grids of
 #: :func:`lighthit.examples.flash.prepare_demo_cache` (hit 9, miss 33,
-#: time 65, path 64), for synthetic checks. Their accuracy against the full
-#: grids has not been measured.
+#: time 65, path 64), for synthetic checks. Order 1 of a 2 m track taken
+#: as 0.25 m elements, at four OMs 3 to 27 m away, is 0.9 to 2.8 % above that of the
+#: default nodes of :class:`~lighthit.receiver_first_atlas.FirstEntryAtlasConfig`.
 ATLAS = FirstEntryAtlasConfig(hit_nodes=9, miss_nodes=33, time_nodes=65, path_nodes=64)
 
 #: Nodes of the geometry of straight segments, on the scale of :data:`ATLAS`,
-#: for synthetic checks. Their accuracy against the full grids has not been
-#: measured.
+#: for synthetic checks. Order 1 of the same track as one segment is 0.9 to
+#: 2.4 % above that of the default nodes of
+#: :class:`~lighthit.receiver_geometry.ReceiverGeometryConfig`.
 GEOMETRY = ReceiverGeometryConfig(hit_nodes=9, miss_nodes=33, path_grid_nodes=129, path_nodes=64)
 
 #: Nodes of the band tables (:class:`lighthit.receiver_first_spectral.SpectralFirstEntryConfig`).
@@ -80,7 +82,7 @@ BAND_NODES = 33
 #: largest OM distance: :math:`\epsilon_{max} = 10\,\rho_{max}`, where the
 #: excess path is the path length beyond the source-to-OM distance. A missing
 #: pencil is followed up to :math:`\rho + \epsilon_{max}` sphere radii.
-#: The factor is a choice of the tables, not a measured convergence.
+#: Factors of 5 and 20 change order 1 of that track by less than 5e-5.
 MAX_EXCESS_OVER_RADIUS = 10
 
 #: OM distances of the tables of :func:`example_glass_kernel`, m: ten
@@ -95,11 +97,12 @@ ACCEPTANCE_DEGREE = 3
 
 #: Coarser pencil nodes of :func:`example_glass_kernel`, about half of
 #: :data:`ATLAS` (hit 5, miss 17, time 33, path 32); the tables build in
-#: about a second.
+#: about a second. Order 1 of the same track is 4 to 15 % too high: enough to show
+#: how a function is called, too coarse for a physical number.
 EXAMPLE_ATLAS = FirstEntryAtlasConfig(hit_nodes=5, miss_nodes=17, time_nodes=33, path_nodes=32)
 
 #: Coarser geometry nodes of :func:`example_glass_kernel`, about half of
-#: :data:`GEOMETRY`.
+#: :data:`GEOMETRY`. Order 1 of the same track is 4 to 13 % too high.
 EXAMPLE_GEOMETRY = ReceiverGeometryConfig(hit_nodes=5, miss_nodes=17, path_grid_nodes=65, path_nodes=32)
 
 

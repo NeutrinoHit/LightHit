@@ -213,6 +213,7 @@ tables among the orders of the routes.
 
 from __future__ import annotations
 
+import warnings
 from dataclasses import dataclass, asdict
 from functools import lru_cache
 from time import perf_counter
@@ -320,6 +321,14 @@ class SphereTransportConfig:
       discretisation errors above so that they add nothing to them.
     * ``collision_solver = 'auto'`` takes the cheaper of two solvers that
       agree to :math:`10^{-9}` (``tests/test_receiver_adjoint.py``).
+    * Next to the glass the response jumps with the angle at the edge of the
+      sphere, and a finite Legendre series makes the angular mean of orders 1
+      and :math:`\ge 2` negative there (``near_glass``; synthetic medium, 600
+      radial nodes): with 24 pairs up to 0.112 and 0.401 m from the glass,
+      with 96 pairs up to 0.005 and 0.033 m, with 192 pairs order 1 on the
+      glass only. The values are kept as they are, since a cut at zero would
+      hide the error and change the sum of the orders;
+      :func:`first_entry_cache` warns when a radius of its table lies there.
     * The smallest accepted values (2 angular pairs, 16 radial nodes, 4
       ballistic nodes) are guards, not derived limits: they are the smallest
       grids on which the tests and examples of this module run.
@@ -1656,6 +1665,38 @@ def write_table_entries(values: np.ndarray, *, sampled: np.ndarray, modes: np.nd
             values[:, n, pair] = (-1.) ** (n + degree_lambda) * sampled[:, mode] / (alpha * one_over_norm)
 
 
+def warn_near_glass(solution: ExteriorSolution, *, nearest_table_radius_m: float) -> None:
+    r"""Warn when the angular mean of order 1 or :math:`\ge 2` is negative at a table radius.
+
+    The angular mean of :math:`\psi^\dagger` is :math:`h_{00}/\sqrt2` times
+    :math:`\pi R^2`. The exact one is positive for the acceptance of degree 0
+    at :math:`\omega = 0`; a negative one is the error of the finite Legendre
+    series next to the glass (:class:`SphereTransportConfig`, Notes).
+
+    Parameters
+    ----------
+    solution : ExteriorSolution
+        The solve of degree :math:`\lambda = 0` at :math:`\omega = 0`.
+    nearest_table_radius_m : float
+        The smallest radius of the table, m.
+
+    Example
+    -------
+    >>> radii = np.array([0.2, 0.3, 1.0])
+    >>> components = np.array([[[1, -1, 1]], [[1, 1, 1]], [[1, 1, 1]]], complex)
+    >>> solution = ExteriorSolution(radii_m=radii, modes=np.array([[0, 0]]), components=components,
+    ...                             report={}, factored=True)
+    >>> warn_near_glass(solution, nearest_table_radius_m=0.5)
+    """
+    mean = solution.components[:, 0, 1:].real
+    negative = np.flatnonzero((mean < 0).any(axis=1) & (solution.radii_m >= nearest_table_radius_m))
+    if len(negative):
+        warnings.warn(f"the response of orders 1 and >= 2 is negative up to "
+                      f"{solution.radii_m[negative[-1]]:.3f} m from the centre of the OM, and the table starts at "
+                      f"{nearest_table_radius_m:.3f} m: raise SphereTransportConfig.angular_pairs or start the "
+                      "table farther from the glass", stacklevel=4)
+
+
 def _fill_entries_at_frequency(values: np.ndarray, *, medium: Medium, radius_m: float,
                                omega_per_ns: float, table: CouplingTable, grid: CacheGrid,
                                settings: SolverSettings, config: SphereTransportConfig,
@@ -1685,6 +1726,8 @@ def _fill_entries_at_frequency(values: np.ndarray, *, medium: Medium, radius_m: 
             ballistic_quadrature=config.ballistic_quadrature, factored=True,
             collision_relative_bound=config.collision_relative_bound,
             collision_solver=config.collision_solver)
+        if degree_lambda == 0 and omega_per_ns == 0.0:
+            warn_near_glass(solution, nearest_table_radius_m=float(grid.radii_m[0]))
         diagnostics.append(dict(frequency_per_ns=omega_per_ns, acceptance_degree=degree_lambda,
                                 **solution.report))
         sampled = moments_at_table_radii(

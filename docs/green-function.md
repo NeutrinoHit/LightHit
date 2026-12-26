@@ -172,17 +172,17 @@ entries below are all meaningful. Each entry is the signed relative
 difference of the charge (omega = 0), (G - G_ref)/G_ref, then the largest
 |G - G_ref|/|G_ref| over the three frequencies:
 
-| detector | quick | defaults | refined |
-|---|---|---|---|
-| directed, 9.5 m, 18 deg | -0.46 / 1.0 | -0.034 / 0.16 | -0.039 / 0.041 |
-| directed, 14.1 m, 45 deg | +0.14 / 0.20 | -7.7e-4 / 2.9e-3 | +2.1e-3 / 2.7e-3 |
-| directed, 10.4 m, 55 deg | -0.31 / 0.68 | -4.4e-4 / 0.016 | -7.8e-4 / 0.019 |
-| directed, 20 m, 90 deg | +0.14 / 4.4 | -8.2e-5 / 8.0e-4 | +4.1e-3 / 0.10 |
-| directed, 14.1 m, 135 deg | +0.041 / 6.5 | +1.4e-5 / 1.4e-3 | +8.4e-4 / 0.67 |
-| directed, 30.4 m, 171 deg | -5.8 / 10 | +0.18 / 1.7 | +0.053 / 2.9 |
-| directed, 10 m, 180 deg | +13 / 13 | +6.4e-4 / 2.1e-3 | +1.4 / 2.0 |
-| isotropic, all 7 detectors, largest | 1.0e-4 / 8.3e-3 | 1.8e-7 / 1.9e-6 | 5.8e-8 / 2.6e-4 |
-| solve time, 7 detectors, directed / isotropic | 0.26 / 0.10 s | 1.21 / 0.25 s | 4.44 / 0.29 s |
+| detector | quick | defaults |
+|---|---|---|
+| directed, 9.5 m, 18 deg | -0.46 / 1.0 | -0.034 / 0.16 |
+| directed, 14.1 m, 45 deg | +0.14 / 0.20 | -7.7e-4 / 2.9e-3 |
+| directed, 10.4 m, 55 deg | -0.31 / 0.68 | -4.4e-4 / 0.016 |
+| directed, 20 m, 90 deg | +0.14 / 4.4 | -8.2e-5 / 8.0e-4 |
+| directed, 14.1 m, 135 deg | +0.041 / 6.5 | +1.4e-5 / 1.4e-3 |
+| directed, 30.4 m, 171 deg | -5.8 / 10 | +0.18 / 1.7 |
+| directed, 10 m, 180 deg | +13 / 13 | +6.4e-4 / 2.1e-3 |
+| isotropic, all 7 detectors, largest | 1.0e-4 / 8.3e-3 | 1.8e-7 / 1.9e-6 |
+| solve time, 7 detectors, directed / isotropic | 0.26 / 0.10 s | 1.21 / 0.25 s |
 
 (times on a loaded Mac). The same script changes one setting of the
 defaults at a time (directed photon, charge / largest):
@@ -200,8 +200,7 @@ from the source J, which must exceed about k_max r, the largest argument of
 `j_l(kr)` that the k integral reaches (160 against 182 at 30.4 m); straight
 backward L. For the same reason a larger k_max alone needs a larger J: with
 k_max = 20 /m and J = 160 the backward points are several times off.
-`refined` (L = 48) is less accurate than the defaults at most of these
-points. `quick` is meant for an isotropic flash.
+`quick` is meant for an isotropic flash.
 
 ## Analytic checks
 

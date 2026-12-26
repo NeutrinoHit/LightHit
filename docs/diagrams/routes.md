@@ -17,6 +17,7 @@ classDiagram
     source_degree : int
     azimuthal_degree : int
     cell_m : float
+    track_step_m : float
     k_max_per_m : float
     k_panel_per_m : float | None
     k_order : int
@@ -904,6 +905,8 @@ flowchart LR
   _directed_flash_numba_FlashReceivers([_directed_flash_numba.FlashReceivers])
   _directed_flash_numba_FlashWater([_directed_flash_numba.FlashWater])
   _flash_receiver_DirectedBrightness([_flash_receiver.DirectedBrightness])
+  _jit_njit([_jit.njit])
+  _jit_prange([_jit.prange])
   _phase_function_numba_phase_density([_phase_function_numba.phase_density])
   _portable_same_values([_portable.same_values])
   _ring_light_numba_Clock([_ring_light_numba.Clock])
@@ -960,20 +963,33 @@ flowchart LR
   receiver_vertex_ReceiverVertexConfig([receiver_vertex.ReceiverVertexConfig])
   shower_nodes_shower_nodes([shower_nodes.shower_nodes])
   sources_SpectralLightElements([sources.SpectralLightElements])
+  _directed_flash_numba__arrival_ns --> _jit_njit
   _directed_flash_numba__arrival_ns --> muon_line_light_triangle_sides
   _directed_flash_numba__scattered_along_ray --> _directed_flash_numba__arrival_ns
   _directed_flash_numba__scattered_along_ray --> _directed_flash_numba__share_cell
   _directed_flash_numba__scattered_along_ray --> _directed_flash_numba_largest_turn
   _directed_flash_numba__scattered_along_ray --> _directed_flash_numba_turn_light
+  _directed_flash_numba__scattered_along_ray --> _jit_njit
   _directed_flash_numba__scattered_along_ray --> muon_line_light_path_in_water
   _directed_flash_numba__share_cell --> _directed_flash_numba_turn_at_path
+  _directed_flash_numba__share_cell --> _jit_njit
+  _directed_flash_numba_accepted_ring --> _jit_njit
   _directed_flash_numba_azimuth_moments --> _directed_flash_numba_law_density
   _directed_flash_numba_azimuth_moments --> _directed_flash_numba_ring_nodes
+  _directed_flash_numba_azimuth_moments --> _jit_njit
+  _directed_flash_numba_emission_panels --> _jit_njit
   _directed_flash_numba_flash_order1 --> _directed_flash_numba__scattered_along_ray
   _directed_flash_numba_flash_order1 --> _directed_flash_numba_azimuth_moments
   _directed_flash_numba_flash_order1 --> _directed_flash_numba_emission_panels
+  _directed_flash_numba_flash_order1 --> _jit_njit
+  _directed_flash_numba_flash_order1 --> _jit_prange
   _directed_flash_numba_largest_turn --> _directed_flash_numba_turn_at_path
+  _directed_flash_numba_largest_turn --> _jit_njit
+  _directed_flash_numba_law_density --> _jit_njit
+  _directed_flash_numba_ring_nodes --> _jit_njit
+  _directed_flash_numba_turn_at_path --> _jit_njit
   _directed_flash_numba_turn_light --> _directed_flash_numba_accepted_ring
+  _directed_flash_numba_turn_light --> _jit_njit
   _directed_flash_numba_turn_light --> _phase_function_numba_phase_density
   _directed_flash_numba_turn_light --> muon_line_light_glass_solid_angle
   _directed_flash_numba_turn_light --> muon_line_light_path_in_water
@@ -1061,6 +1077,7 @@ flowchart LR
   muon_joint_muon__ge2_skip_plan --> muon_joint_muon__centroid_charge
   muon_joint_muon__ge2_skip_plan --> muon_joint_muon__centroid_sources
   muon_joint_muon__ge2_skip_plan --> muon_joint_muon__greedy_skip
+  muon_joint_muon__greedy_skip --> _jit_njit
   muon_joint_muon__packet_centroid --> muon_joint_muon__omission_candidates
   muon_joint_muon__queue_folded_elements --> muon_joint_muon__above_cherenkov_threshold
   muon_joint_muon__queue_folded_elements --> muon_joint_muon__cpu_timer

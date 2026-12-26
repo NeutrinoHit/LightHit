@@ -109,7 +109,7 @@ def test_reference_directional_acceptance_against_monte_carlo():
 # ------------------------------------------------------- public semantics
 
 @pytest.mark.parametrize("field,value", [
-    ("max_a_breaks", 2), ("max_a_breaks", 3.5),
+    ("element_method", "auto"), ("max_a_breaks", 2), ("max_a_breaks", 3.5),
     ("screen_refine_factor", 0), ("screen_refine_factor", 1.5),
     ("screen_refine_factor", True),
     ("screen_pixel_face", 0), ("screen_pixel_face", 1.5),

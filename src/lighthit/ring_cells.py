@@ -41,8 +41,9 @@ Method
    * the direction, on a cubic grid of step :math:`f\sigma_c`;
    * the cone angle :math:`\theta_i`, on a grid of step :math:`f\sigma_c/2`;
    * the position, on a cubic grid of step :math:`h`, the largest power of
-     two below :math:`\min(f\sigma_c r_i,\ h_{max})`: seen from the nearest
-     OM the cell is then no wider than its direction cell;
+     two below :math:`\min(f\sigma_c (r_i - R),\ h_{max})`, :math:`r_i - R`
+     the gap to the nearest OM sphere: seen from any point of that sphere the
+     cell is then no wider than its direction cell;
    * the time, on a grid of ``time_cell_ns``.
 
 3. **The step that shines for the cell** (:func:`cells_as_steps`). With
@@ -70,7 +71,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, NamedTuple
 
 import numpy as np
-from numba import njit, prange
+from ._jit import njit, prange
 
 from . import vmf
 from .cell_numbering import HASH_MULTIPLIER, HASH_SHIFT, HASH_START, first_seen
@@ -259,8 +260,11 @@ def step_cell_codes(steps: Steps, tables: Tables, sizes: CellSizes) -> np.ndarra
         x = steps.start_m[i, 0] + 0.5 * steps.length_m[i] * steps.direction[i, 0]
         y = steps.start_m[i, 1] + 0.5 * steps.length_m[i] * steps.direction[i, 1]
         z = steps.start_m[i, 2] + 0.5 * steps.length_m[i] * steps.direction[i, 2]
-        widest_m = min(angle * nearest_om_m(x, y, z, tables), sizes.largest_cell_m)
-        level = np.floor(np.log2(max(widest_m, 1e-6)))
+        gap_m = nearest_om_m(x, y, z, tables) - tables.radius_m
+        if gap_m <= 0.0:
+            continue
+        widest_m = min(angle * gap_m, sizes.largest_cell_m)
+        level = np.floor(np.log2(widest_m))
         cell_m = 2.0 ** level
         if steps.length_m[i] > cell_m:
             continue

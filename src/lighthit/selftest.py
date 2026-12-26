@@ -33,8 +33,8 @@ Method
 
 Synthetic inputs
 ----------------
-No value below is measured. All are round numbers chosen so that the response
-is finite and positive; accuracy is not tested here.
+All values below are round numbers of an invented array, which give a finite
+and positive response; accuracy is not tested here.
 
 * Water: absorption length :math:`1/a = 1/0.03 = 33` m, scattering length
   :math:`1/b = 1/0.02 = 50` m, constant on the band 440–460 nm centred on the

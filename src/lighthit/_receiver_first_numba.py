@@ -137,7 +137,7 @@ from collections import namedtuple
 import numpy as np
 
 try:
-    from numba import njit
+    from ._jit import njit
 
     from ._phase_function_numba import PhaseTable, azimuth_integrals
 except ImportError as exc:  # pragma: no cover - exercised only without numba
