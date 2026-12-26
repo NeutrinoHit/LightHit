@@ -168,11 +168,12 @@ glass bundle, threshold 0.01 pe, 1440 OMs; the output is stored in
 No OM was forced by the preview on these muons, and the margin stayed at
 its starting value 2.
 
-The figures of the preview against the full solve, of the scores and the
-sentinels, of the selected OMs and of the rounds are drawn on the 100 GeV
-muon of the data bundle; they use the private water and OM calibration and
-are rendered locally only (`python scripts/figures.py muon_preview`, not
-committed).
+The notebook draws a muon of 100 GeV in one cluster of Baikal-GVD: the preview against
+the full solve, the scores and the selected OMs. No OM above the threshold is left out.
+
+![](figures/muon_preview/10-preview-against-full.png)
+![](figures/muon_preview/12-preview-scores.png)
+![](figures/muon_preview/14-selected-oms.png)
 
 ### Order $\ge 2$ of the full solve (`point_ge2_blas`)
 

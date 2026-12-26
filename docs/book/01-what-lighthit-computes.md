@@ -106,15 +106,15 @@ is computed in coordinates, and light that is smooth in direction and in time
 is computed in frequency. The orders are defined by the number of scatterings,
 so their sum is the whole response.
 
-```{figure} ../figures/transport_kernel/04-flash-orders.png
+```{figure} ../figures/transport_kernel/02-flash-orders.png
 :width: 75%
 
-The charge per emitted photon of an OM that faces a flash, against the
-distance, in the synthetic kernel of the notebook
-[Transport kernel](../../notebooks/transport_kernel.ipynb). The lines are
-orders 0, 1 and $\ge 2$. Order 0 is the largest at every distance. At 2 m,
-read from the plot, order 1 is about 15 times and order $\ge 2$ about 60 times
-below it, and the scattered orders fall more slowly with distance.
+The charge per emitted photon of an OM that faces a flash of 481 nm, against the
+distance, in the water of Baikal-GVD (notebook
+[Transport kernel](../../notebooks/transport_kernel.ipynb)). The lines are
+orders 0, 1 and $\ge 2$. At 10 m order 1 is 7 times and order $\ge 2$ about 90 times
+below order 0. The scattered orders fall more slowly: near 80 m the three are
+about equal, and at 200 m order $\ge 2$ is ten times above order 0.
 ```
 
 ```{figure} ../figures/order1/04-time-profile.png

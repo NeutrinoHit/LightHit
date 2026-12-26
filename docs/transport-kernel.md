@@ -154,12 +154,10 @@ physics key or the filename found by metadata lookup.
 
 [Open the transport kernel notebook](../notebooks/transport_kernel.ipynb)
 to bind a kernel to a prepared cache, inspect the stored wavelengths and
-radii, and see the charge of one flash along a line of modules. The figures
-below use synthetic water and optical modules.
+radii, and see the charge of one flash along a line of modules, here in the water of
+Baikal-GVD with the tables of {doc}`use/03-tables`.
 
-![Synthetic directional table radii and wavelengths](figures/transport_kernel/03-table-store.png)
-
-![Synthetic flash charge by collision order and distance](figures/transport_kernel/04-flash-orders.png)
+![Flash charge by collision order and distance](figures/transport_kernel/02-flash-orders.png)
 
 The direct flash uses 24 Gauss–Legendre nodes in the angle that parametrises
 the impact parameter and 16 equally spaced azimuths. For smooth synthetic

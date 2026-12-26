@@ -242,14 +242,14 @@ depth of the projected disk, $2R/3$.
 
 An OM outside the radial range of the table receives order 0 only.
 
-```{figure} ../figures/transport_kernel/04-flash-orders.png
+```{figure} ../figures/transport_kernel/02-flash-orders.png
 :width: 75%
 
-Charge per emitted photon of one flash at OMs on a radial line, 2 to 20 m, for
-the three orders. Order 0 is the largest and falls fastest; orders 1 and $\ge 2$
-lie below it and fall more slowly. The notebook
+Charge per emitted photon of one flash of 481 nm at OMs on a radial line, 3 to 300 m,
+in the water of Baikal-GVD. Order 0 falls fastest and is the largest up to about 70 m;
+beyond 90 m order $\ge 2$ is. The notebook
 [Transport kernel and a laser flash](../../notebooks/transport_kernel.ipynb)
-makes the figure in its synthetic section.
+makes the figure.
 ```
 
 ### Time reference
