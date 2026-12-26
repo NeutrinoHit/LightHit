@@ -758,6 +758,7 @@ flowchart LR
     shower_api__direct_light[_direct_light]
     shower_api__compile_part[_compile_part]
     shower_api__compilation_key[_compilation_key]
+    shower_api__emits_in_node_band[_emits_in_node_band]
     shower_api__compile_folded_source[_compile_folded_source]
     shower_api__node_band_light[_node_band_light]
     shower_api__radial_screen[_radial_screen]
@@ -1100,6 +1101,7 @@ flowchart LR
   shower_api__charge_selection --> shower_api__predictor_metadata
   shower_api__charge_selection --> shower_api__zero_frequency_sources
   shower_api__compile_folded_source --> shower_api__compile_part
+  shower_api__compile_folded_source --> shower_api__emits_in_node_band
   shower_api__compile_part --> ge2_node_sources
   shower_api__default_prompt --> prompt_PromptConfig
   shower_api__delayed_cells --> ge2_delayed_spectra
