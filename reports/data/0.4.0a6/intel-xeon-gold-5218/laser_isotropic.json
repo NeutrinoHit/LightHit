@@ -1,0 +1,125 @@
+{
+ "schema": "lighthit/report/1",
+ "check": "laser_isotropic",
+ "title": "How much light does an isotropic laser flash send to the array?",
+ "text": "A flash of 10⁸ photons at 450 nm, 20 m from the centre of the array, shines\nequally in all directions. The charge comes with all scatterings from the\nlaser table. `flash_charge` solves the same transport without the table, so\nthe two sums have to agree. The array has 288 optical modules (OMs) on eight\nstrings, and all OMs look down.",
+ "source": "\"\"\"How much light does an isotropic laser flash send to the array?\n\nA flash of 10⁸ photons at 450 nm, 20 m from the centre of the array, shines\nequally in all directions. The charge comes with all scatterings from the\nlaser table. `flash_charge` solves the same transport without the table, so\nthe two sums have to agree. The array has 288 optical modules (OMs) on eight\nstrings, and all OMs look down.\n\"\"\"\nimport lighthit as lh\n\n\ndef check(report):\n    laser = lh.IsotropicFlash.monochromatic(position_m=[20.0, 0.0, 0.0], photons=1e8, wavelength_nm=450.0)\n    detector = report.laser_detector\n    response = report.time(\"response with the table\", lambda: detector.response(laser))\n    solved_pe = report.time(\"charge without the table\", lambda: detector.flash_charge(laser), repeats=0)\n    report.light(response, source=laser, title=\"Laser flash, 450 nm\", expected_pe=solved_pe.sum(),\n                 tolerance_pe=1e-3 * solved_pe.sum())\n",
+ "status": "passed",
+ "message": "",
+ "version": "0.4.0a6",
+ "date": "2026-12-26 03:32 UTC",
+ "commit": "e74c0ebeeb6559d94dc8801d4e59604c93ab0ff4",
+ "clean": true,
+ "machine": {
+  "name": "intel-xeon-gold-5218",
+  "cpu": "Intel(R) Xeon(R) Gold 5218 CPU @ 2.30GHz",
+  "cores": 32,
+  "threads": 30,
+  "load": 2.9,
+  "system": "Linux",
+  "python": "3.12.15",
+  "numpy": "2.5.3",
+  "numba": "0.67.0"
+ },
+ "model": {
+  "name": "baikal-2021",
+  "oms": 288,
+  "origin": "baikal-2021: regular array of 1 cluster(s)"
+ },
+ "private": false,
+ "inputs": {
+  "bundle.json": "ad7ac9667e7812690a7865f09a4b24794e08ae92ab2842c3877a5340a79ccebf",
+  "laser-data.json": "780bd08484a77d5144a24e8b359d6adb64ed1706ddb85f8272d8d792b90c94e1"
+ },
+ "seconds": 13.99137529404834,
+ "numbers": [
+  {
+   "name": "charge of the array",
+   "value": 138.8058634231515,
+   "unit": "pe",
+   "passed": true,
+   "expected": 138.805863882861,
+   "tolerance": 0.13880586388286098
+  },
+  {
+   "name": "active OMs",
+   "value": 69.0,
+   "unit": "",
+   "passed": null,
+   "expected": null,
+   "tolerance": null
+  }
+ ],
+ "times": [
+  {
+   "name": "response with the table",
+   "first_s": 7.275691885966808,
+   "threads": 30,
+   "repeats": 3,
+   "again_s": 0.900337487924844,
+   "spread_s": 0.004213182022795081
+  },
+  {
+   "name": "charge without the table",
+   "first_s": 2.610649166861549,
+   "threads": 30,
+   "repeats": 0,
+   "again_s": null,
+   "spread_s": null
+  }
+ ],
+ "blocks": [
+  {
+   "kind": "viewer",
+   "title": "Laser flash, 450 nm",
+   "page": "viewers/laser_isotropic--laser-flash-450-nm.html"
+  },
+  {
+   "kind": "table",
+   "title": "Light by the number of scatterings",
+   "columns": [
+    "light",
+    "charge, pe",
+    "share, %"
+   ],
+   "rows": [
+    [
+     "direct",
+     83.27587274581413,
+     59.99449208564517
+    ],
+    [
+     "scattered once",
+     40.8156294422748,
+     29.404830916866814
+    ],
+    [
+     "scattered twice or more",
+     14.714361235062656,
+     10.600676997488012
+    ]
+   ]
+  },
+  {
+   "kind": "figure",
+   "title": "Arrival times",
+   "light": "laser_isotropic--arrival-times.png",
+   "dark": "laser_isotropic--arrival-times.dark.png",
+   "caption": "The brightest OM. Steps are time bins, colours the number of scatterings."
+  },
+  {
+   "kind": "figure",
+   "title": "Charge of every OM",
+   "light": "laser_isotropic--charge-of-every-om.png",
+   "dark": "laser_isotropic--charge-of-every-om.dark.png",
+   "caption": "Expected photoelectrons on a logarithmic scale. Grey: less than 0.001 pe."
+  }
+ ],
+ "files": {
+  "viewers/laser_isotropic--laser-flash-450-nm.html": "c4a3a9173385dfdb1589b36c296afdcf5960303ff005aa3a800982b84bc595a6",
+  "laser_isotropic--arrival-times.dark.png": "e0579d9cf79e76079b65b81df4beb6797a99d485e5a33d7b506c73574b0189e1",
+  "laser_isotropic--arrival-times.png": "49d0799218cc80a71f0372ec4cf9950fde0b52c887da137275d8030b960eb93b",
+  "laser_isotropic--charge-of-every-om.dark.png": "e176c06d7521be25f5912ea8c40ef8691cc6195fa3b6fa5e749fbefebef2021b",
+  "laser_isotropic--charge-of-every-om.png": "b7982dafd80f1e6cd322919ee4ff4436488584d5344ad5bd23c605e311be6afd"
+ }
+}

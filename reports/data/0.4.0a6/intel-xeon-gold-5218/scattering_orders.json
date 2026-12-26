@@ -1,0 +1,127 @@
+{
+ "schema": "lighthit/report/1",
+ "check": "scattering_orders",
+ "title": "How does the share of scattered light grow with distance?",
+ "text": "The water scatters light about every 53 m at 450 nm, mostly forward. The\nfarther the OM, the less light comes without a scattering. The figure shows the\nmedian shares in rings of distance from an isotropic flash.",
+ "source": "\"\"\"How does the share of scattered light grow with distance?\n\nThe water scatters light about every 53 m at 450 nm, mostly forward. The\nfarther the OM, the less light comes without a scattering. The figure shows the\nmedian shares in rings of distance from an isotropic flash.\n\"\"\"\nimport matplotlib.pyplot as plt\nimport numpy as np\n\nimport lighthit as lh\nfrom report import ORDERS\n\n#: Edges of the rings, m.\nRINGS_M = np.arange(40.0, 281.0, 30.0)\n\n\ndef check(report):\n    laser = lh.IsotropicFlash.monochromatic(position_m=[20.0, 0.0, 0.0], photons=1e8, wavelength_nm=450.0)\n    detector = report.laser_detector\n    response = detector.response(laser)\n    charge_pe = response.charge_components_pe\n    share = 100 * charge_pe / charge_pe.sum(axis=1, keepdims=True)\n    distance_m = np.linalg.norm(detector.model.detector.positions_m - laser.position_m, axis=1)\n\n    rings = [(low_m, high_m, share[(distance_m >= low_m) & (distance_m < high_m)])\n             for low_m, high_m in zip(RINGS_M[:-1], RINGS_M[1:])]\n    medians = np.array([np.median(inside, axis=0) for _, _, inside in rings if len(inside)])\n    middles_m = np.array([(low_m + high_m) / 2 for low_m, high_m, inside in rings if len(inside)])\n    report.table(\"Median share, %\", [\"distance, m\", *ORDERS],\n                 [[middle_m, *median] for middle_m, median in zip(middles_m, medians)])\n    report.number(\"sum of the orders minus the charge\", np.abs(charge_pe.sum(axis=1) - response.charge_pe).max(), unit=\"pe\",\n                  expected=0.0, tolerance=1e-9 * response.charge_pe.max())\n    report.number(\"scattered twice or more, farthest ring\", medians[-1, 2], unit=\"%\")\n\n    figure, axes = plt.subplots()\n    for order, label in enumerate(ORDERS):\n        axes.plot(middles_m, medians[:, order], \"o-\", label=label)\n    axes.set(xlabel=\"distance from the flash, m\", ylabel=\"median share of the charge, %\", ylim=(0, 100))\n    axes.legend()\n    report.figure(\"Shares against distance\", figure, caption=\"The three shares of one ring add up to about 100 %.\")\n",
+ "status": "passed",
+ "message": "",
+ "version": "0.4.0a6",
+ "date": "2026-12-26 03:39 UTC",
+ "commit": "e74c0ebeeb6559d94dc8801d4e59604c93ab0ff4",
+ "clean": true,
+ "machine": {
+  "name": "intel-xeon-gold-5218",
+  "cpu": "Intel(R) Xeon(R) Gold 5218 CPU @ 2.30GHz",
+  "cores": 32,
+  "threads": 30,
+  "load": 12.8,
+  "system": "Linux",
+  "python": "3.12.15",
+  "numpy": "2.5.3",
+  "numba": "0.67.0"
+ },
+ "model": {
+  "name": "baikal-2021",
+  "oms": 288,
+  "origin": "baikal-2021: regular array of 1 cluster(s)"
+ },
+ "private": false,
+ "inputs": {
+  "bundle.json": "ad7ac9667e7812690a7865f09a4b24794e08ae92ab2842c3877a5340a79ccebf",
+  "laser-data.json": "780bd08484a77d5144a24e8b359d6adb64ed1706ddb85f8272d8d792b90c94e1"
+ },
+ "seconds": 7.730900682043284,
+ "numbers": [
+  {
+   "name": "sum of the orders minus the charge",
+   "value": 0.0,
+   "unit": "pe",
+   "passed": true,
+   "expected": 0.0,
+   "tolerance": 6.688996426106561e-08
+  },
+  {
+   "name": "scattered twice or more, farthest ring",
+   "value": 93.60970456251022,
+   "unit": "%",
+   "passed": null,
+   "expected": null,
+   "tolerance": null
+  }
+ ],
+ "times": [],
+ "blocks": [
+  {
+   "kind": "table",
+   "title": "Median share, %",
+   "columns": [
+    "distance, m",
+    "direct",
+    "scattered once",
+    "scattered twice or more"
+   ],
+   "rows": [
+    [
+     55.0,
+     35.17848080422402,
+     36.07650242812848,
+     28.38437072769958
+    ],
+    [
+     85.0,
+     21.91818630630644,
+     32.80412060011161,
+     45.23807292722777
+    ],
+    [
+     115.0,
+     11.844719348985913,
+     24.964990278241707,
+     63.3241694387643
+    ],
+    [
+     145.0,
+     7.157536369587841,
+     18.50043939190838,
+     74.34202423850377
+    ],
+    [
+     175.0,
+     4.396196947027996,
+     13.431451856383706,
+     82.17091230455765
+    ],
+    [
+     205.0,
+     2.8299326397587485,
+     9.854375498048476,
+     87.31569186219278
+    ],
+    [
+     235.0,
+     1.81730945694947,
+     7.089880051615133,
+     91.0928104914354
+    ],
+    [
+     265.0,
+     1.2104660572794494,
+     5.179829380210321,
+     93.60970456251022
+    ]
+   ]
+  },
+  {
+   "kind": "figure",
+   "title": "Shares against distance",
+   "light": "scattering_orders--shares-against-distance.png",
+   "dark": "scattering_orders--shares-against-distance.dark.png",
+   "caption": "The three shares of one ring add up to about 100 %."
+  }
+ ],
+ "files": {
+  "scattering_orders--shares-against-distance.dark.png": "d38ba2c2d50a680d6ff51b7f5716643caa181a2626cd2cc105f7aa96b7128dea",
+  "scattering_orders--shares-against-distance.png": "a6409005ed5a2e371aee0ec649eeafa51aa0037756b1cae868d5114a5539e5b4"
+ }
+}

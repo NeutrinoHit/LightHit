@@ -1,0 +1,117 @@
+{
+ "schema": "lighthit/report/1",
+ "check": "time_and_threads",
+ "title": "How much faster is an event on more threads?",
+ "text": "The electron of 1 TeV is computed with 1, 2, 4 and more threads, up to all that\nthe process may use (`NUMBA_NUM_THREADS`). With perfect sharing of the work, twice\nthe threads would halve the time.",
+ "source": "\"\"\"How much faster is an event on more threads?\n\nThe electron of 1 TeV is computed with 1, 2, 4 and more threads, up to all that\nthe process may use (`NUMBA_NUM_THREADS`). With perfect sharing of the work, twice\nthe threads would halve the time.\n\"\"\"\nimport matplotlib.pyplot as plt\nimport numba\nimport numpy as np\n\nimport lighthit as lh\nfrom report import INK\n\n\ndef check(report):\n    event = report.event(\"electron\", vertex_m=[30.0, 0.0, 0.0], direction=[0.30, -0.20, 0.93])\n    most = numba.get_num_threads()\n    counts = [count for count in (1, 2, 4, 8, 16, 32, 64) if count < most] + [most]\n    charge_pe = []\n    for count in reversed(counts):\n        numba.set_num_threads(count)\n        detector = lh.Detector.open(threads=count)\n        response = report.time(f\"{count} threads\", lambda: detector.response(event), repeats=1)\n        charge_pe.append(response.charge_pe)\n    numba.set_num_threads(most)\n    spread = max(np.abs(charge - charge_pe[0]).max() for charge in charge_pe) / charge_pe[0].max()\n    report.number(\"largest difference between the answers\", spread, expected=0.0, tolerance=1e-9)\n\n    seconds = np.array([item[\"again_s\"] for item in reversed(report.record[\"times\"])])\n    report.number(\"gain from one thread to all\", seconds[0] / seconds[-1])\n    figure, axes = plt.subplots()\n    axes.loglog(counts, seconds, \"o-\", label=\"measured\")\n    axes.loglog(counts, seconds[0] / np.array(counts), \"--\", color=INK, linewidth=1, label=\"perfect sharing\")\n    axes.set(xlabel=\"threads\", ylabel=\"time of one event, s\")\n    axes.set_xticks(counts, [str(count) for count in counts])\n    axes.set_yticks(seconds, [f\"{value:.3g}\" for value in seconds])\n    axes.minorticks_off()\n    axes.legend()\n    report.figure(\"Time against threads\", figure, caption=\"The repeated call of the full response.\")\n",
+ "status": "passed",
+ "message": "",
+ "version": "0.4.0a6",
+ "date": "2026-12-26 03:42 UTC",
+ "commit": "e74c0ebeeb6559d94dc8801d4e59604c93ab0ff4",
+ "clean": true,
+ "machine": {
+  "name": "intel-xeon-gold-5218",
+  "cpu": "Intel(R) Xeon(R) Gold 5218 CPU @ 2.30GHz",
+  "cores": 32,
+  "threads": 30,
+  "load": 17.9,
+  "system": "Linux",
+  "python": "3.12.15",
+  "numpy": "2.5.3",
+  "numba": "0.67.0"
+ },
+ "model": {
+  "name": "baikal-2021",
+  "oms": 288,
+  "origin": "baikal-2021: regular array of 1 cluster(s)"
+ },
+ "private": false,
+ "inputs": {
+  "bundle.json": "ad7ac9667e7812690a7865f09a4b24794e08ae92ab2842c3877a5340a79ccebf",
+  "laser-data.json": "780bd08484a77d5144a24e8b359d6adb64ed1706ddb85f8272d8d792b90c94e1",
+  "electron.npz": "b388e1b660ed658c6ec80701ec6ac3d378a860d0a6bf3a723aa8da59764f23b1"
+ },
+ "seconds": 735.4731835969724,
+ "numbers": [
+  {
+   "name": "largest difference between the answers",
+   "value": 0.0,
+   "unit": "",
+   "passed": true,
+   "expected": 0.0,
+   "tolerance": 1e-09
+  },
+  {
+   "name": "gain from one thread to all",
+   "value": 6.146167854159517,
+   "unit": "",
+   "passed": null,
+   "expected": null,
+   "tolerance": null
+  }
+ ],
+ "times": [
+  {
+   "name": "30 threads",
+   "first_s": 23.58001750893891,
+   "threads": 30,
+   "repeats": 1,
+   "again_s": 21.493494973052293,
+   "spread_s": 0.0
+  },
+  {
+   "name": "16 threads",
+   "first_s": 23.380688118981197,
+   "threads": 16,
+   "repeats": 1,
+   "again_s": 22.406614664010704,
+   "spread_s": 0.0
+  },
+  {
+   "name": "8 threads",
+   "first_s": 37.31264876993373,
+   "threads": 8,
+   "repeats": 1,
+   "again_s": 36.152713019866496,
+   "spread_s": 0.0
+  },
+  {
+   "name": "4 threads",
+   "first_s": 63.93822656292468,
+   "threads": 4,
+   "repeats": 1,
+   "again_s": 63.419569154968485,
+   "spread_s": 0.0
+  },
+  {
+   "name": "2 threads",
+   "first_s": 88.26200454100035,
+   "threads": 2,
+   "repeats": 1,
+   "again_s": 87.11824916605838,
+   "spread_s": 0.0
+  },
+  {
+   "name": "1 threads",
+   "first_s": 134.34604054200463,
+   "threads": 1,
+   "repeats": 1,
+   "again_s": 132.10262787691317,
+   "spread_s": 0.0
+  }
+ ],
+ "blocks": [
+  {
+   "kind": "figure",
+   "title": "Time against threads",
+   "light": "time_and_threads--time-against-threads.png",
+   "dark": "time_and_threads--time-against-threads.dark.png",
+   "caption": "The repeated call of the full response."
+  }
+ ],
+ "files": {
+  "time_and_threads--time-against-threads.dark.png": "58632e07ed4eb34dbe1a5ff6f1f4f4b69d9f854774fb620d4fdf96f8e4487459",
+  "time_and_threads--time-against-threads.png": "0a062373e2b0f75b3b9d3e9f340de91dbced3613be0e3f365e233c3b3a0a80ef"
+ }
+}

@@ -1,0 +1,132 @@
+{
+ "schema": "lighthit/report/1",
+ "check": "neutrino_electron",
+ "title": "What does the interaction of an electron neutrino look like?",
+ "text": "An electron neutrino of 1 TeV exchanges a W boson with a proton 30 m from the\ncentre of the array. The electron and the hadrons make one shower.",
+ "source": "\"\"\"What does the interaction of an electron neutrino look like?\n\nAn electron neutrino of 1 TeV exchanges a W boson with a proton 30 m from the\ncentre of the array. The electron and the hadrons make one shower.\n\"\"\"\n\n\ndef check(report):\n    event = report.event(\"nue\", vertex_m=[30.0, 0.0, 0.0], direction=[0.30, -0.20, 0.93])\n    source = report.detector.components(event)\n    response = report.time(\"response\", lambda: report.detector.response(event), repeats=1)\n    report.light(response, source=source, title=\"Electron neutrino, 1 TeV\")\n    report.table(\"Parts of the event\", [\"part\", \"light elements\"], [[part.label, len(part.source)] for part in source])\n",
+ "status": "measured",
+ "message": "",
+ "version": "0.4.0a6",
+ "date": "2026-12-26 03:33 UTC",
+ "commit": "e74c0ebeeb6559d94dc8801d4e59604c93ab0ff4",
+ "clean": true,
+ "machine": {
+  "name": "intel-xeon-gold-5218",
+  "cpu": "Intel(R) Xeon(R) Gold 5218 CPU @ 2.30GHz",
+  "cores": 32,
+  "threads": 30,
+  "load": 13.4,
+  "system": "Linux",
+  "python": "3.12.15",
+  "numpy": "2.5.3",
+  "numba": "0.67.0"
+ },
+ "model": {
+  "name": "baikal-2021",
+  "oms": 288,
+  "origin": "baikal-2021: regular array of 1 cluster(s)"
+ },
+ "private": false,
+ "inputs": {
+  "bundle.json": "ad7ac9667e7812690a7865f09a4b24794e08ae92ab2842c3877a5340a79ccebf",
+  "laser-data.json": "780bd08484a77d5144a24e8b359d6adb64ed1706ddb85f8272d8d792b90c94e1",
+  "nue.npz": "7f064443c77a3424b3e76a5276ae66a2e55d1240ccc7d3b865c4c4d6a0109794"
+ },
+ "seconds": 71.78380817594007,
+ "numbers": [
+  {
+   "name": "charge of the array",
+   "value": 98.56449051313474,
+   "unit": "pe",
+   "passed": null,
+   "expected": null,
+   "tolerance": null
+  },
+  {
+   "name": "active OMs",
+   "value": 60.0,
+   "unit": "",
+   "passed": null,
+   "expected": null,
+   "tolerance": null
+  }
+ ],
+ "times": [
+  {
+   "name": "response",
+   "first_s": 34.759483873145655,
+   "threads": 30,
+   "repeats": 1,
+   "again_s": 32.88572210120037,
+   "spread_s": 0.0
+  }
+ ],
+ "blocks": [
+  {
+   "kind": "viewer",
+   "title": "Electron neutrino, 1 TeV",
+   "page": "viewers/neutrino_electron--electron-neutrino-1-tev.html"
+  },
+  {
+   "kind": "table",
+   "title": "Light by the number of scatterings",
+   "columns": [
+    "light",
+    "charge, pe",
+    "share, %"
+   ],
+   "rows": [
+    [
+     "direct",
+     56.46378702489896,
+     57.28613492642624
+    ],
+    [
+     "scattered once",
+     29.765402474245057,
+     30.198910702306637
+    ],
+    [
+     "scattered twice or more",
+     12.335301013990732,
+     12.514954371267129
+    ]
+   ]
+  },
+  {
+   "kind": "figure",
+   "title": "Arrival times",
+   "light": "neutrino_electron--arrival-times.png",
+   "dark": "neutrino_electron--arrival-times.dark.png",
+   "caption": "The brightest OM. Steps are time bins, colours the number of scatterings."
+  },
+  {
+   "kind": "figure",
+   "title": "Charge of every OM",
+   "light": "neutrino_electron--charge-of-every-om.png",
+   "dark": "neutrino_electron--charge-of-every-om.dark.png",
+   "caption": "Expected photoelectrons on a logarithmic scale. Grey: less than 0.001 pe."
+  },
+  {
+   "kind": "table",
+   "title": "Parts of the event",
+   "columns": [
+    "part",
+    "light elements"
+   ],
+   "rows": [
+    [
+     "shower",
+     853832.0
+    ]
+   ]
+  }
+ ],
+ "files": {
+  "viewers/neutrino_electron--electron-neutrino-1-tev.html": "5c2804cd1b842cbbf5b41a56b4fb2ddb72a8fa1a3e29a7dfe0f8061c204fde27",
+  "neutrino_electron--arrival-times.dark.png": "40cd63af30ffb070a0ecd6c46dd6cb8545bd758e8f2a8a3ff75e21954660c2f4",
+  "neutrino_electron--arrival-times.png": "c2e6cbd02d03e766501c2512d3fa12fb30859307aaa4e516d6f2d97282b784c4",
+  "neutrino_electron--charge-of-every-om.dark.png": "eac96510bfde051c1040127c02ed6986a4fdefa34f90caabfb3567bf20672b34",
+  "neutrino_electron--charge-of-every-om.png": "cb006b022a92c7454e2bfe936a02ed8ad0a4ae58d6861a7174f9d58294489e86"
+ }
+}

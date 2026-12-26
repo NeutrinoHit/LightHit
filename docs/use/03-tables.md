@@ -10,7 +10,7 @@ arrangement of the OMs.
 
 The build runs for several hours. For the water and the OM of
 {doc}`02-first-light` it took **6 h 30 min** with 30 processes on a Linux server
-with 32 cores (Intel Xeon Gold 5218, 25 December 2026), and wrote 39 GB. If somebody gave
+with 32 cores (Intel Xeon Gold 5218, 25 December 2026), and wrote 40 GB. If somebody gave
 you a directory for your water and OM, go to [its check](#check-the-directory).
 ```
 
@@ -146,6 +146,6 @@ lighthit-tables unpack --input baikal-2021-exact --output copy-of-baikal-2021
 lighthit-tables verify --bundle copy-of-baikal-2021
 ```
 
-`pack` leaves out every table that can be computed from the others: 38 GB
-became 20 GB in 10 min on the same server. `unpack` computes them again, 17 min and
+`pack` leaves out every table that can be computed from the others: 40 GB
+became 13 GB in 2 min on the same server. `unpack` computes them again, 14 min and
 up to 15 GB of memory, and `verify` compares the result with the checksums.

@@ -1,0 +1,142 @@
+{
+ "schema": "lighthit/report/1",
+ "check": "laser_diffuser",
+ "title": "How does a diffuser change the light of the laser?",
+ "text": "The laser of 10⁸ photons at 450 nm shines upwards through a diffuser: bright\nalong its axis, dark behind it. The OMs look down, so those above the laser see\nthe bright side. The response comes from a laser table with the harmonics of\nthe source, and its sum has to agree with `flash_charge`, which solves the\ntransport without the table.",
+ "source": "\"\"\"How does a diffuser change the light of the laser?\n\nThe laser of 10⁸ photons at 450 nm shines upwards through a diffuser: bright\nalong its axis, dark behind it. The OMs look down, so those above the laser see\nthe bright side. The response comes from a laser table with the harmonics of\nthe source, and its sum has to agree with `flash_charge`, which solves the\ntransport without the table.\n\"\"\"\nimport matplotlib.pyplot as plt\nimport numpy as np\n\nimport lighthit as lh\n\n#: Brightness of the diffuser, relative, against the angle to its axis, degrees.\nANGLE_DEG = [0, 20, 40, 60, 80, 180]\nBRIGHTNESS = [1.0, 0.97, 0.80, 0.45, 0.08, 0.0]\n\n\ndef check(report):\n    place = dict(position_m=[20.0, 0.0, 0.0], photons=1e8, wavelength_nm=450.0)\n    laser = lh.DirectedFlash(**place, axis=[0.0, 0.0, 1.0],\n                             emission=lh.EmissionTable(angle_deg=ANGLE_DEG, relative=BRIGHTNESS))\n    isotropic = lh.IsotropicFlash.monochromatic(**place)\n    detector = report.laser_detector\n    try:\n        response = report.time(\"response with the table\", lambda: detector.response(laser))\n    except ValueError as problem:\n        report.missing(f\"A laser table built with --source-degree 64. LightHit says: {problem}\")\n    solved_pe = report.time(\"charge without the table\", lambda: detector.flash_charge(laser), repeats=0)\n    report.light(response, source=laser, title=\"Laser with a diffuser, 450 nm\", expected_pe=solved_pe.sum(),\n                 tolerance_pe=1e-3 * solved_pe.sum())\n\n    ratio = response.charge_pe / detector.response(isotropic).charge_pe\n    height_m = detector.model.detector.positions_m[:, 2]\n    figure, axes = plt.subplots()\n    axes.plot(ratio, height_m, \"o\")\n    axes.set(xlabel=\"charge with the diffuser / isotropic charge\", ylabel=\"height above the laser, m\")\n    report.figure(\"Against an isotropic flash\", figure, caption=\"Every point is one OM. Below the laser only scattered light is left.\")\n    report.number(\"OMs that gain light\", np.sum(ratio > 1))\n",
+ "status": "passed",
+ "message": "",
+ "version": "0.4.0a6",
+ "date": "2026-12-26 03:31 UTC",
+ "commit": "e74c0ebeeb6559d94dc8801d4e59604c93ab0ff4",
+ "clean": true,
+ "machine": {
+  "name": "intel-xeon-gold-5218",
+  "cpu": "Intel(R) Xeon(R) Gold 5218 CPU @ 2.30GHz",
+  "cores": 32,
+  "threads": 30,
+  "load": 4.8,
+  "system": "Linux",
+  "python": "3.12.15",
+  "numpy": "2.5.3",
+  "numba": "0.67.0"
+ },
+ "model": {
+  "name": "baikal-2021",
+  "oms": 288,
+  "origin": "baikal-2021: regular array of 1 cluster(s)"
+ },
+ "private": false,
+ "inputs": {
+  "bundle.json": "ad7ac9667e7812690a7865f09a4b24794e08ae92ab2842c3877a5340a79ccebf",
+  "laser-data.json": "780bd08484a77d5144a24e8b359d6adb64ed1706ddb85f8272d8d792b90c94e1"
+ },
+ "seconds": 41.01301615918055,
+ "numbers": [
+  {
+   "name": "charge of the array",
+   "value": 193.4987992779355,
+   "unit": "pe",
+   "passed": true,
+   "expected": 193.49879928542993,
+   "tolerance": 0.19349879928542993
+  },
+  {
+   "name": "active OMs",
+   "value": 63.0,
+   "unit": "",
+   "passed": null,
+   "expected": null,
+   "tolerance": null
+  },
+  {
+   "name": "OMs that gain light",
+   "value": 133.0,
+   "unit": "",
+   "passed": null,
+   "expected": null,
+   "tolerance": null
+  }
+ ],
+ "times": [
+  {
+   "name": "response with the table",
+   "first_s": 8.352066460065544,
+   "threads": 30,
+   "repeats": 3,
+   "again_s": 0.1483128359541297,
+   "spread_s": 0.044220742071047425
+  },
+  {
+   "name": "charge without the table",
+   "first_s": 24.82894125394523,
+   "threads": 30,
+   "repeats": 0,
+   "again_s": null,
+   "spread_s": null
+  }
+ ],
+ "blocks": [
+  {
+   "kind": "viewer",
+   "title": "Laser with a diffuser, 450 nm",
+   "page": "viewers/laser_diffuser--laser-with-a-diffuser-450-nm.html"
+  },
+  {
+   "kind": "table",
+   "title": "Light by the number of scatterings",
+   "columns": [
+    "light",
+    "charge, pe",
+    "share, %"
+   ],
+   "rows": [
+    [
+     "direct",
+     113.02791673359205,
+     58.41272253645476
+    ],
+    [
+     "scattered once",
+     58.34175388576948,
+     30.15096429718368
+    ],
+    [
+     "scattered twice or more",
+     22.129128658574064,
+     11.436313166361554
+    ]
+   ]
+  },
+  {
+   "kind": "figure",
+   "title": "Arrival times",
+   "light": "laser_diffuser--arrival-times.png",
+   "dark": "laser_diffuser--arrival-times.dark.png",
+   "caption": "The brightest OM. Steps are time bins, colours the number of scatterings."
+  },
+  {
+   "kind": "figure",
+   "title": "Charge of every OM",
+   "light": "laser_diffuser--charge-of-every-om.png",
+   "dark": "laser_diffuser--charge-of-every-om.dark.png",
+   "caption": "Expected photoelectrons on a logarithmic scale. Grey: less than 0.001 pe."
+  },
+  {
+   "kind": "figure",
+   "title": "Against an isotropic flash",
+   "light": "laser_diffuser--against-an-isotropic-flash.png",
+   "dark": "laser_diffuser--against-an-isotropic-flash.dark.png",
+   "caption": "Every point is one OM. Below the laser only scattered light is left."
+  }
+ ],
+ "files": {
+  "viewers/laser_diffuser--laser-with-a-diffuser-450-nm.html": "23c52382aeed7726e4f53e78622ee3f51fc1dbc5e9b8869c65e1c4147f89f049",
+  "laser_diffuser--arrival-times.dark.png": "927db98dd66d2cc0b6a448abf56b90d16346c8b09ba8804eef90ac3ff002001f",
+  "laser_diffuser--arrival-times.png": "e17647998aea08426d454a8fdb63510917345fdb476b5a1ca79516c57d4103f7",
+  "laser_diffuser--charge-of-every-om.dark.png": "249cc18e56b5d7beabb7d9e52581242e3b23842b64c3a7735d421c0e46a22f02",
+  "laser_diffuser--charge-of-every-om.png": "3119bf9b406916caf9f8691ec4775d1ed5866dcb4f2ffcf12a73ee96fdaca437",
+  "laser_diffuser--against-an-isotropic-flash.dark.png": "6539cf3e259752fdc70d83fbfc6a5deae4f74389f1cb120c0b037bc60a8bd78c",
+  "laser_diffuser--against-an-isotropic-flash.png": "3287e5a06009d99879fe86be9b359121ae55d81a8906df045fa2f330cb283676"
+ }
+}

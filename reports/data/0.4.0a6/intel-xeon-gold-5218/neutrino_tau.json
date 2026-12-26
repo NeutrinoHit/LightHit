@@ -1,0 +1,132 @@
+{
+ "schema": "lighthit/report/1",
+ "check": "neutrino_tau",
+ "title": "What does the interaction of a tau neutrino look like?",
+ "text": "A tau neutrino of 1 TeV exchanges a W boson with a proton 30 m from the centre of\nthe array. In this event the tau flies 1.7 cm and decays to a pion, so its\nlight joins the shower of the hadrons.",
+ "source": "\"\"\"What does the interaction of a tau neutrino look like?\n\nA tau neutrino of 1 TeV exchanges a W boson with a proton 30 m from the centre of\nthe array. In this event the tau flies 1.7 cm and decays to a pion, so its\nlight joins the shower of the hadrons.\n\"\"\"\n\n\ndef check(report):\n    event = report.event(\"nutau\", vertex_m=[30.0, 0.0, 0.0], direction=[0.30, -0.20, 0.93])\n    source = report.detector.components(event)\n    response = report.time(\"response\", lambda: report.detector.response(event), repeats=1)\n    report.light(response, source=source, title=\"Tau neutrino, 1 TeV\")\n    report.table(\"Parts of the event\", [\"part\", \"light elements\"], [[part.label, len(part.source)] for part in source])\n",
+ "status": "measured",
+ "message": "",
+ "version": "0.4.0a6",
+ "date": "2026-12-26 03:38 UTC",
+ "commit": "e74c0ebeeb6559d94dc8801d4e59604c93ab0ff4",
+ "clean": true,
+ "machine": {
+  "name": "intel-xeon-gold-5218",
+  "cpu": "Intel(R) Xeon(R) Gold 5218 CPU @ 2.30GHz",
+  "cores": 32,
+  "threads": 30,
+  "load": 12.9,
+  "system": "Linux",
+  "python": "3.12.15",
+  "numpy": "2.5.3",
+  "numba": "0.67.0"
+ },
+ "model": {
+  "name": "baikal-2021",
+  "oms": 288,
+  "origin": "baikal-2021: regular array of 1 cluster(s)"
+ },
+ "private": false,
+ "inputs": {
+  "bundle.json": "ad7ac9667e7812690a7865f09a4b24794e08ae92ab2842c3877a5340a79ccebf",
+  "laser-data.json": "780bd08484a77d5144a24e8b359d6adb64ed1706ddb85f8272d8d792b90c94e1",
+  "nutau.npz": "cb09de7a3b9f07680a9ad625f110a213014c9dbcd0f0da233a7dc82c688e0b95"
+ },
+ "seconds": 73.76324109500274,
+ "numbers": [
+  {
+   "name": "charge of the array",
+   "value": 74.17405830626556,
+   "unit": "pe",
+   "passed": null,
+   "expected": null,
+   "tolerance": null
+  },
+  {
+   "name": "active OMs",
+   "value": 57.0,
+   "unit": "",
+   "passed": null,
+   "expected": null,
+   "tolerance": null
+  }
+ ],
+ "times": [
+  {
+   "name": "response",
+   "first_s": 36.12072441983037,
+   "threads": 30,
+   "repeats": 1,
+   "again_s": 33.77513630106114,
+   "spread_s": 0.0
+  }
+ ],
+ "blocks": [
+  {
+   "kind": "viewer",
+   "title": "Tau neutrino, 1 TeV",
+   "page": "viewers/neutrino_tau--tau-neutrino-1-tev.html"
+  },
+  {
+   "kind": "table",
+   "title": "Light by the number of scatterings",
+   "columns": [
+    "light",
+    "charge, pe",
+    "share, %"
+   ],
+   "rows": [
+    [
+     "direct",
+     41.89286319275064,
+     56.47913050648313
+    ],
+    [
+     "scattered once",
+     22.65210062068265,
+     30.53911453402192
+    ],
+    [
+     "scattered twice or more",
+     9.62909449283231,
+     12.981754959494952
+    ]
+   ]
+  },
+  {
+   "kind": "figure",
+   "title": "Arrival times",
+   "light": "neutrino_tau--arrival-times.png",
+   "dark": "neutrino_tau--arrival-times.dark.png",
+   "caption": "The brightest OM. Steps are time bins, colours the number of scatterings."
+  },
+  {
+   "kind": "figure",
+   "title": "Charge of every OM",
+   "light": "neutrino_tau--charge-of-every-om.png",
+   "dark": "neutrino_tau--charge-of-every-om.dark.png",
+   "caption": "Expected photoelectrons on a logarithmic scale. Grey: less than 0.001 pe."
+  },
+  {
+   "kind": "table",
+   "title": "Parts of the event",
+   "columns": [
+    "part",
+    "light elements"
+   ],
+   "rows": [
+    [
+     "shower",
+     673341.0
+    ]
+   ]
+  }
+ ],
+ "files": {
+  "viewers/neutrino_tau--tau-neutrino-1-tev.html": "7fb1fc8ea91fed7e3947fd8af8002ca1fbb9db854cec1bdb745f688334defdc3",
+  "neutrino_tau--arrival-times.dark.png": "81ab1d42b65e5015ee04889d2f91d5c1081d60b5062a1686cdf8110d1a878de5",
+  "neutrino_tau--arrival-times.png": "fd6c1c39d9ccb1520a52f187651da68f610f0105f7b4b51a49dba4d0869bbbe5",
+  "neutrino_tau--charge-of-every-om.dark.png": "7c127d597b7c7d4e2e0548419aa8f7405e94a31ff4f47106718d062c3fc34d82",
+  "neutrino_tau--charge-of-every-om.png": "acab3da930a67b27906ff0fd5e2cbd2b15f11dc909181ee645f71c3ba34de092"
+ }
+}
