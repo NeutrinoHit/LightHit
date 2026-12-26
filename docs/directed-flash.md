@@ -55,12 +55,12 @@ lighthit-laser-table --model MODEL --settings SHOWER_DATA \
 
 It has 65 frequencies up to 1.2 rad/ns, dense at zero
 (`lighthit.readout.table_frequencies`), and is read out on 321 uniform ones; the
-orders >= 2 are smooth in time, and the sharp orders 0 and 1 do not go through it. With 2 processes the build took
-95 s (MacBook Pro M4 Pro, December 2026); the file has 171 MB. The table of an isotropic flash has the same
+orders >= 2 are smooth in time, and the sharp orders 0 and 1 do not go through it. With 4 processes the build took
+82 s for the water and the OM of Baikal-GVD (MacBook Pro M4 Pro, December 2026); the file has 284 MB. The table of an isotropic flash has the same
 frequencies and one harmonic. The directed table also serves an isotropic law.
 
-`Detector.flash_charge` solves the zero frequency alone, in memory: 12 s for
-the 288 OMs of the synthetic model with 14 threads of a MacBook Pro M4 Pro.
+`Detector.flash_charge` solves the zero frequency alone, in memory: 13 s for
+the 288 OMs of a cluster of Baikal-GVD with 14 threads of a MacBook Pro M4 Pro.
 
 ## Errors
 

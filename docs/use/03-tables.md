@@ -9,8 +9,8 @@ arrangement of the OMs.
 :class: note
 
 The build runs for several hours. For the water and the OM of
-{doc}`02-first-light` it took **3 h 15 min** with 24 processes on a Linux server
-that had other work too (25 December 2026), and wrote 39 GB. If somebody gave
+{doc}`02-first-light` it took **6 h 30 min** with 30 processes on a Linux server
+with 32 cores (Intel Xeon Gold 5218, 25 December 2026), and wrote 39 GB. If somebody gave
 you a directory for your water and OM, go to [its check](#check-the-directory).
 ```
 

@@ -20,7 +20,7 @@ print(charge_pe.sum(), charge_pe.max())
 The flash emits $10^8$ photons of 450 nm at 20 m from the centre of the
 array. `flash_charge` returns the expected photoelectrons of every OM with all
 scatterings. It solves the transport of this one wavelength in memory, which
-took 0.8 s on a MacBook Pro M4 Pro for the 288 OMs. The array
+took 0.9 s on a MacBook Pro M4 Pro for the 288 OMs. The array
 receives {{ "%.0f" % ch04.flash_pe }} pe, and the charge grows in proportion to the number of photons.
 
 ## The time profile
@@ -36,7 +36,7 @@ lighthit-laser-table \
 export LIGHTHIT_LASER_DATA="$PWD/laser-450"
 ```
 
-This took 7 s with three processes on a MacBook Pro M4 Pro (December 2026). The table is built
+This took 12 s with three processes on a MacBook Pro M4 Pro (December 2026). The table is built
 once for a wavelength and serves every position of the flash inside the array. For a
 flash far outside, add `--max-radius` with the distance in metres from the flash to the
 farthest OM. An interrupted build continues when the command is repeated.
@@ -63,8 +63,8 @@ plt.savefig("flash.png")
 The brightest OM, by the number of scatterings.
 ```
 
-The charges agree with `flash_charge` to 2 parts in $10^9$. With the table one
-flash takes 0.014 s. With `LIGHTHIT_LASER_DATA` set, `lh.Detector.open()`
+The charges of the active OMs, those with at least 0.01 pe, agree with `flash_charge`
+to 2 parts in $10^7$. With the table one flash takes 0.017 s. With `LIGHTHIT_LASER_DATA` set, `lh.Detector.open()`
 finds the table by itself.
 
 ## A laser with a diffuser
@@ -82,7 +82,7 @@ print(detector.flash_charge(laser).sum())
 
 The angles are in degrees, the brightness in any unit. `lh.LambertianEmission()`
 is a matte plate and `lh.GaussianEmission(width_deg=5.0)` a beam. The charge of
-the 288 OMs took 12 s. All orders of scattering are included.
+the 288 OMs took 13 s. All orders of scattering are included.
 
 The time profile needs a larger table. The law of the diffuser is a sum of Legendre
 polynomials of the angle to the axis, and the table holds the light of each of them up
@@ -95,12 +95,12 @@ lighthit-laser-table \
     --output laser-450-directed --wavelength 450 --source-degree 64 --jobs 4
 ```
 
-This took 95 s with two processes on a MacBook Pro M4 Pro and 172 s with four on an
-Intel Xeon Gold 5218 that had other work too (December 2026).
+This took 82 s with four processes on a MacBook Pro M4 Pro and 105 s with eight on an
+Intel Xeon Gold 5218 (December 2026).
 
 Then
 `lh.Detector.open(laser="laser-450-directed").response(laser)` returns the charge
-and the time bins in less than 0.1 s, after 1.3 s for reading the table. The
+and the time bins in less than 0.1 s, after 2.2 s for reading the table. The
 [chapter on the laser with a diffuser](../book/11a-laser-with-diffuser.md)
 explains the method.
 

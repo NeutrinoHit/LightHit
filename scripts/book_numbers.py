@@ -47,7 +47,7 @@ NUMBERS = {
                orders_pe="response.charge_components_pe.sum(axis=0)",
                scattered_percent="100 * response.charge_components_pe[:, 1:].sum() / response.charge_pe.sum()"),
     "04": dict(flash_pe="charge_pe.sum()",
-               difference="abs(response.charge_pe / charge_pe - 1).max()"),
+               difference="abs(response.charge_pe / charge_pe - 1)[response.active].max()"),
     "05": dict(direct_pe="direct.charge_pe.sum()", total_pe="response.charge_pe.sum()",
                active="response.active.sum()"),
     "06": {f"{name}_{what}": f"float(re.search(r'{name} (\\S+) (\\S+)', printed).group({group}))"
