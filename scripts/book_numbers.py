@@ -90,10 +90,10 @@ def main() -> None:
         for number in chapters:
             numbers[f"ch{number}"] = one_chapter.submit(run_chapter, number, folder).result()
             sys.stdout.write(f"{number}: {json.dumps(numbers[f'ch{number}'])}\n")
+            OUTPUT.write_text(json.dumps(numbers, indent=1, sort_keys=True) + "\n")
         for name in PICTURES:
             if (folder / name).is_file():
                 shutil.copy2(folder / name, ROOT / "docs" / "figures" / "use" / name)
-    OUTPUT.write_text(json.dumps(numbers, indent=1, sort_keys=True) + "\n")
 
 
 if __name__ == "__main__":
