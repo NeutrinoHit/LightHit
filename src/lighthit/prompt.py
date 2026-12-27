@@ -209,9 +209,9 @@ Method
    c. **fine pass**: charge and time bins of every unit;
    d. **check** (:func:`lighthit.receiver_prompt.check_screen`): while
       :math:`\xi m < 1`, the OMs left at the screen with
-      :math:`q_0 + q_e + \max(\tilde q_1 + \epsilon, 0)/\xi \ge T` get the
-      fine pass too, and :math:`\xi` is taken again over all fine OMs,
-      until no OM is added.
+      :math:`q_0 + q_e + \max(\tilde q_1 + \epsilon, 0)/\xi \ge T` go through
+      steps c and d too, with :math:`\xi` over all fine OMs, until none is
+      found.
 
    An OM left at the screen keeps ``order1_level`` 1 (:math:`\tilde q_1`, no
    bins); its true charge is below :math:`T` only while
@@ -219,8 +219,8 @@ Method
    ``docs/prompt.md``, "Screen").
 6. **Near the threshold**: with ``batch_charge_tolerance_pe`` :math:`> 0`
    and an OM within it of the threshold, the call is repeated with the
-   tolerance 0. The order-1 passes skip no batch any more
-   whole; the tolerance only widens the selection of step 5b.
+   tolerance 0. The tolerance only widens the selection of step 5b and the
+   check of step 5d.
 7. **Active OMs and order 0 bins** (:func:`lighthit.prompt_order0.order0_bins`):
    ``active`` where :math:`q_0 + q_1 + q_e \ge T` (every computed OM for
    :math:`T = 0`); with ``selection_extra_charge`` given, an active OM left
@@ -1341,9 +1341,6 @@ def select_oms(kernel: TransportKernel, prepared: PromptSource, config: PromptCo
     return OMSelection(distance_m=distance_m, estimate_pe=estimate_pe, computed=computed, extended=extended,
                        max_distance_m=max_distance_m)
 
-# ---------------------------------------------------------------------------
-# 5. Order 1
-# ---------------------------------------------------------------------------
 
 # ---------------------------------------------------------------------------
 # The method

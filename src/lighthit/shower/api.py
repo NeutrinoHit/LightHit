@@ -106,7 +106,7 @@ from ..direct_ring import RingConfig, direct_ring, require_ring
 from ..emission_cells import EmissionCells, merge
 from ..ge2_kernel_store import frequency_indices
 from ..hybrid_orders import readout_origins
-from ..prompt import ROUTE_PENCILS, PromptConfig
+from ..prompt import ROUTE_PENCILS, PromptConfig, transport_prompt
 from ..radial_tail import (
     detected_spectrum, radial_window_counts, screen_radial_tail, spectral_attenuation,
 )
@@ -500,43 +500,64 @@ class ShowerTransport:
         """
         from ..transport import DetailThreshold
 
-        options = dict(time_origin_ns=time_origin_ns,
-                       selection_extra_charge=selection_extra_charge, receivers=receivers)
         detail = DetailThreshold(self.kernel)
-        return detail.report(self._threaded(detail.kernel, source, options), selection_extra_charge)
-
-    def _threaded(self, kernel, source, options):
-        """``_event`` with this route's thread setting."""
-        if self.threads is None:
-            return self._event(kernel, source, **options)
-        import numba
-
-        previous = numba.get_num_threads()
-        numba.set_num_threads(max(1, min(int(self.threads), numba.config.NUMBA_NUM_THREADS)))
-        try:
-            return self._event(kernel, source, **options)
-        finally:
-            numba.set_num_threads(previous)
-
-    def _event(self, kernel, source, *, time_origin_ns=None, selection_extra_charge=None, receivers=None):
-        """One event with the current thread setting."""
-        tables = self.tables()
-        if receivers is not None:
-            from ..muon.universal_primary import subset_kernel
-            from ..streamed import StreamedShower
-
-            kernel = subset_kernel(kernel, receivers)
-            kernel.config = replace(kernel.config, threshold_pe=0.)
-            if isinstance(source, StreamedShower):
-                source = source.restricted(receivers)
-        response = transport_shower(
-            kernel, source, config=self.config, store=tables.store, fold=tables.fold,
-            folded=tables.folded, time_origin_ns=time_origin_ns,
-            selection_extra_charge=selection_extra_charge, compiled=self._compiled)
+        kernel = detail.kernel
+        with _numba_threads(self.threads):
+            tables = self.tables()
+            if receivers is not None:
+                kernel, source = _event_at(kernel, source, receivers)
+            response = transport_shower(
+                kernel, source, config=self.config, store=tables.store, fold=tables.fold,
+                folded=tables.folded, time_origin_ns=time_origin_ns,
+                selection_extra_charge=selection_extra_charge, compiled=self._compiled)
         response.metadata["shower_data"] = str(self.data.manifest)
         response.metadata["route"] = "lighthit.shower"
         response.metadata["fold_prepare_seconds"] = tables.fold_seconds
-        return response
+        return detail.report(response, selection_extra_charge)
+
+
+@contextmanager
+def _numba_threads(count: int | None) -> Iterator[None]:
+    """Run the block on ``count`` numba threads; ``None`` keeps the setting of the process.
+
+    Example
+    -------
+    >>> import numba
+    >>> before = numba.get_num_threads()
+    >>> with _numba_threads(1):
+    ...     numba.get_num_threads()
+    1
+    >>> numba.get_num_threads() == before
+    True
+    """
+    if count is None:
+        yield
+        return
+    import numba
+
+    previous = numba.get_num_threads()
+    numba.set_num_threads(max(1, min(int(count), numba.config.NUMBA_NUM_THREADS)))
+    try:
+        yield
+    finally:
+        numba.set_num_threads(previous)
+
+
+class _Event(NamedTuple):
+    """A kernel and the source it transports."""
+
+    kernel: TransportKernel
+    source: object
+
+
+def _event_at(kernel, source, receivers) -> _Event:
+    """The event for the OMs ``receivers`` only, all computed in full (threshold zero)."""
+    from ..muon.event_source import computed_oms
+    from ..streamed import StreamedShower
+
+    if isinstance(source, StreamedShower):
+        source = source.restricted(receivers)
+    return _Event(kernel=computed_oms(kernel, receivers), source=source)
 
 
 class Order0Nodes(NamedTuple):
@@ -954,9 +975,11 @@ def transport_shower(
 
     # 4. Once-scattered pencils, screened with the zero-frequency order >=2 estimate.
     with timings.stage("prompt_seconds"):
-        prompt = _first_scattering(
-            kernel, setup.light, direct, prediction=axial.prediction, clock=setup.clock,
-            receivers=setup.receivers, config=config)
+        prompt = transport_prompt(
+            kernel, setup.light.prompt_source, _prompt_config(config), time_origin_ns=setup.clock.prompt_origins_ns,
+            selection_extra_charge=_selection_charge(
+                direct, axial.prediction, setup.receivers, safety=config.predictor_safety))
+    _check_prompt_clock(prompt, setup.clock)
 
     # 5. Multiple scattering on the folded bands.
     scattering = _multiple_scattering(
@@ -1333,32 +1356,34 @@ def _prompt_config(config):
     return replace(config.prompt, ballistic_method="external")
 
 
-def _first_scattering(kernel, light, direct, *, prediction, clock, receivers, config):
-    r"""Transport the pencils (order 1), selecting OMs with an upper estimate of the other orders.
-
-    The pencil solver keeps an OM when its order-1 charge plus the selection
-    charge reaches the threshold, with the selection charge
+def _selection_charge(direct, prediction, receivers, *, safety):
+    r"""Upper estimate (M,), pe, of the light that order 1 adds to, for the selection of its OMs.
 
     .. math::
         Q_{\rm sel} = s\,|\hat Q_{\ge 2}^{\rm on\text{-}time}|
         + |Q_{\ge 2}^{\rm delayed}| + Q_{\rm other} + Q_0 .
 
-    Raises
-    ------
-    ValueError
-        If the pencil response uses other time edges or origins than the route.
+    The pencil solver keeps an OM when its order-1 charge plus
+    :math:`Q_{\rm sel}` reaches the threshold.
+
+    Example
+    -------
+    >>> from types import SimpleNamespace
+    >>> direct = SimpleNamespace(charge_pe=np.array([0.5]))
+    >>> prediction = SimpleNamespace(on_time_pe=np.array([-0.2]), delayed_pe=np.array([0.1]))
+    >>> _selection_charge(direct, prediction, SimpleNamespace(extra_charge_pe=np.array([1.0])), safety=2.0)
+    array([2.])
     """
-    prompt = kernel.transport_prompt(
-        light.prompt_source, _prompt_config(config),
-        selection_extra_charge=(float(config.predictor_safety) * np.abs(prediction.on_time_pe)
-                                + np.abs(prediction.delayed_pe) + receivers.extra_charge_pe
-                                + direct.charge_pe),
-        time_origin_ns=clock.prompt_origins_ns)
-    if not np.array_equal(prompt.relative_time_edges_ns, kernel.config.relative_time_edges_ns):
+    return (float(safety) * np.abs(prediction.on_time_pe) + np.abs(prediction.delayed_pe)
+            + receivers.extra_charge_pe + direct.charge_pe)
+
+
+def _check_prompt_clock(prompt, clock):
+    """Raise ``ValueError`` if the pencil response uses other time edges or origins than the route."""
+    if not np.array_equal(prompt.relative_time_edges_ns, clock.edges_ns):
         raise ValueError("prompt and RTE time-bin edges differ")
     if not np.allclose(prompt.time_origin_ns, clock.origins_ns, rtol=0, atol=ORIGIN_MATCH_NS):
         raise ValueError("prompt and RTE time origins differ")
-    return prompt
 
 
 def _order_charges(direct, prompt):
@@ -1610,8 +1635,8 @@ def _prompt_of_active_oms(kernel, light, prompt, *, scattering, clock, config):
         return prompt
     if not np.all(prompt.computed[active]):
         raise ValueError("prompt did not compute every active OM")
-    prompt = kernel.transport_prompt(
-        light.prompt_source, replace(_prompt_config(config), screen=False),
+    prompt = transport_prompt(
+        kernel, light.prompt_source, replace(_prompt_config(config), screen=False),
         compute_bins_for_all=True, time_origin_ns=clock.prompt_origins_ns)
     scattering.charge_pe[active, 1] = prompt.charge_orders_pe[active, 1]
     return prompt

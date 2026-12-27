@@ -42,6 +42,7 @@ from lighthit.medium import synthetic_medium
 from lighthit.prompt import PromptConfig
 from lighthit.receiver import SphereSurface
 from lighthit.receiver_first_atlas import FirstEntryAtlas, FirstEntryAtlasConfig
+from lighthit.receiver_segment import segment_quadrature
 from lighthit.single import single_scattering_rate
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -179,13 +180,10 @@ def notebook_source() -> None:
 
 def segment_charge(atlas: FirstEntryAtlas, pencils_of, receiver: np.ndarray, edges: np.ndarray):
     """Charge and bins of a 6 m segment at the OM through point pencils, isotropic acceptance."""
-    config = PromptConfig()
-    ax, aw = np.polynomial.legendre.leggauss(config.a_gauss)
-    gx, gw = np.polynomial.legendre.leggauss(config.phi_gauss)
-    nodes = pencils_of(receiver, np.array([0.0, 0.0, -4.0]), np.array([0.0, 0.0, 1.0]), 6.0, 1.0, 1 / 1.35, 0.0,
-                       1 / 0.2998, 0.0, 0.216, WATER.speed_m_per_ns, config.front_width_ns, config.grade_ratio,
-                       config.grade_min, config.panel_max_relative, config.phi_w_panel, config.phi_uniform,
-                       config.max_a_breaks, ax, aw, gx, gw, True)
+    segment = segment_kernels.Segment(start=np.array([0.0, 0.0, -4.0]), axis=np.array([0.0, 0.0, 1.0]), length=6.0,
+                                      density=1.0, cone=1 / 1.35, t0=0.0, dtda=1 / 0.2998)
+    nodes = pencils_of(receiver=receiver, origin=0.0, R=0.216, speed=WATER.speed_m_per_ns, segment=segment,
+                       quadrature=segment_quadrature(PromptConfig()))
     moments = np.zeros((len(nodes.radii), 2, 10))
     moments[:, 0, 0] = nodes.weights
     response = atlas.sum_groups(nodes.radii, nodes.angles, nodes.clocks, np.zeros(len(nodes.radii)), moments,

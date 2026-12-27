@@ -16,6 +16,7 @@ Usage::
 """
 from __future__ import annotations
 
+import math
 import sys
 import timeit
 from pathlib import Path
@@ -23,11 +24,14 @@ from pathlib import Path
 import numpy as np
 
 from lighthit._prompt_numba import pencil_shape
-from lighthit._receiver_prompt_numba import full_spectrum_screen
+from lighthit._receiver_first_groups import CellGrid, GroupSource, WidthRule, source_pencils
+from lighthit._receiver_prompt_numba import SpectrumCharge, full_spectrum_screen
 from lighthit._receiver_screening import GAUSS_ETA, GAUSS_WEIGHTS, inverse_angle_rule
-from lighthit._receiver_segment_numba import segment_pencils
+from lighthit._receiver_segment_numba import Segment, segment_pencils
 from lighthit.medium import synthetic_medium
 from lighthit.prompt import PromptConfig
+from lighthit.receiver_prompt import CHARGE_ONLY_CLOCK_STEP_NS, SCREEN_THETA_RATIO
+from lighthit.receiver_segment import segment_quadrature
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from time_order1 import notebook_namespace  # noqa: E402
@@ -36,35 +40,40 @@ from time_order1 import notebook_namespace  # noqa: E402
 def main() -> None:
     config = PromptConfig()
     water = synthetic_medium()
-    ax, aw = np.polynomial.legendre.leggauss(config.a_gauss)
-    gx, gw = np.polynomial.legendre.leggauss(config.phi_gauss)
+    track = Segment(start=np.array([0.0, 0.0, -4.0]), axis=np.array([0.0, 0.0, 1.0]), length=6.0, density=1.0,
+                    cone=1 / 1.35, t0=0.0, dtda=1 / 0.2998)
+    quadrature = segment_quadrature(config)
 
     def segment():
-        return segment_pencils(np.array([3.0, 0.0, 0.0]), np.array([0.0, 0.0, -4.0]), np.array([0.0, 0.0, 1.0]),
-                               6.0, 1.0, 1 / 1.35, 0.0, 1 / 0.2998, 0.0, 0.216, water.speed_m_per_ns,
-                               config.front_width_ns, config.grade_ratio, config.grade_min,
-                               config.panel_max_relative, config.phi_w_panel, config.phi_uniform,
-                               config.max_a_breaks, ax, aw, gx, gw, True)
+        return segment_pencils(receiver=np.array([3.0, 0.0, 0.0]), origin=0.0, R=0.216, speed=water.speed_m_per_ns,
+                               segment=track, quadrature=quadrature)
 
     names = notebook_namespace()
     atlas, pencils = names["atlas"], names["pencils"]
     rule = inverse_angle_rule(eta=GAUSS_ETA, weight=GAUSS_WEIGHTS)
     shape = pencil_shape(direction=pencils["direction"], major=pencils["major"],
                          position_covariance=pencils["pos_cov"])
-    source = (pencils["position"], pencils["direction"], pencils["w0"], pencils["w2"], pencils["time"],
-              pencils["major"], pencils["var_major"], pencils["var_minor"], shape,
-              np.pad(names["acceptance"], (0, 4 - len(names["acceptance"]))), atlas.radius_m,
-              config.merge_log_r, 1e300, config.merge_theta_min, 0.3, float(np.max(atlas.tables["speed"])),
-              rule.tangent, rule.weighted_sec2, 1 / config.smoothing_factor ** 2, None, True)
+    grid = CellGrid(R=atlas.radius_m, speed_ref=float(np.max(atlas.tables["speed"])),
+                    radial_log_step=config.merge_log_r, clock_step=CHARGE_ONLY_CLOCK_STEP_NS,
+                    theta_min=config.merge_theta_min, log_theta_ratio=math.log1p(SCREEN_THETA_RATIO))
+    source = GroupSource(
+        pencils=source_pencils(pencils, shape),
+        polynomial=np.pad(names["acceptance"], (0, 4 - len(names["acceptance"]))), grid=grid,
+        width=WidthRule(nodes=rule.tangent, weights=rule.weighted_sec2,
+                        covariance_tolerance=1 / config.smoothing_factor ** 2, radial_only=True))
     tables = atlas.tables
-    lookup = (np.log(atlas.radii_m), atlas.radius_m, atlas.g, tables["mut"], tables["mus"], tables["s0w"],
-              tables["s2w"], float(np.max(tables["speed"])), atlas.hit_charge, atlas.miss_charge)
+    charge = SpectrumCharge(
+        log_radii=np.log(atlas.radii_m), R=atlas.radius_m, g=atlas.g, mu=tables["mut"], mus=tables["mus"],
+        s0w=tables["s0w"], s2w=tables["s2w"], speed_max=float(np.max(tables["speed"])),
+        hit_charge=atlas.hit_charge, miss_charge=atlas.miss_charge, hit_error=atlas.hit_charge,
+        miss_error=atlas.miss_charge)  # the screen does not read the errors
     count = 32
     positions = np.c_[np.full(count, 2.5), np.zeros(count), np.linspace(-0.5, 3.5, count)]
     looks = np.tile([0.0, 0.0, -1.0], (count, 1))
 
     def screen():
-        return full_spectrum_screen(positions, looks, np.zeros(count), np.arange(count), source, lookup)
+        return full_spectrum_screen(positions=positions, looks=looks, origins=np.zeros(count),
+                                    targets=np.arange(count), source=source, charge=charge)
 
     print(f"segment: {len(segment().radii)} point pencils; screening: {len(pencils['w0'])} pencils, "
           f"{int(screen().groups.sum())} groups at {count} OMs")

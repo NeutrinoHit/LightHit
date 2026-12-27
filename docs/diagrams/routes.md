@@ -257,6 +257,10 @@ classDiagram
   class ShowerTransport {
     tables()
   }
+  class _Event {
+    kernel : TransportKernel
+    source : object
+  }
   class Order0Nodes {
     elements : SpectralLightElements
     metadata : dict
@@ -387,6 +391,7 @@ classDiagram
     elements : SpectralLightElements
     record : dict
   }
+  _Event --> TransportKernel
   class ShowerData {
     rte_cache : Path
     ge2_pack : Path
@@ -633,6 +638,8 @@ flowchart LR
     shower_api__default_prompt[_default_prompt]
     shower_api_prepared_route_kernel[prepared_route_kernel]
     shower_api_shower_kernel[shower_kernel]
+    shower_api__numba_threads[_numba_threads]
+    shower_api__event_at[_event_at]
     shower_api_order0_nodes[order0_nodes]
     shower_api__mean_group_index[_mean_group_index]
     shower_api__node_metadata[_node_metadata]
@@ -656,7 +663,8 @@ flowchart LR
     shower_api__predict_charge[_predict_charge]
     shower_api__scattering_source[_scattering_source]
     shower_api__prompt_config[_prompt_config]
-    shower_api__first_scattering[_first_scattering]
+    shower_api__selection_charge[_selection_charge]
+    shower_api__check_prompt_clock[_check_prompt_clock]
     shower_api__order_charges[_order_charges]
     shower_api__candidates[_candidates]
     shower_api__exact_or_fallback[_exact_or_fallback]
@@ -814,6 +822,7 @@ flowchart LR
   muon_line_light_triangle_sides([muon.line_light.triangle_sides])
   prompt_PromptConfig([prompt.PromptConfig])
   prompt_acceptance_polynomial([prompt.acceptance_polynomial])
+  prompt_transport_prompt([prompt.transport_prompt])
   radial_tail_detected_spectrum([radial_tail.detected_spectrum])
   radial_tail_radial_window_counts([radial_tail.radial_window_counts])
   radial_tail_screen_radial_tail([radial_tail.screen_radial_tail])
@@ -957,7 +966,6 @@ flowchart LR
   shower_api__direct_light --> shower_api__streamed_direct_light
   shower_api__direct_light --> shower_api_order0_nodes
   shower_api__exact_or_fallback --> shower_api__zero_charge
-  shower_api__first_scattering --> shower_api__prompt_config
   shower_api__mean_group_index --> radial_tail_detected_spectrum
   shower_api__merge_into_cells --> emission_cells_merge
   shower_api__multiple_scattering --> shower_api__charge_selection
@@ -968,6 +976,7 @@ flowchart LR
   shower_api__node_band_light --> shower_api__compile_folded_source
   shower_api__om_clock --> hybrid_orders_readout_origins
   shower_api__predict_charge --> shower_api__zero_charge
+  shower_api__prompt_of_active_oms --> prompt_transport_prompt
   shower_api__prompt_of_active_oms --> shower_api__prompt_config
   shower_api__radial_screen --> radial_tail_radial_window_counts
   shower_api__radial_screen --> radial_tail_screen_radial_tail
@@ -994,12 +1003,15 @@ flowchart LR
   shower_api_order0_nodes --> shower_api__node_metadata
   shower_api_order0_nodes --> shower_nodes_shower_nodes
   shower_api_shower_kernel --> shower_api_prepared_route_kernel
+  shower_api_transport_shower --> prompt_transport_prompt
   shower_api_transport_shower --> shower_api__add_near_field_light
+  shower_api_transport_shower --> shower_api__check_prompt_clock
   shower_api_transport_shower --> shower_api__direct_light
-  shower_api_transport_shower --> shower_api__first_scattering
   shower_api_transport_shower --> shower_api__multiple_scattering
+  shower_api_transport_shower --> shower_api__prompt_config
   shower_api_transport_shower --> shower_api__prompt_of_active_oms
   shower_api_transport_shower --> shower_api__scattering_source
+  shower_api_transport_shower --> shower_api__selection_charge
   shower_api_transport_shower --> shower_api__shower_bins
   shower_api_transport_shower --> shower_api__shower_response
   shower_api_transport_shower --> shower_api__shower_setup

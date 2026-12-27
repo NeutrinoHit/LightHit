@@ -178,7 +178,8 @@ from . import _memory
 from ._portable import same_values
 from ._prompt_numba import pencil_shape
 from ._receiver_angle_cells import build_theta_bit_lut, build_theta_thresholds
-from ._receiver_first_groups import pencil_groups
+from ._receiver_first_groups import (CellGrid, GroupSource, OMPose, ParentPixels, RadialRange, SharedEmission,
+                                     WidthRule, pencil_groups, source_pencils)
 from ._receiver_first_lookup import sum_groups, time_cdf_rows
 from ._receiver_screening import GAUSS_ETA, GAUSS_WEIGHTS, inverse_angle_rule
 from ._table_checkpoint import JoinedArrays, radial_blocks, run_blocks, source_fingerprint
@@ -493,18 +494,40 @@ def _pencil_shape(pencils: dict):
     return shape
 
 
-def _width_rule(*, radial_only: bool, covariance_order: int) -> QuadratureRule:
+def _width_rule(*, radial_only: bool, covariance_order: int, covariance_tolerance: float) -> WidthRule:
     """Rule that spreads a wide group: the two-angle screening rule, or the Gauss-Hermite rule.
 
     Example
     -------
-    >>> _width_rule(radial_only=False, covariance_order=3).nodes.round(6).tolist()
+    >>> _width_rule(radial_only=False, covariance_order=3, covariance_tolerance=1e-3).nodes.round(6).tolist()
     [-1.732051, 0.0, 1.732051]
     """
     if radial_only:
         rule = inverse_angle_rule(eta=GAUSS_ETA, weight=GAUSS_WEIGHTS)
-        return QuadratureRule(nodes=rule.tangent, weights=rule.weighted_sec2)
-    return normal_rule(covariance_order)
+        nodes, weights = rule.tangent, rule.weighted_sec2
+    else:
+        rule = normal_rule(covariance_order)
+        nodes, weights = rule.nodes, rule.weights
+    return WidthRule(nodes=nodes, weights=weights, covariance_tolerance=float(covariance_tolerance),
+                     radial_only=bool(radial_only))
+
+
+def _parent_pixels(pencils: dict, config: PromptConfig) -> ParentPixels:
+    """The parent pixels of pencils in preorder; the time spread counts where the caller set a limit.
+
+    Example
+    -------
+    >>> from lighthit.prompt import PromptConfig
+    >>> pencils = dict(hierarchy_parent=np.array([-2, 0]), next_node=np.array([2, 2]), _hierarchy_smoothing=4.0)
+    >>> parents = _parent_pixels(pencils, PromptConfig())
+    >>> parents.smoothing, len(parents.time_var)
+    (4.0, 0)
+    """
+    time_var = pencils.get('hierarchy_time_var') if '_hierarchy_time_spread_ns' in pencils else None
+    return ParentPixels(parent=pencils['hierarchy_parent'], next_node=pencils['next_node'],
+                        smoothing=float(pencils.get('_hierarchy_smoothing', config.smoothing_factor)),
+                        time_var=np.empty(0) if time_var is None else time_var,
+                        time_var_max=float(pencils.get('_hierarchy_time_spread_ns', 0.)) ** 2)
 
 
 @dataclass(frozen=True)
@@ -750,13 +773,6 @@ def _checked_groups(radii: np.ndarray, angles: np.ndarray, clocks: np.ndarray, s
             or any(not np.isfinite(array).all() for array in arrays) or np.any(groups.spreads_ns < 0)):
         raise ValueError('one finite geometry/clock and two-field moment row per group required')
     return groups
-
-
-@dataclass(frozen=True)
-class RadialRange:
-    """Radial range of the pencils that are read, :math:`[r_{min}, r_{max}]`, m."""
-    r_min_m: float
-    r_max_m: float
 
 
 def _flat_arrays(branches: dict[str, BranchTable]) -> dict[str, np.ndarray]:
@@ -1223,12 +1239,12 @@ class FirstEntryAtlas:
         receiver, look = _checked_om(receiver, look)
         if not np.isfinite(origin_ns):
             raise ValueError('finite source clock origin required')
-        arguments = self.group_arguments(pencils, polynomial, config, covariance_order=covariance_order,
-                                         covariance_tolerance=covariance_tolerance, selected=selected,
-                                         radial_only=radial_only, radius_range=radius_range,
-                                         window_end_ns=window_end_ns)
+        source = self.group_arguments(pencils, polynomial, config, covariance_order=covariance_order,
+                                      covariance_tolerance=covariance_tolerance, selected=selected,
+                                      radial_only=radial_only, radius_range=radius_range,
+                                      window_end_ns=window_end_ns)
         try:
-            groups = pencil_groups(receiver, look, float(origin_ns), *arguments)
+            groups = pencil_groups(OMPose(centre=receiver, look=look, origin=float(origin_ns)), source)
         except ValueError as error:
             if not radial_only or not str(error).startswith(RADIAL_RULE_FAILURE):
                 raise
@@ -1253,8 +1269,8 @@ class FirstEntryAtlas:
     def group_arguments(self, pencils: dict, polynomial: np.ndarray, config: PromptConfig, *,
                         covariance_order: int = 3, covariance_tolerance: float = 1e-4,
                         selected: np.ndarray | None = None, radial_only: bool = False,
-                        radius_range: tuple | None = None, window_end_ns: float = np.inf) -> tuple:
-        """Prepare the common arguments of the grouping kernel after the OM position, look and clock.
+                        radius_range: tuple | None = None, window_end_ns: float = np.inf) -> GroupSource:
+        """The source and the settings of its groups, the same for every OM (step G2).
 
         The pencils and radius range use metres, clocks use ns and angular
         widths use radians. The acceptance polynomial has degree at most three.
@@ -1266,33 +1282,33 @@ class FirstEntryAtlas:
         >>> atlas = first_entry_backend(example_glass_kernel([[3., 0., 0.]])).reference_atlas
         >>> pencils = dict.fromkeys(("position", "direction", "w0", "w2", "time", "major",
         ...                          "var_major", "var_minor", "_first_entry_shape"), np.empty((0, 3)))
-        >>> atlas.group_arguments(pencils, np.ones(1), PromptConfig())[9].tolist()
+        >>> atlas.group_arguments(pencils, np.ones(1), PromptConfig()).polynomial.tolist()
         [1.0, 0.0, 0.0, 0.0]
         """
         polynomial = _cubic_acceptance(polynomial)
         _check_covariance_rule(covariance_order, covariance_tolerance)
         # G2. the pencil shape, the width rule and the radial range of the tables
-        shape = _pencil_shape(pencils)
-        width_rule = _width_rule(radial_only=radial_only, covariance_order=covariance_order)
-        radial_range = self._radial_range(radius_range)
+        columns = source_pencils(pencils, _pencil_shape(pencils), selected)
+        width = _width_rule(radial_only=radial_only, covariance_order=covariance_order,
+                            covariance_tolerance=covariance_tolerance)
         cells = theta_cells(float(config.merge_theta_min), float(config.merge_theta_ratio))
-        selected_indices = None if selected is None else np.flatnonzero(np.asarray(selected, bool)).astype(np.int64)
-        hierarchy = pencils.get('hierarchy_parent') if selected is None else None
-        representatives = pencils.get('_first_entry_geometry_representatives')
-        geometry_count = 0 if representatives is None else len(representatives)
+        grid = CellGrid(R=self.radius_m, speed_ref=float(np.max(self.tables['speed'])),
+                        radial_log_step=float(config.merge_log_r), clock_step=float(config.merge_tau_ns),
+                        theta_min=float(config.merge_theta_min),
+                        log_theta_ratio=math.log1p(float(config.merge_theta_ratio)),
+                        theta_thresholds=cells.thresholds, theta_lut=cells.lut, theta_first=cells.first,
+                        last_arrival=float(window_end_ns) + LATE_MARGIN_NS)
 
-        return (
-            pencils['position'], pencils['direction'], pencils['w0'], pencils['w2'], pencils['time'],
-            pencils['major'], pencils['var_major'], pencils['var_minor'], shape, polynomial, self.radius_m,
-            float(config.merge_log_r), float(config.merge_tau_ns), float(config.merge_theta_min),
-            float(config.merge_theta_ratio), float(np.max(self.tables['speed'])), width_rule.nodes,
-            width_rule.weights, float(covariance_tolerance), selected_indices, bool(radial_only), hierarchy,
-            pencils.get('next_node') if hierarchy is not None else None,
-            float(pencils.get('_hierarchy_smoothing', config.smoothing_factor)), cells.thresholds, cells.lut,
-            cells.first, None if geometry_count == 0 else pencils['_first_entry_geometry_ids'], geometry_count,
-            pencils.get('hierarchy_time_var') if '_hierarchy_time_spread_ns' in pencils else None,
-            float(pencils.get('_hierarchy_time_spread_ns', 0.)) ** 2, radial_range.r_min_m, radial_range.r_max_m,
-            float(window_end_ns) + LATE_MARGIN_NS)
+        # parents and shared geometries number all pencils: a selection reads its pencils one by one
+        parents, shared = ParentPixels(), SharedEmission()
+        if selected is None:
+            if pencils.get('hierarchy_parent') is not None:
+                parents = _parent_pixels(pencils, config)
+            representatives = pencils.get('_first_entry_geometry_representatives', ())
+            if len(representatives):
+                shared = SharedEmission(ids=pencils['_first_entry_geometry_ids'], count=len(representatives))
+        return GroupSource(pencils=columns, polynomial=polynomial, grid=grid, width=width, parents=parents,
+                           shared=shared, radii=self._radial_range(radius_range))
 
     def _radial_range(self, radius_range: tuple | None) -> RadialRange:
         """:math:`[r_{min}, r_{max}]` in m: ``radius_range``, else the radial rows of the atlas.

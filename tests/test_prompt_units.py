@@ -59,24 +59,20 @@ def test_screen_keeps_every_om_above_the_threshold(tmp_path, prompt_glass, cone_
 
 # --------------------------------------------- the check of the screen
 
-def screen_case(coarse_pe, true_pe, *, margin):
-    """The check of the screen on OM 0 computed fine and the others left at the screen, T = 1 pe, q0 + qe = 0."""
+def screen_case(coarse_pe, true_pe, *, margin, base_pe=None, tolerance_pe=0.0):
+    """The checks of the screen, T = 1 pe: OM 0 is computed fine first, then the OMs that every check misses."""
     from lighthit.receiver_prompt import check_screen
-    count = len(coarse_pe)
-    computed = []
-
-    def fine_pass(oms):
-        computed.append(oms.tolist())
-        return np.asarray(true_pe, float)[oms]
-
-    level = np.full(count, SCREEN_LEVEL)
-    level[0] = FULL_LEVEL
-    fine_pe = np.zeros(count)
-    fine_pe[0] = true_pe[0]
-    check = check_screen(coarse_pe=np.asarray(coarse_pe, float), fine_pe=fine_pe, fine=np.array([0]),
-                         work=np.arange(count), level=level, base_pe=np.zeros(count), tolerance_pe=0.0,
-                         margin=margin, threshold_pe=1.0, fine_pass=fine_pass)
-    return check, computed
+    true_pe = np.asarray(true_pe, float)
+    fine_pe, level = np.zeros(len(true_pe)), np.full(len(true_pe), SCREEN_LEVEL)
+    fine, computed = np.array([0]), []
+    while fine is not None and len(fine):
+        fine_pe[fine], level[fine] = true_pe[fine], FULL_LEVEL
+        computed.append(fine.tolist())
+        check = check_screen(coarse_pe=np.asarray(coarse_pe, float), fine_pe=fine_pe, level=level,
+                             base_pe=np.zeros(len(true_pe)) if base_pe is None else np.asarray(base_pe, float),
+                             tolerance_pe=tolerance_pe, margin=margin, threshold_pe=1.0)
+        fine = check.missed
+    return check, computed[1:]
 
 
 def test_check_of_the_screen_iterates_until_no_om_is_added():
@@ -86,18 +82,18 @@ def test_check_of_the_screen_iterates_until_no_om_is_added():
     # would have left (0.3 * 2 < 1); OM 3 stays (0.2/0.25 < 1)
     check, computed = screen_case([1.0, 0.6, 0.3, 0.2], [2.0, 2.4, 0.6, 0.4], margin=1.5)
     assert computed == [[1], [2]]
-    assert check.widened.tolist() == [1, 2]
+    assert check.missed.tolist() == []
     assert check.smallest_ratio == 0.25
 
 
 def test_check_of_the_screen_stops_at_once_when_the_margin_covers_the_ratio():
     # xi m = 0.5 * 3 >= 1: every OM left has q1 <= q1~/xi <= m q1~ < T
     check, computed = screen_case([1.0, 0.3, 0.2], [2.0, 0.6, 0.4], margin=3.0)
-    assert check.widened is None and computed == []
+    assert check.missed is None and computed == []
     assert check.smallest_ratio == 0.5
     # xi m < 1, but no OM left reaches T with 1/xi: the check adds none
     check, computed = screen_case([1.0, 0.3, 0.2], [2.0, 0.6, 0.4], margin=1.5)
-    assert check.widened.tolist() == [] and computed == []
+    assert check.missed.tolist() == [] and computed == []
 
 
 def test_check_of_the_screen_with_a_zero_ratio_computes_every_om_left():
@@ -105,7 +101,6 @@ def test_check_of_the_screen_with_a_zero_ratio_computes_every_om_left():
     # at the screen is bounded, not even one with q1~ = 0
     check, computed = screen_case([0.0, 0.01, 0.0], [2.0, 0.5, 0.1], margin=3.0)
     assert computed == [[1, 2]]
-    assert check.widened.tolist() == [1, 2]
     assert check.smallest_ratio == 0.0
 
 
@@ -136,27 +131,18 @@ def test_check_of_the_screen_refuses_charges_that_are_not_finite():
 def test_check_of_the_screen_without_fine_oms_adds_none():
     # no fine OM: no ratio was measured, xi = inf, xi m >= 1
     from lighthit.receiver_prompt import check_screen
-    check = check_screen(coarse_pe=np.array([0.6, 0.3]), fine_pe=np.zeros(2), fine=np.array([], int),
-                         work=np.arange(2), level=np.full(2, SCREEN_LEVEL), base_pe=np.zeros(2), tolerance_pe=0.0,
-                         margin=1.5, threshold_pe=1.0, fine_pass=lambda oms: pytest.fail("no fine pass"))
-    assert check.widened is None and check.smallest_ratio == np.inf
+    check = check_screen(coarse_pe=np.array([0.6, 0.3]), fine_pe=np.zeros(2), level=np.full(2, SCREEN_LEVEL),
+                         base_pe=np.zeros(2), tolerance_pe=0.0, margin=1.5, threshold_pe=1.0)
+    assert check.missed is None and check.smallest_ratio == np.inf
 
 
 def test_check_of_the_screen_adds_the_tolerance_and_q0_plus_qe():
     # xi = 1/2 on OM 0; OM 1 has q1~/xi = 0.8 < T = 1 alone, and reaches T
     # with eps = 0.1 ((0.4 + 0.1)/0.5 = 1) or with q0 + qe = 0.2 (0.2 + 0.8 = 1)
-    from lighthit.receiver_prompt import check_screen
-    true_pe = np.array([2.0, 0.9])
-
-    def run(tolerance_pe, base_pe):
-        return check_screen(coarse_pe=np.array([1.0, 0.4]), fine_pe=np.array([2.0, 0.0]), fine=np.array([0]),
-                            work=np.arange(2), level=np.array([FULL_LEVEL, SCREEN_LEVEL]),
-                            base_pe=np.asarray(base_pe, float), tolerance_pe=tolerance_pe, margin=1.5,
-                            threshold_pe=1.0, fine_pass=lambda oms: true_pe[oms]).widened.tolist()
-
-    assert run(0.0, [0.0, 0.0]) == []
-    assert run(0.1, [0.0, 0.0]) == [1]
-    assert run(0.0, [0.0, 0.2]) == [1]
+    case = dict(coarse_pe=[1.0, 0.4], true_pe=[2.0, 0.9], margin=1.5)
+    assert screen_case(**case)[1] == []
+    assert screen_case(**case, tolerance_pe=0.1)[1] == [[1]]
+    assert screen_case(**case, base_pe=[0.0, 0.2])[1] == [[1]]
 
 
 def test_spectral_check_stores_no_ratio_when_no_fine_om_has_light(tmp_path, prompt_glass, monkeypatch):
@@ -166,7 +152,7 @@ def test_spectral_check_stores_no_ratio_when_no_fine_om_has_light(tmp_path, prom
     from lighthit import prompt_units
     from lighthit.receiver_prompt import ScreenCheck
     monkeypatch.setattr(prompt_units, "check_screen",
-                        lambda **_: ScreenCheck(smallest_ratio=float("inf"), widened=None))
+                        lambda **_: ScreenCheck(smallest_ratio=float("inf"), missed=None))
     shower = lh.SyntheticShower.gaussian(lh.SourcePose([12., 3., 0.], [0.3, 0.2, 0.93], 0.),
                                          charged_track_length_m=20., elements=48, seed=3)
     source = replace(shower.elements, cone_model="spectral")
@@ -197,12 +183,12 @@ def test_without_fusion_every_band_is_its_own_unit_at_its_own_index():
 def test_screen_record_counts_the_levels_and_the_check_keeps_json_values():
     from lighthit.prompt_units import Order1Screen, screen_record
     from lighthit.receiver_prompt import ScreenCheck
-    screen = Order1Screen(coarse_pe=np.ones(6), base_pe=np.zeros(6), work=np.arange(5), fine=np.array([0, 1]),
+    screen = Order1Screen(coarse_pe=np.ones(6), base_pe=np.zeros(6), work=np.arange(5), fine=np.array([0]),
                           margin=3., tolerance_pe=0., threshold_pe=1., timings={})
     level = np.array([2, 2, 1, 1, 1, 0])
     assert screen_record(screen, None, level) == {"enabled": True, "fine_modules": 2, "coarse_only_modules": 3,
                                                   "margin": 3.}
-    record = screen_record(screen, ScreenCheck(smallest_ratio=float("inf"), widened=np.array([3])), level)
+    record = screen_record(screen, ScreenCheck(smallest_ratio=float("inf"), missed=np.empty(0, int)), level)
     assert record["coarse_over_fine_ratio_min"] is None and record["widened_modules"] == 1
 
 
@@ -235,12 +221,10 @@ def test_a_widened_om_gets_the_fine_charge_of_a_run_without_screen(tmp_path, pro
         assert sorted(numerics["order1_surface_numerics"]) == list("012345")
 
 
-def widen_to_every_om(*, fine, work, fine_pass, **_):
+def widen_to_every_om(*, level, **_):
     """A check of the screen that sends every OM left at the screen to the fine pass."""
     from lighthit.receiver_prompt import ScreenCheck
-    rest = np.setdiff1d(work, fine)
-    fine_pass(rest)
-    return ScreenCheck(smallest_ratio=0.5, widened=rest)
+    return ScreenCheck(smallest_ratio=0.5, missed=np.flatnonzero(level == SCREEN_LEVEL))
 
 
 def test_band_time_budget_is_a_thousandth_of_the_full_spectrum_charge_per_band_and_area():

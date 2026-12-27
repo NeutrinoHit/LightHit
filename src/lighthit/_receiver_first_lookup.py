@@ -110,12 +110,16 @@ The tables and their errors: ``docs/order1.md`` and
 from __future__ import annotations
 
 import math
-from typing import NamedTuple
+from typing import TYPE_CHECKING, NamedTuple
 
 import numpy as np
 from ._jit import njit
 
 from .receiver_time import deposit_cdf
+
+if TYPE_CHECKING:
+    from ._receiver_band_first import GroupColumns
+    from ._receiver_prompt_numba import SpectrumCharge
 
 #: Number of moments of the arrival direction per Cherenkov field in the tables:
 #: 1, x, z, xx, xz, zz, xxx, xxz, xzz, zzz (:mod:`lighthit._receiver_acceptance_moments`).
@@ -1179,17 +1183,15 @@ def sum_groups(radii: np.ndarray, angles: np.ndarray, clocks: np.ndarray, spread
 
 
 @njit(cache=True, nogil=True)
-def charge_groups(radii: np.ndarray, angles: np.ndarray, moments: np.ndarray, log_radii: np.ndarray,
-                  R: float, g: float, mu: np.ndarray, mus: np.ndarray, s0w: np.ndarray, s2w: np.ndarray,
-                  speed_max: float, hit_charge: np.ndarray, miss_charge: np.ndarray) -> np.ndarray:
+def charge_groups(groups: GroupColumns, charge: SpectrumCharge) -> np.ndarray:
     r"""Charge of every group, without the time tables (step 3; for screening).
 
     Parameters
     ----------
-    radii, angles, moments, log_radii, R, g, mu, mus, s0w, s2w, speed_max
-        As in :func:`sum_groups`.
-    hit_charge, miss_charge : (I, J, 2, 10) arrays
-        Charge tables.
+    groups : lighthit._receiver_band_first.GroupColumns
+        Radii, angles and moments are read.
+    charge : lighthit._receiver_prompt_numba.SpectrumCharge
+        The errors are not read.
 
     Returns
     -------
@@ -1201,24 +1203,30 @@ def charge_groups(radii: np.ndarray, angles: np.ndarray, moments: np.ndarray, lo
     Tables of ones give the scale :math:`\mu_s e^{-\mu_t(r - R)}/r`,
     :math:`0.02\,e^{-0.1\,(3 - 0.216)}/3 = 0.02 \cdot 0.75697 / 3 = 0.0050466`:
 
-    >>> log_radii = np.log(np.array([2.0, 4.0]))
+    >>> from lighthit._receiver_band_first import GroupColumns
+    >>> from lighthit._receiver_prompt_numba import SpectrumCharge
     >>> moments = np.zeros((1, 2, 10))
     >>> moments[0, 0, 0] = 1.0
-    >>> charge_groups(radii=np.array([3.0]), angles=np.array([0.5]), moments=moments, log_radii=log_radii,
-    ...     R=0.216, g=0.9, mu=np.array([0.1]), mus=np.array([0.02]), s0w=np.ones(1), s2w=np.zeros(1),
-    ...     speed_max=0.22, hit_charge=np.ones((2, 9, 2, 10)),
-    ...     miss_charge=np.ones((2, 33, 2, 10))).round(9).tolist()
+    >>> groups = GroupColumns(radii=np.array([3.0]), angles=np.array([0.5]), clocks=np.zeros(1),
+    ...     spreads=np.zeros(1), moments=moments)
+    >>> hit, miss = np.ones((2, 9, 2, 10)), np.ones((2, 33, 2, 10))
+    >>> charge = SpectrumCharge(log_radii=np.log(np.array([2.0, 4.0])), R=0.216, g=0.9, mu=np.array([0.1]),
+    ...     mus=np.array([0.02]), s0w=np.ones(1), s2w=np.zeros(1), speed_max=0.22, hit_charge=hit,
+    ...     miss_charge=miss, hit_error=hit, miss_error=miss)
+    >>> charge_groups(groups, charge).round(9).tolist()
     [0.005046626]
     """
-    charges = np.zeros(len(radii))
-    for group in range(len(radii)):
-        r = radii[group]
-        _check_group_geometry(r=r, theta=angles[group], R=R, log_radii=log_radii, rows_known=False)
-        scaled = _scaled_cell(r=r, theta=angles[group], R=R, log_radii=log_radii, hit_nodes=hit_charge.shape[1],
-                              miss_nodes=miss_charge.shape[1], g=g, speed_max=speed_max, mu=mu, mus=mus,
-                              s0w=s0w, s2w=s2w)
-        charges[group] = _contract_fields(table=hit_charge if scaled.cell.hit else miss_charge, cell=scaled.cell,
-                                          moments=moments[group], scales=scaled.scales, absolute=False)
+    charges = np.zeros(len(groups.radii))
+    for group in range(len(charges)):
+        r, theta = groups.radii[group], groups.angles[group]
+        _check_group_geometry(r=r, theta=theta, R=charge.R, log_radii=charge.log_radii, rows_known=False)
+        scaled = _scaled_cell(r=r, theta=theta, R=charge.R, log_radii=charge.log_radii,
+                              hit_nodes=charge.hit_charge.shape[1], miss_nodes=charge.miss_charge.shape[1],
+                              g=charge.g, speed_max=charge.speed_max, mu=charge.mu, mus=charge.mus, s0w=charge.s0w,
+                              s2w=charge.s2w)
+        charges[group] = _contract_fields(table=charge.hit_charge if scaled.cell.hit else charge.miss_charge,
+                                          cell=scaled.cell, moments=groups.moments[group], scales=scaled.scales,
+                                          absolute=False)
     return charges
 
 

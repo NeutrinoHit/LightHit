@@ -62,8 +62,9 @@ from typing import NamedTuple
 import numpy as np
 from ._jit import njit, prange
 
-from ._receiver_band_first import charge_bounds, charge_only, sum_band_groups
-from ._receiver_first_groups import pencil_groups
+from ._receiver_band_first import GroupReading, charge_bounds, charge_only, sum_band_groups
+from ._receiver_first_groups import (CellGrid, GroupSource, OMPose, ParentPixels, RadialRange, SharedEmission,
+                                     SourcePencils, WidthRule, pencil_groups)
 from ._receiver_first_lookup import charge_and_time_bounds, charge_groups, sum_groups
 from ._receiver_screening import ScreenCharges
 from .receiver_time import choose_levels, group_sum
@@ -125,51 +126,6 @@ class SpectrumTime(NamedTuple):
     linear: np.ndarray
     quadratic: np.ndarray
     variation: np.ndarray
-
-
-class BandCharge(NamedTuple):
-    """Charge tables of one band with their bounds; the water as in :class:`SpectrumCharge`, one number each."""
-    R: float
-    g: float
-    log_radii: np.ndarray
-    mu: float
-    mus: float
-    speed: float
-    s0: float
-    s2: float
-    hit_charge: np.ndarray
-    miss_charge: np.ndarray
-    hit_error: np.ndarray
-    miss_error: np.ndarray
-
-
-class BandTime(NamedTuple):
-    """Time tables of one band: its coarse grid and, for the fine one, the geometry of the glass.
-
-    ``raw_*`` are the rows of :class:`lighthit.receiver_geometry.ReceiverGeometry`, folded with the water of the
-    band when a group needs the fine grid. ``*_sinh`` and ``*_linear`` are the moment weights of the two grids;
-    ``*_u``, ``*_a``, ``*_b`` and ``*_tv`` their quadratic panels.
-    """
-    maximum: float
-    hit_cdf: np.ndarray
-    miss_cdf: np.ndarray
-    geometry_indices: np.ndarray
-    raw_hit: np.ndarray
-    raw_miss: np.ndarray
-    raw_radii: np.ndarray
-    raw_excess: float
-    coarse_sinh: np.ndarray
-    coarse_linear: np.ndarray
-    fine_sinh: np.ndarray
-    fine_linear: np.ndarray
-    coarse_u: np.ndarray
-    coarse_a: np.ndarray
-    coarse_b: np.ndarray
-    fine_u: np.ndarray
-    fine_a: np.ndarray
-    fine_b: np.ndarray
-    coarse_tv: np.ndarray
-    fine_tv: np.ndarray
 
 
 class OMOrder1(NamedTuple):
@@ -272,10 +228,7 @@ def _spectrum_om(groups, edges, charge, coarse, fine, relative, absolute):
 def _band_om(groups, edges, charge, time, relative, absolute):
     """Steps 2-4 of one OM for one band, per unit area."""
     # 2. the charge of every group and their sum
-    read = charge_bounds(
-        groups.radii, groups.angles, groups.moments, charge.R, charge.g, charge.log_radii, charge.mu, charge.mus,
-        charge.speed, charge.s0, charge.s2, charge.hit_charge, charge.miss_charge, charge.hit_error,
-        charge.miss_error)
+    read = charge_bounds(groups, charge)
     total = group_sum(read.charges)
 
     # 3. the time grid of every group within delta = delta_abs + epsilon |q|
@@ -284,17 +237,8 @@ def _band_om(groups, edges, charge, time, relative, absolute):
     level = chosen.level
 
     # 4. the bins; the fine grid folds the glass geometry with the water of the band
-    part = sum_band_groups(
-        groups.radii, groups.angles, groups.clocks, groups.spreads, groups.moments, edges,
-        fine=level != COARSE_GRID, charges=read.charges, R=charge.R, g=charge.g, log_radii=charge.log_radii,
-        mu=charge.mu, mus=charge.mus, speed=charge.speed, s0=charge.s0, s2=charge.s2, maximum=time.maximum,
-        hit_cdf=time.hit_cdf, miss_cdf=time.miss_cdf, geometry_indices=time.geometry_indices,
-        raw_hit=time.raw_hit, raw_miss=time.raw_miss, raw_radii=time.raw_radii, raw_excess=time.raw_excess,
-        coarse_sinh=time.coarse_sinh, coarse_linear=time.coarse_linear, fine_sinh=time.fine_sinh,
-        fine_linear=time.fine_linear, quadratic=level != EXACT_GRID,
-        coarse_u=time.coarse_u, coarse_a=time.coarse_a, coarse_b=time.coarse_b,
-        fine_u=time.fine_u, fine_a=time.fine_a, fine_b=time.fine_b,
-        coarse_tv=time.coarse_tv, fine_tv=time.fine_tv)
+    reading = GroupReading(charges=read.charges, fine=level != COARSE_GRID, quadratic=level != EXACT_GRID)
+    part = sum_band_groups(groups, edges, charge, time, reading)
     return OMOrder1(total, part.bins, np.sum(level != COARSE_GRID), np.sum(level == EXACT_GRID), part.guards,
                     chosen.remaining, budget, tied)
 
@@ -328,9 +272,8 @@ def full_spectrum_order1(oms, targets, edges, source, charge, coarse, fine, budg
         The OMs to compute.
     edges : (E,) array
         Time edges from the clock origins, ns.
-    source : tuple
-        The pencils and the cells of the groups:
-        :meth:`lighthit.receiver_first_atlas.FirstEntryAtlas.group_arguments`.
+    source : lighthit._receiver_first_groups.GroupSource
+        The pencils and the settings of the groups.
     charge : SpectrumCharge
     coarse, fine : SpectrumTime
     budget : Budget
@@ -344,10 +287,19 @@ def full_spectrum_order1(oms, targets, edges, source, charge, coarse, fine, budg
     ``tests/test_receiver_prompt.py`` compares every OM with the same steps
     written with the table classes.
     """
+    # a parallel loop takes only flat tuples made here or given as arguments: the parts of the source one by one
+    pencils = SourcePencils(*source.pencils)
+    grid = CellGrid(*source.grid)
+    width = WidthRule(*source.width)
+    parents = ParentPixels(*source.parents)
+    shared = SharedEmission(*source.shared)
+    radii = RadialRange(*source.radii)
+    polynomial = source.polynomial
     for j in prange(len(targets)):
         om = targets[j]
         # 1. the groups of the pencils seen from the OM
-        groups = pencil_groups(oms.positions_m[om], oms.looks[om], oms.origins_ns[om], *source)
+        groups = pencil_groups(OMPose(oms.positions_m[om], oms.looks[om], oms.origins_ns[om]),
+                               GroupSource(pencils, polynomial, grid, width, parents, shared, radii))
         # 2-4. charge, time grids and bins
         order1 = _spectrum_om(groups, edges, charge, coarse, fine, budget.relative, budget.absolute[j])
         _store(batch, j, groups, order1, oms.areas_m2[om])
@@ -356,10 +308,19 @@ def full_spectrum_order1(oms, targets, edges, source, charge, coarse, fine, budg
 @njit(cache=True, parallel=True, nogil=True)
 def band_order1(oms, targets, edges, source, charge, time, budget, batch):
     """Order 1 of one band at the OMs ``targets``; as :func:`full_spectrum_order1` with the tables of the band."""
+    # a parallel loop takes only flat tuples made here or given as arguments: the parts of the source one by one
+    pencils = SourcePencils(*source.pencils)
+    grid = CellGrid(*source.grid)
+    width = WidthRule(*source.width)
+    parents = ParentPixels(*source.parents)
+    shared = SharedEmission(*source.shared)
+    radii = RadialRange(*source.radii)
+    polynomial = source.polynomial
     for j in prange(len(targets)):
         om = targets[j]
         # 1. the groups of the pencils seen from the OM
-        groups = pencil_groups(oms.positions_m[om], oms.looks[om], oms.origins_ns[om], *source)
+        groups = pencil_groups(OMPose(oms.positions_m[om], oms.looks[om], oms.origins_ns[om]),
+                               GroupSource(pencils, polynomial, grid, width, parents, shared, radii))
         # 2-4. charge, time grids and bins
         order1 = _band_om(groups, edges, charge, time, budget.relative, budget.absolute[j])
         _store(batch, j, groups, order1, oms.areas_m2[om])
@@ -368,7 +329,7 @@ def band_order1(oms, targets, edges, source, charge, time, budget, batch):
 # 39-40 ms for the 14,116 pencils of notebooks/order1.ipynb at 32 OMs (7,073 groups; one thread,
 # 2026-12-12, loaded machine): NUMBA_NUM_THREADS=1 python scripts/time_order1_kernels.py
 @njit(cache=True, nogil=True)
-def full_spectrum_screen(positions, looks, origins, targets, source, tables):
+def full_spectrum_screen(positions, looks, origins, targets, source, charge):
     r"""Order-1 charge of the full spectrum at many OMs on the screening groups, without bins.
 
     For each OM ``targets[j]``: its groups
@@ -383,27 +344,10 @@ def full_spectrum_screen(positions, looks, origins, targets, source, tables):
         Clock origins, ns.
     targets : (T,) int64 array
         The OMs to screen.
-    source : tuple
-        Arguments of :func:`lighthit._receiver_first_groups.pencil_groups`
-        after ``origin``, passed by position in the compiled loop. In order:
-
-        * ``position`` (m), ``direction``, ``w0``, ``w2`` (photons nm),
-          ``clocks`` (ns), ``major``, ``var_major``, ``var_minor`` (rad²),
-          ``shape`` (from :func:`lighthit._prompt_numba.pencil_shape`).
-        * ``polynomial``, ``R`` (m), ``radial_log_step``, ``clock_step`` (ns),
-          ``theta_min`` (rad), ``theta_ratio``, ``speed_ref`` (m/ns),
-          ``gauss_x``, ``gauss_w`` (tangent and weighted secant squared),
-          ``covariance_tolerance``, ``selected``, ``radial_only``.
-        * Optional trailing arguments, with units as in ``pencil_groups``:
-          ``hierarchy_parent``, ``next_node``, ``hierarchy_smoothing``, ``theta_thresholds``,
-          ``theta_lut``, ``theta_first``, ``geometry_ids``, ``geometry_count``,
-          ``hierarchy_time_var`` and ``hierarchy_time_var_max`` (ns²), ``r_min`` and ``r_max`` (m),
-          ``last_arrival`` (ns).
-    tables : tuple
-        Arguments of :func:`lighthit._receiver_first_lookup.charge_groups` after the
-        radii, angles and moments: ``log_radii``, ``R`` (m), ``g``, arrays ``mu``
-        and ``mus`` (1/m), ``s0w`` and ``s2w`` (1/nm), ``speed_max`` (m/ns),
-        ``hit_charge``, ``miss_charge``.
+    source : lighthit._receiver_first_groups.GroupSource
+        The screening pencils with the two-angle width rule
+        (:meth:`lighthit.receiver_prompt.FirstEntryPrompt.screening_source`).
+    charge : SpectrumCharge
 
     Returns
     -------
@@ -416,57 +360,51 @@ def full_spectrum_screen(positions, looks, origins, targets, source, tables):
     The pencil of :func:`lighthit._receiver_first_groups.pencil_groups`,
     screened with the two-angle rule, on tables of ones: the charge is the
     scale :math:`\mu_s e^{-\mu_t(r - R)}/r` at :math:`r = \sqrt{10}` m,
-    or :math:`0.02 \exp[-0.1(\sqrt{10}-0.216)]/\sqrt{10}`. The tables are ones,
-    so the lookup returns this prefactor for a single group of weight 1. The hit
-    table has axes (radius, angle, moment, time bin) and shape (2, 9, 2, 10):
-    2 radii (``log_radii``), 9 angle nodes, 2 moments, 10 time bins; the miss
-    table has 33 angle nodes in place of 9.
+    or :math:`0.02 \exp[-0.1(\sqrt{10}-0.216)]/\sqrt{10}`. The hit table has
+    2 radii (``log_radii``), 9 angles, 2 fields and 10 moments; the miss table
+    33 angles.
 
     >>> from lighthit._prompt_numba import pencil_shape
     >>> from lighthit._receiver_screening import GAUSS_ETA, GAUSS_WEIGHTS, inverse_angle_rule
-    >>> rule = inverse_angle_rule(eta=GAUSS_ETA, weight=GAUSS_WEIGHTS)
     >>> direction, major = np.array([[0.0, 0.0, 1.0]]), np.array([[1.0, 0.0, 0.0]])
-    >>> radius_m, g, speed_m_per_ns = 0.216, 0.9, 0.22
-    >>> extinction_per_m, scattering_per_m = np.array([0.1]), np.array([0.02])
-    >>> radial_log_step, clock_step_ns = 0.02, 0.5
-    >>> theta_min_rad, theta_ratio, covariance_tolerance = 2e-3, 0.08, 1 / 36
-    >>> shape = pencil_shape(direction=direction, major=major, position_covariance=np.zeros((1, 6)))
-    >>> source = (np.zeros((1, 3)), direction, np.ones(1), np.zeros(1), np.zeros(1), major, np.zeros(1),
-    ...     np.zeros(1), shape, np.array([1.0, 0.0, 0.0, 0.0]),
-    ...     radius_m, radial_log_step, clock_step_ns, theta_min_rad, theta_ratio, speed_m_per_ns,
-    ...     rule.tangent, rule.weighted_sec2, covariance_tolerance, None, True)
-    >>> lookup = (np.log(np.array([2.0, 4.0])), radius_m, g, extinction_per_m, scattering_per_m,
-    ...     np.ones(1), np.zeros(1), speed_m_per_ns, np.ones((2, 9, 2, 10)), np.ones((2, 33, 2, 10)))
+    >>> pencils = SourcePencils(position=np.zeros((1, 3)), direction=direction, w0=np.ones(1), w2=np.zeros(1),
+    ...     clocks=np.zeros(1), major=major, var_major=np.zeros(1), var_minor=np.zeros(1),
+    ...     shape=pencil_shape(direction=direction, major=major, position_covariance=np.zeros((1, 6))))
+    >>> rule = inverse_angle_rule(eta=GAUSS_ETA, weight=GAUSS_WEIGHTS)
+    >>> source = GroupSource(pencils=pencils, polynomial=np.array([1.0, 0.0, 0.0, 0.0]),
+    ...     grid=CellGrid(R=0.216, speed_ref=0.22, radial_log_step=0.02, clock_step=0.5, theta_min=2e-3,
+    ...                   log_theta_ratio=np.log1p(0.08)),
+    ...     width=WidthRule(nodes=rule.tangent, weights=rule.weighted_sec2, covariance_tolerance=1 / 36,
+    ...                     radial_only=True))
+    >>> hit, miss = np.ones((2, 9, 2, 10)), np.ones((2, 33, 2, 10))
+    >>> charge = SpectrumCharge(log_radii=np.log(np.array([2.0, 4.0])), R=0.216, g=0.9, mu=np.array([0.1]),
+    ...     mus=np.array([0.02]), s0w=np.ones(1), s2w=np.zeros(1), speed_max=0.22, hit_charge=hit,
+    ...     miss_charge=miss, hit_error=hit, miss_error=miss)
     >>> screened = full_spectrum_screen(positions=np.array([[1.0, 0.0, 3.0]]), looks=np.array([[0.0, 0.0, 1.0]]),
-    ...     origins=np.zeros(1), targets=np.zeros(1, np.int64), source=source, tables=lookup)
+    ...     origins=np.zeros(1), targets=np.zeros(1, np.int64), source=source, charge=charge)
     >>> screened.charge.round(9).tolist(), screened.groups.tolist()
     ([0.004710584], [1])
     """
     count = len(targets)
-    charge, groups_read, samples = np.empty(count), np.empty(count, np.int64), np.empty(count, np.int64)
+    total, groups_read, samples = np.empty(count), np.empty(count, np.int64), np.empty(count, np.int64)
     for j in range(count):
         om = targets[j]
-        groups = pencil_groups(positions[om], looks[om], origins[om], *source)
-        charge[j] = charge_groups(groups.radii, groups.angles, groups.moments, *tables).sum()
+        groups = pencil_groups(OMPose(positions[om], looks[om], origins[om]), source)
+        total[j] = charge_groups(groups, charge).sum()
         groups_read[j] = len(groups.radii)
         samples[j] = groups.shape_samples
-    return ScreenCharges(charge, groups_read, samples)
+    return ScreenCharges(total, groups_read, samples)
 
 
 @njit(cache=True, nogil=True)
-def band_screen(positions, looks, origins, targets, source, tables):
-    r"""Order-1 charge of one band at many OMs; as :func:`full_spectrum_screen`.
-
-    ``tables`` are the arguments of :func:`lighthit._receiver_band_first.charge_only` after the moments:
-    ``R`` (m), ``g``, ``log_radii``, band scalars ``mu`` and ``mus`` (1/m), ``speed`` (m/ns), ``s0`` and
-    ``s2`` (1/nm), ``hit_charge``, ``miss_charge``.
-    """
+def band_screen(positions, looks, origins, targets, source, charge):
+    """Order-1 charge of one band at many OMs; as :func:`full_spectrum_screen` with the tables of the band."""
     count = len(targets)
-    charge, groups_read, samples = np.empty(count), np.empty(count, np.int64), np.empty(count, np.int64)
+    total, groups_read, samples = np.empty(count), np.empty(count, np.int64), np.empty(count, np.int64)
     for j in range(count):
         om = targets[j]
-        groups = pencil_groups(positions[om], looks[om], origins[om], *source)
-        charge[j] = charge_only(groups.radii, groups.angles, groups.moments, *tables).sum()
+        groups = pencil_groups(OMPose(positions[om], looks[om], origins[om]), source)
+        total[j] = charge_only(groups, charge).sum()
         groups_read[j] = len(groups.radii)
         samples[j] = groups.shape_samples
-    return ScreenCharges(charge, groups_read, samples)
+    return ScreenCharges(total, groups_read, samples)

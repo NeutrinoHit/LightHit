@@ -6,8 +6,9 @@ import pytest
 
 from lighthit import _receiver_segment_numba as kernels
 from lighthit._receiver_segment_numba import (
-    AzimuthRule, add_glass_edge_cuts, axis_frame, azimuth_nodes, azimuth_rule, cone_root, cut_panels,
-    graded_edges, node_capacity, normal_towards, segment_panel_edges, segment_pencils)
+    AzimuthRule, FrontClock, Segment, SegmentQuadrature, add_glass_edge_cuts, axis_frame, azimuth_nodes, azimuth_rule,
+    cone_root, cut_panels, graded_edges, node_capacity, normal_towards, segment_panel_edges, segment_pencils,
+)
 
 COS_C = 1 / 1.35
 SIN_C = math.sqrt(1 - COS_C ** 2)
@@ -15,12 +16,19 @@ V_NODES, V_WEIGHTS = np.polynomial.legendre.leggauss(6)
 A_NODES, A_WEIGHTS = np.polynomial.legendre.leggauss(4)
 
 
+QUADRATURE = SegmentQuadrature(front_width=2.5, grade_ratio=0.3, grade_min=1e-4, max_relative=0.5, phi_panel=1.0,
+                               phi_uniform=16, max_breaks=20000, ax=A_NODES, aw=A_WEIGHTS, gx=V_NODES, gw=V_WEIGHTS)
+
+
+def om_at(*, across, along):
+    """The frame of an axis along z with the OM ``across`` and ``along`` it, m."""
+    return axis_frame(np.array([across, 0.0, along]), np.array([0.0, 0.0, 1.0]))
+
+
 def pencils_of(receiver, start, axis, length=2.0, cone=COS_C, max_breaks=20000, compute_bins=True):
-    return segment_pencils(receiver=receiver, start=start, axis=axis, length=length, density=1.3, cone=cone,
-                           t0=0.4, dtda=3.4, origin=0.1, R=0.216, speed=0.22, front_width=2.5, grade_ratio=0.3,
-                           grade_min=1e-4, max_relative=0.5, phi_panel=1.0, phi_uniform=16,
-                           max_breaks=max_breaks, ax=A_NODES, aw=A_WEIGHTS, gx=V_NODES, gw=V_WEIGHTS,
-                           compute_bins=compute_bins)
+    segment = Segment(start=start, axis=axis, length=length, density=1.3, cone=cone, t0=0.4, dtda=3.4)
+    return segment_pencils(receiver=receiver, origin=0.1, R=0.216, speed=0.22, segment=segment,
+                           quadrature=QUADRATURE._replace(max_breaks=max_breaks), compute_bins=compute_bins)
 
 
 @pytest.mark.parametrize('b, z_r', [(1.0, 1.0), (0.3, -2.0), (4.0, 5.0)])
@@ -73,7 +81,8 @@ def test_graded_edges_respect_the_storage():
 
 def test_cut_panels_bound_the_front_time_and_the_distance():
     edges = np.array([0.0, 1.0, 3.0])
-    cut = cut_panels(edges, 1.0, 1.0, 3.4, 1 / 0.21, 1 / 0.22, 0.5, 0.2, 512)
+    cut = cut_panels(edges, om_at(across=1.0, along=1.0), FrontClock(3.4, 1 / 0.21, 1 / 0.22),
+                     QUADRATURE._replace(front_width=0.5, max_relative=0.2, max_breaks=512))
     assert cut[0] == 0.0 and cut[-1] == 3.0 and np.all(np.diff(cut) > 0)
     assert set(edges) <= set(cut)
     middle = (cut[1:] + cut[:-1]) / 2
@@ -85,16 +94,17 @@ def test_cut_panels_bound_the_front_time_and_the_distance():
 
 
 def test_cut_panels_keep_the_last_edge_when_the_storage_is_short():
-    cut = cut_panels(np.array([0.0, 10.0]), 0.1, 5.0, 0.0, 0.0, 0.0, 1.0, 0.001, 8)
+    cut = cut_panels(np.array([0.0, 10.0]), om_at(across=0.1, along=5.0), FrontClock(0.0, 0.0, 0.0),
+                     QUADRATURE._replace(front_width=1.0, max_relative=0.001, max_breaks=8))
     assert len(cut) == 8 and cut[-1] == 10.0
 
 
 def test_panel_edges_of_an_om_on_the_axis_use_the_cutting_alone():
-    out = np.empty(256)
-    count = segment_panel_edges(b=0.0, z_r=5.0, length=2.0, cone_cos=COS_C, cone_sin=SIN_C, dtda=0.0,
-                                inv_v_lo=0.0, inv_v_hi=0.0, front_width=1.0, grade_ratio=0.5, grade_min=0.01,
-                                max_relative=0.5, out=out)
-    edges = out[:count]
+    segment = Segment(start=np.zeros(3), axis=np.array([0.0, 0.0, 1.0]), length=2.0, density=1.0, cone=COS_C,
+                      t0=0.0, dtda=0.0)
+    edges = segment_panel_edges(om_at(across=0.0, along=5.0), segment, FrontClock(0.0, 0.0, 0.0),
+                                QUADRATURE._replace(front_width=1.0, grade_ratio=0.5, grade_min=0.01,
+                                                    max_relative=0.5, max_breaks=256))
     assert edges[0] == 0.0 and edges[-1] == 2.0
     # with delta = L the grading puts one edge, the centre, at the end nearer to the OM
     assert np.all(np.diff(edges) <= 0.5 * np.hypot(0.0, 5.0 - edges[1:]) + 1e-12)

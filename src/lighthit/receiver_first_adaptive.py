@@ -118,7 +118,9 @@ from pathlib import Path
 import numpy as np
 from numpy.typing import ArrayLike
 
+from ._receiver_band_first import GroupColumns
 from ._receiver_first_lookup import charge_and_time_bounds, charge_groups
+from ._receiver_prompt_numba import SpectrumCharge
 from .phase_functions import phase_record
 from .receiver_first_atlas import FirstEntryAtlas, GroupResponse
 from .receiver_first_rows import BRANCHES, time_primitive
@@ -720,7 +722,11 @@ class AdaptiveFirstEntry:
 
     def _charge_only(self, groups: PencilGroups, lookup: dict) -> AdaptiveResponse:
         """The charge of the groups, without time bins."""
-        charges = charge_groups(**lookup)
+        columns = GroupColumns(radii=groups.radii_m, angles=groups.angles, clocks=groups.clocks_ns,
+                               spreads=groups.spreads_ns, moments=groups.moments)
+        tables = {name: lookup[name] for name in SpectrumCharge._fields if name in lookup}
+        charges = charge_groups(columns, SpectrumCharge(**tables, hit_error=self.hit_error,
+                                                        miss_error=self.miss_error))
         record = RefinementRecord(fine_groups=0, coarse_groups=len(groups))
         return AdaptiveResponse(charge=float(charges.sum()), bins=np.empty(0), numerics=record.as_dict())
 

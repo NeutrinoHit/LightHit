@@ -103,7 +103,7 @@ from typing import TYPE_CHECKING, NamedTuple
 import numpy as np
 
 from ._receiver_geometry_lookup import LookCharges, sum_linear_pencils, sum_linear_pencils_in_turn
-from ._receiver_segment_numba import SegmentPencils, segment_pencils
+from ._receiver_segment_numba import Segment, SegmentPencils, SegmentQuadrature, segment_pencils
 from .order1_unit import LightUnit, OMGeometry
 from .phase_functions import same_phase_function
 from .prompt import thread_count
@@ -185,16 +185,6 @@ class _LitSegment:
 
 
 @dataclass(frozen=True)
-class _SegmentQuadrature:
-    """Gauss-Legendre rules along the segment and around the cone, with panel settings."""
-
-    along: QuadratureRule
-    azimuth: QuadratureRule
-    config: PromptConfig
-    compute_bins: bool
-
-
-@dataclass(frozen=True)
 class _GlassFold:
     """Geometry, acceptance and time edges shared by all the pencil folds."""
 
@@ -226,6 +216,33 @@ def gauss_legendre(order: int) -> QuadratureRule:
     """
     nodes, weights = np.polynomial.legendre.leggauss(order)
     return QuadratureRule(nodes=nodes, weights=weights)
+
+
+def segment_quadrature(config: PromptConfig) -> SegmentQuadrature:
+    """Panel settings and Gauss-Legendre rules of the segments (step 2).
+
+    Parameters
+    ----------
+    config : lighthit.prompt.PromptConfig
+
+    Returns
+    -------
+    lighthit._receiver_segment_numba.SegmentQuadrature
+
+    Example
+    -------
+    >>> from lighthit.prompt import PromptConfig
+    >>> config = PromptConfig()
+    >>> quadrature = segment_quadrature(config)
+    >>> len(quadrature.ax) == config.a_gauss, len(quadrature.gx) == config.phi_gauss
+    (True, True)
+    """
+    along, azimuth = gauss_legendre(int(config.a_gauss)), gauss_legendre(int(config.phi_gauss))
+    return SegmentQuadrature(
+        front_width=float(config.front_width_ns), grade_ratio=float(config.grade_ratio),
+        grade_min=float(config.grade_min), max_relative=float(config.panel_max_relative),
+        phi_panel=float(config.phi_w_panel), phi_uniform=int(config.phi_uniform),
+        max_breaks=int(config.max_a_breaks), ax=along.nodes, aw=along.weights, gx=azimuth.nodes, gw=azimuth.weights)
 
 
 def geometry_for(kernel: TransportKernel) -> ReceiverGeometry:
@@ -329,16 +346,13 @@ def segment_order1(kernel: TransportKernel, unit: LightUnit, oms: OMGeometry, ta
     bins = np.zeros((count, max(0, len(glass.edges_ns) - 1)))
 
     began = perf_counter()
-    quadrature = _SegmentQuadrature(
-        along=gauss_legendre(int(unit.config.a_gauss)), azimuth=gauss_legendre(int(unit.config.phi_gauss)),
-        config=unit.config, compute_bins=compute_bins,
-    )
+    quadrature = segment_quadrature(unit.config)
     pencils_total = 0
     for receiver in _shared_receivers(oms, targets):
         indices = receiver.indices
         # 1-2. The point pencils of every segment in every band.
         lit = _lit_segments(segments=unit.segments, tables=unit.tables, receiver=receiver, radius_m=glass.radius_m,
-                            quadrature=quadrature)
+                            quadrature=quadrature, compute_bins=compute_bins)
         while batch := list(islice(lit, SEGMENTS_PER_FOLD)):
             # 3. Fold the pencils with the water and each look, the segments in parallel.
             folded = _fold_pencils(lit=batch, looks=receiver.looks, glass=glass)
@@ -387,7 +401,7 @@ def _band_optics(tables: dict, b: int) -> _BandOptics:
 
 
 def _lit_segments(*, segments: Segments, tables: dict, receiver: _SharedReceiver,
-                  radius_m: float, quadrature: _SegmentQuadrature) -> Iterator[_LitSegment]:
+                  radius_m: float, quadrature: SegmentQuadrature, compute_bins: bool) -> Iterator[_LitSegment]:
     """Steps 1-2: the point pencils of every segment with light, band by band."""
     for b in range(len(tables['mut'])):
         band = _band_optics(tables, b)
@@ -397,9 +411,13 @@ def _lit_segments(*, segments: Segments, tables: dict, receiver: _SharedReceiver
             density_per_m = _band_density(segments=segments, i=i, tables=tables, b=b)
             if density_per_m == 0:
                 continue
-            pencils = _segment_pencils(segments=segments, i=i, density_per_m=density_per_m, receiver=receiver,
-                                       radius_m=radius_m, speed_m_per_ns=band.speed_m_per_ns,
-                                       quadrature=quadrature)
+            segment = Segment(start=np.ascontiguousarray(segments.start_m[i]),
+                              axis=np.ascontiguousarray(segments.direction[i]), length=float(segments.length_m[i]),
+                              density=float(density_per_m), cone=float(segments.cone_cosine[i]),
+                              t0=float(segments.start_ns[i]), dtda=float(segments.ns_per_m[i]))
+            pencils = segment_pencils(receiver=receiver.position_m, origin=receiver.origin_ns, R=radius_m,
+                                      speed=band.speed_m_per_ns, segment=segment, quadrature=quadrature,
+                                      compute_bins=compute_bins)
             if len(pencils.radii):
                 yield _LitSegment(pencils=pencils, band=band)
 
@@ -409,44 +427,6 @@ def _band_density(*, segments: Segments, i: int, tables: dict, b: int) -> float:
     s0_per_nm = tables['s0w'][b]
     s2_per_nm = tables['s2w'][b]
     return segments.field0_per_m[i] * s0_per_nm + segments.field2_per_m[i] * s2_per_nm
-
-
-def _segment_pencils(
-    *, segments: Segments, i: int, density_per_m: float, receiver: _SharedReceiver,
-    radius_m: float, speed_m_per_ns: float, quadrature: _SegmentQuadrature,
-) -> SegmentPencils:
-    """Step 2: quadrature nodes along the segment and around the Cherenkov cone.
-
-    The kernel takes segment nodes and weights as ``ax``, ``aw`` and
-    azimuth nodes and weights as ``gx``, ``gw``. Its emission time at
-    distance :math:`a` along the segment is ``t0 + a * dtda`` in ns.
-    """
-    config = quadrature.config
-    return segment_pencils(
-        receiver=receiver.position_m,
-        start=np.ascontiguousarray(segments.start_m[i]),
-        axis=np.ascontiguousarray(segments.direction[i]),
-        length=float(segments.length_m[i]),
-        density=float(density_per_m),
-        cone=float(segments.cone_cosine[i]),
-        t0=float(segments.start_ns[i]),
-        dtda=float(segments.ns_per_m[i]),
-        origin=receiver.origin_ns,
-        R=radius_m,
-        speed=speed_m_per_ns,
-        front_width=float(config.front_width_ns),
-        grade_ratio=float(config.grade_ratio),
-        grade_min=float(config.grade_min),
-        max_relative=float(config.panel_max_relative),
-        phi_panel=float(config.phi_w_panel),
-        phi_uniform=int(config.phi_uniform),
-        max_breaks=int(config.max_a_breaks),
-        ax=quadrature.along.nodes,
-        aw=quadrature.along.weights,
-        gx=quadrature.azimuth.nodes,
-        gw=quadrature.azimuth.weights,
-        compute_bins=quadrature.compute_bins,
-    )
 
 
 def _fold_pencils(*, lit: list[_LitSegment], looks: np.ndarray, glass: _GlassFold) -> LookCharges:

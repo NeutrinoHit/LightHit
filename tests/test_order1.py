@@ -8,11 +8,15 @@ from scipy.integrate import quad
 from lighthit._prompt_numba import (N_PENCIL_MOMENTS, compress_subsegments,
                                     cube_sphere_pixel, finish_pencils, min_distance_to_segments,
                                     pencil_shape, subsegment_cells)
-from lighthit._receiver_band_first import charge_bounds, charge_only, fold_row, node_paths, sum_band_groups
+from lighthit._receiver_band_first import (BandCharge, BandTime, GroupColumns, GroupReading, charge_bounds, charge_only,
+                                           fold_row, node_paths, sum_band_groups)
 from lighthit._receiver_acceptance_moments import EXPONENTS, add_narrow_moments, second_moment, third_moment
-from lighthit._receiver_first_groups import _regroup, angular_spread, pencil_frame, tilted_frame
+from lighthit._receiver_first_groups import (CellGrid, FilledTable, GroupNodes, _add_nodes, _cell_means,
+                                             _empty_table, angular_spread, pencil_frame, tilted_frame)
 from lighthit._receiver_first_lookup import atlas_cell, charge_groups, local_cdf_average
-from lighthit._receiver_segment_numba import segment_panel_edges, segment_pencils
+from lighthit._receiver_prompt_numba import SpectrumCharge
+from lighthit._receiver_segment_numba import (FrontClock, Segment, SegmentQuadrature, axis_frame, segment_panel_edges,
+                                              segment_pencils)
 from lighthit.medium import synthetic_medium
 from lighthit.prompt import PromptConfig
 from lighthit.receiver import SphereSurface
@@ -404,20 +408,21 @@ def test_atlas_cell_and_charge_lookups_match_numpy_interpolation():
                                       + angular_fraction * table[i + 1, j + 1]))
         scale = (np.stack([s0w, s2w], axis=1) * (mus * np.exp(-mu * (r - R)))[:, None]).sum(0) / r
         expected.append(np.sum(moment * scale[:, None] * value))
-    actual = charge_groups(radii=radii, angles=angles, moments=moments, log_radii=log_radii, R=R, g=g, mu=mu,
-                           mus=mus, s0w=s0w, s2w=s2w, speed_max=speed, hit_charge=hit_charge,
-                           miss_charge=miss_charge)
+    groups = GroupColumns(radii=radii, angles=angles, clocks=np.zeros(40), spreads=np.zeros(40), moments=moments)
+    spectrum = SpectrumCharge(log_radii=log_radii, R=R, g=g, mu=mu, mus=mus, s0w=s0w, s2w=s2w, speed_max=speed,
+                              hit_charge=hit_charge, miss_charge=miss_charge, hit_error=hit_charge,
+                              miss_error=miss_charge)
+    actual = charge_groups(groups, spectrum)
     np.testing.assert_allclose(actual, expected, rtol=1e-12)
 
     # one band: the same interpolation of the field-weighted moments
-    band = charge_only(radii=radii, angles=angles, moments=moments, R=R, g=g, log_radii=log_radii, mu=mu[0],
-                       mus=mus[0], speed=speed, s0=s0w[0], s2=s2w[0], hit_charge=hit_charge[:, :, 0],
-                       miss_charge=miss_charge[:, :, 0])
-    single = charge_groups(radii=radii, angles=angles,
-                           moments=np.stack([s0w[0] * moments[:, 0] + s2w[0] * moments[:, 1],
-                                             np.zeros((40, 10))], axis=1),
-                           log_radii=log_radii, R=R, g=g, mu=mu[:1], mus=mus[:1], s0w=np.ones(1),
-                           s2w=np.zeros(1), speed_max=speed, hit_charge=hit_charge, miss_charge=miss_charge)
+    band = charge_only(groups, BandCharge(
+        R=R, g=g, log_radii=log_radii, mu=mu[0], mus=mus[0], speed=speed, s0=s0w[0], s2=s2w[0],
+        hit_charge=hit_charge[:, :, 0], miss_charge=miss_charge[:, :, 0], hit_error=hit_charge[:, :, 0],
+        miss_error=miss_charge[:, :, 0]))
+    weighted = np.stack([s0w[0] * moments[:, 0] + s2w[0] * moments[:, 1], np.zeros((40, 10))], axis=1)
+    single = charge_groups(groups._replace(moments=weighted), spectrum._replace(
+        mu=mu[:1], mus=mus[:1], s0w=np.ones(1), s2w=np.zeros(1)))
     np.testing.assert_allclose(band, single, rtol=1e-12)
 
 
@@ -479,9 +484,11 @@ def test_band_charge_and_bound_match_numpy():
     hit_charge, miss_charge = rng.uniform(size=(3, 9, 10)), rng.uniform(size=(3, 33, 10))
     hit_error, miss_error = rng.uniform(size=(3, 9, 10)), rng.uniform(size=(3, 33, 10))
     mu, mus, s0, s2 = 0.1, 0.02, 0.4, 0.2
-    result = charge_bounds(radii=radii, angles=angles, moments=moments, R=R, g=0.9, log_radii=log_radii, mu=mu,
-                           mus=mus, speed=0.22, s0=s0, s2=s2, hit_charge=hit_charge, miss_charge=miss_charge,
-                           hit_error=hit_error, miss_error=miss_error)
+    nothing = np.zeros(40)
+    result = charge_bounds(
+        GroupColumns(radii=radii, angles=angles, clocks=nothing, spreads=nothing, moments=moments),
+        BandCharge(R=R, g=0.9, log_radii=log_radii, mu=mu, mus=mus, speed=0.22, s0=s0, s2=s2, hit_charge=hit_charge,
+                   miss_charge=miss_charge, hit_error=hit_error, miss_error=miss_error))
     for group, (r, theta) in enumerate(zip(radii, angles)):
         hit, i, j, radial_fraction, angular_fraction = numpy_cell(r, theta, R, log_radii, 9, 33)
         weights = (s0 * moments[group, 0] + s2 * moments[group, 1]) * mus * np.exp(-mu * (r - R)) / r
@@ -509,15 +516,18 @@ def test_band_bins_match_numpy_interpolation_of_the_profile():
     sinh_step = np.diff(np.sinh(u))
     linear_step = (np.diff(u) * np.sinh(u[1:]) - np.cosh(u[1:]) + np.cosh(u[:-1])) / np.diff(u)
     unused = np.zeros(nodes - 1)
-    result = sum_band_groups(
-        radii=radii, angles=angles, clocks=clocks, spreads=spreads, moments=moments, edges=edges,
-        fine=np.zeros(count, np.bool_), charges=charges, R=R, g=g, log_radii=log_radii, mu=mu, mus=mus,
-        speed=speed, s0=s0, s2=s2, maximum=maximum, hit_cdf=hit_cdf, miss_cdf=miss_cdf,
-        geometry_indices=np.arange(3), raw_hit=np.zeros((3, 9, nodes, 10)), raw_miss=np.zeros((3, 33, nodes, 10)),
-        raw_radii=np.exp(log_radii) / R, raw_excess=10.0, coarse_sinh=sinh_step, coarse_linear=linear_step,
-        fine_sinh=sinh_step, fine_linear=linear_step, quadratic=np.zeros(count, np.bool_), coarse_u=u,
-        coarse_a=unused, coarse_b=unused, fine_u=u, fine_a=unused, fine_b=unused, coarse_tv=unused,
-        fine_tv=unused)
+    groups = GroupColumns(radii=radii, angles=angles, clocks=clocks, spreads=spreads, moments=moments)
+    charge = BandCharge(R=R, g=g, log_radii=log_radii, mu=mu, mus=mus, speed=speed, s0=s0, s2=s2,
+                        hit_charge=hit_cdf[:, :, -1], miss_charge=miss_cdf[:, :, -1], hit_error=hit_cdf[:, :, 0],
+                        miss_error=miss_cdf[:, :, 0])
+    time = BandTime(
+        maximum=maximum, hit_cdf=hit_cdf, miss_cdf=miss_cdf, geometry_indices=np.arange(3),
+        raw_hit=np.zeros((3, 9, nodes, 10)), raw_miss=np.zeros((3, 33, nodes, 10)), raw_radii=np.exp(log_radii) / R,
+        raw_excess=10.0, coarse_sinh=sinh_step, coarse_linear=linear_step, fine_sinh=sinh_step,
+        fine_linear=linear_step, coarse_u=u, coarse_a=unused, coarse_b=unused, fine_u=u, fine_a=unused,
+        fine_b=unused, coarse_tv=unused, fine_tv=unused)
+    reading = GroupReading(charges=charges, fine=np.zeros(count, np.bool_), quadratic=np.zeros(count, np.bool_))
+    result = sum_band_groups(groups, edges, charge, time, reading)
     expected = np.zeros(len(edges) - 1)
     for group, (r, theta) in enumerate(zip(radii, angles)):
         hit, i, j, radial_fraction, angular_fraction = numpy_cell(r, theta, R, log_radii, 9, 33)
@@ -558,9 +568,14 @@ def test_regroup_pools_the_clock_variance_of_nodes_and_windows():
     spreads = rng.uniform(0.0, 3.0, count)
     moments = rng.normal(size=(count, 2, 10))
     masses = rng.uniform(0.5, 1.5, count)
-    nodes = _regroup(radii=radii, angles=angles, clocks=clocks, spreads=spreads, moments=moments, masses=masses,
-                     R=R, radial_log_step=1.0, clock_step=100.0, theta_min=0.01, theta_ratio=100.0,
-                     speed_ref=speed)
+    grid = CellGrid(R=R, speed_ref=speed, radial_log_step=1.0, clock_step=100.0, theta_min=0.01,
+                    log_theta_ratio=np.log1p(100.0))
+    cells = FilledTable(_empty_table(1), 0)
+    for p in range(count):  # every node comes from a group of its own
+        node = GroupNodes(radii=radii[p:p + 1], angles=angles[p:p + 1], clocks=clocks[p:p + 1],
+                          spreads=spreads[p:p + 1], moments=moments[p:p + 1], masses=masses[p:p + 1])
+        cells = _add_nodes(cells, node, 1, grid)
+    nodes = _cell_means(cells, R, shape_samples=0)
     assert len(nodes.radii) == 2
     for group, members in enumerate([slice(0, 20), slice(20, count)]):
         mass = masses[members]
@@ -624,10 +639,11 @@ def test_segment_nodes_lie_on_the_cone_and_carry_the_segment_light():
     cone = 1 / 1.35
     for receiver in [np.array([3.2, 0.0, 0.0]), np.array([1.0, 0.5, 2.0]), np.array([0.0, 0.0, 5.0])]:
         start, axis = np.array([0.0, 0.0, -1.0]), np.array([0.0, 0.0, 1.0])
-        pencils = segment_pencils(receiver=receiver, start=start, axis=axis, length=2.0, density=1.3, cone=cone,
-                                  t0=0.4, dtda=3.4, origin=0.1, R=0.216, speed=0.22, front_width=2.5,
-                                  grade_ratio=0.3, grade_min=1e-4, max_relative=0.5, phi_panel=1.0,
-                                  phi_uniform=16, max_breaks=20000, ax=ax, aw=aw, gx=gx, gw=gw)
+        segment = Segment(start=start, axis=axis, length=2.0, density=1.3, cone=cone, t0=0.4, dtda=3.4)
+        quadrature = SegmentQuadrature(front_width=2.5, grade_ratio=0.3, grade_min=1e-4, max_relative=0.5,
+                                       phi_panel=1.0, phi_uniform=16, max_breaks=20000, ax=ax, aw=aw, gx=gx, gw=gw)
+        pencils = segment_pencils(receiver=receiver, origin=0.1, R=0.216, speed=0.22, segment=segment,
+                                  quadrature=quadrature)
         assert pencils.weights.sum() == pytest.approx(1.3 * 2.0, rel=1e-12)
         np.testing.assert_allclose(pencils.directions @ axis, cone, rtol=1e-12)
         # the emission point of a node is fixed by its distance and clock
@@ -640,11 +656,10 @@ def test_segment_nodes_lie_on_the_cone_and_carry_the_segment_light():
         np.testing.assert_allclose(np.einsum('ni,ni->n', pencils.basis_x, pencils.directions), 0.0, atol=1e-12)
 
     # panel edges: from 0 to L, increasing, no panel longer than max_relative times the distance
-    out = np.empty(512)
-    count = segment_panel_edges(b=1.0, z_r=1.0, length=2.0, cone_cos=cone, cone_sin=np.sqrt(1 - cone ** 2),
-                                dtda=3.4, inv_v_lo=1 / 0.21, inv_v_hi=1 / 0.22, front_width=0.5, grade_ratio=0.5,
-                                grade_min=0.01, max_relative=0.2, out=out)
-    edges = out[:count]
+    frame = axis_frame(np.array([1.0, 0.0, 1.0]), np.array([0.0, 0.0, 1.0]))
+    edges = segment_panel_edges(frame, segment, FrontClock(dtda=3.4, inv_v_lo=1 / 0.21, inv_v_hi=1 / 0.22),
+                                quadrature._replace(front_width=0.5, grade_ratio=0.5, grade_min=0.01,
+                                                    max_relative=0.2, max_breaks=512))
     assert edges[0] == 0.0 and edges[-1] == 2.0 and np.all(np.diff(edges) > 0)
     distance = np.hypot(1.0, 1.0 - edges)
     assert np.all(np.diff(edges) <= 0.2 * np.minimum(distance[:-1], distance[1:]) + 1e-12)
@@ -730,17 +745,19 @@ def test_cdf_at_edge_of_a_window_over_a_profile_that_returns_to_its_end_value_is
 def _unit_tables_call(radius, theta):
     moments = np.zeros((1, 2, 10))
     moments[0, 0, 0] = 1.0
-    return dict(radii=np.array([radius]), angles=np.array([theta]), moments=moments,
-                log_radii=np.log(np.array([2.0, 4.0])), R=0.216, g=0.9, mu=np.array([0.1]),
-                mus=np.array([0.02]), s0w=np.ones(1), s2w=np.zeros(1), speed_max=0.22,
-                hit_charge=np.ones((2, 9, 2, 10)), miss_charge=np.ones((2, 33, 2, 10)))
+    groups = GroupColumns(radii=np.array([radius]), angles=np.array([theta]), clocks=np.zeros(1),
+                          spreads=np.zeros(1), moments=moments)
+    hit, miss = np.ones((2, 9, 2, 10)), np.ones((2, 33, 2, 10))
+    return groups, SpectrumCharge(log_radii=np.log(np.array([2.0, 4.0])), R=0.216, g=0.9, mu=np.array([0.1]),
+                                  mus=np.array([0.02]), s0w=np.ones(1), s2w=np.zeros(1), speed_max=0.22,
+                                  hit_charge=hit, miss_charge=miss, hit_error=hit, miss_error=miss)
 
 
 @pytest.mark.parametrize("radius, theta", [(float("nan"), 0.5), (3.0, -0.1), (3.0, 3.2), (0.1, 0.5), (5.0, 0.5)])
 def test_charge_groups_refuses_geometry_outside_the_tables(radius, theta):
     """A NaN radius, an angle outside [0, pi], a radius inside the glass or beyond the rows raise."""
     with pytest.raises(ValueError, match="outside the order-1 tables"):
-        charge_groups(**_unit_tables_call(radius, theta))
+        charge_groups(*_unit_tables_call(radius, theta))
 
 
 def test_profile_at_clips_at_last_node():

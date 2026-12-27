@@ -131,13 +131,14 @@ def test_orientation_linear_panels_match_refined_moment_folds(geometry):
 
 
 def test_segment_cone_quadrature_preserves_mass_at_glass_grazing():
-    from lighthit._receiver_segment_numba import segment_pencils
+    from lighthit._receiver_segment_numba import Segment, SegmentQuadrature, segment_pencils
     axis=np.array([0.,0.,1.]);receiver=np.array([3.2,0.,0.]);cone=1/1.35
     root=3.2*cone/np.sqrt(1-cone*cone)
     ax,aw=np.polynomial.legendre.leggauss(3);gx,gw=np.polynomial.legendre.leggauss(4)
-    rays=segment_pencils(receiver=receiver,start=np.array([0.,0.,-root-.5]),axis=axis,length=1.,density=1.,
-        cone=cone,t0=0.,dtda=3.4,origin=0.,R=.216,speed=.22,front_width=2.5,grade_ratio=.3,grade_min=1e-4,
-        max_relative=.5,phi_panel=1.,phi_uniform=16,max_breaks=20000,ax=ax,aw=aw,gx=gx,gw=gw)
+    segment=Segment(start=np.array([0.,0.,-root-.5]),axis=axis,length=1.,density=1.,cone=cone,t0=0.,dtda=3.4)
+    quadrature=SegmentQuadrature(front_width=2.5,grade_ratio=.3,grade_min=1e-4,max_relative=.5,phi_panel=1.,
+        phi_uniform=16,max_breaks=20000,ax=ax,aw=aw,gx=gx,gw=gw)
+    rays=segment_pencils(receiver=receiver,origin=0.,R=.216,speed=.22,segment=segment,quadrature=quadrature)
     assert np.sum(rays.weights)==pytest.approx(1.,rel=3e-8)
     np.testing.assert_allclose(np.linalg.norm(rays.directions,axis=1),1.,atol=1e-14)
     hit=rays.angles<np.arcsin(.216/rays.radii)

@@ -63,14 +63,14 @@ Method
       :func:`lighthit.prompt_pencils.compress_screen`);
    b. **selection**: the fine pass runs where
       :math:`q_0 + q_e + m\max(\tilde q_1 + \epsilon, 0) \ge T`;
-   c. **fine pass** (:meth:`Order1Totals.add_units`): charge and time bins of
-      every unit by :func:`lighthit.receiver_prompt.grouped_order1` or
+   c. **fine pass**: charge and time bins of every unit by
+      :func:`lighthit.receiver_prompt.grouped_order1` or
       :func:`lighthit.receiver_segment.segment_order1`;
    d. **check** (:func:`lighthit.receiver_prompt.check_screen`): while
       :math:`\xi m < 1`, the OMs left at the screen with
-      :math:`q_0 + q_e + \max(\tilde q_1 + \epsilon, 0)/\xi \ge T` get the
-      fine pass too, and :math:`\xi` is taken again over all fine OMs,
-      until no OM is added.
+      :math:`q_0 + q_e + \max(\tilde q_1 + \epsilon, 0)/\xi \ge T` go through
+      steps c and d too, with :math:`\xi` over all fine OMs, until none is
+      found.
 
 The screen leaves an OM at ``order1_level`` 1 (:math:`\tilde q_1`, no
 bins) when :math:`q_0 + q_e + m\max(\tilde q_1 + \epsilon, 0) < T`. This
@@ -86,7 +86,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from functools import partial
-from typing import TYPE_CHECKING, Callable
+from typing import TYPE_CHECKING
 
 import numpy as np
 
@@ -99,6 +99,7 @@ from .sources import CherenkovTrack
 if TYPE_CHECKING:
     from .order1_unit import OMGeometry
     from .prompt import PromptConfig, PromptOMs, PromptSource
+    from .receiver_segment import Order1Result
     from .transport import TransportKernel
 
 
@@ -563,37 +564,34 @@ class Order1Totals:
         self.level[screen.work] = SCREEN_LEVEL
         add_timings(self.timings, screen.timings)
 
-    def add_units(self, targets: np.ndarray, *, order1: Callable, kernel: TransportKernel, units: list,
-                  geometry: OMGeometry) -> np.ndarray:
-        """Steps 5c-d: order 1 of every unit at the OMs ``targets``, in place of their screen charge.
-
-        Parameters
-        ----------
-        targets : (F,) int array
-            The OMs.
-        order1 : callable
-            The algorithm: ``order1(kernel, unit, geometry, targets)``.
-        kernel : lighthit.transport.TransportKernel
-        units : list of SpectralUnit
-        geometry : lighthit.order1_unit.OMGeometry
-
-        Returns
-        -------
-        (F,) array
-            Their :math:`q_1`, pe.
-        """
+    def begin_fine_pass(self, targets: np.ndarray) -> None:
+        """Step 5c: the OMs ``targets`` leave the screen level; the units replace their screen charge."""
         self.charge_pe[targets] = 0.0
-        for number, unit in enumerate(units):
-            result = order1(kernel, unit, geometry, targets)
-            self.charge_pe[targets] += result.charge[targets]
-            self.bins_pe[targets] += result.bins[targets]
-            add_timings(self.timings, result.metadata.pop("timings"))
-            if number == len(self.numerics):
-                self.numerics.append(result.metadata)
-            else:
-                add_numerics(self.numerics[number], result.metadata)
         self.level[targets] = FULL_LEVEL
-        return self.charge_pe[targets]
+
+    def add_unit(self, number: int, targets: np.ndarray, result: Order1Result) -> None:
+        """Step 5c: add order 1 of the unit ``number`` at the OMs ``targets``, with its run times and numerics.
+
+        Example
+        -------
+        >>> from lighthit.order1_unit import OMGeometry
+        >>> from lighthit.receiver_segment import Order1Result
+        >>> totals = Order1Totals.empty(OMGeometry(np.zeros((2, 3)), np.zeros((2, 3)), np.ones(2), np.zeros(2),
+        ...                                        np.arange(3.0), np.ones(1)))
+        >>> fine = np.array([1])
+        >>> totals.begin_fine_pass(fine)
+        >>> totals.add_unit(0, fine, Order1Result(charge=np.array([0.0, 2.0]), bins=np.ones((2, 2)),
+        ...                                       metadata=dict(timings={}, order1_groups_total=5)))
+        >>> totals.charge_pe, totals.level, totals.numerics
+        (array([0., 2.]), array([0, 2], dtype=int8), [{'order1_groups_total': 5}])
+        """
+        self.charge_pe[targets] += result.charge[targets]
+        self.bins_pe[targets] += result.bins[targets]
+        add_timings(self.timings, result.metadata.pop("timings"))
+        if number == len(self.numerics):
+            self.numerics.append(result.metadata)
+        else:
+            add_numerics(self.numerics[number], result.metadata)
 
 
 def add_numerics(numerics: dict, added: dict) -> None:
@@ -618,17 +616,18 @@ def screen_record(screen: Order1Screen, check: ScreenCheck | None, level: np.nda
     r"""The ``order1_global_screen`` record of the metadata: the OMs at each level and the check (steps 5b, 5d).
 
     :math:`\xi` is ``inf`` when no fine OM has light; the record keeps None,
-    which JSON can hold.
+    which JSON can hold. ``widened_modules`` counts the fine OMs beyond the
+    selection, once the check had to look for missed OMs.
 
     Example
     -------
     >>> screen = Order1Screen(coarse_pe=np.ones(3), base_pe=np.zeros(3), work=np.arange(3), fine=np.array([0]),
     ...                       margin=3.0, tolerance_pe=0.0, threshold_pe=1.0, timings={})
-    >>> check = ScreenCheck(smallest_ratio=0.25, widened=np.array([1]))
+    >>> check = ScreenCheck(smallest_ratio=0.25, missed=np.empty(0, int))
     >>> record = screen_record(screen, check, np.array([2, 2, 1]))
     >>> record["fine_modules"], record["coarse_only_modules"], record["widened_modules"]
     (2, 1, 1)
-    >>> dark = ScreenCheck(smallest_ratio=float("inf"), widened=None)
+    >>> dark = ScreenCheck(smallest_ratio=float("inf"), missed=None)
     >>> screen_record(screen, dark, np.array([2, 1, 1]))["coarse_over_fine_ratio_min"] is None
     True
     """
@@ -637,8 +636,8 @@ def screen_record(screen: Order1Screen, check: ScreenCheck | None, level: np.nda
     if check is not None:
         ratio = check.smallest_ratio
         record["coarse_over_fine_ratio_min"] = ratio if np.isfinite(ratio) else None
-        if check.widened is not None:
-            record["widened_modules"] = len(check.widened)
+        if check.missed is not None:
+            record["widened_modules"] = record["fine_modules"] - len(screen.fine)
     return record
 
 
@@ -724,26 +723,28 @@ def order1_of_cone(kernel: TransportKernel, prepared: PromptSource, config: Prom
         # Q of the source: the fused unit writes it, the bands after it read it
         order1 = partial(grouped_order1, full_spectrum_charge_pe=np.zeros(len(geometry)))
     totals = Order1Totals.empty(geometry)
-    fine_pass = partial(totals.add_units, order1=order1, kernel=kernel, units=cone.units, geometry=geometry)
 
     # 5a-b. screen and selection
     fine = work
-    screen = None
+    screen, check = None, None
     if screened:
         screen = screen_units(kernel, cone.units, geometry, oms=oms, work=work, order0_pe=order0_pe, config=config)
         totals.add_screen(screen)
         fine = screen.fine
 
-    # 5c. fine pass
-    check = None
-    if len(fine):
-        fine_pass(fine)
+    while fine is not None and len(fine):
+        # 5c. fine pass: order 1 of every unit
+        totals.begin_fine_pass(fine)
+        for number, unit in enumerate(cone.units):
+            totals.add_unit(number, fine, order1(kernel, unit, geometry, fine))
+        if screen is None:
+            break
 
-        # 5d. check of the screen: widen the selection while the screen was too low
-        if screen is not None:
-            check = check_screen(coarse_pe=screen.coarse_pe, fine_pe=totals.charge_pe, fine=fine, work=work,
-                                 level=totals.level, base_pe=screen.base_pe, tolerance_pe=screen.tolerance_pe,
-                                 margin=screen.margin, threshold_pe=screen.threshold_pe, fine_pass=fine_pass)
+        # 5d. the OMs that the screen may have missed go through 5c too
+        check = check_screen(coarse_pe=screen.coarse_pe, fine_pe=totals.charge_pe, level=totals.level,
+                             base_pe=screen.base_pe, tolerance_pe=screen.tolerance_pe, margin=screen.margin,
+                             threshold_pe=screen.threshold_pe)
+        fine = check.missed
 
     return Order1Charges(charge_pe=totals.charge_pe, bins_pe=totals.bins_pe, level=totals.level,
                          metadata=order1_record(prepared, cone, totals, screen=screen, check=check, tables=tables),

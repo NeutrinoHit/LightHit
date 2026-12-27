@@ -159,7 +159,7 @@ def test_surface_cone_preview_matches_dense_pencil_average(kernel,beta):
     from lighthit.muon._surface_preview import cone_first_moments
     from lighthit.receiver_prompt import FirstEntryPrompt
     from lighthit.receiver_first_fold import acceptance_moment_weights
-    from lighthit._receiver_band_first import charge_only
+    from lighthit._receiver_band_first import BandCharge, GroupColumns, charge_only
     from lighthit.muon.angular_preview import cubic_response
     data=FirstEntryPrompt(kernel).spectral;t=spectral_tables(kernel)
     rho=2.1;z=np.sqrt(3.2**2-rho*rho);gx,gw=np.polynomial.legendre.leggauss(4)
@@ -179,9 +179,11 @@ def test_surface_cone_preview_matches_dense_pencil_average(kernel,beta):
             local=np.column_stack((x@look,y@look,direction@look))
             weights=np.stack([acceptance_moment_weights(v,poly) for v in local])/n
             moments=np.stack((weights,-weights/beta**2),axis=1)
-            reference+=charge_only(np.full(n,r),angles,moments,.216,kernel.medium.g,np.log(data.radii_m),
-                t['mut'][band],t['mus'][band],t['speed'][band],t['s0w'][band],t['s2w'][band],
-                data.hit_charge[band],data.miss_charge[band]).sum()
+            groups=GroupColumns(radii=np.full(n,r),angles=angles,clocks=np.zeros(n),spreads=np.zeros(n),moments=moments)
+            reference+=charge_only(groups,BandCharge(R=.216,g=kernel.medium.g,log_radii=np.log(data.radii_m),
+                mu=t['mut'][band],mus=t['mus'][band],speed=t['speed'][band],s0=t['s0w'][band],s2=t['s2w'][band],
+                hit_charge=data.hit_charge[band],miss_charge=data.miss_charge[band],
+                hit_error=data.hit_charge[band],miss_error=data.miss_charge[band])).sum()
         actual=cubic_response(raw,look[0],look[2],look[1]**2,poly)
         assert actual==pytest.approx(reference,rel=.003)
 
@@ -309,22 +311,26 @@ def test_prompt_never_touches_the_rte_tables(kernel,monkeypatch):
     assert not cache.exists() or not any(cache.iterdir())
 
 
-def test_screening_source_arguments_follow_the_signature_of_the_grouping_kernel(kernel):
-    from inspect import signature
-    from lighthit import _receiver_first_groups
+def test_the_screening_source_has_one_clock_cell_and_two_angles(kernel):
     from lighthit.prompt import PromptConfig
-    from lighthit.receiver_prompt import FirstEntryPrompt
+    from lighthit.receiver_prompt import CHARGE_ONLY_CLOCK_STEP_NS, SCREEN_THETA_RATIO, FirstEntryPrompt
     backend = FirstEntryPrompt(kernel)
     pencils = dict.fromkeys(['position', 'direction', 'w0', 'w2', 'time', 'major', 'var_major', 'var_minor',
                              '_first_entry_shape'], np.zeros((1, 3)))
     config = PromptConfig()
-    arguments = backend.screening_source_arguments(pencils, np.ones(4), config)
-    names = list(signature(_receiver_first_groups.pencil_groups.py_func).parameters)[3:]
-    assert len(arguments) == len(names)
-    by_name = dict(zip(names, arguments))
-    assert by_name['clock_step'] == 1e300 and by_name['radial_only'] is True and by_name['selected'] is None
-    assert by_name['theta_min'] == float(config.merge_theta_min) and by_name['r_max'] == backend.radius_range[1]
-    assert by_name['covariance_tolerance'] == 1 / float(config.smoothing_factor) ** 2
+    source = backend.screening_source(pencils, np.ones(4), config)
+    assert source.grid.clock_step == CHARGE_ONLY_CLOCK_STEP_NS and source.grid.last_arrival == np.inf
+    assert source.grid.theta_min == config.merge_theta_min
+    assert source.grid.log_theta_ratio == np.log1p(SCREEN_THETA_RATIO)
+    assert source.width.radial_only and source.width.covariance_tolerance == 1 / config.smoothing_factor ** 2
+    assert tuple(source.radii) == tuple(backend.radius_range)
+    assert len(source.parents.parent) == 0 and source.shared.count == 0
+
+    # parents keep the smoothing of the settings; their time spread does not matter without bins
+    tree = dict(pencils, hierarchy_parent=np.array([-2]), next_node=np.array([1]), hierarchy_time_var=np.ones(1))
+    parents = backend.screening_source(tree, np.ones(4), config).parents
+    assert parents.parent.tolist() == [-2] and parents.smoothing == config.smoothing_factor
+    assert len(parents.time_var) == 0
 
 
 @pytest.mark.parametrize("beta", [1., .745])

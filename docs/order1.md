@@ -74,6 +74,23 @@ axes. The total light is kept exactly (`test_ring_bins_hold_the_moments_of_unifo
 |---|---|
 | ![](figures/order1/01-pencils-of-elements.png) | Pencils of the 400 synthetic elements of the notebook (14,116 pencils from 478 pieces). |
 
+## From the call to the formula
+
+`transport_shower` (and `TransportKernel.transport_prompt` for one source) reaches the
+formula in five steps, each of them a step of the method:
+
+| Call | What it does |
+|---|---|
+| `prompt.transport_prompt` | selects the OMs, takes order 0 and order 1, gives the response |
+| `prompt_units.order1_of_cone` | screen, selection, fine pass of every spectral unit, check of the screen |
+| `receiver_prompt.grouped_order1` | pencils of one unit, the budget of its bins, the compiled loop over the OMs |
+| `_receiver_prompt_numba.full_spectrum_order1`, `band_order1` | groups of one OM, then its light |
+| `_receiver_prompt_numba._spectrum_om`, `_band_om` | charge, time grids and bins of the groups: the formulas below |
+
+The times, counts and metadata are kept by the outer calls; the last two rows only compute.
+Nothing is carried from one event to the next: an event gives the same bits before and
+after a source ten thousand times brighter or dimmer.
+
 ## Groups of one OM
 
 The tables depend on a pencil only through `r`, `theta`, its clock and the arrival
@@ -91,7 +108,7 @@ the cone of the glass) are summed into one group. A pencil whose angular spread
 seen from the OM, `var(direction) + var(position)/r^2`, exceeds
 `covariance_tolerance (theta^2 + (R/r)^2)` is *wide*: its group keeps the cubic
 monomials of the OM axis and is spread by a Gauss-Hermite rule of its covariance
-before it is put back onto the cells. A group is read at its mean geometry and
+before it is put back onto the cells, one group after another. A group is read at its mean geometry and
 carries the mean clock and a uniform clock window of width `sqrt(12 var(tau))`.
 Light that arrives later than 10 ns (`LATE_MARGIN_NS`) after the last time bin
 counts in the charge alone and shares one clock cell. For the late secondaries of

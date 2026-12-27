@@ -12,8 +12,8 @@ the path profiles of the glass.
 
 Notation
 --------
-Arguments of :func:`segment_pencils` keep their public names; the table gives
-the symbol, the name of the argument or of the local variable and the unit.
+The table gives the symbol, the name in :class:`Segment`, in
+:class:`SegmentQuadrature` or of the local variable, and the unit.
 
 ===========================  =======================================  ===================
 symbol                       name in the code                         unit
@@ -224,6 +224,77 @@ class SegmentPencils(NamedTuple):
     basis_x: np.ndarray
 
 
+class Segment(NamedTuple):
+    r"""One straight Cherenkov segment.
+
+    Attributes
+    ----------
+    start, axis : (3,) arrays
+        :math:`\mathbf x_0` (m) and the unit direction :math:`\hat a`.
+    length : float
+        :math:`L`, m.
+    density : float
+        :math:`n_\gamma`, photons per metre in the band.
+    cone : float
+        :math:`\cos\theta_c`; the segment must radiate (:math:`\sin\theta_c > 0`).
+    t0, dtda : float
+        Clock at the start (ns) and its change along the segment (ns/m).
+    """
+    start: np.ndarray
+    axis: np.ndarray
+    length: float
+    density: float
+    cone: float
+    t0: float
+    dtda: float
+
+
+class SegmentQuadrature(NamedTuple):
+    r"""Settings of the quadrature (``PromptConfig``; :func:`lighthit.receiver_segment.segment_quadrature`).
+
+    Attributes
+    ----------
+    front_width, grade_ratio, grade_min, max_relative : float
+        Panel settings (:func:`segment_panel_edges`); the first in ns.
+    phi_panel : float
+        Largest azimuth panel in :math:`v`.
+    phi_uniform : int
+        Nodes of the uniform azimuth rule.
+    max_breaks : int
+        Storage for panel edges.
+    ax, aw : arrays
+        Gauss-Legendre nodes and weights on [-1, 1] along the segment.
+    gx, gw : arrays
+        Gauss-Legendre nodes and weights on [-1, 1] in :math:`v`.
+    """
+    front_width: float
+    grade_ratio: float
+    grade_min: float
+    max_relative: float
+    phi_panel: float
+    phi_uniform: int
+    max_breaks: int
+    ax: np.ndarray
+    aw: np.ndarray
+    gx: np.ndarray
+    gw: np.ndarray
+
+
+class FrontClock(NamedTuple):
+    r"""How the front time changes along the segment (step 1); zeros without time bins.
+
+    Attributes
+    ----------
+    dtda : float
+        Clock change along the segment, ns/m.
+    inv_v_lo, inv_v_hi : float
+        :math:`1/v` of the slowest and fastest speed, ns/m.
+    """
+    dtda: float
+    inv_v_lo: float
+    inv_v_hi: float
+
+
 class AxisFrame(NamedTuple):
     r"""Frame of the segment axis seen from an OM (step 0).
 
@@ -321,6 +392,16 @@ class NodeNormal(NamedTuple):
 
 
 @njit(cache=True, nogil=True)
+def cone_sine(cos_theta_c: float) -> float:
+    r""":math:`\sin\theta_c` from :math:`\cos\theta_c`; 0 at the Cherenkov threshold.
+
+    >>> round(cone_sine(0.6), 12)
+    0.8
+    """
+    return np.sqrt(max(0., 1 - cos_theta_c * cos_theta_c))
+
+
+@njit(cache=True, nogil=True)
 def cone_root(b: float, z_r: float, cos_theta_c: float, sin_theta_c: float) -> float:
     r"""Cone root :math:`a_* = z_r - b\cot\theta_c`: where the cone passes through the OM centre.
 
@@ -348,9 +429,8 @@ def cone_root(b: float, z_r: float, cos_theta_c: float, sin_theta_c: float) -> f
 
 
 @njit(cache=True, nogil=True)
-def segment_panel_edges(b: float, z_r: float, length: float, cone_cos: float, cone_sin: float, dtda: float,
-                        inv_v_lo: float, inv_v_hi: float, front_width: float, grade_ratio: float,
-                        grade_min: float, max_relative: float, out: np.ndarray) -> int:
+def segment_panel_edges(frame: AxisFrame, segment: Segment, clock: FrontClock,
+                        quadrature: SegmentQuadrature) -> np.ndarray:
     r"""Panel edges along a segment (step 1).
 
     The steps :math:`\delta, \delta q, \delta q^2, \dots` (:math:`q` =
@@ -374,55 +454,45 @@ def segment_panel_edges(b: float, z_r: float, length: float, cone_cos: float, co
 
     Parameters
     ----------
-    b, z_r : float
-        OM centre across and along the axis, m.
-    length : float
-        :math:`L`, m.
-    cone_cos, cone_sin : float
-        :math:`\cos\theta_c`, :math:`\sin\theta_c`.
-    dtda : float
-        Clock change along the segment, ns/m.
-    inv_v_lo, inv_v_hi : float
-        :math:`1/v` of the slowest and fastest speed, ns/m.
-    front_width : float
-        :math:`w_{front}`, largest front-time change of a panel, ns.
-    grade_ratio, grade_min : float
-        Grading ratio and the smallest step as a fraction of the first.
-    max_relative : float
-        :math:`\epsilon`, longest panel relative to the distance to the OM.
-    out : (C,) array
-        Storage, written in place.
+    frame : AxisFrame
+        The OM from the axis: :math:`b` and :math:`z_r` are read.
+    segment : Segment
+        Its length and cone are read.
+    clock : FrontClock
+    quadrature : SegmentQuadrature
+        The panel settings and ``max_breaks``, the storage.
 
     Returns
     -------
-    int
-        Number of edges in ``out``. The count is at most ``C``; a count of
-        ``C`` or more means that the storage may have been too small and the
-        edges are incomplete (the caller raises).
+    (N,) array
+        Increasing edges from 0 to :math:`L`. ``max_breaks`` of them or more
+        mean that the storage may have been too small and the edges are
+        incomplete (the caller raises).
 
     Example
     -------
     An OM 3 m from a 2 m segment, its cone root inside the segment:
 
-    >>> out = np.empty(64)
-    >>> count = segment_panel_edges(b=3.0, z_r=3.0, length=2.0, cone_cos=0.74, cone_sin=0.67, dtda=0.0,
-    ...     inv_v_lo=0.0, inv_v_hi=0.0, front_width=1.0, grade_ratio=0.5, grade_min=0.01, max_relative=10.0,
-    ...     out=out)
-    >>> float(out[0]), float(out[count - 1])
+    >>> axis, nothing = np.array([0.0, 0.0, 1.0]), np.empty(0)
+    >>> frame = axis_frame(np.array([3.0, 0.0, 3.0]), axis)
+    >>> segment = Segment(start=np.zeros(3), axis=axis, length=2.0, density=1.0, cone=0.74, t0=0.0, dtda=0.0)
+    >>> quadrature = SegmentQuadrature(front_width=1.0, grade_ratio=0.5, grade_min=0.01, max_relative=10.0,
+    ...     phi_panel=1.0, phi_uniform=16, max_breaks=64, ax=nothing, aw=nothing, gx=nothing, gw=nothing)
+    >>> edges = segment_panel_edges(frame, segment, FrontClock(0.0, 0.0, 0.0), quadrature)
+    >>> float(edges[0]), float(edges[-1])
     (0.0, 2.0)
     """
-    capacity = out.shape[0]
-    root = cone_root(b, z_r, cone_cos, cone_sin)
+    b, z_r, length = frame.across, frame.along, segment.length
+    root = cone_root(b, z_r, segment.cone, cone_sine(segment.cone))
     centre = min(max(root, 0.0), length)
     r_star = math.sqrt(b * b + (z_r - centre) ** 2)
     on_axis = b <= ON_AXIS_M
     delta = length if on_axis else CONE_GRADING_ANGLE * r_star * r_star / b
-    delta_min = delta if on_axis else max(delta * grade_min, ROOT_OUTSIDE_STEP * abs(root - centre))
+    delta_min = delta if on_axis else max(delta * quadrature.grade_min, ROOT_OUTSIDE_STEP * abs(root - centre))
 
-    edges = graded_edges(length, centre, delta, delta_min, grade_ratio, capacity)
-    cut = cut_panels(edges, b, z_r, dtda, inv_v_lo, inv_v_hi, front_width, max_relative, capacity)
-    out[:len(cut)] = cut
-    return len(cut)
+    edges = graded_edges(length=length, centre=centre, delta=delta, delta_min=delta_min,
+                         grade_ratio=quadrature.grade_ratio, capacity=quadrature.max_breaks)
+    return cut_panels(edges, frame, clock, quadrature)
 
 
 @njit(cache=True, nogil=True)
@@ -486,8 +556,8 @@ def graded_edges(length: float, centre: float, delta: float, delta_min: float, g
 
 
 @njit(cache=True, nogil=True)
-def cut_panels(edges: np.ndarray, b: float, z_r: float, dtda: float, inv_v_lo: float, inv_v_hi: float,
-               front_width: float, max_relative: float, capacity: int) -> np.ndarray:
+def cut_panels(edges: np.ndarray, frame: AxisFrame, clock: FrontClock,
+               quadrature: SegmentQuadrature) -> np.ndarray:
     r"""Cut every panel into equal pieces so that the front time and the distance change little.
 
     A panel :math:`[a_i, a_{i+1}]` gets
@@ -499,30 +569,24 @@ def cut_panels(edges: np.ndarray, b: float, z_r: float, dtda: float, inv_v_lo: f
     pieces, with :math:`dt_f/da = dt/da - \cos\gamma/v` for both speeds
     (:math:`\cos\gamma = (z_r - a)/r`) and :math:`r_{min}` the smallest
     distance :math:`r = \sqrt{b^2 + (z_r - a)^2}` at the ends and the middle
-    of the panel. Pieces are dropped once ``capacity - 1`` edges are stored; the
+    of the panel. Pieces are dropped once ``max_breaks - 1`` edges are stored; the
     last edge is always kept.
 
     Parameters
     ----------
     edges : (M,) array
         Increasing edges of the panels, m.
-    b, z_r : float
-        OM centre across and along the axis, m.
-    dtda : float
-        Clock change along the segment, ns/m.
-    inv_v_lo, inv_v_hi : float
-        :math:`1/v` of the slowest and fastest speed, ns/m.
-    front_width : float
-        :math:`w_{front}`, ns.
-    max_relative : float
-        :math:`\epsilon`.
-    capacity : int
-        Storage of the caller, at most this many edges are returned.
+    frame : AxisFrame
+        The OM from the axis: :math:`b` and :math:`z_r` are read.
+    clock : FrontClock
+    quadrature : SegmentQuadrature
+        ``front_width`` (:math:`w_{front}`), ``max_relative``
+        (:math:`\epsilon`) and ``max_breaks``, the capacity.
 
     Returns
     -------
     (N,) array
-        Increasing edges, :math:`N \le` ``capacity``.
+        Increasing edges, :math:`N \le` ``max_breaks``.
 
     Example
     -------
@@ -530,9 +594,13 @@ def cut_panels(edges: np.ndarray, b: float, z_r: float, dtda: float, inv_v_lo: f
     :math:`\sqrt2` to 1, so with :math:`\epsilon = 1` and no clock the
     panel needs :math:`\lceil 2/(1\cdot 1)\rceil = 2` pieces:
 
-    >>> cut_panels(np.array([0.0, 2.0]), 1.0, 1.0, 0.0, 0.0, 0.0, 1.0, 1.0, 16).tolist()
+    >>> frame, nothing = axis_frame(np.array([1.0, 0.0, 1.0]), np.array([0.0, 0.0, 1.0])), np.empty(0)
+    >>> quadrature = SegmentQuadrature(front_width=1.0, grade_ratio=0.5, grade_min=0.01, max_relative=1.0,
+    ...     phi_panel=1.0, phi_uniform=16, max_breaks=16, ax=nothing, aw=nothing, gx=nothing, gw=nothing)
+    >>> cut_panels(np.array([0.0, 2.0]), frame, FrontClock(0.0, 0.0, 0.0), quadrature).tolist()
     [0.0, 1.0, 2.0]
     """
+    b, z_r, capacity = frame.across, frame.along, quadrature.max_breaks
     cut = np.empty(capacity)
     count = 0
     for i in range(len(edges) - 1):
@@ -545,10 +613,11 @@ def cut_panels(edges: np.ndarray, b: float, z_r: float, dtda: float, inv_v_lo: f
             dz = z_r - a
             r = math.sqrt(b * b + dz * dz)
             cos_gamma = dz / r
-            slope = max(slope, abs(dtda - cos_gamma * inv_v_lo), abs(dtda - cos_gamma * inv_v_hi))
+            slope = max(slope, abs(clock.dtda - cos_gamma * clock.inv_v_lo),
+                        abs(clock.dtda - cos_gamma * clock.inv_v_hi))
             r_min = min(r_min, r)
-        pieces = max(1, int(math.ceil((hi - lo) * slope / front_width)),
-                     int(math.ceil((hi - lo) / (max_relative * r_min))))
+        pieces = max(1, int(math.ceil((hi - lo) * slope / quadrature.front_width)),
+                     int(math.ceil((hi - lo) / (quadrature.max_relative * r_min))))
         for k in range(pieces):
             if count >= capacity - 1:
                 break
@@ -1007,45 +1076,22 @@ def emit_point_pencils(store: SegmentPencils, used: int, point: EmissionPoint, a
 # 0.56-0.57 ms for the 2,464 point pencils of a 6 m segment at an OM 3 m from it (one thread,
 # 2026-12-12, loaded machine): NUMBA_NUM_THREADS=1 python scripts/time_order1_kernels.py
 @njit(cache=True, nogil=True)
-def segment_pencils(receiver: np.ndarray, start: np.ndarray, axis: np.ndarray, length: float, density: float,
-                    cone: float, t0: float, dtda: float, origin: float, R: float, speed: float,
-                    front_width: float, grade_ratio: float, grade_min: float, max_relative: float,
-                    phi_panel: float, phi_uniform: int, max_breaks: int, ax: np.ndarray, aw: np.ndarray,
-                    gx: np.ndarray, gw: np.ndarray, compute_bins: bool = True) -> SegmentPencils:
+def segment_pencils(receiver: np.ndarray, origin: float, R: float, speed: float, segment: Segment,
+                    quadrature: SegmentQuadrature, compute_bins: bool = True) -> SegmentPencils:
     r"""Point pencils of one segment for one OM (steps 0-3).
 
     Parameters
     ----------
     receiver : (3,) array
         OM centre, m.
-    start, axis : (3,) arrays
-        Segment start (m) and unit direction.
-    length : float
-        :math:`L`, m.
-    density : float
-        :math:`n_\gamma`, photons per metre in the band.
-    cone : float
-        :math:`\cos\theta_c`; the segment must radiate (:math:`\sin\theta_c > 0`).
-    t0, dtda : float
-        Clock at the start (ns) and its change along the segment (ns/m).
     origin : float
         Clock origin of the OM, ns.
     R : float
         Glass radius, m.
     speed : float
         Group speed of the band, m/ns.
-    front_width, grade_ratio, grade_min, max_relative : float
-        Panel settings (:func:`segment_panel_edges`).
-    phi_panel : float
-        Largest azimuth panel in :math:`v`.
-    phi_uniform : int
-        Nodes of the uniform azimuth rule.
-    max_breaks : int
-        Storage for panel edges.
-    ax, aw : arrays
-        Gauss-Legendre nodes and weights on [-1, 1] along the segment.
-    gx, gw : arrays
-        Gauss-Legendre nodes and weights on [-1, 1] in :math:`v`.
+    segment : Segment
+    quadrature : SegmentQuadrature
     compute_bins : bool
         Without bins the panels are not cut for the front time and the
         clocks are 0.
@@ -1069,61 +1115,60 @@ def segment_pencils(receiver: np.ndarray, start: np.ndarray, axis: np.ndarray, l
 
     >>> ax, aw = np.polynomial.legendre.leggauss(3)
     >>> gx, gw = np.polynomial.legendre.leggauss(4)
-    >>> pencils = segment_pencils(receiver=np.array([3.2, 0.0, 0.0]), start=np.array([0.0, 0.0, -4.0]),
-    ...     axis=np.array([0.0, 0.0, 1.0]), length=1.0, density=1.0, cone=1 / 1.35, t0=0.0, dtda=3.4,
-    ...     origin=0.0, R=0.216, speed=0.22, front_width=2.5, grade_ratio=0.3, grade_min=0.0001,
-    ...     max_relative=0.5, phi_panel=1.0, phi_uniform=16, max_breaks=20000, ax=ax, aw=aw, gx=gx,
-    ...     gw=gw)
+    >>> segment = Segment(start=np.array([0.0, 0.0, -4.0]), axis=np.array([0.0, 0.0, 1.0]), length=1.0,
+    ...     density=1.0, cone=1 / 1.35, t0=0.0, dtda=3.4)
+    >>> quadrature = SegmentQuadrature(front_width=2.5, grade_ratio=0.3, grade_min=0.0001, max_relative=0.5,
+    ...     phi_panel=1.0, phi_uniform=16, max_breaks=20000, ax=ax, aw=aw, gx=gx, gw=gw)
+    >>> pencils = segment_pencils(receiver=np.array([3.2, 0.0, 0.0]), origin=0.0, R=0.216, speed=0.22,
+    ...     segment=segment, quadrature=quadrature)
     >>> float(round(pencils.weights.sum(), 6))
     1.0
     >>> bool(np.allclose(pencils.directions[:, 2], 1 / 1.35, rtol=1e-12))
     True
     """
-    cos_c = cone
-    sin_c = np.sqrt(max(0., 1 - cos_c * cos_c))
+    axis, length = segment.axis, segment.length
+    cos_c = segment.cone
+    sin_c = cone_sine(cos_c)
     if sin_c == 0:
         raise ValueError('segment must be above Cherenkov threshold')
-    a_nodes, a_weights = ax, aw
-    t0_ns, dt_da_ns_per_m, origin_ns = t0, dtda, origin
-    radius_m = R
 
     # 0. frame of the axis
-    displacement = receiver - start
+    displacement = receiver - segment.start
     frame = axis_frame(displacement, axis)
 
     # 1. panels along the segment, and the points where the cone edge meets the glass
-    breaks = np.empty(max_breaks)
-    inverse_speed = 1 / speed if compute_bins else 0.
-    count = segment_panel_edges(b=frame.across, z_r=frame.along, length=length, cone_cos=cos_c, cone_sin=sin_c,
-                                dtda=dt_da_ns_per_m if compute_bins else 0., inv_v_lo=inverse_speed,
-                                inv_v_hi=inverse_speed, front_width=front_width, grade_ratio=grade_ratio,
-                                grade_min=grade_min, max_relative=max_relative, out=breaks)
-    if count >= max_breaks:
+    clock = FrontClock(segment.dtda, 1 / speed, 1 / speed) if compute_bins else FrontClock(0., 0., 0.)
+    edges = segment_panel_edges(frame, segment, clock, quadrature)
+    if len(edges) >= quadrature.max_breaks:
         raise ValueError('increase numerical max_a_breaks')
     root = cone_root(frame.across, frame.along, cos_c, sin_c)
-    cuts = add_glass_edge_cuts(breaks[:count], root, length, radius_m, sin_c)
+    cuts = add_glass_edge_cuts(edges, root, length, R, sin_c)
     r_max = max(np.linalg.norm(displacement), np.linalg.norm(displacement - length * axis))
-    if r_max <= radius_m:
+    if r_max <= R:
         raise ValueError('source lies inside glass')
-    capacity = node_capacity(len(cuts), len(a_nodes), len(gx), r_max, radius_m, phi_panel, phi_uniform)
+    capacity = node_capacity(n_cuts=len(cuts), n_a_nodes=len(quadrature.ax), n_v_nodes=len(quadrature.gx),
+                             r_max_m=r_max, radius_m=R, phi_panel=quadrature.phi_panel,
+                             phi_uniform=quadrature.phi_uniform)
     store = SegmentPencils(np.empty(capacity), np.empty(capacity), np.empty(capacity), np.empty(capacity),
                            np.empty((capacity, 3)), np.empty((capacity, 3)))
     used = 0
     for panel in range(len(cuts) - 1):
         lo, hi = cuts[panel], cuts[panel + 1]
-        for i in range(len(a_nodes)):
-            a = (lo + hi) / 2 + (hi - lo) / 2 * a_nodes[i]
-            clock_ns = t0_ns + a * dt_da_ns_per_m - origin_ns if compute_bins else 0.
-            point = emission_point(a, (hi - lo) / 2 * a_weights[i], displacement, axis, frame.across,
-                                   frame.along, clock_ns, radius_m)
+        for i in range(len(quadrature.ax)):
+            a = (lo + hi) / 2 + (hi - lo) / 2 * quadrature.ax[i]
+            clock_ns = segment.t0 + a * segment.dtda - origin if compute_bins else 0.
+            point = emission_point(a=a, weight=(hi - lo) / 2 * quadrature.aw[i], displacement=displacement, axis=axis,
+                                   across=frame.across, along=frame.along, clock_ns=clock_ns, radius_m=R)
 
             # 2. azimuth rule of the point
-            alpha = math.asin(radius_m / point.radius)
+            alpha = math.asin(R / point.radius)
             rule = azimuth_rule(point.gamma, cos_c, sin_c, alpha, FAR_FROM_CONE)
-            azimuth = azimuth_nodes(rule, gx, gw, phi_panel, phi_uniform)
+            azimuth = azimuth_nodes(rule=rule, v_nodes=quadrature.gx, v_weights=quadrature.gw,
+                                    phi_panel=quadrature.phi_panel, phi_uniform=quadrature.phi_uniform)
 
             # 3. the point pencils of the nodes
-            used = emit_point_pencils(store, used, point, azimuth, cos_c, sin_c, axis, frame.e1, frame.e2,
-                                      density)
+            used = emit_point_pencils(store=store, used=used, point=point, azimuth=azimuth, cos_theta_c=cos_c,
+                                      sin_theta_c=sin_c, axis=axis, e1=frame.e1, e2=frame.e2,
+                                      density=segment.density)
     return SegmentPencils(store.radii[:used], store.angles[:used], store.clocks[:used], store.weights[:used],
                           store.directions[:used], store.basis_x[:used])

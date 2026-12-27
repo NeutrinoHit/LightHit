@@ -159,7 +159,8 @@ from numpy.typing import ArrayLike
 
 from . import _receiver_band_first
 from ._portable import same_values
-from ._receiver_band_first import BandBins, BandCharges, charge_bounds, fold_row, node_paths, sum_band_groups
+from ._receiver_band_first import (BandBins, BandCharges, GroupColumns, GroupReading, band_charge, band_time,
+                                   charge_bounds, fold_row, node_paths, sum_band_groups)
 from ._table_checkpoint import JoinedArrays, radial_blocks, run_blocks, source_fingerprint
 from .phase_functions import HenyeyGreenstein, PhaseFunction, phase_from_options, phase_record
 from .receiver_first_rows import BRANCHES, MOMENTS, optical_tables
@@ -1315,15 +1316,9 @@ class SpectralFirstEntry:
 
     def _charge_and_bounds(self, groups: PencilGroups, optics: BandOptics, rows: dict) -> BandCharges:
         """Step 6: the charge :math:`q` of every group on the full path grid and its coarse bound :math:`\\sum_m |c_m| e_m`.
-
-        The keyword names ``R``, ``mu``, ``mus`` are those of the kernel:
-        :math:`R`, :math:`\\mu_t`, :math:`\\mu_s`.
         """
-        return charge_bounds(radii=groups.radii_m, angles=groups.angles, moments=groups.moments,
-                             R=self.radius_m, g=self.g, log_radii=rows['log_radii'], mu=optics.mu_t_per_m,
-                             mus=optics.mu_s_per_m, speed=optics.speed_m_per_ns, s0=optics.s0, s2=optics.s2,
-                             hit_charge=rows['hit_charge'], miss_charge=rows['miss_charge'],
-                             hit_error=rows['hit_error'], miss_error=rows['miss_error'])
+        return charge_bounds(_group_columns(groups), band_charge(radius_m=self.radius_m, g=self.g, optics=optics,
+                                                                 rows=rows))
 
     def _quadratic_rules(self, geometry: ReceiverGeometry) -> QuadraticRules | None:
         """The quadratic panels of the coarse and of the full grid, or None when the tables have no bounds."""
@@ -1365,17 +1360,13 @@ class SpectralFirstEntry:
                   rules: QuadraticRules | None) -> BandBins:
         """Step 8: the bins of the groups, the coarse ones from the stored fold, the others folded on the full grid."""
         u_max = self.metadata['time_u_max']
-        coarse_weights = primitive_weights(self.config.time_nodes, u_max)
-        fine_weights = primitive_weights(geometry.config.path_grid_nodes, u_max)
-        return sum_band_groups(
-            radii=groups.radii_m, angles=groups.angles, clocks=groups.clocks_ns, spreads=groups.spreads_ns,
-            moments=groups.moments, edges=edges, fine=levels.fine, charges=charges, R=self.radius_m, g=self.g,
-            log_radii=rows['log_radii'], mu=optics.mu_t_per_m, mus=optics.mu_s_per_m,
-            speed=optics.speed_m_per_ns, s0=optics.s0, s2=optics.s2, maximum=u_max, hit_cdf=rows['hit_cdf'],
-            miss_cdf=rows['miss_cdf'], geometry_indices=self.geometry_indices, raw_hit=geometry.hit_cdf,
-            raw_miss=geometry.miss_cdf, raw_radii=geometry.radii_unit, raw_excess=geometry.max_excess_unit,
-            coarse_sinh=coarse_weights.sinh, coarse_linear=coarse_weights.linear, fine_sinh=fine_weights.sinh,
-            fine_linear=fine_weights.linear, quadratic=levels.quadratic, **_panel_arguments(rules))
+        charge = band_charge(radius_m=self.radius_m, g=self.g, optics=optics, rows=rows)
+        time = band_time(maximum=u_max, rows=rows, geometry=geometry, geometry_indices=self.geometry_indices,
+                         coarse=primitive_weights(self.config.time_nodes, u_max),
+                         fine=primitive_weights(geometry.config.path_grid_nodes, u_max),
+                         panels=_panel_arguments(rules))
+        reading = GroupReading(charges=charges, fine=levels.fine, quadratic=levels.quadratic)
+        return sum_band_groups(_group_columns(groups), edges, charge, time, reading)
 
     @classmethod
     def build_parallel(cls, *, geometry_directory: str | Path, radius_m: float, tables: dict, output: str | Path,
@@ -1527,6 +1518,12 @@ def _same_inputs(old: SpectralFirstEntry, *, geometry: ReceiverGeometry, indices
             and np.array_equal(old.geometry_indices, indices)
             and old.radius_m == radius_m and old.config == config
             and same_values(old.tables, tables))
+
+
+def _group_columns(groups: PencilGroups) -> GroupColumns:
+    """The groups as the band kernels read them."""
+    return GroupColumns(radii=groups.radii_m, angles=groups.angles, clocks=groups.clocks_ns,
+                        spreads=groups.spreads_ns, moments=groups.moments)
 
 
 def _panel_arguments(rules: QuadraticRules | None) -> dict:

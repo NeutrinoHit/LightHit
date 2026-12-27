@@ -101,7 +101,7 @@ Measurements of the band tables: ``docs/order1.md``.
 from __future__ import annotations
 
 import math
-from typing import NamedTuple
+from typing import TYPE_CHECKING, NamedTuple
 
 import numpy as np
 from ._jit import njit
@@ -109,6 +109,126 @@ from ._jit import njit
 from ._receiver_first_lookup import (MOMENTS, AtlasCell, add_profile_to_bins, atlas_cell, bilinear,
                                      outside_time_window, path_width, quadratic_bound_holds)
 from .receiver_time import deposit_cdf
+
+if TYPE_CHECKING:
+    from .receiver_first_spectral import BandOptics, PrimitiveWeights
+    from .receiver_geometry import ReceiverGeometry
+
+
+class GroupColumns(NamedTuple):
+    """The groups of one OM as the kernels read them.
+
+    The kernels take any tuple with these fields, such as
+    :class:`lighthit._receiver_first_groups.PencilGroups`.
+
+    Attributes
+    ----------
+    radii, angles : (G,) arrays
+        :math:`r` (m) and :math:`\\theta` (rad).
+    clocks, spreads : (G,) arrays
+        :math:`t_e` and the width :math:`\\Delta t` of the clock window, ns.
+    moments : (G, 2, 10) array
+        :math:`M_{0m}` and :math:`M_{2m}`.
+    """
+    radii: np.ndarray
+    angles: np.ndarray
+    clocks: np.ndarray
+    spreads: np.ndarray
+    moments: np.ndarray
+
+
+class BandCharge(NamedTuple):
+    r"""Water, field weights and charge tables of one band (:func:`band_charge`).
+
+    Attributes
+    ----------
+    R, g : float
+        Glass radius (m) and HG asymmetry.
+    log_radii : (I,) array
+        :math:`\ln r` of the radial rows, r in m.
+    mu, mus, speed : float
+        :math:`\mu_t`, :math:`\mu_s` (1/m) and :math:`v` (m/ns).
+    s0, s2 : float
+        Weights of the two fields.
+    hit_charge, miss_charge : (I, J, 10) arrays
+        :math:`q_m` for pencils that enter the glass and that pass beside it.
+    hit_error, miss_error : (I, J, 10) arrays
+        :math:`e_m`, total variation of the coarse profiles against the full path grid.
+    """
+    R: float
+    g: float
+    log_radii: np.ndarray
+    mu: float
+    mus: float
+    speed: float
+    s0: float
+    s2: float
+    hit_charge: np.ndarray
+    miss_charge: np.ndarray
+    hit_error: np.ndarray
+    miss_error: np.ndarray
+
+
+class BandTime(NamedTuple):
+    r"""Time tables of one band: the coarse folds and, for the full grid, the geometry of the glass (:func:`band_time`).
+
+    Attributes
+    ----------
+    maximum : float
+        :math:`u_{max}`.
+    hit_cdf, miss_cdf : (I, J, K, 10) arrays
+        Coarse folds :math:`F_{m,k}` of the band.
+    geometry_indices : (I,) int64 array
+        Row of the geometry for every radial row.
+    raw_hit, raw_miss : (Ig, J, K_full, 10) arrays
+        :math:`D_m` of the geometry on the full path grid, folded with the
+        water of the band when a group needs that grid.
+    raw_radii : (Ig,) array
+        Radii of the geometry rows, in glass radii.
+    raw_excess : float
+        :math:`\epsilon_{max}` of the geometry.
+    coarse_sinh, coarse_linear, fine_sinh, fine_linear : (K - 1,) arrays
+        ``sinh_step`` and ``linear_step`` of :class:`TimePanels` for the two grids.
+    coarse_u, coarse_a, coarse_b, coarse_tv, fine_u, fine_a, fine_b, fine_tv : arrays
+        Their quadratic panels; empty when no group uses them.
+    """
+    maximum: float
+    hit_cdf: np.ndarray
+    miss_cdf: np.ndarray
+    geometry_indices: np.ndarray
+    raw_hit: np.ndarray
+    raw_miss: np.ndarray
+    raw_radii: np.ndarray
+    raw_excess: float
+    coarse_sinh: np.ndarray
+    coarse_linear: np.ndarray
+    fine_sinh: np.ndarray
+    fine_linear: np.ndarray
+    coarse_u: np.ndarray
+    coarse_a: np.ndarray
+    coarse_b: np.ndarray
+    fine_u: np.ndarray
+    fine_a: np.ndarray
+    fine_b: np.ndarray
+    coarse_tv: np.ndarray
+    fine_tv: np.ndarray
+
+
+class GroupReading(NamedTuple):
+    """How the bins of every group are read (step 4).
+
+    Attributes
+    ----------
+    charges : (G,) array
+        Charges from :func:`charge_bounds`, the last value of the profiles.
+    fine : (G,) bool array
+        Groups folded on the full path grid.
+    quadratic : (G,) bool array
+        Groups that may use the quadratic panels.
+    """
+    charges: np.ndarray
+    fine: np.ndarray
+    quadratic: np.ndarray
 
 
 class BandCharges(NamedTuple):
@@ -158,6 +278,79 @@ class TimePanels(NamedTuple):
     A: np.ndarray
     B: np.ndarray
     total_variation: np.ndarray
+
+
+def band_charge(*, radius_m: float, g: float, optics: BandOptics, rows: dict) -> BandCharge:
+    """The charge tables of one band of :class:`lighthit.receiver_first_spectral.SpectralFirstEntry`.
+
+    Parameters
+    ----------
+    radius_m, g : float
+        Glass radius (m) and HG asymmetry of the tables.
+    optics : lighthit.receiver_first_spectral.BandOptics
+        Water and field weights of the band.
+    rows : dict
+        ``log_radii``, ``hit_charge``, ``miss_charge``, ``hit_error`` and
+        ``miss_error`` of the band.
+
+    Returns
+    -------
+    BandCharge
+
+    Example
+    -------
+    >>> from types import SimpleNamespace
+    >>> optics = SimpleNamespace(mu_t_per_m=0.1, mu_s_per_m=0.02, speed_m_per_ns=0.22, s0=1.0, s2=0.0)
+    >>> names = ("log_radii", "hit_charge", "miss_charge", "hit_error", "miss_error")
+    >>> charge = band_charge(radius_m=0.216, g=0.9, optics=optics, rows={name: np.ones(1) for name in names})
+    >>> charge.R, charge.mu, charge.mus
+    (0.216, 0.1, 0.02)
+    """
+    return BandCharge(R=radius_m, g=g, log_radii=rows['log_radii'], mu=optics.mu_t_per_m, mus=optics.mu_s_per_m,
+                      speed=optics.speed_m_per_ns, s0=optics.s0, s2=optics.s2, hit_charge=rows['hit_charge'],
+                      miss_charge=rows['miss_charge'], hit_error=rows['hit_error'], miss_error=rows['miss_error'])
+
+
+def band_time(*, maximum: float, rows: dict, geometry: ReceiverGeometry, geometry_indices: np.ndarray,
+              coarse: PrimitiveWeights, fine: PrimitiveWeights, panels: dict) -> BandTime:
+    r"""The time tables of one band of :class:`lighthit.receiver_first_spectral.SpectralFirstEntry`.
+
+    Parameters
+    ----------
+    maximum : float
+        :math:`u_{max}`.
+    rows : dict
+        ``hit_cdf`` and ``miss_cdf`` of the band.
+    geometry : lighthit.receiver_geometry.ReceiverGeometry
+        The geometry the band was folded from.
+    geometry_indices : (I,) int64 array
+        Row of the geometry for every radial row.
+    coarse, fine : lighthit.receiver_first_spectral.PrimitiveWeights
+        Weights of the primitive on the two path grids.
+    panels : dict
+        The quadratic panels, ``coarse_u`` to ``fine_tv`` of :class:`BandTime`.
+
+    Returns
+    -------
+    BandTime
+
+    Example
+    -------
+    >>> from types import SimpleNamespace
+    >>> one = np.ones(1)
+    >>> weights = SimpleNamespace(sinh=one, linear=one)
+    >>> geometry = SimpleNamespace(hit_cdf=one, miss_cdf=one, radii_unit=one, max_excess_unit=10.0)
+    >>> names = ("coarse_u", "coarse_a", "coarse_b", "fine_u", "fine_a", "fine_b", "coarse_tv", "fine_tv")
+    >>> time = band_time(maximum=6.0, rows=dict(hit_cdf=one, miss_cdf=one), geometry=geometry,
+    ...     geometry_indices=np.zeros(1, np.int64), coarse=weights, fine=weights,
+    ...     panels={name: np.empty(0) for name in names})
+    >>> time.maximum, time.raw_excess
+    (6.0, 10.0)
+    """
+    return BandTime(maximum=maximum, hit_cdf=rows['hit_cdf'], miss_cdf=rows['miss_cdf'],
+                    geometry_indices=geometry_indices, raw_hit=geometry.hit_cdf, raw_miss=geometry.miss_cdf,
+                    raw_radii=geometry.radii_unit, raw_excess=geometry.max_excess_unit, coarse_sinh=coarse.sinh,
+                    coarse_linear=coarse.linear, fine_sinh=fine.sinh, fine_linear=fine.linear, **panels)
 
 
 @njit(cache=True)
@@ -323,9 +516,7 @@ def _contract_moments(table, cell, moments_group, s0, s2, scale, absolute):
 
 
 @njit(cache=True, nogil=True)
-def charge_only(radii: np.ndarray, angles: np.ndarray, moments: np.ndarray, R: float, g: float,
-                log_radii: np.ndarray, mu: float, mus: float, speed: float, s0: float, s2: float,
-                hit_charge: np.ndarray, miss_charge: np.ndarray) -> np.ndarray:
+def charge_only(groups: GroupColumns, charge: BandCharge) -> np.ndarray:
     r"""Charge of every group in one band (step 3; for screening).
 
     .. math::
@@ -337,20 +528,10 @@ def charge_only(radii: np.ndarray, angles: np.ndarray, moments: np.ndarray, R: f
 
     Parameters
     ----------
-    radii, angles : (G,) arrays
-        :math:`r` (m) and :math:`\theta` (rad) of the groups.
-    moments : (G, 2, 10) array
-        Arrival moments of the groups with the OM acceptance.
-    R, g : float
-        Glass radius (m) and HG asymmetry.
-    log_radii : (I,) array
-        :math:`\ln r` of the radial rows.
-    mu, mus, speed : float
-        :math:`\mu_t`, :math:`\mu_s` (1/m) and :math:`v` (m/ns) of the band.
-    s0, s2 : float
-        Weights of the two fields.
-    hit_charge, miss_charge : (I, J, 10) arrays
-        Charges of the band.
+    groups : GroupColumns
+        Radii, angles and moments are read.
+    charge : BandCharge
+        The errors are not read.
 
     Returns
     -------
@@ -362,31 +543,31 @@ def charge_only(radii: np.ndarray, angles: np.ndarray, moments: np.ndarray, R: f
     Tables of ones give the scale :math:`\mu_s e^{-\mu_t(r - R)}/r`
     :math:`= 0.02\,e^{-0.1(3 - 0.216)}/3 = 0.0050466`:
 
-    >>> log_radii = np.log(np.array([2.0, 4.0]))
     >>> moments = np.zeros((1, 2, 10))
     >>> moments[0, 0, 0] = 1.0
-    >>> charge_only(radii=np.array([3.0]), angles=np.array([0.5]), moments=moments, R=0.216, g=0.9,
-    ...     log_radii=log_radii, mu=0.1, mus=0.02, speed=0.22, s0=1.0, s2=0.0,
-    ...     hit_charge=np.ones((2, 9, 10)), miss_charge=np.ones((2, 33, 10))).round(9).tolist()
+    >>> groups = GroupColumns(radii=np.array([3.0]), angles=np.array([0.5]), clocks=np.zeros(1),
+    ...     spreads=np.zeros(1), moments=moments)
+    >>> hit, miss = np.ones((2, 9, 10)), np.ones((2, 33, 10))
+    >>> charge = BandCharge(R=0.216, g=0.9, log_radii=np.log(np.array([2.0, 4.0])), mu=0.1, mus=0.02,
+    ...     speed=0.22, s0=1.0, s2=0.0, hit_charge=hit, miss_charge=miss, hit_error=hit, miss_error=miss)
+    >>> charge_only(groups, charge).round(9).tolist()
     [0.005046626]
     """
-    charges = np.zeros(len(radii))
-    for group in range(len(radii)):
-        r = radii[group]
-        _check_inside_table(r, R, log_radii)
-        cell = atlas_cell(r=r, theta=angles[group], R=R, log_radii=log_radii, hit_nodes=hit_charge.shape[1],
-                          miss_nodes=miss_charge.shape[1], g=g, speed_max=speed)
-        charges[group] = _contract_moments(table=hit_charge if cell.hit else miss_charge, cell=cell,
-                                           moments_group=moments[group], s0=s0, s2=s2,
-                                           scale=_charge_scale(r, R, mu, mus), absolute=False)
+    charges = np.zeros(len(groups.radii))
+    for group in range(len(charges)):
+        r = groups.radii[group]
+        _check_inside_table(r, charge.R, charge.log_radii)
+        cell = atlas_cell(r=r, theta=groups.angles[group], R=charge.R, log_radii=charge.log_radii,
+                          hit_nodes=charge.hit_charge.shape[1], miss_nodes=charge.miss_charge.shape[1], g=charge.g,
+                          speed_max=charge.speed)
+        charges[group] = _contract_moments(table=charge.hit_charge if cell.hit else charge.miss_charge, cell=cell,
+                                           moments_group=groups.moments[group], s0=charge.s0, s2=charge.s2,
+                                           scale=_charge_scale(r, charge.R, charge.mu, charge.mus), absolute=False)
     return charges
 
 
 @njit(cache=True, nogil=True)
-def charge_bounds(radii: np.ndarray, angles: np.ndarray, moments: np.ndarray, R: float, g: float,
-                  log_radii: np.ndarray, mu: float, mus: float, speed: float, s0: float, s2: float,
-                  hit_charge: np.ndarray, miss_charge: np.ndarray, hit_error: np.ndarray,
-                  miss_error: np.ndarray) -> BandCharges:
+def charge_bounds(groups: GroupColumns, charge: BandCharge) -> BandCharges:
     r"""Charge and coarse time-grid bound of every group in one band (step 3).
 
     The charge is that of :func:`charge_only`; the bound is
@@ -395,10 +576,9 @@ def charge_bounds(radii: np.ndarray, angles: np.ndarray, moments: np.ndarray, R:
 
     Parameters
     ----------
-    radii, angles, moments, R, g, log_radii, mu, mus, speed, s0, s2, hit_charge, miss_charge
-        As in :func:`charge_only`.
-    hit_error, miss_error : (I, J, 10) arrays
-        Total variation of the coarse profiles against the full path grid.
+    groups : GroupColumns
+        Radii, angles and moments are read.
+    charge : BandCharge
 
     Returns
     -------
@@ -409,37 +589,39 @@ def charge_bounds(radii: np.ndarray, angles: np.ndarray, moments: np.ndarray, R:
     -------
     A negative moment gives a negative charge and a positive bound:
 
-    >>> log_radii = np.log(np.array([2.0, 4.0]))
     >>> moments = np.zeros((1, 2, 10))
     >>> moments[0, 0, 0] = 1.0
-    >>> result = charge_bounds(radii=np.array([3.0]), angles=np.array([0.5]), moments=-moments, R=0.216,
-    ...     g=0.9, log_radii=log_radii, mu=0.1, mus=0.02, speed=0.22, s0=1.0, s2=0.0,
-    ...     hit_charge=np.ones((2, 9, 10)), miss_charge=np.ones((2, 33, 10)), hit_error=np.ones((2, 9, 10)),
-    ...     miss_error=np.ones((2, 33, 10)))
+    >>> groups = GroupColumns(radii=np.array([3.0]), angles=np.array([0.5]), clocks=np.zeros(1),
+    ...     spreads=np.zeros(1), moments=-moments)
+    >>> hit, miss = np.ones((2, 9, 10)), np.ones((2, 33, 10))
+    >>> charge = BandCharge(R=0.216, g=0.9, log_radii=np.log(np.array([2.0, 4.0])), mu=0.1, mus=0.02,
+    ...     speed=0.22, s0=1.0, s2=0.0, hit_charge=hit, miss_charge=miss, hit_error=hit, miss_error=miss)
+    >>> result = charge_bounds(groups, charge)
     >>> result.charges.round(9).tolist(), result.bounds.round(9).tolist()
     ([-0.005046626], [0.005046626])
     """
-    charges = np.zeros(len(radii))
-    bounds = np.zeros(len(radii))
-    for group in range(len(radii)):
-        r = radii[group]
-        _check_inside_table(r, R, log_radii)
-        cell = atlas_cell(r=r, theta=angles[group], R=R, log_radii=log_radii, hit_nodes=hit_charge.shape[1],
-                          miss_nodes=miss_charge.shape[1], g=g, speed_max=speed)
-        scale = _charge_scale(r, R, mu, mus)
-        charges[group] = _contract_moments(table=hit_charge if cell.hit else miss_charge, cell=cell,
-                                           moments_group=moments[group], s0=s0, s2=s2, scale=scale,
-                                           absolute=False)
-        bounds[group] = _contract_moments(table=hit_error if cell.hit else miss_error, cell=cell,
-                                          moments_group=moments[group], s0=s0, s2=s2, scale=scale,
-                                          absolute=True)
+    count = len(groups.radii)
+    charges = np.zeros(count)
+    bounds = np.zeros(count)
+    for group in range(count):
+        r = groups.radii[group]
+        _check_inside_table(r, charge.R, charge.log_radii)
+        cell = atlas_cell(r=r, theta=groups.angles[group], R=charge.R, log_radii=charge.log_radii,
+                          hit_nodes=charge.hit_charge.shape[1], miss_nodes=charge.miss_charge.shape[1], g=charge.g,
+                          speed_max=charge.speed)
+        scale = _charge_scale(r, charge.R, charge.mu, charge.mus)
+        charges[group] = _contract_moments(table=charge.hit_charge if cell.hit else charge.miss_charge, cell=cell,
+                                           moments_group=groups.moments[group], s0=charge.s0, s2=charge.s2,
+                                           scale=scale, absolute=False)
+        bounds[group] = _contract_moments(table=charge.hit_error if cell.hit else charge.miss_error, cell=cell,
+                                          moments_group=groups.moments[group], s0=charge.s0, s2=charge.s2,
+                                          scale=scale, absolute=True)
     return BandCharges(charges, bounds)
 
 
 @njit(cache=True, inline='always')
 def _band_profile(profile: np.ndarray, nodes: int, weights: np.ndarray, cell: AtlasCell, fine_grid: bool,
-                  coarse: np.ndarray, raw: np.ndarray, geometry_indices: np.ndarray, raw_radii: np.ndarray,
-                  raw_excess: float, R: float, g: float, mu: float, maximum: float) -> None:
+                  charge: BandCharge, time: BandTime) -> None:
     r"""Step 4: the profile :math:`F_k = \sum_m w_m F_{m,k}` of a group from the four corners of its cell.
 
     .. math::
@@ -462,21 +644,14 @@ def _band_profile(profile: np.ndarray, nodes: int, weights: np.ndarray, cell: At
     cell : AtlasCell
         Cell of the group.
     fine_grid : bool
-        Fold on the full path grid instead of reading ``coarse``.
-    coarse : (I, J, K, 10) array
-        Coarse folds of the branch of the group.
-    raw : (Ig, J, K_full, 10) array
-        :math:`D_m` of the geometry on the full path grid, same branch.
-    geometry_indices : (I,) int64 array
-        Row of the geometry for every radial row.
-    raw_radii : array
-        Radii of the geometry rows, in glass radii.
-    raw_excess : float
-        :math:`\epsilon_{max}` of the geometry.
-    R, g, mu, maximum : float
-        Glass radius (m), HG asymmetry, :math:`\mu_t` (1/m) of the band and
-        :math:`u_{max}`.
+        Fold on the full path grid instead of reading the coarse folds.
+    charge : BandCharge
+        The glass and the water of the band.
+    time : BandTime
+        Its folds and the geometry.
     """
+    coarse = time.hit_cdf if cell.hit else time.miss_cdf
+    raw = time.raw_hit if cell.hit else time.raw_miss
     profile[:nodes] = 0.
     for radial_row, radial_weight in ((cell.i, 1 - cell.radial_fraction), (cell.i + 1, cell.radial_fraction)):
         for angular_row, angular_weight in ((cell.j, 1 - cell.angular_fraction),
@@ -484,12 +659,12 @@ def _band_profile(profile: np.ndarray, nodes: int, weights: np.ndarray, cell: At
             if radial_weight * angular_weight == 0:
                 continue
             if fine_grid:
-                geometry_row = geometry_indices[radial_row]
-                r_m = raw_radii[geometry_row] * R
-                paths = node_paths(r=r_m, R=R, hit=cell.hit, j=angular_row, count=coarse.shape[1], g=g,
-                                   maximum=maximum, nodes=nodes, excess=raw_excess)
-                folded = fold_row(raw=raw[geometry_row, angular_row], paths=paths, mu=np.array([mu]),
-                                  front=r_m - R)[0]
+                geometry_row = time.geometry_indices[radial_row]
+                r_m = time.raw_radii[geometry_row] * charge.R
+                paths = node_paths(r=r_m, R=charge.R, hit=cell.hit, j=angular_row, count=coarse.shape[1], g=charge.g,
+                                   maximum=time.maximum, nodes=nodes, excess=time.raw_excess)
+                folded = fold_row(raw=raw[geometry_row, angular_row], paths=paths, mu=np.array([charge.mu]),
+                                  front=r_m - charge.R)[0]
             else:
                 folded = coarse[radial_row, angular_row]
             for k in range(nodes):
@@ -544,60 +719,27 @@ def profile_primitive(primitive: np.ndarray, profile: np.ndarray, nodes: int, si
 # group) takes 24-28 ms for the 2,178 groups and 79 bins of notebooks/order1.ipynb (one thread,
 # 2026-12-12, loaded machine): NUMBA_NUM_THREADS=1 python scripts/time_order1.py
 @njit(cache=True, nogil=True)
-def sum_band_groups(radii: np.ndarray, angles: np.ndarray, clocks: np.ndarray, spreads: np.ndarray,
-                    moments: np.ndarray, edges: np.ndarray, fine: np.ndarray, charges: np.ndarray, R: float,
-                    g: float, log_radii: np.ndarray, mu: float, mus: float, speed: float, s0: float, s2: float,
-                    maximum: float, hit_cdf: np.ndarray, miss_cdf: np.ndarray, geometry_indices: np.ndarray,
-                    raw_hit: np.ndarray, raw_miss: np.ndarray, raw_radii: np.ndarray, raw_excess: float,
-                    coarse_sinh: np.ndarray, coarse_linear: np.ndarray, fine_sinh: np.ndarray,
-                    fine_linear: np.ndarray, quadratic: np.ndarray, coarse_u: np.ndarray, coarse_a: np.ndarray,
-                    coarse_b: np.ndarray, fine_u: np.ndarray, fine_a: np.ndarray, fine_b: np.ndarray,
-                    coarse_tv: np.ndarray, fine_tv: np.ndarray) -> BandBins:
+def sum_band_groups(groups: GroupColumns, edges: np.ndarray, charge: BandCharge, time: BandTime,
+                    reading: GroupReading) -> BandBins:
     r"""Time bins of the groups of one OM in one band (step 4).
 
     For every group: the cell and the window test, the weights
     :math:`w_m = (s_0 M_{0m} + s_2 M_{2m})\,\mu_s e^{-\mu_t(r - R)}/r`, the
     profile :math:`F_k` (:func:`_band_profile`) with :math:`F_0 = 0` and
     :math:`F_{K-1}` = the charge of step 3, then the bins by the quadratic
-    panels (when ``quadratic`` and their bound holds) or by the exact
+    panels (when ``reading.quadratic`` and their bound holds) or by the exact
     profile at every edge (:func:`profile_primitive`,
     :func:`lighthit._receiver_first_lookup.add_profile_to_bins`).
 
     Parameters
     ----------
-    radii, angles, clocks, spreads : (G,) arrays
-        :math:`r` (m), :math:`\theta` (rad), :math:`t_e` and :math:`\Delta t` (ns) of the groups,
-        as in :func:`lighthit._receiver_first_lookup.sum_groups`.
-    moments : (G, 2, 10) array
-        Arrival moments of the groups with the OM acceptance.
+    groups : GroupColumns
     edges : (E,) array
         Bin edges, ns.
-    fine : (G,) bool array
-        Groups folded on the full path grid.
-    charges : (G,) array
-        Their charges from :func:`charge_bounds`, the last profile value.
-    R, g, log_radii, mu, mus, speed, s0, s2
-        As in :func:`charge_only`.
-    maximum : float
-        :math:`u_{max}`.
-    hit_cdf, miss_cdf : (I, J, K, 10) arrays
-        Coarse folds of the band.
-    geometry_indices : (I,) int64 array
-        Row of the geometry for every radial row.
-    raw_hit, raw_miss : arrays
-        :math:`D_m` of the geometry on the full path grid.
-    raw_radii : array
-        Radii of the geometry rows in glass radii.
-    raw_excess : float
-        :math:`\epsilon_{max}` of the geometry.
-    coarse_sinh, coarse_linear, fine_sinh, fine_linear : arrays
-        Panel weights of the primitive: :math:`\sinh u_{k+1} - \sinh u_k` and
-        :math:`(\Delta u\sinh u_{k+1} - \cosh u_{k+1} + \cosh u_k)/\Delta u`.
-    quadratic : (G,) bool array
-        Groups that may use the quadratic panels.
-    coarse_u, coarse_a, coarse_b, fine_u, fine_a, fine_b, coarse_tv, fine_tv : arrays
-        Quadratic panels of the two grids
-        (:func:`lighthit.receiver_time.quadratic_rule`).
+    charge : BandCharge
+        The glass and the water of the band.
+    time : BandTime
+    reading : GroupReading
 
     Returns
     -------
@@ -605,67 +747,71 @@ def sum_band_groups(radii: np.ndarray, angles: np.ndarray, clocks: np.ndarray, s
 
     Example
     -------
-    Without groups the bins stay empty:
+    One group at 3 m, 0.5 rad from the OM direction, with a charge of 2; the
+    bins cover all arrival times:
 
-    >>> empty = np.empty(0)
-    >>> no_groups = np.empty((0, 2, 10))
-    >>> rows = np.zeros((2, 3, 5, 10))
-    >>> panels = np.zeros(4)
-    >>> result = sum_band_groups(radii=empty, angles=empty, clocks=empty, spreads=empty, moments=no_groups,
-    ...     edges=np.array([0.0, 10.0, 20.0]), fine=np.zeros(0, np.bool_), charges=empty, R=0.216, g=0.9,
-    ...     log_radii=np.log(np.array([2.0, 4.0])), mu=0.1, mus=0.02, speed=0.22, s0=1.0, s2=0.0,
-    ...     maximum=4.0, hit_cdf=rows, miss_cdf=rows, geometry_indices=np.zeros(2, np.int64),
-    ...     raw_hit=np.zeros((1, 3, 8, 10)), raw_miss=np.zeros((1, 3, 8, 10)), raw_radii=np.array([10.0]),
-    ...     raw_excess=10.0, coarse_sinh=panels, coarse_linear=panels, fine_sinh=panels,
-    ...     fine_linear=panels, quadratic=np.zeros(0, np.bool_), coarse_u=np.zeros(5), coarse_a=panels,
-    ...     coarse_b=panels, fine_u=np.zeros(5), fine_a=panels, fine_b=panels, coarse_tv=panels,
-    ...     fine_tv=panels)
-    >>> result.bins.tolist(), result.guards
-    ([0.0, 0.0], 0)
+    >>> u = np.linspace(0.0, 4.0, 5)
+    >>> sinh, linear = np.diff(np.sinh(u)), np.diff(u) * np.sinh(u[1:]) - np.diff(np.cosh(u))
+    >>> ones, nothing = np.ones((2, 9, 10)), np.empty(0)
+    >>> charge = BandCharge(R=0.216, g=0.9, log_radii=np.log(np.array([2.0, 4.0])), mu=0.1, mus=0.02,
+    ...     speed=0.22, s0=1.0, s2=0.0, hit_charge=ones, miss_charge=ones, hit_error=ones, miss_error=ones)
+    >>> cdf, raw = np.ones((2, 9, 5, 10)), np.zeros((1, 9, 8, 10))
+    >>> time = BandTime(maximum=4.0, hit_cdf=cdf, miss_cdf=cdf, geometry_indices=np.zeros(2, np.int64),
+    ...     raw_hit=raw, raw_miss=raw, raw_radii=np.array([10.0]), raw_excess=10.0, coarse_sinh=sinh,
+    ...     coarse_linear=linear, fine_sinh=nothing, fine_linear=nothing, coarse_u=nothing, coarse_a=nothing,
+    ...     coarse_b=nothing, fine_u=nothing, fine_a=nothing, fine_b=nothing, coarse_tv=nothing,
+    ...     fine_tv=nothing)
+    >>> groups = GroupColumns(radii=np.array([3.0]), angles=np.array([0.5]), clocks=np.zeros(1),
+    ...     spreads=np.zeros(1), moments=np.ones((1, 2, 10)))
+    >>> reading = GroupReading(charges=np.array([2.0]), fine=np.zeros(1, np.bool_),
+    ...     quadratic=np.zeros(1, np.bool_))
+    >>> result = sum_band_groups(groups, np.array([0.0, 20.0, 5000.0]), charge, time, reading)
+    >>> round(float(result.bins.sum()), 12), result.guards
+    (2.0, 0)
     """
-    coarse_panels = TimePanels(sinh_step=coarse_sinh, linear_step=coarse_linear, sinh_u=coarse_u, A=coarse_a,
-                               B=coarse_b, total_variation=coarse_tv)
-    fine_panels = TimePanels(sinh_step=fine_sinh, linear_step=fine_linear, sinh_u=fine_u, A=fine_a, B=fine_b,
-                             total_variation=fine_tv)
+    coarse_panels = TimePanels(sinh_step=time.coarse_sinh, linear_step=time.coarse_linear, sinh_u=time.coarse_u,
+                               A=time.coarse_a, B=time.coarse_b, total_variation=time.coarse_tv)
+    fine_panels = TimePanels(sinh_step=time.fine_sinh, linear_step=time.fine_linear, sinh_u=time.fine_u,
+                             A=time.fine_a, B=time.fine_b, total_variation=time.fine_tv)
+    maximum = time.maximum
     bins = np.zeros(max(0, len(edges) - 1))
-    coarse_nodes = hit_cdf.shape[2]
-    raw_nodes = raw_hit.shape[2]
+    coarse_nodes = time.hit_cdf.shape[2]
+    raw_nodes = time.raw_hit.shape[2]
     guards = 0
     profile = np.empty(raw_nodes)
     primitive = np.empty(raw_nodes)
     weights = np.empty(MOMENTS)
-    for group in range(len(radii)):
-        r = radii[group]
+    for group in range(len(groups.radii)):
+        r = groups.radii[group]
         # 1. cell and time window
-        cell = atlas_cell(r=r, theta=angles[group], R=R, log_radii=log_radii, hit_nodes=hit_cdf.shape[1],
-                          miss_nodes=miss_cdf.shape[1], g=g, speed_max=speed)
-        clock = clocks[group]
-        spread = spreads[group]
+        cell = atlas_cell(r=r, theta=groups.angles[group], R=charge.R, log_radii=charge.log_radii,
+                          hit_nodes=time.hit_cdf.shape[1], miss_nodes=time.miss_cdf.shape[1], g=charge.g,
+                          speed_max=charge.speed)
+        clock = groups.clocks[group]
+        spread = groups.spreads[group]
         if outside_time_window(clock=clock, spread=spread, front=cell.front, width=cell.width, maximum=maximum,
                                edges=edges):
             continue
 
         # 3. the weights w_m of the moments
-        scale = _charge_scale(r, R, mu, mus)
+        scale = _charge_scale(r, charge.R, charge.mu, charge.mus)
         for m in range(MOMENTS):
-            weights[m] = _moment_weight(moments[group], s0, s2, scale, m)
+            weights[m] = _moment_weight(groups.moments[group], charge.s0, charge.s2, scale, m)
 
         # 4. the profile from the four corners, coarse or folded on the full grid;
         # it starts at 0 at the front and ends at the charge of step 3 (computed on the full grid)
-        fine_grid = fine[group]
+        fine_grid = reading.fine[group]
         panels = fine_panels if fine_grid else coarse_panels
         nodes = raw_nodes if fine_grid else coarse_nodes
         _band_profile(profile=profile, nodes=nodes, weights=weights, cell=cell, fine_grid=fine_grid,
-                      coarse=hit_cdf if cell.hit else miss_cdf, raw=raw_hit if cell.hit else raw_miss,
-                      geometry_indices=geometry_indices, raw_radii=raw_radii, raw_excess=raw_excess, R=R, g=g,
-                      mu=mu, maximum=maximum)
+                      charge=charge, time=time)
         profile[0] = 0.
-        profile[nodes - 1] = charges[group]
+        profile[nodes - 1] = reading.charges[group]
 
         # quadratic panels when their bound allows
-        if quadratic[group]:
+        if reading.quadratic[group]:
             if quadratic_bound_holds(cdf=profile[:nodes], total_variation=panels.total_variation,
-                                     charge=charges[group]):
+                                     charge=reading.charges[group]):
                 deposit_cdf(cdf=profile[:nodes], clock=clock, spread=spread, front=cell.front, width=cell.width,
                             edges=edges, sinh_u=panels.sinh_u, A=panels.A, B=panels.B, bins=bins)
                 continue

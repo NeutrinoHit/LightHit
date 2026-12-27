@@ -16,8 +16,8 @@ Notation
 ========================================================  ==============================================  ================
 symbol                                                    name in the code                                unit
 ========================================================  ==============================================  ================
-:math:`\mathbf o`                                         ``receiver``, OM centre                         m
-:math:`\hat\ell`                                          ``look``, OM axis (unit)                        1
+:math:`\mathbf o`                                         ``OMPose.centre``                               m
+:math:`\hat\ell`                                          ``OMPose.look``, OM axis (unit)                 1
 :math:`R`                                                 ``R``, glass radius                             m
 :math:`\mathbf d`                                         :math:`\mathbf o - \mathbf p`,                  m
                                                           pencil to OM
@@ -53,7 +53,7 @@ Method
    Pencils inside the glass (:math:`r \le R`) or outside the radial range of
    the tables are counted and skipped. Pencils of one emission point and
    clock (:mod:`lighthit._receiver_emission_geometry`) compute it once and
-   keep it in a store (:func:`_find_geometry`).
+   keep it in a store (:func:`_shared_geometry`).
 2. **Parent pixels** (:func:`parent_stands`): a coarse pencil far from the
    cone of the glass stands for the finer pencils of its pixel,
    which are then skipped. Its children must agree in time, unless all of
@@ -69,7 +69,7 @@ Method
 5. **Cell** (:func:`angle_cell`): (radial cell, clock cell,
    :math:`\theta \le \alpha`, angle cell, wide). The angle cell is
    logarithmic (:mod:`lighthit._receiver_angle_cells`): 0 below
-   ``theta_min``, then cells of relative width ``theta_ratio``.
+   ``theta_min``, then cells of relative width ``merge_theta_ratio``.
 6. **Sums** of a cell (:func:`_add_pencil`): for a narrow pencil the ten
    :math:`w\,v_m` of both Cherenkov fields; for a wide one the monomials
    :math:`l_x^i l_y^j l_z^k`, :math:`i + j + k \le 3`, of the OM axis, which
@@ -77,16 +77,17 @@ Method
    :math:`r`, of the coordinate (:math:`r\sin\theta/R` inside the cone of the
    glass, :math:`\theta` outside), of :math:`t_e`, of :math:`C`, and the mean
    and variance of :math:`\tau` (:func:`_add_geometry`).
-7. **Width** (:func:`_emit_nodes`): a narrow group is one node; the mean
+7. **Width** (:func:`_emit_group`): a narrow group is one node; the mean
    direction of a wide group (:func:`_emit_cubature`) is tilted by the
    nodes :math:`L\xi` of a Gauss-Hermite rule of :math:`C` (:math:`L` its
    Cholesky factor), each node turned into its own frame
    with its own :math:`\theta` (:func:`tilted_frame`). The screening pass
    uses two angles instead (:func:`_emit_two_angles`,
    :func:`lighthit._receiver_screening.radial_rule`).
-8. **Regroup** (:func:`_regroup`): the nodes go back onto the cells of
-   step 5, so the width raises the accuracy of the angular integral without
-   raising the number of table reads.
+8. **Regroup** (:func:`_regroup`): the nodes of one group after another go
+   back onto the cells of step 5 (:func:`_add_nodes`), so the width raises
+   the accuracy of the angular integral without raising the number of table
+   reads; then the means of every cell (:func:`_cell_means`).
 
 A group carries the mean :math:`r`, the angle from the mean coordinate, the
 mean :math:`t_e` as its clock and :math:`\sqrt{12\,\mathrm{var}\,\tau}` as the
@@ -150,10 +151,17 @@ from . import _receiver_screening as screening
 from ._receiver_acceptance_moments import add_look_monomials, add_narrow_moments, rotate_weights_into
 from ._receiver_angle_cells import theta_cell
 from ._receiver_emission_geometry import mix_bits
+from ._receiver_first_lookup import MOMENTS
+from .prompt_pencils import ROOT_PARENT
 
-#: Columns of a group row in :func:`pencil_groups`: ``0-19`` the
-#: :math:`w_0`-weighted sums of field 0 (ten moments or 20 monomials),
-#: ``20-39`` those of field 2, then ``MASS`` and the sums below.
+#: Columns of a group row in :func:`pencil_groups`: the :math:`w_0`-weighted
+#: sums of field 0 from ``FIELD_0``, the :math:`w_2`-weighted ones of field 2
+#: from ``FIELD_2``, each ``MOMENTS`` arrival moments (narrow group) or
+#: ``MONOMIALS`` monomials of the OM axis (wide one); then ``MASS`` and the
+#: sums below.
+MONOMIALS = 20
+FIELD_0 = 0
+FIELD_2 = FIELD_0 + MONOMIALS
 MASS = 40
 SUM_RADIUS = 41
 SUM_COORDINATE = 42
@@ -164,6 +172,10 @@ SUM_COVARIANCE_XX = 46
 SUM_COVARIANCE_XY = 47
 SUM_COVARIANCE_YY = 48
 GROUP_COLUMNS = 49
+
+#: Columns of the keys of a group row (:class:`CellKey`).
+KEY_RADIAL, KEY_CLOCK, KEY_HIT, KEY_ANGLE, KEY_WIDE = range(5)
+KEY_COLUMNS = 5
 
 #: A sine of the angle to the OM direction at or below this (zero, or a
 #: subnormal float) has no direction to normalise; the frame then takes
@@ -176,8 +188,14 @@ PARALLEL_SINE = 1e-300
 #: an OM, ns: the diagonal of a position cell of 0.5 m at 0.22 m/ns is 3.9 ns.
 CELL_CROSSING_NS = 5.0
 
-#: Columns of a row of the geometry store: :math:`d_x, d_y, d_z, r, h_x, h_y,
-#: h_z, \alpha, t_e, \tau`.
+#: First capacity of the table of groups: a row per ``PENCILS_PER_GROUP``
+#: pencils, at most ``FIRST_ROWS``. The table doubles when it is full; the
+#: size changes the memory alone, the groups keep the order of their first pencil.
+PENCILS_PER_GROUP = 32
+FIRST_ROWS = 32768
+
+#: Columns of a row of the geometry store: the fields of
+#: :class:`PencilGeometry` before the cells.
 STORE_COLUMNS = 10
 
 
@@ -211,6 +229,222 @@ class PencilGroups(NamedTuple):
     shape_samples: int
     inside: int
     outside: int
+
+
+class OMPose(NamedTuple):
+    r"""One OM, from which the pencils are seen.
+
+    Attributes
+    ----------
+    centre : (3,) array
+        :math:`\mathbf o`, m.
+    look : (3,) array
+        :math:`\hat\ell`.
+    origin : float
+        Clock origin, ns; :math:`t_e` = pencil time - ``origin``.
+    """
+    centre: np.ndarray
+    look: np.ndarray
+    origin: float
+
+
+class SourcePencils(NamedTuple):
+    """The pencils of a source (:func:`source_pencils`), one row each.
+
+    Attributes
+    ----------
+    position, direction : (P, 3) arrays
+        Mean emission point (m) and unit direction :math:`\\hat s`.
+    w0, w2 : (P,) arrays
+        Light of the two Cherenkov fields, photons nm.
+    clocks : (P,) array
+        Mean emission time, ns.
+    major : (P, 3) array
+        Major axis of the direction spread.
+    var_major, var_minor : (P,) arrays
+        Variances of the direction along the major and minor axes, rad^2.
+    shape : (P, 7) array
+        :func:`lighthit._prompt_numba.pencil_shape`.
+    """
+    position: np.ndarray
+    direction: np.ndarray
+    w0: np.ndarray
+    w2: np.ndarray
+    clocks: np.ndarray
+    major: np.ndarray
+    var_major: np.ndarray
+    var_minor: np.ndarray
+    shape: np.ndarray
+
+
+class CellGrid(NamedTuple):
+    r"""The cells of the groups: what steps 1, 5 and 8 need to place a pencil.
+
+    Attributes
+    ----------
+    R : float
+        Glass radius, m.
+    speed_ref : float
+        :math:`v_{ref}`, the fastest group speed of the tables, m/ns.
+    radial_log_step, clock_step : float
+        :math:`\delta_r` of :math:`\ln r` and :math:`\delta_\tau` (ns): ``merge_log_r``
+        and ``merge_tau_ns`` of ``PromptConfig``.
+    theta_min, log_theta_ratio : float
+        :math:`\theta_{lo}` (rad) and :math:`\ln(1 + q)` of the angle cells, from
+        ``merge_theta_min`` and :math:`q` = ``merge_theta_ratio``.
+    theta_thresholds, theta_lut, theta_first
+        Tables of :mod:`lighthit._receiver_angle_cells`; empty arrays take the logarithm.
+    last_arrival : float
+        :math:`\tau_{last}`, ns: light that arrives later is needed in the
+        charge alone and counts as arriving then, in one clock cell.
+    """
+    R: float
+    speed_ref: float
+    radial_log_step: float
+    clock_step: float
+    theta_min: float
+    log_theta_ratio: float
+    theta_thresholds: np.ndarray = np.empty(0)
+    theta_lut: np.ndarray = np.empty(0, np.int64)
+    theta_first: int = 0
+    last_arrival: float = np.inf
+
+
+class WidthRule(NamedTuple):
+    """How a wide group is spread (steps 4 and 7).
+
+    Attributes
+    ----------
+    nodes, weights : (K,) arrays
+        The rule of the standard normal; for ``radial_only`` the rule
+        :func:`lighthit._receiver_screening.inverse_angle_rule`
+        (``tangent``, ``weighted_sec2``).
+    covariance_tolerance : float
+        Relative angular variance above which a pencil is wide.
+    radial_only : bool
+        Screening: two angles per wide group and no spread for pencils
+        pointing away from the OM.
+    """
+    nodes: np.ndarray
+    weights: np.ndarray
+    covariance_tolerance: float
+    radial_only: bool = False
+
+
+class ParentPixels(NamedTuple):
+    """Coarse pencils that may stand for the finer ones of their pixel (step 2); empty arrays without them.
+
+    Attributes
+    ----------
+    parent, next_node : (P,) int64 arrays
+        The pencils in preorder, a parent (``ROOT_PARENT``) before its children;
+        ``next_node`` of a parent is the row after its last child.
+    smoothing : float
+        The distance of a standing parent from the cone, in spreads.
+    time_var : (P,) array
+        Variance of the children's times about a parent, ns^2; empty when
+        it does not matter.
+    time_var_max : float
+        A parent with a larger variance does not stand for its children, ns^2.
+    """
+    parent: np.ndarray = np.empty(0, np.int64)
+    next_node: np.ndarray = np.empty(0, np.int64)
+    smoothing: float = 6.
+    time_var: np.ndarray = np.empty(0)
+    time_var_max: float = 0.
+
+
+class SharedEmission(NamedTuple):
+    """Pencils of one emission point and clock (:func:`lighthit._receiver_emission_geometry.share_pencil_geometry`).
+
+    Attributes
+    ----------
+    ids : (P,) int64 array
+        Shared geometry of every pencil, -1 for a single one; empty when none is shared.
+    count : int
+        Number of shared geometries.
+    """
+    ids: np.ndarray = np.empty(0, np.int64)
+    count: int = 0
+
+
+class RadialRange(NamedTuple):
+    """Radial range of the pencils that are read, :math:`[r_{min}, r_{max}]`, m."""
+    r_min_m: float = 0.
+    r_max_m: float = np.inf
+
+
+class GroupSource(NamedTuple):
+    """What :func:`pencil_groups` needs besides the OM: a source and the settings of its groups.
+
+    Attributes
+    ----------
+    pencils : SourcePencils
+    polynomial : (4,) array
+        OM acceptance :math:`a_0..a_3`.
+    grid : CellGrid
+    width : WidthRule
+    parents : ParentPixels
+    shared : SharedEmission
+    radii : RadialRange
+        Distances that the tables cover.
+    """
+    pencils: SourcePencils
+    polynomial: np.ndarray
+    grid: CellGrid
+    width: WidthRule
+    parents: ParentPixels = ParentPixels()
+    shared: SharedEmission = SharedEmission()
+    radii: RadialRange = RadialRange()
+
+
+class CellKey(NamedTuple):
+    """The cell of a group: five integers, compared in full.
+
+    Attributes
+    ----------
+    radial, clock : int
+        Radial and clock cells (:class:`PencilGeometry`).
+    hit : int
+        1 when the pencil meets the glass.
+    angle : int
+        Angle cell (:class:`AngleCell`).
+    wide : int
+        1 for a group of wide pencils.
+    """
+    radial: int
+    clock: int
+    hit: int
+    angle: int
+    wide: int
+
+
+class OMAcceptance(NamedTuple):
+    """The OM axis and acceptance that weight the pencils of a group (step 6).
+
+    Attributes
+    ----------
+    look : (3,) array
+        :math:`\\hat\\ell`.
+    polynomial : (4,) array
+        :math:`a_0..a_3`.
+    monomials : int
+        Monomials of the OM axis in use: 10 without :math:`a_3`, else ``MONOMIALS``.
+    powers : (3, 4) array
+        Work space of :func:`lighthit._receiver_acceptance_moments.add_look_monomials`.
+    """
+    look: np.ndarray
+    polynomial: np.ndarray
+    monomials: int
+    powers: np.ndarray
+
+
+class Separation(NamedTuple):
+    r"""The OM seen from a pencil: :math:`\mathbf d` and :math:`r = |\mathbf d|`, m (:func:`_separation`)."""
+    dx: float
+    dy: float
+    dz: float
+    r: float
 
 
 class PencilGeometry(NamedTuple):
@@ -321,14 +555,34 @@ class GroupTable(NamedTuple):
     ----------
     slots : (S,) int64 array
         Row of every slot, -1 for an empty one; ``S`` a power of two.
-    keys : (N, 5) int64 array
-        Cell of every row: radial, clock, hit, angle, wide.
+    keys : (N, KEY_COLUMNS) int64 array
+        :class:`CellKey` of every row.
     values : (N, GROUP_COLUMNS) array
         Sums of every row.
     """
     slots: np.ndarray
     keys: np.ndarray
     values: np.ndarray
+
+
+class FilledTable(NamedTuple):
+    """A table of groups and the number ``used`` of its rows in use."""
+    table: GroupTable
+    used: int
+
+
+class GroupRow(NamedTuple):
+    """Where a cell is in a table of groups (:func:`_group_row`).
+
+    Attributes
+    ----------
+    row : int
+        The row of the cell.
+    used : int
+        Rows of the table in use, a new one included.
+    """
+    row: int
+    used: int
 
 
 class GroupSummary(NamedTuple):
@@ -359,7 +613,7 @@ class GroupSummary(NamedTuple):
 
 
 class GroupNodes(NamedTuple):
-    """Nodes of the width rules of all groups of one OM (step 7).
+    """The nodes of the width rule of one group, written anew for every group (step 7).
 
     Attributes
     ----------
@@ -379,7 +633,7 @@ class GroupNodes(NamedTuple):
 
 
 class RegroupedNodes(NamedTuple):
-    """The nodes summed onto the cells (:func:`_regroup`).
+    """The nodes of all groups summed onto the cells (:func:`_regroup`).
 
     Attributes
     ----------
@@ -387,12 +641,15 @@ class RegroupedNodes(NamedTuple):
         :math:`r` (m), :math:`\\theta` (rad), :math:`t_e` and window width (ns).
     moments : (G, 2, 10) array
         :math:`\\sum w\\,v_m` of both fields.
+    shape_samples : int
+        Nodes of the wide groups.
     """
     radii: np.ndarray
     angles: np.ndarray
     clocks: np.ndarray
     spreads: np.ndarray
     moments: np.ndarray
+    shape_samples: int
 
 
 # ---------------------------------------------------------------------------
@@ -401,7 +658,7 @@ class RegroupedNodes(NamedTuple):
 
 @njit(cache=True)
 def _empty_table(expected: int) -> GroupTable:
-    """Reserve two hash slots per expected group, up to 32768 initial rows.
+    """Reserve a row and two hash slots per expected group, a power of two of them.
 
     The capacity doubles as needed. Only occupied rows need initial sums.
 
@@ -409,27 +666,28 @@ def _empty_table(expected: int) -> GroupTable:
     16
     """
     capacity = 4
-    while capacity < expected and capacity < 32768:
+    while capacity < expected:
         capacity *= 2
-    return GroupTable(np.full(2 * capacity, -1, np.int64), np.empty((capacity, 5), np.int64),
+    return GroupTable(np.full(2 * capacity, -1, np.int64), np.empty((capacity, KEY_COLUMNS), np.int64),
                       np.empty((capacity, GROUP_COLUMNS)))
 
 
 @njit(cache=True, inline='always')
-def _group_slot(slots, keys, k0, k1, k2, k3, k4):
-    """Slot of the cell ``(k0..k4)`` in an open-addressing table, keys compared in full.
+def _group_slot(slots, keys, key):
+    """Slot of the cell ``key`` in an open-addressing table, keys compared in full.
 
     The five keys are mixed with the odd multipliers of splitmix64 and of
     the golden ratio, then by :func:`lighthit._receiver_emission_geometry.mix_bits`.
     """
-    code = mix_bits(np.uint64(k0) ^ np.uint64(k1) * np.uint64(0x9e3779b97f4a7c15)
-                    ^ np.uint64(k2) * np.uint64(0xbf58476d1ce4e5b9)
-                    ^ np.uint64(k3) * np.uint64(0x94d049bb133111eb)
-                    ^ np.uint64(k4) * np.uint64(0xd6e8feb86659fd93))
+    code = mix_bits(np.uint64(key.radial) ^ np.uint64(key.clock) * np.uint64(0x9e3779b97f4a7c15)
+                    ^ np.uint64(key.hit) * np.uint64(0xbf58476d1ce4e5b9)
+                    ^ np.uint64(key.angle) * np.uint64(0x94d049bb133111eb)
+                    ^ np.uint64(key.wide) * np.uint64(0xd6e8feb86659fd93))
     i = np.int64(code & np.uint64(len(slots) - 1))
     while slots[i] >= 0:
         j = slots[i]
-        if keys[j, 0] == k0 and keys[j, 1] == k1 and keys[j, 2] == k2 and keys[j, 3] == k3 and keys[j, 4] == k4:
+        if (keys[j, KEY_RADIAL] == key.radial and keys[j, KEY_CLOCK] == key.clock and keys[j, KEY_HIT] == key.hit
+                and keys[j, KEY_ANGLE] == key.angle and keys[j, KEY_WIDE] == key.wide):
             break
         i = (i + 1) & (len(slots) - 1)
     return i
@@ -440,40 +698,41 @@ def _grow_groups(table):
     """The table of groups with twice the slots and rows, the cells placed anew."""
     used = len(table.keys)
     fresh = np.full(len(table.slots) * 2, -1, np.int64)
-    larger_keys = np.empty((len(table.keys) * 2, 5), np.int64)
+    larger_keys = np.empty((len(table.keys) * 2, KEY_COLUMNS), np.int64)
     larger_keys[:used] = table.keys[:used]
     larger = np.empty((len(table.values) * 2, table.values.shape[1]))
     larger[:used] = table.values[:used]
     for old in range(used):
-        fresh[_group_slot(fresh, larger_keys, larger_keys[old, 0], larger_keys[old, 1],
-                         larger_keys[old, 2], larger_keys[old, 3], larger_keys[old, 4])] = old
+        key = CellKey(larger_keys[old, KEY_RADIAL], larger_keys[old, KEY_CLOCK], larger_keys[old, KEY_HIT],
+                      larger_keys[old, KEY_ANGLE], larger_keys[old, KEY_WIDE])
+        fresh[_group_slot(fresh, larger_keys, key)] = old
     return GroupTable(fresh, larger_keys, larger)
 
 
 @njit(cache=True, inline='always')
-def _group_row(table, used, k0, k1, k2, k3, k4):
+def _group_row(table, used, key):
     """Find the row of a cell, assigning the next unused row on first encounter.
 
-    All five keys and the row count are integers. The caller reserves at
-    least one free row. The first occurrence fixes the sum order.
+    The caller reserves at least one free row. The first occurrence fixes
+    the sum order.
 
     >>> table = _empty_table(4)
-    >>> _group_row(table, 0, 1, 2, 3, 4, 5)
-    (1, 0)
+    >>> _group_row(table, 0, CellKey(radial=1, clock=2, hit=1, angle=4, wide=0))
+    GroupRow(row=0, used=1)
     """
     slots = table.slots
     keys = table.keys
-    slot = _group_slot(slots, keys, k0, k1, k2, k3, k4)
+    slot = _group_slot(slots, keys, key)
     if slots[slot] < 0:
         slots[slot] = used
         table.values[used, :] = 0.
-        keys[used, 0] = k0
-        keys[used, 1] = k1
-        keys[used, 2] = k2
-        keys[used, 3] = k3
-        keys[used, 4] = k4
+        keys[used, KEY_RADIAL] = key.radial
+        keys[used, KEY_CLOCK] = key.clock
+        keys[used, KEY_HIT] = key.hit
+        keys[used, KEY_ANGLE] = key.angle
+        keys[used, KEY_WIDE] = key.wide
         used += 1
-    return used, slots[slot]
+    return GroupRow(row=slots[slot], used=used)
 
 
 @njit(cache=True, inline='always')
@@ -498,34 +757,27 @@ def _angle_of_group(hit, coordinate, r, R):
 # ---------------------------------------------------------------------------
 
 @njit(cache=True, inline='always')
-def _separation(receiver, position):
+def _separation(centre, position):
     r"""Step 1: :math:`\mathbf d = \mathbf o - \mathbf p` and :math:`r = |\mathbf d|`, m."""
-    dx = receiver[0] - position[0]
-    dy = receiver[1] - position[1]
-    dz = receiver[2] - position[2]
+    dx = centre[0] - position[0]
+    dy = centre[1] - position[1]
+    dz = centre[2] - position[2]
     r = math.sqrt(dx * dx + dy * dy + dz * dz)
-    return dx, dy, dz, r
+    return Separation(dx, dy, dz, r)
 
 
 @njit(cache=True, inline='always')
-def pencil_geometry(dx: float, dy: float, dz: float, r: float, t_emit: float, R: float, speed_ref: float,
-                    radial_log_step: float, clock_step: float, last_arrival: float = np.inf) -> PencilGeometry:
+def pencil_geometry(separation: Separation, t_emit: float, grid: CellGrid) -> PencilGeometry:
     r"""Step 1: the geometry of a pencil outside the glass, from :math:`\mathbf d` and :math:`r`.
 
     Parameters
     ----------
-    dx, dy, dz, r : float
+    separation : Separation
         :math:`\mathbf d` and :math:`r > R`, m.
     t_emit : float
         :math:`t_e`, ns.
-    R : float
-        Glass radius, m.
-    speed_ref : float
-        :math:`v_{ref}`, m/ns.
-    radial_log_step, clock_step : float
-        :math:`\delta_r` and :math:`\delta_\tau` (ns).
-    last_arrival : float
-        :math:`\tau_{last}`, ns: a later arrival counts as this one.
+    grid : CellGrid
+        The glass, :math:`v_{ref}`, :math:`\tau_{last}` and the radial and clock cells.
 
     Returns
     -------
@@ -533,18 +785,20 @@ def pencil_geometry(dx: float, dy: float, dz: float, r: float, t_emit: float, R:
 
     Example
     -------
-    >>> geometry = pencil_geometry(dx=0.0, dy=0.0, dz=2.0, r=2.0, t_emit=1.0, R=0.216, speed_ref=0.2,
-    ...     radial_log_step=0.02, clock_step=0.5)
+    >>> grid = CellGrid(R=0.216, speed_ref=0.2, radial_log_step=0.02, clock_step=0.5, theta_min=2e-3,
+    ...                 log_theta_ratio=math.log1p(0.08))
+    >>> geometry = pencil_geometry(Separation(dx=0.0, dy=0.0, dz=2.0, r=2.0), t_emit=1.0, grid=grid)
     >>> geometry.hz, geometry.tau, geometry.radial_cell, geometry.clock_cell
     (1.0, 11.0, 34, 22)
     """
+    dx, dy, dz, r = separation
     hx = dx / r
     hy = dy / r
     hz = dz / r
-    cap = math.asin(R / r)
-    tau = min(t_emit + r / speed_ref, last_arrival)
-    radial_cell = int(math.floor(math.log(r) / radial_log_step))
-    clock_cell = int(math.floor(tau / clock_step))
+    cap = math.asin(grid.R / r)
+    tau = min(t_emit + r / grid.speed_ref, grid.last_arrival)
+    radial_cell = int(math.floor(math.log(r) / grid.radial_log_step))
+    clock_cell = int(math.floor(tau / grid.clock_step))
     return PencilGeometry(dx, dy, dz, r, hx, hy, hz, cap, t_emit, tau, radial_cell, clock_cell)
 
 
@@ -559,8 +813,9 @@ def _empty_store(geometry_count):
 def _stored_geometry(store, row):
     """Step 1 from row ``row`` of the store."""
     values = store.rows[row]
-    return PencilGeometry(values[0], values[1], values[2], values[3], values[4], values[5], values[6],
-                          values[7], values[8], values[9], store.cells[row, 0], store.cells[row, 1])
+    return PencilGeometry(dx=values[0], dy=values[1], dz=values[2], r=values[3], hx=values[4], hy=values[5],
+                          hz=values[6], cap=values[7], t_emit=values[8], tau=values[9],
+                          radial_cell=store.cells[row, 0], clock_cell=store.cells[row, 1])
 
 
 @njit(cache=True, inline='always')
@@ -604,9 +859,8 @@ class FoundGeometry(NamedTuple):
 
 
 @njit(cache=True, inline='always')
-def _find_geometry(store, shared, receiver, position, t_emit, R, r_min, r_max, speed_ref, radial_log_step,
-                   clock_step, last_arrival):
-    r"""Step 1: the geometry of one pencil, read from the store when its emission point ``shared`` has one.
+def _find_geometry(centre, position, t_emit, grid, radii):
+    r"""Step 1: the geometry of one pencil.
 
     A pencil inside the glass of the OM (:math:`r \le R`, a particle
     crossing the OM) has no scattered light at this OM. A pencil outside
@@ -614,17 +868,24 @@ def _find_geometry(store, shared, receiver, position, t_emit, R, r_min, r_max, s
     pencils carry less than :math:`e^{-\mu_a r_{max}}` of their light, near
     ones lie in the thin shell between the glass and the first table radius.
     """
-    if shared >= 0 and store.ready[shared]:
-        return FoundGeometry(GEOMETRY_FOUND, _stored_geometry(store, shared))
-    dx, dy, dz, r = _separation(receiver, position)
-    if r <= R or r < r_min or r > r_max:
-        status = INSIDE_GLASS if r <= R else OUTSIDE_TABLES
+    separation = _separation(centre, position)
+    r = separation.r
+    if r <= grid.R or r < radii.r_min_m or r > radii.r_max_m:
+        status = INSIDE_GLASS if r <= grid.R else OUTSIDE_TABLES
         return FoundGeometry(status, PencilGeometry(0., 0., 0., r, 0., 0., 0., 0., 0., 0., 0, 0))
-    geometry = pencil_geometry(dx=dx, dy=dy, dz=dz, r=r, t_emit=t_emit, R=R, speed_ref=speed_ref,
-                               radial_log_step=radial_log_step, clock_step=clock_step, last_arrival=last_arrival)
-    if shared >= 0:
-        _store_geometry(store, shared, geometry)
+    geometry = pencil_geometry(separation=separation, t_emit=t_emit, grid=grid)
     return FoundGeometry(GEOMETRY_FOUND, geometry)
+
+
+@njit(cache=True, inline='always')
+def _shared_geometry(store, shared, centre, position, t_emit, grid, radii):
+    """Step 1 for the emission point ``shared``: computed once and kept in the store."""
+    if store.ready[shared]:
+        return FoundGeometry(GEOMETRY_FOUND, _stored_geometry(store, shared))
+    found = _find_geometry(centre=centre, position=position, t_emit=t_emit, grid=grid, radii=radii)
+    if found.status == GEOMETRY_FOUND:
+        _store_geometry(store, shared, found.geometry)
+    return found
 
 
 @njit(cache=True, inline='always')
@@ -663,8 +924,9 @@ def parent_stands(geometry: PencilGeometry, sx: float, sy: float, sz: float, var
     -------
     A parent 1 rad from the OM direction with a spread of 0.1 rad:
 
-    >>> geometry = pencil_geometry(dx=0.0, dy=0.0, dz=3.0, r=3.0, t_emit=0.0, R=0.216, speed_ref=0.2,
-    ...     radial_log_step=0.02, clock_step=0.5)
+    >>> grid = CellGrid(R=0.216, speed_ref=0.2, radial_log_step=0.02, clock_step=0.5, theta_min=2e-3,
+    ...                 log_theta_ratio=math.log1p(0.08))
+    >>> geometry = pencil_geometry(Separation(dx=0.0, dy=0.0, dz=3.0, r=3.0), t_emit=0.0, grid=grid)
     >>> direction = np.array([math.sin(1.0), 0.0, math.cos(1.0)])
     >>> parent_stands(geometry=geometry, sx=direction[0], sy=0.0, sz=direction[2], var_major=0.01,
     ...     position_trace=0.0, smoothing=6.0)
@@ -815,21 +1077,17 @@ def angular_spread(ax: float, ay: float, az: float, shape: np.ndarray, var_major
 
 
 @njit(cache=True, inline='always')
-def angle_cell(theta: float, sine: float, r: float, cap: float, R: float, theta_min: float,
-               log_theta_ratio: float, theta_thresholds: np.ndarray | None, theta_lut: np.ndarray | None,
-               theta_first: int) -> AngleCell:
+def angle_cell(theta: float, sine: float, r: float, cap: float, grid: CellGrid) -> AngleCell:
     r"""Step 5: the branch, the coordinate and the angle cell.
 
     Parameters
     ----------
     theta, sine : float
         :math:`\theta` (rad) and its sine.
-    r, cap, R : float
-        :math:`r` (m), :math:`\alpha` (rad) and the glass radius (m).
-    theta_min, log_theta_ratio : float
-        :math:`\theta_{lo}` (rad) and :math:`\ln(1 + q)` of the angle cells.
-    theta_thresholds, theta_lut, theta_first : optional
-        Tables of :mod:`lighthit._receiver_angle_cells`.
+    r, cap : float
+        :math:`r` (m) and :math:`\alpha` (rad).
+    grid : CellGrid
+        The glass and the angle cells.
 
     Returns
     -------
@@ -840,16 +1098,16 @@ def angle_cell(theta: float, sine: float, r: float, cap: float, R: float, theta_
     A pencil 0.05 rad from the OM direction 3 m away enters the glass
     (:math:`\alpha = 0.072`):
 
-    >>> cell = angle_cell(theta=0.05, sine=math.sin(0.05), r=3.0, cap=math.asin(0.216 / 3.0), R=0.216,
-    ...     theta_min=2e-3, log_theta_ratio=math.log1p(0.08), theta_thresholds=None, theta_lut=None,
-    ...     theta_first=0)
+    >>> grid = CellGrid(R=0.216, speed_ref=0.2, radial_log_step=0.02, clock_step=0.5, theta_min=2e-3,
+    ...                 log_theta_ratio=math.log1p(0.08))
+    >>> cell = angle_cell(theta=0.05, sine=math.sin(0.05), r=3.0, cap=math.asin(0.216 / 3.0), grid=grid)
     >>> bool(cell.hit), round(cell.coordinate, 6), cell.index
     (True, 0.694155, 42)
     """
     hit = theta <= cap
-    coordinate = r * sine / R if hit else theta
-    index = theta_cell(theta=theta, theta_lo=theta_min, log_theta_ratio=log_theta_ratio, thresholds=theta_thresholds,
-                       lut=theta_lut, first=theta_first)
+    coordinate = r * sine / grid.R if hit else theta
+    index = theta_cell(theta=theta, theta_lo=grid.theta_min, log_theta_ratio=grid.log_theta_ratio,
+                       thresholds=grid.theta_thresholds, lut=grid.theta_lut, first=grid.theta_first)
     return AngleCell(hit, coordinate, index)
 
 
@@ -876,8 +1134,7 @@ def _add_geometry(row, mass, r, coordinate, t_emit, tau, cxx, cxy, cyy):
 
 
 @njit(cache=True, inline='always')
-def _add_pencil(row, w0, w2, sx, sy, sz, look_monomials, frame, look, polynomial, powers, monomials, coordinate,
-                geometry, spread):
+def _add_pencil(row, w0, w2, sx, sy, sz, look_monomials, om, geometry, frame, spread, coordinate):
     r"""Step 6: add one pencil to the sums of its group.
 
     A wide group (``look_monomials``) sums the monomials of the OM axis
@@ -890,11 +1147,11 @@ def _add_pencil(row, w0, w2, sx, sy, sz, look_monomials, frame, look, polynomial
         yx = sy * frame.nz - sz * frame.ny
         yy = sz * frame.nx - sx * frame.nz
         yz = sx * frame.ny - sy * frame.nx
-        ly = look[0] * yx + look[1] * yy + look[2] * yz
-        add_look_monomials(row=row, w0=w0, w2=w2, lx=frame.lx, ly=ly, lz=frame.lz, powers=powers,
-                           monomials=monomials)
+        ly = om.look[0] * yx + om.look[1] * yy + om.look[2] * yz
+        add_look_monomials(row=row, w0=w0, w2=w2, lx=frame.lx, ly=ly, lz=frame.lz, powers=om.powers,
+                           monomials=om.monomials)
     else:
-        add_narrow_moments(row=row, w0=w0, w2=w2, x=frame.lx, z=frame.lz, polynomial=polynomial)
+        add_narrow_moments(row=row, w0=w0, w2=w2, x=frame.lx, z=frame.lz, polynomial=om.polynomial)
     mass = abs(w0) if w0 != 0. else abs(w2)
     _add_geometry(row, mass, geometry.r, coordinate, geometry.t_emit, geometry.tau, spread.cxx, spread.cxy,
                   spread.cyy)
@@ -923,7 +1180,7 @@ def _group_summary(row, hit, R):
 def _empty_nodes(count):
     """Storage for ``count`` nodes of the width rules."""
     return GroupNodes(np.empty(count), np.empty(count), np.empty(count), np.empty(count),
-                      np.empty((count, 2, 10)), np.empty(count))
+                      np.empty((count, 2, MOMENTS)), np.empty(count))
 
 
 @njit(cache=True, inline='always')
@@ -937,17 +1194,17 @@ def _set_node(nodes, index, group, theta, mass):
 
 
 @njit(cache=True, inline='always')
-def _emit_group(nodes, emitted, group, row):
-    """Step 7 of a narrow group: one node, the group itself. Returns the nodes emitted so far."""
-    _set_node(nodes, emitted, group, group.theta, group.mass)
-    for m in range(10):
-        nodes.moments[emitted, 0, m] = row[m]
-        nodes.moments[emitted, 1, m] = row[20 + m]
-    return emitted + 1
+def _emit_group(nodes, group, row):
+    """Step 7 of a narrow group: one node, the group itself. Returns the number of nodes."""
+    _set_node(nodes, 0, group, group.theta, group.mass)
+    for m in range(MOMENTS):
+        nodes.moments[0, 0, m] = row[FIELD_0 + m]
+        nodes.moments[0, 1, m] = row[FIELD_2 + m]
+    return 1
 
 
 @njit(cache=True, inline='always')
-def _emit_two_angles(nodes, emitted, group, row, tangent, weighted_sec2):
+def _emit_two_angles(nodes, group, row, tangent, weighted_sec2):
     r"""Step 7 of the screening: two angles on the principal axes of :math:`C`.
 
     The principal variances are :math:`\tfrac12(C_{xx} + C_{yy}) \pm
@@ -955,7 +1212,7 @@ def _emit_two_angles(nodes, emitted, group, row, tangent, weighted_sec2):
     by :math:`\psi = \tfrac12\operatorname{atan2}(2C_{xy}, C_{xx} - C_{yy})`
     from :math:`\hat x`; the mean angle :math:`(\theta, 0)` has the
     components :math:`(\theta\cos\psi, -\theta\sin\psi)` on the principal axes.
-    Returns the nodes emitted so far.
+    Returns the number of nodes: an angle of probability 0 has none.
     """
     half = (group.cxx + group.cyy) / 2
     half_split = math.sqrt(max(0., (group.cxx - group.cyy) ** 2 / 4 + group.cxy * group.cxy))
@@ -963,12 +1220,13 @@ def _emit_two_angles(nodes, emitted, group, row, tangent, weighted_sec2):
     rule = screening.radial_rule(u=math.cos(psi) * group.theta, v=-math.sin(psi) * group.theta,
                                  var_u=max(0., half + half_split), var_v=max(0., half - half_split),
                                  cap=group.cap, tangent=tangent, weighted_sec2=weighted_sec2)
+    emitted = 0
     for probability, sample_theta in ((rule.p0, rule.theta0), (rule.p1, rule.theta1)):
         if probability == 0:
             continue
         _set_node(nodes, emitted, group, sample_theta, probability * group.mass)
-        nodes.moments[emitted, 0] = probability * row[:10]
-        nodes.moments[emitted, 1] = probability * row[20:30]
+        nodes.moments[emitted, 0] = probability * row[FIELD_0:FIELD_0 + MOMENTS]
+        nodes.moments[emitted, 1] = probability * row[FIELD_2:FIELD_2 + MOMENTS]
         emitted += 1
     return emitted
 
@@ -1049,21 +1307,22 @@ def tilted_frame(h0: float, h2: float, l11: float, l21: float, l22: float, xi0: 
 
 
 @njit(cache=True, inline='always')
-def _emit_cubature(nodes, emitted, group, row, raw, rotation, polynomial, gauss_x, gauss_w):
+def _emit_cubature(nodes, group, row, raw, rotation, polynomial, gauss_x, gauss_w):
     r"""Step 7 of a wide group: the Gauss-Hermite nodes :math:`L\xi`, each turned into its own frame.
 
     :math:`L` is the Cholesky factor of :math:`C`: :math:`L_{11} = \sqrt{C_{xx}}`,
     :math:`L_{21} = C_{xy}/L_{11}`, :math:`L_{22} = \sqrt{C_{yy} - L_{21}^2}`.
-    ``raw`` and ``rotation`` are work space. Returns the nodes emitted so far.
+    ``raw`` and ``rotation`` are work space. Returns the number of nodes.
     """
     l11 = math.sqrt(group.cxx)
     l21 = group.cxy / l11 if l11 > 0 else 0.
     l22 = math.sqrt(max(0., group.cyy - l21 * l21))
-    for m in range(20):
-        raw[0, m] = row[m]
-        raw[1, m] = row[20 + m]
+    for m in range(MONOMIALS):
+        raw[0, m] = row[FIELD_0 + m]
+        raw[1, m] = row[FIELD_2 + m]
     h0 = math.sin(group.theta)
     h2 = math.cos(group.theta)
+    emitted = 0
     for first in range(len(gauss_x)):
         for second in range(len(gauss_x)):
             weight = gauss_w[first] * gauss_w[second]
@@ -1077,222 +1336,181 @@ def _emit_cubature(nodes, emitted, group, row, raw, rotation, polynomial, gauss_
 
 
 @njit(cache=True)
-def _regroup(radii, angles, clocks, spreads, moments, masses, R, radial_log_step, clock_step, theta_min,
-             theta_ratio, speed_ref, theta_thresholds=None, theta_lut=None, theta_first=0, last_arrival=np.inf):
-    r"""Step 8: sum the nodes of the width rules back onto the cells of step 5.
+def _add_nodes(cells, nodes, count, grid):
+    r"""Step 8: add the first ``count`` nodes of one group to the cells of step 5.
 
     The cells are those of :func:`pencil_groups` with :math:`\tau = t_e + r/v_{ref}`
-    of the node. The moments add; :math:`r`, the coordinate and :math:`t_e`
-    are averaged with the node masses. The variance of :math:`\tau` pools the
-    spread of the node means and the windows of the nodes, each of variance
-    :math:`w^2/12`: :math:`S \mathrel{+}= m\,((\tau - \bar\tau_{old})(\tau -
-    \bar\tau_{new}) + w^2/12)`. The rows use the columns of
-    :func:`pencil_groups` (moments of field 0 in 0-9, of field 2 in 20-29).
+    of the node, without the wide key. The moments add; :math:`r`, the
+    coordinate and :math:`t_e` are averaged with the node masses. The
+    variance of :math:`\tau` pools the spread of the node means and the
+    windows of the nodes, each of variance :math:`w^2/12`:
+    :math:`S \mathrel{+}= m\,((\tau - \bar\tau_{old})(\tau - \bar\tau_{new}) + w^2/12)`.
 
     Parameters
     ----------
-    radii, angles, clocks, spreads : (S,) arrays
-        Nodes: :math:`r` (m), :math:`\theta` (rad), :math:`t_e` and window
-        width (ns).
-    moments : (S, 2, 10) array
-        :math:`\sum w\,v_m` of the nodes.
-    masses : (S,) array
-        Light of the nodes, for the means.
-    R : float
-        Glass radius, m.
-    radial_log_step, clock_step, theta_min, theta_ratio : float
-        Cells: :math:`\delta_r` of :math:`\ln r`, :math:`\delta_\tau` (ns),
-        :math:`\theta_{lo}` and the relative width of the angle cells.
-    speed_ref : float
-        :math:`v_{ref}`, m/ns.
-    theta_thresholds, theta_lut, theta_first : optional
-        Tables of :mod:`lighthit._receiver_angle_cells`.
-    last_arrival : float
-        :math:`\tau_{last}`, ns, as in :func:`pencil_groups`.
+    cells : FilledTable
+        The sums of the cells so far.
+    nodes : GroupNodes
+        The nodes of one group; they share :math:`r`, :math:`t_e` and the window.
+    count : int
+        Their number.
+    grid : CellGrid
 
     Returns
     -------
-    RegroupedNodes
-        In the order of the first node of every group.
+    FilledTable
+        The same table, or a larger one when it was full.
     """
-    table = _empty_table(len(radii) // 2)
-    used = 0
-    log_theta = math.log1p(theta_ratio)
-    last_r = 0.
-    cap = 0.
-    radial_cell = 0
-    flight = 0.
-    for p in range(len(radii)):
-        r = radii[p]
-        theta = angles[p]
-        if p == 0 or r != last_r:
-            cap = math.asin(R / r)
-            radial_cell = int(math.floor(math.log(r) / radial_log_step))
-            flight = r / speed_ref
-            last_r = r
-        cell = angle_cell(theta=theta, sine=math.sin(theta), r=r, cap=cap, R=R, theta_min=theta_min,
-                          log_theta_ratio=log_theta, theta_thresholds=theta_thresholds, theta_lut=theta_lut,
-                          theta_first=theta_first)
-        tau = min(clocks[p] + flight, last_arrival)
+    table, used = cells
+    r = nodes.radii[0]
+    cap = math.asin(grid.R / r)
+    radial_cell = int(math.floor(math.log(r) / grid.radial_log_step))
+    flight = r / grid.speed_ref
+    for p in range(count):
+        # the cell of the node
+        theta = nodes.angles[p]
+        cell = angle_cell(theta=theta, sine=math.sin(theta), r=r, cap=cap, grid=grid)
+        tau = min(nodes.clocks[p] + flight, grid.last_arrival)
+        key = CellKey(radial=radial_cell, clock=int(math.floor(tau / grid.clock_step)), hit=int(cell.hit),
+                      angle=cell.index, wide=0)
         if used == len(table.keys):
             table = _grow_groups(table)
-        used, index = _group_row(table, used, radial_cell, int(math.floor(tau / clock_step)), int(cell.hit),
-                                  cell.index, 0)
-        row = table.values[index]
-        for field in range(2):
-            for m in range(10):
-                row[field * 20 + m] += moments[p, field, m]
-        mass = masses[p]
+        found = _group_row(table, used, key)
+        used = found.used
+        row = table.values[found.row]
+
+        # its light added to the sums of the cell
+        for m in range(MOMENTS):
+            row[FIELD_0 + m] += nodes.moments[p, 0, m]
+            row[FIELD_2 + m] += nodes.moments[p, 1, m]
+        mass = nodes.masses[p]
+        window = nodes.spreads[p]
         new_mass = row[MASS] + mass
         difference = tau - row[MEAN_ARRIVAL]
         row[MEAN_ARRIVAL] += mass / new_mass * difference
-        row[ARRIVAL_SQUARES] += mass * (difference * (tau - row[MEAN_ARRIVAL]) + spreads[p] * spreads[p] / 12)
+        row[ARRIVAL_SQUARES] += mass * (difference * (tau - row[MEAN_ARRIVAL]) + window * window / 12)
         row[MASS] = new_mass
         row[SUM_RADIUS] += mass * r
         row[SUM_COORDINATE] += mass * cell.coordinate
-        row[SUM_EMISSION] += mass * clocks[p]
-    out_r = np.empty(used)
-    out_theta = np.empty(used)
-    out_clock = np.empty(used)
-    out_spread = np.empty(used)
-    out_moments = np.empty((used, 2, 10))
+        row[SUM_EMISSION] += mass * nodes.clocks[p]
+    return FilledTable(table, used)
+
+
+@njit(cache=True)
+def _cell_means(cells, R, shape_samples):
+    """Step 8: the mean geometry and the moments of every cell, in the order of its first node."""
+    table, used = cells
+    groups = RegroupedNodes(radii=np.empty(used), angles=np.empty(used), clocks=np.empty(used),
+                            spreads=np.empty(used), moments=np.empty((used, 2, MOMENTS)),
+                            shape_samples=shape_samples)
     for j in range(used):
         row = table.values[j]
         mass = row[MASS]
         r = row[SUM_RADIUS] / mass
-        out_r[j] = r
-        out_theta[j] = _angle_of_group(table.keys[j, 2], row[SUM_COORDINATE] / mass, r, R)
-        out_clock[j] = row[SUM_EMISSION] / mass
-        out_spread[j] = math.sqrt(12 * max(0., row[ARRIVAL_SQUARES] / mass))
-        out_moments[j, 0] = row[:10]
-        out_moments[j, 1] = row[20:30]
-    return RegroupedNodes(out_r, out_theta, out_clock, out_spread, out_moments)
-
-
-class EmittedNodes(NamedTuple):
-    """The nodes of step 7 (:func:`_emit_nodes`).
-
-    Attributes
-    ----------
-    nodes : GroupNodes
-        Storage of the nodes.
-    count : int
-        Nodes emitted.
-    shape_samples : int
-        Nodes of the wide groups.
-    """
-    nodes: GroupNodes
-    count: int
-    shape_samples: int
+        groups.radii[j] = r
+        groups.angles[j] = _angle_of_group(table.keys[j, KEY_HIT], row[SUM_COORDINATE] / mass, r, R)
+        groups.clocks[j] = row[SUM_EMISSION] / mass
+        groups.spreads[j] = math.sqrt(12 * max(0., row[ARRIVAL_SQUARES] / mass))
+        groups.moments[j, 0] = row[FIELD_0:FIELD_0 + MOMENTS]
+        groups.moments[j, 1] = row[FIELD_2:FIELD_2 + MOMENTS]
+    return groups
 
 
 @njit(cache=True)
-def _emit_nodes(table, used, R, radial_only, polynomial, gauss_x, gauss_w):
-    """Step 7: one node per narrow group; the nodes of the width rule per wide one, two angles in screening."""
-    wide_groups = 0
-    for j in range(used):
-        if table.keys[j, 4] != 0:
-            wide_groups += 1
-    nodes_per_wide = 2 if radial_only else len(gauss_x) ** 2
-    nodes = _empty_nodes(used + wide_groups * (nodes_per_wide - 1))
-    emitted = 0
-    shape_samples = 0
-    raw = np.empty((2, 20))
+def _regroup(groups, grid, width, polynomial):
+    """Steps 7-8: the nodes of every group, summed back onto the cells group by group.
+
+    A narrow group is one node; a wide one the nodes of the width rule, two
+    angles in screening. Only the nodes of the group at hand are kept: all of
+    them together would take more memory than the groups.
+
+    Parameters
+    ----------
+    groups : FilledTable
+        The groups of step 6.
+    grid : CellGrid
+    width : WidthRule
+    polynomial : (4,) array
+        OM acceptance :math:`a_0..a_3`.
+
+    Returns
+    -------
+    RegroupedNodes
+        In the order of the first node of every cell.
+    """
+    table, used = groups
+    nodes = _empty_nodes(2 if width.radial_only else len(width.nodes) ** 2)
+    raw = np.empty((2, MONOMIALS))
     rotation = np.empty((3, 3))
+    cells = FilledTable(_empty_table(used), 0)  # nearly always enough: growing would hold two copies
+    shape_samples = 0
     for j in range(used):
+        # 7. the nodes of the group
         row = table.values[j]
-        group = _group_summary(row, table.keys[j, 2], R)
-        if table.keys[j, 4] == 0:
-            emitted = _emit_group(nodes, emitted, group, row)
-            continue
-        before = emitted
-        if radial_only:
-            emitted = _emit_two_angles(nodes, emitted, group, row, gauss_x, gauss_w)
+        group = _group_summary(row, table.keys[j, KEY_HIT], grid.R)
+        if table.keys[j, KEY_WIDE] == 0:
+            count = _emit_group(nodes, group, row)
+        elif width.radial_only:
+            count = _emit_two_angles(nodes, group, row, width.nodes, width.weights)
         else:
-            emitted = _emit_cubature(nodes, emitted, group, row, raw, rotation, polynomial, gauss_x, gauss_w)
-        shape_samples += emitted - before
-    return EmittedNodes(nodes, emitted, shape_samples)
+            count = _emit_cubature(nodes=nodes, group=group, row=row, raw=raw, rotation=rotation,
+                                   polynomial=polynomial, gauss_x=width.nodes, gauss_w=width.weights)
+        if table.keys[j, KEY_WIDE] != 0:
+            shape_samples += count
+
+        # 8. back onto the cells
+        cells = _add_nodes(cells, nodes, count, grid)
+    return _cell_means(cells, grid.R, shape_samples)
 
 
 # ---------------------------------------------------------------------------
 # The method
 # ---------------------------------------------------------------------------
 
+def source_pencils(pencils: dict, shape: np.ndarray, selected: np.ndarray | None = None) -> SourcePencils:
+    """The pencils of :func:`lighthit.prompt_pencils.compress` as the kernel reads them.
+
+    Parameters
+    ----------
+    pencils : dict
+    shape : (P, 7) array
+        :func:`lighthit._prompt_numba.pencil_shape` of the pencils.
+    selected : (P,) bool array, optional
+        Only these pencils.
+
+    Returns
+    -------
+    SourcePencils
+
+    Example
+    -------
+    >>> names = ("position", "direction", "w0", "w2", "time", "major", "var_major", "var_minor")
+    >>> pencils = {name: np.arange(3.0) for name in names}
+    >>> source_pencils(pencils, np.arange(3.0), selected=np.array([True, False, True])).clocks.tolist()
+    [0.0, 2.0]
+    """
+    columns = SourcePencils(
+        position=pencils['position'], direction=pencils['direction'], w0=pencils['w0'], w2=pencils['w2'],
+        clocks=pencils['time'], major=pencils['major'], var_major=pencils['var_major'],
+        var_minor=pencils['var_minor'], shape=shape)
+    if selected is None:
+        return columns
+    return SourcePencils(*(column[np.asarray(selected, bool)] for column in columns))
+
+
 # 4.3-4.5 ms for the 14,116 pencils of notebooks/order1.ipynb, with the frame and pencil checks of
 # FirstEntryAtlas.pencil_groups (one thread, 2026-12-12, loaded machine):
 # NUMBA_NUM_THREADS=1 python scripts/time_order1.py
 @njit(cache=True, nogil=True)
-def pencil_groups(receiver: np.ndarray, look: np.ndarray, origin: float, position: np.ndarray,
-                  direction: np.ndarray, w0: np.ndarray, w2: np.ndarray, clocks: np.ndarray,
-                  major: np.ndarray, var_major: np.ndarray, var_minor: np.ndarray, shape: np.ndarray,
-                  polynomial: np.ndarray, R: float, radial_log_step: float, clock_step: float,
-                  theta_min: float, theta_ratio: float, speed_ref: float, gauss_x: np.ndarray,
-                  gauss_w: np.ndarray, covariance_tolerance: float, selected: np.ndarray | None = None,
-                  radial_only: bool = False, hierarchy_parent: np.ndarray | None = None,
-                  next_node: np.ndarray | None = None, hierarchy_smoothing: float = 6.,
-                  theta_thresholds: np.ndarray | None = None, theta_lut: np.ndarray | None = None,
-                  theta_first: int = 0, geometry_ids: np.ndarray | None = None, geometry_count: int = 0,
-                  hierarchy_time_var: np.ndarray | None = None, hierarchy_time_var_max: float = 0.,
-                  r_min: float = 0., r_max: float = np.inf, last_arrival: float = np.inf) -> PencilGroups:
+def pencil_groups(om: OMPose, source: GroupSource) -> PencilGroups:
     r"""The groups of the pencils seen from one OM (steps 1-8 of the module docstring).
 
     Parameters
     ----------
-    receiver : (3,) array
-        OM centre :math:`\mathbf o`, m.
-    look : (3,) array
-        OM axis :math:`\hat\ell`.
-    origin : float
-        Clock origin of the OM, ns; :math:`t_e` = pencil time - ``origin``.
-    position, direction, w0, w2, clocks, major, var_major, var_minor
-        Pencils (:class:`lighthit._prompt_numba.Pencils`); ``clocks`` is their
-        time.
-    shape : (P, 7) array
-        :func:`lighthit._prompt_numba.pencil_shape` of the pencils.
-    polynomial : (4,) array
-        OM acceptance :math:`a_0..a_3`.
-    R : float
-        Glass radius, m.
-    radial_log_step, clock_step, theta_min, theta_ratio : float
-        Cells: ``merge_log_r``, ``merge_tau_ns`` (ns), ``merge_theta_min``
-        (rad), ``merge_theta_ratio`` of ``PromptConfig``.
-    speed_ref : float
-        :math:`v_{ref}`, the fastest group speed of the tables, m/ns.
-    gauss_x, gauss_w : arrays
-        The width rule: nodes and weights of the standard normal (cubature
-        of step 7); for ``radial_only`` the rule
-        :func:`lighthit._receiver_screening.inverse_angle_rule`
-        (``tangent``, ``weighted_sec2``).
-    covariance_tolerance : float
-        Relative angular variance above which a pencil is wide.
-    selected : (S,) int64 array, optional
-        Only these pencils.
-    radial_only : bool
-        Screening: two angles per wide group and no spread for pencils
-        pointing away from the OM.
-    hierarchy_parent, next_node : (P,) int64 arrays, optional
-        Pencils in preorder with parents (``-2``) before their children
-        (step 2).
-    hierarchy_smoothing : float
-        The distance of a standing parent from the cone, in spreads.
-    theta_thresholds, theta_lut, theta_first : optional
-        Tables of the angle cells.
-    geometry_ids : (P,) int64 array, optional
-        Shared emission geometries
-        (:func:`lighthit._receiver_emission_geometry.share_pencil_geometry`).
-    geometry_count : int
-        Their number.
-    hierarchy_time_var : (P,) array, optional
-        Variance of the children's times about a parent, ns^2; a parent with
-        more than ``hierarchy_time_var_max`` does not stand for them.
-    hierarchy_time_var_max : float
-        That limit, ns^2.
-    r_min, r_max : float
-        Radial range of the tables, m.
-    last_arrival : float
-        :math:`\tau_{last}`, ns: light that arrives later than this after
-        the clock of the OM is needed in the charge alone and shares one
-        clock cell.
+    om : OMPose
+    source : GroupSource
+        The pencils, the acceptance and the settings of the groups, the same
+        for every OM.
 
     Returns
     -------
@@ -1306,42 +1524,51 @@ def pencil_groups(receiver: np.ndarray, look: np.ndarray, origin: float, positio
     rule is the 3-node Gauss-Hermite rule of the standard normal:
 
     >>> from lighthit._prompt_numba import pencil_shape
-    >>> nodes, weights = np.polynomial.hermite.hermgauss(3)
     >>> direction, major = np.array([[0.0, 0.0, 1.0]]), np.array([[1.0, 0.0, 0.0]])
-    >>> groups = pencil_groups(receiver=np.array([1.0, 0.0, 3.0]), look=np.array([0.0, 0.0, 1.0]),
-    ...     origin=0.0, position=np.zeros((1, 3)), direction=direction, w0=np.ones(1), w2=np.zeros(1),
+    >>> pencils = SourcePencils(position=np.zeros((1, 3)), direction=direction, w0=np.ones(1), w2=np.zeros(1),
     ...     clocks=np.zeros(1), major=major, var_major=np.zeros(1), var_minor=np.zeros(1),
-    ...     shape=pencil_shape(direction=direction, major=major, position_covariance=np.zeros((1, 6))),
-    ...     polynomial=np.array([1.0, 0.0, 0.0, 0.0]), R=0.216, radial_log_step=0.02, clock_step=0.5,
-    ...     theta_min=2e-3, theta_ratio=0.08, speed_ref=0.22, gauss_x=nodes * np.sqrt(2.0),
-    ...     gauss_w=weights / np.sqrt(np.pi), covariance_tolerance=1 / 36)
+    ...     shape=pencil_shape(direction=direction, major=major, position_covariance=np.zeros((1, 6))))
+    >>> grid = CellGrid(R=0.216, speed_ref=0.22, radial_log_step=0.02, clock_step=0.5, theta_min=2e-3,
+    ...     log_theta_ratio=math.log1p(0.08))
+    >>> nodes, weights = np.polynomial.hermite.hermgauss(3)
+    >>> width = WidthRule(nodes=nodes * np.sqrt(2.0), weights=weights / np.sqrt(np.pi), covariance_tolerance=1 / 36)
+    >>> source = GroupSource(pencils=pencils, polynomial=np.array([1.0, 0.0, 0.0, 0.0]), grid=grid, width=width)
+    >>> om = OMPose(centre=np.array([1.0, 0.0, 3.0]), look=np.array([0.0, 0.0, 1.0]), origin=0.0)
+    >>> groups = pencil_groups(om, source)
     >>> groups.radii.round(6).tolist(), groups.angles.round(6).tolist(), float(groups.moments[0, 0, 0])
     ([3.162278], [0.321751], 1.0)
     """
-    table = _empty_table(len(w0) // 32)
+    # the loop reads these arrays pencil by pencil: local names spare the count of a reference at every read
+    position, direction, w0, w2, clocks, major, var_major, var_minor, shape = source.pencils
+    parent, next_node, smoothing, time_var, time_var_max = source.parents
+    polynomial, grid, width, radii = source.polynomial, source.grid, source.width, source.radii
+    geometry_ids = source.shared.ids
+    table = _empty_table(min(len(w0) // PENCILS_PER_GROUP, FIRST_ROWS))
     used = 0
-    log_theta = math.log1p(theta_ratio)
-    powers = np.empty((3, 4))
-    monomials = 10 if polynomial[3] == 0. else 20
-    store = _empty_store(geometry_count)
+    acceptance = OMAcceptance(look=om.look, polynomial=polynomial,
+                              monomials=10 if polynomial[3] == 0. else MONOMIALS, powers=np.empty((3, 4)))
+    store = _empty_store(source.shared.count)
+    has_shared = len(geometry_ids) > 0
+    has_parents = len(parent) > 0
+    has_time_var = len(time_var) > 0
 
-    count = len(w0) if selected is None else len(selected)
     cursor = 0
     inside = 0
     outside = 0
-    while cursor < count:
-        index = cursor
+    while cursor < len(w0):
+        p = cursor
         cursor += 1
-        p = index if selected is None else selected[index]
         if w0[p] == 0. and w2[p] == 0.:
             continue
 
         # 1. geometry, from the store when the emission point is shared;
         # a parent inside the glass or outside the tables descends to its children
-        found = _find_geometry(store=store, shared=-1 if geometry_ids is None else geometry_ids[p],
-                               receiver=receiver, position=position[p], t_emit=clocks[p] - origin, R=R,
-                               r_min=r_min, r_max=r_max, speed_ref=speed_ref, radial_log_step=radial_log_step,
-                               clock_step=clock_step, last_arrival=last_arrival)
+        if has_shared and geometry_ids[p] >= 0:
+            found = _shared_geometry(store=store, shared=geometry_ids[p], centre=om.centre, position=position[p],
+                                     t_emit=clocks[p] - om.origin, grid=grid, radii=radii)
+        else:
+            found = _find_geometry(centre=om.centre, position=position[p], t_emit=clocks[p] - om.origin, grid=grid,
+                                   radii=radii)
         if found.status == INSIDE_GLASS:
             inside += 1
             continue
@@ -1349,66 +1576,54 @@ def pencil_groups(receiver: np.ndarray, look: np.ndarray, origin: float, positio
             outside += 1
             continue
         geometry = found.geometry
+        r = geometry.r
         sx = direction[p, 0]
         sy = direction[p, 1]
         sz = direction[p, 2]
 
         # 2. a parent stands for its children (the next pencils, then
         # skipped) or descends to them (and is skipped itself)
-        if hierarchy_parent is not None and hierarchy_parent[p] == -2:
+        if has_parents and parent[p] == ROOT_PARENT:
             if not parent_stands(geometry=geometry, sx=sx, sy=sy, sz=sz, var_major=var_major[p],
-                                 position_trace=shape[p, 6], smoothing=hierarchy_smoothing):
+                                 position_trace=shape[p, 6], smoothing=smoothing):
                 continue
-            if (hierarchy_time_var is not None and hierarchy_time_var[p] > hierarchy_time_var_max
+            if (has_time_var and time_var[p] > time_var_max
                     and not _all_late(clocks, p + 1, next_node[p],
-                                      origin + last_arrival + CELL_CROSSING_NS - geometry.r / speed_ref)):
+                                      om.origin + grid.last_arrival + CELL_CROSSING_NS - r / grid.speed_ref)):
                 continue
             cursor = next_node[p]
 
         # 3. frame of the pencil
         cosine = min(1., max(-1., geometry.hx * sx + geometry.hy * sy + geometry.hz * sz))
         frame = pencil_frame(hx=geometry.hx, hy=geometry.hy, hz=geometry.hz, sx=sx, sy=sy, sz=sz,
-                             cosine=cosine, major=major[p], look=look)
+                             cosine=cosine, major=major[p], look=om.look)
 
         # 4. angular spread seen from the OM
-        r = geometry.r
-        threshold = covariance_tolerance * (frame.theta * frame.theta + (R / r) ** 2)
-        spread = angular_spread(ax=major[p, 0], ay=major[p, 1], az=major[p, 2], shape=shape[p],
-                                var_major=var_major[p], var_minor=var_minor[p], r=r, nx=frame.nx,
-                                ny=frame.ny, nz=frame.nz, threshold=threshold)
-        wide = spread.wide and not (radial_only and frame.theta > math.pi / 2)
+        threshold = width.covariance_tolerance * (frame.theta * frame.theta + (grid.R / r) ** 2)
+        spread = angular_spread(ax=major[p, 0], ay=major[p, 1], az=major[p, 2],
+                                shape=shape[p], var_major=var_major[p], var_minor=var_minor[p], r=r,
+                                nx=frame.nx, ny=frame.ny, nz=frame.nz, threshold=threshold)
+        wide = spread.wide and not (width.radial_only and frame.theta > math.pi / 2)
 
         # 5. cell of the group
-        cell = angle_cell(theta=frame.theta, sine=frame.sine, r=r, cap=geometry.cap, R=R,
-                          theta_min=theta_min, log_theta_ratio=log_theta, theta_thresholds=theta_thresholds,
-                          theta_lut=theta_lut, theta_first=theta_first)
+        cell = angle_cell(theta=frame.theta, sine=frame.sine, r=r, cap=geometry.cap, grid=grid)
         if used == len(table.keys):
             table = _grow_groups(table)
-        used, row_index = _group_row(table, used, geometry.radial_cell, geometry.clock_cell, int(cell.hit),
-                                      cell.index, int(wide))
-        row = table.values[row_index]
+        key = CellKey(radial=geometry.radial_cell, clock=geometry.clock_cell, hit=int(cell.hit), angle=cell.index,
+                      wide=int(wide))
+        placed = _group_row(table, used, key)
+        used = placed.used
+        row = table.values[placed.row]
 
         # 6. sums of the group
-        _add_pencil(row=row, w0=w0[p], w2=w2[p], sx=sx, sy=sy, sz=sz, look_monomials=wide and not radial_only,
-                    frame=frame, look=look, polynomial=polynomial, powers=powers, monomials=monomials,
-                    coordinate=cell.coordinate, geometry=geometry, spread=spread)
+        _add_pencil(row=row, w0=w0[p], w2=w2[p], sx=sx, sy=sy, sz=sz,
+                    look_monomials=wide and not width.radial_only, om=acceptance, geometry=geometry, frame=frame,
+                    spread=spread, coordinate=cell.coordinate)
 
-    # 7. one node per narrow group, the nodes of the width rule per wide one
-    emitted_nodes = _emit_nodes(table=table, used=used, R=R, radial_only=radial_only, polynomial=polynomial,
-                                gauss_x=gauss_x, gauss_w=gauss_w)
-    nodes = emitted_nodes.nodes
-    emitted = emitted_nodes.count
-    shape_samples = emitted_nodes.shape_samples
-
-    # 8. the nodes back onto the cells
-    regrouped = _regroup(radii=nodes.radii[:emitted], angles=nodes.angles[:emitted],
-                         clocks=nodes.clocks[:emitted], spreads=nodes.spreads[:emitted],
-                         moments=nodes.moments[:emitted], masses=nodes.masses[:emitted], R=R,
-                         radial_log_step=radial_log_step, clock_step=clock_step, theta_min=theta_min,
-                         theta_ratio=theta_ratio, speed_ref=speed_ref, theta_thresholds=theta_thresholds,
-                         theta_lut=theta_lut, theta_first=theta_first, last_arrival=last_arrival)
-    radii = regrouped.radii
-    for k in range(len(radii)):
-        radii[k] = min(r_max, max(r_min, radii[k]))
-    return PencilGroups(radii, regrouped.angles, regrouped.clocks, regrouped.spreads, regrouped.moments,
-                        shape_samples, inside, outside)
+    # 7-8. one node per narrow group, the nodes of the width rule per wide one, back onto the cells
+    regrouped = _regroup(groups=FilledTable(table, used), grid=grid, width=width, polynomial=polynomial)
+    for k in range(len(regrouped.radii)):
+        regrouped.radii[k] = min(radii.r_max_m, max(radii.r_min_m, regrouped.radii[k]))
+    return PencilGroups(radii=regrouped.radii, angles=regrouped.angles, clocks=regrouped.clocks,
+                        spreads=regrouped.spreads, moments=regrouped.moments, shape_samples=regrouped.shape_samples,
+                        inside=inside, outside=outside)

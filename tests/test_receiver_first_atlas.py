@@ -224,22 +224,10 @@ def test_grazing_hit_and_miss_cannot_merge_into_one_source_group(atlas):
 
 
 def test_source_width_uses_cubature_without_changing_emitted_photon_mass(atlas):
-    from lighthit._receiver_first_groups import pencil_groups
-    from lighthit._prompt_numba import pencil_shape
-    from lighthit.receiver_first_atlas import normal_rule
+    from lighthit._receiver_first_groups import OMPose,pencil_groups
     from lighthit.prompt import PromptConfig
-    p=_pencils([0.],variance=.001)
-    cfg=PromptConfig()
-    rule=normal_rule(3)
-    x=rule.nodes
-    w=rule.weights
-    shape=pencil_shape(p['direction'],p['major'],p['pos_cov'])
-    out=pencil_groups(receiver=np.array([0.,0.,3.08]),look=np.array([0.,0.,1.]),origin=0.,
-        position=p['position'],direction=p['direction'],w0=p['w0'],w2=p['w2'],clocks=p['time'],
-        major=p['major'],var_major=p['var_major'],var_minor=p['var_minor'],shape=shape,
-        polynomial=np.array([1.,0.,0.,0.]),R=atlas.radius_m,radial_log_step=cfg.merge_log_r,
-        clock_step=cfg.merge_tau_ns,theta_min=cfg.merge_theta_min,theta_ratio=cfg.merge_theta_ratio,
-        speed_ref=max(atlas.tables['speed']),gauss_x=x,gauss_w=w,covariance_tolerance=0.)
+    source=atlas.group_arguments(_pencils([0.],variance=.001),np.array([1.]),PromptConfig(),covariance_tolerance=0.)
+    out=pencil_groups(OMPose(centre=np.array([0.,0.,3.08]),look=np.array([0.,0.,1.]),origin=0.),source)
     assert out.shape_samples==9
     assert out.moments[:,0,0].sum()==pytest.approx(1.,rel=1e-14)
     assert out.moments[:,1,0].sum()==pytest.approx(-1.,rel=1e-14)
