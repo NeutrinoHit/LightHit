@@ -59,7 +59,7 @@ Approximations: the longitudinal and path quadratures of the segment solver
 ``tests/test_first_charge_only.py::test_stationary_directional_charge_matches_time_transport``
 compares the result with the time-integrated order 1 of the binned route
 (relative difference below 3e-3 on its case). The number of segments, not
-the accuracy, is controlled by the caller (:func:`lighthit.muon.universal_primary.split_source`).
+the accuracy, is controlled by the caller (:func:`lighthit.muon.track_pieces.split_source`).
 Docs: ``docs/muon-primary-transport.md``, "Stationary charge".
 """
 from __future__ import annotations

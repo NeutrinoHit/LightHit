@@ -111,7 +111,7 @@ if TYPE_CHECKING:
     from ..phase_functions import PhaseFunction
     from ..sources import SpectralLightElements
     from .muon_packets import SourcePacket
-    from .secondary_first import SecondaryReceivers
+    from .secondary_parts import SecondaryReceivers
 
 __all__ = ["HaloLine", "StepLight", "LightAlongAxis", "TrackAlongAxis", "halo_steps", "compile_halo_line",
            "step_light", "ring_distribution", "light_along_axis", "track_along_axis", "halo_nodes", "line_order1"]
@@ -153,7 +153,7 @@ AZIMUTH_NODES = 16
 # ---------------------------------------------------------------------------
 
 class HaloLine(NamedTuple):
-    """The halo of one muon as a luminous line (step 2).
+    r"""The halo of one muon as a luminous line (step 2).
 
     Attributes
     ----------
@@ -171,7 +171,7 @@ class HaloLine(NamedTuple):
     photons : (B,) array
         Photons of the halo in every band times the spectral efficiency.
     angular : (M,) array
-        :math:`W` on equidistant nodes of :math:`\\mu` from -1 to 1.
+        :math:`W` on equidistant nodes of :math:`\mu` from -1 to 1.
     """
 
     axis: np.ndarray
@@ -192,7 +192,7 @@ class StepLight(NamedTuple):
 
 
 class LightAlongAxis(NamedTuple):
-    """Share :math:`\\Lambda(z)` of the halo light emitted before :math:`z`."""
+    r"""Share :math:`\Lambda(z)` of the halo light emitted before :math:`z`."""
 
     z_m: np.ndarray      #: increasing coordinates, (L,), m
     share: np.ndarray    #: from 0 to 1, (L,)
@@ -446,7 +446,7 @@ def line_order1(line: HaloLine, receivers: SecondaryReceivers, optics: LineOptic
     ----------
     line : HaloLine
         The halo.
-    receivers : lighthit.muon.secondary_first.SecondaryReceivers
+    receivers : lighthit.muon.secondary_parts.SecondaryReceivers
         The J OMs.
     optics : lighthit.muon.line_light.LineOptics
         Water, spectrum, acceptance and time bins.
@@ -464,7 +464,7 @@ def line_order1(line: HaloLine, receivers: SecondaryReceivers, optics: LineOptic
     A line of 20 m; the OM 5 m aside sees more than the OM at 30 m:
 
     >>> from lighthit.direct_ring import example_kernel
-    >>> from lighthit.muon.secondary_first import secondary_receivers
+    >>> from lighthit.muon.secondary_parts import secondary_receivers
     >>> kernel = example_kernel([[5., 0., 10.], [30., 0., 10.]])
     >>> optics = LineOptics.of(kernel)
     >>> z = np.array([0., 20.])

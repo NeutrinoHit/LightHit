@@ -193,6 +193,10 @@ FLOAT_BYTES = np.dtype(np.float64).itemsize
 MAX_PAYLOAD_BYTES = 512 * 2 ** 20
 
 
+class SourceTooLarge(ValueError):
+    """The cells of a joint source would take more memory than ``max_payload_bytes``."""
+
+
 # ---------------------------------------------------------------------------
 # Kernels of step 5
 # ---------------------------------------------------------------------------
@@ -498,12 +502,12 @@ class CellCentroids:
 
 @dataclass(frozen=True)
 class ConeMoments:
-    """Light and angular moments of the cells (step 5).
+    r"""Light and angular moments of the cells (step 5).
 
     Attributes
     ----------
     angular : (B, K, C) array
-        :math:`A_{bk,\\ell m}`, ph/nm.
+        :math:`A_{bk,\ell m}`, ph/nm.
     photons_per_nm : (B, K) array
         :math:`N_{bk}`, ph/nm.
     """
@@ -853,7 +857,7 @@ def _check_settings(*, degree: int, azimuthal_degree: int, chord_order: int, chu
 
 
 def _spectral_nodes(wavelength_nm: np.ndarray, phase_index: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """:math:`\\lambda_b`, :math:`n_b` as float vectors of the same length, positive and finite."""
+    r""":math:`\lambda_b`, :math:`n_b` as float vectors of the same length, positive and finite."""
     wavelengths = np.atleast_1d(np.asarray(wavelength_nm, float))
     phase = np.atleast_1d(np.asarray(phase_index, float))
     if (wavelengths.ndim != 1 or not len(wavelengths) or phase.shape != wavelengths.shape
@@ -872,7 +876,7 @@ def _reference_time(source: SpectralLightElements, reference_ns: float | None) -
 
 
 def _frame_basis(frame: AxisFrame) -> np.ndarray:
-    """Rows :math:`(\\hat e_1, \\hat e_2, \\hat a)` of ``frame``; ``ValueError`` unless right-handed orthonormal."""
+    r"""Rows :math:`(\hat e_1, \hat e_2, \hat a)` of ``frame``; ``ValueError`` unless right-handed orthonormal."""
     basis = np.stack((frame.first, frame.second, frame.axis))
     if (np.asarray(frame.centre_m).shape != (3,) or not np.isfinite(frame.centre_m).all()
             or not np.isfinite(basis).all() or not np.allclose(basis @ basis.T, np.eye(3), atol=FRAME_ROUNDOFF)
@@ -959,8 +963,8 @@ def compile_joint_source(source: SpectralLightElements, wavelength_nm: np.ndarra
         at 4096, no faster above (``NUMBA_NUM_THREADS=1 python
         scripts/time_joint_source.py``, 2026-12-12).
     max_payload_bytes : int
-        Largest size of the cells, bytes; above it ``ValueError`` names
-        ``max_payload_bytes`` and the route takes the axial basis for that
+        Largest size of the cells, bytes; above it :class:`SourceTooLarge`
+        is raised and the route takes the axial basis for that
         packet. :data:`MAX_PAYLOAD_BYTES`.
 
     Returns
@@ -1011,8 +1015,8 @@ def compile_joint_source(source: SpectralLightElements, wavelength_nm: np.ndarra
     cells = joint_cells(nodes, cell_steps)
     payload = payload_bytes(count=len(cells.keys), bands=len(wavelengths), channels=len(layout.kept))
     if payload > max_payload_bytes:
-        raise ValueError(f'joint source payload {payload} exceeds max_payload_bytes={max_payload_bytes}; '
-                         'use coarser cell steps or the axial-slice basis for this packet')
+        raise SourceTooLarge(f'joint source payload {payload} exceeds max_payload_bytes={max_payload_bytes}; '
+                             'use coarser cell steps or the axial-slice basis for this packet')
 
     # 4. centroids
     centroids = cell_centroids(source, nodes, cells)

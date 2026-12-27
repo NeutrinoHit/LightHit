@@ -114,7 +114,7 @@ from .line_light import LineOptics, LineOrder1, triangle_sides
 if TYPE_CHECKING:
     from ..phase_functions import PhaseFunction
     from ..sources import SpectralLightElements
-    from .secondary_first import SecondaryReceivers
+    from .secondary_parts import SecondaryReceivers
 
 __all__ = ["ConeNodes", "TracksAtOMs", "on_line", "cone_line_order1", "cone_nodes", "nodes_around_the_photon",
            "nodes_along_the_line", "tracks_at_oms"]
@@ -198,7 +198,7 @@ def cone_line_order1(tracks: Sequence[SpectralLightElements], receivers: Seconda
     ----------
     tracks : sequence of lighthit.sources.SpectralLightElements
         Per OM the pieces that shine on it (:func:`on_line`).
-    receivers : lighthit.muon.secondary_first.SecondaryReceivers
+    receivers : lighthit.muon.secondary_parts.SecondaryReceivers
         The J OMs, one per entry of ``tracks``.
     optics : lighthit.muon.line_light.LineOptics
         Water, spectrum, acceptance and time bins.
@@ -212,9 +212,9 @@ def cone_line_order1(tracks: Sequence[SpectralLightElements], receivers: Seconda
     Example
     -------
     >>> from lighthit.direct_ring import example_kernel
-    >>> from lighthit.muon.secondary_first import secondary_receivers
-    >>> from lighthit.muon.universal_primary import _example_inputs
-    >>> muon = _example_inputs()[1]
+    >>> from lighthit.muon.secondary_parts import secondary_receivers
+    >>> from lighthit.muon.universal_primary import example_inputs
+    >>> muon = example_inputs()[1]
     >>> kernel = example_kernel([[2., 0., 25.], [20., 0., 25.]])
     >>> receivers = secondary_receivers(kernel, np.arange(2), np.zeros(2))
     >>> light = cone_line_order1([muon, muon], receivers, LineOptics.of(kernel))
@@ -268,8 +268,8 @@ def on_line(pieces: SpectralLightElements, position_m: np.ndarray, phase_index: 
     The OM at 2 m, the OM at 0.3 m, a slow muon:
 
     >>> from dataclasses import replace
-    >>> from lighthit.muon.universal_primary import _example_inputs
-    >>> muon = _example_inputs()[1]
+    >>> from lighthit.muon.universal_primary import example_inputs
+    >>> muon = example_inputs()[1]
     >>> index = np.array([1.35])
     >>> on_line(muon, np.array([2., 0., 25.]), index).tolist()
     [True]
@@ -315,7 +315,7 @@ def tracks_at_oms(tracks: Sequence[SpectralLightElements], receivers: SecondaryR
     ----------
     tracks : sequence of lighthit.sources.SpectralLightElements
         Per OM its pieces.
-    receivers : lighthit.muon.secondary_first.SecondaryReceivers
+    receivers : lighthit.muon.secondary_parts.SecondaryReceivers
         The OMs.
 
     Returns
@@ -325,9 +325,9 @@ def tracks_at_oms(tracks: Sequence[SpectralLightElements], receivers: SecondaryR
     Example
     -------
     >>> from lighthit.direct_ring import example_kernel
-    >>> from lighthit.muon.secondary_first import secondary_receivers
-    >>> from lighthit.muon.universal_primary import _example_inputs
-    >>> muon = _example_inputs()[1]
+    >>> from lighthit.muon.secondary_parts import secondary_receivers
+    >>> from lighthit.muon.universal_primary import example_inputs
+    >>> muon = example_inputs()[1]
     >>> receivers = secondary_receivers(example_kernel([[2., 0., 25.]]), np.arange(1), np.zeros(1))
     >>> lines = tracks_at_oms([muon], receivers)
     >>> lines.across_m.tolist(), lines.first.tolist(), bool(np.isclose(lines.high_m - lines.low_m, muon.length_m)[0])

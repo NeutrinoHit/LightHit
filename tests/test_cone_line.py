@@ -9,7 +9,7 @@ import lighthit as lh  # noqa: E402
 from lighthit.muon import cone_line as cl  # noqa: E402
 from lighthit.muon.line_light import LineOptics  # noqa: E402
 from lighthit.muon.muon_integral import order1_integrals  # noqa: E402
-from lighthit.muon.secondary_first import SecondaryReceivers, secondary_receivers  # noqa: E402
+from lighthit.muon.secondary_parts import SecondaryReceivers, secondary_receivers  # noqa: E402
 from lighthit.single import single_spectrum  # noqa: E402
 from test_secondary_first import case  # noqa: E402
 
@@ -147,6 +147,7 @@ def test_route_gives_the_straight_tail_to_the_line_and_slow_pieces_to_the_rays(m
     from types import SimpleNamespace
     import lighthit.muon.universal_primary as route
     from lighthit.model import WavelengthQuadrature
+    from lighthit.muon import first_time_beta
     from test_universal_primary import First, Ge2, setup
     kernel, _ = setup()
     kernel.config = replace(kernel.config, threshold_pe=0.)
@@ -156,23 +157,24 @@ def test_route_gives_the_straight_tail_to_the_line_and_slow_pieces_to_the_rays(m
     cubature = SimpleNamespace(quadrature=WavelengthQuadrature([480.], [260.]), validate_optics=lambda *a, **k: True,
                                metadata=dict(beta_min=.95, first_entry_waveform_validation=dict(
                                    passed=validated, betas=[.95, 1.])))
-    monkeypatch.setattr(route, "direct_ring", lambda *a, **k: (np.zeros(1), np.zeros((1, bins)), {}))
-    monkeypatch.setattr(route, "combined_first_scattering_segment_bounds", lambda k, s, *a, **o: (np.ones(len(s)), {}))
+    monkeypatch.setattr("lighthit.direct_ring.direct_ring", lambda *a, **k: (np.zeros(1), np.zeros((1, bins)), {}))
+    monkeypatch.setattr("lighthit.muon.primary_paths.combined_first_scattering_segment_bounds",
+                        lambda k, s, *a, **o: (np.ones(len(s)), {}))
     monkeypatch.setattr(route.DirectGe2, "__call__",
                         lambda *a, **k: np.zeros(65, complex) if k["full"] else np.zeros(1, complex))
-    monkeypatch.setattr(route.first_time_beta, "supported_time_part", lambda kernel, part, **k: (
+    monkeypatch.setattr(first_time_beta, "supported_time_part", lambda kernel, part, **k: first_time_beta.TimePart(
         0., np.zeros(bins), (np.arange(len(part)), np.zeros(len(part)), part.length_m), 0))
     rays = []
 
     def exact(local, part, **options):
         rays.append(part.beta.tolist())
         return np.array([.02 * len(part)]), np.full((1, bins), .02 * len(part) / bins), {}
-    monkeypatch.setattr(route, "order1_integrals", exact)
+    monkeypatch.setattr("lighthit.muon.direct_order1.order1_integrals", exact)
 
-    def line(kernel, oms, tracks, **options):
-        assert oms.tolist() == [0] and [t.beta.tolist() for t in tracks] == [[.9999]]
+    def line(tracks, receivers, optics):
+        assert receivers.indices.tolist() == [0] and [t.beta.tolist() for t in tracks] == [[.9999]]
         return cl.LineOrder1(np.array([.03]), np.full((1, bins), .03 / bins))
-    monkeypatch.setattr(route, "_cone_line_profiles", line)
+    monkeypatch.setattr("lighthit.muon.primary_order1.cone_line_order1", line)
 
     def answer(on):
         rays.clear()

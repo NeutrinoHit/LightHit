@@ -234,7 +234,7 @@ class TimePart(NamedTuple):
         Its bins.
     leftovers : LeftoverIntervals
         (piece, low, high) of the intervals left for the direct integral,
-        for :func:`lighthit.muon.universal_primary.split_source`.
+        for :func:`lighthit.muon.track_pieces.split_source`.
     cached : int
         Number of pieces the anchors answered.
     """
@@ -913,7 +913,7 @@ def leftover_intervals(length_m: np.ndarray, frame: PieceFrame, answered: np.nda
     :math:`[0, z - u_2]` when :math:`z - u_2 > 0` and :math:`[z - u_1, L]`
     when :math:`z - u_1 < L`. The intervals are sorted by piece, and within a
     piece by position (the part before the answered range first), as
-    :func:`lighthit.muon.universal_primary.split_source` expects.
+    :func:`lighthit.muon.track_pieces.split_source` expects.
 
     Parameters
     ----------

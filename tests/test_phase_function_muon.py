@@ -14,7 +14,7 @@ from lighthit.muon.line_light import LineOptics  # noqa: E402
 from lighthit.muon.muon_integral import order1_integrals  # noqa: E402
 from lighthit.muon.packet_skip import bound_constants, packet_first_bounds  # noqa: E402
 from lighthit.muon.positive_fluence import photon_endpoints  # noqa: E402
-from lighthit.muon.secondary_first import SecondaryReceivers, secondary_receivers  # noqa: E402
+from lighthit.muon.secondary_parts import SecondaryReceivers, secondary_receivers  # noqa: E402
 from lighthit.muon.track_first_bounds import combined_first_scattering_segment_bounds  # noqa: E402
 from lighthit.prompt import spectral_tables  # noqa: E402
 from lighthit.single import single_spectrum  # noqa: E402

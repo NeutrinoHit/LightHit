@@ -78,7 +78,7 @@ SCANS = {
     "order >=2 axial cell": ("muon", "lighthit.muon.joint_muon:JointMuonConfig.ge2_z_step_m", (0.125, 0.5)),
     "order >=2 time cell": ("muon", "lighthit.muon.joint_muon:JointMuonConfig.ge2_tau_step_ns", (0.25, 1.0)),
     "order >=2 transverse cell": ("muon", "lighthit.muon.joint_muon:JointMuonConfig.ge2_transverse_step_m", (0.05, 0.2)),
-    "centroid block": ("muon", "lighthit.muon.joint_muon:CENTROID_PAIR_BLOCK", (32, 512)),
+    "centroid block": ("muon", "lighthit.muon.ge2_omission:CENTROID_PAIR_BLOCK", (32, 512)),
     "tail cell": ("muon", "lighthit.muon.ge2_beta_response:TAIL_CELL_M", (0.125, 0.5)),
     "tail harmonic": ("muon", "lighthit.muon.ge2_beta_response:TAIL_AZIMUTHAL_DEGREE", (2, 3)),
     "tail time step": ("muon", "lighthit.muon.ge2_beta_response:TAIL_TIME_STEP_NS", (0.01, 0.1, 0.5)),

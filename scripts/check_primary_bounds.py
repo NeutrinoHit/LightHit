@@ -89,23 +89,23 @@ def check_bounds(route, source, ancestry, *, primary_uid: int, budget_pe: float 
     -------
     BoundCheck
     """
-    from lighthit.muon import universal_primary
+    from lighthit.muon import primary_paths, universal_primary
     from lighthit.muon.muon_integral import order1_integrals
     from lighthit.prompt import PromptConfig
 
     calls = []
-    bound_function = universal_primary.combined_first_scattering_segment_bounds
+    bound_function = primary_paths.combined_first_scattering_segment_bounds
 
     def recording(kernel, partial, receiver_m, **options):
         result = bound_function(kernel, partial, receiver_m, **options)
         calls.append((kernel, partial, np.asarray(receiver_m, float), options, result.bounds_pe))
         return result
 
-    universal_primary.combined_first_scattering_segment_bounds = recording
+    primary_paths.combined_first_scattering_segment_bounds = recording
     try:
         route(source, ancestry, primary_uid=primary_uid)
     finally:
-        universal_primary.combined_first_scattering_segment_bounds = bound_function
+        primary_paths.combined_first_scattering_segment_bounds = bound_function
 
     config = PromptConfig(element_method="segment", screen=False)
     oms, bounds, charges = [], [], []

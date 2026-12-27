@@ -209,9 +209,10 @@ def test_blind_fallback_margin_above_current_is_taken():
 
 
 def test_rejected_audit_counts_the_light_of_other_sources_like_step_3():
-    from lighthit.muon.adaptive_screen import PreviewScores, solve_rejected
+    from lighthit.muon.adaptive_screen import PreviewScores, rejected_audit
     scores = PreviewScores(charge_pe=np.zeros((2, 3)), direct_and_known_pe=np.array([0., .6]),
                            scattered=np.zeros(2), known=np.array([0., .6]), forced=np.zeros(2, bool))
     evaluated = np.array([True, False])
-    audit = solve_rejected(lambda ids: np.array([[0., .5, 0.]]), scores, evaluated, threshold=1.)
+    scores.charge_pe[1] = [0., .5, 0.]
+    audit = rejected_audit(np.flatnonzero(~evaluated), scores, threshold=1., seconds=0.)
     assert audit.recovered_active == [1]

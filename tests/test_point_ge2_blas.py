@@ -209,29 +209,6 @@ def test_the_sum_of_sources_does_not_depend_on_the_number_of_threads():
     np.testing.assert_array_equal(*answers)
 
 
-def test_greedy_skip_matches_sequential_choice():
-    from lighthit.muon.joint_muon import _greedy_skip
-    rng = np.random.default_rng(9)
-    for _ in range(50):
-        packets, receivers = int(rng.integers(0, 30)), int(rng.integers(1, 8))
-        predicted = rng.normal(size=(packets, receivers))*rng.exponential(1., (packets, 1))
-        candidate = rng.uniform(size=(packets, receivers)) < .6
-        cost = rng.integers(1, 50, packets).astype(float)
-        budget = 1e-1*abs(predicted.sum(0)); budget[0] = 0.
-        skip, omitted = _greedy_skip(predicted, candidate, cost, budget, 3.)
-        for j in range(receivers):
-            pool = [n for n in range(packets) if candidate[n, j]]
-            expected = np.zeros(packets, bool); used = 0.
-            if pool and budget[j] > 0:
-                ratio = np.array([cost[n]/max(3.*abs(predicted[n, j]), 1e-300) for n in pool])
-                for index in np.argsort(-ratio, kind='stable'):
-                    n = pool[index]; charge = 3.*abs(predicted[n, j])
-                    if used+charge <= budget[j]:
-                        used += charge; expected[n] = True
-            np.testing.assert_array_equal(skip[:, j], expected)
-            assert omitted[j] == used/3.
-
-
 def numpy_operator(bundle, frame, points_m, angular, times_ns, receivers_m, looks, alpha, out_scale, *,
                    azimuthal_degree, radial_window_m=(3., 300.)):
     r"""The operator of the module docstring of :mod:`lighthit.muon.point_ge2_blas` as a plain sum.

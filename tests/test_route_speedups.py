@@ -44,9 +44,8 @@ def test_order1_and_muon_settings_are_checked():
         MuonConfig(ge2_fold_tolerance=0.0)
 
 
-def test_muon_route_settings_and_missing_fold():
+def test_muon_route_settings():
     from lighthit.muon.api import route_config
-    from lighthit.muon.joint_muon import secondary_fold
     config = route_config()
     assert config.ge2_fold
     assert (config.first_source, config.first_axial_m, config.first_axial_family_GeV) == ("axial", 100.0, 1.0)
@@ -55,8 +54,6 @@ def test_muon_route_settings_and_missing_fold():
     # the parents tile the pixels of both units
     assert config.first_prompt.fused_pixel_face % config.first_prompt.fine_parent_pixel_face == 0
     assert config.first_prompt.pixel_face % config.first_prompt.fine_parent_pixel_face == 0
-    missing = secondary_fold(object(), None, {})
-    assert (missing.bundle, missing.fold, missing.reason) == (None, None, "no prepared band fold")
 
 
 def test_shower_route_order1_settings():

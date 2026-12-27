@@ -51,8 +51,10 @@ Method
    .. math::
        Q^{(0)}_j + m P_j \ge T,
 
-   the forced ones and the sentinels are solved, each OM once
-   (``evaluate``). After every round (:func:`round_feedback`):
+   the forced ones and the sentinels are solved, each OM once. The
+   selection hands them out (:meth:`AdaptiveSelection.batches`) and takes
+   their charge back (:meth:`AdaptiveSelection.accept`). After every round
+   (:func:`round_feedback`):
 
    * a solved OM with a score below :math:`T` but :math:`F_j \ge T` (a
      surprise) forces every OM of its cluster;
@@ -68,8 +70,8 @@ Method
    The rounds stop when a round adds no OM. In the last allowed round, or at
    :math:`T = 0`, every OM is solved if any is still wanted
    (:data:`FALLBACK_LIMIT`).
-4. **Audit** (``audit_all_rejected``, :func:`solve_rejected`): every OM left
-   out is solved too, and those above :math:`T` are recorded; for
+4. **Audit** (``audit_all_rejected``): every OM left out is a last batch, and
+   those above :math:`T` are recorded (:func:`rejected_audit`); for
    measurements of the screen. The record of the whole screen is made by
    :func:`screen_audit`.
 
@@ -80,7 +82,7 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
 from time import perf_counter
-from typing import TYPE_CHECKING, Callable, NamedTuple
+from typing import TYPE_CHECKING, Callable, Iterator, NamedTuple
 
 import numpy as np
 
@@ -117,7 +119,7 @@ FALLBACK_MARGIN = 'all OMs: the required margin exceeds maximum_margin'
 
 @dataclass(frozen=True)
 class AdaptiveScreenConfig:
-    """Margins of the preview-driven OM selection and its rounds.
+    r"""Margins of the preview-driven OM selection and its rounds.
 
     Smaller and larger values of every field (margin 1 to 4, safety 1 to 3,
     sentinels 1/256 to 1/16, 2 to 6 rounds, largest margin 32 to 512) give the
@@ -132,11 +134,11 @@ class AdaptiveScreenConfig:
     Attributes
     ----------
     scatter_margin : float
-        Initial margin :math:`m \\ge 1` on the preview scattered charge. At
+        Initial margin :math:`m \ge 1` on the preview scattered charge. At
         :math:`m = 4` an OM is solved when the preview charge is a quarter
         of what the threshold needs.
     feedback_safety : float
-        Factor :math:`s \\ge 1` on the largest observed ratio of the solved
+        Factor :math:`s \ge 1` on the largest observed ratio of the solved
         to the preview scattered charge: the margin is set 50 % above the
         worst preview seen.
     sentinel_fraction : float
@@ -148,7 +150,7 @@ class AdaptiveScreenConfig:
         wanted.
     maximum_margin : float
         A margin above this forces every OM: an OM with :math:`Q^{(0)}_j = 0`
-        is solved when :math:`P_j \\ge T/m`, which at :math:`m = 128` is 0.8 %
+        is solved when :math:`P_j \ge T/m`, which at :math:`m = 128` is 0.8 %
         of :math:`T`. That this solves nearly every OM with any preview charge
         is an estimate, not a measurement.
     audit_all_rejected : bool
@@ -199,12 +201,12 @@ class DetectorGroups:
 
 @dataclass
 class PreviewScores:
-    """The parts of the score of every OM (step 1).
+    r"""The parts of the score of every OM (step 1).
 
     Attributes
     ----------
     charge_pe : (R, 3) array
-        Charge of orders 0, 1, :math:`\\ge 2`, pe: the preview as given, then
+        Charge of orders 0, 1, :math:`\ge 2`, pe: the preview as given, then
         the solved charge of every OM that a round solves (the rounds write
         into it).
     direct_and_known_pe : (R,) array
@@ -257,13 +259,13 @@ class PreviewScores:
 
 @dataclass(frozen=True)
 class RoundFeedback:
-    """What one solved round tells (step 3).
+    r"""What one solved round tells (step 3).
 
     Attributes
     ----------
     surprises : (S,) int array
         Solved OMs with :math:`Q^{(0)}_j + m P_j < T` but solved charge
-        :math:`F_j \\ge T`.
+        :math:`F_j \ge T`.
     reopened_clusters : (C,) array
         Their clusters.
     margin : float
@@ -279,7 +281,7 @@ class RoundFeedback:
 
 @dataclass(frozen=True)
 class SolvedRound:
-    """Record of one round of step 3, as written to the audit.
+    r"""Record of one round of step 3, as written to the audit.
 
     Attributes
     ----------
@@ -292,7 +294,7 @@ class SolvedRound:
     solve_seconds : float
         Wall time of the solve and the feedback, s.
     active_in_batch : int
-        Solved OMs with :math:`F_j \\ge T`.
+        Solved OMs with :math:`F_j \ge T`.
     surprises : list of int
         The surprises of :class:`RoundFeedback`.
     reopened_clusters : list
@@ -313,7 +315,7 @@ class SolvedRound:
 
 @dataclass(frozen=True)
 class RejectedAudit:
-    """Record of step 4, as written to the audit.
+    r"""Record of step 4, as written to the audit.
 
     Attributes
     ----------
@@ -324,7 +326,7 @@ class RejectedAudit:
     solve_seconds : float
         Wall time of the solve, s.
     recovered_active : list of int
-        Those with solved charge :math:`\\ge T`.
+        Those with solved charge :math:`\ge T`.
     round : str
         Constant label of this record among the rounds.
     """
@@ -337,7 +339,7 @@ class RejectedAudit:
 
 @dataclass(frozen=True)
 class ScreenAudit:
-    """What the screen did, for the measurements of the selection.
+    r"""What the screen did, for the measurements of the selection.
 
     Attributes
     ----------
@@ -349,7 +351,7 @@ class ScreenAudit:
     margin : float
         Margin after the last round.
     initial_score_candidates : int
-        OMs with :math:`Q^{(0)}_j + m P_j \\ge T` at the starting margin.
+        OMs with :math:`Q^{(0)}_j + m P_j \ge T` at the starting margin.
     forced_by_preview : int
         OMs with ``forced`` set in the preview; OMs forced only by a
         non-finite preview value are not counted.
@@ -407,30 +409,15 @@ class WantedRound:
     fallback: str | None
 
 
-@dataclass(frozen=True)
-class RoundOutcome:
-    """What :func:`solve_round` returns.
-
-    Attributes
-    ----------
-    record : SolvedRound
-        The round, for the audit.
-    feedback : RoundFeedback
-        What the round tells for the next one.
-    """
-    record: SolvedRound
-    feedback: RoundFeedback
-
-
 class ScreenResult(NamedTuple):
-    """Result of :func:`adaptive_candidates`; a tuple that unpacks as ``charge_pe, evaluated, audit``.
+    r"""Result of :func:`adaptive_candidates`; a tuple that unpacks as ``charge_pe, evaluated, audit``.
 
     It stays a tuple because the route unpacks it into its own record.
 
     Attributes
     ----------
     charge_pe : (R, 3) array
-        Solved charge of orders 0, 1, :math:`\\ge 2` of the solved OMs; the
+        Solved charge of orders 0, 1, :math:`\ge 2` of the solved OMs; the
         preview for the others.
     evaluated : (R,) bool array
         Solved OMs.
@@ -452,7 +439,7 @@ def adaptive_candidates(preview: Preview, detector: DetectorArray, threshold: fl
                         evaluate: Callable[[np.ndarray], np.ndarray],
                         config: AdaptiveScreenConfig | None = None,
                         extra_charge: np.ndarray | None = None) -> ScreenResult:
-    """Solve the OMs that the preview and the solved OMs point to, each once.
+    r"""Solve the OMs that the preview and the solved OMs point to, each once.
 
     Parameters
     ----------
@@ -462,10 +449,10 @@ def adaptive_candidates(preview: Preview, detector: DetectorArray, threshold: fl
     detector : DetectorArray
         ``positions_m`` and ``identifiers`` (``cluster_id``, ``string_id``).
     threshold : float
-        :math:`T \\ge 0`, pe; it applies to the charge of the whole event.
+        :math:`T \ge 0`, pe; it applies to the charge of the whole event.
     evaluate : callable
         ``evaluate(indices)`` returns the solved charge (len, 3) of orders 0,
-        1, :math:`\\ge 2` of those OMs.
+        1, :math:`\ge 2` of those OMs.
     config : AdaptiveScreenConfig, optional
         Margins and rounds of the screen; default ``AdaptiveScreenConfig()``.
     extra_charge : (R,) array, optional
@@ -490,47 +477,134 @@ def adaptive_candidates(preview: Preview, detector: DetectorArray, threshold: fl
     >>> result.evaluated.tolist(), result.audit['margin']
     ([True, False], 4.0)
     """
-    config = config or AdaptiveScreenConfig()
-    count = len(detector.positions_m)
-    check_detector_and_threshold(count, threshold)
-    groups = detector_groups(detector)
+    selection = AdaptiveSelection(preview, detector, threshold, config=config, extra_charge=extra_charge)
+    for indices in selection.batches():
+        selection.accept(evaluate(indices))
+    return selection.result()
 
-    # 1. scores
-    scores = preview_scores(preview, extra_charge, count)
-    evaluated = np.zeros(count, bool)
-    margin = config.scatter_margin
 
-    # 2. sentinels
-    sentinel = string_sentinels(scores.direct_and_known_pe, scores.scattered, clusters=groups.clusters,
-                                strings=groups.strings, threshold=threshold,
-                                sentinel_fraction=config.sentinel_fraction)
-    ensure_one_solved(scores, margin=margin, threshold=threshold, sentinel=sentinel)
+class AdaptiveSelection:
+    """The rounds of the screen: OMs to solve go out, their charge comes back.
 
-    # 3. rounds: each solves the wanted OMs, writes their F into scores.charge_pe and
-    #    evaluated, and forces the reopened clusters (scores.forced); returns the new margin
-    history: list = []
-    fallback = None
-    for iteration in range(config.max_rounds + 1):
-        wanted = wanted_oms(scores, margin=margin, sentinel=sentinel, threshold=threshold,
-                            evaluated=evaluated, last_round=iteration == config.max_rounds)
-        fallback = wanted.fallback or fallback
-        if not len(wanted.indices):
-            break
-        outcome = solve_round(evaluate, wanted.indices, iteration=iteration, scores=scores,
-                              evaluated=evaluated, score=wanted.score, clusters=groups.clusters,
-                              threshold=threshold, margin=margin, config=config)
-        fallback = outcome.feedback.fallback or fallback
-        history.append(outcome.record)
-        margin = outcome.feedback.margin
+    Attributes
+    ----------
+    scores : PreviewScores
+        Step 1; ``charge_pe`` receives the charge of every solved OM.
+    evaluated : (R,) bool array
+        Solved OMs.
+    sentinel : (R,) bool array
+        Sentinels of step 2.
+    margin : float
+        :math:`m` of the current round.
+    fallback : str or None
+        Why every OM is solved, if it is.
+    history : list
+        Record of every round.
 
-    # 4. audit of the OMs left out: solves them too (writes into scores.charge_pe, evaluated)
-    if config.audit_all_rejected and np.any(~evaluated):
-        history.append(solve_rejected(evaluate, scores, evaluated, threshold=threshold))
+    Example
+    -------
+    Two OMs on one string; only the first is near the threshold. Its solved
+    charge confirms the preview, so no other round follows:
 
-    audit = screen_audit(config=config, history=history, scores=scores, preview=preview,
-                         sentinel=sentinel, evaluated=evaluated, margin=margin,
-                         fallback=fallback, threshold=threshold)
-    return ScreenResult(charge_pe=scores.charge_pe, evaluated=evaluated, audit=audit.as_dict())
+    >>> from types import SimpleNamespace
+    >>> detector = SimpleNamespace(positions_m=np.zeros((2, 3)),
+    ...     identifiers=dict(cluster_id=np.zeros(2, int), string_id=np.zeros(2, int)))
+    >>> preview = SimpleNamespace(charge_components_pe=np.array([[0.0, 0.2, 0.1], [0.0, 1e-4, 0.0]]),
+    ...                           forced=np.zeros(2, bool))
+    >>> selection = AdaptiveSelection(preview, detector, threshold=0.5)
+    >>> for indices in selection.batches():
+    ...     print(indices.tolist())
+    ...     selection.accept(np.array([[0.0, 0.3, 0.2]]))
+    [0]
+    >>> selection.result().charge_pe[0].tolist()
+    [0.0, 0.3, 0.2]
+    """
+
+    def __init__(self, preview: Preview, detector: DetectorArray, threshold: float, *,
+                 config: AdaptiveScreenConfig | None = None, extra_charge: np.ndarray | None = None) -> None:
+        """Scores and sentinels (steps 1 and 2); parameters as in :func:`adaptive_candidates`."""
+        self.config = config or AdaptiveScreenConfig()
+        self.preview = preview
+        self.threshold = threshold
+        count = len(detector.positions_m)
+        check_detector_and_threshold(count, threshold)
+        self.groups = detector_groups(detector)
+
+        # 1. scores
+        self.scores = preview_scores(preview, extra_charge, count)
+        self.evaluated = np.zeros(count, bool)
+        self.margin = self.config.scatter_margin
+
+        # 2. sentinels
+        self.sentinel = string_sentinels(
+            self.scores.direct_and_known_pe, self.scores.scattered, clusters=self.groups.clusters,
+            strings=self.groups.strings, threshold=threshold, sentinel_fraction=self.config.sentinel_fraction)
+        ensure_one_solved(self.scores, margin=self.margin, threshold=threshold, sentinel=self.sentinel)
+        self.fallback = None
+        self.history: list = []
+        self._batch = np.empty(0, int)
+
+    def batches(self) -> Iterator[np.ndarray]:
+        """The OMs of every round (steps 3 and 4); :meth:`accept` must follow each batch.
+
+        Yields
+        ------
+        (S,) int array
+            OMs to solve now, each OM once.
+        """
+        # 3. rounds: the feedback of a round decides which OMs the next one wants
+        for iteration in range(self.config.max_rounds + 1):
+            wanted = wanted_oms(self.scores, margin=self.margin, sentinel=self.sentinel, threshold=self.threshold,
+                                evaluated=self.evaluated, last_round=iteration == self.config.max_rounds)
+            self.fallback = wanted.fallback or self.fallback
+            if not len(wanted.indices):
+                break
+            began = perf_counter()
+            self._batch = wanted.indices
+            yield wanted.indices
+            self._learn(iteration, wanted, began=began)
+
+        # 4. audit of the OMs left out
+        rejected = np.flatnonzero(~self.evaluated)
+        if self.config.audit_all_rejected and len(rejected):
+            began = perf_counter()
+            self._batch = rejected
+            yield rejected
+            self.history.append(rejected_audit(rejected, self.scores, threshold=self.threshold,
+                                               seconds=perf_counter() - began))
+
+    def accept(self, solved_pe: np.ndarray) -> None:
+        r"""Take the solved charge of orders 0, 1, :math:`\ge 2` of the last batch, (S, 3), pe."""
+        solved_pe = np.asarray(solved_pe, float)
+        if solved_pe.shape != (len(self._batch), 3):
+            raise ValueError(f"evaluate must return charge of shape ({len(self._batch)}, 3), "
+                             f"got {solved_pe.shape}")
+        if not np.isfinite(solved_pe).all():
+            raise ValueError("evaluate must return finite charge")
+        self.scores.charge_pe[self._batch] = solved_pe
+        self.evaluated[self._batch] = True
+
+    def _learn(self, iteration: int, wanted: WantedRound, *, began: float) -> None:
+        """Compare the solved round with the preview: new margin, reopened clusters, record (step 3)."""
+        scores, new = self.scores, wanted.indices
+        solved_pe = scores.charge_pe[new]
+        total = solved_pe.sum(1) + scores.known[new]
+        feedback = round_feedback(new, solved_pe=solved_pe, total=total, score=wanted.score,
+                                  direct_and_known_pe=scores.direct_and_known_pe, scattered=scores.scattered,
+                                  clusters=self.groups.clusters, threshold=self.threshold, margin=self.margin,
+                                  config=self.config)
+        force_reopened_clusters(scores, feedback, clusters=self.groups.clusters)
+        self.history.append(round_record(iteration, new, total=total, feedback=feedback, threshold=self.threshold,
+                                         margin=self.margin, seconds=perf_counter() - began))
+        self.fallback = feedback.fallback or self.fallback
+        self.margin = feedback.margin
+
+    def result(self) -> ScreenResult:
+        """Charge, solved OMs and audit after the last batch."""
+        audit = screen_audit(config=self.config, history=self.history, scores=self.scores, preview=self.preview,
+                             sentinel=self.sentinel, evaluated=self.evaluated, margin=self.margin,
+                             fallback=self.fallback, threshold=self.threshold)
+        return ScreenResult(charge_pe=self.scores.charge_pe, evaluated=self.evaluated, audit=audit.as_dict())
 
 
 def check_detector_and_threshold(count: int, threshold: float) -> None:
@@ -634,71 +708,6 @@ def ensure_one_solved(scores: PreviewScores, *, margin: float, threshold: float,
         sentinel[int(np.argmax(scores.direct_and_known_pe + scores.scattered))] = True
 
 
-def solve_round(evaluate: Callable[[np.ndarray], np.ndarray], new: np.ndarray, *, iteration: int,
-                scores: PreviewScores, evaluated: np.ndarray, score: np.ndarray,
-                clusters: np.ndarray, threshold: float, margin: float,
-                config: AdaptiveScreenConfig) -> RoundOutcome:
-    r"""Solve the OMs ``new``, learn from them and force what the feedback asks for (step 3).
-
-    Writes the solved charge into ``scores.charge_pe`` and ``evaluated``, and
-    the reopened clusters, or every OM at a fallback, into ``scores.forced``.
-
-    Parameters
-    ----------
-    evaluate : callable
-        ``evaluate(indices)`` -> (len, 3), pe.
-    new : (S,) int array
-        OMs to solve in this round.
-    iteration : int
-        Index of the round.
-    scores : PreviewScores
-        Step 1; changed in place.
-    evaluated : (R,) bool array
-        Solved OMs; changed in place.
-    score : (R,) array
-        :math:`Q^{(0)}_j + m P_j` of this round.
-    clusters : (R,) array
-        Cluster labels.
-    threshold : float
-        :math:`T`, pe.
-    margin : float
-        :math:`m` of this round.
-    config : AdaptiveScreenConfig
-
-    Returns
-    -------
-    RoundOutcome
-
-    Example
-    -------
-    One OM with :math:`P = 0.2` is solved to :math:`F^s = 0.8`, a ratio 4; the
-    margin becomes :math:`s \cdot 4 = 6`:
-
-    >>> scores = PreviewScores(charge_pe=np.zeros((2, 3)), direct_and_known_pe=np.zeros(2),
-    ...                        scattered=np.array([0.2, 0.0]), known=np.zeros(2),
-    ...                        forced=np.zeros(2, bool))
-    >>> evaluated = np.zeros(2, bool)
-    >>> outcome = solve_round(lambda ids: np.array([[0.0, 0.8, 0.0]]), np.array([0]),
-    ...     iteration=0, scores=scores, evaluated=evaluated, score=np.array([0.8, 0.0]),
-    ...     clusters=np.zeros(2, int), threshold=1.0, margin=4.0, config=AdaptiveScreenConfig())
-    >>> evaluated.tolist(), outcome.record.margin_before, outcome.feedback.margin
-    ([True, False], 4.0, 6.0)
-    """
-    began = perf_counter()
-    solved_pe = solved_charge(evaluate, new)
-    scores.charge_pe[new] = solved_pe
-    evaluated[new] = True
-    total = solved_pe.sum(1) + scores.known[new]
-    feedback = round_feedback(new, solved_pe=solved_pe, total=total, score=score,
-                              direct_and_known_pe=scores.direct_and_known_pe,
-                              scattered=scores.scattered, clusters=clusters, threshold=threshold,
-                              margin=margin, config=config)
-    force_reopened_clusters(scores, feedback, clusters=clusters)
-    record = round_record(iteration, new, total=total, feedback=feedback, threshold=threshold,
-                          margin=margin, seconds=perf_counter() - began)
-    return RoundOutcome(record=record, feedback=feedback)
-
-
 def force_reopened_clusters(scores: PreviewScores, feedback: RoundFeedback, *,
                             clusters: np.ndarray) -> None:
     """Force the OMs of the reopened clusters, or every OM at a fallback (step 3).
@@ -741,25 +750,23 @@ def round_record(iteration: int, new: np.ndarray, *, total: np.ndarray, feedback
                        margin_before=margin, margin_after=feedback.margin)
 
 
-def solve_rejected(evaluate: Callable[[np.ndarray], np.ndarray], scores: PreviewScores,
-                   evaluated: np.ndarray, *, threshold: float) -> RejectedAudit:
-    r"""Solve every OM that is still left out and record those above :math:`T` (step 4).
-
-    Writes the solved charge into ``scores.charge_pe`` and ``evaluated``.
+def rejected_audit(rejected: np.ndarray, scores: PreviewScores, *, threshold: float,
+                   seconds: float) -> RejectedAudit:
+    r"""Record of the OMs that the rounds left out, after they were solved (step 4).
 
     An OM is recorded when its solved charge plus the light of the other
     sources ``scores.known`` is :math:`\ge T`, the same :math:`F_j` as in step 3.
 
     Parameters
     ----------
-    evaluate : callable
-        ``evaluate(indices)`` -> (len, 3), pe.
+    rejected : (S,) int array
+        OMs that the rounds left out.
     scores : PreviewScores
-        Step 1; ``charge`` is changed in place.
-    evaluated : (R,) bool array
-        Solved OMs; changed in place to all True.
+        With the solved charge of those OMs in ``charge_pe``.
     threshold : float
         :math:`T`, pe.
+    seconds : float
+        Wall time of their solve, s.
 
     Returns
     -------
@@ -767,21 +774,15 @@ def solve_rejected(evaluate: Callable[[np.ndarray], np.ndarray], scores: Preview
 
     Example
     -------
-    >>> scores = PreviewScores(charge_pe=np.zeros((2, 3)), direct_and_known_pe=np.zeros(2), scattered=np.zeros(2),
+    >>> scores = PreviewScores(charge_pe=np.array([[0.0, 0.0, 0.0], [0.0, 2.0, 0.0]]),
+    ...                        direct_and_known_pe=np.zeros(2), scattered=np.zeros(2),
     ...                        known=np.zeros(2), forced=np.zeros(2, bool))
-    >>> evaluated = np.array([True, False])
-    >>> audit = solve_rejected(lambda ids: np.array([[0.0, 2.0, 0.0]]), scores, evaluated, threshold=1.0)
-    >>> audit.recovered_active, evaluated.tolist()
-    ([1], [True, True])
+    >>> rejected_audit(np.array([1]), scores, threshold=1.0, seconds=0.0).recovered_active
+    [1]
     """
-    remaining = np.flatnonzero(~evaluated)
-    began = perf_counter()
-    solved_pe = solved_charge(evaluate, remaining)
-    scores.charge_pe[remaining] = solved_pe
-    evaluated[remaining] = True
-    return RejectedAudit(indices=remaining.tolist(), receivers=len(remaining),
-                         solve_seconds=perf_counter() - began,
-                         recovered_active=remaining[solved_pe.sum(1) + scores.known[remaining] >= threshold].tolist())
+    total = scores.charge_pe[rejected].sum(1) + scores.known[rejected]
+    return RejectedAudit(indices=rejected.tolist(), receivers=len(rejected), solve_seconds=seconds,
+                         recovered_active=rejected[total >= threshold].tolist())
 
 
 def screen_audit(*, config: AdaptiveScreenConfig, history: list, scores: PreviewScores,
@@ -950,34 +951,6 @@ def string_sentinels(direct_and_known_pe: np.ndarray, scattered: np.ndarray, *, 
                 if direct_and_known_pe[brightest] + scattered[brightest] >= sentinel_fraction * threshold:
                     sentinel[brightest] = True
     return sentinel
-
-
-def solved_charge(evaluate: Callable[[np.ndarray], np.ndarray], indices: np.ndarray) -> np.ndarray:
-    """The solved charge of the OMs ``indices``, checked (step 3).
-
-    Parameters
-    ----------
-    evaluate : callable
-        ``evaluate(indices)`` -> (len, 3).
-    indices : (S,) int array
-
-    Returns
-    -------
-    (S, 3) array
-        Finite, pe.
-
-    Example
-    -------
-    >>> solved_charge(lambda ids: np.ones((len(ids), 3)), np.array([4, 7])).shape
-    (2, 3)
-    """
-    solved_pe = np.asarray(evaluate(indices), float)
-    if solved_pe.shape != (len(indices), 3):
-        raise ValueError(f"evaluate must return charge of shape ({len(indices)}, 3), "
-                         f"got {solved_pe.shape}")
-    if not np.isfinite(solved_pe).all():
-        raise ValueError("evaluate must return finite charge")
-    return solved_pe
 
 
 def round_feedback(new: np.ndarray, *, solved_pe: np.ndarray, total: np.ndarray, score: np.ndarray,

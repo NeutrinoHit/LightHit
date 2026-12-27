@@ -93,48 +93,6 @@ def test_one_packet_equals_grouped_order1_of_its_steps(tmp_path, secondary_glass
     assert metadata['packets'][0]['prompt_receivers'] == 2
 
 
-def test_budgets_of_the_parts_add_to_at_most_epsilon(tmp_path):
-    # sum_{p,u} eps_{p,u} = sum_b eps/B sum_p C0(E_{p,b})/C0_b <= eps
-    from lighthit.muon.secondary_first import packet_part, secondary_receivers, secondary_spectrum
-    kernel, source, packets = case(tmp_path)
-    settings = lh.PromptConfig(element_method='grouped', screen=False, batch_charge_tolerance_pe=1e-6)
-    receivers = secondary_receivers(kernel, np.arange(3), np.zeros(3))
-    for fuse in (False, True):
-        spectrum = secondary_spectrum(kernel, source, fuse_bands=fuse)
-        total = 0.
-        for packet in packets[1:]:
-            for unit in spectrum.units:
-                selected = np.sort(packet.indices[unit.valid[packet.indices]])
-                if len(selected):
-                    total += packet_part(source, packet, unit, selected, receivers=receivers, spectrum=spectrum,
-                                         config=settings, radius_m=400.).budget_pe
-        # the primary (step 0) carries the rest of every band's light
-        share = [source.coefficient0[valid & (source.uid != 0)].sum()/source.coefficient0[valid].sum()
-                 for valid in spectrum.band_valid]
-        np.testing.assert_allclose(total, 1e-6*np.mean(share), rtol=1e-12)
-        assert total < 1e-6
-
-
-def test_far_oms_are_outside_the_support_of_every_packet(tmp_path):
-    from lighthit.muon.secondary_first import packet_part, secondary_receivers, secondary_spectrum
-    kernel, source, packets = case(tmp_path)
-    receivers = secondary_receivers(kernel, np.arange(3), np.zeros(3))
-    spectrum = secondary_spectrum(kernel, source, fuse_bands=False)
-    settings = lh.PromptConfig(element_method='grouped', screen=False)
-    for radius, expected in [(400., [0, 1]), (1000., [0, 1, 2])]:
-        part = packet_part(source, packets[1], spectrum.units[0], np.sort(packets[1].indices), receivers=receivers,
-                           spectrum=spectrum, config=settings, radius_m=radius)
-        assert part.receivers.tolist() == expected
-
-
-def test_steps_in_unit_keep_the_order_of_the_packet_and_only_valid_steps():
-    from lighthit.muon.secondary_first import steps_in_unit
-    packet = SourcePacket('shower', np.array([5, 1, 3, 0]), 1)
-    valid = np.array([True, False, False, True, False, True])
-    assert steps_in_unit(packet, valid).tolist() == [5, 3, 0]
-    assert steps_in_unit(packet, np.zeros(6, bool)).tolist() == []
-
-
 @pytest.mark.parametrize('changes, message', [
     (dict(radius_m=0.), 'radius'), (dict(radius_m=np.inf), 'radius'),
     (dict(skip_epsilon=1.), 'skip_epsilon'), (dict(skip_epsilon=-.1), 'skip_epsilon'),
@@ -148,90 +106,26 @@ def test_check_call_rejects_values_outside_the_method(tmp_path, changes, message
         check_call(source, **{**options, **changes})
 
 
-def test_grouped_settings_reject_other_element_methods_and_switch_the_screen_off():
-    from lighthit.muon.secondary_first import grouped_config
-    settings = grouped_config(lh.PromptConfig(screen=True))
-    assert settings.element_method == 'grouped' and not settings.screen
-    with pytest.raises(ValueError, match='grouped'):
-        grouped_config(lh.PromptConfig(element_method='pencils'))
+def test_the_omission_without_a_budget_gives_the_same_light_as_the_packets_in_turn():
+    """Seeds and rest are every part, only the order of the sum differs."""
+    from lighthit.muon.secondary_parts import example_secondary_call
+    call = example_secondary_call()
+    args = (call.kernel, call.full_source, call.packets, np.arange(2), np.zeros(2))
+    turn = evaluate_secondary_first(*args)
+    seeds = evaluate_secondary_first(*args, skip_epsilon=1e-300)
+    np.testing.assert_allclose(seeds.charge_pe, turn.charge_pe, rtol=1e-14)
+    np.testing.assert_allclose(seeds.bins_pe, turn.bins_pe, rtol=1e-13, atol=1e-300)
+    assert 'packet_skip' in seeds.metadata and 'packet_skip' not in turn.metadata
 
 
-def test_certificate_limits_zero_seed_charge_and_slack():
-    from lighthit.muon.secondary_skip import CERTIFICATE_ROUNDOFF, check_certificate
-    seed = np.array([10., 0.])
-    assert check_certificate(np.array([1., 0.]), seed, epsilon=.1) == pytest.approx(.1)
-    # exactly at the bound the roundoff slack lets the check pass; beyond the slack it fails
-    assert check_certificate(np.array([1. + 1e-12, 0.]), seed, epsilon=.1) > .1
-    with pytest.raises(RuntimeError):
-        check_certificate(np.array([1. * (1 + 10 * CERTIFICATE_ROUNDOFF), 0.]), seed, epsilon=.1)
-    with pytest.raises(RuntimeError):  # an omitted bound at an OM without a seed charge
-        check_certificate(np.array([0., 1e-30]), seed, epsilon=.1)
-
-
-def test_part_budget_of_all_the_light_of_a_unit_is_epsilon_over_bands(tmp_path):
-    from lighthit.muon.secondary_first import part_budget_pe, secondary_spectrum
-    kernel, source, _ = case(tmp_path)
-    spectrum = secondary_spectrum(kernel, source, fuse_bands=False)
-    for unit in spectrum.units:
-        whole = source.subset(unit.valid)
-        assert part_budget_pe(whole, unit, spectrum, batch_charge_tolerance_pe=1e-6) == pytest.approx(
-            1e-6 / spectrum.bands)
-
-
-def test_metadata_lists_charges_without_changing_the_sums_and_keeps_one_entry_format(tmp_path):
-    from lighthit.muon.secondary_first import example_secondary_case
-    from lighthit.muon.secondary_skip import units_with_skips
-    case = example_secondary_case()
-    result = evaluate_secondary_first(case.kernel, case.event, case.packets, np.arange(2), np.zeros(2))
-    assert isinstance(result.metadata['wavelengths'][0]['charge_pe_per_om'], list)
-    assert 'wavelength_yield_applied_twice' not in result.metadata
-    skipped = example_secondary_case()
-    outcome = units_with_skips(skipped.kernel, skipped.event, skipped.packets, receivers=skipped.receivers,
-                               spectrum=skipped.spectrum, config=skipped.config, radius_m=skipped.radius_m,
-                               sums=skipped.sums, epsilon=0., seed_fraction=.5)
-    plain = [entry for record in result.metadata['packets'] for entry in record['wavelengths']]
-    staged = [entry for record in outcome.rows for entry in record['wavelengths']]
-    assert all('stage' not in entry for entry in plain) and all(entry['stage'] == 'seed' or entry['stage'] == 'rest' for entry in staged)
-    assert {key for entry in plain for key in entry} - {'prompt_metadata'} == {key for entry in staged for key in entry} - {'prompt_metadata', 'stage'}
-
-
-@pytest.mark.parametrize("fuse_bands", [False, True])
-def test_budgets_of_all_parts_add_up_to_epsilon_and_secondaries_alone_stay_below(fuse_bands):
-    """sum_{p,u} eps_{p,u} = eps over all packets, primary included: a step emits in band b in exactly
-    one unit holding b, so each band contributes eps/B."""
-    from lighthit.muon.secondary_first import example_secondary_case, packet_part, steps_in_unit
-    case = example_secondary_case(fuse_bands=fuse_bands)
-    epsilon = case.config.batch_charge_tolerance_pe
-    total_pe = {'all': 0., 'secondary': 0.}
-    for packet in case.packets:
-        for unit in case.spectrum.units:
-            selected = steps_in_unit(packet, unit.valid)
-            if not len(selected):
-                continue
-            part = packet_part(case.event, packet, unit, selected=selected, receivers=case.receivers,
-                               spectrum=case.spectrum, config=case.config, radius_m=case.radius_m)
-            total_pe['all'] += part.budget_pe
-            if packet.kind != 'primary':
-                total_pe['secondary'] += part.budget_pe
-    assert total_pe['all'] == pytest.approx(epsilon, rel=1e-12)
-    assert total_pe['secondary'] < epsilon
-
-
-def test_part_order1_is_step_three_then_step_four():
-    from lighthit.muon.secondary_first import (add_part_to_sums, example_secondary_case, order1_of_part,
-                                               packet_part, part_order1, steps_in_unit)
-    split, whole = example_secondary_case(), example_secondary_case()
-    unit = split.spectrum.units[0]
-    packet = split.packets[2]
-    part = packet_part(split.event, packet, unit, selected=steps_in_unit(packet, unit.valid),
-                       receivers=split.receivers, spectrum=split.spectrum, config=split.config,
-                       radius_m=split.radius_m)
-    options = dict(unit=unit, packet_number=2, targets=part.receivers, receivers=split.receivers,
-                   spectrum=split.spectrum)
-    order = order1_of_part(split.kernel, part, common_charge=split.sums.common_charge, **options)
-    assert not split.sums.charge_pe.any()
-    add_part_to_sums(split.sums, unit, order)
-    part_order1(whole.kernel, part, sums=whole.sums, **options)
-    assert np.array_equal(split.sums.charge_pe, whole.sums.charge_pe)
-    assert np.array_equal(split.sums.bins_pe, whole.sums.bins_pe)
-    assert split.sums.charge_pe[0] > 0
+def test_metadata_has_one_row_per_packet_and_the_charge_of_every_band():
+    from lighthit.muon.secondary_parts import example_secondary_call
+    call = example_secondary_call()
+    result = evaluate_secondary_first(call.kernel, call.full_source, call.packets, np.arange(2), np.zeros(2))
+    bands = np.array([row['charge_pe_per_om'] for row in result.metadata['wavelengths']])
+    np.testing.assert_allclose(bands.sum(0), result.charge_pe, rtol=1e-13)
+    assert [row['packet'] for row in result.metadata['packets']] == [1, 2, 3, 4]
+    entry = result.metadata['packets'][1]['wavelengths'][0]
+    assert set(entry) == {'wavelength_nm', 'fused', 'source_elements', 'receivers', 'batch_charge_tolerance_pe',
+                          'prompt_metadata'}
+    assert result.metadata['wall_s'] > 0.

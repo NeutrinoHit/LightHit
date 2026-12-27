@@ -183,7 +183,7 @@ The `RuntimeWarning`s of the routes are still emitted.
 | Order 1, shower and muon secondaries | `KernelConfig.wavelength_nodes` (32) Gauss-Legendre nodes on the water range (350-600 nm); weights `s0w = w eta / lambda^2`, `s2w = w eta / (lambda^2 n^2)`; steps above threshold in every band form one fused unit with a frozen cone at the `s0w`-weighted mean phase index, each band keeping its own optics, yield and clock; the other steps per band | `prompt.py: spectral_tables`, `prompt.py: band_units` |
 | Order >=2, shower | source compiled in 3 node bands (nodes 10, 16, 21 of 32: 411.6, 481.0, 538.4 nm in the bundle), each with its own threshold, cone and yield, scaled by `w eta`; the other 29 nodes enter through folded kernels `sum_lambda L_l[lambda, j] K_lambda` | `band_fold.py: BandFold.of, fold_bundle`; `shower/ge2.py: node_sources` |
 | Order >=2, muon (primary atlas, beta < 1 tail, secondaries, near field) | all 32 nodes | `muon/track_ge2_primitive.py`, `muon/point_ge2_blas.py`, `near_field.py` |
-| Order >=2, muon primary, direct Filon batch | with the prepared fold (`ge2_band_fold`): the fold's 3 node bands and folded kernels for pieces whose fold residual at their beta is <= 1e-3, all 32 nodes for the others and for single-piece charges; without it all 32 nodes | `muon/universal_primary.py: DirectGe2.many, foldable`; `muon/filon_ge2.py: backward_ge2_filon_many(spectral=)` |
+| Order >=2, muon primary, direct Filon batch | with the prepared fold (`ge2_band_fold`): the fold's 3 node bands and folded kernels for pieces whose fold residual at their beta is <= 1e-3, all 32 nodes for the others and for single-piece charges; without it all 32 nodes | `muon/direct_ge2.py: DirectGe2.many`; `muon/prepared_fold.py`; `muon/filon_ge2.py: backward_ge2_filon_many(spectral=)` |
 | Order 1, muon primary | its own composite rule: 2-point Gauss-Legendre on every interval between water-table and efficiency knots (70 nodes on the bundle model), independent of `wavelength_nodes`; used by the atlas build, its optical contract and the direct segment fallback | `muon/optics_contract.py: primary_spectral_quadrature, track_first_optical_contract` |
 | Order 1, muon primary, beta < 1 pieces | `first-beta-charge.npz`: a correction mode fitted at build time with a 17-node learned cubature (`cubature_sha256` in its metadata) and normalised by the 70-node yield; at run time a table lookup | `muon/first_charge_beta_atlas.py`; `tools/tables/build_first_beta_charge.py` |
 | Preview (muon) | atlas built on the kernel's 32-node tables | `muon/preview.py: check_atlas_optics` |
@@ -268,8 +268,8 @@ and `muon/api.py: muon_kernel`).
 | q1 atlas, first-beta | manifest `status == "complete"`, SHA-256 of every file; optical contract (acceptance coefficients, area of the first OM, `g`, spectral order and node count, the 70-node spectral tables) by `optics_contract.py: contract_matches`; every OM's area exactly the atlas area; first-beta: SHA-256 of the base manifest, `synthetic_validation_passed` | `muon/track_first_atlas.py: TrackFirstAtlasStore.validate_kernel`; `muon/first_charge_beta_atlas.py` |
 | ge2 atlas, ge2-beta | row SHA-256; optics (32 node wavelengths and weights, absorption, scattering, phase and group index per node, `g`, acceptance coefficients, efficiency per node, one shared OM area, `beta = 1`, clock `1/c`) by `contract_matches`; ge2-beta: base validation plus identical fingerprint strings | `muon/track_ge2_primitive.py: track_ge2_optics_match`; `muon/ge2_charge_beta_atlas.py` |
 | preview atlas | same node count as the kernel, else a `ValueError` naming `wavelength_nodes`; wavelength, `mus`, `mut`, phase index, `s0w`, `s2w`, HG `g` within relative 1e-9 | `muon/preview.py: check_atlas_optics` |
-| direct >=2 fallback of the primary | the first 65-frequency bundle of the pack, its absorption equal to the kernel's within relative 1e-9 (`_portable.RTOL`) | `muon/universal_primary.py: DirectGe2`; `muon/filon_ge2.py` |
-| band fold in the muon primary | frequencies (atol 1e-12) and degree equal to the pack bundle's, no subdivision, bands within the kernel's nodes, the design residual recomputed for this kernel equal to the stored one within relative 1e-9; otherwise the fold is not used (every node is applied) and the reason is recorded in `timings['fold_unused']` | `muon/universal_primary.py: DirectGe2._load_fold` |
+| direct >=2 fallback of the primary | the first 65-frequency bundle of the pack, its absorption equal to the kernel's within relative 1e-9 (`_portable.RTOL`) | `muon/direct_ge2.py: DirectGe2`; `muon/filon_ge2.py` |
+| band fold in the muon primary | frequencies (atol 1e-12) and degree equal to the pack bundle's, no subdivision, bands within the kernel's nodes, the design residual recomputed for this kernel equal to the stored one within relative 1e-9; otherwise the fold is not used (every node is applied) and the reason is recorded in `timings['fold_unused']` | `muon/prepared_fold.py: prepared_fold` |
 
 `contract_matches`: accepted when the kernel's contract hashes to the stored
 fingerprint, or when the values stored in the table hash to that fingerprint
@@ -312,7 +312,7 @@ their >=2 sums every source point closer than 3 m to an OM: shower basis
 points (`radial_tail.py: radial_window_counts`, counted as `near`),
 secondary point sources (radial window of `muon/point_ge2_blas.py`), the part
 of a primary piece within 3 m of the OM (the interval `|u| < sqrt(9 - rho^2)`
-is cut out, `muon/universal_primary.py`), and the beta < 1 tail
+is cut out, `muon/primary_paths.py: radial_shell`), and the beta < 1 tail
 (`near_points="exclude"`). `near_field_ge2` then integrates the original
 steps within 3 m (6-point Gauss on 5 cm panels) with the >=2 Green function
 taken at 3 m along the same directions and the flight phase of the actual
@@ -412,7 +412,7 @@ stay below 1e-3 of the OM's seed charge (`muon/packet_skip.py`); secondary
 >=2 skips, per OM, pairs at least 3 packet sizes away while 3 times their
 summed predicted charge (one centroid point per packet at omega = 0) stays
 <= 1e-3 of the OM's predicted total, a prediction, not a bound
-(`muon/joint_muon.py: _ge2_skip_plan`).
+(`muon/ge2_omission.py: omission_plan`).
 
 **Event** (`event.py: EventTransport._compose`, `safety` 3, `max_rounds` 4;
 threshold `min(threshold_pe, detail_threshold_pe)`): showers first, each route called with the summed charge of the sources done so

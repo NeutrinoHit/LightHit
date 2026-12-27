@@ -8,10 +8,10 @@ pytest.importorskip("numba")
 import lighthit as lh  # noqa: E402
 from lighthit.muon import halo_line as hl  # noqa: E402
 from lighthit.muon.line_light import LineOptics  # noqa: E402
-from lighthit.muon.joint_muon import JointMuonConfig  # noqa: E402
+from lighthit.muon.settings import JointMuonConfig  # noqa: E402
 from lighthit.muon.muon_packets import axial_packets, example_muon_event, partition_muon  # noqa: E402
-from lighthit.muon.secondary_first import (SecondaryReceivers, evaluate_secondary_first,  # noqa: E402
-                                           secondary_receivers)
+from lighthit.muon.secondary_first import evaluate_secondary_first  # noqa: E402
+from lighthit.muon.secondary_parts import SecondaryReceivers, secondary_receivers  # noqa: E402
 from lighthit.prompt import spectral_tables  # noqa: E402
 from lighthit.single import single_spectrum  # noqa: E402
 from test_secondary_first import case  # noqa: E402
@@ -242,11 +242,12 @@ def test_a_family_born_late_never_joins_the_line():
 
 def test_the_order1_of_a_decay_electron_is_outside_the_prompt_window(tmp_path, secondary_glass):
     """The route puts the electron of a stopped muon at its own time: nothing of it in the bins of the muon."""
-    from lighthit.muon import joint_muon as jm
+    from lighthit.muon.packet_points import SecondaryOptics
+    from lighthit.muon.secondary_light import no_progress, secondary_order1
     kernel, _, _ = case(tmp_path, secondary_glass)
     ids, origins_ns = np.arange(2), np.zeros(2)
-    optics = jm._SecondaryOptics(ids=ids, origins_ns=origins_ns, positions_m=None, looks=None, alpha=None,
-                                 wavelength_nm=None, phase_index=None, scale=None, bundle=None)
+    optics = SecondaryOptics(ids=ids, origins_ns=origins_ns, positions_m=None, looks=None, alpha=None,
+                                 wavelength_nm=None, phase_index=None, scale=None, bundle=None, azimuthal_degree=0, radial_window_m=(3., 300.))
     config = JointMuonConfig(first_source="axial", first_halo_GeV=1., primary_uid=1)
 
     def order1(delay_ns, steps=slice(None)):
@@ -255,8 +256,8 @@ def test_the_order1_of_a_decay_electron_is_outside_the_prompt_window(tmp_path, s
         chosen[steps] = True
         event = event.subset(chosen)
         ancestry = dict(ancestry, element_family=ancestry["element_family"][chosen])
-        return jm._secondary_order1(kernel, event, partition_muon(event, ancestry, primary_uid=1), optics=optics,
-                                    progress=None, config=config)
+        return secondary_order1(kernel, event, partition_muon(event, ancestry, primary_uid=1), optics=optics,
+                                    progress=no_progress, config=config)
 
     late, without, prompt = order1(2000.), order1(2000., slice(0, 10)), order1(0.)
     np.testing.assert_allclose(late.bins_pe, without.bins_pe, rtol=1e-12, atol=0)
@@ -266,12 +267,13 @@ def test_the_order1_of_a_decay_electron_is_outside_the_prompt_window(tmp_path, s
 
 
 def test_route_adds_the_line_to_the_order1_of_the_other_families(tmp_path, secondary_glass):
-    from lighthit.muon import joint_muon as jm
+    from lighthit.muon.packet_points import SecondaryOptics
+    from lighthit.muon.secondary_light import no_progress, secondary_order1
     kernel, source, packets = case(tmp_path, secondary_glass)
     packets = [packets[0], replace(packets[1], root_energy_GeV=.5), packets[2], packets[3]]
-    optics = jm._SecondaryOptics(ids=np.arange(2), origins_ns=np.zeros(2), positions_m=None, looks=None, alpha=None,
-                                 wavelength_nm=None, phase_index=None, scale=None, bundle=None)
-    run = [jm._secondary_order1(kernel, source, packets, optics=optics, progress=None,
+    optics = SecondaryOptics(ids=np.arange(2), origins_ns=np.zeros(2), positions_m=None, looks=None, alpha=None,
+                                 wavelength_nm=None, phase_index=None, scale=None, bundle=None, azimuthal_degree=0, radial_window_m=(3., 300.))
+    run = [secondary_order1(kernel, source, packets, optics=optics, progress=no_progress,
                                 config=JointMuonConfig(first_source="axial", first_halo_GeV=energy))
            for energy in (0., 1.)]
     without = evaluate_secondary_first(kernel, source, [packets[0], *axial_packets(

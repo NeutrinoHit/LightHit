@@ -1,8 +1,5 @@
-"""Settings and plumbing of the muon route entry point (lighthit.muon.api)."""
-from dataclasses import replace
+"""Settings and tables of the muon route entry point (lighthit.muon.api)."""
 from types import SimpleNamespace
-
-import numpy as np
 
 from lighthit.muon import api
 from lighthit.prompt import ROUTE_PENCILS
@@ -15,25 +12,6 @@ def test_route_config_carries_the_documented_first_entry_settings():
     assert not prompt.screen
 
 
-def test_event_receivers_without_a_selection_keep_the_kernel_and_find_no_stream():
-    kernel = SimpleNamespace(config=SimpleNamespace(threshold_pe=1.))
-    selected = api._event_receivers(kernel, source=object(), receivers=None)
-    assert selected.kernel is kernel and selected.streamed is None
-
-
-def test_event_clock_keeps_a_given_origin_and_uses_the_fastest_light_otherwise(monkeypatch):
-    kernel = SimpleNamespace(detector=SimpleNamespace(positions_m=np.zeros((2, 3))))
-    steps = SimpleNamespace(start_m=None, direction=None, length_m=None, start_ns=None)
-    sample = {'group_index': np.array([1.36, 1.40])}
-    assert api._event_clock_ns(kernel, steps, sample, [5., 6.]).tolist() == [5., 6.]
-    seen = {}
-    import lighthit.basis_response as basis
-    monkeypatch.setattr(basis, 'earliest_element_arrival',
-                        lambda **options: seen.update(options) or np.zeros(2))
-    api._event_clock_ns(kernel, steps, sample, None)
-    assert seen['group_index'] == 1.36
-
-
 def test_tables_are_opened_once_and_reused():
     opened = object()
     calls = []
@@ -41,11 +19,3 @@ def test_tables_are_opened_once_and_reused():
     assert api.MuonTransport.tables(stub) is opened
     assert api.MuonTransport.tables(stub) is opened
     assert len(calls) == 1
-
-
-def test_streamed_direct_light_is_a_named_pair_and_goes_to_the_joint_call_as_a_tuple():
-    charge, bins = np.ones(2), np.ones((2, 3))
-    light = api._DirectLight(charge_pe=charge, bins_pe=bins, metadata={'ring': 1})
-    event = api._EventSource(elements=None, ancestry={}, origins_ns=None, direct=light)
-    assert event.direct.charge_pe is charge and event.direct.bins_pe is bins
-    assert event.direct.metadata == {'ring': 1}

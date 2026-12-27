@@ -396,3 +396,15 @@ def test_a_receiver_on_the_line_of_the_element_has_no_bound_and_input_is_checked
     assert on_line[0, 0] == np.inf
     with pytest.raises(ValueError, match='radii'):
         packet_first_bounds(element, [[3., 0., 0.]], [1.], tables, constants, receiver_radius_m=-1.)
+
+
+def test_certificate_limits_zero_seed_charge_and_slack():
+    from lighthit.muon.secondary_skip import CERTIFICATE_ROUNDOFF, check_certificate
+    seed = np.array([10., 0.])
+    assert check_certificate(np.array([1., 0.]), seed, epsilon=.1) == pytest.approx(.1)
+    # exactly at the bound the roundoff slack lets the check pass; beyond the slack it fails
+    assert check_certificate(np.array([1. + 1e-12, 0.]), seed, epsilon=.1) > .1
+    with pytest.raises(RuntimeError):
+        check_certificate(np.array([1. * (1 + 10 * CERTIFICATE_ROUNDOFF), 0.]), seed, epsilon=.1)
+    with pytest.raises(RuntimeError):  # an omitted bound at an OM without a seed charge
+        check_certificate(np.array([0., 1e-30]), seed, epsilon=.1)

@@ -155,6 +155,32 @@ electromagnetic families below 1 GeV as a line and omits no pair in axial mode.
 
 ## One event (`muon/joint_muon.py: transport_joint_muon`)
 
+`MuonTransport.__call__` (`muon/api.py`) makes four calls: the source of the event
+(`event_source.muon_source`), the preview (`preview.independent_preview`), the
+transport of the scattered light (`joint_muon.transport_joint_muon`) and the near
+field (`near_field.add_near_field`). Each module of the scattered light holds one
+step:
+
+| Step | Module of `lighthit.muon` | Main function |
+|---|---|---|
+| Elements, OM clock, order 0 | `event_source` | `muon_source`, `event_clock`, `direct_light` |
+| OM selection | `adaptive_screen` | `AdaptiveSelection` |
+| Sum of the sources on every OM | `joint_muon` | `transport_joint_muon` |
+| Primary | `universal_primary` | `transport_universal_primary` |
+| &nbsp;&nbsp;pieces and their geometry at an OM | `track_pieces` | `TrackPieces`, `piece_frame`, `split_source` |
+| &nbsp;&nbsp;what a table holds, what is left | `primary_paths` | `primary_paths` |
+| &nbsp;&nbsp;order 1 | `primary_order1`, `direct_order1` | `order1_charge`, `order1_profiles` |
+| &nbsp;&nbsp;orders ≥2 | `primary_ge2`, `direct_ge2` | `ge2_charge`, `ge2_spectra`, `ge2_bins` |
+| Secondaries | `secondary_light` | `secondary_joint_transport` |
+| &nbsp;&nbsp;packets, units, budgets | `muon_packets`, `secondary_parts` | `partition_muon`, `packet_part` |
+| &nbsp;&nbsp;order 1 | `secondary_first`, `halo_line` | `evaluate_secondary_first` |
+| &nbsp;&nbsp;weak packets left out, order 1 | `secondary_skip` | `PacketOmission` |
+| &nbsp;&nbsp;point sources of a packet | `packet_points`, `joint_source` | `packet_points` |
+| &nbsp;&nbsp;weak packets left out, orders ≥2 | `ge2_omission` | `omission_plan` |
+| &nbsp;&nbsp;orders ≥2 | `secondary_ge2`, `axial_band` | `secondary_ge2` |
+| Prepared wavelength fold | `prepared_fold` | `prepared_fold` |
+| Settings | `settings`, `primary_limits` | `JointMuonConfig`, `PrimaryLimits` |
+
 ```mermaid
 flowchart LR
     Steps["Muon steps and ancestry"] --> Ring["OM clock and order 0"]
@@ -182,7 +208,7 @@ flowchart LR
    beta classes) and the positive fluence atlas gives a cheap order 1 and >=2
    estimate per OM. It is an estimate, not a bound. Step by step, with
    figures: [muon-preview.md](muon-preview.md).
-4. **OM selection** (`muon/adaptive_screen.py: adaptive_candidates`): score
+4. **OM selection** (`muon/adaptive_screen.py: AdaptiveSelection`): score
    `q0 + margin * (q1 + q2)` plus light of other sources
    (`selection_extra_charge`), with the preview's scattered charges at the
    maximum of the acceptance; one sentinel OM per string; after each fine
@@ -211,7 +237,7 @@ flowchart LR
        otherwise the beta atlas, a batched axial-basis evaluation of slow pieces
        (`muon/ge2_beta_response.py`) or the direct pack evaluation with Filon
        panels (`muon/filon_ge2.py: backward_ge2_filon_many`). With a prepared
-       fold (`ge2_band_fold`) the Filon batch (`universal_primary.py:
+       fold (`ge2_band_fold`) the Filon batch (`direct_ge2.py:
        DirectGe2.many`) applies the folded kernels in the fold's 3 node bands
        (`spectral=`: their wavelengths, weights, phase indices and
        efficiencies) to every piece whose fold residual at its beta
@@ -253,7 +279,7 @@ flowchart LR
        Large families inside a piece also coarsen the time bins of nearby OMs
        (10 TeV, families from 10 GeV kept: bin L1 up to 1.6% on the nearest
        OMs, 0.1% with the 1 GeV cut). Measured by `scripts/route_speed/muon_split.py`.
-     * Order >=2: each packet becomes sparse joint source cells
+     * Order >=2 (`muon/secondary_ge2.py`): each packet becomes sparse joint source cells
        (`muon/joint_source.py`) applied to the pack with BLAS in float32
        batches (`muon/point_ge2_blas.py`). A per-OM budget bounds the omitted
        centroid predictions and estimates the charge loss. With `ge2_fold` the elements
@@ -275,6 +301,25 @@ sampling remain approximations. No isotropic acceptance factor is applied.
 The maximum-acceptance scalar preview still controls selection. Existing
 scalar-only preview atlases need rebuilding with
 `tools/tables/build_positive_fluence.py`; detailed primary atlases are reused.
+
+## Times and counters
+
+The functions of the physics hold no clocks and no counters. A step returns its
+result with a `metadata` dict, and the wrapper `step_time.timed` around it writes the
+seconds of the call there. The records are made from finished results in separate
+modules: `route_record` (event), `primary_record` (primary) and
+`secondary_first_record` (order 1 of the secondaries).
+
+| Key of `metadata` | Meaning |
+|---|---|
+| `elapsed_seconds`, `cpu_seconds` | the whole call after the preview |
+| `ballistic_seconds` | order 0 |
+| `batches[i]["primary"]["timings"]` | primary: `geometry_bounds_seconds`, then `q1_charge_seconds`, `ge2_charge_seconds`, `q1_time_seconds`, `ge2_time_seconds` |
+| `batches[i]["primary"]["ge2_direct_timings"]` | direct integrals of orders ≥2, `full_batch_work`, `fold_unused` |
+| `batches[i]["secondary"]["first_metadata"]` | order 1 of the secondaries: `wall_s`, `cpu_s`, packets, bands |
+| `batches[i]["secondary"]["ge2_batched_apply_cpu_s"]` | matrix products of the point sources |
+
+`cpu_seconds` and `cpu_s` are seconds of the whole process, summed over its threads.
 
 ## Detail threshold
 
@@ -300,7 +345,7 @@ points of the beta < 1 tail (`transport_hybrid_basis(near_points="exclude")`)
 are then added by the near-field clamp of `near_field.py`
 (`transport-kernel.md`); the OMs are listed in `metadata["near_field"]` and a
 `RuntimeWarning` names them. A primary line through the very centre of an OM
-raises `MuonTrackRefused` (a `ValueError` of `muon/universal_primary.py`);
+raises `MuonTrackRefused` (a `ValueError` of `muon/primary_paths.py`);
 `EventTransport` then re-runs that source with the shower route
 (`route_fallbacks`). Other near-field errors (`first_charge_only`,
 `muon_integral`) are not caught.
@@ -321,8 +366,12 @@ the same figures.
 
 ## Tests
 
-The building blocks are tested (`test_joint_muon`, `test_universal_primary`,
+The building blocks are tested (`test_event_source`, `test_joint_muon`,
+`test_universal_primary`, `test_track_pieces`, `test_primary_paths`,
+`test_primary_order1`, `test_primary_ge2`, `test_direct_ge2`, `test_prepared_fold`,
 `test_adaptive_screen`, `test_packet_skip`, `test_secondary_first`,
+`test_secondary_parts`, `test_secondary_light`, `test_secondary_ge2`,
+`test_ge2_omission`, `test_packet_points`, `test_step_time`,
 `test_point_ge2*`, `test_track_*`, `test_filon_ge2`, `test_*_beta_atlas`,
 `test_positive_fluence`, `test_primary_polyline`, `test_joint_source`,
 `test_muon_integral`, `test_first_charge_only`). The analytic route tests

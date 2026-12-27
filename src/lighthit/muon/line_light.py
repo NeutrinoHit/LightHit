@@ -77,7 +77,7 @@ from ..prompt import acceptance_polynomial, spectral_tables
 if TYPE_CHECKING:
     from ..phase_functions import PhaseFunction
     from ..transport import TransportKernel
-    from .secondary_first import SecondaryReceivers
+    from .secondary_parts import SecondaryReceivers
 
 __all__ = ["LineOptics", "LineReceivers", "LineOrder1",
            "TriangleSides", "triangle_sides", "path_in_water", "glass_solid_angle", "hidden_by_glass",
@@ -90,14 +90,14 @@ __all__ = ["LineOptics", "LineReceivers", "LineOrder1",
 
 @dataclass(frozen=True)
 class LineOptics:
-    """Water, spectrum, acceptance and time bins of one call.
+    r"""Water, spectrum, acceptance and time bins of one call.
 
     Attributes
     ----------
     tables : dict of (B,) arrays
         Optics of the wavelength bands (:func:`lighthit.prompt.spectral_tables`).
     acceptance : (K,) array
-        Coefficients of :math:`1, c, c^2, \\dots` in :math:`a(c)`.
+        Coefficients of :math:`1, c, c^2, \dots` in :math:`a(c)`.
     edges_ns : (E,) array
         Uniform edges of the time bins from the clock origins, ns.
     phase_function : lighthit.phase_functions.PhaseFunction
@@ -202,7 +202,7 @@ def triangle_sides(r_m: float, sin_gamma: float, sin_alpha: float, sin_chi: floa
 
 @njit(cache=True, nogil=True, inline="always")
 def path_in_water(s_m: float, rho_m: float, radius_m: float) -> float:
-    """Path :math:`L = s + \\rho - 2R/3` of the photon to the glass, m.
+    r"""Path :math:`L = s + \rho - 2R/3` of the photon to the glass, m.
 
     Parameters
     ----------
@@ -226,7 +226,7 @@ def path_in_water(s_m: float, rho_m: float, radius_m: float) -> float:
 
 @njit(cache=True, nogil=True, inline="always")
 def glass_solid_angle(rho_m: float, radius_m: float) -> float:
-    """Solid angle :math:`\\kappa` of the glass over :math:`\\pi R^2/\\rho^2`: 1 far away, 2 at the glass.
+    r"""Solid angle :math:`\kappa` of the glass over :math:`\pi R^2/\rho^2`: 1 far away, 2 at the glass.
 
     Parameters
     ----------
@@ -238,7 +238,7 @@ def glass_solid_angle(rho_m: float, radius_m: float) -> float:
     Returns
     -------
     float
-        :math:`\\kappa`.
+        :math:`\kappa`.
 
     Example
     -------
@@ -284,12 +284,12 @@ def hidden_by_glass(r_m: float, s_m: float, rho_m: float, cos_gamma: float, sin_
 
 @njit(cache=True, nogil=True, inline="always")
 def polynomial_acceptance(acceptance: np.ndarray, cosine: float) -> float:
-    """Acceptance :math:`a(c)`, the polynomial with the coefficients ``acceptance`` at ``cosine``.
+    r"""Acceptance :math:`a(c)`, the polynomial with the coefficients ``acceptance`` at ``cosine``.
 
     Parameters
     ----------
     acceptance : (K,) array
-        Coefficients of :math:`1, c, c^2, \\dots`.
+        Coefficients of :math:`1, c, c^2, \dots`.
     cosine : float
         :math:`c`.
 

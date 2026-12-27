@@ -35,7 +35,7 @@ def test_fused_matches_generic_for_spectral_cones_and_signed_modes(flight):
 
 def test_direct_preserves_density_clock_and_partition(monkeypatch):
     from types import SimpleNamespace
-    from lighthit.muon.universal_primary import DirectGe2
+    from lighthit.muon.direct_ge2 import DirectGe2
     import lighthit.muon.track_ge2_primitive as primitive
     omega=np.array([0.,.13,.77]);clock=3.7
     def evaluator(bundle,**kw):
