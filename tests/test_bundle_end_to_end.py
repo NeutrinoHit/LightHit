@@ -138,7 +138,7 @@ def test_bundle_end_to_end(request, tmp_path, monkeypatch):
     subprocess.run([sys.executable, "-m", "lighthit.laser_table", "--model", root / "model/bgvd-model.npz",
                     "--settings", root / "tables/shower-data.json", "--output", laser,
                     "--jobs", str(WORKERS), "--frequencies", "161",
-                    "--wavelength", str(synthetic.FLASH_WAVELENGTH_NM)], check=True,
+                    "--wavelength", str(synthetic.PEAK_WAVELENGTH_NM)], check=True,
                    env=dict(os.environ, NUMBA_NUM_THREADS="1", OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="1"))
-    flash = lh.IsotropicFlash.monochromatic([0, 0, 0], synthetic.FLASH_PHOTONS, synthetic.FLASH_WAVELENGTH_NM)
+    flash = lh.IsotropicFlash.monochromatic([0, 0, 0], 1e10, synthetic.PEAK_WAVELENGTH_NM)
     _check_response(lh.Detector.open(root, laser=laser).response(flash), detector.n_oms)

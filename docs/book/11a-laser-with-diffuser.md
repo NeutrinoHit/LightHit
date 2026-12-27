@@ -158,6 +158,11 @@ $6\times10^{-5}$. The table ends at $\ell = 64$, and a smooth filter
 $F_\ell = e^{-12\,(\ell/65)^8}$ damps the last harmonics, so that a beam narrower
 than the series can follow does not ring.
 
+The harmonic $\ell$ reaches the distance $r$ only through wavenumbers $k > \ell/r$. The
+isotropic flash needs none of the large ones, and its table stops at $k = 8$ m$^{-1}$. The
+table with harmonics goes to 24 m$^{-1}$: with 8 the orders $\ge 2$ at 3 m from the laser
+lost up to 34 % for a beam of $5^\circ$, and at 10 m nothing.
+
 The harmonics of order 0 and order 1 would converge far more slowly. These two orders
 take the integrals above, and the table serves the orders $\ge 2$ alone. These are smooth in time, and
 65 frequencies, dense at zero, are enough: against a table with 321 equal steps the
@@ -218,10 +223,10 @@ for hundreds of nanoseconds; after 20 ns the orders $\ge 2$ are the largest.
 
 On the 288 OMs of a cluster of Baikal-GVD one flash takes 68 ms with all
 orders and time bins, against 17 ms for the isotropic flash (MacBook Pro M4 Pro, 14 threads). Order 1 takes most
-of it. The table is built once per wavelength, in 82 s on 4 processes
-of the same Mac, and takes 284 MB. The charge alone needs no table:
+of it. The table is built once per wavelength, in 322 s on 10 processes
+of an Intel Xeon Gold 5218 with other jobs running, and takes 283 MB. The charge alone needs no table:
 {py:meth}`~lighthit.detector.Detector.flash_charge` solves the zero frequency in
-13 s. {doc}`/docs/use/04-laser` gives the commands, and the notebook
+36 s on the Mac with other jobs running. {doc}`/docs/use/04-laser` gives the commands, and the notebook
 [Laser in a detector](../../notebooks/laser_workshop.ipynb) works through them.
 
 ## Limits

@@ -55,12 +55,15 @@ lighthit-laser-table --model MODEL --settings SHOWER_DATA \
 
 It has 65 frequencies up to 1.2 rad/ns, dense at zero
 (`lighthit.readout.table_frequencies`), and is read out on 321 uniform ones; the
-orders >= 2 are smooth in time, and the sharp orders 0 and 1 do not go through it. With 4 processes the build took
-82 s for the water and the OM of Baikal-GVD (MacBook Pro M4 Pro, December 2026); the file has 284 MB. The table of an isotropic flash has the same
+orders >= 2 are smooth in time, and the sharp orders 0 and 1 do not go through it. The
+harmonics of the source are integrated up to `k_max_per_m = 24` in place of the 8 /m of an
+isotropic flash ("Near the laser" below). For the water and the OM of Baikal-GVD the build took
+322 s with 10 processes of an Intel Xeon Gold 5218 that ran other jobs as well
+(December 2026); the file has 283 MB. The table of an isotropic flash has the same
 frequencies and one harmonic. The directed table also serves an isotropic law.
 
-`Detector.flash_charge` solves the zero frequency alone, in memory: 13 s for
-the 288 OMs of a cluster of Baikal-GVD with 14 threads of a MacBook Pro M4 Pro.
+`Detector.flash_charge` solves the zero frequency alone, in memory: 36 s for
+the 288 OMs of a cluster of Baikal-GVD on a MacBook Pro M4 Pro with other jobs running.
 
 ## Errors
 
@@ -119,12 +122,12 @@ against an isotropic one with 321 equal steps on the 288 OMs at 30 to 300 m: cha
 
 | Law | L | 0 deg | 10 | 45 | 90 | 135 | 180 |
 |---|---|---|---|---|---|---|---|
-| matte | 32 | 2.1e-7 | 9.8e-8 | 8.2e-6 | 6.8e-3 | 1.5e-4 | 6.5e-6 |
-| | 48 | 3.1e-10 | 1.6e-10 | 1.7e-7 | 1.5e-3 | 4.1e-6 | 1.8e-8 |
-| Gaussian 15 | 32 | 5.3e-5 | 1.5e-5 | 9.5e-6 | 1.3e-6 | 1.3e-8 | 9.5e-9 |
-| Gaussian 5 | 32 | 5.0e-2 | 3.5e-2 | 1.7e-2 | 1.3e-4 | 2.3e-6 | 4.1e-5 |
-| | 48 | 5.1e-3 | 1.7e-3 | 3.3e-4 | 1.5e-7 | 6.4e-9 | 4.2e-6 |
-| Gaussian 2 | 48 | 9.3e-2 | 9.0e-2 | 2.7e-3 | 2.6e-6 | 1.2e-5 | 2.2e-4 |
+| matte | 32 | 3.1e-8 | 7.3e-8 | 9.5e-7 | 4.6e-3 | 4.4e-5 | 3.6e-6 |
+| | 48 | 1.4e-10 | 5.6e-11 | 6.5e-8 | 9.8e-4 | 2.9e-6 | 1.4e-8 |
+| Gaussian 15 | 32 | 4.6e-5 | 1.3e-5 | 8.3e-6 | 1.1e-6 | 6.4e-9 | 8.7e-9 |
+| Gaussian 5 | 32 | 4.6e-2 | 3.0e-2 | 5.7e-3 | 9.3e-5 | 1.9e-6 | 4.2e-5 |
+| | 48 | 4.6e-3 | 1.2e-3 | 1.2e-6 | 9.0e-9 | 5.1e-9 | 5.0e-6 |
+| Gaussian 2 | 48 | 8.7e-2 | 7.1e-2 | 2.4e-4 | 1.6e-6 | 9.6e-6 | 2.0e-4 |
 
 **Photon Monte Carlo.** The script follows photons with a code of its own and
 counts the length of their paths in rings about the axis (a shell of +-10 % in
@@ -211,10 +214,23 @@ from 96 and 192 pairs of directions; "left out" is a table without it:
 The light left out is 1.7 % of the light that comes back after one scattering
 (`scripts/glass_return_mc.py`), less than the error of the solve. An OM that faces
 the laser agrees within 0.4 % with either table, and so do both looks at 90 degrees
-to a matte plate; at 45 degrees to the 15 degree beam it is 0.8 %. One case stays: beside the 15 degree beam, at 90 degrees to its
-axis and 3 m from the laser, the orders >= 2 are 4.1 +- 0.5 % low for an OM that
-looks away and 2.1 +- 0.5 % low for one that faces the laser; at 5 m both agree
-within 0.6 %.
+to a matte plate; at 45 degrees to the 15 degree beam it is 0.8 %.
+
+**Near the laser.** The harmonic `l` of the source reaches a distance `r` through the
+wavenumbers `k > l/r`, and the taper of the quadrature cuts from `k_max/2` on. With
+`k_max = 8` /m, enough for an isotropic flash, the harmonics above 12 were damped at 3 m.
+Beside a 15 degree beam, at 90 degrees to its axis and 3.05 m from the laser, the orders >= 2
+came out low. LightHit over the Monte Carlo minus one, 6.0e9 photons, %:
+
+| `k_max`, 1/m | the OM faces the laser | looks away |
+|---|---|---|
+| 8 | -0.6 +- 0.2 | -2.8 +- 0.2 |
+| 24 | +0.4 +- 0.2 | +0.5 +- 0.2 |
+
+At 3.05 m the cut took up to 34 % of the orders >= 2 of a 5 degree beam and up to 66 % of a
+2 degree beam, at 5 m 2 % and 12 %. From 24 to 40 /m nothing moves by more than 0.1 %. Tables with
+source harmonics built by version 0.4.0a6 or earlier hold 8 /m: build them again if an OM
+stands closer than 10 m to a narrow beam.
 
 ## Time
 

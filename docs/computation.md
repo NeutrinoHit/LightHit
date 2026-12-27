@@ -229,7 +229,7 @@ radii, is refused (`direct_ring.require_ring`, `TransportKernel.receiver_contrac
   (`wavelength_nm`, `absorption_per_m`, `scattering_per_m`, `g`,
   `group_index`; `model.py: SpectralMedium.band`), `settings` =
   `SolverSettings` (`scattering_degree` 96, `spatial_degree` =
-  `source_degree` 32, `k_max_per_m` 8 (12 in a bundle), `k_panel_per_m` = `min(0.04, 2 pi / r_max)`, `k_order` 10,
+  `source_degree` 32, `k_max_per_m` 8 (12 in a bundle, 24 in a laser table with source harmonics), `k_panel_per_m` = `min(0.04, 2 pi / r_max)`, `k_order` 10,
   `taper`), the omega list, `radial_range_m`, `radial_nodes`, `"flight"`; the
   directional key adds `acceptance_degree`, the first-entry boundary contract
   and `"directional_m_blocks"`. The phase index, the OM efficiency, area,

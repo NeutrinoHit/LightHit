@@ -818,6 +818,12 @@ LASER_WINDOW_NS = READOUT_WINDOW_NS
 #: (measured in ``docs/directed-flash.md``).
 DIRECTED_SOURCE_DEGREE = 64
 
+#: End of the quadrature over the wavenumber for a flash with an axis, 1/m. The
+#: harmonic l of the source needs k r > l, and the taper cuts from half of this
+#: value on. With the 8 1/m of an isotropic flash an OM at 3 m lost up to 34 % of
+#: the orders >= 2 of a 5 degree beam; from 24 to 40 1/m they move by less than 0.1 %.
+DIRECTED_K_MAX_PER_M = 24.0
+
 
 def laser_settings(cache_directory: str | Path | None, *, required: bool = True) -> dict:
     """Kernel settings declared by ``cache_directory/laser-data.json``.
@@ -866,7 +872,8 @@ def flash_receiver_settings(manifest: str | Path, *, source_degree: int = 0) -> 
     The flash sees the receiver of the shower and muon routes: the scattering
     degree and the vertex numerics of the manifest. An isotropic flash has
     only :math:`l = 0`, source degree 0; a flash with an axis takes
-    :data:`DIRECTED_SOURCE_DEGREE`.
+    :data:`DIRECTED_SOURCE_DEGREE` and its harmonics are resolved up to
+    :data:`DIRECTED_K_MAX_PER_M`.
 
     Parameters
     ----------
@@ -878,8 +885,9 @@ def flash_receiver_settings(manifest: str | Path, *, source_degree: int = 0) -> 
     Returns
     -------
     dict
-        ``scattering_degree``, ``source_degree`` and ``receiver_vertex``,
-        to be passed to :func:`laser_config` as ``kernel_settings``.
+        ``scattering_degree``, ``source_degree`` and ``receiver_vertex``, and
+        ``k_max_per_m`` if the source has harmonics; to be passed to
+        :func:`laser_config` as ``kernel_settings``.
 
     Example
     -------
@@ -890,14 +898,19 @@ def flash_receiver_settings(manifest: str | Path, *, source_degree: int = 0) -> 
     ...     path = Path(directory) / "shower-data.json"
     ...     _ = path.write_text(json.dumps(manifest))
     ...     flash_receiver_settings(path)
+    ...     flash_receiver_settings(path, source_degree=64)["k_max_per_m"]
     {'scattering_degree': 4, 'source_degree': 0, 'receiver_vertex': {'angular_pairs': 8}}
+    24.0
     """
     settings = json.loads(Path(manifest).read_text(encoding="utf-8")).get("kernel_settings") or {}
     # bundles built before the field was dropped name their receiver; the glass is the only one left
     if settings.get("scattered_receiver", "first-entry") != "first-entry" or "receiver_vertex" not in settings:
         raise ValueError(f"{manifest} declares no first-entry receiver")
-    return dict(scattering_degree=int(settings["scattering_degree"]), source_degree=source_degree,
-                receiver_vertex=dict(settings["receiver_vertex"]))
+    glass = dict(scattering_degree=int(settings["scattering_degree"]), source_degree=source_degree,
+                 receiver_vertex=dict(settings["receiver_vertex"]))
+    if source_degree > 0:
+        glass["k_max_per_m"] = DIRECTED_K_MAX_PER_M
+    return glass
 
 
 def laser_config(detector: DetectorArray, *, cache_directory: str | Path | None,

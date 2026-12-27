@@ -20,7 +20,9 @@ evaluated at run time and needs no table.
 A laser with a diffuser (:class:`lighthit.DirectedFlash`) needs the harmonics
 of its angular law: ``--source-degree 64``. One such table serves every law
 and every axis. It is read for the orders >= 2 only, because order 1 of a
-directed flash is an integral in time (:mod:`lighthit.directed_flash`).
+directed flash is an integral in time (:mod:`lighthit.directed_flash`). The
+harmonics reach an OM at 3 m only through large wavenumbers, so this table is
+integrated up to 24 1/m instead of 8.
 
 The spectrum relative to the first possible arrival is smooth, so 65
 frequencies crowded at zero (:func:`lighthit.readout.table_frequencies`) carry
@@ -116,19 +118,23 @@ DEFAULT_FREQUENCY_BLOCK = 8
 BANK_FIRST_BAND = "directional-band-000.npz"
 
 
-def receiver_settings(path: str | Path) -> dict:
+def receiver_settings(path: str | Path, *, source_degree: int = 0) -> dict:
     """Scattering degree and vertex numerics of a glass bundle manifest (step 1).
 
     Parameters
     ----------
     path : str or Path
         ``shower-data.json`` of a glass bundle.
+    source_degree : int
+        Last harmonic of the angular law of the source; the isotropic flash has
+        only :math:`l = 0`.
 
     Returns
     -------
     dict
         ``scattering_degree`` and ``receiver_vertex`` of the manifest and
-        ``source_degree = 0``: the isotropic flash has only :math:`l = 0`.
+        ``source_degree``; a source with harmonics also takes
+        ``k_max_per_m`` (:data:`lighthit.event.DIRECTED_K_MAX_PER_M`).
         The dict is passed to ``laser_config`` as ``kernel_settings`` and
         written into ``laser-data.json``.
 
@@ -150,7 +156,7 @@ def receiver_settings(path: str | Path) -> dict:
     """
     from lighthit.event import flash_receiver_settings
     try:
-        return flash_receiver_settings(path)
+        return flash_receiver_settings(path, source_degree=source_degree)
     except ValueError as error:
         raise SystemExit(str(error)) from None
 
@@ -359,7 +365,7 @@ def main(argv: list[str] | None = None) -> int:
     began = perf_counter()
     # 1. model and receiver settings
     model = lh.load_model(args.model)
-    settings = dict(receiver_settings(args.settings), source_degree=args.source_degree)
+    settings = receiver_settings(args.settings, source_degree=args.source_degree)
     if args.angular_extrapolation:
         vertex = ReceiverVertexConfig.from_record(settings["receiver_vertex"])
         if not vertex.later_return:

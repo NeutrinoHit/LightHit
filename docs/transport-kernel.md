@@ -21,7 +21,7 @@ radius (`receiver_contract`), otherwise the kernel raises.
 | `azimuthal_degree` | 4 | largest \|m\| kept when compiling an axial source |
 | `cell_m` | 0.12 | axial cell, m, of the lattice of the steps that the axial basis does not hold |
 | `track_step_m` | 0.25 | longest element of a track, m |
-| `k_max_per_m`, `k_panel_per_m`, `k_order` | 8.0, None, 10 | k quadrature: panels of width `k_panel` with `k_order` Gauss nodes up to `k_max`; None: `min(0.04, 2 pi / r_max)` of `radial_range_m` (`green.panel_width_per_m`) |
+| `k_max_per_m`, `k_panel_per_m`, `k_order` | 8.0, None, 10 | k quadrature: panels of width `k_panel` with `k_order` Gauss nodes up to `k_max`; None: `min(0.04, 2 pi / r_max)` of `radial_range_m` (`green.panel_width_per_m`); the tables of a flash with an axis take `k_max` 24 (`event.DIRECTED_K_MAX_PER_M`) |
 | `radial_range_m` | (3, 300) | radial range of the tables; no extrapolation outside |
 | `radial_nodes` | 220 | geometric radial grid |
 | `angular_backend` | "auto" | numba if installed, else numpy |

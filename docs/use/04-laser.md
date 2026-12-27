@@ -82,7 +82,7 @@ print(detector.flash_charge(laser).sum())
 
 The angles are in degrees, the brightness in any unit. `lh.LambertianEmission()`
 is a matte plate and `lh.GaussianEmission(width_deg=5.0)` a beam. The charge of
-the 288 OMs took 13 s. All orders of scattering are included.
+the 288 OMs took 36 s. All orders of scattering are included.
 
 The time profile needs a larger table. The law of the diffuser is a sum of Legendre
 polynomials of the angle to the axis, and the table holds the light of each of them up
@@ -95,8 +95,8 @@ lighthit-laser-table \
     --output laser-450-directed --wavelength 450 --source-degree 64 --jobs 4
 ```
 
-This took 82 s with four processes on a MacBook Pro M4 Pro and 105 s with eight on an
-Intel Xeon Gold 5218 (December 2026).
+This took 322 s with ten processes on an Intel Xeon Gold 5218 that ran other jobs as well
+(December 2026).
 
 Then
 `lh.Detector.open(laser="laser-450-directed").response(laser)` returns the charge

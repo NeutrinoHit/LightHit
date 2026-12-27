@@ -191,6 +191,7 @@ def test_glass_flash_publishes_matching_directional_table(tmp_path, optics):
     assert manifest["last_build"]["built"] == 0
     table = DirectionalCache.load(next(output.glob("directional-*.npz")))
     assert table.degree == 0
+    assert table.settings.k_max_per_m == KernelConfig.k_max_per_m
     np.testing.assert_array_equal(table.grid.omega_per_ns, [0.])
     assert table.receiver_contract["radius_m"] == .25
 
@@ -236,9 +237,9 @@ def test_a_laser_table_declares_its_range_and_serves_a_subset(tmp_path, optics):
 def test_a_table_with_source_harmonics_serves_a_directed_flash(tmp_path, optics):
     """Frequencies omega ~ x^2, a uniform readout grid in the manifest, a response of a matte diffuser."""
     from lighthit import DirectedFlash, LambertianEmission
-    from lighthit.event import laser_kernel
+    from lighthit.event import DIRECTED_K_MAX_PER_M, laser_kernel
     model, model_path, vertex = optics
-    vertex = replace(vertex, angular_pairs=12, return_angle_nodes=64, return_path_nodes=256, later_return=True)
+    vertex = replace(vertex, angular_pairs=20, return_angle_nodes=64, return_path_nodes=256, later_return=True)
     settings_path = tmp_path / "shower-data.json"
     settings_path.write_text(json.dumps(dict(kernel_settings=dict(
         scattering_degree=4, receiver_vertex=vertex.record(),
@@ -251,6 +252,8 @@ def test_a_table_with_source_harmonics_serves_a_directed_flash(tmp_path, optics)
     kernel = laser_kernel(model.medium, model.detector, cache_directory=output)
     table = kernel.directional_cache_for(450.)
     assert table.degree == 4
+    # the harmonics of the source need larger wavenumbers than an isotropic flash
+    assert table.settings.k_max_per_m == DIRECTED_K_MAX_PER_M
     # the bundle was built without the extrapolation of the vertex, the option turns it on
     assert table.receiver_contract["numerics"]["angular_extrapolation"] is True
     omega_per_ns = table.grid.omega_per_ns

@@ -142,8 +142,11 @@ The channel `l` needs `k r > l`, and the taper lets `k` pass freely only up to
 `k_max/2`: with `k_max = 8` /m the degrees up to 32 are complete from
 `2 * 32 / 8 = 8` m on. For sharp sources closer than that, set
 `k_max_per_m = 24` (32 gives the same numbers; the build takes 33 s in place of
-13 s). The glass tables of the shower and muon routes are solved without `k`
-(`receiver_adjoint`) and do not have this limit. In the last column order 1 has
+13 s). The glass tables have the same limit. `lighthit-laser-table` takes 24 for a
+source with harmonics ([directed flash](directed-flash.md), "Near the laser"). The
+tables of the shower and muon routes are read for the orders >= 2 only: for the
+cone of a muon at 3.4 to 100 m, 12 and 24 /m give the same light to 0.01 % with 32
+harmonics (water of Baikal-GVD, 480 nm). In the last column order 1 has
 fallen to about 1e-16 of its value at 3 m (`exp(-0.092 * 297) (3/300)^2`), and the
 round-off of the integral over `k` shows.
 
