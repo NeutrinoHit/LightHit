@@ -16,8 +16,8 @@ notes = [
 ]
 
 [code]
-modules = ["lighthit.muon.joint_muon", "lighthit.band_fold"]
-functions = ["secondary_joint_transport", "secondary_fold"]
+modules = ["lighthit.muon.prepared_fold", "lighthit.muon.secondary_light", "lighthit.band_fold"]
+functions = ["secondary_joint_transport", "prepared_fold"]
 options = ["JointMuonConfig(ge2_fold=True, ge2_fold_tolerance=1e-2)"]
 scripts = ["scripts/route_speed/muon_settings.py"]
 tests = ["tests/test_route_speedups.py"]

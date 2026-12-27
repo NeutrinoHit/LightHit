@@ -88,6 +88,17 @@ def test_the_modes_for_slow_pieces_replace_the_direct_charge_only_where_finite()
     assert ge2.slow_modes(fast, slow) is None
 
 
+def test_a_part_that_the_modes_fail_is_integrated_beside_an_answered_part_of_the_same_piece():
+    """The inner ball cuts one piece in two; the modes answer 0.5 pe for one part and fail for the other."""
+    track = TrackPieces.of(straight_muon(pieces=1, beta=.995), np.array([1.35]))
+    slow = SimpleNamespace(metadata=dict(beta_min=.99), supports_many=lambda rho, **options: np.ones(len(rho), bool),
+                           segment_charge_many=lambda rho, **options: np.array([.5, np.nan]))
+    parts = table_rows(track, 1 / (.995 * LIGHT_SPEED)).take(np.zeros(2, int))
+    assert parts.om.tolist() == [1, 1] and parts.index.tolist() == [0, 0]
+    charge, _, _ = answer(parts.take(np.zeros(2, bool)), parts, track, slow=slow)
+    assert charge.charge_pe.tolist() == [0., 3.5] and charge.direct_rows == 1
+
+
 def test_the_bins_of_a_spectrum_hold_its_charge_at_the_selected_oms():
     """A smooth pulse of 2 pe at 30 ns."""
     config = SimpleNamespace(relative_time_edges_ns=np.array([-60., 0., 60.]), readout_omega_per_ns=None)

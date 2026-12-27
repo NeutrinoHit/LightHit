@@ -215,8 +215,7 @@ def ge2_charge(paths: PrimaryPaths, tables: Ge2Tables, track: TrackPieces, *, or
     if len(paths.ge2):
         np.add.at(charge_pe, paths.ge2.om, table_charge(tables, paths.ge2))
 
-    # 2. Charge modes of slower pieces. A piece cut in two by the inner ball counts as answered when either
-    # part has a finite answer, so a part that failed beside a finite one is not integrated in step 3.
+    # 2. Charge modes of slower pieces. The inner ball cuts a piece in two rows, each answered on its own.
     slow = None
     answered = np.zeros(len(rest), bool)
     if tables.slow is not None and len(rest):
@@ -228,8 +227,7 @@ def ge2_charge(paths: PrimaryPaths, tables: Ge2Tables, track: TrackPieces, *, or
             slow = SlowCharge(rows, table_charge(tables, rows))
             finite = np.isfinite(slow.charge_pe)
             np.add.at(charge_pe, rows.om[finite], slow.charge_pe[finite])
-            pair = rest.om * len(track) + rest.index
-            answered = np.isin(pair, pair[asked][finite])
+            answered[asked] = finite
 
     # 3. Direct integrals, one interval at a time.
     direct_rows = np.flatnonzero(~compiled[rest.index] & ~answered)
